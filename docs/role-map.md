@@ -121,6 +121,42 @@ stored.
 
 ---
 
+## Core stores → readers (data-flow contract)
+
+Few CORE stores hold truth; everything else READS or derives. One direction:
+**input → core stores → readers/views.** Keep the stores few + the flow clean.
+
+**Core stores (sources of truth):**
+
+| Store | Holds | Where |
+|---|---|---|
+| **Substrate** (S1) | chem · aux · body · posteriors · felt · self_signature · locus_coeruleus · wave_observer · timewaves · phase_dynamics · energy | `core/soul.py` + `core/main_loop.py` |
+| **phase_memory** | phase-bound text snapshots (hippocampus) | `core/phase_memory.py` |
+| **graph** | semantic nodes + edges (neocortex) | `memory/graph.py` |
+| **cortical_resonator** | STDP weights (cortex) | `core/cortical_resonator.py` |
+| **action_log** | substrate episode sequence (Markov) | `core/action_log.py` |
+| **event-log** | every emitted event — the ONE store (live SSE bus + queryable history): `_emitted_events` | `api/runtime.py` `_emit_event` |
+
+(Smaller: identity profiles, chat sessions, the per-tick trajectory buffers.)
+
+**Readers (derive, hold no truth):** projections (`core/projections.py` — named_state /
+sync_regime / activity_zone / capacity_pressure / balance …), `capacity_policy`, the
+event **views** (`_recent_interventions` / `_recent_events` = `@property` filters over the
+event-log), `timeline()`, `state_snapshot` (DOMAINS), `emissions`, `briefings`,
+`CognitionLoad`, `_user_present` (presence from `_last_user_activity_ts`). All are
+`f(stores)` — recompute on read, never a second source of truth.
+
+**The rule (Igor 2026-05-29):** when something looks like a *duplicate*, ask first —
+is it a **fragmented core store**? If so, unify the store + make the rest views; don't
+patch the dup. The event-log got exactly this (2026-05-29): the dispatcher's signal-log +
+`_recent_interventions` + `_recent_events` were three overlapping buffers (double-writes,
+schema drift, split cold-tier fold) → collapsed into one `_emitted_events` store with
+read-only views + a single fold. The PE-detection, anti-attractor, idle-clock, and
+recall-scan duplicates dissolved the same way — each was a behaviour re-deriving state
+the substrate already carried.
+
+---
+
 ## LLM is narrator, not fabricator
 
 LLM has no memory between calls. Substrate has all the state.
