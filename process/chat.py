@@ -302,17 +302,24 @@ def wave_walk(
 
 
 def _recall_is_confident(rt: "Runtime", chain: list[dict]) -> bool:
-    """Substrate-relative recall confidence — is THIS recall outlier-strong FOR
-    the substrate? The substrate answers from its own memory (skipping the LLM)
-    only when the wave_walk chain's top resonance exceeds its OWN recent recall
-    distribution (`mean + 2σ` via adaptive_resonance_threshold — no magic floor).
-    Cold/sparse history → not confident → consult System 2. Emergent: a fresh
-    substrate always consults; a mature one trusts its strong recognitions.
+    """Substrate-relative confidence to answer from OWN memory (skip the LLM).
+
+    Two substrate-relative gates, no magic floors:
+      1. Recall strength — THIS wave_walk chain's top resonance must be an
+         outlier-high vs the substrate's OWN recent recall distribution
+         (`mean + 2σ`). Cold/sparse history → consult System 2.
+      2. Self-continuity — even on strong recall, defer to the LLM when the
+         substrate is ESTRANGED (`self_recognition` outlier-LOW vs its own
+         history): «я отвечаю от себя, когда я — это я; не-я → к LLM».
+    Emergent: a fresh substrate always consults; a mature, grounded one trusts
+    its strong recognitions; a mature but estranged one stays cautious.
     """
     if not chain:
         return False
     import numpy as _np
     from core.phase_memory import adaptive_resonance_threshold
+
+    # Track both distributions every call (substrate-relative).
     top_sim = max(float(it.get("similarity", 0.0)) for it in chain)
     hist = getattr(rt, "_recall_top_sim_history", None)
     if hist is None:
@@ -321,12 +328,32 @@ def _recall_is_confident(rt: "Runtime", chain: list[dict]) -> bool:
     hist.append(top_sim)
     if len(hist) > 100:
         hist.pop(0)
+
+    sr = float(getattr(rt.loop, "_last_self_recognition", 0.0))
+    sr_hist = getattr(rt, "_self_recognition_hist", None)
+    if sr_hist is None:
+        sr_hist = []
+        rt._self_recognition_hist = sr_hist
+    sr_hist.append(sr)
+    if len(sr_hist) > 100:
+        sr_hist.pop(0)
+
+    # Gate 1 — recall outlier-strong.
     if len(hist) < 30:          # need a distribution first (cold-start → LLM)
         return False
     threshold = adaptive_resonance_threshold(
         _np.asarray(hist, dtype=float), sigma_k=2.0, min_samples=30,
     )
-    return threshold > 0 and top_sim >= threshold
+    if not (threshold > 0 and top_sim >= threshold):
+        return False
+
+    # Gate 2 — grounded in self (not an outlier-low self_recognition). Quiet
+    # until enough history (cold-start → recall gate alone).
+    if len(sr_hist) >= 30:
+        arr = _np.asarray(sr_hist, dtype=float)
+        if sr < arr.mean() - 2.0 * arr.std():
+            return False        # estranged — «не я сейчас» → consult System 2
+    return True
 
 
 def execute(
