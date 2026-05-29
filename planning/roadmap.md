@@ -24,6 +24,14 @@ mechanisms = different organs**, не overlapping schemas. Keep separate.
 ## Tactical candidates
 Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
+- [ ] **felt-sense: ACh-thaw** — phasic ACh (chem[3] above its autonomous
+      baseline = a surprise/learning moment) boosts the felt-sense precision
+      decay, so a jolt re-opens the feeling faster → mood timescale becomes
+      state-dependent (calm = sticky, surprised = labile) instead of the fixed
+      ~4h kernel horizon. Refinement of `core/felt_sense.py` (deferred from the
+      felt-sense build). Keep it constant-free — forgetting rides phasic ACh,
+      not a new scale.
+
 - [ ] **Split api/static/main.js** — 7226 LoC monolith → feature modules.
       Не paradigm shift, organizational — чтобы читаемо. Proposed layout:
 
