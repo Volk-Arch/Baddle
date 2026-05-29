@@ -21,6 +21,32 @@ mechanisms = different organs**, не overlapping schemas. Keep separate.
 | Hippocampus | Phase/context-bound («когда мне было так — всплывает») | `core/phase_memory.py` |
 | Neocortex | Semantic/relational (cosine + graph traversal) | `memory/graph.py` |
 
+## Architecture direction (Igor 2026-05-29)
+
+The whole thing should resolve to ~**3–4 interacting systems**, not dozens of
+modules. The shape:
+
+| System | Role |
+|---|---|
+| **S1 — wave/chem substrate** | the continuous emergent PROCESS (Kuramoto body + neurochem SDE + felt-sense + self-signature + posteriors + locus_coeruleus + wave_observer). Behaviours EMERGE from its state — they are FACETS of one system, not separate engines. |
+| **Memory (3 organs)** | phase_memory (hippocampus) · graph (neocortex) · cortical_resonator (cortex). |
+| **S2 — LLM** | deliberate reasoning. Its tools + deep-think pipeline (`cognitive_engine`, modes, tool routing / intent selection) are **DELIBERATELY rich + explicit — the cool reasoning lives here. Do NOT "emergent-ify" S2's tooling / routing / depth; that is intentional.** |
+| **Bridge** | input → S1 → (S1-confidence gates) → S2 → S2 result ingested back into S1. **Sequential.** The WEIGHT shifts toward S1 as the substrate matures (it answers from its own recall more — substrate-relative confidence, not keywords). |
+
+**Simplification pressure is on S1 + the bridge, NOT S2:**
+- Collapse S1 «behaviour modules» (generator, counter_wave, dispatcher, curiosity,
+  autonomic drives…) into FACETS of S1's dynamics — driven by its state, not
+  separate explicit engines. Each collapse should DELETE code (LITMUS).
+- Make S1's remaining gates substrate-relative (no magic floors): `mood_recovery`'s
+  `0.4` distress anchor · introspection's magic-N triggers · `sync_regime` discrete
+  labels → continuous `named_state_proximities`.
+- The S1→S2→S1 sequential pipe + maturity-weighting IS the target. Model = the
+  Cluster C confidence gate (`process/chat._recall_is_confident`); `wave_proxy`
+  semantic regex was folded into it (−115 LoC). The `escalate` gate is a candidate
+  ONLY for its S1-side trigger (sync_regime/HALF_SATURATED → S1 confidence/surprise),
+  NOT for the depth choice itself (that's S2's deliberate pipeline).
+- **Leave S2 alone**: tool selection, deep-think depth, cognitive_engine — deliberate.
+
 ## Tactical candidates
 Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
