@@ -114,8 +114,9 @@ def understimulation_level(rt: Any) -> float:
 
 def understimulation_offset(rt: Any) -> float:
     """Negative valence-bias offset от neglect — folded into the existing
-    `valence_bias_modulation` channel (applied in core/main_loop step_valence).
-    Grounded homeostatic input: social/sensory deprivation lowers mood."""
+    `valence_bias_modulation` channel (ambient valence evidence in the
+    core/main_loop felt-sense update). Grounded homeostatic input:
+    social/sensory deprivation lowers mood."""
     return -_UNDERSTIM_MAX_DIP * understimulation_level(rt)
 
 

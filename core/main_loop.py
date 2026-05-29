@@ -24,7 +24,6 @@ from .diffusion_dynamics import (
     ENERGY_RECOVERY_PER_TICK,
     autonomous_baseline,
     denoising_step,
-    step_valence,
 )
 from .phase_dynamics import evolve_body_phases
 from .phase_memory import adaptive_resonance_threshold
@@ -79,6 +78,11 @@ class MainLoop:
         # RR injection timestamp — Runtime's cortical-tone gate reads this к
         # honour HRV as third user-input modality (parity с typing/mic).
         self._last_rr_inject_ts: float = -float("inf")
+        # Felt-sense evidence buffers — Runtime drops event-driven evidence here
+        # (valence on input appraisal, agency on action outcome); tick() consumes
+        # + clears them updating the slow felt-sense. None ⇒ no evidence this tick.
+        self._pending_felt_valence: float | None = None
+        self._pending_felt_agency: float | None = None
         # Substrate self-prediction RPE — third + fourth trigger sources для
         # LocusCoeruleus (after dialog/task RPE). Substrate's «no-surprise»
         # prediction = pure mean-reversion от current chem к baseline.
@@ -124,7 +128,7 @@ class MainLoop:
         # companion's own perspective to survive sustained pathological input.
         # Rate 1e-5/tick at 5Hz ≈ half-life 4h.
         for posterior in self.substrate.posteriors.values():
-            posterior.decay_toward_prior(rate=1e-5)
+            posterior.decay_toward_prior()  # universal KERNEL_DECAY_PER_TICK
 
         # 3. Intervention bias (Layer 4 outcome-feedback Hebbian — orthogonal
         # к anti-attractor; structurally retained).
@@ -177,6 +181,7 @@ class MainLoop:
             gamma=self.gamma, bias_force=bias_force,
             dt=dt, sigma=self.sigma_amp, rng=rng,
             baseline_chem=baseline_chem,
+            baseline_aux=self.substrate.felt,  # aux relaxes toward the felt-sense
         )
 
         # Self-prediction RPE — substrate notices что actual evolution
@@ -198,19 +203,40 @@ class MainLoop:
         self.substrate.energy = min(
             1.0, self.substrate.energy + ENERGY_RECOVERY_PER_TICK,
         )
-        # 4c. Layer 3 — valence AR(1) step (slow mood drift, slight + bias).
-        # Tau measured in ticks (5Hz wall-clock convention, same as decay
-        # rates elsewhere). Bias modulated by goal state: valence drags ∝ the
-        # measured `goal_pressure` (backlog load, deadline urgency folded into the
-        # per-goal weight); completion relief emerges as the load drops. Modulation
-        # calculated periodically в Runtime hook (process.goals.goal_pressure).
+        # 4c. Felt-sense — slow 3-D interoceptive self-model (valence/agency/
+        # burnout = aux). Replaces the old valence AR(1): mood is now evidence-
+        # driven with an EMERGENT timescale (~1/decay ticks — the substrate's own
+        # kernel-forgetting horizon, no new mood constant). `aux` relaxes toward
+        # it (baseline_aux above) and it lives in the phase signature, so the
+        # feeling is recalled as resonant memory, never injected. See felt_sense.
         from core.diffusion_dynamics import VALENCE_BIAS
-        effective_bias = VALENCE_BIAS + float(
+        from core.felt_sense import update_felt
+        from core.projections import _named_state_memberships
+        from core.suppression_posterior import KERNEL_DECAY_PER_TICK
+        # valence evidence — ambient goal-pressure-modulated set-point (the old
+        # AR(1) bias survives as `valence_bias_modulation`) + this tick's input
+        # appraisal if one fired.
+        ambient_v = VALENCE_BIAS + float(
             getattr(self.substrate, "valence_bias_modulation", 0.0)
         )
-        self.substrate.valence = step_valence(
-            self.substrate.valence, rng=rng, bias=effective_bias,
+        v_ev = ambient_v + float(self._pending_felt_valence or 0.0)
+        # agency evidence — last action's outcome RPE (effective ↔ helpless);
+        # sparse → np.nan means «no evidence this tick, axis only decays».
+        a_ev = (float(self._pending_felt_agency)
+                if self._pending_felt_agency is not None else float("nan"))
+        # burnout evidence — chem burnout-pattern membership (low DA / high NE /
+        # low ACh); energy depletion already drags chem toward this via baseline.
+        try:
+            b_ev = float(_named_state_memberships(self.state.chem)["burnout"])
+        except Exception:
+            b_ev = float("nan")
+        self.substrate.felt, self.substrate.felt_precision = update_felt(
+            self.substrate.felt, self.substrate.felt_precision,
+            np.array([v_ev, a_ev, b_ev], dtype=float),
+            decay=KERNEL_DECAY_PER_TICK,
         )
+        self._pending_felt_valence = None
+        self._pending_felt_agency = None
 
         # 5. Phase dynamics step — Kuramoto coupling + coherence-driven
         # adaptive noise. Anti-stuck pressure on phase rhythms: when

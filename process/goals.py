@@ -482,7 +482,8 @@ def goal_pressure(
 
     Companion paradigm: the substrate's mood SHIFTS quietly with the load; the UI
     chip-mood reflects it (no «вы выгораете» announcement). Added к VALENCE_BIAS
-    (default 0.10) in main_loop step_valence via substrate.valence_bias_modulation.
+    (default 0.10) as the ambient valence evidence in the main_loop felt-sense
+    update, via substrate.valence_bias_modulation.
     """
     import time as _time
     if graph is None:

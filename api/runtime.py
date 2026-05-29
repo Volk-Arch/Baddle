@@ -1425,7 +1425,9 @@ class Runtime:
         st.chem[3] = float(_np.clip(st.chem[3] + ach, 0.05, 1.45))
         f1 = total_inhibition(st, post)
         valence = appraise_valence(s, f1 - f0)
-        st.aux[0] = float(_np.clip(st.aux[0] + valence, -0.95, 1.45))  # aux[0]=valence
+        # Valence feeds the slow felt-sense as evidence (not a direct aux bump);
+        # aux follows the felt-sense via baseline_aux. main_loop.tick consumes it.
+        self.loop._pending_felt_valence = float(valence)
         return {
             "arousal": round(float(ne), 4),
             "delta_f": round(float(f1 - f0), 4),
@@ -3663,6 +3665,10 @@ class Runtime:
             )
         except Exception:
             pass
+        # Action outcome RPE feeds the felt-sense agency axis (effective ↔
+        # helpless) as sparse evidence; main_loop.tick consumes it.
+        if outcome_rpe is not None:
+            self.loop._pending_felt_agency = float(outcome_rpe)
 
     def _current_hour(self) -> int:
         """Wall-clock hour [0, 24) — time-of-day key for HRV-surprise baseline."""

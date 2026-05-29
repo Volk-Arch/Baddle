@@ -112,15 +112,12 @@ def circadian_modulated_baseline(
 ENERGY_COST_LLM_CALL: float = 0.001
 ENERGY_RECOVERY_PER_TICK: float = 5.6e-5
 
-# Layer 3 — emotional weather.
-# Valence AR(1) random walk: `v_t = α·v_{t-1} + (1-α)·μ + σ·ξ`. Slow
-# enough to feel like mood, not flicker (~30min autocorrelation).
-# Slight positive bias — substrate's default «hedonic floor» (Igor's
-# spec). Tau measured in ticks (5Hz wall-clock convention from
-# `decay_toward_prior` rate). 9000 ticks ≈ 30min @ 5Hz.
-VALENCE_TAU_TICKS: float = 9000.0
-VALENCE_BIAS: float = 0.1              # slight positive mean
-VALENCE_NOISE_PER_TICK: float = 0.003  # equilibrium std ≈ 0.20
+# Layer 3 — emotional weather (now the felt-sense, core/felt_sense.py). The
+# valence AR(1) random walk was retired: mood is evidence-driven slow state.
+# VALENCE_BIAS survives as the ambient mood set-point — the slight positive
+# «hedonic floor» (Igor's spec) the felt-sense valence drifts toward, modulated
+# by goal-pressure via substrate.valence_bias_modulation.
+VALENCE_BIAS: float = 0.1              # slight positive ambient mood set-point
 
 # Baseline modulation amplitudes — kept small so Layers 2+3 add texture,
 # Layer 1 (circadian, ±0.15) still dominates daily arc.
@@ -271,25 +268,6 @@ def autonomous_baseline(
         + energy_baseline_offset(energy)
         + valence_baseline_offset(valence)
     )
-
-
-def step_valence(
-    valence: float,
-    rng: np.random.Generator,
-    tau_ticks: float = VALENCE_TAU_TICKS,
-    bias: float = VALENCE_BIAS,
-    noise_per_tick: float = VALENCE_NOISE_PER_TICK,
-) -> float:
-    """One AR(1) step on valence — slow mood random walk (Layer 3).
-
-    `v_t = α·v_{t-1} + (1-α)·μ + σ·ξ` where α = exp(-1 / tau_ticks).
-
-    Subtle texture — substrate's «mood» drifts unprovoked, ~30min
-    autocorrelation (9000 ticks @ 5Hz), slight positive bias.
-    """
-    alpha = math.exp(-1.0 / float(tau_ticks))
-    noise = float(rng.standard_normal()) * noise_per_tick
-    return alpha * float(valence) + (1.0 - alpha) * float(bias) + noise
 
 
 def denoising_step(
