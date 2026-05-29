@@ -50,6 +50,12 @@ modules. The shape:
 ## Tactical candidates
 Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
+- [ ] **Q1 sound memory + Q10 phonemic replay** — **design spec ready:**
+      [sound-memory-design.md](sound-memory-design.md). Store mic audio as a
+      cochlear `phase_memory` snap (honour the dead `store_memory` flag); recall
+      via `find_resonant`'s existing cochlear probe; Q10 extends `wave_replay` to
+      the phonemic field. Handed off to another session to implement.
+
 - [ ] **felt-sense: ACh-thaw** — phasic ACh (chem[3] above its autonomous
       baseline = a surprise/learning moment) boosts the felt-sense precision
       decay, so a jolt re-opens the feeling faster → mood timescale becomes
@@ -128,18 +134,6 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       hardware-gated — needs Polar RSA-peak + GSR). Multi-session sweep когда
       appetite позволит. Litmus: don't dismiss V1 capability без verification
       ([feedback_v1_port_litmus](../memory/feedback_v1_port_litmus.md)).
-
----
-
-## Self-reasoning audit — remaining mechanical items
-
-Smaller open fixes the 13-question audit surfaced:
-
-- [ ] **Q1 sound memory + Q10 phonemic replay** — **design spec ready:**
-      [sound-memory-design.md](sound-memory-design.md). Store mic audio as a
-      cochlear `phase_memory` snap (honour the dead `store_memory` flag); recall
-      via `find_resonant`'s existing cochlear probe; Q10 extends `wave_replay` to
-      the phonemic field. Handed off to another session to implement.
 
 ---
 
