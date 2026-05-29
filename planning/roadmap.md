@@ -32,6 +32,19 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       felt-sense build). Keep it constant-free — forgetting rides phasic ACh,
       not a new scale.
 
+      ⚠ The hard part (why it was deferred, learned 2026-05-29): constant-free
+      AND meaningful is non-trivial. Phasic-ACh excess `chem[3] −
+      autonomous_baseline[3]` is SMALL (~0.03–0.06 on a real surprise) and
+      ~0±noise at calm. Used raw as the decay it is either negligible vs the
+      1e-5 base (no thaw) or, scaled up, fires on calm chem-noise (breaks the
+      slow timescale). The phasic term must be genuinely ~0 at calm — e.g. gate
+      on ACh being a substrate-relative outlier-high (its own rolling
+      distribution, `adaptive_resonance_threshold`), OR multiply by
+      `felt_precision` so the thaw only bites when there's accumulated inertia to
+      re-open. Acceptance test: mood timescale stays ~hours at calm, drops only
+      on real jolts. (Recovery already works without it — felt-sense inertia +
+      circadian + Q4 positive-recall — so this is polish, not load-bearing.)
+
 - [ ] **Split api/static/main.js** — 7226 LoC monolith → feature modules.
       Не paradigm shift, organizational — чтобы читаемо. Proposed layout:
 

@@ -32,8 +32,10 @@ What falls out for free (not coded as rules):
 
 Chunk-2 refinement (deferred): boost `decay` by phasic ACh (chem[3] above its
 autonomous baseline = a learning/surprise moment) so a jolt re-opens the
-feeling faster — making the timescale state-dependent rather than fixed. The
-base reuse already removes the «magic constant» problem; ACh makes it alive.
+feeling faster — making the timescale state-dependent rather than fixed.
+Non-trivial to do constant-free + meaningful (phasic ACh is small and ~0±noise
+at calm — raw as `decay` it's negligible or fires on calm-noise); see
+planning/roadmap.md «ACh-thaw» for the difficulty + design hints.
 """
 
 from __future__ import annotations
