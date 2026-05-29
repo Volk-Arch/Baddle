@@ -14,13 +14,30 @@ Intervention kinds:
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
+from typing import Any
+
 import numpy as np
 
 from core.diffusion_dynamics import denoising_step, total_inhibition
 from core.state_vector import StateVector
 from core.suppression_posterior import HALF_SATURATED
 
-from .dispatcher import Signal
+
+@dataclass
+class Signal:
+    """Intervention candidate emitted by the Generator.
+
+    kind = "counter_wave" (sustained high PE) | "novelty" (stuck attractor).
+    Consumed by CounterWaveLayer + recorded in Runtime._recent_interventions.
+    """
+
+    kind: str
+    ts: float
+    urgency: float = 0.5  # [0, 1]
+    expires_at: float | None = None
+    context: dict[str, Any] = field(default_factory=dict)
+    source: str = ""
 
 
 class Generator:

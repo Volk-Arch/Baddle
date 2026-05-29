@@ -35,11 +35,8 @@ from core.wave_bridge import (
 )
 from memory.graph import ActionGraph
 from process.counter_wave import CounterWaveLayer
-from process.dispatcher import (
-    Dispatcher, Signal, _WAVE_EVENT_URGENCY, signal_from_wave_event,
-)
 from process.curiosity import CuriosityState
-from process.generator import Generator
+from process.generator import Generator, Signal
 from process.llm_gateway import LLMConfig, LLMGateway
 from process.book_ingest import ingest_text as _ingest_text_fn
 from process.capacity_policy import get_policy, policy_max_iter
@@ -310,7 +307,6 @@ class Runtime:
         else:
             self.text_encoder = TextEncoder()  # lazy model load
         self.counter_wave = CounterWaveLayer()
-        self.dispatcher = Dispatcher(graph=self.graph)
         self.generator = Generator()
         # Phase signature universal address space — cross-subsystem coherence
         # query (per wave-paradigm.md § «Phase signature as universal address
@@ -379,7 +375,6 @@ class Runtime:
         # LLM probe investigates. Event-driven (separate cycle от chem-urge
         # drives); own cooldown rate-limits bridge firings.
         self._last_wave_probe_ts: float = -float("inf")
-        self.wave_probe_urgency_threshold: float = 0.75
         self.wave_probe_cooldown_seconds: float = 90.0
         # Idea-pool autonomous cultivation (candidate J full mode) — picks
         # one pending pool seed during idle ticks. Cadence managed by chem-
@@ -676,8 +671,8 @@ class Runtime:
         new_graph = ActionGraph.from_dict(data["graph"])
         loop_data = data.get("loop", {})
 
-        # Mutate in place — preserve wirings (MainLoop.substrate reference,
-        # Dispatcher.graph reference). Field-by-field replace.
+        # Mutate in place — preserve wirings (MainLoop.substrate reference).
+        # Field-by-field replace.
         self.substrate.posteriors = new_substrate.posteriors
         self.substrate.couplings = new_substrate.couplings
         self.substrate.phase_dynamics = new_substrate.phase_dynamics
@@ -791,8 +786,6 @@ class Runtime:
         self.loop.ts = 0.0
         self.loop.tick_count = 0
         self.loop._last_seen_ts = -float("inf")
-        # Re-wire dispatcher → fresh graph
-        self.dispatcher.graph = self.graph
         # Clear transient buffers
         self._recent_events.clear()
         self._emitted_events.clear()
@@ -1595,7 +1588,7 @@ class Runtime:
         return snaps_created
 
     def tick(self, n: int = 1) -> None:
-        """Run N integrated ticks (predict + step + Generator + Dispatcher + DMN)."""
+        """Run N integrated ticks (predict + step + Generator + DMN)."""
         for _ in range(n):
             # Resync timewaves к wall-clock — compensates tick-vs-realtime drift
             if (self.loop.tick_count
@@ -1762,7 +1755,6 @@ class Runtime:
                     self.substrate.phase_dynamics.perturb_K(magnitude=0.1)
                     from core.diffusion_dynamics import perturb_chem
                     perturb_chem(self.loop.state)
-                self.dispatcher.receive(sig)
                 self._recent_interventions.append({
                     "ts": sig.ts, "kind": sig.kind, "urgency": sig.urgency,
                     "source": sig.source,
@@ -1836,7 +1828,6 @@ class Runtime:
             # disruption` ниже.
 
             for evt in result["events"]:
-                self.dispatcher.receive(signal_from_wave_event(evt))
                 # NO focus_residue bump on dissonance — wave_observer's
                 # dissonance is substrate's internal phase de-coherence,
                 # не USER's cognitive load. Igor's paradigm catch
@@ -1882,21 +1873,22 @@ class Runtime:
                     and (self.loop.ts - self._last_wave_probe_ts
                          >= self.wave_probe_cooldown_seconds)
                 ):
-                    urgency = _WAVE_EVENT_URGENCY.get(evt.kind, 0.5)
-                    if urgency >= self.wave_probe_urgency_threshold:
-                        try:
-                            nid = scout_fn(
-                                self.graph, self.text_encoder, self.llm_gateway,
-                                self.substrate, self.loop.state,
-                            )
-                            if nid is not None:
-                                self._last_wave_probe_ts = self.loop.ts
-                                n = self.graph.get_node(nid)
-                                if n is not None:
-                                    n.extras["trigger"] = "wave_dissonance"
-                                    n.extras["trigger_ts"] = self.loop.ts
-                        except Exception:
-                            pass
+                    # dissonance is the only kind reaching here; the old per-kind
+                    # urgency table (0.8) vs 0.75 gate was always-true bookkeeping
+                    # left over from the dispatcher. Cooldown above is the real gate.
+                    try:
+                        nid = scout_fn(
+                            self.graph, self.text_encoder, self.llm_gateway,
+                            self.substrate, self.loop.state,
+                        )
+                        if nid is not None:
+                            self._last_wave_probe_ts = self.loop.ts
+                            n = self.graph.get_node(nid)
+                            if n is not None:
+                                n.extras["trigger"] = "wave_dissonance"
+                                n.extras["trigger_ts"] = self.loop.ts
+                    except Exception:
+                        pass
 
             # Hebbian update — small lr + mean-centered (baseline) prevents
             # runaway. С raw outer(u,u) units c positive baseline 0.5 always
@@ -2197,7 +2189,6 @@ class Runtime:
         self.counter_wave.apply_signal(sig, self.substrate)
         # Exploration boost — perturb K coupling magnitude (Layer 4 spec).
         self.substrate.phase_dynamics.perturb_K(magnitude=0.2)
-        self.dispatcher.receive(sig)
         self._recent_interventions.append({
             "ts": ts,
             "kind": sig.kind,
@@ -3349,7 +3340,6 @@ class Runtime:
             "posteriors": posteriors_detail,
             "goals": goal_stats(self.graph),
             "interventions_by_kind": intv_counts,
-            "dispatcher_stats": self.dispatcher.stats(),
             "graph_size": sum(
                 1 for n in self.graph.nodes if n.scope == "graph"
             ),
@@ -3551,11 +3541,6 @@ class Runtime:
             items.append({
                 "ts": n.created_at, "kind": "node:" + n.type,
                 "id": n.id, "text": n.text[:120], "topic": n.topic,
-            })
-        for sig in self.dispatcher._recent_committed:
-            items.append({
-                "ts": sig.ts, "kind": "signal:" + sig.kind,
-                "urgency": sig.urgency, "source": sig.source,
             })
         for evt in self._recent_events:
             items.append({

@@ -189,11 +189,10 @@ def _regime(rt: "Runtime", ctx: dict) -> dict:
 
 
 def _subsystem_counts(rt: "Runtime", ctx: dict) -> dict:
-    """Graph / phase memory / dispatcher / counter-wave / HRV sim counts."""
+    """Graph / phase memory / counter-wave / HRV sim counts."""
     return {
         "graph_nodes": len(rt.graph.nodes),
         "phase_memory": len(rt.substrate.phase_memory),
-        "dispatcher_signals": rt.dispatcher.stats(),
         "counter_wave_active": rt.counter_wave.active_count,
         "hrv_sim_enabled": rt.hrv_sim.enabled,
         "hrv_buffer": len(rt.hrv_sim._rr_buffer),

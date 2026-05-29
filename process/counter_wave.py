@@ -14,7 +14,7 @@ import numpy as np
 from core.soul import Substrate
 from core.state_vector import AUX_AXES, CHEM_AXES, StateVector
 
-from .dispatcher import Signal
+from .generator import Signal
 
 
 _AXIS_ORDER = CHEM_AXES + AUX_AXES

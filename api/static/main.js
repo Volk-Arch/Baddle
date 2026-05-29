@@ -740,7 +740,7 @@ function renderState(s) {
   // #counts больше нет в UI (метрики переехали в Metrics tree) — guard.
   const countsEl = document.getElementById('counts');
   if (countsEl) countsEl.textContent =
-    `graph: ${s.graph_nodes} · phase mem: ${s.phase_memory} · dispatched: ${s.dispatcher_signals.committed_total} · cw active: ${s.counter_wave_active} ${hrvFlag}`;
+    `graph: ${s.graph_nodes} · phase mem: ${s.phase_memory} · cw active: ${s.counter_wave_active} ${hrvFlag}`;
 
   const hrvBtn = document.getElementById('hrv-sim-btn');
   if (hrvBtn) {
@@ -2009,13 +2009,10 @@ function renderMetrics(m, traj) {
   // Goal stats
   renderStatTiles('goal-stats-content', formatGoalStats(m.goals || {}));
 
-  // Interventions + dispatcher
+  // Interventions
   const intv = m.interventions_by_kind || {};
-  const disp = m.dispatcher_stats || {};
   const rows = [
     ...Object.entries(intv).map(([k, v]) => [`intervention: ${k}`, v]),
-    ['dispatcher committed', disp.committed_total || 0],
-    ...Object.entries(disp.by_kind || {}).map(([k, v]) => [`  ${k}`, v]),
     ['graph nodes (live)', m.graph_size],
   ];
   renderStatTiles('intv-stats-content', rows);
