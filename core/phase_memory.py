@@ -56,6 +56,7 @@ def adaptive_resonance_threshold(
     min_samples: int = _ADAPTIVE_MIN_SAMPLES,
     hard_floor: float = 0.0,
     robust: bool = False,
+    lower_tail: bool = False,
 ) -> float:
     """Substrate-relative cutoff via outlier criterion on candidate sims.
 
@@ -73,6 +74,11 @@ def adaptive_resonance_threshold(
         being dominated by it. Use для state-resonance probes where
         current substrate state often matches multiple past snaps strongly.
 
+    `lower_tail=True` flips к the NEGATIVE tail (`center − sigma_k·spread`) для
+    outlier-LOW detection (e.g. prospective-RPE «this felt-config tended к go
+    badly» fires the hub BEFORE acting). Returns −inf when under-sampled so
+    nothing fires; the absolute floor is the caller's separate check.
+
     Callers aware of substrate's chem state pass a modulated sigma_k (e.g.
     `2.0 · (1.5 − chem[1])` so high 5HT relaxes the bar, low tightens).
 
@@ -82,12 +88,16 @@ def adaptive_resonance_threshold(
     """
     arr = np.asarray(sims, dtype=float)
     if arr.size < min_samples:
-        return float(hard_floor)
+        return float("-inf") if lower_tail else float(hard_floor)
     if robust:
-        median = float(np.median(arr))
-        mad = float(np.median(np.abs(arr - median)))
-        return float(max(hard_floor, median + sigma_k * mad))
-    return float(max(hard_floor, arr.mean() + sigma_k * arr.std()))
+        center = float(np.median(arr))
+        spread = float(np.median(np.abs(arr - center)))
+    else:
+        center = float(arr.mean())
+        spread = float(arr.std())
+    if lower_tail:
+        return center - sigma_k * spread
+    return float(max(hard_floor, center + sigma_k * spread))
 
 
 def circular_similarity(a: np.ndarray, b: np.ndarray) -> float:

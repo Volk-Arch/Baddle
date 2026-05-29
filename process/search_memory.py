@@ -103,6 +103,47 @@ def _felt_view(ctx: dict) -> dict:
         return {}
 
 
+def score_state_resonant(
+    runtime: Any,
+    query: "Any",
+    weights: "Any",
+    exclude_sources: "set | None" = None,
+    min_age_seconds: "float | None" = None,
+) -> "list[tuple[float, object]]":
+    """Shared felt-moment scan: score every text + state-phase-stamped snapshot
+    by `phase_proximity(query, stored state_phases)`. Returns [(proximity, snap)]
+    sorted desc. Behind both the explicit pull (`state_resonant_memories`) and
+    the z-score emission (`spontaneous_recall`) — same scan, different post-proc.
+    `exclude_sources` / `min_age_seconds` are the spontaneous path's extra gates
+    (None = no gate, the pull path's default)."""
+    import numpy as np
+    from core.phase_memory import phase_proximity
+    memory = getattr(runtime.substrate, "phase_memory", None)
+    if memory is None or len(memory) == 0:
+        return []
+    now = float(getattr(runtime.loop, "ts", 0.0))
+    scored: list[tuple[float, object]] = []
+    for snap in memory._snapshots:
+        ctx = snap.context or {}
+        text = str(ctx.get("text", "")).strip()
+        if len(text) < 3:
+            continue
+        if exclude_sources and ctx.get("source") in exclude_sources:
+            continue
+        sig = ctx.get("state_phases")
+        if not sig:
+            continue
+        sig_arr = np.asarray(sig, dtype=float)
+        if sig_arr.shape != query.shape:
+            continue
+        if min_age_seconds is not None and (now - snap.ts) < min_age_seconds:
+            continue
+        prox = float(phase_proximity(query, sig_arr, weights=weights))
+        scored.append((prox, snap))
+    scored.sort(key=lambda x: x[0], reverse=True)
+    return scored
+
+
 def state_resonant_memories(runtime: Any, top_k: int = 3) -> list[dict]:
     """«What surfaces when I feel like NOW» — rank stored DIALOGUE snapshots by NATIVE
     `phase_proximity` between the substrate's CURRENT state-phase signature (body ⊕
@@ -111,7 +152,6 @@ def state_resonant_memories(runtime: Any, top_k: int = 3) -> list[dict]:
     wave path's native, RAG-impossible job. Affect (valence/arousal) weighted above
     body rhythm. Returns [{text, resonance, felt}] best-first (higher = closer)."""
     import numpy as np
-    from core.phase_memory import phase_proximity
     memory = getattr(runtime.substrate, "phase_memory", None)
     if memory is None or len(memory) == 0:
         return []
@@ -120,26 +160,16 @@ def state_resonant_memories(runtime: Any, top_k: int = 3) -> list[dict]:
     except Exception:
         return []
     weights = np.array([1.0, 1.0, 1.0, 2.0, 2.0])   # affect > body rhythm
-    scored: list[tuple[float, str, dict]] = []
-    for snap in memory._snapshots:
-        ctx = snap.context or {}
-        sig = ctx.get("state_phases")
-        text = str(ctx.get("text", "")).strip()
-        if not sig or len(text) < 3:
-            continue
-        sig_arr = np.asarray(sig, dtype=float)
-        if sig_arr.shape != now_sig.shape:
-            continue
-        res = float(phase_proximity(now_sig, sig_arr, weights=weights))
-        scored.append((res, text, _felt_view(ctx)))
-    scored.sort(key=lambda x: x[0], reverse=True)    # higher proximity = closer moment
+    scored = score_state_resonant(runtime, now_sig, weights)
     out: list[dict] = []
     seen: set[str] = set()
-    for res, text, felt in scored:
+    for res, snap in scored:
+        ctx = snap.context or {}
+        text = str(ctx.get("text", "")).strip()
         if text.lower() in seen:
             continue
         seen.add(text.lower())
-        out.append({"text": text[:200], "resonance": round(res, 3), "felt": felt})
+        out.append({"text": text[:200], "resonance": round(res, 3), "felt": _felt_view(ctx)})
         if len(out) >= top_k:
             break
     return out

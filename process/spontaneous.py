@@ -85,24 +85,13 @@ def spontaneous_recall(
                 > duplicate_threshold:
             return None
 
-    # Score every text-bound state-stamped snapshot. min_age skips «just-
-    # arrived» (don't immediately recall what was just stored).
-    scored: list[tuple[float, "PhaseSnapshot"]] = []
-    for snap in memory._snapshots:
-        ctx = snap.context or {}
-        text = str(ctx.get("text", "")).strip()
-        if not text or ctx.get("source") in exclude_sources:
-            continue
-        sig = ctx.get("state_phases")
-        if not sig:
-            continue
-        sig_arr = np.asarray(sig, dtype=float)
-        if sig_arr.shape != query.shape:
-            continue
-        if min_age_seconds is not None and (now - snap.ts) < min_age_seconds:
-            continue
-        prox = float(phase_proximity(query, sig_arr, weights=_STATE_WEIGHTS))
-        scored.append((prox, snap))
+    # Score every text-bound state-stamped snapshot (shared scan; min_age skips
+    # «just-arrived» entries, exclude_sources drops own voice frames).
+    from process.search_memory import score_state_resonant
+    scored = score_state_resonant(
+        runtime, query, _STATE_WEIGHTS,
+        exclude_sources=exclude_sources, min_age_seconds=min_age_seconds,
+    )
 
     if len(scored) < 3:
         return None  # need enough rest для statistically meaningful z

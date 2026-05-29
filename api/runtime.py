@@ -1056,7 +1056,6 @@ class Runtime:
 
         Gated by warmup + interval + minimum action_log size.
         """
-        import numpy as _np
         if self.loop.tick_count < self.loop._SELF_RPE_WARMUP_TICKS:
             return
         if (self.loop.tick_count
@@ -1091,8 +1090,10 @@ class Runtime:
         # Substrate-relative negative outlier: prospective_rpe значимо ниже
         # substrate's rolling expectation. Absolute floor (-0.1) keeps
         # paradigm honest — small fluctuations don't fire.
-        arr = _np.asarray(self._prospective_rpe_history, dtype=float)
-        threshold = float(arr.mean() - 2.0 * arr.std())
+        from core.phase_memory import adaptive_resonance_threshold
+        threshold = adaptive_resonance_threshold(
+            self._prospective_rpe_history, sigma_k=2.0, lower_tail=True,
+        )
         if prospective_rpe < threshold and prospective_rpe < -0.1:
             try:
                 self.substrate.locus_coeruleus.trigger(
