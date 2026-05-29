@@ -68,44 +68,6 @@ def beta_update(
     return round(alpha, 2), round(beta, 2)
 
 
-def d_from_relation(relation: str, strength: float) -> float:
-    """Map (relation, strength) → distinct distance d ∈ [0, 1].
-
-    Anchored at neutral d=0.5 (no movement) when strength=0 and pulled
-    к the extreme when strength=1. Symmetric around the neutral point:
-      supports    str=0 → d=0.5 (no pull) · str=1 → d=0 (pull к 1.0)
-      contradicts str=0 → d=0.5 (no pull) · str=1 → d=1 (pull к 0.0)
-      other            → d=0.5
-
-    Bug fixed 2026-05-18: previously `d = 1 − s` (supports) gave
-    counter-intuitive «small supports → conf drops below 0.5» — а
-    weak-but-positive lean would PULL confidence away от 1.0. New
-    semantic: strength is intensity, sign comes от the relation.
-    """
-    s = max(0.0, min(1.0, float(strength)))
-    if relation == "supports":
-        return 0.5 * (1.0 - s)
-    if relation == "contradicts":
-        return 0.5 + 0.5 * s
-    return 0.5
-
-
-def bayesian_update_distinct(
-    prior: float, d: float, gamma: float = 0.5,
-) -> float:
-    """Scalar Bayesian update от distance d ∈ [0, 1].
-
-    γ-gating: posterior pulls к target=(1-d) с weight gamma.
-    γ ∈ [0,1]; в v1 derived от neuro.gamma, для v2 substrate parameter.
-    """
-    prior = max(0.0, min(1.0, float(prior)))
-    d = max(0.0, min(1.0, float(d)))
-    gamma = max(0.0, min(1.0, float(gamma)))
-    target = 1.0 - d
-    posterior = prior * (1.0 - gamma) + target * gamma
-    return max(0.0, min(1.0, posterior))
-
-
 # ── Cosine similarity ─────────────────────────────────────────────────────
 
 
@@ -328,15 +290,16 @@ class ActionGraph:
         node_id: int,
         supports: bool,
         strength: float = 1.0,
-        gamma: float = 0.5,
     ) -> bool:
-        """Apply Beta posterior update + scalar Bayesian update on confidence."""
+        """Update the node's Beta(alpha, beta) posterior + sync `confidence` to
+        its mean. `confidence` IS the Beta posterior mean alpha/(alpha+beta) — a
+        real evidence-accumulating belief, NOT the old γ-blend-toward-target
+        (order-dependent + saturating, «Bayesian» in name only). One channel now."""
         node = self.get_node(node_id)
         if node is None:
             return False
         node.alpha, node.beta = beta_update(node.alpha, node.beta, supports, strength)
-        d = d_from_relation("supports" if supports else "contradicts", strength)
-        node.confidence = round(bayesian_update_distinct(node.confidence, d, gamma), 3)
+        node.confidence = round(node.alpha / (node.alpha + node.beta), 3)
         return True
 
     def confidence_ci(self, node_id: int) -> dict | None:
@@ -352,7 +315,6 @@ class ActionGraph:
         evidence_id: int,
         supports: bool,
         strength: float = 1.0,
-        gamma: float = 0.5,
     ) -> bool:
         """Attach an evidence node к hypothesis + refine its Bayesian belief.
 
@@ -374,9 +336,7 @@ class ActionGraph:
         relation = "supports" if supports else "contradicts"
         self.add_edge(hypothesis_id, evidence_id, relation)
         self.add_edge(evidence_id, hypothesis_id, "evidence_for")
-        self.bayes_update(
-            hypothesis_id, supports, strength=strength, gamma=gamma,
-        )
+        self.bayes_update(hypothesis_id, supports, strength=strength)
         return True
 
     # ── Action lifecycle ──────────────────────────────────────────────────

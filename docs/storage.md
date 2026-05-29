@@ -59,8 +59,8 @@ graphs/
 
 **Node fields (per-node JSON):**
 - `id`, `text`, `embedding`, `topic`, `type`, `depth`, `entropy`, `rendered`, `created_at`, `last_accessed` — base.
-- `confidence ∈ [0, 1]` — authoritative scalar (mean), управляется `_bayesian_update_distinct` + γ + RPE.
-- `alpha`, `beta` — Beta-prior sidecar accumulator (initial total=4 → растёт с каждым `_bump_evidence`). Total = alpha+beta = накопленный evidence weight.
+- `confidence ∈ [0, 1]` — the Beta posterior MEAN `alpha/(alpha+beta)`, synced by `bayes_update` / `bump_evidence`. (Was a γ-blend-to-target EMA — order-dependent, «Bayesian» in name only; replaced 2026-05-29, one channel now.)
+- `alpha`, `beta` — the Beta(α, β) posterior itself (initial total=4 → растёт с каждым `bump_evidence`); `confidence` = its mean, `confidence_ci` = its 95% interval.
 - `confidence_total`, `confidence_ci` — cached derivatives `[ci_lower, ci_upper]` для UI без recompute.
 - Action-Memory only (`type=action/outcome`): `actor`, `action_kind`, `context`, `closed`, `outcome_idx`, `linked_action_idx`, `delta_sync_error`, `user_reaction`, `latency_s`.
 - Evidence only: `evidence_relation`, `evidence_strength`, `evidence_target`.
