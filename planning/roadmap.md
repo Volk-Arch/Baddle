@@ -100,10 +100,6 @@ Smaller open fixes the 13-question audit surfaced:
       `store_memory=False` (api/runtime.py); mic audio modulates cortex one tick
       then vanishes. Fix: honour the dead flag → audio recallable via existing
       machinery (~1 line). Couples with Q10.
-- [ ] **Q4 — recovery arms dangling** — `mood_recovery` is a no-op for chem
-      (emits SSE, hopes user replies); `perturb_chem` (basin escape) keys off
-      phase-novelty, not low-5HT distress. Fix: wire distress → perturb. (Felt-
-      sense's burnout→DA partly covers the long-term side.)
 - [ ] **Q10 — replay is body-only (N=3)** — `wave_replay` doesn't replay the
       cortical/phonemic field, so audio/phonemic never consolidates. Do after
       Q1 stores audio. (Replay itself works — REM-driven.)
