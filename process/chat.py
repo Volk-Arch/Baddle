@@ -193,7 +193,11 @@ def wave_walk(
     for _step in range(n_steps):
         # Scan text-bound — circular_similarity на 8-d text encoding.
         # Skip polluted («(N.NN) ...») entries.
-        best_sim = -1.0      # effective sim AFTER lateral inhibition
+        # Init 0.0 (not -1): a fully-inhibited candidate (effective == 0 — an
+        # exact duplicate-phase of one already chosen) must NOT win. Together с
+        # chosen_ids this kills both repeat modes: same snap (id) AND a distinct
+        # snap with identical phases (same text re-ingested). Empty → break.
+        best_sim = 0.0       # effective sim AFTER lateral inhibition
         best_snap = None
         best_raw_sim = -1.0  # untouched sim для chain payload
         for snap in memory._snapshots:
