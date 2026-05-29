@@ -2498,8 +2498,11 @@ class Runtime:
 
     def _4f_under_stress(self) -> tuple[bool, float, str | None]:
         """Returns (is_stressed, severity, dominant_named_state). Stress =
-        named_state proximity к overload OR burnout above threshold, OR
-        sync_regime ∈ {PROTECT, REST} (substrate defending / resting)."""
+        named_state proximity к overload OR burnout above threshold.
+
+        (Dropped the `sync_regime ∈ {PROTECT,REST}` arm: PROTECT just re-derives
+        overload/burnout from named_state — the proximity check already catches
+        it — and REST meant «quietly resting», which is the opposite of stressed.)"""
         try:
             prox = self._smoothed_named_state_proximities()
         except Exception:
@@ -2507,11 +2510,7 @@ class Runtime:
         overload = float(prox.get("overload", 0.0))
         burnout = float(prox.get("burnout", 0.0))
         severity = max(overload, burnout)
-        regime = self._current_sync_regime()
-        stressed = (
-            severity >= self._4F_STRESS_THRESHOLD
-            or regime in ("PROTECT", "REST")
-        )
+        stressed = severity >= self._4F_STRESS_THRESHOLD
         dominant = (
             "burnout" if burnout >= overload and burnout > 0 else
             "overload" if overload > 0 else None

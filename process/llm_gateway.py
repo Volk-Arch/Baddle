@@ -38,6 +38,7 @@ from core.projections import (
     substrate_llm_params,
 )
 from core.soul import Substrate
+from process.chat import is_text_polluted
 from core.state_vector import StateVector
 from memory.graph import ActionGraph
 
@@ -460,22 +461,22 @@ def build_state_prefix(
     return " · ".join(parts)
 
 
-def _wave_resonance_lines(
+def _resonant_snaps(
     user_message: str,
     runtime: Any,
     substrate: Substrate,
     text_encoder: TextEncoder,
-    top_k: int = 3,
-) -> list[str]:
-    """Encode user_message → phase pattern; retrieve resonant phase_memory.
+) -> "list[tuple[float, object]]":
+    """Shared text-resonance retrieval — encode the message, scan text-bound
+    phase_memory snaps, score by circular_similarity, keep substrate-relative
+    outliers (mean + 2σ), sort desc. Returns [(sim, snap)].
 
-    Это «волновой ответ» — что substrate помнит при этом стимуле. Surfaced
-    к LLM context как hint. Returns formatted lines или empty list.
-
-    Encoding: user text → 3-phase body-analogue via PhaseTextAdapter, joined
-    с current timewaves для match phase_memory snapshot shape (6 elements).
-    Retrieval: V1 circular_similarity + substrate-relative adaptive cutoff
-    (`mean + 2σ` outlier criterion on candidate distribution).
+    The single retrieval body behind the two formatters below
+    (`_wave_resonance_lines` → bullets + dialog-RPE refs;
+    `wave_resonance_lines_with_phases` → structured dicts). Pre-filter keeps
+    only text-bound snaps whose phase dim matches the query (skips audio /
+    body+tw / old-dim snaps); without it the 1000s of auto-observer snaps eat
+    the top-K budget.
     """
     from core.phase_memory import adaptive_resonance_threshold, circular_similarity
 
@@ -496,31 +497,44 @@ def _wave_resonance_lines(
     except Exception:
         return []
 
-    now = float(getattr(runtime.loop, "ts", 0.0))
-    # Pre-filter text-bound snapshots; sim на first 3 dims (text only —
-    # skip timewaves drift). Without pre-filter, auto-observer snapshots
-    # (no text, 1000s of them) eat top-K budget and text-bound buried.
-    # Without text-only dims, hourly circadian drift erodes matches.
     scored: list[tuple[float, object]] = []
     for snap in memory._snapshots:
         ctx = snap.context or {}
         text = ctx.get("text")
-        if not text or _text_polluted(text):
+        if not text or is_text_polluted(text):
             continue
         snap_phases = np.asarray(snap.phases, dtype=float)
-        # Match the QUERY's dimension (TEXT_PHASE_DIM); skip otherwise-shaped
-        # snapshots (audio, body+tw, old-dim text from before a clean-start change).
         if snap_phases.shape[0] != text_phases.shape[0]:
             continue
         sim = float(circular_similarity(text_phases, snap_phases))
         scored.append((sim, snap))
 
     if scored:
-        # Substrate-relative cutoff — mean + 2σ outlier criterion.
         sims = np.array([s[0] for s in scored], dtype=float)
         effective_min = adaptive_resonance_threshold(sims)
         scored = [(sim, snap) for (sim, snap) in scored if sim >= effective_min]
     scored.sort(key=lambda x: x[0], reverse=True)
+    return scored
+
+
+def _wave_resonance_lines(
+    user_message: str,
+    runtime: Any,
+    substrate: Substrate,
+    text_encoder: TextEncoder,
+    top_k: int = 3,
+) -> list[str]:
+    """Encode user_message → phase pattern; retrieve resonant phase_memory.
+
+    Это «волновой ответ» — что substrate помнит при этом стимуле. Surfaced
+    к LLM context как hint. Returns formatted lines или empty list.
+
+    Encoding: user text → 3-phase body-analogue via PhaseTextAdapter, joined
+    с current timewaves для match phase_memory snapshot shape (6 elements).
+    Retrieval: V1 circular_similarity + substrate-relative adaptive cutoff
+    (`mean + 2σ` outlier criterion on candidate distribution).
+    """
+    scored = _resonant_snaps(user_message, runtime, substrate, text_encoder)
 
     lines: list[str] = []
     chosen_refs: list = []     # exposed для dialog RPE LTP/LTD
@@ -655,7 +669,7 @@ def state_resonance_lines(
         if len(text) < 3:
             continue
         text_lower = text.lower()
-        if text_lower in seen or _text_polluted(text):
+        if text_lower in seen or is_text_polluted(text):
             continue
         seen.add(text_lower)
         suffix = ""
@@ -675,18 +689,6 @@ def state_resonance_lines(
     return lines
 
 
-def _text_polluted(text: str) -> bool:
-    """Reject similarity-prefix leaks + non-answer placeholders («…тишина…»).
-    Mirrors process.chat.is_text_polluted."""
-    if not text:
-        return True
-    import re as _re
-    s = text.strip()
-    if _re.match(r'^\s*\(\d+(\.\d+)?\)', s):
-        return True
-    return s.lower().lstrip("…. ").startswith("тишина")
-
-
 def wave_resonance_lines_with_phases(
     user_message: str,
     runtime: Any,
@@ -699,46 +701,8 @@ def wave_resonance_lines_with_phases(
     client speech synthesis: каждая stored phase pattern становится
     substrate's «голос» (pent tonal phrase), text displayed synchronously.
     """
-    from core.phase_memory import adaptive_resonance_threshold, circular_similarity
-
-    memory = getattr(substrate, "phase_memory", None)
-    if memory is None or len(memory) < 3:
-        return []
-
-    try:
-        adapter = getattr(runtime, "_resonance_text_adapter", None)
-        if adapter is None:
-            from adapters.phase_text import PhaseTextAdapter, TEXT_PHASE_DIM
-            # Higher-d text phases (TEXT_PHASE_DIM). Same projection_seed as the
-            # storage path so query & stored phases lie on the same basis.
-            adapter = PhaseTextAdapter(n_phases=TEXT_PHASE_DIM, projection_seed=42)
-            runtime._resonance_text_adapter = adapter
-        text_phases = adapter.encode(user_message, text_encoder)
-        text_phases = np.asarray(text_phases, dtype=float) % (2 * np.pi)
-    except Exception:
-        return []
-
+    scored = _resonant_snaps(user_message, runtime, substrate, text_encoder)
     now = float(getattr(runtime.loop, "ts", 0.0))
-    scored: list[tuple[float, object]] = []
-    for snap in memory._snapshots:
-        ctx = snap.context or {}
-        text = ctx.get("text")
-        if not text or _text_polluted(text):
-            continue
-        snap_phases = np.asarray(snap.phases, dtype=float)
-        # Match the QUERY's dimension (TEXT_PHASE_DIM); skip otherwise-shaped
-        # snapshots (audio, body+tw, old-dim text from before a clean-start change).
-        if snap_phases.shape[0] != text_phases.shape[0]:
-            continue
-        sim = float(circular_similarity(text_phases, snap_phases))
-        scored.append((sim, snap))
-
-    if scored:
-        # Substrate-relative cutoff — mean + 2σ outlier criterion.
-        sims = np.array([s[0] for s in scored], dtype=float)
-        effective_min = adaptive_resonance_threshold(sims)
-        scored = [(sim, snap) for (sim, snap) in scored if sim >= effective_min]
-    scored.sort(key=lambda x: x[0], reverse=True)
 
     out: list[dict] = []
     seen_texts: set[str] = set()
