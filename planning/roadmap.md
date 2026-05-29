@@ -100,17 +100,6 @@ Smaller open fixes the 13-question audit surfaced:
       `store_memory=False` (api/runtime.py); mic audio modulates cortex one tick
       then vanishes. Fix: honour the dead flag → audio recallable via existing
       machinery (~1 line). Couples with Q10.
-- [ ] **Q2 — own breath/heart not in the waves** — `bio_rhythm` (projections)
-      is a READOUT (hr/breath from NE); the Kuramoto `body[0]=breath`/`[1]=hr`
-      run on random omega (or sensor). Fix: pace omega from bio_rhythm so the
-      displayed breath IS the wave breath. New feedback loop — preview-verify.
-- [ ] **Q3a — graph "Bayes" is ad-hoc** — `Node.confidence` is an EMA-to-target
-      mislabeled Bayesian; the correct Beta sidecar (α/β) is computed but unused.
-      Fix: `confidence = α/(α+β)`, drop `bayesian_update_distinct` + 2 magic
-      params (~−35 LoC). LITMUS+.
-- [ ] **Q3b — Friston loop half-closed** — per-tick self-prediction PE only
-      triggers arousal; the model updates only on sparse task-failure absorb.
-      Fix: on per-tick PE outlier, absorb on the surprised axes (~3 LoC).
 - [ ] **Q4 — recovery arms dangling** — `mood_recovery` is a no-op for chem
       (emits SSE, hopes user replies); `perturb_chem` (basin escape) keys off
       phase-novelty, not low-5HT distress. Fix: wire distress → perturb. (Felt-
