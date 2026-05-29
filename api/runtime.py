@@ -1443,19 +1443,12 @@ class Runtime:
         address, so «when I felt like this» includes how depleted / in-control I
         felt, not just valence. Same space store↔query (both call this)."""
         import numpy as _np
+        from core.self_signature import affect_phase
         st = self.loop.state
-        val = max(-1.0, min(1.0, float(st.aux[0])))        # valence ∈ [-1,1]
-        agency = max(-1.0, min(1.0, float(st.aux[1])))     # agency  ∈ [-1,1]
-        burnout = max(0.0, min(1.0, float(st.aux[2])))     # burnout ∈ [0,1]
-        aro = max(-1.0, min(1.0, (float(st.chem[2]) - 0.5) * 2.0))
         body = _np.asarray(st.body, dtype=float)[:3]
-        affect = _np.array([
-            (val + 1.0) * _np.pi,
-            (aro + 1.0) * _np.pi,
-            (agency + 1.0) * _np.pi,
-            burnout * 2.0 * _np.pi,
-        ])
-        return _np.concatenate([body, affect]) % (2 * _np.pi)
+        # affect = valence/arousal/agency/burnout as phases (shared with the
+        # self-signature — one mapping, one phase space).
+        return _np.concatenate([body, affect_phase(st.chem, st.aux)]) % (2 * _np.pi)
 
     def feed_audio(self, waveform: "np.ndarray", store_memory: bool = False) -> dict:
         """Audio path — waveform → cochlear → cortical phonemic slots.

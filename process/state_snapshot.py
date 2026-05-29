@@ -90,6 +90,10 @@ def _kinematic(rt: "Runtime", ctx: dict) -> dict:
         "ts": rt.loop.ts,
         "chem": [float(v) for v in rt.loop.state.chem],
         "aux": [float(v) for v in rt.loop.state.aux],
+        "self_recognition": round(
+            float(getattr(rt.loop, "_last_self_recognition", 0.0)), 4,
+        ),
+        "self_signature": [float(v) for v in rt.substrate.self_signature],
         "body": [float(v) for v in ctx["body"]],
         "coherence_R": ctx["coh_R"],
         "distinctness": ctx["dist"],

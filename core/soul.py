@@ -29,7 +29,7 @@ from .timewaves import TimeWaves
 from .wave_observer import WaveObserver
 
 
-SOUL_VERSION = "0.9"  # bumped — felt-sense (3-D interoceptive aux) replaces valence scalar
+SOUL_VERSION = "0.10"  # bumped — self-signature (lifetime invariant self) added
 
 
 @dataclass
@@ -62,6 +62,13 @@ class Substrate:
     felt_precision: np.ndarray = field(
         default_factory=lambda: np.full(3, float(CLT_MIN_EVIDENCE))
     )
+    # Self-signature — lifetime-cumulative invariant self (core/self_signature.py):
+    # the 4-d affective phase-state baddle characteristically occupies. NO decay —
+    # the cumulative mean IS the invariant identity («я существую»), distinct from
+    # the ~4h-decaying felt-sense (mood). All computed on baddle; the user never
+    # enters it. `self_signature_n` = observation count (the running-mean gain).
+    self_signature: np.ndarray = field(default_factory=lambda: np.zeros(4))
+    self_signature_n: float = 0.0
     # Biological RPE — task outcome's prediction error pushes chem[0]
     # (DA gain), not a separate scalar. Substrate's chem[1] (5HT hyst)
     # IS the «expected confidence» — read it от state.chem[1]. After
@@ -161,6 +168,8 @@ class Substrate:
             "energy": self.energy,
             "felt": self.felt.tolist(),
             "felt_precision": self.felt_precision.tolist(),
+            "self_signature": self.self_signature.tolist(),
+            "self_signature_n": float(self.self_signature_n),
             "assertiveness": self.assertiveness,
             "surface_state_to_llm": self.surface_state_to_llm,
         }
@@ -196,6 +205,10 @@ class Substrate:
                 d.get("felt_precision", [float(CLT_MIN_EVIDENCE)] * 3),
                 dtype=float,
             ),
+            self_signature=np.asarray(
+                d.get("self_signature", [0.0, 0.0, 0.0, 0.0]), dtype=float,
+            ),
+            self_signature_n=float(d.get("self_signature_n", 0.0)),
             assertiveness=float(d.get("assertiveness", 0.5)),
             surface_state_to_llm=bool(d.get("surface_state_to_llm", False)),
         )

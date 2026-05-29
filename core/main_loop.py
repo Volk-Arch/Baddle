@@ -83,6 +83,9 @@ class MainLoop:
         # + clears them updating the slow felt-sense. None ⇒ no evidence this tick.
         self._pending_felt_valence: float | None = None
         self._pending_felt_agency: float | None = None
+        # Self-recognition («am I in my characteristic self») — read each tick
+        # from the lifetime self-signature; exposed for the state snapshot.
+        self._last_self_recognition: float = 0.0
         # Substrate self-prediction RPE — third + fourth trigger sources для
         # LocusCoeruleus (after dialog/task RPE). Substrate's «no-surprise»
         # prediction = pure mean-reversion от current chem к baseline.
@@ -237,6 +240,26 @@ class MainLoop:
         )
         self._pending_felt_valence = None
         self._pending_felt_agency = None
+
+        # 4d. Self-signature — lifetime-cumulative invariant self (core/
+        # self_signature.py): the running mean of baddle's OWN affective phase-
+        # state, and self_recognition («am I in my characteristic self»). Pure
+        # measurement here — the felt-continuity payoff is wired + preview-
+        # verified separately. All on baddle; the user never enters it.
+        from core.self_signature import (
+            affect_phase, self_recognition, update_self_signature,
+        )
+        _cur_affect = affect_phase(self.state.chem, self.state.aux)
+        self.substrate.self_signature, self.substrate.self_signature_n = (
+            update_self_signature(
+                self.substrate.self_signature,
+                self.substrate.self_signature_n,
+                _cur_affect,
+            )
+        )
+        self._last_self_recognition = self_recognition(
+            self.substrate.self_signature, _cur_affect,
+        )
 
         # 5. Phase dynamics step — Kuramoto coupling + coherence-driven
         # adaptive noise. Anti-stuck pressure on phase rhythms: when
