@@ -301,6 +301,34 @@ def wave_walk(
     return chain
 
 
+def _recall_is_confident(rt: "Runtime", chain: list[dict]) -> bool:
+    """Substrate-relative recall confidence — is THIS recall outlier-strong FOR
+    the substrate? The substrate answers from its own memory (skipping the LLM)
+    only when the wave_walk chain's top resonance exceeds its OWN recent recall
+    distribution (`mean + 2σ` via adaptive_resonance_threshold — no magic floor).
+    Cold/sparse history → not confident → consult System 2. Emergent: a fresh
+    substrate always consults; a mature one trusts its strong recognitions.
+    """
+    if not chain:
+        return False
+    import numpy as _np
+    from core.phase_memory import adaptive_resonance_threshold
+    top_sim = max(float(it.get("similarity", 0.0)) for it in chain)
+    hist = getattr(rt, "_recall_top_sim_history", None)
+    if hist is None:
+        hist = []
+        rt._recall_top_sim_history = hist
+    hist.append(top_sim)
+    if len(hist) > 100:
+        hist.pop(0)
+    if len(hist) < 30:          # need a distribution first (cold-start → LLM)
+        return False
+    threshold = adaptive_resonance_threshold(
+        _np.asarray(hist, dtype=float), sigma_k=2.0, min_samples=30,
+    )
+    return threshold > 0 and top_sim >= threshold
+
+
 def execute(
     rt: "Runtime",
     text: str,
@@ -556,12 +584,23 @@ def execute(
     except Exception:
         pass  # fall through к normal chat if intent routing fails
 
-    # ──── Wave-only mode: substrate quotes itself, без LLM ──────────
-    # Single wave walk — chained retrieval. Substrate's body drifts
-    # через text-bound phase space, each step pulls toward closest
-    # memory от current position. Continuous (not discrete branches).
-    # Global server-side flag override — toggle через /api/wave-mode.
-    if wave_only or getattr(rt, "wave_only_global", False):
+    # ──── Substrate self-recall (pre-cognition) — decides what to say ──────
+    # The substrate walks its own text-bound phase space FIRST and forms an
+    # answer from memory BEFORE deciding whether to consult System 2 (the LLM).
+    # If this recall is outlier-strong FOR the substrate (substrate-relative
+    # confidence, _recall_is_confident — no magic floor) it answers from itself
+    # and skips the LLM: «substrate decides what to say», a Libet-style content
+    # commitment formed before the verbal layer. Otherwise it escalates to the
+    # LLM. Recall runs BEFORE ingesting this turn → genuine past, not an echo of
+    # the just-said message. The explicit wave_only flag forces the wave answer.
+    try:
+        _self_chain = wave_walk(rt, text, n_steps=3)
+    except Exception:
+        _self_chain = []
+    _explicit_wave = bool(wave_only or getattr(rt, "wave_only_global", False))
+    _confident = _explicit_wave or _recall_is_confident(rt, _self_chain)
+
+    if _confident:
         user_nid = -1
         try:
             user_nid = rt.text_encoder.to_graph_node(
@@ -579,13 +618,14 @@ def execute(
             ingest_text_to_wave(rt, text, source="user_message")
         except Exception:
             pass
-        try:
-            chain = wave_walk(rt, text, n_steps=3)
-        except Exception:
-            chain = []
+        chain = _self_chain  # recall already ran above (pre-ingest)
 
         if chain:
-            response_text = "\n".join(f"  • {it['text']}" for it in chain)
+            # Marker only when the substrate CHOSE this itself (not the explicit
+            # wave_only flag): transparent «I recognised this, answered from
+            # memory» vs a forced wave reply.
+            marker = "" if _explicit_wave else "◊ срезонировало — отвечаю из памяти\n\n"
+            response_text = marker + "\n".join(f"  • {it['text']}" for it in chain)
         else:
             response_text = "…тишина… (substrate не помнит ничего похожего)"
         # Persist wave-walk output as wave_response node так chat-thread
