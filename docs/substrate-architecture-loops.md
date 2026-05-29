@@ -51,7 +51,6 @@ recall mechanisms.
 | HRV (RR readings) | `body[0]` breath + `body[1]` hr + posteriors | `main_loop._inject_hrv_phases` |
 | Time waves | Chem baseline modulation + cortex time slots | `diffusion_dynamics.autonomous_baseline` |
 | Energy reservoir | Chem baseline offset (tired→damping) | `diffusion_dynamics.energy_baseline_offset` |
-| Counter wave | bias_force в Langevin step | `process/counter_wave.py` |
 | LocusCoeruleus hub | forcing term в Kuramoto step | `phase_dynamics.step(forcing=...)` |
 | RAG retrieval | Cortex RAG slot + LLM prompt context | `chat.py + llm_gateway` (F11 shared) |
 

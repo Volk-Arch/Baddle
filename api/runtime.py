@@ -34,9 +34,7 @@ from core.wave_bridge import (
     WaveBridge, query_action_graph, query_phase_memory, query_timewaves,
 )
 from memory.graph import ActionGraph
-from process.counter_wave import CounterWaveLayer
 from process.curiosity import CuriosityState
-from process.generator import Generator, Signal
 from process.llm_gateway import LLMConfig, LLMGateway
 from process.book_ingest import ingest_text as _ingest_text_fn
 from process.capacity_policy import get_policy, policy_max_iter
@@ -306,8 +304,6 @@ class Runtime:
             )
         else:
             self.text_encoder = TextEncoder()  # lazy model load
-        self.counter_wave = CounterWaveLayer()
-        self.generator = Generator()
         # Phase signature universal address space — cross-subsystem coherence
         # query (per wave-paradigm.md § «Phase signature as universal address
         # space»). Sources registered после substrate ready (phase_memory +
@@ -350,7 +346,6 @@ class Runtime:
         self.loop = MainLoop(
             substrate=self.substrate,
             sensor_stream=self.sensor_stream,
-            counter_wave_layer=self.counter_wave,
             enable_hrv_path_a=True,
         )
         self.hrv_sim = HRVSimulator(self.sensor_stream)
@@ -1737,40 +1732,13 @@ class Runtime:
                 self._apply_cortical_tone()
             except Exception:
                 pass
-            bias_force = self.counter_wave.bias_offset()
-            predicted = self.generator.predict_next(
-                self.loop.state, self.substrate.posteriors,
-                gamma=self.loop.gamma, bias_force=bias_force, dt=0.05,
-            )
             result = self.loop.tick(dt=0.05)
-            _, pe_mag = self.generator.compute_pe(predicted, self.loop.state)
-            interventions = self.generator.update(pe_mag, ts=self.loop.ts)
-            for sig in interventions:
-                # G1 counter_wave — bias offset
-                self.counter_wave.apply_signal(sig, self.substrate)
-                # G8 novelty — stuck-state escape: shake BOTH the phase field
-                # (perturb_K) AND the chem axes (perturb_chem annealing kick),
-                # so a detected chem attractor (e.g. low-5HT basin) breaks too.
-                if sig.kind == "novelty":
-                    self.substrate.phase_dynamics.perturb_K(magnitude=0.1)
-                    from core.diffusion_dynamics import perturb_chem
-                    perturb_chem(self.loop.state)
-                self._recent_interventions.append({
-                    "ts": sig.ts, "kind": sig.kind, "urgency": sig.urgency,
-                    "source": sig.source,
-                })
-                self._emit_event("intervention", {
-                    "intervention_kind": sig.kind,
-                    "urgency": float(sig.urgency),
-                    "loop_ts": float(sig.ts),
-                    "source": sig.source,
-                })
-                # System 1 — Generator intervention (cheap automatic)
-                self._record_s1(f"intervention:{sig.kind}")
-                # Episodic log — substrate took an action this tick
-                self._record_action(f"intervention:{sig.kind}")
 
-            # Divergence → force convergence (symmetric to the G8 novelty noise):
+            # Divergence → force convergence (anti-attractor escape now rides the
+            # substrate's own dynamics — locus_coeruleus hub-reset on self-RPE +
+            # SDE inhibition gradient + _adaptive_sigma_phase anti-lock — so the
+            # explicit PE→counter_wave/novelty layer was dropped; this cone-collapse
+            # guard is the remaining structural convergence pressure):
             # the cone won't collapse → tighten Kuramoto coupling so phases pull
             # together. Own cooldown; pairs homeostatically with
             # _adaptive_sigma_phase (loosens an over-lock). Two triggers:
@@ -1945,7 +1913,8 @@ class Runtime:
                 "coherence": float(coh),
                 "distinctness": float(distinctness(self.loop.state.body)),
                 "named_state": named_state(self.loop.state),
-                "pe": pe_mag,
+                "pe": (self.loop._self_rpe_history[-1]
+                       if self.loop._self_rpe_history else 0.0),
                 "valence": float(self.loop.state.aux[0]),
                 "F": F,
                 # Autonomous-life Layers 2+3 — для auto_life_trajectory
@@ -2165,48 +2134,36 @@ class Runtime:
         return ok
 
     def _fire_outcome_miss_disruption(self, goal_id: int) -> None:
-        """Layer 4 trigger: missed goal → exploration boost (perturb K +
-        counter_wave + SSE), tagged source='outcome_miss' + goal_id.
+        """Layer 4 trigger: missed goal → exploration boost (perturb K),
+        tagged source='outcome_miss' + goal_id.
 
-        Per wave-paradigm.md § Layer 4 «exploration_drive += boost». Inlined
-        в c.6 — earlier ship dispatched через `StuckPatternDetector.force_fire`
-        (Layer 3 machinery, retired). Subtractive paradigm: no need для
-        stuck-pattern accumulator; outcome miss IS the trigger.
+        Per wave-paradigm.md § Layer 4 «exploration_drive += boost». The K
+        perturbation IS the escape — the substrate then re-settles via its own
+        dynamics. (The old counter_wave bias layer was dropped in the PE-cluster
+        collapse; hub-reset + SDE inhibition gradient carry anti-attractor
+        pressure now.)
         """
         ts = self.loop.ts
-        sig = Signal(
-            kind="novelty",
-            ts=ts,
-            urgency=0.85,
-            context={
-                "reason": "outcome_miss",
-                "goal_id": goal_id,
-                "layer": 4,
-                "forced": True,
-            },
-            source="outcome_miss",
-        )
-        self.counter_wave.apply_signal(sig, self.substrate)
         # Exploration boost — perturb K coupling magnitude (Layer 4 spec).
         self.substrate.phase_dynamics.perturb_K(magnitude=0.2)
         self._recent_interventions.append({
             "ts": ts,
-            "kind": sig.kind,
-            "urgency": sig.urgency,
+            "kind": "novelty",
+            "urgency": 0.85,
             "reason": "outcome_miss",
             "source": "outcome_miss",
             "goal_id": goal_id,
         })
         self._emit_event("intervention", {
-            "intervention_kind": sig.kind,
-            "urgency": float(sig.urgency),
+            "intervention_kind": "novelty",
+            "urgency": 0.85,
             "loop_ts": float(ts),
             "source": "outcome_miss",
             "reason": "outcome_miss",
             "goal_id": goal_id,
         })
         # System 1 — Layer 4 outcome-driven exploration boost (automatic).
-        self._record_s1(f"outcome_miss:{sig.kind}")
+        self._record_s1("outcome_miss:novelty")
 
     # ── Task capacity (Phase 3e) ─────────────────────────────────────────
 
@@ -3185,7 +3142,7 @@ class Runtime:
 
         These matches don't fire recall WaveEvents but indicate what
         patterns are passively resonating с the current phase configuration.
-        Plus recent observer events + Generator interventions.
+        Plus recent observer events + substrate interventions.
 
         min_age_seconds filter excludes self-matches от current tick so Top
         resonance reflects genuine past memories, не just «I'm resonating with
@@ -3264,41 +3221,6 @@ class Runtime:
             "tick": self.loop.tick_count,
         }
 
-    def imagine(
-        self,
-        n_steps: int = 10,
-        n_samples: int = 5,
-        sigma: float = 0.1,
-    ) -> dict[str, Any]:
-        """G6 active inference rollouts. Returns best trajectory + diagnostics.
-
-        Samples N futures from current state. Each is noisy Langevin rollout
-        n_steps deep. Returns the one с lowest final F (most plausible
-        attractor). UI/caller may use для planning / what-if scenarios.
-        """
-        bias_force = self.counter_wave.bias_offset()
-        result = self.generator.imagine(
-            self.loop.state, self.substrate.posteriors,
-            gamma=self.loop.gamma, bias_force=bias_force,
-            n_steps=n_steps, n_samples=n_samples, sigma=sigma,
-        )
-        # Trajectories aren't JSON-safe (StateVector objects); summarize.
-        traj = result["best_trajectory"]
-        return {
-            "best_F": result["best_F"],
-            "all_final_F": result["all_final_F"],
-            "n_samples": result["n_samples"],
-            "n_steps": result["n_steps"],
-            "trajectory_summary": [
-                {
-                    "chem": [float(v) for v in s.chem],
-                    "aux": [float(v) for v in s.aux],
-                    "body": [float(v) for v in s.body],
-                }
-                for s in traj
-            ],
-        }
-
     def metrics(self) -> dict[str, Any]:
         """Aggregate snapshot for Metrics tab — synthesizes sync_error,
         posterior detail, goal/task counts, intervention counts.
@@ -3355,7 +3277,8 @@ class Runtime:
         landscape. Lower = closer к attractor (better fit). Friston FEP frame:
         F ≈ negative log-evidence under Gaussian approximation.
 
-        Recent PE history = predicted vs actual L2 magnitude per tick (Generator).
+        Recent PE history = the substrate's own one-tick self-prediction RPE
+        (main_loop._self_rpe_history: |actual chem − mean-reversion expectation|).
         Fast/slow EMA pair tracks system learning trend:
         - `pe_ema_fast` α=0.1 — recent (last ~10 ticks dominate)
         - `pe_ema_slow` α=0.01 — background (last ~100 ticks dominate)
@@ -3363,7 +3286,7 @@ class Runtime:
           PE than baseline); positive → degrading.
         """
         F = total_inhibition(self.loop.state, self.substrate.posteriors)
-        pe = self.generator.pe_history()
+        pe = list(self.loop._self_rpe_history)
         pe_recent = pe[-30:] if pe else []
         fast = _ema(pe, alpha=0.1)
         slow = _ema(pe, alpha=0.01)

@@ -213,7 +213,6 @@ def check_p4_magic_count() -> dict:
 
     # Operational (small tolerances, caps)
     operational = [
-        ("generator.stuck_variance_threshold", 0.001, "small numerical floor"),
         ("long_period_observer.drift_threshold", 0.15, "identity-before-CLT fallback"),
         ("long_period_observer.balance_drift_threshold", 0.3, "identity-before-CLT fallback"),
     ]
@@ -348,15 +347,16 @@ def check_p7_tests() -> dict:
 
 def check_p8_pe_reasonable(rt: Runtime, n_ticks: int = 600) -> dict:
     """P8: PE values finite + non-degenerate (не constant zero, не
-    constant high). Substrate's PE = L2(predicted - actual)."""
+    constant high). Substrate's PE = the one-tick self-prediction RPE
+    (main_loop._self_rpe_history: |actual chem − mean-reversion expectation|)."""
     banner("P8 · PE values reasonable")
 
     for _ in range(n_ticks):
         rt.tick()
 
-    pe_history = rt.generator.pe_history()
+    pe_history = list(rt.loop._self_rpe_history)
     if not pe_history:
-        print("  no PE history accumulated — generator не firing")
+        print("  no self-RPE history accumulated — substrate not predicting")
         passed = False
     else:
         arr = np.asarray(pe_history, dtype=float)
@@ -369,7 +369,7 @@ def check_p8_pe_reasonable(rt: Runtime, n_ticks: int = 600) -> dict:
         # Pass: finite + non-constant + non-zero mean
         passed = all_finite and not constant and mean > 0
         if constant:
-            print("  WARN: PE constant — substrate frozen / generator failure")
+            print("  WARN: PE constant — substrate frozen / not predicting")
 
     print(verdict(passed, "PE values finite + varying"))
     return {"check": "P8", "pass": passed}

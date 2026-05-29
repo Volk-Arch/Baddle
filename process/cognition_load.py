@@ -24,7 +24,7 @@ Use cases:
 Implementation: rolling-window event counters keyed by channel. Returns
 load (events / window seconds) + saturation ratio (load / capacity).
 
-Transient state, не persisted (like Generator._pe_history).
+Transient state, не persisted (like main_loop._self_rpe_history).
 """
 
 from __future__ import annotations

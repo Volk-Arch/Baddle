@@ -2,7 +2,7 @@
 
 Port of v1/src/process/night_cycle.py core REM logic. V2-native adaptation:
 V1 workspace + state_graph + cognitive_loop scaffolding не существуют —
-заменены на V2 ActionGraph + Generator.pe_history + Runtime._tick_history.
+заменены на V2 ActionGraph + Runtime._tick_history.
 
 Two parallel REM phases (biological: emotional consolidation + creative
 associations) on 24h circadian trigger:

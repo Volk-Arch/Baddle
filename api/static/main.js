@@ -740,7 +740,7 @@ function renderState(s) {
   // #counts больше нет в UI (метрики переехали в Metrics tree) — guard.
   const countsEl = document.getElementById('counts');
   if (countsEl) countsEl.textContent =
-    `graph: ${s.graph_nodes} · phase mem: ${s.phase_memory} · cw active: ${s.counter_wave_active} ${hrvFlag}`;
+    `graph: ${s.graph_nodes} · phase mem: ${s.phase_memory} ${hrvFlag}`;
 
   const hrvBtn = document.getElementById('hrv-sim-btn');
   if (hrvBtn) {
@@ -5761,7 +5761,7 @@ if (micBtn) micBtn.addEventListener('click', toggleMic);
 
 // ── SSE event bus — substrate pushes events instead of UI polling ─────
 // Backend emits: wave_event (focus/dissonance/recall), intervention
-// (counter_wave/novelty), spontaneous (z-score memory emission). Frontend
+// (novelty/converge), spontaneous (z-score memory emission). Frontend
 // subscribers handle each kind via eventBus.on(kind, fn). Auto-reconnects
 // через browser EventSource retry hint от server.
 

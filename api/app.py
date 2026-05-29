@@ -1522,17 +1522,16 @@ def api_thinking_stream():
             "kind": "rem", "text": f"REM: {meta}", "icon": "🌙",
         })
 
-    # 5. Generator interventions (counter_wave + novelty signals)
+    # 5. Substrate interventions (novelty / converge)
     for itv in rt._recent_interventions:
         ts = float(itv.get("ts", 0.0))
         if ts < since:
             continue
         kind = str(itv.get("kind", "")) or "intervention"
         urgency = float(itv.get("urgency", 0))
-        icon = {"counter_wave": "🌀", "novelty": "✨", "converge": "🎯"}.get(kind, "•")
+        icon = {"novelty": "✨", "converge": "🎯"}.get(kind, "•")
         label = {
-            "counter_wave": f"коррекция (urgency {urgency:.2f})",
-            "novelty": f"новизна — встряхиваю K + химию (urgency {urgency:.2f})",
+            "novelty": f"новизна — встряхиваю K (urgency {urgency:.2f})",
             "converge": "застрял в неопределённости — стягиваю конус (converge K)",
         }.get(kind, f"{kind} urgency {urgency:.2f}")
         items.append({
@@ -1592,19 +1591,6 @@ def api_thinking_stream():
         "now": float(now_ts),
         "stream": items[:100],
     })
-
-
-@app.route("/api/imagine", methods=["POST"])
-def api_imagine():
-    """G6: sample N rollouts from current state. Body: {n_steps?, n_samples?, sigma?}."""
-    data = request.get_json(silent=True) or {}
-    n_steps = max(1, min(50, int(data.get("n_steps", 10))))
-    n_samples = max(1, min(20, int(data.get("n_samples", 5))))
-    sigma = max(0.0, min(1.0, float(data.get("sigma", 0.1))))
-    rt = get_runtime()
-    return jsonify(rt.imagine(
-        n_steps=n_steps, n_samples=n_samples, sigma=sigma,
-    ))
 
 
 @app.route("/api/sync-error")

@@ -59,7 +59,6 @@ class MainLoop:
         hrv_window_rrs: int = 100,
         typing_window_s: float = 10.0,
         coherence_history_window: int = 20,  # ~4s @ 5Hz — «recent rhythm dwell»
-        counter_wave_layer=None,  # process.CounterWaveLayer | None — bias offset injector
     ):
         self.substrate = substrate
         self.state = state if state is not None else StateVector()
@@ -71,7 +70,6 @@ class MainLoop:
         self.enable_hrv_path_a = enable_hrv_path_a
         self.hrv_window_rrs = hrv_window_rrs
         self.typing_window_s = typing_window_s
-        self.counter_wave_layer = counter_wave_layer
         self.ts: float = 0.0
         self.tick_count: int = 0
         self._last_seen_ts: float = -float("inf")
@@ -90,8 +88,7 @@ class MainLoop:
         # LocusCoeruleus (after dialog/task RPE). Substrate's «no-surprise»
         # prediction = pure mean-reversion от current chem к baseline.
         # Two horizons:
-        #   self      — one-tick discrepancy (catches noise spikes, posterior push,
-        #               bias_force events)
+        #   self      — one-tick discrepancy (catches noise spikes + posterior push)
         #   self-trend — N-tick discrepancy (catches slow drifts substrate didn't
         #               anticipate over a ~2s window)
         # Substrate-relative threshold via shared adaptive_resonance_threshold
@@ -133,14 +130,7 @@ class MainLoop:
         for posterior in self.substrate.posteriors.values():
             posterior.decay_toward_prior()  # universal KERNEL_DECAY_PER_TICK
 
-        # 3. Intervention bias (Layer 4 outcome-feedback Hebbian — orthogonal
-        # к anti-attractor; structurally retained).
-        bias_force = None
-        if self.counter_wave_layer is not None:
-            bias_force = self.counter_wave_layer.bias_offset()
-            self.counter_wave_layer.tick()
-
-        # 4. Denoising step — chem + aux relax toward autonomous baseline +
+        # 3. Denoising step — chem + aux relax toward autonomous baseline +
         # posterior inhibition pushes away from kernel centres. The baseline
         # composes five autonomous-life layers (docs/substrate-autonomous-
         # life.md):
@@ -181,7 +171,7 @@ class MainLoop:
 
         self.state = denoising_step(
             self.state, self.substrate.posteriors,
-            gamma=self.gamma, bias_force=bias_force,
+            gamma=self.gamma,
             dt=dt, sigma=self.sigma_amp, rng=rng,
             baseline_chem=baseline_chem,
             baseline_aux=self.substrate.felt,  # aux relaxes toward the felt-sense
@@ -189,7 +179,7 @@ class MainLoop:
 
         # Self-prediction RPE — substrate notices что actual evolution
         # diverged от own mean-reversion model.
-        # One-tick: catches noise + posterior push + bias_force spikes.
+        # One-tick: catches noise + posterior push spikes.
         # Multi-tick (N=MULTI_TICK_HORIZON ahead): catches slow drifts.
         self._check_prediction_rpe(
             expected_chem,
