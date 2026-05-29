@@ -64,10 +64,6 @@ def probe_resonance(
     total_hits = 0
     empty_count = 0
 
-    # Noise kinds к exclude — substrate's own internal intervention markers,
-    # not semantic content. «signal:novelty» et al. would pollute probe set.
-    _NOISE_KINDS = {"signal", "graph_node:signal"}
-
     for probe_text, concept in probes:
         try:
             raw = rt.find_resonant(
@@ -77,13 +73,8 @@ def probe_resonance(
             )
         except Exception:
             raw = []
-        # Filter noise + text starting с «signal:»
         items = []
         for it in raw:
-            kind = (it.get("kind") or "").lower()
-            text = (it.get("text") or "").strip()
-            if kind in _NOISE_KINDS or text.startswith("signal:"):
-                continue
             items.append(it)
             if len(items) >= top_k:
                 break

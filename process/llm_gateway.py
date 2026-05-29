@@ -926,7 +926,7 @@ class LLMGateway:
                     top_k=rag_top_k + 2,  # +2 buffer для dedup трim
                     min_similarity=rag_min_similarity,
                     scope="graph",
-                    exclude_types={"baddle_response", "wave_response", "signal"},
+                    exclude_types={"baddle_response", "wave_response"},
                     exclude_ids=exclude_rag_node_ids,
                 )
             if similar:

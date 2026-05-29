@@ -222,11 +222,7 @@ class ActionGraph:
         # Per § Unifying principle move 2: every node = core-sample by
         # construction.
         merged_extras: dict[str, Any] = {}
-        # Skip auto-stamp для signal-event нод — они исключены из резонанса
-        # (core/wave_bridge.query_action_graph), фазовый stamp им не нужен.
-        # Экономим cortical_text encode + память extras (сигналы ~10/min).
-        # Данные диспетчера (kind/urgency/...) приходят в `extras` ниже.
-        if self.phase_stamper is not None and node_type != "signal":
+        if self.phase_stamper is not None:
             try:
                 stamp = self.phase_stamper()
                 if stamp:
@@ -604,6 +600,13 @@ class ActionGraph:
     @classmethod
     def from_dict(cls, d: dict) -> "ActionGraph":
         nodes = [Node.from_dict(n) for n in d.get("nodes", [])]
+        # Retire legacy signal-event nodes — the dispatcher that produced them
+        # is gone (s1-collapse). They are an event-log marker with no semantic
+        # content; mark deleted so every scope-gated recall path drops them
+        # without a per-type "signal" filter. Indices + edges preserved.
+        for n in nodes:
+            if n.type == "signal":
+                n.scope = "deleted"
         edges: dict[str, list[tuple[int, int]]] = {}
         for rel, bucket in (d.get("edges") or {}).items():
             edges[rel] = [(int(p[0]), int(p[1])) for p in bucket]

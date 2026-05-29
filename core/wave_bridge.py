@@ -6,8 +6,8 @@ protocol. Cortical clusters communicate когда their phases align — что
 together gets phase-coupled together.
 
 Baddle equivalent — phase signature as metadata convention. Production events
-across subsystems (PhaseMemory snapshots, ActionGraph nodes, dispatcher
-Signals, LLM responses) tag output с phases_at_creation. WaveBridge provides
+across subsystems (PhaseMemory snapshots, ActionGraph nodes, LLM responses)
+tag output с phases_at_creation. WaveBridge provides
 unified query primitive `find_resonant(probe_phases, sources, ...)` that
 scans all registered sources, returning ranked coherent items.
 
@@ -43,7 +43,7 @@ import numpy as np
 #       -> list[dict] с keys:
 #         - similarity: float ∈ [0, 1] — higher = more resonant
 #         - kind: str — source-specific subclassification ('memory_snapshot',
-#           'graph_node', 'signal', etc.)
+#           'graph_node', etc.)
 #         - text: str — human-readable summary
 #         - ts: float | None — production timestamp
 #         - payload: dict — source-specific extras (node_id, snapshot_idx, etc.)
@@ -179,13 +179,6 @@ def query_action_graph(graph) -> SourceQueryFn:
         candidates: list[tuple[float, dict]] = []
         for node in graph.nodes:
             if node.scope == "deleted":
-                continue
-            # Signal-event nodes («signal:novelty/recall/dissonance») —
-            # substrate's dispatcher event-log (timeline/dedup/history), НЕ
-            # семантическая память. Их текст = литерал-метка, эмбедится
-            # одинаково → дубли-шум в резонансе. Держим в графе (event-log),
-            # но из resonance retrieval исключаем у источника.
-            if node.type == "signal":
                 continue
             tag = (node.extras or {}).get("phases_at_creation")
             if not tag:

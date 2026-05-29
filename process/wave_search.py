@@ -118,7 +118,7 @@ def maybe_wave_search(rt: "Runtime") -> None:
         if cand is None:
             continue
         kind = (h.get("kind") or "").lower()
-        if kind in ("baddle_response", "wave_response", "signal"):
+        if kind in ("baddle_response", "wave_response"):
             continue
         candidates.append((int(cand), float(h.get("similarity", 0.0))))
     if not candidates:

@@ -2972,8 +2972,6 @@ def api_resonant():
         [s.strip() for s in sources_param.split(",") if s.strip()]
         if sources_param else None
     )
-    # signal-event узлы исключены из резонанса у источника
-    # (core/wave_bridge.query_action_graph пропускает type=="signal").
     items = rt.find_resonant(
         query_text=q, top_k=top_k,
         sources=sources, min_similarity=min_sim,

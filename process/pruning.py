@@ -69,13 +69,6 @@ PROTECTOR_RELATIONS = frozenset({
 """Relations that, when from a PROTECTOR_TYPES source, shield target."""
 
 
-# Signal-event log — short retention (UI timeline only), not semantic memory.
-# Kept as а small absolute window because signal nodes don't participate в
-# the relative-confidence cycle (no use, no replay, just timeline ledger).
-# Operational constraint (UI buffer), not paradigm.
-SIGNAL_MAX_AGE_DAYS = 7.0
-
-
 # ── Helpers ───────────────────────────────────────────────────────────────
 
 
@@ -229,45 +222,6 @@ def consolidate_content_graph(
     }
 
 
-# ── Signal-event log prune ────────────────────────────────────────────────
-
-
-def prune_signal_nodes(
-    graph: ActionGraph,
-    max_age_days: float = SIGNAL_MAX_AGE_DAYS,
-    dry_run: bool = False,
-) -> dict:
-    """Soft-delete signal-event nodes (type='signal') older than max_age_days.
-
-    Event-log (timeline ledger), не контент: short retention without
-    confidence/protection checks. Recent signals stay для timeline; older
-    archived. Operational UI constraint, not paradigm primitive.
-    """
-    candidates: list[int] = []
-    for node in graph.nodes:
-        if node.scope == "deleted" or node.type != "signal":
-            continue
-        age = _age_days(node.last_accessed or node.created_at)
-        if age is None or age < max_age_days:
-            continue
-        candidates.append(node.id)
-
-    if not dry_run:
-        for nid in candidates:
-            graph.delete_node(nid)
-        if candidates:
-            log.info(
-                "[pruning] signal-log pruned %d nodes (>%.0fd)",
-                len(candidates), max_age_days,
-            )
-
-    return {
-        "removed": 0 if dry_run else len(candidates),
-        "candidates": candidates,
-        "dry_run": dry_run,
-    }
-
-
 # ── Combined entry ────────────────────────────────────────────────────────
 
 
@@ -276,9 +230,8 @@ def consolidate_all(
     cycle_hours: float = CIRCADIAN_HOURS,
     dry_run: bool = False,
 ) -> dict:
-    """REM-cycle pruning step. Relative prune + signal-log cleanup."""
+    """REM-cycle pruning step. Relative (substrate-balanced) prune."""
     prune = consolidate_content_graph(
         graph, cycle_hours=cycle_hours, dry_run=dry_run,
     )
-    signals = prune_signal_nodes(graph, dry_run=dry_run)
-    return {"prune": prune, "signals": signals, "dry_run": dry_run}
+    return {"prune": prune, "dry_run": dry_run}

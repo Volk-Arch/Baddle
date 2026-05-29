@@ -452,7 +452,7 @@ def execute(
                 top_k=overfetch,
                 min_similarity=0.4,
                 scope="graph",
-                exclude_types={"baddle_response", "wave_response", "signal"},
+                exclude_types={"baddle_response", "wave_response"},
             )
             rag_phases = encode_retrieved(retrieved[:RAG_DIM], n_channels=RAG_DIM)
             rt._set_cortical_input_slot(
@@ -914,7 +914,7 @@ def card_resonance(rt: "Runtime", node_id: int, top_k: int = 5) -> Optional[list
         try:
             sims = rt.graph.retrieve_similar(
                 card.embedding, top_k=top_k + 1, min_similarity=0.4,
-                scope="graph", exclude_types={"signal"},
+                scope="graph",
             )
         except Exception:
             sims = []
