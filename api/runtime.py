@@ -431,14 +431,12 @@ class Runtime:
         self._tick_stop_event: Optional[Any] = None
         self._tick_paused: bool = False
         self.tick_interval_seconds: float = 0.2  # 5 Hz default
-        self._recent_events: list = []
-        # Hot history of ALL emitted events (everything _emit_event sends, not
-        # just wave events) — the change-log + emission feed read this. SSE is
-        # transient; this is the queryable buffer. Trimmed each tick; the
-        # lifecycle subset folds into the event_compressor cold tier first so
-        # per-day "what baddle lived" survives (own-week overlay).
+        # THE event store — every _emit_event lands here (live SSE bus + queryable
+        # history). `_recent_events` (wave) and `_recent_interventions` are READ-only
+        # VIEWS over it (see the @property defs below), not separate buffers — one
+        # store, clean flow. Trimmed each tick; evicted events fold into the
+        # event_compressor cold tier by category so the own-week overlay survives.
         self._emitted_events: list = []
-        self._recent_interventions: list = []
         # Per-tick origin sample for the DMN↔TPN bias axis (radar B). Bounded
         # rolling window — at the 5 Hz default tick rate, 300 samples ≈ 60 s.
         # Transient: not persisted, repopulates on session resume.
@@ -778,9 +776,7 @@ class Runtime:
         self.loop.tick_count = 0
         self.loop._last_seen_ts = -float("inf")
         # Clear transient buffers
-        self._recent_events.clear()
         self._emitted_events.clear()
-        self._recent_interventions.clear()
         self._active_sessions.clear()
         self._tick_history.clear()
         self._origin_window.clear()
@@ -1773,13 +1769,10 @@ class Runtime:
                     # Record as a substrate self-intervention (sibling of G8
                     # novelty) so it surfaces in the thinking-stream feed.
                     # reason = "stuck" (reactive) | "approaching" (anticipatory).
-                    self._recent_interventions.append({
-                        "ts": self.loop.ts, "kind": "converge",
-                        "urgency": 0.0, "source": "substrate", "reason": reason,
-                    })
                     self._record_action("intervention:converge")
                     self._emit_event("converge", {
                         "loop_ts": float(self.loop.ts), "reason": reason,
+                        "urgency": 0.0, "source": "substrate",
                     })
             except Exception:
                 pass
@@ -1807,12 +1800,6 @@ class Runtime:
                     rc = (evt.context or {}).get("recalled_context", {})
                     recalled_text = str(rc.get("text", ""))[:200]
                     recalled_source = str(rc.get("source", ""))
-                self._recent_events.append({
-                    "ts": evt.ts, "kind": evt.kind, "coherence": evt.coherence,
-                    "text": recalled_text,
-                    "source": recalled_source,
-                    "similarity": (evt.context or {}).get("similarity"),
-                })
                 self._emit_event("wave_event", {
                     "event_kind": evt.kind,
                     "coherence": float(evt.coherence),
@@ -1941,33 +1928,33 @@ class Runtime:
             except Exception:
                 pass
 
-            # Two-tier event history (event_compressor) — fold evicted hot-
-            # buffer entries into per-day cold summaries before dropping, so
-            # week+ history survives. Fold-date = wall-clock at eviction.
-            if len(self._recent_events) > 100:
-                evicted = self._recent_events[:-100]
-                self._recent_events = self._recent_events[-100:]
-                try:
-                    self.event_compressor.fold_events(evicted)
-                except Exception:
-                    pass
-            if len(self._recent_interventions) > 50:
-                evicted_itv = self._recent_interventions[:-50]
-                self._recent_interventions = self._recent_interventions[-50:]
-                try:
-                    self.event_compressor.fold_interventions(evicted_itv)
-                except Exception:
-                    pass
-            # Lifecycle/inner-life events fold into the same cold tier so the
-            # own-week overlay has per-day counts (others just drop).
+            # Event history cold tier — `_emitted_events` is the single store, so
+            # on eviction fold each category into per-day cold summaries (own-week
+            # overlay) before dropping. Wave → fold_events (remap event_kind→kind so
+            # counts stay per sub-kind); interventions+converge → fold_interventions
+            # (by reason); lifecycle → fold_events; everything else just drops.
             if len(self._emitted_events) > 100:
                 evicted_em = self._emitted_events[:-100]
                 self._emitted_events = self._emitted_events[-100:]
                 try:
+                    wave = [{"kind": e.get("event_kind", "wave"),
+                             "coherence": e.get("coherence"),
+                             "text": e.get("text", ""),
+                             "similarity": e.get("similarity"),
+                             "ts": e.get("loop_ts", e.get("ts"))}
+                            for e in evicted_em if e.get("kind") == "wave_event"]
                     life = [e for e in evicted_em
                             if e.get("kind") in _LIFECYCLE_FOLD_KINDS]
-                    if life:
-                        self.event_compressor.fold_events(life)
+                    if wave or life:
+                        self.event_compressor.fold_events(wave + life)
+                    itv = [{"reason": e.get("reason"),
+                            "kind": e.get("intervention_kind", e.get("kind")),
+                            "urgency": e.get("urgency"),
+                            "ts": e.get("loop_ts", e.get("ts"))}
+                           for e in evicted_em
+                           if e.get("kind") in ("intervention", "converge")]
+                    if itv:
+                        self.event_compressor.fold_interventions(itv)
                 except Exception:
                     pass
 
@@ -2061,14 +2048,6 @@ class Runtime:
                 "reason": "goal_complete",
                 "goal_id": goal_id,
             })
-            self._recent_interventions.append({
-                "ts": self.loop.ts,
-                "kind": "outcome_complete",
-                "urgency": 0.5,
-                "reason": "goal_complete",
-                "source": "outcome",
-                "goal_id": goal_id,
-            })
         return ok
 
     def miss_goal(self, goal_id: int) -> bool:
@@ -2143,14 +2122,6 @@ class Runtime:
         ts = self.loop.ts
         # Exploration boost — perturb K coupling magnitude (Layer 4 spec).
         self.substrate.phase_dynamics.perturb_K(magnitude=0.2)
-        self._recent_interventions.append({
-            "ts": ts,
-            "kind": "novelty",
-            "urgency": 0.85,
-            "reason": "outcome_miss",
-            "source": "outcome_miss",
-            "goal_id": goal_id,
-        })
         self._emit_event("intervention", {
             "intervention_kind": "novelty",
             "urgency": 0.85,
@@ -2316,14 +2287,6 @@ class Runtime:
                 "loop_ts": float(self.loop.ts),
                 "source": "outcome",
                 "reason": "task_complete",
-                "task_id": task_id,
-            })
-            self._recent_interventions.append({
-                "ts": self.loop.ts,
-                "kind": "outcome_complete",
-                "urgency": 0.4,
-                "reason": "task_complete",
-                "source": "outcome",
                 "task_id": task_id,
             })
         return ok
@@ -3422,7 +3385,11 @@ class Runtime:
         import time as _time
         # Envelope fields (kind / ts) spread LAST — a payload field named
         # "kind" must never clobber the event kind the subscribers route on.
-        evt = {**payload, "kind": kind, "ts": _time.time()}
+        # Envelope carries BOTH clocks: `ts` wall-clock (live UI), `loop_ts`
+        # substrate time (the views + cold-tier read this). Spread last so a
+        # payload field never clobbers the envelope.
+        evt = {**payload, "kind": kind, "ts": _time.time(),
+               "loop_ts": float(self.loop.ts)}
         # Buffer EVERY emitted event for history — the change-log + emission
         # feed query this; SSE delivery below is transient (live subscribers
         # only). Bounded deque; oldest drop.
@@ -3450,6 +3417,47 @@ class Runtime:
     def trajectory(self, limit: int = 100) -> list[dict]:
         """Return recent N tick history entries."""
         return list(self._tick_history)[-limit:]
+
+    # ── Event-log views ──────────────────────────────────────────────────
+    # `_emitted_events` is the single event store; these are READ-only views over
+    # it (filter by kind + remap к the shape their consumers expect). No separate
+    # buffers, no double-writes — one store, derived readers.
+    @property
+    def _recent_interventions(self) -> list:
+        out: list[dict] = []
+        for e in self._emitted_events:
+            k = e.get("kind")
+            if k == "intervention":
+                out.append({
+                    "ts": e.get("loop_ts", e.get("ts")),
+                    "kind": e.get("intervention_kind", "intervention"),
+                    "urgency": e.get("urgency"),
+                    "source": e.get("source", ""),
+                    "reason": e.get("reason"),
+                })
+            elif k == "converge":
+                out.append({
+                    "ts": e.get("loop_ts", e.get("ts")),
+                    "kind": "converge",
+                    "urgency": e.get("urgency", 0.0),
+                    "source": e.get("source", "substrate"),
+                    "reason": e.get("reason"),
+                })
+        return out
+
+    @property
+    def _recent_events(self) -> list:
+        return [
+            {
+                "ts": e.get("loop_ts", e.get("ts")),
+                "kind": e.get("event_kind", ""),
+                "coherence": e.get("coherence"),
+                "text": e.get("text", ""),
+                "source": e.get("source", ""),
+                "similarity": e.get("similarity"),
+            }
+            for e in self._emitted_events if e.get("kind") == "wave_event"
+        ]
 
     def timeline(self, limit: int = 50) -> list[dict]:
         """Combined chronological timeline: graph nodes + signals + events."""
