@@ -267,6 +267,23 @@ class MainLoop:
         # phase noise boosts (substrate avoids locking into one rhythm
         # indefinitely). Below midpoint → base sigma. Scaling derived
         # от sigma_amp (substrate's «temperature» equivalence).
+        # Endogenous breath/hr rate — drive the breath (body[0]) and heart
+        # (body[1]) oscillators' intrinsic frequency from `bio_rhythm` (the
+        # substrate's OWN hr/breath, derived from NE arousal). The wave breath
+        # now MEANS something — it tracks arousal (faster aroused, slower calm)
+        # instead of running on a random omega. Path A (sensor RR, below) still
+        # overwrites body[0,1] when real data arrives — sensor wins; this is the
+        # no-sensor endogenous rhythm. omega[2]=typing untouched.
+        try:
+            from core.projections import bio_rhythm
+            _bio = bio_rhythm(self.state)
+            _om = self.substrate.phase_dynamics.omega
+            if _om.shape[0] >= 2:
+                _om[0] = 2.0 * np.pi * float(_bio["breath_hz"])
+                _om[1] = 2.0 * np.pi * float(_bio["hr_hz"])
+        except Exception:
+            pass
+
         adaptive_sigma = self._adaptive_sigma_phase()
         self.state = evolve_body_phases(
             self.state, self.substrate.phase_dynamics,
