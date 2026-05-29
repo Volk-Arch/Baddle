@@ -395,7 +395,7 @@ def execute(
     """
     from process.chat_session import record_session_turn, session_history
 
-    rt.curiosity.mark_user_activity(rt.loop.ts)
+    rt._mark_user_activity()
     rt._mark_origin("user_input")
 
     # Dialog-level RPE: substrate's last response was a prediction of what

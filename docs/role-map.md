@@ -143,7 +143,7 @@ Implication: **the LLM is replaceable.** Substrate carries value.
 | Memory | `memory/graph.py` · `core/phase_memory.py` · `core/action_log.py` | Storage + retrieval |
 | LLM narrator | `process/llm_gateway.py` · `process/cognitive_engine.py` | hybrid_think convergence |
 | Output surface | `api/app.py` · `api/static/main.js` | REST / SSE / UI |
-| Autonomous | `process/curiosity.py` · `process/scout.py` · `process/pump.py` · `process/rem_cycle.py` · `process/long_period_observer.py` · `process/idea_pool.py` | Background voices |
+| Autonomous | `process/scout.py` · `process/pump.py` · `process/rem_cycle.py` · `process/long_period_observer.py` · `process/idea_pool.py` | Background voices |
 | Anti-attractor | `core/diffusion_dynamics.py` (inhibition gradient) · `core/locus_coeruleus.py` (hub-reset) | Escape stuck attractors |
 | Emission view | `process/emissions.py` | Composes existing emitters → ranked feed |
 | State projector | `process/state_snapshot.py` | 16 DOMAINS → flat snapshot |

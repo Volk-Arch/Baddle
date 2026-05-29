@@ -623,8 +623,7 @@ similarity matching.
   `pattern_health`, `q_factor`, `capacity_pressure` (per-contour).
 - **State**: chem 5-vec labeled, activity_zone, frequency_regime,
   cortical (coh + active_units), clock.
-- **Activity**: recent events / interventions, curiosity (compact),
-  antenna observations.
+- **Activity**: recent events / interventions, antenna observations.
 - **Detail** (collapsed): posteriors raw, spectral (FFT lens), syndrome
   proximities, hrv_bands, subsystem counts, etc.
 

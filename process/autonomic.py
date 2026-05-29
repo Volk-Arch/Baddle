@@ -138,7 +138,7 @@ def _drives() -> "list[Drive]":
     global _DRIVES
     if _DRIVES is None:
         from process.analogy import maybe_bridge
-        from process.curiosity import maybe_scout
+        from process.scout import maybe_scout
         from process.idea_pool import maybe_cultivate_autonomous
         from process.introspection import (
             maybe_reflect_on_4f_patterns,

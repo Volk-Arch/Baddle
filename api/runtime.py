@@ -34,7 +34,6 @@ from core.wave_bridge import (
     WaveBridge, query_action_graph, query_phase_memory, query_timewaves,
 )
 from memory.graph import ActionGraph
-from process.curiosity import CuriosityState
 from process.llm_gateway import LLMConfig, LLMGateway
 from process.book_ingest import ingest_text as _ingest_text_fn
 from process.capacity_policy import get_policy, policy_max_iter
@@ -362,9 +361,6 @@ class Runtime:
         self._last_hrv_snapshot_ts: float = -float("inf")
         # FocusResidue retired 2026-05-18 — see core/state_metrics.py.
         # User cogload = cognition_pressure (rolling-window LLM events).
-        # Curiosity — unified explore drive (replaces DMN).
-        # Single signal blending posterior variance + idle + PE plateau.
-        self.curiosity = CuriosityState()
         # G4 System-1 → System-2 bridge: wave-event-triggered LLM probe.
         # Wave dissonance = substrate's resonator detected pattern collapse;
         # LLM probe investigates. Event-driven (separate cycle от chem-urge

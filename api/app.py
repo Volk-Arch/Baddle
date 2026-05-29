@@ -3001,9 +3001,10 @@ def api_debug_fire_wave_search():
     Useful для verifying gates pass + identifying silent exception в
     autonomic loop. Bypasses idle gate by faking user_activity_ts.
     """
+    import time as _time
     from process.wave_search import maybe_wave_search
     rt = get_runtime()
-    rt.curiosity.last_user_activity_ts = rt.loop.ts - 1000.0
+    rt._last_user_activity_ts = _time.time() - 1000.0
     nodes_before = len(rt.graph.nodes)
     try:
         maybe_wave_search(rt)
