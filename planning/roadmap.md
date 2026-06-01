@@ -95,15 +95,6 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       позже надо). Каждый file ~500 LoC = readable. Extract modal()
       helper в modals.js по ходу — saves boilerplate.
 
-- [ ] **Clinical-perturbation validation tests** — deliberately push the substrate
-      into recognizable psychiatric regimes + verify emergent phenomenology & recovery:
-      DEPRESSION (machinery exists, [baddle-position-paper.md § 4.4](../docs/baddle-position-paper.md):
-      sustained −valence + low energy → felt-precision locks negative → DA set-point
-      sags → anhedonia/psychomotor-slow/rumination/slow-recovery); AUTISM (aberrant
-      inflexible precision — Friston-Lawson/Pellicano-Burr — high precision + weak
-      global coherence → detail-over-gestalt, surprise-intolerance). Validation that
-      the model reproduces real phenomenology from parameter regimes. Mostly probes.
-
 - [ ] **Substrate as predictor (markets / time-series)** — encode time-series as phase
       signatures (cochlear/text-adapter pattern) → resonator + phase_memory learn
       recurring REGIMES → analogy-recall + regime/anomaly detection (Kuramoto r→1 =
