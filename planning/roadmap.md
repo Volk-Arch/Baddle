@@ -52,7 +52,8 @@ modules. The shape:
     + cooldown windows): human-cadence + S2 reflection-content calibrations —
     «leave S2 alone». Not S1 substrate-dynamics gates.
 - The S1→S2→S1 sequential pipe + maturity-weighting IS the target. Model = the
-  Cluster C confidence gate (`process/chat._recall_is_confident`); `wave_proxy`
+  Cluster C recall-confidence weight (`process/chat._recall_confidence` — LLM
+  always verbalizes, grounds in own recall ∝ confidence); `wave_proxy`
   semantic regex was folded into it (−115 LoC). The `escalate` gate is a candidate
   ONLY for its S1-side trigger (sync_regime/HALF_SATURATED → S1 confidence/surprise),
   NOT for the depth choice itself (that's S2's deliberate pipeline).

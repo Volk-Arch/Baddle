@@ -796,18 +796,36 @@ class LLMGateway:
                     user_message, runtime, substrate, text_encoder, top_k=3,
                 )
                 if wave_lines:
-                    # Substrate's own recall surfaced — it LEADS; the LLM
-                    # verbalizes/extends it rather than answering independently
-                    # (Q12/Q13: the wave content commitment precedes the verbal
-                    # layer — «decision before thought»).
+                    # The substrate's own recall surfaced — it LEADS, the LLM
+                    # verbalizes it. HOW MUCH to lean scales with the substrate's
+                    # recall confidence (graded, not on/off): strong → mostly
+                    # reformulate it; weak → mostly own knowledge. «Substrate decides
+                    # what, the LLM decides how» — the content commitment precedes
+                    # the verbal layer. Confidence stashed by process/chat (thirds).
+                    rc = float(getattr(runtime, "_last_recall_confidence", 0.5))
                     if lang == "ru":
-                        header = ("[Это всплыло у тебя само при этом вопросе — "
-                                  "обопрись на это и разверни своими словами, "
-                                  "не цитируй буквально]")
-                    else:
-                        header = ("[This surfaced in you at this query — lean on "
-                                  "it and extend it in your own words, "
+                        if rc >= 0.66:
+                            header = ("[Это всплыло у тебя само и УВЕРЕННО — в "
+                                      "основном переформулируй это своими словами, "
+                                      "добавляй мало своего, не цитируй буквально]")
+                        elif rc >= 0.33:
+                            header = ("[Это всплыло у тебя при этом вопросе — "
+                                      "обопрись на это и разверни своими словами, "
+                                      "не цитируй буквально]")
+                        else:
+                            header = ("[Это лишь слегка всплыло — можешь учесть, но "
+                                      "отвечай в основном из своего общего знания]")
+                    elif rc >= 0.66:
+                        header = ("[This surfaced in you CONFIDENTLY — mostly "
+                                  "reformulate it in your own words, add little of "
+                                  "your own, don't quote literally]")
+                    elif rc >= 0.33:
+                        header = ("[This surfaced in you at this query — lean on it "
+                                  "and extend it in your own words, "
                                   "don't quote literally]")
+                    else:
+                        header = ("[This only faintly surfaced — you may use it, but "
+                                  "answer mainly from your own general knowledge]")
                     wave_context = f"\n\n{header}\n" + "\n".join(wave_lines)
                 else:
                     # Substrate HAS memories but none resonate with this query —

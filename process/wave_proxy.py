@@ -10,12 +10,12 @@ The substrate answers these from its own memory, skipping the LLM round-trip:
     moment's circadian/weekly signature.
 
 Semantic recall («помнишь когда…», Role 1) used to live here too, gated by a
-keyword regex. It is now subsumed by the Cluster C confidence gate
-(process/chat._recall_is_confident): the substrate answers from its own memory
-whenever recall is outlier-strong — by recognition, not a keyword, with a weight
-that grows as it matures (System 1 taking over from System 2 over time). Only
-time-keyed recall stays here, because wave_walk (the gate's recall) can't
-reconstruct «вчера / по утрам» — that needs the timewave-source query.
+keyword regex. It is now subsumed by the Cluster C recall-confidence weight
+(process/chat._recall_confidence): the LLM ALWAYS verbalizes, but grounds in the
+substrate's own memory IN PROPORTION to how outlier-strong the recall is — by
+recognition, not a keyword, a weight that grows as it matures (System 1 leading
+more over time). Only time-keyed recall stays here, because wave_walk (the recall)
+can't reconstruct «вчера / по утрам» — that needs the timewave-source query.
 
 Pattern в chat handler:
 
@@ -69,12 +69,11 @@ def try_handle(runtime, message: str) -> Optional[str]:
         runtime._last_wave_proxy_snap_refs = []
         return anchored
 
-    # Semantic «помнишь…» recall is subsumed by the Cluster C confidence gate
-    # (process/chat._recall_is_confident): the substrate answers from its OWN
-    # memory whenever recall is outlier-strong — by recognition, not keyword, and
-    # with a weight that grows as it matures (System-1 takes over from System-2
-    # over time). Only time-keyed recall (above — wave_walk can't reconstruct
-    # «вчера / по утрам») lives here now.
+    # Semantic «помнишь…» recall is subsumed by the Cluster C recall-confidence
+    # weight (process/chat._recall_confidence): the LLM always verbalizes but
+    # grounds in the substrate's OWN memory in proportion to recall strength — by
+    # recognition, not keyword, a weight that grows as it matures. Only time-keyed
+    # recall (above — wave_walk can't reconstruct «вчера / по утрам») lives here.
     return None
 
 

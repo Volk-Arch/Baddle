@@ -315,25 +315,21 @@ def wave_walk(
     return chain
 
 
-def _recall_is_confident(rt: "Runtime", chain: list[dict]) -> bool:
-    """Substrate-relative confidence to answer from OWN memory (skip the LLM).
-
-    Two substrate-relative gates, no magic floors:
-      1. Recall strength — THIS wave_walk chain's top resonance must be an
-         outlier-high vs the substrate's OWN recent recall distribution
-         (`mean + 2σ`). Cold/sparse history → consult System 2.
-      2. Self-continuity — even on strong recall, defer to the LLM when the
-         substrate is ESTRANGED (`self_recognition` outlier-LOW vs its own
-         history): «я отвечаю от себя, когда я — это я; не-я → к LLM».
-    Emergent: a fresh substrate always consults; a mature, grounded one trusts
-    its strong recognitions; a mature but estranged one stays cautious.
+def _recall_confidence(rt: "Runtime", chain: list[dict]) -> float:
+    """Substrate-relative recall confidence ∈ [0,1] — how strongly THIS recall
+    stands out vs the substrate's OWN recent recall distribution. The LLM grounds
+    in the substrate's recall IN PROPORTION to this (strong → mostly reformulate
+    the substrate's content; weak → answer from its own knowledge) — so System 1
+    leads more as it matures, by DEGREE, not on/off. No magic floors:
+      - 0 while cold / sparse (<30 recalls — no distribution yet → LLM general).
+      - rises with the recall's outlier-strength (mean → 0, mean + 2σ → 1).
+      - 0 when ESTRANGED (`self_recognition` outlier-LOW vs its own history):
+        «не я сейчас» → don't lean on my recall, answer from general knowledge.
     """
     if not chain:
-        return False
+        return 0.0
     import numpy as _np
-    from core.phase_memory import adaptive_resonance_threshold
 
-    # Track both distributions every call (substrate-relative).
     top_sim = max(float(it.get("similarity", 0.0)) for it in chain)
     hist = getattr(rt, "_recall_top_sim_history", None)
     if hist is None:
@@ -352,22 +348,18 @@ def _recall_is_confident(rt: "Runtime", chain: list[dict]) -> bool:
     if len(sr_hist) > 100:
         sr_hist.pop(0)
 
-    # Gate 1 — recall outlier-strong.
-    if len(hist) < 30:          # need a distribution first (cold-start → LLM)
-        return False
-    threshold = adaptive_resonance_threshold(
-        _np.asarray(hist, dtype=float), sigma_k=2.0, min_samples=30,
-    )
-    if not (threshold > 0 and top_sim >= threshold):
-        return False
-
-    # Gate 2 — grounded in self (not an outlier-low self_recognition). Quiet
-    # until enough history (cold-start → recall gate alone).
+    if len(hist) < 30:                 # cold-start → no own-recall confidence yet
+        return 0.0
+    # Estrangement veto — «не я сейчас» → ground in general knowledge, not recall.
     if len(sr_hist) >= 30:
-        arr = _np.asarray(sr_hist, dtype=float)
-        if sr < arr.mean() - 2.0 * arr.std():
-            return False        # estranged — «не я сейчас» → consult System 2
-    return True
+        sa = _np.asarray(sr_hist, dtype=float)
+        if sr < float(sa.mean()) - 2.0 * float(sa.std()):
+            return 0.0
+    arr = _np.asarray(hist, dtype=float)
+    mean, std = float(arr.mean()), float(arr.std())
+    if std < 1e-9:
+        return 0.0
+    return max(0.0, min(1.0, (top_sim - mean) / (2.0 * std)))   # mean + 2σ → 1.0
 
 
 def execute(
@@ -639,9 +631,10 @@ def execute(
     except Exception:
         _self_chain = []
     _explicit_wave = bool(wave_only or getattr(rt, "wave_only_global", False))
-    _confident = _explicit_wave or _recall_is_confident(rt, _self_chain)
 
-    if _confident:
+    if _explicit_wave:
+        # Explicit wave_only — raw-inspection mode: surface the recall chain
+        # verbatim, no LLM. The AUTO path no longer bypasses the LLM (below).
         user_nid = -1
         try:
             user_nid = rt.text_encoder.to_graph_node(
@@ -662,11 +655,7 @@ def execute(
         chain = _self_chain  # recall already ran above (pre-ingest)
 
         if chain:
-            # Marker only when the substrate CHOSE this itself (not the explicit
-            # wave_only flag): transparent «I recognised this, answered from
-            # memory» vs a forced wave reply.
-            marker = "" if _explicit_wave else "◊ срезонировало — отвечаю из памяти\n\n"
-            response_text = marker + "\n".join(f"  • {it['text']}" for it in chain)
+            response_text = "\n".join(f"  • {it['text']}" for it in chain)
         else:
             response_text = "…тишина… (substrate не помнит ничего похожего)"
         # Persist the wave answer as a wave_response node so the chat thread
@@ -695,6 +684,12 @@ def execute(
         # in response_text) — keep the «что отозвалось» channel consistent across modes.
         return (response_text, rt.state_snapshot(), response_nid,
                 wave_resonance_lines, wave_resonance_items)
+
+    # AUTO path — the verbal layer (LLM) ALWAYS speaks; the substrate's own recall
+    # LEADS in proportion to its confidence (strong → the LLM mostly reformulates
+    # the substrate's content; weak / empty → its own knowledge; it matures into a
+    # formatter as memory grows). Stashed for the llm_gateway wave-grounding to read.
+    rt._last_recall_confidence = _recall_confidence(rt, _self_chain)
 
     # V1-style wave-proxy first responder
     wave_response: Optional[str] = None
@@ -763,6 +758,13 @@ def execute(
     # Chain this turn к the previous turn's last chat node
     rt.graph.link_chat_continuation(_u)
     record_session_turn(rt, session_id, _u, response_nid)
+    # Wave learns THROUGH the LLM: the user's message enters phase_memory too (was
+    # previously only on the wave-only path). Ingested AFTER the LLM's recall ran
+    # above, so it can't echo into its own answer.
+    try:
+        ingest_text_to_wave(rt, text, source="user_message")
+    except Exception:
+        pass
     if response:
         try:
             rt.streaming_adapter.push_text(response)
