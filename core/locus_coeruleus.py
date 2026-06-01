@@ -50,6 +50,14 @@ NE_BASELINE: float = 0.5
 # (silent при normal arousal noise). Above → forcing scales linearly.
 FORCING_NE_THRESHOLD: float = 0.05
 
+# Tonic exploration gain (Aston-Jones & Cohen 2005) — sustained information
+# starvation lifts the NE(aperture) set-point by this much at FULL starvation
+# (novelty_satiation = 0). Anchored to FORCING_NE_THRESHOLD: full starvation
+# brings NE just to where the LC's own exploratory forcing engages, disengaging
+# the stale coherent state into exploration. Not a magic knob — calibrated to the
+# existing forcing knee; self-limiting (found novelty recharges satiation).
+NE_STARVATION_GAIN: float = FORCING_NE_THRESHOLD
+
 # Hub frequency range. Body Kuramoto ω ~ N(0, 1/√(2π)) ≈ 0.4 rad/s typical
 # magnitude; hubs at 0.02-0.06 rad/s are ~10× slower (theta-vs-gamma
 # biological analogue). Wide gap prevents entrainment (body locking onto

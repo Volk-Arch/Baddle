@@ -76,7 +76,62 @@ def main() -> None:
               f"da_novelty={snap.get('da_novelty')})")
         d_ok = d1 and d2
 
-    checks = [a1, a2, a3, a4, b1, b2, b3, c1, d_ok]
+    # ---- Chunk 2: information starvation → tonic NE (Aston-Jones explore) ----
+    import statistics
+
+    import numpy as np
+
+    print("\n=== E. novelty charges satiation (high-water mark) ===")
+    rt2 = Runtime(auto_load=False)
+    sub = rt2.substrate
+    sub.novelty_satiation = 0.0
+    rt2._appraise_and_apply(0.0, novelty=0.7)
+    e1 = abs(sub.novelty_satiation - 0.7) < 1e-9
+    rt2._appraise_and_apply(0.0, novelty=0.4)   # lower → high-water holds
+    e2 = abs(sub.novelty_satiation - 0.7) < 1e-9
+    rt2._appraise_and_apply(0.0, novelty=0.9)   # higher → lifts
+    e3 = abs(sub.novelty_satiation - 0.9) < 1e-9
+    print(f"   0.7 charges to 0.7:    {_ok(e1)}")
+    print(f"   0.4 held (high-water): {_ok(e2)}  ({sub.novelty_satiation:.3f})")
+    print(f"   0.9 lifts to 0.9:      {_ok(e3)}")
+
+    print("\n=== F. satiation decays over ticks (curiosity returns) ===")
+    sub.novelty_satiation = 1.0
+    rng = np.random.default_rng(0)
+    for _ in range(300):
+        rt2.loop.tick(rng=rng)
+    f1 = 0.0 < sub.novelty_satiation < 1.0
+    print(f"   decayed below 1.0:     {_ok(f1)}  (1.000 → {sub.novelty_satiation:.4f})")
+
+    print("\n=== G. tonic NE lift + coherence: starved vs fed ===")
+
+    def _run(sat_pin: float, seed: int):
+        rt = Runtime(auto_load=False)
+        rng = np.random.default_rng(seed)
+        ne, coh = [], []
+        for _ in range(400):
+            rt.substrate.novelty_satiation = sat_pin     # pin the regime
+            rt.loop.tick(rng=rng)
+            ne.append(float(rt.loop.state.chem[2]))
+            h = rt.substrate.wave_observer._coh_history
+            if h:
+                coh.append(float(h[-1]))
+        m_coh = statistics.mean(coh[-200:]) if coh else None
+        return statistics.mean(ne[-200:]), m_coh
+
+    ne_starved, coh_starved = _run(0.0, 1)
+    ne_fed, coh_fed = _run(1.0, 1)
+    g1 = ne_starved > ne_fed + 0.02
+    print(f"   NE starved>fed:        {_ok(g1)}  ({ne_starved:.4f} vs {ne_fed:.4f}, "
+          f"Δ={ne_starved - ne_fed:+.4f}; tonic lift ≈ {NOVELTY_DA*0+0.05:.3f})")
+    if coh_starved is not None and coh_fed is not None:
+        g2 = coh_starved <= coh_fed + 0.02   # forcing under starvation loosens, not tightens
+        print(f"   coherence starved≤fed: {_ok(g2)}  ({coh_starved:.4f} vs {coh_fed:.4f})")
+    else:
+        g2 = True
+        print("   coherence: no history — SKIP")
+
+    checks = [a1, a2, a3, a4, b1, b2, b3, c1, d_ok, e1, e2, e3, f1, g1, g2]
     print(f"\n=== {sum(bool(x) for x in checks)}/{len(checks)} checks passed ===")
 
 

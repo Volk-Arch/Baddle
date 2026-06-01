@@ -256,6 +256,14 @@ def maybe_scout(rt: "Runtime") -> None:  # noqa: F821 — Runtime-typed at runti
         # Substrate's autonomic scout thoughts enter wave-memory too —
         # recallable by felt-context later, not only by semantic cosine.
         rt._ingest_autonomic_to_wave(new_ids, source="scout_seed")
+        # Self-found novelty recharges satiation too — a real discovery quiets the
+        # tonic-NE seek (chunk 2); finding only the familiar keeps it restless, so
+        # idle exploration is self-limiting. Decays in main_loop.tick.
+        for _nid in (new_ids or []):
+            _n = rt.graph.get_node(_nid)
+            _nov = float((_n.extras or {}).get("novelty", 0.0)) if _n else 0.0
+            rt.substrate.novelty_satiation = max(
+                float(rt.substrate.novelty_satiation), _nov)
         # NO _record_s2 — autonomic scout is substrate's internal effort,
         # не USER's cognitive task load.
     except Exception:

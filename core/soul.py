@@ -52,6 +52,11 @@ class Substrate:
     # (subsumes the old valence AR(1) walk; felt[0] IS valence). energy + felt
     # both modulate baseline_chem via diffusion_dynamics.autonomous_baseline().
     energy: float = 1.0
+    # Novelty satiation ∈ [0,1] — recent-information high-water mark (charged by
+    # input + scout novelty, decays at the kernel-forgetting rate ~hours). Its
+    # COMPLEMENT (1 − satiation) is the Aston-Jones tonic-NE exploration drive:
+    # starved (decayed low) → tonic NE lifts → the substrate disengages and seeks.
+    novelty_satiation: float = 0.0
     # Felt-sense — slow 3-D interoceptive self-model: felt[0] valence, felt[1]
     # agency, felt[2] burnout. `felt_precision` = accumulated evidence (inertia)
     # per axis → the emergent stickiness. See core/felt_sense.py.
@@ -166,6 +171,7 @@ class Substrate:
             "cortical_resonator": self.cortical_resonator.to_dict(),
             "locus_coeruleus": self.locus_coeruleus.to_dict(),
             "energy": self.energy,
+            "novelty_satiation": float(self.novelty_satiation),
             "felt": self.felt.tolist(),
             "felt_precision": self.felt_precision.tolist(),
             "self_signature": self.self_signature.tolist(),
@@ -200,6 +206,7 @@ class Substrate:
             cortical_resonator=CorticalResonator.from_dict(d["cortical_resonator"]),
             locus_coeruleus=LocusCoeruleus.from_dict(d["locus_coeruleus"]),
             energy=float(d.get("energy", 1.0)),
+            novelty_satiation=float(d.get("novelty_satiation", 0.0)),
             felt=np.asarray(d.get("felt", [0.0, 0.0, 0.0]), dtype=float),
             felt_precision=np.asarray(
                 d.get("felt_precision", [float(CLT_MIN_EVIDENCE)] * 3),

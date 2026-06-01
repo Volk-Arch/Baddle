@@ -157,6 +157,15 @@ class MainLoop:
             )
         except Exception:
             baseline_chem = None  # fallback к static 0.5 if timewaves broken
+        # Aston-Jones & Cohen tonic NE — sustained information starvation (novelty
+        # satiation decayed low) lifts the NE(aperture) set-point toward the LC
+        # forcing knee, disengaging the stale coherent state into EXPLORATION (the
+        # epistemic seek). Anchored: full starvation (satiation 0) reaches exactly
+        # where forcing engages. Self-limiting — found novelty recharges satiation.
+        if baseline_chem is not None:
+            from core.locus_coeruleus import NE_AXIS, NE_STARVATION_GAIN
+            _sat = max(0.0, min(1.0, float(self.substrate.novelty_satiation)))
+            baseline_chem[NE_AXIS] += NE_STARVATION_GAIN * (1.0 - _sat)
         # Substrate self-prediction — its «no-surprise» model of own chem
         # evolution is pure mean-reversion к baseline. Snapshot prev + compute
         # expected; after the step, discrepancy IS self-RPE.
@@ -228,6 +237,11 @@ class MainLoop:
             np.array([v_ev, a_ev, b_ev], dtype=float),
             decay=KERNEL_DECAY_PER_TICK,
         )
+        # Novelty satiation decays at the same kernel-forgetting rate — recent
+        # information fades, so curiosity returns: the tonic-NE explore drive
+        # (1 − satiation, lifting the NE baseline above) ramps back up when
+        # nothing new keeps arriving. Aston-Jones tonic mode, substrate-paced.
+        self.substrate.novelty_satiation *= (1.0 - KERNEL_DECAY_PER_TICK)
         self._pending_felt_valence = None
         self._pending_felt_agency = None
 

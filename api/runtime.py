@@ -1455,6 +1455,10 @@ class Runtime:
         # valence stays the organism's reaction to AROUSAL, not to the novelty bonus.
         da = novelty_da_offset(novelty)
         st.chem[0] = float(_np.clip(st.chem[0] + da, 0.05, 1.45))
+        # Novelty recharges the satiation high-water mark — recent information
+        # quiets the tonic-NE explore drive (chunk 2); it decays in main_loop.tick.
+        self.substrate.novelty_satiation = max(
+            float(self.substrate.novelty_satiation), float(novelty))
         return {
             "arousal": round(float(ne), 4),
             "novelty": round(float(novelty), 4),
