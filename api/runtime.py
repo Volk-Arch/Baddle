@@ -407,6 +407,11 @@ class Runtime:
         # reference.
         self._last_response_ts: float = -float("inf")
         self._dialog_rpe_max_age_s: float = 300.0
+        # Agency loop — the action_log entry for the just-emitted response,
+        # held pending its outcome. The reply's dialog-RPE backfills its
+        # `outcome_rpe` (→ prospective brake) and feeds the felt-sense agency
+        # axis; until then the substrate doesn't yet know how the action landed.
+        self._pending_outcome_entry = None
         # Provenance — who triggered the most recent substrate state change
         # (chat/sensor/autonomous/feedback/decay). Reset к "decay" если no
         # input для long period.
@@ -1009,6 +1014,11 @@ class Runtime:
             |delta| bumps NE; hub forcing (slow pacemaker) emerges в next
             phase steps, ripping apart errant gamma cluster через
             destructive interference. Decay через chem mean-reversion.
+        (d) Agency — signed `delta` IS the emission's outcome: + = the reply
+            landed as anticipated (effective), − = the world went off-
+            prediction (less authorship). Feeds the felt-sense agency axis and
+            backfills the emission's action_log entry, lighting the prospective
+            brake («acting from this felt-config tends to go badly»).
         """
         if rpe is None:
             return
@@ -1039,6 +1049,12 @@ class Runtime:
             )
         except Exception:
             pass
+        # (d) Agency — feed the felt-sense axis + backfill this emission's
+        # action outcome so the prospective brake can resonate to it.
+        self.loop._pending_felt_agency = delta
+        if self._pending_outcome_entry is not None:
+            self._pending_outcome_entry.outcome_rpe = delta
+            self._pending_outcome_entry = None
 
     def _check_prospective_outcome_rpe(self) -> None:
         """Substrate predicts outcome от action_log entries с similar phase
@@ -1114,6 +1130,7 @@ class Runtime:
             self._last_response_phases = None
             self._last_chain_snap_refs = []
             self._last_response_ts = -float("inf")
+            self._pending_outcome_entry = None
             return
         try:
             ph = self._dialog_resonance_adapter().encode(text, self.text_encoder)
@@ -1124,6 +1141,11 @@ class Runtime:
         # F5 (audit 2026-05-28) — track wall-time of this prediction so
         # `_compute_dialog_rpe` can drop stale references когда user pauses.
         self._last_response_ts = float(_t.time())
+        # Agency — the emission IS the substrate's action. Log it now (felt-
+        # config at emission = the context the prospective brake resonates to)
+        # and hold the entry; _apply_dialog_feedback backfills its outcome when
+        # the reply resolves the RPE.
+        self._pending_outcome_entry = self._record_action("respond")
 
     def _set_cortical_input_slot(
         self, start: int, end: int, phases: "np.ndarray",
@@ -2376,6 +2398,11 @@ class Runtime:
                     actual = 1.0
         rpe = actual - expected
 
+        # Agency — task outcome is an action→outcome signal too: did my
+        # predicted success materialize? Feeds the felt-sense agency axis
+        # (effective ↔ helpless), same sparse channel as the dialog reply.
+        self.loop._pending_felt_agency = rpe
+
         # NE bump on task surprise — large |RPE| triggers LocusCoeruleus
         # hub-волна (network reset on prediction mismatch, either polarity).
         if abs(rpe) >= 0.05:
@@ -3556,32 +3583,29 @@ class Runtime:
         """
         return self._state_phase_signature()
 
-    def _record_action(
-        self, action: str, outcome_rpe: float | None = None,
-    ) -> None:
-        """Log one significant-tick action к the episodic ActionLog.
+    def _record_action(self, action: str) -> "ActionLogEntry | None":
+        """Log one significant-tick action к the episodic ActionLog, returning
+        the entry so a later outcome can be backfilled onto it (the agency
+        loop — `_apply_dialog_feedback` stamps `outcome_rpe` when the reply
+        resolves).
 
         Captures the substrate context (5-d felt phase signature от
         `_current_phase_signature`, sync_regime, pattern_health) at the moment
-        the action fired. Failures isolated — episodic logging must never
-        break the tick chain.
+        the action fired — the felt-config that carries the outcome for the
+        prospective brake's resonance lookup. Failures isolated — episodic
+        logging must never break the tick chain.
         """
         try:
-            self.action_log.record(
+            return self.action_log.record(
                 tick=self.loop.tick_count,
                 ts=self.loop.ts,
                 action=action,
                 phase_signature=self._current_phase_signature(),
                 sync_regime=self._current_sync_regime(),
                 pattern_health=self._current_pattern_health(),
-                outcome_rpe=outcome_rpe,
             )
         except Exception:
-            pass
-        # Action outcome RPE feeds the felt-sense agency axis (effective ↔
-        # helpless) as sparse evidence; main_loop.tick consumes it.
-        if outcome_rpe is not None:
-            self.loop._pending_felt_agency = float(outcome_rpe)
+            return None
 
     def _current_hour(self) -> int:
         """Wall-clock hour [0, 24) — time-of-day key for HRV-surprise baseline."""
