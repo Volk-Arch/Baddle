@@ -109,18 +109,10 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       `_parse_time_filter` (now only утро/вечер/…/сегодня/вчера) · localize
       `named_state` для RU display (flow → поток).
 
-- [ ] **V1 capability audit** - 
-      Diff `v1/src/` против V2. Known-lost: asymmetric-K STDP cross-time (N>3,
-      hardware-gated — needs Polar RSA-peak + GSR). Multi-session sweep когда
-      appetite позволит. Litmus: don't dismiss V1 capability без verification
-      ([feedback_v1_port_litmus](../memory/feedback_v1_port_litmus.md)).
-
 ---
 
 ## Deferred
 
-- **N>3 body phases** *(hardware-gated)* — V1 asymmetric-K lost в V2 rewrite
-  (`cos` symmetric → coupling symmetric). Needs Polar RSA-peak + GSR sensor.
 - **runtime.py god-object** *(cosmetic)* — 3435 LOC; further extract
   `find_resonant` / drafts / sensors.
 - **app.py → blueprints** *(mechanical)* — 3179 LOC; split routes по
