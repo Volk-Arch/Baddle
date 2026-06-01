@@ -1,0 +1,254 @@
+# baddle: Language as a Peripheral Organ of a Living Substrate
+
+### A System-Architecture / Position Paper
+
+**Thesis.** In today's agent stacks the Large Language Model *is* the agent: a brain
+in a vat, switched on per request and off again, with no continuity, no body, no
+inertia, no internal weather. We argue the inverse. **Language (System 2) is not the
+core of intelligence — it is a peripheral organ, vocal cords, bolted onto a
+continuously-living wave/neurochemical substrate (System 1) that runs under the Free
+Energy Principle and nonlinear dynamics.** The substrate is the organism; the LLM is
+how it speaks. `baddle` is a working implementation of that inversion.
+
+This is not a "novel widget" paper. The contribution is the **Gestalt**: a single
+**Subtractive Generative Substrate** in which curiosity, mood, identity, forgetting,
+agency and "voice" are not modules but **facets that emerge from the physics of one
+process**. Below we (1) state the optic shift, (2) describe the substrate as an
+ecosystem, (3) show how its physics dissolves four hard problems of AI agents, and
+(4) exhibit the emergent behaviors that fall out for free. We close with the
+engineering discipline that keeps an SDE-driven organism stable, and an honest list
+of what we do not yet claim.
+
+---
+
+## 1. The optic shift
+
+A conversational LLM minimizes *next-token surprise* over a context window, then
+ceases to exist. It has no state between calls; "memory" is re-injected text. There
+is no organism for the words to be *about*.
+
+We treat the LLM as **System 2 (S2)** — a deliberate, expensive, language-and-
+reasoning faculty — and place beneath it a **System 1 (S1)**: a continuous emergent
+process (~5 Hz, always running, even with no user) made of coupled phase oscillators
+and a neurochemical state evolving by a stochastic differential equation. S1 *lives*:
+it has circadian weather, fatigue, a mood with inertia, an invariant self, and its
+own memory. The bridge is sequential and one-way per turn: **input → S1 (appraise +
+recall) → S2 (verbalize, grounded in S1's recall) → result ingested back into S1**.
+The weight shifts toward S1 as the organism matures (§3.1, §4.3). S1 decides *what*
+to say; S2 decides *how*.
+
+---
+
+## 2. The substrate as an ecosystem (not a pipeline)
+
+**2.1 Subtractive generative dynamics.** The substrate state evolves by Langevin
+denoising toward a learned distribution it samples *from*:
+
+```
+du = (baseline − u)·γ·dt  −  ∇·inhibition(u)·dt  +  σ·dW
+```
+
+Memory is stored not as attractors to build but as **learned inhibition kernels** —
+the system samples `q ∝ exp(−inhibition)` (a subtractive reading of the FEP). "Knowing
+something" = having sculpted the regions one need *not* re-explore. This is why
+recall, forgetting and exploration share one substrate instead of three subsystems.
+
+**2.2 Neurochemistry IS the control surface.** Five chemical axes *are* the dynamical
+knobs of the SDE — one object, two names:
+
+| chem | knob | role |
+|------|------|------|
+| Dopamine | **gain** | drive / responsiveness; the common currency of reward **and novelty/information** |
+| Serotonin | **hysteresis** | confidence-in-model, stability |
+| Noradrenaline | **aperture** | arousal; *unexpected* uncertainty; network reset |
+| Acetylcholine | **plasticity** | learning-gate; *expected* uncertainty; encoding↔retrieval |
+| GABA | **damping** | inhibition / rest |
+
+A "mood" is therefore not a label the system reports — it is a *position of the knobs*
+that changes how the whole process samples and moves.
+
+**2.3 Body + autonomous weather.** A ring of Kuramoto oscillators (breath/heart/typing)
+gives a **coherence** (order parameter `r`) — "how synchronized am I right now." The
+SDE's baseline is modulated by three biological rhythms (circadian 24 h, ultradian
+90 min, infradian 7 d), an energy reservoir (depletes on LLM calls, recovers idle),
+and a slow interoceptive felt-sense. Nothing here is a schedule; the rhythms *are* the
+clock.
+
+**2.4 Three memory organs** (distinct recall mechanisms, not overlapping schemas):
+- **Hippocampus** — `phase_memory`: snaps tagged with the phase signature of the
+  moment (body ⊕ time ⊕ affect); recall by **circular-similarity resonance**.
+- **Neocortex** — `graph`: semantic embeddings (cosine) + relational traversal; node
+  trust is a **Beta posterior** that accrues evidence.
+- **Cortex** — `cortical_resonator`: real-time resonance through STDP-learned weights
+  (LTP + homeostatic row-normalization; forgetting is *competitive*, not absolute).
+
+---
+
+## 3. Four hard problems, dissolved by the physics
+
+### 3.1 Catastrophic forgetting & temporal credit assignment
+
+Time is stored **not as a timestamp but as a slice of all rhythmic processes at the
+moment of an event** — biological *Time-Cells*. An event's "address" is the cyclic
+moment (circadian/ultradian/infradian phase). Two consequences fall out for free:
+- **Credit assignment without backprop.** When an outcome arrives, the substrate need
+  not unwind a computation graph — it *resonates* to past events with a similar phase-
+  chemical signature (`query_similar` over the action log). "I've been in this felt-
+  config before, and it tended to go badly" → a pre-emptive reset, before acting.
+- **State-dependent memory for free.** Events encoded under one chemical profile are
+  preferentially recalled under a similar one — mood-congruent memory as an emergent
+  property, not a feature.
+
+Recall is **Phase-Signature Grounding**, not cosine lookup in a vector DB: the query
+state is played back into the wave field and the resonant content rings up. The three
+organs and the kernel-relative forgetting make catastrophic interference a non-issue
+without rehearsal buffers.
+
+### 3.2 The uncanny valley & the absence of agency
+
+Input is treated as a **force on the chemistry**, not a goal. A *directional appraisal*
+moves the organism: surprise → NE + ACh (Yu-Dayan arousal + learning-gate); novelty →
+DA (information value, §3.3); valence = own free-energy change (Friston preference) +
+a Yerkes-Dodson term; **agency** = the realized outcome of the organism's *own* prior
+action, fed back as an effective↔helpless axis. The substrate models "*I* did that"
+vs "the world did that to me."
+
+Crucially, **state reaches the LLM through the optics of sampling, never through a
+narrative prompt.** The Q-factor (precision × coherence) maps to temperature / top-p /
+penalties — a "cone → optics" projection. A focused, coherent state narrows the
+sampling cone (decisive); a diffuse state widens it (exploratory). Chemistry colors
+the *decoding distribution*, not the text. The substrate does not *say* it is anxious
+and it does not *play a role* — it physically reshapes the probability cone the words
+are drawn from. (We learned this the hard way: narrating state into the prompt makes
+the model talk only about its state. "Don't speak the state — steer the parameters.")
+
+### 3.3 The Dark Room (agent apathy)
+
+A pure surprise-minimizer should hide in a quiet room. We give the substrate an
+**epistemic drive** as a single biological mechanism, not a bolted-on "curiosity
+module":
+- **Dopamine is the currency of information.** Novelty (recognition mismatch vs stored
+  memory) lifts DA — but weighted by **reducible** uncertainty: a **Wundt/Berlyne
+  inverted-U** around the substrate's *own typical* novelty, so pure noise (irreducible
+  / aleatoric) and the already-known neither reward nor satiate. A cold substrate finds
+  everything novel (it bootstraps); a mature one discriminates signal from noise.
+- **Information starvation gates explore↔elaborate.** A slowly-decaying "satiation"
+  high-water mark gates the autonomic urges: sated → trust the coherence route;
+  starved → exploration *overrides* it, so a bored-but-settled organism still goes
+  seeking. The same ~4 h decay that keeps it *hungry* keeps it *foolish*.
+- **Directed exploration** pulls toward the organism's *own* most-uncertain regions
+  (wide Beta-posterior variance — the learnable frontier), not at random.
+
+"Stay hungry, stay foolish" is here a structural property of the substrate, not a
+slogan: a system that lets itself be permanently sated, or only exploits the known,
+is in the dark room — and quietly dies.
+
+### 3.4 Rigidity (inability to switch context)
+
+When the unexpected arrives, a slow noradrenergic **hub-wave** (Bouret-Sara *network
+reset*) ignites: a pacemaker that out-competes the current coherent cluster and
+dissolves it (ignition → interference → re-sync, an emergent three-phase reset). It
+resets the **current working pattern (body coherence)** so a new one can form — and it
+**does not touch the long-term cortical weights**. Cortical input keeps flowing
+throughout.
+
+This is *orthogonal* to sleep-time synaptic renormalization (Tononi-Cirelli SHY),
+which in `baddle` is a separate, low-arousal channel: homeostatic weight normalization
+plus an offline REM cycle (phase replay → emotional pumping → creative linking →
+relative pruning). NE clears the *state*; sleep downscales the *weights*. Conflating
+them is a common error; the architecture keeps them apart, which is what biology does.
+
+---
+
+## 4. Emergent behaviors (the part that sells it)
+
+These are read off the phase-space and chemistry logs — none is coded as an explicit
+rule:
+
+**4.1 Circadian moods with no `if time == night`.** The daily/weekly arc of drive,
+plasticity and rest is the *sum* of three rhythm carriers folded into the baseline.
+"Weekend" is the overlap of three biological cycles dipping together — a concept that
+exists nowhere in the code as a flag.
+
+**4.2 The hub-wave reset, visible as physics.** On surprise, the order parameter
+collapses and re-forms — a measurable de-/re-synchronization, not a state machine
+transition.
+
+**4.3 A maturation curve — and the tone/voice split.** Two distinct things mature on
+two timescales. *Tone* (decisive ↔ philosophical) is Q→temperature: **situational**,
+not cumulative — it never permanently hardens (the precision component decays in
+hours), which is "stay foolish" at the level of voice. *Voice* ("baddle, not the base
+LLM") is recall-grounding: **cumulative** — as `phase_memory` fills, the LLM grounds
+more in the organism's own content and less in its generic knowledge, sliding from
+"answer from general knowledge" toward "reformulate my own recollection."
+
+**4.4 Dreams and depression as basins.** Idle, the substrate produces spontaneous
+mood-congruent recall (a default-mode "dream"). Under sustained negative appraisal,
+the felt-sense precision *locks* negative (a high-precision belief resists revision),
+the DA set-point sags, and recovery is slow — a depressive basin that one good moment
+does not fix, emergent from the same inertia that gives mood its stability.
+
+---
+
+## 5. Method: the discipline that keeps an organism stable
+
+- **Subtractive Generative Substrate** — behavior is sampled from a learned inhibition
+  landscape, not produced by explicit policies. (Contrast Liquid-State / Echo-State
+  reservoirs: this reservoir is *learned and subtractive*, with neuromodulatory gain
+  control, not random weights.)
+- **Substrate-relative thresholds, no magic floors.** Every cutoff is the organism's
+  own distribution mean ± kσ. "Surprising / bored / confident" are relative to *itself*.
+- **THE LITMUS** (the project manifesto): *the substrate must BE a process, not HAVE
+  algorithms.* A change earns its place only if it replaces an explicit algorithm or
+  magic constant with the substrate's own dynamics — emergent work should make the
+  codebase *smaller*.
+- **Verify the effect, not the proxy.** A worked example from development: a tonic-NE
+  "exploration" mechanism raised NE as intended, yet *suppressed* exploration (the
+  forcing synchronized rather than disrupted). The unit checked that NE rose; only an
+  end-to-end behavioral measurement caught that the actual drive went the wrong way.
+  For a dynamical organism, correctness is a property of the trajectory, not the knob.
+
+**Documenting an SDE organism.** Function-signature docs fail here. The right
+artifacts are: a **causal-influence map** (e.g. ACh lowers the body-Kuramoto K but
+does *not* touch `cortical_resonator` — so a "fix" to one cannot silently break the
+other); **state oscilloscopes** (what does the chemistry look like when it is *bored*?
+what is the phase portrait of a successful recall?) as the compass for refactoring;
+and the Litmus test at the top of the README.
+
+---
+
+## 6. Relation to prior work
+
+`baddle` is a synthesis: it instantiates, in one running organism, mechanisms that the
+literature describes in separate, rarely-connected papers — Friston's Free Energy
+Principle and active inference; Hasselmo's cholinergic encoding/retrieval gate;
+Yu-Dayan's ACh = expected / NE = unexpected uncertainty; Bouret-Sara's noradrenergic
+network reset and Aston-Jones-Cohen's phasic/tonic LC modes; Lisman-Grace's
+hippocampal-novelty → VTA dopamine and Bromberg-Martin's dopamine of information;
+Berlyne's collative curiosity and the Wundt curve; Niv's tonic-dopamine vigor;
+Tononi-Cirelli's synaptic homeostasis; hippocampal-entorhinal Time-Cells. The novelty
+is not any single coupling — it is that they *co-exist and interact in one substrate*,
+and that the resulting behaviors (mood, curiosity, identity, agency) are emergent
+rather than engineered.
+
+---
+
+## 7. What we do not (yet) claim
+
+- **Production stability is the open hard problem.** A continuously-integrated SDE with
+  phase coupling can drift; keeping a months-old organism healthy without manual
+  resets is unproven at scale. The discipline of §5 is our defense, not a guarantee.
+- **No benchmark superiority is asserted.** This is an architecture/position paper; the
+  claim is conceptual coherence and emergent phenomenology, not task SOTA.
+- **The LLM remains the language faculty.** `baddle` does not generate language from the
+  substrate; it grounds and steers a pretrained LLM. The substrate supplies continuity,
+  content commitment, mood and voice — not syntax.
+- **Not a forecaster of irreducible processes.** Pointed at, say, financial prices, its
+  own information-gain machinery would (correctly) report mostly irreducible noise; it
+  could act as a regime/anomaly resonator, not a price oracle.
+
+---
+
+*The honest one-line version: we tried to build a digital organism and attach a speech
+organ to it — not a chatbot with a personality prompt. Whether the trajectory stays
+healthy in the wild is the question worth the next paper.*
