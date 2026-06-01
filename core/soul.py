@@ -53,9 +53,10 @@ class Substrate:
     # both modulate baseline_chem via diffusion_dynamics.autonomous_baseline().
     energy: float = 1.0
     # Novelty satiation ∈ [0,1] — recent-information high-water mark (charged by
-    # input + scout novelty, decays at the kernel-forgetting rate ~hours). Its
-    # COMPLEMENT (1 − satiation) is the Aston-Jones tonic-NE exploration drive:
-    # starved (decayed low) → tonic NE lifts → the substrate disengages and seeks.
+    # input + scout INFORMATION-gain, decays at the kernel-forgetting rate ~hours).
+    # It GATES the autonomic explore↔elaborate balance: satiated → trust the
+    # coherence route; starved (decayed low) → exploration overrides (go seek when
+    # the information's run dry — the dark-room antidote). See process/autonomic.
     novelty_satiation: float = 0.0
     # Felt-sense — slow 3-D interoceptive self-model: felt[0] valence, felt[1]
     # agency, felt[2] burnout. `felt_precision` = accumulated evidence (inertia)

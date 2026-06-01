@@ -77,40 +77,57 @@ def _coherence(rt: "Runtime") -> float:
         return 0.5
 
 
-def _urge_scout(rt: "Runtime") -> float:
-    """Explore — DA × INcoherence. Unsettled substrate (no pattern holding)
-    probes outward for new material."""
+def _satiation(rt: "Runtime") -> float:
+    """Novelty satiation ∈ [0,1] — recent-information high-water mark (decays over
+    hours, core/soul.py). It GATES the explore↔elaborate balance below: satiated →
+    trust the coherence route; STARVED (decayed low) → exploration overrides it, so
+    a bored-but-settled substrate still goes seeking (the dark-room antidote — the
+    information deficit IS the drive, Aston-Jones explore mode in the urge balance).
+    1.0 (neutral, coherence-routed) if absent."""
     try:
-        return float(rt.loop.state.chem[0]) * (1.0 - _coherence(rt))
+        return max(0.0, min(1.0, float(rt.substrate.novelty_satiation)))
+    except Exception:
+        return 1.0
+
+
+def _urge_scout(rt: "Runtime") -> float:
+    """Explore — DA × INcoherence, but information-STARVATION overrides toward
+    exploration: the coherence route only holds while satiated, so a bored-but-
+    settled substrate (the dark room) still probes outward for new material."""
+    try:
+        return float(rt.loop.state.chem[0]) * (
+            1.0 - _coherence(rt) * _satiation(rt))
     except Exception:
         return 0.5
 
 
 def _urge_idea_pool(rt: "Runtime") -> float:
-    """Cultivate (divergent) — DA · ACh × INcoherence. Learning-ready + unsettled
-    → generate fresh ideas. DA·ACh = motivation × plasticity-gate."""
+    """Cultivate (divergent) — DA · ACh × INcoherence; starvation overrides toward
+    exploration (see _urge_scout). DA·ACh = motivation × plasticity-gate."""
     try:
         chem = rt.loop.state.chem
-        return float(chem[0]) * float(chem[3]) * (1.0 - _coherence(rt))
+        return float(chem[0]) * float(chem[3]) * (
+            1.0 - _coherence(rt) * _satiation(rt))
     except Exception:
         return 0.25
 
 
 def _urge_wave_search(rt: "Runtime") -> float:
-    """Elaborate — DA × coherence. Settled resonant substrate digs what the
-    current state reminds it of — pulls resonant past forward."""
+    """Elaborate — DA × coherence × satiation. Settled resonant substrate digs what
+    the current state reminds it of — but information-starvation suppresses dwelling
+    (don't ruminate when the well's run dry — go explore instead)."""
     try:
-        return float(rt.loop.state.chem[0]) * _coherence(rt)
+        return float(rt.loop.state.chem[0]) * _coherence(rt) * _satiation(rt)
     except Exception:
         return 0.5
 
 
 def _urge_analogy_bridge(rt: "Runtime") -> float:
-    """Bridge (convergent) — DA · ACh × coherence. Learning-ready + settled →
-    connect what already coheres."""
+    """Bridge (convergent) — DA · ACh × coherence × satiation. Learning-ready +
+    settled → connect what coheres; starvation suppresses it (explore instead)."""
     try:
         chem = rt.loop.state.chem
-        return float(chem[0]) * float(chem[3]) * _coherence(rt)
+        return float(chem[0]) * float(chem[3]) * _coherence(rt) * _satiation(rt)
     except Exception:
         return 0.25
 

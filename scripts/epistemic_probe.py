@@ -98,39 +98,44 @@ def main() -> None:
     e1 = 0.0 < rt3.substrate.novelty_satiation < 1.0
     print(f"   decayed below 1.0:      {_ok(e1)}  (1.000 → {rt3.substrate.novelty_satiation:.4f})")
 
-    print("\n=== F. tonic NE lift + coherence: starved vs fed ===")
-    import statistics
+    print("\n=== F. dark-room antidote — satiation gates explore↔elaborate ===")
+    from process.autonomic import _urge_scout, _urge_wave_search
+    rtf = Runtime(auto_load=False)
+    rtf.substrate.wave_observer._coh_history = [0.8]   # SETTLED + coherent = the dark room
+    rtf.loop.state.chem[0] = 0.6                        # DA drive present
+    rtf.substrate.novelty_satiation = 1.0
+    scout_fed, elab_fed = _urge_scout(rtf), _urge_wave_search(rtf)
+    rtf.substrate.novelty_satiation = 0.0
+    scout_starved, elab_starved = _urge_scout(rtf), _urge_wave_search(rtf)
+    f1 = scout_starved > scout_fed + 0.1     # coherent + starved EXPLORES (dark room broken)
+    f2 = elab_starved < elab_fed             # coherent + starved stops elaborating/ruminating
+    print(f"   coherent+starved → scout↑: {_ok(f1)}  (scout {scout_fed:.3f} → {scout_starved:.3f})")
+    print(f"   coherent+starved → elab↓:  {_ok(f2)}  (elab  {elab_fed:.3f} → {elab_starved:.3f})")
 
-    def _run(sat_pin: float, seed: int):
-        # Isolate the deterministic tonic lift from the fresh-substrate self-RPE
-        # arousal storm: with sigma=0 there is no SDE noise → no spurious self-RPE,
-        # and chem mean-reverts cleanly to baseline+lift. (On a noisy substrate the
-        # ±0.05 lift is real but swamped by the NE~0.9 storm — unmeasurable.)
-        rt = Runtime(auto_load=False)
-        rng = np.random.default_rng(seed)
-        rt.loop.sigma_amp = 0.0
-        for _ in range(800):                 # converge to baseline+lift
-            rt.substrate.novelty_satiation = sat_pin
-            rt.loop.tick(rng=rng)
-        ne, coh = [], []
-        for _ in range(200):
-            rt.substrate.novelty_satiation = sat_pin
-            rt.loop.tick(rng=rng)
-            ne.append(float(rt.loop.state.chem[2]))
-            h = rt.substrate.wave_observer._coh_history
-            if h:
-                coh.append(float(h[-1]))
-        return statistics.mean(ne[-100:]), (statistics.mean(coh[-100:]) if coh else None)
+    print("\n=== G. directed exploration — seed bias toward reducible uncertainty ===")
+    import random as _random
 
-    ne_s, coh_s = _run(0.0, 1)
-    ne_f, coh_f = _run(1.0, 1)
-    f1 = ne_s > ne_f + 0.02
-    print(f"   NE starved>fed:         {_ok(f1)}  ({ne_s:.4f} vs {ne_f:.4f}, Δ={ne_s-ne_f:+.4f})")
-    f2 = (coh_s is None or coh_f is None) or (coh_s <= coh_f + 0.02)
-    if coh_s is not None:
-        print(f"   coherence starved≤fed:  {_ok(f2)}  ({coh_s:.4f} vs {coh_f:.4f})")
+    from process.scout import _node_uncertainty, _pick_seed
 
-    checks = [a1, a2, a3, a4, a5, a6, b1, b2, c1, c2, c3, c4, d1, d2, d3, d4, e1, f1, f2]
+    class _N:
+        def __init__(self, a, b):
+            self.alpha, self.beta = a, b
+            self.embedding, self.text = [0.0], "x"
+
+    u_frontier = _node_uncertainty(_N(1.0, 1.0))     # mid-confidence, low evidence
+    u_mastered = _node_uncertainty(_N(50.0, 50.0))   # mid-confidence, high evidence
+    u_confident = _node_uncertainty(_N(20.0, 1.0))   # sharp high-confidence
+    g1 = u_frontier > u_mastered and u_frontier > u_confident
+    print(f"   frontier var > mastered/confident: {_ok(g1)}  "
+          f"({u_frontier:.4f} > {u_mastered:.4f}, {u_confident:.4f})")
+    pool = [_N(1.0, 1.0)] + [_N(50.0, 50.0) for _ in range(9)]   # 1 uncertain + 9 mastered
+    rng2 = _random.Random(0)
+    hits = sum(1 for _ in range(2000) if _pick_seed(pool, None, rng2) is pool[0])
+    g2 = hits > 800   # the 1 uncertain node drawn far above the uniform 1/10 (≈200)
+    print(f"   seed → the uncertain node: {_ok(g2)}  ({hits}/2000, uniform≈200)")
+
+    checks = [a1, a2, a3, a4, a5, a6, b1, b2, c1, c2, c3, c4,
+              d1, d2, d3, d4, e1, f1, f2, g1, g2]
     print(f"\n=== {sum(bool(x) for x in checks)}/{len(checks)} checks passed ===")
 
 

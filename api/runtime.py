@@ -1473,7 +1473,7 @@ class Runtime:
         da = NOVELTY_DA * gain
         st.chem[0] = float(_np.clip(st.chem[0] + da, 0.05, 1.45))
         # Only REAL information recharges the satiation high-water mark — noise leaves
-        # the substrate hungry, so chunk 2's tonic-NE keeps seeking. Decays in tick.
+        # the substrate hungry, so the autonomic explore gate keeps it seeking. Decays in tick.
         self.substrate.novelty_satiation = max(
             float(self.substrate.novelty_satiation), float(gain))
         return {
