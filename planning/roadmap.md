@@ -95,14 +95,6 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       позже надо). Каждый file ~500 LoC = readable. Extract modal()
       helper в modals.js по ходу — saves boilerplate.
 
-- [ ] **Substrate as predictor (markets / time-series)** — encode time-series as phase
-      signatures (cochlear/text-adapter pattern) → resonator + phase_memory learn
-      recurring REGIMES → analogy-recall + regime/anomaly detection (Kuramoto r→1 =
-      herding/crash-precursor; locus_coeruleus = regime-shift). ⊙ Honest: a resonant
-      associative memory, NOT a point-forecaster — its own info-gain/Wundt machinery
-      flags markets as mostly irreducible noise → regime/anomaly DETECTOR, not price
-      prediction. Needs a market→phase adapter.
-
 - [ ] **Self-ingest** — Загрузить документацию
 
 - [ ] **Human-double tests** — synthetic user replays week-of-usage
