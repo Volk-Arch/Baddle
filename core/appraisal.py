@@ -8,6 +8,11 @@ pushes (principle #5):
 - AROUSAL (unsigned): unexpected uncertainty → **noradrenaline** (NE / aperture) ↑
   (Yu & Dayan 2005), plus a learning-gate bump on **acetylcholine** (ACh /
   plasticity) — encode the novel. Works from tick 0.
+- NOVELTY (unsigned): recognition mismatch vs stored memory → **dopamine** (DA /
+  gain) ↑ — dopamine is the brain's common currency for reward AND novelty /
+  information (Bromberg-Martin & Hikosaka 2009; hippocampal novelty → VTA, Lisman
+  & Grace 2005). The substrate turns up its gain and engages / encodes the new; a
+  cold / empty memory finds everything novel, familiarity narrows it as it learns.
 - VALENCE (signed) — the organism's OWN appraisal of being moved (NOT an
   evaluation of the user; the user is a force, not a goal):
   - **own ΔF** (Friston preference): moved toward the attractor (F↓) = pleasant;
@@ -31,6 +36,10 @@ from __future__ import annotations
 # still accumulates rather than spiking — arousal is tonic-by-build, phasic on a real jolt.
 AROUSAL_NE: float = 0.125       # NE (aperture) gain per unit surprise
 AROUSAL_ACH: float = 0.06       # ACh (plasticity) learning-gate gain (~half NE)
+# DA (gain) novelty bonus — sibling of AROUSAL_NE: novelty and surprise are the two
+# prediction-errors (recognition vs expectation), comparable felt scale, so a clearly
+# novel input (novelty ≈ 0.6) lifts DA the way a jolt lifts NE. Mean-reversion decays it.
+NOVELTY_DA: float = 0.125       # DA (gain) gain per unit recognition-novelty
 VALENCE_DF_WEIGHT: float = 0.5  # weight on -ΔF (Friston preference)
 # Anchored to the affect observability floor (core.projections.RUSSELL_FELT_FLOOR
 # = 0.15): a push at the Yerkes-Dodson optimum (peak = 1.0) yields valence = this
@@ -77,6 +86,21 @@ def arousal_offsets(
     """
     s = max(0.0, float(surprise))
     return ne_gain * s, ach_gain * s
+
+
+def novelty_da_offset(novelty: float, da_gain: float = NOVELTY_DA) -> float:
+    """DA (gain) offset for input NOVELTY — recognition mismatch vs stored memory.
+
+    Dopamine is the common currency for reward AND novelty / information
+    (Bromberg-Martin & Hikosaka 2009); hippocampal novelty drives VTA dopamine
+    (Lisman & Grace 2005). Novel input → DA (gain) ↑ → the substrate turns up its
+    responsiveness and engages / encodes the new — the sibling of surprise → NE.
+    `novelty` = 1 − familiarity (closeness to the nearest stored memory) ∈ [0,1];
+    a cold / empty memory finds everything novel, familiarity narrows it as the
+    substrate learns. Unsigned, ≥ 0.
+    """
+    n = max(0.0, min(1.0, float(novelty)))
+    return da_gain * n
 
 
 def precision_weighted_surprise(

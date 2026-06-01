@@ -1368,9 +1368,25 @@ class Runtime:
         # → NE/ACh arousal + signed valence (own ΔF + Yerkes-Dodson).
         total_surprise = max(0.0, min(
             1.0, surprise + self._identity_form_weight * form_surprise))
+        # Recognition novelty — how UNfamiliar this input is vs everything stored
+        # (1 − closeness to the nearest memory). Distinct from surprise (expectation
+        # violation → NE): this is «have I encountered this before» → DA, the
+        # dopaminergic novelty / information currency (Lisman-Grace). A cold memory
+        # finds everything novel; familiarity narrows it as the substrate learns.
+        # Embedder offline (EmbedderUnavailable) → 0, no false novelty.
+        novelty = 0.0
+        if self.text_encoder is not None:
+            try:
+                _emb = self.text_encoder.encode(text)
+                _hits = self.graph.retrieve_similar(
+                    _emb, top_k=1, min_similarity=0.0)
+                _top = float(_hits[0][1]) if _hits else 0.0
+                novelty = max(0.0, min(1.0, 1.0 - _top))
+            except Exception:
+                novelty = 0.0
         appraisal: dict = {}
         try:
-            appraisal = self._appraise_and_apply(total_surprise)
+            appraisal = self._appraise_and_apply(total_surprise, novelty)
         except Exception:
             pass
         # Habituate BOTH predictors toward this input (circular-EMA = mean of unit
@@ -1406,10 +1422,12 @@ class Runtime:
         except Exception:
             pass
 
-    def _appraise_and_apply(self, surprise: float) -> dict:
-        """Directional appraisal of an input surprise (V3) — applied to chem.
+    def _appraise_and_apply(self, surprise: float, novelty: float = 0.0) -> dict:
+        """Directional appraisal of an input (V3) — applied to chem.
 
-        AROUSAL: surprise → NE (aperture) + ACh (plasticity) ↑ (Yu-Dayan). VALENCE
+        AROUSAL: surprise → NE (aperture) + ACh (plasticity) ↑ (Yu-Dayan). NOVELTY:
+        recognition mismatch vs stored memory → DA (gain) ↑ — dopamine as the
+        novelty / information currency (Lisman-Grace; Bromberg-Martin). VALENCE
         (signed): own ΔF across the arousal shove (Friston preference; ~0 cold) +
         Yerkes-Dodson inverted-U cold-start. The user is a FORCE — this is the
         organism's OWN reaction to being moved, not an evaluation of the user.
@@ -1417,13 +1435,15 @@ class Runtime:
         components for the snapshot. See core/appraisal.py."""
         import numpy as _np
         from core.diffusion_dynamics import total_inhibition
-        from core.appraisal import arousal_offsets, appraise_valence
+        from core.appraisal import (
+            arousal_offsets, appraise_valence, novelty_da_offset,
+        )
         st = self.loop.state
         post = self.substrate.posteriors
         s = max(0.0, min(1.0, float(surprise)))
         f0 = total_inhibition(st, post)
         ne, ach = arousal_offsets(s)
-        # CHEM_AXES = (gain, hyst, aperture[NE]=2, plasticity[ACh]=3, damping)
+        # CHEM_AXES = (gain[DA]=0, hyst, aperture[NE]=2, plasticity[ACh]=3, damping)
         st.chem[2] = float(_np.clip(st.chem[2] + ne, 0.05, 1.45))
         st.chem[3] = float(_np.clip(st.chem[3] + ach, 0.05, 1.45))
         f1 = total_inhibition(st, post)
@@ -1431,8 +1451,14 @@ class Runtime:
         # Valence feeds the slow felt-sense as evidence (not a direct aux bump);
         # aux follows the felt-sense via baseline_aux. main_loop.tick consumes it.
         self.loop._pending_felt_valence = float(valence)
+        # DA (gain) ← recognition novelty. Applied AFTER the ΔF measurement so the
+        # valence stays the organism's reaction to AROUSAL, not to the novelty bonus.
+        da = novelty_da_offset(novelty)
+        st.chem[0] = float(_np.clip(st.chem[0] + da, 0.05, 1.45))
         return {
             "arousal": round(float(ne), 4),
+            "novelty": round(float(novelty), 4),
+            "da_novelty": round(float(da), 4),
             "delta_f": round(float(f1 - f0), 4),
             "valence": round(float(valence), 4),
         }
