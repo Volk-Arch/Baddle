@@ -120,6 +120,23 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       позже надо). Каждый file ~500 LoC = readable. Extract modal()
       helper в modals.js по ходу — saves boilerplate.
 
+- [ ] **Clinical-perturbation validation tests** — deliberately push the substrate
+      into recognizable psychiatric regimes + verify emergent phenomenology & recovery:
+      DEPRESSION (machinery exists, [can-baddle-develop-depression.md](../docs/can-baddle-develop-depression.md):
+      sustained −valence + low energy → felt-precision locks negative → DA set-point
+      sags → anhedonia/psychomotor-slow/rumination/slow-recovery); AUTISM (aberrant
+      inflexible precision — Friston-Lawson/Pellicano-Burr — high precision + weak
+      global coherence → detail-over-gestalt, surprise-intolerance). Validation that
+      the model reproduces real phenomenology from parameter regimes. Mostly probes.
+
+- [ ] **Substrate as predictor (markets / time-series)** — encode time-series as phase
+      signatures (cochlear/text-adapter pattern) → resonator + phase_memory learn
+      recurring REGIMES → analogy-recall + regime/anomaly detection (Kuramoto r→1 =
+      herding/crash-precursor; locus_coeruleus = regime-shift). ⊙ Honest: a resonant
+      associative memory, NOT a point-forecaster — its own info-gain/Wundt machinery
+      flags markets as mostly irreducible noise → regime/anomaly DETECTOR, not price
+      prediction. Needs a market→phase adapter.
+
 - [ ] **Self-ingest** — Загрузить документацию
 
 - [ ] **Multi-profile cognitive simulation** —
