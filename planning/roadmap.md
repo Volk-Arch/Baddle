@@ -8,7 +8,7 @@
 > grows unless the replaced concept was missing entirely. Otherwise = feature
 > creep wearing эмерджентного. Each direction must specify what it REMOVES.
 >
-> Substrate concepts + paradigm: [../docs/](../docs/) (how-baddle-works.md, paradigm.md, role-map.md, substrate-surface-map.md). V1 RGK paradigm (РГК / 10 rules / distinct / loop_engine) archived в docs/v1/.
+> Substrate concepts + paradigm: [../docs/](../docs/) — **how-baddle-works.md** (RU explainer) + **baddle-position-paper.md** (EN, with falsifiable claims). Все прочие docs свёрнуты в эти два; код-маппинги намеренно НЕ держим в docs (устаревают — читай код).
 
 ## Foundational frame (don't re-derive)
 
@@ -33,31 +33,6 @@ modules. The shape:
 | **S2 — LLM** | deliberate reasoning. Its tools + deep-think pipeline (`cognitive_engine`, modes, tool routing / intent selection) are **DELIBERATELY rich + explicit — the cool reasoning lives here. Do NOT "emergent-ify" S2's tooling / routing / depth; that is intentional.** |
 | **Bridge** | input → S1 → (S1-confidence gates) → S2 → S2 result ingested back into S1. **Sequential.** The WEIGHT shifts toward S1 as the substrate matures (it answers from its own recall more — substrate-relative confidence, not keywords). |
 
-**Simplification pressure is on S1 + the bridge, NOT S2:**
-- Collapse S1 «behaviour modules» into FACETS of S1's dynamics — driven by its
-  state, not separate explicit engines. Each collapse should DELETE code (LITMUS).
-  ✅ Done 2026-05-29: dispatcher, generator+counter_wave (PE-cluster), curiosity
-  dissolved (~−657 LoC); autonomic kept (already chem-driven) but coherence-routed
-  to fix dup-urge starvation. See `project_todo30_s1_collapses` memory.
-- S1 gate-polish — **SCRUTINIZED 2026-05-29, all left as honest calibrations**
-  (the audit's «make everything substrate-relative» instinct overreached):
-  - `sync_regime` → continuous: per-regime emission/headroom floors already
-    dissolved by the Mode Blender; the surviving label is a thin derived
-    projection over named_state (UI + LLM symbiosis-posture). Forcing the rest
-    continuous would re-introduce magic where none remains.
-  - `mood_recovery` `0.4`: a named 5HT doubt-band anchor (single use in the
-    autonomic urge — like NE-baseline 0.5 / action-floor), not distribution-magic;
-    substrate-relative would need a 5HT history buffer = creep.
-  - introspection magic-N (`5`-event batch · `0.30/0.35` pattern shares · evening
-    + cooldown windows): human-cadence + S2 reflection-content calibrations —
-    «leave S2 alone». Not S1 substrate-dynamics gates.
-- The S1→S2→S1 sequential pipe + maturity-weighting IS the target. Model = the
-  Cluster C recall-confidence weight (`process/chat._recall_confidence` — LLM
-  always verbalizes, grounds in own recall ∝ confidence); `wave_proxy`
-  semantic regex was folded into it (−115 LoC). The `escalate` gate is a candidate
-  ONLY for its S1-side trigger (sync_regime/HALF_SATURATED → S1 confidence/surprise),
-  NOT for the depth choice itself (that's S2's deliberate pipeline).
-- **Leave S2 alone**: tool selection, deep-think depth, cognitive_engine — deliberate.
 
 ## Tactical candidates
 Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
@@ -122,7 +97,7 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
 - [ ] **Clinical-perturbation validation tests** — deliberately push the substrate
       into recognizable psychiatric regimes + verify emergent phenomenology & recovery:
-      DEPRESSION (machinery exists, [can-baddle-develop-depression.md](../docs/can-baddle-develop-depression.md):
+      DEPRESSION (machinery exists, [baddle-position-paper.md § 4.4](../docs/baddle-position-paper.md):
       sustained −valence + low energy → felt-precision locks negative → DA set-point
       sags → anhedonia/psychomotor-slow/rumination/slow-recovery); AUTISM (aberrant
       inflexible precision — Friston-Lawson/Pellicano-Burr — high precision + weak
@@ -139,17 +114,10 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
 - [ ] **Self-ingest** — Загрузить документацию
 
-- [ ] **Multi-profile cognitive simulation** —
-      Composes existing Runtime — add `BADDLE_PROFILE` env var к pick
-      bundle, switcher в Settings modal. Seed kernels (gain/plasticity
-      high для «Творец», hyst/damping high для «Аналитик»).
-
 - [ ] **Human-double tests** — synthetic user replays week-of-usage
       end-to-end; catches integration drift unit suite misses.
 
 - [ ] **Перевод** — Перевести все термины на профессиональный английский, промпты и интерфейс смена языка
-
-- [ ] **[breathing-mode.md](breathing-mode.md)** — design spec
 
 - [ ] **Episodic memory polish** — recall works end-to-end after todo-29 fixes.
       UX surface remaining: surface state-resonance в the UI spontaneously

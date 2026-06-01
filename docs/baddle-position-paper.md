@@ -233,7 +233,48 @@ rather than engineered.
 
 ---
 
-## 7. What we do not (yet) claim
+## 7. Falsifiability — what would confirm or refute this
+
+The architecture is a set of measurable predictions, not only a story. Each is framed
+so that a *behavioral* measurement — not an inspection of the knobs — could refute it
+(§5: verify the trajectory, not the proxy).
+
+- **The dark room is closed by drive, not arousal.** A *bored-but-settled* substrate must
+  explore *more*, not less. Prediction: when the information-satiation signal is low,
+  autonomous exploration rises even while body coherence is high. *Refuted if* a starved
+  substrate explores less than a sated one — the exact failure we hit once, when a tonic
+  arousal signal synchronized the body instead of disrupting it.
+- **Curiosity discriminates signal from noise.** A matured substrate rewards *moderate,
+  reducible* novelty and is indifferent both to the already-known and to pure (aleatoric)
+  noise. *Refuted if* a matured substrate keeps dopaminergically rewarding — or treating as
+  satiating — an unstructured noise stream.
+- **The hub-reset is physics, not a flag.** On surprise the body order parameter measurably
+  collapses and re-forms, and the long-term cortical weights do *not* change during that
+  reset. *Refuted if* the order parameter is insensitive to surprise, or if a reset perturbs
+  stored weights.
+- **Tone is situational; voice is cumulative.** The sampling temperature (precision ×
+  coherence) does not monotonically harden over a lifetime — it stays labile ("stay
+  foolish") — while recall-grounding rises monotonically as memory fills ("baddle, not the
+  base model"). *Refuted if* temperature acquires a permanent low set-point, or if grounding
+  fails to grow with accumulated memory.
+- **Agency is credit-assigned, not merely reactive.** A felt-configuration whose past actions
+  led to bad outcomes pre-emptively brakes before acting again. *Refuted if* the
+  effective↔helpless axis stays inert when outcomes are supplied — i.e. outcomes never bias
+  future action.
+- **Mood has hysteresis — the depressive basin.** Under sustained negative appraisal,
+  felt-precision locks negative and recovery is slow; one good moment does not reset it.
+  *Refuted if* a single positive event restores baseline — no basin, no inertia.
+- **Thresholds are self-relative.** "Surprising / bored / confident" track the substrate's
+  *own* running distribution, so an identical input is surprising to a cold substrate and
+  unremarkable to a saturated one. *Refuted if* responses are invariant to the substrate's
+  own history.
+
+These are the claims worth a dataset. None asserts task-benchmark superiority (§8); each
+asserts that the *phenomenology* follows from the physics.
+
+---
+
+## 8. What we do not (yet) claim
 
 - **Production stability is the open hard problem.** A continuously-integrated SDE with
   phase coupling can drift; keeping a months-old organism healthy without manual
