@@ -97,9 +97,6 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
 - [ ] **Self-ingest** — Загрузить документацию
 
-- [ ] **Human-double tests** — synthetic user replays week-of-usage
-      end-to-end; catches integration drift unit suite misses.
-
 - [ ] **Перевод** — Перевести все термины на профессиональный английский, промпты и интерфейс смена языка
 
 - [ ] **Episodic memory polish** — recall works end-to-end after todo-29 fixes.
