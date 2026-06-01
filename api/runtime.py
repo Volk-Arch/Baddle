@@ -254,6 +254,11 @@ class Runtime:
         self._last_input_surprise: dict | None = None
         self._input_surprise_coupling: float = 0.08  # (legacy v1 anneal scale)
         self._input_expectation_alpha: float = 0.9   # habituation rate (slow «weather»)
+        # The substrate's OWN typical input novelty (slow EMA, same «weather» rate) —
+        # the operating point the information-gain curve peaks at. Starts high so a
+        # cold substrate bootstraps on everything; drops as it learns, sharpening the
+        # curve to discriminate noise. See core/appraisal.information_gain.
+        self._novelty_mean: float = 1.0
         # State-conditional predict-input: a SECOND, fast expectation tracks the
         # CURRENT thread; the substrate's precision (Q-factor) weights the sharp
         # local predictor vs the broad baseline, so surprise = prediction error
@@ -1384,9 +1389,15 @@ class Runtime:
                 novelty = max(0.0, min(1.0, 1.0 - _top))
             except Exception:
                 novelty = 0.0
+        # Track the substrate's typical novelty (slow «weather» EMA) — the operating
+        # point the information-gain curve peaks at (cold → ≈1 bootstrap; sharpens as
+        # it learns). Only the external input stream defines «typical», not scout.
+        _na = self._input_expectation_alpha
+        self._novelty_mean = _na * self._novelty_mean + (1.0 - _na) * novelty
         appraisal: dict = {}
         try:
-            appraisal = self._appraise_and_apply(total_surprise, novelty)
+            appraisal = self._appraise_and_apply(
+                total_surprise, novelty, self._novelty_mean)
         except Exception:
             pass
         # Habituate BOTH predictors toward this input (circular-EMA = mean of unit
@@ -1422,21 +1433,25 @@ class Runtime:
         except Exception:
             pass
 
-    def _appraise_and_apply(self, surprise: float, novelty: float = 0.0) -> dict:
+    def _appraise_and_apply(
+        self, surprise: float, novelty: float = 0.0,
+        novelty_optimum: float = 1.0,
+    ) -> dict:
         """Directional appraisal of an input (V3) — applied to chem.
 
-        AROUSAL: surprise → NE (aperture) + ACh (plasticity) ↑ (Yu-Dayan). NOVELTY:
-        recognition mismatch vs stored memory → DA (gain) ↑ — dopamine as the
-        novelty / information currency (Lisman-Grace; Bromberg-Martin). VALENCE
-        (signed): own ΔF across the arousal shove (Friston preference; ~0 cold) +
-        Yerkes-Dodson inverted-U cold-start. The user is a FORCE — this is the
-        organism's OWN reaction to being moved, not an evaluation of the user.
-        Theory-grounded couplings (principle #1), not magic pushes. Returns the
-        components for the snapshot. See core/appraisal.py."""
+        AROUSAL: surprise → NE (aperture) + ACh (plasticity) ↑ (Yu-Dayan). INFORMATION
+        GAIN: novelty weighted by reducible uncertainty (Wundt curve, peak at the
+        substrate's own typical novelty) → DA (gain) ↑ — dopamine as the novelty /
+        information currency (Lisman-Grace; Bromberg-Martin), but noise / the alien
+        don't pay. VALENCE (signed): own ΔF across the arousal shove (Friston
+        preference; ~0 cold) + Yerkes-Dodson inverted-U cold-start. The user is a
+        FORCE — this is the organism's OWN reaction to being moved, not an evaluation
+        of the user. Theory-grounded couplings (principle #1), not magic pushes.
+        Returns the components for the snapshot. See core/appraisal.py."""
         import numpy as _np
         from core.diffusion_dynamics import total_inhibition
         from core.appraisal import (
-            arousal_offsets, appraise_valence, novelty_da_offset,
+            NOVELTY_DA, appraise_valence, arousal_offsets, information_gain,
         )
         st = self.loop.state
         post = self.substrate.posteriors
@@ -1451,17 +1466,20 @@ class Runtime:
         # Valence feeds the slow felt-sense as evidence (not a direct aux bump);
         # aux follows the felt-sense via baseline_aux. main_loop.tick consumes it.
         self.loop._pending_felt_valence = float(valence)
-        # DA (gain) ← recognition novelty. Applied AFTER the ΔF measurement so the
-        # valence stays the organism's reaction to AROUSAL, not to the novelty bonus.
-        da = novelty_da_offset(novelty)
+        # DA (gain) ← INFORMATION GAIN (reducible-uncertainty weight on novelty), not
+        # raw novelty — noise and the radically-alien neither reward nor satiate.
+        # Applied AFTER the ΔF measurement so valence stays the reaction to AROUSAL.
+        gain = information_gain(novelty, novelty_optimum)
+        da = NOVELTY_DA * gain
         st.chem[0] = float(_np.clip(st.chem[0] + da, 0.05, 1.45))
-        # Novelty recharges the satiation high-water mark — recent information
-        # quiets the tonic-NE explore drive (chunk 2); it decays in main_loop.tick.
+        # Only REAL information recharges the satiation high-water mark — noise leaves
+        # the substrate hungry, so chunk 2's tonic-NE keeps seeking. Decays in tick.
         self.substrate.novelty_satiation = max(
-            float(self.substrate.novelty_satiation), float(novelty))
+            float(self.substrate.novelty_satiation), float(gain))
         return {
             "arousal": round(float(ne), 4),
             "novelty": round(float(novelty), 4),
+            "info_gain": round(float(gain), 4),
             "da_novelty": round(float(da), 4),
             "delta_f": round(float(f1 - f0), 4),
             "valence": round(float(valence), 4),

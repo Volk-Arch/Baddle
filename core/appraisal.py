@@ -8,11 +8,12 @@ pushes (principle #5):
 - AROUSAL (unsigned): unexpected uncertainty → **noradrenaline** (NE / aperture) ↑
   (Yu & Dayan 2005), plus a learning-gate bump on **acetylcholine** (ACh /
   plasticity) — encode the novel. Works from tick 0.
-- NOVELTY (unsigned): recognition mismatch vs stored memory → **dopamine** (DA /
-  gain) ↑ — dopamine is the brain's common currency for reward AND novelty /
-  information (Bromberg-Martin & Hikosaka 2009; hippocampal novelty → VTA, Lisman
-  & Grace 2005). The substrate turns up its gain and engages / encodes the new; a
-  cold / empty memory finds everything novel, familiarity narrows it as it learns.
+- NOVELTY → INFORMATION GAIN (unsigned): recognition mismatch vs stored memory →
+  **dopamine** (DA / gain) ↑, weighted by REDUCIBLE uncertainty — the Wundt
+  curiosity curve peaks at the substrate's own typical novelty, so pure noise and the
+  redundant neither reward nor (chunk 2) satiate. Dopamine is the common currency for
+  reward AND novelty / information (Bromberg-Martin & Hikosaka 2009; hippocampal
+  novelty → VTA, Lisman & Grace 2005). See `information_gain`.
 - VALENCE (signed) — the organism's OWN appraisal of being moved (NOT an
   evaluation of the user; the user is a force, not a goal):
   - **own ΔF** (Friston preference): moved toward the attractor (F↓) = pleasant;
@@ -88,19 +89,34 @@ def arousal_offsets(
     return ne_gain * s, ach_gain * s
 
 
-def novelty_da_offset(novelty: float, da_gain: float = NOVELTY_DA) -> float:
-    """DA (gain) offset for input NOVELTY — recognition mismatch vs stored memory.
+def information_gain(novelty: float, optimum: float = 1.0) -> float:
+    """Reducible-uncertainty weight on novelty — the Wundt / Berlyne curiosity curve.
 
-    Dopamine is the common currency for reward AND novelty / information
-    (Bromberg-Martin & Hikosaka 2009); hippocampal novelty drives VTA dopamine
-    (Lisman & Grace 2005). Novel input → DA (gain) ↑ → the substrate turns up its
-    responsiveness and engages / encodes the new — the sibling of surprise → NE.
-    `novelty` = 1 − familiarity (closeness to the nearest stored memory) ∈ [0,1];
-    a cold / empty memory finds everything novel, familiarity narrows it as the
-    substrate learns. Unsigned, ≥ 0.
+    Raw novelty (1 − familiarity) rewards ANY unfamiliarity, including pure noise
+    (irreducible / aleatoric uncertainty — novel yet UNlearnable). Epistemic value is
+    the EXPECTED reduction in uncertainty (active inference): it peaks at MODERATE
+    novelty — close enough to relate / assimilate, new enough to learn — and falls to
+    0 for the redundant (already known) and the overwhelming (noise / radically alien).
+    `optimum` = the substrate's OWN typical novelty (substrate-relative, not magic):
+    cold / naive → optimum ≈ 1, so it bootstraps on everything (infant dopamine-
+    novelty); as it learns the optimum drops and the curve sharpens → noise stops
+    rewarding. Reuses the surprise inverted-U. Returns ∈ [0, 1].
     """
-    n = max(0.0, min(1.0, float(novelty)))
-    return da_gain * n
+    return max(0.0, yerkes_dodson(novelty, max(1e-6, float(optimum))))
+
+
+def novelty_da_offset(
+    novelty: float, optimum: float = 1.0, da_gain: float = NOVELTY_DA,
+) -> float:
+    """DA (gain) offset for input INFORMATION GAIN — `da_gain × information_gain`.
+
+    Dopamine is the common currency for reward AND novelty / information (Bromberg-
+    Martin & Hikosaka 2009); hippocampal novelty drives VTA dopamine (Lisman & Grace
+    2005). But the reward rides the REDUCIBLE part (information gain, see
+    `information_gain`), not raw novelty, so noise and the radically-alien don't pay.
+    The sibling of surprise → NE. Unsigned, ≥ 0.
+    """
+    return da_gain * information_gain(novelty, optimum)
 
 
 def precision_weighted_surprise(
