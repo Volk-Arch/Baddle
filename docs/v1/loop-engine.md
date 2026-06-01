@@ -1,3 +1,9 @@
+> ⚠️ **V1-АРХИВ — не актуально для V2.** Описывает удалённую RGK-парадигму
+> (`РГК` / `distinct()` / `loop_engine` / `sync_error`-прайм-директива; код в `v1/`).
+> V2 заменил субстрат на волны + нейрохимию — актуальное в
+> [../how-baddle-works.md](../how-baddle-works.md) · [../paradigm.md](../paradigm.md) ·
+> [../role-map.md](../role-map.md). Сохранено как историческая ссылка; внутренние ссылки могут быть битыми.
+
 # Loop engine — 5 петель, dispatcher policy, task cost projection
 
 Loop engine читает substrate (РГК + cone + Personal posteriors) каждый tick и определяет доминирующий «режим» через 5 stateless петель. Dominant petelya мапится в `Policy` (filter / tone / suggest / budget_mode), которая управляет Dispatcher'ом + briefing tasks selection.

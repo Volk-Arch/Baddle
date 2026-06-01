@@ -1,3 +1,9 @@
+> ⚠️ **V1-АРХИВ — не актуально для V2.** Описывает удалённую RGK-парадигму
+> (`РГК` / `distinct()` / `loop_engine` / `sync_error`-прайм-директива; код в `v1/`).
+> V2 заменил субстрат на волны + нейрохимию — актуальное в
+> [../how-baddle-works.md](../how-baddle-works.md) · [../paradigm.md](../paradigm.md) ·
+> [../role-map.md](../role-map.md). Сохранено как историческая ссылка; внутренние ссылки могут быть битыми.
+
 # РГК — Резонансно-Генерирующий Контур: спецификация физической модели Baddle
 
 > Зафиксировано 2026-04-25. Единая физическая модель — волновая физика + 5-axis нейрохимия + порог с гистерезисом + R/C режимы. **Paradigm shift 2026-05-11:** substrate теперь describes **Baddle's own resonator state** — не bilateral «user mirror + system mirror». Input-driven facet (axes shaped by user input as forcing function) + intrinsic facet (axes shaped by graph/system dynamics) — это **два view на one resonator**, не два tracked объекта. Math unchanged, semantics shifts (см. [wave-paradigm.md § Single resonator architecture](wave-paradigm.md)).

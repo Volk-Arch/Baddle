@@ -192,7 +192,7 @@ Implication: **the LLM is replaceable.** Substrate carries value.
   unifying principle, emission)
 - [substrate-surface-map.md](substrate-surface-map.md) — observable
   channels inventory
-- [architecture-rules.md](architecture-rules.md) — 10 «как делать» rules
+- [v1/architecture-rules.md](v1/architecture-rules.md) — 10 «как делать» rules (V1-архив)
 - [wave-paradigm.md](wave-paradigm.md) — wave-organism layer architecture
 - [foundation.md](foundation.md) — why Baddle exists
 - [autonomy-framing.md](autonomy-framing.md) — metrics = ITS state,

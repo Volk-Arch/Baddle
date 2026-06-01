@@ -2,7 +2,7 @@
 
 > Reference doc. Extracted от `planning/roadmap.md` 2026-05-15 — это
 > **принципы, не roadmap action items**. Sister к
-> [architecture-rules.md](architecture-rules.md) (10 правил «как
+> [v1/architecture-rules.md](v1/architecture-rules.md) (V1-архив; 10 правил «как
 > делать»); this doc — «что substrate такое + что мы измеряем + как он
 > говорит».
 >
@@ -145,7 +145,7 @@ the feed is the proactive channel.
 
 ## Related docs
 
-- [architecture-rules.md](architecture-rules.md) — 10 «как делать» правил
+- [v1/architecture-rules.md](v1/architecture-rules.md) — 10 «как делать» правил (V1-архив)
 - [substrate-surface-map.md](substrate-surface-map.md) — observable
   channels inventory (что surfaces где)
 - [foundation.md](foundation.md) — почему Baddle существует

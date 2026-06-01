@@ -8,7 +8,7 @@
 > grows unless the replaced concept was missing entirely. Otherwise = feature
 > creep wearing эмерджентного. Each direction must specify what it REMOVES.
 >
-> Substrate concepts + paradigm: [../docs/](../docs/) (paradigm.md, substrate-surface-map.md, architecture-rules.md).
+> Substrate concepts + paradigm: [../docs/](../docs/) (how-baddle-works.md, paradigm.md, role-map.md, substrate-surface-map.md). V1 RGK paradigm (РГК / 10 rules / distinct / loop_engine) archived в docs/v1/.
 
 ## Foundational frame (don't re-derive)
 
