@@ -241,3 +241,28 @@ class CochlearPhaseAdapter:
 
     def encode_silent(self) -> np.ndarray:
         return np.zeros(self.n_channels)
+
+
+def cochlear_proximity(a: np.ndarray, b: np.ndarray) -> float:
+    """Envelope-weighted resemblance between two `encode_complex` cochlear vectors.
+
+    Both are (n_channels,) complex (envelope · e^iφ). Returns the substrate's own
+    `phase_proximity` over the per-channel phases, weighted by the SUMMED envelopes
+    so a band that was loud in EITHER signal carries the comparison and quiet bands
+    don't dilute it — the same envelope-weighted resonance the market path uses.
+    ∈ [−1, 1]; 1 = same spectral fingerprint, ≤0 = unrelated.
+
+    This is the audio path's recall metric — NOT phase_memory's `circular_similarity`
+    on `encode()` phases, which is shift-invariant and amplitude-blind, so it can't
+    tell a whistle from a hum (both reduce to one z-scored peak). Measured in
+    scripts/sound_memory_probe.py: env-weighted ranks correctly (whistle→whistle
+    +1.0, hum +0.5, noise −0.4) where circular collapses them all to ~0.9.
+    """
+    from core.phase_memory import phase_proximity
+
+    a = np.asarray(a)
+    b = np.asarray(b)
+    if a.shape != b.shape or a.size == 0:
+        return 0.0
+    weights = np.abs(a) + np.abs(b)
+    return float(phase_proximity(np.angle(a), np.angle(b), weights=weights))

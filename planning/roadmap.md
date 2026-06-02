@@ -37,11 +37,16 @@ modules. The shape:
 ## Tactical candidates
 Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
-- [ ] **Q1 sound memory + Q10 phonemic replay** — **design spec ready:**
-      [sound-memory-design.md](sound-memory-design.md). Store mic audio as a
-      cochlear `phase_memory` snap (honour the dead `store_memory` flag); recall
-      via `find_resonant`'s existing cochlear probe; Q10 extends `wave_replay` to
-      the phonemic field. Handed off to another session to implement.
+- [ ] **Streaming mic auto-capture** — Q1/Q10 store+recall+recognition land a
+      heard CLIP (`/api/sensor/audio`, `store_memory=True`); probe
+      `scripts/sound_memory_probe.py`. The live mic (`/ws/audio`) still passes
+      `store_memory=False`: its 256–512-sample frames are too short to encode an
+      event and would flood phase_memory. To make the real mic remember, segment
+      the stream — buffer frames, onset/offset on the cochlear envelope
+      (substrate-relative), encode the accreted event, then `feed_audio(...,
+      store_memory=True)` + the existing envelope-weighted de-dup. Recall already
+      surfaces `heard_familiar_sound`; an LLM-prompt surface stays out by design
+      (cone-optics only).
 
 - [ ] **Split api/static/main.js** — 7226 LoC monolith → feature modules.
       Не paradigm shift, organizational — чтобы читаемо. Proposed layout:

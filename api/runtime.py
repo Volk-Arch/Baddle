@@ -1518,14 +1518,18 @@ class Runtime:
         (breath/hr from RR, typing cadence from keystrokes); audio influences
         body only emergently через cortical coherence, not by phase mixing.
 
-        store_memory=True: reserved for future verbatim voice-wave storage
-        (currently unused — speech output dropped).
+        store_memory=True: remember the heard sound — a non-silent waveform is
+        written as a cochlear `phase_memory` trace bound to «how I felt when I
+        heard it» (see `_store_heard_sound`), so it is recallable later by a
+        similar sound. Streaming mic frames pass False (too short to be an event);
+        a clip push (`/api/sensor/audio`) can ask to store.
 
         Returns: {"slot_start", "slot_end", "phases", "stored_memory": bool}.
         """
         import numpy as _np
+        wf = _np.asarray(waveform)
         try:
-            phases = self._cortical_audio_adapter.encode(_np.asarray(waveform))
+            phases = self._cortical_audio_adapter.encode(wf)
         except Exception:
             phases = self._cortical_audio_adapter.encode_silent()
         start, end = self.CORTICAL_PHONEMIC_SLOTS
@@ -1538,12 +1542,128 @@ class Runtime:
             self._mark_user_activity()
         except Exception:
             pass
+        stored = False
+        if store_memory:
+            try:
+                stored = self._store_heard_sound(wf, phases)
+            except Exception:
+                stored = False
         return {
             "slot_start": start,
             "slot_end": end,
             "phases": phases.tolist(),
-            "stored_memory": False,
+            "stored_memory": stored,
         }
+
+    def _store_heard_sound(self, waveform: "np.ndarray", phases: "np.ndarray") -> bool:
+        """Store a heard sound as a cochlear `phase_memory` trace + felt binding.
+
+        A heard event becomes a hippocampal trace in the cochlear pathway,
+        recallable by the SAME store text already uses — but addressed by «how it
+        sounded» and carrying «how I felt when I heard it» (episodic + felt-bound),
+        mirroring the text-snap context. Returns whether a snap landed.
+
+        Two design points the probe forced (scripts/sound_memory_probe.py):
+        - The recall metric is the envelope-weighted `cochlear_proximity` on
+          `encode_complex`, NOT phase_memory's `circular_similarity` (which is
+          amplitude-blind and can't tell sounds apart) — so the complex
+          fingerprint is stored in context, and the snap is added with
+          `merge=False` (circular merge would falsely fold distinct sounds).
+        - Silent input is gated out (no trace for silence).
+        """
+        import numpy as _np
+        # Silence gate — encode() returns all-zero on silence / empty input.
+        if not _np.any(_np.abs(_np.asarray(phases)) > 1e-9):
+            return False
+        try:
+            c = self._cortical_audio_adapter.encode_complex(waveform)
+        except Exception:
+            return False
+        if not _np.any(_np.abs(c) > 1e-9):
+            return False
+        # Felt binding — mirror the text-snap context (process/chat.py) so the
+        # heard sound carries the moment's chemistry + felt signature.
+        try:
+            chem = [float(x) for x in self.loop.state.chem]
+        except Exception:
+            chem = None
+        try:
+            valence = float(self.substrate.valence)
+        except Exception:
+            valence = None
+        try:
+            state_phases = [float(p) for p in self._state_phase_signature()]
+        except Exception:
+            state_phases = None
+        # Recognition side made live — does this resemble a sound heard before?
+        # Surface the familiarity + its felt context BEFORE storing (read before
+        # write → no self-match). The substrate «recognises» a sound; the UI can
+        # say «звучит как… помню». Stricter than the recall list (which is
+        # permissive by design) — see _maybe_recognise_sound.
+        try:
+            self._maybe_recognise_sound(c)
+        except Exception:
+            pass
+        ph = _np.asarray(phases, dtype=float) % (2 * _np.pi)
+        self.substrate.phase_memory.add(
+            ph, ts=float(self.loop.ts),
+            context={
+                "source": "audio",
+                "kind": "heard",
+                "chem": chem,
+                "valence": valence,
+                "state_phases": state_phases,
+                # «how it sounded» — production phases (parity with text snaps;
+                # also what Q10 replay feeds back into the phonemic cortex).
+                "cochlear_phases": [float(p) for p in ph],
+                # the analytic fingerprint for envelope-weighted recall.
+                "cochlear_complex": [[float(z.real), float(z.imag)] for z in c],
+            },
+            merge=False,
+        )
+        return True
+
+    def _maybe_recognise_sound(self, query_complex: "np.ndarray") -> None:
+        """Emit «heard_familiar_sound» iff this sound matches ONE stored sound far
+        above how distinct sounds usually resemble each other.
+
+        The recall list (`recall_audio`) is permissive by design — it ranks
+        everything that resonates. Recognition is a stricter, substrate-relative
+        gate: the top match must be an OUTLIER (`mean + 2σ`) against the spread of
+        the OTHER stored sounds' resemblances, so a genuinely-recognised repeat
+        fires but a vaguely-similar new sound does not. No magic floor.
+        """
+        import numpy as _np
+        from adapters.phase_cochlear import cochlear_proximity
+        scored: list[tuple[float, Any]] = []
+        for snap in self.substrate.phase_memory._snapshots:
+            ctx = snap.context or {}
+            if ctx.get("source") != "audio":
+                continue
+            cc = ctx.get("cochlear_complex")
+            if not cc:
+                continue
+            try:
+                other = _np.asarray([complex(p[0], p[1]) for p in cc])
+            except Exception:
+                continue
+            if other.shape != query_complex.shape:
+                continue
+            scored.append((cochlear_proximity(query_complex, other), snap))
+        if len(scored) < 2:
+            return
+        scored.sort(key=lambda x: x[0], reverse=True)
+        top_sim, top_snap = scored[0]
+        rest = _np.array([s for s, _ in scored[1:]], dtype=float)
+        bar = float(rest.mean() + 2.0 * rest.std())
+        if top_sim <= 0.0 or top_sim < bar:
+            return
+        ctx = top_snap.context or {}
+        self._emit_event("heard_familiar_sound", {
+            "similarity": round(float(top_sim), 3),
+            "past_valence": ctx.get("valence"),
+            "past_ts": float(top_snap.ts),
+        })
 
     def _llm_active(self) -> bool:
         """True iff LLM gateway likely reachable AND wave-only mode off.
@@ -3794,6 +3914,65 @@ class Runtime:
             probe_phases=probe, sources=sources, top_k=top_k,
             min_similarity=min_similarity,
         )
+
+    def recall_audio(
+        self,
+        waveform: "np.ndarray",
+        top_k: int = 5,
+        min_similarity: float = 0.0,
+    ) -> list[dict]:
+        """Audio→audio recall — a heard sound surfaces the past sounds it resembles.
+
+        Scans stored `source="audio"` phase_memory snaps with the envelope-weighted
+        `cochlear_proximity` on `encode_complex` — the correct cochlear metric (the
+        probe showed phase_memory's `circular_similarity` is amplitude-blind and
+        can't tell a whistle from a hum). Returns ranked matches WITH their felt
+        context, so «I've heard this before» arrives with «how I felt then».
+        Substrate-relative cutoff via the shared `adaptive_resonance_threshold`.
+        """
+        import numpy as _np
+        from adapters.phase_cochlear import cochlear_proximity
+        from core.phase_memory import adaptive_resonance_threshold
+        try:
+            q = self._cortical_audio_adapter.encode_complex(_np.asarray(waveform))
+        except Exception:
+            return []
+        if not _np.any(_np.abs(q) > 1e-9):
+            return []
+        candidates: list[tuple[float, int, Any]] = []
+        for idx, snap in enumerate(self.substrate.phase_memory._snapshots):
+            ctx = snap.context or {}
+            if ctx.get("source") != "audio":
+                continue
+            cc = ctx.get("cochlear_complex")
+            if not cc:
+                continue
+            try:
+                c = _np.asarray([complex(p[0], p[1]) for p in cc])
+            except Exception:
+                continue
+            if c.shape != q.shape:
+                continue
+            candidates.append((cochlear_proximity(q, c), idx, snap))
+        if not candidates:
+            return []
+        sims = _np.array([s for s, _, _ in candidates], dtype=float)
+        cutoff = adaptive_resonance_threshold(sims, hard_floor=float(min_similarity))
+        hits = [t for t in candidates if t[0] >= cutoff]
+        hits.sort(key=lambda x: x[0], reverse=True)
+        out: list[dict] = []
+        for sim, idx, snap in hits[:top_k]:
+            ctx = snap.context or {}
+            out.append({
+                "similarity": float(sim),
+                "kind": "heard_sound",
+                "ts": float(snap.ts),
+                "valence": ctx.get("valence"),
+                "chem": ctx.get("chem"),
+                "state_phases": ctx.get("state_phases"),
+                "snapshot_idx": int(idx),
+            })
+        return out
 
     def resonant_at_time(
         self,

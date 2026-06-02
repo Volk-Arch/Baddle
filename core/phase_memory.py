@@ -202,45 +202,55 @@ class PhaseMemory:
         phases: np.ndarray,
         ts: float,
         context: dict[str, Any] | None = None,
+        merge: bool = True,
     ) -> None:
-        """Superpose onto similar existing or append new. См. class docstring."""
+        """Superpose onto similar existing or append new. См. class docstring.
+
+        `merge=False` always appends a distinct snapshot, skipping the
+        circular-similarity merge. The audio path uses this: `circular_similarity`
+        on cochlear `encode()` phases is shift-invariant and amplitude-blind, so it
+        would falsely fold two different sounds (whistle vs hum ≈0.91 > the 0.85
+        bar) into one entry. Audio de-dup is done upstream on the envelope-weighted
+        `cochlear_proximity` instead (the correct metric for that store)."""
         phases = np.asarray(phases, dtype=float).copy()
         ctx = dict(context or {})
         ts_f = float(ts)
         new_text = str(ctx.get("text", "")).strip()
 
-        # Find best mergeable snapshot. Merge eligibility:
+        # Find best mergeable snapshot (skipped entirely when merge=False).
+        # Merge eligibility:
         #   both untexted (observer noise consolidates) → eligible
         #   both same text (memory reinforcement) → eligible
         #   text vs untexted (preserve anchor от noise inflation) → blocked
         #   different texts (semantic distinct) → blocked
-        best_idx, best_sim = -1, -1.0
-        for idx, snap in enumerate(self._snapshots):
-            if snap.phases.shape != phases.shape:
-                continue
-            old_text = str((snap.context or {}).get("text", "")).strip()
-            if bool(old_text) != bool(new_text):
-                continue
-            if old_text and new_text and old_text != new_text:
-                continue
-            sim = circular_similarity(phases, snap.phases)
-            if sim > best_sim:
-                best_sim = sim
-                best_idx = idx
+        if merge:
+            best_idx, best_sim = -1, -1.0
+            for idx, snap in enumerate(self._snapshots):
+                if snap.phases.shape != phases.shape:
+                    continue
+                old_text = str((snap.context or {}).get("text", "")).strip()
+                if bool(old_text) != bool(new_text):
+                    continue
+                if old_text and new_text and old_text != new_text:
+                    continue
+                sim = circular_similarity(phases, snap.phases)
+                if sim > best_sim:
+                    best_sim = sim
+                    best_idx = idx
 
-        if best_idx >= 0 and best_sim >= self.merge_threshold:
-            old = self._snapshots[best_idx]
-            old.phases = _circular_weighted_mean(
-                old.phases, phases, old.weight, 1.0,
-            )
-            old.weight += 1.0
-            old.ts = ts_f
-            # Same-text or both-untexted by merge rule — shallow-overwrite
-            # newer non-text fields. Text never changes by merge.
-            for k, v in ctx.items():
-                if k != "text":
-                    old.context[k] = v
-            return
+            if best_idx >= 0 and best_sim >= self.merge_threshold:
+                old = self._snapshots[best_idx]
+                old.phases = _circular_weighted_mean(
+                    old.phases, phases, old.weight, 1.0,
+                )
+                old.weight += 1.0
+                old.ts = ts_f
+                # Same-text or both-untexted by merge rule — shallow-overwrite
+                # newer non-text fields. Text never changes by merge.
+                for k, v in ctx.items():
+                    if k != "text":
+                        old.context[k] = v
+                return
 
         snap = PhaseSnapshot(
             phases=phases, ts=ts_f, context=ctx, weight=1.0,
