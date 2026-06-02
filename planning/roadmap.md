@@ -44,13 +44,22 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       the default 0.5 confidence, indistinguishable from real insight (probe 2026-06-02: median
       conf is *exactly* 0.50 — the whole confidence layer is uninformative, REM-prune can't bite).
       Rethink the core: what EARNS a place in the graph, what should never settle (noise), what
-      should MERGE (near-duplicates). The ingest noise-gate belongs HERE, riding a genuine
-      learnability / selection signal — not embedder distance. ⊙ Likely shares a root with «Recall
-      isn't resonant» below: the graph/recall layer measures *geometry*, not *resonance*. ⊙ LITMUS
-      target: selection must REPLACE the unconditional commit + the scout-spam → net code shrinks.
+      should MERGE (near-duplicates). ✓ The **noise** half is DONE — the S1 form-typicality gate
+      (commit e521184) keeps key-mash from rewarding DA or escalating to S2. REMAINING here:
+      scout-spam (up to 15 near-similar nodes per fire, seeded from its own recent output) +
+      near-duplicate merge + the unconditional graph-scope commit at default 0.5 conf. ⊙ Likely
+      shares a root with «Recall isn't resonant» below: the graph/recall layer measures *geometry*,
+      not *resonance*. ⊙ LITMUS target: selection must REPLACE the unconditional commit + the
+      scout-spam → net code shrinks.
 
-- [-] **Novelty doesn't discriminate signal from noise** *(probed 2026-06-02 — premise overturned;
-      §7 caveat shipped; the real fix folded into «Graph-core rebuild» above)* — ⊙ FIRST answered:
+- [x] **Novelty doesn't discriminate signal from noise** — *DONE 2026-06-02 (commit e521184):* the
+      missing **structure term** shipped. `char_encoder.typicality` (log-prob of char transitions
+      under the substrate's own self-grown co-occurrence model = form-fluency) × `information_gain`
+      gates DA, and gates the chat→S2 escalation — so key-mash earns no dopamine and pulls no
+      deep-think (Kahneman: S1 rejects noise before S2). Human-like: familiar form lands at once,
+      unread vocabulary warms up with the corpus, gibberish never lands. §7 caveat→resolution in
+      the paper. The probe trail that got here (premise overturned; all three reuse-existing-signal
+      gates fail) — ⊙ FIRST answered:
       NO default/cap. The embedder DOES separate meaning from noise (nomic cos meaning–meaning 0.26
       vs meaning–noise 0.11); graph is clean 768d. The live «identical 0.6948» was a transient
       artifact — both texts were absent from the then-graph, so equidistant; once stored (a noise
