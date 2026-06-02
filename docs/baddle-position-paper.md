@@ -248,6 +248,14 @@ so that a *behavioral* measurement — not an inspection of the knobs — could 
   reducible* novelty and is indifferent both to the already-known and to pure (aleatoric)
   noise. *Refuted if* a matured substrate keeps dopaminergically rewarding — or treating as
   satiating — an unstructured noise stream.
+  - *Caveat (live probe, 2026-06-02):* not yet supported as built. `novelty` is distance-to-
+    nearest-memory — *familiarity*, not *learnability* — so a genuinely novel **meaningful**
+    input and a noise string sit equally far from what's stored, and the Wundt gate suppresses
+    *both* as "too alien": it separates familiar-from-far, not signal-from-noise. Observed —
+    the substrate ran a full deep-think on a random string and persisted ten confident
+    "knowledge" nodes (the LLM confabulated structure; nothing flagged it). Honest
+    discrimination needs a structure/learnability term orthogonal to embedder distance (§3.3's
+    "a mature one discriminates signal from noise" carries the same unmet assumption).
 - **The hub-reset is physics, not a flag.** On surprise the body order parameter measurably
   collapses and re-forms, and the long-term cortical weights do *not* change during that
   reset. *Refuted if* the order parameter is insensitive to surprise, or if a reset perturbs

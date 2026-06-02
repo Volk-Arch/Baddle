@@ -37,20 +37,32 @@ modules. The shape:
 ## Tactical candidates
 Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
-- [ ] **Novelty doesn't discriminate signal from noise** *(probe-caught live, baddle-v2 :5001,
-      2026-06-02)* — `information_gain`'s Wundt curve gates novelty→DA, but the novelty signal
-      UPSTREAM is flat: `novelty = 1 − nearest-memory-similarity` (embedder distance) maps a
-      meaningful novel sentence and random gibberish to the SAME distance (~0.69) from stored
-      episodes, so noise reads as «moderate reducible novelty» and is rewarded equally. Live:
-      meaningful «что общего у забывания и отлива» vs pure noise «кчжп7 #qыы ВВ9!! фыва» gave
-      IDENTICAL appraisal to 4 decimals (novelty 0.6948 · info_gain 0.9795 · da_novelty 0.1224).
-      So position-paper §7's «curiosity discriminates signal from noise» is **NOT supported** by
-      this implementation — the Wundt gate sits downstream of a novelty metric that can't tell
-      meaning from noise; and the LLM then confabulated structure on the random string. Fix needs
-      a STRUCTURE-sensitive novelty term (per-token surprise / LLM perplexity / parseability), not
-      embedder-distance alone. ⊙ FIRST: the 4-decimal identity is itself suspect — check for a
-      default/cap in the novelty path before assuming embedder-flatness. Outcome = a §7 caveat
-      and/or the structural fix.
+- [ ] **Graph-core rebuild — selection, not accumulation** *(Igor 2026-06-02, architectural —
+      the headline)* — The graph layer currently ACCUMULATES instead of SELECTING. Symptoms:
+      scout fires endlessly and breeds near-duplicates («бесконечно похоже»); noise persists as
+      confident «knowledge»; every think / scout / dialectic result is committed to graph-scope at
+      the default 0.5 confidence, indistinguishable from real insight (probe 2026-06-02: median
+      conf is *exactly* 0.50 — the whole confidence layer is uninformative, REM-prune can't bite).
+      Rethink the core: what EARNS a place in the graph, what should never settle (noise), what
+      should MERGE (near-duplicates). The ingest noise-gate belongs HERE, riding a genuine
+      learnability / selection signal — not embedder distance. ⊙ Likely shares a root with «Recall
+      isn't resonant» below: the graph/recall layer measures *geometry*, not *resonance*. ⊙ LITMUS
+      target: selection must REPLACE the unconditional commit + the scout-spam → net code shrinks.
+
+- [-] **Novelty doesn't discriminate signal from noise** *(probed 2026-06-02 — premise overturned;
+      §7 caveat shipped; the real fix folded into «Graph-core rebuild» above)* — ⊙ FIRST answered:
+      NO default/cap. The embedder DOES separate meaning from noise (nomic cos meaning–meaning 0.26
+      vs meaning–noise 0.11); graph is clean 768d. The live «identical 0.6948» was a transient
+      artifact — both texts were absent from the then-graph, so equidistant; once stored (a noise
+      think-run left 10 nodes) the numbers diverge. Deeper truth: `novelty = 1 − nearest-memory-sim`
+      measures FAMILIARITY (distance), not LEARNABILITY — a genuinely novel MEANINGFUL input is as
+      far from memory as noise, so the Wundt gate suppresses both as «too alien» (familiar-from-far,
+      not signal-from-noise). All three «reuse-an-existing-signal» gates were verified to FAIL:
+      info_gain (distance) · think-convergence/confidence (LLM confabulates — a full deep-think on
+      a noise string completed at conf 0.58) · REM-prune (noise sits AT median conf 0.50). Only zlib
+      compressibility cleanly split random noise (>1.0 vs ~0.8) — but that's a NEW structural signal.
+      Decision (Igor): don't bolt a gate on now — design a REAL noise-selection mechanism inside the
+      graph-core rebuild. §7 caveat written into `docs/baddle-position-paper.md`.
 
 - [ ] **Recall isn't resonant — `wave_walk` has no frequency** *(scrutinized live, 2026-06-02)* —
       In an architecture built on resonance + frequency (cone carrier ν, body Kuramoto ω, «recall
