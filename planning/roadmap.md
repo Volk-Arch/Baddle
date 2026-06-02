@@ -37,6 +37,49 @@ modules. The shape:
 ## Tactical candidates
 Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
+- [ ] **Novelty doesn't discriminate signal from noise** *(probe-caught live, baddle-v2 :5001,
+      2026-06-02)* — `information_gain`'s Wundt curve gates novelty→DA, but the novelty signal
+      UPSTREAM is flat: `novelty = 1 − nearest-memory-similarity` (embedder distance) maps a
+      meaningful novel sentence and random gibberish to the SAME distance (~0.69) from stored
+      episodes, so noise reads as «moderate reducible novelty» and is rewarded equally. Live:
+      meaningful «что общего у забывания и отлива» vs pure noise «кчжп7 #qыы ВВ9!! фыва» gave
+      IDENTICAL appraisal to 4 decimals (novelty 0.6948 · info_gain 0.9795 · da_novelty 0.1224).
+      So position-paper §7's «curiosity discriminates signal from noise» is **NOT supported** by
+      this implementation — the Wundt gate sits downstream of a novelty metric that can't tell
+      meaning from noise; and the LLM then confabulated structure on the random string. Fix needs
+      a STRUCTURE-sensitive novelty term (per-token surprise / LLM perplexity / parseability), not
+      embedder-distance alone. ⊙ FIRST: the 4-decimal identity is itself suspect — check for a
+      default/cap in the novelty path before assuming embedder-flatness. Outcome = a §7 caveat
+      and/or the structural fix.
+
+- [ ] **Self-ingest** — Загрузить документацию
+
+- [ ] **Перевод** — Перевести все термины на профессиональный английский, промпты и интерфейс смена языка
+
+- [ ] **Episodic memory polish** — recall works end-to-end after todo-29 fixes.
+      UX surface remaining: surface state-resonance в the UI spontaneously
+      («это напоминает, когда ты…») · add timewave к `_state_phase_signature`
+      (V1 time-binding → «состояние В ЭТО время») · richer RU date NL в
+      `_parse_time_filter` (now only утро/вечер/…/сегодня/вчера) · localize
+      `named_state` для RU display (flow → поток)
+
+- [ ] **runtime.py god-object** *(cosmetic)* — 3435 LOC; further extract
+  `find_resonant` / drafts / sensors.
+
+- [ ] **app.py → blueprints** *(mechanical)* — 3179 LOC; split routes по
+  domain (chat / config / sensors / tasks / wave).
+
+- [ ] **gap B couple-candidate** *(week-scale, не live-verifiable)* —
+  `long_period_observer.variance_shrink` → gentle perturb_K.
+
+- [ ] **gap D char-cost note** *(niche)* — char `absorb` grows SVD basis; only
+  live consumer is cortical feed. Fine; if simplifying, live-input could
+  use cold `phase_sequence`.
+  
+- [ ] **Remaining silent excepts (partial gap E)** *(graceful, defer until
+  concrete pain)* — `cognitive_engine` (~4), `analogy` (6), `search_memory`
+  (graceful errors), `state_snapshot:450`, `autonomic` (2).
+
 - [ ] **Split api/static/main.js** — 7226 LoC monolith → feature modules.
       Не paradigm shift, organizational — чтобы читаемо. Proposed layout:
 
@@ -67,31 +110,3 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       multiple `<script>` tags в index.html (или один bundler step если
       позже надо). Каждый file ~500 LoC = readable. Extract modal()
       helper в modals.js по ходу — saves boilerplate.
-
-- [ ] **Self-ingest** — Загрузить документацию
-
-- [ ] **Перевод** — Перевести все термины на профессиональный английский, промпты и интерфейс смена языка
-
-- [ ] **Episodic memory polish** — recall works end-to-end after todo-29 fixes.
-      UX surface remaining: surface state-resonance в the UI spontaneously
-      («это напоминает, когда ты…») · add timewave к `_state_phase_signature`
-      (V1 time-binding → «состояние В ЭТО время») · richer RU date NL в
-      `_parse_time_filter` (now only утро/вечер/…/сегодня/вчера) · localize
-      `named_state` для RU display (flow → поток)
-
-- [ ] **runtime.py god-object** *(cosmetic)* — 3435 LOC; further extract
-  `find_resonant` / drafts / sensors.
-
-- [ ] **app.py → blueprints** *(mechanical)* — 3179 LOC; split routes по
-  domain (chat / config / sensors / tasks / wave).
-
-- [ ] **gap B couple-candidate** *(week-scale, не live-verifiable)* —
-  `long_period_observer.variance_shrink` → gentle perturb_K.
-
-- [ ] **gap D char-cost note** *(niche)* — char `absorb` grows SVD basis; only
-  live consumer is cortical feed. Fine; if simplifying, live-input could
-  use cold `phase_sequence`.
-  
-- [ ] **Remaining silent excepts (partial gap E)** *(graceful, defer until
-  concrete pain)* — `cognitive_engine` (~4), `analogy` (6), `search_memory`
-  (graceful errors), `state_snapshot:450`, `autonomic` (2).
