@@ -52,6 +52,22 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       default/cap in the novelty path before assuming embedder-flatness. Outcome = a §7 caveat
       and/or the structural fix.
 
+- [ ] **Recall isn't resonant — `wave_walk` has no frequency** *(scrutinized live, 2026-06-02)* —
+      In an architecture built on resonance + frequency (cone carrier ν, body Kuramoto ω, «recall
+      = what surfaced when I FELT like now»), the central text-recall `process/chat.wave_walk` is
+      NOT a wave and has no frequency: event-driven (once per chat message, `n_steps=3` fixed, NOT
+      per-tick), a discrete geometric walk over STATIC stored phases via `circular_similarity`
+      (shift-invariant — measures Δ-vector coherence, not phase-closeness; amplitude-blind). It
+      rides none of the substrate's clocks (ω / ν / timewaves / 5 Hz tick) and is decoupled from
+      the living state — the code says «pure text-space traversal, не body» and the cursor starts
+      from `encode(user_text)`, NOT `body[:3]` (contradicting its own docstring step 1). ⊙ SAME
+      root as the cochlear-recall defect found this session: `circular_similarity` is the wrong
+      metric — recall computes geometry, not resonance. Direction: make recall a real RESONANCE —
+      phase-proximity on the substrate's live frequency / body-state folded into the query — not
+      static similarity. Bigger than the novelty gap; an architectural item. ⊙ LITMUS-positive:
+      likely REMOVES the parallel text-phase space + the shift-invariant metric, replacing them
+      with the substrate's own dynamics (emergent → less code).
+
 - [ ] **Self-ingest** — Загрузить документацию
 
 - [ ] **Перевод** — Перевести все термины на профессиональный английский, промпты и интерфейс смена языка
