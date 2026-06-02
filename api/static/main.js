@@ -4949,6 +4949,10 @@ async function loadConfig() {
     if (sEl && d.surface_state_to_llm !== undefined) {
       sEl.checked = !!d.surface_state_to_llm;
     }
+    const lEl = document.getElementById('cfg-learning-mode');
+    if (lEl && d.learning_mode !== undefined) {
+      lEl.checked = !!d.learning_mode;
+    }
     return d;
   } catch (e) { console.error(e); return null; }
 }
@@ -4979,6 +4983,21 @@ if (_cfgSurfaceState) {
       await fetch('/api/config', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({surface_state_to_llm: !!_cfgSurfaceState.checked}),
+      });
+    } catch (e) { console.error(e); }
+  });
+}
+
+// Learning-mode toggle — tonic user intent that bypasses the S1 form gate, so
+// unfamiliar input is engaged deeply (rewarded + escalated + encoded) instead of
+// warmed up passively. User-driven, so noise can't self-open the gate.
+const _cfgLearningMode = document.getElementById('cfg-learning-mode');
+if (_cfgLearningMode) {
+  _cfgLearningMode.addEventListener('change', async () => {
+    try {
+      await fetch('/api/config', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({learning_mode: !!_cfgLearningMode.checked}),
       });
     } catch (e) { console.error(e); }
   });

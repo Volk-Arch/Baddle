@@ -327,6 +327,8 @@ def api_config():
                 )
             except (TypeError, ValueError):
                 pass
+        if "learning_mode" in data:
+            rt.learning_mode = bool(data["learning_mode"])
         # Persist чтобы выбор пережил рестарт (env-var still overrides at boot).
         try:
             rt.persist_runtime_config()
@@ -347,6 +349,7 @@ def api_config():
         "surface_state_to_llm": bool(getattr(
             rt.substrate, "surface_state_to_llm", False,
         )),
+        "learning_mode": bool(getattr(rt, "learning_mode", False)),
     })
 
 

@@ -269,6 +269,12 @@ class Runtime:
         self._form_typ_mean: "float | None" = None
         self._form_typ_m2: float = 0.0
         self._form_typ_n: int = 0
+        # Deliberate-learning toggle (UI «режим обучения», persisted в runtime_config):
+        # a TONIC user-intent signal that bypasses the form gate — unfamiliar input is
+        # engaged deeply (rewarded + escalated + encoded) instead of waiting for passive
+        # form-warmup. User-driven (not input-arousal), so noise can't self-open it — the
+        # user owns what they feed while studying. See _form_learnability.
+        self.learning_mode: bool = False
         # State-conditional predict-input: a SECOND, fast expectation tracks the
         # CURRENT thread; the substrate's precision (Q-factor) weights the sharp
         # local predictor vs the broad baseline, so surprise = prediction error
@@ -885,6 +891,7 @@ class Runtime:
                 ),
                 "model": getattr(self.text_encoder, "model_name", ""),
             },
+            "learning_mode": bool(self.learning_mode),
         }
 
     def persist_runtime_config(self) -> bool:
@@ -944,6 +951,9 @@ class Runtime:
             except Exception:
                 # Config-file назвал недоступный embedder — env-default stays.
                 pass
+
+        if "learning_mode" in cfg:
+            self.learning_mode = bool(cfg.get("learning_mode"))
 
 
     def _ingest_autonomic_to_wave(
@@ -1282,6 +1292,8 @@ class Runtime:
         escalation bridge (Kahneman: S1 rejects noise before S2 spends on it). Cold /
         < 8 inputs → 1 (an infant accepts every shape). See
         core/appraisal.form_learnability + core/char_encoder.typicality."""
+        if self.learning_mode:
+            return 1.0  # «режим обучения» — engage the unfamiliar on purpose (user intent)
         try:
             if self._form_typ_mean is None or self._form_typ_n < 8:
                 return 1.0
