@@ -52,28 +52,11 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       not *resonance*. ⊙ LITMUS target: selection must REPLACE the unconditional commit + the
       scout-spam → net code shrinks.
 
-- [x] **Novelty doesn't discriminate signal from noise** — *DONE 2026-06-02 (commit e521184):* the
-      missing **structure term** shipped. `char_encoder.typicality` (log-prob of char transitions
-      under the substrate's own self-grown co-occurrence model = form-fluency) × `information_gain`
-      gates DA, and gates the chat→S2 escalation — so key-mash earns no dopamine and pulls no
-      deep-think (Kahneman: S1 rejects noise before S2). Human-like: familiar form lands at once,
-      unread vocabulary warms up with the corpus, gibberish never lands. §7 caveat→resolution in
-      the paper. The probe trail that got here (premise overturned; all three reuse-existing-signal
-      gates fail) — ⊙ FIRST answered:
-      NO default/cap. The embedder DOES separate meaning from noise (nomic cos meaning–meaning 0.26
-      vs meaning–noise 0.11); graph is clean 768d. The live «identical 0.6948» was a transient
-      artifact — both texts were absent from the then-graph, so equidistant; once stored (a noise
-      think-run left 10 nodes) the numbers diverge. Deeper truth: `novelty = 1 − nearest-memory-sim`
-      measures FAMILIARITY (distance), not LEARNABILITY — a genuinely novel MEANINGFUL input is as
-      far from memory as noise, so the Wundt gate suppresses both as «too alien» (familiar-from-far,
-      not signal-from-noise). All three «reuse-an-existing-signal» gates were verified to FAIL:
-      info_gain (distance) · think-convergence/confidence (LLM confabulates — a full deep-think on
-      a noise string completed at conf 0.58) · REM-prune (noise sits AT median conf 0.50). Only zlib
-      compressibility cleanly split random noise (>1.0 vs ~0.8) — but that's a NEW structural signal.
-      Decision (Igor): don't bolt a gate on now — design a REAL noise-selection mechanism inside the
-      graph-core rebuild. §7 caveat written into `docs/baddle-position-paper.md`.
-
-- [ ] **Deliberate learning mode — «галочка обучения»** *(Igor 2026-06-02)* — the S1 form-gate
+- [x] **Deliberate learning mode — «галочка обучения»** — *DONE 2026-06-02 (de1e545):* shipped the
+      explicit (b) — Settings → «Режим обучения» sets `rt.learning_mode`; when on, `_form_learnability`
+      → 1.0 bypasses the gate (unfamiliar engaged deeply: DA + S2 escalation + encode), persisted in
+      runtime_config. Passive warm-up holds when off. The emergent (a) ACh-modulated variant stays a
+      future option if hands-free learning-readiness is wanted. — original context: the S1 form-gate
       (e521184) rejects unfamiliar FORM, so a brand-new vocabulary / domain only warms up PASSIVELY:
       `char_encoder.absorb` is unconditional → repeated exposure raises typicality until it lands,
       but the *meaning* of the early unfamiliar encounters is gated out meanwhile. Passive already
