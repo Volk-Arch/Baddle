@@ -1007,7 +1007,10 @@ def ws_audio(ws):
                 try:
                     samples = _np.frombuffer(msg, dtype=_np.float32)
                     if samples.size > 0:
-                        rt.feed_audio(samples, store_memory=False)
+                        # streaming=True → frames accrue into sound events and a
+                        # whole heard sound is stored on its offset (VAD); the live
+                        # mic now remembers. See Runtime._capture_audio_frame.
+                        rt.feed_audio(samples, streaming=True)
                 except Exception:
                     pass
             # Text messages ignored (could carry control commands later)

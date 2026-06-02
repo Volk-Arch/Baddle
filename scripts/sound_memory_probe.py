@@ -123,6 +123,29 @@ def main() -> None:
         print(f"   recognised: sim={f['similarity']} (outlier match), "
               f"past_valence={f.get('past_valence')}  {_ok(f['similarity'] > 0.7)}")
 
+    print("\n=== 7. streaming auto-capture — a frame stream segments into events ===")
+    rt2 = Runtime(auto_load=False)
+    ft = np.linspace(0, 0.093, 2048, endpoint=False)  # 2048-sample frames, live-mic size
+    silence = np.zeros(2048)
+    sound = np.sin(2 * np.pi * 600 * ft)
+
+    def _n_audio():
+        return sum(1 for s in rt2.substrate.phase_memory._snapshots
+                   if (s.context or {}).get("source") == "audio")
+
+    n0 = _n_audio()
+    # 20 silence (learn background) + 5 sound (an event) + 3 silence (offset)
+    stream = [silence] * 20 + [sound] * 5 + [silence] * 3
+    flags = [rt2.feed_audio(fr, streaming=True)["stored_memory"] for fr in stream]
+    stored = _n_audio() - n0
+    print(f"   {len(stream)} frames (20 silence+5 sound+3 silence) → "
+          f"events stored: {stored}  {_ok(stored == 1)}  (one event, not per-frame)")
+    print(f"   stored on the offset, not mid-sound: {_ok(flags.index(True) >= 25 if True in flags else False)}")
+    n1 = _n_audio()
+    for _ in range(30):
+        rt2.feed_audio(silence, streaming=True)
+    print(f"   silence-only stream stores nothing: {_ok(_n_audio() == n1)}")
+
 
 if __name__ == "__main__":
     main()

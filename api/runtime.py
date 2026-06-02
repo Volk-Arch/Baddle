@@ -1508,7 +1508,10 @@ class Runtime:
         # self-signature — one mapping, one phase space).
         return _np.concatenate([body, affect_phase(st.chem, st.aux)]) % (2 * _np.pi)
 
-    def feed_audio(self, waveform: "np.ndarray", store_memory: bool = False) -> dict:
+    def feed_audio(
+        self, waveform: "np.ndarray",
+        store_memory: bool = False, streaming: bool = False,
+    ) -> dict:
         """Audio path — waveform → cochlear → cortical phonemic slots.
 
         Microphone audio goes through the SAME CochlearPhaseAdapter that text
@@ -1518,11 +1521,14 @@ class Runtime:
         (breath/hr from RR, typing cadence from keystrokes); audio influences
         body only emergently через cortical coherence, not by phase mixing.
 
-        store_memory=True: remember the heard sound — a non-silent waveform is
-        written as a cochlear `phase_memory` trace bound to «how I felt when I
-        heard it» (see `_store_heard_sound`), so it is recallable later by a
-        similar sound. Streaming mic frames pass False (too short to be an event);
-        a clip push (`/api/sensor/audio`) can ask to store.
+        Remembering a heard sound (a cochlear `phase_memory` trace bound to «how I
+        felt when I heard it», recallable by a similar sound — see
+        `_store_heard_sound`) has two entry modes:
+        - `store_memory=True` — a whole CLIP is a single event; store it directly
+          (`/api/sensor/audio`).
+        - `streaming=True` — the live mic sends ~10 overlapping frames/sec; a frame
+          is not an event. Frames accrue and a sound is segmented + stored on its
+          offset (`_capture_audio_frame`, VAD on the energy). `/ws/audio` uses this.
 
         Returns: {"slot_start", "slot_end", "phases", "stored_memory": bool}.
         """
@@ -1543,17 +1549,67 @@ class Runtime:
         except Exception:
             pass
         stored = False
-        if store_memory:
-            try:
+        try:
+            if streaming:
+                stored = self._capture_audio_frame(wf)
+            elif store_memory:
                 stored = self._store_heard_sound(wf, phases)
-            except Exception:
-                stored = False
+        except Exception:
+            stored = False
         return {
             "slot_start": start,
             "slot_end": end,
             "phases": phases.tolist(),
             "stored_memory": stored,
         }
+
+    def _capture_audio_frame(self, waveform: "np.ndarray") -> bool:
+        """Streaming mic auto-capture — accrue frames into a sound EVENT, store on
+        offset. Returns True the frame that completes + stores an event.
+
+        The live mic streams ~10 overlapping frames/sec, so a single frame is not
+        a memory. Voice-activity segmentation on the frame energy (substrate-
+        relative — a sound is a robust outlier over the recent background, which is
+        mostly silence) accretes frames while a sound sounds and stores the whole
+        event when it returns to background. The store path (`_store_heard_sound`)
+        then adds the felt-bound cochlear trace + fires recognition. No fixed dB
+        floor — the bar is the substrate's own recent quiet.
+        """
+        import numpy as _np
+        from collections import deque
+        from core.phase_memory import adaptive_resonance_threshold
+        if not hasattr(self, "_audio_cap_active"):
+            self._audio_cap_frames: list = []
+            self._audio_cap_bg: deque = deque(maxlen=64)
+            self._audio_cap_active = False
+        wf = _np.asarray(waveform, dtype=float)
+        energy = float(_np.sqrt(_np.mean(wf ** 2))) if wf.size else 0.0
+        self._audio_cap_bg.append(energy)
+        if len(self._audio_cap_bg) < 16:
+            return False  # warmup — learn the quiet background before segmenting
+        # Onset bar — robust outlier (median + MAD) over the recent background, so
+        # a brief sound stands out over the quiet the window is mostly made of.
+        bar = adaptive_resonance_threshold(
+            _np.asarray(self._audio_cap_bg, dtype=float),
+            robust=True, min_samples=16,
+        )
+        if energy > bar and energy > 1e-6:
+            self._audio_cap_frames.append(wf)
+            self._audio_cap_active = True
+            return False
+        # Back to background — a building sound just ended → store the whole event
+        # (≥2 frames so a lone spike isn't a memory).
+        stored = False
+        if self._audio_cap_active and len(self._audio_cap_frames) >= 2:
+            event = _np.concatenate(self._audio_cap_frames)
+            try:
+                ev_phases = self._cortical_audio_adapter.encode(event)
+                stored = self._store_heard_sound(event, ev_phases)
+            except Exception:
+                stored = False
+        self._audio_cap_frames = []
+        self._audio_cap_active = False
+        return stored
 
     def _store_heard_sound(self, waveform: "np.ndarray", phases: "np.ndarray") -> bool:
         """Store a heard sound as a cochlear `phase_memory` trace + felt binding.
