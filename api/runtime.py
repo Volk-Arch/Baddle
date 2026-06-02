@@ -149,6 +149,10 @@ class Runtime:
     # timbre is wide (~0.5), so 0.9 cleanly separates «heard this exact sound
     # again» from «heard something like it». Honest perceptual calibration.
     _AUDIO_IDENTITY_SIM: float = 0.9
+    # «Recognised — notably similar timbre» bar (envelope-weighted proximity).
+    # Measured: unrelated sounds sit <0.4, a similar timbre 0.5–0.7, so 0.5 cleanly
+    # separates «heard something like this» from «unrelated». Honest calibration.
+    _AUDIO_FAMILIAR_SIM: float = 0.5
 
     def __init__(
         self,
@@ -1685,14 +1689,27 @@ class Runtime:
         except Exception:
             match = None
         if match is not None:
-            snap, top_sim, rest_mean, rest_std = match
-            if top_sim > 0.0 and top_sim >= rest_mean + 2.0 * rest_std:
+            snap, top_sim = match
+            if top_sim >= self._AUDIO_FAMILIAR_SIM:
                 mctx = snap.context or {}
                 self._emit_event("heard_familiar_sound", {
                     "similarity": round(top_sim, 3),
                     "past_valence": mctx.get("valence"),
                     "past_ts": float(snap.ts),
                 })
+                # Conditioning — the recognised sound RE-AWAKENS its felt context:
+                # feed the remembered valence to the felt-sense as evidence (the
+                # same path mood_recovery uses for a recalled positive memory).
+                # A sound heard in a good moment lifts the mood when heard again; a
+                # sound from a bad moment colours it — Pavlovian, through memory,
+                # no magic push. Scaled by recognition strength (top_sim) so a
+                # clearer match conditions more.
+                past_v = mctx.get("valence")
+                if past_v is not None:
+                    self.loop._pending_felt_valence = (
+                        float(self.loop._pending_felt_valence or 0.0)
+                        + float(past_v) * top_sim
+                    )
                 # De-dup: a near-identical repeat (proximity near the 1.0
                 # self-similarity ceiling — the measured gap to a merely-similar
                 # sound is wide, ~0.5) reinforces the matched memory rather than
@@ -1722,14 +1739,16 @@ class Runtime:
         return True
 
     def _match_heard_sound(self, query_complex: "np.ndarray"):
-        """Best stored-audio match for a sound + the spread of the rest — the basis
-        for both recognition (a 2σ-outlier match) and de-dup (a 3σ near-identical
-        repeat). Returns (snap, top_sim, rest_mean, rest_std), or None when fewer
-        than two audio snaps exist (no spread to judge an outlier against).
+        """Best stored-audio match for a sound — (snap, top_sim), or None when
+        fewer than two audio snaps exist to discriminate against.
 
-        Uses the envelope-weighted `cochlear_proximity` on `encode_complex` — the
-        correct cochlear metric. The recall list (`recall_audio`) is permissive by
-        design; this is the strict, substrate-relative gate the store consults.
+        Envelope-weighted `cochlear_proximity` on `encode_complex` (the correct
+        cochlear metric). The store reads two ABSOLUTE perceptual bars off this —
+        `_AUDIO_FAMILIAR_SIM` (recognised) and `_AUDIO_IDENTITY_SIM` (near-identical
+        repeat) — not a σ-outlier: the measured proximity gap is wide and stable
+        (identical ≈1.0, similar timbre ≈0.5–0.7, unrelated <0.4), whereas a
+        σ-on-the-rest bar is unstable — high rest variance pushes mean+kσ past 1.0,
+        so even an identical match fails to clear it (the probe caught this).
         """
         import numpy as _np
         from adapters.phase_cochlear import cochlear_proximity
@@ -1748,15 +1767,10 @@ class Runtime:
             if other.shape != query_complex.shape:
                 continue
             scored.append((cochlear_proximity(query_complex, other), snap))
-        # Need a top + at least 3 others so the resemblance spread (σ) is stable;
-        # with one «rest» sample σ=0 and any max trivially looks like an outlier.
-        # Under that, every sound is still novel anyway — cold-start grace.
-        if len(scored) < 4:
-            return None
-        scored.sort(key=lambda x: x[0], reverse=True)
-        top_sim, top_snap = scored[0]
-        rest = _np.asarray([s for s, _ in scored[1:]], dtype=float)
-        return top_snap, float(top_sim), float(rest.mean()), float(rest.std())
+        if len(scored) < 2:
+            return None  # need a couple of memories before recognition is meaningful
+        top_snap, top_sim = max(scored, key=lambda x: x[0])[::-1]
+        return top_snap, float(top_sim)
 
     def _llm_active(self) -> bool:
         """True iff LLM gateway likely reachable AND wave-only mode off.

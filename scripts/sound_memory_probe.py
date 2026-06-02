@@ -181,6 +181,31 @@ def main() -> None:
     print(f"   matched memory reinforced: weight {w_before}→{w_after}  "
           f"{_ok(w_after > w_before)}")
 
+    print("\n=== 10. conditioning — a recognised sound re-awakens its felt valence ===")
+    # Use timbrally-distinct broadband sounds (a low hum + noise — proven distinct
+    # in §1). Pure mid/high tones are NOT robustly distinct under the coarse 21-band
+    # timbral metric (300–7000 Hz all ≈1.0), so recall/conditioning is for «how it
+    # sounded» textures, not pitch — see the module docstring.
+    rtc = Runtime(auto_load=False)
+    specials = {
+        "pleasant": (sounds["hum150"], 0.8),       # heard while feeling good
+        "unpleasant": (sounds["rain_noise"], -0.7),  # heard while feeling bad
+    }
+    for name, (wav, v) in specials.items():
+        rtc.substrate.felt[0] = v
+        rtc.feed_audio(wav, store_memory=True)
+    n_sp = sum(1 for s in rtc.substrate.phase_memory._snapshots
+               if (s.context or {}).get("source") == "audio")
+    print(f"   2 distinct sounds stored (no collision): {n_sp}  {_ok(n_sp == 2)}")
+    rtc.substrate.felt[0] = 0.0            # back to neutral
+    for name, (wav, v) in specials.items():
+        rtc.loop._pending_felt_valence = None
+        rtc.feed_audio(wav, store_memory=True)   # recognised → conditions
+        cond = rtc.loop._pending_felt_valence
+        sign_ok = cond is not None and cond != 0.0 and (cond > 0) == (v > 0)
+        print(f"   re-hear {name:10} (stored v={v:+.1f}) → conditioned "
+              f"valence={cond:+.3f}  {_ok(sign_ok)}")
+
 
 if __name__ == "__main__":
     main()
