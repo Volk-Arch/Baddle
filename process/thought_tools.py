@@ -303,7 +303,20 @@ def smartdc(
         graph.add_edge(node_id, sid, "branched_from")
         result["synthesis_id"] = sid
 
-    # Bayesian-weighted update — which pole does the synthesis lean toward?
+    # Each pole the dialectic produced is one EXAMINATION of the hypothesis —
+    # grow its Beta evidence (α/β total ↑ → variance ↓, the node SETTLES),
+    # independent of which way it leans: thesis = a supporting observation,
+    # antithesis = a contradicting one. WORK reduces uncertainty; the synthesis's
+    # lean (below) only tilts the DIRECTION. Was a single |lean|-scaled update,
+    # but a balanced «истина посередине» synthesis has lean≈0 → evidence stayed
+    # frozen at the 0.5 / total≈5 birth state and nothing ever converged.
+    _W = 1.0  # one examined argument = one Beta observation (natural unit)
+    if result["thesis_id"] is not None:
+        graph.bayes_update(node_id, supports=True, strength=_W)
+    if result["antithesis_id"] is not None:
+        graph.bayes_update(node_id, supports=False, strength=_W)
+
+    # Bayesian-weighted DIRECTION — which pole does the synthesis lean toward?
     # Embedding proximity of synthesis к thesis vs antithesis. Reuses the
     # embeddings to_graph_node already stored — no extra encode calls.
     t_node = (
