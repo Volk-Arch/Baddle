@@ -308,3 +308,49 @@ def cochlear_sequence_proximity(
             continue                             # a silent slice carries no shape
         sims.append(float(ea @ eb) / (na * nb))  # cosine on the energy profile
     return float(np.mean(sims)) if sims else 0.0
+
+
+# Frames in a heard sound's temporal signature — 4 equal time-slices capture how
+# the sound evolves (rising vs falling, onset order); short of phoneme time-warp.
+SOUND_N_FRAMES = 4
+
+
+def sound_signature(adapter, waveform: np.ndarray) -> "dict | None":
+    """A heard sound's cochlear fingerprint — the ONE encoding the memory uses.
+
+    Returns `{"phases", "complex", "frames", "n_frames"}` — the production phases
+    (`encode`, «how it sounded» / what Q10 replay feeds back to cortex), the
+    whole-signal envelope·e^iφ, and the per-frame temporal signature — or None if
+    the sound is silent. Arrays are numpy; the memory serialises them for storage.
+    """
+    wf = np.asarray(waveform)
+    try:
+        c = adapter.encode_complex(wf)
+    except Exception:
+        return None
+    if not np.any(np.abs(c) > 1e-9):
+        return None
+    try:
+        phases = adapter.encode(wf)
+    except Exception:
+        phases = adapter.encode_silent()
+    try:
+        frames = adapter.encode_complex_framed(wf, n_frames=SOUND_N_FRAMES)
+    except Exception:
+        frames = None
+    return {"phases": phases, "complex": c, "frames": frames, "n_frames": SOUND_N_FRAMES}
+
+
+def sound_resemblance(a: dict, b: dict) -> float:
+    """How alike two `sound_signature`s are — the ONE resemblance metric.
+
+    Temporal (per-frame energy evolution, `cochlear_sequence_proximity`) when BOTH
+    carry frames, so a sound and its time-reverse are told apart; else whole-signal
+    envelope-weighted (`cochlear_proximity`). ∈ [−1, 1]; 1 = the same sound.
+    """
+    af, bf = a.get("frames"), b.get("frames")
+    if af is not None and bf is not None:
+        af, bf = np.asarray(af), np.asarray(bf)
+        if af.shape == bf.shape:
+            return cochlear_sequence_proximity(af, bf, int(a.get("n_frames", SOUND_N_FRAMES)))
+    return cochlear_proximity(np.asarray(a["complex"]), np.asarray(b["complex"]))

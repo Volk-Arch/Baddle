@@ -139,26 +139,6 @@ def default_data_path() -> Path:
 class Runtime:
     """Bundles все runtime components. Singleton-style (one per UI session)."""
 
-    # Streaming mic offset hysteresis — quiet frames in a row before a sound is
-    # judged finished. The live mic sends ~10 frames/s, so 3 ≈ 300 ms of silence;
-    # a shorter gap (a breath between words) keeps the event open. Honest temporal
-    # calibration, not a magic energy floor.
-    _AUDIO_OFFSET_HYSTERESIS: int = 3
-    # «Same sound» bar for repeat de-dup — envelope-weighted cochlear_proximity
-    # near its 1.0 self-similarity ceiling. Measured gap to a merely-similar
-    # timbre is wide (~0.5), so 0.9 cleanly separates «heard this exact sound
-    # again» from «heard something like it». Honest perceptual calibration.
-    _AUDIO_IDENTITY_SIM: float = 0.9
-    # «Recognised — notably similar timbre» bar (envelope-weighted proximity).
-    # Measured: unrelated sounds sit <0.4, a similar timbre 0.5–0.7, so 0.5 cleanly
-    # separates «heard something like this» from «unrelated». Honest calibration.
-    _AUDIO_FAMILIAR_SIM: float = 0.5
-    # Frames in a heard sound's temporal cochlear signature (encode_complex_framed).
-    # 4 equal time-slices capture how the sound EVOLVES (rising vs falling, onset
-    # order) on top of the whole-signal timbre — enough for recognition, short of
-    # phoneme-level time-warp.
-    _AUDIO_N_FRAMES: int = 4
-
     def __init__(
         self,
         llm_config: LLMConfig | None = None,
@@ -539,6 +519,10 @@ class Runtime:
         self.CORTICAL_PHONEMIC_SLOTS = (0, PHONEMIC_DIM)
         self.CORTICAL_BODY_SLOTS = (PHONEMIC_DIM, PHONEMIC_DIM + 3)
         self.CORTICAL_RAG_SLOTS = (PHONEMIC_DIM + 3, PHONEMIC_DIM + 3 + RAG_DIM)
+        # Sound memory — the substrate hears, remembers, recognises a sound. One
+        # flow, one place (process/sound_memory); feed_audio / recall_audio delegate.
+        from process.sound_memory import SoundMemory
+        self.sound_memory = SoundMemory(self)
 
         # Global wave-only mode — when True, ALL LLM activity blocked:
         # chat path falls к _wave_walk (no LLM call), background autonomic
@@ -1532,37 +1516,21 @@ class Runtime:
         self, waveform: "np.ndarray",
         store_memory: bool = False, streaming: bool = False,
     ) -> dict:
-        """Audio path — waveform → cochlear → cortical phonemic slots.
+        """Audio path — the substrate HEARS a sound. Perception (the cochlear
+        phonemic cortical slot, shared with text) + presence; REMEMBERING it is the
+        sound-memory organ — this delegates to `self.sound_memory`
+        (process/sound_memory.py), which holds the whole hear → remember → recognise
+        flow. One place, one flow.
 
-        Microphone audio goes through the SAME CochlearPhaseAdapter that text
-        uses on commit (via text → IPA → pseudo-audio). Substrate's cortex sees
-        text and voice as one stream, written к the same input range
-        CORTICAL_PHONEMIC_SLOTS. No body blend — body stays strictly physiology
-        (breath/hr from RR, typing cadence from keystrokes); audio influences
-        body only emergently через cortical coherence, not by phase mixing.
-
-        Remembering a heard sound (a cochlear `phase_memory` trace bound to «how I
-        felt when I heard it», recallable by a similar sound — see
-        `_store_heard_sound`) has two entry modes:
-        - `store_memory=True` — a whole CLIP is a single event; store it directly
-          (`/api/sensor/audio`).
-        - `streaming=True` — the live mic sends ~10 overlapping frames/sec; a frame
-          is not an event. Frames accrue and a sound is segmented + stored on its
-          offset (`_capture_audio_frame`, VAD on the energy). `/ws/audio` uses this.
-
-        Returns: {"slot_start", "slot_end", "phases", "stored_memory": bool}.
+        - default — perceive only (the mic feeding the cortex, nothing stored).
+        - store_memory=True — a whole CLIP is one event; remember it (/api/sensor/audio).
+        - streaming=True — the live mic's overlapping frames are segmented into
+          events and remembered on each offset (/ws/audio). A frame is not a memory.
         """
         import numpy as _np
         wf = _np.asarray(waveform)
-        try:
-            phases = self._cortical_audio_adapter.encode(wf)
-        except Exception:
-            phases = self._cortical_audio_adapter.encode_silent()
-        start, end = self.CORTICAL_PHONEMIC_SLOTS
-        self._set_cortical_input_slot(start, end, phases=phases)
-        # Mark recent audio so `_apply_cortical_tone` honours mic как
-        # user-stimulated input path (parity с typing). Also mark user
-        # activity — voice IS presence.
+        # Presence — voice IS presence (parity with typing); the mic is a
+        # user-stimulated input path `_apply_cortical_tone` honours.
         try:
             self._last_audio_ts = float(self.loop.ts)
             self._mark_user_activity()
@@ -1570,248 +1538,14 @@ class Runtime:
             pass
         stored = False
         try:
-            if streaming:
-                stored = self._capture_audio_frame(wf)
-            elif store_memory:
-                stored = self._store_heard_sound(wf, phases)
+            if streaming or store_memory:
+                stored = self.sound_memory.hear(wf, streaming=streaming)
+            else:
+                self.sound_memory.perceive(wf)   # perceive only — no memory
         except Exception:
             stored = False
-        return {
-            "slot_start": start,
-            "slot_end": end,
-            "phases": phases.tolist(),
-            "stored_memory": stored,
-        }
-
-    def _capture_audio_frame(self, waveform: "np.ndarray") -> bool:
-        """Streaming mic auto-capture — accrue frames into a sound EVENT, store on
-        offset. Returns True the frame that completes + stores an event.
-
-        The live mic streams ~10 overlapping frames/sec, so a single frame is not
-        a memory. Voice-activity segmentation on the frame energy (substrate-
-        relative — a sound is a robust outlier over the recent background, which is
-        mostly silence) accretes frames while a sound sounds and stores the whole
-        event when it returns to background. The store path (`_store_heard_sound`)
-        then adds the felt-bound cochlear trace + fires recognition. No fixed dB
-        floor — the bar is the substrate's own recent quiet.
-        """
-        import numpy as _np
-        from collections import deque
-        from core.phase_memory import adaptive_resonance_threshold
-        if not hasattr(self, "_audio_cap_active"):
-            self._audio_cap_frames: list = []
-            self._audio_cap_bg: deque = deque(maxlen=64)
-            self._audio_cap_active = False
-            self._audio_cap_quiet = 0
-        wf = _np.asarray(waveform, dtype=float)
-        energy = float(_np.sqrt(_np.mean(wf ** 2))) if wf.size else 0.0
-        self._audio_cap_bg.append(energy)
-        if len(self._audio_cap_bg) < 16:
-            return False  # warmup — learn the quiet background before segmenting
-        # Onset bar — robust outlier (median + MAD) over the recent background, so
-        # a brief sound stands out over the quiet the window is mostly made of.
-        bar = adaptive_resonance_threshold(
-            _np.asarray(self._audio_cap_bg, dtype=float),
-            robust=True, min_samples=16,
-        )
-        if energy > bar and energy > 1e-6:
-            self._audio_cap_quiet = 0
-            self._audio_cap_frames.append(wf)
-            self._audio_cap_active = True
-            return False
-        # A quiet frame. Background → nothing. Mid-sound → tolerate a brief gap
-        # (offset hysteresis) so a pause inside one sound doesn't split it; the gap
-        # frames accrue for waveform continuity. Only sustained silence ends it.
-        if not self._audio_cap_active:
-            return False
-        self._audio_cap_quiet += 1
-        self._audio_cap_frames.append(wf)
-        if self._audio_cap_quiet < self._AUDIO_OFFSET_HYSTERESIS:
-            return False
-        # Sustained silence → the sound ended. Store the event, dropping the
-        # trailing silence frames (≥2 sounding frames so a lone spike isn't a memory).
-        body = self._audio_cap_frames[:-self._audio_cap_quiet]
-        stored = False
-        if len(body) >= 2:
-            event = _np.concatenate(body)
-            try:
-                ev_phases = self._cortical_audio_adapter.encode(event)
-                stored = self._store_heard_sound(event, ev_phases)
-            except Exception:
-                stored = False
-        self._audio_cap_frames = []
-        self._audio_cap_active = False
-        self._audio_cap_quiet = 0
-        return stored
-
-    def _store_heard_sound(self, waveform: "np.ndarray", phases: "np.ndarray") -> bool:
-        """Store a heard sound as a cochlear `phase_memory` trace + felt binding.
-
-        A heard event becomes a hippocampal trace in the cochlear pathway,
-        recallable by the SAME store text already uses — but addressed by «how it
-        sounded» and carrying «how I felt when I heard it» (episodic + felt-bound),
-        mirroring the text-snap context. Returns whether a snap landed.
-
-        Two design points the probe forced (scripts/sound_memory_probe.py):
-        - The recall metric is the envelope-weighted `cochlear_proximity` on
-          `encode_complex`, NOT phase_memory's `circular_similarity` (which is
-          amplitude-blind and can't tell sounds apart) — so the complex
-          fingerprint is stored in context, and the snap is added with
-          `merge=False` (circular merge would falsely fold distinct sounds).
-        - Silent input is gated out (no trace for silence).
-        """
-        import numpy as _np
-        # Silence gate — encode() returns all-zero on silence / empty input.
-        if not _np.any(_np.abs(_np.asarray(phases)) > 1e-9):
-            return False
-        try:
-            c = self._cortical_audio_adapter.encode_complex(waveform)
-        except Exception:
-            return False
-        if not _np.any(_np.abs(c) > 1e-9):
-            return False
-        # Temporal signature — how the sound evolves over its duration (frames), so
-        # recall/recognition can tell a rising sound from a falling one, not just
-        # match the whole-signal timbre. See cochlear_sequence_proximity.
-        try:
-            frames = self._cortical_audio_adapter.encode_complex_framed(
-                waveform, n_frames=self._AUDIO_N_FRAMES)
-        except Exception:
-            frames = None
-        # Felt binding — mirror the text-snap context (process/chat.py) so the
-        # heard sound carries the moment's chemistry + felt signature.
-        try:
-            chem = [float(x) for x in self.loop.state.chem]
-        except Exception:
-            chem = None
-        try:
-            valence = float(self.substrate.valence)
-        except Exception:
-            valence = None
-        try:
-            state_phases = [float(p) for p in self._state_phase_signature()]
-        except Exception:
-            state_phases = None
-        # Recognition + de-dup, BEFORE storing (read before write → no self-match):
-        # if this resembles a stored sound at/above the «familiar» bar, surface the
-        # familiarity + condition on its remembered valence; a near-identical repeat
-        # (identity bar) reinforces that memory instead of storing a duplicate.
-        try:
-            match = self._match_heard_sound(c, frames)
-        except Exception:
-            match = None
-        if match is not None:
-            snap, top_sim = match
-            if top_sim >= self._AUDIO_FAMILIAR_SIM:
-                mctx = snap.context or {}
-                self._emit_event("heard_familiar_sound", {
-                    "similarity": round(top_sim, 3),
-                    "past_valence": mctx.get("valence"),
-                    "past_ts": float(snap.ts),
-                })
-                # Conditioning — the recognised sound RE-AWAKENS its felt context:
-                # feed the remembered valence to the felt-sense as evidence (the
-                # same path mood_recovery uses for a recalled positive memory).
-                # A sound heard in a good moment lifts the mood when heard again; a
-                # sound from a bad moment colours it — Pavlovian, through memory,
-                # no magic push. Scaled by recognition strength (top_sim) so a
-                # clearer match conditions more.
-                past_v = mctx.get("valence")
-                if past_v is not None:
-                    self.loop._pending_felt_valence = (
-                        float(self.loop._pending_felt_valence or 0.0)
-                        + float(past_v) * top_sim
-                    )
-                # De-dup: a near-identical repeat (proximity near the 1.0
-                # self-similarity ceiling — the measured gap to a merely-similar
-                # sound is wide, ~0.5) reinforces the matched memory rather than
-                # storing a duplicate. Identity is an absolute perceptual bar, not
-                # a σ-outlier (rest variance can push mean+3σ past 1.0).
-                if top_sim >= self._AUDIO_IDENTITY_SIM:
-                    snap.weight += 1.0
-                    snap.ts = float(self.loop.ts)
-                    return False                 # …don't store a duplicate
-        ph = _np.asarray(phases, dtype=float) % (2 * _np.pi)
-        self.substrate.phase_memory.add(
-            ph, ts=float(self.loop.ts),
-            context={
-                "source": "audio",
-                "kind": "heard",
-                "chem": chem,
-                "valence": valence,
-                "state_phases": state_phases,
-                # «how it sounded» — production phases (parity with text snaps;
-                # also what Q10 replay feeds back into the phonemic cortex).
-                "cochlear_phases": [float(p) for p in ph],
-                # the analytic fingerprint for envelope-weighted recall.
-                "cochlear_complex": [[float(z.real), float(z.imag)] for z in c],
-                # the temporal signature (per-frame) for evolution-aware recall.
-                "cochlear_frames": (
-                    [[float(z.real), float(z.imag)] for z in frames]
-                    if frames is not None else None
-                ),
-            },
-            merge=False,
-        )
-        return True
-
-    def _score_audio_snaps(self, query_complex, query_frames=None):
-        """Score every stored audio snap against a query sound — temporal sequence
-        proximity when both carry frames, else whole-signal envelope-weighted
-        proximity. Returns [(sim, snap)]. One scan + one metric shared by
-        `recall_audio` and `_match_heard_sound`.
-        """
-        import numpy as _np
-        from adapters.phase_cochlear import (
-            cochlear_proximity, cochlear_sequence_proximity,
-        )
-        out: list[tuple[float, int, Any]] = []
-        for idx, snap in enumerate(self.substrate.phase_memory._snapshots):
-            ctx = snap.context or {}
-            if ctx.get("source") != "audio":
-                continue
-            sim = None
-            sf = ctx.get("cochlear_frames")
-            if query_frames is not None and sf:
-                try:
-                    of = _np.asarray([complex(p[0], p[1]) for p in sf])
-                    if of.shape == query_frames.shape:
-                        sim = cochlear_sequence_proximity(
-                            query_frames, of, self._AUDIO_N_FRAMES)
-                except Exception:
-                    sim = None
-            if sim is None:  # no frames on one side → whole-signal fallback
-                cc = ctx.get("cochlear_complex")
-                if not cc:
-                    continue
-                try:
-                    other = _np.asarray([complex(p[0], p[1]) for p in cc])
-                except Exception:
-                    continue
-                if other.shape != query_complex.shape:
-                    continue
-                sim = cochlear_proximity(query_complex, other)
-            out.append((float(sim), idx, snap))
-        return out
-
-    def _match_heard_sound(self, query_complex, query_frames=None):
-        """Best stored-audio match for a sound — (snap, top_sim), or None when
-        fewer than two audio snaps exist to discriminate against.
-
-        Scores via `_score_audio_snaps` (temporal sequence proximity when frames
-        are present, else whole-signal). The store reads two ABSOLUTE perceptual
-        bars off the score — `_AUDIO_FAMILIAR_SIM` (recognised) and
-        `_AUDIO_IDENTITY_SIM` (near-identical repeat) — not a σ-outlier: the
-        measured proximity gap is wide and stable (identical ≈1.0, similar ≈0.5–0.7,
-        unrelated <0.4), whereas a σ-on-the-rest bar is unstable (high rest variance
-        pushes mean+kσ past 1.0, so even an identical match fails — the probe caught
-        this).
-        """
-        scored = self._score_audio_snaps(query_complex, query_frames)
-        if len(scored) < 2:
-            return None  # need a couple of memories before recognition is meaningful
-        top_sim, _idx, top_snap = max(scored, key=lambda x: x[0])
-        return top_snap, float(top_sim)
+        start, end = self.CORTICAL_PHONEMIC_SLOTS
+        return {"slot_start": start, "slot_end": end, "stored_memory": stored}
 
     def _llm_active(self) -> bool:
         """True iff LLM gateway likely reachable AND wave-only mode off.
@@ -4069,50 +3803,10 @@ class Runtime:
         top_k: int = 5,
         min_similarity: float = 0.0,
     ) -> list[dict]:
-        """Audio→audio recall — a heard sound surfaces the past sounds it resembles.
-
-        Scans stored `source="audio"` phase_memory snaps via `_score_audio_snaps`
-        (temporal sequence proximity when frames are present, else whole-signal
-        envelope-weighted — the correct cochlear metric; phase_memory's
-        `circular_similarity` is amplitude-blind and can't tell a whistle from a
-        hum). Returns ranked matches WITH their felt context, so «I've heard this
-        before» arrives with «how I felt then». Substrate-relative cutoff via the
-        shared `adaptive_resonance_threshold`.
-        """
-        import numpy as _np
-        from core.phase_memory import adaptive_resonance_threshold
-        wf = _np.asarray(waveform)
-        try:
-            q = self._cortical_audio_adapter.encode_complex(wf)
-        except Exception:
-            return []
-        if not _np.any(_np.abs(q) > 1e-9):
-            return []
-        try:
-            qf = self._cortical_audio_adapter.encode_complex_framed(
-                wf, n_frames=self._AUDIO_N_FRAMES)
-        except Exception:
-            qf = None
-        candidates = self._score_audio_snaps(q, qf)
-        if not candidates:
-            return []
-        sims = _np.array([s for s, _, _ in candidates], dtype=float)
-        cutoff = adaptive_resonance_threshold(sims, hard_floor=float(min_similarity))
-        hits = [t for t in candidates if t[0] >= cutoff]
-        hits.sort(key=lambda x: x[0], reverse=True)
-        out: list[dict] = []
-        for sim, idx, snap in hits[:top_k]:
-            ctx = snap.context or {}
-            out.append({
-                "similarity": float(sim),
-                "kind": "heard_sound",
-                "ts": float(snap.ts),
-                "valence": ctx.get("valence"),
-                "chem": ctx.get("chem"),
-                "state_phases": ctx.get("state_phases"),
-                "snapshot_idx": int(idx),
-            })
-        return out
+        """Audio→audio recall — the past sounds a heard one resembles, with their
+        felt context. Delegates to the sound-memory organ (process/sound_memory)."""
+        return self.sound_memory.recall(
+            waveform, top_k=top_k, min_similarity=min_similarity)
 
     def resonant_at_time(
         self,

@@ -1009,7 +1009,7 @@ def ws_audio(ws):
                     if samples.size > 0:
                         # streaming=True → frames accrue into sound events and a
                         # whole heard sound is stored on its offset (VAD); the live
-                        # mic now remembers. See Runtime._capture_audio_frame.
+                        # mic now remembers. See process/sound_memory (SoundMemory).
                         rt.feed_audio(samples, streaming=True)
                 except Exception:
                     pass
