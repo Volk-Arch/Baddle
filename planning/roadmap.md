@@ -73,6 +73,17 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       Decision (Igor): don't bolt a gate on now — design a REAL noise-selection mechanism inside the
       graph-core rebuild. §7 caveat written into `docs/baddle-position-paper.md`.
 
+- [ ] **Deliberate learning mode — «галочка обучения»** *(Igor 2026-06-02)* — the S1 form-gate
+      (e521184) rejects unfamiliar FORM, so a brand-new vocabulary / domain only warms up PASSIVELY:
+      `char_encoder.absorb` is unconditional → repeated exposure raises typicality until it lands,
+      but the *meaning* of the early unfamiliar encounters is gated out meanwhile. Passive already
+      satisfies «a mechanism exists» (human-like perceptual learning). For learning a new domain «с
+      нуля» on purpose (a human sitting down to study), add a DELIBERATE channel that relaxes the
+      gate + forces encode. Two shapes: (a) emergent — modulate the gate by **ACh** (Hasselmo
+      plasticity gate); ⊙ MUST ride TONIC learning-intent ACh, NOT the phasic arousal of the current
+      input, else noise lifts its own ACh and opens its own gate (self-leak). (b) explicit — a UI
+      «учусь» toggle lifting plasticity for the session (no self-leak; the literal галочка).
+
 - [ ] **Recall isn't resonant — `wave_walk` has no frequency** *(scrutinized live, 2026-06-02)* —
       In an architecture built on resonance + frequency (cone carrier ν, body Kuramoto ω, «recall
       = what surfaced when I FELT like now»), the central text-recall `process/chat.wave_walk` is
