@@ -153,6 +153,11 @@ class Runtime:
     # Measured: unrelated sounds sit <0.4, a similar timbre 0.5–0.7, so 0.5 cleanly
     # separates «heard something like this» from «unrelated». Honest calibration.
     _AUDIO_FAMILIAR_SIM: float = 0.5
+    # Frames in a heard sound's temporal cochlear signature (encode_complex_framed).
+    # 4 equal time-slices capture how the sound EVOLVES (rising vs falling, onset
+    # order) on top of the whole-signal timbre — enough for recognition, short of
+    # phoneme-level time-warp.
+    _AUDIO_N_FRAMES: int = 4
 
     def __init__(
         self,
@@ -1665,6 +1670,14 @@ class Runtime:
             return False
         if not _np.any(_np.abs(c) > 1e-9):
             return False
+        # Temporal signature — how the sound evolves over its duration (frames), so
+        # recall/recognition can tell a rising sound from a falling one, not just
+        # match the whole-signal timbre. See cochlear_sequence_proximity.
+        try:
+            frames = self._cortical_audio_adapter.encode_complex_framed(
+                waveform, n_frames=self._AUDIO_N_FRAMES)
+        except Exception:
+            frames = None
         # Felt binding — mirror the text-snap context (process/chat.py) so the
         # heard sound carries the moment's chemistry + felt signature.
         try:
@@ -1680,12 +1693,11 @@ class Runtime:
         except Exception:
             state_phases = None
         # Recognition + de-dup, BEFORE storing (read before write → no self-match):
-        # if this resembles a stored sound far above how distinct sounds usually
-        # resemble each other (a 2σ outlier), surface the familiarity; if it is a
-        # near-identical repeat (a stricter 3σ outlier), reinforce that memory's
-        # weight instead of storing a duplicate — flood-control on a repeating sound.
+        # if this resembles a stored sound at/above the «familiar» bar, surface the
+        # familiarity + condition on its remembered valence; a near-identical repeat
+        # (identity bar) reinforces that memory instead of storing a duplicate.
         try:
-            match = self._match_heard_sound(c)
+            match = self._match_heard_sound(c, frames)
         except Exception:
             match = None
         if match is not None:
@@ -1733,43 +1745,72 @@ class Runtime:
                 "cochlear_phases": [float(p) for p in ph],
                 # the analytic fingerprint for envelope-weighted recall.
                 "cochlear_complex": [[float(z.real), float(z.imag)] for z in c],
+                # the temporal signature (per-frame) for evolution-aware recall.
+                "cochlear_frames": (
+                    [[float(z.real), float(z.imag)] for z in frames]
+                    if frames is not None else None
+                ),
             },
             merge=False,
         )
         return True
 
-    def _match_heard_sound(self, query_complex: "np.ndarray"):
-        """Best stored-audio match for a sound — (snap, top_sim), or None when
-        fewer than two audio snaps exist to discriminate against.
-
-        Envelope-weighted `cochlear_proximity` on `encode_complex` (the correct
-        cochlear metric). The store reads two ABSOLUTE perceptual bars off this —
-        `_AUDIO_FAMILIAR_SIM` (recognised) and `_AUDIO_IDENTITY_SIM` (near-identical
-        repeat) — not a σ-outlier: the measured proximity gap is wide and stable
-        (identical ≈1.0, similar timbre ≈0.5–0.7, unrelated <0.4), whereas a
-        σ-on-the-rest bar is unstable — high rest variance pushes mean+kσ past 1.0,
-        so even an identical match fails to clear it (the probe caught this).
+    def _score_audio_snaps(self, query_complex, query_frames=None):
+        """Score every stored audio snap against a query sound — temporal sequence
+        proximity when both carry frames, else whole-signal envelope-weighted
+        proximity. Returns [(sim, snap)]. One scan + one metric shared by
+        `recall_audio` and `_match_heard_sound`.
         """
         import numpy as _np
-        from adapters.phase_cochlear import cochlear_proximity
-        scored: list[tuple[float, Any]] = []
-        for snap in self.substrate.phase_memory._snapshots:
+        from adapters.phase_cochlear import (
+            cochlear_proximity, cochlear_sequence_proximity,
+        )
+        out: list[tuple[float, int, Any]] = []
+        for idx, snap in enumerate(self.substrate.phase_memory._snapshots):
             ctx = snap.context or {}
             if ctx.get("source") != "audio":
                 continue
-            cc = ctx.get("cochlear_complex")
-            if not cc:
-                continue
-            try:
-                other = _np.asarray([complex(p[0], p[1]) for p in cc])
-            except Exception:
-                continue
-            if other.shape != query_complex.shape:
-                continue
-            scored.append((cochlear_proximity(query_complex, other), snap))
+            sim = None
+            sf = ctx.get("cochlear_frames")
+            if query_frames is not None and sf:
+                try:
+                    of = _np.asarray([complex(p[0], p[1]) for p in sf])
+                    if of.shape == query_frames.shape:
+                        sim = cochlear_sequence_proximity(
+                            query_frames, of, self._AUDIO_N_FRAMES)
+                except Exception:
+                    sim = None
+            if sim is None:  # no frames on one side → whole-signal fallback
+                cc = ctx.get("cochlear_complex")
+                if not cc:
+                    continue
+                try:
+                    other = _np.asarray([complex(p[0], p[1]) for p in cc])
+                except Exception:
+                    continue
+                if other.shape != query_complex.shape:
+                    continue
+                sim = cochlear_proximity(query_complex, other)
+            out.append((float(sim), idx, snap))
+        return out
+
+    def _match_heard_sound(self, query_complex, query_frames=None):
+        """Best stored-audio match for a sound — (snap, top_sim), or None when
+        fewer than two audio snaps exist to discriminate against.
+
+        Scores via `_score_audio_snaps` (temporal sequence proximity when frames
+        are present, else whole-signal). The store reads two ABSOLUTE perceptual
+        bars off the score — `_AUDIO_FAMILIAR_SIM` (recognised) and
+        `_AUDIO_IDENTITY_SIM` (near-identical repeat) — not a σ-outlier: the
+        measured proximity gap is wide and stable (identical ≈1.0, similar ≈0.5–0.7,
+        unrelated <0.4), whereas a σ-on-the-rest bar is unstable (high rest variance
+        pushes mean+kσ past 1.0, so even an identical match fails — the probe caught
+        this).
+        """
+        scored = self._score_audio_snaps(query_complex, query_frames)
         if len(scored) < 2:
             return None  # need a couple of memories before recognition is meaningful
-        top_snap, top_sim = max(scored, key=lambda x: x[0])[::-1]
+        top_sim, _idx, top_snap = max(scored, key=lambda x: x[0])
         return top_snap, float(top_sim)
 
     def _llm_active(self) -> bool:
@@ -4030,37 +4071,29 @@ class Runtime:
     ) -> list[dict]:
         """Audio→audio recall — a heard sound surfaces the past sounds it resembles.
 
-        Scans stored `source="audio"` phase_memory snaps with the envelope-weighted
-        `cochlear_proximity` on `encode_complex` — the correct cochlear metric (the
-        probe showed phase_memory's `circular_similarity` is amplitude-blind and
-        can't tell a whistle from a hum). Returns ranked matches WITH their felt
-        context, so «I've heard this before» arrives with «how I felt then».
-        Substrate-relative cutoff via the shared `adaptive_resonance_threshold`.
+        Scans stored `source="audio"` phase_memory snaps via `_score_audio_snaps`
+        (temporal sequence proximity when frames are present, else whole-signal
+        envelope-weighted — the correct cochlear metric; phase_memory's
+        `circular_similarity` is amplitude-blind and can't tell a whistle from a
+        hum). Returns ranked matches WITH their felt context, so «I've heard this
+        before» arrives with «how I felt then». Substrate-relative cutoff via the
+        shared `adaptive_resonance_threshold`.
         """
         import numpy as _np
-        from adapters.phase_cochlear import cochlear_proximity
         from core.phase_memory import adaptive_resonance_threshold
+        wf = _np.asarray(waveform)
         try:
-            q = self._cortical_audio_adapter.encode_complex(_np.asarray(waveform))
+            q = self._cortical_audio_adapter.encode_complex(wf)
         except Exception:
             return []
         if not _np.any(_np.abs(q) > 1e-9):
             return []
-        candidates: list[tuple[float, int, Any]] = []
-        for idx, snap in enumerate(self.substrate.phase_memory._snapshots):
-            ctx = snap.context or {}
-            if ctx.get("source") != "audio":
-                continue
-            cc = ctx.get("cochlear_complex")
-            if not cc:
-                continue
-            try:
-                c = _np.asarray([complex(p[0], p[1]) for p in cc])
-            except Exception:
-                continue
-            if c.shape != q.shape:
-                continue
-            candidates.append((cochlear_proximity(q, c), idx, snap))
+        try:
+            qf = self._cortical_audio_adapter.encode_complex_framed(
+                wf, n_frames=self._AUDIO_N_FRAMES)
+        except Exception:
+            qf = None
+        candidates = self._score_audio_snaps(q, qf)
         if not candidates:
             return []
         sims = _np.array([s for s, _, _ in candidates], dtype=float)

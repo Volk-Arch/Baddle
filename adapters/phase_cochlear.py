@@ -266,3 +266,45 @@ def cochlear_proximity(a: np.ndarray, b: np.ndarray) -> float:
         return 0.0
     weights = np.abs(a) + np.abs(b)
     return float(phase_proximity(np.angle(a), np.angle(b), weights=weights))
+
+
+def cochlear_sequence_proximity(
+    a_frames: np.ndarray, b_frames: np.ndarray, n_frames: int,
+) -> float:
+    """Temporal resemblance between two framed cochlear signatures.
+
+    Each input is a flat (n_frames · n_channels,) complex array from
+    `encode_complex_framed` — the sound split into `n_frames` equal time slices,
+    each an envelope·e^iφ cochlear vector. Returns the per-frame ENERGY-profile
+    cosine averaged frame-by-frame: how the band ENERGIES (|·|, which bands are
+    loud in each ordered slice) evolve, NOT the per-frame phase.
+
+    Why energy, not phase: the Hilbert phase of a short frame is hypersensitive to
+    exactly where the frame boundary falls in the waveform's cycles, so the same
+    sound at a slightly different pitch gives erratic per-frame phase (measured:
+    swings 0.0↔1.0 across frame counts). The band-energy profile is phase-free and
+    stable, and it is what carries temporal evolution.
+
+    What it adds over the whole-signal metric: a rising chirp and a falling chirp
+    share the SAME average spectrum (whole-signal ≈ 1) but opposite evolution —
+    frame 0 (low bands loud) of one vs frame 0 (high bands loud) of the other is a
+    poor energy match, so the sequence proximity is low. Captures temporal order
+    («кот» vs «ток») and attack/decay shape. Coarse equal-N split aligns
+    same-duration repeats; it does NOT time-warp differently-paced words. ∈ [0, 1].
+    """
+    a = np.asarray(a_frames)
+    b = np.asarray(b_frames)
+    if a.shape != b.shape or a.size == 0 or n_frames <= 0:
+        return 0.0
+    ch = a.size // int(n_frames)
+    if ch <= 0:
+        return 0.0
+    sims: list[float] = []
+    for f in range(int(n_frames)):
+        ea = np.abs(a[f * ch:(f + 1) * ch])      # per-band energy, this slice
+        eb = np.abs(b[f * ch:(f + 1) * ch])
+        na, nb = float(np.linalg.norm(ea)), float(np.linalg.norm(eb))
+        if na < 1e-9 or nb < 1e-9:
+            continue                             # a silent slice carries no shape
+        sims.append(float(ea @ eb) / (na * nb))  # cosine on the energy profile
+    return float(np.mean(sims)) if sims else 0.0

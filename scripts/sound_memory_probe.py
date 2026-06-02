@@ -206,6 +206,26 @@ def main() -> None:
         print(f"   re-hear {name:10} (stored v={v:+.1f}) → conditioned "
               f"valence={cond:+.3f}  {_ok(sign_ok)}")
 
+    print("\n=== 11. temporal — a sound and its time-reverse are kept distinct ===")
+    # Two sounds with the SAME average spectrum but reversed time-order: whole-
+    # signal proximity = 1.0 (would merge them as a duplicate); the per-frame
+    # energy-evolution metric tells them apart, so the reverse stores separately.
+    def _two_tone(f1, f2, dur=0.4):
+        ht = np.linspace(0, dur / 2, int(22050 * dur / 2), endpoint=False)
+        return np.concatenate([np.sin(2 * np.pi * f1 * ht), np.sin(2 * np.pi * f2 * ht)])
+    rtt = Runtime(auto_load=False)
+    A = _two_tone(440, 2500)
+    B = _two_tone(2500, 440)             # same avg spectrum, reversed in time
+    rtt.feed_audio(A, store_memory=True)
+    rtt.feed_audio(sounds["hum150"], store_memory=True)  # a 2nd distinct sound
+    n_b = sum(1 for s in rtt.substrate.phase_memory._snapshots
+              if (s.context or {}).get("source") == "audio")
+    rtt.feed_audio(B, store_memory=True)   # the time-reverse of A
+    n_a = sum(1 for s in rtt.substrate.phase_memory._snapshots
+              if (s.context or {}).get("source") == "audio")
+    print(f"   reversed sound kept distinct (not merged as a dup): {n_b}→{n_a}  "
+          f"{_ok(n_a == n_b + 1)}  (whole-signal would have merged it)")
+
 
 if __name__ == "__main__":
     main()
