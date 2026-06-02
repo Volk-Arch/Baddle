@@ -259,6 +259,16 @@ class Runtime:
         # cold substrate bootstraps on everything; drops as it learns, sharpening the
         # curve to discriminate noise. See core/appraisal.information_gain.
         self._novelty_mean: float = 1.0
+        # The substrate's OWN typical input FORM-fluency (char-transition log-prob,
+        # core.char_encoder.typicality) — running mean + 2nd moment (slow «weather»
+        # EMA at novelty's rate) → σ. Defines the substrate-relative noise cutoff
+        # (mean − Kσ): an input whose form is an outlier-low under its learned corpus
+        # is alien / key-mash, and its novelty stops paying DA. Seeded on first input;
+        # a cold substrate doesn't gate (an infant accepts every shape). See
+        # core/appraisal.form_learnability.
+        self._form_typ_mean: "float | None" = None
+        self._form_typ_m2: float = 0.0
+        self._form_typ_n: int = 0
         # State-conditional predict-input: a SECOND, fast expectation tracks the
         # CURRENT thread; the substrate's precision (Q-factor) weights the sharp
         # local predictor vs the broad baseline, so surprise = prediction error
@@ -1264,6 +1274,24 @@ class Runtime:
         except Exception:
             pass
 
+    def _form_learnability(self, text: str) -> float:
+        """The substrate's perceptual FLUENCY with this input's FORM ∈ [0,1] — 1 = a
+        shape it reads easily, → 0 = alien key-mash. Judged against its OWN running
+        input-form distribution (read-only; `_absorb_input_surprise` habituates it).
+        The §7 structure gate, shared by the appraisal (DA reward) and the S1→S2
+        escalation bridge (Kahneman: S1 rejects noise before S2 spends on it). Cold /
+        < 8 inputs → 1 (an infant accepts every shape). See
+        core/appraisal.form_learnability + core/char_encoder.typicality."""
+        try:
+            if self._form_typ_mean is None or self._form_typ_n < 8:
+                return 1.0
+            from core.appraisal import form_learnability
+            _typ = float(self.char_encoder.typicality(text))
+            _var = max(0.0, self._form_typ_m2 - self._form_typ_mean ** 2)
+            return float(form_learnability(_typ, self._form_typ_mean, _var ** 0.5))
+        except Exception:
+            return 1.0
+
     def _absorb_input_surprise(self, text: str) -> None:
         """User push = a FORCE on the chemistry, not the substrate's goal.
 
@@ -1398,10 +1426,26 @@ class Runtime:
         # it learns). Only the external input stream defines «typical», not scout.
         _na = self._input_expectation_alpha
         self._novelty_mean = _na * self._novelty_mean + (1.0 - _na) * novelty
+        # Form-typicality — the STRUCTURE half of the appraisal (§7's noise gate):
+        # «does this look like language at all», orthogonal to novelty's «have I met
+        # this meaning». Judge against the substrate's PRIOR form-distribution (the
+        # shared helper), THEN habituate it toward this input (like surprise).
+        form_learn = self._form_learnability(text)
+        try:
+            _typ = float(self.char_encoder.typicality(text))
+            _fa = self._input_expectation_alpha
+            if self._form_typ_mean is None:
+                self._form_typ_mean, self._form_typ_m2 = _typ, _typ * _typ
+            else:
+                self._form_typ_mean = _fa * self._form_typ_mean + (1.0 - _fa) * _typ
+                self._form_typ_m2 = _fa * self._form_typ_m2 + (1.0 - _fa) * _typ * _typ
+            self._form_typ_n += 1
+        except Exception:
+            pass
         appraisal: dict = {}
         try:
             appraisal = self._appraise_and_apply(
-                total_surprise, novelty, self._novelty_mean)
+                total_surprise, novelty, self._novelty_mean, form_learn)
         except Exception:
             pass
         # Habituate BOTH predictors toward this input (circular-EMA = mean of unit
@@ -1439,7 +1483,7 @@ class Runtime:
 
     def _appraise_and_apply(
         self, surprise: float, novelty: float = 0.0,
-        novelty_optimum: float = 1.0,
+        novelty_optimum: float = 1.0, form_learn: float = 1.0,
     ) -> dict:
         """Directional appraisal of an input (V3) — applied to chem.
 
@@ -1481,6 +1525,11 @@ class Runtime:
         # raw novelty — noise and the radically-alien neither reward nor satiate.
         # Applied AFTER the ΔF measurement so valence stays the reaction to AROUSAL.
         gain = information_gain(novelty, novelty_optimum)
+        # STRUCTURE gate — the §7 «signal from noise» term. Novelty (distance) says
+        # «new»; form_learn (char-transition typicality vs the substrate's own corpus)
+        # says «new yet STRUCTURED». Their product is the REDUCIBLE info: a key-mash
+        # string is maximally novel but unlearnable → no DA, no satiation.
+        gain = gain * max(0.0, min(1.0, float(form_learn)))
         da = NOVELTY_DA * gain
         st.chem[0] = float(_np.clip(st.chem[0] + da, 0.05, 1.45))
         # Only REAL information recharges the satiation high-water mark — noise leaves
@@ -1491,6 +1540,7 @@ class Runtime:
             "arousal": round(float(ne), 4),
             "novelty": round(float(novelty), 4),
             "info_gain": round(float(gain), 4),
+            "form_learn": round(float(form_learn), 4),
             "da_novelty": round(float(da), 4),
             "delta_f": round(float(f1 - f0), 4),
             "valence": round(float(valence), 4),

@@ -120,7 +120,13 @@ def api_chat():
         # Only deepen when there's actually material to converge on — a cold /
         # near-empty store does a fast single-shot chat instead of a slow think.
         store_has_material = len(rt.graph.nodes) >= _CHAT_ESCALATE_MIN_NODES
-        escalate = bandwidth_ok and topic_novel and store_has_material
+        # ...and the input's FORM must be learnable — key-mash noise reads as highly
+        # novel (far from memory) but is unlearnable, so it must NOT pull S2 into a
+        # deep-think (Kahneman: S1 rejects noise before System-2 spends on it; this is
+        # what once let a random string breed 10 confabulated nodes). The substrate
+        # still verbalizes via single-shot chat — it just doesn't deliberate on noise.
+        form_ok = rt._form_learnability(text) >= 0.5
+        escalate = bandwidth_ok and topic_novel and store_has_material and form_ok
     except Exception:
         escalate = False
 

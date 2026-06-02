@@ -50,6 +50,15 @@ VALENCE_DF_WEIGHT: float = 0.5  # weight on -ΔF (Friston preference)
 # (peak 0.06 < floor → directional valence never surfaced).
 VALENCE_YD_WEIGHT: float = 0.15
 SURPRISE_OPTIMUM: float = 0.3   # Yerkes-Dodson engagement peak (arousal optimum)
+# Structure gate — the «is it LEARNABLE» half of signal-from-noise (the term §7
+# needs). Distance/novelty says «new»; char-transition typicality says «new yet
+# STRUCTURED, not key-mash». A noise form-typicality is an extreme OUTLIER below
+# the substrate's OWN typical input (measured: ~30σ down), so the gate lives in
+# the outlier TAIL: form within the normal band (≥ mean − OK·σ) is fully learnable;
+# only the tail down to mean − K·σ ramps to 0; key-mash sits past it. Substrate-
+# relative — mean/σ are the substrate's own running input distribution, no magic floor.
+FORM_OK_SIGMA: float = 1.0      # within-normal band — typicality ≥ mean−σ → fully learnable
+FORM_OUTLIER_K: float = 4.0     # outlier cutoff — typicality ≤ mean−K·σ → noise (zero)
 
 
 def yerkes_dodson(surprise: float, optimum: float = SURPRISE_OPTIMUM) -> float:
@@ -117,6 +126,29 @@ def novelty_da_offset(
     The sibling of surprise → NE. Unsigned, ≥ 0.
     """
     return da_gain * information_gain(novelty, optimum)
+
+
+def form_learnability(typicality: float, typ_mean: float, typ_sigma: float) -> float:
+    """Structure weight ∈ [0,1] — is this input's FORM learnable, or alien noise?
+
+    The «signal from noise» term §7 needs, ORTHOGONAL to novelty: novelty (distance)
+    says «new», this says «new yet STRUCTURED». Substrate-relative — 1 at the
+    substrate's typical input form, ramping to 0 at `mean − K·σ` (an outlier-distance
+    below typical) and 0 beyond. Key-mash noise, whose char transitions are
+    improbable under the learned co-occurrence model (low `char_encoder.typicality`),
+    lands there. No learned spread yet (σ≈0) → 1 (cold bootstrap: an infant accepts
+    every shape; discrimination grows with the corpus). The DA novelty reward rides
+    `information_gain × this`, so high novelty pays only when the form is structured.
+
+    Full reward within the normal band (typicality ≥ mean − OK·σ); ramps to 0 across
+    the outlier tail (mean − OK·σ → mean − K·σ); 0 past it — so ordinary-but-unusual
+    text isn't penalised, only key-mash (an extreme low outlier) is."""
+    s = float(typ_sigma)
+    if s <= 1e-6:
+        return 1.0  # no learned spread yet — don't gate
+    upper = float(typ_mean) - FORM_OK_SIGMA * s   # normal-form floor → 1
+    lower = float(typ_mean) - FORM_OUTLIER_K * s  # outlier cutoff → 0
+    return max(0.0, min(1.0, (float(typicality) - lower) / (upper - lower)))
 
 
 def precision_weighted_surprise(

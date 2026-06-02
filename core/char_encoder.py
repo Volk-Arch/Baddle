@@ -205,6 +205,30 @@ class CharEncoder:
             for idx in indices
         ]
 
+    def typicality(self, text: str) -> float:
+        """Perceptual FLUENCY with this text's FORM — mean log P(next | cur)
+        under the learned co-occurrence model. High (less negative) = a shape the
+        substrate has read before (real language); low = alien (key-mash noise).
+
+        The substrate's OWN structure signal, ORTHOGONAL to embedder distance:
+        distance asks «have I seen this MEANING», typicality asks «does this look
+        like language at all». Self-grown — cold / thin corpus → flat (no
+        discrimination; an infant accepts every shape), sharpens as it reads more.
+        Empty / single-char (no transition) → 0.0. Reads the co-occurrence counts
+        directly (no SVD needed). See core/appraisal.form_learnability."""
+        indices = [_VOCAB_MAP.get(c, UNK_INDEX) for c in normalize_chars(text)]
+        if len(indices) < 2:
+            return 0.0
+        c = self.cooccur
+        rowsum = c.sum(axis=1)
+        eps = 1e-3
+        n_sym = c.shape[0]
+        total = 0.0
+        for a, b in zip(indices, indices[1:]):
+            p = (float(c[a, b]) + eps) / (float(rowsum[a]) + eps * n_sym)
+            total += math.log(p)
+        return total / (len(indices) - 1)
+
     # ── Persistence ───────────────────────────────────────────────────────
 
     def to_dict(self) -> dict:
