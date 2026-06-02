@@ -44,28 +44,17 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       the default 0.5 confidence, indistinguishable from real insight (probe 2026-06-02: median
       conf is *exactly* 0.50 — the whole confidence layer is uninformative, REM-prune can't bite).
       Rethink the core: what EARNS a place in the graph, what should never settle (noise), what
-      should MERGE (near-duplicates). ✓ The **noise** half is DONE — the S1 form-typicality gate
-      (commit e521184) keeps key-mash from rewarding DA or escalating to S2. REMAINING here:
-      scout-spam (up to 15 near-similar nodes per fire, seeded from its own recent output) +
-      near-duplicate merge + the unconditional graph-scope commit at default 0.5 conf. ⊙ Likely
-      shares a root with «Recall isn't resonant» below: the graph/recall layer measures *geometry*,
-      not *resonance*. ⊙ LITMUS target: selection must REPLACE the unconditional commit + the
-      scout-spam → net code shrinks.
-
-- [x] **Deliberate learning mode — «галочка обучения»** — *DONE 2026-06-02 (de1e545):* shipped the
-      explicit (b) — Settings → «Режим обучения» sets `rt.learning_mode`; when on, `_form_learnability`
-      → 1.0 bypasses the gate (unfamiliar engaged deeply: DA + S2 escalation + encode), persisted in
-      runtime_config. Passive warm-up holds when off. The emergent (a) ACh-modulated variant stays a
-      future option if hands-free learning-readiness is wanted. — original context: the S1 form-gate
-      (e521184) rejects unfamiliar FORM, so a brand-new vocabulary / domain only warms up PASSIVELY:
-      `char_encoder.absorb` is unconditional → repeated exposure raises typicality until it lands,
-      but the *meaning* of the early unfamiliar encounters is gated out meanwhile. Passive already
-      satisfies «a mechanism exists» (human-like perceptual learning). For learning a new domain «с
-      нуля» on purpose (a human sitting down to study), add a DELIBERATE channel that relaxes the
-      gate + forces encode. Two shapes: (a) emergent — modulate the gate by **ACh** (Hasselmo
-      plasticity gate); ⊙ MUST ride TONIC learning-intent ACh, NOT the phasic arousal of the current
-      input, else noise lifts its own ACh and opens its own gate (self-leak). (b) explicit — a UI
-      «учусь» toggle lifting plasticity for the session (no self-leak; the literal галочка).
+      should MERGE (near-duplicates). ✓ **Noise** DONE — S1 form-typicality gate (e521184).
+      ✓ **Confidence-lifecycle** DONE (10cf4b7 + 8da9df5): work now MOVES belief — the dialectic
+      grows a node's Beta evidence (thesis/antithesis = observations → variance drops, the node
+      SETTLES), `is_converged` aborts on refutation («rejected» = sustained decline), `_finalize`
+      drops the 0.5 floor (answer = the real outcome; resolved inherits examined evidence, max_iter
+      stays raw), and REM-prune now keeps only EXAMINED / used / recent (raw scratch fades). The
+      0.5-soup had structure added: examined (low-var) vs raw (high-var). REMAINING here: **scout-
+      spam** (think n=3 / elaborate n=2 / scout ≤15 per fire breed raw near-dups faster than work
+      examines them) + **near-duplicate merge** (on add, merge into a similar node, don't spawn). ⊙
+      Shares a root with «Recall isn't resonant» below (graph/recall measures *geometry*, not
+      *resonance*). ⊙ LITMUS target: dedup/merge must REPLACE the spawn-spam → net code shrinks.
 
 - [ ] **Recall isn't resonant — `wave_walk` has no frequency** *(scrutinized live, 2026-06-02)* —
       In an architecture built on resonance + frequency (cone carrier ν, body Kuramoto ω, «recall
