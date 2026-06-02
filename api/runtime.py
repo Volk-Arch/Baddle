@@ -1466,6 +1466,13 @@ class Runtime:
         # Valence feeds the slow felt-sense as evidence (not a direct aux bump);
         # aux follows the felt-sense via baseline_aux. main_loop.tick consumes it.
         self.loop._pending_felt_valence = float(valence)
+        # ACh-thaw — the phasic-ACh injection (the chem[3] bump just applied) also
+        # lifts the felt-sense decay for one tick, so a surprising input re-opens
+        # the slow feeling (mood timescale state-dependent: idle sticky, surprised
+        # labile). Handed in HERE, at the appraisal source, because the chem-noise
+        # riding on chem[3] is inertial and can't be told from a real bump once
+        # diffusion smears it. See core/felt_sense + main_loop._pending_felt_thaw.
+        self.loop._pending_felt_thaw = float(ach)
         # DA (gain) ← INFORMATION GAIN (reducible-uncertainty weight on novelty), not
         # raw novelty — noise and the radically-alien neither reward nor satiate.
         # Applied AFTER the ΔF measurement so valence stays the reaction to AROUSAL.

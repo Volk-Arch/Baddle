@@ -81,6 +81,14 @@ class MainLoop:
         # + clears them updating the slow felt-sense. None ⇒ no evidence this tick.
         self._pending_felt_valence: float | None = None
         self._pending_felt_agency: float | None = None
+        # ACh-thaw — a surprising input's phasic-ACh injection (AROUSAL_ACH ·
+        # surprise) lifts the felt-sense decay for one tick, so a real jolt
+        # re-opens the feeling faster (mood timescale state-dependent: idle
+        # sticky, surprised labile). Runtime._appraise_and_apply drops it here;
+        # tick() consumes it. None ⇒ no learning moment this tick. Taken at the
+        # appraisal source, not read off chem[3] (the chem-noise is inertial —
+        # indistinguishable from a real bump; see core/felt_sense).
+        self._pending_felt_thaw: float | None = None
         # Self-recognition («am I in my characteristic self») — read each tick
         # from the lifetime self-signature; exposed for the state snapshot.
         self._last_self_recognition: float = 0.0
@@ -223,10 +231,15 @@ class MainLoop:
             b_ev = float(_named_state_memberships(self.state.chem)["burnout"])
         except Exception:
             b_ev = float("nan")
+        # ACh-thaw — a surprising input's phasic-ACh injection (handed in by
+        # _appraise_and_apply) lifts the decay for this one tick so the feeling
+        # re-opens faster; idle/calm has no input → no thaw → the mood holds for
+        # hours. State-dependent timescale, no new constant. See core/felt_sense.
+        thaw = float(self._pending_felt_thaw or 0.0)
         self.substrate.felt, self.substrate.felt_precision = update_felt(
             self.substrate.felt, self.substrate.felt_precision,
             np.array([v_ev, a_ev, b_ev], dtype=float),
-            decay=KERNEL_DECAY_PER_TICK,
+            decay=KERNEL_DECAY_PER_TICK + thaw,
         )
         # Novelty satiation decays at the same kernel-forgetting rate — recent
         # information fades, so curiosity returns: the autonomic explore↔elaborate
@@ -235,6 +248,7 @@ class MainLoop:
         self.substrate.novelty_satiation *= (1.0 - KERNEL_DECAY_PER_TICK)
         self._pending_felt_valence = None
         self._pending_felt_agency = None
+        self._pending_felt_thaw = None
 
         # 4d. Self-signature — lifetime-cumulative invariant self (core/
         # self_signature.py): the running mean of baddle's OWN affective phase-

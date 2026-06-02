@@ -30,12 +30,22 @@ What falls out for free (not coded as rules):
   - **Burnout that sticks** = `aux[2]` integrates the chem burnout-pattern over
     hours instead of flickering, so it can no longer cycle twice an hour.
 
-Chunk-2 refinement (deferred): boost `decay` by phasic ACh (chem[3] above its
-autonomous baseline = a learning/surprise moment) so a jolt re-opens the
-feeling faster — making the timescale state-dependent rather than fixed.
-Non-trivial to do constant-free + meaningful (phasic ACh is small and ~0±noise
-at calm — raw as `decay` it's negligible or fires on calm-noise); see
-planning/roadmap.md «ACh-thaw» for the difficulty + design hints.
+ACh-thaw — the timescale is state-dependent, not fixed. A learning/surprise
+moment lifts the `decay` for one tick so the feeling re-opens faster: an idle
+substrate's mood is sticky (holds for hours), an actively-surprised one is
+labile. The lift IS the phasic-ACh injection itself (`AROUSAL_ACH · surprise`,
+the chem[3] bump appraisal applies on a surprising input) — taken at its SOURCE
+(the appraisal event) rather than read back off chem[3].
+
+Why the source, not the chem level: the substrate's denoising is a low-pass
+filter, so the autonomous chem-noise riding on chem[3] is itself INERTIAL —
+indistinguishable in size AND timescale from a real phasic bump (both ≈0.02 and
+both decorrelate over ~30 ticks; measured in scripts/ach_thaw_probe.py). A
+threshold on the chem readout therefore can't separate a calm drift from a real
+jolt. The appraisal surprise can — it is measured against the input expectation,
+BEFORE diffusion smears it. So the runtime hands the thaw in as evidence
+(`_pending_felt_thaw`, the same event-driven path as the valence / agency
+evidence) and at calm — no input — it is simply absent. No new constant.
 """
 
 from __future__ import annotations
@@ -58,8 +68,11 @@ def update_felt(
         evidence: this tick's evidence per axis, shape (3,). Use `np.nan` for an
             axis with no evidence this tick (sparse signals: valence on input,
             agency on action outcome); that axis is not updated, only decays.
-        decay: per-tick precision leak — pass the substrate's universal
-            `KERNEL_DECAY_PER_TICK`. Sets the emergent timescale (~1/decay ticks).
+        decay: per-tick precision leak — the substrate's universal
+            `KERNEL_DECAY_PER_TICK`, optionally + a one-tick phasic-ACh thaw on a
+            surprising input (the ACh-thaw, see the module docstring). Sets the
+            emergent horizon (~1/decay ticks); idle/calm has no thaw so it stays
+            ~1/kernel (hours).
 
     The update is a Bayesian running mean with growing inertia:
         gain = 1 / (precision + 1)          # shrinks as evidence accumulates
