@@ -146,6 +146,41 @@ def main() -> None:
         rt2.feed_audio(silence, streaming=True)
     print(f"   silence-only stream stores nothing: {_ok(_n_audio() == n1)}")
 
+    print("\n=== 8. offset hysteresis — a brief gap doesn't split a sound ===")
+    rt3 = Runtime(auto_load=False)
+
+    def _n3():
+        return sum(1 for s in rt3.substrate.phase_memory._snapshots
+                   if (s.context or {}).get("source") == "audio")
+    n0 = _n3()
+    # warmup + sound + 2-frame gap (< hysteresis 3) + more sound + 3-frame offset
+    stream = ([silence] * 20 + [sound] * 3 + [silence] * 2
+              + [sound] * 3 + [silence] * 3)
+    for fr in stream:
+        rt3.feed_audio(fr, streaming=True)
+    print(f"   sound + 2-gap + sound + offset → events: {_n3() - n0}  "
+          f"{_ok(_n3() - n0 == 1)}  (the gap is tolerated, stays one event)")
+
+    print("\n=== 9. repeat de-dup — an identical repeat reinforces, not duplicates ===")
+    rt4 = Runtime(auto_load=False)
+    for wav in sounds.values():
+        rt4.feed_audio(wav, store_memory=True)
+    pm4 = rt4.substrate.phase_memory._snapshots
+    n_before = sum(1 for s in pm4 if (s.context or {}).get("source") == "audio")
+    print(f"   4 distinct sounds stored (no false de-dup): {n_before}  "
+          f"{_ok(n_before == 4)}")
+    w_idx = next(i for i, s in enumerate(pm4)
+                 if (s.context or {}).get("source") == "audio")
+    w_before = float(pm4[w_idx].weight)
+    res = rt4.feed_audio(sounds["whistle2500"], store_memory=True)  # identical repeat
+    n_after = sum(1 for s in rt4.substrate.phase_memory._snapshots
+                  if (s.context or {}).get("source") == "audio")
+    w_after = float(rt4.substrate.phase_memory._snapshots[w_idx].weight)
+    print(f"   identical repeat → no new snap: {n_before}→{n_after}  "
+          f"{_ok(n_after == n_before)}, stored_memory={res['stored_memory']}")
+    print(f"   matched memory reinforced: weight {w_before}→{w_after}  "
+          f"{_ok(w_after > w_before)}")
+
 
 if __name__ == "__main__":
     main()

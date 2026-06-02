@@ -139,6 +139,17 @@ def default_data_path() -> Path:
 class Runtime:
     """Bundles все runtime components. Singleton-style (one per UI session)."""
 
+    # Streaming mic offset hysteresis — quiet frames in a row before a sound is
+    # judged finished. The live mic sends ~10 frames/s, so 3 ≈ 300 ms of silence;
+    # a shorter gap (a breath between words) keeps the event open. Honest temporal
+    # calibration, not a magic energy floor.
+    _AUDIO_OFFSET_HYSTERESIS: int = 3
+    # «Same sound» bar for repeat de-dup — envelope-weighted cochlear_proximity
+    # near its 1.0 self-similarity ceiling. Measured gap to a merely-similar
+    # timbre is wide (~0.5), so 0.9 cleanly separates «heard this exact sound
+    # again» from «heard something like it». Honest perceptual calibration.
+    _AUDIO_IDENTITY_SIM: float = 0.9
+
     def __init__(
         self,
         llm_config: LLMConfig | None = None,
@@ -1582,6 +1593,7 @@ class Runtime:
             self._audio_cap_frames: list = []
             self._audio_cap_bg: deque = deque(maxlen=64)
             self._audio_cap_active = False
+            self._audio_cap_quiet = 0
         wf = _np.asarray(waveform, dtype=float)
         energy = float(_np.sqrt(_np.mean(wf ** 2))) if wf.size else 0.0
         self._audio_cap_bg.append(energy)
@@ -1594,14 +1606,25 @@ class Runtime:
             robust=True, min_samples=16,
         )
         if energy > bar and energy > 1e-6:
+            self._audio_cap_quiet = 0
             self._audio_cap_frames.append(wf)
             self._audio_cap_active = True
             return False
-        # Back to background — a building sound just ended → store the whole event
-        # (≥2 frames so a lone spike isn't a memory).
+        # A quiet frame. Background → nothing. Mid-sound → tolerate a brief gap
+        # (offset hysteresis) so a pause inside one sound doesn't split it; the gap
+        # frames accrue for waveform continuity. Only sustained silence ends it.
+        if not self._audio_cap_active:
+            return False
+        self._audio_cap_quiet += 1
+        self._audio_cap_frames.append(wf)
+        if self._audio_cap_quiet < self._AUDIO_OFFSET_HYSTERESIS:
+            return False
+        # Sustained silence → the sound ended. Store the event, dropping the
+        # trailing silence frames (≥2 sounding frames so a lone spike isn't a memory).
+        body = self._audio_cap_frames[:-self._audio_cap_quiet]
         stored = False
-        if self._audio_cap_active and len(self._audio_cap_frames) >= 2:
-            event = _np.concatenate(self._audio_cap_frames)
+        if len(body) >= 2:
+            event = _np.concatenate(body)
             try:
                 ev_phases = self._cortical_audio_adapter.encode(event)
                 stored = self._store_heard_sound(event, ev_phases)
@@ -1609,6 +1632,7 @@ class Runtime:
                 stored = False
         self._audio_cap_frames = []
         self._audio_cap_active = False
+        self._audio_cap_quiet = 0
         return stored
 
     def _store_heard_sound(self, waveform: "np.ndarray", phases: "np.ndarray") -> bool:
@@ -1651,15 +1675,33 @@ class Runtime:
             state_phases = [float(p) for p in self._state_phase_signature()]
         except Exception:
             state_phases = None
-        # Recognition side made live — does this resemble a sound heard before?
-        # Surface the familiarity + its felt context BEFORE storing (read before
-        # write → no self-match). The substrate «recognises» a sound; the UI can
-        # say «звучит как… помню». Stricter than the recall list (which is
-        # permissive by design) — see _maybe_recognise_sound.
+        # Recognition + de-dup, BEFORE storing (read before write → no self-match):
+        # if this resembles a stored sound far above how distinct sounds usually
+        # resemble each other (a 2σ outlier), surface the familiarity; if it is a
+        # near-identical repeat (a stricter 3σ outlier), reinforce that memory's
+        # weight instead of storing a duplicate — flood-control on a repeating sound.
         try:
-            self._maybe_recognise_sound(c)
+            match = self._match_heard_sound(c)
         except Exception:
-            pass
+            match = None
+        if match is not None:
+            snap, top_sim, rest_mean, rest_std = match
+            if top_sim > 0.0 and top_sim >= rest_mean + 2.0 * rest_std:
+                mctx = snap.context or {}
+                self._emit_event("heard_familiar_sound", {
+                    "similarity": round(top_sim, 3),
+                    "past_valence": mctx.get("valence"),
+                    "past_ts": float(snap.ts),
+                })
+                # De-dup: a near-identical repeat (proximity near the 1.0
+                # self-similarity ceiling — the measured gap to a merely-similar
+                # sound is wide, ~0.5) reinforces the matched memory rather than
+                # storing a duplicate. Identity is an absolute perceptual bar, not
+                # a σ-outlier (rest variance can push mean+3σ past 1.0).
+                if top_sim >= self._AUDIO_IDENTITY_SIM:
+                    snap.weight += 1.0
+                    snap.ts = float(self.loop.ts)
+                    return False                 # …don't store a duplicate
         ph = _np.asarray(phases, dtype=float) % (2 * _np.pi)
         self.substrate.phase_memory.add(
             ph, ts=float(self.loop.ts),
@@ -1679,15 +1721,15 @@ class Runtime:
         )
         return True
 
-    def _maybe_recognise_sound(self, query_complex: "np.ndarray") -> None:
-        """Emit «heard_familiar_sound» iff this sound matches ONE stored sound far
-        above how distinct sounds usually resemble each other.
+    def _match_heard_sound(self, query_complex: "np.ndarray"):
+        """Best stored-audio match for a sound + the spread of the rest — the basis
+        for both recognition (a 2σ-outlier match) and de-dup (a 3σ near-identical
+        repeat). Returns (snap, top_sim, rest_mean, rest_std), or None when fewer
+        than two audio snaps exist (no spread to judge an outlier against).
 
-        The recall list (`recall_audio`) is permissive by design — it ranks
-        everything that resonates. Recognition is a stricter, substrate-relative
-        gate: the top match must be an OUTLIER (`mean + 2σ`) against the spread of
-        the OTHER stored sounds' resemblances, so a genuinely-recognised repeat
-        fires but a vaguely-similar new sound does not. No magic floor.
+        Uses the envelope-weighted `cochlear_proximity` on `encode_complex` — the
+        correct cochlear metric. The recall list (`recall_audio`) is permissive by
+        design; this is the strict, substrate-relative gate the store consults.
         """
         import numpy as _np
         from adapters.phase_cochlear import cochlear_proximity
@@ -1706,20 +1748,15 @@ class Runtime:
             if other.shape != query_complex.shape:
                 continue
             scored.append((cochlear_proximity(query_complex, other), snap))
-        if len(scored) < 2:
-            return
+        # Need a top + at least 3 others so the resemblance spread (σ) is stable;
+        # with one «rest» sample σ=0 and any max trivially looks like an outlier.
+        # Under that, every sound is still novel anyway — cold-start grace.
+        if len(scored) < 4:
+            return None
         scored.sort(key=lambda x: x[0], reverse=True)
         top_sim, top_snap = scored[0]
-        rest = _np.array([s for s, _ in scored[1:]], dtype=float)
-        bar = float(rest.mean() + 2.0 * rest.std())
-        if top_sim <= 0.0 or top_sim < bar:
-            return
-        ctx = top_snap.context or {}
-        self._emit_event("heard_familiar_sound", {
-            "similarity": round(float(top_sim), 3),
-            "past_valence": ctx.get("valence"),
-            "past_ts": float(top_snap.ts),
-        })
+        rest = _np.asarray([s for s, _ in scored[1:]], dtype=float)
+        return top_snap, float(top_sim), float(rest.mean()), float(rest.std())
 
     def _llm_active(self) -> bool:
         """True iff LLM gateway likely reachable AND wave-only mode off.

@@ -37,16 +37,6 @@ modules. The shape:
 ## Tactical candidates
 Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
-- [ ] **Sound-memory polish** — store + recall + recognition + Q10 + streaming
-      mic auto-capture all land (VAD segments `/ws/audio` frames into events;
-      probe `scripts/sound_memory_probe.py` §1–7). Remaining: (1) de-dup identical
-      repeat events — recognition fires but `_store_heard_sound` still appends; a
-      near-identical match should reinforce the matched snap's weight instead of
-      storing a duplicate; (2) offset hysteresis — one quiet frame ends an event,
-      so a brief gap mid-sound splits it (require N quiet frames). Both are
-      flood-control polish, not load-bearing. LLM-prompt surface stays out by
-      design (recall is the `heard_familiar_sound` event; cone-optics only).
-
 - [ ] **Split api/static/main.js** — 7226 LoC monolith → feature modules.
       Не paradigm shift, organizational — чтобы читаемо. Proposed layout:
 

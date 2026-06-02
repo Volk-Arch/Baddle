@@ -5891,6 +5891,20 @@ eventBus.on('spontaneous', (em) => {
   _lastSpontaneousAt = Date.now();
 });
 
+// Heard a familiar sound — the substrate recognised an acoustic pattern it had
+// stored before (Runtime._match_heard_sound, the strict outlier gate). Surface
+// it like a recall: an avatar memory-ghost + the listening line.
+eventBus.on('heard_familiar_sound', (evt) => {
+  const sim = (evt && typeof evt.similarity === 'number')
+    ? Math.round(evt.similarity * 100) : null;
+  const label = sim != null ? `🔊 знакомый звук · ${sim}%` : '🔊 знакомый звук';
+  try { triggerMemoryGhost(label); } catch (e) { /* avatar not ready */ }
+  try {
+    _threadActivity.lastSpontaneous = Date.now();
+    _threadActivity.lastSpontaneousText = 'звучит знакомо…';
+  } catch (e) { /* thread strip not ready */ }
+});
+
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     closeWaveSearch();
