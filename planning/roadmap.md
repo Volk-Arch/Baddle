@@ -56,21 +56,21 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       Shares a root with «Recall isn't resonant» below (graph/recall measures *geometry*, not
       *resonance*). ⊙ LITMUS target: dedup/merge must REPLACE the spawn-spam → net code shrinks.
 
-- [ ] **Recall isn't resonant — `wave_walk` has no frequency** *(scrutinized live, 2026-06-02)* —
-      In an architecture built on resonance + frequency (cone carrier ν, body Kuramoto ω, «recall
-      = what surfaced when I FELT like now»), the central text-recall `process/chat.wave_walk` is
-      NOT a wave and has no frequency: event-driven (once per chat message, `n_steps=3` fixed, NOT
-      per-tick), a discrete geometric walk over STATIC stored phases via `circular_similarity`
-      (shift-invariant — measures Δ-vector coherence, not phase-closeness; amplitude-blind). It
-      rides none of the substrate's clocks (ω / ν / timewaves / 5 Hz tick) and is decoupled from
-      the living state — the code says «pure text-space traversal, не body» and the cursor starts
-      from `encode(user_text)`, NOT `body[:3]` (contradicting its own docstring step 1). ⊙ SAME
-      root as the cochlear-recall defect found this session: `circular_similarity` is the wrong
-      metric — recall computes geometry, not resonance. Direction: make recall a real RESONANCE —
-      phase-proximity on the substrate's live frequency / body-state folded into the query — not
-      static similarity. Bigger than the novelty gap; an architectural item. ⊙ LITMUS-positive:
-      likely REMOVES the parallel text-phase space + the shift-invariant metric, replacing them
-      with the substrate's own dynamics (emergent → less code).
+- [x] **Recall isn't resonant** — *reframed + felt-weights DONE 2026-06-02 (727a2c4).* The original
+      hypothesis («remove `wave_walk` / circular_similarity / the text-phase space, make recall
+      resonant») was WRONG per a CLOSED decision: seam #1 (bcf07e5) measured that for TEXT wave-recall
+      = cosine-RAG (same top 4/4) — semantic IS the embedder's, lives SEPARATELY in cosine/RAG
+      (neocortex); three-store no-collapse (209dac4 / fce4fdb) rejected merging hippocampus (phase
+      resonance) with neocortex (semantic) TWICE (catastrophic interference). So «resonance» ≠ semantic
+      (category error). The RESONANT recall is the **FELT channel** — `phase_proximity`(live
+      `_state_phase_signature` vs stored `state_phases`), already wired into chat via
+      `llm_gateway.state_resonance_lines`. ✓ FIXED: its affect>body weights were a stale 5-d array on
+      the 7-d signature → silently equal-weighted (arbitrary body cycle-phase dominated); now
+      `search_memory.felt_resonance_weights(n)` derives [1×body, 2×affect] dim-aware, applied in all 3
+      felt-recall paths. ⊙ Minor remaining: mood (valence/agency/burnout) is flat in-corpus → felt-
+      resonance leans on arousal+body now, sharpens as mood varies across sessions; `wave_walk`'s
+      RAG-redundancy (seam #1) is a SEPARATE optional cleanup, not a resonance defect — leave semantic
+      separate.
 
 - [ ] **Self-ingest** — Загрузить документацию
 
