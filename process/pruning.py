@@ -20,7 +20,7 @@ import datetime as _dt
 import logging
 from typing import Optional
 
-from memory.graph import ActionGraph
+from memory.graph import ActionGraph, confidence_to_alpha_beta
 
 log = logging.getLogger(__name__)
 
@@ -120,6 +120,11 @@ touched в last CIRCADIAN_HOURS counted as «didn't survive this cycle».
 Hours, not days; substrate's natural rhythm, не magic constant."""
 
 
+# A node's Beta evidence at birth (`confidence_to_alpha_beta` default = 5.0). Work
+# that never examined a node leaves it here; «examined» = its total grew past birth.
+_BIRTH_EVIDENCE = sum(confidence_to_alpha_beta(0.5))
+
+
 def consolidate_content_graph(
     graph: ActionGraph,
     cycle_hours: float = CIRCADIAN_HOURS,
@@ -183,7 +188,15 @@ def consolidate_content_graph(
 
     candidates: list[int] = []
     for node in active:
-        if int(node.replay_touches) >= median:
+        # Survives on ANY signal of worth: EXAMINED (work grew its Beta evidence
+        # past birth → a settled belief / answer, not raw scaffolding), USED
+        # (replay_touches at/above the active median, when replay actually happened),
+        # or RECENT (touched this circadian cycle). Only pure scratch — unexamined,
+        # unused AND stale — fades. (Was: replay_touches ≥ median alone — toothless
+        # before anything's replayed, since median 0 kept the whole 0.5-soup.)
+        examined = (float(node.alpha) + float(node.beta)) > _BIRTH_EVIDENCE + 0.5
+        used = int(node.replay_touches) > 0  # replayed at all = the substrate returned to it
+        if examined or used:
             continue
         ts = _parse_iso(node.last_accessed or node.created_at)
         if ts is None or ts >= cutoff:
