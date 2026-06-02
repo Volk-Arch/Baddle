@@ -103,6 +103,18 @@ def _felt_view(ctx: dict) -> dict:
         return {}
 
 
+def felt_resonance_weights(n: int) -> "Any":
+    """Per-channel weights for felt-moment resonance over `_state_phase_signature`
+    (body[:3] ⊕ affect[3:]): the AFFECT axes (mood / arousal — «how I felt») weigh 2×
+    over the body oscillator PHASE (a fast-cycle position — physiological rhythm, NOT a
+    felt state). DERIVED from `n` so it can't go stale — a hardcoded 5-d array silently
+    fell back to EQUAL weight once the signature grew к 7-d (phase_proximity ignores
+    mismatched weights), leaving affect>body inert and the body cycle-phase dominating recall."""
+    import numpy as np
+    n = int(n)
+    return np.array([1.0] * min(3, n) + [2.0] * max(0, n - 3), dtype=float)
+
+
 def score_state_resonant(
     runtime: Any,
     query: "Any",
@@ -159,7 +171,7 @@ def state_resonant_memories(runtime: Any, top_k: int = 3) -> list[dict]:
         now_sig = np.asarray(runtime._state_phase_signature(), dtype=float)
     except Exception:
         return []
-    weights = np.array([1.0, 1.0, 1.0, 2.0, 2.0])   # affect > body rhythm
+    weights = felt_resonance_weights(now_sig.shape[0])  # affect > body rhythm (dim-aware)
     scored = score_state_resonant(runtime, now_sig, weights)
     out: list[dict] = []
     seen: set[str] = set()

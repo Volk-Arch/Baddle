@@ -35,7 +35,7 @@ SPONTANEOUS_MIN_AGE_SECONDS = 2.0  # skip «just-arrived» entries (domain)
 # recall more strongly than body rhythm; same convention как state_resonant_
 # memories (search_memory.py:103). 5-d shape from _state_phase_signature:
 # body[0..3] + affect[2].
-_STATE_WEIGHTS = np.array([1.0, 1.0, 1.0, 2.0, 2.0])
+# felt-resonance weights are dim-aware now — search_memory.felt_resonance_weights
 
 
 def spontaneous_recall(
@@ -73,6 +73,8 @@ def spontaneous_recall(
         return None
     if query.size == 0:
         return None
+    from process.search_memory import felt_resonance_weights
+    weights = felt_resonance_weights(int(query.shape[0]))
 
     now = runtime.loop.ts
 
@@ -81,7 +83,7 @@ def spontaneous_recall(
     last_sig = getattr(runtime, "_spontaneous_last_signature", None)
     if last_sig is not None and last_sig.shape == query.shape:
         # phase_proximity ∈ [-1,1]; threshold convention близко с circular_sim.
-        if float(phase_proximity(query, last_sig, weights=_STATE_WEIGHTS)) \
+        if float(phase_proximity(query, last_sig, weights=weights)) \
                 > duplicate_threshold:
             return None
 
@@ -89,7 +91,7 @@ def spontaneous_recall(
     # «just-arrived» entries, exclude_sources drops own voice frames).
     from process.search_memory import score_state_resonant
     scored = score_state_resonant(
-        runtime, query, _STATE_WEIGHTS,
+        runtime, query, weights,
         exclude_sources=exclude_sources, min_age_seconds=min_age_seconds,
     )
 

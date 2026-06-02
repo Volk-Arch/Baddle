@@ -624,6 +624,8 @@ def state_resonance_lines(
         return []
     if current.size == 0:
         return []
+    from process.search_memory import felt_resonance_weights
+    _w = felt_resonance_weights(int(current.shape[0]))
 
     scored: list[tuple[float, object]] = []
     for snap in memory._snapshots:
@@ -634,7 +636,7 @@ def state_resonance_lines(
         sp_arr = _np.asarray(sp, dtype=float)
         if sp_arr.shape != current.shape:
             continue
-        sim = max(0.0, float(phase_proximity(current, sp_arr)))
+        sim = max(0.0, float(phase_proximity(current, sp_arr, weights=_w)))
         scored.append((sim, snap))
 
     if not scored:
