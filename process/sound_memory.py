@@ -176,6 +176,10 @@ class SoundMemory:
             ts=float(rt.loop.ts), merge=False,
             context={
                 "source": "audio", "kind": "heard",
+                # A human label so the heard sound surfaces in the memory timeline
+                # (which keys on `text`) coloured by how it felt — sounds become
+                # visible memories, not just an internal trace.
+                "text": _heard_label(valence),
                 "chem": chem, "valence": valence, "state_phases": state_phases,
                 **io,
             },
@@ -203,6 +207,18 @@ class SoundMemory:
             return None
         sim, _idx, snap = max(scored, key=lambda t: t[0])
         return float(sim), snap
+
+
+def _heard_label(valence) -> str:
+    """A human label for a heard-sound episode — «🔊 услышанный звук» coloured by
+    how it felt, so it reads in the memory timeline (sounds have no words)."""
+    tone = ""
+    if valence is not None:
+        if valence > 0.3:
+            tone = " · приятный"
+        elif valence < -0.3:
+            tone = " · резкий"
+    return "🔊 услышанный звук" + tone
 
 
 # ── signature ⇄ snapshot-context serialisation ───────────────────────────

@@ -226,6 +226,18 @@ def main() -> None:
     print(f"   reversed sound kept distinct (not merged as a dup): {n_b}→{n_a}  "
           f"{_ok(n_a == n_b + 1)}  (whole-signal would have merged it)")
 
+    print("\n=== 12. UI — a heard sound is a visible memory (timeline label) ===")
+    # The memory timeline keys on context['text']; a heard sound now carries a
+    # felt-toned label, so sounds surface as memories instead of an internal trace.
+    rtu = Runtime(auto_load=False)
+    rtu.substrate.felt[0] = 0.6
+    rtu.feed_audio(np.sin(2 * np.pi * 2500 * t), store_memory=True)
+    ep = next((s for s in rtu.substrate.phase_memory._snapshots
+               if (s.context or {}).get("source") == "audio"), None)
+    label = (ep.context or {}).get("text", "") if ep else ""
+    print(f"   episode carries a timeline label: {_ok(bool(label))}  ({label!r})")
+    print(f"   label is felt-toned (good→приятный): {_ok('приятный' in label)}")
+
 
 if __name__ == "__main__":
     main()
