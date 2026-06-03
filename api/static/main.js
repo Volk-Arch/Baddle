@@ -2156,6 +2156,7 @@ function renderWaveQuality(s) {
     : '—';
   const apSub = typeof s.aperture_radians === 'number' ? `${s.aperture_radians.toFixed(2)} rad` : 'NE-driven cone';
   const sc = s.spectral_cortical || {};
+  const cohSc = s.spectral_coherence || {};
   const plv = (s.spectral_body || {}).plv || {};
   const bio = s.bio || {};
   const auto = bio.autonomic || {};
@@ -2176,6 +2177,9 @@ function renderWaveQuality(s) {
       <div class="metric-tile"><div class="metric-label">Cortical peak</div>
         <div class="metric-value">${sc.peak_freq ?? '—'}</div>
         <div class="metric-sub muted">uniformity ${f3(sc.uniformity)}</div></div>
+      <div class="metric-tile"><div class="metric-label">Coherence ритм</div>
+        <div class="metric-value">${typeof cohSc.peak === 'number' && cohSc.peak > 0 ? cohSc.peak.toFixed(2) + ' Гц' : '—'}</div>
+        <div class="metric-sub muted">эмерджентный ритм обработки (≈гамма)</div></div>
     </div>
     <div class="wq-plv">
       <div class="wq-plv-head muted">Биологическое время — живой ритм (быстрее при возбуждении)</div>
