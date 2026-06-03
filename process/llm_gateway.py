@@ -503,6 +503,15 @@ def _resonant_snaps(
         text = ctx.get("text")
         if not text or is_text_polluted(text):
             continue
+        # Don't ground a NEW reply on the substrate's OWN past replies — it
+        # echoes them back near-verbatim (smoke-test: two close questions drew
+        # the identical answer). Mirrors the graph-RAG path, which already
+        # excludes baddle_response/wave_response for exactly this feedback loop.
+        # The substrate still re-meets its own thoughts via the felt channel
+        # (state_resonance) and DMN (spontaneous); semantic grounding is for
+        # recalling CONTENT said TO it, not for re-quoting itself.
+        if str(ctx.get("source", "")) in ("baddle_response", "wave_response"):
+            continue
         snap_phases = np.asarray(snap.phases, dtype=float)
         if snap_phases.shape[0] != text_phases.shape[0]:
             continue

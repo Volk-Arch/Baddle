@@ -1078,11 +1078,25 @@ class Runtime:
             )
         except Exception:
             pass
-        # (d) Agency — feed the felt-sense axis + backfill this emission's
-        # action outcome so the prospective brake can resonate to it.
-        self.loop._pending_felt_agency = delta
+        # (d) Agency — was the user's move PREDICTED? Refined from echo-of-reply
+        # only: a move is anticipated either by the substrate's last reply (the
+        # user picked it up) OR by the thread's own drift (a new-but-IN-STREAM
+        # development the substrate was already heading toward). A topic JUMP is
+        # predicted by neither → agency drops (honest Friston PE). A development
+        # within the thread IS predicted by the context → agency holds, even
+        # though it's fresh content — so engaged on-topic dialogue stops reading
+        # as helplessness (which tanked DA via felt_baseline). `prox_context`
+        # (current input vs the thread, computed pre-update in
+        # _absorb_input_surprise) is the thread predictor; the best of the two wins.
+        prox_ctx = (self._last_input_surprise or {}).get("prox_context")
+        if prox_ctx is not None:
+            pred = max(float(rpe), (float(prox_ctx) + 1.0) / 2.0)  # →[0,1]
+            agency_delta = pred - 0.5
+        else:
+            agency_delta = delta  # no thread yet → echo-of-reply (prior behaviour)
+        self.loop._pending_felt_agency = agency_delta
         if self._pending_outcome_entry is not None:
-            self._pending_outcome_entry.outcome_rpe = delta
+            self._pending_outcome_entry.outcome_rpe = agency_delta
             self._pending_outcome_entry = None
 
     def _check_prospective_outcome_rpe(self) -> None:
