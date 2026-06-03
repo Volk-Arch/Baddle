@@ -37,8 +37,8 @@ modules. The shape:
 ## Tactical candidates
 Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
-- [ ] **Graph-core rebuild — selection, not accumulation** *(Igor 2026-06-02, architectural —
-      the headline)* — The graph layer currently ACCUMULATES instead of SELECTING. Symptoms:
+- [x] **Graph-core rebuild — selection, not accumulation** *(Igor 2026-06-02, architectural —
+      the headline; DONE: noise + confidence-lifecycle + scout-spam/dedup; minor follow-ups noted)* — The graph layer currently ACCUMULATES instead of SELECTING. Symptoms:
       scout fires endlessly and breeds near-duplicates («бесконечно похоже»); noise persists as
       confident «knowledge»; every think / scout / dialectic result is committed to graph-scope at
       the default 0.5 confidence, indistinguishable from real insight (probe 2026-06-02: median
@@ -50,27 +50,15 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
       SETTLES), `is_converged` aborts on refutation («rejected» = sustained decline), `_finalize`
       drops the 0.5 floor (answer = the real outcome; resolved inherits examined evidence, max_iter
       stays raw), and REM-prune now keeps only EXAMINED / used / recent (raw scratch fades). The
-      0.5-soup had structure added: examined (low-var) vs raw (high-var). REMAINING here: **scout-
-      spam** (think n=3 / elaborate n=2 / scout ≤15 per fire breed raw near-dups faster than work
-      examines them) + **near-duplicate merge** (on add, merge into a similar node, don't spawn). ⊙
-      Shares a root with «Recall isn't resonant» below (graph/recall measures *geometry*, not
-      *resonance*). ⊙ LITMUS target: dedup/merge must REPLACE the spawn-spam → net code shrinks.
-
-- [x] **Recall isn't resonant** — *reframed + felt-weights DONE 2026-06-02 (727a2c4).* The original
-      hypothesis («remove `wave_walk` / circular_similarity / the text-phase space, make recall
-      resonant») was WRONG per a CLOSED decision: seam #1 (bcf07e5) measured that for TEXT wave-recall
-      = cosine-RAG (same top 4/4) — semantic IS the embedder's, lives SEPARATELY in cosine/RAG
-      (neocortex); three-store no-collapse (209dac4 / fce4fdb) rejected merging hippocampus (phase
-      resonance) with neocortex (semantic) TWICE (catastrophic interference). So «resonance» ≠ semantic
-      (category error). The RESONANT recall is the **FELT channel** — `phase_proximity`(live
-      `_state_phase_signature` vs stored `state_phases`), already wired into chat via
-      `llm_gateway.state_resonance_lines`. ✓ FIXED: its affect>body weights were a stale 5-d array on
-      the 7-d signature → silently equal-weighted (arbitrary body cycle-phase dominated); now
-      `search_memory.felt_resonance_weights(n)` derives [1×body, 2×affect] dim-aware, applied in all 3
-      felt-recall paths. ⊙ Minor remaining: mood (valence/agency/burnout) is flat in-corpus → felt-
-      resonance leans on arousal+body now, sharpens as mood varies across sessions; `wave_walk`'s
-      RAG-redundancy (seam #1) is a SEPARATE optional cleanup, not a resonance defect — leave semantic
-      separate.
+      0.5-soup had structure added: examined (low-var) vs raw (high-var). ✓ **Scout-spam + dedup**
+      DONE (e10b64a): generation is now spreading-activation (`_generate_until_dup`) — one
+      association at a time, a near-dup MERGES (corroboration → +evidence) and ends the round
+      (exhausted), depth EMERGES (no fixed n; `substrate_n_variants` count deleted). Probe-grounded
+      dup line (0.8 — above the measured distinct-angle ceiling ~0.71; 49% of nodes had a ≥0.7
+      twin pre-fix). Net code SHRANK. ⊙ Minor non-blocking follow-ups: scout could adopt the same
+      per-step dup-merge; post-hoc `collapse` + orphaned `substrate_n_variants` can be retired.
+      Shares a root with «Recall isn't resonant» (✓ done) — both: graph/recall is now resonance/
+      selection, not geometry/accumulation.
 
 - [ ] **Self-ingest** — Загрузить документацию
 
