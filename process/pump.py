@@ -194,21 +194,6 @@ def _discover_bridges(
     return parse_lines(response, min_len=5, max_n=n_bridges)
 
 
-def _cloud_centroid(
-    cloud: list[str], encoder: TextEncoder,
-) -> "np.ndarray | None":
-    """Mean embedding of a text cloud; None if every encode fails / empty."""
-    embs: list[np.ndarray] = []
-    for text in cloud:
-        try:
-            embs.append(np.asarray(encoder.encode(text), dtype=float))
-        except Exception:
-            continue
-    if not embs:
-        return None
-    return np.mean(embs, axis=0)
-
-
 def _bridge_quality_factors(dc: dict | None) -> tuple[float, float]:
     """V1 pump quality factors from a smartdc result → (balance, depth).
 
@@ -251,8 +236,8 @@ def pump_bridge(
     axes on which BOTH ideas are points, materialise each as a `bridge`
     node linked `bridge_for` к both A and B, and score it:
 
-      relevance = min(sim к cloud_a centroid, sim к cloud_b centroid)
-                  — does the bridge actually connect both sides?
+      relevance = min(sim к idea A, sim к idea B) — does the bridge actually
+                  connect both ORIGINAL ideas (not their averaged clouds)?
       verify=True  → run smartdc on the bridge node, then
                   quality = relevance × balance × depth — balance: a genuine
                   50/50 debate; depth: poles far apart (V1's bridge-quality
@@ -304,9 +289,16 @@ def pump_bridge(
         if not bridge_texts:
             continue
 
-        # 3. Materialise + score each new bridge
-        centroid_a = _cloud_centroid(cloud_a, encoder)
-        centroid_b = _cloud_centroid(cloud_b, encoder)
+        # 3. Materialise + score each new bridge.
+        # Relevance against the ORIGINAL ideas A/B — not the association-cloud
+        # centroid. A scattered cloud's mean is a phantom point in empty space,
+        # so a bridge hugging it scored high while sitting far from every actual
+        # node (probed: phantom-bridge 0.69 vs node-bridge 0.19). The bridge
+        # must connect the seeds themselves — «оси, на которых ОБЕ ИДЕИ — точки».
+        seed_a = (np.asarray(node_a.embedding, dtype=float)
+                  if node_a.embedding is not None else None)
+        seed_b = (np.asarray(node_b.embedding, dtype=float)
+                  if node_b.embedding is not None else None)
         for bridge_text in bridge_texts:
             norm = bridge_text.strip().lower()
             if norm in seen:
@@ -322,10 +314,10 @@ def pump_bridge(
             sim_a = sim_b = 0.0
             if b_node is not None and b_node.embedding is not None:
                 b_emb = np.asarray(b_node.embedding, dtype=float)
-                if centroid_a is not None:
-                    sim_a = cosine_similarity(b_emb, centroid_a)
-                if centroid_b is not None:
-                    sim_b = cosine_similarity(b_emb, centroid_b)
+                if seed_a is not None:
+                    sim_a = cosine_similarity(b_emb, seed_a)
+                if seed_b is not None:
+                    sim_b = cosine_similarity(b_emb, seed_b)
             relevance = min(sim_a, sim_b)
             entry: dict = {
                 "node_id": bid,

@@ -37,17 +37,6 @@ modules. The shape:
 ## Tactical candidates
 Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
-- [ ] **pump: phase coherence between the two seeds, not just cosine** *(Igor 2026-06-03)* — pump
-      inflates two idea-clouds like bubbles until they intersect; today a bridge's relevance =
-      `min(cosine(bridge, centroid_A), cosine(bridge, centroid_B))` — pure embedding geometry. Two
-      scales proposed: **local** = cosine between NEIGHBOURING nodes (the bubble-growth step, as now);
-      **global** = **phase COHERENCE between the two ORIGINAL ideas**, accumulated over the WHOLE path
-      (do A's and B's phase signatures resonate along the bridge — not just embed near a centroid).
-      Same geometry-vs-resonance axis as «recall isn't resonant» (reuse `phase_proximity` /
-      `circular_similarity` on the seeds' phase signatures). Could make pump SELF-TERMINATING (stop
-      inflating once the originals' coherence crosses a substrate-relative bar) — parallel to
-      generate-until-dup. LITMUS: a second (resonance) metric over existing phase signatures, modest code.
-
 - [ ] **Self-ingest** — Загрузить документацию
 
 - [ ] **Перевод** — Перевести все термины на профессиональный английский, промпты и интерфейс смена языка
