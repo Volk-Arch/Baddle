@@ -38,6 +38,7 @@ from core.projections import (
     substrate_llm_params,
 )
 from core.soul import Substrate
+from process.chat import is_text_polluted
 from core.state_vector import StateVector
 from memory.graph import ActionGraph
 
@@ -460,22 +461,22 @@ def build_state_prefix(
     return " · ".join(parts)
 
 
-def _wave_resonance_lines(
+def _resonant_snaps(
     user_message: str,
     runtime: Any,
     substrate: Substrate,
     text_encoder: TextEncoder,
-    top_k: int = 3,
-) -> list[str]:
-    """Encode user_message → phase pattern; retrieve resonant phase_memory.
+) -> "list[tuple[float, object]]":
+    """Shared text-resonance retrieval — encode the message, scan text-bound
+    phase_memory snaps, score by circular_similarity, keep substrate-relative
+    outliers (mean + 2σ), sort desc. Returns [(sim, snap)].
 
-    Это «волновой ответ» — что substrate помнит при этом стимуле. Surfaced
-    к LLM context как hint. Returns formatted lines или empty list.
-
-    Encoding: user text → 3-phase body-analogue via PhaseTextAdapter, joined
-    с current timewaves для match phase_memory snapshot shape (6 elements).
-    Retrieval: V1 circular_similarity + substrate-relative adaptive cutoff
-    (`mean + 2σ` outlier criterion on candidate distribution).
+    The single retrieval body behind the two formatters below
+    (`_wave_resonance_lines` → bullets + dialog-RPE refs;
+    `wave_resonance_lines_with_phases` → structured dicts). Pre-filter keeps
+    only text-bound snaps whose phase dim matches the query (skips audio /
+    body+tw / old-dim snaps); without it the 1000s of auto-observer snaps eat
+    the top-K budget.
     """
     from core.phase_memory import adaptive_resonance_threshold, circular_similarity
 
@@ -496,31 +497,44 @@ def _wave_resonance_lines(
     except Exception:
         return []
 
-    now = float(getattr(runtime.loop, "ts", 0.0))
-    # Pre-filter text-bound snapshots; sim на first 3 dims (text only —
-    # skip timewaves drift). Without pre-filter, auto-observer snapshots
-    # (no text, 1000s of them) eat top-K budget and text-bound buried.
-    # Without text-only dims, hourly circadian drift erodes matches.
     scored: list[tuple[float, object]] = []
     for snap in memory._snapshots:
         ctx = snap.context or {}
         text = ctx.get("text")
-        if not text or _text_polluted(text):
+        if not text or is_text_polluted(text):
             continue
         snap_phases = np.asarray(snap.phases, dtype=float)
-        # Match the QUERY's dimension (TEXT_PHASE_DIM); skip otherwise-shaped
-        # snapshots (audio, body+tw, old-dim text from before a clean-start change).
         if snap_phases.shape[0] != text_phases.shape[0]:
             continue
         sim = float(circular_similarity(text_phases, snap_phases))
         scored.append((sim, snap))
 
     if scored:
-        # Substrate-relative cutoff — mean + 2σ outlier criterion.
         sims = np.array([s[0] for s in scored], dtype=float)
         effective_min = adaptive_resonance_threshold(sims)
         scored = [(sim, snap) for (sim, snap) in scored if sim >= effective_min]
     scored.sort(key=lambda x: x[0], reverse=True)
+    return scored
+
+
+def _wave_resonance_lines(
+    user_message: str,
+    runtime: Any,
+    substrate: Substrate,
+    text_encoder: TextEncoder,
+    top_k: int = 3,
+) -> list[str]:
+    """Encode user_message → phase pattern; retrieve resonant phase_memory.
+
+    Это «волновой ответ» — что substrate помнит при этом стимуле. Surfaced
+    к LLM context как hint. Returns formatted lines или empty list.
+
+    Encoding: user text → 3-phase body-analogue via PhaseTextAdapter, joined
+    с current timewaves для match phase_memory snapshot shape (6 elements).
+    Retrieval: V1 circular_similarity + substrate-relative adaptive cutoff
+    (`mean + 2σ` outlier criterion on candidate distribution).
+    """
+    scored = _resonant_snaps(user_message, runtime, substrate, text_encoder)
 
     lines: list[str] = []
     chosen_refs: list = []     # exposed для dialog RPE LTP/LTD
@@ -610,6 +624,8 @@ def state_resonance_lines(
         return []
     if current.size == 0:
         return []
+    from process.search_memory import felt_resonance_weights
+    _w = felt_resonance_weights(int(current.shape[0]))
 
     scored: list[tuple[float, object]] = []
     for snap in memory._snapshots:
@@ -620,7 +636,7 @@ def state_resonance_lines(
         sp_arr = _np.asarray(sp, dtype=float)
         if sp_arr.shape != current.shape:
             continue
-        sim = max(0.0, float(phase_proximity(current, sp_arr)))
+        sim = max(0.0, float(phase_proximity(current, sp_arr, weights=_w)))
         scored.append((sim, snap))
 
     if not scored:
@@ -655,7 +671,7 @@ def state_resonance_lines(
         if len(text) < 3:
             continue
         text_lower = text.lower()
-        if text_lower in seen or _text_polluted(text):
+        if text_lower in seen or is_text_polluted(text):
             continue
         seen.add(text_lower)
         suffix = ""
@@ -675,14 +691,6 @@ def state_resonance_lines(
     return lines
 
 
-def _text_polluted(text: str) -> bool:
-    """Reject similarity-prefix leaks. Mirrors Runtime._is_text_polluted."""
-    if not text:
-        return True
-    import re as _re
-    return bool(_re.match(r'^\s*\(\d+(\.\d+)?\)', text.strip()))
-
-
 def wave_resonance_lines_with_phases(
     user_message: str,
     runtime: Any,
@@ -695,46 +703,8 @@ def wave_resonance_lines_with_phases(
     client speech synthesis: каждая stored phase pattern становится
     substrate's «голос» (pent tonal phrase), text displayed synchronously.
     """
-    from core.phase_memory import adaptive_resonance_threshold, circular_similarity
-
-    memory = getattr(substrate, "phase_memory", None)
-    if memory is None or len(memory) < 3:
-        return []
-
-    try:
-        adapter = getattr(runtime, "_resonance_text_adapter", None)
-        if adapter is None:
-            from adapters.phase_text import PhaseTextAdapter, TEXT_PHASE_DIM
-            # Higher-d text phases (TEXT_PHASE_DIM). Same projection_seed as the
-            # storage path so query & stored phases lie on the same basis.
-            adapter = PhaseTextAdapter(n_phases=TEXT_PHASE_DIM, projection_seed=42)
-            runtime._resonance_text_adapter = adapter
-        text_phases = adapter.encode(user_message, text_encoder)
-        text_phases = np.asarray(text_phases, dtype=float) % (2 * np.pi)
-    except Exception:
-        return []
-
+    scored = _resonant_snaps(user_message, runtime, substrate, text_encoder)
     now = float(getattr(runtime.loop, "ts", 0.0))
-    scored: list[tuple[float, object]] = []
-    for snap in memory._snapshots:
-        ctx = snap.context or {}
-        text = ctx.get("text")
-        if not text or _text_polluted(text):
-            continue
-        snap_phases = np.asarray(snap.phases, dtype=float)
-        # Match the QUERY's dimension (TEXT_PHASE_DIM); skip otherwise-shaped
-        # snapshots (audio, body+tw, old-dim text from before a clean-start change).
-        if snap_phases.shape[0] != text_phases.shape[0]:
-            continue
-        sim = float(circular_similarity(text_phases, snap_phases))
-        scored.append((sim, snap))
-
-    if scored:
-        # Substrate-relative cutoff — mean + 2σ outlier criterion.
-        sims = np.array([s[0] for s in scored], dtype=float)
-        effective_min = adaptive_resonance_threshold(sims)
-        scored = [(sim, snap) for (sim, snap) in scored if sim >= effective_min]
-    scored.sort(key=lambda x: x[0], reverse=True)
 
     out: list[dict] = []
     seen_texts: set[str] = set()
@@ -828,15 +798,50 @@ class LLMGateway:
                     user_message, runtime, substrate, text_encoder, top_k=3,
                 )
                 if wave_lines:
+                    # The substrate's own recall surfaced — it LEADS, the LLM
+                    # verbalizes it. HOW MUCH to lean scales with the substrate's
+                    # recall confidence (graded, not on/off): strong → mostly
+                    # reformulate it; weak → mostly own knowledge. «Substrate decides
+                    # what, the LLM decides how» — the content commitment precedes
+                    # the verbal layer. Confidence stashed by process/chat (thirds).
+                    rc = float(getattr(runtime, "_last_recall_confidence", 0.5))
                     if lang == "ru":
-                        header = ("[В резонансе всплыло — substrate помнит "
-                                  "эти моменты при текущем стимуле. "
-                                  "Используй как контекст, не цитируй буквально]")
-                    else:
-                        header = ("[Wave resonance — substrate remembers these "
-                                  "при this query. Use as context, "
+                        if rc >= 0.66:
+                            header = ("[Это всплыло у тебя само и УВЕРЕННО — в "
+                                      "основном переформулируй это своими словами, "
+                                      "добавляй мало своего, не цитируй буквально]")
+                        elif rc >= 0.33:
+                            header = ("[Это всплыло у тебя при этом вопросе — "
+                                      "обопрись на это и разверни своими словами, "
+                                      "не цитируй буквально]")
+                        else:
+                            header = ("[Это лишь слегка всплыло — можешь учесть, но "
+                                      "отвечай в основном из своего общего знания]")
+                    elif rc >= 0.66:
+                        header = ("[This surfaced in you CONFIDENTLY — mostly "
+                                  "reformulate it in your own words, add little of "
+                                  "your own, don't quote literally]")
+                    elif rc >= 0.33:
+                        header = ("[This surfaced in you at this query — lean on it "
+                                  "and extend it in your own words, "
                                   "don't quote literally]")
+                    else:
+                        header = ("[This only faintly surfaced — you may use it, but "
+                                  "answer mainly from your own general knowledge]")
                     wave_context = f"\n\n{header}\n" + "\n".join(wave_lines)
+                else:
+                    # Substrate HAS memories but none resonate with this query —
+                    # honest ignorance (Q11): it consulted System 2 *because* it
+                    # doesn't know this itself. Answer from general knowledge,
+                    # don't fabricate a personal memory of it.
+                    if lang == "ru":
+                        wave_context = ("\n\n[По этому у тебя нет резонанса в "
+                                        "памяти — отвечай из общего знания, "
+                                        "честно, не выдумывай, будто «помнишь» это]")
+                    else:
+                        wave_context = ("\n\n[No resonant memory for this — answer "
+                                        "from general knowledge, honestly; don't "
+                                        "fabricate a personal memory of it]")
             except Exception:
                 pass
 
@@ -905,7 +910,7 @@ class LLMGateway:
                     top_k=rag_top_k + 2,  # +2 buffer для dedup трim
                     min_similarity=rag_min_similarity,
                     scope="graph",
-                    exclude_types={"baddle_response", "wave_response", "signal"},
+                    exclude_types={"baddle_response", "wave_response"},
                     exclude_ids=exclude_rag_node_ids,
                 )
             if similar:

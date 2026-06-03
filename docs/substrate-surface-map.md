@@ -33,8 +33,7 @@ coherent slice of «what is substrate right now».
 | 10 | `_quality` | `pattern_health`, `outcome` | Asymmetric coupling health + Layer 4 goal stats |
 | 11 | `_antenna` | `antenna` (buffer_size + recent observations) | Long-period biological observer |
 | 12 | `_regime` | `cognition`, `sync_regime`, `sync_regime_change_ts`, `policy` | S1/S2 load + R-C role + capacity policy |
-| 13 | `_subsystem_counts` | `graph_nodes`, `phase_memory`, `dispatcher_signals`, `counter_wave_active`, `hrv_sim_enabled`, `hrv_buffer` | Counter / size readouts |
-| 14 | `_curiosity` | `curiosity` (idle / explore_count / score / should_explore) | Unified explore drive (replaces DMN) |
+| 13 | `_subsystem_counts` | `graph_nodes`, `phase_memory`, `hrv_sim_enabled`, `hrv_buffer` | Counter / size readouts |
 | 15 | `_cortical` | `cortical` (n_units / subtractive / coherence / active_coherence / active_units) | N=64 resonator state |
 | 16 | `_clock` | `clock` (clock_str / day_str / decoded) | Substrate's «sense of time» от 3 timewaves |
 | 17 | `_autonomous_life` | `autonomous_life` (energy / valence / negative_rpe_streak / profile / couplings) | Layers 2+3 + DA×5HT profile + key learned couplings (2026-05-18) |
@@ -142,7 +141,7 @@ Bubble timeline. User+baddle from `/api/chat-history`, autonomous emissions from
 - `#state-label` — clock + tick
 - `#hdr-spark` — valence sparkline (last 40 ticks)
 - `#llm-status` — LLM connection pill
-- `#counts` — graph/phase_mem/dispatcher/cw counts
+- `#counts` — graph/phase_mem/cw counts
 - Chip strip: `#chip-sync-regime` · `#chip-named-state` · `#chip-activity-zone` · `#chip-dominant-loop`
 
 ---

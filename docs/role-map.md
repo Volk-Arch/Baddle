@@ -121,6 +121,42 @@ stored.
 
 ---
 
+## Core stores → readers (data-flow contract)
+
+Few CORE stores hold truth; everything else READS or derives. One direction:
+**input → core stores → readers/views.** Keep the stores few + the flow clean.
+
+**Core stores (sources of truth):**
+
+| Store | Holds | Where |
+|---|---|---|
+| **Substrate** (S1) | chem · aux · body · posteriors · felt · self_signature · locus_coeruleus · wave_observer · timewaves · phase_dynamics · energy | `core/soul.py` + `core/main_loop.py` |
+| **phase_memory** | phase-bound text snapshots (hippocampus) | `core/phase_memory.py` |
+| **graph** | semantic nodes + edges (neocortex) | `memory/graph.py` |
+| **cortical_resonator** | STDP weights (cortex) | `core/cortical_resonator.py` |
+| **action_log** | substrate episode sequence (Markov) | `core/action_log.py` |
+| **event-log** | every emitted event — the ONE store (live SSE bus + queryable history): `_emitted_events` | `api/runtime.py` `_emit_event` |
+
+(Smaller: identity profiles, chat sessions, the per-tick trajectory buffers.)
+
+**Readers (derive, hold no truth):** projections (`core/projections.py` — named_state /
+sync_regime / activity_zone / capacity_pressure / balance …), `capacity_policy`, the
+event **views** (`_recent_interventions` / `_recent_events` = `@property` filters over the
+event-log), `timeline()`, `state_snapshot` (DOMAINS), `emissions`, `briefings`,
+`CognitionLoad`, `_user_present` (presence from `_last_user_activity_ts`). All are
+`f(stores)` — recompute on read, never a second source of truth.
+
+**The rule (Igor 2026-05-29):** when something looks like a *duplicate*, ask first —
+is it a **fragmented core store**? If so, unify the store + make the rest views; don't
+patch the dup. The event-log got exactly this (2026-05-29): the dispatcher's signal-log +
+`_recent_interventions` + `_recent_events` were three overlapping buffers (double-writes,
+schema drift, split cold-tier fold) → collapsed into one `_emitted_events` store with
+read-only views + a single fold. The PE-detection, anti-attractor, idle-clock, and
+recall-scan duplicates dissolved the same way — each was a behaviour re-deriving state
+the substrate already carried.
+
+---
+
 ## LLM is narrator, not fabricator
 
 LLM has no memory between calls. Substrate has all the state.
@@ -139,12 +175,12 @@ Implication: **the LLM is replaceable.** Substrate carries value.
 | Input adapt | `adapters/phase_text.py` · `adapters/audio.py` · `core/timewaves.py` | Translate physical signal к phase coordinates |
 | Sensor stream | `sensors/stream.py` | Buffer + replay sensor readings |
 | Chat pipeline | `process/chat.py` | wave-only / wave-proxy / LLM fallback |
-| Wave step | `core/cortical_resonator.py` · `core/phase_dynamics.py` · `process/generator.py` | Phase advance + PE + interventions |
+| Wave step | `core/cortical_resonator.py` · `core/phase_dynamics.py` · `core/main_loop.py` | Phase advance + self-prediction RPE |
 | Memory | `memory/graph.py` · `core/phase_memory.py` · `core/action_log.py` | Storage + retrieval |
 | LLM narrator | `process/llm_gateway.py` · `process/cognitive_engine.py` | hybrid_think convergence |
 | Output surface | `api/app.py` · `api/static/main.js` | REST / SSE / UI |
-| Autonomous | `process/curiosity.py` · `process/scout.py` · `process/pump.py` · `process/rem_cycle.py` · `process/long_period_observer.py` · `process/idea_pool.py` | Background voices |
-| Anti-attractor | `core/anti_attractor.py` · `process/counter_wave.py` | Layer 3 stuck disruption |
+| Autonomous | `process/scout.py` · `process/pump.py` · `process/rem_cycle.py` · `process/long_period_observer.py` · `process/idea_pool.py` | Background voices |
+| Anti-attractor | `core/diffusion_dynamics.py` (inhibition gradient) · `core/locus_coeruleus.py` (hub-reset) | Escape stuck attractors |
 | Emission view | `process/emissions.py` | Composes existing emitters → ranked feed |
 | State projector | `process/state_snapshot.py` | 16 DOMAINS → flat snapshot |
 

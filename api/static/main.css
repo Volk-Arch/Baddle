@@ -1354,7 +1354,6 @@ h2 {
 .think-rem         { border-left-color: #818cf8; }
 .think-goal_done   { border-left-color: var(--positive); }
 .think-goal_missed { border-left-color: var(--negative); }
-.think-counter_wave { border-left-color: #f59e0b; }
 .think-novelty      { border-left-color: #c084fc; }
 .think-ingest       { border-left-color: #94a3b8; }
 

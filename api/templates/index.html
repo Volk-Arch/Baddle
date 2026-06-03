@@ -1087,7 +1087,7 @@
           </section>
 
           <section id="intervention-stats-panel" class="full-width">
-            <h2>Recent interventions + dispatcher</h2>
+            <h2>Recent interventions</h2>
             <div id="intv-stats-content"></div>
           </section>
 
@@ -1246,6 +1246,11 @@
               <span>Говорить о своём состоянии</span>
             </label>
             <p class="muted" style="font-size:12px;margin:4px 0 0">когда включено — substrate в каждом ответе LLM проговаривает свою нейрохимию / настроение / усталость. Выключено (по умолчанию) — substrate отвечает на пользователя, состояние тихо влияет на recall и волну, но не становится темой разговора.</p>
+            <label style="display:flex;align-items:center;gap:8px;margin-top:12px">
+              <input id="cfg-learning-mode" type="checkbox" style="margin:0">
+              <span>Режим обучения</span>
+            </label>
+            <p class="muted" style="font-size:12px;margin:4px 0 0">когда включено — baddle принимает незнакомое как обучаемое: новый домен / лексику вовлекает глубоко (вникает, связывает, запоминает) сразу, не дожидаясь привыкания к форме. Выключено (по умолчанию) — незнакомая форма сперва отсеивается как шум и прогревается постепенно. Включай, когда сознательно учишь baddle новому.</p>
           </div>
         </div>
       </div>
@@ -1268,9 +1273,8 @@
           <section id="thinking-panel" class="full-width">
             <!-- Легенда видов событий (Igor) — что физически значит каждый. -->
             <div class="event-legend">
-              <div class="event-legend-item"><span class="elg-k">✨ novelty</span><span class="muted">застрял в предсказуемости — встряхиваю себя (perturb K + химия)</span></div>
+              <div class="event-legend-item"><span class="elg-k">✨ novelty</span><span class="muted">застрял в предсказуемости — встряхиваю себя (perturb K)</span></div>
               <div class="event-legend-item"><span class="elg-k">🎯 converge</span><span class="muted">застрял в неопределённости — стягиваю конус (converge K)</span></div>
-              <div class="event-legend-item"><span class="elg-k">🌀 counter_wave</span><span class="muted">ошибаюсь раз за разом — корректирую (давлю обратно)</span></div>
               <div class="event-legend-item"><span class="elg-k">⚡ dissonance</span><span class="muted">когерентность резко упала — паттерн рассыпался</span></div>
               <div class="event-legend-item"><span class="elg-k">🌊 focus</span><span class="muted">когерентность держится — собранность</span></div>
               <div class="event-legend-item"><span class="elg-k">◯ recall</span><span class="muted">фаза совпала с прошлым — узнавание</span></div>

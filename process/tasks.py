@@ -23,7 +23,7 @@ Lifecycle (6 statuses + touched_today flag):
 
 Activity tracking lives in extras (`last_start_ts`/`last_stop_ts`/
 `accumulated_seconds`) — no separate activity_log layer. V2's
-`core/action_log.py` is for **substrate** episodes (counter_wave, scout
+`core/action_log.py` is for **substrate** episodes (scout, novelty
 …), not user-task time tracking. Single segment per active period
 suffices — segments accumulate into `accumulated_seconds` on stop.
 

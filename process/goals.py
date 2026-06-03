@@ -353,10 +353,9 @@ def miss_goal(
     update on missed-goal state (don't reinforce failure pattern)». Substrate
     must NOT learn the pattern что accompanied failure.
 
-    Layer 4 outcome-miss disruption (exploration boost — perturb K +
-    counter_wave) wired separately at Runtime level — caller intercepts
-    missed_ids от check_deadlines / app endpoint + invokes
-    `_fire_outcome_miss_disruption`.
+    Layer 4 outcome-miss disruption (exploration boost — perturb K) wired
+    separately at Runtime level — caller intercepts missed_ids от
+    check_deadlines / app endpoint + invokes `_fire_outcome_miss_disruption`.
 
     Returns False if goal not found или already terminal.
     """
@@ -482,7 +481,8 @@ def goal_pressure(
 
     Companion paradigm: the substrate's mood SHIFTS quietly with the load; the UI
     chip-mood reflects it (no «вы выгораете» announcement). Added к VALENCE_BIAS
-    (default 0.10) in main_loop step_valence via substrate.valence_bias_modulation.
+    (default 0.10) as the ambient valence evidence in the main_loop felt-sense
+    update, via substrate.valence_bias_modulation.
     """
     import time as _time
     if graph is None:

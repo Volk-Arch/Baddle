@@ -8,6 +8,12 @@ pushes (principle #5):
 - AROUSAL (unsigned): unexpected uncertainty → **noradrenaline** (NE / aperture) ↑
   (Yu & Dayan 2005), plus a learning-gate bump on **acetylcholine** (ACh /
   plasticity) — encode the novel. Works from tick 0.
+- NOVELTY → INFORMATION GAIN (unsigned): recognition mismatch vs stored memory →
+  **dopamine** (DA / gain) ↑, weighted by REDUCIBLE uncertainty — the Wundt
+  curiosity curve peaks at the substrate's own typical novelty, so pure noise and the
+  redundant neither reward nor (chunk 2) satiate. Dopamine is the common currency for
+  reward AND novelty / information (Bromberg-Martin & Hikosaka 2009; hippocampal
+  novelty → VTA, Lisman & Grace 2005). See `information_gain`.
 - VALENCE (signed) — the organism's OWN appraisal of being moved (NOT an
   evaluation of the user; the user is a force, not a goal):
   - **own ΔF** (Friston preference): moved toward the attractor (F↓) = pleasant;
@@ -31,6 +37,10 @@ from __future__ import annotations
 # still accumulates rather than spiking — arousal is tonic-by-build, phasic on a real jolt.
 AROUSAL_NE: float = 0.125       # NE (aperture) gain per unit surprise
 AROUSAL_ACH: float = 0.06       # ACh (plasticity) learning-gate gain (~half NE)
+# DA (gain) novelty bonus — sibling of AROUSAL_NE: novelty and surprise are the two
+# prediction-errors (recognition vs expectation), comparable felt scale, so a clearly
+# novel input (novelty ≈ 0.6) lifts DA the way a jolt lifts NE. Mean-reversion decays it.
+NOVELTY_DA: float = 0.125       # DA (gain) gain per unit recognition-novelty
 VALENCE_DF_WEIGHT: float = 0.5  # weight on -ΔF (Friston preference)
 # Anchored to the affect observability floor (core.projections.RUSSELL_FELT_FLOOR
 # = 0.15): a push at the Yerkes-Dodson optimum (peak = 1.0) yields valence = this
@@ -40,6 +50,15 @@ VALENCE_DF_WEIGHT: float = 0.5  # weight on -ΔF (Friston preference)
 # (peak 0.06 < floor → directional valence never surfaced).
 VALENCE_YD_WEIGHT: float = 0.15
 SURPRISE_OPTIMUM: float = 0.3   # Yerkes-Dodson engagement peak (arousal optimum)
+# Structure gate — the «is it LEARNABLE» half of signal-from-noise (the term §7
+# needs). Distance/novelty says «new»; char-transition typicality says «new yet
+# STRUCTURED, not key-mash». A noise form-typicality is an extreme OUTLIER below
+# the substrate's OWN typical input (measured: ~30σ down), so the gate lives in
+# the outlier TAIL: form within the normal band (≥ mean − OK·σ) is fully learnable;
+# only the tail down to mean − K·σ ramps to 0; key-mash sits past it. Substrate-
+# relative — mean/σ are the substrate's own running input distribution, no magic floor.
+FORM_OK_SIGMA: float = 1.0      # within-normal band — typicality ≥ mean−σ → fully learnable
+FORM_OUTLIER_K: float = 4.0     # outlier cutoff — typicality ≤ mean−K·σ → noise (zero)
 
 
 def yerkes_dodson(surprise: float, optimum: float = SURPRISE_OPTIMUM) -> float:
@@ -77,6 +96,59 @@ def arousal_offsets(
     """
     s = max(0.0, float(surprise))
     return ne_gain * s, ach_gain * s
+
+
+def information_gain(novelty: float, optimum: float = 1.0) -> float:
+    """Reducible-uncertainty weight on novelty — the Wundt / Berlyne curiosity curve.
+
+    Raw novelty (1 − familiarity) rewards ANY unfamiliarity, including pure noise
+    (irreducible / aleatoric uncertainty — novel yet UNlearnable). Epistemic value is
+    the EXPECTED reduction in uncertainty (active inference): it peaks at MODERATE
+    novelty — close enough to relate / assimilate, new enough to learn — and falls to
+    0 for the redundant (already known) and the overwhelming (noise / radically alien).
+    `optimum` = the substrate's OWN typical novelty (substrate-relative, not magic):
+    cold / naive → optimum ≈ 1, so it bootstraps on everything (infant dopamine-
+    novelty); as it learns the optimum drops and the curve sharpens → noise stops
+    rewarding. Reuses the surprise inverted-U. Returns ∈ [0, 1].
+    """
+    return max(0.0, yerkes_dodson(novelty, max(1e-6, float(optimum))))
+
+
+def novelty_da_offset(
+    novelty: float, optimum: float = 1.0, da_gain: float = NOVELTY_DA,
+) -> float:
+    """DA (gain) offset for input INFORMATION GAIN — `da_gain × information_gain`.
+
+    Dopamine is the common currency for reward AND novelty / information (Bromberg-
+    Martin & Hikosaka 2009); hippocampal novelty drives VTA dopamine (Lisman & Grace
+    2005). But the reward rides the REDUCIBLE part (information gain, see
+    `information_gain`), not raw novelty, so noise and the radically-alien don't pay.
+    The sibling of surprise → NE. Unsigned, ≥ 0.
+    """
+    return da_gain * information_gain(novelty, optimum)
+
+
+def form_learnability(typicality: float, typ_mean: float, typ_sigma: float) -> float:
+    """Structure weight ∈ [0,1] — is this input's FORM learnable, or alien noise?
+
+    The «signal from noise» term §7 needs, ORTHOGONAL to novelty: novelty (distance)
+    says «new», this says «new yet STRUCTURED». Substrate-relative — 1 at the
+    substrate's typical input form, ramping to 0 at `mean − K·σ` (an outlier-distance
+    below typical) and 0 beyond. Key-mash noise, whose char transitions are
+    improbable under the learned co-occurrence model (low `char_encoder.typicality`),
+    lands there. No learned spread yet (σ≈0) → 1 (cold bootstrap: an infant accepts
+    every shape; discrimination grows with the corpus). The DA novelty reward rides
+    `information_gain × this`, so high novelty pays only when the form is structured.
+
+    Full reward within the normal band (typicality ≥ mean − OK·σ); ramps to 0 across
+    the outlier tail (mean − OK·σ → mean − K·σ); 0 past it — so ordinary-but-unusual
+    text isn't penalised, only key-mash (an extreme low outlier) is."""
+    s = float(typ_sigma)
+    if s <= 1e-6:
+        return 1.0  # no learned spread yet — don't gate
+    upper = float(typ_mean) - FORM_OK_SIGMA * s   # normal-form floor → 1
+    lower = float(typ_mean) - FORM_OUTLIER_K * s  # outlier cutoff → 0
+    return max(0.0, min(1.0, (float(typicality) - lower) / (upper - lower)))
 
 
 def precision_weighted_surprise(

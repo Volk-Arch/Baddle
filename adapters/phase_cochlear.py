@@ -241,3 +241,116 @@ class CochlearPhaseAdapter:
 
     def encode_silent(self) -> np.ndarray:
         return np.zeros(self.n_channels)
+
+
+def cochlear_proximity(a: np.ndarray, b: np.ndarray) -> float:
+    """Envelope-weighted resemblance between two `encode_complex` cochlear vectors.
+
+    Both are (n_channels,) complex (envelope · e^iφ). Returns the substrate's own
+    `phase_proximity` over the per-channel phases, weighted by the SUMMED envelopes
+    so a band that was loud in EITHER signal carries the comparison and quiet bands
+    don't dilute it — the same envelope-weighted resonance the market path uses.
+    ∈ [−1, 1]; 1 = same spectral fingerprint, ≤0 = unrelated.
+
+    This is the audio path's recall metric — NOT phase_memory's `circular_similarity`
+    on `encode()` phases, which is shift-invariant and amplitude-blind, so it can't
+    tell a whistle from a hum (both reduce to one z-scored peak). Measured in
+    scripts/sound_memory_probe.py: env-weighted ranks correctly (whistle→whistle
+    +1.0, hum +0.5, noise −0.4) where circular collapses them all to ~0.9.
+    """
+    from core.phase_memory import phase_proximity
+
+    a = np.asarray(a)
+    b = np.asarray(b)
+    if a.shape != b.shape or a.size == 0:
+        return 0.0
+    weights = np.abs(a) + np.abs(b)
+    return float(phase_proximity(np.angle(a), np.angle(b), weights=weights))
+
+
+def cochlear_sequence_proximity(
+    a_frames: np.ndarray, b_frames: np.ndarray, n_frames: int,
+) -> float:
+    """Temporal resemblance between two framed cochlear signatures.
+
+    Each input is a flat (n_frames · n_channels,) complex array from
+    `encode_complex_framed` — the sound split into `n_frames` equal time slices,
+    each an envelope·e^iφ cochlear vector. Returns the per-frame ENERGY-profile
+    cosine averaged frame-by-frame: how the band ENERGIES (|·|, which bands are
+    loud in each ordered slice) evolve, NOT the per-frame phase.
+
+    Why energy, not phase: the Hilbert phase of a short frame is hypersensitive to
+    exactly where the frame boundary falls in the waveform's cycles, so the same
+    sound at a slightly different pitch gives erratic per-frame phase (measured:
+    swings 0.0↔1.0 across frame counts). The band-energy profile is phase-free and
+    stable, and it is what carries temporal evolution.
+
+    What it adds over the whole-signal metric: a rising chirp and a falling chirp
+    share the SAME average spectrum (whole-signal ≈ 1) but opposite evolution —
+    frame 0 (low bands loud) of one vs frame 0 (high bands loud) of the other is a
+    poor energy match, so the sequence proximity is low. Captures temporal order
+    («кот» vs «ток») and attack/decay shape. Coarse equal-N split aligns
+    same-duration repeats; it does NOT time-warp differently-paced words. ∈ [0, 1].
+    """
+    a = np.asarray(a_frames)
+    b = np.asarray(b_frames)
+    if a.shape != b.shape or a.size == 0 or n_frames <= 0:
+        return 0.0
+    ch = a.size // int(n_frames)
+    if ch <= 0:
+        return 0.0
+    sims: list[float] = []
+    for f in range(int(n_frames)):
+        ea = np.abs(a[f * ch:(f + 1) * ch])      # per-band energy, this slice
+        eb = np.abs(b[f * ch:(f + 1) * ch])
+        na, nb = float(np.linalg.norm(ea)), float(np.linalg.norm(eb))
+        if na < 1e-9 or nb < 1e-9:
+            continue                             # a silent slice carries no shape
+        sims.append(float(ea @ eb) / (na * nb))  # cosine on the energy profile
+    return float(np.mean(sims)) if sims else 0.0
+
+
+# Frames in a heard sound's temporal signature — 4 equal time-slices capture how
+# the sound evolves (rising vs falling, onset order); short of phoneme time-warp.
+SOUND_N_FRAMES = 4
+
+
+def sound_signature(adapter, waveform: np.ndarray) -> "dict | None":
+    """A heard sound's cochlear fingerprint — the ONE encoding the memory uses.
+
+    Returns `{"phases", "complex", "frames", "n_frames"}` — the production phases
+    (`encode`, «how it sounded» / what Q10 replay feeds back to cortex), the
+    whole-signal envelope·e^iφ, and the per-frame temporal signature — or None if
+    the sound is silent. Arrays are numpy; the memory serialises them for storage.
+    """
+    wf = np.asarray(waveform)
+    try:
+        c = adapter.encode_complex(wf)
+    except Exception:
+        return None
+    if not np.any(np.abs(c) > 1e-9):
+        return None
+    try:
+        phases = adapter.encode(wf)
+    except Exception:
+        phases = adapter.encode_silent()
+    try:
+        frames = adapter.encode_complex_framed(wf, n_frames=SOUND_N_FRAMES)
+    except Exception:
+        frames = None
+    return {"phases": phases, "complex": c, "frames": frames, "n_frames": SOUND_N_FRAMES}
+
+
+def sound_resemblance(a: dict, b: dict) -> float:
+    """How alike two `sound_signature`s are — the ONE resemblance metric.
+
+    Temporal (per-frame energy evolution, `cochlear_sequence_proximity`) when BOTH
+    carry frames, so a sound and its time-reverse are told apart; else whole-signal
+    envelope-weighted (`cochlear_proximity`). ∈ [−1, 1]; 1 = the same sound.
+    """
+    af, bf = a.get("frames"), b.get("frames")
+    if af is not None and bf is not None:
+        af, bf = np.asarray(af), np.asarray(bf)
+        if af.shape == bf.shape:
+            return cochlear_sequence_proximity(af, bf, int(a.get("n_frames", SOUND_N_FRAMES)))
+    return cochlear_proximity(np.asarray(a["complex"]), np.asarray(b["complex"]))

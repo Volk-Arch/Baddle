@@ -44,25 +44,6 @@ _STDC_LEAN_FLOOR = _SATURATION_ALPHA / 4.0     # ≈ 0.008 — embedding noise
 _STDC_LEAN_SATURATION = _SATURATION_ALPHA * 6.0  # ≈ 0.20 — clear lean
 
 
-def _substrate_default_n(
-    substrate: Substrate, state: StateVector, base: int,
-) -> int:
-    """Substrate-modulated default n-variants for think / elaborate.
-
-    Composes existing primitives: q_factor (precision × coherence) →
-    `substrate_n_variants(q_factor, base)`. Substrate's mood drives
-    branching factor — wide cone → more variants, sharp focus → fewer.
-    Per external LLM «N_variants = base + k · entropy».
-    """
-    from core.projections import q_factor, substrate_n_variants
-    qf = q_factor(
-        substrate.posteriors,
-        body_phases=state.body,
-        timewave_phases=substrate.timewaves.phases(),
-    )
-    return substrate_n_variants(qf, base=base)
-
-
 def parse_lines(raw: str, min_len: int = 8, max_n: int = 5) -> list[str]:
     """Split an LLM multi-line response into clean idea strings.
 
@@ -126,6 +107,76 @@ def rephrase(
     return node_id
 
 
+# Generation dup line — a candidate this close to an EXISTING node is redundant
+# (re-derivation), not a distinct lateral angle. Probe (2026-06-02, 87-node graph):
+# distinct sibling angles cap at sim ~0.71 (p90), true redundancy ≥0.8 — a clean valley.
+# Sits ABOVE the substrate's measured distinct-angle ceiling, a structural reference like
+# HALF/MOSTLY_SATURATED (not a tuned floor). _MAX_GEN_STEPS bounds LLM calls; exhaustion
+# (a dup) usually stops the round well before it.
+_DUP_SIM = 0.8
+_MAX_GEN_STEPS = 6
+
+
+def _generate_until_dup(
+    graph: ActionGraph,
+    encoder: TextEncoder,
+    llm_gateway: LLMGateway,
+    substrate: Substrate,
+    state: StateVector,
+    node_id: int,
+    kind: str,
+    instruction: str,
+) -> list[int]:
+    """Spreading-activation generation — ONE association at a time. A genuinely-new
+    candidate (nearest existing node < `_DUP_SIM`) becomes a node and the round continues;
+    a near-dup MERGES — bumps the matched node's Beta evidence (independent re-derivation =
+    corroboration → the node settles; see the graph confidence-lifecycle) — and ENDS the
+    round (the thought has looped back = exhausted). Depth EMERGES (as many distinct angles
+    as exist), replacing the fixed `n` / `substrate_n_variants` count and the post-hoc
+    near-duplicate collapse. Returns the new node ids."""
+    node = graph.get_node(node_id)
+    if node is None or node.scope == "deleted" or not node.text:
+        return []
+    new_ids: list[int] = []
+    seen: list[str] = []
+    for _ in range(_MAX_GEN_STEPS):
+        said = "; ".join(f"«{s}»" for s in seen) if seen else "—"
+        prompt = (
+            f'Мысль: «{node.text}»\nУже сказано: {said}\n\n{instruction} '
+            'Одной короткой фразой. Если нового добавить нечего — повтори любую из уже сказанных.'
+        )
+        try:
+            raw = llm_gateway.chat(
+                user_message=prompt, substrate=substrate, state=state,
+                graph=None, text_encoder=None,
+            )
+        except Exception:
+            break
+        lines = parse_lines(raw, max_n=1)
+        if not lines:
+            break
+        line = lines[0]
+        try:
+            emb = encoder.encode(line)
+        except Exception:
+            break
+        # Nearest EXISTING node (graph incl. this round's just-added + the seed). An
+        # outlier-high match = the substrate re-derived something it already holds.
+        hits = graph.retrieve_similar(emb, top_k=1, min_similarity=0.0)
+        near_id, near = (int(hits[0][0]), float(hits[0][1])) if hits else (None, 0.0)
+        if near_id is not None and near >= _DUP_SIM:
+            graph.bayes_update(near_id, supports=True, strength=1.0)  # corroborate
+            break  # looped back → exhausted
+        nid = encoder.to_graph_node(
+            graph, line, node_type=kind, topic=node.topic or kind,
+            extras={"seed_node_id": node_id, "via": kind},
+        )
+        graph.add_edge(node_id, nid, "branched_from")
+        new_ids.append(nid)
+        seen.append(line)
+    return new_ids
+
+
 def elaborate(
     graph: ActionGraph,
     encoder: TextEncoder,
@@ -135,42 +186,16 @@ def elaborate(
     node_id: int,
     n: int | None = None,
 ) -> list[int]:
-    """Deepen one node into N child sub-thoughts (nuance / consequence).
-
-    Single-step deepening — contrast with pump_node, which recurses to a
-    depth. Each elaboration becomes an `elaboration` node linked
-    `branched_from` the seed. Returns the new node ids (possibly empty).
-
-    `n=None` → substrate-modulated default (wide cone → more children,
-    sharp focus → fewer; per `substrate_n_variants`).
-    """
-    node = graph.get_node(node_id)
-    if node is None or node.scope == "deleted" or not node.text:
-        return []
-    if n is None:
-        n = _substrate_default_n(substrate, state, base=2)
-    prompt = (
-        f'Мысль: «{node.text}»\n\n'
-        f'Углуби её — дай {n} конкретных развития: нюанс, следствие или пример. '
-        'Каждое с новой строки, одной фразой.'
+    """Deepen the node — one development (nuance / consequence / example) at a time,
+    until the substrate runs out of NEW ones (a repeat = near-dup → merge + stop). Depth
+    EMERGES; `n` is kept for call-compatibility but ignored (was the fixed
+    `substrate_n_variants` count). Each kept development is an `elaboration` node
+    `branched_from` the seed."""
+    return _generate_until_dup(
+        graph, encoder, llm_gateway, substrate, state, node_id, "elaboration",
+        "Дай ещё ОДНО развитие исходной мысли — нюанс, следствие или пример — НОВОЕ, "
+        "не из уже сказанных.",
     )
-    try:
-        response = llm_gateway.chat(
-            user_message=prompt, substrate=substrate, state=state,
-            graph=None, text_encoder=None,
-        )
-    except Exception:
-        return []
-    new_ids: list[int] = []
-    for line in parse_lines(response, max_n=n):
-        new_id = encoder.to_graph_node(
-            graph, line, node_type="elaboration",
-            topic=node.topic or "elaborate",
-            extras={"seed_node_id": node_id},
-        )
-        graph.add_edge(node_id, new_id, "branched_from")
-        new_ids.append(new_id)
-    return new_ids
 
 
 def think(
@@ -182,43 +207,17 @@ def think(
     node_id: int,
     n: int | None = None,
 ) -> list[int]:
-    """Generate N lateral sibling thoughts «in the spirit of» the seed node.
-
-    Unlike scout («related but DIFFERENT», novelty-gated) and elaborate
-    («deeper»), think produces several SIMILAR siblings — lateral variation
-    around the same idea. Each becomes a `thought` node linked
-    `branched_from` the seed. Returns the new node ids.
-
-    `n=None` → substrate-modulated default (wide cone → more siblings,
-    sharp focus → fewer; per `substrate_n_variants`).
-    """
-    node = graph.get_node(node_id)
-    if node is None or node.scope == "deleted" or not node.text:
-        return []
-    if n is None:
-        n = _substrate_default_n(substrate, state, base=3)
-    prompt = (
-        f'Мысль: «{node.text}»\n\n'
-        f'Сгенерируй {n} похожих мыслей в том же духе — близких, но каждая своя. '
-        'Каждая с новой строки, одной короткой фразой (макс 15 слов).'
+    """Lateral sibling thoughts «in the spirit of» the seed — generated ONE at a time
+    until the substrate runs out of distinct angles (a repeat = near-dup → merge + stop).
+    Unlike scout («related but DIFFERENT») and elaborate («deeper»), think stays lateral.
+    Depth EMERGES; `n` is kept for call-compatibility but ignored (was the fixed
+    `substrate_n_variants` count). Each kept sibling is a `thought` node `branched_from`
+    the seed."""
+    return _generate_until_dup(
+        graph, encoder, llm_gateway, substrate, state, node_id, "thought",
+        "Дай ещё ОДНУ похожую мысль в том же духе — близкую к исходной, но НОВУЮ, "
+        "не из уже сказанных.",
     )
-    try:
-        response = llm_gateway.chat(
-            user_message=prompt, substrate=substrate, state=state,
-            graph=None, text_encoder=None,
-        )
-    except Exception:
-        return []
-    new_ids: list[int] = []
-    for line in parse_lines(response, max_n=n):
-        new_id = encoder.to_graph_node(
-            graph, line, node_type="thought",
-            topic=node.topic or "think",
-            extras={"seed_node_id": node_id, "via": "think"},
-        )
-        graph.add_edge(node_id, new_id, "branched_from")
-        new_ids.append(new_id)
-    return new_ids
 
 
 def smartdc(
@@ -303,7 +302,20 @@ def smartdc(
         graph.add_edge(node_id, sid, "branched_from")
         result["synthesis_id"] = sid
 
-    # Bayesian-weighted update — which pole does the synthesis lean toward?
+    # Each pole the dialectic produced is one EXAMINATION of the hypothesis —
+    # grow its Beta evidence (α/β total ↑ → variance ↓, the node SETTLES),
+    # independent of which way it leans: thesis = a supporting observation,
+    # antithesis = a contradicting one. WORK reduces uncertainty; the synthesis's
+    # lean (below) only tilts the DIRECTION. Was a single |lean|-scaled update,
+    # but a balanced «истина посередине» synthesis has lean≈0 → evidence stayed
+    # frozen at the 0.5 / total≈5 birth state and nothing ever converged.
+    _W = 1.0  # one examined argument = one Beta observation (natural unit)
+    if result["thesis_id"] is not None:
+        graph.bayes_update(node_id, supports=True, strength=_W)
+    if result["antithesis_id"] is not None:
+        graph.bayes_update(node_id, supports=False, strength=_W)
+
+    # Bayesian-weighted DIRECTION — which pole does the synthesis lean toward?
     # Embedding proximity of synthesis к thesis vs antithesis. Reuses the
     # embeddings to_graph_node already stored — no extra encode calls.
     t_node = (

@@ -11,8 +11,8 @@ Where:
 - `γ` — denoise rate (relax toward baseline; replaces additive anchor α).
 - `∇i_θ(u)` — gradient of suppression at `u` from `SuppressionPosterior` bank.
   Pushes state AWAY from kernel-rich regions (anti-attractor by structure).
-- `bias_force` — external nudge vector (e.g., `counter_wave_layer.bias_offset()`
-  для Layer 4 outcome-feedback Hebbian; orthogonal к structural anti-attractor).
+- `bias_force` — optional external nudge vector (general SDE input; no live
+  caller after the PE-cluster collapse, orthogonal к structural anti-attractor).
 - `σ · dW` — exploration noise (Euler-Maruyama).
 
 Per `docs/fep-subtractive-derivation.md` § 2.3 free energy form `F_sub =
@@ -112,20 +112,17 @@ def circadian_modulated_baseline(
 ENERGY_COST_LLM_CALL: float = 0.001
 ENERGY_RECOVERY_PER_TICK: float = 5.6e-5
 
-# Layer 3 — emotional weather.
-# Valence AR(1) random walk: `v_t = α·v_{t-1} + (1-α)·μ + σ·ξ`. Slow
-# enough to feel like mood, not flicker (~30min autocorrelation).
-# Slight positive bias — substrate's default «hedonic floor» (Igor's
-# spec). Tau measured in ticks (5Hz wall-clock convention from
-# `decay_toward_prior` rate). 9000 ticks ≈ 30min @ 5Hz.
-VALENCE_TAU_TICKS: float = 9000.0
-VALENCE_BIAS: float = 0.1              # slight positive mean
-VALENCE_NOISE_PER_TICK: float = 0.003  # equilibrium std ≈ 0.20
+# Layer 3 — emotional weather (now the felt-sense, core/felt_sense.py). The
+# valence AR(1) random walk was retired: mood is evidence-driven slow state.
+# VALENCE_BIAS survives as the ambient mood set-point — the slight positive
+# «hedonic floor» (Igor's spec) the felt-sense valence drifts toward, modulated
+# by goal-pressure via substrate.valence_bias_modulation.
+VALENCE_BIAS: float = 0.1              # slight positive ambient mood set-point
 
 # Baseline modulation amplitudes — kept small so Layers 2+3 add texture,
 # Layer 1 (circadian, ±0.15) still dominates daily arc.
 ENERGY_BASELINE_AMPLITUDE: float = 0.05   # max ±0.05 per axis
-VALENCE_BASELINE_AMPLITUDE: float = 0.04  # max ±0.04 on gain/hyst
+FELT_BASELINE_AMPLITUDE: float = 0.04  # max ±0.04 on gain/hyst
 
 # Natural-rhythm extensions — ultradian (90min BRAC) + infradian (7-day
 # week). Both subtle (±0.05) so Layer 1 circadian still dominates daily
@@ -168,19 +165,34 @@ def energy_baseline_offset(
     return np.array([scale, 0.0, 0.0, scale, -scale], dtype=float)
 
 
-def valence_baseline_offset(
-    valence: float, amplitude: float = VALENCE_BASELINE_AMPLITUDE,
+def felt_baseline_offset(
+    felt: "np.ndarray | None", amplitude: float = FELT_BASELINE_AMPLITUDE,
 ) -> np.ndarray:
-    """5-axis baseline offset от emotional weather (Layer 3).
+    """5-axis chem baseline offset from the felt-sense (Layer 3) — the slow
+    interoceptive state biases chemistry, so a mood has INERTIA. Replaces the
+    old valence-only AR(1) offset: now valence + agency + burnout.
 
-    `valence` ∈ approx [-1, +1] (AR(1) random walk).
-
-    Positive valence (good mood) → more drive (gain↑) + more stability
-    (hyst↑, half-weight). Negative valence → slight withdrawal. Other
-    axes left untouched — valence is hedonic tone, not arousal/learning.
+    `felt` = [valence, agency, burnout]; None -> neutral (zero offset).
+      - valence (good mood)  -> gain (DA) up + hyst up (drive + stability).
+      - agency  (in-control) -> gain up half-weight (engaged); helpless = withdrawn.
+      - burnout (depleted)   -> gain (DA) DOWN + damping up. This wires the long-
+        intended burnout->DA pull (was dead on the decoupled Hopfield matrix;
+        см. docs/can-baddle-develop-depression.md): sustained burnout sags the DA
+        set-point, so recovery genuinely takes a while, not one good moment.
+    axes: gain, hyst, aperture, plasticity, damping.
     """
-    v = float(valence)
-    return np.array([v * amplitude, v * amplitude * 0.5, 0.0, 0.0, 0.0], dtype=float)
+    if felt is None:
+        return np.zeros(5, dtype=float)
+    v = float(felt[0])
+    ag = float(felt[1])
+    bo = float(felt[2])
+    return np.array([
+        (v + 0.5 * ag - bo) * amplitude,   # gain (DA): mood+agency lift, burnout drags down
+        v * amplitude * 0.5,               # hyst: good mood = stability
+        0.0,                               # aperture
+        0.0,                               # plasticity
+        bo * amplitude * 0.5,              # damping: burnout -> pushed toward rest
+    ], dtype=float)
 
 
 def ultradian_modulated_baseline(
@@ -238,7 +250,7 @@ def infradian_modulated_baseline(
 def autonomous_baseline(
     circadian_phase: float,
     energy: float = 1.0,
-    valence: float = 0.0,
+    felt: "np.ndarray | None" = None,
     ultradian_phase: float = 0.0,
     infradian_phase: float = 0.0,
     circadian_amplitude: float = 0.15,
@@ -269,27 +281,8 @@ def autonomous_baseline(
         + ultradian_modulated_baseline(ultradian_phase)
         + infradian_modulated_baseline(infradian_phase)
         + energy_baseline_offset(energy)
-        + valence_baseline_offset(valence)
+        + felt_baseline_offset(felt)
     )
-
-
-def step_valence(
-    valence: float,
-    rng: np.random.Generator,
-    tau_ticks: float = VALENCE_TAU_TICKS,
-    bias: float = VALENCE_BIAS,
-    noise_per_tick: float = VALENCE_NOISE_PER_TICK,
-) -> float:
-    """One AR(1) step on valence — slow mood random walk (Layer 3).
-
-    `v_t = α·v_{t-1} + (1-α)·μ + σ·ξ` where α = exp(-1 / tau_ticks).
-
-    Subtle texture — substrate's «mood» drifts unprovoked, ~30min
-    autocorrelation (9000 ticks @ 5Hz), slight positive bias.
-    """
-    alpha = math.exp(-1.0 / float(tau_ticks))
-    noise = float(rng.standard_normal()) * noise_per_tick
-    return alpha * float(valence) + (1.0 - alpha) * float(bias) + noise
 
 
 def denoising_step(
@@ -351,7 +344,7 @@ def denoising_step(
             if post is not None:
                 grad_i_aux[i] = _inhibition_gradient(post, state.aux[i])
 
-    # 3. External bias (counter_wave intervention или similar). Body slots
+    # 3. External bias (optional nudge vector; no live caller). Body slots
     # ignored — bias_force vector matches full StateVector layout but only
     # chem + aux slots influence the step.
     if bias_force is not None:

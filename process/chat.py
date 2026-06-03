@@ -35,6 +35,10 @@ def is_text_polluted(text: str) -> bool:
     # «(N.NN) ...» pattern
     if re.match(r'^\(\d+(\.\d+)?\)', s):
         return True
+    # Non-answer placeholders («…тишина… …») are not memories — never store or
+    # recall them, else empty-memory silence pollutes future resonance.
+    if s.lower().lstrip("…. ").startswith("тишина"):
+        return True
     return False
 
 
@@ -182,16 +186,25 @@ def wave_walk(
 
     chain: list[dict] = []
     chain_snap_refs: list = []         # mutable refs — used by dialog RPE LTP/LTD
+    chosen_ids: set = set()            # snap identities already in the chain
     chosen_phases_history: list = []   # for lateral inhibition (see below)
     now = float(rt.loop.ts)
 
     for _step in range(n_steps):
         # Scan text-bound — circular_similarity на 8-d text encoding.
         # Skip polluted («(N.NN) ...») entries.
-        best_sim = -1.0      # effective sim AFTER lateral inhibition
+        # Init 0.0 (not -1): a fully-inhibited candidate (effective == 0 — an
+        # exact duplicate-phase of one already chosen) must NOT win. Together с
+        # chosen_ids this kills both repeat modes: same snap (id) AND a distinct
+        # snap with identical phases (same text re-ingested). Empty → break.
+        best_sim = 0.0       # effective sim AFTER lateral inhibition
         best_snap = None
         best_raw_sim = -1.0  # untouched sim для chain payload
         for snap in memory._snapshots:
+            if id(snap) in chosen_ids:
+                continue  # never re-pick a snap already in the chain (lateral
+                          # inhibition zeroes its effective sim, but a lone match
+                          # would still win vs the -1 init → 3× echo). Exact skip.
             ctx = snap.context or {}
             text = ctx.get("text")
             if not text:
@@ -260,6 +273,7 @@ def wave_walk(
             "source": str(ctx.get("source", "")),
         })
         chain_snap_refs.append(best_snap)
+        chosen_ids.add(id(best_snap))
         chosen_phases_history.append(_np.asarray(best_snap.phases, dtype=float))
 
         # Cursor drifts towards chosen item's phases — next retrieval seen
@@ -301,6 +315,53 @@ def wave_walk(
     return chain
 
 
+def _recall_confidence(rt: "Runtime", chain: list[dict]) -> float:
+    """Substrate-relative recall confidence ∈ [0,1] — how strongly THIS recall
+    stands out vs the substrate's OWN recent recall distribution. The LLM grounds
+    in the substrate's recall IN PROPORTION to this (strong → mostly reformulate
+    the substrate's content; weak → answer from its own knowledge) — so System 1
+    leads more as it matures, by DEGREE, not on/off. No magic floors:
+      - 0 while cold / sparse (<30 recalls — no distribution yet → LLM general).
+      - rises with the recall's outlier-strength (mean → 0, mean + 2σ → 1).
+      - 0 when ESTRANGED (`self_recognition` outlier-LOW vs its own history):
+        «не я сейчас» → don't lean on my recall, answer from general knowledge.
+    """
+    if not chain:
+        return 0.0
+    import numpy as _np
+
+    top_sim = max(float(it.get("similarity", 0.0)) for it in chain)
+    hist = getattr(rt, "_recall_top_sim_history", None)
+    if hist is None:
+        hist = []
+        rt._recall_top_sim_history = hist
+    hist.append(top_sim)
+    if len(hist) > 100:
+        hist.pop(0)
+
+    sr = float(getattr(rt.loop, "_last_self_recognition", 0.0))
+    sr_hist = getattr(rt, "_self_recognition_hist", None)
+    if sr_hist is None:
+        sr_hist = []
+        rt._self_recognition_hist = sr_hist
+    sr_hist.append(sr)
+    if len(sr_hist) > 100:
+        sr_hist.pop(0)
+
+    if len(hist) < 30:                 # cold-start → no own-recall confidence yet
+        return 0.0
+    # Estrangement veto — «не я сейчас» → ground in general knowledge, not recall.
+    if len(sr_hist) >= 30:
+        sa = _np.asarray(sr_hist, dtype=float)
+        if sr < float(sa.mean()) - 2.0 * float(sa.std()):
+            return 0.0
+    arr = _np.asarray(hist, dtype=float)
+    mean, std = float(arr.mean()), float(arr.std())
+    if std < 1e-9:
+        return 0.0
+    return max(0.0, min(1.0, (top_sim - mean) / (2.0 * std)))   # mean + 2σ → 1.0
+
+
 def execute(
     rt: "Runtime",
     text: str,
@@ -326,7 +387,7 @@ def execute(
     """
     from process.chat_session import record_session_turn, session_history
 
-    rt.curiosity.mark_user_activity(rt.loop.ts)
+    rt._mark_user_activity()
     rt._mark_origin("user_input")
 
     # Dialog-level RPE: substrate's last response was a prediction of what
@@ -383,7 +444,7 @@ def execute(
                 top_k=overfetch,
                 min_similarity=0.4,
                 scope="graph",
-                exclude_types={"baddle_response", "wave_response", "signal"},
+                exclude_types={"baddle_response", "wave_response"},
             )
             rag_phases = encode_retrieved(retrieved[:RAG_DIM], n_channels=RAG_DIM)
             rt._set_cortical_input_slot(
@@ -556,12 +617,24 @@ def execute(
     except Exception:
         pass  # fall through к normal chat if intent routing fails
 
-    # ──── Wave-only mode: substrate quotes itself, без LLM ──────────
-    # Single wave walk — chained retrieval. Substrate's body drifts
-    # через text-bound phase space, each step pulls toward closest
-    # memory от current position. Continuous (not discrete branches).
-    # Global server-side flag override — toggle через /api/wave-mode.
-    if wave_only or getattr(rt, "wave_only_global", False):
+    # ──── Substrate self-recall (pre-cognition) — decides what to say ──────
+    # The substrate walks its own text-bound phase space FIRST and forms an
+    # answer from memory BEFORE deciding whether to consult System 2 (the LLM).
+    # If this recall is outlier-strong FOR the substrate (substrate-relative
+    # confidence, _recall_is_confident — no magic floor) it answers from itself
+    # and skips the LLM: «substrate decides what to say», a Libet-style content
+    # commitment formed before the verbal layer. Otherwise it escalates to the
+    # LLM. Recall runs BEFORE ingesting this turn → genuine past, not an echo of
+    # the just-said message. The explicit wave_only flag forces the wave answer.
+    try:
+        _self_chain = wave_walk(rt, text, n_steps=3)
+    except Exception:
+        _self_chain = []
+    _explicit_wave = bool(wave_only or getattr(rt, "wave_only_global", False))
+
+    if _explicit_wave:
+        # Explicit wave_only — raw-inspection mode: surface the recall chain
+        # verbatim, no LLM. The AUTO path no longer bypasses the LLM (below).
         user_nid = -1
         try:
             user_nid = rt.text_encoder.to_graph_node(
@@ -579,31 +652,30 @@ def execute(
             ingest_text_to_wave(rt, text, source="user_message")
         except Exception:
             pass
-        try:
-            chain = wave_walk(rt, text, n_steps=3)
-        except Exception:
-            chain = []
+        chain = _self_chain  # recall already ran above (pre-ingest)
 
         if chain:
             response_text = "\n".join(f"  • {it['text']}" for it in chain)
         else:
             response_text = "…тишина… (substrate не помнит ничего похожего)"
-        # Persist wave-walk output as wave_response node так chat-thread
-        # surface'ит обе стороны диалога симметрично с LLM-mode. Тишина
-        # тоже substrate's voice — persist даже когда chain пустой, чтобы
-        # session indices не плавали по count в зависимости от substrate's
-        # memory state.
+        # Persist the wave answer as a wave_response node so the chat thread
+        # surfaces both sides symmetrically with LLM-mode — BUT only a real
+        # answer. A «…тишина…» non-answer is NOT a recallable memory: persisting
+        # it (phase-stamped) leaked silence into future resonance (find_resonant
+        # surfaced the «тишина» node). Empty chain → no node (response_nid = -1,
+        # already a handled case in record_session_turn).
         response_nid = -1
-        try:
-            response_nid = rt.text_encoder.to_graph_node(
-                rt.graph, response_text, node_type="wave_response",
-                topic="chat", confidence=0.7,
-                extras={"source": "wave_walk"},
-            )
-            # Phase-tag automatic via graph.phase_stamper (auto-stamp at
-            # creation per § Unifying principle move 2).
-        except Exception:
-            response_nid = -1
+        if chain:
+            try:
+                response_nid = rt.text_encoder.to_graph_node(
+                    rt.graph, response_text, node_type="wave_response",
+                    topic="chat", confidence=0.7,
+                    extras={"source": "wave_walk"},
+                )
+                # Phase-tag automatic via graph.phase_stamper (auto-stamp at
+                # creation per § Unifying principle move 2).
+            except Exception:
+                response_nid = -1
         record_session_turn(rt, session_id, user_nid, response_nid)
         # Track response + chain refs for next-turn dialog RPE. wave_walk
         # already set _last_chain_snap_refs as a side effect.
@@ -612,6 +684,12 @@ def execute(
         # in response_text) — keep the «что отозвалось» channel consistent across modes.
         return (response_text, rt.state_snapshot(), response_nid,
                 wave_resonance_lines, wave_resonance_items)
+
+    # AUTO path — the verbal layer (LLM) ALWAYS speaks; the substrate's own recall
+    # LEADS in proportion to its confidence (strong → the LLM mostly reformulates
+    # the substrate's content; weak / empty → its own knowledge; it matures into a
+    # formatter as memory grows). Stashed for the llm_gateway wave-grounding to read.
+    rt._last_recall_confidence = _recall_confidence(rt, _self_chain)
 
     # V1-style wave-proxy first responder
     wave_response: Optional[str] = None
@@ -680,6 +758,13 @@ def execute(
     # Chain this turn к the previous turn's last chat node
     rt.graph.link_chat_continuation(_u)
     record_session_turn(rt, session_id, _u, response_nid)
+    # Wave learns THROUGH the LLM: the user's message enters phase_memory too (was
+    # previously only on the wave-only path). Ingested AFTER the LLM's recall ran
+    # above, so it can't echo into its own answer.
+    try:
+        ingest_text_to_wave(rt, text, source="user_message")
+    except Exception:
+        pass
     if response:
         try:
             rt.streaming_adapter.push_text(response)
@@ -831,7 +916,7 @@ def card_resonance(rt: "Runtime", node_id: int, top_k: int = 5) -> Optional[list
         try:
             sims = rt.graph.retrieve_similar(
                 card.embedding, top_k=top_k + 1, min_similarity=0.4,
-                scope="graph", exclude_types={"signal"},
+                scope="graph",
             )
         except Exception:
             sims = []

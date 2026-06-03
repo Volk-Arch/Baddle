@@ -432,6 +432,18 @@ def is_converged(thought: Thought, graph: ActionGraph) -> tuple[bool, str]:
                 return True, "stall"
         else:
             break  # meaningful movement (up or down) — substrate still working
+    # «Going wrong» — a sustained DECLINE means smartdc keeps finding contradicting
+    # evidence: the hypothesis is being REFUTED. That's a real conclusion (rejected),
+    # not «still working» — stop and let _finalize mark it low. (The stall loop above
+    # only catches FLAT; a steady decline resets it every step → ran to max_iter.)
+    decline = 0
+    for i in range(len(history) - 1, 0, -1):
+        if history[i] < history[i - 1] - STALL_EPSILON:
+            decline += 1
+            if decline >= STALL_LIMIT:
+                return True, "rejected"
+        else:
+            break
     return False, ""
 
 
@@ -566,16 +578,32 @@ def _finalize(
         # top_k is sorted (is_synthesis, confidence) so synthesis nodes
         # с default 0.5 conf hide actually-bumped hypothesis nodes ниже.
         final_conf = max(n.confidence for n in candidates) if candidates else 0.5
+        # Confidence = the work OUTCOME, no 0.5 floor masking failure. A resolved
+        # thought (converged / settled-stall / rejected) also hands the answer its
+        # EXAMINED Beta evidence (low variance = real knowledge); a thought that ran
+        # out (max_iter / budget) leaves it RAW (born ~0.5/total-5) so the REM prune
+        # treats it as scratch, not settled belief.
+        resolved = thought.stop_reason in (
+            "confidence_converged", "stall", "rejected",
+        )
         final_id = runtime.text_encoder.to_graph_node(
             graph, response, node_type="synthesis",
             topic="final_synthesis",
-            confidence=max(0.5, final_conf),
+            confidence=final_conf,
             extras={
                 "source_nodes": [n.id for n in top_k],
                 "query": thought.query,
                 "finalize_strategy": finalize_strategy,
             },
         )
+        root_node = graph.get_node(thought.root_node_id)
+        if resolved and root_node is not None:
+            from memory.graph import confidence_to_alpha_beta
+            fn = graph.get_node(final_id)
+            if fn is not None:
+                tot = max(4.0, float(root_node.alpha) + float(root_node.beta))
+                fn.alpha, fn.beta = confidence_to_alpha_beta(final_conf, total=tot)
+                fn.confidence = round(fn.alpha / (fn.alpha + fn.beta), 3)
         thought.node_ids.append(final_id)
         return final_id, response
     # Fallback — best single candidate (prior behavior).

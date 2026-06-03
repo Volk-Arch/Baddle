@@ -74,7 +74,7 @@ def _build_channels(rt: Runtime, text: str, with_rag: bool) -> np.ndarray:
             top_k=RAG_DIM,
             min_similarity=0.0,    # liberal — small primed graph
             scope="graph",
-            exclude_types={"baddle_response", "wave_response", "signal"},
+            exclude_types={"baddle_response", "wave_response"},
         )
         rag_phases = encode_retrieved(retrieved, n_channels=RAG_DIM)
         rs, re_ = rt.CORTICAL_RAG_SLOTS
@@ -105,7 +105,7 @@ def main() -> None:
         emb = rt.text_encoder.encode(word)
         hits = rt.graph.retrieve_similar(
             emb, top_k=RAG_DIM, min_similarity=0.0, scope="graph",
-            exclude_types={"baddle_response", "wave_response", "signal"},
+            exclude_types={"baddle_response", "wave_response"},
         )
         print(f"   «{word}» → {[(nid, round(sim, 3)) for nid, sim in hits]}")
 

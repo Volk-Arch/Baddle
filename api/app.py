@@ -120,7 +120,13 @@ def api_chat():
         # Only deepen when there's actually material to converge on — a cold /
         # near-empty store does a fast single-shot chat instead of a slow think.
         store_has_material = len(rt.graph.nodes) >= _CHAT_ESCALATE_MIN_NODES
-        escalate = bandwidth_ok and topic_novel and store_has_material
+        # ...and the input's FORM must be learnable — key-mash noise reads as highly
+        # novel (far from memory) but is unlearnable, so it must NOT pull S2 into a
+        # deep-think (Kahneman: S1 rejects noise before System-2 spends on it; this is
+        # what once let a random string breed 10 confabulated nodes). The substrate
+        # still verbalizes via single-shot chat — it just doesn't deliberate on noise.
+        form_ok = rt._form_learnability(text) >= 0.5
+        escalate = bandwidth_ok and topic_novel and store_has_material and form_ok
     except Exception:
         escalate = False
 
@@ -321,6 +327,8 @@ def api_config():
                 )
             except (TypeError, ValueError):
                 pass
+        if "learning_mode" in data:
+            rt.learning_mode = bool(data["learning_mode"])
         # Persist чтобы выбор пережил рестарт (env-var still overrides at boot).
         try:
             rt.persist_runtime_config()
@@ -341,6 +349,7 @@ def api_config():
         "surface_state_to_llm": bool(getattr(
             rt.substrate, "surface_state_to_llm", False,
         )),
+        "learning_mode": bool(getattr(rt, "learning_mode", False)),
     })
 
 
@@ -1007,7 +1016,10 @@ def ws_audio(ws):
                 try:
                     samples = _np.frombuffer(msg, dtype=_np.float32)
                     if samples.size > 0:
-                        rt.feed_audio(samples, store_memory=False)
+                        # streaming=True → frames accrue into sound events and a
+                        # whole heard sound is stored on its offset (VAD); the live
+                        # mic now remembers. See process/sound_memory (SoundMemory).
+                        rt.feed_audio(samples, streaming=True)
                 except Exception:
                     pass
             # Text messages ignored (could carry control commands later)
@@ -1522,17 +1534,16 @@ def api_thinking_stream():
             "kind": "rem", "text": f"REM: {meta}", "icon": "🌙",
         })
 
-    # 5. Generator interventions (counter_wave + novelty signals)
+    # 5. Substrate interventions (novelty / converge)
     for itv in rt._recent_interventions:
         ts = float(itv.get("ts", 0.0))
         if ts < since:
             continue
         kind = str(itv.get("kind", "")) or "intervention"
         urgency = float(itv.get("urgency", 0))
-        icon = {"counter_wave": "🌀", "novelty": "✨", "converge": "🎯"}.get(kind, "•")
+        icon = {"novelty": "✨", "converge": "🎯"}.get(kind, "•")
         label = {
-            "counter_wave": f"коррекция (urgency {urgency:.2f})",
-            "novelty": f"новизна — встряхиваю K + химию (urgency {urgency:.2f})",
+            "novelty": f"новизна — встряхиваю K (urgency {urgency:.2f})",
             "converge": "застрял в неопределённости — стягиваю конус (converge K)",
         }.get(kind, f"{kind} urgency {urgency:.2f}")
         items.append({
@@ -1592,19 +1603,6 @@ def api_thinking_stream():
         "now": float(now_ts),
         "stream": items[:100],
     })
-
-
-@app.route("/api/imagine", methods=["POST"])
-def api_imagine():
-    """G6: sample N rollouts from current state. Body: {n_steps?, n_samples?, sigma?}."""
-    data = request.get_json(silent=True) or {}
-    n_steps = max(1, min(50, int(data.get("n_steps", 10))))
-    n_samples = max(1, min(20, int(data.get("n_samples", 5))))
-    sigma = max(0.0, min(1.0, float(data.get("sigma", 0.1))))
-    rt = get_runtime()
-    return jsonify(rt.imagine(
-        n_steps=n_steps, n_samples=n_samples, sigma=sigma,
-    ))
 
 
 @app.route("/api/sync-error")
@@ -2972,8 +2970,6 @@ def api_resonant():
         [s.strip() for s in sources_param.split(",") if s.strip()]
         if sources_param else None
     )
-    # signal-event узлы исключены из резонанса у источника
-    # (core/wave_bridge.query_action_graph пропускает type=="signal").
     items = rt.find_resonant(
         query_text=q, top_k=top_k,
         sources=sources, min_similarity=min_sim,
@@ -3017,9 +3013,10 @@ def api_debug_fire_wave_search():
     Useful для verifying gates pass + identifying silent exception в
     autonomic loop. Bypasses idle gate by faking user_activity_ts.
     """
+    import time as _time
     from process.wave_search import maybe_wave_search
     rt = get_runtime()
-    rt.curiosity.last_user_activity_ts = rt.loop.ts - 1000.0
+    rt._last_user_activity_ts = _time.time() - 1000.0
     nodes_before = len(rt.graph.nodes)
     try:
         maybe_wave_search(rt)

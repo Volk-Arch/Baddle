@@ -740,7 +740,7 @@ function renderState(s) {
   // #counts больше нет в UI (метрики переехали в Metrics tree) — guard.
   const countsEl = document.getElementById('counts');
   if (countsEl) countsEl.textContent =
-    `graph: ${s.graph_nodes} · phase mem: ${s.phase_memory} · dispatched: ${s.dispatcher_signals.committed_total} · cw active: ${s.counter_wave_active} ${hrvFlag}`;
+    `graph: ${s.graph_nodes} · phase mem: ${s.phase_memory} ${hrvFlag}`;
 
   const hrvBtn = document.getElementById('hrv-sim-btn');
   if (hrvBtn) {
@@ -2009,13 +2009,10 @@ function renderMetrics(m, traj) {
   // Goal stats
   renderStatTiles('goal-stats-content', formatGoalStats(m.goals || {}));
 
-  // Interventions + dispatcher
+  // Interventions
   const intv = m.interventions_by_kind || {};
-  const disp = m.dispatcher_stats || {};
   const rows = [
     ...Object.entries(intv).map(([k, v]) => [`intervention: ${k}`, v]),
-    ['dispatcher committed', disp.committed_total || 0],
-    ...Object.entries(disp.by_kind || {}).map(([k, v]) => [`  ${k}`, v]),
     ['graph nodes (live)', m.graph_size],
   ];
   renderStatTiles('intv-stats-content', rows);
@@ -2159,6 +2156,7 @@ function renderWaveQuality(s) {
     : '—';
   const apSub = typeof s.aperture_radians === 'number' ? `${s.aperture_radians.toFixed(2)} rad` : 'NE-driven cone';
   const sc = s.spectral_cortical || {};
+  const cohSc = s.spectral_coherence || {};
   const plv = (s.spectral_body || {}).plv || {};
   const bio = s.bio || {};
   const auto = bio.autonomic || {};
@@ -2179,6 +2177,9 @@ function renderWaveQuality(s) {
       <div class="metric-tile"><div class="metric-label">Cortical peak</div>
         <div class="metric-value">${sc.peak_freq ?? '—'}</div>
         <div class="metric-sub muted">uniformity ${f3(sc.uniformity)}</div></div>
+      <div class="metric-tile"><div class="metric-label">Coherence ритм</div>
+        <div class="metric-value">${typeof cohSc.peak === 'number' && cohSc.peak > 0 ? cohSc.peak.toFixed(2) + ' Гц' : '—'}</div>
+        <div class="metric-sub muted">эмерджентный ритм обработки (≈гамма)</div></div>
     </div>
     <div class="wq-plv">
       <div class="wq-plv-head muted">Биологическое время — живой ритм (быстрее при возбуждении)</div>
@@ -4952,6 +4953,10 @@ async function loadConfig() {
     if (sEl && d.surface_state_to_llm !== undefined) {
       sEl.checked = !!d.surface_state_to_llm;
     }
+    const lEl = document.getElementById('cfg-learning-mode');
+    if (lEl && d.learning_mode !== undefined) {
+      lEl.checked = !!d.learning_mode;
+    }
     return d;
   } catch (e) { console.error(e); return null; }
 }
@@ -4982,6 +4987,21 @@ if (_cfgSurfaceState) {
       await fetch('/api/config', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({surface_state_to_llm: !!_cfgSurfaceState.checked}),
+      });
+    } catch (e) { console.error(e); }
+  });
+}
+
+// Learning-mode toggle — tonic user intent that bypasses the S1 form gate, so
+// unfamiliar input is engaged deeply (rewarded + escalated + encoded) instead of
+// warmed up passively. User-driven, so noise can't self-open the gate.
+const _cfgLearningMode = document.getElementById('cfg-learning-mode');
+if (_cfgLearningMode) {
+  _cfgLearningMode.addEventListener('change', async () => {
+    try {
+      await fetch('/api/config', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({learning_mode: !!_cfgLearningMode.checked}),
       });
     } catch (e) { console.error(e); }
   });
@@ -5764,7 +5784,7 @@ if (micBtn) micBtn.addEventListener('click', toggleMic);
 
 // ── SSE event bus — substrate pushes events instead of UI polling ─────
 // Backend emits: wave_event (focus/dissonance/recall), intervention
-// (counter_wave/novelty), spontaneous (z-score memory emission). Frontend
+// (novelty/converge), spontaneous (z-score memory emission). Frontend
 // subscribers handle each kind via eventBus.on(kind, fn). Auto-reconnects
 // через browser EventSource retry hint от server.
 
@@ -5892,6 +5912,20 @@ eventBus.on('spontaneous', (em) => {
   if (Date.now() - _lastUserActivityAt < 4000) return;
   if (Date.now() - _lastSpontaneousAt < 4000) return;
   _lastSpontaneousAt = Date.now();
+});
+
+// Heard a familiar sound — the substrate recognised an acoustic pattern it had
+// stored before (Runtime._match_heard_sound, the strict outlier gate). Surface
+// it like a recall: an avatar memory-ghost + the listening line.
+eventBus.on('heard_familiar_sound', (evt) => {
+  const sim = (evt && typeof evt.similarity === 'number')
+    ? Math.round(evt.similarity * 100) : null;
+  const label = sim != null ? `🔊 знакомый звук · ${sim}%` : '🔊 знакомый звук';
+  try { triggerMemoryGhost(label); } catch (e) { /* avatar not ready */ }
+  try {
+    _threadActivity.lastSpontaneous = Date.now();
+    _threadActivity.lastSpontaneousText = 'звучит знакомо…';
+  } catch (e) { /* thread strip not ready */ }
 });
 
 document.addEventListener('keydown', (e) => {

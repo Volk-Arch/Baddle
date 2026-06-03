@@ -34,12 +34,6 @@ from core.wave_bridge import (
     WaveBridge, query_action_graph, query_phase_memory, query_timewaves,
 )
 from memory.graph import ActionGraph
-from process.counter_wave import CounterWaveLayer
-from process.dispatcher import (
-    Dispatcher, Signal, _WAVE_EVENT_URGENCY, signal_from_wave_event,
-)
-from process.curiosity import CuriosityState
-from process.generator import Generator
 from process.llm_gateway import LLMConfig, LLMGateway
 from process.book_ingest import ingest_text as _ingest_text_fn
 from process.capacity_policy import get_policy, policy_max_iter
@@ -260,6 +254,27 @@ class Runtime:
         self._last_input_surprise: dict | None = None
         self._input_surprise_coupling: float = 0.08  # (legacy v1 anneal scale)
         self._input_expectation_alpha: float = 0.9   # habituation rate (slow «weather»)
+        # The substrate's OWN typical input novelty (slow EMA, same «weather» rate) —
+        # the operating point the information-gain curve peaks at. Starts high so a
+        # cold substrate bootstraps on everything; drops as it learns, sharpening the
+        # curve to discriminate noise. See core/appraisal.information_gain.
+        self._novelty_mean: float = 1.0
+        # The substrate's OWN typical input FORM-fluency (char-transition log-prob,
+        # core.char_encoder.typicality) — running mean + 2nd moment (slow «weather»
+        # EMA at novelty's rate) → σ. Defines the substrate-relative noise cutoff
+        # (mean − Kσ): an input whose form is an outlier-low under its learned corpus
+        # is alien / key-mash, and its novelty stops paying DA. Seeded on first input;
+        # a cold substrate doesn't gate (an infant accepts every shape). See
+        # core/appraisal.form_learnability.
+        self._form_typ_mean: "float | None" = None
+        self._form_typ_m2: float = 0.0
+        self._form_typ_n: int = 0
+        # Deliberate-learning toggle (UI «режим обучения», persisted в runtime_config):
+        # a TONIC user-intent signal that bypasses the form gate — unfamiliar input is
+        # engaged deeply (rewarded + escalated + encoded) instead of waiting for passive
+        # form-warmup. User-driven (not input-arousal), so noise can't self-open it — the
+        # user owns what they feed while studying. See _form_learnability.
+        self.learning_mode: bool = False
         # State-conditional predict-input: a SECOND, fast expectation tracks the
         # CURRENT thread; the substrate's precision (Q-factor) weights the sharp
         # local predictor vs the broad baseline, so surprise = prediction error
@@ -309,9 +324,6 @@ class Runtime:
             )
         else:
             self.text_encoder = TextEncoder()  # lazy model load
-        self.counter_wave = CounterWaveLayer()
-        self.dispatcher = Dispatcher(graph=self.graph)
-        self.generator = Generator()
         # Phase signature universal address space — cross-subsystem coherence
         # query (per wave-paradigm.md § «Phase signature as universal address
         # space»). Sources registered после substrate ready (phase_memory +
@@ -354,7 +366,6 @@ class Runtime:
         self.loop = MainLoop(
             substrate=self.substrate,
             sensor_stream=self.sensor_stream,
-            counter_wave_layer=self.counter_wave,
             enable_hrv_path_a=True,
         )
         self.hrv_sim = HRVSimulator(self.sensor_stream)
@@ -371,15 +382,11 @@ class Runtime:
         self._last_hrv_snapshot_ts: float = -float("inf")
         # FocusResidue retired 2026-05-18 — see core/state_metrics.py.
         # User cogload = cognition_pressure (rolling-window LLM events).
-        # Curiosity — unified explore drive (replaces DMN).
-        # Single signal blending posterior variance + idle + PE plateau.
-        self.curiosity = CuriosityState()
         # G4 System-1 → System-2 bridge: wave-event-triggered LLM probe.
         # Wave dissonance = substrate's resonator detected pattern collapse;
         # LLM probe investigates. Event-driven (separate cycle от chem-urge
         # drives); own cooldown rate-limits bridge firings.
         self._last_wave_probe_ts: float = -float("inf")
-        self.wave_probe_urgency_threshold: float = 0.75
         self.wave_probe_cooldown_seconds: float = 90.0
         # Idea-pool autonomous cultivation (candidate J full mode) — picks
         # one pending pool seed during idle ticks. Cadence managed by chem-
@@ -421,6 +428,11 @@ class Runtime:
         # reference.
         self._last_response_ts: float = -float("inf")
         self._dialog_rpe_max_age_s: float = 300.0
+        # Agency loop — the action_log entry for the just-emitted response,
+        # held pending its outcome. The reply's dialog-RPE backfills its
+        # `outcome_rpe` (→ prospective brake) and feeds the felt-sense agency
+        # axis; until then the substrate doesn't yet know how the action landed.
+        self._pending_outcome_entry = None
         # Provenance — who triggered the most recent substrate state change
         # (chat/sensor/autonomous/feedback/decay). Reset к "decay" если no
         # input для long period.
@@ -445,14 +457,12 @@ class Runtime:
         self._tick_stop_event: Optional[Any] = None
         self._tick_paused: bool = False
         self.tick_interval_seconds: float = 0.2  # 5 Hz default
-        self._recent_events: list = []
-        # Hot history of ALL emitted events (everything _emit_event sends, not
-        # just wave events) — the change-log + emission feed read this. SSE is
-        # transient; this is the queryable buffer. Trimmed each tick; the
-        # lifecycle subset folds into the event_compressor cold tier first so
-        # per-day "what baddle lived" survives (own-week overlay).
+        # THE event store — every _emit_event lands here (live SSE bus + queryable
+        # history). `_recent_events` (wave) and `_recent_interventions` are READ-only
+        # VIEWS over it (see the @property defs below), not separate buffers — one
+        # store, clean flow. Trimmed each tick; evicted events fold into the
+        # event_compressor cold tier by category so the own-week overlay survives.
         self._emitted_events: list = []
-        self._recent_interventions: list = []
         # Per-tick origin sample for the DMN↔TPN bias axis (radar B). Bounded
         # rolling window — at the 5 Hz default tick rate, 300 samples ≈ 60 s.
         # Transient: not persisted, repopulates on session resume.
@@ -525,6 +535,10 @@ class Runtime:
         self.CORTICAL_PHONEMIC_SLOTS = (0, PHONEMIC_DIM)
         self.CORTICAL_BODY_SLOTS = (PHONEMIC_DIM, PHONEMIC_DIM + 3)
         self.CORTICAL_RAG_SLOTS = (PHONEMIC_DIM + 3, PHONEMIC_DIM + 3 + RAG_DIM)
+        # Sound memory — the substrate hears, remembers, recognises a sound. One
+        # flow, one place (process/sound_memory); feed_audio / recall_audio delegate.
+        from process.sound_memory import SoundMemory
+        self.sound_memory = SoundMemory(self)
 
         # Global wave-only mode — when True, ALL LLM activity blocked:
         # chat path falls к _wave_walk (no LLM call), background autonomic
@@ -676,8 +690,8 @@ class Runtime:
         new_graph = ActionGraph.from_dict(data["graph"])
         loop_data = data.get("loop", {})
 
-        # Mutate in place — preserve wirings (MainLoop.substrate reference,
-        # Dispatcher.graph reference). Field-by-field replace.
+        # Mutate in place — preserve wirings (MainLoop.substrate reference).
+        # Field-by-field replace.
         self.substrate.posteriors = new_substrate.posteriors
         self.substrate.couplings = new_substrate.couplings
         self.substrate.phase_dynamics = new_substrate.phase_dynamics
@@ -791,12 +805,8 @@ class Runtime:
         self.loop.ts = 0.0
         self.loop.tick_count = 0
         self.loop._last_seen_ts = -float("inf")
-        # Re-wire dispatcher → fresh graph
-        self.dispatcher.graph = self.graph
         # Clear transient buffers
-        self._recent_events.clear()
         self._emitted_events.clear()
-        self._recent_interventions.clear()
         self._active_sessions.clear()
         self._tick_history.clear()
         self._origin_window.clear()
@@ -881,6 +891,7 @@ class Runtime:
                 ),
                 "model": getattr(self.text_encoder, "model_name", ""),
             },
+            "learning_mode": bool(self.learning_mode),
         }
 
     def persist_runtime_config(self) -> bool:
@@ -940,6 +951,9 @@ class Runtime:
             except Exception:
                 # Config-file назвал недоступный embedder — env-default stays.
                 pass
+
+        if "learning_mode" in cfg:
+            self.learning_mode = bool(cfg.get("learning_mode"))
 
 
     def _ingest_autonomic_to_wave(
@@ -1029,6 +1043,11 @@ class Runtime:
             |delta| bumps NE; hub forcing (slow pacemaker) emerges в next
             phase steps, ripping apart errant gamma cluster через
             destructive interference. Decay через chem mean-reversion.
+        (d) Agency — signed `delta` IS the emission's outcome: + = the reply
+            landed as anticipated (effective), − = the world went off-
+            prediction (less authorship). Feeds the felt-sense agency axis and
+            backfills the emission's action_log entry, lighting the prospective
+            brake («acting from this felt-config tends to go badly»).
         """
         if rpe is None:
             return
@@ -1059,6 +1078,12 @@ class Runtime:
             )
         except Exception:
             pass
+        # (d) Agency — feed the felt-sense axis + backfill this emission's
+        # action outcome so the prospective brake can resonate to it.
+        self.loop._pending_felt_agency = delta
+        if self._pending_outcome_entry is not None:
+            self._pending_outcome_entry.outcome_rpe = delta
+            self._pending_outcome_entry = None
 
     def _check_prospective_outcome_rpe(self) -> None:
         """Substrate predicts outcome от action_log entries с similar phase
@@ -1072,7 +1097,6 @@ class Runtime:
 
         Gated by warmup + interval + minimum action_log size.
         """
-        import numpy as _np
         if self.loop.tick_count < self.loop._SELF_RPE_WARMUP_TICKS:
             return
         if (self.loop.tick_count
@@ -1107,8 +1131,10 @@ class Runtime:
         # Substrate-relative negative outlier: prospective_rpe значимо ниже
         # substrate's rolling expectation. Absolute floor (-0.1) keeps
         # paradigm honest — small fluctuations don't fire.
-        arr = _np.asarray(self._prospective_rpe_history, dtype=float)
-        threshold = float(arr.mean() - 2.0 * arr.std())
+        from core.phase_memory import adaptive_resonance_threshold
+        threshold = adaptive_resonance_threshold(
+            self._prospective_rpe_history, sigma_k=2.0, lower_tail=True,
+        )
         if prospective_rpe < threshold and prospective_rpe < -0.1:
             try:
                 self.substrate.locus_coeruleus.trigger(
@@ -1133,6 +1159,7 @@ class Runtime:
             self._last_response_phases = None
             self._last_chain_snap_refs = []
             self._last_response_ts = -float("inf")
+            self._pending_outcome_entry = None
             return
         try:
             ph = self._dialog_resonance_adapter().encode(text, self.text_encoder)
@@ -1143,6 +1170,11 @@ class Runtime:
         # F5 (audit 2026-05-28) — track wall-time of this prediction so
         # `_compute_dialog_rpe` can drop stale references когда user pauses.
         self._last_response_ts = float(_t.time())
+        # Agency — the emission IS the substrate's action. Log it now (felt-
+        # config at emission = the context the prospective brake resonates to)
+        # and hold the entry; _apply_dialog_feedback backfills its outcome when
+        # the reply resolves the RPE.
+        self._pending_outcome_entry = self._record_action("respond")
 
     def _set_cortical_input_slot(
         self, start: int, end: int, phases: "np.ndarray",
@@ -1251,6 +1283,26 @@ class Runtime:
             self._emit_event("cortical_tone", dict(self._last_cortical_tone))
         except Exception:
             pass
+
+    def _form_learnability(self, text: str) -> float:
+        """The substrate's perceptual FLUENCY with this input's FORM ∈ [0,1] — 1 = a
+        shape it reads easily, → 0 = alien key-mash. Judged against its OWN running
+        input-form distribution (read-only; `_absorb_input_surprise` habituates it).
+        The §7 structure gate, shared by the appraisal (DA reward) and the S1→S2
+        escalation bridge (Kahneman: S1 rejects noise before S2 spends on it). Cold /
+        < 8 inputs → 1 (an infant accepts every shape). See
+        core/appraisal.form_learnability + core/char_encoder.typicality."""
+        if self.learning_mode:
+            return 1.0  # «режим обучения» — engage the unfamiliar on purpose (user intent)
+        try:
+            if self._form_typ_mean is None or self._form_typ_n < 8:
+                return 1.0
+            from core.appraisal import form_learnability
+            _typ = float(self.char_encoder.typicality(text))
+            _var = max(0.0, self._form_typ_m2 - self._form_typ_mean ** 2)
+            return float(form_learnability(_typ, self._form_typ_mean, _var ** 0.5))
+        except Exception:
+            return 1.0
 
     def _absorb_input_surprise(self, text: str) -> None:
         """User push = a FORCE on the chemistry, not the substrate's goal.
@@ -1365,9 +1417,47 @@ class Runtime:
         # → NE/ACh arousal + signed valence (own ΔF + Yerkes-Dodson).
         total_surprise = max(0.0, min(
             1.0, surprise + self._identity_form_weight * form_surprise))
+        # Recognition novelty — how UNfamiliar this input is vs everything stored
+        # (1 − closeness to the nearest memory). Distinct from surprise (expectation
+        # violation → NE): this is «have I encountered this before» → DA, the
+        # dopaminergic novelty / information currency (Lisman-Grace). A cold memory
+        # finds everything novel; familiarity narrows it as the substrate learns.
+        # Embedder offline (EmbedderUnavailable) → 0, no false novelty.
+        novelty = 0.0
+        if self.text_encoder is not None:
+            try:
+                _emb = self.text_encoder.encode(text)
+                _hits = self.graph.retrieve_similar(
+                    _emb, top_k=1, min_similarity=0.0)
+                _top = float(_hits[0][1]) if _hits else 0.0
+                novelty = max(0.0, min(1.0, 1.0 - _top))
+            except Exception:
+                novelty = 0.0
+        # Track the substrate's typical novelty (slow «weather» EMA) — the operating
+        # point the information-gain curve peaks at (cold → ≈1 bootstrap; sharpens as
+        # it learns). Only the external input stream defines «typical», not scout.
+        _na = self._input_expectation_alpha
+        self._novelty_mean = _na * self._novelty_mean + (1.0 - _na) * novelty
+        # Form-typicality — the STRUCTURE half of the appraisal (§7's noise gate):
+        # «does this look like language at all», orthogonal to novelty's «have I met
+        # this meaning». Judge against the substrate's PRIOR form-distribution (the
+        # shared helper), THEN habituate it toward this input (like surprise).
+        form_learn = self._form_learnability(text)
+        try:
+            _typ = float(self.char_encoder.typicality(text))
+            _fa = self._input_expectation_alpha
+            if self._form_typ_mean is None:
+                self._form_typ_mean, self._form_typ_m2 = _typ, _typ * _typ
+            else:
+                self._form_typ_mean = _fa * self._form_typ_mean + (1.0 - _fa) * _typ
+                self._form_typ_m2 = _fa * self._form_typ_m2 + (1.0 - _fa) * _typ * _typ
+            self._form_typ_n += 1
+        except Exception:
+            pass
         appraisal: dict = {}
         try:
-            appraisal = self._appraise_and_apply(total_surprise)
+            appraisal = self._appraise_and_apply(
+                total_surprise, novelty, self._novelty_mean, form_learn)
         except Exception:
             pass
         # Habituate BOTH predictors toward this input (circular-EMA = mean of unit
@@ -1403,86 +1493,121 @@ class Runtime:
         except Exception:
             pass
 
-    def _appraise_and_apply(self, surprise: float) -> dict:
-        """Directional appraisal of an input surprise (V3) — applied to chem.
+    def _appraise_and_apply(
+        self, surprise: float, novelty: float = 0.0,
+        novelty_optimum: float = 1.0, form_learn: float = 1.0,
+    ) -> dict:
+        """Directional appraisal of an input (V3) — applied to chem.
 
-        AROUSAL: surprise → NE (aperture) + ACh (plasticity) ↑ (Yu-Dayan). VALENCE
-        (signed): own ΔF across the arousal shove (Friston preference; ~0 cold) +
-        Yerkes-Dodson inverted-U cold-start. The user is a FORCE — this is the
-        organism's OWN reaction to being moved, not an evaluation of the user.
-        Theory-grounded couplings (principle #1), not magic pushes. Returns the
-        components for the snapshot. See core/appraisal.py."""
+        AROUSAL: surprise → NE (aperture) + ACh (plasticity) ↑ (Yu-Dayan). INFORMATION
+        GAIN: novelty weighted by reducible uncertainty (Wundt curve, peak at the
+        substrate's own typical novelty) → DA (gain) ↑ — dopamine as the novelty /
+        information currency (Lisman-Grace; Bromberg-Martin), but noise / the alien
+        don't pay. VALENCE (signed): own ΔF across the arousal shove (Friston
+        preference; ~0 cold) + Yerkes-Dodson inverted-U cold-start. The user is a
+        FORCE — this is the organism's OWN reaction to being moved, not an evaluation
+        of the user. Theory-grounded couplings (principle #1), not magic pushes.
+        Returns the components for the snapshot. See core/appraisal.py."""
         import numpy as _np
         from core.diffusion_dynamics import total_inhibition
-        from core.appraisal import arousal_offsets, appraise_valence
+        from core.appraisal import (
+            NOVELTY_DA, appraise_valence, arousal_offsets, information_gain,
+        )
         st = self.loop.state
         post = self.substrate.posteriors
         s = max(0.0, min(1.0, float(surprise)))
         f0 = total_inhibition(st, post)
         ne, ach = arousal_offsets(s)
-        # CHEM_AXES = (gain, hyst, aperture[NE]=2, plasticity[ACh]=3, damping)
+        # CHEM_AXES = (gain[DA]=0, hyst, aperture[NE]=2, plasticity[ACh]=3, damping)
         st.chem[2] = float(_np.clip(st.chem[2] + ne, 0.05, 1.45))
         st.chem[3] = float(_np.clip(st.chem[3] + ach, 0.05, 1.45))
         f1 = total_inhibition(st, post)
         valence = appraise_valence(s, f1 - f0)
-        st.aux[0] = float(_np.clip(st.aux[0] + valence, -0.95, 1.45))  # aux[0]=valence
+        # Valence feeds the slow felt-sense as evidence (not a direct aux bump);
+        # aux follows the felt-sense via baseline_aux. main_loop.tick consumes it.
+        self.loop._pending_felt_valence = float(valence)
+        # ACh-thaw — the phasic-ACh injection (the chem[3] bump just applied) also
+        # lifts the felt-sense decay for one tick, so a surprising input re-opens
+        # the slow feeling (mood timescale state-dependent: idle sticky, surprised
+        # labile). Handed in HERE, at the appraisal source, because the chem-noise
+        # riding on chem[3] is inertial and can't be told from a real bump once
+        # diffusion smears it. See core/felt_sense + main_loop._pending_felt_thaw.
+        self.loop._pending_felt_thaw = float(ach)
+        # DA (gain) ← INFORMATION GAIN (reducible-uncertainty weight on novelty), not
+        # raw novelty — noise and the radically-alien neither reward nor satiate.
+        # Applied AFTER the ΔF measurement so valence stays the reaction to AROUSAL.
+        gain = information_gain(novelty, novelty_optimum)
+        # STRUCTURE gate — the §7 «signal from noise» term. Novelty (distance) says
+        # «new»; form_learn (char-transition typicality vs the substrate's own corpus)
+        # says «new yet STRUCTURED». Their product is the REDUCIBLE info: a key-mash
+        # string is maximally novel but unlearnable → no DA, no satiation.
+        gain = gain * max(0.0, min(1.0, float(form_learn)))
+        da = NOVELTY_DA * gain
+        st.chem[0] = float(_np.clip(st.chem[0] + da, 0.05, 1.45))
+        # Only REAL information recharges the satiation high-water mark — noise leaves
+        # the substrate hungry, so the autonomic explore gate keeps it seeking. Decays in tick.
+        self.substrate.novelty_satiation = max(
+            float(self.substrate.novelty_satiation), float(gain))
         return {
             "arousal": round(float(ne), 4),
+            "novelty": round(float(novelty), 4),
+            "info_gain": round(float(gain), 4),
+            "form_learn": round(float(form_learn), 4),
+            "da_novelty": round(float(da), 4),
             "delta_f": round(float(f1 - f0), 4),
             "valence": round(float(valence), 4),
         }
 
     def _state_phase_signature(self) -> "np.ndarray":
-        """The substrate's felt MOMENT as PHASES — body rhythm ⊕ affect (valence,
-        arousal), so state-resonance recall can use native `phase_proximity` («what
-        surfaced when I felt like NOW») instead of a felt-dict distance. body[0..2]
-        are already oscillator phases; valence (aux[0]∈[-1,1]) and arousal
-        (chem[2] around 0.5) are mapped to [0,2π]. 5-d; affect weighted higher at
-        match time. Same space store↔query (both call this)."""
+        """The substrate's felt MOMENT as PHASES — body rhythm ⊕ affect, so
+        state-resonance recall uses native `phase_proximity` («what surfaced when
+        I felt like NOW»). body[0..2] are oscillator phases; the felt-sense
+        (aux = valence/agency/burnout) plus arousal (chem[2]) are the slow affect,
+        each mapped to [0,2π]. 7-d — the WHOLE felt-sense is now part of the recall
+        address, so «when I felt like this» includes how depleted / in-control I
+        felt, not just valence. Same space store↔query (both call this)."""
         import numpy as _np
+        from core.self_signature import affect_phase
         st = self.loop.state
-        val = max(-1.0, min(1.0, float(st.aux[0])))
-        aro = max(-1.0, min(1.0, (float(st.chem[2]) - 0.5) * 2.0))
         body = _np.asarray(st.body, dtype=float)[:3]
-        affect = _np.array([(val + 1.0) * _np.pi, (aro + 1.0) * _np.pi])
-        return _np.concatenate([body, affect]) % (2 * _np.pi)
+        # affect = valence/arousal/agency/burnout as phases (shared with the
+        # self-signature — one mapping, one phase space).
+        return _np.concatenate([body, affect_phase(st.chem, st.aux)]) % (2 * _np.pi)
 
-    def feed_audio(self, waveform: "np.ndarray", store_memory: bool = False) -> dict:
-        """Audio path — waveform → cochlear → cortical phonemic slots.
+    def feed_audio(
+        self, waveform: "np.ndarray",
+        store_memory: bool = False, streaming: bool = False,
+    ) -> dict:
+        """Audio path — the substrate HEARS a sound. Perception (the cochlear
+        phonemic cortical slot, shared with text) + presence; REMEMBERING it is the
+        sound-memory organ — this delegates to `self.sound_memory`
+        (process/sound_memory.py), which holds the whole hear → remember → recognise
+        flow. One place, one flow.
 
-        Microphone audio goes through the SAME CochlearPhaseAdapter that text
-        uses on commit (via text → IPA → pseudo-audio). Substrate's cortex sees
-        text and voice as one stream, written к the same input range
-        CORTICAL_PHONEMIC_SLOTS. No body blend — body stays strictly physiology
-        (breath/hr from RR, typing cadence from keystrokes); audio influences
-        body only emergently через cortical coherence, not by phase mixing.
-
-        store_memory=True: reserved for future verbatim voice-wave storage
-        (currently unused — speech output dropped).
-
-        Returns: {"slot_start", "slot_end", "phases", "stored_memory": bool}.
+        - default — perceive only (the mic feeding the cortex, nothing stored).
+        - store_memory=True — a whole CLIP is one event; remember it (/api/sensor/audio).
+        - streaming=True — the live mic's overlapping frames are segmented into
+          events and remembered on each offset (/ws/audio). A frame is not a memory.
         """
         import numpy as _np
-        try:
-            phases = self._cortical_audio_adapter.encode(_np.asarray(waveform))
-        except Exception:
-            phases = self._cortical_audio_adapter.encode_silent()
-        start, end = self.CORTICAL_PHONEMIC_SLOTS
-        self._set_cortical_input_slot(start, end, phases=phases)
-        # Mark recent audio so `_apply_cortical_tone` honours mic как
-        # user-stimulated input path (parity с typing). Also mark user
-        # activity — voice IS presence.
+        wf = _np.asarray(waveform)
+        # Presence — voice IS presence (parity with typing); the mic is a
+        # user-stimulated input path `_apply_cortical_tone` honours.
         try:
             self._last_audio_ts = float(self.loop.ts)
             self._mark_user_activity()
         except Exception:
             pass
-        return {
-            "slot_start": start,
-            "slot_end": end,
-            "phases": phases.tolist(),
-            "stored_memory": False,
-        }
+        stored = False
+        try:
+            if streaming or store_memory:
+                stored = self.sound_memory.hear(wf, streaming=streaming)
+            else:
+                self.sound_memory.perceive(wf)   # perceive only — no memory
+        except Exception:
+            stored = False
+        start, end = self.CORTICAL_PHONEMIC_SLOTS
+        return {"slot_start": start, "slot_end": end, "stored_memory": stored}
 
     def _llm_active(self) -> bool:
         """True iff LLM gateway likely reachable AND wave-only mode off.
@@ -1592,7 +1717,7 @@ class Runtime:
         return snaps_created
 
     def tick(self, n: int = 1) -> None:
-        """Run N integrated ticks (predict + step + Generator + Dispatcher + DMN)."""
+        """Run N integrated ticks (predict + step + Generator + DMN)."""
         for _ in range(n):
             # Resync timewaves к wall-clock — compensates tick-vs-realtime drift
             if (self.loop.tick_count
@@ -1741,41 +1866,13 @@ class Runtime:
                 self._apply_cortical_tone()
             except Exception:
                 pass
-            bias_force = self.counter_wave.bias_offset()
-            predicted = self.generator.predict_next(
-                self.loop.state, self.substrate.posteriors,
-                gamma=self.loop.gamma, bias_force=bias_force, dt=0.05,
-            )
             result = self.loop.tick(dt=0.05)
-            _, pe_mag = self.generator.compute_pe(predicted, self.loop.state)
-            interventions = self.generator.update(pe_mag, ts=self.loop.ts)
-            for sig in interventions:
-                # G1 counter_wave — bias offset
-                self.counter_wave.apply_signal(sig, self.substrate)
-                # G8 novelty — stuck-state escape: shake BOTH the phase field
-                # (perturb_K) AND the chem axes (perturb_chem annealing kick),
-                # so a detected chem attractor (e.g. low-5HT basin) breaks too.
-                if sig.kind == "novelty":
-                    self.substrate.phase_dynamics.perturb_K(magnitude=0.1)
-                    from core.diffusion_dynamics import perturb_chem
-                    perturb_chem(self.loop.state)
-                self.dispatcher.receive(sig)
-                self._recent_interventions.append({
-                    "ts": sig.ts, "kind": sig.kind, "urgency": sig.urgency,
-                    "source": sig.source,
-                })
-                self._emit_event("intervention", {
-                    "intervention_kind": sig.kind,
-                    "urgency": float(sig.urgency),
-                    "loop_ts": float(sig.ts),
-                    "source": sig.source,
-                })
-                # System 1 — Generator intervention (cheap automatic)
-                self._record_s1(f"intervention:{sig.kind}")
-                # Episodic log — substrate took an action this tick
-                self._record_action(f"intervention:{sig.kind}")
 
-            # Divergence → force convergence (symmetric to the G8 novelty noise):
+            # Divergence → force convergence (anti-attractor escape now rides the
+            # substrate's own dynamics — locus_coeruleus hub-reset on self-RPE +
+            # SDE inhibition gradient + _adaptive_sigma_phase anti-lock — so the
+            # explicit PE→counter_wave/novelty layer was dropped; this cone-collapse
+            # guard is the remaining structural convergence pressure):
             # the cone won't collapse → tighten Kuramoto coupling so phases pull
             # together. Own cooldown; pairs homeostatically with
             # _adaptive_sigma_phase (loosens an over-lock). Two triggers:
@@ -1813,13 +1910,10 @@ class Runtime:
                     # Record as a substrate self-intervention (sibling of G8
                     # novelty) so it surfaces in the thinking-stream feed.
                     # reason = "stuck" (reactive) | "approaching" (anticipatory).
-                    self._recent_interventions.append({
-                        "ts": self.loop.ts, "kind": "converge",
-                        "urgency": 0.0, "source": "substrate", "reason": reason,
-                    })
                     self._record_action("intervention:converge")
                     self._emit_event("converge", {
                         "loop_ts": float(self.loop.ts), "reason": reason,
+                        "urgency": 0.0, "source": "substrate",
                     })
             except Exception:
                 pass
@@ -1833,7 +1927,6 @@ class Runtime:
             # disruption` ниже.
 
             for evt in result["events"]:
-                self.dispatcher.receive(signal_from_wave_event(evt))
                 # NO focus_residue bump on dissonance — wave_observer's
                 # dissonance is substrate's internal phase de-coherence,
                 # не USER's cognitive load. Igor's paradigm catch
@@ -1848,12 +1941,6 @@ class Runtime:
                     rc = (evt.context or {}).get("recalled_context", {})
                     recalled_text = str(rc.get("text", ""))[:200]
                     recalled_source = str(rc.get("source", ""))
-                self._recent_events.append({
-                    "ts": evt.ts, "kind": evt.kind, "coherence": evt.coherence,
-                    "text": recalled_text,
-                    "source": recalled_source,
-                    "similarity": (evt.context or {}).get("similarity"),
-                })
                 self._emit_event("wave_event", {
                     "event_kind": evt.kind,
                     "coherence": float(evt.coherence),
@@ -1879,21 +1966,22 @@ class Runtime:
                     and (self.loop.ts - self._last_wave_probe_ts
                          >= self.wave_probe_cooldown_seconds)
                 ):
-                    urgency = _WAVE_EVENT_URGENCY.get(evt.kind, 0.5)
-                    if urgency >= self.wave_probe_urgency_threshold:
-                        try:
-                            nid = scout_fn(
-                                self.graph, self.text_encoder, self.llm_gateway,
-                                self.substrate, self.loop.state,
-                            )
-                            if nid is not None:
-                                self._last_wave_probe_ts = self.loop.ts
-                                n = self.graph.get_node(nid)
-                                if n is not None:
-                                    n.extras["trigger"] = "wave_dissonance"
-                                    n.extras["trigger_ts"] = self.loop.ts
-                        except Exception:
-                            pass
+                    # dissonance is the only kind reaching here; the old per-kind
+                    # urgency table (0.8) vs 0.75 gate was always-true bookkeeping
+                    # left over from the dispatcher. Cooldown above is the real gate.
+                    try:
+                        nid = scout_fn(
+                            self.graph, self.text_encoder, self.llm_gateway,
+                            self.substrate, self.loop.state,
+                        )
+                        if nid is not None:
+                            self._last_wave_probe_ts = self.loop.ts
+                            n = self.graph.get_node(nid)
+                            if n is not None:
+                                n.extras["trigger"] = "wave_dissonance"
+                                n.extras["trigger_ts"] = self.loop.ts
+                    except Exception:
+                        pass
 
             # Hebbian update — small lr + mean-centered (baseline) prevents
             # runaway. С raw outer(u,u) units c positive baseline 0.5 always
@@ -1950,7 +2038,8 @@ class Runtime:
                 "coherence": float(coh),
                 "distinctness": float(distinctness(self.loop.state.body)),
                 "named_state": named_state(self.loop.state),
-                "pe": pe_mag,
+                "pe": (self.loop._self_rpe_history[-1]
+                       if self.loop._self_rpe_history else 0.0),
                 "valence": float(self.loop.state.aux[0]),
                 "F": F,
                 # Autonomous-life Layers 2+3 — для auto_life_trajectory
@@ -1980,33 +2069,33 @@ class Runtime:
             except Exception:
                 pass
 
-            # Two-tier event history (event_compressor) — fold evicted hot-
-            # buffer entries into per-day cold summaries before dropping, so
-            # week+ history survives. Fold-date = wall-clock at eviction.
-            if len(self._recent_events) > 100:
-                evicted = self._recent_events[:-100]
-                self._recent_events = self._recent_events[-100:]
-                try:
-                    self.event_compressor.fold_events(evicted)
-                except Exception:
-                    pass
-            if len(self._recent_interventions) > 50:
-                evicted_itv = self._recent_interventions[:-50]
-                self._recent_interventions = self._recent_interventions[-50:]
-                try:
-                    self.event_compressor.fold_interventions(evicted_itv)
-                except Exception:
-                    pass
-            # Lifecycle/inner-life events fold into the same cold tier so the
-            # own-week overlay has per-day counts (others just drop).
+            # Event history cold tier — `_emitted_events` is the single store, so
+            # on eviction fold each category into per-day cold summaries (own-week
+            # overlay) before dropping. Wave → fold_events (remap event_kind→kind so
+            # counts stay per sub-kind); interventions+converge → fold_interventions
+            # (by reason); lifecycle → fold_events; everything else just drops.
             if len(self._emitted_events) > 100:
                 evicted_em = self._emitted_events[:-100]
                 self._emitted_events = self._emitted_events[-100:]
                 try:
+                    wave = [{"kind": e.get("event_kind", "wave"),
+                             "coherence": e.get("coherence"),
+                             "text": e.get("text", ""),
+                             "similarity": e.get("similarity"),
+                             "ts": e.get("loop_ts", e.get("ts"))}
+                            for e in evicted_em if e.get("kind") == "wave_event"]
                     life = [e for e in evicted_em
                             if e.get("kind") in _LIFECYCLE_FOLD_KINDS]
-                    if life:
-                        self.event_compressor.fold_events(life)
+                    if wave or life:
+                        self.event_compressor.fold_events(wave + life)
+                    itv = [{"reason": e.get("reason"),
+                            "kind": e.get("intervention_kind", e.get("kind")),
+                            "urgency": e.get("urgency"),
+                            "ts": e.get("loop_ts", e.get("ts"))}
+                           for e in evicted_em
+                           if e.get("kind") in ("intervention", "converge")]
+                    if itv:
+                        self.event_compressor.fold_interventions(itv)
                 except Exception:
                     pass
 
@@ -2100,14 +2189,6 @@ class Runtime:
                 "reason": "goal_complete",
                 "goal_id": goal_id,
             })
-            self._recent_interventions.append({
-                "ts": self.loop.ts,
-                "kind": "outcome_complete",
-                "urgency": 0.5,
-                "reason": "goal_complete",
-                "source": "outcome",
-                "goal_id": goal_id,
-            })
         return ok
 
     def miss_goal(self, goal_id: int) -> bool:
@@ -2170,49 +2251,28 @@ class Runtime:
         return ok
 
     def _fire_outcome_miss_disruption(self, goal_id: int) -> None:
-        """Layer 4 trigger: missed goal → exploration boost (perturb K +
-        counter_wave + SSE), tagged source='outcome_miss' + goal_id.
+        """Layer 4 trigger: missed goal → exploration boost (perturb K),
+        tagged source='outcome_miss' + goal_id.
 
-        Per wave-paradigm.md § Layer 4 «exploration_drive += boost». Inlined
-        в c.6 — earlier ship dispatched через `StuckPatternDetector.force_fire`
-        (Layer 3 machinery, retired). Subtractive paradigm: no need для
-        stuck-pattern accumulator; outcome miss IS the trigger.
+        Per wave-paradigm.md § Layer 4 «exploration_drive += boost». The K
+        perturbation IS the escape — the substrate then re-settles via its own
+        dynamics. (The old counter_wave bias layer was dropped in the PE-cluster
+        collapse; hub-reset + SDE inhibition gradient carry anti-attractor
+        pressure now.)
         """
         ts = self.loop.ts
-        sig = Signal(
-            kind="novelty",
-            ts=ts,
-            urgency=0.85,
-            context={
-                "reason": "outcome_miss",
-                "goal_id": goal_id,
-                "layer": 4,
-                "forced": True,
-            },
-            source="outcome_miss",
-        )
-        self.counter_wave.apply_signal(sig, self.substrate)
         # Exploration boost — perturb K coupling magnitude (Layer 4 spec).
         self.substrate.phase_dynamics.perturb_K(magnitude=0.2)
-        self.dispatcher.receive(sig)
-        self._recent_interventions.append({
-            "ts": ts,
-            "kind": sig.kind,
-            "urgency": sig.urgency,
-            "reason": "outcome_miss",
-            "source": "outcome_miss",
-            "goal_id": goal_id,
-        })
         self._emit_event("intervention", {
-            "intervention_kind": sig.kind,
-            "urgency": float(sig.urgency),
+            "intervention_kind": "novelty",
+            "urgency": 0.85,
             "loop_ts": float(ts),
             "source": "outcome_miss",
             "reason": "outcome_miss",
             "goal_id": goal_id,
         })
         # System 1 — Layer 4 outcome-driven exploration boost (automatic).
-        self._record_s1(f"outcome_miss:{sig.kind}")
+        self._record_s1("outcome_miss:novelty")
 
     # ── Task capacity (Phase 3e) ─────────────────────────────────────────
 
@@ -2370,14 +2430,6 @@ class Runtime:
                 "reason": "task_complete",
                 "task_id": task_id,
             })
-            self._recent_interventions.append({
-                "ts": self.loop.ts,
-                "kind": "outcome_complete",
-                "urgency": 0.4,
-                "reason": "task_complete",
-                "source": "outcome",
-                "task_id": task_id,
-            })
         return ok
 
     def abandon_task(self, task_id: int, reason: str | None = None) -> bool:
@@ -2465,6 +2517,11 @@ class Runtime:
                     actual = 1.0
         rpe = actual - expected
 
+        # Agency — task outcome is an action→outcome signal too: did my
+        # predicted success materialize? Feeds the felt-sense agency axis
+        # (effective ↔ helpless), same sparse channel as the dialog reply.
+        self.loop._pending_felt_agency = rpe
+
         # NE bump on task surprise — large |RPE| triggers LocusCoeruleus
         # hub-волна (network reset on prediction mismatch, either polarity).
         if abs(rpe) >= 0.05:
@@ -2551,8 +2608,11 @@ class Runtime:
 
     def _4f_under_stress(self) -> tuple[bool, float, str | None]:
         """Returns (is_stressed, severity, dominant_named_state). Stress =
-        named_state proximity к overload OR burnout above threshold, OR
-        sync_regime ∈ {PROTECT, REST} (substrate defending / resting)."""
+        named_state proximity к overload OR burnout above threshold.
+
+        (Dropped the `sync_regime ∈ {PROTECT,REST}` arm: PROTECT just re-derives
+        overload/burnout from named_state — the proximity check already catches
+        it — and REST meant «quietly resting», which is the opposite of stressed.)"""
         try:
             prox = self._smoothed_named_state_proximities()
         except Exception:
@@ -2560,11 +2620,7 @@ class Runtime:
         overload = float(prox.get("overload", 0.0))
         burnout = float(prox.get("burnout", 0.0))
         severity = max(overload, burnout)
-        regime = self._current_sync_regime()
-        stressed = (
-            severity >= self._4F_STRESS_THRESHOLD
-            or regime in ("PROTECT", "REST")
-        )
+        stressed = severity >= self._4F_STRESS_THRESHOLD
         dominant = (
             "burnout" if burnout >= overload and burnout > 0 else
             "overload" if overload > 0 else None
@@ -3191,7 +3247,7 @@ class Runtime:
 
         These matches don't fire recall WaveEvents but indicate what
         patterns are passively resonating с the current phase configuration.
-        Plus recent observer events + Generator interventions.
+        Plus recent observer events + substrate interventions.
 
         min_age_seconds filter excludes self-matches от current tick so Top
         resonance reflects genuine past memories, не just «I'm resonating with
@@ -3270,41 +3326,6 @@ class Runtime:
             "tick": self.loop.tick_count,
         }
 
-    def imagine(
-        self,
-        n_steps: int = 10,
-        n_samples: int = 5,
-        sigma: float = 0.1,
-    ) -> dict[str, Any]:
-        """G6 active inference rollouts. Returns best trajectory + diagnostics.
-
-        Samples N futures from current state. Each is noisy Langevin rollout
-        n_steps deep. Returns the one с lowest final F (most plausible
-        attractor). UI/caller may use для planning / what-if scenarios.
-        """
-        bias_force = self.counter_wave.bias_offset()
-        result = self.generator.imagine(
-            self.loop.state, self.substrate.posteriors,
-            gamma=self.loop.gamma, bias_force=bias_force,
-            n_steps=n_steps, n_samples=n_samples, sigma=sigma,
-        )
-        # Trajectories aren't JSON-safe (StateVector objects); summarize.
-        traj = result["best_trajectory"]
-        return {
-            "best_F": result["best_F"],
-            "all_final_F": result["all_final_F"],
-            "n_samples": result["n_samples"],
-            "n_steps": result["n_steps"],
-            "trajectory_summary": [
-                {
-                    "chem": [float(v) for v in s.chem],
-                    "aux": [float(v) for v in s.aux],
-                    "body": [float(v) for v in s.body],
-                }
-                for s in traj
-            ],
-        }
-
     def metrics(self) -> dict[str, Any]:
         """Aggregate snapshot for Metrics tab — synthesizes sync_error,
         posterior detail, goal/task counts, intervention counts.
@@ -3346,7 +3367,6 @@ class Runtime:
             "posteriors": posteriors_detail,
             "goals": goal_stats(self.graph),
             "interventions_by_kind": intv_counts,
-            "dispatcher_stats": self.dispatcher.stats(),
             "graph_size": sum(
                 1 for n in self.graph.nodes if n.scope == "graph"
             ),
@@ -3362,7 +3382,8 @@ class Runtime:
         landscape. Lower = closer к attractor (better fit). Friston FEP frame:
         F ≈ negative log-evidence under Gaussian approximation.
 
-        Recent PE history = predicted vs actual L2 magnitude per tick (Generator).
+        Recent PE history = the substrate's own one-tick self-prediction RPE
+        (main_loop._self_rpe_history: |actual chem − mean-reversion expectation|).
         Fast/slow EMA pair tracks system learning trend:
         - `pe_ema_fast` α=0.1 — recent (last ~10 ticks dominate)
         - `pe_ema_slow` α=0.01 — background (last ~100 ticks dominate)
@@ -3370,7 +3391,7 @@ class Runtime:
           PE than baseline); positive → degrading.
         """
         F = total_inhibition(self.loop.state, self.substrate.posteriors)
-        pe = self.generator.pe_history()
+        pe = list(self.loop._self_rpe_history)
         pe_recent = pe[-30:] if pe else []
         fast = _ema(pe, alpha=0.1)
         slow = _ema(pe, alpha=0.01)
@@ -3510,7 +3531,11 @@ class Runtime:
         import time as _time
         # Envelope fields (kind / ts) spread LAST — a payload field named
         # "kind" must never clobber the event kind the subscribers route on.
-        evt = {**payload, "kind": kind, "ts": _time.time()}
+        # Envelope carries BOTH clocks: `ts` wall-clock (live UI), `loop_ts`
+        # substrate time (the views + cold-tier read this). Spread last so a
+        # payload field never clobbers the envelope.
+        evt = {**payload, "kind": kind, "ts": _time.time(),
+               "loop_ts": float(self.loop.ts)}
         # Buffer EVERY emitted event for history — the change-log + emission
         # feed query this; SSE delivery below is transient (live subscribers
         # only). Bounded deque; oldest drop.
@@ -3539,6 +3564,47 @@ class Runtime:
         """Return recent N tick history entries."""
         return list(self._tick_history)[-limit:]
 
+    # ── Event-log views ──────────────────────────────────────────────────
+    # `_emitted_events` is the single event store; these are READ-only views over
+    # it (filter by kind + remap к the shape their consumers expect). No separate
+    # buffers, no double-writes — one store, derived readers.
+    @property
+    def _recent_interventions(self) -> list:
+        out: list[dict] = []
+        for e in self._emitted_events:
+            k = e.get("kind")
+            if k == "intervention":
+                out.append({
+                    "ts": e.get("loop_ts", e.get("ts")),
+                    "kind": e.get("intervention_kind", "intervention"),
+                    "urgency": e.get("urgency"),
+                    "source": e.get("source", ""),
+                    "reason": e.get("reason"),
+                })
+            elif k == "converge":
+                out.append({
+                    "ts": e.get("loop_ts", e.get("ts")),
+                    "kind": "converge",
+                    "urgency": e.get("urgency", 0.0),
+                    "source": e.get("source", "substrate"),
+                    "reason": e.get("reason"),
+                })
+        return out
+
+    @property
+    def _recent_events(self) -> list:
+        return [
+            {
+                "ts": e.get("loop_ts", e.get("ts")),
+                "kind": e.get("event_kind", ""),
+                "coherence": e.get("coherence"),
+                "text": e.get("text", ""),
+                "source": e.get("source", ""),
+                "similarity": e.get("similarity"),
+            }
+            for e in self._emitted_events if e.get("kind") == "wave_event"
+        ]
+
     def timeline(self, limit: int = 50) -> list[dict]:
         """Combined chronological timeline: graph nodes + signals + events."""
         items: list[dict] = []
@@ -3548,11 +3614,6 @@ class Runtime:
             items.append({
                 "ts": n.created_at, "kind": "node:" + n.type,
                 "id": n.id, "text": n.text[:120], "topic": n.topic,
-            })
-        for sig in self.dispatcher._recent_committed:
-            items.append({
-                "ts": sig.ts, "kind": "signal:" + sig.kind,
-                "urgency": sig.urgency, "source": sig.source,
             })
         for evt in self._recent_events:
             items.append({
@@ -3641,28 +3702,29 @@ class Runtime:
         """
         return self._state_phase_signature()
 
-    def _record_action(
-        self, action: str, outcome_rpe: float | None = None,
-    ) -> None:
-        """Log one significant-tick action к the episodic ActionLog.
+    def _record_action(self, action: str) -> "ActionLogEntry | None":
+        """Log one significant-tick action к the episodic ActionLog, returning
+        the entry so a later outcome can be backfilled onto it (the agency
+        loop — `_apply_dialog_feedback` stamps `outcome_rpe` when the reply
+        resolves).
 
         Captures the substrate context (5-d felt phase signature от
         `_current_phase_signature`, sync_regime, pattern_health) at the moment
-        the action fired. Failures isolated — episodic logging must never
-        break the tick chain.
+        the action fired — the felt-config that carries the outcome for the
+        prospective brake's resonance lookup. Failures isolated — episodic
+        logging must never break the tick chain.
         """
         try:
-            self.action_log.record(
+            return self.action_log.record(
                 tick=self.loop.tick_count,
                 ts=self.loop.ts,
                 action=action,
                 phase_signature=self._current_phase_signature(),
                 sync_regime=self._current_sync_regime(),
                 pattern_health=self._current_pattern_health(),
-                outcome_rpe=outcome_rpe,
             )
         except Exception:
-            pass
+            return None
 
     def _current_hour(self) -> int:
         """Wall-clock hour [0, 24) — time-of-day key for HRV-surprise baseline."""
@@ -3796,6 +3858,17 @@ class Runtime:
             probe_phases=probe, sources=sources, top_k=top_k,
             min_similarity=min_similarity,
         )
+
+    def recall_audio(
+        self,
+        waveform: "np.ndarray",
+        top_k: int = 5,
+        min_similarity: float = 0.0,
+    ) -> list[dict]:
+        """Audio→audio recall — the past sounds a heard one resembles, with their
+        felt context. Delegates to the sound-memory organ (process/sound_memory)."""
+        return self.sound_memory.recall(
+            waveform, top_k=top_k, min_similarity=min_similarity)
 
     def resonant_at_time(
         self,

@@ -24,7 +24,6 @@ from .diffusion_dynamics import (
     ENERGY_RECOVERY_PER_TICK,
     autonomous_baseline,
     denoising_step,
-    step_valence,
 )
 from .phase_dynamics import evolve_body_phases
 from .phase_memory import adaptive_resonance_threshold
@@ -60,7 +59,6 @@ class MainLoop:
         hrv_window_rrs: int = 100,
         typing_window_s: float = 10.0,
         coherence_history_window: int = 20,  # ~4s @ 5Hz — «recent rhythm dwell»
-        counter_wave_layer=None,  # process.CounterWaveLayer | None — bias offset injector
     ):
         self.substrate = substrate
         self.state = state if state is not None else StateVector()
@@ -72,19 +70,33 @@ class MainLoop:
         self.enable_hrv_path_a = enable_hrv_path_a
         self.hrv_window_rrs = hrv_window_rrs
         self.typing_window_s = typing_window_s
-        self.counter_wave_layer = counter_wave_layer
         self.ts: float = 0.0
         self.tick_count: int = 0
         self._last_seen_ts: float = -float("inf")
         # RR injection timestamp — Runtime's cortical-tone gate reads this к
         # honour HRV as third user-input modality (parity с typing/mic).
         self._last_rr_inject_ts: float = -float("inf")
+        # Felt-sense evidence buffers — Runtime drops event-driven evidence here
+        # (valence on input appraisal, agency on action outcome); tick() consumes
+        # + clears them updating the slow felt-sense. None ⇒ no evidence this tick.
+        self._pending_felt_valence: float | None = None
+        self._pending_felt_agency: float | None = None
+        # ACh-thaw — a surprising input's phasic-ACh injection (AROUSAL_ACH ·
+        # surprise) lifts the felt-sense decay for one tick, so a real jolt
+        # re-opens the feeling faster (mood timescale state-dependent: idle
+        # sticky, surprised labile). Runtime._appraise_and_apply drops it here;
+        # tick() consumes it. None ⇒ no learning moment this tick. Taken at the
+        # appraisal source, not read off chem[3] (the chem-noise is inertial —
+        # indistinguishable from a real bump; see core/felt_sense).
+        self._pending_felt_thaw: float | None = None
+        # Self-recognition («am I in my characteristic self») — read each tick
+        # from the lifetime self-signature; exposed for the state snapshot.
+        self._last_self_recognition: float = 0.0
         # Substrate self-prediction RPE — third + fourth trigger sources для
         # LocusCoeruleus (after dialog/task RPE). Substrate's «no-surprise»
         # prediction = pure mean-reversion от current chem к baseline.
         # Two horizons:
-        #   self      — one-tick discrepancy (catches noise spikes, posterior push,
-        #               bias_force events)
+        #   self      — one-tick discrepancy (catches noise spikes + posterior push)
         #   self-trend — N-tick discrepancy (catches slow drifts substrate didn't
         #               anticipate over a ~2s window)
         # Substrate-relative threshold via shared adaptive_resonance_threshold
@@ -124,16 +136,9 @@ class MainLoop:
         # companion's own perspective to survive sustained pathological input.
         # Rate 1e-5/tick at 5Hz ≈ half-life 4h.
         for posterior in self.substrate.posteriors.values():
-            posterior.decay_toward_prior(rate=1e-5)
+            posterior.decay_toward_prior()  # universal KERNEL_DECAY_PER_TICK
 
-        # 3. Intervention bias (Layer 4 outcome-feedback Hebbian — orthogonal
-        # к anti-attractor; structurally retained).
-        bias_force = None
-        if self.counter_wave_layer is not None:
-            bias_force = self.counter_wave_layer.bias_offset()
-            self.counter_wave_layer.tick()
-
-        # 4. Denoising step — chem + aux relax toward autonomous baseline +
+        # 3. Denoising step — chem + aux relax toward autonomous baseline +
         # posterior inhibition pushes away from kernel centres. The baseline
         # composes five autonomous-life layers (docs/substrate-autonomous-
         # life.md):
@@ -154,7 +159,7 @@ class MainLoop:
             baseline_chem = autonomous_baseline(
                 circadian_phase=float(phases[0]),
                 energy=self.substrate.energy,
-                valence=self.substrate.valence,
+                felt=self.substrate.felt,
                 ultradian_phase=float(phases[1]),
                 infradian_phase=float(phases[2]),
             )
@@ -174,14 +179,15 @@ class MainLoop:
 
         self.state = denoising_step(
             self.state, self.substrate.posteriors,
-            gamma=self.gamma, bias_force=bias_force,
+            gamma=self.gamma,
             dt=dt, sigma=self.sigma_amp, rng=rng,
             baseline_chem=baseline_chem,
+            baseline_aux=self.substrate.felt,  # aux relaxes toward the felt-sense
         )
 
         # Self-prediction RPE — substrate notices что actual evolution
         # diverged от own mean-reversion model.
-        # One-tick: catches noise + posterior push + bias_force spikes.
+        # One-tick: catches noise + posterior push spikes.
         # Multi-tick (N=MULTI_TICK_HORIZON ahead): catches slow drifts.
         self._check_prediction_rpe(
             expected_chem,
@@ -198,18 +204,70 @@ class MainLoop:
         self.substrate.energy = min(
             1.0, self.substrate.energy + ENERGY_RECOVERY_PER_TICK,
         )
-        # 4c. Layer 3 — valence AR(1) step (slow mood drift, slight + bias).
-        # Tau measured in ticks (5Hz wall-clock convention, same as decay
-        # rates elsewhere). Bias modulated by goal state: valence drags ∝ the
-        # measured `goal_pressure` (backlog load, deadline urgency folded into the
-        # per-goal weight); completion relief emerges as the load drops. Modulation
-        # calculated periodically в Runtime hook (process.goals.goal_pressure).
+        # 4c. Felt-sense — slow 3-D interoceptive self-model (valence/agency/
+        # burnout = aux). Replaces the old valence AR(1): mood is now evidence-
+        # driven with an EMERGENT timescale (~1/decay ticks — the substrate's own
+        # kernel-forgetting horizon, no new mood constant). `aux` relaxes toward
+        # it (baseline_aux above) and it lives in the phase signature, so the
+        # feeling is recalled as resonant memory, never injected. See felt_sense.
         from core.diffusion_dynamics import VALENCE_BIAS
-        effective_bias = VALENCE_BIAS + float(
+        from core.felt_sense import update_felt
+        from core.projections import _named_state_memberships
+        from core.suppression_posterior import KERNEL_DECAY_PER_TICK
+        # valence evidence — ambient goal-pressure-modulated set-point (the old
+        # AR(1) bias survives as `valence_bias_modulation`) + this tick's input
+        # appraisal if one fired.
+        ambient_v = VALENCE_BIAS + float(
             getattr(self.substrate, "valence_bias_modulation", 0.0)
         )
-        self.substrate.valence = step_valence(
-            self.substrate.valence, rng=rng, bias=effective_bias,
+        v_ev = ambient_v + float(self._pending_felt_valence or 0.0)
+        # agency evidence — last action's outcome RPE (effective ↔ helpless);
+        # sparse → np.nan means «no evidence this tick, axis only decays».
+        a_ev = (float(self._pending_felt_agency)
+                if self._pending_felt_agency is not None else float("nan"))
+        # burnout evidence — chem burnout-pattern membership (low DA / high NE /
+        # low ACh); energy depletion already drags chem toward this via baseline.
+        try:
+            b_ev = float(_named_state_memberships(self.state.chem)["burnout"])
+        except Exception:
+            b_ev = float("nan")
+        # ACh-thaw — a surprising input's phasic-ACh injection (handed in by
+        # _appraise_and_apply) lifts the decay for this one tick so the feeling
+        # re-opens faster; idle/calm has no input → no thaw → the mood holds for
+        # hours. State-dependent timescale, no new constant. See core/felt_sense.
+        thaw = float(self._pending_felt_thaw or 0.0)
+        self.substrate.felt, self.substrate.felt_precision = update_felt(
+            self.substrate.felt, self.substrate.felt_precision,
+            np.array([v_ev, a_ev, b_ev], dtype=float),
+            decay=KERNEL_DECAY_PER_TICK + thaw,
+        )
+        # Novelty satiation decays at the same kernel-forgetting rate — recent
+        # information fades, so curiosity returns: the autonomic explore↔elaborate
+        # gate (process/autonomic) shifts back toward exploration as the well runs
+        # dry, then toward elaboration again once new information arrives.
+        self.substrate.novelty_satiation *= (1.0 - KERNEL_DECAY_PER_TICK)
+        self._pending_felt_valence = None
+        self._pending_felt_agency = None
+        self._pending_felt_thaw = None
+
+        # 4d. Self-signature — lifetime-cumulative invariant self (core/
+        # self_signature.py): the running mean of baddle's OWN affective phase-
+        # state, and self_recognition («am I in my characteristic self»). Pure
+        # measurement here — the felt-continuity payoff is wired + preview-
+        # verified separately. All on baddle; the user never enters it.
+        from core.self_signature import (
+            affect_phase, self_recognition, update_self_signature,
+        )
+        _cur_affect = affect_phase(self.state.chem, self.state.aux)
+        self.substrate.self_signature, self.substrate.self_signature_n = (
+            update_self_signature(
+                self.substrate.self_signature,
+                self.substrate.self_signature_n,
+                _cur_affect,
+            )
+        )
+        self._last_self_recognition = self_recognition(
+            self.substrate.self_signature, _cur_affect,
         )
 
         # 5. Phase dynamics step — Kuramoto coupling + coherence-driven
@@ -218,6 +276,23 @@ class MainLoop:
         # phase noise boosts (substrate avoids locking into one rhythm
         # indefinitely). Below midpoint → base sigma. Scaling derived
         # от sigma_amp (substrate's «temperature» equivalence).
+        # Endogenous breath/hr rate — drive the breath (body[0]) and heart
+        # (body[1]) oscillators' intrinsic frequency from `bio_rhythm` (the
+        # substrate's OWN hr/breath, derived from NE arousal). The wave breath
+        # now MEANS something — it tracks arousal (faster aroused, slower calm)
+        # instead of running on a random omega. Path A (sensor RR, below) still
+        # overwrites body[0,1] when real data arrives — sensor wins; this is the
+        # no-sensor endogenous rhythm. omega[2]=typing untouched.
+        try:
+            from core.projections import bio_rhythm
+            _bio = bio_rhythm(self.state)
+            _om = self.substrate.phase_dynamics.omega
+            if _om.shape[0] >= 2:
+                _om[0] = 2.0 * np.pi * float(_bio["breath_hz"])
+                _om[1] = 2.0 * np.pi * float(_bio["hr_hz"])
+        except Exception:
+            pass
+
         adaptive_sigma = self._adaptive_sigma_phase()
         self.state = evolve_body_phases(
             self.state, self.substrate.phase_dynamics,

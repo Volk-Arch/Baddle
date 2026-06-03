@@ -1,6 +1,6 @@
 """Wave-driven graph development — substrate's autonomous association loop.
 
-Companion к `process.curiosity` (explore drive from posterior variance):
+Companion к `process.scout` (explore drive from posterior variance):
 this hook closes a different loop — **substrate's current state pulls
 relevant past content**. Not «I'm uncertain», but «what does this mood
 remind me of».
@@ -15,7 +15,7 @@ Pipeline per fire:
   4. Each fire generates 1-N new nodes — substrate's «associative chain»
      growing organically without user prompt
 
-Differs от `curiosity.maybe_scout`:
+Differs от `scout.maybe_scout`:
   - Scout fires when variance high (uncertainty pressure)
   - Wave_search fires when phase memory has resonant content to elaborate
   - Both gentle autonomic, separate cooldowns, mutually exclusive triggers
@@ -80,9 +80,10 @@ def maybe_wave_search(rt: "Runtime") -> None:
     bias = behaviour_bias(rt)
     now = rt.loop.ts
 
-    # Idle gate — let user finish typing / interacting
-    idle = rt.curiosity.idle_seconds(now)
-    if idle < rt.wave_search_idle_threshold_seconds:
+    # Idle gate — let user finish typing / interacting. Wall-clock presence
+    # (unified _last_user_activity_ts) now honours chat + audio + typing,
+    # not just chat as the old curiosity clock did.
+    if rt._user_present(window=rt.wave_search_idle_threshold_seconds):
         return
 
     # PhaseMemory empty → nothing к resonate с
@@ -118,7 +119,7 @@ def maybe_wave_search(rt: "Runtime") -> None:
         if cand is None:
             continue
         kind = (h.get("kind") or "").lower()
-        if kind in ("baddle_response", "wave_response", "signal"):
+        if kind in ("baddle_response", "wave_response"):
             continue
         candidates.append((int(cand), float(h.get("similarity", 0.0))))
     if not candidates:

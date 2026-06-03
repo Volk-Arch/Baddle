@@ -20,7 +20,7 @@ import datetime as _dt
 import logging
 from typing import Optional
 
-from memory.graph import ActionGraph
+from memory.graph import ActionGraph, confidence_to_alpha_beta
 
 log = logging.getLogger(__name__)
 
@@ -67,13 +67,6 @@ PROTECTOR_RELATIONS = frozenset({
     "subgoal_of",
 })
 """Relations that, when from a PROTECTOR_TYPES source, shield target."""
-
-
-# Signal-event log — short retention (UI timeline only), not semantic memory.
-# Kept as а small absolute window because signal nodes don't participate в
-# the relative-confidence cycle (no use, no replay, just timeline ledger).
-# Operational constraint (UI buffer), not paradigm.
-SIGNAL_MAX_AGE_DAYS = 7.0
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────
@@ -125,6 +118,11 @@ CIRCADIAN_HOURS: float = 24.0
 """REM cycle period (biological circadian). Pruning window — nodes not
 touched в last CIRCADIAN_HOURS counted as «didn't survive this cycle».
 Hours, not days; substrate's natural rhythm, не magic constant."""
+
+
+# A node's Beta evidence at birth (`confidence_to_alpha_beta` default = 5.0). Work
+# that never examined a node leaves it here; «examined» = its total grew past birth.
+_BIRTH_EVIDENCE = sum(confidence_to_alpha_beta(0.5))
 
 
 def consolidate_content_graph(
@@ -190,7 +188,15 @@ def consolidate_content_graph(
 
     candidates: list[int] = []
     for node in active:
-        if int(node.replay_touches) >= median:
+        # Survives on ANY signal of worth: EXAMINED (work grew its Beta evidence
+        # past birth → a settled belief / answer, not raw scaffolding), USED
+        # (replay_touches at/above the active median, when replay actually happened),
+        # or RECENT (touched this circadian cycle). Only pure scratch — unexamined,
+        # unused AND stale — fades. (Was: replay_touches ≥ median alone — toothless
+        # before anything's replayed, since median 0 kept the whole 0.5-soup.)
+        examined = (float(node.alpha) + float(node.beta)) > _BIRTH_EVIDENCE + 0.5
+        used = int(node.replay_touches) > 0  # replayed at all = the substrate returned to it
+        if examined or used:
             continue
         ts = _parse_iso(node.last_accessed or node.created_at)
         if ts is None or ts >= cutoff:
@@ -229,45 +235,6 @@ def consolidate_content_graph(
     }
 
 
-# ── Signal-event log prune ────────────────────────────────────────────────
-
-
-def prune_signal_nodes(
-    graph: ActionGraph,
-    max_age_days: float = SIGNAL_MAX_AGE_DAYS,
-    dry_run: bool = False,
-) -> dict:
-    """Soft-delete signal-event nodes (type='signal') older than max_age_days.
-
-    Event-log (timeline ledger), не контент: short retention without
-    confidence/protection checks. Recent signals stay для timeline; older
-    archived. Operational UI constraint, not paradigm primitive.
-    """
-    candidates: list[int] = []
-    for node in graph.nodes:
-        if node.scope == "deleted" or node.type != "signal":
-            continue
-        age = _age_days(node.last_accessed or node.created_at)
-        if age is None or age < max_age_days:
-            continue
-        candidates.append(node.id)
-
-    if not dry_run:
-        for nid in candidates:
-            graph.delete_node(nid)
-        if candidates:
-            log.info(
-                "[pruning] signal-log pruned %d nodes (>%.0fd)",
-                len(candidates), max_age_days,
-            )
-
-    return {
-        "removed": 0 if dry_run else len(candidates),
-        "candidates": candidates,
-        "dry_run": dry_run,
-    }
-
-
 # ── Combined entry ────────────────────────────────────────────────────────
 
 
@@ -276,9 +243,8 @@ def consolidate_all(
     cycle_hours: float = CIRCADIAN_HOURS,
     dry_run: bool = False,
 ) -> dict:
-    """REM-cycle pruning step. Relative prune + signal-log cleanup."""
+    """REM-cycle pruning step. Relative (substrate-balanced) prune."""
     prune = consolidate_content_graph(
         graph, cycle_hours=cycle_hours, dry_run=dry_run,
     )
-    signals = prune_signal_nodes(graph, dry_run=dry_run)
-    return {"prune": prune, "signals": signals, "dry_run": dry_run}
+    return {"prune": prune, "dry_run": dry_run}

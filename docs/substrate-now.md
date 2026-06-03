@@ -79,8 +79,8 @@ du/dt = (baseline - u) · γ  -  ∇i_θ(u)  +  bias_force  +  σ · dW
   (composite, see § 3a). γ = 0.5 (mean reversion ~2 sec @ 5Hz tick).
 - **`∇i_θ(u)`** — inhibition gradient от kernel bank. Pushes state
   AWAY от kernel centres (anti-attractor structural).
-- **`bias_force`** — external nudge (counter_wave Layer 4 intervention).
-  Usually zero.
+- **`bias_force`** — optional external nudge term (general SDE input; no
+  live caller after the PE-cluster collapse). Usually zero.
 - **`σ · dW`** — exploration noise (Euler-Maruyama). σ = 0.02.
 
 **Chem clamp:** `[0.05, 1.45]` interior margin (was `[0, 1.5]`).
@@ -416,12 +416,15 @@ V2 has structural property:
   kernel-rich regions.
 - **Saturating weights** ≤ 1.0 — kernel banks can't accumulate
   unbounded force.
-- **Layer 4 outcome feedback retained** — counter_wave still fires
-  on sustained PE (G1) and goal miss (`_fire_outcome_miss_disruption`)
-  for exploration boost.
+- **locus_coeruleus hub-reset** — NE-modulated phasic reset on self-RPE
+  outliers dissolves a locked Kuramoto cluster (the active escape).
+- **Layer 4 outcome feedback** — a missed goal fires `perturb_K`
+  (`_fire_outcome_miss_disruption`) for an exploration boost.
 
 Layer 3 (StuckPatternDetector) deleted — 451 LOC machinery redundant
-under subtractive frame.
+under subtractive frame. The PE→counter_wave/novelty layer (Generator +
+CounterWaveLayer) followed it out: self-RPE → hub-reset + the SDE
+inhibition gradient already carry detection + escape.
 
 ---
 
@@ -620,8 +623,7 @@ similarity matching.
   `pattern_health`, `q_factor`, `capacity_pressure` (per-contour).
 - **State**: chem 5-vec labeled, activity_zone, frequency_regime,
   cortical (coh + active_units), clock.
-- **Activity**: recent events / interventions, curiosity (compact),
-  antenna observations.
+- **Activity**: recent events / interventions, antenna observations.
 - **Detail** (collapsed): posteriors raw, spectral (FFT lens), syndrome
   proximities, hrv_bands, subsystem counts, etc.
 

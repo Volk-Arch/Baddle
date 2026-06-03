@@ -12,8 +12,10 @@ from __future__ import annotations
 import json
 import os
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+
+import numpy as np
 
 from .cortical_resonator import CorticalResonator
 from .couplings import CouplingMatrix
@@ -22,12 +24,12 @@ from .phase_dynamics import PhaseDynamics
 from .phase_memory import PhaseMemory
 from .posteriors import make_default_posteriors
 from .state_vector import StateVector
-from .suppression_posterior import SuppressionPosterior
+from .suppression_posterior import CLT_MIN_EVIDENCE, SuppressionPosterior
 from .timewaves import TimeWaves
 from .wave_observer import WaveObserver
 
 
-SOUL_VERSION = "0.8"  # bumped — LocusCoeruleus pacemaker layer added
+SOUL_VERSION = "0.10"  # bumped — self-signature (lifetime invariant self) added
 
 
 @dataclass
@@ -45,11 +47,34 @@ class Substrate:
     # Autonomous-life scalars (Layers 2 + 3 от docs/substrate-autonomous-life.md).
     # Slow-evolving substrate state — persisted с the soul. `energy` depletes
     # за LLM calls (push at LLMGateway.chat), recovers idle (per-tick в
-    # MainLoop.tick). `valence` does an AR(1) random walk c slight + bias —
-    # substrate's «mood weather», ~30min autocorrelation. Both modulate
-    # baseline_chem via diffusion_dynamics.autonomous_baseline().
+    # MainLoop.tick). The felt-sense (`felt`, 3-D) is the slow interoceptive
+    # baseline `aux` relaxes toward — evidence-driven, emergent timescale
+    # (subsumes the old valence AR(1) walk; felt[0] IS valence). energy + felt
+    # both modulate baseline_chem via diffusion_dynamics.autonomous_baseline().
     energy: float = 1.0
-    valence: float = 0.0
+    # Novelty satiation ∈ [0,1] — recent-information high-water mark (charged by
+    # input + scout INFORMATION-gain, decays at the kernel-forgetting rate ~hours).
+    # It GATES the autonomic explore↔elaborate balance: satiated → trust the
+    # coherence route; starved (decayed low) → exploration overrides (go seek when
+    # the information's run dry — the dark-room antidote). See process/autonomic.
+    novelty_satiation: float = 0.0
+    # Felt-sense — slow 3-D interoceptive self-model: felt[0] valence, felt[1]
+    # agency, felt[2] burnout. `felt_precision` = accumulated evidence (inertia)
+    # per axis → the emergent stickiness. See core/felt_sense.py.
+    felt: np.ndarray = field(default_factory=lambda: np.zeros(3))
+    # Init precision = CLT_MIN_EVIDENCE (existing constant, not a new knob): the
+    # substrate starts with prior-level confidence in a neutral feeling, so no
+    # single early sample can spike it — inertia then GROWS with experience.
+    felt_precision: np.ndarray = field(
+        default_factory=lambda: np.full(3, float(CLT_MIN_EVIDENCE))
+    )
+    # Self-signature — lifetime-cumulative invariant self (core/self_signature.py):
+    # the 4-d affective phase-state baddle characteristically occupies. NO decay —
+    # the cumulative mean IS the invariant identity («я существую»), distinct from
+    # the ~4h-decaying felt-sense (mood). All computed on baddle; the user never
+    # enters it. `self_signature_n` = observation count (the running-mean gain).
+    self_signature: np.ndarray = field(default_factory=lambda: np.zeros(4))
+    self_signature_n: float = 0.0
     # Biological RPE — task outcome's prediction error pushes chem[0]
     # (DA gain), not a separate scalar. Substrate's chem[1] (5HT hyst)
     # IS the «expected confidence» — read it от state.chem[1]. After
@@ -85,6 +110,16 @@ class Substrate:
     # Igor 2026-05-28: «может ему не говорить вообще о состоянии, а только
     # управлять параметрами».
     surface_state_to_llm: bool = False
+
+    @property
+    def valence(self) -> float:
+        """Hedonic tone = felt-sense valence axis (felt[0]). Read/write alias so
+        existing readers (state_snapshot, autonomous_baseline) need no change."""
+        return float(self.felt[0])
+
+    @valence.setter
+    def valence(self, v: float) -> None:
+        self.felt[0] = float(v)
 
     @classmethod
     def fresh(
@@ -137,7 +172,11 @@ class Substrate:
             "cortical_resonator": self.cortical_resonator.to_dict(),
             "locus_coeruleus": self.locus_coeruleus.to_dict(),
             "energy": self.energy,
-            "valence": self.valence,
+            "novelty_satiation": float(self.novelty_satiation),
+            "felt": self.felt.tolist(),
+            "felt_precision": self.felt_precision.tolist(),
+            "self_signature": self.self_signature.tolist(),
+            "self_signature_n": float(self.self_signature_n),
             "assertiveness": self.assertiveness,
             "surface_state_to_llm": self.surface_state_to_llm,
         }
@@ -168,7 +207,16 @@ class Substrate:
             cortical_resonator=CorticalResonator.from_dict(d["cortical_resonator"]),
             locus_coeruleus=LocusCoeruleus.from_dict(d["locus_coeruleus"]),
             energy=float(d.get("energy", 1.0)),
-            valence=float(d.get("valence", 0.0)),
+            novelty_satiation=float(d.get("novelty_satiation", 0.0)),
+            felt=np.asarray(d.get("felt", [0.0, 0.0, 0.0]), dtype=float),
+            felt_precision=np.asarray(
+                d.get("felt_precision", [float(CLT_MIN_EVIDENCE)] * 3),
+                dtype=float,
+            ),
+            self_signature=np.asarray(
+                d.get("self_signature", [0.0, 0.0, 0.0, 0.0]), dtype=float,
+            ),
+            self_signature_n=float(d.get("self_signature_n", 0.0)),
             assertiveness=float(d.get("assertiveness", 0.5)),
             surface_state_to_llm=bool(d.get("surface_state_to_llm", False)),
         )

@@ -9,3 +9,11 @@ numpy>=1.20
 # False с warning. См. src/sensors/polar_reader.py.
 bleak>=0.20
 bleakheart>=0.1
+
+# Optional — text→phonemic cortical channel: text is synthesised к pseudo-audio
+# и прогоняется через тот же cochlear adapter, что и микрофон. Без него этот
+# канал молчит (нули) — субстрат всё равно работает, но S1 «слеп» к форме текста
+# (input surprise по фонемике ≡ 0). Нужен ТАКЖЕ системный espeak-ng бинарь
+# (Windows: «eSpeak NG»; Linux: `apt install espeak-ng`). См.
+# adapters/phase_text_phonemic.py.
+phonemizer>=3.0

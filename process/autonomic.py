@@ -1,10 +1,12 @@
 """Autonomic drives — substrate's background cognition, urge-dispatched.
 
-Each tick computes every drive's chem-derived URGE (want-к-fire score ∈ [0, 1])
-and fires the HIGHEST-urge drive if it crosses substrate's action threshold
-(also chem-derived). One drive fires per tick max. No per-drive interval
-timers or cooldown clocks — substrate's nervous system decides when к do
-what, через its own chem state.
+Each tick computes every drive's URGE (want-к-fire score ∈ [0, 1]) from the
+substrate's chem axes AND its body coherence — coherence routes explore-vs-
+elaborate (incoherent → scout / idea_pool; coherent → wave_search / analogy),
+so co-motivated drives no longer tie — and fires the HIGHEST-urge drive if it
+crosses substrate's action threshold (chem-derived). One drive fires per tick
+max. No per-drive interval timers or cooldown clocks — substrate's nervous
+system decides when к do what, через its own state.
 
 Behavioural gain: tired substrate sleeps when tired (high REM-urge от
 1−energy), не «timer fired at 4am». Curious substrate scouts when curious
@@ -62,38 +64,70 @@ class Drive:
 _DRIVES: "list[Drive] | None" = None
 
 
-def _urge_scout(rt: "Runtime") -> float:
-    """Curiosity drive — DA (motivation) directly. High DA → urge к explore."""
+def _coherence(rt: "Runtime") -> float:
+    """Substrate's current body coherence (Kuramoto order param ∈ [0, 1]) — the
+    routing signal between explore (incoherent: searching, no pattern holds →
+    probe outward) and elaborate (coherent: a resonance has settled → build on
+    it). Names the distinction the four urges below used к share blindly. 0.5
+    before any observation."""
     try:
-        return float(rt.loop.state.chem[0])
+        h = rt.substrate.wave_observer._coh_history
+        return float(h[-1]) if h else 0.5
+    except Exception:
+        return 0.5
+
+
+def _satiation(rt: "Runtime") -> float:
+    """Novelty satiation ∈ [0,1] — recent-information high-water mark (decays over
+    hours, core/soul.py). It GATES the explore↔elaborate balance below: satiated →
+    trust the coherence route; STARVED (decayed low) → exploration overrides it, so
+    a bored-but-settled substrate still goes seeking (the dark-room antidote — the
+    information deficit IS the drive, Aston-Jones explore mode in the urge balance).
+    1.0 (neutral, coherence-routed) if absent."""
+    try:
+        return max(0.0, min(1.0, float(rt.substrate.novelty_satiation)))
+    except Exception:
+        return 1.0
+
+
+def _urge_scout(rt: "Runtime") -> float:
+    """Explore — DA × INcoherence, but information-STARVATION overrides toward
+    exploration: the coherence route only holds while satiated, so a bored-but-
+    settled substrate (the dark room) still probes outward for new material."""
+    try:
+        return float(rt.loop.state.chem[0]) * (
+            1.0 - _coherence(rt) * _satiation(rt))
     except Exception:
         return 0.5
 
 
 def _urge_idea_pool(rt: "Runtime") -> float:
-    """Cultivation — DA · ACh (motivation × plasticity-gate). Substrate в
-    learning-ready state с motivation → cultivate ideas."""
+    """Cultivate (divergent) — DA · ACh × INcoherence; starvation overrides toward
+    exploration (see _urge_scout). DA·ACh = motivation × plasticity-gate."""
     try:
         chem = rt.loop.state.chem
-        return float(chem[0]) * float(chem[3])
+        return float(chem[0]) * float(chem[3]) * (
+            1.0 - _coherence(rt) * _satiation(rt))
     except Exception:
         return 0.25
 
 
 def _urge_wave_search(rt: "Runtime") -> float:
-    """Wave-search — DA (motivation к dig in own memory). Same axis as scout."""
+    """Elaborate — DA × coherence × satiation. Settled resonant substrate digs what
+    the current state reminds it of — but information-starvation suppresses dwelling
+    (don't ruminate when the well's run dry — go explore instead)."""
     try:
-        return float(rt.loop.state.chem[0])
+        return float(rt.loop.state.chem[0]) * _coherence(rt) * _satiation(rt)
     except Exception:
         return 0.5
 
 
 def _urge_analogy_bridge(rt: "Runtime") -> float:
-    """Analogy — DA · ACh, mirrors idea_pool: bridge-building is a kind of
-    «learn-by-connecting» under motivation × plasticity."""
+    """Bridge (convergent) — DA · ACh × coherence × satiation. Learning-ready +
+    settled → connect what coheres; starvation suppresses it (explore instead)."""
     try:
         chem = rt.loop.state.chem
-        return float(chem[0]) * float(chem[3])
+        return float(chem[0]) * float(chem[3]) * _coherence(rt) * _satiation(rt)
     except Exception:
         return 0.25
 
@@ -138,7 +172,7 @@ def _drives() -> "list[Drive]":
     global _DRIVES
     if _DRIVES is None:
         from process.analogy import maybe_bridge
-        from process.curiosity import maybe_scout
+        from process.scout import maybe_scout
         from process.idea_pool import maybe_cultivate_autonomous
         from process.introspection import (
             maybe_reflect_on_4f_patterns,

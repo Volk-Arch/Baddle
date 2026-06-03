@@ -40,6 +40,7 @@ from process.capacity_policy import get_policy
 from process.spectral import (
     baddle_spectrum,
     body_spectrum,
+    coherence_spectrum,
     cortical_spectrum,
     human_spectrum,
     log_freq_grid,
@@ -90,6 +91,10 @@ def _kinematic(rt: "Runtime", ctx: dict) -> dict:
         "ts": rt.loop.ts,
         "chem": [float(v) for v in rt.loop.state.chem],
         "aux": [float(v) for v in rt.loop.state.aux],
+        "self_recognition": round(
+            float(getattr(rt.loop, "_last_self_recognition", 0.0)), 4,
+        ),
+        "self_signature": [float(v) for v in rt.substrate.self_signature],
         "body": [float(v) for v in ctx["body"]],
         "coherence_R": ctx["coh_R"],
         "distinctness": ctx["dist"],
@@ -185,12 +190,10 @@ def _regime(rt: "Runtime", ctx: dict) -> dict:
 
 
 def _subsystem_counts(rt: "Runtime", ctx: dict) -> dict:
-    """Graph / phase memory / dispatcher / counter-wave / HRV sim counts."""
+    """Graph / phase memory / HRV sim counts."""
     return {
         "graph_nodes": len(rt.graph.nodes),
         "phase_memory": len(rt.substrate.phase_memory),
-        "dispatcher_signals": rt.dispatcher.stats(),
-        "counter_wave_active": rt.counter_wave.active_count,
         "hrv_sim_enabled": rt.hrv_sim.enabled,
         "hrv_buffer": len(rt.hrv_sim._rr_buffer),
     }
@@ -379,6 +382,21 @@ def _spectral_body(rt: "Runtime", ctx: dict) -> dict:
     return {"spectral_body": {**spectrum, "plv": plv}}
 
 
+def _spectral_coherence(rt: "Runtime", ctx: dict) -> dict:
+    """Temporal FFT over the body-coherence series — the substrate's emergent «processing
+    rhythm» (peak Hz + bands). Coherence = Kuramoto order parameter of the body oscillators
+    per buffered tick; reuses `_body_buffer` (no new state). Cold / short buffer → zeros.
+    The emergent analog of the thalamic active-processing gamma (see how-baddle-works §1)."""
+    import numpy as np
+    from core.phase_dynamics import kuramoto_order_parameter
+    buf = list(getattr(rt, "_body_buffer", []) or [])
+    if len(buf) < 2:
+        return {"spectral_coherence": {"VLF": 0.0, "LF": 0.0, "HF": 0.0, "peak": 0.0}}
+    arr = np.asarray(buf, dtype=float)
+    coh = np.array([kuramoto_order_parameter(row) for row in arr], dtype=float)
+    return {"spectral_coherence": coherence_spectrum(coh)}
+
+
 def _spectral_cortical(rt: "Runtime", ctx: dict) -> dict:
     """Spatial FFT over N=64 cortical phase ring — peak spatial frequency
     + top-3 powers + uniformity. Captures «what's the wavelength of the
@@ -557,6 +575,7 @@ DOMAINS: list[Callable[["Runtime", dict], dict]] = [
     _chem_motion,
     _recent_thoughts,
     _spectral_body,
+    _spectral_coherence,
     _spectral_cortical,
     _spectrum,
     _text_encoder,

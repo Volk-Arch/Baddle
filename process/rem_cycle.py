@@ -2,7 +2,7 @@
 
 Port of v1/src/process/night_cycle.py core REM logic. V2-native adaptation:
 V1 workspace + state_graph + cognitive_loop scaffolding не существуют —
-заменены на V2 ActionGraph + Generator.pe_history + Runtime._tick_history.
+заменены на V2 ActionGraph + Runtime._tick_history.
 
 Two parallel REM phases (biological: emotional consolidation + creative
 associations) on 24h circadian trigger:
@@ -293,6 +293,19 @@ def run_rem_cycle(
             )
         except Exception as e:
             summary["wave_replay"] = {"error": str(e)}
+        # Q10 — phonemic consolidation: replay heard sounds through the cortical
+        # phonemic field (body replay above can't reach it). No-op until sounds
+        # are stored (Runtime.feed_audio store_memory=True).
+        try:
+            from adapters.phase_text_phonemic import PHONEMIC_DIM
+            from core.wave_replay import replay_phonemic
+            summary["phonemic_replay"] = replay_phonemic(
+                substrate.cortical_resonator, substrate.phase_memory,
+                phonemic_slots=(0, PHONEMIC_DIM),
+                n_replays=n_replays, replay_ticks=replay_ticks,
+            )
+        except Exception as e:
+            summary["phonemic_replay"] = {"error": str(e)}
 
     if skip_emotional:
         summary["emotional"] = {"skipped": True}

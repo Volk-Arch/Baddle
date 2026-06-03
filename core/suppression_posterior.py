@@ -51,6 +51,13 @@ HALF_SATURATED = 0.5  # = midpoint of [0, 1]; weight halfway к asymptote.
                       # «Substrate has learned about half» — also natural
                       # decision midpoint для bipolar classifiers.
 
+KERNEL_DECAY_PER_TICK = 1e-5  # universal forgetting leak — kernel weights fade
+                              # toward the max-entropy prior at this rate
+                              # (half-life ~4h @ 5Hz). The substrate's single
+                              # memory-horizon constant; core/felt_sense.py
+                              # reuses it so the felt-sense timescale is
+                              # INHERITED, not a new mood knob.
+
 # After 2 × CLT_MIN (60) observations с α=1/30: weight ≈ 0.87.
 # Indicates substrate has «mostly converged» on this kernel.
 MOSTLY_SATURATED = 1.0 - (1.0 - _SATURATION_ALPHA) ** (2 * CLT_MIN_EVIDENCE)
@@ -263,7 +270,7 @@ class SuppressionPosterior:
             self.kernel_centres = self.kernel_centres[keep]
             self.kernel_weights = self.kernel_weights[keep]
 
-    def decay_toward_prior(self, rate: float = 1e-5) -> None:
+    def decay_toward_prior(self, rate: float = KERNEL_DECAY_PER_TICK) -> None:
         """All kernel weights fade toward zero with rate per tick.
 
         Subtractive paradigm: posteriors hold LEARNED inhibition. Without

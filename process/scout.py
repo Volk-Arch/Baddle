@@ -25,12 +25,40 @@ from memory.graph import ActionGraph, cosine_similarity
 from .llm_gateway import LLMGateway
 
 
+def _node_uncertainty(n) -> float:
+    """Beta-posterior variance of the node's confidence — how UNSURE the substrate
+    is about it. Peaks at mid-confidence with little evidence (the learnable
+    frontier), ~0 for the mastered (a sharp, evidence-rich posterior). The
+    epistemic-value weight for autonomous seed selection — «go where I'd learn most»."""
+    a = float(getattr(n, "alpha", 1.0))
+    b = float(getattr(n, "beta", 1.0))
+    t = a + b
+    if t <= 0.0:
+        return 0.25
+    return (a * b) / (t * t * (t + 1.0))
+
+
 def _pick_seed(pool, bias_embedding, rng: random.Random):
-    """Choose a scout seed from `pool`. With `bias_embedding` (an active arc
-    goal's topic), prefer the recent pool nodes most similar to the topic so
-    exploration orbits it; otherwise pick uniformly at random (the unbiased
-    default). Best-effort — any failure falls back to a uniform pick."""
+    """Choose a scout seed from `pool`. With `bias_embedding` (an active arc goal's
+    topic), prefer the recent pool nodes most similar to the topic so exploration
+    orbits it. Otherwise — the free autonomous case — the substrate's curiosity is
+    drawn to where its OWN model is least certain: pick weighted by Beta-posterior
+    uncertainty (the reducible-uncertainty frontier — active-inference epistemic
+    value: «explore to reduce what's reducible»), not uniformly. The arc focus stays
+    deliberate. Best-effort — any failure falls back to a uniform pick."""
     if bias_embedding is None:
+        try:
+            weights = [_node_uncertainty(n) for n in pool]
+            total = sum(weights)
+            if total > 1e-9:
+                r = rng.random() * total
+                acc = 0.0
+                for n, w in zip(pool, weights):
+                    acc += w
+                    if r <= acc:
+                        return n
+        except Exception:
+            pass
         return rng.choice(pool)
     try:
         ranked = sorted(
@@ -227,3 +255,48 @@ def sample_in_embedding_space(
             continue
         accepted.append(cand)
     return [c.tolist() for c in accepted]
+
+
+def maybe_scout(rt: "Runtime") -> None:  # noqa: F821 — Runtime-typed at runtime
+    """Per-tick autonomous-scout hook (autonomic Drive fire fn).
+
+    LLM-available + System-2 budget gates centralised в process.autonomic.
+    run_autonomic; chem-urge dispatch decides when scout wins. This hook
+    just fires `scout_until_no_novelty` + ingests outputs к wave memory.
+    Silent on failure — tick chain must not break.
+    """
+    from process.self_goals import behaviour_bias
+
+    bias = behaviour_bias(rt)
+    try:
+        new_ids = scout_until_no_novelty(
+            rt.graph, rt.text_encoder, rt.llm_gateway,
+            rt.substrate, rt.loop.state,
+            bias_topic=bias.get("arc_topic"),
+        )
+        # Tag on-topic nodes so an arc's progress counts only real work on it.
+        topic = bias.get("arc_topic")
+        if topic and new_ids:
+            for nid in new_ids:
+                node = rt.graph.get_node(nid)
+                if node is not None:
+                    node.extras["arc_pursuit"] = topic
+        # Substrate's autonomic scout thoughts enter wave-memory too —
+        # recallable by felt-context later, not only by semantic cosine.
+        rt._ingest_autonomic_to_wave(new_ids, source="scout_seed")
+        # Self-found INFORMATION GAIN recharges satiation too — a real discovery
+        # (reducible-uncertainty novelty, not vacuous-novel) quiets the explore gate;
+        # finding only the familiar OR the noise keeps it restless, so idle
+        # exploration is self-limiting. Judged against the input operating point.
+        from core.appraisal import information_gain
+        _opt = float(getattr(rt, "_novelty_mean", 1.0))
+        for _nid in (new_ids or []):
+            _n = rt.graph.get_node(_nid)
+            _nov = float((_n.extras or {}).get("novelty", 0.0)) if _n else 0.0
+            _gain = information_gain(_nov, _opt)
+            rt.substrate.novelty_satiation = max(
+                float(rt.substrate.novelty_satiation), _gain)
+        # NO _record_s2 — autonomic scout is substrate's internal effort,
+        # не USER's cognitive task load.
+    except Exception:
+        pass

@@ -56,6 +56,7 @@ def adaptive_resonance_threshold(
     min_samples: int = _ADAPTIVE_MIN_SAMPLES,
     hard_floor: float = 0.0,
     robust: bool = False,
+    lower_tail: bool = False,
 ) -> float:
     """Substrate-relative cutoff via outlier criterion on candidate sims.
 
@@ -73,6 +74,11 @@ def adaptive_resonance_threshold(
         being dominated by it. Use для state-resonance probes where
         current substrate state often matches multiple past snaps strongly.
 
+    `lower_tail=True` flips к the NEGATIVE tail (`center − sigma_k·spread`) для
+    outlier-LOW detection (e.g. prospective-RPE «this felt-config tended к go
+    badly» fires the hub BEFORE acting). Returns −inf when under-sampled so
+    nothing fires; the absolute floor is the caller's separate check.
+
     Callers aware of substrate's chem state pass a modulated sigma_k (e.g.
     `2.0 · (1.5 − chem[1])` so high 5HT relaxes the bar, low tightens).
 
@@ -82,12 +88,16 @@ def adaptive_resonance_threshold(
     """
     arr = np.asarray(sims, dtype=float)
     if arr.size < min_samples:
-        return float(hard_floor)
+        return float("-inf") if lower_tail else float(hard_floor)
     if robust:
-        median = float(np.median(arr))
-        mad = float(np.median(np.abs(arr - median)))
-        return float(max(hard_floor, median + sigma_k * mad))
-    return float(max(hard_floor, arr.mean() + sigma_k * arr.std()))
+        center = float(np.median(arr))
+        spread = float(np.median(np.abs(arr - center)))
+    else:
+        center = float(arr.mean())
+        spread = float(arr.std())
+    if lower_tail:
+        return center - sigma_k * spread
+    return float(max(hard_floor, center + sigma_k * spread))
 
 
 def circular_similarity(a: np.ndarray, b: np.ndarray) -> float:
@@ -192,45 +202,55 @@ class PhaseMemory:
         phases: np.ndarray,
         ts: float,
         context: dict[str, Any] | None = None,
+        merge: bool = True,
     ) -> None:
-        """Superpose onto similar existing or append new. См. class docstring."""
+        """Superpose onto similar existing or append new. См. class docstring.
+
+        `merge=False` always appends a distinct snapshot, skipping the
+        circular-similarity merge. The audio path uses this: `circular_similarity`
+        on cochlear `encode()` phases is shift-invariant and amplitude-blind, so it
+        would falsely fold two different sounds (whistle vs hum ≈0.91 > the 0.85
+        bar) into one entry. Audio de-dup is done upstream on the envelope-weighted
+        `cochlear_proximity` instead (the correct metric for that store)."""
         phases = np.asarray(phases, dtype=float).copy()
         ctx = dict(context or {})
         ts_f = float(ts)
         new_text = str(ctx.get("text", "")).strip()
 
-        # Find best mergeable snapshot. Merge eligibility:
+        # Find best mergeable snapshot (skipped entirely when merge=False).
+        # Merge eligibility:
         #   both untexted (observer noise consolidates) → eligible
         #   both same text (memory reinforcement) → eligible
         #   text vs untexted (preserve anchor от noise inflation) → blocked
         #   different texts (semantic distinct) → blocked
-        best_idx, best_sim = -1, -1.0
-        for idx, snap in enumerate(self._snapshots):
-            if snap.phases.shape != phases.shape:
-                continue
-            old_text = str((snap.context or {}).get("text", "")).strip()
-            if bool(old_text) != bool(new_text):
-                continue
-            if old_text and new_text and old_text != new_text:
-                continue
-            sim = circular_similarity(phases, snap.phases)
-            if sim > best_sim:
-                best_sim = sim
-                best_idx = idx
+        if merge:
+            best_idx, best_sim = -1, -1.0
+            for idx, snap in enumerate(self._snapshots):
+                if snap.phases.shape != phases.shape:
+                    continue
+                old_text = str((snap.context or {}).get("text", "")).strip()
+                if bool(old_text) != bool(new_text):
+                    continue
+                if old_text and new_text and old_text != new_text:
+                    continue
+                sim = circular_similarity(phases, snap.phases)
+                if sim > best_sim:
+                    best_sim = sim
+                    best_idx = idx
 
-        if best_idx >= 0 and best_sim >= self.merge_threshold:
-            old = self._snapshots[best_idx]
-            old.phases = _circular_weighted_mean(
-                old.phases, phases, old.weight, 1.0,
-            )
-            old.weight += 1.0
-            old.ts = ts_f
-            # Same-text or both-untexted by merge rule — shallow-overwrite
-            # newer non-text fields. Text never changes by merge.
-            for k, v in ctx.items():
-                if k != "text":
-                    old.context[k] = v
-            return
+            if best_idx >= 0 and best_sim >= self.merge_threshold:
+                old = self._snapshots[best_idx]
+                old.phases = _circular_weighted_mean(
+                    old.phases, phases, old.weight, 1.0,
+                )
+                old.weight += 1.0
+                old.ts = ts_f
+                # Same-text or both-untexted by merge rule — shallow-overwrite
+                # newer non-text fields. Text never changes by merge.
+                for k, v in ctx.items():
+                    if k != "text":
+                        old.context[k] = v
+                return
 
         snap = PhaseSnapshot(
             phases=phases, ts=ts_f, context=ctx, weight=1.0,

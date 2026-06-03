@@ -76,6 +76,23 @@ def body_spectrum(body_buffer: np.ndarray) -> dict:
     }
 
 
+def coherence_spectrum(coherence: np.ndarray) -> dict:
+    """Temporal FFT over the body-coherence (Kuramoto order-parameter) rolling series —
+    the substrate's EMERGENT «processing rhythm»: how fast body coherence rises and falls.
+    Same dt as `body_spectrum`. DC-removed (coherence sits ~0.5-1.0; the mean would dwarf
+    the rhythm). This is Baddle's analog of the thalamic «active-processing» gamma — a
+    frequency that EMERGES from the Kuramoto process, not a set band. Returns VLF/LF/HF
+    band powers + peak frequency (Hz); too-short buffer → zeros."""
+    arr = np.asarray(coherence, dtype=float)
+    if arr.ndim != 1 or arr.shape[0] < BODY_MIN_SAMPLES:
+        return {"VLF": 0.0, "LF": 0.0, "HF": 0.0, "peak": 0.0}
+    n = arr.shape[0]
+    window = np.hanning(n)
+    spectrum = np.abs(np.fft.rfft((arr - arr.mean()) * window))
+    freqs = np.fft.rfftfreq(n, d=BODY_SAMPLE_DT)
+    return _band_powers(spectrum, freqs)
+
+
 def cortical_spectrum(phases: np.ndarray) -> dict:
     """Spatial FFT over N=64 cortical phase ring.
 

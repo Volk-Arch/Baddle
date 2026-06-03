@@ -12,9 +12,10 @@ vector — V (volume), U (uncertainty), interest — and a contour weighting
 multiplicative chain — free coefficients = calibration debt. The chem-state
 modulation does NOT re-enter the cost: it lives in the **gate**.
 `can_take_task` compares the static cost against live per-contour capacity
-pressure, with `sync_regime` tightening the available headroom (PROTECT →
-stricter). Per V3 merger plan Phase 3e + open question 3
-(«cost stays static, sync_regime is the chem-modulation point»).
+pressure, with `headroom_factor` (from capacity_policy's proximity-blended
+policy) tightening the available headroom (defensive states → stricter). Per
+V3 merger plan Phase 3e («cost stays static, the chem-state IS the modulation
+point»).
 
 Pure functions — no substrate, no Runtime. The capacity-pressure half of
 the gate is `core/projections.capacity_pressure`; the Runtime ties them.
@@ -106,7 +107,7 @@ def estimate_task_cost(goal: Node) -> dict[str, float]:
     """Per-contour cost vector for a goal node. Static — no substrate.
 
     The substrate-dependent half of the decision is `can_take_task`
-    (capacity pressure + sync_regime gate).
+    (capacity pressure + headroom_factor gate).
     """
     return power_cost(**task_power_fields(goal))
 
