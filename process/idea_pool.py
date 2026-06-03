@@ -71,7 +71,9 @@ def cultivate(
         )
         # Phase-tag automatic via graph.phase_stamper.
     # 2. Cultivate. `think` returns the standard hybrid_think result.
-    result = rt.think(text, max_iter=max_iter)
+    # ingest_as_reply=False: idle cultivation is autonomic musing, not a chat
+    # reply — it shouldn't enter episodic phase_memory as if it were dialogue.
+    result = rt.think(text, max_iter=max_iter, ingest_as_reply=False)
     final_text = (result or {}).get("final_text") or ""
     cognitive_root_id = (result or {}).get("root_node_id")
     # 3. Surface — stage as draft, link seed.

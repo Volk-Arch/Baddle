@@ -3006,6 +3006,7 @@ class Runtime:
     def think(
         self, query: str, max_iter: int = 50,
         mode_id: str | None = None, args: dict | None = None,
+        ingest_as_reply: bool = True,
     ) -> dict:
         """Cognitive Engine — run a query through the convergence orchestrator.
 
@@ -3050,6 +3051,19 @@ class Runtime:
             "rpe": result.get("rpe", 0.0),
             "final_confidence": result.get("final_confidence"),
         })
+        # A think result handed back to the user IS a reply — feed its final
+        # text into the wave like any chat answer, so the substrate can later
+        # re-resonate with what it worked out (not only the graph's cosine RAG).
+        # One place covers every user-facing think path (chat escalation,
+        # /api/think, mode branch, keyword research). Autonomic callers (idle
+        # idea cultivation) pass ingest_as_reply=False — their musings must not
+        # masquerade as dialogue in episodic memory.
+        if ingest_as_reply:
+            try:
+                from process.chat import ingest_response_to_wave
+                ingest_response_to_wave(self, result.get("final_text") or "")
+            except Exception:
+                pass
         return result
 
     # ── Idea cultivation (candidate J) ───────────────────────────────────

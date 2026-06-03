@@ -37,15 +37,6 @@ modules. The shape:
 ## Tactical candidates
 Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
-- [ ] **S2↔wave think-loop — recall the LLM's OWN output, feed it back** *(Igor 2026-06-03)* —
-      today: input → S1 recall → S2 verbalizes (grounded ∝ recall), one pass. Proposed: run EACH
-      LLM output back through the wave (recall on the output) and inject the surfaced resonance into
-      the LLM as a CONTINUATION → thinking proceeds by resonating with what it just said
-      (stream-of-consciousness = spreading activation in the S2↔S1 loop). ⊙ Must self-terminate like
-      `_generate_until_dup`: stop when recall surfaces nothing new (exhaustion) / on convergence —
-      else runaway. Same termination primitive as the graph generation rework; reuses the existing
-      wave-recall (no new store). LITMUS: a loop over existing primitives, not a new engine.
-
 - [ ] **pump: phase coherence between the two seeds, not just cosine** *(Igor 2026-06-03)* — pump
       inflates two idea-clouds like bubbles until they intersect; today a bridge's relevance =
       `min(cosine(bridge, centroid_A), cosine(bridge, centroid_B))` — pure embedding geometry. Two

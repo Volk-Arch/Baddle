@@ -523,6 +523,14 @@ def execute(
                 )
             except Exception:
                 pass
+            # A memory-search reply is still a reply — feed the clean answer
+            # (sans «◊ Поиск …» header) into the wave so it's re-resonable
+            # later, not graph-only. (research has its own ingest in rt.think;
+            # search_memory goes around it, so ingest the final here.)
+            try:
+                ingest_response_to_wave(rt, result.get("response") or "")
+            except Exception:
+                pass
             record_session_turn(rt, session_id, user_nid, response_nid)
             # F1 (audit 2026-05-28): tool-routed responses also predict the
             # user's next reply — bring under dialog-RPE umbrella. Without
@@ -606,6 +614,8 @@ def execute(
                 )
             except Exception:
                 pass
+            # NOTE: the research final_text is fed to the wave inside rt.think
+            # (ingest_as_reply) — one place covers every user-facing think path.
             record_session_turn(rt, session_id, user_nid, response_nid)
             rt._record_s2("chat:cognitive_engine")
             # F1: dialog-RPE tracking — same closure as search_memory branch.
