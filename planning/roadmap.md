@@ -37,28 +37,25 @@ modules. The shape:
 ## Tactical candidates
 Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
-- [x] **Graph-core rebuild — selection, not accumulation** *(Igor 2026-06-02, architectural —
-      the headline; DONE: noise + confidence-lifecycle + scout-spam/dedup; minor follow-ups noted)* — The graph layer currently ACCUMULATES instead of SELECTING. Symptoms:
-      scout fires endlessly and breeds near-duplicates («бесконечно похоже»); noise persists as
-      confident «knowledge»; every think / scout / dialectic result is committed to graph-scope at
-      the default 0.5 confidence, indistinguishable from real insight (probe 2026-06-02: median
-      conf is *exactly* 0.50 — the whole confidence layer is uninformative, REM-prune can't bite).
-      Rethink the core: what EARNS a place in the graph, what should never settle (noise), what
-      should MERGE (near-duplicates). ✓ **Noise** DONE — S1 form-typicality gate (e521184).
-      ✓ **Confidence-lifecycle** DONE (10cf4b7 + 8da9df5): work now MOVES belief — the dialectic
-      grows a node's Beta evidence (thesis/antithesis = observations → variance drops, the node
-      SETTLES), `is_converged` aborts on refutation («rejected» = sustained decline), `_finalize`
-      drops the 0.5 floor (answer = the real outcome; resolved inherits examined evidence, max_iter
-      stays raw), and REM-prune now keeps only EXAMINED / used / recent (raw scratch fades). The
-      0.5-soup had structure added: examined (low-var) vs raw (high-var). ✓ **Scout-spam + dedup**
-      DONE (e10b64a): generation is now spreading-activation (`_generate_until_dup`) — one
-      association at a time, a near-dup MERGES (corroboration → +evidence) and ends the round
-      (exhausted), depth EMERGES (no fixed n; `substrate_n_variants` count deleted). Probe-grounded
-      dup line (0.8 — above the measured distinct-angle ceiling ~0.71; 49% of nodes had a ≥0.7
-      twin pre-fix). Net code SHRANK. ⊙ Minor non-blocking follow-ups: scout could adopt the same
-      per-step dup-merge; post-hoc `collapse` + orphaned `substrate_n_variants` can be retired.
-      Shares a root with «Recall isn't resonant» (✓ done) — both: graph/recall is now resonance/
-      selection, not geometry/accumulation.
+- [ ] **S2↔wave think-loop — recall the LLM's OWN output, feed it back** *(Igor 2026-06-03)* —
+      today: input → S1 recall → S2 verbalizes (grounded ∝ recall), one pass. Proposed: run EACH
+      LLM output back through the wave (recall on the output) and inject the surfaced resonance into
+      the LLM as a CONTINUATION → thinking proceeds by resonating with what it just said
+      (stream-of-consciousness = spreading activation in the S2↔S1 loop). ⊙ Must self-terminate like
+      `_generate_until_dup`: stop when recall surfaces nothing new (exhaustion) / on convergence —
+      else runaway. Same termination primitive as the graph generation rework; reuses the existing
+      wave-recall (no new store). LITMUS: a loop over existing primitives, not a new engine.
+
+- [ ] **pump: phase coherence between the two seeds, not just cosine** *(Igor 2026-06-03)* — pump
+      inflates two idea-clouds like bubbles until they intersect; today a bridge's relevance =
+      `min(cosine(bridge, centroid_A), cosine(bridge, centroid_B))` — pure embedding geometry. Two
+      scales proposed: **local** = cosine between NEIGHBOURING nodes (the bubble-growth step, as now);
+      **global** = **phase COHERENCE between the two ORIGINAL ideas**, accumulated over the WHOLE path
+      (do A's and B's phase signatures resonate along the bridge — not just embed near a centroid).
+      Same geometry-vs-resonance axis as «recall isn't resonant» (reuse `phase_proximity` /
+      `circular_similarity` on the seeds' phase signatures). Could make pump SELF-TERMINATING (stop
+      inflating once the originals' coherence crosses a substrate-relative bar) — parallel to
+      generate-until-dup. LITMUS: a second (resonance) metric over existing phase signatures, modest code.
 
 - [ ] **Self-ingest** — Загрузить документацию
 
