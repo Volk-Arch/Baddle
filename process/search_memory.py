@@ -38,9 +38,10 @@ _TOP_K = 5
 
 def _parse_time_filter(query: str) -> "dict | None":
     """Light NL → time scope for memory search. Recognises Russian time-of-day
-    (утро/день/вечер/ночь → hour set) + сегодня/вчера (date range, wall-clock).
-    Returns {hours?, since?, until?} or None — the precision lives in the stored
-    felt-stamp (wall_ts/hour); this just turns words into a window."""
+    (утро/день/вечер/ночь → hour set) + dates: сегодня / вчера / позавчера /
+    этой|прошлой неделе / a weekday name (понедельник…воскресенье → its most
+    recent past occurrence). Returns {hours?, since?, until?} or None — the
+    precision lives in the stored felt-stamp; this just turns words into a window."""
     import datetime as _dt
     q = (query or "").lower()
     tf: dict = {}
@@ -56,9 +57,27 @@ def _parse_time_filter(query: str) -> "dict | None":
     midnight = _dt.datetime.combine(now.date(), _dt.time(0, 0))
     if "сегодня" in q:
         tf["since"] = midnight.timestamp()
+    elif "позавчера" in q:
+        tf["since"] = (midnight - _dt.timedelta(days=2)).timestamp()
+        tf["until"] = (midnight - _dt.timedelta(days=1)).timestamp()
     elif "вчера" in q:
         tf["since"] = (midnight - _dt.timedelta(days=1)).timestamp()
         tf["until"] = midnight.timestamp()
+    elif "прошлой недел" in q or "прошлую недел" in q or "на прошлой недел" in q:
+        tf["since"] = (midnight - _dt.timedelta(days=7)).timestamp()
+    elif "этой недел" in q or "на этой недел" in q:
+        tf["since"] = (midnight - _dt.timedelta(days=now.weekday())).timestamp()
+    else:
+        # a weekday name → that weekday's MOST RECENT past occurrence
+        for _name, _i in (("понедельник", 0), ("вторник", 1), ("сред", 2),
+                          ("четверг", 3), ("пятниц", 4), ("суббот", 5),
+                          ("воскресен", 6)):
+            if _name in q:
+                _delta = (now.weekday() - _i) % 7 or 7
+                _day = midnight - _dt.timedelta(days=_delta)
+                tf["since"] = _day.timestamp()
+                tf["until"] = (_day + _dt.timedelta(days=1)).timestamp()
+                break
     return tf or None
 
 
