@@ -398,56 +398,41 @@ class LLMGateway:
         if (not suppress_wave
                 and text_encoder is not None and runtime is not None
                 and getattr(substrate, "phase_memory", None) is not None
-                and len(substrate.phase_memory) > 0):
+                and len(substrate.phase_memory) > 0
+                and not getattr(runtime, "_last_self_estranged", False)):
             try:
+                # The substrate's recall LEADS: surface the phase_memory snaps that
+                # stand out substrate-relatively — _wave_resonance_lines keeps only
+                # adaptive_resonance_threshold outliers (mean+2σ over THIS query's
+                # candidate distribution; per-query → works on a freshly-loaded
+                # corpus, no session warmup). HOW MUCH surfaces IS the confidence:
+                # strong resonance clears the bar with several snaps, weak with none
+                # → nothing surfaces and the LLM answers from its own knowledge. No
+                # verbal hedge, no stashed scalar — the outlier filter is the gate;
+                # state shapes the reply by WHAT surfaces, not by an instruction
+                # (prompt-hygiene, a779952). Estrangement («не я сейчас») vetoes the
+                # whole block (guard above).
                 wave_lines = _wave_resonance_lines(
                     user_message, runtime, substrate, text_encoder, top_k=3,
                 )
                 if wave_lines:
-                    # The substrate's own recall surfaced — it LEADS, the LLM
-                    # verbalizes it. HOW MUCH to lean scales with the substrate's
-                    # recall confidence (graded, not on/off): strong → mostly
-                    # reformulate it; weak → mostly own knowledge. «Substrate decides
-                    # what, the LLM decides how» — the content commitment precedes
-                    # the verbal layer. Confidence stashed by process/chat (thirds).
-                    rc = float(getattr(runtime, "_last_recall_confidence", 0.5))
-                    if lang == "ru":
-                        if rc >= 0.66:
-                            header = ("[Это всплыло у тебя само и УВЕРЕННО — в "
-                                      "основном переформулируй это своими словами, "
-                                      "добавляй мало своего, не цитируй буквально]")
-                        elif rc >= 0.33:
-                            header = ("[Это всплыло у тебя при этом вопросе — "
-                                      "обопрись на это и разверни своими словами, "
-                                      "не цитируй буквально]")
-                        else:
-                            header = ("[Это лишь слегка всплыло — можешь учесть, но "
-                                      "отвечай в основном из своего общего знания]")
-                    elif rc >= 0.66:
-                        header = ("[This surfaced in you CONFIDENTLY — mostly "
-                                  "reformulate it in your own words, add little of "
-                                  "your own, don't quote literally]")
-                    elif rc >= 0.33:
-                        header = ("[This surfaced in you at this query — lean on it "
-                                  "and extend it in your own words, "
-                                  "don't quote literally]")
-                    else:
-                        header = ("[This only faintly surfaced — you may use it, but "
-                                  "answer mainly from your own general knowledge]")
+                    # Non-committal + honest: the outlier filter always surfaces
+                    # SOME relative outlier (the corpus weakly resonates with almost
+                    # any text), so «nothing surfaces» never fires — the LLM must
+                    # judge relevance itself, and must NOT fabricate a memory when the
+                    # surfaced fragments don't fit (the «помнишь про Японию?» trap).
+                    # One framing, no tiers / scalar / magic floor; genuine recall
+                    # (it's relevant) still leads, noise gets dropped by the LLM.
+                    header = (
+                        "[Это всплыло у тебя на этот вопрос — учти, ЕСЛИ относится к "
+                        "делу, и разверни своими словами; если не относится — отвечай "
+                        "честно, не выдумывай, будто «помнишь» то, чего не было]"
+                        if lang == "ru" else
+                        "[This surfaced in you on this question — use it IF it's "
+                        "relevant, in your own words; if it isn't, answer honestly "
+                        "and don't fabricate a memory of something that didn't happen]"
+                    )
                     wave_context = f"\n\n{header}\n" + "\n".join(wave_lines)
-                else:
-                    # Substrate HAS memories but none resonate with this query —
-                    # honest ignorance (Q11): it consulted System 2 *because* it
-                    # doesn't know this itself. Answer from general knowledge,
-                    # don't fabricate a personal memory of it.
-                    if lang == "ru":
-                        wave_context = ("\n\n[По этому у тебя нет резонанса в "
-                                        "памяти — отвечай из общего знания, "
-                                        "честно, не выдумывай, будто «помнишь» это]")
-                    else:
-                        wave_context = ("\n\n[No resonant memory for this — answer "
-                                        "from general knowledge, honestly; don't "
-                                        "fabricate a personal memory of it]")
             except Exception:
                 pass
 

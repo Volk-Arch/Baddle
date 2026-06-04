@@ -315,30 +315,18 @@ def wave_walk(
     return chain
 
 
-def _recall_confidence(rt: "Runtime", chain: list[dict]) -> float:
-    """Substrate-relative recall confidence ∈ [0,1] — how strongly THIS recall
-    stands out vs the substrate's OWN recent recall distribution. The LLM grounds
-    in the substrate's recall IN PROPORTION to this (strong → mostly reformulate
-    the substrate's content; weak → answer from its own knowledge) — so System 1
-    leads more as it matures, by DEGREE, not on/off. No magic floors:
-      - 0 while cold / sparse (<30 recalls — no distribution yet → LLM general).
-      - rises with the recall's outlier-strength (mean → 0, mean + 2σ → 1).
-      - 0 when ESTRANGED (`self_recognition` outlier-LOW vs its own history):
-        «не я сейчас» → don't lean on my recall, answer from general knowledge.
+def _self_estranged(rt: "Runtime") -> bool:
+    """«Не я сейчас» — `self_recognition` is an outlier-LOW vs its own recent
+    history (mean − 2σ) → don't lean on recall; let the LLM answer from general
+    knowledge. Substrate-relative; quiet until a distribution exists.
+
+    Recall STRENGTH is no longer a stashed scalar: it EMERGES per-query from the
+    `adaptive_resonance_threshold` outlier filter in the wave-grounding (strong
+    resonance surfaces several snaps, weak none — the filter IS the gate, working
+    from the first query on a loaded corpus). This guard only VETOES that grounding
+    when the substrate doesn't recognize its own current state.
     """
-    if not chain:
-        return 0.0
     import numpy as _np
-
-    top_sim = max(float(it.get("similarity", 0.0)) for it in chain)
-    hist = getattr(rt, "_recall_top_sim_history", None)
-    if hist is None:
-        hist = []
-        rt._recall_top_sim_history = hist
-    hist.append(top_sim)
-    if len(hist) > 100:
-        hist.pop(0)
-
     sr = float(getattr(rt.loop, "_last_self_recognition", 0.0))
     sr_hist = getattr(rt, "_self_recognition_hist", None)
     if sr_hist is None:
@@ -347,19 +335,10 @@ def _recall_confidence(rt: "Runtime", chain: list[dict]) -> float:
     sr_hist.append(sr)
     if len(sr_hist) > 100:
         sr_hist.pop(0)
-
-    if len(hist) < 30:                 # cold-start → no own-recall confidence yet
-        return 0.0
-    # Estrangement veto — «не я сейчас» → ground in general knowledge, not recall.
-    if len(sr_hist) >= 30:
-        sa = _np.asarray(sr_hist, dtype=float)
-        if sr < float(sa.mean()) - 2.0 * float(sa.std()):
-            return 0.0
-    arr = _np.asarray(hist, dtype=float)
-    mean, std = float(arr.mean()), float(arr.std())
-    if std < 1e-9:
-        return 0.0
-    return max(0.0, min(1.0, (top_sim - mean) / (2.0 * std)))   # mean + 2σ → 1.0
+    if len(sr_hist) < 30:
+        return False
+    sa = _np.asarray(sr_hist, dtype=float)
+    return sr < float(sa.mean()) - 2.0 * float(sa.std())
 
 
 def execute(
@@ -698,11 +677,11 @@ def execute(
         return (response_text, rt.state_snapshot(), response_nid,
                 wave_resonance_lines, wave_resonance_items)
 
-    # AUTO path — the verbal layer (LLM) ALWAYS speaks; the substrate's own recall
-    # LEADS in proportion to its confidence (strong → the LLM mostly reformulates
-    # the substrate's content; weak / empty → its own knowledge; it matures into a
-    # formatter as memory grows). Stashed for the llm_gateway wave-grounding to read.
-    rt._last_recall_confidence = _recall_confidence(rt, _self_chain)
+    # AUTO path — the verbal layer (LLM) ALWAYS speaks; the substrate's recall LEADS
+    # in proportion to how strongly it resonates. That strength now EMERGES per-query
+    # from the adaptive_resonance_threshold outlier filter in the wave-grounding (no
+    # stashed scalar). Only the «не я сейчас» estrangement veto is stashed here.
+    rt._last_self_estranged = _self_estranged(rt)
 
     # V1-style wave-proxy first responder
     wave_response: Optional[str] = None
