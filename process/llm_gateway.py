@@ -30,13 +30,7 @@ def _strip_think(text: str) -> str:
     """Remove stray `<think>…</think>` blocks a thinking model (Qwen3/R1) may emit
     despite the `/no_think` directive — they must never leak into the chat reply."""
     return _THINK_RE.sub("", text or "").strip()
-from core.projections import (
-    activity_zone,
-    balance,
-    named_state,
-    q_factor,
-    substrate_llm_params,
-)
+from core.projections import q_factor, substrate_llm_params
 from core.soul import Substrate
 from process.chat import is_text_polluted
 from core.state_vector import StateVector
