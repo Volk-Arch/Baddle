@@ -6,6 +6,7 @@ models/
 llama-server/
 __pycache__/
 Article/
+book/
 *.pyc
 *.pyo
 
