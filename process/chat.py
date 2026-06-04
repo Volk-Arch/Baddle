@@ -762,10 +762,28 @@ def execute(
         # substrate's intrinsic dynamics are untouched (autonomy preserved).
         _llm_kwargs["rag_top_k"] = 0
         _llm_kwargs["suppress_wave"] = True
+    # Noise gate: an alien-FORM input (key-mash / mojibake — typicality an
+    # outlier-low under the substrate's OWN distribution) gets a reply but is NOT
+    # remembered. The nodes are KEPT (chat thread stays intact) but flagged
+    # `noise` → excluded from recall (retrieve_similar), and neither side enters
+    # the wave. Same form-learnability signal that already gates DA + S2 escalation.
+    _noise = False
+    try:
+        _noise = rt._form_learnability(text) < 0.5
+    except Exception:
+        pass
     _u, response_nid, response = rt.llm_gateway.chat_and_record(
         text, rt.substrate, rt.loop.state,
         graph=rt.graph, text_encoder=rt.text_encoder, **_llm_kwargs,
     )
+    if _noise:
+        for _nid in (_u, response_nid):
+            try:
+                _n = rt.graph.get_node(_nid)
+                if _n is not None:
+                    _n.extras["noise"] = True
+            except Exception:
+                pass
     # Phase signature universal — auto-stamp at add_node tagged user_nid +
     # response_nid с substrate context (per § Unifying principle move 2).
     # Chain this turn к the previous turn's last chat node
@@ -774,10 +792,11 @@ def execute(
     # Wave learns THROUGH the LLM: the user's message enters phase_memory too (was
     # previously only on the wave-only path). Ingested AFTER the LLM's recall ran
     # above, so it can't echo into its own answer.
-    try:
-        ingest_text_to_wave(rt, text, source="user_message")
-    except Exception:
-        pass
+    if not _noise:
+        try:
+            ingest_text_to_wave(rt, text, source="user_message")
+        except Exception:
+            pass
     if response:
         try:
             rt.streaming_adapter.push_text(response)
@@ -786,11 +805,13 @@ def execute(
         # Substrate hears its own response: sentence-level snapshots →
         # phase_memory с source="baddle_response". Future chats может
         # surface bоlее ранние свои фразы через resonance — continuity
-        # самостоятельная, не привязанная к user input alone.
-        try:
-            ingest_response_to_wave(rt, response)
-        except Exception:
-            pass
+        # самостоятельная, не привязанная к user input alone. Skipped on noise:
+        # the reply to gibberish isn't a memory worth recalling.
+        if not _noise:
+            try:
+                ingest_response_to_wave(rt, response)
+            except Exception:
+                pass
     # Dialog RPE tracking: LLM path used _wave_resonance_lines (inside
     # llm_gateway.chat) which set _last_chain_snap_refs к the snaps that
     # entered the LLM's prompt context — LTP/LTD applies к those when the

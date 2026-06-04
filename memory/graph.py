@@ -577,6 +577,9 @@ class ActionGraph:
                 continue
             if exclude_ids is not None and node.id in exclude_ids:
                 continue
+            if (node.extras or {}).get("noise"):
+                continue  # noise-flagged input — display-only (kept for the chat
+                          # thread), never a recall source (RAG / analogy / etc.)
             if node.embedding is None:
                 continue
             emb = np.asarray(node.embedding, dtype=float)
