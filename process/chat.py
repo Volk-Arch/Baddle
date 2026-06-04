@@ -524,13 +524,16 @@ def execute(
             except Exception:
                 pass
             # A memory-search reply is still a reply — feed the clean answer
-            # (sans «◊ Поиск …» header) into the wave so it's re-resonable
-            # later, not graph-only. (research has its own ingest in rt.think;
-            # search_memory goes around it, so ingest the final here.)
-            try:
-                ingest_response_to_wave(rt, result.get("response") or "")
-            except Exception:
-                pass
+            # (sans «◊ Поиск …» header) into the wave so it's re-resonable later,
+            # not graph-only. But ONLY a real recall is a memory: when nothing
+            # resonated (retrieved empty) the «…память не звучит на эту тему»
+            # non-answer must NOT enter the wave — it would pollute future
+            # resonance, the same reason «…тишина…» is filtered.
+            if retrieved:
+                try:
+                    ingest_response_to_wave(rt, result.get("response") or "")
+                except Exception:
+                    pass
             record_session_turn(rt, session_id, user_nid, response_nid)
             # F1 (audit 2026-05-28): tool-routed responses also predict the
             # user's next reply — bring under dialog-RPE umbrella. Without
