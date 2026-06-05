@@ -138,3 +138,166 @@ class SensorsMixin:
         except Exception:
             pass
 
+    def ingest_book(
+        self, text: str, source: str = "book", max_sentences: int = 500,
+        ticks_per_fragment: int = 1,
+        hebbian_boost_lr: float = 0.005,
+        node_type: str = "book_text",
+    ) -> list[int]:
+        """V1-style text↔wave ingestion. Each sentence is a phase rhythm
+        presented к substrate alongside the current time wave.
+
+        Pipeline per fragment:
+          1. ActionGraph node с embedding (semantic memory / neocortex)
+          2. PhaseTextAdapter: embedding → text_phases (semantic signature)
+          2b. LIVE it emotionally — affect RE-EVOKED by resonance with the
+             substrate's felt-bound memories (`_evoked_affect`): re-evoked VALENCE
+             (signed) + INTENSITY (→ NE/ACh arousal via `_appraise_and_apply`).
+             Charged content re-fires its charge, neutral stays flat — the «прожитое
+             vs info» gradient, by recognition, no LLM, no flag.
+          3. tick(ticks_per_fragment) — substrate responds + CONSUMES the pending
+             felt, so the snapshot captures the felt response to this fragment.
+          4. snapshot (text_phases, ts=loop.ts) → PhaseMemory, bound к sentence text
+             + the felt MOMENT (`_felt_context`) — felt-bound iff it moved the
+             substrate. Wave observer recall surfaces it; provenance reads the binding.
+          5. Boosted Hebbian update — visible W + K changes during ingestion.
+
+        Fragments end up with distinct phase patterns (different text → different
+        adapter output) and distinct timestamps (each tick advances time wave) —
+        Top resonance + W heatmap visibly change as content streams.
+
+        Args:
+            text: long-form input.
+            source: tag for snapshot context.
+            max_sentences: clamp on fragment count.
+            ticks_per_fragment: substrate ticks between fragments (≥0). Default 1.
+            hebbian_boost_lr: extra Hebbian learning rate applied per fragment
+                (on top of the normal in-tick lr). 0 disables boost.
+            node_type: graph node type for the fragments. Default "book_text" (a
+                KNOWN fork-source). Pass `analogy.SELF_CORPUS_NODE_TYPE` for the
+                substrate's own physics corpus → excluded from `find_tuning_forks`
+                (no physics→physics bridging) but still in RAG.
+
+        Returns new graph node ids.
+        """
+        import numpy as _np
+
+        from adapters.phase_text import PhaseTextAdapter, TEXT_PHASE_DIM
+        from process.book_ingest import split_sentences
+
+        self._mark_origin("autonomous")
+        sentences = split_sentences(text, max_sentences=max_sentences)
+        if not sentences:
+            return []
+
+        # 8-d text encoding — wider semantic resolution than 3-d (raised от
+        # body shape). 384-d → 8 phases via QR-orthonormal — Russian-Russian
+        # poetry lines теперь различимы (раньше collapsed в 3-d cluster).
+        adapter = PhaseTextAdapter(n_phases=TEXT_PHASE_DIM)
+        new_ids: list[int] = []
+
+        for idx, sentence in enumerate(sentences):
+            # 1. Semantic memory node. node_type defaults to "book_text" (a KNOWN
+            # fork-source); pass SELF_CORPUS_NODE_TYPE for the self-physics corpus so
+            # is_known_node excludes it from the analogy forks (still RAG-retrievable).
+            nid = self.text_encoder.to_graph_node(
+                self.graph, sentence,
+                node_type=node_type, topic="book", confidence=0.6,
+                extras={
+                    "source": source,
+                    "sentence_idx": idx,
+                    "char_count": len(sentence),
+                },
+            )
+            new_ids.append(nid)
+
+            # 2. Text → 8-d phase signature (semantic content, direct storage)
+            text_phases = adapter.encode(sentence, self.text_encoder)
+            text_phases = _np.asarray(text_phases, dtype=float) % (2 * _np.pi)
+
+            # 2b. LIVE the fragment emotionally (Igor's «прожитое» = что тронуло).
+            # Emotion is NOT computed — it is RE-EVOKED by resonance: the fragment
+            # resonates with the substrate's felt-bound memories and re-awakens THEIR
+            # affect (limbic association). «огонь, крик» resonant with a lived fear →
+            # the fear re-fires → THIS fragment felt-binds with it; «стол, ваза»
+            # resonant with nothing charged → flat. Pure wave, no LLM, no statistics.
+            # The re-evoked INTENSITY drives arousal (via the appraisal's NE/ACh +
+            # thaw, so the felt-sense opens to register it) + novelty drives DA, then
+            # the re-evoked VALENCE overrides the appraisal's ΔF-valence — the felt
+            # content IS the evoked emotion. Cold/neutral → flat, honestly.
+            try:
+                ev_val, ev_int = self._evoked_affect(text_phases)
+                novelty = 0.0
+                try:
+                    _emb = self.graph.get_node(nid).embedding
+                    if _emb is not None:
+                        _hits = self.graph.retrieve_similar(
+                            _emb, top_k=1, min_similarity=0.0, exclude_ids={nid})
+                        novelty = max(0.0, min(
+                            1.0, 1.0 - (float(_hits[0][1]) if _hits else 0.0)))
+                except Exception:
+                    novelty = 0.0
+                self._appraise_and_apply(
+                    ev_int, novelty, self._novelty_mean,
+                    self._form_learnability(sentence))
+                self.loop._pending_felt_valence = float(ev_val)
+            except Exception:
+                pass
+
+            # 3. Substrate advances time (Hebbian, posteriors), NO body hijack —
+            # also CONSUMES the pending felt (valence/thaw) the appraisal just set,
+            # so the snap below captures the felt response to THIS fragment.
+            if ticks_per_fragment > 0:
+                try:
+                    self.tick(ticks_per_fragment)
+                except Exception:
+                    pass
+
+            # 4. Store text encoding directly как snapshot signature.
+            # No body+timewaves mix — body остаётся physiology (breath/hr/typing),
+            # text-bound retrieval works on pure text semantic similarity.
+            try:
+                self.substrate.phase_memory.add(
+                    text_phases, ts=float(self.loop.ts),
+                    context={
+                        "text": sentence[:300],
+                        "source": source,
+                        "fragment_idx": idx,
+                        "graph_node_id": nid,
+                        # felt MOMENT of reading this fragment — present iff it moved
+                        # the substrate (charged → strong, dry → flat). Recall reads
+                        # this to tell «прожитое/тронуло» from decontextualised info.
+                        **self._felt_context(),
+                    },
+                )
+            except Exception:
+                pass
+
+            # 6. Boosted Hebbian — ingest event = stronger learning signal
+            if hebbian_boost_lr > 0:
+                units = self.loop.state.units
+                unit_norm = float(_np.linalg.norm(units))
+                if _np.isfinite(unit_norm) and unit_norm > 0:
+                    self.substrate.couplings.hebbian_update(
+                        units, lr=hebbian_boost_lr,
+                    )
+                    _np.clip(
+                        self.substrate.couplings.w, -2.0, 2.0,
+                        out=self.substrate.couplings.w,
+                    )
+                self.substrate.phase_dynamics.hebbian_update(
+                    self.loop.state.body, lr=hebbian_boost_lr,
+                )
+
+            # V1-style streaming: push words к streaming adapter — substrate
+            # will hear them one-by-one over subsequent consume_streaming() steps
+            # (driven by background poll или explicit drain below).
+            try:
+                self.streaming_adapter.push_text(sentence)
+            except Exception:
+                pass
+
+        # Ingest is autonomous overall; subsequent tick() calls may have shifted
+        # origin — re-mark.
+        self._mark_origin("autonomous")
+        return new_ids
