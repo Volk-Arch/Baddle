@@ -5947,37 +5947,80 @@ if (loadEmbedBtn) loadEmbedBtn.addEventListener('click', loadEmbedPresets);
 const bookFeedBtn = document.getElementById('book-feed-btn');
 if (bookFeedBtn) bookFeedBtn.addEventListener('click', feedBookText);
 
-// File upload — пользователь выбирает .txt, содержимое заливается в textarea
-// (можно отредактировать перед feed), source label auto-fills от filename
-// без расширения. Большие файлы grow textarea height for visibility.
+// fb2 (FictionBook XML) → plain paragraphs: text of <p> inside <body> (skips
+// <description> metadata + <binary> images). Namespace-agnostic via localName.
+function fb2ToParagraphs(xmlStr) {
+  let doc;
+  try { doc = new DOMParser().parseFromString(xmlStr, 'application/xml'); }
+  catch (e) { return null; }
+  if (!doc || doc.getElementsByTagName('parsererror').length) return null;
+  const paras = [];
+  for (const el of doc.getElementsByTagName('*')) {
+    if (el.localName !== 'body') continue;
+    for (const p of el.getElementsByTagName('*')) {
+      if (p.localName !== 'p') continue;
+      const t = (p.textContent || '').replace(/\s+/g, ' ').trim();
+      if (t.length >= 3) paras.push(t);
+    }
+  }
+  return paras;
+}
+
+// Load a book file → parse → LIVE it through the wave straight away, in batches —
+// no textarea middleman. .fb2 = FictionBook XML; .txt = paragraphs split on blank
+// lines. source label = the filename (stem). Progress shown in #book-status.
+async function feedBookFile(file) {
+  const statusEl = document.getElementById('book-status');
+  const sourceEl = document.getElementById('book-source');
+  const source = (sourceEl?.value || '').trim()
+    || file.name.replace(/\.[^/.]+$/, '').trim() || 'book';
+  if (statusEl) statusEl.textContent = `↓ читаю ${file.name}…`;
+  let paras;
+  try {
+    const raw = await file.text();
+    if (/\.fb2$/i.test(file.name) || raw.trimStart().startsWith('<?xml')) {
+      paras = fb2ToParagraphs(raw);
+      if (!paras) { if (statusEl) statusEl.textContent = '⚠ не удалось разобрать fb2'; return; }
+    } else {
+      paras = raw.split(/\n\s*\n/).map(p => p.replace(/\s+/g, ' ').trim())
+                 .filter(p => p.length >= 3);
+    }
+  } catch (e) {
+    if (statusEl) statusEl.textContent = '⚠ ' + (e && e.message || String(e));
+    return;
+  }
+  if (!paras.length) { if (statusEl) statusEl.textContent = '⚠ пусто'; return; }
+  const BATCH = 15;  // paragraphs per call — ingest is heavy (appraisal per fragment)
+  let total = 0;
+  for (let i = 0; i < paras.length; i += BATCH) {
+    const chunk = paras.slice(i, i + BATCH).join('\n\n');
+    const pct = Math.round((i / paras.length) * 100);
+    if (statusEl) statusEl.textContent = `проживаю «${source}» — ${pct}% (+${total} фр.)…`;
+    try {
+      const r = await fetch('/api/book/feed', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({text: chunk, source, max_sentences: 400}),
+      });
+      const d = await r.json();
+      if (d.ok) total += d.count || 0;
+      else { if (statusEl) statusEl.textContent = '⚠ ' + (d.error || 'failed'); return; }
+    } catch (e) {
+      if (statusEl) statusEl.textContent = '⚠ ' + (e && e.message || String(e));
+      return;
+    }
+  }
+  if (statusEl) statusEl.textContent = `✓ прожито ${total} фрагментов из «${source}»`;
+  await refreshState();
+}
+
 const bookFileBtn = document.getElementById('book-file-btn');
 const bookFileInput = document.getElementById('book-file');
 if (bookFileBtn && bookFileInput) {
   bookFileBtn.addEventListener('click', () => bookFileInput.click());
   bookFileInput.addEventListener('change', async (e) => {
     const file = e.target.files && e.target.files[0];
-    if (!file) return;
-    const statusEl = document.getElementById('book-status');
-    const textEl = document.getElementById('book-text');
-    const sourceEl = document.getElementById('book-source');
-    if (statusEl) statusEl.textContent = `↓ читаю ${file.name}...`;
-    try {
-      const content = await file.text();
-      if (textEl) textEl.value = content;
-      // Source label = filename без расширения, если поле пустое
-      if (sourceEl && !sourceEl.value.trim()) {
-        const base = file.name.replace(/\.[^/.]+$/, '').trim();
-        if (base) sourceEl.value = base;
-      }
-      const kb = (file.size / 1024).toFixed(1);
-      const chars = content.length;
-      if (statusEl) statusEl.textContent = `✓ ${file.name} (${kb} KB · ${chars} chars). Жми «Прогнать через волновую».`;
-    } catch (err) {
-      if (statusEl) statusEl.textContent = '⚠ ' + (err && err.message || String(err));
-    } finally {
-      // Reset input so re-loading the same file fires change again
-      bookFileInput.value = '';
-    }
+    if (file) await feedBookFile(file);
+    bookFileInput.value = '';  // reset so the same file can be re-loaded
   });
 }
 
