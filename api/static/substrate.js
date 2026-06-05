@@ -1,0 +1,385 @@
+const _NS_SVG = 'http://www.w3.org/2000/svg';
+function _coneEl(tag, attrs) {
+  const e = document.createElementNS(_NS_SVG, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  return e;
+}
+// opts: aperture 0..1 (раствор) · length 0..1 · valence -1..1 (наклон apex) ·
+// state (named_state → цвет) · gamma 0.3..2 (сила свечения). SVG viewBox 0 0 200 200.
+function _drawResonatorCone(svg, opts) {
+  if (!svg) return;
+  while (svg.firstChild) svg.removeChild(svg.firstChild);
+  const aperture = Math.max(0, Math.min(1, opts.aperture != null ? opts.aperture : 0.5));
+  const lengthF = Math.max(0, Math.min(1, opts.length != null ? opts.length : 0.7));
+  const valence = Math.max(-1, Math.min(1, opts.valence || 0));
+  const gamma = Math.max(0.3, Math.min(2, opts.gamma != null ? opts.gamma : 1));
+  const color = STATE_COLORS[opts.state] || '#3b82f6';
+  const size = 200, cx = size / 2;
+  const apexX = cx + valence * size * 0.10;
+  const apexY = size * 0.20;
+  const halfRad = (8 + aperture * 44) * Math.PI / 180;   // 8°..52°
+  const len = size * 0.84 * (0.45 + lengthF * 0.45);
+  const baseY = apexY + len;
+  const spread = len * Math.tan(halfRad);
+  const uid = svg.id || 'cone';
+
+  const defs = _coneEl('defs', {});
+  const grad = _coneEl('linearGradient', { id: `${uid}-grad`, x1: '0.5', y1: '0', x2: '0.5', y2: '1', gradientUnits: 'objectBoundingBox' });
+  grad.appendChild(_coneEl('stop', { offset: '0%', 'stop-color': color, 'stop-opacity': '0.85' }));
+  grad.appendChild(_coneEl('stop', { offset: '55%', 'stop-color': color, 'stop-opacity': '0.22' }));
+  grad.appendChild(_coneEl('stop', { offset: '100%', 'stop-color': color, 'stop-opacity': '0.04' }));
+  defs.appendChild(grad);
+  const rg = _coneEl('radialGradient', { id: `${uid}-aura`, cx: '50%', cy: '50%', r: '50%' });
+  rg.appendChild(_coneEl('stop', { offset: '0%', 'stop-color': color, 'stop-opacity': (0.30 * gamma).toFixed(2) }));
+  rg.appendChild(_coneEl('stop', { offset: '100%', 'stop-color': color, 'stop-opacity': '0' }));
+  defs.appendChild(rg);
+  svg.appendChild(defs);
+
+  const auraR = 26 + gamma * 16;
+  svg.appendChild(_coneEl('circle', { cx: apexX.toFixed(1), cy: apexY.toFixed(1), r: auraR.toFixed(1), fill: `url(#${uid}-aura)` }));
+  svg.appendChild(_coneEl('path', {
+    d: `M${apexX.toFixed(1)},${apexY.toFixed(1)} L${(cx - spread).toFixed(1)},${baseY.toFixed(1)} L${(cx + spread).toFixed(1)},${baseY.toFixed(1)} Z`,
+    fill: `url(#${uid}-grad)`, stroke: color, 'stroke-width': '1.6', 'stroke-linejoin': 'round',
+  }));
+  const dotR = 2.5 + gamma * 1.6;
+  svg.appendChild(_coneEl('circle', { cx: apexX.toFixed(1), cy: apexY.toFixed(1), r: (dotR * 2.4).toFixed(1), fill: color, opacity: '0.18' }));
+  svg.appendChild(_coneEl('circle', { cx: apexX.toFixed(1), cy: apexY.toFixed(1), r: dotR.toFixed(1), fill: color }));
+}
+
+function renderCone(s) {
+  const svg = document.getElementById('cone-svg');
+  const aperture = (s.chem && typeof s.chem[2] === 'number') ? s.chem[2] : 0.5;
+  const valence0 = (s.aux && typeof s.aux[0] === 'number') ? s.aux[0] : 0.5;
+  if (svg) {
+    _drawResonatorCone(svg, {
+      aperture,
+      length: 0.45 + (typeof s.coherence_R === 'number' ? s.coherence_R : 0.5) * 0.5,
+      valence: valence0 * 2 - 1,
+      state: s.named_state,
+      gamma: Math.max(0.4, Math.min(2, s.balance || 1)),
+    });
+  }
+  const label = document.getElementById('cone-label');
+  if (label) {
+    label.textContent =
+      `${s.named_state} · aperture ${aperture.toFixed(2)} · valence ${valence0.toFixed(2)}`;
+  }
+  const meta = document.getElementById('cone-meta');
+  if (meta) meta.textContent = `balance ${(s.balance || 0).toFixed(2)}`;
+}
+
+// ── Russell circumplex — real-time emotion (valence × arousal) ──────
+// Live dot in the 2D affect space the substrate already models: valence (aux[0],
+// horizontal) × arousal (NE/chem[2], vertical). Coloured by named_state, with a
+// fading trail = the «motion of feeling». Charged reading/chat visibly moves it
+// (fire → aroused-negative, joy → aroused-positive) — the «прожитое» payoff.
+let _russellTrail = [];
+function renderRussell(s) {
+  const g = document.getElementById('russell-dynamic');
+  if (!g) return;
+  const aux0 = (s.aux && typeof s.aux[0] === 'number') ? s.aux[0] : 0.5;
+  const ne = (s.chem && typeof s.chem[2] === 'number') ? s.chem[2] : 0.5;
+  const vx = Math.max(-1, Math.min(1, aux0 * 2 - 1));        // valence −1..1
+  const a01 = Math.max(0, Math.min(1, (ne - 0.05) / 1.40));  // arousal 0..1 (chem clip)
+  const ay = Math.max(-1, Math.min(1, a01 * 2 - 1));         // arousal −1..1
+  const R = 80, cx = 100, cy = 100;
+  let px = vx, py = ay;
+  const m = Math.hypot(px, py);                              // clamp inside the circle
+  if (m > 0.96) { px = px / m * 0.96; py = py / m * 0.96; }
+  const x = cx + px * R, y = cy - py * R;                    // arousal points up
+  const color = STATE_COLORS[s.named_state] || '#3b82f6';
+  _russellTrail.push([x, y]);
+  if (_russellTrail.length > 14) _russellTrail.shift();
+  while (g.firstChild) g.removeChild(g.firstChild);
+  _russellTrail.forEach(([tx, ty], i) => {
+    const op = (i + 1) / _russellTrail.length;
+    g.appendChild(_coneEl('circle', {
+      cx: tx.toFixed(1), cy: ty.toFixed(1), r: (1.4 + op * 1.8).toFixed(1),
+      fill: color, opacity: (op * 0.45).toFixed(2),
+    }));
+  });
+  g.appendChild(_coneEl('circle', { cx: x.toFixed(1), cy: y.toFixed(1), r: '13', fill: color, opacity: '0.18' }));
+  g.appendChild(_coneEl('circle', { cx: x.toFixed(1), cy: y.toFixed(1), r: '5.5', fill: color, stroke: '#fafafa', 'stroke-width': '1' }));
+  const label = document.getElementById('russell-label');
+  if (label) {
+    const vn = vx > 0.15 ? 'приятно' : vx < -0.15 ? 'неприятно' : 'нейтрально';
+    const an = ay > 0.15 ? 'возбуждён' : ay < -0.15 ? 'спокоен' : 'ровно';
+    const nm = NAMED_STATE_RU[s.named_state] || s.named_state || '—';
+    label.textContent = `${nm} · ${vn}, ${an}  (v ${aux0.toFixed(2)} · a ${a01.toFixed(2)})`;
+  }
+}
+
+// ── W coupling heatmap ──────────────────────────────────────────────
+
+const W_LABELS = [
+  'gain', 'hyst', 'aper', 'plast', 'damp',
+  'val', 'agen', 'burn',
+  'br-c', 'hr-c', 'tp-c', 'br-s', 'hr-s', 'tp-s',
+];
+
+async function loadCouplings() {
+  try {
+    const r = await fetch('/api/couplings');
+    const d = await r.json();
+    renderWHeatmap(d.w || []);
+  } catch (e) { console.error(e); }
+}
+
+// Persist previous W snapshot so we can highlight cells that changed since
+// last poll — Hebbian deltas are tiny per tick, invisible without delta viz.
+let _prevW = null;
+
+function renderWHeatmap(W) {
+  const cells = document.getElementById('w-cells');
+  const labels = document.getElementById('w-labels');
+  if (!cells || !W.length) return;
+  const N = W.length;
+  const M = 240;
+  const offset = 30;
+  const cellSize = M / N;
+  let maxAbs = 0.001;
+  for (const row of W) for (const v of row) {
+    if (Math.abs(v) > maxAbs) maxAbs = Math.abs(v);
+  }
+  // Compute change magnitudes vs previous snapshot — gold overlay rect on
+  // top-K changed cells. Hebbian update lr~1e-5 produces |Δ|~1e-5 per tick;
+  // 1-2s between polls → ~5e-5 / cell at most. Scale relative threshold.
+  let maxDelta = 0;
+  const deltas = [];
+  if (_prevW && _prevW.length === N) {
+    for (let i = 0; i < N; i++) {
+      for (let j = 0; j < N; j++) {
+        const dv = Math.abs((W[i][j] || 0) - (_prevW[i]?.[j] || 0));
+        deltas.push({i, j, d: dv});
+        if (dv > maxDelta) maxDelta = dv;
+      }
+    }
+  }
+  let cellsHtml = '';
+  for (let i = 0; i < N; i++) {
+    for (let j = 0; j < N; j++) {
+      const v = W[i][j];
+      const ratio = Math.max(-1, Math.min(1, v / maxAbs));
+      let color;
+      if (Math.abs(ratio) < 0.05) {
+        color = '#1a1f30';
+      } else if (ratio > 0) {
+        const a = Math.abs(ratio);
+        color = `rgba(52, 211, 153, ${a.toFixed(2)})`;
+      } else {
+        const a = Math.abs(ratio);
+        color = `rgba(248, 113, 113, ${a.toFixed(2)})`;
+      }
+      const x = offset + j * cellSize;
+      const y = offset + i * cellSize;
+      cellsHtml += `<rect class="w-cell" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${cellSize.toFixed(2)}" height="${cellSize.toFixed(2)}" fill="${color}"><title>${W_LABELS[i]}↔${W_LABELS[j]}: ${v.toFixed(3)}</title></rect>`;
+    }
+  }
+  // Top-5 most-changed cells — gold pulse overlay (visible Hebbian update)
+  if (maxDelta > 0) {
+    deltas.sort((a, b) => b.d - a.d);
+    for (let k = 0; k < Math.min(5, deltas.length); k++) {
+      const d = deltas[k];
+      if (d.d < maxDelta * 0.3) break;
+      const x = offset + d.j * cellSize;
+      const y = offset + d.i * cellSize;
+      const strength = Math.min(1, d.d / maxDelta);
+      cellsHtml += `<rect class="w-cell-pulse" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${cellSize.toFixed(2)}" height="${cellSize.toFixed(2)}" fill="none" stroke="#fbbf24" stroke-width="0.8" opacity="${strength.toFixed(2)}"><title>Δ ${d.d.toFixed(5)}</title></rect>`;
+    }
+  }
+  cells.innerHTML = cellsHtml;
+  // Snapshot for next delta compute
+  _prevW = W.map(row => row.slice());
+
+  if (labels) {
+    let labelsHtml = '';
+    for (let i = 0; i < N; i++) {
+      const cx = offset + i * cellSize + cellSize / 2;
+      const cy = offset + i * cellSize + cellSize / 2;
+      labelsHtml += `<text x="${(offset - 4).toFixed(1)}" y="${(cy + 3).toFixed(1)}" fill="#71717a" font-size="7" text-anchor="end">${W_LABELS[i]}</text>`;
+      labelsHtml += `<text x="${cx.toFixed(1)}" y="${(offset - 4).toFixed(1)}" fill="#71717a" font-size="7" text-anchor="middle">${W_LABELS[i]}</text>`;
+    }
+    labels.innerHTML = labelsHtml;
+  }
+}
+
+// ── Neurochem radar pentagon ────────────────────────────────────────
+
+const CHEM_AXIS_NAMES_RADAR = ['DA', '5HT', 'NE', 'ACh', 'GABA'];
+
+function renderNeurochemRadar(s) {
+  const userPoly = document.getElementById('radar-user');
+  if (!userPoly) return;
+  const frame = document.getElementById('radar-frame');
+  const mid = document.getElementById('radar-mid');
+  const inner = document.getElementById('radar-inner');
+  const priorPoly = document.getElementById('radar-prior');
+  const labels = document.getElementById('radar-labels');
+
+  const R = 90;  // outer radius
+  const N = 5;
+  function polyAt(values) {
+    return values.map((v, i) => {
+      const angle = -Math.PI / 2 + (2 * Math.PI / N) * i;
+      const r = v * R;
+      const x = Math.cos(angle) * r;
+      const y = Math.sin(angle) * r;
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    }).join(' ');
+  }
+
+  // Reference frames at 1.0, 0.5, 0.25
+  frame.setAttribute('points', polyAt([1, 1, 1, 1, 1]));
+  mid.setAttribute('points', polyAt([0.5, 0.5, 0.5, 0.5, 0.5]));
+  inner.setAttribute('points', polyAt([0.25, 0.25, 0.25, 0.25, 0.25]));
+
+  const user = (s.chem || []).slice(0, 5);
+  userPoly.setAttribute('points', polyAt(user));
+
+  // Posterior means from s.posteriors
+  const post = s.posteriors || {};
+  const priorVals = [
+    post.gain?.mean ?? 0.5,
+    post.hyst?.mean ?? 0.5,
+    post.aperture?.mean ?? 0.5,
+    post.plasticity?.mean ?? 0.5,
+    post.damping?.mean ?? 0.5,
+  ];
+  priorPoly.setAttribute('points', polyAt(priorVals));
+
+  // Labels at outer corners
+  if (labels) {
+    labels.innerHTML = CHEM_AXIS_NAMES_RADAR.map((name, i) => {
+      const angle = -Math.PI / 2 + (2 * Math.PI / N) * i;
+      const x = Math.cos(angle) * (R + 14);
+      const y = Math.sin(angle) * (R + 14);
+      return `<text x="${x.toFixed(1)}" y="${(y + 3).toFixed(1)}" fill="#a1a1aa" font-size="10" text-anchor="middle" font-weight="500">${name}</text>`;
+    }).join('');
+  }
+}
+
+// Substrate state — 8 named_state fuzzy memberships (proximities) as
+// horizontal bars. Replaces the 6-axis personality radar — each radar axis
+// was another projection of the same chem state; the proximity vector IS
+// substrate's «mix», directly. Igor 2026-05-27: «самое полезное это named
+// state». Sugeno-style fuzzy membership per anchor; argmax = named_state
+// label (header). Reads `s.named_state_proximities` (sum to 1).
+const NAMED_STATE_DECOR = [
+  { key: 'flow',     label: 'flow',     tip: 'DA·NE high, 5HT·GABA low — sustained engagement' },
+  { key: 'focus',    label: 'focus',    tip: 'moderate-high activation, narrowed attention' },
+  { key: 'stable',   label: 'stable',   tip: 'baseline, no strong direction' },
+  { key: 'explore',  label: 'explore',  tip: 'high plasticity, low hyst, learning mode' },
+  { key: 'insight',  label: 'insight',  tip: 'pump/scout consolidation moment' },
+  { key: 'overload', label: 'overload', tip: 'too much activation, capacity exceeded' },
+  { key: 'apathy',   label: 'apathy',   tip: 'low activation, low arousal' },
+  { key: 'burnout',  label: 'burnout',  tip: 'depleted DA, high 5HT/GABA' },
+];
+
+function renderSubstrateProximities(s) {
+  const root = document.getElementById('personality-scales');
+  if (!root) return;
+  const prox = s.named_state_proximities || {};
+  const dominant = s.named_state || '';
+  root.innerHTML = NAMED_STATE_DECOR.map((a) => {
+    const v = typeof prox[a.key] === 'number' ? prox[a.key] : 0;
+    const pct = Math.max(0, Math.min(100, v * 100));
+    const isDominant = a.key === dominant;
+    return `
+      <div class="prox-row ${isDominant ? 'dominant' : ''}" title="${escapeHtml(a.tip)}">
+        <span class="prox-label">${a.label}</span>
+        <div class="prox-bar"><div class="prox-fill" style="width:${pct.toFixed(1)}%"></div></div>
+        <span class="prox-value">${(v * 100).toFixed(0)}%</span>
+      </div>`;
+  }).join('');
+}
+
+// Sync the avatar-legend swatches to the avatar's LIVE colors (named_state hue /
+// valence drive core·ring·halo·heart; cortical dots are E cyan / I coral) so the
+// legend matches what's actually on screen. Cheap; called per poll.
+function _syncLegendColors() {
+  const legend = document.querySelector('.avatar-legend');
+  if (!legend) return;
+  const keys = legend.querySelectorAll('.al-key');
+  if (keys.length < 5) return;
+  const sc = id => { const el = document.getElementById(id); return (el && el.style.color) || ''; };
+  const heartEl = document.getElementById('avatar-heart');
+  const dotEl = document.querySelector('#avatar-cortical-dots circle');
+  const cols = [
+    sc('avatar-core'),                                   // ядро
+    sc('avatar-breath-ring'),                            // кольцо
+    heartEl ? (heartEl.getAttribute('fill') || '') : '', // сердце
+    sc('avatar-halo'),                                   // гало
+    dotEl ? (dotEl.getAttribute('fill') || '') : '',     // точки
+  ];
+  keys.forEach((k, i) => { if (cols[i]) k.style.color = cols[i]; });
+}
+
+function renderState(s) {
+  // Phase-space trajectory accumulation — every state poll feeds projection
+  // (cheap no-op when basis not yet fetched / no chem field).
+  try { _phasePushPoint(s); } catch (e) { /* trajectory non-critical */ }
+
+  // Substrate's «sense of time» — decoded от 3 timewaves (v1 parity).
+  // named_state + balance — moved к substrate-strip ниже, header label
+  // shows только clock + tick (no duplication).
+  const clk = s.clock ? `${s.clock.clock_str} ${s.clock.day_str} · ` : '';
+  document.getElementById('state-label').textContent =
+    `${clk}tick ${s.tick}`;
+
+  updateAvatarTargets(s);
+  updateThreadStatus(s);
+  _syncLegendColors();
+  renderGoalsCapacityStrip(s);
+  renderInfluence(s);
+  renderWaveQuality(s);
+  renderSpectrum(s);
+  renderFragility(s);
+  renderInputTone(s);
+  renderIdentity(s);
+  renderInputSurprise(s);
+
+  // Audio — substrate's chem axes modulate filter/master, recent events
+  // trigger pings. Cortical bank updates separately в loadCortical*.
+  if (window.__baddleAudio && window.__baddleAudio.running) {
+    window.__baddleAudio.updateState(s);
+    window.__baddleAudio.pushEvents(s.recent_events || []);
+  }
+
+  const hrvFlag = s.hrv_sim_enabled ? `· HRV ${s.hrv_buffer}` : '';
+  // #counts больше нет в UI (метрики переехали в Metrics tree) — guard.
+  const countsEl = document.getElementById('counts');
+  if (countsEl) countsEl.textContent =
+    `graph: ${s.graph_nodes} · phase mem: ${s.phase_memory} ${hrvFlag}`;
+
+  const hrvBtn = document.getElementById('hrv-sim-btn');
+  if (hrvBtn) {
+    hrvBtn.textContent = s.hrv_sim_enabled ? '■ HRV sim' : '▶ HRV sim';
+    hrvBtn.classList.toggle('active', s.hrv_sim_enabled);
+  }
+
+  renderCone(s);
+  renderRussell(s);
+  renderNeurochemRadar(s);
+  renderSubstrateProximities(s);
+
+  const chem = document.getElementById('chem-bars');
+  if (chem) chem.innerHTML = CHEM_NAMES.map((n, i) => renderBar(n, s.chem[i], s.posteriors[n], '')).join('');
+
+  const aux = document.getElementById('aux-bars');
+  if (aux) aux.innerHTML = AUX_NAMES.map((n, i) => renderBar(n, s.aux[i], s.posteriors[n], 'aux')).join('');
+
+  const evtList = document.getElementById('events-list');
+  if (evtList) {
+    evtList.innerHTML = '';
+    for (const e of (s.recent_events || []).slice().reverse()) {
+      const li = document.createElement('li');
+      li.className = `event event-${e.kind}`;
+      li.innerHTML = `<span>${e.kind}</span><span>t=${e.ts.toFixed(1)} · coh=${e.coherence.toFixed(2)}</span>`;
+      evtList.appendChild(li);
+    }
+    if (!s.recent_events || !s.recent_events.length) {
+      evtList.innerHTML = '<li style="color:#52525b; padding:8px">(no events yet)</li>';
+    }
+  }
+}
+

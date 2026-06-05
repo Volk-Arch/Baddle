@@ -58,33 +58,10 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
   concrete pain)* — `cognitive_engine` (~4), `analogy` (6), `search_memory`
   (graceful errors), `state_snapshot:450`, `autonomic` (2).
 
-- [ ] **Split api/static/main.js** — 7226 LoC monolith → feature modules.
-      Не paradigm shift, organizational — чтобы читаемо. Proposed layout:
-
-      ```
-      api/static/
-      ├── main.js       # entry: init + refreshState orchestrator + eventBus
-      ├── core.js       # escapeHtml, formatWallClockTs, common helpers
-      ├── substrate.js  # avatar SVG, drawAvatar, neurochem radar,
-      │                 # proximities, chem-bars, cortical, cone
-      ├── chat.js       # sendChat, renderResponse, feedback, voice playback
-      ├── tasks.js      # list/add/start/stop/touch/complete/defer/abandon,
-      │                 # portfolio, plan edit, active task strip
-      ├── goals.js      # goals list, self-goals, changelog, own_week, drafts
-      ├── modes.js      # modes modal + intent detect banner + mode form
-      ├── wave.js       # wave-cluster modal, recall history, memory
-      │                 # timeline, constellation
-      ├── metrics.js    # sync error, trajectory, influence, cognition,
-      │                 # wave quality, spectrum, fragility, identity chips
-      ├── modals.js     # generic modal helper + analogy + thread view +
-      │                 # wave-search modals (extract ~80 LoC boilerplate × 7)
-      ├── phase.js      # phase tab visualization (_phaseFetchReplay etc.)
-      ├── settings.js   # config panel, LLM URL/key, embed preset, save/load
-      ├── insights.js   # insights modal, 4F timeline, chem trends
-      ├── audio.js      # (existing — mic + voice)
-      ```
-
-      Same template-rendering pattern + same eventBus subscriptions, just
-      multiple `<script>` tags в index.html (или один bundler step если
-      позже надо). Каждый file ~500 LoC = readable. Extract modal()
-      helper в modals.js по ходу — saves boilerplate.
+- [x] **Split api/static/main.js** — 7448-line monolith → 15 feature modules
+      (core/substrate/chat/avatar/wave-strips/book-cortical/metrics/tasks/
+      insights/goals-modes/settings/wave-search/interaction/thread/phase-sensors),
+      loaded as classic `<script>` tags in original source order. Contiguous
+      slices (byte-identical reconstruction verified) so global-scope execution
+      order is unchanged; the only cleanup was collapsing the 3 duplicate
+      `escapeHtml` defs onto one. Organizational, not paradigm.

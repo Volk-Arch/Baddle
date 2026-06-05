@@ -1,0 +1,304 @@
+function _ensureSelectHasOption(sel, value) {
+  if (!sel || !value) return;
+  const exists = Array.from(sel.options).some(o => o.value === value);
+  if (!exists) {
+    const opt = document.createElement('option');
+    opt.value = value; opt.textContent = value;
+    sel.appendChild(opt);
+  }
+  sel.value = value;
+}
+
+async function loadConfig() {
+  try {
+    const r = await fetch('/api/config');
+    const d = await r.json();
+    document.getElementById('cfg-url').value = d.api_url || '';
+    _ensureSelectHasOption(document.getElementById('cfg-model-select'), d.model || '');
+    _ensureSelectHasOption(document.getElementById('cfg-embed-select'), d.embedding_model || '');
+    document.getElementById('cfg-status').textContent = d.api_key_set ? '(key set)' : '(no key)';
+    const mtEl = document.getElementById('cfg-max-tokens');
+    if (mtEl && d.max_tokens != null) mtEl.value = d.max_tokens;
+    const aEl = document.getElementById('cfg-assertiveness');
+    if (aEl && d.assertiveness !== undefined && d.assertiveness !== null) {
+      aEl.value = d.assertiveness;
+      const v = document.getElementById('cfg-assertiveness-val');
+      if (v) v.textContent = parseFloat(d.assertiveness).toFixed(2);
+    }
+    const sEl = document.getElementById('cfg-surface-state');
+    if (sEl && d.surface_state_to_llm !== undefined) {
+      sEl.checked = !!d.surface_state_to_llm;
+    }
+    const lEl = document.getElementById('cfg-learning-mode');
+    if (lEl && d.learning_mode !== undefined) {
+      lEl.checked = !!d.learning_mode;
+    }
+    return d;
+  } catch (e) { console.error(e); return null; }
+}
+
+// Assertiveness slider — POST on change (character knob; voice volume).
+const _cfgAssertiveness = document.getElementById('cfg-assertiveness');
+if (_cfgAssertiveness) {
+  const _aVal = document.getElementById('cfg-assertiveness-val');
+  _cfgAssertiveness.addEventListener('input', () => {
+    if (_aVal) _aVal.textContent = parseFloat(_cfgAssertiveness.value).toFixed(2);
+  });
+  _cfgAssertiveness.addEventListener('change', async () => {
+    try {
+      await fetch('/api/config', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({assertiveness: parseFloat(_cfgAssertiveness.value)}),
+      });
+    } catch (e) { console.error(e); }
+  });
+}
+
+// Surface-state toggle — controls whether substrate's chem/biology lines
+// land в LLM prompt. Off (default) → substrate IS process, не narrator.
+const _cfgSurfaceState = document.getElementById('cfg-surface-state');
+if (_cfgSurfaceState) {
+  _cfgSurfaceState.addEventListener('change', async () => {
+    try {
+      await fetch('/api/config', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({surface_state_to_llm: !!_cfgSurfaceState.checked}),
+      });
+    } catch (e) { console.error(e); }
+  });
+}
+
+// Learning-mode toggle — tonic user intent that bypasses the S1 form gate, so
+// unfamiliar input is engaged deeply (rewarded + escalated + encoded) instead of
+// warmed up passively. User-driven, so noise can't self-open the gate.
+const _cfgLearningMode = document.getElementById('cfg-learning-mode');
+if (_cfgLearningMode) {
+  _cfgLearningMode.addEventListener('change', async () => {
+    try {
+      await fetch('/api/config', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({learning_mode: !!_cfgLearningMode.checked}),
+      });
+    } catch (e) { console.error(e); }
+  });
+}
+
+async function loadLlmModels() {
+  const url = document.getElementById('cfg-url').value.trim();
+  const key = document.getElementById('cfg-key').value.trim();
+  const status = document.getElementById('cfg-load-llm-status');
+  const sel = document.getElementById('cfg-model-select');
+  if (!url) { status.textContent = '⚠ URL required'; return; }
+  status.textContent = 'loading...';
+  try {
+    const r = await fetch('/api/llm/models', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({api_url: url, api_key: key}),
+    });
+    const d = await r.json();
+    if (!d.ok) { status.textContent = '⚠ ' + (d.error || 'failed'); return; }
+    const prev = sel.value;
+    sel.innerHTML = '<option value="">— pick —</option>';
+    for (const m of d.models) {
+      const opt = document.createElement('option');
+      opt.value = m; opt.textContent = m;
+      sel.appendChild(opt);
+    }
+    if (prev && d.models.includes(prev)) sel.value = prev;
+    status.textContent = `✓ ${d.models.length} models`;
+  } catch (e) {
+    status.textContent = '⚠ ' + e.message;
+  }
+}
+
+async function loadEmbedPresets() {
+  const status = document.getElementById('cfg-load-embed-status');
+  const sel = document.getElementById('cfg-embed-select');
+  status.textContent = 'loading...';
+  try {
+    const r = await fetch('/api/embedding/models');
+    const d = await r.json();
+    const prev = sel.value;
+    sel.innerHTML = '<option value="">— pick —</option>';
+    for (const m of d.models) {
+      const opt = document.createElement('option');
+      opt.value = m; opt.textContent = m;
+      sel.appendChild(opt);
+    }
+    if (prev && d.models.includes(prev)) sel.value = prev;
+    status.textContent = `✓ ${d.models.length} presets`;
+  } catch (e) {
+    status.textContent = '⚠ ' + e.message;
+  }
+}
+
+async function refreshLlmStatus() {
+  const pill = document.getElementById('llm-status');
+  if (!pill) return;
+  try {
+    const r = await fetch('/api/config');
+    const d = await r.json();
+    const hasUrl = !!d.api_url;
+    const dot = pill.querySelector('.status-dot');
+    const txt = pill.querySelector('.status-text');
+    pill.classList.remove('status-ok', 'status-warn', 'status-err', 'status-unknown');
+    if (hasUrl && d.api_key_set) {
+      pill.classList.add('status-ok');
+      txt.textContent = 'LLM ready';
+    } else if (hasUrl) {
+      pill.classList.add('status-warn');
+      txt.textContent = 'LLM no key';
+    } else {
+      pill.classList.add('status-err');
+      txt.textContent = 'LLM —';
+    }
+  } catch (e) {
+    pill.classList.add('status-err');
+  }
+}
+
+// ── Persistence (save/load substrate + graph) ────────────────────────────
+
+function _formatAge(seconds) {
+  if (seconds == null) return null;
+  const s = Math.max(0, Math.round(seconds));
+  if (s < 60) return s + 'с';
+  if (s < 3600) return Math.round(s / 60) + 'м';
+  if (s < 86400) return Math.round(s / 3600) + 'ч';
+  return Math.round(s / 86400) + 'д';
+}
+
+async function refreshSaveStatus() {
+  const btn = document.getElementById('save-soul');
+  const status = document.getElementById('save-status');
+  if (!btn || !status) return;
+  try {
+    const r = await fetch('/api/persistence');
+    const d = await r.json();
+    btn.classList.remove('is-saving', 'is-saved', 'is-error', 'is-dirty');
+    if (d.last_error) {
+      btn.classList.add('is-error');
+      status.textContent = '⚠';
+      btn.title = 'Ошибка: ' + d.last_error;
+      return;
+    }
+    const ageStr = _formatAge(d.last_save_age_seconds);
+    if (ageStr) {
+      btn.classList.add('is-saved');
+      status.textContent = ageStr;
+      btn.title = `Сохранено ${ageStr} назад → ${d.path}`;
+    } else if (d.exists) {
+      status.textContent = '↻';
+      btn.title = `Файл существует, не сохранялся в этой сессии → ${d.path}`;
+    } else {
+      status.textContent = '—';
+      btn.title = `Не сохранено → ${d.path}`;
+    }
+  } catch (e) {
+    btn.classList.add('is-error');
+    status.textContent = '⚠';
+  }
+}
+
+async function saveSoul() {
+  const btn = document.getElementById('save-soul');
+  const status = document.getElementById('save-status');
+  if (!btn || !status) return;
+  btn.classList.remove('is-saved', 'is-error', 'is-dirty');
+  btn.classList.add('is-saving');
+  status.textContent = '…';
+  try {
+    const r = await fetch('/api/save', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: '{}',
+    });
+    const d = await r.json();
+    btn.classList.remove('is-saving');
+    if (d.ok) {
+      btn.classList.add('is-saved');
+      const kb = Math.round((d.bytes || 0) / 1024);
+      status.textContent = `✓ ${kb}кб`;
+      btn.title = `Сохранено: ${d.path} (${kb} КБ)`;
+      // Refresh shortly to switch from "✓" к "Ns ago" relative format
+      setTimeout(refreshSaveStatus, 2500);
+    } else {
+      btn.classList.add('is-error');
+      status.textContent = '⚠';
+      btn.title = 'Ошибка: ' + (d.error || 'unknown');
+    }
+  } catch (e) {
+    btn.classList.remove('is-saving');
+    btn.classList.add('is-error');
+    status.textContent = '⚠';
+    btn.title = 'Ошибка: ' + e.message;
+  }
+}
+
+async function saveConfig() {
+  const data = {
+    api_url: document.getElementById('cfg-url').value.trim(),
+    model: document.getElementById('cfg-model-select').value,
+    embedding_model: document.getElementById('cfg-embed-select').value,
+  };
+  const mt = parseInt(document.getElementById('cfg-max-tokens').value, 10);
+  if (!isNaN(mt)) data.max_tokens = mt;
+  const key = document.getElementById('cfg-key').value.trim();
+  if (key) data.api_key = key;
+  try {
+    const r = await fetch('/api/config', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(data),
+    });
+    const d = await r.json();
+    document.getElementById('cfg-status').textContent = d.api_key_set ? '✓ saved (key set)' : '✓ saved';
+    document.getElementById('cfg-key').value = '';
+  } catch (e) {
+    document.getElementById('cfg-status').textContent = '⚠ ' + e.message;
+  }
+}
+
+document.getElementById('chat-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const input = document.getElementById('chat-input');
+  const text = input.value.trim();
+  if (!text) return;
+  input.value = '';
+  // Tool-search (toggle in the режимы dropdown). ON → auto-detect a thinking mode
+  // and confirm via the banner before firing (Запустить → /api/think · Изменить →
+  // prefilled form · Просто чат → plain). OFF → modes only launched manually from
+  // the dropdown. Either way /api/chat carries prefer_chat, so the SERVER never
+  // surprise-runs a cycle («на привет целое исследование») — detection is the
+  // frontend's job, gated by the toggle.
+  if (_toolSearchOn) {
+    const detected = await maybeShowModeDetectBanner(text);
+    if (detected) return;
+  }
+  sendChat(text, { preferChat: true });
+});
+
+// Tool-search toggle (in the режимы dropdown) — reflect + persist the choice.
+(function initToolSearchToggle() {
+  const t = document.getElementById('toolsearch-toggle');
+  if (!t) return;
+  t.checked = _toolSearchOn;
+  t.addEventListener('change', () => {
+    _toolSearchOn = t.checked;
+    try { localStorage.setItem('toolSearch', _toolSearchOn ? '1' : '0'); } catch (e) {}
+  });
+})();
+
+// Manual controls removed (auto-tick runs continuously; sensor input via
+// real BLE/sensor pipeline; scout/pump/collapse autonomous через DMN +
+// circadian triggers). Existing endpoints stay для tests / dev.
+
+// Settings — теперь вкладка (Igor pt #1), не модалка. loadConfig() запускается
+// при открытии вкладки (см. selectTab). 👁 engineer-toggle убран: инструментарий
+// (sparkline/LLM/counts/audio/mic/wave) всегда виден в Settings tab.
+
+// ── Wave cluster viz ───────────────────────────────────────────────────
+// User probe text → /api/resonant → radial cluster: probe at center,
+// items orbital by (1 - similarity). Angle от content hash for stable
+// per-item position. Edges encode similarity strength. Color от source.
+

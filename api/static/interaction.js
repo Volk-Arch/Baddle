@@ -1,0 +1,454 @@
+const saveSoulBtn = document.getElementById('save-soul');
+if (saveSoulBtn) saveSoulBtn.addEventListener('click', saveSoul);
+
+// ── Audio toggle + volume ────────────────────────────────────────────────
+
+async function toggleAudio() {
+  const btn = document.getElementById('audio-toggle');
+  const icon = document.getElementById('audio-icon');
+  if (!btn) return;
+  // The toggle now controls SUBSTRATE'S VOICE (formant synth playback via
+  // playSubstrateVoice). The legacy __baddleAudio ambient/mixer is gone —
+  // user wanted only the voice. is-on class is the source of truth that
+  // playSubstrateVoice reads.
+  if (btn.classList.contains('is-on')) {
+    btn.classList.remove('is-on');
+    if (icon) icon.textContent = '🔇';
+    btn.title = 'Включить голос substrate';
+  } else {
+    btn.classList.add('is-on');
+    if (icon) icon.textContent = '🔊';
+    btn.title = 'Substrate говорит на каждый ответ';
+  }
+}
+
+const audioBtn = document.getElementById('audio-toggle');
+if (audioBtn) audioBtn.addEventListener('click', toggleAudio);
+
+// audio-volume slider value is read live by playSubstrateVoice — no binding
+// needed here. The legacy mixer (audio-ch-voices/events/breath) was removed
+// from the UI; ambient/event sounds are gone, only the substrate's own
+// voice (via /api/voice/say) remains.
+
+// Audio mixer toggle removed — sliders теперь live inline в Settings
+// modal под секцией «Аудио каналы». `_bindMixerChannel` calls above
+// still bind the same input ids; visibility handled by modal open/close.
+
+// ── Microphone input → cortical audio slot [11, 19) ──────────────────────
+//
+// getUserMedia → AnalyserNode → downsample к ~512 samples → POST
+// /api/sensor/audio каждые 600ms. Substrate hears prosody (energy +
+// spectral features) через AudioPhaseAdapter. No raw audio stored —
+// just 8 phase values по 6 features + 2 cross-terms.
+
+const micState = {
+  stream: null, ctx: null, analyser: null, source: null,
+  timerId: null, vuId: null, running: false,
+  voiceMemoryCounter: 0,  // store phase snapshot каждые N POST cycles
+};
+
+async function startMic() {
+  const btn = document.getElementById('mic-toggle');
+  const icon = document.getElementById('mic-icon');
+  btn.classList.remove('is-error');
+  try {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      throw new Error('getUserMedia не поддерживается');
+    }
+    micState.stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true },
+    });
+    const Ctor = window.AudioContext || window.webkitAudioContext;
+    micState.ctx = new Ctor();
+    micState.source = micState.ctx.createMediaStreamSource(micState.stream);
+    micState.analyser = micState.ctx.createAnalyser();
+    // 4096 samples ≈ 90ms at 44.1k — enough для 2+ cycles at 80 Hz F0.
+    // Bigger window required для autocorrelation pitch detection на low
+    // male voices (was 1024 = 23ms, missed everything below ~250 Hz).
+    micState.analyser.fftSize = 4096;
+    micState.source.connect(micState.analyser);
+    // Analyser only. Mic feeds substrate via /api/sensor/audio POST loop;
+    // playback paths: 🔁 (loopback diagnostic), 🪞 (wave-echo P1 replay),
+    // both использовать stored audio clips, не real-time pass-through.
+
+    const buffer = new Float32Array(micState.analyser.fftSize);
+    const vuEl = document.getElementById('mic-vu');
+    if (vuEl) vuEl.removeAttribute('hidden');
+    let inFlight = false;
+    // VU meter — fast RMS read at 12Hz keeps indicator responsive
+    micState.vuId = setInterval(() => {
+      micState.analyser.getFloatTimeDomainData(buffer);
+      let sumSq = 0;
+      for (let i = 0; i < buffer.length; i++) sumSq += buffer[i] * buffer[i];
+      const rms = Math.sqrt(sumSq / buffer.length);
+      const dbPct = Math.max(0, Math.min(100, (Math.log10(rms + 1e-6) + 3) * 50));
+      if (vuEl) vuEl.style.setProperty('--vu', dbPct.toFixed(1) + '%');
+    }, 80);
+    // WebSocket — continuous mic stream. Replaces 600ms POST loop с persistent
+    // connection. ~10Hz sample push (every 100ms) → substrate hears spectral
+    // evolution real-time, не chunked-and-aggregated snapshots.
+    try {
+      const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      micState.ws = new WebSocket(`${wsProto}//${location.host}/ws/audio`);
+      micState.ws.binaryType = 'arraybuffer';
+      micState.ws.onclose = () => { micState.ws = null; };
+    } catch (e) {
+      console.warn('WS audio init failed', e);
+      micState.ws = null;
+    }
+    let sendCount = 0;
+    micState.timerId = setInterval(() => {
+      if (!micState.ws || micState.ws.readyState !== 1) return;
+      micState.analyser.getFloatTimeDomainData(buffer);
+      // Downsample by 2 — same as old POST path (256 floats per chunk)
+      const sampled = new Float32Array(buffer.length / 2);
+      for (let i = 0; i < sampled.length; i++) sampled[i] = buffer[i * 2];
+      try {
+        micState.ws.send(sampled.buffer);
+        sendCount++;
+        // Flash button каждые 10 sends (~1s at 10Hz) for visible signal
+        if (sendCount % 10 === 0) {
+          btn.classList.add('is-sending');
+          setTimeout(() => btn.classList.remove('is-sending'), 180);
+        }
+      } catch (e) { /* skip frame */ }
+    }, 100);
+    micState.running = true;
+    icon.textContent = '🎤';
+    btn.classList.add('is-on');
+    btn.title = 'Substrate слышит микрофон — клик чтобы выключить';
+  } catch (e) {
+    btn.classList.add('is-error');
+    icon.textContent = '🚫';
+    btn.title = 'Ошибка: ' + e.message;
+    console.error('mic start failed', e);
+  }
+}
+
+function stopMic() {
+  const btn = document.getElementById('mic-toggle');
+  const icon = document.getElementById('mic-icon');
+  const vuEl = document.getElementById('mic-vu');
+  if (micState.timerId) { clearInterval(micState.timerId); micState.timerId = null; }
+  if (micState.vuId) { clearInterval(micState.vuId); micState.vuId = null; }
+  if (micState.ws) {
+    try { micState.ws.close(); } catch (e) {}
+    micState.ws = null;
+  }
+  if (micState.stream) {
+    micState.stream.getTracks().forEach(t => t.stop());
+    micState.stream = null;
+  }
+  if (micState.ctx) { micState.ctx.close(); micState.ctx = null; }
+  micState.source = micState.analyser = null;
+  micState.running = false;
+  icon.textContent = '🎙';
+  btn.classList.remove('is-on');
+  btn.title = 'Передать звук микрофона substrate';
+  if (vuEl) {
+    vuEl.setAttribute('hidden', '');
+    vuEl.style.setProperty('--vu', '0%');
+  }
+}
+
+async function toggleMic() {
+  if (micState.running) stopMic();
+  else await startMic();
+}
+
+const micBtn = document.getElementById('mic-toggle');
+if (micBtn) micBtn.addEventListener('click', toggleMic);
+
+// ── SSE event bus — substrate pushes events instead of UI polling ─────
+// Backend emits: wave_event (focus/dissonance/recall), intervention
+// (novelty/converge), spontaneous (z-score memory emission). Frontend
+// subscribers handle each kind via eventBus.on(kind, fn). Auto-reconnects
+// через browser EventSource retry hint от server.
+
+const eventBus = {
+  handlers: new Map(),
+  source: null,
+  on(kind, fn) {
+    if (!this.handlers.has(kind)) this.handlers.set(kind, []);
+    this.handlers.get(kind).push(fn);
+  },
+  _dispatch(evt) {
+    const handlers = this.handlers.get(evt.kind) || [];
+    for (const fn of handlers) {
+      try { fn(evt); } catch (e) { console.error('event handler', e); }
+    }
+  },
+  connect() {
+    if (this.source) return;
+    try {
+      this.source = new EventSource('/api/stream/events');
+      this.source.onmessage = (e) => {
+        try {
+          const evt = JSON.parse(e.data);
+          this._dispatch(evt);
+        } catch (err) { console.warn('SSE parse fail', err); }
+      };
+    } catch (e) {
+      console.warn('EventSource init failed', e);
+    }
+  },
+};
+eventBus.connect();
+
+const memoryClearBtn = document.getElementById('memory-clear');
+if (memoryClearBtn) {
+  memoryClearBtn.addEventListener('click', async () => {
+    if (!confirm('Очистить phase memory? Substrate начнёт слушать с чистого листа.')) return;
+    const r = await fetch('/api/memory/clear', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+    });
+    const d = await r.json();
+    if (d.ok) {
+      // Surface the clear ack briefly в the pending slot — thread auto-
+      // refreshes via state poll и shows the empty timeline.
+      const slot = document.getElementById('response-meta-slot');
+      if (slot) slot.textContent = `🗑 очищено ${d.cleared}`;
+      if (typeof loadChatThread === 'function') loadChatThread();
+    }
+  });
+}
+
+const waveOnlyBtn = document.getElementById('wave-only-toggle');
+if (waveOnlyBtn) {
+  waveOnlyBtn.addEventListener('click', toggleWaveOnly);
+  syncWaveOnlyButton();
+  // Sync server-side flag к localStorage state on load — substrate's
+  // autonomic LLM follows toggle even if user не click again
+  fetch('/api/wave-mode', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({enabled: waveOnlyMode}),
+  }).catch(() => {});
+}
+
+// Autonomous spontaneous emission — substrate surfaces matching memory
+// fragment когда current state resonates. Now event-driven (SSE push
+// от tick loop), не polling. Text shown visually; substrate molchит audibly.
+let _lastSpontaneousAt = 0;
+let _lastUserActivityAt = 0;
+
+function _markUserActivity() { _lastUserActivityAt = Date.now(); }
+
+const _chatForm = document.getElementById('chat-form');
+if (_chatForm) _chatForm.addEventListener('submit', _markUserActivity);
+const _chatInput = document.getElementById('chat-input');
+if (_chatInput) _chatInput.addEventListener('input', _markUserActivity);
+
+// Continuous input — the substrate «feels» the uncommitted buffer LIVE (cortical
+// text slot via the char encoder), transient (no memory until send). Debounced;
+// recomputed from the full current value so backspace self-corrects.
+let _liveInputTimer = null;
+function _sendLiveInput() {
+  _liveInputTimer = null;
+  if (!_chatInput) return;
+  fetch('/api/input/live', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ buffer: _chatInput.value || '' }),
+  }).catch(() => {});
+}
+if (_chatInput) _chatInput.addEventListener('input', () => {
+  if (_liveInputTimer) clearTimeout(_liveInputTimer);
+  _liveInputTimer = setTimeout(_sendLiveInput, 250);
+});
+
+// Typing cadence — inter-keystroke rhythm, the strongest identity signal.
+// Privacy: we send SUMMARY STATS (mean/std/n), never the keystrokes. Folds into
+// the substrate's identity channel («whose hand is this?»), consumed on send.
+let _keyStamps = [];
+if (_chatInput) _chatInput.addEventListener('keydown', () => {
+  _keyStamps.push(performance.now());
+  if (_keyStamps.length > 200) _keyStamps.shift();
+});
+function _consumeCadence() {
+  if (_keyStamps.length < 3) { _keyStamps = []; return null; }
+  const iv = [];
+  for (let i = 1; i < _keyStamps.length; i++) {
+    const d = _keyStamps[i] - _keyStamps[i - 1];
+    if (d > 0 && d < 3000) iv.push(d);   // drop >3s pauses (not rhythm)
+  }
+  _keyStamps = [];
+  if (iv.length < 2) return null;
+  const mean = iv.reduce((a, b) => a + b, 0) / iv.length;
+  const varc = iv.reduce((a, b) => a + (b - mean) * (b - mean), 0) / iv.length;
+  return { mean: Math.round(mean), std: Math.round(Math.sqrt(varc)), n: iv.length };
+}
+
+// Spontaneous recall surface — substrate's z-score-outlier voice now
+// lands в chat-thread as a kind=spontaneous bubble (via eventBus →
+// loadChatThread refresh + /api/emissions feed). The strip-meta flashes
+// «◊ в резонансе: «...»» from the eventBus hook в the substrate-strip
+// block, so no separate panel needed here. Activity-gate retained so
+// the strip-meta doesn't flash при the user mid-typing.
+eventBus.on('spontaneous', (em) => {
+  if (!em || !em.text) return;
+  if (!waveOnlyMode) return;
+  if (Date.now() - _lastUserActivityAt < 4000) return;
+  if (Date.now() - _lastSpontaneousAt < 4000) return;
+  _lastSpontaneousAt = Date.now();
+});
+
+// Heard a familiar sound — the substrate recognised an acoustic pattern it had
+// stored before (Runtime._match_heard_sound, the strict outlier gate). Surface
+// it like a recall: an avatar memory-ghost + the listening line.
+eventBus.on('heard_familiar_sound', (evt) => {
+  const sim = (evt && typeof evt.similarity === 'number')
+    ? Math.round(evt.similarity * 100) : null;
+  const label = sim != null ? `🔊 знакомый звук · ${sim}%` : '🔊 знакомый звук';
+  try { triggerMemoryGhost(label); } catch (e) { /* avatar not ready */ }
+  try {
+    _threadActivity.lastSpontaneous = Date.now();
+    _threadActivity.lastSpontaneousText = 'звучит знакомо…';
+  } catch (e) { /* thread strip not ready */ }
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    closeWaveSearch();
+  }
+});
+document.getElementById('cfg-save').addEventListener('click', async () => {
+  await saveConfig();
+  await refreshLlmStatus();
+});
+
+const loadLlmBtn = document.getElementById('cfg-load-llm');
+if (loadLlmBtn) loadLlmBtn.addEventListener('click', loadLlmModels);
+
+const loadEmbedBtn = document.getElementById('cfg-load-embed');
+if (loadEmbedBtn) loadEmbedBtn.addEventListener('click', loadEmbedPresets);
+
+const bookFeedBtn = document.getElementById('book-feed-btn');
+if (bookFeedBtn) bookFeedBtn.addEventListener('click', feedBookText);
+
+// fb2 (FictionBook XML) → plain paragraphs: text of <p> inside <body> (skips
+// <description> metadata + <binary> images). Namespace-agnostic via localName.
+function fb2ToParagraphs(xmlStr) {
+  let doc;
+  try { doc = new DOMParser().parseFromString(xmlStr, 'application/xml'); }
+  catch (e) { return null; }
+  if (!doc || doc.getElementsByTagName('parsererror').length) return null;
+  const paras = [];
+  for (const el of doc.getElementsByTagName('*')) {
+    if (el.localName !== 'body') continue;
+    for (const p of el.getElementsByTagName('*')) {
+      if (p.localName !== 'p') continue;
+      const t = (p.textContent || '').replace(/\s+/g, ' ').trim();
+      if (t.length >= 3) paras.push(t);
+    }
+  }
+  return paras;
+}
+
+// Load a book file → parse → LIVE it through the wave straight away, in batches —
+// no textarea middleman. .fb2 = FictionBook XML; .txt = paragraphs split on blank
+// lines. source label = the filename (stem). Progress shown in #book-status.
+async function feedBookFile(file) {
+  const statusEl = document.getElementById('book-status');
+  const sourceEl = document.getElementById('book-source');
+  const source = (sourceEl?.value || '').trim()
+    || file.name.replace(/\.[^/.]+$/, '').trim() || 'book';
+  if (statusEl) statusEl.textContent = `↓ читаю ${file.name}…`;
+  let paras;
+  try {
+    const raw = await file.text();
+    if (/\.fb2$/i.test(file.name) || raw.trimStart().startsWith('<?xml')) {
+      paras = fb2ToParagraphs(raw);
+      if (!paras) { if (statusEl) statusEl.textContent = '⚠ не удалось разобрать fb2'; return; }
+    } else {
+      paras = raw.split(/\n\s*\n/).map(p => p.replace(/\s+/g, ' ').trim())
+                 .filter(p => p.length >= 3);
+    }
+  } catch (e) {
+    if (statusEl) statusEl.textContent = '⚠ ' + (e && e.message || String(e));
+    return;
+  }
+  if (!paras.length) { if (statusEl) statusEl.textContent = '⚠ пусто'; return; }
+  const BATCH = 15;  // paragraphs per call — ingest is heavy (appraisal per fragment)
+  let total = 0;
+  for (let i = 0; i < paras.length; i += BATCH) {
+    const chunk = paras.slice(i, i + BATCH).join('\n\n');
+    const pct = Math.round((i / paras.length) * 100);
+    if (statusEl) statusEl.textContent = `проживаю «${source}» — ${pct}% (+${total} фр.)…`;
+    try {
+      const r = await fetch('/api/book/feed', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({text: chunk, source, max_sentences: 400}),
+      });
+      const d = await r.json();
+      if (d.ok) total += d.count || 0;
+      else { if (statusEl) statusEl.textContent = '⚠ ' + (d.error || 'failed'); return; }
+    } catch (e) {
+      if (statusEl) statusEl.textContent = '⚠ ' + (e && e.message || String(e));
+      return;
+    }
+  }
+  if (statusEl) statusEl.textContent = `✓ прожито ${total} фрагментов из «${source}»`;
+  await refreshState();
+}
+
+const bookFileBtn = document.getElementById('book-file-btn');
+const bookFileInput = document.getElementById('book-file');
+if (bookFileBtn && bookFileInput) {
+  bookFileBtn.addEventListener('click', () => bookFileInput.click());
+  bookFileInput.addEventListener('change', async (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (file) await feedBookFile(file);
+    bookFileInput.value = '';  // reset so the same file can be re-loaded
+  });
+}
+
+// Background auto-tick lives на server (run.py starts daemon thread).
+// UI просто polls /api/state каждые N ms к refresh display.
+
+// Tab nav wiring
+document.querySelectorAll('.tab').forEach(btn => {
+  btn.addEventListener('click', () => selectTab(btn.dataset.tab));
+});
+
+// Avatar → Metrics tab. The strip shows только живое (avatar + изменения +
+// listening); full breakdown / dynamics live в Metrics. Click avatar to dive.
+const _avatarEl = document.getElementById('substrate-avatar');
+if (_avatarEl) {
+  _avatarEl.style.cursor = 'pointer';
+  _avatarEl.setAttribute('title', 'все метрики + динамика → Metrics');
+  _avatarEl.addEventListener('click', () => selectTab('metrics'));
+}
+
+// Settings popups (Igor pt #2) — V1-style: launcher-кнопки открывают
+// per-topic модалки. loadConfig/refreshLlmStatus при открытии LLM-попапа.
+document.querySelectorAll('[data-settings-open]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const id = btn.getAttribute('data-settings-open');
+    const m = document.getElementById(id);
+    if (!m) return;
+    m.removeAttribute('hidden');
+    if (id === 'settings-llm-modal') {
+      loadConfig();
+      if (typeof refreshLlmStatus === 'function') refreshLlmStatus();
+    }
+  });
+});
+document.querySelectorAll('[data-settings-close]').forEach(el => {
+  el.addEventListener('click', () => {
+    const m = el.closest('.modal');
+    if (m) m.setAttribute('hidden', '');
+  });
+});
+
+// Generic modal open (Igor #1/#2) — кнопки Идея / Загрузить в Assistant.
+document.querySelectorAll('[data-open-modal]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const id = btn.getAttribute('data-open-modal');
+    const m = document.getElementById(id);
+    if (!m) return;
+    m.removeAttribute('hidden');
+    if (id === 'idea-modal' && typeof loadIdeaPool === 'function') loadIdeaPool();
+  });
+});
+
+// Analogy (камертон) — substrate conveys a concept via the user's OWN
+// well-known nodes (phase-portrait resonance). Degrades to forks-only offline.
