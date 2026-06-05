@@ -1,0 +1,174 @@
+"""config routes - split from api/app.py."""
+from __future__ import annotations
+
+from flask import Blueprint, Response, jsonify, render_template, request
+from adapters.text import CHAR_ENCODER_LABEL, CharTextEncoder, APIEmbedder
+
+from .._core import get_runtime
+
+bp = Blueprint("config", __name__)
+
+def _openai_models(api_url: str, api_key: str = "") -> tuple[list[str], str | None]:
+    """GET {api_url}/v1/models (OpenAI-compatible). Returns (model_ids, error).
+
+    Shared by /api/llm/models (chat) and /api/embedding/models (embedders).
+    """
+    import json as _json
+    import urllib.error
+    import urllib.request
+
+    url = (api_url or "").rstrip("/")
+    if not url:
+        return [], "api_url required"
+    if not url.endswith("/v1"):
+        url = url + "/v1"
+    url = url + "/models"
+    headers = {"Accept": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    req = urllib.request.Request(url, headers=headers, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=10.0) as resp:
+            d = _json.loads(resp.read().decode("utf-8"))
+    except urllib.error.URLError as e:
+        return [], f"fetch failed: {e}"
+    except Exception as e:
+        return [], str(e)
+    items = d.get("data") or d.get("models") or []
+    ids = sorted(
+        m.get("id") if isinstance(m, dict) else str(m)
+        for m in items
+        if (isinstance(m, dict) and m.get("id")) or isinstance(m, str)
+    )
+    return ids, None
+
+
+@bp.route("/api/llm/models", methods=["POST"])
+def api_llm_models():
+    """Fetch available models от LLM server. Body: {api_url, api_key?}.
+
+    Calls OpenAI-compatible GET /v1/models. Returns {ok, models: [...]} or
+    {ok: False, error}. Lets settings UI populate dropdown without manual typing.
+    """
+    data = request.get_json(silent=True) or {}
+    api_url = (data.get("api_url") or "").strip()
+    api_key = (data.get("api_key") or "").strip()
+    if not api_url:
+        return jsonify({"ok": False, "error": "api_url required"}), 400
+    models, err = _openai_models(api_url, api_key)
+    if err:
+        return jsonify({"ok": False, "error": err})
+    return jsonify({"ok": True, "models": models})
+
+
+# Suggested sentence-transformer embedding models. Не fetched live — HF Hub
+# doesn't expose simple list endpoint. Keep curated.
+EMBEDDING_PRESETS = [
+    CHAR_ENCODER_LABEL,
+    "all-MiniLM-L6-v2",
+    "all-mpnet-base-v2",
+    "paraphrase-multilingual-MiniLM-L12-v2",
+    "paraphrase-multilingual-mpnet-base-v2",
+    "intfloat/multilingual-e5-small",
+    "intfloat/multilingual-e5-base",
+    "BAAI/bge-small-en-v1.5",
+    "BAAI/bge-m3",
+]
+
+
+@bp.route("/api/embedding/models", methods=["GET"])
+def api_embedding_models():
+    """char + ST presets, plus any LIVE embedding models from the configured
+    OpenAI-compatible server (LM Studio etc.), filtered to ids containing
+    'embed'. Lets the user pick their OWN running embedder, not just MiniLM."""
+    models = list(EMBEDDING_PRESETS)
+    try:
+        cfg = get_runtime().llm_gateway.config
+        live, _err = _openai_models(cfg.api_url, cfg.api_key)
+        for m in live:
+            if "embed" in m.lower() and m not in models:
+                models.append(m)
+    except Exception:
+        pass
+    return jsonify({"ok": True, "models": models})
+
+
+@bp.route("/api/config", methods=["GET", "POST"])
+def api_config():
+    """Get/set LLM + embedding config. Live runtime mutation."""
+    rt = get_runtime()
+    if request.method == "POST":
+        data = request.get_json(silent=True) or {}
+        if "api_url" in data:
+            rt.llm_gateway.config.api_url = str(data["api_url"])
+        if "api_key" in data:
+            rt.llm_gateway.config.api_key = str(data["api_key"])
+        # Keep an active API embedder pointed at the same server as chat.
+        if ("api_url" in data or "api_key" in data) and isinstance(
+            rt.text_encoder, APIEmbedder
+        ):
+            rt.text_encoder.api_url = rt.llm_gateway.config.api_url.rstrip("/")
+            rt.text_encoder.api_key = rt.llm_gateway.config.api_key
+        if "model" in data:
+            rt.llm_gateway.config.model = str(data["model"])
+        if "max_tokens" in data:
+            try:
+                rt.llm_gateway.config.max_tokens = max(
+                    256, min(32000, int(data["max_tokens"])))
+            except (TypeError, ValueError):
+                pass
+        if "embedding_model" in data:
+            new_model = str(data["embedding_model"]).strip()
+            if new_model and new_model != rt.text_encoder.model_name:
+                if new_model == CHAR_ENCODER_LABEL:
+                    rt.text_encoder = CharTextEncoder(rt.char_encoder)
+                elif new_model in EMBEDDING_PRESETS:
+                    from adapters.text import TextEncoder
+                    rt.text_encoder = TextEncoder(model_name=new_model)
+                else:
+                    # Not char, not an ST preset → a live LM Studio embedding
+                    # model id; use the API embedder on the chat gateway's server.
+                    rt.text_encoder = APIEmbedder(
+                        api_url=rt.llm_gateway.config.api_url,
+                        model=new_model,
+                        api_key=rt.llm_gateway.config.api_key,
+                    )
+        if "assertiveness" in data:
+            try:
+                a = max(0.0, min(1.0, float(data["assertiveness"])))
+                rt.substrate.assertiveness = a
+            except (TypeError, ValueError):
+                pass
+        if "surface_state_to_llm" in data:
+            try:
+                rt.substrate.surface_state_to_llm = bool(
+                    data["surface_state_to_llm"]
+                )
+            except (TypeError, ValueError):
+                pass
+        if "learning_mode" in data:
+            rt.learning_mode = bool(data["learning_mode"])
+        # Persist чтобы выбор пережил рестарт (env-var still overrides at boot).
+        try:
+            rt.persist_runtime_config()
+        except Exception:
+            pass
+    return jsonify({
+        "api_url": rt.llm_gateway.config.api_url,
+        "api_key_set": bool(rt.llm_gateway.config.api_key),
+        "model": rt.llm_gateway.config.model,
+        "max_tokens": int(rt.llm_gateway.config.max_tokens),
+        "embedding_model": rt.text_encoder.model_name,
+        "embedding_backend": (
+            "char" if isinstance(rt.text_encoder, CharTextEncoder)
+            else "api" if isinstance(rt.text_encoder, APIEmbedder)
+            else "st"
+        ),
+        "assertiveness": float(getattr(rt.substrate, "assertiveness", 0.5)),
+        "surface_state_to_llm": bool(getattr(
+            rt.substrate, "surface_state_to_llm", False,
+        )),
+        "learning_mode": bool(getattr(rt, "learning_mode", False)),
+    })
+
+
