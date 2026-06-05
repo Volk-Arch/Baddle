@@ -1,4 +1,4 @@
-"""Workspace drafts + emission feed вЂ” extracted from Runtime."""
+"""Workspace drafts + emission feed - extracted from Runtime (DraftsMixin)."""
 from __future__ import annotations
 
 

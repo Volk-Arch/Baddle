@@ -1,4 +1,5 @@
-"""Sensor input adapters (live text, heard audio, HRV) вЂ” extracted from Runtime."""
+"""Sensor input adapters (live text, heard audio, HRV) + book ingestion -
+input-family methods extracted from the Runtime god-object (SensorsMixin)."""
 from __future__ import annotations
 
 

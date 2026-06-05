@@ -1,4 +1,4 @@
-"""Recall / cross-subsystem resonance queries вЂ” extracted from Runtime."""
+"""Recall / cross-subsystem resonance queries - extracted from Runtime (RecallMixin)."""
 from __future__ import annotations
 
 
