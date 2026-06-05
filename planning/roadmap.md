@@ -41,13 +41,6 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
 - [ ] **Перевод** — Перевести все термины на профессиональный английский, промпты и интерфейс смена языка
 
-- [ ] **runtime.py god-object** *(cosmetic, mostly done)* — was 4214 LOC; now
-  ~2400. recall/drafts/sensors + tasks/cognition/book/persistence live in mixins
-  (`api/runtime_*.py`, I/O primitives in the `persistence_io` leaf), composed via
-  `class Runtime(...Mixin)`. Each step keeps `dir(Runtime)` byte-identical. Left:
-  the hot path (`__init__`/tick/appraise/felt/chat) + an optional reports /
-  dialog-RPE slice — diminishing returns, stop unless it earns its keep.
-
 - [ ] **gap B couple-candidate** *(week-scale, не live-verifiable)* —
   `long_period_observer.variance_shrink` → gentle perturb_K.
 
