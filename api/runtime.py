@@ -1655,6 +1655,26 @@ class Runtime:
         evoked_intensity = float((excess * _np.abs(v)).sum() / tot)   # charged ∈ [0,1]
         return evoked_valence, max(0.0, min(1.0, evoked_intensity))
 
+    def _prosodic_arousal(self, wf: "np.ndarray") -> float:
+        """Heard PROSODY → arousal (NOT valence). Real voice carries arousal in its
+        ENVELOPE DYNAMICS — agitated/exclamatory speech swings loud↔soft fast, calm
+        speech is steady. Coefficient of variation of short-frame energy = gain-
+        INVARIANT (a ratio, blind to mic volume). Subcortical, pre-semantic (the
+        startle path). READ text can't have this (flat TTS carries no prosody) — this
+        is the heard-audio channel. Returns ∈ [0,1]; 0 on silence / too-short."""
+        import numpy as _np
+        x = _np.asarray(wf, dtype=float).reshape(-1)
+        F = 512                                       # ~23 ms at 22050 Hz
+        n = x.size // F
+        if n < 2:
+            return 0.0
+        frames = x[:n * F].reshape(n, F)
+        rms = _np.sqrt((frames * frames).mean(axis=1) + 1e-12)
+        mean = float(rms.mean())
+        if mean < 1e-5:                               # silence
+            return 0.0
+        return max(0.0, min(1.0, float(rms.std()) / mean))   # gain-invariant dynamism
+
     def feed_audio(
         self, waveform: "np.ndarray",
         store_memory: bool = False, streaming: bool = False,
@@ -1687,6 +1707,22 @@ class Runtime:
                 self.sound_memory.perceive(wf)   # perceive only — no memory
         except Exception:
             stored = False
+        # Heard PROSODY → arousal (NOT valence): real voice carries arousal in its
+        # envelope dynamics (gain-invariant). This is the heard-audio channel read
+        # text lacks (flat TTS) — subcortical, pre-semantic. Drives NE/ACh (same
+        # arousal_offsets the appraisal uses) so the heard moment felt-binds aroused;
+        # valence still comes from meaning/resonance, never from prosody.
+        try:
+            ar = self._prosodic_arousal(wf)
+            if ar > 0.0:
+                from core.appraisal import arousal_offsets
+                ne, ach = arousal_offsets(ar)
+                stA = self.loop.state
+                stA.chem[2] = float(_np.clip(stA.chem[2] + ne, 0.05, 1.45))
+                stA.chem[3] = float(_np.clip(stA.chem[3] + ach, 0.05, 1.45))
+                self.loop._pending_felt_thaw = float(ach)
+        except Exception:
+            pass
         start, end = self.CORTICAL_PHONEMIC_SLOTS
         return {"slot_start": start, "slot_end": end, "stored_memory": stored}
 
