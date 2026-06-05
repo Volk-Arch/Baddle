@@ -570,16 +570,22 @@ class LLMGateway:
         if not suppress_state_prefix and runtime is not None and lang == "ru":
             try:
                 _st = runtime.loop.state
-                v = float(_st.aux[0]) * 2 - 1                                  # valence −1..1
+                # Read the FRESH evoked valence (pending this turn) over the slow mood:
+                # one charged message barely moves aux[0], but `_pending_felt_valence`
+                # holds what just re-fired. And fire on strong VALENCE too, not arousal
+                # only — a single message's arousal bump is small (probe: v=−0.66 at
+                # arousal 0.38 got NO cue under the old arousal≥0.6 gate).
+                _pend = getattr(runtime.loop, "_pending_felt_valence", None)
+                v = float(_pend) if _pend is not None else float(_st.aux[0]) * 2 - 1
                 a = max(0.0, min(1.0, (float(_st.chem[2]) - 0.05) / 1.40))     # arousal 0..1
                 emo = None
-                if a >= 0.6:
-                    emo = ("тревога, страх" if v < -0.2 else
-                           "подъём, радость" if v > 0.2 else "напряжение, взбудораженность")
-                elif a <= 0.32 and v < -0.25:
-                    emo = "тяжесть, уныние"
-                elif v > 0.3 and a <= 0.45:
-                    emo = "спокойное тепло"
+                if a >= 0.55:
+                    emo = ("тревога, страх" if v < -0.15 else
+                           "подъём, радость" if v > 0.15 else "напряжение, взбудораженность")
+                elif v <= -0.3:
+                    emo = "тяжесть, тревога"
+                elif v >= 0.3:
+                    emo = "тепло, радость"
                 if emo:
                     felt_cue = (f"\n\n[Сейчас внутри тебя: {emo}. Пусть это ОКРАСИТ ответ "
                                 f"— тон, выбор слов, ритм; НЕ называй чувство прямо и НЕ "
