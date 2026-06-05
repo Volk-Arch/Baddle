@@ -50,6 +50,12 @@ from process.scout import (
 )
 from sensors.stream import SensorStream
 
+# Method groups extracted into mixins (god-object split) — same `self`, MRO
+# composes them back. Leaf modules (only `from __future__`), so no import cycle.
+from .runtime_recall import RecallMixin
+from .runtime_drafts import DraftsMixin
+from .runtime_sensors import SensorsMixin
+
 
 def _ema(seq, alpha: float) -> float:
     """Exponential moving average. Empty sequence → 0.0.
@@ -136,7 +142,7 @@ def default_data_path() -> Path:
     return _DEFAULT_DATA_PATH
 
 
-class Runtime:
+class Runtime(SensorsMixin, RecallMixin, DraftsMixin):
     """Bundles все runtime components. Singleton-style (one per UI session)."""
 
     def __init__(
@@ -1214,27 +1220,6 @@ class Runtime:
             )
             # Remaining slot positions keep previous values (no zero-clobber)
 
-    def feed_live_text(self, buffer: str) -> dict:
-        """Live-typing presence signal — flag + activity mark only.
-
-        In the phonemic-channel layout the cortical input is written ONLY on
-        commit (Enter): substrate hears the message as a single audio-like
-        event, the way ears do, not letter-by-letter. Live typing still
-        registers PRESENCE — typing cadence flows separately into body[2] via
-        the typing_phase adapter (POST /api/sensor/keystroke) — and gates
-        cortical-tone coupling on a real user being there. Backspace / edits
-        don't have to self-correct anymore because nothing is being written
-        к cortical slots from the buffer.
-        """
-        text = (buffer or "").strip()
-        if not text:
-            self._live_typing_active = False
-            self._last_cortical_tone = None
-            return {"ok": True, "cleared": True}
-        self._live_typing_active = True   # tick pre-tunes the cone while typing
-        self._mark_user_activity()        # typing = presence (gates DMN + tone)
-        return {"ok": True}
-
     def _apply_cortical_tone(self) -> None:
         """Live typing pre-tunes the felt cone (cortical → substrate tone).
 
@@ -1654,77 +1639,6 @@ class Runtime:
         evoked_valence = float((excess * v).sum() / tot)
         evoked_intensity = float((excess * _np.abs(v)).sum() / tot)   # charged ∈ [0,1]
         return evoked_valence, max(0.0, min(1.0, evoked_intensity))
-
-    def _prosodic_arousal(self, wf: "np.ndarray") -> float:
-        """Heard PROSODY → arousal (NOT valence). Real voice carries arousal in its
-        ENVELOPE DYNAMICS — agitated/exclamatory speech swings loud↔soft fast, calm
-        speech is steady. Coefficient of variation of short-frame energy = gain-
-        INVARIANT (a ratio, blind to mic volume). Subcortical, pre-semantic (the
-        startle path). READ text can't have this (flat TTS carries no prosody) — this
-        is the heard-audio channel. Returns ∈ [0,1]; 0 on silence / too-short."""
-        import numpy as _np
-        x = _np.asarray(wf, dtype=float).reshape(-1)
-        F = 512                                       # ~23 ms at 22050 Hz
-        n = x.size // F
-        if n < 2:
-            return 0.0
-        frames = x[:n * F].reshape(n, F)
-        rms = _np.sqrt((frames * frames).mean(axis=1) + 1e-12)
-        mean = float(rms.mean())
-        if mean < 1e-5:                               # silence
-            return 0.0
-        return max(0.0, min(1.0, float(rms.std()) / mean))   # gain-invariant dynamism
-
-    def feed_audio(
-        self, waveform: "np.ndarray",
-        store_memory: bool = False, streaming: bool = False,
-    ) -> dict:
-        """Audio path — the substrate HEARS a sound. Perception (the cochlear
-        phonemic cortical slot, shared with text) + presence; REMEMBERING it is the
-        sound-memory organ — this delegates to `self.sound_memory`
-        (process/sound_memory.py), which holds the whole hear → remember → recognise
-        flow. One place, one flow.
-
-        - default — perceive only (the mic feeding the cortex, nothing stored).
-        - store_memory=True — a whole CLIP is one event; remember it (/api/sensor/audio).
-        - streaming=True — the live mic's overlapping frames are segmented into
-          events and remembered on each offset (/ws/audio). A frame is not a memory.
-        """
-        import numpy as _np
-        wf = _np.asarray(waveform)
-        # Presence — voice IS presence (parity with typing); the mic is a
-        # user-stimulated input path `_apply_cortical_tone` honours.
-        try:
-            self._last_audio_ts = float(self.loop.ts)
-            self._mark_user_activity()
-        except Exception:
-            pass
-        stored = False
-        try:
-            if streaming or store_memory:
-                stored = self.sound_memory.hear(wf, streaming=streaming)
-            else:
-                self.sound_memory.perceive(wf)   # perceive only — no memory
-        except Exception:
-            stored = False
-        # Heard PROSODY → arousal (NOT valence): real voice carries arousal in its
-        # envelope dynamics (gain-invariant). This is the heard-audio channel read
-        # text lacks (flat TTS) — subcortical, pre-semantic. Drives NE/ACh (same
-        # arousal_offsets the appraisal uses) so the heard moment felt-binds aroused;
-        # valence still comes from meaning/resonance, never from prosody.
-        try:
-            ar = self._prosodic_arousal(wf)
-            if ar > 0.0:
-                from core.appraisal import arousal_offsets
-                ne, ach = arousal_offsets(ar)
-                stA = self.loop.state
-                stA.chem[2] = float(_np.clip(stA.chem[2] + ne, 0.05, 1.45))
-                stA.chem[3] = float(_np.clip(stA.chem[3] + ach, 0.05, 1.45))
-                self.loop._pending_felt_thaw = float(ach)
-        except Exception:
-            pass
-        start, end = self.CORTICAL_PHONEMIC_SLOTS
-        return {"slot_start": start, "slot_end": end, "stored_memory": stored}
 
     def _llm_active(self) -> bool:
         """True iff LLM gateway likely reachable AND wave-only mode off.
@@ -3910,49 +3824,6 @@ class Runtime:
         import datetime as _dt
         return _dt.datetime.now().hour
 
-    def _latest_hrv(self) -> dict:
-        """Most recent HRV snapshot metrics (coherence / rmssd / stress).
-
-        HRVSimulator / Polar push `hrv_snapshot` readings к the sensor
-        stream; this surfaces the latest one as a runtime observable.
-        Returns {} when no HRV snapshot has arrived yet.
-        """
-        snapshots = self.sensor_stream.recent(kinds={"hrv_snapshot"})
-        return dict(snapshots[-1].metrics) if snapshots else {}
-
-    def _latest_rr_buffer(self) -> list:
-        """Raw RR intervals (ms) — the human's heart signal for the resonance
-        analyzer. Prefers a connected Polar adapter; falls back to the HRV
-        simulator buffer (the H10-free test driver)."""
-        adapter = getattr(self, "_polar_adapter", None)
-        if adapter is not None and getattr(adapter, "is_connected", False):
-            buf = adapter.rr_buffer
-            if buf:
-                return list(buf)
-        return list(getattr(self.hrv_sim, "_rr_buffer", []))
-
-    def _maybe_feed_hrv_surprise(self) -> None:
-        """Fold a fresh HRV snapshot into the time-of-day baseline tracker.
-
-        Fed once per snapshot (guarded by ts) — feeding every tick would
-        over-weight the EMA. Failures isolated — never break the tick chain.
-        """
-        try:
-            snapshots = self.sensor_stream.recent(kinds={"hrv_snapshot"})
-            if not snapshots:
-                return
-            latest = snapshots[-1]
-            if latest.ts <= self._last_hrv_snapshot_ts:
-                return
-            self._last_hrv_snapshot_ts = latest.ts
-            coherence = latest.metrics.get("hrv_coherence")
-            if coherence is not None:
-                self.hrv_surprise_tracker.feed(
-                    float(coherence), self._current_hour(),
-                )
-        except Exception:
-            pass
-
     def _precision_dict(self) -> dict:
         """Per-axis precision ∈ [0, 1] (narrow posterior CI = high) — the
         input the precision_map anchors weight against (Phase 3c).
@@ -3999,157 +3870,6 @@ class Runtime:
         except Exception:
             pass
         return out
-
-    def find_resonant(
-        self,
-        query_text: str | None = None,
-        probe_phases: "np.ndarray | None" = None,
-        top_k: int = 10,
-        sources: list[str] | None = None,
-        min_similarity: float = 0.0,
-    ) -> list[dict]:
-        """Cross-subsystem phase coherence query.
-
-        If `probe_phases` provided — use directly. Else если `query_text`
-        provided — encode → 21-d phonemic phases via PhoneticTextAdapter (text
-        → IPA → cochlear). Otherwise fall back к current substrate's 5-d felt
-        signature (`_current_phase_signature` → `_state_phase_signature`).
-
-        Returns ranked list with cross-source items per WaveBridge contract.
-        WaveBridge filters sources by matching shape — a probe matches only
-        sources registered at the same dimension.
-        """
-        import numpy as _np
-        if probe_phases is not None:
-            probe = _np.asarray(probe_phases, dtype=float)
-        elif query_text is not None and query_text.strip():
-            try:
-                # PhoneticTextAdapter.encode signature: (text,). text → IPA →
-                # pseudo-audio → cochlear → 21-d phases. Same shape as the
-                # cortical_resonator's phonemic slot so the probe can be
-                # compared apples-to-apples с stored phase signatures.
-                probe = self._cortical_text_adapter.encode(query_text)
-            except Exception:
-                probe = self._current_phase_signature()
-        else:
-            probe = self._current_phase_signature()
-        return self.wave_bridge.find_resonant(
-            probe_phases=probe, sources=sources, top_k=top_k,
-            min_similarity=min_similarity,
-        )
-
-    def recall_audio(
-        self,
-        waveform: "np.ndarray",
-        top_k: int = 5,
-        min_similarity: float = 0.0,
-    ) -> list[dict]:
-        """Audio→audio recall — the past sounds a heard one resembles, with their
-        felt context. Delegates to the sound-memory organ (process/sound_memory)."""
-        return self.sound_memory.recall(
-            waveform, top_k=top_k, min_similarity=min_similarity)
-
-    def resonant_at_time(
-        self,
-        week_offset_seconds: float | None = None,
-        top_k: int = 10,
-        min_similarity: float = 0.0,
-    ) -> list[dict]:
-        """Time-keyed recall (Phase 3g) — graph nodes created at a similar
-        point in the circadian / weekly cycles. Useful for «оценка
-        динамики» — what was the substrate doing at this time-of-day
-        before. `week_offset_seconds` None → the current moment.
-
-        Probes the WaveBridge `timewaves` source with a 3-d timewave
-        signature (weighted phase_proximity, NOT circular_similarity).
-        """
-        from core.timewaves import TimeWaves, week_seconds_from_iso
-        if week_offset_seconds is None:
-            import datetime as _dt
-            week_offset_seconds = week_seconds_from_iso(
-                _dt.datetime.now(_dt.timezone.utc).isoformat()
-            ) or 0.0
-        probe = TimeWaves.phases_at(week_offset_seconds)
-        return self.wave_bridge.find_resonant(
-            probe_phases=probe, sources=["timewaves"],
-            top_k=top_k, min_similarity=min_similarity,
-        )
-
-    # ── Workspace — draft/confirm staging (Phase 3d) ─────────────────────
-
-    def stage_draft(
-        self,
-        content: str,
-        kind: str = "observation_suggestion",
-        reason: str = "",
-        parent_id: int | None = None,
-        confidence: float = 0.5,
-    ) -> int:
-        """Stage a workspace draft — encodes the embedding, then delegates к
-        memory.workspace.stage. Draft stays out of RAG retrieval until
-        commit_draft flips it к scope='graph'."""
-        from memory.workspace import stage
-        embedding: list[float] | None = None
-        try:
-            embedding = self.text_encoder.encode(content).tolist()
-        except Exception:
-            embedding = None
-        return stage(
-            self.graph, content, kind=kind, reason=reason,
-            parent_id=parent_id, confidence=confidence, embedding=embedding,
-        )
-
-    def commit_draft(
-        self, draft_id: int, edits: dict[str, Any] | None = None,
-    ) -> int | None:
-        """Commit a workspace draft к the active graph. Re-encodes the
-        embedding if `edits` rewrote the text, then tags the node с the
-        substrate's current phase signature (universal address space).
-
-        Returns the node id, or None if `draft_id` is not a pending draft.
-        """
-        from memory.workspace import commit
-        nid = commit(self.graph, draft_id, edits=edits)
-        if nid is None:
-            return None
-        node = self.graph.get_node(nid)
-        if node is not None and node.embedding is None:
-            try:
-                node.embedding = self.text_encoder.encode(node.text).tolist()
-            except Exception:
-                pass
-        return nid
-
-    # `discard_draft` / `pending_drafts` wrappers dropped 2026-05-15
-    # (logic audit finding E). Callers use `memory.workspace.discard` +
-    # `memory.workspace.pending_json` directly. `stage_draft` /
-    # `commit_draft` wrappers stay — they add embedding + phase-tagging
-    # which is Runtime concern.
-
-    # ── § Emission feed — substrate's outward voice ─────────────────────
-    # Logic lives в `process/emissions.py` (extracted 2026-05-15 per
-    # logic audit (2026-05-15) finding D). Runtime keeps thin
-    # delegates so existing API/tests work без изменения.
-
-    def emissions(
-        self,
-        since_ts: float | None = None,
-        limit: int = 20,
-        salience_floor: float | None = None,
-    ) -> list[dict[str, Any]]:
-        """Unified view over what substrate emits unprompted —
-        delegates к `process.emissions.collect`."""
-        from process.emissions import collect
-        return collect(
-            self, since_ts=since_ts, limit=limit,
-            salience_floor=salience_floor,
-        )
-
-    def _stage_observation_draft(self, obs: Any) -> int | None:
-        """Stage a biological-antenna observation as a workspace draft —
-        delegates к `process.emissions.stage_observation_draft`."""
-        from process.emissions import stage_observation_draft
-        return stage_observation_draft(self, obs)
 
     def route_chat_intent(self, text: str) -> dict[str, Any]:
         """Intent prefilter (Phase 3f) — classify chat text + take the light
