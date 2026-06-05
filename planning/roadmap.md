@@ -21,7 +21,7 @@ mechanisms = different organs**, не overlapping schemas. Keep separate.
 | Hippocampus | Phase/context-bound («когда мне было так — всплывает») | `core/phase_memory.py` |
 | Neocortex | Semantic/relational (cosine + graph traversal) | `memory/graph.py` |
 
-## Architecture direction (Igor 2026-05-29)
+## Architecture direction
 
 The whole thing should resolve to ~**3–4 interacting systems**, not dozens of
 modules. The shape:
@@ -41,13 +41,12 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
 - [ ] **Перевод** — Перевести все термины на профессиональный английский, промпты и интерфейс смена языка
 
-- [ ] **runtime.py god-object** *(cosmetic)* — 3435 LOC; further extract
-  `find_resonant` / drafts / sensors.
-
-- [x] **app.py → blueprints** *(mechanical)* — 2818-line monolith → 13 domain
-  blueprints in `api/routes/`; shared `get_runtime` → `api/_core.py` (Flask-free,
-  no cycle); `api/app.py` thin shell (app + ws + registration). url_map verified
-  identical (111 rules), preview smoke-tested 200s across blueprints.
+- [ ] **runtime.py god-object** *(cosmetic, mostly done)* — was 4214 LOC; now
+  ~2400. recall/drafts/sensors + tasks/cognition/book/persistence live in mixins
+  (`api/runtime_*.py`, I/O primitives in the `persistence_io` leaf), composed via
+  `class Runtime(...Mixin)`. Each step keeps `dir(Runtime)` byte-identical. Left:
+  the hot path (`__init__`/tick/appraise/felt/chat) + an optional reports /
+  dialog-RPE slice — diminishing returns, stop unless it earns its keep.
 
 - [ ] **gap B couple-candidate** *(week-scale, не live-verifiable)* —
   `long_period_observer.variance_shrink` → gentle perturb_K.
@@ -59,11 +58,3 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 - [ ] **Remaining silent excepts (partial gap E)** *(graceful, defer until
   concrete pain)* — `cognitive_engine` (~4), `analogy` (6), `search_memory`
   (graceful errors), `state_snapshot:450`, `autonomic` (2).
-
-- [x] **Split api/static/main.js** — 7448-line monolith → 15 feature modules
-      (core/substrate/chat/avatar/wave-strips/book-cortical/metrics/tasks/
-      insights/goals-modes/settings/wave-search/interaction/thread/phase-sensors),
-      loaded as classic `<script>` tags in original source order. Contiguous
-      slices (byte-identical reconstruction verified) so global-scope execution
-      order is unchanged; the only cleanup was collapsing the 3 duplicate
-      `escapeHtml` defs onto one. Organizational, not paradigm.
