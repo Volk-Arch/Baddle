@@ -500,6 +500,47 @@ function renderCone(s) {
   if (meta) meta.textContent = `balance ${(s.balance || 0).toFixed(2)}`;
 }
 
+// ── Russell circumplex — real-time emotion (valence × arousal) ──────
+// Live dot in the 2D affect space the substrate already models: valence (aux[0],
+// horizontal) × arousal (NE/chem[2], vertical). Coloured by named_state, with a
+// fading trail = the «motion of feeling». Charged reading/chat visibly moves it
+// (fire → aroused-negative, joy → aroused-positive) — the «прожитое» payoff.
+let _russellTrail = [];
+function renderRussell(s) {
+  const g = document.getElementById('russell-dynamic');
+  if (!g) return;
+  const aux0 = (s.aux && typeof s.aux[0] === 'number') ? s.aux[0] : 0.5;
+  const ne = (s.chem && typeof s.chem[2] === 'number') ? s.chem[2] : 0.5;
+  const vx = Math.max(-1, Math.min(1, aux0 * 2 - 1));        // valence −1..1
+  const a01 = Math.max(0, Math.min(1, (ne - 0.05) / 1.40));  // arousal 0..1 (chem clip)
+  const ay = Math.max(-1, Math.min(1, a01 * 2 - 1));         // arousal −1..1
+  const R = 80, cx = 100, cy = 100;
+  let px = vx, py = ay;
+  const m = Math.hypot(px, py);                              // clamp inside the circle
+  if (m > 0.96) { px = px / m * 0.96; py = py / m * 0.96; }
+  const x = cx + px * R, y = cy - py * R;                    // arousal points up
+  const color = STATE_COLORS[s.named_state] || '#3b82f6';
+  _russellTrail.push([x, y]);
+  if (_russellTrail.length > 14) _russellTrail.shift();
+  while (g.firstChild) g.removeChild(g.firstChild);
+  _russellTrail.forEach(([tx, ty], i) => {
+    const op = (i + 1) / _russellTrail.length;
+    g.appendChild(_coneEl('circle', {
+      cx: tx.toFixed(1), cy: ty.toFixed(1), r: (1.4 + op * 1.8).toFixed(1),
+      fill: color, opacity: (op * 0.45).toFixed(2),
+    }));
+  });
+  g.appendChild(_coneEl('circle', { cx: x.toFixed(1), cy: y.toFixed(1), r: '13', fill: color, opacity: '0.18' }));
+  g.appendChild(_coneEl('circle', { cx: x.toFixed(1), cy: y.toFixed(1), r: '5.5', fill: color, stroke: '#fafafa', 'stroke-width': '1' }));
+  const label = document.getElementById('russell-label');
+  if (label) {
+    const vn = vx > 0.15 ? 'приятно' : vx < -0.15 ? 'неприятно' : 'нейтрально';
+    const an = ay > 0.15 ? 'возбуждён' : ay < -0.15 ? 'спокоен' : 'ровно';
+    const nm = NAMED_STATE_RU[s.named_state] || s.named_state || '—';
+    label.textContent = `${nm} · ${vn}, ${an}  (v ${aux0.toFixed(2)} · a ${a01.toFixed(2)})`;
+  }
+}
+
 // ── W coupling heatmap ──────────────────────────────────────────────
 
 const W_LABELS = [
@@ -749,6 +790,7 @@ function renderState(s) {
   }
 
   renderCone(s);
+  renderRussell(s);
   renderNeurochemRadar(s);
   renderSubstrateProximities(s);
 
@@ -1426,6 +1468,7 @@ async function loadWave() {
     ]);
     const stateD = await stateR.json();
     renderCone(stateD);
+    renderRussell(stateD);
     renderPhaseCoherence(stateD);
     const cD = await cR.json();
     renderWHeatmap(cD.w || []);

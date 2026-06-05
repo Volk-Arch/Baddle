@@ -698,6 +698,25 @@
             <div id="cone-label">—</div>
           </section>
 
+          <section id="russell-panel">
+            <h2>Эмоция сейчас <span class="muted" id="russell-meta">valence × arousal</span></h2>
+            <svg id="russell-svg" viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
+              <circle cx="100" cy="100" r="80" fill="none" stroke="#3f3f46" stroke-width="1"/>
+              <line x1="20" y1="100" x2="180" y2="100" stroke="#27272a" stroke-width="1"/>
+              <line x1="100" y1="20" x2="100" y2="180" stroke="#27272a" stroke-width="1"/>
+              <text x="100" y="13" text-anchor="middle" font-size="9" fill="#71717a">возбуждён</text>
+              <text x="100" y="197" text-anchor="middle" font-size="9" fill="#71717a">спокоен</text>
+              <text x="3" y="103" font-size="8" fill="#71717a">неприят.</text>
+              <text x="197" y="103" text-anchor="end" font-size="8" fill="#71717a">прият.</text>
+              <text x="140" y="46" font-size="8" fill="#52525b">радость</text>
+              <text x="60" y="46" text-anchor="end" font-size="8" fill="#52525b">тревога</text>
+              <text x="60" y="160" text-anchor="end" font-size="8" fill="#52525b">уныние</text>
+              <text x="140" y="160" font-size="8" fill="#52525b">покой</text>
+              <g id="russell-dynamic"></g>
+            </svg>
+            <div id="russell-label">—</div>
+          </section>
+
           <section id="phase-coherence-panel">
             <h2>Phase coherence <span class="muted" id="coh-meta">R=— · D=—</span></h2>
             <svg id="phase-circle" viewBox="-110 -110 220 220" xmlns="http://www.w3.org/2000/svg">
