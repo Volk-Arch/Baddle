@@ -76,22 +76,10 @@ def ingest_text_to_wave(rt: "Runtime", text: str, source: str) -> None:
         return
     # Higher-d text phases (TEXT_PHASE_DIM) — pure semantic signature, no body hijack.
     adapter = PhaseTextAdapter(n_phases=TEXT_PHASE_DIM)
-    # Felt MOMENT of this message — bound к each snapshot so a later recall
-    # carries «когда я это пережил» (V1 episodic). Store raw state slice
-    # (chem + valence) + state_phases. Display fields (named_state, hour,
-    # mood label) derive on read через projections.py + snap.ts — no
-    # pre-computed felt dict, no abstraction layer над chem.
-    try:
-        st = rt.loop.state
-        chem = [float(x) for x in st.chem]
-        valence = float(st.aux[0])
-    except Exception:
-        chem = None
-        valence = None
-    try:
-        state_phases = [float(p) for p in rt._state_phase_signature()]
-    except Exception:
-        state_phases = None
+    # Felt MOMENT of this message — bound к each snapshot so a later recall carries
+    # «когда я это пережил» (V1 episodic). Same stamp the book ingest uses (one helper:
+    # chem + valence + state_phases; display fields derive on read via projections.py).
+    _felt = rt._felt_context()
     for sentence in sentences:
         try:
             text_phases = adapter.encode(sentence, rt.text_encoder)
@@ -120,10 +108,8 @@ def ingest_text_to_wave(rt: "Runtime", text: str, source: str) -> None:
                     "text": sentence[:300],
                     "source": source,
                     "kind": "sentence",
-                    "chem": chem,                  # raw 5-axis chem at moment
-                    "valence": valence,            # raw aux[0] valence
-                    "state_phases": state_phases,  # the moment as phases (resonance)
                     "cochlear_phases": cochlear_phases,  # «how it sounded»
+                    **_felt,                             # chem + valence + state_phases
                 },
             )
         except Exception:

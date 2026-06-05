@@ -1588,6 +1588,73 @@ class Runtime:
         # self-signature — one mapping, one phase space).
         return _np.concatenate([body, affect_phase(st.chem, st.aux)]) % (2 * _np.pi)
 
+    def _felt_context(self) -> dict:
+        """The substrate's felt MOMENT as snapshot context — chem + valence +
+        state_phases («как/когда я это пережил»). Bound to a phase_memory snap so
+        recall can tell a LIVED/felt trace from decontextualised info. ONE stamp,
+        shared by chat ingest (process.chat.ingest_text_to_wave) and book ingest —
+        both mark the moment identically. Empty dict on failure (snap still stores)."""
+        try:
+            st = self.loop.state
+            return {
+                "chem": [float(x) for x in st.chem],
+                "valence": float(st.aux[0]),
+                "state_phases": [float(p) for p in self._state_phase_signature()],
+            }
+        except Exception:
+            return {}
+
+    def _evoked_affect(self, text_phases: "np.ndarray") -> "tuple[float, float]":
+        """Emotion RE-EVOKED by resonance (limbic association) — NOT computed. The
+        content resonates (circular_similarity) with the substrate's felt-bound
+        memories and re-awakens THEIR stored affect: «огонь, крик» resonant with a
+        lived fear re-fires the fear; «стол, ваза» resonant with nothing charged →
+        flat. Resonance-weighted, kept to substrate-relative outliers
+        (adaptive_resonance_threshold). Returns (valence, intensity) — (0, 0) when
+        nothing charged resonates (cold / neutral → honestly flat). Pure wave, no LLM.
+
+        Bootstrap-honest: the substrate feels content only through what it has LIVED;
+        a substrate with no charged memories stays flat (can't feel what it never felt)."""
+        import numpy as _np
+        from core.phase_memory import circular_similarity
+        mem = getattr(self.substrate, "phase_memory", None)
+        if mem is None or len(mem) < 1:
+            return 0.0, 0.0
+        tp = _np.asarray(text_phases, dtype=float)
+        sims: list[float] = []
+        vals: list[float] = []
+        for snap in mem._snapshots:
+            v = (snap.context or {}).get("valence")
+            if v is None:                      # only felt-bound memories carry affect
+                continue
+            sp = _np.asarray(snap.phases, dtype=float)
+            if sp.shape != tp.shape:
+                continue
+            sims.append(circular_similarity(tp, sp))
+            vals.append(float(v))
+        if not sims:
+            return 0.0, 0.0
+        s = _np.asarray(sims)
+        v = _np.asarray(vals)
+        # CONTRAST against the background resonance: a memory contributes in
+        # proportion to how much it stands out above the mean hum (center-surround /
+        # lateral inhibition). Soft, not a hard mean+kσ cutoff — that catches a strong
+        # match but drops a milder one; graded excess catches both, while a neutral
+        # fragment (closest to the mundane bulk → valence ~0) stays flat. Substrate-
+        # relative, works from few memories up.
+        # Divisive normalization (canonical neural computation): each memory's pull =
+        # its excess over the background hum, normalized by the total. A charged
+        # fragment re-fires the resonant charge; a neutral one (closest to the mundane
+        # bulk → valence ~0) stays ~flat (a faint spurious match leaks weakly, but at
+        # low intensity = «barely felt»). Substrate-relative, works from few memories up.
+        excess = _np.maximum(0.0, s - float(s.mean()))
+        tot = float(excess.sum())
+        if tot <= 0:
+            return 0.0, 0.0
+        evoked_valence = float((excess * v).sum() / tot)
+        evoked_intensity = float((excess * _np.abs(v)).sum() / tot)   # charged ∈ [0,1]
+        return evoked_valence, max(0.0, min(1.0, evoked_intensity))
+
     def feed_audio(
         self, waveform: "np.ndarray",
         store_memory: bool = False, streaming: bool = False,
@@ -3139,16 +3206,19 @@ class Runtime:
         presented к substrate alongside the current time wave.
 
         Pipeline per fragment:
-          1. ActionGraph node с embedding (semantic memory)
-          2. PhaseTextAdapter: embedding → text_phases (N=body, deterministic)
-          3. state.body := text_phases (rhythm injection — substrate «hears»
-             text as body oscillation)
-          4. tick(ticks_per_fragment) — substrate responds, time + timewaves
-             advance, phase K + couplings W learn under normal Hebbian
-          5. snapshot (body + timewaves, ts=loop.ts) → PhaseMemory, bound к
-             sentence text. Wave observer recall will surface this back.
-          6. Boosted Hebbian update — visible W + K changes during ingestion
-          7. Engagement signal sensor reading → posterior nudge
+          1. ActionGraph node с embedding (semantic memory / neocortex)
+          2. PhaseTextAdapter: embedding → text_phases (semantic signature)
+          2b. LIVE it emotionally — affect RE-EVOKED by resonance with the
+             substrate's felt-bound memories (`_evoked_affect`): re-evoked VALENCE
+             (signed) + INTENSITY (→ NE/ACh arousal via `_appraise_and_apply`).
+             Charged content re-fires its charge, neutral stays flat — the «прожитое
+             vs info» gradient, by recognition, no LLM, no flag.
+          3. tick(ticks_per_fragment) — substrate responds + CONSUMES the pending
+             felt, so the snapshot captures the felt response to this fragment.
+          4. snapshot (text_phases, ts=loop.ts) → PhaseMemory, bound к sentence text
+             + the felt MOMENT (`_felt_context`) — felt-bound iff it moved the
+             substrate. Wave observer recall surfaces it; provenance reads the binding.
+          5. Boosted Hebbian update — visible W + K changes during ingestion.
 
         Fragments end up with distinct phase patterns (different text → different
         adapter output) and distinct timestamps (each tick advances time wave) —
@@ -3172,7 +3242,6 @@ class Runtime:
 
         from adapters.phase_text import PhaseTextAdapter, TEXT_PHASE_DIM
         from process.book_ingest import split_sentences
-        from sensors.stream import SensorReading
 
         self._mark_origin("autonomous")
         sentences = split_sentences(text, max_sentences=max_sentences)
@@ -3204,7 +3273,38 @@ class Runtime:
             text_phases = adapter.encode(sentence, self.text_encoder)
             text_phases = _np.asarray(text_phases, dtype=float) % (2 * _np.pi)
 
-            # 3. Substrate advances time (Hebbian, posteriors), NO body hijack
+            # 2b. LIVE the fragment emotionally (Igor's «прожитое» = что тронуло).
+            # Emotion is NOT computed — it is RE-EVOKED by resonance: the fragment
+            # resonates with the substrate's felt-bound memories and re-awakens THEIR
+            # affect (limbic association). «огонь, крик» resonant with a lived fear →
+            # the fear re-fires → THIS fragment felt-binds with it; «стол, ваза»
+            # resonant with nothing charged → flat. Pure wave, no LLM, no statistics.
+            # The re-evoked INTENSITY drives arousal (via the appraisal's NE/ACh +
+            # thaw, so the felt-sense opens to register it) + novelty drives DA, then
+            # the re-evoked VALENCE overrides the appraisal's ΔF-valence — the felt
+            # content IS the evoked emotion. Cold/neutral → flat, honestly.
+            try:
+                ev_val, ev_int = self._evoked_affect(text_phases)
+                novelty = 0.0
+                try:
+                    _emb = self.graph.get_node(nid).embedding
+                    if _emb is not None:
+                        _hits = self.graph.retrieve_similar(
+                            _emb, top_k=1, min_similarity=0.0, exclude_ids={nid})
+                        novelty = max(0.0, min(
+                            1.0, 1.0 - (float(_hits[0][1]) if _hits else 0.0)))
+                except Exception:
+                    novelty = 0.0
+                self._appraise_and_apply(
+                    ev_int, novelty, self._novelty_mean,
+                    self._form_learnability(sentence))
+                self.loop._pending_felt_valence = float(ev_val)
+            except Exception:
+                pass
+
+            # 3. Substrate advances time (Hebbian, posteriors), NO body hijack —
+            # also CONSUMES the pending felt (valence/thaw) the appraisal just set,
+            # so the snap below captures the felt response to THIS fragment.
             if ticks_per_fragment > 0:
                 try:
                     self.tick(ticks_per_fragment)
@@ -3222,6 +3322,10 @@ class Runtime:
                         "source": source,
                         "fragment_idx": idx,
                         "graph_node_id": nid,
+                        # felt MOMENT of reading this fragment — present iff it moved
+                        # the substrate (charged → strong, dry → flat). Recall reads
+                        # this to tell «прожитое/тронуло» from decontextualised info.
+                        **self._felt_context(),
                     },
                 )
             except Exception:
@@ -3243,18 +3347,7 @@ class Runtime:
                     self.loop.state.body, lr=hebbian_boost_lr,
                 )
 
-            # 7. Engagement signal — text drives posterior nudge
-            try:
-                self.sensor_stream.push(SensorReading(
-                    ts=float(self.loop.ts),
-                    source="book_ingest",
-                    kind="text_input",
-                    metrics={"engagement_signal": 0.7},
-                ))
-            except Exception:
-                pass
-
-            # 8. V1-style streaming: push words к streaming adapter — substrate
+            # V1-style streaming: push words к streaming adapter — substrate
             # will hear them one-by-one over subsequent consume_streaming() steps
             # (driven by background poll или explicit drain below).
             try:
@@ -3262,8 +3355,8 @@ class Runtime:
             except Exception:
                 pass
 
-        # Ingest is autonomous overall; subsequent tick() calls may have
-        # marked origin="sensor" due к own engagement reading — re-mark.
+        # Ingest is autonomous overall; subsequent tick() calls may have shifted
+        # origin — re-mark.
         self._mark_origin("autonomous")
         return new_ids
 
