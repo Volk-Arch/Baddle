@@ -3646,6 +3646,28 @@ class Runtime:
             # User push = a force: surprise vs expectation rattles the chemistry
             # (perturb_chem ∝ surprise), then it resettles by its own dynamics.
             self._absorb_input_surprise(text)
+            # Resonance-evoked EMOTION — same «прожитое» mechanism as book ingest, now
+            # on chat: the message RE-EVOKES the affect of felt-bound memories it
+            # resonates with (valence = the re-fired emotion, intensity → arousal).
+            # «мне страшно» re-fires fear, not just a surprise-reaction. Overrides the
+            # appraisal's ΔF-valence when something charged resonates; else leaves it.
+            try:
+                import numpy as _np
+                adapter = getattr(self, "_resonance_text_adapter", None)
+                if adapter is None:
+                    from adapters.phase_text import PhaseTextAdapter, TEXT_PHASE_DIM
+                    adapter = PhaseTextAdapter(n_phases=TEXT_PHASE_DIM, projection_seed=42)
+                    self._resonance_text_adapter = adapter
+                tp = _np.asarray(adapter.encode(text, self.text_encoder), dtype=float) % (2 * _np.pi)
+                ev_val, ev_int = self._evoked_affect(tp)
+                if ev_int > 0.0:
+                    self.loop._pending_felt_valence = float(ev_val)
+                    from core.appraisal import arousal_offsets
+                    ne, ach = arousal_offsets(ev_int)
+                    self.loop.state.chem[2] = float(_np.clip(self.loop.state.chem[2] + ne, 0.05, 1.45))
+                    self.loop.state.chem[3] = float(_np.clip(self.loop.state.chem[3] + ach, 0.05, 1.45))
+            except Exception:
+                pass
         result = execute(
             self, text, wave_only=wave_only,
             session_id=session_id,
