@@ -2121,32 +2121,3 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             if tool is not None:
                 result["picked_tool"] = tool.to_dict()
         return result
-
-    def _outcome_summary(self) -> dict:
-        """Layer 4 self-eval snapshot — completion rate + counts for state_snapshot.
-
-        Subset of goal_stats() — minimal payload для frequent state polls.
-        Detailed breakdown остаётся via /api/metrics.goals.
-        """
-        from process.goals import goal_stats
-        s = goal_stats(self.graph)
-        return {
-            "success_rate": s.get("completion_rate", 0.0),
-            "completed": s.get("by_status", {}).get("done", 0),
-            "missed": s.get("by_status", {}).get("missed", 0),
-            "active": s.get("by_status", {}).get("active", 0),
-        }
-
-    def state_snapshot(self) -> dict[str, Any]:
-        """JSON-safe state for UI display — delegates к
-        `process.state_snapshot.snapshot` which walks the DOMAINS registry.
-        Extracted 2026-05-15 per logic audit finding C.
-
-        Shape preserved (flat dict) for back-compat. Future move: nested
-        `{domain: {...}}` shape = metrics tree falls out (см. §
-        Unifying principle).
-        """
-        from process.state_snapshot import snapshot
-        return snapshot(self)
-
-
