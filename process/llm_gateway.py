@@ -161,6 +161,19 @@ def _wave_resonance_lines(
         if len(text_str) < 3 or text_str.lower() in seen_texts:
             continue
         seen_texts.add(text_str.lower())
+        # Provenance — HOW this is known: read vs told (source) + whether it MOVED
+        # the substrate (felt charge). Lets the LLM frame «из прочитанного» (NOT «my
+        # experience»), «ты говорил», and convey the charge — this is what closes the
+        # «помнишь, я…?» confabulation: book content is never passed off as lived.
+        src = str(ctx.get("source", ""))
+        prov = ("прочитал" if src.startswith("book")
+                else "тебе говорили" if src == "user_message" else "")
+        _v = ctx.get("valence")
+        felt = ""
+        if isinstance(_v, (int, float)) and abs(float(_v)) > 0.15:
+            felt = "задело" if float(_v) < 0 else "тепло"
+        tag = " · ".join(x for x in (prov, felt) if x)
+        prefix = f"[{tag}] " if tag else ""
         suffix = ""
         if surface_felt:
             # Episodic stamp — «when I felt this» (V1 binding).
@@ -174,7 +187,7 @@ def _wave_resonance_lines(
                     suffix = f"  ⟨тогда: {ns}, {mood}⟩"
                 except Exception:
                     pass
-        lines.append(f"  • {text_str[:140]}{suffix}")
+        lines.append(f"  • {prefix}{text_str[:140]}{suffix}")
         chosen_refs.append(snap)
         if len(lines) >= top_k:
             break
@@ -416,21 +429,33 @@ class LLMGateway:
                     user_message, runtime, substrate, text_encoder, top_k=3,
                 )
                 if wave_lines:
-                    # Non-committal + honest: the outlier filter always surfaces
-                    # SOME relative outlier (the corpus weakly resonates with almost
-                    # any text), so «nothing surfaces» never fires — the LLM must
-                    # judge relevance itself, and must NOT fabricate a memory when the
-                    # surfaced fragments don't fit (the «помнишь про Японию?» trap).
-                    # One framing, no tiers / scalar / magic floor; genuine recall
-                    # (it's relevant) still leads, noise gets dropped by the LLM.
+                    # PROVENANCE framing — the bracket on each line says HOW it's
+                    # known: «прочитал» = read (known, NOT lived — don't pass off as
+                    # own experience), «тебе говорили» = the other person said it,
+                    # «задело/тепло» = it moved you. This is what closes the «помнишь,
+                    # я…?» confabulation (book content stays «из прочитанного», never
+                    # «я это пережил»). The outlier filter always surfaces SOME
+                    # relative outlier, so the LLM still judges relevance and must not
+                    # fabricate a memory when the fragments don't fit.
                     header = (
-                        "[Это всплыло у тебя на этот вопрос — учти, ЕСЛИ относится к "
-                        "делу, и разверни своими словами; если не относится — отвечай "
-                        "честно, не выдумывай, будто «помнишь» то, чего не было]"
+                        "[Всплыло у тебя на этот вопрос. [Пометки] в скобках — "
+                        "СЛУЖЕБНЫЕ, для тебя; НИКОГДА не пиши их в ответе, отвечай "
+                        "обычным текстом. Что значат: «прочитал» = ты это ЧИТАЛ "
+                        "(знаешь, но НЕ переживал — не выдавай за свой опыт); «тебе "
+                        "говорили» = сказал собеседник; «задело/тепло» = тебя тронуло. "
+                        "Опирайся, ЕСЛИ по делу. Если среди пометок НЕТ того, о чём "
+                        "спрашивают (особенно на «помнишь, как мы…?») — прямо скажи, "
+                        "что такого НЕ припоминаешь; НЕ поддакивай «да, помню» из "
+                        "вежливости]"
                         if lang == "ru" else
-                        "[This surfaced in you on this question — use it IF it's "
-                        "relevant, in your own words; if it isn't, answer honestly "
-                        "and don't fabricate a memory of something that didn't happen]"
+                        "[This surfaced on this question. The [brackets] are INTERNAL "
+                        "notes for you; NEVER write them in your reply, answer in plain "
+                        "text. Meaning: «прочитал» = you READ it (known, NOT lived — "
+                        "don't pass off as your experience); «тебе говорили» = someone "
+                        "told you; «задело/тепло» = it moved you. Use it IF relevant. "
+                        "If none of the notes is about what's asked (esp. «remember "
+                        "when we…?») — say plainly you DON'T recall it; don't agree "
+                        "«yes, I remember» out of politeness]"
                     )
                     wave_context = f"\n\n{header}\n" + "\n".join(wave_lines)
             except Exception:
