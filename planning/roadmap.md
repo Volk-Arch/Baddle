@@ -44,8 +44,10 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 - [ ] **runtime.py god-object** *(cosmetic)* — 3435 LOC; further extract
   `find_resonant` / drafts / sensors.
 
-- [ ] **app.py → blueprints** *(mechanical)* — 3179 LOC; split routes по
-  domain (chat / config / sensors / tasks / wave).
+- [x] **app.py → blueprints** *(mechanical)* — 2818-line monolith → 13 domain
+  blueprints in `api/routes/`; shared `get_runtime` → `api/_core.py` (Flask-free,
+  no cycle); `api/app.py` thin shell (app + ws + registration). url_map verified
+  identical (111 rules), preview smoke-tested 200s across blueprints.
 
 - [ ] **gap B couple-candidate** *(week-scale, не live-verifiable)* —
   `long_period_observer.variance_shrink` → gentle perturb_K.
