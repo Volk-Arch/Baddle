@@ -118,6 +118,11 @@ def spontaneous_recall(
         "sim": float(top_prox),
         "z": float(z),
         "age_seconds": float(max(0.0, now - top_snap.ts)),
+        # Daydream re-seed payload — the surfaced memory's felt signature + mood,
+        # so an idle substrate can REINSTATE it (runtime._daydream_drift) and
+        # walk to a neighbour next recall. Empty/None when the snap predates it.
+        "state_phases": list(top_snap.context.get("state_phases") or []),
+        "valence": top_snap.context.get("valence"),
     }
 
 

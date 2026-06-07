@@ -1197,6 +1197,50 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         evoked_intensity = float((excess * _np.abs(v)).sum() / tot)   # charged ∈ [0,1]
         return evoked_valence, max(0.0, min(1.0, evoked_intensity))
 
+    def _daydream_drift(self, emission: dict) -> None:
+        """Wave-only daydream — a surfaced memory REINSTATES itself so the next
+        spontaneous recall (~2s) surfaces a NEIGHBOUR. The associative walk is
+        not an engine: it emerges from the per-tick recall that already runs,
+        once a memory is allowed to pull the state toward its own signature
+        (hippocampal replay reinstatement, no LLM).
+
+        Both channels, like a real default-mode wander:
+          - felt — slerp body toward the memory's rhythm + re-evoke its mood, so
+            the walk drifts by FEELING (mood-congruent association).
+          - semantic — re-hear the recalled text into the cortical phonemic slot
+            (same path as chat text); the cortex resonates with the topic and
+            the cortex→body tone loop carries it into the next felt signature, so
+            the walk drifts by MEANING too (физика→физика).
+
+        Pull strength ∝ how sharply the memory resonated (z) × ACh plasticity —
+        a vivid memory in a learning-open state reinstates harder, a faint one
+        barely moves the state. Caller gates this to rest (no mid-dialogue hijack)
+        and the walk self-terminates when nothing resonates sharply enough
+        (spontaneous_recall returns None → no drift → the state stops moving)."""
+        import numpy as _np
+        # ── felt channel ──
+        sp = emission.get("state_phases")
+        if sp:
+            target = _np.asarray(sp, dtype=float)
+            body = _np.asarray(self.loop.state.body, dtype=float)
+            n = min(3, target.shape[0], body.shape[0])
+            if n > 0:
+                z = float(emission.get("z", 0.0))
+                ach = float(self.loop.state.chem[3])     # plasticity gate (Hasselmo)
+                blend = max(0.0, min(0.3, 0.06 * z * ach))
+                tx = (1 - blend) * _np.cos(body[:n]) + blend * _np.cos(target[:n])
+                ty = (1 - blend) * _np.sin(body[:n]) + blend * _np.sin(target[:n])
+                body[:n] = _np.arctan2(ty, tx) % (2 * _np.pi)
+                self.loop.state.body = body
+        val = emission.get("valence")
+        if val is not None:
+            self.loop._pending_felt_valence = float(val)
+        # ── semantic channel ──
+        text = emission.get("text") or ""
+        if text:
+            ph = self._cortical_text_adapter.encode(text)
+            self._set_cortical_input_slot(*self.CORTICAL_PHONEMIC_SLOTS, ph)
+
     def _llm_active(self) -> bool:
         """True iff LLM gateway likely reachable AND wave-only mode off.
 
@@ -1708,6 +1752,16 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                         self._emit_event("spontaneous", em)
                         # System 1 — spontaneous memory emission
                         self._record_s1("spontaneous")
+                        # Wave-only daydream — at REST a surfaced memory
+                        # reinstates its signature, so the next recall (~2s)
+                        # surfaces a NEIGHBOUR: a resonance walk through memory
+                        # emerges from the recall that already runs (no LLM).
+                        # Gated to rest — never hijacks the state mid-dialogue.
+                        if not self._user_present():
+                            try:
+                                self._daydream_drift(em)
+                            except Exception:
+                                pass
                         # F6 (audit 2026-05-28): substrate's autonomous voice
                         # IS a prediction too — bring it under the dialog-RPE
                         # umbrella. User's next message will compare against
