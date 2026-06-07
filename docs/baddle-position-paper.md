@@ -78,7 +78,12 @@ clock.
 - **Hippocampus** — `phase_memory`: snaps tagged with the phase signature of the
   moment (body ⊕ time ⊕ affect); recall by **circular-similarity resonance**.
 - **Neocortex** — `graph`: semantic embeddings (cosine) + relational traversal; node
-  trust is a **Beta posterior** that accrues evidence.
+  trust is a **Beta posterior** whose *mean* is the lean and whose *evidence count*
+  (α+β) is how much has been examined — the two decoupled, so weighing a thesis against
+  its antithesis lets a node *settle* (variance shrinks) even while its lean stays
+  balanced. An examined "50/50" is a different object from an untouched prior, though
+  both read 0.5; deliberation moves belief by accruing evidence, not by overwriting a
+  confidence scalar.
 - **Cortex** — `cortical_resonator`: real-time resonance through STDP-learned weights
   (LTP + homeostatic row-normalization; forgetting is *competitive*, not absolute).
 
@@ -157,6 +162,14 @@ which in `baddle` is a separate, low-arousal channel: homeostatic weight normali
 plus an offline REM cycle (phase replay → emotional pumping → creative linking →
 relative pruning). NE clears the *state*; sleep downscales the *weights*. Conflating
 them is a common error; the architecture keeps them apart, which is what biology does.
+The REM cycle itself runs offline in four passes — hippocampal phase **replay** (re-living
+stored snaps Hebbian-strengthens what recurs), **emotional** pumping (the most-trusted
+recent memories get elaborated), **creative** linking (semantically-close but graph-distant
+nodes get bridged — paradoxical associations), and **relative pruning**. That pruning
+carries the same emergent-forgetting logic as the cortex: there is no decay timer — a
+memory's confidence only *rises* with use, so it fades only by slipping below its
+neighbours (relative, not absolute). A memory earns its persistence by being replayed and
+used, not by a confidence value written down at encoding.
 
 ---
 
@@ -207,6 +220,19 @@ does not fix, emergent from the same inertia that gives mood its stability.
   forcing synchronized rather than disrupted). The unit checked that NE rose; only an
   end-to-end behavioral measurement caught that the actual drive went the wrong way.
   For a dynamical organism, correctness is a property of the trajectory, not the knob.
+- **Read the signal at its source, not from the readout.** A second worked example: to
+  catch the phasic learning-moment that should briefly unstick the felt-sense, we tried to
+  detect it from the chemical *level* — and could not. Denoising is a low-pass filter, so
+  the substrate's own chem-noise is as large and as inertial as a real jolt; no threshold,
+  outlier test or smoothing separates calm drift from a genuine surprise *after* the
+  diffusion has smeared it. The signal exists cleanly only at the **appraisal source**
+  (prediction-error vs expectation), before it enters the dynamics — tap a quantity where
+  it is born, not where the smoothed state reports it.
+- **Don't attribute from a single correlation — A/B the mechanism off.** A third: an idle
+  daydream walk *looked* like it was dragging the mood toward burnout. A control run with the
+  walk disabled burned out just as fast — the basin was the heavy material's own pull, not the
+  walk. In a system where everything couples to everything, a correlation is only a hypothesis;
+  toggling the suspected mechanism and re-running is the test.
 
 **Documenting an SDE organism.** Function-signature docs fail here. The right
 artifacts are: a **causal-influence map** (e.g. ACh lowers the body-Kuramoto K but
@@ -303,8 +329,14 @@ asserts that the *phenomenology* follows from the physics.
   substrate; it grounds and steers a pretrained LLM. The substrate supplies continuity,
   content commitment, mood and voice — not syntax.
 - **Not a forecaster of irreducible processes.** Pointed at, say, financial prices, its
-  own information-gain machinery would (correctly) report mostly irreducible noise; it
-  could act as a regime/anomaly resonator, not a price oracle.
+  own information-gain machinery would (correctly) report mostly irreducible noise. The
+  mechanism is the same resonance it uses for sound: a return window is reduced to a
+  **spectral fingerprint** (log-spaced FFT bands → phases, cochlear-style — trend in the
+  slow band, cycle in the mid, chop in the fast), so a *recurring* regime rings up by
+  phase-proximity and a regime *shift* registers as a locus-coeruleus surprise, while an
+  efficient random walk yields a fresh, non-recurring fingerprint each window and forms no
+  stable memory — it flags the irreducibility instead of hallucinating a signal. It could
+  act as a regime/anomaly resonator and associative memory, not a price oracle.
 
 ---
 
