@@ -379,10 +379,6 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         # Goals deadline polling — wall-clock check каждые N ticks
         self._last_goal_deadline_check_ts: float = -float("inf")
         self.goal_deadline_check_interval_sec: float = 60.0
-        # TimeWaves wall-clock resync — substrate's tick_seconds advance
-        # не равен wall-clock seconds (ticks faster или slower depending
-        # на load). Periodic resync compensates drift.
-        self._timewaves_resync_every_n_ticks: int = 100
         # V1 dashboard «Last consolidation» surface (collapse run timestamp)
         self._last_collapse_ts: Optional[float] = None
         self._last_collapse_summary: dict = {}
@@ -1351,13 +1347,17 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
     def tick(self, n: int = 1) -> None:
         """Run N integrated ticks (predict + step + Generator + DMN)."""
         for _ in range(n):
-            # Resync timewaves к wall-clock — compensates tick-vs-realtime drift
-            if (self.loop.tick_count
-                    % self._timewaves_resync_every_n_ticks == 0):
-                try:
-                    self.substrate.timewaves.resync_to_wall_clock()
-                except Exception:
-                    pass
+            # Timewaves track wall-clock EVERY tick — they ARE the real
+            # circadian/ultradian/infradian rhythm, so the substrate's sense of
+            # time stays true continuously. (Was every 100 ticks: the in-tick
+            # step advances at 0.25× realtime, so t_seconds drifted then SNAPPED
+            # back at each resync — a sawtooth most visible on the shortest,
+            # ultradian, carrier. No-op when sync_to_now is off — tests advance
+            # time via step().)
+            try:
+                self.substrate.timewaves.resync_to_wall_clock()
+            except Exception:
+                pass
 
             # Autonomous background cognition — scout / idea-pool / wave-search /
             # analogy bridge / reflections. LLM-firing drives pause while the user

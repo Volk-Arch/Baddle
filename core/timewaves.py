@@ -27,7 +27,8 @@ def week_seconds_from_iso(iso_ts: str) -> float | None:
         dt = _dt.datetime.fromisoformat(str(iso_ts))
     except (ValueError, TypeError):
         return None
-    secs_today = dt.hour * 3600 + dt.minute * 60 + dt.second
+    secs_today = (dt.hour * 3600 + dt.minute * 60 + dt.second
+                  + dt.microsecond / 1e6)   # sub-second → continuous time
     return float(dt.weekday() * 86400 + secs_today)
 
 
@@ -51,7 +52,8 @@ class TimeWaves:
         """Current wall-clock time as week-relative offset (Monday 0:00 = 0)."""
         import datetime as _dt
         now = _dt.datetime.now()
-        secs_today = now.hour * 3600 + now.minute * 60 + now.second
+        secs_today = (now.hour * 3600 + now.minute * 60 + now.second
+                      + now.microsecond / 1e6)   # sub-second → continuous time
         return float(now.weekday() * 86400 + secs_today)
 
     def resync_to_wall_clock(self) -> None:
