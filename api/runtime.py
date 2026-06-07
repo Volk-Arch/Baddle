@@ -69,6 +69,13 @@ _LIFECYCLE_FOLD_KINDS = frozenset({
     "briefing", "mood_recovery", "rephrase",
 })
 
+# Daydream re-evocation gain — a RECALLED feeling is fainter than a LIVED one.
+# The wave-only daydream (_daydream_drift) re-evokes a surfaced memory's mood at
+# this fraction of its stored valence, so wandering colours the mood without
+# re-living each memory at full force (rumination would otherwise run the mood
+# away). «The echo, not the event.»
+_DAYDREAM_AFFECT_GAIN = 0.35
+
 
 class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, SensorsMixin, RecallMixin, DraftsMixin):
     """Bundles все runtime components. Singleton-style (one per UI session)."""
@@ -1237,7 +1244,12 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                 self.loop.state.body = body
         val = emission.get("valence")
         if val is not None:
-            self.loop._pending_felt_valence = float(val)
+            # A RECALLED feeling is FAINTER than a LIVED one — re-evoke at reduced
+            # gain so wandering only COLOURS the mood; at full force a walk through
+            # charged memories re-lives each one and the mood runs away (rumination
+            # → «выгорание» from mere wandering). ~⅓ of lived = «the echo, not the
+            # event»; the felt-update decay then settles it to a gentle equilibrium.
+            self.loop._pending_felt_valence = _DAYDREAM_AFFECT_GAIN * float(val)
         # ── semantic channel ──
         text = emission.get("text") or ""
         if text:
