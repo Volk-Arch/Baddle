@@ -343,14 +343,34 @@ function fb2ToParagraphs(xmlStr) {
   return paras;
 }
 
+// Markdown → paragraphs for self-ingest. Light strip: drop fence markers (keep the
+// equations inside), peel heading / list / quote markers, inline code, link URLs —
+// the substrate ingests the PROSE of its own physics, not the markup.
+function mdToParagraphs(raw) {
+  return raw
+    .replace(/^```.*$/gm, '')                    // code-fence markers (content kept)
+    .split(/\n\s*\n/)
+    .map(b => b
+      .replace(/^#{1,6}\s+/gm, '')               // headings
+      .replace(/^>\s?/gm, '')                    // blockquotes
+      .replace(/^\s*[-*+]\s+/gm, '')             // bullets
+      .replace(/^\s*\d+\.\s+/gm, '')             // ordered lists
+      .replace(/`([^`]+)`/g, '$1')               // inline code
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')   // links → text
+      .replace(/\s+/g, ' ').trim())
+    .filter(p => p.length >= 3);
+}
+
 // Load a book file → parse → LIVE it through the wave straight away, in batches —
 // no textarea middleman. .fb2 = FictionBook XML; .txt = paragraphs split on blank
 // lines. source label = the filename (stem). Progress shown in #book-status.
-async function feedBookFile(file) {
+async function feedBookFile(file, opts = {}) {
+  const nodeType = opts.nodeType || 'book_text';
   const statusEl = document.getElementById('book-status');
   const sourceEl = document.getElementById('book-source');
-  const source = (sourceEl?.value || '').trim()
-    || file.name.replace(/\.[^/.]+$/, '').trim() || 'book';
+  const stem = file.name.replace(/\.[^/.]+$/, '').trim() || 'book';
+  const source = opts.sourcePrefix ? opts.sourcePrefix + stem
+    : ((sourceEl?.value || '').trim() || stem);
   if (statusEl) statusEl.textContent = `↓ читаю ${file.name}…`;
   let paras;
   try {
@@ -358,6 +378,8 @@ async function feedBookFile(file) {
     if (/\.fb2$/i.test(file.name) || raw.trimStart().startsWith('<?xml')) {
       paras = fb2ToParagraphs(raw);
       if (!paras) { if (statusEl) statusEl.textContent = '⚠ не удалось разобрать fb2'; return; }
+    } else if (/\.md$/i.test(file.name)) {
+      paras = mdToParagraphs(raw);
     } else {
       paras = raw.split(/\n\s*\n/).map(p => p.replace(/\s+/g, ' ').trim())
                  .filter(p => p.length >= 3);
@@ -376,7 +398,7 @@ async function feedBookFile(file) {
     try {
       const r = await fetch('/api/book/feed', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({text: chunk, source, max_sentences: 400}),
+        body: JSON.stringify({text: chunk, source, max_sentences: 400, node_type: nodeType}),
       });
       const d = await r.json();
       if (d.ok) total += d.count || 0;
@@ -398,6 +420,24 @@ if (bookFileBtn && bookFileInput) {
     const file = e.target.files && e.target.files[0];
     if (file) await feedBookFile(file);
     bookFileInput.value = '';  // reset so the same file can be re-loaded
+  });
+}
+
+// Self-ingest — feed the substrate its OWN physics docs (.md) as `self_physics`:
+// excluded from analogy tuning-forks (no physics→physics bridging), still in RAG.
+const selfIngestBtn = document.getElementById('self-ingest-btn');
+const selfIngestInput = document.getElementById('self-ingest-file');
+if (selfIngestBtn && selfIngestInput) {
+  selfIngestBtn.addEventListener('click', () => selfIngestInput.click());
+  selfIngestInput.addEventListener('change', async (e) => {
+    const files = Array.from(e.target.files || []);
+    const statusEl = document.getElementById('book-status');
+    for (let i = 0; i < files.length; i++) {
+      if (statusEl) statusEl.textContent = `🧠 self-ingest ${i + 1}/${files.length}: ${files[i].name}…`;
+      await feedBookFile(files[i], {nodeType: 'self_physics', sourcePrefix: 'self:'});
+    }
+    if (statusEl && files.length) statusEl.textContent = `✓ self-ingest: ${files.length} док(ов) прожито как self_physics`;
+    selfIngestInput.value = '';  // reset so the same files can be re-loaded
   });
 }
 
