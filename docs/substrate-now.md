@@ -188,31 +188,20 @@ Where `near(x, target) = max(0, 1 - 2·|x - target|)` (triangle peak).
 
 ---
 
-## 6. Loop engine — competitive activation between 4 modes
+## 6. Mode Blender — continuous regime from named-state proximities
 
-V1 5-wave interaction port (`process/loop_engine.py`). 4 loops compete
-для substrate's «dominant operating mode»:
+⊙ The V1 discrete **loop engine** (4 competing loops R1_Flow / R2_Stress /
+B1_Homeostasis / B3_Recovery via Sugeno fuzzy activation + lateral inhibition +
+Welford weight calibration) was **retired**. There is no winner-take-all decision
+layer anymore.
 
-```
-R1_Flow         = mean(near(agency,0.5), drive, long_wave,
-                       1-pressure, 1-sync_err, ns_flow)
-R2_Stress       = mean(short_wave, arousal, sync_err,
-                       ns_overload, 1-recovery)
-B1_Homeostasis  = mean(near(balance,1.0), 1-pressure, 1-sync_err,
-                       near(agency,0.5), near(arousal,0.5))
-B3_Recovery     = mean(pressure, (burnout+ns_burnout+ns_apathy)/3,
-                       1-near(balance,1.0), 1-drive, ns_burnout)
-```
-
-Sugeno additive (mean of fuzzy memberships, ∈ [0, 1]) — replaces V1's
-weighted linear sum + tanh squash. **Lateral inhibition + Welford
-adaptive weight calibration**:
-
-- Top must beat second-place by ≥ 0.10 AND clear floor 0.15
-- Else fallback к `B1_Homeostasis` (default mode)
-- Welford running stats track `activation × Δsync_err` per loop
-- After CLT_MIN (30 obs), loops correlating с PE reduction get boost,
-  с increase get suppression (`multiplier ∈ [0.5, 2.0]`)
+Instead the substrate reads `named_state_proximities` directly — a continuous
+softmax over the 8 named-state anchors (где субстрат сейчас в named-state
+пространстве) — and a continuous **Mode Blender** replaces the discrete
+competition. `sync_regime` / `dominant_loop` survive only as **UI labels**; the
+decision layer reads the proximities themselves. The «operating mode» is not a
+chosen loop but a point in named-state space, blended continuously — no threshold,
+no fallback default, no per-loop calibration.
 
 ---
 
@@ -681,10 +670,9 @@ If you want to understand substrate в order:
    + 5 simplifications + retrospective
 4. [fep-subtractive-derivation.md](fep-subtractive-derivation.md) —
    formal FEP derivation для paper / theory
-5. c8-health-checks.md — post-rewrite verification
-6. Code: `core/diffusion_dynamics.py` → `core/suppression_posterior.py`
-   → `core/projections.py` → `process/loop_engine.py`. Read в that
-   order для substrate's «math from dynamics к labels».
+5. Code: `core/diffusion_dynamics.py` → `core/suppression_posterior.py`
+   → `core/projections.py` (named_state proximities + Mode Blender). Read в
+   that order для substrate's «math from dynamics к labels».
 
 ---
 
