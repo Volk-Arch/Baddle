@@ -37,17 +37,13 @@ modules. The shape:
 ## Tactical candidates
 Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
-- [ ] **Self-ingest** — Загрузить документацию
+- [ ] **Self-ingest** — Загрузить документацию. UI: кнопка «🧠 Self-ingest» грузит
+  .md как `self_physics` (вне камертонов, в RAG; reuses book path) — done. Остаётся:
+  курировать корпус + RU-перевод EN-доков (субстрат не понимает английский), потом прогнать.
 
 - [ ] **Перевод** — Перевести все термины на профессиональный английский, промпты и интерфейс смена языка
 
-- [ ] **gap B couple-candidate** *(week-scale, не live-verifiable)* —
-  `long_period_observer.variance_shrink` → gentle perturb_K.
-
-- [ ] **gap D char-cost note** *(niche)* — char `absorb` grows SVD basis; only
-  live consumer is cortical feed. Fine; if simplifying, live-input could
-  use cold `phase_sequence`.
-  
-- [ ] **Remaining silent excepts (partial gap E)** *(graceful, defer until
-  concrete pain)* — `cognitive_engine` (~4), `analogy` (6), `search_memory`
-  (graceful errors), `state_snapshot:450`, `autonomic` (2).
+- [x] **gap B couple-candidate** — `long_period_observer.variance_shrink` → gentle
+  `perturb_K` (slow sibling of fragility→converge_K, reuses `converge_K_gain`, no new
+  constant). Mechanism probe-verified — loosens, not tightens (`scripts/variance_perturb_probe.py`);
+  week-scale benefit is a paradigm bet (not live-verifiable, audit-endorsed).
