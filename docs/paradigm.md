@@ -2,7 +2,7 @@
 
 > Reference doc. Extracted от `planning/roadmap.md` 2026-05-15 — это
 > **принципы, не roadmap action items**. Sister к
-> [architecture-rules.md](architecture-rules.md) (10 правил «как
+> architecture-rules.md (10 правил «как
 > делать»); this doc — «что substrate такое + что мы измеряем + как он
 > говорит».
 >
@@ -39,8 +39,8 @@
    existing primitives (Hebbian couplings on success, anti-attractor
    posteriors on failure). Magic `chem[0] += 0.10` style pushes were
    paradigm-wrong; removed 2026-05-18. Closed feedback loop emerges
-   от dynamics alone. См. [substrate-autonomous-life.md](substrate-
-   autonomous-life.md) § «Task outcome → biology».
+   от dynamics alone. См. [substrate-autonomous-life.md](substrate-autonomous-life.md)
+   § «Task outcome → biology».
 
 ---
 
@@ -145,11 +145,11 @@ the feed is the proactive channel.
 
 ## Related docs
 
-- [architecture-rules.md](architecture-rules.md) — 10 «как делать» правил
+- architecture-rules.md — 10 «как делать» правил
 - [substrate-surface-map.md](substrate-surface-map.md) — observable
   channels inventory (что surfaces где)
-- [foundation.md](foundation.md) — почему Baddle существует
-- [baddle-as-resonator.md](baddle-as-resonator.md) — концептуальный
+- [foundation.md](_v1-archive/foundation.md) — почему Baddle существует
+- [baddle-as-resonator.md](_v1-archive/baddle-as-resonator.md) — концептуальный
   обзор
 - [resonance-model.md](resonance-model.md), [wave-paradigm.md](wave-paradigm.md)
   — wave-organism paradigm detail

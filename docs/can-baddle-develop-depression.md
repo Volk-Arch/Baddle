@@ -257,7 +257,7 @@ bold responses, substrate IS confident (5HT high → recall threshold loose
   canonical L1-L12 loops reference
 - [`substrate-autonomous-life.md`](substrate-autonomous-life.md) —
   Layers 2+3 (energy, valence, time)
-- [`neurochem-design.md`](neurochem-design.md) — chem axes paradigm
+- [`neurochem-design.md`](_v1-archive/neurochem-design.md) — chem axes paradigm
 - [`feedback_substrate_honest_by_construction`](../memory/feedback_substrate_honest_by_construction.md)
 
 ---

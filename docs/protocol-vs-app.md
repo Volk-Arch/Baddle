@@ -142,6 +142,6 @@ Each is a structural commitment к «substrate carries value».
 - [autonomy-framing.md](autonomy-framing.md) — substrate's metrics =
   ITS state; companion paradigm
 - [role-map.md](role-map.md) — pipeline (Human → Wave → LLM → Wave → Human)
-- [foundation.md](foundation.md) — why Baddle exists
+- [foundation.md](_v1-archive/foundation.md) — why Baddle exists
 - [substrate-surface-map.md](substrate-surface-map.md) — observable
   channels

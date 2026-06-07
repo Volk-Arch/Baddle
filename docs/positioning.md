@@ -122,9 +122,9 @@ AHI — этот другой. Не лучше AGI. **Иначе устроен.
 
 Не «human-in-the-loop фича сверху AI». Это **в substrate**:
 
-- **Capacity-зоны** ([capacity-design.md](capacity-design.md)) — пауза которую система ставит **за тебя**, не «рекомендует»
-- **Workspace selection** ([workspace.md](workspace.md)) — поток узнаёт твою скорость, не свою
-- **РГК — резонатор настроенный под тебя** ([rgk-spec.md](rgk-spec.md)) — Baddle's parameters entrain через interaction, не «средний человек»
+- **Capacity-зоны** ([capacity-design.md](_v1-archive/capacity-design.md)) — пауза которую система ставит **за тебя**, не «рекомендует»
+- **Workspace selection** ([workspace.md](_v1-archive/workspace.md)) — поток узнаёт твою скорость, не свою
+- **РГК — резонатор настроенный под тебя** ([rgk-spec.md](_v1-archive/rgk-spec.md)) — Baddle's parameters entrain через interaction, не «средний человек»
 - **Прайм-директива sync_error** — единственная метрика «работает ли»: расстояние между тем что система предсказала и тем что ты сделал
 
 Это не наклеено. Это **природа очага** — встроена в каждое решение архитектуры.
@@ -133,6 +133,6 @@ AHI — этот другой. Не лучше AGI. **Иначе устроен.
 
 ## Связано
 
-- [foundation.md](foundation.md) — почему проект существует
-- [world-model.md § Что это НЕ](world-model.md) — четыре правила границы
-- [synchronization.md](synchronization.md) — как очаг настраивается на конкретного человека
+- [foundation.md](_v1-archive/foundation.md) — почему проект существует
+- world-model.md § Что это НЕ — четыре правила границы
+- [synchronization.md](_v1-archive/synchronization.md) — как очаг настраивается на конкретного человека
