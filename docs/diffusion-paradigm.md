@@ -10,7 +10,7 @@
 >
 > Sister docs: [paradigm.md](paradigm.md) (3 current principles) ·
 > [fep-subtractive-derivation.md](fep-subtractive-derivation.md) (formal
-> FEP derivation в subtractive frame) · [c8-health-checks.md](_v1-archive/c8-health-checks.md)
+> FEP derivation в subtractive frame) · c8-health-checks.md
 > (post-rewrite verification, 7/8 automated pass).
 
 ---
@@ -114,7 +114,7 @@ distributed. Substrate continues, gradients route around dead unit.
 | **c.6** Layer 3 retire | `300acda`, `6a6923b` | `core/anti_attractor.py` deleted (-451 LOC). `StuckPatternDetector`, `maybe_layer3_disrupt`, `force_fire`, `pattern_health_score` retired. Layer 4 outcome-feedback inlined directly в Runtime. `sync_regime` dropped `dissonance_threshold=3` magic — pure state projection |
 | **process sweep** | `8786619`, `6ac93ed` | ~15 classification thresholds replaced со `HALF_SATURATED` / `MOSTLY_SATURATED` / `NEAR_SATURATED` structural references. `long_period_observer` drift thresholds → Welford adaptive 2σ (identity-before-CLT) |
 | **c.7** | — | **OBSOLETE.** Was «1 week tuning of γ / inhibition_gain / kernel-update lr». After paradigm correction nothing к tune: substrate auto-calibrates через kernel accumulation от daily observations. «Baseline по тебе» = kernels populated organically |
-| **c.8** health checks | `0282ff1`, `1b5d322` | `scripts/health_check.py` P1-P9 verification. 7/8 automated pass; P2 fixed с N-consecutive hysteresis + EMA window + fuzzy formula rewrite. See [c8-health-checks.md](_v1-archive/c8-health-checks.md) |
+| **c.8** health checks | `0282ff1`, `1b5d322` | `scripts/health_check.py` P1-P9 verification. 7/8 automated pass; P2 fixed с N-consecutive hysteresis + EMA window + fuzzy formula rewrite. See c8-health-checks.md |
 
 ### Adjacent fixes
 
@@ -180,7 +180,7 @@ Categories:
 | P8 PE reasonable | ✓ | Mean ~0.03, std ~0.002, finite, non-degenerate |
 | P9 lived UX | ⏸ | Awaits Igor's daily-use period |
 
-Per [c8-health-checks.md](_v1-archive/c8-health-checks.md). P5 honest miss; P9 is load-bearing verdict.
+Per c8-health-checks.md. P5 honest miss; P9 is load-bearing verdict.
 
 ---
 

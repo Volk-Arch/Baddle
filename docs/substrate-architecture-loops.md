@@ -337,7 +337,7 @@ When adding new substrate behavior, ask:
   (3 сценария + treatment + prevention)
 - [paradigm.md](paradigm.md) — V2 substrate paradigm fundamentals
 - [substrate-autonomous-life.md](substrate-autonomous-life.md) — Layers 2+3 (energy, valence, time)
-- [continuous-substrate.md](_v1-archive/continuous-substrate.md) — SDE evolution
+- continuous-substrate.md — SDE evolution
 - [project-hub-locus-coeruleus-20260528.md](../memory/project_hub_locus_coeruleus_20260528.md) — Hub-волна details
 - [substrate-relative-threshold](../memory/feedback_substrate_relative_threshold.md) — paradigm primitive
 

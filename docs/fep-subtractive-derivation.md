@@ -12,7 +12,7 @@
 >
 > Sister docs: [diffusion-paradigm.md](diffusion-paradigm.md) (paradigm
 > exploration + 5 simplifications + 3 workstreams) · [paradigm.md](paradigm.md)
-> (3 current principles) · [friston-loop.md](_v1-archive/friston-loop.md) (V1 PE
+> (3 current principles) · friston-loop.md (V1 PE
 > architecture, прозовая) · [wave-paradigm.md](wave-paradigm.md) (current
 > additive Layer 1–4).
 

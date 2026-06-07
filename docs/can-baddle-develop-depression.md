@@ -160,6 +160,22 @@ Resolution через REM cycle (24h) + idle время.
 Substrate's chem state is observable в UI (`Substrate предсказывает` panel
 shows NE; named_state proximities show overall posture).
 
+⊙ **4F как рассогласования precision на выборе действия.** Тот же фристоновский
+принцип, что порождает клинические оси (шизофрения / аутизм / СДВГ / депрессия =
+разные axis precision misalignments), на уровне *выбора действия под стрессом* даёт
+четыре травма-ответа:
+
+| 4F | рассогласование precision | сигнал действия |
+|---|---|---|
+| **Fight** — продавить | доминирует internal action-precision | `complete` под стрессом |
+| **Flight** — сбежать | доминирует sensory precision (текущая боль) | `abandon` под стрессом |
+| **Freeze** — паралич | precision коллапсирует | повторный `touch` без прогресса |
+| **Fawn** — угодить | external/social precision перебивает свою | `rapid_accept` без правок |
+
+V2 это реализует (`_attribute_4f`) — реакция помечается, копится 4F-профиль; то же
+самое рассогласование, что и в клинических режимах, только выраженное на action
+selection.
+
 ---
 
 ## Лечение
@@ -257,7 +273,6 @@ bold responses, substrate IS confident (5HT high → recall threshold loose
   canonical L1-L12 loops reference
 - [`substrate-autonomous-life.md`](substrate-autonomous-life.md) —
   Layers 2+3 (energy, valence, time)
-- [`neurochem-design.md`](_v1-archive/neurochem-design.md) — chem axes paradigm
 - [`feedback_substrate_honest_by_construction`](../memory/feedback_substrate_honest_by_construction.md)
 
 ---

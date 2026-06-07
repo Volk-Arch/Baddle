@@ -145,11 +145,8 @@ the feed is the proactive channel.
 
 ## Related docs
 
-- architecture-rules.md — 10 «как делать» правил
 - [substrate-surface-map.md](substrate-surface-map.md) — observable
   channels inventory (что surfaces где)
-- [foundation.md](_v1-archive/foundation.md) — почему Baddle существует
-- [baddle-as-resonator.md](_v1-archive/baddle-as-resonator.md) — концептуальный
   обзор
 - [resonance-model.md](resonance-model.md), [wave-paradigm.md](wave-paradigm.md)
   — wave-organism paradigm detail

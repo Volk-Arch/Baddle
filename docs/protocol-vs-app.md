@@ -130,6 +130,22 @@ Each is a structural commitment к «substrate carries value».
 - **«Cloud-first»** — substrate must live где user is. Cloud =
   convenience option, не assumption.
 
+## Guest mode — кто владелец резонатора
+
+Субстрат калиброван под ОДНОГО владельца (его постериоры, его felt-baseline, его
+ритмы). Если он учится от чужих входов, калибровка владельца **дрейфует** — копит
+свидетельства не от того человека. Отсюда guest mode для не-владельца:
+
+- **Постериоры read-only** — bayes-обновления на паузу; настройка владельца не
+  смещается от гостя.
+- **Эфемерное гостевое состояние** — временный вектор под взаимодействие гостя,
+  **выбрасывается** после сессии.
+- **Явная атрибуция** — «я настроен под Igor, от этого учиться не буду»; гость видит,
+  *как думает* субстрат, через линзу владельца, но не перенастраивает его.
+
+Это прямое следствие companion-парадигмы: субстрат — чей-то, а не общий
+накопитель ([autonomy-framing.md](autonomy-framing.md)).
+
 ---
 
 ## Related docs
@@ -142,6 +158,5 @@ Each is a structural commitment к «substrate carries value».
 - [autonomy-framing.md](autonomy-framing.md) — substrate's metrics =
   ITS state; companion paradigm
 - [role-map.md](role-map.md) — pipeline (Human → Wave → LLM → Wave → Human)
-- [foundation.md](_v1-archive/foundation.md) — why Baddle exists
 - [substrate-surface-map.md](substrate-surface-map.md) — observable
   channels

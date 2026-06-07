@@ -4,7 +4,7 @@ Manifesto / conceptual foundation для wave-based Baddle. Описывает
 **почему** мы переходим от mirror paradigm к companion paradigm.
 
 > **Companion product positioning** — без кода, с метафорами — см.
-> [`baddle-as-resonator.md`](_v1-archive/baddle-as-resonator.md). Middleware framing
+> `baddle-as-resonator.md`. Middleware framing
 > («тонкий персональный слой над любой большой моделью»), soul file
 > portability concept, гитарная струна метафора. **Первая остановка для
 > нового читателя.** Этот doc дополняет «почему shift к companion»

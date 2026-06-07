@@ -681,7 +681,7 @@ If you want to understand substrate в order:
    + 5 simplifications + retrospective
 4. [fep-subtractive-derivation.md](fep-subtractive-derivation.md) —
    formal FEP derivation для paper / theory
-5. [c8-health-checks.md](_v1-archive/c8-health-checks.md) — post-rewrite verification
+5. c8-health-checks.md — post-rewrite verification
 6. Code: `core/diffusion_dynamics.py` → `core/suppression_posterior.py`
    → `core/projections.py` → `process/loop_engine.py`. Read в that
    order для substrate's «math from dynamics к labels».
