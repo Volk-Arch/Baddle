@@ -209,6 +209,13 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         # form-warmup. User-driven (not input-arousal), so noise can't self-open it — the
         # user owns what they feed while studying. See _form_learnability.
         self.learning_mode: bool = False
+        # Associativity (latent-inhibition / openness trait) ∈ [0,1] — how easily
+        # a memory INTRUDES at rest: maps to the spontaneous-recall salience gate
+        # (z). 0.5 = the canonical 2σ outlier; →1 dreamy (low threshold, memories
+        # surface freely + the daydream walks more); →0 focused (only sharp
+        # resonance breaks through). NOT a «rate dial» — the firing RATE still
+        # emerges from chem+rest; this only sets WHICH resonances are salient.
+        self.associativity: float = 0.5
         # State-conditional predict-input: a SECOND, fast expectation tracks the
         # CURRENT thread; the substrate's precision (Q-factor) weights the sharp
         # local predictor vs the broad baseline, so surprise = prediction error
@@ -1952,8 +1959,15 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         UI/scout polls this к surface «о чём думает волновая» content.
         """
         try:
-            from process.spontaneous import spontaneous_recall
-            return spontaneous_recall(self)
+            from process.spontaneous import (
+                spontaneous_recall, SPONTANEOUS_Z_THRESHOLD,
+            )
+            # The associativity trait shifts the salience gate around the
+            # canonical 2σ — dreamy (low z, memories intrude) ↔ focused (high z).
+            # Bounded so it never fires on pure noise nor goes fully mute.
+            a = max(0.0, min(1.0, float(getattr(self, "associativity", 0.5))))
+            z = max(0.8, min(3.5, SPONTANEOUS_Z_THRESHOLD + (0.5 - a) * 2.0))
+            return spontaneous_recall(self, z_threshold=z)
         except Exception:
             return None
 

@@ -148,6 +148,11 @@ def api_config():
                 pass
         if "learning_mode" in data:
             rt.learning_mode = bool(data["learning_mode"])
+        if "associativity" in data:
+            try:
+                rt.associativity = max(0.0, min(1.0, float(data["associativity"])))
+            except (TypeError, ValueError):
+                pass
         # Persist чтобы выбор пережил рестарт (env-var still overrides at boot).
         try:
             rt.persist_runtime_config()
@@ -169,6 +174,7 @@ def api_config():
             rt.substrate, "surface_state_to_llm", False,
         )),
         "learning_mode": bool(getattr(rt, "learning_mode", False)),
+        "associativity": float(getattr(rt, "associativity", 0.5)),
     })
 
 

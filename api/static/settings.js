@@ -33,6 +33,12 @@ async function loadConfig() {
     if (lEl && d.learning_mode !== undefined) {
       lEl.checked = !!d.learning_mode;
     }
+    const asEl = document.getElementById('cfg-associativity');
+    if (asEl && d.associativity !== undefined) {
+      asEl.value = d.associativity;
+      const av = document.getElementById('cfg-associativity-val');
+      if (av) av.textContent = parseFloat(d.associativity).toFixed(2);
+    }
     return d;
   } catch (e) { console.error(e); return null; }
 }
@@ -78,6 +84,25 @@ if (_cfgLearningMode) {
       await fetch('/api/config', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({learning_mode: !!_cfgLearningMode.checked}),
+      });
+    } catch (e) { console.error(e); }
+  });
+}
+
+// Associativity slider — latent-inhibition / openness trait → the spontaneous
+// salience gate (dreamy ↔ focused). NOT a rate dial: firing rate still emerges
+// from chem + rest. POST on change; live label on input.
+const _cfgAssoc = document.getElementById('cfg-associativity');
+if (_cfgAssoc) {
+  const _asVal = document.getElementById('cfg-associativity-val');
+  _cfgAssoc.addEventListener('input', () => {
+    if (_asVal) _asVal.textContent = parseFloat(_cfgAssoc.value).toFixed(2);
+  });
+  _cfgAssoc.addEventListener('change', async () => {
+    try {
+      await fetch('/api/config', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({associativity: parseFloat(_cfgAssoc.value)}),
       });
     } catch (e) { console.error(e); }
   });

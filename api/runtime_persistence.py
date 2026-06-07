@@ -31,374 +31,381 @@ from .persistence_io import (
 
 
 class PersistenceMixin:
-    # ── Persistence ──────────────────────────────────────────────────────
-
-    def _bundle(self) -> dict:
-        """Serialize Substrate + ActionGraph + loop snapshot into single dict.
-
-        State vector S is NOT persisted — substrate re-settles в landscape
-        each tick. Transient buffers (_recent_events, _tick_history,
-        _posterior_history) also skipped — re-build naturally от ticks.
-
-        -inf sentinel for `last_seen_ts` written как None — standards-compliant
-        JSON (Python's json module would emit non-standard `-Infinity`).
-        """
-        import math
-        import time as _time
-
-        last_seen = float(self.loop._last_seen_ts)
-        last_seen_serial = last_seen if math.isfinite(last_seen) else None
-        return {
-            "version": BUNDLE_VERSION,
-            "saved_at": _time.time(),
-            "soul": self.substrate.to_dict(),
-            "graph": self.graph.to_dict(),
-            "action_log": self.action_log.to_dict(),
-            "category_calibration": self.category_calibration.to_dict(),
-            "category_readiness": self.category_readiness.to_dict(),
-            "daily_chem_log": self.daily_chem_log.to_dict(),
-            "event_compressor": self.event_compressor.to_dict(),
-            "last_user_activity_ts": float(self._last_user_activity_ts),
-            "hrv_surprise_tracker": self.hrv_surprise_tracker.to_dict(),
-            "char_encoder": self.char_encoder.to_dict(),
-            # Identity profiles — the known «hands» survive a restart so recognition
-            # isn't relearned from scratch each boot. Centroids → plain lists.
-            "identity": {
-                "profiles": [
-                    {"sig": [float(x) for x in p["sig"]], "n": int(p["n"])}
-                    for p in self._identity_profiles
-                ],
-                "active": self._active_profile,
-                "unfamiliarity": float(self._identity_unfamiliarity),
-            },
-            "loop": {
-                "ts": float(self.loop.ts),
-                "tick_count": int(self.loop.tick_count),
-                "last_seen_ts": last_seen_serial,
-            },
-        }
-
-    def save(self, path: str | Path | None = None) -> dict[str, Any]:
-        """Atomic JSON write of substrate + graph + loop snapshot.
-
-        Returns {ok, path, bytes, saved_at} или {ok: False, error}.
-        Path resolution: explicit arg → self.data_path → default_data_path().
-        """
-        target = (
-            Path(path).expanduser().resolve() if path is not None
-            else (self.data_path or default_data_path())
-        )
-        try:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            data = self._bundle()
-            payload = json.dumps(data, ensure_ascii=False, indent=2)
-            with tempfile.NamedTemporaryFile(
-                mode="w", encoding="utf-8",
-                dir=target.parent, delete=False, suffix=".tmp",
-            ) as tmp:
-                tmp.write(payload)
-                tmp_path = tmp.name
-            os.replace(tmp_path, target)
-            self._last_save_ts = data["saved_at"]
-            self._last_save_error = None
-            # Remember path for subsequent saves
-            if self.data_path is None:
-                self.data_path = target
-            return {
-                "ok": True,
-                "path": str(target),
-                "bytes": len(payload.encode("utf-8")),
-                "saved_at": data["saved_at"],
-            }
-        except Exception as e:
-            self._last_save_error = str(e)
-            return {"ok": False, "error": str(e), "path": str(target)}
-
-    def _load_from_file(self, path: str | Path) -> None:
-        """Hydrate substrate + graph + loop от bundle file. Raises на mismatch.
-
-        Mutates self in-place — must be called после __init__ has built
-        Substrate.fresh() etc. (Substrate.from_dict + ActionGraph.from_dict
-        each rebuild their own sub-state from scratch.)
-        """
-        import time as _time
-        source = Path(path).expanduser().resolve()
-        with source.open("r", encoding="utf-8") as f:
-            data = json.load(f)
-        version = data.get("version")
-        if version != BUNDLE_VERSION:
-            raise ValueError(
-                f"Bundle version mismatch: file={version!r}, "
-                f"current={BUNDLE_VERSION!r}"
-            )
-        # Substrate.from_dict raises ValueError on soul version mismatch.
-        new_substrate = Substrate.from_dict(data["soul"])
-        new_graph = ActionGraph.from_dict(data["graph"])
-        loop_data = data.get("loop", {})
-
-        # Mutate in place — preserve wirings (MainLoop.substrate reference).
-        # Field-by-field replace.
-        self.substrate.posteriors = new_substrate.posteriors
-        self.substrate.couplings = new_substrate.couplings
-        self.substrate.phase_dynamics = new_substrate.phase_dynamics
-        self.substrate.wave_observer = new_substrate.wave_observer
-        self.substrate.timewaves = new_substrate.timewaves
-        self.substrate.phase_memory = new_substrate.phase_memory
-        self.substrate.cortical_resonator = new_substrate.cortical_resonator
-        self.substrate.locus_coeruleus = new_substrate.locus_coeruleus
-        # Restore graph nodes/edges into existing instance
-        self.graph.nodes = new_graph.nodes
-        self.graph.edges = new_graph.edges
-        # Action log — no external refs, safe to reassign. Older bundles
-        # без the key load с an empty log (forward-compatible default).
-        self.action_log = ActionLog.from_dict(data.get("action_log", {}))
-        self.category_calibration = CategoryCalibration.from_dict(
-            data.get("category_calibration", {})
-        )
-        self.category_readiness = CategoryReadiness.from_dict(
-            data.get("category_readiness", {})
-        )
-        self.daily_chem_log = DailyChemLog.from_dict(
-            data.get("daily_chem_log", {})
-        )
-        self.event_compressor = EventCompressor.from_dict(
-            data.get("event_compressor", {})
-        )
-        try:
-            self._last_user_activity_ts = float(
-                data.get("last_user_activity_ts") or 0.0,
-            )
-        except (TypeError, ValueError):
-            self._last_user_activity_ts = 0.0
-        self.hrv_surprise_tracker = HrvSurpriseTracker.from_dict(
-            data.get("hrv_surprise_tracker", {})
-        )
-        # focus_residue retired 2026-05-18 — see core/state_metrics.py.
-        # Old bundles с "focus_residue" key are silently ignored.
-        char_enc_data = data.get("char_encoder")
-        if char_enc_data:
-            self.char_encoder = CharEncoder.from_dict(char_enc_data)
-        # Identity profiles — known «hands» (forward-compatible: old bundles → empty,
-        # recognition re-learns from use). Centroids back to arrays.
-        import numpy as _np_id
-        idn = data.get("identity") or {}
-        self._identity_profiles = [
-            {"sig": _np_id.asarray(p["sig"], dtype=float), "n": int(p.get("n", 1))}
-            for p in (idn.get("profiles") or []) if p.get("sig")
-        ]
-        self._active_profile = idn.get("active")
-        try:
-            self._identity_unfamiliarity = float(idn.get("unfamiliarity") or 0.0)
-        except (TypeError, ValueError):
-            self._identity_unfamiliarity = 0.0
-        self._last_hrv_snapshot_ts = -float("inf")
-        # Loop continuity. last_seen_ts may be None (serialized sentinel) →
-        # restore -inf so first sensor reading «from epoch» counts as new.
-        self.loop.ts = float(loop_data.get("ts", 0.0))
-        self.loop.tick_count = int(loop_data.get("tick_count", 0))
-        raw_last_seen = loop_data.get("last_seen_ts")
-        self.loop._last_seen_ts = (
-            float(raw_last_seen) if raw_last_seen is not None
-            else -float("inf")
-        )
-        self.data_path = source
-        self._last_load_ts = _time.time()
-        # phase_memory reference swapped — re-register WaveBridge source
-        # closures that captured old object.
-        self._wire_wave_bridge_sources()
-
-    def load(self, path: str | Path | None = None) -> dict[str, Any]:
-        """Public load. Errors caught + reported в return dict."""
-        target = (
-            Path(path).expanduser().resolve() if path is not None
-            else (self.data_path or default_data_path())
-        )
-        if not target.exists():
-            return {"ok": False, "error": "file not found", "path": str(target)}
-        try:
-            self._load_from_file(target)
-            return {
-                "ok": True,
-                "path": str(target),
-                "loaded_at": self._last_load_ts,
-            }
-        except Exception as e:
-            self._last_save_error = f"load failed: {e}"
-            return {"ok": False, "error": str(e), "path": str(target)}
-
-    def reset(self, subtractive_cortex: bool = True) -> dict[str, Any]:
-        """Blow away learned state — fresh substrate + empty graph + zeroed loop.
-
-        Persistence file untouched until next save. Useful для «start over»
-        в UI без killing server.
-        """
-        self.substrate = Substrate.fresh(
-            subtractive_cortex=subtractive_cortex,
-            sync_time_to_now=True,
-        )
-        self.graph = ActionGraph()
-        self.graph.phase_stamper = self._stamp_substrate_context
-        self.action_log = ActionLog()
-        self.category_calibration = CategoryCalibration()
-        self.category_readiness = CategoryReadiness()
-        self.daily_chem_log = DailyChemLog()
-        self.event_compressor = EventCompressor()
-        self.hrv_surprise_tracker = HrvSurpriseTracker()
-        # focus_residue retired 2026-05-18.
-        self._last_hrv_snapshot_ts = -float("inf")
-        # Re-wire loop substrate reference + reset clock
-        self.loop.substrate = self.substrate
-        self.loop.ts = 0.0
-        self.loop.tick_count = 0
-        self.loop._last_seen_ts = -float("inf")
-        # Clear transient buffers
-        self._emitted_events.clear()
-        self._active_sessions.clear()
-        self._tick_history.clear()
-        self._origin_window.clear()
-        self._body_buffer.clear()
-        self._chem_trajectory.clear()
-        self._drive_history.clear()
-        self._cortical_mean_phase_buffer.clear()
-        self._last_collapse_ts = None
-        self._last_collapse_summary = {}
-        self._last_rem_run_ts = -float("inf")
-        self._last_rem_summary = {}
-        # phase_memory reference swapped during reset — re-register source closures
-        self._wire_wave_bridge_sources()
-        # Biological antenna trajectory buffer — drop accumulated samples
-        self.long_period_observer.reset()
-        # System 1/2 cognition load — drop event history
-        self.cognition_load.reset()
-        # R-C sync_regime tracker reset
-        # Projection smoothing buffers — empty restarts from raw observation
-        self._named_state_prox_ema = {}
-        self._last_smoothed_named_state = None
-        self._named_state_pending = None
-        self._named_state_pending_ticks = 0
-        self._capacity_pressure_ema = {}
-        return {"ok": True}
-
-    def persistence_status(self) -> dict[str, Any]:
-        """Snapshot для UI: path, exists, last save/load times, age."""
-        import time as _time
-        path = self.data_path or default_data_path()
-        exists = path.exists()
-        bytes_on_disk = path.stat().st_size if exists else 0
-        now = _time.time()
-        return {
-            "path": str(path),
-            "exists": exists,
-            "bytes": bytes_on_disk,
-            "last_save_ts": self._last_save_ts,
-            "last_save_age_seconds": (
-                now - self._last_save_ts if self._last_save_ts else None
-            ),
-            "last_load_ts": self._last_load_ts,
-            "last_error": self._last_save_error,
-            "auto_save_running": (
-                self._save_thread is not None and self._save_thread.is_alive()
-            ),
-            "auto_save_interval_seconds": float(self.auto_save_interval_seconds),
-        }
-
-    def start_auto_save(self, interval_seconds: float = 300.0) -> None:
-        """Background save daemon — delegates к `api.daemons.start_auto_save`."""
-        from api.daemons import start_auto_save
-        start_auto_save(self, interval_seconds=interval_seconds)
-
-    def stop_auto_save(self) -> None:
-        """Stop save daemon — delegates к `api.daemons.stop_auto_save`."""
-        from api.daemons import stop_auto_save
-        stop_auto_save(self)
-
-    # ── Runtime config persistence (LLM + embedder + assertiveness) ──────
-
-    def _runtime_config_snapshot(self) -> dict:
-        """Current LLM + embedder state → serializable dict (app settings only).
-
-        Substrate state (assertiveness, etc.) lives в the bundle через
-        Substrate.to_dict — not duplicated here, чтобы избежать конфликта
-        bundle ↔ runtime_config при разном содержимом.
-        """
-        from adapters.text import APIEmbedder, CharTextEncoder
-        return {
-            "llm": {
-                "api_url": self.llm_gateway.config.api_url,
-                "api_key": self.llm_gateway.config.api_key,
-                "model": self.llm_gateway.config.model,
-                "max_tokens": int(self.llm_gateway.config.max_tokens),
-            },
-            "embedder": {
-                "backend": (
-                    "char" if isinstance(self.text_encoder, CharTextEncoder)
-                    else "api" if isinstance(self.text_encoder, APIEmbedder)
-                    else "st"
-                ),
-                "model": getattr(self.text_encoder, "model_name", ""),
-            },
-            "learning_mode": bool(self.learning_mode),
-        }
-
-    def persist_runtime_config(self) -> bool:
-        """Snapshot + atomic write к _RUNTIME_CONFIG_PATH. Called after
-        /api/config POST so the chosen LLM/embedder survives the next restart.
-        Returns True on success."""
-        return _save_runtime_config_file(self._runtime_config_snapshot())
-
-    def _apply_runtime_config_file(self) -> None:
-        """Override defaults с values от _RUNTIME_CONFIG_PATH.
-
-        Precedence: config-file > env-var > built-in default. Env-vars are
-        launch-time initial defaults (e.g. baddle-v2-preview launch.json sets
-        BADDLE_TEXT_ENCODER=api); the file is what the user chose through
-        /api/config и хочет видеть после рестарта. Missing / corrupt file
-        silently skipped — env defaults stay.
-        """
-        cfg = _load_runtime_config_file()
-        if cfg is None:
-            return
-
-        llm = cfg.get("llm") or {}
-        if isinstance(llm, dict):
-            if "api_url" in llm:
-                self.llm_gateway.config.api_url = str(llm["api_url"])
-            if "api_key" in llm:
-                self.llm_gateway.config.api_key = str(llm["api_key"])
-            if "model" in llm:
-                self.llm_gateway.config.model = str(llm["model"])
-            if "max_tokens" in llm:
-                try:
-                    self.llm_gateway.config.max_tokens = max(
-                        256, min(32000, int(llm["max_tokens"])),
-                    )
-                except (TypeError, ValueError):
-                    pass
-
-        emb = cfg.get("embedder") or {}
-        if isinstance(emb, dict):
-            backend = str(emb.get("backend", "")).strip().lower()
-            model = str(emb.get("model", "")).strip()
-            try:
-                if backend == "char":
-                    from adapters.text import CharTextEncoder
-                    self.text_encoder = CharTextEncoder(self.char_encoder)
-                elif backend == "api" and model:
-                    from adapters.text import APIEmbedder
-                    self.text_encoder = APIEmbedder(
-                        api_url=self.llm_gateway.config.api_url,
-                        model=model,
-                        api_key=self.llm_gateway.config.api_key,
-                    )
-                elif backend == "st" and model:
-                    from adapters.text import TextEncoder
-                    self.text_encoder = TextEncoder(model_name=model)
-                # backend == "st" без model → env-default ST уже стоит
-            except Exception:
-                # Config-file назвал недоступный embedder — env-default stays.
-                pass
-
-        if "learning_mode" in cfg:
-            self.learning_mode = bool(cfg.get("learning_mode"))
-
-
+    # ── Persistence ──────────────────────────────────────────────────────
+
+    def _bundle(self) -> dict:
+        """Serialize Substrate + ActionGraph + loop snapshot into single dict.
+
+        State vector S is NOT persisted — substrate re-settles в landscape
+        each tick. Transient buffers (_recent_events, _tick_history,
+        _posterior_history) also skipped — re-build naturally от ticks.
+
+        -inf sentinel for `last_seen_ts` written как None — standards-compliant
+        JSON (Python's json module would emit non-standard `-Infinity`).
+        """
+        import math
+        import time as _time
+
+        last_seen = float(self.loop._last_seen_ts)
+        last_seen_serial = last_seen if math.isfinite(last_seen) else None
+        return {
+            "version": BUNDLE_VERSION,
+            "saved_at": _time.time(),
+            "soul": self.substrate.to_dict(),
+            "graph": self.graph.to_dict(),
+            "action_log": self.action_log.to_dict(),
+            "category_calibration": self.category_calibration.to_dict(),
+            "category_readiness": self.category_readiness.to_dict(),
+            "daily_chem_log": self.daily_chem_log.to_dict(),
+            "event_compressor": self.event_compressor.to_dict(),
+            "last_user_activity_ts": float(self._last_user_activity_ts),
+            "hrv_surprise_tracker": self.hrv_surprise_tracker.to_dict(),
+            "char_encoder": self.char_encoder.to_dict(),
+            # Identity profiles — the known «hands» survive a restart so recognition
+            # isn't relearned from scratch each boot. Centroids → plain lists.
+            "identity": {
+                "profiles": [
+                    {"sig": [float(x) for x in p["sig"]], "n": int(p["n"])}
+                    for p in self._identity_profiles
+                ],
+                "active": self._active_profile,
+                "unfamiliarity": float(self._identity_unfamiliarity),
+            },
+            "loop": {
+                "ts": float(self.loop.ts),
+                "tick_count": int(self.loop.tick_count),
+                "last_seen_ts": last_seen_serial,
+            },
+        }
+
+    def save(self, path: str | Path | None = None) -> dict[str, Any]:
+        """Atomic JSON write of substrate + graph + loop snapshot.
+
+        Returns {ok, path, bytes, saved_at} или {ok: False, error}.
+        Path resolution: explicit arg → self.data_path → default_data_path().
+        """
+        target = (
+            Path(path).expanduser().resolve() if path is not None
+            else (self.data_path or default_data_path())
+        )
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            data = self._bundle()
+            payload = json.dumps(data, ensure_ascii=False, indent=2)
+            with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8",
+                dir=target.parent, delete=False, suffix=".tmp",
+            ) as tmp:
+                tmp.write(payload)
+                tmp_path = tmp.name
+            os.replace(tmp_path, target)
+            self._last_save_ts = data["saved_at"]
+            self._last_save_error = None
+            # Remember path for subsequent saves
+            if self.data_path is None:
+                self.data_path = target
+            return {
+                "ok": True,
+                "path": str(target),
+                "bytes": len(payload.encode("utf-8")),
+                "saved_at": data["saved_at"],
+            }
+        except Exception as e:
+            self._last_save_error = str(e)
+            return {"ok": False, "error": str(e), "path": str(target)}
+
+    def _load_from_file(self, path: str | Path) -> None:
+        """Hydrate substrate + graph + loop от bundle file. Raises на mismatch.
+
+        Mutates self in-place — must be called после __init__ has built
+        Substrate.fresh() etc. (Substrate.from_dict + ActionGraph.from_dict
+        each rebuild their own sub-state from scratch.)
+        """
+        import time as _time
+        source = Path(path).expanduser().resolve()
+        with source.open("r", encoding="utf-8") as f:
+            data = json.load(f)
+        version = data.get("version")
+        if version != BUNDLE_VERSION:
+            raise ValueError(
+                f"Bundle version mismatch: file={version!r}, "
+                f"current={BUNDLE_VERSION!r}"
+            )
+        # Substrate.from_dict raises ValueError on soul version mismatch.
+        new_substrate = Substrate.from_dict(data["soul"])
+        new_graph = ActionGraph.from_dict(data["graph"])
+        loop_data = data.get("loop", {})
+
+        # Mutate in place — preserve wirings (MainLoop.substrate reference).
+        # Field-by-field replace.
+        self.substrate.posteriors = new_substrate.posteriors
+        self.substrate.couplings = new_substrate.couplings
+        self.substrate.phase_dynamics = new_substrate.phase_dynamics
+        self.substrate.wave_observer = new_substrate.wave_observer
+        self.substrate.timewaves = new_substrate.timewaves
+        self.substrate.phase_memory = new_substrate.phase_memory
+        self.substrate.cortical_resonator = new_substrate.cortical_resonator
+        self.substrate.locus_coeruleus = new_substrate.locus_coeruleus
+        # Restore graph nodes/edges into existing instance
+        self.graph.nodes = new_graph.nodes
+        self.graph.edges = new_graph.edges
+        # Action log — no external refs, safe to reassign. Older bundles
+        # без the key load с an empty log (forward-compatible default).
+        self.action_log = ActionLog.from_dict(data.get("action_log", {}))
+        self.category_calibration = CategoryCalibration.from_dict(
+            data.get("category_calibration", {})
+        )
+        self.category_readiness = CategoryReadiness.from_dict(
+            data.get("category_readiness", {})
+        )
+        self.daily_chem_log = DailyChemLog.from_dict(
+            data.get("daily_chem_log", {})
+        )
+        self.event_compressor = EventCompressor.from_dict(
+            data.get("event_compressor", {})
+        )
+        try:
+            self._last_user_activity_ts = float(
+                data.get("last_user_activity_ts") or 0.0,
+            )
+        except (TypeError, ValueError):
+            self._last_user_activity_ts = 0.0
+        self.hrv_surprise_tracker = HrvSurpriseTracker.from_dict(
+            data.get("hrv_surprise_tracker", {})
+        )
+        # focus_residue retired 2026-05-18 — see core/state_metrics.py.
+        # Old bundles с "focus_residue" key are silently ignored.
+        char_enc_data = data.get("char_encoder")
+        if char_enc_data:
+            self.char_encoder = CharEncoder.from_dict(char_enc_data)
+        # Identity profiles — known «hands» (forward-compatible: old bundles → empty,
+        # recognition re-learns from use). Centroids back to arrays.
+        import numpy as _np_id
+        idn = data.get("identity") or {}
+        self._identity_profiles = [
+            {"sig": _np_id.asarray(p["sig"], dtype=float), "n": int(p.get("n", 1))}
+            for p in (idn.get("profiles") or []) if p.get("sig")
+        ]
+        self._active_profile = idn.get("active")
+        try:
+            self._identity_unfamiliarity = float(idn.get("unfamiliarity") or 0.0)
+        except (TypeError, ValueError):
+            self._identity_unfamiliarity = 0.0
+        self._last_hrv_snapshot_ts = -float("inf")
+        # Loop continuity. last_seen_ts may be None (serialized sentinel) →
+        # restore -inf so first sensor reading «from epoch» counts as new.
+        self.loop.ts = float(loop_data.get("ts", 0.0))
+        self.loop.tick_count = int(loop_data.get("tick_count", 0))
+        raw_last_seen = loop_data.get("last_seen_ts")
+        self.loop._last_seen_ts = (
+            float(raw_last_seen) if raw_last_seen is not None
+            else -float("inf")
+        )
+        self.data_path = source
+        self._last_load_ts = _time.time()
+        # phase_memory reference swapped — re-register WaveBridge source
+        # closures that captured old object.
+        self._wire_wave_bridge_sources()
+
+    def load(self, path: str | Path | None = None) -> dict[str, Any]:
+        """Public load. Errors caught + reported в return dict."""
+        target = (
+            Path(path).expanduser().resolve() if path is not None
+            else (self.data_path or default_data_path())
+        )
+        if not target.exists():
+            return {"ok": False, "error": "file not found", "path": str(target)}
+        try:
+            self._load_from_file(target)
+            return {
+                "ok": True,
+                "path": str(target),
+                "loaded_at": self._last_load_ts,
+            }
+        except Exception as e:
+            self._last_save_error = f"load failed: {e}"
+            return {"ok": False, "error": str(e), "path": str(target)}
+
+    def reset(self, subtractive_cortex: bool = True) -> dict[str, Any]:
+        """Blow away learned state — fresh substrate + empty graph + zeroed loop.
+
+        Persistence file untouched until next save. Useful для «start over»
+        в UI без killing server.
+        """
+        self.substrate = Substrate.fresh(
+            subtractive_cortex=subtractive_cortex,
+            sync_time_to_now=True,
+        )
+        self.graph = ActionGraph()
+        self.graph.phase_stamper = self._stamp_substrate_context
+        self.action_log = ActionLog()
+        self.category_calibration = CategoryCalibration()
+        self.category_readiness = CategoryReadiness()
+        self.daily_chem_log = DailyChemLog()
+        self.event_compressor = EventCompressor()
+        self.hrv_surprise_tracker = HrvSurpriseTracker()
+        # focus_residue retired 2026-05-18.
+        self._last_hrv_snapshot_ts = -float("inf")
+        # Re-wire loop substrate reference + reset clock
+        self.loop.substrate = self.substrate
+        self.loop.ts = 0.0
+        self.loop.tick_count = 0
+        self.loop._last_seen_ts = -float("inf")
+        # Clear transient buffers
+        self._emitted_events.clear()
+        self._active_sessions.clear()
+        self._tick_history.clear()
+        self._origin_window.clear()
+        self._body_buffer.clear()
+        self._chem_trajectory.clear()
+        self._drive_history.clear()
+        self._cortical_mean_phase_buffer.clear()
+        self._last_collapse_ts = None
+        self._last_collapse_summary = {}
+        self._last_rem_run_ts = -float("inf")
+        self._last_rem_summary = {}
+        # phase_memory reference swapped during reset — re-register source closures
+        self._wire_wave_bridge_sources()
+        # Biological antenna trajectory buffer — drop accumulated samples
+        self.long_period_observer.reset()
+        # System 1/2 cognition load — drop event history
+        self.cognition_load.reset()
+        # R-C sync_regime tracker reset
+        # Projection smoothing buffers — empty restarts from raw observation
+        self._named_state_prox_ema = {}
+        self._last_smoothed_named_state = None
+        self._named_state_pending = None
+        self._named_state_pending_ticks = 0
+        self._capacity_pressure_ema = {}
+        return {"ok": True}
+
+    def persistence_status(self) -> dict[str, Any]:
+        """Snapshot для UI: path, exists, last save/load times, age."""
+        import time as _time
+        path = self.data_path or default_data_path()
+        exists = path.exists()
+        bytes_on_disk = path.stat().st_size if exists else 0
+        now = _time.time()
+        return {
+            "path": str(path),
+            "exists": exists,
+            "bytes": bytes_on_disk,
+            "last_save_ts": self._last_save_ts,
+            "last_save_age_seconds": (
+                now - self._last_save_ts if self._last_save_ts else None
+            ),
+            "last_load_ts": self._last_load_ts,
+            "last_error": self._last_save_error,
+            "auto_save_running": (
+                self._save_thread is not None and self._save_thread.is_alive()
+            ),
+            "auto_save_interval_seconds": float(self.auto_save_interval_seconds),
+        }
+
+    def start_auto_save(self, interval_seconds: float = 300.0) -> None:
+        """Background save daemon — delegates к `api.daemons.start_auto_save`."""
+        from api.daemons import start_auto_save
+        start_auto_save(self, interval_seconds=interval_seconds)
+
+    def stop_auto_save(self) -> None:
+        """Stop save daemon — delegates к `api.daemons.stop_auto_save`."""
+        from api.daemons import stop_auto_save
+        stop_auto_save(self)
+
+    # ── Runtime config persistence (LLM + embedder + assertiveness) ──────
+
+    def _runtime_config_snapshot(self) -> dict:
+        """Current LLM + embedder state → serializable dict (app settings only).
+
+        Substrate state (assertiveness, etc.) lives в the bundle через
+        Substrate.to_dict — not duplicated here, чтобы избежать конфликта
+        bundle ↔ runtime_config при разном содержимом.
+        """
+        from adapters.text import APIEmbedder, CharTextEncoder
+        return {
+            "llm": {
+                "api_url": self.llm_gateway.config.api_url,
+                "api_key": self.llm_gateway.config.api_key,
+                "model": self.llm_gateway.config.model,
+                "max_tokens": int(self.llm_gateway.config.max_tokens),
+            },
+            "embedder": {
+                "backend": (
+                    "char" if isinstance(self.text_encoder, CharTextEncoder)
+                    else "api" if isinstance(self.text_encoder, APIEmbedder)
+                    else "st"
+                ),
+                "model": getattr(self.text_encoder, "model_name", ""),
+            },
+            "learning_mode": bool(self.learning_mode),
+            "associativity": float(getattr(self, "associativity", 0.5)),
+        }
+
+    def persist_runtime_config(self) -> bool:
+        """Snapshot + atomic write к _RUNTIME_CONFIG_PATH. Called after
+        /api/config POST so the chosen LLM/embedder survives the next restart.
+        Returns True on success."""
+        return _save_runtime_config_file(self._runtime_config_snapshot())
+
+    def _apply_runtime_config_file(self) -> None:
+        """Override defaults с values от _RUNTIME_CONFIG_PATH.
+
+        Precedence: config-file > env-var > built-in default. Env-vars are
+        launch-time initial defaults (e.g. baddle-v2-preview launch.json sets
+        BADDLE_TEXT_ENCODER=api); the file is what the user chose through
+        /api/config и хочет видеть после рестарта. Missing / corrupt file
+        silently skipped — env defaults stay.
+        """
+        cfg = _load_runtime_config_file()
+        if cfg is None:
+            return
+
+        llm = cfg.get("llm") or {}
+        if isinstance(llm, dict):
+            if "api_url" in llm:
+                self.llm_gateway.config.api_url = str(llm["api_url"])
+            if "api_key" in llm:
+                self.llm_gateway.config.api_key = str(llm["api_key"])
+            if "model" in llm:
+                self.llm_gateway.config.model = str(llm["model"])
+            if "max_tokens" in llm:
+                try:
+                    self.llm_gateway.config.max_tokens = max(
+                        256, min(32000, int(llm["max_tokens"])),
+                    )
+                except (TypeError, ValueError):
+                    pass
+
+        emb = cfg.get("embedder") or {}
+        if isinstance(emb, dict):
+            backend = str(emb.get("backend", "")).strip().lower()
+            model = str(emb.get("model", "")).strip()
+            try:
+                if backend == "char":
+                    from adapters.text import CharTextEncoder
+                    self.text_encoder = CharTextEncoder(self.char_encoder)
+                elif backend == "api" and model:
+                    from adapters.text import APIEmbedder
+                    self.text_encoder = APIEmbedder(
+                        api_url=self.llm_gateway.config.api_url,
+                        model=model,
+                        api_key=self.llm_gateway.config.api_key,
+                    )
+                elif backend == "st" and model:
+                    from adapters.text import TextEncoder
+                    self.text_encoder = TextEncoder(model_name=model)
+                # backend == "st" без model → env-default ST уже стоит
+            except Exception:
+                # Config-file назвал недоступный embedder — env-default stays.
+                pass
+
+        if "learning_mode" in cfg:
+            self.learning_mode = bool(cfg.get("learning_mode"))
+
+        if "associativity" in cfg:
+            try:
+                self.associativity = max(0.0, min(1.0, float(cfg["associativity"])))
+            except (TypeError, ValueError):
+                pass
+
+
