@@ -42,8 +42,3 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
   курировать корпус + RU-перевод EN-доков (субстрат не понимает английский), потом прогнать.
 
 - [ ] **Перевод** — Перевести все термины на профессиональный английский, промпты и интерфейс смена языка
-
-- [x] **gap B couple-candidate** — `long_period_observer.variance_shrink` → gentle
-  `perturb_K` (slow sibling of fragility→converge_K, reuses `converge_K_gain`, no new
-  constant). Mechanism probe-verified — loosens, not tightens (`scripts/variance_perturb_probe.py`);
-  week-scale benefit is a paradigm bet (not live-verifiable, audit-endorsed).
