@@ -177,7 +177,7 @@ async function _phaseSlowRefresh() {
 }
 
 function _phaseRenderLoop() {
-  if (currentTab === 'phase' && _phaseData) {
+  if (currentTab === 'metrics' && _phaseData) {
     _renderPhase();
   }
   _phaseRenderRAF = requestAnimationFrame(_phaseRenderLoop);

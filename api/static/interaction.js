@@ -449,6 +449,31 @@ document.querySelectorAll('.tab').forEach(btn => {
   btn.addEventListener('click', () => selectTab(btn.dataset.tab));
 });
 
+// Tool flyout [+] — collapses the old input-actions row into one popover left
+// of send (chunk 4). The buttons keep their own handlers (by id / data-open-
+// modal); this only toggles the popover's visibility.
+(() => {
+  const btn = document.getElementById('tool-flyout-btn');
+  const fly = document.getElementById('tool-flyout');
+  if (!btn || !fly) return;
+  const close = () => { fly.setAttribute('hidden', ''); btn.classList.remove('open'); };
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const willOpen = fly.hasAttribute('hidden');
+    fly.toggleAttribute('hidden', !willOpen);
+    btn.classList.toggle('open', willOpen);
+  });
+  // Close after picking a modal / breath action (modes-trigger keeps its own dropdown).
+  fly.querySelectorAll('[data-open-modal], #breath-pacer-btn').forEach((b) =>
+    b.addEventListener('click', close));
+  // Close on outside click.
+  document.addEventListener('click', (e) => {
+    if (fly.hasAttribute('hidden')) return;
+    if (fly.contains(e.target) || e.target === btn) return;
+    close();
+  });
+})();
+
 // Avatar → Metrics tab. The strip shows только живое (avatar + изменения +
 // listening); full breakdown / dynamics live в Metrics. Click avatar to dive.
 const _avatarEl = document.getElementById('substrate-avatar');

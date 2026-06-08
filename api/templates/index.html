@@ -7,83 +7,34 @@
 </head>
 <body>
 <div id="app">
-  <header>
-    <div class="brand">
-      <!-- Avatar moved to header (Igor pt #2, V1-style). Animated, clickable
-           → Metrics. IDs preserved so updateAvatarTargets keeps driving it. -->
-      <svg id="substrate-avatar" class="avatar-mini avatar-header" viewBox="-130 -130 260 260" xmlns="http://www.w3.org/2000/svg" title="все метрики + динамика → Metrics">
-        <defs>
-          <radialGradient id="avatarHalo" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stop-color="currentColor" stop-opacity="0.55"/>
-            <stop offset="60%" stop-color="currentColor" stop-opacity="0.18"/>
-            <stop offset="100%" stop-color="currentColor" stop-opacity="0"/>
-          </radialGradient>
-          <radialGradient id="avatarCore" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stop-color="currentColor" stop-opacity="0.95"/>
-            <stop offset="100%" stop-color="currentColor" stop-opacity="0.2"/>
-          </radialGradient>
-        </defs>
-        <!-- Solid backdrop — hidden at rest, fades in on hover/pacing so the
-             enlarged avatar reads clearly instead of bleeding through to the page. -->
-        <circle id="avatar-backdrop" cx="0" cy="0" r="128" fill="#0d1117"/>
-        <circle id="avatar-halo" cx="0" cy="0" r="110" fill="url(#avatarHalo)" style="color:#3b82f6"/>
-        <circle id="avatar-bloom" cx="0" cy="0" r="0" fill="none" stroke="#fde047" stroke-width="3" opacity="0"/>
-        <circle id="avatar-chat-ripple" cx="0" cy="0" r="0" fill="none" stroke="#7dd3fc" stroke-width="2" opacity="0"/>
-        <circle id="avatar-typing-ring" cx="0" cy="0" r="0" fill="none" stroke="#a78bfa" stroke-width="1.6" opacity="0" stroke-dasharray="3,5"/>
-        <circle id="avatar-memory-ghost" cx="0" cy="0" r="0" fill="none" stroke="#c4b5fd" stroke-width="2.6" opacity="0" stroke-dasharray="4,4"/>
-        <text id="avatar-memory-label" x="0" y="-90" fill="#c4b5fd" text-anchor="middle" font-size="9" opacity="0" font-style="italic"></text>
-        <g id="avatar-cortical-dots"></g>
-        <circle id="avatar-breath-ring" cx="0" cy="0" r="60" fill="none" stroke="currentColor" stroke-width="4.5" opacity="0.5" stroke-dasharray="10,7" style="color:#22d3ee"/>
-        <circle id="avatar-core" cx="0" cy="0" r="42" fill="url(#avatarCore)" style="color:#22d3ee"/>
-        <circle id="avatar-heart" cx="0" cy="0" r="11" fill="#fde047"/>
-      </svg>
-      <div class="brand-text">
-        <strong>Baddle</strong>
-        <span class="brand-version">v2</span>
-        <span id="state-label" class="brand-state">—</span>
-        <!-- Hover the name → a legend of what each part of the avatar means. -->
-        <div class="avatar-legend" role="tooltip">
-          <div class="al-title">что в аватаре</div>
-          <div class="al-row"><span class="al-key" style="color:#22d3ee">ядро</span> состояние сейчас · цвет = настроение</div>
-          <div class="al-row"><span class="al-key" style="color:#22d3ee">кольцо (пунктир)</span> дыхание · расширяется = вдох</div>
-          <div class="al-row"><span class="al-key" style="color:#fde047">сердце</span> пульс · живой ритм (быстрее при возбуждении)</div>
-          <div class="al-row"><span class="al-key" style="color:#3b82f6">гало</span> присутствие · охват</div>
-          <div class="al-row"><span class="al-key" style="color:#a78bfa">точки</span> кортекс · поток мысли</div>
-        </div>
-      </div>
-    </div>
-    <!-- Substrate status — two calm tiers, not a chip pile (living organism):
-         1) «сейчас» = state pill + listening · 2) «движение» = one quiet line
-         folding last-change + what drives balance + where capacity heads. -->
-    <div class="header-substrate">
-      <!-- «сейчас» — what the substrate IS + that it's present/listening. -->
-      <div class="header-state-row">
-        <span id="strip-state-name" class="strip-state-name" title="named_state — доминирующее fuzzy-настроение substrate">—</span>
-        <div id="strip-meta" class="strip-meta" title="голос substrate — convergence / recall / posture">◊ listening</div>
-      </div>
-      <!-- «движение» — последняя смена · что ведёт баланс, в одну тихую строку
-           (сегменты появляются по условию, цвет — где важно). -->
-      <div id="header-motion" class="header-motion" aria-live="polite"
-           title="движение substrate — последняя смена · что ведёт баланс"></div>
-      <!-- «прогноз» — предиктивная строка (куда идёт ёмкость), на отдельной
-           строке; появляется только когда контур разгоняется к пределу. -->
-      <div id="header-forecast" class="header-forecast" aria-live="polite" hidden
-           title="прогноз — куда идёт ёмкость (предиктор перегрузки)"></div>
-    </div>
-  </header>
+  <!-- Header убран совсем (полировка A) — бренд + часы переехали в hero к жуку. -->
+
 
   <!-- All substrate state chips moved к substrate-strip (where/pull/how
        grouping per Igor's LLM-context insight). Top chips strip drops. -->
   <div class="chips-strip" hidden></div>
 
-  <nav class="tabs">
-    <button class="tab active" data-tab="assistant">Assistant</button>
-    <button class="tab" data-tab="goals">Goals</button>
-    <button class="tab" data-tab="wave">Wave</button>
-    <button class="tab" data-tab="phase">Зеркало</button>
-    <button class="tab" data-tab="metrics">Metrics</button>
-    <button class="tab" data-tab="journal">Журнал</button>
-    <button class="tab" data-tab="settings">Settings</button>
+  <!-- Тапбар снизу (mobile-style) — 4 вкладки. Wave / Зеркало / Metrics /
+       Журнал свёрнуты в ОДИН дашборд «Метрики» (TAB_GROUPS в core.js). Класс
+       `tab` сохранён → существующий клик-биндинг (interaction.js) работает;
+       `tapbar` → новый низ-стиль (order:10 во flex #app). -->
+  <nav class="tabs tapbar">
+    <button class="tab active" data-tab="assistant">
+      <span class="tap-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg></span>
+      <span class="tap-lb">Ассистент</span>
+    </button>
+    <button class="tab" data-tab="goals">
+      <span class="tap-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21c4.5-2 7.5-6.2 7.5-11.2A7.5 7.5 0 0 0 12 2.5a7.5 7.5 0 0 0-7.5 7.3C4.5 14.8 7.5 19 12 21z"/><path d="M12 21V8.5"/><path d="M12 12.5C9.8 12.5 8 10.8 8 8.3"/><path d="M12 10.5c2 0 3.8-1.5 3.8-3.7"/></svg></span>
+      <span class="tap-lb">Жизнь</span>
+    </button>
+    <button class="tab" data-tab="metrics">
+      <span class="tap-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h3.4l2.6-7 4 14 2.6-7H21"/></svg></span>
+      <span class="tap-lb">Метрики</span>
+    </button>
+    <button class="tab" data-tab="settings">
+      <span class="tap-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.5 12c0-.5-.05-1-.13-1.46l1.9-1.45-1.9-3.3-2.25.9a7.3 7.3 0 0 0-2.52-1.46L14.25 2h-3.8l-.34 2.27a7.3 7.3 0 0 0-2.52 1.46l-2.25-.9-1.9 3.3 1.9 1.45a7.4 7.4 0 0 0 0 2.92l-1.9 1.45 1.9 3.3 2.25-.9a7.3 7.3 0 0 0 2.52 1.46l.34 2.27h3.8l.34-2.27a7.3 7.3 0 0 0 2.52-1.46l2.25.9 1.9-3.3-1.9-1.45c.08-.46.13-.96.13-1.46z"/></svg></span>
+      <span class="tap-lb">Настройки</span>
+    </button>
   </nav>
 
   <!-- Идея + Загрузить — модалки из Assistant (Igor #1/#2). Контент перенесён
@@ -305,6 +256,103 @@
   <main>
     <!-- ── Assistant tab — substrate avatar + input + response + thinking ── -->
     <section class="tab-content" data-tab="assistant">
+      <!-- ── Жук-герой (canvas) — живое СУЩЕСТВО на реальном /api/state.
+           Рендер в beetle.js, читает тот же сглаженный avatarAnim.cur*, что
+           и старый SVG-аватар (один источник правды). hero-band сверху,
+           чат под ним. heart-hover → felt-readout popover (как старый аватар). -->
+      <div class="hero">
+        <canvas id="beetle-scene"></canvas>
+        <!-- Бренд + часы/tick — в hero top-left, как в прототипе (не отдельной
+             строкой-шапкой). #state-label обновляется renderState по id. -->
+        <div class="beetle-brand">
+          <span class="bb-name">baddle</span>
+          <span id="state-label" class="bb-clock">—</span>
+        </div>
+        <!-- Голос субстрата (listening) + лог смены состояний — переехали из
+             шапки К жуку (чанк 5, Igor). #strip-state-name скрыт CSS: named_state
+             уже в панели режимов справа; тут — listening + смены + прогноз. -->
+        <div class="header-substrate hero-substrate">
+          <div class="header-state-row">
+            <span id="strip-state-name" class="strip-state-name" title="named_state">—</span>
+            <div id="strip-meta" class="strip-meta" title="голос substrate — convergence / recall / posture">◊ listening</div>
+          </div>
+          <div id="header-motion" class="header-motion" aria-live="polite" title="движение substrate — последняя смена"></div>
+          <div id="header-forecast" class="header-forecast" aria-live="polite" hidden title="прогноз — куда идёт ёмкость"></div>
+        </div>
+        <!-- Эмоция (круг Рассела) — справа, крупно. Рисуется тем же
+             drawRussellInto, что и Wave-панель (один render-путь), но из
+             сглаженного avatarAnim → плавная точка. viewBox 200 чтобы
+             совпасть с координатами рендера (cx100/cy100/R80). -->
+        <div class="beetle-emo">
+          <!-- Эмоция «под луну» (полировка B): лунный градиент + мягкие кратеры.
+               8 РЕАЛЬНЫХ состояний размечены якорями в их позициях valence×arousal
+               (не 4 угла) — живая точка (drawRussellInto) движется среди них. -->
+          <svg viewBox="0 0 200 200" width="100%" height="100%">
+            <defs>
+              <radialGradient id="moonGrad" cx="38%" cy="34%" r="72%">
+                <stop offset="0%" stop-color="#23233a"/>
+                <stop offset="55%" stop-color="#12121f"/>
+                <stop offset="100%" stop-color="#07070f"/>
+              </radialGradient>
+              <radialGradient id="moonGlow" cx="50%" cy="50%" r="50%">
+                <stop offset="68%" stop-color="#818cf8" stop-opacity="0"/>
+                <stop offset="100%" stop-color="#818cf8" stop-opacity="0.14"/>
+              </radialGradient>
+            </defs>
+            <circle cx="100" cy="100" r="88" fill="url(#moonGlow)"/>
+            <circle cx="100" cy="100" r="80" fill="url(#moonGrad)" stroke="#2a2a3a" stroke-width="1"/>
+            <circle cx="74" cy="72" r="10" fill="#ffffff" opacity="0.025"/>
+            <circle cx="122" cy="124" r="14" fill="#000000" opacity="0.16"/>
+            <circle cx="136" cy="66" r="6" fill="#000000" opacity="0.12"/>
+            <circle cx="64" cy="120" r="7" fill="#ffffff" opacity="0.02"/>
+            <line x1="26" y1="100" x2="174" y2="100" stroke="#ffffff" stroke-opacity="0.05"/>
+            <line x1="100" y1="26" x2="100" y2="174" stroke="#ffffff" stroke-opacity="0.05"/>
+            <!-- 8 состояний разнесены по valence×arousal (приятные справа,
+                 неприятные слева, возбуждённые вверху) — ровно, не наезжают. -->
+            <g class="emo-anchors" fill="#52525b" font-size="7" letter-spacing="0.3">
+              <text x="100" y="40" text-anchor="middle">озарение</text>
+              <text x="150" y="56" text-anchor="middle">поток</text>
+              <text x="170" y="92" text-anchor="end">поиск</text>
+              <text x="170" y="120" text-anchor="end">фокус</text>
+              <text x="146" y="154" text-anchor="middle">ровно</text>
+              <text x="86" y="162" text-anchor="middle">апатия</text>
+              <text x="44" y="128" text-anchor="start">выгорание</text>
+              <text x="44" y="64" text-anchor="start">перегруз</text>
+            </g>
+            <g id="russell-dynamic-hero"></g>
+          </svg>
+        </div>
+        <!-- Режимы — presentational thinking-style, выведенный из named_state
+             (не отдельный источник: маппинг состояние→доминантный стиль). -->
+        <div class="beetle-modes">
+          <div class="bm-cur" id="hero-mode-cur">—</div>
+          <div class="bm-sub" id="hero-mode-sub">—</div>
+          <!-- Реальные 8 состояний субстрата (named_state). Скрыт, раскрывается
+               на hover. Активное = текущее named_state. -->
+          <ul class="bm-list" id="hero-mode-list">
+            <li data-s="flow"><span class="d"></span>поток</li>
+            <li data-s="focus"><span class="d"></span>фокус</li>
+            <li data-s="insight"><span class="d"></span>озарение</li>
+            <li data-s="explore"><span class="d"></span>поиск</li>
+            <li data-s="stable"><span class="d"></span>ровно</li>
+            <li data-s="overload"><span class="d"></span>перегрузка</li>
+            <li data-s="apathy"><span class="d"></span>апатия</li>
+            <li data-s="burnout"><span class="d"></span>выгорание</li>
+          </ul>
+        </div>
+        <!-- Текст вспомненного — всплывает при наведении на светящийся
+             мысль-мотылёк (полировка C), а не строкой в статусе. -->
+        <div class="beetle-thought-tip" id="beetle-thought-tip"></div>
+        <div class="beetle-heartpop" id="beetle-heartpop">
+          <div class="bhp-ttl"><span class="bhp-pulse"></span>чувствование</div>
+          <div class="bhp-breath"><b id="bp-breath" style="width:50%"></b></div>
+          <div class="bhp-row"><span class="k">дыхание</span><span class="v" id="bp-br">— /мин</span></div>
+          <div class="bhp-row"><span class="k">пульс</span><span class="v" id="bp-hr">— уд</span></div>
+          <div class="bhp-row"><span class="k">валентность</span><span class="v" id="bp-val">—</span></div>
+          <div class="bhp-row"><span class="k">возбуждение</span><span class="v" id="bp-aro">—</span></div>
+          <div class="bhp-row"><span class="k">выгорание</span><span class="v" id="bp-bo">—</span></div>
+        </div>
+      </div>
       <div class="panel-grid">
         <!-- Активная задача — V1-style мини-раннер НАД «Substrate говорит».
              Всегда видим: idle → ▶ play (+ инлайн-инпут), active → name +
@@ -335,6 +383,35 @@
 
         <section id="input-panel" class="full-width">
           <form id="chat-form">
+            <!-- Флайаут [+] — инструменты (Режимы/Идея/Загрузить/Аналогия/Дышать)
+                 свёрнуты в один popover слева от send (чанк 4). Кнопки и их
+                 обработчики (по id / data-open-modal) сохранены 1:1 — переехали. -->
+            <span class="tool-flyout-wrap">
+              <button type="button" id="tool-flyout-btn" class="tool-flyout-btn" title="Инструменты">+</button>
+              <div class="tool-flyout" id="tool-flyout" hidden>
+                <div class="modes-dropdown-wrap">
+                  <button id="modes-trigger" type="button" class="modes-trigger"
+                          title="◊ 11 thinking modes — structured tasks">
+                    ◊ Режимы мышления ▾
+                  </button>
+                  <div id="modes-dropdown" class="modes-dropdown" hidden>
+                    <label class="modes-toolsearch" title="Авто-определение режима по тексту. Выкл — режимы запускаются только вручную отсюда.">
+                      <input type="checkbox" id="toolsearch-toggle"> авто-режим (tool-search)
+                    </label>
+                    <ul id="modes-list" class="modes-menu"></ul>
+                  </div>
+                </div>
+                <button type="button" class="modes-trigger" data-open-modal="idea-modal"
+                        title="Брось сырую идею — substrate развернёт её">Идея</button>
+                <button type="button" class="modes-trigger" data-open-modal="ingest-modal"
+                        title="Загрузить текст в волновую память">Загрузить</button>
+                <button type="button" class="modes-trigger" data-open-modal="analogy-modal"
+                        title="Объясни через то, что ты уже знаешь — substrate строит камертон">Аналогия</button>
+                <button type="button" id="breath-pacer-btn" class="modes-trigger"
+                        title="Дышать вместе — аватар дышит спокойно (~6/мин), дыши за кольцом; с Polar когерентность растёт">Дышать вместе</button>
+                <ul id="tools-list" class="tools-list tools-chips"></ul>
+              </div>
+            </span>
             <input id="chat-input" type="text" placeholder="скажи что-нибудь — substrate слушает" autofocus>
             <button type="submit">→</button>
           </form>
@@ -353,30 +430,7 @@
             <button id="mode-detect-edit" type="button" class="chip">Изменить</button>
             <button id="mode-detect-cancel" type="button" class="chip">Просто чат</button>
           </div>
-          <!-- Режимы (dropdown) + tools в одной строке, режимы первыми (Igor). -->
-          <div class="input-actions-row">
-            <div class="modes-dropdown-wrap">
-              <button id="modes-trigger" type="button" class="modes-trigger"
-                      title="◊ 11 thinking modes — structured tasks">
-                ◊ Режимы мышления ▾
-              </button>
-              <div id="modes-dropdown" class="modes-dropdown" hidden>
-                <label class="modes-toolsearch" title="Авто-определение режима по тексту. Выкл — режимы запускаются только вручную отсюда.">
-                  <input type="checkbox" id="toolsearch-toggle"> авто-режим (tool-search)
-                </label>
-                <ul id="modes-list" class="modes-menu"></ul>
-              </div>
-            </div>
-            <button type="button" class="modes-trigger" data-open-modal="idea-modal"
-                    title="Брось сырую идею — substrate развернёт её">💡 Идея</button>
-            <button type="button" class="modes-trigger" data-open-modal="ingest-modal"
-                    title="Загрузить текст в волновую память">📂 Загрузить</button>
-            <button type="button" class="modes-trigger" data-open-modal="analogy-modal"
-                    title="Объясни через то, что ты уже знаешь — substrate строит камертон">🎚 Аналогия</button>
-            <button type="button" id="breath-pacer-btn" class="modes-trigger"
-                    title="Дышать вместе — аватар дышит спокойно (~6/мин), дыши за кольцом; с Polar когерентность растёт">Дышать вместе</button>
-            <ul id="tools-list" class="tools-list tools-chips"></ul>
-          </div>
+          <!-- input-actions свёрнуты в флайаут [+] внутри chat-form выше (чанк 4). -->
         </section>
 
 
@@ -480,17 +534,17 @@
           </details>
           </div>
         </div>
-        <section id="self-goals-panel" class="full-width" style="order:2;border-left:3px solid #22d3ee;padding-left:12px">
+        <section id="self-goals-panel" class="full-width" style="order:2;border-left:3px solid var(--accent);padding-left:12px">
           <h2>◊ Цели baddle <span class="muted" id="self-goals-meta"></span></h2>
           <p class="muted" style="font-size:12px;margin:4px 0">собственные цели субстрата — он ставит их сам из своего состояния и сам закрывает. конкурируют за внимание, не за твою capacity.</p>
           <ul id="self-goals-list"></ul>
         </section>
-        <section id="changelog-panel" class="full-width" style="order:3;border-left:3px solid #22d3ee;padding-left:12px">
+        <section id="changelog-panel" class="full-width" style="order:3;border-left:3px solid var(--accent);padding-left:12px">
           <h2>◊ Что делал baddle <span class="muted" id="changelog-meta"></span></h2>
           <p class="muted" style="font-size:12px;margin:4px 0">тихая лента жизни субстрата — его цели, планы и действия в твоём мире. громко — в чате (позже).</p>
           <ul id="changelog-list" class="changelog-list"></ul>
         </section>
-        <section id="ownweek-panel" class="full-width" style="order:4;border-left:3px solid #22d3ee;padding-left:12px">
+        <section id="ownweek-panel" class="full-width" style="order:4;border-left:3px solid var(--accent);padding-left:12px">
           <h2>◊ Неделя baddle <span class="muted" id="ownweek-meta"></span></h2>
           <p class="muted" style="font-size:12px;margin:4px 0">как прошла неделя субстрата — энергия, настроение, ритм по дням.</p>
           <div id="ownweek-body"></div>
@@ -1139,21 +1193,36 @@
           <span class="sl-text">Состояние</span>
           <span class="muted sl-sub">сохранить · очистить память · о Baddle</span>
         </button>
+        <button class="settings-launch-btn" type="button" data-settings-open="settings-polar-modal">
+          <span class="sl-icon">❤</span>
+          <span class="sl-text">Тело · Polar H10</span>
+          <span class="muted sl-sub">реальный пульс/HRV · сердце ведёт состояние</span>
+        </button>
       </div>
 
       <!-- Тело · Polar H10 — реальный пульс/HRV → тот же поток, что и симулятор.
            Сердце пользователя влияет на состояние органически: Path A (RR → фаза
            дыхания/сердца → Kuramoto + coherence) + Path B (HRV → posteriors → chem).
            Без формулы — притяжение эмерджентно из волн. -->
-      <div class="settings-section" id="polar-section" style="margin-top:14px">
-        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-          <strong style="font-size:13px">Тело · Polar H10</strong>
-          <button id="polar-connect" type="button">Подключить</button>
-          <button id="polar-disconnect" type="button" hidden>Отключить</button>
-          <span id="polar-status" class="muted" style="font-size:12px">не подключён</span>
-        </div>
-        <div class="muted" style="font-size:11px;margin-top:5px">
-          реальный RR/HRV → фаза дыхания + сердца + chem. Сердце ведёт состояние само, через волны.
+      <!-- Polar — отдельный экран-модалка (Igor п7), запускается кнопкой выше. -->
+      <div id="settings-polar-modal" class="modal" hidden>
+        <div class="modal-backdrop" data-settings-close></div>
+        <div class="modal-card">
+          <div class="modal-header">
+            <h2>Тело · Polar H10</h2>
+            <button class="icon-btn" data-settings-close title="Close">✕</button>
+          </div>
+          <div class="settings-section" id="polar-section">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+              <strong style="font-size:13px">Polar H10</strong>
+              <button id="polar-connect" type="button">Подключить</button>
+              <button id="polar-disconnect" type="button" hidden>Отключить</button>
+              <span id="polar-status" class="muted" style="font-size:12px">не подключён</span>
+            </div>
+            <div class="muted" style="font-size:11px;margin-top:5px">
+              реальный RR/HRV → фаза дыхания + сердца + chem. Сердце ведёт состояние само, через волны.
+            </div>
+          </div>
         </div>
       </div>
 
@@ -1320,6 +1389,7 @@
 <script src="/static/substrate.js"></script>
 <script src="/static/chat.js"></script>
 <script src="/static/avatar.js"></script>
+<script src="/static/beetle.js"></script>
 <script src="/static/wave-strips.js"></script>
 <script src="/static/book-cortical.js"></script>
 <script src="/static/metrics.js"></script>

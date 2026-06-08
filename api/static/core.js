@@ -187,21 +187,13 @@ function _renderMotionLine(s) {
     const c = _changeLog[0];
     parts.push(
       `<span class="motion-seg motion-${c.tone || 'neutral'}">` +
-        `<span class="motion-arrow">→</span>${escapeHtml(c.text)}` +
+        `${escapeHtml(c.text)}` +
         `<span class="motion-time">${escapeHtml(_relTime(c.ts))}</span>` +
       `</span>`,
     );
   }
-  // 2) что ведёт баланс — attribution, only out of the corridor (else quiet).
-  const ab = s && (s.attribution || {}).balance;
-  if (ab && ab.dominant_axis && ab.band !== 'норма') {
-    const arrow = (+ab.dominant_value >= 0.5) ? '↑' : '↓';
-    const tone = ab.band === 'спад' ? 'bad' : 'warn';
-    parts.push(
-      `<span class="motion-seg motion-${tone}">ведёт ${escapeHtml(ab.dominant_axis)}${arrow}` +
-      ` <span class="motion-sub">${escapeHtml(ab.band)}</span></span>`,
-    );
-  }
+  // «ведёт DA↓ …» attribution убран (полировка A, Igor) — слишком техничная
+  // строка для лица существа; смена состояний несёт сигнал сама.
 
   // «всё ровно» only when nothing is moving AND nothing is forecast (else the
   // forecast line carries the signal and this line stays empty/collapsed).
@@ -243,17 +235,9 @@ function updateThreadStatus(s) {
   } else if (now - _threadActivity.lastThinkComplete < 3500) {
     meta = 'converged';
     cls = 'is-complete';
-  } else if (now - _threadActivity.lastWaveRecall < 5000
-             && _threadActivity.lastWaveRecallText) {
-    const snippet = _threadActivity.lastWaveRecallText.slice(0, 70);
-    meta = `resonance: «${snippet}»`;
-    cls = 'is-resonance';
-  } else if (now - _threadActivity.lastSpontaneous < 6000
-             && _threadActivity.lastSpontaneousText) {
-    const snippet = _threadActivity.lastSpontaneousText.slice(0, 70);
-    meta = `recall: «${snippet}»`;
-    cls = 'is-resonance';
   } else {
+    // recall / spontaneous НЕ строкой статуса — теперь на мысли-мотыльке у жука
+    // (светящийся мотылёк → наведи курсор → текст вспомненного), полировка C.
     meta = 'listening';
   }
   metaEl.textContent = meta;
@@ -276,19 +260,22 @@ let _breathPacer = false;
 let _toolSearchOn = (() => { try { return localStorage.getItem('toolSearch') === '1'; } catch (e) { return false; } })();
 let goalsCache = [];
 
+// «Метрики» collapses the old Wave / Зеркало / Metrics / Журнал tabs into ONE
+// dashboard — selecting it reveals all four sections at once. currentTab stays
+// 'metrics'; the per-section live hooks (phase render, cortical poll) now gate
+// on 'metrics' too.
+const TAB_GROUPS = { metrics: ['metrics', 'wave', 'phase', 'journal'] };
 function selectTab(name) {
   currentTab = name;
+  const shown = TAB_GROUPS[name] || [name];
   document.querySelectorAll('.tab').forEach(t =>
     t.classList.toggle('active', t.dataset.tab === name)
   );
   document.querySelectorAll('.tab-content').forEach(c => {
-    if (c.dataset.tab === name) c.removeAttribute('hidden');
-    else c.setAttribute('hidden', '');
+    c.toggleAttribute('hidden', !shown.includes(c.dataset.tab));
   });
   if (name === 'goals') { loadGoalsTasks(); loadBriefing(); loadIdeaPool(); }
-  if (name === 'wave') loadWave();
-  if (name === 'phase') loadPhase();
-  if (name === 'metrics') loadMetrics();
+  if (name === 'metrics') { loadMetrics(); loadWave(); loadPhase(); }
   // Active-task runner — chat mini-panel needs refresh on Assistant tab.
   if (name === 'assistant' && typeof loadActiveTask === 'function') loadActiveTask();
 }

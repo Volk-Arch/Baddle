@@ -543,6 +543,22 @@ async function loadRecallHistory() {
   } catch (e) { /* idle */ }
 }
 
+// Minimal SAFE markdown for substrate replies (полировка E). Escapes the raw
+// text first, then applies a small subset (code / bold / italic / headers /
+// links / bullets) — since the source is already escaped, no raw HTML can be
+// injected. White-space:pre-wrap on .bubble-text keeps line breaks.
+function renderMarkdown(src) {
+  let s = escapeHtml(src || '');
+  s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
+  s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  s = s.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+  s = s.replace(/(^|[^\w])_([^_\n]+)_/g, '$1<em>$2</em>');
+  s = s.replace(/^\s{0,3}#{1,4}\s+(.+)$/gm, '<strong>$1</strong>');
+  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  s = s.replace(/^\s*[-*]\s+(.+)$/gm, '<span class="md-bullet">•</span> $1');
+  return s;
+}
+
 async function loadChatThread() {
   // Chat-thread bubble layout (Assistant chunk A). Merges /api/chat-history
   // (user + baddle turns) с /api/emissions (non-chat autonomous emissions)
@@ -662,7 +678,7 @@ async function loadChatThread() {
       const footer = footerBtns
         ? `<div class="bubble-footer">${footerBtns}</div>` : '';
       return `<div class="${cls.join(' ')}">
-        <span class="bubble-meta">${escapeHtml(metaLabel)}</span><span class="bubble-age">${age}</span><span class="bubble-text">${escapeHtml(it.text)}</span>${footer}
+        <span class="bubble-meta">${escapeHtml(metaLabel)}</span><span class="bubble-age">${age}</span><span class="bubble-text">${it.role === 'user' ? escapeHtml(it.text) : renderMarkdown(it.text)}</span>${footer}
       </div>`;
     }).join('');
 
@@ -788,7 +804,7 @@ setInterval(() => { loadDrafts(); }, 20000);
 // Poll cortical activation circle every 400ms when Wave tab visible.
 // 64 dots × phase × activation — substrate sculpting visible live.
 setInterval(() => {
-  if (typeof currentTab === 'string' && currentTab === 'wave') {
+  if (typeof currentTab === 'string' && currentTab === 'metrics') {
     loadCorticalCircle();
   } else {
     // Lightweight avatar-only update for other tabs

@@ -29,8 +29,10 @@ async function loadTools() {
     if (!list) return;
     list.innerHTML = tools.map(t => {
       const trigger = (t.keywords && t.keywords[0]) || t.label.toLowerCase();
+      // strip leading emoji/symbols from the label — they render крив on Windows (п3)
+      const cleanLabel = t.label.replace(/[\p{Extended_Pictographic}\u{2190}-\u{21FF}\u{2B00}-\u{2BFF}\u{25A0}-\u{25FF}\u{2300}-\u{23FF}]/gu, '').trim();
       return `<li class="tool-chip" data-trigger="${escapeHtml(trigger)}"
-                  title="${escapeHtml(t.description)}">${escapeHtml(t.label)}</li>`;
+                  title="${escapeHtml(t.description)}">${escapeHtml(cleanLabel)}</li>`;
     }).join('');
     list.querySelectorAll('.tool-chip').forEach(el => {
       el.addEventListener('click', () => {

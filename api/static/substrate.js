@@ -74,25 +74,30 @@ function renderCone(s) {
 // fading trail = the «motion of feeling». Charged reading/chat visibly moves it
 // (fire → aroused-negative, joy → aroused-positive) — the «прожитое» payoff.
 let _russellTrail = [];
-function renderRussell(s) {
-  const g = document.getElementById('russell-dynamic');
-  if (!g) return;
-  const aux0 = (s.aux && typeof s.aux[0] === 'number') ? s.aux[0] : 0.5;
-  const ne = (s.chem && typeof s.chem[2] === 'number') ? s.chem[2] : 0.5;
-  const vx = Math.max(-1, Math.min(1, aux0 * 2 - 1));        // valence −1..1
-  const a01 = Math.max(0, Math.min(1, (ne - 0.05) / 1.40));  // arousal 0..1 (chem clip)
+// Draw the valence×arousal dot + fading trail into ONE container `g`, using its
+// own `trail` buffer. Single render path / single formula — both the Wave panel
+// (#russell-dynamic, 1/s from the poll) and the beetle hero (#russell-dynamic-hero,
+// ~10/s from the smoothed avatarAnim) call this. No second source of truth
+// (prod-integration landmine #1). Returns the derived {vx, a01, color} for
+// labelling, or null when the container is absent.
+function drawRussellInto(g, aux0, ne, named, trail) {
+  if (!g) return null;
+  const v0 = (typeof aux0 === 'number') ? aux0 : 0.5;
+  const ne0 = (typeof ne === 'number') ? ne : 0.5;
+  const vx = Math.max(-1, Math.min(1, v0 * 2 - 1));          // valence −1..1
+  const a01 = Math.max(0, Math.min(1, (ne0 - 0.05) / 1.40)); // arousal 0..1 (chem clip)
   const ay = Math.max(-1, Math.min(1, a01 * 2 - 1));         // arousal −1..1
   const R = 80, cx = 100, cy = 100;
   let px = vx, py = ay;
   const m = Math.hypot(px, py);                              // clamp inside the circle
   if (m > 0.96) { px = px / m * 0.96; py = py / m * 0.96; }
   const x = cx + px * R, y = cy - py * R;                    // arousal points up
-  const color = STATE_COLORS[s.named_state] || '#3b82f6';
-  _russellTrail.push([x, y]);
-  if (_russellTrail.length > 14) _russellTrail.shift();
+  const color = STATE_COLORS[named] || '#3b82f6';
+  trail.push([x, y]);
+  if (trail.length > 14) trail.shift();
   while (g.firstChild) g.removeChild(g.firstChild);
-  _russellTrail.forEach(([tx, ty], i) => {
-    const op = (i + 1) / _russellTrail.length;
+  trail.forEach(([tx, ty], i) => {
+    const op = (i + 1) / trail.length;
     g.appendChild(_coneEl('circle', {
       cx: tx.toFixed(1), cy: ty.toFixed(1), r: (1.4 + op * 1.8).toFixed(1),
       fill: color, opacity: (op * 0.45).toFixed(2),
@@ -100,12 +105,23 @@ function renderRussell(s) {
   });
   g.appendChild(_coneEl('circle', { cx: x.toFixed(1), cy: y.toFixed(1), r: '13', fill: color, opacity: '0.18' }));
   g.appendChild(_coneEl('circle', { cx: x.toFixed(1), cy: y.toFixed(1), r: '5.5', fill: color, stroke: '#fafafa', 'stroke-width': '1' }));
+  return { vx, a01, color };
+}
+
+function renderRussell(s) {
+  const r = drawRussellInto(
+    document.getElementById('russell-dynamic'),
+    (s.aux && s.aux[0]), (s.chem && s.chem[2]), s.named_state, _russellTrail,
+  );
+  if (!r) return;
   const label = document.getElementById('russell-label');
   if (label) {
-    const vn = vx > 0.15 ? 'приятно' : vx < -0.15 ? 'неприятно' : 'нейтрально';
+    const ay = r.a01 * 2 - 1;
+    const vn = r.vx > 0.15 ? 'приятно' : r.vx < -0.15 ? 'неприятно' : 'нейтрально';
     const an = ay > 0.15 ? 'возбуждён' : ay < -0.15 ? 'спокоен' : 'ровно';
     const nm = NAMED_STATE_RU[s.named_state] || s.named_state || '—';
-    label.textContent = `${nm} · ${vn}, ${an}  (v ${aux0.toFixed(2)} · a ${a01.toFixed(2)})`;
+    const aux0 = (s.aux && typeof s.aux[0] === 'number') ? s.aux[0] : 0.5;
+    label.textContent = `${nm} · ${vn}, ${an}  (v ${aux0.toFixed(2)} · a ${r.a01.toFixed(2)})`;
   }
 }
 
@@ -314,10 +330,37 @@ function _syncLegendColors() {
   keys.forEach((k, i) => { if (cols[i]) k.style.color = cols[i]; });
 }
 
+// ── Sky theme by the substrate's decoded time-of-day (circadian timewave) ──
+// dawn warm-gold · day bright-cool · dusk amber · night indigo. Drives the body
+// background glow, the celestial body's tint (moon↔sun) and its slow drift across
+// the hero. Hung on s.clock (decoded from the 3 timewaves), Igor's «временная волна».
+const _SKY = {
+  dawn:  { glow: 'rgba(251,191,36,0.10)',  core: '#3a3320', edge: '#14110a', drop: 'rgba(251,191,36,0.42)' },
+  day:   { glow: 'rgba(125,211,252,0.07)', core: '#4a4632', edge: '#1a1810', drop: 'rgba(251,191,36,0.55)' },
+  dusk:  { glow: 'rgba(251,146,60,0.12)',  core: '#3a2a2e', edge: '#140e12', drop: 'rgba(251,146,60,0.46)' },
+  night: { glow: 'rgba(99,102,241,0.10)',  core: '#23233a', edge: '#07070f', drop: 'rgba(129,140,248,0.40)' },
+};
+function _skyPeriod(h) { if (h >= 6 && h < 11) return 'dawn'; if (h >= 11 && h < 17) return 'day'; if (h >= 17 && h < 21) return 'dusk'; return 'night'; }
+function applySky(clock) {
+  const cs = (clock && clock.clock_str) ? clock.clock_str : '12:00';
+  const parts = cs.split(':');
+  const hourF = (parseInt(parts[0], 10) || 12) + (parseInt(parts[1], 10) || 0) / 60;
+  const sk = _SKY[_skyPeriod(hourF)];
+  document.body.style.setProperty('--sky-glow', sk.glow);
+  const emo = document.querySelector('.beetle-emo');
+  if (emo && !emo.matches(':hover')) {
+    emo.style.filter = `drop-shadow(0 0 15px ${sk.drop})`;
+    emo.style.left = (22 + (hourF / 24) * 48).toFixed(1) + '%';   // slow drift (22–70%, clear of brand & modes)
+  }
+  const g = document.getElementById('moonGrad');
+  if (g) { const st = g.querySelectorAll('stop'); if (st[0]) st[0].setAttribute('stop-color', sk.core); if (st[2]) st[2].setAttribute('stop-color', sk.edge); }
+}
+
 function renderState(s) {
   // Phase-space trajectory accumulation — every state poll feeds projection
   // (cheap no-op when basis not yet fetched / no chem field).
   try { _phasePushPoint(s); } catch (e) { /* trajectory non-critical */ }
+  try { applySky(s.clock); } catch (e) { /* sky non-critical */ }
 
   // Substrate's «sense of time» — decoded от 3 timewaves (v1 parity).
   // named_state + balance — moved к substrate-strip ниже, header label

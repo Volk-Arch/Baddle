@@ -14,8 +14,7 @@ async function tick(n) {
     renderTrajectory(traj);
     renderSyncError(await seR.json());
     // Refresh per-tab content
-    if (currentTab === 'wave') loadWave();
-    if (currentTab === 'metrics') loadMetrics();
+    if (currentTab === 'metrics') { loadMetrics(); loadWave(); }
   } catch (e) { console.error(e); }
 }
 

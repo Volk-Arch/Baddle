@@ -1,32 +1,39 @@
 /* ── Baddle v2 — visual polish ──────────────────────────────────────── */
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
 
 * { box-sizing: border-box; }
 
+/* Premium palette — mockup tokens (docs/mockup.html, beetle-prototype): neutral
+   near-black #0a0a0f, Inter, zinc ramp, indigo/violet accents. Replaces the cold
+   blue-grey dev look. */
 :root {
-  --bg: #0a0e1a;
-  --bg-elev: #131724;
-  --bg-elev-2: #1a1f30;
-  --border: #232838;
-  --border-strong: #2e3445;
+  --bg: #0a0a0f;
+  --bg-elev: #18181b;
+  --bg-elev-1: #1c1c21;
+  --bg-elev-2: #1f1f24;
+  --border: #27272a;
+  --border-strong: #3f3f46;
   --text: #e4e4e7;
   --text-muted: #a1a1aa;
   --text-dim: #71717a;
   --text-faint: #52525b;
-  --accent: #60a5fa;
+  --accent: #818cf8;
   --accent-2: #22d3ee;
   --accent-warm: #fbbf24;
   --positive: #34d399;
   --negative: #f87171;
-  --shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+  --shadow: 0 18px 60px rgba(0, 0, 0, 0.45);
+  --font-mono: 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace;
 }
 
 html { height: 100%; }
 body {
-  font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   background:
-    radial-gradient(ellipse at top left, #0e1426 0%, var(--bg) 50%),
-    var(--bg);
+    radial-gradient(ellipse 80% 60% at 50% -8%, var(--sky-glow, rgba(99, 102, 241, 0.10)) 0%, transparent 62%),
+    #0a0a0f;
   background-attachment: fixed;
+  transition: background 1.2s ease;
   color: var(--text);
   margin: 0;
   padding: 14px 18px;
@@ -1656,7 +1663,7 @@ button:disabled {
 
 .cognition-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
   gap: 16px;
   margin-top: 8px;
 }
@@ -1766,7 +1773,7 @@ button:disabled {
 
 .ema-row {
   display: grid;
-  grid-template-columns: 1fr 1fr 1fr;
+  grid-template-columns: repeat(auto-fit, minmax(108px, 1fr));
   gap: 10px;
   margin-top: 10px;
 }
@@ -1884,6 +1891,78 @@ button:disabled {
 .tab.active:hover { background: transparent; }
 .tab-content[hidden] { display: none; }
 .tab-content { display: block; }
+
+/* ── Тапбар снизу (chunk 3) — переопределяет .tabs. order:10 → низ #app flex. ─ */
+.tabs.tapbar {
+  order: 10;
+  display: flex;
+  gap: 0;
+  margin: 8px 0 0;
+  padding: 0;
+  border-top: 1px solid var(--border);
+  border-bottom: none;
+}
+.tapbar .tab {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 9px 0 8px;
+  border-bottom: none;
+  border-radius: 0;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--text-dim);
+}
+.tapbar .tab:hover { color: var(--text); background: rgba(99, 102, 241, 0.06); }
+.tapbar .tab.active { color: var(--text); border-bottom: none; background: transparent; }
+.tapbar .tab .tap-ic { display: flex; align-items: center; line-height: 1; }
+.tapbar .tab .tap-ic svg { width: 20px; height: 20px; }
+.tapbar .tab.active .tap-ic { filter: drop-shadow(0 0 6px rgba(99, 102, 241, 0.7)); }
+.tapbar .tab .tap-lb { font-size: 10px; letter-spacing: 0.3px; }
+
+/* ── Компактный дашборд «Метрики» (полировка F) — Grafana-плотность ─────────
+   Вкладки wave/phase/metrics/journal показываются ВМЕСТЕ под «Метрики»; ужимаем
+   большие canvas/SVG + отступы секций, чтобы дашборд не растягивался на экраны. */
+[data-tab="wave"] .metrics-section,
+[data-tab="phase"] .metrics-section,
+[data-tab="metrics"] .metrics-section,
+[data-tab="journal"] .metrics-section { margin-bottom: 8px; }
+[data-tab="wave"] .metrics-section-title,
+[data-tab="phase"] .metrics-section-title,
+[data-tab="metrics"] .metrics-section-title,
+[data-tab="journal"] .metrics-section-title { font-size: 13px; margin: 0 0 6px; }
+[data-tab="metrics"] .panel-grid > section,
+[data-tab="wave"] .panel-grid > section,
+[data-tab="phase"] .panel-grid > section { padding: 10px 12px; }
+[data-tab="metrics"] .panel-grid > section h2,
+[data-tab="wave"] .panel-grid > section h2,
+[data-tab="phase"] .panel-grid > section h2 { font-size: 13px; margin: 0 0 6px; }
+#resonance-canvas, #voice-spectrum-canvas { max-height: 150px; }
+#phase-canvas { max-width: 380px; }
+#memory-constellation, #neurochem-radar, #w-heatmap { max-width: 230px; }
+#cortical-histogram { max-width: 270px; }
+#cone-svg, #russell-svg, #phase-circle { max-width: 160px; }
+/* Дашборд-секции в 2 колонки даже для full-width (плотнее). */
+/* Плитки ФИКС-минимум ширины — 2 или 1 в ряд (Igor): auto-fill убирает
+   «выпирание» одной секции, minmax держит читаемый минимум. full-width в
+   дашборде НЕ растягиваем на всю строку, canvas/svg вписываются в плитку. */
+[data-tab="metrics"] .panel-grid,
+[data-tab="wave"] .panel-grid,
+[data-tab="phase"] .panel-grid {
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  align-items: start;
+}
+[data-tab="metrics"] .panel-grid > .full-width,
+[data-tab="wave"] .panel-grid > .full-width,
+[data-tab="phase"] .panel-grid > .full-width { grid-column: auto; }
+[data-tab="metrics"] .panel-grid canvas,
+[data-tab="wave"] .panel-grid canvas,
+[data-tab="phase"] .panel-grid canvas { max-width: 100%; height: auto; }
+[data-tab="metrics"] .panel-grid svg,
+[data-tab="wave"] .panel-grid svg,
+[data-tab="phase"] .panel-grid svg { max-width: 100%; }
 
 /* ── Main: tab-content holds a panel-grid ───────────────────────────── */
 
@@ -2207,8 +2286,8 @@ main > section:hover { border: none; }
   margin: 6px 0 8px;
   padding: 6px 10px;
   border-radius: 6px;
-  background: rgba(99, 160, 245, 0.04);
-  border-left: 2px solid rgba(99, 160, 245, 0.3);
+  background: rgba(129, 140, 248, 0.04);
+  border-left: 2px solid rgba(129, 140, 248, 0.3);
   font-size: 12px;
 }
 #tasks-today-list .chip { font-size: 11px; cursor: default; }
@@ -2229,8 +2308,8 @@ main > section:hover { border: none; }
   transition: border-color 0.2s, background 0.2s;
 }
 .activity-bar.activity-running {
-  border-color: rgba(34, 211, 238, 0.5);
-  background: rgba(34, 211, 238, 0.06);
+  border-color: rgba(129, 140, 248, 0.45);
+  background: rgba(129, 140, 248, 0.06);
 }
 .activity-main {
   display: flex;
@@ -2302,8 +2381,8 @@ main > section:hover { border: none; }
   border-color: var(--border-strong);
 }
 .activity-btn-primary {
-  color: var(--accent-2, #22d3ee);
-  border-color: rgba(34, 211, 238, 0.4);
+  color: var(--accent);
+  border-color: rgba(129, 140, 248, 0.4);
 }
 .activity-btn-positive {
   color: var(--positive);
@@ -2322,8 +2401,8 @@ main > section:hover { border: none; }
   padding: 6px 12px;
   margin-bottom: 8px;
   border-radius: 6px;
-  border-left: 3px solid #22d3ee;
-  background: rgba(34, 211, 238, 0.06);
+  border-left: 3px solid var(--accent);
+  background: rgba(129, 140, 248, 0.05);
   font-size: 13px;
 }
 .chat-active-name {
@@ -3638,17 +3717,109 @@ main > section:hover { border: none; }
   max-height: none;
 }
 .tab-content[data-tab="assistant"] #input-panel { flex: none; }
+
+/* ── Жук-герой (canvas hero) — Assistant tab ──────────────────────────── */
+.tab-content[data-tab="assistant"] .hero {
+  position: relative;
+  flex-shrink: 0;
+  height: 200px;
+  overflow: hidden;
+  border-radius: 10px;
+  margin-bottom: 4px;
+}
+@media (max-height: 820px) { .tab-content[data-tab="assistant"] .hero { height: 180px; } }
+/* Уплотнить вертикаль (полировка D) — задачи ближе к жуку, чат ближе к задачам. */
+.tab-content[data-tab="assistant"] .panel-grid { gap: 6px; }
+.tab-content[data-tab="assistant"] #chat-active-task { margin: 0; }
+#beetle-scene { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+/* Felt-core readout — follows the cursor while hovering the beetle body. */
+.beetle-heartpop {
+  position: fixed; z-index: 60; width: 210px; padding: 14px 16px;
+  background: rgba(20, 20, 26, .96); border: 1px solid #27272a; border-radius: 14px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, .6); display: none; pointer-events: none;
+}
+.beetle-heartpop.show { display: block; }
+/* Thought-mote recall tooltip (полировка C) — text of a recalled memory. */
+.beetle-thought-tip {
+  position: fixed; z-index: 60; max-width: 240px; padding: 9px 12px;
+  background: rgba(20, 20, 26, .97); border: 1px solid #3730a3; border-radius: 10px;
+  box-shadow: 0 14px 44px rgba(0, 0, 0, .6); display: none; pointer-events: none;
+  font-size: 12px; line-height: 1.4; color: #c7d2fe; font-style: italic;
+}
+.beetle-thought-tip.show { display: block; }
+.beetle-thought-tip::before { content: '◯ '; color: #818cf8; font-style: normal; }
+.beetle-heartpop .bhp-ttl { font-size: 11px; letter-spacing: 1px; text-transform: uppercase; color: #71717a; margin-bottom: 10px; display: flex; align-items: center; gap: 8px; }
+.beetle-heartpop .bhp-pulse { width: 9px; height: 9px; border-radius: 50%; background: #fb7185; box-shadow: 0 0 8px #fb7185; animation: bhp-hb 1s infinite; }
+@keyframes bhp-hb { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.5); } }
+.beetle-heartpop .bhp-row { display: flex; justify-content: space-between; font-size: 12px; padding: 4px 0; }
+.beetle-heartpop .bhp-row .k { color: #71717a; }
+.beetle-heartpop .bhp-row .v { color: #e4e4e7; font-variant-numeric: tabular-nums; }
+.beetle-heartpop .bhp-breath { height: 5px; background: #27272a; border-radius: 3px; overflow: hidden; margin: 8px 0 10px; }
+.beetle-heartpop .bhp-breath b { display: block; height: 100%; background: linear-gradient(90deg, #22d3ee, #818cf8); border-radius: 3px; }
+/* Hero emotion (Russell) + modes panel — chunk 2. pointer-events:none so the
+   heart-hover over the beetle (left) is never stolen by these (right). */
+/* Светило (эмоция-круг) — вдвое меньше (п1), дрейфует по hero left по времени
+   суток (applySky), tint moon↔sun меняется. */
+.beetle-emo { position: absolute; left: 50%; top: 6px; transform: translateX(-50%); transform-origin: top center; transition: transform .25s ease, filter .6s ease, left 3s ease; z-index: 3; width: 72px; height: 72px; pointer-events: auto; }
+/* По наведению светило УВЕЛИЧИВАЕТСЯ + проявляются названия состояний (п.8). */
+.beetle-emo:hover { transform: translateX(-50%) scale(2.6); z-index: 9; }
+.beetle-emo .emo-anchors text { opacity: 0; transition: opacity .2s; }
+.beetle-emo:hover .emo-anchors text { opacity: 1; fill: #c7c7cf; }
+/* pointer-events:auto only here so hover reveals the list; the beetle (left)
+   is far from this right-side panel, so heart-hover is unaffected. */
+.beetle-modes { position: absolute; right: 20px; top: 44px; z-index: 3; width: 142px; text-align: right; pointer-events: auto; }
+.beetle-modes .bm-cap { font-size: 9px; letter-spacing: 2px; text-transform: uppercase; color: #3f3f46; margin-bottom: 6px; cursor: default; }
+.beetle-modes .bm-hint { color: #2c2c33; transition: color .25s; }
+.beetle-modes:hover .bm-hint { color: #6366f1; }
+.beetle-modes .bm-cur { font-size: 22px; font-weight: 600; letter-spacing: -.5px; transition: color .4s; color: #e4e4e7; cursor: pointer; pointer-events: auto; }
+.beetle-modes .bm-cur::after { content: ' ▾'; font-size: 12px; color: #52525b; }
+.beetle-modes .bm-sub { font-size: 11px; color: #71717a; margin-bottom: 12px; }
+/* List hidden by default — reveals on hover (Igor: «список по наведению»). */
+.beetle-modes .bm-list { list-style: none; display: none; flex-direction: column; gap: 6px; align-items: flex-end; margin: 0; padding: 0; }
+/* список раскрывается при наведении на ТЕКУЩИЙ режим (не на всю панель), п4. */
+.beetle-modes .bm-cur:hover ~ .bm-list,
+.beetle-modes .bm-sub:hover ~ .bm-list,
+.beetle-modes .bm-list:hover { display: flex; }
+.beetle-modes .bm-list li { font-size: 12px; color: #3f3f46; transition: color .3s; display: flex; align-items: center; gap: 8px; flex-direction: row-reverse; }
+.beetle-modes .bm-list li .d { width: 5px; height: 5px; border-radius: 50%; background: #27272a; }
+.beetle-modes .bm-list li.on { color: #e4e4e7; }
+.beetle-modes .bm-list li.on .d { box-shadow: 0 0 7px currentColor; }
+@media (max-width: 560px) {
+  .beetle-modes { display: none; }
+}
+/* ── Slim header (chunk 5) — аватар + substrate-статус переехали к жуку ── */
+header.header-slim { padding: 7px 16px; gap: 10px; min-height: 0; }
+header.header-slim .brand-text { display: flex; align-items: baseline; gap: 7px; }
+/* Бренд + часы — top-left в hero (как прототип, не отдельной строкой). */
+.beetle-brand { position: absolute; left: 20px; top: 14px; z-index: 4; display: flex; align-items: baseline; gap: 7px; pointer-events: none; }
+.beetle-brand .bb-name { font-size: 19px; font-weight: 700; letter-spacing: -.5px; background: linear-gradient(135deg, #818cf8, #6366f1, #a78bfa); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
+.beetle-brand .bb-v { font-size: 10px; color: #818cf8; font-weight: 600; }
+.beetle-brand .bb-clock { font-size: 11px; color: #52525b; font-variant-numeric: tabular-nums; margin-left: 4px; }
+/* Лог смены состояний — СПРАВА под панелью режимов, тонкий стиль (п.2).
+   Блок listening убран (п.1 — реколлы теперь на мысли-мотыльках). */
+.hero-substrate { position: absolute; left: auto; right: 20px; top: 124px; z-index: 4; max-width: 210px; text-align: right; pointer-events: none; }
+.hero-substrate #strip-state-name { display: none; }   /* named_state уже в панели режимов */
+.hero-substrate .header-state-row { display: none; }   /* listening убран (п.1) */
+.hero-substrate .header-motion { margin: 0; font-size: 10.5px; color: #71717a; line-height: 1.4; font-family: 'Inter', -apple-system, sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hero-substrate .header-motion .motion-time { margin-left: 6px; opacity: 0.6; }
 .thread-bubble {
   max-width: 86%;
-  padding: 4px 10px;
-  border-radius: 8px;
+  padding: 7px 13px;
+  border-radius: 13px;
   font-size: 13px;
-  line-height: 1.4;
+  line-height: 1.45;
   word-wrap: break-word;
   white-space: pre-wrap;
   border: 1px solid var(--border);
   background: var(--bg-elev-1);
 }
+/* Markdown в ответах substrate (полировка E) — рендерится renderMarkdown. */
+.thread-bubble .bubble-text code { background: rgba(129, 140, 248, 0.14); color: #c7d2fe; padding: 1px 5px; border-radius: 4px; font-family: var(--font-mono, monospace); font-size: 0.92em; }
+.thread-bubble .bubble-text strong { color: #e9e9ee; font-weight: 600; }
+.thread-bubble .bubble-text em { color: #c7d2fe; font-style: italic; }
+.thread-bubble .bubble-text a { color: #a5b4fc; text-decoration: underline; }
+.thread-bubble .bubble-text .md-bullet { color: #818cf8; }
+.thread-bubble .bubble-text .hl { color: #a5b4fc; font-weight: 500; }
 .thread-bubble .bubble-meta {
   display: inline-block;
   font-size: 10px;
@@ -3670,11 +3841,13 @@ main > section:hover { border: none; }
 }
 .thread-bubble.role-user {
   align-self: flex-end;
-  background: rgba(34, 211, 238, 0.10);
-  border-color: rgba(34, 211, 238, 0.32);
-  border-bottom-right-radius: 2px;
+  background: #4f46e5;
+  border-color: #4f46e5;
+  border-bottom-right-radius: 4px;
 }
-.thread-bubble.role-user .bubble-meta { color: var(--accent-2, #22d3ee); }
+.thread-bubble.role-user .bubble-text { color: #fff; }
+.thread-bubble.role-user .bubble-meta { color: rgba(255, 255, 255, 0.7); }
+.thread-bubble.role-user .bubble-age { color: rgba(255, 255, 255, 0.5); }
 .thread-bubble.role-baddle {
   align-self: flex-start;
   background: var(--bg-elev-2);
@@ -3886,7 +4059,7 @@ main > section:hover { border: none; }
 
 .metric-row {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(92px, 1fr));
   gap: 8px;
   margin-bottom: 14px;
 }
@@ -4086,12 +4259,37 @@ main > section:hover { border: none; }
 .input-actions-row .modes-trigger { margin-top: 0; }
 .input-actions-row .tools-list.tools-chips { margin-top: 0; }
 
+/* ── Tool flyout [+] (chunk 4) — input-actions собраны в один popover слева
+   от send. modes-dropdown (bottom:100%) раскрывается ВВЕРХ над флайаутом. ── */
+.tool-flyout-wrap { position: relative; display: flex; align-items: center; }
+.tool-flyout-btn {
+  width: 40px; height: 40px; flex: none; border-radius: 6px;
+  background: var(--bg-elev); border: 1px solid var(--border);
+  color: var(--text-dim); font-size: 22px; line-height: 1; cursor: pointer;
+  display: flex; align-items: center; justify-content: center; transition: all .2s;
+}
+.tool-flyout-btn:hover, .tool-flyout-btn.open { color: var(--text); border-color: var(--accent-2); }
+.tool-flyout {
+  position: absolute; bottom: calc(100% + 8px); left: 0;
+  display: flex; flex-direction: column; align-items: stretch; gap: 3px;
+  min-width: 210px; padding: 6px;
+  background: var(--bg-elev); border: 1px solid var(--border);
+  border-radius: 12px; box-shadow: 0 20px 60px rgba(0, 0, 0, .55); z-index: 50;
+}
+.tool-flyout[hidden] { display: none; }
+.tool-flyout .modes-trigger { width: 100%; text-align: left; margin: 0; }
+.tool-flyout .modes-dropdown-wrap { width: 100%; display: block; }
+/* tools (поиск в памяти / напоминание) — как пункты флайаута, не violet-чипы (п3). */
+.tool-flyout #tools-list { display: flex; flex-direction: column; gap: 2px; width: 100%; margin: 0; padding: 0; list-style: none; }
+.tool-flyout #tools-list .tool-chip { display: block; width: 100%; text-align: left; padding: 8px 11px; font-size: 13px; border-radius: 8px; background: none; border: none; color: var(--text-muted); cursor: pointer; }
+.tool-flyout #tools-list .tool-chip:hover { background: var(--bg-elev-2); color: var(--text); }
+
 /* Settings launcher (Igor pt #2) — V1-style кнопки, открывают per-topic попапы. */
 .settings-launcher {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  max-width: 480px;
+  max-width: none;
   margin-top: 8px;
 }
 .settings-launch-btn {
