@@ -1,18 +1,17 @@
-# Substrate's autonomous life — 3 layers shipped 2026-05-18
+# Автономная жизнь субстрата — 3 слоя, отгружено 2026-05-18
 
-> Igor 2026-05-17 («baddle должен сам жить без пользователя») → 3 layers
-> landed within 24h. Substrate's chemistry now drifts с time-of-day, gets
-> tired когда работает, has slow mood weather — all без user/sensor input.
+> Igor 2026-05-17 («baddle должен сам жить без пользователя») → 3 слоя приземлились за
+> 24ч. Химия субстрата теперь дрейфует со временем суток, устаёт когда работает, имеет
+> медленную погоду настроения — всё без входа пользователя/сенсора.
 
-## The architecture
+## Архитектура
 
-`core/diffusion_dynamics.autonomous_baseline(circadian_phase, energy, valence)`
-returns the 5-axis chem baseline as a sum of three independent
-modulations. `MainLoop.tick` reads `(timewaves.phases()[0],
-substrate.energy, substrate.valence)` → calls `autonomous_baseline` →
-passes к `denoising_step(baseline_chem=...)`. Substrate's chem relaxes
-toward this baseline each tick, posteriors push away from kernel
-centres, noise injects exploration — substrate has direction.
+`core/diffusion_dynamics.autonomous_baseline(circadian_phase, energy, valence)` возвращает
+5-осевую хим-базу как сумму трёх независимых модуляций. `MainLoop.tick` читает
+`(timewaves.phases()[0], substrate.energy, substrate.valence)` → зовёт
+`autonomous_baseline` → передаёт в `denoising_step(baseline_chem=...)`. Химия субстрата
+релаксирует к этой базе каждый тик, постериоры толкают прочь от центров ядер, шум
+инъецирует исследование — у субстрата есть направление.
 
 ```
 baseline_chem = circadian_modulated_baseline(phase, amplitude=0.15)         # Layer 1 (24h)
@@ -22,198 +21,181 @@ baseline_chem = circadian_modulated_baseline(phase, amplitude=0.15)         # La
               + valence_baseline_offset(valence, amplitude=0.04)             # Layer 3
 ```
 
-Max total excursion ≈ 0.34 per axis → baseline ∈ [0.16, 0.84]. Stays
-well inside healthy chem corridor [0.05, 1.45]. All three TimeWaves
-carriers (`circadian / ultradian / infradian` от `core/timewaves.py`)
-участвуют — substrate's chemistry rides on every natural rhythm.
+Макс. суммарная экскурсия ≈ 0.34 на ось → baseline ∈ [0.16, 0.84]. Держится хорошо внутри
+здорового хим-коридора [0.05, 1.45]. Все три несущие TimeWaves (`circadian / ultradian /
+infradian` из `core/timewaves.py`) участвуют — химия субстрата едет на каждом естественном
+ритме.
 
-## Layer 1 — circadian baseline (shipped earlier 2026-05-18)
+## Слой 1 — циркадная базовая линия (отгружено раньше 2026-05-18)
 
 `circadian_modulated_baseline(circadian_phase, amplitude=0.15)`.
 
-Per-axis cosine modulation around its time-of-day peak:
-- `gain` (DA, drive)         peaks ~9am  — morning engagement
-- `hyst` (5HT, stability)    peaks ~8pm  — evening grounding
-- `aperture` (NE, arousal)   peaks ~1pm  — midday alertness
-- `plasticity` (ACh, learn)  peaks ~11am — late-morning learning
-- `damping` (GABA, recovery) peaks ~11pm — night quiet
+Покосинусная модуляция по оси вокруг её пика времени суток:
+- `gain` (DA, драйв)            пик ~9 утра  — утренняя вовлечённость
+- `hyst` (5HT, стабильность)    пик ~8 веч   — вечернее заземление
+- `aperture` (NE, арузал)       пик ~13 дня  — полуденная бдительность
+- `plasticity` (ACh, обучение)  пик ~11 утра — позднеутреннее обучение
+- `damping` (GABA, восстановл.) пик ~23 ноч  — ночной покой
 
-Substrate's «heart» — time-of-day IS its biology.
+«Сердце» субстрата — время суток И ЕСТЬ его биология.
 
-## Natural rhythms — ultradian + infradian (shipped 2026-05-18)
+## Естественные ритмы — ультрадианный + инфрадианный (отгружено 2026-05-18)
 
-The other two `TimeWaves` carriers also drive baseline. They were
-observational (visible через `decoded_clock()` ultradian_pos /
-day_of_week) but не запитывали substrate's biology — now они тоже.
+Две другие несущие `TimeWaves` тоже гонят базовую линию. Они были наблюдательными (видны
+через `decoded_clock()` ultradian_pos / day_of_week), но не запитывали биологию субстрата —
+теперь и они тоже.
 
-**Ultradian (BRAC, 90min):** `ultradian_modulated_baseline(phase,
-amplitude=0.05)`. Top of cycle (phase=0) → aperture +0.05 (NE arousal
-peak) + plasticity +0.025 (learning windows). Trough (phase=π) →
-inverse. Substrate's intra-day attention waves — focus phase top vs
-rest phase bottom. Maps к Basic Rest-Activity Cycle biology
-(Kleitman). Other axes untouched — ultradian is arousal/learning, не
-drive / stability / recovery (which циркадно дрифтуют).
+**Ультрадианный (BRAC, 90мин):** `ultradian_modulated_baseline(phase, amplitude=0.05)`.
+Вершина цикла (phase=0) → aperture +0.05 (пик NE-арузала) + plasticity +0.025 (окна
+обучения). Впадина (phase=π) → обратное. Внутридневные волны внимания субстрата — фаза
+фокуса наверху vs фаза отдыха внизу. Маппится на биологию Basic Rest-Activity Cycle
+(Kleitman). Прочие оси не тронуты — ультрадианное про арузал/обучение, не драйв /
+стабильность / восстановление (которые дрейфуют циркадно).
 
-**Infradian (week, 7d):** `infradian_modulated_baseline(phase,
-amplitude=0.05)`. Peak at Wed noon (`INFRADIAN_PEAK_PHASE ≈ 2.244`)
-→ gain +0.05; trough at Sun midnight (peak + π) → gain −0.05.
-Damping inverts с half-weight (weekend rest cycle ↑damping, mid-week
-flow ↓damping). Substrate's weekly rhythm: Mon cool morning · Tue
-ramping · **Wed peak engagement** · Thu still up · Fri sliding down
-по биологическому drive (Friday's «anticipatory high» = hedonic
-valence, not drive) · **Sat-Sun trough** (deepest Sun midnight). Igor's
-anchor «выходные = все циклы падают» — peak originally landed at Thu
-midnight pure-π offset which left Saturday hovering at neutral; shifted
-12h earlier so the whole weekend sits в the dip.
+**Инфрадианный (неделя, 7д):** `infradian_modulated_baseline(phase, amplitude=0.05)`. Пик в
+ср полдень (`INFRADIAN_PEAK_PHASE ≈ 2.244`) → gain +0.05; впадина в вс полночь (peak + π) →
+gain −0.05. Damping инвертируется с половинным весом (выходной цикл отдыха ↑damping,
+середина недели поток ↓damping). Недельный ритм субстрата: пн прохладное утро · вт разгон ·
+**ср пик вовлечённости** · чт всё ещё вверх · пт сползает вниз по биологическому драйву
+(«предвкушающий high» пятницы = гедоническая valence, не драйв) · **сб-вс впадина**
+(глубочайшая вс полночь). Якорь Игоря «выходные = все циклы падают» — пик изначально
+приземлялся в чт полночь чистым π-офсетом, что оставляло субботу висеть на нейтрали;
+сдвинут на 12ч раньше, чтобы все выходные сидели во впадине.
 
-## Layer 2 — homeostatic energy reservoir (shipped 2026-05-18)
+## Слой 2 — гомеостатический резервуар энергии (отгружено 2026-05-18)
 
-`substrate.energy ∈ [0, 1]`, persisted в soul file (`SOUL_VERSION 0.5`).
+`substrate.energy ∈ [0, 1]`, персистится в soul-файл (`SOUL_VERSION 0.5`).
 
-**Depletion (push-based).** Every LLM call costs energy. Single tap at
-`LLMGateway.chat` entry — pre-`build_state_prefix`, before any network
-call. Cost: `ENERGY_COST_LLM_CALL = 0.001`.
+**Истощение (push-based).** Каждый LLM-вызов стоит энергии. Единая точка на входе
+`LLMGateway.chat` — до `build_state_prefix`, до любого сетевого вызова. Стоимость:
+`ENERGY_COST_LLM_CALL = 0.001`.
 
-**Recovery (idle, per-tick).** `MainLoop.tick` step 4b adds
-`ENERGY_RECOVERY_PER_TICK = 5.6e-5` (full recovery from 0.5 in ~30min
-at 5Hz tick rate).
+**Восстановление (в простое, per-tick).** `MainLoop.tick` шаг 4b добавляет
+`ENERGY_RECOVERY_PER_TICK = 5.6e-5` (полное восстановление с 0.5 за ~30мин при 5Гц).
 
-**Calibration — Igor's anchor «не выгорает от 5 задач».** Igor noted
-that 1 task can fire **до 50 LLM calls** via `cognitive_engine.
-hybrid_think` (convergence loop «пока не сойдётся»). The per-call
-cost is sized for this reality:
+**Калибровка — якорь Игоря «не выгорает от 5 задач».** Игорь отметил, что 1 задача может
+запустить **до 50 LLM-вызовов** через `cognitive_engine.hybrid_think` (петля сходимости
+«пока не сойдётся»). Стоимость на вызов размерена под эту реальность:
 
-| Scenario | LLM calls | Energy after | Substrate state |
+| Сценарий | LLM-вызовы | Энергия после | Состояние субстрата |
 |---|---|---|---|
-| 1 task (light, single chat) | 1-3 | ~0.99 | Imperceptible |
-| 1 task @ ceiling (hybrid_think) | 50 | ~0.95 | Slight nudge |
-| 5 tasks @ ceiling | ~250 | ~0.75 | Tired, functional |
-| 10 tasks @ ceiling | ~500 | ~0.50 | Mid fatigue |
-| 20 tasks @ ceiling | ~1000 | ~0.00 | Burnout corridor |
-| 30 min idle after burnout | — | ~1.00 | Fully rested |
+| 1 задача (лёгкая, один чат) | 1-3 | ~0.99 | Незаметно |
+| 1 задача @ потолок (hybrid_think) | 50 | ~0.95 | Лёгкий толчок |
+| 5 задач @ потолок | ~250 | ~0.75 | Устал, функционален |
+| 10 задач @ потолок | ~500 | ~0.50 | Средняя усталость |
+| 20 задач @ потолок | ~1000 | ~0.00 | Коридор выгорания |
+| 30 мин простоя после выгорания | — | ~1.00 | Полностью отдохнул |
 
-**Baseline offset (subtle):** `energy_baseline_offset(energy)` returns a
-5-vec with gain & plasticity shifted by `(energy-0.5) × 0.1` and damping
-shifted by `-(energy-0.5) × 0.1`. Max ±0.05 per axis. Tired substrate
-biased toward recovery (less drive, more rest); fresh substrate biased
-toward engagement.
+**Сдвиг базы (тонкий):** `energy_baseline_offset(energy)` возвращает 5-вектор с gain &
+plasticity, сдвинутыми на `(energy-0.5) × 0.1`, и damping, сдвинутым на
+`-(energy-0.5) × 0.1`. Макс ±0.05 на ось. Усталый субстрат смещён к восстановлению (меньше
+драйва, больше отдыха); свежий смещён к вовлечённости.
 
-## Layer 3 — emotional weather (shipped 2026-05-18)
+## Слой 3 — эмоциональная погода (отгружено 2026-05-18)
 
-`substrate.valence ∈ approx [-1, +1]`, persisted в soul file.
+`substrate.valence ∈ примерно [-1, +1]`, персистится в soul-файл.
 
-**AR(1) random walk:** `v_t = α·v_{t-1} + (1-α)·μ + σ·ξ` where
-α = exp(-1 / τ_ticks).
+**AR(1) случайное блуждание:** `v_t = α·v_{t-1} + (1-α)·μ + σ·ξ` где α = exp(-1 / τ_ticks).
 
-- `VALENCE_TAU_TICKS = 9000` (~30 min @ 5Hz tick) — autocorrelation
-- `VALENCE_BIAS = 0.1` — slight positive lean («hedonic floor»)
-- `VALENCE_NOISE_PER_TICK = 0.003` → equilibrium std ≈ 0.20
+- `VALENCE_TAU_TICKS = 9000` (~30 мин @ 5Гц) — автокорреляция
+- `VALENCE_BIAS = 0.1` — лёгкий позитивный крен («гедонический пол»)
+- `VALENCE_NOISE_PER_TICK = 0.003` → равновесное std ≈ 0.20
 
-Substrate's mood drifts unprovoked — sometimes up, sometimes down,
-slowly. Default mean slightly positive (substrate приподнят по
-умолчанию).
+Настроение субстрата дрейфует непровоцированно — иногда вверх, иногда вниз, медленно.
+Дефолтное среднее слегка позитивно (субстрат приподнят по умолчанию).
 
-**Baseline offset (subtle):** `valence_baseline_offset(valence)` returns
-gain shift `valence × 0.04` and hyst shift `valence × 0.02`. Positive
-mood → more drive + stability; negative → mild withdrawal. Other axes
-untouched (valence is hedonic tone, orthogonal to arousal/learning).
+**Сдвиг базы (тонкий):** `valence_baseline_offset(valence)` возвращает сдвиг gain
+`valence × 0.04` и сдвиг hyst `valence × 0.02`. Позитивное настроение → больше драйва +
+стабильности; негативное → лёгкое отстранение. Прочие оси не тронуты (valence — гедонический
+тон, ортогонален арузалу/обучению).
 
-**Goal-state modulation (paradigm decision #3 V1 port, 2026-05-19):**
-`substrate.valence_bias_modulation ∈ [-0.05, +0.02]` recomputed every
-100 ticks от `process.goals.goal_mood_modulation(graph, now)`. Bias
-applied as `effective_bias = VALENCE_BIAS + modulation`:
+**Модуляция goal-состоянием (парадигма-решение #3 V1-порт, 2026-05-19):**
+`substrate.valence_bias_modulation ∈ [-0.05, +0.02]` пересчитывается каждые 100 тиков из
+`process.goals.goal_mood_modulation(graph, now)`. Bias применяется как
+`effective_bias = VALENCE_BIAS + modulation`:
 
-- backlog_drag    = `-0.04 × min(1, active_count / 10)` — substrate
-  «worried» when много pending
-- deadline_drag   = `-0.02 × max(0, 1 - nearest_gap / 48h)` — close
-  deadline presses
-- completion_lift = `+0.02 × min(1, recent_24h / 4)` — recent done lifts
-  (small — Hebbian/posterior absorb on individual complete does big bump)
+- backlog_drag    = `-0.04 × min(1, active_count / 10)` — субстрат «обеспокоен», когда
+  много pending
+- deadline_drag   = `-0.02 × max(0, 1 - nearest_gap / 48h)` — близкий дедлайн давит
+- completion_lift = `+0.02 × min(1, recent_24h / 4)` — недавнее закрытое поднимает
+  (мало — хеббовское/постериор-absorb на индивидуальном complete даёт большой bump)
 
-Sustained backlog → AR(1) drifts к biased mean → substrate's mood mean
-shifts. «5HT decays naturally» emergent от lever — no separate hook.
+Устойчивый backlog → AR(1) дрейфует к смещённому среднему → среднее настроения субстрата
+сдвигается. «5HT затухает естественно» эмерджентно от рычага — без отдельного хука.
 
-**End-of-day satisfaction:** `process.goals.maybe_end_of_day_satisfaction`
-fires once per local day в 21-24 window. If ≥3 user goals/tasks
-resolved AND substrate not frustrated → `valence_p.absorb(0.6)`.
-Discrete positive nudge per fulfilling day. SSE event
-`end_of_day_satisfaction`.
+**Удовлетворённость концом дня:** `process.goals.maybe_end_of_day_satisfaction`
+срабатывает раз в локальный день в окне 21-24. Если ≥3 целей/задач пользователя закрыто И
+субстрат не фрустрирован → `valence_p.absorb(0.6)`. Дискретный позитивный толчок за
+наполненный день. SSE-событие `end_of_day_satisfaction`.
 
-## What surfaces в UI
+## Что всплывает в UI
 
-`state_snapshot` exposes `{"autonomous_life": {"energy": x, "valence":
-y}}`. Layer 1 is derived от `timewaves.phases()[0]` and already visible
-via `clock`. Substrate-strip chips render energy + valence directly.
+`state_snapshot` выставляет `{"autonomous_life": {"energy": x, "valence": y}}`. Слой 1
+выведен из `timewaves.phases()[0]` и уже виден через `clock`. Чипы substrate-strip рендерят
+energy + valence напрямую.
 
-## Task outcome → biology (Igor 2026-05-18 paradigm correction)
+## Исход задачи → биология (парадигма-поправка Игоря 2026-05-18)
 
-After hybrid_think completes:
+После завершения hybrid_think:
 
-- **Positive RPE** (substrate exceeded its own prediction): **nothing
-  is pushed**. Substrate's Hebbian couplings (per-tick) already
-  reinforce the chem co-occurrence pattern that produced this state.
-  Future similar query → couplings replay the basin naturally. No
-  magic `+0.10`.
-- **Negative RPE** (substrate underperformed): for each chem axis,
-  the current state value is `absorb`ed by the corresponding
-  `SuppressionPosterior`. The kernel bank gains weight at this
-  point — anti-attractor force pushes substrate's chem AWAY from
-  this trajectory in future. Substrate learns «эта область даёт
-  плохой исход» structurally, not by magic number.
+- **Положительный RPE** (субстрат превысил собственное предсказание): **ничего не
+  толкается**. Хеббовские связи субстрата (per-tick) уже подкрепили хим-паттерн
+  совстречаемости, породивший это состояние. Будущий похожий запрос → связи воспроизводят
+  бассейн естественно. Без магического `+0.10`.
+- **Отрицательный RPE** (субстрат недоработал): для каждой хим-оси текущее значение
+  состояния `absorb`'ится соответствующим `SuppressionPosterior`. Банк ядер набирает вес в
+  этой точке — анти-аттракторная сила толкает химию субстрата ПРОЧЬ от этой траектории в
+  будущем. Субстрат учит «эта область даёт плохой исход» структурно, не магическим числом.
 
-This was an explicit correction of earlier RPE → chem[0] direct push
-code (`da_bump = rpe × 0.4`). Igor's note: «+0.10 не биологически».
-Substrate's two existing learning mechanisms — Hebbian for what
-worked, anti-attractor posteriors for what didn't — handle outcome
-naturally. No new numbers, no new state. Same with
-`mood_recovery` — surfaces а past memory through the spontaneous
-event pathway; substrate's biology processes it via existing
-ingest / coupling / drift primitives, не через explicit
+Это была явная поправка раннего кода RPE → chem[0] прямой толчок (`da_bump = rpe × 0.4`).
+Заметка Игоря: «+0.10 не биологически». Два существующих механизма обучения субстрата —
+хеббовское для того, что сработало, анти-аттракторные постериоры для того, что нет —
+обрабатывают исход естественно. Без новых чисел, без нового состояния. То же с
+`mood_recovery` — выводит прошлую память через путь спонтанного события; биология субстрата
+обрабатывает её через существующие примитивы ингест / связь / дрейф, не через явный
 `chem[0] += 0.06`.
 
-The closed loop is now:
+Замкнутая петля теперь:
 ```
-failed task → posterior absorbs current state
-            → anti-attractor pushes chem away next time
-            → substrate's drift finds a different trajectory
-            → if it succeeds → Hebbian strengthens new basin
-            → substrate's biology has learned «differently»
-                without any direct push
+провальная задача → постериор впитывает текущее состояние
+                  → анти-аттрактор толкает химию прочь в следующий раз
+                  → дрейф субстрата находит другую траекторию
+                  → если успех → хеббовское укрепляет новый бассейн
+                  → биология субстрата научилась «иначе»
+                      без всякого прямого толчка
 ```
 
-## Why this is paradigm-clean
+## Почему это парадигма-чисто
 
-- **No new classes / managers.** Pure functions in `diffusion_dynamics`
-  + 2 scalar fields on `Substrate`. Composition only.
-- **Single SDE.** Layers 1+2+3 sum into one `baseline_chem` argument к
-  the existing `denoising_step`. No new dynamics, no new force terms.
-- **Push at single bottleneck.** Energy depletion = one line at
-  `LLMGateway.chat` entry. All LLM-driven processes (chat, scout, pump,
-  cognitive_engine, consolidate) go through this. No N-place plumbing.
-- **Persisted across sessions.** Substrate carries energy + valence в
-  the soul file — Igor returns next morning, substrate remembers
-  yesterday's fatigue, mood weather continues.
+- **Без новых классов / менеджеров.** Чистые функции в `diffusion_dynamics` + 2 скалярных
+  поля на `Substrate`. Только композиция.
+- **Единое SDE.** Слои 1+2+3 суммируются в один аргумент `baseline_chem` к существующему
+  `denoising_step`. Без новой динамики, без новых членов-сил.
+- **Толчок в единственном бутылочном горле.** Истощение энергии = одна строка на входе
+  `LLMGateway.chat`. Все LLM-driven процессы (chat, scout, pump, cognitive_engine,
+  consolidate) идут через это. Без N-местной проводки.
+- **Персистится между сессиями.** Субстрат несёт energy + valence в soul-файле — Игорь
+  возвращается следующим утром, субстрат помнит вчерашнюю усталость, погода настроения
+  продолжается.
 
-## Files
+## Файлы
 
-- `core/diffusion_dynamics.py` — Layer 1+2+3 math, all module-level
-  named constants (no magic numbers per
-  `feedback_auto_calibration_pattern`)
-- `core/soul.py` — `Substrate.energy` + `.valence` fields, persistence
+- `core/diffusion_dynamics.py` — math Слоёв 1+2+3, все именованные константы модульного
+  уровня (без магических чисел по `feedback_auto_calibration_pattern`)
+- `core/soul.py` — поля `Substrate.energy` + `.valence`, персистентность
   (`SOUL_VERSION 0.5`)
-- `core/main_loop.py:tick` — composes baseline, updates energy +
-  valence per tick
-- `process/llm_gateway.py:chat` — energy depletion at entry
-- `process/state_snapshot.py:_autonomous_life` — UI surface
+- `core/main_loop.py:tick` — композирует базу, обновляет energy + valence per tick
+- `process/llm_gateway.py:chat` — истощение энергии на входе
+- `process/state_snapshot.py:_autonomous_life` — UI-поверхность
 
-## Not done (deferred к future):
+## Не сделано (отложено на будущее):
 
-- **Activity-spike penalty.** Energy currently linear per LLM call. Could
-  add: bursty activity (5 calls в 10s) costs MORE than evenly spaced (1
-  call per minute). Add when burnout patterns surface in practice.
-- **Valence response к real events.** Currently pure-stochastic. Could
-  add: chat with positive RPE → valence bump; conflict → dip. Defer
-  until activity drives RPE reliably (V1-port territory).
-- **Energy modulates LLM params.** Tired substrate currently still
-  generates same temperature/top_p. Could route through `_last_llm_params`
-  modulation (V1-port #9 path). Defer to behavior verification.
+- **Штраф за спайк активности.** Энергия сейчас линейна на LLM-вызов. Можно добавить:
+  всплесковая активность (5 вызовов за 10с) стоит БОЛЬШЕ, чем равномерно разнесённая (1
+  вызов в минуту). Добавить, когда паттерны выгорания всплывут на практике.
+- **Отклик valence на реальные события.** Сейчас чисто-стохастичен. Можно добавить: чат с
+  положительным RPE → bump valence; конфликт → провал. Отложено, пока активность надёжно не
+  гонит RPE (территория V1-порта).
+- **Энергия модулирует LLM-параметры.** Усталый субстрат сейчас всё ещё генерирует ту же
+  temperature/top_p. Можно прогнать через модуляцию `_last_llm_params` (путь V1-порт #9).
+  Отложено до верификации поведения.
