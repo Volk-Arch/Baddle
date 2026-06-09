@@ -1,5 +1,7 @@
 # Encoders pipeline — text → substrate
 
+> Russian translation: [encoders-pipeline.ru.md](encoders-pipeline.ru.md).
+
 Two distinct text encoders with different jobs. Do not conflate them: one is the
 substrate's own *form* sense (char), one is the *meaning* embedder (semantic).
 
