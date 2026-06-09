@@ -191,5 +191,5 @@ substrate's «completion» of «летом тепло».
   INPUT side (char/embedder, cochlear path, formant synth, 21-d phase slot) +
   measured wave-vs-cosine verdicts («8-d wave = coarse topic hash of the
   embedder», todo-28).
-- [resonance-model.md](resonance-model.md) — overall wave-organism
+- [paradigm.md](paradigm.md) — overall wave-organism
   paradigm (cone / waves / tuning).

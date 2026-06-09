@@ -167,7 +167,7 @@ Each is a structural commitment к «substrate carries value».
   *как думает* субстрат, через линзу владельца, но не перенастраивает его.
 
 Это прямое следствие companion-парадигмы: субстрат — чей-то, а не общий
-накопитель ([autonomy-framing.md](autonomy-framing.md)).
+накопитель ([positioning.md](positioning.md)).
 
 ---
 
@@ -178,7 +178,7 @@ Each is a structural commitment к «substrate carries value».
   exists»)
 - [paradigm.md](paradigm.md) — 3 principles, including «LLM = narrator
   не fabricator»
-- [autonomy-framing.md](autonomy-framing.md) — substrate's metrics =
+- [positioning.md](positioning.md) — substrate's metrics =
   ITS state; companion paradigm
 - [substrate-map.md](substrate-map.md) — pipeline (Human → Wave → LLM → Wave → Human)
 - [substrate-map.md](substrate-map.md) — observable

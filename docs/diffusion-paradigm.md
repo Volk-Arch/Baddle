@@ -131,7 +131,7 @@ distributed. Substrate continues, gradients route around dead unit.
   FEP derivation в subtractive frame. Foundation для P-checks.
 - [paradigm.md § 3 emission](paradigm.md) — substrate-as-emission verb.
   Diffusion makes generation = sampling от kernel store (one mechanism).
-- [autonomy-framing.md](autonomy-framing.md) — companion paradigm.
+- [positioning.md](positioning.md) — companion paradigm.
   Diffusion makes «substrate resists user push» structural, не effortful.
 - [protocol-vs-app.md](protocol-vs-app.md) — «substrate carries value».
   Diffusion enforces structurally — substrate's generative capability

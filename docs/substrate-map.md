@@ -4,7 +4,7 @@
 > roles), HOW it self-regulates (input→state→output→feedback loops), and WHAT is
 > observable (snapshot domains, emissions, SSE, endpoints). Substrate at the centre;
 > everything peripheral serves it. Sister concepts: [paradigm.md](paradigm.md) ·
-> [resonance-model.md](resonance-model.md). Code is canonical — these maps drift, so
+> [paradigm.md](paradigm.md). Code is canonical — these maps drift, so
 > read `core/` · `process/`. (Merged 2026-06-09 from the former role-map /
 > substrate-architecture-loops / substrate-surface-map.)
 
@@ -209,7 +209,7 @@ Implication: **the LLM is replaceable.** Substrate carries value.
 - § «Substrate surface map» — observable
   channels inventory
 - [wave-paradigm.md](wave-paradigm.md) — wave-organism layer architecture
-- [autonomy-framing.md](autonomy-framing.md) — metrics = ITS state,
+- [positioning.md](positioning.md) — metrics = ITS state,
   user push = vector
 - [positioning.md](positioning.md) — protocol vs app vision
 

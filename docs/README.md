@@ -24,11 +24,10 @@ Baddle — непрерывно **живущий** вычислительный 
   хрупкости · спектр организма (6 декад) · assertiveness (ручка характера).
 - **[universe-as-git.md](universe-as-git.md)** — ритм дивергенция↔конвергенция как
   фундамент (collapse = commit).
-- **[autonomy-framing.md](autonomy-framing.md)** — companion-парадигма: метрики
-  описывают субстрат, не пользователя.
-- **[resonance-model.md](resonance-model.md)** · **[wave-paradigm.md](wave-paradigm.md)**
-  · **[wave-engine.md](wave-engine.md)** · **[paradigm.md](paradigm.md)** —
-  резонансный словарь и принципы.
+- **[paradigm.md](paradigm.md)** — принципы Baddle + словарь резонанса (единое
+  поле, конус-резонатор, прогностическая ошибка = разность фаз, ВНС-несущая,
+  нейрохимия-параметры) · **[wave-paradigm.md](wave-paradigm.md)** ·
+  **[wave-engine.md](wave-engine.md)** — companion-парадигма + wave-движок.
 
 ## Теория (FEP / диффузия)
 
@@ -52,7 +51,8 @@ Baddle — непрерывно **живущий** вычислительный 
 
 ## Позиционирование / эссе
 
-- **[positioning.md](positioning.md)** — «огонь и очаг» (AGI vs AHI).
+- **[positioning.md](positioning.md)** — «огонь и очаг» (AGI vs AHI) +
+  companion-framing (метрики описывают субстрат, не пользователя).
 - **[protocol-vs-app.md](protocol-vs-app.md)** — протокол-видение vs app.
 - **[coherence-article.md](coherence-article.md)** — Habr-статья: когерентность ×
   distinctness.
