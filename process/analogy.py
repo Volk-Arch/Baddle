@@ -229,7 +229,12 @@ def explain_by_analogy(
 # its current state, and gently reaches out through it. The user's reply is a
 # normal chat turn — re-engagement IS the recovery (no chem-blend).
 
-_PROBE_COOLDOWN_SEC = 6 * 3600  # at most a few reach-outs a day
+# Reach out again only after ~this much NEW episodic experience has accumulated —
+# felt-time MARKS since the last reach-out (phase_memory snapshots), NOT wall-clock
+# hours. If the user engaged, marks pile up → the substrate can re-engage; if ignored
+# (quiet → few marks under the encoding-density gate) it doesn't pester. The reach-out
+# is paced by what's HAPPENED, not by the clock — felt-time as a driver (Igor 2026-06-09).
+_PROBE_COOLDOWN_MARKS = 40
 
 
 def _probe_pressure_floor(rt: "Runtime") -> float:
@@ -358,10 +363,16 @@ def maybe_probe(rt: "Runtime", lang: str = "ru", force: bool = False) -> str | N
     `force=True` (debug endpoint) bypasses cooldown / assertiveness / defer /
     deficit-level gates — but still needs the LLM and a resonant known node.
     """
-    now = _time.time()
     if not force:
-        if now - float(getattr(rt, "_last_analogy_probe_ts", 0.0)) < _PROBE_COOLDOWN_SEC:
-            return None
+        # Felt-time cooldown (см. _PROBE_COOLDOWN_MARKS) — gate on how much has
+        # HAPPENED since the last reach-out (episodic marks), not on the wall-clock.
+        try:
+            _last = float(getattr(rt, "_last_analogy_probe_loop_ts", 0.0))
+            if (rt.substrate.phase_memory.marks_between(_last, float(rt.loop.ts))
+                    < _PROBE_COOLDOWN_MARKS):
+                return None
+        except Exception:
+            pass
         # Assertiveness — silent → substrate doesn't reach out unprompted.
         try:
             from process.self_goals import VOICE_SILENT, voice_level
@@ -386,7 +397,7 @@ def maybe_probe(rt: "Runtime", lang: str = "ru", force: bool = False) -> str | N
     text = _phrase_probe(rt, kind, fork, lang=lang)
     if not text or not text.strip():
         return None
-    rt._last_analogy_probe_ts = now
+    rt._last_analogy_probe_loop_ts = float(rt.loop.ts)
     try:
         rt._emit_event("analogy_probe", {
             "text": text.strip()[:600],
