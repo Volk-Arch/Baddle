@@ -1,5 +1,7 @@
 # FEP в subtractive frame — формальный вывод
 
+> Russian translation: [fep-subtractive-derivation.ru.md](fep-subtractive-derivation.ru.md).
+
 > **Status:** работа над workstream a в `docs/diffusion-paradigm.md`.
 > Section a.1 (этот документ, начальная версия) — restate FEP в diffusion
 > terms + equivalence proof + identified paradigm differences. Sections
