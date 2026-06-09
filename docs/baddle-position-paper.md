@@ -155,7 +155,12 @@ reset*) ignites: a pacemaker that out-competes the current coherent cluster and
 dissolves it (ignition → interference → re-sync, an emergent three-phase reset). It
 resets the **current working pattern (body coherence)** so a new one can form — and it
 **does not touch the long-term cortical weights**. Cortical input keeps flowing
-throughout.
+throughout. The ignition is a **Hill dose-response** on the NE excess over baseline
+(cooperative receptor binding — half-saturation dose *K*, cooperativity *n*>1), not a
+linear ramp behind a hard threshold: the cooperative toe means ordinary arousal noise
+does not trip a reset while a genuine surprise does. *K* and *n* are physically
+measurable, unlike a sigmoid's parameter-free form — the same honesty principle as the
+rest of the chemistry (a level *is* a dose, a response *is* its binding curve).
 
 This is *orthogonal* to sleep-time synaptic renormalization (Tononi-Cirelli SHY),
 which in `baddle` is a separate, low-arousal channel: homeostatic weight normalization
