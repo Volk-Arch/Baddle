@@ -317,6 +317,14 @@ so that a *behavioral* measurement — not an inspection of the knobs — could 
   *own* running distribution, so an identical input is surprising to a cold substrate and
   unremarkable to a saturated one. *Refuted if* responses are invariant to the substrate's
   own history.
+- **Felt duration is episodic, not chronometric.** The observer encodes a snapshot only when
+  the wave state has moved on (novelty / a context boundary), so recall density tracks how
+  much *happened*, not wall-clock time — a monotonous hour leaves fewer distinct traces than
+  an eventful minute and compresses in retrospect (the VTA-dopamine encoding-density account
+  of subjective time dilation). Continuity is unbroken: the slow felt-sense carries *state*
+  across the thinly-encoded stretch while the hippocampus carries *events*. *Refuted if* the
+  density of distinct traces over a past interval tracks its objective duration rather than
+  its event-density — a boring hour laying down as many traces as a busy one.
 
 These are the claims worth a dataset. None asserts task-benchmark superiority (§8); each
 asserts that the *phenomenology* follows from the physics.
