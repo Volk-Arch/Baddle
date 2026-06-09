@@ -3,8 +3,8 @@
 > The structural map of V2 Baddle in one place: WHO does what (pipeline + component
 > roles), HOW it self-regulates (input→state→output→feedback loops), and WHAT is
 > observable (snapshot domains, emissions, SSE, endpoints). Substrate at the centre;
-> everything peripheral serves it. Sister concepts: [paradigm.md](paradigm.md) ·
-> [paradigm.md](paradigm.md). Code is canonical — these maps drift, so
+> everything peripheral serves it. Sister concept: [paradigm.md](paradigm.md)
+> (principles + resonance vocabulary). Code is canonical — these maps drift, so
 > read `core/` · `process/`. (Merged 2026-06-09 from the former role-map /
 > substrate-architecture-loops / substrate-surface-map.)
 
