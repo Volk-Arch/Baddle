@@ -47,8 +47,8 @@ Baddle — непрерывно **живущий** вычислительный 
 - **[substrate-surface-map.md](substrate-surface-map.md)** — наблюдаемые каналы
   субстрата (домены snapshot, эмиссии, SSE, endpoints).
 - **[wave-recall-flow.md](wave-recall-flow.md)** — трасса реплики через wave-recall.
-- **[encoders-pipeline.md](encoders-pipeline.md)** · **[text-phoneme-channel.md](text-phoneme-channel.md)**
-  — кодировщики (форма vs семантика; фонемный/аудио канал).
+- **[encoders-pipeline.md](encoders-pipeline.md)** — кодировщики (форма vs
+  семантика) + фонемный кортикальный канал (текст + аудио → улитка).
 - **[substrate-autonomous-life.md](substrate-autonomous-life.md)** — автономный дрейф
   химии без пользователя.
 

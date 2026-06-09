@@ -2,8 +2,8 @@
 
 Full trace of one chat message through substrate's wave-only path:
 ingestion → storage → retrieval → composed reply → spoken output.
-Companion to [text-phoneme-channel.md](text-phoneme-channel.md) (which
-describes the cortical-input side); this one focuses on the recall side
+Companion to [encoders-pipeline.md](encoders-pipeline.md) § Phonemic cortical
+channel (which describes the cortical-input side); this one focuses on the recall side
 that gives substrate its «answer».
 
 ## Nine-step pipeline
@@ -187,10 +187,9 @@ substrate's «completion» of «летом тепло».
 
 ## Related docs
 
-- [text-phoneme-channel.md](text-phoneme-channel.md) — substrate's
-  cortical INPUT side (cochlear path, formant synth, 21-d phase slot).
-- [encoders-pipeline.md](encoders-pipeline.md) — measured verdicts on
-  wave-vs-cosine for text and audio; the «8-d wave is a coarse topic
-  hash of the embedder» finding from todo-28.
+- [encoders-pipeline.md](encoders-pipeline.md) — the encoders + the cortical
+  INPUT side (char/embedder, cochlear path, formant synth, 21-d phase slot) +
+  measured wave-vs-cosine verdicts («8-d wave = coarse topic hash of the
+  embedder», todo-28).
 - [resonance-model.md](resonance-model.md) — overall wave-organism
   paradigm (cone / waves / tuning).
