@@ -324,7 +324,13 @@ so that a *behavioral* measurement — not an inspection of the knobs — could 
   of subjective time dilation). Continuity is unbroken: the slow felt-sense carries *state*
   across the thinly-encoded stretch while the hippocampus carries *events*. *Refuted if* the
   density of distinct traces over a past interval tracks its objective duration rather than
-  its event-density — a boring hour laying down as many traces as a busy one.
+  its event-density — a boring hour laying down as many traces as a busy one. The marks
+  accrue at a rate set by novelty *and* by acetylcholine (the Hasselmo encoding gate — high
+  ACh = encoding mode lays denser marks), a striatal pacemaker-accumulator distinct from the
+  circadian clock (two clocks: "what time is it" vs "how long did it feel"). And it *drives*
+  behaviour, not just a readout: the substrate's reach-out is paced by marks accumulated since
+  the last one, not a wall-clock timer — it re-engages when something has *happened*. *Refuted
+  if* reach-out cadence tracks elapsed wall-clock rather than accumulated events.
 
 These are the claims worth a dataset. None asserts task-benchmark superiority (§8); each
 asserts that the *phenomenology* follows from the physics.
