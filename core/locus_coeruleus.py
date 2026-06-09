@@ -10,9 +10,10 @@ coherence pattern.
 Architecture:
   - `hub_phases` — N independent slow oscillators (~10× slower than body
     Kuramoto ω). Asleep, they drift silently.
-  - **Amplitude IS NE deviation от baseline** (`chem[2] − 0.5`). No separate
-    `hub_amplitude` scalar — paradigm-clean: substrate's chem state IS the
-    behaviour controller. Hub becomes audible когда surprise spikes NE.
+  - **Amplitude IS a Hill dose-response on NE excess** (`chem[2] − 0.5`). No
+    separate `hub_amplitude` scalar — paradigm-clean: substrate's chem state IS
+    the behaviour controller. Hub ignites cooperatively (Hill n>1) когда surprise
+    spikes NE above baseline — receptor-honest, not a linear ramp + hard cutoff.
   - Decay через existing chem mean-reversion (γ=0.5 → ~2s back к baseline).
     No new decay mechanism.
   - Forcing added к Kuramoto coupling term в `phase_dynamics.step` —
@@ -46,9 +47,35 @@ NE_AXIS: int = 2
 # excess above this drives forcing.
 NE_BASELINE: float = 0.5
 
-# Forcing kick-in threshold — below this NE excess, hub does nothing
-# (silent при normal arousal noise). Above → forcing scales linearly.
+# Display-only «hub active» cutoff — the UI shows the hub as firing when its
+# Hill amplitude exceeds this (process/state_snapshot.hub_active). NOT a
+# behavioural gate anymore: the old hard `amp < FORCING_NE_THRESHOLD → silent`
+# switch is replaced by the Hill toe (smooth cooperative onset) — see `hill`.
 FORCING_NE_THRESHOLD: float = 0.05
+
+# NE→forcing dose-response — the Hill equation (cooperative ligand binding,
+# Hill 1910): the biologically literal form of a chem level driving a saturating
+# response. Replaces the old `excess*2` linear scale + the hard threshold gate
+# (two magic constants) with K,n that carry physical meaning — K = NE excess at
+# half-max forcing, n = cooperativity of the LC ignition (the Bouret-Sara network
+# reset is a switch-like cooperative burst, not a linear ramp). Both measurable.
+NE_FORCING_K: float = 0.25      # half-max forcing at chem[2] ≈ 0.75
+NE_FORCING_N: float = 2.5       # Hill coefficient (>1 = cooperative / sigmoidal)
+
+
+def hill(x: float, k: float, n: float) -> float:
+    """Hill equation  xⁿ / (Kⁿ + xⁿ) ∈ [0, 1] — cooperative dose→response.
+
+    A «dose» is non-negative → x is clamped к ≥0 (here NE *excess* over baseline;
+    reduced NE doesn't drive forcing). n=1 → Michaelis-Menten hyperbola, n→∞ →
+    step at K. One primitive with physical parameters (K half-saturation, n
+    cooperativity) — vs a sigmoid's parameter-free math form.
+    """
+    x = max(0.0, float(x))
+    if x <= 0.0:
+        return 0.0
+    xn = x ** float(n)
+    return float(xn / (float(k) ** float(n) + xn))
 
 # Hub frequency range. Body Kuramoto ω ~ N(0, 1/√(2π)) ≈ 0.4 rad/s typical
 # magnitude; hubs at 0.02-0.06 rad/s are ~10× slower (theta-vs-gamma
@@ -109,13 +136,15 @@ class LocusCoeruleus:
         ) % (2.0 * np.pi)
 
     def amplitude(self, chem: np.ndarray) -> float:
-        """Hub amplitude derives от NE deviation от baseline. Clamped [0, 1].
+        """Hub amplitude = a Hill dose-response on NE excess over baseline ∈ [0,1].
 
-        chem[2] = 0.5 → 0. chem[2] = 1.0 → 1.0. chem[2] < 0.5 → 0
-        (decreased NE doesn't drive forcing — only excess).
+        chem[2] ≤ 0.5 → 0 (decreased / normal NE doesn't drive forcing — only
+        excess). Above baseline the excess drives a cooperative (Hill) rise toward
+        1, half-max at excess = NE_FORCING_K (chem[2] ≈ 0.75). Receptor-honest:
+        LC ignition is cooperative binding, not the old linear `excess*2` + cutoff.
         """
         excess = float(chem[NE_AXIS]) - NE_BASELINE
-        return float(max(0.0, min(1.0, excess * 2.0)))
+        return hill(excess, NE_FORCING_K, NE_FORCING_N)
 
     def forcing(
         self, body_phases: np.ndarray, chem: np.ndarray,
@@ -130,7 +159,7 @@ class LocusCoeruleus:
         interference with body's own coupling emerges from the difference.
         """
         amp = self.amplitude(chem)
-        if amp < FORCING_NE_THRESHOLD:
+        if amp <= 0.0:                      # no NE excess → hub silent (Hill toe → 0)
             return None
         body = np.asarray(body_phases, dtype=float)
         diff = self.hub_phases[None, :] - body[:, None]  # (n_body, n_hubs)
