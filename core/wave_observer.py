@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from .phase_dynamics import kuramoto_order_parameter
-from .phase_memory import PhaseMemory
+from .phase_memory import PhaseMemory, circular_similarity
 
 
 @dataclass
@@ -25,6 +25,17 @@ class WaveEvent:
     ts: float
     coherence: float
     context: dict = field(default_factory=dict)
+
+
+# Encoding density follows novelty, not a fixed cadence (the DA-novelty / event-
+# boundary mechanism — VTA dopamine at context shifts → denser encoding → richer,
+# «longer» retrospective memory): the observer records a snapshot only once the
+# wave state has decorrelated from the last one it stored by more than this. A
+# NORMALISED similarity granularity (circular_similarity ∈ [0,1], substrate-
+# agnostic — not a raw-value floor), so density scales with change-rate for free:
+# monotony decorrelates slowly → sparse encoding; change / surprise → dense. Also
+# stops the redundant near-duplicate snaps that used to flood the recall top-K.
+ENCODE_SIM_BAR: float = 0.93
 
 
 class WaveObserver:
@@ -54,6 +65,9 @@ class WaveObserver:
         self.record_to_memory = record_to_memory
         self._coh_history: list[float] = []
         self._consecutive_focus: int = 0
+        # Last snapshot actually written к memory — novelty-gated recording
+        # compares against it (см. ENCODE_SIM_BAR). Transient (rebuilds on run).
+        self._last_recorded_phases: np.ndarray | None = None
 
     def observe(
         self,
@@ -116,9 +130,16 @@ class WaveObserver:
                     },
                 ))
 
-        # Record current snapshot (after recall check)
+        # Record current snapshot (after recall check) — but only when it's a NEW
+        # context, not every tick: encoding density follows novelty (ENCODE_SIM_BAR).
+        # Monotony → state stays similar к the last stored snap → skipped (sparse);
+        # change / surprise → decorrelates past the bar → stored (dense).
         if self.memory is not None and self.record_to_memory:
-            self.memory.add(phases, ts, ctx)
+            if (self._last_recorded_phases is None
+                    or circular_similarity(phases, self._last_recorded_phases)
+                    < ENCODE_SIM_BAR):
+                self.memory.add(phases, ts, ctx)
+                self._last_recorded_phases = np.asarray(phases, dtype=float).copy()
 
         # Update coh history
         self._coh_history.append(coh)
