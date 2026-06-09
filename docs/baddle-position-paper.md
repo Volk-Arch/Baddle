@@ -2,6 +2,8 @@
 
 ### A System-Architecture / Position Paper
 
+> Russian translation: [baddle-position-paper.ru.md](baddle-position-paper.ru.md).
+
 **Thesis.** In today's agent stacks the Large Language Model *is* the agent: a brain
 in a vat, switched on per request and off again, with no continuity, no body, no
 inertia, no internal weather. We argue the inverse. **Language (System 2) is not the
