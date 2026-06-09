@@ -316,6 +316,12 @@ def make_default_posteriors() -> dict:
     """
     from .state_vector import CHEM_AXES, AUX_AXES
     from .suppression_posterior import SuppressionPosterior
+    # ⚠ Footgun: the aux posteriors («valence»/«agency») live in the SENSOR domain
+    # — median-person sentiment normalised к [0,1], prior centre 0.5, observations
+    # clamped к [0,1] (`normalise_sensor_value`). They are NOT the substrate's FELT
+    # aux (`state.aux[0]` ∈ [−1,1], governed by felt_sense): same name, DIFFERENT
+    # subsystem (user-input estimate vs substrate self-state). Don't «fix» the [0,1]
+    # scale to match aux — they're deliberately separate (cf. the three coherences).
     return {
         name: SuppressionPosterior.from_prior(name)
         for name in CHEM_AXES + AUX_AXES

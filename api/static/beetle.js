@@ -75,7 +75,7 @@
     if (!a) return { named: 'stable', hue: '#3b82f6', val: 0, aro: 0, aro01: .5, coh: .6, burnout: 0, hrHz: 1, brHz: .18 };
     const named = a.targetNamedState || 'stable';
     const chem = a.curChem || [.5, .5, .5, .5, .5];
-    const aux = a.curAux || [.5, .5, 0];
+    const aux = a.curAux || [0, 0, 0];   // valence/agency neutral = 0 (∈[-1,1])
     const hue = (typeof STATE_COLORS !== 'undefined' && STATE_COLORS[named]) || '#3b82f6';
     const aro01 = clamp01(((chem[2] ?? .5) - 0.05) / 1.40);
     return {
