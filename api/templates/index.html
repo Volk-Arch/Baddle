@@ -1325,6 +1325,15 @@
             </div>
           </div>
           <div class="settings-section">
+            <h3 style="margin:0 0 6px">Сессии</h3>
+            <p class="muted" style="font-size:12px;margin:0 0 8px">переключение сохранённого состояния на лету, без рестарта. «Загрузить» делает bundle активным — туда же пишет автосейв. «Сохранить как» — именованный снимок текущего состояния.</p>
+            <div id="session-list" class="session-list" style="display:flex;flex-direction:column;gap:4px"></div>
+            <div style="display:flex;gap:6px;margin-top:8px">
+              <input id="session-name" type="text" placeholder="имя новой сессии" style="flex:1;min-width:0">
+              <button id="session-saveas-btn" class="util-btn" type="button" title="Сохранить текущее состояние в новый bundle">Сохранить как</button>
+            </div>
+          </div>
+          <div class="settings-section">
             <h3 style="margin:0 0 6px">Характер</h3>
             <label style="display:flex;align-items:center;gap:8px">Напористость
               <input id="cfg-assertiveness" type="range" min="0" max="1" step="0.05" value="0.5" style="flex:1">

@@ -217,6 +217,11 @@ class PersistenceMixin:
             return {"ok": False, "error": "file not found", "path": str(target)}
         try:
             self._load_from_file(target)
+            # Loading an EXPLICIT bundle switches the active session — subsequent
+            # saves / auto-save persist to it (the UI session-switcher relies on
+            # this). A default-path load (path=None) leaves data_path as-is.
+            if path is not None:
+                self.data_path = target
             return {
                 "ok": True,
                 "path": str(target),
@@ -286,10 +291,28 @@ class PersistenceMixin:
         exists = path.exists()
         bytes_on_disk = path.stat().st_size if exists else 0
         now = _time.time()
+        # Available session bundles in the data dir — the UI session-switcher
+        # lists these (load / save-as reuse /api/load + /api/save, no restart).
+        # runtime_config.json is app settings, not a substrate bundle — skip it.
+        active_resolved = str(path.resolve())
+        bundles: list[dict[str, Any]] = []
+        try:
+            for f in sorted(path.parent.glob("*.json")):
+                if f.name == "runtime_config.json":
+                    continue
+                bundles.append({
+                    "name": f.stem,
+                    "path": str(f),
+                    "bytes": f.stat().st_size,
+                    "active": str(f.resolve()) == active_resolved,
+                })
+        except Exception:
+            bundles = []
         return {
             "path": str(path),
             "exists": exists,
             "bytes": bytes_on_disk,
+            "bundles": bundles,
             "last_save_ts": self._last_save_ts,
             "last_save_age_seconds": (
                 now - self._last_save_ts if self._last_save_ts else None

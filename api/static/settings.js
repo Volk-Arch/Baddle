@@ -200,6 +200,7 @@ async function refreshSaveStatus() {
   try {
     const r = await fetch('/api/persistence');
     const d = await r.json();
+    renderSessions(d);
     btn.classList.remove('is-saving', 'is-saved', 'is-error', 'is-dirty');
     if (d.last_error) {
       btn.classList.add('is-error');
@@ -259,6 +260,85 @@ async function saveSoul() {
     btn.title = 'Ошибка: ' + e.message;
   }
 }
+
+// ── Session switcher (Igor 2026-06-09) — hot-swap saved bundles via the
+// existing /api/load + /api/save (no process restart). «Загрузить» switches the
+// active session (data_path follows the loaded bundle); «Сохранить как» is a
+// named snapshot of the current state. Encoder stays a launch-time choice.
+let _sessionDir = '';
+function _dirOf(p) { return (p || '').replace(/[^/\\]+$/, ''); }
+
+function renderSessions(d) {
+  const wrap = document.getElementById('session-list');
+  if (!wrap) return;
+  _sessionDir = _dirOf(d && d.path);
+  const bundles = (d && d.bundles) || [];
+  wrap.innerHTML = '';
+  if (!bundles.length) {
+    wrap.innerHTML = '<span class="muted" style="font-size:12px">нет сохранённых сессий</span>';
+    return;
+  }
+  bundles.forEach(b => {
+    const kb = Math.round((b.bytes || 0) / 1024);
+    const row = document.createElement('div');
+    row.style.cssText =
+      'display:flex;align-items:center;justify-content:space-between;gap:8px;' +
+      'padding:6px 8px;border-radius:8px;border:1px solid var(--border);' +
+      (b.active ? 'background:var(--bg-elev);border-color:var(--accent)' : '');
+    const name = document.createElement('span');
+    name.style.cssText = 'font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+    name.textContent = b.active ? `${b.name} · активна` : b.name;
+    name.title = `${b.path} (${kb} КБ)`;
+    const btn = document.createElement('button');
+    btn.className = 'util-btn';
+    btn.type = 'button';
+    btn.style.flexShrink = '0';
+    btn.textContent = b.active ? `${kb}кб` : 'Загрузить';
+    btn.disabled = !!b.active;
+    if (!b.active) btn.addEventListener('click', () => loadSession(b.path, b.name));
+    row.appendChild(name);
+    row.appendChild(btn);
+    wrap.appendChild(row);
+  });
+}
+
+async function loadSession(path, name) {
+  if (!confirm(`Загрузить сессию «${name}»?\nНесохранённое текущее состояние будет заменено.`)) return;
+  try {
+    const r = await fetch('/api/load', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path }),
+    });
+    const d = await r.json();
+    if (d && d.ok) { refreshSaveStatus(); }
+    else alert('Не удалось загрузить: ' + ((d && d.error) || 'unknown'));
+  } catch (e) { alert('Ошибка загрузки: ' + e.message); }
+}
+
+async function saveAsSession() {
+  const inp = document.getElementById('session-name');
+  let name = ((inp && inp.value) || '').trim().replace(/\.json$/i, '');
+  name = name.replace(/[^\wА-Яа-яЁё \-]+/g, '').replace(/\s+/g, '_');
+  if (!name) { alert('Введи имя сессии'); return; }
+  try {
+    const r = await fetch('/api/save', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: _sessionDir + name + '.json' }),
+    });
+    const d = await r.json();
+    if (d && d.ok) { if (inp) inp.value = ''; refreshSaveStatus(); }
+    else alert('Не удалось сохранить: ' + ((d && d.error) || 'unknown'));
+  } catch (e) { alert('Ошибка: ' + e.message); }
+}
+
+(function initSessionSaveAs() {
+  const b = document.getElementById('session-saveas-btn');
+  if (b) b.addEventListener('click', saveAsSession);
+  const inp = document.getElementById('session-name');
+  if (inp) inp.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); saveAsSession(); }
+  });
+})();
 
 async function saveConfig() {
   const data = {

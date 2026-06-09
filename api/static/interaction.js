@@ -491,6 +491,9 @@ document.querySelectorAll('[data-settings-open]').forEach(btn => {
     const m = document.getElementById(id);
     if (!m) return;
     m.removeAttribute('hidden');
+    if (id === 'settings-state-modal' && typeof refreshSaveStatus === 'function') {
+      refreshSaveStatus();   // populate the session list fresh on open
+    }
     if (id === 'settings-llm-modal') {
       // Auto-populate the model + embedder dropdowns from the live server so the
       // user can actually pick one (Igor п3/п4) — they were empty until «Load»
