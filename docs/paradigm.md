@@ -1,158 +1,134 @@
-# Baddle paradigm — 3 принципа, формирующих архитектуру
+# Парадигма Baddle — 3 принципа, формирующих архитектуру
 
-> Reference doc. Extracted от `planning/roadmap.md` 2026-05-15 — это
-> **принципы, не roadmap action items**. Sister к
-> architecture-rules.md (10 правил «как
-> делать»); this doc — «что substrate такое + что мы измеряем + как он
-> говорит».
+> Reference-док. Извлечён из `planning/roadmap.md` 2026-05-15 — это **принципы, не
+> roadmap action items**. Сестра к architecture-rules.md (10 правил «как делать»); этот
+> док — «что субстрат такое + что мы измеряем + как он говорит».
 >
-> Three sections — `Prime directive` (что измеряется), `Unifying
-> principle` (структура — substrate as single source), `Emission`
-> (substrate's outward voice — 4-й глагол).
+> Три секции — `Прайм-директива` (что измеряется), `Объединяющий принцип` (структура —
+> субстрат как единый источник), `Эмиссия` (исходящий голос субстрата — 4-й глагол).
 
 ---
 
 # 🎯 Прайм-директива
 
-`sync_error = d(model_prediction, user_action)` ≈ free energy F at equilibrium.
+`sync_error = d(model_prediction, user_action)` ≈ свободная энергия F в равновесии.
 
 ## Принципы
 
-1. **Параметр с теоретической основой не выходит на переговоры** —
-   Friston / Hopfield / нейрохимия остаётся, калибруется.
-2. **Substrate должен быть видим, не только метрики** — каждое feature
-   имеет observable channel. См.
-   [substrate-map.md](substrate-map.md) для inventory.
-3. **LLM = self-narrator от substrate state, не assistant playing role**
-   (2026-05-18 paradigm correction). Substrate's system prompt is
-   first-person self-description («это самоописание — твоё текущее
-   состояние...»), не «You are Baddle, a companion». Substrate's
-   tone, темп, формулировки emerge от its chem state (5HT/DA/NE/GABA
-   tokens + DA × 5HT profile label в context) — не от роли.
-4. **User-state vs substrate-state strict separation** (2026-05-18).
-   capacity_pressure / focus_residue / system2_pressure — USER's
-   exhaustion (gates user tasks). Substrate's autonomic activity
-   (scout / pump / REM / wave-event probes / introspection / mood-
-   recovery) does NOT bump user metrics — tracked via Layer 2 energy
-   reservoir instead. Substrate's внутреннее ≠ пользователя нагрузка.
-5. **No magic chem numbers** — substrate's biology learns through
-   existing primitives (Hebbian couplings on success, anti-attractor
-   posteriors on failure). Magic `chem[0] += 0.10` style pushes were
-   paradigm-wrong; removed 2026-05-18. Closed feedback loop emerges
-   от dynamics alone. См. [substrate-autonomous-life.md](substrate-autonomous-life.md)
-   § «Task outcome → biology».
+1. **Параметр с теоретической основой не выходит на переговоры** — Friston / Hopfield /
+   нейрохимия остаётся, калибруется.
+2. **Субстрат должен быть видим, не только метрики** — у каждой фичи есть наблюдаемый
+   канал. См. [substrate-map.md](substrate-map.md) для инвентаря.
+3. **LLM = само-нарратор от состояния субстрата, не ассистент, играющий роль**
+   (парадигма-поправка 2026-05-18). Системный промпт субстрата — самоописание от первого
+   лица («это самоописание — твоё текущее состояние...»), не «Ты Baddle, компаньон». Тон,
+   темп, формулировки субстрата эмерджируют из его хим-состояния (токены 5HT/DA/NE/GABA +
+   ярлык профиля DA × 5HT в контексте) — не из роли.
+4. **Строгое разделение состояния-пользователя vs состояния-субстрата** (2026-05-18).
+   capacity_pressure / focus_residue / system2_pressure — истощение ПОЛЬЗОВАТЕЛЯ (гейтит
+   задачи пользователя). Автономная активность субстрата (scout / pump / REM /
+   wave-event-пробы / introspection / mood-recovery) НЕ двигает метрики пользователя —
+   отслеживается через резервуар энергии Слоя 2. Внутреннее субстрата ≠ нагрузка
+   пользователя.
+5. **Никаких магических хим-чисел** — биология субстрата учится через существующие
+   примитивы (хеббовские связи на успех, анти-аттракторные постериоры на провал). Толчки
+   в стиле магического `chem[0] += 0.10` были парадигма-неверны; убраны 2026-05-18.
+   Замкнутая петля обратной связи эмерджирует из одной динамики. См.
+   [substrate-autonomous-life.md](substrate-autonomous-life.md) § «Исход задачи → биология».
 
 ---
 
-# Unifying principle — substrate as single source
+# Объединяющий принцип — субстрат как единый источник
 
-Emerged from the Habr-articles discussion. Reframes notes #1
-(holographic), #3 (unified metrics), #5 (metrics tree) and part of #4
-(logic audit) into **one direction.**
+Возник из обсуждения Habr-статей. Переформулирует заметки #1 (голографическая), #3
+(унифицированные метрики), #5 (дерево метрик) и часть #4 (logic-аудит) в **одно
+направление.**
 
-**The principle.** There is one thing — the substrate. Everything else
-relates to it exactly two ways:
+**Принцип.** Есть одна вещь — субстрат. Всё остальное относится к нему ровно двумя
+способами:
 
-- **Projection** — every user-facing metric is `f(state)`.
-  `core/projections.py` already proves it (`named_state`, `capacity`,
-  `sync_regime`, `balance`, `q_factor` … all pure projections;
-  `project(domain)` is the unified entry).
-- **Stamp** — every artifact the substrate emits (graph node, draft,
-  response, briefing) carries `phases_at_creation` — a compressed
-  imprint of the substrate-at-creation. This *is* the «holographic
-  principle» от the technotropic Habr article — Baddle already has it
-  via the phase signature; no need to chase the article's literal
-  fractal-code version (overkill).
+- **Проекция** — каждая user-facing метрика есть `f(state)`. `core/projections.py` это уже
+  доказывает (`named_state`, `capacity`, `sync_regime`, `balance`, `q_factor` … все чистые
+  проекции; `project(domain)` — унифицированный вход).
+- **Штамп** — каждый артефакт, который эмиттит субстрат (узел графа, черновик, ответ,
+  брифинг), несёт `phases_at_creation` — сжатый отпечаток субстрата-в-момент-создания. Это
+  *и есть* «голографический принцип» из технотропной Habr-статьи — у Baddle он уже есть
+  через фазовую сигнатуру; не нужно гнаться за буквальной фрактал-код версией статьи
+  (оверкилл).
 
-It is currently **true but enforced by convention, not construction.**
-Two structural moves make it real — both are *simplifications* (less
-hand-code, more structure):
+Сейчас это **истинно, но обеспечено конвенцией, не конструкцией.** Два структурных хода
+делают это реальным — оба *упрощения* (меньше ручного кода, больше структуры):
 
-1. **`state_snapshot()` from a projection registry.** ✅ done 2026-05-15
-   (`771af05`). `process.state_snapshot` walks 16 `DOMAINS` functions.
-   Currently flat output для UI back-compat; future move (nested
-   `{domain: {...}}` shape) → **metrics tree falls out** of the domain
-   structure made visible.
-2. **Rich phase-stamp automatic at `add_node`.** ✅ done 2026-05-15
-   (`1fe07df`). `ActionGraph.phase_stamper` callback (wired by Runtime)
-   attaches `{phases_at_creation, phases_ts, sync_regime, pattern_health}`
-   к every new node at creation. 10 per-call-site `_tag_node_phases`
-   calls dropped (chat / scout / pump / collapse / REM / idea_pool /
-   commit_draft) — обсолетны. Каждый artifact is now a core-sample by
-   construction — the holographic principle enforced без caller
-   cooperation.
+1. **`state_snapshot()` из реестра проекций.** ✅ сделано 2026-05-15 (`771af05`).
+   `process.state_snapshot` обходит 16 функций `DOMAINS`. Сейчас плоский вывод для UI
+   back-compat; будущий ход (вложенная форма `{domain: {...}}`) → **дерево метрик
+   выпадает** из доменной структуры, сделанной видимой.
+2. **Богатый phase-штамп автоматически при `add_node`.** ✅ сделано 2026-05-15
+   (`1fe07df`). Callback `ActionGraph.phase_stamper` (подключён Runtime) прикрепляет
+   `{phases_at_creation, phases_ts, sync_regime, pattern_health}` к каждому новому узлу при
+   создании. 10 per-call-site вызовов `_tag_node_phases` убраны (chat / scout / pump /
+   collapse / REM / idea_pool / commit_draft) — обсолетны. Каждый артефакт теперь
+   core-sample по построению — голографический принцип обеспечен без кооперации вызывающего.
 
-**The thin verb — `emit`.** Of the four verbs (perturb → evolve →
-project → emit), `emit` is the one that needs *developing*, not just
-enforcing — see § **Emission** below.
+**Тонкий глагол — `emit`.** Из четырёх глаголов (perturb → evolve → project → emit) `emit`
+— тот, что нуждается в *развитии*, не только в обеспечении — см. § **Эмиссия** ниже.
 
 ---
 
-# Emission — the substrate's outward voice
+# Эмиссия — исходящий голос субстрата
 
-**Status: ✅ shipped 2026-05-15** — `Runtime.emissions` +
-`/api/emissions` + `#chat-thread` в Assistant tab. Salience gating по
-sync_regime (FLOW 0.05 floor → PROTECT 0.25). Detail в
-[substrate-map.md § surfaces](substrate-map.md) (9 emission
-kinds inventoried). The paradigm explanation here = **reference,
-не open action items**.
+**Статус: ✅ отгружено 2026-05-15** — `Runtime.emissions` + `/api/emissions` +
+`#chat-thread` во вкладке Ассистент. Гейтинг салиентности по sync_regime (FLOW пол 0.05 →
+PROTECT 0.25). Детали в [substrate-map.md § surfaces](substrate-map.md) (9 видов эмиссий
+инвентаризированы). Объяснение парадигмы здесь = **reference, не открытые action items**.
 
 ---
 
-The 4th verb (perturb → evolve → project → **emit**) — and the one that
-needs *developing*, not just enforcing. It is also, per the «why would
-a user return» discussion, **the product surface that creates the
-return loop**: «what it did while you were away» *is* the emission feed.
+4-й глагол (perturb → evolve → project → **emit**) — и тот, что нуждается в *развитии*, не
+только в обеспечении. Это также, по обсуждению «зачем пользователю возвращаться»,
+**продуктовая поверхность, создающая петлю возврата**: «что оно делало, пока тебя не было»
+*и есть* лента эмиссий.
 
-**Previously scattered.** Baddle was already emitting — biological-
-antenna observations, scout/pump graph nodes, spontaneous z-score
-recall, REM emotional/creative output, intent-router + antenna
-workspace drafts, the morning briefing. But every emitter had its own
-surfacing path: no single emission channel, no shared salience, no
-«since you were last here» cursor. Emissions scrolled by as SSE events
-or landed в disparate buffers.
+**Раньше разбросано.** Baddle уже эмиттил — наблюдения биологической антенны, scout/pump
+узлы графа, спонтанный z-score recall, эмоциональный/creative выход REM, черновики
+workspace от intent-router + antenna, утренний брифинг. Но у каждого эмиттера был свой путь
+поверхности: ни единого канала эмиссий, ни общей салиентности, ни курсора «с тех пор как ты
+был здесь». Эмиссии прокручивались как SSE-события или приземлялись в разрозненные буферы.
 
-**Anti-bloat shape — a view, not a subsystem.** Per the unifying
-principle, emission-as-first-class is NOT a new store — it's a
-*composition over what already emits*:
+**Анти-bloat форма — вид, не подсистема.** По объединяющему принципу, эмиссия-как-
+первоклассная — НЕ новое хранилище, это *композиция над тем, что уже эмиттит*:
 
-- **Unified `emissions()` view** — one query over the existing emitters
-  (graph nodes by kind + antenna buffer + spontaneous), returning a
-  ranked feed.
-- **Salience** — curated, not dumped. Gated by substrate state (PROTECT
-  emits less; high `pattern_health` surfaces more) — the antenna's
-  1/hour throttle, generalised.
-- **Last-seen cursor** — so «what's new since you were here» works
-  (client-side localStorage cursor; the endpoint is stateless).
-- **Front page = the emission feed.** The UI redo's first screen for
-  a returning user *is* this — not the chat box. Chat-thread bubble
-  layout (2026-05-15) splices emissions interspersed by ts с user/
-  baddle turns.
+- **Унифицированный вид `emissions()`** — один запрос над существующими эмиттерами (узлы
+  графа по виду + буфер antenna + spontaneous), возвращающий ранжированную ленту.
+- **Салиентность** — курируется, не сваливается. Гейтится состоянием субстрата (PROTECT
+  эмиттит меньше; высокий `pattern_health` выводит больше) — троттл antenna 1/час,
+  обобщённый.
+- **Курсор last-seen** — чтобы «что нового с тех пор как ты был здесь» работало
+  (client-side localStorage курсор; эндпоинт stateless).
+- **Главная страница = лента эмиссий.** Первый экран UI-редо для возвращающегося
+  пользователя *и есть* это — не чат-бокс. Раскладка пузырей чат-треда (2026-05-15)
+  вплетает эмиссии, перемежая по ts с репликами user/baddle.
 
-**Composes with the rest.** The rich stamp (Unifying principle, move 2)
-is the foundation — once every emitted artifact carries
-`{phases, regime, health}`, the feed becomes queryable + rankable
-(`find_resonant` over emissions = «show me what resonates с my state
-right now»). It unifies candidate J (cultivated ideas are emissions),
-the antenna, spontaneous recall, the briefing — into one outgoing voice.
+**Композируется с остальным.** Богатый штамп (Объединяющий принцип, ход 2) — фундамент:
+как только каждый эмитнутый артефакт несёт `{phases, regime, health}`, лента становится
+запрашиваемой + ранжируемой (`find_resonant` над эмиссиями = «покажи, что резонирует с моим
+состоянием прямо сейчас»). Это унифицирует кандидата J (культивированные идеи — эмиссии),
+antenna, спонтанный recall, брифинг — в один исходящий голос.
 
-**Reactive vs proactive.** A chat reply is *reactive* emission
-(perturb → … → emit-in-reply). The return loop is fed by *proactive*
-emission — the substrate speaking unprompted. Keep the distinction:
-the feed is the proactive channel.
+**Реактивная vs проактивная.** Ответ в чате — *реактивная* эмиссия (perturb → … →
+emit-in-reply). Петля возврата питается *проактивной* эмиссией — субстрат говорит
+непрошено. Держи различие: лента — это проактивный канал.
 
 ---
 
-## Related docs
+## Связанные доки
 
-- [substrate-map.md](substrate-map.md) — observable
-  channels inventory (что surfaces где)
-  обзор
-- [wave-paradigm.md](wave-paradigm.md) — wave-organism paradigm detail
-  (companion-vs-mirror, single-resonator, anti-attractor)
+- [substrate-map.md](substrate-map.md) — инвентарь наблюдаемых каналов (что всплывает где)
+- [wave-paradigm.md](wave-paradigm.md) — детали парадигмы волнового организма
+  (companion-vs-mirror, single-resonator, анти-аттрактор)
 
-_(The resonance vocabulary — единое поле, конус-резонатор, прогностическая ошибка
-как разность фаз, ВНС-несущая, нейрохимия-параметры — lives below in this doc.)_
+_(Словарь резонанса — единое поле, конус-резонатор, прогностическая ошибка как разность
+фаз, ВНС-несущая, нейрохимия-параметры — живёт ниже в этом доке.)_
 
 ---
 
