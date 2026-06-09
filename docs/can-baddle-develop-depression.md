@@ -269,7 +269,7 @@ bold responses, substrate IS confident (5HT high → recall threshold loose
 
 ## See also
 
-- [`substrate-architecture-loops.md`](substrate-architecture-loops.md) —
+- [`substrate-map.md`](substrate-map.md) —
   canonical L1-L12 loops reference
 - [`substrate-autonomous-life.md`](substrate-autonomous-life.md) —
   Layers 2+3 (energy, valence, time)

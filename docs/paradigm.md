@@ -22,7 +22,7 @@
    Friston / Hopfield / нейрохимия остаётся, калибруется.
 2. **Substrate должен быть видим, не только метрики** — каждое feature
    имеет observable channel. См.
-   [substrate-surface-map.md](substrate-surface-map.md) для inventory.
+   [substrate-map.md](substrate-map.md) для inventory.
 3. **LLM = self-narrator от substrate state, не assistant playing role**
    (2026-05-18 paradigm correction). Substrate's system prompt is
    first-person self-description («это самоописание — твоё текущее
@@ -93,7 +93,7 @@ enforcing — see § **Emission** below.
 **Status: ✅ shipped 2026-05-15** — `Runtime.emissions` +
 `/api/emissions` + `#chat-thread` в Assistant tab. Salience gating по
 sync_regime (FLOW 0.05 floor → PROTECT 0.25). Detail в
-[substrate-surface-map.md § 2](substrate-surface-map.md) (9 emission
+[substrate-map.md § surfaces](substrate-map.md) (9 emission
 kinds inventoried). The paradigm explanation here = **reference,
 не open action items**.
 
@@ -145,7 +145,7 @@ the feed is the proactive channel.
 
 ## Related docs
 
-- [substrate-surface-map.md](substrate-surface-map.md) — observable
+- [substrate-map.md](substrate-map.md) — observable
   channels inventory (что surfaces где)
   обзор
 - [resonance-model.md](resonance-model.md), [wave-paradigm.md](wave-paradigm.md)

@@ -41,11 +41,9 @@ Baddle — непрерывно **живущий** вычислительный 
 
 ## Устройство V2 (карты)
 
-- **[role-map.md](role-map.md)** — карта компонентов и ролей (вход→волна→LLM→волна).
-- **[substrate-architecture-loops.md](substrate-architecture-loops.md)** — карта
-  петель вход→состояние→выход→feedback.
-- **[substrate-surface-map.md](substrate-surface-map.md)** — наблюдаемые каналы
-  субстрата (домены snapshot, эмиссии, SSE, endpoints).
+- **[substrate-map.md](substrate-map.md)** — структурная карта V2 в одном месте:
+  роли + пайплайн (вход→волна→LLM→волна) · петли вход→состояние→выход→feedback ·
+  наблюдаемые каналы (домены snapshot, эмиссии, SSE, endpoints).
 - **[wave-recall-flow.md](wave-recall-flow.md)** — трасса реплики через wave-recall.
 - **[encoders-pipeline.md](encoders-pipeline.md)** — кодировщики (форма vs
   семантика) + фонемный кортикальный канал (текст + аудио → улитка).

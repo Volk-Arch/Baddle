@@ -51,7 +51,7 @@ without first knowing substrate carries value. App-form lets us:
 - **Local LLM available** — feature, not compromise. Forces correct
   design.
 
-Current app-form features visible per [substrate-surface-map.md](substrate-surface-map.md):
+Current app-form features visible per [substrate-map.md](substrate-map.md):
 - Chat-thread bubbles (discrete artifacts)
 - Continuous strip-meta (live substrate signal)
 - Emission feed (autonomous voice)
@@ -180,6 +180,6 @@ Each is a structural commitment к «substrate carries value».
   не fabricator»
 - [autonomy-framing.md](autonomy-framing.md) — substrate's metrics =
   ITS state; companion paradigm
-- [role-map.md](role-map.md) — pipeline (Human → Wave → LLM → Wave → Human)
-- [substrate-surface-map.md](substrate-surface-map.md) — observable
+- [substrate-map.md](substrate-map.md) — pipeline (Human → Wave → LLM → Wave → Human)
+- [substrate-map.md](substrate-map.md) — observable
   channels

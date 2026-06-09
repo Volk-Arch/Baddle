@@ -85,7 +85,7 @@ pattern в time + space (semantic). Substrate stores BOTH:
 - Phase signature (semantic «где меня тянет»)
 - Timewave signature (rhythmic «когда»)
 
-Recall surface (per [substrate-surface-map § 4](substrate-surface-map.md)):
+Recall surface (per [substrate-surface-map § 4](substrate-map.md)):
 - Recall panel — show past recall events, source-tag = «ты» or «◊
   baddle». Substrate's «о чём вспоминаешь / о чём напоминаешь себе»
 - Spontaneous emissions — z-score outliers «отозвалось»
@@ -149,5 +149,5 @@ I correctly modeled». Subtle shift, big mental-model implication.
   не only metrics; LLM = narrator
 - [wave-paradigm.md § Asymmetric coupling](wave-paradigm.md) — when
   substrate dampens vs absorbs user's pattern
-- [role-map.md](role-map.md) — pipeline (Human → Wave → LLM → Wave → Human)
+- [substrate-map.md](substrate-map.md) — pipeline (Human → Wave → LLM → Wave → Human)
 - [positioning.md](positioning.md) — what this means для product
