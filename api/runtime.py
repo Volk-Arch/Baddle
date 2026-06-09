@@ -279,12 +279,12 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         # cortical resonator init.
         self.wave_bridge = WaveBridge()
         # Biological antenna — long-period (week-scale) trajectory observer
-        # per resonance-model.md § «Биологическая антенна». Substrate замечает
+        # per paradigm.md § «Биологическая антенна». Substrate замечает
         # drift / variance shrink что user cannot perceive (human biology
         # blind к multi-day frequencies). Emits companion's outside view
         # observations через SSE.
         self.long_period_observer = LongPeriodObserver()
-        # System 1/2 cognition load tracker — per resonance-model.md §
+        # System 1/2 cognition load tracker — per paradigm.md §
         # «Два контура мышления». System 1 = automatic wave events; System 2
         # = LLM probes. Surfaced для UI cost-awareness + LLM budget gating.
         self.cognition_load = CognitionLoad()

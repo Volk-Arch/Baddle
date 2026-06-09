@@ -368,7 +368,7 @@ def sync_regime(
 ) -> str:
     """UI label — substrate's «role mode» от named_state argmax + activity zone.
 
-    Per `docs/resonance-model.md` § «Две роли одного резонатора»:
+    Per `docs/paradigm.md` § «Две роли одного резонатора»:
 
     | regime  | роль резонатора                                                |
     |---------|----------------------------------------------------------------|
@@ -404,7 +404,7 @@ def posterior_confidence(posterior) -> float:
     inhibition bank. Saturating updates bound weight ≤ 1.0; growth rate
     α = 1/30 (CLT-derived). Empty bank → 0 (no learned inhibition pattern).
 
-    Per `docs/resonance-model.md` § Конус как резонатор: «precision задаёт
+    Per `docs/paradigm.md` § Конус как резонатор: «precision задаёт
     базовую остроту настройки» — subtractive analog: «strongest learned
     inhibition kernel = sharpness of substrate's recognition».
 
@@ -424,7 +424,7 @@ def q_factor(
 ) -> float:
     """Resonator quality factor — precision × coherence.
 
-    Per `docs/resonance-model.md` § Конус как резонатор:
+    Per `docs/paradigm.md` § Конус как резонатор:
     «precision из CognitiveState, умноженная на когерентность текущей
     сессии: precision задаёт базовую остроту настройки, а когерентность
     усиливает её... В литературе это **Q-factor** (quality factor)».
@@ -826,7 +826,7 @@ def aperture_radians(
 ) -> float:
     """Cone aperture as radians — geometric width parameter.
 
-    Per `docs/resonance-model.md` § Конус как резонатор + § Нейрохимия:
+    Per `docs/paradigm.md` § Конус как резонатор + § Нейрохимия:
     NE (state.chem[2]) controls aperture. **Higher NE = sharper attention
     = narrower cone** (Yerkes-Dodson arousal → focal field). Lower NE =
     relaxed / scanning / wide field.

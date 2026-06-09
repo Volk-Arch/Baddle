@@ -1,7 +1,7 @@
 """LongPeriodObserver — biological antenna (companion's outside view).
 
 Substrate как **внешний резонатор** для длинных волн что user's biology
-не ловит (week trends, month drifts). Per `docs/resonance-model.md`
+не ловит (week trends, month drifts). Per `docs/paradigm.md`
 § «Биологическая антенна»:
 
 > Десятилетние паттерны — климатические, экономические, собственные
@@ -27,7 +27,7 @@ Observation kinds:
 sentence per emission, throttled to avoid noise.
 
 Spec: `docs/wave-paradigm.md` § «Companion's outside view» +
-`docs/resonance-model.md` § «Биологическая антенна».
+`docs/paradigm.md` § «Биологическая антенна».
 """
 
 from __future__ import annotations

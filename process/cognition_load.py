@@ -1,6 +1,6 @@
 """CognitionLoad — System 1 vs System 2 channel tracking.
 
-Per `docs/resonance-model.md` § «Два контура мышления — полоса и пик»:
+Per `docs/paradigm.md` § «Два контура мышления — полоса и пик»:
 
 - **Система 1** — thousands of weak attractors. Background pattern matching.
   В Baddle = wave events (focus / dissonance / recall), tonic spontaneous
