@@ -564,28 +564,51 @@ class LLMGateway:
         # optics carry energy/style, NOT emotional CONTENT, so fear/surprise showed in
         # the wave but not the words. Surface the substrate's CURRENT emotion (Russell:
         # valence × arousal) as its OWN feeling to colour FROM — not the old biology
-        # readout, not imperatives («speaks FROM chem state»). Gated on a notable
-        # emotion; «не называя» + never echo the line.
+        # readout, not imperatives («speaks FROM chem state»). «не называя» + never echo.
+        # «Notable» is substrate-RELATIVE (Igor 2026-06-09 — magic 0.55/±0.3 floors →
+        # own distribution): an OUTLIER in the substrate's OWN lived-affect range, read
+        # from the same felt-bound memories `_evoked_affect` does (valence + chem stamped
+        # by `_felt_context`). Cutoff = own-distribution mean ± kσ via the canonical
+        # `adaptive_resonance_threshold`. A substrate that has lived intense fear won't
+        # flag mild fear; a calm one flags mild arousal. Under-lived (< min_samples
+        # charged memories) → no cue (can't know what's notable before feeling a range —
+        # bootstrap-honest, как `_evoked_affect`).
         felt_cue = ""
         if not suppress_state_prefix and runtime is not None and lang == "ru":
             try:
+                from core.phase_memory import (
+                    adaptive_resonance_threshold, _ADAPTIVE_MIN_SAMPLES,
+                )
                 _st = runtime.loop.state
-                # Read the FRESH evoked valence (pending this turn) over the slow mood:
-                # one charged message barely moves aux[0], but `_pending_felt_valence`
-                # holds what just re-fired. And fire on strong VALENCE too, not arousal
-                # only — a single message's arousal bump is small (probe: v=−0.66 at
-                # arousal 0.38 got NO cue under the old arousal≥0.6 gate).
+                # Current affect — the FRESH evoked valence (this turn's re-fire) over
+                # the slow mood; one charged message barely moves aux[0]. Raw aux[0]/
+                # chem[2] share the stored snapshots' scale below, so the outlier test
+                # is scale-free (the old `aux[0]*2-1` fallback double-mapped [-1,1]).
                 _pend = getattr(runtime.loop, "_pending_felt_valence", None)
-                v = float(_pend) if _pend is not None else float(_st.aux[0]) * 2 - 1
-                a = max(0.0, min(1.0, (float(_st.chem[2]) - 0.05) / 1.40))     # arousal 0..1
+                v = float(_pend) if _pend is not None else float(_st.aux[0])
+                a = float(_st.chem[2])
+                mem = getattr(substrate, "phase_memory", None)
+                V, A = [], []
+                for snap in (mem._snapshots if mem is not None else []):
+                    ctx = snap.context or {}
+                    _cv, _cc = ctx.get("valence"), ctx.get("chem")
+                    if _cv is not None and _cc and len(_cc) > 2:
+                        V.append(float(_cv)); A.append(float(_cc[2]))
                 emo = None
-                if a >= 0.55:
-                    emo = ("тревога, страх" if v < -0.15 else
-                           "подъём, радость" if v > 0.15 else "напряжение, взбудораженность")
-                elif v <= -0.3:
-                    emo = "тяжесть, тревога"
-                elif v >= 0.3:
-                    emo = "тепло, радость"
+                if len(V) >= _ADAPTIVE_MIN_SAMPLES:
+                    Va, Aa = np.asarray(V), np.asarray(A)
+                    K = 1.0   # «stands out» of own range, not a 2σ rare-event
+                    hi_v = adaptive_resonance_threshold(Va, sigma_k=K)
+                    lo_v = adaptive_resonance_threshold(Va, sigma_k=K, lower_tail=True)
+                    hi_a = adaptive_resonance_threshold(Aa, sigma_k=K)
+                    if a >= hi_a:                         # arousal outlier — hot affect
+                        emo = ("тревога, страх" if v <= lo_v else
+                               "подъём, радость" if v >= hi_v else
+                               "напряжение, взбудораженность")
+                    elif v <= lo_v:
+                        emo = "тяжесть, тревога"
+                    elif v >= hi_v:
+                        emo = "тепло, радость"
                 if emo:
                     felt_cue = (f"\n\n[Сейчас внутри тебя: {emo}. Пусть это ОКРАСИТ ответ "
                                 f"— тон, выбор слов, ритм; НЕ называй чувство прямо и НЕ "
