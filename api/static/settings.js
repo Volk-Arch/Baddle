@@ -263,9 +263,13 @@ async function saveSoul() {
 async function saveConfig() {
   const data = {
     api_url: document.getElementById('cfg-url').value.trim(),
-    model: document.getElementById('cfg-model-select').value,
-    embedding_model: document.getElementById('cfg-embed-select').value,
   };
+  // Don't send an empty model / embedder — that would WIPE the current one
+  // server-side. Send only what's actually selected (Igor: save «не работал»).
+  const _model = document.getElementById('cfg-model-select').value;
+  if (_model) data.model = _model;
+  const _emb = document.getElementById('cfg-embed-select').value;
+  if (_emb) data.embedding_model = _emb;
   const mt = parseInt(document.getElementById('cfg-max-tokens').value, 10);
   if (!isNaN(mt)) data.max_tokens = mt;
   const key = document.getElementById('cfg-key').value.trim();

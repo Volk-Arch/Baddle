@@ -36,10 +36,11 @@ body {
   transition: background 1.2s ease;
   color: var(--text);
   margin: 0;
-  padding: 14px 18px;
+  padding: 14px 18px 0;   /* no bottom pad — bottom tapbar sits flush to the edge */
   font-size: 13px;
   line-height: 1.5;
-  height: 100%;
+  height: 100vh;
+  height: 100dvh;   /* fill viewport reliably (iframe %-height chain breaks) */
 }
 
 /* App = viewport-height flex column (Igor — chat-app layout). Header + nav
@@ -1178,40 +1179,55 @@ h2 {
 
 /* Improved bubble styling — restore «pretty cards» feel (Igor's «отвратительные»).
    Soft elevation, generous padding, role-color accent. */
+/* Prototype bubbles (Igor) — indigo user (right), grey baddle (left), no
+   blue/gold left-borders. Overrides the old «pretty cards» (more specific
+   than .thread-bubble). */
 .chat-thread .thread-bubble {
-  margin: 8px 0;
-  padding: 12px 14px 11px;
-  border-radius: 10px;
-  background: rgba(20, 26, 38, 0.55);
-  border-left: 3px solid #2a3340;
+  margin: 5px 0;
+  padding: 9px 14px;
+  border-radius: 14px;
+  background: var(--bg-elev-2);
+  border: 1px solid var(--border);
   display: grid;
   grid-template-columns: auto 1fr auto;
-  gap: 6px 10px;
+  gap: 3px 10px;
   align-items: baseline;
+  max-width: 86%;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
   transition: border-color 200ms ease;
 }
-.chat-thread .thread-bubble:hover {
-  border-color: #3a4350;
-}
+.chat-thread .thread-bubble:hover { border-color: var(--border-strong); }
 .chat-thread .thread-bubble.role-user {
-  background: linear-gradient(135deg, rgba(34, 211, 238, 0.10), rgba(34, 211, 238, 0.03));
-  border-left-color: #22d3ee;
+  align-self: flex-end;
+  background: #4f46e5;
+  border-color: #4f46e5;
+  border-bottom-right-radius: 4px;
 }
+.chat-thread .thread-bubble.role-user .bubble-text,
+.chat-thread .thread-bubble.role-user .bubble-meta,
+.chat-thread .thread-bubble.role-user .bubble-age { color: #fff; }
 .chat-thread .thread-bubble.role-baddle {
-  background: linear-gradient(135deg, rgba(250, 204, 21, 0.08), rgba(250, 204, 21, 0.02));
-  border-left-color: #fbbf24;
+  align-self: flex-start;
+  background: var(--bg-elev-2);
+  border-color: var(--border-strong);
+  border-bottom-left-radius: 4px;
+}
+.chat-thread .thread-bubble.role-emission {
+  align-self: center;
+  background: transparent;
+  border: 1px dashed var(--border);
+  max-width: 92%;
 }
 .chat-thread .thread-bubble.is-new {
-  border-left-color: #ef4444;
-  background: linear-gradient(135deg, rgba(239, 68, 68, 0.10), rgba(239, 68, 68, 0.03));
+  box-shadow: 0 0 0 1px rgba(129, 140, 248, 0.5);
 }
 .chat-thread .bubble-meta {
   font-size: 11px;
   font-weight: 600;
-  color: #cfe2ff;
+  color: var(--text-muted);
   letter-spacing: 0.3px;
 }
+.chat-thread .thread-bubble.role-baddle .bubble-meta { color: #fbbf24; }
 .chat-thread .bubble-age {
   font-size: 10px;
   color: #6b7280;
@@ -1232,14 +1248,14 @@ h2 {
   flex-wrap: wrap;
   margin-top: 8px;
   padding-top: 8px;
-  border-top: 1px solid rgba(99, 160, 245, 0.08);
+  border-top: 1px solid var(--border);
 }
 .chat-thread .bubble-action {
   padding: 4px 10px;
-  background: rgba(99, 160, 245, 0.08);
+  background: rgba(129, 140, 248, 0.10);
   border: 1px solid transparent;
   border-radius: 999px;
-  color: #93b9f9;
+  color: #a5b4fc;
   cursor: pointer;
   font-size: 11px;
   font-family: inherit;
@@ -3722,15 +3738,21 @@ main > section:hover { border: none; }
 .tab-content[data-tab="assistant"] .hero {
   position: relative;
   flex-shrink: 0;
-  height: 200px;
+  height: 176px;
   overflow: hidden;
   border-radius: 10px;
-  margin-bottom: 4px;
+  margin-bottom: 2px;
 }
-@media (max-height: 820px) { .tab-content[data-tab="assistant"] .hero { height: 180px; } }
+@media (max-height: 820px) { .tab-content[data-tab="assistant"] .hero { height: 160px; } }
 /* Уплотнить вертикаль (полировка D) — задачи ближе к жуку, чат ближе к задачам. */
 .tab-content[data-tab="assistant"] .panel-grid { gap: 6px; }
 .tab-content[data-tab="assistant"] #chat-active-task { margin: 0; }
+/* Чат без подложки — bubbles висят «в воздухе» (Igor п2). */
+.tab-content[data-tab="assistant"] #emissions-panel { background: transparent; border: none; box-shadow: none; padding: 0; }
+.tab-content[data-tab="assistant"] #emissions-panel:hover { border: none; }
+.tab-content[data-tab="assistant"] #emissions-panel > h2 { display: none; }   /* «Substrate говорит» убран — чат выше (Igor) */
+/* Пустой чат — сообщение по центру, чтобы область читалась «на всю высоту». */
+.chat-thread .thread-empty { margin: auto; text-align: center; color: var(--text-faint); font-size: 13px; font-style: italic; max-width: 80%; }
 #beetle-scene { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 /* Felt-core readout — follows the cursor while hovering the beetle body. */
 .beetle-heartpop {
@@ -3775,12 +3797,13 @@ main > section:hover { border: none; }
 .beetle-modes .bm-cur::after { content: ' ▾'; font-size: 12px; color: #52525b; }
 .beetle-modes .bm-sub { font-size: 11px; color: #71717a; margin-bottom: 12px; }
 /* List hidden by default — reveals on hover (Igor: «список по наведению»). */
-.beetle-modes .bm-list { list-style: none; display: none; flex-direction: column; gap: 6px; align-items: flex-end; margin: 0; padding: 0; }
+/* Непрозрачная подложка списку — был плохо виден поверх сцены (Igor). */
+.beetle-modes .bm-list { list-style: none; display: none; flex-direction: column; gap: 6px; align-items: flex-end; margin: 6px 0 0; padding: 9px 12px; background: rgba(18, 18, 22, .98); border: 1px solid var(--border-strong); border-radius: 10px; box-shadow: 0 14px 44px rgba(0, 0, 0, .6); }
 /* список раскрывается при наведении на ТЕКУЩИЙ режим (не на всю панель), п4. */
 .beetle-modes .bm-cur:hover ~ .bm-list,
 .beetle-modes .bm-sub:hover ~ .bm-list,
 .beetle-modes .bm-list:hover { display: flex; }
-.beetle-modes .bm-list li { font-size: 12px; color: #3f3f46; transition: color .3s; display: flex; align-items: center; gap: 8px; flex-direction: row-reverse; }
+.beetle-modes .bm-list li { font-size: 12px; color: #8b8b93; transition: color .3s; display: flex; align-items: center; gap: 8px; flex-direction: row-reverse; }
 .beetle-modes .bm-list li .d { width: 5px; height: 5px; border-radius: 50%; background: #27272a; }
 .beetle-modes .bm-list li.on { color: #e4e4e7; }
 .beetle-modes .bm-list li.on .d { box-shadow: 0 0 7px currentColor; }

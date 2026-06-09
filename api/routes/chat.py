@@ -86,7 +86,14 @@ def api_chat():
         # what once let a random string breed 10 confabulated nodes). The substrate
         # still verbalizes via single-shot chat — it just doesn't deliberate on noise.
         form_ok = rt._form_learnability(text) >= 0.5
-        escalate = bandwidth_ok and topic_novel and store_has_material and form_ok
+        # prefer_chat (the chat box always sends it) means «just talk» — the user
+        # didn't ask to think; never surprise-run a convergence cycle then. Manual
+        # modes / explicit /api/think bypass this (no prefer_chat). (Igor: «каждое
+        # сообщение уходило в цикл мышления».)
+        escalate = (
+            bandwidth_ok and topic_novel and store_has_material and form_ok
+            and not bool(data.get("prefer_chat", False))
+        )
     except Exception:
         escalate = False
 

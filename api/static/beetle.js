@@ -172,8 +172,7 @@
     ctx.strokeStyle = rgba(hue, .10); for (let i = 1; i <= 4; i++) { const ry = roadY - (i * i) * 5; ctx.beginPath(); ctx.moveTo(0, ry); ctx.lineTo(W, ry); ctx.stroke(); }
     let rg = ctx.createLinearGradient(0, roadY - 2, 0, roadY + 44); rg.addColorStop(0, rgba(hue, .13)); rg.addColorStop(1, 'transparent'); ctx.fillStyle = rg; ctx.fillRect(0, roadY - 2, W, 46);
     ctx.strokeStyle = rgba(hue, .32); ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(0, roadY); ctx.lineTo(W, roadY); ctx.stroke();
-    // dashed centre line only (точки убраны — Igor п3); nижняя разметка = пунктир.
-    ctx.fillStyle = rgba(hue, .45); for (let x = -(B.roadOff % 52); x < W; x += 52) { ctx.fillRect(x, roadY + 13, 20, 3); }
+    // road = surface + near edge only — centre dashes removed (Igor п1).
     ctx.restore();
 
     // ── CONE from the eye — forward-right, lighting the road ahead ──

@@ -402,6 +402,26 @@ function renderState(s) {
 
   renderCone(s);
   renderRussell(s);
+  // Live wave graphs that were only drawn on tab-open (Igor: «графики волн не
+  // двигаются») — phase-coherence + the resonator-quality cone now redraw each poll.
+  try { if (typeof renderPhaseCoherence === 'function') renderPhaseCoherence(s); } catch (e) {}
+  try {
+    const _apCone = document.getElementById('aperture-cone');
+    if (_apCone) {
+      const _ap = (typeof s.aperture_radians === 'number') ? s.aperture_radians : Math.PI / 4;
+      const _ph = (typeof s.pattern_health === 'number') ? s.pattern_health : 1;
+      const _q = (typeof s.q_factor === 'number') ? s.q_factor : 0;
+      _drawResonatorCone(_apCone, {
+        aperture: Math.max(0, Math.min(1, _ap / (Math.PI / 2))),
+        length: 0.45 + _ph * 0.5, valence: 0, state: s.named_state,
+        gamma: Math.max(0.4, Math.min(2, 0.5 + _q * 1.5)),
+      });
+      const _t = (id, v) => { const e = document.getElementById(id); if (e) e.textContent = v; };
+      _t('metric-q-factor', _q.toFixed(3));
+      _t('metric-aperture', `${(_ap * 180 / Math.PI).toFixed(0)}°`);
+      _t('metric-pattern-health', `${Math.round(_ph * 100)}%`);
+    }
+  } catch (e) {}
   renderNeurochemRadar(s);
   renderSubstrateProximities(s);
 

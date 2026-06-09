@@ -624,7 +624,7 @@ async function loadChatThread() {
     items.sort((a, b) => a.ts - b.ts);
 
     if (!items.length) {
-      thread.innerHTML = '<div class="thread-empty">◊ ритм только настраивается. напиши что-то — substrate подхватит твою волну</div>';
+      thread.innerHTML = '<div class="thread-empty">ритм только настраивается. напиши что-то — baddle подхватит твою волну</div>';
       if (metaEl) metaEl.textContent = '';
       return;
     }
@@ -642,10 +642,10 @@ async function loadChatThread() {
       if (it.role === 'user') {
         metaLabel = 'ты';
       } else if (it.role === 'baddle') {
-        metaLabel = '◊ baddle';
+        metaLabel = 'baddle';
       } else {
         const km = EMISSION_KIND_META[it.kind] || {emoji: '·', label: it.kind, hint: ''};
-        metaLabel = `${km.emoji} ${km.label}`;
+        metaLabel = km.label;   // иконки/эмодзи убраны (Igor п3)
         if (it.ts > lastSeen) { cls.push('is-new'); newEmissionCount++; }
       }
       const age = _formatEmissionAge(it.ts);

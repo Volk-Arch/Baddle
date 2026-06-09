@@ -109,7 +109,7 @@ def api_config():
         ):
             rt.text_encoder.api_url = rt.llm_gateway.config.api_url.rstrip("/")
             rt.text_encoder.api_key = rt.llm_gateway.config.api_key
-        if "model" in data:
+        if data.get("model"):   # non-empty only — empty must not wipe the model
             rt.llm_gateway.config.model = str(data["model"])
         if "max_tokens" in data:
             try:

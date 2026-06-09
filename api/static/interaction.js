@@ -492,7 +492,13 @@ document.querySelectorAll('[data-settings-open]').forEach(btn => {
     if (!m) return;
     m.removeAttribute('hidden');
     if (id === 'settings-llm-modal') {
-      loadConfig();
+      // Auto-populate the model + embedder dropdowns from the live server so the
+      // user can actually pick one (Igor п3/п4) — they were empty until «Load»
+      // was clicked, so save would send an empty model.
+      Promise.resolve(loadConfig()).then(() => {
+        if (typeof loadLlmModels === 'function') loadLlmModels();
+        if (typeof loadEmbedPresets === 'function') loadEmbedPresets();
+      });
       if (typeof refreshLlmStatus === 'function') refreshLlmStatus();
     }
   });
