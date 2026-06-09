@@ -366,8 +366,14 @@ function renderState(s) {
   // named_state + balance — moved к substrate-strip ниже, header label
   // shows только clock + tick (no duplication).
   const clk = s.clock ? `${s.clock.clock_str} ${s.clock.day_str} · ` : '';
+  // Felt-duration beside the objective clock — the substrate's subjective time
+  // (pacemaker-accumulator on episodic marks). Shown only when the recent stretch
+  // felt notably dilated/compressed; «ровно» stays silent (no clutter).
+  const ft = s.felt_time;
+  const felt = (ft && ft.label && ft.label !== 'ровно')
+    ? `${ft.label} ×${ft.ratio} · ` : '';
   document.getElementById('state-label').textContent =
-    `${clk}tick ${s.tick}`;
+    `${clk}${felt}tick ${s.tick}`;
 
   updateAvatarTargets(s);
   updateThreadStatus(s);

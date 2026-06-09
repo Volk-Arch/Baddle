@@ -217,6 +217,46 @@ def _clock(rt: "Runtime", ctx: dict) -> dict:
     return {"clock": rt.substrate.timewaves.decoded_clock()}
 
 
+# Felt-duration — the INTERVAL clock, distinct from `_clock` above (the circadian
+# TimeWaves = «what time is it»; biologically the SCN). Subjective duration is the
+# pacemaker-accumulator (striatal-DA interval timing): «marks» accrue at a
+# DA-novelty-gated rate and felt length = their count, NOT wall-clock. The marks
+# ARE the episodic snapshots — the wave observer records one only on a context
+# change (encoding density follows novelty), so a recent stretch denser than the
+# substrate's OWN baseline mark-rate felt LONGER (eventful), sparser felt SHORTER
+# («пролетело»). The ratio is unit-free (rate / rate) → honest even though the
+# substrate's ts runs slower than wall-clock. Kept SEPARATE from `_clock` — two
+# brain clocks, not one (как три когерентности).
+_FELT_TIME_WINDOW_TS: float = 900.0   # «recent» window in substrate ts
+_FELT_TIME_MIN_MARKS: int = 12        # need a baseline before felt-time means anything
+
+
+def _felt_time(rt: "Runtime", ctx: dict) -> dict:
+    """Subjective duration of the recent stretch vs the substrate's own pace."""
+    try:
+        snaps = rt.substrate.phase_memory._snapshots
+        if len(snaps) < _FELT_TIME_MIN_MARKS:
+            return {"felt_time": None}
+        tss = [float(s.ts) for s in snaps]
+        lifespan = max(tss) - min(tss)
+        now = float(rt.loop.ts)
+        window = min(_FELT_TIME_WINDOW_TS, lifespan)
+        if lifespan <= 0 or window <= 0:
+            return {"felt_time": None}
+        baseline_rate = len(snaps) / lifespan          # marks/sec over retained history
+        recent = sum(1 for t in tss if t >= now - window)
+        ratio = (recent / window) / baseline_rate if baseline_rate > 0 else 1.0
+        label = ("пролетело" if ratio < 0.7
+                 else "тянется" if ratio > 1.4 else "ровно")
+        return {"felt_time": {
+            "ratio": round(ratio, 2),
+            "recent_marks": recent,
+            "label": label,
+        }}
+    except Exception:
+        return {"felt_time": None}
+
+
 def _autonomous_life(rt: "Runtime", ctx: dict) -> dict:
     """Layers 2 + 3 autonomous-life scalars (Layer 1 ships в baseline math,
     nothing к surface — it's derived от timewaves' circadian phase, already
@@ -570,6 +610,7 @@ DOMAINS: list[Callable[["Runtime", dict], dict]] = [
     _subsystem_counts,
     _cortical,
     _clock,
+    _felt_time,
     _autonomous_life,
     _coupling_shifts,
     _chem_motion,
