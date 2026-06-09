@@ -1,5 +1,7 @@
 # Substrate as diffusion paradigm
 
+> Russian translation: [diffusion-paradigm.ru.md](diffusion-paradigm.ru.md).
+
 > **Status: paradigm DONE 2026-05-16.** This document is now retrospective
 > + paradigm reference (was action plan during c.2-c.8 execution).
 >
