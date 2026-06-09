@@ -1,5 +1,7 @@
 # Substrate — current state (2026-05-16)
 
+> Russian translation: [substrate-now.ru.md](substrate-now.ru.md).
+
 > Description of what substrate IS after the paradigm rewrite — formulas
 > as the language. Each section reads as «how this aspect works» rather
 > than «what to implement next». Pair с
