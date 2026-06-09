@@ -49,12 +49,12 @@ function _drawResonatorCone(svg, opts) {
 function renderCone(s) {
   const svg = document.getElementById('cone-svg');
   const aperture = (s.chem && typeof s.chem[2] === 'number') ? s.chem[2] : 0.5;
-  const valence0 = (s.aux && typeof s.aux[0] === 'number') ? s.aux[0] : 0.5;
+  const valence0 = (s.aux && typeof s.aux[0] === 'number') ? s.aux[0] : 0;
   if (svg) {
     _drawResonatorCone(svg, {
       aperture,
       length: 0.45 + (typeof s.coherence_R === 'number' ? s.coherence_R : 0.5) * 0.5,
-      valence: valence0 * 2 - 1,
+      valence: valence0,                 // aux[0] IS valence ∈ [-1,1] (no remap)
       state: s.named_state,
       gamma: Math.max(0.4, Math.min(2, s.balance || 1)),
     });
@@ -82,9 +82,9 @@ let _russellTrail = [];
 // labelling, or null when the container is absent.
 function drawRussellInto(g, aux0, ne, named, trail) {
   if (!g) return null;
-  const v0 = (typeof aux0 === 'number') ? aux0 : 0.5;
+  const v0 = (typeof aux0 === 'number') ? aux0 : 0;
   const ne0 = (typeof ne === 'number') ? ne : 0.5;
-  const vx = Math.max(-1, Math.min(1, v0 * 2 - 1));          // valence −1..1
+  const vx = Math.max(-1, Math.min(1, v0));                  // valence −1..1 (aux[0] already)
   const a01 = Math.max(0, Math.min(1, (ne0 - 0.05) / 1.40)); // arousal 0..1 (chem clip)
   const ay = Math.max(-1, Math.min(1, a01 * 2 - 1));         // arousal −1..1
   const R = 80, cx = 100, cy = 100;
@@ -120,7 +120,7 @@ function renderRussell(s) {
     const vn = r.vx > 0.15 ? 'приятно' : r.vx < -0.15 ? 'неприятно' : 'нейтрально';
     const an = ay > 0.15 ? 'возбуждён' : ay < -0.15 ? 'спокоен' : 'ровно';
     const nm = NAMED_STATE_RU[s.named_state] || s.named_state || '—';
-    const aux0 = (s.aux && typeof s.aux[0] === 'number') ? s.aux[0] : 0.5;
+    const aux0 = (s.aux && typeof s.aux[0] === 'number') ? s.aux[0] : 0;
     label.textContent = `${nm} · ${vn}, ${an}  (v ${aux0.toFixed(2)} · a ${r.a01.toFixed(2)})`;
   }
 }

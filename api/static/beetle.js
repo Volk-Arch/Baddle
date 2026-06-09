@@ -9,7 +9,7 @@
 //
 // Field mapping (verified against state_snapshot.py + substrate.js):
 //   hue   ← STATE_COLORS[named_state]          (core.js table)
-//   val   ← aux[0]·2−1     (valence, Russell axis)
+//   val   ← aux[0]         (valence, Russell axis — already −1..1)
 //   aro   ← (chem[2]−0.05)/1.40  (NE → arousal, Russell axis)
 //   coh   ← coherence_R    (Kuramoto body order → cone length)
 //   heart ← bio.hr_hz      (living beat rate)
@@ -80,7 +80,7 @@
     const aro01 = clamp01(((chem[2] ?? .5) - 0.05) / 1.40);
     return {
       named, hue,
-      val: Math.max(-1, Math.min(1, (aux[0] ?? .5) * 2 - 1)),
+      val: Math.max(-1, Math.min(1, aux[0] ?? 0)),
       aro: aro01 * 2 - 1,
       aro01,
       coh: clamp01(a.curCoherence ?? .6),
