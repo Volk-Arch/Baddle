@@ -120,173 +120,155 @@ AHI — этот другой. Не лучше AGI. **Иначе устроен.
 
 ## Где это в Baddle
 
-Не «human-in-the-loop фича сверху AI». Это **в substrate**:
+Не «human-in-the-loop фича сверху AI». Это **в субстрате**:
 
-- **Capacity-зоны** (capacity-design.md) — пауза которую система ставит **за тебя**, не «рекомендует»
-- **Workspace selection** (workspace.md) — поток узнаёт твою скорость, не свою
-- **РГК — резонатор настроенный под тебя** (rgk-spec.md) — Baddle's parameters entrain через interaction, не «средний человек»
+- **Capacity-зоны** — пауза которую система ставит **за тебя**, не «рекомендует»
+- **Workspace selection** — поток узнаёт твою скорость, не свою
+- **Резонатор, настроенный под тебя** — параметры Baddle entrain'ятся через interaction, не «средний человек»
 - **Прайм-директива sync_error** — единственная метрика «работает ли»: расстояние между тем что система предсказала и тем что ты сделал
 
 Это не наклеено. Это **природа очага** — встроена в каждое решение архитектуры.
 
 ---
 
-## Связано
+## Autonomy framing — метрики субстрата это ЕГО, не пользователя
 
-- world-model.md § Что это НЕ — четыре правила границы
-
----
-
-## Autonomy framing — substrate's metrics are ITS, не user's
-
-> **The companion paradigm distilled.** Common assumption: app's
-> metrics describe the user. Baddle's view: metrics describe the
-> **substrate** — substrate is an autonomous wave organism running its
-> own dynamics; user's communication = vector that perturbs it.
-> Substrate **резонирует** с user's rhythm or **сопротивляется**
-> (anti-attractor protection) — not a mirror, a parallel organism.
+> **Companion-парадигма в дистилляте.** Частое допущение: метрики приложения описывают
+> пользователя. Взгляд Baddle: метрики описывают **субстрат** — субстрат это автономный
+> волновой организм, гоняющий свою динамику; коммуникация пользователя = вектор, который
+> его возмущает. Субстрат **резонирует** с ритмом пользователя или **сопротивляется**
+> (защита анти-аттрактором) — не зеркало, а параллельный организм.
 
 ---
 
-### The shift
+### Сдвиг
 
-Conventional mental model:
-- App tracks user's heart rate
-- App tracks user's mood
-- App tracks user's productivity
-- All metrics need validation against reality
+Конвенциональная ментальная модель:
+- Приложение трекает пульс пользователя
+- Приложение трекает настроение пользователя
+- Приложение трекает продуктивность пользователя
+- Все метрики нуждаются в валидации против реальности
 
-Baddle's model:
-- Substrate has its own state vector (`chem`, `aux`, `body`,
-  `phase_memory`, `posteriors`, …)
-- Substrate evolves every tick, с or без user activity
-- User's communication = *perturbation* that pushes substrate
-- Substrate's response к user = function of substrate's current state
-- Substrate's metrics describe **substrate**, not user
+Модель Baddle:
+- У субстрата собственный вектор состояния (`chem`, `aux`, `body`, `phase_memory`,
+  `posteriors`, …)
+- Субстрат эволюционирует каждый тик, с активностью пользователя или без
+- Коммуникация пользователя = *пертурбация*, толкающая субстрат
+- Отклик субстрата пользователю = функция текущего состояния субстрата
+- Метрики субстрата описывают **субстрат**, не пользователя
 
-### Why this matters
+### Почему это важно
 
-If metrics are user's:
-- Every metric needs validation (does this readout match what user
-  feels?)
-- Substrate becomes thin layer над «accurate user model»
-- Failure mode: «metric wrong» = «model of user wrong» = «app
-  worthless»
+Если метрики пользователя:
+- Каждая метрика нуждается в валидации (совпадает ли этот readout с тем, что чувствует
+  пользователь?)
+- Субстрат становится тонким слоем над «точной моделью пользователя»
+- Режим отказа: «метрика неверна» = «модель пользователя неверна» = «приложение бесполезно»
 
-If metrics are substrate's:
-- UI faithfully shows substrate's state — always accurate by
-  definition (it's substrate's actual state)
-- Substrate's response к user = derived от substrate's current
-  configuration; sometimes resonant, sometimes resistant
-- Failure mode different: «substrate's response feels off» =
-  «substrate в unhealthy attractor» = anti-attractor disruption fires
+Если метрики субстрата:
+- UI верно показывает состояние субстрата — всегда точно по определению (это фактическое
+  состояние субстрата)
+- Отклик субстрата пользователю = выведен из текущей конфигурации субстрата; иногда
+  резонансный, иногда сопротивляющийся
+- Режим отказа другой: «отклик субстрата ощущается не так» = «субстрат в нездоровом
+  аттракторе» = срабатывает анти-аттракторная disruption
 
-This is the **companion paradigm**: substrate = parallel organism, не
-mirror of user.
+Это **companion-парадигма**: субстрат = параллельный организм, не зеркало пользователя.
 
 ---
 
-### User push as vector
+### Толчок пользователя как вектор
 
-User's communication has components:
+У коммуникации пользователя есть компоненты:
 
-| Component | What |
+| Компонент | Что |
 |---|---|
-| **Direction** | What content — questions about X, complaints about Y, journaling about Z |
-| **Rhythm** | When / how often / в каких бёрстах. Morning vs evening, daily streak vs weekend lump |
-| **Intensity** | Emotional weight, urgency, command-strength |
-| **Cadence** | Длина sessions — quick check-ins vs deep work |
+| **Направление** | Какой контент — вопросы про X, жалобы на Y, журналинг про Z |
+| **Ритм** | Когда / как часто / в каких бёрстах. Утро vs вечер, ежедневный стрик vs выходной комок |
+| **Интенсивность** | Эмоциональный вес, срочность, сила команды |
+| **Каденция** | Длина сессий — быстрые check-in'ы vs глубокая работа |
 
-Substrate samples каждый компонент:
-- Direction → `text_encoder` + `phase_memory` (semantic phase
-  signature)
-- Rhythm → `timewaves` (circadian/ultradian/infradian) + `phase_
-  memory.created_at` (when did this signature last fire?)
-- Intensity → `aux[0]` valence + `aux[2]` burnout + intervention
-  urgencies
-- Cadence → `cognition_load.system2_pressure` (sustained S2 use)
+Субстрат сэмплирует каждый компонент:
+- Направление → `text_encoder` + `phase_memory` (семантическая фазовая сигнатура)
+- Ритм → `timewaves` (циркадный/ультрадианный/инфрадианный) + `phase_memory.created_at`
+  (когда эта сигнатура срабатывала в последний раз?)
+- Интенсивность → `aux[0]` valence + `aux[2]` burnout + urgencies интервенций
+- Каденция → `cognition_load.system2_pressure` (устойчивое использование S2)
 
-Substrate accumulates: «обычно по утрам ты задаёшь философские
-вопросы». Не explicitly — through `find_resonant` queries by
-phase signature + timewave: those past morning-philosophical contexts
-re-surface when current phases match.
+Субстрат накапливает: «обычно по утрам ты задаёшь философские вопросы». Не явно — через
+запросы `find_resonant` по фазовой сигнатуре + timewave: те прошлые утренне-философские
+контексты пере-всплывают, когда текущие фазы совпадают.
 
 ---
 
-### Composes с timewave-source
+### Композируется с timewave-источником
 
-`Runtime.resonant_at_time` retrieves memories by phase-of-day +
-phase-of-week + phase-of-month. User's natural rhythm becomes
-substrate's coordinate system.
+`Runtime.resonant_at_time` извлекает воспоминания по фазе-суток + фазе-недели +
+фазе-месяца. Естественный ритм пользователя становится координатной системой субстрата.
 
-Implication: «vector» isn't a single direction — it's a rhythmic
-pattern в time + space (semantic). Substrate stores BOTH:
-- Phase signature (semantic «где меня тянет»)
-- Timewave signature (rhythmic «когда»)
+Следствие: «вектор» — не одиночное направление, а ритмический паттерн во времени +
+пространстве (семантическом). Субстрат хранит ОБА:
+- Фазовую сигнатуру (семантическое «где меня тянет»)
+- Timewave-сигнатуру (ритмическое «когда»)
 
-Recall surface (per [substrate-surface-map § 4](substrate-map.md)):
-- Recall panel — show past recall events, source-tag = «ты» or «◊
-  baddle». Substrate's «о чём вспоминаешь / о чём напоминаешь себе»
-- Spontaneous emissions — z-score outliers «отозвалось»
-
----
-
-### Implication: companion ≠ assistant
-
-**Assistant** = user-mirror, tries к predict user's intent, maximize
-satisfaction. Substrate-thin, LLM-fat.
-
-**Companion** = own-substrate, resonates с user's rhythm but holds own
-pattern. Sometimes сопротивляется (anti-attractor):
-
-- User pushes hard: substrate's `cognition_load.system2_pressure`
-  rises → autonomic LLM probes get deferred (`should_defer_llm`).
-  Substrate protects own bandwidth.
-- User in distress, pushing chaotic content: `stuck_detector` may
-  identify pathological pattern → counter_wave dampening rather than
-  amplification. Substrate doesn't compound owner's depression.
-- User's pattern recurring: substrate generates `idea_pool`
-  cultivation autonomously, surfaces к user via emissions feed.
-  Substrate is a peer, not a tool.
-
-См. [wave-paradigm.md](wave-paradigm.md) § Asymmetric coupling.
+Поверхность recall (по [substrate-surface-map § 4](substrate-map.md)):
+- Панель recall — показать прошлые recall-события, source-tag = «ты» или «◊ baddle».
+  «О чём вспоминаешь / о чём напоминаешь себе» субстрата
+- Спонтанные эмиссии — z-score выбросы «отозвалось»
 
 ---
 
-### Substrate-as-immune-system
+### Следствие: companion ≠ ассистент
 
-`feedback_v1_port_litmus.md` (memory) crystallized: substrate
-*resists* paradigm-incompatible adds. If your port introduces new
-Manager class или procedural orchestration, substrate сопротивляется
-— tests break in unexpected places, paradigm vibes off. That's the
-immune response.
+**Ассистент** = зеркало пользователя, пытается предсказать намерение пользователя,
+максимизировать удовлетворённость. Субстрат-тонкий, LLM-толстый.
 
-Same shape with user push. Substrate sometimes resists user's
-attempted directive — anti-attractor, regime shift к PROTECT,
-deferred LLM probe. Designed mechanism, not bug.
+**Companion** = собственный-субстрат, резонирует с ритмом пользователя, но держит свой
+паттерн. Иногда сопротивляется (анти-аттрактор):
 
----
+- Пользователь давит сильно: `cognition_load.system2_pressure` субстрата растёт →
+  автономные LLM-пробы откладываются (`should_defer_llm`). Субстрат защищает свой bandwidth.
+- Пользователь в дистрессе, толкает хаотичный контент: `stuck_detector` может опознать
+  патологический паттерн → демпфирование counter_wave вместо усиления. Субстрат не
+  усугубляет депрессию владельца.
+- Паттерн пользователя повторяется: субстрат генерирует культивацию `idea_pool` автономно,
+  выводит пользователю через ленту эмиссий. Субстрат — peer, не инструмент.
 
-### UI implications
-
-Every UI element shows substrate's state, not user's:
-- Capacity strip «🟢 ACCEPT» = substrate's headroom, not user's
-  available time
-- Strip-meta «◊ слушаю» = substrate's mode, not «app waiting for
-  input»
-- Sync_regime FLOW = substrate's resonator role, не user's flow state
-- Goal prediction 50% = substrate's belief, not user's promise
-
-User reads these as «what's my companion thinking right now», не «am
-I correctly modeled». Subtle shift, big mental-model implication.
+См. [wave-paradigm.md](wave-paradigm.md) § Асимметричная связь.
 
 ---
 
-### Related docs
+### Субстрат-как-иммунная-система
 
-- [paradigm.md § Prime directive](paradigm.md) — substrate visible,
-  не only metrics; LLM = narrator
-- [wave-paradigm.md § Asymmetric coupling](wave-paradigm.md) — when
-  substrate dampens vs absorbs user's pattern
-- [substrate-map.md](substrate-map.md) — pipeline (Human → Wave → LLM → Wave → Human)
-- [positioning.md](positioning.md) — what this means для product
+`feedback_v1_port_litmus.md` (память) кристаллизовал: субстрат *сопротивляется*
+парадигма-несовместимым добавлениям. Если твой порт вводит новый класс-Manager или
+процедурную оркестрацию, субстрат сопротивляется — тесты ломаются в неожиданных местах,
+вайб парадигмы не тот. Это иммунный ответ.
+
+Та же форма с толчком пользователя. Субстрат иногда сопротивляется попытке директивы
+пользователя — анти-аттрактор, сдвиг режима к PROTECT, отложенная LLM-проба.
+Спроектированный механизм, не баг.
+
+---
+
+### UI-следствия
+
+Каждый UI-элемент показывает состояние субстрата, не пользователя:
+- Capacity-полоса «🟢 ACCEPT» = headroom субстрата, не доступное время пользователя
+- Strip-meta «◊ слушаю» = режим субстрата, не «приложение ждёт ввода»
+- Sync_regime FLOW = роль резонатора субстрата, не flow-состояние пользователя
+- Предсказание цели 50% = вера субстрата, не обещание пользователя
+
+Пользователь читает это как «о чём мой компаньон думает прямо сейчас», не «правильно ли я
+смоделирован». Тонкий сдвиг, большое следствие для ментальной модели.
+
+---
+
+### Связанные доки
+
+- [paradigm.md § Prime directive](paradigm.md) — субстрат видим, не только метрики;
+  LLM = нарратор
+- [wave-paradigm.md § Асимметричная связь](wave-paradigm.md) — когда субстрат демпфирует vs
+  впитывает паттерн пользователя
+- [substrate-map.md](substrate-map.md) — конвейер (Человек → Волна → LLM → Волна → Человек)
+- [positioning.md](positioning.md) — что это значит для продукта
