@@ -318,7 +318,7 @@ class MainLoop:
             self.substrate.timewaves.phases(),
         ])
         events: list[WaveEvent] = self.substrate.wave_observer.observe(
-            all_phases, ts=self.ts,
+            all_phases, ts=self.ts, ach=float(self.state.chem[3]),
         )
 
         self.ts += dt
