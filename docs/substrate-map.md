@@ -1,5 +1,7 @@
 # Substrate map — roles, feedback loops, observable surfaces
 
+> Russian translation: [substrate-map.ru.md](substrate-map.ru.md).
+
 > The structural map of V2 Baddle in one place: WHO does what (pipeline + component
 > roles), HOW it self-regulates (input→state→output→feedback loops), and WHAT is
 > observable (snapshot domains, emissions, SSE, endpoints). Substrate at the centre;
