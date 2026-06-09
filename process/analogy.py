@@ -398,8 +398,26 @@ def maybe_probe(rt: "Runtime", lang: str = "ru", force: bool = False) -> str | N
     if not text or not text.strip():
         return None
     rt._last_analogy_probe_loop_ts = float(rt.loop.ts)
+    # Persist the reach-out as a graph node so it lives in the feed like its
+    # neighbours (scout / chat) — `_emitted_events` is capped at 100 and churns
+    # in seconds at 5 Hz, so a probe read from there vanished within ~20s
+    # («появилось и пропало»). The node branches from the fork it resonated
+    # with; salience age-decay retires old probes gently. _emit_event below
+    # stays only for the live SSE push.
+    nid = None
+    try:
+        nid = rt.text_encoder.to_graph_node(
+            rt.graph, text.strip()[:600],
+            node_type="analogy_probe", topic="", confidence=0.5,
+            extras={"deficit": kind, "fork_id": fork.get("node_id")},
+        )
+        if nid is not None and fork.get("node_id") is not None:
+            rt.graph.add_edge(int(fork["node_id"]), int(nid), "branched_from")
+    except Exception:
+        pass
     try:
         rt._emit_event("analogy_probe", {
+            "node_id": nid,
             "text": text.strip()[:600],
             "deficit": kind,
             "level": round(float(level), 3),

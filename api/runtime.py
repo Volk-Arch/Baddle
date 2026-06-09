@@ -60,6 +60,13 @@ def _default_llm_config() -> LLMConfig:
     )
 
 
+# Per-tick telemetry — feeds the live SSE graphs only, NOT the history log. At
+# 5 Hz cortical_tone / input_surprise would churn the 100-event cap and evict the
+# rare real voice (reach-out / briefing / life) within seconds — the «появилось и
+# пропало» bug. No view reads them from the log: /api/state serves the _last_*
+# fields, the live graphs read the SSE stream. So they go to subscribers only.
+_TELEMETRY_KINDS = frozenset({"cortical_tone", "input_surprise"})
+
 # Emitted-event kinds that fold into the daily cold tier (event_compressor) so
 # the own-week overlay has per-day "what baddle lived" counts. The rest of
 # _emitted_events (wave_event / intervention dups — already folded via
@@ -1463,8 +1470,8 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                     from process.introspection import maybe_rephrase_stale
                     maybe_rephrase_stale(self)
                     # Analogy probe — on a real deficit the substrate reaches
-                    # out via a tuning fork from the user's own world (own 6h
-                    # cooldown + assertiveness + deficit-level gates).
+                    # out via a tuning fork from the user's own world (felt-time
+                    # marks cooldown + assertiveness + deficit-level gates).
                     from process.analogy import maybe_probe
                     maybe_probe(self)
                 except Exception:
@@ -1996,13 +2003,15 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         # payload field never clobbers the envelope.
         evt = {**payload, "kind": kind, "ts": _time.time(),
                "loop_ts": float(self.loop.ts)}
-        # Buffer EVERY emitted event for history — the change-log + emission
-        # feed query this; SSE delivery below is transient (live subscribers
-        # only). Bounded deque; oldest drop.
-        try:
-            self._emitted_events.append(evt)
-        except Exception:
-            pass
+        # Buffer real events for history — the change-log + emission feed query
+        # this. Telemetry (см. _TELEMETRY_KINDS) is live-SSE-only: persisting its
+        # 5 Hz churn would evict the rare real voice from the 100-event cap. SSE
+        # delivery below is transient (live subscribers only). Bounded; oldest drop.
+        if kind not in _TELEMETRY_KINDS:
+            try:
+                self._emitted_events.append(evt)
+            except Exception:
+                pass
         for q in list(self._event_subscribers):
             try:
                 q.put_nowait(evt)

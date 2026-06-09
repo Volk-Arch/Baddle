@@ -39,6 +39,7 @@ EMISSION_GRAPH_TYPES: dict[str, str] = {
     "raw_idea": "idea",
     "baddle_response": "chat",
     "wave_response": "chat",
+    "analogy_probe": "analogy_probe",  # reach-out tuning fork — persisted node (was ephemeral)
 }
 
 # Per-kind intrinsic salience — «how valuable is this kind of emission
@@ -223,22 +224,6 @@ def collect(
             "text": text[:600],
             "ref_id": None,
             "when": evt.get("when"),
-        })
-
-    # 7. Analogy probes — substrate reaches out via a tuning fork on deficit
-    # (already gated at emit by cooldown + assertiveness + deficit level).
-    for evt in rt._emitted_events:
-        if evt.get("kind") != "analogy_probe":
-            continue
-        text = str(evt.get("text") or "").strip()
-        if not text:
-            continue
-        out.append({
-            "kind": "analogy_probe",
-            "ts": float(evt.get("ts") or 0.0),
-            "text": text[:600],
-            "ref_id": evt.get("fork_id"),
-            "deficit": evt.get("deficit"),
         })
 
     # § Salience gating. Each emission scored = kind_weight × age_decay;
