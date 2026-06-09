@@ -172,7 +172,25 @@ def _wave_resonance_lines(
         felt = ""
         if isinstance(_v, (int, float)) and abs(float(_v)) > 0.15:
             felt = "задело" if float(_v) < 0 else "тепло"
-        tag = " · ".join(x for x in (prov, felt) if x)
+        # Felt temporal distance — by episodic density, not the clock: the marks
+        # accumulated SINCE this memory ARE its felt age. Few since → «будто
+        # недавно» (compressed, even if objectively old); many → «по ощущению
+        # давно». Only for memories older than the recent stretch (within it, the
+        # global felt_time already speaks). Reuses the pacemaker-accumulator.
+        felt_when = ""
+        try:
+            from core.phase_memory import _FELT_RECENT_WINDOW_TS
+            _now = float(runtime.loop.ts)
+            _obj = _now - float(snap.ts)
+            _base = substrate.phase_memory.mark_rate()
+            if _base and _obj > _FELT_RECENT_WINDOW_TS:
+                _r = (substrate.phase_memory.marks_between(float(snap.ts), _now)
+                      / _base) / _obj
+                felt_when = ("по ощущению давно" if _r >= 1.5
+                             else "будто недавно" if _r <= 0.5 else "")
+        except Exception:
+            felt_when = ""
+        tag = " · ".join(x for x in (prov, felt, felt_when) if x)
         prefix = f"[{tag}] " if tag else ""
         suffix = ""
         if surface_felt:
@@ -442,7 +460,10 @@ class LLMGateway:
                         "СЛУЖЕБНЫЕ, для тебя; НИКОГДА не пиши их в ответе, отвечай "
                         "обычным текстом. Что значат: «прочитал» = ты это ЧИТАЛ "
                         "(знаешь, но НЕ переживал — не выдавай за свой опыт); «тебе "
-                        "говорили» = сказал собеседник; «задело/тепло» = тебя тронуло. "
+                        "говорили» = сказал собеседник; «задело/тепло» = тебя тронуло; "
+                        "«по ощущению давно / недавно» = felt-дистанция по плотности "
+                        "событий, не по часам (пусть окрасит, как ты ссылаешься на "
+                        "время — «та неделя как один день», «будто вчера»). "
                         "Опирайся, ЕСЛИ по делу. Если среди пометок НЕТ того, о чём "
                         "спрашивают (особенно на «помнишь, как мы…?») — прямо скажи, "
                         "что такого НЕ припоминаешь; НЕ поддакивай «да, помню» из "
@@ -452,7 +473,9 @@ class LLMGateway:
                         "notes for you; NEVER write them in your reply, answer in plain "
                         "text. Meaning: «прочитал» = you READ it (known, NOT lived — "
                         "don't pass off as your experience); «тебе говорили» = someone "
-                        "told you; «задело/тепло» = it moved you. Use it IF relevant. "
+                        "told you; «задело/тепло» = it moved you; «по ощущению давно / "
+                        "недавно» = felt distance by event-density, not the clock (let it "
+                        "colour how you refer to the time). Use it IF relevant. "
                         "If none of the notes is about what's asked (esp. «remember "
                         "when we…?») — say plainly you DON'T recall it; don't agree "
                         "«yes, I remember» out of politeness]"

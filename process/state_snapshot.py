@@ -227,31 +227,25 @@ def _clock(rt: "Runtime", ctx: dict) -> dict:
 # («пролетело»). The ratio is unit-free (rate / rate) → honest even though the
 # substrate's ts runs slower than wall-clock. Kept SEPARATE from `_clock` — two
 # brain clocks, not one (как три когерентности).
-_FELT_TIME_WINDOW_TS: float = 900.0   # «recent» window in substrate ts
-_FELT_TIME_MIN_MARKS: int = 12        # need a baseline before felt-time means anything
-
-
 def _felt_time(rt: "Runtime", ctx: dict) -> dict:
     """Subjective duration of the recent stretch vs the substrate's own pace."""
     try:
-        snaps = rt.substrate.phase_memory._snapshots
-        if len(snaps) < _FELT_TIME_MIN_MARKS:
+        from core.phase_memory import _FELT_RECENT_WINDOW_TS
+        mem = rt.substrate.phase_memory
+        base = mem.mark_rate()                          # None when under-sampled
+        if base is None:
             return {"felt_time": None}
-        tss = [float(s.ts) for s in snaps]
-        lifespan = max(tss) - min(tss)
+        tss = [float(s.ts) for s in mem._snapshots]
         now = float(rt.loop.ts)
-        window = min(_FELT_TIME_WINDOW_TS, lifespan)
-        if lifespan <= 0 or window <= 0:
+        window = min(_FELT_RECENT_WINDOW_TS, max(tss) - min(tss))
+        if window <= 0:
             return {"felt_time": None}
-        baseline_rate = len(snaps) / lifespan          # marks/sec over retained history
-        recent = sum(1 for t in tss if t >= now - window)
-        ratio = (recent / window) / baseline_rate if baseline_rate > 0 else 1.0
+        recent = mem.marks_between(now - window, now)
+        ratio = (recent / window) / base
         label = ("пролетело" if ratio < 0.7
                  else "тянется" if ratio > 1.4 else "ровно")
         return {"felt_time": {
-            "ratio": round(ratio, 2),
-            "recent_marks": recent,
-            "label": label,
+            "ratio": round(ratio, 2), "recent_marks": recent, "label": label,
         }}
     except Exception:
         return {"felt_time": None}

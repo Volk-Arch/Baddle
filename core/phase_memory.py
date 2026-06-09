@@ -31,6 +31,13 @@ import numpy as np
 _ADAPTIVE_MIN_SAMPLES: int = 10
 _ADAPTIVE_SIGMA_K_BASE: float = 2.0
 
+# Felt-time (subjective duration) — «marks» are the episodic snapshots; felt
+# length = their count vs the baseline rate (pacemaker-accumulator / striatal
+# interval timing). Consumed by state_snapshot._felt_time (recent stretch) + the
+# recall-distance tag in llm_gateway («по ощущению давно / недавно»).
+_FELT_MIN_MARKS: int = 12               # baseline needs this many before felt-time means anything
+_FELT_RECENT_WINDOW_TS: float = 900.0   # «recent» stretch in substrate ts
+
 # Hippocampus → neocortex consolidation. Per biology: a snap that has been
 # replayed enough times has transferred its content к semantic graph (через
 # replay-driven confidence boost — wired в core.wave_replay). Such a snap
@@ -379,6 +386,21 @@ class PhaseMemory:
 
     def __len__(self) -> int:
         return len(self._snapshots)
+
+    def marks_between(self, t0: float, t1: float) -> int:
+        """Count episodic marks (snapshots) with ts in [t0, t1] — the
+        pacemaker-accumulator's pulses. Felt duration reads from these (their
+        density follows novelty), not the wall-clock."""
+        return sum(1 for s in self._snapshots if t0 <= s.ts <= t1)
+
+    def mark_rate(self) -> "float | None":
+        """Baseline marks/sec over retained history — the pacemaker's resting
+        rate. None when under-sampled (felt time can't be judged yet)."""
+        if len(self._snapshots) < _FELT_MIN_MARKS:
+            return None
+        tss = [s.ts for s in self._snapshots]
+        span = max(tss) - min(tss)
+        return (len(tss) / span) if span > 0 else None
 
     def to_dict(self) -> dict:
         return {
