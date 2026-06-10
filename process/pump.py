@@ -12,6 +12,8 @@ V1 had pump iterative LLM elaboration over node chain. V2 mirror:
 
 from __future__ import annotations
 
+from typing import Callable
+
 import numpy as np
 
 from adapters.text import TextEncoder
@@ -36,6 +38,7 @@ def pump_node(
     depth: int | None = None,
     rag_top_k: int = 3,
     redundancy_threshold: float = NEAR_SATURATED,  # ≈ 0.95 — «near-duplicate»
+    should_stop: Callable[[], bool] | None = None,
 ) -> list[int]:
     """Recursively elaborate seed node. Returns list of new node ids.
 
@@ -43,6 +46,10 @@ def pump_node(
     pump, low → shorter; per `substrate_pump_depth`). Adaptive plateau
     (PlateauDetector) + redundancy gate (NEAR_SATURATED) handle early-exit;
     `depth` is safety cap.
+
+    `should_stop` — live LLM-budget re-check между итерациями (autonomic
+    callers передают rt._llm_busy; см. scout_until_no_novelty — same
+    tick-storm hole). User-initiated pump (runtime_cognition) не передаёт.
     """
     if depth is None:
         from core.projections import (
@@ -63,6 +70,8 @@ def pump_node(
     # (LLM producing nodes that cluster). `depth` retained as safety cap.
     novelty_plateau = PlateauDetector(window=3)
     for step in range(depth):
+        if should_stop is not None and should_stop():
+            break    # LLM-канал насытился — отдать тики физике
         current = graph.get_node(current_id)
         if current is None or not current.text:
             break

@@ -13,10 +13,11 @@ from __future__ import annotations
 
 import json
 import re
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Callable, Optional
 
 import numpy as np
 
@@ -372,6 +373,11 @@ class LLMGateway:
 
     def __init__(self, config: LLMConfig | None = None):
         self.config = config or LLMConfig()
+        # Busy-time sink — Runtime wires это к cognition_load.record_llm_span.
+        # _call_api отдаёт сюда wall-duration КАЖДОГО вызова (в finally —
+        # timeout/ошибка тоже занимали канал) → system2_pressure = честная
+        # occupancy, should_defer_llm душит LLM-storm у единственной воронки.
+        self.on_llm_span: Optional[Callable[[float], None]] = None
 
     def chat(
         self,
@@ -750,46 +756,57 @@ class LLMGateway:
         Keys honoured: `temperature`, `top_p`, `top_k`, `frequency_penalty`,
         `presence_penalty`.
         """
-        override = params_override or {}
-        url = f"{self.config.api_url.rstrip('/')}/v1/chat/completions"
-        payload = {
-            "model": self.config.model,
-            "messages": messages,
-            "temperature": override.get("temperature", self.config.temperature),
-            "max_tokens": max_tokens if max_tokens is not None else self.config.max_tokens,
-        }
-        if "top_p" in override:
-            payload["top_p"] = override["top_p"]
-        # Cone depth + rotation (substrate-modulation). LM Studio / llama.cpp
-        # honour top_k + presence/frequency penalty; only set when provided.
-        for _k in ("top_k", "frequency_penalty", "presence_penalty"):
-            if _k in override:
-                payload[_k] = override[_k]
-        headers = {"Content-Type": "application/json"}
-        if self.config.api_key:
-            headers["Authorization"] = f"Bearer {self.config.api_key}"
-
-        req = urllib.request.Request(
-            url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers=headers,
-            method="POST",
-        )
+        _t0 = time.monotonic()
         try:
-            with urllib.request.urlopen(req, timeout=self.config.timeout_seconds) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-        except urllib.error.URLError as e:
-            raise RuntimeError(f"LLM API call failed: {e}") from e
+            override = params_override or {}
+            url = f"{self.config.api_url.rstrip('/')}/v1/chat/completions"
+            payload = {
+                "model": self.config.model,
+                "messages": messages,
+                "temperature": override.get("temperature", self.config.temperature),
+                "max_tokens": max_tokens if max_tokens is not None else self.config.max_tokens,
+            }
+            if "top_p" in override:
+                payload["top_p"] = override["top_p"]
+            # Cone depth + rotation (substrate-modulation). LM Studio / llama.cpp
+            # honour top_k + presence/frequency penalty; only set when provided.
+            for _k in ("top_k", "frequency_penalty", "presence_penalty"):
+                if _k in override:
+                    payload[_k] = override[_k]
+            headers = {"Content-Type": "application/json"}
+            if self.config.api_key:
+                headers["Authorization"] = f"Bearer {self.config.api_key}"
 
-        # Thinking models (Qwen3, DeepSeek-R1) put answer в reasoning_content
-        # when budget exhausted before content phase. Fallback к reasoning
-        # iff content empty — preserves response visibility.
-        msg = data["choices"][0]["message"]
-        # Strip stray <think>…</think> from content (Qwen3 sometimes emits them
-        # despite /no_think) so raw reasoning never leaks into the reply.
-        content = _strip_think(msg.get("content") or "")
-        if not content:
-            reasoning = (msg.get("reasoning_content") or "").strip()
-            if reasoning:
-                content = reasoning
-        return content
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(payload).encode("utf-8"),
+                headers=headers,
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=self.config.timeout_seconds) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+            except urllib.error.URLError as e:
+                raise RuntimeError(f"LLM API call failed: {e}") from e
+
+            # Thinking models (Qwen3, DeepSeek-R1) put answer в reasoning_content
+            # when budget exhausted before content phase. Fallback к reasoning
+            # iff content empty — preserves response visibility.
+            msg = data["choices"][0]["message"]
+            # Strip stray <think>…</think> from content (Qwen3 sometimes emits them
+            # despite /no_think) so raw reasoning never leaks into the reply.
+            content = _strip_think(msg.get("content") or "")
+            if not content:
+                reasoning = (msg.get("reasoning_content") or "").strip()
+                if reasoning:
+                    content = reasoning
+            return content
+        finally:
+            # Busy-time span — wall-seconds канал был занят этим вызовом
+            # (включая timeout/ошибку). Воронка ловит ВСЕХ callers: chat,
+            # autonomic scout/pump/bridge/introspection, hybrid_think шаги.
+            if self.on_llm_span is not None:
+                try:
+                    self.on_llm_span(time.monotonic() - _t0)
+                except Exception:
+                    pass

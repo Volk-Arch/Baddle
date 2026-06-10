@@ -77,7 +77,9 @@ def maybe_smooth_projections(rt: "Runtime") -> None:
         cp = capacity_pressure(
             rt.substrate.posteriors,
             hrv_coherence=hrv.get("hrv_coherence"),
-            cognition_pressure=rt.cognition_load.system2_pressure(
+            # USER-метрика: только user-initiated S2, не занятость канала
+            # автономными пробами (та живёт в system2_pressure → defer-гейт).
+            cognition_pressure=rt.cognition_load.user_s2_pressure(
                 rt.loop.ts,
             ),
         )

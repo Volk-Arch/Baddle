@@ -305,9 +305,11 @@ def capacity_pressure(
       | affect  | valence/hyst/gain kernels below prior           |
       | cogload | rolling 60s user-LLM events saturate capacity   |
 
-    `cognition_pressure` = `cognition_load.system2_pressure(now)` —
+    `cognition_pressure` = `cognition_load.user_s2_pressure(now)` —
     only user-initiated LLM events feed it (chat / hybrid_think).
-    Autonomic substrate activity does not record toward this counter.
+    Autonomic substrate activity does not record toward this counter —
+    its LLM-channel occupancy is `system2_pressure` (busy-fraction),
+    which gates the substrate's own probing, not user metrics.
 
     Subtractive paradigm (c.5): pressure derived от kernel-bank density
     в unhealthy axis regions. Cold-start substrate (empty banks) reads

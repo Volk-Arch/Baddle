@@ -145,7 +145,7 @@ class TasksMixin:
         over projection — replaces retired focus_residue scalar).
 
         cogload contour combines:
-          - cognition_load.system2_pressure (rolling LLM-window load)
+          - cognition_load.user_s2_pressure (rolling user-S2 window load)
           - goals_carry_over (recently-completed work's cogload, time-
             weighted decay) — pure projection over realized_cost records.
         Whichever is higher drives the gate.
@@ -153,7 +153,10 @@ class TasksMixin:
         import time as _time
         from process.goals import goals_carry_over
         hrv = self._latest_hrv()
-        s2 = self.cognition_load.system2_pressure(self.loop.ts)
+        # user_s2_pressure — только user-initiated S2 (чат / ручные пробы):
+        # capacity_pressure = USER-state метрика; занятость канала автономными
+        # пробами (system2_pressure = busy-fraction) сюда не подмешивается.
+        s2 = self.cognition_load.user_s2_pressure(self.loop.ts)
         # done_ts на goal/task is wall-clock (datetime.now ISO) — carry-over
         # must compare against wall-clock now. loop.ts is simulation time.
         carry = goals_carry_over(self.graph, now_ts=_time.time())

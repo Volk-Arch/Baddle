@@ -243,9 +243,11 @@ Where:
 - `focus_residue` bumps ONLY from `bump_task_cost` (user-initiated task
   completion carry-over). Substrate's internal events (regime switches,
   wave dissonance) do NOT bump.
-- `cognition_pressure = system2_pressure` counts ONLY user-initiated
+- `cognition_pressure = user_s2_pressure` counts ONLY user-initiated
   LLM events (chat / hybrid_think). Substrate's autonomic LLM calls
-  do NOT contribute.
+  do NOT contribute — their channel occupancy lives in `system2_pressure`
+  (busy-fraction of the window inside LLM calls), which gates the
+  substrate's OWN probing (`should_defer_llm`), not the user metrics.
 
 Empty banks → 0 pressure (substrate hasn't learned depletion). Pressure
 grows as observations accumulate kernels в unhealthy axis halves OR

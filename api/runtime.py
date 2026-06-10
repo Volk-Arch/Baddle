@@ -313,6 +313,11 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         # proximities (continuous Mode Blender).
         self._capacity_pressure_ema: dict[str, float] = {}
         self.llm_gateway = LLMGateway(llm_config or _default_llm_config())
+        # Busy-time → cognition_load: wall-duration каждого LLM-вызова
+        # пишется у воронки (gateway._call_api) → system2_pressure = доля
+        # окна внутри LLM → should_defer_llm душит autonomic LLM-storm
+        # (tick 12-81 s; count-pressure медленные вызовы не насыщали).
+        self.llm_gateway.on_llm_span = self._record_llm_span
         # Apply persisted runtime config (LLM URL/key/model + embedder choice
         # + assertiveness) от prior /api/config POSTs. Env-var still wins, so
         # dev override через BADDLE_* env stays effective for single runs.
@@ -2039,11 +2044,33 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             pass
 
     def _record_s2(self, kind: str) -> None:
-        """System 2 event — deliberate LLM-mediated probe."""
+        """System 2 event — USER-initiated deliberate probe (chat / manual
+        scout/pump/think). НЕ зови из autonomic drives: их occupancy уже
+        считает _record_llm_span на gateway; этот счётчик кормит
+        capacity_pressure cogload — метрику нагрузки ПОЛЬЗОВАТЕЛЯ."""
         try:
             self.cognition_load.record_system2(self.loop.ts, kind)
         except Exception:
             pass
+
+    def _record_llm_span(self, seconds: float) -> None:
+        """Gateway sink — wall-duration одного LLM-вызова (любого: chat,
+        autonomic probe, think-итерация) → busy-fraction system2_pressure."""
+        try:
+            self.cognition_load.record_llm_span(self.loop.ts, seconds)
+        except Exception:
+            pass
+
+    def _llm_busy(self) -> bool:
+        """Live LLM-budget check для converge-циклов (scout/pump) — тот же
+        гейт, что run_autonomic, но опрошенный МЕЖДУ медленными вызовами
+        внутри одного drive-fire (центральный гейт видит spans только
+        постфактум — tick-storm hole #2)."""
+        try:
+            return self.cognition_load.should_defer_llm(
+                self.loop.ts, energy=self.substrate.energy)
+        except Exception:
+            return False
 
     def _current_pattern_health(self) -> float:
         """Asymmetric coupling helper — Hebbian lr × pattern_health_score.

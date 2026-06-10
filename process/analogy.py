@@ -556,10 +556,8 @@ def maybe_bridge(rt: "Runtime", lang: str = "ru", force: bool = False) -> int | 
         pass
 
     rt._last_bridge_ts = now
-    try:
-        rt._record_s2("bridge")
-    except Exception:
-        pass
+    # No _record_s2 — autonomic bridge is NOT user deliberation (cogload =
+    # USER-метрика); its LLM occupancy уже учтена gateway-спаном.
     try:
         rt._emit_event("bridge", {
             "node_id": nid,

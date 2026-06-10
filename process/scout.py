@@ -12,7 +12,7 @@ V1 had sample_in_embedding_space + LLM gen. V2 mirror:
 from __future__ import annotations
 
 import random
-from typing import Optional
+from typing import Callable, Optional
 
 import numpy as np
 
@@ -83,6 +83,7 @@ def scout_until_no_novelty(
     seed_pool_size: int = 20,
     rng: random.Random | None = None,
     bias_topic: str | None = None,
+    should_stop: Callable[[], bool] | None = None,
 ) -> list[int]:
     """V1-style convergence: repeatedly call scout() until LLM saturates.
 
@@ -94,6 +95,12 @@ def scout_until_no_novelty(
     richer. `bias_topic` (an active arc goal's focus) steers seed selection
     toward that topic so the substrate "works on" its arc. Returns list of new
     node ids.
+
+    `should_stop` — live LLM-budget re-check МЕЖДУ итерациями (autonomic
+    callers передают rt._llm_busy). Converge-цикл = много медленных вызовов
+    внутри ОДНОГО drive-fire; центральный гейт run_autonomic видит их spans
+    только постфактум (tick-storm: 15×slow в одном тике мимо гейта). User-
+    initiated path (runtime_cognition.scout) не передаёт — оплачено намерением.
     """
     new_ids: list[int] = []
     # An active arc focuses exploration: encode its topic once and steer every
@@ -109,6 +116,8 @@ def scout_until_no_novelty(
     # when LLM saturates и last 4 attempts all returned None (range 0).
     plateau = PlateauDetector(window=4)
     for _ in range(max_iterations):
+        if should_stop is not None and should_stop():
+            break    # LLM-канал насытился — отдать тики физике, не доползать цикл
         nid = scout(
             graph, encoder, llm_gateway, substrate, state,
             novelty_threshold=novelty_threshold,
@@ -273,6 +282,7 @@ def maybe_scout(rt: "Runtime") -> None:  # noqa: F821 — Runtime-typed at runti
             rt.graph, rt.text_encoder, rt.llm_gateway,
             rt.substrate, rt.loop.state,
             bias_topic=bias.get("arc_topic"),
+            should_stop=rt._llm_busy,
         )
         # Tag on-topic nodes so an arc's progress counts only real work on it.
         topic = bias.get("arc_topic")
