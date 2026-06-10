@@ -73,20 +73,21 @@ _EMISSION_VERB = {
 }
 
 
-def _self_recall_lines(
+def _self_recall_hits(
     user_message: str, substrate: "Any", graph: "Any", text_encoder: "Any",
     self_ref_bar: float = 0.16, top_k: int = 3,
-) -> "list[str]":
-    """«Baddle / ты кто / что ты такое» → what the substrate read ABOUT ITSELF.
+) -> "list[tuple[int, str]]":
+    """«Baddle / ты кто / что ты такое» → what the substrate read ABOUT ITSELF, as
+    [(node_id, text)] (ids so the RAG can dedup — this is the DEDICATED self-physics
+    channel; RAG drops what this owns on a self-query, keeps self_physics for topic queries).
 
     The name→self-memory association: when the query is about the substrate itself, surface
     its self-knowledge — the `self_physics` corpus, retrieved by resonance with the
     substrate's OWN self-concept (NOT the vague query, which embeds poorly: «ты кто» is a
-    thin vector). So «who am I» reliably pulls «what I am», anchored on the identity rather
-    than the question. Self-reference is detected emergently — the name appears in the
-    message, OR the query resonates with the self-concept (≥ the RAG bar) — no keyword list.
-    Returns [] when not self-referential / no self-corpus. Reuses retrieve_similar + the
-    self_concept that already anchors the prompt; no new store."""
+    thin vector). Self-reference is detected emergently — the name appears in the message,
+    OR the query resonates with the self-concept — no keyword list. The self-concept line
+    itself is skipped: it already leads the prompt as the identity anchor (no double-say).
+    Returns [] when not self-referential / no self-corpus. Reuses retrieve_similar; no new store."""
     if graph is None or text_encoder is None:
         return []
     concept = (getattr(substrate, "self_concept", "") or "").strip()
@@ -104,13 +105,22 @@ def _self_recall_lines(
         if not self_ref:
             return []
         hits = graph.retrieve_similar(
-            concept_emb, top_k=top_k, min_similarity=0.3,
+            concept_emb, top_k=top_k + 1, min_similarity=0.3,
             node_types={SELF_CORPUS_NODE_TYPE})
-        out: list[str] = []
+        out: list[tuple[int, str]] = []
+        seen: set[str] = set()
         for nid, _sim in hits:
             n = graph.get_node(nid)
-            if n and n.text and n.text.strip() not in out:
-                out.append(n.text.strip())
+            if not (n and n.text):
+                continue
+            t = n.text.strip()
+            # Skip the self-concept restatement — the identity anchor already says it.
+            if t in seen or t == concept or t.rstrip(".") == concept.rstrip("."):
+                continue
+            seen.add(t)
+            out.append((int(nid), t))
+            if len(out) >= top_k:
+                break
         return out
     except Exception:
         return []
@@ -701,6 +711,22 @@ class LLMGateway:
             except Exception:
                 pass
 
+        # Self-knowledge channel — computed BEFORE the RAG so the RAG can DEDUP against it:
+        # «кто ты» pulls «what you read about yourself» (self_physics, anchored on the
+        # self-concept). This is the DEDICATED self-physics path on a self-referential query;
+        # the RAG then excludes these ids so the same self-node isn't surfaced twice (it still
+        # retrieves self_physics for TOPIC queries — «субтрактивная диффузия» — where this is
+        # silent). Gated, so it doesn't ground every reply in physics.
+        self_hits: "list[tuple[int, str]]" = []
+        if not suppress_state_prefix and graph is not None and text_encoder is not None:
+            try:
+                self_hits = _self_recall_hits(
+                    user_message, substrate, graph, text_encoder,
+                    self_ref_bar=rag_min_similarity * 0.4)
+            except Exception:
+                self_hits = []
+        _self_ids = {nid for nid, _t in self_hits}
+
         rag_context = ""
         if graph is not None and text_encoder is not None and rag_top_k > 0:
             # F11 (audit 2026-05-28) — re-use chat.py's RAG retrieval if it
@@ -708,13 +734,13 @@ class LLMGateway:
             # results к honour `exclude_rag_node_ids` (just-created user_nid)
             # which cortex pass didn't apply. Falls back к fresh retrieve когда
             # cache absent (autonomic chat callers / scout / etc.).
+            _excl_ids = set(exclude_rag_node_ids or ()) | _self_ids   # dedup self channel
             cache = getattr(runtime, "_last_rag_cache", None) if runtime else None
             if (cache and cache.get("min_similarity") == rag_min_similarity):
                 cached_hits = cache.get("retrieved") or []
-                exclude_set = set(exclude_rag_node_ids or ())
                 similar = [
                     (nid, sim) for (nid, sim) in cached_hits
-                    if nid not in exclude_set
+                    if nid not in _excl_ids
                 ][:rag_top_k + 2]
             else:
                 query_emb = text_encoder.encode(user_message)
@@ -726,7 +752,7 @@ class LLMGateway:
                     min_similarity=rag_min_similarity,
                     scope="graph",
                     exclude_types={"baddle_response", "wave_response"},
-                    exclude_ids=exclude_rag_node_ids,
+                    exclude_ids=_excl_ids,
                 )
             if similar:
                 # Ground by CONVICTION, not raw proximity — the substrate commits the
@@ -841,14 +867,9 @@ class LLMGateway:
         # anchor states WHO you are in one line, this surfaces the substance behind it when
         # asked. Gated to self-referential queries so it doesn't ground every reply in physics.
         self_context = ""
-        if not suppress_state_prefix and graph is not None and text_encoder is not None:
+        if self_hits:   # computed before the RAG (which deduped against these ids)
             try:
-                # The query↔self-concept resonance (a question vs a description) lives
-                # below content↔content similarity, so the self-ref bar is a fraction of
-                # the RAG bar — tied to the encoder's calibrated scale, not a raw constant.
-                self_lines = _self_recall_lines(
-                    user_message, substrate, graph, text_encoder,
-                    self_ref_bar=rag_min_similarity * 0.4)
+                self_lines = [t for _nid, t in self_hits]
                 if self_lines:
                     sk_header = (
                         "[Что ты читал/знаешь О СЕБЕ (своя физика) — опирайся, если "

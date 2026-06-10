@@ -148,16 +148,16 @@ def main() -> None:
     checks += [f1, f2, f3]
 
     print("\n=== G. self-recall — «кто ты» pulls the self-corpus (Q1: name→self-memory) ===")
-    from process.llm_gateway import _self_recall_lines
+    from process.llm_gateway import _self_recall_hits
     rt5 = Runtime(auto_load=False)
     for t in ["Baddle — живой волновой субстрат, к которому язык подключён как орган речи.",
               "Субтрактивная диффузия: память это выученные ядра ингибиции, субстрат сэмплирует состояние.",
               "Конус внимания — геометрия мышления; чистота резонатора держит частоту.",
               "Нейрохимия субстрата — ручки динамики: дофамин усиление, серотонин стабильность."]:
         rt5.text_encoder.to_graph_node(rt5.graph, t, node_type=SELF_CORPUS_NODE_TYPE, topic="self")
-    by_name = _self_recall_lines("baddle, ты здесь?", rt5.substrate, rt5.graph, rt5.text_encoder)
-    by_concept = _self_recall_lines("что ты такое? опиши себя", rt5.substrate, rt5.graph, rt5.text_encoder)
-    by_weather = _self_recall_lines("какая сегодня погода в москве?", rt5.substrate, rt5.graph, rt5.text_encoder)
+    by_name = [t for _i,t in _self_recall_hits("baddle, ты здесь?", rt5.substrate, rt5.graph, rt5.text_encoder)]
+    by_concept = [t for _i,t in _self_recall_hits("что ты такое? опиши себя", rt5.substrate, rt5.graph, rt5.text_encoder)]
+    by_weather = [t for _i,t in _self_recall_hits("какая сегодня погода в москве?", rt5.substrate, rt5.graph, rt5.text_encoder)]
     g1 = len(by_name) > 0
     g2 = len(by_concept) > 0
     g3 = len(by_weather) == 0

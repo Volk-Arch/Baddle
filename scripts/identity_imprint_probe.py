@@ -5,7 +5,7 @@ felt-bound memory (the one a-priori imprint — being named). After it, «baddle
   - sit in phase_memory felt-bound (a positive self-charge), not as decontextual info;
   - re-evoke that charge when its phase pattern resonates (`_evoked_affect` > 0) — the name
     FEELS like the self, emergently, not via a prompt string;
-  - surface through `_self_recall_lines` on a self-query.
+  - surface through `_self_recall_hits` on a self-query.
 Pure wave, no LLM. Bootstrap-honest: charge is set explicitly because a cold substrate has
 nothing to evoke yet — the naming is the FIRST charged memory.
 
@@ -86,8 +86,8 @@ def main() -> None:
     checks += [c1]
 
     print("\n=== D. self-recall surfaces the imprinted identity ===")
-    from process.llm_gateway import _self_recall_lines
-    lines = _self_recall_lines(f"{name}, ты кто?", rt.substrate, rt.graph, rt.text_encoder)
+    from process.llm_gateway import _self_recall_hits
+    lines = [t for _i,t in _self_recall_hits(f"{name}, ты кто?", rt.substrate, rt.graph, rt.text_encoder)]
     joined = " ".join(lines).lower()
     d1 = bool(lines) and (name.lower() in joined or "зовут" in joined or "я —" in joined)
     print(f"   «{name} ты кто?» → identity surfaces: {_ok(d1)}  ({len(lines)} lines: {lines[:1]})")
