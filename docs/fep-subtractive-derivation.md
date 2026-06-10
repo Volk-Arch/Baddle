@@ -848,6 +848,17 @@ selection_rule)`. Each current path becomes а thin wrapper specifying
 prior seed source + N + selection rule. **Estimated -500 LOC** across
 the 4 paths (mostly path-specific code duplication retired).
 
+> ⊙ **Reconsidered 2026-06-10 — the «-500 LOC» collapse was NOT pursued.** On
+> scrutiny the 4 paths are different *operations*, not duplicated code: wave_walk
+> is a multi-step walk on the **semantic** recall channel (`circular_similarity`),
+> spontaneous a single z-score pick on the **felt** channel (`phase_proximity`) —
+> two channels deliberately kept apart (merging them was rejected twice) — while
+> REM and hybrid_think are LLM-orchestration, not wave-sampling. The litmus-clean
+> part DID ship: the duplicated *scan* is centralised per channel (`_resonant_snaps`
+> / `score_state_resonant`). Forcing all 4 into one primitive would merge the
+> channels + abstract over wave-vs-LLM — anti-litmus. See diffusion-paradigm.md
+> simplification #4.
+
 ### 7.6 Done criteria — verification против a.4 spec
 
 Per `docs/diffusion-paradigm.md` § a.4:

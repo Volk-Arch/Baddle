@@ -84,15 +84,29 @@ rules (replaced 40-coord anchor table в c.4 follow-up). `posterior_
 confidence` = max kernel weight (saturating). `capacity_pressure` = kernel
 density на unhealthy half of axis.
 
-### 4. Generation = recall = same operation
+### 4. Generation = recall = same *shape* (NOT one merged path)
 
-**Additive (was):** 4 generation paths (chat reply / REM creative / spontaneous
-z-score / hybrid_think) с own code.
+**The relabel that IS real:** the pure-wave recall MECHANISM is subtractive —
+«scan kernel store, score by resonance, blend cursor» is a denoising step
+(wave_walk paradigm-relabel, a.4). And the duplicated *scan* IS centralised:
+one semantic-channel primitive (`_resonant_snaps`, circular_similarity) + one
+felt-channel primitive (`score_state_resonant`, phase_proximity). That is the
+litmus-clean unification, and it shipped.
 
-**Subtractive (now):** all = denoising sampling loop с different prior
-seeds. Wave_walk paradigm-relabel (a.4) showed mechanism already aligns.
-Future: full unification under single `denoise(seed, kernel_store, steps)`
-primitive.
+**The merge that must NOT happen (scrutinised 2026-06-10):** the original framing
+«all 4 paths collapse to one `denoise(seed, kernel_store, steps)`» is OVER-REACH.
+The four are genuinely different operations, not duplicated code:
+- **wave_walk** = a multi-STEP cursor walk on the **semantic** channel
+  (`circular_similarity`);
+- **spontaneous_recall** = a single z-score outlier pick on the **felt** channel
+  (`phase_proximity`) — a *different channel*, deliberately separate (semantic vs
+  felt recall — collapsing them was rejected TWICE, see
+  `feedback`/MEMORY «two channels»);
+- **REM** = an offline 4-pass LLM consolidation cycle;
+- **hybrid_think** = an iterative LLM tool-routing orchestrator.
+Folding these into one primitive would merge the two recall channels AND abstract
+over wave-sampling vs LLM-orchestration — anti-litmus (an abstraction over
+different operations, not the deletion of a duplicate). STOP: this is mature.
 
 ### 5. Holographic resilience by construction
 
@@ -179,9 +193,11 @@ Not blocking paradigm completeness — orthogonal extensions:
   `Action_Score(A_i) = Σ_j P(loop_j) · Affinity(A_i, loop_j)` using
   `loop_activations` histogram. External LLM suggested this; fits
   paradigm-clean fuzzy-formula direction.
-- **Generation unification** — collapse 4 paths (chat / REM / spontaneous /
-  hybrid_think) к single `denoise(seed, kernel_store, steps)` primitive
-  per Diff 4.3 / a.4 worked example. Substantial refactor.
+- ~~**Generation unification** — collapse 4 paths to one `denoise` primitive.~~
+  **Dropped (scrutinised 2026-06-10)** — see simplification #4 above: the per-
+  channel scan unification already shipped; collapsing the 4 paths further would
+  merge the deliberately-separate semantic/felt recall channels and abstract over
+  wave-vs-LLM operations (anti-litmus). The mature state IS the goal.
 - **Phase-space visualization** — UI substrate phase trajectory + kernel
   attractor wells. Habr demo material.
 - **Multi-profile cognitive simulation** — per-profile kernel-bank seeds
