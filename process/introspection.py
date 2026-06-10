@@ -67,13 +67,8 @@ def maybe_reflect_on_outcome(
         return None
     # Cognition-load + energy gate — don't pile reflective LLM calls
     # onto an already-overloaded substrate OR onto an exhausted one.
-    try:
-        if runtime.cognition_load.should_defer_llm(
-            runtime.loop.ts, energy=runtime.substrate.energy,
-        ):
-            return None
-    except Exception:
-        pass
+    if runtime._llm_busy():
+        return None
 
     label = mode_id or "free"
     prompt = (
@@ -550,13 +545,8 @@ def maybe_evening_briefing(runtime: Any, now: Any = None) -> int | None:
             return None
     except Exception:
         return None
-    try:
-        if runtime.cognition_load.should_defer_llm(
-            runtime.loop.ts, energy=runtime.substrate.energy,
-        ):
-            return None
-    except Exception:
-        pass
+    if runtime._llm_busy():
+        return None
 
     recap = _evening_recap(runtime, today)
     if recap is None:
@@ -642,13 +632,8 @@ def maybe_rephrase_stale(runtime: Any) -> int | None:
     if (now - float(getattr(runtime, "_last_rephrase_ts", 0.0))
             < _REPHRASE_COOLDOWN_SEC):
         return None
-    try:
-        if runtime.cognition_load.should_defer_llm(
-            runtime.loop.ts, energy=runtime.substrate.energy,
-        ):
-            return None
-    except Exception:
-        pass
+    if runtime._llm_busy():
+        return None
 
     candidate = None
     for n in runtime.graph.nodes:               # ascending id → oldest first

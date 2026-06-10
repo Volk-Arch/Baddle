@@ -214,9 +214,7 @@ def run_autonomic(rt: "Runtime") -> None:
     """
     present = rt._user_present()
     try:
-        llm_ok = rt._llm_active() and not rt.cognition_load.should_defer_llm(
-            rt.loop.ts, energy=rt.substrate.energy,
-        )
+        llm_ok = rt._llm_active() and not rt._llm_busy()
     except Exception:
         llm_ok = False
 

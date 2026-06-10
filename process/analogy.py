@@ -380,11 +380,8 @@ def maybe_probe(rt: "Runtime", lang: str = "ru", force: bool = False) -> str | N
                 return None
         except Exception:
             pass
-        try:
-            if rt.cognition_load.should_defer_llm(rt.loop.ts, energy=rt.substrate.energy):
-                return None
-        except Exception:
-            pass
+        if rt._llm_busy():
+            return None
     if not rt._llm_active():
         return None
     kind, level = detect_deficit(rt)
@@ -486,11 +483,8 @@ def maybe_bridge(rt: "Runtime", lang: str = "ru", force: bool = False) -> int | 
         # Cooldown removed — autonomic urge dispatch (chem-derived) decides
         # when bridge-building wins this tick. Cognition_load gate stays as
         # substantive constraint.
-        try:
-            if rt.cognition_load.should_defer_llm(rt.loop.ts, energy=rt.substrate.energy):
-                return None
-        except Exception:
-            pass
+        if rt._llm_busy():
+            return None
         # Stuck signal — coherence stayed low, the cone won't collapse.
         try:
             from core.phase_dynamics import is_divergence_stuck

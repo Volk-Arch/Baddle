@@ -72,9 +72,7 @@ def maybe_wave_search(rt: "Runtime") -> None:
 
     if not rt._llm_active():
         return
-    if rt.cognition_load.should_defer_llm(
-        rt.loop.ts, energy=rt.substrate.energy,
-    ):
+    if rt._llm_busy():
         return
 
     bias = behaviour_bias(rt)

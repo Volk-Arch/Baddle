@@ -1622,9 +1622,7 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                 # LLM probes can't).
                 if (
                     self._llm_active()
-                    and not self.cognition_load.should_defer_llm(
-                        self.loop.ts, energy=self.substrate.energy,
-                    )
+                    and not self._llm_busy()
                     and evt.kind == "dissonance"
                     and (self.loop.ts - self._last_wave_probe_ts
                          >= self.wave_probe_cooldown_seconds)

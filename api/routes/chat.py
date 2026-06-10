@@ -66,9 +66,7 @@ def api_chat():
             rt._current_sync_regime() == "FLOW"
             and not effective_wave_only
             and rt._llm_active()
-            and not rt.cognition_load.should_defer_llm(
-                rt.loop.ts, energy=rt.substrate.energy,
-            )
+            and not rt._llm_busy()
         )
         topic_novel = False
         if bandwidth_ok and rt.text_encoder is not None:
