@@ -193,12 +193,18 @@ def api_stream_events():
 
 @bp.route("/api/voice/say", methods=["POST"])
 def api_voice_say():
-    """Substrate's own voice — text → formant-synthesised WAV.
+    """Substrate's own voice — text → formant-synthesised WAV, prosody from STATE.
 
     Symmetry: substrate hears AND speaks through the same phoneme path.
     Microphone audio → CochlearPhaseAdapter → cortex; cortex's textual
     output → phoneme_synthesizer.text_to_audio → audible waveform → user's
     ears. Same function in both directions.
+
+    Prosody: `substrate_voice_params` maps the CURRENT state into the voice —
+    arousal (NE) sets tempo, felt valence sets the fundamental («как ты
+    звучишь — из состояния», the substrate_llm_params principle made audible).
+    The same reply in a different mood is a different utterance, so the voice
+    is LIVED, not a fixed render. Headers expose the params for debugging.
 
     Body: {"text": "..."}  — typically substrate's reply / a one-shot phrase.
     Returns: audio/wav stream (16-bit mono, 22050 Hz).
@@ -210,12 +216,19 @@ def api_voice_say():
     import io as _io
     from scipy.io import wavfile as _wavfile
     from core.phoneme_synthesizer import text_to_audio, SR
+    from core.projections import substrate_voice_params
     data = request.get_json(silent=True) or {}
     text = (data.get("text") or "").strip()
     if not text:
         return jsonify({"ok": False, "error": "text required"}), 400
+    rt = get_runtime()
     try:
-        wave = text_to_audio(text)
+        vp = substrate_voice_params(rt.loop.state)
+    except Exception:
+        vp = {}
+    try:
+        wave = text_to_audio(text, f0=vp.get("f0", 120.0),
+                             rate=vp.get("rate", 1.0))
     except Exception as e:
         return jsonify({"ok": False, "error": f"synthesis failed: {e}"}), 500
     if wave.size == 0:
@@ -226,7 +239,10 @@ def api_voice_say():
     buf = _io.BytesIO()
     _wavfile.write(buf, SR, pcm)
     buf.seek(0)
-    return Response(buf.read(), mimetype="audio/wav")
+    resp = Response(buf.read(), mimetype="audio/wav")
+    if vp:
+        resp.headers["X-Baddle-Voice"] = f"f0={vp.get('f0')};rate={vp.get('rate')}"
+    return resp
 
 
 @bp.route("/api/sensor/audio", methods=["POST"])

@@ -676,6 +676,43 @@ def substrate_llm_params(q_factor_value: float, state=None) -> dict:
     }
 
 
+# Voice prosody bounds — presentation calibration anchored at the synthesizer's
+# neutral (F0_BASE, rate 1.0), the same class as the _LLM_* sampling bounds above:
+# the state moves the voice WITHIN a humane range, it never cartoons it.
+_VOICE_F0_SPAN = 0.12      # valence swings F0 by up to ±12% (≈ ±14 Hz at 120)
+_VOICE_F0_AROUSAL = 0.06   # arousal lifts F0 by up to +6% (excited voice sits higher)
+_VOICE_RATE_SPAN = 0.45    # arousal swings tempo: chem[2] 0→1.5 maps ≈ 0.86×..1.2×
+_VOICE_RATE_MIN, _VOICE_RATE_MAX = 0.8, 1.25
+
+
+def substrate_voice_params(state) -> dict:
+    """Substrate state → the voice's prosody (f0, rate) — «как ты звучишь — из
+    состояния» taken literally. The same principle as `substrate_llm_params`
+    (chem modulates the decoding distribution, never the prompt): here chem/felt
+    modulate the FORMANT VOICE's fundamental and tempo, never the words.
+
+      rate — arousal (chem[2], NE): excited speaks faster, becalmed slower.
+      f0   — valence (aux[0], the live felt tone): warm sits higher, heavy
+             lower; arousal adds a small lift on top (an excited voice rises
+             regardless of sign — Russell's two axes, audible).
+
+    Neutral state (chem[2]=0.5, aux[0]=0) → exactly (F0_BASE, 1.0) — the voice
+    the substrate has had all along; prosody only DEPARTS from it with state.
+    Same phrase, different mood → audibly different utterance, so the flat
+    «робот читает» voice becomes a lived one. Malformed state → neutral."""
+    from core.phoneme_synthesizer import F0_BASE
+    f0, rate = float(F0_BASE), 1.0
+    try:
+        a_dev = float(state.chem[2]) - 0.5          # arousal departure from baseline
+        v = max(-1.0, min(1.0, float(state.aux[0])))  # live felt valence
+        rate = max(_VOICE_RATE_MIN, min(_VOICE_RATE_MAX, 1.0 + a_dev * _VOICE_RATE_SPAN))
+        f0 = F0_BASE * (1.0 + v * _VOICE_F0_SPAN
+                        + max(0.0, a_dev) * _VOICE_F0_AROUSAL)
+    except Exception:
+        pass
+    return {"f0": round(f0, 2), "rate": round(rate, 3)}
+
+
 # Russell magnitude below this = центр circumplex = «нейтрально» (no committed
 # emotion). Doubles as the affect observability FLOOR: a (valence, arousal) shorter
 # than this doesn't surface a label / colour. The appraisal anchors its valence gain

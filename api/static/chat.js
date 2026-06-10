@@ -111,37 +111,28 @@ function renderResponse(text, nodeId, waveOnly, items) {
 }
 
 // Substrate's own voice — POST text → /api/voice/say returns WAV, play it.
-// Cached blob URL per text so repeats don't re-synthesise (matches the
-// PhoneticTextAdapter cache on the server side). Volume from the master
-// audio-volume slider; globally muted when audio-toggle isn't is-on.
-const _voiceCache = new Map();
-const _voiceCacheMax = 64;
+// NO text-keyed cache anymore: prosody is LIVE (substrate_voice_params — the
+// state shapes f0/tempo per utterance), so a cached render would replay a
+// stale mood. Synthesis is local formant math — cheap enough per reply.
+// Volume from the master audio-volume slider; globally muted when
+// audio-toggle isn't is-on.
 async function playSubstrateVoice(text) {
   const audioBtn = document.getElementById('audio-toggle');
   if (audioBtn && !audioBtn.classList.contains('is-on')) return;
   const volSlider = document.getElementById('audio-volume');
   const gain = volSlider ? (+volSlider.value / 100) : 0.7;
   if (gain <= 0) return;
-  let url = _voiceCache.get(text);
-  if (!url) {
-    const r = await fetch('/api/voice/say', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({text}),
-    });
-    if (!r.ok) return;
-    const blob = await r.blob();
-    url = URL.createObjectURL(blob);
-    if (_voiceCache.size >= _voiceCacheMax) {
-      const oldest = _voiceCache.keys().next().value;
-      const oldUrl = _voiceCache.get(oldest);
-      try { URL.revokeObjectURL(oldUrl); } catch (e) {}
-      _voiceCache.delete(oldest);
-    }
-    _voiceCache.set(text, url);
-  }
+  const r = await fetch('/api/voice/say', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({text}),
+  });
+  if (!r.ok) return;
+  const blob = await r.blob();
+  const url = URL.createObjectURL(blob);
   const a = new Audio(url);
   a.volume = Math.max(0, Math.min(1, gain));
+  a.onended = () => { try { URL.revokeObjectURL(url); } catch (e) {} };
   a.play().catch(() => {});  // autoplay restrictions — silently ignore
 }
 
