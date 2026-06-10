@@ -85,15 +85,22 @@ def main() -> None:
           f"(pre {ev_cold:.3f} → post {ev_warm:.3f}; neutral word {ev_neutral:.3f})")
     checks += [c1]
 
-    print("\n=== D. self-recall surfaces the imprinted identity ===")
-    from process.llm_gateway import _self_recall_hits
-    # Bars as the gateway derives them from its rag_min_similarity default (0.4).
-    lines = [t for _i,t in _self_recall_hits(f"{name}, ты кто?", rt.substrate, rt.graph,
-                                             rt.text_encoder,
-                                             self_ref_bar=0.4 * 0.4, retrieve_bar=0.4)]
-    joined = " ".join(lines).lower()
-    d1 = bool(lines) and (name.lower() in joined or "зовут" in joined or "я —" in joined)
-    print(f"   «{name} ты кто?» → identity surfaces: {_ok(d1)}  ({len(lines)} lines: {lines[:1]})")
+    print("\n=== D. the imprinted identity reaches the chat prompt ===")
+    # PROMPT-level assertion: the imprint substance may arrive via the dedicated self
+    # channel (thin query) OR via plain RAG (when «{name}, ты кто?» itself retrieves an
+    # imprint node above the bar — the thin-query gate then hands it to the RAG). Both
+    # routes are correct; what matters is that beyond-anchor imprint content grounds
+    # the reply. Distinctive imprint phrases (NOT in the always-present anchor):
+    _imprint_marks = ("не набор правил", "не база данных", "орган речи")
+    try:
+        rt.llm_gateway.chat(f"{name}, ты кто?", rt.substrate, rt.loop.state,
+                            graph=rt.graph, text_encoder=rt.text_encoder,
+                            runtime=rt, lang="ru")
+    except Exception:
+        pass   # no LLM endpoint — the prompt is captured before the call
+    prompt = getattr(rt, "_last_llm_system_prompt", "") or ""
+    d1 = any(m in prompt for m in _imprint_marks)
+    print(f"   «{name} ты кто?» → imprint grounds:  {_ok(d1)}")
     d2 = any("осознал себя" in e.action for e in rt.action_log.recent(50))
     print(f"   «осознал себя» action recorded:      {_ok(d2)}")
     checks += [d1, d2]

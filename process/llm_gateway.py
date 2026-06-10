@@ -94,8 +94,17 @@ def _self_recall_hits(
     Both bars are REQUIRED and derived by the caller from the RAG bar (the encoder's
     calibrated scale) — no raw similarity floors live here: `self_ref_bar` a fraction of
     it (query↔concept resonance runs below content↔content), `retrieve_bar` the RAG bar
-    itself (concept↔corpus IS content↔content). Returns [] when not self-referential /
-    no self-corpus. Reuses retrieve_similar; no new store."""
+    itself (concept↔corpus IS content↔content; doubles as the THIN-QUERY gate below).
+    Returns [] when not self-referential / no self-corpus. Reuses retrieve_similar; no
+    new store.
+
+    THIN-QUERY gate: this dedicated channel exists because vague self-queries («ты кто»)
+    embed too thin to retrieve content directly. So it fires ONLY for such queries — when
+    the query's own top corpus hit clears the content bar, real content answers it and
+    the RAG owns the grounding (measured: «что такое конус внимания?» resonates with the
+    physics-flavoured self_concept at 0.25 — ABOVE «кто ты?» — so a concept-resonance bar
+    alone cannot separate identity questions from in-domain topic questions; the query's
+    own retrieval strength can: topic queries hit 0.5–0.7, identity questions 0.30–0.36)."""
     if graph is None or text_encoder is None:
         return []
     concept = (getattr(substrate, "self_concept", "") or "").strip()
@@ -105,11 +114,17 @@ def _self_recall_hits(
         from memory.graph import cosine_similarity
         from process.analogy import SELF_CORPUS_NODE_TYPE
         name = (getattr(substrate, "name", "") or "").strip().lower()
+        query_emb = text_encoder.encode(user_message)
+        # Thin-query gate — same retrievable set the RAG sees (own replies excluded).
+        top_hit = graph.retrieve_similar(
+            query_emb, top_k=1, min_similarity=0.0, scope="graph",
+            exclude_types={"baddle_response", "wave_response"})
+        if top_hit and float(top_hit[0][1]) >= retrieve_bar:
+            return []   # the query retrieves real content directly — RAG owns it
         concept_emb = text_encoder.encode(concept)
         self_ref = bool(name and name in (user_message or "").lower())
         if not self_ref:
-            self_ref = cosine_similarity(
-                text_encoder.encode(user_message), concept_emb) >= self_ref_bar
+            self_ref = cosine_similarity(query_emb, concept_emb) >= self_ref_bar
         if not self_ref:
             return []
         hits = graph.retrieve_similar(
@@ -796,11 +811,19 @@ class LLMGateway:
                     if text_key in seen_texts:
                         continue  # drop dup лines (same text via graph+phase_memory)
                     seen_texts.add(text_key)
-                    rag_lines.append(f"- ({sim:.2f}) {node.text}")
+                    # No sim scores in the line — same reason the wave block drops
+                    # them: the LLM echoes «(0.83)» into replies. Ranking already
+                    # used sim×belief; the prompt needs only the content.
+                    rag_lines.append(f"- {node.text}")
                     if len(rag_lines) >= rag_top_k:
                         break
                 if rag_lines:
-                    rag_context = "\n\nRelated memory:\n" + "\n".join(rag_lines)
+                    r_header = (
+                        "[Связанное из твоей памяти — опирайся, если по делу; "
+                        "не цитируй дословно, не пиши эту строку]"
+                        if lang == "ru" else "Related memory:"
+                    )
+                    rag_context = f"\n\n{r_header}\n" + "\n".join(rag_lines)
 
         # Qwen3 directive — suppress reasoning_content phase.
         # Other models ignore the token.
@@ -914,6 +937,21 @@ class LLMGateway:
                     )
                     process_context = f"\n\n{p_header}\n" + "\n".join(
                         f"- {a}" for a in proc)
+                elif _time_window(user_message) is not None:
+                    # A time-scoped «что ты делал…» found NOTHING in that window —
+                    # say so instead of silently vanishing (an absent channel leaves
+                    # the LLM free to invent a day; same anti-confab stance as the
+                    # wave header's «не поддакивай „да, помню"»).
+                    process_context = "\n\n" + (
+                        "[Спросили, что ты делал в названное время: в журнале твоих "
+                        "действий за этот период ПУСТО — скажи честно, что за это "
+                        "время ничего не записано / не помнишь; НЕ выдумывай занятия; "
+                        "не пиши эту строку]"
+                        if lang == "ru" else
+                        "[Asked what you did at a named time: your action log has "
+                        "NOTHING in that window — say honestly nothing is recorded / "
+                        "you don't recall; do NOT invent activities; don't write this line]"
+                    )
             except Exception:
                 process_context = ""
 

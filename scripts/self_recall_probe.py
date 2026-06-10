@@ -146,7 +146,18 @@ def main() -> None:
     rt4.action_log.record(tick=3, ts=3.0, action="читал «без штампа»", wall_ts=0.0)
     f3 = not any("без штампа" in ln for ln in _proc(rt4, user_message="что вчера?", limit=8))
     print(f"   legacy unstamped excluded from window:{_ok(f3)}")
-    checks += [f1, f2, f3]
+    # Gateway level: a time question over an EMPTY window must SAY so (the honest-empty
+    # note), not silently vanish — an absent channel leaves the LLM free to invent a day.
+    rt6 = Runtime(auto_load=False)
+    try:
+        rt6.llm_gateway.chat("что ты делал вчера?", rt6.substrate, rt6.loop.state,
+                             graph=rt6.graph, text_encoder=rt6.text_encoder,
+                             runtime=rt6, lang="ru")
+    except Exception:
+        pass
+    f4 = "ПУСТО" in (getattr(rt6, "_last_llm_system_prompt", "") or "")
+    print(f"   empty time-window → honest-empty note: {_ok(f4)}")
+    checks += [f1, f2, f3, f4]
 
     print("\n=== G. self-recall — «кто ты» pulls the self-corpus (Q1: name→self-memory) ===")
     from process.llm_gateway import _self_recall_hits
@@ -162,13 +173,29 @@ def main() -> None:
     by_name = [t for _i,t in _self_recall_hits("baddle, ты здесь?", rt5.substrate, rt5.graph, rt5.text_encoder, **_bars)]
     by_concept = [t for _i,t in _self_recall_hits("что ты такое? опиши себя", rt5.substrate, rt5.graph, rt5.text_encoder, **_bars)]
     by_weather = [t for _i,t in _self_recall_hits("какая сегодня погода в москве?", rt5.substrate, rt5.graph, rt5.text_encoder, **_bars)]
-    g1 = len(by_name) > 0
+    # THIN-QUERY gate: an in-domain TOPIC question resonates with the physics-flavoured
+    # self_concept ABOVE «кто ты?» (measured 0.25 vs 0.21) — but it retrieves its content
+    # directly (cone fragment ≥ the RAG bar), so the dedicated self channel must stay
+    # silent and let the RAG own the grounding (no identity flavour on topic answers).
+    by_topic = [t for _i,t in _self_recall_hits("что такое конус внимания?", rt5.substrate, rt5.graph, rt5.text_encoder, **_bars)]
+    # Name-query contract: identity grounds via the dedicated channel (thin query) OR
+    # the query retrieves an identity fragment DIRECTLY above the RAG bar (the name in
+    # «baddle, ты здесь?» matches the Baddle-description fragment) — the thin-query gate
+    # then hands it to the RAG. Either route puts the identity in the prompt.
+    _qe = rt5.text_encoder.encode("baddle, ты здесь?")
+    _top = rt5.graph.retrieve_similar(_qe, top_k=1, min_similarity=0.0)
+    _direct = bool(_top) and float(_top[0][1]) >= 0.4
+    g1 = len(by_name) > 0 or _direct
     g2 = len(by_concept) > 0
     g3 = len(by_weather) == 0
-    print(f"   «baddle» (name) → self-corpus:        {_ok(g1)}  ({len(by_name)} lines)")
+    g4 = len(by_topic) == 0
+    _route = f"{len(by_name)} lines" if by_name else (
+        f"direct retrieve {float(_top[0][1]):.2f}" if _direct else "NEITHER")
+    print(f"   «baddle» (name) → identity grounds:   {_ok(g1)}  ({_route})")
     print(f"   «что ты такое» (concept resonance):   {_ok(g2)}  ({len(by_concept)} lines)")
     print(f"   unrelated query → no self-dump:       {_ok(g3)}  ({len(by_weather)} lines)")
-    checks += [g1, g2, g3]
+    print(f"   topic query → RAG owns it, no self:   {_ok(g4)}  ({len(by_topic)} lines)")
+    checks += [g1, g2, g3, g4]
 
     print(f"\n{'=' * 56}\n{sum(checks)}/{len(checks)} checks passed")
     sys.exit(0 if all(checks) else 1)
