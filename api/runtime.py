@@ -1422,8 +1422,9 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         """Chat round — delegates к `process.chat.execute`.
 
         Returns (response, state_snapshot, response_node_id,
-        wave_resonance_lines, wave_resonance_items). Pipeline (V1-parity):
-        wave-only → wave_proxy → LLM fallback. См. process.chat для detail.
+        wave_resonance_lines, wave_resonance_items). Pipeline:
+        wave-only → LLM (grounded in the substrate's own recall channels;
+        the keyword first-responders are dissolved). См. process.chat.
 
         `prefer_chat=True` — UI told us «пользователь отменил mode-banner,
         хочет именно чат». Bypasses chat.py's auto mode-tool dispatch.

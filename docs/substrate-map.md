@@ -297,7 +297,6 @@ recall mechanisms.
 |---|---|---|
 | LLM chat reply | `llm_gateway.chat` + sampling-param modulation | Dialog RPE next turn → 5HT + LTP/LTD + NE→hub |
 | Wave-only reply | `chat.wave_walk` chain | Dialog RPE через `_last_chain_snap_refs` |
-| Wave-proxy reply | `wave_proxy.try_handle` (chronological / time-anchored / semantic recall) | Dialog RPE через `_last_wave_proxy_snap_refs` (F3) |
 | Tool reply (search_memory) | `process/search_memory` | Dialog RPE через `_track_response_for_dialog_rpe` (F1) |
 | Tool reply (think / think_mode) | `runtime.think` cognitive engine | Dialog RPE through F1 closure |
 | Spontaneous voice | `runtime.spontaneous` per ~2s | Dialog RPE umbrella (F6) — substrate's autonomous voice predicts user too |
@@ -477,7 +476,6 @@ Status legend: ✅ closed · ⚠ diagnostic-only (по design) · 🔵 informati
 |---|---|---|
 | LLM chat reply | ✅ | L1 — dialog RPE |
 | Wave-only reply | ✅ | L1 — `_last_chain_snap_refs` |
-| Wave-proxy reply | ✅ | L1 — `_last_wave_proxy_snap_refs` (F3) |
 | Tool reply (search_memory) | ✅ | L1 — F1 fix |
 | Tool reply (think) | ✅ | L1 — F1 fix |
 | Spontaneous voice | ✅ | L1 — F6 fix |
@@ -520,10 +518,6 @@ Status legend: ✅ closed · ⚠ diagnostic-only (по design) · 🔵 informati
 ### Tool path skipping closure
 - F1 fix — search_memory + think now track responses through dialog RPE
 - WITHOUT F1, substrate compared next-message к whatever ran before tool, skewing 5HT
-
-### Wave-proxy invisible coupling
-- F3 fix — `wave_proxy` now stashes its OWN snap refs explicitly
-- Без F3, side-effect from earlier `_wave_resonance_lines` was target of LTP/LTD
 
 ### Heavy cortical compute outside typing
 - Cortex always runs (STDP learning continuously)

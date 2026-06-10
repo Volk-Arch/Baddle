@@ -288,7 +288,6 @@ REM-консолидация течёт между ними. **Не схлопы
 |---|---|---|
 | LLM-ответ в чате | `llm_gateway.chat` + модуляция sampling-параметров | Dialog RPE следующий ход → 5HT + LTP/LTD + NE→hub |
 | Wave-only ответ | цепочка `chat.wave_walk` | Dialog RPE через `_last_chain_snap_refs` |
-| Wave-proxy ответ | `wave_proxy.try_handle` (хронологический / time-anchored / семантический recall) | Dialog RPE через `_last_wave_proxy_snap_refs` (F3) |
 | Tool-ответ (search_memory) | `process/search_memory` | Dialog RPE через `_track_response_for_dialog_rpe` (F1) |
 | Tool-ответ (think / think_mode) | когнитивный движок `runtime.think` | Dialog RPE через замыкание F1 |
 | Спонтанный голос | `runtime.spontaneous` каждые ~2с | Dialog RPE umbrella (F6) — автономный голос субстрата тоже предсказывает пользователя |
@@ -468,7 +467,6 @@ LLM-вызов → substrate.energy -= ENERGY_COST_LLM_CALL
 |---|---|---|
 | LLM-ответ в чате | ✅ | L1 — dialog RPE |
 | Wave-only ответ | ✅ | L1 — `_last_chain_snap_refs` |
-| Wave-proxy ответ | ✅ | L1 — `_last_wave_proxy_snap_refs` (F3) |
 | Tool-ответ (search_memory) | ✅ | L1 — фикс F1 |
 | Tool-ответ (think) | ✅ | L1 — фикс F1 |
 | Спонтанный голос | ✅ | L1 — фикс F6 |
@@ -513,10 +511,6 @@ LLM-вызов → substrate.energy -= ENERGY_COST_LLM_CALL
 - Фикс F1 — search_memory + think теперь трекают ответы через dialog RPE
 - БЕЗ F1 субстрат сравнивал следующее-сообщение с тем, что бежало до инструмента,
   перекашивая 5HT
-
-### Невидимая связь wave-proxy
-- Фикс F3 — `wave_proxy` теперь явно прячет СВОИ снап-рефы
-- Без F3 побочный эффект от раннего `_wave_resonance_lines` был мишенью LTP/LTD
 
 ### Тяжёлое кортикальное вычисление вне печати
 - Кора всегда работает (STDP-обучение непрерывно)

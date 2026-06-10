@@ -435,7 +435,7 @@ def _wave_resonance_lines(
             break
     # Expose chosen snaps as the «what influenced this response» refs для
     # dialog-level RPE LTP/LTD on the next turn. wave_walk overrides this в
-    # the wave_only path; в LLM/wave_proxy paths these stay as the influence.
+    # the wave_only path; в the LLM path these stay as the influence.
     try:
         runtime._last_chain_snap_refs = list(chosen_refs)
     except Exception:

@@ -1,16 +1,18 @@
-"""Chat pipeline — V2 chat round, V1-parity (wave-only / wave-proxy / LLM).
+"""Chat pipeline — V2 chat round (wave-only / LLM).
 
 Extracted 2026-05-15 per logic audit (2026-05-15) finding B.
 Functions take Runtime as `rt` param.
 
-Pipeline (V1-parity):
+Pipeline:
   1. Wave-only path (если wave_only=True) — pure phase memory walk,
      skips LLM entirely.
-  2. WaveProxy try_handle — intent-gated memory recall («помнишь…»)
-     short-circuits к LLM, surfaces past entries directly.
-  3. Falls к LLM chat_and_record если wave не handled.
-  4. User text + response (wave-surfaced или LLM-generated) pushed
-     к streaming adapter для substrate to «hear» word-by-word.
+  2. LLM chat_and_record — the verbal layer ALWAYS speaks, grounded in the
+     substrate's own recall channels (wave / felt / RAG / process). The old
+     keyword-regex first-responders (wave_proxy: «помнишь…», «вчера»,
+     «обычно по утрам») are all dissolved into that grounding — recall by
+     recognition, verbalized, never a raw card as the reply.
+  3. User text + response pushed к streaming adapter для substrate to
+     «hear» word-by-word.
 """
 
 from __future__ import annotations
@@ -667,55 +669,17 @@ def execute(
     # in proportion to how strongly it resonates. That strength now EMERGES per-query
     # from the adaptive_resonance_threshold outlier filter in the wave-grounding (no
     # stashed scalar). Only the «не я сейчас» estrangement veto is stashed here.
+    #
+    # The LAST keyword-regex first-responder (wave_proxy) is gone (2026-06-10):
+    # chronological «вчера» → the process channel (calendar wall_ts windows);
+    # habitual «обычно по утрам» → the same channel's hour-windowing + wave
+    # grounding (parse_time_filter already reads «утр»). Both now VERBALIZE
+    # through the LLM grounded in the substrate's own recall instead of
+    # returning a raw «🕰️ … 74% по фазе времени» card — the same subsumption
+    # that earlier dissolved the «помнишь…» semantic regex into wave-grounding.
     rt._last_self_estranged = _self_estranged(rt)
 
-    # V1-style wave-proxy first responder
-    wave_response: Optional[str] = None
-    try:
-        from process.wave_proxy import try_handle as _wave_try_handle
-        wave_response = _wave_try_handle(rt, text)
-    except Exception:
-        wave_response = None
-
-    if wave_response is not None:
-        # Record user + wave response в graph as chat exchange (no LLM)
-        response_nid = -1
-        try:
-            user_nid = rt.text_encoder.to_graph_node(
-                rt.graph, text, node_type="user_message",
-                topic="chat", confidence=1.0,
-            )
-            # Chain this turn к the previous turn's last chat node
-            rt.graph.link_chat_continuation(user_nid)
-            response_nid = rt.text_encoder.to_graph_node(
-                rt.graph, wave_response, node_type="wave_response",
-                topic="chat", confidence=0.7,
-                extras={"source": "wave_proxy"},
-            )
-            # Phase signature universal — auto-stamp at add_node makes
-            # user_nid + response_nid findable via find_resonant when
-            # current state resonates с creation context.
-            record_session_turn(rt, session_id, user_nid, response_nid)
-        except Exception:
-            pass
-        try:
-            rt.streaming_adapter.push_text(wave_response)
-        except Exception:
-            pass
-        # System 1 — wave-only chat path (no LLM, pure wave_walk)
-        rt._record_s1("chat:wave_only")
-        # Dialog RPE tracking — wave_proxy stashes the snaps it actually
-        # used к `_last_wave_proxy_snap_refs` (F3 audit close), so LTP/LTD
-        # targets THOSE refs, не whatever side-effect earlier
-        # `_wave_resonance_lines` call left behind.
-        rt._track_response_for_dialog_rpe(
-            wave_response,
-            getattr(rt, "_last_wave_proxy_snap_refs", []),
-        )
-        return (wave_response, rt.state_snapshot(), response_nid,
-                wave_resonance_lines, wave_resonance_items)
-
-    # Fallback к LLM. Pass runtime=rt для wave-overlay state prefix
+    # LLM path. Pass runtime=rt для wave-overlay state prefix
     # (recent recall + today's consolidation) + A3 response budget.
     # System 2 — LLM chat round (expensive deliberate mode)
     rt._record_s2("chat:llm")
