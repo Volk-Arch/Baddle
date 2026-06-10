@@ -98,16 +98,49 @@ def main() -> None:
     base = f"http://localhost:{args.port}"
     todo = [d for d in DOCS
             if not args.only or any(s.strip() in d for s in args.only.split(","))]
+
+    # ⊙ learning_mode ON for the whole run. Self-physics is alien-FORM to a thin
+    # form-corpus (dense terms, formulas) → without it `_form_learnability` reads the
+    # text as «not-yet-learnable» after ~8 fragments, so the substrate engages it
+    # half-heartedly (low DA, weak felt-charge — «read flat», not owned). «Режим
+    # обучения» forces form_learn=1.0: the substrate engages the unfamiliar ON PURPOSE,
+    # which is exactly the intent of feeding it its OWN physics. Restored to its prior
+    # value afterwards.
+    prev_lm = _get_learning_mode(base)
+    _set_learning_mode(base, True)
     total = 0
     t_all = time.monotonic()
-    for name in todo:
-        print(f"→ {name} …", flush=True)
-        count, dt = feed(base, name)
-        total += count
-        print(f"  ✓ {count} фрагментов за {dt:.0f} s ({count / max(dt, 1e-9):.1f} фр/с)",
-              flush=True)
+    try:
+        for name in todo:
+            print(f"→ {name} …", flush=True)
+            count, dt = feed(base, name)
+            total += count
+            print(f"  ✓ {count} фрагментов за {dt:.0f} s ({count / max(dt, 1e-9):.1f} фр/с)",
+                  flush=True)
+    finally:
+        if prev_lm is not None:
+            _set_learning_mode(base, prev_lm)
     print(f"\nИТОГО: {total} фрагментов из {len(todo)} док(ов) "
-          f"за {time.monotonic() - t_all:.0f} s")
+          f"за {time.monotonic() - t_all:.0f} s (learning_mode ON)")
+
+
+def _get_learning_mode(base: str) -> "bool | None":
+    try:
+        with urllib.request.urlopen(f"{base}/api/config", timeout=10) as r:
+            return bool(json.loads(r.read().decode("utf-8")).get("learning_mode", False))
+    except Exception:
+        return None
+
+
+def _set_learning_mode(base: str, on: bool) -> None:
+    try:
+        body = json.dumps({"learning_mode": bool(on)}).encode("utf-8")
+        req = urllib.request.Request(
+            f"{base}/api/config", data=body,
+            headers={"Content-Type": "application/json"}, method="POST")
+        urllib.request.urlopen(req, timeout=10).read()
+    except Exception:
+        pass
 
 
 if __name__ == "__main__":

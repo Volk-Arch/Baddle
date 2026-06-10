@@ -298,6 +298,22 @@ class SensorsMixin:
             except Exception:
                 pass
 
+        # Record the lived PROCESS — «I read «source»» — as one episodic action with
+        # the felt-moment it happened in. Self-recognition is emergent: «что ты читал /
+        # что ты делал» recalls the ACTION LOG (what I DID), not only graph RAG (what I
+        # now know). One entry per ingest call (the reading session), so a 2000-fragment
+        # doc is «я читал «paradigm»», not 2000 rows. The action channel surfaces it back
+        # to chat (process/llm_gateway._recent_process_lines) — the substrate knows it
+        # spent this stretch reading. node_type tells a real book from the self-physics
+        # corpus so the verb reads right («читал» vs «изучал себя»).
+        if new_ids:
+            try:
+                from process.analogy import SELF_CORPUS_NODE_TYPE
+                _src = str(source).split(":", 1)[-1]  # «self:paradigm» → «paradigm»
+                _verb = "изучал себя" if node_type == SELF_CORPUS_NODE_TYPE else "читал"
+                self._record_action(f"{_verb}: «{_src}» ({len(new_ids)} фрагментов)")
+            except Exception:
+                pass
         # Ingest is autonomous overall; subsequent tick() calls may have shifted
         # origin — re-mark.
         self._mark_origin("autonomous")

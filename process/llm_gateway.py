@@ -59,6 +59,37 @@ def _grounding_conviction(node: "Any") -> "tuple[float, bool]":
     return belief, bool(examined and belief < 0.5)
 
 
+def _recent_process_lines(runtime: "Any", limit: int = 5) -> "list[str]":
+    """The substrate's recent lived ACTIONS as a recall channel — «чем ты занимался».
+
+    Reads the `action_log` (the canonical episodic-ACTION store that had no chat reader)
+    and surfaces the meaningful, substrate-initiated acts — the ones that name a subject
+    («читал «paradigm»», «изучал себя: «cone»»), most-recent first, deduped. Internal
+    bookkeeping (respond / intervention:* / think-with-no-subject) carries no «what I was
+    doing», so only entries that name a subject (a «…» target) surface. This is what makes
+    «что ты читал / что ты делал / что ты такое» answerable from lived PROCESS (search over
+    actions), not only graph RAG over content — self-recognition as recall, not a stored
+    self-description. Pure view over an existing core store; no new machinery."""
+    log = getattr(runtime, "action_log", None)
+    if log is None:
+        return []
+    seen: set[str] = set()
+    out: list[str] = []
+    try:
+        recent = log.recent(60)
+    except Exception:
+        return []
+    for e in reversed(recent):                     # most-recent first
+        act = (getattr(e, "action", "") or "").strip()
+        if "«" not in act or act in seen:          # only subject-naming acts; dedup
+            continue
+        seen.add(act)
+        out.append(act)
+        if len(out) >= limit:
+            break
+    return out
+
+
 from core.projections import q_factor, substrate_llm_params
 from core.soul import Substrate
 from process.chat import is_text_polluted
@@ -689,11 +720,34 @@ class LLMGateway:
             except Exception:
                 felt_cue = ""
 
+        # Process channel — the substrate's recent lived ACTIONS («чем ты занимался»),
+        # read from the action_log. The third recall channel beside felt-resonance and
+        # semantic RAG: «что ты читал / делал / такое» grounds in what the substrate DID
+        # (search over actions), not only what it knows. Pure «what surfaced» (prompt-
+        # hygiene): the actions are the substrate's, framed as lived process, not narrated.
+        process_context = ""
+        if not suppress_state_prefix and runtime is not None:
+            try:
+                proc = _recent_process_lines(runtime, limit=5)
+                if proc:
+                    p_header = (
+                        "[Чем ты занимался в последнее время (ТВОИ действия, прожитый "
+                        "процесс — можешь сослаться, если по делу; не пересказывай "
+                        "списком, не пиши эту строку)]"
+                        if lang == "ru" else
+                        "[What you've been doing lately (YOUR actions, lived process — "
+                        "reference if relevant; don't recite, don't write this line)]"
+                    )
+                    process_context = f"\n\n{p_header}\n" + "\n".join(
+                        f"- {a}" for a in proc)
+            except Exception:
+                process_context = ""
+
         if suppress_state_prefix:
             base = system_prompt_base or ""
             system = f"{directive}{base}".strip()
         else:
-            system = f"{directive}{felt_cue}{wave_context}{rag_context}".strip()
+            system = f"{directive}{felt_cue}{wave_context}{rag_context}{process_context}".strip()
         # Expose last system prompt + diagnostic counts через runtime
         # (helps debugging RAG-injection efficacy). Trimmed к 4kB.
         try:
