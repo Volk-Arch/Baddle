@@ -87,7 +87,10 @@ def main() -> None:
 
     print("\n=== D. self-recall surfaces the imprinted identity ===")
     from process.llm_gateway import _self_recall_hits
-    lines = [t for _i,t in _self_recall_hits(f"{name}, ты кто?", rt.substrate, rt.graph, rt.text_encoder)]
+    # Bars as the gateway derives them from its rag_min_similarity default (0.4).
+    lines = [t for _i,t in _self_recall_hits(f"{name}, ты кто?", rt.substrate, rt.graph,
+                                             rt.text_encoder,
+                                             self_ref_bar=0.4 * 0.4, retrieve_bar=0.4)]
     joined = " ".join(lines).lower()
     d1 = bool(lines) and (name.lower() in joined or "зовут" in joined or "я —" in joined)
     print(f"   «{name} ты кто?» → identity surfaces: {_ok(d1)}  ({len(lines)} lines: {lines[:1]})")

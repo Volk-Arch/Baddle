@@ -143,20 +143,26 @@ if (_cfgAssertiveness) {
   });
   _cfgAssertiveness.addEventListener('change', async () => {
     const v = parseFloat(_cfgAssertiveness.value);
+    // The POST response carries the server-resolved voice verdict (`voice_speaks`,
+    // process/self_goals.voice_level) — the ladder lives in ONE place, JS never
+    // mirrors the numeric floor.
+    let voiceSpeaks = false;
     try {
-      await fetch('/api/config', {
+      const r = await fetch('/api/config', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({assertiveness: v}),
       });
+      const d = await r.json();
+      voiceSpeaks = !!d.voice_speaks;
     } catch (e) { console.error(e); }
     // The Authority dial reaching past the app window (notify.js): the moment you
-    // dial it to speak/argue (≥0.55), ask for OS-notification permission ONCE — so
-    // the substrate's proactive voice can reach you when the tab is hidden. Dialing
-    // back down silences it again (notify.js gates every poll on the live value).
-    if (typeof window.baddleNotifySetAssertiveness === 'function') {
-      window.baddleNotifySetAssertiveness(v);
+    // dial it to speak/argue, ask for OS-notification permission ONCE — so the
+    // substrate's proactive voice can reach you when the tab is hidden. Dialing
+    // back down silences it again (notify.js gates every poll on the live verdict).
+    if (typeof window.baddleNotifySetVoiceSpeaks === 'function') {
+      window.baddleNotifySetVoiceSpeaks(voiceSpeaks);
     }
-    if (v >= 0.55 && 'Notification' in window && Notification.permission === 'default') {
+    if (voiceSpeaks && 'Notification' in window && Notification.permission === 'default') {
       try { await Notification.requestPermission(); } catch (e) {}
     }
   });

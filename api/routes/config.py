@@ -168,6 +168,11 @@ def api_config():
             rt.persist_runtime_config()
         except Exception:
             pass
+    # Resolved voice verdict — the server owns the assertiveness ladder
+    # (process/self_goals.voice_level); JS reads the verdict instead of
+    # mirroring the numeric floor (it used to drift in two static files).
+    from process.self_goals import VOICE_ARGUE, VOICE_SPEAK, voice_level
+    _lvl = voice_level(float(getattr(rt.substrate, "assertiveness", 0.5)))
     return jsonify({
         "api_url": rt.llm_gateway.config.api_url,
         "api_key_set": bool(rt.llm_gateway.config.api_key),
@@ -180,6 +185,7 @@ def api_config():
             else "st"
         ),
         "assertiveness": float(getattr(rt.substrate, "assertiveness", 0.5)),
+        "voice_speaks": _lvl in (VOICE_SPEAK, VOICE_ARGUE),
         "surface_state_to_llm": bool(getattr(
             rt.substrate, "surface_state_to_llm", False,
         )),

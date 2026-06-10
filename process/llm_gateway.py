@@ -61,10 +61,14 @@ def _grounding_conviction(node: "Any") -> "tuple[float, bool]":
 
 # The autonomous acts already self-surface in the EMISSIONS feed (typed + salience-gated);
 # read them as «what I was doing» via a kind→verb map — no scattered recording at each site.
+# Deliberately ABSENT kinds (silence here is a choice, not an oversight): chat — the visible
+# conversation, not «what I was doing»; draft — staged, not yet acted; life — already
+# first-person voiced (a verb prefix would double it); collapse — slated for retirement.
+# REM has no kind of its own in `emissions.collect` — its products are pump_thought nodes,
+# so dreams honestly surface as «развивал мысль».
 _EMISSION_VERB = {
     "scout": "набрёл на мысль",
     "pump": "развивал мысль",
-    "rem": "видел сон про",
     "idea": "обдумывал идею",
     "spontaneous": "вспомнилось",
     "analogy_probe": "потянулся к тебе через",
@@ -75,7 +79,7 @@ _EMISSION_VERB = {
 
 def _self_recall_hits(
     user_message: str, substrate: "Any", graph: "Any", text_encoder: "Any",
-    self_ref_bar: float = 0.16, top_k: int = 3,
+    self_ref_bar: float, retrieve_bar: float, top_k: int = 3,
 ) -> "list[tuple[int, str]]":
     """«Baddle / ты кто / что ты такое» → what the substrate read ABOUT ITSELF, as
     [(node_id, text)] (ids so the RAG can dedup — this is the DEDICATED self-physics
@@ -87,7 +91,11 @@ def _self_recall_hits(
     thin vector). Self-reference is detected emergently — the name appears in the message,
     OR the query resonates with the self-concept — no keyword list. The self-concept line
     itself is skipped: it already leads the prompt as the identity anchor (no double-say).
-    Returns [] when not self-referential / no self-corpus. Reuses retrieve_similar; no new store."""
+    Both bars are REQUIRED and derived by the caller from the RAG bar (the encoder's
+    calibrated scale) — no raw similarity floors live here: `self_ref_bar` a fraction of
+    it (query↔concept resonance runs below content↔content), `retrieve_bar` the RAG bar
+    itself (concept↔corpus IS content↔content). Returns [] when not self-referential /
+    no self-corpus. Reuses retrieve_similar; no new store."""
     if graph is None or text_encoder is None:
         return []
     concept = (getattr(substrate, "self_concept", "") or "").strip()
@@ -105,7 +113,7 @@ def _self_recall_hits(
         if not self_ref:
             return []
         hits = graph.retrieve_similar(
-            concept_emb, top_k=top_k + 1, min_similarity=0.3,
+            concept_emb, top_k=top_k + 1, min_similarity=retrieve_bar,
             node_types={SELF_CORPUS_NODE_TYPE})
         out: list[tuple[int, str]] = []
         seen: set[str] = set()
@@ -133,8 +141,8 @@ def _time_window(user_message: "str | None"):
     if not user_message:
         return None
     try:
-        from process.search_memory import _parse_time_filter
-        tf = _parse_time_filter(user_message)
+        from process.search_memory import parse_time_filter
+        tf = parse_time_filter(user_message)
     except Exception:
         tf = None
     if not tf:
@@ -180,7 +188,10 @@ def _recent_process_lines(
         try:
             for e in reversed(log.recent(200 if win else 60)):
                 act = (getattr(e, "action", "") or "").strip()
-                if "«" not in act or act in seen:
+                # Subject-naming acts only — the explicit `subject` field; entries
+                # recorded before the field carried the subject as «…» in the text.
+                subj = (getattr(e, "subject", "") or "").strip()
+                if not (subj or "«" in act) or act in seen:
                     continue
                 if win is not None and not win(float(getattr(e, "wall_ts", 0.0) or 0.0)):
                     continue
@@ -720,9 +731,13 @@ class LLMGateway:
         self_hits: "list[tuple[int, str]]" = []
         if not suppress_state_prefix and graph is not None and text_encoder is not None:
             try:
+                # Both bars derive from the ONE calibrated RAG bar: query↔concept
+                # resonance (a question vs a description) runs below content↔content,
+                # hence the fraction; concept↔corpus IS content↔content — the bar itself.
                 self_hits = _self_recall_hits(
                     user_message, substrate, graph, text_encoder,
-                    self_ref_bar=rag_min_similarity * 0.4)
+                    self_ref_bar=rag_min_similarity * 0.4,
+                    retrieve_bar=rag_min_similarity)
             except Exception:
                 self_hits = []
         _self_ids = {nid for nid, _t in self_hits}

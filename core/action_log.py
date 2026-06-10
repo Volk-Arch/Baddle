@@ -52,6 +52,12 @@ class ActionLogEntry:
     # a calendar day). 0.0 on pre-stamp / legacy entries → excluded from time-window queries
     # (we honestly don't know when they happened), still visible in recency mode.
     wall_ts: float = 0.0
+    # What the act was ABOUT — the explicit subject-naming primitive («paradigm» for
+    # «читал «paradigm»», "burnout" for an episode). The process-recall channel
+    # (llm_gateway._recent_process_lines) keys on THIS, not on «»-glyphs in the text
+    # (the glyph convention was an unnamed protocol two writers had to agree on).
+    # "" = internal bookkeeping (respond / intervention:*) — not «what I was doing».
+    subject: str = ""
 
     def to_dict(self) -> dict:
         return {
@@ -63,6 +69,7 @@ class ActionLogEntry:
             "pattern_health": self.pattern_health,
             "outcome_rpe": self.outcome_rpe,
             "wall_ts": self.wall_ts,
+            "subject": self.subject,
         }
 
     @classmethod
@@ -77,6 +84,7 @@ class ActionLogEntry:
             pattern_health=float(d.get("pattern_health", 1.0)),
             outcome_rpe=None if rpe is None else float(rpe),
             wall_ts=float(d.get("wall_ts", 0.0)),
+            subject=str(d.get("subject", "")),
         )
 
 
@@ -101,6 +109,7 @@ class ActionLog:
         pattern_health: float = 1.0,
         outcome_rpe: float | None = None,
         wall_ts: float = 0.0,
+        subject: str = "",
     ) -> ActionLogEntry:
         """Append one significant-tick entry. FIFO eviction at capacity."""
         if phase_signature is None:
@@ -119,6 +128,7 @@ class ActionLog:
             pattern_health=float(pattern_health),
             outcome_rpe=None if outcome_rpe is None else float(outcome_rpe),
             wall_ts=float(wall_ts),
+            subject=str(subject),
         )
         self._entries.append(entry)
         return entry

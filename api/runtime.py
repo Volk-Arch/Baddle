@@ -1632,11 +1632,13 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         """
         return self._state_phase_signature()
 
-    def _record_action(self, action: str) -> "ActionLogEntry | None":
+    def _record_action(self, action: str, subject: str = "") -> "ActionLogEntry | None":
         """Log one significant-tick action к the episodic ActionLog, returning
         the entry so a later outcome can be backfilled onto it (the agency
         loop — `_apply_dialog_feedback` stamps `outcome_rpe` when the reply
-        resolves).
+        resolves). `subject` = what the act was ABOUT («paradigm», "burnout") —
+        the explicit subject-naming primitive the process-recall channel keys
+        on; leave "" for internal bookkeeping (respond / intervention:*).
 
         Captures the substrate context (5-d felt phase signature от
         `_current_phase_signature`, sync_regime, pattern_health) at the moment
@@ -1654,6 +1656,7 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                 sync_regime=self._current_sync_regime(),
                 pattern_health=self._current_pattern_health(),
                 wall_ts=_time.time(),  # calendar stamp → «что ты делал вчера / по утрам»
+                subject=subject,
             )
         except Exception:
             return None

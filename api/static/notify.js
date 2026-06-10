@@ -4,23 +4,23 @@
 // «субстрат ждёт молча» guard, substrate-now §13c, stays intact). It is the ONE
 // Authority dial (substrate.assertiveness — the same knob that gates the in-app
 // proactive voice) reaching the OS when, and only when, ALL of:
-//   1. you dialed it to speak/argue (≥ 0.55 — VOICE_SPEAK, self_goals.voice_level);
+//   1. you dialed it to speak/argue — `voice_speaks` from /api/config (the SERVER
+//      resolves the ladder, process/self_goals.voice_level; no numeric mirror here);
 //   2. the tab is hidden (you're not in the app — nothing to deliver in-app);
 //   3. a genuinely NEW proactive-voice emission appeared (briefing / камертон /
 //      жизнь / spontaneous — the substrate reaching toward you, not its scratch
 //      thoughts like scout/pump).
-// At the 0.5 default (chip) and below (silent) it never fires — silent stays
-// silent. No polling while the tab is visible (the in-app feed owns that).
+// At the chip default and below (silent) it never fires — silent stays silent.
+// No polling while the tab is visible (the in-app feed owns that).
 
 (() => {
   const LS_KEY = 'baddle_notify_last_ts';
   // Proactive VOICE only — the substrate reaching out. Internal-thought emissions
-  // (scout/pump/collapse/rem/idea/draft) are NOT pushed: that would be nagging.
+  // (scout/pump/collapse/idea/draft) are NOT pushed: that would be nagging.
   const PROACTIVE_KINDS = new Set(['briefing', 'analogy_probe', 'life', 'spontaneous']);
-  const VOICE_SPEAK_FLOOR = 0.55;   // mirrors process/self_goals.voice_level (VOICE_SPEAK)
   const POLL_MS = 60000;
 
-  let _assertiveness = 0.5;         // refreshed from /api/config
+  let _voiceSpeaks = false;         // server-resolved verdict, refreshed from /api/config
 
   function _lastTs() {
     try { return parseFloat(localStorage.getItem(LS_KEY)) || 0; }
@@ -30,23 +30,20 @@
     try { localStorage.setItem(LS_KEY, String(ts)); } catch (e) {}
   }
 
-  async function refreshAssertiveness() {
+  async function refreshVoice() {
     try {
       const r = await fetch('/api/config');
       const d = await r.json();
-      if (typeof d.assertiveness === 'number') _assertiveness = d.assertiveness;
+      if (typeof d.voice_speaks === 'boolean') _voiceSpeaks = d.voice_speaks;
     } catch (e) {}
   }
-  // Exposed so settings.js can push the new value the instant the slider moves
-  // (no wait for the next refresh) and request permission at the same moment.
-  window.baddleNotifySetAssertiveness = (v) => {
-    if (typeof v === 'number') _assertiveness = v;
-  };
-  window.baddleNotifyEnabledLevel = () => _assertiveness >= VOICE_SPEAK_FLOOR;
+  // Exposed so settings.js can push the server's verdict the instant the slider
+  // moves (the /api/config POST response carries it — no wait for the next refresh).
+  window.baddleNotifySetVoiceSpeaks = (b) => { _voiceSpeaks = !!b; };
 
   async function poll() {
     if (document.visibilityState !== 'hidden') return;          // in-app feed owns visible
-    if (_assertiveness < VOICE_SPEAK_FLOOR) return;             // silent / chip → stay silent
+    if (!_voiceSpeaks) return;                                  // silent / chip → stay silent
     if (!('Notification' in window) || Notification.permission !== 'granted') return;
     const since = _lastTs();
     try {
@@ -81,5 +78,5 @@
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') poll();
   });
-  refreshAssertiveness();
+  refreshVoice();
 })();

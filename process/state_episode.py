@@ -5,31 +5,27 @@ substrate also goes THROUGH states: «я выгорал на той неделе
 of the stores captured that — the named-state is computed every tick but its sustained
 DWELLS were never episodic. This thin watcher records them.
 
-A dwell becomes an EPISODE only once it's been sustained past a threshold (the named-state
-is already EMA-smoothed, so this filters a flicker from a real stretch). Recorded ONCE,
-while still in it (so an ongoing rough patch surfaces, not only a finished one), onto the
-action_log — so it flows through the SAME process-recall channel as «читал «X»». No new
-store, no new dynamics: it reads the smoothed proximities the projections already compute.
+A dwell becomes an EPISODE only once it's been sustained well past the label's own
+settling time (see `_MIN_DWELL_TICKS` — derived from the smoothing layer's constants,
+no independent timer). Recorded ONCE, while still in it (so an ongoing rough patch
+surfaces, not only a finished one), onto the action_log — so it flows through the SAME
+process-recall channel as «читал «X»». No new store, no new dynamics: it reads the
+smoothed proximities the projections already compute.
 """
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from process.projection_smoothing import NAMED_STATE_HYSTERESIS_TICKS
+
 if TYPE_CHECKING:  # pragma: no cover
     from api.runtime import Runtime
 
 
-# The named-states worth REMEMBERING as a lived episode — the emotionally / cognitively
-# salient ones. The everyday modes (focus / explore / stable) are how the substrate works,
-# not what it «went through», so they don't become episodes.
-_NOTABLE = {"flow", "burnout", "overload", "apathy", "insight"}
-
-# Ticks of sustained dominance before a dwell counts as an episode (the proximities are
-# already EMA-smoothed upstream, so this only rejects a brief flicker — not a magic floor
-# on behaviour). ~1 min of simulation time.
-_MIN_DWELL_TICKS = 300
-
-# Human-readable verb per state — «прошёл через» for the hard ones, «держался в» for flow.
+# The named-states worth REMEMBERING as a lived episode, with their first-person
+# phrasing — ONE structure (membership = phrasing keys; a separate set drifted out of
+# sync by construction). The everyday modes (focus / explore / stable) are how the
+# substrate works, not what it «went through», so they have no phrasing → no episode.
 _EPISODE_PHRASING = {
     "flow": "держался в потоке",
     "insight": "поймал инсайт",
@@ -37,6 +33,14 @@ _EPISODE_PHRASING = {
     "overload": "был в перегрузе",
     "apathy": "провалился в апатию",
 }
+
+# Dwell before a stretch counts as an episode — expressed against the ONLY timescale
+# this watcher legitimately knows: the label-settle time the smoothing layer owns
+# (NAMED_STATE_HYSTERESIS_TICKS — its anti-flicker scale). An episode is a dwell an
+# order of magnitude past label-settle (×12 ≈ one sim-minute @ 5 Hz). If smoothing
+# rescales, episodes rescale with it — no independent raw tick count.
+_DWELL_SETTLE_RATIO = 12
+_MIN_DWELL_TICKS = _DWELL_SETTLE_RATIO * NAMED_STATE_HYSTERESIS_TICKS
 
 
 def maybe_record_state_episode(rt: "Runtime") -> None:
@@ -55,10 +59,10 @@ def maybe_record_state_episode(rt: "Runtime") -> None:
         rt._state_episode_start_tick = now_tick
         rt._state_episode_recorded = False
         return
-    if (top in _NOTABLE and not getattr(rt, "_state_episode_recorded", False)
+    if (top in _EPISODE_PHRASING and not getattr(rt, "_state_episode_recorded", False)
             and now_tick - int(getattr(rt, "_state_episode_start_tick", now_tick))
             >= _MIN_DWELL_TICKS):
-        phrase = _EPISODE_PHRASING.get(top, f"был в состоянии «{top}»")
-        # «…» so it surfaces through _recent_process_lines (subject-naming filter).
-        rt._record_action(f"{phrase} «{top}»")
+        # subject = the state itself — the explicit subject-naming primitive
+        # (process-recall keys on it; the text stays clean of bookkeeping glyphs).
+        rt._record_action(_EPISODE_PHRASING[top], subject=top)
         rt._state_episode_recorded = True

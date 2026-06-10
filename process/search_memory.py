@@ -36,12 +36,14 @@ import numpy as np
 _TOP_K = 5
 
 
-def _parse_time_filter(query: str) -> "dict | None":
+def parse_time_filter(query: str) -> "dict | None":
     """Light NL → time scope for memory search. Recognises Russian time-of-day
     (утро/день/вечер/ночь → hour set) + dates: сегодня / вчера / позавчера /
     этой|прошлой неделе / a weekday name (понедельник…воскресенье → its most
     recent past occurrence). Returns {hours?, since?, until?} or None — the
-    precision lives in the stored felt-stamp; this just turns words into a window."""
+    precision lives in the stored felt-stamp; this just turns words into a window.
+    Public — the action channel (llm_gateway._time_window) reuses it so all recall
+    speaks the same time-language."""
     import datetime as _dt
     q = (query or "").lower()
     tf: dict = {}
@@ -244,7 +246,7 @@ def search_memory(runtime: Any, query: str) -> dict:
     # 2. Phase-memory retrieve — top-K resonant entries. Optional time scope
     #    (date / time-of-day parsed from the query): widen the pool, filter by the
     #    stored felt-stamp's wall-clock, keep the top resonant in-window.
-    time_filter = _parse_time_filter(query)
+    time_filter = parse_time_filter(query)
     # Substrate's confidence (5HT axis, chem[1]) modulates adaptive sigma_k —
     # high 5HT → looser threshold (substrate смелее, далёкие ассоциации
     # surface); low → stricter (только очевидное). The dialog RPE loop
