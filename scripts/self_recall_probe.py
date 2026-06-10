@@ -157,7 +157,23 @@ def main() -> None:
         pass
     f4 = "ПУСТО" in (getattr(rt6, "_last_llm_system_prompt", "") or "")
     print(f"   empty time-window → honest-empty note: {_ok(f4)}")
-    checks += [f1, f2, f3, f4]
+    # Regression (real-corpus catch): subject acts are SPARSE among bookkeeping rows —
+    # the newest reading act must surface even when buried under hundreds of respond/
+    # intervention rows (recent() is newest-first, NO re-reverse, NO depth cap), and
+    # newest-first ordering holds among the subject acts themselves.
+    rt7 = Runtime(auto_load=False)
+    rt7.action_log.record(tick=1, ts=1.0, action="читал «старая книга»",
+                          wall_ts=now - 3600.0, subject="старая книга")
+    for i in range(350):
+        rt7.action_log.record(tick=2 + i, ts=2.0 + i, action="respond",
+                              wall_ts=now - 1800.0)
+    rt7.action_log.record(tick=400, ts=400.0, action="читал «новая книга»",
+                          wall_ts=now - 60.0, subject="новая книга")
+    deep = _proc(rt7, limit=3)
+    f5 = (bool(deep) and "новая книга" in deep[0]
+          and any("старая книга" in ln for ln in deep))
+    print(f"   buried act surfaces, newest first:    {_ok(f5)}  ({deep})")
+    checks += [f1, f2, f3, f4, f5]
 
     print("\n=== G. self-recall — «кто ты» pulls the self-corpus (Q1: name→self-memory) ===")
     from process.llm_gateway import _self_recall_hits

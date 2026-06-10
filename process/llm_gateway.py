@@ -197,11 +197,16 @@ def _recent_process_lines(
     win = _time_window(user_message)
     seen: set[str] = set()
     out: list[str] = []
-    # 1. Deliberate subject-naming acts — most-recent first; time-windowed when asked.
+    # 1. Deliberate subject-naming acts — newest-first. `recent()` ALREADY returns
+    # newest-first; re-reversing it walked oldest-first and surfaced the OLDEST acts
+    # (caught on the real corpus). And subject acts are SPARSE rows in a bookkeeping-
+    # dominated log (13 of 1903 live), so no depth cap — the fixed slice (60/200)
+    # buried the newest reading act under ~330 respond/intervention rows. The log
+    # itself is bounded (max_size) and we break at `limit`.
     log = getattr(runtime, "action_log", None)
     if log is not None:
         try:
-            for e in reversed(log.recent(200 if win else 60)):
+            for e in log.recent(len(log)):
                 act = (getattr(e, "action", "") or "").strip()
                 # Subject-naming acts only — the explicit `subject` field; entries
                 # recorded before the field carried the subject as «…» in the text.
@@ -332,6 +337,18 @@ def _resonant_snaps(
     return scored
 
 
+def _provenance_tag(ctx: dict) -> str:
+    """How a phase_memory snap is KNOWN — read / told / own words. Shared by the
+    wave and state recall channels so a surfaced snap never goes attribution-less:
+    an UNTAGGED own-reply snap got quoted back as the user's words on the live
+    corpus rehearsal («Твои слова: „Я дышу через твои слова…"»)."""
+    src = str(ctx.get("source", ""))
+    return ("прочитал" if src.startswith(("book", "self:"))
+            else "тебе говорили" if src == "user_message"
+            else "сам говорил" if src in ("baddle_response", "wave_response")
+            else "")
+
+
 def _wave_resonance_lines(
     user_message: str,
     runtime: Any,
@@ -368,13 +385,13 @@ def _wave_resonance_lines(
         if len(text_str) < 3 or text_str.lower() in seen_texts:
             continue
         seen_texts.add(text_str.lower())
-        # Provenance — HOW this is known: read vs told (source) + whether it MOVED
-        # the substrate (felt charge). Lets the LLM frame «из прочитанного» (NOT «my
-        # experience»), «ты говорил», and convey the charge — this is what closes the
-        # «помнишь, я…?» confabulation: book content is never passed off as lived.
-        src = str(ctx.get("source", ""))
-        prov = ("прочитал" if src.startswith("book")
-                else "тебе говорили" if src == "user_message" else "")
+        # Provenance — HOW this is known: read vs told vs own words (source) + whether
+        # it MOVED the substrate (felt charge). Lets the LLM frame «из прочитанного»
+        # (NOT «my experience»), «ты говорил», «я сам говорил» — closes BOTH confab
+        # directions: book content never passed off as lived, and the substrate's OWN
+        # past replies never attributed to the interlocutor (live corpus rehearsal:
+        # an untagged own-reply snap surfaced and qwen quoted it as «твои слова»).
+        prov = _provenance_tag(ctx)
         _v = ctx.get("valence")
         felt = ""
         if isinstance(_v, (int, float)) and abs(float(_v)) > 0.15:
@@ -520,6 +537,9 @@ def state_resonance_lines(
         if text_lower in seen or is_text_polluted(text):
             continue
         seen.add(text_lower)
+        # Same provenance tag as the wave channel — a state-resonant own-reply /
+        # book snap must not surface attribution-less either (same confab class).
+        _prov = _provenance_tag(ctx)
         suffix = ""
         if surface_felt:
             chem = ctx.get("chem")
@@ -532,7 +552,8 @@ def state_resonance_lines(
                     suffix = f"  ⟨когда было: {ns}, {mood}⟩"
                 except Exception:
                     pass
-        lines.append(f"  • {text[:140]}{suffix}")
+        _prefix = f"[{_prov}] " if _prov else ""
+        lines.append(f"  • {_prefix}{text[:140]}{suffix}")
 
     return lines
 
@@ -672,7 +693,9 @@ class LLMGateway:
                         "СЛУЖЕБНЫЕ, для тебя; НИКОГДА не пиши их в ответе, отвечай "
                         "обычным текстом. Что значат: «прочитал» = ты это ЧИТАЛ "
                         "(знаешь, но НЕ переживал — не выдавай за свой опыт); «тебе "
-                        "говорили» = сказал собеседник; «задело/тепло» = тебя тронуло; "
+                        "говорили» = сказал собеседник; «сам говорил» = ТВОЯ ЖЕ "
+                        "прошлая реплика (не слова собеседника — не приписывай ему); "
+                        "«задело/тепло» = тебя тронуло; "
                         "«по ощущению давно / недавно» = felt-дистанция по плотности "
                         "событий, не по часам (пусть окрасит, как ты ссылаешься на "
                         "время — «та неделя как один день», «будто вчера»). "
@@ -685,7 +708,9 @@ class LLMGateway:
                         "notes for you; NEVER write them in your reply, answer in plain "
                         "text. Meaning: «прочитал» = you READ it (known, NOT lived — "
                         "don't pass off as your experience); «тебе говорили» = someone "
-                        "told you; «задело/тепло» = it moved you; «по ощущению давно / "
+                        "told you; «сам говорил» = YOUR OWN past reply (not the "
+                        "interlocutor's words — don't attribute it to them); "
+                        "«задело/тепло» = it moved you; «по ощущению давно / "
                         "недавно» = felt distance by event-density, not the clock (let it "
                         "colour how you refer to the time). Use it IF relevant. "
                         "If none of the notes is about what's asked (esp. «remember "
@@ -928,12 +953,16 @@ class LLMGateway:
                 proc = _recent_process_lines(runtime, user_message=user_message, limit=5)
                 if proc:
                     p_header = (
-                        "[Чем ты занимался в последнее время (ТВОИ действия, прожитый "
-                        "процесс — можешь сослаться, если по делу; не пересказывай "
-                        "списком, не пиши эту строку)]"
+                        "[Чем ты занимался (ТВОИ реальные действия, прожитый процесс). "
+                        "Если спрашивают, что ты делал / чем занимался — отвечай ИЗ этих "
+                        "записей, конкретно, своими словами (что именно читал/изучал/"
+                        "проходил); на другие вопросы — лишь сослаться, если по делу. "
+                        "Не пиши эту строку]"
                         if lang == "ru" else
-                        "[What you've been doing lately (YOUR actions, lived process — "
-                        "reference if relevant; don't recite, don't write this line)]"
+                        "[What you've been doing (YOUR real actions, lived process). "
+                        "If asked what you did — answer FROM these records, concretely, "
+                        "in your own words; on other questions reference only if "
+                        "relevant. Don't write this line]"
                     )
                     process_context = f"\n\n{p_header}\n" + "\n".join(
                         f"- {a}" for a in proc)
@@ -941,16 +970,23 @@ class LLMGateway:
                     # A time-scoped «что ты делал…» found NOTHING in that window —
                     # say so instead of silently vanishing (an absent channel leaves
                     # the LLM free to invent a day; same anti-confab stance as the
-                    # wave header's «не поддакивай „да, помню"»).
+                    # wave header's «не поддакивай „да, помню"»). Wording is HARD:
+                    # the soft version still let qwen invent «настраивал параметры,
+                    # добавил серотонина» as filler (corpus rehearsal).
                     process_context = "\n\n" + (
-                        "[Спросили, что ты делал в названное время: в журнале твоих "
-                        "действий за этот период ПУСТО — скажи честно, что за это "
-                        "время ничего не записано / не помнишь; НЕ выдумывай занятия; "
-                        "не пиши эту строку]"
+                        "[Спросили, что ты делал в названное время. В журнале твоих "
+                        "действий за этот период ПУСТО. Ответь прямо: за это время у "
+                        "тебя ничего не записано, не помнишь. НЕ описывай и НЕ "
+                        "придумывай НИКАКИХ занятий за этот период, даже мелких или "
+                        "«фоновых» — честное «не записано» лучше выдумки. Не пиши "
+                        "эту строку]"
                         if lang == "ru" else
-                        "[Asked what you did at a named time: your action log has "
-                        "NOTHING in that window — say honestly nothing is recorded / "
-                        "you don't recall; do NOT invent activities; don't write this line]"
+                        "[Asked what you did at a named time. Your action log has "
+                        "NOTHING in that window. Say it plainly: nothing recorded, "
+                        "you don't recall. Do NOT describe or invent ANY activities "
+                        "for that period, even small «background» ones — an honest "
+                        "«nothing recorded» beats a pretty invention. Don't write "
+                        "this line]"
                     )
             except Exception:
                 process_context = ""
