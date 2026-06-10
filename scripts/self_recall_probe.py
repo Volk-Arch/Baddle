@@ -124,6 +124,48 @@ def main() -> None:
     print(f"   brief flicker → no episode:           {_ok(e3)}")
     checks += [e1, e2, e3]
 
+    print("\n=== F. temporal recall — «что ты делал вчера» windows actions by wall_ts ===")
+    import time as _time
+    rt4 = Runtime(auto_load=False)
+    day = 86400.0
+    now = _time.time()
+    # Two reading acts at known wall-clock times: one yesterday, one today.
+    rt4.action_log.record(tick=1, ts=1.0, action="читал «вчерашняя книга»",
+                          wall_ts=now - day * 1.2)   # ~yesterday
+    rt4.action_log.record(tick=2, ts=2.0, action="читал «сегодняшняя книга»",
+                          wall_ts=now - 60.0)         # today
+    from process.llm_gateway import _recent_process_lines as _proc
+    yest = _proc(rt4, user_message="что ты делал вчера?", limit=8)
+    today_recency = _proc(rt4, user_message="что ты сейчас читаешь?", limit=8)
+    f1 = any("вчерашняя" in ln for ln in yest) and not any("сегодняшняя" in ln for ln in yest)
+    f2 = any("сегодняшняя" in ln for ln in today_recency)   # no time word → recency, both
+    print(f"   «вчера» → only yesterday's act:       {_ok(f1)}  ({yest})")
+    print(f"   no time word → recency (incl today):  {_ok(f2)}")
+    # Legacy (unstamped, wall_ts=0) acts excluded from a time window (honest: when unknown).
+    rt4.action_log.record(tick=3, ts=3.0, action="читал «без штампа»", wall_ts=0.0)
+    f3 = not any("без штампа" in ln for ln in _proc(rt4, user_message="что вчера?", limit=8))
+    print(f"   legacy unstamped excluded from window:{_ok(f3)}")
+    checks += [f1, f2, f3]
+
+    print("\n=== G. self-recall — «кто ты» pulls the self-corpus (Q1: name→self-memory) ===")
+    from process.llm_gateway import _self_recall_lines
+    rt5 = Runtime(auto_load=False)
+    for t in ["Baddle — живой волновой субстрат, к которому язык подключён как орган речи.",
+              "Субтрактивная диффузия: память это выученные ядра ингибиции, субстрат сэмплирует состояние.",
+              "Конус внимания — геометрия мышления; чистота резонатора держит частоту.",
+              "Нейрохимия субстрата — ручки динамики: дофамин усиление, серотонин стабильность."]:
+        rt5.text_encoder.to_graph_node(rt5.graph, t, node_type=SELF_CORPUS_NODE_TYPE, topic="self")
+    by_name = _self_recall_lines("baddle, ты здесь?", rt5.substrate, rt5.graph, rt5.text_encoder)
+    by_concept = _self_recall_lines("что ты такое? опиши себя", rt5.substrate, rt5.graph, rt5.text_encoder)
+    by_weather = _self_recall_lines("какая сегодня погода в москве?", rt5.substrate, rt5.graph, rt5.text_encoder)
+    g1 = len(by_name) > 0
+    g2 = len(by_concept) > 0
+    g3 = len(by_weather) == 0
+    print(f"   «baddle» (name) → self-corpus:        {_ok(g1)}  ({len(by_name)} lines)")
+    print(f"   «что ты такое» (concept resonance):   {_ok(g2)}  ({len(by_concept)} lines)")
+    print(f"   unrelated query → no self-dump:       {_ok(g3)}  ({len(by_weather)} lines)")
+    checks += [g1, g2, g3]
+
     print(f"\n{'=' * 56}\n{sum(checks)}/{len(checks)} checks passed")
     sys.exit(0 if all(checks) else 1)
 

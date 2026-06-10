@@ -73,29 +73,106 @@ _EMISSION_VERB = {
 }
 
 
-def _recent_process_lines(runtime: "Any", limit: int = 6) -> "list[str]":
-    """The substrate's recent lived ACTIONS as a recall channel — «чем ты занимался».
+def _self_recall_lines(
+    user_message: str, substrate: "Any", graph: "Any", text_encoder: "Any",
+    self_ref_bar: float = 0.16, top_k: int = 3,
+) -> "list[str]":
+    """«Baddle / ты кто / что ты такое» → what the substrate read ABOUT ITSELF.
+
+    The name→self-memory association: when the query is about the substrate itself, surface
+    its self-knowledge — the `self_physics` corpus, retrieved by resonance with the
+    substrate's OWN self-concept (NOT the vague query, which embeds poorly: «ты кто» is a
+    thin vector). So «who am I» reliably pulls «what I am», anchored on the identity rather
+    than the question. Self-reference is detected emergently — the name appears in the
+    message, OR the query resonates with the self-concept (≥ the RAG bar) — no keyword list.
+    Returns [] when not self-referential / no self-corpus. Reuses retrieve_similar + the
+    self_concept that already anchors the prompt; no new store."""
+    if graph is None or text_encoder is None:
+        return []
+    concept = (getattr(substrate, "self_concept", "") or "").strip()
+    if not concept:
+        return []
+    try:
+        from memory.graph import cosine_similarity
+        from process.analogy import SELF_CORPUS_NODE_TYPE
+        name = (getattr(substrate, "name", "") or "").strip().lower()
+        concept_emb = text_encoder.encode(concept)
+        self_ref = bool(name and name in (user_message or "").lower())
+        if not self_ref:
+            self_ref = cosine_similarity(
+                text_encoder.encode(user_message), concept_emb) >= self_ref_bar
+        if not self_ref:
+            return []
+        hits = graph.retrieve_similar(
+            concept_emb, top_k=top_k, min_similarity=0.3,
+            node_types={SELF_CORPUS_NODE_TYPE})
+        out: list[str] = []
+        for nid, _sim in hits:
+            n = graph.get_node(nid)
+            if n and n.text and n.text.strip() not in out:
+                out.append(n.text.strip())
+        return out
+    except Exception:
+        return []
+
+
+def _time_window(user_message: "str | None"):
+    """Parse a “when” out of the query (вчера / позавчера / по утрам / днём…) → a
+    predicate over a wall-clock epoch. None when the query names no time — recency mode.
+    Reuses the search_memory parser so the action channel speaks the same time-language."""
+    if not user_message:
+        return None
+    try:
+        from process.search_memory import _parse_time_filter
+        tf = _parse_time_filter(user_message)
+    except Exception:
+        tf = None
+    if not tf:
+        return None
+    import datetime as _dt
+
+    def _ok(wall_ts: float) -> bool:
+        if not wall_ts:                       # legacy / unstamped — when unknown, exclude
+            return False
+        if "since" in tf and wall_ts < tf["since"]:
+            return False
+        if "until" in tf and wall_ts >= tf["until"]:
+            return False
+        if "hours" in tf and _dt.datetime.fromtimestamp(wall_ts).hour not in tf["hours"]:
+            return False
+        return True
+    return _ok
+
+
+def _recent_process_lines(
+    runtime: "Any", user_message: "str | None" = None, limit: int = 6,
+) -> "list[str]":
+    """The substrate's lived ACTIONS as a recall channel — «чем ты занимался».
 
     Composes two EXISTING core stores into one «what I did» view (no new recording):
-      1. `action_log` — the DELIBERATE acts that name a subject («читал «paradigm»»,
-         «изучал себя: «cone»»). Internal bookkeeping (respond / intervention:*) carries
-         no «what I was doing», so only subject-naming entries («…») surface.
+      1. `action_log` — the DELIBERATE subject-naming acts («читал «paradigm»», «изучал
+         себя: «cone»», «прошёл через выгорание»). Internal bookkeeping (respond /
+         intervention:*) names no subject → excluded.
       2. the EMISSIONS feed — the AUTONOMOUS acts (scout / pump / REM / idea / reach-out),
-         already typed + salience-gated; mapped to verbs via `_EMISSION_VERB`. These the
-         user never saw (background thought), so they're the richest «what I've been up to».
+         already typed + salience-gated; mapped to verbs via `_EMISSION_VERB`.
 
-    This is what makes «что ты читал / делал / такое» answerable from lived PROCESS (search
-    over actions), not only graph RAG over content — self-recognition as recall, not a
-    stored self-description. Pure view over existing stores; no new machinery."""
+    TIME-AWARE: when the query names a time («что ты делал вчера / по утрам»), only acts
+    whose wall-clock stamp falls in that window surface (the action_log now carries
+    `wall_ts`, like graph nodes carry `created_at`); otherwise recency. This is what makes
+    «что ты читал / делал вчера / такое» answerable from lived PROCESS, not only graph RAG.
+    Pure view over existing stores; no new machinery."""
+    win = _time_window(user_message)
     seen: set[str] = set()
     out: list[str] = []
-    # 1. Deliberate subject-naming acts (reading) — most-recent first.
+    # 1. Deliberate subject-naming acts — most-recent first; time-windowed when asked.
     log = getattr(runtime, "action_log", None)
     if log is not None:
         try:
-            for e in reversed(log.recent(60)):
+            for e in reversed(log.recent(200 if win else 60)):
                 act = (getattr(e, "action", "") or "").strip()
                 if "«" not in act or act in seen:
+                    continue
+                if win is not None and not win(float(getattr(e, "wall_ts", 0.0) or 0.0)):
                     continue
                 seen.add(act)
                 out.append(act)
@@ -105,10 +182,12 @@ def _recent_process_lines(runtime: "Any", limit: int = 6) -> "list[str]":
             pass
     # 2. Autonomous acts from the emissions feed (scout / pump / dream / idea / reach-out).
     try:
-        for em in runtime.emissions(limit=12) or []:
+        for em in runtime.emissions(limit=20 if win else 12) or []:
             verb = _EMISSION_VERB.get(str(em.get("kind", "")))
             txt = (em.get("text") or "").strip()
             if not verb or not txt:
+                continue
+            if win is not None and not win(float(em.get("ts", 0.0) or 0.0)):
                 continue
             line = f"{verb}: «{txt[:90]}»"
             if line in seen:
@@ -757,10 +836,37 @@ class LLMGateway:
         # semantic RAG: «что ты читал / делал / такое» grounds in what the substrate DID
         # (search over actions), not only what it knows. Pure «what surfaced» (prompt-
         # hygiene): the actions are the substrate's, framed as lived process, not narrated.
+        # Self-knowledge — «кто ты» pulls «what you read about yourself» (the self_physics
+        # corpus, anchored on the self-concept). The associative half of identity: the
+        # anchor states WHO you are in one line, this surfaces the substance behind it when
+        # asked. Gated to self-referential queries so it doesn't ground every reply in physics.
+        self_context = ""
+        if not suppress_state_prefix and graph is not None and text_encoder is not None:
+            try:
+                # The query↔self-concept resonance (a question vs a description) lives
+                # below content↔content similarity, so the self-ref bar is a fraction of
+                # the RAG bar — tied to the encoder's calibrated scale, not a raw constant.
+                self_lines = _self_recall_lines(
+                    user_message, substrate, graph, text_encoder,
+                    self_ref_bar=rag_min_similarity * 0.4)
+                if self_lines:
+                    sk_header = (
+                        "[Что ты читал/знаешь О СЕБЕ (своя физика) — опирайся, если "
+                        "спрашивают, кто ты / что ты такое; не цитируй дословно, не "
+                        "пиши эту строку]"
+                        if lang == "ru" else
+                        "[What you've read ABOUT YOURSELF (your own physics) — lean on it "
+                        "if asked who/what you are; don't quote verbatim, don't write this line]"
+                    )
+                    self_context = f"\n\n{sk_header}\n" + "\n".join(
+                        f"- {ln}" for ln in self_lines)
+            except Exception:
+                self_context = ""
+
         process_context = ""
         if not suppress_state_prefix and runtime is not None:
             try:
-                proc = _recent_process_lines(runtime, limit=5)
+                proc = _recent_process_lines(runtime, user_message=user_message, limit=5)
                 if proc:
                     p_header = (
                         "[Чем ты занимался в последнее время (ТВОИ действия, прожитый "
@@ -803,7 +909,7 @@ class LLMGateway:
             base = system_prompt_base or ""
             system = f"{directive}{base}".strip()
         else:
-            system = f"{directive}{identity_anchor}{felt_cue}{wave_context}{rag_context}{process_context}".strip()
+            system = f"{directive}{identity_anchor}{self_context}{felt_cue}{wave_context}{rag_context}{process_context}".strip()
         # Expose last system prompt + diagnostic counts через runtime
         # (helps debugging RAG-injection efficacy). Trimmed к 4kB.
         try:

@@ -1645,6 +1645,7 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         logging must never break the tick chain.
         """
         try:
+            import time as _time
             return self.action_log.record(
                 tick=self.loop.tick_count,
                 ts=self.loop.ts,
@@ -1652,6 +1653,7 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                 phase_signature=self._current_phase_signature(),
                 sync_regime=self._current_sync_regime(),
                 pattern_health=self._current_pattern_health(),
+                wall_ts=_time.time(),  # calendar stamp → «что ты делал вчера / по утрам»
             )
         except Exception:
             return None
