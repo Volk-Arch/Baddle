@@ -43,6 +43,54 @@ async function loadConfig() {
   } catch (e) { console.error(e); return null; }
 }
 
+// Identity — «Своё Я»: set the name + self-concept, and optionally WARM it into the wave
+// (imprint) so the name becomes a felt-bound part of the self, not just a prompt string.
+(() => {
+  const nameEl = document.getElementById('cfg-self-name');
+  const conceptEl = document.getElementById('cfg-self-concept');
+  const saveBtn = document.getElementById('cfg-identity-save');
+  const imprintBtn = document.getElementById('cfg-identity-imprint');
+  const status = document.getElementById('cfg-identity-status');
+  if (!nameEl || !conceptEl) return;
+  const _default = status ? status.textContent : '';
+  // Populate from /api/config (loadConfig also runs, but fetch directly so the fields
+  // fill even if loadConfig's selector set lacks them).
+  fetch('/api/config').then(r => r.json()).then(d => {
+    if (typeof d.name === 'string') nameEl.value = d.name;
+    if (typeof d.self_concept === 'string') conceptEl.value = d.self_concept;
+  }).catch(() => {});
+  async function save() {
+    const body = {name: nameEl.value.trim(), self_concept: conceptEl.value.trim()};
+    try {
+      await fetch('/api/config', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(body),
+      });
+      if (status) status.textContent = '✓ сохранено (живёт строкой в промпте). «Впечатать» прогреет через волну.';
+    } catch (e) { if (status) status.textContent = '⚠ ' + (e && e.message || e); }
+  }
+  if (saveBtn) saveBtn.addEventListener('click', save);
+  if (imprintBtn) imprintBtn.addEventListener('click', async () => {
+    await save();
+    imprintBtn.disabled = true;
+    if (status) status.textContent = '… проживаю «меня зовут…» через волну';
+    try {
+      const r = await fetch('/api/identity/imprint', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({repetitions: 6}),
+      });
+      const d = await r.json();
+      if (status) status.textContent = d.ok
+        ? `✓ впечатано: «${d.name}» прожито в волне (${d.laid} следов) — теперь это felt-часть себя.`
+        : ('⚠ ' + (d.error || 'не удалось'));
+    } catch (e) {
+      if (status) status.textContent = '⚠ ' + (e && e.message || e);
+    } finally {
+      imprintBtn.disabled = false;
+    }
+  });
+})();
+
 // Starter persona — cold-start posture picker. Populate the dropdown from the
 // catalogue, show the focused option's blurb, and seed on «Задать».
 (() => {

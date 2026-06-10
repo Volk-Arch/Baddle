@@ -198,6 +198,26 @@ def api_personas():
     return jsonify({"personas": list_personas()})
 
 
+@bp.route("/api/identity/imprint", methods=["POST"])
+def api_imprint_identity():
+    """Warm the current identity (name + self_concept) INTO the wave — the substrate FEELS
+    its name as a charged felt-bound memory, not just a prompt string. Body: {repetitions?}.
+    Best on a cold / freshly-named substrate. Returns {ok, laid, name}."""
+    data = request.get_json(silent=True) or {}
+    try:
+        reps = max(1, min(20, int(data.get("repetitions", 6))))
+    except (TypeError, ValueError):
+        reps = 6
+    rt = get_runtime()
+    laid = rt.imprint_identity(repetitions=reps)
+    try:
+        rt.save()
+    except Exception:
+        pass
+    return jsonify({"ok": True, "laid": int(laid),
+                    "name": str(getattr(rt.substrate, "name", "baddle"))})
+
+
 @bp.route("/api/persona", methods=["POST"])
 def api_seed_persona():
     """Seed a starter posture onto the current substrate. Body: {id}. Best on a COLD
