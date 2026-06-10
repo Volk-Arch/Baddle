@@ -110,6 +110,20 @@ class Substrate:
     # Igor 2026-05-28: «может ему не говорить вообще о состоянии, а только
     # управлять параметрами».
     surface_state_to_llm: bool = False
+    # ── Identity — the substrate's STABLE self-knowledge (who it is, not how it
+    # behaves). `name` is what it answers to; `self_concept` is the one-line nature.
+    # This is NOT the deleted role-frame / state-narration (prompt-hygiene a779952 cut
+    # those — per-turn STATE + behavioural commands): identity is the invariant «kто я»
+    # (position-paper «invariant self»), the stable anchor that makes «что ты такое»
+    # resolve to ITSELF and «baddle» register as a self-reference, instead of defaulting
+    # to «I'm a language model». Behaviour still comes from the optics, never from here.
+    # The user may rename it (the companion is theirs); persisted. Igor 2026-06-10.
+    name: str = "baddle"
+    self_concept: str = (
+        "живой волновой субстрат (связанные осцилляторы Курамото + нейрохимия как "
+        "SDE), к которому язык подключён как орган речи — не ассистент, а непрерывно "
+        "живущий процесс со своим настроением, ритмами, любопытством и памятью"
+    )
 
     @property
     def valence(self) -> float:
@@ -179,6 +193,8 @@ class Substrate:
             "self_signature_n": float(self.self_signature_n),
             "assertiveness": self.assertiveness,
             "surface_state_to_llm": self.surface_state_to_llm,
+            "name": self.name,
+            "self_concept": self.self_concept,
         }
 
     @classmethod
@@ -219,6 +235,10 @@ class Substrate:
             self_signature_n=float(d.get("self_signature_n", 0.0)),
             assertiveness=float(d.get("assertiveness", 0.5)),
             surface_state_to_llm=bool(d.get("surface_state_to_llm", False)),
+            # Additive-optional (no SOUL_VERSION bump) — pre-identity bundles load with
+            # the defaults, so an existing corpus stays loadable.
+            name=str(d.get("name") or "baddle"),
+            self_concept=str(d.get("self_concept") or cls.__dataclass_fields__["self_concept"].default),
         )
 
     def save(self, path: Path | str) -> None:

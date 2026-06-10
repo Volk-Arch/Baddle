@@ -743,11 +743,35 @@ class LLMGateway:
             except Exception:
                 process_context = ""
 
+        # Identity anchor — the substrate's STABLE «кто я» (name + one-line nature). The
+        # ONE thing that belongs in the prompt as text: without a speaker identity the LLM
+        # defaults to «I'm a language model» on «что ты такое». This is NOT the deleted
+        # role-frame / state-narration (those were per-turn STATE + behavioural commands,
+        # cut in a779952) — it's the invariant self (position-paper). Behaviour still comes
+        # from the optics; the parenthetical guards the LLM from treating it as a role.
+        identity_anchor = ""
+        if not suppress_state_prefix and substrate is not None:
+            try:
+                _name = str(getattr(substrate, "name", "") or "baddle")
+                _concept = str(getattr(substrate, "self_concept", "") or "")
+                if _concept:
+                    identity_anchor = (
+                        (f"Тебя зовут {_name}. Ты — {_concept}. Когда говорят «{_name}» — "
+                         f"это про тебя. (Это не роль: как ты звучишь — из твоего "
+                         f"состояния, не из этой строки; её не пиши в ответе.)\n\n")
+                        if lang == "ru" else
+                        (f"Your name is {_name}. You are {_concept}. «{_name}» refers to "
+                         f"you. (This is not a role: how you sound comes from your state, "
+                         f"not this line; never write it in your reply.)\n\n")
+                    )
+            except Exception:
+                identity_anchor = ""
+
         if suppress_state_prefix:
             base = system_prompt_base or ""
             system = f"{directive}{base}".strip()
         else:
-            system = f"{directive}{felt_cue}{wave_context}{rag_context}{process_context}".strip()
+            system = f"{directive}{identity_anchor}{felt_cue}{wave_context}{rag_context}{process_context}".strip()
         # Expose last system prompt + diagnostic counts через runtime
         # (helps debugging RAG-injection efficacy). Trimmed к 4kB.
         try:

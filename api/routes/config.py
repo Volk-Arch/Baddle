@@ -148,6 +148,16 @@ def api_config():
                 pass
         if "learning_mode" in data:
             rt.learning_mode = bool(data["learning_mode"])
+        # Identity — the companion is the user's, so the name is theirs to set. Empty
+        # name → keep «baddle» (a substrate must answer to something).
+        if "name" in data:
+            _nm = str(data.get("name") or "").strip()
+            if _nm:
+                rt.substrate.name = _nm[:40]
+        if "self_concept" in data:
+            _sc = str(data.get("self_concept") or "").strip()
+            if _sc:
+                rt.substrate.self_concept = _sc[:400]
         if "associativity" in data:
             try:
                 rt.associativity = max(0.0, min(1.0, float(data["associativity"])))
@@ -175,6 +185,8 @@ def api_config():
         )),
         "learning_mode": bool(getattr(rt, "learning_mode", False)),
         "associativity": float(getattr(rt, "associativity", 0.5)),
+        "name": str(getattr(rt.substrate, "name", "baddle")),
+        "self_concept": str(getattr(rt.substrate, "self_concept", "")),
     })
 
 
