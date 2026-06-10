@@ -59,34 +59,66 @@ def _grounding_conviction(node: "Any") -> "tuple[float, bool]":
     return belief, bool(examined and belief < 0.5)
 
 
-def _recent_process_lines(runtime: "Any", limit: int = 5) -> "list[str]":
+# The autonomous acts already self-surface in the EMISSIONS feed (typed + salience-gated);
+# read them as «what I was doing» via a kind→verb map — no scattered recording at each site.
+_EMISSION_VERB = {
+    "scout": "набрёл на мысль",
+    "pump": "развивал мысль",
+    "rem": "видел сон про",
+    "idea": "обдумывал идею",
+    "spontaneous": "вспомнилось",
+    "analogy_probe": "потянулся к тебе через",
+    "antenna": "заметил",
+    "briefing": "подвёл итог",
+}
+
+
+def _recent_process_lines(runtime: "Any", limit: int = 6) -> "list[str]":
     """The substrate's recent lived ACTIONS as a recall channel — «чем ты занимался».
 
-    Reads the `action_log` (the canonical episodic-ACTION store that had no chat reader)
-    and surfaces the meaningful, substrate-initiated acts — the ones that name a subject
-    («читал «paradigm»», «изучал себя: «cone»»), most-recent first, deduped. Internal
-    bookkeeping (respond / intervention:* / think-with-no-subject) carries no «what I was
-    doing», so only entries that name a subject (a «…» target) surface. This is what makes
-    «что ты читал / что ты делал / что ты такое» answerable from lived PROCESS (search over
-    actions), not only graph RAG over content — self-recognition as recall, not a stored
-    self-description. Pure view over an existing core store; no new machinery."""
-    log = getattr(runtime, "action_log", None)
-    if log is None:
-        return []
+    Composes two EXISTING core stores into one «what I did» view (no new recording):
+      1. `action_log` — the DELIBERATE acts that name a subject («читал «paradigm»»,
+         «изучал себя: «cone»»). Internal bookkeeping (respond / intervention:*) carries
+         no «what I was doing», so only subject-naming entries («…») surface.
+      2. the EMISSIONS feed — the AUTONOMOUS acts (scout / pump / REM / idea / reach-out),
+         already typed + salience-gated; mapped to verbs via `_EMISSION_VERB`. These the
+         user never saw (background thought), so they're the richest «what I've been up to».
+
+    This is what makes «что ты читал / делал / такое» answerable from lived PROCESS (search
+    over actions), not only graph RAG over content — self-recognition as recall, not a
+    stored self-description. Pure view over existing stores; no new machinery."""
     seen: set[str] = set()
     out: list[str] = []
+    # 1. Deliberate subject-naming acts (reading) — most-recent first.
+    log = getattr(runtime, "action_log", None)
+    if log is not None:
+        try:
+            for e in reversed(log.recent(60)):
+                act = (getattr(e, "action", "") or "").strip()
+                if "«" not in act or act in seen:
+                    continue
+                seen.add(act)
+                out.append(act)
+                if len(out) >= limit:
+                    return out
+        except Exception:
+            pass
+    # 2. Autonomous acts from the emissions feed (scout / pump / dream / idea / reach-out).
     try:
-        recent = log.recent(60)
+        for em in runtime.emissions(limit=12) or []:
+            verb = _EMISSION_VERB.get(str(em.get("kind", "")))
+            txt = (em.get("text") or "").strip()
+            if not verb or not txt:
+                continue
+            line = f"{verb}: «{txt[:90]}»"
+            if line in seen:
+                continue
+            seen.add(line)
+            out.append(line)
+            if len(out) >= limit:
+                break
     except Exception:
-        return []
-    for e in reversed(recent):                     # most-recent first
-        act = (getattr(e, "action", "") or "").strip()
-        if "«" not in act or act in seen:          # only subject-naming acts; dedup
-            continue
-        seen.add(act)
-        out.append(act)
-        if len(out) >= limit:
-            break
+        pass
     return out
 
 

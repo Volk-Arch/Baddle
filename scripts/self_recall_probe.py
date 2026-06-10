@@ -85,6 +85,45 @@ def main() -> None:
     print(f"   the read subjects ground the reply:   {_ok(c2)}")
     checks += [c1, c2]
 
+    print("\n=== D. autonomous acts compose from the emissions feed (kind→verb) ===")
+    rt.emissions = lambda **kw: [                      # type: ignore[assignment]
+        {"kind": "scout", "text": "связь между конусом и световым конусом СТО", "ts": 1.0},
+        {"kind": "rem", "text": "сон про растворение паттерна в шуме", "ts": 2.0},
+        {"kind": "chat", "text": "обычная реплика — НЕ действие", "ts": 3.0},
+    ]
+    lines = _recent_process_lines(rt, limit=8)
+    d1 = any("набрёл на мысль" in ln for ln in lines)
+    d2 = any("видел сон про" in ln for ln in lines)
+    d3 = not any("обычная реплика" in ln for ln in lines)   # chat kind not a process act
+    print(f"   scout → «набрёл на мысль»:            {_ok(d1)}")
+    print(f"   rem → «видел сон про»:                {_ok(d2)}")
+    print(f"   chat emission excluded:               {_ok(d3)}")
+    checks += [d1, d2, d3]
+
+    print("\n=== E. state episodes — a sustained notable dwell is recorded once ===")
+    from process.state_episode import _MIN_DWELL_TICKS, maybe_record_state_episode
+    rt2 = Runtime(auto_load=False)
+    rt2._smoothed_named_state_proximities = lambda: {"burnout": 0.8, "flow": 0.1}  # type: ignore
+    # A brief flicker (< threshold) must NOT record; a sustained dwell records exactly once.
+    for i in range(_MIN_DWELL_TICKS + 40):
+        rt2.loop.tick_count += 1
+        maybe_record_state_episode(rt2)
+    eps = [e.action for e in rt2.action_log.recent(200) if "burnout" in e.action]
+    e1 = len(eps) == 1 and "выгорание" in eps[0]
+    print(f"   sustained burnout → one episode:      {_ok(e1)}  ({eps})")
+    # And it flows through the SAME process channel.
+    e2 = any("выгорание" in ln for ln in _recent_process_lines(rt2, limit=8))
+    print(f"   episode surfaces in process channel:  {_ok(e2)}")
+    # A flicker shorter than the threshold leaves no episode.
+    rt3 = Runtime(auto_load=False)
+    rt3._smoothed_named_state_proximities = lambda: {"flow": 0.7}  # type: ignore
+    for _ in range(_MIN_DWELL_TICKS // 4):
+        rt3.loop.tick_count += 1
+        maybe_record_state_episode(rt3)
+    e3 = not any("поток" in e.action for e in rt3.action_log.recent(100))
+    print(f"   brief flicker → no episode:           {_ok(e3)}")
+    checks += [e1, e2, e3]
+
     print(f"\n{'=' * 56}\n{sum(checks)}/{len(checks)} checks passed")
     sys.exit(0 if all(checks) else 1)
 

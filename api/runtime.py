@@ -1316,8 +1316,12 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             # (tick chain protected).
             from process.long_period_observer import maybe_tick as maybe_antenna
             from process.projection_smoothing import maybe_smooth_projections
+            from process.state_episode import maybe_record_state_episode
             maybe_antenna(self)
             maybe_smooth_projections(self)
+            # Record a sustained notable named-state dwell as a lived episode («прошёл
+            # через выгорание») — the «what I lived through» layer of self-recall.
+            maybe_record_state_episode(self)
 
             # Origin sample for radar axis B (DMN↔TPN bias). Sample the
             # current origin at the END of each tick — after any event
