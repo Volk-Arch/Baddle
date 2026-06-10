@@ -43,6 +43,49 @@ async function loadConfig() {
   } catch (e) { console.error(e); return null; }
 }
 
+// Starter persona — cold-start posture picker. Populate the dropdown from the
+// catalogue, show the focused option's blurb, and seed on «Задать».
+(() => {
+  const sel = document.getElementById('cfg-persona');
+  const btn = document.getElementById('cfg-persona-btn');
+  const blurb = document.getElementById('cfg-persona-blurb');
+  if (!sel || !btn) return;
+  const _blurbs = {};
+  const _defaultBlurb = blurb ? blurb.textContent : '';
+  fetch('/api/personas').then(r => r.json()).then(d => {
+    for (const p of (d.personas || [])) {
+      const opt = document.createElement('option');
+      opt.value = p.id; opt.textContent = p.label;
+      sel.appendChild(opt);
+      _blurbs[p.id] = p.blurb;
+    }
+  }).catch(() => {});
+  sel.addEventListener('change', () => {
+    if (blurb) blurb.textContent = _blurbs[sel.value] || _defaultBlurb;
+  });
+  btn.addEventListener('click', async () => {
+    if (!sel.value) { if (blurb) blurb.textContent = 'выбери позу (или оставь «чистый лист»).'; return; }
+    btn.disabled = true;
+    try {
+      const r = await fetch('/api/persona', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({id: sel.value}),
+      });
+      const d = await r.json();
+      if (blurb) {
+        blurb.textContent = d.ok
+          ? (d.was_cold ? '✓ поза задана на холодном субстрате — лен проявится за пару минут тиков.'
+                        : '✓ поза подмешана, но субстрат уже тёплый — прожитое перевесит лен.')
+          : ('⚠ ' + (d.error || 'не удалось'));
+      }
+    } catch (e) {
+      if (blurb) blurb.textContent = '⚠ ' + (e && e.message || String(e));
+    } finally {
+      btn.disabled = false;
+    }
+  });
+})();
+
 // Assertiveness slider — POST on change (character knob; voice volume).
 const _cfgAssertiveness = document.getElementById('cfg-assertiveness');
 if (_cfgAssertiveness) {

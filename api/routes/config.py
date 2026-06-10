@@ -178,3 +178,31 @@ def api_config():
     })
 
 
+@bp.route("/api/personas", methods=["GET"])
+def api_personas():
+    """Starter-persona catalogue — id + label + blurb. The cold-start posture picker
+    (core/persona.py). A persona seeds a gentle chem-lean, NOT fabricated experience."""
+    from core.persona import list_personas
+    return jsonify({"personas": list_personas()})
+
+
+@bp.route("/api/persona", methods=["POST"])
+def api_seed_persona():
+    """Seed a starter posture onto the current substrate. Body: {id}. Best on a COLD
+    substrate (fresh install) — on a warm one it only nudges (lived banks dominate), so
+    the response reports whether the substrate was cold (episodic memory empty)."""
+    from core.persona import seed_persona
+    data = request.get_json(silent=True) or {}
+    persona_id = str(data.get("id", "")).strip()
+    rt = get_runtime()
+    was_cold = len(rt.substrate.phase_memory) == 0
+    ok = seed_persona(rt.substrate, persona_id)
+    if not ok:
+        return jsonify({"ok": False, "error": f"unknown persona '{persona_id}'"}), 400
+    try:
+        rt.save()
+    except Exception:
+        pass
+    return jsonify({"ok": True, "persona": persona_id, "was_cold": was_cold})
+
+

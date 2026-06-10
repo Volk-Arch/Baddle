@@ -1335,6 +1335,13 @@
           </div>
           <div class="settings-section">
             <h3 style="margin:0 0 6px">Характер</h3>
+            <label style="display:flex;align-items:center;gap:8px">Стартовая поза
+              <select id="cfg-persona" style="flex:1;min-width:0">
+                <option value="">чистый лист (честный холодный старт)</option>
+              </select>
+              <button id="cfg-persona-btn" class="util-btn" type="button" title="Задать стартовый лен субстрату">Задать</button>
+            </label>
+            <p class="muted" style="font-size:12px;margin:4px 0 8px" id="cfg-persona-blurb">холодный субстрат честно плоский («мы только познакомились»). поза даёт лёгкий стартовый лен к состоянию — не прожитый опыт, память остаётся пустой; со временем вымывается реальным использованием. Лучше всего на свежем субстрате.</p>
             <label style="display:flex;align-items:center;gap:8px">Напористость
               <input id="cfg-assertiveness" type="range" min="0" max="1" step="0.05" value="0.5" style="flex:1">
               <span id="cfg-assertiveness-val" class="muted">0.5</span>
