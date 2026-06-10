@@ -208,7 +208,6 @@ def check_p4_magic_count() -> dict:
         ("task_match.BUCKET_HIGH", 0.7, "UI 3-bucket yellow/red boundary"),
         ("emissions.EMISSION_FLOOR_MAX", 0.25, "max floor; scaled by DA·5HT — chem-derived"),
         ("capacity_policy.filter_urgency_floor", "dict[4]", "per-regime urgency gate"),
-        ("scout.sample_in_embedding_space novelty=0.2", 0.2, "similarity-floor для sampling"),
     ]
 
     # Operational (small tolerances, caps)

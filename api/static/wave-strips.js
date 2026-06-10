@@ -1,36 +1,3 @@
-function _bandBalance(b) {
-  if (b == null) return 'is-mid';
-  if (b < 0.3) return 'is-depleted';
-  if (b < 0.5) return 'is-low';
-  if (b <= 1.5) return 'is-good';
-  if (b <= 2.0) return 'is-high';
-  return 'is-depleted';  // overactive — red
-}
-function _bandValence(v) {
-  // v is centered (-0.5..+0.5)
-  if (v == null) return 'is-mid';
-  if (v < -0.2) return 'is-depleted';
-  if (v < -0.05) return 'is-low';
-  if (v <= 0.05) return 'is-mid';
-  if (v <= 0.25) return 'is-good';
-  return 'is-high';
-}
-function _bandCoherence(c) {
-  if (c == null) return 'is-mid';
-  if (c < 0.3) return 'is-depleted';   // scattered
-  if (c < 0.5) return 'is-low';
-  if (c < 0.75) return 'is-good';
-  return 'is-high';                     // locked
-}
-function _renderStripStateChip(elId, label, value, bandClass) {
-  const el = document.getElementById(elId);
-  if (!el) return;
-  // value can be number OR pre-formatted string (e.g. «>99» clipped)
-  const txt = typeof value === 'number' ? value.toFixed(2) : String(value);
-  el.textContent = `${label} ${txt}`;
-  el.className = 'chip chip-state ' + bandClass;
-}
-
 function _capacityDotClass(v) {
   if (typeof v !== 'number') return '';
   if (v >= 0.75) return 'is-block';   // red — overload
