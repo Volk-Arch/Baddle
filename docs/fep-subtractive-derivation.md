@@ -361,10 +361,18 @@ Cortical layer уже first piece — verify в long-run validation.)
 > Status: shipped 2026-05-16. Defines `PE_sub`, derives belief-update
 > gradient, compares к `process/generator.py:compute_pe`, gives ≤ 20 LOC
 > pseudocode что replaces additive impl under c.5 + c.3.
+>
+> ⊙ **Historical baseline (don't read as live):** the `Generator` /
+> `CounterWaveLayer` / `compute_pe` layer below was the *additive* implementation
+> this derivation set out to replace — it has since been **deleted**. In the
+> shipped subtractive substrate there is no explicit PE→counter_wave layer:
+> self-RPE fires the `locus_coeruleus` hub-reset and the SDE inhibition gradient
+> carries detection + escape (см. [substrate-now.md](substrate-now.md) §13). The
+> code snapshots here are kept as the «where we came from» for the algebra.
 
-### 5.1 Recall additive PE
+### 5.1 Recall additive PE (historical — `generator.py` since deleted)
 
-V2's current implementation (`process/generator.py:Generator.compute_pe`):
+The additive implementation this section derives a replacement for (now removed):
 
 ```python
 def compute_pe(predicted: StateVector, actual: StateVector) -> tuple:

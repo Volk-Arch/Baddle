@@ -303,13 +303,18 @@ all formulas):
    Substrate's loop activations modulate which catalog tool fits
    current mood when user text ambiguous.
 
-5. **LLM self-frame** (2026-05-18, Igor's paradigm correction) —
-   LLM system prompt no longer says «You are Baddle, a resonance-
-   aware companion». Instead substrate speaks ОТ своего state:
-   biology readout («нейрохимия: сомневаюсь · обычная драйв ...»),
-   profile token («режим: Консерватор»), explicit «когда 5HT низкий
-   звучи менее уверенно». Substrate's tone, темп, формулировки rise
-   from its chem state, не от роли помощника.
+5. **LLM self-frame** (2026-05-18 → prompt-hygiene `a779952`) — the
+   system prompt no longer says «You are Baddle, a companion», AND it no
+   longer NARRATES state: the old biology readout («нейрохимия:
+   сомневаюсь…») + profile token + «когда 5HT низкий звучи менее
+   уверенно» commands were **removed** (−400 LoC). State reaches the LLM
+   **through the optics of sampling, not the prompt** (Q→temperature/
+   top_p/penalties, §9-10) — «don't speak the state, steer the
+   parameters» (position-paper §3.2). The only state in the prompt is a
+   LIGHT gated **felt-cue** (the current Russell emotion, «пусть окрасит,
+   не называя» — never named, no-echo) and an OFF-by-default
+   `surface_state_to_llm` felt-stamp suffix. Tone/темп rise from chem via
+   the optics, not a narrated role.
 
 ---
 
