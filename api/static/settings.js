@@ -51,12 +51,23 @@ if (_cfgAssertiveness) {
     if (_aVal) _aVal.textContent = parseFloat(_cfgAssertiveness.value).toFixed(2);
   });
   _cfgAssertiveness.addEventListener('change', async () => {
+    const v = parseFloat(_cfgAssertiveness.value);
     try {
       await fetch('/api/config', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({assertiveness: parseFloat(_cfgAssertiveness.value)}),
+        body: JSON.stringify({assertiveness: v}),
       });
     } catch (e) { console.error(e); }
+    // The Authority dial reaching past the app window (notify.js): the moment you
+    // dial it to speak/argue (≥0.55), ask for OS-notification permission ONCE — so
+    // the substrate's proactive voice can reach you when the tab is hidden. Dialing
+    // back down silences it again (notify.js gates every poll on the live value).
+    if (typeof window.baddleNotifySetAssertiveness === 'function') {
+      window.baddleNotifySetAssertiveness(v);
+    }
+    if (v >= 0.55 && 'Notification' in window && Notification.permission === 'default') {
+      try { await Notification.requestPermission(); } catch (e) {}
+    }
   });
 }
 
