@@ -31,6 +31,34 @@ def _strip_think(text: str) -> str:
     """Remove stray `<think>…</think>` blocks a thinking model (Qwen3/R1) may emit
     despite the `/no_think` directive — they must never leak into the chat reply."""
     return _THINK_RE.sub("", text or "").strip()
+
+
+# Node Beta prior α+β (2.5+2.5, see memory/graph.Node) — the «untouched» evidence
+# floor. A node whose evidence sits above it has been EXAMINED (smartdc / evidence
+# pairs moved it); at-or-below = the default prior, never deliberated on.
+_BETA_PRIOR_SUM = 5.0
+
+
+def _grounding_conviction(node: "Any") -> "tuple[float, bool]":
+    """The substrate's BELIEF in a graph node, as a grounding weight + a rejected flag.
+
+    belief = Beta mean α/(α+β); evidence = α+β. Untouched nodes (the majority — book /
+    scout / chat history never get Bayes updates) sit at the 5.0 prior → belief 0.5 →
+    neutral weight, ranked by relevance alone as before. An EXAMINED node (evidence moved
+    off the prior via deliberation) lifts toward its belief (confident → grounds first) or
+    sinks (doubted). `rejected` = examined AND belief < 0.5 — the substrate's own thinking
+    landed against this claim, so the reply must not ground in it. The Beta dynamics
+    already exist (cognitive_engine moves α/β); this only lets them govern what surfaces."""
+    a = float(getattr(node, "alpha", 2.5))
+    b = float(getattr(node, "beta", 2.5))
+    s = a + b
+    if s <= 0.0:
+        return 0.5, False
+    belief = a / s
+    examined = s > _BETA_PRIOR_SUM + 1e-9
+    return belief, bool(examined and belief < 0.5)
+
+
 from core.projections import q_factor, substrate_llm_params
 from core.soul import Substrate
 from process.chat import is_text_polluted
@@ -559,12 +587,28 @@ class LLMGateway:
                     exclude_ids=exclude_rag_node_ids,
                 )
             if similar:
-                rag_lines: list[str] = []
-                seen_texts: set[str] = set()
+                # Ground by CONVICTION, not raw proximity — the substrate commits the
+                # «what» (position-paper §1: S1 decides what to say). A node carries a
+                # Beta belief (mean α/(α+β), evidence α+β); rank the retrieved nodes by
+                # relevance × belief so what the substrate is convinced of fills the
+                # limited slots over what it merely sits near, and DROP claims its own
+                # deliberation examined-and-rejected — don't assert what S1 disbelieves.
+                # Untouched nodes (the 5.0 prior, the majority) read belief 0.5 → ranked
+                # by relevance alone, as before. Pure «what surfaces», no new prompt text
+                # (prompt-hygiene): conviction shapes recall, it isn't narrated.
+                ranked: list[tuple[float, float, "Any"]] = []
                 for nid, sim in similar:
                     node = graph.get_node(nid)
                     if not (node and node.text):
                         continue
+                    belief, rejected = _grounding_conviction(node)
+                    if rejected:
+                        continue
+                    ranked.append((float(sim) * belief, float(sim), node))
+                ranked.sort(key=lambda r: -r[0])
+                rag_lines: list[str] = []
+                seen_texts: set[str] = set()
+                for _score, sim, node in ranked:
                     text_key = node.text.strip().lower()
                     if text_key in seen_texts:
                         continue  # drop dup лines (same text via graph+phase_memory)
