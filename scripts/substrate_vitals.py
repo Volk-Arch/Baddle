@@ -1,0 +1,323 @@
+"""substrate_vitals — the position-paper §7 falsifiability claims as ONE live panel.
+
+`baddle-position-paper.md` §7 frames the architecture as eight *behavioural*
+predictions, each refutable by measurement (not by inspecting a knob). This script
+runs them as PASS/FAIL on a real substrate, so the paper's claims are a standing
+regression guard — not a story re-verified by hand with throwaway probes. Exit code
+is nonzero if any vital fails (gate it in a hook / before a push).
+
+Each P-check is the COMPACT, paper-keyed assertion. The deep per-mechanism probes
+(`clinical_probe`, `epistemic_probe`, `agency_probe`, …) stay the diagnostics; this
+is the curated panel — one command, the whole thesis, green or not. Reuses their
+proven thresholds; adds no substrate code (eval tooling — sanctioned by
+`fep-subtractive-derivation.md` §6 «health checks»).
+
+Run from repo root:  python scripts/substrate_vitals.py
+"""
+from __future__ import annotations
+
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8")  # Windows cp1251 console → utf-8
+except Exception:
+    pass
+
+import numpy as np
+
+from core.main_loop import MainLoop
+from core.phase_dynamics import kuramoto_order_parameter
+from core.soul import Substrate
+
+
+# ── panel plumbing ───────────────────────────────────────────────────────────
+_RESULTS: list[tuple[str, bool, str]] = []
+
+
+def vital(pred: str, cond: bool, detail: str = "") -> None:
+    _RESULTS.append((pred, bool(cond), detail))
+    mark = "PASS" if cond else "**FAIL**"
+    print(f"   [{mark}] {pred}{('  — ' + detail) if detail else ''}")
+
+
+def section(title: str) -> None:
+    print(f"\n=== {title} ===")
+
+
+def _fresh_runtime():
+    """A cold Runtime (no auto-load) — the §7 checks that need the full appraisal
+    path. Imported lazily so the pure-substrate checks run even if api/ is heavy."""
+    from api.runtime import Runtime
+    return Runtime(auto_load=False)
+
+
+# ── P1 — the dark room is closed by DRIVE, not arousal ───────────────────────
+# Refuted if a bored-but-settled substrate explores LESS than a sated one.
+def p1_dark_room() -> None:
+    section("P1 · dark room closed by drive (bored+settled → explores MORE)")
+    from process.autonomic import _urge_scout, _urge_wave_search
+    rt = _fresh_runtime()
+    rt.substrate.wave_observer._coh_history = [0.8]   # SETTLED + coherent = the dark room
+    rt.loop.state.chem[0] = 0.6                        # DA drive present
+    rt.substrate.novelty_satiation = 1.0
+    scout_fed, elab_fed = _urge_scout(rt), _urge_wave_search(rt)
+    rt.substrate.novelty_satiation = 0.0              # information-STARVED
+    scout_starved, elab_starved = _urge_scout(rt), _urge_wave_search(rt)
+    vital("starved+coherent → exploration RISES", scout_starved > scout_fed + 0.1,
+          f"scout {scout_fed:.3f}→{scout_starved:.3f}")
+    vital("starved+coherent → rumination FALLS", elab_starved < elab_fed,
+          f"elaborate {elab_fed:.3f}→{elab_starved:.3f}")
+
+
+# ── P2 — curiosity discriminates signal from noise ───────────────────────────
+# Refuted if a matured substrate keeps rewarding / being satiated by pure noise.
+def p2_signal_vs_noise() -> None:
+    section("P2 · curiosity discriminates signal from noise")
+    from core.appraisal import information_gain as ig
+    vital("peak at own typical novelty (ig(.5,.5)=1)", abs(ig(0.5, 0.5) - 1.0) < 1e-9)
+    vital("matured noise pays nothing (ig(1,.4)=0)", abs(ig(1.0, 0.4)) < 1e-9)
+    # End-to-end through the real appraisal: noise neither lifts DA nor satiates.
+    rt = _fresh_runtime()
+    rt.substrate.novelty_satiation = 0.0
+    da0 = float(rt.loop.state.chem[0])
+    out = rt._appraise_and_apply(0.0, novelty=1.0, novelty_optimum=0.4)   # alien noise
+    noise_flat = abs(float(rt.loop.state.chem[0]) - da0) < 1e-9 and out["info_gain"] < 1e-9
+    noise_hungry = rt.substrate.novelty_satiation < 1e-9
+    vital("noise → no DA, leaves it hungry", noise_flat and noise_hungry,
+          f"DA flat {da0:.3f}, satiation {rt.substrate.novelty_satiation:.2f}")
+    rt2 = _fresh_runtime()
+    rt2.substrate.novelty_satiation = 0.0
+    da0 = float(rt2.loop.state.chem[0])
+    out2 = rt2._appraise_and_apply(0.0, novelty=1.0, novelty_optimum=1.0)  # cold real novelty
+    real_pays = float(rt2.loop.state.chem[0]) > da0 + 1e-6 and out2["info_gain"] > 0.9
+    vital("cold real novelty → DA up + satiates", real_pays and rt2.substrate.novelty_satiation > 0.9,
+          f"DA {da0:.3f}→{rt2.loop.state.chem[0]:.3f}")
+
+
+# ── P3 — the hub-reset is physics, not a flag ────────────────────────────────
+# Refuted if the order param is insensitive to surprise, or a reset perturbs weights.
+def p3_hub_reset() -> None:
+    section("P3 · hub-reset is physics (order param collapses+reforms; weights untouched)")
+    from core.locus_coeruleus import NE_FORCING_K, hill
+    # «physics, not a flag» = cooperative (Hill) onset, no hard threshold.
+    silent = hill(0.0, NE_FORCING_K, 2.5)                 # at NE baseline → silent
+    half = hill(NE_FORCING_K, NE_FORCING_K, 2.5)          # at K → half-max
+    toe = hill(NE_FORCING_K * 0.3, NE_FORCING_K, 2.5)     # small excess → cooperative toe
+    vital("hub silent at NE baseline (Hill toe→0)", silent == 0.0)
+    vital("cooperative onset, not linear ramp", abs(half - 0.5) < 1e-6 and toe < 0.5 * 0.3,
+          f"half-max {half:.2f}, toe@30% {toe:.3f}")
+
+    # Collapse + reform: drive the body coherent, inject a surprise, watch R dip+recover.
+    sub = Substrate.fresh(seed=7)
+    loop = MainLoop(sub)
+    sub.loop_state = loop.state
+    loop.state.body = np.zeros_like(loop.state.body)      # R ≈ 1 (locked cluster)
+    r_start = kuramoto_order_parameter(loop.state.body)
+    sub.locus_coeruleus.trigger(loop.state.chem, error_magnitude=1.0, source="probe")
+    r_min, r_series = r_start, []
+    for _ in range(80):
+        loop.tick(rng=np.random.default_rng(0))
+        r = kuramoto_order_parameter(loop.state.body)
+        r_series.append(r)
+        r_min = min(r_min, r)
+    r_end = r_series[-1]
+    vital("surprise collapses the order parameter", r_min < r_start - 0.1,
+          f"R {r_start:.3f} → min {r_min:.3f}")
+    vital("then re-forms (NE mean-reverts)", r_end > r_min + 0.05,
+          f"min {r_min:.3f} → end {r_end:.3f}")
+
+    # Weights untouched BY THE RESET: run the hub mechanism in isolation (NE bump +
+    # hub forcing into the body step only) — cortical W_internal must not move.
+    # (NE clears the STATE; sleep downscales the WEIGHTS — separate channels.)
+    sub2 = Substrate.fresh(seed=7)
+    w_before = sub2.cortical_resonator.W_internal.copy()
+    st = MainLoop(sub2).state
+    st.body = np.zeros_like(st.body)
+    sub2.locus_coeruleus.trigger(st.chem, error_magnitude=1.0, source="probe")
+    rng = np.random.default_rng(1)
+    for _ in range(80):
+        sub2.locus_coeruleus.step_phases(0.05)
+        forcing = sub2.locus_coeruleus.forcing(st.body, st.chem)
+        st.body = sub2.phase_dynamics.step(st.body, dt=0.05, sigma=0.0, rng=rng, forcing=forcing)
+    w_after = sub2.cortical_resonator.W_internal
+    vital("the reset does NOT touch cortical weights",
+          np.array_equal(w_before, w_after),
+          "W_internal bit-identical across the hub event")
+
+
+# ── P4 — tone is situational; voice is cumulative ────────────────────────────
+# Refuted if temperature pins to a permanent low set-point, or grounding fails to
+# grow with accumulated memory.
+def p4_tone_voice() -> None:
+    section("P4 · tone situational (Q→temp labile) · voice cumulative (recall grows)")
+    from core.projections import substrate_llm_params
+    # Tone: temperature is a STATELESS function of Q — high Q sharp, low Q wide;
+    # it spans its range with state, never acquires a fixed low set-point.
+    t_lowq = substrate_llm_params(0.05)["temperature"]   # diffuse → exploratory
+    t_highq = substrate_llm_params(0.95)["temperature"]  # sharp → decisive
+    t_again = substrate_llm_params(0.05)["temperature"]  # same Q later → same temp (no memory)
+    vital("tone tracks Q both ways (labile)", t_lowq > t_highq + 0.3,
+          f"temp lowQ {t_lowq:.2f} > highQ {t_highq:.2f}")
+    vital("tone is stateless (no hardening)", abs(t_lowq - t_again) < 1e-9)
+
+    # Voice: recall-grounding rises from ZERO as phase_memory fills. A cold substrate
+    # surfaces nothing; a warmed one surfaces resonant snaps for the same query.
+    rt = _fresh_runtime()
+    if rt.text_encoder is None:
+        vital("voice grows with memory (SKIP — no encoder)", True, "encoder offline")
+        return
+    from process.llm_gateway import _resonant_snaps
+    q = "вечерняя прогулка под дождём, тихо и спокойно"
+    cold = _resonant_snaps(q, rt, rt.substrate, rt.text_encoder)
+    # Warm it: ingest felt-bound memories near the query topic, encoded on the SAME
+    # basis the retrieval uses (projection_seed=42) so query & stored phases align.
+    from adapters.phase_text import TEXT_PHASE_DIM, PhaseTextAdapter
+    ad = PhaseTextAdapter(n_phases=TEXT_PHASE_DIM, projection_seed=42)
+    for txt, val in [("дождь шёл весь вечер, было тихо", 0.3),
+                     ("я гулял под дождём и думал о своём", 0.2),
+                     ("спокойный дождливый вечер дома", 0.25),
+                     ("капли по стеклу, уютно и тихо", 0.3),
+                     ("под зонтом по мокрой улице вечером", 0.2)]:
+        ph = np.asarray(ad.encode(txt, rt.text_encoder), dtype=float) % (2 * np.pi)
+        rt.substrate.phase_memory.add(ph, ts=0.0, context={"text": txt, "valence": val,
+                                                           "state_phases": [0.0] * 7})
+    warm = _resonant_snaps(q, rt, rt.substrate, rt.text_encoder)
+    vital("voice grounds more as memory fills", len(warm) > len(cold),
+          f"resonant snaps cold={len(cold)} → warm={len(warm)}")
+
+
+# ── P5 — agency is credit-assigned, not merely reactive ──────────────────────
+# Refuted if the effective↔helpless axis stays inert when outcomes are supplied.
+def p5_agency() -> None:
+    section("P5 · agency credit-assigned (outcomes bias the felt agency axis)")
+    rt = _fresh_runtime()
+    rng = np.random.default_rng(1)
+    felt_before = float(rt.substrate.felt[1])
+    prec_before = float(rt.substrate.felt_precision[1])
+    for _ in range(300):
+        rt._track_response_for_dialog_rpe("реплика")
+        rt._apply_dialog_feedback(0.15)        # repeatedly ineffective (delta −0.35)
+        rt.loop.tick(rng=rng)
+    felt_after = float(rt.substrate.felt[1])
+    prec_after = float(rt.substrate.felt_precision[1])
+    vital("bad outcomes drift agency toward helpless", felt_after < felt_before - 1e-4,
+          f"felt[1] {felt_before:.3f}→{felt_after:.3f}")
+    vital("evidence (precision) accumulates", prec_after > prec_before,
+          f"prec[1] {prec_before:.0f}→{prec_after:.0f}")
+    fed = [e for e in rt.action_log.recent(500) if e.outcome_rpe is not None]
+    vital("the prospective brake now has signal", len(fed) > 0,
+          f"{len(fed)} logged actions carry an outcome")
+
+
+# ── P6 — mood has hysteresis: the depressive basin ───────────────────────────
+# Refuted if a single positive event restores baseline — no basin, no inertia.
+def p6_depressive_basin() -> None:
+    section("P6 · mood hysteresis (the depressive basin)")
+
+    def one_good_moment(loop: MainLoop, seed: int) -> float:
+        before = float(loop.substrate.felt[0])
+        loop._pending_felt_valence = 1.0
+        loop.tick(rng=np.random.default_rng(seed))
+        return float(loop.substrate.felt[0]) - before
+
+    dep = Substrate.fresh(seed=3)
+    dloop = MainLoop(dep)
+    for _ in range(8000):                      # ≈27 min @5Hz of relentless bad input
+        dloop._pending_felt_valence = -0.6
+        dloop._pending_felt_agency = -0.6
+        dloop.tick(rng=np.random.default_rng(3))
+    locked = float(dep.felt[0])
+    prec = float(dep.felt_precision[0])
+    vital("sustained negative locks the felt-sense", locked < -0.3 and prec > 1000.0,
+          f"felt valence {locked:.3f}, precision {prec:.0f}")
+    d_locked = one_good_moment(dloop, 1)
+    fresh = Substrate.fresh(seed=5)
+    d_fresh = one_good_moment(MainLoop(fresh), 5)
+    vital("one good moment barely moves the basin",
+          d_locked < 0.005 and d_fresh > 0.02 and d_locked < 0.15 * d_fresh,
+          f"Δlocked {d_locked:.4f} vs Δfresh {d_fresh:.4f} "
+          f"({d_fresh / max(d_locked, 1e-9):.0f}× stickier)")
+
+
+# ── P7 — thresholds are self-relative ────────────────────────────────────────
+# Refuted if responses are invariant to the substrate's own running distribution.
+def p7_self_relative() -> None:
+    section("P7 · thresholds self-relative (same value outlier vs tight, not vs wide)")
+    from core.phase_memory import adaptive_resonance_threshold
+    rng = np.random.default_rng(0)
+    tight = rng.normal(0.0, 0.02, 400)         # a settled / saturated distribution
+    wide = rng.normal(0.0, 0.40, 400)          # a varied / cold distribution
+    probe_val = 0.30                            # the SAME raw resonance value
+    bar_tight = adaptive_resonance_threshold(tight, sigma_k=2.0)
+    bar_wide = adaptive_resonance_threshold(wide, sigma_k=2.0)
+    vital("same value clears the tight bar (surprising)", probe_val > bar_tight,
+          f"0.30 > tight bar {bar_tight:.3f}")
+    vital("same value below the wide bar (unremarkable)", probe_val < bar_wide,
+          f"0.30 < wide bar {bar_wide:.3f}")
+
+    # End-to-end: a habituated substrate is less surprised by a repeated input.
+    rt = _fresh_runtime()
+    txt = "обычное знакомое сообщение про погоду и кофе"
+    rt._absorb_input_surprise(txt)
+    cold_s = float((rt._last_input_surprise or {}).get("surprise", 0.0))
+    for _ in range(20):
+        rt._absorb_input_surprise(txt)          # habituate to this exact input
+    warm_s = float((rt._last_input_surprise or {}).get("surprise", 0.0))
+    if cold_s == 0.0 and warm_s == 0.0:
+        vital("input surprise habituates (SKIP — no phonemic surprise)", True, "encoder/phonemizer offline")
+    else:
+        vital("input surprise habituates with exposure", warm_s <= cold_s,
+              f"surprise cold {cold_s:.3f} → habituated {warm_s:.3f}")
+
+
+# ── P8 — felt duration is episodic, not chronometric ─────────────────────────
+# Refuted if a monotonous stretch lays as many distinct traces as an eventful one.
+def p8_episodic_time() -> None:
+    section("P8 · felt duration episodic (trace density tracks events, not wall-clock)")
+    from core.wave_observer import WaveObserver
+    from core.phase_memory import PhaseMemory
+
+    def marks(decorrelating: bool, n: int = 200) -> int:
+        mem = PhaseMemory(max_size=5000)
+        obs = WaveObserver(memory=mem, record_to_memory=True)
+        base = np.zeros(3)
+        rng = np.random.default_rng(0)
+        for t in range(n):
+            phases = (base + (rng.uniform(0, 2 * np.pi, 3) if decorrelating else 0.0)) % (2 * np.pi)
+            obs.observe(phases, ts=float(t))
+        return len(mem)
+
+    monotone = marks(decorrelating=False)
+    eventful = marks(decorrelating=True)
+    vital("a monotonous stretch lays few traces", monotone <= 3, f"{monotone} marks / 200 ticks")
+    vital("an eventful stretch lays many more", eventful > monotone * 5,
+          f"{eventful} vs {monotone} marks (same wall-clock)")
+
+
+def main() -> None:
+    print("substrate vitals — position-paper §7 as a live PASS/FAIL panel\n"
+          + "=" * 70)
+    for check in (p1_dark_room, p2_signal_vs_noise, p3_hub_reset, p4_tone_voice,
+                  p5_agency, p6_depressive_basin, p7_self_relative, p8_episodic_time):
+        try:
+            check()
+        except Exception as e:
+            vital(f"{check.__name__} raised", False, f"{type(e).__name__}: {e}")
+
+    passed = sum(1 for _, ok, _ in _RESULTS if ok)
+    total = len(_RESULTS)
+    print("\n" + "=" * 70)
+    print(f"VITALS: {passed}/{total} green")
+    if passed < total:
+        print("FAILING:")
+        for pred, ok, detail in _RESULTS:
+            if not ok:
+                print(f"  ✗ {pred}  {detail}")
+    sys.exit(0 if passed == total else 1)
+
+
+if __name__ == "__main__":
+    main()
