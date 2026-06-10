@@ -45,6 +45,7 @@ def parse_time_filter(query: str) -> "dict | None":
     Public — the action channel (llm_gateway._time_window) reuses it so all recall
     speaks the same time-language."""
     import datetime as _dt
+    import re as _re
     q = (query or "").lower()
     tf: dict = {}
     if "утр" in q:
@@ -69,6 +70,16 @@ def parse_time_filter(query: str) -> "dict | None":
         tf["since"] = (midnight - _dt.timedelta(days=7)).timestamp()
     elif "этой недел" in q or "на этой недел" in q:
         tf["since"] = (midnight - _dt.timedelta(days=now.weekday())).timestamp()
+    elif (_m := _re.search(r"(\d+)\s*дн[еяй]\w*\s+назад", q)) is not None:
+        # «N дней назад» → THAT calendar day (parity with the retired wave_proxy
+        # chrono regexes, but calendar semantics — not the cyclic timewave phase).
+        _n = max(1, int(_m.group(1)))
+        tf["since"] = (midnight - _dt.timedelta(days=_n)).timestamp()
+        tf["until"] = (midnight - _dt.timedelta(days=_n - 1)).timestamp()
+    elif (_m := _re.search(r"(\d+)\s*час[ао]?в?\s+назад", q)) is not None:
+        # «N часов назад» → rolling window from that moment to now.
+        _n = max(1, int(_m.group(1)))
+        tf["since"] = (now - _dt.timedelta(hours=_n)).timestamp()
     else:
         # a weekday name → that weekday's MOST RECENT past occurrence
         for _name, _i in (("понедельник", 0), ("вторник", 1), ("сред", 2),
