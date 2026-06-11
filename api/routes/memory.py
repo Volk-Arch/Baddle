@@ -26,12 +26,29 @@ def api_wave_thinking():
     return jsonify(get_runtime().wave_thinking(top_k=top_k))
 
 
-# «Как ты двигаешься» (5D→2D phase-space) DELETED 2026-06-11 (Igor: «не всегда
-# отображается без зума, можно убрать») — both /api/phase_space routes + the
-# core/phase_space module + the canvas panel went together; `_chem_trajectory`
-# STAYS (process/fragility.py reads it for critical-slowing-down). The living
-# trajectory story is the hero's Russell dot + trail; named-state mix lives in
-# the proximities bars (Зеркало).
+@bp.route("/api/phase_space")
+def api_phase_space():
+    """«Как ты двигаешься» — 5D chem → 2D, ПЕРЕСОБРАНА (Igor: «слишком много
+    напихано и работало некорректно» — а не «удалить», как я было прочитал).
+    Лёгкая версия: ТОЛЬКО basis + extents + якоря + текущая точка. Выпилено
+    из старой: kernels-слой, gradient_field, region_topology (15×15 grid),
+    /history-роут с replay-слайдером — тяжёлые слои, из-за которых панель
+    была перегружена. Траектория копится клиентски из обычного /api/state
+    поллинга (basis @ chem — проекция голый matmul, клиент зеркалит);
+    этот роут дёргается один раз на открытие вкладки."""
+    from core.phase_space import axis_extents, PROJECTION_BASIS, project, project_anchors
+    from core.projections import named_state
+    rt = get_runtime()
+    state = rt.loop.state
+    cur = project(state.chem)
+    (xmin, xmax), (ymin, ymax) = axis_extents()
+    return jsonify({
+        "basis": PROJECTION_BASIS.tolist(),
+        "extents": {"x": [xmin, xmax], "y": [ymin, ymax]},
+        "anchors": {n: list(xy) for n, xy in project_anchors().items()},
+        "current": [cur[0], cur[1]],
+        "current_label": named_state(state),
+    })
 
 
 @bp.route("/api/wave/spontaneous")

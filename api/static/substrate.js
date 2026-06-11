@@ -372,6 +372,9 @@ function _highlightMoonState(s) {
 }
 
 function renderState(s) {
+  // Хвост 5D→2D — клиентская проекция chem из обычного поллинга (no-op,
+  // пока basis не загружен открытием вкладки «Зеркало»/Метрики).
+  try { _phasePushPoint(s); } catch (e) { /* trajectory non-critical */ }
   try { applySky(s.clock); } catch (e) { /* sky non-critical */ }
   try { _highlightMoonState(s); } catch (e) { /* moon label non-critical */ }
 

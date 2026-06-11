@@ -904,8 +904,18 @@
           </section>
         </div>
       </div>
-      <!-- «Как ты двигаешься» (5D→2D) удалена 2026-06-11 (Igor) — траектория
-           живёт точкой Рассела на герое, mix состояний — в шкалах выше. -->
+      <!-- «Как ты двигаешься» — ПЕРЕСОБРАНА 2026-06-11 (Igor: починить, было
+           перегружено): три слоя (якоря-регионы · хвост · точка), фиксированные
+           extents (адаптивный зум на пустой траектории давал вырожденные
+           границы — «не отображается без зума»), без тогглов и реплея. -->
+      <div class="metrics-section">
+        <h2 class="metrics-section-title">Как ты двигаешься <span class="muted">5D chem → 2D · якоря состояний · хвост — где был</span></h2>
+        <div class="panel-grid">
+          <section id="phase-panel" class="full-width">
+            <canvas id="phase-canvas" style="display:block;width:100%;background:#0d1117;border-radius:8px"></canvas>
+          </section>
+        </div>
+      </div>
     </section>
 
     <!-- ── Metrics tab ────────────────────────────────────────────── -->

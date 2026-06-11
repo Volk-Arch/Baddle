@@ -190,7 +190,7 @@ def scout(
         closest_sim = similar[0][1] if similar else 0.0
         novelty = 1.0 - closest_sim
         if novelty >= novelty_threshold:
-            return encoder.to_graph_node(
+            nid = encoder.to_graph_node(
                 graph, response,
                 node_type="scout_seed",
                 topic="scout",
@@ -199,6 +199,9 @@ def scout(
                     "novelty": round(novelty, 3),
                 },
             )
+            # Prompt inspector — the scout card's «промпт» button.
+            llm_gateway.map_prompt_to_node(nid)
+            return nid
     return None
 
 

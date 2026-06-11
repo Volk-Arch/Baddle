@@ -1314,6 +1314,7 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             # Biological antenna + projection smoothing — extracted hooks
             # (2026-05-15 / pre-work 2026-05-16). Each silent on failure
             # (tick chain protected).
+            from process.listen_reply import maybe_listen_reply
             from process.long_period_observer import maybe_tick as maybe_antenna
             from process.projection_smoothing import maybe_smooth_projections
             from process.state_episode import maybe_record_state_episode
@@ -1322,6 +1323,10 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             # Record a sustained notable named-state dwell as a lived episode («прошёл
             # через выгорание») — the «what I lived through» layer of self-recall.
             maybe_record_state_episode(self)
+            # Listening turn-taking — verbalize the accumulated resonance at the
+            # silence boundary (the user spoke into the mic; words not parsed —
+            # what they STIRRED answers).
+            maybe_listen_reply(self)
 
             # Origin sample for radar axis B (DMN↔TPN bias). Sample the
             # current origin at the END of each tick — after any event
@@ -1512,6 +1517,14 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         # payload field never clobbers the envelope.
         evt = {**payload, "kind": kind, "ts": _time.time(),
                "loop_ts": float(self.loop.ts)}
+        # Listening-turn tap — while the user SPEAKS, recall-class events
+        # accumulate into the turn buffer (the reply verbalizes them at the
+        # silence boundary). One tap at the one event funnel.
+        try:
+            from process.listen_reply import maybe_buffer_event
+            maybe_buffer_event(self, kind, evt)
+        except Exception:
+            pass
         # Buffer real events for history — the change-log + emission feed query
         # this. Telemetry (см. _TELEMETRY_KINDS) is live-SSE-only: persisting its
         # 5 Hz churn would evict the rare real voice from the 100-event cap. SSE

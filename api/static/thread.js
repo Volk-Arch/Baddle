@@ -711,10 +711,12 @@ async function loadChatThread() {
       const resonanceBtn = (it.id != null && it.role !== 'user')
         ? `<button class="bubble-resonance bubble-action" type="button" data-node-id="${it.id}" title="что срезонировало — куда продолжить">срезонировало</button>`
         : '';
-      // «промпт» — что реально ушло в LLM за этим ответом (полный system-промпт:
-      // все каналы grounding как есть; для think-ответа — цепочка итераций).
-      const promptBtn = (it.id != null && it.role === 'baddle')
-        ? `<button class="bubble-prompt bubble-action" type="button" data-node-id="${it.id}" title="что ушло в LLM — промпт этого ответа (для think — цепочка)">промпт</button>`
+      // «промпт» — что реально ушло в LLM за этой карточкой (полный system-
+      // промпт; для think — цепочка итераций). И на ответах, и на эмиссиях
+      // (scout/pump — gateway-воронка мапит их ноды тоже; Igor: «не видно
+      // кнопки на карточках скаут»). Старые карточки честно 404-ят.
+      const promptBtn = (it.id != null && it.role !== 'user')
+        ? `<button class="bubble-prompt bubble-action" type="button" data-node-id="${it.id}" title="что ушло в LLM — промпт этой карточки (для think — цепочка)">промпт</button>`
         : '';
       // 🧵 — this card is part of a thread (has continuations or a parent).
       // Click → the thread view (the «отдельный чат» / «↑ к родителю»).
@@ -814,6 +816,12 @@ eventBus.on('spontaneous', () => loadChatThread());
 eventBus.on('biological_antenna', () => loadChatThread());
 eventBus.on('think_complete', () => loadChatThread());
 eventBus.on('idea_cultivated', () => loadChatThread());
+// Listening turn-taking — the substrate replied to HEARD speech from what it
+// stirred (no STT). Show the reply in the thread and SPEAK it (voice↔voice).
+eventBus.on('listen_reply', (e) => {
+  loadChatThread();
+  try { if (e && e.text) playSubstrateVoice(e.text); } catch (err) {}
+});
 
 // Substrate-strip live status (Assistant chunk B). Three event sources
 // drive «о чём думает» — think_iteration (convergence в процессе),

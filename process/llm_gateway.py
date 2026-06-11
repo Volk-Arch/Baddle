@@ -605,6 +605,29 @@ class LLMGateway:
         # timeout/ошибка тоже занимали канал) → system2_pressure = честная
         # occupancy, should_defer_llm душит LLM-storm у единственной воронки.
         self.on_llm_span: Optional[Callable[[float], None]] = None
+        # Prompt-inspector ring — the FULL prompt of EVERY call at the one
+        # funnel. Lives on the GATEWAY (not runtime) so autonomic callers
+        # (scout/pump pass no runtime kwarg) are captured too — Igor: «не
+        # видно кнопки промпта на карточках скаут». Transient, bounded.
+        from collections import OrderedDict, deque
+        self._prompt_ring: "deque[dict]" = deque(maxlen=100)
+        self._prompt_by_node: "OrderedDict[int, list]" = OrderedDict()
+
+    def map_prompt_to_node(self, node_id: int, count: int = 1) -> None:
+        """Bind the last `count` funnel prompts to a graph node — the card's
+        «промпт» button serves them. Call right after creating the node the
+        LLM response became (chat reply / scout seed / pump thought / think
+        final). Bounded (60 nodes), transient."""
+        try:
+            if not self._prompt_ring or node_id is None or int(node_id) < 0:
+                return
+            n = max(1, int(count))
+            entries = list(self._prompt_ring)[-n:]
+            self._prompt_by_node[int(node_id)] = [dict(e) for e in entries]
+            while len(self._prompt_by_node) > 60:
+                self._prompt_by_node.popitem(last=False)
+        except Exception:
+            pass
 
     def chat(
         self,
@@ -768,8 +791,13 @@ class LLMGateway:
         # the RAG then excludes these ids so the same self-node isn't surfaced twice (it still
         # retrieves self_physics for TOPIC queries — «субтрактивная диффузия» — where this is
         # silent). Gated, so it doesn't ground every reply in physics.
+        # runtime-гейт (Igor audit 2026-06-11): self-канал — для РАЗГОВОРНЫХ
+        # путей (chat/think передают runtime). Автономные пробы (scout/pump —
+        # без runtime) не должны получать «О СЕБЕ»-блок: проба ассоциации —
+        # не само-запрос, блок смещал внутренние мысли к саморефлексии.
         self_hits: "list[tuple[int, str]]" = []
-        if not suppress_state_prefix and graph is not None and text_encoder is not None:
+        if (not suppress_state_prefix and runtime is not None
+                and graph is not None and text_encoder is not None):
             try:
                 # Both bars derive from the ONE calibrated RAG bar: query↔concept
                 # resonance (a question vs a description) runs below content↔content,
@@ -997,8 +1025,13 @@ class LLMGateway:
         # role-frame / state-narration (those were per-turn STATE + behavioural commands,
         # cut in a779952) — it's the invariant self (position-paper). Behaviour still comes
         # from the optics; the parenthetical guards the LLM from treating it as a role.
+        # runtime-гейт (Igor audit 2026-06-11): якорь — идентичность ГОВОРЯЩЕГО
+        # для разговорных путей. Утечка в автономные пробы (scout/pump зовут без
+        # runtime) добавляла reply-ориентированный текст («её не пиши в ответе»)
+        # в каждый внутренний проб и смещала мысли к само-референтной лирике
+        # («Я дышу через твои слова» — скаут-мысли корпуса).
         identity_anchor = ""
-        if not suppress_state_prefix and substrate is not None:
+        if not suppress_state_prefix and runtime is not None and substrate is not None:
             try:
                 _name = str(getattr(substrate, "name", "") or "baddle")
                 _concept = str(getattr(substrate, "self_concept", "") or "")
@@ -1031,19 +1064,18 @@ class LLMGateway:
                 runtime._last_llm_rag_lines_count = (
                     len(rag_context.split('\n')) - 2 if rag_context else 0
                 )
-                # Prompt inspector ring — the FULL prompt of EVERY call at the
-                # one funnel (chat / think iterations / autonomic probes), so a
-                # chat card can show «что ушло в LLM» (и для think — всю
-                # цепочку). Transient, bounded; chat_and_record / the think
-                # route map reply nodes onto slices of this.
-                import time as _t
-                from collections import deque as _deque
-                if getattr(runtime, "_llm_prompt_log", None) is None:
-                    runtime._llm_prompt_log = _deque(maxlen=100)
-                runtime._llm_prompt_log.append({
-                    "ts": _t.time(), "system": system,
-                    "user": (user_message or "")[:2000],
-                })
+        except Exception:
+            pass
+        # Prompt-inspector ring — at the ONE funnel, на самом gateway (без
+        # runtime-гейта: scout/pump не передают runtime, а их карточкам тоже
+        # нужна кнопка «промпт»). map_prompt_to_node() связывает узел с
+        # последними записями; роут /api/chat/prompt/<nid> отдаёт.
+        try:
+            import time as _t
+            self._prompt_ring.append({
+                "ts": _t.time(), "system": system,
+                "user": (user_message or "")[:2000],
+            })
         except Exception:
             pass
 
@@ -1121,22 +1153,8 @@ class LLMGateway:
             graph, response, node_type="baddle_response", topic="chat",
         )
         graph.add_edge(user_nid, response_nid, "followed_by")
-        # Prompt inspector — map the reply node to the prompt that produced it
-        # (the funnel just appended it to the ring). Bounded transient dict;
-        # the think route maps its own multi-prompt slice the same way.
-        runtime = kwargs.get("runtime")
-        if runtime is not None:
-            try:
-                log = getattr(runtime, "_llm_prompt_log", None)
-                if log:
-                    from collections import OrderedDict as _OD
-                    if getattr(runtime, "_prompt_by_node", None) is None:
-                        runtime._prompt_by_node = _OD()
-                    runtime._prompt_by_node[int(response_nid)] = [dict(log[-1])]
-                    while len(runtime._prompt_by_node) > 60:
-                        runtime._prompt_by_node.popitem(last=False)
-            except Exception:
-                pass
+        # Prompt inspector — bind the reply node to the funnel's last prompt.
+        self.map_prompt_to_node(response_nid)
         return user_nid, response_nid, response
 
     def _call_api(

@@ -113,6 +113,8 @@ def pump_node(
                 "parent_id": current_id,
             },
         )
+        # Prompt inspector — the pump card's «промпт» button.
+        llm_gateway.map_prompt_to_node(new_id)
         graph.add_edge(current_id, new_id, "branched_from")
         new_ids.append(new_id)
         current_id = new_id

@@ -24,10 +24,92 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
-// «Как ты двигаешься» (5D→2D phase-space canvas) DELETED 2026-06-11 (Igor:
-// «не всегда отображается без зума, можно убрать и пересмотреть») — вместе с
-// /api/phase_space роутами и core/phase_space.py. Живая траектория — точка
-// Рассела на герое; mix состояний — шкалы proximities в «Зеркале».
+// ── «Как ты двигаешься» — 5D chem → 2D, ПЕРЕСОБРАНА 2026-06-11 (Igor:
+// «слишком много напихано и работало некорректно» — починить, не удалять).
+// Было 6 слоёв (heatmap/градиент/регионы/kernels/хвост/точка) + тогглы +
+// replay-слайдер + адаптивный зум, который на пустой траектории давал
+// вырожденные extents («не отображается без зума»). Стало 3 слоя: якоря
+// состояний (цвет+имя) · хвост траектории · текущая точка. Extents
+// ФИКСИРОВАННЫЕ (весь chem-куб — география стабильна). Бэкстор = размер
+// панели × DPR (чёткий текст, как у спектра). Сервер дёргается один раз
+// на вкладку (basis/якоря неизменны); точка проецируется КЛИЕНТСКИ из
+// обычного /api/state поллинга: проекция = chem @ basis (голый matmul).
+let _phaseBasis = null, _phaseExtents = null, _phaseAnchors = null;
+let _phaseTrail = [];          // [[x, y], ...] — последние ~200 точек
+let _phaseCurLabel = '';
+
+async function loadPhase() {
+  try {
+    const r = await fetch('/api/phase_space');
+    const d = await r.json();
+    _phaseBasis = d.basis; _phaseExtents = d.extents; _phaseAnchors = d.anchors;
+    _phaseCurLabel = d.current_label || '';
+    if (d.current && !_phaseTrail.length) _phaseTrail.push(d.current.slice());
+    _renderPhase();
+  } catch (e) { console.error('phase load', e); }
+}
+
+function _phasePushPoint(s) {
+  if (!_phaseBasis || !s || !s.chem || s.chem.length < 5) return;
+  let x = 0, y = 0;
+  for (let i = 0; i < 5; i++) { x += s.chem[i] * _phaseBasis[i][0]; y += s.chem[i] * _phaseBasis[i][1]; }
+  const last = _phaseTrail[_phaseTrail.length - 1];
+  if (!last || Math.hypot(x - last[0], y - last[1]) > 1e-4) {
+    _phaseTrail.push([x, y]);
+    if (_phaseTrail.length > 200) _phaseTrail.shift();
+  }
+  _phaseCurLabel = s.named_state || _phaseCurLabel;
+  _renderPhase();
+}
+
+function _renderPhase() {
+  const canvas = document.getElementById('phase-canvas');
+  if (!canvas || !_phaseExtents || canvas.closest('[hidden]')) return;
+  const ctx = canvas.getContext('2d');
+  const rect = canvas.getBoundingClientRect();
+  const DPR = window.devicePixelRatio || 1;
+  const W = Math.max(300, rect.width || 520), H = 340;
+  if (canvas.width !== Math.round(W * DPR) || canvas.height !== Math.round(H * DPR)) {
+    canvas.width = Math.round(W * DPR); canvas.height = Math.round(H * DPR);
+    canvas.style.height = H + 'px';
+  }
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  const pad = 26;
+  const ex = _phaseExtents.x, ey = _phaseExtents.y;
+  const tx = x => pad + (x - ex[0]) / (ex[1] - ex[0] || 1) * (W - pad * 2);
+  const ty = y => H - pad - (y - ey[0]) / (ey[1] - ey[0] || 1) * (H - pad * 2);
+  const colors = (typeof STATE_COLORS !== 'undefined') ? STATE_COLORS : {};
+  const ru = (typeof NAMED_STATE_RU !== 'undefined') ? NAMED_STATE_RU : {};
+  // 1. Якоря состояний — цветное пятно + имя.
+  for (const [name, xy] of Object.entries(_phaseAnchors || {})) {
+    const ax = tx(xy[0]), ay = ty(xy[1]);
+    const col = colors[name] || '#52525b';
+    const g = ctx.createRadialGradient(ax, ay, 0, ax, ay, 34);
+    g.addColorStop(0, col + '2e'); g.addColorStop(1, col + '00');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(ax, ay, 34, 0, 6.28); ctx.fill();
+    ctx.fillStyle = (name === _phaseCurLabel) ? col : '#71717a';
+    ctx.font = (name === _phaseCurLabel ? '600 ' : '') + '12px Inter, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(ru[name] || name, ax, ay - 8);
+  }
+  // 2. Хвост траектории — затухающий.
+  for (let i = 1; i < _phaseTrail.length; i++) {
+    const a = _phaseTrail[i - 1], b = _phaseTrail[i];
+    ctx.strokeStyle = `rgba(228,228,231,${(i / _phaseTrail.length * 0.35).toFixed(3)})`;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(tx(a[0]), ty(a[1])); ctx.lineTo(tx(b[0]), ty(b[1])); ctx.stroke();
+  }
+  // 3. Текущая точка.
+  const cur = _phaseTrail[_phaseTrail.length - 1];
+  if (cur) {
+    const cx = tx(cur[0]), cy = ty(cur[1]);
+    const col = colors[_phaseCurLabel] || '#e4e4e7';
+    ctx.fillStyle = col + '30'; ctx.beginPath(); ctx.arc(cx, cy, 11, 0, 6.28); ctx.fill();
+    ctx.fillStyle = col; ctx.strokeStyle = '#fafafa'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.arc(cx, cy, 4.5, 0, 6.28); ctx.fill(); ctx.stroke();
+  }
+}
 
 // ── Polar H10 — connect / disconnect + live status (Settings · «Тело»).
 // Real HR/HRV → the same sensor stream the simulator feeds → Path A (body breath/

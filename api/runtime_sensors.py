@@ -69,6 +69,15 @@ class SensorsMixin:
             self._mark_user_activity()
         except Exception:
             pass
+        # Listening turn-taking (Igor: «слушает, копит реколлы, отвечает») —
+        # a VOICED chunk opens/extends the turn; the reply waits for the
+        # silence boundary (process/listen_reply.maybe_listen_reply in tick).
+        try:
+            from process.listen_reply import VOICED_RMS, mark_voiced
+            if wf.size and float(_np.sqrt(_np.mean(wf.astype(float) ** 2))) > VOICED_RMS:
+                mark_voiced(self)
+        except Exception:
+            pass
         stored = False
         try:
             if streaming or store_memory:
