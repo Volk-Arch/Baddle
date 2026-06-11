@@ -102,6 +102,39 @@ FORMANTS: dict[str, tuple[str, float, float, float, float]] = {
     # Affricates — single-frame stop burst (simplified)
     "ts": ("S", 4000, 5000, 6000, 0.0),
     "tʃ": ("S", 2500, 3500, 4500, 0.0),
+    # ── Coverage holes measured on real RU text (2026-06-10 intelligibility
+    # pass): every symbol absent from this table rendered as 5 ms SILENCE —
+    # holes in words. espeak-ru emits all of these:
+    "ɕ":  ("F", 3000, 4200, 5200, 0.0),   # щ — palatal fricative, noise above ш
+    "ʑ":  ("F", 2800, 4000, 5000, 0.7),   # зж/жж soft counterpart
+    "ɵ":  ("V",  480, 1400, 2500, 0.8),   # reduced ё/о («жёлтый» → ʒˈɵɭtɨj)
+    "ə":  ("V",  500, 1450, 2500, 0.7),   # schwa — reduced vowel safety
+    "ɐ":  ("V",  650, 1300, 2500, 0.8),   # reduced а — safety
+    "ɨ":  ("V",  320, 1650, 2700, 1.0),   # ы when espeak emits ɨ directly
+    # EN phonemes — replies cite English terms (baddle, RAG, flow…); espeak
+    # switches language and emits EN phonology. Coarse RU-adjacent stand-ins:
+    # an approximated sound beats a silence hole mid-word.
+    "ɹ":  ("N",  350, 1300, 2200, 0.9),   # EN r → trilled-r stand-in
+    "ɔ":  ("V",  550,  900, 2600, 1.0),   # open o
+    "ɒ":  ("V",  600,  950, 2600, 1.0),   # rounded a/o
+    "ʊ":  ("V",  350,  800, 2600, 0.9),   # lax u
+    "w":  ("N",  300,  700, 2300, 0.9),   # w-glide → u-coloured glide
+    "θ":  ("F", 1800, 3200, 5000, 0.0),   # th → f-adjacent noise
+    "ð":  ("F", 1600, 3000, 4800, 0.7),   # voiced th
+    "ɣ":  ("F", 1400, 2400, 3800, 0.7),   # voiced velar fricative (г fricative)
+    "ɜ":  ("V",  550, 1500, 2500, 0.9),   # EN mid central
+    "æ":  ("V",  660, 1700, 2500, 1.0),   # EN ash
+    "ŋ":  ("N",  280, 1100, 2200, 0.9),   # ng
+}
+
+# Punctuation → PAUSE seconds. Was: unknown symbol → 5 ms silence — sentences
+# ran together (the largest measured intelligibility deficit for long replies:
+# 9 of 13 unknown symbols on a real paragraph were , . ?). Durations are
+# ordinary speech-pause scale; they stretch with the prosody `rate` like
+# everything else.
+PUNCT_PAUSE: dict[str, float] = {
+    ".": 0.28, "!": 0.28, "?": 0.30, "…": 0.34,
+    ",": 0.14, ";": 0.16, ":": 0.16, "—": 0.18, "–": 0.16,
 }
 
 # LOCUS = the formant target that vowel formants point TOWARD when adjacent
@@ -154,8 +187,9 @@ STRESS = "ˈ"
 # softness: пять ≠ пат, день ≠ дан). Sub-IPA modifier, handled inline by
 # ipa_to_audio rather than as a phoneme on its own.
 PALATAL = "ʲ"
-# Other markers we don't render — secondary stress, length, aspirate, quotes.
-SKIP = set("ˌːʰ\"'")
+# Other markers we don't render — secondary stress, length, aspirate, quotes,
+# brackets/guillemets (stray after the language-switch strip below).
+SKIP = set("ˌːʰ\"'«»()[]")
 
 # Palatalization formant shifts. For non-stops (nasals/liquids/fricatives) the
 # F2 rise is the perceptual signature of «soft» — ~+25% takes an alveolar F2
@@ -501,7 +535,9 @@ def ipa_to_audio(
     # pass 2 can insert silence between words — без этого final stop of one
     # word and initial cons of the next collide and the burst boundary clicks.
     WORD_GAP_MARK = "_WORD_GAP"
+    PAUSE_MARK = "_PAUSE"
     parsed: list[tuple[str, bool, bool, str]] = []
+    pause_durs: list[float] = []     # durations for PAUSE_MARK entries, in order
     next_stressed = False
     i = 0
     while i < len(ipa):
@@ -513,8 +549,18 @@ def ipa_to_audio(
         if ch == PALATAL:
             i += 1
             continue
+        if ch in PUNCT_PAUSE:
+            # Punctuation = a real speech pause (was: unknown → 5 ms silence,
+            # sentences ran together). Swallows a preceding word gap — the
+            # pause IS the gap.
+            if parsed and parsed[-1][0] == WORD_GAP_MARK:
+                parsed.pop()
+            parsed.append((PAUSE_MARK, False, False, ""))
+            pause_durs.append(PUNCT_PAUSE[ch])
+            i += 1
+            continue
         if ch.isspace():
-            if parsed and parsed[-1][0] != WORD_GAP_MARK:
+            if parsed and parsed[-1][0] not in (WORD_GAP_MARK, PAUSE_MARK):
                 parsed.append((WORD_GAP_MARK, False, False, ""))
             i += 1
             continue
@@ -543,9 +589,16 @@ def ipa_to_audio(
     # Pass 2 — render with neighbour-aware loci + Y-glide insertion.
     chunks: list[np.ndarray] = []
     last_was_vowel = False
+    pause_i = 0
     for idx, (sym, palatalized, stressed, kind) in enumerate(parsed):
         if sym == WORD_GAP_MARK:
             chunks.append(np.zeros(int(WORD_GAP / rate * SR), dtype=np.float32))
+            last_was_vowel = False
+            continue
+        if sym == PAUSE_MARK:
+            dur = pause_durs[pause_i] if pause_i < len(pause_durs) else 0.2
+            pause_i += 1
+            chunks.append(np.zeros(int(dur / rate * SR), dtype=np.float32))
             last_was_vowel = False
             continue
         is_vowel = kind == "V"
@@ -648,4 +701,8 @@ def text_to_audio(
         return np.zeros(int(0.05 * SR), dtype=np.float32)
     text = re.sub(r"(\w)\1{2,}", r"\1", text, flags=re.IGNORECASE | re.UNICODE)
     ipa = _phonemize_one(text, language=language)
+    # espeak wraps foreign words in language-switch markers — «(en)flow(ru)» —
+    # which are meta, not phonemes; unrendered they became silence holes
+    # (measured ×237 paired on a real doc with English terms).
+    ipa = re.sub(r"\([a-z-]{2,10}\)", " ", ipa)
     return ipa_to_audio(ipa, seed=seed, f0=f0, rate=rate)
