@@ -185,10 +185,11 @@ async function _openThreadView(nodeId) {
 }
 
 // Открытые панели карточек переживают перерисовку треда: loadChatThread
-// переписывает innerHTML целиком на каждый poll/SSE — раскрытая панель
-// исчезала через секунды (Igor: «нажимаю промпт — скрывается сразу»).
-// Сеты хранят node id раскрытых панелей; после перерисовки они
-// перевешиваются заново (см. блок re-attach в loadChatThread).
+// переписывает innerHTML целиком на каждый poll/SSE. Сеты хранят node id
+// раскрытых панелей; перед перерисовкой их ЖИВЫЕ элементы снимаются, после —
+// возвращаются на место тем же узлом (без повторного fetch: рефетч с
+// плейсхолдером мigал панель каждый poll — Igor: «то скрывается, то
+// появляется»). См. _savedPanels в loadChatThread.
 const _openCardPanels = { prompt: new Set(), resonance: new Set() };
 
 // Prompt inspector — что РЕАЛЬНО ушло в LLM за этим ответом: полный system-
@@ -623,9 +624,11 @@ async function loadChatThread() {
   const thread = document.getElementById('chat-thread');
   const metaEl = document.getElementById('thread-meta');
   if (!thread) return;
-  // Don't clobber an open branch reply / resonance panel (innerHTML rebuild
-  // would wipe it). The periodic + event-driven refreshes resume once closed.
-  if (thread.querySelector('.branch-input') || thread.querySelector('.card-resonance')) return;
+  // Only a live branch-input (user is typing INTO the thread) pauses the
+  // refresh. Open prompt/resonance panels survive the rebuild as LIVE
+  // elements (detach → re-append below) — re-fetching them per poll made
+  // the panel blink («то скрывается, то появляется»).
+  if (thread.querySelector('.branch-input')) return;
   try {
     const [histR, emR, edgesR] = await Promise.all([
       fetch('/api/chat-history?limit=50'),
@@ -691,6 +694,19 @@ async function loadChatThread() {
     const lastSeen = _emissionsLastSeen();
     let newEmissionCount = 0;
 
+    // Detach open card panels BEFORE the innerHTML wipe — the live element
+    // (already-fetched content, scroll position) is re-appended after the
+    // rebuild. No refetch → no «⌬ промпт…» placeholder blink per poll.
+    const _savedPanels = new Map();
+    for (const kind of Object.keys(_openCardPanels)) {
+      for (const id of _openCardPanels[kind]) {
+        const btn = thread.querySelector(`.bubble-${kind}[data-node-id="${id}"]`);
+        const bubble = btn && btn.closest('.thread-bubble');
+        const panel = bubble && bubble.querySelector(`.card-${kind}`);
+        if (panel) _savedPanels.set(`${kind}:${id}`, panel);
+      }
+    }
+
     thread.innerHTML = items.map(it => {
       const cls = ['thread-bubble', `role-${it.role}`];
       let metaLabel = '';
@@ -744,14 +760,17 @@ async function loadChatThread() {
       </div>`;
     }).join('');
 
-    // Re-attach открытые панели («промпт» / «срезонировало») — wholesale
-    // innerHTML только что снёс их; карточка ушла из ленты → забываем id.
+    // Re-attach открытые панели («промпт» / «срезонировало»): the LIVE
+    // detached element moves back (no fetch, no blink); fresh fetch only
+    // if it somehow vanished. Карточка ушла из ленты → забываем id.
     for (const [kind, ids] of Object.entries(_openCardPanels)) {
       for (const id of Array.from(ids)) {
         const btn = thread.querySelector(`.bubble-${kind}[data-node-id="${id}"]`);
         const bubble = btn && btn.closest('.thread-bubble');
         if (!bubble) { ids.delete(id); continue; }
-        if (kind === 'prompt') _showCardPrompt(bubble, id);
+        const saved = _savedPanels.get(`${kind}:${id}`);
+        if (saved) bubble.appendChild(saved);
+        else if (kind === 'prompt') _showCardPrompt(bubble, id);
         else _showCardResonance(bubble, id);
       }
     }
