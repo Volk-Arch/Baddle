@@ -37,10 +37,6 @@ modules. The shape:
 ## Tactical candidates
 Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
-- [ ] **Self-ingest** — Загрузить документацию. UI: кнопка «🧠 Self-ingest» грузит
-  .md как `self_physics` (вне камертонов, в RAG; reuses book path) — done. Остаётся:
-  курировать корпус + RU-перевод EN-доков (субстрат не понимает английский), потом прогнать.
-
 - [ ] **Перевод** — Перевести все термины на профессиональный английский, промпты и интерфейс смена языка
 
 - [ ] **English speech + text** (Igor 2026-06-10, list #7) — растёт из «Перевод»:

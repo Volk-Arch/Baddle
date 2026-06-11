@@ -372,9 +372,6 @@ function _highlightMoonState(s) {
 }
 
 function renderState(s) {
-  // Phase-space trajectory accumulation — every state poll feeds projection
-  // (cheap no-op when basis not yet fetched / no chem field).
-  try { _phasePushPoint(s); } catch (e) { /* trajectory non-critical */ }
   try { applySky(s.clock); } catch (e) { /* sky non-critical */ }
   try { _highlightMoonState(s); } catch (e) { /* moon label non-critical */ }
 

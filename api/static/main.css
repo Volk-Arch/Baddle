@@ -1955,8 +1955,9 @@ button:disabled {
 [data-tab="metrics"] .panel-grid > section h2,
 [data-tab="wave"] .panel-grid > section h2,
 [data-tab="phase"] .panel-grid > section h2 { font-size: 13px; margin: 0 0 6px; }
-#resonance-canvas, #voice-spectrum-canvas { max-height: 150px; }
-#phase-canvas { max-width: 380px; }
+/* resonance-canvas сам управляет своим размером (DPR-чёткий бэкстор в
+   _drawSpectrum, высота 260 — Igor: «надписей не видно» при старом капе 150). */
+#voice-spectrum-canvas { max-height: 150px; }
 #memory-constellation, #neurochem-radar, #w-heatmap { max-width: 230px; }
 #cortical-histogram { max-width: 270px; }
 #cone-svg, #russell-svg, #phase-circle { max-width: 160px; }

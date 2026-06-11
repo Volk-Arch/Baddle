@@ -468,9 +468,12 @@ const _SPEC_FMIN = 1e-6, _SPEC_FMAX = 2.5;
 function _wireSpectrumCanvas() {
   const canvas = document.getElementById('resonance-canvas');
   if (!canvas) return false;
+  // CSS-px координаты: рисуем в CSS-пикселях (DPR-трансформ в _drawSpectrum),
+  // так что и мышь меряем в них же — раньше скейл clientX→canvas.width
+  // рассинхронился бы с DPR-бэкстором.
   const evX = e => {
     const r = canvas.getBoundingClientRect();
-    return (e.clientX - r.left) / r.width * canvas.width;
+    return e.clientX - r.left;
   };
   canvas.style.cursor = 'crosshair';
   canvas.addEventListener('mousedown', e => {
@@ -526,9 +529,21 @@ function _drawSpectrum() {
   const canvas = document.getElementById('resonance-canvas');
   if (!canvas || !sp) return;
   const ctx = canvas.getContext('2d');
-  const W = canvas.width, H = canvas.height;
+  // Канвас под РЕАЛЬНЫЙ размер панели × DPR (Igor: «надписей не видно»):
+  // раньше внутренние 900×170 ужимались CSS'ом до ширины панели — 9px-шрифт
+  // превращался в ~5-6px мыла. Теперь рисуем в CSS-пикселях на чётком
+  // бэксторе; высота 260 — подписям и пикам есть где дышать.
+  const rect = canvas.getBoundingClientRect();
+  const DPR = window.devicePixelRatio || 1;
+  const W = Math.max(320, rect.width || 560), H = 260;
+  if (canvas.width !== Math.round(W * DPR) || canvas.height !== Math.round(H * DPR)) {
+    canvas.width = Math.round(W * DPR);
+    canvas.height = Math.round(H * DPR);
+    canvas.style.height = H + 'px';
+  }
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   ctx.clearRect(0, 0, W, H);
-  const padL = 6, padR = 6, padT = 12, padB = 20;
+  const padL = 8, padR = 8, padT = 18, padB = 26;
   const plotW = W - padL - padR, plotH = H - padT - padB;
   const grid = sp.grid || [];
   const N = grid.length;
@@ -558,21 +573,21 @@ function _drawSpectrum() {
 
   // freq grid lines + ticks (filtered to the view; endpoints when zoomed)
   ctx.strokeStyle = '#1a1f30'; ctx.lineWidth = 0.5;
-  ctx.fillStyle = '#52525b'; ctx.font = '9px ui-monospace, monospace'; ctx.textAlign = 'center';
+  ctx.fillStyle = '#71717a'; ctx.font = '12px ui-monospace, monospace'; ctx.textAlign = 'center';
   const fmt = t => t < 0.001 ? t.toExponential(0) : (t < 1 ? String(t) : String(t));
   let nTicks = 0;
   for (const t of [1e-6, 1e-5, 1e-4, 1e-3, 0.01, 0.1, 1, 2.5]) {
     if (!inView(t)) continue;
     const x = xAt(t); nTicks++;
     ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + plotH); ctx.stroke();
-    ctx.fillText(fmt(t), x, H - 7);
+    ctx.fillText(fmt(t), x, H - 9);
   }
   if (_specSel && nTicks < 3) {  // narrow window — label the edges
-    ctx.fillText(vlo.toPrecision(2), xAt(vlo) + 12, H - 7);
-    ctx.fillText(vhi.toPrecision(2), xAt(vhi) - 12, H - 7);
+    ctx.fillText(vlo.toPrecision(2), xAt(vlo) + 16, H - 9);
+    ctx.fillText(vhi.toPrecision(2), xAt(vhi) - 16, H - 9);
   }
-  ctx.fillStyle = '#71717a'; ctx.textAlign = 'right';
-  ctx.fillText('Гц', W - padR, H - 7);
+  ctx.fillStyle = '#8b8b93'; ctx.textAlign = 'right';
+  ctx.fillText('Гц', W - padR, H - 9);
 
   const trace = (power, fill, stroke, lw) => {
     if (!power || power.length !== N) return;
@@ -605,25 +620,25 @@ function _drawSpectrum() {
   };
   const peakLabel = (f, color, text, y, showFreq = true) => {
     if (!f || !inView(f)) return;
-    const x = xAt(f), right = x > W - 78;
-    ctx.fillStyle = color; ctx.font = '9px ui-monospace, monospace';
+    const x = xAt(f), right = x > W - 96;
+    ctx.fillStyle = color; ctx.font = '11.5px ui-monospace, monospace';
     ctx.textAlign = right ? 'right' : 'left';
     const txt = showFreq ? `${text} ${f.toFixed(2)}` : text;
-    ctx.fillText(txt, right ? x - 3 : x + 3, y);
+    ctx.fillText(txt, right ? x - 4 : x + 4, y);
   };
   const bpk = (sp.baddle || {}).peaks || {};
   const hpk = (sp.human || {}).peaks || {};
   const TW = '#5eead4', MOOD = '#f472b6';
-  peakLine(bpk.infradian, TW); peakLabel(bpk.infradian, TW, 'недельный', padT + 9, false);
-  peakLine(bpk.circadian, TW); peakLabel(bpk.circadian, TW, 'суточный', padT + 21, false);
-  peakLine(bpk.ultradian, TW); peakLabel(bpk.ultradian, TW, '90-мин', padT + 9, false);
-  peakLine(bpk.mood, MOOD); peakLabel(bpk.mood, MOOD, 'настроение', padT + 21, false);
-  peakLine(bpk.thinking, '#a78bfa'); peakLabel(bpk.thinking, '#a78bfa', 'мышление', padT + 9);
-  peakLine(bpk.breath, '#22d3ee'); peakLabel(bpk.breath, '#22d3ee', 'дых', padT + 21);
-  peakLine(bpk.heart, '#22d3ee'); peakLabel(bpk.heart, '#22d3ee', 'сердце', padT + 33);
+  peakLine(bpk.infradian, TW); peakLabel(bpk.infradian, TW, 'недельный', padT + 13, false);
+  peakLine(bpk.circadian, TW); peakLabel(bpk.circadian, TW, 'суточный', padT + 29, false);
+  peakLine(bpk.ultradian, TW); peakLabel(bpk.ultradian, TW, '90-мин', padT + 13, false);
+  peakLine(bpk.mood, MOOD); peakLabel(bpk.mood, MOOD, 'настроение', padT + 29, false);
+  peakLine(bpk.thinking, '#a78bfa'); peakLabel(bpk.thinking, '#a78bfa', 'мышление', padT + 13);
+  peakLine(bpk.breath, '#22d3ee'); peakLabel(bpk.breath, '#22d3ee', 'дых', padT + 45);
+  peakLine(bpk.heart, '#22d3ee'); peakLabel(bpk.heart, '#22d3ee', 'сердце', padT + 61);
   if (humanSig) {
-    peakLine(hpk.breath, '#f59e0b'); peakLabel(hpk.breath, '#f59e0b', 'ты·дых', padT + plotH - 14);
-    peakLine(hpk.heart, '#f59e0b'); peakLabel(hpk.heart, '#f59e0b', 'ты·сердце', padT + plotH - 3);
+    peakLine(hpk.breath, '#f59e0b'); peakLabel(hpk.breath, '#f59e0b', 'ты·дых', padT + plotH - 20);
+    peakLine(hpk.heart, '#f59e0b'); peakLabel(hpk.heart, '#f59e0b', 'ты·сердце', padT + plotH - 5);
   }
 
   // brush rectangle (during a drag-select)
@@ -635,8 +650,8 @@ function _drawSpectrum() {
     ctx.strokeRect(a, padT, b - a, plotH);
   }
   // hint
-  ctx.fillStyle = '#52525b'; ctx.font = '9px ui-monospace, monospace'; ctx.textAlign = 'left';
-  ctx.fillText(_specSel ? '2× клик — весь спектр · тащи — сдвиг' : 'выдели мышью — зум', padL + 2, padT + 9);
+  ctx.fillStyle = '#52525b'; ctx.font = '11px ui-monospace, monospace'; ctx.textAlign = 'left';
+  ctx.fillText(_specSel ? '2× клик — весь спектр · тащи — сдвиг' : 'выдели мышью — зум', padL + 2, 13);
 
   // readout — resonance number + per-channel alignment
   const r = sp.resonance || {};

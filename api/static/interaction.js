@@ -10,7 +10,8 @@ async function toggleAudio() {
   // The toggle now controls SUBSTRATE'S VOICE (formant synth playback via
   // playSubstrateVoice). The legacy __baddleAudio ambient/mixer is gone —
   // user wanted only the voice. is-on class is the source of truth that
-  // playSubstrateVoice reads.
+  // playSubstrateVoice reads. PERSISTED (Igor: «не говорит, хотя в настройках
+  // включено» — the on-state silently reset on every page reload/restart).
   if (btn.classList.contains('is-on')) {
     btn.classList.remove('is-on');
     if (icon) icon.textContent = '🔇';
@@ -20,10 +21,22 @@ async function toggleAudio() {
     if (icon) icon.textContent = '🔊';
     btn.title = 'Substrate говорит на каждый ответ';
   }
+  try { localStorage.setItem('baddle_voice_on', btn.classList.contains('is-on') ? '1' : '0'); } catch (e) {}
 }
 
 const audioBtn = document.getElementById('audio-toggle');
-if (audioBtn) audioBtn.addEventListener('click', toggleAudio);
+if (audioBtn) {
+  audioBtn.addEventListener('click', toggleAudio);
+  // Restore the persisted voice state on load (default: off).
+  try {
+    if (localStorage.getItem('baddle_voice_on') === '1' && !audioBtn.classList.contains('is-on')) {
+      audioBtn.classList.add('is-on');
+      const icon = document.getElementById('audio-icon');
+      if (icon) icon.textContent = '🔊';
+      audioBtn.title = 'Substrate говорит на каждый ответ';
+    }
+  } catch (e) {}
+}
 
 // audio-volume slider value is read live by playSubstrateVoice — no binding
 // needed here. The legacy mixer (audio-ch-voices/events/breath) was removed

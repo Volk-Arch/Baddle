@@ -26,131 +26,12 @@ def api_wave_thinking():
     return jsonify(get_runtime().wave_thinking(top_k=top_k))
 
 
-@bp.route("/api/phase_space/history")
-def api_phase_space_history():
-    """Historical chem trajectory для phase-space replay slider.
-
-    Query:
-      seconds: window duration в seconds (default 60, max 1800 ≈ 30 min).
-      end_offset: seconds back от now к place window end (default 0 = live).
-
-    Returns:
-      points: [[ts, x, y], ...] — projected к 2D using same basis
-      now_ts: wall-clock now (для slider reference)
-      buffer_seconds: total span available в buffer
-    """
-    from core.phase_space import project
-    import time as _time_wc
-
-    rt = get_runtime()
-    seconds = max(1, min(1800, int(request.args.get("seconds", 60))))
-    end_offset = max(0, int(request.args.get("end_offset", 0)))
-    now_ts = _time_wc.time()
-    end_ts = now_ts - end_offset
-    start_ts = end_ts - seconds
-
-    points = []
-    for ts, chem in rt._chem_trajectory:
-        if ts < start_ts or ts > end_ts:
-            continue
-        x, y = project(chem)
-        points.append([float(ts), float(x), float(y)])
-
-    # Buffer total span (currently filled) + max capacity (deque maxlen
-    # × tick interval). UI uses capacity к scale replay slider exponent.
-    buf_span = 0.0
-    if rt._chem_trajectory:
-        first_ts = rt._chem_trajectory[0][0]
-        last_ts = rt._chem_trajectory[-1][0]
-        buf_span = float(last_ts - first_ts)
-    maxlen = rt._chem_trajectory.maxlen or 0
-    capacity_seconds = float(maxlen) * float(rt.tick_interval_seconds)
-
-    return jsonify({
-        "points": points,
-        "now_ts": float(now_ts),
-        "buffer_seconds": buf_span,
-        "buffer_size": len(rt._chem_trajectory),
-        "capacity_seconds": capacity_seconds,
-    })
-
-
-@bp.route("/api/phase_space")
-def api_phase_space():
-    """Substrate phase-space data — 5D chem projected к 2D via fixed PCA basis.
-
-    Returns layers for UI rendering:
-      - `basis` (5, 2): projection matrix
-      - `extents`: {x, y} bounding box of [0,1]^5 chem cube projected
-      - `anchors`: {name: [x, y]} — fixed named-state semantic positions
-      - `current`: [x, y] — substrate's current chem projected
-      - `current_label`: substrate's current `named_state`
-      - `kernels`: per-axis kernel banks с projected centres (where inhibition
-        wells sit в 2D); shape varies с substrate's accumulated experience
-      - `gradient_field`: list of [x, y, dx, dy] — sample drift direction
-        в (gain, aperture) plane (other axes held at current substrate)
-
-    UI polls 1Hz typically; trajectory accumulates client-side от /api/state.
-    """
-    from core.phase_space import (
-        PROJECTION_BASIS, axis_extents, gradient_at, project,
-        project_anchors, project_kernel, sample_gradient_grid,
-        sample_state_grid,
-    )
-    from core.projections import named_state
-    from core.state_vector import CHEM_AXES
-
-    rt = get_runtime()
-    state = rt.loop.state
-    chem = state.chem
-
-    # Project current substrate position
-    cur_x, cur_y = project(chem)
-
-    # Project all kernel banks per-axis. Each (centre, weight) → (x, y)
-    # using current chem with axis replaced. Kernels с very low weight
-    # filtered к keep UI clean.
-    kernels_out = []
-    for i, axis_name in enumerate(CHEM_AXES):
-        post = rt.substrate.posteriors.get(axis_name)
-        if post is None or post.kernel_centres.size == 0:
-            continue
-        proj = [
-            list(project_kernel(float(c), i, chem))
-            for c in post.kernel_centres
-        ]
-        kernels_out.append({
-            "axis": axis_name,
-            "centres": [float(c) for c in post.kernel_centres],
-            "weights": [float(w) for w in post.kernel_weights],
-            "projected_centres": proj,
-            "width": float(post.kernel_width),
-        })
-
-    # Gradient field в (gain, aperture) plane, other axes held at current.
-    # Use substrate's actual gamma — drift visualization matches runtime SDE.
-    grid = sample_gradient_grid(
-        rt.substrate.posteriors, chem, n=7, gamma=float(rt.loop.gamma),
-    )
-    gradient_field = [[float(x), float(y), float(dx), float(dy)] for x, y, dx, dy in grid]
-
-    # Region topology — coarse 15×15 grid showing «which named_state would
-    # dominate at this 2D position» (toggleable heatmap layer)
-    topo = sample_state_grid(chem, n=15)
-    region_topology = [[float(x), float(y), name] for x, y, name in topo]
-
-    (xmin, xmax), (ymin, ymax) = axis_extents()
-
-    return jsonify({
-        "basis": PROJECTION_BASIS.tolist(),
-        "extents": {"x": [xmin, xmax], "y": [ymin, ymax]},
-        "anchors": {name: list(xy) for name, xy in project_anchors().items()},
-        "current": [cur_x, cur_y],
-        "current_label": named_state(state),
-        "kernels": kernels_out,
-        "gradient_field": gradient_field,
-        "region_topology": region_topology,
-    })
+# «Как ты двигаешься» (5D→2D phase-space) DELETED 2026-06-11 (Igor: «не всегда
+# отображается без зума, можно убрать») — both /api/phase_space routes + the
+# core/phase_space module + the canvas panel went together; `_chem_trajectory`
+# STAYS (process/fragility.py reads it for critical-slowing-down). The living
+# trajectory story is the hero's Russell dot + trail; named-state mix lives in
+# the proximities bars (Зеркало).
 
 
 @bp.route("/api/wave/spontaneous")
@@ -366,11 +247,15 @@ def api_thinking_stream():
     except Exception:
         pass
 
-    # 3. Autonomous scout/pump graph nodes (last 30 nodes scanned)
+    # 3. Autonomous scout/pump graph nodes (last 30 nodes scanned).
+    # ⚠ LIVE node types are scout_seed / pump_thought (graph-core rebuild) —
+    # the old scout_thought/pump_node filter matched NOTHING, so the thought
+    # section of «События substrate» silently died (type-drift; same class of
+    # bug as emissions.py's «scout_thought — ОТСТАЛ от scout.py»).
     for node in rt.graph.nodes[-30:]:
         if node.scope == "deleted":
             continue
-        if node.type not in ("scout_thought", "pump_node", "hypothesis"):
+        if node.type not in ("scout_seed", "pump_thought", "hypothesis"):
             continue
         try:
             ts_n = _dt.datetime.fromisoformat(
@@ -382,11 +267,11 @@ def api_thinking_stream():
                 continue
             text = (node.text or "").strip()[:150]
             label = {
-                "scout_thought": f"исследую: «{text}»",
-                "pump_node": f"расширяю: «{text}»",
+                "scout_seed": f"исследую: «{text}»",
+                "pump_thought": f"расширяю: «{text}»",
                 "hypothesis": f"гипотеза: «{text}»",
             }.get(node.type, text)
-            icon = {"scout_thought": "🔍", "pump_node": "🌱",
+            icon = {"scout_seed": "🔍", "pump_thought": "🌱",
                      "hypothesis": "💡"}.get(node.type, "•")
             items.append({
                 "ts": ts_n, "wall_ts": ts_n,  # already epoch seconds

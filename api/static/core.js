@@ -276,7 +276,7 @@ function selectTab(name) {
     c.toggleAttribute('hidden', !shown.includes(c.dataset.tab));
   });
   if (name === 'goals') { loadGoalsTasks(); loadBriefing(); loadIdeaPool(); }
-  if (name === 'metrics') { loadMetrics(); loadWave(); loadPhase(); }
+  if (name === 'metrics') { loadMetrics(); loadWave(); }
   // Active-task runner — chat mini-panel needs refresh on Assistant tab.
   if (name === 'assistant' && typeof loadActiveTask === 'function') loadActiveTask();
 }
