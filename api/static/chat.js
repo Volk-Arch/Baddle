@@ -98,7 +98,7 @@ function setResponsePending(userText) {
   // while server processes. Chat reply lands в the thread as a bubble
   // when /api/chat returns (renderResponse → loadChatThread).
   const slot = document.getElementById('response-meta-slot');
-  if (slot) slot.textContent = `◊ baddle думает на «${(userText||'').slice(0, 40)}»...`;
+  if (slot) slot.textContent = `baddle думает на «${(userText||'').slice(0, 40)}»...`;
 }
 
 function renderResponse(text, nodeId, waveOnly, items) {

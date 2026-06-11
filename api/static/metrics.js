@@ -678,10 +678,10 @@ function renderInputTone(s) {
   const fresh = t && t.ts && (Date.now() / 1000 - t.ts) < 4.0;
   if (!fresh) { el.hidden = true; el.textContent = ''; return; }
   if (t.effect === 'engagement') {
-    el.textContent = '◊ тема складывается · вовлечённость ▲';
+    el.textContent = 'тема складывается · вовлечённость ▲';
     el.style.color = '#34d399';
   } else if (t.effect === 'openness') {
-    el.textContent = '◊ новое · открытость ▲';
+    el.textContent = 'новое · открытость ▲';
     el.style.color = '#60a5fa';
   } else {
     el.hidden = true; el.textContent = ''; return;
@@ -697,14 +697,14 @@ function renderIdentity(s) {
   const id = s && s.identity;
   if (!id) { el.hidden = true; el.textContent = ''; return; }
   if (id.switched) {                          // recognised a DIFFERENT known hand
-    el.textContent = '◊ узнаю — это снова знакомая рука';
+    el.textContent = 'узнаю — это снова знакомая рука';
     el.style.color = '#34d399';
     el.hidden = false;
     return;
   }
   if (id.familiar === false) {                 // far from every known hand
     const pct = Math.round((id.unfamiliarity || 0) * 100);
-    el.textContent = `◊ не узнаю почерк (${pct}%) · это точно ты?`;
+    el.textContent = `не узнаю почерк (${pct}%) · это точно ты?`;
     el.style.color = '#f59e0b';
     el.hidden = false;
     return;
@@ -732,10 +732,10 @@ function renderInputSurprise(s) {
   const jolt = su.surprise || 0;
   let txt = '', col = '';
   if (focus >= 0.25 && jolt > 0.45) {                       // focused + a jump → rattled
-    txt = `◊ был сосредоточен — резкая смена темы встряхнула (${Math.round(jolt * 100)}%)`;
+    txt = `был сосредоточен — резкая смена темы встряхнула (${Math.round(jolt * 100)}%)`;
     col = '#f59e0b';
   } else if (focus >= 0.25 && jolt < 0.2) {                 // focused + on-thread → in sync
-    txt = '◊ мы в одной нити · я тебя предугадал';
+    txt = 'мы в одной нити · я тебя предугадал';
     col = '#34d399';
   } else { el.hidden = true; el.textContent = ''; return; } // open / cold / middling → quiet
   el.textContent = txt;

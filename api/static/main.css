@@ -3834,10 +3834,13 @@ header.header-slim .brand-text { display: flex; align-items: baseline; gap: 7px;
 .hero-substrate #strip-state-name { display: none; }   /* named_state уже в панели режимов */
 .hero-substrate .header-state-row { display: none; }   /* listening убран (п.1) */
 .hero-substrate .header-motion,
-.hero-substrate .header-forecast { margin: 0; font-size: 10.5px; color: #71717a; line-height: 1.4; font-family: 'Inter', -apple-system, sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hero-substrate .header-forecast,
+.hero-substrate .input-tone { margin: 0; font-size: 10.5px; color: #71717a; line-height: 1.4; font-family: 'Inter', -apple-system, sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hero-substrate .header-motion .motion-time { margin-left: 6px; opacity: 0.6; }
-/* Пульс чата («думает на…») в стеке шапки — пустой схлопывается, не резервирует строку. */
-.hero-substrate #response-meta-slot { min-height: 0; }
+/* Тоновые чипы печати в стеке шапки (Igor: «наверх, без значков») — цвет
+   семантический ставится inline из renderInputTone/renderIdentity/…;
+   пустые скрыты атрибутом hidden — строку не резервируют. */
+.hero-substrate .input-tone[hidden] { display: none; }
 .thread-bubble {
   max-width: 86%;
   padding: 7px 13px;
