@@ -25,6 +25,10 @@ const avatarAnim = {
   curBody: [0, 0, 0],
   curBalance: 1.0,
   curCoherence: 0.0,
+  // Конус — настоящая оптика субстрата (q_factor = глубина выборки,
+  // aperture_radians = серверная апертура по NE). Питают луч жука.
+  targetQ: 0.5, curQ: 0.5,
+  targetAperture: Math.PI / 4, curAperture: Math.PI / 4,
   curCapacityPressure: {phys: 0, affect: 0, cogload: 0},
   lastFullState: null,
   curCorticalPhases: [],
@@ -53,6 +57,10 @@ function updateAvatarTargets(s) {
   avatarAnim.targetNamedState = s.named_state || avatarAnim.targetNamedState;
   avatarAnim.targetBalance = typeof s.balance === 'number' ? s.balance : avatarAnim.targetBalance;
   if (typeof s.coherence_R === 'number') avatarAnim.curCoherence = s.coherence_R;
+  // Оптика конуса — q_factor (глубина) + aperture_radians (ширина, NE).
+  // Снапшот их уже считает (state_snapshot._named) — жук теперь дышит ими.
+  if (typeof s.q_factor === 'number') avatarAnim.targetQ = s.q_factor;
+  if (typeof s.aperture_radians === 'number') avatarAnim.targetAperture = s.aperture_radians;
   if (s.capacity_pressure) avatarAnim.curCapacityPressure = s.capacity_pressure;
   // Living bio-rhythm — the avatar beats/breathes at the substrate's chem-modulated
   // rate (aroused → faster). EXPRESSED rate only (tick ≠ heartbeat).
@@ -139,6 +147,8 @@ function interpAvatar(rate) {
     }
   }
   avatarAnim.curBalance += (avatarAnim.targetBalance - avatarAnim.curBalance) * rate;
+  avatarAnim.curQ += (avatarAnim.targetQ - avatarAnim.curQ) * rate;
+  avatarAnim.curAperture += (avatarAnim.targetAperture - avatarAnim.curAperture) * rate;
 
   // Cortical phases: smooth phase interpolation (handle wraparound)
   const tp = avatarAnim.targetCorticalPhases;

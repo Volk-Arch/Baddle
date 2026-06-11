@@ -11,7 +11,9 @@
 //   hue   ← STATE_COLORS[named_state]          (core.js table)
 //   val   ← aux[0]         (valence, Russell axis — already −1..1)
 //   aro   ← (chem[2]−0.05)/1.40  (NE → arousal, Russell axis)
-//   coh   ← coherence_R    (Kuramoto body order → cone length)
+//   coh   ← coherence_R    (Kuramoto body order — glow/halo)
+//   q     ← q_factor       (добротность = ГЛУБИНА выборки → длина конуса)
+//   apert ← aperture_radians (серверная апертура, NE → ширина конуса)
 //   heart ← bio.hr_hz      (living beat rate)
 //   breath← bio.breath_hz  (breath ring)
 //   walk  ← 1−burnout(aux[2])  (road speed; overload → rest/stop)
@@ -72,7 +74,7 @@
   // Read the smoothed substrate state the avatar already interpolates.
   function readState() {
     const a = (typeof avatarAnim !== 'undefined') ? avatarAnim : null;
-    if (!a) return { named: 'stable', hue: '#3b82f6', val: 0, aro: 0, aro01: .5, coh: .6, burnout: 0, hrHz: 1, brHz: .18 };
+    if (!a) return { named: 'stable', hue: '#3b82f6', val: 0, aro: 0, aro01: .5, coh: .6, q: .5, apert: Math.PI / 4, burnout: 0, hrHz: 1, brHz: .18 };
     const named = a.targetNamedState || 'stable';
     const chem = a.curChem || [.5, .5, .5, .5, .5];
     const aux = a.curAux || [0, 0, 0];   // valence/agency neutral = 0 (∈[-1,1])
@@ -84,6 +86,8 @@
       aro: aro01 * 2 - 1,
       aro01,
       coh: clamp01(a.curCoherence ?? .6),
+      q: clamp01(a.curQ ?? .5),
+      apert: a.curAperture ?? Math.PI / 4,
       burnout: clamp01(aux[2] ?? 0),
       hrHz: a.hrHz || 1.0,
       brHz: a.breathHz || 0.18,
@@ -138,7 +142,7 @@
     B.hueCur = lerpHex(B.hueCur, S.hue, 1 - Math.pow(.0008, dt / 1000) * .9);
     const hue = low ? lerpHex(B.hueCur, MIN_CHROMA, .35) : B.hueCur;
     const HL = lerpHex(hue, '#ffffff', .6), DK = lerpHex(hue, '#000000', .52);
-    const val = S.val, aro = S.aro, coh = S.coh;
+    const val = S.val, aro = S.aro, coh = S.coh, q = S.q, apert = S.apert;
 
     // living beat / breath — accumulate phase at the substrate's expressed rate
     B.hrPhase += (S.hrHz) * dt / 1000 * 2 * Math.PI;
@@ -178,8 +182,16 @@
     // ── CONE from the eye — forward-right, lighting the road ahead ──
     const headX = bx + bRx * 0.84, headY = by - bRy * 0.24, eyeR = scale * 0.042;
     const eyes = [[headX - bRx * 0.04, headY - bRy * 0.06]];
-    // length ← coherence (0.5..1.15 — wider swing), aperture ← arousal (6..28° — wider). п6
-    const gl = Math.min(W * 0.5, scale * (0.55 + coh * 0.6)), half = (6 + (aro * .5 + .5) * 22) * Math.PI / 180;
+    // Конус = НАСТОЯЩАЯ оптика субстрата (Igor: «множество параметров конуса,
+    // а анимация хромает»). Было: длина ← coherence_R — на тёплом субстрате
+    // прибит к ~1 (vitals P3: в покое 1.0) → конус не дышал; ширина ← голый
+    // arousal. Стало: длина ← q_factor («добротность Q определяет ГЛУБИНУ
+    // выборки» — та же Q, что ведёт temperature/top_p оптики), ширина ←
+    // aperture_radians — серверная апертура (выше NE = острее и УЖЕ конус;
+    // её докстринг всегда обещал «UI maps к visual cone width»). Полный угол
+    // π/12..π/2 → половинный 7.5°..45° (6× ход), длина 0.45..1.30 (~3× ход).
+    const gl = Math.min(W * 0.55, scale * (0.45 + q * 0.85));
+    const half = Math.max(0.05, apert / 2);
     const litX = headX + Math.cos(0.30) * gl, litY = roadY;
     let lp = ctx.createRadialGradient(litX, litY, 0, litX, litY, gl * 0.5); lp.addColorStop(0, rgba(HL, .22)); lp.addColorStop(1, 'transparent');
     ctx.fillStyle = lp; ctx.save(); ctx.translate(litX, litY); ctx.scale(1, .26); ctx.beginPath(); ctx.arc(0, 0, gl * 0.5, 0, 6.28); ctx.fill(); ctx.restore();
