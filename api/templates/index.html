@@ -276,8 +276,12 @@
             <span id="strip-state-name" class="strip-state-name" title="named_state">—</span>
             <div id="strip-meta" class="strip-meta" title="голос substrate — convergence / recall / posture">◊ listening</div>
           </div>
-          <div id="header-motion" class="header-motion" aria-live="polite" title="движение substrate — последняя смена"></div>
+          <!-- Прогноз ВЫШЕ «режима» (Igor п.2) — серый, без иконки, общий стиль. -->
           <div id="header-forecast" class="header-forecast" aria-live="polite" hidden title="прогноз — куда идёт ёмкость"></div>
+          <div id="header-motion" class="header-motion" aria-live="polite" title="движение substrate — последняя смена"></div>
+          <!-- Транзиентные пульсы чата («думает на…», очистка) — переехали сюда
+               из-под треда (Igor п.3: «в районе инпута» → в общий стек шапки). -->
+          <div id="response-meta-slot" class="header-motion" aria-live="polite"></div>
         </div>
         <!-- Эмоция (круг Рассела) — справа, крупно. Рисуется тем же
              drawRussellInto, что и Wave-панель (один render-путь), но из
@@ -307,26 +311,24 @@
             <circle cx="64" cy="120" r="7" fill="#ffffff" opacity="0.02"/>
             <line x1="26" y1="100" x2="174" y2="100" stroke="#ffffff" stroke-opacity="0.05"/>
             <line x1="100" y1="26" x2="100" y2="174" stroke="#ffffff" stroke-opacity="0.05"/>
-            <!-- 8 состояний: Y = arousal по ФОРМУЛАМ состояний (_STATE_RULES,
-                 NE = chem[2] — та же ось, по которой движется точка: y = 100 −
-                 ((NE−0.05)/1.4·2−1)·80), X = типичная валентность (felt-динамика,
-                 не из формул: depleted/перегруз слева, drive справа). Старая
-                 раскладка была интуитивной и ВРАЛА: «выгорание» по формуле —
-                 NE hi («depleted but AROUSED, paradoxical») = ВЕРХ круга, а
-                 стояло внизу-слева — ровно куда приезжает точка в фокусе с
-                 чуть-негативным настроением (Igor: «ближе к фокусу, показывает
-                 выгорание»). «озарение» — NE lo (тихая консолидация) = НИЗ,
-                 а стояло сверху. data-s — подсветка живого named_state тем же
-                 источником, что метрики (substrate.js · _highlightMoonState). -->
+            <!-- 8 состояний РОВНОЙ сеткой по 45° (Igor: «на 0, 45, 90…»), радиус
+                 62, центр (100,100). Круговой ПОРЯДОК сохраняет топологию формул
+                 (_STATE_RULES: возбуждённые — NE hi — сверху, спокойные снизу,
+                 приятные справа, тяжёлые слева): 90° перегруз · 45° фокус ·
+                 0° поток · 315° озарение · 270° поиск · 225° ровно · 180° апатия ·
+                 135° выгорание. Точные формульные координаты жертвуются ради
+                 регулярности; правду в моменте несёт ПОДСВЕТКА активного якоря
+                 (data-s → substrate.js · _highlightMoonState, тот же
+                 s.named_state, что в метриках). -->
             <g class="emo-anchors" fill="#52525b" font-size="7" letter-spacing="0.3">
-              <text data-s="burnout"  x="46"  y="44"  text-anchor="start">выгорание</text>
-              <text data-s="overload" x="50"  y="76"  text-anchor="start">перегруз</text>
-              <text data-s="focus"    x="154" y="90"  text-anchor="end">фокус</text>
-              <text data-s="flow"     x="154" y="120" text-anchor="end">поток</text>
-              <text data-s="insight"  x="146" y="150" text-anchor="middle">озарение</text>
-              <text data-s="explore"  x="116" y="166" text-anchor="middle">поиск</text>
-              <text data-s="stable"   x="84"  y="172" text-anchor="middle">ровно</text>
-              <text data-s="apathy"   x="56"  y="156" text-anchor="middle">апатия</text>
+              <text data-s="overload" x="100" y="38"  text-anchor="middle">перегруз</text>
+              <text data-s="focus"    x="144" y="56"  text-anchor="middle">фокус</text>
+              <text data-s="flow"     x="162" y="100" text-anchor="middle">поток</text>
+              <text data-s="insight"  x="144" y="144" text-anchor="middle">озарение</text>
+              <text data-s="explore"  x="100" y="162" text-anchor="middle">поиск</text>
+              <text data-s="stable"   x="56"  y="144" text-anchor="middle">ровно</text>
+              <text data-s="apathy"   x="38"  y="100" text-anchor="middle">апатия</text>
+              <text data-s="burnout"  x="56"  y="56"  text-anchor="middle">выгорание</text>
             </g>
             <g id="russell-dynamic-hero"></g>
           </svg>
@@ -384,10 +386,7 @@
             <button id="emissions-mark-seen" class="icon-btn" title="Отметить прочитанным">✓</button>
           </h2>
           <div id="chat-thread" class="chat-thread" aria-live="polite"></div>
-          <!-- Pending status — sendChat() updates this slot before the
-               server returns; chat-thread above refreshes когда reply
-               persisted. -->
-          <div id="response-meta-slot" class="muted" style="font-size:11px;padding:2px 4px"></div>
+          <!-- Pending-слот переехал в шапку героя (.hero-substrate) — Igor п.3. -->
         </section>
 
         <section id="input-panel" class="full-width">

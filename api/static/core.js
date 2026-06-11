@@ -162,6 +162,8 @@ function _renderMotionLine(s) {
   if (!el) return;
 
   // ── прогноз (predictive) — its own line, shown only when heading to overload.
+  // Общий стиль шапки (Igor): без ◊-иконки, без жёлтого/красного — серый, как
+  // строка «режим»; срочность несут слова («ускоряется») и сам факт появления.
   const fcEl = document.getElementById('header-forecast');
   let fcHtml = '';
   const f = s && s.capacity_forecast;
@@ -169,9 +171,8 @@ function _renderMotionLine(s) {
     const RU = {phys: 'тело', affect: 'настрой', cogload: 'когнагрузка'};
     const n = f.samples_to_overload;
     const mins = (n != null) ? Math.max(1, Math.round(n)) : null;
-    const tone = (f.accelerating || (mins != null && mins <= 5)) ? 'bad' : 'warn';
     fcHtml =
-      `<span class="motion-seg motion-${tone}">◊ к пределу ${escapeHtml(RU[f.contour] || f.contour)}` +
+      `<span class="motion-seg">к пределу ${escapeHtml(RU[f.contour] || f.contour)}` +
       `${mins != null ? ` ~${mins}м` : ''}${f.accelerating ? ' · ускоряется' : ''}</span>`;
   }
   if (fcEl && fcEl._lastHtml !== fcHtml) {

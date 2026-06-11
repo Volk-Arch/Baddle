@@ -3832,8 +3832,11 @@ header.header-slim .brand-text { display: flex; align-items: baseline; gap: 7px;
 .hero-substrate { position: absolute; left: auto; right: 20px; top: 124px; z-index: 4; max-width: 210px; text-align: right; pointer-events: none; }
 .hero-substrate #strip-state-name { display: none; }   /* named_state уже в панели режимов */
 .hero-substrate .header-state-row { display: none; }   /* listening убран (п.1) */
-.hero-substrate .header-motion { margin: 0; font-size: 10.5px; color: #71717a; line-height: 1.4; font-family: 'Inter', -apple-system, sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hero-substrate .header-motion,
+.hero-substrate .header-forecast { margin: 0; font-size: 10.5px; color: #71717a; line-height: 1.4; font-family: 'Inter', -apple-system, sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hero-substrate .header-motion .motion-time { margin-left: 6px; opacity: 0.6; }
+/* Пульс чата («думает на…») в стеке шапки — пустой схлопывается, не резервирует строку. */
+.hero-substrate #response-meta-slot { min-height: 0; }
 .thread-bubble {
   max-width: 86%;
   padding: 7px 13px;
