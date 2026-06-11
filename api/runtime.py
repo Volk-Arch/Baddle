@@ -677,6 +677,26 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         if self._pending_outcome_entry is not None:
             self._pending_outcome_entry.outcome_rpe = agency_delta
             self._pending_outcome_entry = None
+        # (e) Anti-attractor — the dialog outcome is a lived outcome the
+        # posteriors learn from, same primitive as task/think negative RPE:
+        # a genuinely-missed turn (reply ignored AND thread broken —
+        # agency_delta ≤ −0.05 means both predictors landed below mid)
+        # absorbs the current chem config: «conversing from here tends to
+        # land badly» repels it next time. Positive turns stay Hebbian
+        # (per-tick couplings), as everywhere. ⚠ Do NOT feed the aux
+        # posteriors at dialog cadence: probed 2026-06-11 — saturated
+        # agency kernels are consumed by the SDE as repellents and shove
+        # idle aux[1] to −0.39 (≈10× the felt_baseline depression offset) —
+        # a helplessness machine built from successful conversations.
+        if agency_delta <= -0.05:
+            from core.state_vector import CHEM_AXES
+            for i, axis in enumerate(CHEM_AXES):
+                p = self.substrate.posteriors.get(axis)
+                if p is not None:
+                    try:
+                        p.absorb(float(chem[i]))
+                    except Exception:
+                        pass
 
     def _check_prospective_outcome_rpe(self) -> None:
         """Substrate predicts outcome от action_log entries с similar phase
