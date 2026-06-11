@@ -791,22 +791,4 @@ async function handleDraftAction(action, id) {
   } catch (e) { console.error(e); }
 }
 
-async function submitFeedback(nodeId, rating, upBtn, downBtn) {
-  try {
-    const r = await fetch('/api/chat/feedback', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({node_id: nodeId, rating}),
-    });
-    const d = await r.json();
-    if (d.ok) {
-      upBtn.classList.toggle('active-positive', rating === 'positive');
-      downBtn.classList.toggle('active-negative', rating === 'negative');
-      upBtn.classList.toggle('active-negative', false);
-      downBtn.classList.toggle('active-positive', false);
-      await refreshState();
-    }
-  } catch (e) { console.error(e); }
-}
-
 // Settings

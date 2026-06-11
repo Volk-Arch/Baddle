@@ -136,20 +136,5 @@ async function playSubstrateVoice(text) {
   a.play().catch(() => {});  // autoplay restrictions — silently ignore
 }
 
-async function submitFeedbackInline(nodeId, rating, actionsEl) {
-  try {
-    await fetch('/api/chat/feedback', {
-      method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({node_id: nodeId, rating}),
-    });
-    actionsEl.querySelectorAll('button').forEach(b => b.disabled = true);
-    const mark = document.createElement('span');
-    mark.className = 'muted';
-    mark.textContent = rating === 'positive' ? ' ✓ thanks' : ' ✓ noted';
-    actionsEl.appendChild(mark);
-    refreshState();
-  } catch (e) { console.error(e); }
-}
-
 // ── Substrate avatar (living organism animation) ────────────────────
 

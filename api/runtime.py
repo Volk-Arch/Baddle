@@ -1357,15 +1357,6 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         from api.daemons import auto_tick_status
         return auto_tick_status(self)
 
-
-    def submit_chat_feedback(
-        self, node_id: int, rating: str, note: str = "",
-    ) -> dict[str, Any]:
-        """User feedback on baddle_response — delegates к
-        `process.chat_feedback.submit_feedback`."""
-        from process.chat_feedback import submit_feedback
-        return submit_feedback(self, node_id, rating, note)
-
     def _update_goal_mood_modulation(self) -> None:
         """Recompute valence bias modulation as a COUPLING to measured primitives:
         valence drags ∝ `goal_pressure` (the one backlog-load primitive) and dips

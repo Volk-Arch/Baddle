@@ -95,27 +95,6 @@ def api_couplings():
     })
 
 
-@bp.route("/api/chat/feedback", methods=["POST"])
-def api_chat_feedback():
-    """User feedback на baddle_response — updates node confidence + valence.
-
-    Body: {"node_id": int, "rating": "positive"|"negative", "note": str?}
-    """
-    data = request.get_json(silent=True) or {}
-    node_id = data.get("node_id")
-    rating = data.get("rating", "positive")
-    note = str(data.get("note", ""))
-    if node_id is None:
-        return jsonify({"error": "missing node_id"}), 400
-    if rating not in ("positive", "negative"):
-        return jsonify({"error": "rating must be 'positive' or 'negative'"}), 400
-    rt = get_runtime()
-    result = rt.submit_chat_feedback(int(node_id), rating, note)
-    if not result.get("ok"):
-        return jsonify({"error": result.get("error", "feedback failed")}), 400
-    return jsonify(result)
-
-
 # ── Workspace — draft/confirm staging ────────────────────────────────────
 
 

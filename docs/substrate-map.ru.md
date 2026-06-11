@@ -775,7 +775,6 @@ SSE-шина `/api/stream/events` пушит события к подключё�
 
 ### Чат
 - `POST /api/chat` — раунд чата (поддержка wave_only / session_id)
-- `POST /api/chat/feedback` — байесов рейтинг
 - `GET /api/chat-history?limit=` — узлы user_message + baddle_response + wave_response
 
 ### Эмиссии + автономное

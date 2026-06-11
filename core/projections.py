@@ -729,7 +729,7 @@ def russell_emotion(state) -> dict:
     Per docs/world-model.md mapping: Russell+Mehrabian уже baked into
     substrate primitives — это existing-projection surface, не new
     abstraction.
-      • valence  ≡ aux[0] (chem-side affect, learned via chat_feedback)
+      • valence  ≡ aux[0] (chem-side affect, governed by felt_sense)
       • arousal  ≡ chem[2] aperture (NE)
       • dominance ≡ aux[1] agency (Mehrabian's 3rd axis)
 

@@ -1457,26 +1457,6 @@ button:disabled {
 .hrv-btn.active { background: linear-gradient(180deg, #dc2626 0%, #991b1b 100%); }
 .hrv-btn.active:hover { background: linear-gradient(180deg, #ef4444 0%, #dc2626 100%); }
 
-.feedback-btn {
-  background: transparent;
-  border: 1px solid var(--border);
-  padding: 6px 12px;
-}
-.feedback-btn:hover {
-  background: var(--bg-elev-2);
-  transform: translateY(-1px);
-}
-.feedback-pos {
-  color: var(--positive);
-  border-color: rgba(52, 211, 153, 0.3);
-}
-.feedback-pos:hover { background: rgba(52, 211, 153, 0.08); }
-.feedback-neg {
-  color: var(--negative);
-  border-color: rgba(248, 113, 113, 0.3);
-}
-.feedback-neg:hover { background: rgba(248, 113, 113, 0.08); }
-
 /* ── Sync error panel ───────────────────────────────────────────────── */
 
 #sync-error-panel .sync-row {
@@ -1502,42 +1482,6 @@ button:disabled {
   margin-top: 10px;
   padding: 4px;
   border: 1px solid rgba(255, 255, 255, 0.02);
-}
-
-/* ── Chat feedback buttons ──────────────────────────────────────────── */
-
-.chat-feedback {
-  display: inline-flex;
-  gap: 4px;
-  margin-left: 10px;
-  font-size: 11px;
-  vertical-align: middle;
-}
-.chat-feedback button {
-  background: transparent;
-  color: var(--text-dim);
-  border: 1px solid var(--border);
-  padding: 2px 8px;
-  border-radius: 6px;
-  font-size: 11px;
-  cursor: pointer;
-  box-shadow: none;
-}
-.chat-feedback button:hover {
-  color: var(--text);
-  border-color: var(--border-strong);
-  background: var(--bg-elev-2);
-  transform: none;
-}
-.chat-feedback button.active-positive {
-  background: rgba(52, 211, 153, 0.15);
-  color: var(--positive);
-  border-color: rgba(52, 211, 153, 0.4);
-}
-.chat-feedback button.active-negative {
-  background: rgba(248, 113, 113, 0.15);
-  color: var(--negative);
-  border-color: rgba(248, 113, 113, 0.4);
 }
 
 /* ── Scrollbar ──────────────────────────────────────────────────────── */

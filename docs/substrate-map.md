@@ -768,7 +768,6 @@ Bubble timeline. User+baddle from `/api/chat-history`, autonomous emissions from
 
 ### Chat
 - `POST /api/chat` — chat round (wave_only / session_id support)
-- `POST /api/chat/feedback` — Bayesian rating
 - `GET /api/chat-history?limit=` — user_message + baddle_response + wave_response nodes
 
 ### Emissions + autonomous

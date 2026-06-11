@@ -225,8 +225,8 @@ class SuppressionPosterior:
 
     def absorb(self, observation: float) -> None:
         """Public: absorb one direct observation into the kernel bank
-        (bypass sensor weighting — used by chat_feedback / goals / other
-        callers с already-resolved scalar target). Bumps evidence_count.
+        (bypass sensor weighting — used by goals / task-think anti-attractors
+        / other callers с already-resolved scalar target). Bumps evidence_count.
         """
         self._absorb_observation(float(observation))
         self._evidence_count += 1
@@ -349,7 +349,7 @@ class SuppressionPosterior:
     @evidence_count.setter
     def evidence_count(self, value: int) -> None:
         """Direct write — used by callers что bump count outside `update()`
-        (chat_feedback, goals before refactor — kept available for migration)."""
+        (goals before refactor — kept available for migration)."""
         self._evidence_count = int(value)
 
     @property

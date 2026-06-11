@@ -770,7 +770,7 @@ class TasksMixin:
 
         # interest stays median-prior (no per-cat interest namespace —
         # SuppressionPosterior valence kernel already learns from
-        # chat_feedback / goals для overall mood, не per-cat motivation).
+        # goal outcomes для overall mood, не per-cat motivation).
         interest_val = DEFAULT_INTEREST
         # contours — per-cat EMA от CategoryCalibration (Chunk 5d); falls
         # back к median-person prior когда the category has no completions.
