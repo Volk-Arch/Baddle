@@ -501,7 +501,8 @@ _absorb_task_calibration:
 _attribute_4f (если субстрат под стрессом: overload/burnout prox ≥ 0.4
   или sync_regime ∈ {PROTECT, REST}):
   - complete + stress → fight  (action_log + хеббовское через complete)
-  - abandon + stress → flight  (action_log + valence.absorb(0.3) анти-аттрактор)
+  - abandon + stress → flight  (action_log + valence.absorb(0.3) — ядро-узнавание
+    исхода; capacity его читает, силы в SDE нет с 2026-06-11)
   - touch_no_progress → freeze (то же)
 _attribute_task_rpe (RPE из многих источников → тот же путь, что hybrid_think):
   - expected = node.extras.get("expected_success") or belief.mean
@@ -556,7 +557,8 @@ goal_mood_modulation(graph, now_ts) → float ∈ [-0.05, +0.02]:
 
 **Удовлетворённость концом дня** (`maybe_end_of_day_satisfaction`): раз в локальный день
 в вечернем окне (21–24), если ≥3 целей/задач пользователя закрыто И субстрат не
-фрустрирован → `valence_p.absorb(0.6)`. Дискретный позитивный толчок за наполненный день.
+фрустрирован → маркер-событие `end_of_day_satisfaction` (тон вечернего брифинга). Сам
+подъём эмерджентен из дня: felt-agency на каждом complete + отпустившее `goal_pressure`.
 
 **Роутер активности** (`process.activity.route_activity`) — свободный текст «делаю
 код-ревью» / «закончил отчёт» / «пауза» → rule-based детекция интента + нечёткое

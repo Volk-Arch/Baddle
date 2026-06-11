@@ -690,11 +690,13 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         # agency_delta ≤ −0.05 means both predictors landed below mid)
         # absorbs the current chem config: «conversing from here tends to
         # land badly» repels it next time. Positive turns stay Hebbian
-        # (per-tick couplings), as everywhere. ⚠ Do NOT feed the aux
-        # posteriors at dialog cadence: probed 2026-06-11 — saturated
-        # agency kernels are consumed by the SDE as repellents and shove
-        # idle aux[1] to −0.39 (≈10× the felt_baseline depression offset) —
-        # a helplessness machine built from successful conversations.
+        # (per-tick couplings), as everywhere. ⚠ aux posteriors stay
+        # UNFED at dialog cadence. (History: the 2026-06-11 probe showed
+        # the SDE consumed aux kernels as repellents — saturated agency
+        # mass shoved idle aux[1] to −0.39; that aux force is now DELETED.
+        # The standing reason: aux banks are outcome-RECOGNITION stores —
+        # per-turn samples would drown the sparse outcome signal capacity
+        # affect-pressure and Q precision read. Outcomes only.)
         if agency_delta <= -0.05:
             from core.state_vector import CHEM_AXES
             for i, axis in enumerate(CHEM_AXES):

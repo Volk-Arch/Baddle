@@ -524,7 +524,8 @@ _absorb_task_calibration:
 _attribute_4f (если substrate под stress: overload/burnout prox ≥ 0.4
   или sync_regime ∈ {PROTECT, REST}):
   - complete + stress → fight  (action_log + Hebbian via complete)
-  - abandon + stress → flight  (action_log + valence.absorb(0.3) anti-attractor)
+  - abandon + stress → flight  (action_log + valence.absorb(0.3) — outcome-
+    recognition kernel; capacity reads it, no SDE force since 2026-06-11)
   - touch_no_progress → freeze (same)
 _attribute_task_rpe (multi-source RPE → same path as hybrid_think):
   - expected = node.extras.get("expected_success") or belief.mean
@@ -580,8 +581,9 @@ naturally lift baseline. No magic numbers, emergent от lever.
 
 **End-of-day satisfaction** (`maybe_end_of_day_satisfaction`): once per
 local day в evening window (21-24), if ≥3 user goals/tasks resolved AND
-substrate not frustrated → `valence_p.absorb(0.6)`. Discrete positive
-nudge per fulfilling day.
+substrate not frustrated → the `end_of_day_satisfaction` marker event
+(evening-recap tone). The mood lift itself emerges from the day's work:
+felt-agency per completion + the relaxed `goal_pressure` drag.
 
 **Activity router** (`process.activity.route_activity`) — free-form
 text «делаю код-ревью» / «закончил отчёт» / «пауза» → rule-based intent

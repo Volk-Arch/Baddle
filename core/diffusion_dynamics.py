@@ -304,7 +304,8 @@ def denoising_step(
     Args:
         state: current substrate state.
         posteriors: `{axis_name: SuppressionPosterior}` — if None, treated as
-            empty (state denoises к baseline без inhibition force).
+            empty (state denoises к baseline без inhibition force). Only the
+            CHEM axes exert force; aux banks are recognition stores (see § 2).
         gamma: relax-toward-baseline rate. Substrate без input drifts к
             baseline over ~1/γ ticks.
         bias_force: optional external force vector matching
@@ -331,18 +332,22 @@ def denoising_step(
     # Per docs/fep-subtractive-derivation.md § 2.2 (q ∝ exp(-i)) and § 5.3
     # (Boltzmann-Gibbs gradient identity), substrate samples от q via Langevin
     # SDE `du = -∇i · dt + σ dW`. Per-axis kernel-bank gradient computed by
-    # `_inhibition_gradient`.
+    # `_inhibition_gradient`. CHEM ONLY: aux posteriors exert no state force
+    # (deleted 2026-06-11). They live in the [0,1] sensor domain while
+    # state.aux is [−1,1] around neutral 0, so ANY outcome kernel (success
+    # 0.65 / miss 0.35) sat above neutral and dragged idle mood DOWN —
+    # probed: one completed goal −0.075 idle valence, 20 → −0.38; the
+    # «positive толчок» the goal docs promised was the additive-era
+    # «nudge toward» that the c.2 absorb swap silently inverted. Aux
+    # kernels remain RECOGNITION stores (capacity affect-pressure, Q-factor
+    # precision, evening diary); mood pushes live in the felt organ
+    # (outcome → _pending_felt_agency) + the goal_pressure coupling.
     grad_i_chem = np.zeros(_N_CHEM)
-    grad_i_aux = np.zeros(_N_AUX)
     if posteriors:
         for i, axis in enumerate(CHEM_AXES):
             post = posteriors.get(axis)
             if post is not None:
                 grad_i_chem[i] = _inhibition_gradient(post, state.chem[i])
-        for i, axis in enumerate(AUX_AXES):
-            post = posteriors.get(axis)
-            if post is not None:
-                grad_i_aux[i] = _inhibition_gradient(post, state.aux[i])
 
     # 3. External bias (optional nudge vector; no live caller). Body slots
     # ignored — bias_force vector matches full StateVector layout but only
@@ -365,7 +370,7 @@ def denoising_step(
     )
     new_aux = (
         state.aux
-        + (drift_aux - grad_i_aux + bias_aux) * dt
+        + (drift_aux + bias_aux) * dt
         + noise_aux
     )
 

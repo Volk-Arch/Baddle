@@ -548,18 +548,15 @@ class TasksMixin:
         except Exception:
             pass
 
-        # Anti-attractor absorb on flight/freeze — substrate's valence
-        # posterior pulls AWAY от current chem state when stress + give-up
-        # co-occur. No magic chem number — biology-emergent via existing
-        # kernel-bank.
+        # Outcome-recognition absorb on flight/freeze — a kernel at the low
+        # end (0.3) NOTES «this config preceded retreat». Recognition only:
+        # capacity affect-pressure reads the below-prior mass as learned
+        # depletion; aux banks exert no SDE force (deleted 2026-06-11 —
+        # the repeller geometry dragged neutral mood down instead of away).
         if label in ("flight", "freeze"):
             try:
                 valence_p = self.substrate.posteriors.get("valence")
                 if valence_p is not None:
-                    # Pull valence target to 0.3 (low — substrate notes
-                    # «this config preceded retreat»). The kernel bank
-                    # accumulates these — repeated flight/freeze в similar
-                    # config strengthens the avoidance.
                     valence_p.absorb(0.3)
             except Exception:
                 pass
