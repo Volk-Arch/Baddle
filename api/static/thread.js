@@ -116,7 +116,8 @@ if (chatThreadEl) {
     const bubble = btn.closest('.thread-bubble');
     if (!bubble) return;
     const existing = bubble.querySelector('.card-resonance');
-    if (existing) { existing.remove(); return; }   // toggle off
+    if (existing) { existing.remove(); _openCardPanels.resonance.delete(nodeId); return; }
+    _openCardPanels.resonance.add(nodeId);
     _showCardResonance(bubble, nodeId);
   });
   // «промпт» — toggle the card's prompt-inspector panel (что ушло в LLM).
@@ -128,7 +129,8 @@ if (chatThreadEl) {
     const bubble = btn.closest('.thread-bubble');
     if (!bubble) return;
     const existing = bubble.querySelector('.card-prompt');
-    if (existing) { existing.remove(); return; }   // toggle off
+    if (existing) { existing.remove(); _openCardPanels.prompt.delete(nodeId); return; }
+    _openCardPanels.prompt.add(nodeId);
     _showCardPrompt(bubble, nodeId);
   });
   // «↳» on a resonant item → continue (branch) FROM that resonant node.
@@ -181,6 +183,13 @@ async function _openThreadView(nodeId) {
     body.innerHTML = `<div class="muted">⚠ ${escapeHtml(e.message)}</div>`;
   }
 }
+
+// Открытые панели карточек переживают перерисовку треда: loadChatThread
+// переписывает innerHTML целиком на каждый poll/SSE — раскрытая панель
+// исчезала через секунды (Igor: «нажимаю промпт — скрывается сразу»).
+// Сеты хранят node id раскрытых панелей; после перерисовки они
+// перевешиваются заново (см. блок re-attach в loadChatThread).
+const _openCardPanels = { prompt: new Set(), resonance: new Set() };
 
 // Prompt inspector — что РЕАЛЬНО ушло в LLM за этим ответом: полный system-
 // промпт (все каналы grounding: identity / О СЕБЕ / felt / всплыло / RAG /
@@ -734,6 +743,18 @@ async function loadChatThread() {
         <span class="bubble-meta">${escapeHtml(metaLabel)}</span><span class="bubble-age">${age}</span><span class="bubble-text">${it.role === 'user' ? escapeHtml(it.text) : renderMarkdown(it.text)}</span>${footer}
       </div>`;
     }).join('');
+
+    // Re-attach открытые панели («промпт» / «срезонировало») — wholesale
+    // innerHTML только что снёс их; карточка ушла из ленты → забываем id.
+    for (const [kind, ids] of Object.entries(_openCardPanels)) {
+      for (const id of Array.from(ids)) {
+        const btn = thread.querySelector(`.bubble-${kind}[data-node-id="${id}"]`);
+        const bubble = btn && btn.closest('.thread-bubble');
+        if (!bubble) { ids.delete(id); continue; }
+        if (kind === 'prompt') _showCardPrompt(bubble, id);
+        else _showCardResonance(bubble, id);
+      }
+    }
 
     if (metaEl) {
       metaEl.textContent = `${items.length} в timeline`;
