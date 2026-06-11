@@ -421,8 +421,6 @@ def posterior_confidence(posterior) -> float:
 def q_factor(
     posteriors: dict,
     body_phases: np.ndarray,
-    timewave_phases: np.ndarray | None = None,
-    primary_axis: str = "gain",
 ) -> float:
     """Resonator quality factor — precision × coherence.
 
@@ -431,26 +429,29 @@ def q_factor(
     сессии: precision задаёт базовую остроту настройки, а когерентность
     усиливает её... В литературе это **Q-factor** (quality factor)».
 
-    - Precision: confidence в `posteriors[primary_axis]` (DA / gain default).
-      High = posterior tight, substrate sure of this axis.
-    - Coherence: kuramoto order parameter on body+timewave phases.
-      High = phases locked together, substrate's rhythms synchronize.
+    - Precision: MEAN kernel-bank confidence over the whole posterior bank
+      (chem + aux axes — every axis lived outcomes can teach). Kernels come
+      only from lived outcomes (goal completions → valence/agency targets,
+      task/think negative-RPE anti-attractors → chem, sensors when present),
+      so a newborn honestly reads 0 and Q grows with life. The old gain-only
+      read stayed ≡ 0 in vivo — no outcome path ever seeded that one axis.
+    - Coherence: Kuramoto order parameter on the BODY ring only (breath/hr/
+      typing). Timewaves are wall-clock angle counters, mutually
+      incommensurate by construction — they can never lock with the body
+      (the «циклический момент ≠ календарь» category error); including them
+      made coherence wag with the time of day instead of the session.
 
     Returns ∈ [0, 1]. Avatar visualization scales — high Q = sharp focus
     rendering, low Q = blurry / diffuse.
     """
-    if not posteriors:
-        precision = 0.0
+    if posteriors:
+        precision = float(np.mean(
+            [posterior_confidence(p) for p in posteriors.values()],
+        ))
     else:
-        p = posteriors.get(primary_axis)
-        precision = posterior_confidence(p)
+        precision = 0.0
 
-    # Coherence — combine body + timewaves if both available
     phases = np.asarray(body_phases, dtype=float)
-    if timewave_phases is not None:
-        tw = np.asarray(timewave_phases, dtype=float)
-        if tw.size > 0:
-            phases = np.concatenate([phases, tw])
     if phases.size == 0:
         coherence = 0.0
     else:

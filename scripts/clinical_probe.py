@@ -178,13 +178,15 @@ def main() -> None:
     # The inflexible phenotype = the high-coherence lock.
     asub = Substrate.fresh(seed=21)
     aloop = MainLoop(asub)
-    for _ in range(120):
-        asub.posteriors["gain"].absorb(0.5)   # accumulate precision on the gain axis
-    prec = posterior_confidence(asub.posteriors["gain"])
+    for post in asub.posteriors.values():     # accumulate precision across the bank
+        for _ in range(120):
+            post.absorb(0.5)
+    prec = float(np.mean(
+        [posterior_confidence(p) for p in asub.posteriors.values()]))
     locked = np.zeros_like(aloop.state.body)                                     # coherence → 1
     mobile = np.linspace(0.0, 2 * np.pi, aloop.state.body.size, endpoint=False)  # coherence → 0
-    q_locked = q_factor(asub.posteriors, locked, None)
-    q_mobile = q_factor(asub.posteriors, mobile, None)
+    q_locked = q_factor(asub.posteriors, locked)
+    q_mobile = q_factor(asub.posteriors, mobile)
 
     # A3 — the inflexible regime is a REAL substrate state: locked rhythms → high emergent Q.
     a3 = q_locked > 0.5 and q_locked > q_mobile + 0.3

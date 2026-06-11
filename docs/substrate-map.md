@@ -412,7 +412,7 @@ user message arrives:
 ### L9 — Sampling shapes LLM output
 ```
 each LLM call:
-  Q-factor = q_factor(posteriors, body, timewaves)
+  Q-factor = q_factor(posteriors, body)
   substrate_llm_params(Q, state):
     Q layer:     temp ← 1−Q, top_p ← 0.5+0.5·Q, top_k ← MIN+(1−Q)·RANGE
     Chem nudges:

@@ -403,7 +403,7 @@ NE затухает через возврат к среднему chem (γ=0.5)
 ### L9 — Sampling формирует выход LLM
 ```
 каждый LLM-вызов:
-  Q-factor = q_factor(posteriors, body, timewaves)
+  Q-factor = q_factor(posteriors, body)
   substrate_llm_params(Q, state):
     Q-слой:      temp ← 1−Q, top_p ← 0.5+0.5·Q, top_k ← MIN+(1−Q)·RANGE
     Chem-толчки:

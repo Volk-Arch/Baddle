@@ -554,8 +554,7 @@ class SensorsMixin:
             try:
                 focus = float(q_factor(
                     self.substrate.posteriors,
-                    body_phases=self.loop.state.body,
-                    timewave_phases=self.substrate.timewaves.phases()))
+                    body_phases=self.loop.state.body))
             except Exception:
                 focus = 0.0
             surprise = precision_weighted_surprise(prox_global, prox_context, focus)

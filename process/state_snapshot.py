@@ -69,7 +69,6 @@ def _build_context(rt: "Runtime") -> dict[str, Any]:
     qf = q_factor(
         rt.substrate.posteriors,
         body_phases=rt.loop.state.body,
-        timewave_phases=rt.substrate.timewaves.phases(),
     )
     return {
         "body": body,

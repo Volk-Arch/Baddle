@@ -1094,7 +1094,6 @@ class LLMGateway:
                 q = q_factor(
                     substrate.posteriors,
                     body_phases=state.body,
-                    timewave_phases=substrate.timewaves.phases(),
                 )
                 # Pass state — chem-axis nudges layer atop Q optics
                 # (Igor 2026-05-28 «параметрами, а не текстом»).

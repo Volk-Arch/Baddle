@@ -261,14 +261,17 @@ user does many tasks без rest.
 q_factor`):
 
 ```
-Q = posterior_confidence(primary_axis) × coherence
+Q = mean(posterior_confidence over the bank) × body coherence
 ```
 
 Where:
 - `posterior_confidence(p) = max(p.kernel_weights)` — kernel saturation
-  (CLT-bounded, paradigm-clean replacement для CI-width metric)
-- `coherence = |E[exp(i·θ)]|` over body + timewave phases (Kuramoto
-  order parameter)
+  (CLT-bounded, paradigm-clean replacement для CI-width metric); the mean
+  runs over the WHOLE posterior bank (chem + aux) — kernels come only from
+  lived outcomes, so a newborn reads 0 and Q grows with life
+- `coherence = |E[exp(i·θ)]|` over BODY phases only (Kuramoto order
+  parameter). Timewaves excluded: wall-clock angles are incommensurate with
+  the body by construction — they made Q wag with the time of day
 
 High Q = sharp narrow cone (focus + locked rhythms). Low Q = blurry
 wide cone (exploration + dissonance). Q drives:
