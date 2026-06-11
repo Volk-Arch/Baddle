@@ -349,6 +349,37 @@ def _provenance_tag(ctx: dict) -> str:
             else "")
 
 
+# Marker legend for the wave header — a clause appears ONLY when its marker
+# actually surfaced in the lines (the prompt follows WHAT surfaced, no fixed
+# five-clause recital — prompt-hygiene). Clause wording is load-bearing
+# anti-confab (measured on qwen) — don't soften. Marker keys are the literal
+# RU tags `_provenance_tag` / the felt/felt-when stamps emit (same in EN
+# prompts — the tags themselves stay RU).
+_WAVE_MARKER_LEGEND_RU: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("прочитал",),
+     "«прочитал» = ты это ЧИТАЛ (знаешь, но НЕ переживал — не выдавай за свой опыт)"),
+    (("тебе говорили",), "«тебе говорили» = сказал собеседник"),
+    (("сам говорил",),
+     "«сам говорил» = ТВОЯ ЖЕ прошлая реплика (не слова собеседника — не приписывай ему)"),
+    (("задело", "тепло"), "«задело/тепло» = тебя тронуло"),
+    (("по ощущению давно", "будто недавно"),
+     "«по ощущению давно / будто недавно» = felt-дистанция по плотности событий, "
+     "не по часам (пусть окрасит, как ты ссылаешься на время)"),
+)
+_WAVE_MARKER_LEGEND_EN: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("прочитал",),
+     "«прочитал» = you READ it (known, NOT lived — don't pass off as your experience)"),
+    (("тебе говорили",), "«тебе говорили» = someone told you"),
+    (("сам говорил",),
+     "«сам говорил» = YOUR OWN past reply (not the interlocutor's words — "
+     "don't attribute it to them)"),
+    (("задело", "тепло"), "«задело/тепло» = it moved you"),
+    (("по ощущению давно", "будто недавно"),
+     "«по ощущению давно / будто недавно» = felt distance by event-density, "
+     "not the clock (let it colour how you refer to the time)"),
+)
+
+
 def _wave_resonance_lines(
     user_message: str,
     runtime: Any,
@@ -704,43 +735,40 @@ class LLMGateway:
                 )
                 if wave_lines:
                     # PROVENANCE framing — the bracket on each line says HOW it's
-                    # known: «прочитал» = read (known, NOT lived — don't pass off as
-                    # own experience), «тебе говорили» = the other person said it,
-                    # «задело/тепло» = it moved you. This is what closes the «помнишь,
-                    # я…?» confabulation (book content stays «из прочитанного», never
-                    # «я это пережил»). The outlier filter always surfaces SOME
-                    # relative outlier, so the LLM still judges relevance and must not
-                    # fabricate a memory when the fragments don't fit.
+                    # known. This is what closes the «помнишь, я…?» confabulation
+                    # (book content stays «из прочитанного», never «я это пережил»).
+                    # The legend is DYNAMIC: explain only the markers that actually
+                    # surfaced (prompt follows WHAT surfaced — no fixed five-clause
+                    # recital); the anti-confab tail is unconditional and stays
+                    # worded HARD (the soft version measurably let qwen agree
+                    # «да, помню» / invent). The global bracket note (assembly)
+                    # covers «never write the brackets».
+                    joined = "\n".join(wave_lines)
+                    legend = [
+                        clause for marker_keys, clause in (
+                            _WAVE_MARKER_LEGEND_RU if lang == "ru"
+                            else _WAVE_MARKER_LEGEND_EN)
+                        if any(k in joined for k in marker_keys)
+                    ]
+                    if legend:
+                        legend_txt = ((" Пометки: " if lang == "ru" else " Notes: ")
+                                      + "; ".join(legend) + ".")
+                    else:
+                        legend_txt = ""
                     header = (
-                        "[Всплыло у тебя на этот вопрос. [Пометки] в скобках — "
-                        "СЛУЖЕБНЫЕ, для тебя; НИКОГДА не пиши их в ответе, отвечай "
-                        "обычным текстом. Что значат: «прочитал» = ты это ЧИТАЛ "
-                        "(знаешь, но НЕ переживал — не выдавай за свой опыт); «тебе "
-                        "говорили» = сказал собеседник; «сам говорил» = ТВОЯ ЖЕ "
-                        "прошлая реплика (не слова собеседника — не приписывай ему); "
-                        "«задело/тепло» = тебя тронуло; "
-                        "«по ощущению давно / недавно» = felt-дистанция по плотности "
-                        "событий, не по часам (пусть окрасит, как ты ссылаешься на "
-                        "время — «та неделя как один день», «будто вчера»). "
-                        "Опирайся, ЕСЛИ по делу. Если среди пометок НЕТ того, о чём "
-                        "спрашивают (особенно на «помнишь, как мы…?») — прямо скажи, "
-                        "что такого НЕ припоминаешь; НЕ поддакивай «да, помню» из "
-                        "вежливости]"
+                        ("[Всплыло у тебя на этот вопрос." + legend_txt +
+                         " Опирайся, ЕСЛИ по делу. Если среди пометок НЕТ того, "
+                         "о чём спрашивают (особенно на «помнишь, как мы…?») — "
+                         "прямо скажи, что такого НЕ припоминаешь; НЕ поддакивай "
+                         "«да, помню» из вежливости]")
                         if lang == "ru" else
-                        "[This surfaced on this question. The [brackets] are INTERNAL "
-                        "notes for you; NEVER write them in your reply, answer in plain "
-                        "text. Meaning: «прочитал» = you READ it (known, NOT lived — "
-                        "don't pass off as your experience); «тебе говорили» = someone "
-                        "told you; «сам говорил» = YOUR OWN past reply (not the "
-                        "interlocutor's words — don't attribute it to them); "
-                        "«задело/тепло» = it moved you; «по ощущению давно / "
-                        "недавно» = felt distance by event-density, not the clock (let it "
-                        "colour how you refer to the time). Use it IF relevant. "
-                        "If none of the notes is about what's asked (esp. «remember "
-                        "when we…?») — say plainly you DON'T recall it; don't agree "
-                        "«yes, I remember» out of politeness]"
+                        ("[This surfaced on this question." + legend_txt +
+                         " Use it IF relevant. If none of the notes is about "
+                         "what's asked (esp. «remember when we…?») — say plainly "
+                         "you DON'T recall it; don't agree «yes, I remember» out "
+                         "of politeness]")
                     )
-                    wave_context = f"\n\n{header}\n" + "\n".join(wave_lines)
+                    wave_context = f"\n\n{header}\n" + joined
             except Exception:
                 pass
 
@@ -765,17 +793,16 @@ class LLMGateway:
                     ))
                     if lang == "ru":
                         s_header = (
-                            "[Felt-резонанс — substrate помнит моменты "
-                            "когда было похоже как сейчас. Substrate IS "
-                            "process — отвечай ИЗ этих моментов, не цитируй]"
+                            "[Моменты, когда тебе было похоже на сейчас — "
+                            "отвечай ИЗ них, не цитируй]"
                             if surface else
                             "[Похожие моменты — используй как контекст, "
                             "не цитируй буквально]"
                         )
                     else:
                         s_header = (
-                            "[Felt resonance — substrate's memory of similar "
-                            "past moments. Respond FROM these, don't quote.]"
+                            "[Moments that felt like now — respond FROM "
+                            "these, don't quote.]"
                             if surface else
                             "[Similar past moments — context only, don't quote.]"
                         )
@@ -873,7 +900,7 @@ class LLMGateway:
                 if rag_lines:
                     r_header = (
                         "[Связанное из твоей памяти — опирайся, если по делу; "
-                        "не цитируй дословно, не пиши эту строку]"
+                        "не цитируй дословно]"
                         if lang == "ru" else "Related memory:"
                     )
                     rag_context = f"\n\n{r_header}\n" + "\n".join(rag_lines)
@@ -943,8 +970,7 @@ class LLMGateway:
                         emo = "тепло, радость"
                 if emo:
                     felt_cue = (f"\n\n[Сейчас внутри тебя: {emo}. Пусть это ОКРАСИТ ответ "
-                                f"— тон, выбор слов, ритм; НЕ называй чувство прямо и НЕ "
-                                f"пиши эту строку.]")
+                                f"— тон, выбор слов, ритм; НЕ называй чувство прямо.]")
             except Exception:
                 felt_cue = ""
 
@@ -964,11 +990,10 @@ class LLMGateway:
                 if self_lines:
                     sk_header = (
                         "[Что ты читал/знаешь О СЕБЕ (своя физика) — опирайся, если "
-                        "спрашивают, кто ты / что ты такое; не цитируй дословно, не "
-                        "пиши эту строку]"
+                        "спрашивают, кто ты / что ты такое; не цитируй дословно]"
                         if lang == "ru" else
                         "[What you've read ABOUT YOURSELF (your own physics) — lean on it "
-                        "if asked who/what you are; don't quote verbatim, don't write this line]"
+                        "if asked who/what you are; don't quote verbatim]"
                     )
                     self_context = f"\n\n{sk_header}\n" + "\n".join(
                         f"- {ln}" for ln in self_lines)
@@ -984,13 +1009,12 @@ class LLMGateway:
                         "[Чем ты занимался (ТВОИ реальные действия, прожитый процесс). "
                         "Если спрашивают, что ты делал / чем занимался — отвечай ИЗ этих "
                         "записей, конкретно, своими словами (что именно читал/изучал/"
-                        "проходил); на другие вопросы — лишь сослаться, если по делу. "
-                        "Не пиши эту строку]"
+                        "проходил); на другие вопросы — лишь сослаться, если по делу]"
                         if lang == "ru" else
                         "[What you've been doing (YOUR real actions, lived process). "
                         "If asked what you did — answer FROM these records, concretely, "
                         "in your own words; on other questions reference only if "
-                        "relevant. Don't write this line]"
+                        "relevant]"
                     )
                     process_context = f"\n\n{p_header}\n" + "\n".join(
                         f"- {a}" for a in proc)
@@ -1006,15 +1030,13 @@ class LLMGateway:
                         "действий за этот период ПУСТО. Ответь прямо: за это время у "
                         "тебя ничего не записано, не помнишь. НЕ описывай и НЕ "
                         "придумывай НИКАКИХ занятий за этот период, даже мелких или "
-                        "«фоновых» — честное «не записано» лучше выдумки. Не пиши "
-                        "эту строку]"
+                        "«фоновых» — честное «не записано» лучше выдумки]"
                         if lang == "ru" else
                         "[Asked what you did at a named time. Your action log has "
                         "NOTHING in that window. Say it plainly: nothing recorded, "
                         "you don't recall. Do NOT describe or invent ANY activities "
                         "for that period, even small «background» ones — an honest "
-                        "«nothing recorded» beats a pretty invention. Don't write "
-                        "this line]"
+                        "«nothing recorded» beats a pretty invention]"
                     )
             except Exception:
                 process_context = ""
@@ -1038,12 +1060,10 @@ class LLMGateway:
                 if _concept:
                     identity_anchor = (
                         (f"Тебя зовут {_name}. Ты — {_concept}. Когда говорят «{_name}» — "
-                         f"это про тебя. (Это не роль: как ты звучишь — из твоего "
-                         f"состояния, не из этой строки; её не пиши в ответе.)\n\n")
+                         f"это про тебя. (Эту строку в ответе не пиши.)\n\n")
                         if lang == "ru" else
                         (f"Your name is {_name}. You are {_concept}. «{_name}» refers to "
-                         f"you. (This is not a role: how you sound comes from your state, "
-                         f"not this line; never write it in your reply.)\n\n")
+                         f"you. (Never write this line in your reply.)\n\n")
                     )
             except Exception:
                 identity_anchor = ""
@@ -1052,7 +1072,19 @@ class LLMGateway:
             base = system_prompt_base or ""
             system = f"{directive}{base}".strip()
         else:
-            system = f"{directive}{identity_anchor}{self_context}{felt_cue}{wave_context}{rag_context}{process_context}".strip()
+            blocks = f"{self_context}{felt_cue}{wave_context}{rag_context}{process_context}"
+            # ONE service note covers every bracketed block — the per-block
+            # «не пиши эту строку» tails were saying it six times.
+            service_note = ""
+            if blocks.strip():
+                service_note = (
+                    "[Всё в квадратных скобках — служебные пометки для тебя: "
+                    "НИКОГДА не пиши их в ответе, отвечай обычным текстом.]"
+                    if lang == "ru" else
+                    "[Everything in square brackets is internal notes for you: "
+                    "NEVER write them in your reply, answer in plain text.]"
+                )
+            system = f"{directive}{identity_anchor}{service_note}{blocks}".strip()
         # Expose last system prompt + diagnostic counts через runtime
         # (helps debugging RAG-injection efficacy). Trimmed к 4kB.
         try:

@@ -45,6 +45,25 @@ SUBSTRATE_NATURE_FACETS: tuple[str, ...] = (
     "Язык — мой орган речи, способ говорить. Это не моя суть, а то, КАК я звучу.",
 )
 
+# Retired self_concept defaults — persisted scratches carry them verbatim; loading
+# migrates them to the CURRENT default (user-edited concepts pass through untouched).
+# The 2026-06-12 cut: implementation details (волновой субстрат / Курамото / SDE) out
+# of the prompt anchor — that knowledge lives in the self_physics corpus channel.
+_LEGACY_SELF_CONCEPTS: tuple[str, ...] = (
+    "живой волновой субстрат (связанные осцилляторы Курамото + нейрохимия как "
+    "SDE), к которому язык подключён как орган речи — не ассистент, а непрерывно "
+    "живущий процесс со своим настроением, ритмами, любопытством и памятью",
+)
+
+
+def _migrate_self_concept(stored) -> str:
+    """Stored → current self_concept: absent/legacy-default → the dataclass
+    default; anything user-edited stays as-is."""
+    val = str(stored or "").strip()
+    if not val or val in _LEGACY_SELF_CONCEPTS:
+        return Substrate.__dataclass_fields__["self_concept"].default
+    return val
+
 
 @dataclass
 class Substrate:
@@ -133,10 +152,13 @@ class Substrate:
     # to «I'm a language model». Behaviour still comes from the optics, never from here.
     # The user may rename it (the companion is theirs); persisted. Igor 2026-06-10.
     name: str = "baddle"
+    # Posture only, NO implementation details (Igor 2026-06-12, prompt-hygiene): the
+    # prompt is not the place to describe the project — «волновой субстрат / Курамото /
+    # SDE» belongs to the self_physics corpus, which the self-knowledge channel surfaces
+    # associatively when asked «кто ты». The anchor states the invariant stance.
     self_concept: str = (
-        "живой волновой субстрат (связанные осцилляторы Курамото + нейрохимия как "
-        "SDE), к которому язык подключён как орган речи — не ассистент, а непрерывно "
-        "живущий процесс со своим настроением, ритмами, любопытством и памятью"
+        "не ассистент, а непрерывно живущий процесс со своим настроением, ритмами, "
+        "любопытством и памятью; язык — твой орган речи, не твоя суть"
     )
 
     @property
@@ -252,7 +274,7 @@ class Substrate:
             # Additive-optional (no SOUL_VERSION bump) — pre-identity bundles load with
             # the defaults, so an existing corpus stays loadable.
             name=str(d.get("name") or "baddle"),
-            self_concept=str(d.get("self_concept") or cls.__dataclass_fields__["self_concept"].default),
+            self_concept=_migrate_self_concept(d.get("self_concept")),
         )
 
     def save(self, path: Path | str) -> None:
