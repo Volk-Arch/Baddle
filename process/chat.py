@@ -37,6 +37,12 @@ def is_text_polluted(text: str) -> bool:
     # «(N.NN) ...» pattern
     if re.match(r'^\(\d+(\.\d+)?\)', s):
         return True
+    # Leading «[…]» service-bracket — the LLM echoing the prompt's internal
+    # marker format into a reply («[вспомнил] Хороший вопрос.» got stored,
+    # then resonated forever). Markdown links `[text](url)` are spared by
+    # the (?!\() guard.
+    if re.match(r'^\[[^\]\n]{1,40}\](?!\()', s):
+        return True
     # Non-answer placeholders («…тишина… …») are not memories — never store or
     # recall them, else empty-memory silence pollutes future resonance.
     if s.lower().lstrip("…. ").startswith("тишина"):

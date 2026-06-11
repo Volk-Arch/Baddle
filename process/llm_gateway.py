@@ -338,41 +338,78 @@ def _resonant_snaps(
 
 
 def _provenance_tag(ctx: dict) -> str:
-    """How a phase_memory snap is KNOWN — read / told / own words. Shared by the
-    wave and state recall channels so a surfaced snap never goes attribution-less:
-    an UNTAGGED own-reply snap got quoted back as the user's words on the live
-    corpus rehearsal («Твои слова: „Я дышу через твои слова…"»)."""
+    """How a phase_memory snap is KNOWN — read / told / own words / own thought.
+    Shared by the wave and state recall channels so a surfaced snap never goes
+    attribution-less: an UNTAGGED own-reply snap got quoted back as the user's
+    words on the live corpus rehearsal («Твои слова: „Я дышу через твои
+    слова…"»), and untagged scout thoughts resonated later as «мы это
+    обсуждали» (Igor 2026-06-11) — an internal thought is NOT a conversation."""
     src = str(ctx.get("source", ""))
     return ("прочитал" if src.startswith(("book", "self:"))
             else "тебе говорили" if src == "user_message"
             else "сам говорил" if src in ("baddle_response", "wave_response")
+            else "сам додумался" if src in ("scout_seed", "pump_thought")
             else "")
 
 
-# Marker legend for the wave header — a clause appears ONLY when its marker
-# actually surfaced in the lines (the prompt follows WHAT surfaced, no fixed
-# five-clause recital — prompt-hygiene). Clause wording is load-bearing
-# anti-confab (measured on qwen) — don't soften. Marker keys are the literal
-# RU tags `_provenance_tag` / the felt/felt-when stamps emit (same in EN
+# Own-mind graph node types — products of the substrate's OWN thinking
+# (autonomous scout/pump/ideas + internal think-chain nodes the user never
+# saw). Surfaced via RAG they must read as «своя мысль», not as something
+# the conversation covered.
+_OWN_THOUGHT_NODE_TYPES = frozenset({
+    "scout_seed", "pump_thought", "raw_idea", "meta_reflection",
+    "consolidated", "thought", "synthesis", "hypothesis",
+    "analogy_probe", "analogy_bridge",
+})
+
+
+def _node_provenance(node) -> str:
+    """Provenance for a GRAPH node surfaced in the RAG block — same vocabulary
+    as `_provenance_tag` (the legend covers both): a bare «- …» line under
+    «Связанное из твоей памяти» read as conversation history, so book content
+    and the substrate's own thoughts got cited as «мы обсуждали»."""
+    t = str(getattr(node, "type", "") or "")
+    src = str((getattr(node, "extras", None) or {}).get("source", "") or "")
+    if t in _OWN_THOUGHT_NODE_TYPES:
+        return "сам додумался"
+    if t.startswith("book") or t == "self_physics" or src.startswith(("book", "self:")):
+        return "прочитал"
+    if t == "user_message":
+        return "тебе говорили"
+    return ""
+
+
+# Marker legend — a clause appears ONLY when its marker actually surfaced in
+# one of the prompt blocks (the prompt follows WHAT surfaced, no fixed recital
+# — prompt-hygiene). Lives in the global service note so wave/state/RAG lines
+# share one explanation. Clause wording is load-bearing anti-confab (measured
+# on qwen) — don't soften. Marker keys are the literal RU tags
+# `_provenance_tag`/`_node_provenance`/the felt stamps emit (same in EN
 # prompts — the tags themselves stay RU).
-_WAVE_MARKER_LEGEND_RU: tuple[tuple[tuple[str, ...], str], ...] = (
+_MARKER_LEGEND_RU: tuple[tuple[tuple[str, ...], str], ...] = (
     (("прочитал",),
      "«прочитал» = ты это ЧИТАЛ (знаешь, но НЕ переживал — не выдавай за свой опыт)"),
     (("тебе говорили",), "«тебе говорили» = сказал собеседник"),
     (("сам говорил",),
      "«сам говорил» = ТВОЯ ЖЕ прошлая реплика (не слова собеседника — не приписывай ему)"),
+    (("сам додумался",),
+     "«сам додумался» = твоя ВНУТРЕННЯЯ мысль (сам набрёл в раздумьях) — это НЕ "
+     "разговор: вы этого НЕ обсуждали, собеседник её не видел"),
     (("задело", "тепло"), "«задело/тепло» = тебя тронуло"),
     (("по ощущению давно", "будто недавно"),
      "«по ощущению давно / будто недавно» = felt-дистанция по плотности событий, "
      "не по часам (пусть окрасит, как ты ссылаешься на время)"),
 )
-_WAVE_MARKER_LEGEND_EN: tuple[tuple[tuple[str, ...], str], ...] = (
+_MARKER_LEGEND_EN: tuple[tuple[tuple[str, ...], str], ...] = (
     (("прочитал",),
      "«прочитал» = you READ it (known, NOT lived — don't pass off as your experience)"),
     (("тебе говорили",), "«тебе говорили» = someone told you"),
     (("сам говорил",),
      "«сам говорил» = YOUR OWN past reply (not the interlocutor's words — "
      "don't attribute it to them)"),
+    (("сам додумался",),
+     "«сам додумался» = your OWN internal thought (you arrived at it yourself) — "
+     "NOT a conversation: it was never discussed, the interlocutor hasn't seen it"),
     (("задело", "тепло"), "«задело/тепло» = it moved you"),
     (("по ощущению давно", "будто недавно"),
      "«по ощущению давно / будто недавно» = felt distance by event-density, "
@@ -415,6 +452,8 @@ def _wave_resonance_lines(
         text_str = str(ctx.get("text", "")).strip()
         if len(text_str) < 3 or text_str.lower() in seen_texts:
             continue
+        if is_text_polluted(text_str):
+            continue  # legacy poisoned snaps (echoed service format) stay buried
         seen_texts.add(text_str.lower())
         # Provenance — HOW this is known: read vs told vs own words (source) + whether
         # it MOVED the substrate (felt charge). Lets the LLM frame «из прочитанного»
@@ -521,8 +560,17 @@ def state_resonance_lines(
     from process.search_memory import felt_resonance_weights
     _w = felt_resonance_weights(int(current.shape[0]))
 
+    # «Похожие моменты» must be PAST moments — snaps from the current recent
+    # stretch (the felt-time boundary, same constant the recall-distance tag
+    # uses) trivially self-match the present state and surfaced the message
+    # the user JUST typed as its own «similar past moment».
+    from core.phase_memory import _FELT_RECENT_WINDOW_TS
+    _now_ts = float(getattr(runtime.loop, "ts", 0.0))
+
     scored: list[tuple[float, object]] = []
     for snap in memory._snapshots:
+        if _now_ts - float(snap.ts) < _FELT_RECENT_WINDOW_TS:
+            continue
         ctx = snap.context or {}
         sp = ctx.get("state_phases")
         if not sp:
@@ -737,38 +785,22 @@ class LLMGateway:
                     # PROVENANCE framing — the bracket on each line says HOW it's
                     # known. This is what closes the «помнишь, я…?» confabulation
                     # (book content stays «из прочитанного», never «я это пережил»).
-                    # The legend is DYNAMIC: explain only the markers that actually
-                    # surfaced (prompt follows WHAT surfaced — no fixed five-clause
-                    # recital); the anti-confab tail is unconditional and stays
-                    # worded HARD (the soft version measurably let qwen agree
-                    # «да, помню» / invent). The global bracket note (assembly)
-                    # covers «never write the brackets».
-                    joined = "\n".join(wave_lines)
-                    legend = [
-                        clause for marker_keys, clause in (
-                            _WAVE_MARKER_LEGEND_RU if lang == "ru"
-                            else _WAVE_MARKER_LEGEND_EN)
-                        if any(k in joined for k in marker_keys)
-                    ]
-                    if legend:
-                        legend_txt = ((" Пометки: " if lang == "ru" else " Notes: ")
-                                      + "; ".join(legend) + ".")
-                    else:
-                        legend_txt = ""
+                    # The marker legend lives in the GLOBAL service note (assembly)
+                    # — wave/state/RAG lines share one dynamic explanation. The
+                    # anti-confab tail here is unconditional and stays worded HARD
+                    # (the soft version measurably let qwen agree «да, помню»).
                     header = (
-                        ("[Всплыло у тебя на этот вопрос." + legend_txt +
-                         " Опирайся, ЕСЛИ по делу. Если среди пометок НЕТ того, "
-                         "о чём спрашивают (особенно на «помнишь, как мы…?») — "
-                         "прямо скажи, что такого НЕ припоминаешь; НЕ поддакивай "
-                         "«да, помню» из вежливости]")
+                        ("[Всплыло у тебя на этот вопрос. Опирайся, ЕСЛИ по делу. "
+                         "Если среди пометок НЕТ того, о чём спрашивают (особенно "
+                         "на «помнишь, как мы…?») — прямо скажи, что такого НЕ "
+                         "припоминаешь; НЕ поддакивай «да, помню» из вежливости]")
                         if lang == "ru" else
-                        ("[This surfaced on this question." + legend_txt +
-                         " Use it IF relevant. If none of the notes is about "
-                         "what's asked (esp. «remember when we…?») — say plainly "
-                         "you DON'T recall it; don't agree «yes, I remember» out "
-                         "of politeness]")
+                        ("[This surfaced on this question. Use it IF relevant. "
+                         "If none of the notes is about what's asked (esp. "
+                         "«remember when we…?») — say plainly you DON'T recall "
+                         "it; don't agree «yes, I remember» out of politeness]")
                     )
-                    wave_context = f"\n\n{header}\n" + joined
+                    wave_context = f"\n\n{header}\n" + "\n".join(wave_lines)
             except Exception:
                 pass
 
@@ -886,6 +918,17 @@ class LLMGateway:
                 ranked.sort(key=lambda r: -r[0])
                 rag_lines: list[str] = []
                 seen_texts: set[str] = set()
+                # Exact-dup guard vs the wave/state block — the same sentence
+                # reaching the LLM twice («Всплыло» + «Связанное») was plain
+                # duplication in the prompt inspector. Parse the surfaced
+                # texts back out of the lines (`  • [tag] text  ⟨stamp⟩`);
+                # partial overlaps (sentence ⊂ longer node) stay.
+                for _ln in (wave_context or "").split("\n"):
+                    _ln = _ln.strip()
+                    if not _ln.startswith("•"):
+                        continue
+                    _t = _ln.split("] ", 1)[-1] if "] " in _ln else _ln.lstrip("• ").strip()
+                    seen_texts.add(_t.split("  ⟨", 1)[0].strip().lower())
                 for _score, sim, node in ranked:
                     text_key = node.text.strip().lower()
                     if text_key in seen_texts:
@@ -894,7 +937,12 @@ class LLMGateway:
                     # No sim scores in the line — same reason the wave block drops
                     # them: the LLM echoes «(0.83)» into replies. Ranking already
                     # used sim×belief; the prompt needs only the content.
-                    rag_lines.append(f"- {node.text}")
+                    # Provenance prefix — a bare line under «из твоей памяти» read
+                    # as conversation history: scout thoughts surfaced as «мы это
+                    # обсуждали» (Igor 2026-06-11), book lines as lived talk.
+                    _prov = _node_provenance(node)
+                    rag_lines.append(
+                        f"- [{_prov}] {node.text}" if _prov else f"- {node.text}")
                     if len(rag_lines) >= rag_top_k:
                         break
                 if rag_lines:
@@ -1074,15 +1122,29 @@ class LLMGateway:
         else:
             blocks = f"{self_context}{felt_cue}{wave_context}{rag_context}{process_context}"
             # ONE service note covers every bracketed block — the per-block
-            # «не пиши эту строку» tails were saying it six times.
+            # «не пиши эту строку» tails were saying it six times. The marker
+            # legend rides here too, DYNAMIC over ALL blocks (wave/state/RAG
+            # share the provenance vocabulary): explain only what surfaced.
             service_note = ""
             if blocks.strip():
+                legend = [
+                    clause for marker_keys, clause in (
+                        _MARKER_LEGEND_RU if lang == "ru" else _MARKER_LEGEND_EN)
+                    if any(k in blocks for k in marker_keys)
+                ]
+                if legend:
+                    legend_txt = ((" Пометки: " if lang == "ru" else " Notes: ")
+                                  + "; ".join(legend) + ".")
+                else:
+                    legend_txt = ""
                 service_note = (
-                    "[Всё в квадратных скобках — служебные пометки для тебя: "
-                    "НИКОГДА не пиши их в ответе, отвечай обычным текстом.]"
+                    ("[Всё в квадратных скобках — служебные пометки для тебя: "
+                     "НИКОГДА не пиши их в ответе, отвечай обычным текстом."
+                     + legend_txt + "]")
                     if lang == "ru" else
-                    "[Everything in square brackets is internal notes for you: "
-                    "NEVER write them in your reply, answer in plain text.]"
+                    ("[Everything in square brackets is internal notes for you: "
+                     "NEVER write them in your reply, answer in plain text."
+                     + legend_txt + "]")
                 )
             system = f"{directive}{identity_anchor}{service_note}{blocks}".strip()
         # Expose last system prompt + diagnostic counts через runtime
