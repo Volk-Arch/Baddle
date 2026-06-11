@@ -64,6 +64,19 @@ def parse_lines(raw: str, min_len: int = 8, max_n: int = 5) -> list[str]:
     return out
 
 
+def _origin_line(origin: "str | None", node_text: str) -> str:
+    """«Изначальный вопрос» anchor for exploration prompts (Igor 2026-06-11:
+    «в каждом запросе при исследовании не хватает изначального вопроса»).
+    Deep in a chain each step saw ONLY the previous step's text and
+    free-associated away from what the work was about — strange similes by
+    construction. One line carries WHERE the chain started. Silent when
+    absent or when the node IS the origin (no double-say)."""
+    o = (origin or "").strip()
+    if not o or o == (node_text or "").strip():
+        return ""
+    return f'Изначальный вопрос/тема: «{o[:200]}»\n'
+
+
 def rephrase(
     graph: ActionGraph,
     encoder: TextEncoder,
@@ -71,6 +84,7 @@ def rephrase(
     substrate: Substrate,
     state: StateVector,
     node_id: int,
+    origin: "str | None" = None,
 ) -> int | None:
     """Rephrase a node's text — same meaning, different surface form.
 
@@ -85,6 +99,7 @@ def rephrase(
     if node is None or node.scope == "deleted" or not node.text:
         return None
     prompt = (
+        f'{_origin_line(origin, node.text)}'
         f'Мысль: «{node.text}»\n\n'
         'Перефразируй её другими словами — тот же смысл, другая формулировка. '
         'Одной фразой, без пояснений.'
@@ -126,6 +141,7 @@ def _generate_until_dup(
     node_id: int,
     kind: str,
     instruction: str,
+    origin: "str | None" = None,
 ) -> list[int]:
     """Spreading-activation generation — ONE association at a time. A genuinely-new
     candidate (nearest existing node < `_DUP_SIM`) becomes a node and the round continues;
@@ -142,6 +158,7 @@ def _generate_until_dup(
     for _ in range(_MAX_GEN_STEPS):
         said = "; ".join(f"«{s}»" for s in seen) if seen else "—"
         prompt = (
+            f'{_origin_line(origin, node.text)}'
             f'Мысль: «{node.text}»\nУже сказано: {said}\n\n{instruction} '
             'Одной короткой фразой. Если нового добавить нечего — повтори любую из уже сказанных.'
         )
@@ -185,6 +202,7 @@ def elaborate(
     state: StateVector,
     node_id: int,
     n: int | None = None,
+    origin: "str | None" = None,
 ) -> list[int]:
     """Deepen the node — one development (nuance / consequence / example) at a time,
     until the substrate runs out of NEW ones (a repeat = near-dup → merge + stop). Depth
@@ -195,6 +213,7 @@ def elaborate(
         graph, encoder, llm_gateway, substrate, state, node_id, "elaboration",
         "Дай ещё ОДНО развитие исходной мысли — нюанс, следствие или пример — НОВОЕ, "
         "не из уже сказанных.",
+        origin=origin,
     )
 
 
@@ -206,6 +225,7 @@ def think(
     state: StateVector,
     node_id: int,
     n: int | None = None,
+    origin: "str | None" = None,
 ) -> list[int]:
     """Lateral sibling thoughts «in the spirit of» the seed — generated ONE at a time
     until the substrate runs out of distinct angles (a repeat = near-dup → merge + stop).
@@ -217,6 +237,7 @@ def think(
         graph, encoder, llm_gateway, substrate, state, node_id, "thought",
         "Дай ещё ОДНУ похожую мысль в том же духе — близкую к исходной, но НОВУЮ, "
         "не из уже сказанных.",
+        origin=origin,
     )
 
 
@@ -227,6 +248,7 @@ def smartdc(
     substrate: Substrate,
     state: StateVector,
     node_id: int,
+    origin: "str | None" = None,
 ) -> dict | None:
     """Dialectic synthesis — thesis / antithesis / synthesis around a node.
 
@@ -256,7 +278,9 @@ def smartdc(
     def _ask(instruction: str) -> str:
         try:
             return llm_gateway.chat(
-                user_message=f'Гипотеза: «{hypothesis}»\n\n{instruction}',
+                user_message=(
+                    f'{_origin_line(origin, hypothesis)}'
+                    f'Гипотеза: «{hypothesis}»\n\n{instruction}'),
                 substrate=substrate, state=state,
                 graph=None, text_encoder=None,
             ).strip()

@@ -71,10 +71,22 @@ def pump_node(
         if current is None or not current.text:
             break
 
-        prompt = (
-            f'Мысль: «{current.text}»\n\n'
-            'Развей эту мысль глубже — одной фразой, добавь нюанс или следствие.'
-        )
+        # The chain's anchor — past the first step the prompt carried ONLY
+        # the previous output, so the chain free-associated away from the
+        # seed (Igor 2026-06-11: «не хватает изначального вопроса»). The
+        # seed rides every iteration; «глубже» now means deeper INTO it.
+        if current_id == seed_node_id:
+            prompt = (
+                f'Мысль: «{current.text}»\n\n'
+                'Развей эту мысль глубже — одной фразой, добавь нюанс или следствие.'
+            )
+        else:
+            prompt = (
+                f'Исходная мысль: «{initial.text[:200]}»\n'
+                f'Текущая ветка: «{current.text}»\n\n'
+                'Развей текущую ветку глубже — одной фразой, нюанс или '
+                'следствие, не теряя исходную мысль.'
+            )
         try:
             response = llm_gateway.chat(
                 user_message=prompt,
