@@ -1031,6 +1031,19 @@ class LLMGateway:
                 runtime._last_llm_rag_lines_count = (
                     len(rag_context.split('\n')) - 2 if rag_context else 0
                 )
+                # Prompt inspector ring — the FULL prompt of EVERY call at the
+                # one funnel (chat / think iterations / autonomic probes), so a
+                # chat card can show «что ушло в LLM» (и для think — всю
+                # цепочку). Transient, bounded; chat_and_record / the think
+                # route map reply nodes onto slices of this.
+                import time as _t
+                from collections import deque as _deque
+                if getattr(runtime, "_llm_prompt_log", None) is None:
+                    runtime._llm_prompt_log = _deque(maxlen=100)
+                runtime._llm_prompt_log.append({
+                    "ts": _t.time(), "system": system,
+                    "user": (user_message or "")[:2000],
+                })
         except Exception:
             pass
 
@@ -1108,6 +1121,22 @@ class LLMGateway:
             graph, response, node_type="baddle_response", topic="chat",
         )
         graph.add_edge(user_nid, response_nid, "followed_by")
+        # Prompt inspector — map the reply node to the prompt that produced it
+        # (the funnel just appended it to the ring). Bounded transient dict;
+        # the think route maps its own multi-prompt slice the same way.
+        runtime = kwargs.get("runtime")
+        if runtime is not None:
+            try:
+                log = getattr(runtime, "_llm_prompt_log", None)
+                if log:
+                    from collections import OrderedDict as _OD
+                    if getattr(runtime, "_prompt_by_node", None) is None:
+                        runtime._prompt_by_node = _OD()
+                    runtime._prompt_by_node[int(response_nid)] = [dict(log[-1])]
+                    while len(runtime._prompt_by_node) > 60:
+                        runtime._prompt_by_node.popitem(last=False)
+            except Exception:
+                pass
         return user_nid, response_nid, response
 
     def _call_api(

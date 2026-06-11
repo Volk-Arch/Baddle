@@ -97,6 +97,10 @@ def api_chat():
 
     try:
         if escalate:
+            # Prompt inspector — a think run makes SEVERAL gateway calls; mark
+            # where the prompt ring stood so the reply node maps to the WHOLE
+            # chain («цепочка запросов» on the card).
+            _p0 = len(getattr(rt, "_llm_prompt_log", None) or ())
             think = rt.think(text, max_iter=_CHAT_ESCALATE_MAX_ITER)
             response = think.get("final_text") or "...substrate сходится тих"
             state = rt.state_snapshot()
@@ -107,6 +111,18 @@ def api_chat():
                 "stop_reason": think.get("stop_reason", ""),
                 "avg_confidence": think.get("avg_confidence", 0.5),
             }
+            try:
+                _log = list(getattr(rt, "_llm_prompt_log", None) or ())
+                _chain = _log[min(_p0, len(_log)):]
+                if _chain and response_id and response_id > 0:
+                    from collections import OrderedDict as _OD
+                    if getattr(rt, "_prompt_by_node", None) is None:
+                        rt._prompt_by_node = _OD()
+                    rt._prompt_by_node[int(response_id)] = [dict(p) for p in _chain]
+                    while len(rt._prompt_by_node) > 60:
+                        rt._prompt_by_node.popitem(last=False)
+            except Exception:
+                pass
         else:
             response, state, response_id, resonance, resonance_items = rt.chat(
                 text, wave_only=wave_only_kwarg,
@@ -152,5 +168,20 @@ def api_chat():
     except Exception:
         pass
     return jsonify(result)
+
+
+@bp.route("/api/chat/prompt/<int:node_id>")
+def api_chat_prompt(node_id: int):
+    """Prompt inspector — the FULL prompt(s) that produced a reply node:
+    «что ушло в LLM» (резонанс / RAG / process каналы как есть), and for a
+    think-reply the whole chain of iteration prompts. Transient ring (last
+    ~60 replies, not persisted) — older cards honestly report absence."""
+    rt = get_runtime()
+    store = getattr(rt, "_prompt_by_node", None) or {}
+    prompts = store.get(int(node_id))
+    if not prompts:
+        return jsonify({"ok": False,
+                        "error": "промпт не сохранён (старая карточка или рестарт)"}), 404
+    return jsonify({"ok": True, "prompts": prompts})
 
 

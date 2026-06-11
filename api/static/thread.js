@@ -119,6 +119,18 @@ if (chatThreadEl) {
     if (existing) { existing.remove(); return; }   // toggle off
     _showCardResonance(bubble, nodeId);
   });
+  // «промпт» — toggle the card's prompt-inspector panel (что ушло в LLM).
+  chatThreadEl.addEventListener('click', (e) => {
+    const btn = e.target.closest('.bubble-prompt');
+    if (!btn) return;
+    const nodeId = parseInt(btn.getAttribute('data-node-id'), 10);
+    if (isNaN(nodeId)) return;
+    const bubble = btn.closest('.thread-bubble');
+    if (!bubble) return;
+    const existing = bubble.querySelector('.card-prompt');
+    if (existing) { existing.remove(); return; }   // toggle off
+    _showCardPrompt(bubble, nodeId);
+  });
   // «↳» on a resonant item → continue (branch) FROM that resonant node.
   chatThreadEl.addEventListener('click', (e) => {
     const cont = e.target.closest('.reson-continue');
@@ -167,6 +179,40 @@ async function _openThreadView(nodeId) {
     }).join('');
   } catch (e) {
     body.innerHTML = `<div class="muted">⚠ ${escapeHtml(e.message)}</div>`;
+  }
+}
+
+// Prompt inspector — что РЕАЛЬНО ушло в LLM за этим ответом: полный system-
+// промпт (все каналы grounding: identity / О СЕБЕ / felt / всплыло / RAG /
+// процесс — как есть), для think-ответа цепочка итераций. Транзиентный ring
+// на сервере (~60 последних) — старые карточки честно говорят «не сохранён».
+async function _showCardPrompt(bubble, nodeId) {
+  const panel = document.createElement('div');
+  panel.className = 'card-prompt';
+  panel.style.cssText = 'margin-top:6px;padding:6px 8px;border-left:2px solid #6366f1;background:var(--bg-elev-1);border-radius:6px;max-height:340px;overflow:auto';
+  panel.innerHTML = '<div class="muted" style="font-size:11px">⌬ промпт…</div>';
+  bubble.appendChild(panel);
+  try {
+    const r = await fetch(`/api/chat/prompt/${nodeId}`);
+    const d = await r.json();
+    if (!d.ok) {
+      panel.innerHTML = `<div class="muted" style="font-size:11px">⚠ ${escapeHtml(d.error || 'не сохранён')}</div>`;
+      return;
+    }
+    const prompts = d.prompts || [];
+    const many = prompts.length > 1;
+    panel.innerHTML = `<div class="muted" style="font-size:11px;margin-bottom:4px">⌬ ${many ? `цепочка мышления — ${prompts.length} запрос(ов)` : 'что ушло в LLM'}:</div>`;
+    prompts.forEach((p, i) => {
+      const block = document.createElement('div');
+      block.style.cssText = 'margin-top:6px';
+      const head = many ? `<div class="muted" style="font-size:10px;margin-bottom:2px">— запрос ${i + 1} —</div>` : '';
+      block.innerHTML = head +
+        `<pre style="white-space:pre-wrap;font-size:10.5px;line-height:1.45;margin:0;color:#a5b4fc;font-family:ui-monospace,monospace">${escapeHtml(p.system || '')}</pre>` +
+        (p.user ? `<div style="font-size:10.5px;margin-top:4px;color:#e4e4e7"><span class="muted">user:</span> ${escapeHtml(p.user)}</div>` : '');
+      panel.appendChild(block);
+    });
+  } catch (e) {
+    panel.innerHTML = `<div class="muted" style="font-size:11px">⚠ ${escapeHtml(e.message || String(e))}</div>`;
   }
 }
 
@@ -665,6 +711,11 @@ async function loadChatThread() {
       const resonanceBtn = (it.id != null && it.role !== 'user')
         ? `<button class="bubble-resonance bubble-action" type="button" data-node-id="${it.id}" title="что срезонировало — куда продолжить">срезонировало</button>`
         : '';
+      // «промпт» — что реально ушло в LLM за этим ответом (полный system-промпт:
+      // все каналы grounding как есть; для think-ответа — цепочка итераций).
+      const promptBtn = (it.id != null && it.role === 'baddle')
+        ? `<button class="bubble-prompt bubble-action" type="button" data-node-id="${it.id}" title="что ушло в LLM — промпт этого ответа (для think — цепочка)">промпт</button>`
+        : '';
       // 🧵 — this card is part of a thread (has continuations or a parent).
       // Click → the thread view (the «отдельный чат» / «↑ к родителю»).
       const _tn = (it.id != null) ? (_childCount[it.id] || 0) : 0;
@@ -674,7 +725,7 @@ async function loadChatThread() {
         : '';
       // Footer-only action row: any non-empty buttons render as a footer
       // strip below the text. Header keeps meta + age inline.
-      const footerBtns = [analogyBtn, branchBtn, resonanceBtn, threadBtn].filter(Boolean).join('');
+      const footerBtns = [analogyBtn, branchBtn, resonanceBtn, promptBtn, threadBtn].filter(Boolean).join('');
       const footer = footerBtns
         ? `<div class="bubble-footer">${footerBtns}</div>` : '';
       return `<div class="${cls.join(' ')}">

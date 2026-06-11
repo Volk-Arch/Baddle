@@ -356,11 +356,27 @@ function applySky(clock) {
   if (g) { const st = g.querySelectorAll('stop'); if (st[0]) st[0].setAttribute('stop-color', sk.core); if (st[2]) st[2].setAttribute('stop-color', sk.edge); }
 }
 
+// Подсветка живого named_state на луне — ТОТ ЖЕ источник, что метрики
+// (s.named_state): активный якорь горит цветом состояния и виден без hover,
+// остальные — статичная разметка. Закрывает «по наведению показывает не то»:
+// имя состояния читается с луны напрямую, а не угадывается по соседству точки.
+function _highlightMoonState(s) {
+  const g = document.querySelector('.beetle-emo .emo-anchors');
+  if (!g) return;
+  const cur = s.named_state || '';
+  g.querySelectorAll('text').forEach(t => {
+    const on = t.getAttribute('data-s') === cur;
+    t.classList.toggle('active', on);
+    t.style.fill = on ? (STATE_COLORS[cur] || '#c7c7cf') : '';
+  });
+}
+
 function renderState(s) {
   // Phase-space trajectory accumulation — every state poll feeds projection
   // (cheap no-op when basis not yet fetched / no chem field).
   try { _phasePushPoint(s); } catch (e) { /* trajectory non-critical */ }
   try { applySky(s.clock); } catch (e) { /* sky non-critical */ }
+  try { _highlightMoonState(s); } catch (e) { /* moon label non-critical */ }
 
   // Substrate's «sense of time» — decoded от 3 timewaves (v1 parity).
   // named_state + balance — moved к substrate-strip ниже, header label

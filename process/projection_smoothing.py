@@ -28,8 +28,11 @@ if TYPE_CHECKING:  # pragma: no cover
 # α для online EMA — 95% of weight ≈ 3/α ≈ 20 ticks ≈ 4s @ 5Hz tick rate.
 # Fast enough that intentional state shifts visible within ~4s; slow enough
 # что cold-start chem-centroid flicker между equidistant anchors dampened.
-# Combined с ratio hysteresis в _smoothed_named_state (1.5× margin),
-# kills boundary-residence flicker effectively.
+# Combined с the LEAKY-integrator hysteresis в _smoothed_named_state
+# (challenger's count +1 on argmax ticks, −1 on flip-backs — commits on NET
+# lead), kills boundary-residence flicker without starving a challenger
+# that leads most-but-not-all ticks. (The «ratio 1.5× margin» this comment
+# used to promise was never implemented — docstring drift, fixed 2026-06-10.)
 DEFAULT_EMA_ALPHA = 0.15
 
 # named_state transition requires N consecutive ticks observing the new

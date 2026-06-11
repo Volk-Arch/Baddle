@@ -180,12 +180,16 @@ class TasksMixin:
         """`argmax` over the EMA proximities — smoothed `named_state` label
         for UI surfaces. Cold start → falls back к live `named_state`.
 
-        N-consecutive-ticks hysteresis (same pattern как `sync_regime_
-        watcher`): new candidate must be argmax для NAMED_STATE_
-        HYSTERESIS_TICKS consecutive ticks before label commits. Kills
-        cold-start flicker когда substrate sits at chem-centroid между
-        near-equidistant anchors. Without commit pressure, label holds
-        regardless of slow EMA proximity drift.
+        LEAKY-integrator hysteresis: the challenger's pending counter rises
+        (+1) on ticks it is argmax and DECAYS (−1) on flip-backs — it commits
+        at NAMED_STATE_HYSTERESIS_TICKS net lead. The old rule required
+        CONSECUTIVE ticks: ONE flip-back zeroed the counter, so under a
+        near-tie (focus 0.31 ↔ burnout 0.30 oscillating) the challenger
+        STARVED and the label stayed on the state the bars showed LOWER —
+        for minutes (Igor: «ближе к фокусу, показывает выгорание»). The
+        integrator commits when the challenger leads MOST ticks (fraction p
+        → commit in ≈ N/(2p−1) ticks: p=0.8 → ~8s @5Hz); a 50/50 tie never
+        commits — the label holds, no flicker (the original goal, kept).
         """
         from process.projection_smoothing import NAMED_STATE_HYSTERESIS_TICKS
         ema = self._named_state_prox_ema
@@ -199,11 +203,16 @@ class TasksMixin:
             self._named_state_pending_ticks = 0
             return candidate
         if candidate == previous:
-            # Reset pending counter when raw argmax returns к committed.
-            self._named_state_pending = None
-            self._named_state_pending_ticks = 0
+            # Flip back to the committed label — DECAY the challenger's
+            # count instead of zeroing it (leaky integrator, see docstring).
+            if self._named_state_pending is not None:
+                self._named_state_pending_ticks -= 1
+                if self._named_state_pending_ticks <= 0:
+                    self._named_state_pending = None
+                    self._named_state_pending_ticks = 0
             return previous
-        # Different from committed — accumulate pending hysteresis.
+        # A DIFFERENT challenger than the tracked one — start tracking it
+        # (only one challenger at a time; a third state resets the race).
         if candidate != self._named_state_pending:
             self._named_state_pending = candidate
             self._named_state_pending_ticks = 1

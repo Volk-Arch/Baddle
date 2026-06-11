@@ -81,19 +81,21 @@ def emission_salience(kind: str, ts: float, now_ts: float) -> float:
     return base * math.exp(-age / EMISSION_HALF_LIFE_SECONDS)
 
 
-def _lifecycle_voice_text(evt: dict, terse: bool) -> str:
+def _lifecycle_voice_text(evt: dict) -> str:
     """baddle's volitional event in its own voice — the payload `text` is already
-    first-person. Resolved goals get a short outcome frame; chip-level voice is
-    truncated to a one-liner."""
+    first-person. Resolved goals get a short outcome frame.
+
+    No terse truncation anymore (Igor: «карточка жизнь обрезается»): the chip
+    voice level already curates WHAT surfaces via the salience floor — cutting
+    the card text to 57 chars on top of that only destroyed the message once
+    it DID surface. Same generous cap as briefings (600)."""
     text = (evt.get("text") or "").strip()
     if not text:
         return ""
     if evt.get("kind") == "self_goal_resolved":
         text = ("Получилось: " if evt.get("outcome") == "completed"
                 else "Не вышло: ") + text
-    if terse and len(text) > 60:
-        return text[:57].rstrip() + "…"
-    return text[:300]
+    return text[:600]
 
 
 def _iso_to_epoch(iso: str) -> float | None:
@@ -189,15 +191,14 @@ def collect(
     # this is the salient, voiced view (DRY: one event stream, two views).
     try:
         from process.self_goals import (
-            _LIFECYCLE_KINDS, VOICE_CHIP, VOICE_SILENT, voice_level,
+            _LIFECYCLE_KINDS, VOICE_SILENT, voice_level,
         )
         lvl = voice_level(getattr(rt.substrate, "assertiveness", 0.5))
         if lvl != VOICE_SILENT:
-            terse = lvl == VOICE_CHIP
             for evt in rt._emitted_events:
                 if evt.get("kind") not in _LIFECYCLE_KINDS:
                     continue
-                vtext = _lifecycle_voice_text(evt, terse)
+                vtext = _lifecycle_voice_text(evt)
                 if not vtext:
                     continue
                 out.append({

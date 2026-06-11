@@ -307,17 +307,26 @@
             <circle cx="64" cy="120" r="7" fill="#ffffff" opacity="0.02"/>
             <line x1="26" y1="100" x2="174" y2="100" stroke="#ffffff" stroke-opacity="0.05"/>
             <line x1="100" y1="26" x2="100" y2="174" stroke="#ffffff" stroke-opacity="0.05"/>
-            <!-- 8 состояний разнесены по valence×arousal (приятные справа,
-                 неприятные слева, возбуждённые вверху) — ровно, не наезжают. -->
+            <!-- 8 состояний: Y = arousal по ФОРМУЛАМ состояний (_STATE_RULES,
+                 NE = chem[2] — та же ось, по которой движется точка: y = 100 −
+                 ((NE−0.05)/1.4·2−1)·80), X = типичная валентность (felt-динамика,
+                 не из формул: depleted/перегруз слева, drive справа). Старая
+                 раскладка была интуитивной и ВРАЛА: «выгорание» по формуле —
+                 NE hi («depleted but AROUSED, paradoxical») = ВЕРХ круга, а
+                 стояло внизу-слева — ровно куда приезжает точка в фокусе с
+                 чуть-негативным настроением (Igor: «ближе к фокусу, показывает
+                 выгорание»). «озарение» — NE lo (тихая консолидация) = НИЗ,
+                 а стояло сверху. data-s — подсветка живого named_state тем же
+                 источником, что метрики (substrate.js · _highlightMoonState). -->
             <g class="emo-anchors" fill="#52525b" font-size="7" letter-spacing="0.3">
-              <text x="100" y="40" text-anchor="middle">озарение</text>
-              <text x="150" y="56" text-anchor="middle">поток</text>
-              <text x="170" y="92" text-anchor="end">поиск</text>
-              <text x="170" y="120" text-anchor="end">фокус</text>
-              <text x="146" y="154" text-anchor="middle">ровно</text>
-              <text x="86" y="162" text-anchor="middle">апатия</text>
-              <text x="44" y="128" text-anchor="start">выгорание</text>
-              <text x="44" y="64" text-anchor="start">перегруз</text>
+              <text data-s="burnout"  x="46"  y="44"  text-anchor="start">выгорание</text>
+              <text data-s="overload" x="50"  y="76"  text-anchor="start">перегруз</text>
+              <text data-s="focus"    x="154" y="90"  text-anchor="end">фокус</text>
+              <text data-s="flow"     x="154" y="120" text-anchor="end">поток</text>
+              <text data-s="insight"  x="146" y="150" text-anchor="middle">озарение</text>
+              <text data-s="explore"  x="116" y="166" text-anchor="middle">поиск</text>
+              <text data-s="stable"   x="84"  y="172" text-anchor="middle">ровно</text>
+              <text data-s="apathy"   x="56"  y="156" text-anchor="middle">апатия</text>
             </g>
             <g id="russell-dynamic-hero"></g>
           </svg>
