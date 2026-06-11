@@ -85,7 +85,14 @@ def maybe_buffer_event(rt: "Runtime", kind: str, evt: dict) -> None:
     elif kind == "spontaneous":
         text = str(evt.get("text") or "")
     elif kind == "heard_familiar_sound":
-        text = str(evt.get("text") or evt.get("label") or "звучит знакомо")
+        # Узнавание звука несёт felt-тон прошлого момента (conditioning уже
+        # вернул его в настроение) — дай вербализатору ту же окраску.
+        pv = evt.get("past_valence")
+        tone = ""
+        if isinstance(pv, (int, float)):
+            tone = (" — из тёплого момента" if pv > 0.3
+                    else " — из резкого момента" if pv < -0.3 else "")
+        text = f"звучит знакомо{tone}"
     if not text:
         return
     st = _state(rt)
