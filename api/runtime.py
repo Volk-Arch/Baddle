@@ -211,6 +211,13 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         self._form_typ_mean: "float | None" = None
         self._form_typ_m2: float = 0.0
         self._form_typ_n: int = 0
+        # The substrate's OWN input-surprise running distribution per committed
+        # message — same EMA family as _form_typ_*. The surprise-chip's bars
+        # derive from these (core/appraisal.surprise_verdict) instead of fixed
+        # UI thresholds: «предугадал/встряхнуло» are outliers of ITS OWN life.
+        self._surprise_mean: "float | None" = None
+        self._surprise_m2: float = 0.0
+        self._chip_n: int = 0
         # Deliberate-learning toggle (UI «режим обучения», persisted в runtime_config):
         # a TONIC user-intent signal that bypasses the form gate — unfamiliar input is
         # engaged deeply (rewarded + escalated + encoded) instead of waiting for passive

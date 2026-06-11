@@ -714,10 +714,11 @@ function renderIdentity(s) {
 
 // State-conditional surprise — your committed message landed under the substrate's
 // PRECISION (Q): it predicts the next input from a sharp «current thread» + a broad
-// «weather», weighted by how focused it is. So it only SPEAKS when it was focused
-// (had a sharp prediction) — did you confirm the thread (in sync) or jump (jolt)?
-// Open / cold = quiet (no committed prediction to confirm or violate). Fires on a
-// NEW committed message (ts change), shown briefly, then fades.
+// «weather», weighted by how focused it is. The verdict is SERVER-derived from the
+// substrate's OWN running (surprise, focus) distribution (mean±kσ bars,
+// core/appraisal.surprise_verdict) — no fixed thresholds here: «предугадал» /
+// «встряхнуло» are outliers of its own life. Open / cold / bootstrapping = quiet.
+// Fires on a NEW committed message (ts change), shown briefly, then fades.
 let _lastSurpriseTs = 0;
 let _surpriseHideTimer = null;
 function renderInputSurprise(s) {
@@ -728,16 +729,15 @@ function renderInputSurprise(s) {
   const first = (_lastSurpriseTs === 0);
   _lastSurpriseTs = su.ts;
   if (first) return;                                        // don't flash a stale one on load
-  const focus = su.focus || 0;
   const jolt = su.surprise || 0;
   let txt = '', col = '';
-  if (focus >= 0.25 && jolt > 0.45) {                       // focused + a jump → rattled
-    txt = `был сосредоточен — резкая смена темы встряхнула (${Math.round(jolt * 100)}%)`;
+  if (su.verdict === 'jolt') {                              // an own-σ outlier jump
+    txt = `резкая смена темы встряхнула (${Math.round(jolt * 100)}%)`;
     col = '#f59e0b';
-  } else if (focus >= 0.25 && jolt < 0.2) {                 // focused + on-thread → in sync
+  } else if (su.verdict === 'in_sync') {                    // unusually predictable for its life
     txt = 'мы в одной нити · я тебя предугадал';
     col = '#34d399';
-  } else { el.hidden = true; el.textContent = ''; return; } // open / cold / middling → quiet
+  } else { el.hidden = true; el.textContent = ''; return; } // no verdict → quiet
   el.textContent = txt;
   el.style.color = col;
   el.hidden = false;

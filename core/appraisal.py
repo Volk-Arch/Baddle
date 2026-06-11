@@ -174,3 +174,40 @@ def precision_weighted_surprise(
     f = max(0.0, min(1.0, float(focus)))
     prox = f * float(prox_context) + (1.0 - f) * float(prox_global)
     return max(0.0, min(1.0, (1.0 - prox) / 2.0))
+
+
+# Surprise-chip verdict bars — own-distribution, substrate-relative (cf.
+# FORM_OK_SIGMA above; the former metrics.js 0.25/0.2/0.45 constants were
+# unmeasured magic and unreachable in vivo). The verdict reads ONE quantity:
+# this message's surprise against the substrate's OWN running surprise
+# distribution. Focus needs no separate gate — surprise is already
+# precision-weighted (focus IS the predictor-mixture weight inside
+# precision_weighted_surprise); a gate of the form «focus ≥ own mean+kσ»
+# closes against its own stability (a steadily-focused substrate never
+# exceeds its own constant level — probed 2026-06-11). Surprise is
+# non-negative and right-skewed (tiny on-thread values + rare big jumps),
+# so the two tails take different bar shapes: upper = additive mean+kσ
+# (σ behaves in the upper tail), lower = MULTIPLICATIVE (mean−kσ goes
+# negative under skew; «notably below typical» = a fraction of one's
+# typical, the natural midpoint of scale).
+CHIP_SYNC_FRACTION: float = 0.5   # in_sync = surprise ≤ HALF own typical
+CHIP_JOLT_SIGMA: float = 2.0      # jolt    = surprise ≥ own mean + 2σ
+
+
+def surprise_verdict(
+    surprise: float,
+    s_mean: float,
+    s_sigma: float,
+) -> "str | None":
+    """'in_sync' | 'jolt' | None — the chip's call, from the substrate's OWN
+    running surprise distribution. Judge against the moments BEFORE this
+    sample habituates them (judge-then-absorb, same order as the form gate).
+    No learned spread yet (σ≈0) → quiet: a chip with nothing of its own to
+    compare against says nothing."""
+    if float(s_sigma) <= 1e-6:
+        return None
+    if float(surprise) <= float(s_mean) * CHIP_SYNC_FRACTION:
+        return "in_sync"
+    if float(surprise) >= float(s_mean) + CHIP_JOLT_SIGMA * float(s_sigma):
+        return "jolt"
+    return None

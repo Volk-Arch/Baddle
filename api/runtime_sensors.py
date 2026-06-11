@@ -543,6 +543,7 @@ class SensorsMixin:
         ctx = self._context_expectation
         focus = 0.0
         prox_global = prox_context = 1.0
+        verdict = None
         if exp is None or getattr(exp, "shape", None) != phases.shape:
             surprise = 0.0  # first input — nothing to be surprised against yet
         else:
@@ -558,6 +559,26 @@ class SensorsMixin:
             except Exception:
                 focus = 0.0
             surprise = precision_weighted_surprise(prox_global, prox_context, focus)
+            # Chip verdict — this surprise judged against the substrate's OWN
+            # running surprise moments BEFORE the sample habituates them
+            # (judge-then-absorb, the form-gate order); first 8 committed
+            # messages bootstrap silently (the form-gate convention). Bars
+            # live in core/appraisal.surprise_verdict — no fixed UI numbers.
+            from core.appraisal import surprise_verdict
+            if self._surprise_mean is not None and self._chip_n >= 8:
+                _sv = max(0.0, self._surprise_m2 - self._surprise_mean ** 2)
+                verdict = surprise_verdict(
+                    surprise, self._surprise_mean, _sv ** 0.5)
+            _ca = self._input_expectation_alpha
+            if self._surprise_mean is None:
+                self._surprise_mean = float(surprise)
+                self._surprise_m2 = float(surprise) ** 2
+            else:
+                self._surprise_mean = (
+                    _ca * self._surprise_mean + (1.0 - _ca) * float(surprise))
+                self._surprise_m2 = (
+                    _ca * self._surprise_m2 + (1.0 - _ca) * float(surprise) ** 2)
+            self._chip_n += 1
         # Identity channel — «whose hand is this?» (stylometry + typing cadence;
         # char.embed is person-blind). form_surprise = distance from the habitual
         # user's running signature → feeds the appraisal (a stranger = high
@@ -679,6 +700,7 @@ class SensorsMixin:
         self._last_input_surprise = {
             "surprise": round(float(surprise), 3),
             "focus": round(float(focus), 3),
+            "verdict": verdict,
             "prox_global": round(float(prox_global), 3),
             "prox_context": round(float(prox_context), 3),
             "form_surprise": round(float(form_surprise), 3),
