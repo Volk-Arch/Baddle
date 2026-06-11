@@ -268,6 +268,7 @@ def complete_goal(
     if n is None or n.extras.get("status") != "active":
         return False
     rpe = 1.0 - goal_belief(n)["mean"]   # completion surprise vs the prior belief
+    n.extras["outcome_rpe"] = rpe        # recorded fact — felt/diary read it
     n.extras["alpha"] = float(n.extras.get("alpha", DEFAULT_ALPHA)) + 1.0
     n.extras["status"] = "done"
     n.extras["done_ts"] = _now_iso()
@@ -306,6 +307,7 @@ def record_instance(
     if n.extras.get("kind") != "recurring":
         return False
     rpe = 1.0 - goal_belief(n)["mean"]   # habit kept (outcome 1) vs the prior
+    n.extras["outcome_rpe"] = rpe
     n.extras["instance_count"] = int(n.extras.get("instance_count", 0)) + 1
     n.extras["last_instance_ts"] = _now_iso()
     # α += 1 — habit kept reinforces baddle's «user follows through» belief.
@@ -337,6 +339,7 @@ def record_violation(
     if n.extras.get("kind") != "constraint":
         return False
     rpe = -goal_belief(n)["mean"]   # violation = failure (outcome 0) vs «boundary held»
+    n.extras["outcome_rpe"] = rpe
     n.extras["violation_count"] = int(n.extras.get("violation_count", 0)) + 1
     n.extras["last_violation_ts"] = _now_iso()
     # β += 1 — violation erodes baddle's «boundary held» belief.
@@ -368,6 +371,7 @@ def miss_goal(
     if n is None or n.extras.get("status") != "active":
         return False
     rpe = -goal_belief(n)["mean"]   # miss = failure (outcome 0) vs the prior belief
+    n.extras["outcome_rpe"] = rpe
     n.extras["beta"] = float(n.extras.get("beta", DEFAULT_BETA)) + 1.0
     n.extras["status"] = "missed"
     n.extras["missed_ts"] = _now_iso()
@@ -878,6 +882,13 @@ def maybe_check_deadlines(rt: "Any") -> None:  # noqa: F821
         missed_ids = check_deadlines(rt.graph, substrate=rt.substrate)
         for mid in missed_ids:
             rt._fire_outcome_miss_disruption(mid)
+            # Auto-miss is an outcome too — feed the felt agency channel
+            # (same evidence path as wrapper-resolved outcomes; was felt-
+            # silent). `outcome_rpe` = the fact miss_goal recorded.
+            node = rt.graph.get_node(mid)
+            rpe = node.extras.get("outcome_rpe") if node is not None else None
+            if rpe is not None:
+                rt.loop._pending_felt_agency = float(rpe)
     except Exception:
         pass
     rt._last_goal_deadline_check_ts = rt.loop.ts
