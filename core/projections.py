@@ -55,8 +55,11 @@ _STATE_RULES: dict[str, tuple[tuple[int, str, float | None], ...]] = {
     "flow":     ((0, "hi", None), (3, "hi", None), (2, "near", 0.6), (1, "near", 0.6)),
     # Stability + rest, low arousal
     "stable":   ((1, "hi", None), (4, "hi", None), (2, "lo", None)),
-    # High arousal, no brakes (low hyst), moderate plasticity
-    "focus":    ((2, "near", 0.85), (1, "lo", None), (3, "near", 0.4)),
+    # High arousal, no brakes (low hyst), engaged learning (ACh up — the
+    # cholinergic attention system raises ACh during sustained focus, Sarter
+    # et al.; the old near(ACh,0.4) demanded LOW ACh, biologically backwards,
+    # and let overload steal focus's NE band — fixed 2026-06-12)
+    "focus":    ((2, "near", 0.85), (1, "lo", None), (3, "hi", None)),
     # Learning, low arousal (wide cone), moderate drive
     "explore":  ((3, "hi", None), (2, "lo", None), (0, "near", 0.6)),
     # Extreme arousal + no inhibition (low damping AND low hyst)

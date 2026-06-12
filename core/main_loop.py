@@ -26,7 +26,6 @@ from .diffusion_dynamics import (
     denoising_step,
 )
 from .phase_dynamics import evolve_body_phases
-from .phase_memory import adaptive_resonance_threshold
 from .soul import Substrate
 from .state_vector import StateVector
 from .wave_observer import WaveEvent
@@ -92,21 +91,18 @@ class MainLoop:
         # Self-recognition («am I in my characteristic self») — read each tick
         # from the lifetime self-signature; exposed for the state snapshot.
         self._last_self_recognition: float = 0.0
-        # Substrate self-prediction RPE — third + fourth trigger sources для
-        # LocusCoeruleus (after dialog/task RPE). Substrate's «no-surprise»
-        # prediction = pure mean-reversion от current chem к baseline.
-        # Two horizons:
-        #   self      — one-tick discrepancy (catches noise spikes + posterior push)
-        #   self-trend — N-tick discrepancy (catches slow drifts substrate didn't
-        #               anticipate over a ~2s window)
-        # Substrate-relative threshold via shared adaptive_resonance_threshold
-        # primitive (mean + 2σ per distribution).
+        # Substrate self-prediction PE — a MEASUREMENT of how far actual chem
+        # evolution diverges от the «no-surprise» model (pure mean-reversion).
+        # Recorded over two horizons (one-tick spikes + N-tick drifts) for the
+        # PE-trend readout; it does NOT arouse the LocusCoeruleus — the
+        # divergence a quiet substrate sees IS its own denoising thermal noise,
+        # and startling at thermal jitter random-walked NE to its ceiling (see
+        # the tick() call site). Arousal is reserved for EXTERNAL prediction
+        # errors (dialog / task / prospective RPE).
         from collections import deque
         self._self_rpe_history: list[float] = []
         self._self_rpe_multi_history: list[float] = []
         self._self_rpe_history_cap: int = 100
-        self.self_rpe_ne_gain: float = 0.5
-        self.self_rpe_multi_ne_gain: float = 0.6  # drifts more severe than spikes
         self.MULTI_TICK_HORIZON: int = 10        # ~2s @ 5Hz
         self._pending_self_predictions: deque = deque(
             maxlen=self.MULTI_TICK_HORIZON * 3,
@@ -185,16 +181,21 @@ class MainLoop:
             baseline_aux=self.substrate.felt,  # aux relaxes toward the felt-sense
         )
 
-        # Self-prediction RPE — substrate notices что actual evolution
-        # diverged от own mean-reversion model.
-        # One-tick: catches noise + posterior push spikes.
-        # Multi-tick (N=MULTI_TICK_HORIZON ahead): catches slow drifts.
-        self._check_prediction_rpe(
-            expected_chem,
-            history=self._self_rpe_history,
-            source="self",
-            gain=self.self_rpe_ne_gain,
-        )
+        # Self-prediction RPE — substrate MEASURES how far actual evolution
+        # diverged от own mean-reversion model (one-tick spikes + N-tick
+        # drifts). Recorded for the PE-trend readout (runtime_reports learning
+        # trend, SSE «pe») only — it no longer bumps NE. The discrepancy a
+        # quiet substrate predicts against IS its own denoising thermal noise
+        # (expected = deterministic reversion, actual = reversion + σ·dW), so
+        # an LC arousal trigger here fired on noise: 20% of idle ticks, NO
+        # input, one-sidedly pushing NE → a random-walk to the 1.45 ceiling
+        # (NE std 0.29 vs 0.02 on every other axis) that pinned the substrate
+        # in overload/burnout at rest. Arousal belongs to EXTERNAL prediction
+        # errors about the world (dialog / task / prospective RPE — all still
+        # trigger LC); the substrate doesn't startle at its own thermal jitter.
+        # Same lesson as ach-thaw: you can't read a learning-moment off the
+        # chem level — denoising is a low-pass, noise looks like signal.
+        self._record_prediction_rpe(expected_chem, self._self_rpe_history)
         self._schedule_and_check_multi_tick_prediction(
             baseline_for_pred, dt,
         )
@@ -331,50 +332,28 @@ class MainLoop:
             "events": events,
         }
 
-    # Cold-start substrate needs warm-up before self-prediction RPE triggers.
-    # Without it, sparse history + noisy initial dynamics fire trigger
-    # constantly, making fresh substrates feel «restless». Warmup = skip
-    # trigger first N ticks while history accumulates; min_samples raised
-    # к ensure threshold computed от meaningful distribution.
+    # Cold-start warmup before PREDICTIVE LC triggers fire — sparse history +
+    # noisy initial dynamics would otherwise fire constantly («restless» fresh
+    # substrate). Self-prediction no longer triggers, but the PROSPECTIVE-outcome
+    # path (api/runtime._check_prospective_outcome_rpe — external action outcomes,
+    # a legitimate world-event arousal source) still gates on this.
     _SELF_RPE_WARMUP_TICKS: int = 100
-    _SELF_RPE_MIN_SAMPLES: int = 30
 
-    def _check_prediction_rpe(
+    def _record_prediction_rpe(
         self,
         expected_chem: np.ndarray,
         history: list[float],
-        source: str,
-        gain: float,
     ) -> None:
-        """Compare actual chem к expected. Outlier (substrate-relative `mean+2σ`
-        on `history`) triggers LocusCoeruleus с the given `source` label and
-        `gain`. Sub-warmup (< min_samples / first 100 ticks) или sub-threshold
-        → silent.
-
-        Used by both one-tick (`self`) and multi-tick (`self-trend`) self-
-        prediction paths — each has its own history (distributions differ:
-        multi-tick discrepancies amplify drifts; one-tick captures spikes).
-        """
+        """Record |actual chem − expected| into `history` (capped) for the
+        PE-trend readout. Pure measurement — the substrate notices its own
+        divergence but does NOT arouse on it (the divergence a quiet substrate
+        sees IS its denoising thermal noise — see the call site). Shared by the
+        one-tick (`self`) and N-tick (`self-trend`) paths; the two histories
+        keep separate distributions (drifts amplify, spikes don't)."""
         rpe = float(np.mean(np.abs(self.state.chem - expected_chem)))
         history.append(rpe)
         if len(history) > self._self_rpe_history_cap:
             history.pop(0)
-        # Cold-start gate — substrate quiet while it's still calibrating its
-        # own «normal» dynamics distribution.
-        if self.tick_count < self._SELF_RPE_WARMUP_TICKS:
-            return
-        sims = np.asarray(history, dtype=float)
-        threshold = adaptive_resonance_threshold(
-            sims, sigma_k=2.0, min_samples=self._SELF_RPE_MIN_SAMPLES,
-        )
-        if threshold > 0 and rpe > threshold:
-            try:
-                self.substrate.locus_coeruleus.trigger(
-                    self.state.chem, rpe, gain=gain,
-                    source=source, ts=self.ts,
-                )
-            except Exception:
-                pass
 
     def _schedule_and_check_multi_tick_prediction(
         self,
@@ -385,11 +364,11 @@ class MainLoop:
           (1) schedule new — predict where chem will be N ticks из current
               state (closed form mean-reversion);
           (2) check matured — if front-of-queue target_tick == current_tick,
-              compare predicted к actual via _check_prediction_rpe under
-              the «self-trend» label.
+              record the predicted-vs-actual discrepancy via
+              `_record_prediction_rpe` under the «self-trend» history.
 
         Catches slow drifts (chem heading wrong direction over ~2s window)
-        that one-tick spikes miss.
+        that one-tick spikes miss — for the PE-trend readout, not arousal.
         """
         n_ahead = self.MULTI_TICK_HORIZON
         dt_horizon = float(dt) * n_ahead
@@ -406,11 +385,9 @@ class MainLoop:
             front = self._pending_self_predictions[0]
             if front["target_tick"] <= self.tick_count:
                 self._pending_self_predictions.popleft()
-                self._check_prediction_rpe(
+                self._record_prediction_rpe(
                     front["chem"],
                     history=self._self_rpe_multi_history,
-                    source="self-trend",
-                    gain=self.self_rpe_multi_ne_gain,
                 )
 
     def _adaptive_sigma_phase(self) -> float:
