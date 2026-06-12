@@ -887,6 +887,28 @@ function _distCompletion(comp) {
     <div class="dist-legend"><span style="color:#34d399">▮ сделано</span><span style="color:#f87171">▮ брошено</span></div>`;
 }
 
+function _distAdherence(adh) {
+  const habits = (adh && adh.habits) || [];
+  const cons = (adh && adh.constraints) || [];
+  if (!habits.length && !cons.length) return '<div class="muted">нет привычек и ограничений</div>';
+  let html = '';
+  habits.forEach(h => {
+    const tr = h.this_week > h.prev_week ? '↑' : h.this_week < h.prev_week ? '↓' : '→';
+    html += `<div class="dist-arow">
+      <span class="dist-aname">♻ ${escapeHtml(h.text)}${h.schedule ? ` <span class="muted">${escapeHtml(h.schedule)}</span>` : ''}</span>
+      <span class="dist-aval">${h.this_week}<span class="muted"> / ${h.prev_week} пред. ${tr}</span></span>
+    </div>`;
+  });
+  cons.forEach(c => {
+    const ok = c.violations_week === 0;
+    html += `<div class="dist-arow">
+      <span class="dist-aname">⛔ ${escapeHtml(c.text)}</span>
+      <span class="dist-aval" style="color:${ok ? '#34d399' : '#f87171'}">${ok ? 'соблюдено' : c.violations_week + ' нарушений'}</span>
+    </div>`;
+  });
+  return `<div class="dist-adherence">${html}</div>`;
+}
+
 function renderDistribution(d) {
   return `<div class="dist-section">
       <div class="dist-title">Ритм × нагрузка <span class="muted">— задачи ложатся на твою кривую драйва</span></div>
@@ -897,8 +919,12 @@ function renderDistribution(d) {
       ${_distContours(d.contours || {})}
     </div>
     <div class="dist-section">
-      <div class="dist-title">Выполнение <span class="muted">— за последнюю неделю</span></div>
+      <div class="dist-title">Выполнение <span class="muted">— задачи за последнюю неделю</span></div>
       ${_distCompletion(d.completion || [])}
+    </div>
+    <div class="dist-section">
+      <div class="dist-title">Следование <span class="muted">— привычки и ограничения за неделю</span></div>
+      ${_distAdherence(d.adherence)}
     </div>`;
 }
 

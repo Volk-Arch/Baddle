@@ -151,8 +151,27 @@ def api_tasks_distribution():
             "minutes": round(c["minutes"], 1),
         })
 
+    # Adherence — following the recurring habits + holding the constraints
+    # (the restored V1 weekly-review piece). Reads the instance/violation logs.
+    import time as _time
+    from process.goals import list_goals
+    _now = _time.time()
+    _w1, _w2 = _now - 7 * 86400, _now - 14 * 86400
+    habits_adh = [{
+        "text": (g.text or "")[:48],
+        "this_week": sum(1 for ts in (g.extras.get("instance_log") or []) if ts >= _w1),
+        "prev_week": sum(1 for ts in (g.extras.get("instance_log") or []) if _w2 <= ts < _w1),
+        "schedule": g.extras.get("schedule") or "",
+    } for g in list_goals(rt.graph, status="active", kind="recurring")]
+    constraints_adh = [{
+        "text": (g.text or "")[:48],
+        "violations_week": sum(1 for ts in (g.extras.get("violation_log") or []) if ts >= _w1),
+        "polarity": g.extras.get("polarity") or "avoid",
+    } for g in list_goals(rt.graph, status="active", kind="constraint")]
+
     return jsonify({
         "rhythm": rhythm, "contours": contours, "completion": completion,
+        "adherence": {"habits": habits_adh, "constraints": constraints_adh},
         "quality": _distribution_quality(rhythm, contours),
         "sync_regime": regime, "task_count": len(ptasks),
     })

@@ -328,6 +328,13 @@ def record_instance(
     n.extras["outcome_rpe"] = rpe
     n.extras["instance_count"] = int(n.extras.get("instance_count", 0)) + 1
     n.extras["last_instance_ts"] = _now_iso()
+    # Timestamp log (epoch) — capped history so adherence can read «this week
+    # vs prev» (instance_count alone is a lifetime total, last_ts only the most
+    # recent — neither shows the weekly rhythm).
+    import time as _t
+    _ilog = n.extras.setdefault("instance_log", [])
+    _ilog.append(round(_t.time(), 1))
+    n.extras["instance_log"] = _ilog[-90:]
     # +1 incremental — a habit kept is ONE observation toward «user follows
     # through»; the recurring loop stays active, so it stays mildly charged
     # (a young habit nags more than an established one — variance falls as
@@ -363,6 +370,11 @@ def record_violation(
     n.extras["outcome_rpe"] = rpe
     n.extras["violation_count"] = int(n.extras.get("violation_count", 0)) + 1
     n.extras["last_violation_ts"] = _now_iso()
+    # Timestamp log (epoch) — capped history for weekly adherence (see record_instance).
+    import time as _t
+    _vlog = n.extras.setdefault("violation_log", [])
+    _vlog.append(round(_t.time(), 1))
+    n.extras["violation_log"] = _vlog[-90:]
     # +1 incremental — a violation is ONE observation against «boundary held»;
     # the constraint loop stays active (it persists), so it stays charged.
     graph.bayes_update(goal_id, supports=False, strength=1.0)

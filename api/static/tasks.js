@@ -108,6 +108,18 @@ function _segValue(container, field) {
   return b ? parseFloat(b.dataset.v) : null;
 }
 
+// Manual link of a task to a goal (parent_goal_ids) — pick one or «— к цели»
+// to detach. goalsCache is filled by loadGoalsTasks.
+function _goalSelect(t) {
+  const goals = ((typeof goalsCache !== 'undefined' && goalsCache) || [])
+    .filter(g => g.status === 'active');
+  if (!goals.length) return '';
+  const cur = (t.parent_goal_ids || [])[0];
+  const opts = '<option value="">— к цели</option>' + goals.map(g =>
+    `<option value="${g.id}" ${String(cur) === String(g.id) ? 'selected' : ''}>${escapeHtml((g.text || '').slice(0, 26))}</option>`).join('');
+  return `<select data-ef="goal" title="привязать к цели / отвязать">${opts}</select>`;
+}
+
 function _taskEditRow(t) {
   const opts = ['<option value="">—</option>'].concat(
     _LIFE_CATS.map(c => `<option ${c === t.category ? 'selected' : ''}>${c}</option>`)).join('');
@@ -124,6 +136,7 @@ function _taskEditRow(t) {
       <input class="e-min" type="number" min="0" value="${t.base_minutes || ''}" data-ef="min" placeholder="мин">
       <input type="datetime-local" value="${dlVal}" data-ef="deadline" title="дедлайн">
       ${seg}
+      ${_goalSelect(t)}
       <button data-act="plan" data-id="${t.id}" title="разбить на дни" style="${btn};color:var(--text-muted)">◊</button>
       <button data-act="save" data-id="${t.id}" title="сохранить" style="${btn};color:var(--accent)">✓</button>
       <button data-act="canceledit" title="отмена" style="${btn};color:var(--text-muted)">✕</button>
@@ -193,6 +206,7 @@ function renderTasks(tasks) {
 function renderNow() {
   const el = document.getElementById('now-panel');
   if (!el) return;
+  if (_pendingProposal) { _renderProposal(el); return; }   // habit-proposal holds the panel
   const a = _activeTask;
   if (a) {
     const baseMin = a.base_minutes ? ` · оценка ${a.base_minutes} мин` : '';
@@ -275,6 +289,7 @@ async function _lifeSaveEdit(id) {
   const it = _segValue(li, 'interest');
   const vol = _segValue(li, 'volume');
   const u = _segValue(li, 'uncertainty');
+  const goalEl = li.querySelector('[data-ef="goal"]');   // null when no goals exist
   const body = {};
   if (name) body.text = name;
   body.category = cat;
@@ -289,6 +304,13 @@ async function _lifeSaveEdit(id) {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
+    if (goalEl) {   // manual link/unlink to a goal (parent_goal_ids)
+      const gid = goalEl.value;
+      await fetch(`/api/tasks/${id}/goals`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ goal_ids: gid ? [parseInt(gid, 10)] : [] }),
+      });
+    }
   } catch (e) { console.error(e); }
   loadGoalsTasks();
 }
@@ -307,6 +329,8 @@ async function _lifeSaveEdit(id) {
     else if (act === 'now-finish') _activityFinish();
     else if (act === 'now-next') { _picking = true; _activityNext(); }
     else if (act === 'now-start') { const i = document.getElementById('now-input'); _activityStart(i && i.value); }
+    else if (act === 'goal-yes') _confirmGoal(id, el.dataset.kind);
+    else if (act === 'goal-no') { _pendingProposal = null; _lifeCreate(_proposeOrigText); }
     else if (act === 'start' || act === 'pick') _lifeStartFromList(id);
     else if (act === 'complete') _lifeTaskAction(id, 'complete');
     else if (act === 'abandon') _lifeTaskAction(id, 'abandon');
@@ -655,22 +679,68 @@ function _openStartInput() {
   input.focus();
 }
 
+let _proposeOrigText = '';
+let _pendingProposal = null;   // {habit, origText} while awaiting confirm — holds now-panel
+
 async function _activityStart(text) {
   const t = (text || '').trim();
   if (!t) return;
-  // Route through activity (intent=start → create/fuzzy-match + start).
+  // Route through activity (intent=start → create/fuzzy-match + start, OR a
+  // recurring-habit proposal the substrate spotted — «обедаю» → «Питание 3×»).
+  let res = null;
   try {
-    await fetch('/api/activity', {
+    res = await (await fetch('/api/activity', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({text: t, intent: 'start'}),
-    });
+    })).json();
   } catch (e) { console.error(e); }
   const input = document.getElementById('activity-start-input');
   if (input) { input.value = ''; input.hidden = true; }
   const cInput = document.getElementById('chat-active-input');
   if (cInput) { cInput.value = ''; cInput.hidden = true; }
+  if (res && res.action === 'propose_goal' && res.proposed_goal) {
+    _showGoalProposal(res.proposed_goal, t);
+    return;   // wait for the user's confirm — nothing counted/created yet
+  }
   await loadActiveTask();
   loadTasks();
+}
+
+// Substrate proposes recording an action against a goal — a habit instance (+)
+// or a constraint violation (−). User confirms. Held in _pendingProposal so the
+// per-tick renderNow doesn't overwrite it.
+function _showGoalProposal(g, origText) {
+  _proposeOrigText = origText;
+  _pendingProposal = { goal: g, origText };
+  renderNow();
+}
+
+function _renderProposal(el) {
+  const g = _pendingProposal.goal, origText = _pendingProposal.origText;
+  const isViol = g.kind === 'violation';
+  const q = isViol
+    ? `Отметить нарушение «${escapeHtml(g.text)}»?`
+    : `Засчитать «${escapeHtml(origText)}» в «${escapeHtml(g.text)}»?`;
+  el.innerHTML = `<div class="now-label">${isViol ? 'Нарушение?' : 'Привычка?'}</div>
+    <div class="now-propose">
+      <span class="np-q">${q}</span>
+      <span class="now-acts">
+        <button class="icbtn ${isViol ? '' : 'done'}" data-act="goal-yes" data-id="${g.goal_id}" data-kind="${g.kind}" title="да">✓</button>
+        <button class="icbtn" data-act="goal-no" title="нет, это задача">задача</button>
+      </span>
+    </div>`;
+}
+
+async function _confirmGoal(goalId, kind) {
+  _pendingProposal = null;
+  const ep = kind === 'violation' ? 'violation' : 'instance';
+  try {
+    await fetch(`/api/goals/${goalId}/${ep}`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}',
+    });
+  } catch (e) { console.error(e); }
+  await loadActiveTask();   // renderNow → back to idle/active
+  loadGoalsTasks();
 }
 
 async function _activityFinish() {
