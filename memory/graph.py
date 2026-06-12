@@ -192,6 +192,13 @@ class ActionGraph:
     # substrate context. Returns dict[str, Any] merged into extras BEFORE
     # caller's explicit extras (so callers can still override).
     phase_stamper: Any = None  # Callable[[], dict] | None
+    # Embedder callback — None when graph used standalone (tests / book
+    # ingest). When Runtime wires it, a node created WITHOUT an explicit
+    # embedding gets a semantic address by construction, so structural nodes
+    # (goals / tasks) live in the same associative space as thoughts — the
+    # scout seed pool and RAG retrieval both gate on `embedding is not None`.
+    # Returns list[float] | None.
+    embedder: Any = None  # Callable[[str], list[float]] | None
 
     # ── CRUD ─────────────────────────────────────────────────────────────
 
@@ -218,6 +225,15 @@ class ActionGraph:
         """
         new_id = len(self.nodes)
         alpha, beta = confidence_to_alpha_beta(confidence)
+        # Auto-embed — a node born without an explicit embedding still gets a
+        # semantic address (goals/tasks become first-class associative-memory
+        # citizens; thoughts already pass their embedding so this is a no-op
+        # for them). Best-effort: an embedder failure leaves embedding None.
+        if embedding is None and self.embedder is not None:
+            try:
+                embedding = self.embedder(text)
+            except Exception:
+                embedding = None
         # Auto-stamp first — caller's explicit `extras` + `phases` override.
         # Per § Unifying principle move 2: every node = core-sample by
         # construction.

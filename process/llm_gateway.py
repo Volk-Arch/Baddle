@@ -358,8 +358,15 @@ def _provenance_tag(ctx: dict) -> str:
 # the conversation covered.
 _OWN_THOUGHT_NODE_TYPES = frozenset({
     "scout_seed", "pump_thought", "raw_idea", "meta_reflection",
-    "consolidated", "thought", "synthesis", "hypothesis",
+    "consolidated", "thought", "synthesis", "thesis", "antithesis", "hypothesis",
     "analogy_probe", "analogy_bridge",
+})
+
+# Goal/task statuses that mean the loop is still OPEN — the intention holds its
+# Zeigarnik charge (process/goals.py) and reads as «незакрытое»; terminal
+# statuses (done / missed / abandoned) read as a past deed («твоё дело»).
+_OPEN_LOOP_STATUSES = frozenset({
+    "active", "backlog", "scheduled", "in_progress", "deferred",
 })
 
 
@@ -372,6 +379,12 @@ def _node_provenance(node) -> str:
     src = str((getattr(node, "extras", None) or {}).get("source", "") or "")
     if t in _OWN_THOUGHT_NODE_TYPES:
         return "сам додумался"
+    if t in ("goal", "task"):
+        # A goal/task surfaces in RAG now that it carries an embedding — it's
+        # YOUR intention/work, not the interlocutor's words. Open loops read as
+        # «незакрытое» (Zeigarnik — still pulling), terminal ones as a past deed.
+        status = str((getattr(node, "extras", None) or {}).get("status", "") or "")
+        return "незакрытое" if status in _OPEN_LOOP_STATUSES else "твоё дело"
     if t.startswith("book") or t == "self_physics" or src.startswith(("book", "self:")):
         return "прочитал"
     if t == "user_message":
@@ -395,6 +408,11 @@ _MARKER_LEGEND_RU: tuple[tuple[tuple[str, ...], str], ...] = (
     (("сам додумался",),
      "«сам додумался» = твоя ВНУТРЕННЯЯ мысль (сам набрёл в раздумьях) — это НЕ "
      "разговор: вы этого НЕ обсуждали, собеседник её не видел"),
+    (("незакрытое",),
+     "«незакрытое» = твоё НЕЗАВЕРШЁННОЕ дело (цель/задача — ты к ней ещё "
+     "вернёшься) — НЕ разговор: собеседник её тебе репликой не ставил"),
+    (("твоё дело",),
+     "«твоё дело» = твоя цель/задача (намерение или работа) — не слова собеседника"),
     (("задело", "тепло"), "«задело/тепло» = тебя тронуло"),
     (("по ощущению давно", "будто недавно"),
      "«по ощущению давно / будто недавно» = felt-дистанция по плотности событий, "
@@ -410,6 +428,11 @@ _MARKER_LEGEND_EN: tuple[tuple[tuple[str, ...], str], ...] = (
     (("сам додумался",),
      "«сам додумался» = your OWN internal thought (you arrived at it yourself) — "
      "NOT a conversation: it was never discussed, the interlocutor hasn't seen it"),
+    (("незакрытое",),
+     "«незакрытое» = your UNFINISHED business (a goal/task you'll return to) — "
+     "NOT a conversation: the interlocutor didn't say it to you"),
+    (("твоё дело",),
+     "«твоё дело» = your own goal/task (an intention or work) — not the interlocutor's words"),
     (("задело", "тепло"), "«задело/тепло» = it moved you"),
     (("по ощущению давно", "будто недавно"),
      "«по ощущению давно / будто недавно» = felt distance by event-density, "

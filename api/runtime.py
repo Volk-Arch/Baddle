@@ -118,6 +118,7 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         # § Unifying principle move 2: every artifact = core-sample of
         # substrate by construction (см. docs/paradigm.md).
         self.graph.phase_stamper = self._stamp_substrate_context
+        self.graph.embedder = self._embed_node_text
         # Episodic action log — capped flat record of significant-tick
         # actions (phase signature + sync_regime + pattern_health). Sibling
         # of graph; persisted in the bundle. Markov bigrams + episodic K-NN
@@ -1721,6 +1722,17 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             self.loop.state,
             named_state_override=self._smoothed_named_state(),
         )
+
+    def _embed_node_text(self, text: str) -> list[float] | None:
+        """Embedder for graph auto-embed (wired в ActionGraph.embedder).
+        Gives every node born without an explicit embedding a semantic
+        address — goals/tasks join the scout pool + RAG by construction.
+        Best-effort: returns None on encode failure (node stays addressless,
+        same as before this hook existed)."""
+        try:
+            return self.text_encoder.encode(text).tolist()
+        except Exception:
+            return None
 
     def _stamp_substrate_context(self) -> dict:
         """Substrate stamp for graph auto-stamper (wired в ActionGraph.

@@ -36,6 +36,7 @@ import numpy as np  # noqa: E402
 from core.phase_memory import phase_proximity  # noqa: E402
 from process.search_memory import felt_resonance_weights  # noqa: E402
 from api.runtime import Runtime  # noqa: E402
+from api.runtime_affect import _DAYDREAM_AFFECT_GAIN  # noqa: E402
 
 
 def main():
@@ -65,7 +66,12 @@ def main():
     body_after = np.asarray(rt.loop.state.body, dtype=float)
     cort_after = rt._cortical_channels[ps:pe]
     felt_moved = float(np.abs(body_after[:3] - body_before[:3]).sum()) > 1e-6
-    mood_set = rt.loop._pending_felt_valence == 0.8
+    # A recalled feeling is re-evoked at REDUCED gain — «the echo, not the event»
+    # (6c05c3b): wandering only COLOURS the mood, so a walk through charged
+    # memories doesn't re-live each one and run away into rumination. Assert the
+    # echo IS proportional to the memory's valence AND fainter than the lived 0.8.
+    pending = rt.loop._pending_felt_valence
+    mood_set = abs(pending - _DAYDREAM_AFFECT_GAIN * 0.8) < 1e-6 and pending < 0.8
     semantic_moved = float(np.abs(cort_after - cort_before).sum()) > 1e-6
 
     # let the felt update consume the pending valence so the signature reflects it
@@ -81,7 +87,8 @@ def main():
     present = rt._user_present()
 
     print("1. drift moves felt (body) :", "PASS" if felt_moved else "FAIL")
-    print("   drift re-evokes mood     :", "PASS" if mood_set else "FAIL")
+    print(f"   drift re-evokes mood     :", "PASS" if mood_set else "FAIL",
+          f"(echo {pending:+.3f} = {_DAYDREAM_AFFECT_GAIN}x0.8, fainter than lived)")
     print("   drift moves semantic     :", "PASS" if semantic_moved else "FAIL")
     print(f"2. proximity to A's neighbour {prox_neighbour_before:+.3f} -> "
           f"{prox_neighbour_after:+.3f}")

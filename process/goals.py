@@ -56,9 +56,18 @@ DEFAULT_COMPLETION_DELTA = {
     "agency": 0.65,
 }
 
-# Default Beta prior — weakly confident (mean 0.5, low evidence weight).
-DEFAULT_ALPHA = 2.0
-DEFAULT_BETA = 2.0
+# A fresh goal is an OPEN LOOP — seed its node Beta at the frontier (1, 1):
+# mean 0.5, MAXIMUM posterior variance. `_node_uncertainty` reads that variance
+# as the Zeigarnik charge, so an open intention pulls reactivation as hard as an
+# un-settled thought; a terminal outcome grows evidence and discharges it.
+DEFAULT_ALPHA = 1.0
+DEFAULT_BETA = 1.0
+
+# Evidence a TERMINAL outcome (oneshot completion / miss) carries — a decisive
+# resolution, worth more than one incremental observation, so the loop settles
+# (variance ↓ → discharge) rather than nudging. Recurring instances / constraint
+# violations stay incremental (+1) — the loop stays active, mildly charged.
+LOOP_CLOSE_STRENGTH = 3.0
 
 # Observation variance for posterior update — moderate signal strength.
 POSTERIOR_OBS_VAR = 0.5
@@ -191,8 +200,6 @@ def add_goal(
         "status": "active",
         "kind": kind,
         "origin": origin,
-        "alpha": float(alpha),
-        "beta": float(beta),
         "deadline_ts": deadline_ts,
         "completion_delta": completion_delta or dict(DEFAULT_COMPLETION_DELTA),
         "done_ts": None,
@@ -212,7 +219,15 @@ def add_goal(
         extras["polarity"] = polarity or "avoid"
         extras["violation_count"] = 0
         extras["last_violation_ts"] = None
-    return graph.add_node(text, node_type="goal", topic="goal", extras=extras)
+    gid = graph.add_node(text, node_type="goal", topic="goal", extras=extras)
+    # Seed the open-loop charge on the NODE's Beta (the loop's resolution belief
+    # lives here now — the old extras-Beta dup is gone). Frontier (alpha, beta)
+    # = max variance until a terminal outcome resolves it.
+    node = graph.get_node(gid)
+    if node is not None:
+        node.alpha, node.beta = float(alpha), float(beta)
+        node.confidence = round(node.alpha / (node.alpha + node.beta), 3)
+    return gid
 
 
 def list_goals(
@@ -269,7 +284,10 @@ def complete_goal(
         return False
     rpe = 1.0 - goal_belief(n)["mean"]   # completion surprise vs the prior belief
     n.extras["outcome_rpe"] = rpe        # recorded fact — felt/diary read it
-    n.extras["alpha"] = float(n.extras.get("alpha", DEFAULT_ALPHA)) + 1.0
+    # Close the loop — a decisive resolution settles the node Beta toward success
+    # (variance ↓ → Zeigarnik discharge: it stops pulling reactivation). Same
+    # primitive a thought uses on convergence.
+    graph.bayes_update(goal_id, supports=True, strength=LOOP_CLOSE_STRENGTH)
     n.extras["status"] = "done"
     n.extras["done_ts"] = _now_iso()
     # Phase 3e — record the realized per-contour Power cost. Observable
@@ -310,8 +328,11 @@ def record_instance(
     n.extras["outcome_rpe"] = rpe
     n.extras["instance_count"] = int(n.extras.get("instance_count", 0)) + 1
     n.extras["last_instance_ts"] = _now_iso()
-    # α += 1 — habit kept reinforces baddle's «user follows through» belief.
-    n.extras["alpha"] = float(n.extras.get("alpha", DEFAULT_ALPHA)) + 1.0
+    # +1 incremental — a habit kept is ONE observation toward «user follows
+    # through»; the recurring loop stays active, so it stays mildly charged
+    # (a young habit nags more than an established one — variance falls as
+    # instances accumulate). Not a terminal close.
+    graph.bayes_update(goal_id, supports=True, strength=1.0)
     _apply_substrate_delta(
         substrate, n.extras.get("completion_delta") or {}, rpe=rpe,
     )
@@ -342,8 +363,9 @@ def record_violation(
     n.extras["outcome_rpe"] = rpe
     n.extras["violation_count"] = int(n.extras.get("violation_count", 0)) + 1
     n.extras["last_violation_ts"] = _now_iso()
-    # β += 1 — violation erodes baddle's «boundary held» belief.
-    n.extras["beta"] = float(n.extras.get("beta", DEFAULT_BETA)) + 1.0
+    # +1 incremental — a violation is ONE observation against «boundary held»;
+    # the constraint loop stays active (it persists), so it stays charged.
+    graph.bayes_update(goal_id, supports=False, strength=1.0)
     _apply_substrate_delta(
         substrate, n.extras.get("completion_delta") or {}, rpe=rpe,
     )
@@ -372,7 +394,9 @@ def miss_goal(
         return False
     rpe = -goal_belief(n)["mean"]   # miss = failure (outcome 0) vs the prior belief
     n.extras["outcome_rpe"] = rpe
-    n.extras["beta"] = float(n.extras.get("beta", DEFAULT_BETA)) + 1.0
+    # A miss closes the loop too — resolved negatively. Settle the node Beta
+    # toward failure (variance ↓ → discharge; mean ↓ records the outcome).
+    graph.bayes_update(goal_id, supports=False, strength=LOOP_CLOSE_STRENGTH)
     n.extras["status"] = "missed"
     n.extras["missed_ts"] = _now_iso()
     _apply_substrate_delta(
@@ -418,10 +442,14 @@ def check_deadlines(
 
 
 def goal_belief(goal_node: Node) -> dict:
-    """Predictive confidence Mean + 95% CI from Beta(α, β)."""
+    """Resolution belief Mean + 95% CI from the node's Beta(α, β) — one belief,
+    two readings: mean = P(positive resolution) for the UI, variance = the
+    open-loop Zeigarnik charge for reactivation (`_node_uncertainty`). The old
+    extras-Beta dup was the same quantity stored off to the side, dead to
+    cognition — folded onto the node."""
     import math
-    a = float(goal_node.extras.get("alpha", DEFAULT_ALPHA))
-    b = float(goal_node.extras.get("beta", DEFAULT_BETA))
+    a = float(goal_node.alpha)
+    b = float(goal_node.beta)
     total = a + b
     mean = a / total if total > 0 else 0.5
     var = (a * b) / ((total ** 2) * (total + 1)) if total > 1 else 0.25

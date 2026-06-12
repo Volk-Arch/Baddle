@@ -243,6 +243,7 @@ class PersistenceMixin:
         )
         self.graph = ActionGraph()
         self.graph.phase_stamper = self._stamp_substrate_context
+        self.graph.embedder = self._embed_node_text
         self.action_log = ActionLog()
         self.category_calibration = CategoryCalibration()
         self.category_readiness = CategoryReadiness()
