@@ -910,11 +910,11 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         for _ in range(n):
             # Timewaves track wall-clock EVERY tick — they ARE the real
             # circadian/ultradian/infradian rhythm, so the substrate's sense of
-            # time stays true continuously. (Was every 100 ticks: the in-tick
-            # step advances at 0.25× realtime, so t_seconds drifted then SNAPPED
-            # back at each resync — a sawtooth most visible on the shortest,
-            # ultradian, carrier. No-op when sync_to_now is off — tests advance
-            # time via step().)
+            # time stays true continuously. Since the dt-fix (2026-06-12) the
+            # in-tick body/chem step also runs at 1× realtime (dt = the real tick
+            # interval), so this resync no longer corrects a 0.25× drift — it just
+            # keeps the carriers phase-true. No-op when sync_to_now is off (tests
+            # advance time via step()).
             try:
                 self.substrate.timewaves.resync_to_wall_clock()
             except Exception:
@@ -1059,7 +1059,10 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                 self._apply_cortical_tone()
             except Exception:
                 pass
-            result = self.loop.tick(dt=0.05)
+            # dt = the REAL tick interval so model time = wall-clock time (one clock
+            # with the timewaves, which already resync to the wall). gamma/sigma are
+            # calibrated for this in MainLoop.__init__ (per-real-second invariants).
+            result = self.loop.tick(dt=self.tick_interval_seconds)
 
             # Divergence → force convergence (anti-attractor escape now rides the
             # substrate's own dynamics — locus_coeruleus hub-reset on self-RPE +

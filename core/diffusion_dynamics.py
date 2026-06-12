@@ -56,7 +56,12 @@ _N_AUX = len(AUX_AXES)    # 3
 # rather than duplicate the numbers (single source of truth).
 DEFAULT_BASELINE_CHEM = np.full(_N_CHEM, 0.5)
 DEFAULT_BASELINE_AUX = np.zeros(_N_AUX)
-DEFAULT_GAMMA: float = 0.5  # mean-reversion rate (model-time τ ≈ 2 s)
+# Mean-reversion rate, calibrated for dt = the real tick interval (0.2s @ 5Hz) so
+# model time = wall-clock. Real-time τ = 1/(gamma·dt·tick_hz) = 1/(0.125·0.2·5) ≈ 8 s
+# (unchanged from the old gamma=0.5 at dt=0.05 — same real τ, the dt-fix only made
+# body/chem run in real seconds instead of 0.25× realtime). Shared by phase_space's
+# gradient-field viz so the picture matches the live substrate.
+DEFAULT_GAMMA: float = 0.125
 
 # Back-compat aliases (private names existed pre-refactor)
 _DEFAULT_BASELINE_CHEM = DEFAULT_BASELINE_CHEM

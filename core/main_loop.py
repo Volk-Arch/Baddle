@@ -51,8 +51,15 @@ class MainLoop:
         substrate: Substrate,
         state: StateVector | None = None,
         sensor_stream: SensorStream | None = None,
-        gamma: float = 0.5,
-        sigma_amp: float = 0.02,
+        # Calibrated for dt = the REAL tick interval (default 0.2s = 5Hz), so model
+        # time = wall-clock time (the substrate lives in real seconds, like its
+        # timewaves). Per-real-second invariants, tick-rate independent because
+        # dt = 1/tick_hz: chem reversion = gamma·dt·tick_hz = 0.125/s; noise variance
+        # = sigma²·dt·tick_hz = 0.01²/s. Were gamma=0.5/sigma=0.02 at dt=0.05, which
+        # ran the body/chem SDE at 0.25× realtime (hr 0.32Hz not 1.3Hz) while
+        # timewaves resync'd to the wall — two clocks. Now one. (2026-06-12)
+        gamma: float = 0.125,
+        sigma_amp: float = 0.01,
         sigma_phase: float = 0.0,
         enable_hrv_path_a: bool = False,
         hrv_window_rrs: int = 100,
@@ -110,7 +117,7 @@ class MainLoop:
 
     def tick(
         self,
-        dt: float = 0.05,
+        dt: float = 0.2,   # the real tick interval (5Hz wall) → model time = real time
         rng: np.random.Generator | None = None,
     ) -> dict:
         """One tick. Returns dict с keys: ts, tick, state, events."""
@@ -497,7 +504,7 @@ class MainLoop:
     def run_steps(
         self,
         n: int,
-        dt: float = 0.05,
+        dt: float = 0.2,
         rng: np.random.Generator | None = None,
     ) -> list[dict]:
         """Run N ticks; return list of tick results."""
