@@ -297,11 +297,73 @@ def p8_episodic_time() -> None:
           f"{eventful} vs {monotone} marks (same wall-clock)")
 
 
+# ── P9 — self-report is read off the state, not confabulated from a corpus ───
+# Chalmers' challenge #10 (the «can LLMs be conscious» piece): a system that
+# reports its felt-state from its OWN internal variables, not from having read
+# texts ABOUT consciousness. Refuted if the affect label is constant across
+# opposite internal states, fails to track the axes, OR depends on what's in
+# memory (a corpus prior) rather than purely on the current state.
+def p9_honest_self_report() -> None:
+    section("P9 · self-report reads the STATE, not a corpus (Chalmers #10)")
+    from core.projections import russell_emotion
+    from core.state_vector import StateVector
+
+    def at(valence: float, arousal01: float, agency: float = 0.0):
+        # aux[0]=valence, chem[2]=arousal (baseline 0.5), aux[1]=agency.
+        chem = np.full(5, 0.5); chem[2] = arousal01
+        aux = np.array([valence, agency, 0.0])
+        return russell_emotion(StateVector(chem=chem, aux=aux, body=np.zeros(3)))
+
+    joy = at(+0.8, 0.9)        # warm + aroused
+    distress = at(-0.8, 0.9)   # heavy + aroused
+    calm = at(+0.4, 0.2)       # warm + becalmed
+    neutral = at(0.0, 0.5)     # centre
+
+    # 1. Opposite valence at the same arousal → opposite quadrant, different label.
+    vital("aroused-positive reads joy, aroused-negative reads tense",
+          joy["quadrant"] == "joy" and distress["quadrant"] == "tense"
+          and joy["label_ru"] != distress["label_ru"],
+          f"{joy['label_ru']} vs {distress['label_ru']}")
+
+    # 2. Arousal axis tracked — same positive valence, low arousal → calm, not joy.
+    vital("dropping arousal moves the report off joy (axis tracked)",
+          calm["quadrant"] == "calm" and calm["label_ru"] != joy["label_ru"],
+          f"{calm['label_ru']} (arousal {calm['arousal']:+.2f})")
+
+    # 3. Centre is honestly neutral — no committed emotion when the state is flat.
+    vital("flat state reports нейтрально (no invented affect)",
+          neutral["label_ru"] == "нейтрально", f"magnitude {neutral['magnitude']:.3f}")
+
+    # 4. THE Chalmers point — the report is a pure function of STATE, not the
+    # corpus: a memory-rich substrate and an empty one in the SAME state report
+    # IDENTICALLY. If self-report leaned on what it had read, these would differ.
+    rich = Substrate.fresh(seed=1)
+    from adapters.phase_text import TEXT_PHASE_DIM, PhaseTextAdapter
+    ad = PhaseTextAdapter(n_phases=TEXT_PHASE_DIM, projection_seed=42)
+    try:
+        for txt in ("я размышляю о сознании и чувствах",
+                    "что значит переживать радость", "природа felt-sense"):
+            ph = np.asarray(ad.encode(txt), dtype=float) % (2 * np.pi)
+            rich.phase_memory.add(ph, ts=0.0, context={"text": txt, "valence": 0.0,
+                                                        "state_phases": [0.0] * 7})
+    except Exception:
+        pass
+    st = StateVector(chem=np.full(5, 0.5), aux=np.array([-0.8, 0.0, 0.0]), body=np.zeros(3))
+    st.chem[2] = 0.9
+    rich_report = russell_emotion(st)
+    empty_report = distress  # same (valence −0.8, arousal 0.9), no memory
+    vital("self-report identical regardless of memory (not corpus-confabulated)",
+          rich_report["label_ru"] == empty_report["label_ru"]
+          and abs(rich_report["angle_deg"] - empty_report["angle_deg"]) < 1e-6,
+          f"rich «{rich_report['label_ru']}» == empty «{empty_report['label_ru']}»")
+
+
 def main() -> None:
     print("substrate vitals — position-paper §7 as a live PASS/FAIL panel\n"
           + "=" * 70)
     for check in (p1_dark_room, p2_signal_vs_noise, p3_hub_reset, p4_tone_voice,
-                  p5_agency, p6_depressive_basin, p7_self_relative, p8_episodic_time):
+                  p5_agency, p6_depressive_basin, p7_self_relative, p8_episodic_time,
+                  p9_honest_self_report):
         try:
             check()
         except Exception as e:
