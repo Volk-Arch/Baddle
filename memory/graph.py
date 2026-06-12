@@ -16,6 +16,7 @@ import json
 import math
 import os
 import tempfile
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -199,6 +200,14 @@ class ActionGraph:
     # scout seed pool and RAG retrieval both gate on `embedding is not None`.
     # Returns list[float] | None.
     embedder: Any = None  # Callable[[str], list[float]] | None
+    # Write lock — the auto-tick daemon (scout/REM add_node) and Flask request
+    # handlers (chat/goals/tasks add_node) hit ONE shared graph from different
+    # threads. `new_id = len(nodes)` + `append` is not atomic under the GIL, so a
+    # concurrent add interleaves → two nodes get the same id AND node.id drifts
+    # from its list index, breaking get_node(id) (indexes by position). The lock
+    # makes id-assignment + append atomic. compare/repr off so dataclass eq +
+    # to_dict don't touch it (Lock isn't serialisable).
+    _lock: Any = field(default_factory=threading.Lock, compare=False, repr=False)
 
     # ── CRUD ─────────────────────────────────────────────────────────────
 
@@ -223,7 +232,6 @@ class ActionGraph:
         с creation-time signature. If `phase_stamper` is set on the graph,
         автоматически applied тоже (caller-passed values override).
         """
-        new_id = len(self.nodes)
         alpha, beta = confidence_to_alpha_beta(confidence)
         # Auto-embed — a node born without an explicit embedding still gets a
         # semantic address (goals/tasks become first-class associative-memory
@@ -253,14 +261,20 @@ class ActionGraph:
                 merged_extras["phases_at_creation"] = arr.tolist()
                 if phases_ts is not None:
                     merged_extras["phases_ts"] = float(phases_ts)
-        node = Node(
-            id=new_id, text=text, type=node_type,
-            confidence=round(confidence, 2), alpha=alpha, beta=beta,
-            embedding=embedding, topic=topic,
-            scope=scope, expires_at=expires_at,
-            extras=merged_extras,
-        )
-        self.nodes.append(node)
+        # Atomic id-assignment + append — the auto-tick daemon and request
+        # threads share this graph; new_id + append must not interleave (else
+        # duplicate ids + id≠index). Embedding/stamp above ran outside the lock
+        # (they may be slow — don't block the other thread on an encode call).
+        with self._lock:
+            new_id = len(self.nodes)
+            node = Node(
+                id=new_id, text=text, type=node_type,
+                confidence=round(confidence, 2), alpha=alpha, beta=beta,
+                embedding=embedding, topic=topic,
+                scope=scope, expires_at=expires_at,
+                extras=merged_extras,
+            )
+            self.nodes.append(node)
         return new_id
 
     def get_node(self, idx: int) -> Node | None:
