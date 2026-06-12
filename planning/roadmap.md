@@ -37,23 +37,6 @@ modules. The shape:
 ## Tactical candidates
 Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
 
-- [x] **Q-factor оживить** (2026-06-11, `037ec0f`…`39f4006`) — q ≡ 0 in vivo
-  починен: (а) когерентность = body-only (таймвейвы — wall-clock углы,
-  несоизмеримы), (б) precision = mean по ВСЕМУ банку chem+aux (не gain-only;
-  прожитые ядра сидят на valence/agency). Корпус Q 0→медиана 0.006 (жив, растёт
-  с исходами). Бонусом: 👍/👎-путь удалён, диалог-промах стал третьим источником
-  ядер, surprise-чипы стали substrate-relative (магия 0.25/0.2/0.45 удалена —
-  вердикт от своего распределения). vitals 24/24, clinical 10/10.
-
-- [x] **Burnout-доминирование / быстрый фокус→выгорание** (2026-06-12, `9a10585`) —
-  корень: self-prediction RPE возбуждал LC на собственном тепловом шуме denoising
-  (NE std 0.29 vs 0.02 у всех осей, 20% idle-тиков без ввода → random-walk до
-  потолка → overload/burnout в покое). Фикс: self-PE = только измерение (не
-  возбуждает LC; arousal только от внешних dialog/task/prospective) + focus
-  `near(ACh,0.4)→hi`. idle overload45%→flow64%/focus33%/0 burnout, NE std→0.018.
-  Гейт `scripts/arousal_probe.py` 5/5. ⊙ остаточно: ярлык колеблется flow↔focus
-  (соседи на NE=0.66) — не тревожно, но если раздражает = гистерезис/EMA-задача.
-
 - [ ] **Перевод** — Перевести все термины на профессиональный английский, промпты и интерфейс смена языка
 
 - [ ] **English speech + text** (Igor 2026-06-10, list #7) — растёт из «Перевод»:
