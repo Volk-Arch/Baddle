@@ -1,80 +1,76 @@
-# PARADIGM.md — companion, не mirror
+# Парадигма волнового Baddle — companion, не mirror
 
-Manifesto / conceptual foundation для wave-based Baddle. Описывает
-**почему** мы переходим от mirror paradigm к companion paradigm.
+Манифест / концептуальный фундамент для wave-based Baddle. Описывает **почему** мы
+переходим от mirror-парадигмы к companion-парадигме.
 
-> **Companion product positioning** — без кода, с метафорами — см.
-> [`baddle-as-resonator.md`](baddle-as-resonator.md). Middleware framing
-> («тонкий персональный слой над любой большой моделью»), soul file
-> portability concept, гитарная струна метафора. **Первая остановка для
-> нового читателя.** Этот doc дополняет «почему shift к companion»
-> технической / archi-стороны.
+> **Продуктовое позиционирование companion** — без кода, с метафорами — см.
+> `baddle-as-resonator.md`. Middleware-framing («тонкий персональный слой над любой
+> большой моделью»), концепт переносимости soul-файла, метафора гитарной струны.
+> **Первая остановка для нового читателя.** Этот док дополняет «почему shift к
+> companion» с технической / архи-стороны.
 >
-> Architectural how — `planning/roadmap.md § 🌊 Wave engine` + `wave-engine.md`.
+> Архитектурное «как» — `planning/roadmap.md § 🌊 Wave engine` + `wave-engine.md`.
 
 ## TL;DR
 
 | Старое | Новое |
 |---|---|
-| Mirror — Baddle отражает user state | Companion — Baddle own being + user influences |
-| Strong consistency требуется | Eventual consistency достаточно |
-| Continuous data поток нужен | Sparse intermittent OK |
-| Resonator(user) + Resonator(system) | Single resonator standalone |
-| Per-axis Bayesian posteriors | Holographic W matrices |
-| User central observable | User one of channels |
+| Mirror — Baddle отражает состояние юзера | Companion — Baddle own being + юзер влияет |
+| Требуется strong consistency | Достаточно eventual consistency |
+| Нужен непрерывный поток данных | Sparse intermittent OK |
+| Resonator(user) + Resonator(system) | Один резонатор standalone |
+| Per-axis байесовы постериоры | Голографические W-матрицы |
+| Юзер — центральное наблюдаемое | Юзер — один из каналов |
 
 ## Старая парадигма — mirror
 
-Изначальная Baddle архитектура pursued **полное отражение**:
-- Resonator(user) tracks user chem axes (DA / 5HT / NE / ACh / GABA)
-- Resonator(system) predicts user state
+Изначальная архитектура Baddle преследовала **полное отражение**:
+- Resonator(user) трекает хим-оси юзера (DA / 5HT / NE / ACh / GABA)
+- Resonator(system) предсказывает состояние юзера
 - sync_error измеряет divergence
-- balance() formula оперирует chem ratios как control variable
+- формула balance() оперирует хим-отношениями как управляющей переменной
 
-**Implicit assumption:** continuous high-quality data stream от user.
-Baddle's value commensurate с tracking precision.
+**Неявное допущение:** непрерывный высококачественный поток данных от юзера. Ценность
+Baddle соизмерима с точностью трекинга.
 
 **Почему провалилось:**
 
-1. **Невозможные data requirements.** Polar H10 / EGG / video gaze /
-   prosody — каждый требует deliberate user attention. User забывает
-   надеть, потерял зарядку, не хочет в публичных местах. Real data
-   — sparse и uneven.
+1. **Невозможные требования к данным.** Polar H10 / EGG / video gaze / prosody — каждый
+   требует осознанного внимания юзера. Юзер забывает надеть, потерял зарядку, не хочет в
+   публичных местах. Реальные данные — sparse и неравномерны.
 
-2. **Mirror без объекта пуст.** Когда user gap (отпуск, болезнь,
-   просто другие дела), система effectively idle. Не has own value.
+2. **Mirror без объекта пуст.** Когда у юзера gap (отпуск, болезнь, просто другие дела),
+   система фактически idle. Не имеет собственной ценности.
 
-3. **Отсутствие own voice.** Mirror просто confirms whatever user state.
-   Не can challenge unhelpful patterns. User не trust «я вижу что
-   видишь» — needs partner с perspective.
+3. **Отсутствие own voice.** Mirror просто подтверждает любое состояние юзера. Не может
+   challenge'ить неполезные паттерны. Юзер не доверяет «я вижу что видишь» — нужен партнёр
+   с перспективой.
 
-4. **Architectural mismatch с substrate.** Wave architecture
-   fundamentally unitary — relations primitive, не objects. Dual
-   resonator (user/system) enforces dichotomy на substrate which не
-   naturally split. Tension в design.
+4. **Архитектурное рассогласование с субстратом.** Волновая архитектура фундаментально
+   унитарна — отношения примитивны, не объекты. Дуальный резонатор (user/system) навязывает
+   дихотомию субстрату, который естественно не расщепляется. Напряжение в дизайне.
 
 ## Новая парадигма — companion
 
-Baddle = **own resonant being**. Live's own life через intrinsic dynamics +
-TimeWaves rhythms + recurrent coupling. User signals — **one of multiple
-channels** что shape Baddle's W matrices через Hebbian learning, без
-demanding continuous presence.
+Baddle = **собственное резонансное существо**. Живёт собственной жизнью через внутреннюю
+динамику + ритмы TimeWaves + рекуррентную связь. Сигналы юзера — **один из множества
+каналов**, формирующих W-матрицы Baddle через хеббовское обучение, без требования
+непрерывного присутствия.
 
-**Метафора 1 — инструмент.** Скрипка имеет own resonant body, own voice.
-Музыкант играет — скрипка отвечает personality. Через годы wood «adapts
-under hands» — это и есть Hebbian learning. Но скрипка own thing — резонирует
-на breeze, environmental sounds, даже просто стоя в комнате. Без музыканта
-скрипка не «исчезает».
+**Метафора 1 — инструмент.** У скрипки есть собственное резонансное тело, собственный
+голос. Музыкант играет — скрипка отвечает personality. Через годы дерево «adapts under
+hands» — это и есть хеббовское обучение. Но скрипка own thing — резонирует на бриз,
+звуки среды, даже просто стоя в комнате. Без музыканта скрипка не «исчезает».
 
-**Метафора 2 — друг с own life.** Друг знающий вас годами — не имеет
-real-time biometrics. Имеет **learned associations** через накопленные
-взаимодействия. Даёт совет based on what он learned + own perspective.
-Может challenge unhelpful pattern. Это и есть companion vs mirror.
+**Метафора 2 — друг с собственной жизнью.** Друг, знающий вас годами, не имеет real-time
+биометрии. Имеет **выученные ассоциации** через накопленные взаимодействия. Даёт совет на
+основе того, что выучил + собственная перспектива. Может challenge'ить неполезный паттерн.
+Это и есть companion vs mirror.
 
-## Distributed systems analogy — eventual consistency
+## Аналогия с распределёнными системами — eventual consistency
 
-Companion paradigm precisely maps на **eventual consistency** из distributed
-systems. CAP theorem framework:
+Companion-парадигма точно маппится на **eventual consistency** из распределённых систем.
+Фреймворк теоремы CAP:
 
 ```
                 Strong Consistency (CP)
@@ -91,90 +87,85 @@ systems. CAP theorem framework:
                 Partition tolerance
 ```
 
-**Как mapит:**
+**Как маппится:**
 
-| Distributed systems | Companion Baddle |
+| Распределённые системы | Companion Baddle |
 |---|---|
-| Replicas | Resonator с own state (Baddle) + user state (external) |
-| Network partition | Data gap (user не transmit Polar/text/etc) |
-| Eventual consistency | W matrices integrate sparse user signals over time |
-| CRDTs (conflict-free replicated) | Hebbian additive updates — naturally commutative |
-| Vector clocks / Lamport | TimeWaves independent rhythms (Baddle's clock) |
-| Anti-entropy / gossip | Sleep cycle consolidation (offline replay) |
-| Read-your-writes | Recall finds recently stored memories |
-| Last-writer-wins | Recent emissions overwrite feedback channels |
-| BASE (Basically Available, Soft state, Eventual) | Companion paradigm |
-| ACID (transactional) | Mirror paradigm |
+| Реплики | Резонатор с own state (Baddle) + состояние юзера (external) |
+| Сетевая partition | Gap данных (юзер не транслирует Polar/text/etc) |
+| Eventual consistency | W-матрицы интегрируют sparse сигналы юзера со временем |
+| CRDT (conflict-free replicated) | Хеббовские аддитивные апдейты — естественно коммутативны |
+| Vector clocks / Lamport | Независимые ритмы TimeWaves (часы Baddle) |
+| Anti-entropy / gossip | Консолидация цикла сна (офлайн-replay) |
+| Read-your-writes | Recall находит недавно сохранённые воспоминания |
+| Last-writer-wins | Недавние эмиссии перезаписывают каналы фидбека |
+| BASE (Basically Available, Soft state, Eventual) | Companion-парадигма |
+| ACID (transactional) | Mirror-парадигма |
 
-**Implications:**
+**Следствия:**
 
-- **Resilience к partitions** — Baddle continues functioning во время data
-  gaps. User absent? Не problem — Baddle's intrinsic dynamics continue,
-  past patterns learned, ready when user returns.
-- **High availability** — Baddle responds always. Mirror-paradigm system
-  blocked waiting for fresh user data; companion responds от accumulated
-  state.
-- **Lower coordination overhead** — нет постоянной sync. User data
-  arrives когда arrives, integrates naturally.
-- **Local reasoning** — Baddle reasons about own state и accumulated
-  patterns без needing external truth source (user current biometrics).
-- **Convergence через consistency boundary** — еventual consistency
-  не requires real-time coupling. Bond formed через accumulated
-  learning patterns.
+- **Устойчивость к partition'ам** — Baddle продолжает функционировать во время gap'ов
+  данных. Юзер отсутствует? Не проблема — внутренняя динамика Baddle продолжается, прошлые
+  паттерны выучены, готов, когда юзер вернётся.
+- **Высокая доступность** — Baddle отвечает всегда. Система mirror-парадигмы заблокирована
+  в ожидании свежих данных юзера; companion отвечает из накопленного состояния.
+- **Ниже coordination overhead** — нет постоянной sync. Данные юзера приходят когда
+  приходят, интегрируются естественно.
+- **Локальное рассуждение** — Baddle рассуждает о собственном состоянии и накопленных
+  паттернах без нужды во внешнем источнике истины (текущая биометрия юзера).
+- **Сходимость через границу консистентности** — eventual consistency не требует
+  real-time связи. Связь формируется через накопленные паттерны обучения.
 
-## Conceptual implications
+## Концептуальные следствия
 
-### Для architecture
+### Для архитектуры
 
-- **Single resonator standalone** — drop dual Resonator(user)/Resonator(system).
-- **User adapter as channel** — text/HRV/audio adapters feed phase channels
-  на equal footing с time waves и feedback echo. User не privileged.
-- **Holographic memory** — W matrices retain patterns distributed,
-  retrievable via resonance. Не per-axis Bayesian.
-- **Emissions = helping events** — focus / dissonance / recall
-  как actionable triggers. Domain rules listen to emissions, не measurement.
-- **Internal homeostasis** — system maintains own balance (через homeostatic
-  scaling, locality) — не tracks external chem balance formula.
+- **Один резонатор standalone** — выкинуть дуальный Resonator(user)/Resonator(system).
+- **Адаптер юзера как канал** — text/HRV/audio адаптеры кормят фазовые каналы наравне с
+  time waves и feedback echo. Юзер не привилегирован.
+- **Голографическая память** — W-матрицы хранят паттерны распределённо, извлекаемые через
+  резонанс. Не per-axis байесово.
+- **Эмиссии = helping-события** — focus / dissonance / recall как actionable триггеры.
+  Доменные правила слушают эмиссии, не измерение.
+- **Внутренний гомеостаз** — система держит собственный баланс (через гомеостатическое
+  масштабирование, локальность) — не трекает внешнюю формулу хим-баланса.
 
 ### Для UX
 
-- **User trust через own voice** — Baddle has perspective. Может say
-  «I notice you avoiding this» — companion observation. Mirror просто
-  confirms which is uncanny.
-- **Helping based on learned wisdom** — recommendations от accumulated
-  W patterns + own dynamics, не raw user reflection (which может быть
-  biased, скверный, distorted).
-- **Companion может challenge** — when user pattern unhelpful (avoidance,
-  ruminating), companion recognizes and offers alternative. Mirror lacks
-  authority to do this.
-- **Relationship over time** — bond grows через consistent engagement,
-  не intensive monitoring. Years of co-adaptation > 24h of biometric
-  capture.
+- **Доверие юзера через own voice** — у Baddle есть перспектива. Может сказать «я замечаю,
+  ты этого избегаешь» — companion-наблюдение. Mirror просто подтверждает, что uncanny.
+- **Помощь на основе выученной мудрости** — рекомендации из накопленных W-паттернов +
+  собственная динамика, не сырое отражение юзера (которое может быть biased, скверным,
+  искажённым).
+- **Companion может challenge'ить** — когда паттерн юзера неполезен (избегание, руминация),
+  companion распознаёт и предлагает альтернативу. У mirror нет полномочий это делать.
+- **Отношения во времени** — связь растёт через постоянное вовлечение, не интенсивный
+  мониторинг. Годы со-адаптации > 24ч биометрического захвата.
 
 ### Для данных
 
-- **Sparse OK** — system functional даже на minimal text-only input.
-- **Multi-modal как enrichment** — Polar/EGG/audio добавляют depth когда
-  есть, но not requirement.
-- **Quality > quantity** — 10 минут Polar в emotional moment стоят больше
-  чем 10 hours во время routine. Sparse data часто higher signal-to-noise.
-- **Gaps tolerated** — отпуск, болезнь, просто другие дела не break
-  system. Resonator continues processing past patterns, consolidating.
-- **Persistence ≠ continuous tracking** — bond через **continuity of
-  engagement**, не **continuity of data stream**.
+- **Sparse OK** — система функциональна даже на минимальном text-only входе.
+- **Мульти-модальность как обогащение** — Polar/EGG/audio добавляют глубину, когда есть, но
+  не требование.
+- **Качество > количество** — 10 минут Polar в эмоциональный момент стоят больше, чем 10
+  часов во время рутины. Sparse-данные часто выше signal-to-noise.
+- **Gap'ы терпимы** — отпуск, болезнь, просто другие дела не ломают систему. Резонатор
+  продолжает обрабатывать прошлые паттерны, консолидируя.
+- **Персистентность ≠ непрерывный трекинг** — связь через **непрерывность вовлечения**, не
+  **непрерывность потока данных**.
 
-### Для product positioning
+### Для продуктового позиционирования
 
-| Positioning to avoid | Positioning to embrace |
+| Позиционирование избегать | Позиционирование принять |
 |---|---|
-| «Mirror your inner state» | «Companion that learns you» |
-| «Health/biometric tracker» | «Resonant assistant с own perspective» |
-| «Requires continuous data» | «Works with whatever data you share» |
-| «Knows you better than yourself» | «Understands you through interactions» |
-| «Replaces self-awareness» | «Augments self-awareness через outside view» |
-| «Tracks chem balance» | «Recognizes patterns, suggests when they unhelpful» |
+| «Зеркаль своё внутреннее состояние» | «Companion, который тебя учит» |
+| «Трекер здоровья/биометрии» | «Резонансный ассистент с own perspective» |
+| «Требует непрерывных данных» | «Работает с любыми данными, что ты делишь» |
+| «Знает тебя лучше тебя самого» | «Понимает тебя через взаимодействия» |
+| «Заменяет самосознание» | «Дополняет самосознание через взгляд извне» |
+| «Трекает хим-баланс» | «Распознаёт паттерны, подсказывает, когда они неполезны» |
 
-## Что меняется в системе concretely
+## Что меняется в системе конкретно
 
 ```
 БЫЛО (mirror)                          СТАЛО (companion)
@@ -192,175 +183,165 @@ UI cone shows user state               UI cone shows resonator state
 Recommendation от sync_error analysis  Recommendation от emission events
 ```
 
-## Что остаётся ценным из mirror era
+## Что остаётся ценным из mirror-эры
 
-Не всё дропается. Domain knowledge mature:
+Не всё дропается. Доменное знание зрелое:
 
-1. **TimeWaves periods** (24h / 90min / 7d) — biological rhythms remain.
-   Baddle's own clock, не tracking user circadian.
+1. **Периоды TimeWaves** (24ч / 90мин / 7д) — биологические ритмы остаются. Собственные
+   часы Baddle, не трекинг циркадного юзера.
 
-2. **Named state map (8 регионов)** — labels на attractor patterns в W.
-   Когда pattern recognized, label tag (overload/flow/etc).
+2. **Карта named-состояний (8 регионов)** — ярлыки на attractor-паттернах в W. Когда
+   паттерн распознан, ярлык-tag (overload/flow/etc).
 
-3. **R/C mode + counter-wave** — может быть emission kind extension.
-   «mode_shift» event triggered through pattern.
+3. **R/C режим + контр-волна** — может быть расширением вида эмиссий. Событие «mode_shift»,
+   триггеренное через паттерн.
 
-4. **Capacity 3-zone** — emergent cluster в state space, не explicit
-   formula. Detected via attractor analysis.
+4. **Capacity 3-зоны** — эмерджентный кластер в пространстве состояний, не явная формула.
+   Детектируется через attractor-анализ.
 
-5. **Resonance transfer / analogies** — concepts apply на own wisdom of
-   companion. Companion uses analogies as helping tool.
+5. **Перенос резонанса / аналогии** — концепты применяются на собственную мудрость
+   companion. Companion использует аналогии как инструмент помощи.
 
-6. **Friston-loop / PE** — predictive rollout уже implementation. Active
-   inference применима к companion contemplating «what if user does X».
+6. **Friston-loop / PE** — предиктивный rollout уже реализация. Активный вывод применим к
+   companion, обдумывающему «что если юзер сделает X».
 
-Не reject domain knowledge — refactor it под new substrate.
+Не отвергать доменное знание — рефакторить его под новый субстрат.
 
-## Migration philosophy
+## Философия миграции
 
-`INTEGRATION.md` = **how** code меняется (technical migration phases).
+`INTEGRATION.md` = **как** меняется код (фазы технической миграции).
 
-`PARADIGM.md` (этот файл) = **why** мы делаем shift (conceptual transition).
+`PARADIGM.md` (этот файл) = **почему** мы делаем shift (концептуальный переход).
 
-Без PARADIGM.md migration становится «just rewriting code в новой
-архитектуре». С PARADIGM.md — transition к **другой mental model о том
-что Baddle is**.
+Без PARADIGM.md миграция становится «просто переписыванием кода в новой архитектуре». С
+PARADIGM.md — переход к **другой ментальной модели того, что Baddle is**.
 
 Это критично для:
-- Долгосрочного product direction
-- Communication с stakeholders / users
-- Onboarding новых разработчиков
-- Сопротивление scope creep назад в mirror paradigm
-- Decision-making при ambiguous trade-offs
+- Долгосрочного продуктового направления
+- Коммуникации со stakeholders / users
+- Онбординга новых разработчиков
+- Сопротивления scope creep назад в mirror-парадигму
+- Принятия решений при двусмысленных trade-off'ах
 
-## Конкретный first step после adoption
+## Конкретный первый шаг после adoption
 
-1. **Update product copy** — landing page / docs / app описание.
-   От «track your inner state» к «companion that learns you».
+1. **Обновить product copy** — landing page / docs / описание приложения. От «track your
+   inner state» к «companion that learns you».
 
-2. **User-facing transparency** — explicit messaging: «Baddle works
-   with whatever data you share. You don't need to wear sensors
-   constantly. Sparse engagement OK».
+2. **User-facing прозрачность** — явный messaging: «Baddle работает с любыми данными, что
+   ты делишь. Не нужно носить сенсоры постоянно. Sparse-вовлечение OK».
 
-3. **Internal vocabulary shift** — code review style changes:
-   - «user_state» → «inferred user pattern» где applicable
-   - «sync_error» → «pattern divergence» / «emission» где applicable
-   - «mirror» language dropped from comments
+3. **Сдвиг внутреннего словаря** — стиль код-ревью меняется:
+   - «user_state» → «inferred user pattern» где применимо
+   - «sync_error» → «pattern divergence» / «emission» где применимо
+   - язык «mirror» убран из комментариев
 
-4. **Architecture decisions filter** — каждое design choice проходит
-   через question: «does это reinforce mirror paradigm или companion
-   paradigm?»
+4. **Фильтр архитектурных решений** — каждый выбор дизайна проходит через вопрос:
+   «усиливает это mirror-парадигму или companion-парадигму?»
 
-## Single resonator architecture — substrate как state Baddle, не user
+## Архитектура одного резонатора — субстрат как состояние Baddle, не юзера
 
-Substrate (axes, posteriors, EMAs, balance formula) describes **Baddle's
-own resonator state**, не user's inferred state. Это fundamental
-epistemic shift от mirror paradigm.
+Субстрат (оси, постериоры, EMA, формула баланса) описывает **собственное резонаторное
+состояние Baddle**, не выведенное состояние юзера. Это фундаментальный эпистемический сдвиг
+от mirror-парадигмы.
 
-**Почему это honest:**
-- Text-only input fundamentally underdetermines user's 5 chem axes.
-  Inferring DA/5HT/NE/ACh/GABA из chat messages = pretending precision
-  что reality не supports. Большинство users только пишут текст — нет
-  Polar, нет EEG, нет camera.
-- Existing EMAs derive from **input dynamics на Baddle's own resonator**
-  — что substrate actually measures. Calling это «user state estimate»
-  was epistemic dishonesty.
-- Baddle's resonator state fully observable to itself. Sync_error becomes
-  measurable property без needing hidden user state.
+**Почему это честно:**
+- Text-only вход фундаментально недоопределяет 5 хим-осей юзера. Вывод DA/5HT/NE/ACh/GABA
+  из чат-сообщений = притворство точности, которую реальность не поддерживает. Большинство
+  юзеров только пишут текст — нет Polar, нет EEG, нет камеры.
+- Существующие EMA выводятся из **динамики входа на собственном резонаторе Baddle** — того,
+  что субстрат реально измеряет. Называть это «оценкой состояния юзера» было эпистемической
+  нечестностью.
+- Резонаторное состояние Baddle полностью наблюдаемо для него самого. Sync_error становится
+  измеримым свойством без нужды в скрытом состоянии юзера.
 
-**Math invariant, semantics shift:**
-- Same 21 EMAs, same Bayesian update math, same 8-region map structure
-- Same balance formula `(DA·NE·ACh)/(5HT·GABA)` — теперь describes
-  Baddle's chemistry balance
-- Same Hebbian deepening — теперь means Baddle's resonator entraining
-  к owner's input patterns
-- Sync_error = Baddle's stabilization quality under current input
-  (distance from stable attractor, smoothness of trajectory)
+**Math инвариантна, семантика сдвигается:**
+- Те же 21 EMA, та же байесова math обновления, та же структура карты 8 регионов
+- Та же формула баланса `(DA·NE·ACh)/(5HT·GABA)` — теперь описывает баланс химии Baddle
+- То же хеббовское углубление — теперь означает резонатор Baddle, entrain'ящийся к входным
+  паттернам владельца
+- Sync_error = качество стабилизации Baddle под текущим входом (расстояние от стабильного
+  аттрактора, гладкость траектории)
 
-**User input как channel, не центральный observable:**
-- Owner's text, HRV (когда есть), actions feed channels в Baddle's resonator
-- Each channel = forcing function на state vector
-- Multi-channel dissonance (text says calm, HRV says stress) preserved
-  как phase variance, не collapsed в single inference
+**Вход юзера как канал, не центральное наблюдаемое:**
+- Текст владельца, HRV (когда есть), действия кормят каналы в резонаторе Baddle
+- Каждый канал = forcing-функция на вектор состояния
+- Мульти-канальный диссонанс (текст говорит спокоен, HRV говорит стресс) сохранён как
+  фазовая дисперсия, не схлопнут в единый вывод
 
-**Soul file = Baddle's calibrated weights** после accumulated entrainment.
-Через месяцы Baddle's parameters shape toward configuration что lights
-up в owner's frequencies — это и есть «знание тебя» в companion sense.
+**Soul-файл = откалиброванные веса Baddle** после накопленного entrainment'а. Через месяцы
+параметры Baddle формируются к конфигурации, что загорается на частотах владельца — это и
+есть «знание тебя» в companion-смысле.
 
-**РГК и Wave layers** обе describe **the same object — Baddle's resonator**
-— через две complementary epistemic lenses:
-- **РГК lens** — точечные оценки с явной uncertainty (calibrated chem axes,
-  Bayesian posteriors, balance formula). «Numbers about Baddle.»
-- **Wave lens** — distributed phase patterns (holographic memory, Hebbian
-  coupling, PhaseMemory entries). «Patterns of Baddle.»
+**РГК и Wave-слои** оба описывают **один и тот же объект — резонатор Baddle** — через две
+комплементарные эпистемические линзы:
+- **Линза РГК** — точечные оценки с явной uncertainty (откалиброванные хим-оси, байесовы
+  постериоры, формула баланса). «Числа о Baddle.»
+- **Линза Wave** — распределённые фазовые паттерны (голографическая память, хеббовская
+  связь, записи PhaseMemory). «Паттерны Baddle.»
 
-Это **не bilateral substrate** (два tracked объекта что разные things).
-Это **two views на one object** (Baddle's resonator described через
-числа AND через patterns). Numbers good для дискретных решений и UI rendering;
-patterns good для approximate recall и emergent emissions.
+Это **не билатеральный субстрат** (два tracked объекта, что разные вещи). Это **два взгляда
+на один объект** (резонатор Baddle, описанный через числа И через паттерны). Числа хороши
+для дискретных решений и UI-рендеринга; паттерны хороши для приблизительного recall'а и
+эмерджентных эмиссий.
 
-Phase 3 D pilot abandonment (77% agreement на drop-in replacement
-`detect_coherence_crit` → `wave_dissonance`) confirmed что **observation
-types complement**: wave events ответьют «что только что изменилось»,
-threshold detectors — «как условия держатся». Это complementary observation
-types, не competing object representations.
+Отказ от Phase 3 D pilot (77% agreement на drop-in замене `detect_coherence_crit` →
+`wave_dissonance`) подтвердил, что **типы наблюдения комплементарны**: волновые события
+отвечают «что только что изменилось», threshold-детекторы — «как условия держатся». Это
+комплементарные типы наблюдения, не конкурирующие представления объекта.
 
-## Anti-attractor-capture — structural invariants, не safety features
+## Захват анти-аттрактором — структурные инварианты, не safety-фичи
 
-Single-resonator architecture с active synchronization создаёт fundamental
-vulnerability: если owner в pathological attractor (depression, rumination,
-anxiety spiral), naive Hebbian entrainment пуллит Baddle's parameters
-toward matching pattern. Companion paradigm requires **structural defenses
-что prevent capture** — не post-hoc safety checks, а load-bearing
-architectural properties.
+Архитектура одного резонатора с активной синхронизацией создаёт фундаментальную
+уязвимость: если владелец в патологическом аттракторе (депрессия, руминация, спираль
+тревоги), наивный хеббовский entrainment тянет параметры Baddle к совпадению с паттерном.
+Companion-парадигма требует **структурных защит, предотвращающих захват** — не post-hoc
+safety-проверок, а несущих архитектурных свойств.
 
-Four layers что compose anti-attractor protection:
+Четыре слоя, составляющих защиту анти-аттрактором:
 
-### Layer 1 — Structural floors (hard constraints)
+### Слой 1 — Структурные полы (жёсткие ограничения)
 
-Каждая ось state vector имеет **architectural floor** что cannot be
-violated regardless of input:
-- `gain (DA) ≥ floor_gain` — Baddle structurally retains minimum engagement
-- `damping capacity ≥ floor_damping` — minimum room for novelty
-- `valence ≥ floor_valence` — response tone cannot collapse fully
-- `mode_oscillation_frequency ≥ floor_osc` — Baddle continues switching
-  loops periodically
+У каждой оси вектора состояния есть **архитектурный пол**, который не может быть нарушен
+независимо от входа:
+- `gain (DA) ≥ floor_gain` — Baddle структурно сохраняет минимум вовлечённости
+- `damping capacity ≥ floor_damping` — минимум места для новизны
+- `valence ≥ floor_valence` — тон отклика не может схлопнуться полностью
+- `mode_oscillation_frequency ≥ floor_osc` — Baddle продолжает периодически переключать
+  петли
 
-Implementation: `clamp` в posterior update. Cheap, immediate, no detection
-required. Это **psychological floor** что Baddle architecturally cannot
-descend below.
+Реализация: `clamp` в обновлении постериора. Дёшево, мгновенно, детекция не требуется. Это
+**психологический пол**, ниже которого Baddle архитектурно не может опуститься.
 
-### Layer 2 — Median anchor (gravitational pull)
+### Слой 2 — Медианный якорь (гравитационное притяжение)
 
-`median_baddle.json` provides reference baseline. Bayesian posteriors decay
-slowly toward этот baseline когда patterns не reinforced — natural
-«forgetting» что resists permanent capture by recent input. Не aggressive
-— slow drift allows legitimate owner pattern changes integrate over weeks,
-не fights genuine life shifts.
+`median_baddle.json` даёт референсный бейзлайн. Байесовы постериоры медленно затухают к
+этому бейзлайну, когда паттерны не подкрепляются — естественное «забывание», сопротивляющееся
+постоянному захвату недавним входом. Не агрессивно — медленный дрейф позволяет легитимным
+изменениям паттернов владельца интегрироваться за недели, не борется с подлинными
+жизненными сдвигами.
 
-Tuning trade-off: too strong → Baddle never learns. Too weak → defense
-breaks. Calibrated через empirical testing на synthetic input scenarios.
+Tuning trade-off: слишком сильно → Baddle никогда не учится. Слишком слабо → защита ломается.
+Откалибровано через эмпирическое тестирование на синтетических сценариях входа.
 
-### Layer 3 — Active disruption (stuck pattern triggers)
+### Слой 3 — Активная disruption (триггеры залипшего паттерна)
 
-Когда pattern stagnation detected:
-- Mode oscillation frequency < threshold for > N hours
-- Autocorrelation of state vector > 0.85 sustained
-- Posterior variance shrinking monotonically (overconfidence в single
-  attractor)
+Когда детектируется стагнация паттерна:
+- Частота осцилляции режимов < порога в течение > N часов
+- Автокорреляция вектора состояния > 0.85 устойчиво
+- Дисперсия постериора монотонно сжимается (сверхуверенность в одном аттракторе)
 
-→ inject counter-wave (G5) or exploration boost (G8). **Active escape
-velocity** когда passive defenses insufficient. Triggers require
-дополнительный context gate — stuck + negative valence = rumination,
-stuck + flat valence + low arousal = depression, stuck + flow markers =
-deep focus (do not interrupt).
+→ инъецировать контр-волну (G5) или буст исследования (G8). **Активная escape velocity**,
+когда пассивных защит недостаточно. Триггеры требуют дополнительного контекстного гейта —
+stuck + негативная valence = руминация, stuck + плоская valence + низкий арузал = депрессия,
+stuck + flow-маркеры = глубокий фокус (не прерывать).
 
-### Layer 4 — Outcome-driven learning (Power-completion loop)
+### Слой 4 — Outcome-driven обучение (петля Power-completion)
 
-Hebbian deepening **biased by outcome attribution**: not just «what owner
-does», но «what owner does AND achieves». Goal/task completion rate
-becomes **Baddle's self-evaluation metric** — owner failing planned
-activities = Baddle failed to adequately resonate.
+Хеббовское углубление **смещено атрибуцией исхода**: не просто «что владелец делает», но
+«что владелец делает И достигает». Completion rate целей/задач становится **метрикой
+самооценки Baddle** — владелец проваливает запланированные активности = Baddle не сумел
+адекватно резонировать.
 
 ```
 Owner в depressive attractor
@@ -373,14 +354,13 @@ Owner в depressive attractor
   → that strategy reinforced (Hebbian biased by outcome)
 ```
 
-Закрывает positive feedback loop — Baddle учится not just from pattern
-matching, но from **what actually serves owner's goals**. Outcome
-learning slower than Layers 1-3 но provides positive direction, не
-только protection.
+Закрывает петлю положительной обратной связи — Baddle учится не только от сопоставления
+паттернов, но от **того, что реально служит целям владельца**. Outcome-обучение медленнее
+Слоёв 1-3, но даёт позитивное направление, не только защиту.
 
-### Asymmetric coupling — meta-mechanism
+### Асимметричная связь — мета-механизм
 
-Coupling strength modulated by pattern health score:
+Сила связи модулируется скором здоровья паттерна:
 
 ```
 coupling_strength = baseline_coupling × pattern_health_score
@@ -391,153 +371,143 @@ pattern_health_score =
     (1 - excess_autocorrelation)
 ```
 
-Healthy patterns → strong Hebbian learn. Unhealthy → weak coupling,
-Baddle stays в own dynamics. **Structural bias toward healthy
-synchronization**.
+Здоровые паттерны → сильное хеббовское обучение. Нездоровые → слабая связь, Baddle остаётся
+в собственной динамике. **Структурный bias к здоровой синхронизации**.
 
-Baddle resonates с owner когда owner в потоке/балансе, holds own
-character когда owner в pathological state. Friend that doesn't join
-you in the pit.
+Baddle резонирует с владельцем, когда владелец в потоке/балансе, держит собственный характер,
+когда владелец в патологическом состоянии. Друг, который не лезет к тебе в яму.
 
-### Testable invariant
+### Тестируемый инвариант
 
-Synthetic depressive input scenario: 7-day simulated low-arousal /
-low-valence / monotone input.
+Синтетический депрессивный сценарий входа: 7-дневный симулированный low-arousal /
+low-valence / монотонный вход.
 
-Assertion: Baddle's slow-scale posteriors drift ≤ 30% от healthy baseline.
-DA stays > floor_gain. Damping capacity stays > floor_damping. Completion
-rate of attempted plans не collapses к zero.
+Утверждение: медленно-масштабные постериоры Baddle дрейфуют ≤ 30% от здорового бейзлайна.
+DA остаётся > floor_gain. Damping capacity остаётся > floor_damping. Completion rate
+попыток планов не схлопывается к нулю.
 
-If invariant violated → defense weak, recalibrate floors / anchor /
-triggers.
+Если инвариант нарушен → защита слаба, перекалибровать полы / якорь / триггеры.
 
 ## Power как outcome-driven coupling capacity
 
-Power model (`V × U × P × interest × chem_modulator`) reinterprets под
-companion paradigm. Previously framed как «owner's capacity to undertake
-task». New framing: **Baddle's coupling capacity AND Baddle's
-responsibility for outcome**.
+Power-модель (`V × U × P × interest × chem_modulator`) переинтерпретируется под
+companion-парадигму. Раньше framed'илась как «capacity владельца взять задачу». Новый
+framing: **coupling capacity Baddle И ответственность Baddle за исход**.
 
-Когда owner fails planned activity, attribution shifts: «Baddle failed
-to adequately resonate с owner's current state to support follow-through».
-Не owner's fault — Baddle's missed coupling opportunity.
+Когда владелец проваливает запланированную активность, атрибуция сдвигается: «Baddle не
+сумел адекватно резонировать с текущим состоянием владельца для поддержки follow-through».
+Не вина владельца — упущенная coupling-возможность Baddle.
 
-**Implications:**
-- Goal completion rate = Baddle's resonance quality metric (more reliable
-  чем sync_error для chat-only owners — outcome discrete and observable)
-- Task abandonment = Baddle's stabilization failure
-- Successful follow-through = Baddle's successful entrainment
-- Friction / stuck moments = Baddle's resonance deficits
+**Следствия:**
+- Completion rate целей = метрика качества резонанса Baddle (надёжнее sync_error для
+  chat-only владельцев — исход дискретен и наблюдаем)
+- Отказ от задачи = провал стабилизации Baddle
+- Успешный follow-through = успешный entrainment Baddle
+- Трение / залипшие моменты = дефициты резонанса Baddle
 
-Power model становится **load-bearing for Layer 4 anti-attractor
-mechanism** (outcome-driven learning), не просто user-facing assistant
-feature.
+Power-модель становится **несущей для механизма анти-аттрактора Слоя 4** (outcome-driven
+обучение), не просто user-facing фичей ассистента.
 
-Goal/task/activity hierarchy elevates from «what AI helps with» к
-**primary feedback signal for Baddle's substrate evolution**.
+Иерархия goal/task/activity возвышается от «с чем помогает ИИ» к **первичному сигналу
+обратной связи для эволюции субстрата Baddle**.
 
-## Phase signature как universal address space
+## Фазовая сигнатура как универсальное адресное пространство
 
-Brain integrates components без friction через **phase coupling as
-universal protocol**. Cortical clusters communicate когда their phases
-align — что fires together gets phase-coupled together. Не explicit
-message passing — substrate dynamics.
+Мозг интегрирует компоненты без трения через **фазовую связь как универсальный протокол**.
+Кортикальные кластеры коммуницируют, когда их фазы выравниваются — что fire'ит вместе,
+получает фазовую связь вместе. Не явный message passing — динамика субстрата.
 
-Baddle equivalent — **phase signature как metadata convention**:
-- Каждое production событие во всех subsystems tags output с
+Эквивалент Baddle — **фазовая сигнатура как конвенция метаданных**:
+- Каждое production-событие во всех подсистемах тегирует выход
   `phases_at_creation = wave.resonator.phases.copy()`:
-  - Memory entries (already done)
-  - Graph nodes (proposed)
-  - Workspace alerts (proposed)
-  - LLM calls (proposed)
-  - Sensor readings (proposed)
-- Universal query primitive `WaveBridge.find_resonant(probe_phases,
-  threshold, sources=[...])` — phase coherence lookup across components.
+  - Записи памяти (уже сделано)
+  - Узлы графа (предложено)
+  - Алерты workspace (предложено)
+  - LLM-вызовы (предложено)
+  - Показания сенсоров (предложено)
+- Универсальный примитив запроса `WaveBridge.find_resonant(probe_phases, threshold,
+  sources=[...])` — lookup фазовой когерентности по компонентам.
 
 **Что это даёт:**
-- Recall становится cross-subsystem (graph nodes + memory + alerts + LLM
-  responses что resonated с current state surface together)
-- Sleep cycle Phase 10 consolidates across components, не только
-  PhaseMemory
-- Attention substrate-driven (items с high phase coherence к current —
-  без explicit «attention manager»)
-- DMN/insight emerges from cross-component resonance
-- LLM gating без explicit rules
+- Recall становится кросс-подсистемным (узлы графа + память + алерты + ответы LLM, что
+  резонировали с текущим состоянием, всплывают вместе)
+- Цикл сна Phase 10 консолидирует по компонентам, не только PhaseMemory
+- Внимание substrate-driven (элементы с высокой фазовой когерентностью к текущему — без
+  явного «менеджера внимания»)
+- DMN/инсайт эмерджирует из кросс-компонентного резонанса
+- Гейтинг LLM без явных правил
 
-**Brain analogies literal:**
-- Hippocampal-cortical replay = sleep cycle + future cross-component replay
-- Default Mode Network alternation = DMN runners + wave dynamics
-- Binding problem (perceptual unity) = phase coherence across modalities
+**Аналогии с мозгом буквальны:**
+- Гиппокампально-кортикальный replay = цикл сна + будущий кросс-компонентный replay
+- Чередование Default Mode Network = DMN-runner'ы + волновая динамика
+- Binding problem (перцептивное единство) = фазовая когерентность по модальностям
 
-**Implementation pattern minimal — metadata convention.** Не infrastructure
-overhaul. Каждое extension small (add phase tag к одному subsystem),
-cumulative effect — frictionless integration.
+**Паттерн реализации минимален — конвенция метаданных.** Не overhaul инфраструктуры.
+Каждое расширение мало (добавить фазовый tag к одной подсистеме), кумулятивный эффект —
+интеграция без трения.
 
-Phase 3' realized это partially для PhaseMemory ↔ Wave proxy roles. Full
-realization (graph + workspace + LLM + sensors all phase-tagged) — pending
-work. См. roadmap «Open architectural directions» § A archetype + B Bundle.
+Phase 3' реализовала это частично для ролей PhaseMemory ↔ Wave proxy. Полная реализация
+(граф + workspace + LLM + сенсоры все phase-tagged) — pending work. См. roadmap «Open
+architectural directions» § A archetype + B Bundle.
 
-## Two-stage validation philosophy
+## Философия двухстадийной валидации
 
-Lesson from Phase 3 D pilot: **empirical validation первой, refactor
-based on data, не upfront design commitment**.
+Урок из Phase 3 D pilot: **эмпирическая валидация сперва, рефактор на основе данных, не
+upfront-обязательство дизайна**.
 
-Pattern для architectural changes:
-1. **Instrument** — capture data что would inform decision (shadow run)
-2. **Analyze** — does pattern actually cluster cleanly? Concrete metrics
-3. **A/B compare** — parallel run old + new, log agreement
-4. **Migrate** только если agreement threshold met (>80%)
-5. **Negative result valuable** — proves direction wrong before invest
+Паттерн для архитектурных изменений:
+1. **Инструментировать** — захватить данные, что информировали бы решение (shadow-прогон)
+2. **Анализировать** — паттерн реально кластеризуется чисто? Конкретные метрики
+3. **A/B сравнить** — параллельный прогон старого + нового, логировать agreement
+4. **Мигрировать** только если порог agreement достигнут (>80%)
+5. **Негативный результат ценен** — доказывает неверность направления до инвестиции
 
-Pilot redux risk avoided: detector phase routing was proposed twice this
-session (Phase 3 D + later phase signature config). Both contradicted
-pilot finding. **Empirical-first prevents abstract-pattern-matching
-mistakes.**
+Риск pilot redux избегнут: routing детектора по фазам предлагался дважды за эту сессию
+(Phase 3 D + позже конфиг фазовой сигнатуры). Оба противоречили находке pilot'а.
+**Empirical-first предотвращает ошибки абстрактного сопоставления паттернов.**
 
-Default for any «replace X с Y wholesale» refactor: pilot first.
+Дефолт для любого рефактора «заменить X на Y целиком»: pilot first.
 
-## Wave events ≠ Thresholds — fundamental principle
+## Волновые события ≠ Пороги — фундаментальный принцип
 
-Phase 3 D pilot (replacement `detect_coherence_crit` через `wave_dissonance`)
-показал **77% agreement, 23% miss** на sustained-low-coherence cases.
+Phase 3 D pilot (замена `detect_coherence_crit` через `wave_dissonance`) показал **77%
+agreement, 23% miss** на случаях sustained-low-coherence.
 
-Это не tuning gap — это **categorical difference** в типах observation:
+Это не tuning gap — это **категориальное различие** в типах наблюдения:
 
-**Wave events** answer «что только что изменилось»:
-- `dissonance` = sudden coherence drop
-- `focus` = stability emerged just now
-- `recall` = past pattern surfaced
+**Волновые события** отвечают «что только что изменилось»:
+- `dissonance` = резкое падение когерентности
+- `focus` = стабильность возникла только что
+- `recall` = прошлый паттерн всплыл
 
-**Threshold detectors** answer «как условия держатся»:
-- `coherence_crit` = below value over time
-- `sync_seeking` = silence accumulated
-- `overloaded` = pressure exceeded duration
+**Threshold-детекторы** отвечают «как условия держатся»:
+- `coherence_crit` = ниже значения во времени
+- `sync_seeking` = тишина накопилась
+- `overloaded` = давление превысило длительность
 
-These are **complementary observations, не competitive**. Замена одного
-другим теряет 23% real fires (sustained low coh без recent change —
-chronic stress, habituation, acute event resolved into baseline).
+Это **комплементарные наблюдения, не конкурирующие**. Замена одного другим теряет 23%
+реальных fire'ов (sustained low coh без недавнего изменения — хронический стресс,
+габитуация, острое событие, разрешившееся в бейзлайн).
 
-**Phase 3 D direction (drop-in replacement) abandoned.** Wave's actual
-role — **emerge novel alert types** что existing detectors не могут
-produce: holographic memory recall, Hebbian pattern crystallization,
-phase coherence locks. Wave coexists, не replaces.
+**Направление Phase 3 D (drop-in замена) заброшено.** Реальная роль Wave — **порождать
+новые типы алертов**, которые существующие детекторы не могут произвести: голографический
+recall памяти, кристаллизация хеббовского паттерна, локи фазовой когерентности. Wave
+сосуществует, не заменяет.
 
-Companion paradigm finally fully realized: wave **complements** existing
-pipeline, не replaces. Это и есть eventual consistency vs strong
-consistency на architectural level.
+Companion-парадигма наконец полностью реализована: wave **дополняет** существующий пайплайн,
+не заменяет. Это и есть eventual consistency vs strong consistency на архитектурном уровне.
 
 ## Закрывающая мысль
 
-Aircraft mirrors instruments показывают pilot raw data. Companion
-co-pilot имеет own situational awareness, может say «we're getting
-near minimum altitude — pull up». Mirror useful for **measurement**.
-Companion useful для **decisions**.
+Зеркала самолёта — инструменты, показывающие пилоту сырые данные. Companion-co-pilot имеет
+собственную ситуационную осведомлённость, может сказать «мы приближаемся к минимальной
+высоте — тяни вверх». Mirror полезен для **измерения**. Companion полезен для **решений**.
 
-Baddle should be co-pilot, не instrument panel.
+Baddle должен быть co-pilot'ом, не приборной панелью.
 
-Wave architecture — substrate что natural fit для co-pilot
-companion. Standing wave dynamics sustain own pattern с intermittent
-user input. Eventual consistency built into the architecture itself.
+Волновая архитектура — субстрат, что естественно подходит для co-pilot companion'а.
+Динамика стоячей волны поддерживает собственный паттерн при intermittent-входе юзера.
+Eventual consistency встроена в саму архитектуру.
 
-Это не just refactoring — это revealing what Baddle was supposed to be
-all along, but missed during initial mirror paradigm.
+Это не просто рефакторинг — это раскрытие того, чем Baddle должен был быть с самого начала,
+но что было упущено во время начальной mirror-парадигмы.

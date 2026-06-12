@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Baddle — Aura Stage (hero prototype)</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { font-family:'Inter',-apple-system,sans-serif; background:#0a0a0f; color:#e4e4e7; overflow-x:hidden; }
+
+  /* ── HERO STAGE ───────────────────────────────────────────── */
+  .hero-stage {
+    position:relative; width:100%; min-height:560px; overflow:hidden;
+    display:flex; align-items:center; justify-content:center;
+    background:linear-gradient(180deg,#0a0a0f 0%, #14141f 78%, #1a1a2e 100%);
+    padding:48px 40px 64px;
+  }
+  /* Layer 0 — breathing stage glow, hue re-bound live via --hue */
+  .stage-glow {
+    position:absolute; top:46%; left:50%; width:760px; height:760px;
+    transform:translate(-50%,-50%);
+    background:radial-gradient(circle, var(--glow) 0%, transparent 68%);
+    animation:pulse 4s ease-in-out infinite; pointer-events:none; z-index:0;
+  }
+  @keyframes pulse { 0%,100%{transform:translate(-50%,-50%) scale(1);opacity:.55;} 50%{transform:translate(-50%,-50%) scale(1.18);opacity:.85;} }
+
+  .stage-svg { position:relative; z-index:1; width:820px; max-width:100%; height:auto; display:block; }
+
+  /* Readout rails (HTML overlay, absolute, flanking the orb) */
+  .rail { position:absolute; z-index:2; top:50%; transform:translateY(-58%); }
+  .rail-left  { left:max(40px, calc(50% - 430px)); text-align:left; }
+  .rail-right { right:max(40px, calc(50% - 430px)); text-align:right; }
+
+  .mood-word { font-size:30px; font-weight:600; letter-spacing:-.5px; line-height:1.05; transition:color .4s; }
+  .mood-sub  { font-size:13px; color:#71717a; margin-top:8px; max-width:170px; }
+
+  .pill { display:inline-flex; align-items:center; gap:8px; background:#1f1f23; border:1px solid #27272a;
+          border-radius:10px; padding:9px 14px; font-size:13px; color:#a1a1aa; transition:all .3s; }
+  .pill + .pill { margin-top:12px; }
+  .pill .dot-state { width:8px; height:8px; border-radius:50%; transition:background .4s; }
+  .coh-track { width:96px; height:8px; background:#27272a; border-radius:4px; overflow:hidden; }
+  .coh-fill  { height:100%; border-radius:4px; background:linear-gradient(90deg,#f59e0b,#eab308); transition:width .5s; }
+  .clock-row { display:flex; align-items:center; gap:10px; }
+  .clock-big { font-size:22px; font-weight:500; color:#e4e4e7; font-variant-numeric:tabular-nums; }
+  .clock-day { font-size:11px; color:#52525b; letter-spacing:2px; text-transform:uppercase; }
+  .beat { width:7px; height:7px; border-radius:50%; background:#10b981; animation:blink 2s infinite; box-shadow:0 0 8px #10b981; }
+  @keyframes blink { 0%,100%{opacity:1;} 50%{opacity:.25;} }
+
+  /* Brand top-left */
+  .brand { position:absolute; top:26px; left:max(40px, calc(50% - 510px)); z-index:3; display:flex; align-items:center; gap:10px; }
+  .brand .name { font-size:22px; font-weight:700; letter-spacing:-.5px;
+                 background:linear-gradient(135deg,#818cf8,#6366f1,#a78bfa); -webkit-background-clip:text; -webkit-text-fill-color:transparent; }
+  .brand .v { font-size:11px; color:#818cf8; font-weight:600; }
+  .badge-ahi { position:absolute; top:30px; right:max(40px, calc(50% - 510px)); z-index:3;
+               font-size:11px; letter-spacing:2px; color:#3f3f46; text-transform:uppercase; }
+
+  /* ── SHELL below the hero (consolidated tabs + decluttered input) ── */
+  .shell { max-width:820px; margin:0 auto; padding:0 40px 60px; }
+  .tabs { display:flex; gap:6px; border-bottom:1px solid #1f1f23; margin-bottom:22px; }
+  .tab { padding:12px 18px; font-size:13px; letter-spacing:1px; text-transform:uppercase; color:#52525b;
+         border-bottom:2px solid transparent; cursor:pointer; transition:all .25s; }
+  .tab:hover { color:#a1a1aa; }
+  .tab.active { color:#e4e4e7; border-bottom-color:#6366f1; }
+  .tab .was { color:#3f3f46; font-size:10px; text-transform:none; letter-spacing:0; margin-left:6px; }
+
+  .input-row { display:flex; align-items:center; gap:10px; background:#18181b; border:1px solid #27272a; border-radius:16px; padding:10px 12px; box-shadow:0 25px 80px rgba(0,0,0,.45); }
+  .input-row input { flex:1; background:#27272a; border:none; border-radius:12px; padding:12px 16px; color:#e4e4e7; font-size:14px; outline:none; }
+  .tool-trigger, .send { width:42px; height:42px; border-radius:12px; display:flex; align-items:center; justify-content:center; cursor:pointer; font-size:20px; border:none; }
+  .tool-trigger { background:#1f1f23; border:1px solid #27272a; color:#a1a1aa; transition:all .3s; }
+  .tool-trigger:hover { border-color:#3f3f46; color:#e4e4e7; }
+  .send { background:#6366f1; color:#fff; }
+
+  /* tool flyout (open, to illustrate) */
+  .flyout-wrap { position:relative; }
+  .flyout { position:absolute; bottom:54px; left:0; width:230px; background:#1f1f23; border:1px solid #27272a; border-radius:12px; padding:6px; box-shadow:0 20px 60px rgba(0,0,0,.6); display:none; }
+  .flyrow { display:flex; align-items:center; gap:10px; padding:9px 12px; border-radius:8px; font-size:13px; color:#e4e4e7; cursor:pointer; }
+  .flyrow:hover { background:#27272a; }
+  .flyrow .k { font-size:16px; width:20px; text-align:center; }
+  .flyrow .mut { margin-left:auto; color:#52525b; font-size:11px; }
+  .flydiv { height:1px; background:#27272a; margin:4px 6px; }
+  .caption { text-align:center; color:#3f3f46; font-size:11px; margin-top:20px; letter-spacing:.5px; }
+  .axis-note { text-align:center; color:#52525b; font-size:12px; margin-top:8px; }
+  .axis-note b { color:#818cf8; font-weight:500; }
+</style>
+</head>
+<body>
+
+<div class="hero-stage">
+  <div class="stage-glow" id="glow"></div>
+
+  <div class="brand"><span class="name">baddle</span><span class="v">v2</span></div>
+  <div class="badge-ahi">augmented · not artificial</div>
+
+  <!-- LEFT rail: mood -->
+  <div class="rail rail-left">
+    <div class="mood-word" id="moodWord">поток</div>
+    <div class="mood-sub" id="moodSub">приятно · возбуждён</div>
+  </div>
+
+  <!-- RIGHT rail: key state -->
+  <div class="rail rail-right">
+    <div class="pill"><span class="dot-state" id="modeDot"></span><span id="modeText">режим: поток</span></div>
+    <div class="pill">связность&nbsp;&nbsp;<span class="coh-track"><span class="coh-fill" id="cohFill" style="width:72%"></span></span></div>
+    <div class="pill"><span class="clock-row"><span class="clock-day">вс</span><span class="clock-big" id="clock">14:32</span><span class="beat"></span></span></div>
+  </div>
+
+  <!-- The living organism: floor (circumplex) + cone beam + orb, one SVG -->
+  <svg class="stage-svg" viewBox="0 0 820 600" id="stage">
+    <defs>
+      <radialGradient id="coreGrad" cx="42%" cy="38%" r="65%">
+        <stop offset="0%"  id="coreStop0" stop-color="#bdf3fb"/>
+        <stop offset="45%" id="coreStop1" stop-color="#22d3ee"/>
+        <stop offset="100%" id="coreStop2" stop-color="#0e7490"/>
+      </radialGradient>
+      <linearGradient id="coneGrad" x1="0" y1="1" x2="0" y2="0">
+        <stop offset="0%"  id="coneStop0" stop-color="#22d3ee" stop-opacity="0.85"/>
+        <stop offset="55%" id="coneStop1" stop-color="#22d3ee" stop-opacity="0.20"/>
+        <stop offset="100%" id="coneStop2" stop-color="#22d3ee" stop-opacity="0.02"/>
+      </linearGradient>
+      <radialGradient id="apexAura" cx="50%" cy="50%" r="50%">
+        <stop offset="0%" id="auraStop0" stop-color="#bdf3fb" stop-opacity="0.9"/>
+        <stop offset="100%" id="auraStop1" stop-color="#22d3ee" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="haloGrad" cx="50%" cy="50%" r="50%">
+        <stop offset="0%" id="haloStop0" stop-color="#22d3ee" stop-opacity="0.30"/>
+        <stop offset="100%" id="haloStop1" stop-color="#22d3ee" stop-opacity="0"/>
+      </radialGradient>
+      <filter id="coneBloom" x="-80%" y="-80%" width="260%" height="260%">
+        <feGaussianBlur stdDeviation="6" result="b"/>
+        <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+      </filter>
+    </defs>
+
+    <!-- LAYER 1 — circumplex FLOOR (perspective-flattened ground) -->
+    <g id="floor" transform="translate(410,470) scale(1,0.5)" opacity="0.55">
+      <circle r="232" fill="none" stroke="#27272a" stroke-width="1.5"/>
+      <circle r="232" fill="#6366f1" fill-opacity="0.05"/>
+      <line x1="-232" y1="0" x2="232" y2="0" stroke="#1f1f23" stroke-width="1.5"/>
+      <line x1="0" y1="-232" x2="0" y2="232" stroke="#1f1f23" stroke-width="1.5"/>
+      <g id="trail"></g>
+      <circle id="felt" r="7" fill="#22d3ee" stroke="#fafafa" stroke-width="1.5"/>
+    </g>
+    <!-- quadrant labels (upright, not flattened) -->
+    <g font-size="11" letter-spacing="2" fill="#3f3f46" font-family="Inter" text-anchor="middle">
+      <text x="560" y="408">РАДОСТЬ</text>
+      <text x="260" y="408">ТРЕВОГА</text>
+      <text x="260" y="556">УНЫНИЕ</text>
+      <text x="560" y="556">ПОКОЙ</text>
+    </g>
+
+    <!-- LAYER 2 — Q-CONE beam rising from the orb crown -->
+    <g id="coneGroup" filter="url(#coneBloom)">
+      <path id="cone" d="" fill="url(#coneGrad)"/>
+      <g id="subbeams" stroke-width="1" fill="none"></g>
+      <circle id="apexAura" cx="410" cy="262" r="26" fill="url(#apexAura)"/>
+      <circle id="apexDot" cx="410" cy="262" r="3.4" fill="#fafafa"/>
+    </g>
+
+    <!-- LAYER 3 — living AVATAR orb -->
+    <g id="orb">
+      <circle cx="410" cy="362" r="150" fill="url(#haloGrad)"/>
+      <circle id="breathRing" cx="410" cy="362" r="118" fill="none" stroke="#22d3ee" stroke-opacity="0.35" stroke-width="1.4" stroke-dasharray="3 7"/>
+      <g id="cortical"></g>
+      <circle id="core" cx="410" cy="362" r="78" fill="url(#coreGrad)"/>
+      <circle id="heart" cx="410" cy="362" r="20" fill="#fde68a" fill-opacity="0.9"/>
+    </g>
+  </svg>
+</div>
+
+<div class="axis-note">одна ось — одно тело: <b>возбуждение (NE)</b> раскрывает конус и поднимает точку чувства · <b>валентность</b> наклоняет конус и сдвигает её вбок</div>
+
+<div class="shell">
+  <div class="tabs">
+    <div class="tab active">Assistant</div>
+    <div class="tab">Жизнь<span class="was">· Goals</span></div>
+    <div class="tab">Substrate<span class="was">· Wave+Зеркало+Журнал</span></div>
+    <div class="tab">Под капотом<span class="was">· Metrics+Settings</span></div>
+  </div>
+
+  <div class="input-row">
+    <div class="flyout-wrap">
+      <button class="tool-trigger" id="toolBtn" title="Инструменты">+</button>
+      <div class="flyout" id="flyout">
+        <div class="flyrow"><span class="k">◊</span>Режимы мышления<span class="mut">▾</span></div>
+        <div class="flydiv"></div>
+        <div class="flyrow"><span class="k">💡</span>Идея</div>
+        <div class="flyrow"><span class="k">📂</span>Загрузить</div>
+        <div class="flyrow"><span class="k">🎚</span>Аналогия</div>
+        <div class="flyrow"><span class="k">🫁</span>Дышать вместе</div>
+        <div class="flyrow"><span class="k">🧠</span>Self-ingest</div>
+      </div>
+    </div>
+    <input placeholder="скажи что-нибудь — substrate слушает" disabled>
+    <button class="send">→</button>
+  </div>
+  <div class="caption">7 вкладок → 4 · 5 кнопок-инструментов → 1 флайаут · верх = живой организм (орб + конус-внимания + эмоция-пол), одна живая краска</div>
+</div>
+
+<script>
+// ── named states: hue + RU label (mirrors STATE_COLORS / NAMED_STATE_RU) ──
+const STATES = [
+  { id:'flow',     ru:'поток',    color:'#22d3ee' },
+  { id:'focus',    ru:'фокус',    color:'#3b82f6' },
+  { id:'insight',  ru:'озарение', color:'#fbbf24' },
+  { id:'explore',  ru:'поиск',    color:'#a78bfa' },
+  { id:'stable',   ru:'ровно',    color:'#8a8f99' },
+  { id:'overload', ru:'перегруз', color:'#ef4444' },
+];
+const MIN_CHROMA_GLOW = '#6366f1'; // under-glow floor for low-chroma states
+
+function hexToRgb(h){ const n=parseInt(h.slice(1),16); return [n>>16&255,n>>8&255,n&255]; }
+function rgbToHex(r){ return '#'+r.map(v=>Math.max(0,Math.min(255,Math.round(v))).toString(16).padStart(2,'0')).join(''); }
+function lerp(a,b,t){ return a+(b-a)*t; }
+function lerpHex(h1,h2,t){ const a=hexToRgb(h1),b=hexToRgb(h2); return rgbToHex([0,1,2].map(i=>lerp(a[i],b[i],t))); }
+function withAlpha(h,al){ const [r,g,b]=hexToRgb(h); return `rgba(${r},${g},${b},${al})`; }
+
+// ── simulated substrate state (drifting toward changing targets) ──
+let cur = { valence:0.50, arousal:0.50, coherence:0.80, balance:1.2, hue:'#22d3ee', stateIdx:0 };
+let tgt = { valence:0.58, arousal:0.45, coherence:0.84, balance:1.25, hue:'#22d3ee', stateIdx:0 };
+let nextShift = 7000, dotIdx=0;
+const trailPts = [];
+const apexX=410, apexY=262, topY=70;        // cone geometry
+const orbX=410, orbY=362, coreR=78;
+
+function newTargets(t){
+  const pool = [0,1,2,3,4]; // calm demo loop: flow/focus/insight/explore/stable (skip overload)
+  const s = pool[Math.floor(Math.random()*pool.length)];
+  tgt.stateIdx = s;
+  tgt.hue = STATES[s].color;
+  tgt.valence  = (Math.random()*1.7-0.85);
+  tgt.arousal  = (Math.random()*1.7-0.85);
+  tgt.coherence= 0.35 + Math.random()*0.6;
+  tgt.balance  = 0.6 + Math.random()*1.0;
+  nextShift = t + 6000 + Math.random()*3500;
+}
+
+// build cortical dots once
+const corticalG = document.getElementById('cortical');
+const NDOTS = 26, dotEls=[];
+for(let i=0;i<NDOTS;i++){
+  const c=document.createElementNS('http://www.w3.org/2000/svg','circle');
+  corticalG.appendChild(c); dotEls.push(c);
+}
+
+const $ = id => document.getElementById(id);
+
+function setStops(hue){
+  const light = lerpHex(hue,'#ffffff',0.55), dark = lerpHex(hue,'#000000',0.45);
+  $('coreStop0').setAttribute('stop-color',light);
+  $('coreStop1').setAttribute('stop-color',hue);
+  $('coreStop2').setAttribute('stop-color',dark);
+  ['coneStop0','coneStop1','coneStop2'].forEach(id=>$(id).setAttribute('stop-color',hue));
+  $('auraStop0').setAttribute('stop-color',light); $('auraStop1').setAttribute('stop-color',hue);
+  $('haloStop0').setAttribute('stop-color',hue);   $('haloStop1').setAttribute('stop-color',hue);
+  $('breathRing').setAttribute('stroke',hue);
+}
+
+let last=0;
+function frame(t){
+  if(!last) last=t; const dt=Math.min(50,t-last); last=t;
+  if(t>nextShift) newTargets(t);
+  const k=1-Math.pow(0.0006, dt/1000); // smooth approach
+  for(const key of ['valence','arousal','coherence','balance']) cur[key]=lerp(cur[key],tgt[key],k);
+  cur.hue = lerpHex(cur.hue, tgt.hue, k*0.9);
+
+  const st = STATES[tgt.stateIdx];
+  const lowChroma = (st.id==='stable');
+  const displayHue = lowChroma ? lerpHex(cur.hue, MIN_CHROMA_GLOW, 0.35) : cur.hue;
+  setStops(displayHue);
+
+  // ── stage glow (hue-bound) ──
+  $('glow').style.setProperty('--glow', withAlpha(displayHue, lowChroma?0.12:0.16));
+
+  // ── CONE: half-angle from arousal(NE), reach from coherence, tilt from valence ──
+  const halfAngle = (8 + (cur.arousal*0.5+0.5)*44) * Math.PI/180;
+  const reach = 0.45 + cur.coherence*0.55;                 // 0..1 of available height
+  const beamTopY = apexY - (apexY-topY)*reach;
+  const hw = Math.tan(halfAngle) * (apexY-beamTopY);
+  $('cone').setAttribute('d', `M ${apexX} ${apexY} L ${apexX-hw} ${beamTopY} L ${apexX+hw} ${beamTopY} Z`);
+  const tilt = cur.valence*12;
+  $('coneGroup').setAttribute('transform', `rotate(${tilt} ${apexX} ${apexY})`);
+  // internal sub-beams (structure, not a flat wedge)
+  let sb='';
+  for(const f of [-0.5,0,0.5]) sb += `<line x1="${apexX}" y1="${apexY}" x2="${apexX+hw*f}" y2="${beamTopY}" stroke="${withAlpha(displayHue,0.10)}"/>`;
+  $('subbeams').innerHTML = sb;
+  const gamma = Math.max(0.4,Math.min(2,cur.balance));
+  $('apexAura').setAttribute('r', 22+gamma*14);
+  // bloom intensity via filter blur proxy: glow on cone group
+  $('coneGroup').style.filter = `drop-shadow(0 0 22px ${withAlpha(displayHue,0.32)}) drop-shadow(0 0 56px ${withAlpha(displayHue,0.14)})`;
+
+  // ── ORB: breath ring + heart pulse + cortical dots ──
+  const breath = Math.sin(t/2600);             // ~0.18Hz
+  const beat   = Math.sin(t/780);              // ~1.1Hz
+  $('breathRing').setAttribute('r', 112 + breath*12);
+  $('breathRing').setAttribute('stroke-opacity', 0.30 + (breath*0.5+0.5)*0.25);
+  $('heart').setAttribute('r', 17 + (beat*0.5+0.5)*7);
+  $('heart').setAttribute('fill', lerpHex('#fde68a', displayHue, 0.25));
+  $('heart').setAttribute('fill-opacity', 0.7 + (beat*0.5+0.5)*0.3);
+  const sat = 40 + (cur.valence*0.5+0.5)*50;
+  $('core').setAttribute('r', coreR + breath*3);
+  for(let i=0;i<NDOTS;i++){
+    const ang = (i/NDOTS)*Math.PI*2 + t/9000;
+    const rr = 96 + Math.sin(i*1.7+t/1400)*6;
+    const x = orbX + Math.cos(ang)*rr, y = orbY + Math.sin(ang)*rr;
+    const exc = i%3===0;
+    const c=dotEls[i];
+    c.setAttribute('cx',x); c.setAttribute('cy',y);
+    c.setAttribute('r', 1.6 + (Math.sin(i*2.3+t/900)*0.5+0.5)*2.4);
+    c.setAttribute('fill', exc ? '#67e8f9' : withAlpha(displayHue,0.9));
+    c.setAttribute('opacity', 0.35 + (Math.sin(i+t/1100)*0.5+0.5)*0.5);
+  }
+
+  // ── FLOOR: felt dot at (valence, arousal) + fading trail ──
+  const fx = cur.valence*200, fy = -cur.arousal*200;
+  $('felt').setAttribute('cx',fx); $('felt').setAttribute('cy',fy);
+  $('felt').setAttribute('fill', displayHue);
+  if(t - dotIdx > 220){
+    dotIdx=t; trailPts.push([fx,fy]); if(trailPts.length>14) trailPts.shift();
+    let tr=''; trailPts.forEach((p,i)=>{ const a=(i+1)/trailPts.length;
+      tr+=`<circle cx="${p[0]}" cy="${p[1]}" r="${2+a*3}" fill="${withAlpha(displayHue,a*0.5)}"/>`; });
+    $('trail').innerHTML = tr;
+  }
+
+  // ── rails ──
+  $('moodWord').textContent = st.ru;
+  $('moodWord').style.color = displayHue;
+  $('moodSub').textContent = `${cur.valence>=0?'приятно':'неприятно'} · ${cur.arousal>=0?'возбуждён':'спокоен'}`;
+  $('modeText').textContent = 'режим: '+st.ru;
+  $('modeDot').style.background = displayHue;
+  $('cohFill').style.width = Math.round(cur.coherence*100)+'%';
+
+  requestAnimationFrame(frame);
+}
+// clock tick
+function tickClock(){ const d=new Date(); $('clock').textContent =
+  String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0'); }
+tickClock(); setInterval(tickClock,1000*20);
+requestAnimationFrame(frame);
+
+// flyout toggle (demo)
+$('toolBtn').addEventListener('click',()=>{ const f=$('flyout'); f.style.display = (f.style.display==='none')?'block':'none'; });
+</script>
+</body>
+</html>

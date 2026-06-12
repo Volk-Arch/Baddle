@@ -1,5 +1,7 @@
 # Substrate — current state (2026-05-16)
 
+> Russian translation: [substrate-now.ru.md](substrate-now.ru.md).
+
 > Description of what substrate IS after the paradigm rewrite — formulas
 > as the language. Each section reads as «how this aspect works» rather
 > than «what to implement next». Pair с
@@ -188,31 +190,20 @@ Where `near(x, target) = max(0, 1 - 2·|x - target|)` (triangle peak).
 
 ---
 
-## 6. Loop engine — competitive activation between 4 modes
+## 6. Mode Blender — continuous regime from named-state proximities
 
-V1 5-wave interaction port (`process/loop_engine.py`). 4 loops compete
-для substrate's «dominant operating mode»:
+⊙ The V1 discrete **loop engine** (4 competing loops R1_Flow / R2_Stress /
+B1_Homeostasis / B3_Recovery via Sugeno fuzzy activation + lateral inhibition +
+Welford weight calibration) was **retired**. There is no winner-take-all decision
+layer anymore.
 
-```
-R1_Flow         = mean(near(agency,0.5), drive, long_wave,
-                       1-pressure, 1-sync_err, ns_flow)
-R2_Stress       = mean(short_wave, arousal, sync_err,
-                       ns_overload, 1-recovery)
-B1_Homeostasis  = mean(near(balance,1.0), 1-pressure, 1-sync_err,
-                       near(agency,0.5), near(arousal,0.5))
-B3_Recovery     = mean(pressure, (burnout+ns_burnout+ns_apathy)/3,
-                       1-near(balance,1.0), 1-drive, ns_burnout)
-```
-
-Sugeno additive (mean of fuzzy memberships, ∈ [0, 1]) — replaces V1's
-weighted linear sum + tanh squash. **Lateral inhibition + Welford
-adaptive weight calibration**:
-
-- Top must beat second-place by ≥ 0.10 AND clear floor 0.15
-- Else fallback к `B1_Homeostasis` (default mode)
-- Welford running stats track `activation × Δsync_err` per loop
-- After CLT_MIN (30 obs), loops correlating с PE reduction get boost,
-  с increase get suppression (`multiplier ∈ [0.5, 2.0]`)
+Instead the substrate reads `named_state_proximities` directly — a continuous
+softmax over the 8 named-state anchors (где субстрат сейчас в named-state
+пространстве) — and a continuous **Mode Blender** replaces the discrete
+competition. `sync_regime` / `dominant_loop` survive only as **UI labels**; the
+decision layer reads the proximities themselves. The «operating mode» is not a
+chosen loop but a point in named-state space, blended continuously — no threshold,
+no fallback default, no per-loop calibration.
 
 ---
 
@@ -252,9 +243,11 @@ Where:
 - `focus_residue` bumps ONLY from `bump_task_cost` (user-initiated task
   completion carry-over). Substrate's internal events (regime switches,
   wave dissonance) do NOT bump.
-- `cognition_pressure = system2_pressure` counts ONLY user-initiated
+- `cognition_pressure = user_s2_pressure` counts ONLY user-initiated
   LLM events (chat / hybrid_think). Substrate's autonomic LLM calls
-  do NOT contribute.
+  do NOT contribute — their channel occupancy lives in `system2_pressure`
+  (busy-fraction of the window inside LLM calls), which gates the
+  substrate's OWN probing (`should_defer_llm`), not the user metrics.
 
 Empty banks → 0 pressure (substrate hasn't learned depletion). Pressure
 grows as observations accumulate kernels в unhealthy axis halves OR
@@ -268,14 +261,17 @@ user does many tasks без rest.
 q_factor`):
 
 ```
-Q = posterior_confidence(primary_axis) × coherence
+Q = mean(posterior_confidence over the bank) × body coherence
 ```
 
 Where:
 - `posterior_confidence(p) = max(p.kernel_weights)` — kernel saturation
-  (CLT-bounded, paradigm-clean replacement для CI-width metric)
-- `coherence = |E[exp(i·θ)]|` over body + timewave phases (Kuramoto
-  order parameter)
+  (CLT-bounded, paradigm-clean replacement для CI-width metric); the mean
+  runs over the WHOLE posterior bank (chem + aux) — kernels come only from
+  lived outcomes, so a newborn reads 0 and Q grows with life
+- `coherence = |E[exp(i·θ)]|` over BODY phases only (Kuramoto order
+  parameter). Timewaves excluded: wall-clock angles are incommensurate with
+  the body by construction — they made Q wag with the time of day
 
 High Q = sharp narrow cone (focus + locked rhythms). Low Q = blurry
 wide cone (exploration + dissonance). Q drives:
@@ -310,13 +306,18 @@ all formulas):
    Substrate's loop activations modulate which catalog tool fits
    current mood when user text ambiguous.
 
-5. **LLM self-frame** (2026-05-18, Igor's paradigm correction) —
-   LLM system prompt no longer says «You are Baddle, a resonance-
-   aware companion». Instead substrate speaks ОТ своего state:
-   biology readout («нейрохимия: сомневаюсь · обычная драйв ...»),
-   profile token («режим: Консерватор»), explicit «когда 5HT низкий
-   звучи менее уверенно». Substrate's tone, темп, формулировки rise
-   from its chem state, не от роли помощника.
+5. **LLM self-frame** (2026-05-18 → prompt-hygiene `a779952`) — the
+   system prompt no longer says «You are Baddle, a companion», AND it no
+   longer NARRATES state: the old biology readout («нейрохимия:
+   сомневаюсь…») + profile token + «когда 5HT низкий звучи менее
+   уверенно» commands were **removed** (−400 LoC). State reaches the LLM
+   **through the optics of sampling, not the prompt** (Q→temperature/
+   top_p/penalties, §9-10) — «don't speak the state, steer the
+   parameters» (position-paper §3.2). The only state in the prompt is a
+   LIGHT gated **felt-cue** (the current Russell emotion, «пусть окрасит,
+   не называя» — never named, no-echo) and an OFF-by-default
+   `surface_state_to_llm` felt-stamp suffix. Tone/темп rise from chem via
+   the optics, not a narrated role.
 
 ---
 
@@ -523,7 +524,8 @@ _absorb_task_calibration:
 _attribute_4f (если substrate под stress: overload/burnout prox ≥ 0.4
   или sync_regime ∈ {PROTECT, REST}):
   - complete + stress → fight  (action_log + Hebbian via complete)
-  - abandon + stress → flight  (action_log + valence.absorb(0.3) anti-attractor)
+  - abandon + stress → flight  (action_log + valence.absorb(0.3) — outcome-
+    recognition kernel; capacity reads it, no SDE force since 2026-06-11)
   - touch_no_progress → freeze (same)
 _attribute_task_rpe (multi-source RPE → same path as hybrid_think):
   - expected = node.extras.get("expected_success") or belief.mean
@@ -579,8 +581,9 @@ naturally lift baseline. No magic numbers, emergent от lever.
 
 **End-of-day satisfaction** (`maybe_end_of_day_satisfaction`): once per
 local day в evening window (21-24), if ≥3 user goals/tasks resolved AND
-substrate not frustrated → `valence_p.absorb(0.6)`. Discrete positive
-nudge per fulfilling day.
+substrate not frustrated → the `end_of_day_satisfaction` marker event
+(evening-recap tone). The mood lift itself emerges from the day's work:
+felt-agency per completion + the relaxed `goal_pressure` drag.
 
 **Activity router** (`process.activity.route_activity`) — free-form
 text «делаю код-ревью» / «закончил отчёт» / «пауза» → rule-based intent
@@ -681,10 +684,9 @@ If you want to understand substrate в order:
    + 5 simplifications + retrospective
 4. [fep-subtractive-derivation.md](fep-subtractive-derivation.md) —
    formal FEP derivation для paper / theory
-5. [c8-health-checks.md](c8-health-checks.md) — post-rewrite verification
-6. Code: `core/diffusion_dynamics.py` → `core/suppression_posterior.py`
-   → `core/projections.py` → `process/loop_engine.py`. Read в that
-   order для substrate's «math from dynamics к labels».
+5. Code: `core/diffusion_dynamics.py` → `core/suppression_posterior.py`
+   → `core/projections.py` (named_state proximities + Mode Blender). Read в
+   that order для substrate's «math from dynamics к labels».
 
 ---
 

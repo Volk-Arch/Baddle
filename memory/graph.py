@@ -16,6 +16,7 @@ import json
 import math
 import os
 import tempfile
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -192,6 +193,21 @@ class ActionGraph:
     # substrate context. Returns dict[str, Any] merged into extras BEFORE
     # caller's explicit extras (so callers can still override).
     phase_stamper: Any = None  # Callable[[], dict] | None
+    # Embedder callback — None when graph used standalone (tests / book
+    # ingest). When Runtime wires it, a node created WITHOUT an explicit
+    # embedding gets a semantic address by construction, so structural nodes
+    # (goals / tasks) live in the same associative space as thoughts — the
+    # scout seed pool and RAG retrieval both gate on `embedding is not None`.
+    # Returns list[float] | None.
+    embedder: Any = None  # Callable[[str], list[float]] | None
+    # Write lock — the auto-tick daemon (scout/REM add_node) and Flask request
+    # handlers (chat/goals/tasks add_node) hit ONE shared graph from different
+    # threads. `new_id = len(nodes)` + `append` is not atomic under the GIL, so a
+    # concurrent add interleaves → two nodes get the same id AND node.id drifts
+    # from its list index, breaking get_node(id) (indexes by position). The lock
+    # makes id-assignment + append atomic. compare/repr off so dataclass eq +
+    # to_dict don't touch it (Lock isn't serialisable).
+    _lock: Any = field(default_factory=threading.Lock, compare=False, repr=False)
 
     # ── CRUD ─────────────────────────────────────────────────────────────
 
@@ -216,8 +232,16 @@ class ActionGraph:
         с creation-time signature. If `phase_stamper` is set on the graph,
         автоматически applied тоже (caller-passed values override).
         """
-        new_id = len(self.nodes)
         alpha, beta = confidence_to_alpha_beta(confidence)
+        # Auto-embed — a node born without an explicit embedding still gets a
+        # semantic address (goals/tasks become first-class associative-memory
+        # citizens; thoughts already pass their embedding so this is a no-op
+        # for them). Best-effort: an embedder failure leaves embedding None.
+        if embedding is None and self.embedder is not None:
+            try:
+                embedding = self.embedder(text)
+            except Exception:
+                embedding = None
         # Auto-stamp first — caller's explicit `extras` + `phases` override.
         # Per § Unifying principle move 2: every node = core-sample by
         # construction.
@@ -237,14 +261,20 @@ class ActionGraph:
                 merged_extras["phases_at_creation"] = arr.tolist()
                 if phases_ts is not None:
                     merged_extras["phases_ts"] = float(phases_ts)
-        node = Node(
-            id=new_id, text=text, type=node_type,
-            confidence=round(confidence, 2), alpha=alpha, beta=beta,
-            embedding=embedding, topic=topic,
-            scope=scope, expires_at=expires_at,
-            extras=merged_extras,
-        )
-        self.nodes.append(node)
+        # Atomic id-assignment + append — the auto-tick daemon and request
+        # threads share this graph; new_id + append must not interleave (else
+        # duplicate ids + id≠index). Embedding/stamp above ran outside the lock
+        # (they may be slow — don't block the other thread on an encode call).
+        with self._lock:
+            new_id = len(self.nodes)
+            node = Node(
+                id=new_id, text=text, type=node_type,
+                confidence=round(confidence, 2), alpha=alpha, beta=beta,
+                embedding=embedding, topic=topic,
+                scope=scope, expires_at=expires_at,
+                extras=merged_extras,
+            )
+            self.nodes.append(node)
         return new_id
 
     def get_node(self, idx: int) -> Node | None:
@@ -253,11 +283,19 @@ class ActionGraph:
         return None
 
     def delete_node(self, idx: int) -> bool:
-        """Soft-delete: mark scope='deleted'. Indices preserved."""
+        """Soft-delete → TOMBSTONE: mark scope='deleted' AND free the heavy
+        content (embedding ≈20KB + extras), keeping the SLOT so node.id stays ==
+        list-index (the invariant the lock guards) and edges (by id) stay intact.
+        A deleted node is never recalled — every path gates `scope != 'deleted'` —
+        so its embedding/extras are dead weight; clearing them stops the graph
+        growing in MEMORY on long sessions (it still grows in slot count). text +
+        scalars (id/type/created_at/confidence) kept — cheap, debug-friendly."""
         node = self.get_node(idx)
         if node is None:
             return False
         node.scope = "deleted"
+        node.embedding = None
+        node.extras = {}
         return True
 
     def add_edge(
@@ -577,6 +615,9 @@ class ActionGraph:
                 continue
             if exclude_ids is not None and node.id in exclude_ids:
                 continue
+            if (node.extras or {}).get("noise"):
+                continue  # noise-flagged input — display-only (kept for the chat
+                          # thread), never a recall source (RAG / analogy / etc.)
             if node.embedding is None:
                 continue
             emb = np.asarray(node.embedding, dtype=float)

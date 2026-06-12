@@ -56,9 +56,18 @@ DEFAULT_COMPLETION_DELTA = {
     "agency": 0.65,
 }
 
-# Default Beta prior — weakly confident (mean 0.5, low evidence weight).
-DEFAULT_ALPHA = 2.0
-DEFAULT_BETA = 2.0
+# A fresh goal is an OPEN LOOP — seed its node Beta at the frontier (1, 1):
+# mean 0.5, MAXIMUM posterior variance. `_node_uncertainty` reads that variance
+# as the Zeigarnik charge, so an open intention pulls reactivation as hard as an
+# un-settled thought; a terminal outcome grows evidence and discharges it.
+DEFAULT_ALPHA = 1.0
+DEFAULT_BETA = 1.0
+
+# Evidence a TERMINAL outcome (oneshot completion / miss) carries — a decisive
+# resolution, worth more than one incremental observation, so the loop settles
+# (variance ↓ → discharge) rather than nudging. Recurring instances / constraint
+# violations stay incremental (+1) — the loop stays active, mildly charged.
+LOOP_CLOSE_STRENGTH = 3.0
 
 # Observation variance for posterior update — moderate signal strength.
 POSTERIOR_OBS_VAR = 0.5
@@ -76,16 +85,21 @@ def _get_goal(graph: ActionGraph, goal_id: int) -> Node | None:
 
 
 def _apply_substrate_delta(substrate: Any, delta: dict, rpe: float = 1.0) -> None:
-    """Apply an RPE-scaled posterior nudge per delta {axis_name: max-surprise target}.
+    """RPE-scaled outcome RECOGNITION absorb per delta {axis_name: max-surprise target}.
 
-    The reward is proportional to the PREDICTION ERROR (Schultz/Montague): an
-    UNEXPECTED outcome moves the posteriors fully, an expected one barely. Per axis:
-    `target = 0.5 + (axis_target − 0.5)·rpe` — so the configured `axis_target` (e.g.
-    valence 0.65) is the reward at MAX surprise (rpe = ±1), and an expected outcome
-    (rpe ≈ 0) leaves the posterior ~neutral. `rpe = outcome − goal_belief` (signed):
-    completing a DOUBTED goal lifts strongly, missing an EXPECTED one dips strongly —
-    and the sign replaces the old `invert` flag (a miss is just a negative rpe). No
-    fixed 0.65/0.35 magic targets. Kernel-bank absorb (subtractive paradigm — c.2).
+    The kernel position encodes WHERE the outcome landed, scaled by the PREDICTION
+    ERROR (Schultz/Montague): per axis `target = 0.5 + (axis_target − 0.5)·rpe`, so
+    an unexpected completion lays a kernel at the configured target (e.g. valence
+    0.65), an unexpected miss at the mirror (0.35), an expected outcome ~neutral.
+    `rpe = outcome − goal_belief` (signed).
+
+    The kernel is a MEMORY of the outcome, not a mood force: capacity-pressure reads
+    bank mass below prior (learned depletion), Q-factor counts bank confidence
+    (precision from lived outcomes). Since 2026-06-11 aux banks exert NO SDE force —
+    the additive-era «nudge toward target» inverted into a repeller at the c.2 absorb
+    swap and dragged idle mood down (probed: −0.075 per fresh completion). The mood
+    push lives where it belongs: outcome → felt agency (`_attribute_task_rpe` in the
+    runtime wrappers) + the goal_pressure relief coupling.
     """
     if substrate is None:
         return
@@ -186,8 +200,6 @@ def add_goal(
         "status": "active",
         "kind": kind,
         "origin": origin,
-        "alpha": float(alpha),
-        "beta": float(beta),
         "deadline_ts": deadline_ts,
         "completion_delta": completion_delta or dict(DEFAULT_COMPLETION_DELTA),
         "done_ts": None,
@@ -207,7 +219,15 @@ def add_goal(
         extras["polarity"] = polarity or "avoid"
         extras["violation_count"] = 0
         extras["last_violation_ts"] = None
-    return graph.add_node(text, node_type="goal", topic="goal", extras=extras)
+    gid = graph.add_node(text, node_type="goal", topic="goal", extras=extras)
+    # Seed the open-loop charge on the NODE's Beta (the loop's resolution belief
+    # lives here now — the old extras-Beta dup is gone). Frontier (alpha, beta)
+    # = max variance until a terminal outcome resolves it.
+    node = graph.get_node(gid)
+    if node is not None:
+        node.alpha, node.beta = float(alpha), float(beta)
+        node.confidence = round(node.alpha / (node.alpha + node.beta), 3)
+    return gid
 
 
 def list_goals(
@@ -263,7 +283,11 @@ def complete_goal(
     if n is None or n.extras.get("status") != "active":
         return False
     rpe = 1.0 - goal_belief(n)["mean"]   # completion surprise vs the prior belief
-    n.extras["alpha"] = float(n.extras.get("alpha", DEFAULT_ALPHA)) + 1.0
+    n.extras["outcome_rpe"] = rpe        # recorded fact — felt/diary read it
+    # Close the loop — a decisive resolution settles the node Beta toward success
+    # (variance ↓ → Zeigarnik discharge: it stops pulling reactivation). Same
+    # primitive a thought uses on convergence.
+    graph.bayes_update(goal_id, supports=True, strength=LOOP_CLOSE_STRENGTH)
     n.extras["status"] = "done"
     n.extras["done_ts"] = _now_iso()
     # Phase 3e — record the realized per-contour Power cost. Observable
@@ -301,10 +325,21 @@ def record_instance(
     if n.extras.get("kind") != "recurring":
         return False
     rpe = 1.0 - goal_belief(n)["mean"]   # habit kept (outcome 1) vs the prior
+    n.extras["outcome_rpe"] = rpe
     n.extras["instance_count"] = int(n.extras.get("instance_count", 0)) + 1
     n.extras["last_instance_ts"] = _now_iso()
-    # α += 1 — habit kept reinforces baddle's «user follows through» belief.
-    n.extras["alpha"] = float(n.extras.get("alpha", DEFAULT_ALPHA)) + 1.0
+    # Timestamp log (epoch) — capped history so adherence can read «this week
+    # vs prev» (instance_count alone is a lifetime total, last_ts only the most
+    # recent — neither shows the weekly rhythm).
+    import time as _t
+    _ilog = n.extras.setdefault("instance_log", [])
+    _ilog.append(round(_t.time(), 1))
+    n.extras["instance_log"] = _ilog[-90:]
+    # +1 incremental — a habit kept is ONE observation toward «user follows
+    # through»; the recurring loop stays active, so it stays mildly charged
+    # (a young habit nags more than an established one — variance falls as
+    # instances accumulate). Not a terminal close.
+    graph.bayes_update(goal_id, supports=True, strength=1.0)
     _apply_substrate_delta(
         substrate, n.extras.get("completion_delta") or {}, rpe=rpe,
     )
@@ -320,9 +355,9 @@ def record_violation(
     """Constraint goal — record one violation («нарушил границу»).
 
     Increments violation_count, stays active (constraint persists).
-    Negative substrate delta (inverted completion_delta) — violation
-    pushes valence/agency posteriors к the «missed» end, same PE signal
-    as a missed oneshot. Anti-attractor learning, no magic numbers.
+    Negative substrate delta (inverted completion_delta) — violation lays
+    the outcome-recognition kernel at the «missed» end (capacity affect-
+    pressure reads it), same PE signal as a missed oneshot. No magic numbers.
 
     Returns False if goal not found / not constraint / terminal.
     """
@@ -332,10 +367,17 @@ def record_violation(
     if n.extras.get("kind") != "constraint":
         return False
     rpe = -goal_belief(n)["mean"]   # violation = failure (outcome 0) vs «boundary held»
+    n.extras["outcome_rpe"] = rpe
     n.extras["violation_count"] = int(n.extras.get("violation_count", 0)) + 1
     n.extras["last_violation_ts"] = _now_iso()
-    # β += 1 — violation erodes baddle's «boundary held» belief.
-    n.extras["beta"] = float(n.extras.get("beta", DEFAULT_BETA)) + 1.0
+    # Timestamp log (epoch) — capped history for weekly adherence (see record_instance).
+    import time as _t
+    _vlog = n.extras.setdefault("violation_log", [])
+    _vlog.append(round(_t.time(), 1))
+    n.extras["violation_log"] = _vlog[-90:]
+    # +1 incremental — a violation is ONE observation against «boundary held»;
+    # the constraint loop stays active (it persists), so it stays charged.
+    graph.bayes_update(goal_id, supports=False, strength=1.0)
     _apply_substrate_delta(
         substrate, n.extras.get("completion_delta") or {}, rpe=rpe,
     )
@@ -363,7 +405,10 @@ def miss_goal(
     if n is None or n.extras.get("status") != "active":
         return False
     rpe = -goal_belief(n)["mean"]   # miss = failure (outcome 0) vs the prior belief
-    n.extras["beta"] = float(n.extras.get("beta", DEFAULT_BETA)) + 1.0
+    n.extras["outcome_rpe"] = rpe
+    # A miss closes the loop too — resolved negatively. Settle the node Beta
+    # toward failure (variance ↓ → discharge; mean ↓ records the outcome).
+    graph.bayes_update(goal_id, supports=False, strength=LOOP_CLOSE_STRENGTH)
     n.extras["status"] = "missed"
     n.extras["missed_ts"] = _now_iso()
     _apply_substrate_delta(
@@ -409,10 +454,14 @@ def check_deadlines(
 
 
 def goal_belief(goal_node: Node) -> dict:
-    """Predictive confidence Mean + 95% CI from Beta(α, β)."""
+    """Resolution belief Mean + 95% CI from the node's Beta(α, β) — one belief,
+    two readings: mean = P(positive resolution) for the UI, variance = the
+    open-loop Zeigarnik charge for reactivation (`_node_uncertainty`). The old
+    extras-Beta dup was the same quantity stored off to the side, dead to
+    cognition — folded onto the node."""
     import math
-    a = float(goal_node.extras.get("alpha", DEFAULT_ALPHA))
-    b = float(goal_node.extras.get("beta", DEFAULT_BETA))
+    a = float(goal_node.alpha)
+    b = float(goal_node.beta)
     total = a + b
     mean = a / total if total > 0 else 0.5
     var = (a * b) / ((total ** 2) * (total + 1)) if total > 1 else 0.25
@@ -477,7 +526,8 @@ def goal_pressure(
     (`-GOAL_PRESSURE_GAIN · pressure`), REPLACING the old pile of summed hand-tuned
     drags (backlog −0.04 + deadline −0.02 + completion +0.005). Completion RELIEF now
     emerges for free: finishing work drops the load → mood returns toward baseline (the
-    big per-completion lift lives in the outcome posterior, not a mood delta here).
+    discrete per-completion lift is felt-agency evidence — the runtime wrappers route
+    every outcome through `_attribute_task_rpe`; the outcome posterior only REMEMBERS).
 
     Companion paradigm: the substrate's mood SHIFTS quietly with the load; the UI
     chip-mood reflects it (no «вы выгораете» announcement). Added к VALENCE_BIAS
@@ -524,9 +574,9 @@ def maybe_end_of_day_satisfaction(
 
     Emits an `end_of_day_satisfaction` event for the evening recap's tone. The mood
     lift itself is NOT bolted on here — it EMERGES from the day's work: each completion
-    already lifted valence via its outcome posterior, and a cleared backlog dropped
-    `goal_pressure` (so the drag relaxed). No magic `absorb(0.6)` (was a threshold-gated
-    fixed nudge — the anti-pattern). Returns True if the marker fired this call.
+    already fed felt agency (outcome → `_attribute_task_rpe`), and a cleared backlog
+    dropped `goal_pressure` (so the drag relaxed). No magic `absorb(0.6)` (was a
+    threshold-gated fixed nudge — the anti-pattern). Returns True if the marker fired.
     """
     import datetime as _dt
     if runtime is None:
@@ -861,7 +911,7 @@ def maybe_check_deadlines(rt: "Any") -> None:  # noqa: F821
     audit finding A).
 
     Interval-gated `check_deadlines` call. Auto-misses expired active
-    goals + nudges valence/agency posteriors negatively (PE feedback).
+    goals + lays the negative outcome-recognition kernels (PE feedback).
     Layer 4 — each missed goal triggers Layer 3 force-fire
     (`_fire_outcome_miss_disruption`). Silent on failure.
     """
@@ -872,6 +922,13 @@ def maybe_check_deadlines(rt: "Any") -> None:  # noqa: F821
         missed_ids = check_deadlines(rt.graph, substrate=rt.substrate)
         for mid in missed_ids:
             rt._fire_outcome_miss_disruption(mid)
+            # Auto-miss is an outcome too — feed the felt agency channel
+            # (same evidence path as wrapper-resolved outcomes; was felt-
+            # silent). `outcome_rpe` = the fact miss_goal recorded.
+            node = rt.graph.get_node(mid)
+            rpe = node.extras.get("outcome_rpe") if node is not None else None
+            if rpe is not None:
+                rt.loop._pending_felt_agency = float(rpe)
     except Exception:
         pass
     rt._last_goal_deadline_check_ts = rt.loop.ts

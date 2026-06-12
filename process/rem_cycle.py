@@ -50,9 +50,15 @@ REM_CREATIVE_BFS_CAP = 8
 REM_CREATIVE_MAX_MERGES = 5
 REM_CREATIVE_MIN_GRAPH_SIZE = 6
 
+# ⚠ Type-drift lesson (Igor: «события — как будто часть выпиливали», 2026-06-11):
+# scout writes `scout_seed` and pump writes `pump_thought` (graph-core rebuild);
+# the OLD names `scout_thought`/`pump_node` linger here for legacy corpus nodes
+# only. Without the live names REM-emotional silently stopped pumping the
+# curiosity output — the same drift already bit emissions.py once.
 PUMPABLE_NODE_TYPES = frozenset({
     "thought", "hypothesis", "baddle_response", "wave_response",
-    "scout_thought", "pump_node", "book_text",
+    "scout_seed", "pump_thought", "book_text",
+    "scout_thought", "pump_node",   # legacy node names (pre-rename saves)
 })
 
 

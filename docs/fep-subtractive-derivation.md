@@ -1,5 +1,7 @@
 # FEP в subtractive frame — формальный вывод
 
+> Russian translation: [fep-subtractive-derivation.ru.md](fep-subtractive-derivation.ru.md).
+
 > **Status:** работа над workstream a в `docs/diffusion-paradigm.md`.
 > Section a.1 (этот документ, начальная версия) — restate FEP в diffusion
 > terms + equivalence proof + identified paradigm differences. Sections
@@ -12,7 +14,7 @@
 >
 > Sister docs: [diffusion-paradigm.md](diffusion-paradigm.md) (paradigm
 > exploration + 5 simplifications + 3 workstreams) · [paradigm.md](paradigm.md)
-> (3 current principles) · [friston-loop.md](friston-loop.md) (V1 PE
+> (3 current principles) · friston-loop.md (V1 PE
 > architecture, прозовая) · [wave-paradigm.md](wave-paradigm.md) (current
 > additive Layer 1–4).
 
@@ -359,10 +361,18 @@ Cortical layer уже first piece — verify в long-run validation.)
 > Status: shipped 2026-05-16. Defines `PE_sub`, derives belief-update
 > gradient, compares к `process/generator.py:compute_pe`, gives ≤ 20 LOC
 > pseudocode что replaces additive impl under c.5 + c.3.
+>
+> ⊙ **Historical baseline (don't read as live):** the `Generator` /
+> `CounterWaveLayer` / `compute_pe` layer below was the *additive* implementation
+> this derivation set out to replace — it has since been **deleted**. In the
+> shipped subtractive substrate there is no explicit PE→counter_wave layer:
+> self-RPE fires the `locus_coeruleus` hub-reset and the SDE inhibition gradient
+> carries detection + escape (см. [substrate-now.md](substrate-now.md) §13). The
+> code snapshots here are kept as the «where we came from» for the algebra.
 
-### 5.1 Recall additive PE
+### 5.1 Recall additive PE (historical — `generator.py` since deleted)
 
-V2's current implementation (`process/generator.py:Generator.compute_pe`):
+The additive implementation this section derives a replacement for (now removed):
 
 ```python
 def compute_pe(predicted: StateVector, actual: StateVector) -> tuple:
@@ -837,6 +847,17 @@ Same paradigm-relabel applies к the 3 other V2 generation paths
 selection_rule)`. Each current path becomes а thin wrapper specifying
 prior seed source + N + selection rule. **Estimated -500 LOC** across
 the 4 paths (mostly path-specific code duplication retired).
+
+> ⊙ **Reconsidered 2026-06-10 — the «-500 LOC» collapse was NOT pursued.** On
+> scrutiny the 4 paths are different *operations*, not duplicated code: wave_walk
+> is a multi-step walk on the **semantic** recall channel (`circular_similarity`),
+> spontaneous a single z-score pick on the **felt** channel (`phase_proximity`) —
+> two channels deliberately kept apart (merging them was rejected twice) — while
+> REM and hybrid_think are LLM-orchestration, not wave-sampling. The litmus-clean
+> part DID ship: the duplicated *scan* is centralised per channel (`_resonant_snaps`
+> / `score_state_resonant`). Forcing all 4 into one primitive would merge the
+> channels + abstract over wave-vs-LLM — anti-litmus. See diffusion-paradigm.md
+> simplification #4.
 
 ### 7.6 Done criteria — verification против a.4 spec
 

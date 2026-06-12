@@ -234,3 +234,92 @@ def classify_power_inputs(
         out["covers"] = _filter(covers)
         out["violates"] = _filter(violates)
     return out
+
+
+_GMATCH_RU = (
+    "Пользователь сообщил о своём действии. Относится ли оно по СМЫСЛУ к ОДНОЙ "
+    "из его целей (не по словам)?\n"
+    "- привычка: действие = её ВЫПОЛНЕНИЕ → action=\"instance\" "
+    "(напр. «пообедал» → «Питание 3×»).\n"
+    "- ограничение: действие = его НАРУШЕНИЕ → action=\"violation\" "
+    "(напр. «съел фастфуд» → «Не есть нездоровое»).\n"
+    "Цели:\n{goals_block}\n"
+    "Действие: «{text}»\n"
+    "Ответь СТРОГО JSON, без префиксов. Если не относится — goal_id null:\n"
+    '{{"goal_id": <id или null>, "action": "instance"|"violation"|null, "reason": "фраза"}}'
+)
+_GMATCH_EN = (
+    "The user reported an action. Does it belong by MEANING to ONE of their "
+    "goals (not keywords)?\n"
+    "- habit: action = DOING it → action=\"instance\" (e.g. «had lunch» → «Eat 3×»).\n"
+    "- constraint: action = BREAKING it → action=\"violation\" "
+    "(e.g. «ate fast food» → «No junk food»).\n"
+    "Goals:\n{goals_block}\n"
+    "Action: «{text}»\n"
+    "Reply STRICTLY with JSON, no prefix. If unrelated — goal_id null:\n"
+    '{{"goal_id": <id or null>, "action": "instance"|"violation"|null, "reason": "phrase"}}'
+)
+
+
+def classify_activity_goal_match(
+    runtime: Any,
+    text: str,
+    goals: list[dict],
+) -> dict | None:
+    """LLM: does an activity announcement match a recurring habit or a
+    constraint — by meaning, not keywords?
+
+    `goals`: `[{id, text, kind, polarity?, schedule?}]` — the user's ACTIVE
+    recurring + constraint goals. Returns `{goal_id, action, reason}` where
+    action ∈ {"instance" (habit done), "violation" (constraint broken)}, else
+    None. Best-effort — no LLM / unparseable / hallucinated id / wrong action →
+    None. Only ever a PROPOSAL; the user confirms before it's recorded."""
+    if not text or not str(text).strip() or not goals:
+        return None
+    if runtime is None or not hasattr(runtime, "llm_gateway"):
+        return None
+    lang = _detect_lang(text)
+    lines = []
+    for g in goals[:15]:
+        gid = g.get("id")
+        if gid is None:
+            continue
+        if g.get("kind") == "constraint":
+            tag = "[ограничение]" if lang == "ru" else "[constraint]"
+        else:
+            tag = "[привычка]" if lang == "ru" else "[habit]"
+        sch = f" {g.get('schedule')}" if g.get("schedule") else ""
+        lines.append(f"- id={gid} {tag}: «{(g.get('text') or '')[:70]}»{sch}")
+    if not lines:
+        return None
+    template = _GMATCH_RU if lang == "ru" else _GMATCH_EN
+    prompt = template.format(text=str(text).strip()[:200], goals_block="\n".join(lines))
+    try:
+        raw = runtime.llm_gateway.chat(
+            user_message=prompt,
+            substrate=runtime.substrate, state=runtime.loop.state,
+            graph=None, text_encoder=None,
+            suppress_state_prefix=True, max_tokens_override=90,
+        )
+    except Exception as e:
+        log.debug(f"classify_activity_goal_match LLM call failed: {e}")
+        return None
+    parsed = _extract_json(raw or "")
+    if not isinstance(parsed, dict):
+        return None
+    gid = parsed.get("goal_id")
+    action = parsed.get("action")
+    if gid is None or action not in ("instance", "violation"):
+        return None
+    by_id = {str(g.get("id")): g for g in goals if g.get("id") is not None}
+    g = by_id.get(str(gid))
+    if g is None:
+        return None   # hallucinated id
+    # Action must agree with the goal's kind (instance↔habit, violation↔constraint).
+    kind = g.get("kind")
+    if action == "instance" and kind != "recurring":
+        return None
+    if action == "violation" and kind != "constraint":
+        return None
+    return {"goal_id": gid, "action": action,
+            "reason": str(parsed.get("reason") or "").strip()[:160]}

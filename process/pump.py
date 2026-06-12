@@ -12,18 +12,15 @@ V1 had pump iterative LLM elaboration over node chain. V2 mirror:
 
 from __future__ import annotations
 
-import numpy as np
+from typing import Callable
 
 from adapters.text import TextEncoder
 from core.soul import Substrate
 from core.state_vector import StateVector
-from core.suppression_posterior import (
-    HALF_SATURATED, NEAR_SATURATED, PlateauDetector,
-)
-from memory.graph import ActionGraph, cosine_similarity
+from core.suppression_posterior import NEAR_SATURATED, PlateauDetector
+from memory.graph import ActionGraph
 
 from .llm_gateway import LLMGateway
-from .thought_tools import parse_lines, smartdc
 
 
 def pump_node(
@@ -36,6 +33,7 @@ def pump_node(
     depth: int | None = None,
     rag_top_k: int = 3,
     redundancy_threshold: float = NEAR_SATURATED,  # ≈ 0.95 — «near-duplicate»
+    should_stop: Callable[[], bool] | None = None,
 ) -> list[int]:
     """Recursively elaborate seed node. Returns list of new node ids.
 
@@ -43,6 +41,10 @@ def pump_node(
     pump, low → shorter; per `substrate_pump_depth`). Adaptive plateau
     (PlateauDetector) + redundancy gate (NEAR_SATURATED) handle early-exit;
     `depth` is safety cap.
+
+    `should_stop` — live LLM-budget re-check между итерациями (autonomic
+    callers передают rt._llm_busy; см. scout_until_no_novelty — same
+    tick-storm hole). User-initiated pump (runtime_cognition) не передаёт.
     """
     if depth is None:
         from core.projections import (
@@ -63,14 +65,28 @@ def pump_node(
     # (LLM producing nodes that cluster). `depth` retained as safety cap.
     novelty_plateau = PlateauDetector(window=3)
     for step in range(depth):
+        if should_stop is not None and should_stop():
+            break    # LLM-канал насытился — отдать тики физике
         current = graph.get_node(current_id)
         if current is None or not current.text:
             break
 
-        prompt = (
-            f'Мысль: «{current.text}»\n\n'
-            'Развей эту мысль глубже — одной фразой, добавь нюанс или следствие.'
-        )
+        # The chain's anchor — past the first step the prompt carried ONLY
+        # the previous output, so the chain free-associated away from the
+        # seed (Igor 2026-06-11: «не хватает изначального вопроса»). The
+        # seed rides every iteration; «глубже» now means deeper INTO it.
+        if current_id == seed_node_id:
+            prompt = (
+                f'Мысль: «{current.text}»\n\n'
+                'Развей эту мысль глубже — одной фразой, добавь нюанс или следствие.'
+            )
+        else:
+            prompt = (
+                f'Исходная мысль: «{initial.text[:200]}»\n'
+                f'Текущая ветка: «{current.text}»\n\n'
+                'Развей текущую ветку глубже — одной фразой, нюанс или '
+                'следствие, не теряя исходную мысль.'
+            )
         try:
             response = llm_gateway.chat(
                 user_message=prompt,
@@ -109,263 +125,11 @@ def pump_node(
                 "parent_id": current_id,
             },
         )
+        # Prompt inspector — the pump card's «промпт» button.
+        llm_gateway.map_prompt_to_node(new_id)
         graph.add_edge(current_id, new_id, "branched_from")
         new_ids.append(new_id)
         current_id = new_id
 
     return new_ids
 
-
-# ── Multi-node pump — hidden axis between two ideas ──────────────────────
-
-
-def _expand_cloud(
-    node_text: str,
-    llm_gateway: LLMGateway,
-    substrate: Substrate,
-    state: StateVector,
-    n: int = 4,
-    existing: list[str] | None = None,
-) -> list[str]:
-    """One LLM call → up to `n` short associations around `node_text`.
-
-    `existing` (prior associations) is fed back so a later iteration asks
-    for genuinely new ones rather than re-deriving the same cloud.
-    """
-    avoid = ""
-    if existing:
-        avoid = (
-            "\nУже есть (не повторяй, дай ДРУГИЕ):\n"
-            + "\n".join(f"- {t}" for t in existing[-6:])
-        )
-    prompt = (
-        f'Мысль: «{node_text}»\n\n'
-        f'Дай {n} коротких ассоциаций — смежные понятия, аспекты, следствия. '
-        f'Каждая с новой строки, одной фразой.{avoid}'
-    )
-    try:
-        response = llm_gateway.chat(
-            user_message=prompt, substrate=substrate, state=state,
-            graph=None, text_encoder=None,
-        )
-    except Exception:
-        return []
-    return parse_lines(response, min_len=5, max_n=n)
-
-
-def _discover_bridges(
-    text_a: str,
-    cloud_a: list[str],
-    text_b: str,
-    cloud_b: list[str],
-    n_bridges: int,
-    existing_bridges: list[str],
-    llm_gateway: LLMGateway,
-    substrate: Substrate,
-    state: StateVector,
-) -> list[str]:
-    """One LLM call → up to `n_bridges` hidden axes connecting two clouds.
-
-    `existing_bridges` is fed back so a later iteration finds DIFFERENT
-    axes rather than repeating earlier ones.
-    """
-    cloud_a_str = "\n".join(f"- {t}" for t in cloud_a)
-    cloud_b_str = "\n".join(f"- {t}" for t in cloud_b)
-    avoid = ""
-    if existing_bridges:
-        avoid = (
-            "\nУже найдены оси (НЕ повторяй, ищи ДРУГИЕ):\n"
-            + "\n".join(f"- {b}" for b in existing_bridges)
-        )
-    prompt = (
-        f'Идея A: «{text_a}»\nКонтекст A:\n{cloud_a_str}\n\n'
-        f'Идея B: «{text_b}»\nКонтекст B:\n{cloud_b_str}{avoid}\n\n'
-        f'Найди {n_bridges} РАЗНЫХ скрытых оси (измерения), которые связывают '
-        'эти две идеи — оси, на которых ОБЕ идеи оказываются точками. '
-        'Не пересказывай контексты. Каждая ось с новой строки, одной фразой.'
-    )
-    try:
-        response = llm_gateway.chat(
-            user_message=prompt, substrate=substrate, state=state,
-            graph=None, text_encoder=None,
-        )
-    except Exception:
-        return []
-    return parse_lines(response, min_len=5, max_n=n_bridges)
-
-
-def _cloud_centroid(
-    cloud: list[str], encoder: TextEncoder,
-) -> "np.ndarray | None":
-    """Mean embedding of a text cloud; None if every encode fails / empty."""
-    embs: list[np.ndarray] = []
-    for text in cloud:
-        try:
-            embs.append(np.asarray(encoder.encode(text), dtype=float))
-        except Exception:
-            continue
-    if not embs:
-        return None
-    return np.mean(embs, axis=0)
-
-
-def _bridge_quality_factors(dc: dict | None) -> tuple[float, float]:
-    """V1 pump quality factors from a smartdc result → (balance, depth).
-
-    balance — `lean` ≈ 0 means a genuine debate (→ 1.0); a one-sided bridge
-              collapses к 0. depth — low thesis↔antithesis `tension` means
-              the poles sit far apart = deep disagreement (→ 1.0); near-
-              identical poles → 0. Per V1 _compute_bridge_quality.
-    """
-    if not dc:
-        return 0.0, 0.0
-    lean = abs(float(dc.get("lean", 0.0)))
-    tension = float(dc.get("tension", 0.5))
-    balance = 1.0 - min(1.0, lean * 5.0)
-    depth = 1.0 - max(0.0, tension - 0.5) * 2.0
-    return max(0.0, balance), max(0.0, depth)
-
-
-def pump_bridge(
-    graph: ActionGraph,
-    encoder: TextEncoder,
-    llm_gateway: LLMGateway,
-    substrate: Substrate,
-    state: StateVector,
-    node_a_id: int,
-    node_b_id: int,
-    cloud_size: int = 4,
-    n_bridges: int = 3,
-    verify: bool = True,
-    max_iterations: int = 1,
-    quality_threshold: float = HALF_SATURATED,  # midpoint — «above-average quality»
-    min_good_bridges: int = 3,
-) -> dict:
-    """Find the hidden axis (axes) between two graph nodes.
-
-    Not embedding similarity — generative abstraction («immune system» +
-    «corporate bankruptcy» → «adaptability vs rigidity under threat»).
-
-    Per iteration: expand each node into an association cloud (one LLM call
-    each, prior associations fed back), ask the LLM for `n_bridges` hidden
-    axes on which BOTH ideas are points, materialise each as a `bridge`
-    node linked `bridge_for` к both A and B, and score it:
-
-      relevance = min(sim к cloud_a centroid, sim к cloud_b centroid)
-                  — does the bridge actually connect both sides?
-      verify=True  → run smartdc on the bridge node, then
-                  quality = relevance × balance × depth — balance: a genuine
-                  50/50 debate; depth: poles far apart (V1's bridge-quality
-                  intent, см. _bridge_quality_factors)
-      verify=False → quality = relevance (cheap, embedding-only)
-
-    Iterations accumulate + dedup bridges and stop early once
-    `min_good_bridges` exceed `quality_threshold`. Per V1 process.pump.pump
-    — но lighter: batched cloud calls (1 vs V1's 5/node) and a 3-call
-    smartdc (vs V1's 4-call verify). `verify=False` / `max_iterations=1`
-    give a fast path for the Cognitive Engine.
-
-    Returns {bridge_ids, bridges, cloud_a, cloud_b, iterations} — `bridges`
-    sorted by quality desc, each {node_id, text, sim_to_a, sim_to_b,
-    relevance, verified, quality, (+lean, tension, balance, depth, smartdc
-    when verified)} — or {error: ..., cloud_a?, cloud_b?} on an invalid
-    node / no bridges found.
-    """
-    node_a = graph.get_node(node_a_id)
-    node_b = graph.get_node(node_b_id)
-    if node_a is None or node_a.scope == "deleted" or not node_a.text:
-        return {"error": "invalid node_a"}
-    if node_b is None or node_b.scope == "deleted" or not node_b.text:
-        return {"error": "invalid node_b"}
-
-    cloud_a: list[str] = [node_a.text]
-    cloud_b: list[str] = [node_b.text]
-    all_bridges: list[dict] = []
-    seen: set[str] = set()
-    iterations = 0
-
-    for iterations in range(1, max(1, max_iterations) + 1):
-        # 1. Cloud expansion — one LLM call per node (prior cloud fed back)
-        cloud_a += _expand_cloud(
-            node_a.text, llm_gateway, substrate, state,
-            n=cloud_size, existing=cloud_a[1:],
-        )
-        cloud_b += _expand_cloud(
-            node_b.text, llm_gateway, substrate, state,
-            n=cloud_size, existing=cloud_b[1:],
-        )
-
-        # 2. Bridge discovery — one LLM call (already-found axes fed back)
-        bridge_texts = _discover_bridges(
-            node_a.text, cloud_a, node_b.text, cloud_b, n_bridges,
-            [b["text"] for b in all_bridges],
-            llm_gateway, substrate, state,
-        )
-        if not bridge_texts:
-            continue
-
-        # 3. Materialise + score each new bridge
-        centroid_a = _cloud_centroid(cloud_a, encoder)
-        centroid_b = _cloud_centroid(cloud_b, encoder)
-        for bridge_text in bridge_texts:
-            norm = bridge_text.strip().lower()
-            if norm in seen:
-                continue
-            seen.add(norm)
-            bid = encoder.to_graph_node(
-                graph, bridge_text, node_type="bridge", topic="pump_bridge",
-                extras={"node_a_id": node_a_id, "node_b_id": node_b_id},
-            )
-            graph.add_edge(bid, node_a_id, "bridge_for")
-            graph.add_edge(bid, node_b_id, "bridge_for")
-            b_node = graph.get_node(bid)
-            sim_a = sim_b = 0.0
-            if b_node is not None and b_node.embedding is not None:
-                b_emb = np.asarray(b_node.embedding, dtype=float)
-                if centroid_a is not None:
-                    sim_a = cosine_similarity(b_emb, centroid_a)
-                if centroid_b is not None:
-                    sim_b = cosine_similarity(b_emb, centroid_b)
-            relevance = min(sim_a, sim_b)
-            entry: dict = {
-                "node_id": bid,
-                "text": bridge_text,
-                "sim_to_a": round(sim_a, 3),
-                "sim_to_b": round(sim_b, 3),
-                "relevance": round(relevance, 3),
-            }
-            if verify:
-                dc = smartdc(
-                    graph, encoder, llm_gateway, substrate, state, bid,
-                )
-                balance, depth = _bridge_quality_factors(dc)
-                entry["verified"] = True
-                entry["lean"] = (dc or {}).get("lean", 0.0)
-                entry["tension"] = (dc or {}).get("tension", 0.0)
-                entry["balance"] = round(balance, 3)
-                entry["depth"] = round(depth, 3)
-                entry["quality"] = round(relevance * balance * depth, 3)
-                entry["smartdc"] = dc
-            else:
-                entry["verified"] = False
-                entry["quality"] = round(relevance, 3)
-            all_bridges.append(entry)
-
-        # 4. Stop early once enough good bridges have accumulated
-        all_bridges.sort(key=lambda b: b["quality"], reverse=True)
-        good = sum(
-            1 for b in all_bridges if b["quality"] > quality_threshold
-        )
-        if good >= min_good_bridges:
-            break
-
-    if not all_bridges:
-        return {"error": "no bridges found",
-                "cloud_a": cloud_a, "cloud_b": cloud_b}
-    return {
-        "bridge_ids": [b["node_id"] for b in all_bridges],
-        "bridges": all_bridges,
-        "cloud_a": cloud_a,
-        "cloud_b": cloud_b,
-        "iterations": iterations,
-    }

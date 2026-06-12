@@ -69,7 +69,6 @@ def _build_context(rt: "Runtime") -> dict[str, Any]:
     qf = q_factor(
         rt.substrate.posteriors,
         body_phases=rt.loop.state.body,
-        timewave_phases=rt.substrate.timewaves.phases(),
     )
     return {
         "body": body,
@@ -215,6 +214,40 @@ def _cortical(rt: "Runtime", ctx: dict) -> dict:
 def _clock(rt: "Runtime", ctx: dict) -> dict:
     """Substrate's decoded sense of time — 3 timewaves → wall-clock string."""
     return {"clock": rt.substrate.timewaves.decoded_clock()}
+
+
+# Felt-duration — the INTERVAL clock, distinct from `_clock` above (the circadian
+# TimeWaves = «what time is it»; biologically the SCN). Subjective duration is the
+# pacemaker-accumulator (striatal-DA interval timing): «marks» accrue at a
+# DA-novelty-gated rate and felt length = their count, NOT wall-clock. The marks
+# ARE the episodic snapshots — the wave observer records one only on a context
+# change (encoding density follows novelty), so a recent stretch denser than the
+# substrate's OWN baseline mark-rate felt LONGER (eventful), sparser felt SHORTER
+# («пролетело»). The ratio is unit-free (rate / rate) → honest even though the
+# substrate's ts runs slower than wall-clock. Kept SEPARATE from `_clock` — two
+# brain clocks, not one (как три когерентности).
+def _felt_time(rt: "Runtime", ctx: dict) -> dict:
+    """Subjective duration of the recent stretch vs the substrate's own pace."""
+    try:
+        from core.phase_memory import _FELT_RECENT_WINDOW_TS
+        mem = rt.substrate.phase_memory
+        base = mem.mark_rate()                          # None when under-sampled
+        if base is None:
+            return {"felt_time": None}
+        tss = [float(s.ts) for s in mem._snapshots]
+        now = float(rt.loop.ts)
+        window = min(_FELT_RECENT_WINDOW_TS, max(tss) - min(tss))
+        if window <= 0:
+            return {"felt_time": None}
+        recent = mem.marks_between(now - window, now)
+        ratio = (recent / window) / base
+        label = ("пролетело" if ratio < 0.7
+                 else "тянется" if ratio > 1.4 else "ровно")
+        return {"felt_time": {
+            "ratio": round(ratio, 2), "recent_marks": recent, "label": label,
+        }}
+    except Exception:
+        return {"felt_time": None}
 
 
 def _autonomous_life(rt: "Runtime", ctx: dict) -> dict:
@@ -554,6 +587,56 @@ def _latest_observers(rt: "Runtime", ctx: dict) -> dict:
     }
 
 
+def _consciousness_stream(rt: "Runtime", ctx: dict) -> dict:
+    """Stream of consciousness — the DMN's autonomous wander, READ OFF the running
+    spontaneous-recall flow (`process/spontaneous`, already firing at rest on lived
+    memory). `intensity` = how often a memory resonates sharply enough to surface;
+    `focus` = how sharp (mean z-score — a crisp recall stands far out of the rest).
+    Pure readout of the already-flowing wander, no new mechanism. EMERGENT: silent on
+    a cold substrate (nothing to wander toward), flows once lived — the thalamic
+    active-processing gamma analog (how-baddle-works §1), a PROCESS not a chem level
+    (the marker EMERGES, never a set band — Igor 2026-06-12). NE arousal is a
+    downstream consequence of this wander, not its cause.
+
+    TWO LAYERS (Igor 2026-06-12): the wander is the PROCESS (does consciousness flow
+    now), `clarity` is the CONDITION (can the substrate hold it). clarity =
+    coherence_R × distinctness — IIT's integration × differentiation: it collapses
+    toward 0 in BOTH pathologies the §4 frame names — distinctness→0 (hypersync /
+    seizure, probed: wander chokes 100%→3%) and coherence→0 (chaos / coma). The full
+    «is it conscious» reads as process-over-condition: a flowing wander on a coherent-
+    yet-distinct substrate. clarity is computed even when the stream is silent (the
+    substrate can be lucid-but-quiet)."""
+    import time as _t
+
+    import numpy as np
+    now = _t.time()
+    coh = float(ctx.get("coh_R", 0.0))
+    dist = float(ctx.get("dist", 0.0))
+    clarity = round(coh * dist, 3)   # IIT clarity condition — see docstring
+    window = 45.0  # real seconds (dt-fix made ts wall-clock)
+    events = getattr(rt, "_emitted_events", None) or []
+    spont = [e for e in events
+             if e.get("kind") == "spontaneous"
+             and (now - float(e.get("ts", 0.0))) <= window]
+    if not spont:
+        return {"consciousness": {
+            "intensity": 0.0, "focus": 0.0, "clarity": clarity,
+            "active": False, "n": 0}}
+    # A spontaneous recall can fire at most ~every 2s (the 10-tick check) → ≈22 per
+    # 45s window at full flow. Rate normalised against that cadence → ~[0,1].
+    rate = len(spont) / (window / 2.0)
+    zs = [float(e["z"]) for e in spont if e.get("z") is not None]
+    focus = float(np.mean(zs)) if zs else 0.0
+    last_ts = max(float(e.get("ts", 0.0)) for e in spont)
+    return {"consciousness": {
+        "intensity": round(min(1.0, rate), 3),
+        "focus": round(focus, 2),
+        "clarity": clarity,
+        "active": bool((now - last_ts) <= 6.0),
+        "n": len(spont),
+    }}
+
+
 # ── Registry ───────────────────────────────────────────────────────────
 
 
@@ -570,6 +653,7 @@ DOMAINS: list[Callable[["Runtime", dict], dict]] = [
     _subsystem_counts,
     _cortical,
     _clock,
+    _felt_time,
     _autonomous_life,
     _coupling_shifts,
     _chem_motion,
@@ -582,6 +666,7 @@ DOMAINS: list[Callable[["Runtime", dict], dict]] = [
     _prediction_loop,
     _maturity,
     _latest_observers,
+    _consciousness_stream,
 ]
 
 

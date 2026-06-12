@@ -55,8 +55,11 @@ _STATE_RULES: dict[str, tuple[tuple[int, str, float | None], ...]] = {
     "flow":     ((0, "hi", None), (3, "hi", None), (2, "near", 0.6), (1, "near", 0.6)),
     # Stability + rest, low arousal
     "stable":   ((1, "hi", None), (4, "hi", None), (2, "lo", None)),
-    # High arousal, no brakes (low hyst), moderate plasticity
-    "focus":    ((2, "near", 0.85), (1, "lo", None), (3, "near", 0.4)),
+    # High arousal, no brakes (low hyst), engaged learning (ACh up — the
+    # cholinergic attention system raises ACh during sustained focus, Sarter
+    # et al.; the old near(ACh,0.4) demanded LOW ACh, biologically backwards,
+    # and let overload steal focus's NE band — fixed 2026-06-12)
+    "focus":    ((2, "near", 0.85), (1, "lo", None), (3, "hi", None)),
     # Learning, low arousal (wide cone), moderate drive
     "explore":  ((3, "hi", None), (2, "lo", None), (0, "near", 0.6)),
     # Extreme arousal + no inhibition (low damping AND low hyst)
@@ -305,9 +308,11 @@ def capacity_pressure(
       | affect  | valence/hyst/gain kernels below prior           |
       | cogload | rolling 60s user-LLM events saturate capacity   |
 
-    `cognition_pressure` = `cognition_load.system2_pressure(now)` —
+    `cognition_pressure` = `cognition_load.user_s2_pressure(now)` —
     only user-initiated LLM events feed it (chat / hybrid_think).
-    Autonomic substrate activity does not record toward this counter.
+    Autonomic substrate activity does not record toward this counter —
+    its LLM-channel occupancy is `system2_pressure` (busy-fraction),
+    which gates the substrate's own probing, not user metrics.
 
     Subtractive paradigm (c.5): pressure derived от kernel-bank density
     в unhealthy axis regions. Cold-start substrate (empty banks) reads
@@ -368,7 +373,7 @@ def sync_regime(
 ) -> str:
     """UI label — substrate's «role mode» от named_state argmax + activity zone.
 
-    Per `docs/resonance-model.md` § «Две роли одного резонатора»:
+    Per `docs/paradigm.md` § «Две роли одного резонатора»:
 
     | regime  | роль резонатора                                                |
     |---------|----------------------------------------------------------------|
@@ -404,7 +409,7 @@ def posterior_confidence(posterior) -> float:
     inhibition bank. Saturating updates bound weight ≤ 1.0; growth rate
     α = 1/30 (CLT-derived). Empty bank → 0 (no learned inhibition pattern).
 
-    Per `docs/resonance-model.md` § Конус как резонатор: «precision задаёт
+    Per `docs/paradigm.md` § Конус как резонатор: «precision задаёт
     базовую остроту настройки» — subtractive analog: «strongest learned
     inhibition kernel = sharpness of substrate's recognition».
 
@@ -419,36 +424,37 @@ def posterior_confidence(posterior) -> float:
 def q_factor(
     posteriors: dict,
     body_phases: np.ndarray,
-    timewave_phases: np.ndarray | None = None,
-    primary_axis: str = "gain",
 ) -> float:
     """Resonator quality factor — precision × coherence.
 
-    Per `docs/resonance-model.md` § Конус как резонатор:
+    Per `docs/paradigm.md` § Конус как резонатор:
     «precision из CognitiveState, умноженная на когерентность текущей
     сессии: precision задаёт базовую остроту настройки, а когерентность
     усиливает её... В литературе это **Q-factor** (quality factor)».
 
-    - Precision: confidence в `posteriors[primary_axis]` (DA / gain default).
-      High = posterior tight, substrate sure of this axis.
-    - Coherence: kuramoto order parameter on body+timewave phases.
-      High = phases locked together, substrate's rhythms synchronize.
+    - Precision: MEAN kernel-bank confidence over the whole posterior bank
+      (chem + aux axes — every axis lived outcomes can teach). Kernels come
+      only from lived outcomes (goal completions → valence/agency targets,
+      task/think negative-RPE anti-attractors → chem, sensors when present),
+      so a newborn honestly reads 0 and Q grows with life. The old gain-only
+      read stayed ≡ 0 in vivo — no outcome path ever seeded that one axis.
+    - Coherence: Kuramoto order parameter on the BODY ring only (breath/hr/
+      typing). Timewaves are wall-clock angle counters, mutually
+      incommensurate by construction — they can never lock with the body
+      (the «циклический момент ≠ календарь» category error); including them
+      made coherence wag with the time of day instead of the session.
 
     Returns ∈ [0, 1]. Avatar visualization scales — high Q = sharp focus
     rendering, low Q = blurry / diffuse.
     """
-    if not posteriors:
-        precision = 0.0
+    if posteriors:
+        precision = float(np.mean(
+            [posterior_confidence(p) for p in posteriors.values()],
+        ))
     else:
-        p = posteriors.get(primary_axis)
-        precision = posterior_confidence(p)
+        precision = 0.0
 
-    # Coherence — combine body + timewaves if both available
     phases = np.asarray(body_phases, dtype=float)
-    if timewave_phases is not None:
-        tw = np.asarray(timewave_phases, dtype=float)
-        if tw.size > 0:
-            phases = np.concatenate([phases, tw])
     if phases.size == 0:
         coherence = 0.0
     else:
@@ -674,6 +680,43 @@ def substrate_llm_params(q_factor_value: float, state=None) -> dict:
     }
 
 
+# Voice prosody bounds — presentation calibration anchored at the synthesizer's
+# neutral (F0_BASE, rate 1.0), the same class as the _LLM_* sampling bounds above:
+# the state moves the voice WITHIN a humane range, it never cartoons it.
+_VOICE_F0_SPAN = 0.12      # valence swings F0 by up to ±12% (≈ ±14 Hz at 120)
+_VOICE_F0_AROUSAL = 0.06   # arousal lifts F0 by up to +6% (excited voice sits higher)
+_VOICE_RATE_SPAN = 0.45    # arousal swings tempo: chem[2] 0→1.5 maps ≈ 0.86×..1.2×
+_VOICE_RATE_MIN, _VOICE_RATE_MAX = 0.8, 1.25
+
+
+def substrate_voice_params(state) -> dict:
+    """Substrate state → the voice's prosody (f0, rate) — «как ты звучишь — из
+    состояния» taken literally. The same principle as `substrate_llm_params`
+    (chem modulates the decoding distribution, never the prompt): here chem/felt
+    modulate the FORMANT VOICE's fundamental and tempo, never the words.
+
+      rate — arousal (chem[2], NE): excited speaks faster, becalmed slower.
+      f0   — valence (aux[0], the live felt tone): warm sits higher, heavy
+             lower; arousal adds a small lift on top (an excited voice rises
+             regardless of sign — Russell's two axes, audible).
+
+    Neutral state (chem[2]=0.5, aux[0]=0) → exactly (F0_BASE, 1.0) — the voice
+    the substrate has had all along; prosody only DEPARTS from it with state.
+    Same phrase, different mood → audibly different utterance, so the flat
+    «робот читает» voice becomes a lived one. Malformed state → neutral."""
+    from core.phoneme_synthesizer import F0_BASE
+    f0, rate = float(F0_BASE), 1.0
+    try:
+        a_dev = float(state.chem[2]) - 0.5          # arousal departure from baseline
+        v = max(-1.0, min(1.0, float(state.aux[0])))  # live felt valence
+        rate = max(_VOICE_RATE_MIN, min(_VOICE_RATE_MAX, 1.0 + a_dev * _VOICE_RATE_SPAN))
+        f0 = F0_BASE * (1.0 + v * _VOICE_F0_SPAN
+                        + max(0.0, a_dev) * _VOICE_F0_AROUSAL)
+    except Exception:
+        pass
+    return {"f0": round(f0, 2), "rate": round(rate, 3)}
+
+
 # Russell magnitude below this = центр circumplex = «нейтрально» (no committed
 # emotion). Doubles as the affect observability FLOOR: a (valence, arousal) shorter
 # than this doesn't surface a label / colour. The appraisal anchors its valence gain
@@ -689,7 +732,7 @@ def russell_emotion(state) -> dict:
     Per docs/world-model.md mapping: Russell+Mehrabian уже baked into
     substrate primitives — это existing-projection surface, не new
     abstraction.
-      • valence  ≡ aux[0] (chem-side affect, learned via chat_feedback)
+      • valence  ≡ aux[0] (chem-side affect, governed by felt_sense)
       • arousal  ≡ chem[2] aperture (NE)
       • dominance ≡ aux[1] agency (Mehrabian's 3rd axis)
 
@@ -826,7 +869,7 @@ def aperture_radians(
 ) -> float:
     """Cone aperture as radians — geometric width parameter.
 
-    Per `docs/resonance-model.md` § Конус как резонатор + § Нейрохимия:
+    Per `docs/paradigm.md` § Конус как резонатор + § Нейрохимия:
     NE (state.chem[2]) controls aperture. **Higher NE = sharper attention
     = narrower cone** (Yerkes-Dodson arousal → focal field). Lower NE =
     relaxed / scanning / wide field.

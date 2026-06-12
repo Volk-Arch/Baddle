@@ -209,9 +209,17 @@ def add_task(
         )
         extras["contours"] = normalize_contours(contours)
 
-    return graph.add_node(
+    tid = graph.add_node(
         str(text).strip(), node_type="task", topic="task", extras=extras,
     )
+    # An open task is an unresolved loop — seed the node Beta at the frontier
+    # (1, 1) = max posterior variance so it holds Zeigarnik reactivation charge
+    # like a fresh goal/thought; completion/abandon discharges it (below).
+    node = graph.get_node(tid)
+    if node is not None:
+        node.alpha = node.beta = 1.0
+        node.confidence = 0.5
+    return tid
 
 
 # ── Queries ──────────────────────────────────────────────────────────────
@@ -360,6 +368,29 @@ def _close_segment(n: Node, now_ts: float | None = None) -> None:
     n.extras["accumulated_seconds"] = accum + elapsed
     n.extras["last_stop_ts"] = stop
     n.extras["last_start_ts"] = None
+    # Working RESOLVES uncertainty — FRONT-LOADED (Igor): early work is ANALYSIS,
+    # it cuts the unknown sharply; later work is ROUTINE, it barely moves U, which
+    # plateaus. The shape isn't a fixed formula — it emerges from how far in you
+    # are: a session's clarifying power = its fraction of the estimate × how much
+    # is still un-analysed (1 − progress so far). The user can also move U by hand
+    # in edit (a fast analysis → set it «ясно» yourself); auto-decay continues
+    # from whatever U currently is.
+    u = n.extras.get("U")
+    if u is not None:
+        base_min = n.extras.get("base_minutes")
+        try:
+            if base_min:
+                base_sec = float(base_min) * 60.0
+                prog_before = min(1.0, accum / base_sec)     # done BEFORE this session
+                frac = min(1.0, elapsed / base_sec)
+            else:
+                total = accum + elapsed
+                prog_before = (accum / total) if total > 0 else 0.0
+                frac = 0.3
+            clarify = frac * (1.0 - prog_before)
+            n.extras["U"] = round(max(0.05, float(u) * (1.0 - 1.4 * clarify)), 3)
+        except (TypeError, ValueError, ZeroDivisionError):
+            pass
 
 
 def stop_task(
@@ -427,6 +458,10 @@ def complete_task(
     # Realized cost mirrors goal completion — observable outcome для future
     # goals.history projection (Chunk 4) и per-category posteriors (Chunk 5).
     n.extras["realized_cost"] = estimate_task_cost(n)
+    # Close the loop — decisive resolution settles the node Beta (variance ↓ →
+    # Zeigarnik discharge: a done task stops pulling reactivation).
+    from process.goals import LOOP_CLOSE_STRENGTH
+    graph.bayes_update(task_id, supports=True, strength=LOOP_CLOSE_STRENGTH)
     return True
 
 
@@ -473,6 +508,10 @@ def abandon_task(
     n.extras["abandoned_ts"] = _now_iso()
     if reason:
         n.extras["abandon_reason"] = str(reason)
+    # Abandon closes the loop too — resolved negatively. Settle the node Beta
+    # (variance ↓ → discharge; mean ↓ records the give-up).
+    from process.goals import LOOP_CLOSE_STRENGTH
+    graph.bayes_update(task_id, supports=False, strength=LOOP_CLOSE_STRENGTH)
     return True
 
 
@@ -599,6 +638,57 @@ def _priority_score(node: Node, now_ts: float) -> int:
     if status == STATUS_SCHEDULED:
         return _PRIO_SCHEDULED
     return _PRIO_BACKLOG
+
+
+# ── Pull — the task's claim on attention, one formula over its OWN data ────
+# A continuous [0,1] composed from the task's data: base openness (the
+# Zeigarnik node-Beta — an open loop pulls) modulated by deadline urgency,
+# interest, volume, and started-ness (Ovsiankina — an interrupted task pulls
+# harder to be resumed). A terminal task fades to its settled Beta variance.
+# This is the UI's ember + sort-by-pull (a projection, like goal_pressure);
+# the substrate's honest Zeigarnik charge is the openness base inside it.
+_PULL_W_OPEN = 0.45        # an open loop pulls regardless (Zeigarnik base)
+_PULL_W_DEADLINE = 0.25    # closer deadline → harder pull
+_PULL_W_INTEREST = 0.15    # motivation
+_PULL_W_VOLUME = 0.10      # a big task looms
+_PULL_W_STARTED = 0.05     # Ovsiankina — resume the interrupted
+_PULL_DEADLINE_WINDOW_SEC = 48 * 3600
+_FRONTIER_VAR = 1.0 / 12.0  # Beta(1,1) — a fully-open loop
+
+
+def _openness(node: Node) -> float:
+    """Zeigarnik openness from the node's Beta variance, normalised to [0,1]
+    (a fresh open loop ≈ 1, a settled/terminal one ↓)."""
+    a = float(getattr(node, "alpha", 1.0))
+    b = float(getattr(node, "beta", 1.0))
+    t = a + b
+    var = (a * b) / ((t * t) * (t + 1.0)) if t > 0 else _FRONTIER_VAR
+    return min(1.0, var / _FRONTIER_VAR)
+
+
+def task_pull(node: Node, now_ts: float) -> float:
+    """The task's pull on attention ∈ [0,1] — one formula over its own data."""
+    extras = node.extras or {}
+    openness = _openness(node)
+    if extras.get("status") in TERMINAL_STATUSES:
+        return round(openness, 3)          # done/abandoned → fades to settled charge
+    urgency = 0.0
+    dl = extras.get("deadline_ts")
+    if dl is not None:
+        try:
+            gap = float(dl) - now_ts
+            urgency = 1.0 if gap <= 0 else max(0.0, 1.0 - gap / _PULL_DEADLINE_WINDOW_SEC)
+        except (TypeError, ValueError):
+            urgency = 0.0
+    interest = float(extras.get("interest") if extras.get("interest") is not None else 0.5)
+    volume = float(extras.get("V") if extras.get("V") is not None else 0.5)
+    started = 1.0 if float(extras.get("accumulated_seconds") or 0.0) > 0.0 else 0.0
+    pull = (_PULL_W_OPEN * openness
+            + _PULL_W_DEADLINE * urgency
+            + _PULL_W_INTEREST * interest
+            + _PULL_W_VOLUME * volume
+            + _PULL_W_STARTED * started)
+    return round(min(1.0, pull), 3)
 
 
 def list_backlog_for_day(

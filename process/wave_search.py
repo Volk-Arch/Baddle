@@ -72,9 +72,7 @@ def maybe_wave_search(rt: "Runtime") -> None:
 
     if not rt._llm_active():
         return
-    if rt.cognition_load.should_defer_llm(
-        rt.loop.ts, energy=rt.substrate.energy,
-    ):
+    if rt._llm_busy():
         return
 
     bias = behaviour_bias(rt)
@@ -143,6 +141,7 @@ def maybe_wave_search(rt: "Runtime") -> None:
             rt.substrate, rt.loop.state,
             seed_node_id=int(node_id),
             depth=None,  # substrate-modulated via substrate_pump_depth
+            should_stop=rt._llm_busy,  # budget re-check между LLM-итерациями
         )
     except Exception:
         return
@@ -155,10 +154,8 @@ def maybe_wave_search(rt: "Runtime") -> None:
                 node = rt.graph.get_node(nid)
                 if node is not None:
                     node.extras["arc_pursuit"] = arc_topic
-        try:
-            rt._record_s2("wave_search")
-        except Exception:
-            pass
+        # No _record_s2 — autonomic wave_search is NOT user deliberation
+        # (cogload = USER-метрика); LLM occupancy уже учтена gateway-спаном.
         # Surface для UI — substrate's autonomous thought visible
         try:
             rt._emit_event("wave_search", {

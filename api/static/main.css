@@ -1,38 +1,46 @@
 /* ── Baddle v2 — visual polish ──────────────────────────────────────── */
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
 
 * { box-sizing: border-box; }
 
+/* Premium palette — mockup tokens (docs/mockup.html, beetle-prototype): neutral
+   near-black #0a0a0f, Inter, zinc ramp, indigo/violet accents. Replaces the cold
+   blue-grey dev look. */
 :root {
-  --bg: #0a0e1a;
-  --bg-elev: #131724;
-  --bg-elev-2: #1a1f30;
-  --border: #232838;
-  --border-strong: #2e3445;
+  --bg: #0a0a0f;
+  --bg-elev: #18181b;
+  --bg-elev-1: #1c1c21;
+  --bg-elev-2: #1f1f24;
+  --border: #27272a;
+  --border-strong: #3f3f46;
   --text: #e4e4e7;
   --text-muted: #a1a1aa;
   --text-dim: #71717a;
   --text-faint: #52525b;
-  --accent: #60a5fa;
+  --accent: #818cf8;
   --accent-2: #22d3ee;
   --accent-warm: #fbbf24;
   --positive: #34d399;
   --negative: #f87171;
-  --shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+  --shadow: 0 18px 60px rgba(0, 0, 0, 0.45);
+  --font-mono: 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace;
 }
 
 html { height: 100%; }
 body {
-  font-family: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   background:
-    radial-gradient(ellipse at top left, #0e1426 0%, var(--bg) 50%),
-    var(--bg);
+    radial-gradient(ellipse 80% 60% at 50% -8%, var(--sky-glow, rgba(99, 102, 241, 0.10)) 0%, transparent 62%),
+    #0a0a0f;
   background-attachment: fixed;
+  transition: background 1.2s ease;
   color: var(--text);
   margin: 0;
-  padding: 14px 18px;
+  padding: 14px 18px 0;   /* no bottom pad — bottom tapbar sits flush to the edge */
   font-size: 13px;
   line-height: 1.5;
-  height: 100%;
+  height: 100vh;
+  height: 100dvh;   /* fill viewport reliably (iframe %-height chain breaks) */
 }
 
 /* App = viewport-height flex column (Igor — chat-app layout). Header + nav
@@ -1171,40 +1179,55 @@ h2 {
 
 /* Improved bubble styling — restore «pretty cards» feel (Igor's «отвратительные»).
    Soft elevation, generous padding, role-color accent. */
+/* Prototype bubbles (Igor) — indigo user (right), grey baddle (left), no
+   blue/gold left-borders. Overrides the old «pretty cards» (more specific
+   than .thread-bubble). */
 .chat-thread .thread-bubble {
-  margin: 8px 0;
-  padding: 12px 14px 11px;
-  border-radius: 10px;
-  background: rgba(20, 26, 38, 0.55);
-  border-left: 3px solid #2a3340;
+  margin: 5px 0;
+  padding: 9px 14px;
+  border-radius: 14px;
+  background: var(--bg-elev-2);
+  border: 1px solid var(--border);
   display: grid;
   grid-template-columns: auto 1fr auto;
-  gap: 6px 10px;
+  gap: 3px 10px;
   align-items: baseline;
+  max-width: 86%;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
   transition: border-color 200ms ease;
 }
-.chat-thread .thread-bubble:hover {
-  border-color: #3a4350;
-}
+.chat-thread .thread-bubble:hover { border-color: var(--border-strong); }
 .chat-thread .thread-bubble.role-user {
-  background: linear-gradient(135deg, rgba(34, 211, 238, 0.10), rgba(34, 211, 238, 0.03));
-  border-left-color: #22d3ee;
+  align-self: flex-end;
+  background: #4f46e5;
+  border-color: #4f46e5;
+  border-bottom-right-radius: 4px;
 }
+.chat-thread .thread-bubble.role-user .bubble-text,
+.chat-thread .thread-bubble.role-user .bubble-meta,
+.chat-thread .thread-bubble.role-user .bubble-age { color: #fff; }
 .chat-thread .thread-bubble.role-baddle {
-  background: linear-gradient(135deg, rgba(250, 204, 21, 0.08), rgba(250, 204, 21, 0.02));
-  border-left-color: #fbbf24;
+  align-self: flex-start;
+  background: var(--bg-elev-2);
+  border-color: var(--border-strong);
+  border-bottom-left-radius: 4px;
+}
+.chat-thread .thread-bubble.role-emission {
+  align-self: center;
+  background: transparent;
+  border: 1px dashed var(--border);
+  max-width: 92%;
 }
 .chat-thread .thread-bubble.is-new {
-  border-left-color: #ef4444;
-  background: linear-gradient(135deg, rgba(239, 68, 68, 0.10), rgba(239, 68, 68, 0.03));
+  box-shadow: 0 0 0 1px rgba(129, 140, 248, 0.5);
 }
 .chat-thread .bubble-meta {
   font-size: 11px;
   font-weight: 600;
-  color: #cfe2ff;
+  color: var(--text-muted);
   letter-spacing: 0.3px;
 }
+.chat-thread .thread-bubble.role-baddle .bubble-meta { color: #fbbf24; }
 .chat-thread .bubble-age {
   font-size: 10px;
   color: #6b7280;
@@ -1225,14 +1248,14 @@ h2 {
   flex-wrap: wrap;
   margin-top: 8px;
   padding-top: 8px;
-  border-top: 1px solid rgba(99, 160, 245, 0.08);
+  border-top: 1px solid var(--border);
 }
 .chat-thread .bubble-action {
   padding: 4px 10px;
-  background: rgba(99, 160, 245, 0.08);
+  background: rgba(129, 140, 248, 0.10);
   border: 1px solid transparent;
   border-radius: 999px;
-  color: #93b9f9;
+  color: #a5b4fc;
   cursor: pointer;
   font-size: 11px;
   font-family: inherit;
@@ -1434,26 +1457,6 @@ button:disabled {
 .hrv-btn.active { background: linear-gradient(180deg, #dc2626 0%, #991b1b 100%); }
 .hrv-btn.active:hover { background: linear-gradient(180deg, #ef4444 0%, #dc2626 100%); }
 
-.feedback-btn {
-  background: transparent;
-  border: 1px solid var(--border);
-  padding: 6px 12px;
-}
-.feedback-btn:hover {
-  background: var(--bg-elev-2);
-  transform: translateY(-1px);
-}
-.feedback-pos {
-  color: var(--positive);
-  border-color: rgba(52, 211, 153, 0.3);
-}
-.feedback-pos:hover { background: rgba(52, 211, 153, 0.08); }
-.feedback-neg {
-  color: var(--negative);
-  border-color: rgba(248, 113, 113, 0.3);
-}
-.feedback-neg:hover { background: rgba(248, 113, 113, 0.08); }
-
 /* ── Sync error panel ───────────────────────────────────────────────── */
 
 #sync-error-panel .sync-row {
@@ -1479,42 +1482,6 @@ button:disabled {
   margin-top: 10px;
   padding: 4px;
   border: 1px solid rgba(255, 255, 255, 0.02);
-}
-
-/* ── Chat feedback buttons ──────────────────────────────────────────── */
-
-.chat-feedback {
-  display: inline-flex;
-  gap: 4px;
-  margin-left: 10px;
-  font-size: 11px;
-  vertical-align: middle;
-}
-.chat-feedback button {
-  background: transparent;
-  color: var(--text-dim);
-  border: 1px solid var(--border);
-  padding: 2px 8px;
-  border-radius: 6px;
-  font-size: 11px;
-  cursor: pointer;
-  box-shadow: none;
-}
-.chat-feedback button:hover {
-  color: var(--text);
-  border-color: var(--border-strong);
-  background: var(--bg-elev-2);
-  transform: none;
-}
-.chat-feedback button.active-positive {
-  background: rgba(52, 211, 153, 0.15);
-  color: var(--positive);
-  border-color: rgba(52, 211, 153, 0.4);
-}
-.chat-feedback button.active-negative {
-  background: rgba(248, 113, 113, 0.15);
-  color: var(--negative);
-  border-color: rgba(248, 113, 113, 0.4);
 }
 
 /* ── Scrollbar ──────────────────────────────────────────────────────── */
@@ -1656,7 +1623,7 @@ button:disabled {
 
 .cognition-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
   gap: 16px;
   margin-top: 8px;
 }
@@ -1766,7 +1733,7 @@ button:disabled {
 
 .ema-row {
   display: grid;
-  grid-template-columns: 1fr 1fr 1fr;
+  grid-template-columns: repeat(auto-fit, minmax(108px, 1fr));
   gap: 10px;
   margin-top: 10px;
 }
@@ -1884,6 +1851,79 @@ button:disabled {
 .tab.active:hover { background: transparent; }
 .tab-content[hidden] { display: none; }
 .tab-content { display: block; }
+
+/* ── Тапбар снизу (chunk 3) — переопределяет .tabs. order:10 → низ #app flex. ─ */
+.tabs.tapbar {
+  order: 10;
+  display: flex;
+  gap: 0;
+  margin: 8px 0 0;
+  padding: 0;
+  border-top: 1px solid var(--border);
+  border-bottom: none;
+}
+.tapbar .tab {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 9px 0 8px;
+  border-bottom: none;
+  border-radius: 0;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--text-dim);
+}
+.tapbar .tab:hover { color: var(--text); background: rgba(99, 102, 241, 0.06); }
+.tapbar .tab.active { color: var(--text); border-bottom: none; background: transparent; }
+.tapbar .tab .tap-ic { display: flex; align-items: center; line-height: 1; }
+.tapbar .tab .tap-ic svg { width: 20px; height: 20px; }
+.tapbar .tab.active .tap-ic { filter: drop-shadow(0 0 6px rgba(99, 102, 241, 0.7)); }
+.tapbar .tab .tap-lb { font-size: 10px; letter-spacing: 0.3px; }
+
+/* ── Компактный дашборд «Метрики» (полировка F) — Grafana-плотность ─────────
+   Вкладки wave/phase/metrics/journal показываются ВМЕСТЕ под «Метрики»; ужимаем
+   большие canvas/SVG + отступы секций, чтобы дашборд не растягивался на экраны. */
+[data-tab="wave"] .metrics-section,
+[data-tab="phase"] .metrics-section,
+[data-tab="metrics"] .metrics-section,
+[data-tab="journal"] .metrics-section { margin-bottom: 8px; }
+[data-tab="wave"] .metrics-section-title,
+[data-tab="phase"] .metrics-section-title,
+[data-tab="metrics"] .metrics-section-title,
+[data-tab="journal"] .metrics-section-title { font-size: 13px; margin: 0 0 6px; }
+[data-tab="metrics"] .panel-grid > section,
+[data-tab="wave"] .panel-grid > section,
+[data-tab="phase"] .panel-grid > section { padding: 10px 12px; }
+[data-tab="metrics"] .panel-grid > section h2,
+[data-tab="wave"] .panel-grid > section h2,
+[data-tab="phase"] .panel-grid > section h2 { font-size: 13px; margin: 0 0 6px; }
+/* resonance-canvas сам управляет своим размером (DPR-чёткий бэкстор в
+   _drawSpectrum, высота 260 — Igor: «надписей не видно» при старом капе 150). */
+#voice-spectrum-canvas { max-height: 150px; }
+#memory-constellation, #neurochem-radar, #w-heatmap { max-width: 230px; }
+#cortical-histogram { max-width: 270px; }
+#cone-svg, #russell-svg, #phase-circle { max-width: 160px; }
+/* Дашборд-секции в 2 колонки даже для full-width (плотнее). */
+/* Плитки ФИКС-минимум ширины — 2 или 1 в ряд (Igor): auto-fill убирает
+   «выпирание» одной секции, minmax держит читаемый минимум. full-width в
+   дашборде НЕ растягиваем на всю строку, canvas/svg вписываются в плитку. */
+[data-tab="metrics"] .panel-grid,
+[data-tab="wave"] .panel-grid,
+[data-tab="phase"] .panel-grid {
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  align-items: start;
+}
+[data-tab="metrics"] .panel-grid > .full-width,
+[data-tab="wave"] .panel-grid > .full-width,
+[data-tab="phase"] .panel-grid > .full-width { grid-column: auto; }
+[data-tab="metrics"] .panel-grid canvas,
+[data-tab="wave"] .panel-grid canvas,
+[data-tab="phase"] .panel-grid canvas { max-width: 100%; height: auto; }
+[data-tab="metrics"] .panel-grid svg,
+[data-tab="wave"] .panel-grid svg,
+[data-tab="phase"] .panel-grid svg { max-width: 100%; }
 
 /* ── Main: tab-content holds a panel-grid ───────────────────────────── */
 
@@ -2207,8 +2247,8 @@ main > section:hover { border: none; }
   margin: 6px 0 8px;
   padding: 6px 10px;
   border-radius: 6px;
-  background: rgba(99, 160, 245, 0.04);
-  border-left: 2px solid rgba(99, 160, 245, 0.3);
+  background: rgba(129, 140, 248, 0.04);
+  border-left: 2px solid rgba(129, 140, 248, 0.3);
   font-size: 12px;
 }
 #tasks-today-list .chip { font-size: 11px; cursor: default; }
@@ -2229,8 +2269,8 @@ main > section:hover { border: none; }
   transition: border-color 0.2s, background 0.2s;
 }
 .activity-bar.activity-running {
-  border-color: rgba(34, 211, 238, 0.5);
-  background: rgba(34, 211, 238, 0.06);
+  border-color: rgba(129, 140, 248, 0.45);
+  background: rgba(129, 140, 248, 0.06);
 }
 .activity-main {
   display: flex;
@@ -2302,8 +2342,8 @@ main > section:hover { border: none; }
   border-color: var(--border-strong);
 }
 .activity-btn-primary {
-  color: var(--accent-2, #22d3ee);
-  border-color: rgba(34, 211, 238, 0.4);
+  color: var(--accent);
+  border-color: rgba(129, 140, 248, 0.4);
 }
 .activity-btn-positive {
   color: var(--positive);
@@ -2322,8 +2362,8 @@ main > section:hover { border: none; }
   padding: 6px 12px;
   margin-bottom: 8px;
   border-radius: 6px;
-  border-left: 3px solid #22d3ee;
-  background: rgba(34, 211, 238, 0.06);
+  border-left: 3px solid var(--accent);
+  background: rgba(129, 140, 248, 0.05);
   font-size: 13px;
 }
 .chat-active-name {
@@ -3638,17 +3678,134 @@ main > section:hover { border: none; }
   max-height: none;
 }
 .tab-content[data-tab="assistant"] #input-panel { flex: none; }
+
+/* ── Жук-герой (canvas hero) — Assistant tab ──────────────────────────── */
+.tab-content[data-tab="assistant"] .hero {
+  position: relative;
+  flex-shrink: 0;
+  height: 176px;
+  /* НЕ overflow:hidden — оно срезало hover-выпадашки на границе героя:
+     список состояний (bm-list, ~170px от top:44) обрезался «под чатом»,
+     луна при zoom ×2.6 теряла нижние названия. Скругление живёт на самом
+     канвасе (#beetle-scene) — фону клип не нужен. */
+  border-radius: 10px;
+  margin-bottom: 2px;
+}
+@media (max-height: 820px) { .tab-content[data-tab="assistant"] .hero { height: 160px; } }
+/* Уплотнить вертикаль (полировка D) — задачи ближе к жуку, чат ближе к задачам. */
+.tab-content[data-tab="assistant"] .panel-grid { gap: 6px; }
+.tab-content[data-tab="assistant"] #chat-active-task { margin: 0; }
+/* Чат без подложки — bubbles висят «в воздухе» (Igor п2). */
+.tab-content[data-tab="assistant"] #emissions-panel { background: transparent; border: none; box-shadow: none; padding: 0; }
+.tab-content[data-tab="assistant"] #emissions-panel:hover { border: none; }
+.tab-content[data-tab="assistant"] #emissions-panel > h2 { display: none; }   /* «Substrate говорит» убран — чат выше (Igor) */
+/* Пустой чат — сообщение по центру, чтобы область читалась «на всю высоту». */
+.chat-thread .thread-empty { margin: auto; text-align: center; color: var(--text-faint); font-size: 13px; font-style: italic; max-width: 80%; }
+#beetle-scene { position: absolute; inset: 0; width: 100%; height: 100%; display: block; border-radius: 10px; }
+/* Felt-core readout — follows the cursor while hovering the beetle body. */
+.beetle-heartpop {
+  position: fixed; z-index: 60; width: 210px; padding: 14px 16px;
+  background: rgba(20, 20, 26, .96); border: 1px solid #27272a; border-radius: 14px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, .6); display: none; pointer-events: none;
+}
+.beetle-heartpop.show { display: block; }
+/* Thought-mote recall tooltip (полировка C) — text of a recalled memory. */
+.beetle-thought-tip {
+  position: fixed; z-index: 60; max-width: 240px; padding: 9px 12px;
+  background: rgba(20, 20, 26, .97); border: 1px solid #3730a3; border-radius: 10px;
+  box-shadow: 0 14px 44px rgba(0, 0, 0, .6); display: none; pointer-events: none;
+  font-size: 12px; line-height: 1.4; color: #c7d2fe; font-style: italic;
+}
+.beetle-thought-tip.show { display: block; }
+.beetle-thought-tip::before { content: '◯ '; color: #818cf8; font-style: normal; }
+.beetle-heartpop .bhp-ttl { font-size: 11px; letter-spacing: 1px; text-transform: uppercase; color: #71717a; margin-bottom: 10px; display: flex; align-items: center; gap: 8px; }
+.beetle-heartpop .bhp-pulse { width: 9px; height: 9px; border-radius: 50%; background: #fb7185; box-shadow: 0 0 8px #fb7185; animation: bhp-hb 1s infinite; }
+@keyframes bhp-hb { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.5); } }
+.beetle-heartpop .bhp-row { display: flex; justify-content: space-between; font-size: 12px; padding: 4px 0; }
+.beetle-heartpop .bhp-row .k { color: #71717a; }
+.beetle-heartpop .bhp-row .v { color: #e4e4e7; font-variant-numeric: tabular-nums; }
+.beetle-heartpop .bhp-breath { height: 5px; background: #27272a; border-radius: 3px; overflow: hidden; margin: 8px 0 10px; }
+.beetle-heartpop .bhp-breath b { display: block; height: 100%; background: linear-gradient(90deg, #22d3ee, #818cf8); border-radius: 3px; }
+/* поток сознания — DMN wander; gold like a flicker of attention */
+.beetle-heartpop .bhp-stream { height: 4px; background: #27272a; border-radius: 3px; overflow: hidden; margin: 9px 0 4px; }
+.beetle-heartpop .bhp-stream b { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #fbbf24, #fde68a); border-radius: 3px; transition: width .5s ease; box-shadow: 0 0 6px rgba(251,191,36,.5); }
+/* Hero emotion (Russell) + modes panel — chunk 2. pointer-events:none so the
+   heart-hover over the beetle (left) is never stolen by these (right). */
+/* Светило (эмоция-круг) — вдвое меньше (п1), дрейфует по hero left по времени
+   суток (applySky), tint moon↔sun меняется. */
+.beetle-emo { position: absolute; left: 50%; top: 6px; transform: translateX(-50%); transform-origin: top center; transition: transform .25s ease, filter .6s ease, left 3s ease; z-index: 3; width: 72px; height: 72px; pointer-events: auto; }
+/* По наведению светило УВЕЛИЧИВАЕТСЯ + проявляются названия состояний (п.8). */
+.beetle-emo:hover { transform: translateX(-50%) scale(2.6); z-index: 9; }
+.beetle-emo .emo-anchors text { opacity: 0; transition: opacity .2s; }
+.beetle-emo:hover .emo-anchors text { opacity: 1; fill: #c7c7cf; }
+/* Текущее состояние горит всегда (без hover) — имя читается прямо с луны,
+   цвет = STATE_COLORS (inline из _highlightMoonState, тот же источник что
+   метрики). На hover остальные серые, активный остаётся цветным. */
+.beetle-emo .emo-anchors text.active { opacity: 1; font-weight: 600; }
+/* pointer-events:auto only here so hover reveals the list; the beetle (left)
+   is far from this right-side panel, so heart-hover is unaffected. */
+.beetle-modes { position: absolute; right: 20px; top: 44px; z-index: 3; width: 142px; text-align: right; pointer-events: auto; }
+/* Над чатом, когда раскрыт (hero больше не клипит — см. .hero выше). */
+.beetle-modes:hover { z-index: 60; }
+.beetle-modes .bm-cap { font-size: 9px; letter-spacing: 2px; text-transform: uppercase; color: #3f3f46; margin-bottom: 6px; cursor: default; }
+.beetle-modes .bm-hint { color: #2c2c33; transition: color .25s; }
+.beetle-modes:hover .bm-hint { color: #6366f1; }
+.beetle-modes .bm-cur { font-size: 22px; font-weight: 600; letter-spacing: -.5px; transition: color .4s; color: #e4e4e7; cursor: pointer; pointer-events: auto; }
+.beetle-modes .bm-cur::after { content: ' ▾'; font-size: 12px; color: #52525b; }
+.beetle-modes .bm-sub { font-size: 11px; color: #71717a; margin-bottom: 12px; }
+/* List hidden by default — reveals on hover (Igor: «список по наведению»). */
+/* Непрозрачная подложка списку — был плохо виден поверх сцены (Igor). */
+.beetle-modes .bm-list { list-style: none; display: none; flex-direction: column; gap: 6px; align-items: flex-end; margin: 6px 0 0; padding: 9px 12px; background: rgba(18, 18, 22, .98); border: 1px solid var(--border-strong); border-radius: 10px; box-shadow: 0 14px 44px rgba(0, 0, 0, .6); }
+/* список раскрывается при наведении на ТЕКУЩИЙ режим (не на всю панель), п4. */
+.beetle-modes .bm-cur:hover ~ .bm-list,
+.beetle-modes .bm-sub:hover ~ .bm-list,
+.beetle-modes .bm-list:hover { display: flex; }
+.beetle-modes .bm-list li { font-size: 12px; color: #8b8b93; transition: color .3s; display: flex; align-items: center; gap: 8px; flex-direction: row-reverse; }
+.beetle-modes .bm-list li .d { width: 5px; height: 5px; border-radius: 50%; background: #27272a; }
+.beetle-modes .bm-list li.on { color: #e4e4e7; }
+.beetle-modes .bm-list li.on .d { box-shadow: 0 0 7px currentColor; }
+@media (max-width: 560px) {
+  .beetle-modes { display: none; }
+}
+/* ── Slim header (chunk 5) — аватар + substrate-статус переехали к жуку ── */
+header.header-slim { padding: 7px 16px; gap: 10px; min-height: 0; }
+header.header-slim .brand-text { display: flex; align-items: baseline; gap: 7px; }
+/* Бренд + часы — top-left в hero (как прототип, не отдельной строкой). */
+.beetle-brand { position: absolute; left: 20px; top: 14px; z-index: 4; display: flex; align-items: baseline; gap: 7px; pointer-events: none; }
+.beetle-brand .bb-name { font-size: 19px; font-weight: 700; letter-spacing: -.5px; background: linear-gradient(135deg, #818cf8, #6366f1, #a78bfa); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
+.beetle-brand .bb-v { font-size: 10px; color: #818cf8; font-weight: 600; }
+.beetle-brand .bb-clock { font-size: 11px; color: #52525b; font-variant-numeric: tabular-nums; margin-left: 4px; }
+/* Лог смены состояний — СПРАВА под панелью режимов, тонкий стиль (п.2).
+   Блок listening убран (п.1 — реколлы теперь на мысли-мотыльках). */
+.hero-substrate { position: absolute; left: auto; right: 20px; top: 124px; z-index: 4; max-width: 210px; text-align: right; pointer-events: none; }
+.hero-substrate #strip-state-name { display: none; }   /* named_state уже в панели режимов */
+.hero-substrate .header-state-row { display: none; }   /* listening убран (п.1) */
+.hero-substrate .header-motion,
+.hero-substrate .header-forecast,
+.hero-substrate .input-tone { margin: 0; font-size: 10.5px; color: #71717a; line-height: 1.4; font-family: 'Inter', -apple-system, sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hero-substrate .header-motion .motion-time { margin-left: 6px; opacity: 0.6; }
+/* Тоновые чипы печати в стеке шапки (Igor: «наверх, без значков») — цвет
+   семантический ставится inline из renderInputTone/renderIdentity/…;
+   пустые скрыты атрибутом hidden — строку не резервируют. */
+.hero-substrate .input-tone[hidden] { display: none; }
 .thread-bubble {
   max-width: 86%;
-  padding: 4px 10px;
-  border-radius: 8px;
+  padding: 7px 13px;
+  border-radius: 13px;
   font-size: 13px;
-  line-height: 1.4;
+  line-height: 1.45;
   word-wrap: break-word;
   white-space: pre-wrap;
   border: 1px solid var(--border);
   background: var(--bg-elev-1);
 }
+/* Markdown в ответах substrate (полировка E) — рендерится renderMarkdown. */
+.thread-bubble .bubble-text code { background: rgba(129, 140, 248, 0.14); color: #c7d2fe; padding: 1px 5px; border-radius: 4px; font-family: var(--font-mono, monospace); font-size: 0.92em; }
+.thread-bubble .bubble-text strong { color: #e9e9ee; font-weight: 600; }
+.thread-bubble .bubble-text em { color: #c7d2fe; font-style: italic; }
+.thread-bubble .bubble-text a { color: #a5b4fc; text-decoration: underline; }
+.thread-bubble .bubble-text .md-bullet { color: #818cf8; }
+.thread-bubble .bubble-text .hl { color: #a5b4fc; font-weight: 500; }
 .thread-bubble .bubble-meta {
   display: inline-block;
   font-size: 10px;
@@ -3670,11 +3827,13 @@ main > section:hover { border: none; }
 }
 .thread-bubble.role-user {
   align-self: flex-end;
-  background: rgba(34, 211, 238, 0.10);
-  border-color: rgba(34, 211, 238, 0.32);
-  border-bottom-right-radius: 2px;
+  background: #4f46e5;
+  border-color: #4f46e5;
+  border-bottom-right-radius: 4px;
 }
-.thread-bubble.role-user .bubble-meta { color: var(--accent-2, #22d3ee); }
+.thread-bubble.role-user .bubble-text { color: #fff; }
+.thread-bubble.role-user .bubble-meta { color: rgba(255, 255, 255, 0.7); }
+.thread-bubble.role-user .bubble-age { color: rgba(255, 255, 255, 0.5); }
 .thread-bubble.role-baddle {
   align-self: flex-start;
   background: var(--bg-elev-2);
@@ -3886,7 +4045,7 @@ main > section:hover { border: none; }
 
 .metric-row {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(92px, 1fr));
   gap: 8px;
   margin-bottom: 14px;
 }
@@ -4086,12 +4245,37 @@ main > section:hover { border: none; }
 .input-actions-row .modes-trigger { margin-top: 0; }
 .input-actions-row .tools-list.tools-chips { margin-top: 0; }
 
+/* ── Tool flyout [+] (chunk 4) — input-actions собраны в один popover слева
+   от send. modes-dropdown (bottom:100%) раскрывается ВВЕРХ над флайаутом. ── */
+.tool-flyout-wrap { position: relative; display: flex; align-items: center; }
+.tool-flyout-btn {
+  width: 40px; height: 40px; flex: none; border-radius: 6px;
+  background: var(--bg-elev); border: 1px solid var(--border);
+  color: var(--text-dim); font-size: 22px; line-height: 1; cursor: pointer;
+  display: flex; align-items: center; justify-content: center; transition: all .2s;
+}
+.tool-flyout-btn:hover, .tool-flyout-btn.open { color: var(--text); border-color: var(--accent-2); }
+.tool-flyout {
+  position: absolute; bottom: calc(100% + 8px); left: 0;
+  display: flex; flex-direction: column; align-items: stretch; gap: 3px;
+  min-width: 210px; padding: 6px;
+  background: var(--bg-elev); border: 1px solid var(--border);
+  border-radius: 12px; box-shadow: 0 20px 60px rgba(0, 0, 0, .55); z-index: 50;
+}
+.tool-flyout[hidden] { display: none; }
+.tool-flyout .modes-trigger { width: 100%; text-align: left; margin: 0; }
+.tool-flyout .modes-dropdown-wrap { width: 100%; display: block; }
+/* tools (поиск в памяти / напоминание) — как пункты флайаута, не violet-чипы (п3). */
+.tool-flyout #tools-list { display: flex; flex-direction: column; gap: 2px; width: 100%; margin: 0; padding: 0; list-style: none; }
+.tool-flyout #tools-list .tool-chip { display: block; width: 100%; text-align: left; padding: 8px 11px; font-size: 13px; border-radius: 8px; background: none; border: none; color: var(--text-muted); cursor: pointer; }
+.tool-flyout #tools-list .tool-chip:hover { background: var(--bg-elev-2); color: var(--text); }
+
 /* Settings launcher (Igor pt #2) — V1-style кнопки, открывают per-topic попапы. */
 .settings-launcher {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  max-width: 480px;
+  max-width: none;
   margin-top: 8px;
 }
 .settings-launch-btn {
@@ -4232,3 +4416,131 @@ main > section:hover { border: none; }
   background: #fbbf24 !important;
   box-shadow: 0 0 8px rgba(251, 191, 36, 0.65);
 }
+
+/* ─────────────────────────────────────────────────────────────────
+   Жизнь — redesigned tasks tab («космически просто»). Scoped to
+   #tasks-panel so it never collides with legacy .task-item / .now.
+   Hero «Сейчас» + living task list (Zeigarnik ember + spent progress)
+   + collapsed «Ещё». See api/static/life-prototype.html for the source.
+   ───────────────────────────────────────────────────────────────── */
+#tasks-panel { --ok: #34d399; }
+/* ── Сейчас (hero) ── */
+#tasks-panel .now {
+  background: linear-gradient(180deg, rgba(129,140,248,.07), rgba(129,140,248,.02)), var(--bg-elev);
+  border: 1px solid var(--border); border-radius: 14px;
+  padding: 20px 22px; margin-bottom: 26px;
+}
+#tasks-panel .now-label { font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--accent); font-weight: 600; margin-bottom: 13px; }
+#tasks-panel .now-idle { display: flex; align-items: center; gap: 12px; }
+#tasks-panel .now-idle input { flex: 1; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; color: var(--text); font: inherit; font-size: 16px; padding: 13px 16px; outline: none; transition: border-color .15s; }
+#tasks-panel .now-idle input::placeholder { color: var(--text-faint); }
+#tasks-panel .now-idle input:focus { border-color: var(--accent); }
+#tasks-panel .play { flex: none; width: 50px; height: 50px; border-radius: 50%; border: none; cursor: pointer; background: var(--accent); color: #0a0a0f; font-size: 20px; display: grid; place-items: center; transition: transform .12s, background .15s; }
+#tasks-panel .play:hover { background: #9aa3fb; transform: scale(1.05); }
+#tasks-panel .play:active { transform: scale(.96); }
+#tasks-panel .now-active { display: flex; align-items: center; gap: 18px; }
+#tasks-panel .now-pulse { flex: none; width: 12px; height: 12px; border-radius: 50%; background: var(--accent); animation: now-beat 2.4s ease-out infinite; }
+@keyframes now-beat { 0% { box-shadow: 0 0 0 0 rgba(129,140,248,.45); } 70% { box-shadow: 0 0 0 12px rgba(129,140,248,0); } 100% { box-shadow: 0 0 0 0 rgba(129,140,248,0); } }
+#tasks-panel .now-task { flex: 1; min-width: 0; }
+#tasks-panel .now-task .ttl { font-size: 18px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#tasks-panel .now-task .sub { font-size: 13px; color: var(--text-muted); margin-top: 3px; }
+#tasks-panel .now-timer { font-size: 29px; font-weight: 500; letter-spacing: .02em; font-family: var(--font-mono, monospace); font-variant-numeric: tabular-nums; }
+#tasks-panel .now-acts { display: flex; gap: 8px; }
+#tasks-panel .now-hint { font-size: 13px; color: var(--accent); margin-top: 10px; }
+#tasks-panel .now-propose { display: flex; align-items: center; gap: 14px; }
+#tasks-panel .now-propose .np-q { flex: 1; font-size: 15px; }
+#tasks-panel .now-propose .icbtn:last-child { width: auto; padding: 0 12px; font-size: 13px; }
+#tasks-panel .icbtn { width: 42px; height: 42px; border-radius: 11px; border: 1px solid var(--border); cursor: pointer; background: var(--bg-elev-2); color: var(--text); font-size: 17px; display: grid; place-items: center; transition: all .14s; }
+#tasks-panel .icbtn:hover { border-color: var(--accent); color: var(--accent); }
+#tasks-panel .icbtn.done:hover { border-color: var(--ok); color: var(--ok); }
+/* ── header + list ── */
+#tasks-panel .life-head { display: flex; align-items: baseline; gap: 10px; margin: 0 4px 12px; }
+#tasks-panel .life-head h2 { font-size: 15px; font-weight: 600; margin: 0; }
+#tasks-panel .life-meta { font-size: 13px; }
+#tasks-panel .life-tasks { list-style: none; margin: 0; padding: 0; }
+#tasks-panel .task { display: flex; align-items: center; gap: 14px; padding: 14px 16px; margin-bottom: 8px; background: var(--bg-elev); border: 1px solid var(--border); border-radius: 12px; transition: border-color .15s, background .15s, opacity .3s; }
+#tasks-panel .task:hover { border-color: var(--border-strong); background: var(--bg-elev-2); }
+#tasks-panel .emberwrap { flex: none; width: 18px; display: grid; place-items: center; }
+#tasks-panel .ember { flex: none; width: 14px; height: 14px; border-radius: 50%; animation: ember-breath 3s ease-in-out infinite; }
+@keyframes ember-breath { 0%,100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.18); opacity: .7; } }
+#tasks-panel .t-body { flex: 1; min-width: 0; }
+#tasks-panel .t-title { font-size: 15.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#tasks-panel .t-meta { font-size: 12.5px; color: var(--text-faint); margin-top: 3px; opacity: 0; max-height: 0; transition: opacity .18s, max-height .18s; }
+#tasks-panel .task:hover .t-meta { opacity: 1; max-height: 24px; }
+#tasks-panel .t-prog { height: 3px; background: var(--border); border-radius: 2px; margin-top: 8px; max-width: 340px; overflow: hidden; }
+#tasks-panel .t-prog > i { display: block; height: 100%; background: var(--accent); border-radius: 2px; }
+#tasks-panel .t-spent { color: var(--text-muted); }
+#tasks-panel .t-plan { font-size: 12px; color: var(--accent); margin-top: 5px; opacity: .85; }
+#tasks-panel .t-acts { flex: none; display: flex; gap: 6px; opacity: 0; transition: opacity .15s; }
+#tasks-panel .task:hover .t-acts { opacity: 1; }
+#tasks-panel .t-acts button { width: 34px; height: 34px; border-radius: 9px; border: 1px solid var(--border); cursor: pointer; background: transparent; color: var(--text-muted); font-size: 14px; display: grid; place-items: center; transition: all .14s; }
+#tasks-panel .t-acts button:hover { color: var(--text); border-color: var(--border-strong); }
+#tasks-panel .t-acts button.go:hover { color: var(--accent); border-color: var(--accent); }
+#tasks-panel .t-acts button.ok:hover { color: var(--ok); border-color: var(--ok); }
+#tasks-panel .task.done { opacity: .4; }
+#tasks-panel .task.done .t-title { text-decoration: line-through; color: var(--text-muted); }
+#tasks-panel .task.pickable { cursor: pointer; }
+#tasks-panel.tasks-picking .task.pickable { border-color: var(--border-strong); }
+#tasks-panel.tasks-picking .task.pickable:hover { border-color: var(--accent); background: rgba(129,140,248,.06); }
+/* ── inline edit ── */
+#tasks-panel .t-edit { flex: 1; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+#tasks-panel .t-edit input, #tasks-panel .t-edit select { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; color: var(--text); font: inherit; font-size: 14px; padding: 7px 10px; outline: none; }
+#tasks-panel .t-edit input:focus, #tasks-panel .t-edit select:focus { border-color: var(--accent); }
+#tasks-panel .t-edit .e-name { flex: 1; min-width: 140px; font-size: 15px; }
+#tasks-panel .t-edit .e-min { width: 74px; }
+/* ── add row ── */
+#tasks-panel .life-addrow { display: flex; align-items: center; gap: 12px; padding: 6px 16px; margin-top: 6px; }
+#tasks-panel .life-addrow input { flex: 1; background: transparent; border: none; border-bottom: 1px solid transparent; color: var(--text); font: inherit; font-size: 15px; padding: 8px 0; outline: none; transition: border-color .15s; }
+#tasks-panel .life-addrow input::placeholder { color: var(--text-faint); }
+#tasks-panel .life-addrow input:focus { border-bottom-color: var(--border); }
+#tasks-panel .life-plus { color: var(--text-faint); font-size: 20px; }
+/* ── Ещё ── */
+#tasks-panel .life-more { margin-top: 28px; border-top: 1px solid var(--border); padding-top: 16px; }
+#tasks-panel .life-more summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--text-muted); padding: 6px 4px; transition: color .15s; user-select: none; }
+#tasks-panel .life-more summary::-webkit-details-marker { display: none; }
+#tasks-panel .life-more summary:hover { color: var(--text); }
+#tasks-panel .life-chev { transition: transform .2s; font-size: 12px; }
+#tasks-panel .life-more[open] summary .life-chev { transform: rotate(90deg); }
+#tasks-panel .life-more-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-top: 14px; }
+#tasks-panel .life-more-card { text-align: left; background: var(--bg-elev); border: 1px solid var(--border); border-radius: 11px; padding: 14px 16px; cursor: pointer; transition: border-color .15s, background .15s; display: flex; flex-direction: column; gap: 5px; }
+#tasks-panel .life-more-card:hover { border-color: var(--accent); background: var(--bg-elev-2); }
+#tasks-panel .lmc-t { font-size: 14px; font-weight: 500; color: var(--text); }
+#tasks-panel .lmc-s { font-size: 12px; color: var(--text-faint); line-height: 1.5; }
+/* ── progressive detail form (create) ── */
+#tasks-panel .life-details-btn { flex: none; background: transparent; border: none; color: var(--text-faint); font: inherit; font-size: 13px; cursor: pointer; padding: 4px 6px; transition: color .15s; }
+#tasks-panel .life-details-btn:hover { color: var(--accent); }
+#tasks-panel .life-details-btn.is-open { color: var(--accent); }
+#tasks-panel .life-details { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 16px 4px; }
+#tasks-panel .life-details select, #tasks-panel .life-details input[type=number], #tasks-panel .life-details input[type=datetime-local] { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; color: var(--text); font: inherit; font-size: 13px; padding: 7px 10px; outline: none; }
+#tasks-panel .life-details input[type=number] { width: 72px; }
+#tasks-panel .life-details select:focus, #tasks-panel .life-details input:focus { border-color: var(--accent); }
+#tasks-panel .nd-range { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-muted); }
+#tasks-panel .nd-range input[type=range] { width: 90px; }
+/* segmented pills (interest / volume / uncertainty) — premium, no sliders */
+#tasks-panel .nd-seg { display: flex; flex-basis: 100%; align-items: center; gap: 4px; font-size: 12.5px; color: var(--text-muted); }
+#tasks-panel .nd-seg > span:first-child { min-width: 66px; color: var(--text-dim); }
+#tasks-panel .nd-seg button { background: transparent; border: 1px solid var(--border); color: var(--text-muted); font: inherit; font-size: 12px; padding: 5px 10px; border-radius: 8px; cursor: pointer; transition: all .12s; }
+#tasks-panel .nd-seg button:hover { border-color: var(--border-strong); color: var(--text); }
+#tasks-panel .nd-seg button.on { background: rgba(129,140,248,.15); border-color: var(--accent); color: var(--accent); }
+#tasks-panel .life-create-btn { background: var(--accent); color: #0a0a0f; border: none; border-radius: 9px; font: inherit; font-size: 13px; font-weight: 500; padding: 8px 16px; cursor: pointer; transition: background .15s; }
+#tasks-panel .life-create-btn:hover { background: #9aa3fb; }
+/* ── baddle's life — inside «Ещё», revealed when non-empty ── */
+#tasks-panel .life-baddle-sec { margin-top: 16px; border-left: 3px solid var(--accent); padding-left: 12px; }
+#tasks-panel .life-baddle-sec h2 { font-size: 14px; font-weight: 500; margin: 0 0 2px; }
+
+/* ── Распределение — three graphs (rhythm×load, contours, completion) ── */
+.dist-section { margin-bottom: 18px; }
+.dist-title { font-size: 13px; font-weight: 500; color: var(--text); margin-bottom: 8px; }
+.dist-svg { width: 100%; height: auto; display: block; background: var(--bg-elev); border: 1px solid var(--border); border-radius: 10px; padding: 4px 2px; }
+.dist-legend { display: flex; gap: 16px; font-size: 11px; color: var(--text-muted); margin-top: 5px; }
+.dist-contours { display: flex; flex-direction: column; gap: 11px; padding: 2px 0; }
+.dist-crow { display: flex; align-items: center; gap: 10px; font-size: 12.5px; }
+.dist-clabel { min-width: 56px; color: var(--text-muted); }
+.dist-cbar { flex: 1; position: relative; height: 14px; background: var(--bg-elev); border: 1px solid var(--border); border-radius: 7px; }
+.dist-cbar > i { display: block; height: 100%; border-radius: 7px; transition: width .3s; }
+.dist-ccap { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--text); opacity: .55; }
+.dist-cval { min-width: 80px; text-align: right; color: var(--text-faint); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.dist-adherence { display: flex; flex-direction: column; gap: 9px; padding: 2px 0; }
+.dist-arow { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 13px; }
+.dist-aname { color: var(--text); }
+.dist-aval { color: var(--text-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }

@@ -31,6 +31,22 @@ import numpy as np
 _ADAPTIVE_MIN_SAMPLES: int = 10
 _ADAPTIVE_SIGMA_K_BASE: float = 2.0
 
+# Felt-time (subjective duration) — «marks» are the episodic snapshots; felt
+# length = their count vs the baseline rate (pacemaker-accumulator / striatal
+# interval timing). Consumed by state_snapshot._felt_time (recent stretch) + the
+# recall-distance tag in llm_gateway («по ощущению давно / недавно»).
+_FELT_MIN_MARKS: int = 12               # baseline needs this many before felt-time means anything
+_FELT_RECENT_WINDOW_TS: float = 900.0   # «recent» stretch in substrate ts
+
+# Encoding GRANULARITY follows ACh — the Hasselmo encoding↔retrieval gate. The merge
+# bar (how similar before two states fold into ONE memory) is the real determinant of
+# how densely the substrate lays distinct marks (the wave-observer's ENCODE_SIM_BAR
+# sits ABOVE it = a cheap perf pre-filter, not the granularity). High ACh = encoding /
+# learning mode → RAISE the bar → merge less → more distinct marks (denser episodic
+# encoding); low ACh = retrieval / consolidation → merge more → sparser. The chem that
+# says «encode now» sets how finely. ACh baseline = 0.5 (chem max-entropy, как NE_BASELINE).
+_ENCODE_ACH_GAIN: float = 0.15
+
 # Hippocampus → neocortex consolidation. Per biology: a snap that has been
 # replayed enough times has transferred its content к semantic graph (через
 # replay-driven confidence boost — wired в core.wave_replay). Such a snap
@@ -203,6 +219,7 @@ class PhaseMemory:
         ts: float,
         context: dict[str, Any] | None = None,
         merge: bool = True,
+        ach: float | None = None,
     ) -> None:
         """Superpose onto similar existing or append new. См. class docstring.
 
@@ -238,7 +255,13 @@ class PhaseMemory:
                     best_sim = sim
                     best_idx = idx
 
-            if best_idx >= 0 and best_sim >= self.merge_threshold:
+            # ACh modulates the merge bar — the Hasselmo encoding gate sets the
+            # encoding granularity (см. _ENCODE_ACH_GAIN). Default (ach=None) = base.
+            thr = self.merge_threshold
+            if ach is not None:
+                thr = min(0.97, max(0.70,
+                          self.merge_threshold + (float(ach) - 0.5) * _ENCODE_ACH_GAIN))
+            if best_idx >= 0 and best_sim >= thr:
                 old = self._snapshots[best_idx]
                 old.phases = _circular_weighted_mean(
                     old.phases, phases, old.weight, 1.0,
@@ -379,6 +402,21 @@ class PhaseMemory:
 
     def __len__(self) -> int:
         return len(self._snapshots)
+
+    def marks_between(self, t0: float, t1: float) -> int:
+        """Count episodic marks (snapshots) with ts in [t0, t1] — the
+        pacemaker-accumulator's pulses. Felt duration reads from these (their
+        density follows novelty), not the wall-clock."""
+        return sum(1 for s in self._snapshots if t0 <= s.ts <= t1)
+
+    def mark_rate(self) -> "float | None":
+        """Baseline marks/sec over retained history — the pacemaker's resting
+        rate. None when under-sampled (felt time can't be judged yet)."""
+        if len(self._snapshots) < _FELT_MIN_MARKS:
+            return None
+        tss = [s.ts for s in self._snapshots]
+        span = max(tss) - min(tss)
+        return (len(tss) / span) if span > 0 else None
 
     def to_dict(self) -> dict:
         return {

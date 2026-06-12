@@ -36,12 +36,16 @@ import numpy as np
 _TOP_K = 5
 
 
-def _parse_time_filter(query: str) -> "dict | None":
+def parse_time_filter(query: str) -> "dict | None":
     """Light NL → time scope for memory search. Recognises Russian time-of-day
-    (утро/день/вечер/ночь → hour set) + сегодня/вчера (date range, wall-clock).
-    Returns {hours?, since?, until?} or None — the precision lives in the stored
-    felt-stamp (wall_ts/hour); this just turns words into a window."""
+    (утро/день/вечер/ночь → hour set) + dates: сегодня / вчера / позавчера /
+    этой|прошлой неделе / a weekday name (понедельник…воскресенье → its most
+    recent past occurrence). Returns {hours?, since?, until?} or None — the
+    precision lives in the stored felt-stamp; this just turns words into a window.
+    Public — the action channel (llm_gateway._time_window) reuses it so all recall
+    speaks the same time-language."""
     import datetime as _dt
+    import re as _re
     q = (query or "").lower()
     tf: dict = {}
     if "утр" in q:
@@ -56,9 +60,37 @@ def _parse_time_filter(query: str) -> "dict | None":
     midnight = _dt.datetime.combine(now.date(), _dt.time(0, 0))
     if "сегодня" in q:
         tf["since"] = midnight.timestamp()
+    elif "позавчера" in q:
+        tf["since"] = (midnight - _dt.timedelta(days=2)).timestamp()
+        tf["until"] = (midnight - _dt.timedelta(days=1)).timestamp()
     elif "вчера" in q:
         tf["since"] = (midnight - _dt.timedelta(days=1)).timestamp()
         tf["until"] = midnight.timestamp()
+    elif "прошлой недел" in q or "прошлую недел" in q or "на прошлой недел" in q:
+        tf["since"] = (midnight - _dt.timedelta(days=7)).timestamp()
+    elif "этой недел" in q or "на этой недел" in q:
+        tf["since"] = (midnight - _dt.timedelta(days=now.weekday())).timestamp()
+    elif (_m := _re.search(r"(\d+)\s*дн[еяй]\w*\s+назад", q)) is not None:
+        # «N дней назад» → THAT calendar day (parity with the retired wave_proxy
+        # chrono regexes, but calendar semantics — not the cyclic timewave phase).
+        _n = max(1, int(_m.group(1)))
+        tf["since"] = (midnight - _dt.timedelta(days=_n)).timestamp()
+        tf["until"] = (midnight - _dt.timedelta(days=_n - 1)).timestamp()
+    elif (_m := _re.search(r"(\d+)\s*час[ао]?в?\s+назад", q)) is not None:
+        # «N часов назад» → rolling window from that moment to now.
+        _n = max(1, int(_m.group(1)))
+        tf["since"] = (now - _dt.timedelta(hours=_n)).timestamp()
+    else:
+        # a weekday name → that weekday's MOST RECENT past occurrence
+        for _name, _i in (("понедельник", 0), ("вторник", 1), ("сред", 2),
+                          ("четверг", 3), ("пятниц", 4), ("суббот", 5),
+                          ("воскресен", 6)):
+            if _name in q:
+                _delta = (now.weekday() - _i) % 7 or 7
+                _day = midnight - _dt.timedelta(days=_delta)
+                tf["since"] = _day.timestamp()
+                tf["until"] = (_day + _dt.timedelta(days=1)).timestamp()
+                break
     return tf or None
 
 
@@ -225,7 +257,7 @@ def search_memory(runtime: Any, query: str) -> dict:
     # 2. Phase-memory retrieve — top-K resonant entries. Optional time scope
     #    (date / time-of-day parsed from the query): widen the pool, filter by the
     #    stored felt-stamp's wall-clock, keep the top resonant in-window.
-    time_filter = _parse_time_filter(query)
+    time_filter = parse_time_filter(query)
     # Substrate's confidence (5HT axis, chem[1]) modulates adaptive sigma_k —
     # high 5HT → looser threshold (substrate смелее, далёкие ассоциации
     # surface); low → stricter (только очевидное). The dialog RPE loop

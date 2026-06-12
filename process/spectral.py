@@ -168,6 +168,9 @@ _THINK_BAND = (0.1, 2.5)      # cortical «thinking» peak search (the high band
 _SLOW_BAND = (3e-4, 0.03)     # mood/chem drift peak search
 _THINK_SMEAR_DECADES = 0.04   # log-space Gaussian width per cortical oscillator
 _TONE_SMEAR_DECADES = 0.03    # sharp tone width for analytic timewave lines
+_TONE_DISPLAY_FLOOR = 0.4     # display height of the analytic timewave markers —
+#                               a FIXED faint reference (max-overlay, not summed),
+#                               so they don't bounce when the live bands rescale.
 
 # Analytic timewave frequencies — mirror core.timewaves.TimeWaves.PERIODS_SEC
 # (physical constants of biology, not tuning). Always-running pure tones; placed
@@ -365,7 +368,15 @@ def baddle_spectrum(
         think = np.zeros_like(grid)
     slow = _norm(slow_spectrum(chem_traj, grid))
     tones = _timewave_tones(grid)
-    power = _norm(breath + heart + 0.8 * think + 0.6 * slow + 0.5 * tones)
+    # The measured/expressed bands (breath/heart/thinking/mood) are peak-
+    # normalized TOGETHER. The timewave tones are ANALYTIC markers (known periods
+    # — a 40 s buffer can't FFT a 90-min wave), so they ride as a FIXED faint
+    # floor via max-overlay, NOT summed into the normalized power. Summing them in
+    # made the slow tones bounce up/down as the live bands rescaled the shared
+    # peak each refresh — the «90-мин колеблется» artifact. Decoupled now: the
+    # markers sit still, the trace shows only what's genuinely measured.
+    measured = _norm(breath + heart + 0.8 * think + 0.6 * slow)
+    power = np.maximum(measured, _TONE_DISPLAY_FLOOR * tones)
     return {
         "power": [round(float(v), 4) for v in power],
         "peaks": {

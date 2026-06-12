@@ -1,16 +1,18 @@
-"""Chat pipeline — V2 chat round, V1-parity (wave-only / wave-proxy / LLM).
+"""Chat pipeline — V2 chat round (wave-only / LLM).
 
 Extracted 2026-05-15 per logic audit (2026-05-15) finding B.
 Functions take Runtime as `rt` param.
 
-Pipeline (V1-parity):
+Pipeline:
   1. Wave-only path (если wave_only=True) — pure phase memory walk,
      skips LLM entirely.
-  2. WaveProxy try_handle — intent-gated memory recall («помнишь…»)
-     short-circuits к LLM, surfaces past entries directly.
-  3. Falls к LLM chat_and_record если wave не handled.
-  4. User text + response (wave-surfaced или LLM-generated) pushed
-     к streaming adapter для substrate to «hear» word-by-word.
+  2. LLM chat_and_record — the verbal layer ALWAYS speaks, grounded in the
+     substrate's own recall channels (wave / felt / RAG / process). The old
+     keyword-regex first-responders (wave_proxy: «помнишь…», «вчера»,
+     «обычно по утрам») are all dissolved into that grounding — recall by
+     recognition, verbalized, never a raw card as the reply.
+  3. User text + response pushed к streaming adapter для substrate to
+     «hear» word-by-word.
 """
 
 from __future__ import annotations
@@ -34,6 +36,12 @@ def is_text_polluted(text: str) -> bool:
         return True
     # «(N.NN) ...» pattern
     if re.match(r'^\(\d+(\.\d+)?\)', s):
+        return True
+    # Leading «[…]» service-bracket — the LLM echoing the prompt's internal
+    # marker format into a reply («[вспомнил] Хороший вопрос.» got stored,
+    # then resonated forever). Markdown links `[text](url)` are spared by
+    # the (?!\() guard.
+    if re.match(r'^\[[^\]\n]{1,40}\](?!\()', s):
         return True
     # Non-answer placeholders («…тишина… …») are not memories — never store or
     # recall them, else empty-memory silence pollutes future resonance.
@@ -76,22 +84,10 @@ def ingest_text_to_wave(rt: "Runtime", text: str, source: str) -> None:
         return
     # Higher-d text phases (TEXT_PHASE_DIM) — pure semantic signature, no body hijack.
     adapter = PhaseTextAdapter(n_phases=TEXT_PHASE_DIM)
-    # Felt MOMENT of this message — bound к each snapshot so a later recall
-    # carries «когда я это пережил» (V1 episodic). Store raw state slice
-    # (chem + valence) + state_phases. Display fields (named_state, hour,
-    # mood label) derive on read через projections.py + snap.ts — no
-    # pre-computed felt dict, no abstraction layer над chem.
-    try:
-        st = rt.loop.state
-        chem = [float(x) for x in st.chem]
-        valence = float(st.aux[0])
-    except Exception:
-        chem = None
-        valence = None
-    try:
-        state_phases = [float(p) for p in rt._state_phase_signature()]
-    except Exception:
-        state_phases = None
+    # Felt MOMENT of this message — bound к each snapshot so a later recall carries
+    # «когда я это пережил» (V1 episodic). Same stamp the book ingest uses (one helper:
+    # chem + valence + state_phases; display fields derive on read via projections.py).
+    _felt = rt._felt_context()
     for sentence in sentences:
         try:
             text_phases = adapter.encode(sentence, rt.text_encoder)
@@ -120,10 +116,8 @@ def ingest_text_to_wave(rt: "Runtime", text: str, source: str) -> None:
                     "text": sentence[:300],
                     "source": source,
                     "kind": "sentence",
-                    "chem": chem,                  # raw 5-axis chem at moment
-                    "valence": valence,            # raw aux[0] valence
-                    "state_phases": state_phases,  # the moment as phases (resonance)
                     "cochlear_phases": cochlear_phases,  # «how it sounded»
+                    **_felt,                             # chem + valence + state_phases
                 },
             )
         except Exception:
@@ -315,30 +309,18 @@ def wave_walk(
     return chain
 
 
-def _recall_confidence(rt: "Runtime", chain: list[dict]) -> float:
-    """Substrate-relative recall confidence ∈ [0,1] — how strongly THIS recall
-    stands out vs the substrate's OWN recent recall distribution. The LLM grounds
-    in the substrate's recall IN PROPORTION to this (strong → mostly reformulate
-    the substrate's content; weak → answer from its own knowledge) — so System 1
-    leads more as it matures, by DEGREE, not on/off. No magic floors:
-      - 0 while cold / sparse (<30 recalls — no distribution yet → LLM general).
-      - rises with the recall's outlier-strength (mean → 0, mean + 2σ → 1).
-      - 0 when ESTRANGED (`self_recognition` outlier-LOW vs its own history):
-        «не я сейчас» → don't lean on my recall, answer from general knowledge.
+def _self_estranged(rt: "Runtime") -> bool:
+    """«Не я сейчас» — `self_recognition` is an outlier-LOW vs its own recent
+    history (mean − 2σ) → don't lean on recall; let the LLM answer from general
+    knowledge. Substrate-relative; quiet until a distribution exists.
+
+    Recall STRENGTH is no longer a stashed scalar: it EMERGES per-query from the
+    `adaptive_resonance_threshold` outlier filter in the wave-grounding (strong
+    resonance surfaces several snaps, weak none — the filter IS the gate, working
+    from the first query on a loaded corpus). This guard only VETOES that grounding
+    when the substrate doesn't recognize its own current state.
     """
-    if not chain:
-        return 0.0
     import numpy as _np
-
-    top_sim = max(float(it.get("similarity", 0.0)) for it in chain)
-    hist = getattr(rt, "_recall_top_sim_history", None)
-    if hist is None:
-        hist = []
-        rt._recall_top_sim_history = hist
-    hist.append(top_sim)
-    if len(hist) > 100:
-        hist.pop(0)
-
     sr = float(getattr(rt.loop, "_last_self_recognition", 0.0))
     sr_hist = getattr(rt, "_self_recognition_hist", None)
     if sr_hist is None:
@@ -347,19 +329,10 @@ def _recall_confidence(rt: "Runtime", chain: list[dict]) -> float:
     sr_hist.append(sr)
     if len(sr_hist) > 100:
         sr_hist.pop(0)
-
-    if len(hist) < 30:                 # cold-start → no own-recall confidence yet
-        return 0.0
-    # Estrangement veto — «не я сейчас» → ground in general knowledge, not recall.
-    if len(sr_hist) >= 30:
-        sa = _np.asarray(sr_hist, dtype=float)
-        if sr < float(sa.mean()) - 2.0 * float(sa.std()):
-            return 0.0
-    arr = _np.asarray(hist, dtype=float)
-    mean, std = float(arr.mean()), float(arr.std())
-    if std < 1e-9:
-        return 0.0
-    return max(0.0, min(1.0, (top_sim - mean) / (2.0 * std)))   # mean + 2σ → 1.0
+    if len(sr_hist) < 30:
+        return False
+    sa = _np.asarray(sr_hist, dtype=float)
+    return sr < float(sa.mean()) - 2.0 * float(sa.std())
 
 
 def execute(
@@ -523,6 +496,17 @@ def execute(
                 )
             except Exception:
                 pass
+            # A memory-search reply is still a reply — feed the clean answer
+            # (sans «◊ Поиск …» header) into the wave so it's re-resonable later,
+            # not graph-only. But ONLY a real recall is a memory: when nothing
+            # resonated (retrieved empty) the «…память не звучит на эту тему»
+            # non-answer must NOT enter the wave — it would pollute future
+            # resonance, the same reason «…тишина…» is filtered.
+            if retrieved:
+                try:
+                    ingest_response_to_wave(rt, result.get("response") or "")
+                except Exception:
+                    pass
             record_session_turn(rt, session_id, user_nid, response_nid)
             # F1 (audit 2026-05-28): tool-routed responses also predict the
             # user's next reply — bring under dialog-RPE umbrella. Without
@@ -606,6 +590,8 @@ def execute(
                 )
             except Exception:
                 pass
+            # NOTE: the research final_text is fed to the wave inside rt.think
+            # (ingest_as_reply) — one place covers every user-facing think path.
             record_session_turn(rt, session_id, user_nid, response_nid)
             rt._record_s2("chat:cognitive_engine")
             # F1: dialog-RPE tracking — same closure as search_memory branch.
@@ -685,59 +671,21 @@ def execute(
         return (response_text, rt.state_snapshot(), response_nid,
                 wave_resonance_lines, wave_resonance_items)
 
-    # AUTO path — the verbal layer (LLM) ALWAYS speaks; the substrate's own recall
-    # LEADS in proportion to its confidence (strong → the LLM mostly reformulates
-    # the substrate's content; weak / empty → its own knowledge; it matures into a
-    # formatter as memory grows). Stashed for the llm_gateway wave-grounding to read.
-    rt._last_recall_confidence = _recall_confidence(rt, _self_chain)
+    # AUTO path — the verbal layer (LLM) ALWAYS speaks; the substrate's recall LEADS
+    # in proportion to how strongly it resonates. That strength now EMERGES per-query
+    # from the adaptive_resonance_threshold outlier filter in the wave-grounding (no
+    # stashed scalar). Only the «не я сейчас» estrangement veto is stashed here.
+    #
+    # The LAST keyword-regex first-responder (wave_proxy) is gone (2026-06-10):
+    # chronological «вчера» → the process channel (calendar wall_ts windows);
+    # habitual «обычно по утрам» → the same channel's hour-windowing + wave
+    # grounding (parse_time_filter already reads «утр»). Both now VERBALIZE
+    # through the LLM grounded in the substrate's own recall instead of
+    # returning a raw «🕰️ … 74% по фазе времени» card — the same subsumption
+    # that earlier dissolved the «помнишь…» semantic regex into wave-grounding.
+    rt._last_self_estranged = _self_estranged(rt)
 
-    # V1-style wave-proxy first responder
-    wave_response: Optional[str] = None
-    try:
-        from process.wave_proxy import try_handle as _wave_try_handle
-        wave_response = _wave_try_handle(rt, text)
-    except Exception:
-        wave_response = None
-
-    if wave_response is not None:
-        # Record user + wave response в graph as chat exchange (no LLM)
-        response_nid = -1
-        try:
-            user_nid = rt.text_encoder.to_graph_node(
-                rt.graph, text, node_type="user_message",
-                topic="chat", confidence=1.0,
-            )
-            # Chain this turn к the previous turn's last chat node
-            rt.graph.link_chat_continuation(user_nid)
-            response_nid = rt.text_encoder.to_graph_node(
-                rt.graph, wave_response, node_type="wave_response",
-                topic="chat", confidence=0.7,
-                extras={"source": "wave_proxy"},
-            )
-            # Phase signature universal — auto-stamp at add_node makes
-            # user_nid + response_nid findable via find_resonant when
-            # current state resonates с creation context.
-            record_session_turn(rt, session_id, user_nid, response_nid)
-        except Exception:
-            pass
-        try:
-            rt.streaming_adapter.push_text(wave_response)
-        except Exception:
-            pass
-        # System 1 — wave-only chat path (no LLM, pure wave_walk)
-        rt._record_s1("chat:wave_only")
-        # Dialog RPE tracking — wave_proxy stashes the snaps it actually
-        # used к `_last_wave_proxy_snap_refs` (F3 audit close), so LTP/LTD
-        # targets THOSE refs, не whatever side-effect earlier
-        # `_wave_resonance_lines` call left behind.
-        rt._track_response_for_dialog_rpe(
-            wave_response,
-            getattr(rt, "_last_wave_proxy_snap_refs", []),
-        )
-        return (wave_response, rt.state_snapshot(), response_nid,
-                wave_resonance_lines, wave_resonance_items)
-
-    # Fallback к LLM. Pass runtime=rt для wave-overlay state prefix
+    # LLM path. Pass runtime=rt для wave-overlay state prefix
     # (recent recall + today's consolidation) + A3 response budget.
     # System 2 — LLM chat round (expensive deliberate mode)
     rt._record_s2("chat:llm")
@@ -749,10 +697,28 @@ def execute(
         # substrate's intrinsic dynamics are untouched (autonomy preserved).
         _llm_kwargs["rag_top_k"] = 0
         _llm_kwargs["suppress_wave"] = True
+    # Noise gate: an alien-FORM input (key-mash / mojibake — typicality an
+    # outlier-low under the substrate's OWN distribution) gets a reply but is NOT
+    # remembered. The nodes are KEPT (chat thread stays intact) but flagged
+    # `noise` → excluded from recall (retrieve_similar), and neither side enters
+    # the wave. Same form-learnability signal that already gates DA + S2 escalation.
+    _noise = False
+    try:
+        _noise = rt._form_learnability(text) < 0.5
+    except Exception:
+        pass
     _u, response_nid, response = rt.llm_gateway.chat_and_record(
         text, rt.substrate, rt.loop.state,
         graph=rt.graph, text_encoder=rt.text_encoder, **_llm_kwargs,
     )
+    if _noise:
+        for _nid in (_u, response_nid):
+            try:
+                _n = rt.graph.get_node(_nid)
+                if _n is not None:
+                    _n.extras["noise"] = True
+            except Exception:
+                pass
     # Phase signature universal — auto-stamp at add_node tagged user_nid +
     # response_nid с substrate context (per § Unifying principle move 2).
     # Chain this turn к the previous turn's last chat node
@@ -761,10 +727,11 @@ def execute(
     # Wave learns THROUGH the LLM: the user's message enters phase_memory too (was
     # previously only on the wave-only path). Ingested AFTER the LLM's recall ran
     # above, so it can't echo into its own answer.
-    try:
-        ingest_text_to_wave(rt, text, source="user_message")
-    except Exception:
-        pass
+    if not _noise:
+        try:
+            ingest_text_to_wave(rt, text, source="user_message")
+        except Exception:
+            pass
     if response:
         try:
             rt.streaming_adapter.push_text(response)
@@ -773,11 +740,13 @@ def execute(
         # Substrate hears its own response: sentence-level snapshots →
         # phase_memory с source="baddle_response". Future chats может
         # surface bоlее ранние свои фразы через resonance — continuity
-        # самостоятельная, не привязанная к user input alone.
-        try:
-            ingest_response_to_wave(rt, response)
-        except Exception:
-            pass
+        # самостоятельная, не привязанная к user input alone. Skipped on noise:
+        # the reply to gibberish isn't a memory worth recalling.
+        if not _noise:
+            try:
+                ingest_response_to_wave(rt, response)
+            except Exception:
+                pass
     # Dialog RPE tracking: LLM path used _wave_resonance_lines (inside
     # llm_gateway.chat) which set _last_chain_snap_refs к the snaps that
     # entered the LLM's prompt context — LTP/LTD applies к those when the

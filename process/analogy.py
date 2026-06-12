@@ -229,7 +229,12 @@ def explain_by_analogy(
 # its current state, and gently reaches out through it. The user's reply is a
 # normal chat turn — re-engagement IS the recovery (no chem-blend).
 
-_PROBE_COOLDOWN_SEC = 6 * 3600  # at most a few reach-outs a day
+# Reach out again only after ~this much NEW episodic experience has accumulated —
+# felt-time MARKS since the last reach-out (phase_memory snapshots), NOT wall-clock
+# hours. If the user engaged, marks pile up → the substrate can re-engage; if ignored
+# (quiet → few marks under the encoding-density gate) it doesn't pester. The reach-out
+# is paced by what's HAPPENED, not by the clock — felt-time as a driver (Igor 2026-06-09).
+_PROBE_COOLDOWN_MARKS = 40
 
 
 def _probe_pressure_floor(rt: "Runtime") -> float:
@@ -358,10 +363,16 @@ def maybe_probe(rt: "Runtime", lang: str = "ru", force: bool = False) -> str | N
     `force=True` (debug endpoint) bypasses cooldown / assertiveness / defer /
     deficit-level gates — but still needs the LLM and a resonant known node.
     """
-    now = _time.time()
     if not force:
-        if now - float(getattr(rt, "_last_analogy_probe_ts", 0.0)) < _PROBE_COOLDOWN_SEC:
-            return None
+        # Felt-time cooldown (см. _PROBE_COOLDOWN_MARKS) — gate on how much has
+        # HAPPENED since the last reach-out (episodic marks), not on the wall-clock.
+        try:
+            _last = float(getattr(rt, "_last_analogy_probe_loop_ts", 0.0))
+            if (rt.substrate.phase_memory.marks_between(_last, float(rt.loop.ts))
+                    < _PROBE_COOLDOWN_MARKS):
+                return None
+        except Exception:
+            pass
         # Assertiveness — silent → substrate doesn't reach out unprompted.
         try:
             from process.self_goals import VOICE_SILENT, voice_level
@@ -369,11 +380,8 @@ def maybe_probe(rt: "Runtime", lang: str = "ru", force: bool = False) -> str | N
                 return None
         except Exception:
             pass
-        try:
-            if rt.cognition_load.should_defer_llm(rt.loop.ts, energy=rt.substrate.energy):
-                return None
-        except Exception:
-            pass
+        if rt._llm_busy():
+            return None
     if not rt._llm_active():
         return None
     kind, level = detect_deficit(rt)
@@ -386,9 +394,27 @@ def maybe_probe(rt: "Runtime", lang: str = "ru", force: bool = False) -> str | N
     text = _phrase_probe(rt, kind, fork, lang=lang)
     if not text or not text.strip():
         return None
-    rt._last_analogy_probe_ts = now
+    rt._last_analogy_probe_loop_ts = float(rt.loop.ts)
+    # Persist the reach-out as a graph node so it lives in the feed like its
+    # neighbours (scout / chat) — `_emitted_events` is capped at 100 and churns
+    # in seconds at 5 Hz, so a probe read from there vanished within ~20s
+    # («появилось и пропало»). The node branches from the fork it resonated
+    # with; salience age-decay retires old probes gently. _emit_event below
+    # stays only for the live SSE push.
+    nid = None
+    try:
+        nid = rt.text_encoder.to_graph_node(
+            rt.graph, text.strip()[:600],
+            node_type="analogy_probe", topic="", confidence=0.5,
+            extras={"deficit": kind, "fork_id": fork.get("node_id")},
+        )
+        if nid is not None and fork.get("node_id") is not None:
+            rt.graph.add_edge(int(fork["node_id"]), int(nid), "branched_from")
+    except Exception:
+        pass
     try:
         rt._emit_event("analogy_probe", {
+            "node_id": nid,
             "text": text.strip()[:600],
             "deficit": kind,
             "level": round(float(level), 3),
@@ -457,11 +483,8 @@ def maybe_bridge(rt: "Runtime", lang: str = "ru", force: bool = False) -> int | 
         # Cooldown removed — autonomic urge dispatch (chem-derived) decides
         # when bridge-building wins this tick. Cognition_load gate stays as
         # substantive constraint.
-        try:
-            if rt.cognition_load.should_defer_llm(rt.loop.ts, energy=rt.substrate.energy):
-                return None
-        except Exception:
-            pass
+        if rt._llm_busy():
+            return None
         # Stuck signal — coherence stayed low, the cone won't collapse.
         try:
             from core.phase_dynamics import is_divergence_stuck
@@ -527,10 +550,8 @@ def maybe_bridge(rt: "Runtime", lang: str = "ru", force: bool = False) -> int | 
         pass
 
     rt._last_bridge_ts = now
-    try:
-        rt._record_s2("bridge")
-    except Exception:
-        pass
+    # No _record_s2 — autonomic bridge is NOT user deliberation (cogload =
+    # USER-метрика); its LLM occupancy уже учтена gateway-спаном.
     try:
         rt._emit_event("bridge", {
             "node_id": nid,

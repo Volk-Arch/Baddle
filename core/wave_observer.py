@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from .phase_dynamics import kuramoto_order_parameter
-from .phase_memory import PhaseMemory
+from .phase_memory import PhaseMemory, circular_similarity
 
 
 @dataclass
@@ -25,6 +25,16 @@ class WaveEvent:
     ts: float
     coherence: float
     context: dict = field(default_factory=dict)
+
+
+# Encoding density follows novelty (the DA / event-boundary mechanism — context
+# shifts → denser encoding → richer, «longer» retrospective memory): the observer
+# records a snapshot only once the wave state has decorrelated from the last one it
+# stored. This bar is a cheap perf PRE-FILTER — it skips obvious near-dups before the
+# O(n) merge scan; the REAL encoding granularity is phase_memory's merge bar, which is
+# ACh-modulated (см. phase_memory._ENCODE_ACH_GAIN — the Hasselmo encoding gate). Kept
+# above the merge so it only cuts work, never the distinct-mark outcome.
+ENCODE_SIM_BAR: float = 0.93
 
 
 class WaveObserver:
@@ -54,12 +64,16 @@ class WaveObserver:
         self.record_to_memory = record_to_memory
         self._coh_history: list[float] = []
         self._consecutive_focus: int = 0
+        # Last snapshot actually written к memory — novelty-gated recording
+        # compares against it (см. ENCODE_SIM_BAR). Transient (rebuilds on run).
+        self._last_recorded_phases: np.ndarray | None = None
 
     def observe(
         self,
         phases: np.ndarray,
         ts: float,
         ctx: dict | None = None,
+        ach: float | None = None,
     ) -> list[WaveEvent]:
         """Compute coherence; emit events on threshold crossings + memory match."""
         coh = kuramoto_order_parameter(phases)
@@ -116,9 +130,17 @@ class WaveObserver:
                     },
                 ))
 
-        # Record current snapshot (after recall check)
+        # Record current snapshot (after recall check) — ENCODE_SIM_BAR is a cheap
+        # perf PRE-FILTER (skip obvious near-dups before the O(n) merge scan); the real
+        # encoding GRANULARITY is phase_memory's merge bar, ACh-modulated (the Hasselmo
+        # encoding gate — passed through as `ach`). Density follows novelty
+        # (decorrelation) × encoding mode (ACh): high ACh → merge less → denser.
         if self.memory is not None and self.record_to_memory:
-            self.memory.add(phases, ts, ctx)
+            if (self._last_recorded_phases is None
+                    or circular_similarity(phases, self._last_recorded_phases)
+                    < ENCODE_SIM_BAR):
+                self.memory.add(phases, ts, ctx, ach=ach)
+                self._last_recorded_phases = np.asarray(phases, dtype=float).copy()
 
         # Update coh history
         self._coh_history.append(coh)

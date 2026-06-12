@@ -1,7 +1,7 @@
 """LongPeriodObserver — biological antenna (companion's outside view).
 
 Substrate как **внешний резонатор** для длинных волн что user's biology
-не ловит (week trends, month drifts). Per `docs/resonance-model.md`
+не ловит (week trends, month drifts). Per `docs/paradigm.md`
 § «Биологическая антенна»:
 
 > Десятилетние паттерны — климатические, экономические, собственные
@@ -27,7 +27,7 @@ Observation kinds:
 sentence per emission, throttled to avoid noise.
 
 Spec: `docs/wave-paradigm.md` § «Companion's outside view» +
-`docs/resonance-model.md` § «Биологическая антенна».
+`docs/paradigm.md` § «Биологическая антенна».
 """
 
 from __future__ import annotations
@@ -387,6 +387,21 @@ def maybe_tick(rt: "Any") -> None:  # noqa: F821
             "loop_ts": float(obs.ts),
             "details": dict(obs.details),
         })
+        # variance_shrink = the substrate's OWN week-scale rigidity — posteriors
+        # over-tightening on one axis. The slow sibling of fragility→converge_K:
+        # a gentle perturb_K shakes the coupling just enough to stay foolish at
+        # week scale (counter over-confidence), fired ONCE on detection (the
+        # observer's emit-cooldown sets the cadence). Magnitude ∝ the measured
+        # shrink fraction, reusing the structural converge_K_gain — no new
+        # constant. Influence-side of the antenna observable (gap B).
+        # Probe: scripts/variance_perturb_probe.py.
+        if obs.kind == "variance_shrink":
+            v0 = float(obs.details.get("from_var", 0.0))
+            v1 = float(obs.details.get("to_var", 0.0))
+            shrink = (v0 - v1) / v0 if v0 > 0.0 else 0.0  # ∈ (0.5, 1] when fired
+            if shrink > 0.0:
+                rt.substrate.phase_dynamics.perturb_K(
+                    magnitude=rt.converge_K_gain * shrink)
         # Outside-view observation → user-approvable workspace draft
         # (Phase 3d). User confirms it into the graph as a memory, or
         # discards.

@@ -1,147 +1,176 @@
-# Protocol vs app — product positioning
+# Протокол vs приложение — продуктовое позиционирование
 
-> **Vision:** Baddle = protocol между человеком и any LLM. User has
-> a substrate (wave organism that holds their state); any LLM gets
-> substrate-context prefix.
+> **Видение:** Baddle = протокол между человеком и любой LLM. У пользователя есть
+> субстрат (волновой организм, держащий его состояние); любая LLM получает
+> substrate-context-prefix.
 >
-> **Near-term:** prove value as app first. Protocol = different
-> product surface (must be invisibly-good — caller LLM doesn't know
-> it's there). Local LLM = feature, не compromise.
+> **Ближний срок:** сперва доказать ценность как приложение. Протокол = другая
+> продуктовая поверхность (должен быть невидимо-хорош — вызывающая LLM не знает, что он
+> здесь). Локальная LLM = фича, а не компромисс.
 >
-> Sister к [positioning.md](positioning.md) (AGI ↔ AHI «огонь и
-> очаг» framing — substrate as AHI complement к AGI).
+> Сестра к [positioning.md](positioning.md) (AGI ↔ AHI «огонь и очаг» framing —
+> субстрат как AHI-дополнение к AGI).
 
 ---
 
-## The vision
+## Видение
 
-A protocol layer:
+Слой-протокол:
 
 ```
-   any LLM ◀────── substrate-context-prefix ──────── Baddle substrate
+   любая LLM ◀────── substrate-context-prefix ──────── субстрат Baddle
    (Claude /                  +                           │
-    GPT-4 /                user query                     ▼
+    GPT-4 /                запрос юзера                    ▼
     Qwen /         ────────────────────▶            phase_memory
     Gemini /                                          + graph
-    local …)        LLM response back ◀──────────    + posteriors
+    локальная …)    ответ LLM обратно ◀──────────    + posteriors
                                                           │
-                                                     stays on user's side
+                                                     остаётся на стороне юзера
 ```
 
-User's substrate is **theirs**. It lives на their machine (or their
-managed instance). When they talk к any LLM — through ChatGPT app, IDE
-extension, IM bot, или voice assistant — that LLM gets substrate-
-context-prefix injected. LLM has no idea Baddle is there. LLM just
-sees richer context, gives more attuned response.
+Субстрат пользователя — **его собственный**. Он живёт на его машине (или его управляемом
+инстансе). Когда он говорит с любой LLM — через приложение ChatGPT, IDE-расширение,
+IM-бота или голосового ассистента — этой LLM инъецируется substrate-context-prefix. LLM
+понятия не имеет, что Baddle здесь. LLM просто видит более богатый контекст, даёт более
+настроенный ответ.
 
-User's substrate accumulates через **all** their LLM interactions.
-The substrate is the moat, not the LLM.
-
----
-
-## Near-term: prove value as app first
-
-Protocol = different product surface (invisible-good). Hard к prove
-without first knowing substrate carries value. App-form lets us:
-
-- **Iterate UI / paradigm faster** — visible feedback loop, every
-  change observable
-- **Validate substrate value before protocolizing** — does the user
-  actually experience «my companion knows me»?
-- **Local LLM available** — feature, not compromise. Forces correct
-  design.
-
-Current app-form features visible per [substrate-surface-map.md](substrate-surface-map.md):
-- Chat-thread bubbles (discrete artifacts)
-- Continuous strip-meta (live substrate signal)
-- Emission feed (autonomous voice)
-- Metrics tree (substrate's DOMAINS made visible)
-
-When app proves «substrate carries value across sessions / across
-LLMs», protocol surface follows.
+Субстрат пользователя накапливается через **все** его LLM-взаимодействия. Ров — это
+субстрат, не LLM.
 
 ---
 
-## Local LLM = feature
+## Ближний срок: сперва доказать ценность как приложение
 
-Cloud LLM has trade-offs:
-- Latency (network round-trip)
-- Privacy concerns (your substrate / your data sent to vendor)
-- Cost (per-call billing)
-- Network dependence (offline = nothing)
+Протокол = другая продуктовая поверхность (невидимо-хорош). Трудно доказать, не зная
+сперва, что субстрат несёт ценность. Форма-приложение позволяет:
 
-Local LLM (Qwen, Llama, etc) on user's machine:
-- **Substrate carries value** — substrate-state-prefix = the real RAG.
-  Local LLM doesn't need GPT-4 reasoning depth когда substrate
-  injects rich context.
-- **Privacy by construction** — nothing leaves user's machine.
-- **No cost / latency** — local inference, no API calls.
-- **Forces correct design** — when local LLM works, substrate has
-  proven it carries the value. Substrate must be the moat, не LLM
-  power.
+- **Итерировать UI / парадигму быстрее** — видимая петля обратной связи, каждое
+  изменение наблюдаемо
+- **Валидировать ценность субстрата до протоколизации** — действительно ли пользователь
+  переживает «мой компаньон меня знает»?
+- **Локальная LLM доступна** — фича, не компромисс. Заставляет делать правильный дизайн.
 
-If app works с local Qwen-8B + Baddle substrate, protocol works
-с any LLM. The substrate proved its job.
+Текущие фичи формы-приложения видны по [substrate-map.md](substrate-map.md):
+- Пузыри чат-треда (дискретные артефакты)
+- Непрерывный strip-meta (живой сигнал субстрата)
+- Лента эмиссий (автономный голос)
+- Дерево метрик (DOMAINS субстрата, сделанные видимыми)
 
----
-
-## Iteration ladder
-
-1. **App-form** (current) — validate substrate paradigm. Chat-thread
-   + emissions + metrics tree + autonomous voice. Single user, local
-   LLM, local persistence. Goal: «companion that knows me».
-2. **Protocol surface** — REST / SSE specification. Substrate-context-
-   prefix shape stabilized. Adapter contract defined.
-3. **Adapters** — popular client integrations: Discord bot, Slack,
-   IDE extension (Cursor / VS Code), browser extension that wraps
-   ChatGPT / Claude.ai web. Each adapter injects substrate-context-
-   prefix into the host LLM's input.
-4. **Companion-as-service** — managed hosting for users who don't
-   want к run local instance. Same protocol, hosted substrate.
-
-Each rung's premise: **substrate carries the value**. LLM is
-interchangeable.
+Когда приложение докажет «субстрат несёт ценность между сессиями / между LLM» — следует
+поверхность-протокол.
 
 ---
 
-## What this means for design choices
+## Локальная LLM = фича
 
-| Choice | Why |
+У облачной LLM есть trade-off'ы:
+- Латентность (сетевой round-trip)
+- Вопросы приватности (твой субстрат / твои данные уходят вендору)
+- Стоимость (биллинг за вызов)
+- Зависимость от сети (офлайн = ничего)
+
+Локальная LLM (Qwen, Llama и т.п.) на машине пользователя:
+- **Субстрат несёт ценность** — substrate-state-prefix = настоящий RAG. Локальной LLM не
+  нужна глубина рассуждения GPT-4, когда субстрат инъецирует богатый контекст.
+- **Приватность по построению** — ничто не покидает машину пользователя.
+- **Без стоимости / латентности** — локальный инференс, без API-вызовов.
+- **Заставляет делать правильный дизайн** — когда локальная LLM работает, субстрат
+  доказал, что несёт ценность. Ров — субстрат, а не мощь LLM.
+
+Если приложение работает с локальным Qwen-8B + субстратом Baddle, протокол работает с
+любой LLM. Субстрат доказал свою работу.
+
+---
+
+## Лестница итераций
+
+1. **Форма-приложение** (текущая) — валидировать парадигму субстрата. Чат-тред +
+   эмиссии + дерево метрик + автономный голос. Один пользователь, локальная LLM, локальная
+   персистентность. Цель: «компаньон, который меня знает».
+2. **Поверхность-протокол** — REST / SSE спецификация. Форма substrate-context-prefix
+   стабилизирована. Контракт адаптера определён.
+3. **Адаптеры** — интеграции с популярными клиентами: Discord-бот, Slack, IDE-расширение
+   (Cursor / VS Code), браузерное расширение, оборачивающее веб ChatGPT / Claude.ai.
+   Каждый адаптер инъецирует substrate-context-prefix во вход host-LLM.
+4. **Companion-как-сервис** — управляемый хостинг для пользователей, не желающих гонять
+   локальный инстанс. Тот же протокол, хостируемый субстрат.
+
+Премиса каждой ступени: **субстрат несёт ценность**. LLM взаимозаменяема.
+
+---
+
+## Self-ingest — передача через использование (и где ров)
+
+Особый случай ingest'а: прогнать через субстрат его СОБСТВЕННЫЙ корпус по физике
+(paradigm · resonance-model · cone · substrate-now — но НЕ код/реализацию). Три следствия:
+
+- **Холодный старт получает SELF.** Свежая установка — пустая память + холодный char.
+  Субстрат cold-start-native (пустой RAG = тонкое заземление, не краш; холодные ядра →
+  низкая precision → исследующая, неуверенная поза «мы только познакомились»). Self-ingest
+  на ПЕРВОМ бутстрапе даёт ему собственную модель ещё до любой user-памяти → он
+  представляет и объясняет СЕБЯ с тика 0, дальше дозревает от использования.
+- **Онбординг по USE, не по доке.** Субстрат становится собственным учебником: новичок не
+  читает спеку — он ЧУВСТВУЕТ парадигму и схватывает её на своём языке, резонансно
+  (камертон-аналогии тянутся из МИРА новичка, не физика→физика).
+- **Ров — это не концепты.** Граница IP: физика/видение ВНУТРЬ, код/реализация НАРУЖУ →
+  субстрат нем про «как». Выходит code-free демо, которое само-отбирает «тех, кто понял».
+  Ров — не идеи (ты их и так показываешь), а собранное, настроенное, ЖИВОЕ целое + прожитый
+  корпус, который демо скопировать не может.
+
+Второй порядок: дальше субстрат ВИДИТ СНЫ о своей же физике (scout / pump / REM поверх
+этих узлов) — то же companion-устройство, просто первым «собеседником» оказывается он сам.
+
+---
+
+## Что это значит для дизайн-решений
+
+| Решение | Почему |
 |---|---|
-| Sentence-transformer embeddings local | Substrate must work without cloud — no embedding API dependence |
-| Phase memory text-bound | Substrate quotes itself (wave_walk) when LLM unavailable |
-| Per-tick projections | State surfaces never depend on LLM call |
-| Auto-stamp at add_node | Every artifact carries substrate context — searchable без LLM |
-| `_llm_active()` gate everywhere | Substrate continues healthy без LLM; LLM = optional accelerator |
-| Wave-only mode | First-class path, не fallback — substrate's own voice via phase memory walk |
+| Sentence-transformer эмбеддинги локально | Субстрат должен работать без облака — нет зависимости от embedding-API |
+| Фазовая память текст-связана | Субстрат цитирует себя (wave_walk), когда LLM недоступна |
+| Per-tick проекции | Поверхности состояния никогда не зависят от LLM-вызова |
+| Auto-stamp при add_node | Каждый артефакт несёт контекст субстрата — ищется без LLM |
+| Гейт `_llm_active()` везде | Субстрат продолжает здоровым без LLM; LLM = опциональный ускоритель |
+| Wave-only режим | Первоклассный путь, не fallback — собственный голос субстрата через прогулку по фазовой памяти |
 
-Each is a structural commitment к «substrate carries value».
-
----
-
-## What this rules out
-
-- **«ChatGPT plugin» framing** — Baddle is not an LLM plugin. LLM is
-  a tool the substrate uses (или skips).
-- **«Memory layer для assistant»** — companion paradigm differs:
-  substrate has own dynamics, не just stores user's stuff.
-- **«Substrate as cache»** — phase memory is *resonance-addressable*,
-  not key-value. Different mechanism.
-- **«Cloud-first»** — substrate must live где user is. Cloud =
-  convenience option, не assumption.
+Каждое — структурное обязательство к «субстрат несёт ценность».
 
 ---
 
-## Related docs
+## Что это исключает
 
-- [positioning.md](positioning.md) — AGI ↔ AHI «огонь и очаг» framing
-  (substrate as AHI complement к AGI; different angle на «why this
-  exists»)
-- [paradigm.md](paradigm.md) — 3 principles, including «LLM = narrator
-  не fabricator»
-- [autonomy-framing.md](autonomy-framing.md) — substrate's metrics =
-  ITS state; companion paradigm
-- [role-map.md](role-map.md) — pipeline (Human → Wave → LLM → Wave → Human)
-- [foundation.md](foundation.md) — why Baddle exists
-- [substrate-surface-map.md](substrate-surface-map.md) — observable
-  channels
+- **Framing «плагин ChatGPT»** — Baddle не плагин LLM. LLM — инструмент, который субстрат
+  использует (или пропускает).
+- **«Слой памяти для ассистента»** — companion-парадигма отличается: у субстрата
+  собственная динамика, он не просто хранит вещи пользователя.
+- **«Субстрат как кеш»** — фазовая память *адресуема резонансом*, не key-value. Другой
+  механизм.
+- **«Cloud-first»** — субстрат должен жить там, где пользователь. Облако = опция
+  удобства, не допущение.
+
+## Гостевой режим — кто владелец резонатора
+
+Субстрат калиброван под ОДНОГО владельца (его постериоры, его felt-baseline, его
+ритмы). Если он учится от чужих входов, калибровка владельца **дрейфует** — копит
+свидетельства не от того человека. Отсюда guest mode для не-владельца:
+
+- **Постериоры read-only** — bayes-обновления на паузу; настройка владельца не
+  смещается от гостя.
+- **Эфемерное гостевое состояние** — временный вектор под взаимодействие гостя,
+  **выбрасывается** после сессии.
+- **Явная атрибуция** — «я настроен под Igor, от этого учиться не буду»; гость видит,
+  *как думает* субстрат, через линзу владельца, но не перенастраивает его.
+
+Это прямое следствие companion-парадигмы: субстрат — чей-то, а не общий
+накопитель ([positioning.md](positioning.md)).
+
+---
+
+## Связанные доки
+
+- [positioning.md](positioning.md) — AGI ↔ AHI «огонь и очаг» framing (субстрат как
+  AHI-дополнение к AGI; другой угол на «зачем это существует»)
+- [paradigm.md](paradigm.md) — 3 принципа, включая «LLM = нарратор, не фабрикатор»
+- [positioning.md](positioning.md) — метрики субстрата = ЕГО состояние; companion-парадигма
+- [substrate-map.md](substrate-map.md) — конвейер (Человек → Волна → LLM → Волна → Человек)
+- [substrate-map.md](substrate-map.md) — наблюдаемые каналы

@@ -248,18 +248,27 @@ def execute(
     state = runtime.loop.state
     new_ids: list[int] = []
 
+    # The chain's anchor — every iteration's prompt carries the ORIGINAL
+    # question (Igor 2026-06-11: deep steps saw only the previous step's
+    # text and free-associated away from what the think was about).
+    origin = thought.query
+
     if action == "rephrase":
-        rephrase(graph, encoder, gateway, substrate, state, target_id)
+        rephrase(graph, encoder, gateway, substrate, state, target_id,
+                 origin=origin)
         # rephrase mutates the node in place — no new nodes
     elif action == "think":
         new_ids = think(
             graph, encoder, gateway, substrate, state, target_id, n=3,
+            origin=origin,
         )
     elif action == "deepen":
         new_ids += elaborate(
             graph, encoder, gateway, substrate, state, target_id, n=2,
+            origin=origin,
         )
-        dc = smartdc(graph, encoder, gateway, substrate, state, target_id)
+        dc = smartdc(graph, encoder, gateway, substrate, state, target_id,
+                     origin=origin)
         if dc:
             for key in ("thesis_id", "antithesis_id", "synthesis_id"):
                 nid = dc.get(key)
@@ -295,7 +304,8 @@ def execute(
             node = graph.get_node(nid)
             if node is None or node.extras.get("role") != "position":
                 continue
-            dc = smartdc(graph, encoder, gateway, substrate, state, nid)
+            dc = smartdc(graph, encoder, gateway, substrate, state, nid,
+                         origin=origin)
             if dc:
                 for key in ("thesis_id", "antithesis_id", "synthesis_id"):
                     sid = dc.get(key)

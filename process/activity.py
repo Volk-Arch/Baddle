@@ -200,6 +200,36 @@ def route_activity(
     if intent is None:
         intent = "pause" if _find_in_progress(graph, None) is not None else "start"
 
+    # Goal proposal (LLM, by meaning) — «пообедал» → habit «Питание 3×» (instance),
+    # «съел фастфуд» → constraint «Не есть нездоровое» (violation). Only a PROPOSAL:
+    # the user confirms before it counts; never auto-creates a task or auto-records.
+    # Skipped for explicit pause (that's task-flow).
+    if intent != "pause":
+        try:
+            from process.goals import list_goals
+            from process.llm_task_power import classify_activity_goal_match
+            cands = (list_goals(graph, status="active", kind="recurring")
+                     + list_goals(graph, status="active", kind="constraint"))
+            if cands:
+                m = classify_activity_goal_match(runtime, raw, [
+                    {"id": g.id, "text": g.text, "kind": g.extras.get("kind"),
+                     "polarity": g.extras.get("polarity"),
+                     "schedule": g.extras.get("schedule")} for g in cands])
+                if m:
+                    hg = next((g for g in cands if str(g.id) == str(m["goal_id"])), None)
+                    if hg is not None:
+                        return {
+                            "ok": True, "action": "propose_goal",
+                            "proposed_goal": {
+                                "goal_id": hg.id, "text": hg.text,
+                                "kind": m["action"],   # "instance" | "violation"
+                                "reason": m.get("reason", ""),
+                            },
+                            "matched": False, "created": False, "task_text": raw,
+                        }
+        except Exception:
+            pass
+
     task_text = extract_task_text(raw)
 
     if intent == "done":

@@ -43,6 +43,16 @@ from .llm_gateway import LLMGateway
 _STDC_LEAN_FLOOR = _SATURATION_ALPHA / 4.0     # ≈ 0.008 — embedding noise
 _STDC_LEAN_SATURATION = _SATURATION_ALPHA * 6.0  # ≈ 0.20 — clear lean
 
+# Pole-strength calibration — DIRECTION of the belief update comes from how each
+# pole resonates with the substrate's OWN belief-weighted memory (Σ sim×belief),
+# not from the synthesis arbiter. A pole echoing confident knowledge is the
+# stronger evidence. FLOOR — below this the substrate has no resonant prior to
+# judge by (falls back to the synthesis lean). SATURATION — a clear knowledge
+# differential. MIN_SIM — a neighbour must actually be on-topic to count.
+_POLE_MIN_SIM = 0.5
+_POLE_RESONANCE_FLOOR = 0.1
+_POLE_RESONANCE_SATURATION = 1.5
+
 
 def parse_lines(raw: str, min_len: int = 8, max_n: int = 5) -> list[str]:
     """Split an LLM multi-line response into clean idea strings.
@@ -64,6 +74,19 @@ def parse_lines(raw: str, min_len: int = 8, max_n: int = 5) -> list[str]:
     return out
 
 
+def _origin_line(origin: "str | None", node_text: str) -> str:
+    """«Изначальный вопрос» anchor for exploration prompts (Igor 2026-06-11:
+    «в каждом запросе при исследовании не хватает изначального вопроса»).
+    Deep in a chain each step saw ONLY the previous step's text and
+    free-associated away from what the work was about — strange similes by
+    construction. One line carries WHERE the chain started. Silent when
+    absent or when the node IS the origin (no double-say)."""
+    o = (origin or "").strip()
+    if not o or o == (node_text or "").strip():
+        return ""
+    return f'Изначальный вопрос/тема: «{o[:200]}»\n'
+
+
 def rephrase(
     graph: ActionGraph,
     encoder: TextEncoder,
@@ -71,6 +94,7 @@ def rephrase(
     substrate: Substrate,
     state: StateVector,
     node_id: int,
+    origin: "str | None" = None,
 ) -> int | None:
     """Rephrase a node's text — same meaning, different surface form.
 
@@ -85,6 +109,7 @@ def rephrase(
     if node is None or node.scope == "deleted" or not node.text:
         return None
     prompt = (
+        f'{_origin_line(origin, node.text)}'
         f'Мысль: «{node.text}»\n\n'
         'Перефразируй её другими словами — тот же смысл, другая формулировка. '
         'Одной фразой, без пояснений.'
@@ -126,6 +151,7 @@ def _generate_until_dup(
     node_id: int,
     kind: str,
     instruction: str,
+    origin: "str | None" = None,
 ) -> list[int]:
     """Spreading-activation generation — ONE association at a time. A genuinely-new
     candidate (nearest existing node < `_DUP_SIM`) becomes a node and the round continues;
@@ -142,6 +168,7 @@ def _generate_until_dup(
     for _ in range(_MAX_GEN_STEPS):
         said = "; ".join(f"«{s}»" for s in seen) if seen else "—"
         prompt = (
+            f'{_origin_line(origin, node.text)}'
             f'Мысль: «{node.text}»\nУже сказано: {said}\n\n{instruction} '
             'Одной короткой фразой. Если нового добавить нечего — повтори любую из уже сказанных.'
         )
@@ -185,6 +212,7 @@ def elaborate(
     state: StateVector,
     node_id: int,
     n: int | None = None,
+    origin: "str | None" = None,
 ) -> list[int]:
     """Deepen the node — one development (nuance / consequence / example) at a time,
     until the substrate runs out of NEW ones (a repeat = near-dup → merge + stop). Depth
@@ -195,6 +223,7 @@ def elaborate(
         graph, encoder, llm_gateway, substrate, state, node_id, "elaboration",
         "Дай ещё ОДНО развитие исходной мысли — нюанс, следствие или пример — НОВОЕ, "
         "не из уже сказанных.",
+        origin=origin,
     )
 
 
@@ -206,6 +235,7 @@ def think(
     state: StateVector,
     node_id: int,
     n: int | None = None,
+    origin: "str | None" = None,
 ) -> list[int]:
     """Lateral sibling thoughts «in the spirit of» the seed — generated ONE at a time
     until the substrate runs out of distinct angles (a repeat = near-dup → merge + stop).
@@ -217,6 +247,7 @@ def think(
         graph, encoder, llm_gateway, substrate, state, node_id, "thought",
         "Дай ещё ОДНУ похожую мысль в том же духе — близкую к исходной, но НОВУЮ, "
         "не из уже сказанных.",
+        origin=origin,
     )
 
 
@@ -227,6 +258,7 @@ def smartdc(
     substrate: Substrate,
     state: StateVector,
     node_id: int,
+    origin: "str | None" = None,
 ) -> dict | None:
     """Dialectic synthesis — thesis / antithesis / synthesis around a node.
 
@@ -256,7 +288,9 @@ def smartdc(
     def _ask(instruction: str) -> str:
         try:
             return llm_gateway.chat(
-                user_message=f'Гипотеза: «{hypothesis}»\n\n{instruction}',
+                user_message=(
+                    f'{_origin_line(origin, hypothesis)}'
+                    f'Гипотеза: «{hypothesis}»\n\n{instruction}'),
                 substrate=substrate, state=state,
                 graph=None, text_encoder=None,
             ).strip()
@@ -275,7 +309,7 @@ def smartdc(
     result: dict = {
         "thesis_id": None, "antithesis_id": None,
         "synthesis_id": None, "leaning": "neutral",
-        "lean": 0.0, "tension": 0.0,
+        "lean": 0.0, "tension": 0.0, "resonance": 0.0,
     }
     if thesis:
         tid = encoder.to_graph_node(
@@ -302,22 +336,59 @@ def smartdc(
         graph.add_edge(node_id, sid, "branched_from")
         result["synthesis_id"] = sid
 
-    # Each pole the dialectic produced is one EXAMINATION of the hypothesis —
-    # grow its Beta evidence (α/β total ↑ → variance ↓, the node SETTLES),
-    # independent of which way it leans: thesis = a supporting observation,
-    # antithesis = a contradicting one. WORK reduces uncertainty; the synthesis's
-    # lean (below) only tilts the DIRECTION. Was a single |lean|-scaled update,
-    # but a balanced «истина посередине» synthesis has lean≈0 → evidence stayed
-    # frozen at the 0.5 / total≈5 birth state and nothing ever converged.
+    _apply_dialectic_belief(graph, node_id, result)
+    return result
+
+
+def _pole_strength(graph: ActionGraph, pole_node, exclude_ids: set[int]) -> float:
+    """How strongly a dialectic pole resonates with the substrate's OWN
+    belief-weighted memory — Σ (similarity × belief) over the nodes it echoes.
+
+    A pole that finds confident support in what the substrate already knows is
+    strong evidence FOR it; one that finds none is weak. This is the substrate
+    judging the argument by its own knowledge — not deferring the verdict to the
+    synthesis LLM call. Echoing a CONFIDENT memory counts more than echoing an
+    unsettled one (the belief weight)."""
+    if pole_node is None or pole_node.embedding is None:
+        return 0.0
+    hits = graph.retrieve_similar(
+        pole_node.embedding, top_k=5, min_similarity=_POLE_MIN_SIM,
+        scope="graph", exclude_ids=exclude_ids,
+    )
+    strength = 0.0
+    for nid, sim in hits:
+        n = graph.get_node(nid)
+        if n is None:
+            continue
+        total = float(n.alpha) + float(n.beta)
+        belief = (float(n.alpha) / total) if total > 0 else 0.5
+        strength += float(sim) * belief
+    return round(strength, 4)
+
+
+def _apply_dialectic_belief(
+    graph: ActionGraph, node_id: int, result: dict,
+) -> None:
+    """Fold the dialectic's poles into the hypothesis belief.
+
+    EXAMINATION — each pole produced is one Beta observation (thesis supports,
+    antithesis contradicts), growing evidence so the node SETTLES regardless of
+    direction (variance ↓). A balanced synthesis still examines.
+
+    DIRECTION — the substrate weighs the poles by its OWN knowledge: the pole
+    that resonates more with belief-weighted memory (`_pole_strength`) is the
+    stronger evidence, and the hypothesis moves toward it. The synthesis is the
+    CONCLUSION, not the arbiter — its lean only decides direction when the
+    substrate has no resonant prior to judge by (cold memory → trust the
+    deliberation). Was «lean alone», which froze on Qwen's frequent balanced
+    «истина посередине» synthesis (lean≈0 → no move even when one pole clearly
+    stood on firmer ground — Igor: «если антитезис сильнее»)."""
     _W = 1.0  # one examined argument = one Beta observation (natural unit)
     if result["thesis_id"] is not None:
         graph.bayes_update(node_id, supports=True, strength=_W)
     if result["antithesis_id"] is not None:
         graph.bayes_update(node_id, supports=False, strength=_W)
 
-    # Bayesian-weighted DIRECTION — which pole does the synthesis lean toward?
-    # Embedding proximity of synthesis к thesis vs antithesis. Reuses the
-    # embeddings to_graph_node already stored — no extra encode calls.
     t_node = (
         graph.get_node(result["thesis_id"])
         if result["thesis_id"] is not None else None
@@ -330,6 +401,10 @@ def smartdc(
         graph.get_node(result["synthesis_id"])
         if result["synthesis_id"] is not None else None
     )
+
+    # lean + tension — synthesis-к-pole proximity. tension feeds pump_bridge's
+    # quality metric; lean is the cold-memory fallback for direction.
+    lean = 0.0
     if (
         t_node is not None and a_node is not None and s_node is not None
         and t_node.embedding is not None and a_node.embedding is not None
@@ -338,30 +413,35 @@ def smartdc(
         s_emb = np.asarray(s_node.embedding, dtype=float)
         t_emb = np.asarray(t_node.embedding, dtype=float)
         a_emb = np.asarray(a_node.embedding, dtype=float)
-        t_sim = cosine_similarity(s_emb, t_emb)
-        a_sim = cosine_similarity(s_emb, a_emb)
-        # lean — synthesis leans toward thesis (+) or antithesis (−);
-        # tension — thesis↔antithesis proximity (low = poles far apart =
-        # deep disagreement). Both feed pump_bridge's quality metric.
-        lean = round(t_sim - a_sim, 4)
+        lean = round(cosine_similarity(s_emb, t_emb) - cosine_similarity(s_emb, a_emb), 4)
         result["lean"] = lean
-        result["tension"] = round(
-            cosine_similarity(t_emb, a_emb), 4,
-        )
-        # Bayes update — strength scales с |lean| (soft signal). Earlier
-        # hard gate `|lean| > 0.05 → strength=1.0` killed convergence on
-        # balanced syntheses (Qwen's frequent output): no update fires →
-        # avg_confidence frozen → plateau triggers early. Soft scaling:
-        # tiny lean = tiny update, clear lean = full update. Below noise
-        # floor (`STDC_LEAN_FLOOR`) → no update (paradigm-correct «не
-        # уверен» response). Saturation at `STDC_LEAN_SATURATION` matches
-        # CLT-step scale.
-        if abs(lean) > _STDC_LEAN_FLOOR:
-            strength = min(1.0, abs(lean) / _STDC_LEAN_SATURATION)
-            graph.bayes_update(node_id, supports=(lean > 0), strength=strength)
-            result["leaning"] = "for" if lean > 0 else "against"
-        # else: balanced and below noise — no update, leaning stays "neutral"
-    return result
+        result["tension"] = round(cosine_similarity(t_emb, a_emb), 4)
+
+    # DIRECTION — the substrate's own knowledge first. Resonance differential
+    # between the poles; exclude the dialectic's own four nodes so a pole can't
+    # «resonate with itself».
+    excl = {
+        i for i in (
+            node_id, result["thesis_id"], result["antithesis_id"],
+            result["synthesis_id"],
+        ) if i is not None
+    }
+    t_strength = _pole_strength(graph, t_node, excl)
+    a_strength = _pole_strength(graph, a_node, excl)
+    resonance = round(t_strength - a_strength, 4)
+    result["resonance"] = resonance
+
+    if abs(resonance) > _POLE_RESONANCE_FLOOR:
+        for_thesis = resonance > 0
+        strength = min(1.0, abs(resonance) / _POLE_RESONANCE_SATURATION)
+        graph.bayes_update(node_id, supports=for_thesis, strength=strength)
+        result["leaning"] = "for" if for_thesis else "against"
+    elif abs(lean) > _STDC_LEAN_FLOOR:
+        # Cold memory — nothing resonant to judge by; trust the synthesis verdict.
+        strength = min(1.0, abs(lean) / _STDC_LEAN_SATURATION)
+        graph.bayes_update(node_id, supports=(lean > 0), strength=strength)
+        result["leaning"] = "for" if lean > 0 else "against"
+    # else: balanced AND no resonant prior — no directional move (honest «не уверен»).
 
 
 # ── Classifiers — auto-type / auto-evidence ──────────────────────────────

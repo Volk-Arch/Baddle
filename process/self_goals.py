@@ -398,6 +398,7 @@ def maybe_resolve_own_goals(rt: Any) -> list[int]:
                 if complete_goal(rt.graph, g.id, substrate=rt.substrate,
                                  state=rt.loop.state):
                     resolved.append(g.id)
+                    _felt_outcome(rt, g)
                     _emit_resolved(rt, g, "completed", "recovered")
                 continue
         if kind == "arc":
@@ -406,15 +407,31 @@ def maybe_resolve_own_goals(rt: Any) -> list[int]:
                 if complete_goal(rt.graph, g.id, substrate=rt.substrate,
                                  state=rt.loop.state):
                     resolved.append(g.id)
+                    _felt_outcome(rt, g)
                     _emit_resolved(rt, g, "completed", "explored")
                 continue
         deadline = g.extras.get("deadline_ts")
         if deadline is not None and now >= float(deadline):
             if miss_goal(rt.graph, g.id, substrate=rt.substrate):
                 resolved.append(g.id)
+                _felt_outcome(rt, g)
                 reason = "gave_up" if kind == "recovery" else "lost_interest"
                 _emit_resolved(rt, g, "missed", reason)
     return resolved
+
+
+def _felt_outcome(rt: Any, g: Any) -> None:
+    """Own-goal outcome → felt agency evidence — the same sparse channel every
+    other resolved outcome feeds (task/dialog/user-goal wrappers via
+    `_attribute_task_rpe`). An own prediction resolving IS authorship evidence;
+    before this, self-goal resolutions were felt-silent (process-level calls
+    bypass the runtime wrappers). Reads the `outcome_rpe` the outcome fns record."""
+    try:
+        rpe = g.extras.get("outcome_rpe")
+        if rpe is not None:
+            rt.loop._pending_felt_agency = float(rpe)
+    except Exception:
+        pass
 
 
 # ── Active goals → behaviour bias (the BEHAVIOUR step of the loop) ──────────
