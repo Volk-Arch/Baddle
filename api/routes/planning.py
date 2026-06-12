@@ -19,6 +19,7 @@ def api_tasks_day_planning():
     """
     from process.capacity_policy import get_policy
     from process.tasks import ORIGIN_USER, plan_day_blocks
+    from .tasks import _task_to_dict
     rt = get_runtime()
     target_date = request.args.get("date") or None
     origin = request.args.get("origin") or ORIGIN_USER
@@ -27,6 +28,7 @@ def api_tasks_day_planning():
     pressure = rt._smoothed_capacity_pressure()
     headroom = float(get_policy(rt.loop.state)["headroom_factor"])
     bias = rt._task_complexity_bias()
+    regime = rt._current_sync_regime()
     plan = plan_day_blocks(
         rt.graph, pressure, headroom_factor=headroom,
         target_date=target_date, origin=origin,

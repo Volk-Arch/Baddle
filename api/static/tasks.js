@@ -50,13 +50,7 @@ async function loadTasks() {
     const r = await fetch('/api/tasks?origin=user');
     const tasks = (await r.json()).tasks || [];
     tasksCache = tasks;
-    renderTasks(tasks);
-    const metaEl = document.getElementById('tasks-meta');
-    if (metaEl) {
-      const live = tasks.filter(t => !['done', 'abandoned'].includes(t.status));
-      const touched = tasks.filter(t => t.touched_today);
-      metaEl.textContent = `${live.length} live · ${touched.length} touched today`;
-    }
+    renderTasks(tasks);   // sets #tasks-meta itself (live count · по тяге)
   } catch (e) { console.error(e); }
 }
 
@@ -80,116 +74,267 @@ async function loadTasksToday() {
   } catch (e) { console.error(e); }
 }
 
-function renderTasks(tasks) {
-  const list = document.getElementById('tasks-list');
-  if (!list) return;
-  // Newest-first; sort already done by API but keep visual stable.
-  const live = tasks.filter(t => !['done', 'abandoned'].includes(t.status));
-  const recent_done = tasks
-    .filter(t => ['done', 'abandoned'].includes(t.status))
-    .slice(0, 5);
-  const items = [...live, ...recent_done];
-  if (items.length === 0) {
-    list.innerHTML = '<li class="muted">— нет задач</li>';
-    return;
-  }
-  list.innerHTML = items.map(t => renderTaskItem(t)).join('');
-  list.querySelectorAll('[data-task-action]').forEach(btn => {
-    btn.addEventListener('click', handleTaskAction);
-  });
-  list.querySelectorAll('[data-plan-edit]').forEach(btn => {
-    btn.addEventListener('click', () => openPlanEdit(parseInt(btn.dataset.planEdit, 10)));
-  });
+// ── Жизнь — redesigned list: Zeigarnik ember + spent-vs-estimate ──────────
+let _editingId = null;     // task being inline-edited
+let _picking = false;      // "next" flow — list invites a choice
+const _LIFE_CATS = ['work', 'health', 'social', 'learning', 'food'];
+
+// Ember style — size + brightness + glow + breath-speed scale with the
+// Zeigarnik charge (a strong open loop is a big, bright, fast-breathing ember;
+// a faint one a small dim dot). --accent #818cf8 = rgb(129,140,248).
+function emberStyle(charge, done) {
+  if (done) return 'width:8px;height:8px;background:#3a3a42;box-shadow:none;animation:none';
+  const c = Math.max(0, Math.min(1, charge));
+  const sz = Math.round(7 + c * 11);
+  const a = (0.4 + 0.6 * c).toFixed(2);
+  const glow = Math.round(4 + c * 24);
+  const ga = (c * 0.85).toFixed(2);
+  const speed = (4.6 - c * 2.8).toFixed(1);
+  return `width:${sz}px;height:${sz}px;background:rgba(129,140,248,${a});`
+    + `box-shadow:0 0 ${glow}px rgba(129,140,248,${ga});animation-duration:${speed}s`;
+}
+
+// Segmented-pill control — 3 levels (low/mid/high → 0.2/0.5/0.8), the «on»
+// one nearest the current value. Replaces the range sliders.
+function _segGroup(field, label, levels, cur) {
+  const c = cur != null ? cur : 0.5;
+  const near = levels.reduce((a, b) => Math.abs(b[0] - c) < Math.abs(a[0] - c) ? b : a)[0];
+  const btns = levels.map(([v, txt]) =>
+    `<button type="button" data-v="${v}" class="${v === near ? 'on' : ''}">${txt}</button>`).join('');
+  return `<span class="nd-seg" data-field="${field}"><span>${label}</span>${btns}</span>`;
+}
+function _segValue(container, field) {
+  const b = container && container.querySelector(`.nd-seg[data-field="${field}"] button.on`);
+  return b ? parseFloat(b.dataset.v) : null;
+}
+
+function _taskEditRow(t) {
+  const opts = ['<option value="">—</option>'].concat(
+    _LIFE_CATS.map(c => `<option ${c === t.category ? 'selected' : ''}>${c}</option>`)).join('');
+  const btn = 'width:34px;height:34px;border-radius:9px;border:1px solid var(--border);background:transparent;cursor:pointer';
+  const dlVal = t.deadline_ts ? new Date(t.deadline_ts * 1000).toISOString().slice(0, 16) : '';
+  const seg = _segGroup('interest', 'интерес', [[0.2, 'низ'], [0.5, 'сред'], [0.8, 'выс']], t.interest)
+    + _segGroup('volume', 'объём', [[0.2, 'мал'], [0.5, 'сред'], [0.8, 'больш']], t.V)
+    + _segGroup('uncertainty', 'неясность', [[0.2, 'ясно'], [0.5, 'средне'], [0.8, 'туман']], t.U);
+  return `<li class="task" data-id="${t.id}">
+    <span class="emberwrap"><span class="ember" style="${emberStyle(t.charge != null ? t.charge : 1, false)}"></span></span>
+    <div class="t-edit">
+      <input class="e-name" value="${escapeHtml(t.text).replace(/"/g, '&quot;')}" data-ef="name">
+      <select data-ef="cat">${opts}</select>
+      <input class="e-min" type="number" min="0" value="${t.base_minutes || ''}" data-ef="min" placeholder="мин">
+      <input type="datetime-local" value="${dlVal}" data-ef="deadline" title="дедлайн">
+      ${seg}
+      <button data-act="plan" data-id="${t.id}" title="разбить на дни" style="${btn};color:var(--text-muted)">◊</button>
+      <button data-act="save" data-id="${t.id}" title="сохранить" style="${btn};color:var(--accent)">✓</button>
+      <button data-act="canceledit" title="отмена" style="${btn};color:var(--text-muted)">✕</button>
+    </div></li>`;
 }
 
 function renderTaskItem(t) {
-  const statusBadge = `<span class="task-status task-status-${t.status}">${t.status}</span>`;
-  const cat = t.category
-    ? ` <span class="muted">[${escapeHtml(t.category)}]</span>` : '';
-  const dl = t.deadline_ts
-    ? ` <span class="muted">⏰ ${new Date(t.deadline_ts * 1000).toLocaleDateString()}</span>`
+  if (_editingId === t.id) return _taskEditRow(t);
+  const done = ['done', 'abandoned'].includes(t.status);
+  const charge = done ? 0 : (t.charge != null ? t.charge : 1);
+  const spentMin = Math.round((t.accumulated_seconds || 0) / 60);
+  const baseMin = t.base_minutes || 0;
+  const over = baseMin && spentMin > baseMin;
+  const prog = (spentMin > 0 && baseMin)
+    ? `<div class="t-prog" title="потрачено ${spentMin} из ~${baseMin} мин"><i style="width:${Math.min(100, spentMin / baseMin * 100)}%${over ? ';background:var(--accent-warm)' : ''}"></i></div>`
     : '';
-  const touched = t.touched_today
-    ? ' <span class="chip" title="touched сегодня (switched-away)">↩</span>' : '';
-  // Calibration chip (Chunk 7c) — substrate's «~N мин» when ratio known.
-  let est = '';
-  if (t.effective_minutes_est && t.category_ratio_mean) {
-    const r = t.category_ratio_mean.toFixed(2);
-    const n = t.category_ratio_count;
-    est = ` <span class="chip task-eff" title="substrate ожидает (×${r} калибровка от ${n} задач)">~${t.effective_minutes_est} мин</span>`;
-  } else if (t.base_minutes) {
-    est = ` <span class="muted">${t.base_minutes} мин</span>`;
-  }
-  // Category readiness chip — substrate's «готов сейчас» для cat (paradigm
-  // decision #4). Shown only when readiness data available.
-  let readyTag = '';
-  if (t.category_readiness !== undefined && t.category_readiness !== null) {
-    const r = t.category_readiness;
-    const pct = Math.round(r * 100);
-    const hue = Math.round(r * 120);
-    readyTag = ` <span class="chip task-readiness" style="color:hsl(${hue}, 70%, 65%);border-color:hsl(${hue}, 55%, 40%)" title="substrate готовность ${pct}% (fuzzy formula + observations)">${pct}%</span>`;
-  }
-  // Historical 4F tag (Chunk 8e) — substrate помнит похожее состояние.
-  let histTag = '';
-  if (t.historical_4f) {
-    const lbl = t.historical_4f.label;
-    const sim = t.historical_4f.similarity;
-    const emoji = lbl === 'fight' ? '✊' : lbl === 'flight' ? '🏃' : '🧊';
-    histTag = ` <span class="chip task-historical-4f task-h4f-${lbl}" title="substrate помнит ${lbl} в похожем состоянии (sim ${sim})">${emoji}</span>`;
-  }
-  // Weekend-OK flag — task may be scheduled on weekends.
-  const weekendTag = t.weekend_ok
-    ? ` <span class="chip" style="font-size:11px" title="можно на выходных">вых</span>` : '';
-  // Baddle-suggested task (assertiveness action over the user's world).
-  let baddleTag = '';
-  if (t.suggested_by === 'baddle') {
-    baddleTag = ` <span class="chip" style="color:#22d3ee;border-color:#1a4a55" title="baddle предложил это сам (из твоего состояния)">◊ baddle</span>`;
-  }
-  let actions = '';
-  if (!['done', 'abandoned'].includes(t.status)) {
-    if (t.status === 'in_progress') {
-      actions += `<button class="btn-positive" data-task-action="complete" data-id="${t.id}" title="завершить">✓</button>`;
-      actions += `<button data-task-action="touch" data-id="${t.id}" title="отложить с touched_today">↩</button>`;
-      actions += `<button data-task-action="stop" data-id="${t.id}" title="стоп без флага">■</button>`;
-    } else {
-      actions += `<button data-task-action="start" data-id="${t.id}" title="начать">▶</button>`;
-      actions += `<button class="btn-positive" data-task-action="complete" data-id="${t.id}" title="отметить done">✓</button>`;
-      actions += `<button data-task-action="defer" data-id="${t.id}" title="отложить">⏸</button>`;
-      actions += `<button class="btn-danger" data-task-action="abandon" data-id="${t.id}" title="отказаться">✕</button>`;
-    }
-  }
-  // Multi-day plan rows (baddle split a big task across days по ритму).
-  let planRows = '';
+  const metaTime = spentMin > 0
+    ? `<span class="t-spent">${spentMin}${baseMin ? ' / ' + baseMin : ''} мин</span>`
+    : (baseMin ? baseMin + ' мин' : '');
+  const uTag = (t.U != null && !done)
+    ? `неясность: ${t.U < 0.35 ? 'ясно' : t.U > 0.65 ? 'туман' : 'средне'}` : '';
+  const metaParts = [t.category ? escapeHtml(t.category) : '', metaTime, uTag].filter(Boolean).join(' · ');
+  const dl = t.deadline_ts
+    ? ` · ⏰ ${new Date(t.deadline_ts * 1000).toLocaleDateString()}` : '';
+  // Multi-day split indicator (day_plan) — baddle раскидал крупную задачу.
   const plan = t.day_plan;
-  if (plan && plan.sessions && plan.sessions.length) {
-    const adj = plan.user_adjusted ? ' · правлено' : '';
-    const head = (plan.fits
-      ? `◊ раскидано на ${plan.days} дн`
-      : `◊ ${plan.days} дн · ⚠ к сроку не успеть даже так`) + adj
-      + ` <button class="icon-btn" data-plan-edit="${t.id}" title="редактировать план" style="font-size:11px;padding:0 4px">✏</button>`;
-    const rows = plan.sessions.map(s => {
-      const isWknd = (s.label || '').indexOf('выходной') === 0;
-      const col = isWknd ? '#c98a8a' : 'var(--text, #ccc)';
-      const blocks = (s.blocks && s.blocks.length)
-        ? s.blocks.join(' ☕ ') + 'м'
-        : `${s.minutes}м`;
-      return `<div style="display:flex;gap:8px;justify-content:space-between;color:${col}">`
-        + `<span>${s.date.slice(5)} ${s.weekday}</span>`
-        + `<span title="блоки фокуса ≤90м, ☕ = перерыв 20м">${blocks}</span>`
-        + `<span class="muted">${escapeHtml(s.label || '')}</span></div>`;
-    }).join('');
-    planRows = `<div class="task-dayplan" style="margin-top:4px;padding-left:8px;`
-      + `border-left:2px solid #2a3550;font-size:12px">`
-      + `<div class="muted" style="margin-bottom:2px">${head}</div>${rows}</div>`;
-  }
-  const cls = `task-item task-${t.status}` + (t.touched_today ? ' task-touched' : '');
-  return `<li class="${cls}">
-    ${statusBadge}
-    <span class="task-text">${escapeHtml(t.text)}</span>${cat}${est}${readyTag}${histTag}${dl}${touched}${weekendTag}${baddleTag}
-    <span class="task-actions">${actions}</span>
-    ${planRows}
-  </li>`;
+  const planLine = (plan && plan.sessions && plan.sessions.length)
+    ? `<div class="t-plan">◊ ${plan.fits ? 'на ' + plan.days + ' дн' : plan.days + ' дн · к сроку не успеть'}${plan.user_adjusted ? ' · правлено' : ''}</div>`
+    : '';
+  const pick = _picking && !done;
+  return `<li class="task${done ? ' done' : ''}${pick ? ' pickable' : ''}" data-id="${t.id}" ${pick ? 'data-act="pick"' : ''}>
+    <span class="emberwrap"><span class="ember" style="${emberStyle(charge, done)}" title="тяга незакрытого: ${Math.round(charge * 100)}%"></span></span>
+    <div class="t-body">
+      <div class="t-title">${escapeHtml(t.text)}</div>
+      ${prog}
+      <div class="t-meta">${metaParts}${dl}${done ? ' · сделано' : ''}</div>
+      ${planLine}
+    </div>
+    <div class="t-acts">
+      ${done ? '' :
+      `<button class="go" data-act="start" data-id="${t.id}" title="начать сейчас">▶</button>
+       <button data-act="edit" data-id="${t.id}" title="редактировать">✎</button>
+       <button class="ok" data-act="complete" data-id="${t.id}" title="готово">✓</button>
+       <button data-act="abandon" data-id="${t.id}" title="убрать">✕</button>`}
+    </div></li>`;
 }
+
+function renderTasks(tasks) {
+  const list = document.getElementById('tasks-list');
+  if (!list) return;
+  const activeId = _activeTask ? _activeTask.id : null;
+  const open = tasks
+    .filter(t => !['done', 'abandoned'].includes(t.status) && t.id !== activeId)
+    .sort((a, b) => (b.charge || 0) - (a.charge || 0));   // Zeigarnik: the un-closed surfaces
+  const doneRecent = tasks
+    .filter(t => ['done', 'abandoned'].includes(t.status)).slice(0, 4);
+  const metaEl = document.getElementById('tasks-meta');
+  if (metaEl) metaEl.textContent = _picking
+    ? 'выбери следующую — или начни новую сверху'
+    : (open.length ? `${open.length} живых · по тяге` : 'пусто — добавь задачу снизу');
+  const panel = document.getElementById('tasks-panel');
+  if (panel) panel.classList.toggle('tasks-picking', _picking);
+  list.innerHTML = open.map(renderTaskItem).join('') + doneRecent.map(renderTaskItem).join('');
+}
+
+// «Сейчас» hero — active task (timer = TOTAL spent) or a start field.
+function renderNow() {
+  const el = document.getElementById('now-panel');
+  if (!el) return;
+  const a = _activeTask;
+  if (a) {
+    const baseMin = a.base_minutes ? ` · оценка ${a.base_minutes} мин` : '';
+    el.innerHTML = `<div class="now-label">Сейчас</div>
+      <div class="now-active">
+        <span class="now-pulse"></span>
+        <div class="now-task"><div class="ttl">${escapeHtml(a.text)}</div><div class="sub">${a.category ? escapeHtml(a.category) + ' · ' : ''}идёт${baseMin}</div></div>
+        <div class="now-timer" id="now-timer" title="всего потрачено (с прошлыми сессиями)">${_fmtTimer(_currentElapsed())}</div>
+        <div class="now-acts">
+          <button class="icbtn" data-act="now-pause" title="пауза — вернуть в список">⏸</button>
+          <button class="icbtn" data-act="now-next" title="следующая — закончить и выбрать новую">⏭</button>
+          <button class="icbtn done" data-act="now-finish" title="закончить">✓</button>
+        </div>
+      </div>`;
+  } else {
+    el.innerHTML = `<div class="now-label">Сейчас</div>
+      <div class="now-idle">
+        <input id="now-input" placeholder="Чем занимаешься? Enter → старт" maxlength="200">
+        <button class="play" data-act="now-start" title="начать">▶</button>
+      </div>
+      ${_picking ? '<div class="now-hint">…или выбери из списка снизу — ▶ начнёт её</div>' : ''}`;
+    if (_picking) { const i = document.getElementById('now-input'); if (i) setTimeout(() => i.focus(), 0); }
+  }
+}
+
+async function _lifeTaskAction(id, action) {
+  try {
+    await fetch(`/api/tasks/${id}/${action}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+    });
+  } catch (e) { console.error(e); }
+  loadGoalsTasks();
+}
+
+async function _lifeStartFromList(id) {
+  // Switch: pause the running task (touch), then start the chosen one.
+  if (_activeTask && _activeTask.id !== id) {
+    try { await fetch(`/api/tasks/${_activeTask.id}/touch`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }); } catch (e) { /* maybe not in_progress */ }
+  }
+  _picking = false;
+  await _lifeTaskAction(id, 'start');
+  loadActiveTask();
+}
+
+async function _lifeCreate(text) {
+  const v = (text || '').trim();
+  if (!v) return;
+  const body = { text: v };
+  // Pull the optional details if the disclosure is open (progressive ввод).
+  const det = document.getElementById('task-details');
+  if (det && !det.hidden) {
+    const cat = document.getElementById('nd-category')?.value;
+    if (cat) body.category = cat;
+    const dl = document.getElementById('nd-deadline')?.value;
+    if (dl) body.deadline_ts = new Date(dl).getTime() / 1000;
+    const mn = document.getElementById('nd-minutes')?.value;
+    if (mn) body.base_minutes = parseInt(mn, 10);
+    const it = _segValue(det, 'interest'); if (it != null) body.interest = it;
+    const vol = _segValue(det, 'volume'); if (vol != null) body.v = vol;
+    const u = _segValue(det, 'uncertainty'); if (u != null) body.u = u;
+  }
+  try {
+    await fetch('/api/tasks', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  } catch (e) { console.error(e); }
+  const qa = document.getElementById('task-quick-add'); if (qa) qa.value = '';
+  if (det) { det.hidden = true; document.getElementById('task-details-toggle')?.classList.remove('is-open'); }
+  loadGoalsTasks();
+}
+
+async function _lifeSaveEdit(id) {
+  const li = document.querySelector(`#tasks-list .task[data-id="${id}"]`);
+  if (!li) return;
+  const name = li.querySelector('[data-ef="name"]')?.value.trim();
+  const cat = li.querySelector('[data-ef="cat"]')?.value || '';
+  const minRaw = li.querySelector('[data-ef="min"]')?.value;
+  const dlRaw = li.querySelector('[data-ef="deadline"]')?.value;
+  const it = _segValue(li, 'interest');
+  const vol = _segValue(li, 'volume');
+  const u = _segValue(li, 'uncertainty');
+  const body = {};
+  if (name) body.text = name;
+  body.category = cat;
+  if (minRaw !== '' && minRaw != null) body.base_minutes = parseInt(minRaw, 10);
+  body.deadline_ts = dlRaw ? new Date(dlRaw).getTime() / 1000 : null;
+  if (it != null) body.interest = it;
+  if (vol != null) body.v = vol;
+  if (u != null) body.u = u;
+  _editingId = null;
+  try {
+    await fetch(`/api/tasks/${id}/edit`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  } catch (e) { console.error(e); }
+  loadGoalsTasks();
+}
+
+// Event delegation — list + now panel share one handler (innerHTML is rebuilt).
+(() => {
+  const panel = document.getElementById('tasks-panel');
+  if (!panel) return;
+  panel.addEventListener('click', (e) => {
+    const seg = e.target.closest('.nd-seg button');
+    if (seg) { const g = seg.closest('.nd-seg'); g.querySelectorAll('button').forEach(b => b.classList.remove('on')); seg.classList.add('on'); return; }
+    const el = e.target.closest('[data-act]'); if (!el) return;
+    const act = el.dataset.act;
+    const id = el.dataset.id ? parseInt(el.dataset.id, 10) : null;
+    if (act === 'now-pause') _activityStop();
+    else if (act === 'now-finish') _activityFinish();
+    else if (act === 'now-next') { _picking = true; _activityNext(); }
+    else if (act === 'now-start') { const i = document.getElementById('now-input'); _activityStart(i && i.value); }
+    else if (act === 'start' || act === 'pick') _lifeStartFromList(id);
+    else if (act === 'complete') _lifeTaskAction(id, 'complete');
+    else if (act === 'abandon') _lifeTaskAction(id, 'abandon');
+    else if (act === 'edit') { _editingId = id; renderTasks(tasksCache); setTimeout(() => { const n = document.querySelector('[data-ef="name"]'); if (n) { n.focus(); n.select(); } }, 0); }
+    else if (act === 'save') _lifeSaveEdit(id);
+    else if (act === 'canceledit') { _editingId = null; renderTasks(tasksCache); }
+    else if (act === 'plan') { if (typeof openPlanEdit === 'function') openPlanEdit(id); }
+  });
+  panel.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      if (e.target.id === 'now-input') { e.preventDefault(); _activityStart(e.target.value); }
+      else if (e.target.id === 'task-quick-add') { e.preventDefault(); _lifeCreate(e.target.value); }
+      else if (e.target.dataset.ef) { e.preventDefault(); const li = e.target.closest('.task'); if (li) _lifeSaveEdit(parseInt(li.dataset.id, 10)); }
+    } else if (e.key === 'Escape') {
+      if (e.target.dataset && e.target.dataset.ef) { _editingId = null; renderTasks(tasksCache); }
+      else if (_picking) { _picking = false; renderNow(); renderTasks(tasksCache); }
+    }
+  });
+  // Detail-disclosure (create) — static elements, direct listeners.
+  document.getElementById('task-details-toggle')?.addEventListener('click', () => {
+    const det = document.getElementById('task-details');
+    const btn = document.getElementById('task-details-toggle');
+    if (det) { det.hidden = !det.hidden; if (btn) btn.classList.toggle('is-open', !det.hidden); }
+  });
+  document.getElementById('nd-create')?.addEventListener('click', () => {
+    _lifeCreate(document.getElementById('task-quick-add')?.value);
+  });
+})();
 
 async function handleTaskAction(ev) {
   const btn = ev.currentTarget;
@@ -436,6 +581,7 @@ function _chatOpenStart() {
 }
 
 function _renderActiveTask() {
+  renderNow();   // «Сейчас» hero on the Жизнь tab (the legacy activity-bar below is gone — guards no-op)
   const bar = document.getElementById('activity-bar');
   const nameEl = document.getElementById('activity-name');
   const timerEl = document.getElementById('activity-timer');
@@ -487,9 +633,11 @@ function _renderActiveTask() {
 function _tickActiveTimer() {
   const timerEl = document.getElementById('activity-timer');
   const chatTimer = document.getElementById('chat-active-timer');
+  const nowTimer = document.getElementById('now-timer');
   const t = _activeTask ? _fmtTimer(_currentElapsed()) : '00:00:00';
   if (timerEl) timerEl.textContent = t;
   if (chatTimer) chatTimer.textContent = t;
+  if (nowTimer) nowTimer.textContent = t;
 }
 
 // 1Hz live timer — only repaints text, no network.

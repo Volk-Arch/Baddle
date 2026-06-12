@@ -584,6 +584,10 @@ function renderSelfGoals(selfGoals) {
     for (const g of resolved) list.appendChild(_renderSelfGoalRow(g, true));
   }
   if (meta) meta.textContent = active.length ? `(${active.length})` : '';
+  // Reveal the panel only when baddle has goals to show (hidden by default —
+  // empty baddle-life sections stay out of the «космически просто» tab).
+  const panel = document.getElementById('self-goals-panel');
+  if (panel) panel.hidden = !(active.length || resolved.length);
 }
 
 function _renderSelfGoalRow(g, faded) {
@@ -634,6 +638,8 @@ function renderChangelog(entries) {
   const list = document.getElementById('changelog-list');
   const meta = document.getElementById('changelog-meta');
   if (!list) return;
+  const panel = document.getElementById('changelog-panel');
+  if (panel) panel.hidden = !entries.length;   // reveal only when there's a life to show
   list.innerHTML = '';
   if (!entries.length) {
     list.innerHTML = '<li class="muted" style="padding:6px">baddle ещё ничего не делал</li>';
@@ -677,6 +683,8 @@ function renderOwnWeek(entries, eventDays) {
   const body = document.getElementById('ownweek-body');
   const meta = document.getElementById('ownweek-meta');
   if (!body) return;
+  const panel = document.getElementById('ownweek-panel');
+  if (panel) panel.hidden = !entries.length;   // reveal only when baddle has lived days
   if (!entries.length) {
     body.innerHTML = '<div class="muted" style="padding:6px">baddle ещё не прожил ни дня</div>';
     if (meta) meta.textContent = '';

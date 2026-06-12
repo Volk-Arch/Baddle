@@ -4416,3 +4416,111 @@ header.header-slim .brand-text { display: flex; align-items: baseline; gap: 7px;
   background: #fbbf24 !important;
   box-shadow: 0 0 8px rgba(251, 191, 36, 0.65);
 }
+
+/* ─────────────────────────────────────────────────────────────────
+   Жизнь — redesigned tasks tab («космически просто»). Scoped to
+   #tasks-panel so it never collides with legacy .task-item / .now.
+   Hero «Сейчас» + living task list (Zeigarnik ember + spent progress)
+   + collapsed «Ещё». See api/static/life-prototype.html for the source.
+   ───────────────────────────────────────────────────────────────── */
+#tasks-panel { --ok: #34d399; }
+/* ── Сейчас (hero) ── */
+#tasks-panel .now {
+  background: linear-gradient(180deg, rgba(129,140,248,.07), rgba(129,140,248,.02)), var(--bg-elev);
+  border: 1px solid var(--border); border-radius: 14px;
+  padding: 20px 22px; margin-bottom: 26px;
+}
+#tasks-panel .now-label { font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--accent); font-weight: 600; margin-bottom: 13px; }
+#tasks-panel .now-idle { display: flex; align-items: center; gap: 12px; }
+#tasks-panel .now-idle input { flex: 1; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; color: var(--text); font: inherit; font-size: 16px; padding: 13px 16px; outline: none; transition: border-color .15s; }
+#tasks-panel .now-idle input::placeholder { color: var(--text-faint); }
+#tasks-panel .now-idle input:focus { border-color: var(--accent); }
+#tasks-panel .play { flex: none; width: 50px; height: 50px; border-radius: 50%; border: none; cursor: pointer; background: var(--accent); color: #0a0a0f; font-size: 20px; display: grid; place-items: center; transition: transform .12s, background .15s; }
+#tasks-panel .play:hover { background: #9aa3fb; transform: scale(1.05); }
+#tasks-panel .play:active { transform: scale(.96); }
+#tasks-panel .now-active { display: flex; align-items: center; gap: 18px; }
+#tasks-panel .now-pulse { flex: none; width: 12px; height: 12px; border-radius: 50%; background: var(--accent); animation: now-beat 2.4s ease-out infinite; }
+@keyframes now-beat { 0% { box-shadow: 0 0 0 0 rgba(129,140,248,.45); } 70% { box-shadow: 0 0 0 12px rgba(129,140,248,0); } 100% { box-shadow: 0 0 0 0 rgba(129,140,248,0); } }
+#tasks-panel .now-task { flex: 1; min-width: 0; }
+#tasks-panel .now-task .ttl { font-size: 18px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#tasks-panel .now-task .sub { font-size: 13px; color: var(--text-muted); margin-top: 3px; }
+#tasks-panel .now-timer { font-size: 29px; font-weight: 500; letter-spacing: .02em; font-family: var(--font-mono, monospace); font-variant-numeric: tabular-nums; }
+#tasks-panel .now-acts { display: flex; gap: 8px; }
+#tasks-panel .now-hint { font-size: 13px; color: var(--accent); margin-top: 10px; }
+#tasks-panel .icbtn { width: 42px; height: 42px; border-radius: 11px; border: 1px solid var(--border); cursor: pointer; background: var(--bg-elev-2); color: var(--text); font-size: 17px; display: grid; place-items: center; transition: all .14s; }
+#tasks-panel .icbtn:hover { border-color: var(--accent); color: var(--accent); }
+#tasks-panel .icbtn.done:hover { border-color: var(--ok); color: var(--ok); }
+/* ── header + list ── */
+#tasks-panel .life-head { display: flex; align-items: baseline; gap: 10px; margin: 0 4px 12px; }
+#tasks-panel .life-head h2 { font-size: 15px; font-weight: 600; margin: 0; }
+#tasks-panel .life-meta { font-size: 13px; }
+#tasks-panel .life-tasks { list-style: none; margin: 0; padding: 0; }
+#tasks-panel .task { display: flex; align-items: center; gap: 14px; padding: 14px 16px; margin-bottom: 8px; background: var(--bg-elev); border: 1px solid var(--border); border-radius: 12px; transition: border-color .15s, background .15s, opacity .3s; }
+#tasks-panel .task:hover { border-color: var(--border-strong); background: var(--bg-elev-2); }
+#tasks-panel .emberwrap { flex: none; width: 18px; display: grid; place-items: center; }
+#tasks-panel .ember { flex: none; width: 14px; height: 14px; border-radius: 50%; animation: ember-breath 3s ease-in-out infinite; }
+@keyframes ember-breath { 0%,100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.18); opacity: .7; } }
+#tasks-panel .t-body { flex: 1; min-width: 0; }
+#tasks-panel .t-title { font-size: 15.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#tasks-panel .t-meta { font-size: 12.5px; color: var(--text-faint); margin-top: 3px; opacity: 0; max-height: 0; transition: opacity .18s, max-height .18s; }
+#tasks-panel .task:hover .t-meta { opacity: 1; max-height: 24px; }
+#tasks-panel .t-prog { height: 3px; background: var(--border); border-radius: 2px; margin-top: 8px; max-width: 340px; overflow: hidden; }
+#tasks-panel .t-prog > i { display: block; height: 100%; background: var(--accent); border-radius: 2px; }
+#tasks-panel .t-spent { color: var(--text-muted); }
+#tasks-panel .t-plan { font-size: 12px; color: var(--accent); margin-top: 5px; opacity: .85; }
+#tasks-panel .t-acts { flex: none; display: flex; gap: 6px; opacity: 0; transition: opacity .15s; }
+#tasks-panel .task:hover .t-acts { opacity: 1; }
+#tasks-panel .t-acts button { width: 34px; height: 34px; border-radius: 9px; border: 1px solid var(--border); cursor: pointer; background: transparent; color: var(--text-muted); font-size: 14px; display: grid; place-items: center; transition: all .14s; }
+#tasks-panel .t-acts button:hover { color: var(--text); border-color: var(--border-strong); }
+#tasks-panel .t-acts button.go:hover { color: var(--accent); border-color: var(--accent); }
+#tasks-panel .t-acts button.ok:hover { color: var(--ok); border-color: var(--ok); }
+#tasks-panel .task.done { opacity: .4; }
+#tasks-panel .task.done .t-title { text-decoration: line-through; color: var(--text-muted); }
+#tasks-panel .task.pickable { cursor: pointer; }
+#tasks-panel.tasks-picking .task.pickable { border-color: var(--border-strong); }
+#tasks-panel.tasks-picking .task.pickable:hover { border-color: var(--accent); background: rgba(129,140,248,.06); }
+/* ── inline edit ── */
+#tasks-panel .t-edit { flex: 1; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+#tasks-panel .t-edit input, #tasks-panel .t-edit select { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; color: var(--text); font: inherit; font-size: 14px; padding: 7px 10px; outline: none; }
+#tasks-panel .t-edit input:focus, #tasks-panel .t-edit select:focus { border-color: var(--accent); }
+#tasks-panel .t-edit .e-name { flex: 1; min-width: 140px; font-size: 15px; }
+#tasks-panel .t-edit .e-min { width: 74px; }
+/* ── add row ── */
+#tasks-panel .life-addrow { display: flex; align-items: center; gap: 12px; padding: 6px 16px; margin-top: 6px; }
+#tasks-panel .life-addrow input { flex: 1; background: transparent; border: none; border-bottom: 1px solid transparent; color: var(--text); font: inherit; font-size: 15px; padding: 8px 0; outline: none; transition: border-color .15s; }
+#tasks-panel .life-addrow input::placeholder { color: var(--text-faint); }
+#tasks-panel .life-addrow input:focus { border-bottom-color: var(--border); }
+#tasks-panel .life-plus { color: var(--text-faint); font-size: 20px; }
+/* ── Ещё ── */
+#tasks-panel .life-more { margin-top: 28px; border-top: 1px solid var(--border); padding-top: 16px; }
+#tasks-panel .life-more summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--text-muted); padding: 6px 4px; transition: color .15s; user-select: none; }
+#tasks-panel .life-more summary::-webkit-details-marker { display: none; }
+#tasks-panel .life-more summary:hover { color: var(--text); }
+#tasks-panel .life-chev { transition: transform .2s; font-size: 12px; }
+#tasks-panel .life-more[open] summary .life-chev { transform: rotate(90deg); }
+#tasks-panel .life-more-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-top: 14px; }
+#tasks-panel .life-more-card { text-align: left; background: var(--bg-elev); border: 1px solid var(--border); border-radius: 11px; padding: 14px 16px; cursor: pointer; transition: border-color .15s, background .15s; display: flex; flex-direction: column; gap: 5px; }
+#tasks-panel .life-more-card:hover { border-color: var(--accent); background: var(--bg-elev-2); }
+#tasks-panel .lmc-t { font-size: 14px; font-weight: 500; color: var(--text); }
+#tasks-panel .lmc-s { font-size: 12px; color: var(--text-faint); line-height: 1.5; }
+/* ── progressive detail form (create) ── */
+#tasks-panel .life-details-btn { flex: none; background: transparent; border: none; color: var(--text-faint); font: inherit; font-size: 13px; cursor: pointer; padding: 4px 6px; transition: color .15s; }
+#tasks-panel .life-details-btn:hover { color: var(--accent); }
+#tasks-panel .life-details-btn.is-open { color: var(--accent); }
+#tasks-panel .life-details { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 16px 4px; }
+#tasks-panel .life-details select, #tasks-panel .life-details input[type=number], #tasks-panel .life-details input[type=datetime-local] { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; color: var(--text); font: inherit; font-size: 13px; padding: 7px 10px; outline: none; }
+#tasks-panel .life-details input[type=number] { width: 72px; }
+#tasks-panel .life-details select:focus, #tasks-panel .life-details input:focus { border-color: var(--accent); }
+#tasks-panel .nd-range { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-muted); }
+#tasks-panel .nd-range input[type=range] { width: 90px; }
+/* segmented pills (interest / volume / uncertainty) — premium, no sliders */
+#tasks-panel .nd-seg { display: flex; flex-basis: 100%; align-items: center; gap: 4px; font-size: 12.5px; color: var(--text-muted); }
+#tasks-panel .nd-seg > span:first-child { min-width: 66px; color: var(--text-dim); }
+#tasks-panel .nd-seg button { background: transparent; border: 1px solid var(--border); color: var(--text-muted); font: inherit; font-size: 12px; padding: 5px 10px; border-radius: 8px; cursor: pointer; transition: all .12s; }
+#tasks-panel .nd-seg button:hover { border-color: var(--border-strong); color: var(--text); }
+#tasks-panel .nd-seg button.on { background: rgba(129,140,248,.15); border-color: var(--accent); color: var(--accent); }
+#tasks-panel .life-create-btn { background: var(--accent); color: #0a0a0f; border: none; border-radius: 9px; font: inherit; font-size: 13px; font-weight: 500; padding: 8px 16px; cursor: pointer; transition: background .15s; }
+#tasks-panel .life-create-btn:hover { background: #9aa3fb; }
+/* ── baddle's life — inside «Ещё», revealed when non-empty ── */
+#tasks-panel .life-baddle-sec { margin-top: 16px; border-left: 3px solid var(--accent); padding-left: 12px; }
+#tasks-panel .life-baddle-sec h2 { font-size: 14px; font-weight: 500; margin: 0 0 2px; }

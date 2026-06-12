@@ -456,7 +456,7 @@
     <!-- ── Goals tab (predictive form lands in Phase 2) ─────────────── -->
     <section class="tab-content" data-tab="goals" hidden>
       <div class="panel-grid">
-        <details id="briefing-panel" class="full-width" style="order:5">
+        <details id="briefing-panel" class="full-width" style="order:5" hidden>
           <summary>Утренний briefing <span class="muted" id="briefing-regime">—</span></summary>
           <div style="margin-top:6px">
             <button id="briefing-refresh" class="icon-btn" title="Обновить briefing">↻</button>
@@ -546,91 +546,87 @@
           </details>
           </div>
         </div>
-        <section id="self-goals-panel" class="full-width" style="order:2;border-left:3px solid var(--accent);padding-left:12px">
-          <h2>◊ Цели baddle <span class="muted" id="self-goals-meta"></span></h2>
-          <p class="muted" style="font-size:12px;margin:4px 0">собственные цели субстрата — он ставит их сам из своего состояния и сам закрывает. конкурируют за внимание, не за твою capacity.</p>
-          <ul id="self-goals-list"></ul>
-        </section>
-        <section id="changelog-panel" class="full-width" style="order:3;border-left:3px solid var(--accent);padding-left:12px">
-          <h2>◊ Что делал baddle <span class="muted" id="changelog-meta"></span></h2>
-          <p class="muted" style="font-size:12px;margin:4px 0">тихая лента жизни субстрата — его цели, планы и действия в твоём мире. громко — в чате (позже).</p>
-          <ul id="changelog-list" class="changelog-list"></ul>
-        </section>
-        <section id="ownweek-panel" class="full-width" style="order:4;border-left:3px solid var(--accent);padding-left:12px">
-          <h2>◊ Неделя baddle <span class="muted" id="ownweek-meta"></span></h2>
-          <p class="muted" style="font-size:12px;margin:4px 0">как прошла неделя субстрата — энергия, настроение, ритм по дням.</p>
-          <div id="ownweek-body"></div>
-        </section>
         <section id="tasks-panel" class="full-width" style="order:1">
-          <h2>Задачи <span class="muted" id="tasks-meta">—</span></h2>
+          <!-- СЕЙЧАС — герой вкладки: активная задача + таймер потраченного,
+               либо одно поле старта. Отрисовывает tasks.js (renderNow). -->
+          <section class="now" id="now-panel"></section>
 
-          <!-- Task runner (V1 killer feature) — «что делаю сейчас» + live
-               timer + Начать/Следующая/Закончить/Стоп. -->
-          <div id="activity-bar" class="activity-bar activity-idle">
-            <div class="activity-main">
-              <span class="activity-dot"></span>
-              <span id="activity-name" class="activity-name">Нет активной задачи</span>
-              <span id="activity-timer" class="activity-timer">00:00:00</span>
-            </div>
-            <div class="activity-controls">
-              <input id="activity-start-input" class="activity-start-input" type="text"
-                     placeholder="Что делаешь? Enter → старт" maxlength="200" hidden>
-              <button id="activity-start-btn" class="activity-btn activity-btn-primary" title="Начать новую задачу">＋ Начать</button>
-              <button id="activity-next-btn" class="activity-btn" title="Закончить текущую и начать новую" hidden>↻ Следующая</button>
-              <button id="activity-finish-btn" class="activity-btn activity-btn-positive" title="Завершить задачу" hidden>✓ Закончить</button>
-              <button id="activity-help-btn" class="activity-btn" title="Спросить substrate про эту задачу" hidden>? Помощь</button>
-              <button id="activity-stop-btn" class="activity-btn activity-btn-danger" title="Пауза без завершения" hidden>⏹</button>
-            </div>
+          <div class="life-head">
+            <h2>Задачи</h2><span class="life-meta muted" id="tasks-meta">—</span>
           </div>
-
-          <div id="tasks-today-strip" class="goals-capacity-strip">
-            <strong>На сегодня:</strong>
-            <span id="tasks-today-list" class="muted">—</span>
-            <button id="tasks-today-refresh" class="icon-btn" title="Пересчитать на день">↻</button>
+          <ul id="tasks-list" class="life-tasks"></ul>
+          <div class="life-addrow">
+            <span class="life-plus">+</span>
+            <input id="task-quick-add" type="text" placeholder="новая задача…" maxlength="200">
+            <button id="task-details-toggle" type="button" class="life-details-btn" title="указать детали">детали ▾</button>
           </div>
-
-          <div class="tasks-actions" style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0">
-            <button id="task-add-toggle" type="button" class="chip" onclick="var w=document.getElementById('task-add-wrap'); if(w) w.hidden=!w.hidden;">＋ задача</button>
-            <button type="button" class="chip" data-open-modal="goals-modal">🎯 Цели</button>
-          </div>
-
-          <div id="task-add-wrap" hidden>
-          <form id="activity-quick-form" class="inline-form" title="Quick activity — substrate сам поймёт intent (делаю / закончил / пауза)">
-            <input id="activity-quick-input" type="text" placeholder="делаю код-ревью · закончил отчёт · пауза..." style="flex:1;min-width:120px">
-            <button type="submit" title="Auto: substrate fuzzy-match'ит или создаёт task">⚡</button>
-          </form>
-          <div id="activity-quick-status" class="muted" style="font-size:11px;margin:2px 0 6px"></div>
-
-          <form id="task-add-form" class="inline-form">
-            <input id="task-input" type="text" placeholder="новая задача..." style="flex:1;min-width:120px">
-            <select id="task-category" title="категория">
-              <option value="">кат</option>
+          <!-- Progressive disclosure — Enter в поле создаёт быстро; «детали»
+               раскрывает поля (category/deadline/minutes/interest/volume). -->
+          <div id="task-details" class="life-details" hidden>
+            <select id="nd-category" title="категория">
+              <option value="">категория</option>
               <option value="work">work</option>
               <option value="health">health</option>
               <option value="social">social</option>
               <option value="learning">learning</option>
               <option value="food">food</option>
             </select>
-            <input id="task-minutes" type="number" placeholder="мин" style="width:60px" min="1" title="оценка минут">
-            <label class="muted" style="font-size:12px;display:flex;align-items:center;gap:3px" title="можно делать на выходных (по умолчанию выходные только для не-рабочих задач)"><input id="task-weekend-ok" type="checkbox"> вых</label>
-            <button type="submit">+</button>
-          </form>
-          <div class="goal-power-inputs" title="Сложность + Power inputs (опционально)">
-            <label>compl <input id="task-complexity" type="range" min="0" max="1" step="0.05" value="0.5" title="estimated complexity"></label>
-            <label>V <input id="task-v" type="range" min="0" max="1" step="0.05" value="0.5" title="Volume"></label>
-            <label>U <input id="task-u" type="range" min="0" max="1" step="0.05" value="0.3" title="Uncertainty"></label>
-            <label>int <input id="task-interest" type="range" min="0" max="1" step="0.05" value="0.5" title="Interest"></label>
-          </div>
-          <div id="task-category-hint" class="muted task-category-hint" hidden></div>
+            <input id="nd-deadline" type="datetime-local" title="дедлайн">
+            <input id="nd-minutes" type="number" min="1" placeholder="мин" title="оценка минут">
+            <span class="nd-seg" data-field="interest" title="интерес / мотивация">
+              <span>интерес</span>
+              <button type="button" data-v="0.2">низкий</button>
+              <button type="button" data-v="0.5" class="on">средний</button>
+              <button type="button" data-v="0.8">высокий</button>
+            </span>
+            <span class="nd-seg" data-field="volume" title="объём — насколько большая">
+              <span>объём</span>
+              <button type="button" data-v="0.2">малый</button>
+              <button type="button" data-v="0.5" class="on">средний</button>
+              <button type="button" data-v="0.8">большой</button>
+            </span>
+            <span class="nd-seg" data-field="uncertainty" title="неопределённость — прояснится по мере работы">
+              <span>неясность</span>
+              <button type="button" data-v="0.2">ясно</button>
+              <button type="button" data-v="0.5" class="on">средне</button>
+              <button type="button" data-v="0.8">туман</button>
+            </span>
+            <button id="nd-create" type="button" class="life-create-btn">создать</button>
           </div>
 
-          <div class="tasks-list-header">
-            <button id="tasks-dayplan-btn" type="button" class="chip" title="Распределение задач по утро / день / вечер">◊ план дня</button>
-            <button id="tasks-portfolio-btn" type="button" class="chip" title="Все задачи по дням недели — бюджет по ритму, концентрация по режиму">◊ план недели</button>
-            <button id="tasks-timeline-btn" type="button" class="chip" title="Что делал за последние дни">◊ что было</button>
-            <button id="tasks-insights-btn" type="button" class="chip" title="Что substrate замечает за тобой">◊ замечает</button>
-          </div>
-          <ul id="tasks-list"></ul>
+          <!-- ЕЩЁ — всё вторичное свёрнуто: цели/привычки, планы, что было, замечает.
+               Карты переиспользуют существующие модалки (id сохранены). -->
+          <details class="life-more">
+            <summary><span class="life-chev">▶</span> Ещё — цели, привычки, планы, что было</summary>
+            <div class="life-more-grid">
+              <button type="button" class="life-more-card" data-open-modal="goals-modal">
+                <span class="lmc-t">🎯 Цели и привычки</span><span class="lmc-s">разовые, привычки, границы</span></button>
+              <button type="button" class="life-more-card" id="tasks-dayplan-btn">
+                <span class="lmc-t">📅 План дня</span><span class="lmc-s">по утро / день / вечер</span></button>
+              <button type="button" class="life-more-card" id="tasks-portfolio-btn">
+                <span class="lmc-t">🗓 План недели</span><span class="lmc-s">бюджет по ритму</span></button>
+              <button type="button" class="life-more-card" id="tasks-timeline-btn">
+                <span class="lmc-t">🕓 Что было</span><span class="lmc-s">лента последних дней</span></button>
+              <button type="button" class="life-more-card" id="tasks-insights-btn">
+                <span class="lmc-t">◊ Замечает</span><span class="lmc-s">калибровка и паттерны</span></button>
+            </div>
+            <!-- Жизнь baddle — появляется только когда есть что показать (JS unhide). -->
+            <section id="self-goals-panel" class="life-baddle-sec" hidden>
+              <h2>◊ Цели baddle <span class="muted" id="self-goals-meta"></span></h2>
+              <p class="muted" style="font-size:12px;margin:4px 0">собственные цели субстрата — он ставит их сам из своего состояния и сам закрывает. конкурируют за внимание, не за твою capacity.</p>
+              <ul id="self-goals-list"></ul>
+            </section>
+            <section id="changelog-panel" class="life-baddle-sec" hidden>
+              <h2>◊ Что делал baddle <span class="muted" id="changelog-meta"></span></h2>
+              <p class="muted" style="font-size:12px;margin:4px 0">тихая лента жизни субстрата — его цели, планы и действия в твоём мире. громко — в чате (позже).</p>
+              <ul id="changelog-list" class="changelog-list"></ul>
+            </section>
+            <section id="ownweek-panel" class="life-baddle-sec" hidden>
+              <h2>◊ Неделя baddle <span class="muted" id="ownweek-meta"></span></h2>
+              <p class="muted" style="font-size:12px;margin:4px 0">как прошла неделя субстрата — энергия, настроение, ритм по дням.</p>
+              <div id="ownweek-body"></div>
+            </section>
+          </details>
         </section>
         <div id="portfolio-modal" class="modal" hidden>
           <div class="modal-backdrop" data-settings-close></div>

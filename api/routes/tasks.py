@@ -9,7 +9,9 @@ from .._core import get_runtime
 bp = Blueprint("tasks", __name__)
 
 def _task_to_dict(t, rt: Any | None = None) -> dict:
+    import time as _time
     from process.task_power import estimate_task_cost
+    from process.tasks import task_pull
     out = {
         "id": t.id,
         "text": t.text,
@@ -17,6 +19,11 @@ def _task_to_dict(t, rt: Any | None = None) -> dict:
         "created_at": t.created_at,
         **t.extras,
     }
+    # Pull — the task's claim on attention, ONE formula over its own data
+    # (Zeigarnik openness × deadline/interest/volume/started). The UI's glowing
+    # ember + sort-by-pull ride this number; a terminal task fades to its
+    # settled charge. See process/tasks.task_pull.
+    out["charge"] = task_pull(t, _time.time())
     # Static cost present once Power inputs estimated (V present).
     if "V" in t.extras:
         out["cost"] = estimate_task_cost(t)
@@ -452,6 +459,44 @@ def api_tasks_estimates(task_id: int):
         base_minutes=data.get("base_minutes"),
     ):
         return jsonify({"error": "task not found or no valid fields"}), 400
+    return jsonify({"ok": True})
+
+
+@bp.route("/api/tasks/<int:task_id>/edit", methods=["POST"])
+def api_tasks_edit(task_id: int):
+    """Inline edit from the task list. Body: {text?, category?, base_minutes?}.
+    On text change the task is re-embedded so it keeps its semantic address
+    (scout pool + RAG gate on the embedding)."""
+    from process.tasks import get_task
+    data = request.get_json(silent=True) or {}
+    rt = get_runtime()
+    t = get_task(rt.graph, task_id)
+    if t is None:
+        return jsonify({"error": "task not found"}), 404
+    text = (data.get("text") or "").strip()
+    if text and text != t.text:
+        t.text = text
+        if rt.graph.embedder is not None:
+            try:
+                emb = rt.graph.embedder(text)
+                if emb:
+                    t.embedding = emb
+            except Exception:
+                pass
+    if "category" in data:
+        t.extras["category"] = data.get("category") or None
+    if "deadline_ts" in data:
+        dl = data.get("deadline_ts")
+        try:
+            t.extras["deadline_ts"] = float(dl) if dl else None
+        except (TypeError, ValueError):
+            t.extras["deadline_ts"] = None
+    # Minutes + Power inputs via the canonical updater (defaults / normalization).
+    from process.tasks import update_task_estimates
+    est = {k: data[k] for k in ("v", "u", "interest", "complexity", "base_minutes")
+           if k in data and data[k] is not None}
+    if est:
+        update_task_estimates(rt.graph, task_id, **est)
     return jsonify({"ok": True})
 
 
