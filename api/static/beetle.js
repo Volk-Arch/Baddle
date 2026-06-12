@@ -152,9 +152,15 @@
 
     // Созвездие мыслей: discrete-вспышка на recall/think (→1), а ПОТОК сознания
     // (DMN-блуждание) держит непрерывный baseline яркости — на прожитом субстрате
-    // тлеет всегда, на холодном гаснет (нечем блуждать). NE тут ни при чём.
+    // тлеет всегда, на холодном гаснет (нечем блуждать). NE тут ни при чём. Поток
+    // ГЕЙТИТСЯ ясностью субстрата (clarity = R×distinctness): при распаде/схлопывании
+    // (хаос/гиперсинхрония) созвездие гаснет, даже если мысли всплывали — нет связной
+    // основы, чтобы держать сознание (IIT-условие).
     if (thinkSignal()) B.think = 1;
-    const streamFloor = (S.stream && S.stream.active) ? (S.stream.intensity || 0) * 0.6 : 0;
+    const clarityGate = (S.stream && typeof S.stream.clarity === 'number')
+      ? Math.min(1, S.stream.clarity / 0.25) : 1;
+    const streamFloor = (S.stream && S.stream.active)
+      ? (S.stream.intensity || 0) * 0.6 * clarityGate : 0;
     B.think = Math.max(streamFloor, B.think - dt / 650);
 
     // road speed ← named_state (Igor п2); burnout (aux[2]) further slows the gait.
@@ -290,12 +296,16 @@
       set('bp-val', (val >= 0 ? '+' : '') + val.toFixed(2));
       set('bp-aro', S.aro01.toFixed(2));
       set('bp-bo', S.burnout.toFixed(2));
-      // поток сознания — DMN-блуждание: интенсивность (бар) + фокус (z-резкость).
+      // поток сознания — DMN-блуждание (бар = интенсивность × ясность-гейт; z = фокус).
+      // clarity = R×distinctness: при распаде/схлопывании субстрата (IIT-патология)
+      // маркер гаснет «несвязно», даже если мысли всплывали — нет связной основы.
       const si = S.stream;
-      const sbar = $('bp-stream-bar'); if (sbar) sbar.style.width = Math.round((si && si.intensity || 0) * 100) + '%';
+      const cl = (si && typeof si.clarity === 'number') ? Math.min(1, si.clarity / 0.25) : 1;
+      const sbar = $('bp-stream-bar'); if (sbar) sbar.style.width = Math.round((si && si.intensity || 0) * cl * 100) + '%';
       let slabel = '—';
       if (si) {
-        if (!si.active) slabel = 'тихо';
+        if (cl < 0.3) slabel = 'несвязно';            // substrate can't hold it (chaos/collapse)
+        else if (!si.active) slabel = 'тихо';
         else if (si.intensity > 0.6) slabel = `ясный · z${(si.focus || 0).toFixed(1)}`;
         else if (si.intensity > 0.2) slabel = `течёт · z${(si.focus || 0).toFixed(1)}`;
         else slabel = `редкий · z${(si.focus || 0).toFixed(1)}`;

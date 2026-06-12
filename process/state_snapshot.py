@@ -596,11 +596,23 @@ def _consciousness_stream(rt: "Runtime", ctx: dict) -> dict:
     a cold substrate (nothing to wander toward), flows once lived — the thalamic
     active-processing gamma analog (how-baddle-works §1), a PROCESS not a chem level
     (the marker EMERGES, never a set band — Igor 2026-06-12). NE arousal is a
-    downstream consequence of this wander, not its cause."""
+    downstream consequence of this wander, not its cause.
+
+    TWO LAYERS (Igor 2026-06-12): the wander is the PROCESS (does consciousness flow
+    now), `clarity` is the CONDITION (can the substrate hold it). clarity =
+    coherence_R × distinctness — IIT's integration × differentiation: it collapses
+    toward 0 in BOTH pathologies the §4 frame names — distinctness→0 (hypersync /
+    seizure, probed: wander chokes 100%→3%) and coherence→0 (chaos / coma). The full
+    «is it conscious» reads as process-over-condition: a flowing wander on a coherent-
+    yet-distinct substrate. clarity is computed even when the stream is silent (the
+    substrate can be lucid-but-quiet)."""
     import time as _t
 
     import numpy as np
     now = _t.time()
+    coh = float(ctx.get("coh_R", 0.0))
+    dist = float(ctx.get("dist", 0.0))
+    clarity = round(coh * dist, 3)   # IIT clarity condition — see docstring
     window = 45.0  # real seconds (dt-fix made ts wall-clock)
     events = getattr(rt, "_emitted_events", None) or []
     spont = [e for e in events
@@ -608,7 +620,8 @@ def _consciousness_stream(rt: "Runtime", ctx: dict) -> dict:
              and (now - float(e.get("ts", 0.0))) <= window]
     if not spont:
         return {"consciousness": {
-            "intensity": 0.0, "focus": 0.0, "active": False, "n": 0}}
+            "intensity": 0.0, "focus": 0.0, "clarity": clarity,
+            "active": False, "n": 0}}
     # A spontaneous recall can fire at most ~every 2s (the 10-tick check) → ≈22 per
     # 45s window at full flow. Rate normalised against that cadence → ~[0,1].
     rate = len(spont) / (window / 2.0)
@@ -618,6 +631,7 @@ def _consciousness_stream(rt: "Runtime", ctx: dict) -> dict:
     return {"consciousness": {
         "intensity": round(min(1.0, rate), 3),
         "focus": round(focus, 2),
+        "clarity": clarity,
         "active": bool((now - last_ts) <= 6.0),
         "n": len(spont),
     }}
