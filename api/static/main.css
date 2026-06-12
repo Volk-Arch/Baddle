@@ -4524,3 +4524,16 @@ header.header-slim .brand-text { display: flex; align-items: baseline; gap: 7px;
 /* ── baddle's life — inside «Ещё», revealed when non-empty ── */
 #tasks-panel .life-baddle-sec { margin-top: 16px; border-left: 3px solid var(--accent); padding-left: 12px; }
 #tasks-panel .life-baddle-sec h2 { font-size: 14px; font-weight: 500; margin: 0 0 2px; }
+
+/* ── Распределение — three graphs (rhythm×load, contours, completion) ── */
+.dist-section { margin-bottom: 18px; }
+.dist-title { font-size: 13px; font-weight: 500; color: var(--text); margin-bottom: 8px; }
+.dist-svg { width: 100%; height: auto; display: block; background: var(--bg-elev); border: 1px solid var(--border); border-radius: 10px; padding: 4px 2px; }
+.dist-legend { display: flex; gap: 16px; font-size: 11px; color: var(--text-muted); margin-top: 5px; }
+.dist-contours { display: flex; flex-direction: column; gap: 11px; padding: 2px 0; }
+.dist-crow { display: flex; align-items: center; gap: 10px; font-size: 12.5px; }
+.dist-clabel { min-width: 56px; color: var(--text-muted); }
+.dist-cbar { flex: 1; position: relative; height: 14px; background: var(--bg-elev); border: 1px solid var(--border); border-radius: 7px; }
+.dist-cbar > i { display: block; height: 100%; border-radius: 7px; transition: width .3s; }
+.dist-ccap { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--text); opacity: .55; }
+.dist-cval { min-width: 80px; text-align: right; color: var(--text-faint); font-size: 11.5px; font-variant-numeric: tabular-nums; }

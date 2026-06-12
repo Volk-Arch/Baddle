@@ -609,6 +609,8 @@
                 <span class="lmc-t">🕓 Что было</span><span class="lmc-s">лента последних дней</span></button>
               <button type="button" class="life-more-card" id="tasks-insights-btn">
                 <span class="lmc-t">◊ Замечает</span><span class="lmc-s">калибровка и паттерны</span></button>
+              <button type="button" class="life-more-card" id="tasks-distribution-btn">
+                <span class="lmc-t">📊 Распределение</span><span class="lmc-s">ритм × нагрузка × выполнение</span></button>
             </div>
             <!-- Жизнь baddle — появляется только когда есть что показать (JS unhide). -->
             <section id="self-goals-panel" class="life-baddle-sec" hidden>
@@ -637,6 +639,17 @@
             </div>
             <p class="muted" style="font-size:12px;margin:0 0 6px" id="portfolio-meta">—</p>
             <div id="portfolio-body"></div>
+          </div>
+        </div>
+        <div id="distribution-modal" class="modal" hidden>
+          <div class="modal-backdrop" data-settings-close></div>
+          <div class="modal-card modal-wide">
+            <div class="modal-header">
+              <h2>📊 Распределение <span class="muted" id="dist-quality">—</span></h2>
+              <button class="icon-btn" data-settings-close title="Close">✕</button>
+            </div>
+            <p class="muted" style="font-size:12px;margin:0 0 10px">три куска одного целого: ритм × нагрузка, контуры, выполнение</p>
+            <div id="dist-body"><div class="muted" style="padding:12px">—</div></div>
           </div>
         </div>
         <div id="plan-edit-modal" class="modal" hidden>

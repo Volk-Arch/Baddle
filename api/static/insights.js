@@ -817,6 +817,94 @@ if (timelineClose) {
   });
 }
 
+// ── Распределение — three pieces of one whole (rhythm × load × completion) ──
+async function openDistributionModal() {
+  const modal = document.getElementById('distribution-modal');
+  if (!modal) return;
+  modal.hidden = false;
+  const body = document.getElementById('dist-body');
+  if (body) body.innerHTML = '<div class="muted" style="padding:12px">Считаю…</div>';
+  try {
+    const d = await (await fetch('/api/tasks/distribution')).json();
+    const q = document.getElementById('dist-quality');
+    if (q) q.textContent = `качество ${Math.round((d.quality || 0) * 100)}%`;
+    if (body) body.innerHTML = renderDistribution(d);
+  } catch (e) {
+    if (body) body.innerHTML = '<div class="muted">не загрузилось</div>';
+    console.error(e);
+  }
+}
+
+function _distRhythm(rhythm) {
+  if (!rhythm.length) return '<div class="muted">нет задач с оценкой минут</div>';
+  const W = 560, H = 150, pad = 22, n = rhythm.length;
+  const stepX = n > 1 ? (W - 2 * pad) / (n - 1) : 0;
+  const maxMin = Math.max(60, ...rhythm.map(r => r.planned_minutes));
+  const driveY = v => (H - pad) - v * (H - 2 * pad);
+  let bars = '', labels = '';
+  rhythm.forEach((r, i) => {
+    const cx = pad + i * stepX;
+    const bh = (r.planned_minutes / maxMin) * (H - 2 * pad);
+    if (bh > 0) bars += `<rect x="${cx - 8}" y="${H - pad - bh}" width="16" height="${bh}" rx="3" fill="rgba(129,140,248,0.32)"><title>${r.weekday} ${r.date.slice(5)}: ${r.planned_minutes} мин</title></rect>`;
+    if (n <= 12 || i % 2 === 0) labels += `<text x="${cx}" y="${H - 5}" text-anchor="middle" font-size="9" fill="var(--text-faint)">${r.weekday}</text>`;
+  });
+  const pts = rhythm.map((r, i) => `${pad + i * stepX},${driveY(r.drive)}`).join(' ');
+  return `<svg viewBox="0 0 ${W} ${H}" class="dist-svg" preserveAspectRatio="xMidYMid meet">
+      ${bars}<polyline points="${pts}" fill="none" stroke="#fbbf24" stroke-width="2" stroke-linejoin="round"/>${labels}
+    </svg>
+    <div class="dist-legend"><span style="color:#fbbf24">— драйв (ритм)</span><span style="color:#818cf8">▮ нагрузка задач</span></div>`;
+}
+
+function _distContours(c) {
+  const names = { phys: 'тело', affect: 'эмоции', cogload: 'голова' };
+  const rows = Object.keys(names).filter(k => c[k]).map(k => {
+    const v = c[k];
+    const over = v.load > v.capacity;
+    return `<div class="dist-crow">
+      <span class="dist-clabel">${names[k]}</span>
+      <div class="dist-cbar"><i style="width:${Math.min(100, v.load * 100).toFixed(0)}%;background:${over ? 'var(--accent-warm)' : 'var(--accent)'}"></i><span class="dist-ccap" style="left:${Math.min(100, v.capacity * 100).toFixed(0)}%" title="ёмкость"></span></div>
+      <span class="dist-cval">${v.load.toFixed(2)} / ${v.capacity.toFixed(2)}</span>
+    </div>`;
+  }).join('');
+  return `<div class="dist-contours">${rows}</div>`;
+}
+
+function _distCompletion(comp) {
+  if (!comp.length) return '<div class="muted">нет данных</div>';
+  const W = 560, H = 120, pad = 22, n = comp.length;
+  const stepX = (W - 2 * pad) / n;
+  const maxC = Math.max(1, ...comp.map(d => d.completed + d.abandoned));
+  let bars = '';
+  comp.forEach((d, i) => {
+    const x = pad + i * stepX + stepX * 0.2, bw = stepX * 0.6;
+    const ch = (d.completed / maxC) * (H - 2 * pad);
+    const ah = (d.abandoned / maxC) * (H - 2 * pad);
+    if (ch > 0) bars += `<rect x="${x}" y="${H - pad - ch}" width="${bw}" height="${ch}" rx="2" fill="#34d399"><title>${d.weekday}: ${d.completed} сделано</title></rect>`;
+    if (ah > 0) bars += `<rect x="${x}" y="${H - pad - ch - ah}" width="${bw}" height="${ah}" rx="2" fill="#f87171"><title>${d.abandoned} брошено</title></rect>`;
+    bars += `<text x="${x + bw / 2}" y="${H - 5}" text-anchor="middle" font-size="9" fill="var(--text-faint)">${d.weekday}</text>`;
+  });
+  return `<svg viewBox="0 0 ${W} ${H}" class="dist-svg" preserveAspectRatio="xMidYMid meet">${bars}</svg>
+    <div class="dist-legend"><span style="color:#34d399">▮ сделано</span><span style="color:#f87171">▮ брошено</span></div>`;
+}
+
+function renderDistribution(d) {
+  return `<div class="dist-section">
+      <div class="dist-title">Ритм × нагрузка <span class="muted">— задачи ложатся на твою кривую драйва</span></div>
+      ${_distRhythm(d.rhythm || [])}
+    </div>
+    <div class="dist-section">
+      <div class="dist-title">Контуры <span class="muted">— нагрузка задач против ёмкости</span></div>
+      ${_distContours(d.contours || {})}
+    </div>
+    <div class="dist-section">
+      <div class="dist-title">Выполнение <span class="muted">— за последнюю неделю</span></div>
+      ${_distCompletion(d.completion || [])}
+    </div>`;
+}
+
+const distributionBtn = document.getElementById('tasks-distribution-btn');
+if (distributionBtn) distributionBtn.addEventListener('click', openDistributionModal);
+
 // Refresh 4F chip alongside the substrate-strip refresh cycle (loadGoalsTasks
 // already fires on tab switch + action; we hook here for proactive refresh).
 const _origLoadGoalsTasks = loadGoalsTasks;

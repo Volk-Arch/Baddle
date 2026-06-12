@@ -44,6 +44,120 @@ def api_tasks_day_planning():
     })
 
 
+_RU_WD = ["пн", "вт", "ср", "чт", "пт", "сб", "вс"]
+
+
+def _distribution_quality(rhythm: list, contours: dict) -> float:
+    """One diagnostic score [0,1] — how well the planned load matches the
+    substrate's rhythm AND fits capacity. NOT a planner: it reads what the
+    existing planners produced and scores the fit (Igor: «формула как
+    диагностика, не движок»). High = work piled on strong-drive days AND no
+    contour over its headroom."""
+    plans = [r["planned_minutes"] for r in rhythm]
+    drives = [r["drive"] for r in rhythm]
+    total = sum(plans)
+    if total <= 0 or (max(drives) - min(drives)) < 1e-6:
+        rhythm_match = 1.0
+    else:
+        median = sorted(drives)[len(drives) // 2]
+        on_strong = sum(p for p, d in zip(plans, drives) if d >= median)
+        rhythm_match = on_strong / total          # fraction of work on above-median days
+    overload = max([0.0] + [c["load"] - c["capacity"] for c in contours.values()])
+    return round(max(0.0, rhythm_match * (1.0 - min(1.0, overload))), 3)
+
+
+@bp.route("/api/tasks/distribution", methods=["GET"])
+def api_tasks_distribution():
+    """Unified planning VIEW — rhythm (drive/day) × load (tasks placed by the
+    portfolio) × capacity (per-contour) + a completion curve + one quality
+    score. Reads the existing planners — no new decision logic — and feeds the
+    three «Распределение» graphs (the three pieces of one whole)."""
+    import datetime as _dt
+    import time as _time
+    from process.task_planning import forecast_day_drive, plan_portfolio
+    from process.task_power import estimate_task_cost
+    from process.tasks import (
+        LIVE_STATUSES, ORIGIN_USER, TERMINAL_STATUSES, list_tasks,
+    )
+    rt = get_runtime()
+    horizon = max(3, min(21, int(request.args.get("days", "10") or 10)))
+    today = _dt.date.today()
+
+    # Live tasks → portfolio (planned minutes/day) + per-contour cost load.
+    ptasks: list[dict] = []
+    cost_load = {"phys": 0.0, "affect": 0.0, "cogload": 0.0}
+    for n in list_tasks(rt.graph, origin=ORIGIN_USER):
+        if n.extras.get("status") not in LIVE_STATUSES:
+            continue
+        if "V" in n.extras:
+            cost = estimate_task_cost(n)
+            for c in cost_load:
+                cost_load[c] += float(cost.get(c, 0.0))
+        bm = n.extras.get("base_minutes")
+        if bm:
+            accum = float(n.extras.get("accumulated_seconds") or 0.0) / 60.0
+            rem = max(0.0, float(bm) - accum)
+            if rem > 0:
+                ptasks.append({
+                    "id": n.id, "text": n.text, "remaining_minutes": rem,
+                    "deadline_ts": n.extras.get("deadline_ts"),
+                    "interest": float(n.extras.get("interest") or 0.5),
+                    "weekend_ok": bool(n.extras.get("weekend_ok")),
+                })
+    regime = rt._current_sync_regime()
+    portfolio = plan_portfolio(ptasks, concentrate=(regime == "FLOW"))
+    planned = {d["date"]: d["total"] for d in portfolio.get("schedule", [])}
+
+    rhythm = [{
+        "date": (today + _dt.timedelta(days=i)).isoformat(),
+        "weekday": _RU_WD[(today + _dt.timedelta(days=i)).weekday()],
+        "drive": round(forecast_day_drive(today + _dt.timedelta(days=i)), 3),
+        "planned_minutes": int(planned.get((today + _dt.timedelta(days=i)).isoformat(), 0)),
+    } for i in range(horizon)]
+
+    pressure = rt._smoothed_capacity_pressure()
+    contours = {
+        c: {"load": round(cost_load[c], 3),
+            "capacity": round(max(0.0, 1.0 - float(pressure.get(c, 0.0))), 3)}
+        for c in cost_load
+    }
+
+    # Completion curve — terminal tasks grouped by their terminal date (last 7d).
+    comp: dict[str, dict] = {}
+    earliest = today - _dt.timedelta(days=6)
+    for n in rt.graph.nodes:
+        if n.type != "task" or n.scope != "graph":
+            continue
+        st = n.extras.get("status")
+        if st not in TERMINAL_STATUSES:
+            continue
+        raw = n.extras.get("done_ts") or n.extras.get("abandoned_ts")
+        try:
+            dd = _dt.datetime.fromisoformat(raw).date() if raw else None
+        except (TypeError, ValueError):
+            dd = None
+        if dd is None or dd < earliest or dd > today:
+            continue
+        b = comp.setdefault(dd.isoformat(), {"completed": 0, "abandoned": 0, "minutes": 0.0})
+        b["completed" if st == "done" else "abandoned"] += 1
+        b["minutes"] += float(n.extras.get("accumulated_seconds") or 0.0) / 60.0
+    completion = []
+    for i in range(6, -1, -1):
+        d = (today - _dt.timedelta(days=i))
+        c = comp.get(d.isoformat(), {"completed": 0, "abandoned": 0, "minutes": 0.0})
+        completion.append({
+            "date": d.isoformat(), "weekday": _RU_WD[d.weekday()],
+            "completed": c["completed"], "abandoned": c["abandoned"],
+            "minutes": round(c["minutes"], 1),
+        })
+
+    return jsonify({
+        "rhythm": rhythm, "contours": contours, "completion": completion,
+        "quality": _distribution_quality(rhythm, contours),
+        "sync_regime": regime, "task_count": len(ptasks),
+    })
+
+
 @bp.route("/api/tasks/timeline", methods=["GET"])
 def api_tasks_timeline():
     """Daily activity timeline — что делал вечером / за неделю (Chunk 9a).
