@@ -91,6 +91,7 @@
       burnout: clamp01(aux[2] ?? 0),
       hrHz: a.hrHz || 1.0,
       brHz: a.breathHz || 0.18,
+      stream: a.consciousness || null,   // DMN wander: {intensity, focus, active, n}
     };
   }
 
@@ -149,8 +150,12 @@
     B.brPhase += (S.brHz) * dt / 1000 * 2 * Math.PI;
     const beat = Math.sin(B.hrPhase), breath = Math.sin(B.brPhase);
 
+    // Созвездие мыслей: discrete-вспышка на recall/think (→1), а ПОТОК сознания
+    // (DMN-блуждание) держит непрерывный baseline яркости — на прожитом субстрате
+    // тлеет всегда, на холодном гаснет (нечем блуждать). NE тут ни при чём.
     if (thinkSignal()) B.think = 1;
-    B.think = Math.max(0, B.think - dt / 650);
+    const streamFloor = (S.stream && S.stream.active) ? (S.stream.intensity || 0) * 0.6 : 0;
+    B.think = Math.max(streamFloor, B.think - dt / 650);
 
     // road speed ← named_state (Igor п2); burnout (aux[2]) further slows the gait.
     const baseWalk = (WALK_BY_STATE[S.named] != null) ? WALK_BY_STATE[S.named] : 0.5;
@@ -285,6 +290,17 @@
       set('bp-val', (val >= 0 ? '+' : '') + val.toFixed(2));
       set('bp-aro', S.aro01.toFixed(2));
       set('bp-bo', S.burnout.toFixed(2));
+      // поток сознания — DMN-блуждание: интенсивность (бар) + фокус (z-резкость).
+      const si = S.stream;
+      const sbar = $('bp-stream-bar'); if (sbar) sbar.style.width = Math.round((si && si.intensity || 0) * 100) + '%';
+      let slabel = '—';
+      if (si) {
+        if (!si.active) slabel = 'тихо';
+        else if (si.intensity > 0.6) slabel = `ясный · z${(si.focus || 0).toFixed(1)}`;
+        else if (si.intensity > 0.2) slabel = `течёт · z${(si.focus || 0).toFixed(1)}`;
+        else slabel = `редкий · z${(si.focus || 0).toFixed(1)}`;
+      }
+      set('bp-stream', slabel);
     }
   }
   requestAnimationFrame(frame);

@@ -3726,6 +3726,9 @@ main > section:hover { border: none; }
 .beetle-heartpop .bhp-row .v { color: #e4e4e7; font-variant-numeric: tabular-nums; }
 .beetle-heartpop .bhp-breath { height: 5px; background: #27272a; border-radius: 3px; overflow: hidden; margin: 8px 0 10px; }
 .beetle-heartpop .bhp-breath b { display: block; height: 100%; background: linear-gradient(90deg, #22d3ee, #818cf8); border-radius: 3px; }
+/* поток сознания — DMN wander; gold like a flicker of attention */
+.beetle-heartpop .bhp-stream { height: 4px; background: #27272a; border-radius: 3px; overflow: hidden; margin: 9px 0 4px; }
+.beetle-heartpop .bhp-stream b { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #fbbf24, #fde68a); border-radius: 3px; transition: width .5s ease; box-shadow: 0 0 6px rgba(251,191,36,.5); }
 /* Hero emotion (Russell) + modes panel — chunk 2. pointer-events:none so the
    heart-hover over the beetle (left) is never stolen by these (right). */
 /* Светило (эмоция-круг) — вдвое меньше (п1), дрейфует по hero left по времени

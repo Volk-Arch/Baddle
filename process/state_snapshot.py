@@ -587,6 +587,42 @@ def _latest_observers(rt: "Runtime", ctx: dict) -> dict:
     }
 
 
+def _consciousness_stream(rt: "Runtime", ctx: dict) -> dict:
+    """Stream of consciousness — the DMN's autonomous wander, READ OFF the running
+    spontaneous-recall flow (`process/spontaneous`, already firing at rest on lived
+    memory). `intensity` = how often a memory resonates sharply enough to surface;
+    `focus` = how sharp (mean z-score — a crisp recall stands far out of the rest).
+    Pure readout of the already-flowing wander, no new mechanism. EMERGENT: silent on
+    a cold substrate (nothing to wander toward), flows once lived — the thalamic
+    active-processing gamma analog (how-baddle-works §1), a PROCESS not a chem level
+    (the marker EMERGES, never a set band — Igor 2026-06-12). NE arousal is a
+    downstream consequence of this wander, not its cause."""
+    import time as _t
+
+    import numpy as np
+    now = _t.time()
+    window = 45.0  # real seconds (dt-fix made ts wall-clock)
+    events = getattr(rt, "_emitted_events", None) or []
+    spont = [e for e in events
+             if e.get("kind") == "spontaneous"
+             and (now - float(e.get("ts", 0.0))) <= window]
+    if not spont:
+        return {"consciousness": {
+            "intensity": 0.0, "focus": 0.0, "active": False, "n": 0}}
+    # A spontaneous recall can fire at most ~every 2s (the 10-tick check) → ≈22 per
+    # 45s window at full flow. Rate normalised against that cadence → ~[0,1].
+    rate = len(spont) / (window / 2.0)
+    zs = [float(e["z"]) for e in spont if e.get("z") is not None]
+    focus = float(np.mean(zs)) if zs else 0.0
+    last_ts = max(float(e.get("ts", 0.0)) for e in spont)
+    return {"consciousness": {
+        "intensity": round(min(1.0, rate), 3),
+        "focus": round(focus, 2),
+        "active": bool((now - last_ts) <= 6.0),
+        "n": len(spont),
+    }}
+
+
 # ── Registry ───────────────────────────────────────────────────────────
 
 
@@ -616,6 +652,7 @@ DOMAINS: list[Callable[["Runtime", dict], dict]] = [
     _prediction_loop,
     _maturity,
     _latest_observers,
+    _consciousness_stream,
 ]
 
 

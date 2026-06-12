@@ -61,6 +61,8 @@ function updateAvatarTargets(s) {
   // Снапшот их уже считает (state_snapshot._named) — жук теперь дышит ими.
   if (typeof s.q_factor === 'number') avatarAnim.targetQ = s.q_factor;
   if (typeof s.aperture_radians === 'number') avatarAnim.targetAperture = s.aperture_radians;
+  // Поток сознания — DMN-блуждание (spontaneous rate × focus). Жук пульсирует им.
+  if (s.consciousness) avatarAnim.consciousness = s.consciousness;
   if (s.capacity_pressure) avatarAnim.curCapacityPressure = s.capacity_pressure;
   // Living bio-rhythm — the avatar beats/breathes at the substrate's chem-modulated
   // rate (aroused → faster). EXPRESSED rate only (tick ≠ heartbeat).
