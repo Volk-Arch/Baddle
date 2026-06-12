@@ -66,7 +66,23 @@ def main() -> None:
     print(f"   ids unique    : {len(set(ids))}/{total}        {_ok(c2)}")
     print(f"   id == index   : {_ok(c3)}")
     print(f"   get_node(id)  : {_ok(c4)}")
-    checks = [c1, c2, c3, c4]
+
+    # Tombstone — delete frees the heavy content (embedding+extras) but keeps the
+    # slot (id==index) and the edges (by id).
+    g.get_node(5).embedding = [0.1] * 768
+    g.get_node(5).extras = {"phases_at_creation": [0.0] * 64}
+    g.add_edge(0, 5, "supports")
+    g.delete_node(5)
+    d5 = g.get_node(5)
+    c5 = d5 is not None and d5.scope == "deleted" and d5.embedding is None and not d5.extras
+    c6 = all(i == n.id for i, n in enumerate(g.nodes))                    # no shift after delete
+    c7 = [0, 5] in [list(p) for p in g.edges.get("supports", [])]        # edge (by id) intact
+    print(f"\n=== tombstone: free content, keep slot + edges ===")
+    print(f"   content freed (embedding/extras): {_ok(c5)}")
+    print(f"   no index shift after delete:      {_ok(c6)}")
+    print(f"   edge (by id) survives tombstone:  {_ok(c7)}")
+
+    checks = [c1, c2, c3, c4, c5, c6, c7]
     print(f"\n=== {sum(checks)}/{len(checks)} checks passed ===")
     sys.exit(0 if all(checks) else 1)
 

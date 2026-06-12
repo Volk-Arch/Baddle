@@ -283,11 +283,19 @@ class ActionGraph:
         return None
 
     def delete_node(self, idx: int) -> bool:
-        """Soft-delete: mark scope='deleted'. Indices preserved."""
+        """Soft-delete → TOMBSTONE: mark scope='deleted' AND free the heavy
+        content (embedding ≈20KB + extras), keeping the SLOT so node.id stays ==
+        list-index (the invariant the lock guards) and edges (by id) stay intact.
+        A deleted node is never recalled — every path gates `scope != 'deleted'` —
+        so its embedding/extras are dead weight; clearing them stops the graph
+        growing in MEMORY on long sessions (it still grows in slot count). text +
+        scalars (id/type/created_at/confidence) kept — cheap, debug-friendly."""
         node = self.get_node(idx)
         if node is None:
             return False
         node.scope = "deleted"
+        node.embedding = None
+        node.extras = {}
         return True
 
     def add_edge(
