@@ -1,4 +1,4 @@
-# Substrate — current state (2026-05-16)
+# Substrate — current state
 
 > Russian translation: [substrate-now.ru.md](substrate-now.ru.md).
 
@@ -9,8 +9,8 @@
 > (paradigm history + 5 simplifications), [fep-subtractive-derivation.md](fep-subtractive-derivation.md)
 > (formal FEP derivation).
 >
-> «Каждая формула буквально описывает в каком состоянии substrate
-> подробно. Формулы читаются как описание.» — Igor 2026-05-16.
+> Each formula literally describes what state the substrate is in, in
+> detail. The formulas read as description.
 
 ---
 
@@ -85,8 +85,9 @@ du/dt = (baseline - u) · γ  -  ∇i_θ(u)  +  bias_force  +  σ · dW
   live caller after the PE-cluster collapse). Usually zero.
 - **`σ · dW`** — exploration noise (Euler-Maruyama). σ = 0.02.
 
-**Chem clamp:** `[0.05, 1.45]` interior margin (was `[0, 1.5]`).
-Substrate stays «alive» в every axis — none pinned к absolute zero.
+**Chem clamp:** `[0.05, 1.45]` interior margin (inside the `[0, 1.5]`
+axis range). Substrate stays «alive» в every axis — none pinned к
+absolute zero.
 
 **Body phases (cos/sin)** evolved separately via Kuramoto coupling
 (`core/phase_dynamics.py`) + optional HRV path A injection.
@@ -98,7 +99,7 @@ of accumulated inhibition pattern.
 
 ---
 
-## 3a. Autonomous-life baseline (Layers 1-5, 2026-05-18)
+## 3a. Autonomous-life baseline (Layers 1-5)
 
 Baseline is не static `0.5`. It's composite of 5 modulations
 (`autonomous_baseline(circadian_phase, energy, valence, ultradian_phase,
@@ -224,11 +225,11 @@ else:                                  → FLOW     # passive resonance
 
 ## 8. Capacity pressure — per-contour depletion (USER-state)
 
-**Igor's catch 2026-05-18:** capacity_pressure is the USER's exhaustion
-levels, гate для tasks user может потянуть. Substrate's autonomic
-activity (scout/pump/REM/wave-event probes/mood_recovery/introspection)
-is INTERNAL — does NOT bump these contours. Substrate-side load tracked
-separately via Layer 2 energy reservoir.
+capacity_pressure is the USER's exhaustion levels, гate для tasks user
+может потянуть. Substrate's autonomic activity (scout/pump/REM/wave-event
+probes/mood_recovery/introspection) is INTERNAL — does NOT bump these
+contours. Substrate-side load tracked separately via Layer 2 energy
+reservoir.
 
 Per-contour formulas (`core/projections.py:capacity_pressure`):
 
@@ -306,18 +307,17 @@ all formulas):
    Substrate's loop activations modulate which catalog tool fits
    current mood when user text ambiguous.
 
-5. **LLM self-frame** (2026-05-18 → prompt-hygiene `a779952`) — the
-   system prompt no longer says «You are Baddle, a companion», AND it no
-   longer NARRATES state: the old biology readout («нейрохимия:
-   сомневаюсь…») + profile token + «когда 5HT низкий звучи менее
-   уверенно» commands were **removed** (−400 LoC). State reaches the LLM
-   **through the optics of sampling, not the prompt** (Q→temperature/
-   top_p/penalties, §9-10) — «don't speak the state, steer the
-   parameters» (position-paper §3.2). The only state in the prompt is a
-   LIGHT gated **felt-cue** (the current Russell emotion, «пусть окрасит,
-   не называя» — never named, no-echo) and an OFF-by-default
-   `surface_state_to_llm` felt-stamp suffix. Tone/темп rise from chem via
-   the optics, not a narrated role.
+5. **LLM self-frame** — the system prompt does not say «You are Baddle,
+   a companion», AND it does not NARRATE state: there is no biology
+   readout («нейрохимия: сомневаюсь…»), no profile token, no «когда 5HT
+   низкий звучи менее уверенно» command. State reaches the LLM **through
+   the optics of sampling, not the prompt** (Q→temperature/top_p/
+   penalties, §9-10) — «don't speak the state, steer the parameters»
+   (position-paper §3.2). The only state in the prompt is a LIGHT gated
+   **felt-cue** (the current Russell emotion, «пусть окрасит, не называя»
+   — never named, no-echo) and an OFF-by-default `surface_state_to_llm`
+   felt-stamp suffix. Tone/темп rise from chem via the optics, not a
+   narrated role.
 
 ---
 
@@ -429,7 +429,7 @@ inhibition gradient already carry detection + escape.
 
 ---
 
-## 13a. Biology-emergent task learning (2026-05-18)
+## 13a. Biology-emergent task learning
 
 Schultz/Montague RPE through substrate's existing primitives — **no
 magic chem pushes**:
@@ -489,7 +489,7 @@ accumulate counter-strategies; effective behaviour drifts over time
 
 ---
 
-## 13c. Goal / task layer — substrate's stake in user's life (2026-05-19)
+## 13c. Goal / task layer — substrate's stake in user's life
 
 V1 goal/task port. Without goals substrate's biology beautifully self-
 contained but in vacuum. With goals all systems gain timeline grounding
@@ -525,7 +525,7 @@ _attribute_4f (если substrate под stress: overload/burnout prox ≥ 0.4
   или sync_regime ∈ {PROTECT, REST}):
   - complete + stress → fight  (action_log + Hebbian via complete)
   - abandon + stress → flight  (action_log + valence.absorb(0.3) — outcome-
-    recognition kernel; capacity reads it, no SDE force since 2026-06-11)
+    recognition kernel; capacity reads it, no SDE force)
   - touch_no_progress → freeze (same)
 _attribute_task_rpe (multi-source RPE → same path as hybrid_think):
   - expected = node.extras.get("expected_success") or belief.mean
@@ -696,5 +696,5 @@ Substrate IS its math. Each formula above describes a state, a process,
 or a transformation в substrate's lived space. The map IS the territory
 when description is paradigm-clean enough.
 
-> «Чтобы быть А нужно быть А ... максимально полное описание становится
-> когда ты разработал систему.» — Igor 2026-05-16.
+> To be A you have to be A — the maximally complete description is the
+> one you reach by having built the system.

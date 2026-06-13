@@ -8,8 +8,6 @@
 > ЧТО наблюдаемо (домены снимка, эмиссии, SSE, эндпоинты). Субстрат в центре; всё
 > периферийное служит ему. Сёстры: [paradigm.md](paradigm.md) (принципы + словарь
 > резонанса). Код каноничен — эти карты дрейфуют, так что читай `core/` · `process/`.
-> (Слито 2026-06-09 из бывших role-map / substrate-architecture-loops /
-> substrate-surface-map.)
 
 Три взгляда ниже отвечают на три разных вопроса — **роли** (где каждая часть стоит),
 **петли** (как состояние саморегулируется), **поверхности** (что наблюдаемо). Читай тот,
@@ -159,14 +157,14 @@ sync_regime / activity_zone / capacity_pressure / balance …), `capacity_policy
 `_user_present` (присутствие из `_last_user_activity_ts`). Все — `f(stores)`,
 пересчитываются при чтении, никогда не второй источник истины.
 
-**Правило (Igor 2026-05-29):** когда что-то выглядит как *дубликат*, спроси сначала —
+**Правило:** когда что-то выглядит как *дубликат*, спроси сначала —
 не **фрагментированное ли это ядровое хранилище**? Если так, унифицируй хранилище +
-сделай остальное видами; не патчь дубликат. Event-лог получил ровно это (2026-05-29):
-signal-log диспетчера + `_recent_interventions` + `_recent_events` были тремя
-пересекающимися буферами (двойные записи, дрейф схемы, расколотый cold-tier fold) →
-схлопнуты в одно хранилище `_emitted_events` с read-only видами + единым fold.
-Дубликаты PE-детекции, анти-аттрактора, idle-часов и recall-скана растворились так же —
-каждый был поведением, заново выводящим состояние, которое субстрат уже несёт.
+сделай остальное видами; не патчь дубликат. Event-лог — ровно это: вместо трёх
+пересекающихся буферов (signal-log диспетчера + `_recent_interventions` + `_recent_events`,
+с двойными записями, дрейфом схемы, расколотым cold-tier fold) — одно хранилище
+`_emitted_events` с read-only видами + единым fold. Дубликаты PE-детекции,
+анти-аттрактора, idle-часов и recall-скана разрешаются так же — каждый иначе был бы
+поведением, заново выводящим состояние, которое субстрат уже несёт.
 
 ---
 
@@ -211,11 +209,10 @@ state-prefix-субстрата + история + запрос пользова
 
 ## Архитектура субстрата — петли вход→состояние→выход→обратная связь
 
-Каноническая карта того, как саморегулируется субстрат V2 Baddle. Скомпилирована
-2026-05-28 после полного аудита всех closures. Субстрат И ЕСТЬ процесс: **каждый вход
-течёт в состояние → состояние гонит выход → эффект выхода кормит обратно как изменение
-состояния**. Где петля не замыкается, субстрат дрейфует; где петли явны, субстрат
-по-настоящему регулирует себя.
+Каноническая карта того, как саморегулируется субстрат V2 Baddle. Субстрат И ЕСТЬ
+процесс: **каждый вход течёт в состояние → состояние гонит выход → эффект выхода кормит
+обратно как изменение состояния**. Где петля не замыкается, субстрат дрейфует; где петли
+явны, субстрат по-настоящему регулирует себя.
 
 Это долговечный референс. Новые пути, добавляемые к субстрату, должны указывать, какую
 петлю они замыкают.
@@ -566,10 +563,8 @@ LLM-вызов → substrate.energy -= ENERGY_COST_LLM_CALL
 > после рефактора / новой фичи, и для понимания парадигмы (субстрат виден через эти
 > поверхности).
 >
-> Создано 2026-05-15 после logic-аудита (раскол Runtime god-object на 16 доменных
-> функций + 3 чат-модуля + per-tick хуки подсистем). Этот док инвентаризирует: домены
-> state_snapshot · виды эмиссий · SSE-каналы событий · UI-поверхности · REST-эндпоинты.
-> **Проверить «работает» значит пройти этот список.**
+> Этот док инвентаризирует: домены state_snapshot · виды эмиссий · SSE-каналы событий ·
+> UI-поверхности · REST-эндпоинты. **Проверить «работает» значит пройти этот список.**
 
 ---
 
@@ -584,7 +579,7 @@ LLM-вызов → substrate.energy -= ENERGY_COST_LLM_CALL
 |---|---|---|---|
 | 1 | `_kinematic` | `tick`, `ts`, `chem[5]`, `aux[3]`, `body[6]`, `coherence_R`, `distinctness` | Сырой вектор состояния + когерентность Курамото |
 | 2 | `_named` | `balance`, `named_state`, `named_state_proximities`, `horizon_state`, `aperture_radians`, `q_factor` | 8-классовое named-состояние + ширина конуса апертуры |
-| 3 | `_capacity` | `activity_zone`, `activity_zone_rich`, `capacity_pressure` | USER-state 3-контурный гейт (Igor 2026-05-18: внутренний шум субстрата убран) |
+| 3 | `_capacity` | `activity_zone`, `activity_zone_rich`, `capacity_pressure` | USER-state 3-контурный гейт (без внутреннего шума субстрата) |
 | 4 | `_frequency` | `frequency_regime`, `frequency_proximities`, `hrv_surprise`, `dominant_loop`, `focus_residue` | HRV-выведенный режим несущей + dom_loop |
 | 5 | `_precision_map` | `four_f_response`, `syndrome_proximities`, `balance_scales` | Декомпозиция 4F-травмы + сигнатуры синдромов + 4 биполярные шкалы |
 | 6 | `_radar` | `radar_scales` (6 осей) | Радар личности — trait/state split по A/D/E |
@@ -597,8 +592,8 @@ LLM-вызов → substrate.energy -= ENERGY_COST_LLM_CALL
 | 13 | `_subsystem_counts` | `graph_nodes`, `phase_memory`, `hrv_sim_enabled`, `hrv_buffer` | Readout счётчиков / размеров |
 | 15 | `_cortical` | `cortical` (n_units / subtractive / coherence / active_coherence / active_units) | Состояние резонатора N=64 |
 | 16 | `_clock` | `clock` (clock_str / day_str / decoded) | «Чувство времени» субстрата от 3 timewaves |
-| 17 | `_autonomous_life` | `autonomous_life` (energy / valence / negative_rpe_streak / profile / couplings) | Слои 2+3 + профиль DA×5HT + ключевые выученные связи (2026-05-18) |
-| 18 | `_spectral_body` | `spectral_body` (полосы VLF/LF/HF + PLV) | FFT-линза на скользящем буфере body[3] (workstream b) |
+| 17 | `_autonomous_life` | `autonomous_life` (energy / valence / negative_rpe_streak / profile / couplings) | Слои 2+3 + профиль DA×5HT + ключевые выученные связи |
+| 18 | `_spectral_body` | `spectral_body` (полосы VLF/LF/HF + PLV) | FFT-линза на скользящем буфере body[3] |
 | 19 | `_spectral_cortical` | `spectral_cortical` (пик пространственной частоты + топ-3 мощности) | Пространственный FFT над кольцом фаз коры N=64 |
 
 **По § Объединяющий принцип:** каждый ключ здесь — проекция `f(state)`. Список DOMAINS =
@@ -629,8 +624,8 @@ LLM-вызов → substrate.energy -= ENERGY_COST_LLM_CALL
 
 **Пол состояния субстрата**: `EMISSION_FLOOR_MAX · (1 − DA · 5HT)` ∈ [0, 0.25]. Субстрат
 с high motivation × high confidence-in-model (FLOW-подобно) → ≈ 0 (разговорчив); плоский
-/ неуверенный (PROTECT-подобно) → 0.25 (курируется). Chem-выведенная формула заменяет
-4-записный per-regime dict (чистка 2026-05-26).
+/ неуверенный (PROTECT-подобно) → 0.25 (курируется). Chem-выведенная формула, не
+per-regime dict.
 
 **Дедуп чат-треда:** UI фильтрует `kind=='chat'` из эмиссий (реплики чата приходят от
 `/api/chat-history` отдельно), так что ответы чата рендерятся как пузыри `role-baddle`, а
@@ -668,7 +663,7 @@ SSE-шина `/api/stream/events` пушит события к подключё�
 
 ### 4. UI-поверхности (вкладка Ассистент)
 
-Три параллельных наблюдаемых (по редизайну 2026-05-15):
+Три параллельных наблюдаемых:
 
 ### Дискретные артефакты — `#chat-thread`
 Таймлайн пузырей. User+baddle от `/api/chat-history`, автономные эмиссии от
@@ -720,7 +715,7 @@ SSE-шина `/api/stream/events` пушит события к подключё�
 ### Вкладка Цели
 - `#briefing-panel` — утренний брифинг (regime-driven)
 - `#goals-panel` — список предсказательных целей + форма добавления + входы вектора Power
-- `#tasks-panel` — порт задач V1 (2026-05-19):
+- `#tasks-panel` — порт задач V1:
   - `#activity-quick-form` ⚡ — свободное «делаю / закончил / пауза» → роутер активности
     авто-создание / нечёткое совпадение / lifecycle
   - `#task-add-form` — полная форма добавления (text · category · base_minutes ·
@@ -734,7 +729,7 @@ SSE-шина `/api/stream/events` пушит события к подключё�
     task-historical-4f (✊/🏃/🧊 субстрат помнит)
 - `#ideas-panel` — сырой пул идей + форма cultivate
 
-### Модалы задач (Chunks 7–12)
+### Модалы задач
 - `#dayplan-modal` — сетка 3 колонки утро/день/вечер, задачи распределены по
   предпочтительному контуру (cogload/phys/affect)
 - `#timeline-modal` — дневная история активности (переключатель диапазона сегодня/3/7/30):
@@ -747,16 +742,16 @@ SSE-шина `/api/stream/events` пушит события к подключё�
   - Хитмап overrun (cat × bucket с цветовым градиентом)
   - 4F-итоги + sort-toggle таймлайн («по времени / по похожести»)
 
-### Дополнения substrate-strip (Chunk 8f)
+### Дополнения substrate-strip
 - `#chip-4f` — скрыт до 4F-событий; pulse-анимация на инкремент
 
-### Вкладка Волна — 4 секции (по редо 2026-05-15)
+### Вкладка Волна — 4 секции
 - Резонатор — кортикальная гистограмма + active count
 - Связи — хитмап couplings W
 - Память — констелляция / таймлайн фазовой памяти
 - Вход — ингест книги + ручная проба
 
-### Вкладка Метрики — 8 секций (по редо 2026-05-15)
+### Вкладка Метрики — 8 секций
 - Key state (диагностическая полоса чипов перенесена сюда)
 - Trajectory · Sync error · Phase coherence
 - Aux/chem-бары + детализация постериоров + трейл постериоров
@@ -782,9 +777,9 @@ SSE-шина `/api/stream/events` пушит события к подключё�
 - `POST /api/scout`, `POST /api/collapse`, `POST /api/pump`, `POST /api/think`
 - `POST /api/idea` (cultivate) · `GET /api/idea/pool` (список сидов)
 - `POST /api/imagine`
-- `POST /api/think` принимает `mode_id` + `args` (диспетч режимов V1-порта, 2026-05-18)
+- `POST /api/think` принимает `mode_id` + `args` (диспетч режимов V1-порта)
 
-### Режимы (V1-порт 2026-05-18)
+### Режимы (V1-порт)
 - `GET /api/modes` — список 11 режимов мышления (scout · horizon · vector · builder ·
   pipeline · cascade · scales · race · fan · tournament · dispute) с args_schema +
   примерами
@@ -811,7 +806,7 @@ SSE-шина `/api/stream/events` пушит события к подключё�
 - `GET /api/goals` · `POST /api/goals` · `GET /api/goals/stats`
 - `POST /api/goals/<id>/complete` · `POST /api/goals/<id>/miss`
 
-### Задачи (порт goal/task V1 — 2026-05-19)
+### Задачи (порт goal/task V1)
 - `GET /api/tasks` · `POST /api/tasks` · `GET /api/tasks/<id>` · `GET /api/tasks/stats`
 - Lifecycle: `POST /api/tasks/<id>/{schedule,start,stop,touch,complete,defer,abandon,goals,estimates,capacity}`
 - Выбор: `GET /api/tasks/backlog-for-day` · `GET /api/tasks/select-for-day` (с учётом

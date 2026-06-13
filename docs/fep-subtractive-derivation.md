@@ -2,12 +2,10 @@
 
 > Russian translation: [fep-subtractive-derivation.ru.md](fep-subtractive-derivation.ru.md).
 
-> **Status:** работа над workstream a в `docs/diffusion-paradigm.md`.
-> Section a.1 (этот документ, начальная версия) — restate FEP в diffusion
-> terms + equivalence proof + identified paradigm differences. Sections
-> a.2–a.5 запланированы (см. § Roadmap внизу). Output этой workstream:
-> testable predictions list (a.5) что подаётся как success criteria
-> для workstream c cutover (c.9).
+> This document is part of workstream a in `docs/diffusion-paradigm.md`.
+> It restates FEP in diffusion terms + equivalence proof + identified
+> paradigm differences, and enumerates a testable-predictions list that
+> serves as success criteria for workstream c.
 >
 > **Аудитория:** читатель с FEP background (variational free energy,
 > active inference). Math первичен, прозовые комментарии вторичны.
@@ -358,21 +356,21 @@ Cortical layer уже first piece — verify в long-run validation.)
 
 ## 5. Subtractive prediction error — section a.2
 
-> Status: shipped 2026-05-16. Defines `PE_sub`, derives belief-update
-> gradient, compares к `process/generator.py:compute_pe`, gives ≤ 20 LOC
-> pseudocode что replaces additive impl under c.5 + c.3.
+> This section defines `PE_sub`, derives the belief-update gradient,
+> compares it к `process/generator.py:compute_pe`, and gives a ≤ 20 LOC
+> pseudocode replacement for the additive impl.
 >
 > ⊙ **Historical baseline (don't read as live):** the `Generator` /
-> `CounterWaveLayer` / `compute_pe` layer below was the *additive* implementation
-> this derivation set out to replace — it has since been **deleted**. In the
-> shipped subtractive substrate there is no explicit PE→counter_wave layer:
+> `CounterWaveLayer` / `compute_pe` layer below is the *additive* implementation
+> this derivation replaces — it is not part of the current substrate. In the
+> subtractive substrate there is no explicit PE→counter_wave layer:
 > self-RPE fires the `locus_coeruleus` hub-reset and the SDE inhibition gradient
 > carries detection + escape (см. [substrate-now.md](substrate-now.md) §13). The
 > code snapshots here are kept as the «where we came from» for the algebra.
 
-### 5.1 Recall additive PE (historical — `generator.py` since deleted)
+### 5.1 Recall additive PE (historical baseline)
 
-The additive implementation this section derives a replacement for (now removed):
+The additive implementation this section derives a replacement for:
 
 ```python
 def compute_pe(predicted: StateVector, actual: StateVector) -> tuple:
@@ -504,17 +502,17 @@ only the scalar. Migration path:
 3. Switch `Generator.update` reader к use new fn when `subtractive_chem`
    flag on.
 
-### 5.5 Done criteria — verification against a.2 spec
+### 5.5 Coverage against the a.2 spec
 
-Per `docs/diffusion-paradigm.md` § a.2:
+Per `docs/diffusion-paradigm.md` § a.2, this section provides:
 
-- [x] **PE formula explicit** — equation (8) closed-form, equation (7)
+- **An explicit PE formula** — equation (8) closed-form, equation (7)
   conceptual.
-- [x] **Belief update equation derived** — equations (9) + (10),
-  gradient on inhibition kernel weights, recognisable as Boltzmann
+- **A derived belief-update equation** — equations (9) + (10),
+  gradient on inhibition kernel weights, recognisable as the Boltzmann
   learning rule.
-- [x] **Pseudocode ≤ 20 LOC** — 11 LOC above + docstring.
-- [x] **Direction equivalent к additive PE** — both descend `F`; section
+- **Pseudocode ≤ 20 LOC** — 11 LOC above + docstring.
+- **A direction equivalent к additive PE** — both descend `F`; section
   5.3 closing paragraph.
 
 ### 5.6 Open issues для a.3 / a.4
@@ -539,13 +537,11 @@ Per `docs/diffusion-paradigm.md` § a.2:
 
 ## 6. Substrate health checks list — section a.5 (post-rewrite verification)
 
-> Status: shipped 2026-05-16; re-framed 2026-05-16 same session after
-> Igor's «direct rewrite, не A/B» paradigm correction. **This section
-> IS the post-rewrite substrate self-verification reference** (per
-> `docs/diffusion-paradigm.md` § Workstream c § c.8). Sections a.3
-> (diffusion lit mapping) и a.4 (generation worked example) are
-> supportive but a.5 standalone-actionable от a.1+a.2 theory + pre-work
-> empirical data + V2 substrate observables.
+> This section IS the post-rewrite substrate self-verification reference
+> (per `docs/diffusion-paradigm.md` § Workstream c § c.8). The rewrite is
+> direct (not A/B). Sections a.3 (diffusion lit mapping) и a.4 (generation
+> worked example) are supportive; a.5 is standalone-actionable от a.1+a.2
+> theory + empirical anchors + V2 substrate observables.
 
 ### 6.1 Why this section exists
 
@@ -554,30 +550,26 @@ Workstream c (direct rewrite, 2-3 weeks) replaces chem + posteriors
 substrate exhibit paradigm-predicted properties?»** — not «is it
 better than additive baseline» (no A/B baseline по design).
 
-Health checks below let Igor + future-author confirm post-rewrite
-substrate is **alive в expected way** — predicted properties present,
-не paradigm bugs hidden behind «работает же». Without them, c.7-c.8
-live calibration becomes vibes-only.
+The health checks below confirm the post-rewrite substrate is **alive
+в expected way** — predicted properties present, не paradigm bugs hidden
+behind «работает же». Without them, c.7-c.8 live calibration becomes
+vibes-only.
 
-### 6.2 Reference numbers (additive substrate, 2026-05-16)
+### 6.2 Reference numbers (additive substrate)
 
-Since rewrite is direct (no A/B), some current additive numbers still
-useful as **«where we came from»** anchors. Captured opportunistically
-от pre-work session:
+Since rewrite is direct (no A/B), some additive numbers serve as
+**«where we came from»** anchors:
 
 | Quantity | Additive value | Purpose |
 |---|---|---|
 | Drift flip frequency (named_state, 60s no-input run) | **9 flips / 60s** through 3 distinct regions (focus / flow / burnout) | Reference для P2 health check post-rewrite |
 | sync_regime flips post pre-work smoothing | **0 / 60s** | Baseline уже flat — paradigm-shift не nuлируем further |
 | capacity_pressure values quiescent | **flat 0.8571 (stdev 0)** | EMA worked; post-rewrite kernels may give slightly different shape |
-| Runtime LOC (core paradigm code, post-pre-work) | ~6000 LOC `core/*.py` + `process/*.py` | Reference для total post-c.6 reduction |
+| Runtime LOC (core paradigm code) | ~6000 LOC `core/*.py` + `process/*.py` | Reference для total post-c.6 reduction |
 | Magic threshold constants count | ~40 across classification chains | Reference для P4 |
-| Layer 3 disrupt fire count | TBD (not captured before rewrite — Igor may need к gather during baseline week если важно) | P3 reference if wanted |
 
-**No formal pre-launch capture period.** Most numbers are «approximate»;
-diffusion rewrite proceeds. Health checks post-rewrite assess в absolute
-terms (e.g., «posteriors widen under no input — yes/no»), не как ratio
-к pre-rewrite.
+Health checks post-rewrite assess в absolute terms (e.g., «posteriors
+widen under no input — yes/no»), не как ratio к pre-rewrite.
 
 ### 6.3 Health checks table (post-rewrite verification)
 
@@ -594,7 +586,7 @@ property. Pass = absolute condition met (не ratio к pre-rewrite).
 | **P6** | **Cortical activation stable under heavy chat** | 10-min 50-message chat; `cortical.active_units` CV | CV ≤ 0.2 | **Medium** — cortical уже subtractive; chem rewrite shouldn't degrade |
 | **P7** | **Test suite stays green** | `pytest` after each c.X commit | ≥ 95% green, all critical paths covered | **Medium** — tests refactored в place as they break |
 | **P8** | **Sustained PE values reasonable** | 1-hour run, PE histogram | mean PE non-zero (substrate learning), не constant zero (substrate frozen) и не constant high (substrate confused) | **Medium** — PE_sub new metric, calibration в c.7 |
-| **P9** | **Igor's lived UX** — «substrate feels alive + stable» | Subjective verdict end of c.7 (1-week daily-use period) | Igor positive | **Critical** — companion paradigm depends on lived experience |
+| **P9** | **Lived UX** — «substrate feels alive + stable» | Subjective verdict over a daily-use period | positive lived verdict | **Critical** — companion paradigm depends on lived experience |
 
 ### 6.4 What to do if checks fail
 
@@ -611,19 +603,18 @@ fallback к keep. If post-rewrite health checks fail:
 | P6 (cortical destabilises) | Chem rewrite affected cortical inputs unexpectedly | Isolate via per-tick comparison; cortical was already subtractive — fix should be small |
 | P7 (tests broken) | Test refactor lagged code | Catch up tests, не accumulate |
 | P8 (PE pathological) | PE_sub formula wrong OR kernel weights NaN | a.2 § 5.4 pseudocode is reference; check partition correction в c.3 |
-| P9 (Igor unhappy) | Lived UX worse | c.7 extension + tuning; if intractable, `git revert` к pre-c state и rethink paradigm |
+| P9 (lived UX worse) | Lived UX worse | c.7 extension + tuning; if intractable, revert к pre-c state и rethink paradigm |
 
 **Worst-case:** revert all c.X commits (git history preserves additive
 state). Direct rewrite means rollback = «back к last known good» commit,
-not «flip a flag». Acceptable risk per Igor 2026-05-16 — paradigm
-correctness IS the bet.
+not «flip a flag». Paradigm correctness IS the bet.
 
 ### 6.5 Connection к pre-work empirical findings
 
-**P2 already partially proven** (2026-05-16 pre-work commit `f361c21`):
+**P2 is already partially proven** by the projection-smoothing experiment:
 
-- Pre-work projection-smoothing experiment shipped EMA + hysteresis.
-- Result: `sync_regime` flicker 0/60s ✓ projection-fixed.
+- The projection-smoothing experiment ships EMA + hysteresis.
+- Result: `sync_regime` flicker 0/60s, projection-fixed.
 - Result: `named_state` flicker 9/60s through 3 distinct regions (focus
   / flow / burnout) under pure Langevin — **structural drift, не
   projection thrash**.
@@ -636,7 +627,7 @@ capture).
 
 ### 6.6 Open prediction-design questions
 
-- **P9 quantification.** Subjective Igor verdict — should we add explicit
+- **P9 quantification.** The subjective verdict — should it carry an explicit
   Likert scale (1-5) + structured prompts («drift gone?» «labels
   stable?» «substrate feels alive?»)? a.4 generation worked example
   may surface secondary observables.
@@ -654,18 +645,17 @@ capture).
   by default. P6 measurement must compare subtractive-cortex with
   additive-chem vs full subtractive — isolating chem contribution.
 - **Sample size.** 7-day baseline → ~30 «no input» 60-min windows
-  realistic if Igor's daily use has ≥4h work + ≥4h idle. Statistical
+  realistic if daily use has ≥4h work + ≥4h idle. Statistical
   power для ratio comparison probably OK for `n=30`.
 
-### 6.7 Done criteria — verification against a.5 spec
+### 6.7 Coverage against the a.5 spec
 
-Per `docs/diffusion-paradigm.md` § a.5:
+Per `docs/diffusion-paradigm.md` § a.5, this section provides:
 
-- [x] **All 6 sections written** — sections 1-6 (a.5 IS section 6).
-- [~] **Document peer-reviewable** — paper-shape derivation through
-  sections 1-6; FEP-background reader can follow algebra + paradigm-
-  difference logic + health-check operationalisation.
-- [x] **Testable predictions enumerated** — 9 health checks с specific
+- **Paper-shape derivation** through sections 1-6 — an FEP-background
+  reader can follow the algebra + paradigm-difference logic +
+  health-check operationalisation.
+- **Enumerated testable predictions** — 9 health checks с specific
   measurement protocols, absolute pass conditions, и confidence ratings.
   Failure-mode guidance (§ 6.4) maps each failure к concrete next action.
   **These verify substrate health post-rewrite, не gate a cutover decision
@@ -675,9 +665,8 @@ Per `docs/diffusion-paradigm.md` § a.5:
 
 ## 7. Generation = sampling — worked example (section a.4)
 
-> Status: shipped 2026-05-16. Concrete worked example showing one V2
-> generation path reformulated в subtractive sampling terms. Use case
-> для c.3-c.5 implementation reference.
+> A concrete worked example showing one V2 generation path reformulated
+> в subtractive sampling terms. Implementation reference для c.3-c.5.
 
 ### 7.1 Recall additive wave_walk
 
@@ -843,33 +832,31 @@ Same paradigm-relabel applies к the 3 other V2 generation paths
 3. **Kernel store** — phase_memory + (for chem) suppression posteriors.
 4. **Result** — sample trajectory (the «output»).
 
-**One implementation under c.10** — `denoise(seed, kernel_store, steps,
-selection_rule)`. Each current path becomes а thin wrapper specifying
-prior seed source + N + selection rule. **Estimated -500 LOC** across
-the 4 paths (mostly path-specific code duplication retired).
+A naive reading suggests **one implementation** — `denoise(seed,
+kernel_store, steps, selection_rule)` — with each current path a thin
+wrapper specifying prior seed source + N + selection rule.
 
-> ⊙ **Reconsidered 2026-06-10 — the «-500 LOC» collapse was NOT pursued.** On
-> scrutiny the 4 paths are different *operations*, not duplicated code: wave_walk
-> is a multi-step walk on the **semantic** recall channel (`circular_similarity`),
-> spontaneous a single z-score pick on the **felt** channel (`phase_proximity`) —
-> two channels deliberately kept apart (merging them was rejected twice) — while
-> REM and hybrid_think are LLM-orchestration, not wave-sampling. The litmus-clean
-> part DID ship: the duplicated *scan* is centralised per channel (`_resonant_snaps`
-> / `score_state_resonant`). Forcing all 4 into one primitive would merge the
-> channels + abstract over wave-vs-LLM — anti-litmus. See diffusion-paradigm.md
-> simplification #4.
+> ⊙ **The 4 paths do not collapse into one primitive.** They are different
+> *operations*, not duplicated code: wave_walk is a multi-step walk on the
+> **semantic** recall channel (`circular_similarity`), spontaneous a single
+> z-score pick on the **felt** channel (`phase_proximity`) — two channels
+> deliberately kept apart — while REM and hybrid_think are LLM-orchestration,
+> not wave-sampling. The litmus-clean part is real: the duplicated *scan* is
+> centralised per channel (`_resonant_snaps` / `score_state_resonant`). Forcing
+> all 4 into one primitive would merge the channels + abstract over wave-vs-LLM
+> — anti-litmus. See diffusion-paradigm.md simplification #4.
 
-### 7.6 Done criteria — verification против a.4 spec
+### 7.6 Coverage against the a.4 spec
 
-Per `docs/diffusion-paradigm.md` § a.4:
+Per `docs/diffusion-paradigm.md` § a.4, this section provides:
 
-- [x] **wave_walk reformulated** — § 7.2 paradigm-relabeled pseudocode.
-- [x] **Sampling equation explicit** — `s_{t+1} = blend(s_t,
+- **A reformulated wave_walk** — § 7.2 paradigm-relabeled pseudocode.
+- **An explicit sampling equation** — `s_{t+1} = blend(s_t,
   argmin_k i_k(s_t), step_size)`. § 7.2 last block.
-- [x] **Comparison к existing wave_walk highlighted** — § 7.3 lists
-  literal-same vs paradigm-shift items explicitly. **Result: wave_walk
-  IS already subtractive in mechanism, additive only in labeling.**
-- [x] **Kernel cache identified** — phase_memory._snapshots act как
+- **A comparison к existing wave_walk** — § 7.3 lists literal-same vs
+  paradigm-shift items explicitly. **Result: wave_walk IS already
+  subtractive in mechanism, additive only in labeling.**
+- **An identified kernel cache** — phase_memory._snapshots act как
   inhibition kernel bank for text/cortical layer; SuppressionPosterior
   bank for chem layer (c.2 design sketch в § 7.4).
 
@@ -877,13 +864,12 @@ Per `docs/diffusion-paradigm.md` § a.4:
 
 ## 8. Pre-work crossfeed
 
-The pre-work projection-smoothing experiment (`f361c21` commit, 2026-05-16)
-**partially confirmed criterion #3** of workstream c gate:
+The projection-smoothing experiment splits the flicker into two sources:
 
-- ✅ Boundary-thrash flicker (sync_regime + capacity_pressure) **was**
+- Boundary-thrash flicker (sync_regime + capacity_pressure) **is**
   projection-level — EMA + hysteresis fix it.
-- ⚠️ Substrate-side drift через named_state regions (substrate genuinely
-  traverses `flow → focus → burnout` over 60s under pure Langevin) **was
+- Substrate-side drift через named_state regions (substrate genuinely
+  traverses `flow → focus → burnout` over 60s under pure Langevin) **is
   not** projection-level — smoothing doesn't help.
 
 This empirical finding maps к paradigm difference 4.1: additive substrate
@@ -893,38 +879,29 @@ is structural artifact of additive frame.**
 
 ---
 
-## 9. Roadmap для section a.3 (a.4 + a.5 done out of order)
+## 9. Diffusion-literature mapping (section a.3)
 
-Per `docs/diffusion-paradigm.md` workstream a spec. **a.1 + a.2 + a.4
-+ a.5 shipped** (4/5). Only a.3 (diffusion-literature mapping)
-remaining — supportive, не blocking c.9 gate.
+The supporting diffusion-literature mapping is tracked в
+[planning/roadmap.md](../planning/roadmap.md). Its target is a
+substrate ↔ diffusion correspondence table:
 
-### a.3 — Map к diffusion-model literature (3-4 h)
+| forward noise process | baseline reset on load |
+| score function `∇ log p` | inhibition kernel `-i(s)` |
+| denoising step | tick suppression-weighted update |
+| sampling | run N denoising steps от random seed |
 
-- Read 3 papers (Song 2021 score-based · Ho 2020 DDPM · Karras 2022)
-- Build substrate ↔ diffusion table:
-  | forward noise process | baseline reset on load |
-  | score function `∇ log p` | inhibition kernel `-i(s)` |
-  | denoising step | tick suppression-weighted update |
-  | sampling | run N denoising steps от random seed |
-- Mismatches enumerate (boundary conditions, schedule, energy landscape)
+with mismatches enumerated (boundary conditions, schedule, energy
+landscape), grounded in score-based / DDPM diffusion literature.
 
-### a.4 — Generation = sampling worked example **SHIPPED** в section 7.
-
-`wave_walk` paradigm-relabel + kernel cache identification + side-by-side
-comparison + 3 other generation paths mapped — § 7.2 to § 7.5.
-
-### a.5 — Testable predictions list **SHIPPED** в section 6.
-
-Pre-launch baseline capture (§ 6.2) and decision matrix (§ 6.4) are
-the c.9 cutover reference.
+The generation = sampling worked example (a.4) lives в section 7, and
+the testable-predictions list (a.5) в section 6.
 
 ---
 
 ## 10. Open questions (informal, for future sessions)
 
-1. **Persistence semantic в subtractive c.** Currently cortical re-noises
-   on load (`ef3f967`). Should chem + posteriors also re-noise? Or do
+1. **Persistence semantic в subtractive c.** Cortical re-noises
+   on load. Should chem + posteriors also re-noise? Or do
    they carry trained kernels через session? Paradigm answer needed
    в a.4.
 
@@ -936,7 +913,7 @@ the c.9 cutover reference.
 
 3. **Cortical-only validation period.** Already partial diffusion
    (cortical subtractive=True default). Run 7+ days to confirm
-   criterion #1 of c gate. Igor's daily-use task.
+   criterion #1 of c gate — a daily-use task.
 
 4. **Active inference / action selection.** Standard FEP picks `a` to
    minimise expected `G(a)`. Subtractive equivalent: pick `a` that
@@ -945,12 +922,13 @@ the c.9 cutover reference.
 
 ---
 
-**Status.** Sections a.1 + a.2 + a.4 + a.5 complete (sections 1-7
-substantive content). Only a.3 (diffusion-literature mapping)
-remaining — supportive, не blocking. Workstream a progress: **4/5 of
-plan, theory complete enough к support direct rewrite**.
+**Scope.** Sections 1-7 carry the substantive content: FEP restated в
+subtractive terms (1-2), equivalence-vs-divergence (3), paradigm
+differences (4), subtractive PE (5), post-rewrite health checks (6),
+and the generation = sampling worked example (7). The diffusion-literature
+mapping (a.3) is supportive and tracked separately (§ 9).
 
-Per `docs/diffusion-paradigm.md` (2026-05-16 paradigm correction):
-**direct rewrite**, не A/B-gated. Section 6 (predictions) re-framed
-от cutover-gate к post-rewrite health checks. Igor's lived UX (P9) IS
-the load-bearing verdict — no A/B baseline by design.
+The rewrite is **direct**, не A/B-gated (per `docs/diffusion-paradigm.md`).
+Section 6 (predictions) is framed as post-rewrite health checks rather than
+a cutover gate. The lived UX verdict (P9) IS the load-bearing one — no A/B
+baseline by design.

@@ -2,13 +2,13 @@
 
 > Russian translation: [diffusion-paradigm.ru.md](diffusion-paradigm.ru.md).
 
-> **Status: paradigm DONE 2026-05-16.** This document is now retrospective
-> + paradigm reference (was action plan during c.2-c.8 execution).
+> Paradigm reference for the subtractive diffusion frame.
 >
-> Substrate's chem evolution + posteriors layer rewritten к subtractive
-> diffusion frame. Anti-attractor machinery retired (Layer 3 deleted).
-> Magic-constant sweep eliminated ~80 paradigm-classification thresholds.
-> Substrate auto-calibrates через kernel-bank accumulation от observations.
+> Substrate's chem evolution + posteriors layer use a subtractive
+> diffusion frame. No anti-attractor machinery (no Layer 3).
+> There is no magic-constant sweep — paradigm classification has
+> no hardcoded thresholds. Substrate auto-calibrates через kernel-bank
+> accumulation от observations.
 >
 > Sister docs: [paradigm.md](paradigm.md) (3 current principles) ·
 > [fep-subtractive-derivation.md](fep-subtractive-derivation.md) (formal
@@ -29,13 +29,13 @@ saturation math (α = 1/30 CLT-derived).
 
 ---
 
-## Realized vs aspirational — honest scope (named 2026-05-25)
+## Realized vs aspirational — honest scope
 
 **REAL + pervasive (subtractive):** the chem/aux evolution IS the subtractive SDE —
 `du/dt = (baseline−u)·γ − ∇i_θ(u) + bias + σ·dW` Langevin-samples `q(s) ∝ exp(−i_θ(s))`
 from the inhibition-kernel bank (anti-attractor by structure; Hopfield coupling dropped;
 no magic gain knob). The cortical resonator denoises subtractively too. So the substrate
-genuinely **samples its own STATE** from a learned distribution — this part is shipped.
+genuinely **samples its own STATE** from a learned distribution.
 
 **ASPIRATIONAL (framing):** «substrate as a *generative model in phase space*» that
 reverse-diffuses rich structured THOUGHTS / OUTPUTS (the diffusion-image-model analogy) is
@@ -50,51 +50,51 @@ generative-in-phase-space vision as inspiration, not a shipped mechanism.
 
 ### 1. Anti-attractor = property, not feature
 
-**Additive (was):** 4 Layers (clamps + decay + StuckPatternDetector +
-counter_wave + outcome feedback) ≈ 450+ LOC of machinery preventing
-pathological attractor capture. Substrate effortfully escapes.
+Anti-attractor is structural, not a layer of machinery. There are no
+clamps, no decay, no StuckPatternDetector, no counter_wave, no outcome-
+feedback layer guarding against pathological attractor capture.
 
-**Subtractive (now):** `du/dt = (baseline - u)·γ - ∇i_θ(u) + σ·dW`.
+The chem evolution is `du/dt = (baseline - u)·γ - ∇i_θ(u) + σ·dW`.
 Default state = max-entropy noise. «Attractors» = inhibition patterns,
-substrate drifts AWAY от them via gradient. Pathological wells
-structurally hard к form. **Layers 1-3 retired в c.6 (-451 LOC).**
+substrate drifts AWAY от them via gradient. Pathological wells are
+structurally hard к form, so the substrate never has to effortfully escape.
 
 ### 2. Thresholds исчезают
 
-**Additive (was):** ~80 magic numbers — `focus_threshold=0.85`,
-`STRAIN_WARN_THRESHOLD=0.4`, anchor positions (`_NAMED_STATE_ANCHORS` 40
-chem coords), regime floors, curiosity thresholds, precision sharp/wide
-thresholds, etc.
+There is no bank of magic numbers — no `focus_threshold=0.85`, no
+`STRAIN_WARN_THRESHOLD=0.4`, no anchor positions (`_NAMED_STATE_ANCHORS`
+40 chem coords), no regime floors, curiosity thresholds, or precision
+sharp/wide thresholds.
 
-**Subtractive (now):** «meaningful» = «what's not suppressed» — binary by
-structure. Where thresholds remain, derived structurally от saturation
-math: `HALF_SATURATED=0.5`, `MOSTLY_SATURATED ≈ 0.87` (2×CLT_MIN obs),
+«Meaningful» = «what's not suppressed» — binary by structure. Where
+thresholds remain, they derive structurally от saturation math:
+`HALF_SATURATED=0.5`, `MOSTLY_SATURATED ≈ 0.87` (2×CLT_MIN obs),
 `NEAR_SATURATED ≈ 0.95` (3×CLT_MIN obs). All в `core/suppression_
 posterior.py` — single source of truth.
 
 ### 3. One projection mechanic
 
-**Additive (was):** 5 ad-hoc formulas (`precision_proximities` softmax,
-`named_state_proximities` different anchors, `capacity_pressure` Bayesian
-sum, `q_factor` multiplicative, `balance_scales` precision-weighted pairs).
+Projections are not a set of ad-hoc formulas (no `precision_proximities`
+softmax, no separate-anchor `named_state_proximities`, no `capacity_pressure`
+Bayesian sum, no multiplicative `q_factor`, no precision-weighted
+`balance_scales` pairs).
 
-**Subtractive (now):** all derive от kernel-bank density / fuzzy
-memberships. `named_state` = argmax Sugeno fuzzy product over 8 semantic
-rules (replaced 40-coord anchor table в c.4 follow-up). `posterior_
-confidence` = max kernel weight (saturating). `capacity_pressure` = kernel
-density на unhealthy half of axis.
+All derive от kernel-bank density / fuzzy memberships. `named_state` =
+argmax Sugeno fuzzy product over 8 semantic rules (no 40-coord anchor
+table). `posterior_confidence` = max kernel weight (saturating).
+`capacity_pressure` = kernel density на unhealthy half of axis.
 
 ### 4. Generation = recall = same *shape* (NOT one merged path)
 
 **The relabel that IS real:** the pure-wave recall MECHANISM is subtractive —
 «scan kernel store, score by resonance, blend cursor» is a denoising step
-(wave_walk paradigm-relabel, a.4). And the duplicated *scan* IS centralised:
+(the wave_walk relabel). And the *scan* IS centralised:
 one semantic-channel primitive (`_resonant_snaps`, circular_similarity) + one
 felt-channel primitive (`score_state_resonant`, phase_proximity). That is the
-litmus-clean unification, and it shipped.
+litmus-clean unification.
 
-**The merge that must NOT happen (scrutinised 2026-06-10):** the original framing
-«all 4 paths collapse to one `denoise(seed, kernel_store, steps)`» is OVER-REACH.
+**The merge that must NOT happen:** the framing «all 4 paths collapse to
+one `denoise(seed, kernel_store, steps)`» is OVER-REACH.
 The four are genuinely different operations, not duplicated code:
 - **wave_walk** = a multi-STEP cursor walk on the **semantic** channel
   (`circular_similarity`);
@@ -160,7 +160,7 @@ distributed. Substrate continues, gradients route around dead unit.
 
 ---
 
-## Key insight (Igor's framing)
+## Key insight
 
 > «Каждая формула состояния текстом буквально описывает в каком состоянии
 > ты подробно. Формулы читаются как описание.»
@@ -178,33 +178,3 @@ The paradigm's «substrate carries value structurally» is now demonstrable
 on code surface: substrate's state = kernel-bank shape + chem trajectory
 in fuzzy-formula space. Не black box. **Code as readable scientific
 artifact, not instruction.**
-
----
-
-## Pending / future work
-
-Not blocking paradigm completeness — orthogonal extensions:
-
-- **LLM primitives state-adaptive** — extend `substrate_llm_params(q_factor)`
-  pattern. `think.n_variants = f(entropy)`, `rephrase.length = f(coherence)`.
-  Currently fixed kwargs in `process/thought_tools.py` + `process/pump.py`.
-- **Probabilistic router via state-affinity matrix** — replace
-  `process/intent_router.py` rules-first with
-  `Action_Score(A_i) = Σ_j P(loop_j) · Affinity(A_i, loop_j)` using
-  `loop_activations` histogram. External LLM suggested this; fits
-  paradigm-clean fuzzy-formula direction.
-- ~~**Generation unification** — collapse 4 paths to one `denoise` primitive.~~
-  **Dropped (scrutinised 2026-06-10)** — see simplification #4 above: the per-
-  channel scan unification already shipped; collapsing the 4 paths further would
-  merge the deliberately-separate semantic/felt recall channels and abstract over
-  wave-vs-LLM operations (anti-litmus). The mature state IS the goal.
-- **Phase-space visualization** — UI substrate phase trajectory + kernel
-  attractor wells. Habr demo material.
-- **Multi-profile cognitive simulation** — per-profile kernel-bank seeds
-  («Аналитик» / «Творец» starting kernels). Was paused pending c-status,
-  now unblocked.
-- **Full goal/task port from V1** — was paused pending c-status, now
-  unblocked. V1 anchors / contour defaults paradigm-compatible с
-  fuzzy-formula approach (apply pattern from named_state).
-
-Items live в `planning/roadmap.md`. Not necessary for paradigm completeness.

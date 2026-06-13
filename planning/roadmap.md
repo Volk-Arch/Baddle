@@ -54,3 +54,28 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
   как RU-приближения (`20f25dc`); остаётся: lang-детект реплики (сейчас lang="ru"
   хардкод в process/chat.py), EN-просодия/фонология синтезатора, EN self-corpus.
 
+## Открытые направления
+Ортогональные, не блокируют полноту парадигмы — вынесено из docs при чистке от
+строительного журнала. Каждый пункт указывает, что он добавляет (litmus).
+
+- [ ] **Energy → LLM sampling** — усталый субстрат всё ещё сэмплит с той же
+  temperature/top_p. `energy_baseline_offset` гнёт chem-baseline (gain/plasticity/damping),
+  но не сэмплинг напрямую. Прогнать energy через модуляцию `_last_llm_params` (путь
+  V1-порт #9). Отложено до верификации поведения.
+
+- [ ] **Spike-penalty за всплеск активности** — энергия линейна на LLM-вызов
+  (`ENERGY_COST_LLM_CALL` fixed). Всплеск (5 вызовов / 10с) мог бы стоить больше
+  равномерного (1 / мин). Добавить, когда паттерны выгорания всплывут на практике.
+
+- [ ] **rephrase.length = f(coherence)** — остаток state-adaptive LLM-примитивов:
+  `think.n_variants` уже эмерджентен (`_generate_until_dup` self-terminates на near-dup),
+  но `rephrase.length` ещё fixed kwarg. Расширить паттерн `substrate_llm_params(q_factor)`.
+
+- [ ] **text ↔ embedding дубль ноды** — текстовая форма ноды живёт рядом с embedding как
+  human-readable trail. Открытый арх-вопрос: embedding — уже ключ настройки, text — скорее
+  копия объекта (часть работы embedding уже делает). Ссылаются paradigm.md, wave-paradigm.md.
+
+- [ ] **fep §a.3 — diffusion-literature mapping** — маппинг субтрактивного FEP на
+  denoising-diffusion литературу (научный, для position-paper). Единственный незакрытый
+  пункт a-workstream.
+

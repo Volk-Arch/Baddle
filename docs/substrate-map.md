@@ -7,8 +7,7 @@
 > observable (snapshot domains, emissions, SSE, endpoints). Substrate at the centre;
 > everything peripheral serves it. Sister concept: [paradigm.md](paradigm.md)
 > (principles + resonance vocabulary). Code is canonical — these maps drift, so
-> read `core/` · `process/`. (Merged 2026-06-09 from the former role-map /
-> substrate-architecture-loops / substrate-surface-map.)
+> read `core/` · `process/`.
 
 The three views below answer three different questions — **roles** (where each piece
 fits), **loops** (how state self-regulates), **surfaces** (what's observable). Read
@@ -164,14 +163,13 @@ event-log), `timeline()`, `state_snapshot` (DOMAINS), `emissions`, `briefings`,
 `CognitionLoad`, `_user_present` (presence from `_last_user_activity_ts`). All are
 `f(stores)` — recompute on read, never a second source of truth.
 
-**The rule (Igor 2026-05-29):** when something looks like a *duplicate*, ask first —
-is it a **fragmented core store**? If so, unify the store + make the rest views; don't
-patch the dup. The event-log got exactly this (2026-05-29): the dispatcher's signal-log +
-`_recent_interventions` + `_recent_events` were three overlapping buffers (double-writes,
-schema drift, split cold-tier fold) → collapsed into one `_emitted_events` store with
-read-only views + a single fold. The PE-detection, anti-attractor, idle-clock, and
-recall-scan duplicates dissolved the same way — each was a behaviour re-deriving state
-the substrate already carried.
+**The rule:** when something looks like a *duplicate*, ask first — is it a **fragmented
+core store**? If so, unify the store + make the rest views; don't patch the dup. The
+event-log is exactly this: rather than three overlapping buffers (a dispatcher signal-log +
+`_recent_interventions` + `_recent_events`, with double-writes, schema drift, split cold-tier
+fold), it is one `_emitted_events` store with read-only views + a single fold. The
+PE-detection, anti-attractor, idle-clock, and recall-scan duplicates resolve the same way —
+each would otherwise be a behaviour re-deriving state the substrate already carries.
 
 ---
 
@@ -219,9 +217,8 @@ Implication: **the LLM is replaceable.** Substrate carries value.
 
 ## Substrate architecture — input→state→output→feedback loops
 
-Canonical map of how V2 Baddle's substrate self-regulates. Compiled
-2026-05-28 после полного аудита всех closures. Substrate IS a process:
-**every input flows into state → state drives output → output's effect
+Canonical map of how V2 Baddle's substrate self-regulates. Substrate IS a
+process: **every input flows into state → state drives output → output's effect
 feeds back as state change**. Where a loop fails к close, substrate
 drifts; where loops are explicit, substrate genuinely regulates itself.
 
@@ -565,9 +562,7 @@ Audit cadence: per major paradigm shift.
 > всё работает после refactor / new feature, и для понимания paradigm
 > (substrate visible через эти surfaces).
 >
-> Created 2026-05-15 post-logic-audit (Runtime god-object split к 16
-> domain functions + 3 chat modules + per-tick subsystem hooks). This
-> doc inventories: state_snapshot domains · emission kinds · SSE event
+> This doc inventories: state_snapshot domains · emission kinds · SSE event
 > channels · UI surfaces · REST endpoints. **Checking «works» means
 > walking this list.**
 
@@ -584,7 +579,7 @@ coherent slice of «what is substrate right now».
 |---|---|---|---|
 | 1 | `_kinematic` | `tick`, `ts`, `chem[5]`, `aux[3]`, `body[6]`, `coherence_R`, `distinctness` | Raw state vector + Kuramoto coherence |
 | 2 | `_named` | `balance`, `named_state`, `named_state_proximities`, `horizon_state`, `aperture_radians`, `q_factor` | 8-class named state + aperture cone width |
-| 3 | `_capacity` | `activity_zone`, `activity_zone_rich`, `capacity_pressure` | USER-state 3-contour gate (Igor 2026-05-18: substrate-internal noise removed) |
+| 3 | `_capacity` | `activity_zone`, `activity_zone_rich`, `capacity_pressure` | USER-state 3-contour gate (no substrate-internal noise) |
 | 4 | `_frequency` | `frequency_regime`, `frequency_proximities`, `hrv_surprise`, `dominant_loop`, `focus_residue` | HRV-derived carrier regime + dom_loop |
 | 5 | `_precision_map` | `four_f_response`, `syndrome_proximities`, `balance_scales` | 4F trauma decomp + syndrome signatures + 4 bipolar scales |
 | 6 | `_radar` | `radar_scales` (6 axes) | Personality radar — trait/state split on A/D/E |
@@ -597,8 +592,8 @@ coherent slice of «what is substrate right now».
 | 13 | `_subsystem_counts` | `graph_nodes`, `phase_memory`, `hrv_sim_enabled`, `hrv_buffer` | Counter / size readouts |
 | 15 | `_cortical` | `cortical` (n_units / subtractive / coherence / active_coherence / active_units) | N=64 resonator state |
 | 16 | `_clock` | `clock` (clock_str / day_str / decoded) | Substrate's «sense of time» от 3 timewaves |
-| 17 | `_autonomous_life` | `autonomous_life` (energy / valence / negative_rpe_streak / profile / couplings) | Layers 2+3 + DA×5HT profile + key learned couplings (2026-05-18) |
-| 18 | `_spectral_body` | `spectral_body` (VLF/LF/HF bands + PLV) | FFT lens на body[3] rolling buffer (workstream b) |
+| 17 | `_autonomous_life` | `autonomous_life` (energy / valence / negative_rpe_streak / profile / couplings) | Layers 2+3 + DA×5HT profile + key learned couplings |
+| 18 | `_spectral_body` | `spectral_body` (VLF/LF/HF bands + PLV) | FFT lens на body[3] rolling buffer |
 | 19 | `_spectral_cortical` | `spectral_cortical` (peak spatial freq + top-3 powers) | Spatial FFT over N=64 cortical phase ring |
 
 **Per § Unifying principle:** every key here is a projection `f(state)`.
@@ -630,8 +625,8 @@ salience floor (sync_regime-driven). UI surfaces these in chat-thread
 
 **Substrate-state floor**: `EMISSION_FLOOR_MAX · (1 − DA · 5HT)` ∈ [0, 0.25].
 Substrate с high motivation × high confidence-in-model (FLOW-like) → ≈ 0
-(talkative); flat / unsure (PROTECT-like) → 0.25 (curated). Chem-derived
-formula replaces a 4-entry per-regime dict (2026-05-26 cleanup).
+(talkative); flat / unsure (PROTECT-like) → 0.25 (curated). A chem-derived
+formula, not a per-regime dict.
 
 **chat-thread dedup:** UI filters `kind=='chat'` out of emissions (chat
 turns come от `/api/chat-history` separately) so chat replies render как
@@ -669,7 +664,7 @@ react to specific kinds (refresh related surfaces).
 
 ### 4. UI surfaces (Assistant tab)
 
-Three parallel observables (per redesign 2026-05-15):
+Three parallel observables:
 
 ### Discrete artifacts — `#chat-thread`
 Bubble timeline. User+baddle from `/api/chat-history`, autonomous emissions from `/api/emissions` (non-chat kinds), merged by ts ascending. Long convergence answers wrap naturally. Pending ack via `#response-meta-slot` above thread.
@@ -712,7 +707,7 @@ Bubble timeline. User+baddle from `/api/chat-history`, autonomous emissions from
 ### Goals tab
 - `#briefing-panel` — morning briefing (regime-driven)
 - `#goals-panel` — predictive goals list + add form + Power vector inputs
-- `#tasks-panel` — V1 task port (2026-05-19):
+- `#tasks-panel` — V1 task port:
   - `#activity-quick-form` ⚡ — free-form «делаю / закончил / пауза» →
     activity router auto-create / fuzzy match / lifecycle
   - `#task-add-form` — full add form (text · category · base_minutes ·
@@ -726,7 +721,7 @@ Bubble timeline. User+baddle from `/api/chat-history`, autonomous emissions from
     task-historical-4f (✊/🏃/🧊 substrate помнит)
 - `#ideas-panel` — raw idea pool + cultivate form
 
-### Tasks modals (Chunks 7-12)
+### Tasks modals
 - `#dayplan-modal` — 3-column grid morning/midday/evening, tasks
   distributed by preferred contour (cogload/phys/affect)
 - `#timeline-modal` — daily activity history (range toggle сегодня/3/7/30):
@@ -740,16 +735,16 @@ Bubble timeline. User+baddle from `/api/chat-history`, autonomous emissions from
   - Overrun heatmap (cat × bucket с color gradient)
   - 4F totals + sort-toggle timeline («по времени / по похожести»)
 
-### Substrate-strip additions (Chunk 8f)
+### Substrate-strip additions
 - `#chip-4f` — hidden until 4F events; pulse animation on increment
 
-### Wave tab — 4 sections (per 2026-05-15 redo)
+### Wave tab — 4 sections
 - Резонатор — cortical histogram + active count
 - Связи — couplings W heatmap
 - Память — phase memory constellation / timeline
 - Вход — book ingest + manual probe
 
-### Metrics tab — 8 sections (per 2026-05-15 redo)
+### Metrics tab — 8 sections
 - Key state (chip-strip diagnostic moved here)
 - Trajectory · Sync error · Phase coherence
 - Aux/chem bars + posteriors detail + posteriors trail
@@ -775,9 +770,9 @@ Bubble timeline. User+baddle from `/api/chat-history`, autonomous emissions from
 - `POST /api/scout`, `POST /api/collapse`, `POST /api/pump`, `POST /api/think`
 - `POST /api/idea` (cultivate) · `GET /api/idea/pool` (list seeds)
 - `POST /api/imagine`
-- `POST /api/think` accepts `mode_id` + `args` (V1-port mode dispatch, 2026-05-18)
+- `POST /api/think` accepts `mode_id` + `args` (V1-port mode dispatch)
 
-### Modes (V1-port 2026-05-18)
+### Modes (V1-port)
 - `GET /api/modes` — list of 11 thinking modes (scout · horizon · vector
   · builder · pipeline · cascade · scales · race · fan · tournament ·
   dispute) with args_schema + examples
@@ -803,7 +798,7 @@ Bubble timeline. User+baddle from `/api/chat-history`, autonomous emissions from
 - `GET /api/goals` · `POST /api/goals` · `GET /api/goals/stats`
 - `POST /api/goals/<id>/complete` · `POST /api/goals/<id>/miss`
 
-### Tasks (V1 goal/task port — 2026-05-19)
+### Tasks (V1 goal/task port)
 - `GET /api/tasks` · `POST /api/tasks` · `GET /api/tasks/<id>` ·
   `GET /api/tasks/stats`
 - Lifecycle: `POST /api/tasks/<id>/{schedule,start,stop,touch,complete,

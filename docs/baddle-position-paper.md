@@ -281,20 +281,17 @@ so that a *behavioral* measurement — not an inspection of the knobs — could 
   reducible* novelty and is indifferent both to the already-known and to pure (aleatoric)
   noise. *Refuted if* a matured substrate keeps dopaminergically rewarding — or treating as
   satiating — an unstructured noise stream.
-  - *History (probe 2026-06-02):* this was once unsupported — `novelty` is distance-to-nearest-
-    memory (*familiarity*, not *learnability*), so a genuinely-novel meaningful input and a noise
-    string sit equally far and the Wundt gate suppressed *both* as "too alien". A live test
-    confirmed it: the substrate ran a full deep-think on a random string and persisted ten
-    confident "knowledge" nodes (the LLM confabulated structure; nothing flagged it).
-  - *Resolution (implemented 2026-06-02):* discrimination now rides a **structure term**
-    orthogonal to distance. `novelty` only says "new"; **form-typicality** — the log-probability
-    of the input's character transitions under the substrate's OWN self-grown co-occurrence model
-    (`core/char_encoder.typicality`) — says "new yet *structured*, not key-mash". DA reward =
-    `information_gain × form_learnability`, so a maximally-novel noise string (transitions an
-    extreme low-outlier under the learned corpus) pays no dopamine and never satiates. Human-like
-    by construction: a familiar *form* lands at once; an unread word/domain doesn't land on first
-    contact (low immediate reward) but *warms up* as the corpus teaches the model (the cutoff is
-    substrate-relative — mean−Kσ — so tolerance widens with experience); key-mash never lands.
+  - The discrimination rides a **structure term** orthogonal to distance. `novelty` only says
+    "new" — it is distance-to-nearest-memory (*familiarity*, not *learnability*), so a
+    genuinely-novel meaningful input and a noise string sit equally far. **Form-typicality** —
+    the log-probability of the input's character transitions under the substrate's OWN
+    self-grown co-occurrence model (`core/char_encoder.typicality`) — says "new yet
+    *structured*, not key-mash". DA reward = `information_gain × form_learnability`, so a
+    maximally-novel noise string (transitions an extreme low-outlier under the learned corpus)
+    pays no dopamine and never satiates. Human-like by construction: a familiar *form* lands at
+    once; an unread word/domain doesn't land on first contact (low immediate reward) but *warms
+    up* as the corpus teaches the model (the cutoff is substrate-relative — mean−Kσ — so
+    tolerance widens with experience); key-mash never lands.
     ⊙ Honest boundary: the axis is *form fluency*, so it can't finely split rare-but-real
     vocabulary in an unread domain from mild structured gibberish — both read as "alien form, not
     yet learnable" (exactly §3.3's "foreign topics stay blurry until experienced"). Extreme noise

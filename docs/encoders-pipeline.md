@@ -35,7 +35,7 @@ backends, same `encode` / `encode_batch` / `to_graph_node` / `model_name` surfac
   Needs an HF model download; the original path. Kept for offline / test
   determinism.
 - **CharTextEncoder** — `char_encoder` behind the semantic surface
-  (self-contained, no external NN; form not meaning — the drop-ST experiment).
+  (self-contained, no external NN; form not meaning — the no-sentence-transformer path).
 
 ### Influence — what the semantic backend choice shapes
 
@@ -71,7 +71,7 @@ char is the substrate's own, self-grown sense of language — its home is the wa
 what you want. The semantic embedder is an external meaning model for topical
 recall, where char-level granularity is not enough. Keep both, each in its job.
 
-## «Wave memory for text» — what's native, what's perceived (seam, named 2026-05-25)
+## «Wave memory for text» — what's native, what's perceived (the seam)
 
 The embedder is a **perception organ**, not the memory. It transduces text → meaning-phases,
 exactly as the audio / HRV / char adapters transduce their signals into the substrate's phase
@@ -87,7 +87,7 @@ text-meaning, and it's unbuilt). **Name it precisely:** not «the substrate's ow
 MEANING», but «the substrate's resonant memory, *addressed by* perceived meaning». The wave is
 ours; the meaning of text is perceived — like sound or a heartbeat.
 
-**Measured (2026-05-25) — the wave channel adds nothing over cosine FOR TEXT.** On an ingested
+**Measured — the wave channel adds nothing over cosine FOR TEXT.** On an ingested
 corpus, `_wave_resonance_lines` (circular_similarity on the 8-d phase projection) and
 `graph.retrieve_similar` (cosine on the full embedding) returned the SAME top result on 4/4
 queries — but that was COARSE (4 far-apart topics, trivially separable even in 8-d). Both run in
@@ -100,7 +100,7 @@ topic signal (≈10× above chance) but loses the embedder's FINE structure (mag
 random 384/768→8 projection — Johnson-Lindenstrauss only preserves ~tens of points at 8-d). It's a
 cheap coarse topical hash, not a victory; the full-dim cosine RAG does the real text retrieval.
 
-**Conversely (measured 2026-05-25) — on NON-text phases the wave path does what cosine CANNOT:**
+**Conversely (measured) — on NON-text phases the wave path does what cosine CANNOT:**
 (1) those snapshots carry NO embedding → cosine is structurally N/A; phase_memory is the only
 recall. (2) `circular_similarity` recalls by RHYTHM on pure phases (query noisy «calm@morning» →
 calm@morning 0.998 · aroused@morning 0.39 · calm@evening 0.02 — no embedder anywhere). (3)
@@ -116,28 +116,28 @@ embedder's meaning, honestly named.
 
 ## Phonemic cortical channel — text + audio through one cochlear path
 
-_Session 2026-05-26: the substrate's cortical-input wave for both text and microphone
-audio flows through ONE function — text is synthesised as pseudo-audio, then both pass
-the same cochlear bank; the substrate's own voice synthesises through the same formant
-pipeline. This is the reference for the why, the wiring, and the numbers. (Merged from
-the former `text-phoneme-channel.md`.)_
+_The substrate's cortical-input wave for both text and microphone audio flows through
+ONE function — text is synthesised as pseudo-audio, then both pass the same cochlear
+bank; the substrate's own voice synthesises through the same formant pipeline. This is
+the reference for the why, the wiring, and the numbers._
 
-### Why we did this
+### Why phonology
 
-`PhaseTextAdapter` (V2 baseline) projected the embedder's 768-d vector through
-QR-orthonormal projection + tanh → 8 phases for the cortical text slot. We
-[measured](#measurements) on a probe set that this 8-d projection was:
+A direct projection of the embedder's 768-d vector through QR-orthonormal
+projection + tanh → 8 phases for the cortical text slot (the shape
+`PhaseTextAdapter` produces) [measures](#measurements) on a probe set as:
 
 - **A coarse topic-hash** of the embedder, not a semantic compression
   (full-cosine RAG NN agreement vs the projection ≈ 10–20 %, not 70 %+).
 - **A different geometry from audio.** Embedder cosine and phoneme edit
-  distance are orthogonal (corr ≈ +0.03). Text and microphone audio fed
-  cortex through different spaces, with the substrate having no shared
+  distance are orthogonal (corr ≈ +0.03). Routing text and microphone audio
+  to cortex through different spaces leaves the substrate with no shared
   function for «what did I just perceive».
 
 The substrate's prime directive is one resonator. Two perception channels in
-incompatible spaces breaks that. Phonology — the level where human reading and
-hearing meet (VWFA → phonological loop) — gave us a candidate shared space.
+incompatible spaces break that. Phonology — the level where human reading and
+hearing meet (VWFA → phonological loop) — is the shared space: text and audio
+both reduce to one cochlear representation.
 
 ### The path
 
@@ -169,7 +169,7 @@ audio/wav over `POST /api/voice/say`. One function in both directions.
 ### Slot layout
 
 `CorticalResonator` exposes 24 input channels + 3 time channels = 27 total
-phases the resonator consumes each tick. The post-switch layout:
+phases the resonator consumes each tick. The layout:
 
 | Range     | Purpose         | Adapter                                       |
 |-----------|-----------------|-----------------------------------------------|
@@ -177,8 +177,10 @@ phases the resonator consumes each tick. The post-switch layout:
 | `[21, 24)`| body broadcast  | `body[0..3]` (breath/hr/typing) → cortex      |
 | `[24, 27)`| time            | `TimeWaves.phases()` (circadian/ultradian/infradian) |
 
-Replaces the V2 split `[0,8) text + [8,11) HRV + [11,19) audio` — embedder was
-losing 99 % of its 768-d into 8 projected phases, and HRV reserved-but-empty.
+One phonemic block carries both text and audio. A split that gave text its own
+projected slot (e.g. `[0,8) text + [8,11) HRV + [11,19) audio`) would lose
+≈ 99 % of the embedder's 768-d into 8 projected phases and reserve HRV channels
+that sit empty — this layout avoids both.
 
 `PHONEMIC_DIM = 21` is centralised in `adapters/phase_text_phonemic.py`. The
 body-broadcast slot reserves 3 channels so cortex still PERCEIVES the body
@@ -201,47 +203,45 @@ body-broadcast slot reserves 3 channels so cortex still PERCEIVES the body
 - `PhoneticTextAdapter.encode(text)` — text → IPA → pseudo-audio → cochlear → 21 phases. Bounded FIFO cache (256 entries) for repeats. Empty / failed → zeros (silent channel).
 
 **Runtime wiring** — `api/runtime.py`:
-- `_cortical_text_adapter = PhoneticTextAdapter(21)` (replaces the 8-d projection)
-- `_cortical_audio_adapter = CochlearPhaseAdapter(21)` (replaces `AudioPhaseAdapter(8)`)
+- `_cortical_text_adapter = PhoneticTextAdapter(21)`
+- `_cortical_audio_adapter = CochlearPhaseAdapter(21)`
 - `CORTICAL_PHONEMIC_SLOTS = (0, 21)`, `CORTICAL_BODY_SLOTS = (21, 24)`
-- `feed_audio()` writes microphone into phonemic slots; no more body blend (body stays strictly physiology; audio influence on body is emergent through cortical-coherence ↔ body coupling K, not direct phase mixing).
+- `feed_audio()` writes microphone into phonemic slots; no body blend (body stays strictly physiology; audio influence on body is emergent through cortical-coherence ↔ body coupling K, not direct phase mixing).
 - `feed_live_text()` does NOT write to cortical channels — substrate hears messages on commit as one event, the way ears do; typing_phase → body[2] still carries presence + cadence (identity channel intact).
 
 **Endpoints** — `api/app.py`:
 - `POST /api/sensor/audio` — microphone waveform → cochlear → cortex.
 - `POST /api/voice/say` — text → formant synth → WAV stream (substrate speaks).
 
-### What this leaves untouched
+### What stays separate from the cortical channel
 
 - **Episodic memory.** `PhaseTextAdapter(n_phases=64)` + `_felt_stamp` →
-  `phase_memory` snapshots in `process/chat.py` and `process/llm_gateway.py`
-  are unchanged. State-bound recall («что чувствовал тогда») works as in
-  todo-28. This is the substrate's hippocampus-analog, separate from cortical
-  input.
-- **Embedder RAG.** Nomic 768-d via `APIEmbedder` continues to drive cosine
+  `phase_memory` snapshots in `process/chat.py` and `process/llm_gateway.py`.
+  State-bound recall («что чувствовал тогда») is the substrate's
+  hippocampus-analog, separate from cortical input.
+- **Embedder RAG.** Nomic 768-d via `APIEmbedder` drives cosine
   recall on graph nodes (`process/llm_gateway.py`, graph search). Embedder
   lives outside substrate's cortical wave — different memory, different
   geometry, different role.
 - **Typing cadence.** `adapters/typing_phase.py` → `body[2]` from
   `/api/sensor/keystroke` events is the identity channel. Live typing
-  (`feed_live_text`) marks presence + activity but no longer paints cortical
+  (`feed_live_text`) marks presence + activity but does not paint cortical
   channels — substrate hears the message on Enter, not letter-by-letter.
 
-### What changed in semantics (active inference geometry)
+### Active inference geometry
 
-Anything that compared text phases against a running expectation got a width
-upgrade:
+Everything that compares text phases against a running expectation works at the
+phonemic width:
 
-- `_input_expectation`, `_context_expectation`: shape `(8,)` → `(21,)`.
-  Initialised None, re-seed from the first commit (clean-break — old bundles
-  with `(8,)` expectations hydrate to None, by design).
-- `_record_input_surprise` / `precision_weighted_surprise` / chem perturb —
-  shape-generic, unchanged.
-- `process/analogy.find_tuning_forks` — dropped the 8-d phase portrait (the
-  adapter no longer projects embeddings). Now scores tuning forks by
-  embedder cosine normalised к [0, 1]. «Camertone» is a semantic analogy;
-  cosine on the 768-d embedding is a more honest signal than the prior 8-d
-  projection ever was.
+- `_input_expectation`, `_context_expectation`: shape `(21,)`. Initialised None,
+  re-seeded from the first commit (old bundles carrying `(8,)` expectations
+  hydrate to None, by design).
+- `_record_input_surprise` / `precision_weighted_surprise` / chem perturb are
+  shape-generic.
+- `process/analogy.find_tuning_forks` carries no phase portrait (the adapter does
+  not project embeddings). It scores tuning forks by embedder cosine normalised
+  к [0, 1]. «Camertone» is a semantic analogy; cosine on the 768-d embedding is
+  the honest signal for it.
 
 ### Measurements
 
@@ -267,7 +267,7 @@ Correlations across all pairs:
 | env (envelope-only) |     +0.542  |             −0.395 |
 | complex (env × φ)   |     +0.474  |             −0.378 |
 
-Cochlear 21d tracks phoneme geometry tighter than the old 8d ever did
+Cochlear 21d tracks phoneme geometry tighter than the 8-d projection
 (+0.533 vs +0.507) AND is cleanly orthogonal to embedder cosine (≈ 0 — they
 carry independent information).
 
@@ -275,7 +275,7 @@ carry independent information).
 кот~код and плод~плот both hit ~zero — substrate hears them as the same
 sound. The embedder doesn't (sem distance 0.48–0.63 — different words).
 
-**Live verification** (Preview :5055, wave_only chat probes):
+**Live verification** (wave_only chat probes):
 
 | Probe                                | surprise |
 |--------------------------------------|---------:|
@@ -286,7 +286,7 @@ sound. The embedder doesn't (sem distance 0.48–0.63 — different words).
 | «абракадабра кошмар чудовище»        |    0.083 |
 
 Active inference geometry distinguishes familiar from unfamiliar form,
-8× wider dynamic range than the 8-d projection produced.
+with 8× the dynamic range of the 8-d projection.
 
 ### Known limits
 
@@ -316,6 +316,5 @@ close while «кот~философия» are not. Embedder handles this via RAG
 **Sub-phoneme details.** Pseudo-audio synth is coarse: voiced glottal
 source × 3 formants + noise/burst for non-voiced. No coarticulation
 modelling (formant trajectories slide linearly between phonemes via the
-crossfade, not via gestural overlap). Igor's listening test on early
-WAVs: «похоже, мозг распознал большинство» — good enough for substrate
-to discriminate forms, not natural prosody.
+crossfade, not via gestural overlap). Good enough for the substrate to
+discriminate forms, not to render natural prosody.
