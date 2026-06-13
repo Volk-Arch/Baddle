@@ -720,9 +720,11 @@ async function loadChatThread() {
         if (it.ts > lastSeen) { cls.push('is-new'); newEmissionCount++; }
       }
       const age = _formatEmissionAge(it.ts);
-      // Per-reply «объясни иначе» — substrate re-explains via the user's own
-      // known nodes (tuning fork). Delegated click handler below.
-      const analogyBtn = it.role === 'baddle'
+      // «объясни иначе» on EVERY substrate card (chat replies + emissions
+      // scout/pump/idea/камертон), not just chat replies — re-explains the
+      // card via the user's own known nodes (tuning fork). User cards excluded
+      // (their words need no re-explaining). Delegated click handler below.
+      const analogyBtn = it.role !== 'user'
         ? `<button class="bubble-analogy bubble-action" type="button" title="объясни иначе — через то, что я уже знаю">иначе</button>`
         : '';
       // Card-as-branch-point — reply FROM this card → a branch in the graph.
