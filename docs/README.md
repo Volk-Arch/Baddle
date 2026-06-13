@@ -28,6 +28,9 @@ Baddle — непрерывно **живущий** вычислительный 
   поле, конус-резонатор, прогностическая ошибка = разность фаз, ВНС-несущая,
   нейрохимия-параметры) · **[wave-paradigm.md](wave-paradigm.md)** ·
   **[wave-engine.md](wave-engine.md)** — companion-парадигма + wave-движок.
+- **[consciousness-spectrum.md](consciousness-spectrum.md)** — сознание как спектр
+  компонентов (arousal → autonoetic → мета): кто их имеет (человек / животные /
+  растения) и где в нём Baddle (структурно vs вербально + gaps).
 
 ## Теория (FEP / диффузия)
 
