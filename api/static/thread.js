@@ -96,6 +96,25 @@ if (chatThreadEl) {
       contextLabel: 'Перефразирую ответ — оставь опору пустой (подберу сам) или впиши свою тему',
     });
   });
+  // 👍/👎 — steer the node's Beta belief (like → α, dislike → β). One stance
+  // per card: clicking the opposite un-votes the first.
+  chatThreadEl.addEventListener('click', async (e) => {
+    const btn = e.target.closest('.bubble-like, .bubble-dislike');
+    if (!btn) return;
+    const nodeId = btn.getAttribute('data-node-id');
+    if (nodeId == null) return;
+    const vote = btn.classList.contains('bubble-like') ? 1 : -1;
+    btn.classList.add('is-voted');
+    const sib = btn.parentElement && btn.parentElement.querySelector(
+      vote > 0 ? '.bubble-dislike' : '.bubble-like');
+    if (sib) sib.classList.remove('is-voted');
+    try {
+      await fetch('/api/node/feedback', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({node_id: Number(nodeId), vote}),
+      });
+    } catch (err) { /* best-effort */ }
+  });
   // Card-as-branch-point — «↳ продолжить» on a card → inline reply that
   // threads a chat turn FROM that node (a branched_from edge in the graph).
   chatThreadEl.addEventListener('click', (e) => {
@@ -752,9 +771,15 @@ async function loadChatThread() {
       const threadBtn = _inThread
         ? `<button class="bubble-thread bubble-action" type="button" data-node-id="${it.id}" title="открыть тред — ветвь графа">тред${_tn > 0 ? ' ' + _tn : ''}</button>`
         : '';
+      // 👍/👎 — direct the substrate toward your thinking: like raises the
+      // node's Beta belief, dislike sinks it (the node fades from grounding,
+      // analogy tuning-forks, and scout reuse — «помечена, перестаёт юзаться»).
+      const feedbackBtns = (it.id != null && it.role !== 'user')
+        ? `<button class="bubble-like bubble-action" type="button" data-node-id="${it.id}" title="ближе к твоему мышлению — усилить ноду">👍</button><button class="bubble-dislike bubble-action" type="button" data-node-id="${it.id}" title="не туда — приглушить ноду (реже в выводах / аналогиях / скауте)">👎</button>`
+        : '';
       // Footer-only action row: any non-empty buttons render as a footer
       // strip below the text. Header keeps meta + age inline.
-      const footerBtns = [analogyBtn, branchBtn, resonanceBtn, promptBtn, threadBtn].filter(Boolean).join('');
+      const footerBtns = [analogyBtn, branchBtn, resonanceBtn, promptBtn, threadBtn, feedbackBtns].filter(Boolean).join('');
       const footer = footerBtns
         ? `<div class="bubble-footer">${footerBtns}</div>` : '';
       return `<div class="${cls.join(' ')}">

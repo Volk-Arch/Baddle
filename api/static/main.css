@@ -1267,6 +1267,9 @@ h2 {
   background: rgba(99, 160, 245, 0.20);
   color: #e5edff;
 }
+/* like/dislike voted state — like raises the node's belief (green), dislike sinks it (rose) */
+.chat-thread .bubble-like.is-voted { background: rgba(74, 222, 128, 0.18); color: #4ade80; border-color: rgba(74, 222, 128, 0.40); }
+.chat-thread .bubble-dislike.is-voted { background: rgba(251, 113, 133, 0.18); color: #fb7185; border-color: rgba(251, 113, 133, 0.40); }
 
 /* «Как это работает» disclosure — chatfeed audit «покажите архитектуру» surface.
    Calm, readable, paradigm-clean explanation. */
