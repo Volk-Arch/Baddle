@@ -358,12 +358,46 @@ def p9_honest_self_report() -> None:
           f"rich «{rich_report['label_ru']}» == empty «{empty_report['label_ru']}»")
 
 
+# ── P10 — «что делал вчера» answered from lived PROCESS, not confabulated ─────
+# The dialogue's strongest move: a monotonous yesterday surfaces honestly (the
+# «ничего особенного — только был» moment), an eventful one recalls real acts, and
+# a named time-window filters by wall-clock. Refuted if an empty process-log
+# fabricates acts, OR «вчера» leaks today's acts (the lived/recency channel
+# collapsing into topic-RAG confabulation).
+def p10_lived_process() -> None:
+    section("P10 · «что делал вчера» from lived process, not confabulation")
+    from process.llm_gateway import _recent_process_lines
+    import datetime as _dt
+    rt = _fresh_runtime()
+    # 1. Empty process-log + «вчера» → nothing fabricated (the «только был» honesty).
+    empty = _recent_process_lines(rt, "что ты делал вчера?", limit=5)
+    vital("empty process-log fabricates nothing", len(empty) == 0, f"{len(empty)} lines")
+    # 2. A subject-act stamped yesterday surfaces for «вчера»; a today-stamped act
+    #    does NOT — the lived channel windows by wall-clock, not by topic.
+    now = _dt.datetime.now()
+    y_noon = (now - _dt.timedelta(days=1)).replace(
+        hour=12, minute=0, second=0, microsecond=0).timestamp()
+    rt.action_log.record(tick=1, ts=1.0, action="читал «paradigm»",
+                         subject="paradigm", wall_ts=y_noon)
+    rt.action_log.record(tick=2, ts=2.0, action="изучал «cone»",
+                         subject="cone", wall_ts=now.timestamp())
+    y = _recent_process_lines(rt, "что ты делал вчера?", limit=5)
+    vital("yesterday's act surfaces for «вчера»",
+          any("paradigm" in s for s in y), f"{y}")
+    vital("today's act excluded from «вчера» (wall-clock window)",
+          not any("cone" in s for s in y), f"{y}")
+    # 3. Recency (no time word) surfaces the recent lived acts — «чем ты занимался».
+    recent = _recent_process_lines(rt, "чем ты занимался?", limit=5)
+    vital("recency surfaces recent acts",
+          any("cone" in s for s in recent), f"{recent}")
+
+
 def main() -> None:
     print("substrate vitals — position-paper §7 as a live PASS/FAIL panel\n"
           + "=" * 70)
     for check in (p1_dark_room, p2_signal_vs_noise, p3_hub_reset, p4_tone_voice,
                   p5_agency, p6_depressive_basin, p7_self_relative, p8_episodic_time,
-                  p9_honest_self_report):
+                  p9_honest_self_report, p10_lived_process):
         try:
             check()
         except Exception as e:
