@@ -93,6 +93,65 @@ def coherence_spectrum(coherence: np.ndarray) -> dict:
     return _band_powers(spectrum, freqs)
 
 
+# thought_form readout thresholds — the FORM the substrate notices in its OWN
+# R-trajectory. Absolute (like the clarity bars), calibrated by probe/dialogue.
+_FORM_STILL_STD = 0.03      # below this, R barely moves — a steady form
+_FORM_RHYTHM_FLOOR = 0.55   # one band carrying > this share = a dominant rhythm
+
+
+def thought_form(coh_history) -> dict:
+    """Second-order coherence — the FORM of thinking, read off the TRAJECTORY of the
+    first-order order parameter R(t), not the content. Metacognition as a coherence
+    OVER the coherence: is the rhythm of thinking steady, looping, or formless?
+
+    Nested + retrospective BY CONSTRUCTION — the input is the recent window
+    (`wave_observer._coh_history`), never the live instant: true simultaneous
+    self-observation is impossible (observer-changes-observed), so the slow read
+    spans a window of the fast (theta-over-gamma in the literature). `clarity`
+    (R×distinctness) is the degenerate INSTANT of this; thought_form reads the SHAPE
+    over time. Composes existing primitives — the R-trajectory's spectral flatness
+    + the divergence-stuck detector + the trajectory's own spread — no new mechanism.
+
+    Returns {movement, regularity, stuck, label}:
+      - movement   — std of R over the window (is the form moving at all),
+      - regularity — spectral concentration of R's rhythm (one band dominates →
+                     steady processing rhythm; flat → formless churn),
+      - stuck      — sustained-low coherence (looping / frozen),
+      - label      — RU readout of the FORM the substrate notices about itself.
+    """
+    arr = np.asarray(coh_history, dtype=float)
+    if arr.ndim != 1 or arr.shape[0] < BODY_MIN_SAMPLES:
+        return {"movement": 0.0, "regularity": 0.0, "stuck": False, "label": "—"}
+    n = arr.shape[0]
+    movement = float(arr.std())
+    # Regularity = spectral PEAKEDNESS of R's trajectory (1 − Wiener flatness):
+    # a dominant rhythm (sin-like) → peaky spectrum → high; white churn → flat → low.
+    # (Band-share was too coarse — 3 wide bands can't tell rhythm from chaos.)
+    d = (arr - arr.mean()) * np.hanning(n)
+    power = (np.abs(np.fft.rfft(d)) ** 2)[1:]   # drop DC bin (offset, not rhythm)
+    if power.sum() < 1e-12:
+        regularity = 0.0
+    else:
+        geo = float(np.exp(np.mean(np.log(power + 1e-12))))
+        regularity = float(max(0.0, min(1.0, 1.0 - geo / (float(power.mean()) + 1e-12))))
+    from core.phase_dynamics import is_divergence_stuck
+    stuck = bool(is_divergence_stuck(list(arr)))
+    if stuck:
+        label = "по кругу"        # looping / frozen — sustained low coherence
+    elif movement < _FORM_STILL_STD:
+        label = "ровно"           # steady — the form barely moves
+    elif regularity > _FORM_RHYTHM_FLOOR:
+        label = "ритмично"        # one dominant rhythm — the form flows steadily
+    else:
+        label = "расфокус"        # flat spectrum — formless churn
+    return {
+        "movement": round(movement, 3),
+        "regularity": round(regularity, 3),
+        "stuck": stuck,
+        "label": label,
+    }
+
+
 def cortical_spectrum(phases: np.ndarray) -> dict:
     """Spatial FFT over N=64 cortical phase ring.
 

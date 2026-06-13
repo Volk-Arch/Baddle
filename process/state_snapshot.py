@@ -613,6 +613,18 @@ def _consciousness_stream(rt: "Runtime", ctx: dict) -> dict:
     coh = float(ctx.get("coh_R", 0.0))
     dist = float(ctx.get("dist", 0.0))
     clarity = round(coh * dist, 3)   # IIT clarity condition — see docstring
+    # FORM (second-order) — meta over the R-TRAJECTORY: is the thinking rhythmic,
+    # looping, or formless? `clarity` is the instant; this is the shape over time
+    # (the meta layer — a coherence over the coherence). Observable state, NOT
+    # narrated into the prompt (prompt-hygiene: state colours via sampling optics).
+    from core.phase_dynamics import kuramoto_order_parameter
+    from process.spectral import thought_form
+    # R-trajectory from the 200-deep body buffer (same source as _spectral_coherence),
+    # not wave_observer._coh_history (capped at 20 — too short for a spectrum).
+    _buf = list(getattr(rt, "_body_buffer", []) or [])
+    _coh_traj = ([kuramoto_order_parameter(np.asarray(r, dtype=float)) for r in _buf]
+                 if len(_buf) >= 2 else [])
+    form = thought_form(_coh_traj)
     window = 45.0  # real seconds (dt-fix made ts wall-clock)
     events = getattr(rt, "_emitted_events", None) or []
     spont = [e for e in events
@@ -621,6 +633,8 @@ def _consciousness_stream(rt: "Runtime", ctx: dict) -> dict:
     if not spont:
         return {"consciousness": {
             "intensity": 0.0, "focus": 0.0, "clarity": clarity,
+            "form": form["label"], "form_regularity": form["regularity"],
+            "stuck": form["stuck"],
             "active": False, "n": 0}}
     # A spontaneous recall can fire at most ~every 2s (the 10-tick check) → ≈22 per
     # 45s window at full flow. Rate normalised against that cadence → ~[0,1].
@@ -632,6 +646,8 @@ def _consciousness_stream(rt: "Runtime", ctx: dict) -> dict:
         "intensity": round(min(1.0, rate), 3),
         "focus": round(focus, 2),
         "clarity": clarity,
+        "form": form["label"], "form_regularity": form["regularity"],
+        "stuck": form["stuck"],
         "active": bool((now - last_ts) <= 6.0),
         "n": len(spont),
     }}
