@@ -18,8 +18,8 @@ Run:  python scripts/dialogue_regression.py
 Next session: run it after substrate / gateway / prompt changes and eyeball the
 voice. Refuted-by-eye if «кто ты» reads like a generic assistant, «вчера»
 fabricates a day with no lived process behind it, or the cone answer loses the
-DA-widens / 5HT-holds / NE-sharpens optics. The committed baseline lives in the
-dialogue Igor pasted (см. README § regression).
+DA-widens / 5HT-holds / NE-sharpens optics. The committed baseline + per-turn
+annotations live in `docs/voice-example.md`.
 """
 from __future__ import annotations
 
@@ -41,6 +41,9 @@ DIALOGUE = [
     "что ты такое?",
     "чем ты занимался в последнее время?",
     "что ты делал вчера?",
+    "что ты сейчас чувствуешь?",
+    "как устроена твоя память?",
+    "чего ты хочешь?",
     "что такое конус внимания?",
 ]
 
