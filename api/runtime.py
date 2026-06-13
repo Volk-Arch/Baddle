@@ -26,7 +26,8 @@ from core.projections import balance, named_state, posterior_confidence
 from core.soul import Substrate
 from core.state_metrics import HrvSurpriseTracker
 from core.wave_bridge import (
-    WaveBridge, query_action_graph, query_phase_memory, query_timewaves,
+    WaveBridge, query_action_graph, query_action_log, query_phase_memory,
+    query_timewaves,
 )
 from memory.graph import ActionGraph
 from process.llm_gateway import LLMConfig, LLMGateway
@@ -1652,6 +1653,14 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         # resonant_at_time.
         self.wave_bridge.register(
             "timewaves", query_timewaves(self.graph),
+        )
+        # action_log — past ACTIONS join the universal resonance: «я уже
+        # поступал так, когда чувствовал похоже» surfaces in find_resonant
+        # (analogy / DMN / chat), not only the prospective brake's private
+        # lookup. Same felt-7-d probe as graph; reuses query_similar's
+        # adaptive `mean + 2σ` threshold — no new resonance metric.
+        self.wave_bridge.register(
+            "action_log", query_action_log(self.action_log),
         )
 
     def _current_phase_signature(self) -> "np.ndarray":
