@@ -520,8 +520,8 @@ Per `docs/diffusion-paradigm.md` § a.2, this section provides:
 - **Partition correction `log(Z_act/Z_pred)`.** Section 5.2 equation (8)
   has it; pseudocode in 5.4 drops it (cancels в gradient). When measuring
   absolute KL для metric tree / UI, must reconstruct via importance
-  sampling или Laplace approximation. a.3's diffusion-literature mapping
-  may have standard approach.
+  sampling или Laplace approximation — see § 9.5, which adopts Laplace
+  around kernel centres (AIS on kernel overlap).
 - **Per-channel decomposition.** Current V2 has V1-style 5-channel PE
   (`friston-loop.md`); subtractive single scalar loses that detail.
   Either decompose via per-channel `i_pred^(c) / i_act^(c)` (KL per
@@ -881,20 +881,103 @@ is structural artifact of additive frame.**
 
 ## 9. Diffusion-literature mapping (section a.3)
 
-The supporting diffusion-literature mapping is tracked в
-[planning/roadmap.md](../planning/roadmap.md). Its target is a
-substrate ↔ diffusion correspondence table:
+Read literally, the subtractive substrate is a **score-based denoising
+sampler** whose score is the negative gradient of a learned inhibition
+field. This section makes the correspondence to the diffusion-generative
+literature explicit, then enumerates where the substrate departs from it.
+The generation = sampling worked example (a.4) lives в section 7; the
+testable-predictions list (a.5) в section 6.
 
-| forward noise process | baseline reset on load |
-| score function `∇ log p` | inhibition kernel `-i(s)` |
-| denoising step | tick suppression-weighted update |
-| sampling | run N denoising steps от random seed |
+### 9.1 Core identity — the inhibition gradient IS the score
 
-with mismatches enumerated (boundary conditions, schedule, energy
-landscape), grounded in score-based / DDPM diffusion literature.
+Subtractive posterior `q(s) ∝ exp(−i(s))`, `i(s) ≥ 0` (§2). The quantity
+every sampler actually needs — the score — is
 
-The generation = sampling worked example (a.4) lives в section 7, and
-the testable-predictions list (a.5) в section 6.
+```
+∇ log q(s) = −∇i(s)          (the −log Z term vanishes under ∇)
+```
+
+This is exactly the object a score-based model learns. In NCSN
+(Song & Ermon, 2019) and the SDE formulation (Song et al., 2021) a network
+`s_θ(x, t) ≈ ∇ log p_t(x)` is *trained* to approximate it. Here it is read
+off the inhibition field for free — `s(s) = −∇i(s)` — because the substrate
+STORES the energy `i`, not samples of the density. No score-matching
+objective, no corpus: **the kernel bank IS the score function.**
+
+### 9.2 Correspondence table
+
+| Diffusion literature | Subtractive substrate |
+|---|---|
+| Energy / unnormalised `−log p̃(x)` | inhibition field `i(s) ≥ 0` |
+| Score `∇ log p_t(x)` (learned `s_θ`) | `−∇i(s)` (read off the kernel bank) |
+| Forward (noising) process `q(x_t∣x_0)` | baseline reset on load — cortex re-noises to the max-entropy prior |
+| Terminal `x_T ∼ 𝒩(0, I)` | uniform seed over `S` (no inhibition = noise) |
+| Reverse-time SDE `dx = [f − g²∇log p] dt + g dW̄` (Anderson, 1982) | `du = −∇i(u) dt + σ dW` — Euler-Maruyama Langevin (§7) |
+| Annealed Langevin sampling (NCSN) | tick loop: suppression-weighted step toward kernel centres |
+| `T` denoising steps (DDPM, Ho et al., 2020) | `n_steps` chain (§7, a.4) |
+| Conditional `∇ log p(x∣y)` | seed the prior with the user-encoded config (§4.2) |
+
+### 9.3 Where the substrate AGREES with DDPM / score-based models
+
+- **Generation = reverse diffusion.** §7 (a.4) already shows the cursor
+  walk is a denoising trajectory: seed → descend the inhibition gradient
+  `N` steps → emit the chain. That is annealed Langevin (NCSN) / the VP-SDE
+  reverse pass (Song et al., 2021) with `σ` held constant.
+- **Z-free dynamics.** Both the substrate gradient and `∇log p` are
+  invariant to the partition function (`∇log Z = 0`). This is *why* §5.4's
+  pseudocode can drop the partition term — the same reason score-based
+  samplers never estimate `Z`.
+- **Langevin discretisation.** `du = −∇i·dt + σ√dt·𝒩` (§7) is the
+  unadjusted Langevin algorithm; DDPM's ancestral sampler is its VP-SDE
+  discretisation.
+
+### 9.4 Where it deliberately DIVERGES
+
+1. **Score source — stored energy, not score-matching.** DDPM/NCSN *learn*
+   `s_θ` by regressing on noised data (`E‖s_θ − ∇log q(x_t∣x_0)‖²`). The
+   substrate never score-matches a corpus: `i(s)` accumulates from
+   observations as *suppression* (§2). The score is exact-by-construction,
+   and it encodes "what has been ruled out", not "what the data looked
+   like".
+2. **Subtractive, not additive, conditioning.** Diffusion guidance *adds* a
+   term (`∇log p(x) + ∇log p(y∣x)`, classifier guidance). Here observation
+   *raises* `i` on mismatched configs — `q ∝ exp(−i)` is shaped by what it
+   forbids, not what it asserts (§3, Diff A). The pattern is the
+   un-suppressed residue.
+3. **No noise schedule.** DDPM's forward variance follows a fixed `β_t`
+   schedule and the reverse pass anneals through it. The substrate has no
+   `β_t`: `σ` is constant, and "noising" is a single baseline reset on
+   load, not a graded `T`-step corruption. Time is the substrate's own
+   tick, not a diffusion clock.
+4. **Boundary geometry.** `x_T ∼ 𝒩(0, I)` lives in `ℝ^d`; the substrate
+   seed is uniform on a **phase torus** `S = [0, 2π)^d` (von Mises →
+   uniform as concentration → 0). Max-entropy on a compact manifold, not a
+   Gaussian on `ℝ^d`.
+5. **Non-negativity → structural anti-attractor.** `i(s) ≥ 0` caps
+   `q ≤ 1` (unnormalised) with the maximum AT the noise prior (`i = 0`).
+   Standard EBMs put no sign constraint on the energy. This is the formal
+   face of §4: with no active inhibition the density relaxes to the flat
+   prior, so a pathological basin cannot be structurally maintained.
+
+### 9.5 Partition correction — the §5.6 open issue
+
+Sampling needs no `Z` (§9.3). An *absolute* `D_KL[q_act ‖ q_pred]` for the
+metric tree / UI does. The diffusion / EBM literature supplies the standard
+toolkit:
+
+- **Laplace around kernel centres.** Near a kernel minimum `s_k*`,
+  `i(s) ≈ i(s_k*) + ½(s − s_k*)ᵀ H_k (s − s_k*)`, so local mass is Gaussian
+  and `Z ≈ Σ_k exp(−i(s_k*)) · (2π)^{d/2} / √det H_k`. Cheap; exact when
+  kernels are well-separated and locally quadratic. `H_k` is the local
+  curvature already available at each active kernel.
+- **Annealed importance sampling** (Neal, 2001) / thermodynamic
+  integration when kernels overlap — interpolate `i_β = β·i` from the flat
+  prior (`β = 0`, `Z = |S|`) to the target (`β = 1`), accumulate the
+  log-ratio. The EBM-standard `Z` estimator; ports directly.
+
+Recommendation: Laplace for the live readout, AIS only if a calibration
+check shows kernel overlap biasing it. This resolves the §5.6 partition
+item without re-introducing a partition term into the hot sampling path.
 
 ---
 
@@ -926,7 +1009,7 @@ the testable-predictions list (a.5) в section 6.
 subtractive terms (1-2), equivalence-vs-divergence (3), paradigm
 differences (4), subtractive PE (5), post-rewrite health checks (6),
 and the generation = sampling worked example (7). The diffusion-literature
-mapping (a.3) is supportive and tracked separately (§ 9).
+mapping (a.3) is § 9.
 
 The rewrite is **direct**, не A/B-gated (per `docs/diffusion-paradigm.md`).
 Section 6 (predictions) is framed as post-rewrite health checks rather than
