@@ -55,13 +55,22 @@ _ASSISTANT_TELLS = (
 
 
 def _build_runtime():
-    """Mature substrate if a saved bundle exists (the real voice), else cold."""
+    """Load the RICHEST available substrate — the full-corpus self-scratch first,
+    so concepts like the attention cone keep their own optics. The bare
+    `baddle.json` default lacks the docs corpus, and «конус внимания» goes
+    generic-psychology on it (a false regression — the diagnosis that motivated
+    this). Order: BADDLE_DATA_PATH env → data/v2/_self_scratch.json (full corpus)
+    → default_data_path() → cold."""
+    import os
     from api.persistence_io import default_data_path
     from api.runtime import Runtime
-    dp = default_data_path()
-    if dp.exists():
-        print(f"# loading mature substrate: {dp}\n")
-        return Runtime(auto_load=True)
+    env = os.environ.get("BADDLE_DATA_PATH", "").strip()
+    corpus = os.path.join("data", "v2", "_self_scratch.json")
+    for dp in (env, corpus, str(default_data_path())):
+        if dp and os.path.exists(dp):
+            os.environ["BADDLE_DATA_PATH"] = dp  # Runtime(auto_load) reads it
+            print(f"# loading substrate: {dp}\n")
+            return Runtime(auto_load=True)
     print("# no saved substrate — running COLD (voice will be flatter)\n")
     return Runtime(auto_load=False)
 
