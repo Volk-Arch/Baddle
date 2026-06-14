@@ -512,13 +512,39 @@ def p14_current_focus() -> None:
     vital("stale winner → focus None (diffuse, not invented)", rt.current_focus() is None)
 
 
+# ── P15 — purposeful retrospection fires only when warranted ─────────────────
+# The narrative walk (self_narrative) is rare BY GATE: low valence (mood turned
+# backward) + enough distinct lived moments + cooldown. Refuted if it would fire in a
+# fine mood, on a thin log, or back-to-back. Gates checked before any LLM call.
+def p15_retrospection_gates() -> None:
+    section("P15 · retrospection gated on low valence + a lived log")
+    import time as _t
+
+    from process.introspection import maybe_retrospect
+    rt = _fresh_runtime()
+    rt._last_retrospect_wall_ts = 0.0
+    for s in ("a", "b", "c", "d", "e"):
+        rt._record_action(f"изучал «{s}»", subject=s)
+    rt.substrate.valence = 0.2                     # mood is fine
+    vital("good mood → no retrospection", maybe_retrospect(rt) is None)
+    rt.substrate.valence = -0.4                    # turned backward
+    rt.action_log.clear()
+    rt._record_action("изучал «one»", subject="one")
+    vital("too few lived moments → None", maybe_retrospect(rt) is None)
+    for s in ("a", "b", "c", "d", "e"):
+        rt._record_action(f"изучал «{s}»", subject=s)
+    rt._last_retrospect_wall_ts = _t.time()        # just retrospected
+    vital("cooldown active → None", maybe_retrospect(rt) is None)
+
+
 def main() -> None:
     print("substrate vitals — position-paper §7 as a live PASS/FAIL panel\n"
           + "=" * 70)
     for check in (p1_dark_room, p2_signal_vs_noise, p3_hub_reset, p4_tone_voice,
                   p5_agency, p6_depressive_basin, p7_self_relative, p8_episodic_time,
                   p9_honest_self_report, p10_lived_process, p11_thinking_form,
-                  p12_arrival_greeting, p13_felt_self_distance, p14_current_focus):
+                  p12_arrival_greeting, p13_felt_self_distance, p14_current_focus,
+                  p15_retrospection_gates):
         try:
             check()
         except Exception as e:

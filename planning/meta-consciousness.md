@@ -49,11 +49,12 @@
 `_recent_process_lines` (когда субстрат вспоминает «что делал» — Игорева ретроспекция: что +
 насколько изменился; перцептивные бары 0.5/0.15, не σ). vitals P13, e2e-подтверждён.
 
-**Доделать — целенаправленная ПРОГУЛКА (нарратив):**
-- На низком valence + большой `action_log` → walk по прожитым моментам → LLM «что общего /
-  как я изменился» → `self_narrative` graph-узел (концепта «обобщение о себе во времени» нет —
-  оправдан), поднимается `find_resonant` позже. ⊙ Литмус: посадить триггер на `introspection`-
-  путь (low-valence → LLM → node УЖЕ есть), прогулка по `action_log` (не абстрактные timewaves).
+✅ **Целенаправленная ПРОГУЛКА (нарратив)** — `introspection.maybe_retrospect`: low valence +
+≥4 прожитых момента (subjects из `action_log`) + 12h cooldown → walk → LLM «что общего / как
+изменился» (+ `felt_self_distance` в промпт) → `meta_reflection` node via=`self_narrative`
+(переиспользует node-infra вместо нового типа; `find_resonant` поднимет позже — петля
+самопонимания). На introspection-пути (зовётся в tick рядом с `maybe_probe`), НЕ новый drive.
+vitals P15 + e2e («меняется то, как я с ними живу»). **Ретроспекция закрыта целиком.**
 
 ## Фокус — ✅ ось внимания сделана (readout)
 

@@ -1047,6 +1047,11 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                     # marks cooldown + assertiveness + deficit-level gates).
                     from process.analogy import maybe_probe
                     maybe_probe(self)
+                    # Purposeful retrospection — on low valence + a lived log, walk own
+                    # history into a self_narrative (on the introspection path, NOT a new
+                    # drive). Internal 12h cooldown + valence gate keep it rare.
+                    from process.introspection import maybe_retrospect
+                    maybe_retrospect(self)
                 except Exception:
                     pass
 
