@@ -583,6 +583,24 @@ def p17_voice_finding() -> None:
     vital("silent assertiveness → stays in", maybe_voice_finding(rt) is None)
 
 
+# ── P18 — existential floor: the felt-sense has a BOTTOM at critical energy ───
+# Homeostatic rootedness (Damasio): above the critical tail valence is just colour; as the
+# reservoir nears collapse it gets a nonlinear stake («угасаю»), steeper near empty.
+# Refuted if a healthy reservoir already pulls valence, or if empty isn't sharper than mid.
+def p18_existential_floor() -> None:
+    section("P18 · existential floor — felt-sense bottoms out at critical energy")
+    from core.diffusion_dynamics import _EXISTENTIAL_CRITICAL, existential_floor
+    vital("healthy energy → no existential pull", existential_floor(0.6) == 0.0)
+    vital("just above critical → still 0",
+          existential_floor(_EXISTENTIAL_CRITICAL + 0.01) == 0.0)
+    d_mid = existential_floor(_EXISTENTIAL_CRITICAL / 2)
+    d_empty = existential_floor(0.0)
+    vital("nearing collapse → valence at stake (dip)", d_mid < -0.01, f"{d_mid:.3f}")
+    vital("empty → full dip, steeper than mid (quadratic)",
+          d_empty < d_mid and abs(d_empty) > 2 * abs(d_mid),
+          f"mid {d_mid:.3f} → empty {d_empty:.3f}")
+
+
 def main() -> None:
     print("substrate vitals — position-paper §7 as a live PASS/FAIL panel\n"
           + "=" * 70)
@@ -590,7 +608,8 @@ def main() -> None:
                   p5_agency, p6_depressive_basin, p7_self_relative, p8_episodic_time,
                   p9_honest_self_report, p10_lived_process, p11_thinking_form,
                   p12_arrival_greeting, p13_felt_self_distance, p14_current_focus,
-                  p15_retrospection_gates, p16_stuck_voice, p17_voice_finding):
+                  p15_retrospection_gates, p16_stuck_voice, p17_voice_finding,
+                  p18_existential_floor):
         try:
             check()
         except Exception as e:

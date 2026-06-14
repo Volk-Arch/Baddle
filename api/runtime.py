@@ -1503,6 +1503,11 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         try:
             mod = -GOAL_PRESSURE_GAIN * goal_pressure(self.graph, now_ts=_time.time())
             mod += understimulation_offset(self)
+            # Existential floor — at critically low energy a nonlinear «угасаю» dip
+            # (homeostatic rootedness, Damasio); it mobilises the recovery drive via the
+            # lowered valence, so the felt-sense has a real bottom, not just a colour.
+            from core.diffusion_dynamics import existential_floor
+            mod += existential_floor(float(getattr(self.substrate, "energy", 0.5)))
             self.substrate.valence_bias_modulation = mod
         except Exception:
             self.substrate.valence_bias_modulation = 0.0
