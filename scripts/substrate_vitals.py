@@ -510,6 +510,17 @@ def p14_current_focus() -> None:
           rt.current_focus() == "состояние")
     rt._focus_drive_ts = _t.time() - (rt._focus_hold_seconds + 1.0)
     vital("stale winner → focus None (diffuse, not invented)", rt.current_focus() is None)
+    # Meta-form + retrospection are objects of attention too (the biological ⚠ fix).
+    rt._last_retrospect_wall_ts = _t.time()
+    vital("active retrospection → focus = прошлое", rt.current_focus() == "прошлое")
+    rt._last_retrospect_wall_ts = 0.0
+    rng = np.random.default_rng(2)
+    rt._body_buffer.clear()
+    for _ in range(40):
+        rt._body_buffer.append([float(x) for x in rng.uniform(0, 2 * np.pi, 3)])
+    _f = rt.current_focus()
+    vital("significant form captures focus onto the process", _f in ("расфокус", "по кругу"),
+          str(_f))
 
 
 # ── P15 — purposeful retrospection fires only when warranted ─────────────────

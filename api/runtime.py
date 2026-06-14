@@ -1187,6 +1187,24 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             except Exception:
                 pass
 
+            # Meta → CONTROL — biologically honest closing of the monitor→regulate loop.
+            # «по кругу» already routes through converge_K above (it IS is_divergence_stuck);
+            # a sustained «расфокус» — the substrate NOTICING it's scattered (NOT low
+            # coherence) — adds a GENTLE converge nudge (собраться): the metacognitive
+            # readout now REGULATES the form, like prefrontal control acting on what it
+            # monitors, not just reading it. Soft (0.3×) + the SAME converge cooldown, so it
+            # never narrates or thrashes — honest-by-construction holds (it's chem/coupling,
+            # not a prompt instruction).
+            try:
+                if (self._thinking_form().get("label") == "расфокус"
+                        and (self.loop.ts - self._last_converge_ts)
+                        > self.converge_cooldown_seconds):
+                    self.substrate.phase_dynamics.converge_K(self.converge_K_gain * 0.3)
+                    self._last_converge_ts = self.loop.ts
+                    self._record_action("intervention:refocus")
+            except Exception:
+                pass
+
             # Layer 3 active disruption retired в c.6 — subtractive paradigm
             # makes attractor structurally hard к form (state denoises к
             # baseline + inhibition gradients repel from kernel-rich regions).
@@ -1840,6 +1858,22 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         import time as _time
         if self._user_present():
             return "собеседник"
+        # Meta-form capture — a SIGNIFICANT thinking-form pulls awareness onto the PROCESS
+        # itself (по кругу = «застрял на том, КАК думаю»; расфокус = рассеян). The metacog
+        # rung IS an object of attention, not only the drive-competition winner.
+        try:
+            _form = self._thinking_form()
+            if _form.get("stuck"):
+                return "по кругу"
+            if _form.get("label") == "расфокус":
+                return "расфокус"
+        except Exception:
+            pass
+        # Active retrospection — the substrate is looking back at itself (introspection
+        # path, off the drive competition) → attention on the past.
+        if (_time.time() - float(getattr(self, "_last_retrospect_wall_ts", 0.0))
+                < float(self._focus_hold_seconds)):
+            return "прошлое"
         # Drive name → the object it attends to (Igor's «о чём я сейчас»).
         labels = {
             "scout": "новое", "idea_pool": "идеи", "wave_search": "мысль",
