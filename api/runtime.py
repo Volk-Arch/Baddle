@@ -1679,6 +1679,29 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         """
         return self._state_phase_signature()
 
+    def _thinking_form(self) -> dict:
+        """Metacognitive readout over the body R-trajectory — the FORM of thinking
+        (`thought_form`: ритмично / по кругу / расфокус / ровно) PLUS `shift`, the
+        delayed self-distance (how much the wave just diverged from its own recent
+        self — the lowest rung of the self-comparison ladder). ONE source for the
+        consciousness marker (`state_snapshot`) and the recall form-tag
+        (`llm_gateway`), so the form the substrate SHOWS in its reply is the same
+        form it observes. Pure readout — no state, silent (label «—») on a cold
+        buffer."""
+        import numpy as np
+        from core.phase_dynamics import kuramoto_order_parameter
+        from process.spectral import _META_DEPTH_TICKS, self_distance, thought_form
+        buf = list(getattr(self, "_body_buffer", []) or [])
+        # R-trajectory from the 200-deep body buffer (same source as _spectral_coherence),
+        # not wave_observer._coh_history (capped at 20 — too short for a spectrum).
+        coh_traj = ([kuramoto_order_parameter(np.asarray(r, dtype=float)) for r in buf]
+                    if len(buf) >= 2 else [])
+        form = thought_form(coh_traj)
+        # shift reads the PHASE buffer (patterns), not the scalar R-trajectory: the
+        # collective dynamics now vs `_META_DEPTH_TICKS` ago.
+        form["shift"] = round(self_distance(buf, _META_DEPTH_TICKS), 3)
+        return form
+
     def _record_action(self, action: str, subject: str = "") -> "ActionLogEntry | None":
         """Log one significant-tick action к the episodic ActionLog, returning
         the entry so a later outcome can be backfilled onto it (the agency

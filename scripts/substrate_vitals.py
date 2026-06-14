@@ -392,12 +392,49 @@ def p10_lived_process() -> None:
           any("cone" in s for s in recent), f"{recent}")
 
 
+# ── P11 — metacognition reads the FORM + self-distance of the wave ───────────
+# thought_form is a SECOND coherence over R(t): refuted if it can't tell a steady
+# rhythm from churn / looping / stillness. self_distance is delayed self-comparison
+# (the ladder's body rung): refuted if a wave flowing-unchanged scores like one that
+# diverged from itself. Both deterministic over synthetic trajectories.
+def p11_thinking_form() -> None:
+    section("P11 · metacognition reads the FORM + self-distance of the wave")
+    from process.spectral import self_distance, thought_form
+    n = 64
+    rng = np.random.default_rng(0)
+    t = np.linspace(0, 8 * np.pi, n)
+    rhythmic = thought_form(0.6 + 0.2 * np.sin(t))            # one dominant rhythm
+    formless = thought_form(0.6 + 0.2 * rng.standard_normal(n))  # white churn
+    looping = thought_form(np.full(n, 0.1))                  # sustained-low = stuck
+    steady = thought_form(np.full(n, 0.9) + 1e-4 * rng.standard_normal(n))  # barely moves
+    vital("rhythm in R reads «ритмично»", rhythmic["label"] == "ритмично",
+          f'{rhythmic["label"]}, reg={rhythmic["regularity"]}')
+    vital("white churn reads «расфокус»", formless["label"] == "расфокус",
+          f'{formless["label"]}, reg={formless["regularity"]}')
+    vital("sustained-low reads «по кругу»", looping["label"] == "по кругу",
+          f'{looping["label"]}, stuck={looping["stuck"]}')
+    vital("near-constant reads «ровно»", steady["label"] == "ровно",
+          f'{steady["label"]}, mvt={steady["movement"]}')
+    # self_distance over phase buffers (body[3]-like). A wave advancing TOGETHER (every
+    # oscillator +Δ) stays self-similar; a decohered tail diverges from its past self.
+    base = rng.uniform(0, 2 * np.pi, 3)
+    flowing = [list((base + 0.15 * k) % (2 * np.pi)) for k in range(20)]   # locked drift
+    jolted = ([list(base) for _ in range(15)]
+              + [list(rng.uniform(0, 2 * np.pi, 3)) for _ in range(5)])    # decohered tail
+    d_flow = self_distance(flowing, 10)
+    d_jolt = self_distance(jolted, 10)
+    vital("wave flowing unchanged → low self-distance", d_flow < 0.1, f"{d_flow:.3f}")
+    vital("wave diverged from itself → high self-distance", d_jolt > d_flow + 0.2,
+          f"flow {d_flow:.3f} → jolt {d_jolt:.3f}")
+    vital("cold buffer can't look back → 0.0", self_distance(flowing[:5], 10) == 0.0)
+
+
 def main() -> None:
     print("substrate vitals — position-paper §7 as a live PASS/FAIL panel\n"
           + "=" * 70)
     for check in (p1_dark_room, p2_signal_vs_noise, p3_hub_reset, p4_tone_voice,
                   p5_agency, p6_depressive_basin, p7_self_relative, p8_episodic_time,
-                  p9_honest_self_report, p10_lived_process):
+                  p9_honest_self_report, p10_lived_process, p11_thinking_form):
         try:
             check()
         except Exception as e:

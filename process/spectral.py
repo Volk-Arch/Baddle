@@ -98,6 +98,14 @@ def coherence_spectrum(coherence: np.ndarray) -> dict:
 _FORM_STILL_STD = 0.03      # below this, R barely moves — a steady form
 _FORM_RHYTHM_FLOOR = 0.55   # one band carrying > this share = a dominant rhythm
 
+# Metacognition DEPTH — how many samples back the wave compares to itself (the
+# lowest rung of the self-distance ladder). The WINDOW is the «глубина»: a wider lag
+# accumulates more drift, so it catches larger / slower shifts (more to self-reason
+# about); a narrow one flags only abrupt jolts (shallow, cat-like meta). Counted in
+# body ticks, NOT the raw 200 ms tick — adjacent ticks barely decorrelate under
+# denoising, so the «moment» rung looks back ~2 s of dynamics, not one frame.
+_META_DEPTH_TICKS = 10      # ~2 s @ 5 Hz — the body rung of self-comparison
+
 
 def thought_form(coh_history) -> dict:
     """Second-order coherence — the FORM of thinking, read off the TRAJECTORY of the
@@ -150,6 +158,34 @@ def thought_form(coh_history) -> dict:
         "stuck": stuck,
         "label": label,
     }
+
+
+def self_distance(buffer, window: int) -> float:
+    """Delayed self-comparison — the wave NOW vs the substrate's OWN wave `window`
+    samples ago: `1 − circular_similarity(latest, latest−window)`.
+
+    `circular_similarity` is the Kuramoto order parameter of the phase DIFFERENCE, so
+    this reads ≈0 when the collective dynamics flowed unchanged (every oscillator
+    advanced TOGETHER — the difference vector stays locked → «ровно течёт») and rises
+    toward 1 when the form diverged from itself across the lag (the oscillators
+    decohered → «что-то сильное произошло»). Self-referential active inference:
+    prediction = the substrate's own wave delayed by W, observation = the wave now.
+
+    `window` IS the DEPTH of metacognition. Buffer-agnostic BY CONSTRUCTION — the SAME
+    readout runs over the body buffer (a moment), the chem trajectory (minutes), or
+    dated episodes (a year): one ladder of self-comparison, the lower rungs reading
+    FORM, the upper rungs reading how far the felt-self has drifted from its past.
+
+    0.0 when the buffer can't look `window` back (cold start) or the shapes mismatch.
+    """
+    if window < 1 or len(buffer) <= window:
+        return 0.0
+    from core.phase_memory import circular_similarity
+    now = np.asarray(buffer[-1], dtype=float)
+    past = np.asarray(buffer[-1 - window], dtype=float)
+    if now.shape != past.shape or now.size == 0:
+        return 0.0
+    return float(1.0 - circular_similarity(now, past))
 
 
 def cortical_spectrum(phases: np.ndarray) -> dict:

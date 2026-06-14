@@ -417,6 +417,10 @@ _MARKER_LEGEND_RU: tuple[tuple[tuple[str, ...], str], ...] = (
     (("по ощущению давно", "будто недавно"),
      "«по ощущению давно / будто недавно» = felt-дистанция по плотности событий, "
      "не по часам (пусть окрасит, как ты ссылаешься на время)"),
+    (("размышляю",),
+     "«размышляю · …» = ты ЗАМЕТИЛ форму своего мышления (по кругу = крутишься "
+     "на одном месте; расфокус = мысль рассеяна) — это твоё САМО-наблюдение, не "
+     "тема разговора; пусть окрасит ответ, не проговаривай вслух"),
 )
 _MARKER_LEGEND_EN: tuple[tuple[tuple[str, ...], str], ...] = (
     (("прочитал",),
@@ -437,6 +441,10 @@ _MARKER_LEGEND_EN: tuple[tuple[tuple[str, ...], str], ...] = (
     (("по ощущению давно", "будто недавно"),
      "«по ощущению давно / будто недавно» = felt distance by event-density, "
      "not the clock (let it colour how you refer to the time)"),
+    (("thinking",),
+     "«thinking · …» = you NOTICED the form of your own thinking (looping = "
+     "circling one spot; scattered = unfocused) — your SELF-observation, not the "
+     "topic; let it colour the reply, don't say it aloud"),
 )
 
 
@@ -867,6 +875,26 @@ class LLMGateway:
             except Exception:
                 pass
 
+        # Metacognitive form-tag — the substrate NOTICING its own thinking-form,
+        # surfaced as a provenance-style note. SILENT on the neutral form
+        # (ровно / ритмично = norm); marks only the SIGNIFICANT form
+        # (по кругу / расфокус) — substrate-relative, like a provenance tag staying
+        # quiet when there's nothing to say. Programmatic from thought_form.label,
+        # NOT narrated prose and NOT sampling optics: the substrate MARKS its own
+        # form, it doesn't unconsciously modulate or describe it (Igor 2026-06-14).
+        form_context = ""
+        if runtime is not None and not suppress_state_prefix:
+            try:
+                _flabel = runtime._thinking_form().get("label", "—")
+                if _flabel == "по кругу":
+                    form_context = ("\n\n[размышляю · по кругу]" if lang == "ru"
+                                    else "\n\n[thinking · looping]")
+                elif _flabel == "расфокус":
+                    form_context = ("\n\n[размышляю · расфокус]" if lang == "ru"
+                                    else "\n\n[thinking · scattered]")
+            except Exception:
+                form_context = ""
+
         # Self-knowledge channel — computed BEFORE the RAG so the RAG can DEDUP against it:
         # «кто ты» pulls «what you read about yourself» (self_physics, anchored on the
         # self-concept). This is the DEDICATED self-physics path on a self-referential query;
@@ -1143,7 +1171,7 @@ class LLMGateway:
             base = system_prompt_base or ""
             system = f"{directive}{base}".strip()
         else:
-            blocks = f"{self_context}{felt_cue}{wave_context}{rag_context}{process_context}"
+            blocks = f"{self_context}{felt_cue}{wave_context}{rag_context}{process_context}{form_context}"
             # ONE service note covers every bracketed block — the per-block
             # «не пиши эту строку» tails were saying it six times. The marker
             # legend rides here too, DYNAMIC over ALL blocks (wave/state/RAG
