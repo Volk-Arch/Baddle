@@ -838,6 +838,16 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             return False
         return (_t.time() - float(self._last_user_activity_ts)) < float(w)
 
+    def _other_present(self, window: float | None = None) -> bool:
+        """True if a non-user presence was marked within the window (mark_other_present
+        — the «не я рядом» toggle). Drives a DIFFERENT, polite-distance tone in the
+        reply: the substrate doesn't know this person (it knows its OWN — «not mine»)."""
+        import time as _t
+        w = self._user_present_window_seconds if window is None else window
+        if w <= 0:
+            return False
+        return (_t.time() - float(self._other_present_ts)) < float(w)
+
     def consume_streaming(self, n_steps: int = 1) -> int:
         """V1-style streaming advance — lightweight (без Langevin/DMN/LLM).
 

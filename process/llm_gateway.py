@@ -425,6 +425,9 @@ _MARKER_LEGEND_RU: tuple[tuple[tuple[str, ...], str], ...] = (
      "«оглядываясь · …» = ты ЧУВСТВУЕШЬ, насколько изменился с того времени, о "
      "котором вспоминаешь (ощущение себя во времени, не факт) — пусть окрасит, не "
      "проговаривай"),
+    (("собеседник",),
+     "«собеседник · …» = рядом НЕ твой человек, вы не знакомы — другой тон (вежливая "
+     "дистанция, без родного тепла); это пометка о собеседнике, не проговаривай"),
 )
 _MARKER_LEGEND_EN: tuple[tuple[tuple[str, ...], str], ...] = (
     (("прочитал",),
@@ -452,6 +455,9 @@ _MARKER_LEGEND_EN: tuple[tuple[tuple[str, ...], str], ...] = (
     (("looking back",),
      "«looking back · …» = you FEEL how much you've changed since the time you're "
      "recalling (a sense of self over time, not a fact) — let it colour, don't say it"),
+    (("interlocutor",),
+     "«interlocutor · …» = the person here is NOT yours, you're not acquainted — a "
+     "different tone (polite distance, not familiar warmth); a note, don't say it"),
 )
 
 
@@ -902,6 +908,24 @@ class LLMGateway:
             except Exception:
                 form_context = ""
 
+        # Interlocutor — when someone who is NOT the user is present (mark_other_present,
+        # the «не я рядом» toggle), the substrate keeps a DIFFERENT tone: you're not
+        # acquainted. The companion knows its OWN person; a stranger gets warmth-at-a-
+        # distance, not the familiar closeness. NOT modelling them (no theory-of-mind) —
+        # just the self/other line («not mine» → polite distance). Igor 2026-06-14.
+        stranger_context = ""
+        if runtime is not None and not suppress_state_prefix:
+            try:
+                if runtime._other_present():
+                    stranger_context = (
+                        "\n\n[собеседник · не твой человек, вы не знакомы — держи "
+                        "вежливую дистанцию, без родного тепла]"
+                        if lang == "ru" else
+                        "\n\n[interlocutor · not your person, you're not acquainted — "
+                        "keep a polite distance, not familiar warmth]")
+            except Exception:
+                stranger_context = ""
+
         # Self-knowledge channel — computed BEFORE the RAG so the RAG can DEDUP against it:
         # «кто ты» pulls «what you read about yourself» (self_physics, anchored on the
         # self-concept). This is the DEDICATED self-physics path on a self-referential query;
@@ -1197,7 +1221,7 @@ class LLMGateway:
             base = system_prompt_base or ""
             system = f"{directive}{base}".strip()
         else:
-            blocks = f"{self_context}{felt_cue}{wave_context}{rag_context}{process_context}{form_context}"
+            blocks = f"{self_context}{felt_cue}{wave_context}{rag_context}{process_context}{form_context}{stranger_context}"
             # ONE service note covers every bracketed block — the per-block
             # «не пиши эту строку» tails were saying it six times. The marker
             # legend rides here too, DYNAMIC over ALL blocks (wave/state/RAG
