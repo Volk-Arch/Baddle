@@ -1578,13 +1578,12 @@ button:disabled {
 /* «+» (инструменты) рядом с отправкой — поле ввода тянется слева. */
 #chat-form .tool-flyout-wrap { order: 1; }
 #chat-form button[type="submit"] { order: 2; }
-/* Внутренний голос — поток сознания про текущий фокус (один объект). */
+/* Внутренний голос — поток сознания про текущий фокус. Без фона (сливается с чатом),
+   место зарезервировано + opacity-fade (не дёргает layout при появлении/исчезании). */
 .inner-voice {
-  margin: 9px 4px 0; padding: 7px 13px; font-size: 12px; font-style: italic;
-  color: #8b8b93; line-height: 1.5; border-left: 2px solid rgba(167, 139, 250, 0.40);
-  background: rgba(167, 139, 250, 0.045); border-radius: 0 8px 8px 0; transition: opacity .5s;
+  margin: 4px 6px; padding: 1px 0; min-height: 1.5em; font-size: 12px; font-style: italic;
+  color: #8b8b93; line-height: 1.5; opacity: 0; transition: opacity .6s ease;
 }
-.inner-voice[hidden] { display: none; }
 .inner-voice .iv-focus {
   color: #a78bfa; font-style: normal; font-size: 10px; text-transform: uppercase;
   letter-spacing: 0.5px; margin-right: 9px; opacity: 0.85;

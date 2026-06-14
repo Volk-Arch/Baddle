@@ -392,12 +392,6 @@
           <div class="bhp-recalls" id="bhp-recalls"></div>
         </div>
       </div>
-      <!-- Внутренний голос — поток сознания baddle про ТЕКУЩИЙ фокус (один объект, не всё
-           сразу). Тих в диалоге и на холодном субстрате; течёт в простое. -->
-      <div id="inner-voice" class="inner-voice" hidden>
-        <span class="iv-focus" id="iv-focus"></span>
-        <span class="iv-text" id="iv-text"></span>
-      </div>
       <div class="panel-grid">
         <!-- Активная задача — V1-style мини-раннер НАД «Substrate говорит».
              Всегда видим: idle → ▶ play (+ инлайн-инпут), active → name +
@@ -412,6 +406,13 @@
           <button id="chat-active-pause" class="chat-active-btn" title="Пауза" hidden>⏸</button>
           <button id="chat-active-next" class="chat-active-btn" title="Следующая" hidden>⏭</button>
           <button id="chat-active-stop" class="chat-active-btn chat-active-btn-stop" title="Стоп — задача закрыта" hidden>⏹</button>
+        </div>
+        <!-- Внутренний голос — поток сознания про ТЕКУЩИЙ фокус (один объект). Под
+             задачами, без фона (сливается с чатом); место зарезервировано + opacity-fade,
+             чтобы не дёргать layout. -->
+        <div id="inner-voice" class="inner-voice full-width">
+          <span class="iv-focus" id="iv-focus"></span>
+          <span class="iv-text" id="iv-text"></span>
         </div>
         <section id="emissions-panel" class="full-width">
           <h2>Substrate говорит

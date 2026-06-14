@@ -714,12 +714,12 @@ function renderInnerVoice(s) {
   const el = document.getElementById('inner-voice');
   if (!el) return;
   const iv = s && s.inner_voice;
-  if (!iv || !iv.text) { el.hidden = true; return; }
   const ft = document.getElementById('iv-focus');
   const tx = document.getElementById('iv-text');
+  if (!iv || !iv.text) { el.style.opacity = '0'; return; }  // fade out, keep the space
   if (ft) ft.textContent = iv.focus ? '‹ ' + iv.focus + ' ›' : '‹ внутри ›';
   if (tx) tx.textContent = iv.text;
-  el.hidden = false;
+  el.style.opacity = '1';
 }
 
 // Identity recognition — «whose hand is this?» (stylometry + typing cadence).

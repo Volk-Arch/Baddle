@@ -556,6 +556,14 @@ class SensorsMixin:
                 focus = float(q_factor(
                     self.substrate.posteriors,
                     body_phases=self.loop.state.body))
+                # Attention → PRECISION (closing focus→perception, biologically honest):
+                # when something holds the stage (current_focus not diffuse) perception is
+                # SHARPER — attention raises the precision of the trusted local predictor
+                # (Feldman & Friston: attention = precision-weighting). Diffuse → broad.
+                # Bounded ×1.25; q_factor stays the emergent base. This is the literal
+                # sensory-gain side of the focus axis (петля 2a).
+                if self.current_focus() is not None:
+                    focus = min(1.0, focus * 1.25)
             except Exception:
                 focus = 0.0
             surprise = precision_weighted_surprise(prox_global, prox_context, focus)
