@@ -1753,6 +1753,30 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         form["shift"] = round(self_distance(buf, _META_DEPTH_TICKS), 3)
         return form
 
+    def felt_self_distance(self, hours_ago: float) -> "float | None":
+        """Upper rung of the self-comparison ladder — how far the felt-self has drifted
+        from who it was ~`hours_ago`. Finds the action_log episode nearest that wall-clock
+        offset and takes the felt distance `(1 − phase_proximity)/2 ∈ [0,1]` (the «same
+        moment» metric affect needs, normalised to the body rung's range): 0 = I'm who I
+        was, →1 = I've changed. The DIFFERENCE-output of the resonance op — recall takes
+        similarity (what surfaces), this takes the distance (how much I changed). None
+        when no dated episode reaches back that far."""
+        import time as _time
+
+        import numpy as np
+        from core.phase_memory import phase_proximity
+        log = getattr(self, "action_log", None)
+        if log is None:
+            return None
+        then = log.entry_near(_time.time() - hours_ago * 3600.0)
+        if then is None or not then.phase_signature:
+            return None
+        now_sig = np.asarray(self._current_phase_signature(), dtype=float)
+        then_sig = np.asarray(then.phase_signature, dtype=float)
+        if now_sig.shape != then_sig.shape or now_sig.size == 0:
+            return None
+        return round((1.0 - phase_proximity(now_sig, then_sig)) / 2.0, 3)
+
     def _record_action(self, action: str, subject: str = "") -> "ActionLogEntry | None":
         """Log one significant-tick action к the episodic ActionLog, returning
         the entry so a later outcome can be backfilled onto it (the agency

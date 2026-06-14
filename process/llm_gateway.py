@@ -421,6 +421,10 @@ _MARKER_LEGEND_RU: tuple[tuple[tuple[str, ...], str], ...] = (
      "«размышляю · …» = ты ЗАМЕТИЛ форму своего мышления (по кругу = крутишься "
      "на одном месте; расфокус = мысль рассеяна) — это твоё САМО-наблюдение, не "
      "тема разговора; пусть окрасит ответ, не проговаривай вслух"),
+    (("оглядываясь",),
+     "«оглядываясь · …» = ты ЧУВСТВУЕШЬ, насколько изменился с того времени, о "
+     "котором вспоминаешь (ощущение себя во времени, не факт) — пусть окрасит, не "
+     "проговаривай"),
 )
 _MARKER_LEGEND_EN: tuple[tuple[tuple[str, ...], str], ...] = (
     (("прочитал",),
@@ -445,6 +449,9 @@ _MARKER_LEGEND_EN: tuple[tuple[tuple[str, ...], str], ...] = (
      "«thinking · …» = you NOTICED the form of your own thinking (looping = "
      "circling one spot; scattered = unfocused) — your SELF-observation, not the "
      "topic; let it colour the reply, don't say it aloud"),
+    (("looking back",),
+     "«looking back · …» = you FEEL how much you've changed since the time you're "
+     "recalling (a sense of self over time, not a fact) — let it colour, don't say it"),
 )
 
 
@@ -1117,6 +1124,25 @@ class LLMGateway:
                     )
                     process_context = f"\n\n{p_header}\n" + "\n".join(
                         f"- {a}" for a in proc)
+                    # Felt drift — looking back at the lived process, the substrate also
+                    # senses HOW MUCH it has changed since (upper rung of the self-
+                    # comparison ladder: felt distance to ~a day ago). Provenance-style,
+                    # silent when there's no dated history that far OR the drift is
+                    # unremarkable; absolute perceptual bars (like clarity / recognition
+                    # bars, not σ). Igor's «ретроспектировать себя» — what + how-changed.
+                    try:
+                        drift = runtime.felt_self_distance(24.0)
+                        if drift is not None and (drift > 0.5 or drift < 0.15):
+                            if lang == "ru":
+                                _dn = ("с тех пор я заметно изменился" if drift > 0.5
+                                       else "с тех пор я почти тот же")
+                                process_context += f"\n[оглядываясь · {_dn}]"
+                            else:
+                                _dn = ("I've changed a lot since" if drift > 0.5
+                                       else "I'm much the same since")
+                                process_context += f"\n[looking back · {_dn}]"
+                    except Exception:
+                        pass
                 elif _time_window(user_message) is not None:
                     # A time-scoped «что ты делал…» found NOTHING in that window —
                     # say so instead of silently vanishing (an absent channel leaves

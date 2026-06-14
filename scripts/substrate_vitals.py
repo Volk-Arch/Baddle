@@ -460,13 +460,44 @@ def p12_arrival_greeting() -> None:
           f"onset {_NEGLECT_ONSET_HOURS}h, neglect still {understimulation_level(rt):.2f}")
 
 
+# ── P13 — upper ladder rung: «how much I changed» (felt self-distance) ────────
+# The SAME self-comparison op as the body rung (P11), now over felt-Я across dated
+# episodes: recall takes similarity (what surfaces), this takes the DIFFERENCE (drift
+# from who I was). Refuted if an unchanged felt-self reads as changed, or vice-versa,
+# or an empty history fabricates a distance instead of staying honest (None).
+def p13_felt_self_distance() -> None:
+    section("P13 · upper rung — «how much I changed» across dated episodes")
+    import time as _t
+
+    from core.action_log import ActionLogEntry
+    rt = _fresh_runtime()
+    now_sig = np.asarray(rt._current_phase_signature(), dtype=float)
+    log = rt.action_log
+    log.clear()
+    t = _t.time()
+    log._entries.append(ActionLogEntry(tick=1, ts=1.0, action="same",
+                        phase_signature=list(now_sig), wall_ts=t - 3600))
+    log._entries.append(ActionLogEntry(tick=2, ts=2.0, action="opposite",
+                        phase_signature=list((now_sig + np.pi) % (2 * np.pi)),
+                        wall_ts=t - 7200))
+    vital("entry_near picks the closest-in-time episode",
+          log.entry_near(t - 3600).action == "same")
+    d_same = rt.felt_self_distance(1.0)   # 1h ago = the «same» episode
+    vital("unchanged felt-self → ~0", d_same is not None and d_same < 0.1, f"{d_same}")
+    d_diff = rt.felt_self_distance(2.0)   # 2h ago = the phase-opposite episode
+    vital("opposite felt-self → large (changed)", d_diff is not None and d_diff > 0.5,
+          f"{d_diff}")
+    log.clear()
+    vital("empty history → None (no fabricated 0)", rt.felt_self_distance(1.0) is None)
+
+
 def main() -> None:
     print("substrate vitals — position-paper §7 as a live PASS/FAIL panel\n"
           + "=" * 70)
     for check in (p1_dark_room, p2_signal_vs_noise, p3_hub_reset, p4_tone_voice,
                   p5_agency, p6_depressive_basin, p7_self_relative, p8_episodic_time,
                   p9_honest_self_report, p10_lived_process, p11_thinking_form,
-                  p12_arrival_greeting):
+                  p12_arrival_greeting, p13_felt_self_distance):
         try:
             check()
         except Exception as e:
