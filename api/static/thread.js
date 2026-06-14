@@ -862,6 +862,20 @@ setInterval(() => {
   refreshState();
 }, 1000);
 
+// Presence — when the tab returns to the foreground after being away a while, tell
+// the substrate the user walked up (a sign BEFORE they type). After a real absence
+// this lets it greet FIRST. The coarse 1-min wall-clock filter just avoids spamming
+// on quick tab-flips; the backend gates the actual arming on its own neglect onset.
+let _tabHiddenSince = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    _tabHiddenSince = Date.now();
+  } else if (_tabHiddenSince && Date.now() - _tabHiddenSince > 60000) {
+    fetch('/api/presence', { method: 'POST' }).catch(() => {});
+    _tabHiddenSince = 0;
+  }
+});
+
 // Thinking stream — primarily event-driven (SSE events trigger immediate
 // refresh). Slow safety poll каждые 8s catches edge cases (initial load,
 // missed events, reconnect race).

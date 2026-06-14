@@ -21,6 +21,17 @@ def api_tick():
     return jsonify(rt.state_snapshot())
 
 
+@bp.route("/api/presence", methods=["POST"])
+def api_presence():
+    """The user came to the computer — a presence sign (tab refocus / motion),
+    BEFORE they typed. Arms a one-shot proactive greet on the meeting edge: after a
+    real absence the substrate may speak FIRST. The client posts this on
+    visibilitychange→visible after an away-gap (NOT on every keystroke — that's chat
+    activity). Idempotent — only arms once neglect has onset (substrate-relative)."""
+    get_runtime().mark_user_arrived()
+    return jsonify({"ok": True})
+
+
 # Chat → think escalation: deepen a novel query into a convergence run ONLY when
 # the substrate has accumulated material to converge on (not a cold/near-empty
 # store), and cap the iterations so one chat never monopolises the single LLM

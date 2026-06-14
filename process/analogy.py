@@ -331,20 +331,35 @@ def _phrase_probe(
 ) -> str | None:
     """Phrase the reach-out in the substrate's own voice via the fork."""
     frame = _DEFICIT_FRAME.get(deficit_kind, "")
-    fork_text = fork.get("text", "")
+    fork_text = (fork or {}).get("text", "") if fork else ""
     if lang == "ru":
-        message = (
-            f"{frame} Потянись к человеку через то, что он хорошо знает — "
-            f"«{fork_text}». Мягко позови вернуться или поделиться, свяжи это "
-            "со своим состоянием. Одна-две фразы, тепло, без давления, "
-            "не цитируй буквально."
-        )
+        if fork_text:
+            message = (
+                f"{frame} Потянись к человеку через то, что он хорошо знает — "
+                f"«{fork_text}». Мягко позови вернуться или поделиться, свяжи это "
+                "со своим состоянием. Одна-две фразы, тепло, без давления, "
+                "не цитируй буквально."
+            )
+        else:
+            # No known anchor (e.g. a greeting at the meeting edge) — reach out
+            # directly; the frame already carries «тебя давно не было».
+            message = (
+                f"{frame} Просто потянись к человеку — тепло поздоровайся, что он "
+                "снова рядом, свяжи это со своим состоянием. Одна-две фразы, без "
+                "давления, не цитируй."
+            )
     else:
-        message = (
-            f"{frame} Reach out to the user through something they know well — "
-            f"«{fork_text}». Gently invite them back or to share, tie it to your "
-            "state. One or two warm sentences, no pressure, don't quote."
-        )
+        if fork_text:
+            message = (
+                f"{frame} Reach out to the user through something they know well — "
+                f"«{fork_text}». Gently invite them back or to share, tie it to your "
+                "state. One or two warm sentences, no pressure, don't quote."
+            )
+        else:
+            message = (
+                f"{frame} Just reach out to the user — warmly note they're back, tie "
+                "it to your state. One or two warm sentences, no pressure, don't quote."
+            )
     try:
         return rt.llm_gateway.chat(
             message, rt.substrate, rt.loop.state,
@@ -354,7 +369,9 @@ def _phrase_probe(
         return None
 
 
-def maybe_probe(rt: "Runtime", lang: str = "ru", force: bool = False) -> str | None:
+def maybe_probe(
+    rt: "Runtime", lang: str = "ru", force: bool = False, on_arrival: bool = False,
+) -> str | None:
     """Per-tick hook: on a real deficit, the substrate reaches out via a tuning
     fork from the user's own world. Gated by cooldown, assertiveness (silent →
     stays in), the LLM, the System-2 budget, and the deficit level. Best-effort.
@@ -362,17 +379,24 @@ def maybe_probe(rt: "Runtime", lang: str = "ru", force: bool = False) -> str | N
 
     `force=True` (debug endpoint) bypasses cooldown / assertiveness / defer /
     deficit-level gates — but still needs the LLM and a resonant known node.
+
+    `on_arrival=True` (the user just walked up after an absence) skips ONLY the
+    felt-time cooldown — a meeting is always «fresh» — and still honours
+    assertiveness / deficit-level / forks, so a silent or content-less substrate
+    stays quiet at the door too.
     """
     if not force:
         # Felt-time cooldown (см. _PROBE_COOLDOWN_MARKS) — gate on how much has
         # HAPPENED since the last reach-out (episodic marks), not on the wall-clock.
-        try:
-            _last = float(getattr(rt, "_last_analogy_probe_loop_ts", 0.0))
-            if (rt.substrate.phase_memory.marks_between(_last, float(rt.loop.ts))
-                    < _PROBE_COOLDOWN_MARKS):
-                return None
-        except Exception:
-            pass
+        # Skipped on arrival: the meeting edge is its own «enough has happened».
+        if not on_arrival:
+            try:
+                _last = float(getattr(rt, "_last_analogy_probe_loop_ts", 0.0))
+                if (rt.substrate.phase_memory.marks_between(_last, float(rt.loop.ts))
+                        < _PROBE_COOLDOWN_MARKS):
+                    return None
+            except Exception:
+                pass
         # Assertiveness — silent → substrate doesn't reach out unprompted.
         try:
             from process.self_goals import VOICE_SILENT, voice_level
@@ -388,9 +412,12 @@ def maybe_probe(rt: "Runtime", lang: str = "ru", force: bool = False) -> str | N
     if not force and level < _probe_pressure_floor(rt):
         return None
     forks = tuning_fork_for_state(rt, top_k=3)
-    if not forks:
+    # A routine probe reaches out THROUGH a known anchor — no fork, no probe. An
+    # arrival greeting needs no anchor: the meeting itself is the reason, and the
+    # neglect frame («тебя давно не было») already carries it.
+    if not forks and not on_arrival:
         return None
-    fork = forks[0]
+    fork = forks[0] if forks else None
     text = _phrase_probe(rt, kind, fork, lang=lang)
     if not text or not text.strip():
         return None
@@ -406,9 +433,9 @@ def maybe_probe(rt: "Runtime", lang: str = "ru", force: bool = False) -> str | N
         nid = rt.text_encoder.to_graph_node(
             rt.graph, text.strip()[:600],
             node_type="analogy_probe", topic="", confidence=0.5,
-            extras={"deficit": kind, "fork_id": fork.get("node_id")},
+            extras={"deficit": kind, "fork_id": (fork or {}).get("node_id")},
         )
-        if nid is not None and fork.get("node_id") is not None:
+        if nid is not None and (fork or {}).get("node_id") is not None:
             rt.graph.add_edge(int(fork["node_id"]), int(nid), "branched_from")
     except Exception:
         pass
@@ -418,9 +445,9 @@ def maybe_probe(rt: "Runtime", lang: str = "ru", force: bool = False) -> str | N
             "text": text.strip()[:600],
             "deficit": kind,
             "level": round(float(level), 3),
-            "fork_id": fork.get("node_id"),
-            "fork_text": (fork.get("text") or "")[:200],
-            "resonance": fork.get("resonance"),
+            "fork_id": (fork or {}).get("node_id"),
+            "fork_text": ((fork or {}).get("text") or "")[:200],
+            "resonance": (fork or {}).get("resonance"),
         })
     except Exception:
         pass

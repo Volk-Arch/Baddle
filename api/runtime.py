@@ -154,6 +154,9 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         # user-initiated activity (chat / activity router). Build_state_prefix
         # surfaces «absence delta» когда gap ≥ 6h. Persisted.
         self._last_user_activity_ts: float = 0.0
+        # The user came to the computer (a presence sign, before they typed) — arms a
+        # one-shot proactive GREET on the meeting edge (см. mark_user_arrived). Transient.
+        self._user_arrival_pending: bool = False
         # Presence window — while the user interacted within this many seconds,
         # the autonomous DMN's LLM hooks pause so the single LLM worker serves
         # the chat (the DMN runs at rest). 0 disables the gate.
@@ -980,6 +983,19 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                 maybe_end_of_day_satisfaction(self)
             except Exception:
                 pass
+            # User just arrived (a presence sign, before they typed) — after a real
+            # absence the substrate may GREET first, like looking up when someone walks
+            # in. One-shot; neglect is still high here, so maybe_probe's reach-out
+            # carries «давно не было». Reactive welcome-back (format_absence_delta)
+            # colours the user's FIRST message — this is the PROACTIVE half (speaking
+            # before they do). Reuses maybe_probe; no new voice path.
+            if self._user_arrival_pending:
+                self._user_arrival_pending = False
+                try:
+                    from process.analogy import maybe_probe
+                    maybe_probe(self, on_arrival=True)
+                except Exception:
+                    pass
             # Self-goal loop (process/self_goals) — substrate sets + resolves
             # its OWN goals from character-weighted drives. Resolve first
             # (close yesterday's), then maybe set a new one. Internal
@@ -1431,6 +1447,20 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         Fired от chat + activity endpoints."""
         import time as _time
         self._last_user_activity_ts = _time.time()
+
+    def mark_user_arrived(self) -> None:
+        """The user came to the computer — a PRESENCE sign (tab focus / motion / a
+        sensor), BEFORE they typed. Distinct from _mark_user_activity (real input):
+        arrival does NOT touch _last_user_activity_ts, so neglect stays high and the
+        substrate can GREET FIRST on the meeting edge — like looking up when someone
+        walks in. Arms the one-shot ONLY after a real absence (neglect already onset),
+        so a brief step-away doesn't trigger it — substrate-relative, reusing the
+        calibrated neglect onset, no new threshold. The reactive welcome-back
+        (format_absence_delta) colours the user's first message; this is the proactive
+        half."""
+        from process.self_goals import understimulation_level
+        if understimulation_level(self) > 0.0:
+            self._user_arrival_pending = True
 
     # ── Chat session threading (Phase 3d) ────────────────────────────────
 

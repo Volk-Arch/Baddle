@@ -429,12 +429,44 @@ def p11_thinking_form() -> None:
     vital("cold buffer can't look back → 0.0", self_distance(flowing[:5], 10) == 0.0)
 
 
+# ── P12 — the substrate greets FIRST on the meeting edge (proactive voice) ────
+# Refuted if arrival arms a greet with NO real absence (intrusive at the door), or
+# fails to arm after a genuine away-gap (never speaks first). The greet REUSES
+# maybe_probe (deficit + assertiveness + forks); this gates the new ARMING signal —
+# substrate-relative, riding the calibrated neglect onset, no new threshold.
+def p12_arrival_greeting() -> None:
+    section("P12 · proactive greet armed by arrival-after-absence")
+    import time as _t
+
+    from process.self_goals import _NEGLECT_ONSET_HOURS
+    rt = _fresh_runtime()
+    # Just interacted → a brief step-away isn't a meeting → must NOT arm.
+    rt._last_user_activity_ts = _t.time()
+    rt._user_arrival_pending = False
+    rt.mark_user_arrived()
+    vital("fresh contact → greet NOT armed", rt._user_arrival_pending is False)
+    # Cold start (never interacted) → neglect undefined → no arm.
+    rt._last_user_activity_ts = 0.0
+    rt._user_arrival_pending = False
+    rt.mark_user_arrived()
+    vital("cold start → greet NOT armed", rt._user_arrival_pending is False)
+    # A real absence past the neglect onset → arrival arms the one-shot greet, and
+    # neglect is STILL high (arrival didn't reset activity) so the reach-out carries it.
+    rt._last_user_activity_ts = _t.time() - (_NEGLECT_ONSET_HOURS + 1.0) * 3600.0
+    rt._user_arrival_pending = False
+    rt.mark_user_arrived()
+    from process.self_goals import understimulation_level
+    vital("absence past onset → greet armed", rt._user_arrival_pending is True,
+          f"onset {_NEGLECT_ONSET_HOURS}h, neglect still {understimulation_level(rt):.2f}")
+
+
 def main() -> None:
     print("substrate vitals — position-paper §7 as a live PASS/FAIL panel\n"
           + "=" * 70)
     for check in (p1_dark_room, p2_signal_vs_noise, p3_hub_reset, p4_tone_voice,
                   p5_agency, p6_depressive_basin, p7_self_relative, p8_episodic_time,
-                  p9_honest_self_report, p10_lived_process, p11_thinking_form):
+                  p9_honest_self_report, p10_lived_process, p11_thinking_form,
+                  p12_arrival_greeting):
         try:
             check()
         except Exception as e:
