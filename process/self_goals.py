@@ -142,6 +142,8 @@ _CURIOSITY_TOPIC_GAIN = 0.6       # how much a concrete topic lifts curiosity
 # surface), acting on self-normalized drives. Boldness/pace, not scale magic.
 _ACT_PRESSURE = 0.45              # boldness — act when a drive reaches this
                                   # fraction of your own bad-tail
+_ACT_PREDICTED_BAD = -0.30        # active inference — hold back if past similar acts
+                                  # reliably went badly (predicted outcome_rpe below this)
 _DRIVE_RELIEVED = 0.15           # drive pressure back below this = recovered
 _SET_COOLDOWN_SEC = 12 * 3600     # ≥12h between forming new self-goals
 _MAX_ACTIVE_SUBSTRATE_GOALS = 3
@@ -524,6 +526,11 @@ def maybe_act_for_user(rt: Any) -> str | None:
     if peak < _REST_PRESSURE_THRESHOLD:
         return None
     if _has_pending_rest(rt):
+        return None
+    # Active inference (gap #1) — predict the outcome from past acts in a similar felt-
+    # moment; hold back if it reliably went badly (don't repeat a predictable mistake).
+    _pred = rt._predicted_action_outcome()
+    if _pred is not None and _pred < _ACT_PREDICTED_BAD:
         return None
 
     text = "Отдохни — ты на пределе, я вижу по нагрузке."

@@ -620,6 +620,38 @@ def p19_ignition() -> None:
           str([e.kind for e in ev]))
 
 
+# ── P20 — active inference: action gated by its predicted outcome ────────────
+# Embodied active inference (gap #1): before acting, the substrate predicts the consequence
+# from past acts in a similar felt-moment, and holds back if it reliably went badly.
+# Refuted if no history fabricates a prediction, or a bad-history config doesn't read negative.
+def p20_active_inference() -> None:
+    section("P20 · active inference — action gated by predicted outcome")
+    import time as _t
+
+    from core.action_log import ActionLogEntry
+    rt = _fresh_runtime()
+    sig = list(rt._current_phase_signature())
+    rt.action_log.clear()
+    vital("no rated history → prediction None (no fabricated gate)",
+          rt._predicted_action_outcome() is None)
+    t = _t.time()
+    for i in range(4):
+        rt.action_log._entries.append(ActionLogEntry(
+            tick=i, ts=float(i), action="act", phase_signature=sig, wall_ts=t,
+            outcome_rpe=-0.5))
+    pred = rt._predicted_action_outcome()
+    vital("similar acts went badly → predicted negative (would hold back)",
+          pred is not None and pred < -0.3, f"{pred}")
+    rt.action_log.clear()
+    for i in range(4):
+        rt.action_log._entries.append(ActionLogEntry(
+            tick=i, ts=float(i), action="act", phase_signature=sig, wall_ts=t,
+            outcome_rpe=0.4))
+    pred2 = rt._predicted_action_outcome()
+    vital("similar acts went well → predicted positive (act proceeds)",
+          pred2 is not None and pred2 > 0, f"{pred2}")
+
+
 def main() -> None:
     print("substrate vitals — position-paper §7 as a live PASS/FAIL panel\n"
           + "=" * 70)
@@ -628,7 +660,7 @@ def main() -> None:
                   p9_honest_self_report, p10_lived_process, p11_thinking_form,
                   p12_arrival_greeting, p13_felt_self_distance, p14_current_focus,
                   p15_retrospection_gates, p16_stuck_voice, p17_voice_finding,
-                  p18_existential_floor, p19_ignition):
+                  p18_existential_floor, p19_ignition, p20_active_inference):
         try:
             check()
         except Exception as e:

@@ -1916,6 +1916,26 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             return labels.get(name, name)
         return None
 
+    def _predicted_action_outcome(self) -> "float | None":
+        """Expected outcome of acting in the CURRENT felt-config, from past actions that
+        happened in a similar moment — active inference: predict the consequence BEFORE
+        acting (gap #1). Mean `outcome_rpe` of resonant action_log entries; None if no
+        rated history. Lets a proactive action be GATED by its predicted result — don't
+        repeat what reliably went badly. Closes perception↔action: the action looks
+        FORWARD through its own log, not only reacts to a deficit."""
+        try:
+            log = getattr(self, "action_log", None)
+            if log is None:
+                return None
+            hits = log.query_similar(
+                self._current_phase_signature(), k=5, exclude_recent=1,
+                metric="proximity")
+            rpes = [float(e.outcome_rpe) for (_i, _s, e) in hits
+                    if e.outcome_rpe is not None]
+            return sum(rpes) / len(rpes) if rpes else None
+        except Exception:
+            return None
+
     def _record_action(self, action: str, subject: str = "") -> "ActionLogEntry | None":
         """Log one significant-tick action к the episodic ActionLog, returning
         the entry so a later outcome can be backfilled onto it (the agency
