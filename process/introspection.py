@@ -306,7 +306,7 @@ def maybe_retrospect(runtime: Any) -> int | None:
     import time as _time
     last = getattr(runtime, "_last_retrospect_wall_ts", 0.0)
     now_wall = _time.time()
-    if (now_wall - last) < _RETROSPECT_COOLDOWN_S:
+    if (now_wall - last) < _RETROSPECT_COOLDOWN_S * runtime._proactive_cooldown_factor():
         return None
     if float(getattr(runtime.substrate, "valence", 0.0)) > _RETROSPECT_VALENCE:
         return None    # only when the mood turns one backward

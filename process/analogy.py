@@ -393,7 +393,7 @@ def maybe_probe(
             try:
                 _last = float(getattr(rt, "_last_analogy_probe_loop_ts", 0.0))
                 if (rt.substrate.phase_memory.marks_between(_last, float(rt.loop.ts))
-                        < _PROBE_COOLDOWN_MARKS):
+                        < _PROBE_COOLDOWN_MARKS * rt._proactive_cooldown_factor()):
                     return None
             except Exception:
                 pass
@@ -475,7 +475,7 @@ def maybe_voice_stuck(rt: "Runtime", lang: str = "ru") -> "str | None":
     try:
         _last = float(getattr(rt, "_last_stuck_voice_loop_ts", 0.0))
         if (rt.substrate.phase_memory.marks_between(_last, float(rt.loop.ts))
-                < _STUCK_VOICE_COOLDOWN_MARKS):
+                < _STUCK_VOICE_COOLDOWN_MARKS * rt._proactive_cooldown_factor()):
             return None
     except Exception:
         pass
@@ -535,7 +535,7 @@ def maybe_voice_finding(rt: "Runtime", lang: str = "ru") -> "str | None":
     try:
         _last = float(getattr(rt, "_last_finding_loop_ts", 0.0))
         if (rt.substrate.phase_memory.marks_between(_last, float(rt.loop.ts))
-                < _FINDING_COOLDOWN_MARKS):
+                < _FINDING_COOLDOWN_MARKS * rt._proactive_cooldown_factor()):
             return None
     except Exception:
         pass

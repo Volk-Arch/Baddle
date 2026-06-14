@@ -381,6 +381,9 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         # Proactive FIND — share an autonomous thought that resonates with a user goal.
         self._last_finding_loop_ts: float = 0.0
         self._last_finding_node_id: "int | None" = None
+        # Proactive cadence ∈ [0,1] — how eagerly the proactive voices fire (scales their
+        # cooldowns). 0.5 = base, →1 more often, →0 reserved. User-tunable in Settings.
+        self.proactive_cadence: float = 0.5
         # Dialog-level RPE feedback loop. Substrate's last response IS a
         # prediction of what the user continues with; their actual next message
         # = ground truth. RPE = circular_similarity(now_user, last_response).
@@ -859,6 +862,12 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         if w <= 0:
             return False
         return (_t.time() - float(self._other_present_ts)) < float(w)
+
+    def _proactive_cooldown_factor(self) -> float:
+        """Scale the proactive-voice cooldowns by the user's cadence dial: 0.5 = base
+        (×1.0), →1 shortens them (speaks more often), →0 lengthens (reserved). One knob
+        over probe / stuck / finding / retrospection so the user tunes frequency."""
+        return 1.5 - float(getattr(self, "proactive_cadence", 0.5))
 
     def consume_streaming(self, n_steps: int = 1) -> int:
         """V1-style streaming advance — lightweight (без Langevin/DMN/LLM).

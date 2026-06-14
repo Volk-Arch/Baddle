@@ -363,6 +363,7 @@ class PersistenceMixin:
             },
             "learning_mode": bool(self.learning_mode),
             "associativity": float(getattr(self, "associativity", 0.5)),
+            "proactive_cadence": float(getattr(self, "proactive_cadence", 0.5)),
         }
 
     def persist_runtime_config(self) -> bool:
@@ -429,6 +430,12 @@ class PersistenceMixin:
         if "associativity" in cfg:
             try:
                 self.associativity = max(0.0, min(1.0, float(cfg["associativity"])))
+            except (TypeError, ValueError):
+                pass
+
+        if "proactive_cadence" in cfg:
+            try:
+                self.proactive_cadence = max(0.0, min(1.0, float(cfg["proactive_cadence"])))
             except (TypeError, ValueError):
                 pass
 

@@ -39,6 +39,12 @@ async function loadConfig() {
       const av = document.getElementById('cfg-associativity-val');
       if (av) av.textContent = parseFloat(d.associativity).toFixed(2);
     }
+    const pcEl = document.getElementById('cfg-proactive-cadence');
+    if (pcEl && d.proactive_cadence !== undefined) {
+      pcEl.value = d.proactive_cadence;
+      const pv = document.getElementById('cfg-proactive-cadence-val');
+      if (pv) pv.textContent = parseFloat(d.proactive_cadence).toFixed(2);
+    }
     return d;
   } catch (e) { console.error(e); return null; }
 }
@@ -211,6 +217,25 @@ if (_cfgAssoc) {
       await fetch('/api/config', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({associativity: parseFloat(_cfgAssoc.value)}),
+      });
+    } catch (e) { console.error(e); }
+  });
+}
+
+// Proactive cadence slider — how eagerly the proactive voices fire (scales their
+// cooldowns server-side: greet / «мы застряли» / finding / retrospection). POST on
+// change; live label on input.
+const _cfgCadence = document.getElementById('cfg-proactive-cadence');
+if (_cfgCadence) {
+  const _cVal = document.getElementById('cfg-proactive-cadence-val');
+  _cfgCadence.addEventListener('input', () => {
+    if (_cVal) _cVal.textContent = parseFloat(_cfgCadence.value).toFixed(2);
+  });
+  _cfgCadence.addEventListener('change', async () => {
+    try {
+      await fetch('/api/config', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({proactive_cadence: parseFloat(_cfgCadence.value)}),
       });
     } catch (e) { console.error(e); }
   });

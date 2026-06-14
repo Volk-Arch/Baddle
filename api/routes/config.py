@@ -163,6 +163,11 @@ def api_config():
                 rt.associativity = max(0.0, min(1.0, float(data["associativity"])))
             except (TypeError, ValueError):
                 pass
+        if "proactive_cadence" in data:
+            try:
+                rt.proactive_cadence = max(0.0, min(1.0, float(data["proactive_cadence"])))
+            except (TypeError, ValueError):
+                pass
         # Persist чтобы выбор пережил рестарт (env-var still overrides at boot).
         try:
             rt.persist_runtime_config()
@@ -191,6 +196,7 @@ def api_config():
         )),
         "learning_mode": bool(getattr(rt, "learning_mode", False)),
         "associativity": float(getattr(rt, "associativity", 0.5)),
+        "proactive_cadence": float(getattr(rt, "proactive_cadence", 0.5)),
         "name": str(getattr(rt.substrate, "name", "baddle")),
         "self_concept": str(getattr(rt.substrate, "self_concept", "")),
     })

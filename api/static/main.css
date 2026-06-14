@@ -1568,6 +1568,9 @@ button:disabled {
 }
 .presence-pop[hidden] { display: none; }
 .presence-pop .presence-seg { flex-direction: column; gap: 3px; }
+/* У поля ввода — popup открывается ВВЕРХ (снизу места нет). */
+.presence-at-input { align-self: center; flex: 0 0 auto; margin: 0 4px; }
+.presence-pop-up { top: auto; bottom: 100%; margin-top: 0; margin-bottom: 6px; }
 
 /* Color-code chips by category */
 #chip-named-state { border-color: rgba(34, 211, 238, 0.3); color: var(--accent-2); }
@@ -3822,6 +3825,11 @@ header.header-slim .brand-text { display: flex; align-items: baseline; gap: 7px;
 .hero-substrate { position: absolute; left: auto; right: 20px; top: 124px; z-index: 4; max-width: 210px; text-align: right; pointer-events: none; }
 .hero-substrate #strip-state-name { display: none; }   /* named_state уже в панели режимов */
 .hero-substrate .header-state-row { display: none; }   /* listening убран (п.1) */
+/* Держать всё в пределах max-width — `.header-substrate` ставит min-width:240, который
+   перебивал max-width:210 → блок 240px придвигался к краю. Снять min + дать перенос. */
+.hero-substrate { min-width: 0; }
+.hero-substrate .motion-seg { white-space: normal; }
+.hero-substrate .input-tone { max-width: 100%; box-sizing: border-box; }
 .hero-substrate .header-motion,
 .hero-substrate .header-forecast,
 .hero-substrate .input-tone { margin: 0; font-size: 10.5px; color: #71717a; line-height: 1.4; font-family: 'Inter', -apple-system, sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
