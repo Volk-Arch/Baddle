@@ -880,25 +880,28 @@ document.addEventListener('visibilitychange', () => {
 // proactive greet without leaving: here = I'm back (return after absence → may greet
 // first), away = nobody (neglect grows), other = someone-not-me (registered, no greet).
 (function initPresenceToggle() {
+  const cur = document.getElementById('presence-cur');
+  const pop = document.getElementById('presence-pop');
   const seg = document.getElementById('presence-seg');
-  if (!seg) return;
-  const hint = document.getElementById('presence-hint');
-  const HINTS = {
-    here: 'я вернулся — если меня не было, baddle может заговорить первым',
-    away: 'меня нет — neglect растёт, baddle скучает',
-    other: 'рядом кто-то, но не я — baddle не приветствует чужого',
-  };
+  if (!cur || !pop || !seg) return;
+  const LABELS = { here: 'я рядом', away: 'никого нет', other: 'не я рядом' };
+  cur.addEventListener('click', (e) => { e.stopPropagation(); pop.hidden = !pop.hidden; });
   seg.addEventListener('click', (e) => {
     const btn = e.target.closest('.presence-btn');
     if (!btn) return;
     const state = btn.dataset.presence;
     seg.querySelectorAll('.presence-btn').forEach((b) => b.classList.toggle('is-active', b === btn));
-    if (hint) hint.textContent = HINTS[state] || '';
+    cur.textContent = LABELS[state] || state;
+    pop.hidden = true;
     fetch('/api/presence', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ state }),
     }).catch(() => {});
+  });
+  // Close on an outside click.
+  document.addEventListener('click', (e) => {
+    if (!pop.hidden && !pop.contains(e.target) && e.target !== cur) pop.hidden = true;
   });
 })();
 

@@ -1553,6 +1553,21 @@ button:disabled {
   border-color: var(--accent, #818cf8);
   color: #fff;
 }
+/* Присутствие на главной — компактная всплывашка (часто переключаемое). */
+.presence-hero { position: relative; display: inline-flex; }
+.presence-cur {
+  font-size: 10px; color: #a78bfa; background: rgba(167, 139, 250, 0.10);
+  border: 1px solid rgba(167, 139, 250, 0.30); border-radius: 100px;
+  padding: 1px 9px; cursor: pointer; transition: all 0.15s; white-space: nowrap;
+}
+.presence-cur:hover { background: rgba(167, 139, 250, 0.20); color: #c4b5fd; }
+.presence-pop {
+  position: absolute; top: 100%; left: 0; margin-top: 5px; z-index: 30; padding: 5px;
+  background: var(--bg-elev-2, #16162a); border: 1px solid var(--border);
+  border-radius: 10px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+}
+.presence-pop[hidden] { display: none; }
+.presence-pop .presence-seg { flex-direction: column; gap: 3px; }
 
 /* Color-code chips by category */
 #chip-named-state { border-color: rgba(34, 211, 238, 0.3); color: var(--accent-2); }
