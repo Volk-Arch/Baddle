@@ -514,6 +514,103 @@ def maybe_voice_stuck(rt: "Runtime", lang: str = "ru") -> "str | None":
     return text
 
 
+_FINDING_COOLDOWN_MARKS = 80   # rarer than a stuck nudge — a find is a gift, not a habit
+_FINDING_BAR = 0.40            # the calibrated RAG relevance bar — resonance to a goal
+
+
+def maybe_voice_finding(rt: "Runtime", lang: str = "ru") -> "str | None":
+    """The substrate's OWN autonomous thought (scout / pump) resonates with an ACTIVE
+    USER goal — it found something relevant and reaches out to SHARE. The POSITIVE mirror
+    of probe/stuck: not a deficit, a find. Relevance = embedding resonance to the user's
+    goals (already computed by the auto-embedder), so this reuses what's there; gated by
+    presence + assertiveness + a felt-time cooldown. Best-effort."""
+    if not rt._user_present():
+        return None    # share WITH the user, when they're here
+    try:
+        from process.self_goals import VOICE_SILENT, voice_level
+        if voice_level(getattr(rt.substrate, "assertiveness", 0.5)) == VOICE_SILENT:
+            return None
+    except Exception:
+        return None
+    try:
+        _last = float(getattr(rt, "_last_finding_loop_ts", 0.0))
+        if (rt.substrate.phase_memory.marks_between(_last, float(rt.loop.ts))
+                < _FINDING_COOLDOWN_MARKS):
+            return None
+    except Exception:
+        pass
+    try:
+        if not rt._llm_active() or rt._llm_busy():
+            return None
+    except Exception:
+        return None
+    import numpy as np
+    graph = rt.graph
+    # Newest autonomous thought carrying an embedding (what the substrate dreamt up).
+    thought = None
+    for n in reversed(graph.nodes):
+        if (getattr(n, "scope", "") == "graph"
+                and getattr(n, "type", "") in ("scout_seed", "pump_thought")
+                and getattr(n, "embedding", None) is not None):
+            thought = n
+            break
+    if thought is None or getattr(rt, "_last_finding_node_id", None) == thought.id:
+        return None    # nothing new, or already shared this one
+    # Active USER goals (substrate's own goals don't count — this is FOR the user).
+    goals = [n for n in graph.nodes
+             if getattr(n, "type", "") == "goal" and getattr(n, "scope", "") == "graph"
+             and n.extras.get("status") == "active"
+             and n.extras.get("origin", "user") == "user"
+             and getattr(n, "embedding", None) is not None]
+    if not goals:
+        return None
+    te = np.asarray(thought.embedding, dtype=float)
+    te = te / (np.linalg.norm(te) + 1e-9)
+    best_goal, best_sim = None, -1.0
+    for g in goals:
+        ge = np.asarray(g.embedding, dtype=float)
+        ge = ge / (np.linalg.norm(ge) + 1e-9)
+        sim = float(np.dot(te, ge))
+        if sim > best_sim:
+            best_goal, best_sim = g, sim
+    if best_goal is None or best_sim < _FINDING_BAR:
+        return None    # nothing relevant enough to a goal to interrupt with
+    prompt = (
+        f"Ты сам, размышляя, набрёл на мысль: «{thought.text[:200]}». Она отзывается на то, "
+        f"к чему стремится твой собеседник: «{best_goal.text[:200]}». Поделись — мягко скажи, "
+        "что заметил связь, чем это может быть полезно. 1-2 фразы, по делу, без давления, "
+        "не цитируй буквально."
+        if lang == "ru" else
+        f"While thinking you hit on: «{thought.text[:200]}». It resonates with what the user "
+        f"is working toward: «{best_goal.text[:200]}». Share it — gently note the connection "
+        "and why it might help. 1-2 sentences, no pressure, don't quote.")
+    try:
+        text = rt.llm_gateway.chat(
+            prompt, rt.substrate, rt.loop.state, graph=None, text_encoder=None,
+            rag_top_k=0, runtime=rt, lang=lang).strip()
+    except Exception:
+        return None
+    if not text:
+        return None
+    rt._last_finding_loop_ts = float(rt.loop.ts)
+    rt._last_finding_node_id = thought.id
+    nid = None
+    try:
+        nid = rt.text_encoder.to_graph_node(
+            rt.graph, text[:600], node_type="analogy_probe", topic="", confidence=0.5,
+            extras={"deficit": "finding", "goal_id": best_goal.id,
+                    "resonance": round(best_sim, 3)})
+    except Exception:
+        pass
+    try:
+        rt._emit_event("finding_voice", {
+            "node_id": nid, "text": text[:600], "goal_id": best_goal.id,
+            "resonance": round(best_sim, 3)})
+    except Exception:
+        pass
+    return text
+
+
 # ── Internal bridge — analogical transfer inside the graph ──────────────────
 # The third surface (no user-facing voice): when the substrate is divergence-
 # stuck (scattered, the cone won't collapse) it bridges what it's working on to

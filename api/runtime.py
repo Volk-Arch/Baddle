@@ -378,6 +378,9 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         self.converge_K_gain: float = 0.11   # structural: converge_K = gain · severity
         # «Мы застряли» proactive voice (stuck + user present) — felt-time gated.
         self._last_stuck_voice_loop_ts: float = 0.0
+        # Proactive FIND — share an autonomous thought that resonates with a user goal.
+        self._last_finding_loop_ts: float = 0.0
+        self._last_finding_node_id: "int | None" = None
         # Dialog-level RPE feedback loop. Substrate's last response IS a
         # prediction of what the user continues with; their actual next message
         # = ground truth. RPE = circular_similarity(now_user, last_response).
@@ -1018,6 +1021,14 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                     maybe_probe(self, on_arrival=True)
                 except Exception:
                     pass
+            # Proactive FIND — while the user is here, if an autonomous thought resonates
+            # with one of their goals, the substrate shares it (the positive mirror of the
+            # stuck-voice; presence + cooldown + assertiveness gated inside, bails fast).
+            try:
+                from process.analogy import maybe_voice_finding
+                maybe_voice_finding(self)
+            except Exception:
+                pass
             # Self-goal loop (process/self_goals) — substrate sets + resolves
             # its OWN goals from character-weighted drives. Resolve first
             # (close yesterday's), then maybe set a new one. Internal

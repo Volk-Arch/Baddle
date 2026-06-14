@@ -554,6 +554,24 @@ def p16_stuck_voice() -> None:
     vital("silent assertiveness → stays in", maybe_voice_stuck(rt) is None)
 
 
+# ── P17 — proactive FIND: share a thought relevant to a user goal ────────────
+# The POSITIVE proactive voice — not a deficit (probe) or a spin (stuck), but a thought
+# the substrate dreamt up that resonates with what the user wants. Refuted if it speaks
+# to an empty room or overrides a silent assertiveness. Gates before any LLM/graph walk.
+def p17_voice_finding() -> None:
+    section("P17 · proactive FIND gated on presence + assertiveness")
+    import time as _t
+
+    from process.analogy import maybe_voice_finding
+    rt = _fresh_runtime()
+    rt._last_user_activity_ts = 0.0                 # nobody here
+    vital("no user present → silent (share WITH the user)",
+          maybe_voice_finding(rt) is None)
+    rt._last_user_activity_ts = _t.time()           # user here
+    rt.substrate.assertiveness = 0.0                # but silent
+    vital("silent assertiveness → stays in", maybe_voice_finding(rt) is None)
+
+
 def main() -> None:
     print("substrate vitals — position-paper §7 as a live PASS/FAIL panel\n"
           + "=" * 70)
@@ -561,7 +579,7 @@ def main() -> None:
                   p5_agency, p6_depressive_basin, p7_self_relative, p8_episodic_time,
                   p9_honest_self_report, p10_lived_process, p11_thinking_form,
                   p12_arrival_greeting, p13_felt_self_distance, p14_current_focus,
-                  p15_retrospection_gates, p16_stuck_voice):
+                  p15_retrospection_gates, p16_stuck_voice, p17_voice_finding):
         try:
             check()
         except Exception as e:
