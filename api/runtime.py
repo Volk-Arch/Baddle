@@ -376,6 +376,8 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         self._last_converge_ts: float = -float("inf")
         self.converge_cooldown_seconds: float = 120.0
         self.converge_K_gain: float = 0.11   # structural: converge_K = gain · severity
+        # «Мы застряли» proactive voice (stuck + user present) — felt-time gated.
+        self._last_stuck_voice_loop_ts: float = 0.0
         # Dialog-level RPE feedback loop. Substrate's last response IS a
         # prediction of what the user continues with; their actual next message
         # = ground truth. RPE = circular_similarity(now_user, last_response).
@@ -1154,6 +1156,14 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                         "loop_ts": float(self.loop.ts), "reason": reason,
                         "urgency": 0.0, "source": "substrate",
                     })
+                    # Stuck WHILE the user is here → the substrate may say «мы застряли»
+                    # (proactive voice during presence; cooldown + assertiveness gated).
+                    if reason == "stuck":
+                        try:
+                            from process.analogy import maybe_voice_stuck
+                            maybe_voice_stuck(self)
+                        except Exception:
+                            pass
             except Exception:
                 pass
 

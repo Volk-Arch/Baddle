@@ -454,6 +454,66 @@ def maybe_probe(
     return text.strip()
 
 
+_STUCK_VOICE_COOLDOWN_MARKS = 60   # felt-time between «мы застряли» nudges (rarer than a probe)
+
+
+def maybe_voice_stuck(rt: "Runtime", lang: str = "ru") -> "str | None":
+    """The divergence-stuck detector fired AND the user is HERE — the substrate notices
+    «мы застряли, кружит на месте» and says so. Proactive voice DURING presence (the
+    mirror of maybe_probe's reach-out in ABSENCE): a companion working alongside you
+    names the spin. Composes the existing stuck signal (converge_reason) + presence +
+    assertiveness; posts a graph node like a probe. Best-effort."""
+    if not rt._user_present():
+        return None    # «мы» — only when there's a «we» in the room
+    try:
+        from process.self_goals import VOICE_SILENT, voice_level
+        if voice_level(getattr(rt.substrate, "assertiveness", 0.5)) == VOICE_SILENT:
+            return None
+    except Exception:
+        return None
+    # Felt-time cooldown — don't nag every stuck tick.
+    try:
+        _last = float(getattr(rt, "_last_stuck_voice_loop_ts", 0.0))
+        if (rt.substrate.phase_memory.marks_between(_last, float(rt.loop.ts))
+                < _STUCK_VOICE_COOLDOWN_MARKS):
+            return None
+    except Exception:
+        pass
+    try:
+        if not rt._llm_active() or rt._llm_busy():
+            return None
+    except Exception:
+        return None
+    prompt = (
+        "Ты заметил, что вы с собеседником застряли — мысль кружит на одном месте, не "
+        "складывается. Мягко скажи это вслух, от первого лица; предложи сменить угол или "
+        "передохнуть. 1-2 фразы, без давления, не цитируй."
+        if lang == "ru" else
+        "You notice you and the user are stuck — the thought is circling, not resolving. "
+        "Gently say so in the first person; suggest a fresh angle or a pause. 1-2 sentences.")
+    try:
+        text = rt.llm_gateway.chat(
+            prompt, rt.substrate, rt.loop.state, graph=None, text_encoder=None,
+            rag_top_k=0, runtime=rt, lang=lang).strip()
+    except Exception:
+        return None
+    if not text:
+        return None
+    rt._last_stuck_voice_loop_ts = float(rt.loop.ts)
+    nid = None
+    try:
+        nid = rt.text_encoder.to_graph_node(
+            rt.graph, text[:600], node_type="analogy_probe", topic="",
+            confidence=0.5, extras={"deficit": "stuck_together"})
+    except Exception:
+        pass
+    try:
+        rt._emit_event("stuck_voice", {"node_id": nid, "text": text[:600]})
+    except Exception:
+        pass
+    return text
+
+
 # ── Internal bridge — analogical transfer inside the graph ──────────────────
 # The third surface (no user-facing voice): when the substrate is divergence-
 # stuck (scattered, the cone won't collapse) it bridges what it's working on to
