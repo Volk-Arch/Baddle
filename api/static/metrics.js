@@ -708,6 +708,20 @@ function renderFocus(s) {
   el.hidden = false;
 }
 
+// Inner voice — the substrate's stream of self-talk про current_focus (one object, not
+// everything at once). Italic line under the hero; quiet in dialogue / on a cold substrate.
+function renderInnerVoice(s) {
+  const el = document.getElementById('inner-voice');
+  if (!el) return;
+  const iv = s && s.inner_voice;
+  if (!iv || !iv.text) { el.hidden = true; return; }
+  const ft = document.getElementById('iv-focus');
+  const tx = document.getElementById('iv-text');
+  if (ft) ft.textContent = iv.focus ? '‹ ' + iv.focus + ' ›' : '‹ внутри ›';
+  if (tx) tx.textContent = iv.text;
+  el.hidden = false;
+}
+
 // Identity recognition — «whose hand is this?» (stylometry + typing cadence).
 // Shows only when the hand reads as unfamiliar (a different person typing).
 function renderIdentity(s) {

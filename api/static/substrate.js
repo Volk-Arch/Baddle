@@ -403,6 +403,7 @@ function renderState(s) {
   renderIdentity(s);
   renderInputSurprise(s);
   renderFocus(s);
+  renderInnerVoice(s);
 
   // Audio — substrate's chem axes modulate filter/master, recent events
   // trigger pings. Cortical bank updates separately в loadCortical*.

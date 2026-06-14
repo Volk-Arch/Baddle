@@ -167,6 +167,8 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         self._focus_drive: str = ""
         self._focus_drive_ts: float = 0.0
         self._focus_hold_seconds: float = 30.0
+        # Inner voice — the DMN monologue про current_focus (см. process/inner_voice).
+        self._last_inner_voice_ts: float = 0.0
         # Presence window — while the user interacted within this many seconds,
         # the autonomous DMN's LLM hooks pause so the single LLM worker serves
         # the chat (the DMN runs at rest). 0 disables the gate.
@@ -1036,6 +1038,14 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             try:
                 from process.analogy import maybe_voice_finding
                 maybe_voice_finding(self)
+            except Exception:
+                pass
+            # Inner voice — the DMN monologue про current_focus (idle; cooldown-gated;
+            # silent on the interlocutor / diffuse focus). The focus gates WHAT it's about
+            # — closes focus→awareness: you can't think about everything at once.
+            try:
+                from process.inner_voice import maybe_inner_voice
+                maybe_inner_voice(self)
             except Exception:
                 pass
             # Self-goal loop (process/self_goals) — substrate sets + resolves

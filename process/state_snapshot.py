@@ -650,6 +650,21 @@ def _consciousness_stream(rt: "Runtime", ctx: dict) -> dict:
     }}
 
 
+def _inner_voice(rt: "Runtime", ctx: dict) -> dict:
+    """The latest inner-monologue line (`process/inner_voice`) — the substrate's stream of
+    self-talk про current_focus, for the окошко. Reads the last `inner_voice` event; the
+    focus gates WHAT it's about. None when none has surfaced (cold / mid-dialogue)."""
+    events = getattr(rt, "_emitted_events", None) or []
+    for e in reversed(events):
+        if e.get("kind") == "inner_voice":
+            return {"inner_voice": {
+                "text": str(e.get("text", "")),
+                "focus": str(e.get("focus", "")),
+                "ts": float(e.get("ts", 0.0)),
+            }}
+    return {"inner_voice": None}
+
+
 # ── Registry ───────────────────────────────────────────────────────────
 
 
@@ -680,6 +695,7 @@ DOMAINS: list[Callable[["Runtime", dict], dict]] = [
     _maturity,
     _latest_observers,
     _consciousness_stream,
+    _inner_voice,
 ]
 
 

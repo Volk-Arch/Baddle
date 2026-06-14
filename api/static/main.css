@@ -1578,6 +1578,17 @@ button:disabled {
 /* «+» (инструменты) рядом с отправкой — поле ввода тянется слева. */
 #chat-form .tool-flyout-wrap { order: 1; }
 #chat-form button[type="submit"] { order: 2; }
+/* Внутренний голос — поток сознания про текущий фокус (один объект). */
+.inner-voice {
+  margin: 9px 4px 0; padding: 7px 13px; font-size: 12px; font-style: italic;
+  color: #8b8b93; line-height: 1.5; border-left: 2px solid rgba(167, 139, 250, 0.40);
+  background: rgba(167, 139, 250, 0.045); border-radius: 0 8px 8px 0; transition: opacity .5s;
+}
+.inner-voice[hidden] { display: none; }
+.inner-voice .iv-focus {
+  color: #a78bfa; font-style: normal; font-size: 10px; text-transform: uppercase;
+  letter-spacing: 0.5px; margin-right: 9px; opacity: 0.85;
+}
 
 /* Color-code chips by category */
 #chip-named-state { border-color: rgba(34, 211, 238, 0.3); color: var(--accent-2); }
