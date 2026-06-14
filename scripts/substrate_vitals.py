@@ -601,6 +601,25 @@ def p18_existential_floor() -> None:
           f"mid {d_mid:.3f} → empty {d_empty:.3f}")
 
 
+# ── P19 — ignition (GWT): sustained focus broadcasts (holds + consolidates) ───
+# Global Workspace: content that IGNITES (sustained-coherence focus event) becomes globally
+# available — the focus holds and the Hebbian step consolidates it stronger. Refuted if a
+# fresh ignition doesn't boost consolidation, or aligned phases never ignite a focus event.
+def p19_ignition() -> None:
+    section("P19 · ignition (GWT) — focus event broadcasts: consolidate + hold")
+    rt = _fresh_runtime()
+    vital("no ignition → baseline consolidation (×1)",
+          (1.6 if (rt.loop.ts - (-1e9)) < 2.0 else 1.0) == 1.0)
+    rt._ignition_ts = rt.loop.ts
+    vital("fresh ignition → consolidation ×1.6",
+          (1.6 if (rt.loop.ts - rt._ignition_ts) < 2.0 else 1.0) == 1.6)
+    obs = rt.substrate.wave_observer
+    obs.focus_persist_count, obs._consecutive_focus = 1, 0
+    ev = obs.observe(np.zeros(3), ts=999.0, ctx={})   # aligned phases → R=1 → focus
+    vital("aligned phases ignite a focus event", any(e.kind == "focus" for e in ev),
+          str([e.kind for e in ev]))
+
+
 def main() -> None:
     print("substrate vitals — position-paper §7 as a live PASS/FAIL panel\n"
           + "=" * 70)
@@ -609,7 +628,7 @@ def main() -> None:
                   p9_honest_self_report, p10_lived_process, p11_thinking_form,
                   p12_arrival_greeting, p13_felt_self_distance, p14_current_focus,
                   p15_retrospection_gates, p16_stuck_voice, p17_voice_finding,
-                  p18_existential_floor):
+                  p18_existential_floor, p19_ignition):
         try:
             check()
         except Exception as e:

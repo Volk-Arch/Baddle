@@ -169,6 +169,9 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         self._focus_hold_seconds: float = 30.0
         # Inner voice — the DMN monologue про current_focus (см. process/inner_voice).
         self._last_inner_voice_ts: float = 0.0
+        # Ignition (GWT) — loop ts of the last sustained-coherence focus event; while fresh,
+        # the attended content is «globally available» (stronger consolidation, focus holds).
+        self._ignition_ts: float = -float("inf")
         # Presence window — while the user interacted within this many seconds,
         # the autonomous DMN's LLM hooks pause so the single LLM worker serves
         # the chat (the DMN runs at rest). 0 disables the gate.
@@ -1248,6 +1251,13 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                 })
                 # System 1 — wave events (focus / dissonance / recall) — cheap auto
                 self._record_s1(f"wave:{evt.kind}")
+                # Global broadcast / IGNITION (GWT, gap #3): a sustained-coherence «focus»
+                # event = content has IGNITED → make it globally available. The focus HOLDS
+                # (refresh) and the next Hebbian step consolidates it stronger (below) — the
+                # ignited content writes into long-term coupling, like GWT availability.
+                if evt.kind == "focus":
+                    self._ignition_ts = self.loop.ts
+                    self._focus_drive_ts = self.loop.ts   # ignited focus persists
                 # System 1 → System 2 bridge: wave dissonance = pattern
                 # collapse signal от substrate's own resonator; LLM probe
                 # explores что произошло. Different cycle от chem-urge
@@ -1292,11 +1302,15 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             import numpy as _np
             from core.state_vector import CHEM_AXES, AUX_AXES
             _health = self._current_pattern_health()
+            # Ignition → stronger consolidation (broadcast to memory): content that just
+            # ignited (sustained-coherence focus) learns harder — GWT global availability
+            # writing into the long-term store. ×1.6 within ~2s of ignition, else ×1.
+            _lr_ign = 1.6 if (self.loop.ts - self._ignition_ts) < 2.0 else 1.0
             _n_units = self.loop.state.units.shape[0]
             _hebb_baseline = _np.zeros(_n_units)
             _hebb_baseline[:len(CHEM_AXES)] = 0.5  # chem neutral ~0.5
             self.substrate.couplings.hebbian_update(
-                self.loop.state.units, lr=1e-5 * _health, baseline=_hebb_baseline,
+                self.loop.state.units, lr=1e-5 * _health * _lr_ign, baseline=_hebb_baseline,
             )
             if not _np.all(_np.isfinite(self.substrate.couplings.w)):
                 self.substrate.couplings.w = _np.nan_to_num(
@@ -1311,7 +1325,7 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             # lr lowered к 2e-5 (was 1e-3) для same continuous-tick reason.
             # Same asymmetric coupling gate.
             self.substrate.phase_dynamics.hebbian_update(
-                self.loop.state.body, lr=2e-5 * _health,
+                self.loop.state.body, lr=2e-5 * _health * _lr_ign,
             )
             if not _np.all(_np.isfinite(self.substrate.phase_dynamics.K)):
                 self.substrate.phase_dynamics.K = _np.nan_to_num(
