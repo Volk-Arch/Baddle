@@ -689,6 +689,25 @@ function renderInputTone(s) {
   el.hidden = false;
 }
 
+// Focus + thinking-form — the object of attention now (drive winner / interlocutor) and
+// a SIGNIFICANT thinking-form (по кругу / расфокус), made visible on the band, not only
+// the heart-popover. Quiet on a diffuse focus + neutral form.
+function renderFocus(s) {
+  const el = document.getElementById('focus-chip');
+  if (!el) return;
+  const c = s && s.consciousness;
+  const att = c && c.attention;
+  const form = c && c.form;
+  const sigForm = (form === 'по кругу' || form === 'расфокус') ? form : null;
+  const parts = [];
+  if (att) parts.push('внимание: ' + att);
+  if (sigForm) parts.push(sigForm);
+  if (!parts.length) { el.hidden = true; el.textContent = ''; return; }
+  el.textContent = parts.join(' · ');
+  el.style.color = sigForm ? '#f59e0b' : '#a78bfa';   // amber when the form is off, violet otherwise
+  el.hidden = false;
+}
+
 // Identity recognition — «whose hand is this?» (stylometry + typing cadence).
 // Shows only when the hand reads as unfamiliar (a different person typing).
 function renderIdentity(s) {
