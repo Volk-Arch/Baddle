@@ -265,8 +265,22 @@
         <!-- Бренд + часы/tick — в hero top-left, как в прототипе (не отдельной
              строкой-шапкой). #state-label обновляется renderState по id. -->
         <div class="beetle-brand">
-          <span class="bb-name">baddle</span>
-          <span id="state-label" class="bb-clock">—</span>
+          <div class="bb-row">
+            <span class="bb-name">baddle</span>
+            <span id="state-label" class="bb-clock">—</span>
+          </div>
+          <!-- Присутствие — кто рядом, под заголовком (часто переключаемое; popup вниз). -->
+          <div class="presence-hero presence-under-brand">
+            <button type="button" class="presence-cur" id="presence-cur"
+                    title="Кто рядом — нажми, чтобы переключить">я рядом</button>
+            <div class="presence-pop" id="presence-pop" hidden>
+              <div class="presence-seg" id="presence-seg">
+                <button type="button" class="presence-btn is-active" data-presence="here">я рядом</button>
+                <button type="button" class="presence-btn" data-presence="away">никого нет</button>
+                <button type="button" class="presence-btn" data-presence="other">не я рядом</button>
+              </div>
+            </div>
+          </div>
         </div>
         <!-- Голос субстрата (listening) + лог смены состояний — переехали из
              шапки К жуку (чанк 5, Igor). #strip-state-name скрыт CSS: named_state
@@ -436,20 +450,6 @@
                 <ul id="tools-list" class="tools-list tools-chips"></ul>
               </div>
             </span>
-            <!-- Присутствие — кто рядом (часто переключаемое: «никого нет» растит neglect
-                 → при «я рядом» субстрат может заговорить первым; «не я рядом» = чужой,
-                 другой тон). У поля ввода, а не в настройках; popup открывается вверх. -->
-            <div class="presence-hero presence-at-input">
-              <button type="button" class="presence-cur" id="presence-cur"
-                      title="Кто рядом — нажми, чтобы переключить">я рядом</button>
-              <div class="presence-pop presence-pop-up" id="presence-pop" hidden>
-                <div class="presence-seg" id="presence-seg">
-                  <button type="button" class="presence-btn is-active" data-presence="here">я рядом</button>
-                  <button type="button" class="presence-btn" data-presence="away">никого нет</button>
-                  <button type="button" class="presence-btn" data-presence="other">не я рядом</button>
-                </div>
-              </div>
-            </div>
             <input id="chat-input" type="text" placeholder="скажи что-нибудь — substrate слушает" autofocus>
             <button type="submit">→</button>
           </form>

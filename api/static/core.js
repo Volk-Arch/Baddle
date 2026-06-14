@@ -108,7 +108,7 @@ function _detectChanges(s) {
   const ns = s.named_state;
   if (ns && w.named_state && w.named_state !== ns) {
     const tone = _STRESS_STATES.has(ns) ? 'bad' : _CALM_STATES.has(ns) ? 'good' : '';
-    _pushChange(`состояние: ${NAMED_STATE_RU[w.named_state] || w.named_state} → ${NAMED_STATE_RU[ns] || ns}`, tone);
+    _pushChange(`${NAMED_STATE_RU[w.named_state] || w.named_state} → ${NAMED_STATE_RU[ns] || ns}`, tone);
   }
   if (ns) w.named_state = ns;
 

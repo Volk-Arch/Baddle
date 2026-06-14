@@ -350,7 +350,7 @@ function applySky(clock) {
   const emo = document.querySelector('.beetle-emo');
   if (emo && !emo.matches(':hover')) {
     emo.style.filter = `drop-shadow(0 0 15px ${sk.drop})`;
-    emo.style.left = (22 + (hourF / 24) * 48).toFixed(1) + '%';   // slow drift (22–70%, clear of brand & modes)
+    emo.style.left = (4 + (hourF / 24) * 88).toFixed(1) + '%';   // full-width drift (4–92%, passes UNDER the text)
   }
   const g = document.getElementById('moonGrad');
   if (g) { const st = g.querySelectorAll('stop'); if (st[0]) st[0].setAttribute('stop-color', sk.core); if (st[2]) st[2].setAttribute('stop-color', sk.edge); }
