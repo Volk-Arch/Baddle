@@ -630,6 +630,7 @@ def _consciousness_stream(rt: "Runtime", ctx: dict) -> dict:
             "intensity": 0.0, "focus": 0.0, "clarity": clarity,
             "form": form["label"], "form_regularity": form["regularity"],
             "stuck": form["stuck"], "shift": form.get("shift", 0.0),
+            "attention": rt.current_focus(),
             "active": False, "n": 0}}
     # A spontaneous recall can fire at most ~every 2s (the 10-tick check) → ≈22 per
     # 45s window at full flow. Rate normalised against that cadence → ~[0,1].
@@ -643,6 +644,7 @@ def _consciousness_stream(rt: "Runtime", ctx: dict) -> dict:
         "clarity": clarity,
         "form": form["label"], "form_regularity": form["regularity"],
         "stuck": form["stuck"], "shift": form.get("shift", 0.0),
+        "attention": rt.current_focus(),
         "active": bool((now - last_ts) <= 6.0),
         "n": len(spont),
     }}

@@ -240,5 +240,10 @@ def run_autonomic(rt: "Runtime") -> None:
 
     try:
         top_drive.fire(rt)
+        # Name the winner as the current object of attention (readout — см.
+        # Runtime.current_focus). The drive that fired IS what's on the stage.
+        import time as _t
+        rt._focus_drive = top_drive.name
+        rt._focus_drive_ts = _t.time()
     except Exception:
         pass

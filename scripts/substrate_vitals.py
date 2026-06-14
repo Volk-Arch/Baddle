@@ -491,13 +491,34 @@ def p13_felt_self_distance() -> None:
     vital("empty history → None (no fabricated 0)", rt.felt_self_distance(1.0) is None)
 
 
+# ── P14 — current_focus: the ONE object of attention (the axis) ──────────────
+# The substrate already picks one drive per tick (autonomic competition); focus NAMES
+# that winner as the object of attention. Refuted if it invents a focus with nothing
+# fired, or ignores the interlocutor when the user is present. Pure readout — proves
+# the axis tracks what's actually on the stage.
+def p14_current_focus() -> None:
+    section("P14 · current_focus — one object of attention (drive winner / interlocutor)")
+    import time as _t
+    rt = _fresh_runtime()
+    rt._last_user_activity_ts = _t.time()           # user here
+    vital("user present → focus = собеседник", rt.current_focus() == "собеседник")
+    rt._last_user_activity_ts = 0.0                 # user away
+    rt._focus_drive, rt._focus_drive_ts = "time_recall", _t.time()
+    vital("away + time_recall fired → focus = прошлое", rt.current_focus() == "прошлое")
+    rt._focus_drive, rt._focus_drive_ts = "mood_recovery", _t.time()
+    vital("away + mood_recovery fired → focus = состояние",
+          rt.current_focus() == "состояние")
+    rt._focus_drive_ts = _t.time() - (rt._focus_hold_seconds + 1.0)
+    vital("stale winner → focus None (diffuse, not invented)", rt.current_focus() is None)
+
+
 def main() -> None:
     print("substrate vitals — position-paper §7 as a live PASS/FAIL panel\n"
           + "=" * 70)
     for check in (p1_dark_room, p2_signal_vs_noise, p3_hub_reset, p4_tone_voice,
                   p5_agency, p6_depressive_basin, p7_self_relative, p8_episodic_time,
                   p9_honest_self_report, p10_lived_process, p11_thinking_form,
-                  p12_arrival_greeting, p13_felt_self_distance):
+                  p12_arrival_greeting, p13_felt_self_distance, p14_current_focus):
         try:
             check()
         except Exception as e:

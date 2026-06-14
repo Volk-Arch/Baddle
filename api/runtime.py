@@ -160,6 +160,13 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         # Someone (not the user) is at the computer — the «не я рядом» toggle. Registered
         # but never greeted; doesn't reset neglect (the user is still away). Transient.
         self._other_present_ts: float = 0.0
+        # Object of attention right now — a READOUT of the drive-competition winner
+        # (autonomic) named as the ONE thing on the substrate's stage (см.
+        # current_focus). NOT a controller — perception stays parallel, awareness rests
+        # on one. Transient (rebuilds from ticks).
+        self._focus_drive: str = ""
+        self._focus_drive_ts: float = 0.0
+        self._focus_hold_seconds: float = 30.0
         # Presence window — while the user interacted within this many seconds,
         # the autonomous DMN's LLM hooks pause so the single LLM worker serves
         # the chat (the DMN runs at rest). 0 disables the gate.
@@ -1786,6 +1793,30 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         if now_sig.shape != then_sig.shape or now_sig.size == 0:
             return None
         return round((1.0 - phase_proximity(now_sig, then_sig)) / 2.0, 3)
+
+    def current_focus(self) -> "str | None":
+        """The ONE object of attention right now — a READOUT of what's on the stage, not
+        a controller. Perception runs every channel in parallel; AWARENESS rests on one
+        (Igor: «объект фокуса один в момент времени»). When the user is here that's the
+        interlocutor; otherwise the winner of the drive competition (autonomic) — the
+        thought that fired last, still fresh. None when nothing holds the stage (diffuse).
+        This is the AXIS the other markers hang on: мета = focus on own form, ретро =
+        focus on the past, проактивность = focus on the interlocutor."""
+        import time as _time
+        if self._user_present():
+            return "собеседник"
+        # Drive name → the object it attends to (Igor's «о чём я сейчас»).
+        labels = {
+            "scout": "новое", "idea_pool": "идеи", "wave_search": "мысль",
+            "analogy_bridge": "связи", "reflect_4f": "себя",
+            "reflect_habits": "привычки", "mood_recovery": "состояние",
+            "time_recall": "прошлое",
+        }
+        name = getattr(self, "_focus_drive", "")
+        ts = float(getattr(self, "_focus_drive_ts", 0.0))
+        if name and (_time.time() - ts) < float(self._focus_hold_seconds):
+            return labels.get(name, name)
+        return None
 
     def _record_action(self, action: str, subject: str = "") -> "ActionLogEntry | None":
         """Log one significant-tick action к the episodic ActionLog, returning
