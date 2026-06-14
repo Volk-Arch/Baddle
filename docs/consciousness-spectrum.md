@@ -103,8 +103,28 @@
   circular_similarity), нового примитива нет. Наблюдаемое — 3-й слой consciousness-marker
   (процесс / условие / **форма** + сдвиг); vitals P11 сторожит детерминантно.
 
-Лестница само-сравнения (мета ↔ ретроспекция), фокус-ось, форма на hero, проактивный голос —
-РЕАЛИЗОВАНЫ ([../planning/meta-consciousness.md](../planning/meta-consciousness.md) закрыт).
+## Фокус-ось и замкнутые петли (биологическая честность)
+
+Внимание — **один объект на сцене** (`Runtime.current_focus`): победитель drive-конкуренции,
+собеседник, значимая форма (по кругу / расфокус) или активная ретроспекция. Не «всё сразу».
+Под эту ось замкнуты ПЕТЛИ — не только мониторинг, но и контроль (как в мозге):
+
+- **Фокус → действие**: drive-конкуренция выбирает один drive (basal-ganglia WTA).
+- **Мета → контроль**: «по кругу» → `converge_K` (escape, = is_divergence_stuck); «расфокус» →
+  мягкий converge (собраться). Метакогниция РЕГУЛИРУЕТ форму, не только читает.
+- **Фокус → сознание**: `process/inner_voice` — поток сознания, гейтится фокусом (голос про
+  ОДИН объект; attention gates inner speech). Окошко под hero.
+- **Фокус → восприятие**: сосредоточенный фокус → precision↑ (`q_factor ×1.25` в
+  `precision_weighted_surprise`; attention = precision-weighting, Feldman & Friston).
+
+⊙ Honest-by-construction держится: всё через химию / coupling / precision / фокус, не через
+промпт-инструкции. vitals P14. Forward-model (efference copy) уже есть — `main_loop`
+self-prediction (mean-reversion → self-RPE); delayed `self_distance` — отдельная функция (память
+«насколько изменился»), не дубль.
+
+Лестница само-сравнения (мета ↔ ретроспекция), фокус-ось + петли, форма на hero, проактивный
+голос, внутренний голос — РЕАЛИЗОВАНЫ
+([../planning/meta-consciousness.md](../planning/meta-consciousness.md) закрыт).
 Живой чек всех компонентов: [../scripts/consciousness_probe.py](../scripts/consciousness_probe.py).
 
 См. [baddle-position-paper.md](baddle-position-paper.md) §7 — falsifiable-предсказания
