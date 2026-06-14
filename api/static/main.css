@@ -1535,6 +1535,25 @@ button:disabled {
   font-weight: 500;
 }
 
+/* Присутствие — переключатель «кто рядом» (тест проактивного приветствия). */
+.presence-seg { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.presence-btn {
+  padding: 5px 12px;
+  border-radius: 100px;
+  font-size: 11px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.presence-btn:hover { border-color: var(--border-strong); color: var(--text); }
+.presence-btn.is-active {
+  background: var(--accent, #818cf8);
+  border-color: var(--accent, #818cf8);
+  color: #fff;
+}
+
 /* Color-code chips by category */
 #chip-named-state { border-color: rgba(34, 211, 238, 0.3); color: var(--accent-2); }
 #chip-named-state:hover { background: rgba(34, 211, 238, 0.08); }

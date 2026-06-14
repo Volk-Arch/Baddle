@@ -157,6 +157,9 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         # The user came to the computer (a presence sign, before they typed) — arms a
         # one-shot proactive GREET on the meeting edge (см. mark_user_arrived). Transient.
         self._user_arrival_pending: bool = False
+        # Someone (not the user) is at the computer — the «не я рядом» toggle. Registered
+        # but never greeted; doesn't reset neglect (the user is still away). Transient.
+        self._other_present_ts: float = 0.0
         # Presence window — while the user interacted within this many seconds,
         # the autonomous DMN's LLM hooks pause so the single LLM worker serves
         # the chat (the DMN runs at rest). 0 disables the gate.
@@ -1461,6 +1464,24 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         from process.self_goals import understimulation_level
         if understimulation_level(self) > 0.0:
             self._user_arrival_pending = True
+
+    def mark_user_away(self) -> None:
+        """Declare / simulate absence (the «никого нет» toggle) — push last-activity
+        back so neglect grows and presence reads off, arming the arrival-greet for when
+        the user returns. Lets a UI switch test the greet without really leaving."""
+        import time as _time
+        from process.self_goals import _NEGLECT_SATURATION_HOURS
+        self._last_user_activity_ts = (
+            _time.time() - (_NEGLECT_SATURATION_HOURS + 1.0) * 3600.0
+        )
+
+    def mark_other_present(self) -> None:
+        """Someone is at the computer, but NOT the user (the «не я рядом» toggle). The
+        companion knows its OWN person — it doesn't model others, «not mine» is enough:
+        it registers the presence but does NOT greet and does NOT reset neglect, so the
+        user's absence — and the substrate missing them — continues."""
+        import time as _time
+        self._other_present_ts = _time.time()
 
     # ── Chat session threading (Phase 3d) ────────────────────────────────
 

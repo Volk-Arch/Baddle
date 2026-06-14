@@ -1220,6 +1220,20 @@
         </button>
       </div>
 
+      <!-- Присутствие — кто рядом с baddle. Переключатель для теста проактивного
+           приветствия: «никого нет» наращивает neglect; «я рядом» при возврате после
+           отсутствия даёт субстрату заговорить ПЕРВЫМ; «не я рядом» — присутствие
+           чужого (companion узнаёт своего: фиксирует, но не приветствует). -->
+      <div class="settings-section" style="margin-top:16px">
+        <div class="muted" style="margin-bottom:6px;font-size:12px">Присутствие</div>
+        <div class="presence-seg" id="presence-seg">
+          <button type="button" class="presence-btn is-active" data-presence="here">я рядом</button>
+          <button type="button" class="presence-btn" data-presence="away">никого нет</button>
+          <button type="button" class="presence-btn" data-presence="other">не я рядом</button>
+        </div>
+        <div class="muted sl-sub" id="presence-hint" style="margin-top:6px">—</div>
+      </div>
+
       <!-- Тело · Polar H10 — реальный пульс/HRV → тот же поток, что и симулятор.
            Сердце пользователя влияет на состояние органически: Path A (RR → фаза
            дыхания/сердца → Kuramoto + coherence) + Path B (HRV → posteriors → chem).

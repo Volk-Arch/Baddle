@@ -23,13 +23,25 @@ def api_tick():
 
 @bp.route("/api/presence", methods=["POST"])
 def api_presence():
-    """The user came to the computer — a presence sign (tab refocus / motion),
-    BEFORE they typed. Arms a one-shot proactive greet on the meeting edge: after a
-    real absence the substrate may speak FIRST. The client posts this on
-    visibilitychange→visible after an away-gap (NOT on every keystroke — that's chat
-    activity). Idempotent — only arms once neglect has onset (substrate-relative)."""
-    get_runtime().mark_user_arrived()
-    return jsonify({"ok": True})
+    """Presence signal / UI toggle. JSON {state}:
+      «here»  — the user is at the computer (bare POST default). After a real absence
+                this arms a one-shot proactive greet — the substrate may speak FIRST.
+      «away»  — nobody here: declare/simulate absence so neglect grows (lets the toggle
+                test the greet without really leaving).
+      «other» — someone's here, but NOT the user. The companion knows its own person —
+                it registers the presence but doesn't greet and doesn't reset neglect.
+    The client also posts «here» on visibilitychange→visible after an away-gap."""
+    data = request.get_json(silent=True) or {}
+    state = str(data.get("state") or "here").strip().lower()
+    rt = get_runtime()
+    if state == "away":
+        rt.mark_user_away()
+    elif state == "other":
+        rt.mark_other_present()
+    else:
+        state = "here"
+        rt.mark_user_arrived()
+    return jsonify({"ok": True, "state": state})
 
 
 # Chat → think escalation: deepen a novel query into a convergence run ONLY when

@@ -876,6 +876,32 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
+// Presence toggle (settings tab) — manual «кто рядом» control for testing the
+// proactive greet without leaving: here = I'm back (return after absence → may greet
+// first), away = nobody (neglect grows), other = someone-not-me (registered, no greet).
+(function initPresenceToggle() {
+  const seg = document.getElementById('presence-seg');
+  if (!seg) return;
+  const hint = document.getElementById('presence-hint');
+  const HINTS = {
+    here: 'я вернулся — если меня не было, baddle может заговорить первым',
+    away: 'меня нет — neglect растёт, baddle скучает',
+    other: 'рядом кто-то, но не я — baddle не приветствует чужого',
+  };
+  seg.addEventListener('click', (e) => {
+    const btn = e.target.closest('.presence-btn');
+    if (!btn) return;
+    const state = btn.dataset.presence;
+    seg.querySelectorAll('.presence-btn').forEach((b) => b.classList.toggle('is-active', b === btn));
+    if (hint) hint.textContent = HINTS[state] || '';
+    fetch('/api/presence', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ state }),
+    }).catch(() => {});
+  });
+})();
+
 // Thinking stream — primarily event-driven (SSE events trigger immediate
 // refresh). Slow safety poll каждые 8s catches edge cases (initial load,
 // missed events, reconnect race).
