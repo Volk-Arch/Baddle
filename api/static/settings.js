@@ -45,6 +45,16 @@ async function loadConfig() {
       const pv = document.getElementById('cfg-proactive-cadence-val');
       if (pv) pv.textContent = parseFloat(d.proactive_cadence).toFixed(2);
     }
+    const vEl = document.getElementById('cfg-voice');
+    if (vEl && d.voice) {
+      // grey out neural voices that aren't installed (route falls back to formant)
+      if (Array.isArray(d.voices_available)) {
+        Array.from(vEl.options).forEach(o => {
+          o.disabled = (o.value !== 'formant' && !d.voices_available.includes(o.value));
+        });
+      }
+      vEl.value = d.voice;
+    }
     return d;
   } catch (e) { console.error(e); return null; }
 }
@@ -238,6 +248,17 @@ if (_cfgCadence) {
         body: JSON.stringify({proactive_cadence: parseFloat(_cfgCadence.value)}),
       });
     } catch (e) { console.error(e); }
+  });
+}
+
+// Voice select — which engine speaks the OUT voice (Piper neural ruslan/irina, or
+// the perceptual formant synth). Prosody (pitch/tempo) always comes from substrate
+// state regardless of engine. POST on change.
+const _cfgVoice = document.getElementById('cfg-voice');
+if (_cfgVoice) {
+  // Route through audioCh so the hero popup's voice segment stays in sync.
+  _cfgVoice.addEventListener('change', () => {
+    if (window.audioCh) window.audioCh.set({voice: _cfgVoice.value});
   });
 }
 

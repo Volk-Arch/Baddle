@@ -1571,6 +1571,23 @@ button:disabled {
 /* У поля ввода — popup открывается ВВЕРХ (снизу места нет). */
 .presence-at-input { align-self: center; flex: 0 0 auto; margin: 0 4px; }
 .presence-pop-up { top: auto; bottom: 100%; margin-top: 0; margin-bottom: 6px; }
+/* Аудио-каналы — поповер у presence (движок голоса + что озвучивать). */
+/* beetle-brand sets pointer-events:none (the band shouldn't catch clicks); the
+   presence chip re-enables it via .presence-under-brand — audio-hero needs the same
+   or its button/popup are click-through (hover/click did nothing). */
+.audio-hero { margin-left: 8px; pointer-events: auto; }
+.audio-pop { min-width: 220px; display: flex; flex-direction: column; gap: 7px; }
+.audio-pop .presence-seg { flex-direction: row; gap: 3px; }
+.audio-pop .presence-btn { font-size: 10px; padding: 2px 8px; }
+.audio-pop .presence-btn:disabled { opacity: 0.38; cursor: default; }
+.audio-pop-row { display: flex; align-items: center; gap: 8px; }
+.audio-pop-label { font-size: 10px; color: #8b8b93; text-transform: uppercase; letter-spacing: 0.5px; }
+.audio-pop-check { display: flex; align-items: center; gap: 7px; font-size: 12px; color: #c4b5fd; cursor: pointer; }
+.audio-pop-check input { margin: 0; }
+.audio-pop-master { background: rgba(167,139,250,0.10); border: 1px solid rgba(167,139,250,0.30);
+  border-radius: 6px; cursor: pointer; font-size: 13px; line-height: 1; padding: 2px 8px; color: inherit; }
+.audio-pop-master.is-off { opacity: 0.45; }
+.audio-pop .audio-volume { accent-color: #a78bfa; }
 /* Присутствие под заголовком baddle (часто переключаемое — у имени). */
 .beetle-brand { flex-direction: column; align-items: flex-start; gap: 4px; }
 .beetle-brand .bb-row { display: flex; align-items: baseline; gap: 7px; }

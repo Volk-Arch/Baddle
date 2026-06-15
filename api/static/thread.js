@@ -699,6 +699,7 @@ async function loadChatThread() {
       });
     }
     items.sort((a, b) => a.ts - b.ts);
+    if (window.audioCh) window.audioCh.speakThoughts(items.filter(i => i.role === 'emission'));
 
     if (!items.length) {
       thread.innerHTML = '<div class="thread-empty">ритм только настраивается. напиши что-то — baddle подхватит твою волну</div>';

@@ -111,29 +111,42 @@ function renderResponse(text, nodeId, waveOnly, items) {
 }
 
 // Substrate's own voice — POST text → /api/voice/say returns WAV, play it.
-// NO text-keyed cache anymore: prosody is LIVE (substrate_voice_params — the
-// state shapes f0/tempo per utterance), so a cached render would replay a
-// stale mood. Synthesis is local formant math — cheap enough per reply.
-// Volume from the master audio-volume slider; globally muted when
-// audio-toggle isn't is-on.
-async function playSubstrateVoice(text) {
+// NO text-keyed cache: prosody is LIVE (substrate_voice_params shapes f0/tempo
+// per utterance) and the engine is the chosen voice (Piper ruslan/irina, or the
+// formant fallback). Volume from the master audio-volume slider; globally muted
+// when audio-toggle isn't is-on.
+//   opts.skipIfBusy — autonomous voices (inner voice / thoughts) must not pile
+//   up: skip if something is already speaking. Chat replies omit it (always play).
+let _voiceAudio = null;     // currently-playing Audio, or null when idle
+let _voicePending = false;  // a /api/voice/say fetch is in flight (guards the await gap)
+function substrateVoiceBusy() { return !!(_voiceAudio || _voicePending); }
+async function playSubstrateVoice(text, opts) {
+  opts = opts || {};
   const audioBtn = document.getElementById('audio-toggle');
   if (audioBtn && !audioBtn.classList.contains('is-on')) return;
+  if (opts.skipIfBusy && substrateVoiceBusy()) return;
   const volSlider = document.getElementById('audio-volume');
   const gain = volSlider ? (+volSlider.value / 100) : 0.7;
   if (gain <= 0) return;
-  const r = await fetch('/api/voice/say', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({text}),
-  });
-  if (!r.ok) return;
-  const blob = await r.blob();
-  const url = URL.createObjectURL(blob);
-  const a = new Audio(url);
-  a.volume = Math.max(0, Math.min(1, gain));
-  a.onended = () => { try { URL.revokeObjectURL(url); } catch (e) {} };
-  a.play().catch(() => {});  // autoplay restrictions — silently ignore
+  if (opts.skipIfBusy) _voicePending = true;
+  try {
+    const r = await fetch('/api/voice/say', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({text}),
+    });
+    if (!r.ok) return;
+    const blob = await r.blob();
+    const url = URL.createObjectURL(blob);
+    const a = new Audio(url);
+    a.volume = Math.max(0, Math.min(1, gain));
+    const done = () => { try { URL.revokeObjectURL(url); } catch (e) {} if (_voiceAudio === a) _voiceAudio = null; };
+    a.onended = done; a.onerror = done;
+    _voiceAudio = a;
+    a.play().catch(() => {});  // autoplay restrictions — silently ignore
+  } finally {
+    if (opts.skipIfBusy) _voicePending = false;
+  }
 }
 
 // ── Substrate avatar (living organism animation) ────────────────────

@@ -720,6 +720,7 @@ function renderInnerVoice(s) {
   if (ft) ft.textContent = iv.focus ? '‹ ' + iv.focus + ' ›' : '‹ внутри ›';
   if (tx) tx.textContent = iv.text;
   el.style.opacity = '1';
+  if (window.audioCh) window.audioCh.speakInner(iv.text);   // voice it if the inner channel is on
 }
 
 // Identity recognition — «whose hand is this?» (stylometry + typing cadence).

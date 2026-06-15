@@ -281,6 +281,27 @@
               </div>
             </div>
           </div>
+          <!-- Аудио-каналы — быстрый доступ с вкладки ассистента (дублирует Настройки). -->
+          <div class="presence-hero audio-hero">
+            <button type="button" class="presence-cur" id="audio-cur"
+                    title="Аудио: голос и что озвучивать">🔊 голос</button>
+            <div class="presence-pop audio-pop" id="audio-pop" hidden>
+              <div class="audio-pop-row">
+                <button type="button" class="audio-pop-master" id="audio-cur-master" title="Голос вкл/выкл">🔊</button>
+                <input type="range" min="0" max="100" value="70" class="audio-volume" id="audio-cur-volume" title="Громкость голоса" style="flex:1">
+              </div>
+              <div class="audio-pop-row">
+                <span class="audio-pop-label">голос</span>
+                <div class="presence-seg">
+                  <button type="button" class="presence-btn" data-voice-pick="ruslan">Руслан</button>
+                  <button type="button" class="presence-btn" data-voice-pick="irina">Ирина</button>
+                  <button type="button" class="presence-btn" data-voice-pick="formant">Форм.</button>
+                </div>
+              </div>
+              <label class="audio-pop-check"><input type="checkbox" id="ch-inner"> озвучивать внутренний голос</label>
+              <label class="audio-pop-check"><input type="checkbox" id="ch-thoughts"> озвучивать мысли (скаут / жизнь)</label>
+            </div>
+          </div>
         </div>
         <!-- Голос субстрата (listening) + лог смены состояний — переехали из
              шапки К жуку (чанк 5, Igor). #strip-state-name скрыт CSS: named_state
@@ -1331,7 +1352,7 @@
           </div>
           <div class="settings-section">
             <div class="header-meta header-meta-inline">
-              <button id="audio-toggle" class="icon-btn audio-btn is-on" title="Substrate говорит на каждый ответ (формантный синтез)">
+              <button id="audio-toggle" class="icon-btn audio-btn is-on" title="Substrate озвучивает ответы вслух (голос — в настройках или 🔊-попапе на хиро)">
                 <span id="audio-icon" class="audio-icon">🔊</span>
               </button>
               <input id="audio-volume" type="range" min="0" max="100" value="70" class="audio-volume" title="Громкость голоса substrate" />
@@ -1343,6 +1364,23 @@
                 <span class="wave-only-icon">🌊</span>
               </button>
             </div>
+            <label style="display:flex;align-items:center;gap:8px;margin-top:14px">Голос
+              <select id="cfg-voice" style="flex:1">
+                <option value="ruslan">Руслан (муж., нейро)</option>
+                <option value="irina">Ирина (жен., нейро)</option>
+                <option value="formant">Формантный (перцептивный)</option>
+              </select>
+            </label>
+            <p class="muted" style="font-size:12px;margin:4px 0 0">каким голосом baddle произносит вслух. Нейро-голоса (Piper) разборчивые и несут просодию состояния. «Формантный» — тот же синтез, что слышит сама улитка: характерный, но менее разборчивый. Высота/темп всегда из состояния субстрата.</p>
+            <label style="display:flex;align-items:center;gap:8px;margin-top:12px">
+              <input id="cfg-speak-inner" type="checkbox" style="margin:0">
+              <span>Озвучивать внутренний голос</span>
+            </label>
+            <label style="display:flex;align-items:center;gap:8px;margin-top:8px">
+              <input id="cfg-speak-thoughts" type="checkbox" style="margin:0">
+              <span>Озвучивать мысли (скаут / жизнь / …)</span>
+            </label>
+            <p class="muted" style="font-size:12px;margin:4px 0 0">проговаривать вслух не только ответы, но и автономные голоса: внутренний монолог и ленту эмиссий (scout / жизнь / pump / briefing…). Не наслаиваются — если что-то уже звучит, новое пропускается. Глушится мастер-кнопкой выше.</p>
           </div>
         </div>
       </div>
@@ -1463,6 +1501,7 @@
 <script src="/static/core.js"></script>
 <script src="/static/substrate.js"></script>
 <script src="/static/chat.js"></script>
+<script src="/static/audio-channels.js"></script>
 <script src="/static/avatar.js"></script>
 <script src="/static/beetle.js"></script>
 <script src="/static/wave-strips.js"></script>
