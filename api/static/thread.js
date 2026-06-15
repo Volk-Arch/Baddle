@@ -534,6 +534,53 @@ function _formatEmissionAge(ts) {
   return `${Math.floor(age / 86400)}д`;
 }
 
+// Collapse consecutive scout emissions — the substrate fires many in a row, which
+// floods the feed (Igor). Show only the NEWEST of a run; hide the rest behind a
+// «↑ ещё N scout» toggle. Expanded runs are remembered (keyed by the run's first
+// node id) so the 1s poll re-render doesn't re-collapse what the user opened.
+const _expandedScoutRuns = new Set();
+
+function _collapseScoutRuns(thread) {
+  const bubbles = Array.from(thread.children).filter(
+    el => el.classList && el.classList.contains('thread-bubble'));
+  let i = 0;
+  while (i < bubbles.length) {
+    if (bubbles[i].dataset.kind === 'scout') {
+      let j = i;
+      while (j + 1 < bubbles.length && bubbles[j + 1].dataset.kind === 'scout') j++;
+      const run = bubbles.slice(i, j + 1);
+      if (run.length >= 2) {
+        const hidden = run.slice(0, -1);                    // keep the newest, hide the rest
+        const key = run[0].dataset.nodeId || ('sr' + i);
+        const expanded = _expandedScoutRuns.has(key);
+        hidden.forEach(b => { b.dataset.run = key; b.classList.toggle('emission-collapsed', !expanded); });
+        const toggle = document.createElement('button');
+        toggle.className = 'scout-run-toggle';
+        toggle.type = 'button';
+        toggle.dataset.run = key;
+        toggle.textContent = expanded
+          ? `свернуть ${hidden.length} scout ↑` : `↑ ещё ${hidden.length} scout`;
+        run[0].parentNode.insertBefore(toggle, run[0]);
+      }
+      i = j + 1;
+    } else i++;
+  }
+}
+
+// One delegated listener (added once) — toggle a run open/closed + remember it.
+document.addEventListener('click', (e) => {
+  const t = e.target.closest && e.target.closest('.scout-run-toggle');
+  if (!t) return;
+  const key = t.dataset.run;
+  if (_expandedScoutRuns.has(key)) _expandedScoutRuns.delete(key);
+  else _expandedScoutRuns.add(key);
+  const expanded = _expandedScoutRuns.has(key);
+  const hidden = document.querySelectorAll(`.thread-bubble[data-run="${key}"]`);
+  hidden.forEach(b => b.classList.toggle('emission-collapsed', !expanded));
+  t.textContent = expanded
+    ? `свернуть ${hidden.length} scout ↑` : `↑ ещё ${hidden.length} scout`;
+});
+
 // Recall log — substrate's узнавания (past text re-surfaces when current
 // cortical phase pattern matches stored signature). Feeds от `wave_event`
 // SSE с event_kind='recall'. Capped к last RECALL_MAX. Init loads any
@@ -783,7 +830,7 @@ async function loadChatThread() {
       const footerBtns = [analogyBtn, branchBtn, resonanceBtn, promptBtn, threadBtn, feedbackBtns].filter(Boolean).join('');
       const footer = footerBtns
         ? `<div class="bubble-footer">${footerBtns}</div>` : '';
-      return `<div class="${cls.join(' ')}">
+      return `<div class="${cls.join(' ')}" data-kind="${it.kind || ''}" data-node-id="${it.id != null ? it.id : ''}">
         <span class="bubble-meta">${escapeHtml(metaLabel)}</span><span class="bubble-age">${age}</span><span class="bubble-text">${it.role === 'user' ? escapeHtml(it.text) : renderMarkdown(it.text)}</span>${footer}
       </div>`;
     }).join('');
@@ -802,6 +849,8 @@ async function loadChatThread() {
         else _showCardResonance(bubble, id);
       }
     }
+
+    _collapseScoutRuns(thread);   // fold consecutive scout runs → newest + «ещё N»
 
     if (metaEl) {
       metaEl.textContent = `${items.length} в timeline`;

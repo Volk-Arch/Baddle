@@ -3957,6 +3957,15 @@ header.header-slim .brand-text { display: flex; align-items: baseline; gap: 7px;
   color: var(--text-muted, #a1a1aa);
   padding: 3px 8px;
 }
+/* Свёрнутые scout-карточки в пачке подряд — скрыты за «↑ ещё N scout». */
+.thread-bubble.emission-collapsed { display: none; }
+.scout-run-toggle {
+  align-self: center; max-width: 92%; width: 100%; text-align: left;
+  margin: 1px 0; padding: 2px 8px; font-size: 11px; color: #6b6b73;
+  background: none; border: none; border-left: 2px dashed var(--border);
+  cursor: pointer; transition: color .15s;
+}
+.scout-run-toggle:hover { color: #a78bfa; }
 .thread-bubble.role-emission .bubble-text {
   display: inline;
   color: var(--text);
