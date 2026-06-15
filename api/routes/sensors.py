@@ -215,7 +215,7 @@ def api_voice_say():
     """
     import io as _io
     from scipy.io import wavfile as _wavfile
-    from core.phoneme_synthesizer import text_to_audio, SR
+    from core.phoneme_synthesizer import text_to_audio, SR, VOICE_BRIGHT
     from core.projections import substrate_voice_params
     data = request.get_json(silent=True) or {}
     text = (data.get("text") or "").strip()
@@ -226,22 +226,36 @@ def api_voice_say():
         vp = substrate_voice_params(rt.loop.state)
     except Exception:
         vp = {}
+    import numpy as _np
+    f0 = float(vp.get("f0", 120.0)); rate = float(vp.get("rate", 1.0))
+    voice = str(getattr(rt, "voice", "ruslan"))
+    # Piper (intelligible) carries the substrate's prosody when the chosen voice is
+    # installed; otherwise the formant synth — the perceptual cousin the cochlea
+    # hears (process/piper_voice docstring). Both take f0/rate from substrate state.
+    sr_out, wave, engine = SR, None, "formant"
     try:
-        wave = text_to_audio(text, f0=vp.get("f0", 120.0),
-                             rate=vp.get("rate", 1.0))
-    except Exception as e:
-        return jsonify({"ok": False, "error": f"synthesis failed: {e}"}), 500
+        from process import piper_voice
+        if piper_voice.available(voice):
+            sr_out, wave = piper_voice.synthesize(text, f0=f0, rate=rate, voice=voice)
+            engine = voice
+    except Exception:
+        wave = None
+    if wave is None:
+        try:
+            wave = text_to_audio(text, f0=f0, rate=rate, bright=VOICE_BRIGHT)
+            sr_out = SR
+        except Exception as e:
+            return jsonify({"ok": False, "error": f"synthesis failed: {e}"}), 500
+    wave = _np.asarray(wave)
     if wave.size == 0:
         return jsonify({"ok": False, "error": "empty waveform"}), 500
-    import numpy as _np
     peak = float(_np.max(_np.abs(wave))) or 1.0
     pcm = (wave / peak * 0.85 * 32767).astype(_np.int16)
     buf = _io.BytesIO()
-    _wavfile.write(buf, SR, pcm)
+    _wavfile.write(buf, sr_out, pcm)
     buf.seek(0)
     resp = Response(buf.read(), mimetype="audio/wav")
-    if vp:
-        resp.headers["X-Baddle-Voice"] = f"f0={vp.get('f0')};rate={vp.get('rate')}"
+    resp.headers["X-Baddle-Voice"] = f"engine={engine};f0={vp.get('f0')};rate={vp.get('rate')}"
     return resp
 
 

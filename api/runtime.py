@@ -389,6 +389,16 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         # Proactive cadence ∈ [0,1] — how eagerly the proactive voices fire (scales their
         # cooldowns). 0.5 = base, →1 more often, →0 reserved. User-tunable in Settings.
         self.proactive_cadence: float = 0.5
+        # Spoken-voice engine: "ruslan"/"irina" = Piper neural voices (intelligible,
+        # carry substrate prosody via process/piper_voice); "formant" = the perceptual
+        # formant synth. The cochlea ALWAYS hears the formant path — this is the OUT
+        # voice only. Falls back to formant when the Piper binary/model isn't present.
+        self.voice: str = "ruslan"
+        # Speak autonomous voices aloud too (not just chat replies): the inner voice
+        # (DMN monologue) and the emission feed (scout / life / pump / briefing / …).
+        # Off by default — opt-in per channel (Settings / the hero audio popup).
+        self.speak_inner_voice: bool = False
+        self.speak_thoughts: bool = False
         # Dialog-level RPE feedback loop. Substrate's last response IS a
         # prediction of what the user continues with; their actual next message
         # = ground truth. RPE = circular_similarity(now_user, last_response).

@@ -364,6 +364,9 @@ class PersistenceMixin:
             "learning_mode": bool(self.learning_mode),
             "associativity": float(getattr(self, "associativity", 0.5)),
             "proactive_cadence": float(getattr(self, "proactive_cadence", 0.5)),
+            "voice": str(getattr(self, "voice", "ruslan")),
+            "speak_inner_voice": bool(getattr(self, "speak_inner_voice", False)),
+            "speak_thoughts": bool(getattr(self, "speak_thoughts", False)),
         }
 
     def persist_runtime_config(self) -> bool:
@@ -438,5 +441,15 @@ class PersistenceMixin:
                 self.proactive_cadence = max(0.0, min(1.0, float(cfg["proactive_cadence"])))
             except (TypeError, ValueError):
                 pass
+
+        if "voice" in cfg:
+            _v = str(cfg["voice"]).strip()
+            if _v:
+                self.voice = _v
+
+        if "speak_inner_voice" in cfg:
+            self.speak_inner_voice = bool(cfg["speak_inner_voice"])
+        if "speak_thoughts" in cfg:
+            self.speak_thoughts = bool(cfg["speak_thoughts"])
 
 

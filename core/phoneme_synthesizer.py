@@ -54,6 +54,13 @@ CROSSFADE = 0.035         # raised-cosine fade between adjacent phonemes.
 F0_JITTER = 0.02          # ±2% breath-paced drift on F0
 FORMANT_JITTER = 0.02     # ±2% breath-paced drift on each formant
 
+# Spoken-voice brightness for /api/voice/say (the OUT path only). bright>0 lifts
+# F2/F3 so vowels are intelligible — front vowels (и/э/ы) otherwise lose their F2
+# and collapse. Calibrated against Piper's per-vowel F2/F1 energy (2026-06-15);
+# 1.2 chosen by ear (intelligible, no «писк»). The PERCEPTION path keeps the
+# default bright=0 (canonical render, byte-identical — voice_prosody_probe guards it).
+VOICE_BRIGHT = 1.2
+
 
 # IPA char → (kind, F1, F2, F3, voicing). Kind:
 #   V = vowel (voiced source × formants)
@@ -231,6 +238,7 @@ def _render_voiced_with_formants(
     rng: np.random.RandomState,
     formant_bw: float = 150.0,
     n_harmonics: int = 30,
+    bright: float = 0.0,
 ) -> np.ndarray:
     """Source-filter additive synthesis — clean formants, no AM splatter.
 
@@ -254,8 +262,18 @@ def _render_voiced_with_formants(
     phase_fund = 2 * np.pi * np.cumsum(f0_t) / SR
     # Per-formant weight — modest F2/F3 boost к remove F1 dominance («гулко»)
     # without making vowels too bright. Aggressive boost (0.8/1.4/1.2) pushed
-    # «а»'s mid band к 0.37 vs human's 0.09 — too much.
-    formant_weights = (1.0, 1.2, 1.1)
+    # «а»'s mid band к 0.37 vs human's 0.09 — too much (PERCEPTION path, bright=0).
+    #
+    # The SPOKEN voice (bright>0) lifts the upper formants: shallower spectral
+    # tilt (1/k² → ~1/k, matching real lip-radiated speech) so F2 survives, with
+    # F2 weight carrying the intelligibility (front vowels и/э/ы need a live F2).
+    # F3 is lifted only GENTLY — an aggressive F3 boost made «и/э» squeal («писк»,
+    # Igor) at high bright; F3 sits at ~2.6 kHz and over-driving it is thin/piercing.
+    # bw narrows just slightly (too narrow = peaky/squeal). Measured against Piper's
+    # per-vowel F2/F1 energy. bright=0 reproduces the canonical render exactly.
+    tilt = 2.0 - 1.0 * float(bright)
+    formant_weights = (1.0, 1.2 + 0.8 * float(bright), 1.1 + 0.30 * float(bright))
+    bw_eff = formant_bw - 15.0 * float(bright)
     out = np.zeros(n)
     for k in range(1, n_harmonics + 1):
         h_freq_t = f0_t * k                    # k-th harmonic instantaneous freq
@@ -264,8 +282,8 @@ def _render_voiced_with_formants(
         amp_t = np.zeros(n)
         for j, F_t in enumerate(formants_dynamic):
             w = formant_weights[j] if j < len(formant_weights) else 1.0
-            amp_t += w * np.exp(-((h_freq_t - F_t) / formant_bw) ** 2)
-        amp_t *= 1.0 / (k * k)                 # spectral tilt (1/k², voice-like)
+            amp_t += w * np.exp(-((h_freq_t - F_t) / bw_eff) ** 2)
+        amp_t *= 1.0 / (k ** tilt)             # spectral tilt (1/k**tilt; bright→1/k)
         out += amp_t * np.sin(k * phase_fund)
     shimmer = 1.0 + 0.03 * np.sin(2 * np.pi * (3 + rng.rand() * 2) * t)
     out = out * shimmer
@@ -373,6 +391,7 @@ def _render_phoneme(
     next_locus: tuple[float, float, float] | None = None,
     f0: float = F0_BASE,
     rate: float = 1.0,
+    bright: float = 0.0,
 ) -> np.ndarray:
     """One IPA symbol → waveform. Unknown / skipped → tiny silence.
 
@@ -409,7 +428,7 @@ def _render_phoneme(
         f3_t = _glide_trajectory(F3, n, prev3, next3)
         # Source-filter additive (clean formants, no AM sidebands).
         wave = _render_voiced_with_formants(
-            n, f0, [f1_t, f2_t, f3_t], rng,
+            n, f0, [f1_t, f2_t, f3_t], rng, bright=bright,
         ) * voicing
         wave *= _envelope(n, 0.025, 0.035)
 
@@ -421,7 +440,7 @@ def _render_phoneme(
         f2_t = np.full(n, F2)
         f3_t = np.full(n, F3)
         wave = _render_voiced_with_formants(
-            n, f0, [f1_t, f2_t, f3_t], rng,
+            n, f0, [f1_t, f2_t, f3_t], rng, bright=bright,
         ) * voicing * 0.7
         wave *= _envelope(n, 0.020, 0.025)
 
@@ -471,6 +490,7 @@ def _render_phoneme(
 
 def _render_palatal_glide(
     rng: np.random.RandomState, f0: float = F0_BASE, rate: float = 1.0,
+    bright: float = 0.0,
 ) -> np.ndarray:
     """Y-glide (~55 ms) — the «й» transition that gives Russian soft
     consonants their perceptual signature when followed by a vowel («пять»
@@ -483,7 +503,7 @@ def _render_palatal_glide(
     n = int(0.055 / max(0.5, float(rate)) * SR)
     # Palatal formants (high F2): F1=250 (close), F2=2300 (palatal), F3=3000
     formants = [np.full(n, 250.0), np.full(n, 2300.0), np.full(n, 3000.0)]
-    wave = _render_voiced_with_formants(n, f0, formants, rng) * 0.9
+    wave = _render_voiced_with_formants(n, f0, formants, rng, bright=bright) * 0.9
     wave *= _envelope(n, 0.008, 0.018)
     return wave.astype(np.float32)
 
@@ -515,6 +535,7 @@ def _crossfade_concat(chunks: list[np.ndarray]) -> np.ndarray:
 
 def ipa_to_audio(
     ipa: str, seed: int = 7, f0: float = F0_BASE, rate: float = 1.0,
+    bright: float = 0.0,
 ) -> np.ndarray:
     """IPA string → waveform (mono float32, sample rate SR).
 
@@ -616,15 +637,15 @@ def ipa_to_audio(
                     next_locus = _locus_for(n_sym, n_pal)
         # Y-glide BEFORE palatalized consonant if preceded by a vowel («мать»)
         if palatalized and not is_vowel and last_was_vowel:
-            chunks.append(_render_palatal_glide(rng, f0=f0, rate=rate))
+            chunks.append(_render_palatal_glide(rng, f0=f0, rate=rate, bright=bright))
         chunks.append(
             _render_phoneme(sym, stressed, rng, palatalized, prev_locus,
-                            next_locus, f0=f0, rate=rate)
+                            next_locus, f0=f0, rate=rate, bright=bright)
         )
         # Y-glide AFTER palatalized consonant if followed by a vowel («пять»)
         if palatalized and not is_vowel:
             if idx < len(parsed) - 1 and parsed[idx + 1][3] == "V":
-                chunks.append(_render_palatal_glide(rng, f0=f0, rate=rate))
+                chunks.append(_render_palatal_glide(rng, f0=f0, rate=rate, bright=bright))
         last_was_vowel = is_vowel
     if not chunks:
         return np.zeros(int(0.05 * SR), dtype=np.float32)
@@ -682,6 +703,7 @@ def _phonemize_one(text: str, language: str = "ru") -> str:
 def text_to_audio(
     text: str, language: str = "ru", seed: int = 7,
     f0: float = F0_BASE, rate: float = 1.0,
+    bright: float = 0.0,
 ) -> np.ndarray:
     """text → IPA → pseudo-audio waveform. Empty text → zeros (50 ms).
 
@@ -705,4 +727,4 @@ def text_to_audio(
     # which are meta, not phonemes; unrendered they became silence holes
     # (measured ×237 paired on a real doc with English terms).
     ipa = re.sub(r"\([a-z-]{2,10}\)", " ", ipa)
-    return ipa_to_audio(ipa, seed=seed, f0=f0, rate=rate)
+    return ipa_to_audio(ipa, seed=seed, f0=f0, rate=rate, bright=bright)
