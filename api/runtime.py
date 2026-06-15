@@ -284,7 +284,12 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         # a recognised voice (свой) warms the mood, a stranger (чужой) raises unease.
         self._voice_unfamiliarity: float = 0.0          # EMA of voice form-surprise
         self._last_voice_identity: dict | None = None
-        self._speaking_until: float = 0.0               # echo gate — mic muted while baddle speaks
+        # Self-recognition (biological) — baddle hears its own voice but knows «это я».
+        # Efference copy (`_speaking_until` — it knows when it speaks) + a portrait of
+        # its OWN voice (`_own_voice_sig`, built from Piper output) catch a tail echo.
+        self._speaking_until: float = 0.0               # «I'm speaking now» (+reverb tail)
+        self._own_voice_sig = None                      # LTAS portrait of baddle's own voice
+        self._own_voice_n: float = 0.0
         self._voice_familiar_threshold: float = 0.15    # unfamiliarity below → свой
         self._voice_stranger_threshold: float = 0.30    # above → чужой голос
         # Semantic embedder — pluggable, selected by BADDLE_TEXT_ENCODER env

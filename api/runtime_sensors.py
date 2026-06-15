@@ -62,55 +62,59 @@ class SensorsMixin:
         """
         import numpy as _np
         wf = _np.asarray(waveform)
-        # Echo gate — ignore mic input while baddle is SPEAKING (its own Piper voice
-        # would self-resonate, self-transcribe, and read as a stranger). Defense in
-        # depth behind the client mic-gate; covers push-to-talk + any stray feed.
-        if self._is_speaking():
-            s, e = self.CORTICAL_PHONEMIC_SLOTS
-            return {"slot_start": s, "slot_end": e, "stored_memory": False,
-                    "echo_skipped": True}
-        # Presence — voice IS presence (parity with typing); the mic is a
-        # user-stimulated input path `_apply_cortical_tone` honours.
-        try:
-            self._last_audio_ts = float(self.loop.ts)
-            self._mark_user_activity()
-        except Exception:
-            pass
-        # Listening turn-taking (Igor: «слушает, копит реколлы, отвечает») —
-        # a VOICED chunk opens/extends the turn; the reply waits for the
-        # silence boundary (process/listen_reply.maybe_listen_reply in tick).
-        try:
-            from process.listen_reply import VOICED_RMS, mark_voiced
-            if wf.size and float(_np.sqrt(_np.mean(wf.astype(float) ** 2))) > VOICED_RMS:
-                mark_voiced(self, wf)          # accumulate turn audio for word decode
-        except Exception:
-            pass
+        # Self-recognition (biological) — baddle HEARS its own voice (the cochlea
+        # perceives it below, the way the brain hears its own inner voice) but
+        # recognises «это я» and doesn't REACT to it as if a person spoke. Efference
+        # copy — it knows when IT is speaking, because it triggered Piper — is the
+        # reliable signal; the learned voice portrait catches a reverb tail. This
+        # replaces the old ear-muting echo gate: the ear stays OPEN, only the reaction
+        # (presence, turn, identity, startle, sound-memory) is withheld for own voice.
+        is_self = self._is_own_voice(wf)
+        if not is_self:
+            # A real OTHER — voice IS presence (parity with typing) + open/extend a
+            # listening turn whose words get decoded at the silence boundary.
+            try:
+                self._last_audio_ts = float(self.loop.ts)
+                self._mark_user_activity()
+            except Exception:
+                pass
+            try:
+                from process.listen_reply import VOICED_RMS, mark_voiced
+                if wf.size and float(_np.sqrt(_np.mean(wf.astype(float) ** 2))) > VOICED_RMS:
+                    mark_voiced(self, wf)        # accumulate turn audio for word decode
+            except Exception:
+                pass
+        # Cochlea ALWAYS perceives — hears itself AND others. But remembering the sound
+        # as an episode + reading the speaker identity is only for a real OTHER
+        # (`react=not is_self`): you don't store your own voice as an external sound or
+        # read it as a person. _hear_voice runs inside hear()'s _remember (react-gated).
         stored = False
         try:
             if streaming or store_memory:
-                stored = self.sound_memory.hear(wf, streaming=streaming)
+                stored = self.sound_memory.hear(wf, streaming=streaming, react=not is_self)
             else:
                 self.sound_memory.perceive(wf)   # perceive only — no memory
         except Exception:
             stored = False
-        # Heard PROSODY → arousal (NOT valence): real voice carries arousal in its
-        # envelope dynamics (gain-invariant). This is the heard-audio channel read
-        # text lacks (flat TTS) — subcortical, pre-semantic. Drives NE/ACh (same
-        # arousal_offsets the appraisal uses) so the heard moment felt-binds aroused;
-        # valence still comes from meaning/resonance, never from prosody.
-        try:
-            ar = self._prosodic_arousal(wf)
-            if ar > 0.0:
-                from core.appraisal import arousal_offsets
-                ne, ach = arousal_offsets(ar)
-                stA = self.loop.state
-                stA.chem[2] = float(_np.clip(stA.chem[2] + ne, 0.05, 1.45))
-                stA.chem[3] = float(_np.clip(stA.chem[3] + ach, 0.05, 1.45))
-                self.loop._pending_felt_thaw = float(ach)
-        except Exception:
-            pass
+        # Heard PROSODY → arousal (NOT valence): a real voice carries arousal in its
+        # envelope dynamics (gain-invariant) — subcortical, pre-semantic. Only an
+        # OTHER's voice startles; my own doesn't. Drives NE/ACh; valence still comes
+        # from meaning/resonance, never from prosody.
+        if not is_self:
+            try:
+                ar = self._prosodic_arousal(wf)
+                if ar > 0.0:
+                    from core.appraisal import arousal_offsets
+                    ne, ach = arousal_offsets(ar)
+                    stA = self.loop.state
+                    stA.chem[2] = float(_np.clip(stA.chem[2] + ne, 0.05, 1.45))
+                    stA.chem[3] = float(_np.clip(stA.chem[3] + ach, 0.05, 1.45))
+                    self.loop._pending_felt_thaw = float(ach)
+            except Exception:
+                pass
         start, end = self.CORTICAL_PHONEMIC_SLOTS
-        return {"slot_start": start, "slot_end": end, "stored_memory": stored}
+        return {"slot_start": start, "slot_end": end, "stored_memory": stored,
+                "is_self": bool(is_self)}
 
     def _mark_speaking(self, duration_s: float) -> None:
         """baddle started speaking — Piper playback of ~duration_s. Gate the mic for
@@ -122,6 +126,46 @@ class SensorsMixin:
         """Is baddle's own voice currently sounding (so mic input would be echo)?"""
         import time
         return time.time() < float(getattr(self, "_speaking_until", 0.0))
+
+    def _is_own_voice(self, wf) -> bool:
+        """Is this baddle's OWN voice — so it shouldn't REACT as if a person spoke
+        («это я»)? Efference copy — it knows when IT is speaking (it triggered Piper,
+        plus a reverb tail) — is the reliable real-time signal. The learned voice
+        portrait (`_own_voice_sig`, built from Piper output) is the backstop for an echo
+        that lingers past the tail. Biological: the brain hears its own voice but knows
+        it's self — it doesn't mute the ear, it just doesn't answer itself."""
+        if self._is_speaking():                  # efference: I'm speaking right now
+            return True
+        own = self._own_voice_sig
+        if own is not None and float(getattr(self, "_own_voice_n", 0.0)) > 5:
+            import numpy as _np
+            try:
+                from core.voice_identity import is_voiced, voice_features, voice_proximity
+                w = _np.asarray(wf, dtype=float)
+                if is_voiced(w) and voice_proximity(
+                        own, voice_features(self._cortical_audio_adapter, w)) > 0.94:
+                    return True                  # near-identical to my own voice = echo
+            except Exception:
+                pass
+        return False
+
+    def _note_own_voice(self, wf) -> None:
+        """Build baddle's portrait of its OWN voice — accumulate the LTAS of its Piper
+        output so it can recognise itself («строишь свой портрет голоса и игнорируешь
+        его»). Same signature the identity channel uses, kept separately."""
+        import numpy as _np
+        try:
+            from core.voice_identity import is_voiced, update_signature, voice_features
+            wf = _np.asarray(wf, dtype=float)
+            if not is_voiced(wf):
+                return
+            feat = voice_features(self._cortical_audio_adapter, wf)
+            sig, n = update_signature(
+                self._own_voice_sig if self._own_voice_sig is not None else _np.array([]),
+                float(getattr(self, "_own_voice_n", 0.0)), feat)
+            self._own_voice_sig, self._own_voice_n = sig, n
+        except Exception:
+            pass
 
     def _hear_voice(self, wf) -> None:
         """Speaker identity from a heard VOICE — «whose voice is this?», the heard twin
@@ -142,9 +186,9 @@ class SensorsMixin:
                 return
             feat = voice_features(self._cortical_audio_adapter, wf)
             profs = self._identity_profiles
-            # (baddle never hears its OWN voice here: the echo-gate mutes the mic while
-            # it speaks — `_is_speaking` in feed_audio + the client mic-gate — so a
-            # self-echo is filtered before this, not by a fragile self-voice signature.)
+            # (Own voice never reaches here: feed_audio only calls _hear_voice for a
+            # real OTHER — `react=not is_self` — so a self-echo is recognised as «это я»
+            # upstream, not stored as a person.)
             # Whose voice: the nearest KNOWN voice, else the active hand, else the first
             # voice births a person (cold-start — nothing to recognise yet).
             known = [(i, p) for i, p in enumerate(profs) if p.get("voice_n", 0) > 0]

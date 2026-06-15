@@ -57,11 +57,17 @@ class SoundMemory:
         self._quiet = 0
 
     # ── the one entry: the substrate hears a sound ───────────────────────
-    def hear(self, waveform, streaming: bool = False) -> bool:
+    def hear(self, waveform, streaming: bool = False, react: bool = True) -> bool:
         """Perceive a sound and remember it — directly for a clip, or once-segmented
-        for the live mic stream. Returns True iff a sound event was stored."""
+        for the live mic stream. Returns True iff a sound event was stored.
+
+        `react=False` (baddle's OWN voice) — still PERCEIVE it (the cochlea hears
+        itself, like the brain hears its inner voice) but don't remember it as an
+        external episode or read its speaker identity. «это я»."""
         wf = np.asarray(waveform, dtype=float)
         self.perceive(wf)                     # always: the substrate hears it
+        if not react:
+            return False                      # heard, but my own voice — no episode
         if streaming:
             wf = self._segment(wf)            # VAD — None until an event completes
             if wf is None:

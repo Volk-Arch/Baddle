@@ -253,6 +253,7 @@ def api_voice_say():
     # tail) so it doesn't hear its own voice (echo). Backend half of the echo gate.
     try:
         rt._mark_speaking(wave.size / float(sr_out))
+        rt._note_own_voice(wave)            # build the self-voice portrait from Piper output
     except Exception:
         pass
     peak = float(_np.max(_np.abs(wave))) or 1.0

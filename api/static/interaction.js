@@ -56,7 +56,7 @@ if (audioBtn) {
 
 const micState = {
   stream: null, ctx: null, analyser: null, source: null,
-  timerId: null, vuId: null, running: false,
+  proc: null, vuId: null, running: false,
   voiceMemoryCounter: 0,  // store phase snapshot каждые N POST cycles
 };
 
@@ -72,7 +72,10 @@ async function startMic() {
       audio: { echoCancellation: true, noiseSuppression: true },
     });
     const Ctor = window.AudioContext || window.webkitAudioContext;
-    micState.ctx = new Ctor();
+    // 22050 so the continuous capture is already at the cochlear rate (no resample
+    // seams). Falls back to the device rate if the browser ignores the hint.
+    try { micState.ctx = new Ctor({ sampleRate: 22050 }); }
+    catch (e) { micState.ctx = new Ctor(); }
     micState.source = micState.ctx.createMediaStreamSource(micState.stream);
     micState.analyser = micState.ctx.createAnalyser();
     // 4096 samples ≈ 90ms at 44.1k — enough для 2+ cycles at 80 Hz F0.
@@ -109,27 +112,27 @@ async function startMic() {
       console.warn('WS audio init failed', e);
       micState.ws = null;
     }
+    // Continuous capture — ScriptProcessor delivers EVERY sample in order, no gaps
+    // (the analyser was 100 ms snapshots — кусочки that hurt vosk + the voice portrait).
+    // NOT echo-gated: baddle HEARS its own voice (biological — the brain hears itself,
+    // its inner voice); the BACKEND recognises self (efference copy + voice portrait)
+    // and doesn't react to it, rather than muting the ear.
     let sendCount = 0;
-    micState.timerId = setInterval(() => {
+    micState.proc = micState.ctx.createScriptProcessor(4096, 1, 1);
+    micState.proc.onaudioprocess = (ev) => {
       if (!micState.ws || micState.ws.readyState !== 1) return;
-      // Echo gate — don't feed the mic while baddle is speaking, else it hears its
-      // OWN voice (self-resonance / self-transcription / mistaking itself for a
-      // stranger). The substrate listens again a beat after it finishes.
-      if (typeof substrateVoiceSpeaking === 'function' && substrateVoiceSpeaking()) return;
-      micState.analyser.getFloatTimeDomainData(buffer);
-      // Downsample by 2 — same as old POST path (256 floats per chunk)
-      const sampled = new Float32Array(buffer.length / 2);
-      for (let i = 0; i < sampled.length; i++) sampled[i] = buffer[i * 2];
+      const data = ev.inputBuffer.getChannelData(0);   // 4096 @ 22050, contiguous
       try {
-        micState.ws.send(sampled.buffer);
+        micState.ws.send(new Float32Array(data).buffer);
         sendCount++;
-        // Flash button каждые 10 sends (~1s at 10Hz) for visible signal
-        if (sendCount % 10 === 0) {
+        if (sendCount % 5 === 0) {                      // ~1 s at ~5 blocks/s
           btn.classList.add('is-sending');
           setTimeout(() => btn.classList.remove('is-sending'), 180);
         }
       } catch (e) { /* skip frame */ }
-    }, 100);
+    };
+    micState.source.connect(micState.proc);
+    micState.proc.connect(micState.ctx.destination);    // keep the node alive
     micState.running = true;
     icon.textContent = '🎤';
     btn.classList.add('is-on');
@@ -146,7 +149,10 @@ function stopMic() {
   const btn = document.getElementById('mic-toggle');
   const icon = document.getElementById('mic-icon');
   const vuEl = document.getElementById('mic-vu');
-  if (micState.timerId) { clearInterval(micState.timerId); micState.timerId = null; }
+  if (micState.proc) {
+    try { micState.proc.disconnect(); } catch (e) {}
+    micState.proc.onaudioprocess = null; micState.proc = null;
+  }
   if (micState.vuId) { clearInterval(micState.vuId); micState.vuId = null; }
   if (micState.ws) {
     try { micState.ws.close(); } catch (e) {}
