@@ -3853,7 +3853,7 @@ main > section:hover { border: none; }
 .beetle-modes:hover .bm-hint { color: #6366f1; }
 .beetle-modes .bm-cur { font-size: 22px; font-weight: 600; letter-spacing: -.5px; transition: color .4s; color: #e4e4e7; cursor: pointer; pointer-events: auto; }
 .beetle-modes .bm-cur::after { content: ' ▾'; font-size: 12px; color: #52525b; }
-.beetle-modes .bm-sub { font-size: 11px; color: #71717a; margin-bottom: 12px; }
+.beetle-modes .bm-sub { font-size: 11px; color: #71717a; margin-top: 6px; margin-bottom: 12px; }   /* малый ровный зазор фокус↔приятно (Igor: ~6/6) */
 /* List hidden by default — reveals on hover (Igor: «список по наведению»). */
 /* Непрозрачная подложка списку — был плохо виден поверх сцены (Igor). */
 .beetle-modes .bm-list { list-style: none; display: none; flex-direction: column; gap: 6px; align-items: flex-end; margin: 6px 0 0; padding: 9px 12px; background: rgba(18, 18, 22, .98); border: 1px solid var(--border-strong); border-radius: 10px; box-shadow: 0 14px 44px rgba(0, 0, 0, .6); }
@@ -3883,7 +3883,7 @@ header.header-slim .brand-text { display: flex; align-items: baseline; gap: 7px;
 .hero-substrate .header-state-row { display: none; }   /* listening убран (п.1) */
 /* Держать всё в пределах max-width — `.header-substrate` ставит min-width:240, который
    перебивал max-width:210 → блок 240px придвигался к краю. Снять min + дать перенос. */
-.hero-substrate { min-width: 0; top: 108px; }   /* ниже — под опущенный modes-блок (внимание остаётся под felt) */
+.hero-substrate { min-width: 0; top: 121px; }   /* ~6/6 ровно: фокус → приятно·спокоен → внимание (Igor) */
 .hero-substrate .motion-seg { white-space: normal; }
 .hero-substrate .input-tone { max-width: 100%; box-sizing: border-box; }
 .hero-substrate #focus-chip { order: -1; margin-bottom: 1px; }   /* внимание ВЫШЕ смены состояний */
