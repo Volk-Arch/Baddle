@@ -318,6 +318,27 @@ eventBus.on('heard_familiar_sound', (evt) => {
   } catch (e) { /* thread strip not ready */ }
 });
 
+// Recognised the SPEAKER by voice — «whose voice is this?» (core/voice_identity).
+// свой = the habitual person's voice, чужой = a stranger. Surface like a familiar
+// sound: an avatar ghost + a listening line. Only fires on свой/чужой (not warm-up).
+eventBus.on('voice_identity', (evt) => {
+  if (!evt) return;
+  const prox = typeof evt.proximity === 'number' ? Math.round(evt.proximity * 100) : null;
+  let label, line;
+  if (evt.familiar) {
+    label = prox != null ? `🎙 свой голос · ${prox}%` : '🎙 свой голос';
+    line = 'узнаю твой голос…';
+  } else if (evt.stranger) {
+    label = '🎙 незнакомый голос';
+    line = 'чей-то чужой голос…';
+  } else { return; }
+  try { triggerMemoryGhost(label); } catch (e) { /* avatar not ready */ }
+  try {
+    _threadActivity.lastSpontaneous = Date.now();
+    _threadActivity.lastSpontaneousText = line;
+  } catch (e) { /* thread strip not ready */ }
+});
+
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     closeWaveSearch();

@@ -278,6 +278,14 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         self._identity_known_threshold: float = 0.25    # within = this known hand
         self._identity_spawn_threshold: float = 0.30    # sustained stranger → new hand
         self._identity_max_profiles: int = 5            # cap on remembered hands
+        # Voice identity — «whose VOICE is this?» rides the SAME profiles as the hand
+        # (a profile = a person: hand ⊕ voice; see core/voice_identity). A heard voice
+        # accumulates the person's LTAS signature; proximity mirrors the text channel —
+        # a recognised voice (свой) warms the mood, a stranger (чужой) raises unease.
+        self._voice_unfamiliarity: float = 0.0          # EMA of voice form-surprise
+        self._last_voice_identity: dict | None = None
+        self._voice_familiar_threshold: float = 0.15    # unfamiliarity below → свой
+        self._voice_stranger_threshold: float = 0.30    # above → чужой голос
         # Semantic embedder — pluggable, selected by BADDLE_TEXT_ENCODER env
         # (st|api|char). Default ST (sentence-transformer) keeps tests offline +
         # deterministic. See docs/encoders-pipeline.md.

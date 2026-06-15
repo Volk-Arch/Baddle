@@ -105,6 +105,81 @@ class SensorsMixin:
         start, end = self.CORTICAL_PHONEMIC_SLOTS
         return {"slot_start": start, "slot_end": end, "stored_memory": stored}
 
+    def _hear_voice(self, wf) -> None:
+        """Speaker identity from a heard VOICE — «whose voice is this?», the heard twin
+        of the typing-hand channel (core/voice_identity). Voice rides the SAME identity
+        profiles as the hand: a profile = a person (hand ⊕ voice). A heard voice
+        accumulates that person's LTAS signature and reads proximity — mirroring the
+        text channel: a recognised voice (свой) warms the mood like a familiar sound, a
+        stranger (чужой) raises form-surprise/unease. Gated to actual voiced speech
+        (a whistle/noise is a sound_memory episode, not a person). Silent on
+        non-voice / failure — the tick chain must not break."""
+        import numpy as _np
+        try:
+            from core.voice_identity import (
+                is_voiced, update_signature, voice_features, voice_proximity,
+            )
+            wf = _np.asarray(wf, dtype=float)
+            if not is_voiced(wf):
+                return
+            feat = voice_features(self._cortical_audio_adapter, wf)
+            profs = self._identity_profiles
+            # Whose voice: the nearest KNOWN voice, else the active hand, else the first
+            # voice births a person (cold-start — nothing to recognise yet).
+            known = [(i, p) for i, p in enumerate(profs) if p.get("voice_n", 0) > 0]
+            if known:
+                idx = max(known, key=lambda ip: voice_proximity(ip[1]["voice_sig"], feat))[0]
+            elif self._active_profile is not None and self._active_profile < len(profs):
+                idx = self._active_profile
+            elif profs:
+                idx = 0
+            else:
+                profs.append({"voice_sig": feat.copy(), "voice_n": 1.0})
+                self._active_profile = 0
+                self._last_voice_identity = {       # first voice — nothing to recognise yet
+                    "familiar": False, "stranger": False, "proximity": 0.0,
+                    "profile": 0, "n": 1, "cold": True}
+                return                              # no event — cold birth isn't news
+            p = profs[idx]
+            had = p.get("voice_n", 0) > 0
+            prox = voice_proximity(p.get("voice_sig", feat), feat)   # read before write
+            sig, n = update_signature(
+                p.get("voice_sig", _np.array([])), p.get("voice_n", 0.0), feat)
+            p["voice_sig"], p["voice_n"] = sig, n
+            # Mirror the text identity: EMA of voice-surprise (1−proximity). Below the
+            # familiar bar = свой, above the stranger bar = чужой; needs a little
+            # exposure first (voice_n) so a cold profile isn't judged on one clip.
+            vs = max(0.0, 1.0 - prox)
+            ua = self._identity_unfam_alpha
+            self._voice_unfamiliarity = (
+                ua * self._voice_unfamiliarity + (1.0 - ua) * vs) if had else vs
+            mature = p.get("voice_n", 0) > 3
+            familiar = bool(mature and self._voice_unfamiliarity < self._voice_familiar_threshold)
+            stranger = bool(mature and self._voice_unfamiliarity > self._voice_stranger_threshold)
+            # Felt, gentle: свой → warmth (recognition, like a fond familiar sound);
+            # чужой → mild NE arousal (unease), the same currency the text stranger uses.
+            if familiar:
+                self.loop._pending_felt_valence = float(
+                    self.loop._pending_felt_valence or 0.0) + 0.12 * prox
+            elif stranger:
+                from core.appraisal import arousal_offsets
+                ne, _ach = arousal_offsets(0.3)
+                stA = self.loop.state
+                stA.chem[2] = float(_np.clip(stA.chem[2] + ne, 0.05, 1.45))
+            self._active_profile = idx
+            self._last_voice_identity = {
+                "familiar": familiar, "stranger": stranger,
+                "proximity": round(float(prox), 3),
+                "profile": int(idx), "n": int(p.get("voice_n", 0)),
+            }
+            # Only a recognition (свой) or a stranger (чужой) is news — the warm-up /
+            # uncertain stream stays out of the event log (the telemetry-churn lesson);
+            # /api/state still reads `_last_voice_identity` every tick.
+            if familiar or stranger:
+                self._emit_event("voice_identity", dict(self._last_voice_identity))
+        except Exception:
+            pass
+
     def _latest_hrv(self) -> dict:
         """Most recent HRV snapshot metrics (coherence / rmssd / stress).
 
