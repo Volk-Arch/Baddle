@@ -62,6 +62,13 @@ class SensorsMixin:
         """
         import numpy as _np
         wf = _np.asarray(waveform)
+        # Echo gate — ignore mic input while baddle is SPEAKING (its own Piper voice
+        # would self-resonate, self-transcribe, and read as a stranger). Defense in
+        # depth behind the client mic-gate; covers push-to-talk + any stray feed.
+        if self._is_speaking():
+            s, e = self.CORTICAL_PHONEMIC_SLOTS
+            return {"slot_start": s, "slot_end": e, "stored_memory": False,
+                    "echo_skipped": True}
         # Presence — voice IS presence (parity with typing); the mic is a
         # user-stimulated input path `_apply_cortical_tone` honours.
         try:
@@ -75,7 +82,7 @@ class SensorsMixin:
         try:
             from process.listen_reply import VOICED_RMS, mark_voiced
             if wf.size and float(_np.sqrt(_np.mean(wf.astype(float) ** 2))) > VOICED_RMS:
-                mark_voiced(self)
+                mark_voiced(self, wf)          # accumulate turn audio for word decode
         except Exception:
             pass
         stored = False
@@ -105,6 +112,17 @@ class SensorsMixin:
         start, end = self.CORTICAL_PHONEMIC_SLOTS
         return {"slot_start": start, "slot_end": end, "stored_memory": stored}
 
+    def _mark_speaking(self, duration_s: float) -> None:
+        """baddle started speaking — Piper playback of ~duration_s. Gate the mic for
+        that long plus a reverb tail so it never hears its own voice (echo)."""
+        import time
+        self._speaking_until = time.time() + max(0.0, float(duration_s)) + 0.6
+
+    def _is_speaking(self) -> bool:
+        """Is baddle's own voice currently sounding (so mic input would be echo)?"""
+        import time
+        return time.time() < float(getattr(self, "_speaking_until", 0.0))
+
     def _hear_voice(self, wf) -> None:
         """Speaker identity from a heard VOICE — «whose voice is this?», the heard twin
         of the typing-hand channel (core/voice_identity). Voice rides the SAME identity
@@ -124,6 +142,9 @@ class SensorsMixin:
                 return
             feat = voice_features(self._cortical_audio_adapter, wf)
             profs = self._identity_profiles
+            # (baddle never hears its OWN voice here: the echo-gate mutes the mic while
+            # it speaks — `_is_speaking` in feed_audio + the client mic-gate — so a
+            # self-echo is filtered before this, not by a fragile self-voice signature.)
             # Whose voice: the nearest KNOWN voice, else the active hand, else the first
             # voice births a person (cold-start — nothing to recognise yet).
             known = [(i, p) for i, p in enumerate(profs) if p.get("voice_n", 0) > 0]

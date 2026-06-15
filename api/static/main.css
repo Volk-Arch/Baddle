@@ -489,6 +489,23 @@ header {
   50% { box-shadow: 0 0 14px rgba(52, 211, 153, 0.55); }
 }
 
+/* Push-to-talk (🗣) — hold to speak a turn. Recording = red pulse, thinking = gold. */
+.talk-btn .talk-icon { font-size: 14px; line-height: 1; }
+.talk-btn.is-recording {
+  color: var(--danger, #ef4444);
+  border-color: var(--danger, #ef4444);
+  animation: talk-pulse 1.1s ease-in-out infinite;
+}
+.talk-btn.is-thinking {
+  color: #fbbf24;
+  border-color: #fbbf24;
+  box-shadow: 0 0 8px rgba(251, 191, 36, 0.5);
+}
+@keyframes talk-pulse {
+  0%, 100% { box-shadow: 0 0 6px rgba(239, 68, 68, 0.3); }
+  50% { box-shadow: 0 0 16px rgba(239, 68, 68, 0.6); }
+}
+
 /* ── Quick feed (book ingest accordion на Assistant tab) ──────────── */
 
 #quick-feed-panel details {

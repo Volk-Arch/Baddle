@@ -284,6 +284,7 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         # a recognised voice (свой) warms the mood, a stranger (чужой) raises unease.
         self._voice_unfamiliarity: float = 0.0          # EMA of voice form-surprise
         self._last_voice_identity: dict | None = None
+        self._speaking_until: float = 0.0               # echo gate — mic muted while baddle speaks
         self._voice_familiar_threshold: float = 0.15    # unfamiliarity below → свой
         self._voice_stranger_threshold: float = 0.30    # above → чужой голос
         # Semantic embedder — pluggable, selected by BADDLE_TEXT_ENCODER env

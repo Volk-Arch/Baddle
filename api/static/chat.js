@@ -119,7 +119,17 @@ function renderResponse(text, nodeId, waveOnly, items) {
 //   up: skip if something is already speaking. Chat replies omit it (always play).
 let _voiceAudio = null;     // currently-playing Audio, or null when idle
 let _voicePending = false;  // a /api/voice/say fetch is in flight (guards the await gap)
+let _voiceEndedAt = 0;      // wall-clock of the last playback end (echo-gate tail)
 function substrateVoiceBusy() { return !!(_voiceAudio || _voicePending); }
+// Echo gate — true while baddle SPEAKS plus a short tail for room reverb. The mic
+// loop checks this and stops feeding audio so baddle never hears its OWN voice
+// (self-resonance / self-transcription / mistaking itself for a stranger). Tail
+// covers the decay after the Audio element ends.
+const _VOICE_ECHO_TAIL_MS = 600;
+function substrateVoiceSpeaking() {
+  return substrateVoiceBusy() || (Date.now() - _voiceEndedAt < _VOICE_ECHO_TAIL_MS);
+}
+window.substrateVoiceSpeaking = substrateVoiceSpeaking;
 async function playSubstrateVoice(text, opts) {
   opts = opts || {};
   const audioBtn = document.getElementById('audio-toggle');
@@ -140,7 +150,7 @@ async function playSubstrateVoice(text, opts) {
     const url = URL.createObjectURL(blob);
     const a = new Audio(url);
     a.volume = Math.max(0, Math.min(1, gain));
-    const done = () => { try { URL.revokeObjectURL(url); } catch (e) {} if (_voiceAudio === a) _voiceAudio = null; };
+    const done = () => { try { URL.revokeObjectURL(url); } catch (e) {} if (_voiceAudio === a) _voiceAudio = null; _voiceEndedAt = Date.now(); };
     a.onended = done; a.onerror = done;
     _voiceAudio = a;
     a.play().catch(() => {});  // autoplay restrictions — silently ignore
