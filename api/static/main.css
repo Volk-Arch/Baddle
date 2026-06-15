@@ -36,7 +36,7 @@ body {
   transition: background 1.2s ease;
   color: var(--text);
   margin: 0;
-  padding: 14px 18px 0;   /* no bottom pad — bottom tapbar sits flush to the edge */
+  padding: 4px 18px 0;   /* no bottom pad — bottom tapbar sits flush to the edge; тонкий верх (Igor: убрать чёрную полоску) */
   font-size: 13px;
   line-height: 1.5;
   height: 100vh;
@@ -1506,6 +1506,7 @@ button:disabled {
   margin-bottom: 10px;
   padding: 0 4px;
 }
+.chips-strip:empty { margin-bottom: 0; }   /* нет чипов — нет лишней полоски сверху */
 .chip {
   display: inline-flex;
   align-items: center;
@@ -1588,6 +1589,27 @@ button:disabled {
   border-radius: 6px; cursor: pointer; font-size: 13px; line-height: 1; padding: 2px 8px; color: inherit; }
 .audio-pop-master.is-off { opacity: 0.45; }
 .audio-pop .audio-volume { accent-color: #a78bfa; }
+
+/* Brand-hover «всплывашка» (Igor 2026-06-15) — быстрые настройки + метрики, свёрнутые
+   с хиро. Наведение на baddle (.beetle-brand) раскрывает; JS держит открытой при работе. */
+.brand-pop {
+  position: absolute; top: 100%; left: 0; margin-top: 4px; z-index: 50; pointer-events: auto;
+  display: flex; flex-direction: column; gap: 11px; min-width: 240px; padding: 12px 13px;
+  background: var(--bg-elev-2, #16162a); border: 1px solid var(--border);
+  border-radius: 12px; box-shadow: 0 12px 36px rgba(0, 0, 0, .55);
+}
+.brand-pop[hidden] { display: none; }
+.brand-pop .bp-group { display: flex; flex-direction: column; gap: 6px; }
+.brand-pop .bp-label { font-size: 9px; color: #6b6b73; text-transform: uppercase; letter-spacing: 1px; }
+.brand-pop .bp-row { display: flex; align-items: center; gap: 8px; }
+.brand-pop .presence-seg { display: flex; flex-direction: row; gap: 4px; }
+.brand-pop .presence-btn { font-size: 11px; padding: 3px 11px; white-space: nowrap; }
+.brand-pop .audio-pop-check { display: flex; align-items: center; gap: 7px; font-size: 12px; color: #c4b5fd; cursor: pointer; }
+.brand-pop .audio-pop-check input { margin: 0; }
+.brand-pop .audio-volume { accent-color: #a78bfa; }
+.bp-metrics { display: flex; flex-direction: column; gap: 3px; padding-top: 9px; border-top: 1px solid var(--border); }
+.bp-metrics > div { font-size: 11px; color: #8b8b93; line-height: 1.45; text-align: left; white-space: normal; }
+.bp-metrics > div[hidden] { display: none; }
 /* Присутствие под заголовком baddle (часто переключаемое — у имени). */
 .beetle-brand { flex-direction: column; align-items: flex-start; gap: 4px; }
 .beetle-brand .bb-row { display: flex; align-items: baseline; gap: 7px; }
@@ -3812,7 +3834,7 @@ main > section:hover { border: none; }
    heart-hover over the beetle (left) is never stolen by these (right). */
 /* Светило (эмоция-круг) — вдвое меньше (п1), дрейфует по hero left по времени
    суток (applySky), tint moon↔sun меняется. */
-.beetle-emo { position: absolute; left: 50%; top: 6px; transform: translateX(-50%); transform-origin: top center; transition: transform .25s ease, filter .6s ease, left 3s ease; z-index: 1; width: 72px; height: 72px; pointer-events: auto; }
+.beetle-emo { position: absolute; left: 50%; top: 20px; transform: translateX(-50%); transform-origin: top center; transition: transform .25s ease, filter .6s ease, left 3s ease; z-index: 1; width: 72px; height: 72px; pointer-events: auto; }
 /* По наведению светило УВЕЛИЧИВАЕТСЯ + проявляются названия состояний (п.8). */
 .beetle-emo:hover { transform: translateX(-50%) scale(2.6); z-index: 9; }
 .beetle-emo .emo-anchors text { opacity: 0; transition: opacity .2s; }
@@ -3823,7 +3845,7 @@ main > section:hover { border: none; }
 .beetle-emo .emo-anchors text.active { opacity: 1; font-weight: 600; }
 /* pointer-events:auto only here so hover reveals the list; the beetle (left)
    is far from this right-side panel, so heart-hover is unaffected. */
-.beetle-modes { position: absolute; right: 20px; top: 44px; z-index: 3; width: 142px; text-align: right; pointer-events: auto; }
+.beetle-modes { position: absolute; right: 20px; top: 60px; z-index: 3; width: 142px; text-align: right; pointer-events: auto; }
 /* Над чатом, когда раскрыт (hero больше не клипит — см. .hero выше). */
 .beetle-modes:hover { z-index: 60; }
 .beetle-modes .bm-cap { font-size: 9px; letter-spacing: 2px; text-transform: uppercase; color: #3f3f46; margin-bottom: 6px; cursor: default; }
@@ -3850,7 +3872,7 @@ main > section:hover { border: none; }
 header.header-slim { padding: 7px 16px; gap: 10px; min-height: 0; }
 header.header-slim .brand-text { display: flex; align-items: baseline; gap: 7px; }
 /* Бренд + часы — top-left в hero (как прототип, не отдельной строкой). */
-.beetle-brand { position: absolute; left: 20px; top: 14px; z-index: 4; display: flex; align-items: baseline; gap: 7px; pointer-events: none; }
+.beetle-brand { position: absolute; left: 20px; top: 14px; z-index: 4; display: flex; align-items: baseline; gap: 7px; pointer-events: auto; }   /* auto — наведение на baddle раскрывает brand-pop */
 .beetle-brand .bb-name { font-size: 19px; font-weight: 700; letter-spacing: -.5px; background: linear-gradient(135deg, #818cf8, #6366f1, #a78bfa); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
 .beetle-brand .bb-v { font-size: 10px; color: #818cf8; font-weight: 600; }
 .beetle-brand .bb-clock { font-size: 11px; color: #52525b; font-variant-numeric: tabular-nums; margin-left: 4px; }
@@ -3861,7 +3883,7 @@ header.header-slim .brand-text { display: flex; align-items: baseline; gap: 7px;
 .hero-substrate .header-state-row { display: none; }   /* listening убран (п.1) */
 /* Держать всё в пределах max-width — `.header-substrate` ставит min-width:240, который
    перебивал max-width:210 → блок 240px придвигался к краю. Снять min + дать перенос. */
-.hero-substrate { min-width: 0; top: 92px; }   /* выше — убрать пустоту до «приятно·спокоен», не липнуть к низу */
+.hero-substrate { min-width: 0; top: 108px; }   /* ниже — под опущенный modes-блок (внимание остаётся под felt) */
 .hero-substrate .motion-seg { white-space: normal; }
 .hero-substrate .input-tone { max-width: 100%; box-sizing: border-box; }
 .hero-substrate #focus-chip { order: -1; margin-bottom: 1px; }   /* внимание ВЫШЕ смены состояний */

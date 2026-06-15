@@ -103,36 +103,47 @@ function _syncMaster() {
   if (hv && v) hv.value = v.value;
 }
 
+// The brand-hover popup (#brand-pop) opens on hover over the baddle title and holds
+// the quick settings + metrics. Hover-open with a close delay so moving the mouse
+// from the title into the popup (or between its controls) doesn't dismiss it.
+function _setupBrandPop() {
+  const brand = document.querySelector('.beetle-brand');
+  const pop = document.getElementById('brand-pop');
+  if (!brand || !pop) return;
+  let t = null;
+  const show = () => { if (t) { clearTimeout(t); t = null; } pop.hidden = false; _syncMaster(); };
+  const hideSoon = () => { if (t) clearTimeout(t); t = setTimeout(() => { pop.hidden = true; }, 350); };
+  brand.addEventListener('mouseenter', show);
+  brand.addEventListener('mouseleave', hideSoon);
+  pop.addEventListener('mouseenter', show);
+  pop.addEventListener('mouseleave', hideSoon);
+}
+
 function _setupAudioChannels() {
-  const cur = document.getElementById('audio-cur');
-  const pop = document.getElementById('audio-pop');
-  if (cur && pop) {
-    cur.addEventListener('click', (e) => { e.stopPropagation(); pop.hidden = !pop.hidden; if (!pop.hidden) _syncMaster(); });
-    document.addEventListener('click', (e) => {
-      if (!pop.hidden && !pop.contains(e.target) && e.target !== cur) pop.hidden = true;
-    });
-    pop.querySelectorAll('[data-voice-pick]').forEach(b =>
-      b.addEventListener('click', () => audioCh.set({voice: b.getAttribute('data-voice-pick')})));
-    const ci = document.getElementById('ch-inner');
-    if (ci) ci.addEventListener('change', () => audioCh.set({inner: ci.checked}));
-    const ct = document.getElementById('ch-thoughts');
-    if (ct) ct.addEventListener('change', () => audioCh.set({thoughts: ct.checked}));
-    // Master on/off + volume — proxy the canonical audio-toggle / audio-volume so
-    // the existing toggle/persist logic (interaction.js) stays the one source.
-    const hm = document.getElementById('audio-cur-master');
-    if (hm) hm.addEventListener('click', () => {
-      const m = document.getElementById('audio-toggle'); if (m) m.click(); _syncMaster();
-    });
-    const hv = document.getElementById('audio-cur-volume');
-    if (hv) hv.addEventListener('input', () => {
-      const v = document.getElementById('audio-volume'); if (v) v.value = hv.value;
-    });
-  }
+  // Voice picker (brand-pop buttons) — set the engine through audioCh.
+  document.querySelectorAll('[data-voice-pick]').forEach(b =>
+    b.addEventListener('click', () => audioCh.set({voice: b.getAttribute('data-voice-pick')})));
+  const ci = document.getElementById('ch-inner');
+  if (ci) ci.addEventListener('change', () => audioCh.set({inner: ci.checked}));
+  const ct = document.getElementById('ch-thoughts');
+  if (ct) ct.addEventListener('change', () => audioCh.set({thoughts: ct.checked}));
+  // Master on/off + volume — proxy the canonical audio-toggle / audio-volume so the
+  // existing toggle/persist logic (interaction.js) stays the single source.
+  const hm = document.getElementById('audio-cur-master');
+  if (hm) hm.addEventListener('click', () => {
+    const m = document.getElementById('audio-toggle'); if (m) m.click(); _syncMaster();
+  });
+  const hv = document.getElementById('audio-cur-volume');
+  if (hv) hv.addEventListener('input', () => {
+    const v = document.getElementById('audio-volume'); if (v) v.value = hv.value;
+  });
+  // Settings «Аудио каналы» modal mirrors the same toggles.
   const si = document.getElementById('cfg-speak-inner');
   if (si) si.addEventListener('change', () => audioCh.set({inner: si.checked}));
   const st = document.getElementById('cfg-speak-thoughts');
   if (st) st.addEventListener('change', () => audioCh.set({thoughts: st.checked}));
   _syncMaster();
+  _setupBrandPop();
 }
 
 document.addEventListener('DOMContentLoaded', () => { audioCh.load(); _setupAudioChannels(); });

@@ -881,28 +881,19 @@ document.addEventListener('visibilitychange', () => {
 // proactive greet without leaving: here = I'm back (return after absence → may greet
 // first), away = nobody (neglect grows), other = someone-not-me (registered, no greet).
 (function initPresenceToggle() {
-  const cur = document.getElementById('presence-cur');
-  const pop = document.getElementById('presence-pop');
+  // Inline segment now lives in the brand-hover popup (no separate cur/pop button).
   const seg = document.getElementById('presence-seg');
-  if (!cur || !pop || !seg) return;
-  const LABELS = { here: 'я рядом', away: 'никого нет', other: 'не я рядом' };
-  cur.addEventListener('click', (e) => { e.stopPropagation(); pop.hidden = !pop.hidden; });
+  if (!seg) return;
   seg.addEventListener('click', (e) => {
     const btn = e.target.closest('.presence-btn');
     if (!btn) return;
     const state = btn.dataset.presence;
     seg.querySelectorAll('.presence-btn').forEach((b) => b.classList.toggle('is-active', b === btn));
-    cur.textContent = LABELS[state] || state;
-    pop.hidden = true;
     fetch('/api/presence', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ state }),
     }).catch(() => {});
-  });
-  // Close on an outside click.
-  document.addEventListener('click', (e) => {
-    if (!pop.hidden && !pop.contains(e.target) && e.target !== cur) pop.hidden = true;
   });
 })();
 

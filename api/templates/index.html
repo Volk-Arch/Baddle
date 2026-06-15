@@ -269,37 +269,39 @@
             <span class="bb-name">baddle</span>
             <span id="state-label" class="bb-clock">—</span>
           </div>
-          <!-- Присутствие — кто рядом, под заголовком (часто переключаемое; popup вниз). -->
-          <div class="presence-hero presence-under-brand">
-            <button type="button" class="presence-cur" id="presence-cur"
-                    title="Кто рядом — нажми, чтобы переключить">я рядом</button>
-            <div class="presence-pop" id="presence-pop" hidden>
+          <!-- Brand-hover «всплывашка» (Igor 2026-06-15): быстрые настройки + быстрые
+               метрики, свёрнутые с хиро. Появляется по наведению на baddle (.beetle-brand).
+               Инлайн-контролы (без вложенных попапов — иначе hover рвётся). -->
+          <div class="brand-pop" id="brand-pop" hidden>
+            <div class="bp-group">
+              <span class="bp-label">кто рядом</span>
               <div class="presence-seg" id="presence-seg">
-                <button type="button" class="presence-btn is-active" data-presence="here">я рядом</button>
-                <button type="button" class="presence-btn" data-presence="away">никого нет</button>
-                <button type="button" class="presence-btn" data-presence="other">не я рядом</button>
+                <button type="button" class="presence-btn is-active" data-presence="here">я</button>
+                <button type="button" class="presence-btn" data-presence="away">никого</button>
+                <button type="button" class="presence-btn" data-presence="other">не я</button>
               </div>
             </div>
-          </div>
-          <!-- Аудио-каналы — быстрый доступ с вкладки ассистента (дублирует Настройки). -->
-          <div class="presence-hero audio-hero">
-            <button type="button" class="presence-cur" id="audio-cur"
-                    title="Аудио: голос и что озвучивать">🔊 голос</button>
-            <div class="presence-pop audio-pop" id="audio-pop" hidden>
-              <div class="audio-pop-row">
+            <div class="bp-group">
+              <span class="bp-label">голос</span>
+              <div class="bp-row">
                 <button type="button" class="audio-pop-master" id="audio-cur-master" title="Голос вкл/выкл">🔊</button>
                 <input type="range" min="0" max="100" value="70" class="audio-volume" id="audio-cur-volume" title="Громкость голоса" style="flex:1">
               </div>
-              <div class="audio-pop-row">
-                <span class="audio-pop-label">голос</span>
-                <div class="presence-seg">
-                  <button type="button" class="presence-btn" data-voice-pick="ruslan">Руслан</button>
-                  <button type="button" class="presence-btn" data-voice-pick="irina">Ирина</button>
-                  <button type="button" class="presence-btn" data-voice-pick="formant">Форм.</button>
-                </div>
+              <div class="presence-seg">
+                <button type="button" class="presence-btn" data-voice-pick="ruslan">Руслан</button>
+                <button type="button" class="presence-btn" data-voice-pick="irina">Ирина</button>
+                <button type="button" class="presence-btn" data-voice-pick="formant">Форм.</button>
               </div>
-              <label class="audio-pop-check"><input type="checkbox" id="ch-inner"> озвучивать внутренний голос</label>
-              <label class="audio-pop-check"><input type="checkbox" id="ch-thoughts"> озвучивать мысли (скаут / жизнь)</label>
+              <label class="audio-pop-check"><input type="checkbox" id="ch-inner"> внутренний голос</label>
+              <label class="audio-pop-check"><input type="checkbox" id="ch-thoughts"> мысли (скаут / жизнь)</label>
+            </div>
+            <!-- Быстрые метрики — живые читалки, перенесены с хиро. -->
+            <div class="bp-metrics">
+              <div id="header-forecast" class="header-forecast" aria-live="polite" hidden title="прогноз — куда идёт ёмкость"></div>
+              <div id="header-motion" class="header-motion" aria-live="polite" title="движение substrate — последняя смена"></div>
+              <div id="input-tone" class="input-tone" hidden></div>
+              <div id="identity-chip" class="input-tone" hidden></div>
+              <div id="surprise-chip" class="input-tone" hidden></div>
             </div>
           </div>
         </div>
@@ -311,14 +313,8 @@
             <span id="strip-state-name" class="strip-state-name" title="named_state">—</span>
             <div id="strip-meta" class="strip-meta" title="голос substrate — convergence / recall / posture">◊ listening</div>
           </div>
-          <!-- Прогноз ВЫШЕ «режима» (Igor п.2) — серый, без иконки, общий стиль. -->
-          <div id="header-forecast" class="header-forecast" aria-live="polite" hidden title="прогноз — куда идёт ёмкость"></div>
-          <div id="header-motion" class="header-motion" aria-live="polite" title="движение substrate — последняя смена"></div>
-          <!-- Тоновые чипы печати (Igor: «перенести наверх, значки убрать»):
-               тема складывается / почерк / синхрон-сюрприз — из-под инпута сюда. -->
-          <div id="input-tone" class="input-tone" hidden></div>
-          <div id="identity-chip" class="input-tone" hidden></div>
-          <div id="surprise-chip" class="input-tone" hidden></div>
+          <!-- Внимание (focus-chip) остаётся на хиро — ядро «на чём я сейчас».
+               Прогноз/смены/тон/почерк переехали в brand-pop (наведение на baddle). -->
           <div id="focus-chip" class="input-tone" hidden title="объект внимания + форма мышления"></div>
         </div>
         <!-- Эмоция (круг Рассела) — справа, крупно. Рисуется тем же

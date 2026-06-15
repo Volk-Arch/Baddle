@@ -388,8 +388,11 @@ function renderState(s) {
   const ft = s.felt_time;
   const felt = (ft && ft.label && ft.label !== 'ровно')
     ? `${ft.label} ×${ft.ratio} · ` : '';
-  document.getElementById('state-label').textContent =
-    `${clk}${felt}tick ${s.tick}`;
+  // Visible: clock (+ felt-time when dilated). Tick number → hover title (Igor:
+  // «убрать число тиков, по наведению на время»).
+  const _sl = document.getElementById('state-label');
+  _sl.textContent = `${clk}${felt}`.replace(/\s*·\s*$/, '') || '—';
+  _sl.title = `tick ${s.tick}`;
 
   updateAvatarTargets(s);
   updateThreadStatus(s);
