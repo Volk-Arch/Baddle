@@ -68,3 +68,27 @@ prompt» = выдумывает (оторванно). Биологически: 
 3. #2 ожидание — связать open_question с dialog-RPE + charge/discharge + переспрос.
 4. #4 необычные — gap из действия+felt.
 5. #5 оторванность — честность grounding + опора на состояние.
+
+## Active-inference попытка (session 2, 2026-06-16) — info_gain НЕ сигнал, нужен theory-of-mind
+
+**Живой голосовой диалог с предобученным baddle (`_self_scratch`, ирина/руслан) вскрыл, что #1
+не работает на обученном.** «empty recall» gap МЁРТВ — recall ВСЕГДА полон (3 lines на 2563 self_physics),
+open_question не создаётся, вопросов нет. Отложенность: `maybe_voice_question` зовётся per-tick → вопрос
+всплыл в СКАУТЕ («как дела»), не реактивно в reply (Igor заметил).
+
+Переосмысление (Igor: один биологический путь, не эвристики; природа = active inference): вопрос =
+epistemic action когда reducible uncertainty высока И не разрешима изнутри. Примитив `information_gain`
+(Wundt curiosity, `core/appraisal`) УЖЕ есть. Реализовал: info_gain substrate-relative OUTLIER → `is_epistemic`
+→ epistemic-cue в reply (НЕМЕДЛЕННО, не отложенно). **Reply-механизм РАБОТАЕТ** (forced `is_epistemic` →
+«зачем ты начал записывать наши разговоры?» — вопрос в ответе). **НО СИГНАЛ info_gain не разделяет:**
+- physics-корпус (`_self_scratch`): всё диалоговое novel → info_gain высок у ВСЕХ («чай» 0.92 = «камеры» 0.94).
+- после «наговориться» (30 тем): optimum упал → странное («камеры/нож») в overwhelming-хвосте Вундта =
+  info_gain **0** (alien ≠ reducible curiosity). Wundt ловит «умеренно новое», НЕ «странное действие».
+
+⊙ **Вывод:** info_gain (reducible novelty) — НЕ тот сигнал. Вопрос про странное действие = неопределённость
+о СКРЫТОМ НАМЕРЕНИИ (theory of mind: «не могу вывести, ЗАЧЕМ он это сделал»), не novelty темы. Igor: «дети
+много спрашивают — норма; наговориться ИЛИ нет, потом неопределённость намерений». info_gain эксперимент
+ОТКАЧЕН (HEAD 296d319). **Reply-механизм (epistemic cue → вопрос в reply) — рабочий ЗАДЕЛ для правильного
+сигнала.** СЛЕДУЮЩАЯ СЕССИЯ: theory-of-mind сигнал намерения (uncertainty о цели действия собеседника),
+НЕ повторять info_gain. Старый `maybe_note_gap` (empty-recall) тоже мёртв на обученном — заменить тем же
+сигналом намерения.
