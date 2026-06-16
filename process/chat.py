@@ -373,6 +373,15 @@ def execute(
     except Exception:
         pass
 
+    # An open_question baddle voiced may be ANSWERED by this turn — if it resonates with
+    # the question's topic, discharge that loop (#2). Off-topic → the gap stays open and
+    # will resurface to re-ask (process/open_question).
+    try:
+        from process.open_question import maybe_close_question
+        maybe_close_question(rt, text)
+    except Exception:
+        pass
+
     # Resolve multi-turn LLM history. `history_override` (a thread reply passes
     # the auto-collapsed thread lineage) wins; else the session history seeded
     # от the client's prev_session_indices resume handle.

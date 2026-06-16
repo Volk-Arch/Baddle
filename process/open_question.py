@@ -29,6 +29,7 @@ GAP_CHARGE_MIN = 0.2          # |re-evoked valence| below this = not charged →
 QUESTION_COOLDOWN_S = 90.0    # don't pepper — a surfaced question every ~1.5 min at most
 QUESTION_SURFACE_PROX = 0.45  # state-resonance bar for an open gap to «всплыть» now
 MAX_ASKS = 3                  # after this many asks an unanswered gap is let go
+ANSWER_RESONANCE_MIN = 0.40   # user reply this close (cosine) to the question's topic = answered
 
 
 def note_gap(rt, text: str, valence=None, state_phases=None) -> int:
@@ -120,15 +121,25 @@ def maybe_voice_question(rt, lang: str = "ru"):
         if not rt._llm_active() or rt._llm_busy():
             return None
         ex = getattr(best, "extras", {}) or {}
-        if int(ex.get("ask_count", 0)) >= MAX_ASKS:
-            close_question(rt, best.id, resolved=False)   # asked enough → let it go
+        asks = int(ex.get("ask_count", 0))
+        if asks >= MAX_ASKS:
+            close_question(rt, best.id, resolved=False)   # asked enough → «отпустил»
             return None
-        prompt = (
-            f"Собеседник сказал/сделал вот это: «{best.text[:160]}». Тебя это зацепило, "
-            "и ты не можешь понять это сам. Задай собеседнику ОДИН короткий живой вопрос "
-            "ИМЕННО ПРО ЭТО — чтобы понять (например, зачем/почему). От первого лица, "
-            "без кавычек и пояснений, только сам вопрос по этой теме."
-        )
+        if asks == 0:
+            prompt = (
+                f"Собеседник сказал/сделал вот это: «{best.text[:160]}». Тебя это зацепило, "
+                "и ты не можешь понять это сам. Задай собеседнику ОДИН короткий живой вопрос "
+                "ИМЕННО ПРО ЭТО — чтобы понять (например, зачем/почему). От первого лица, "
+                "без кавычек и пояснений, только сам вопрос по этой теме."
+            )
+        else:
+            # Re-ask — the gap is still open and surfaced again. Reformulate, don't repeat
+            # (Igor: «переформулируешь, подходишь с другой стороны, gap остаётся»).
+            prompt = (
+                f"Ты уже спрашивал про это: «{best.text[:160]}», но так и не понял — и вопрос "
+                "всплыл снова. Спроси ЕЩЁ РАЗ, но ЗАЙДИ С ДРУГОГО УГЛА, переформулируй, не "
+                "повторяй дословно. Один короткий живой вопрос от первого лица, без кавычек."
+            )
         try:
             text = rt.llm_gateway.chat(
                 prompt, rt.substrate, rt.loop.state, graph=None, text_encoder=None,
@@ -138,7 +149,8 @@ def maybe_voice_question(rt, lang: str = "ru"):
         if not text:
             return None
         rt._last_question_ts = _t.time()
-        ex["ask_count"] = int(ex.get("ask_count", 0)) + 1
+        rt._last_voiced_question = int(best.id)        # the next user turn may answer it (#2)
+        ex["ask_count"] = asks + 1
         best.extras = ex
         # The voiced question IS a prediction — the user's next message is ground truth
         # (#2, reuses the dialog-RPE umbrella already tracking spontaneous/chat voice).
@@ -154,6 +166,35 @@ def maybe_voice_question(rt, lang: str = "ru"):
         return text
     except Exception:
         return None
+
+
+def maybe_close_question(rt, user_text: str) -> bool:
+    """The user's reply may ANSWER baddle's last voiced question — if it resonates with
+    the question's topic (semantic cosine), discharge that open loop (#2). An off-topic
+    reply leaves the gap open (it resurfaces → re-ask). Returns True if closed. Best-
+    effort. Called on each user turn (process/chat) right after the dialog-RPE compute."""
+    try:
+        qid = getattr(rt, "_last_voiced_question", None)
+        if qid is None:
+            return False
+        node = rt.graph.get_node(qid)
+        if node is None or (getattr(node, "extras", {}) or {}).get("status") != "open":
+            rt._last_voiced_question = None
+            return False
+        q_emb = getattr(node, "embedding", None)
+        if q_emb is None or rt.text_encoder is None:
+            return False
+        import numpy as _np
+        u = _np.asarray(rt.text_encoder.encode(user_text), dtype=float)
+        q = _np.asarray(q_emb, dtype=float)
+        denom = (float(_np.linalg.norm(u)) * float(_np.linalg.norm(q))) or 1.0
+        if float(u @ q) / denom >= ANSWER_RESONANCE_MIN:
+            close_question(rt, qid, resolved=True)    # answered on-topic → discharge
+            rt._last_voiced_question = None
+            return True
+    except Exception:
+        pass
+    return False
 
 
 def open_questions(rt) -> list:
