@@ -1067,6 +1067,15 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                 maybe_voice_finding(self)
             except Exception:
                 pass
+            # Voice an open QUESTION — a charged gap the substrate couldn't close, now
+            # surfaced by state-resonance, asked aloud (process/open_question, #1). The
+            # gap came from the wave; the LLM only verbalizes the surfaced one. Gated
+            # inside on presence + surfacing + cooldown; tracks dialog-RPE (#2).
+            try:
+                from process.open_question import maybe_voice_question
+                maybe_voice_question(self)
+            except Exception:
+                pass
             # Inner voice — the DMN monologue про current_focus (idle; cooldown-gated;
             # silent on the interlocutor / diffuse focus). The focus gates WHAT it's about
             # — closes focus→awareness: you can't think about everything at once.
@@ -1670,6 +1679,14 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             history_override=history_override,
             focus_thread=focus_thread,
         )
+        # Gap-detection (#1) — a CHARGED input the substrate found no resonant recall
+        # for becomes an `open_question` open loop that can later surface and be asked
+        # (process/open_question). result[3] = wave_resonance_lines (empty = no recall).
+        try:
+            from process.open_question import maybe_note_gap
+            maybe_note_gap(self, text, result[3] if len(result) > 3 else None)
+        except Exception:
+            pass
         # Also absorb substrate's own response — both sides of dialogue feed
         # the basis. response = result[0].
         try:
