@@ -144,6 +144,36 @@ def _input_breaks_flow(rt, text: str) -> bool:
         return False
 
 
+def _load_belief_window(rt, query_emb, k: int = 64) -> None:
+    """RAM model (Igor 2026-06-17): the oscillator is WORKING memory, the graph is DISK. Load the
+    context-relevant slice from the graph into belief_core — RAG top-K nodes + their causal edges become
+    the working window the wave resonates on. «Подали волну → скатились в аттрактор.» We don't keep the
+    whole store in the wave; each turn swaps in what's relevant (k wide — Igor: don't trim, swap less
+    often). Probe: belief_ram_probe."""
+    bc = getattr(rt.substrate, "belief_core", None)
+    g = getattr(rt, "graph", None)
+    if bc is None or g is None:
+        return
+    try:
+        bc.reset()
+        hits = g.retrieve_similar(query_emb, top_k=k, min_similarity=0.0, scope="graph",
+                                  exclude_types={"baddle_response", "wave_response"})
+        loaded = set()
+        for nid, _sim in hits:
+            node = g.get_node(nid)
+            if node is not None and node.embedding:
+                bc.plant_belief(str(nid), node.embedding)
+                loaded.add(nid)
+        for rel in ("caused_by", "followed_by"):
+            for a, b in g.get_edges(rel):
+                if a in loaded and b in loaded:
+                    na, nb = g.get_node(a), g.get_node(b)
+                    if na is not None and nb is not None and na.embedding and nb.embedding:
+                        bc.plant_relation(na.embedding, nb.embedding)
+    except Exception:
+        pass
+
+
 def _input_breaks_consistency(rt, text: str) -> bool:
     """2nd line — CAUSAL CONSISTENCY break: does the input follow causally from the previous turn under
     the substrate's LEARNED relational model? Read from `belief_core` (the wave neocortex): settle
@@ -162,8 +192,8 @@ def _input_breaks_consistency(rt, text: str) -> bool:
     try:
         import numpy as _np
         bc = getattr(rt.substrate, "belief_core", None)
-        if bc is None or bc.n_nodes < 3:
-            return False                       # cold core — no relational model yet; flow line carries
+        if bc is None:
+            return False
         t = (text or "").strip()
         if len(t) < 4:
             return False
@@ -172,6 +202,9 @@ def _input_breaks_consistency(rt, text: str) -> bool:
         rt._prev_input_emb = cur
         if prev is None:
             return False                       # no transition to judge yet
+        _load_belief_window(rt, cur)           # RAM: load the relevant context window from the graph (disk)
+        if bc.n_nodes < 3:
+            return False                       # graph too sparse on this topic — flow line carries
         surp = float(bc.surprise_embed(prev, cur))   # how far the input is from the learned causal next
         m = getattr(rt, "_xtime_surp_mean", None)
         if m is None:                          # seed the running surprise distribution

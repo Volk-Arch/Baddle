@@ -296,7 +296,6 @@ def run_rem_cycle(
                 couplings=substrate.couplings,
                 health_score=health_score,
                 graph=graph,
-                belief_core=getattr(substrate, "belief_core", None),
             )
         except Exception as e:
             summary["wave_replay"] = {"error": str(e)}

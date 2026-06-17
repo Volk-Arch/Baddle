@@ -241,37 +241,6 @@ class CorticalResonator:
         """
         return float(np.abs(np.exp(1j * self.phases).mean()))
 
-    def cross_time_surprise(self) -> float:
-        """Predictive-coding prediction error read from cross-time STDP BY ITS DESIGN — a CAUSAL/
-        temporal consistency signal, NOT semantic similarity. W_internal encodes «prev_j → now_i»
-        (STDP strengthens W_ij when j's previous phase matched i's current). So W_internal predicts
-        the field's current state from the PREVIOUS tick (`self.prev_phases`): predicted_now_i = the
-        |W_ij|-weighted circular mean of the previous phases. The gap between that prediction and the
-        ACTUAL current phases is the surprise: LOW when the moment followed what the substrate has
-        learned follows (consistent), HIGH when the transition violated the learned model (a
-        consistency gap → the seed of a question). ∈ [0, 1]. Read-only.
-
-        Returns 0 while the model is COLD — empty W (no learned structure) or no previous tick yet.
-        The causal model grows from LIVED experience (tick-by-tick transitions), not from ingesting
-        text, so this signal wakes as the substrate is lived with — until then the substrate asks
-        from the flow line instead. «Чистота биологии»: causal-знание из проживания, не из книги."""
-        prev = getattr(self, "prev_phases", None)
-        if prev is None:
-            return 0.0
-        prev = np.asarray(prev, dtype=float)
-        if prev.shape != (self.n_units,):
-            return 0.0
-        w = np.abs(self.W_internal)                       # strength of each prev_j → now_i link
-        s = (w * np.sin(prev[None, :])).sum(axis=1)
-        c = (w * np.cos(prev[None, :])).sum(axis=1)
-        mag = np.hypot(s, c)
-        if float(mag.sum()) < 1e-9:
-            return 0.0
-        predicted = np.arctan2(s, c)                      # |W|-weighted circular mean of prev phases
-        # per-unit prediction error, weighted by how confidently W predicts that unit (mag)
-        err = (1.0 - np.cos(self.phases - predicted)) / 2.0
-        return float((err * mag).sum() / (mag.sum() + 1e-9))
-
     def distinctness(self) -> float:
         """Mean off-diagonal sin²(phase_j - phase_i) — pairwise relations.
 

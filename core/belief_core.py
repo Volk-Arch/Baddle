@@ -139,6 +139,14 @@ class BeliefCore:
     def n_nodes(self) -> int:
         return len(self._nodes)
 
+    def reset(self) -> None:
+        """Clear the working window (RAM swap-out). Structural config (n/gain/seed/R) kept; the planted
+        W and node list emptied — the graph (disk) reloads the next context. A resident self-core, if
+        kept separate, is re-planted after; here this empties everything."""
+        self.W_sym[:] = 0.0
+        self.W_asym[:] = 0.0
+        self._nodes.clear()
+
     # ── persistence (W_sym/W_asym + node patterns ARE the learned core; R regenerates from seed) ──
     def to_dict(self) -> dict:
         return {

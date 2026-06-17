@@ -36,12 +36,6 @@ DEFAULT_REPLAY_LR = 0.01
 
 DEFAULT_CONSOLIDATION_TOP_K = 5
 
-# A graph node consolidated this many times has been LIVED enough to crystallise into the wave
-# neocortex (belief_core). Matches phase_memory's CONSOLIDATION_REPLAY_THRESHOLD — the same «matured
-# into neocortex» moment the hippocampus uses to release the episode. Self-beliefs reach it first
-# (self-referential experience repeats most), so the self-core forms on its own.
-BELIEF_MATURITY = 3
-
 
 def replay(
     state: StateVector,
@@ -55,7 +49,6 @@ def replay(
     health_score: float = 1.0,
     graph: Any = None,
     consolidation_top_k: int = DEFAULT_CONSOLIDATION_TOP_K,
-    belief_core: Any = None,
 ) -> dict:
     """Replay random phase_memory snapshots — Hebbian strengthening +
     hippocampus→neocortex consolidation when `graph` provided.
@@ -108,7 +101,6 @@ def replay(
         from .wave_bridge import query_action_graph
         query_fn = query_action_graph(graph)
     consolidated_nodes: dict[int, int] = {}
-    matured: set[int] = set()                  # nodes that crystallised into the wave neocortex this run
 
     n_body = state.body.shape[0]
     n_total = len(snaps)
@@ -176,54 +168,16 @@ def replay(
                     consolidated_nodes[nid] = (
                         consolidated_nodes.get(nid, 0) + 1
                     )
-                    # Crystallise the lived-often node into the wave neocortex (the graph teaches the
-                    # wave). Re-planting an already-matured node re-strengthens its attractor — Hebbian
-                    # «чаще→сильнее». Self-beliefs reach maturity first → the self-core forms on its own.
-                    if (belief_core is not None and node.embedding
-                            and int(node.replay_touches) >= BELIEF_MATURITY):
-                        try:
-                            belief_core.plant_belief(str(nid), node.embedding)
-                            matured.add(nid)
-                        except Exception:
-                            pass
                 snap.context["replay_count"] = int(
                     snap.context.get("replay_count", 0),
                 ) + 1
             except Exception as e:
                 log.debug("[wave_replay] consolidation failed for snap: %s", e)
 
-    # Plant the CAUSAL structure: edges between matured nodes become asymmetric transitions in the
-    # wave neocortex (graph's caused_by/followed_by → belief_core directed edges). Only edges touching
-    # a node matured THIS run, both ends matured — keeps it local and cheap, the core stays a CORE.
-    # SCAFFOLD→ATROPHY: if the wave ALREADY predicts the edge, the graph's teaching is done — skip the
-    # re-plant. `atrophied / (atrophied + taught)` = how much causal structure the wave now carries on
-    # its own = «вес к S1» made measurable. The graph edge stays for RAG; only its TEACHING role retires.
-    edges_taught = edges_atrophied = 0
-    if belief_core is not None and matured and graph is not None:
-        try:
-            for rel in ("caused_by", "followed_by"):
-                for a, b in graph.get_edges(rel):
-                    if a not in matured and b not in matured:
-                        continue
-                    na, nb = graph.get_node(a), graph.get_node(b)
-                    if (na is not None and nb is not None and na.embedding and nb.embedding
-                            and int(na.replay_touches) >= BELIEF_MATURITY
-                            and int(nb.replay_touches) >= BELIEF_MATURITY):
-                        pred, _ = belief_core.predict(belief_core._project(na.embedding))
-                        if pred == str(b):
-                            edges_atrophied += 1          # wave already carries it — teacher steps back
-                        else:
-                            belief_core.plant_relation(na.embedding, nb.embedding)
-                            edges_taught += 1
-        except Exception as e:
-            log.debug("[wave_replay] belief-edge planting failed: %s", e)
-
     if replayed_ts:
         log.info(
-            "[wave_replay] replayed %d snapshots × %d ticks (consolidated "
-            "%d graph nodes, %d matured → belief_core; edges taught %d / atrophied %d)",
-            len(replayed_ts), replay_ticks, len(consolidated_nodes), len(matured),
-            edges_taught, edges_atrophied,
+            "[wave_replay] replayed %d snapshots × %d ticks (consolidated %d graph nodes)",
+            len(replayed_ts), replay_ticks, len(consolidated_nodes),
         )
 
     return {
@@ -232,9 +186,6 @@ def replay(
         "ticks_per": replay_ticks,
         "effective_lr": effective_lr,
         "consolidated_nodes": consolidated_nodes,
-        "belief_matured": len(matured),
-        "belief_edges_taught": edges_taught,
-        "belief_edges_atrophied": edges_atrophied,
     }
 
 
