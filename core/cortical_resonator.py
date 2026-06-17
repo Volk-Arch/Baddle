@@ -20,6 +20,18 @@ from __future__ import annotations
 import numpy as np
 
 
+def cortical_input_width() -> int:
+    """The cortical INPUT width = phonemic(form) + semantic(meaning) + body + RAG (two-pathway,
+    todo-32). Both text paths feed units: cochlear phonemic (21, «как звучит» — form/timbre) AND
+    PhaseTextAdapter (64, «что значит» — meaning), so cross-time STDP learns causal MEANING, not
+    just form-transitions. Single source of truth for soul.create_default + from_dict migration +
+    runtime slot layout. Lazy adapter imports avoid an import cycle."""
+    from adapters.phase_text_phonemic import PHONEMIC_DIM
+    from adapters.phase_text import TEXT_PHASE_DIM
+    from adapters.phase_rag import RAG_DIM
+    return PHONEMIC_DIM + TEXT_PHASE_DIM + 3 + RAG_DIM
+
+
 class CorticalResonator:
     """N-unit phase resonator с Dale's law + ring locality + STDP plasticity.
 
@@ -347,6 +359,16 @@ class CorticalResonator:
         - W_in, W_internal, intrinsic_velocity, is_excitatory, _sign,
           locality_mask, baseline_activation.
         """
+        # Layout-change guard (todo-32): a bundle saved before the semantic input channel has a
+        # NARROWER W_in — it can't be restored into the new width. Re-init the cortex fresh at the
+        # current layout; graph + phase_memory still load, the cortex relearns its couplings from
+        # experience (its learned W was thin anyway). No silent shape crash.
+        if int(d["n_input_channels"]) != cortical_input_width():
+            return cls(
+                n_units=int(d["n_units"]), n_input_channels=cortical_input_width(),
+                n_time_channels=int(d.get("n_time_channels", 3)),
+                subtractive=bool(d.get("subtractive", False)), seed=42,
+            )
         inst = cls.__new__(cls)
         inst.n_units = int(d["n_units"])
         inst.n_input_channels = int(d["n_input_channels"])

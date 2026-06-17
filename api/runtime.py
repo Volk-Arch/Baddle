@@ -534,16 +534,23 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         from adapters.phase_text_phonemic import PhoneticTextAdapter, PHONEMIC_DIM
         from adapters.phase_cochlear import CochlearPhaseAdapter
         from adapters.phase_rag import RAG_DIM
-        self._cortical_text_adapter = PhoneticTextAdapter(n_channels=PHONEMIC_DIM)
+        from adapters.phase_text import PhaseTextAdapter, TEXT_PHASE_DIM
+        self._cortical_text_adapter = PhoneticTextAdapter(n_channels=PHONEMIC_DIM)   # FORM «как звучит»
+        self._cortical_semantic_adapter = PhaseTextAdapter(                          # MEANING «что значит»
+            n_phases=TEXT_PHASE_DIM, projection_seed=42)
         self._cortical_audio_adapter = CochlearPhaseAdapter(n_channels=PHONEMIC_DIM)
-        # Slot allocation (input channels [0, n_input_channels)):
-        # [0, 21)   phonemic — text-as-audio + microphone share these (cochlear)
-        # [21, 24)  body broadcast — body[3] (breath/hr/typing) → cortex
-        # [24, 28)  RAG — top-K graph retrieval node phases (stable hash)
-        # [28, 31)  time (circadian/ultradian/infradian) — auto-filled каждый tick
+        # Slot allocation — TWO-PATHWAY input (form + meaning ride TOGETHER, not unified; todo-32):
+        # [0, 21)    phonemic — text-as-audio + microphone (cochlear FORM / timbre, «как звучит»)
+        # [21, 85)   semantic — PhaseTextAdapter(64) MEANING («что значит») — so units carry sense,
+        #            and cross-time STDP learns causal MEANING, not just form-transitions
+        # [85, 88)   body broadcast — body[3] (breath/hr/typing) → cortex
+        # [88, 92)   RAG — top-K graph retrieval node phases (stable hash)
+        # [92, 95)   time (circadian/ultradian/infradian) — auto-filled each tick
+        _sem_end = PHONEMIC_DIM + TEXT_PHASE_DIM
         self.CORTICAL_PHONEMIC_SLOTS = (0, PHONEMIC_DIM)
-        self.CORTICAL_BODY_SLOTS = (PHONEMIC_DIM, PHONEMIC_DIM + 3)
-        self.CORTICAL_RAG_SLOTS = (PHONEMIC_DIM + 3, PHONEMIC_DIM + 3 + RAG_DIM)
+        self.CORTICAL_SEMANTIC_SLOTS = (PHONEMIC_DIM, _sem_end)
+        self.CORTICAL_BODY_SLOTS = (_sem_end, _sem_end + 3)
+        self.CORTICAL_RAG_SLOTS = (_sem_end + 3, _sem_end + 3 + RAG_DIM)
         # Sound memory — the substrate hears, remembers, recognises a sound. One
         # flow, one place (process/sound_memory); feed_audio / recall_audio delegate.
         from process.sound_memory import SoundMemory

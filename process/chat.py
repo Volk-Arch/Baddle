@@ -404,6 +404,18 @@ def execute(
     except Exception:
         pass
 
+    # Semantic cortical input — text → embedder → PhaseTextAdapter(64) → slot [21, 85). The MEANING
+    # path riding alongside phonemic FORM (two-pathway, todo-32): units carry sense, so cross-time
+    # STDP learns causal MEANING from lived experience, not just form-transitions. Audio has no
+    # semantic feed (a sound isn't text) — it stays form-only, as ears do.
+    try:
+        sem_phases = rt._cortical_semantic_adapter.encode(text)
+        rt._set_cortical_input_slot(
+            *rt.CORTICAL_SEMANTIC_SLOTS, phases=sem_phases,
+        )
+    except Exception:
+        pass
+
     # RAG cortical input — top-K graph retrievals as stable per-node phases.
     # Lights up alongside the phonemic pattern so CorticalResonator's STDP can
     # tie phonemic form к the activation cluster of «which past nodes resonate

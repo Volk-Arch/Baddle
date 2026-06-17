@@ -17,7 +17,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .cortical_resonator import CorticalResonator
+from .cortical_resonator import CorticalResonator, cortical_input_width
 from .couplings import CouplingMatrix
 from .locus_coeruleus import LocusCoeruleus
 from .phase_dynamics import PhaseDynamics
@@ -206,6 +206,7 @@ class Substrate:
             phase_memory=memory,
             cortical_resonator=CorticalResonator(
                 seed=seed, subtractive=subtractive_cortex,
+                n_input_channels=cortical_input_width(),   # phonemic + SEMANTIC + body + RAG (todo-32)
             ),
             locus_coeruleus=LocusCoeruleus(seed=seed),
         )
