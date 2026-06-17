@@ -156,18 +156,38 @@ def _load_belief_window(rt, query_emb, k: int = 64) -> None:
         return
     try:
         bc.reset()
-        # min_similarity=0.3 — load the LOCAL causal chain around the input (top-1 plus its near
-        # neighbours), not just the single closest node, but still reject the unrelated (an input far
-        # from everything → empty window → no causal question, that's #5 оторванность). Measured: a
-        # related input pulls a 0.2–0.85 tail, an unrelated one sits ≤0.16 (belief_causal_probe data).
+        # min_similarity=0.3 — seed with nodes RELATED to the input (reject the unrelated → empty window
+        # → #5 оторванность, not a false question). Measured: related input pulls a 0.2–0.85 tail, an
+        # unrelated one sits ≤0.16 (belief_causal_probe data).
+        def _loadable(node):
+            # BAYES link: don't build causality on a node the substrate EXAMINED and REJECTED (Beta
+            # belief < 0.4) — its causal edges aren't trusted. Untouched nodes (0.5 prior) load normally;
+            # same bar as RAG grounding (ad1caea). So Bayes confidence gates what the causal wave is built on.
+            return (node is not None and node.embedding
+                    and float(getattr(node, "confidence", 0.5)) >= 0.4)
         hits = g.retrieve_similar(query_emb, top_k=k, min_similarity=0.3, scope="graph",
                                   exclude_types={"baddle_response", "wave_response"})
         loaded = set()
         for nid, _sim in hits:
             node = g.get_node(nid)
-            if node is not None and node.embedding:
+            if _loadable(node):
                 bc.plant_belief(str(nid), node.embedding)
                 loaded.add(nid)
+        # SPREADING ACTIVATION: a concept activates its causal NEIGHBOURHOOD — pull in the direct
+        # causal neighbours of the seed (one hop each side) even if they fell below the RAG bar, so the
+        # local chain loads WHOLE. Else completion sees a FALSE gap where the window simply got truncated
+        # (a middle node misreads as an end). Biological: activating a node spreads to what causes/follows it.
+        seed = set(loaded)
+        for rel in ("caused_by", "followed_by"):
+            for a, b in g.get_edges(rel):
+                if a in seed and b not in loaded and _loadable(g.get_node(b)):
+                    loaded.add(b)
+                elif b in seed and a not in loaded and _loadable(g.get_node(a)):
+                    loaded.add(a)
+        for nid in loaded - seed:
+            node = g.get_node(nid)
+            if node is not None and node.embedding:
+                bc.plant_belief(str(nid), node.embedding)
         for rel in ("caused_by", "followed_by"):
             for a, b in g.get_edges(rel):
                 if a in loaded and b in loaded:
