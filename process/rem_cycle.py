@@ -312,6 +312,25 @@ def run_rem_cycle(
             )
         except Exception as e:
             summary["phonemic_replay"] = {"error": str(e)}
+        # Resident self-core: the most-LIVED nodes (highest replay_touches) stay in belief_core across
+        # context swaps — «кто я всегда в RAM». What surfaces most often IS the identity core (not a
+        # semantic «self» tag — what the substrate keeps reliving). Top-N + their causal edges; idempotent.
+        try:
+            bc = getattr(substrate, "belief_core", None)
+            if bc is not None and graph is not None:
+                ranked = sorted(
+                    (n for n in graph.nodes if n.scope == "graph" and n.embedding
+                     and int(getattr(n, "replay_touches", 0)) > 0),
+                    key=lambda n: int(n.replay_touches), reverse=True)[:32]
+                if ranked:
+                    ids = {n.id for n in ranked}
+                    keys = {str(n.id): n.embedding for n in ranked}
+                    edges = [(str(a), str(b)) for rel in ("caused_by", "followed_by")
+                             for a, b in graph.get_edges(rel) if a in ids and b in ids]
+                    bc.set_resident_core(keys, edges)
+                    summary["belief_resident"] = {"nodes": len(keys), "edges": len(edges)}
+        except Exception as e:
+            summary["belief_resident"] = {"error": str(e)}
 
     if skip_emotional:
         summary["emotional"] = {"skipped": True}

@@ -35,6 +35,8 @@ class BeliefCore:
         self.W_sym = np.zeros((self.n, self.n), dtype=complex)    # planted nodes (Hermitian)
         self.W_asym = np.zeros((self.n, self.n), dtype=complex)   # directed causal edges
         self._nodes: dict[str, np.ndarray] = {}                   # key → ξ (to name what's recognised)
+        self._resident_nodes: dict[str, np.ndarray] = {}          # self-core — survives reset() («кто я в RAM»)
+        self._resident_edges: list[tuple[str, str]] = []          # causal edges among residents
         self._R: np.ndarray | None = None                         # embedding→N projection (lazy, by seed)
         self.phases = np.random.default_rng(seed).uniform(0, TWO_PI, self.n)
 
@@ -163,37 +165,54 @@ class BeliefCore:
         return len(self._nodes)
 
     def reset(self) -> None:
-        """Clear the working window (RAM swap-out). Structural config (n/gain/seed/R) kept; the planted
-        W and node list emptied — the graph (disk) reloads the next context. A resident self-core, if
-        kept separate, is re-planted after; here this empties everything."""
+        """Swap OUT the working window (RAM swap); the resident self-core STAYS. W rebuilt from the
+        resident base (the graph reloads the rest of the context next). «Кто я» always in RAM, the
+        topic loads on top. With no residents this empties everything (pure working window)."""
         self.W_sym[:] = 0.0
         self.W_asym[:] = 0.0
         self._nodes.clear()
+        for k, xi in self._resident_nodes.items():               # re-plant the resident self-core
+            self._nodes[k] = xi
+            z = np.exp(1j * xi)
+            self.W_sym += np.outer(z, z.conj()) / self.n
+        np.fill_diagonal(self.W_sym, 0)
+        for a, b in self._resident_edges:
+            if a in self._nodes and b in self._nodes:
+                za, zb = np.exp(1j * self._nodes[a]), np.exp(1j * self._nodes[b])
+                self.W_asym += np.outer(zb, za.conj()) / self.n
+        np.fill_diagonal(self.W_asym, 0)
 
-    # ── persistence (W_sym/W_asym + node patterns ARE the learned core; R regenerates from seed) ──
+    def set_resident_core(self, node_embeddings: dict, edges: list | None = None) -> None:
+        """Pin the self-core — the most-lived beliefs that stay in RAM across context swaps. Re-projected
+        + planted; survives reset(). Called from consolidation with the substrate's most-replayed nodes
+        («кто я» = what surfaces most often). Replaces the whole resident set each call (idempotent)."""
+        self._resident_nodes = {str(k): self._project(e) for k, e in node_embeddings.items()
+                                if e is not None and len(e)}
+        keys = set(self._resident_nodes)
+        self._resident_edges = [(str(a), str(b)) for a, b in (edges or [])
+                                if str(a) in keys and str(b) in keys]
+        self.reset()                                             # rebuild W with the new resident base
+
+    # ── persistence — only the RESIDENT self-core is durable; the working window is ephemeral
+    # (reloads from the graph on the next context), so W is NOT saved (smaller bundle, RAM-model honest).
     def to_dict(self) -> dict:
         return {
             "n_units": self.n,
             "gain": self.gain,
             "seed": self._seed,
-            "W_sym_re": self.W_sym.real.tolist(), "W_sym_im": self.W_sym.imag.tolist(),
-            "W_asym_re": self.W_asym.real.tolist(), "W_asym_im": self.W_asym.imag.tolist(),
-            "nodes": {k: v.tolist() for k, v in self._nodes.items()},
+            "resident_nodes": {k: v.tolist() for k, v in self._resident_nodes.items()},
+            "resident_edges": [list(e) for e in self._resident_edges],
         }
 
     @classmethod
     def from_dict(cls, d: dict) -> "BeliefCore":
         inst = cls(n_units=int(d.get("n_units", 256)),
                    gain=float(d.get("gain", 0.1)), seed=int(d.get("seed", 42)))
-        n = inst.n
         try:
-            re = np.asarray(d["W_sym_re"], dtype=float); im = np.asarray(d["W_sym_im"], dtype=float)
-            if re.shape == (n, n):
-                inst.W_sym = re + 1j * im
-            re = np.asarray(d["W_asym_re"], dtype=float); im = np.asarray(d["W_asym_im"], dtype=float)
-            if re.shape == (n, n):
-                inst.W_asym = re + 1j * im
-            inst._nodes = {k: np.asarray(v, dtype=float) for k, v in d.get("nodes", {}).items()}
+            inst._resident_nodes = {k: np.asarray(v, dtype=float)
+                                    for k, v in d.get("resident_nodes", {}).items()}
+            inst._resident_edges = [tuple(e) for e in d.get("resident_edges", [])]
+            inst.reset()                                  # rebuild W from the resident self-core
         except Exception:
             pass                                          # corrupt/old bundle → empty core, relearns
         return inst
