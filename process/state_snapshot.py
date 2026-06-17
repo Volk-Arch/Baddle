@@ -199,7 +199,9 @@ def _subsystem_counts(rt: "Runtime", ctx: dict) -> dict:
 
 
 def _cortical(rt: "Runtime", ctx: dict) -> dict:
-    """N=64 cortical resonator coherence / active count / subtractive flag."""
+    """N=64 cortical resonator coherence / active count / subtractive flag, plus the wave-neocortex
+    (belief_core) size — how many beliefs have crystallised from lived experience (self-beliefs first)."""
+    bc = getattr(rt.substrate, "belief_core", None)
     return {
         "cortical": {
             "subtractive": rt.substrate.cortical_resonator.subtractive,
@@ -208,6 +210,7 @@ def _cortical(rt: "Runtime", ctx: dict) -> dict:
             "active_coherence": rt.substrate.cortical_resonator.active_coherence(),
             "active_units": rt.substrate.cortical_resonator.active_unit_count(),
         },
+        "belief_core": {"nodes": int(bc.n_nodes) if bc is not None else 0},
     }
 
 

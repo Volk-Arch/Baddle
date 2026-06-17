@@ -124,6 +124,31 @@ flow + #4 (п.1 и стоп)? Это решение об объёме — не �
 
 ---
 
+## Реализовано (todo-32 — граф-на-волнах)
+
+Решение по §4 ушло НЕ в «снять линию», а в «оживить волну правильно» (выбор Игоря). Построено:
+
+- **`core/belief_core.py` (BeliefCore)** — волновая форма неокортекса: узел = посаженный аттрактор
+  (outer-product Hebb), причинное ребро = асимметричный переход. recognize/predict/surprise
+  ГОРИЗОНТ-ИНВАРИАНТНЫ («первый аттрактор после старта»). Персистентность W_sym/W_asym.
+- **Интеграция** — поле в `Substrate` (`soul.py`, additive-optional) · **питание**: REM-консолидация
+  (`wave_replay`+`rem_cycle`) впекает зрелые узлы графа (`replay_touches≥3`) + рёбра caused_by/followed_by ·
+  **отдача**: `open_question._input_breaks_consistency` читает `belief_core.surprise_embed` (не мёртвый
+  `cross_time_surprise`); холодное ядро молчит → flow несёт.
+- **Отмирание (scaffold→atrophy)** — выученные волной рёбра не переучиваются; `summary.belief_edges_
+  taught/atrophied` = «вес к S1» наблюдаемо (проба: taught 3→0, atrophied 0→3 за 2 раунда).
+- **Наблюдаемость** — `snapshot.belief_core.nodes` (размер ядра; self-beliefs впекаются первыми).
+
+Доказано: `belief_core_probe` (реальные эмбеддинги — узнавание 0.92, separation **+0.25**),
+`belief_pipeline_probe` (e2e через реальный wave_replay — predict(дождь)→мокро, separation **+0.15**),
+`belief_capacity_probe` (N=256 держит 800+ узлов — масштаб не лимитирует ядро), `wave_graph_probe`
+(механизм), `causal_mechanism_probe` (опровержение старого). vitals **69/69**. Диалог by-eye чист
+(голос не сломан, вопросы от flow на холодном ядре). Коммиты `ef8dc99` / `9f82de8` / `f83b64c`.
+
+⊙ Ahead: λ>1 ломает переход (держим 1) · self-core пока без UI (впекётся сам из частого self-опыта) ·
+полный by-eye диалог Part 2 (topic-jump вопросы) — при поднятом LM Studio · `cross_time_surprise` +
+старые causal-пробы — отдельная подчистка.
+
 ## Приложение — ключевые цитаты
 - Кора, двойная роль: `core/cortical_resonator.py:236` (`coherence`), `:244` (`cross_time_surprise`).
 - Читатели: `core/main_loop.py:334`, `process/autonomic.py:104`, `process/open_question.py:147-180`.
