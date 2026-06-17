@@ -144,42 +144,78 @@ def _input_breaks_flow(rt, text: str) -> bool:
         return False
 
 
-def maybe_note_gap(rt, text: str) -> int:
-    """Detect a question-worthy GAP and store it as an open loop — «вопрос = открытость
-    × форма-своя» (Igor 2026-06-16; probe scripts/maturation_openness_probe.py).
+def _input_breaks_consistency(rt) -> bool:
+    """2nd line — CAUSAL/temporal CONSISTENCY break: the input's transition VIOLATED the substrate's
+    LEARNED cross-time model (predictive coding — `cortical_resonator.cross_time_surprise()`:
+    W_internal predicts «now» from «prev»; high error = «это не следует из того, что я выучил
+    следует»). This is the «смысл» axis done RIGHT — NOT familiarity (видел ли похожее, ломается по
+    объёму памяти: пусто→open всё, полно→closed всё), but CONSISTENCY (вписывается ли в выученную
+    причинно-временну́ю модель), which is memory-INDEPENDENT (Igor 2026-06-17, «согласованность ≠
+    similarity»; probe consistency_probe).
 
-    TWO openness LINES — a question is born if EITHER breaks (a superposition of lines, not a
-    switch between them — Igor 2026-06-16):
-      · `_input_is_open` (semantic) — nothing in memory STANDS OUT to settle it → «зачем/почему?»;
-      · `_input_breaks_flow` (temporal) — it doesn't continue the current thread → «а это к чему?».
-    Both are substrate-relative and mature with the substrate (young → many open → asks a lot).
+    Substrate-relative (outlier vs the substrate's OWN running cross-time surprise, mean+2σ — strict,
+    so a half-learned noisy model rarely false-fires). GROWS with LIVED experience: cold cross-time
+    STDP returns 0 (the model hasn't lived enough to be surprised) → this line stays silent and the
+    flow line carries — exactly as a young mind asks from openness before it has a causal model.
+    «Чистота биологии»: causal-знание растёт из проживания, не из ingestion книги."""
+    try:
+        cr = rt.substrate.cortical_resonator
+        surp = float(cr.cross_time_surprise())
+        if surp <= 0.0:
+            return False                       # cold model — nothing learned to be surprised against
+        m = getattr(rt, "_xtime_surp_mean", None)
+        if m is None:                          # seed the running cross-time-surprise distribution
+            rt._xtime_surp_mean, rt._xtime_surp_m2, rt._xtime_surp_n = surp, surp ** 2, 1
+            return False
+        var = max(0.0, float(rt._xtime_surp_m2) - m * m)
+        n = int(getattr(rt, "_xtime_surp_n", 1))
+        fa = 0.9                               # slow EMA over cross-time surprise (judge-then-absorb)
+        rt._xtime_surp_mean = fa * m + (1.0 - fa) * surp
+        rt._xtime_surp_m2 = fa * float(rt._xtime_surp_m2) + (1.0 - fa) * surp ** 2
+        rt._xtime_surp_n = n + 1
+        if n < 4:                              # EMA still settling — a couple of turns
+            return False
+        return surp > m + 2.0 * var ** 0.5     # strict outlier — the transition broke the learned model
+    except Exception:
+        return False
+
+
+def maybe_note_gap(rt, text: str) -> int:
+    """Detect a question-worthy GAP and store it as an open loop — «вопрос = РАССОГЛАСОВАНИЕ × форма-
+    своя» (Igor 2026-06-17: мозг согласует «любой ценой»; вопрос = что не смог согласовать).
+
+    TWO CONSISTENCY LINES — a question is born if EITHER breaks (a superposition, not a switch):
+      · `_input_breaks_flow` (temporal) — doesn't continue the current thread → «а это к чему?»;
+      · `_input_breaks_consistency` (causal) — broke the learned cross-time model → «как это вяжется?».
+    Both are substrate-relative and memory-INDEPENDENT. The OLD `_input_is_open` (familiarity = «видел
+    ли похожее») is retired from cadence: it broke by memory size (young flood / adult mute), not by
+    topic difficulty (probe consistency_probe; memory cadence-consistency-not-similarity). The causal
+    line wakes as the substrate is LIVED with (cross-time STDP grows from experience).
 
     FORM (not alien): `_form_learnability` ≥ 0.5 — a shape the substrate reads as language. An
-    alien key-mash is ALSO open, but that's #5 «оторванность», not a question — form separates
-    «зачем нож?» (open, readable) from noise (open, unreadable). Form is 1 on a young substrate
-    (an infant questions every shape) and sharpens to reject alien only as the char corpus grows.
+    alien key-mash is ALSO inconsistent, but that's #5 «оторванность», not a question — form separates
+    «зачем нож?» (readable) from noise (unreadable).
 
-    Felt valence rides along only as COLOUR (no longer a gate): a neutral-but-open input is still
-    a question — ребёнок спрашивает и про нейтральное. Returns the node id or -1."""
+    Felt valence rides along only as COLOUR (no gate): a neutral-but-inconsistent input is still a
+    question. Returns the node id or -1."""
     try:
         text = (text or "").strip()
         if len(text) < 4:
             return -1
-        open_sem = _input_is_open(rt, text)        # line 1 — nothing in memory settles it
-        open_flow = _input_breaks_flow(rt, text)   # line 2 — doesn't continue the thread (also advances
-        #                                          # the thread-EMA, so keep calling it before any return)
-        if not (open_sem or open_flow):        # fits BOTH lines → the substrate settled it → no gap
+        open_flow = _input_breaks_flow(rt, text)   # line 1 — doesn't continue the thread (temporal;
+        #                                          # advances the thread-EMA, so call before any return)
+        open_cons = _input_breaks_consistency(rt)  # line 2 — broke the learned causal model (смысл,
+        #                                          # done right: consistency not familiarity)
+        if not (open_flow or open_cons):       # reconciled on both → no gap
             return -1
         try:
             if float(rt._form_learnability(text)) < 0.5:
                 return -1                      # alien form → #5 оторванность, not a question
         except Exception:
             pass
-        # A topic jump DOMINATES the kind: if the input also breaks flow, ask about the jump
-        # («а это к чему?»), even when it's semantically open too — the discontinuity is the more
-        # salient thing to voice. On a young substrate nearly everything is semantically open, so
-        # this is what surfaces a distinct flow-question instead of burying it under «зачем?».
-        gap_kind = "flow" if open_flow else "semantic"
+        # A topic jump DOMINATES the kind: a flow break is the more salient thing to voice («а это
+        # к чему?»); otherwise it's a causal inconsistency («как это вяжется с тем, что было»).
+        gap_kind = "flow" if open_flow else "consistency"
         val = getattr(rt.loop, "_pending_felt_valence", None)
         try:
             sp = [float(p) for p in rt._state_phase_signature()]
@@ -290,8 +326,19 @@ def _verbalize_open_question(rt, node, lang: str = "ru"):
             "НО если собеседник сам ЗАДАЛ тебе вопрос или просит тебя о чём-то (а не рассказывает "
             "о себе) — не отвечай вопросом на вопрос, верни ПУСТУЮ строку."
         )
+    elif asks == 0 and gap_kind == "consistency":
+        # Causal line — the input broke the substrate's learned «what follows what»: it doesn't
+        # reconcile with the model even if the topic is clear. Ask about the INCONSISTENCY itself.
+        prompt = (
+            f"Собеседник сказал вот это: «{node.text[:160]}». Это не вяжется с тем, как у тебя "
+            "обычно одно следует за другим — будто нарушился привычный ход вещей. Спроси ОДИН "
+            "короткий живой вопрос ИМЕННО ПРО ЭТУ НЕСТЫКОВКУ — как это связано с тем, что было, "
+            "почему вдруг иначе. От первого лица, без кавычек, только сам вопрос.\n"
+            "НО если собеседник сам ЗАДАЛ тебе вопрос или просит тебя о чём-то — не отвечай "
+            "вопросом на вопрос, верни ПУСТУЮ строку."
+        )
     elif asks == 0:
-        # Line 1 (semantic) or both — ask «зачем/почему» about the thing itself.
+        # Fallback (semantic/legacy) — ask «зачем/почему» about the thing itself.
         prompt = (
             f"Собеседник сказал/сделал вот это: «{node.text[:160]}». Тебя это зацепило, "
             "и ты не можешь понять это сам. Задай собеседнику ОДИН короткий живой вопрос "
