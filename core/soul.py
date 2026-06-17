@@ -18,6 +18,7 @@ from pathlib import Path
 import numpy as np
 
 from .cortical_resonator import CorticalResonator, cortical_input_width
+from .belief_core import BeliefCore
 from .couplings import CouplingMatrix
 from .locus_coeruleus import LocusCoeruleus
 from .phase_dynamics import PhaseDynamics
@@ -76,6 +77,7 @@ class Substrate:
     timewaves: TimeWaves
     phase_memory: PhaseMemory
     cortical_resonator: CorticalResonator
+    belief_core: BeliefCore          # wave neocortex — relational/causal attractor memory (todo-32)
     locus_coeruleus: LocusCoeruleus
     # Autonomous-life scalars (Layers 2 + 3 от docs/substrate-autonomous-life.md).
     # Slow-evolving substrate state — persisted с the soul. `energy` depletes
@@ -208,6 +210,7 @@ class Substrate:
                 seed=seed, subtractive=subtractive_cortex,
                 n_input_channels=cortical_input_width(),   # phonemic + SEMANTIC + body + RAG (todo-32)
             ),
+            belief_core=BeliefCore(seed=seed),             # wave neocortex (empty — fills via consolidation)
             locus_coeruleus=LocusCoeruleus(seed=seed),
         )
 
@@ -221,6 +224,7 @@ class Substrate:
             "timewaves": self.timewaves.to_dict(),
             "phase_memory": self.phase_memory.to_dict(),
             "cortical_resonator": self.cortical_resonator.to_dict(),
+            "belief_core": self.belief_core.to_dict(),
             "locus_coeruleus": self.locus_coeruleus.to_dict(),
             "energy": self.energy,
             "novelty_satiation": float(self.novelty_satiation),
@@ -258,6 +262,7 @@ class Substrate:
             timewaves=TimeWaves.from_dict(d["timewaves"]),
             phase_memory=phase_memory,
             cortical_resonator=CorticalResonator.from_dict(d["cortical_resonator"]),
+            belief_core=BeliefCore.from_dict(d.get("belief_core", {})),   # additive-optional: old bundles → empty
             locus_coeruleus=LocusCoeruleus.from_dict(d["locus_coeruleus"]),
             energy=float(d.get("energy", 1.0)),
             novelty_satiation=float(d.get("novelty_satiation", 0.0)),

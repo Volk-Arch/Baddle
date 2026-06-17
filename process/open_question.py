@@ -144,32 +144,42 @@ def _input_breaks_flow(rt, text: str) -> bool:
         return False
 
 
-def _input_breaks_consistency(rt) -> bool:
-    """2nd line — CAUSAL/temporal CONSISTENCY break: the input's transition VIOLATED the substrate's
-    LEARNED cross-time model (predictive coding — `cortical_resonator.cross_time_surprise()`:
-    W_internal predicts «now» from «prev»; high error = «это не следует из того, что я выучил
-    следует»). This is the «смысл» axis done RIGHT — NOT familiarity (видел ли похожее, ломается по
-    объёму памяти: пусто→open всё, полно→closed всё), but CONSISTENCY (вписывается ли в выученную
-    причинно-временну́ю модель), which is memory-INDEPENDENT (Igor 2026-06-17, «согласованность ≠
-    similarity»; probe consistency_probe).
+def _input_breaks_consistency(rt, text: str) -> bool:
+    """2nd line — CAUSAL CONSISTENCY break: does the input follow causally from the previous turn under
+    the substrate's LEARNED relational model? Read from `belief_core` (the wave neocortex): settle
+    prev→predicted along the planted causal edges, compare to what the input ACTUALLY is —
+    `belief_core.surprise_embed` HIGH = «это не следует из того, что я выучил следует».
 
-    Substrate-relative (outlier vs the substrate's OWN running cross-time surprise, mean+2σ — strict,
-    so a half-learned noisy model rarely false-fires). GROWS with LIVED experience: cold cross-time
-    STDP returns 0 (the model hasn't lived enough to be surprised) → this line stays silent and the
-    flow line carries — exactly as a young mind asks from openness before it has a causal model.
-    «Чистота биологии»: causal-знание растёт из проживания, не из ingestion книги."""
+    Replaces the disproven `cortical_resonator.cross_time_surprise` (wave-architecture-audit, 2026-06-17:
+    a GLOBAL coherence field cannot carry SPECIFIC causality — averaged probes showed it separated a
+    violation from a learned step no better than chance). belief_core CAN: planted attractors = concepts,
+    asymmetric edges = causality (probe belief_core_probe: separation +0.24 on real embeddings).
+
+    Substrate-relative (outlier vs the substrate's OWN running surprise, mean+2σ — strict). GROWS with
+    LIVED experience: a COLD core (no matured nodes yet — edges crystallise in REM consolidation as the
+    substrate is lived with) → silent, the flow line carries, exactly as a young mind asks from openness
+    before it has a causal model. «Чистота биологии»: causal-знание растёт из проживания, не из книги."""
     try:
-        cr = rt.substrate.cortical_resonator
-        surp = float(cr.cross_time_surprise())
-        if surp <= 0.0:
-            return False                       # cold model — nothing learned to be surprised against
+        import numpy as _np
+        bc = getattr(rt.substrate, "belief_core", None)
+        if bc is None or bc.n_nodes < 3:
+            return False                       # cold core — no relational model yet; flow line carries
+        t = (text or "").strip()
+        if len(t) < 4:
+            return False
+        cur = _np.asarray(rt.text_encoder.encode(t), dtype=float)
+        prev = getattr(rt, "_prev_input_emb", None)
+        rt._prev_input_emb = cur
+        if prev is None:
+            return False                       # no transition to judge yet
+        surp = float(bc.surprise_embed(prev, cur))   # how far the input is from the learned causal next
         m = getattr(rt, "_xtime_surp_mean", None)
-        if m is None:                          # seed the running cross-time-surprise distribution
+        if m is None:                          # seed the running surprise distribution
             rt._xtime_surp_mean, rt._xtime_surp_m2, rt._xtime_surp_n = surp, surp ** 2, 1
             return False
         var = max(0.0, float(rt._xtime_surp_m2) - m * m)
         n = int(getattr(rt, "_xtime_surp_n", 1))
-        fa = 0.9                               # slow EMA over cross-time surprise (judge-then-absorb)
+        fa = 0.9                               # slow EMA over the surprise (judge-then-absorb)
         rt._xtime_surp_mean = fa * m + (1.0 - fa) * surp
         rt._xtime_surp_m2 = fa * float(rt._xtime_surp_m2) + (1.0 - fa) * surp ** 2
         rt._xtime_surp_n = n + 1
@@ -204,7 +214,7 @@ def maybe_note_gap(rt, text: str) -> int:
             return -1
         open_flow = _input_breaks_flow(rt, text)   # line 1 — doesn't continue the thread (temporal;
         #                                          # advances the thread-EMA, so call before any return)
-        open_cons = _input_breaks_consistency(rt)  # line 2 — broke the learned causal model (смысл,
+        open_cons = _input_breaks_consistency(rt, text)  # line 2 — broke the learned causal model (смысл,
         #                                          # done right: consistency not familiarity)
         if not (open_flow or open_cons):       # reconciled on both → no gap
             return -1
