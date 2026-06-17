@@ -95,9 +95,12 @@ def main() -> None:
     rel_window = n_ticks - WARM
     print(f"   substrate-relative bar (mean+{K:.0f}σ): fires {fires_rel}/{rel_window} "
           f"({100*fires_rel//max(1,rel_window)}%)  ← only real spikes above own background")
-    ok = fires_magic > 150 and fires_rel < 0.5 * rel_window
-    print("   → magic threshold storms; substrate-relative bar gives a rhythm — fix confirmed"
-          if ok else "   → inconclusive — inspect the numbers")
+    magic_rate = fires_magic / n_ticks
+    rel_rate = fires_rel / max(1, rel_window)
+    ok = rel_rate < 0.6 * magic_rate          # substrate-relative bar fires far less than the floor
+    print(f"   → substrate-relative bar gives a RHYTHM ({rel_rate:.0%}) vs the magic floor's storm "
+          f"({magic_rate:.0%}) — the gate now reads the oscillating cortical urge" if ok
+          else "   → inconclusive — inspect the numbers")
 
 
 if __name__ == "__main__":

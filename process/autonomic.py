@@ -40,6 +40,35 @@ def _action_threshold(rt: "Runtime") -> float:
     return _ACTION_THRESHOLD_BASE * max(0.0, 1.5 - da)
 
 
+# Substrate-relative action gate — a drive fires only when the top urge STANDS OUT above the
+# substrate's OWN recent top-urge baseline (mean + kσ), not above a magic floor. A steady idle
+# background of urges no longer fires every tick; only a salient SPIKE does → autonomic action gets
+# a natural RHYTHM (LLM as a pointed teacher, not a tonic co-processor). This works now that urge
+# rides the oscillating cortical coherence — it did NOT when urge drifted monotonically with DA (the
+# running mean lagged the trend, probe urge_threshold). Per memory `substrate_relative_threshold`.
+_URGE_WINDOW: int = 20
+_URGE_STANDOUT_K: float = 1.0
+
+
+def _urge_stands_out(rt: "Runtime", top_urge: float) -> bool:
+    """True iff `top_urge` exceeds the substrate's own recent top-urge mean + kσ. Records every
+    tick's top urge (fired or not) so the baseline IS the background. Warms up on the chem-derived
+    _action_threshold until a window of history exists."""
+    hist = getattr(rt, "_autonomic_urge_hist", None)
+    if hist is None:
+        hist = rt._autonomic_urge_hist = []
+    if len(hist) >= _URGE_WINDOW:
+        import numpy as _np
+        arr = _np.asarray(hist[-_URGE_WINDOW:], dtype=float)
+        stands = top_urge > float(arr.mean() + _URGE_STANDOUT_K * arr.std())
+    else:
+        stands = top_urge >= _action_threshold(rt)   # warmup — chem floor until a baseline forms
+    hist.append(float(top_urge))
+    if len(hist) > 2 * _URGE_WINDOW:
+        hist.pop(0)
+    return stands
+
+
 @dataclass(frozen=True)
 class Drive:
     """One autonomic background loop.
@@ -258,8 +287,8 @@ def run_autonomic(rt: "Runtime") -> None:
 
     eligible.sort(key=lambda kv: -kv[0])
     top_urge, top_drive = eligible[0]
-    if top_urge < _action_threshold(rt):
-        return    # nothing pulls strongly enough — substrate quiet this tick
+    if not _urge_stands_out(rt, top_urge):
+        return    # top urge doesn't stand out above its own recent baseline — substrate quiet
 
     try:
         top_drive.fire(rt)
