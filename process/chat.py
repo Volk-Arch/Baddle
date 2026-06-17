@@ -409,7 +409,7 @@ def execute(
     # STDP learns causal MEANING from lived experience, not just form-transitions. Audio has no
     # semantic feed (a sound isn't text) — it stays form-only, as ears do.
     try:
-        sem_phases = rt._cortical_semantic_adapter.encode(text)
+        sem_phases = rt._cortical_semantic_adapter.encode(text, rt.text_encoder)
         rt._set_cortical_input_slot(
             *rt.CORTICAL_SEMANTIC_SLOTS, phases=sem_phases,
         )

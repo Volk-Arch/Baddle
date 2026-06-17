@@ -59,6 +59,12 @@ def main() -> None:
             pass
         ph = np.asarray(rt._cortical_text_adapter.encode(text), dtype=float) % (2 * np.pi)
         rt._set_cortical_input_slot(pps, ppe, phases=ph)
+        try:                                             # MEANING channel (todo-32) — feed sense too
+            sem = np.asarray(rt._cortical_semantic_adapter.encode(text, rt.text_encoder),
+                             dtype=float) % (2 * np.pi)
+            rt._set_cortical_input_slot(*rt.CORTICAL_SEMANTIC_SLOTS, phases=sem)
+        except Exception:
+            pass
         rt.tick(1)
         s = float(cr.cross_time_surprise())
         if grow:

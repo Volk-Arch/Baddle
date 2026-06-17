@@ -57,7 +57,7 @@ def main() -> None:
             ph = np.asarray(rt._cortical_text_adapter.encode(word), float) % (2 * np.pi)
             rt._set_cortical_input_slot(pps, ppe, phases=ph)
             try:                                            # MEANING path (todo-32) — the new channel
-                sem = np.asarray(rt._cortical_semantic_adapter.encode(word), float) % (2 * np.pi)
+                sem = np.asarray(rt._cortical_semantic_adapter.encode(word, rt.text_encoder), float) % (2 * np.pi)
                 rt._set_cortical_input_slot(*rt.CORTICAL_SEMANTIC_SLOTS, phases=sem)
             except Exception:
                 pass
