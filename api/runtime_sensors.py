@@ -360,6 +360,15 @@ class SensorsMixin:
                 },
             )
             new_ids.append(nid)
+            # Link consecutive fragments by `followed_by` — the text's narrative SEQUENCE is causal-
+            # temporal structure («за этим следует это» = Hume's constant conjunction in reading), so
+            # belief_core can later COMPLETE cause/effect over ingested knowledge, not just resonate with
+            # it. Same edge the lived chat thread builds → docs train the world-model like a conversation.
+            if len(new_ids) >= 2:
+                try:
+                    self.graph.add_edge(new_ids[-2], nid, "followed_by")
+                except Exception:
+                    pass
 
             # 2. Text → 8-d phase signature (semantic content, direct storage)
             text_phases = adapter.encode(sentence, self.text_encoder)
