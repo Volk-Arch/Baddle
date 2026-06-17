@@ -195,6 +195,10 @@ def replay(
     # Plant the CAUSAL structure: edges between matured nodes become asymmetric transitions in the
     # wave neocortex (graph's caused_by/followed_by → belief_core directed edges). Only edges touching
     # a node matured THIS run, both ends matured — keeps it local and cheap, the core stays a CORE.
+    # SCAFFOLD→ATROPHY: if the wave ALREADY predicts the edge, the graph's teaching is done — skip the
+    # re-plant. `atrophied / (atrophied + taught)` = how much causal structure the wave now carries on
+    # its own = «вес к S1» made measurable. The graph edge stays for RAG; only its TEACHING role retires.
+    edges_taught = edges_atrophied = 0
     if belief_core is not None and matured and graph is not None:
         try:
             for rel in ("caused_by", "followed_by"):
@@ -205,15 +209,21 @@ def replay(
                     if (na is not None and nb is not None and na.embedding and nb.embedding
                             and int(na.replay_touches) >= BELIEF_MATURITY
                             and int(nb.replay_touches) >= BELIEF_MATURITY):
-                        belief_core.plant_relation(na.embedding, nb.embedding)
+                        pred, _ = belief_core.predict(belief_core._project(na.embedding))
+                        if pred == str(b):
+                            edges_atrophied += 1          # wave already carries it — teacher steps back
+                        else:
+                            belief_core.plant_relation(na.embedding, nb.embedding)
+                            edges_taught += 1
         except Exception as e:
             log.debug("[wave_replay] belief-edge planting failed: %s", e)
 
     if replayed_ts:
         log.info(
             "[wave_replay] replayed %d snapshots × %d ticks (consolidated "
-            "%d graph nodes, %d matured → belief_core)",
+            "%d graph nodes, %d matured → belief_core; edges taught %d / atrophied %d)",
             len(replayed_ts), replay_ticks, len(consolidated_nodes), len(matured),
+            edges_taught, edges_atrophied,
         )
 
     return {
@@ -222,6 +232,9 @@ def replay(
         "ticks_per": replay_ticks,
         "effective_lr": effective_lr,
         "consolidated_nodes": consolidated_nodes,
+        "belief_matured": len(matured),
+        "belief_edges_taught": edges_taught,
+        "belief_edges_atrophied": edges_atrophied,
     }
 
 

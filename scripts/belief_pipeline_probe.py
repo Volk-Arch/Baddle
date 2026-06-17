@@ -60,11 +60,15 @@ def main() -> None:
     rt.substrate.phase_memory.add(phases=felt, ts=0.0, context={"text": "дождь-сцена"})
 
     state = rt.loop.state
-    for _ in range(2):                                       # consolidation bumps touches → maturity → crystallise
-        replay(state, rt.substrate.phase_dynamics, rt.substrate.phase_memory,
-               graph=g, belief_core=bc, n_replays=6, replay_ticks=5)
+    print(f"\n  consolidation rounds (scaffold→atrophy: taught falls, atrophied rises as the wave learns):")
+    print(f"   {'round':>6} {'matured':>8} {'taught':>7} {'atrophied':>10}")
+    for r in range(1, 7):
+        summ = replay(state, rt.substrate.phase_dynamics, rt.substrate.phase_memory,
+                      graph=g, belief_core=bc, n_replays=6, replay_ticks=5)
+        print(f"   {r:>6} {summ['belief_matured']:>8} {summ['belief_edges_taught']:>7} "
+              f"{summ['belief_edges_atrophied']:>10}", flush=True)
 
-    print(f"  belief_core after consolidation: {bc.n_nodes} nodes planted")
+    print(f"\n  belief_core after consolidation: {bc.n_nodes} nodes planted")
     if bc.n_nodes == 0:
         print("  → nothing crystallised (check embeddings / resonance). FAIL")
         return
