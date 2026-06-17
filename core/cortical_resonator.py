@@ -119,12 +119,14 @@ class CorticalResonator:
         self.W_internal = self.W_internal * self._sign[None, :]
         np.fill_diagonal(self.W_internal, 0)
 
-        # Ring topology + Gaussian distance locality mask
-        angles = np.arange(n_units) * 2 * np.pi / n_units
-        diffs = np.abs(angles[None, :] - angles[:, None])
-        diffs = np.minimum(diffs, 2 * np.pi - diffs)
-        char_length = np.sqrt(n_units) * (2 * np.pi / n_units)
-        self.locality_mask = np.exp(-0.5 * (diffs / char_length) ** 2)
+        # All-to-all internal coupling (no ring locality). The old ring/Gaussian mask
+        # (char_length ≈ √N·2π/N) drove distant units' coupling to ~exp(−8) ≈ 0, which BARRED
+        # cross-time STDP from linking DISTANT semantic units — and causality links exactly the
+        # distant («дождь → мокро» sit in different parts of the field). With all-to-all, cross-time
+        # STDP learns causal structure (probe causal_stdp_probe: separation −0.07 → +0.26). The
+        # homeostatic row-norm still bounds runaway, so dropping locality doesn't destabilise
+        # (Igor 2026-06-17 — causal in the WAVE needs distant links).
+        self.locality_mask = np.ones((n_units, n_units))
         np.fill_diagonal(self.locality_mask, 0)
         self.W_internal = self.W_internal * self.locality_mask
 
