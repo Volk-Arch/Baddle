@@ -156,7 +156,11 @@ def _load_belief_window(rt, query_emb, k: int = 64) -> None:
         return
     try:
         bc.reset()
-        hits = g.retrieve_similar(query_emb, top_k=k, min_similarity=0.0, scope="graph",
+        # min_similarity=0.3 — load the LOCAL causal chain around the input (top-1 plus its near
+        # neighbours), not just the single closest node, but still reject the unrelated (an input far
+        # from everything → empty window → no causal question, that's #5 оторванность). Measured: a
+        # related input pulls a 0.2–0.85 tail, an unrelated one sits ≤0.16 (belief_causal_probe data).
+        hits = g.retrieve_similar(query_emb, top_k=k, min_similarity=0.3, scope="graph",
                                   exclude_types={"baddle_response", "wave_response"})
         loaded = set()
         for nid, _sim in hits:
@@ -175,20 +179,21 @@ def _load_belief_window(rt, query_emb, k: int = 64) -> None:
 
 
 def _input_breaks_consistency(rt, text: str) -> bool:
-    """2nd line — CAUSAL CONSISTENCY break: does the input follow causally from the previous turn under
-    the substrate's LEARNED relational model? Read from `belief_core` (the wave neocortex): settle
-    prev→predicted along the planted causal edges, compare to what the input ACTUALLY is —
-    `belief_core.surprise_embed` HIGH = «это не следует из того, что я выучил следует».
+    """2nd line — CAUSAL CONSISTENCY: can the substrate COMPLETE the causal neighbourhood of the input?
+    Load the relevant window from the graph (RAM), then `belief_core.causal_completion` predicts the
+    input's CAUSE (backward along learned edges) and EFFECT (forward). A question is born when EXACTLY
+    ONE side is a gap — the statement sits at the EDGE of a known causal chain: cause missing → «почему?»,
+    effect missing → «к чему / что дальше?» (Igor 2026-06-17: «иду по волне причин-следствий, не могу
+    дополнить → спрашиваю»; probe belief_causal_probe).
 
-    Replaces the disproven `cortical_resonator.cross_time_surprise` (wave-architecture-audit, 2026-06-17:
-    a GLOBAL coherence field cannot carry SPECIFIC causality — averaged probes showed it separated a
-    violation from a learned step no better than chance). belief_core CAN: planted attractors = concepts,
-    asymmetric edges = causality (probe belief_core_probe: separation +0.24 on real embeddings).
+    Both sides complete → no question (the chain wraps it). Both sides empty → #5 оторванность (the input
+    is ungrounded, not a causal question — handled elsewhere). Substrate-relative BY NATURE, no σ cutoff:
+    a young/sparse causal net leaves most edges incomplete → the substrate asks a lot (a child); a rich
+    net completes most → asks rarely. The maturation curve IS the point, not a bug.
 
-    Substrate-relative (outlier vs the substrate's OWN running surprise, mean+2σ — strict). GROWS with
-    LIVED experience: a COLD core (no matured nodes yet — edges crystallise in REM consolidation as the
-    substrate is lived with) → silent, the flow line carries, exactly as a young mind asks from openness
-    before it has a causal model. «Чистота биологии»: causal-знание растёт из проживания, не из книги."""
+    Replaced the disproven `cortical_resonator.cross_time_surprise` (a GLOBAL field can't carry specific
+    causality — wave-architecture-audit). belief_core CAN: planted attractors = concepts, asymmetric
+    edges = causality, run forward AND backward."""
     try:
         import numpy as _np
         bc = getattr(rt.substrate, "belief_core", None)
@@ -198,27 +203,16 @@ def _input_breaks_consistency(rt, text: str) -> bool:
         if len(t) < 4:
             return False
         cur = _np.asarray(rt.text_encoder.encode(t), dtype=float)
-        prev = getattr(rt, "_prev_input_emb", None)
-        rt._prev_input_emb = cur
-        if prev is None:
-            return False                       # no transition to judge yet
         _load_belief_window(rt, cur)           # RAM: load the relevant context window from the graph (disk)
-        if bc.n_nodes < 3:
-            return False                       # graph too sparse on this topic — flow line carries
-        surp = float(bc.surprise_embed(prev, cur))   # how far the input is from the learned causal next
-        m = getattr(rt, "_xtime_surp_mean", None)
-        if m is None:                          # seed the running surprise distribution
-            rt._xtime_surp_mean, rt._xtime_surp_m2, rt._xtime_surp_n = surp, surp ** 2, 1
-            return False
-        var = max(0.0, float(rt._xtime_surp_m2) - m * m)
-        n = int(getattr(rt, "_xtime_surp_n", 1))
-        fa = 0.9                               # slow EMA over the surprise (judge-then-absorb)
-        rt._xtime_surp_mean = fa * m + (1.0 - fa) * surp
-        rt._xtime_surp_m2 = fa * float(rt._xtime_surp_m2) + (1.0 - fa) * surp ** 2
-        rt._xtime_surp_n = n + 1
-        if n < 4:                              # EMA still settling — a couple of turns
-            return False
-        return surp > m + 2.0 * var ** 0.5     # strict outlier — the transition broke the learned model
+        if bc.n_nodes < 2:
+            return False                       # nothing related in the graph — #5 оторванность / flow carries
+        comp = bc.causal_completion_embed(cur)
+        cause_gap = comp.get("cause") is None
+        effect_gap = comp.get("effect") is None
+        if cause_gap == effect_gap:
+            return False                       # both complete → no Q; both empty → #5 оторванность
+        rt._causal_gap_type = "почему" if cause_gap else "к чему"   # типизирует вопрос для формулировки
+        return True                            # edge of a known chain → ask the missing side
     except Exception:
         return False
 
@@ -256,9 +250,25 @@ def maybe_note_gap(rt, text: str) -> int:
                 return -1                      # alien form → #5 оторванность, not a question
         except Exception:
             pass
-        # A topic jump DOMINATES the kind: a flow break is the more salient thing to voice («а это
-        # к чему?»); otherwise it's a causal inconsistency («как это вяжется с тем, что было»).
-        gap_kind = "flow" if open_flow else "consistency"
+        # A topic jump DOMINATES the kind (a flow break is the more salient thing to voice); otherwise
+        # it's the causal gap, TYPED by which side couldn't complete — «почему» (no cause) / «к чему»
+        # (no effect), set by _input_breaks_consistency. So the question asks the missing direction.
+        gap_kind = "flow" if open_flow else getattr(rt, "_causal_gap_type", "consistency")
+        # CAUSAL DISSONANCE → chem (п.3, Igor 2026-06-17): a gap in the causal chain is a mismatch — it
+        # raises NE (arousal) + ACh (learning-gate: ready to learn the missing link), the SAME currency a
+        # sensory surprise uses (core.appraisal.arousal_offsets). Biologically «не сходится причинно» =
+        # arousal + plasticity. A flow jump already rode the input appraisal, so only the causal line does this.
+        if open_cons and gap_kind in ("почему", "к чему"):
+            try:
+                from core.appraisal import arousal_offsets
+                import numpy as _np
+                ne, ach = arousal_offsets(0.4)     # a causal mismatch = a moderate jolt
+                st = rt.loop.state
+                st.chem[2] = float(_np.clip(st.chem[2] + ne, 0.05, 1.45))
+                st.chem[3] = float(_np.clip(st.chem[3] + ach, 0.05, 1.45))
+                rt.loop._pending_felt_thaw = float(ach)
+            except Exception:
+                pass
         val = getattr(rt.loop, "_pending_felt_valence", None)
         try:
             sp = [float(p) for p in rt._state_phase_signature()]
@@ -369,14 +379,25 @@ def _verbalize_open_question(rt, node, lang: str = "ru"):
             "НО если собеседник сам ЗАДАЛ тебе вопрос или просит тебя о чём-то (а не рассказывает "
             "о себе) — не отвечай вопросом на вопрос, верни ПУСТУЮ строку."
         )
-    elif asks == 0 and gap_kind == "consistency":
-        # Causal line — the input broke the substrate's learned «what follows what»: it doesn't
-        # reconcile with the model even if the topic is clear. Ask about the INCONSISTENCY itself.
+    elif asks == 0 and gap_kind == "почему":
+        # Causal line — the statement sits at the START of a known chain: the wave has its EFFECT but
+        # NO CAUSE. Ask the missing cause — почему/из-за чего/что к этому привело.
         prompt = (
-            f"Собеседник сказал вот это: «{node.text[:160]}». Это не вяжется с тем, как у тебя "
-            "обычно одно следует за другим — будто нарушился привычный ход вещей. Спроси ОДИН "
-            "короткий живой вопрос ИМЕННО ПРО ЭТУ НЕСТЫКОВКУ — как это связано с тем, что было, "
-            "почему вдруг иначе. От первого лица, без кавычек, только сам вопрос.\n"
+            f"Собеседник сказал вот это: «{node.text[:160]}». Ты понимаешь, к чему это ведёт, но "
+            "НЕ ВИДИШЬ ПРИЧИНЫ — из-за чего это, что к этому привело. Спроси ОДИН короткий живой "
+            "вопрос ИМЕННО ПРО ПРИЧИНУ — почему так, из-за чего. От первого лица, без кавычек, "
+            "только сам вопрос.\n"
+            "НО если собеседник сам ЗАДАЛ тебе вопрос или просит тебя о чём-то — не отвечай "
+            "вопросом на вопрос, верни ПУСТУЮ строку."
+        )
+    elif asks == 0 and gap_kind == "к чему":
+        # Causal line — the statement sits at the END of a known chain: the wave has its CAUSE but
+        # NO EFFECT. Ask the missing effect — к чему это ведёт, что теперь будет, чем обернётся.
+        prompt = (
+            f"Собеседник сказал вот это: «{node.text[:160]}». Ты понимаешь, откуда это взялось, но "
+            "НЕ ВИДИШЬ, К ЧЕМУ это ведёт — что теперь будет, чем обернётся. Спроси ОДИН короткий "
+            "живой вопрос ИМЕННО ПРО СЛЕДСТВИЕ — к чему это, что дальше. От первого лица, без "
+            "кавычек, только сам вопрос.\n"
             "НО если собеседник сам ЗАДАЛ тебе вопрос или просит тебя о чём-то — не отвечай "
             "вопросом на вопрос, верни ПУСТУЮ строку."
         )

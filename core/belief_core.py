@@ -78,16 +78,20 @@ class BeliefCore:
         np.fill_diagonal(self.W_asym, 0)
 
     # ── dynamics ────────────────────────────────────────────────────────────
-    def _settle(self, theta: np.ndarray, steps: int, lam: float = 0.0) -> np.ndarray:
+    def _settle(self, theta: np.ndarray, steps: int, lam: float = 0.0,
+                backward: bool = False) -> np.ndarray:
         """Gradient descent on the phase-Hopfield energy; small step = settle, not overshoot.
-        drive normalised by the planted-node count so the step stays scale-stable as the core grows."""
+        drive normalised by the planted-node count so the step stays scale-stable as the core grows.
+        `backward=True` drives along the transposed causal edges (W_asym† = effect→cause) — the SAME
+        learned edge run in reverse, so we can ask «what CAUSED this» as well as «what FOLLOWS»."""
         theta = np.asarray(theta, dtype=float).copy()
         scale = 1.0 / max(1, len(self._nodes))
+        w_asym = self.W_asym.conj().T if backward else self.W_asym
         for _ in range(steps):
             z = np.exp(1j * theta)
             drive = np.imag(np.conj(z) * (self.W_sym @ z))
-            if lam and self.W_asym.any():
-                drive = drive + lam * np.imag(np.conj(z) * (self.W_asym @ z))
+            if lam and w_asym.any():
+                drive = drive + lam * np.imag(np.conj(z) * (w_asym @ z))
             theta = (theta + self.gain * drive * scale) % TWO_PI
         return theta
 
@@ -105,22 +109,41 @@ class BeliefCore:
         settled = self._settle(np.asarray(phases, dtype=float) % TWO_PI, steps)
         return self._nearest(settled)
 
-    def _predicted_next(self, from_phases: np.ndarray, lam: float = 1.0,
-                        max_steps: int = 240, bar: float = 0.5) -> tuple[np.ndarray, str | None]:
-        """Predict the NEXT node: recognise the current node (edges OFF), then turn edges ON and return
-        the FIRST attractor the field enters that is NOT the start. Horizon-INVARIANT — a deeper/shallower
-        attractor (re-planted often) shifts the tempo, so a fixed step count is fragile (probe: optimum
-        moved 80→40 once nodes matured); «first different node reached» is stable across that."""
+    def _predicted_next(self, from_phases: np.ndarray, lam: float = 1.0, max_steps: int = 240,
+                        bar: float = 0.5, backward: bool = False) -> tuple[np.ndarray, str | None]:
+        """Predict the NEXT node (forward=effect, backward=cause): recognise the current node (edges OFF),
+        then turn edges ON and return the FIRST attractor the field enters that is NOT the start. Horizon-
+        INVARIANT — a deeper/shallower attractor (re-planted often) shifts the tempo, so a fixed step count
+        is fragile (probe: optimum moved 80→40 once nodes matured); «first different node reached» is stable."""
         anchored = self._settle(np.asarray(from_phases, dtype=float) % TWO_PI, 60, lam=0.0)  # where am I
         start, _ = self._nearest(anchored)
         theta = anchored.copy()
         block = 10
         for _ in range(0, max_steps, block):
-            theta = self._settle(theta, block, lam=lam)                  # edges ON → drift
+            theta = self._settle(theta, block, lam=lam, backward=backward)   # edges ON → drift
             k, o = self._nearest(theta)
             if k != start and o > bar:                                   # entered a DIFFERENT node
                 return theta, k
         return theta, self._nearest(theta)[0]
+
+    def causal_completion(self, phases: np.ndarray, bar: float = 0.5) -> dict:
+        """Complete the causal NEIGHBOURHOOD of a statement: predict its CAUSE (backward along learned
+        edges) and its EFFECT (forward). Returns {'here', 'cause': (key, overlap)|None, 'effect': ...|None}.
+        A None side = the wave CAN'T complete it — no learned cause/effect → the seed of a question:
+        no cause → «почему?», no effect → «к чему / что дальше?». This is «иду по волне причин-следствий,
+        не могу дополнить → спрашиваю» (Igor 2026-06-17), the bidirectional form of the consistency line."""
+        here, _ = self.recognize(phases)
+        fwd_theta, fwd_key = self._predicted_next(phases, backward=False)
+        bwd_theta, bwd_key = self._predicted_next(phases, backward=True)
+        fwd_ov = self._nearest(fwd_theta)[1]
+        bwd_ov = self._nearest(bwd_theta)[1]
+        effect = (fwd_key, fwd_ov) if (fwd_key != here and fwd_ov > bar) else None
+        cause = (bwd_key, bwd_ov) if (bwd_key != here and bwd_ov > bar) else None
+        return {"here": here, "cause": cause, "effect": effect}
+
+    def causal_completion_embed(self, embedding, bar: float = 0.5) -> dict:
+        """causal_completion from an embedding (projects to the working-window phase space first)."""
+        return self.causal_completion(self._project(embedding), bar=bar)
 
     def predict(self, phases: np.ndarray, lam: float = 1.0) -> tuple[str | None, float]:
         """The next node the causal edges lead to from here (first attractor entered after the start)."""
