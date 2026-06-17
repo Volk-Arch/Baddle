@@ -1679,12 +1679,19 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             history_override=history_override,
             focus_thread=focus_thread,
         )
-        # Gap-detection (#1) — a CHARGED input the substrate found no resonant recall
-        # for becomes an `open_question` open loop that can later surface and be asked
-        # (process/open_question). result[3] = wave_resonance_lines (empty = no recall).
+        # Gap-detection (#1) — an OPEN input (no closing substrate-relative recall) whose FORM
+        # is readable becomes an `open_question` open loop (process/open_question; «openness ×
+        # форма-своя»). result[3] = wave_resonance_lines (empty = no recall). If a gap is born of
+        # THIS turn, voice it in the SAME reply as a [возник вопрос] block — the question arose in
+        # the wave and passes straight to the LLM (Igor 2026-06-16). Young substrate → more open
+        # gaps → more questions; mature → rarely. Cooldown keeps it punctuating, not peppering.
         try:
-            from process.open_question import maybe_note_gap
-            maybe_note_gap(self, text, result[3] if len(result) > 3 else None)
+            from process.open_question import maybe_note_gap, voice_fresh_question
+            _qid = maybe_note_gap(self, text)
+            if _qid is not None and _qid >= 0:
+                _q = voice_fresh_question(self, _qid)
+                if _q and result and isinstance(result[0], str):
+                    result = (result[0] + f"\n\n[возник вопрос] {_q}",) + tuple(result[1:])
         except Exception:
             pass
         # Also absorb substrate's own response — both sides of dialogue feed

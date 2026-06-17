@@ -101,7 +101,7 @@ def main() -> None:
     print("\n=== F. dark-room antidote — satiation gates explore↔elaborate ===")
     from process.autonomic import _urge_scout, _urge_wave_search
     rtf = Runtime(auto_load=False)
-    rtf.substrate.wave_observer._coh_history = [0.8]   # SETTLED + coherent = the dark room
+    rtf.substrate.cortical_resonator.coherence = lambda: 0.8   # SETTLED thought = the dark room (cortical now routes)
     rtf.loop.state.chem[0] = 0.6                        # DA drive present
     rtf.substrate.novelty_satiation = 1.0
     scout_fed, elab_fed = _urge_scout(rtf), _urge_wave_search(rtf)

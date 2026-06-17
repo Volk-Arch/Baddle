@@ -65,69 +65,88 @@ _DRIVES: "list[Drive] | None" = None
 
 
 def _coherence(rt: "Runtime") -> float:
-    """Substrate's current body coherence (Kuramoto order param ∈ [0, 1]) — the
-    routing signal between explore (incoherent: searching, no pattern holds →
-    probe outward) and elaborate (coherent: a resonance has settled → build on
-    it). Names the distinction the four urges below used к share blindly. 0.5
-    before any observation."""
+    """CORTICAL coherence (Kuramoto R of the 64-unit semantic field ∈ [0,1]) — «has a THOUGHT
+    settled». The routing signal between explore (scattered field: no thought holds → probe outward)
+    and elaborate (settled field: a thought has formed → build on it). Cognitive routing is about
+    THOUGHTS, so it reads the cortical wave — NOT the body Kuramoto, which is a noisy physiological
+    rhythm (std ~2× the cortical field; probe two_focuses) = q_factor/arousal, the wrong wave for
+    this. The body ring stays the focus/attention rhythm elsewhere. 0.5 before any field state."""
     try:
-        h = rt.substrate.wave_observer._coh_history
-        return float(h[-1]) if h else 0.5
+        return float(rt.substrate.cortical_resonator.coherence())
     except Exception:
         return 0.5
 
 
 def _satiation(rt: "Runtime") -> float:
-    """Novelty satiation ∈ [0,1] — recent-information high-water mark (decays over
-    hours, core/soul.py). It GATES the explore↔elaborate balance below: satiated →
-    trust the coherence route; STARVED (decayed low) → exploration overrides it, so
-    a bored-but-settled substrate still goes seeking (the dark-room antidote — the
-    information deficit IS the drive, Aston-Jones explore mode in the urge balance).
-    1.0 (neutral, coherence-routed) if absent."""
+    """Novelty satiation ∈ [0,1] — recent-information high-water mark (decays over hours,
+    core/soul.py). A HUNGER modulator on routing: starved (low) lifts exploring (the dark-room
+    antidote — the information deficit IS a drive, Friston / Aston-Jones), sated (high) lets the
+    substrate dwell. It no longer OVERRIDES coherence — the old `(1−coh·sat)` ignored coherence
+    entirely at sat=0, which made idle explore storm regardless of whether a thought had settled;
+    it now rides ALONGSIDE coherence (see _explore_pull / _elaborate_pull). 1.0 (sated) if absent."""
     try:
         return max(0.0, min(1.0, float(rt.substrate.novelty_satiation)))
     except Exception:
         return 1.0
 
 
+# Dark-room antidote weight — how much information HUNGER lifts exploring even when a thought has
+# settled (Friston: the organism won't sit in a dark room minimising error by inaction). Small — a
+# background pull, not the dominant term; the storm was hunger OVERRIDING coherence, not riding it.
+_STARVE_GAIN: float = 0.3
+
+
+def _explore_pull(rt: "Runtime") -> float:
+    """Drive to SEEK ∈ ~[0, 1.3] — a SCATTERED thought (1−coherence: nothing holds → probe outward)
+    PLUS information hunger (starved → seek even when settled, the dark-room antidote). Coherence
+    ALWAYS counts now (the old `(1−coh·sat)` ignored it at sat=0 → idle storm); hunger only ADDS."""
+    return (1.0 - _coherence(rt)) + _STARVE_GAIN * (1.0 - _satiation(rt))
+
+
+def _elaborate_pull(rt: "Runtime") -> float:
+    """Drive to DWELL ∈ [0, 1] — a SETTLED thought (coherence) the substrate is sated enough to build
+    on (satiation). Starvation suppresses dwelling (don't ruminate when the well's run dry)."""
+    return _coherence(rt) * _satiation(rt)
+
+
 def _urge_scout(rt: "Runtime") -> float:
-    """Explore — DA × INcoherence, but information-STARVATION overrides toward
-    exploration: the coherence route only holds while satiated, so a bored-but-
-    settled substrate (the dark room) still probes outward for new material."""
+    """Explore-urge READOUT — DA × explore-pull (scattered thought + information hunger). ⊙ scout is
+    NO LONGER dispatched by this urge: removed as a tonic drive (2026-06-17), now fires POINTED at a
+    surfaced open_question. Kept as the canonical «inclination to explore» metric the §7 dark-room
+    claim asserts against (epistemic_probe F / vitals P1) — inclination is real (urge-LEVEL); turning
+    it into per-tick action was the storm (firing-FREQUENCY)."""
     try:
-        return float(rt.loop.state.chem[0]) * (
-            1.0 - _coherence(rt) * _satiation(rt))
+        return float(rt.loop.state.chem[0]) * _explore_pull(rt)
     except Exception:
         return 0.5
 
 
 def _urge_idea_pool(rt: "Runtime") -> float:
-    """Cultivate (divergent) — DA · ACh × INcoherence; starvation overrides toward
-    exploration (see _urge_scout). DA·ACh = motivation × plasticity-gate."""
+    """Cultivate (divergent) — DA · ACh × explore-pull (scattered thought + hunger). DA·ACh =
+    motivation × plasticity-gate."""
     try:
         chem = rt.loop.state.chem
-        return float(chem[0]) * float(chem[3]) * (
-            1.0 - _coherence(rt) * _satiation(rt))
+        return float(chem[0]) * float(chem[3]) * _explore_pull(rt)
     except Exception:
         return 0.25
 
 
 def _urge_wave_search(rt: "Runtime") -> float:
-    """Elaborate — DA × coherence × satiation. Settled resonant substrate digs what
-    the current state reminds it of — but information-starvation suppresses dwelling
-    (don't ruminate when the well's run dry — go explore instead)."""
+    """Elaborate — DA × elaborate-pull (a settled thought the substrate is sated enough to dig).
+    A settled resonant substrate digs what the current state reminds it of; starvation suppresses
+    dwelling (don't ruminate when the well's run dry — go explore instead)."""
     try:
-        return float(rt.loop.state.chem[0]) * _coherence(rt) * _satiation(rt)
+        return float(rt.loop.state.chem[0]) * _elaborate_pull(rt)
     except Exception:
         return 0.5
 
 
 def _urge_analogy_bridge(rt: "Runtime") -> float:
-    """Bridge (convergent) — DA · ACh × coherence × satiation. Learning-ready +
-    settled → connect what coheres; starvation suppresses it (explore instead)."""
+    """Bridge (convergent) — DA · ACh × elaborate-pull. Learning-ready + a settled thought →
+    connect what coheres; starvation suppresses it (explore instead)."""
     try:
         chem = rt.loop.state.chem
-        return float(chem[0]) * float(chem[3]) * _coherence(rt) * _satiation(rt)
+        return float(chem[0]) * float(chem[3]) * _elaborate_pull(rt)
     except Exception:
         return 0.25
 
@@ -172,7 +191,6 @@ def _drives() -> "list[Drive]":
     global _DRIVES
     if _DRIVES is None:
         from process.analogy import maybe_bridge
-        from process.scout import maybe_scout
         from process.idea_pool import maybe_cultivate_autonomous
         from process.introspection import (
             maybe_reflect_on_4f_patterns,
@@ -183,7 +201,12 @@ def _drives() -> "list[Drive]":
         from process.wave_search import maybe_wave_search
 
         _DRIVES = [
-            Drive("scout", _urge_scout, maybe_scout),
+            # scout REMOVED as a tonic urge-drive (Igor 2026-06-17): a per-tick external-oracle LLM
+            # probe is not biologically honest, and its starvation-override `(1−coh·sat)` made it
+            # storm every idle tick when there was nothing to find — «тёмная комната» (probe
+            # scripts/wave_without_scout_probe). The wave thinks on its own (Generator + phase);
+            # scout now fires POINTED at a surfaced open_question (process/open_question._scout_on_gap),
+            # so its rate = the rate of matured questions, not DA.
             Drive("idea_pool", _urge_idea_pool, maybe_cultivate_autonomous),
             Drive("wave_search", _urge_wave_search, maybe_wave_search),
             Drive("analogy_bridge", _urge_analogy_bridge, maybe_bridge),

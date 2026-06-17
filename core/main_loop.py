@@ -320,13 +320,18 @@ class MainLoop:
         # when no recent keystrokes; body[2] keeps Kuramoto motion in pauses).
         self._inject_typing_phase(dt)
 
-        # 8. Wave observer (body phases + TimeWaves combined)
+        # 8. Wave observer — FULL signature (body + TimeWaves) addresses the time-bound
+        # recall/snapshot, but focus/dissonance coherence is over the CORTICAL field (the 64-unit
+        # semantic resonator — «has a thought settled»), substrate-relative to its own baseline.
+        # body+timewaves is a noisy physiological rhythm, the wrong wave for COGNITIVE focus; the
+        # cortical field is the steady «thought» signal (probe two_focuses_probe).
         all_phases = np.concatenate([
             self.state.body,
             self.substrate.timewaves.phases(),
         ])
         events: list[WaveEvent] = self.substrate.wave_observer.observe(
             all_phases, ts=self.ts, ach=float(self.state.chem[3]),
+            coherence_phases=self.substrate.cortical_resonator.phases,
         )
 
         self.ts += dt

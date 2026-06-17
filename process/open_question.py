@@ -22,26 +22,29 @@ from __future__ import annotations
 OPEN_Q_ALPHA = 1.0   # Zeigarnik frontier — same as a fresh goal: max variance = pull
 OPEN_Q_BETA = 1.0
 
-# A gap becomes a question only when the input STIRRED something (charged) AND the
-# substrate found no resonant memory to resolve it — «непонятно И задело», not a
-# trivial new fact. Charge separates «зачем ты записываешь?» from «сегодня вторник».
-GAP_CHARGE_MIN = 0.2          # |re-evoked valence| below this = not charged → no question
+# A gap becomes a question when the input is OPEN (no closing substrate-relative recall)
+# AND its FORM is readable (not alien key-mash) — «открытость × форма-своя» (see
+# maybe_note_gap). Both halves mature with the substrate, so no charge/novelty floor is needed.
 QUESTION_COOLDOWN_S = 90.0    # don't pepper — a surfaced question every ~1.5 min at most
 QUESTION_SURFACE_PROX = 0.45  # state-resonance bar for an open gap to «всплыть» now
 MAX_ASKS = 3                  # after this many asks an unanswered gap is let go
 ANSWER_RESONANCE_MIN = 0.40   # user reply this close (cosine) to the question's topic = answered
 
 
-def note_gap(rt, text: str, valence=None, state_phases=None) -> int:
+def note_gap(rt, text: str, valence=None, state_phases=None, gap_kind: str = "semantic") -> int:
     """Store an unresolved gap as an `open_question` open loop. The text is what the
     substrate met and couldn't close (the user's utterance / action); the felt stamp
-    lets it resurface by mood too. Returns the node id, or -1 on failure / empty text."""
+    lets it resurface by mood too. `gap_kind` records WHICH line broke — 'semantic' (line 1:
+    nothing in memory settles it → «зачем/почему?»), 'flow' (line 2: a topic jump off the
+    current thread → «а это к чему сейчас?»), or 'both' — so the verbalization can ask in
+    kind. Returns the node id, or -1 on failure / empty text."""
     text = (text or "").strip()
     if not text:
         return -1
     extras = {
         "status": "open",
         "kind": "open_question",
+        "gap_kind": gap_kind,
         "source_text": text[:300],
         "valence": (float(valence) if valence is not None else None),
         "state_phases": ([float(p) for p in state_phases] if state_phases is not None else None),
@@ -61,43 +64,176 @@ def note_gap(rt, text: str, valence=None, state_phases=None) -> int:
     return qid
 
 
-def maybe_note_gap(rt, text: str, recall_lines) -> int:
-    """Detect a question-worthy GAP in a chat turn and store it as an open loop.
+def _input_is_open(rt, text: str) -> bool:
+    """Substrate-relative OPENNESS — the substrate has NO memory that STANDS OUT as a real match
+    for this input, so it can't settle it from itself (the «question» half of «openness × форма»).
 
-    A gap = the substrate found NO resonant memory for this input (`recall_lines`
-    empty — it can't resolve it from itself) AND the input STIRRED affect (re-evoked
-    valence past GAP_CHARGE_MIN — it mattered). That's «непонятно и задело». A charged
-    novelty with no answer becomes an open_question that can later surface and be asked.
-    Returns the node id or -1. Best-effort — never breaks the chat turn."""
+    Measured by EMBEDDER cosine (discriminates topic; phase circular_similarity compresses to ~0.9
+    and can't tell open from closed). A match COUNTS as closing only if the top candidate is an
+    OUTLIER-HIGH above the background of the other retrieved candidates (`adaptive_resonance_threshold`,
+    the substrate's own mean+kσ — no magic floor). If the top is just like the rest (no standout),
+    nothing really matches → open. Young/sparse memory has no standouts → asks a lot; as memory fills,
+    true matches start to stand out → fewer open → the maturation curve falls out for free."""
+    try:
+        import numpy as _np
+        from core.phase_memory import adaptive_resonance_threshold, _ADAPTIVE_MIN_SAMPLES
+        t = (text or "").strip()
+        emb = rt.text_encoder.encode(t)
+        hits = rt.graph.retrieve_similar(
+            emb, top_k=24, min_similarity=0.0, scope="graph",
+            exclude_types={"baddle_response", "wave_response"})
+        sims = []
+        for nid, sim in hits:
+            node = rt.graph.get_node(nid)
+            if node is not None and (getattr(node, "text", "") or "").strip() == t:
+                continue                       # skip THIS input's own just-ingested node (echo)
+            sims.append(float(sim))
+        if len(sims) <= _ADAPTIVE_MIN_SAMPLES:
+            return True                        # too little to judge a standout → open (young asks)
+        top, rest = sims[0], _np.asarray(sims[1:])
+        bar = adaptive_resonance_threshold(rest)   # mean + 2σ of the background candidates
+        return top < bar                       # top doesn't stand out as a real match → open
+    except Exception:
+        return True                            # on error lean open — don't silently suppress
+
+
+def _input_breaks_flow(rt, text: str) -> bool:
+    """2nd line — TEMPORAL / flow break: a topic JUMP off the CURRENT thread, independent of whether
+    the thing is semantically known. A familiar thing (line 1 closed) can still land OUT of nowhere —
+    that discontinuity is its own question («а это к чему сейчас?»). Igor's «штраф за смену темы» as a
+    SOURCE of a question.
+
+    EMERGENT — no «прогрев ≥N turns» cutoff (Igor: that wasn't emergent). The THREAD is an embedder-
+    EMA of the inputs (`_thread_emb`, alive from turn 1, ~2-3 message memory). CONTINUITY = cosine(
+    input, thread); a jump = thread-SURPRISE (1−continuity) is an OUTLIER-HIGH (mean+1.5σ) vs the
+    substrate's OWN running thread-surprise (the surprise-chip shape, substrate-relative, no magic
+    floor). 1.5σ so only a SHARP switch fires — σ peppered the adult on every drift, 2σ was mute. WARMS
+    over a couple of turns as the EMA settles — gradual, not a hard threshold. (Phase
+    `prox_context` is too compressed to tell a jump from a thread — the embedder discriminates topic.)"""
+    try:
+        import numpy as _np
+        t = (text or "").strip()
+        if len(t) < 4:
+            return False
+        emb = _np.asarray(rt.text_encoder.encode(t), dtype=float)
+        emb = emb / (float(_np.linalg.norm(emb)) or 1.0)
+        prev = getattr(rt, "_thread_emb", None)
+        if prev is None:
+            rt._thread_emb = emb
+            return False                          # first input — no thread to break yet
+        cont = float(emb @ prev)                  # closeness to the current thread
+        surprise = 1.0 - cont                     # how far the input is off the thread
+        nt = 0.5 * prev + 0.5 * emb               # thread EMA toward this input (~2-3 messages)
+        rt._thread_emb = nt / (float(_np.linalg.norm(nt)) or 1.0)
+        m = getattr(rt, "_thread_surp_mean", None)
+        if m is None:                             # seed the running thread-surprise distribution
+            rt._thread_surp_mean, rt._thread_surp_m2, rt._thread_surp_n = surprise, surprise ** 2, 1
+            return False
+        var = max(0.0, float(rt._thread_surp_m2) - m * m)
+        n = int(getattr(rt, "_thread_surp_n", 1))
+        fa = 0.9                                   # slow EMA over thread-surprise (judge-then-absorb)
+        rt._thread_surp_mean = fa * m + (1.0 - fa) * surprise
+        rt._thread_surp_m2 = fa * float(rt._thread_surp_m2) + (1.0 - fa) * surprise ** 2
+        rt._thread_surp_n = n + 1
+        if n < 4:                                  # EMA still settling — a couple of turns, gradual
+            return False
+        return surprise > m + 1.5 * var ** 0.5     # outlier-high → only a SHARP topic jump (σ peppered
+        #                                          # the adult on every drift; 2σ was mute on compressed
+        #                                          # embedder surprise — 1.5σ keeps the real switches)
+    except Exception:
+        return False
+
+
+def maybe_note_gap(rt, text: str) -> int:
+    """Detect a question-worthy GAP and store it as an open loop — «вопрос = открытость
+    × форма-своя» (Igor 2026-06-16; probe scripts/maturation_openness_probe.py).
+
+    TWO openness LINES — a question is born if EITHER breaks (a superposition of lines, not a
+    switch between them — Igor 2026-06-16):
+      · `_input_is_open` (semantic) — nothing in memory STANDS OUT to settle it → «зачем/почему?»;
+      · `_input_breaks_flow` (temporal) — it doesn't continue the current thread → «а это к чему?».
+    Both are substrate-relative and mature with the substrate (young → many open → asks a lot).
+
+    FORM (not alien): `_form_learnability` ≥ 0.5 — a shape the substrate reads as language. An
+    alien key-mash is ALSO open, but that's #5 «оторванность», not a question — form separates
+    «зачем нож?» (open, readable) from noise (open, unreadable). Form is 1 on a young substrate
+    (an infant questions every shape) and sharpens to reject alien only as the char corpus grows.
+
+    Felt valence rides along only as COLOUR (no longer a gate): a neutral-but-open input is still
+    a question — ребёнок спрашивает и про нейтральное. Returns the node id or -1."""
     try:
         text = (text or "").strip()
         if len(text) < 4:
             return -1
-        if recall_lines:                       # had resonant recall → not an open gap
+        open_sem = _input_is_open(rt, text)        # line 1 — nothing in memory settles it
+        open_flow = _input_breaks_flow(rt, text)   # line 2 — doesn't continue the thread (also advances
+        #                                          # the thread-EMA, so keep calling it before any return)
+        if not (open_sem or open_flow):        # fits BOTH lines → the substrate settled it → no gap
             return -1
+        try:
+            if float(rt._form_learnability(text)) < 0.5:
+                return -1                      # alien form → #5 оторванность, not a question
+        except Exception:
+            pass
+        # A topic jump DOMINATES the kind: if the input also breaks flow, ask about the jump
+        # («а это к чему?»), even when it's semantically open too — the discontinuity is the more
+        # salient thing to voice. On a young substrate nearly everything is semantically open, so
+        # this is what surfaces a distinct flow-question instead of burying it under «зачем?».
+        gap_kind = "flow" if open_flow else "semantic"
         val = getattr(rt.loop, "_pending_felt_valence", None)
-        if val is None or abs(float(val)) < GAP_CHARGE_MIN:
-            return -1                          # not charged → a fact, not a question
         try:
             sp = [float(p) for p in rt._state_phase_signature()]
         except Exception:
             sp = None
-        return note_gap(rt, text, valence=float(val), state_phases=sp)
+        return note_gap(
+            rt, text,
+            valence=(float(val) if val is not None else None),
+            state_phases=sp, gap_kind=gap_kind)
     except Exception:
         return -1
 
 
+def _scout_on_gap(rt, node, lang: str = "ru"):
+    """Nobody's here to ask, but a charged open_question SURFACED — so the substrate goes to the
+    external oracle (scout) POINTED at THIS gap, not at a random seed. ONE directed probe biased to
+    the gap's own embedding (n_attempts=1, no convergence loop); its output re-enters the wave, and
+    if it resonates with the gap it helps discharge it. This is now the ONLY autonomous scout — scout
+    was removed as a tonic urge-drive (process/autonomic), so its frequency = the rate of surfaced
+    questions, not DA («волна сформировала запрос → точечно в scout», Igor 2026-06-17). Best-effort."""
+    try:
+        from process.scout import scout as _scout
+        nid = _scout(
+            rt.graph, rt.text_encoder, rt.llm_gateway, rt.substrate, rt.loop.state,
+            n_attempts=1, bias_embedding=getattr(node, "embedding", None))
+        if nid is None:
+            return None
+        n = rt.graph.get_node(nid)
+        if n is not None:
+            n.extras["trigger"] = "open_question_scout"
+            n.extras["gap_node_id"] = int(node.id)
+        try:
+            rt._ingest_autonomic_to_wave([nid], source="scout_seed")
+        except Exception:
+            pass
+        try:
+            rt._emit_event("question_scout", {"gap_node_id": int(node.id), "node_id": int(nid)})
+        except Exception:
+            pass
+        return nid
+    except Exception:
+        return None
+
+
 def maybe_voice_question(rt, lang: str = "ru"):
-    """Per-tick — when an open gap SURFACES (resonates with the current felt moment)
-    and there's someone to ask, verbalize it as a question. The gap came from the WAVE
-    (state-resonance picks WHICH one surfaces); the LLM only puts the surfaced gap into
-    words, exactly as listen_reply verbalizes a resonance — it doesn't invent the
-    question. Tracks it as a dialog-RPE prediction (#2). Best-effort, silent on failure."""
+    """Per-tick — when a charged open gap SURFACES (resonates with the current felt moment), act on
+    it. Someone here to ask → verbalize it as a question (`_verbalize_open_question`, #2). Nobody here
+    → think on it by going to the oracle POINTED at the gap (`_scout_on_gap`) — «волна сформировала
+    запрос → точечно в scout» (Igor 2026-06-17). Either way the gap came from the WAVE (state-resonance
+    picks WHICH one surfaces); the LLM only acts on the surfaced one. A shared cooldown keeps both
+    paths punctuating, not peppering. Best-effort, silent on failure."""
     import time as _t
     try:
         if _t.time() - float(getattr(rt, "_last_question_ts", 0.0)) < QUESTION_COOLDOWN_S:
-            return None
-        if not rt._user_present():             # no one to ask → hold the charge
             return None
         qs = open_questions(rt)
         if not qs:
@@ -120,50 +256,100 @@ def maybe_voice_question(rt, lang: str = "ru"):
             return None                        # nothing surfacing now — stays charged
         if not rt._llm_active() or rt._llm_busy():
             return None
-        ex = getattr(best, "extras", {}) or {}
-        asks = int(ex.get("ask_count", 0))
-        if asks >= MAX_ASKS:
-            close_question(rt, best.id, resolved=False)   # asked enough → «отпустил»
-            return None
-        if asks == 0:
-            prompt = (
-                f"Собеседник сказал/сделал вот это: «{best.text[:160]}». Тебя это зацепило, "
-                "и ты не можешь понять это сам. Задай собеседнику ОДИН короткий живой вопрос "
-                "ИМЕННО ПРО ЭТО — чтобы понять (например, зачем/почему). От первого лица, "
-                "без кавычек и пояснений, только сам вопрос по этой теме."
-            )
-        else:
-            # Re-ask — the gap is still open and surfaced again. Reformulate, don't repeat
-            # (Igor: «переформулируешь, подходишь с другой стороны, gap остаётся»).
-            prompt = (
-                f"Ты уже спрашивал про это: «{best.text[:160]}», но так и не понял — и вопрос "
-                "всплыл снова. Спроси ЕЩЁ РАЗ, но ЗАЙДИ С ДРУГОГО УГЛА, переформулируй, не "
-                "повторяй дословно. Один короткий живой вопрос от первого лица, без кавычек."
-            )
-        try:
-            text = rt.llm_gateway.chat(
-                prompt, rt.substrate, rt.loop.state, graph=None, text_encoder=None,
-                rag_top_k=0, runtime=rt, lang=lang).strip()
-        except Exception:
-            return None
-        if not text:
-            return None
+        if rt._user_present():
+            return _verbalize_open_question(rt, best, lang)   # someone here → ask it aloud (#2)
+        # nobody to ask → go to the oracle, POINTED at the surfaced gap; share the cooldown
         rt._last_question_ts = _t.time()
-        rt._last_voiced_question = int(best.id)        # the next user turn may answer it (#2)
-        ex["ask_count"] = asks + 1
-        best.extras = ex
-        # The voiced question IS a prediction — the user's next message is ground truth
-        # (#2, reuses the dialog-RPE umbrella already tracking spontaneous/chat voice).
-        try:
-            rt._track_response_for_dialog_rpe(text, [])
-        except Exception:
-            pass
-        try:
-            rt._emit_event("question", {"text": text[:400], "node_id": int(best.id),
-                                        "ask_count": ex["ask_count"]})
-        except Exception:
-            pass
-        return text
+        return _scout_on_gap(rt, best, lang)
+    except Exception:
+        return None
+
+
+def _verbalize_open_question(rt, node, lang: str = "ru"):
+    """LLM puts a gap into words — it VERBALIZES, doesn't invent (the gap came from the wave,
+    like listen_reply verbalizes a resonance). Advances ask_count, tracks the voiced question as
+    a dialog-RPE prediction (#2), emits the event. Returns the text or None. Shared by the reactive
+    path (voice_fresh_question — a gap born of THIS turn) and the per-tick surfacing
+    (maybe_voice_question — a charged gap that re-floated). First ask = «зачем/почему» про это;
+    re-ask = «зайди с другого угла» (the gap stayed open and surfaced again)."""
+    import time as _t
+    ex = getattr(node, "extras", {}) or {}
+    asks = int(ex.get("ask_count", 0))
+    if asks >= MAX_ASKS:
+        close_question(rt, node.id, resolved=False)   # asked enough → «отпустил»
+        return None
+    gap_kind = str(ex.get("gap_kind", "semantic"))
+    if asks == 0 and gap_kind == "flow":
+        # Line 2 — a TOPIC JUMP off the current thread: the thing may be clear, but it landed
+        # out of nowhere. Ask about the DISCONTINUITY itself, not about the content.
+        prompt = (
+            f"Собеседник РЕЗКО сменил тему — вот на это: «{node.text[:160]}». Это всплыло "
+            "будто из ниоткуда, не из того, о чём шла речь. Спроси ОДИН короткий живой вопрос "
+            "ИМЕННО ПРО ЭТУ СМЕНУ — к чему это сейчас, почему вдруг об этом, как это связано. "
+            "От первого лица, без кавычек и пояснений, только сам вопрос.\n"
+            "НО если собеседник сам ЗАДАЛ тебе вопрос или просит тебя о чём-то (а не рассказывает "
+            "о себе) — не отвечай вопросом на вопрос, верни ПУСТУЮ строку."
+        )
+    elif asks == 0:
+        # Line 1 (semantic) or both — ask «зачем/почему» about the thing itself.
+        prompt = (
+            f"Собеседник сказал/сделал вот это: «{node.text[:160]}». Тебя это зацепило, "
+            "и ты не можешь понять это сам. Задай собеседнику ОДИН короткий живой вопрос "
+            "ИМЕННО ПРО ЭТО — чтобы понять (например, зачем/почему). От первого лица, "
+            "без кавычек и пояснений, только сам вопрос по этой теме.\n"
+            "НО если собеседник сам ЗАДАЛ тебе вопрос или просит тебя о чём-то (а не рассказывает "
+            "о себе) — не отвечай вопросом на вопрос, верни ПУСТУЮ строку."
+        )
+    else:
+        # Re-ask — the gap is still open and surfaced again. Reformulate, don't repeat
+        # (Igor: «переформулируешь, подходишь с другой стороны, gap остаётся»).
+        prompt = (
+            f"Ты уже спрашивал про это: «{node.text[:160]}», но так и не понял — и вопрос "
+            "всплыл снова. Спроси ЕЩЁ РАЗ, но ЗАЙДИ С ДРУГОГО УГЛА, переформулируй, не "
+            "повторяй дословно. Один короткий живой вопрос от первого лица, без кавычек."
+        )
+    try:
+        text = rt.llm_gateway.chat(
+            prompt, rt.substrate, rt.loop.state, graph=None, text_encoder=None,
+            rag_top_k=0, runtime=rt, lang=lang).strip()
+    except Exception:
+        return None
+    if not text:
+        return None
+    rt._last_question_ts = _t.time()
+    rt._last_voiced_question = int(node.id)        # the next user turn may answer it (#2)
+    ex["ask_count"] = asks + 1
+    node.extras = ex
+    # The voiced question IS a prediction — the user's next message is ground truth (#2,
+    # reuses the dialog-RPE umbrella already tracking spontaneous/chat voice).
+    try:
+        rt._track_response_for_dialog_rpe(text, [])
+    except Exception:
+        pass
+    try:
+        rt._emit_event("question", {"text": text[:400], "node_id": int(node.id),
+                                    "ask_count": ex["ask_count"]})
+    except Exception:
+        pass
+    return text
+
+
+def voice_fresh_question(rt, qid: int, lang: str = "ru"):
+    """Reactive — a gap JUST born from THIS turn's input (maybe_note_gap) is voiced in the SAME reply
+    as «[возник вопрос] …». ⊙ OPEN (next session): the CADENCE is not solved. Right now it voices on
+    every open turn → on the adult that's a flood (flow fires on every topic shift, bypassing the
+    maturation curve). Tried + rejected: DA-wanting peak (DA rises monotonically while questions go
+    unanswered → always fires) and an answer-refractory (ask-one-then-wait → in a monologue baddle
+    asks once and goes silent forever — Igor: not the path). Need a RIGHT emergent rate — see handoff."""
+    try:
+        if qid is None or int(qid) < 0:
+            return None
+        if not rt._user_present() or not rt._llm_active():
+            return None                        # NOT gated on _llm_busy — we're inside the chat turn
+        node = rt.graph.get_node(int(qid))
+        if node is None or (getattr(node, "extras", {}) or {}).get("status") != "open":
+            return None
+        return _verbalize_open_question(rt, node, lang)
     except Exception:
         return None
 
@@ -188,8 +374,11 @@ def maybe_close_question(rt, user_text: str) -> bool:
         u = _np.asarray(rt.text_encoder.encode(user_text), dtype=float)
         q = _np.asarray(q_emb, dtype=float)
         denom = (float(_np.linalg.norm(u)) * float(_np.linalg.norm(q))) or 1.0
-        if float(u @ q) / denom >= ANSWER_RESONANCE_MIN:
-            close_question(rt, qid, resolved=True)    # answered on-topic → discharge
+        cos = float(u @ q) / denom
+        if cos >= ANSWER_RESONANCE_MIN:
+            # resolution = how sharply the answer landed on the question → the RPE's «better-than-
+            # expected» size (a precise on-topic answer rewards more; article).
+            close_question(rt, qid, resolved=True, resolution=cos)
             rt._last_voiced_question = None
             return True
     except Exception:
@@ -208,22 +397,86 @@ def open_questions(rt) -> list:
     return out
 
 
-def close_question(rt, qid: int, resolved: bool = True) -> None:
-    """An answer arrived (or the substrate let it go) — DISCHARGE the loop with the
-    terminal `LOOP_CLOSE_STRENGTH`, so its variance drops and the Zeigarnik tension
-    releases (same mechanism a goal outcome uses). resolved=False = «отпустил» (dropped
-    after too many asks / low assertiveness) — settles via the β side instead."""
+# Dopamine model — DA is a PHASIC reward-prediction-error, NOT a tonic accumulator (Schultz; and
+# the «закрытие гештальта → микро-выброс дофамина» of the curiosity article, Igor 2026-06-17):
+#   · DA выброс on a POSITIVE RPE — an answer CLOSING the gestalt is better-than-expected
+#     (`_reward_curiosity`), scaled by the uncertainty it cleared × how sharply it landed. VARYING.
+#   · DA подавление on a NEGATIVE RPE — a question let go unanswered is worse-than-expected
+#     (`_curiosity_unmet`). as-expected → ~0. Never flat (Igor: «0.125 кривой»).
+# WANTING (the pull of an open question) is NOT a DA level — it lives STRUCTURALLY as the open
+# loop's Zeigarnik charge: the node's Beta variance already pulls reactivation / seed-selection /
+# resonance («незакрытое тянет внимание»). The old per-tick `question_anticipation` ADDED to
+# chem[0] every tick a question stood open → DA integrated monotonically to its cap → action
+# threshold collapsed → autonomic scout-storm (probe scripts/scout_storm_probe.py). An integrator
+# is not an RPE — removed. `NOVELTY_DA` (core/appraisal) is the DA currency; the fraction is a
+# gentleness ratio, not a magic floor.
+_DA_SUPPRESS_FRACTION: float = 0.5    # an unanswered question dips DA at half a reward's swing
+
+
+def _reward_curiosity(rt, charge: float, resolution: float = 1.0) -> None:
+    """DA on a POSITIVE reward-prediction-error — an answer RESOLVING an uncertain question is
+    better-than-expected → a DA выброс scaled by the uncertainty it cleared (`charge` = the loop's
+    Beta variance, ≈50% at α=β=1) × how well it resolved (`resolution` = answer↔question cosine).
+    VARYING by both, never a fixed bump (article: DA = RPE). This is the WANTING reward. Separately,
+    `novelty_satiation` records LIKING («доволен, что узнал») — a DIFFERENT contour (Berridge:
+    wanting ≠ liking), calibrated independently."""
+    try:
+        import numpy as _np
+        from core.appraisal import NOVELTY_DA
+        st = rt.loop.state
+        rpe = max(0.0, float(charge)) * max(0.0, min(1.0, float(resolution)))
+        st.chem[0] = float(_np.clip(st.chem[0] + NOVELTY_DA * rpe, 0.05, 1.45))
+        rt.substrate.novelty_satiation = max(            # liking — independent contour
+            float(getattr(rt.substrate, "novelty_satiation", 0.0)), float(charge))
+    except Exception:
+        pass
+
+
+def _curiosity_unmet(rt, charge: float) -> None:
+    """A question let go UNanswered = worse-than-expected → NEGATIVE reward-prediction-error → DA
+    подавление (article: хуже ожидания → подавление) + a brief felt dip (Igor: «отсутствие ответа
+    ухудшает состояние кратковременно»). The DA DROP is the «didn't get it» sting that pushes
+    seeking; both transient (chem reversion + felt decay settle them)."""
+    try:
+        import numpy as _np
+        from core.appraisal import NOVELTY_DA
+        st = rt.loop.state
+        st.chem[0] = float(_np.clip(
+            st.chem[0] - NOVELTY_DA * _DA_SUPPRESS_FRACTION * float(charge), 0.05, 1.45))
+        cur = getattr(rt.loop, "_pending_felt_valence", None)
+        dip = -0.15 * float(charge)
+        rt.loop._pending_felt_valence = dip if cur is None else float(cur) + dip
+    except Exception:
+        pass
+
+
+def close_question(rt, qid: int, resolved: bool = True, resolution: float = 1.0) -> None:
+    """An answer arrived (or the substrate let it go) — DISCHARGE the loop with the terminal
+    `LOOP_CLOSE_STRENGTH`, so its variance drops and the Zeigarnik tension releases (same mechanism
+    a goal outcome uses). resolved=True → DA выброс on the positive reward-prediction-error
+    (`_reward_curiosity`), scaled by the cleared uncertainty × `resolution` (answer↔question cosine,
+    passed by `maybe_close_question`) + liking (satiation); resolved=False = «отпустил» → DA
+    подавление + felt dip (`_curiosity_unmet`). Wanting (anticipation) is held separately per-tick by
+    `question_anticipation`. DA is a reward-prediction-error, never a flat bump (article; Igor)."""
     node = rt.graph.get_node(qid)
     if node is None:
         return
     ex = getattr(node, "extras", {}) or {}
+    # The tension the loop carried (Zeigarnik): a fresh open_question sits at max Beta variance;
+    # closing resolves that much uncertainty. Reward / frustration scale with it (a long-charged
+    # question rewards more than a stale one). 1/12 = a fresh α=β=1 frontier loop's variance.
+    a, b = float(getattr(node, "alpha", 1.0)), float(getattr(node, "beta", 1.0))
+    pre_var = (a * b) / (((a + b) ** 2) * (a + b + 1.0)) if (a + b) > 0 else 0.0
+    charge = max(0.0, min(1.0, pre_var / (1.0 / 12.0)))
     ex["status"] = "answered" if resolved else "dropped"
     try:
         from process.goals import LOOP_CLOSE_STRENGTH
         if resolved:
-            node.alpha = float(node.alpha) + LOOP_CLOSE_STRENGTH
+            node.alpha = a + LOOP_CLOSE_STRENGTH
+            _reward_curiosity(rt, charge, resolution)
         else:
-            node.beta = float(node.beta) + LOOP_CLOSE_STRENGTH
+            node.beta = b + LOOP_CLOSE_STRENGTH
+            _curiosity_unmet(rt, charge)
         node.confidence = round(node.alpha / (node.alpha + node.beta), 3)
     except Exception:
         pass

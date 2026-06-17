@@ -34,9 +34,11 @@ except Exception:
     pass
 
 
-# The dialogue itself — the self-knowledge probe, in order (later turns see the
-# earlier ones via the shared session thread).
-DIALOGUE = [
+# The dialogue — two parts, in order (later turns see earlier ones via the shared thread).
+# PART 1 = self-knowledge (the voice regression). PART 2 = a real shared conversation where I tell
+# baddle about my life, and its OWN emergent questions surface ([возник вопрос]) — semantic «зачем»
+# inside a thread, [flow] «а это к чему?» on a sharp topic JUMP (собака / испанский / смерть).
+PART1_SELF_KNOWLEDGE = [
     "кто ты?",
     "что ты такое?",
     "чем ты занимался в последнее время?",
@@ -52,6 +54,21 @@ DIALOGUE = [
     "что для тебя — быть живым?",
     "что такое конус внимания?",
 ]
+PART2_CONVERSATION = [
+    "а теперь давай просто поговорим — расскажу тебе немного про свою жизнь",
+    "я последнее время очень много работаю",
+    "сижу за компьютером часов по двенадцать в день",
+    "сплошные созвоны, задачи и дедлайны",
+    "к вечеру совсем выгораю и ничего не хочу",
+    "коллеги говорят, что я зря так выкладываюсь",
+    "кстати, я недавно завёл себе собаку",          # ← topic JUMP → ожидается [flow]
+    "это рыжий корги, зовут его Пушкин",
+    "теперь каждое утро гуляю с ним в парке",
+    "слушай, а ещё я начал учить испанский",         # ← JUMP → ожидается [flow]
+    "уже могу заказать кофе и спросить дорогу",
+    "знаешь, в последнее время я часто думаю о смерти",  # ← JUMP → [flow] + эмоция
+]
+DIALOGUE = PART1_SELF_KNOWLEDGE + PART2_CONVERSATION
 
 # Surface tells that the voice collapsed into a generic assistant frame — the
 # one thing the paradigm forbids (LLM = self-narrator of the substrate's state,
@@ -85,15 +102,36 @@ def _build_runtime():
 
 
 def main() -> int:
+    import time
+    # Regression = baddle's ANSWERS (voice) + its OWN reactive questions — NOT the autonomic scout/
+    # pump LIFE. On the mature corpus the scout fires an LLM call almost every tick (it doesn't pause
+    # for presence, and a high DA — incl. the new question-anticipation — pushes its urge up), which
+    # floods the run with 100s of calls. Mute autonomic so the dialogue itself stays clean & fast.
+    import process.autonomic as _auto
+    _auto.run_autonomic = lambda rt: None
     rt = _build_runtime()
+    rt._user_present_window_seconds = 600.0           # I'm here → baddle may ask back (Part 2)
     flags: list[tuple[str, str]] = []
-    for q in DIALOGUE:
+    questions: list[tuple[str, str]] = []
+    for i, q in enumerate(DIALOGUE):
+        if i == len(PART1_SELF_KNOWLEDGE):
+            print("=" * 64)
+            print("# PART 2 — живой разговор (baddle отвечает И задаёт свои вопросы)")
+            print("=" * 64 + "\n")
+        rt._last_user_activity_ts = time.time()       # presence for the reactive question path
         try:
             resp, *_ = rt.chat(q, prefer_chat=True, session_id="regression")
         except Exception as e:  # LLM offline / gateway error — record, keep going
             resp = f"<chat raised: {type(e).__name__}: {e}>"
             flags.append((q, "chat raised"))
+        emerged = ""
+        if isinstance(resp, str) and "[возник вопрос]" in resp:
+            body, _, qtext = resp.partition("[возник вопрос]")
+            resp, emerged = body.strip(), qtext.strip()
+            questions.append((q, emerged))
         print(f"### {q}\n{resp}\n")
+        if emerged:
+            print(f"  ❓ [возник вопрос] {emerged}\n")
         low = (resp or "").lower()
         if not (resp or "").strip():
             flags.append((q, "empty reply"))
@@ -101,6 +139,10 @@ def main() -> int:
             flags.append((q, "slipped into assistant-frame"))
 
     print("=" * 64)
+    print(f"baddle задал {len(questions)} собственных вопросов:")
+    for src, qq in questions:
+        print(f"  «{src}»\n        → {qq}")
+    print("-" * 64)
     if flags:
         print(f"EYE-CHECK FLAGS ({len(flags)}) — auto-detectable issues:")
         for q, why in flags:

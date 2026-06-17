@@ -92,3 +92,73 @@ epistemic action когда reducible uncertainty высока И не разр�
 сигнала.** СЛЕДУЮЩАЯ СЕССИЯ: theory-of-mind сигнал намерения (uncertainty о цели действия собеседника),
 НЕ повторять info_gain. Старый `maybe_note_gap` (empty-recall) тоже мёртв на обученном — заменить тем же
 сигналом намерения.
+
+## Session 3 (2026-06-16) — РАБОТАЕТ: openness × форма + вторая линия + дофамин-петля
+
+**#1 наконец живёт.** Путь (4 плоских пробы → разворот Igor'а): сигнал вопроса ≠ намерение/info_gain, а
+**openness × форма-своя**. Кривая созревания (молодой много спрашивает → взрослый редко) — не баг, а суть;
+прошлые пробы были плоские, потому что гонялись на ВЗРОСЛОМ `_self_scratch` (всё закрыто). На свежем сигнал
+жив — `maturation_openness_probe`: openness 1.0→0.0 по мере роста памяти.
+
+**Две линии (суперпозиция, не перескок — Igor; «диалог = наложение волновых узоров, как Фурье»):**
+- **Line 1 — смысл** (`_input_is_open`): нет выделяющегося эмбеддер-match (top vs фон кандидатов, mean+2σ
+  через `adaptive_resonance_threshold` — substrate-relative, без magic floor) → «зачем/почему?». Фазовый
+  `circular_similarity` сжат к ~0.9 → эмбеддер-косинус (различает тему). Магия 0.45 УБРАНА.
+- **Line 2 — время/поток** (`_input_breaks_flow`): ЭМЕРДЖЕНТНО — thread = эмбеддер-EMA реплик (`_thread_emb`,
+  живёт с turn 1, ~2-3 msg); continuity = cosine(вход, thread); топик-джамп = thread-surprise (1−continuity)
+  outlier-HIGH vs собственного running EMA (mean+σ, форма surprise-chip, substrate-relative). Прогрев ПЛАВНЫЙ
+  ~4 хода (EMA оседает), НЕ жёсткий ≥13 (Igor: 13 не эмерджентно). `prox_context` (фаза) слишком сжат. Проба
+  `flow_line_probe` 13/16 (резкие смены ловит — велосипед/смысл; мягкие — эмбеддер-косинус сжат внизу).
+- Вопрос = разрыв в ЛЮБОЙ линии; flow приоритетнее (смена доминирует ТИП вопроса).
+
+**Контур reply** (`runtime.chat`): `maybe_note_gap` (две линии × форма) → `voice_fresh_question` →
+`[возник вопрос]` в тот же reply (реактивно, БЕЗ cooldown — частоту задаёт openness; reactive ≠ per-tick
+surfacing, тот всё ещё с cooldown против scout-спама). Демо: молодой субстрат 11/14 живых вопросов
+(«почему ты взял нож утром на кухне?» — Igor'ев пример родился сам). LLM только ВЕРБАЛИЗУЕТ всплывшее.
+
+**Дофамин = RPE + wanting** (vc.ru дофамин-статья: Schultz reward-prediction-error + Berridge wanting≠liking;
+`dopamine_curiosity_probe` 4/4 — НЕ reward-за-факт-ответа, а:):
+- **WANTING / anticipation** `question_anticipation` (per-tick): открытый вопрос = неопределённый исход
+  (Beta variance ≈50% при α=β=1) → sustained DA-drive «хочу узнать», сильнее чем больше открытых
+  (= дофаминовая ловушка). Пик DA при неопределённости, не при гарантии.
+- **REWARD = positive RPE** `_reward_curiosity`: ответ РАЗРЕШАЕТ вопрос (cosine-gated) → DA выброс ∝
+  снятая неопределённость (`charge`) × резкость ответа (`resolution`). VARYING, не flat (Igor «0.125 кривой»):
+  проба — sharp ΔDA +0.097 vs vague +0.052.
+- **SUPPRESS = negative RPE** `_curiosity_unmet`: нет ответа (хуже ожидания) → DA подавление + felt dip.
+- **LIKING** `novelty_satiation` — ОТДЕЛЬНЫЙ контур (wanting≠liking): «доволен, что узнал».
+`NOVELTY_DA` base × множители (не magic floor). ⊙ vs `paradigm.md` («прямой RPE→chem не биологичен»): то про
+SELF-prediction (внутренний); dialog/reward RPE = EXTERNAL = DA spike по Schultz — разные RPE.
+
+**Flow вживую подтверждён** (демо, тесный work-thread): смена темы → `[flow]` вопрос «Почему именно теперь,
+когда мы говорили о совсем другом, мне в голову пришла эта тема?» — про САМ разрыв, не «зачем». ⊙ flow точнее
+на ТЕСНОМ thread (high continuity baseline → смена выделяется); на рутинном разнобое baseline-surprise высок,
+и мягкие смены тонут (эмбеддер-косинус сжат) — там line 1 (semantic) покрывает.
+
+## ⊙ Открыто (следующая сессия — todo-32, НЕ запушено)
+
+**ГЛАВНОЕ — каденция вопросов (НЕ решено).** `voice_fresh_question` сейчас озвучивает на КАЖДЫЙ открытый ход
+→ на взрослом флуд (flow палит на каждой смене темы, минуя кривую созревания). Сегодня отвергнуто (оба тупик,
+код откачен к простому voice-без-gate): (a) **DA-wanting peak** (voice если `chem[0]` > own EMA) — DA растёт
+МОНОТОННО пока вопросы не отвечены (anticipation копит) → always fires; (b) **answer-refractory** (ask-one-
+then-wait, не спрашивать пока прошлый open) — в монологе baddle спросит 1 раз и замолчит навечно (Igor: «не
+путь»). Нужен ПРАВИЛЬНЫЙ эмерджентный rate — НЕ таймер, НЕ refractory, НЕ DA-monotonic. Идеи: rate от
+ПРИТОКА новизны (не накопленного уровня) · вероятностный от wanting · отдать каденцию старому per-tick
+`maybe_voice_question` (surface+cooldown), а reactive — только на СИЛЬНЫЙ свежий gap.
+
+**Пункт 1 (не отвечать вопросом на вопрос) — СДЕЛАНО эмерджентно** (НЕ эвристик `?`, Igor отверг): инструкция
+в промпт `_verbalize_open_question` — LLM (theory of mind) распознаёт «собеседник ЗАДАЛ вопрос / просит» →
+вернуть ПУСТУЮ строку. ⊙ цена: LLM всё равно зовётся на вопрос-пользователя (возвращает пусто) → лишний
+вызов; на взрослом смягчается (self-knowledge вопросы semantic-CLOSED → gap не родится).
+
+**Пункт 2 (scout штормит в регрессии) — ПОНЯТО, не дорешено.** chat reply → `ingest_response_to_wave` →
+`ingest_text_to_wave` → `tick(1)` → scout-LLM-probe (runtime.py:1312) на wave-DISSONANCE (новые/абстрактные
+темы). Cooldown ВРЕМЕННОЙ (`wave_probe_cooldown_seconds` vs `loop.ts` = **wall-clock unix ~1.7e9**, не магия):
+в проде разносит scout, в быстрой регрессии чаты залпом → scout на каждый. ⊙ `cooldown=1e10 > loop.ts` ВСЁ
+РАВНО не заглушил (scout 2× осталось) → есть ВТОРОЙ путь scout мимо гейта 1312 — НЕ найден. Для регрессии:
+заглушить чисто; прод rate-limited. + anticipation→DA→urge_scout усугубляет.
+
+**Пункт 4.** `dialogue_regression` расширен (Part 1 self-knowledge + Part 2 общение); чистый прогон не получен
+(scout/voice/81MB). Получить → расширить `voice-example.md` baseline (Part 2).
+
+⊙ vitals 69/69. Пробы: `maturation_openness` / `flow_line` (1.5σ) / `dopamine_curiosity`. ⊙ ВСЯ ветка todo-32
+(16+ коммитов + эта сессия) НЕ запушена — спросить Igor про коммит/пуш.

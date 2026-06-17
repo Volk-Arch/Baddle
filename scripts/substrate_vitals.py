@@ -60,7 +60,7 @@ def p1_dark_room() -> None:
     section("P1 · dark room closed by drive (bored+settled → explores MORE)")
     from process.autonomic import _urge_scout, _urge_wave_search
     rt = _fresh_runtime()
-    rt.substrate.wave_observer._coh_history = [0.8]   # SETTLED + coherent = the dark room
+    rt.substrate.cortical_resonator.coherence = lambda: 0.8   # SETTLED thought = the dark room (cortical now routes)
     rt.loop.state.chem[0] = 0.6                        # DA drive present
     rt.substrate.novelty_satiation = 1.0
     scout_fed, elab_fed = _urge_scout(rt), _urge_wave_search(rt)
@@ -615,9 +615,18 @@ def p19_ignition() -> None:
           (1.6 if (rt.loop.ts - rt._ignition_ts) < 2.0 else 1.0) == 1.6)
     obs = rt.substrate.wave_observer
     obs.focus_persist_count, obs._consecutive_focus = 1, 0
-    ev = obs.observe(np.zeros(3), ts=999.0, ctx={})   # aligned phases → R=1 → focus
-    vital("aligned phases ignite a focus event", any(e.kind == "focus" for e in ev),
-          str([e.kind for e in ev]))
+    obs._coh_history = []
+    # focus is now SUBSTRATE-RELATIVE — a coherence peak kσ above the field's OWN recent baseline
+    # (a single isolated observe can't fire it: there's no baseline yet). Run a noisy baseline with
+    # an aligned peak at the end; a peak standing out over the baseline ignites focus in the run.
+    _rng = np.random.default_rng(0)
+    seen_focus = False
+    for _t in range(obs.window_size + 6):
+        for e in obs.observe(_rng.uniform(0, 2 * np.pi, 8), ts=float(_t)):
+            seen_focus = seen_focus or e.kind == "focus"
+    for e in obs.observe(np.zeros(8), ts=999.0, ctx={}):   # aligned R=1 peak above the baseline
+        seen_focus = seen_focus or e.kind == "focus"
+    vital("a coherence peak above baseline ignites focus (substrate-relative)", seen_focus)
 
 
 # ── P20 — active inference: action gated by its predicted outcome ────────────
