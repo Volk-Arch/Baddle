@@ -1035,6 +1035,37 @@ class LLMGateway:
                     )
                     rag_context = f"\n\n{r_header}\n" + "\n".join(rag_lines)
 
+        # CAUSAL grounding (belief_core world-model). RAG above brings WHAT resonates; this brings
+        # WHY/WHERE-TO — the cause the topic follows from + the effect it leads to, COMPLETED on the wave
+        # neocortex (forward + backward over learned causal edges), so the reply can reason «раз X — значит
+        # Y», not only recall. belief_core, not cosine — causal structure. Silent when the topic isn't on a
+        # known causal chain (nothing to complete). Reuses _load_belief_window (RAM window from the graph).
+        causal_context = ""
+        if runtime is not None and lang == "ru":
+            try:
+                bc = getattr(runtime.substrate, "belief_core", None)
+                from process.open_question import _load_belief_window
+                q_emb = text_encoder.encode(user_message)
+                if bc is not None:
+                    _load_belief_window(runtime, q_emb)
+                    if bc.n_nodes >= 2:
+                        comp = bc.causal_completion_embed(q_emb)
+                        parts = []
+                        if comp.get("cause"):
+                            cn = graph.get_node(int(comp["cause"][0]))
+                            if cn and cn.text:
+                                parts.append(f"- следует из: «{cn.text[:90]}»")
+                        if comp.get("effect"):
+                            en = graph.get_node(int(comp["effect"][0]))
+                            if en and en.text:
+                                parts.append(f"- ведёт к: «{en.text[:90]}»")
+                        if parts:
+                            causal_context = (
+                                "\n\n[Причинно — из твоей модели мира; опирайся, если по делу]\n"
+                                + "\n".join(parts))
+            except Exception:
+                pass
+
         # Qwen3 directive — suppress reasoning_content phase.
         # Other models ignore the token.
         directive = "/no_think\n" if getattr(self.config, "no_think", False) else ""
@@ -1230,7 +1261,7 @@ class LLMGateway:
             base = system_prompt_base or ""
             system = f"{directive}{base}".strip()
         else:
-            blocks = f"{self_context}{felt_cue}{wave_context}{rag_context}{process_context}{form_context}{stranger_context}"
+            blocks = f"{self_context}{felt_cue}{wave_context}{rag_context}{causal_context}{process_context}{form_context}{stranger_context}"
             # ONE service note covers every bracketed block — the per-block
             # «не пиши эту строку» tails were saying it six times. The marker
             # legend rides here too, DYNAMIC over ALL blocks (wave/state/RAG
