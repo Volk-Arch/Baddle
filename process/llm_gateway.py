@@ -1044,19 +1044,21 @@ class LLMGateway:
         if runtime is not None and lang == "ru":
             try:
                 bc = getattr(runtime.substrate, "belief_core", None)
+                g_ce = graph if graph is not None else getattr(runtime, "graph", None)
+                enc = text_encoder if text_encoder is not None else getattr(runtime, "text_encoder", None)
                 from process.open_question import _load_belief_window
-                q_emb = text_encoder.encode(user_message)
-                if bc is not None:
+                if bc is not None and enc is not None and g_ce is not None:
+                    q_emb = enc.encode(user_message)
                     _load_belief_window(runtime, q_emb)
                     if bc.n_nodes >= 2:
                         comp = bc.causal_completion_embed(q_emb)
                         parts = []
                         if comp.get("cause"):
-                            cn = graph.get_node(int(comp["cause"][0]))
+                            cn = g_ce.get_node(int(comp["cause"][0]))
                             if cn and cn.text:
                                 parts.append(f"- следует из: «{cn.text[:90]}»")
                         if comp.get("effect"):
-                            en = graph.get_node(int(comp["effect"][0]))
+                            en = g_ce.get_node(int(comp["effect"][0]))
                             if en and en.text:
                                 parts.append(f"- ведёт к: «{en.text[:90]}»")
                         if parts:
@@ -1261,7 +1263,7 @@ class LLMGateway:
             base = system_prompt_base or ""
             system = f"{directive}{base}".strip()
         else:
-            blocks = f"{self_context}{felt_cue}{wave_context}{rag_context}{causal_context}{process_context}{form_context}{stranger_context}"
+            blocks = f"{self_context}{felt_cue}{wave_context}{causal_context}{rag_context}{process_context}{form_context}{stranger_context}"
             # ONE service note covers every bracketed block — the per-block
             # «не пиши эту строку» tails were saying it six times. The marker
             # legend rides here too, DYNAMIC over ALL blocks (wave/state/RAG
