@@ -255,14 +255,23 @@ class LLMConfig:
     api_key: str = ""
     model: str = ""
     temperature: float = 0.7
-    # The ONE output cap, applied everywhere (chat + modes + introspection +
-    # search). max_tokens is a CEILING, not a target — a high value never makes
-    # replies longer, it only stops them being TRUNCATED mid-answer (Igor's
-    # most-hated). Generous default; tune in Settings (local LLM, 32k context).
+    # The ONE output cap (GENERATION ceiling — NOT the context window: the prompt
+    # is bounded only by the server's context, e.g. LM Studio's 32k, and we never
+    # truncate it on our side). Applied everywhere (chat + modes + introspection +
+    # search). A CEILING, not a target — a high value never makes replies longer,
+    # it only stops them being TRUNCATED mid-answer (Igor's most-hated). This
+    # bootstrap default is overridden by data/v2/runtime_config.json / Settings
+    # (Igor runs 32k). Headroom matters for a VERBOSE reasoner (gemma-4-e2b): its
+    # reasoning_content + content are BOTH output, so too low a cap empties
+    # `content` → the reasoning-fallback below. Tune in Settings. (Igor 2026-06-18.)
     max_tokens: int = 8192
     timeout_seconds: float = 60.0
     # Qwen3 chat template directive — suppress reasoning phase. Non-Qwen3
     # models ignore the token. Default True для local LM Studio (Qwen3-8B).
+    # NB: the OpenAI `reasoning_effort=none` knob is NOT used — on gemma-4-e2b it
+    # MOVED the chain-of-thought OUT of the separate `reasoning_content` field
+    # and INTO `content` (the reply), which is worse. Default API behaviour keeps
+    # gemma's reasoning in its own field, `content` clean (Igor 2026-06-18).
     no_think: bool = True
     # Substrate-driven sampling — `LLMGateway.chat` computes the per-call
     # temperature / top_p from substrate Q-factor (V1-port #9, см.
@@ -1502,9 +1511,16 @@ class LLMGateway:
             # despite /no_think) so raw reasoning never leaks into the reply.
             content = _strip_think(msg.get("content") or "")
             if not content:
-                reasoning = (msg.get("reasoning_content") or "").strip()
+                # `content` empty — the model spent its budget reasoning, or a weak model
+                # (gemma-4-e2b) emptied the answer channel. DON'T dump the raw chain-of-thought
+                # `reasoning_content` into the reply (that was the «пихает свой think» leak, Igor
+                # 2026-06-18) — take only its TAIL, the conclusion the CoT lands on, so a degenerate
+                # turn degrades to a short answer, not a wall of «Пользователь спрашивает… Ответ
+                # должен быть…». Qwen's answer-in-reasoning (budget-exhausted) also lands at the tail.
+                reasoning = _strip_think(msg.get("reasoning_content") or "").strip()
                 if reasoning:
-                    content = reasoning
+                    tail = [s for s in re.split(r"(?<=[.!?…])\s+", reasoning) if s.strip()]
+                    content = " ".join(tail[-2:]).strip() if tail else reasoning[-200:]
             return content
         finally:
             # Busy-time span — wall-seconds канал был занят этим вызовом
