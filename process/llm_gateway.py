@@ -842,17 +842,31 @@ class LLMGateway:
                     # — wave/state/RAG lines share one dynamic explanation. The
                     # anti-confab tail here is unconditional and stays worded HARD
                     # (the soft version measurably let qwen agree «да, помню»).
-                    header = (
-                        ("[Всплыло у тебя на этот вопрос. Опирайся, ЕСЛИ по делу. "
-                         "Если среди пометок НЕТ того, о чём спрашивают (особенно "
-                         "на «помнишь, как мы…?») — прямо скажи, что такого НЕ "
-                         "припоминаешь; НЕ поддакивай «да, помню» из вежливости]")
-                        if lang == "ru" else
-                        ("[This surfaced on this question. Use it IF relevant. "
-                         "If none of the notes is about what's asked (esp. "
-                         "«remember when we…?») — say plainly you DON'T recall "
-                         "it; don't agree «yes, I remember» out of politeness]")
-                    )
+                    # FAITHFULNESS lever (EXPERIMENT, Igor 2026-06-18) — `runtime._ground_firm`.
+                    # The IN-domain drift: recall IS present and relevant, yet the LLM embellishes /
+                    # contradicts it («сонная вода» = warm current that kills the light-weed → reinvented
+                    # as «стирает память»). Faithfulness is a CONTENT lever (the recall-→-sampling-sharpness
+                    # experiment was disproven — temperature isn't it). So firm the instruction: hold to the
+                    # FACTS that surfaced, don't add detail beyond them — while keeping the living voice
+                    # (not a dry quoter). Default off = the soft baseline.
+                    _firm = bool(getattr(runtime, "_ground_firm", False))
+                    if lang == "ru":
+                        _lean = ("Держись ФАКТОВ из этого — не противоречь им и не дописывай деталей, "
+                                 "которых тут нет (но своим живым голосом, не цитируй дословно). "
+                                 if _firm else "Опирайся, ЕСЛИ по делу. ")
+                        header = (
+                            "[Всплыло у тебя на этот вопрос. " + _lean +
+                            "Если среди пометок НЕТ того, о чём спрашивают (особенно на «помнишь, как "
+                            "мы…?») — прямо скажи, что такого НЕ припоминаешь; НЕ поддакивай «да, помню» "
+                            "из вежливости]")
+                    else:
+                        _lean = ("Hold to the FACTS in it — don't contradict them or add detail that "
+                                 "isn't there (but in your own living voice, not verbatim). "
+                                 if _firm else "Use it IF relevant. ")
+                        header = (
+                            "[This surfaced on this question. " + _lean +
+                            "If none of the notes is about what's asked (esp. «remember when we…?») — say "
+                            "plainly you DON'T recall it; don't agree «yes, I remember» out of politeness]")
                     wave_context = f"\n\n{header}\n" + "\n".join(wave_lines)
             except Exception:
                 pass
