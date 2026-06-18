@@ -23,7 +23,7 @@ from typing import Any
 import numpy as np
 
 from .phase_dynamics import PhaseDynamics
-from .phase_memory import PhaseMemory
+from .phase_memory import PhaseMemory, circular_similarity
 from .state_vector import StateVector
 
 log = logging.getLogger(__name__)
@@ -96,10 +96,6 @@ def replay(
         }
 
     consolidate = graph is not None
-    query_fn = None
-    if consolidate:
-        from .wave_bridge import query_action_graph
-        query_fn = query_action_graph(graph)
     consolidated_nodes: dict[int, int] = {}
 
     n_body = state.body.shape[0]
@@ -139,38 +135,59 @@ def replay(
                 np.fill_diagonal(couplings.w, 0.0)
         replayed_ts.append(float(snap.ts))
 
-        # Hippocampus → neocortex: replayed felt-moment strengthens semantic
-        # graph nodes whose phases_at_creation resonates с this snap. Mechanism
-        # verified в probe 2d2a96a — substrate-relative cutoff (`mean + 2σ`
-        # in `query_action_graph`) selects related-felt-moment nodes sharply
-        # (probe margin ~0.4 от neighbours). hard_floor=0.0 — adaptive
-        # decides где правильный порог исходя из distribution.
-        if consolidate and query_fn is not None:
+        # Hippocampus → neocortex: this replayed felt MOMENT reactivates (strengthens) the graph
+        # nodes whose felt stamp resonates with it — the sharp-wave-ripple analogue, which reactivates
+        # the most CO-ACTIVE traces. Two corrections root-caused by hermeticity_probe T3 (the resident
+        # self-core was structurally dry — replay_touches stayed 0 forever):
+        #   · felt↔felt — the moment's signature is `context["state_phases"]` (7-d _state_phase_signature,
+        #     the SAME space as node `phases_at_creation`). `snap.phases` is the SEMANTIC text address
+        #     (TEXT_PHASE_DIM) / body⊕timewave — a different pathway («what» ≠ «how»); since `.phases`
+        #     migrated to semantics it never shape-matched the felt stamp → 0 matches always.
+        #   · top-K-by-resonance, NOT the `mean+2σ` outlier filter (`query_action_graph`, built to
+        #     surface a sharp recall to consciousness). A replayed moment co-activates its nearest
+        #     traces even when none is a 2σ outlier; the gate rejected genuine top matches (sim 0.80 <
+        #     threshold 0.95) → nothing consolidated. We strengthen the top-K above the candidates' OWN
+        #     mean resonance (substrate-relative, no magic floor). Over many replays the genuinely
+        #     co-lived nodes accrue the most touches → «кто я» (most-lived) crystallises from them.
+        if consolidate:
             try:
-                hits = query_fn(
-                    snap.phases,
-                    min_similarity=0.0,
-                    top_k=consolidation_top_k,
-                )
-                from memory.graph import _now_iso
-                _touch_ts = _now_iso()
-                for h in hits:
-                    nid = int(h["payload"]["node_id"])
-                    node = graph.get_node(nid)
-                    if node is None or node.scope == "deleted":
-                        continue
-                    # Substrate's lived experience IS the trust signal —
-                    # bump usage counter, not a magic +0.02 confidence push.
-                    node.replay_touches = int(node.replay_touches) + 1
-                    # Mark node touched — substrate's relative-prune cycle
-                    # reads last_accessed to skip recently-active nodes.
-                    node.last_accessed = _touch_ts
-                    consolidated_nodes[nid] = (
-                        consolidated_nodes.get(nid, 0) + 1
-                    )
-                snap.context["replay_count"] = int(
-                    snap.context.get("replay_count", 0),
-                ) + 1
+                felt = (snap.context or {}).get("state_phases")
+                if felt:
+                    probe = np.asarray(felt, dtype=float)
+                    scored = []
+                    for node in graph.nodes:
+                        if node.scope == "deleted":
+                            continue
+                        tag = (node.extras or {}).get("phases_at_creation")
+                        if not tag:
+                            continue
+                        st = np.asarray(tag, dtype=float)
+                        if st.shape == probe.shape:
+                            scored.append((circular_similarity(probe, st), node))
+                    if scored:
+                        # Substrate-relative outlier among the candidates — mean + 1σ. GENTLER than the
+                        # mean+2σ that conscious RECALL uses (query_action_graph): a sharp-wave replay
+                        # CO-activates the traces NEAR the moment — a broader set than the single sharpest
+                        # one surfaced to awareness — yet still selective (2σ surfaced nothing on a coherent
+                        # mood → dry pipe; «> mean» touched nearly everything → not selective; probe
+                        # rem_consolidation M4). Computed inline, NOT via adaptive_resonance_threshold,
+                        # whose min_samples guard returns 0 (touch-all) on a small graph — selectivity must
+                        # hold at every size.
+                        sims = np.array([s for s, _ in scored], dtype=float)
+                        bar = float(sims.mean() + sims.std())
+                        chosen = [n for s, n in sorted(scored, key=lambda x: -x[0])
+                                  if s > bar][:consolidation_top_k]
+                        if not chosen:                                 # degenerate (σ≈0) → the single best
+                            chosen = [max(scored, key=lambda x: x[0])[1]]
+                        from memory.graph import _now_iso
+                        _touch_ts = _now_iso()
+                        for node in chosen:
+                            # Substrate's lived experience IS the trust signal — bump the usage
+                            # counter (not a magic +0.02 push); last_accessed keeps prune off it.
+                            node.replay_touches = int(node.replay_touches) + 1
+                            node.last_accessed = _touch_ts
+                            consolidated_nodes[node.id] = consolidated_nodes.get(node.id, 0) + 1
+                        snap.context["replay_count"] = int(snap.context.get("replay_count", 0)) + 1
             except Exception as e:
                 log.debug("[wave_replay] consolidation failed for snap: %s", e)
 
