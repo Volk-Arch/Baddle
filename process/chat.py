@@ -388,6 +388,9 @@ def execute(
     """
     from process.chat_session import record_session_turn, session_history
 
+    # Fresh per turn — the gateway fills this with «chat»-mode state observations; clearing here keeps
+    # a wave-only / non-LLM turn from surfacing a previous turn's stale values (Igor 2026-06-18).
+    rt._state_channel_obs = {}
     rt._mark_user_activity()
     rt._mark_origin("user_input")
 

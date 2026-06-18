@@ -1448,6 +1448,28 @@
               <span>Говорить о своём состоянии</span>
             </label>
             <p class="muted" style="font-size:12px;margin:4px 0 0">когда включено — substrate в каждом ответе LLM проговаривает свою нейрохимию / настроение / усталость. Выключено (по умолчанию) — substrate отвечает на пользователя, состояние тихо влияет на recall и волну, но не становится темой разговора.</p>
+            <div style="margin-top:12px">
+              <span>Состояние → LLM (по каналам)</span>
+              <p class="muted" style="font-size:12px;margin:4px 0 6px"><b>в запрос</b> — канал влияет на ответ LLM · <b>в чат</b> — не уходит в LLM, только показывается в ответе для наблюдения · <b>выкл</b> — не используется. Принцип: состояние влияет через оптику (параметры сэмплинга), а не текстом в промпте.</p>
+              <label style="display:flex;align-items:center;gap:8px;margin-top:6px">
+                <select id="cfg-chan-felt" style="flex:0 0 auto">
+                  <option value="request">в запрос</option><option value="chat">в чат</option><option value="off">выкл</option>
+                </select>
+                <span class="muted" style="font-size:12px">felt_cue — текущая эмоция (текст)</span>
+              </label>
+              <label style="display:flex;align-items:center;gap:8px;margin-top:6px">
+                <select id="cfg-chan-form" style="flex:0 0 auto">
+                  <option value="request">в запрос</option><option value="chat">в чат</option><option value="off">выкл</option>
+                </select>
+                <span class="muted" style="font-size:12px">form_context — форма мышления (текст)</span>
+              </label>
+              <label style="display:flex;align-items:center;gap:8px;margin-top:6px">
+                <select id="cfg-chan-mod" style="flex:0 0 auto">
+                  <option value="request">в запрос</option><option value="chat">в чат</option><option value="off">выкл</option>
+                </select>
+                <span class="muted" style="font-size:12px">substrate_modulation — оптика конуса (параметры)</span>
+              </label>
+            </div>
             <label style="display:flex;align-items:center;gap:8px;margin-top:12px">
               <input id="cfg-learning-mode" type="checkbox" style="margin:0">
               <span>Режим обучения</span>

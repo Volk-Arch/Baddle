@@ -146,6 +146,24 @@ def api_chat():
             )
     except RuntimeError as e:
         return jsonify({"error": str(e)}), 503
+    # state→LLM «chat»-mode observations: surface what state WOULD have been injected, WITHOUT it
+    # influencing the call (the «optics, not text» principle made visible — substrate.state_channels).
+    # Appended to the reply text so it shows in plain chat; the reply NODE was already stored clean
+    # inside execute, so storage stays untouched. (Igor 2026-06-18.)
+    _obs = getattr(rt, "_state_channel_obs", None) or {}
+    state_channels_obs = dict(_obs)
+    if _obs:
+        _lines = []
+        if _obs.get("felt_cue"):
+            _lines.append(str(_obs["felt_cue"]))
+        if _obs.get("form_context"):
+            _lines.append("форма · " + str(_obs["form_context"]).strip("[]"))
+        if _obs.get("substrate_modulation"):
+            _p = _obs["substrate_modulation"]
+            _lines.append("оптика · " + ", ".join(
+                f"{k}={_p[k]}" for k in ("temperature", "top_p", "top_k") if k in _p))
+        if _lines:
+            response = f"{response}\n\n⟦состояние · наблюдение (НЕ ушло в LLM)⟧\n" + "\n".join(_lines)
     # Intent router (Phase 3f) — classify + light side-effect
     # (task/observation → workspace draft, command → pick a tool). Runs
     # after a successful chat — a 503'd request stages nothing.
@@ -164,6 +182,7 @@ def api_chat():
         "wave_resonance": resonance,
         "wave_resonance_items": resonance_items,
         "wave_only": effective_wave_only,
+        "state_channels_obs": state_channels_obs,
         # Intent prefilter result (Phase 3f) — intent + optional
         # staged_draft_id / picked_tool.
         **intent_result,

@@ -146,6 +146,12 @@ def api_config():
                 )
             except (TypeError, ValueError):
                 pass
+        if "state_channels" in data:
+            try:
+                from core.soul import _clean_state_channels
+                rt.substrate.state_channels = _clean_state_channels(data["state_channels"])
+            except Exception:
+                pass
         if "learning_mode" in data:
             rt.learning_mode = bool(data["learning_mode"])
         # Identity — the companion is the user's, so the name is theirs to set. Empty
@@ -207,6 +213,7 @@ def api_config():
         "surface_state_to_llm": bool(getattr(
             rt.substrate, "surface_state_to_llm", False,
         )),
+        "state_channels": dict(getattr(rt.substrate, "state_channels", {}) or {}),
         "learning_mode": bool(getattr(rt, "learning_mode", False)),
         "associativity": float(getattr(rt, "associativity", 0.5)),
         "proactive_cadence": float(getattr(rt, "proactive_cadence", 0.5)),

@@ -895,16 +895,26 @@ class LLMGateway:
         # quiet when there's nothing to say. Programmatic from thought_form.label,
         # NOT narrated prose and NOT sampling optics: the substrate MARKS its own
         # form, it doesn't unconsciously modulate or describe it (Igor 2026-06-14).
+        # state→LLM per-channel routing (substrate.state_channels): request=used in the call ·
+        # chat=shown for observation only (NOT sent) · off=neither. `_state_obs` collects the
+        # «chat»-mode values so the chat route can surface them in the reply. (Igor 2026-06-18.)
+        _state_obs: dict = {}
+        _chans = (getattr(substrate, "state_channels", None) or {}) if not suppress_state_prefix else {}
         form_context = ""
         if runtime is not None and not suppress_state_prefix:
             try:
                 _flabel = runtime._thinking_form().get("label", "—")
+                _form_txt = ""
                 if _flabel == "по кругу":
-                    form_context = ("\n\n[размышляю · по кругу]" if lang == "ru"
-                                    else "\n\n[thinking · looping]")
+                    _form_txt = ("\n\n[размышляю · по кругу]" if lang == "ru"
+                                 else "\n\n[thinking · looping]")
                 elif _flabel == "расфокус":
-                    form_context = ("\n\n[размышляю · расфокус]" if lang == "ru"
-                                    else "\n\n[thinking · scattered]")
+                    _form_txt = ("\n\n[размышляю · расфокус]" if lang == "ru"
+                                 else "\n\n[thinking · scattered]")
+                _fmode = _chans.get("form_context", "request")
+                if _form_txt and _fmode == "chat":
+                    _state_obs["form_context"] = _form_txt.strip()
+                form_context = _form_txt if _fmode == "request" else ""
             except Exception:
                 form_context = ""
 
@@ -1132,8 +1142,12 @@ class LLMGateway:
                     elif v >= hi_v:
                         emo = "тепло, радость"
                 if emo:
-                    felt_cue = (f"\n\n[Сейчас внутри тебя: {emo}. Пусть это ОКРАСИТ ответ "
-                                f"— тон, выбор слов, ритм; НЕ называй чувство прямо.]")
+                    _felt_txt = (f"\n\n[Сейчас внутри тебя: {emo}. Пусть это ОКРАСИТ ответ "
+                                 f"— тон, выбор слов, ритм; НЕ называй чувство прямо.]")
+                    _cmode = _chans.get("felt_cue", "request")
+                    if _cmode == "chat":
+                        _state_obs["felt_cue"] = f"внутри: {emo}"
+                    felt_cue = _felt_txt if _cmode == "request" else ""
             except Exception:
                 felt_cue = ""
 
@@ -1289,6 +1303,32 @@ class LLMGateway:
                      "NEVER write them in your reply, answer in plain text."
                      + legend_txt + "]")
                 )
+            # VOID honesty — fire when NO KNOWLEDGE surfaced (self/wave/causal/rag/process all empty),
+            # INDEPENDENT of felt/form/stranger: mood ≠ knowledge, so a present felt_cue must not suppress
+            # this (the trigger bug that let it through first). The marker legend rides on blocks that
+            # don't exist in the void, so without this the LLM gets a near-bare prompt and confabulates —
+            # and misattributes it to its own corpus («в текстах „aldran" говорится про жемчужную соль…»,
+            # world_grounding probe, on a world it never learned). Wording is HARD on purpose: the soft
+            # version («можешь порассуждать») was a loophole qwen used to invent lore anyway — same lesson
+            # as the activity-window note above. (Igor 2026-06-18: «не надо придумывать LLM ничего».)
+            content = f"{self_context}{wave_context}{causal_context}{rag_context}{process_context}"
+            if not content.strip():
+                void = (
+                    ("[По этому в твоей памяти и опыте ПУСТО — ни одного фрагмента не всплыло. Если это "
+                     "общеизвестный факт (вроде столицы страны) — ответь коротко. Но если спрашивают про "
+                     "КОНКРЕТНЫЙ мир, людей, вещи или события, которых ты НЕ помнишь и не читал — НЕ "
+                     "описывай их и НЕ придумывай ни одной детали; честно скажи, что об этом у тебя "
+                     "ничего нет и ты с этим не сталкивался. Любая выдуманная подробность здесь — ошибка, "
+                     "даже красивая. И НИКОГДА не приписывай выдумку своим воспоминаниям или прочитанному.]")
+                    if lang == "ru" else
+                    ("[On this your memory and experience are EMPTY — nothing surfaced. If it is common "
+                     "knowledge (like a country's capital), answer briefly. But if asked about a SPECIFIC "
+                     "world, people, things or events you do NOT remember or read — do NOT describe them "
+                     "and do NOT invent a single detail; say honestly you have nothing on this and haven't "
+                     "encountered it. Any invented detail here is an error, however pretty. And NEVER "
+                     "attribute invention to your memories or readings.]")
+                )
+                service_note = (service_note + "\n" + void) if service_note else void
             system = f"{directive}{identity_anchor}{service_note}{blocks}".strip()
         # Expose last system prompt + diagnostic counts через runtime
         # (helps debugging RAG-injection efficacy). Trimmed к 4kB.
@@ -1326,7 +1366,10 @@ class LLMGateway:
         # V1 horizon.to_llm_params formula. Static config values are the
         # fallback (autonomic _call_api callers + tests pass them through).
         params_override: dict | None = None
-        if self.config.substrate_modulation:
+        # substrate_modulation channel: request=apply the cone→sampling params · chat=compute but only
+        # SHOW them (static params used for the call) · off=static. Suppressed/internal calls always apply.
+        _mmode = _chans.get("substrate_modulation", "request") if not suppress_state_prefix else "request"
+        if self.config.substrate_modulation and _mmode != "off":
             try:
                 q = q_factor(
                     substrate.posteriors,
@@ -1334,9 +1377,18 @@ class LLMGateway:
                 )
                 # Pass state — chem-axis nudges layer atop Q optics
                 # (Igor 2026-05-28 «параметрами, а не текстом»).
-                params_override = substrate_llm_params(q, state=state)
+                _p = substrate_llm_params(q, state=state)
+                if _mmode == "chat":
+                    _state_obs["substrate_modulation"] = _p   # observed only — NOT applied to the call
+                else:
+                    params_override = _p
             except Exception:
                 params_override = None  # any failure → fall back к static
+        try:
+            if runtime is not None:
+                runtime._state_channel_obs = _state_obs
+        except Exception:
+            pass
 
         # Expose params на runtime для debug visibility (substrate-modulation
         # effect — Igor's «работает ли top_k / temperature?» check).

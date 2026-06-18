@@ -29,6 +29,14 @@ async function loadConfig() {
     if (sEl && d.surface_state_to_llm !== undefined) {
       sEl.checked = !!d.surface_state_to_llm;
     }
+    if (d.state_channels) {
+      const cm = {felt_cue: 'cfg-chan-felt', form_context: 'cfg-chan-form',
+                  substrate_modulation: 'cfg-chan-mod'};
+      for (const k in cm) {
+        const el = document.getElementById(cm[k]);
+        if (el && d.state_channels[k]) el.value = d.state_channels[k];
+      }
+    }
     const lEl = document.getElementById('cfg-learning-mode');
     if (lEl && d.learning_mode !== undefined) {
       lEl.checked = !!d.learning_mode;
@@ -197,6 +205,23 @@ if (_cfgSurfaceState) {
     } catch (e) { console.error(e); }
   });
 }
+
+// State→LLM per-channel routing (request/chat/off) — substrate.state_channels. «chat»/«off» keep the
+// channel out of the LLM call; «chat» also surfaces its would-be value in the reply for observation.
+function _postStateChannels() {
+  const cm = {felt_cue: 'cfg-chan-felt', form_context: 'cfg-chan-form',
+              substrate_modulation: 'cfg-chan-mod'};
+  const sc = {};
+  for (const k in cm) { const el = document.getElementById(cm[k]); if (el) sc[k] = el.value; }
+  return fetch('/api/config', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({state_channels: sc}),
+  }).catch(e => console.error(e));
+}
+['cfg-chan-felt', 'cfg-chan-form', 'cfg-chan-mod'].forEach(id => {
+  const el = document.getElementById(id);
+  if (el) el.addEventListener('change', _postStateChannels);
+});
 
 // Learning-mode toggle — tonic user intent that bypasses the S1 form gate, so
 // unfamiliar input is engaged deeply (rewarded + escalated + encoded) instead of

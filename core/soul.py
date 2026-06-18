@@ -29,6 +29,28 @@ from .suppression_posterior import CLT_MIN_EVIDENCE, SuppressionPosterior
 from .timewaves import TimeWaves
 from .wave_observer import WaveObserver
 
+# Per-channel routing of substrate-state → the LLM (Igor 2026-06-18). Each channel ∈ STATE_CHANNEL_MODES:
+#   «request» — used in the LLM call (felt_cue/form_context as prompt text, substrate_modulation as
+#               sampling params). The default — current behaviour.
+#   «chat»    — NOT sent to the LLM; the would-be value is surfaced in the reply for OBSERVATION (the
+#               «state via optics, not text» principle made visible — watch what state WOULD inject).
+#   «off»     — neither sent nor shown.
+STATE_CHANNEL_MODES = ("request", "chat", "off")
+_DEFAULT_STATE_CHANNELS = {
+    "felt_cue": "request", "form_context": "request", "substrate_modulation": "request",
+}
+
+
+def _clean_state_channels(raw) -> dict:
+    """Sanitise a persisted/posted state_channels dict → known keys + valid modes (unknown → default)."""
+    out = dict(_DEFAULT_STATE_CHANNELS)
+    if isinstance(raw, dict):
+        for k in out:
+            v = str(raw.get(k, out[k])).strip().lower()
+            if v in STATE_CHANNEL_MODES:
+                out[k] = v
+    return out
+
 
 SOUL_VERSION = "0.10"  # bumped — self-signature (lifetime invariant self) added
 
@@ -145,6 +167,9 @@ class Substrate:
     # Igor 2026-05-28: «может ему не говорить вообще о состоянии, а только
     # управлять параметрами».
     surface_state_to_llm: bool = False
+    # Per-channel state→LLM routing (request / chat / off) — see _DEFAULT_STATE_CHANNELS above.
+    # Default all «request» = current behaviour. Lets the optics-vs-text principle be dialed + watched.
+    state_channels: dict = field(default_factory=lambda: dict(_DEFAULT_STATE_CHANNELS))
     # ── Identity — the substrate's STABLE self-knowledge (who it is, not how it
     # behaves). `name` is what it answers to; `self_concept` is the one-line nature.
     # This is NOT the deleted role-frame / state-narration (prompt-hygiene a779952 cut
@@ -234,6 +259,7 @@ class Substrate:
             "self_signature_n": float(self.self_signature_n),
             "assertiveness": self.assertiveness,
             "surface_state_to_llm": self.surface_state_to_llm,
+            "state_channels": dict(self.state_channels),
             "name": self.name,
             "self_concept": self.self_concept,
         }
@@ -277,6 +303,7 @@ class Substrate:
             self_signature_n=float(d.get("self_signature_n", 0.0)),
             assertiveness=float(d.get("assertiveness", 0.5)),
             surface_state_to_llm=bool(d.get("surface_state_to_llm", False)),
+            state_channels=_clean_state_channels(d.get("state_channels")),
             # Additive-optional (no SOUL_VERSION bump) — pre-identity bundles load with
             # the defaults, so an existing corpus stays loadable.
             name=str(d.get("name") or "baddle"),
