@@ -300,6 +300,13 @@ so that a *behavioral* measurement — not an inspection of the knobs — could 
   collapses and re-forms, and the long-term cortical weights do *not* change during that
   reset. *Refuted if* the order parameter is insensitive to surprise, or if a reset perturbs
   stored weights.
+- **Causality lives in the wave neocortex, not the cortex.** `belief_core` (oscillatory attractor
+  memory: planted attractors + asymmetric transitions) separates a causal-link VIOLATION from a learned
+  step (a violation surprises more) and raises a question at a GAP in the causal neighbourhood (no cause
+  → «почему», no effect → «к чему»). *Refuted if* belief_core fails to separate violation from learned
+  under averaging — the very failure we caught trying to carry causality in the CORTEX
+  (`cross_time_surprise`): a global field can't encode specific causality, just as a specific sound
+  turned out hippocampal, not cortical.
 - **Tone is situational; voice is cumulative.** The sampling temperature (precision ×
   coherence) does not monotonically harden over a lifetime — it stays labile ("stay
   foolish") — while recall-grounding rises monotonically as memory fills ("baddle, not the

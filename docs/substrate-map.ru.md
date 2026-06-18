@@ -143,8 +143,9 @@ UI-поверхности (по § «Карта поверхностей суб�
 |---|---|---|
 | **Субстрат** (S1) | chem · aux · body · posteriors · felt · self_signature · locus_coeruleus · wave_observer · timewaves · phase_dynamics · energy | `core/soul.py` + `core/main_loop.py` |
 | **phase_memory** | фазо-связанные текстовые снимки (гиппокамп) | `core/phase_memory.py` |
-| **graph** | семантические узлы + рёбра (неокортекс) | `memory/graph.py` |
-| **cortical_resonator** | STDP-веса (кора) | `core/cortical_resonator.py` |
+| **graph** | семантические узлы + рёбра (неокортекс, символьная форма) | `memory/graph.py` |
+| **belief_core** | causal-аттракторы + переходы (неокортекс, ВОЛНОВАЯ форма; RAM-окно из графа + резидент self) | `core/belief_core.py` |
+| **cortical_resonator** | STDP-веса (кора, ГЛОБАЛЬНОЕ поле) | `core/cortical_resonator.py` |
 | **action_log** | последовательность эпизодов субстрата (Марков) | `core/action_log.py` |
 | **event-log** | каждое эмитнутое событие — ЕДИНСТВЕННОЕ хранилище (живая SSE-шина + запрашиваемая история): `_emitted_events` | `api/runtime.py` `_emit_event` |
 

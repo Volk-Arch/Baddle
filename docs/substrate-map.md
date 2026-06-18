@@ -149,8 +149,9 @@ Few CORE stores hold truth; everything else READS or derives. One direction:
 |---|---|---|
 | **Substrate** (S1) | chem · aux · body · posteriors · felt · self_signature · locus_coeruleus · wave_observer · timewaves · phase_dynamics · energy | `core/soul.py` + `core/main_loop.py` |
 | **phase_memory** | phase-bound text snapshots (hippocampus) | `core/phase_memory.py` |
-| **graph** | semantic nodes + edges (neocortex) | `memory/graph.py` |
-| **cortical_resonator** | STDP weights (cortex) | `core/cortical_resonator.py` |
+| **graph** | semantic nodes + edges (neocortex, SYMBOLIC form) | `memory/graph.py` |
+| **belief_core** | causal attractors + transitions (neocortex, WAVE form; RAM window from graph + resident self) | `core/belief_core.py` |
+| **cortical_resonator** | STDP weights (cortex, GLOBAL field) | `core/cortical_resonator.py` |
 | **action_log** | substrate episode sequence (Markov) | `core/action_log.py` |
 | **event-log** | every emitted event — the ONE store (live SSE bus + queryable history): `_emitted_events` | `api/runtime.py` `_emit_event` |
 
