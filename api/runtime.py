@@ -1314,17 +1314,51 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                     # dissonance is the only kind reaching here; the old per-kind
                     # urgency table (0.8) vs 0.75 gate was always-true bookkeeping
                     # left over from the dispatcher. Cooldown above is the real gate.
+                    #
+                    # CROSS-SPACE RING (Igor 2026-06-18, step 1): a GLOBAL dissonance (cortical coherence
+                    # collapse) first asks the substrate's OWN causal model — what in the causal neighbourhood
+                    # of the current thought explains it (belief_core, backward). If the wave KNOWS the cause,
+                    # re-enter it («понял, из-за чего сбился») — no LLM. Only when the wave can't complete the
+                    # cause do we go to the external oracle (scout). Вес к S1: cortical→causal ring, oracle last.
+                    resolved = False
                     try:
-                        nid = scout_fn(
-                            self.graph, self.text_encoder, self.llm_gateway,
-                            self.substrate, self.loop.state,
-                        )
-                        if nid is not None:
-                            self._last_wave_probe_ts = self.loop.ts
-                            n = self.graph.get_node(nid)
-                            if n is not None:
-                                n.extras["trigger"] = "wave_dissonance"
-                                n.extras["trigger_ts"] = self.loop.ts
+                        import numpy as _np2
+                        bc = getattr(self.substrate, "belief_core", None)
+                        topic = getattr(self, "_thread_emb", None)
+                        if topic is None:
+                            _recent = [n for n in self.graph.nodes
+                                       if n.scope == "graph" and n.embedding
+                                       and n.type in ("user_message", "thought", "scout_seed")]
+                            topic = _recent[-1].embedding if _recent else None
+                        if bc is not None and topic is not None:
+                            from process.open_question import _load_belief_window
+                            _emb = _np2.asarray(topic, dtype=float)
+                            _load_belief_window(self, _emb)
+                            if bc.n_nodes >= 2:
+                                comp = bc.causal_completion_embed(_emb)
+                                if comp.get("cause"):
+                                    cnode = self.graph.get_node(int(comp["cause"][0]))
+                                    if cnode is not None:
+                                        self._ingest_autonomic_to_wave(
+                                            [int(cnode.id)], source="causal_resolve")
+                                        self._emit_event("causal_resolve", {
+                                            "cause_node_id": int(cnode.id), "trigger": "dissonance"})
+                                        self._last_wave_probe_ts = self.loop.ts
+                                        resolved = True
+                    except Exception:
+                        pass
+                    try:
+                        if not resolved:                     # wave didn't know the cause → external oracle
+                            nid = scout_fn(
+                                self.graph, self.text_encoder, self.llm_gateway,
+                                self.substrate, self.loop.state,
+                            )
+                            if nid is not None:
+                                self._last_wave_probe_ts = self.loop.ts
+                                n = self.graph.get_node(nid)
+                                if n is not None:
+                                    n.extras["trigger"] = "wave_dissonance"
+                                    n.extras["trigger_ts"] = self.loop.ts
                     except Exception:
                         pass
 

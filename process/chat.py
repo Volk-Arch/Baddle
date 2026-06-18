@@ -278,6 +278,34 @@ def wave_walk(
         sin_b = (1 - body_blend) * _np.sin(cursor_phases) + body_blend * _np.sin(chosen_phases)
         cursor_phases = _np.arctan2(sin_b, cos_b) % (2 * _np.pi)
 
+    # CAUSAL extension (cross-space ring, step 2): the walk so far traversed FELT/semantic resonance
+    # (phase_memory); now let belief_core carry it ONE causal step — predict the EFFECT of the last
+    # fragment and append it («…и из этого следует…»), so the directed walk crosses into the causal space
+    # too. Silent when the wave has no learned effect. The walk now spans felt + causal, not one space.
+    try:
+        if chain:
+            bc = getattr(rt.substrate, "belief_core", None)
+            last_text = chain[-1].get("text", "")
+            if bc is not None and last_text:
+                _cemb = _np.asarray(rt.text_encoder.encode(last_text), dtype=float)
+                from process.open_question import _load_belief_window
+                _load_belief_window(rt, _cemb)
+                if bc.n_nodes >= 2:
+                    _nxt, _ov = bc.predict(bc._project(_cemb))
+                    if _nxt is not None and float(_ov) > 0.5:
+                        _eff = rt.graph.get_node(int(_nxt))
+                        if (_eff and _eff.text
+                                and not any(c.get("text", "")[:60] == _eff.text[:60] for c in chain)):
+                            chain.append({
+                                "text": _eff.text[:200],
+                                "phases": [],
+                                "similarity": round(float(_ov), 3),
+                                "age_seconds": 0.0,
+                                "source": "causal",
+                            })
+    except Exception:
+        pass
+
     # Side-effect: expose chain snap refs за dialog RPE LTP/LTD next turn.
     rt._last_chain_snap_refs = chain_snap_refs
 
