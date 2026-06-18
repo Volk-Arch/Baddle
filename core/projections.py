@@ -580,25 +580,6 @@ _LLM_FREQ_PENALTY_MAX = 0.6   # wide cone rotates the beam — anti-recursion/ta
 _LLM_PRES_PENALTY_MAX = 0.6   # wide cone explores new tokens (paradigm rotation)
 
 
-def substrate_n_variants(q_factor_value: float, base: int = 3) -> int:
-    """Substrate-modulated branching factor для lateral generation
-    (think / elaborate).
-
-    Per external LLM proposal: «N_variants = base + k · entropy». Entropy
-    proxy = `1 - q_factor` (low Q = wide cone = more variation worth
-    exploring). High Q (sharp focus) → fewer, more focused variants.
-
-    Returns int ∈ `[max(1, base-1), base+2]` — substrate's «mood» adds
-    ±1 typically. Bounded for sane safety. Used in `think` / `elaborate`
-    when caller passes `n=None`.
-    """
-    q = max(0.0, min(1.0, float(q_factor_value)))
-    entropy = 1.0 - q
-    # base + 2·(entropy - 0.5) = base ± 1 across [0, 1] entropy range
-    n = round(base + 2.0 * (entropy - 0.5))
-    return max(max(1, base - 1), min(base + 2, n))
-
-
 def substrate_pump_depth(plasticity_confidence: float, base: int = 15) -> int:
     """Substrate-modulated pump iteration cap (base depth before adaptive
     plateau cuts short).

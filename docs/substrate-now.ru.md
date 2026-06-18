@@ -282,9 +282,11 @@ Q = mean(posterior_confidence по банку) × когерентность т�
 1. **LLM sampling** — `substrate_llm_params(q_factor)` возвращает `{temperature, top_p}`.
    Острый Q → точный сэмплинг; размытый Q → разведочный.
 
-2. **LLM ветвление** — `substrate_n_variants(q_factor, base)` возвращает int. Широкий
-   конус → больше вариантов стоит исследовать; острый фокус → меньше. Используется
-   `think`, `elaborate` когда `n=None`.
+2. **LLM ветвление — ЭМЕРДЖЕНТНО, не число.** Латеральная генерация (`think`/`elaborate`)
+   идёт по одной ассоциации за раз и СТОП на первом near-дубле (`thought_tools.
+   _generate_until_dup`): глубина эмерджирует (столько разных углов, сколько есть), без
+   фиксированного числа вариантов. (Старый конус→`substrate_n_variants(q)` отправлен в
+   отставку — fixed-n плодил near-дубли by construction.)
 
 3. **LLM-кап итераций** — `substrate_pump_depth(plasticity_conf, base)` возвращает int.
    Высокая пластичность → глубже pump; низкая → короче. Используется `pump_node` когда

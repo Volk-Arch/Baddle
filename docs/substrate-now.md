@@ -293,9 +293,11 @@ all formulas):
    `{temperature, top_p}`. Sharp Q → precise sampling; blurry Q →
    exploratory.
 
-2. **LLM branching** — `substrate_n_variants(q_factor, base)` returns
-   int. Wide cone → more variants worth exploring; sharp focus → fewer.
-   Used by `think`, `elaborate` when `n=None`.
+2. **LLM branching — EMERGENT, not a count.** Lateral generation (`think`/`elaborate`)
+   runs one association at a time and STOPS on the first near-duplicate (`thought_tools.
+   _generate_until_dup`): depth emerges (as many distinct angles as exist), no fixed
+   variant number. (The old cone→`substrate_n_variants(q)` branching factor is retired —
+   a fixed-n produced near-dups by construction.)
 
 3. **LLM iteration cap** — `substrate_pump_depth(plasticity_conf, base)`
    returns int. High plasticity → deeper pump; low → shorter. Used
