@@ -199,6 +199,15 @@ def scout(
                     "novelty": round(novelty, 3),
                 },
             )
+            # Link the scouted thought to its seed by `followed_by` — scouting GROWS the causal
+            # world-model (belief_core), not just isolated nodes: «эта мысль возникла из той» is a lived
+            # transition the wave can later COMPLETE over. So exploration feeds the substrate's OWN causal
+            # net (вес к S1) — the more it scouts, the richer its causal structure, the less it needs the
+            # external oracle on the same ground.
+            try:
+                graph.add_edge(seed.id, nid, "followed_by")
+            except Exception:
+                pass
             # Prompt inspector — the scout card's «промпт» button.
             llm_gateway.map_prompt_to_node(nid)
             return nid

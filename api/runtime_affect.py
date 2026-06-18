@@ -147,8 +147,28 @@ class AffectMixin:
             # → «выгорание» from mere wandering). ~⅓ of lived = «the echo, not the
             # event»; the felt-update decay then settles it to a gentle equilibrium.
             self.loop._pending_felt_valence = _DAYDREAM_AFFECT_GAIN * float(val)
-        # ── semantic channel ──
+        # ── semantic / causal channel ──
         text = emission.get("text") or ""
         if text:
-            ph = self._cortical_text_adapter.encode(text)
+            drift_text = text
+            # CAUSAL wander (belief_core world-model): the surfaced thought PREDICTS its effect, and the
+            # walk drifts toward what FOLLOWS from it («раз эта мысль — то к этой») — reasoning ALONG the
+            # causal chain, not only associating by feeling/meaning. Falls back to the thought itself when
+            # the wave has no learned effect (plain semantic re-hear). A DMN that reasons, not just drifts.
+            try:
+                bc = getattr(self.substrate, "belief_core", None)
+                if bc is not None:
+                    import numpy as _np
+                    emb = _np.asarray(self.text_encoder.encode(text), dtype=float)
+                    from process.open_question import _load_belief_window
+                    _load_belief_window(self, emb)
+                    if bc.n_nodes >= 2:
+                        nxt, ov = bc.predict(bc._project(emb))
+                        if nxt is not None and float(ov) > 0.5:
+                            eff = self.graph.get_node(int(nxt))
+                            if eff and eff.text:
+                                drift_text = eff.text     # follow the causal chain to the effect
+            except Exception:
+                pass
+            ph = self._cortical_text_adapter.encode(drift_text)
             self._set_cortical_input_slot(*self.CORTICAL_PHONEMIC_SLOTS, ph)
