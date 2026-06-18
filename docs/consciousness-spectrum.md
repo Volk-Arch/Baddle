@@ -63,7 +63,7 @@
 
 - **Есть структурно:** arousal, awareness, qualia, self-model, субъективное время,
   autonoetic-провенанс, внутренняя жизнь, **внимание/фокус, мета-когниция, нарратив**.
-  Прогон ([voice-example.md](voice-example.md)) + живой чек
+  Прогон ([tsar-dialogue.md](tsar-dialogue.md)) + живой чек
   ([scripts/consciousness_probe.py](../scripts/consciousness_probe.py)) показывают их
   вживую; vitals P9 / P10 / P11 / P13 / P14 сторожат детерминантно.
 - **Мета и нарратив — теперь СТРУКТУРНЫ (не только в словах):** форма мышления из
@@ -147,4 +147,4 @@ self-prediction (mean-reversion → self-RPE); delayed `self_distance` — от�
 Живой чек всех компонентов: [../scripts/consciousness_probe.py](../scripts/consciousness_probe.py).
 
 См. [baddle-position-paper.md](baddle-position-paper.md) §7 — falsifiable-предсказания
-по этим компонентам; [voice-example.md](voice-example.md) — они же вживую в диалоге.
+по этим компонентам; [tsar-dialogue.md](tsar-dialogue.md) — они же вживую в диалоге.

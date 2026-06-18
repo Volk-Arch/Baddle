@@ -50,4 +50,4 @@ resident-маркер узлов (self-beliefs не свопятся, рабоч
 не заполнять. НЕ сделано.
 
 ### 5. dialogue_regression — чистый прогон (Part 2 общение)
-Получить чистый прогон (scout/voice больше не штормят) → расширить `voice-example.md` baseline (Part 2).
+Получить чистый прогон (scout/voice больше не штормят) → расширить `tsar-dialogue.md` baseline (Part 2).
