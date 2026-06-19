@@ -166,7 +166,7 @@ def _load_belief_window(rt, query_emb, k: int = 64) -> None:
             return (node is not None and node.embedding
                     and float(getattr(node, "confidence", 0.5)) >= 0.4)
         hits = g.retrieve_similar(query_emb, top_k=k, min_similarity=0.3, scope="graph",
-                                  exclude_types={"baddle_response", "wave_response"})
+                                  exclude_types={"baddle_response", "wave_response", "open_question"})
         loaded = set()
         for nid, _sim in hits:
             node = g.get_node(nid)
@@ -328,9 +328,78 @@ def _scout_on_gap(rt, node, lang: str = "ru"):
             rt._emit_event("question_scout", {"gap_node_id": int(node.id), "node_id": int(nid)})
         except Exception:
             pass
+        # Did the oracle GROW the missing causal side? scout linked its seed by `followed_by`
+        # (process/scout), so re-completing the gap now tells whether the chain closed.
+        _resolve_or_retire_gap(rt, node)
         return nid
     except Exception:
         return None
+
+
+def _resolve_or_retire_gap(rt, node) -> None:
+    """After a scout probe at rest: did it FILL the missing causal side? Re-load the window
+    and re-run `causal_completion` on the gap — the SAME metric that bore the gap now buries
+    it. The missing side is filled → close(resolved=True): the oracle knew, DA reward. Note
+    we re-check the side that was ACTUALLY missing (gap_kind), not topic-resonance — scout is
+    biased toward the gap so it always echoes the topic; only a filled causal side is a real
+    close, not «a thought on the subject».
+
+    Still missing after MAX_ASKS probes → the oracle has NO knowledge here («у учителя нет
+    знаний», Igor) → retire to DORMANT (retire_dormant): stop draining scout, no felt sting.
+    Best-effort."""
+    try:
+        import numpy as _np
+        bc = getattr(rt.substrate, "belief_core", None)
+        ex = getattr(node, "extras", {}) or {}
+        emb = getattr(node, "embedding", None)
+        if bc is not None and emb is not None:
+            _load_belief_window(rt, _np.asarray(emb, dtype=float))
+            if bc.n_nodes >= 2:
+                comp = bc.causal_completion_embed(_np.asarray(emb, dtype=float))
+                cause_ok = comp.get("cause") is not None
+                effect_ok = comp.get("effect") is not None
+                gap_kind = str(ex.get("gap_kind", ""))
+                filled = (cause_ok if gap_kind == "почему"
+                          else effect_ok if gap_kind == "к чему"
+                          else (cause_ok and effect_ok))   # legacy/flow: both sides present
+                if filled:
+                    close_question(rt, node.id, resolved=True, resolution=1.0)
+                    return
+        tries = int(ex.get("scout_tries", 0)) + 1
+        ex["scout_tries"] = tries
+        node.extras = ex
+        if tries >= MAX_ASKS:
+            retire_dormant(rt, node.id)
+    except Exception:
+        pass
+
+
+def retire_dormant(rt, qid: int) -> None:
+    """«Нет знаний у учителя» — repeated scouts couldn't fill the missing causal side, so the
+    gap is unanswerable FOR NOW. SETTLE the loop — grow BOTH α and β so its Beta variance
+    collapses (examined, no lean): the Zeigarnik pull drops → it stops surfacing → the scout
+    drain ends. But WITHOUT the «отпустил» sting — NO `_curiosity_unmet` (no DA dip, no felt
+    dip): an unknowable gap mustn't hurt the mood (Igor: «не должно влиять на самочувствие»).
+    The node stays embedded with status 'dormant', so if the topic later returns WITH the
+    knowledge it can resurface («может в дальнейшем иногда всплывать»). Best-effort."""
+    node = rt.graph.get_node(qid)
+    if node is None:
+        return
+    ex = getattr(node, "extras", {}) or {}
+    ex["status"] = "dormant"
+    try:
+        from process.goals import LOOP_CLOSE_STRENGTH
+        # settle BOTH sides → variance collapses → no frontier pull (no reward, no punishment)
+        node.alpha = float(getattr(node, "alpha", 1.0)) + LOOP_CLOSE_STRENGTH
+        node.beta = float(getattr(node, "beta", 1.0)) + LOOP_CLOSE_STRENGTH
+        node.confidence = round(node.alpha / (node.alpha + node.beta), 3)
+    except Exception:
+        pass
+    node.extras = ex
+    try:
+        rt._emit_event("gap_dormant", {"node_id": int(qid)})
+    except Exception:
+        pass
 
 
 def maybe_voice_question(rt, lang: str = "ru"):

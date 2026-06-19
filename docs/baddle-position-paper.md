@@ -307,6 +307,15 @@ so that a *behavioral* measurement — not an inspection of the knobs — could 
   under averaging — the very failure we caught trying to carry causality in the CORTEX
   (`cross_time_surprise`): a global field can't encode specific causality, just as a specific sound
   turned out hippocampal, not cortical.
+- **The substrate teaches itself at rest, and the search converges.** At rest the daydream drift
+  reaches a causally-incomplete node, raises its OWN gap (no user present), and a gap-pointed scout
+  closes it — so the graph grows from the drift, not only from input ("weight to S1"). The loop
+  CONVERGES because a gap is born of EXPERIENCE, not of the substrate's own guesses: a scout's answer
+  is a leaf, and were leaves themselves to spawn gaps the frontier would run outward forever (endless
+  oracle calls). An unanswerable gap (the oracle has no knowledge) goes DORMANT — it stops draining the
+  oracle without a mood cost, and closes itself if the knowledge later arrives. *Refuted if* new
+  self-gaps per rest-round do not fall toward zero on a fixed lived corpus, or if a dormant gap keeps
+  re-scouting (no convergence).
 - **Tone is situational; voice is cumulative.** The sampling temperature (precision ×
   coherence) does not monotonically harden over a lifetime — it stays labile ("stay
   foolish") — while recall-grounding rises monotonically as memory fills ("baddle, not the

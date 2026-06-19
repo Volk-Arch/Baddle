@@ -19,6 +19,25 @@ from __future__ import annotations
 # away). «The echo, not the event.»
 _DAYDREAM_AFFECT_GAIN = 0.35
 
+# Self-learning-at-rest — when the drift wanders onto a causally INCOMPLETE node it
+# notes its OWN gap (planning/self-learning-loop.md). Energy is the biological brake:
+# an exhausted substrate doesn't open new loops, and since each gap later spends a
+# scout (energy cost), gaps deplete energy → fewer gaps = an anti-storm feedback loop.
+# Energy is a RESOURCE (0..1), not a distribution, so this is an honest resource floor,
+# not a magic distance cutoff — «ниже половины сил не берёшь новых обязательств».
+_SELF_GAP_ENERGY_FLOOR = 0.5   # below half-rested → too spent to open a new open loop
+_SELF_GAP_ENERGY_COST = 0.01   # opening a self-loop costs like forming an intention (self_goal)
+_SELF_GAP_DEDUP_COS = 0.7      # a question (open OR dormant) this close already covers the topic →
+#                              # don't scatter a near-duplicate (converge, not loop on one node)
+_SELF_GAP_SOURCE_COS = 0.5     # trust the nearest node as the drift's «source» only above this
+# The substrate's OWN thoughts — a self-gap born on one of these would make each scout answer (a
+# leaf scout_seed) a fresh gap → the frontier runs away outward → scout never converges. A gap is
+# about EXPERIENCE (cheap links to reality = the material for gaps), not the substrate interrogating
+# its own guesses; the lived net is finite, so the frontier converges (Igor 2026-06-19).
+_SELF_GENERATED_TYPES = frozenset({
+    "scout_seed", "pump_thought", "hypothesis", "raw_idea", "meta_reflection",
+    "wave_response", "baddle_response", "open_question"})
+
 
 class AffectMixin:
     def _state_phase_signature(self) -> "np.ndarray":
@@ -168,7 +187,125 @@ class AffectMixin:
                             eff = self.graph.get_node(int(nxt))
                             if eff and eff.text:
                                 drift_text = eff.text     # follow the causal chain to the effect
+                        # SELF-LEARNING-AT-REST: the drift reached a node whose causal
+                        # neighbourhood is INCOMPLETE (one side missing) → the substrate
+                        # found its OWN gap, no user needed. The window is already loaded;
+                        # the existing surface→scout→ingest→REM chain closes it from here.
+                        self._maybe_self_gap(emb, text)
             except Exception:
                 pass
             ph = self._cortical_text_adapter.encode(drift_text)
             self._set_cortical_input_slot(*self.CORTICAL_PHONEMIC_SLOTS, ph)
+
+    def _maybe_self_gap(self, emb, text: str) -> None:
+        """Self-learning-at-rest (planning/self-learning-loop.md). The daydream drift
+        landed on a node whose causal neighbourhood is INCOMPLETE — `causal_completion`
+        finds a gap on EXACTLY one side (cause XOR effect) → the substrate found its OWN
+        gap and stores it as an open loop, so the graph grows from the drift, not only from
+        user input. This is `_input_breaks_consistency` (process/open_question) applied to a
+        node the drift WANDERED onto instead of a user utterance — the existing
+        surface→scout→ingest→REM chain closes it.
+
+        Three biological brakes keep it honest (Igor: «биологическая честность»):
+          · ENERGY — an exhausted substrate doesn't open new loops (resource floor); paying
+            the cost makes gaps self-limiting (scout spends energy → fewer gaps = anti-storm);
+          · SHARP edge — fire only on a CRISP «знаю одну сторону, явно не знаю другую», an
+            outlier-high over the substrate's own edge-sharpness (mean+kσ, not a magic floor);
+          · LEARNABLE form — a readable shape, not alien key-mash (#5 оторванность, not a gap).
+        The belief window is ALREADY loaded by the caller (_daydream_drift)."""
+        import numpy as _np
+        bc = getattr(self.substrate, "belief_core", None)
+        if bc is None or bc.n_nodes < 2:
+            return
+        # ── energy brake — exhausted → don't open new loops ──
+        if float(getattr(self.substrate, "energy", 1.0)) < _SELF_GAP_ENERGY_FLOOR:
+            return
+        q = _np.asarray(emb, dtype=float)
+        qn = float(_np.linalg.norm(q)) or 1.0
+        # ── ONE graph pass BEFORE the causal logic, carrying the convergence rules (Igor 2026-06-19):
+        # (a) SOURCE-gate — a self-gap is born of EXPERIENCE, not of the substrate's OWN thought; if the
+        #     nearest node is self-generated (a scout leaf / pump / hypothesis), DON'T open a gap — else
+        #     each scout answer becomes a fresh gap and the frontier runs away (scout chases forever);
+        # (b) DEDUP — a question (open OR dormant) this close already covers the topic → don't scatter;
+        # (c) REVIVE — a DORMANT gap whose causal neighbourhood is NOW complete resolved itself
+        #     («о, теперь понятно») → CLOSE it. Knowledge arriving ENDS a gap; we NEVER re-open (that
+        #     would restart the chase and break the convergence). Done first so it fires even when the
+        #     topic has since become causally complete (which would otherwise exit at the gap check). ──
+        best_src, best_cos = None, -1.0
+        for node in self.graph.nodes:
+            ne = getattr(node, "embedding", None)
+            if ne is None:
+                continue
+            cos = float(q @ _np.asarray(ne, dtype=float)) / (qn * (float(_np.linalg.norm(ne)) or 1.0))
+            if getattr(node, "type", "") == "open_question":
+                if cos >= _SELF_GAP_DEDUP_COS:
+                    if (getattr(node, "extras", {}) or {}).get("status") == "dormant":
+                        rev = bc.causal_completion_embed(q)
+                        if rev.get("cause") is not None and rev.get("effect") is not None:
+                            from process.open_question import close_question
+                            close_question(self, int(node.id), resolved=True, resolution=1.0)
+                    return                          # covered (open / still-dormant) → don't duplicate
+                continue
+            if cos > best_cos:
+                best_cos, best_src = cos, node
+        if (best_src is not None and best_cos >= _SELF_GAP_SOURCE_COS
+                and getattr(best_src, "type", "") in _SELF_GENERATED_TYPES):
+            return                                  # drift sits on its OWN thought — not experience
+        # ── causal gap — exactly one side of the neighbourhood missing ──
+        comp = bc.causal_completion_embed(q)
+        cause, effect = comp.get("cause"), comp.get("effect")
+        cause_gap, effect_gap = cause is None, effect is None
+        if cause_gap == effect_gap:
+            return                         # both complete → no gap; both empty → #5 оторванность
+        # ── sharp-edge brake — the KNOWN side's overlap = how confident the present half is;
+        # a sharp edge is an outlier over the running edge-sharpness (substrate-relative) ──
+        present = effect if cause_gap else cause          # (key, overlap) of the known side
+        sharp = float(present[1]) if present else 0.0
+        if not self._edge_sharpness_outlier(sharp):
+            return
+        # ── form brake — readable shape, not noise ──
+        try:
+            if float(self._form_learnability(text)) < 0.5:
+                return
+        except Exception:
+            pass
+        # pay the energy — a loop the substrate will later spend a scout to close
+        self.substrate.energy = max(0.0, float(self.substrate.energy) - _SELF_GAP_ENERGY_COST)
+        from process.open_question import note_gap
+        val = getattr(self.loop, "_pending_felt_valence", None)
+        try:
+            sp = [float(p) for p in self._state_phase_signature()]
+        except Exception:
+            sp = None
+        gap_kind = "почему" if cause_gap else "к чему"   # missing cause → почему; missing effect → к чему
+        qid = note_gap(self, text, valence=(float(val) if val is not None else None),
+                       state_phases=sp, gap_kind=gap_kind)
+        if qid >= 0:
+            node = self.graph.get_node(qid)
+            if node is not None:
+                node.extras["trigger"] = "drift_self_gap"   # provenance: born of drift, not user
+            try:
+                self._emit_event("self_gap", {"node_id": int(qid), "gap_kind": gap_kind})
+            except Exception:
+                pass
+
+    def _edge_sharpness_outlier(self, sharp: float) -> bool:
+        """Is THIS causal edge's sharpness an outlier-high over the running distribution of
+        edge-sharpness the drift has met? Substrate-relative mean+kσ with the same judge-then-
+        absorb EMA as thread-surprise (process/open_question._input_breaks_flow) — no magic
+        floor. Cold/young → absorb a few first (no outlier yet) so it can't fire before it
+        knows its own scale. So a self-gap is born only on a CRISP causal edge, not a vague
+        half-match — the substrate learns where it's confident enough to feel a clean hole."""
+        m = getattr(self, "_edge_sharp_mean", None)
+        if m is None:
+            self._edge_sharp_mean, self._edge_sharp_m2, self._edge_sharp_n = sharp, sharp ** 2, 1
+            return False
+        var = max(0.0, float(self._edge_sharp_m2) - m * m)
+        n = int(getattr(self, "_edge_sharp_n", 1))
+        fa = 0.9                                   # slow EMA — judge against the settled scale, then absorb
+        self._edge_sharp_mean = fa * m + (1.0 - fa) * sharp
+        self._edge_sharp_m2 = fa * float(self._edge_sharp_m2) + (1.0 - fa) * sharp ** 2
+        self._edge_sharp_n = n + 1
+        if n < 3:                                  # still settling — a couple of edges to learn the scale
+            return False
+        return sharp > m + 1.0 * var ** 0.5        # 1σ outlier-high → a clean, confident edge

@@ -141,7 +141,11 @@ class BeliefCore:
         bwd_ov = self._nearest(bwd_theta)[1]
         effect = (fwd_key, fwd_ov) if (fwd_key != here and fwd_ov > bar) else None
         cause = (bwd_key, bwd_ov) if (bwd_key != here and bwd_ov > bar) else None
-        return {"here": here, "cause": cause, "effect": effect}
+        # raw overlaps too (regardless of bar) — the edge SHARPNESS of a gap is the contrast
+        # between the known side and the missing one (present_ov − absent_ov), symmetric in
+        # forward/backward, which the bar-thresholded tuples can't express.
+        return {"here": here, "cause": cause, "effect": effect,
+                "cause_ov": float(bwd_ov), "effect_ov": float(fwd_ov)}
 
     def causal_completion_embed(self, embedding, bar: float = 0.5) -> dict:
         """causal_completion from an embedding (projects to the working-window phase space first)."""
