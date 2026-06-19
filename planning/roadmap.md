@@ -54,11 +54,16 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
   как RU-приближения (`20f25dc`); остаётся: lang-детект реплики (сейчас lang="ru"
   хардкод в process/chat.py), EN-просодия/фонология синтезатора, EN self-corpus.
 
-- [x] **Режимы — сходимость проверена** (2026-06-19) — 8 named_state-режимов сходятся: EMA
-  (`projection_smoothing`, α=0.15) + leaky-integrator hysteresis (`_smoothed_named_state`, commit на NET
-  lead, не на consecutive). Проба `regime_convergence_probe` (PASS): стабильное держится (0 flips),
-  near-tie не дёргается (raw ~79 flips → smoothed 0 — кейс «ближе к фокусу, показывает выгорание»),
-  реальный сдвиг коммитит однократно за ~28 тиков. Чинить нечего.
+- [x] **Режимы — сходимость проверена + починена** (2026-06-19). **S2 thinking-режимы** (исследование/
+  сравнение/дебаты/брейншторм/фокус, `hybrid_think` «пока не сойдётся»): проба `s2_mode_convergence_probe`
+  (live qwen3-8b) поймала, что **vector упирался в max_iter** — узкая single-goal тема генерит near-dup
+  мысли → `_generate_until_dup` мёржит (corroboration растит confidence, узлов НЕ добавляет) → `refinable
+  < CONVERGENCE_MIN_NODES=3` → is_converged заблокирован, confidence ползёт асимптотически под 0.87.
+  ФИКС: «нечего добавить» = сходимость — бесплодные генеративные итерации (think вернул []) копятся в
+  `barren` → `exhausted` (cognitive_engine). Теперь все 5 режимов сходятся (stall/exhausted, 6-8 итер).
+  **Бонус — named_state-режимы** (8 субстратных, EMA + leaky-integrator hysteresis): проба
+  `regime_convergence_probe` (PASS) — стабильное держится, near-tie не дёргается (raw ~79 → smoothed 0),
+  сдвиг коммитит однократно.
 
 - [ ] **Доделки эмерджентного вопроса / каденции** (свёрнуто из удалённого `emergent-question`; реализовано
   в git: open_question, belief_core-причинность, резидентное self-ядро, `_self_estranged`-оторонность).

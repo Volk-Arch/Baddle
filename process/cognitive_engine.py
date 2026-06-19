@@ -82,6 +82,16 @@ STALL_EPSILON = _SATURATION_ALPHA       # ≈ 0.033 — full CLT-step (was /2.0
 STALL_LIMIT = 3
 MIN_HISTORY_FOR_STALL = CONVERGENCE_MIN_NODES * 2  # = 6
 
+# Barren-generative convergence. A `think`/`deepen` that adds NO new node means the substrate
+# LOOPED BACK on every angle it has — `_generate_until_dup` self-terminated on a near-dup, which
+# CORROBORATES (bumps the matched node's Beta) instead of expanding. _BARREN_LIMIT such iters in a
+# row = the thought is as developed as it gets, even when it sits on < CONVERGENCE_MIN_NODES nodes:
+# a NARROW query corroborates a couple of nodes to confidence rather than spawning new ones, so the
+# ≥3-node gate never opens and confidence creeps asymptotically below threshold → ran to max_iter
+# (vector-mode did exactly this, probe s2_mode_convergence). The substrate's own «нечего добавить»
+# IS convergence; the confidence/stall checks still preempt whenever they fire first.
+_BARREN_LIMIT = 2
+
 # Final-synthesis K — top nodes fed back к LLM для compiled answer (V1
 # `force_synthesize_top` default = 7; ours = 2×min_nodes для structural
 # scale parity). Below this size pool degrades naturally — _finalize
@@ -653,7 +663,7 @@ def hybrid_think(
 
     Returns {query, final_text, final_node_id, root_node_id, node_ids,
     iterations, stop_reason, avg_confidence, history, mode}. `stop_reason`
-    ∈ {confidence_converged, stall, budget, max_iter}.
+    ∈ {confidence_converged, stall, exhausted, budget, max_iter}.
     """
     from process.modes import get_mode, seed_thought
 
@@ -673,6 +683,7 @@ def hybrid_think(
     # − ΔEntropy. Substrate's «outcome vector», не scalar final_conf.
     pre_coherence = _snapshot_coherence(runtime)
     pre_entropy = _snapshot_posterior_entropy(runtime)
+    barren = 0   # consecutive generative iters that added nothing new (looped-back → exhausted)
 
     # Mode opening — fixed action sequence перед plateau-driven loop.
     # Tournament's «pairwise» updates options' confidence; dispute's
@@ -728,6 +739,11 @@ def hybrid_think(
             except Exception:
                 pass  # a callback failure must not break the loop
         converged, reason = is_converged(thought, graph)
+        if action in ("think", "deepen"):
+            # generative action: reset on real growth, else count a looped-back (corroborating) iter
+            barren = 0 if info.get("new_node_ids") else barren + 1
+            if not converged and barren >= _BARREN_LIMIT and i >= MIN_HISTORY_FOR_STALL:
+                converged, reason = True, "exhausted"   # nothing new to add → as developed as it gets
         if converged:
             thought.stop_reason = reason
             break
