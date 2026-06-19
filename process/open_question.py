@@ -1,7 +1,7 @@
 """Open question — a GAP the substrate can't close on its own, held as an open loop
 that SURFACES from the wave (not composed by the LLM).
 
-#1 of the emergent-question cluster (planning/emergent-question.md). When the substrate
+#1 of the emergent-question cluster (docs/how-baddle-works.md §3b). When the substrate
 meets something it can't resolve — high novelty + empty recall, bound to the user — that
 unclosed gap is stored as an `open_question` graph node carrying the Zeigarnik charge
 (Beta α=β=1, frontier = MAX variance, exactly like a fresh goal). It is auto-embedded

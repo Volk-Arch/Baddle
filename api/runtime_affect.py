@@ -20,7 +20,7 @@ from __future__ import annotations
 _DAYDREAM_AFFECT_GAIN = 0.35
 
 # Self-learning-at-rest — when the drift wanders onto a causally INCOMPLETE node it
-# notes its OWN gap (planning/self-learning-loop.md). Energy is the biological brake:
+# notes its OWN gap (docs how-baddle-works § «Сны наяву»). Energy is the biological brake:
 # an exhausted substrate doesn't open new loops, and since each gap later spends a
 # scout (energy cost), gaps deplete energy → fewer gaps = an anti-storm feedback loop.
 # Energy is a RESOURCE (0..1), not a distribution, so this is an honest resource floor,
@@ -198,7 +198,7 @@ class AffectMixin:
             self._set_cortical_input_slot(*self.CORTICAL_PHONEMIC_SLOTS, ph)
 
     def _maybe_self_gap(self, emb, text: str) -> None:
-        """Self-learning-at-rest (planning/self-learning-loop.md). The daydream drift
+        """Self-learning-at-rest (docs how-baddle-works § «Сны наяву»). The daydream drift
         landed on a node whose causal neighbourhood is INCOMPLETE — `causal_completion`
         finds a gap on EXACTLY one side (cause XOR effect) → the substrate found its OWN
         gap and stores it as an open loop, so the graph grows from the drift, not only from

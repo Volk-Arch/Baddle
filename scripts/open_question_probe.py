@@ -1,6 +1,6 @@
 """Open-question probe — does a GAP surface from the WAVE (not the LLM)?
 
-#1 core (planning/emergent-question.md). Proves the mechanism before wiring gap-detection
+#1 core (docs/how-baddle-works.md §3b — причинность/вопрос). Proves the mechanism before wiring gap-detection
 into chat or LLM verbalization: an unresolved gap stored as an `open_question` open loop
 (1) auto-embeds, (2) RESONATES back when the topic returns (semantic recall — «всплыло»),
 (3) carries the Zeigarnik charge (max Beta variance, pulling scout's seed), and (4)

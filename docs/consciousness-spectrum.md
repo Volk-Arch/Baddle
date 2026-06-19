@@ -142,8 +142,8 @@ self-prediction (mean-reversion → self-RPE); delayed `self_distance` — от�
   крупный chunk, не литмус-малый. Осознанно отложен.
 
 Лестница само-сравнения (мета ↔ ретроспекция), фокус-ось + петли, форма на hero, проактивный
-голос, внутренний голос — РЕАЛИЗОВАНЫ
-([../planning/meta-consciousness.md](../planning/meta-consciousness.md) закрыт).
+голос, внутренний голос — РЕАЛИЗОВАНЫ (roadmap закрыт 2026-06-14; остаточная полировка —
+`planning/roadmap.md` § UI/полировка сознания).
 Живой чек всех компонентов: [../scripts/consciousness_probe.py](../scripts/consciousness_probe.py).
 
 См. [baddle-position-paper.md](baddle-position-paper.md) §7 — falsifiable-предсказания

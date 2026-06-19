@@ -1,6 +1,6 @@
 """self_learning_probe — самообучение в ПОКОЕ: дрейф находит СВОЙ causal-разрыв и закрывает его.
 
-planning/self-learning-loop.md. The loop pieces all existed; the missing link was that gaps were
+docs/how-baddle-works.md § «Сны наяву». The loop pieces all existed; the missing link was that gaps were
 born ONLY from user input. Now the daydream drift (_daydream_drift → _maybe_self_gap), when it
 wanders onto a node whose causal neighbourhood is INCOMPLETE (one side missing), notes the
 substrate's OWN gap — so the graph grows from the drift, not only from the user. The existing
