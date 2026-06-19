@@ -536,11 +536,14 @@ def _verbalize_open_question(rt, node, lang: str = "ru"):
 
 def voice_fresh_question(rt, qid: int, lang: str = "ru"):
     """Reactive — a gap JUST born from THIS turn's input (maybe_note_gap) is voiced in the SAME reply
-    as «[возник вопрос] …». ⊙ OPEN (next session): the CADENCE is not solved. Right now it voices on
-    every open turn → on the adult that's a flood (flow fires on every topic shift, bypassing the
-    maturation curve). Tried + rejected: DA-wanting peak (DA rises monotonically while questions go
-    unanswered → always fires) and an answer-refractory (ask-one-then-wait → in a monologue baddle
-    asks once and goes silent forever — Igor: not the path). Need a RIGHT emergent rate — see handoff."""
+    as «[возник вопрос] …». CADENCE (measured `cadence_probe`, live api-embedder 2026-06-19): NOT a
+    flood — punctuated, even quiet (young 0/10, adult 1/10 on a real script). The old «flood» worry
+    was on a different embedder; here the maturation curve falls out of the two birth lines themselves:
+    `_input_breaks_flow` (topic-jump) is WEAK on the api-embedder (continuity ~0.72, poor discrimination
+    — an embedder limit, not a bug), so the CAUSAL line (`_input_breaks_consistency`) carries on the
+    adult and a cold substrate stays mostly silent. No rate-gate needed: birth is already sparse.
+    (Rejected dead-ends kept for the record: a DA-wanting peak integrates monotonically → always fires;
+    an answer-refractory goes silent forever in a monologue.)"""
     try:
         if qid is None or int(qid) < 0:
             return None
