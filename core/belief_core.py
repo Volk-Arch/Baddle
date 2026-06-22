@@ -251,6 +251,20 @@ class BeliefCore:
         a, b, _ = best
         return a, b, self.bind(a, b)
 
+    def cycle_completion(self, steps: int = 80) -> float:
+        """How CLOSED the wave cycle is (Habr 962424 — a full cortical cycle → success, a cycle that
+        breaks after ~30° → error/lost focus). Superpose the held portrait and let it SETTLE: does the
+        field lock onto a coherent attractor (the thought собралась, cycle closed) or stay scattered
+        (it fell apart)? Returned ∈ [0,1] as the settled portrait's overlap with its nearest attractor —
+        high = closed/held/успех, low = fraying/lost. Drives an INTERNAL fray (a portrait that won't
+        close осыпается of itself) + a success signal, alongside the external thread-surprise fray."""
+        if not self._nodes:
+            return 0.0
+        portrait, _amp = self.superpose(list(self._nodes.keys()))
+        settled = self._settle(np.asarray(portrait, dtype=float) % TWO_PI, steps)
+        _, overlap = self._nearest(settled)
+        return max(0.0, float(overlap))
+
     @property
     def n_nodes(self) -> int:
         return len(self._nodes)
