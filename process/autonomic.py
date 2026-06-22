@@ -48,25 +48,34 @@ def _action_threshold(rt: "Runtime") -> float:
 # running mean lagged the trend, probe urge_threshold). Per memory `substrate_relative_threshold`.
 _URGE_WINDOW: int = 20
 _URGE_STANDOUT_K: float = 1.0
+# «Движение бодрит» (Habr 1046820) — acting ABOVE one's own activity level lifts mood. The action gate's
+# standout (how far the urge sits above its own mean+kσ bar) IS the boost size: a bigger activity-spike →
+# more positive valence evidence, capped so a big spike lifts rather than jolts. Closes the loop
+# activity→mood→DA(felt_baseline_offset)→urges. The surplus is in URGE units above the bar (not σ-units —
+# a flat idle baseline has σ→0, and «steps above the norm» is the honest measure, not «σ above the norm»).
+_ACTIVITY_BOOST_SCALE: float = 0.5   # positive valence evidence per unit of urge-spike above the bar
+_ACTIVITY_BOOST_CAP: float = 0.4     # cap the spike — a soft lift (≤0.2), the familiar-voice class
 
 
-def _urge_stands_out(rt: "Runtime", top_urge: float) -> bool:
-    """True iff `top_urge` exceeds the substrate's own recent top-urge mean + kσ. Records every
-    tick's top urge (fired or not) so the baseline IS the background. Warms up on the chem-derived
-    _action_threshold until a window of history exists."""
+def _urge_standout(rt: "Runtime", top_urge: float) -> float:
+    """How far `top_urge` EXCEEDS the substrate's own recent top-urge bar (mean+kσ), in urge units —
+    0.0 if it doesn't stand out. Drives BOTH the action gate (fire iff > 0) and the «движение бодрит»
+    boost (the spike size IS the mood-lift size). Records every tick's top urge (fired or not) so the
+    baseline IS the background. Warms up on the chem-derived _action_threshold until a window exists."""
     hist = getattr(rt, "_autonomic_urge_hist", None)
     if hist is None:
         hist = rt._autonomic_urge_hist = []
     if len(hist) >= _URGE_WINDOW:
         import numpy as _np
         arr = _np.asarray(hist[-_URGE_WINDOW:], dtype=float)
-        stands = top_urge > float(arr.mean() + _URGE_STANDOUT_K * arr.std())
+        bar = float(arr.mean()) + _URGE_STANDOUT_K * float(arr.std())
     else:
-        stands = top_urge >= _action_threshold(rt)   # warmup — chem floor until a baseline forms
+        bar = _action_threshold(rt)                  # warmup — chem floor until a baseline forms
+    surplus = max(0.0, top_urge - bar)
     hist.append(float(top_urge))
     if len(hist) > 2 * _URGE_WINDOW:
         hist.pop(0)
-    return stands
+    return surplus
 
 
 @dataclass(frozen=True)
@@ -287,11 +296,19 @@ def run_autonomic(rt: "Runtime") -> None:
 
     eligible.sort(key=lambda kv: -kv[0])
     top_urge, top_drive = eligible[0]
-    if not _urge_stands_out(rt, top_urge):
+    surplus = _urge_standout(rt, top_urge)
+    if surplus <= 0.0:
         return    # top urge doesn't stand out above its own recent baseline — substrate quiet
 
     try:
         top_drive.fire(rt)
+        # «Движение бодрит» (Habr 1046820): acting ABOVE one's own activity level lifts mood — positive
+        # valence evidence graded by the spike size (σ, capped). Closes the loop activity → mood → DA
+        # (felt_baseline_offset lifts gain) → urges → activity; self-limits as the urge mean rises (the bar
+        # climbs → spikes rarer) and energy depletes. Run backwards (too spent to act → mood sags) it is
+        # the down-spiral — behavioural activation, both directions, no schedule.
+        boost = min(surplus, _ACTIVITY_BOOST_CAP) * _ACTIVITY_BOOST_SCALE
+        rt.loop._pending_felt_valence = float(getattr(rt.loop, "_pending_felt_valence", 0.0) or 0.0) + boost
         # Name the winner as the current object of attention (readout — см.
         # Runtime.current_focus). The drive that fired IS what's on the stage.
         import time as _t

@@ -82,9 +82,14 @@ substrate-relative σ схлопывается на ровном треде → 
 урок: [[project_flow_line_wave_migration_20260622]]. `novelty` scout/pump — глубокая вода (familiarity-
 костыль), НЕ трогать без слова. ⊙ предсущ. баг: maturation alien-gate (`_form_learnability(alien)=1.0`).
 
-### ⊙ Из изначального плана (пункт 7) — НЕ сделано
-- **Активность↔mood** (Habr 1046820): двусторонний substrate-relative цикл (превышение СВОЕГО уровня →
-  энергия+настроение). Резонирует с energy/mood + mean±kσ. Не начато.
+### Из изначального плана (пункт 7)
+- ✅ **Активность↔mood** (Habr 1046820) СДЕЛАНО — «движение бодрит»: всплеск автономного действия ВЫШЕ
+  своего уровня (`_urge_standout` = top_urge − свой mean+kσ bar; бывший bool-gate `_urge_stands_out`) даёт
+  positive valence evidence → петля activity→mood→DA (`felt_baseline_offset` поднимает gain) →urges→activity.
+  Двусторонняя (mood→activity уже была через felt→DA→urge), substrate-relative (превышение СВОЕГО уровня),
+  само-лимит (растущий базис гасит boost + энергозатраты) = behavioral activation, обе спирали без расписания.
+  Проба `activity_mood_probe` (A градуирован · B substrate-rel · C петля замыкается · D само-лимит); clinical
+  10/10 + vitals 69/69 целы. boost ≤0.2 (familiar-voice класс). Детали: [[project_flow_line_wave_migration_20260622]] сосед.
 - **Spiral / 2D-волны** (Habr 1049846): rotating waves, topological defects как маркеры attention/событий.
   Чат заключил «1D-Kuramoto несёт 90%, spiral = богатство на потом». Осознанно отложено (как vision).
 - **Реальное радио** ([-] deferred, feeder + проба готовы `a944f67`): live-источник + самообучение из звука.

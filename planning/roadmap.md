@@ -50,11 +50,15 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
   **эмерджентный hold** из присутствия, не флаг (`debc85a`) · **flow-line вопрос → ВОЛНА**: «а это к чему?»
   теперь от ПОРТРЕТА (`_portrait_disruption` = 1−recognize-overlap, общий примитив с fray), embedder thread-EMA
   отмер; absolute bar 0.5 (sound-прецедент — substrate-relative σ схлопывается на ровном треде; recognize-шкала
-  ENCODER-зависима) — `flow_line_probe` char 15/15, api ~7/10 (recognize-шум общий с fray, не flow-дефект).
-  ⊙ ОТКРЫТО (в handoff): **DA НЕ трогаем** — остаётся phasic RPE (`_reward_curiosity`/novelty_da), НЕ награда за
-  «собранность» (это тон, не reward) · аудит: остальное keep (info_gain/clarity/dissonance честны; `novelty`
-  scout/pump — глубокая вода, familiarity-костыль, не трогать без слова) · из плана: активность↔mood (1046820),
-  spiral-волны (1049846) · ⊙ предсущ. баг: maturation alien-gate (`_form_learnability(alien)=1.0`) — отдельно.
+  ENCODER-зависима) — `flow_line_probe` char 15/15, api ~7/10 (recognize-шум общий с fray, не flow-дефект) ·
+  **активность↔mood (1046820)** «движение бодрит»: всплеск автономного действия ВЫШЕ своего уровня
+  (`_urge_standout`, mean+kσ bar) даёт positive valence → петля activity→mood→DA(`felt_baseline_offset`)→urges;
+  substrate-relative + само-лимит (растущий базис гасит boost) + энергозатраты = behavioral activation, обе
+  спирали без расписания (`activity_mood_probe`). ⊙ ОТКРЫТО (в handoff): **DA НЕ трогаем** — остаётся phasic
+  RPE (`_reward_curiosity`/novelty_da), НЕ награда за «собранность» (это тон, не reward) · аудит: остальное
+  keep (info_gain/clarity/dissonance честны; `novelty` scout/pump — глубокая вода, не трогать без слова) ·
+  из плана: spiral-волны (1049846, отложено) · ⊙ предсущ. баги: maturation alien-gate
+  (`_form_learnability(alien)=1.0`) + scout_storm_probe (`scout.maybe_scout` устарел) — отдельно.
 
 - [-] **Реальное радио — поток мира через ухо** (Igor 2026-06-22, отложено). Feeder `process/radio.py`
   (непрерывный поток в `feed_audio`, как mic WS) + проба `radio_probe` ✓ — парадигма ест реальный поток
