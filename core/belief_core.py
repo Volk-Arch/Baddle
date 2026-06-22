@@ -39,6 +39,8 @@ class BeliefCore:
         self._resident_edges: list[tuple[str, str]] = []          # causal edges among residents
         self._R: np.ndarray | None = None                         # embedding→N projection (lazy, by seed)
         self.phases = np.random.default_rng(seed).uniform(0, TWO_PI, self.n)
+        self._hold: dict[str, float] = {}                         # working-memory hold weight per concept
+        self._hold_phases: dict[str, np.ndarray] = {}             # held concept's phases (for re-planting)
 
     # ── embedding projection (the organ is its own adapter: embedding → N phases) ──
     def _project(self, embedding) -> np.ndarray:
@@ -270,6 +272,32 @@ class BeliefCore:
                 za, zb = np.exp(1j * self._nodes[a]), np.exp(1j * self._nodes[b])
                 self.W_asym += np.outer(zb, za.conj()) / self.n
         np.fill_diagonal(self.W_asym, 0)
+
+    def accrete_window(self, items, fray: float = 1.0, decay: float = 0.85, drop: float = 0.2) -> None:
+        """Working-memory accretion (Igor 2026-06-22) — the window is NO LONGER reset per input; it
+        ACCRETES into a held phase PORTRAIT. `items` = (key, phases) currently RESONANT (this input's RAG
+        hits): their hold weight refreshes to 1. Everything else DECAYS (× decay^fray): a coherent
+        continuation (fray≈1) barely frays the portrait, a hard topic-jump (fray>1) осыпает it fast.
+        Concepts whose hold falls below `drop` are FORGOTTEN (drop out → «забыл, о чём говорили»). The
+        surviving held set (+ residents) is re-planted into W. A conversation thus lives as a held
+        portrait that frays when the topic jumps — working memory, not a per-input reset."""
+        f = max(1.0, float(fray))
+        for k in list(self._hold):
+            self._hold[k] *= decay ** f                          # everything decays…
+        for key, phases in items:
+            key = str(key)
+            self._hold_phases[key] = np.asarray(phases, dtype=float) % TWO_PI
+            self._hold[key] = 1.0                                 # …the resonant refresh to full hold
+        for k in [k for k, w in self._hold.items() if w < drop]:
+            self._hold.pop(k, None)                               # forgotten — out of the portrait
+            self._hold_phases.pop(k, None)
+        self.reset()                                             # residents only…
+        for key, phases in self._hold_phases.items():
+            self.plant_node(key, phases)                        # …then re-plant the held portrait
+
+    def held_keys(self) -> list:
+        """Concepts currently held in working memory, by descending hold weight («что держится в уме»)."""
+        return [k for k, _ in sorted(self._hold.items(), key=lambda t: -t[1])]
 
     def set_resident_core(self, node_embeddings: dict, edges: list | None = None) -> None:
         """Pin the self-core — the most-lived beliefs that stay in RAM across context swaps. Re-projected
