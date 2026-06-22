@@ -1403,9 +1403,21 @@ class LLMGateway:
                     substrate.posteriors,
                     body_phases=state.body,
                 )
+                # Cycle-completion (Habr 962424) — the held portrait's collectedness as a SEPARATE
+                # confidence factor (a closed cortical cycle → success → confident tone). Read only from a
+                # rich-enough portrait: with < _CYCLE_MIN_NODES nodes completion is trivially 1.0 (near-
+                # empty, not collectedness) → None keeps tone neutral. The window was already accreted above.
+                _comp = None
+                try:
+                    from process.open_question import _CYCLE_MIN_NODES
+                    _bc = getattr(substrate, "belief_core", None)
+                    if _bc is not None and _bc.n_nodes >= _CYCLE_MIN_NODES:
+                        _comp = _bc.cycle_completion()
+                except Exception:
+                    _comp = None
                 # Pass state — chem-axis nudges layer atop Q optics
                 # (Igor 2026-05-28 «параметрами, а не текстом»).
-                _p = substrate_llm_params(q, state=state)
+                _p = substrate_llm_params(q, state=state, cycle_completion=_comp)
                 if _mmode == "chat":
                     _state_obs["substrate_modulation"] = _p   # observed only — NOT applied to the call
                 else:
