@@ -1,0 +1,91 @@
+# Волновая алгебра + рабочая память + завершённость цикла — handoff
+
+> Большая сессия (Igor 2026-06-22, идеи с выходных + чат с другой ИИ про суперпозицию). «Последний
+> кусочек паззла»: belief_core был фазовым Хопфилдом (аттракторы), не хватало **композиции** концептов
+> и **рабочей памяти** как удерживаемого фазового портрета. Сделано много; контекст кончился — здесь
+> ПОЛНОЕ состояние для следующей сессии.
+
+## СДЕЛАНО (всё с пробами, на ветке todo-32)
+
+### 1. Волновая алгебра — примитивы (`core/belief_core.py`, `03295c2`)
+Концепт уже = фазовый паттерн `ξ` (`_nodes[key]`). Добавлены ОПЕРАЦИИ над ними:
+- `superpose(keys, weights)` — Σ wₖ·e^{iξₖ}: несколько концептов активны разом (интерференция) → (phases, amplitude).
+- `bind(a, b)` — **FHRR** phase binding `ξ_A+ξ_B`: НОВЫЙ концепт, не похож на родителей, ТОЧНО обратим
+  (НЕ spatial circular convolution — та теряет амплитуду на unit-phase; FHRR — канон для фазовых).
+- `unbind(C, b)` = `ξ_C−ξ_B` (точно). `decode(phases)` — какие концепты несёт поле.
+- Проба `superposition_probe` ✓. Литмус: НЕ external composer/turn_on-API (HAVE-algorithm) — примитивы.
+
+### 2. Рабочая память = удерживаемый фазовый ПОРТРЕТ (Igor's big reframe)
+Суперпозиция — это РАБОЧАЯ ПАМЯТЬ, не только покой: вникая в задачу, накладываешь условия → держишь
+ОДИН фазовый портрет ситуации; отвлекли — рассыпается; забыл, о чём говорили (дача⊕заправка⊕курица).
+- `held_portrait()` / `compose()` (`90c8674`, `working_memory_probe`): портрет держит несколько разом;
+  compose = bind ДВУХ самых ДАЛЁКИХ удерживаемых (синтез далёкого; близкое избыточно; causal-пары skip).
+- `accrete_window(items, fray)` (`243cb47`, `portrait_fraying_probe`): окно НЕ сбрасывается — **накапливается**;
+  резонирующие refresh, прочие decay по `fray`; вес < drop → ЗАБЫТ. `held_keys()` = «что держится в уме».
+- **ВПЛЕТЕНО в живой разговор** (`db3184d` → потом волновой fray `423e254`): `_load_belief_window`
+  accretes; проба `live_working_memory_probe` ✓.
+
+### 3. Синтез метафор в дрейфе — «волновой алхимик» (`api/runtime_affect.py`, `c330432`)
+`_maybe_bind_insight` (из `_daydream_drift`): держа портрет, bind две далёкие → метафора-концепт planted
+(выживает если резонирует снова, иначе REM/prune прунит, как scout-листья). Гейт как self-gap (energy/dedup).
+**LLM вербализует** метафору (decode родителей → свежий образ, как scout озвучивает разрыв; узел
+`bind_metaphor`, gated LLM+cooldown; вошло в `debc85a`). Проба `bind_insight_probe` ✓ (offline = фазовая
+метафора; вербализация на LLM). VERTICAL self-learning (синтез ≠ горизонтальная ассоциация).
+
+### 4. Завершённость цикла (Habr 962424) — `belief_core.cycle_completion` (`d35b965`/`fdb4c47`)
+962424: замкнутый цикл коры → успех, распавшийся (~30°) → потеря фокуса. `cycle_completion()` = superpose
+портрет → settle → overlap с ближайшим аттрактором (собран 0.96 ↔ рассыпан 0.52; `cycle_completion_probe` ✓).
+**Использование 1 — внутренний fray**: `fray = max(внешний, 1+(1−completion)·4)` → несобранный портрет
+осыпается сам = ёмкость рабочей памяти («не удержал сложную мысль»).
+
+### 5. ВОЛНОВЫЕ МЕТРИКИ — «смена темы = разрушение портрета» (`423e254`)
+Заменил EMBEDDER thread-surprise fray на ВОЛНОВОЙ: external fray = портрет DISRUPTION — вход
+`recognize`-overlap с держимым портретом; чужой (low fit) разрушает = topic-jump. Убрал
+`_input_breaks_flow` fray-wiring (flow остался для каденции вопросов). Литмус-win (меньше кода,
+substrate-native). coherent disruption 0.05 держит ↔ jump 0.88 рассыпает (`live_working_memory_probe`).
+
+### 6. Эмерджентный hold — presence-gated (`debc85a`, Igor's пункт 3 «hold не биологичен»)
+held-vs-clean РЕЖИМ ЭМЁРДЖИТ из присутствия, НЕ флаг: юзер ЗДЕСЬ → `_load_belief_window` держит
+накапливающий портрет (рабочая память разговора); в ПОКОЕ (`not _user_present()`) — дрейф грузит ЧИСТОЕ
+тематическое окно для causal_completion (иначе накопленное чужое → ложные gaps; это была регрессия
+self_learning, поймана+починена). «Держу разговор пока собеседник тут; один — мысль блуждает.»
+
+## ОСТАЛОСЬ (по пунктам Igor'а 2026-06-22)
+
+### ⊙ Сигнал успеха — DA при закрытии цикла (пункт 1+4) — ОТКРЫТО, ЕСТЬ АНАЛИЗ
+962424: completion = успех → должен платить DA (gestalt closed, как `_reward_curiosity` на close_question).
+**DA на закрытии РАЗРЫВА работает** (`_reward_curiosity`); DA на собранной МЫСЛИ (completion) — нет.
+⚠ **Пробовал `comp − last > thr` (rise) — НЕ работает**: `cycle_completion` НЕ монотонна по накоплению (1
+узел тривиально 1.0, coherent-портрет ~0.7 → completion ПАДАЕТ при накоплении, не растёт). Откатил DA-блок
+(проба `success_signal_probe` показала проблему, удалена). Нужна ПРАВИЛЬНАЯ success-метрика: момент
+ПЕРЕХОДА scattered→coherent (мысль СОБРАЛАСЬ), не абсолют и не наивный rise. Кандидат: completion
+outlier-high над СВОИМ running mean (substrate-relative), gated n≥3; ИЛИ детект «портрет был рассыпан →
+стал собран». DA = phasic RPE на ЭТОМ переходе. + использование 2: completion → уверенность ТОНА (Q→temp).
+
+### ⊙ Ещё волновые метрики (пункт 5) — посмотреть
+Сделана #1 (fray=портрет). `focus`/`dissonance` НЕ трогать — Igor подтвердил (пункт 2): не коллапсировать
+3 когерентности (cortical поле момента ≠ belief_core рабочая память; completion можно ВЫВЕСТИ отдельным
+сигналом «собранность мысли», не заменяя cortical). Поискать другие embedder/explicit метрики → волновые:
+кандидаты — `clarity`, `dissonance`, novelty/info_gain? Критерий: что считается через embedder/расстояние
+и могло бы — через фазовый портрет (resonance/completion).
+
+### ⊙ Из изначального плана (пункт 7) — НЕ сделано
+- **Активность↔mood** (Habr 1046820): двусторонний substrate-relative цикл (превышение СВОЕГО уровня →
+  энергия+настроение). Резонирует с energy/mood + mean±kσ. Не начато.
+- **Spiral / 2D-волны** (Habr 1049846): rotating waves, topological defects как маркеры attention/событий.
+  Чат заключил «1D-Kuramoto несёт 90%, spiral = богатство на потом». Осознанно отложено (как vision).
+- **Реальное радио** ([-] deferred, feeder + проба готовы `a944f67`): live-источник + самообучение из звука.
+
+## Ключевые символы/файлы
+- `core/belief_core.py`: `superpose`/`bind`/`unbind`/`decode`/`compose`/`held_portrait`/`accrete_window`/
+  `cycle_completion`/`held_keys` + `_hold`/`_hold_phases` (вес удержания).
+- `process/open_question.py`: `_load_belief_window` (presence-gated accrete vs clean; волновой fray =
+  max(disrupt, internal); консты `_DISRUPT_FRAY_SCALE`/`_COMPLETION_FRAY_SCALE`/`_CYCLE_MIN_NODES`).
+- `api/runtime_affect.py`: `_maybe_bind_insight` (синтез метафор в дрейфе + LLM-вербализация).
+- Пробы: `superposition_probe` · `working_memory_probe` · `portrait_fraying_probe` · `live_working_memory_probe`
+  · `bind_insight_probe` · `cycle_completion_probe` (все offline char, push-gate).
+
+## Литмус-заметка
+Объём БОЛЬШОЙ (новая способность — композиция/рабочая память; Igor: «последний кусочек»), но в духе:
+substrate BE a process (метафора эмёрджит из дрейфа, hold из присутствия, fray из портрета — не флаги/
+композеры). Волновые метрики УБИРАЮТ embedder-костыли (меньше кода). Не закоммичен только этот handoff.
