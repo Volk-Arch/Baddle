@@ -37,6 +37,11 @@ _SELF_GAP_SOURCE_COS = 0.5     # trust the nearest node as the drift's «source�
 _SELF_GENERATED_TYPES = frozenset({
     "scout_seed", "pump_thought", "hypothesis", "raw_idea", "meta_reflection",
     "wave_response", "baddle_response", "open_question"})
+# Wave-algebra synthesis in the drift («волновой алхимик»): the held portrait carries several concepts;
+# binding two DISTANT ones is the creative act (a new concept that is neither parent). A metaphor born
+# this way is planted and survives only if it keeps resonating (REM/prune cull the unused, like scout
+# leaves) — vertical synthesis emerging from the drift, not an external composer (litmus).
+_BIND_PORTRAIT_MIN = 3        # only synthesise when the portrait actually HOLDS several concepts at once
 
 
 class AffectMixin:
@@ -192,6 +197,9 @@ class AffectMixin:
                         # found its OWN gap, no user needed. The window is already loaded;
                         # the existing surface→scout→ingest→REM chain closes it from here.
                         self._maybe_self_gap(emb, text)
+                        # SYNTHESIS: the held portrait may also be RIPE to bind — two distant concepts
+                        # held at once fuse into a new one (a metaphor), the wave loop's «create new».
+                        self._maybe_bind_insight()
             except Exception:
                 pass
             ph = self._cortical_text_adapter.encode(drift_text)
@@ -288,6 +296,42 @@ class AffectMixin:
                 self._emit_event("self_gap", {"node_id": int(qid), "gap_kind": gap_kind})
             except Exception:
                 pass
+
+    def _maybe_bind_insight(self) -> None:
+        """Wave-algebra SYNTHESIS in the drift («волновой алхимик»). The held portrait carries several
+        concepts at once; bind the two MOST DISTANT (belief_core.compose) into a NEW concept that is
+        neither parent — a metaphor. It is planted so it can resonate later; if it never does, REM/prune
+        cull it like an unused scout leaf. VERTICAL self-learning (synthesis) — the wave loop's own
+        «create new», emerging from the drift holding the portrait, no external composer (litmus). Gated
+        like a self-gap (energy + dedup); the belief window is already loaded by the caller."""
+        bc = getattr(self.substrate, "belief_core", None)
+        if bc is None or bc.n_nodes < _BIND_PORTRAIT_MIN:
+            return                            # nothing really HELD at once — no synthesis to do
+        if float(getattr(self.substrate, "energy", 1.0)) < _SELF_GAP_ENERGY_FLOOR:
+            return                            # exhausted → don't synthesise
+        res = bc.compose()
+        if res is None:
+            return                            # the portrait is one coherent thing — nothing distant to bind
+        a, b, bound = res
+        pair = tuple(sorted((str(a), str(b))))
+        seen = getattr(self, "_bind_seen", None)
+        if seen is None:
+            seen = self._bind_seen = set()
+        if pair in seen:
+            return                            # already synthesised this pair — converge, don't loop
+        if bc.decode(bound, bar=_SELF_GAP_DEDUP_COS):
+            return                            # the bound pattern is already a held concept — not a fresh metaphor
+        seen.add(pair)
+        self.substrate.energy = max(0.0, float(self.substrate.energy) - _SELF_GAP_ENERGY_COST)
+        key = f"{a}⊛{b}"
+        try:
+            bc.plant_node(key, bound)         # the metaphor enters the wave — resonates again or atrophies
+        except Exception:
+            return
+        try:
+            self._emit_event("bind_insight", {"a": str(a), "b": str(b), "metaphor": key})
+        except Exception:
+            pass
 
     def _edge_sharpness_outlier(self, sharp: float) -> bool:
         """Is THIS causal edge's sharpness an outlier-high over the running distribution of
