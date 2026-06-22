@@ -307,6 +307,17 @@ so that a *behavioral* measurement — not an inspection of the knobs — could 
   under averaging — the very failure we caught trying to carry causality in the CORTEX
   (`cross_time_surprise`): a global field can't encode specific causality, just as a specific sound
   turned out hippocampal, not cortical.
+- **Working memory is a bounded, accreting phase portrait; the «theme» is the field's abstraction and the
+  fray is emergent — nothing measures the jump.** A conversation accretes into a held superposition. «In
+  theme» = `theme_fit`: an input's resonance with the WHOLE held field (its summed modes — the Fourier
+  abstraction, the Hopfield energy z†Wz), normalised by the theme's own coherence — NOT similarity to any
+  single concept (nearest-overlap blurs to ~0.5 for everything on real embeddings). Capacity is bounded
+  biologically (perceive a flood, hold few — Miller): the intake is capped and the aged coherent excess
+  compresses into a chunk-abstraction that expands back to its specifics (more breadth in the same slots).
+  The fray is EMERGENT: an input that isn't reinforced fades, focus shifts to the loud — the picture frays
+  of itself, with no «topic-jump score» driving forgetting (the brain has none). *Refuted if* the held
+  theme can't hold a coherent multi-concept topic where nearest-overlap blurs, or if bounding the portrait
+  collapses the theme, or if removing the measured fray makes a coherent conversation lose its thread.
 - **The substrate teaches itself at rest, and the search converges.** At rest the daydream drift
   reaches a causally-incomplete node, raises its OWN gap (no user present), and a gap-pointed scout
   closes it — so the graph grows from the drift, not only from input ("weight to S1"). The loop
