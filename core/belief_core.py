@@ -217,6 +217,38 @@ class BeliefCore:
         out = {k: float(np.cos(ph - xi).mean()) for k, xi in self._nodes.items()}
         return {k: round(v, 3) for k, v in sorted(out.items(), key=lambda t: -t[1]) if v > bar}
 
+    def held_portrait(self):
+        """The phase PORTRAIT the working window holds — superposition of every active concept («что
+        сейчас в голове целиком»). Returns (phases, amplitude, decode): the composite, its per-oscillator
+        forcing, and which concepts read out of it. This is the working-memory state the drift/chat works
+        with; it grows as concepts are added and frays as coherence drops (the held-portrait layer above)."""
+        keys = list(self._nodes.keys())
+        if not keys:
+            return None
+        phases, amp = self.superpose(keys)
+        return phases, amp, self.decode(phases, bar=0.0)
+
+    def compose(self, max_overlap: float = 0.4):
+        """Synthesis over the held portrait — BIND the two MOST DISTANT active concepts (binding far-apart
+        ideas is the creative act; near ones are redundant), skipping causally-linked pairs (a learned
+        edge = prediction/association, not synthesis). Returns (key_a, key_b, bound_phases) or None when
+        nothing is distant enough. The drift/chat calls this on the held portrait; if `bound` resonates
+        (felt / decodes onto the lived), a metaphor/intention is born — VERTICAL synthesis, no composer."""
+        keys = list(self._nodes.keys())
+        if len(keys) < 2:
+            return None
+        best = None
+        for i, a in enumerate(keys):
+            xa = self._nodes[a]
+            for b in keys[i + 1:]:
+                ov = float(np.cos(xa - self._nodes[b]).mean())
+                if best is None or ov < best[2]:
+                    best = (a, b, ov)
+        if best is None or best[2] > max_overlap:
+            return None                      # nothing distant enough — the portrait is one coherent thing
+        a, b, _ = best
+        return a, b, self.bind(a, b)
+
     @property
     def n_nodes(self) -> int:
         return len(self._nodes)
