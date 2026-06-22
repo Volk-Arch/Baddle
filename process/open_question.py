@@ -29,6 +29,9 @@ QUESTION_COOLDOWN_S = 90.0    # don't pepper — a surfaced question every ~1.5 
 _FRAY_PER_SIGMA = 4.0         # working-memory fraying: `fray` a topic-jump adds per σ of thread-surprise
 #                            # (z-score over the running thread-surprise → belief_core.accrete_window decay
 #                            # rate). A continuation (z≈0) holds the held portrait; a sharp jump осыпает it.
+_COMPLETION_FRAY_SCALE = 4.0  # INTERNAL fray (Habr 962424): a portrait that didn't close its cycle frays
+_CYCLE_MIN_NODES = 3          # of itself — `fray += (1−cycle_completion)·scale`. Scattered, overloaded
+#                            # working memory loses its periphery even without a topic-jump («не удержал»).
 QUESTION_SURFACE_PROX = 0.45  # state-resonance bar for an open gap to «всплыть» now
 MAX_ASKS = 3                  # after this many asks an unanswered gap is let go
 ANSWER_RESONANCE_MIN = 0.40   # user reply this close (cosine) to the question's topic = answered
@@ -192,8 +195,14 @@ def _load_belief_window(rt, query_emb, k: int = 64, fray: float = 1.0) -> None:
                     loaded[b] = bc._project(g.get_node(b).embedding)
                 elif b in seed and a not in loaded and _loadable(g.get_node(a)):
                     loaded[a] = bc._project(g.get_node(a).embedding)
-        # ACCRETE (not reset): the resonant nodes refresh the held portrait, the rest fray by `fray`.
-        bc.accrete_window([(str(nid), ph) for nid, ph in loaded.items()], fray=fray)
+        # INTERNAL fray (962424): does the CURRENT portrait close its cycle? One that didn't (scattered,
+        # overloaded with unrelated concepts) frays of itself — losing its periphery even without a
+        # topic-jump («не удержал сложную мысль»). Combined with the external thread-surprise `fray`.
+        comp = bc.cycle_completion() if bc.n_nodes >= _CYCLE_MIN_NODES else 1.0
+        internal = 1.0 + (1.0 - comp) * _COMPLETION_FRAY_SCALE
+        # ACCRETE (not reset): the resonant nodes refresh the held portrait, the rest fray by the
+        # stronger of the external (topic-jump) and internal (broken-cycle) fray.
+        bc.accrete_window([(str(nid), ph) for nid, ph in loaded.items()], fray=max(float(fray), internal))
         # re-plant causal edges among the HELD set (phases already projected)
         for rel in ("caused_by", "followed_by"):
             for a, b in g.get_edges(rel):
