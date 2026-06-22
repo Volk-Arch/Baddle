@@ -1,13 +1,13 @@
 """live_working_memory_probe — the held portrait through the LIVE path (chat → accrete, WAVE-native fray).
 
 The mechanic (accrete_window) is proven in portrait_fraying_probe; this drives the REAL path: each input
-accretes into the belief_core portrait via _load_belief_window, and the fray is WAVE-native — portrait
-DISRUPTION (how poorly the input fits the held thought = «смена темы = разрушение портрета», recognize-
-overlap) max'd with cycle-incompletion. No embedder thread-surprise. So a coherent conversation HOLDS its
-concepts and a hard topic-jump осыпает them — «забыл, о чём говорили» — end to end.
+accretes into the belief_core portrait via _load_belief_window. The fray is now EMERGENT, not measured
+(Igor 2026-06-22): a coherent run refreshes its concepts (they hold); a topic-jump retrieves DIFFERENT hits
+→ the old aren't refreshed → they FADE by decay, and FOCUS shifts to the fresh (loud) hits — «картинка
+сыпется как следствие», no disrupt scalar. The intake is capped (k=16); overload is held by chunking.
 
-  A. HOLD  — a coherent run on one topic barely disrupts the portrait → its nodes are held.
-  B. FRAY  — a far topic strongly DISRUPTS the portrait → the old topic's nodes drop out, the new holds.
+  A. HOLD  — a coherent run on one topic refreshes its concepts → they are held.
+  B. SHIFT — a far topic becomes the LOUD focus → the old topic FADES beneath it (gradual, not instant).
 
 Offline char encoder — the wiring, not semantics. Run:  python scripts/live_working_memory_probe.py
 """
@@ -71,19 +71,21 @@ def main() -> None:
     if held_dacha < 3:
         fails.append("A: coherent conversation didn't hold the topic in the window")
 
-    # ── B. hard jump to work → dacha frays out, work holds ──
-    print("\n=== B. hard topic-jump to work → portrait frays ===")
-    before = set(bc.held_keys())
-    jdisrupts = [step(t) for t in WORK]
-    after = set(bc.held_keys())
-    dacha_dropped = len(dacha_ids & before) - len(dacha_ids & after)
-    work_held = len(work_ids & after)
-    print(f"   disruption on the jump: {[round(d,2) for d in jdisrupts]}   (was ~{round(np.mean(disrupts),2)} on topic)")
-    print(f"   dacha nodes dropped: {dacha_dropped}   work nodes held: {work_held}/{len(work_ids)}")
-    frayed = jdisrupts[0] > max(disrupts) and dacha_dropped >= 1 and work_held >= 1
-    print(f"   {_ok(frayed)}  (jump DISRUPTS the portrait more, old осыпался, new held)")
+    # ── B. hard jump to work → focus SHIFTS to work, dacha FADES beneath it (emergent, gradual) ──
+    print("\n=== B. hard topic-jump to work → focus shifts, old fades ===")
+    for t in WORK:
+        step(t)
+    dacha_w = max([bc._hold.get(k, 0.0) for k in dacha_ids] + [0.0])
+    work_w = max([bc._hold.get(k, 0.0) for k in work_ids] + [0.0])
+    work_held = sum(1 for k in work_ids if k in bc._hold)
+    # EMERGENT fray (Igor 2026-06-22, no measured disrupt): the jump's fresh hits become the LOUD focus; the
+    # old topic isn't refreshed → it FADES (weight decays) GRADUALLY, not an instant drop. Focus shifts to
+    # work and dacha fades beneath it — «картинка сыпется как следствие», more human than an instant forget.
+    print(f"   focus weight — work {work_w:.2f}  vs faded dacha {dacha_w:.2f}   work nodes held: {work_held}/{len(work_ids)}")
+    frayed = work_held >= 1 and work_w > dacha_w
+    print(f"   {_ok(frayed)}  (focus SHIFTED to the new topic; the old FADES beneath it, no measurement)")
     if not frayed:
-        fails.append(f"B: live jump didn't disrupt the portrait (jdisrupt {jdisrupts[0]:.2f}, dropped {dacha_dropped})")
+        fails.append(f"B: focus didn't shift to the new topic (work {work_w:.2f} ≤ dacha {dacha_w:.2f})")
 
     print("\n=== verdict ===")
     if fails:

@@ -26,20 +26,13 @@ OPEN_Q_BETA = 1.0
 # AND its FORM is readable (not alien key-mash) — «открытость × форма-своя» (see
 # maybe_note_gap). Both halves mature with the substrate, so no charge/novelty floor is needed.
 QUESTION_COOLDOWN_S = 90.0    # don't pepper — a surfaced question every ~1.5 min at most
-_DISRUPT_FRAY_SCALE = 12.0    # working-memory fraying per unit of portrait DISRUPTION (1 − theme_fit = how
-#                            # poorly the input fits the held THEME). A fitting input (theme_fit≈1) barely
-#                            # frays the portrait; a foreign one (low fit) осыпает it. Wave-native «смена
-#                            # темы = разрушение портрета» via the theme's abstraction (sum of waves / Фурье-
-#                            # моды держимого поля), not the embedder thread-surprise nor nearest-overlap.
 _FLOW_BREAK_BAR = 0.5         # a flow-break (topic-jump) = the input fits the held theme below HALF its OWN
-#                            # coherence (disruption > 0.5 ⟺ theme_fit < 0.5). A SCALE-FREE RATIO bar — a
-#                            # fraction of the theme's own coherence, NOT an absolute overlap magnitude. So it
-#                            # is ENCODER-INDEPENDENT, where the old absolute 0.5 broke on api (царь-прогон):
-#                            # the theme-as-a-whole gives a stable unit, so no mean+σ (which collapses on a
-#                            # coherent thread) and no encoder-dependent magic floor are needed.
-_COMPLETION_FRAY_SCALE = 4.0  # INTERNAL fray (Habr 962424): a portrait that didn't close its cycle frays
-_CYCLE_MIN_NODES = 3          # of itself — `fray += (1−cycle_completion)·scale`. Scattered, overloaded
-#                            # working memory loses its periphery even without a topic-jump («не удержал»).
+#                            # coherence (theme_fit < 0.5). A SCALE-FREE RATIO bar — a fraction of the theme's
+#                            # own coherence, NOT an absolute overlap magnitude (encoder-independent, where the
+#                            # old absolute 0.5 broke on api). Triggers the «а это к чему?» QUESTION only — the
+#                            # working-memory FRAY is EMERGENT now (refresh-decay), no longer a measured scalar.
+_CYCLE_MIN_NODES = 3          # portrait must hold ≥ this to read cycle_completion / theme_fit meaningfully (a
+#                            # trivial 1-node portrait is degenerately «collected» 1.0 ≠ a real held thought).
 QUESTION_SURFACE_PROX = 0.45  # state-resonance bar for an open gap to «всплыть» now
 MAX_ASKS = 3                  # after this many asks an unanswered gap is let go
 ANSWER_RESONANCE_MIN = 0.40   # user reply this close (cosine) to the question's topic = answered
@@ -153,7 +146,7 @@ def _input_breaks_flow(rt, text: str) -> bool:
         return False
 
 
-def _load_belief_window(rt, query_emb, k: int = 64) -> None:
+def _load_belief_window(rt, query_emb, k: int = 16) -> None:
     """RAM working memory (Igor 2026-06-17 RAM model → 2026-06-22 accretion). Two regimes, and which one
     runs EMERGES from PRESENCE, not a flag (Igor 2026-06-22): with the user HERE the window HOLDS an
     accreting phase PORTRAIT (working memory of the conversation) — RAG hits refresh, the rest decays by a
@@ -203,18 +196,16 @@ def _load_belief_window(rt, query_emb, k: int = 64) -> None:
         except Exception:
             hold = False
         if hold:
-            # WORKING MEMORY — the conversation lives as an accreting phase PORTRAIT. EXTERNAL fray =
-            # topic DISRUPTION, WAVE-NATIVE (Igor 2026-06-22 «смена темы = разрушение портрета»): does this
-            # input FIT the held portrait? recognize the projected input in the CURRENT portrait — a foreign
-            # input (low overlap) DISRUPTS it = a topic-jump = high fray (replaces the embedder thread-
-            # surprise). INTERNAL fray (962424): a portrait that won't close its cycle frays of itself.
-            if bc.n_nodes >= _CYCLE_MIN_NODES:
-                disrupt = 1.0 + _portrait_disruption(bc, query_emb) * _DISRUPT_FRAY_SCALE
-            else:
-                disrupt = 1.0
-            comp = bc.cycle_completion() if bc.n_nodes >= _CYCLE_MIN_NODES else 1.0
-            internal = 1.0 + (1.0 - comp) * _COMPLETION_FRAY_SCALE
-            bc.accrete_window([(str(nid), ph) for nid, ph in loaded.items()], fray=max(disrupt, internal))
+            # WORKING MEMORY — the conversation lives as an accreting phase PORTRAIT, and the FRAY is now
+            # EMERGENT, not measured (Igor 2026-06-22: «зачем считать перескоки — фокус просто смещается,
+            # картинка сыпется как СЛЕДСТВИЕ»). The real lever was the INTAKE, not the measurement: the held
+            # bloated because up-to-64 RAG hits/turn overwhelmed any exit. So the intake is CAPPED (k=16, the
+            # working-memory budget — perceive much, hold few); then a topic-jump retrieves DIFFERENT hits →
+            # the old aren't refreshed → they fade by base decay (GRADUALLY, more human) + chunk + drop, and
+            # focus shifts to the fresh hits of itself. No disrupt / cycle-completion fray scalar — measuring
+            # «fit» was extracting one thing from the superposition; the picture frays of itself. theme_fit
+            # lives on only as the flow-break QUESTION trigger + telemetry, not a fray driver.
+            bc.accrete_window([(str(nid), ph) for nid, ph in loaded.items()])
         else:
             # CLEAN topical window — the drift's causal_completion needs ONLY this input's chain, not the
             # accreted conversation portrait (accreted unrelated concepts would pollute the wave → false
