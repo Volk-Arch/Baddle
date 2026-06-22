@@ -72,7 +72,22 @@ def main():
         print(f"(think seed failed: {e})")
     print("# setup: self_physics + Meori ingested, think-action seeded\n")
 
+    import numpy as _np
+    from process.open_question import _portrait_disruption, _CYCLE_MIN_NODES
+    bc = getattr(rt.substrate, "belief_core", None)
+    enc = getattr(rt, "text_encoder", None)
+    wave_trace = []
+
     for tag, msg in THREAD:
+        # Wave-algebra readout BEFORE the turn accretes it: how foreign is this input to the held
+        # working-memory portrait (disruption → a topic-jump осыпает it), and how collected the held
+        # thought currently is (cycle_completion). Captures «держит тему / рассыпал / собрался».
+        disrupt = None
+        if bc is not None and enc is not None and bc.n_nodes >= _CYCLE_MIN_NODES:
+            try:
+                disrupt = _portrait_disruption(bc, _np.asarray(enc.encode(msg), dtype=float))
+            except Exception:
+                disrupt = None
         resp, state, _rid, res_lines, _items = rt.chat(msg)
         sp = getattr(rt, "_last_llm_system_prompt", "") or ""
         body = (resp or "").strip()
@@ -83,6 +98,12 @@ def main():
         aux = (state or {}).get("aux") or []
         felt = f"v{aux[0]:+.2f} a{aux[1]:+.2f} b{aux[2]:+.2f}" if len(aux) >= 3 else "?"
         named = (state or {}).get("named_state", "?")
+        # held portrait AFTER the turn — what working memory is holding, how collected, what tone it set
+        held = len(bc.held_keys()) if bc is not None else 0
+        comp = bc.cycle_completion() if (bc is not None and bc.n_nodes >= _CYCLE_MIN_NODES) else None
+        obs = (getattr(rt, "_state_channel_obs", {}) or {}).get("substrate_modulation", {}) or {}
+        temp = obs.get("temperature")
+        wave_trace.append((tag, held, comp, temp, disrupt))
         print(f"\n### [{tag}] ты: {msg}")
         print(f"BADDLE: {body}")
         if born:
@@ -92,6 +113,23 @@ def main():
         for c in _causal_lines(sp)[:2]:
             print(f"  причинно: {c}")
         print(f"  _блоки: {', '.join(blocks) or '—'} · felt: {felt} · {named}")
+        wm = f"держит {held} конц."
+        if disrupt is not None:
+            wm += f" · вход-разрыв {disrupt:.2f}" + (" ⚡jump" if disrupt > 0.5 else "")
+        if comp is not None:
+            wm += f" · собранность {comp:.2f}"
+        if temp is not None:
+            wm += f" · тон temp {temp:.2f}"
+        print(f"  ⊙ волна: {wm}")
+
+    # ── wave-algebra trajectory across the arc (working memory holds, frays on the jump, тон follows) ──
+    print("\n## ⊙ волновая алгебра по дуге разговора")
+    print(f"   {'tag':<12}{'держит':>7}{'разрыв':>8}{'собран':>8}{'тон':>7}")
+    for tag, held, comp, temp, disrupt in wave_trace:
+        ds = f"{disrupt:.2f}" if disrupt is not None else "  —"
+        cs = f"{comp:.2f}" if comp is not None else "  —"
+        ts = f"{temp:.2f}" if temp is not None else "  —"
+        print(f"   {tag:<12}{held:>7}{ds:>8}{cs:>8}{ts:>7}")
 
 
 if __name__ == "__main__":
