@@ -73,7 +73,7 @@ def _frontier(rt):
     complete = 0
     for n in _causal_nodes(rt):
         emb = np.asarray(n.embedding, dtype=float)
-        _load_belief_window(rt, emb)
+        _load_belief_window(rt, emb, hold=False)
         if bc.n_nodes < 2:
             continue
         comp = bc.causal_completion_embed(emb)

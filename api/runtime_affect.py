@@ -185,7 +185,7 @@ class AffectMixin:
                     import numpy as _np
                     emb = _np.asarray(self.text_encoder.encode(text), dtype=float)
                     from process.open_question import _load_belief_window
-                    _load_belief_window(self, emb)
+                    _load_belief_window(self, emb, hold=False)   # drift: clean causal window, not the chat portrait
                     if bc.n_nodes >= 2:
                         nxt, ov = bc.predict(bc._project(emb))
                         if nxt is not None and float(ov) > 0.5:
@@ -330,6 +330,34 @@ class AffectMixin:
             return
         try:
             self._emit_event("bind_insight", {"a": str(a), "b": str(b), "metaphor": key})
+        except Exception:
+            pass
+        # VERBALIZE — the LLM speaks the bound concept into words (the parents → a fresh image), the way
+        # scout voices a surfaced gap: the synthesis came from the WAVE, the LLM only puts it into language.
+        # Best-effort, gated on the oracle being free + the shared voice cooldown so metaphors punctuate.
+        try:
+            import time as _t
+            from process.open_question import QUESTION_COOLDOWN_S
+            if (self._llm_active() and not self._llm_busy()
+                    and _t.time() - float(getattr(self, "_last_question_ts", 0.0)) >= QUESTION_COOLDOWN_S):
+                na, nb = self.graph.get_node(int(a)), self.graph.get_node(int(b))   # parents = graph nodes
+                if na is not None and nb is not None and (na.text or "") and (nb.text or ""):
+                    prompt = (f"Свяжи метафорически, неожиданно: «{na.text[:140]}» и «{nb.text[:140]}». "
+                              "Один короткий свежий образ, рождённый из их сочетания — НЕ объяснение и не "
+                              "«это как…». От первого лица или безлично, одной фразой, без кавычек.")
+                    text = self.llm_gateway.chat(
+                        prompt, self.substrate, self.loop.state,
+                        graph=None, text_encoder=None, rag_top_k=0, runtime=self).strip()
+                    if text:
+                        mid = self.graph.add_node(
+                            text[:300], node_type="bind_metaphor", topic="metaphor",
+                            extras={"a": str(a), "b": str(b), "via": "wave_synthesis"})
+                        try:
+                            self._ingest_autonomic_to_wave([mid], source="scout_seed")
+                        except Exception:
+                            pass
+                        self._last_question_ts = _t.time()
+                        self._emit_event("metaphor", {"text": text[:400], "node_id": int(mid)})
         except Exception:
             pass
 

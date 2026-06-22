@@ -1333,7 +1333,7 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                         if bc is not None and topic is not None:
                             from process.open_question import _load_belief_window
                             _emb = _np2.asarray(topic, dtype=float)
-                            _load_belief_window(self, _emb)
+                            _load_belief_window(self, _emb, hold=False)   # causal completion: clean window
                             if bc.n_nodes >= 2:
                                 comp = bc.causal_completion_embed(_emb)
                                 if comp.get("cause"):

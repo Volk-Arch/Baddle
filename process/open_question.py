@@ -151,7 +151,7 @@ def _input_breaks_flow(rt, text: str) -> bool:
         return False
 
 
-def _load_belief_window(rt, query_emb, k: int = 64) -> None:
+def _load_belief_window(rt, query_emb, k: int = 64, hold: bool = True) -> None:
     """RAM working memory as a held phase PORTRAIT (Igor 2026-06-17 RAM model → 2026-06-22 accretion).
     The window no longer RESETS per input — it ACCRETES: RAG top-K nodes RELATED to the input refresh
     their hold; the rest of the held portrait DECAYS by a WAVE-NATIVE fray — `max` of portrait DISRUPTION
@@ -192,23 +192,27 @@ def _load_belief_window(rt, query_emb, k: int = 64) -> None:
                     loaded[b] = bc._project(g.get_node(b).embedding)
                 elif b in seed and a not in loaded and _loadable(g.get_node(a)):
                     loaded[a] = bc._project(g.get_node(a).embedding)
-        # EXTERNAL fray = topic DISRUPTION, WAVE-NATIVE (Igor 2026-06-22: «смена темы = разрушение фазового
-        # портрета»). Does this input FIT the held portrait? Recognize the projected input in the CURRENT
-        # portrait — a foreign input (low overlap with the held thought) DISRUPTS it = a topic-jump = high
-        # fray. Replaces the embedder thread-surprise: the substrate's OWN wave decides the jump, not a
-        # cosine distance.
-        if bc.n_nodes >= _CYCLE_MIN_NODES:
-            _, fit = bc.recognize(bc._project(query_emb))
-            disrupt = 1.0 + (1.0 - max(0.0, float(fit))) * _DISRUPT_FRAY_SCALE
+        if hold:
+            # WORKING MEMORY — the conversation lives as an accreting phase PORTRAIT. EXTERNAL fray =
+            # topic DISRUPTION, WAVE-NATIVE (Igor 2026-06-22 «смена темы = разрушение портрета»): does this
+            # input FIT the held portrait? recognize the projected input in the CURRENT portrait — a foreign
+            # input (low overlap) DISRUPTS it = a topic-jump = high fray (replaces the embedder thread-
+            # surprise). INTERNAL fray (962424): a portrait that won't close its cycle frays of itself.
+            if bc.n_nodes >= _CYCLE_MIN_NODES:
+                _, fit = bc.recognize(bc._project(query_emb))
+                disrupt = 1.0 + (1.0 - max(0.0, float(fit))) * _DISRUPT_FRAY_SCALE
+            else:
+                disrupt = 1.0
+            comp = bc.cycle_completion() if bc.n_nodes >= _CYCLE_MIN_NODES else 1.0
+            internal = 1.0 + (1.0 - comp) * _COMPLETION_FRAY_SCALE
+            bc.accrete_window([(str(nid), ph) for nid, ph in loaded.items()], fray=max(disrupt, internal))
         else:
-            disrupt = 1.0
-        # INTERNAL fray (962424): does the portrait close its cycle? A scattered, overloaded one frays of
-        # itself — losing its periphery even without a topic-jump («не удержал сложную мысль»).
-        comp = bc.cycle_completion() if bc.n_nodes >= _CYCLE_MIN_NODES else 1.0
-        internal = 1.0 + (1.0 - comp) * _COMPLETION_FRAY_SCALE
-        # ACCRETE (not reset): resonant nodes refresh the held portrait, the rest fray by the stronger of
-        # the external (portrait-disruption) and internal (broken-cycle) fray.
-        bc.accrete_window([(str(nid), ph) for nid, ph in loaded.items()], fray=max(disrupt, internal))
+            # CLEAN topical window — the drift's causal_completion needs ONLY this input's chain, not the
+            # accreted conversation portrait (accreted unrelated concepts would pollute the wave → false
+            # gaps). So self-gap detection / causal-wander page in fresh, like the original RAM swap.
+            bc.reset()
+            for nid, ph in loaded.items():
+                bc.plant_node(str(nid), ph)
         # re-plant causal edges among the HELD set (phases already projected)
         for rel in ("caused_by", "followed_by"):
             for a, b in g.get_edges(rel):
@@ -373,7 +377,7 @@ def _resolve_or_retire_gap(rt, node) -> None:
         ex = getattr(node, "extras", {}) or {}
         emb = getattr(node, "embedding", None)
         if bc is not None and emb is not None:
-            _load_belief_window(rt, _np.asarray(emb, dtype=float))
+            _load_belief_window(rt, _np.asarray(emb, dtype=float), hold=False)   # scout re-check: clean window
             if bc.n_nodes >= 2:
                 comp = bc.causal_completion_embed(_np.asarray(emb, dtype=float))
                 cause_ok = comp.get("cause") is not None
