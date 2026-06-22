@@ -164,6 +164,59 @@ class BeliefCore:
         actual = np.asarray(actual_to_phases, dtype=float) % TWO_PI
         return float((1.0 - np.cos(actual - predicted).mean()) / 2.0)
 
+    # ── composition — superposition (A AND B) + binding (A⊛B = a NEW concept) ──────────
+    # The «last piece» (Igor 2026, the wave-algebra chat). belief_core already holds each concept as a
+    # phase attractor; these are the OPERATIONS over them. SUPERPOSE = linear interference (several
+    # concepts active at once). BIND = FHRR phase binding (Fourier HRR, Plate — for unit-phase vectors,
+    # ξ_A+ξ_B): a NEW concept that resembles NEITHER parent yet carries their relation, EXACTLY
+    # invertible — the wave act of metaphor (огонь ⊛ идея).
+    # The two are ORTHOGONAL: superpose keeps A and B both present; bind FUSES them into one new thing.
+    # No external composer / turn_on-API (that would be HAVE-algorithm, against the litmus) — these are
+    # PRIMITIVES the DRIFT calls when it holds two distant patterns at once; binding emerges from the wave
+    # loop, NOT from REM (which is a graph mechanism, not a wave one).
+
+    def superpose(self, keys, weights=None):
+        """Linear superposition Σ wₖ·e^{iξₖ} — the interference pattern of several concepts ACTIVE at
+        once. Returns (phases, amplitude): amplitude is the per-oscillator forcing strength — a
+        destructive node (≈0) frees that oscillator, a constructive peak pins it (the physical
+        интерференция the chat described). Unknown keys are skipped."""
+        keys = list(keys)
+        if weights is None:
+            weights = [1.0] * len(keys)
+        composite = np.zeros(self.n, dtype=complex)
+        for k, w in zip(keys, weights):
+            xi = self._nodes.get(k)
+            if xi is not None:
+                composite += float(w) * np.exp(1j * xi)
+        return np.angle(composite) % TWO_PI, np.abs(composite)
+
+    def bind(self, key_a, key_b):
+        """FHRR binding (Fourier Holographic Reduced Representations, Plate) — for PHASE vectors, binding
+        is element-wise phase ADDITION (= element-wise product of e^{iξ}): ξ_C = (ξ_A + ξ_B) mod 2π. A NEW
+        concept resembling NEITHER parent (a random per-oscillator phase offset), yet EXACTLY invertible —
+        the canonical wave-algebra binding, simpler and cleaner than spatial circular convolution which
+        loses magnitude on a unit-phase substrate. Метафора: огонь ⊛ идея. Missing key → None."""
+        za, zb = self._nodes.get(key_a), self._nodes.get(key_b)
+        if za is None or zb is None:
+            return None
+        return (za + zb) % TWO_PI
+
+    def unbind(self, bound_phases, key_b):
+        """Recover A from C = A⊛B: ξ_A = (ξ_C − ξ_B) mod 2π — EXACT for FHRR phase binding (subtract B's
+        phase). `decode`/`recognize` then names the recovered parent («развязал метафору»). Missing → None."""
+        zb = self._nodes.get(key_b)
+        if zb is None:
+            return None
+        return (np.asarray(bound_phases, dtype=float) - zb) % TWO_PI
+
+    def decode(self, phases, bar: float = 0.25):
+        """Which planted concepts a phase field carries — overlap (mean cos) with each node above `bar`.
+        «Что сейчас в голове»: reads a superposition (both parents present) or a recovered pattern.
+        Returns {key: overlap} sorted desc."""
+        ph = np.asarray(phases, dtype=float)
+        out = {k: float(np.cos(ph - xi).mean()) for k, xi in self._nodes.items()}
+        return {k: round(v, 3) for k, v in sorted(out.items(), key=lambda t: -t[1]) if v > bar}
+
     @property
     def n_nodes(self) -> int:
         return len(self._nodes)
