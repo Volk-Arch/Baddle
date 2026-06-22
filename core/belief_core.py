@@ -219,6 +219,49 @@ class BeliefCore:
         out = {k: float(np.cos(ph - xi).mean()) for k, xi in self._nodes.items()}
         return {k: round(v, 3) for k, v in sorted(out.items(), key=lambda t: -t[1]) if v > bar}
 
+    # ── the ABSTRACTION reading — «тема = сумма волн» (Igor 2026-06-22, the missing floor) ───────────
+    # A theme is NOT one concept, and NOT the blurred superposition-MIX of its concepts (отлив's phase ≠
+    # светоросль's — averaging them is mud; the царь-прогон proved nearest-overlap blurs to ~0.5 for
+    # EVERYTHING on api). A theme is the held field's ABSTRACTION: «обычная мысль — одна волна, абстракция —
+    # СУММА волн, разложенная как Фурье на моды». The Hopfield matrix W_sym = Σ z z† IS that sum — its
+    # energy z†Wz = Σᵢ λᵢ|vᵢ†z|² is the eigenvalue-weighted projection onto the theme's MODES (the literal
+    # Фурье-разложение). NOT a second system — a READOUT of the matrix the substrate already holds.
+    def _theme_members(self):
+        """The phase patterns constituting the current THEME — the held working-memory portrait if it
+        holds ≥2 concepts, else all planted nodes. The theme = what's actively held, not the permanent self."""
+        held = list(self._hold_phases.values())
+        return held if len(held) >= 2 else list(self._nodes.values())
+
+    def field_resonance(self, phases, members=None) -> float:
+        """How much an input resonates with the held field AS A WHOLE — mean of the POSITIVE overlaps with
+        the theme's members («в теме как целое»). NOT _nearest (MAX over ONE node — a jump can spuriously
+        match a single concept, a held-out in-theme input may match none; the царь-прогон blur). The robust
+        first-order form of the Hopfield energy z†Wz = Σᵢ λᵢ|vᵢ†z|² (projection onto the theme's Фурье-моды)."""
+        ph = np.asarray(phases, dtype=float)
+        mem = self._theme_members() if members is None else members
+        if not mem:
+            return 0.0
+        return float(np.mean([max(0.0, float(np.cos(ph - xi).mean())) for xi in mem]))
+
+    def theme_fit(self, phases) -> float:
+        """Does an input belong to the held THEME — SUBSTRATE-RELATIVE: field_resonance ÷ the theme's OWN
+        internal coherence (each member's leave-one-out resonance with the others). ~1 = resonates like a
+        theme member (in theme), →0 = a topic-jump (resonates with nothing held). The «missing floor»: «в
+        теме» = predicted by the theme-as-a-whole (its summed modes), judged in units of the theme's own
+        coherence — so the bar is a scale-free RATIO, not the encoder-dependent absolute overlap that
+        blurred to ~0.5 on api. Probe: schema_abstraction_probe (clean split, jump vs continuation)."""
+        mem = self._theme_members()
+        if len(mem) < 2:
+            return 1.0                                       # nothing held to break — not a jump
+        scale = float(np.mean([
+            np.mean([max(0.0, float(np.cos(mem[k] - mem[j]).mean()))
+                     for j in range(len(mem)) if j != k])
+            for k in range(len(mem))
+        ]))
+        if scale <= 1e-9:
+            return 1.0
+        return self.field_resonance(phases, members=mem) / scale
+
     def held_portrait(self):
         """The phase PORTRAIT the working window holds — superposition of every active concept («что
         сейчас в голове целиком»). Returns (phases, amplitude, decode): the composite, its per-oscillator

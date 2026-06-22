@@ -26,15 +26,17 @@ OPEN_Q_BETA = 1.0
 # AND its FORM is readable (not alien key-mash) — «открытость × форма-своя» (see
 # maybe_note_gap). Both halves mature with the substrate, so no charge/novelty floor is needed.
 QUESTION_COOLDOWN_S = 90.0    # don't pepper — a surfaced question every ~1.5 min at most
-_DISRUPT_FRAY_SCALE = 12.0    # working-memory fraying per unit of portrait DISRUPTION (1 − how well the
-#                            # input FITS the held portrait, recognize-overlap). A fitting input (overlap≈1)
-#                            # holds the portrait; a foreign one (low fit) осыпает it. Wave-native «смена
-#                            # темы = разрушение портрета» — replaces the embedder thread-surprise fray.
-_FLOW_BREAK_BAR = 0.5         # a flow-break (topic-jump) = the input is recognised in the held portrait
-#                            # BELOW this bar (disruption > bar ⟺ overlap < 0.5 = more foreign than familiar).
-#                            # ABSOLUTE perceptual bar, NOT mean+σ: a coherent thread's disruption is near-
-#                            # constant (the portrait holds) so its σ collapses and an outlier test fires on
-#                            # micro-noise — the SAME reason sound_memory reads recognition off 0.5, not σ.
+_DISRUPT_FRAY_SCALE = 12.0    # working-memory fraying per unit of portrait DISRUPTION (1 − theme_fit = how
+#                            # poorly the input fits the held THEME). A fitting input (theme_fit≈1) barely
+#                            # frays the portrait; a foreign one (low fit) осыпает it. Wave-native «смена
+#                            # темы = разрушение портрета» via the theme's abstraction (sum of waves / Фурье-
+#                            # моды держимого поля), not the embedder thread-surprise nor nearest-overlap.
+_FLOW_BREAK_BAR = 0.5         # a flow-break (topic-jump) = the input fits the held theme below HALF its OWN
+#                            # coherence (disruption > 0.5 ⟺ theme_fit < 0.5). A SCALE-FREE RATIO bar — a
+#                            # fraction of the theme's own coherence, NOT an absolute overlap magnitude. So it
+#                            # is ENCODER-INDEPENDENT, where the old absolute 0.5 broke on api (царь-прогон):
+#                            # the theme-as-a-whole gives a stable unit, so no mean+σ (which collapses on a
+#                            # coherent thread) and no encoder-dependent magic floor are needed.
 _COMPLETION_FRAY_SCALE = 4.0  # INTERNAL fray (Habr 962424): a portrait that didn't close its cycle frays
 _CYCLE_MIN_NODES = 3          # of itself — `fray += (1−cycle_completion)·scale`. Scattered, overloaded
 #                            # working memory loses its periphery even without a topic-jump («не удержал»).
@@ -110,13 +112,16 @@ def _input_is_open(rt, text: str) -> bool:
 
 
 def _portrait_disruption(bc, emb) -> float:
-    """How poorly an input fits the HELD portrait (belief_core working memory) = 1 − recognize-overlap.
-    0 = the input belongs to the thread we're holding, →1 = a topic-JUMP that doesn't fit. The wave
-    «смена темы = разрушение портрета» signal (423e254) — ONE mechanism feeding BOTH the working-memory
-    fray and the flow-break question. Caller checks the portrait is rich enough (bc.n_nodes)."""
+    """How poorly an input fits the held THEME = 1 − theme_fit. 0 = the input belongs to the theme we're
+    holding, →1 = a topic-JUMP that resonates with nothing held. The ABSTRACTION floor (Igor 2026-06-22
+    «тема = сумма волн / Фурье-моды держимого поля»): `theme_fit` reads the input's resonance with the
+    held field AS A WHOLE, normalised by the theme's own coherence — substrate-relative, no magic absolute
+    bar. Replaces 1−recognize-overlap (settle+nearest = MAX over ONE node + an encoder-dependent absolute
+    bar 0.5, which blurred to ~0.5 for EVERYTHING on api — the царь-прогон finding: held-out in-theme and
+    topic-jump both ~0.5, theme didn't hold). ONE signal feeds BOTH the working-memory fray and the
+    flow-break question. Caller checks the portrait is rich enough (bc.n_nodes). Probe: schema_abstraction_probe."""
     import numpy as _np
-    _, fit = bc.recognize(bc._project(_np.asarray(emb, dtype=float)))
-    return 1.0 - max(0.0, float(fit))
+    return float(_np.clip(1.0 - bc.theme_fit(bc._project(_np.asarray(emb, dtype=float))), 0.0, 1.0))
 
 
 def _input_breaks_flow(rt, text: str) -> bool:
@@ -125,17 +130,17 @@ def _input_breaks_flow(rt, text: str) -> bool:
     that discontinuity is its own question («а это к чему сейчас?»). Igor's «штраф за смену темы» as a
     SOURCE of a question.
 
-    WAVE-NATIVE (Igor 2026-06-22, recon flow_wave_recon_probe). The THREAD is the HELD phase PORTRAIT
-    (belief_core working memory, accreted by _load_belief_window each turn); a jump = the input is NOT
-    RECOGNISED in what we're holding — its `_portrait_disruption` (1 − recognize-overlap) rises ABOVE the
-    perceptual bar (overlap < 0.5 = more foreign than familiar). The SAME wave signal the working-memory
-    fray rides (423e254): one idea, one mechanism. Replaces the embedder thread-EMA (`_thread_emb`): the
-    recon showed the wave separates a jump from a continuation STRICTLY better (82% vs 36% recall) — the
-    EMA went MUTE once a big jump inflated its own bar (the «adult mute» similarity pathology). An ABSOLUTE
-    perceptual bar (NOT mean+σ): a coherent thread's disruption is near-constant (the portrait holds), so
-    a σ-outlier test collapses and fires on micro-noise — sound_memory hit the same wall and reads
-    recognition off an absolute 0.5, not σ. EMERGENT — the portrait must first fill (n_nodes); a cold/thin
-    one stays silent of itself, no «прогрев ≥N» cutoff."""
+    WAVE-NATIVE (Igor 2026-06-22). The THREAD is the HELD phase PORTRAIT (belief_core working memory,
+    accreted by _load_belief_window each turn); a jump = the input does NOT fit the THEME we're holding —
+    its `_portrait_disruption` (1 − theme_fit) rises ABOVE the bar (theme_fit < 0.5 = less than half as
+    connected to the theme as the theme's own members). The SAME wave signal the working-memory fray rides
+    (423e254): one idea, one mechanism. Replaces the embedder thread-EMA (`_thread_emb`), and then nearest-
+    overlap: the царь-прогон showed nearest (MAX over one node) blurs to ~0.5 for EVERYTHING on api (a jump
+    matches one node as well as a held-out in-theme input matches none). theme_fit reads the WHOLE field
+    («тема = сумма волн / Фурье-моды держимого поля», Igor 2026-06-22) — a SCALE-FREE RATIO bar (NOT mean+σ,
+    NOT an absolute overlap): the theme-as-a-whole gives a stable unit (a continuation fits ~1, a jump ~0),
+    so neither a σ-outlier test (collapses on a coherent thread) nor an encoder-dependent magic floor (broke
+    on api) is needed. EMERGENT — the portrait must first fill (n_nodes); a cold/thin one stays silent."""
     try:
         t = (text or "").strip()
         if len(t) < 4:
