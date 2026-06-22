@@ -26,6 +26,9 @@ OPEN_Q_BETA = 1.0
 # AND its FORM is readable (not alien key-mash) — «открытость × форма-своя» (see
 # maybe_note_gap). Both halves mature with the substrate, so no charge/novelty floor is needed.
 QUESTION_COOLDOWN_S = 90.0    # don't pepper — a surfaced question every ~1.5 min at most
+_FRAY_PER_SIGMA = 4.0         # working-memory fraying: `fray` a topic-jump adds per σ of thread-surprise
+#                            # (z-score over the running thread-surprise → belief_core.accrete_window decay
+#                            # rate). A continuation (z≈0) holds the held portrait; a sharp jump осыпает it.
 QUESTION_SURFACE_PROX = 0.45  # state-resonance bar for an open gap to «всплыть» now
 MAX_ASKS = 3                  # after this many asks an unanswered gap is let go
 ANSWER_RESONANCE_MIN = 0.40   # user reply this close (cosine) to the question's topic = answered
@@ -131,6 +134,12 @@ def _input_breaks_flow(rt, text: str) -> bool:
             return False
         var = max(0.0, float(rt._thread_surp_m2) - m * m)
         n = int(getattr(rt, "_thread_surp_n", 1))
+        # FRAY for working memory — how hard this input jumps off the thread (z-score over the running
+        # thread-surprise) sets how fast the held portrait осыпается (belief_core.accrete_window): a
+        # continuation (z≈0) → fray≈1 (the portrait holds), a sharp topic-jump (high z) → high fray (the
+        # old concepts decay out = «забыл, о чём говорили»). Computed against the PRE-update distribution.
+        z = (surprise - m) / (var ** 0.5 + 1e-9)
+        rt._last_thread_fray = 1.0 + max(0.0, z) * _FRAY_PER_SIGMA
         fa = 0.9                                   # slow EMA over thread-surprise (judge-then-absorb)
         rt._thread_surp_mean = fa * m + (1.0 - fa) * surprise
         rt._thread_surp_m2 = fa * float(rt._thread_surp_m2) + (1.0 - fa) * surprise ** 2
@@ -144,18 +153,18 @@ def _input_breaks_flow(rt, text: str) -> bool:
         return False
 
 
-def _load_belief_window(rt, query_emb, k: int = 64) -> None:
-    """RAM model (Igor 2026-06-17): the oscillator is WORKING memory, the graph is DISK. Load the
-    context-relevant slice from the graph into belief_core — RAG top-K nodes + their causal edges become
-    the working window the wave resonates on. «Подали волну → скатились в аттрактор.» We don't keep the
-    whole store in the wave; each turn swaps in what's relevant (k wide — Igor: don't trim, swap less
-    often). Probe: belief_ram_probe."""
+def _load_belief_window(rt, query_emb, k: int = 64, fray: float = 1.0) -> None:
+    """RAM working memory as a held phase PORTRAIT (Igor 2026-06-17 RAM model → 2026-06-22 accretion).
+    The window no longer RESETS per input — it ACCRETES: RAG top-K nodes RELATED to the input refresh
+    their hold; the rest of the held portrait DECAYS by `fray` (the live flow-break magnitude — a coherent
+    continuation barely frays, a hard topic-jump осыпает the old concepts until they drop out = «забыл, о
+    чём говорили»). So a conversation lives as a held portrait that frays when the topic jumps. Causal
+    edges among the held set are re-planted each turn. Probe: belief_ram_probe / portrait_fraying_probe."""
     bc = getattr(rt.substrate, "belief_core", None)
     g = getattr(rt, "graph", None)
     if bc is None or g is None:
         return
     try:
-        bc.reset()
         # min_similarity=0.3 — seed with nodes RELATED to the input (reject the unrelated → empty window
         # → #5 оторванность, not a false question). Measured: related input pulls a 0.2–0.85 tail, an
         # unrelated one sits ≤0.16 (belief_causal_probe data).
@@ -167,12 +176,11 @@ def _load_belief_window(rt, query_emb, k: int = 64) -> None:
                     and float(getattr(node, "confidence", 0.5)) >= 0.4)
         hits = g.retrieve_similar(query_emb, top_k=k, min_similarity=0.3, scope="graph",
                                   exclude_types={"baddle_response", "wave_response", "open_question"})
-        loaded = set()
+        loaded = {}                                  # nid → projected phases (for accretion + edges)
         for nid, _sim in hits:
             node = g.get_node(nid)
             if _loadable(node):
-                bc.plant_belief(str(nid), node.embedding)
-                loaded.add(nid)
+                loaded[nid] = bc._project(node.embedding)
         # SPREADING ACTIVATION: a concept activates its causal NEIGHBOURHOOD — pull in the direct
         # causal neighbours of the seed (one hop each side) even if they fell below the RAG bar, so the
         # local chain loads WHOLE. Else completion sees a FALSE gap where the window simply got truncated
@@ -181,19 +189,16 @@ def _load_belief_window(rt, query_emb, k: int = 64) -> None:
         for rel in ("caused_by", "followed_by"):
             for a, b in g.get_edges(rel):
                 if a in seed and b not in loaded and _loadable(g.get_node(b)):
-                    loaded.add(b)
+                    loaded[b] = bc._project(g.get_node(b).embedding)
                 elif b in seed and a not in loaded and _loadable(g.get_node(a)):
-                    loaded.add(a)
-        for nid in loaded - seed:
-            node = g.get_node(nid)
-            if node is not None and node.embedding:
-                bc.plant_belief(str(nid), node.embedding)
+                    loaded[a] = bc._project(g.get_node(a).embedding)
+        # ACCRETE (not reset): the resonant nodes refresh the held portrait, the rest fray by `fray`.
+        bc.accrete_window([(str(nid), ph) for nid, ph in loaded.items()], fray=fray)
+        # re-plant causal edges among the HELD set (phases already projected)
         for rel in ("caused_by", "followed_by"):
             for a, b in g.get_edges(rel):
                 if a in loaded and b in loaded:
-                    na, nb = g.get_node(a), g.get_node(b)
-                    if na is not None and nb is not None and na.embedding and nb.embedding:
-                        bc.plant_relation(na.embedding, nb.embedding)
+                    bc.plant_edge(loaded[a], loaded[b])
     except Exception:
         pass
 
@@ -223,7 +228,9 @@ def _input_breaks_consistency(rt, text: str) -> bool:
         if len(t) < 4:
             return False
         cur = _np.asarray(rt.text_encoder.encode(t), dtype=float)
-        _load_belief_window(rt, cur)           # RAM: load the relevant context window from the graph (disk)
+        # accrete the held portrait, fraying it by how hard THIS input jumped off the thread (set by
+        # _input_breaks_flow just above in maybe_note_gap — a topic-jump осыпает, a continuation holds).
+        _load_belief_window(rt, cur, fray=float(getattr(rt, "_last_thread_fray", 1.0)))
         if bc.n_nodes < 2:
             return False                       # nothing related in the graph — #5 оторванность / flow carries
         comp = bc.causal_completion_embed(cur)
