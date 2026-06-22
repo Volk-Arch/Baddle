@@ -39,12 +39,15 @@ Pick by appetite. `[ ]` open · `[-]` deferred / note. (Сделанное жи�
 
 - [-] **Волновая алгебра + рабочая память** — ✅ СДЕЛАНО (superpose/bind/unbind/decode · рабочая память =
   удерживаемый портрет `accrete_window` · синтез метафор в дрейфе · `cycle_completion` · собранность→тон ·
-  flow→волна · activity↔mood · **этаж абстракции `theme_fit`** · **bounded-WM = chunk+expand** (Miller-чанкинг:
-  состаренный связный избыток `superpose`→слот, разворот `_chunk_src`/`chunk_members`; theme_fit = max по
-  тема-кластерам; держит 15–38 vs 47–122, in-theme остро, годовые сессии). Детали:
-  [wave-algebra-handoff.md](wave-algebra-handoff.md) + [working-memory-schema-handoff.md](working-memory-schema-handoff.md).
-  ⊙ follow-up: заострение ЖЁСТКОГО прыжка на широком held (intake-cap/коэр-флор; не фрагильной read-кластеризацией) —
-  частью корректно (помнящий ум меньше удивляется). DA НЕ трогаем (phasic RPE).
+  flow→волна · activity↔mood · **этаж абстракции `theme_fit`** (тема = сумма волн / Фурье-моды) · **bounded-WM
+  = chunk+expand** (Miller-чанкинг: состаренный связный избыток `superpose`→слот, разворот по тема-кластерам;
+  годовые сессии) · **intake-cap + ЭМЕРДЖЕНТНЫЙ fray** (`dd95a35`: k 64→16; неподкреплённое тает само,
+  «картинка сыпется как следствие» — измеренный драйвер-прыжка снят, −75 строк; держит плато ~30–45, in-theme
+  0.00). Детали: [wave-algebra-handoff.md] + [working-memory-schema-handoff.md].
+  ⊙ **follow-up — flow-вопрос «а это к чему?» → FELT-удивление** (последний измеренный драйвер-прыжка; сейчас
+  читает theme_fit, мягчает на широком held → `flow_line` 14/15). Перевести на аппрейзный surprise у ИСТОЧНИКА
+  (не chem-readout, ACh-thaw урок); тогда измерения «перескока» нет нигде + theme_fit→телеметрия. Полный дизайн:
+  [felt-flow-question-handoff.md](felt-flow-question-handoff.md). DA НЕ трогаем (phasic RPE).
 
 - [-] **Spiral / 2D–3D волны** (Habr 1049846) — ПАРКОВАНО, два честных негатива (probe-first): (1) «2D →
   сепарация тем» REFUTED (плоский спектр эмбеддингов, 2D ложно спайкает свои темы — размытие высокоразмерно,
