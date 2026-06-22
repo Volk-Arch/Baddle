@@ -1,12 +1,13 @@
-"""live_working_memory_probe — the held portrait through the LIVE path (chat → accrete → fray).
+"""live_working_memory_probe — the held portrait through the LIVE path (chat → accrete, WAVE-native fray).
 
-The mechanic (accrete_window) is proven in portrait_fraying_probe; this drives the REAL wiring:
-`_input_breaks_flow` measures how hard each input jumps off the thread → `_last_thread_fray` →
-`_load_belief_window(fray=…)` accretes the belief_core portrait. So a coherent conversation HOLDS its
-concepts in the window, and a hard topic-jump осыпает them — «забыл, о чём говорили» — end to end.
+The mechanic (accrete_window) is proven in portrait_fraying_probe; this drives the REAL path: each input
+accretes into the belief_core portrait via _load_belief_window, and the fray is WAVE-native — portrait
+DISRUPTION (how poorly the input fits the held thought = «смена темы = разрушение портрета», recognize-
+overlap) max'd with cycle-incompletion. No embedder thread-surprise. So a coherent conversation HOLDS its
+concepts and a hard topic-jump осыпает them — «забыл, о чём говорили» — end to end.
 
-  A. HOLD  — a coherent run on one topic accretes + holds that topic's nodes in the window.
-  B. FRAY  — a hard jump to a far topic raises `fray`, the old topic's nodes drop out, the new holds.
+  A. HOLD  — a coherent run on one topic barely disrupts the portrait → its nodes are held.
+  B. FRAY  — a far topic strongly DISRUPTS the portrait → the old topic's nodes drop out, the new holds.
 
 Offline char encoder — the wiring, not semantics. Run:  python scripts/live_working_memory_probe.py
 """
@@ -36,7 +37,7 @@ def _ok(c):
 
 def main() -> None:
     from api.runtime import Runtime
-    from process.open_question import _input_breaks_flow, _load_belief_window
+    from process.open_question import _load_belief_window
     rt = Runtime(auto_load=False)
     bc = rt.substrate.belief_core
 
@@ -47,19 +48,24 @@ def main() -> None:
     work_ids = {ids[t] for t in WORK}
 
     def step(text):
-        _input_breaks_flow(rt, text)                      # updates thread + sets _last_thread_fray
-        fray = float(getattr(rt, "_last_thread_fray", 1.0))
-        _load_belief_window(rt, rt.text_encoder.encode(text), fray=fray)
-        return fray
+        emb = rt.text_encoder.encode(text)
+        # portrait DISRUPTION = the WAVE-NATIVE fray source: how poorly the input fits the held portrait
+        # (1 − recognize-overlap). Reported for visibility; the real fray is computed inside _load_belief_window.
+        disrupt = 0.0
+        if bc.n_nodes >= 3:
+            _, fit = bc.recognize(bc._project(emb))
+            disrupt = 1.0 - max(0.0, float(fit))
+        _load_belief_window(rt, emb)
+        return disrupt
 
     fails = []
 
     # ── A. coherent run on the dacha topic → its nodes are held ──
     print("=== A. coherent dacha conversation → portrait holds the topic ===")
-    frays = [step(t) for t in DACHA]
+    disrupts = [step(t) for t in DACHA]
     held = set(bc.held_keys())
     held_dacha = len(held & dacha_ids)
-    print(f"   fray per coherent step: {[round(f,1) for f in frays]}")
+    print(f"   portrait disruption per coherent step: {[round(d,2) for d in disrupts]}")
     print(f"   dacha nodes held: {held_dacha}/{len(dacha_ids)}   {_ok(held_dacha >= 3)}")
     if held_dacha < 3:
         fails.append("A: coherent conversation didn't hold the topic in the window")
@@ -67,16 +73,16 @@ def main() -> None:
     # ── B. hard jump to work → dacha frays out, work holds ──
     print("\n=== B. hard topic-jump to work → portrait frays ===")
     before = set(bc.held_keys())
-    jfrays = [step(t) for t in WORK]
+    jdisrupts = [step(t) for t in WORK]
     after = set(bc.held_keys())
     dacha_dropped = len(dacha_ids & before) - len(dacha_ids & after)
     work_held = len(work_ids & after)
-    print(f"   fray on the jump: {[round(f,1) for f in jfrays]}   (was ~{round(np.mean(frays),1)} on topic)")
+    print(f"   disruption on the jump: {[round(d,2) for d in jdisrupts]}   (was ~{round(np.mean(disrupts),2)} on topic)")
     print(f"   dacha nodes dropped: {dacha_dropped}   work nodes held: {work_held}/{len(work_ids)}")
-    frayed = jfrays[0] > max(frays) and dacha_dropped >= 1 and work_held >= 1
-    print(f"   {_ok(frayed)}  (jump fray > topic fray, old осыпался, new held)")
+    frayed = jdisrupts[0] > max(disrupts) and dacha_dropped >= 1 and work_held >= 1
+    print(f"   {_ok(frayed)}  (jump DISRUPTS the portrait more, old осыпался, new held)")
     if not frayed:
-        fails.append(f"B: live jump didn't fray the portrait (jfray {jfrays[0]:.1f}, dropped {dacha_dropped})")
+        fails.append(f"B: live jump didn't disrupt the portrait (jdisrupt {jdisrupts[0]:.2f}, dropped {dacha_dropped})")
 
     print("\n=== verdict ===")
     if fails:

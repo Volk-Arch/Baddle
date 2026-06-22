@@ -26,9 +26,10 @@ OPEN_Q_BETA = 1.0
 # AND its FORM is readable (not alien key-mash) — «открытость × форма-своя» (see
 # maybe_note_gap). Both halves mature with the substrate, so no charge/novelty floor is needed.
 QUESTION_COOLDOWN_S = 90.0    # don't pepper — a surfaced question every ~1.5 min at most
-_FRAY_PER_SIGMA = 4.0         # working-memory fraying: `fray` a topic-jump adds per σ of thread-surprise
-#                            # (z-score over the running thread-surprise → belief_core.accrete_window decay
-#                            # rate). A continuation (z≈0) holds the held portrait; a sharp jump осыпает it.
+_DISRUPT_FRAY_SCALE = 12.0    # working-memory fraying per unit of portrait DISRUPTION (1 − how well the
+#                            # input FITS the held portrait, recognize-overlap). A fitting input (overlap≈1)
+#                            # holds the portrait; a foreign one (low fit) осыпает it. Wave-native «смена
+#                            # темы = разрушение портрета» — replaces the embedder thread-surprise fray.
 _COMPLETION_FRAY_SCALE = 4.0  # INTERNAL fray (Habr 962424): a portrait that didn't close its cycle frays
 _CYCLE_MIN_NODES = 3          # of itself — `fray += (1−cycle_completion)·scale`. Scattered, overloaded
 #                            # working memory loses its periphery even without a topic-jump («не удержал»).
@@ -137,12 +138,6 @@ def _input_breaks_flow(rt, text: str) -> bool:
             return False
         var = max(0.0, float(rt._thread_surp_m2) - m * m)
         n = int(getattr(rt, "_thread_surp_n", 1))
-        # FRAY for working memory — how hard this input jumps off the thread (z-score over the running
-        # thread-surprise) sets how fast the held portrait осыпается (belief_core.accrete_window): a
-        # continuation (z≈0) → fray≈1 (the portrait holds), a sharp topic-jump (high z) → high fray (the
-        # old concepts decay out = «забыл, о чём говорили»). Computed against the PRE-update distribution.
-        z = (surprise - m) / (var ** 0.5 + 1e-9)
-        rt._last_thread_fray = 1.0 + max(0.0, z) * _FRAY_PER_SIGMA
         fa = 0.9                                   # slow EMA over thread-surprise (judge-then-absorb)
         rt._thread_surp_mean = fa * m + (1.0 - fa) * surprise
         rt._thread_surp_m2 = fa * float(rt._thread_surp_m2) + (1.0 - fa) * surprise ** 2
@@ -156,13 +151,15 @@ def _input_breaks_flow(rt, text: str) -> bool:
         return False
 
 
-def _load_belief_window(rt, query_emb, k: int = 64, fray: float = 1.0) -> None:
+def _load_belief_window(rt, query_emb, k: int = 64) -> None:
     """RAM working memory as a held phase PORTRAIT (Igor 2026-06-17 RAM model → 2026-06-22 accretion).
     The window no longer RESETS per input — it ACCRETES: RAG top-K nodes RELATED to the input refresh
-    their hold; the rest of the held portrait DECAYS by `fray` (the live flow-break magnitude — a coherent
-    continuation barely frays, a hard topic-jump осыпает the old concepts until they drop out = «забыл, о
-    чём говорили»). So a conversation lives as a held portrait that frays when the topic jumps. Causal
-    edges among the held set are re-planted each turn. Probe: belief_ram_probe / portrait_fraying_probe."""
+    their hold; the rest of the held portrait DECAYS by a WAVE-NATIVE fray — `max` of portrait DISRUPTION
+    (how poorly the input fits the held thought = «смена темы = разрушение портрета») and cycle-incompletion
+    (a scattered portrait frays of itself, 962424). A coherent continuation barely frays; a hard topic-jump
+    осыпает the old concepts until they drop out = «забыл, о чём говорили». So a conversation lives as a
+    held portrait. Causal edges among the held set are re-planted each turn. Probe: portrait_fraying_probe /
+    live_working_memory_probe."""
     bc = getattr(rt.substrate, "belief_core", None)
     g = getattr(rt, "graph", None)
     if bc is None or g is None:
@@ -195,14 +192,23 @@ def _load_belief_window(rt, query_emb, k: int = 64, fray: float = 1.0) -> None:
                     loaded[b] = bc._project(g.get_node(b).embedding)
                 elif b in seed and a not in loaded and _loadable(g.get_node(a)):
                     loaded[a] = bc._project(g.get_node(a).embedding)
-        # INTERNAL fray (962424): does the CURRENT portrait close its cycle? One that didn't (scattered,
-        # overloaded with unrelated concepts) frays of itself — losing its periphery even without a
-        # topic-jump («не удержал сложную мысль»). Combined with the external thread-surprise `fray`.
+        # EXTERNAL fray = topic DISRUPTION, WAVE-NATIVE (Igor 2026-06-22: «смена темы = разрушение фазового
+        # портрета»). Does this input FIT the held portrait? Recognize the projected input in the CURRENT
+        # portrait — a foreign input (low overlap with the held thought) DISRUPTS it = a topic-jump = high
+        # fray. Replaces the embedder thread-surprise: the substrate's OWN wave decides the jump, not a
+        # cosine distance.
+        if bc.n_nodes >= _CYCLE_MIN_NODES:
+            _, fit = bc.recognize(bc._project(query_emb))
+            disrupt = 1.0 + (1.0 - max(0.0, float(fit))) * _DISRUPT_FRAY_SCALE
+        else:
+            disrupt = 1.0
+        # INTERNAL fray (962424): does the portrait close its cycle? A scattered, overloaded one frays of
+        # itself — losing its periphery even without a topic-jump («не удержал сложную мысль»).
         comp = bc.cycle_completion() if bc.n_nodes >= _CYCLE_MIN_NODES else 1.0
         internal = 1.0 + (1.0 - comp) * _COMPLETION_FRAY_SCALE
-        # ACCRETE (not reset): the resonant nodes refresh the held portrait, the rest fray by the
-        # stronger of the external (topic-jump) and internal (broken-cycle) fray.
-        bc.accrete_window([(str(nid), ph) for nid, ph in loaded.items()], fray=max(float(fray), internal))
+        # ACCRETE (not reset): resonant nodes refresh the held portrait, the rest fray by the stronger of
+        # the external (portrait-disruption) and internal (broken-cycle) fray.
+        bc.accrete_window([(str(nid), ph) for nid, ph in loaded.items()], fray=max(disrupt, internal))
         # re-plant causal edges among the HELD set (phases already projected)
         for rel in ("caused_by", "followed_by"):
             for a, b in g.get_edges(rel):
@@ -237,9 +243,7 @@ def _input_breaks_consistency(rt, text: str) -> bool:
         if len(t) < 4:
             return False
         cur = _np.asarray(rt.text_encoder.encode(t), dtype=float)
-        # accrete the held portrait, fraying it by how hard THIS input jumped off the thread (set by
-        # _input_breaks_flow just above in maybe_note_gap — a topic-jump осыпает, a continuation holds).
-        _load_belief_window(rt, cur, fray=float(getattr(rt, "_last_thread_fray", 1.0)))
+        _load_belief_window(rt, cur)           # accrete the held portrait (fray is wave-native, inside)
         if bc.n_nodes < 2:
             return False                       # nothing related in the graph — #5 оторванность / flow carries
         comp = bc.causal_completion_embed(cur)
