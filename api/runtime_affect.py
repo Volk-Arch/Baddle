@@ -185,7 +185,7 @@ class AffectMixin:
                     import numpy as _np
                     emb = _np.asarray(self.text_encoder.encode(text), dtype=float)
                     from process.open_question import _load_belief_window
-                    _load_belief_window(self, emb, hold=False)   # drift: clean causal window, not the chat portrait
+                    _load_belief_window(self, emb)   # at rest (not present) a CLEAN causal window emerges
                     if bc.n_nodes >= 2:
                         nxt, ov = bc.predict(bc._project(emb))
                         if nxt is not None and float(ov) > 0.5:

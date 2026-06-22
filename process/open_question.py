@@ -151,15 +151,16 @@ def _input_breaks_flow(rt, text: str) -> bool:
         return False
 
 
-def _load_belief_window(rt, query_emb, k: int = 64, hold: bool = True) -> None:
-    """RAM working memory as a held phase PORTRAIT (Igor 2026-06-17 RAM model → 2026-06-22 accretion).
-    The window no longer RESETS per input — it ACCRETES: RAG top-K nodes RELATED to the input refresh
-    their hold; the rest of the held portrait DECAYS by a WAVE-NATIVE fray — `max` of portrait DISRUPTION
-    (how poorly the input fits the held thought = «смена темы = разрушение портрета») and cycle-incompletion
-    (a scattered portrait frays of itself, 962424). A coherent continuation barely frays; a hard topic-jump
-    осыпает the old concepts until they drop out = «забыл, о чём говорили». So a conversation lives as a
-    held portrait. Causal edges among the held set are re-planted each turn. Probe: portrait_fraying_probe /
-    live_working_memory_probe."""
+def _load_belief_window(rt, query_emb, k: int = 64) -> None:
+    """RAM working memory (Igor 2026-06-17 RAM model → 2026-06-22 accretion). Two regimes, and which one
+    runs EMERGES from PRESENCE, not a flag (Igor 2026-06-22): with the user HERE the window HOLDS an
+    accreting phase PORTRAIT (working memory of the conversation) — RAG hits refresh, the rest decays by a
+    WAVE-NATIVE fray (`max` of portrait DISRUPTION = «смена темы = разрушение портрета», and cycle-
+    incompletion = a scattered portrait frays of itself, 962424); a hard topic-jump осыпает the old
+    concepts = «забыл, о чём говорили». In SOLITUDE (rest) there is no conversation to hold — the drift
+    pages in a CLEAN topical window for causal blуждание (else accreted unrelated concepts pollute
+    causal_completion → false gaps). «Держу разговор пока собеседник тут; один — мысль блуждает.» Causal
+    edges among the loaded set are re-planted each turn. Probe: live_working_memory_probe / belief_causal."""
     bc = getattr(rt.substrate, "belief_core", None)
     g = getattr(rt, "graph", None)
     if bc is None or g is None:
@@ -192,6 +193,13 @@ def _load_belief_window(rt, query_emb, k: int = 64, hold: bool = True) -> None:
                     loaded[b] = bc._project(g.get_node(b).embedding)
                 elif b in seed and a not in loaded and _loadable(g.get_node(a)):
                     loaded[a] = bc._project(g.get_node(a).embedding)
+        # HELD vs CLEAN emerges from PRESENCE — no explicit flag; the substrate's own «есть ли собеседник»
+        # decides whether it holds the conversation portrait or pages a clean causal window.
+        hold = False
+        try:
+            hold = bool(rt._user_present())
+        except Exception:
+            hold = False
         if hold:
             # WORKING MEMORY — the conversation lives as an accreting phase PORTRAIT. EXTERNAL fray =
             # topic DISRUPTION, WAVE-NATIVE (Igor 2026-06-22 «смена темы = разрушение портрета»): does this
@@ -377,7 +385,7 @@ def _resolve_or_retire_gap(rt, node) -> None:
         ex = getattr(node, "extras", {}) or {}
         emb = getattr(node, "embedding", None)
         if bc is not None and emb is not None:
-            _load_belief_window(rt, _np.asarray(emb, dtype=float), hold=False)   # scout re-check: clean window
+            _load_belief_window(rt, _np.asarray(emb, dtype=float))   # scout re-check (at rest → clean window)
             if bc.n_nodes >= 2:
                 comp = bc.causal_completion_embed(_np.asarray(emb, dtype=float))
                 cause_ok = comp.get("cause") is not None

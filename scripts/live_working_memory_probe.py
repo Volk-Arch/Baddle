@@ -48,6 +48,7 @@ def main() -> None:
     work_ids = {ids[t] for t in WORK}
 
     def step(text):
+        rt._mark_user_activity()       # the user is HERE → the window holds the conversation portrait
         emb = rt.text_encoder.encode(text)
         # portrait DISRUPTION = the WAVE-NATIVE fray source: how poorly the input fits the held portrait
         # (1 − recognize-overlap). Reported for visibility; the real fray is computed inside _load_belief_window.
