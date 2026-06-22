@@ -39,10 +39,12 @@ Pick by appetite. `[ ]` open · `[-]` deferred / note. (Сделанное жи�
 
 - [-] **Волновая алгебра + рабочая память** — ✅ СДЕЛАНО (superpose/bind/unbind/decode · рабочая память =
   удерживаемый портрет `accrete_window` · синтез метафор в дрейфе · `cycle_completion` · собранность→тон ·
-  flow→волна · activity↔mood · **этаж абстракции `theme_fit`** — тема держится на api). Детали:
+  flow→волна · activity↔mood · **этаж абстракции `theme_fit`** · **bounded-WM = chunk+expand** (Miller-чанкинг:
+  состаренный связный избыток `superpose`→слот, разворот `_chunk_src`/`chunk_members`; theme_fit = max по
+  тема-кластерам; держит 15–38 vs 47–122, in-theme остро, годовые сессии). Детали:
   [wave-algebra-handoff.md](wave-algebra-handoff.md) + [working-memory-schema-handoff.md](working-memory-schema-handoff.md).
-  ⊙ Отложено: **bounded-WM ~4 слота** (вернуться ТОЛЬКО с демо раздутия на длинной сессии + intake-cap;
-  «дважды два» = честный не-баг, не гнаться) — но может СУБСУМИРОВАТЬСЯ 2D-геометрией ниже. DA НЕ трогаем (phasic RPE).
+  ⊙ follow-up: заострение ЖЁСТКОГО прыжка на широком held (intake-cap/коэр-флор; не фрагильной read-кластеризацией) —
+  частью корректно (помнящий ум меньше удивляется). DA НЕ трогаем (phasic RPE).
 
 - [-] **Spiral / 2D–3D волны** (Habr 1049846) — ПАРКОВАНО, два честных негатива (probe-first): (1) «2D →
   сепарация тем» REFUTED (плоский спектр эмбеддингов, 2D ложно спайкает свои темы — размытие высокоразмерно,

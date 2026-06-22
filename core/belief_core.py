@@ -41,6 +41,7 @@ class BeliefCore:
         self.phases = np.random.default_rng(seed).uniform(0, TWO_PI, self.n)
         self._hold: dict[str, float] = {}                         # working-memory hold weight per concept
         self._hold_phases: dict[str, np.ndarray] = {}             # held concept's phases (for re-planting)
+        self._chunk_src: dict[str, list] = {}                     # chunk key → member phases (for «разворот» — expand)
 
     # ── embedding projection (the organ is its own adapter: embedding → N phases) ──
     def _project(self, embedding) -> np.ndarray:
@@ -227,10 +228,19 @@ class BeliefCore:
     # energy z†Wz = Σᵢ λᵢ|vᵢ†z|² is the eigenvalue-weighted projection onto the theme's MODES (the literal
     # Фурье-разложение). NOT a second system — a READOUT of the matrix the substrate already holds.
     def _theme_members(self):
-        """The phase patterns constituting the current THEME — the held working-memory portrait if it
-        holds ≥2 concepts, else all planted nodes. The theme = what's actively held, not the permanent self."""
-        held = list(self._hold_phases.values())
-        return held if len(held) >= 2 else list(self._nodes.values())
+        """The phase patterns of the current THEME — the held portrait, with CHUNK slots EXPANDED back to
+        their member concretes. Biology: to judge «в теме ли», you unpack the abstraction to its specifics —
+        wander UP to the chunk and back DOWN to its members (Igor 2026-06-22). So STORAGE stays bounded
+        (slots = concretes + chunks), but MATCHING is SHARP (against the expanded concretes, not the blurry
+        chunk-superposition). Else all planted nodes (cold portrait)."""
+        out = []
+        for k, ph in self._hold_phases.items():
+            src = self._chunk_src.get(k)
+            if src:
+                out.extend(src)                                  # разворот: chunk → its member concretes
+            else:
+                out.append(ph)
+        return out if len(out) >= 2 else list(self._nodes.values())
 
     def field_resonance(self, phases, members=None) -> float:
         """How much an input resonates with the held field AS A WHOLE — mean of the POSITIVE overlaps with
@@ -243,24 +253,41 @@ class BeliefCore:
             return 0.0
         return float(np.mean([max(0.0, float(np.cos(ph - xi).mean())) for xi in mem]))
 
+    def _coherence(self, members) -> float:
+        """A theme's OWN internal coherence — mean over members of (mean positive resonance with the OTHERS,
+        leave-one-out). The substrate-relative SCALE «does X belong to this theme» is judged in."""
+        m = list(members)
+        if len(m) < 2:
+            return 0.0
+        return float(np.mean([
+            np.mean([max(0.0, float(np.cos(m[k] - m[j]).mean())) for j in range(len(m)) if j != k])
+            for k in range(len(m))]))
+
+    def _theme_clusters(self):
+        """The held memory as coherent THEME-clusters: each CHUNK expanded to its members (one aged theme) +
+        the loose recent concretes as the current cluster. Bounded storage (chunk slots) reads out as the
+        themes it holds; theme_fit takes the MAX fit over them — «belongs to ANY held theme»."""
+        clusters = [src for k, src in self._chunk_src.items()
+                    if k in self._hold_phases and len(src) >= 2]
+        loose = [ph for k, ph in self._hold_phases.items() if k not in self._chunk_src]
+        if len(loose) >= 2:
+            clusters.append(loose)
+        return clusters or [list(self._nodes.values())]
+
     def theme_fit(self, phases) -> float:
-        """Does an input belong to the held THEME — SUBSTRATE-RELATIVE: field_resonance ÷ the theme's OWN
-        internal coherence (each member's leave-one-out resonance with the others). ~1 = resonates like a
-        theme member (in theme), →0 = a topic-jump (resonates with nothing held). The «missing floor»: «в
-        теме» = predicted by the theme-as-a-whole (its summed modes), judged in units of the theme's own
-        coherence — so the bar is a scale-free RATIO, not the encoder-dependent absolute overlap that
-        blurred to ~0.5 on api. Probe: schema_abstraction_probe (clean split, jump vs continuation)."""
-        mem = self._theme_members()
-        if len(mem) < 2:
-            return 1.0                                       # nothing held to break — not a jump
-        scale = float(np.mean([
-            np.mean([max(0.0, float(np.cos(mem[k] - mem[j]).mean()))
-                     for j in range(len(mem)) if j != k])
-            for k in range(len(mem))
-        ]))
-        if scale <= 1e-9:
-            return 1.0
-        return self.field_resonance(phases, members=mem) / scale
+        """Does an input belong to ANY held THEME — the MAX over held theme-clusters of each cluster's
+        SUBSTRATE-RELATIVE fit (field_resonance ÷ that cluster's own coherence). One theme alone = the
+        original floor. With several held (via chunks), «в теме» = fits ONE of them — biology recognises it
+        belongs to a held theme and checks by unpacking that theme-chunk to its specifics (Igor 2026-06-22).
+        MAX over COHERENT theme-clusters (a jump matches no WHOLE theme — unlike MAX-over-concepts, which
+        blurred), NOT the mean over a broad multi-theme field (denominator collapse). →1 fits a held theme,
+        →0 a topic-jump fitting none; the bar stays a scale-free RATIO. Probe: schema_abstraction_probe / царь."""
+        best = 0.0
+        for mem in self._theme_clusters():
+            scale = self._coherence(mem)
+            if scale > 1e-9:
+                best = max(best, self.field_resonance(phases, members=mem) / scale)
+        return best if best > 0.0 else 1.0                   # nothing coherent held to break — not a jump
 
     def held_portrait(self):
         """The phase PORTRAIT the working window holds — superposition of every active concept («что
@@ -330,14 +357,21 @@ class BeliefCore:
                 self.W_asym += np.outer(zb, za.conj()) / self.n
         np.fill_diagonal(self.W_asym, 0)
 
-    def accrete_window(self, items, fray: float = 1.0, decay: float = 0.85, drop: float = 0.2) -> None:
+    def accrete_window(self, items, fray: float = 1.0, decay: float = 0.85, drop: float = 0.2,
+                       capacity: int = 7, chunk_min: int = 3) -> None:
         """Working-memory accretion (Igor 2026-06-22) — the window is NO LONGER reset per input; it
         ACCRETES into a held phase PORTRAIT. `items` = (key, phases) currently RESONANT (this input's RAG
         hits): their hold weight refreshes to 1. Everything else DECAYS (× decay^fray): a coherent
         continuation (fray≈1) barely frays the portrait, a hard topic-jump (fray>1) осыпает it fast.
-        Concepts whose hold falls below `drop` are FORGOTTEN (drop out → «забыл, о чём говорили»). The
-        surviving held set (+ residents) is re-planted into W. A conversation thus lives as a held
-        portrait that frays when the topic jumps — working memory, not a per-input reset."""
+        Concepts whose hold falls below `drop` are FORGOTTEN (drop out → «забыл, о чём говорили»).
+
+        BOUNDED by ABSTRACTION-CHUNKING (Igor 2026-06-22) — when held CONCRETES exceed `capacity` SHARP
+        slots, the AGED (low-weight) excess that forms a coherent cluster is COMPRESSED into ONE chunk-slot
+        = its superposition (the abstraction). Breadth SURVIVES: the chunk resonates FOR its theme and
+        decodes back to its members. Overflow→noise (царь-прогон held 47-122 → theme_fit denominator
+        collapse) is closed by ABSTRACTING UP (Miller chunking), NOT by dropping — «положить столько же
+        абстракций, прибавка широты». Capacity = Miller sharp budget; the cluster bar is substrate-relative.
+        The surviving held set (+ residents) is re-planted into W — working memory, not a per-input reset."""
         f = max(1.0, float(fray))
         for k in list(self._hold):
             self._hold[k] *= decay ** f                          # everything decays…
@@ -348,9 +382,60 @@ class BeliefCore:
         for k in [k for k, w in self._hold.items() if w < drop]:
             self._hold.pop(k, None)                               # forgotten — out of the portrait
             self._hold_phases.pop(k, None)
+            self._chunk_src.pop(k, None)                          # a forgotten chunk drops its expansion too
+        self._chunk_aged(capacity, chunk_min)                    # abstract the aged excess UP into chunk-slots
         self.reset()                                             # residents only…
         for key, phases in self._hold_phases.items():
             self.plant_node(key, phases)                        # …then re-plant the held portrait
+
+    def _chunk_aged(self, capacity: int, chunk_min: int) -> None:
+        """Compress the AGED coherent excess of working memory into chunk-slots (abstractions). Keep the
+        top-`capacity` concretes by hold weight SHARP; among the aged tail, repeatedly take the DENSEST
+        coherent cluster (mutual resonance > mean+σ — substrate-relative) of size ≥ `chunk_min` and replace
+        it with ONE superposition node = its abstraction. Breadth survives (the chunk resonates + decodes to
+        members via the graph); held stays bounded by ABSTRACTING UP, not dropping. Concretes only — a
+        chunk-of-chunks (abstraction over abstraction) is a later recursion. The chunk's `chunk:`-prefixed
+        key carries its members so it can be expanded back."""
+        for _ in range(self.n):                                  # compress until ≤ capacity or no cluster
+            concretes = sorted(
+                ((self._hold.get(k, 0.0), k) for k in self._hold_phases if not str(k).startswith("chunk:")),
+                reverse=True)
+            if len(concretes) <= capacity:
+                return
+            aged = [k for _, k in concretes[capacity:]]          # the low-weight tail (out of sharp focus)
+            if len(aged) < chunk_min:
+                return
+            phs = [self._hold_phases[k] for k in aged]
+            m = len(phs)
+            O = np.array([[max(0.0, float(np.cos(phs[i] - phs[j]).mean())) if i != j else 0.0
+                           for j in range(m)] for i in range(m)])
+            pos = O[O > 0]
+            bar = float(pos.mean() + pos.std()) if pos.size else 1.0
+            deg = (O > bar).sum(axis=1)
+            seed = int(deg.argmax())
+            members = [seed] + [j for j in range(m) if j != seed and O[seed, j] > bar]
+            if len(members) < chunk_min:                         # densest cluster still too small → stop
+                return
+            mkeys = [aged[i] for i in members]
+            composite = np.zeros(self.n, dtype=complex)
+            for i in members:
+                composite += np.exp(1j * phs[i])                 # the abstraction = superposition of members
+            chunk_key = "chunk:" + "|".join(sorted(str(k) for k in mkeys))
+            chunk_w = max(self._hold.get(k, 0.0) for k in mkeys)
+            member_phases = [phs[i].copy() for i in members]     # keep the specifics for «разворот»
+            for k in mkeys:
+                self._hold.pop(k, None)
+                self._hold_phases.pop(k, None)
+            self._hold[chunk_key] = chunk_w
+            self._hold_phases[chunk_key] = np.angle(composite) % TWO_PI
+            self._chunk_src[chunk_key] = member_phases           # the chunk can be expanded back to these
+
+    def chunk_members(self, key: str) -> list:
+        """The member keys folded into a `chunk:` slot — its expansion («разворот абстракции»). Empty for
+        a plain concrete. The wave-native expansion is decode(chunk_phase) against the graph; this is the
+        exact membership the chunk was built from (no re-decode needed when the keys suffice)."""
+        key = str(key)
+        return key[len("chunk:"):].split("|") if key.startswith("chunk:") else []
 
     def held_keys(self) -> list:
         """Concepts currently held in working memory, by descending hold weight («что держится в уме»)."""
