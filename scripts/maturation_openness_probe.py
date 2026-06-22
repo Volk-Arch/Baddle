@@ -36,6 +36,11 @@ from core.phase_memory import adaptive_resonance_threshold, circular_similarity
 
 print("constructing FRESH substrate (auto_load=False, empty memory = infant)…", flush=True)
 rt = Runtime(auto_load=False)
+# The infant is NOT in deliberate-learning mode — that user-intent toggle BYPASSES the form gate by design
+# («user owns what they feed while studying»), and the machine's runtime_config may have it ON. The passive
+# «вопрос ≠ шум» gate is what this probe measures, so pin it off (the form_learnability logic is correct;
+# learning_mode just short-circuits it to 1.0).
+rt.learning_mode = False
 _adapter = PhaseTextAdapter(n_phases=TEXT_PHASE_DIM, projection_seed=42)
 print(f"  encoder={type(rt.text_encoder).__name__}\n", flush=True)
 
