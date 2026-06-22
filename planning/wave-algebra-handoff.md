@@ -71,12 +71,16 @@ completion должен входить в тон ОТДЕЛЬНЫМ фактор
 выше). DA НЕ добавлен (остаётся phasic RPE). Проба `tone_completion_probe` ✓ (A собранность→увереннее ·
 B отдельная ось от Q · C baseline цел · D гейт против «тишина звучит уверенно»); `p4_tone_voice` stateless цел.
 
-### ⊙ Ещё волновые метрики (пункт 5) — посмотреть
+### ✅ Ещё волновые метрики (пункт 5) — АУДИТ СДЕЛАН + flow-line мигрирован
 Сделана #1 (fray=портрет). `focus`/`dissonance` НЕ трогать — Igor подтвердил (пункт 2): не коллапсировать
-3 когерентности (cortical поле момента ≠ belief_core рабочая память; completion можно ВЫВЕСТИ отдельным
-сигналом «собранность мысли», не заменяя cortical). Поискать другие embedder/explicit метрики → волновые:
-кандидаты — `clarity`, `dissonance`, novelty/info_gain? Критерий: что считается через embedder/расстояние
-и могло бы — через фазовый портрет (resonance/completion).
+3 когерентности. **Аудит embedder/explicit метрик** (что кормит ПОВЕДЕНИЕ): keep `info_gain` (appraisal-
+coupling, не гейт), `clarity`/`dissonance` (телеметрия, не гейт). **flow-line вопрос → ВОЛНА** (последний
+embedder-EMA рудимент): «а это к чему?» теперь от ПОРТРЕТА (`_portrait_disruption` = 1−recognize-overlap,
+общий примитив с fray), `_thread_emb`/`_thread_surp_*` отмерли. ⊙ recognize-шкала ENCODER-зависима →
+substrate-relative σ схлопывается на ровном треде → ABSOLUTE bar 0.5 (sound-прецедент). char 15/15, api
+~7/10 (recognize-шум общий с fray, не flow-дефект; старый embedder был «WEAK on api» тоже). Детали +
+урок: [[project_flow_line_wave_migration_20260622]]. `novelty` scout/pump — глубокая вода (familiarity-
+костыль), НЕ трогать без слова. ⊙ предсущ. баг: maturation alien-gate (`_form_learnability(alien)=1.0`).
 
 ### ⊙ Из изначального плана (пункт 7) — НЕ сделано
 - **Активность↔mood** (Habr 1046820): двусторонний substrate-relative цикл (превышение СВОЕГО уровня →

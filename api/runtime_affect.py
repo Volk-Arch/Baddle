@@ -364,7 +364,7 @@ class AffectMixin:
     def _edge_sharpness_outlier(self, sharp: float) -> bool:
         """Is THIS causal edge's sharpness an outlier-high over the running distribution of
         edge-sharpness the drift has met? Substrate-relative mean+kσ with the same judge-then-
-        absorb EMA as thread-surprise (process/open_question._input_breaks_flow) — no magic
+        absorb EMA the flow line uses (process/open_question._input_breaks_flow) — no magic
         floor. Cold/young → absorb a few first (no outlier yet) so it can't fire before it
         knows its own scale. So a self-gap is born only on a CRISP causal edge, not a vague
         half-match — the substrate learns where it's confident enough to feel a clean hole."""

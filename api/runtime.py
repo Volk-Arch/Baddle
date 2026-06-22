@@ -1324,12 +1324,12 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                     try:
                         import numpy as _np2
                         bc = getattr(self.substrate, "belief_core", None)
-                        topic = getattr(self, "_thread_emb", None)
-                        if topic is None:
-                            _recent = [n for n in self.graph.nodes
-                                       if n.scope == "graph" and n.embedding
-                                       and n.type in ("user_message", "thought", "scout_seed")]
-                            topic = _recent[-1].embedding if _recent else None
+                        # the current topic = the most recent grounded thought (the embedder thread-EMA
+                        # `_thread_emb` retired with the flow line — the held portrait is the live thread now)
+                        _recent = [n for n in self.graph.nodes
+                                   if n.scope == "graph" and n.embedding
+                                   and n.type in ("user_message", "thought", "scout_seed")]
+                        topic = _recent[-1].embedding if _recent else None
                         if bc is not None and topic is not None:
                             from process.open_question import _load_belief_window
                             _emb = _np2.asarray(topic, dtype=float)

@@ -30,6 +30,11 @@ _DISRUPT_FRAY_SCALE = 12.0    # working-memory fraying per unit of portrait DISR
 #                            # input FITS the held portrait, recognize-overlap). A fitting input (overlap≈1)
 #                            # holds the portrait; a foreign one (low fit) осыпает it. Wave-native «смена
 #                            # темы = разрушение портрета» — replaces the embedder thread-surprise fray.
+_FLOW_BREAK_BAR = 0.5         # a flow-break (topic-jump) = the input is recognised in the held portrait
+#                            # BELOW this bar (disruption > bar ⟺ overlap < 0.5 = more foreign than familiar).
+#                            # ABSOLUTE perceptual bar, NOT mean+σ: a coherent thread's disruption is near-
+#                            # constant (the portrait holds) so its σ collapses and an outlier test fires on
+#                            # micro-noise — the SAME reason sound_memory reads recognition off 0.5, not σ.
 _COMPLETION_FRAY_SCALE = 4.0  # INTERNAL fray (Habr 962424): a portrait that didn't close its cycle frays
 _CYCLE_MIN_NODES = 3          # of itself — `fray += (1−cycle_completion)·scale`. Scattered, overloaded
 #                            # working memory loses its periphery even without a topic-jump («не удержал»).
@@ -104,49 +109,41 @@ def _input_is_open(rt, text: str) -> bool:
         return True                            # on error lean open — don't silently suppress
 
 
+def _portrait_disruption(bc, emb) -> float:
+    """How poorly an input fits the HELD portrait (belief_core working memory) = 1 − recognize-overlap.
+    0 = the input belongs to the thread we're holding, →1 = a topic-JUMP that doesn't fit. The wave
+    «смена темы = разрушение портрета» signal (423e254) — ONE mechanism feeding BOTH the working-memory
+    fray and the flow-break question. Caller checks the portrait is rich enough (bc.n_nodes)."""
+    import numpy as _np
+    _, fit = bc.recognize(bc._project(_np.asarray(emb, dtype=float)))
+    return 1.0 - max(0.0, float(fit))
+
+
 def _input_breaks_flow(rt, text: str) -> bool:
     """2nd line — TEMPORAL / flow break: a topic JUMP off the CURRENT thread, independent of whether
     the thing is semantically known. A familiar thing (line 1 closed) can still land OUT of nowhere —
     that discontinuity is its own question («а это к чему сейчас?»). Igor's «штраф за смену темы» as a
     SOURCE of a question.
 
-    EMERGENT — no «прогрев ≥N turns» cutoff (Igor: that wasn't emergent). The THREAD is an embedder-
-    EMA of the inputs (`_thread_emb`, alive from turn 1, ~2-3 message memory). CONTINUITY = cosine(
-    input, thread); a jump = thread-SURPRISE (1−continuity) is an OUTLIER-HIGH (mean+1.5σ) vs the
-    substrate's OWN running thread-surprise (the surprise-chip shape, substrate-relative, no magic
-    floor). 1.5σ so only a SHARP switch fires — σ peppered the adult on every drift, 2σ was mute. WARMS
-    over a couple of turns as the EMA settles — gradual, not a hard threshold. (Phase
-    `prox_context` is too compressed to tell a jump from a thread — the embedder discriminates topic.)"""
+    WAVE-NATIVE (Igor 2026-06-22, recon flow_wave_recon_probe). The THREAD is the HELD phase PORTRAIT
+    (belief_core working memory, accreted by _load_belief_window each turn); a jump = the input is NOT
+    RECOGNISED in what we're holding — its `_portrait_disruption` (1 − recognize-overlap) rises ABOVE the
+    perceptual bar (overlap < 0.5 = more foreign than familiar). The SAME wave signal the working-memory
+    fray rides (423e254): one idea, one mechanism. Replaces the embedder thread-EMA (`_thread_emb`): the
+    recon showed the wave separates a jump from a continuation STRICTLY better (82% vs 36% recall) — the
+    EMA went MUTE once a big jump inflated its own bar (the «adult mute» similarity pathology). An ABSOLUTE
+    perceptual bar (NOT mean+σ): a coherent thread's disruption is near-constant (the portrait holds), so
+    a σ-outlier test collapses and fires on micro-noise — sound_memory hit the same wall and reads
+    recognition off an absolute 0.5, not σ. EMERGENT — the portrait must first fill (n_nodes); a cold/thin
+    one stays silent of itself, no «прогрев ≥N» cutoff."""
     try:
-        import numpy as _np
         t = (text or "").strip()
         if len(t) < 4:
             return False
-        emb = _np.asarray(rt.text_encoder.encode(t), dtype=float)
-        emb = emb / (float(_np.linalg.norm(emb)) or 1.0)
-        prev = getattr(rt, "_thread_emb", None)
-        if prev is None:
-            rt._thread_emb = emb
-            return False                          # first input — no thread to break yet
-        cont = float(emb @ prev)                  # closeness to the current thread
-        surprise = 1.0 - cont                     # how far the input is off the thread
-        nt = 0.5 * prev + 0.5 * emb               # thread EMA toward this input (~2-3 messages)
-        rt._thread_emb = nt / (float(_np.linalg.norm(nt)) or 1.0)
-        m = getattr(rt, "_thread_surp_mean", None)
-        if m is None:                             # seed the running thread-surprise distribution
-            rt._thread_surp_mean, rt._thread_surp_m2, rt._thread_surp_n = surprise, surprise ** 2, 1
-            return False
-        var = max(0.0, float(rt._thread_surp_m2) - m * m)
-        n = int(getattr(rt, "_thread_surp_n", 1))
-        fa = 0.9                                   # slow EMA over thread-surprise (judge-then-absorb)
-        rt._thread_surp_mean = fa * m + (1.0 - fa) * surprise
-        rt._thread_surp_m2 = fa * float(rt._thread_surp_m2) + (1.0 - fa) * surprise ** 2
-        rt._thread_surp_n = n + 1
-        if n < 4:                                  # EMA still settling — a couple of turns, gradual
-            return False
-        return surprise > m + 1.5 * var ** 0.5     # outlier-high → only a SHARP topic jump (σ peppered
-        #                                          # the adult on every drift; 2σ was mute on compressed
-        #                                          # embedder surprise — 1.5σ keeps the real switches)
+        bc = getattr(rt.substrate, "belief_core", None)
+        if bc is None or bc.n_nodes < 3:
+            return False                          # portrait too thin to tell a jump from a thread
+        return _portrait_disruption(bc, rt.text_encoder.encode(t)) > _FLOW_BREAK_BAR
     except Exception:
         return False
 
@@ -207,8 +204,7 @@ def _load_belief_window(rt, query_emb, k: int = 64) -> None:
             # input (low overlap) DISRUPTS it = a topic-jump = high fray (replaces the embedder thread-
             # surprise). INTERNAL fray (962424): a portrait that won't close its cycle frays of itself.
             if bc.n_nodes >= _CYCLE_MIN_NODES:
-                _, fit = bc.recognize(bc._project(query_emb))
-                disrupt = 1.0 + (1.0 - max(0.0, float(fit))) * _DISRUPT_FRAY_SCALE
+                disrupt = 1.0 + _portrait_disruption(bc, query_emb) * _DISRUPT_FRAY_SCALE
             else:
                 disrupt = 1.0
             comp = bc.cycle_completion() if bc.n_nodes >= _CYCLE_MIN_NODES else 1.0
@@ -571,9 +567,11 @@ def voice_fresh_question(rt, qid: int, lang: str = "ru"):
     as «[возник вопрос] …». CADENCE (measured `cadence_probe`, live api-embedder 2026-06-19): NOT a
     flood — punctuated, even quiet (young 0/10, adult 1/10 on a real script). The old «flood» worry
     was on a different embedder; here the maturation curve falls out of the two birth lines themselves:
-    `_input_breaks_flow` (topic-jump) is WEAK on the api-embedder (continuity ~0.72, poor discrimination
-    — an embedder limit, not a bug), so the CAUSAL line (`_input_breaks_consistency`) carries on the
-    adult and a cold substrate stays mostly silent. No rate-gate needed: birth is already sparse.
+    Both lines are wave-native now: `_input_breaks_flow` (topic-jump) reads portrait DISRUPTION and
+    `_input_breaks_consistency` reads the causal model — the embedder thread-EMA (weak, continuity ~0.72,
+    poor discrimination) retired (recon flow_wave_recon_probe: the wave separates a jump strictly better).
+    A cold substrate (thin portrait, sparse causal net) stays mostly silent of itself. No rate-gate
+    needed: birth is already sparse.
     (Rejected dead-ends kept for the record: a DA-wanting peak integrates monotonically → always fires;
     an answer-refractory goes silent forever in a monologue.)"""
     try:

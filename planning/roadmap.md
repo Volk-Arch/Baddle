@@ -47,9 +47,14 @@ Pick by appetite. `[ ]` open · `[x]` done · `[-]` deferred / note.
   собранный портрет (high `cycle_completion`) → субстрат звучит увереннее → ниже temperature, ОТДЕЛЬНЫЙ 3-й слой
   `substrate_llm_params` (НЕ Q, НЕ chem; гейт по богатству портрета — `tone_completion_probe`) · **волновые
   метрики**: «смена темы = разрушение портрета» — fray из портрета, НЕ embedder thread-surprise (`423e254`) ·
-  **эмерджентный hold** из присутствия, не флаг (`debc85a`). ⊙ ОТКРЫТО (в handoff): **DA НЕ трогаем** — остаётся
-  phasic RPE (`_reward_curiosity`/novelty_da), НЕ награда за «собранность» (это тон, не reward) · ещё волновые
-  метрики (НЕ focus — не коллапсировать 3 когерентности) · из плана: активность↔mood (1046820), spiral-волны (1049846).
+  **эмерджентный hold** из присутствия, не флаг (`debc85a`) · **flow-line вопрос → ВОЛНА**: «а это к чему?»
+  теперь от ПОРТРЕТА (`_portrait_disruption` = 1−recognize-overlap, общий примитив с fray), embedder thread-EMA
+  отмер; absolute bar 0.5 (sound-прецедент — substrate-relative σ схлопывается на ровном треде; recognize-шкала
+  ENCODER-зависима) — `flow_line_probe` char 15/15, api ~7/10 (recognize-шум общий с fray, не flow-дефект).
+  ⊙ ОТКРЫТО (в handoff): **DA НЕ трогаем** — остаётся phasic RPE (`_reward_curiosity`/novelty_da), НЕ награда за
+  «собранность» (это тон, не reward) · аудит: остальное keep (info_gain/clarity/dissonance честны; `novelty`
+  scout/pump — глубокая вода, familiarity-костыль, не трогать без слова) · из плана: активность↔mood (1046820),
+  spiral-волны (1049846) · ⊙ предсущ. баг: maturation alien-gate (`_form_learnability(alien)=1.0`) — отдельно.
 
 - [-] **Реальное радио — поток мира через ухо** (Igor 2026-06-22, отложено). Feeder `process/radio.py`
   (непрерывный поток в `feed_audio`, как mic WS) + проба `radio_probe` ✓ — парадигма ест реальный поток

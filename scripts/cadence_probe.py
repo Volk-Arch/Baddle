@@ -2,10 +2,13 @@
 
 A question is now born when the input fails to RECONCILE on either axis (Igor 2026-06-17, «мозг
 согласует любой ценой; вопрос = что не согласовал»):
-  · flow  — doesn't continue the current thread (temporal, embedder, memory-independent);
+  · flow  — doesn't continue the current thread: portrait DISRUPTION on the WAVE (the input isn't
+    recognised in the held belief_core portrait; embedder thread-EMA retired, Igor 2026-06-22);
   · consistency — broke the learned cross-time model (causal, cross-time STDP; grows with lived
     experience — cold → silent, so a fresh substrate asks from flow, an experienced one also from
     causal inconsistency).
+The held portrait is presence-gated, so the probe MARKS the user present each turn (as the real chat
+does, process/chat.py) — without it the window stays a clean topical slice and flow can't read a thread.
 The OLD familiarity line («видел ли похожее») is gone — it broke by memory size (young flood / adult
 mute), not topic difficulty.
 
@@ -66,6 +69,7 @@ def main() -> None:
     n_q = 0
     print(f"   {'reply':<44}{'expect':<8}{'gap?':<10}")
     for text, expect in REPLIES:
+        rt._mark_user_activity()                          # user is HERE → the window holds the conversation
         ph = np.asarray(rt._cortical_text_adapter.encode(text), dtype=float) % (2 * np.pi)
         rt._set_cortical_input_slot(ps, pe, phases=ph)   # feed like chat
         rt.tick(1)                                        # so the causal line sees the transition
