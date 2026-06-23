@@ -120,6 +120,14 @@ def main():
             wm += f" · собранность {comp:.2f}"
         if temp is not None:
             wm += f" · тон temp {temp:.2f}"
+        # FELT flow-break — what now DRIVES the «а это к чему?» question (thread-surprise jolt, _FlowFelt),
+        # vs the disrupt above which is theme_fit telemetry of the held portrait. A flow-jump here SHOULD
+        # coincide with a born flow-question on a SHARP topic-switch and stay quiet on a coherent arc.
+        ff = getattr(rt, "_flow_felt", None)
+        if ff is not None and ff.last_s is not None:
+            fj = bool(ff.last_bar is not None and ff.last_s > ff.last_bar)
+            wm += f" · felt-разрыв {ff.last_s:.2f}" + (f"/{ff.last_bar:.2f}" if ff.last_bar is not None else "")
+            wm += " ⚡flow-jump" if fj else ""
         print(f"  ⊙ волна: {wm}")
 
     # ── wave-algebra trajectory across the arc (working memory holds, frays on the jump, тон follows) ──

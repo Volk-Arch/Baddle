@@ -26,11 +26,6 @@ OPEN_Q_BETA = 1.0
 # AND its FORM is readable (not alien key-mash) — «открытость × форма-своя» (see
 # maybe_note_gap). Both halves mature with the substrate, so no charge/novelty floor is needed.
 QUESTION_COOLDOWN_S = 90.0    # don't pepper — a surfaced question every ~1.5 min at most
-_FLOW_BREAK_BAR = 0.5         # a flow-break (topic-jump) = the input fits the held theme below HALF its OWN
-#                            # coherence (theme_fit < 0.5). A SCALE-FREE RATIO bar — a fraction of the theme's
-#                            # own coherence, NOT an absolute overlap magnitude (encoder-independent, where the
-#                            # old absolute 0.5 broke on api). Triggers the «а это к чему?» QUESTION only — the
-#                            # working-memory FRAY is EMERGENT now (refresh-decay), no longer a measured scalar.
 _CYCLE_MIN_NODES = 3          # portrait must hold ≥ this to read cycle_completion / theme_fit meaningfully (a
 #                            # trivial 1-node portrait is degenerately «collected» 1.0 ≠ a real held thought).
 QUESTION_SURFACE_PROX = 0.45  # state-resonance bar for an open gap to «всплыть» now
@@ -111,37 +106,84 @@ def _portrait_disruption(bc, emb) -> float:
     held field AS A WHOLE, normalised by the theme's own coherence — substrate-relative, no magic absolute
     bar. Replaces 1−recognize-overlap (settle+nearest = MAX over ONE node + an encoder-dependent absolute
     bar 0.5, which blurred to ~0.5 for EVERYTHING on api — the царь-прогон finding: held-out in-theme and
-    topic-jump both ~0.5, theme didn't hold). ONE signal feeds BOTH the working-memory fray and the
-    flow-break question. Caller checks the portrait is rich enough (bc.n_nodes). Probe: schema_abstraction_probe."""
+    topic-jump both ~0.5, theme didn't hold). TELEMETRY / schema-probe readout now — the working-memory fray
+    went EMERGENT (refresh-decay, dd95a35) and the flow-break question went FELT (input-surprise jolt), so
+    this no longer DRIVES either; theme_fit itself still floors WM-chunking. Probe: schema_abstraction_probe."""
     import numpy as _np
     return float(_np.clip(1.0 - bc.theme_fit(bc._project(_np.asarray(emb, dtype=float))), 0.0, 1.0))
 
 
-def _input_breaks_flow(rt, text: str) -> bool:
-    """2nd line — TEMPORAL / flow break: a topic JUMP off the CURRENT thread, independent of whether
-    the thing is semantically known. A familiar thing (line 1 closed) can still land OUT of nowhere —
-    that discontinuity is its own question («а это к чему сейчас?»). Igor's «штраф за смену темы» as a
-    SOURCE of a question.
+class _FlowFelt:
+    """FELT jump-signal for the flow-break question (Igor 2026-06-22 — the LAST measured jump-driver to go).
+    The brain does NOT compute a «topic-fit score» to decide whether to be surprised; it FEELS the jolt —
+    novelty / prediction-error → LC-noradrenaline. So the signal is the input's SEMANTIC surprise against the
+    CURRENT thread: `1 − cos(input, thread-EMA)` — a prediction-error vs what the thread led it to expect,
+    taken AT THE SOURCE (the embedding, before diffusion), NOT off the chem level (ACh-thaw lesson: denoising
+    makes noise look as big and inert as a real jolt).
 
-    WAVE-NATIVE (Igor 2026-06-22). The THREAD is the HELD phase PORTRAIT (belief_core working memory,
-    accreted by _load_belief_window each turn); a jump = the input does NOT fit the THEME we're holding —
-    its `_portrait_disruption` (1 − theme_fit) rises ABOVE the bar (theme_fit < 0.5 = less than half as
-    connected to the theme as the theme's own members). The SAME wave signal the working-memory fray rides
-    (423e254): one idea, one mechanism. Replaces the embedder thread-EMA (`_thread_emb`), and then nearest-
-    overlap: the царь-прогон showed nearest (MAX over one node) blurs to ~0.5 for EVERYTHING on api (a jump
-    matches one node as well as a held-out in-theme input matches none). theme_fit reads the WHOLE field
-    («тема = сумма волн / Фурье-моды держимого поля», Igor 2026-06-22) — a SCALE-FREE RATIO bar (NOT mean+σ,
-    NOT an absolute overlap): the theme-as-a-whole gives a stable unit (a continuation fits ~1, a jump ~0),
-    so neither a σ-outlier test (collapses on a coherent thread) nor an encoder-dependent magic floor (broke
-    on api) is needed. EMERGENT — the portrait must first fill (n_nodes); a cold/thin one stays silent."""
+    CONTEXTUAL, not global: it rides surprise-vs-the-thread (LC), not recognition-novelty-vs-all-memory
+    (hippocampal `novelty`, the DA currency) — a topic-jump is a break with the CURRENT flow, and a familiar
+    thing (велосипед we discussed yesterday) jumping into a dacha thread still breaks it though it's globally
+    known. Measured: global novelty's jumps (0.69–0.86) overlap its continuations (≤0.64); the thread-surprise
+    separates strictly (jumps ≥0.75, continuations ≤0.62). It replaced `_portrait_disruption` (1 − theme_fit),
+    which SOFTENED on a wide held portrait — a clear jump scored disrupt 0.34 below an in-theme 0.45 and slipped.
+
+    STAND-OUT bar — substrate-relative (mean+Kσ of its OWN thread-surprise, the shape of the autonomic
+    `_urge_standout`, NOT an encoder-dependent magic floor) with OUTLIER REJECTION: only thread-level inputs
+    (s ≤ bar) feed the background, so a run of topic-jumps can't drag the bar up after itself (the plain mean+kσ
+    chased its own spikes — caught only the FIRST jump). The bar bakes in the UNCERTAINTY of its OWN estimate, so
+    there is NO «warmup» constant (Igor «зачем вообще эта цифра»): the unbiased σ (Bessel n−1) + a prediction-
+    interval √(1+1/n) inflate the bar while samples are few → it stays quiet until a felt sense of «typical»
+    exists of itself, and tightens to mean+Kσ as evidence accrues. The ONLY floor is n≥2 (σ is undefined on one
+    point) — a mathematical necessity, not a tuned threshold. This IS Igor's Beta-CI logic: few data → wide
+    interval → high bar → silent; more data → the interval narrows → the bar can be crossed. Jump-robust +
+    scale-free, and the «warmup» now EMERGES from the statistics instead of being picked. Probe: flow_line_probe."""
+    _A_EMA = 0.6     # thread-EMA — the thread is the last few turns; adapts fast (a new topic BECOMES the thread)
+    _K = 1.5         # stand-out bar = mean + K·σ (σ prediction-interval-inflated on few samples — no warmup const)
+
+    def __init__(self):
+        self.thread = None
+        self.n = 0
+        self.sx = self.sxx = 0.0               # running Σs / Σs² of THREAD-level surprise (outlier-rejected)
+        self.last_s = self.last_bar = None     # introspection (probe / telemetry)
+
+    def breaks(self, emb) -> bool:
+        import numpy as _np
+        emb = _np.asarray(emb, dtype=float)
+        if self.thread is None or self.thread.shape != emb.shape:
+            self.thread = emb.copy()
+            return False
+        denom = (float(_np.linalg.norm(emb)) * float(_np.linalg.norm(self.thread))) or 1.0
+        s = 1.0 - float(emb @ self.thread) / denom              # FELT surprise vs the thread (prediction-error)
+        self.thread = self._A_EMA * self.thread + (1.0 - self._A_EMA) * emb   # the input joins the thread
+        bar = None
+        if self.n >= 2:                                         # σ is undefined on one point — the only floor
+            mean = self.sx / self.n
+            var = max(0.0, (self.sxx - self.sx * self.sx / self.n) / (self.n - 1))   # unbiased (Bessel n−1)
+            bar = mean + self._K * var ** 0.5 * (1.0 + 1.0 / self.n) ** 0.5          # + prediction-interval widen
+        self.last_s, self.last_bar = s, bar
+        jump = bool(bar is not None and s > bar)
+        if not jump:                                            # OUTLIER REJECTION — only the thread feeds the bg
+            self.n += 1
+            self.sx += s
+            self.sxx += s * s
+        return jump
+
+
+def _input_breaks_flow(rt, text: str) -> bool:
+    """2nd line — TEMPORAL / flow break: a topic JUMP off the CURRENT thread, independent of whether the thing
+    is semantically known. A familiar thing (line 1 closed) can still land OUT of nowhere — that discontinuity
+    is its own question («а это к чему сейчас?»). Igor's «штраф за смену темы» as a SOURCE of a question, now
+    FELT (the input's thread-surprise jolt) rather than a theme_fit measurement — see `_FlowFelt`. One felt
+    sense per runtime, lazily made; no belief_core dependency (decoupled from working-memory capacity)."""
     try:
         t = (text or "").strip()
         if len(t) < 4:
             return False
-        bc = getattr(rt.substrate, "belief_core", None)
-        if bc is None or bc.n_nodes < 3:
-            return False                          # portrait too thin to tell a jump from a thread
-        return _portrait_disruption(bc, rt.text_encoder.encode(t)) > _FLOW_BREAK_BAR
+        ff = getattr(rt, "_flow_felt", None)
+        if ff is None:
+            ff = rt._flow_felt = _FlowFelt()
+        return ff.breaks(rt.text_encoder.encode(t))
     except Exception:
         return False
 
@@ -283,8 +325,8 @@ def maybe_note_gap(rt, text: str) -> int:
         text = (text or "").strip()
         if len(text) < 4:
             return -1
-        open_flow = _input_breaks_flow(rt, text)   # line 1 — doesn't continue the thread (temporal;
-        #                                          # advances the thread-EMA, so call before any return)
+        open_flow = _input_breaks_flow(rt, text)   # line 1 — doesn't continue the thread (temporal, FELT:
+        #                                          # reads the input-surprise jolt _absorb_input_surprise set)
         open_cons = _input_breaks_consistency(rt, text)  # line 2 — broke the learned causal model (смысл,
         #                                          # done right: consistency not familiarity)
         if not (open_flow or open_cons):       # reconciled on both → no gap
@@ -563,11 +605,12 @@ def voice_fresh_question(rt, qid: int, lang: str = "ru"):
     as «[возник вопрос] …». CADENCE (measured `cadence_probe`, live api-embedder 2026-06-19): NOT a
     flood — punctuated, even quiet (young 0/10, adult 1/10 on a real script). The old «flood» worry
     was on a different embedder; here the maturation curve falls out of the two birth lines themselves:
-    Both lines are wave-native now: `_input_breaks_flow` (topic-jump) reads portrait DISRUPTION and
-    `_input_breaks_consistency` reads the causal model — the embedder thread-EMA (weak, continuity ~0.72,
-    poor discrimination) retired (recon flow_wave_recon_probe: the wave separates a jump strictly better).
-    A cold substrate (thin portrait, sparse causal net) stays mostly silent of itself. No rate-gate
-    needed: birth is already sparse.
+    The two birth lines are distinct now: `_input_breaks_flow` (topic-jump) is FELT — the input's
+    thread-surprise jolt (1 − cos vs the thread-EMA, standing out at the substrate's own mean+1.5σ; see
+    `_FlowFelt`), and `_input_breaks_consistency` reads the belief_core causal model. (The thread-EMA, once
+    retired in favour of theme_fit, is BACK — as the felt surprise signal, since theme_fit softened on a wide
+    held portrait.) A cold substrate (no felt baseline yet, sparse causal net) stays mostly silent of itself —
+    felt-flow needs a few turns to feel «typical». No rate-gate needed: birth is already sparse.
     (Rejected dead-ends kept for the record: a DA-wanting peak integrates monotonically → always fires;
     an answer-refractory goes silent forever in a monologue.)"""
     try:
