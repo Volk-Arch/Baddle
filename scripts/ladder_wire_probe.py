@@ -6,7 +6,7 @@ Igor 2026-06-23, engagement-ladder.md §50: «ступень 4 должна УМ
 
 `role_engage_probe` proved the DETECTOR fires right (rung 1/4/5). What is UNMEASURED — and what this probe
 adds — is how that rung relates to the REAL question-birth in `maybe_note_gap`, which runs on TWO break-lines
-(NOT the retired `_input_is_open`):
+(NOT the old familiarity check, retired in 1976e99):
   · open_flow = _input_breaks_flow        — a topic JUMP off the thread (FELT) → flow-question «а это к чему?»
   · open_cons = _input_breaks_consistency — exactly ONE causal side missing → «почему/к чему» (edge of a chain)
 A question is BORN iff (open_flow OR open_cons) AND form_ok. Both-causal-sides-empty AND not-flow → return -1:

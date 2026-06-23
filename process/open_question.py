@@ -66,39 +66,6 @@ def note_gap(rt, text: str, valence=None, state_phases=None, gap_kind: str = "se
     return qid
 
 
-def _input_is_open(rt, text: str) -> bool:
-    """Substrate-relative OPENNESS — the substrate has NO memory that STANDS OUT as a real match
-    for this input, so it can't settle it from itself (the «question» half of «openness × форма»).
-
-    Measured by EMBEDDER cosine (discriminates topic; phase circular_similarity compresses to ~0.9
-    and can't tell open from closed). A match COUNTS as closing only if the top candidate is an
-    OUTLIER-HIGH above the background of the other retrieved candidates (`adaptive_resonance_threshold`,
-    the substrate's own mean+kσ — no magic floor). If the top is just like the rest (no standout),
-    nothing really matches → open. Young/sparse memory has no standouts → asks a lot; as memory fills,
-    true matches start to stand out → fewer open → the maturation curve falls out for free."""
-    try:
-        import numpy as _np
-        from core.phase_memory import adaptive_resonance_threshold, _ADAPTIVE_MIN_SAMPLES
-        t = (text or "").strip()
-        emb = rt.text_encoder.encode(t)
-        hits = rt.graph.retrieve_similar(
-            emb, top_k=24, min_similarity=0.0, scope="graph",
-            exclude_types={"baddle_response", "wave_response"})
-        sims = []
-        for nid, sim in hits:
-            node = rt.graph.get_node(nid)
-            if node is not None and (getattr(node, "text", "") or "").strip() == t:
-                continue                       # skip THIS input's own just-ingested node (echo)
-            sims.append(float(sim))
-        if len(sims) <= _ADAPTIVE_MIN_SAMPLES:
-            return True                        # too little to judge a standout → open (young asks)
-        top, rest = sims[0], _np.asarray(sims[1:])
-        bar = adaptive_resonance_threshold(rest)   # mean + 2σ of the background candidates
-        return top < bar                       # top doesn't stand out as a real match → open
-    except Exception:
-        return True                            # on error lean open — don't silently suppress
-
-
 def _engages_via_role(rt, text, emb=None):
     """Ladder STEP 4 — «engaged by FORM, not orphan» (Igor 2026-06-23, planning/engagement-ladder.md). When
     steps 1-3 found NO standout node (no exact/causal match), the input may still land in a known ROLE-CLUSTER:
@@ -364,8 +331,8 @@ def maybe_note_gap(rt, text: str) -> int:
     TWO CONSISTENCY LINES — a question is born if EITHER breaks (a superposition, not a switch):
       · `_input_breaks_flow` (temporal) — doesn't continue the current thread → «а это к чему?»;
       · `_input_breaks_consistency` (causal) — broke the learned cross-time model → «как это вяжется?».
-    Both are substrate-relative and memory-INDEPENDENT. The OLD `_input_is_open` (familiarity = «видел
-    ли похожее») is retired from cadence: it broke by memory size (young flood / adult mute), not by
+    Both are substrate-relative and memory-INDEPENDENT — unlike the OLD familiarity signal («видел ли
+    похожее»), retired from cadence because it broke by memory size (young flood / adult mute), not by
     topic difficulty (probe consistency_probe; memory cadence-consistency-not-similarity). The causal
     line wakes as the substrate is LIVED with (cross-time STDP grows from experience).
 

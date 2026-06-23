@@ -58,7 +58,6 @@ def main() -> None:
         rt = Runtime(auto_load=True)
     print(f"graph={len(rt.graph.nodes)}\n", flush=True)
 
-    from process.open_question import _input_is_open  # for contrast (familiarity)
     from core.phase_memory import adaptive_resonance_threshold, _ADAPTIVE_MIN_SAMPLES
 
     def familiarity_gap(text):
