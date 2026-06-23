@@ -99,7 +99,7 @@ def _input_is_open(rt, text: str) -> bool:
         return True                            # on error lean open — don't silently suppress
 
 
-def _engages_via_role(rt, text):
+def _engages_via_role(rt, text, emb=None):
     """Ladder STEP 4 — «engaged by FORM, not orphan» (Igor 2026-06-23, planning/engagement-ladder.md). When
     steps 1-3 found NO standout node (no exact/causal match), the input may still land in a known ROLE-CLUSTER:
     its BACKGROUND-resonance (the retrieved set's MEAN — not the absent top) stands out above the substrate's
@@ -116,7 +116,9 @@ def _engages_via_role(rt, text):
         t = (text or "").strip()
         if len(t) < 4:
             return None
-        emb = _np.asarray(rt.text_encoder.encode(t), dtype=float)
+        # Re-use the caller's embedding when given (chat.execute already encoded the turn — APIEmbedder is a
+        # network call, so don't pay for it twice); fall back to encoding when called standalone (the probes).
+        emb = _np.asarray(rt.text_encoder.encode(t) if emb is None else emb, dtype=float)
         hits = rt.graph.retrieve_similar(emb, top_k=24, min_similarity=0.0, scope="graph",
                                          exclude_types={"baddle_response", "wave_response", "open_question"})
         sims, nodes = [], []

@@ -481,6 +481,25 @@ def execute(
                 "retrieved": retrieved,
                 "min_similarity": 0.4,
             }
+            # Ladder STEP 4 — engaged by FORM, not orphan (engagement-ladder.md, Igor 2026-06-23). An input
+            # that didn't settle directly (no standout node in the RAG walk) may still be held by a ROLE-
+            # CLUSTER — the same role played in another domain («вожак в центре стаи» ↔ «ядро в центре атома»,
+            # «солнце в центре системы»). That cluster is bound by Hebb/form, its members embedding-DISTANT,
+            # so the proximity walk (min_sim 0.4) wouldn't pull them — the thought «дотянулась через форму»,
+            # not nearness. Mix the cluster into the LLM context as a structural analogue (floor-sim = the RAG
+            # min_similarity, so a form-engaged node enters at the relevance of a borderline proximity hit and
+            # isn't crowded out by nothing). `_engages_via_role` returns the cluster ONLY when no node stood out
+            # AND the background resonance beats the substrate's own typical — else None (settled / truly
+            # orphan → question, step 5). Appended AFTER the cortex slice (line above) so the analogue reaches
+            # only deliberate S2 reasoning, not the cortical form channel. Probe: ladder_wire_probe.
+            try:
+                from process.open_question import _engages_via_role
+                kin = _engages_via_role(rt, text, emb=query_emb)   # re-use the turn's embedding, no 2nd encode
+                if kin:
+                    seen = {nid for nid, _ in retrieved}
+                    retrieved.extend((n.id, 0.4) for n in kin if n.id not in seen)
+            except Exception:
+                pass
     except Exception:
         pass
 
