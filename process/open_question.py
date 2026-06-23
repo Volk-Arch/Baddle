@@ -99,6 +99,58 @@ def _input_is_open(rt, text: str) -> bool:
         return True                            # on error lean open — don't silently suppress
 
 
+def _engages_via_role(rt, text):
+    """Ladder STEP 4 — «engaged by FORM, not orphan» (Igor 2026-06-23, planning/engagement-ladder.md). When
+    steps 1-3 found NO standout node (no exact/causal match), the input may still land in a known ROLE-CLUSTER:
+    its BACKGROUND-resonance (the retrieved set's MEAN — not the absent top) stands out above the substrate's
+    OWN typical background. That is «дотянулся через форму» — a structural-analog cluster exists, so the thought
+    isn't orphan, it's held by a role. Returns the cluster's nodes (densest neighbours — for analogy-context +
+    graph integration) or None (truly orphan → question, step 5).
+
+    Substrate-relative (own running background mean+σ, no magic floor — same shape as the surprise/urge gates;
+    orphan_role_probe: a role-gap's background +0.23 separates from an alien's +0.09). Bootstraps silent until
+    the substrate has a felt sense of «typical background»."""
+    try:
+        import numpy as _np
+        from core.phase_memory import adaptive_resonance_threshold, _ADAPTIVE_MIN_SAMPLES
+        t = (text or "").strip()
+        if len(t) < 4:
+            return None
+        emb = _np.asarray(rt.text_encoder.encode(t), dtype=float)
+        hits = rt.graph.retrieve_similar(emb, top_k=24, min_similarity=0.0, scope="graph",
+                                         exclude_types={"baddle_response", "wave_response", "open_question"})
+        sims, nodes = [], []
+        for nid, s in hits:
+            node = rt.graph.get_node(nid)
+            if node is not None and (getattr(node, "text", "") or "").strip() != t:
+                sims.append(float(s)); nodes.append(node)
+        if len(sims) <= _ADAPTIVE_MIN_SAMPLES:
+            return None                            # too little to judge a cluster
+        top, rest = sims[0], _np.asarray(sims[1:])
+        bg = float(rest.mean())                    # background resonance = the role-cluster signal
+        is_standout = top >= adaptive_resonance_threshold(rest)   # a near node = engaged directly (step 1)
+        m = getattr(rt, "_role_bg_mean", None)
+        a = 0.9
+        if m is None:                              # bootstrap — no felt «typical background» yet
+            rt._role_bg_mean, rt._role_bg_m2, rt._role_bg_n = bg, bg * bg, 1
+            return None
+        n = int(getattr(rt, "_role_bg_n", 1))
+        m2 = float(getattr(rt, "_role_bg_m2", bg * bg))
+        sd = max(0.0, m2 - m * m) ** 0.5
+        # role-engaged = NO standout node, but the background stands out above the substrate's OWN typical
+        # (a dense role-cluster). Judge against the moments BEFORE absorbing this one (judge-then-absorb).
+        is_role = (not is_standout) and n >= 8 and bg > m + sd
+        if not is_role:                            # standout & true-orphan train the baseline; a role-cluster
+            rt._role_bg_mean = a * m + (1 - a) * bg    # is the OUTLIER and must not drag «typical» up
+            rt._role_bg_m2 = a * m2 + (1 - a) * bg * bg
+            rt._role_bg_n = n + 1
+            return None                            # engaged by node (step 1) / truly orphan (step 5)
+        kin = [nodes[i + 1] for i in range(len(rest)) if rest[i] >= bg]   # form-kin: neighbours at/above bg
+        return kin[:4] or None
+    except Exception:
+        return None
+
+
 def _portrait_disruption(bc, emb) -> float:
     """How poorly an input fits the held THEME = 1 − theme_fit. 0 = the input belongs to the theme we're
     holding, →1 = a topic-JUMP that resonates with nothing held. The ABSTRACTION floor (Igor 2026-06-22
