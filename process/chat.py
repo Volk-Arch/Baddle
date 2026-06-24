@@ -533,6 +533,22 @@ def execute(
                             retrieved.append((cnode.id, 0.4))
                             seen.add(cnode.id)
                             added += 1
+                # role_kin USE — persisted analogies the drift already found and KEPT as edges (papa↔столица
+                # by role). If a carrier of an input word has a role_kin edge, pull the linked node DIRECTLY —
+                # recall the connection без re-deriving it. Closes the persist→use loop (runtime_affect drift).
+                seen2 = {nid for nid, _ in retrieved}
+                in_words = set(_tokens(text))
+                k_added = 0
+                for a, b in rt.graph.get_edges("role_kin"):
+                    if k_added >= 3:
+                        break
+                    for src, dst in ((a, b), (b, a)):
+                        ns = rt.graph.get_node(src)
+                        if ns and dst not in seen2 and in_words & set(_tokens(getattr(ns, "text", ""))):
+                            retrieved.append((dst, 0.4))
+                            seen2.add(dst)
+                            k_added += 1
+                            break
             except Exception:
                 pass
     except Exception:
