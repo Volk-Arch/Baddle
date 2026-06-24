@@ -398,6 +398,14 @@ class AffectMixin:
                     and mate in _tokens(getattr(cnode, "text", ""))):
                 seen.add(pair)
                 self.substrate.energy = max(0.0, float(self.substrate.energy) - _SELF_GAP_ENERGY_COST)
+                # PERSIST the bridge — the analogy found at rest becomes a `role_kin` graph edge, so a later
+                # recall pulls «папа↔столица by role» directly instead of re-deriving it. This is the TOPOLOGY
+                # connection (orthogonal to the embedder), not the Hebb hub it was once mistaken for — the
+                # связь между вещами is kept on purpose (Igor «сохранится ли связь на потом»).
+                src_node = next((n for n in self.graph.nodes if getattr(n, "scope", "graph") == "graph"
+                                 and src in _tokens(getattr(n, "text", ""))), None)
+                if src_node is not None and src_node.id != cnode.id:
+                    self.graph.add_edge(src_node.id, cnode.id, "role_kin")
                 try:
                     self._ingest_autonomic_to_wave([cnode.id], source="scout_seed")
                     self._emit_event("role_bridge", {"src": src, "mate": mate, "node_id": int(cnode.id)})

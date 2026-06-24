@@ -52,6 +52,9 @@ def main() -> None:
     print(f"drift thought: «{drift_thought}»")
     rt._maybe_role_bridge(drift_thought)
     print(f"role_bridge events: {events}")
+    kin_edges = rt.graph.get_edges("role_kin")
+    kin_texts = [(rt.graph.get_node(a).text, rt.graph.get_node(b).text) for a, b in kin_edges]
+    print(f"role_kin edges (persisted): {kin_texts}")
 
     # dedup: a second drift on the same pair shouldn't re-surface
     before = len(events)
@@ -63,17 +66,19 @@ def main() -> None:
     src_mate = (events[0][1].get("src"), events[0][1].get("mate")) if fired else (None, None)
     surfaced_node = rt.graph.get_node(events[0][1]["node_id"]).text if fired else None
     cross_domain = fired and src_mate[1] in {"солнце", "столица"}      # role-mate is another domain's centre
+    persisted = bool(kin_edges)
     print(f"   fired: {fired}  src→mate: {src_mate}  surfaced: «{surfaced_node}»")
-    print(f"   cross-domain role-mate: {cross_domain}   dedup on repeat: {deduped}")
-    ok = fired and cross_domain and deduped
+    print(f"   cross-domain role-mate: {cross_domain}   dedup on repeat: {deduped}   persisted (role_kin): {persisted}")
+    ok = fired and cross_domain and deduped and persisted
     print("   " + (
-        "BLUЖDANIE LIVE — the drift on «папа» surfaced a role-mate from another domain (солнце/столица) as a\n"
-        "   spontaneous structural analogy, by FORM not meaning, and converges (dedup). The topology channel\n"
-        "   now wanders at rest, not only on a user turn."
+        "BLUЖDANIE + PERSISTENCE LIVE — the drift on «папа» surfaced a role-mate from another domain as a\n"
+        "   spontaneous structural analogy (by FORM not meaning), converged (dedup), and the connection was\n"
+        "   KEPT as a role_kin edge — recalled directly later. The topology channel wanders at rest and remembers."
         if ok else
         "NOT firing — " + ("no role-bridge surfaced. " if not fired else "")
         + ("role-mate wasn't a cross-domain centre. " if fired and not cross_domain else "")
-        + ("no dedup on repeat. " if not deduped else "")))
+        + ("no dedup on repeat. " if not deduped else "")
+        + ("connection not persisted as role_kin. " if fired and not persisted else "")))
     if not ok:
         sys.exit(1)
 
