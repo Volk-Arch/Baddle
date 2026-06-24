@@ -200,6 +200,9 @@ class AffectMixin:
                         # SYNTHESIS: the held portrait may also be RIPE to bind — two distant concepts
                         # held at once fuse into a new one (a metaphor), the wave loop's «create new».
                         self._maybe_bind_insight()
+                        # ROLE-BRIDGE: a spontaneous STRUCTURAL analogy — the drift word's role-mate in
+                        # another domain surfaces (папа → солнце), drift by FORM not meaning/phase.
+                        self._maybe_role_bridge(text)
             except Exception:
                 pass
             ph = self._cortical_text_adapter.encode(drift_text)
@@ -360,6 +363,47 @@ class AffectMixin:
                         self._emit_event("metaphor", {"text": text[:400], "node_id": int(mid)})
         except Exception:
             pass
+
+    def _maybe_role_bridge(self, text: str) -> None:
+        """Structural analogy in the drift (docs/relational-topology.md) — the FORM counterpart of
+        `_maybe_bind_insight`'s phase-distance synthesis. From the drifting thought take a role-bearing word
+        and find its ROLE-MATE in another domain (`role_match`: same topological role, embedding-far) — папа →
+        солнце. The mate's carrier node surfaces into the wave as a spontaneous structural analogy: «думал о
+        папе — всплыло солнце, та же роль». This drifts by FORM (the topology channel), orthogonal to the
+        causal/semantic wander above (which moves by meaning) and to bind_insight (which binds by phase
+        distance). Gated like a self-gap — energy + dedup — so it punctuates and converges, not loops."""
+        try:
+            from process.role_topology import role_match, _tokens
+        except Exception:
+            return
+        if float(getattr(self.substrate, "energy", 1.0)) < _SELF_GAP_ENERGY_FLOOR:
+            return                                   # exhausted → don't wander
+        src = mate = None
+        for w in _tokens(text):
+            ms = role_match(self, w, k=2)
+            if ms:
+                src, mate = w, ms[0][0]              # a role-mate in another domain (star/degree class match)
+                break
+        if mate is None:
+            return                                   # no role-mate for this thought — nothing to bridge to
+        seen = getattr(self, "_role_bridge_seen", None)
+        if seen is None:
+            seen = self._role_bridge_seen = set()
+        pair = tuple(sorted((src, mate)))
+        if pair in seen:
+            return                                   # already bridged this pair — converge, don't loop
+        for cnode in self.graph.nodes:               # surface a carrier node holding the role-mate word
+            if (getattr(cnode, "scope", "graph") == "graph"
+                    and getattr(cnode, "type", "") in ("user_message", "baddle_response", "wave_response")
+                    and mate in _tokens(getattr(cnode, "text", ""))):
+                seen.add(pair)
+                self.substrate.energy = max(0.0, float(self.substrate.energy) - _SELF_GAP_ENERGY_COST)
+                try:
+                    self._ingest_autonomic_to_wave([cnode.id], source="scout_seed")
+                    self._emit_event("role_bridge", {"src": src, "mate": mate, "node_id": int(cnode.id)})
+                except Exception:
+                    pass
+                return
 
     def _edge_sharpness_outlier(self, sharp: float) -> bool:
         """Is THIS causal edge's sharpness an outlier-high over the running distribution of
