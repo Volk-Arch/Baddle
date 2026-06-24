@@ -82,6 +82,15 @@ def ingest_text_to_wave(rt: "Runtime", text: str, source: str) -> None:
     sentences = [s for s in sentences if not is_text_polluted(s)]
     if not sentences:
         return
+    # Topological-role co-occ (docs/relational-topology.md) — accumulate word co-occurrence so a node's ROLE
+    # (centre/container/periphery) can be read from the SHAPE of its neighbourhood. This is the analogy
+    # channel ORTHOGONAL to the embedder (which carries domain): папа~солнце isomorphic by topology though
+    # embedding-distant. Birth only here; the recall-side role-match is a later slice. Best-effort.
+    try:
+        from process.role_topology import accumulate_cooc
+        accumulate_cooc(rt, sentences)
+    except Exception:
+        pass
     # Higher-d text phases (TEXT_PHASE_DIM) — pure semantic signature, no body hijack.
     adapter = PhaseTextAdapter(n_phases=TEXT_PHASE_DIM)
     # Felt MOMENT of this message — bound к each snapshot so a later recall carries
