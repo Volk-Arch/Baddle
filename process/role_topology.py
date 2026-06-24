@@ -57,3 +57,35 @@ def node_role(rt, word: str):
     among = (sum(co.get(n1, {}).get(n2, 0.0) for n1, n2 in pairs) / len(pairs)) if pairs else 0.0
     star = to_v / (among + _AMONG_FLOOR)
     return float(star), len(nb)
+
+
+def role_match(rt, word: str, k: int = 4):
+    """Words that play the SAME topological role as `word` — close in (star-score, degree) — sorted by role
+    distance. These are the structural analogues (папа → солнце, столица): same role, OTHER domain. The
+    channel is orthogonal to the embedder (which would return domain-mates мама/сын), so the caller filters
+    by embedding-FAR to keep only cross-domain analogues. Returns [(other_word, role_distance), …]."""
+    co = getattr(rt, "_word_cooc", None)
+    r0 = node_role(rt, word)
+    if not co or r0 is None:
+        return []
+    s0, d0 = r0
+    out = []
+    for w in co:
+        if w == word:
+            continue
+        r = node_role(rt, w)
+        if r is None:
+            continue
+        s, d = r
+        out.append((w, abs(s - s0) + 0.3 * abs(d - d0)))   # role distance: star dominant, degree secondary
+    out.sort(key=lambda t: t[1])
+    # Cut at the largest GAP in role-distance — role-mates are the tight LOW cluster (papa~солнце~столица at
+    # ~0, then a jump to the periphery). Substrate-relative, not a top-k guess: returns ONLY true same-role
+    # words, so the recall side doesn't rake in role-distant neighbours that the embedder already covers.
+    if len(out) >= 2:
+        dists = [d for _, d in out]
+        gaps = [(dists[i + 1] - dists[i], i) for i in range(len(dists) - 1)]
+        big, idx = max(gaps)
+        if big > 1e-6:
+            out = out[: idx + 1]
+    return out[:k]

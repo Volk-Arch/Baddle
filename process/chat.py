@@ -509,6 +509,32 @@ def execute(
                     retrieved.extend((n.id, 0.4) for n in kin if n.id not in seen)
             except Exception:
                 pass
+            # Slice 2 — TOPOLOGICAL role-match (docs/relational-topology.md), the analogy channel ORTHOGONAL
+            # to the embedder. A role-bearing word of the input (папа) → same-role words in OTHER domains
+            # (солнце/столица — role_match's star/degree gap-cut) → their carrier nodes, mixed in as a
+            # structural analogue the embedder CAN'T reach: it carries DOMAIN (папа~мама), topology carries
+            # ROLE (папа~солнце, embedding-far). topology_match_probe: role-mates are embedding-far AND
+            # disjoint from the embedder's picks. Capped at 3 so it punctuates, not floods.
+            try:
+                from process.role_topology import role_match, _tokens
+                mates = set()
+                for w in _tokens(text):
+                    mates.update(m for m, _ in role_match(rt, w, k=3))
+                if mates:
+                    seen = {nid for nid, _ in retrieved}
+                    added = 0
+                    for cnode in rt.graph.nodes:
+                        if added >= 3:
+                            break
+                        if (getattr(cnode, "scope", "graph") == "graph"
+                                and getattr(cnode, "type", "") in ("user_message", "baddle_response", "wave_response")
+                                and cnode.id not in seen
+                                and mates & set(_tokens(getattr(cnode, "text", "")))):
+                            retrieved.append((cnode.id, 0.4))
+                            seen.add(cnode.id)
+                            added += 1
+            except Exception:
+                pass
     except Exception:
         pass
 
