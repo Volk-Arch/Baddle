@@ -51,13 +51,13 @@ def role_class(rt, word):
     r = node_role(rt, word)
     if r is None:
         return None
-    star, deg = r
+    star, deg = r[0], r[1]
     nb_roles = [node_role(rt, n) for n in co.get(word, {})]
     nb_roles = [x for x in nb_roles if x]
     if not nb_roles:
         return None
-    max_star = max([star] + [s for s, _ in nb_roles])
-    max_deg = max([deg] + [d for _, d in nb_roles])
+    max_star = max([star] + [x[0] for x in nb_roles])
+    max_deg = max([deg] + [x[1] for x in nb_roles])
     if star >= max_star - 1e-9:
         return "centre"
     if deg >= max_deg - 1e-9:

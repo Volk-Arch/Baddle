@@ -16,6 +16,8 @@ from __future__ import annotations
 import re
 import itertools
 
+import numpy as np
+
 # function words co-occur with everything — they'd be false hubs; drop them
 _STOP = {
     "в", "на", "и", "по", "с", "к", "у", "о", "не", "что", "как", "это", "за", "из", "для", "от", "до",
@@ -44,15 +46,15 @@ def accumulate_cooc(rt, sentences) -> None:
 
 
 def node_role(rt, word: str):
-    """Topological role of `word` = (star_score, degree) read from the co-occ neighbourhood, or None if the
-    word has too little neighbourhood to have a shape yet. Substrate-relative by nature — no magic floor.
+    """Topological role VECTOR of `word` = (star, degree, clustering), read from the co-occ neighbourhood, or
+    None if too little neighbourhood. The role is ONE multi-dim relative vector (Igor's litmus, role_vector_
+    probe; ego_embedding_probe: a pure spectrum can't — needs RELATIVE axes): star = centre-ness (dominates
+    its neighbours), degree = container-ness (breadth), clustering = periphery (sits in a connected clump).
+    `role_class` = a region of it; `role_match` = vector similarity. Open axes (asym = source/sink) EXTEND the
+    vector, not the mechanism. Substrate-relative — no magic floor.
 
-    ⊙ Context-role refit ATTEMPTED + reverted (2026-06-24): reading the role from the DOMINANT ego-cluster
-    fixes a centre's aggregate smear (солнце false-container; context_role_probe / ego_cluster_probe) BUT
-    breaks a true CONTAINER, whose role IS its breadth — narrowing to one cluster collapses container→centre
-    (live_topology regression). Centre is cleanest in a narrow cluster, container cleanest in the wide
-    aggregate. So context-role needs to TELL a true container (one connected cluster + context) from a
-    polysemy smear (N disconnected clusters), not just take the dominant cluster. Open design."""
+    ⊙ Context-role refit reverted (2026-06-24): the dominant-cluster fix collapses a true container→centre
+    (its role IS breadth); container vs polysemy is open — a future axis (n-contexts), not a new mechanism."""
     co = getattr(rt, "_word_cooc", None)
     if not co:
         return None
@@ -63,51 +65,65 @@ def node_role(rt, word: str):
     pairs = list(itertools.combinations(nb, 2))
     among = (sum(co.get(n1, {}).get(n2, 0.0) for n1, n2 in pairs) / len(pairs)) if pairs else 0.0
     star = to_v / (among + _AMONG_FLOOR)
-    return float(star), len(nb)
+    clustering = (sum(1.0 for a, b in pairs if co.get(a, {}).get(b, 0.0) > 0) / len(pairs)) if pairs else 0.0
+    return float(star), len(nb), float(clustering)
 
 
-def role_class(rt, word: str):
-    """Scale-invariant role CLASS — independent of how rich the neighbourhood is (Igor's scale principle;
-    analogy_enrich_probe). A node is a CENTRE if its star-score is the LOCAL MAXIMUM among its neighbours
-    (the periphery isn't tied to each other), a CONTAINER if its degree is the local max (it holds the whole
-    config + a wider context), else PERIPHERY. So a POOR centre (папа, star 2.1) and a RICH centre (солнце,
-    star 3.9) share the CENTRE class though their ABSOLUTE star differs — which is exactly what an analogy
-    across a knowledge gap needs (role_match on absolute star failed to pair them)."""
-    co = getattr(rt, "_word_cooc", {})
+def _rel_vector(rt, word: str):
+    """Scale-invariant role vector — axes normalised to the LOCAL max among the word + its neighbours, so a
+    POOR centre (папа, star 2.1) and a RICH centre (солнце, star 3.9) land in the same place (Igor's scale
+    principle; analogy_enrich_probe): star_rel ≈ 1 at a local-max centre, degree_rel ≈ 1 at a local-max
+    container. clustering already ∈ [0,1]. This is what makes vector similarity match across a knowledge gap."""
     r = node_role(rt, word)
     if r is None:
         return None
-    star, deg = r
+    co = getattr(rt, "_word_cooc", {})
     nb = [x for x in (node_role(rt, n) for n in co.get(word, {})) if x]
     if not nb:
         return None
-    if star >= max([star] + [s for s, _ in nb]) - 1e-9:
+    max_star = max([r[0]] + [x[0] for x in nb]) or 1.0
+    max_deg = max([r[1]] + [x[1] for x in nb]) or 1.0
+    return np.array([r[0] / max_star, r[1] / max_deg, r[2]])
+
+
+def role_class(rt, word: str):
+    """Region of the role-vector: CENTRE = local-max star (star_rel ≈ 1), CONTAINER = local-max degree
+    (degree_rel ≈ 1), else PERIPHERY. Scale-invariant (relative axes) — a poor centre and a rich centre share
+    the region though their absolute star differs. A read-out of the vector, not a separate mechanism."""
+    v = _rel_vector(rt, word)
+    if v is None:
+        return None
+    star_rel, deg_rel, _clust = v
+    if star_rel >= 1.0 - 1e-9:
         return "centre"
-    if deg >= max([deg] + [d for _, d in nb]) - 1e-9:
+    if deg_rel >= 1.0 - 1e-9:
         return "container"
     return "periphery"
 
 
 def role_match(rt, word: str, k: int = 4):
-    """Role-mates of `word` — words of the SAME role-CLASS in OTHER local clusters (папа → солнце, столица).
-    Scale-invariant: a poor centre matches a rich centre across the knowledge gap. The CLASS is the gate
-    (so periphery/container don't leak in); ties broken by star-closeness. These are the structural analogues
-    — same role, other domain, embedding-far (topology_match_probe: disjoint from the embedder's domain
-    picks). Returns [(other_word, star_distance), …]."""
+    """Role-mates of `word` — words in the SAME role-REGION (role_class) in OTHER local clusters, RANKED by
+    role-VECTOR closeness. The region is the gate (keeps periphery/container out, so the channel stays
+    orthogonal to the embedder — topology_match_probe; raw vector-similarity let periphery leak in); the
+    vector ranks within it. role_class and the vector are the SAME object — a region of it and a point in it.
+    Scale-invariant via the relative axes (a poor centre matches a rich one). Returns [(other_word, distance), …]."""
     co = getattr(rt, "_word_cooc", None)
     if not co:
         return []
     cls = role_class(rt, word)
-    if cls is None:
+    v0 = _rel_vector(rt, word)
+    if cls is None or v0 is None:
         return []
+    n0 = float(np.linalg.norm(v0)) or 1.0
     own = set(co.get(word, {})) | {word}
-    s0 = node_role(rt, word)[0]
-    mates = []
+    out = []
     for w in co:
-        if w in own or role_class(rt, w) != cls:
+        if w in own or role_class(rt, w) != cls:   # region gate — same role only
             continue
-        sw = node_role(rt, w)
-        if sw:
-            mates.append((w, abs(sw[0] - s0)))
-    mates.sort(key=lambda t: t[1])
-    return mates[:k]
+        v = _rel_vector(rt, w)
+        if v is None:
+            continue
+        sim = float(v @ v0 / ((float(np.linalg.norm(v)) or 1.0) * n0))
+        out.append((w, sim))
+    out.sort(key=lambda t: -t[1])                  # rank by vector closeness within the region
+    return [(w, 1.0 - s) for w, s in out[:k]]      # (word, distance) for the callers
