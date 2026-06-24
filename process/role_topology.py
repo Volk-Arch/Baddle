@@ -45,7 +45,14 @@ def accumulate_cooc(rt, sentences) -> None:
 
 def node_role(rt, word: str):
     """Topological role of `word` = (star_score, degree) read from the co-occ neighbourhood, or None if the
-    word has too little neighbourhood to have a shape yet. Substrate-relative by nature — no magic floor."""
+    word has too little neighbourhood to have a shape yet. Substrate-relative by nature — no magic floor.
+
+    ⊙ Context-role refit ATTEMPTED + reverted (2026-06-24): reading the role from the DOMINANT ego-cluster
+    fixes a centre's aggregate smear (солнце false-container; context_role_probe / ego_cluster_probe) BUT
+    breaks a true CONTAINER, whose role IS its breadth — narrowing to one cluster collapses container→centre
+    (live_topology regression). Centre is cleanest in a narrow cluster, container cleanest in the wide
+    aggregate. So context-role needs to TELL a true container (one connected cluster + context) from a
+    polysemy smear (N disconnected clusters), not just take the dominant cluster. Open design."""
     co = getattr(rt, "_word_cooc", None)
     if not co:
         return None
