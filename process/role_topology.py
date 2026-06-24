@@ -59,33 +59,48 @@ def node_role(rt, word: str):
     return float(star), len(nb)
 
 
+def role_class(rt, word: str):
+    """Scale-invariant role CLASS — independent of how rich the neighbourhood is (Igor's scale principle;
+    analogy_enrich_probe). A node is a CENTRE if its star-score is the LOCAL MAXIMUM among its neighbours
+    (the periphery isn't tied to each other), a CONTAINER if its degree is the local max (it holds the whole
+    config + a wider context), else PERIPHERY. So a POOR centre (папа, star 2.1) and a RICH centre (солнце,
+    star 3.9) share the CENTRE class though their ABSOLUTE star differs — which is exactly what an analogy
+    across a knowledge gap needs (role_match on absolute star failed to pair them)."""
+    co = getattr(rt, "_word_cooc", {})
+    r = node_role(rt, word)
+    if r is None:
+        return None
+    star, deg = r
+    nb = [x for x in (node_role(rt, n) for n in co.get(word, {})) if x]
+    if not nb:
+        return None
+    if star >= max([star] + [s for s, _ in nb]) - 1e-9:
+        return "centre"
+    if deg >= max([deg] + [d for _, d in nb]) - 1e-9:
+        return "container"
+    return "periphery"
+
+
 def role_match(rt, word: str, k: int = 4):
-    """Words that play the SAME topological role as `word` — close in (star-score, degree) — sorted by role
-    distance. These are the structural analogues (папа → солнце, столица): same role, OTHER domain. The
-    channel is orthogonal to the embedder (which would return domain-mates мама/сын), so the caller filters
-    by embedding-FAR to keep only cross-domain analogues. Returns [(other_word, role_distance), …]."""
+    """Role-mates of `word` — words of the SAME role-CLASS in OTHER local clusters (папа → солнце, столица).
+    Scale-invariant: a poor centre matches a rich centre across the knowledge gap. The CLASS is the gate
+    (so periphery/container don't leak in); ties broken by star-closeness. These are the structural analogues
+    — same role, other domain, embedding-far (topology_match_probe: disjoint from the embedder's domain
+    picks). Returns [(other_word, star_distance), …]."""
     co = getattr(rt, "_word_cooc", None)
-    r0 = node_role(rt, word)
-    if not co or r0 is None:
+    if not co:
         return []
-    s0, d0 = r0
-    out = []
+    cls = role_class(rt, word)
+    if cls is None:
+        return []
+    own = set(co.get(word, {})) | {word}
+    s0 = node_role(rt, word)[0]
+    mates = []
     for w in co:
-        if w == word:
+        if w in own or role_class(rt, w) != cls:
             continue
-        r = node_role(rt, w)
-        if r is None:
-            continue
-        s, d = r
-        out.append((w, abs(s - s0) + 0.3 * abs(d - d0)))   # role distance: star dominant, degree secondary
-    out.sort(key=lambda t: t[1])
-    # Cut at the largest GAP in role-distance — role-mates are the tight LOW cluster (papa~солнце~столица at
-    # ~0, then a jump to the periphery). Substrate-relative, not a top-k guess: returns ONLY true same-role
-    # words, so the recall side doesn't rake in role-distant neighbours that the embedder already covers.
-    if len(out) >= 2:
-        dists = [d for _, d in out]
-        gaps = [(dists[i + 1] - dists[i], i) for i in range(len(dists) - 1)]
-        big, idx = max(gaps)
-        if big > 1e-6:
-            out = out[: idx + 1]
-    return out[:k]
+        sw = node_role(rt, w)
+        if sw:
+            mates.append((w, abs(sw[0] - s0)))
+    mates.sort(key=lambda t: t[1])
+    return mates[:k]
