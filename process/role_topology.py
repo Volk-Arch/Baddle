@@ -34,15 +34,37 @@ def _tokens(s: str) -> list[str]:
 
 
 def accumulate_cooc(rt, sentences) -> None:
-    """Grow word↔word co-occurrence counts from the ingested sentences (lightweight, on rt)."""
+    """Grow DIRECTED word co-occurrence — `co[a][b]` = a appears BEFORE b in a sentence (word order = the
+    source→sink direction). The SYMMETRIC weight `_sym` feeds star/degree/clustering (undirected shape — the
+    old symmetric count == sym of the directed one, so those axes are unchanged); the in/out imbalance feeds
+    the new `asym` axis (source +, sink −). `_word_cooc_in` mirrors in-edges so in-degree stays cheap."""
     co = getattr(rt, "_word_cooc", None)
     if co is None:
         co = rt._word_cooc = {}
+    inc = getattr(rt, "_word_cooc_in", None)
+    if inc is None:
+        inc = rt._word_cooc_in = {}
     for s in sentences:
-        toks = sorted(set(_tokens(s)))
-        for a, b in itertools.combinations(toks, 2):
-            co.setdefault(a, {})[b] = co.setdefault(a, {}).get(b, 0.0) + 1.0
-            co.setdefault(b, {})[a] = co.setdefault(b, {}).get(a, 0.0) + 1.0
+        toks = _tokens(s)                          # order PRESERVED (list, not set) — direction needs it
+        seen = set()
+        for i in range(len(toks)):
+            for j in range(i + 1, len(toks)):
+                a, b = toks[i], toks[j]
+                if a == b or (a, b) in seen:       # one directed edge per ordered pair per sentence
+                    continue
+                seen.add((a, b))
+                co.setdefault(a, {})[b] = co.setdefault(a, {}).get(b, 0.0) + 1.0
+                inc.setdefault(b, {})[a] = inc.setdefault(b, {}).get(a, 0.0) + 1.0
+
+
+def _sym(co, a, b):
+    """Undirected weight between a and b = both directions of the directed co-occ."""
+    return co.get(a, {}).get(b, 0.0) + co.get(b, {}).get(a, 0.0)
+
+
+def _neighbours(co, inc, word):
+    """All neighbours of `word` — out-edges (co) ∪ in-edges (inc)."""
+    return set(co.get(word, {})) | set(inc.get(word, {}))
 
 
 def node_role(rt, word: str):
@@ -50,40 +72,47 @@ def node_role(rt, word: str):
     None if too little neighbourhood. The role is ONE multi-dim relative vector (Igor's litmus, role_vector_
     probe; ego_embedding_probe: a pure spectrum can't — needs RELATIVE axes): star = centre-ness (dominates
     its neighbours), degree = container-ness (breadth), clustering = periphery (sits in a connected clump).
-    `role_class` = a region of it; `role_match` = vector similarity. Open axes (asym = source/sink) EXTEND the
-    vector, not the mechanism. Substrate-relative — no magic floor.
+    `role_class` = a region of it; `role_match` = vector similarity. `asym` (in/out imbalance) is the
+    DIRECTIONALITY axis — source (+1) vs sink (−1), read off the directed co-occ (step B): «солнце плавит лёд»
+    → солнце +, лёд −. Substrate-relative — no magic floor.
 
     ⊙ Context-role refit reverted (2026-06-24): the dominant-cluster fix collapses a true container→centre
     (its role IS breadth); container vs polysemy is open — a future axis (n-contexts), not a new mechanism."""
     co = getattr(rt, "_word_cooc", None)
     if not co:
         return None
-    nb = list(co.get(word, {}))
+    inc = getattr(rt, "_word_cooc_in", {})
+    nb = list(_neighbours(co, inc, word))
     if len(nb) < _MIN_NEIGHBOURS:
         return None
-    to_v = sum(co[word][n] for n in nb) / len(nb)
+    to_v = sum(_sym(co, word, n) for n in nb) / len(nb)                 # symmetric weight → shape axes
     pairs = list(itertools.combinations(nb, 2))
-    among = (sum(co.get(n1, {}).get(n2, 0.0) for n1, n2 in pairs) / len(pairs)) if pairs else 0.0
+    among = (sum(_sym(co, a, b) for a, b in pairs) / len(pairs)) if pairs else 0.0
     star = to_v / (among + _AMONG_FLOOR)
-    clustering = (sum(1.0 for a, b in pairs if co.get(a, {}).get(b, 0.0) > 0) / len(pairs)) if pairs else 0.0
-    return float(star), len(nb), float(clustering)
+    clustering = (sum(1.0 for a, b in pairs if _sym(co, a, b) > 0) / len(pairs)) if pairs else 0.0
+    out_w = sum(co.get(word, {}).values())
+    in_w = sum(inc.get(word, {}).values())
+    asym = (out_w - in_w) / (out_w + in_w + 1e-9)                       # source +1 … sink −1 (directionality)
+    return float(star), len(nb), float(clustering), float(asym)
 
 
 def _rel_vector(rt, word: str):
     """Scale-invariant role vector — axes normalised to the LOCAL max among the word + its neighbours, so a
     POOR centre (папа, star 2.1) and a RICH centre (солнце, star 3.9) land in the same place (Igor's scale
     principle; analogy_enrich_probe): star_rel ≈ 1 at a local-max centre, degree_rel ≈ 1 at a local-max
-    container. clustering already ∈ [0,1]. This is what makes vector similarity match across a knowledge gap."""
+    container. clustering ∈ [0,1] and asym ∈ [−1,1] need no rescale — already relative. 4 axes: star_rel,
+    degree_rel, clustering, asym (direction). This is what makes vector similarity match across a knowledge gap."""
     r = node_role(rt, word)
     if r is None:
         return None
     co = getattr(rt, "_word_cooc", {})
-    nb = [x for x in (node_role(rt, n) for n in co.get(word, {})) if x]
+    inc = getattr(rt, "_word_cooc_in", {})
+    nb = [x for x in (node_role(rt, n) for n in _neighbours(co, inc, word)) if x]
     if not nb:
         return None
     max_star = max([r[0]] + [x[0] for x in nb]) or 1.0
     max_deg = max([r[1]] + [x[1] for x in nb]) or 1.0
-    return np.array([r[0] / max_star, r[1] / max_deg, r[2]])
+    return np.array([r[0] / max_star, r[1] / max_deg, r[2], r[3]])
 
 
 def role_class(rt, word: str):
@@ -93,7 +122,7 @@ def role_class(rt, word: str):
     v = _rel_vector(rt, word)
     if v is None:
         return None
-    star_rel, deg_rel, _clust = v
+    star_rel, deg_rel = v[0], v[1]
     if star_rel >= 1.0 - 1e-9:
         return "centre"
     if deg_rel >= 1.0 - 1e-9:

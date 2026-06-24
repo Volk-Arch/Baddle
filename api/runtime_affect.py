@@ -408,6 +408,9 @@ class AffectMixin:
                     self.graph.add_edge(src_node.id, cnode.id, "role_kin")
                 try:
                     self._ingest_autonomic_to_wave([cnode.id], source="scout_seed")
+                except Exception:
+                    pass
+                try:
                     self._emit_event("role_bridge", {"src": src, "mate": mate, "node_id": int(cnode.id)})
                 except Exception:
                     pass
