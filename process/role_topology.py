@@ -211,17 +211,21 @@ def role_class(rt, word: str, context=None):
     the region though their absolute star differs. A read-out of the vector, not a separate mechanism. With a
     `context` the region is read on the resolved SENSE (a polysemous word's in-context role), not the aggregate.
 
-    COHESION GATE — a topological role needs a CONNECTED neighbourhood (its kin belong to ONE cluster, a
-    domain). A frequent FUNCTION word («кстати», «если») sits in many UNRELATED contexts, so its neighbours
-    never co-occur with each other → clustering == 0: a scatter-hub (high degree, zero cohesion), NOT a role.
-    It's the existing clustering axis finally GATING — not a stop-list; служебные слова отсеиваются ИХ
-    СОБСТВЕННОЙ топологией (рассыпанная окрестность), so the analogy channel never bridges «кстати»→«солнце»."""
+    SALIENCE GATE — a topological role is structurally SALIENT along at least one axis: a CONNECTED
+    neighbourhood (high clustering → a domain centre/container) OR a consistent DIRECTION (high |asym| → a
+    source/sink). A frequent FUNCTION word («кстати», «кто», «они») is NEITHER: its neighbours come from
+    UNRELATED contexts (low clustering — scattered) AND it sits in no direction (low |asym| — co-occurs both
+    before and after content). A scattered UNDIRECTED hub is a frequency artefact, not a role. The directed-
+    source caveat is exactly why |asym| is in the gate, not clustering alone (role_degree_probe): «огонь» has
+    4 ego-components and clustering 0.14 — it looks like a function word by cohesion, but it's asym +1 (a real
+    source) and survives, while «привет/они» (asym ≈ 0) drop. Not a stop-list — служебные отсеиваются ИХ
+    топологией (рассыпаны И ненаправлены). 0.5 = «salient past half-max on at least one structural axis»."""
     v = _rel_vector(rt, word, context)
     if v is None:
         return None
-    star_rel, deg_rel, clustering = v[0], v[1], v[2]
-    if clustering <= 0.0:
-        return None                 # scatter-hub: no connected neighbourhood → no topological role at all
+    star_rel, deg_rel, clustering, asym = v[0], v[1], v[2], v[3]
+    if max(clustering, abs(asym)) < 0.5:
+        return None                 # scattered AND undirected hub: a frequency artefact, no topological role
     if star_rel >= 1.0 - 1e-9:
         return "centre"
     if deg_rel >= 1.0 - 1e-9:
