@@ -31,4 +31,5 @@ src/graphs/
 tools/wave_experiments/*.png
 scripts/*.png
 scripts/g2p_wavs/
+scripts/tsar_out.md
 v1/graphs
