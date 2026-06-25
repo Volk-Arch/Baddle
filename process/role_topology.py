@@ -110,6 +110,19 @@ def ego_components(rt, word: str, min_size: int = 2):
     return sorted((c for c in comps.values() if len(c) >= min_size), key=len, reverse=True)
 
 
+def is_relation(rt, word: str) -> bool:
+    """Is `word` a RELATION (predicate), not a domain ENTITY? A relation bridges HUBS across domains — «греет»
+    sits with солнце/печь/костёр (centres of different domains that don't co-occur), so its neighbours scatter
+    into ISOLATED singletons with NO cohesive domain of its own: ≥2 ego-components, ALL singletons. An entity
+    (centre/element) keeps a real domain cluster (a substantial component) — even солнце, whose relations attach
+    as singletons, holds its {земля,марс,юпитер} core, so it is NOT flagged. Topological — the relation/element
+    cue (relation_signature_probe: sub_role's «needs S2» was an out-edge measurement bug, not the concept).
+    Used three ways: filter the transfer (`transfer_relations`), clean the role-vector scale (`_rel_vector`),
+    and gate role-match candidates (a relation isn't an entity's role-mate)."""
+    comps = ego_components(rt, word, min_size=1)
+    return len(comps) >= 2 and all(len(c) == 1 for c in comps)
+
+
 def _context_neighbours(rt, word, context):
     """The neighbour set a role is read over. `context=None` → ALL neighbours (the aggregate role, back-compat).
     With a `context` (the co-present words) AND the word polysemous (≥ 2 substantial components), restrict to
@@ -180,7 +193,11 @@ def _rel_vector(rt, word: str, context=None):
         return None
     # Scale reference = the LOCAL neighbourhood, which under a context IS the sense (normalising against the
     # whole ego-net would let a hub from ANOTHER sense, e.g. галактика, demote a clean centre of THIS one).
-    nb = [x for x in (node_role(rt, n) for n in _context_neighbours(rt, word, context)) if x]
+    # Exclude RELATION-neighbours too: a relation is a meta-centre (it out-stars the hubs it bridges — греет
+    # star 10 ≫ солнце), so counting it in the local max would demote a true domain-centre to container
+    # (richness_transfer_probe). The word's OWN role keeps all neighbours; only the max-scale drops relations.
+    nb = [x for x in (node_role(rt, n) for n in _context_neighbours(rt, word, context)
+                      if not is_relation(rt, n)) if x]
     if not nb:
         return None
     max_star = max([r[0]] + [x[0] for x in nb]) or 1.0
@@ -225,7 +242,7 @@ def role_match(rt, word: str, k: int = 4, context=None):
     own = set(co.get(word, {})) | {word}
     out = []
     for w in co:
-        if w in own or role_class(rt, w) != cls:   # region gate — same role only (candidates use aggregate role)
+        if w in own or is_relation(rt, w) or role_class(rt, w) != cls:   # same role only; a relation isn't an entity-mate
             continue
         v = _rel_vector(rt, w)
         if v is None:
@@ -234,3 +251,13 @@ def role_match(rt, word: str, k: int = 4, context=None):
         out.append((w, sim))
     out.sort(key=lambda t: -t[1])                  # rank by vector closeness within the region
     return [(w, 1.0 - s) for w, s in out[:k]]      # (word, distance) for the callers
+
+
+def transfer_relations(rt, word: str) -> set:
+    """The RELATIONS among `word`'s neighbours — the predicates an analogy carries to a sparse concept of the
+    SAME role in another domain: «солнце греет/освещает» → «папа греет/освещает» (Gentner structure-mapping),
+    dropping солнце's domain-elements (земля/марс — its world, not the form). The carried set enriches the
+    sparse concept with FORM it never had. richness_transfer_probe."""
+    co = getattr(rt, "_word_cooc", {})
+    inc = getattr(rt, "_word_cooc_in", {})
+    return {n for n in _neighbours(co, inc, word) if is_relation(rt, n)}
