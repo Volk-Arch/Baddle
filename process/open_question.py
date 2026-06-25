@@ -285,6 +285,62 @@ def _load_belief_window(rt, query_emb, k: int = 16) -> None:
         pass
 
 
+def _clean_causal_completion(rt, query_emb, k: int = 8):
+    """Causal completion on a CLEAN topical window — the question's OWN causal chain, not the accreted
+    conversation portrait. In chat the held working-memory portrait is chunked for bounded WM, and that
+    chunking BLURS causal direction (cause==effect==one mega-aggregate — causal_chat_probe 2026-06-25, the
+    `причинно` block went silent). Causal reasoning needs the narrow ACTIVE chain (like a prefrontal causal
+    simulation), не весь held-контекст — exactly the rest-mode «clean topical window» (_load_belief_window
+    above) that the drift already uses, here for the chat causal block. A throwaway BeliefCore leaves the
+    held portrait untouched: two windows for two operations. The wave still CARRIES the causality (W_asym
+    over learned edges, belief_causal_probe); the graph only SOURCES the nodes + their edges — основа с волны.
+    Returns a causal_completion dict with INT graph-node-id keys (clean window → no chunk:-slots), or None."""
+    import numpy as _np
+    from core.belief_core import BeliefCore
+    g = getattr(rt, "graph", None)
+    src = getattr(getattr(rt, "substrate", None), "belief_core", None)
+    if g is None or src is None:
+        return None
+    try:
+        hits = g.retrieve_similar(query_emb, top_k=k, min_similarity=0.3, scope="graph",
+                                  exclude_types={"baddle_response", "wave_response", "open_question"})
+        loaded = {}
+        for nid, _sim in hits:
+            node = g.get_node(nid)
+            if (node is not None and node.embedding
+                    and float(getattr(node, "confidence", 0.5)) >= 0.4):
+                loaded[nid] = _np.asarray(node.embedding, dtype=float)
+        # spreading activation — pull the seed's direct causal neighbours so the local chain loads WHOLE
+        # (else a middle node misreads as a chain END → false gap), same as _load_belief_window.
+        for rel in ("caused_by", "followed_by"):
+            for a, b in g.get_edges(rel):
+                if a in loaded and b not in loaded:
+                    nb = g.get_node(b)
+                    if nb is not None and nb.embedding:
+                        loaded[b] = _np.asarray(nb.embedding, dtype=float)
+                elif b in loaded and a not in loaded:
+                    na = g.get_node(a)
+                    if na is not None and na.embedding:
+                        loaded[a] = _np.asarray(na.embedding, dtype=float)
+        if len(loaded) < 2:
+            return None
+        bc = BeliefCore(n_units=src.n, gain=src.gain)        # clean throwaway — held portrait untouched
+        for nid, emb in loaded.items():
+            bc.plant_belief(str(nid), emb)
+        for rel in ("caused_by", "followed_by"):
+            for a, b in g.get_edges(rel):
+                if a in loaded and b in loaded:
+                    bc.plant_relation(loaded[a], loaded[b])
+        comp = bc.causal_completion_embed(query_emb)
+        # cause==effect → the wave folded onto ONE neighbour both ways: no real DIRECTION, just an
+        # association — not a causal pair. Drop both sides (a genuine gap, one side None, survives).
+        if comp.get("cause") and comp.get("effect") and str(comp["cause"][0]) == str(comp["effect"][0]):
+            comp = {**comp, "cause": None, "effect": None}
+        return comp
+    except Exception:
+        return None
+
+
 def _input_breaks_consistency(rt, text: str) -> bool:
     """2nd line — CAUSAL CONSISTENCY: can the substrate COMPLETE the causal neighbourhood of the input?
     Load the relevant window from the graph (RAM), then `belief_core.causal_completion` predicts the

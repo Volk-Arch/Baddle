@@ -1076,15 +1076,17 @@ class LLMGateway:
         causal_context = ""
         if runtime is not None and lang == "ru":
             try:
-                bc = getattr(runtime.substrate, "belief_core", None)
                 g_ce = graph if graph is not None else getattr(runtime, "graph", None)
                 enc = text_encoder if text_encoder is not None else getattr(runtime, "text_encoder", None)
-                from process.open_question import _load_belief_window
-                if bc is not None and enc is not None and g_ce is not None:
+                # CLEAN causal window — NOT the accreted held portrait. The chat held-window is chunked for
+                # bounded WM, which blurs causal direction (cause==effect==aggregate → block went silent,
+                # causal_chat_probe). Causal reasoning runs on the question's OWN chain (a throwaway BeliefCore,
+                # held portrait untouched); the wave still carries the causality, the graph only sources nodes.
+                from process.open_question import _clean_causal_completion
+                if enc is not None and g_ce is not None:
                     q_emb = enc.encode(user_message)
-                    _load_belief_window(runtime, q_emb)
-                    if bc.n_nodes >= 2:
-                        comp = bc.causal_completion_embed(q_emb)
+                    comp = _clean_causal_completion(runtime, q_emb)
+                    if comp:
                         parts = []
                         if comp.get("cause"):
                             cn = g_ce.get_node(int(comp["cause"][0]))
