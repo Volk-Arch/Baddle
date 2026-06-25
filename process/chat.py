@@ -97,12 +97,15 @@ def ingest_text_to_wave(rt: "Runtime", text: str, source: str) -> None:
     # «когда я это пережил» (V1 episodic). Same stamp the book ingest uses (one helper:
     # chem + valence + state_phases; display fields derive on read via projections.py).
     _felt = rt._felt_context()
-    for sentence in sentences:
-        try:
-            text_phases = adapter.encode(sentence, rt.text_encoder)
-            text_phases = _np.asarray(text_phases, dtype=float) % (2 * _np.pi)
-        except Exception:
-            continue
+    # ONE embedder call for all sentences of the response — not one round-trip each (the
+    # per-sentence encode was a profiled ingest blocker, 2026-06-25, ~2s/round-trip). Phases
+    # per sentence come from this batch; cochlear stays per-sentence (a separate pathway).
+    try:
+        all_phases = _np.asarray(adapter.encode_batch(sentences, rt.text_encoder), dtype=float) % (2 * _np.pi)
+    except Exception:
+        return
+    for idx, sentence in enumerate(sentences):
+        text_phases = all_phases[idx]
         # Phonetic encoding — same sentence через cochlear pathway. Stored as
         # context field, не сама phase signature (semantic stays primary
         # address). Future wave_walk can modulate semantic recall by phonetic

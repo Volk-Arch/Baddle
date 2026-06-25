@@ -346,13 +346,21 @@ class SensorsMixin:
         adapter = PhaseTextAdapter(n_phases=TEXT_PHASE_DIM)
         new_ids: list[int] = []
 
+        # ONE embedder call for ALL sentences — not one round-trip per sentence. The
+        # per-sentence encode was the dominant ingest cost: a 280-sentence book = 280
+        # APIEmbedder/ST round-trips ≈ minutes (profiled 2026-06-25, ~2s each). The graph
+        # node AND the phase signature both derive from THIS batch (encode_embedding, no
+        # re-encode). encode_batch raises EmbedderUnavailable if the embedder is down — the
+        # same honest failure the per-sentence path raised on its first sentence.
+        embs = _np.asarray(self.text_encoder.encode_batch(sentences), dtype=float)
+
         for idx, sentence in enumerate(sentences):
             # 1. Semantic memory node. node_type defaults to "book_text" (a KNOWN
             # fork-source); pass SELF_CORPUS_NODE_TYPE for the self-physics corpus so
             # is_known_node excludes it from the analogy forks (still RAG-retrievable).
-            nid = self.text_encoder.to_graph_node(
-                self.graph, sentence,
-                node_type=node_type, topic="book", confidence=0.6,
+            nid = self.graph.add_node(
+                text=sentence, node_type=node_type, topic="book", confidence=0.6,
+                embedding=embs[idx].tolist(),
                 extras={
                     "source": source,
                     "sentence_idx": idx,
@@ -370,8 +378,9 @@ class SensorsMixin:
                 except Exception:
                     pass
 
-            # 2. Text → 8-d phase signature (semantic content, direct storage)
-            text_phases = adapter.encode(sentence, self.text_encoder)
+            # 2. Text → 8-d phase signature (semantic content, direct storage) — from the
+            # SAME batch embedding, no second encode.
+            text_phases = adapter.encode_embedding(embs[idx])
             text_phases = _np.asarray(text_phases, dtype=float) % (2 * _np.pi)
 
             # 2b. LIVE the fragment emotionally (Igor's «прожитое» = что тронуло).
