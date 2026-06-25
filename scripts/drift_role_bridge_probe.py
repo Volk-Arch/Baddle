@@ -23,7 +23,7 @@ except Exception:
     pass
 
 from api.runtime import Runtime  # noqa: E402
-from process.chat import ingest_text_to_wave  # noqa: E402
+from process.role_topology import accumulate_cooc  # noqa: E402
 
 DOMAINS = {
     "семья":   dict(centre="папа",    periph=["мама", "сын", "дочь"]),
@@ -39,9 +39,13 @@ def main() -> None:
         for p in d["periph"]:
             corpus += [f"{d['centre']} {p}"] * 3
         corpus.append(f"{d['centre']} " + " ".join(d["periph"]))
+    # co-occ via accumulate_cooc, NOT ingest_text_to_wave — the full ingest triggers autonomic activity
+    # (briefings / inner voice) that generates text and pollutes a word's co-occ non-deterministically, so
+    # role_match flips between runs (Igor: «фоном забивается»). Tests stay isolated + fast + deterministic;
+    # the live ingest path is covered by live_topology_probe and the end-to-end preview.
     for s in corpus:
         rt.graph.add_node(s, node_type="user_message", topic="chat")
-        ingest_text_to_wave(rt, s, source="user_message")
+    accumulate_cooc(rt, corpus)
 
     events = []
     _orig_emit = rt._emit_event
