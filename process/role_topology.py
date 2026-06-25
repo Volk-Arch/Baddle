@@ -209,11 +209,19 @@ def role_class(rt, word: str, context=None):
     """Region of the role-vector: CENTRE = local-max star (star_rel ≈ 1), CONTAINER = local-max degree
     (degree_rel ≈ 1), else PERIPHERY. Scale-invariant (relative axes) — a poor centre and a rich centre share
     the region though their absolute star differs. A read-out of the vector, not a separate mechanism. With a
-    `context` the region is read on the resolved SENSE (a polysemous word's in-context role), not the aggregate."""
+    `context` the region is read on the resolved SENSE (a polysemous word's in-context role), not the aggregate.
+
+    COHESION GATE — a topological role needs a CONNECTED neighbourhood (its kin belong to ONE cluster, a
+    domain). A frequent FUNCTION word («кстати», «если») sits in many UNRELATED contexts, so its neighbours
+    never co-occur with each other → clustering == 0: a scatter-hub (high degree, zero cohesion), NOT a role.
+    It's the existing clustering axis finally GATING — not a stop-list; служебные слова отсеиваются ИХ
+    СОБСТВЕННОЙ топологией (рассыпанная окрестность), so the analogy channel never bridges «кстати»→«солнце»."""
     v = _rel_vector(rt, word, context)
     if v is None:
         return None
-    star_rel, deg_rel = v[0], v[1]
+    star_rel, deg_rel, clustering = v[0], v[1], v[2]
+    if clustering <= 0.0:
+        return None                 # scatter-hub: no connected neighbourhood → no topological role at all
     if star_rel >= 1.0 - 1e-9:
         return "centre"
     if deg_rel >= 1.0 - 1e-9:
