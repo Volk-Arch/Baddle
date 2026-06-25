@@ -394,47 +394,48 @@ class AffectMixin:
         pair = tuple(sorted((src, mate)))
         if pair in seen:
             return                                   # already bridged this pair — converge, don't loop
-        for cnode in self.graph.nodes:               # surface a carrier node holding the role-mate word
-            if (getattr(cnode, "scope", "graph") == "graph"
-                    and getattr(cnode, "type", "") in ("user_message", "baddle_response", "wave_response")
-                    and mate in _tokens(getattr(cnode, "text", ""))):
-                seen.add(pair)
-                self.substrate.energy = max(0.0, float(self.substrate.energy) - _SELF_GAP_ENERGY_COST)
-                # PERSIST the bridge — the analogy found at rest becomes a `role_kin` graph edge, so a later
-                # recall pulls «папа↔столица by role» directly instead of re-deriving it. This is the TOPOLOGY
-                # connection (orthogonal to the embedder), not the Hebb hub it was once mistaken for — the
-                # связь между вещами is kept on purpose (Igor «сохранится ли связь на потом»).
-                src_node = next((n for n in self.graph.nodes if getattr(n, "scope", "graph") == "graph"
-                                 and src in _tokens(getattr(n, "text", ""))), None)
-                if src_node is not None and src_node.id != cnode.id:
-                    self.graph.add_edge(src_node.id, cnode.id, "role_kin")
-                try:
-                    self._ingest_autonomic_to_wave([cnode.id], source="scout_seed")
-                except Exception:
-                    pass
-                try:
-                    self._emit_event("role_bridge", {"src": src, "mate": mate, "node_id": int(cnode.id)})
-                except Exception:
-                    pass
-                # RICHNESS TRANSFER (Gentner structure-mapping) — папа inherits солнце's RELATIONS, not its
-                # bodies. transfer_relations carries the analogue's relation-neighbours (греет/освещает; drops
-                # земля/марс); each is planted as a belief_core EDGE папа→relation, so the FORM «X греет»
-                # surfaces from папа via causal_completion → reaches S2 in recall FOR FREE (transfer_wave_probe:
-                # the wave subsumes the explicit S2-food). An EDGE, not a «папа греет» fact node → no false-fact
-                # pollution. The relation is also planted as a node so the causal drift can land on it.
-                try:
-                    bc = getattr(self.substrate, "belief_core", None)
-                    rels = sorted(transfer_relations(self, mate)) if bc is not None else []
-                    if rels:
-                        emb_src = self.text_encoder.encode(src)
-                        for rel in rels[:3]:               # a few predicates, not a flood
-                            emb_rel = self.text_encoder.encode(rel)
-                            bc.plant_belief(rel, emb_rel)              # a landable attractor for the relation
-                            bc.plant_relation(emb_src, emb_rel)        # папа → relation (the analogical edge)
-                        self._emit_event("richness_transfer", {"concept": src, "from": mate, "relations": rels[:3]})
-                except Exception:
-                    pass
-                return
+        # Surface a carrier node holding the role-mate word — via the word→node index, not an O(all nodes)
+        # scan (F11 «one walk», the same fix as chat recall; nodes_with_words returns live, type-filtered ids).
+        carriers = self.graph.nodes_with_words([mate], types=("user_message", "baddle_response", "wave_response"))
+        if not carriers:
+            return                                   # nothing holds the mate — nothing to surface
+        cnid = carriers[0]
+        seen.add(pair)
+        self.substrate.energy = max(0.0, float(self.substrate.energy) - _SELF_GAP_ENERGY_COST)
+        # PERSIST the bridge — the analogy found at rest becomes a `role_kin` graph edge, so a later recall
+        # pulls «папа↔столица by role» directly instead of re-deriving it. This is the TOPOLOGY connection
+        # (orthogonal to the embedder), not the Hebb hub it was once mistaken for — the связь между вещами is
+        # kept on purpose (Igor «сохранится ли связь на потом»). Index lookup again, not a node scan.
+        src_carriers = self.graph.nodes_with_words([src])
+        if src_carriers and src_carriers[0] != cnid:
+            self.graph.add_edge(src_carriers[0], cnid, "role_kin")
+        try:
+            self._ingest_autonomic_to_wave([cnid], source="scout_seed")
+        except Exception:
+            pass
+        try:
+            self._emit_event("role_bridge", {"src": src, "mate": mate, "node_id": int(cnid)})
+        except Exception:
+            pass
+        # RICHNESS TRANSFER (Gentner structure-mapping) — папа inherits солнце's RELATIONS, not its bodies.
+        # transfer_relations carries the analogue's relation-neighbours (греет/освещает; drops земля/марс); each
+        # is planted as a belief_core EDGE папа→relation, so the FORM «X греет» surfaces from папа via
+        # causal_completion → reaches S2 in recall FOR FREE (transfer_wave_probe: the wave subsumes the explicit
+        # S2-food). An EDGE, not a «папа греет» fact node → no false-fact pollution. The relation is also
+        # planted as a node so the causal drift can land on it.
+        try:
+            bc = getattr(self.substrate, "belief_core", None)
+            rels = sorted(transfer_relations(self, mate)) if bc is not None else []
+            if rels:
+                emb_src = self.text_encoder.encode(src)
+                for rel in rels[:3]:               # a few predicates, not a flood
+                    emb_rel = self.text_encoder.encode(rel)
+                    bc.plant_belief(rel, emb_rel)              # a landable attractor for the relation
+                    bc.plant_relation(emb_src, emb_rel)        # папа → relation (the analogical edge)
+                self._emit_event("richness_transfer", {"concept": src, "from": mate, "relations": rels[:3]})
+        except Exception:
+            pass
+        return
 
     def _edge_sharpness_outlier(self, sharp: float) -> bool:
         """Is THIS causal edge's sharpness an outlier-high over the running distribution of
