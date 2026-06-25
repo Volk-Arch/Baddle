@@ -12,7 +12,7 @@
 | Рождение (накопление co-occ) | `chat.ingest_text_to_wave` → `accumulate_cooc` (направленный co-occ + `_word_cooc_in` зеркало) |
 | Recall (срез-2) | `chat.execute` рядом со ступенью-4: `role_match` → роль-собратья → их узлы в `_last_rag_cache`; + `role_kin` USE (сохранённые рёбра) |
 | Блуждание (дрейф) | `runtime_affect._maybe_role_bridge` — рядом с `_maybe_bind_insight`; дрейф-мысль → `role_match` → роль-собрат всплывает |
-| Персистенция | `_maybe_role_bridge` сажает `role_kin` граф-ребро; `chat.execute` его читает (persist→use) |
+| Персистенция | co-occ store → bundle (`runtime_persistence._bundle` пишет `word_cooc`, `role_topology.load_cooc` грузит + перестраивает зеркало) · `role_kin` граф-ребро: `_maybe_role_bridge` сажает → `chat.execute` читает |
 
 **Вектор роли** = `(star, degree, clustering, asym)`:
 - `star` = (sym вес к соседям)/(sym между) — центр (доминирует окрестность);
@@ -30,7 +30,8 @@
 Рождение     — accumulate_cooc при ingest → node_role (вектор)
 Recall       — role_match → роль-аналог в S2, ⟂ эмбеддер-домену (ступень-4 рядом)
 Блуждание    — _maybe_role_bridge в дрейфе: спонтанная аналогия по форме
-Персистенция — role_kin ребро: persist (дрейф) → use (recall)
+Персистенция — co-occ store в bundle (роль взрослеет across сессий; зеркало = транспон на load)
+               · role_kin ребро: persist (дрейф) → use (recall)
 ```
 
 ## Что бесплатно дал вектор-рефактор
@@ -48,8 +49,6 @@ Recall       — role_match → роль-аналог в S2, ⟂ эмбедде�
   контейнер). Эго-сеть бьётся на контексты (`ego_cluster_probe`), но доминантный-кластер ломает истинный
   контейнер (его роль = ширина). Граница: различить контейнер (1 связный кластер) от полисемии (N несвязанных).
   Путь — **ось n-контекстов** в векторе, тем же рефактор-приёмом.
-- **Персистенция co-occ между сессиями** — `_word_cooc` + `_word_cooc_in` сейчас in-memory; добавить в bundle
-  (как граф), чтобы роль взрослела across сессий.
 - **POS / noun-фильтр** — глаголы-реляции мутят роль объектов (реляция-мост ≈ центр); фильтр существительных
   чище. Мелкое.
 - **2-й graph-walk** — срез-2 сканирует узлы по роль-собрату; индекс слово→узлы (vs F11 «один walk/ход»).
@@ -62,4 +61,5 @@ Recall       — role_match → роль-аналог в S2, ⟂ эмбедде�
 (носитель — карта тупиков + role-filler) · `topology_role` · `topology_extract` · `topology_nesting`
 (механизм + извлечение + вложенность) · `analogy_enrich` · `sub_role` (масштаб-инвар + перенос + граница) ·
 `context_role` · `ego_cluster` (контекст) · `drift_role_bridge` · `role_kin_use` (блуждание + персистенция) ·
-`ego_embedding` · `role_vector` · `directionality` (зоопарк = вектор + направленность-ось).
+`ego_embedding` · `role_vector` · `directionality` (зоопарк = вектор + направленность-ось) ·
+`cooc_persist` (round-trip: носитель переживает save/load, зеркало = транспон).

@@ -57,6 +57,20 @@ def accumulate_cooc(rt, sentences) -> None:
                 inc.setdefault(b, {})[a] = inc.setdefault(b, {}).get(a, 0.0) + 1.0
 
 
+def load_cooc(rt, co: dict) -> None:
+    """Restore the directed co-occ store from a bundle and rebuild the in-edge mirror
+    as its transpose. Only `_word_cooc` (out-edges, `co[a][b]` = a-before-b count) is
+    persisted — `_word_cooc_in` is DERIVED, never written to disk, so there's one
+    source of truth and the mirror can't drift from it (this is why the bundle holds
+    half the data). A reset / missing-key load passes `{}` → an empty store."""
+    rt._word_cooc = {a: dict(nbrs) for a, nbrs in (co or {}).items()}
+    inc: dict = {}
+    for a, nbrs in rt._word_cooc.items():
+        for b, w in nbrs.items():
+            inc.setdefault(b, {})[a] = w
+    rt._word_cooc_in = inc
+
+
 def _sym(co, a, b):
     """Undirected weight between a and b = both directions of the directed co-occ."""
     return co.get(a, {}).get(b, 0.0) + co.get(b, {}).get(a, 0.0)

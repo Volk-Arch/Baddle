@@ -61,6 +61,10 @@ class PersistenceMixin:
             "last_user_activity_ts": float(self._last_user_activity_ts),
             "hrv_surprise_tracker": self.hrv_surprise_tracker.to_dict(),
             "char_encoder": self.char_encoder.to_dict(),
+            # Directed word co-occ — the topological role carrier (process/role_topology.py),
+            # so a node's role keeps maturing across sessions. Only out-edges persist; the
+            # in-edge mirror is rebuilt as the transpose on load (one source of truth).
+            "word_cooc": getattr(self, "_word_cooc", {}),
             # Identity profiles — the known people (hand ⊕ voice) survive a restart so
             # recognition isn't relearned from scratch each boot. Centroids → plain
             # lists; both modalities optional (a voice-only person has no text «sig»).
@@ -182,6 +186,10 @@ class PersistenceMixin:
         char_enc_data = data.get("char_encoder")
         if char_enc_data:
             self.char_encoder = CharEncoder.from_dict(char_enc_data)
+        # Directed word co-occ — rebuild the role carrier + its in-edge mirror. Old
+        # bundles without the key → empty store (forward-compatible, like above).
+        from process.role_topology import load_cooc
+        load_cooc(self, data.get("word_cooc", {}))
         # Identity profiles — known «hands» (forward-compatible: old bundles → empty,
         # recognition re-learns from use). Centroids back to arrays.
         import numpy as _np_id
@@ -261,6 +269,9 @@ class PersistenceMixin:
         self.graph = ActionGraph()
         self.graph.phase_stamper = self._stamp_substrate_context
         self.graph.embedder = self._embed_node_text
+        # Directed word co-occ — a learned role carrier; «start over» clears it too.
+        self._word_cooc = {}
+        self._word_cooc_in = {}
         self.action_log = ActionLog()
         self.category_calibration = CategoryCalibration()
         self.category_readiness = CategoryReadiness()
