@@ -372,6 +372,24 @@ def _self_estranged(rt: "Runtime") -> bool:
     return sr < float(sa.mean()) - 2.0 * float(sa.std())
 
 
+def _input_settled(retrieved) -> bool:
+    """Did the input find a DIRECT match — a retrieval hit that STANDS OUT over the rest (substrate-relative
+    `adaptive_resonance_threshold`, the same standout test the ladder's step-4 detector uses)? If so, the
+    topology analogy channel (a FALLBACK rung) stays quiet — analogy fires «когда неочевидно», not every turn
+    (Igor 2026-06-25: «люди ищут связи когда неочевидно, не думают о связях каждый шаг»). Too few hits to judge
+    a standout → treat as NOT settled (the analogy may help; role_match self-gates by returning [] when no
+    role-mate exists, so probing a thin retrieval is harmless)."""
+    try:
+        import numpy as _np
+        from core.phase_memory import adaptive_resonance_threshold, _ADAPTIVE_MIN_SAMPLES
+        sims = [float(s) for _, s in (retrieved or [])]
+        if len(sims) <= _ADAPTIVE_MIN_SAMPLES:
+            return False
+        return sims[0] >= adaptive_resonance_threshold(_np.asarray(sims[1:]))
+    except Exception:
+        return False
+
+
 def execute(
     rt: "Runtime",
     text: str,
@@ -517,24 +535,29 @@ def execute(
             # disjoint from the embedder's picks. Capped at 3 so it punctuates, not floods.
             try:
                 from process.role_topology import role_match, _tokens
-                toks = _tokens(text)
-                mates = set()
-                for w in toks:
-                    ctx = [t for t in toks if t != w]   # the co-present words pick w's active SENSE (polysemy)
-                    mates.update(m for m, _ in role_match(rt, w, k=3, context=ctx))
-                if mates:
-                    seen = {nid for nid, _ in retrieved}
-                    added = 0
-                    # Inverted-index lookup, not an O(all nodes) scan — F11 «one walk», big-graph ready.
-                    for nid in rt.graph.nodes_with_words(
-                        mates, types=("user_message", "baddle_response", "wave_response"),
-                    ):
-                        if added >= 3:
-                            break
-                        if nid not in seen:
-                            retrieved.append((nid, 0.4))
-                            seen.add(nid)
-                            added += 1
+                # Analogy is a FALLBACK rung (the engagement ladder) — fire slice-2 ONLY when the input did NOT
+                # settle directly (no standout retrieval hit). «Связи ищут когда неочевидно, не каждый шаг»
+                # (Igor 2026-06-25). role_match self-gates (returns [] without a role-mate), so a thin retrieval
+                # is safe; this keeps the channel from analogising every turn over already-grounded input.
+                if not _input_settled(retrieved):
+                    toks = _tokens(text)
+                    mates = set()
+                    for w in toks:
+                        ctx = [t for t in toks if t != w]   # co-present words pick w's active SENSE (polysemy)
+                        mates.update(m for m, _ in role_match(rt, w, k=3, context=ctx))
+                    if mates:
+                        seen = {nid for nid, _ in retrieved}
+                        added = 0
+                        # Inverted-index lookup, not an O(all nodes) scan — F11 «one walk», big-graph ready.
+                        for nid in rt.graph.nodes_with_words(
+                            mates, types=("user_message", "baddle_response", "wave_response"),
+                        ):
+                            if added >= 3:
+                                break
+                            if nid not in seen:
+                                retrieved.append((nid, 0.4))
+                                seen.add(nid)
+                                added += 1
                 # role_kin USE — persisted analogies the drift already found and KEPT as edges (papa↔столица
                 # by role). If a carrier of an input word has a role_kin edge, pull the linked node DIRECTLY —
                 # recall the connection без re-deriving it. Closes the persist→use loop (runtime_affect drift).
