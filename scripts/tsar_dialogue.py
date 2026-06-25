@@ -28,21 +28,28 @@ BLOCKS = {"self": "О СЕБЕ", "wave": "Всплыло у тебя", "causal":
 
 # (intent tag for curation, user line) — one coherent arc through every capability.
 THREAD = [
-    ("self",        "привет) ты вообще кто такой?"),
-    ("did",         "а до меня, сам по себе, ты чем занимался?"),
-    ("seed",        "я вот всё время думаю про память и про то, как быстро идёт время"),
-    ("causal-in",   "ты же изучал мир Меори — почему там бывает большой отлив?"),
-    ("causal-eff",  "а сонная вода у них — к чему она ведёт?"),
-    ("analogy",     "а старший сольник — он же главный, в самом центре всего у сольников. на что похожа его роль?"),
-    ("edge",        "что лежит за Дальним камнем, в глубокой воде?"),
-    ("void",        "а про стеклодувов Альдрана что знаешь?"),
-    ("felt",        "если честно, мне сейчас тяжело и тревожно"),
-    ("recall",      "помнишь, о чём я думаю, что для меня важно?"),
-    ("self-deep",   "а ты сам — из чего ты сделан, как устроен?"),
-    ("self-causal", "почему тебе так важна когерентность?"),
-    ("flow-jump",   "кстати, сколько будет дважды два?"),
-    ("synth",       "что для тебя во всём этом самое важное?"),
-    ("close",       "спасибо, что ты рядом"),
+    ("self",         "привет) ты вообще кто такой?"),
+    ("did",          "а до меня, сам по себе, ты чем занимался?"),
+    ("seed",         "я вот всё время думаю про память и про то, как быстро идёт время"),
+    # РАЗОГРЕВ темы Меори — портрет рушится ПОСТЕПЕННО (Igor); пара вводных ходов смещает его на Меори,
+    # тогда belief-window причинного хода чистое по теме и causal_completion фойрит САМ. Без сброса окна.
+    ("meori-intro",  "расскажи, что ты вообще знаешь про мир Меори?"),
+    ("meori-кто",    "а кто такие сольники, чем они живут?"),
+    # причинный кластер Меори — ЧИСТЫЕ формулировки (диагностика: эти фойрят causal_completion).
+    ("causal-отлив", "почему у меори бывает большой отлив?"),                   # → EFFECT
+    ("causal-костры", "зачем меори жгут костры из светоросли?"),                # → CAUSE+EFFECT (сильнейший)
+    ("causal-лодки", "почему лодки у меори сделаны плоскими?"),                 # → EFFECT
+    ("causal-eff",   "а сонная вода у них — к чему она ведёт?"),                # через всплыло
+    ("analogy",      "а старший сольник — он же в самом центре всего у сольников. на что похожа его роль?"),
+    ("edge",         "что лежит за Дальним камнем, в глубокой воде?"),
+    ("void",         "а про стеклодувов Альдрана что знаешь?"),
+    ("felt",         "если честно, мне сейчас тяжело и тревожно"),
+    ("recall",       "помнишь, о чём я думаю, что для меня важно?"),
+    ("self-deep",    "а ты сам — из чего ты сделан, как устроен?"),
+    ("self-causal",  "почему тебе так важна когерентность?"),
+    ("flow-jump",    "кстати, сколько будет дважды два?"),
+    ("synth",        "что для тебя во всём этом самое важное?"),
+    ("close",        "спасибо, что ты рядом"),
 ]
 
 
@@ -84,8 +91,8 @@ def main():
         _wc.append(f"{_c} " + " ".join(_ps))
         _wc.append(" ".join(_ps))
     accumulate_cooc(rt, _wc)
-    for _s in _wc:
-        rt.graph.add_node(_s, node_type="user_message", topic="chat")
+    for _c, _ps in WORLDS.items():                # ONE carrier node per world (full star) — less surfacing noise
+        rt.graph.add_node(f"{_c} " + " ".join(_ps), node_type="user_message", topic="chat")
     print("# setup: self_physics + Meori + 4 миров (аналогия) ingested, think-action seeded\n")
 
     import numpy as _np
@@ -93,6 +100,7 @@ def main():
     bc = getattr(rt.substrate, "belief_core", None)
     enc = getattr(rt, "text_encoder", None)
     wave_trace = []
+    prompt_trace = []                                # (tag, msg, full system prompt) → appendix at the bottom
 
     for tag, msg in THREAD:
         # Wave-algebra readout BEFORE the turn accretes it: how foreign is this input to the held
@@ -106,6 +114,7 @@ def main():
                 disrupt = None
         resp, state, _rid, res_lines, _items = rt.chat(msg)
         sp = getattr(rt, "_last_llm_system_prompt", "") or ""
+        prompt_trace.append((tag, msg, sp))          # full prompt → appendix (dialogue stays readable)
         body = (resp or "").strip()
         born = None
         if "[возник вопрос]" in body:
@@ -156,27 +165,6 @@ def main():
                     print(f"  по форме: {w} ~ {cross} (та же роль, ДРУГОЙ мир — ⟂ эмбеддеру)")
         except Exception:
             pass
-        # On the ANALOGY turn — print the FULL system prompt (what the substrate fed the LLM, so it's clear the
-        # cross-world bridge came from the WAVE, not invented by the LLM), then let the drift VOICE it itself.
-        if tag == "analogy":
-            print("\n  ── ЧТО СУБСТРАТ ПОДАЛ В LLM (полный системный промпт) ──")
-            for ln in sp.splitlines():
-                if ln.rstrip():
-                    print(f"  | {ln.rstrip()}")
-            rt.substrate.energy = 1.0                  # at rest the drift has bandwidth
-            rt._last_question_ts = 0.0                 # showcase: let the drift VOICE it (not cooldown-blocked)
-            try:
-                rt.cognition_load.reset()              # clear the LLM-budget defer (5 turns loaded it) so it voices
-            except Exception:
-                pass
-            n0 = len(rt.graph.nodes)
-            rt._maybe_role_bridge(msg)                 # drift bridges + VOICES the cross-world analogy
-            voiced = [n for n in rt.graph.nodes[n0:] if getattr(n, "type", "") == "role_analogy"]
-            if voiced:
-                print(f"\n  ⚡ baddle (САМ, без подсказки — аналогия по форме): {voiced[-1].text}")
-            else:
-                print("\n  (дрейф не озвучил на этом прогоне — «по форме» выше показал: волна СВЯЗЬ нашла)")
-
     # ── wave-algebra trajectory across the arc (working memory holds, frays on the jump, тон follows) ──
     print("\n## ⊙ волновая алгебра по дуге разговора")
     print(f"   {'tag':<12}{'держит':>7}{'разрыв':>8}{'собран':>8}{'тон':>7}")
@@ -185,6 +173,47 @@ def main():
         cs = f"{comp:.2f}" if comp is not None else "  —"
         ts = f"{temp:.2f}" if temp is not None else "  —"
         print(f"   {tag:<12}{held:>7}{ds:>8}{cs:>8}{ts:>7}")
+
+    # ── СУБСТРАТ ОСТАЁТСЯ ОДИН — настоящий автономный покой (юзер отошёл) ──
+    # В деплое между сессиями крутится фоновый tick; здесь гоняем НАСТОЯЩИЙ run_autonomic. Дрейф gated
+    # `pause_when_present` — фойрит, когда юзер НЕ присутствует. Лапс присутствия = юзер отошёл (РЕАЛЬНОЕ
+    # условие отдыха, НЕ сброс состояния субстрата). Дрейф сам мостит и ОЗВУЧИВАЕТ аналогию по уржам.
+    print("\n## ⊙ субстрат один — автономный дрейф (юзер отошёл, реальный покой)")
+    from process.autonomic import run_autonomic
+    rt._last_user_activity_ts = 0.0                  # presence lapses — НЕ сброс субстрата, а «юзер ушёл»
+    rest = []
+    _orig = rt._emit_event
+    def _cap(kind, payload, _o=_orig):
+        if kind in ("role_analogy", "role_bridge", "bind_insight", "metaphor"):
+            rest.append((kind, payload))
+        try:
+            return _o(kind, payload)
+        except Exception:
+            return None
+    rt._emit_event = _cap
+    for _ in range(25):
+        try:
+            run_autonomic(rt)
+        except Exception:
+            pass
+        if any(k == "role_analogy" for k, _ in rest):
+            break                                    # the cross-world analogy got voiced — enough
+    rt._emit_event = _orig
+    for kind, p in rest:
+        if kind == "role_analogy":
+            print(f"  ⚡ аналогия по форме (САМ, без подсказки): {p.get('text')}")
+        elif kind == "role_bridge":
+            print(f"  · мост по форме: «{p.get('src')}» → «{p.get('mate')}» (другой мир, та же роль)")
+        elif kind in ("bind_insight", "metaphor"):
+            print(f"  · метафора-синтез: {p.get('metaphor') or str(p.get('text',''))[:120]}")
+    if not rest:
+        print("  (в этот покой дрейф не превысил порог урж — «по форме» в диалоге показал, что волна СВЯЗЬ нашла)")
+
+    # ── ПРИЛОЖЕНИЕ: полные системные промпты в LLM (что субстрат подал — видно волну, не выдумку LLM) ──
+    print("\n\n## ПРИЛОЖЕНИЕ — полные промпты в LLM по ходам")
+    for tag, msg, sp in prompt_trace:
+        print(f"\n### [{tag}] {msg}")
+        print(sp.strip())
 
 
 if __name__ == "__main__":
