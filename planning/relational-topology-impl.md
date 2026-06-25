@@ -8,10 +8,10 @@
 
 | Часть | Файл / точка |
 |---|---|
-| Носитель роли (вектор, co-occ, матч) | `process/role_topology.py` — `accumulate_cooc` · `node_role` (вектор) · `_rel_vector` · `role_class` · `role_match` |
+| Носитель роли (вектор, co-occ, матч) | `process/role_topology.py` — `accumulate_cooc` · `node_role(word, context)` (вектор; context→смысл) · `ego_components` (расщепление эго-сети) · `_rel_vector` · `role_class` · `role_match` |
 | Рождение (накопление co-occ) | `chat.ingest_text_to_wave` → `accumulate_cooc` (направленный co-occ + `_word_cooc_in` зеркало) |
-| Recall (срез-2) | `chat.execute` рядом со ступенью-4: `role_match` → роль-собратья → их узлы в `_last_rag_cache`; + `role_kin` USE (сохранённые рёбра) |
-| Блуждание (дрейф) | `runtime_affect._maybe_role_bridge` — рядом с `_maybe_bind_insight`; дрейф-мысль → `role_match` → роль-собрат всплывает |
+| Recall (срез-2) | `chat.execute` рядом со ступенью-4: `role_match(w, context=сосед.токены)` → роль-собратья (контекст выбирает смысл) → их узлы в `_last_rag_cache`; + `role_kin` USE |
+| Блуждание (дрейф) | `runtime_affect._maybe_role_bridge` — дрейф-мысль → `role_match(w, context)` → роль-собрат всплывает |
 | Персистенция | co-occ store → bundle (`runtime_persistence._bundle` пишет `word_cooc`, `role_topology.load_cooc` грузит + перестраивает зеркало) · `role_kin` граф-ребро: `_maybe_role_bridge` сажает → `chat.execute` читает |
 
 **Вектор роли** = `(star, degree, clustering, asym)`:
@@ -22,14 +22,16 @@
 - `_rel_vector` нормирует star/degree на локальный max (масштаб-инвар: бедный центр матчит богатый).
 
 **Операции над вектором** (не отдельные носители): `role_class` = область · `role_match` = регион-гейт +
-вектор-ранг · контекст = расщепление эго-сети (`ego_cluster_probe`, ещё не в проде).
+вектор-ранг · **контекст = смысл**: `node_role(word, context)` ограничивает роль компонентой эго-сети, куда
+падают сосед. слова (полисемия) — `ego_components` расщепляет, `_context_neighbours` выбирает; в проде (recall
++ дрейф). Чистое улучшение: `context=None` → агрегат (без изменений).
 
 ## Жизненный цикл (в проде)
 
 ```
 Рождение     — accumulate_cooc при ingest → node_role (вектор)
-Recall       — role_match → роль-аналог в S2, ⟂ эмбеддер-домену (ступень-4 рядом)
-Блуждание    — _maybe_role_bridge в дрейфе: спонтанная аналогия по форме
+Recall       — role_match(context=сосед. слова) → роль-аналог в S2, ⟂ эмбеддер-домену (ступень-4 рядом)
+Блуждание    — _maybe_role_bridge в дрейфе: спонтанная аналогия по форме (тоже с контекстом)
 Персистенция — co-occ store в bundle (роль взрослеет across сессий; зеркало = транспон на load)
                · role_kin ребро: persist (дрейф) → use (recall)
 ```
@@ -45,10 +47,14 @@ Recall       — role_match → роль-аналог в S2, ⟂ эмбедде�
 
 ## Осталось
 
-- **Контекстная роль (контейнер vs полисемия)** — роль-на-слово агрегирует контексты (солнце → ложный
-  контейнер). Эго-сеть бьётся на контексты (`ego_cluster_probe`), но доминантный-кластер ломает истинный
-  контейнер (его роль = ширина). Граница: различить контейнер (1 связный кластер) от полисемии (N несвязанных).
-  Путь — **ось n-контекстов** в векторе, тем же рефактор-приёмом.
+- **Контекстная роль** ✅ ВСТРОЕНА: `node_role(word, context)` ограничивает роль компонентой эго-сети, куда
+  падают сосед. слова — полисемичное слово читается token-в-контексте, не агрегатом (звезда = центр фан-
+  кластера / периферия галактики, контекст выбирает; `context_match_probe`). Дискриминатор контейнер vs
+  полисемия = число существенных компонент (`container_polysemy_probe`: degree слеп, компоненты — нет), НО
+  отдельный «polysemy»-класс не заводим: гейт `≥2 комп → []` ломал no-context (направленность — 2 разреженные
+  компоненты у источника); контекст = улучшение, агрегат — честный fallback. Контейнер не схлопывается
+  (`<2 комп → не расщепляем`, 82cb849-ловушка закрыта). Открыто-мелкое: ось n-контекстов как координата вектора
+  (если понадобится непрерывная мера полисемичности).
 - **POS / noun-фильтр** — глаголы-реляции мутят роль объектов (реляция-мост ≈ центр); фильтр существительных
   чище. Мелкое.
 - **2-й graph-walk** — срез-2 сканирует узлы по роль-собрату; индекс слово→узлы (vs F11 «один walk/ход»).
@@ -60,6 +66,7 @@ Recall       — role_match → роль-аналог в S2, ⟂ эмбедде�
 `analogy_transfer` · `analogy_spectrum` · `selective_axis` · `superpose_bridge` · `analogy_rolefiller`
 (носитель — карта тупиков + role-filler) · `topology_role` · `topology_extract` · `topology_nesting`
 (механизм + извлечение + вложенность) · `analogy_enrich` · `sub_role` (масштаб-инвар + перенос + граница) ·
-`context_role` · `ego_cluster` (контекст) · `drift_role_bridge` · `role_kin_use` (блуждание + персистенция) ·
-`ego_embedding` · `role_vector` · `directionality` (зоопарк = вектор + направленность-ось) ·
-`cooc_persist` (round-trip: носитель переживает save/load, зеркало = транспон).
+`context_role` · `ego_cluster` (контекст: смаз-первооснова) · `drift_role_bridge` · `role_kin_use` (блуждание +
+персистенция) · `ego_embedding` · `role_vector` · `directionality` (зоопарк = вектор + направленность-ось) ·
+`cooc_persist` (round-trip: носитель переживает save/load, зеркало = транспон) · `container_polysemy`
+(дискриминатор = число компонент, degree слеп) · `context_match` (контекст рулит смыслом: центр↔периферия).

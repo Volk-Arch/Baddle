@@ -517,9 +517,11 @@ def execute(
             # disjoint from the embedder's picks. Capped at 3 so it punctuates, not floods.
             try:
                 from process.role_topology import role_match, _tokens
+                toks = _tokens(text)
                 mates = set()
-                for w in _tokens(text):
-                    mates.update(m for m, _ in role_match(rt, w, k=3))
+                for w in toks:
+                    ctx = [t for t in toks if t != w]   # the co-present words pick w's active SENSE (polysemy)
+                    mates.update(m for m, _ in role_match(rt, w, k=3, context=ctx))
                 if mates:
                     seen = {nid for nid, _ in retrieved}
                     added = 0

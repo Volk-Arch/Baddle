@@ -81,22 +81,61 @@ def _neighbours(co, inc, word):
     return set(co.get(word, {})) | set(inc.get(word, {}))
 
 
-def node_role(rt, word: str):
-    """Topological role VECTOR of `word` = (star, degree, clustering), read from the co-occ neighbourhood, or
-    None if too little neighbourhood. The role is ONE multi-dim relative vector (Igor's litmus, role_vector_
-    probe; ego_embedding_probe: a pure spectrum can't — needs RELATIVE axes): star = centre-ness (dominates
-    its neighbours), degree = container-ness (breadth), clustering = periphery (sits in a connected clump).
-    `role_class` = a region of it; `role_match` = vector similarity. `asym` (in/out imbalance) is the
-    DIRECTIONALITY axis — source (+1) vs sink (−1), read off the directed co-occ (step B): «солнце плавит лёд»
-    → солнце +, лёд −. Substrate-relative — no magic floor.
-
-    ⊙ Context-role refit reverted (2026-06-24): the dominant-cluster fix collapses a true container→centre
-    (its role IS breadth); container vs polysemy is open — a future axis (n-contexts), not a new mechanism."""
-    co = getattr(rt, "_word_cooc", None)
-    if not co:
-        return None
+def ego_components(rt, word: str, min_size: int = 2):
+    """Substantial connected components of `word`'s ego-net — neighbours linked when they co-occur (_sym > 0),
+    largest first. Each component is ONE context/sense the word lives in. ONE component (+ loose singletons) =
+    a coherent neighbourhood: a centre or a CONTAINER (keep the aggregate role — its breadth is real). N ≥ 2 =
+    POLYSEMY: атом-ядро / linux-ядро / клетка-ядро never co-occur, so they fall into disjoint components.
+    Singletons (loose context — «семья дом») are dropped: they're satellites, not senses. This is the
+    discriminator degree CAN'T be (container & polysemy are both wide — container_polysemy_probe)."""
+    co = getattr(rt, "_word_cooc", {})
     inc = getattr(rt, "_word_cooc_in", {})
     nb = list(_neighbours(co, inc, word))
+    parent = {n: n for n in nb}
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    for a, b in itertools.combinations(nb, 2):
+        if _sym(co, a, b) > 0:
+            ra, rb = find(a), find(b)
+            if ra != rb:
+                parent[ra] = rb
+    comps: dict = {}
+    for n in nb:
+        comps.setdefault(find(n), []).append(n)
+    return sorted((c for c in comps.values() if len(c) >= min_size), key=len, reverse=True)
+
+
+def _context_neighbours(rt, word, context):
+    """The neighbour set a role is read over. `context=None` → ALL neighbours (the aggregate role, back-compat).
+    With a `context` (the co-present words) AND the word polysemous (≥ 2 substantial components), restrict to
+    the component(s) the context words fall in — the active SENSE. A coherent word (< 2 components: a centre or
+    a container) is NEVER split — narrowing a container to one cluster collapses it to a centre (the 82cb849
+    trap). So context only disambiguates a genuine polysemy; it leaves a true container's breadth intact."""
+    co = getattr(rt, "_word_cooc", {})
+    inc = getattr(rt, "_word_cooc_in", {})
+    nb = list(_neighbours(co, inc, word))
+    if not context:
+        return nb
+    comps = ego_components(rt, word)
+    if len(comps) < 2:                                 # centre / container — role IS the whole breadth
+        return nb
+    ctx = set(context)
+    hit = [c for c in comps if ctx & set(c)]
+    if not hit:                                        # context doesn't disambiguate → fall back to aggregate
+        return nb
+    sense = set().union(*hit)
+    return [n for n in nb if n in sense]
+
+
+def _role_over(co, inc, word, nb):
+    """Role vector (star, degree, clustering, asym) over a GIVEN neighbour set — all neighbours = the aggregate
+    role, one ego-component = a single sense. Factored out of node_role so a context can pick the sense; the
+    asym sums in/out over THESE neighbours only (the whole set reproduces the old global imbalance exactly)."""
     if len(nb) < _MIN_NEIGHBOURS:
         return None
     to_v = sum(_sym(co, word, n) for n in nb) / len(nb)                 # symmetric weight → shape axes
@@ -104,24 +143,44 @@ def node_role(rt, word: str):
     among = (sum(_sym(co, a, b) for a, b in pairs) / len(pairs)) if pairs else 0.0
     star = to_v / (among + _AMONG_FLOOR)
     clustering = (sum(1.0 for a, b in pairs if _sym(co, a, b) > 0) / len(pairs)) if pairs else 0.0
-    out_w = sum(co.get(word, {}).values())
-    in_w = sum(inc.get(word, {}).values())
+    out_w = sum(co.get(word, {}).get(n, 0.0) for n in nb)
+    in_w = sum(inc.get(word, {}).get(n, 0.0) for n in nb)
     asym = (out_w - in_w) / (out_w + in_w + 1e-9)                       # source +1 … sink −1 (directionality)
     return float(star), len(nb), float(clustering), float(asym)
 
 
-def _rel_vector(rt, word: str):
+def node_role(rt, word: str, context=None):
+    """Topological role VECTOR of `word` = (star, degree, clustering, asym), read from the co-occ neighbourhood,
+    or None if too little neighbourhood. The role is ONE multi-dim relative vector (Igor's litmus, role_vector_
+    probe; ego_embedding_probe: a pure spectrum can't — needs RELATIVE axes): star = centre-ness (dominates its
+    neighbours), degree = container-ness (breadth), clustering = periphery (sits in a connected clump), asym =
+    DIRECTIONALITY (source +1 / sink −1, off the directed co-occ — «солнце плавит лёд» → солнце +, лёд −).
+    `role_class` = a region of it; `role_match` = vector similarity. Substrate-relative — no magic floor.
+
+    `context` (the co-present words) picks the active SENSE of a POLYSEMOUS word: its role within the matching
+    ego-component, not the aggregate smear (context_role_probe — the role is a property of the token-IN-context,
+    not the word; aggregating senses inflates degree into a false container). context=None → the aggregate."""
+    co = getattr(rt, "_word_cooc", None)
+    if not co:
+        return None
+    inc = getattr(rt, "_word_cooc_in", {})
+    return _role_over(co, inc, word, _context_neighbours(rt, word, context))
+
+
+def _rel_vector(rt, word: str, context=None):
     """Scale-invariant role vector — axes normalised to the LOCAL max among the word + its neighbours, so a
     POOR centre (папа, star 2.1) and a RICH centre (солнце, star 3.9) land in the same place (Igor's scale
     principle; analogy_enrich_probe): star_rel ≈ 1 at a local-max centre, degree_rel ≈ 1 at a local-max
     container. clustering ∈ [0,1] and asym ∈ [−1,1] need no rescale — already relative. 4 axes: star_rel,
-    degree_rel, clustering, asym (direction). This is what makes vector similarity match across a knowledge gap."""
-    r = node_role(rt, word)
+    degree_rel, clustering, asym (direction). `context` picks a polysemous word's sense (node_role); the
+    neighbours' roles stay aggregate — they only set the local-max scale. This is what makes vector similarity
+    match across a knowledge gap."""
+    r = node_role(rt, word, context)
     if r is None:
         return None
-    co = getattr(rt, "_word_cooc", {})
-    inc = getattr(rt, "_word_cooc_in", {})
-    nb = [x for x in (node_role(rt, n) for n in _neighbours(co, inc, word)) if x]
+    # Scale reference = the LOCAL neighbourhood, which under a context IS the sense (normalising against the
+    # whole ego-net would let a hub from ANOTHER sense, e.g. галактика, demote a clean centre of THIS one).
+    nb = [x for x in (node_role(rt, n) for n in _context_neighbours(rt, word, context)) if x]
     if not nb:
         return None
     max_star = max([r[0]] + [x[0] for x in nb]) or 1.0
@@ -129,11 +188,12 @@ def _rel_vector(rt, word: str):
     return np.array([r[0] / max_star, r[1] / max_deg, r[2], r[3]])
 
 
-def role_class(rt, word: str):
+def role_class(rt, word: str, context=None):
     """Region of the role-vector: CENTRE = local-max star (star_rel ≈ 1), CONTAINER = local-max degree
     (degree_rel ≈ 1), else PERIPHERY. Scale-invariant (relative axes) — a poor centre and a rich centre share
-    the region though their absolute star differs. A read-out of the vector, not a separate mechanism."""
-    v = _rel_vector(rt, word)
+    the region though their absolute star differs. A read-out of the vector, not a separate mechanism. With a
+    `context` the region is read on the resolved SENSE (a polysemous word's in-context role), not the aggregate."""
+    v = _rel_vector(rt, word, context)
     if v is None:
         return None
     star_rel, deg_rel = v[0], v[1]
@@ -144,24 +204,28 @@ def role_class(rt, word: str):
     return "periphery"
 
 
-def role_match(rt, word: str, k: int = 4):
+def role_match(rt, word: str, k: int = 4, context=None):
     """Role-mates of `word` — words in the SAME role-REGION (role_class) in OTHER local clusters, RANKED by
     role-VECTOR closeness. The region is the gate (keeps periphery/container out, so the channel stays
     orthogonal to the embedder — topology_match_probe; raw vector-similarity let periphery leak in); the
     vector ranks within it. role_class and the vector are the SAME object — a region of it and a point in it.
-    Scale-invariant via the relative axes (a poor centre matches a rich one). Returns [(other_word, distance), …]."""
+    Scale-invariant via the relative axes (a poor centre matches a rich one). Returns [(other_word, distance), …].
+
+    `context` (the other co-present words of the input) resolves a polysemous QUERY to its active SENSE first —
+    «банк река» reads the river-bank role, «банк деньги» the finance role, not the aggregate smear. A pure
+    ENHANCEMENT: context=None keeps the aggregate behaviour unchanged (the no-context drift / probes)."""
     co = getattr(rt, "_word_cooc", None)
     if not co:
         return []
-    cls = role_class(rt, word)
-    v0 = _rel_vector(rt, word)
+    cls = role_class(rt, word, context)
+    v0 = _rel_vector(rt, word, context)
     if cls is None or v0 is None:
         return []
     n0 = float(np.linalg.norm(v0)) or 1.0
     own = set(co.get(word, {})) | {word}
     out = []
     for w in co:
-        if w in own or role_class(rt, w) != cls:   # region gate — same role only
+        if w in own or role_class(rt, w) != cls:   # region gate — same role only (candidates use aggregate role)
             continue
         v = _rel_vector(rt, w)
         if v is None:

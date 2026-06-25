@@ -379,8 +379,10 @@ class AffectMixin:
         if float(getattr(self.substrate, "energy", 1.0)) < _SELF_GAP_ENERGY_FLOOR:
             return                                   # exhausted → don't wander
         src = mate = None
-        for w in _tokens(text):
-            ms = role_match(self, w, k=2)
+        toks = _tokens(text)
+        for w in toks:
+            ctx = [t for t in toks if t != w]        # co-present words pick w's active SENSE (polysemy)
+            ms = role_match(self, w, k=2, context=ctx)
             if ms:
                 src, mate = w, ms[0][0]              # a role-mate in another domain (star/degree class match)
                 break
