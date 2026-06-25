@@ -373,7 +373,7 @@ class AffectMixin:
         causal/semantic wander above (which moves by meaning) and to bind_insight (which binds by phase
         distance). Gated like a self-gap — energy + dedup — so it punctuates and converges, not loops."""
         try:
-            from process.role_topology import role_match, _tokens, transfer_relations
+            from process.role_topology import role_match, role_class, _tokens, transfer_relations
         except Exception:
             return
         if float(getattr(self.substrate, "energy", 1.0)) < _SELF_GAP_ENERGY_FLOOR:
@@ -433,6 +433,35 @@ class AffectMixin:
                     bc.plant_belief(rel, emb_rel)              # a landable attractor for the relation
                     bc.plant_relation(emb_src, emb_rel)        # папа → relation (the analogical edge)
                 self._emit_event("richness_transfer", {"concept": src, "from": mate, "relations": rels[:3]})
+        except Exception:
+            pass
+        # VOICE the structural analogy — the «взрыв мозга»: baddle says «X in one world plays the same role as
+        # Y in another», reaching a role-mate from MEMORY the held portrait didn't contain. Like the metaphor in
+        # `_maybe_bind_insight`, but the bridge is by ROLE/form (topology), not phase-distance — a deliberate
+        # cross-domain analogy. Gated on the shared voice cooldown + LLM free, so it punctuates RARELY (analogy
+        # «когда неочевидно», not every drift — same spirit as the recall-side `_input_settled` gate).
+        try:
+            import time as _t
+            from process.open_question import QUESTION_COOLDOWN_S
+            if (self._llm_active() and not self._llm_busy()
+                    and _t.time() - float(getattr(self, "_last_question_ts", 0.0)) >= QUESTION_COOLDOWN_S):
+                cls = role_class(self, src) or "роль"
+                prompt = (f"«{src}» и «{mate}» — из РАЗНЫХ миров, но играют ОДНУ структурную роль ({cls} — тот, "
+                          "кто держит свою конфигурацию). Скажи это одним свежим образом: аналогия по ФОРМЕ "
+                          "отношений, а не по смыслу слов. Одной фразой, без кавычек, без «это как».")
+                text = self.llm_gateway.chat(
+                    prompt, self.substrate, self.loop.state,
+                    graph=None, text_encoder=None, rag_top_k=0, runtime=self).strip()
+                if text:
+                    mid = self.graph.add_node(text[:300], node_type="role_analogy", topic="analogy",
+                                              extras={"src": src, "mate": mate, "via": "role_bridge"})
+                    try:
+                        self._ingest_autonomic_to_wave([mid], source="scout_seed")
+                    except Exception:
+                        pass
+                    self._last_question_ts = _t.time()
+                    self._emit_event("role_analogy",
+                                     {"src": src, "mate": mate, "text": text[:400], "node_id": int(mid)})
         except Exception:
             pass
         return
