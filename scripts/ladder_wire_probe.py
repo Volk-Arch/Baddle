@@ -1,6 +1,6 @@
 """ladder_wire_probe — WHERE does ladder step-4 (role-cluster) sit in the LIVE gap path? (litmus before wiring)
 
-Igor 2026-06-23, engagement-ladder.md §50: «ступень 4 должна УМЕНЬШИТЬ оторванность (ловить то, что сейчас
+Igor 2026-06-23, relational-topology-impl.md §Лестница: «ступень 4 должна УМЕНЬШИТЬ оторванность (ловить то, что сейчас
 падает в вопрос-5), а не плодить код. probe-first: измерить, что входы, которые СЕЙЧАС идут в оторванность,
 ступень-4 зацепляет.»
 

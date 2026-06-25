@@ -1,6 +1,6 @@
 """role_emergence_probe — does a role-HUB emerge from live ingest, or is step-4 only embedder-similarity?
 
-Igor 2026-06-23, engagement-ladder.md §A (рождение роли). Step-4 USE is wired (chat.execute): the detector
+Igor 2026-06-23, relational-topology-impl.md §Лестница (role-birth; superseded by the topology carrier). Step-4 USE is wired (chat.execute): the detector
 finds a role-cluster via the BACKGROUND RESONANCE of the embedder retrieval. That works when role-sentences
 are LEXICALLY similar («X в центре Y» — the embedder groups them by «в центре»). `role_birth_probe` showed a
 STRONGER thing in isolation: a Hebb hub pulls fillers ACROSS embedding-distance (ядро/солнце/отец cosine 0.04

@@ -490,7 +490,7 @@ def execute(
                 "retrieved": retrieved,
                 "min_similarity": 0.4,
             }
-            # Ladder STEP 4 — engaged by FORM, not orphan (engagement-ladder.md, Igor 2026-06-23). An input
+            # Ladder STEP 4 — engaged by FORM, not orphan (relational-topology-impl.md §Лестница, Igor 2026-06-23). An input
             # that didn't settle directly (no standout node in the RAG walk) may still be held by a ROLE-
             # CLUSTER — the same role played in another domain («вожак в центре стаи» ↔ «ядро в центре атома»,
             # «солнце в центре системы»). That cluster is bound by Hebb/form, its members embedding-DISTANT,
