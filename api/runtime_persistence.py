@@ -157,6 +157,8 @@ class PersistenceMixin:
         # Restore graph nodes/edges into existing instance
         self.graph.nodes = new_graph.nodes
         self.graph.edges = new_graph.edges
+        # Reuse the index from_dict already built for these same node objects (no rebuild).
+        self.graph._word_index = new_graph._word_index
         # Action log — no external refs, safe to reassign. Older bundles
         # без the key load с an empty log (forward-compatible default).
         self.action_log = ActionLog.from_dict(data.get("action_log", {}))

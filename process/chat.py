@@ -525,15 +525,15 @@ def execute(
                 if mates:
                     seen = {nid for nid, _ in retrieved}
                     added = 0
-                    for cnode in rt.graph.nodes:
+                    # Inverted-index lookup, not an O(all nodes) scan — F11 «one walk», big-graph ready.
+                    for nid in rt.graph.nodes_with_words(
+                        mates, types=("user_message", "baddle_response", "wave_response"),
+                    ):
                         if added >= 3:
                             break
-                        if (getattr(cnode, "scope", "graph") == "graph"
-                                and getattr(cnode, "type", "") in ("user_message", "baddle_response", "wave_response")
-                                and cnode.id not in seen
-                                and mates & set(_tokens(getattr(cnode, "text", "")))):
-                            retrieved.append((cnode.id, 0.4))
-                            seen.add(cnode.id)
+                        if nid not in seen:
+                            retrieved.append((nid, 0.4))
+                            seen.add(nid)
                             added += 1
                 # role_kin USE — persisted analogies the drift already found and KEPT as edges (papa↔столица
                 # by role). If a carrier of an input word has a role_kin edge, pull the linked node DIRECTLY —
