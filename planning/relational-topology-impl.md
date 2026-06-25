@@ -106,12 +106,16 @@ Recall       — role_match(context=сосед. слова) → роль-ана�
   (исключить реляции из локального max → домен-центр не демотируется), (3) гейт role_match (реляция не предлагается
   как собрат-сущность). солнце снова centre, role_match папа→солнце восстановлен. Регрессия зелёная (directionality
   /live_topology/role_vector/context_match/container_polysemy/cooc_persist/topology_match/drift/role_kin).
-  ⊙ ОСТАЛОСЬ — **(4) ПОТРЕБИТЕЛЬ: волново**. Два пути плантинга: belief_core `bind`+`plant_node` (как
-  `_maybe_bind_insight`) ЛИБО ингест синтет. «папа греет» (реюз ingest → папа co-occ растёт + волна учит).
-  Реальный вопрос: не загрязнить ли substrate ЛОЖНЫМ фактом («папа греет» фигурально, не буквально) — плант
-  должен метить аналогию, не факт. probe-first на СУБСУМАЦИЮ: всплывает ли посаженная реляция в S2-recall след.
-  ходом (если да — волна поглощает S2-metaphor-food; граф-LINK уже есть role_kin'ом). Строить S2/граф отдельно
-  только если проба покажет НЕ-поглощение.
+  ✅ **(4) ПОТРЕБИТЕЛЬ: ВОЛНОВО ВСТРОЕН** (`runtime_affect._maybe_role_bridge`, рядом с role_kin). Перенос
+  сажает папа→реляции как belief_core РЁБРА: `transfer_relations(mate)` → `plant_belief(rel)` (landable
+  attractor) + `plant_relation(emb_src, emb_rel)` (аналогич. ребро). ⊙ **РАЗВИЛКА ПОТРЕБИТЕЛЯ РЕШЕНА — нужен
+  ОДИН** (`transfer_wave_probe`): волна **ПОГЛОЩАЕТ** S2-metaphor-food — перенесённая реляция всплывает от папа
+  через `causal_completion` → втекает в S2 в recall БЕСПЛАТНО («причинно:» линия); и это РЕБРО, не факт-узел
+  «папа греет» → нет загрязнения ложным фактом; элементы (земля) не наследуются. Граф-LINK уже есть (role_kin
+  дрейфа). ⟹ S2/граф НЕ строим отдельно — поглощены/готовы. ⊙ live end-to-end (дрейф) проверяется при ЖИВОМ
+  эмбеддере (`drift_role_bridge_probe` flaky без LM Studio — строит co-occ через ingest; механизм доказан
+  `transfer_wave`/`richness_transfer` embedder-free). ⊙ TODO-мелкое: 2 O(nodes)-скана в `_maybe_role_bridge`
+  (стр. 397/407) → `nodes_with_words` (та же F11-правка, что в chat).
 - **Каскад 1-5 как ЕДИНЫЙ проход** (бывш. «Направление 3» лестницы) — сейчас 1-3 в recall-пути, 4 в двух местах
   (`_engages_via_role` + `role_match`), 5 в `open_question` — разрознены. Осознать как один проход «интегрировать
   вход», где вопрос = терминал — ТОЛЬКО если уменьшает код, не растит (литмус). Не срочно.
@@ -126,4 +130,6 @@ Recall       — role_match(context=сосед. слова) → роль-ана�
 `cooc_persist` (round-trip: носитель переживает save/load, зеркало = транспон) · `container_polysemy`
 (дискриминатор = число компонент, degree слеп) · `context_match` (контекст рулит смыслом: центр↔периферия) ·
 `graph_word_index` (индекс слово→узлы поведенчески-нейтрален) · `relation_signature` (реляция/элемент
-ТОПОЛОГИЧЕН с полными соседями — sub_role-негатив был out-edge багом; domains_spanned/hub_count/betweenness).
+ТОПОЛОГИЧЕН с полными соседями — sub_role-негатив был out-edge багом; domains_spanned/hub_count/betweenness) ·
+`richness_transfer` (детектор `is_relation` 3-в-1: фильтр+чистка+гейт; папа наследует форму солнца) ·
+`transfer_wave` (волна поглощает S2-food: перенос = belief_core рёбра, всплывают через causal_completion).

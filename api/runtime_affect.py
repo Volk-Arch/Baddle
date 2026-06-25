@@ -373,7 +373,7 @@ class AffectMixin:
         causal/semantic wander above (which moves by meaning) and to bind_insight (which binds by phase
         distance). Gated like a self-gap — energy + dedup — so it punctuates and converges, not loops."""
         try:
-            from process.role_topology import role_match, _tokens
+            from process.role_topology import role_match, _tokens, transfer_relations
         except Exception:
             return
         if float(getattr(self.substrate, "energy", 1.0)) < _SELF_GAP_ENERGY_FLOOR:
@@ -414,6 +414,24 @@ class AffectMixin:
                     pass
                 try:
                     self._emit_event("role_bridge", {"src": src, "mate": mate, "node_id": int(cnode.id)})
+                except Exception:
+                    pass
+                # RICHNESS TRANSFER (Gentner structure-mapping) — папа inherits солнце's RELATIONS, not its
+                # bodies. transfer_relations carries the analogue's relation-neighbours (греет/освещает; drops
+                # земля/марс); each is planted as a belief_core EDGE папа→relation, so the FORM «X греет»
+                # surfaces from папа via causal_completion → reaches S2 in recall FOR FREE (transfer_wave_probe:
+                # the wave subsumes the explicit S2-food). An EDGE, not a «папа греет» fact node → no false-fact
+                # pollution. The relation is also planted as a node so the causal drift can land on it.
+                try:
+                    bc = getattr(self.substrate, "belief_core", None)
+                    rels = sorted(transfer_relations(self, mate)) if bc is not None else []
+                    if rels:
+                        emb_src = self.text_encoder.encode(src)
+                        for rel in rels[:3]:               # a few predicates, not a flood
+                            emb_rel = self.text_encoder.encode(rel)
+                            bc.plant_belief(rel, emb_rel)              # a landable attractor for the relation
+                            bc.plant_relation(emb_src, emb_rel)        # папа → relation (the analogical edge)
+                        self._emit_event("richness_transfer", {"concept": src, "from": mate, "relations": rels[:3]})
                 except Exception:
                     pass
                 return
