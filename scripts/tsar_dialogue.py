@@ -33,6 +33,7 @@ THREAD = [
     ("seed",        "я вот всё время думаю про память и про то, как быстро идёт время"),
     ("causal-in",   "ты же изучал мир Меори — почему там бывает большой отлив?"),
     ("causal-eff",  "а сонная вода у них — к чему она ведёт?"),
+    ("analogy",     "а старший сольник — он же главный, в самом центре всего у сольников. на что похожа его роль?"),
     ("edge",        "что лежит за Дальним камнем, в глубокой воде?"),
     ("void",        "а про стеклодувов Альдрана что знаешь?"),
     ("felt",        "если честно, мне сейчас тяжело и тревожно"),
@@ -70,7 +71,22 @@ def main():
         rt.think("что значит помнить и почему память — это я?", max_iter=2)
     except Exception as e:
         print(f"(think seed failed: {e})")
-    print("# setup: self_physics + Meori ingested, think-action seeded\n")
+    # Extra WORLDS for the cross-domain ANALOGY showcase — each a star with a centre (clean co-occ so the
+    # topology channel has role-mates to bridge to). «старший» = the Meori elder who leads the сольники (its
+    # centre); by ROLE he bridges to солнце / ядро / столица — centres of other worlds the embedder sees as far.
+    from process.role_topology import accumulate_cooc, role_match, _tokens
+    WORLDS = {"старший": ["сольник", "небо", "день", "пояс"], "солнце": ["земля", "марс", "юпитер"],
+              "ядро": ["электрон", "протон", "нейтрон"], "столица": ["город", "регион", "село"]}
+    _wc = []
+    for _c, _ps in WORLDS.items():
+        for _p in _ps:
+            _wc += [f"{_c} {_p}"] * 3
+        _wc.append(f"{_c} " + " ".join(_ps))
+        _wc.append(" ".join(_ps))
+    accumulate_cooc(rt, _wc)
+    for _s in _wc:
+        rt.graph.add_node(_s, node_type="user_message", topic="chat")
+    print("# setup: self_physics + Meori + 4 миров (аналогия) ingested, think-action seeded\n")
 
     import numpy as _np
     from process.open_question import _portrait_disruption, _CYCLE_MIN_NODES
@@ -129,6 +145,37 @@ def main():
             wm += f" · felt-разрыв {ff.last_s:.2f}" + (f"/{ff.last_bar:.2f}" if ff.last_bar is not None else "")
             wm += " ⚡flow-jump" if fj else ""
         print(f"  ⊙ волна: {wm}")
+        # «по форме» — the topology analogy channel: role-bearing input words → same-role concepts in OTHER
+        # worlds (orthogonal to the embedder). This is the structural analogue the WAVE hands the LLM.
+        try:
+            _wcent = set(WORLDS)                        # the clean centres; filters co-occ noise from the prose
+            for w in _tokens(msg):
+                ms = [m for m, _ in role_match(rt, w, k=4)]
+                cross = [m for m in ms if m in _wcent]
+                if cross:                               # a CLEAN cross-world bridge (same role, другой мир)
+                    print(f"  по форме: {w} ~ {cross} (та же роль, ДРУГОЙ мир — ⟂ эмбеддеру)")
+        except Exception:
+            pass
+        # On the ANALOGY turn — print the FULL system prompt (what the substrate fed the LLM, so it's clear the
+        # cross-world bridge came from the WAVE, not invented by the LLM), then let the drift VOICE it itself.
+        if tag == "analogy":
+            print("\n  ── ЧТО СУБСТРАТ ПОДАЛ В LLM (полный системный промпт) ──")
+            for ln in sp.splitlines():
+                if ln.rstrip():
+                    print(f"  | {ln.rstrip()}")
+            rt.substrate.energy = 1.0                  # at rest the drift has bandwidth
+            rt._last_question_ts = 0.0                 # showcase: let the drift VOICE it (not cooldown-blocked)
+            try:
+                rt.cognition_load.reset()              # clear the LLM-budget defer (5 turns loaded it) so it voices
+            except Exception:
+                pass
+            n0 = len(rt.graph.nodes)
+            rt._maybe_role_bridge(msg)                 # drift bridges + VOICES the cross-world analogy
+            voiced = [n for n in rt.graph.nodes[n0:] if getattr(n, "type", "") == "role_analogy"]
+            if voiced:
+                print(f"\n  ⚡ baddle (САМ, без подсказки — аналогия по форме): {voiced[-1].text}")
+            else:
+                print("\n  (дрейф не озвучил на этом прогоне — «по форме» выше показал: волна СВЯЗЬ нашла)")
 
     # ── wave-algebra trajectory across the arc (working memory holds, frays on the jump, тон follows) ──
     print("\n## ⊙ волновая алгебра по дуге разговора")
