@@ -1,7 +1,5 @@
 # Установка и запуск
 
-**[English version →](SETUP_EN.md)**
-
 ## Требования
 
 - Python 3.10+
@@ -121,8 +119,7 @@ baddle/
 
 **При первом запуске** `data/` и `workspaces/` создаются автоматически.
 `roles.json` + `templates.json` заполнятся дефолтами из `src/defaults.py`,
-можешь править их свободно — не перезапишутся. Layout подробно →
-[docs/storage.md](docs/storage.md).
+можешь править их свободно — не перезапишутся.
 
 ---
 

@@ -70,8 +70,3 @@ Baddle — непрерывно **живущий** вычислительный 
   distinctness.
 - **[can-baddle-develop-depression.md](can-baddle-develop-depression.md)** —
   клинические режимы как эмерджентные.
-
-## Архив
-
-- **[_v1-archive/](_v1-archive/)** — доки эпохи V1 (RGK, `src/`-архитектура,
-  таймерные циклы, EMA-химия). Сохранены для истории; **не** описывают V2.

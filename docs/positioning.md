@@ -274,4 +274,3 @@ AHI — этот другой. Не лучше AGI. **Иначе устроен.
 - [wave-paradigm.md § Асимметричная связь](wave-paradigm.md) — когда субстрат демпфирует vs
   впитывает паттерн пользователя
 - [substrate-map.md](substrate-map.ru.md) — конвейер (Человек → Волна → LLM → Волна → Человек)
-- [positioning.md](positioning.md) — что это значит для продукта
