@@ -1062,7 +1062,7 @@
       </div>
 
       <div class="metrics-section">
-        <h2 class="metrics-section-title">Substrate state <span class="muted">chem profile · posteriors · pentagon</span></h2>
+        <h2 class="metrics-section-title">Substrate state <span class="muted">chem profile · posteriors · identity</span></h2>
         <div class="panel-grid">
           <section id="chem-panel">
             <h2>Chem axes</h2>
@@ -1072,6 +1072,22 @@
           <section id="aux-panel">
             <h2>Aux + posteriors</h2>
             <div id="aux-bars"></div>
+          </section>
+
+          <section id="identity-panel" class="full-width">
+            <h2>Идентичность <span class="muted">мир-модель + подпись self — растут с прожитым</span></h2>
+            <div class="metric-row">
+              <div class="metric-tile">
+                <div class="metric-label">Мир-модель</div>
+                <div class="metric-value" id="substrate-beliefs">—</div>
+                <div class="metric-sub muted">узлов причинности (belief_core)</div>
+              </div>
+              <div class="metric-tile">
+                <div class="metric-label">Self-signature</div>
+                <div class="metric-value" id="substrate-self-sig" style="font-size:14px">—</div>
+                <div class="metric-sub muted">4D подпись идентичности (аффект-фаза)</div>
+              </div>
+            </div>
           </section>
         </div>
       </div>
