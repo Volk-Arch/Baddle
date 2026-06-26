@@ -99,9 +99,7 @@ def find_tuning_forks(
 
     target_norm = target_text.lower()
     scored: list[dict] = []
-    for node in rt.graph.nodes:
-        if node.scope != "graph":
-            continue
+    for node in rt.graph.committed_nodes():
         if node.embedding is None:
             continue
         if not is_known_node(node):
@@ -640,8 +638,8 @@ def _recent_stuck_target(rt: "Runtime") -> tuple[str | None, int | None]:
     if arc:
         return str(arc), None
     best = None
-    for node in rt.graph.nodes:
-        if node.scope != "graph" or node.type not in _BRIDGE_TARGET_TYPES:
+    for node in rt.graph.committed_nodes():
+        if node.type not in _BRIDGE_TARGET_TYPES:
             continue
         if not (node.text or "").strip():
             continue

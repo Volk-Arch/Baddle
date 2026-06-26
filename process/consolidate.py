@@ -29,8 +29,8 @@ def find_clusters(
 ) -> list[list[int]]:
     """Pairwise cosine clustering. Returns list of node_id clusters."""
     candidates = [
-        n for n in graph.nodes
-        if n.scope == "graph" and n.embedding is not None
+        n for n in graph.committed_nodes()
+        if n.embedding is not None
     ]
     if len(candidates) < min_cluster_size:
         return []

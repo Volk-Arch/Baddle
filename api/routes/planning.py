@@ -125,8 +125,8 @@ def api_tasks_distribution():
     # Completion curve — terminal tasks grouped by their terminal date (last 7d).
     comp: dict[str, dict] = {}
     earliest = today - _dt.timedelta(days=6)
-    for n in rt.graph.nodes:
-        if n.type != "task" or n.scope != "graph":
+    for n in rt.graph.committed_nodes():
+        if n.type != "task":
             continue
         st = n.extras.get("status")
         if st not in TERMINAL_STATUSES:
@@ -239,8 +239,8 @@ def api_tasks_timeline():
         })
         return b
 
-    for n in rt.graph.nodes:
-        if n.type != "task" or n.scope != "graph":
+    for n in rt.graph.committed_nodes():
+        if n.type != "task":
             continue
         if origin is not None and n.extras.get("origin", ORIGIN_USER) != origin:
             continue

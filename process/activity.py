@@ -127,8 +127,8 @@ def _find_in_progress(graph: ActionGraph, text: str | None) -> int | None:
     fallback к the single in_progress task if there's exactly one."""
     if text:
         candidates = [
-            n for n in graph.nodes
-            if n.type == "task" and n.scope == "graph"
+            n for n in graph.committed_nodes()
+            if n.type == "task"
             and n.extras.get("status") == STATUS_IN_PROGRESS
         ]
         # Restrict fuzzy match к in_progress task texts.
@@ -150,8 +150,8 @@ def _find_in_progress(graph: ActionGraph, text: str | None) -> int | None:
                 return best_id
     # No text or no fuzzy hit — return single in_progress если ровно один.
     in_prog = [
-        n for n in graph.nodes
-        if n.type == "task" and n.scope == "graph"
+        n for n in graph.committed_nodes()
+        if n.type == "task"
         and n.extras.get("status") == STATUS_IN_PROGRESS
     ]
     if len(in_prog) == 1:

@@ -1326,8 +1326,8 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                         bc = getattr(self.substrate, "belief_core", None)
                         # the current topic = the most recent grounded thought (the embedder thread-EMA
                         # `_thread_emb` retired with the flow line — the held portrait is the live thread now)
-                        _recent = [n for n in self.graph.nodes
-                                   if n.scope == "graph" and n.embedding
+                        _recent = [n for n in self.graph.committed_nodes()
+                                   if n.embedding
                                    and n.type in ("user_message", "thought", "scout_seed")]
                         topic = _recent[-1].embedding if _recent else None
                         if bc is not None and topic is not None:

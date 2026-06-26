@@ -163,9 +163,7 @@ def maybe_reflect_on_habits(runtime: Any) -> int | None:
     completions: list[tuple[str, str]] = []  # (text, done_ts ISO)
     seen_ids = getattr(runtime, "_habit_journal_seen_ids", set())
     new_seen = set(seen_ids)
-    for n in runtime.graph.nodes:
-        if n.scope != "graph":
-            continue
+    for n in runtime.graph.committed_nodes():
         if n.type not in ("goal", "task"):
             continue
         if n.extras.get("status") != "done":
@@ -728,8 +726,8 @@ def maybe_rephrase_stale(runtime: Any) -> int | None:
         return None
 
     candidate = None
-    for n in runtime.graph.nodes:               # ascending id → oldest first
-        if n.scope != "graph" or n.type not in _REPHRASABLE_TYPES or not n.text:
+    for n in runtime.graph.committed_nodes():               # ascending id → oldest first
+        if n.type not in _REPHRASABLE_TYPES or not n.text:
             continue
         # No absolute prune-bound gate — prune теперь relative (per-cycle
         # median, не fixed threshold). Rephrase any dormant rephrasable;

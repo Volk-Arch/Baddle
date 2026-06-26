@@ -302,6 +302,15 @@ class ActionGraph:
             return self.nodes[idx]
         return None
 
+    def committed_nodes(self):
+        """Live graph-scope nodes — committed to the graph (`scope == "graph"`), i.e. NOT workspace
+        drafts (staged, uncommitted), NOT deleted, NOT archived. The common scan base: most
+        `for n in nodes: if n.scope != "graph": continue` loops are exactly this filter spelled
+        out inline. One place for the scope semantics (a future store/index hooks here). Yields a
+        generator — do NOT mutate node.scope while iterating it (the in-place archive/delete scans
+        keep their explicit `for n in self.nodes` loop)."""
+        return (n for n in self.nodes if n.scope == "graph")
+
     def delete_node(self, idx: int) -> bool:
         """Soft-delete → TOMBSTONE: mark scope='deleted' AND free the heavy
         content (embedding ≈20KB + extras), keeping the SLOT so node.id stays ==

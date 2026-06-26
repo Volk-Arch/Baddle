@@ -242,8 +242,8 @@ def list_goals(
     без kind treated as oneshot). origin ∈ {user, substrate} or None=all
     (back-compat: nodes без origin treated as user)."""
     out: list[Node] = []
-    for n in graph.nodes:
-        if n.type != "goal" or n.scope != "graph":
+    for n in graph.committed_nodes():
+        if n.type != "goal":
             continue
         if status is not None and n.extras.get("status") != status:
             continue
@@ -428,8 +428,8 @@ def check_deadlines(
     """
     now = float(now_ts if now_ts is not None else _time.time())
     missed: list[int] = []
-    for n in graph.nodes:
-        if n.type != "goal" or n.scope != "graph":
+    for n in graph.committed_nodes():
+        if n.type != "goal":
             continue
         if n.extras.get("status") != "active":
             continue
@@ -480,7 +480,7 @@ def goal_belief(goal_node: Node) -> dict:
 
 def goal_stats(graph: ActionGraph) -> dict[str, Any]:
     """Aggregate counts by status + mean confidence across active goals."""
-    goals = [n for n in graph.nodes if n.type == "goal" and n.scope == "graph"]
+    goals = [n for n in graph.committed_nodes() if n.type == "goal"]
     by_status: dict[str, int] = {"active": 0, "done": 0, "missed": 0}
     active_confidence_sum = 0.0
     active_count = 0
@@ -540,8 +540,8 @@ def goal_pressure(
     now = float(now_ts if now_ts is not None else _time.time())
 
     load = 0.0
-    for n in graph.nodes:
-        if n.type not in ("goal", "task") or n.scope != "graph":
+    for n in graph.committed_nodes():
+        if n.type not in ("goal", "task"):
             continue
         if n.extras.get("status") not in (
             "active", "backlog", "scheduled", "in_progress", "deferred"):
@@ -593,8 +593,8 @@ def maybe_end_of_day_satisfaction(
     today_start = _dt.datetime.combine(now.date(), _dt.time(0, 0)).timestamp()
     completed_today = 0
     rpe_signal_negative = False
-    for n in runtime.graph.nodes:
-        if n.type not in ("goal", "task") or n.scope != "graph":
+    for n in runtime.graph.committed_nodes():
+        if n.type not in ("goal", "task"):
             continue
         if n.extras.get("status") != "done":
             continue
@@ -652,9 +652,7 @@ def format_goals_summary_for_prompt(
     nearest_deadline_dt: float | None = None
     nearest_node = None
 
-    for n in graph.nodes:
-        if n.scope != "graph":
-            continue
+    for n in graph.committed_nodes():
         if n.type == "goal" and n.extras.get("status") == "active":
             active_goals.append(n)
             dl = n.extras.get("deadline_ts")
@@ -774,9 +772,7 @@ def format_absence_delta_for_prompt(
     completed_after = 0
     abandoned_after = 0
     pending_active = 0
-    for n in graph.nodes:
-        if n.scope != "graph":
-            continue
+    for n in graph.committed_nodes():
         if n.type not in ("goal", "task"):
             continue
         status = n.extras.get("status")
@@ -856,8 +852,8 @@ def goals_carry_over(
     # Cutoff at 5 half-lives (weight ≈ 0.031) — older drops below noise floor.
     cutoff_ts = float(now_ts) - 5.0 * half_life
     total = 0.0
-    for n in graph.nodes:
-        if n.type not in ("goal", "task") or n.scope != "graph":
+    for n in graph.committed_nodes():
+        if n.type not in ("goal", "task"):
             continue
         if n.extras.get("status") != "done":
             continue

@@ -155,7 +155,7 @@ class ReportsMixin:
             "goals": goal_stats(self.graph),
             "interventions_by_kind": intv_counts,
             "graph_size": sum(
-                1 for n in self.graph.nodes if n.scope == "graph"
+                1 for n in self.graph.committed_nodes()
             ),
             "tick_count": self.loop.tick_count,
             "last_collapse": last_collapse,
