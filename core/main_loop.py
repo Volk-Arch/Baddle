@@ -98,22 +98,6 @@ class MainLoop:
         # Self-recognition («am I in my characteristic self») — read each tick
         # from the lifetime self-signature; exposed for the state snapshot.
         self._last_self_recognition: float = 0.0
-        # Substrate self-prediction PE — a MEASUREMENT of how far actual chem
-        # evolution diverges от the «no-surprise» model (pure mean-reversion).
-        # Recorded over two horizons (one-tick spikes + N-tick drifts) for the
-        # PE-trend readout; it does NOT arouse the LocusCoeruleus — the
-        # divergence a quiet substrate sees IS its own denoising thermal noise,
-        # and startling at thermal jitter random-walked NE to its ceiling (see
-        # the tick() call site). Arousal is reserved for EXTERNAL prediction
-        # errors (dialog / task / prospective RPE).
-        from collections import deque
-        self._self_rpe_history: list[float] = []
-        self._self_rpe_multi_history: list[float] = []
-        self._self_rpe_history_cap: int = 100
-        self.MULTI_TICK_HORIZON: int = 10        # ~2s @ 5Hz
-        self._pending_self_predictions: deque = deque(
-            maxlen=self.MULTI_TICK_HORIZON * 3,
-        )
 
     def tick(
         self,
@@ -168,17 +152,6 @@ class MainLoop:
             )
         except Exception:
             baseline_chem = None  # fallback к static 0.5 if timewaves broken
-        # Substrate self-prediction — its «no-surprise» model of own chem
-        # evolution is pure mean-reversion к baseline. Snapshot prev + compute
-        # expected; after the step, discrepancy IS self-RPE.
-        prev_chem = self.state.chem.copy()
-        baseline_for_pred = (
-            baseline_chem if baseline_chem is not None
-            else np.full_like(prev_chem, 0.5)
-        )
-        expected_chem = baseline_for_pred + (
-            (prev_chem - baseline_for_pred) * np.exp(-self.gamma * dt)
-        )
 
         self.state = denoising_step(
             self.state, self.substrate.posteriors,
@@ -186,25 +159,6 @@ class MainLoop:
             dt=dt, sigma=self.sigma_amp, rng=rng,
             baseline_chem=baseline_chem,
             baseline_aux=self.substrate.felt,  # aux relaxes toward the felt-sense
-        )
-
-        # Self-prediction RPE — substrate MEASURES how far actual evolution
-        # diverged от own mean-reversion model (one-tick spikes + N-tick
-        # drifts). Recorded for the PE-trend readout (runtime_reports learning
-        # trend, SSE «pe») only — it no longer bumps NE. The discrepancy a
-        # quiet substrate predicts against IS its own denoising thermal noise
-        # (expected = deterministic reversion, actual = reversion + σ·dW), so
-        # an LC arousal trigger here fired on noise: 20% of idle ticks, NO
-        # input, one-sidedly pushing NE → a random-walk to the 1.45 ceiling
-        # (NE std 0.29 vs 0.02 on every other axis) that pinned the substrate
-        # in overload/burnout at rest. Arousal belongs to EXTERNAL prediction
-        # errors about the world (dialog / task / prospective RPE — all still
-        # trigger LC); the substrate doesn't startle at its own thermal jitter.
-        # Same lesson as ach-thaw: you can't read a learning-moment off the
-        # chem level — denoising is a low-pass, noise looks like signal.
-        self._record_prediction_rpe(expected_chem, self._self_rpe_history)
-        self._schedule_and_check_multi_tick_prediction(
-            baseline_for_pred, dt,
         )
 
         # 4b. Layer 2 — idle energy recovery (depletion happens push-based
@@ -344,63 +298,11 @@ class MainLoop:
             "events": events,
         }
 
-    # Cold-start warmup before PREDICTIVE LC triggers fire — sparse history +
-    # noisy initial dynamics would otherwise fire constantly («restless» fresh
-    # substrate). Self-prediction no longer triggers, but the PROSPECTIVE-outcome
-    # path (api/runtime._check_prospective_outcome_rpe — external action outcomes,
-    # a legitimate world-event arousal source) still gates on this.
-    _SELF_RPE_WARMUP_TICKS: int = 100
-
-    def _record_prediction_rpe(
-        self,
-        expected_chem: np.ndarray,
-        history: list[float],
-    ) -> None:
-        """Record |actual chem − expected| into `history` (capped) for the
-        PE-trend readout. Pure measurement — the substrate notices its own
-        divergence but does NOT arouse on it (the divergence a quiet substrate
-        sees IS its denoising thermal noise — see the call site). Shared by the
-        one-tick (`self`) and N-tick (`self-trend`) paths; the two histories
-        keep separate distributions (drifts amplify, spikes don't)."""
-        rpe = float(np.mean(np.abs(self.state.chem - expected_chem)))
-        history.append(rpe)
-        if len(history) > self._self_rpe_history_cap:
-            history.pop(0)
-
-    def _schedule_and_check_multi_tick_prediction(
-        self,
-        baseline_for_pred: np.ndarray,
-        dt: float,
-    ) -> None:
-        """FIFO queue of N-tick-ahead chem predictions. Each tick:
-          (1) schedule new — predict where chem will be N ticks из current
-              state (closed form mean-reversion);
-          (2) check matured — if front-of-queue target_tick == current_tick,
-              record the predicted-vs-actual discrepancy via
-              `_record_prediction_rpe` under the «self-trend» history.
-
-        Catches slow drifts (chem heading wrong direction over ~2s window)
-        that one-tick spikes miss — for the PE-trend readout, not arousal.
-        """
-        n_ahead = self.MULTI_TICK_HORIZON
-        dt_horizon = float(dt) * n_ahead
-        predicted = baseline_for_pred + (
-            (self.state.chem - baseline_for_pred) * np.exp(-self.gamma * dt_horizon)
-        )
-        self._pending_self_predictions.append({
-            "target_tick": self.tick_count + n_ahead,
-            "chem": predicted.copy(),
-        })
-
-        # FIFO order — earliest target_tick matures first.
-        if self._pending_self_predictions:
-            front = self._pending_self_predictions[0]
-            if front["target_tick"] <= self.tick_count:
-                self._pending_self_predictions.popleft()
-                self._record_prediction_rpe(
-                    front["chem"],
-                    history=self._self_rpe_multi_history,
-                )
+    # Cold-start warmup before the PROSPECTIVE-outcome LC trigger fires — sparse
+    # history + noisy initial dynamics would otherwise fire constantly («restless»
+    # fresh substrate). api/runtime._check_prospective_outcome_rpe (external action
+    # outcomes — a legitimate world-event arousal source) gates on this.
+    _PROSPECTIVE_WARMUP_TICKS: int = 100
 
     def _adaptive_sigma_phase(self) -> float:
         """Coherence-driven phase exploration noise.

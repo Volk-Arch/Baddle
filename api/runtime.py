@@ -778,7 +778,7 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
 
         Gated by warmup + interval + minimum action_log size.
         """
-        if self.loop.tick_count < self.loop._SELF_RPE_WARMUP_TICKS:
+        if self.loop.tick_count < self.loop._PROSPECTIVE_WARMUP_TICKS:
             return
         if (self.loop.tick_count
                 % self._prospective_check_interval_ticks) != 0:
@@ -1421,8 +1421,6 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                 "coherence": float(coh),
                 "distinctness": float(distinctness(self.loop.state.body)),
                 "named_state": named_state(self.loop.state),
-                "pe": (self.loop._self_rpe_history[-1]
-                       if self.loop._self_rpe_history else 0.0),
                 "valence": float(self.loop.state.aux[0]),
                 "F": F,
                 # Autonomous-life Layers 2+3 — для auto_life_trajectory

@@ -291,8 +291,6 @@ REM-консолидация течёт между ними. **Не схлопы
 | Спонтанный голос | `runtime.spontaneous` каждые ~2с | Dialog RPE umbrella (F6) — автономный голос субстрата тоже предсказывает пользователя |
 | Завершение / отказ от задачи | `_attribute_task_rpe` | Task RPE → NE→hub + впитывание постериора + 4F valence absorb |
 | Исход цели | `_attribute_goal_rpe` | Как задача + хеббовское Слоя 4 |
-| Самопредсказание (один тик) | `_check_prediction_rpe('self')` | NE→hub через общий механизм |
-| Самопредсказание (дрейф мульти-тик) | `_check_prediction_rpe('self-trend')` | NE→hub |
 | Стрик фрустрации (3+ негатива) | По агрегату `_attribute_task_rpe` | NE→hub source='frustration_streak' (F4) |
 | Recall wave observer'а | `WaveObserver.observe` → эмиттит recall-событие | `snap.weight += replay_boost` через retrieve (F7 — встроено) |
 | REM-цикл | `wave_replay.replay` + consolidate_content_graph | Хеббовский K + couplings + replay_touches → прунинг |
@@ -326,18 +324,12 @@ REM-консолидация течёт между ними. **Не схлопы
                 if streak ≥ 3: NE += task_rpe_ne_gain · |rpe| (F4)
 ```
 
-### L3 — Самопредсказание субстрата
-```
-каждый тик:
-  prev_chem = state.chem.copy()
-  expected = baseline + (prev − baseline)·exp(−γ·dt)
-  → происходит denoising_step
-  → actual = state.chem после шага
-  → self_rpe = mean(|actual − expected|)
-  → adaptive_resonance_threshold (mean+2σ на скользящих 100)
-  → выброс → NE += self_rpe_ne_gain · self_rpe → hub
-```
-Плюс мульти-тик: предсказать 10 тиков вперёд через FIFO; то же гейтирование.
+### L3 — Самопредсказание субстрата — УДАЛЕНО (аудит на сжатие, 2026-06-26)
+Замер |actual − expected| химии за тик мерил собственный thermal noise SDE
+(denoising = reversion + σ·dW) и ничего не решал — NE-arousal от него снят
+2026-06-12, сам замер + его UI-панель удалены. Инвариант «NE не будит себя сам»
+держит `arousal_probe`. Настоящие источники arousal — внешние RPE: L1 (диалог),
+L2 (задача/цель), L11 (проспектива).
 
 ### L4 — Сброс hub-волной
 ```

@@ -994,18 +994,14 @@
       <details class="metrics-theme" open>
         <summary class="metrics-theme-title">⏱ Время <span class="muted">куда движется — динамика во времени</span></summary>
       <div class="metrics-section">
-        <h2 class="metrics-section-title">Free energy &amp; sync <span class="muted">F · PE trajectory · balance</span></h2>
+        <h2 class="metrics-section-title">Free energy &amp; sync <span class="muted">F · balance</span></h2>
         <div class="panel-grid">
           <section id="sync-error-panel" class="full-width">
-            <h2>Sync error <span class="muted">F (free energy) · PE trajectory · balance</span></h2>
+            <h2>Sync error <span class="muted">F (free energy) · balance</span></h2>
             <div class="metric-row">
               <div class="metric-tile">
                 <div class="metric-label">F</div>
                 <div class="metric-value" id="sync-F">—</div>
-              </div>
-              <div class="metric-tile">
-                <div class="metric-label">PE mean</div>
-                <div class="metric-value" id="sync-pe-mean">—</div>
               </div>
               <div class="metric-tile">
                 <div class="metric-label">Balance</div>
@@ -1029,28 +1025,8 @@
                  xmlns="http://www.w3.org/2000/svg">
               <polyline id="F-trend-line" fill="none" stroke="#22d3ee" stroke-width="1.2"/>
             </svg>
-            <svg id="sync-pe-spark" viewBox="0 0 400 44" preserveAspectRatio="none"
-                 xmlns="http://www.w3.org/2000/svg">
-              <polyline id="sync-pe-line" fill="none" stroke="#fbbf24" stroke-width="1.2"/>
-            </svg>
-            <div class="ema-row">
-              <div class="metric-tile">
-                <div class="metric-label">PE EMA fast (α=0.1)</div>
-                <div class="metric-value" id="sync-pe-fast">—</div>
-              </div>
-              <div class="metric-tile">
-                <div class="metric-label">PE EMA slow (α=0.01)</div>
-                <div class="metric-value" id="sync-pe-slow">—</div>
-              </div>
-              <div class="metric-tile">
-                <div class="metric-label">Δ (fast - slow)</div>
-                <div class="metric-value" id="sync-pe-delta">—</div>
-                <div class="metric-sub muted" id="sync-pe-delta-hint">— = ровно</div>
-              </div>
-            </div>
             <div class="legend">
               <span class="legend-item"><span class="dot" style="background:#22d3ee"></span>F trend</span>
-              <span class="legend-item"><span class="dot" style="background:#fbbf24"></span>PE recent</span>
             </div>
           </section>
 
@@ -1143,16 +1119,6 @@
                 <div class="metric-label">Hub amplitude</div>
                 <div class="metric-value" id="pl-hub-amp">—</div>
                 <div class="metric-sub muted" id="pl-hub-state">silent</div>
-              </div>
-              <div class="metric-tile">
-                <div class="metric-label">Self-RPE (spike)</div>
-                <div class="metric-value" id="pl-self-rpe">—</div>
-                <div class="metric-sub muted" id="pl-self-threshold">—</div>
-              </div>
-              <div class="metric-tile">
-                <div class="metric-label">Self-trend (drift)</div>
-                <div class="metric-value" id="pl-self-rpe-multi">—</div>
-                <div class="metric-sub muted" id="pl-self-multi-threshold">—</div>
               </div>
             </div>
             <div class="metric-row">

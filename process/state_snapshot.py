@@ -525,20 +525,17 @@ def _maturity(rt: "Runtime", ctx: dict) -> dict:
 
 
 def _prediction_loop(rt: "Runtime", ctx: dict) -> dict:
-    """Substrate's three-RPE prediction surface — NE level, hub amplitude
-    (derived), self_RPE distribution, last hub trigger.
+    """Substrate's prediction surface — NE level, hub amplitude (derived),
+    last hub trigger.
 
-    Surface for the «Substrate predicts» UI panel — substrate compares its
-    predictions (dialog response, task outcome, own chem trajectory) к
-    reality; large discrepancies bump NE; hub-волна ignites; old coherence
-    cluster dissolves. Three loops feeding one mechanism.
+    Surface for the «Substrate predicts» UI panel — external prediction errors
+    (dialog response, task outcome) bump NE; the hub-волна ignites; the old
+    coherence cluster dissolves.
     """
-    import numpy as _np
     from core.locus_coeruleus import (
         FORCING_NE_THRESHOLD,
         NE_BASELINE,
     )
-    from core.phase_memory import adaptive_resonance_threshold
 
     lc = rt.substrate.locus_coeruleus
     chem = rt.loop.state.chem
@@ -547,18 +544,6 @@ def _prediction_loop(rt: "Runtime", ctx: dict) -> dict:
     hub_amp = float(lc.amplitude(chem))
     hub_active = hub_amp >= FORCING_NE_THRESHOLD
 
-    # Self-RPE distributions — one-tick (spikes) и multi-tick (drifts).
-    def _summary(history_attr: str) -> tuple[list[float], float]:
-        history = list(getattr(rt.loop, history_attr, []))
-        if not history:
-            return [], 0.0
-        sims = _np.asarray(history, dtype=float)
-        threshold = float(adaptive_resonance_threshold(sims, sigma_k=2.0))
-        return history[-30:], threshold
-
-    one_recent, one_threshold = _summary("_self_rpe_history")
-    multi_recent, multi_threshold = _summary("_self_rpe_multi_history")
-
     return {
         "prediction_loop": {
             "ne": round(ne, 3),
@@ -566,10 +551,6 @@ def _prediction_loop(rt: "Runtime", ctx: dict) -> dict:
             "ne_excess": round(ne_excess, 3),
             "hub_amplitude": round(hub_amp, 3),
             "hub_active": hub_active,
-            "self_rpe_recent": [round(float(x), 4) for x in one_recent],
-            "self_rpe_threshold": round(one_threshold, 4),
-            "self_rpe_multi_recent": [round(float(x), 4) for x in multi_recent],
-            "self_rpe_multi_threshold": round(multi_threshold, 4),
             "last_trigger": lc.last_trigger,
         },
     }

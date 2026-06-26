@@ -298,24 +298,9 @@ async function refreshState() {
 function renderSyncError(se) {
   if (!se) return;
   const elF = document.getElementById('sync-F');
-  const elPe = document.getElementById('sync-pe-mean');
   const elBal = document.getElementById('sync-balance');
-  const elLine = document.getElementById('sync-pe-line');
   if (elF) elF.textContent = typeof se.F === 'number' ? se.F.toFixed(3) : '—';
-  if (elPe) elPe.textContent = typeof se.pe_mean === 'number' ? se.pe_mean.toFixed(3) : '—';
   if (elBal) elBal.textContent = typeof se.balance === 'number' ? se.balance.toFixed(3) : '—';
-  if (!elLine) return;
-  const peRaw = se.pe_recent || [];
-  if (!peRaw.length) { elLine.setAttribute('points', ''); return; }
-  const pe = _smoothSeries(peRaw, 5);  // ditto for PE — substrate adaptive noise
-  const W = 200, H = 40;
-  const maxPe = Math.max(0.001, ...pe);
-  const points = pe.map((v, i) => {
-    const x = (i / Math.max(1, pe.length - 1)) * W;
-    const y = H - (v / maxPe) * (H - 4) - 2;
-    return `${x.toFixed(1)},${y.toFixed(1)}`;
-  }).join(' ');
-  elLine.setAttribute('points', points);
 }
 
 function escapeHtml(s) {
