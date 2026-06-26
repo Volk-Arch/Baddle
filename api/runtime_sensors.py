@@ -62,48 +62,188 @@ class SensorsMixin:
         """
         import numpy as _np
         wf = _np.asarray(waveform)
-        # Presence — voice IS presence (parity with typing); the mic is a
-        # user-stimulated input path `_apply_cortical_tone` honours.
-        try:
-            self._last_audio_ts = float(self.loop.ts)
-            self._mark_user_activity()
-        except Exception:
-            pass
-        # Listening turn-taking (Igor: «слушает, копит реколлы, отвечает») —
-        # a VOICED chunk opens/extends the turn; the reply waits for the
-        # silence boundary (process/listen_reply.maybe_listen_reply in tick).
-        try:
-            from process.listen_reply import VOICED_RMS, mark_voiced
-            if wf.size and float(_np.sqrt(_np.mean(wf.astype(float) ** 2))) > VOICED_RMS:
-                mark_voiced(self)
-        except Exception:
-            pass
+        # Self-recognition (biological) — baddle HEARS its own voice (the cochlea
+        # perceives it below, the way the brain hears its own inner voice) but
+        # recognises «это я» and doesn't REACT to it as if a person spoke. Efference
+        # copy — it knows when IT is speaking, because it triggered Piper — is the
+        # reliable signal; the learned voice portrait catches a reverb tail. This
+        # replaces the old ear-muting echo gate: the ear stays OPEN, only the reaction
+        # (presence, turn, identity, startle, sound-memory) is withheld for own voice.
+        is_self = self._is_own_voice(wf)
+        if not is_self:
+            # A real OTHER — voice IS presence (parity with typing) + open/extend a
+            # listening turn whose words get decoded at the silence boundary.
+            try:
+                self._last_audio_ts = float(self.loop.ts)
+                self._mark_user_activity()
+            except Exception:
+                pass
+            try:
+                from process.listen_reply import VOICED_RMS, mark_voiced
+                if wf.size and float(_np.sqrt(_np.mean(wf.astype(float) ** 2))) > VOICED_RMS:
+                    mark_voiced(self, wf)        # accumulate turn audio for word decode
+            except Exception:
+                pass
+        # Cochlea ALWAYS perceives — hears itself AND others. But remembering the sound
+        # as an episode + reading the speaker identity is only for a real OTHER
+        # (`react=not is_self`): you don't store your own voice as an external sound or
+        # read it as a person. _hear_voice runs inside hear()'s _remember (react-gated).
         stored = False
         try:
             if streaming or store_memory:
-                stored = self.sound_memory.hear(wf, streaming=streaming)
+                stored = self.sound_memory.hear(wf, streaming=streaming, react=not is_self)
             else:
                 self.sound_memory.perceive(wf)   # perceive only — no memory
         except Exception:
             stored = False
-        # Heard PROSODY → arousal (NOT valence): real voice carries arousal in its
-        # envelope dynamics (gain-invariant). This is the heard-audio channel read
-        # text lacks (flat TTS) — subcortical, pre-semantic. Drives NE/ACh (same
-        # arousal_offsets the appraisal uses) so the heard moment felt-binds aroused;
-        # valence still comes from meaning/resonance, never from prosody.
+        # Heard PROSODY → arousal (NOT valence): a real voice carries arousal in its
+        # envelope dynamics (gain-invariant) — subcortical, pre-semantic. Only an
+        # OTHER's voice startles; my own doesn't. Drives NE/ACh; valence still comes
+        # from meaning/resonance, never from prosody.
+        if not is_self:
+            try:
+                ar = self._prosodic_arousal(wf)
+                if ar > 0.0:
+                    from core.appraisal import arousal_offsets
+                    ne, ach = arousal_offsets(ar)
+                    stA = self.loop.state
+                    stA.chem[2] = float(_np.clip(stA.chem[2] + ne, 0.05, 1.45))
+                    stA.chem[3] = float(_np.clip(stA.chem[3] + ach, 0.05, 1.45))
+                    self.loop._pending_felt_thaw = float(ach)
+            except Exception:
+                pass
+        start, end = self.CORTICAL_PHONEMIC_SLOTS
+        return {"slot_start": start, "slot_end": end, "stored_memory": stored,
+                "is_self": bool(is_self)}
+
+    def _mark_speaking(self, duration_s: float) -> None:
+        """baddle started speaking — Piper playback of ~duration_s. Gate the mic for
+        that long plus a reverb tail so it never hears its own voice (echo)."""
+        import time
+        self._speaking_until = time.time() + max(0.0, float(duration_s)) + 0.6
+
+    def _is_speaking(self) -> bool:
+        """Is baddle's own voice currently sounding (so mic input would be echo)?"""
+        import time
+        return time.time() < float(getattr(self, "_speaking_until", 0.0))
+
+    def _is_own_voice(self, wf) -> bool:
+        """Is this baddle's OWN voice — so it shouldn't REACT as if a person spoke
+        («это я»)? Efference copy — it knows when IT is speaking (it triggered Piper,
+        plus a reverb tail) — is the reliable real-time signal. The learned voice
+        portrait (`_own_voice_sig`, built from Piper output) is the backstop for an echo
+        that lingers past the tail. Biological: the brain hears its own voice but knows
+        it's self — it doesn't mute the ear, it just doesn't answer itself."""
+        if self._is_speaking():                  # efference: I'm speaking right now
+            return True
+        own = self._own_voice_sig
+        if own is not None and float(getattr(self, "_own_voice_n", 0.0)) > 5:
+            import numpy as _np
+            try:
+                from core.voice_identity import is_voiced, voice_features, voice_proximity
+                w = _np.asarray(wf, dtype=float)
+                if is_voiced(w) and voice_proximity(
+                        own, voice_features(self._cortical_audio_adapter, w)) > 0.94:
+                    return True                  # near-identical to my own voice = echo
+            except Exception:
+                pass
+        return False
+
+    def _note_own_voice(self, wf) -> None:
+        """Build baddle's portrait of its OWN voice — accumulate the LTAS of its Piper
+        output so it can recognise itself («строишь свой портрет голоса и игнорируешь
+        его»). Same signature the identity channel uses, kept separately."""
+        import numpy as _np
         try:
-            ar = self._prosodic_arousal(wf)
-            if ar > 0.0:
-                from core.appraisal import arousal_offsets
-                ne, ach = arousal_offsets(ar)
-                stA = self.loop.state
-                stA.chem[2] = float(_np.clip(stA.chem[2] + ne, 0.05, 1.45))
-                stA.chem[3] = float(_np.clip(stA.chem[3] + ach, 0.05, 1.45))
-                self.loop._pending_felt_thaw = float(ach)
+            from core.voice_identity import is_voiced, update_signature, voice_features
+            wf = _np.asarray(wf, dtype=float)
+            if not is_voiced(wf):
+                return
+            feat = voice_features(self._cortical_audio_adapter, wf)
+            sig, n = update_signature(
+                self._own_voice_sig if self._own_voice_sig is not None else _np.array([]),
+                float(getattr(self, "_own_voice_n", 0.0)), feat)
+            self._own_voice_sig, self._own_voice_n = sig, n
         except Exception:
             pass
-        start, end = self.CORTICAL_PHONEMIC_SLOTS
-        return {"slot_start": start, "slot_end": end, "stored_memory": stored}
+
+    def _hear_voice(self, wf) -> None:
+        """Speaker identity from a heard VOICE — «whose voice is this?», the heard twin
+        of the typing-hand channel (core/voice_identity). Voice rides the SAME identity
+        profiles as the hand: a profile = a person (hand ⊕ voice). A heard voice
+        accumulates that person's LTAS signature and reads proximity — mirroring the
+        text channel: a recognised voice (свой) warms the mood like a familiar sound, a
+        stranger (чужой) raises form-surprise/unease. Gated to actual voiced speech
+        (a whistle/noise is a sound_memory episode, not a person). Silent on
+        non-voice / failure — the tick chain must not break."""
+        import numpy as _np
+        try:
+            from core.voice_identity import (
+                is_voiced, update_signature, voice_features, voice_proximity,
+            )
+            wf = _np.asarray(wf, dtype=float)
+            if not is_voiced(wf):
+                return
+            feat = voice_features(self._cortical_audio_adapter, wf)
+            profs = self._identity_profiles
+            # (Own voice never reaches here: feed_audio only calls _hear_voice for a
+            # real OTHER — `react=not is_self` — so a self-echo is recognised as «это я»
+            # upstream, not stored as a person.)
+            # Whose voice: the nearest KNOWN voice, else the active hand, else the first
+            # voice births a person (cold-start — nothing to recognise yet).
+            known = [(i, p) for i, p in enumerate(profs) if p.get("voice_n", 0) > 0]
+            if known:
+                idx = max(known, key=lambda ip: voice_proximity(ip[1]["voice_sig"], feat))[0]
+            elif self._active_profile is not None and self._active_profile < len(profs):
+                idx = self._active_profile
+            elif profs:
+                idx = 0
+            else:
+                profs.append({"voice_sig": feat.copy(), "voice_n": 1.0})
+                self._active_profile = 0
+                self._last_voice_identity = {       # first voice — nothing to recognise yet
+                    "familiar": False, "stranger": False, "proximity": 0.0,
+                    "profile": 0, "n": 1, "cold": True}
+                return                              # no event — cold birth isn't news
+            p = profs[idx]
+            had = p.get("voice_n", 0) > 0
+            prox = voice_proximity(p.get("voice_sig", feat), feat)   # read before write
+            sig, n = update_signature(
+                p.get("voice_sig", _np.array([])), p.get("voice_n", 0.0), feat)
+            p["voice_sig"], p["voice_n"] = sig, n
+            # Mirror the text identity: EMA of voice-surprise (1−proximity). Below the
+            # familiar bar = свой, above the stranger bar = чужой; needs a little
+            # exposure first (voice_n) so a cold profile isn't judged on one clip.
+            vs = max(0.0, 1.0 - prox)
+            ua = self._identity_unfam_alpha
+            self._voice_unfamiliarity = (
+                ua * self._voice_unfamiliarity + (1.0 - ua) * vs) if had else vs
+            mature = p.get("voice_n", 0) > 3
+            familiar = bool(mature and self._voice_unfamiliarity < self._voice_familiar_threshold)
+            stranger = bool(mature and self._voice_unfamiliarity > self._voice_stranger_threshold)
+            # Felt, gentle: свой → warmth (recognition, like a fond familiar sound);
+            # чужой → mild NE arousal (unease), the same currency the text stranger uses.
+            if familiar:
+                self.loop._pending_felt_valence = float(
+                    self.loop._pending_felt_valence or 0.0) + 0.12 * prox
+            elif stranger:
+                from core.appraisal import arousal_offsets
+                ne, _ach = arousal_offsets(0.3)
+                stA = self.loop.state
+                stA.chem[2] = float(_np.clip(stA.chem[2] + ne, 0.05, 1.45))
+            self._active_profile = idx
+            self._last_voice_identity = {
+                "familiar": familiar, "stranger": stranger,
+                "proximity": round(float(prox), 3),
+                "profile": int(idx), "n": int(p.get("voice_n", 0)),
+            }
+            # Only a recognition (свой) or a stranger (чужой) is news — the warm-up /
+            # uncertain stream stays out of the event log (the telemetry-churn lesson);
+            # /api/state still reads `_last_voice_identity` every tick.
+            if familiar or stranger:
+                self._emit_event("voice_identity", dict(self._last_voice_identity))
+        except Exception:
+            pass
 
     def _latest_hrv(self) -> dict:
         """Most recent HRV snapshot metrics (coherence / rmssd / stress).
@@ -200,19 +340,37 @@ class SensorsMixin:
         if not sentences:
             return []
 
+        # Topological-role co-occ (the «inside-sentence star») — accumulate from BOOKS too, not only chat
+        # (process.chat.ingest_text_to_wave). Without this a book's words never enter co-occ, so _centre_word
+        # can't seed the causal chain from them and node 2 misfires on ingested-world words (Meori). Same call
+        # as the chat path; best-effort.
+        try:
+            from process.role_topology import accumulate_cooc
+            accumulate_cooc(self, sentences)
+        except Exception:
+            pass
+
         # 8-d text encoding — wider semantic resolution than 3-d (raised от
         # body shape). 384-d → 8 phases via QR-orthonormal — Russian-Russian
         # poetry lines теперь различимы (раньше collapsed в 3-d cluster).
         adapter = PhaseTextAdapter(n_phases=TEXT_PHASE_DIM)
         new_ids: list[int] = []
 
+        # ONE embedder call for ALL sentences — not one round-trip per sentence. The
+        # per-sentence encode was the dominant ingest cost: a 280-sentence book = 280
+        # APIEmbedder/ST round-trips ≈ minutes (profiled 2026-06-25, ~2s each). The graph
+        # node AND the phase signature both derive from THIS batch (encode_embedding, no
+        # re-encode). encode_batch raises EmbedderUnavailable if the embedder is down — the
+        # same honest failure the per-sentence path raised on its first sentence.
+        embs = _np.asarray(self.text_encoder.encode_batch(sentences), dtype=float)
+
         for idx, sentence in enumerate(sentences):
             # 1. Semantic memory node. node_type defaults to "book_text" (a KNOWN
             # fork-source); pass SELF_CORPUS_NODE_TYPE for the self-physics corpus so
             # is_known_node excludes it from the analogy forks (still RAG-retrievable).
-            nid = self.text_encoder.to_graph_node(
-                self.graph, sentence,
-                node_type=node_type, topic="book", confidence=0.6,
+            nid = self.graph.add_node(
+                text=sentence, node_type=node_type, topic="book", confidence=0.6,
+                embedding=embs[idx].tolist(),
                 extras={
                     "source": source,
                     "sentence_idx": idx,
@@ -220,9 +378,19 @@ class SensorsMixin:
                 },
             )
             new_ids.append(nid)
+            # Link consecutive fragments by `followed_by` — the text's narrative SEQUENCE is causal-
+            # temporal structure («за этим следует это» = Hume's constant conjunction in reading), so
+            # belief_core can later COMPLETE cause/effect over ingested knowledge, not just resonate with
+            # it. Same edge the lived chat thread builds → docs train the world-model like a conversation.
+            if len(new_ids) >= 2:
+                try:
+                    self.graph.add_edge(new_ids[-2], nid, "followed_by")
+                except Exception:
+                    pass
 
-            # 2. Text → 8-d phase signature (semantic content, direct storage)
-            text_phases = adapter.encode(sentence, self.text_encoder)
+            # 2. Text → 8-d phase signature (semantic content, direct storage) — from the
+            # SAME batch embedding, no second encode.
+            text_phases = adapter.encode_embedding(embs[idx])
             text_phases = _np.asarray(text_phases, dtype=float) % (2 * _np.pi)
 
             # 2b. LIVE the fragment emotionally (Igor's «прожитое» = что тронуло).
@@ -556,6 +724,14 @@ class SensorsMixin:
                 focus = float(q_factor(
                     self.substrate.posteriors,
                     body_phases=self.loop.state.body))
+                # Attention → PRECISION (closing focus→perception, biologically honest):
+                # when something holds the stage (current_focus not diffuse) perception is
+                # SHARPER — attention raises the precision of the trusted local predictor
+                # (Feldman & Friston: attention = precision-weighting). Diffuse → broad.
+                # Bounded ×1.25; q_factor stays the emergent base. This is the literal
+                # sensory-gain side of the focus axis (петля 2a).
+                if self.current_focus() is not None:
+                    focus = min(1.0, focus * 1.25)
             except Exception:
                 focus = 0.0
             surprise = precision_weighted_surprise(prox_global, prox_context, focus)

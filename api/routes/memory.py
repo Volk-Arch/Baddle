@@ -18,6 +18,36 @@ def api_memory_state_resonance():
     return jsonify({"ok": True, "memories": state_resonant_memories(rt, top_k=top_k)})
 
 
+# User feedback on a substrate card — like/dislike steers the node's Beta
+# belief, the SAME channel S2 work moves (no new mechanism). A dislike raises
+# β (confidence ↓ + evidence ↑) so the node fades from grounding, analogy
+# tuning-forks, and scout reuse («помечена — перестаёт юзаться»); a like raises
+# α. Explicit human evidence, weighted heavier than one auto-iteration.
+FEEDBACK_STRENGTH = 3.0
+
+
+@bp.route("/api/node/feedback", methods=["POST"])
+def api_node_feedback():
+    """Like/dislike a graph node → Beta belief update. Body: {node_id, vote}
+    where vote = +1 (like) / −1 (dislike). Returns {ok, confidence}."""
+    data = request.get_json(silent=True) or {}
+    try:
+        node_id = int(data.get("node_id"))
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "error": "node_id required"}), 400
+    vote = int(data.get("vote", 0))
+    if vote == 0:
+        return jsonify({"ok": False, "error": "vote must be +1 or -1"}), 400
+    rt = get_runtime()
+    ok = rt.graph.bayes_update(
+        node_id, supports=(vote > 0), strength=FEEDBACK_STRENGTH,
+    )
+    if not ok:
+        return jsonify({"ok": False, "error": "node not found"}), 404
+    node = rt.graph.get_node(node_id)
+    return jsonify({"ok": True, "confidence": node.confidence})
+
+
 @bp.route("/api/wave/thinking")
 def api_wave_thinking():
     """Continuous resonance: what wave engine «hears» в PhaseMemory + recent

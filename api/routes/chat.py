@@ -21,6 +21,29 @@ def api_tick():
     return jsonify(rt.state_snapshot())
 
 
+@bp.route("/api/presence", methods=["POST"])
+def api_presence():
+    """Presence signal / UI toggle. JSON {state}:
+      «here»  — the user is at the computer (bare POST default). After a real absence
+                this arms a one-shot proactive greet — the substrate may speak FIRST.
+      «away»  — nobody here: declare/simulate absence so neglect grows (lets the toggle
+                test the greet without really leaving).
+      «other» — someone's here, but NOT the user. The companion knows its own person —
+                it registers the presence but doesn't greet and doesn't reset neglect.
+    The client also posts «here» on visibilitychange→visible after an away-gap."""
+    data = request.get_json(silent=True) or {}
+    state = str(data.get("state") or "here").strip().lower()
+    rt = get_runtime()
+    if state == "away":
+        rt.mark_user_away()
+    elif state == "other":
+        rt.mark_other_present()
+    else:
+        state = "here"
+        rt.mark_user_arrived()
+    return jsonify({"ok": True, "state": state})
+
+
 # Chat → think escalation: deepen a novel query into a convergence run ONLY when
 # the substrate has accumulated material to converge on (not a cold/near-empty
 # store), and cap the iterations so one chat never monopolises the single LLM
@@ -123,6 +146,24 @@ def api_chat():
             )
     except RuntimeError as e:
         return jsonify({"error": str(e)}), 503
+    # state→LLM «chat»-mode observations: surface what state WOULD have been injected, WITHOUT it
+    # influencing the call (the «optics, not text» principle made visible — substrate.state_channels).
+    # Appended to the reply text so it shows in plain chat; the reply NODE was already stored clean
+    # inside execute, so storage stays untouched. (Igor 2026-06-18.)
+    _obs = getattr(rt, "_state_channel_obs", None) or {}
+    state_channels_obs = dict(_obs)
+    if _obs:
+        _lines = []
+        if _obs.get("felt_cue"):
+            _lines.append(str(_obs["felt_cue"]))
+        if _obs.get("form_context"):
+            _lines.append("форма · " + str(_obs["form_context"]).strip("[]"))
+        if _obs.get("substrate_modulation"):
+            _p = _obs["substrate_modulation"]
+            _lines.append("оптика · " + ", ".join(
+                f"{k}={_p[k]}" for k in ("temperature", "top_p", "top_k") if k in _p))
+        if _lines:
+            response = f"{response}\n\n⟦состояние · наблюдение (НЕ ушло в LLM)⟧\n" + "\n".join(_lines)
     # Intent router (Phase 3f) — classify + light side-effect
     # (task/observation → workspace draft, command → pick a tool). Runs
     # after a successful chat — a 503'd request stages nothing.
@@ -141,6 +182,7 @@ def api_chat():
         "wave_resonance": resonance,
         "wave_resonance_items": resonance_items,
         "wave_only": effective_wave_only,
+        "state_channels_obs": state_channels_obs,
         # Intent prefilter result (Phase 3f) — intent + optional
         # staged_draft_id / picked_tool.
         **intent_result,

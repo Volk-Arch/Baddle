@@ -270,13 +270,17 @@ def measurement_4_wired_wave_replay(rt: Runtime, m1_result: dict) -> dict:
         if node is not None:
             node.replay_touches = 0
 
-    # Clear phase_memory + plant snaps matching 3 targets
+    # Clear phase_memory + plant snaps matching 3 targets. PRODUCTION stores the felt signature in
+    # context["state_phases"] (snap.phases is the SEMANTIC text address); wave_replay consolidation
+    # matches felt↔felt off the context, NOT off snap.phases (a different pathway — «what» ≠ «how»).
+    # So the felt key must ride in context for the wired flow to find the target (hermeticity_probe T3).
     rt.substrate.phase_memory.clear()
     for t_idx in target_idxs:
         for k in range(3):  # 3 snaps per target (weight accumulates via merge)
             rt.substrate.phase_memory.add(
                 phases=phases[t_idx], ts=float(k),
-                context={"text": f"replay_seed_{t_idx}_{k}"},
+                context={"text": f"replay_seed_{t_idx}_{k}",
+                         "state_phases": [float(x) for x in phases[t_idx]]},
             )
 
     touches_before = {nid: int(rt.graph.get_node(nid).replay_touches) for nid in node_ids}

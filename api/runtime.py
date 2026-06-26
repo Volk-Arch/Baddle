@@ -26,7 +26,8 @@ from core.projections import balance, named_state, posterior_confidence
 from core.soul import Substrate
 from core.state_metrics import HrvSurpriseTracker
 from core.wave_bridge import (
-    WaveBridge, query_action_graph, query_phase_memory, query_timewaves,
+    WaveBridge, query_action_graph, query_action_log, query_phase_memory,
+    query_timewaves,
 )
 from memory.graph import ActionGraph
 from process.llm_gateway import LLMConfig, LLMGateway
@@ -153,6 +154,24 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         # user-initiated activity (chat / activity router). Build_state_prefix
         # surfaces «absence delta» когда gap ≥ 6h. Persisted.
         self._last_user_activity_ts: float = 0.0
+        # The user came to the computer (a presence sign, before they typed) — arms a
+        # one-shot proactive GREET on the meeting edge (см. mark_user_arrived). Transient.
+        self._user_arrival_pending: bool = False
+        # Someone (not the user) is at the computer — the «не я рядом» toggle. Registered
+        # but never greeted; doesn't reset neglect (the user is still away). Transient.
+        self._other_present_ts: float = 0.0
+        # Object of attention right now — a READOUT of the drive-competition winner
+        # (autonomic) named as the ONE thing on the substrate's stage (см.
+        # current_focus). NOT a controller — perception stays parallel, awareness rests
+        # on one. Transient (rebuilds from ticks).
+        self._focus_drive: str = ""
+        self._focus_drive_ts: float = 0.0
+        self._focus_hold_seconds: float = 30.0
+        # Inner voice — the DMN monologue про current_focus (см. process/inner_voice).
+        self._last_inner_voice_ts: float = 0.0
+        # Ignition (GWT) — loop ts of the last sustained-coherence focus event; while fresh,
+        # the attended content is «globally available» (stronger consolidation, focus holds).
+        self._ignition_ts: float = -float("inf")
         # Presence window — while the user interacted within this many seconds,
         # the autonomous DMN's LLM hooks pause so the single LLM worker serves
         # the chat (the DMN runs at rest). 0 disables the gate.
@@ -259,6 +278,20 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         self._identity_known_threshold: float = 0.25    # within = this known hand
         self._identity_spawn_threshold: float = 0.30    # sustained stranger → new hand
         self._identity_max_profiles: int = 5            # cap on remembered hands
+        # Voice identity — «whose VOICE is this?» rides the SAME profiles as the hand
+        # (a profile = a person: hand ⊕ voice; see core/voice_identity). A heard voice
+        # accumulates the person's LTAS signature; proximity mirrors the text channel —
+        # a recognised voice (свой) warms the mood, a stranger (чужой) raises unease.
+        self._voice_unfamiliarity: float = 0.0          # EMA of voice form-surprise
+        self._last_voice_identity: dict | None = None
+        # Self-recognition (biological) — baddle hears its own voice but knows «это я».
+        # Efference copy (`_speaking_until` — it knows when it speaks) + a portrait of
+        # its OWN voice (`_own_voice_sig`, built from Piper output) catch a tail echo.
+        self._speaking_until: float = 0.0               # «I'm speaking now» (+reverb tail)
+        self._own_voice_sig = None                      # LTAS portrait of baddle's own voice
+        self._own_voice_n: float = 0.0
+        self._voice_familiar_threshold: float = 0.15    # unfamiliarity below → свой
+        self._voice_stranger_threshold: float = 0.30    # above → чужой голос
         # Semantic embedder — pluggable, selected by BADDLE_TEXT_ENCODER env
         # (st|api|char). Default ST (sentence-transformer) keeps tests offline +
         # deterministic. See docs/encoders-pipeline.md.
@@ -362,6 +395,24 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         self._last_converge_ts: float = -float("inf")
         self.converge_cooldown_seconds: float = 120.0
         self.converge_K_gain: float = 0.11   # structural: converge_K = gain · severity
+        # «Мы застряли» proactive voice (stuck + user present) — felt-time gated.
+        self._last_stuck_voice_loop_ts: float = 0.0
+        # Proactive FIND — share an autonomous thought that resonates with a user goal.
+        self._last_finding_loop_ts: float = 0.0
+        self._last_finding_node_id: "int | None" = None
+        # Proactive cadence ∈ [0,1] — how eagerly the proactive voices fire (scales their
+        # cooldowns). 0.5 = base, →1 more often, →0 reserved. User-tunable in Settings.
+        self.proactive_cadence: float = 0.5
+        # Spoken-voice engine: "ruslan"/"irina" = Piper neural voices (intelligible,
+        # carry substrate prosody via process/piper_voice); "formant" = the perceptual
+        # formant synth. The cochlea ALWAYS hears the formant path — this is the OUT
+        # voice only. Falls back to formant when the Piper binary/model isn't present.
+        self.voice: str = "ruslan"
+        # Speak autonomous voices aloud too (not just chat replies): the inner voice
+        # (DMN monologue) and the emission feed (scout / life / pump / briefing / …).
+        # Off by default — opt-in per channel (Settings / the hero audio popup).
+        self.speak_inner_voice: bool = False
+        self.speak_thoughts: bool = False
         # Dialog-level RPE feedback loop. Substrate's last response IS a
         # prediction of what the user continues with; their actual next message
         # = ground truth. RPE = circular_similarity(now_user, last_response).
@@ -483,16 +534,23 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         from adapters.phase_text_phonemic import PhoneticTextAdapter, PHONEMIC_DIM
         from adapters.phase_cochlear import CochlearPhaseAdapter
         from adapters.phase_rag import RAG_DIM
-        self._cortical_text_adapter = PhoneticTextAdapter(n_channels=PHONEMIC_DIM)
+        from adapters.phase_text import PhaseTextAdapter, TEXT_PHASE_DIM
+        self._cortical_text_adapter = PhoneticTextAdapter(n_channels=PHONEMIC_DIM)   # FORM «как звучит»
+        self._cortical_semantic_adapter = PhaseTextAdapter(                          # MEANING «что значит»
+            n_phases=TEXT_PHASE_DIM, projection_seed=42)
         self._cortical_audio_adapter = CochlearPhaseAdapter(n_channels=PHONEMIC_DIM)
-        # Slot allocation (input channels [0, n_input_channels)):
-        # [0, 21)   phonemic — text-as-audio + microphone share these (cochlear)
-        # [21, 24)  body broadcast — body[3] (breath/hr/typing) → cortex
-        # [24, 28)  RAG — top-K graph retrieval node phases (stable hash)
-        # [28, 31)  time (circadian/ultradian/infradian) — auto-filled каждый tick
+        # Slot allocation — TWO-PATHWAY input (form + meaning ride TOGETHER, not unified; todo-32):
+        # [0, 21)    phonemic — text-as-audio + microphone (cochlear FORM / timbre, «как звучит»)
+        # [21, 85)   semantic — PhaseTextAdapter(64) MEANING («что значит») — so units carry sense,
+        #            and cross-time STDP learns causal MEANING, not just form-transitions
+        # [85, 88)   body broadcast — body[3] (breath/hr/typing) → cortex
+        # [88, 92)   RAG — top-K graph retrieval node phases (stable hash)
+        # [92, 95)   time (circadian/ultradian/infradian) — auto-filled each tick
+        _sem_end = PHONEMIC_DIM + TEXT_PHASE_DIM
         self.CORTICAL_PHONEMIC_SLOTS = (0, PHONEMIC_DIM)
-        self.CORTICAL_BODY_SLOTS = (PHONEMIC_DIM, PHONEMIC_DIM + 3)
-        self.CORTICAL_RAG_SLOTS = (PHONEMIC_DIM + 3, PHONEMIC_DIM + 3 + RAG_DIM)
+        self.CORTICAL_SEMANTIC_SLOTS = (PHONEMIC_DIM, _sem_end)
+        self.CORTICAL_BODY_SLOTS = (_sem_end, _sem_end + 3)
+        self.CORTICAL_RAG_SLOTS = (_sem_end + 3, _sem_end + 3 + RAG_DIM)
         # Sound memory — the substrate hears, remembers, recognises a sound. One
         # flow, one place (process/sound_memory); feed_audio / recall_audio delegate.
         from process.sound_memory import SoundMemory
@@ -831,6 +889,22 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             return False
         return (_t.time() - float(self._last_user_activity_ts)) < float(w)
 
+    def _other_present(self, window: float | None = None) -> bool:
+        """True if a non-user presence was marked within the window (mark_other_present
+        — the «не я рядом» toggle). Drives a DIFFERENT, polite-distance tone in the
+        reply: the substrate doesn't know this person (it knows its OWN — «not mine»)."""
+        import time as _t
+        w = self._user_present_window_seconds if window is None else window
+        if w <= 0:
+            return False
+        return (_t.time() - float(self._other_present_ts)) < float(w)
+
+    def _proactive_cooldown_factor(self) -> float:
+        """Scale the proactive-voice cooldowns by the user's cadence dial: 0.5 = base
+        (×1.0), →1 shortens them (speaks more often), →0 lengthens (reserved). One knob
+        over probe / stuck / finding / retrospection so the user tunes frequency."""
+        return 1.5 - float(getattr(self, "proactive_cadence", 0.5))
+
     def consume_streaming(self, n_steps: int = 1) -> int:
         """V1-style streaming advance — lightweight (без Langevin/DMN/LLM).
 
@@ -979,6 +1053,44 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                 maybe_end_of_day_satisfaction(self)
             except Exception:
                 pass
+            # User just arrived (a presence sign, before they typed) — after a real
+            # absence the substrate may GREET first, like looking up when someone walks
+            # in. One-shot; neglect is still high here, so maybe_probe's reach-out
+            # carries «давно не было». Reactive welcome-back (format_absence_delta)
+            # colours the user's FIRST message — this is the PROACTIVE half (speaking
+            # before they do). Reuses maybe_probe; no new voice path.
+            if self._user_arrival_pending:
+                self._user_arrival_pending = False
+                try:
+                    from process.analogy import maybe_probe
+                    maybe_probe(self, on_arrival=True)
+                except Exception:
+                    pass
+            # Proactive FIND — while the user is here, if an autonomous thought resonates
+            # with one of their goals, the substrate shares it (the positive mirror of the
+            # stuck-voice; presence + cooldown + assertiveness gated inside, bails fast).
+            try:
+                from process.analogy import maybe_voice_finding
+                maybe_voice_finding(self)
+            except Exception:
+                pass
+            # Voice an open QUESTION — a charged gap the substrate couldn't close, now
+            # surfaced by state-resonance, asked aloud (process/open_question, #1). The
+            # gap came from the wave; the LLM only verbalizes the surfaced one. Gated
+            # inside on presence + surfacing + cooldown; tracks dialog-RPE (#2).
+            try:
+                from process.open_question import maybe_voice_question
+                maybe_voice_question(self)
+            except Exception:
+                pass
+            # Inner voice — the DMN monologue про current_focus (idle; cooldown-gated;
+            # silent on the interlocutor / diffuse focus). The focus gates WHAT it's about
+            # — closes focus→awareness: you can't think about everything at once.
+            try:
+                from process.inner_voice import maybe_inner_voice
+                maybe_inner_voice(self)
+            except Exception:
+                pass
             # Self-goal loop (process/self_goals) — substrate sets + resolves
             # its OWN goals from character-weighted drives. Resolve first
             # (close yesterday's), then maybe set a new one. Internal
@@ -1010,6 +1122,11 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                     # marks cooldown + assertiveness + deficit-level gates).
                     from process.analogy import maybe_probe
                     maybe_probe(self)
+                    # Purposeful retrospection — on low valence + a lived log, walk own
+                    # history into a self_narrative (on the introspection path, NOT a new
+                    # drive). Internal 12h cooldown + valence gate keep it rare.
+                    from process.introspection import maybe_retrospect
+                    maybe_retrospect(self)
                 except Exception:
                     pass
 
@@ -1112,6 +1229,32 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                         "loop_ts": float(self.loop.ts), "reason": reason,
                         "urgency": 0.0, "source": "substrate",
                     })
+                    # Stuck WHILE the user is here → the substrate may say «мы застряли»
+                    # (proactive voice during presence; cooldown + assertiveness gated).
+                    if reason == "stuck":
+                        try:
+                            from process.analogy import maybe_voice_stuck
+                            maybe_voice_stuck(self)
+                        except Exception:
+                            pass
+            except Exception:
+                pass
+
+            # Meta → CONTROL — biologically honest closing of the monitor→regulate loop.
+            # «по кругу» already routes through converge_K above (it IS is_divergence_stuck);
+            # a sustained «расфокус» — the substrate NOTICING it's scattered (NOT low
+            # coherence) — adds a GENTLE converge nudge (собраться): the metacognitive
+            # readout now REGULATES the form, like prefrontal control acting on what it
+            # monitors, not just reading it. Soft (0.3×) + the SAME converge cooldown, so it
+            # never narrates or thrashes — honest-by-construction holds (it's chem/coupling,
+            # not a prompt instruction).
+            try:
+                if (self._thinking_form().get("label") == "расфокус"
+                        and (self.loop.ts - self._last_converge_ts)
+                        > self.converge_cooldown_seconds):
+                    self.substrate.phase_dynamics.converge_K(self.converge_K_gain * 0.3)
+                    self._last_converge_ts = self.loop.ts
+                    self._record_action("intervention:refocus")
             except Exception:
                 pass
 
@@ -1148,6 +1291,13 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                 })
                 # System 1 — wave events (focus / dissonance / recall) — cheap auto
                 self._record_s1(f"wave:{evt.kind}")
+                # Global broadcast / IGNITION (GWT, gap #3): a sustained-coherence «focus»
+                # event = content has IGNITED → make it globally available. The focus HOLDS
+                # (refresh) and the next Hebbian step consolidates it stronger (below) — the
+                # ignited content writes into long-term coupling, like GWT availability.
+                if evt.kind == "focus":
+                    self._ignition_ts = self.loop.ts
+                    self._focus_drive_ts = self.loop.ts   # ignited focus persists
                 # System 1 → System 2 bridge: wave dissonance = pattern
                 # collapse signal от substrate's own resonator; LLM probe
                 # explores что произошло. Different cycle от chem-urge
@@ -1164,17 +1314,51 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                     # dissonance is the only kind reaching here; the old per-kind
                     # urgency table (0.8) vs 0.75 gate was always-true bookkeeping
                     # left over from the dispatcher. Cooldown above is the real gate.
+                    #
+                    # CROSS-SPACE RING (Igor 2026-06-18, step 1): a GLOBAL dissonance (cortical coherence
+                    # collapse) first asks the substrate's OWN causal model — what in the causal neighbourhood
+                    # of the current thought explains it (belief_core, backward). If the wave KNOWS the cause,
+                    # re-enter it («понял, из-за чего сбился») — no LLM. Only when the wave can't complete the
+                    # cause do we go to the external oracle (scout). Вес к S1: cortical→causal ring, oracle last.
+                    resolved = False
                     try:
-                        nid = scout_fn(
-                            self.graph, self.text_encoder, self.llm_gateway,
-                            self.substrate, self.loop.state,
-                        )
-                        if nid is not None:
-                            self._last_wave_probe_ts = self.loop.ts
-                            n = self.graph.get_node(nid)
-                            if n is not None:
-                                n.extras["trigger"] = "wave_dissonance"
-                                n.extras["trigger_ts"] = self.loop.ts
+                        import numpy as _np2
+                        bc = getattr(self.substrate, "belief_core", None)
+                        # the current topic = the most recent grounded thought (the embedder thread-EMA
+                        # `_thread_emb` retired with the flow line — the held portrait is the live thread now)
+                        _recent = [n for n in self.graph.nodes
+                                   if n.scope == "graph" and n.embedding
+                                   and n.type in ("user_message", "thought", "scout_seed")]
+                        topic = _recent[-1].embedding if _recent else None
+                        if bc is not None and topic is not None:
+                            from process.open_question import _load_belief_window
+                            _emb = _np2.asarray(topic, dtype=float)
+                            _load_belief_window(self, _emb)   # causal completion (presence decides hold)
+                            if bc.n_nodes >= 2:
+                                comp = bc.causal_completion_embed(_emb)
+                                if comp.get("cause"):
+                                    cnode = self.graph.get_node(int(comp["cause"][0]))
+                                    if cnode is not None:
+                                        self._ingest_autonomic_to_wave(
+                                            [int(cnode.id)], source="causal_resolve")
+                                        self._emit_event("causal_resolve", {
+                                            "cause_node_id": int(cnode.id), "trigger": "dissonance"})
+                                        self._last_wave_probe_ts = self.loop.ts
+                                        resolved = True
+                    except Exception:
+                        pass
+                    try:
+                        if not resolved:                     # wave didn't know the cause → external oracle
+                            nid = scout_fn(
+                                self.graph, self.text_encoder, self.llm_gateway,
+                                self.substrate, self.loop.state,
+                            )
+                            if nid is not None:
+                                self._last_wave_probe_ts = self.loop.ts
+                                n = self.graph.get_node(nid)
+                                if n is not None:
+                                    n.extras["trigger"] = "wave_dissonance"
+                                    n.extras["trigger_ts"] = self.loop.ts
                     except Exception:
                         pass
 
@@ -1192,11 +1376,15 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             import numpy as _np
             from core.state_vector import CHEM_AXES, AUX_AXES
             _health = self._current_pattern_health()
+            # Ignition → stronger consolidation (broadcast to memory): content that just
+            # ignited (sustained-coherence focus) learns harder — GWT global availability
+            # writing into the long-term store. ×1.6 within ~2s of ignition, else ×1.
+            _lr_ign = 1.6 if (self.loop.ts - self._ignition_ts) < 2.0 else 1.0
             _n_units = self.loop.state.units.shape[0]
             _hebb_baseline = _np.zeros(_n_units)
             _hebb_baseline[:len(CHEM_AXES)] = 0.5  # chem neutral ~0.5
             self.substrate.couplings.hebbian_update(
-                self.loop.state.units, lr=1e-5 * _health, baseline=_hebb_baseline,
+                self.loop.state.units, lr=1e-5 * _health * _lr_ign, baseline=_hebb_baseline,
             )
             if not _np.all(_np.isfinite(self.substrate.couplings.w)):
                 self.substrate.couplings.w = _np.nan_to_num(
@@ -1211,7 +1399,7 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             # lr lowered к 2e-5 (was 1e-3) для same continuous-tick reason.
             # Same asymmetric coupling gate.
             self.substrate.phase_dynamics.hebbian_update(
-                self.loop.state.body, lr=2e-5 * _health,
+                self.loop.state.body, lr=2e-5 * _health * _lr_ign,
             )
             if not _np.all(_np.isfinite(self.substrate.phase_dynamics.K)):
                 self.substrate.phase_dynamics.K = _np.nan_to_num(
@@ -1403,6 +1591,11 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         try:
             mod = -GOAL_PRESSURE_GAIN * goal_pressure(self.graph, now_ts=_time.time())
             mod += understimulation_offset(self)
+            # Existential floor — at critically low energy a nonlinear «угасаю» dip
+            # (homeostatic rootedness, Damasio); it mobilises the recovery drive via the
+            # lowered valence, so the felt-sense has a real bottom, not just a colour.
+            from core.diffusion_dynamics import existential_floor
+            mod += existential_floor(float(getattr(self.substrate, "energy", 0.5)))
             self.substrate.valence_bias_modulation = mod
         except Exception:
             self.substrate.valence_bias_modulation = 0.0
@@ -1430,6 +1623,38 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         Fired от chat + activity endpoints."""
         import time as _time
         self._last_user_activity_ts = _time.time()
+
+    def mark_user_arrived(self) -> None:
+        """The user came to the computer — a PRESENCE sign (tab focus / motion / a
+        sensor), BEFORE they typed. Distinct from _mark_user_activity (real input):
+        arrival does NOT touch _last_user_activity_ts, so neglect stays high and the
+        substrate can GREET FIRST on the meeting edge — like looking up when someone
+        walks in. Arms the one-shot ONLY after a real absence (neglect already onset),
+        so a brief step-away doesn't trigger it — substrate-relative, reusing the
+        calibrated neglect onset, no new threshold. The reactive welcome-back
+        (format_absence_delta) colours the user's first message; this is the proactive
+        half."""
+        from process.self_goals import understimulation_level
+        if understimulation_level(self) > 0.0:
+            self._user_arrival_pending = True
+
+    def mark_user_away(self) -> None:
+        """Declare / simulate absence (the «никого нет» toggle) — push last-activity
+        back so neglect grows and presence reads off, arming the arrival-greet for when
+        the user returns. Lets a UI switch test the greet without really leaving."""
+        import time as _time
+        from process.self_goals import _NEGLECT_SATURATION_HOURS
+        self._last_user_activity_ts = (
+            _time.time() - (_NEGLECT_SATURATION_HOURS + 1.0) * 3600.0
+        )
+
+    def mark_other_present(self) -> None:
+        """Someone is at the computer, but NOT the user (the «не я рядом» toggle). The
+        companion knows its OWN person — it doesn't model others, «not mine» is enough:
+        it registers the presence but does NOT greet and does NOT reset neglect, so the
+        user's absence — and the substrate missing them — continues."""
+        import time as _time
+        self._other_present_ts = _time.time()
 
     # ── Chat session threading (Phase 3d) ────────────────────────────────
 
@@ -1495,6 +1720,21 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             history_override=history_override,
             focus_thread=focus_thread,
         )
+        # Gap-detection (#1) — an OPEN input (no closing substrate-relative recall) whose FORM
+        # is readable becomes an `open_question` open loop (process/open_question; «openness ×
+        # форма-своя»). result[3] = wave_resonance_lines (empty = no recall). If a gap is born of
+        # THIS turn, voice it in the SAME reply as a [возник вопрос] block — the question arose in
+        # the wave and passes straight to the LLM (Igor 2026-06-16). Young substrate → more open
+        # gaps → more questions; mature → rarely. Cooldown keeps it punctuating, not peppering.
+        try:
+            from process.open_question import maybe_note_gap, voice_fresh_question
+            _qid = maybe_note_gap(self, text)
+            if _qid is not None and _qid >= 0:
+                _q = voice_fresh_question(self, _qid)
+                if _q and result and isinstance(result[0], str):
+                    result = (result[0] + f"\n\n[возник вопрос] {_q}",) + tuple(result[1:])
+        except Exception:
+            pass
         # Also absorb substrate's own response — both sides of dialogue feed
         # the basis. response = result[0].
         try:
@@ -1653,6 +1893,14 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         self.wave_bridge.register(
             "timewaves", query_timewaves(self.graph),
         )
+        # action_log — past ACTIONS join the universal resonance: «я уже
+        # поступал так, когда чувствовал похоже» surfaces in find_resonant
+        # (analogy / DMN / chat), not only the prospective brake's private
+        # lookup. Same felt-7-d probe as graph; reuses query_similar's
+        # adaptive `mean + 2σ` threshold — no new resonance metric.
+        self.wave_bridge.register(
+            "action_log", query_action_log(self.action_log),
+        )
 
     def _current_phase_signature(self) -> "np.ndarray":
         """Substrate's current felt-context signature — 5-d body⊕affect.
@@ -1669,6 +1917,113 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         address tagging quietly broke until the gap E audit caught it).
         """
         return self._state_phase_signature()
+
+    def _thinking_form(self) -> dict:
+        """Metacognitive readout over the body R-trajectory — the FORM of thinking
+        (`thought_form`: ритмично / по кругу / расфокус / ровно) PLUS `shift`, the
+        delayed self-distance (how much the wave just diverged from its own recent
+        self — the lowest rung of the self-comparison ladder). ONE source for the
+        consciousness marker (`state_snapshot`) and the recall form-tag
+        (`llm_gateway`), so the form the substrate SHOWS in its reply is the same
+        form it observes. Pure readout — no state, silent (label «—») on a cold
+        buffer."""
+        import numpy as np
+        from core.phase_dynamics import kuramoto_order_parameter
+        from process.spectral import _META_DEPTH_TICKS, self_distance, thought_form
+        buf = list(getattr(self, "_body_buffer", []) or [])
+        # R-trajectory from the 200-deep body buffer (same source as _spectral_coherence),
+        # not wave_observer._coh_history (capped at 20 — too short for a spectrum).
+        coh_traj = ([kuramoto_order_parameter(np.asarray(r, dtype=float)) for r in buf]
+                    if len(buf) >= 2 else [])
+        form = thought_form(coh_traj)
+        # shift reads the PHASE buffer (patterns), not the scalar R-trajectory: the
+        # collective dynamics now vs `_META_DEPTH_TICKS` ago.
+        form["shift"] = round(self_distance(buf, _META_DEPTH_TICKS), 3)
+        return form
+
+    def felt_self_distance(self, hours_ago: float) -> "float | None":
+        """Upper rung of the self-comparison ladder — how far the felt-self has drifted
+        from who it was ~`hours_ago`. Finds the action_log episode nearest that wall-clock
+        offset and takes the felt distance `(1 − phase_proximity)/2 ∈ [0,1]` (the «same
+        moment» metric affect needs, normalised to the body rung's range): 0 = I'm who I
+        was, →1 = I've changed. The DIFFERENCE-output of the resonance op — recall takes
+        similarity (what surfaces), this takes the distance (how much I changed). None
+        when no dated episode reaches back that far."""
+        import time as _time
+
+        import numpy as np
+        from core.phase_memory import phase_proximity
+        log = getattr(self, "action_log", None)
+        if log is None:
+            return None
+        then = log.entry_near(_time.time() - hours_ago * 3600.0)
+        if then is None or not then.phase_signature:
+            return None
+        now_sig = np.asarray(self._current_phase_signature(), dtype=float)
+        then_sig = np.asarray(then.phase_signature, dtype=float)
+        if now_sig.shape != then_sig.shape or now_sig.size == 0:
+            return None
+        return round((1.0 - phase_proximity(now_sig, then_sig)) / 2.0, 3)
+
+    def current_focus(self) -> "str | None":
+        """The ONE object of attention right now — a READOUT of what's on the stage, not
+        a controller. Perception runs every channel in parallel; AWARENESS rests on one
+        (Igor: «объект фокуса один в момент времени»). When the user is here that's the
+        interlocutor; otherwise the winner of the drive competition (autonomic) — the
+        thought that fired last, still fresh. None when nothing holds the stage (diffuse).
+        This is the AXIS the other markers hang on: мета = focus on own form, ретро =
+        focus on the past, проактивность = focus on the interlocutor."""
+        import time as _time
+        if self._user_present():
+            return "собеседник"
+        # Meta-form capture — a SIGNIFICANT thinking-form pulls awareness onto the PROCESS
+        # itself (по кругу = «застрял на том, КАК думаю»; расфокус = рассеян). The metacog
+        # rung IS an object of attention, not only the drive-competition winner.
+        try:
+            _form = self._thinking_form()
+            if _form.get("stuck"):
+                return "по кругу"
+            if _form.get("label") == "расфокус":
+                return "расфокус"
+        except Exception:
+            pass
+        # Active retrospection — the substrate is looking back at itself (introspection
+        # path, off the drive competition) → attention on the past.
+        if (_time.time() - float(getattr(self, "_last_retrospect_wall_ts", 0.0))
+                < float(self._focus_hold_seconds)):
+            return "прошлое"
+        # Drive name → the object it attends to (Igor's «о чём я сейчас»).
+        labels = {
+            "scout": "новое", "idea_pool": "идеи", "wave_search": "мысль",
+            "analogy_bridge": "связи", "reflect_4f": "себя",
+            "reflect_habits": "привычки", "mood_recovery": "состояние",
+            "time_recall": "прошлое",
+        }
+        name = getattr(self, "_focus_drive", "")
+        ts = float(getattr(self, "_focus_drive_ts", 0.0))
+        if name and (_time.time() - ts) < float(self._focus_hold_seconds):
+            return labels.get(name, name)
+        return None
+
+    def _predicted_action_outcome(self) -> "float | None":
+        """Expected outcome of acting in the CURRENT felt-config, from past actions that
+        happened in a similar moment — active inference: predict the consequence BEFORE
+        acting (gap #1). Mean `outcome_rpe` of resonant action_log entries; None if no
+        rated history. Lets a proactive action be GATED by its predicted result — don't
+        repeat what reliably went badly. Closes perception↔action: the action looks
+        FORWARD through its own log, not only reacts to a deficit."""
+        try:
+            log = getattr(self, "action_log", None)
+            if log is None:
+                return None
+            hits = log.query_similar(
+                self._current_phase_signature(), k=5, exclude_recent=1,
+                metric="proximity")
+            rpes = [float(e.outcome_rpe) for (_i, _s, e) in hits
+                    if e.outcome_rpe is not None]
+            return sum(rpes) / len(rpes) if rpes else None
+        except Exception:
+            return None
 
     def _record_action(self, action: str, subject: str = "") -> "ActionLogEntry | None":
         """Log one significant-tick action к the episodic ActionLog, returning

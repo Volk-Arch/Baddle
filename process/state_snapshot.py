@@ -199,7 +199,9 @@ def _subsystem_counts(rt: "Runtime", ctx: dict) -> dict:
 
 
 def _cortical(rt: "Runtime", ctx: dict) -> dict:
-    """N=64 cortical resonator coherence / active count / subtractive flag."""
+    """N=64 cortical resonator coherence / active count / subtractive flag, plus the wave-neocortex
+    (belief_core) size — how many beliefs have crystallised from lived experience (self-beliefs first)."""
+    bc = getattr(rt.substrate, "belief_core", None)
     return {
         "cortical": {
             "subtractive": rt.substrate.cortical_resonator.subtractive,
@@ -208,6 +210,7 @@ def _cortical(rt: "Runtime", ctx: dict) -> dict:
             "active_coherence": rt.substrate.cortical_resonator.active_coherence(),
             "active_units": rt.substrate.cortical_resonator.active_unit_count(),
         },
+        "belief_core": {"nodes": int(bc.n_nodes) if bc is not None else 0},
     }
 
 
@@ -613,6 +616,13 @@ def _consciousness_stream(rt: "Runtime", ctx: dict) -> dict:
     coh = float(ctx.get("coh_R", 0.0))
     dist = float(ctx.get("dist", 0.0))
     clarity = round(coh * dist, 3)   # IIT clarity condition — see docstring
+    # FORM (second-order) — meta over the R-TRAJECTORY: is the thinking rhythmic,
+    # looping, or formless? `clarity` is the instant; this is the shape over time
+    # (the meta layer — a coherence over the coherence). Observable state, NOT
+    # narrated into the prompt (prompt-hygiene: state colours via sampling optics).
+    # FORM + delayed self-distance — ONE source (rt._thinking_form), shared with the
+    # recall form-tag (llm_gateway) so the form shown in the reply IS the form observed.
+    form = rt._thinking_form()
     window = 45.0  # real seconds (dt-fix made ts wall-clock)
     events = getattr(rt, "_emitted_events", None) or []
     spont = [e for e in events
@@ -621,6 +631,9 @@ def _consciousness_stream(rt: "Runtime", ctx: dict) -> dict:
     if not spont:
         return {"consciousness": {
             "intensity": 0.0, "focus": 0.0, "clarity": clarity,
+            "form": form["label"], "form_regularity": form["regularity"],
+            "stuck": form["stuck"], "shift": form.get("shift", 0.0),
+            "attention": rt.current_focus(),
             "active": False, "n": 0}}
     # A spontaneous recall can fire at most ~every 2s (the 10-tick check) → ≈22 per
     # 45s window at full flow. Rate normalised against that cadence → ~[0,1].
@@ -632,9 +645,27 @@ def _consciousness_stream(rt: "Runtime", ctx: dict) -> dict:
         "intensity": round(min(1.0, rate), 3),
         "focus": round(focus, 2),
         "clarity": clarity,
+        "form": form["label"], "form_regularity": form["regularity"],
+        "stuck": form["stuck"], "shift": form.get("shift", 0.0),
+        "attention": rt.current_focus(),
         "active": bool((now - last_ts) <= 6.0),
         "n": len(spont),
     }}
+
+
+def _inner_voice(rt: "Runtime", ctx: dict) -> dict:
+    """The latest inner-monologue line (`process/inner_voice`) — the substrate's stream of
+    self-talk про current_focus, for the окошко. Reads the last `inner_voice` event; the
+    focus gates WHAT it's about. None when none has surfaced (cold / mid-dialogue)."""
+    events = getattr(rt, "_emitted_events", None) or []
+    for e in reversed(events):
+        if e.get("kind") == "inner_voice":
+            return {"inner_voice": {
+                "text": str(e.get("text", "")),
+                "focus": str(e.get("focus", "")),
+                "ts": float(e.get("ts", 0.0)),
+            }}
+    return {"inner_voice": None}
 
 
 # ── Registry ───────────────────────────────────────────────────────────
@@ -667,6 +698,7 @@ DOMAINS: list[Callable[["Runtime", dict], dict]] = [
     _maturity,
     _latest_observers,
     _consciousness_stream,
+    _inner_voice,
 ]
 
 

@@ -578,25 +578,11 @@ _LLM_TOP_K_MIN = 20            # sharp cone — focused sampling, anti-hallucina
 _LLM_TOP_K_MAX = 100          # wide cone — peek into the "shadows" (rare tokens, DMN)
 _LLM_FREQ_PENALTY_MAX = 0.6   # wide cone rotates the beam — anti-recursion/tautology
 _LLM_PRES_PENALTY_MAX = 0.6   # wide cone explores new tokens (paradigm rotation)
-
-
-def substrate_n_variants(q_factor_value: float, base: int = 3) -> int:
-    """Substrate-modulated branching factor для lateral generation
-    (think / elaborate).
-
-    Per external LLM proposal: «N_variants = base + k · entropy». Entropy
-    proxy = `1 - q_factor` (low Q = wide cone = more variation worth
-    exploring). High Q (sharp focus) → fewer, more focused variants.
-
-    Returns int ∈ `[max(1, base-1), base+2]` — substrate's «mood» adds
-    ±1 typically. Bounded for sane safety. Used in `think` / `elaborate`
-    when caller passes `n=None`.
-    """
-    q = max(0.0, min(1.0, float(q_factor_value)))
-    entropy = 1.0 - q
-    # base + 2·(entropy - 0.5) = base ± 1 across [0, 1] entropy range
-    n = round(base + 2.0 * (entropy - 0.5))
-    return max(max(1, base - 1), min(base + 2, n))
+_LLM_COMPLETION_TEMP = 0.3    # cycle-completion confidence (Habr 962424): a collected held portrait
+#                             # (settled onto its attractor → closed cortical cycle → success) narrows
+#                             # temperature by up to this — a SEPARATE factor from Q (cortical precision of
+#                             # the moment) and chem. «Собралась мысль → увереннее тон.» Same class as the
+#                             # chem nudges (a bounded shift atop the Q optics), here subtractive.
 
 
 def substrate_pump_depth(plasticity_confidence: float, base: int = 15) -> int:
@@ -615,10 +601,11 @@ def substrate_pump_depth(plasticity_confidence: float, base: int = 15) -> int:
     return max(max(3, base - 5), min(base + 5, n))
 
 
-def substrate_llm_params(q_factor_value: float, state=None) -> dict:
+def substrate_llm_params(q_factor_value: float, state=None,
+                         cycle_completion: float | None = None) -> dict:
     """Substrate Q-factor + chem state → LLM sampling params.
 
-    Two layers compose:
+    Three layers compose:
     1. **Q-factor (cone optics)** — precision × coherence sharpness, projects
        к every sampling axis (V1-port #9):
          APERTURE:
@@ -638,6 +625,16 @@ def substrate_llm_params(q_factor_value: float, state=None) -> dict:
          5HT deficit (chem[1] < 0.5) — temperature ↑ (low confidence widens)
          ACh excess (chem[3] > 0.5) — freq_penalty ↑ (encoding mode favours
                                       fresh content, suppresses repetition)
+
+    3. **Cycle-completion confidence** (Habr 962424, Igor 2026-06-22). The held
+       working-memory PORTRAIT's collectedness — a SEPARATE axis from Q (cortical
+       precision of the moment) and chem. A closed cortical cycle (the thought
+       собралась, settled onto its attractor) predicts SUCCESS → the substrate
+       speaks with confidence → temperature ↓; a scattered portrait doesn't.
+       Neutral = a scattered field (~0.5 overlap), so only collectedness ABOVE
+       that sharpens. This is NOT a reward (DA stays phasic RPE) — it is tone.
+       The caller passes it only from a rich-enough portrait (a near-empty one's
+       completion is trivially 1.0 — that is emptiness, not collectedness).
 
     Result: substrate's neurochemistry colours response через decoding
     distribution, не через verbal narration of its state.
@@ -670,6 +667,14 @@ def substrate_llm_params(q_factor_value: float, state=None) -> dict:
             )
         except Exception:
             pass  # malformed state → fall back к Q-only
+
+    # Layer 3 — cycle-completion confidence (962424), SEPARATE from Q and chem.
+    # A portrait that SETTLED onto its attractor (собралась мысль) speaks with
+    # confidence → narrows temperature; neutral is a scattered field (~0.5 overlap),
+    # so map [0.5,1]→[0,1] and only sharpen above it. Caller gates on portrait richness.
+    if cycle_completion is not None:
+        collected = max(0.0, 2.0 * float(cycle_completion) - 1.0)
+        temperature = max(_LLM_TEMP_MIN, temperature - collected * _LLM_COMPLETION_TEMP)
 
     return {
         "temperature": round(temperature, 3),

@@ -36,7 +36,7 @@ body {
   transition: background 1.2s ease;
   color: var(--text);
   margin: 0;
-  padding: 14px 18px 0;   /* no bottom pad — bottom tapbar sits flush to the edge */
+  padding: 4px 18px 0;   /* no bottom pad — bottom tapbar sits flush to the edge; тонкий верх (Igor: убрать чёрную полоску) */
   font-size: 13px;
   line-height: 1.5;
   height: 100vh;
@@ -487,6 +487,23 @@ header {
 @keyframes mic-pulse {
   0%, 100% { box-shadow: 0 0 6px rgba(52, 211, 153, 0.25); }
   50% { box-shadow: 0 0 14px rgba(52, 211, 153, 0.55); }
+}
+
+/* Push-to-talk (🗣) — hold to speak a turn. Recording = red pulse, thinking = gold. */
+.talk-btn .talk-icon { font-size: 14px; line-height: 1; }
+.talk-btn.is-recording {
+  color: var(--danger, #ef4444);
+  border-color: var(--danger, #ef4444);
+  animation: talk-pulse 1.1s ease-in-out infinite;
+}
+.talk-btn.is-thinking {
+  color: #fbbf24;
+  border-color: #fbbf24;
+  box-shadow: 0 0 8px rgba(251, 191, 36, 0.5);
+}
+@keyframes talk-pulse {
+  0%, 100% { box-shadow: 0 0 6px rgba(239, 68, 68, 0.3); }
+  50% { box-shadow: 0 0 16px rgba(239, 68, 68, 0.6); }
 }
 
 /* ── Quick feed (book ingest accordion на Assistant tab) ──────────── */
@@ -1267,6 +1284,9 @@ h2 {
   background: rgba(99, 160, 245, 0.20);
   color: #e5edff;
 }
+/* like/dislike voted state — like raises the node's belief (green), dislike sinks it (rose) */
+.chat-thread .bubble-like.is-voted { background: rgba(74, 222, 128, 0.18); color: #4ade80; border-color: rgba(74, 222, 128, 0.40); }
+.chat-thread .bubble-dislike.is-voted { background: rgba(251, 113, 133, 0.18); color: #fb7185; border-color: rgba(251, 113, 133, 0.40); }
 
 /* «Как это работает» disclosure — chatfeed audit «покажите архитектуру» surface.
    Calm, readable, paradigm-clean explanation. */
@@ -1503,6 +1523,7 @@ button:disabled {
   margin-bottom: 10px;
   padding: 0 4px;
 }
+.chips-strip:empty { margin-bottom: 0; }   /* нет чипов — нет лишней полоски сверху */
 .chip {
   display: inline-flex;
   align-items: center;
@@ -1530,6 +1551,98 @@ button:disabled {
   letter-spacing: 0.6px;
   margin-right: 2px;
   font-weight: 500;
+}
+
+/* Присутствие — переключатель «кто рядом» (тест проактивного приветствия). */
+.presence-seg { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.presence-btn {
+  padding: 5px 12px;
+  border-radius: 100px;
+  font-size: 11px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.presence-btn:hover { border-color: var(--border-strong); color: var(--text); }
+.presence-btn.is-active {
+  background: var(--accent, #818cf8);
+  border-color: var(--accent, #818cf8);
+  color: #fff;
+}
+/* Присутствие на главной — компактная всплывашка (часто переключаемое). */
+.presence-hero { position: relative; display: inline-flex; }
+.presence-cur {
+  font-size: 10px; color: #a78bfa; background: rgba(167, 139, 250, 0.10);
+  border: 1px solid rgba(167, 139, 250, 0.30); border-radius: 100px;
+  padding: 1px 9px; cursor: pointer; transition: all 0.15s; white-space: nowrap;
+}
+.presence-cur:hover { background: rgba(167, 139, 250, 0.20); color: #c4b5fd; }
+.presence-pop {
+  position: absolute; top: 100%; left: 0; margin-top: 5px; z-index: 30; padding: 5px;
+  background: var(--bg-elev-2, #16162a); border: 1px solid var(--border);
+  border-radius: 10px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+}
+.presence-pop[hidden] { display: none; }
+.presence-pop .presence-seg { flex-direction: column; gap: 3px; }
+/* У поля ввода — popup открывается ВВЕРХ (снизу места нет). */
+.presence-at-input { align-self: center; flex: 0 0 auto; margin: 0 4px; }
+.presence-pop-up { top: auto; bottom: 100%; margin-top: 0; margin-bottom: 6px; }
+/* Аудио-каналы — поповер у presence (движок голоса + что озвучивать). */
+/* beetle-brand sets pointer-events:none (the band shouldn't catch clicks); the
+   presence chip re-enables it via .presence-under-brand — audio-hero needs the same
+   or its button/popup are click-through (hover/click did nothing). */
+.audio-hero { margin-left: 8px; pointer-events: auto; }
+.audio-pop { min-width: 220px; display: flex; flex-direction: column; gap: 7px; }
+.audio-pop .presence-seg { flex-direction: row; gap: 3px; }
+.audio-pop .presence-btn { font-size: 10px; padding: 2px 8px; }
+.audio-pop .presence-btn:disabled { opacity: 0.38; cursor: default; }
+.audio-pop-row { display: flex; align-items: center; gap: 8px; }
+.audio-pop-label { font-size: 10px; color: #8b8b93; text-transform: uppercase; letter-spacing: 0.5px; }
+.audio-pop-check { display: flex; align-items: center; gap: 7px; font-size: 12px; color: #c4b5fd; cursor: pointer; }
+.audio-pop-check input { margin: 0; }
+.audio-pop-master { background: rgba(167,139,250,0.10); border: 1px solid rgba(167,139,250,0.30);
+  border-radius: 6px; cursor: pointer; font-size: 13px; line-height: 1; padding: 2px 8px; color: inherit; }
+.audio-pop-master.is-off { opacity: 0.45; }
+.audio-pop .audio-volume { accent-color: #a78bfa; }
+
+/* Brand-hover «всплывашка» (Igor 2026-06-15) — быстрые настройки + метрики, свёрнутые
+   с хиро. Наведение на baddle (.beetle-brand) раскрывает; JS держит открытой при работе. */
+.brand-pop {
+  position: absolute; top: 100%; left: 0; margin-top: 4px; z-index: 50; pointer-events: auto;
+  display: flex; flex-direction: column; gap: 11px; min-width: 240px; padding: 12px 13px;
+  background: var(--bg-elev-2, #16162a); border: 1px solid var(--border);
+  border-radius: 12px; box-shadow: 0 12px 36px rgba(0, 0, 0, .55);
+}
+.brand-pop[hidden] { display: none; }
+.brand-pop .bp-group { display: flex; flex-direction: column; gap: 6px; }
+.brand-pop .bp-label { font-size: 9px; color: #6b6b73; text-transform: uppercase; letter-spacing: 1px; }
+.brand-pop .bp-row { display: flex; align-items: center; gap: 8px; }
+.brand-pop .presence-seg { display: flex; flex-direction: row; gap: 4px; }
+.brand-pop .presence-btn { font-size: 11px; padding: 3px 11px; white-space: nowrap; }
+.brand-pop .audio-pop-check { display: flex; align-items: center; gap: 7px; font-size: 12px; color: #c4b5fd; cursor: pointer; }
+.brand-pop .audio-pop-check input { margin: 0; }
+.brand-pop .audio-volume { accent-color: #a78bfa; }
+.bp-metrics { display: flex; flex-direction: column; gap: 3px; padding-top: 9px; border-top: 1px solid var(--border); }
+.bp-metrics > div { font-size: 11px; color: #8b8b93; line-height: 1.45; text-align: left; white-space: normal; }
+.bp-metrics > div[hidden] { display: none; }
+/* Присутствие под заголовком baddle (часто переключаемое — у имени). */
+.beetle-brand { flex-direction: column; align-items: flex-start; gap: 4px; }
+.beetle-brand .bb-row { display: flex; align-items: baseline; gap: 7px; }
+.presence-under-brand { pointer-events: auto; }
+/* «+» (инструменты) рядом с отправкой — поле ввода тянется слева. */
+#chat-form .tool-flyout-wrap { order: 1; }
+#chat-form button[type="submit"] { order: 2; }
+/* Внутренний голос — поток сознания про текущий фокус. Без фона (сливается с чатом),
+   место зарезервировано + opacity-fade (не дёргает layout при появлении/исчезании). */
+.inner-voice {
+  margin: 4px 6px; padding: 1px 0; min-height: 1.5em; font-size: 12px; font-style: italic;
+  color: #8b8b93; line-height: 1.5; opacity: 0; transition: opacity .6s ease;
+}
+.inner-voice .iv-focus {
+  color: #a78bfa; font-style: normal; font-size: 10px; text-transform: uppercase;
+  letter-spacing: 0.5px; margin-right: 9px; opacity: 0.85;
 }
 
 /* Color-code chips by category */
@@ -3729,11 +3842,16 @@ main > section:hover { border: none; }
 /* поток сознания — DMN wander; gold like a flicker of attention */
 .beetle-heartpop .bhp-stream { height: 4px; background: #27272a; border-radius: 3px; overflow: hidden; margin: 9px 0 4px; }
 .beetle-heartpop .bhp-stream b { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #fbbf24, #fde68a); border-radius: 3px; transition: width .5s ease; box-shadow: 0 0 6px rgba(251,191,36,.5); }
+/* всплывшие узнавания — view of _recallHistory у героя (иначе текст виден только по hover на мотыльке) */
+.beetle-heartpop .bhp-recalls { margin-top: 10px; border-top: 1px solid #27272a; padding-top: 8px; }
+.beetle-heartpop .bhp-recalls:empty { display: none; }
+.beetle-heartpop .bhp-recalls-ttl { font-size: 10px; letter-spacing: 1px; text-transform: uppercase; color: #71717a; margin-bottom: 6px; }
+.beetle-heartpop .bhp-recall { font-size: 11px; color: #a1a1aa; line-height: 1.35; margin: 3px 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 /* Hero emotion (Russell) + modes panel — chunk 2. pointer-events:none so the
    heart-hover over the beetle (left) is never stolen by these (right). */
 /* Светило (эмоция-круг) — вдвое меньше (п1), дрейфует по hero left по времени
    суток (applySky), tint moon↔sun меняется. */
-.beetle-emo { position: absolute; left: 50%; top: 6px; transform: translateX(-50%); transform-origin: top center; transition: transform .25s ease, filter .6s ease, left 3s ease; z-index: 3; width: 72px; height: 72px; pointer-events: auto; }
+.beetle-emo { position: absolute; left: 50%; top: 20px; transform: translateX(-50%); transform-origin: top center; transition: transform .25s ease, filter .6s ease, left 3s ease; z-index: 1; width: 72px; height: 72px; pointer-events: auto; }
 /* По наведению светило УВЕЛИЧИВАЕТСЯ + проявляются названия состояний (п.8). */
 .beetle-emo:hover { transform: translateX(-50%) scale(2.6); z-index: 9; }
 .beetle-emo .emo-anchors text { opacity: 0; transition: opacity .2s; }
@@ -3744,7 +3862,7 @@ main > section:hover { border: none; }
 .beetle-emo .emo-anchors text.active { opacity: 1; font-weight: 600; }
 /* pointer-events:auto only here so hover reveals the list; the beetle (left)
    is far from this right-side panel, so heart-hover is unaffected. */
-.beetle-modes { position: absolute; right: 20px; top: 44px; z-index: 3; width: 142px; text-align: right; pointer-events: auto; }
+.beetle-modes { position: absolute; right: 20px; top: 60px; z-index: 3; width: 142px; text-align: right; pointer-events: auto; }
 /* Над чатом, когда раскрыт (hero больше не клипит — см. .hero выше). */
 .beetle-modes:hover { z-index: 60; }
 .beetle-modes .bm-cap { font-size: 9px; letter-spacing: 2px; text-transform: uppercase; color: #3f3f46; margin-bottom: 6px; cursor: default; }
@@ -3752,7 +3870,7 @@ main > section:hover { border: none; }
 .beetle-modes:hover .bm-hint { color: #6366f1; }
 .beetle-modes .bm-cur { font-size: 22px; font-weight: 600; letter-spacing: -.5px; transition: color .4s; color: #e4e4e7; cursor: pointer; pointer-events: auto; }
 .beetle-modes .bm-cur::after { content: ' ▾'; font-size: 12px; color: #52525b; }
-.beetle-modes .bm-sub { font-size: 11px; color: #71717a; margin-bottom: 12px; }
+.beetle-modes .bm-sub { font-size: 11px; color: #71717a; margin-top: 6px; margin-bottom: 12px; }   /* малый ровный зазор фокус↔приятно (Igor: ~6/6) */
 /* List hidden by default — reveals on hover (Igor: «список по наведению»). */
 /* Непрозрачная подложка списку — был плохо виден поверх сцены (Igor). */
 .beetle-modes .bm-list { list-style: none; display: none; flex-direction: column; gap: 6px; align-items: flex-end; margin: 6px 0 0; padding: 9px 12px; background: rgba(18, 18, 22, .98); border: 1px solid var(--border-strong); border-radius: 10px; box-shadow: 0 14px 44px rgba(0, 0, 0, .6); }
@@ -3771,7 +3889,7 @@ main > section:hover { border: none; }
 header.header-slim { padding: 7px 16px; gap: 10px; min-height: 0; }
 header.header-slim .brand-text { display: flex; align-items: baseline; gap: 7px; }
 /* Бренд + часы — top-left в hero (как прототип, не отдельной строкой). */
-.beetle-brand { position: absolute; left: 20px; top: 14px; z-index: 4; display: flex; align-items: baseline; gap: 7px; pointer-events: none; }
+.beetle-brand { position: absolute; left: 20px; top: 14px; z-index: 4; display: flex; align-items: baseline; gap: 7px; pointer-events: auto; }   /* auto — наведение на baddle раскрывает brand-pop */
 .beetle-brand .bb-name { font-size: 19px; font-weight: 700; letter-spacing: -.5px; background: linear-gradient(135deg, #818cf8, #6366f1, #a78bfa); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
 .beetle-brand .bb-v { font-size: 10px; color: #818cf8; font-weight: 600; }
 .beetle-brand .bb-clock { font-size: 11px; color: #52525b; font-variant-numeric: tabular-nums; margin-left: 4px; }
@@ -3780,6 +3898,12 @@ header.header-slim .brand-text { display: flex; align-items: baseline; gap: 7px;
 .hero-substrate { position: absolute; left: auto; right: 20px; top: 124px; z-index: 4; max-width: 210px; text-align: right; pointer-events: none; }
 .hero-substrate #strip-state-name { display: none; }   /* named_state уже в панели режимов */
 .hero-substrate .header-state-row { display: none; }   /* listening убран (п.1) */
+/* Держать всё в пределах max-width — `.header-substrate` ставит min-width:240, который
+   перебивал max-width:210 → блок 240px придвигался к краю. Снять min + дать перенос. */
+.hero-substrate { min-width: 0; top: 121px; }   /* ~6/6 ровно: фокус → приятно·спокоен → внимание (Igor) */
+.hero-substrate .motion-seg { white-space: normal; }
+.hero-substrate .input-tone { max-width: 100%; box-sizing: border-box; }
+.hero-substrate #focus-chip { order: -1; margin-bottom: 1px; }   /* внимание ВЫШЕ смены состояний */
 .hero-substrate .header-motion,
 .hero-substrate .header-forecast,
 .hero-substrate .input-tone { margin: 0; font-size: 10.5px; color: #71717a; line-height: 1.4; font-family: 'Inter', -apple-system, sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -3850,6 +3974,15 @@ header.header-slim .brand-text { display: flex; align-items: baseline; gap: 7px;
   color: var(--text-muted, #a1a1aa);
   padding: 3px 8px;
 }
+/* Свёрнутые scout-карточки в пачке подряд — скрыты за «↑ ещё N scout». */
+.thread-bubble.emission-collapsed { display: none; }
+.scout-run-toggle {
+  align-self: center; max-width: 92%; width: 100%; text-align: left;
+  margin: 1px 0; padding: 2px 8px; font-size: 11px; color: #6b6b73;
+  background: none; border: none; border-left: 2px dashed var(--border);
+  cursor: pointer; transition: color .15s;
+}
+.scout-run-toggle:hover { color: #a78bfa; }
 .thread-bubble.role-emission .bubble-text {
   display: inline;
   color: var(--text);

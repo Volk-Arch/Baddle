@@ -29,6 +29,14 @@ async function loadConfig() {
     if (sEl && d.surface_state_to_llm !== undefined) {
       sEl.checked = !!d.surface_state_to_llm;
     }
+    if (d.state_channels) {
+      const cm = {felt_cue: 'cfg-chan-felt', form_context: 'cfg-chan-form',
+                  substrate_modulation: 'cfg-chan-mod'};
+      for (const k in cm) {
+        const el = document.getElementById(cm[k]);
+        if (el && d.state_channels[k]) el.value = d.state_channels[k];
+      }
+    }
     const lEl = document.getElementById('cfg-learning-mode');
     if (lEl && d.learning_mode !== undefined) {
       lEl.checked = !!d.learning_mode;
@@ -38,6 +46,22 @@ async function loadConfig() {
       asEl.value = d.associativity;
       const av = document.getElementById('cfg-associativity-val');
       if (av) av.textContent = parseFloat(d.associativity).toFixed(2);
+    }
+    const pcEl = document.getElementById('cfg-proactive-cadence');
+    if (pcEl && d.proactive_cadence !== undefined) {
+      pcEl.value = d.proactive_cadence;
+      const pv = document.getElementById('cfg-proactive-cadence-val');
+      if (pv) pv.textContent = parseFloat(d.proactive_cadence).toFixed(2);
+    }
+    const vEl = document.getElementById('cfg-voice');
+    if (vEl && d.voice) {
+      // grey out neural voices that aren't installed (route falls back to formant)
+      if (Array.isArray(d.voices_available)) {
+        Array.from(vEl.options).forEach(o => {
+          o.disabled = (o.value !== 'formant' && !d.voices_available.includes(o.value));
+        });
+      }
+      vEl.value = d.voice;
     }
     return d;
   } catch (e) { console.error(e); return null; }
@@ -182,6 +206,23 @@ if (_cfgSurfaceState) {
   });
 }
 
+// State→LLM per-channel routing (request/chat/off) — substrate.state_channels. «chat»/«off» keep the
+// channel out of the LLM call; «chat» also surfaces its would-be value in the reply for observation.
+function _postStateChannels() {
+  const cm = {felt_cue: 'cfg-chan-felt', form_context: 'cfg-chan-form',
+              substrate_modulation: 'cfg-chan-mod'};
+  const sc = {};
+  for (const k in cm) { const el = document.getElementById(cm[k]); if (el) sc[k] = el.value; }
+  return fetch('/api/config', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({state_channels: sc}),
+  }).catch(e => console.error(e));
+}
+['cfg-chan-felt', 'cfg-chan-form', 'cfg-chan-mod'].forEach(id => {
+  const el = document.getElementById(id);
+  if (el) el.addEventListener('change', _postStateChannels);
+});
+
 // Learning-mode toggle — tonic user intent that bypasses the S1 form gate, so
 // unfamiliar input is engaged deeply (rewarded + escalated + encoded) instead of
 // warmed up passively. User-driven, so noise can't self-open the gate.
@@ -213,6 +254,36 @@ if (_cfgAssoc) {
         body: JSON.stringify({associativity: parseFloat(_cfgAssoc.value)}),
       });
     } catch (e) { console.error(e); }
+  });
+}
+
+// Proactive cadence slider — how eagerly the proactive voices fire (scales their
+// cooldowns server-side: greet / «мы застряли» / finding / retrospection). POST on
+// change; live label on input.
+const _cfgCadence = document.getElementById('cfg-proactive-cadence');
+if (_cfgCadence) {
+  const _cVal = document.getElementById('cfg-proactive-cadence-val');
+  _cfgCadence.addEventListener('input', () => {
+    if (_cVal) _cVal.textContent = parseFloat(_cfgCadence.value).toFixed(2);
+  });
+  _cfgCadence.addEventListener('change', async () => {
+    try {
+      await fetch('/api/config', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({proactive_cadence: parseFloat(_cfgCadence.value)}),
+      });
+    } catch (e) { console.error(e); }
+  });
+}
+
+// Voice select — which engine speaks the OUT voice (Piper neural ruslan/irina, or
+// the perceptual formant synth). Prosody (pitch/tempo) always comes from substrate
+// state regardless of engine. POST on change.
+const _cfgVoice = document.getElementById('cfg-voice');
+if (_cfgVoice) {
+  // Route through audioCh so the hero popup's voice segment stays in sync.
+  _cfgVoice.addEventListener('change', () => {
+    if (window.audioCh) window.audioCh.set({voice: _cfgVoice.value});
   });
 }
 

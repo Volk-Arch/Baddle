@@ -115,12 +115,6 @@ baddle/
 │   ├── roles.json           # персоны (seeded из src/defaults.py)
 │   ├── templates.json       # шаблоны промптов (seeded)
 │   └── …                    # activity/checkins/patterns/plans
-├── graphs/              # 🔒 gitignored — per-workspace графы
-│   └── <ws>/
-│       ├── graph.json       # граф мыслей
-│       ├── state_graph.jsonl  # история tick'ов
-│       ├── solved/          # архив решённых задач
-│       └── meta.json
 └── workspaces/          # 🔒 gitignored — registry воркспейсов
     └── index.json           # список + cross_edges
 ```

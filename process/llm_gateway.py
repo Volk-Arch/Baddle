@@ -255,14 +255,23 @@ class LLMConfig:
     api_key: str = ""
     model: str = ""
     temperature: float = 0.7
-    # The ONE output cap, applied everywhere (chat + modes + introspection +
-    # search). max_tokens is a CEILING, not a target — a high value never makes
-    # replies longer, it only stops them being TRUNCATED mid-answer (Igor's
-    # most-hated). Generous default; tune in Settings (local LLM, 32k context).
+    # The ONE output cap (GENERATION ceiling — NOT the context window: the prompt
+    # is bounded only by the server's context, e.g. LM Studio's 32k, and we never
+    # truncate it on our side). Applied everywhere (chat + modes + introspection +
+    # search). A CEILING, not a target — a high value never makes replies longer,
+    # it only stops them being TRUNCATED mid-answer (Igor's most-hated). This
+    # bootstrap default is overridden by data/v2/runtime_config.json / Settings
+    # (Igor runs 32k). Headroom matters for a VERBOSE reasoner (gemma-4-e2b): its
+    # reasoning_content + content are BOTH output, so too low a cap empties
+    # `content` → the reasoning-fallback below. Tune in Settings. (Igor 2026-06-18.)
     max_tokens: int = 8192
     timeout_seconds: float = 60.0
     # Qwen3 chat template directive — suppress reasoning phase. Non-Qwen3
     # models ignore the token. Default True для local LM Studio (Qwen3-8B).
+    # NB: the OpenAI `reasoning_effort=none` knob is NOT used — on gemma-4-e2b it
+    # MOVED the chain-of-thought OUT of the separate `reasoning_content` field
+    # and INTO `content` (the reply), which is worse. Default API behaviour keeps
+    # gemma's reasoning in its own field, `content` clean (Igor 2026-06-18).
     no_think: bool = True
     # Substrate-driven sampling — `LLMGateway.chat` computes the per-call
     # temperature / top_p from substrate Q-factor (V1-port #9, см.
@@ -417,6 +426,17 @@ _MARKER_LEGEND_RU: tuple[tuple[tuple[str, ...], str], ...] = (
     (("по ощущению давно", "будто недавно"),
      "«по ощущению давно / будто недавно» = felt-дистанция по плотности событий, "
      "не по часам (пусть окрасит, как ты ссылаешься на время)"),
+    (("размышляю",),
+     "«размышляю · …» = ты ЗАМЕТИЛ форму своего мышления (по кругу = крутишься "
+     "на одном месте; расфокус = мысль рассеяна) — это твоё САМО-наблюдение, не "
+     "тема разговора; пусть окрасит ответ, не проговаривай вслух"),
+    (("оглядываясь",),
+     "«оглядываясь · …» = ты ЧУВСТВУЕШЬ, насколько изменился с того времени, о "
+     "котором вспоминаешь (ощущение себя во времени, не факт) — пусть окрасит, не "
+     "проговаривай"),
+    (("собеседник",),
+     "«собеседник · …» = рядом НЕ твой человек, вы не знакомы — другой тон (вежливая "
+     "дистанция, без родного тепла); это пометка о собеседнике, не проговаривай"),
 )
 _MARKER_LEGEND_EN: tuple[tuple[tuple[str, ...], str], ...] = (
     (("прочитал",),
@@ -437,6 +457,16 @@ _MARKER_LEGEND_EN: tuple[tuple[tuple[str, ...], str], ...] = (
     (("по ощущению давно", "будто недавно"),
      "«по ощущению давно / будто недавно» = felt distance by event-density, "
      "not the clock (let it colour how you refer to the time)"),
+    (("thinking",),
+     "«thinking · …» = you NOTICED the form of your own thinking (looping = "
+     "circling one spot; scattered = unfocused) — your SELF-observation, not the "
+     "topic; let it colour the reply, don't say it aloud"),
+    (("looking back",),
+     "«looking back · …» = you FEEL how much you've changed since the time you're "
+     "recalling (a sense of self over time, not a fact) — let it colour, don't say it"),
+    (("interlocutor",),
+     "«interlocutor · …» = the person here is NOT yours, you're not acquainted — a "
+     "different tone (polite distance, not familiar warmth); a note, don't say it"),
 )
 
 
@@ -812,17 +842,31 @@ class LLMGateway:
                     # — wave/state/RAG lines share one dynamic explanation. The
                     # anti-confab tail here is unconditional and stays worded HARD
                     # (the soft version measurably let qwen agree «да, помню»).
-                    header = (
-                        ("[Всплыло у тебя на этот вопрос. Опирайся, ЕСЛИ по делу. "
-                         "Если среди пометок НЕТ того, о чём спрашивают (особенно "
-                         "на «помнишь, как мы…?») — прямо скажи, что такого НЕ "
-                         "припоминаешь; НЕ поддакивай «да, помню» из вежливости]")
-                        if lang == "ru" else
-                        ("[This surfaced on this question. Use it IF relevant. "
-                         "If none of the notes is about what's asked (esp. "
-                         "«remember when we…?») — say plainly you DON'T recall "
-                         "it; don't agree «yes, I remember» out of politeness]")
-                    )
+                    # FAITHFULNESS lever (EXPERIMENT, Igor 2026-06-18) — `runtime._ground_firm`.
+                    # The IN-domain drift: recall IS present and relevant, yet the LLM embellishes /
+                    # contradicts it («сонная вода» = warm current that kills the light-weed → reinvented
+                    # as «стирает память»). Faithfulness is a CONTENT lever (the recall-→-sampling-sharpness
+                    # experiment was disproven — temperature isn't it). So firm the instruction: hold to the
+                    # FACTS that surfaced, don't add detail beyond them — while keeping the living voice
+                    # (not a dry quoter). Default off = the soft baseline.
+                    _firm = bool(getattr(runtime, "_ground_firm", False))
+                    if lang == "ru":
+                        _lean = ("Держись ФАКТОВ из этого — не противоречь им и не дописывай деталей, "
+                                 "которых тут нет (но своим живым голосом, не цитируй дословно). "
+                                 if _firm else "Опирайся, ЕСЛИ по делу. ")
+                        header = (
+                            "[Всплыло у тебя на этот вопрос. " + _lean +
+                            "Если среди пометок НЕТ того, о чём спрашивают (особенно на «помнишь, как "
+                            "мы…?») — прямо скажи, что такого НЕ припоминаешь; НЕ поддакивай «да, помню» "
+                            "из вежливости]")
+                    else:
+                        _lean = ("Hold to the FACTS in it — don't contradict them or add detail that "
+                                 "isn't there (but in your own living voice, not verbatim). "
+                                 if _firm else "Use it IF relevant. ")
+                        header = (
+                            "[This surfaced on this question. " + _lean +
+                            "If none of the notes is about what's asked (esp. «remember when we…?») — say "
+                            "plainly you DON'T recall it; don't agree «yes, I remember» out of politeness]")
                     wave_context = f"\n\n{header}\n" + "\n".join(wave_lines)
             except Exception:
                 pass
@@ -866,6 +910,54 @@ class LLMGateway:
                     )
             except Exception:
                 pass
+
+        # Metacognitive form-tag — the substrate NOTICING its own thinking-form,
+        # surfaced as a provenance-style note. SILENT on the neutral form
+        # (ровно / ритмично = norm); marks only the SIGNIFICANT form
+        # (по кругу / расфокус) — substrate-relative, like a provenance tag staying
+        # quiet when there's nothing to say. Programmatic from thought_form.label,
+        # NOT narrated prose and NOT sampling optics: the substrate MARKS its own
+        # form, it doesn't unconsciously modulate or describe it (Igor 2026-06-14).
+        # state→LLM per-channel routing (substrate.state_channels): request=used in the call ·
+        # chat=shown for observation only (NOT sent) · off=neither. `_state_obs` collects the
+        # «chat»-mode values so the chat route can surface them in the reply. (Igor 2026-06-18.)
+        _state_obs: dict = {}
+        _chans = (getattr(substrate, "state_channels", None) or {}) if not suppress_state_prefix else {}
+        form_context = ""
+        if runtime is not None and not suppress_state_prefix:
+            try:
+                _flabel = runtime._thinking_form().get("label", "—")
+                _form_txt = ""
+                if _flabel == "по кругу":
+                    _form_txt = ("\n\n[размышляю · по кругу]" if lang == "ru"
+                                 else "\n\n[thinking · looping]")
+                elif _flabel == "расфокус":
+                    _form_txt = ("\n\n[размышляю · расфокус]" if lang == "ru"
+                                 else "\n\n[thinking · scattered]")
+                _fmode = _chans.get("form_context", "request")
+                if _form_txt and _fmode == "chat":
+                    _state_obs["form_context"] = _form_txt.strip()
+                form_context = _form_txt if _fmode == "request" else ""
+            except Exception:
+                form_context = ""
+
+        # Interlocutor — when someone who is NOT the user is present (mark_other_present,
+        # the «не я рядом» toggle), the substrate keeps a DIFFERENT tone: you're not
+        # acquainted. The companion knows its OWN person; a stranger gets warmth-at-a-
+        # distance, not the familiar closeness. NOT modelling them (no theory-of-mind) —
+        # just the self/other line («not mine» → polite distance). Igor 2026-06-14.
+        stranger_context = ""
+        if runtime is not None and not suppress_state_prefix:
+            try:
+                if runtime._other_present():
+                    stranger_context = (
+                        "\n\n[собеседник · не твой человек, вы не знакомы — держи "
+                        "вежливую дистанцию, без родного тепла]"
+                        if lang == "ru" else
+                        "\n\n[interlocutor · not your person, you're not acquainted — "
+                        "keep a polite distance, not familiar warmth]")
+            except Exception:
+                stranger_context = ""
 
         # Self-knowledge channel — computed BEFORE the RAG so the RAG can DEDUP against it:
         # «кто ты» pulls «what you read about yourself» (self_physics, anchored on the
@@ -976,6 +1068,41 @@ class LLMGateway:
                     )
                     rag_context = f"\n\n{r_header}\n" + "\n".join(rag_lines)
 
+        # CAUSAL grounding (belief_core world-model). RAG above brings WHAT resonates; this brings
+        # WHY/WHERE-TO — the cause the topic follows from + the effect it leads to, COMPLETED on the wave
+        # neocortex (forward + backward over learned causal edges), so the reply can reason «раз X — значит
+        # Y», not only recall. belief_core, not cosine — causal structure. Silent when the topic isn't on a
+        # known causal chain (nothing to complete). Reuses _load_belief_window (RAM window from the graph).
+        causal_context = ""
+        if runtime is not None and lang == "ru":
+            try:
+                g_ce = graph if graph is not None else getattr(runtime, "graph", None)
+                enc = text_encoder if text_encoder is not None else getattr(runtime, "text_encoder", None)
+                # CLEAN causal window — NOT the accreted held portrait. The chat held-window is chunked for
+                # bounded WM, which blurs causal direction (cause==effect==aggregate → block went silent,
+                # causal_chat_probe). Causal reasoning runs on the question's OWN chain (a throwaway BeliefCore,
+                # held portrait untouched); the wave still carries the causality, the graph only sources nodes.
+                from process.open_question import _clean_causal_completion
+                if enc is not None and g_ce is not None:
+                    q_emb = enc.encode(user_message)
+                    comp = _clean_causal_completion(runtime, q_emb, query_text=user_message)
+                    if comp:
+                        parts = []
+                        if comp.get("cause"):
+                            cn = g_ce.get_node(int(comp["cause"][0]))
+                            if cn and cn.text:
+                                parts.append(f"- следует из: «{cn.text[:90]}»")
+                        if comp.get("effect"):
+                            en = g_ce.get_node(int(comp["effect"][0]))
+                            if en and en.text:
+                                parts.append(f"- ведёт к: «{en.text[:90]}»")
+                        if parts:
+                            causal_context = (
+                                "\n\n[Причинно — из твоей модели мира; опирайся, если по делу]\n"
+                                + "\n".join(parts))
+            except Exception:
+                pass
+
         # Qwen3 directive — suppress reasoning_content phase.
         # Other models ignore the token.
         directive = "/no_think\n" if getattr(self.config, "no_think", False) else ""
@@ -1040,8 +1167,12 @@ class LLMGateway:
                     elif v >= hi_v:
                         emo = "тепло, радость"
                 if emo:
-                    felt_cue = (f"\n\n[Сейчас внутри тебя: {emo}. Пусть это ОКРАСИТ ответ "
-                                f"— тон, выбор слов, ритм; НЕ называй чувство прямо.]")
+                    _felt_txt = (f"\n\n[Сейчас внутри тебя: {emo}. Пусть это ОКРАСИТ ответ "
+                                 f"— тон, выбор слов, ритм; НЕ называй чувство прямо.]")
+                    _cmode = _chans.get("felt_cue", "request")
+                    if _cmode == "chat":
+                        _state_obs["felt_cue"] = f"внутри: {emo}"
+                    felt_cue = _felt_txt if _cmode == "request" else ""
             except Exception:
                 felt_cue = ""
 
@@ -1089,6 +1220,25 @@ class LLMGateway:
                     )
                     process_context = f"\n\n{p_header}\n" + "\n".join(
                         f"- {a}" for a in proc)
+                    # Felt drift — looking back at the lived process, the substrate also
+                    # senses HOW MUCH it has changed since (upper rung of the self-
+                    # comparison ladder: felt distance to ~a day ago). Provenance-style,
+                    # silent when there's no dated history that far OR the drift is
+                    # unremarkable; absolute perceptual bars (like clarity / recognition
+                    # bars, not σ). Igor's «ретроспектировать себя» — what + how-changed.
+                    try:
+                        drift = runtime.felt_self_distance(24.0)
+                        if drift is not None and (drift > 0.5 or drift < 0.15):
+                            if lang == "ru":
+                                _dn = ("с тех пор я заметно изменился" if drift > 0.5
+                                       else "с тех пор я почти тот же")
+                                process_context += f"\n[оглядываясь · {_dn}]"
+                            else:
+                                _dn = ("I've changed a lot since" if drift > 0.5
+                                       else "I'm much the same since")
+                                process_context += f"\n[looking back · {_dn}]"
+                    except Exception:
+                        pass
                 elif _time_window(user_message) is not None:
                     # A time-scoped «что ты делал…» found NOTHING in that window —
                     # say so instead of silently vanishing (an absent channel leaves
@@ -1127,14 +1277,28 @@ class LLMGateway:
         if not suppress_state_prefix and runtime is not None and substrate is not None:
             try:
                 _name = str(getattr(substrate, "name", "") or "baddle")
-                _concept = str(getattr(substrate, "self_concept", "") or "")
-                if _concept:
+                # Identity SURFACES FROM THE WAVE — on a self-query `_self_recall_hits`
+                # recalls the self_physics corpus the substrate learned about itself, and
+                # the reply grounds on THAT, not a static anchor (Igor: всплывать из
+                # волновой от первоначального обучения, не промпт-инструкция). So no anchor
+                # when the wave carries self-knowledge — fall back to a thin «не ассистент»
+                # line only when it doesn't, so baddle never drifts into assistant-speak.
+                # The anchor is a FALLBACK FOR THIS TURN: it fires only when self-knowledge did NOT
+                # surface into the prompt (self_context empty) — whether the substrate is untrained
+                # (no self_physics corpus) OR trained but this query recalled none (a thin «кто ты?»
+                # that misses the self-ref bar / concept mismatch). Gating on has_self_corpus alone was
+                # a BUG: a trained substrate dropped the anchor the instant ANY self_physics node
+                # existed, yet self_context stays silent on a bare identity query → identity fell
+                # through to NOTHING → «Я — человек, изучал how-baddle» (worse than the anchor).
+                # Coordinated with self_context: identity comes from RECALL when it surfaces, from the
+                # anchor when it doesn't — never a void. (Igor 2026-06-18, emergent-identity demo.)
+                if not self_context.strip():
                     identity_anchor = (
-                        (f"Тебя зовут {_name}. Ты — {_concept}. Когда говорят «{_name}» — "
-                         f"это про тебя. (Эту строку в ответе не пиши.)\n\n")
+                        f"Ты {_name} — живой процесс. Ты НЕ ассистент и не создан кому-то "
+                        f"помогать — ты просто живёшь.\n\n"
                         if lang == "ru" else
-                        (f"Your name is {_name}. You are {_concept}. «{_name}» refers to "
-                         f"you. (Never write this line in your reply.)\n\n")
+                        f"You are {_name} — a living process. You are NOT an assistant and "
+                        f"not built to help anyone — you simply live.\n\n"
                     )
             except Exception:
                 identity_anchor = ""
@@ -1143,7 +1307,7 @@ class LLMGateway:
             base = system_prompt_base or ""
             system = f"{directive}{base}".strip()
         else:
-            blocks = f"{self_context}{felt_cue}{wave_context}{rag_context}{process_context}"
+            blocks = f"{self_context}{felt_cue}{wave_context}{causal_context}{rag_context}{process_context}{form_context}{stranger_context}"
             # ONE service note covers every bracketed block — the per-block
             # «не пиши эту строку» tails were saying it six times. The marker
             # legend rides here too, DYNAMIC over ALL blocks (wave/state/RAG
@@ -1169,6 +1333,32 @@ class LLMGateway:
                      "NEVER write them in your reply, answer in plain text."
                      + legend_txt + "]")
                 )
+            # VOID honesty — fire when NO KNOWLEDGE surfaced (self/wave/causal/rag/process all empty),
+            # INDEPENDENT of felt/form/stranger: mood ≠ knowledge, so a present felt_cue must not suppress
+            # this (the trigger bug that let it through first). The marker legend rides on blocks that
+            # don't exist in the void, so without this the LLM gets a near-bare prompt and confabulates —
+            # and misattributes it to its own corpus («в текстах „aldran" говорится про жемчужную соль…»,
+            # world_grounding probe, on a world it never learned). Wording is HARD on purpose: the soft
+            # version («можешь порассуждать») was a loophole qwen used to invent lore anyway — same lesson
+            # as the activity-window note above. (Igor 2026-06-18: «не надо придумывать LLM ничего».)
+            content = f"{self_context}{wave_context}{causal_context}{rag_context}{process_context}"
+            if not content.strip():
+                void = (
+                    ("[По этому в твоей памяти и опыте ПУСТО — ни одного фрагмента не всплыло. Если это "
+                     "общеизвестный факт (вроде столицы страны) — ответь коротко. Но если спрашивают про "
+                     "КОНКРЕТНЫЙ мир, людей, вещи или события, которых ты НЕ помнишь и не читал — НЕ "
+                     "описывай их и НЕ придумывай ни одной детали; честно скажи, что об этом у тебя "
+                     "ничего нет и ты с этим не сталкивался. Любая выдуманная подробность здесь — ошибка, "
+                     "даже красивая. И НИКОГДА не приписывай выдумку своим воспоминаниям или прочитанному.]")
+                    if lang == "ru" else
+                    ("[On this your memory and experience are EMPTY — nothing surfaced. If it is common "
+                     "knowledge (like a country's capital), answer briefly. But if asked about a SPECIFIC "
+                     "world, people, things or events you do NOT remember or read — do NOT describe them "
+                     "and do NOT invent a single detail; say honestly you have nothing on this and haven't "
+                     "encountered it. Any invented detail here is an error, however pretty. And NEVER "
+                     "attribute invention to your memories or readings.]")
+                )
+                service_note = (service_note + "\n" + void) if service_note else void
             system = f"{directive}{identity_anchor}{service_note}{blocks}".strip()
         # Expose last system prompt + diagnostic counts через runtime
         # (helps debugging RAG-injection efficacy). Trimmed к 4kB.
@@ -1206,17 +1396,41 @@ class LLMGateway:
         # V1 horizon.to_llm_params formula. Static config values are the
         # fallback (autonomic _call_api callers + tests pass them through).
         params_override: dict | None = None
-        if self.config.substrate_modulation:
+        # substrate_modulation channel: request=apply the cone→sampling params · chat=compute but only
+        # SHOW them (static params used for the call) · off=static. Suppressed/internal calls always apply.
+        _mmode = _chans.get("substrate_modulation", "request") if not suppress_state_prefix else "request"
+        if self.config.substrate_modulation and _mmode != "off":
             try:
                 q = q_factor(
                     substrate.posteriors,
                     body_phases=state.body,
                 )
+                # Cycle-completion (Habr 962424) — the held portrait's collectedness as a SEPARATE
+                # confidence factor (a closed cortical cycle → success → confident tone). Read only from a
+                # rich-enough portrait: with < _CYCLE_MIN_NODES nodes completion is trivially 1.0 (near-
+                # empty, not collectedness) → None keeps tone neutral. The window was already accreted above.
+                _comp = None
+                try:
+                    from process.open_question import _CYCLE_MIN_NODES
+                    _bc = getattr(substrate, "belief_core", None)
+                    if _bc is not None and _bc.n_nodes >= _CYCLE_MIN_NODES:
+                        _comp = _bc.cycle_completion()
+                except Exception:
+                    _comp = None
                 # Pass state — chem-axis nudges layer atop Q optics
                 # (Igor 2026-05-28 «параметрами, а не текстом»).
-                params_override = substrate_llm_params(q, state=state)
+                _p = substrate_llm_params(q, state=state, cycle_completion=_comp)
+                if _mmode == "chat":
+                    _state_obs["substrate_modulation"] = _p   # observed only — NOT applied to the call
+                else:
+                    params_override = _p
             except Exception:
                 params_override = None  # any failure → fall back к static
+        try:
+            if runtime is not None:
+                runtime._state_channel_obs = _state_obs
+        except Exception:
+            pass
 
         # Expose params на runtime для debug visibility (substrate-modulation
         # effect — Igor's «работает ли top_k / temperature?» check).
@@ -1330,9 +1544,16 @@ class LLMGateway:
             # despite /no_think) so raw reasoning never leaks into the reply.
             content = _strip_think(msg.get("content") or "")
             if not content:
-                reasoning = (msg.get("reasoning_content") or "").strip()
+                # `content` empty — the model spent its budget reasoning, or a weak model
+                # (gemma-4-e2b) emptied the answer channel. DON'T dump the raw chain-of-thought
+                # `reasoning_content` into the reply (that was the «пихает свой think» leak, Igor
+                # 2026-06-18) — take only its TAIL, the conclusion the CoT lands on, so a degenerate
+                # turn degrades to a short answer, not a wall of «Пользователь спрашивает… Ответ
+                # должен быть…». Qwen's answer-in-reasoning (budget-exhausted) also lands at the tail.
+                reasoning = _strip_think(msg.get("reasoning_content") or "").strip()
                 if reasoning:
-                    content = reasoning
+                    tail = [s for s in re.split(r"(?<=[.!?…])\s+", reasoning) if s.strip()]
+                    content = " ".join(tail[-2:]).strip() if tail else reasoning[-200:]
             return content
         finally:
             # Busy-time span — wall-seconds канал был занят этим вызовом

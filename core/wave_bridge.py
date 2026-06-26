@@ -6,8 +6,8 @@ protocol. Cortical clusters communicate когда their phases align — что
 together gets phase-coupled together.
 
 Baddle equivalent — phase signature as metadata convention. Production events
-across subsystems (PhaseMemory snapshots, ActionGraph nodes, LLM responses)
-tag output с phases_at_creation. WaveBridge provides
+across subsystems (PhaseMemory snapshots, ActionGraph nodes, ActionLog
+entries, LLM responses) tag output с phases_at_creation. WaveBridge provides
 unified query primitive `find_resonant(probe_phases, sources, ...)` that
 scans all registered sources, returning ranked coherent items.
 
@@ -26,9 +26,11 @@ overhaul. Каждое extension small (subsystem registers query function,
 production sites pass phases at creation). Cumulative effect — frictionless
 integration.
 
-Canonical phase signature: substrate's cortical_text slot [0, 8) — current
-semantic context per companion paradigm. Other subsystems могут use
-different lengths; WaveBridge skips mismatched shapes (no error).
+Canonical probe — substrate's felt-moment signature (`_state_phase_signature`,
+7-d body⊕affect): «когда я чувствовал как сейчас». Other subsystems могут use
+different shapes (cochlear / timewave / semantic); WaveBridge skips mismatched
+shapes (no error) — the phase spaces stay separate by design (two-pathway,
+«how»/«what» не сливаются), so find_resonant binds WITHIN a space, not across.
 """
 
 from __future__ import annotations
@@ -279,4 +281,41 @@ def query_timewaves(graph, weights=DEFAULT_TIMEWAVE_WEIGHTS) -> SourceQueryFn:
         results = [item for (sim, item) in candidates if sim >= effective_min]
         results.sort(key=lambda r: r["similarity"], reverse=True)
         return results[:top_k]
+    return _fn
+
+
+def query_action_log(action_log) -> SourceQueryFn:
+    """Build SourceQueryFn for ActionLog entries tagged с phase_signature.
+
+    Past ACTIONS join the universal-address resonance — «я уже поступал так,
+    когда чувствовал как сейчас» surfaces in find_resonant alongside memory +
+    graph (analogy / DMN / chat recall), not only inside the prospective
+    brake's private outcome lookup. Reuses the log's own episodic
+    `query_similar` (adaptive `mean + 2σ` threshold, shift-invariant
+    circular_similarity) — the SAME resonance primitive as the graph + memory
+    sources, no new metric. The felt-moment 7-d probe matches an entry's
+    felt-config tag; the shape guard skips other-width probes anyway.
+    """
+    def _fn(probe: np.ndarray, min_similarity: float, top_k: int) -> list[dict]:
+        hits = action_log.query_similar(
+            probe, k=top_k, min_similarity=min_similarity, metric="circular",
+        )
+        out: list[dict] = []
+        for idx, sim, entry in hits:
+            subj = str(entry.subject or "")
+            out.append({
+                "similarity": float(sim),
+                "kind": "action",
+                "text": f"{entry.action}: {subj}" if subj else str(entry.action),
+                "ts": float(entry.wall_ts) if entry.wall_ts else float(entry.ts),
+                "payload": {
+                    "entry_idx": int(idx),
+                    "action": str(entry.action),
+                    "subject": subj,
+                    "sync_regime": str(entry.sync_regime),
+                    "pattern_health": float(entry.pattern_health),
+                    "outcome_rpe": entry.outcome_rpe,
+                },
+            })
+        return out
     return _fn

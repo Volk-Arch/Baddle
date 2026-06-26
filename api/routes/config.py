@@ -146,6 +146,12 @@ def api_config():
                 )
             except (TypeError, ValueError):
                 pass
+        if "state_channels" in data:
+            try:
+                from core.soul import _clean_state_channels
+                rt.substrate.state_channels = _clean_state_channels(data["state_channels"])
+            except Exception:
+                pass
         if "learning_mode" in data:
             rt.learning_mode = bool(data["learning_mode"])
         # Identity — the companion is the user's, so the name is theirs to set. Empty
@@ -163,6 +169,19 @@ def api_config():
                 rt.associativity = max(0.0, min(1.0, float(data["associativity"])))
             except (TypeError, ValueError):
                 pass
+        if "proactive_cadence" in data:
+            try:
+                rt.proactive_cadence = max(0.0, min(1.0, float(data["proactive_cadence"])))
+            except (TypeError, ValueError):
+                pass
+        if "voice" in data:
+            _v = str(data.get("voice") or "").strip()
+            if _v in ("ruslan", "irina", "formant"):
+                rt.voice = _v
+        if "speak_inner_voice" in data:
+            rt.speak_inner_voice = bool(data["speak_inner_voice"])
+        if "speak_thoughts" in data:
+            rt.speak_thoughts = bool(data["speak_thoughts"])
         # Persist чтобы выбор пережил рестарт (env-var still overrides at boot).
         try:
             rt.persist_runtime_config()
@@ -173,6 +192,11 @@ def api_config():
     # mirroring the numeric floor (it used to drift in two static files).
     from process.self_goals import VOICE_ARGUE, VOICE_SPEAK, voice_level
     _lvl = voice_level(float(getattr(rt.substrate, "assertiveness", 0.5)))
+    try:
+        from process import piper_voice
+        _voices = ["formant"] + [v for v in piper_voice.VOICES if piper_voice.available(v)]
+    except Exception:
+        _voices = ["formant"]
     return jsonify({
         "api_url": rt.llm_gateway.config.api_url,
         "api_key_set": bool(rt.llm_gateway.config.api_key),
@@ -189,8 +213,14 @@ def api_config():
         "surface_state_to_llm": bool(getattr(
             rt.substrate, "surface_state_to_llm", False,
         )),
+        "state_channels": dict(getattr(rt.substrate, "state_channels", {}) or {}),
         "learning_mode": bool(getattr(rt, "learning_mode", False)),
         "associativity": float(getattr(rt, "associativity", 0.5)),
+        "proactive_cadence": float(getattr(rt, "proactive_cadence", 0.5)),
+        "voice": str(getattr(rt, "voice", "ruslan")),
+        "voices_available": _voices,
+        "speak_inner_voice": bool(getattr(rt, "speak_inner_voice", False)),
+        "speak_thoughts": bool(getattr(rt, "speak_thoughts", False)),
         "name": str(getattr(rt.substrate, "name", "baddle")),
         "self_concept": str(getattr(rt.substrate, "self_concept", "")),
     })

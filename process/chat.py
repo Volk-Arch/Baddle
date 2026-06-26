@@ -82,29 +82,35 @@ def ingest_text_to_wave(rt: "Runtime", text: str, source: str) -> None:
     sentences = [s for s in sentences if not is_text_polluted(s)]
     if not sentences:
         return
+    # Topological-role co-occ (docs/relational-topology.md) — accumulate word co-occurrence so a node's ROLE
+    # (centre/container/periphery) can be read from the SHAPE of its neighbourhood. This is the analogy
+    # channel ORTHOGONAL to the embedder (which carries domain): папа~солнце isomorphic by topology though
+    # embedding-distant. Birth only here; the recall-side role-match is a later slice. Best-effort.
+    try:
+        from process.role_topology import accumulate_cooc
+        accumulate_cooc(rt, sentences)
+    except Exception:
+        pass
     # Higher-d text phases (TEXT_PHASE_DIM) — pure semantic signature, no body hijack.
     adapter = PhaseTextAdapter(n_phases=TEXT_PHASE_DIM)
     # Felt MOMENT of this message — bound к each snapshot so a later recall carries
     # «когда я это пережил» (V1 episodic). Same stamp the book ingest uses (one helper:
     # chem + valence + state_phases; display fields derive on read via projections.py).
     _felt = rt._felt_context()
-    for sentence in sentences:
-        try:
-            text_phases = adapter.encode(sentence, rt.text_encoder)
-            text_phases = _np.asarray(text_phases, dtype=float) % (2 * _np.pi)
-        except Exception:
-            continue
-        # Phonetic encoding — same sentence через cochlear pathway. Stored as
-        # context field, не сама phase signature (semantic stays primary
-        # address). Future wave_walk can modulate semantic recall by phonetic
-        # similarity (precision weighting). См. feedback_two_pathway_encoding.
-        cochlear_phases: list[float] | None = None
-        try:
-            cochlear = rt._cortical_text_adapter.encode(sentence)
-            cochlear_phases = [float(p) for p in
-                               _np.asarray(cochlear, dtype=float) % (2 * _np.pi)]
-        except Exception:
-            cochlear_phases = None
+    # ONE embedder call for all sentences — not one round-trip each (profiled blocker 2026-06-25).
+    try:
+        all_phases = _np.asarray(adapter.encode_batch(sentences, rt.text_encoder), dtype=float) % (2 * _np.pi)
+    except Exception:
+        return
+    for idx, sentence in enumerate(sentences):
+        text_phases = all_phases[idx]
+        # Phonetic «how it sounded» (cochlear) is DEFERRED. Synthesising pseudo-audio + the 24-band
+        # gammatone+Hilbert filter is ~2s/sentence (profiled 2026-06-26) and runs BEFORE the reply returns
+        # → it would delay the answer. But cochlear is SECONDARY: semantic text_phases is the primary recall
+        # address; cochlear only precision-weights wave_walk + feeds REM replay, both behind
+        # `if cochlear_phases` guards. The substrate «hears its own answer» AFTER speaking it, not before —
+        # efferent copy follows the motor act. Stored None; filled AT REST by _consolidate_pending_cochlear
+        # (autonomic tick), so two-pathway recall + REM still get it, consolidated in quiet. feedback_two_pathway_encoding.
         try:
             rt.tick(1)
         except Exception:
@@ -116,12 +122,44 @@ def ingest_text_to_wave(rt: "Runtime", text: str, source: str) -> None:
                     "text": sentence[:300],
                     "source": source,
                     "kind": "sentence",
-                    "cochlear_phases": cochlear_phases,  # «how it sounded»
+                    "cochlear_phases": None,             # deferred → consolidated at rest
                     **_felt,                             # chem + valence + state_phases
                 },
             )
         except Exception:
             pass
+
+
+def _consolidate_pending_cochlear(rt, limit: int = 3) -> int:
+    """Rest-time consolidation of the DEFERRED phonetic pathway. ingest_text_to_wave stores sentence
+    snapshots with cochlear_phases=None (synth is ~2s/sentence — kept off the reply path; the substrate
+    hears its own answer AFTER speaking it). Called from the autonomic tick AT REST, this fills a few
+    pending snapshots' «how it sounded» from their stored text, so two-pathway recall + REM replay still
+    have it — consolidated in quiet, like real perceptual consolidation. Tri-state on the field: None =
+    pending, [] = tried-but-failed (no retry loop), list = done. Returns how many were filled this call."""
+    import numpy as _np
+    pm = getattr(getattr(rt, "substrate", None), "phase_memory", None)
+    adapter = getattr(rt, "_cortical_text_adapter", None)
+    if pm is None or adapter is None:
+        return 0
+    done = 0
+    for snap in pm._snapshots:
+        if done >= limit:
+            break
+        ctx = snap.context
+        if not ctx or ctx.get("cochlear_phases") is not None or ctx.get("kind") != "sentence":
+            continue                                  # already filled/tried, or not a deferred sentence snap
+        text = str(ctx.get("text", "")).strip()
+        if not text:
+            ctx["cochlear_phases"] = []               # nothing to synth — mark tried
+            continue
+        try:
+            coch = adapter.encode(text)
+            ctx["cochlear_phases"] = [float(p) for p in _np.asarray(coch, dtype=float) % (2 * _np.pi)]
+            done += 1
+        except Exception:
+            ctx["cochlear_phases"] = []               # mark tried (avoid retrying an un-synthesizable text)
+    return done
 
 
 def wave_walk(
@@ -278,6 +316,34 @@ def wave_walk(
         sin_b = (1 - body_blend) * _np.sin(cursor_phases) + body_blend * _np.sin(chosen_phases)
         cursor_phases = _np.arctan2(sin_b, cos_b) % (2 * _np.pi)
 
+    # CAUSAL extension (cross-space ring, step 2): the walk so far traversed FELT/semantic resonance
+    # (phase_memory); now let belief_core carry it ONE causal step — predict the EFFECT of the last
+    # fragment and append it («…и из этого следует…»), so the directed walk crosses into the causal space
+    # too. Silent when the wave has no learned effect. The walk now spans felt + causal, not one space.
+    try:
+        if chain:
+            bc = getattr(rt.substrate, "belief_core", None)
+            last_text = chain[-1].get("text", "")
+            if bc is not None and last_text:
+                _cemb = _np.asarray(rt.text_encoder.encode(last_text), dtype=float)
+                from process.open_question import _load_belief_window
+                _load_belief_window(rt, _cemb)
+                if bc.n_nodes >= 2:
+                    _nxt, _ov = bc.predict(bc._project(_cemb))
+                    if _nxt is not None and float(_ov) > 0.5:
+                        _eff = rt.graph.get_node(int(_nxt))
+                        if (_eff and _eff.text
+                                and not any(c.get("text", "")[:60] == _eff.text[:60] for c in chain)):
+                            chain.append({
+                                "text": _eff.text[:200],
+                                "phases": [],
+                                "similarity": round(float(_ov), 3),
+                                "age_seconds": 0.0,
+                                "source": "causal",
+                            })
+    except Exception:
+        pass
+
     # Side-effect: expose chain snap refs за dialog RPE LTP/LTD next turn.
     rt._last_chain_snap_refs = chain_snap_refs
 
@@ -335,6 +401,24 @@ def _self_estranged(rt: "Runtime") -> bool:
     return sr < float(sa.mean()) - 2.0 * float(sa.std())
 
 
+def _input_settled(retrieved) -> bool:
+    """Did the input find a DIRECT match — a retrieval hit that STANDS OUT over the rest (substrate-relative
+    `adaptive_resonance_threshold`, the same standout test the ladder's step-4 detector uses)? If so, the
+    topology analogy channel (a FALLBACK rung) stays quiet — analogy fires «когда неочевидно», not every turn
+    (Igor 2026-06-25: «люди ищут связи когда неочевидно, не думают о связях каждый шаг»). Too few hits to judge
+    a standout → treat as NOT settled (the analogy may help; role_match self-gates by returning [] when no
+    role-mate exists, so probing a thin retrieval is harmless)."""
+    try:
+        import numpy as _np
+        from core.phase_memory import adaptive_resonance_threshold, _ADAPTIVE_MIN_SAMPLES
+        sims = [float(s) for _, s in (retrieved or [])]
+        if len(sims) <= _ADAPTIVE_MIN_SAMPLES:
+            return False
+        return sims[0] >= adaptive_resonance_threshold(_np.asarray(sims[1:]))
+    except Exception:
+        return False
+
+
 def execute(
     rt: "Runtime",
     text: str,
@@ -360,6 +444,9 @@ def execute(
     """
     from process.chat_session import record_session_turn, session_history
 
+    # Fresh per turn — the gateway fills this with «chat»-mode state observations; clearing here keeps
+    # a wave-only / non-LLM turn from surfacing a previous turn's stale values (Igor 2026-06-18).
+    rt._state_channel_obs = {}
     rt._mark_user_activity()
     rt._mark_origin("user_input")
 
@@ -370,6 +457,15 @@ def execute(
     try:
         _dialog_rpe = rt._compute_dialog_rpe(text)
         rt._apply_dialog_feedback(_dialog_rpe)
+    except Exception:
+        pass
+
+    # An open_question baddle voiced may be ANSWERED by this turn — if it resonates with
+    # the question's topic, discharge that loop (#2). Off-topic → the gap stays open and
+    # will resurface to re-ask (process/open_question).
+    try:
+        from process.open_question import maybe_close_question
+        maybe_close_question(rt, text)
     except Exception:
         pass
 
@@ -391,6 +487,18 @@ def execute(
         text_cortical = rt._cortical_text_adapter.encode(text)
         rt._set_cortical_input_slot(
             *rt.CORTICAL_PHONEMIC_SLOTS, phases=text_cortical,
+        )
+    except Exception:
+        pass
+
+    # Semantic cortical input — text → embedder → PhaseTextAdapter(64) → slot [21, 85). The MEANING
+    # path riding alongside phonemic FORM (two-pathway, todo-32): units carry sense, so cross-time
+    # STDP learns causal MEANING from lived experience, not just form-transitions. Audio has no
+    # semantic feed (a sound isn't text) — it stays form-only, as ears do.
+    try:
+        sem_phases = rt._cortical_semantic_adapter.encode(text, rt.text_encoder)
+        rt._set_cortical_input_slot(
+            *rt.CORTICAL_SEMANTIC_SLOTS, phases=sem_phases,
         )
     except Exception:
         pass
@@ -429,6 +537,74 @@ def execute(
                 "retrieved": retrieved,
                 "min_similarity": 0.4,
             }
+            # Ladder STEP 4 — engaged by FORM, not orphan (docs/relational-topology.md §лестница, Igor 2026-06-23). An input
+            # that didn't settle directly (no standout node in the RAG walk) may still be held by a ROLE-
+            # CLUSTER — the same role played in another domain («вожак в центре стаи» ↔ «ядро в центре атома»,
+            # «солнце в центре системы»). That cluster is bound by Hebb/form, its members embedding-DISTANT,
+            # so the proximity walk (min_sim 0.4) wouldn't pull them — the thought «дотянулась через форму»,
+            # not nearness. Mix the cluster into the LLM context as a structural analogue (floor-sim = the RAG
+            # min_similarity, so a form-engaged node enters at the relevance of a borderline proximity hit and
+            # isn't crowded out by nothing). `_engages_via_role` returns the cluster ONLY when no node stood out
+            # AND the background resonance beats the substrate's own typical — else None (settled / truly
+            # orphan → question, step 5). Appended AFTER the cortex slice (line above) so the analogue reaches
+            # only deliberate S2 reasoning, not the cortical form channel. Probe: ladder_wire_probe.
+            try:
+                from process.open_question import _engages_via_role
+                kin = _engages_via_role(rt, text, emb=query_emb)   # re-use the turn's embedding, no 2nd encode
+                if kin:
+                    seen = {nid for nid, _ in retrieved}
+                    retrieved.extend((n.id, 0.4) for n in kin if n.id not in seen)
+            except Exception:
+                pass
+            # Slice 2 — TOPOLOGICAL role-match (docs/relational-topology.md), the analogy channel ORTHOGONAL
+            # to the embedder. A role-bearing word of the input (папа) → same-role words in OTHER domains
+            # (солнце/столица — role_match's star/degree gap-cut) → their carrier nodes, mixed in as a
+            # structural analogue the embedder CAN'T reach: it carries DOMAIN (папа~мама), topology carries
+            # ROLE (папа~солнце, embedding-far). topology_match_probe: role-mates are embedding-far AND
+            # disjoint from the embedder's picks. Capped at 3 so it punctuates, not floods.
+            try:
+                from process.role_topology import role_match, _tokens
+                # Analogy is a FALLBACK rung (the engagement ladder) — fire slice-2 ONLY when the input did NOT
+                # settle directly (no standout retrieval hit). «Связи ищут когда неочевидно, не каждый шаг»
+                # (Igor 2026-06-25). role_match self-gates (returns [] without a role-mate), so a thin retrieval
+                # is safe; this keeps the channel from analogising every turn over already-grounded input.
+                if not _input_settled(retrieved):
+                    toks = _tokens(text)
+                    mates = set()
+                    for w in toks:
+                        ctx = [t for t in toks if t != w]   # co-present words pick w's active SENSE (polysemy)
+                        mates.update(m for m, _ in role_match(rt, w, k=3, context=ctx))
+                    if mates:
+                        seen = {nid for nid, _ in retrieved}
+                        added = 0
+                        # Inverted-index lookup, not an O(all nodes) scan — F11 «one walk», big-graph ready.
+                        for nid in rt.graph.nodes_with_words(
+                            mates, types=("user_message", "baddle_response", "wave_response"),
+                        ):
+                            if added >= 3:
+                                break
+                            if nid not in seen:
+                                retrieved.append((nid, 0.4))
+                                seen.add(nid)
+                                added += 1
+                # role_kin USE — persisted analogies the drift already found and KEPT as edges (papa↔столица
+                # by role). If a carrier of an input word has a role_kin edge, pull the linked node DIRECTLY —
+                # recall the connection без re-deriving it. Closes the persist→use loop (runtime_affect drift).
+                seen2 = {nid for nid, _ in retrieved}
+                in_words = set(_tokens(text))
+                k_added = 0
+                for a, b in rt.graph.get_edges("role_kin"):
+                    if k_added >= 3:
+                        break
+                    for src, dst in ((a, b), (b, a)):
+                        ns = rt.graph.get_node(src)
+                        if ns and dst not in seen2 and in_words & set(_tokens(getattr(ns, "text", ""))):
+                            retrieved.append((dst, 0.4))
+                            seen2.add(dst)
+                            k_added += 1
+                            break
+            except Exception:
+                pass
     except Exception:
         pass
 

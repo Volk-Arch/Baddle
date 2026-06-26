@@ -65,9 +65,8 @@ Contact: `kriusovia@gmail.com`.
 
 ## 4. Data & Privacy
 
-Baddle runs fully **locally** by default — all user data (graphs,
-state, HRV, goals, profile) is stored in `data/` and `graphs/` on
-your machine. Licensor has no access to this data and no obligation
+Baddle runs fully **locally** by default — all user data (graph,
+state, HRV, goals, profile) is stored in `data/` on your machine. Licensor has no access to this data and no obligation
 to protect it beyond what is documented in [docs/storage.md](docs/storage.md).
 
 If you configure Baddle to use a cloud LLM provider (OpenAI, Anthropic,

@@ -265,8 +265,45 @@
         <!-- Бренд + часы/tick — в hero top-left, как в прототипе (не отдельной
              строкой-шапкой). #state-label обновляется renderState по id. -->
         <div class="beetle-brand">
-          <span class="bb-name">baddle</span>
-          <span id="state-label" class="bb-clock">—</span>
+          <div class="bb-row">
+            <span class="bb-name">baddle</span>
+            <span id="state-label" class="bb-clock">—</span>
+          </div>
+          <!-- Brand-hover «всплывашка» (Igor 2026-06-15): быстрые настройки + быстрые
+               метрики, свёрнутые с хиро. Появляется по наведению на baddle (.beetle-brand).
+               Инлайн-контролы (без вложенных попапов — иначе hover рвётся). -->
+          <div class="brand-pop" id="brand-pop" hidden>
+            <div class="bp-group">
+              <span class="bp-label">кто рядом</span>
+              <div class="presence-seg" id="presence-seg">
+                <button type="button" class="presence-btn is-active" data-presence="here">я</button>
+                <button type="button" class="presence-btn" data-presence="away">никого</button>
+                <button type="button" class="presence-btn" data-presence="other">не я</button>
+              </div>
+            </div>
+            <div class="bp-group">
+              <span class="bp-label">голос</span>
+              <div class="bp-row">
+                <button type="button" class="audio-pop-master" id="audio-cur-master" title="Голос вкл/выкл">🔊</button>
+                <input type="range" min="0" max="100" value="70" class="audio-volume" id="audio-cur-volume" title="Громкость голоса" style="flex:1">
+              </div>
+              <div class="presence-seg">
+                <button type="button" class="presence-btn" data-voice-pick="ruslan">Руслан</button>
+                <button type="button" class="presence-btn" data-voice-pick="irina">Ирина</button>
+                <button type="button" class="presence-btn" data-voice-pick="formant">Форм.</button>
+              </div>
+              <label class="audio-pop-check"><input type="checkbox" id="ch-inner"> внутренний голос</label>
+              <label class="audio-pop-check"><input type="checkbox" id="ch-thoughts"> мысли (скаут / жизнь)</label>
+            </div>
+            <!-- Быстрые метрики — живые читалки, перенесены с хиро. -->
+            <div class="bp-metrics">
+              <div id="header-forecast" class="header-forecast" aria-live="polite" hidden title="прогноз — куда идёт ёмкость"></div>
+              <div id="header-motion" class="header-motion" aria-live="polite" title="движение substrate — последняя смена"></div>
+              <div id="input-tone" class="input-tone" hidden></div>
+              <div id="identity-chip" class="input-tone" hidden></div>
+              <div id="surprise-chip" class="input-tone" hidden></div>
+            </div>
+          </div>
         </div>
         <!-- Голос субстрата (listening) + лог смены состояний — переехали из
              шапки К жуку (чанк 5, Igor). #strip-state-name скрыт CSS: named_state
@@ -276,14 +313,9 @@
             <span id="strip-state-name" class="strip-state-name" title="named_state">—</span>
             <div id="strip-meta" class="strip-meta" title="голос substrate — convergence / recall / posture">◊ listening</div>
           </div>
-          <!-- Прогноз ВЫШЕ «режима» (Igor п.2) — серый, без иконки, общий стиль. -->
-          <div id="header-forecast" class="header-forecast" aria-live="polite" hidden title="прогноз — куда идёт ёмкость"></div>
-          <div id="header-motion" class="header-motion" aria-live="polite" title="движение substrate — последняя смена"></div>
-          <!-- Тоновые чипы печати (Igor: «перенести наверх, значки убрать»):
-               тема складывается / почерк / синхрон-сюрприз — из-под инпута сюда. -->
-          <div id="input-tone" class="input-tone" hidden></div>
-          <div id="identity-chip" class="input-tone" hidden></div>
-          <div id="surprise-chip" class="input-tone" hidden></div>
+          <!-- Внимание (focus-chip) остаётся на хиро — ядро «на чём я сейчас».
+               Прогноз/смены/тон/почерк переехали в brand-pop (наведение на baddle). -->
+          <div id="focus-chip" class="input-tone" hidden title="объект внимания + форма мышления"></div>
         </div>
         <!-- Эмоция (круг Рассела) — справа, крупно. Рисуется тем же
              drawRussellInto, что и Wave-панель (один render-путь), но из
@@ -368,6 +400,13 @@
                тих на холодном субстрате, течёт на прожитом. NE — следствие, не причина. -->
           <div class="bhp-stream"><b id="bp-stream-bar" style="width:0%"></b></div>
           <div class="bhp-row"><span class="k">поток сознания</span><span class="v" id="bp-stream">—</span></div>
+          <!-- форма мысли — мета (вторая когерентность над траекторией R):
+               clarity это мгновение, форма — над окном (ритмично / по кругу / расфокус). -->
+          <div class="bhp-row"><span class="k">форма мысли</span><span class="v" id="bp-form" title="мета — форма мышления над окном: ритмично / по кругу / расфокус / ровно">—</span></div>
+          <!-- всплывшие узнавания — текст воспоминаний, что иначе виден только
+               по hover на светящемся мотыльке (эфемерно). Тот же _recallHistory,
+               что питает вкладку Журнал — здесь его view у героя. -->
+          <div class="bhp-recalls" id="bhp-recalls"></div>
         </div>
       </div>
       <div class="panel-grid">
@@ -384,6 +423,13 @@
           <button id="chat-active-pause" class="chat-active-btn" title="Пауза" hidden>⏸</button>
           <button id="chat-active-next" class="chat-active-btn" title="Следующая" hidden>⏭</button>
           <button id="chat-active-stop" class="chat-active-btn chat-active-btn-stop" title="Стоп — задача закрыта" hidden>⏹</button>
+        </div>
+        <!-- Внутренний голос — поток сознания про ТЕКУЩИЙ фокус (один объект). Под
+             задачами, без фона (сливается с чатом); место зарезервировано + opacity-fade,
+             чтобы не дёргать layout. -->
+        <div id="inner-voice" class="inner-voice full-width">
+          <span class="iv-focus" id="iv-focus"></span>
+          <span class="iv-text" id="iv-text"></span>
         </div>
         <section id="emissions-panel" class="full-width">
           <h2>Substrate говорит
@@ -429,6 +475,9 @@
               </div>
             </span>
             <input id="chat-input" type="text" placeholder="скажи что-нибудь — substrate слушает" autofocus>
+            <button type="button" id="talk-toggle" class="icon-btn talk-btn" title="Говорить голосом — нажми и держи, скажи фразу, отпусти (vosk распознаёт слова)">
+              <span id="talk-icon" class="talk-icon">🗣</span>
+            </button>
             <button type="submit">→</button>
           </form>
           <!-- Тоновые чипы печати (тема складывается / почерк / синхрон) переехали
@@ -1213,6 +1262,7 @@
         </button>
       </div>
 
+
       <!-- Тело · Polar H10 — реальный пульс/HRV → тот же поток, что и симулятор.
            Сердце пользователя влияет на состояние органически: Path A (RR → фаза
            дыхания/сердца → Kuramoto + coherence) + Path B (HRV → posteriors → chem).
@@ -1301,7 +1351,7 @@
           </div>
           <div class="settings-section">
             <div class="header-meta header-meta-inline">
-              <button id="audio-toggle" class="icon-btn audio-btn is-on" title="Substrate говорит на каждый ответ (формантный синтез)">
+              <button id="audio-toggle" class="icon-btn audio-btn is-on" title="Substrate озвучивает ответы вслух (голос — в настройках или 🔊-попапе на хиро)">
                 <span id="audio-icon" class="audio-icon">🔊</span>
               </button>
               <input id="audio-volume" type="range" min="0" max="100" value="70" class="audio-volume" title="Громкость голоса substrate" />
@@ -1313,6 +1363,23 @@
                 <span class="wave-only-icon">🌊</span>
               </button>
             </div>
+            <label style="display:flex;align-items:center;gap:8px;margin-top:14px">Голос
+              <select id="cfg-voice" style="flex:1">
+                <option value="ruslan">Руслан (муж., нейро)</option>
+                <option value="irina">Ирина (жен., нейро)</option>
+                <option value="formant">Формантный (перцептивный)</option>
+              </select>
+            </label>
+            <p class="muted" style="font-size:12px;margin:4px 0 0">каким голосом baddle произносит вслух. Нейро-голоса (Piper) разборчивые и несут просодию состояния. «Формантный» — тот же синтез, что слышит сама улитка: характерный, но менее разборчивый. Высота/темп всегда из состояния субстрата.</p>
+            <label style="display:flex;align-items:center;gap:8px;margin-top:12px">
+              <input id="cfg-speak-inner" type="checkbox" style="margin:0">
+              <span>Озвучивать внутренний голос</span>
+            </label>
+            <label style="display:flex;align-items:center;gap:8px;margin-top:8px">
+              <input id="cfg-speak-thoughts" type="checkbox" style="margin:0">
+              <span>Озвучивать мысли (скаут / жизнь / …)</span>
+            </label>
+            <p class="muted" style="font-size:12px;margin:4px 0 0">проговаривать вслух не только ответы, но и автономные голоса: внутренний монолог и ленту эмиссий (scout / жизнь / pump / briefing…). Не наслаиваются — если что-то уже звучит, новое пропускается. Глушится мастер-кнопкой выше.</p>
           </div>
         </div>
       </div>
@@ -1371,11 +1438,38 @@
               <span id="cfg-assertiveness-val" class="muted">0.5</span>
             </label>
             <p class="muted" style="font-size:12px;margin:4px 0 0">насколько громко baddle подаёт свой голос: молчит → намёк → говорит → спорит. тихо — можно пропустить; громко — «за день не закрыть, вот план».</p>
+            <label style="display:flex;align-items:center;gap:8px;margin-top:12px">Частота проактивности
+              <input id="cfg-proactive-cadence" type="range" min="0" max="1" step="0.05" value="0.5" style="flex:1">
+              <span id="cfg-proactive-cadence-val" class="muted">0.5</span>
+            </label>
+            <p class="muted" style="font-size:12px;margin:4px 0 0">как часто baddle заговаривает сам — приветствие при встрече, «мы застряли», находка. реже ← → чаще (масштабирует паузы между голосами).</p>
             <label style="display:flex;align-items:center;gap:8px;margin-top:12px">
               <input id="cfg-surface-state" type="checkbox" style="margin:0">
               <span>Говорить о своём состоянии</span>
             </label>
             <p class="muted" style="font-size:12px;margin:4px 0 0">когда включено — substrate в каждом ответе LLM проговаривает свою нейрохимию / настроение / усталость. Выключено (по умолчанию) — substrate отвечает на пользователя, состояние тихо влияет на recall и волну, но не становится темой разговора.</p>
+            <div style="margin-top:12px">
+              <span>Состояние → LLM (по каналам)</span>
+              <p class="muted" style="font-size:12px;margin:4px 0 6px"><b>в запрос</b> — канал влияет на ответ LLM · <b>в чат</b> — не уходит в LLM, только показывается в ответе для наблюдения · <b>выкл</b> — не используется. Принцип: состояние влияет через оптику (параметры сэмплинга), а не текстом в промпте.</p>
+              <label style="display:flex;align-items:center;gap:8px;margin-top:6px">
+                <select id="cfg-chan-felt" style="flex:0 0 auto">
+                  <option value="request">в запрос</option><option value="chat">в чат</option><option value="off">выкл</option>
+                </select>
+                <span class="muted" style="font-size:12px">felt_cue — текущая эмоция (текст)</span>
+              </label>
+              <label style="display:flex;align-items:center;gap:8px;margin-top:6px">
+                <select id="cfg-chan-form" style="flex:0 0 auto">
+                  <option value="request">в запрос</option><option value="chat">в чат</option><option value="off">выкл</option>
+                </select>
+                <span class="muted" style="font-size:12px">form_context — форма мышления (текст)</span>
+              </label>
+              <label style="display:flex;align-items:center;gap:8px;margin-top:6px">
+                <select id="cfg-chan-mod" style="flex:0 0 auto">
+                  <option value="request">в запрос</option><option value="chat">в чат</option><option value="off">выкл</option>
+                </select>
+                <span class="muted" style="font-size:12px">substrate_modulation — оптика конуса (параметры)</span>
+              </label>
+            </div>
             <label style="display:flex;align-items:center;gap:8px;margin-top:12px">
               <input id="cfg-learning-mode" type="checkbox" style="margin:0">
               <span>Режим обучения</span>
@@ -1428,6 +1522,7 @@
 <script src="/static/core.js"></script>
 <script src="/static/substrate.js"></script>
 <script src="/static/chat.js"></script>
+<script src="/static/audio-channels.js"></script>
 <script src="/static/avatar.js"></script>
 <script src="/static/beetle.js"></script>
 <script src="/static/wave-strips.js"></script>

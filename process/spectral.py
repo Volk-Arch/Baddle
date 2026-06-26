@@ -93,6 +93,101 @@ def coherence_spectrum(coherence: np.ndarray) -> dict:
     return _band_powers(spectrum, freqs)
 
 
+# thought_form readout thresholds — the FORM the substrate notices in its OWN
+# R-trajectory. Absolute (like the clarity bars), calibrated by probe/dialogue.
+_FORM_STILL_STD = 0.03      # below this, R barely moves — a steady form
+_FORM_RHYTHM_FLOOR = 0.55   # one band carrying > this share = a dominant rhythm
+
+# Metacognition DEPTH — how many samples back the wave compares to itself (the
+# lowest rung of the self-distance ladder). The WINDOW is the «глубина»: a wider lag
+# accumulates more drift, so it catches larger / slower shifts (more to self-reason
+# about); a narrow one flags only abrupt jolts (shallow, cat-like meta). Counted in
+# body ticks, NOT the raw 200 ms tick — adjacent ticks barely decorrelate under
+# denoising, so the «moment» rung looks back ~2 s of dynamics, not one frame.
+_META_DEPTH_TICKS = 10      # ~2 s @ 5 Hz — the body rung of self-comparison
+
+
+def thought_form(coh_history) -> dict:
+    """Second-order coherence — the FORM of thinking, read off the TRAJECTORY of the
+    first-order order parameter R(t), not the content. Metacognition as a coherence
+    OVER the coherence: is the rhythm of thinking steady, looping, or formless?
+
+    Nested + retrospective BY CONSTRUCTION — the input is the recent window
+    (`wave_observer._coh_history`), never the live instant: true simultaneous
+    self-observation is impossible (observer-changes-observed), so the slow read
+    spans a window of the fast (theta-over-gamma in the literature). `clarity`
+    (R×distinctness) is the degenerate INSTANT of this; thought_form reads the SHAPE
+    over time. Composes existing primitives — the R-trajectory's spectral flatness
+    + the divergence-stuck detector + the trajectory's own spread — no new mechanism.
+
+    Returns {movement, regularity, stuck, label}:
+      - movement   — std of R over the window (is the form moving at all),
+      - regularity — spectral concentration of R's rhythm (one band dominates →
+                     steady processing rhythm; flat → formless churn),
+      - stuck      — sustained-low coherence (looping / frozen),
+      - label      — RU readout of the FORM the substrate notices about itself.
+    """
+    arr = np.asarray(coh_history, dtype=float)
+    if arr.ndim != 1 or arr.shape[0] < BODY_MIN_SAMPLES:
+        return {"movement": 0.0, "regularity": 0.0, "stuck": False, "label": "—"}
+    n = arr.shape[0]
+    movement = float(arr.std())
+    # Regularity = spectral PEAKEDNESS of R's trajectory (1 − Wiener flatness):
+    # a dominant rhythm (sin-like) → peaky spectrum → high; white churn → flat → low.
+    # (Band-share was too coarse — 3 wide bands can't tell rhythm from chaos.)
+    d = (arr - arr.mean()) * np.hanning(n)
+    power = (np.abs(np.fft.rfft(d)) ** 2)[1:]   # drop DC bin (offset, not rhythm)
+    if power.sum() < 1e-12:
+        regularity = 0.0
+    else:
+        geo = float(np.exp(np.mean(np.log(power + 1e-12))))
+        regularity = float(max(0.0, min(1.0, 1.0 - geo / (float(power.mean()) + 1e-12))))
+    from core.phase_dynamics import is_divergence_stuck
+    stuck = bool(is_divergence_stuck(list(arr)))
+    if stuck:
+        label = "по кругу"        # looping / frozen — sustained low coherence
+    elif movement < _FORM_STILL_STD:
+        label = "ровно"           # steady — the form barely moves
+    elif regularity > _FORM_RHYTHM_FLOOR:
+        label = "ритмично"        # one dominant rhythm — the form flows steadily
+    else:
+        label = "расфокус"        # flat spectrum — formless churn
+    return {
+        "movement": round(movement, 3),
+        "regularity": round(regularity, 3),
+        "stuck": stuck,
+        "label": label,
+    }
+
+
+def self_distance(buffer, window: int) -> float:
+    """Delayed self-comparison — the wave NOW vs the substrate's OWN wave `window`
+    samples ago: `1 − circular_similarity(latest, latest−window)`.
+
+    `circular_similarity` is the Kuramoto order parameter of the phase DIFFERENCE, so
+    this reads ≈0 when the collective dynamics flowed unchanged (every oscillator
+    advanced TOGETHER — the difference vector stays locked → «ровно течёт») and rises
+    toward 1 when the form diverged from itself across the lag (the oscillators
+    decohered → «что-то сильное произошло»). Self-referential active inference:
+    prediction = the substrate's own wave delayed by W, observation = the wave now.
+
+    `window` IS the DEPTH of metacognition. Buffer-agnostic BY CONSTRUCTION — the SAME
+    readout runs over the body buffer (a moment), the chem trajectory (minutes), or
+    dated episodes (a year): one ladder of self-comparison, the lower rungs reading
+    FORM, the upper rungs reading how far the felt-self has drifted from its past.
+
+    0.0 when the buffer can't look `window` back (cold start) or the shapes mismatch.
+    """
+    if window < 1 or len(buffer) <= window:
+        return 0.0
+    from core.phase_memory import circular_similarity
+    now = np.asarray(buffer[-1], dtype=float)
+    past = np.asarray(buffer[-1 - window], dtype=float)
+    if now.shape != past.shape or now.size == 0:
+        return 0.0
+    return float(1.0 - circular_similarity(now, past))
+
+
 def cortical_spectrum(phases: np.ndarray) -> dict:
     """Spatial FFT over N=64 cortical phase ring.
 

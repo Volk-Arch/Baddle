@@ -350,7 +350,7 @@ function applySky(clock) {
   const emo = document.querySelector('.beetle-emo');
   if (emo && !emo.matches(':hover')) {
     emo.style.filter = `drop-shadow(0 0 15px ${sk.drop})`;
-    emo.style.left = (22 + (hourF / 24) * 48).toFixed(1) + '%';   // slow drift (22–70%, clear of brand & modes)
+    emo.style.left = (4 + (hourF / 24) * 88).toFixed(1) + '%';   // full-width drift (4–92%, passes UNDER the text)
   }
   const g = document.getElementById('moonGrad');
   if (g) { const st = g.querySelectorAll('stop'); if (st[0]) st[0].setAttribute('stop-color', sk.core); if (st[2]) st[2].setAttribute('stop-color', sk.edge); }
@@ -388,8 +388,11 @@ function renderState(s) {
   const ft = s.felt_time;
   const felt = (ft && ft.label && ft.label !== 'ровно')
     ? `${ft.label} ×${ft.ratio} · ` : '';
-  document.getElementById('state-label').textContent =
-    `${clk}${felt}tick ${s.tick}`;
+  // Visible: clock (+ felt-time when dilated). Tick number → hover title (Igor:
+  // «убрать число тиков, по наведению на время»).
+  const _sl = document.getElementById('state-label');
+  _sl.textContent = `${clk}${felt}`.replace(/\s*·\s*$/, '') || '—';
+  _sl.title = `tick ${s.tick}`;
 
   updateAvatarTargets(s);
   updateThreadStatus(s);
@@ -402,6 +405,8 @@ function renderState(s) {
   renderInputTone(s);
   renderIdentity(s);
   renderInputSurprise(s);
+  renderFocus(s);
+  renderInnerVoice(s);
 
   // Audio — substrate's chem axes modulate filter/master, recent events
   // trigger pings. Cortical bank updates separately в loadCortical*.

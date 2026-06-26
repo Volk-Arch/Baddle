@@ -221,6 +221,22 @@ class ActionLog:
             return []
         return list(self._entries)[-limit:][::-1]
 
+    def entry_near(self, target_wall_ts: float) -> "ActionLogEntry | None":
+        """The dated entry whose wall-clock stamp is closest to `target_wall_ts` — «who
+        was I ~then», the addressing the upper rungs of the self-comparison ladder need.
+        Skips unstamped legacy entries (wall_ts 0 — we honestly don't know when they
+        happened). None on an empty / fully-unstamped log; the caller decides whether the
+        nearest match is close enough in time to be meaningful."""
+        best = None
+        best_d = None
+        for e in self._entries:
+            if e.wall_ts <= 0.0:
+                continue
+            d = abs(e.wall_ts - target_wall_ts)
+            if best_d is None or d < best_d:
+                best, best_d = e, d
+        return best
+
     def clear(self) -> None:
         self._entries.clear()
 

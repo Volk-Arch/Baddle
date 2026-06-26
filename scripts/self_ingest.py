@@ -118,8 +118,10 @@ def main() -> None:
             print(f"  ✓ {count} фрагментов за {dt:.0f} s ({count / max(dt, 1e-9):.1f} фр/с)",
                   flush=True)
     finally:
-        if prev_lm is not None:
-            _set_learning_mode(base, prev_lm)
+        # Restore the prior value. If we couldn't read it (server down at start → None), DON'T leave it ON
+        # — default to False so a half-read / interrupted run can't strand the form gate open (the alien
+        # filter would stay bypassed in prod until someone notices). A hard kill still skips this finally.
+        _set_learning_mode(base, prev_lm if prev_lm is not None else False)
     print(f"\nИТОГО: {total} фрагментов из {len(todo)} док(ов) "
           f"за {time.monotonic() - t_all:.0f} s (learning_mode ON)")
 

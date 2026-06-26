@@ -56,7 +56,7 @@ if (audioBtn) {
 
 const micState = {
   stream: null, ctx: null, analyser: null, source: null,
-  timerId: null, vuId: null, running: false,
+  proc: null, vuId: null, running: false,
   voiceMemoryCounter: 0,  // store phase snapshot каждые N POST cycles
 };
 
@@ -72,7 +72,10 @@ async function startMic() {
       audio: { echoCancellation: true, noiseSuppression: true },
     });
     const Ctor = window.AudioContext || window.webkitAudioContext;
-    micState.ctx = new Ctor();
+    // 22050 so the continuous capture is already at the cochlear rate (no resample
+    // seams). Falls back to the device rate if the browser ignores the hint.
+    try { micState.ctx = new Ctor({ sampleRate: 22050 }); }
+    catch (e) { micState.ctx = new Ctor(); }
     micState.source = micState.ctx.createMediaStreamSource(micState.stream);
     micState.analyser = micState.ctx.createAnalyser();
     // 4096 samples ≈ 90ms at 44.1k — enough для 2+ cycles at 80 Hz F0.
@@ -109,23 +112,27 @@ async function startMic() {
       console.warn('WS audio init failed', e);
       micState.ws = null;
     }
+    // Continuous capture — ScriptProcessor delivers EVERY sample in order, no gaps
+    // (the analyser was 100 ms snapshots — кусочки that hurt vosk + the voice portrait).
+    // NOT echo-gated: baddle HEARS its own voice (biological — the brain hears itself,
+    // its inner voice); the BACKEND recognises self (efference copy + voice portrait)
+    // and doesn't react to it, rather than muting the ear.
     let sendCount = 0;
-    micState.timerId = setInterval(() => {
+    micState.proc = micState.ctx.createScriptProcessor(4096, 1, 1);
+    micState.proc.onaudioprocess = (ev) => {
       if (!micState.ws || micState.ws.readyState !== 1) return;
-      micState.analyser.getFloatTimeDomainData(buffer);
-      // Downsample by 2 — same as old POST path (256 floats per chunk)
-      const sampled = new Float32Array(buffer.length / 2);
-      for (let i = 0; i < sampled.length; i++) sampled[i] = buffer[i * 2];
+      const data = ev.inputBuffer.getChannelData(0);   // 4096 @ 22050, contiguous
       try {
-        micState.ws.send(sampled.buffer);
+        micState.ws.send(new Float32Array(data).buffer);
         sendCount++;
-        // Flash button каждые 10 sends (~1s at 10Hz) for visible signal
-        if (sendCount % 10 === 0) {
+        if (sendCount % 5 === 0) {                      // ~1 s at ~5 blocks/s
           btn.classList.add('is-sending');
           setTimeout(() => btn.classList.remove('is-sending'), 180);
         }
       } catch (e) { /* skip frame */ }
-    }, 100);
+    };
+    micState.source.connect(micState.proc);
+    micState.proc.connect(micState.ctx.destination);    // keep the node alive
     micState.running = true;
     icon.textContent = '🎤';
     btn.classList.add('is-on');
@@ -142,7 +149,10 @@ function stopMic() {
   const btn = document.getElementById('mic-toggle');
   const icon = document.getElementById('mic-icon');
   const vuEl = document.getElementById('mic-vu');
-  if (micState.timerId) { clearInterval(micState.timerId); micState.timerId = null; }
+  if (micState.proc) {
+    try { micState.proc.disconnect(); } catch (e) {}
+    micState.proc.onaudioprocess = null; micState.proc = null;
+  }
   if (micState.vuId) { clearInterval(micState.vuId); micState.vuId = null; }
   if (micState.ws) {
     try { micState.ws.close(); } catch (e) {}
@@ -171,6 +181,90 @@ async function toggleMic() {
 
 const micBtn = document.getElementById('mic-toggle');
 if (micBtn) micBtn.addEventListener('click', toggleMic);
+
+// ── Push-to-talk — speak WORDS to baddle (vosk transcribes → grounded reply) ──
+//
+// The mic button (🎙) feeds the substrate raw audio (timbre/resonance, continuous).
+// This (🗣) is a SPOKEN TURN: hold, say a phrase, release → the whole utterance goes
+// to /api/voice/listen, which decodes the words (vosk, the word-teacher), reads the
+// speaker's voice-identity, and replies through the SAME grounded path typed text
+// takes — then the reply is spoken back (Piper). Captures raw PCM via Web Audio so
+// the backend gets a clean utterance (not the downsampled resonance stream).
+const talkState = { ctx: null, stream: null, node: null, src: null, chunks: [], recording: false };
+
+async function startTalk() {
+  if (talkState.recording) return;
+  const btn = document.getElementById('talk-toggle');
+  try {
+    talkState.stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true },
+    });
+    const Ctor = window.AudioContext || window.webkitAudioContext;
+    talkState.ctx = new Ctor();
+    talkState.src = talkState.ctx.createMediaStreamSource(talkState.stream);
+    talkState.node = talkState.ctx.createScriptProcessor(4096, 1, 1);
+    talkState.chunks = [];
+    talkState.node.onaudioprocess = (e) => {
+      talkState.chunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+    };
+    talkState.src.connect(talkState.node);
+    talkState.node.connect(talkState.ctx.destination);
+    talkState.recording = true;
+    if (btn) { btn.classList.add('is-recording'); btn.title = 'Слушаю… отпусти, когда скажешь'; }
+  } catch (e) {
+    if (btn) { btn.classList.add('is-error'); btn.title = 'Ошибка микрофона: ' + e.message; }
+    console.error('talk start failed', e);
+  }
+}
+
+async function stopTalk() {
+  if (!talkState.recording) return;
+  talkState.recording = false;
+  const btn = document.getElementById('talk-toggle');
+  const sr = talkState.ctx ? talkState.ctx.sampleRate : 48000;
+  try { talkState.node && talkState.node.disconnect(); } catch (e) {}
+  try { talkState.src && talkState.src.disconnect(); } catch (e) {}
+  try { talkState.stream && talkState.stream.getTracks().forEach(t => t.stop()); } catch (e) {}
+  try { talkState.ctx && talkState.ctx.close(); } catch (e) {}
+  if (btn) { btn.classList.remove('is-recording'); btn.title = 'Говорить с baddle — нажми и держи, скажи фразу, отпусти'; }
+  // Assemble the captured PCM.
+  const len = talkState.chunks.reduce((a, c) => a + c.length, 0);
+  talkState.chunks = (() => { const all = talkState.chunks; return all; })();
+  if (len < sr * 0.25) { talkState.chunks = []; return; }   // too short — a click, not speech
+  const buf = new Float32Array(len);
+  let off = 0;
+  for (const c of talkState.chunks) { buf.set(c, off); off += c.length; }
+  talkState.chunks = [];
+  if (btn) btn.classList.add('is-thinking');
+  try {
+    const r = await fetch('/api/voice/listen', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ waveform: Array.from(buf), sr }),
+    });
+    const d = await r.json();
+    if (d && d.reply) {
+      _markUserActivity();
+      if (typeof loadChatThread === 'function') loadChatThread();
+      if (typeof playSubstrateVoice === 'function') playSubstrateVoice(d.reply);
+    } else if (d && d.heard === '') {
+      // Heard a voice but not the words — surface the honest «звук без слов».
+      try { triggerMemoryGhost('🗣 звук без слов'); } catch (e) {}
+    }
+  } catch (e) {
+    console.error('talk send failed', e);
+  } finally {
+    if (btn) btn.classList.remove('is-thinking');
+  }
+}
+
+const talkBtn = document.getElementById('talk-toggle');
+if (talkBtn) {
+  // Press-and-hold (mouse + touch). Release anywhere ends the turn.
+  talkBtn.addEventListener('mousedown', (e) => { e.preventDefault(); startTalk(); });
+  document.addEventListener('mouseup', () => { if (talkState.recording) stopTalk(); });
+  talkBtn.addEventListener('touchstart', (e) => { e.preventDefault(); startTalk(); }, { passive: false });
+  talkBtn.addEventListener('touchend', (e) => { e.preventDefault(); stopTalk(); }, { passive: false });
+}
 
 // ── SSE event bus — substrate pushes events instead of UI polling ─────
 // Backend emits: wave_event (focus/dissonance/recall), intervention
@@ -315,6 +409,27 @@ eventBus.on('heard_familiar_sound', (evt) => {
   try {
     _threadActivity.lastSpontaneous = Date.now();
     _threadActivity.lastSpontaneousText = 'звучит знакомо…';
+  } catch (e) { /* thread strip not ready */ }
+});
+
+// Recognised the SPEAKER by voice — «whose voice is this?» (core/voice_identity).
+// свой = the habitual person's voice, чужой = a stranger. Surface like a familiar
+// sound: an avatar ghost + a listening line. Only fires on свой/чужой (not warm-up).
+eventBus.on('voice_identity', (evt) => {
+  if (!evt) return;
+  const prox = typeof evt.proximity === 'number' ? Math.round(evt.proximity * 100) : null;
+  let label, line;
+  if (evt.familiar) {
+    label = prox != null ? `🎙 свой голос · ${prox}%` : '🎙 свой голос';
+    line = 'узнаю твой голос…';
+  } else if (evt.stranger) {
+    label = '🎙 незнакомый голос';
+    line = 'чей-то чужой голос…';
+  } else { return; }
+  try { triggerMemoryGhost(label); } catch (e) { /* avatar not ready */ }
+  try {
+    _threadActivity.lastSpontaneous = Date.now();
+    _threadActivity.lastSpontaneousText = line;
   } catch (e) { /* thread strip not ready */ }
 });
 

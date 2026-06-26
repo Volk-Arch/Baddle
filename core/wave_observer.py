@@ -40,23 +40,27 @@ ENCODE_SIM_BAR: float = 0.93
 class WaveObserver:
     """Tracks coherence trajectory + phase memory; emits events.
 
-    - dissonance: coherence drop > threshold over window
-    - focus: coherence sustained > threshold for N ticks
+    - dissonance: coherence COLLAPSES a substrate-relative amount below its own recent mean
+    - focus: coherence HOLDS a substrate-relative amount above its own recent mean for N ticks
     - recall: current phase pattern matches past snapshot (min_age gate)
+
+    focus/dissonance run over `coherence_phases` (the cortical field — «has a thought settled»),
+    substrate-RELATIVE to that field's own recent baseline (mean ± kσ), never a magic floor — see
+    observe().
     """
 
     def __init__(
         self,
-        dissonance_drop_threshold: float = 0.3,
-        focus_threshold: float = 0.85,
-        focus_persist_count: int = 5,
+        dissonance_k: float = 1.5,
+        focus_k: float = 1.0,
+        focus_persist_count: int = 3,
         window_size: int = 10,
         memory: PhaseMemory | None = None,
         recall_min_age_seconds: float = 60.0,
         record_to_memory: bool = True,
     ):
-        self.dissonance_drop_threshold = dissonance_drop_threshold
-        self.focus_threshold = focus_threshold
+        self.dissonance_k = dissonance_k       # dissonance = coh drops kσ below its own mean
+        self.focus_k = focus_k                 # focus = coh holds kσ above its own mean
         self.focus_persist_count = focus_persist_count
         self.window_size = window_size
         self.memory = memory
@@ -74,34 +78,47 @@ class WaveObserver:
         ts: float,
         ctx: dict | None = None,
         ach: float | None = None,
+        coherence_phases: np.ndarray | None = None,
     ) -> list[WaveEvent]:
-        """Compute coherence; emit events on threshold crossings + memory match."""
-        coh = kuramoto_order_parameter(phases)
+        """Compute coherence; emit events on threshold crossings + memory match.
+
+        `phases` is the FULL signature (body + timewaves) — used for the time-addressed
+        recall + snapshot (the slow clocks ARE the address). `coherence_phases`, when given, is
+        what focus/dissonance coherence is computed over: the CORTICAL field (the 64-unit semantic
+        resonator — «has a thought settled»). Two reasons it's separate: (1) body+timewaves is a
+        noisy physiological rhythm (different-period clocks, always scattered) — the wrong wave for
+        a COGNITIVE focus, and it buried focus live (0/150); (2) the cortical field is steadier
+        (probe two_focuses) and IS the «thought» signal. Falls back to `phases` when not given
+        (isolated tests)."""
+        coh = kuramoto_order_parameter(
+            phases if coherence_phases is None else coherence_phases)
         events: list[WaveEvent] = []
 
-        # Dissonance — coherence drop over window
+        # Focus / dissonance are SUBSTRATE-RELATIVE — a peak / collapse of coherence vs the
+        # substrate's OWN recent baseline (mean ± kσ over the window), not a magic floor. The
+        # cortical field sits at its own operating point (mean ≈ 0.55, never near an absolute
+        # 0.85); what marks a thought SETTLING (focus) or DISSOLVING (dissonance) is coherence
+        # standing out from THAT baseline. Per memory `substrate_relative_threshold`.
         if len(self._coh_history) >= self.window_size:
-            coh_prev = self._coh_history[-self.window_size]
-            if coh - coh_prev < -self.dissonance_drop_threshold:
-                events.append(WaveEvent(
-                    kind="dissonance",
-                    ts=ts,
-                    coherence=coh,
-                    context={"drop": coh - coh_prev, **(ctx or {})},
-                ))
-
-        # Focus — sustained high coherence
-        if coh > self.focus_threshold:
-            self._consecutive_focus += 1
-            if self._consecutive_focus == self.focus_persist_count:
-                events.append(WaveEvent(
-                    kind="focus",
-                    ts=ts,
-                    coherence=coh,
-                    context=ctx or {},
-                ))
-        else:
-            self._consecutive_focus = 0
+            arr = np.asarray(self._coh_history[-2 * self.window_size:], dtype=float)
+            m = float(arr.mean())
+            s = float(arr.std())
+            if s > 1e-6:
+                # Dissonance — coherence collapses kσ below its own recent mean
+                if coh < m - self.dissonance_k * s:
+                    events.append(WaveEvent(
+                        kind="dissonance", ts=ts, coherence=coh,
+                        context={"drop": coh - m, **(ctx or {})}))
+                # Focus — coherence HOLDS kσ above its own recent mean for N ticks
+                if coh > m + self.focus_k * s:
+                    self._consecutive_focus += 1
+                    if self._consecutive_focus == self.focus_persist_count:
+                        events.append(WaveEvent(
+                            kind="focus", ts=ts, coherence=coh, context=ctx or {}))
+                else:
+                    self._consecutive_focus = 0
+            else:
+                self._consecutive_focus = 0
 
         # Recall — query PhaseMemory ДО recording (avoid self-match).
         # Adaptive substrate-relative cutoff inside retrieve.
@@ -151,8 +168,8 @@ class WaveObserver:
 
     def to_dict(self) -> dict:
         return {
-            "dissonance_drop_threshold": self.dissonance_drop_threshold,
-            "focus_threshold": self.focus_threshold,
+            "dissonance_k": self.dissonance_k,
+            "focus_k": self.focus_k,
             "focus_persist_count": self.focus_persist_count,
             "window_size": self.window_size,
             "recall_min_age_seconds": self.recall_min_age_seconds,
@@ -174,9 +191,9 @@ class WaveObserver:
         `project_wave_persistence_violation_20260515`.
         """
         instance = cls(
-            dissonance_drop_threshold=float(d.get("dissonance_drop_threshold", 0.3)),
-            focus_threshold=float(d.get("focus_threshold", 0.85)),
-            focus_persist_count=int(d.get("focus_persist_count", 5)),
+            dissonance_k=float(d.get("dissonance_k", 1.5)),
+            focus_k=float(d.get("focus_k", 1.0)),
+            focus_persist_count=int(d.get("focus_persist_count", 3)),
             window_size=int(d.get("window_size", 10)),
             memory=memory,
             recall_min_age_seconds=float(d.get("recall_min_age_seconds", 60.0)),

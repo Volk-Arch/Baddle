@@ -61,15 +61,23 @@ class PersistenceMixin:
             "last_user_activity_ts": float(self._last_user_activity_ts),
             "hrv_surprise_tracker": self.hrv_surprise_tracker.to_dict(),
             "char_encoder": self.char_encoder.to_dict(),
-            # Identity profiles — the known «hands» survive a restart so recognition
-            # isn't relearned from scratch each boot. Centroids → plain lists.
+            # Directed word co-occ — the topological role carrier (process/role_topology.py),
+            # so a node's role keeps maturing across sessions. Only out-edges persist; the
+            # in-edge mirror is rebuilt as the transpose on load (one source of truth).
+            "word_cooc": getattr(self, "_word_cooc", {}),
+            # Identity profiles — the known people (hand ⊕ voice) survive a restart so
+            # recognition isn't relearned from scratch each boot. Centroids → plain
+            # lists; both modalities optional (a voice-only person has no text «sig»).
             "identity": {
                 "profiles": [
-                    {"sig": [float(x) for x in p["sig"]], "n": int(p["n"])}
+                    {k: ([float(x) for x in v] if k in ("sig", "voice_sig")
+                          else (int(v) if k == "n" else float(v)))
+                     for k, v in p.items() if k in ("sig", "n", "voice_sig", "voice_n")}
                     for p in self._identity_profiles
                 ],
                 "active": self._active_profile,
                 "unfamiliarity": float(self._identity_unfamiliarity),
+                "voice_unfamiliarity": float(getattr(self, "_voice_unfamiliarity", 0.0)),
             },
             "loop": {
                 "ts": float(self.loop.ts),
@@ -149,6 +157,8 @@ class PersistenceMixin:
         # Restore graph nodes/edges into existing instance
         self.graph.nodes = new_graph.nodes
         self.graph.edges = new_graph.edges
+        # Reuse the index from_dict already built for these same node objects (no rebuild).
+        self.graph._word_index = new_graph._word_index
         # Action log — no external refs, safe to reassign. Older bundles
         # без the key load с an empty log (forward-compatible default).
         self.action_log = ActionLog.from_dict(data.get("action_log", {}))
@@ -178,15 +188,32 @@ class PersistenceMixin:
         char_enc_data = data.get("char_encoder")
         if char_enc_data:
             self.char_encoder = CharEncoder.from_dict(char_enc_data)
+        # Directed word co-occ — rebuild the role carrier + its in-edge mirror. Old
+        # bundles without the key → empty store (forward-compatible, like above).
+        from process.role_topology import load_cooc
+        load_cooc(self, data.get("word_cooc", {}))
         # Identity profiles — known «hands» (forward-compatible: old bundles → empty,
         # recognition re-learns from use). Centroids back to arrays.
         import numpy as _np_id
         idn = data.get("identity") or {}
+        def _load_profile(p):
+            d = {}
+            if p.get("sig"):
+                d["sig"] = _np_id.asarray(p["sig"], dtype=float)
+                d["n"] = int(p.get("n", 1))
+            if p.get("voice_sig"):
+                d["voice_sig"] = _np_id.asarray(p["voice_sig"], dtype=float)
+                d["voice_n"] = float(p.get("voice_n", 1))
+            return d
         self._identity_profiles = [
-            {"sig": _np_id.asarray(p["sig"], dtype=float), "n": int(p.get("n", 1))}
-            for p in (idn.get("profiles") or []) if p.get("sig")
+            _load_profile(p) for p in (idn.get("profiles") or [])
+            if p.get("sig") or p.get("voice_sig")
         ]
         self._active_profile = idn.get("active")
+        try:
+            self._voice_unfamiliarity = float(idn.get("voice_unfamiliarity") or 0.0)
+        except (TypeError, ValueError):
+            self._voice_unfamiliarity = 0.0
         try:
             self._identity_unfamiliarity = float(idn.get("unfamiliarity") or 0.0)
         except (TypeError, ValueError):
@@ -244,6 +271,9 @@ class PersistenceMixin:
         self.graph = ActionGraph()
         self.graph.phase_stamper = self._stamp_substrate_context
         self.graph.embedder = self._embed_node_text
+        # Directed word co-occ — a learned role carrier; «start over» clears it too.
+        self._word_cooc = {}
+        self._word_cooc_in = {}
         self.action_log = ActionLog()
         self.category_calibration = CategoryCalibration()
         self.category_readiness = CategoryReadiness()
@@ -363,6 +393,10 @@ class PersistenceMixin:
             },
             "learning_mode": bool(self.learning_mode),
             "associativity": float(getattr(self, "associativity", 0.5)),
+            "proactive_cadence": float(getattr(self, "proactive_cadence", 0.5)),
+            "voice": str(getattr(self, "voice", "ruslan")),
+            "speak_inner_voice": bool(getattr(self, "speak_inner_voice", False)),
+            "speak_thoughts": bool(getattr(self, "speak_thoughts", False)),
         }
 
     def persist_runtime_config(self) -> bool:
@@ -431,5 +465,21 @@ class PersistenceMixin:
                 self.associativity = max(0.0, min(1.0, float(cfg["associativity"])))
             except (TypeError, ValueError):
                 pass
+
+        if "proactive_cadence" in cfg:
+            try:
+                self.proactive_cadence = max(0.0, min(1.0, float(cfg["proactive_cadence"])))
+            except (TypeError, ValueError):
+                pass
+
+        if "voice" in cfg:
+            _v = str(cfg["voice"]).strip()
+            if _v:
+                self.voice = _v
+
+        if "speak_inner_voice" in cfg:
+            self.speak_inner_voice = bool(cfg["speak_inner_voice"])
+        if "speak_thoughts" in cfg:
+            self.speak_thoughts = bool(cfg["speak_thoughts"])
 
 

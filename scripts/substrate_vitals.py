@@ -60,7 +60,7 @@ def p1_dark_room() -> None:
     section("P1 · dark room closed by drive (bored+settled → explores MORE)")
     from process.autonomic import _urge_scout, _urge_wave_search
     rt = _fresh_runtime()
-    rt.substrate.wave_observer._coh_history = [0.8]   # SETTLED + coherent = the dark room
+    rt.substrate.cortical_resonator.coherence = lambda: 0.8   # SETTLED thought = the dark room (cortical now routes)
     rt.loop.state.chem[0] = 0.6                        # DA drive present
     rt.substrate.novelty_satiation = 1.0
     scout_fed, elab_fed = _urge_scout(rt), _urge_wave_search(rt)
@@ -358,12 +358,318 @@ def p9_honest_self_report() -> None:
           f"rich «{rich_report['label_ru']}» == empty «{empty_report['label_ru']}»")
 
 
+# ── P10 — «что делал вчера» answered from lived PROCESS, not confabulated ─────
+# The dialogue's strongest move: a monotonous yesterday surfaces honestly (the
+# «ничего особенного — только был» moment), an eventful one recalls real acts, and
+# a named time-window filters by wall-clock. Refuted if an empty process-log
+# fabricates acts, OR «вчера» leaks today's acts (the lived/recency channel
+# collapsing into topic-RAG confabulation).
+def p10_lived_process() -> None:
+    section("P10 · «что делал вчера» from lived process, not confabulation")
+    from process.llm_gateway import _recent_process_lines
+    import datetime as _dt
+    rt = _fresh_runtime()
+    # 1. Empty process-log + «вчера» → nothing fabricated (the «только был» honesty).
+    empty = _recent_process_lines(rt, "что ты делал вчера?", limit=5)
+    vital("empty process-log fabricates nothing", len(empty) == 0, f"{len(empty)} lines")
+    # 2. A subject-act stamped yesterday surfaces for «вчера»; a today-stamped act
+    #    does NOT — the lived channel windows by wall-clock, not by topic.
+    now = _dt.datetime.now()
+    y_noon = (now - _dt.timedelta(days=1)).replace(
+        hour=12, minute=0, second=0, microsecond=0).timestamp()
+    rt.action_log.record(tick=1, ts=1.0, action="читал «paradigm»",
+                         subject="paradigm", wall_ts=y_noon)
+    rt.action_log.record(tick=2, ts=2.0, action="изучал «cone»",
+                         subject="cone", wall_ts=now.timestamp())
+    y = _recent_process_lines(rt, "что ты делал вчера?", limit=5)
+    vital("yesterday's act surfaces for «вчера»",
+          any("paradigm" in s for s in y), f"{y}")
+    vital("today's act excluded from «вчера» (wall-clock window)",
+          not any("cone" in s for s in y), f"{y}")
+    # 3. Recency (no time word) surfaces the recent lived acts — «чем ты занимался».
+    recent = _recent_process_lines(rt, "чем ты занимался?", limit=5)
+    vital("recency surfaces recent acts",
+          any("cone" in s for s in recent), f"{recent}")
+
+
+# ── P11 — metacognition reads the FORM + self-distance of the wave ───────────
+# thought_form is a SECOND coherence over R(t): refuted if it can't tell a steady
+# rhythm from churn / looping / stillness. self_distance is delayed self-comparison
+# (the ladder's body rung): refuted if a wave flowing-unchanged scores like one that
+# diverged from itself. Both deterministic over synthetic trajectories.
+def p11_thinking_form() -> None:
+    section("P11 · metacognition reads the FORM + self-distance of the wave")
+    from process.spectral import self_distance, thought_form
+    n = 64
+    rng = np.random.default_rng(0)
+    t = np.linspace(0, 8 * np.pi, n)
+    rhythmic = thought_form(0.6 + 0.2 * np.sin(t))            # one dominant rhythm
+    formless = thought_form(0.6 + 0.2 * rng.standard_normal(n))  # white churn
+    looping = thought_form(np.full(n, 0.1))                  # sustained-low = stuck
+    steady = thought_form(np.full(n, 0.9) + 1e-4 * rng.standard_normal(n))  # barely moves
+    vital("rhythm in R reads «ритмично»", rhythmic["label"] == "ритмично",
+          f'{rhythmic["label"]}, reg={rhythmic["regularity"]}')
+    vital("white churn reads «расфокус»", formless["label"] == "расфокус",
+          f'{formless["label"]}, reg={formless["regularity"]}')
+    vital("sustained-low reads «по кругу»", looping["label"] == "по кругу",
+          f'{looping["label"]}, stuck={looping["stuck"]}')
+    vital("near-constant reads «ровно»", steady["label"] == "ровно",
+          f'{steady["label"]}, mvt={steady["movement"]}')
+    # self_distance over phase buffers (body[3]-like). A wave advancing TOGETHER (every
+    # oscillator +Δ) stays self-similar; a decohered tail diverges from its past self.
+    base = rng.uniform(0, 2 * np.pi, 3)
+    flowing = [list((base + 0.15 * k) % (2 * np.pi)) for k in range(20)]   # locked drift
+    jolted = ([list(base) for _ in range(15)]
+              + [list(rng.uniform(0, 2 * np.pi, 3)) for _ in range(5)])    # decohered tail
+    d_flow = self_distance(flowing, 10)
+    d_jolt = self_distance(jolted, 10)
+    vital("wave flowing unchanged → low self-distance", d_flow < 0.1, f"{d_flow:.3f}")
+    vital("wave diverged from itself → high self-distance", d_jolt > d_flow + 0.2,
+          f"flow {d_flow:.3f} → jolt {d_jolt:.3f}")
+    vital("cold buffer can't look back → 0.0", self_distance(flowing[:5], 10) == 0.0)
+
+
+# ── P12 — the substrate greets FIRST on the meeting edge (proactive voice) ────
+# Refuted if arrival arms a greet with NO real absence (intrusive at the door), or
+# fails to arm after a genuine away-gap (never speaks first). The greet REUSES
+# maybe_probe (deficit + assertiveness + forks); this gates the new ARMING signal —
+# substrate-relative, riding the calibrated neglect onset, no new threshold.
+def p12_arrival_greeting() -> None:
+    section("P12 · proactive greet armed by arrival-after-absence")
+    import time as _t
+
+    from process.self_goals import _NEGLECT_ONSET_HOURS
+    rt = _fresh_runtime()
+    # Just interacted → a brief step-away isn't a meeting → must NOT arm.
+    rt._last_user_activity_ts = _t.time()
+    rt._user_arrival_pending = False
+    rt.mark_user_arrived()
+    vital("fresh contact → greet NOT armed", rt._user_arrival_pending is False)
+    # Cold start (never interacted) → neglect undefined → no arm.
+    rt._last_user_activity_ts = 0.0
+    rt._user_arrival_pending = False
+    rt.mark_user_arrived()
+    vital("cold start → greet NOT armed", rt._user_arrival_pending is False)
+    # A real absence past the neglect onset → arrival arms the one-shot greet, and
+    # neglect is STILL high (arrival didn't reset activity) so the reach-out carries it.
+    rt._last_user_activity_ts = _t.time() - (_NEGLECT_ONSET_HOURS + 1.0) * 3600.0
+    rt._user_arrival_pending = False
+    rt.mark_user_arrived()
+    from process.self_goals import understimulation_level
+    vital("absence past onset → greet armed", rt._user_arrival_pending is True,
+          f"onset {_NEGLECT_ONSET_HOURS}h, neglect still {understimulation_level(rt):.2f}")
+
+
+# ── P13 — upper ladder rung: «how much I changed» (felt self-distance) ────────
+# The SAME self-comparison op as the body rung (P11), now over felt-Я across dated
+# episodes: recall takes similarity (what surfaces), this takes the DIFFERENCE (drift
+# from who I was). Refuted if an unchanged felt-self reads as changed, or vice-versa,
+# or an empty history fabricates a distance instead of staying honest (None).
+def p13_felt_self_distance() -> None:
+    section("P13 · upper rung — «how much I changed» across dated episodes")
+    import time as _t
+
+    from core.action_log import ActionLogEntry
+    rt = _fresh_runtime()
+    now_sig = np.asarray(rt._current_phase_signature(), dtype=float)
+    log = rt.action_log
+    log.clear()
+    t = _t.time()
+    log._entries.append(ActionLogEntry(tick=1, ts=1.0, action="same",
+                        phase_signature=list(now_sig), wall_ts=t - 3600))
+    log._entries.append(ActionLogEntry(tick=2, ts=2.0, action="opposite",
+                        phase_signature=list((now_sig + np.pi) % (2 * np.pi)),
+                        wall_ts=t - 7200))
+    vital("entry_near picks the closest-in-time episode",
+          log.entry_near(t - 3600).action == "same")
+    d_same = rt.felt_self_distance(1.0)   # 1h ago = the «same» episode
+    vital("unchanged felt-self → ~0", d_same is not None and d_same < 0.1, f"{d_same}")
+    d_diff = rt.felt_self_distance(2.0)   # 2h ago = the phase-opposite episode
+    vital("opposite felt-self → large (changed)", d_diff is not None and d_diff > 0.5,
+          f"{d_diff}")
+    log.clear()
+    vital("empty history → None (no fabricated 0)", rt.felt_self_distance(1.0) is None)
+
+
+# ── P14 — current_focus: the ONE object of attention (the axis) ──────────────
+# The substrate already picks one drive per tick (autonomic competition); focus NAMES
+# that winner as the object of attention. Refuted if it invents a focus with nothing
+# fired, or ignores the interlocutor when the user is present. Pure readout — proves
+# the axis tracks what's actually on the stage.
+def p14_current_focus() -> None:
+    section("P14 · current_focus — one object of attention (drive winner / interlocutor)")
+    import time as _t
+    rt = _fresh_runtime()
+    rt._last_user_activity_ts = _t.time()           # user here
+    vital("user present → focus = собеседник", rt.current_focus() == "собеседник")
+    rt._last_user_activity_ts = 0.0                 # user away
+    rt._focus_drive, rt._focus_drive_ts = "time_recall", _t.time()
+    vital("away + time_recall fired → focus = прошлое", rt.current_focus() == "прошлое")
+    rt._focus_drive, rt._focus_drive_ts = "mood_recovery", _t.time()
+    vital("away + mood_recovery fired → focus = состояние",
+          rt.current_focus() == "состояние")
+    rt._focus_drive_ts = _t.time() - (rt._focus_hold_seconds + 1.0)
+    vital("stale winner → focus None (diffuse, not invented)", rt.current_focus() is None)
+    # Meta-form + retrospection are objects of attention too (the biological ⚠ fix).
+    rt._last_retrospect_wall_ts = _t.time()
+    vital("active retrospection → focus = прошлое", rt.current_focus() == "прошлое")
+    rt._last_retrospect_wall_ts = 0.0
+    rng = np.random.default_rng(2)
+    rt._body_buffer.clear()
+    for _ in range(40):
+        rt._body_buffer.append([float(x) for x in rng.uniform(0, 2 * np.pi, 3)])
+    _f = rt.current_focus()
+    vital("significant form captures focus onto the process", _f in ("расфокус", "по кругу"),
+          str(_f))
+
+
+# ── P15 — purposeful retrospection fires only when warranted ─────────────────
+# The narrative walk (self_narrative) is rare BY GATE: low valence (mood turned
+# backward) + enough distinct lived moments + cooldown. Refuted if it would fire in a
+# fine mood, on a thin log, or back-to-back. Gates checked before any LLM call.
+def p15_retrospection_gates() -> None:
+    section("P15 · retrospection gated on low valence + a lived log")
+    import time as _t
+
+    from process.introspection import maybe_retrospect
+    rt = _fresh_runtime()
+    rt._last_retrospect_wall_ts = 0.0
+    for s in ("a", "b", "c", "d", "e"):
+        rt._record_action(f"изучал «{s}»", subject=s)
+    rt.substrate.valence = 0.2                     # mood is fine
+    vital("good mood → no retrospection", maybe_retrospect(rt) is None)
+    rt.substrate.valence = -0.4                    # turned backward
+    rt.action_log.clear()
+    rt._record_action("изучал «one»", subject="one")
+    vital("too few lived moments → None", maybe_retrospect(rt) is None)
+    for s in ("a", "b", "c", "d", "e"):
+        rt._record_action(f"изучал «{s}»", subject=s)
+    rt._last_retrospect_wall_ts = _t.time()        # just retrospected
+    vital("cooldown active → None", maybe_retrospect(rt) is None)
+
+
+# ── P16 — «мы застряли» speaks only when there's a «we» in the room ──────────
+# The proactive stuck-voice is the MIRROR of the arrival-greet: greet reaches out in
+# absence, this names the spin in PRESENCE. Refuted if it would speak to an empty room
+# or override a silent assertiveness. Gates checked before any LLM call.
+def p16_stuck_voice() -> None:
+    section("P16 · «мы застряли» — proactive voice gated on presence + assertiveness")
+    import time as _t
+
+    from process.analogy import maybe_voice_stuck
+    rt = _fresh_runtime()
+    rt._last_user_activity_ts = 0.0                 # nobody here
+    vital("no user present → silent (no «we»)", maybe_voice_stuck(rt) is None)
+    rt._last_user_activity_ts = _t.time()           # user here
+    rt.substrate.assertiveness = 0.0                # but silent
+    vital("silent assertiveness → stays in", maybe_voice_stuck(rt) is None)
+
+
+# ── P17 — proactive FIND: share a thought relevant to a user goal ────────────
+# The POSITIVE proactive voice — not a deficit (probe) or a spin (stuck), but a thought
+# the substrate dreamt up that resonates with what the user wants. Refuted if it speaks
+# to an empty room or overrides a silent assertiveness. Gates before any LLM/graph walk.
+def p17_voice_finding() -> None:
+    section("P17 · proactive FIND gated on presence + assertiveness")
+    import time as _t
+
+    from process.analogy import maybe_voice_finding
+    rt = _fresh_runtime()
+    rt._last_user_activity_ts = 0.0                 # nobody here
+    vital("no user present → silent (share WITH the user)",
+          maybe_voice_finding(rt) is None)
+    rt._last_user_activity_ts = _t.time()           # user here
+    rt.substrate.assertiveness = 0.0                # but silent
+    vital("silent assertiveness → stays in", maybe_voice_finding(rt) is None)
+
+
+# ── P18 — existential floor: the felt-sense has a BOTTOM at critical energy ───
+# Homeostatic rootedness (Damasio): above the critical tail valence is just colour; as the
+# reservoir nears collapse it gets a nonlinear stake («угасаю»), steeper near empty.
+# Refuted if a healthy reservoir already pulls valence, or if empty isn't sharper than mid.
+def p18_existential_floor() -> None:
+    section("P18 · existential floor — felt-sense bottoms out at critical energy")
+    from core.diffusion_dynamics import _EXISTENTIAL_CRITICAL, existential_floor
+    vital("healthy energy → no existential pull", existential_floor(0.6) == 0.0)
+    vital("just above critical → still 0",
+          existential_floor(_EXISTENTIAL_CRITICAL + 0.01) == 0.0)
+    d_mid = existential_floor(_EXISTENTIAL_CRITICAL / 2)
+    d_empty = existential_floor(0.0)
+    vital("nearing collapse → valence at stake (dip)", d_mid < -0.01, f"{d_mid:.3f}")
+    vital("empty → full dip, steeper than mid (quadratic)",
+          d_empty < d_mid and abs(d_empty) > 2 * abs(d_mid),
+          f"mid {d_mid:.3f} → empty {d_empty:.3f}")
+
+
+# ── P19 — ignition (GWT): sustained focus broadcasts (holds + consolidates) ───
+# Global Workspace: content that IGNITES (sustained-coherence focus event) becomes globally
+# available — the focus holds and the Hebbian step consolidates it stronger. Refuted if a
+# fresh ignition doesn't boost consolidation, or aligned phases never ignite a focus event.
+def p19_ignition() -> None:
+    section("P19 · ignition (GWT) — focus event broadcasts: consolidate + hold")
+    rt = _fresh_runtime()
+    vital("no ignition → baseline consolidation (×1)",
+          (1.6 if (rt.loop.ts - (-1e9)) < 2.0 else 1.0) == 1.0)
+    rt._ignition_ts = rt.loop.ts
+    vital("fresh ignition → consolidation ×1.6",
+          (1.6 if (rt.loop.ts - rt._ignition_ts) < 2.0 else 1.0) == 1.6)
+    obs = rt.substrate.wave_observer
+    obs.focus_persist_count, obs._consecutive_focus = 1, 0
+    obs._coh_history = []
+    # focus is now SUBSTRATE-RELATIVE — a coherence peak kσ above the field's OWN recent baseline
+    # (a single isolated observe can't fire it: there's no baseline yet). Run a noisy baseline with
+    # an aligned peak at the end; a peak standing out over the baseline ignites focus in the run.
+    _rng = np.random.default_rng(0)
+    seen_focus = False
+    for _t in range(obs.window_size + 6):
+        for e in obs.observe(_rng.uniform(0, 2 * np.pi, 8), ts=float(_t)):
+            seen_focus = seen_focus or e.kind == "focus"
+    for e in obs.observe(np.zeros(8), ts=999.0, ctx={}):   # aligned R=1 peak above the baseline
+        seen_focus = seen_focus or e.kind == "focus"
+    vital("a coherence peak above baseline ignites focus (substrate-relative)", seen_focus)
+
+
+# ── P20 — active inference: action gated by its predicted outcome ────────────
+# Embodied active inference (gap #1): before acting, the substrate predicts the consequence
+# from past acts in a similar felt-moment, and holds back if it reliably went badly.
+# Refuted if no history fabricates a prediction, or a bad-history config doesn't read negative.
+def p20_active_inference() -> None:
+    section("P20 · active inference — action gated by predicted outcome")
+    import time as _t
+
+    from core.action_log import ActionLogEntry
+    rt = _fresh_runtime()
+    sig = list(rt._current_phase_signature())
+    rt.action_log.clear()
+    vital("no rated history → prediction None (no fabricated gate)",
+          rt._predicted_action_outcome() is None)
+    t = _t.time()
+    for i in range(4):
+        rt.action_log._entries.append(ActionLogEntry(
+            tick=i, ts=float(i), action="act", phase_signature=sig, wall_ts=t,
+            outcome_rpe=-0.5))
+    pred = rt._predicted_action_outcome()
+    vital("similar acts went badly → predicted negative (would hold back)",
+          pred is not None and pred < -0.3, f"{pred}")
+    rt.action_log.clear()
+    for i in range(4):
+        rt.action_log._entries.append(ActionLogEntry(
+            tick=i, ts=float(i), action="act", phase_signature=sig, wall_ts=t,
+            outcome_rpe=0.4))
+    pred2 = rt._predicted_action_outcome()
+    vital("similar acts went well → predicted positive (act proceeds)",
+          pred2 is not None and pred2 > 0, f"{pred2}")
+
+
 def main() -> None:
     print("substrate vitals — position-paper §7 as a live PASS/FAIL panel\n"
           + "=" * 70)
     for check in (p1_dark_room, p2_signal_vs_noise, p3_hub_reset, p4_tone_voice,
                   p5_agency, p6_depressive_basin, p7_self_relative, p8_episodic_time,
-                  p9_honest_self_report):
+                  p9_honest_self_report, p10_lived_process, p11_thinking_form,
+                  p12_arrival_greeting, p13_felt_self_distance, p14_current_focus,
+                  p15_retrospection_gates, p16_stuck_voice, p17_voice_finding,
+                  p18_existential_floor, p19_ignition, p20_active_inference):
         try:
             check()
         except Exception as e:

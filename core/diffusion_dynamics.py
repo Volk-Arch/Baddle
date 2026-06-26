@@ -170,6 +170,27 @@ def energy_baseline_offset(
     return np.array([scale, 0.0, 0.0, scale, -scale], dtype=float)
 
 
+# Layer 2 EXISTENTIAL FLOOR — homeostatic rootedness (Damasio core consciousness): the felt-
+# sense should have a real BOTTOM, not just a colour. The mild linear energy offset above is
+# «устал»; THIS is «угасаю» — a nonlinear valence dip as the reservoir nears collapse, the
+# stake that mobilises (it pushes valence down → the recovery drive fires harder, existing
+# path). Feeling = the body relative to survival.
+_EXISTENTIAL_CRITICAL: float = 0.15   # below this the reservoir is nearing collapse
+_EXISTENTIAL_MAX_DIP: float = 0.35    # full existential pull at empty (steeper than mood)
+
+
+def existential_floor(energy: float) -> float:
+    """Nonlinear negative valence push as the energy reservoir nears collapse — the
+    homeostatic stake under the felt-sense. 0 above the critical tail; rises QUADRATICALLY
+    (steep near empty) to −_EXISTENTIAL_MAX_DIP at 0. Damasio: feeling is the body relative
+    to survival — this is where valence stops being decorative and starts being at stake."""
+    e = max(0.0, float(energy))
+    if e >= _EXISTENTIAL_CRITICAL:
+        return 0.0
+    frac = (_EXISTENTIAL_CRITICAL - e) / _EXISTENTIAL_CRITICAL   # 0 → 1 as e → 0
+    return -_EXISTENTIAL_MAX_DIP * (frac * frac)                 # quadratic — steep near empty
+
+
 def felt_baseline_offset(
     felt: "np.ndarray | None", amplitude: float = FELT_BASELINE_AMPLITUDE,
 ) -> np.ndarray:

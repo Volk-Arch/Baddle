@@ -96,6 +96,25 @@ if (chatThreadEl) {
       contextLabel: 'Перефразирую ответ — оставь опору пустой (подберу сам) или впиши свою тему',
     });
   });
+  // 👍/👎 — steer the node's Beta belief (like → α, dislike → β). One stance
+  // per card: clicking the opposite un-votes the first.
+  chatThreadEl.addEventListener('click', async (e) => {
+    const btn = e.target.closest('.bubble-like, .bubble-dislike');
+    if (!btn) return;
+    const nodeId = btn.getAttribute('data-node-id');
+    if (nodeId == null) return;
+    const vote = btn.classList.contains('bubble-like') ? 1 : -1;
+    btn.classList.add('is-voted');
+    const sib = btn.parentElement && btn.parentElement.querySelector(
+      vote > 0 ? '.bubble-dislike' : '.bubble-like');
+    if (sib) sib.classList.remove('is-voted');
+    try {
+      await fetch('/api/node/feedback', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({node_id: Number(nodeId), vote}),
+      });
+    } catch (err) { /* best-effort */ }
+  });
   // Card-as-branch-point — «↳ продолжить» on a card → inline reply that
   // threads a chat turn FROM that node (a branched_from edge in the graph).
   chatThreadEl.addEventListener('click', (e) => {
@@ -515,6 +534,53 @@ function _formatEmissionAge(ts) {
   return `${Math.floor(age / 86400)}д`;
 }
 
+// Collapse consecutive scout emissions — the substrate fires many in a row, which
+// floods the feed (Igor). Show only the NEWEST of a run; hide the rest behind a
+// «↑ ещё N scout» toggle. Expanded runs are remembered (keyed by the run's first
+// node id) so the 1s poll re-render doesn't re-collapse what the user opened.
+const _expandedScoutRuns = new Set();
+
+function _collapseScoutRuns(thread) {
+  const bubbles = Array.from(thread.children).filter(
+    el => el.classList && el.classList.contains('thread-bubble'));
+  let i = 0;
+  while (i < bubbles.length) {
+    if (bubbles[i].dataset.kind === 'scout') {
+      let j = i;
+      while (j + 1 < bubbles.length && bubbles[j + 1].dataset.kind === 'scout') j++;
+      const run = bubbles.slice(i, j + 1);
+      if (run.length >= 2) {
+        const hidden = run.slice(0, -1);                    // keep the newest, hide the rest
+        const key = run[0].dataset.nodeId || ('sr' + i);
+        const expanded = _expandedScoutRuns.has(key);
+        hidden.forEach(b => { b.dataset.run = key; b.classList.toggle('emission-collapsed', !expanded); });
+        const toggle = document.createElement('button');
+        toggle.className = 'scout-run-toggle';
+        toggle.type = 'button';
+        toggle.dataset.run = key;
+        toggle.textContent = expanded
+          ? `свернуть ${hidden.length} scout ↑` : `↑ ещё ${hidden.length} scout`;
+        run[0].parentNode.insertBefore(toggle, run[0]);
+      }
+      i = j + 1;
+    } else i++;
+  }
+}
+
+// One delegated listener (added once) — toggle a run open/closed + remember it.
+document.addEventListener('click', (e) => {
+  const t = e.target.closest && e.target.closest('.scout-run-toggle');
+  if (!t) return;
+  const key = t.dataset.run;
+  if (_expandedScoutRuns.has(key)) _expandedScoutRuns.delete(key);
+  else _expandedScoutRuns.add(key);
+  const expanded = _expandedScoutRuns.has(key);
+  const hidden = document.querySelectorAll(`.thread-bubble[data-run="${key}"]`);
+  hidden.forEach(b => b.classList.toggle('emission-collapsed', !expanded));
+  t.textContent = expanded
+    ? `свернуть ${hidden.length} scout ↑` : `↑ ещё ${hidden.length} scout`;
+});
+
 // Recall log — substrate's узнавания (past text re-surfaces when current
 // cortical phase pattern matches stored signature). Feeds от `wave_event`
 // SSE с event_kind='recall'. Capped к last RECALL_MAX. Init loads any
@@ -680,6 +746,7 @@ async function loadChatThread() {
       });
     }
     items.sort((a, b) => a.ts - b.ts);
+    if (window.audioCh) window.audioCh.speakThoughts(items.filter(i => i.role === 'emission'));
 
     if (!items.length) {
       thread.innerHTML = '<div class="thread-empty">ритм только настраивается. напиши что-то — baddle подхватит твою волну</div>';
@@ -720,9 +787,11 @@ async function loadChatThread() {
         if (it.ts > lastSeen) { cls.push('is-new'); newEmissionCount++; }
       }
       const age = _formatEmissionAge(it.ts);
-      // Per-reply «объясни иначе» — substrate re-explains via the user's own
-      // known nodes (tuning fork). Delegated click handler below.
-      const analogyBtn = it.role === 'baddle'
+      // «объясни иначе» on EVERY substrate card (chat replies + emissions
+      // scout/pump/idea/камертон), not just chat replies — re-explains the
+      // card via the user's own known nodes (tuning fork). User cards excluded
+      // (their words need no re-explaining). Delegated click handler below.
+      const analogyBtn = it.role !== 'user'
         ? `<button class="bubble-analogy bubble-action" type="button" title="объясни иначе — через то, что я уже знаю">иначе</button>`
         : '';
       // Card-as-branch-point — reply FROM this card → a branch in the graph.
@@ -750,12 +819,18 @@ async function loadChatThread() {
       const threadBtn = _inThread
         ? `<button class="bubble-thread bubble-action" type="button" data-node-id="${it.id}" title="открыть тред — ветвь графа">тред${_tn > 0 ? ' ' + _tn : ''}</button>`
         : '';
+      // 👍/👎 — direct the substrate toward your thinking: like raises the
+      // node's Beta belief, dislike sinks it (the node fades from grounding,
+      // analogy tuning-forks, and scout reuse — «помечена, перестаёт юзаться»).
+      const feedbackBtns = (it.id != null && it.role !== 'user')
+        ? `<button class="bubble-like bubble-action" type="button" data-node-id="${it.id}" title="ближе к твоему мышлению — усилить ноду">👍</button><button class="bubble-dislike bubble-action" type="button" data-node-id="${it.id}" title="не туда — приглушить ноду (реже в выводах / аналогиях / скауте)">👎</button>`
+        : '';
       // Footer-only action row: any non-empty buttons render as a footer
       // strip below the text. Header keeps meta + age inline.
-      const footerBtns = [analogyBtn, branchBtn, resonanceBtn, promptBtn, threadBtn].filter(Boolean).join('');
+      const footerBtns = [analogyBtn, branchBtn, resonanceBtn, promptBtn, threadBtn, feedbackBtns].filter(Boolean).join('');
       const footer = footerBtns
         ? `<div class="bubble-footer">${footerBtns}</div>` : '';
-      return `<div class="${cls.join(' ')}">
+      return `<div class="${cls.join(' ')}" data-kind="${it.kind || ''}" data-node-id="${it.id != null ? it.id : ''}">
         <span class="bubble-meta">${escapeHtml(metaLabel)}</span><span class="bubble-age">${age}</span><span class="bubble-text">${it.role === 'user' ? escapeHtml(it.text) : renderMarkdown(it.text)}</span>${footer}
       </div>`;
     }).join('');
@@ -774,6 +849,8 @@ async function loadChatThread() {
         else _showCardResonance(bubble, id);
       }
     }
+
+    _collapseScoutRuns(thread);   // fold consecutive scout runs → newest + «ещё N»
 
     if (metaEl) {
       metaEl.textContent = `${items.length} в timeline`;
@@ -834,6 +911,40 @@ setInterval(refreshSaveStatus, 15000);
 setInterval(() => {
   refreshState();
 }, 1000);
+
+// Presence — when the tab returns to the foreground after being away a while, tell
+// the substrate the user walked up (a sign BEFORE they type). After a real absence
+// this lets it greet FIRST. The coarse 1-min wall-clock filter just avoids spamming
+// on quick tab-flips; the backend gates the actual arming on its own neglect onset.
+let _tabHiddenSince = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    _tabHiddenSince = Date.now();
+  } else if (_tabHiddenSince && Date.now() - _tabHiddenSince > 60000) {
+    fetch('/api/presence', { method: 'POST' }).catch(() => {});
+    _tabHiddenSince = 0;
+  }
+});
+
+// Presence toggle (settings tab) — manual «кто рядом» control for testing the
+// proactive greet without leaving: here = I'm back (return after absence → may greet
+// first), away = nobody (neglect grows), other = someone-not-me (registered, no greet).
+(function initPresenceToggle() {
+  // Inline segment now lives in the brand-hover popup (no separate cur/pop button).
+  const seg = document.getElementById('presence-seg');
+  if (!seg) return;
+  seg.addEventListener('click', (e) => {
+    const btn = e.target.closest('.presence-btn');
+    if (!btn) return;
+    const state = btn.dataset.presence;
+    seg.querySelectorAll('.presence-btn').forEach((b) => b.classList.toggle('is-active', b === btn));
+    fetch('/api/presence', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ state }),
+    }).catch(() => {});
+  });
+})();
 
 // Thinking stream — primarily event-driven (SSE events trigger immediate
 // refresh). Slow safety poll каждые 8s catches edge cases (initial load,

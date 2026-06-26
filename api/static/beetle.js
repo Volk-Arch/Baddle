@@ -311,6 +311,20 @@
         else slabel = `редкий · z${(si.focus || 0).toFixed(1)}`;
       }
       set('bp-stream', slabel);
+      // форма мысли (мета — вторая когерентность над траекторией R): clarity —
+      // мгновение, форма — над окном. ритмично / по кругу / расфокус / ровно.
+      set('bp-form', (si && si.form) ? si.form : '—');
+      // всплывшие узнавания — последние тексты из того же _recallHistory, что
+      // питает вкладку Журнал (view существующего store, не отдельный буфер).
+      // Иначе текст виден только по hover на мотыльке — эфемерно.
+      const rc = $('bhp-recalls');
+      if (rc && typeof _recallHistory !== 'undefined') {
+        const recent = _recallHistory.slice(0, 5);
+        rc.innerHTML = recent.length
+          ? '<div class="bhp-recalls-ttl">всплыло</div>' + recent.map(r =>
+              `<div class="bhp-recall">«${escapeHtml(String(r.text).slice(0, 72))}»</div>`).join('')
+          : '';
+      }
     }
   }
   requestAnimationFrame(frame);

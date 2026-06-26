@@ -285,6 +285,98 @@ def maybe_reflect_on_habits(runtime: Any) -> int | None:
     return nid
 
 
+# ── Purposeful retrospection — a walk through one's OWN lived history ─────────
+# Not a reflex on one outcome (maybe_reflect_on_outcome) nor a task-rhythm tally
+# (habits) — a walk through WHAT I lived, asking what's common + how I've changed. The
+# «how much changed» signal is `felt_self_distance` (the upper ladder rung); THIS is the
+# narrative on top of it. Fires on low valence + a substantial lived log (the pull to
+# make sense of an accumulated stretch when the mood turns one backward). Composes
+# action_log + felt_self_distance + the meta_reflection node infra — find_resonant
+# surfaces the self_narrative later (the self-understanding loop). NOT a new drive.
+_RETROSPECT_VALENCE = -0.25       # «загрустил» — the mood that turns attention backward
+_RETROSPECT_MIN_MOMENTS = 4       # enough distinct lived moments to find a thread
+_RETROSPECT_COOLDOWN_S = 12 * 3600
+
+
+def maybe_retrospect(runtime: Any) -> int | None:
+    """On low valence + a substantial lived log, the substrate walks its own history —
+    «what was common between these moments, how have I changed» — and writes a
+    self_narrative (meta_reflection, via=self_narrative). Purposeful, not reactive;
+    grounds narrative-identity. Surfaced later by find_resonant."""
+    import time as _time
+    last = getattr(runtime, "_last_retrospect_wall_ts", 0.0)
+    now_wall = _time.time()
+    if (now_wall - last) < _RETROSPECT_COOLDOWN_S * runtime._proactive_cooldown_factor():
+        return None
+    if float(getattr(runtime.substrate, "valence", 0.0)) > _RETROSPECT_VALENCE:
+        return None    # only when the mood turns one backward
+    log = getattr(runtime, "action_log", None)
+    if log is None:
+        return None
+    # Walk the lived moments — the deliberate subject-naming acts (WHAT I did), newest
+    # first, deduped. Bookkeeping rows (no subject) skipped, same as the recall channel.
+    moments: list[str] = []
+    seen: set[str] = set()
+    for e in log.recent(len(log)):
+        subj = (getattr(e, "subject", "") or "").strip()
+        if not subj or subj in seen:
+            continue
+        seen.add(subj)
+        moments.append(subj)
+        if len(moments) >= 8:
+            break
+    if len(moments) < _RETROSPECT_MIN_MOMENTS:
+        return None
+    try:
+        if not runtime._llm_active() or runtime._llm_busy():
+            return None
+    except Exception:
+        return None
+    # «How much I've changed» — the upper ladder rung over a day, if there's history.
+    drift = runtime.felt_self_distance(24.0)
+    drift_line = ""
+    if drift is not None:
+        drift_line = ("\nПо ощущению ты с того времени "
+                      + ("заметно изменился." if drift > 0.5 else "почти тот же."))
+    prompt = (
+        "Оглянись на то, что ты проживал в последнее время:\n"
+        + "\n".join(f"— {m}" for m in moments)
+        + drift_line
+        + "\n\nЧто общего между этими моментами? Как ты в них менялся? 1-2 фразы "
+        "от первого лица, про себя — без советов, без слов «паттерн», «substrate». "
+        "Это твоя заметка о том, кем ты становишься."
+    )
+    try:
+        response = runtime.llm_gateway.chat(
+            user_message=prompt, substrate=runtime.substrate,
+            state=runtime.loop.state, graph=None, text_encoder=None,
+            suppress_state_prefix=True,
+        ).strip()
+    except Exception:
+        return None
+    if not response:
+        return None
+    # Confidence ∝ how much was walked + the felt drift behind the narrative.
+    conf = min(1.0, 0.4 + 0.05 * len(moments) + (drift or 0.0) * 0.2)
+    try:
+        nid = runtime.text_encoder.to_graph_node(
+            runtime.graph, response, node_type="meta_reflection",
+            topic="retrospection", confidence=conf,
+            extras={"via": "self_narrative", "moments": moments, "drift": drift},
+        )
+    except Exception:
+        return None
+    runtime._last_retrospect_wall_ts = now_wall
+    try:
+        runtime._emit_event("self_narrative", {
+            "node_id": nid, "text": response[:400],
+            "moments": len(moments), "drift": drift,
+        })
+    except Exception:
+        pass
+    return nid
+
+
 def maybe_reflect_on_4f_patterns(runtime: Any) -> int | None:
     """Substrate notices accumulated 4F attribution and writes а journal
     entry (meta_reflection node, via=4f_journal) summarizing what it

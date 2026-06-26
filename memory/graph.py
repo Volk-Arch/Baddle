@@ -15,6 +15,7 @@ import datetime as _dt
 import json
 import math
 import os
+import re
 import tempfile
 import threading
 import time
@@ -70,6 +71,18 @@ def beta_update(
 
 
 # ── Cosine similarity ─────────────────────────────────────────────────────
+
+
+_WORD_RE = re.compile(r"[а-яёa-z]+")
+
+
+def _index_tokens(text: str) -> set[str]:
+    """Word tokens of `text` for the inverted index — lowercase, ≥3 chars (the same char-class + lowercasing
+    as role_topology._tokens, minus the stopword filter: a lookup only ever queries content words, so storing
+    a few stopwords is harmless and keeps this leaf independent of role_topology). The index maps token → ids
+    of nodes whose text contains it, turning a word→nodes lookup into O(query words + hits) instead of an
+    O(all nodes) scan each turn (F11 «one walk per turn», the cost that bites as the graph grows large)."""
+    return {w for w in _WORD_RE.findall((text or "").lower()) if len(w) >= 3}
 
 
 def cosine_similarity(a: np.ndarray, b: np.ndarray) -> float:
@@ -208,6 +221,11 @@ class ActionGraph:
     # makes id-assignment + append atomic. compare/repr off so dataclass eq +
     # to_dict don't touch it (Lock isn't serialisable).
     _lock: Any = field(default_factory=threading.Lock, compare=False, repr=False)
+    # Inverted index word → {ids of nodes whose text contains it}. Built incrementally in add_node and rebuilt
+    # on from_dict / bulk-replace (DERIVED from nodes — not serialised, like the co-occ in-edge mirror). Lets
+    # the topology role-match find mate-carriers by lookup, not an O(all nodes) scan every turn. compare/repr
+    # off so the dataclass eq + to_dict don't touch it.
+    _word_index: dict = field(default_factory=dict, compare=False, repr=False)
 
     # ── CRUD ─────────────────────────────────────────────────────────────
 
@@ -275,6 +293,8 @@ class ActionGraph:
                 extras=merged_extras,
             )
             self.nodes.append(node)
+            for w in _index_tokens(text):          # keep the word→ids index in step with nodes (atomic)
+                self._word_index.setdefault(w, set()).add(new_id)
         return new_id
 
     def get_node(self, idx: int) -> Node | None:
@@ -316,6 +336,33 @@ class ActionGraph:
         for bucket in self.edges.values():
             out.extend(bucket)
         return out
+
+    def nodes_with_words(self, words, types=None) -> list[int]:
+        """Ids of LIVE nodes (scope='graph') whose text contains ANY of `words`, via the inverted index —
+        O(query words + hits), not the O(all nodes) scan it replaces. `types` (optional tuple) filters by
+        node.type. Ascending id order — the order the old full scan visited nodes, so callers that cap at N
+        keep their result. (Archived/deleted nodes keep their index entries but are filtered out here.)"""
+        ids: set[int] = set()
+        for w in words:
+            ids |= self._word_index.get(w, set())
+        out: list[int] = []
+        for nid in sorted(ids):
+            n = self.get_node(nid)
+            if n is None or n.scope != "graph":
+                continue
+            if types is not None and n.type not in types:
+                continue
+            out.append(nid)
+        return out
+
+    def _rebuild_word_index(self) -> None:
+        """Rebuild word→ids from scratch (after from_dict / a bulk `nodes` replace). Derived state — cheaper
+        to rebuild once than to persist and risk drift (same principle as the co-occ in-edge mirror)."""
+        idx: dict = {}
+        for n in self.nodes:
+            for w in _index_tokens(getattr(n, "text", "")):
+                idx.setdefault(w, set()).add(n.id)
+        self._word_index = idx
 
     # ── Bayesian update ──────────────────────────────────────────────────
 
@@ -651,7 +698,9 @@ class ActionGraph:
         edges: dict[str, list[tuple[int, int]]] = {}
         for rel, bucket in (d.get("edges") or {}).items():
             edges[rel] = [(int(p[0]), int(p[1])) for p in bucket]
-        return cls(nodes=nodes, edges=edges)
+        g = cls(nodes=nodes, edges=edges)
+        g._rebuild_word_index()                    # derived index — build it for the loaded nodes
+        return g
 
     def save(self, path: Path | str) -> None:
         """Atomic JSON write via tmp file + os.replace."""

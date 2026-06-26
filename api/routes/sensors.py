@@ -215,7 +215,7 @@ def api_voice_say():
     """
     import io as _io
     from scipy.io import wavfile as _wavfile
-    from core.phoneme_synthesizer import text_to_audio, SR
+    from core.phoneme_synthesizer import text_to_audio, SR, VOICE_BRIGHT
     from core.projections import substrate_voice_params
     data = request.get_json(silent=True) or {}
     text = (data.get("text") or "").strip()
@@ -226,23 +226,95 @@ def api_voice_say():
         vp = substrate_voice_params(rt.loop.state)
     except Exception:
         vp = {}
+    import numpy as _np
+    f0 = float(vp.get("f0", 120.0)); rate = float(vp.get("rate", 1.0))
+    voice = str(getattr(rt, "voice", "ruslan"))
+    # Piper (intelligible) carries the substrate's prosody when the chosen voice is
+    # installed; otherwise the formant synth — the perceptual cousin the cochlea
+    # hears (process/piper_voice docstring). Both take f0/rate from substrate state.
+    sr_out, wave, engine = SR, None, "formant"
     try:
-        wave = text_to_audio(text, f0=vp.get("f0", 120.0),
-                             rate=vp.get("rate", 1.0))
-    except Exception as e:
-        return jsonify({"ok": False, "error": f"synthesis failed: {e}"}), 500
+        from process import piper_voice
+        if piper_voice.available(voice):
+            sr_out, wave = piper_voice.synthesize(text, f0=f0, rate=rate, voice=voice)
+            engine = voice
+    except Exception:
+        wave = None
+    if wave is None:
+        try:
+            wave = text_to_audio(text, f0=f0, rate=rate, bright=VOICE_BRIGHT)
+            sr_out = SR
+        except Exception as e:
+            return jsonify({"ok": False, "error": f"synthesis failed: {e}"}), 500
+    wave = _np.asarray(wave)
     if wave.size == 0:
         return jsonify({"ok": False, "error": "empty waveform"}), 500
-    import numpy as _np
+    # baddle is about to speak — gate the mic for the playback duration (+ reverb
+    # tail) so it doesn't hear its own voice (echo). Backend half of the echo gate.
+    try:
+        rt._mark_speaking(wave.size / float(sr_out))
+        rt._note_own_voice(wave)            # build the self-voice portrait from Piper output
+    except Exception:
+        pass
     peak = float(_np.max(_np.abs(wave))) or 1.0
     pcm = (wave / peak * 0.85 * 32767).astype(_np.int16)
     buf = _io.BytesIO()
-    _wavfile.write(buf, SR, pcm)
+    _wavfile.write(buf, sr_out, pcm)
     buf.seek(0)
     resp = Response(buf.read(), mimetype="audio/wav")
-    if vp:
-        resp.headers["X-Baddle-Voice"] = f"f0={vp.get('f0')};rate={vp.get('rate')}"
+    resp.headers["X-Baddle-Voice"] = f"engine={engine};f0={vp.get('f0')};rate={vp.get('rate')}"
     return resp
+
+
+@bp.route("/api/voice/listen", methods=["POST"])
+def api_voice_listen():
+    """Spoken turn → words → grounded reply (the voice half of «learned hearing»).
+
+    The substrate already hears the VOICE (timbre → identity, resonance); vosk the
+    WORD-teacher (process/listen_words) decodes the words it can't yet decode itself.
+    The honest boundary (planning/learned-hearing.md): the transcript enters the SAME
+    grounded path typed text takes (`rt.chat` — anchored, felt, wave/RAG-grounded) —
+    «voice = keyboard», baddle answers as ITSELF, not a raw LLM Q&A. The same audio
+    also feeds the speaker-identity channel (`_hear_voice`), so the reply knows whose
+    voice it heard.
+
+    Body: {"waveform": [float…], "sr": int}  (mic/sim audio) — or {"text": "…"} to
+    bypass STT (testing). Returns {heard, reply, voice_identity}. Heard a voice but no
+    words → honest «звук без слов» (the timbre/resonance path still ran)."""
+    import numpy as _np
+    data = request.get_json(silent=True) or {}
+    rt = get_runtime()
+    heard = (data.get("text") or "").strip()
+    voice_identity = None
+    wf = data.get("waveform")
+    if wf:
+        try:
+            x = _np.asarray(wf, dtype=float)
+            sr = int(data.get("sr", 22050))
+            rt._hear_voice(x)                      # whose voice (gated to voiced)
+            voice_identity = rt._last_voice_identity
+            if not heard:
+                from process import listen_words
+                heard = listen_words.transcribe(x, sr)
+        except Exception:
+            pass
+    if not heard:
+        # Heard a voice but not the words — honest (the timbre/resonance path still ran).
+        return jsonify({"ok": True, "heard": "", "reply": None,
+                        "voice_identity": voice_identity, "note": "звук без слов"})
+    # Grounded reply — the SAME path typed text takes (voice = keyboard). prefer_chat:
+    # «just talk», never surprise-run a think cycle on a spoken turn.
+    try:
+        response, state, response_id, resonance, _items = rt.chat(heard, prefer_chat=True)
+    except RuntimeError as e:
+        return jsonify({"ok": False, "error": str(e)}), 503
+    try:
+        rt.save()
+    except Exception:
+        pass
+    return jsonify({"ok": True, "heard": heard, "reply": response,
+                    "response_id": response_id, "voice_identity": voice_identity,
+                    "wave_resonance": resonance})
 
 
 @bp.route("/api/sensor/audio", methods=["POST"])
