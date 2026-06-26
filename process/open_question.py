@@ -285,7 +285,29 @@ def _load_belief_window(rt, query_emb, k: int = 16) -> None:
         pass
 
 
-def _clean_causal_completion(rt, query_emb, seed_k: int = 2, hops: int = 2, cap: int = 6):
+def _centre_word(rt, text):
+    """The question's CENTRE word — the role-bearing token with the highest star (the event/entity the
+    question is ABOUT, not a function word). This is the «inside-sentence star» (role topology over words)
+    that seeds the «between-sentence star» (the causal chain) — Igor's two-level topology. Function words /
+    scatter-hubs are dropped by the salience gate (role_class None). Returns the word or None."""
+    try:
+        from process.role_topology import role_class, node_role, _tokens
+    except Exception:
+        return None
+    best, best_star = None, -1.0
+    for w in _tokens(text or ""):
+        try:
+            if role_class(rt, w) is None:           # function word / scatter-hub — not an event node
+                continue
+            r = node_role(rt, w)
+            if r is not None and float(r[0]) > best_star:
+                best, best_star = w, float(r[0])
+        except Exception:
+            continue
+    return best
+
+
+def _clean_causal_completion(rt, query_emb, query_text: str = "", seed_k: int = 2, hops: int = 2, cap: int = 6):
     """Causal completion on a NARROW clean causal chain — the question's OWN local chain, not the accreted
     held portrait (chunked for bounded WM → cause==effect, the block went silent, causal_chat_probe) and not
     a wide RAG window either. The KEY is window SIZE: on a clean 4-node chain the wave gives sharp direction
@@ -309,14 +331,29 @@ def _clean_causal_completion(rt, query_emb, seed_k: int = 2, hops: int = 2, cap:
                     and float(getattr(node, "confidence", 0.5)) >= 0.4):
                 return _np.asarray(node.embedding, dtype=float)
             return None
-        # SEED — the few nodes nearest the question (one local topic, not a wide scatter).
-        hits = g.retrieve_similar(query_emb, top_k=seed_k, min_similarity=0.3, scope="graph",
-                                  exclude_types={"baddle_response", "wave_response", "open_question"})
+        # SEED — prefer the question's CENTRE word (the topological star = the event it's about), whose
+        # sentences sit on the right between-sentence causal chain. Dodges the RAG-embedding miss
+        # (causal_twolevel_probe: «почему большой отлив» RAG-seeds «лодки», but centre-word «отлив» seeds the
+        # real chain луны→отлив→светоросль). Falls back to RAG when the question has no clear centre word.
         loaded = {}
-        for nid, _sim in hits:
-            e = _emb_of(nid)
-            if e is not None:
-                loaded[nid] = e
+        cw = _centre_word(rt, query_text) if query_text else None
+        if cw is not None and hasattr(g, "nodes_with_words"):
+            try:
+                for nid in g.nodes_with_words([cw]):
+                    e = _emb_of(nid)
+                    if e is not None:
+                        loaded[nid] = e
+                    if len(loaded) >= seed_k:
+                        break
+            except Exception:
+                pass
+        if not loaded:                              # no centre word / not in graph → RAG seed
+            hits = g.retrieve_similar(query_emb, top_k=seed_k, min_similarity=0.3, scope="graph",
+                                      exclude_types={"baddle_response", "wave_response", "open_question"})
+            for nid, _sim in hits:
+                e = _emb_of(nid)
+                if e is not None:
+                    loaded[nid] = e
         # WALK the causal chain ±hops from the seed — load the LOCAL chain whole (a middle node else misreads
         # as a chain end → false gap), but stop at `cap` so the window stays narrow (wide window blurs W_asym).
         frontier = set(loaded)

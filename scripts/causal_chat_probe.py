@@ -97,7 +97,7 @@ def main():
     print("\n#### ПОСЛЕ — clean причинное окно (узел 2 фикс): конкретные узлы, направленность")
     for label, q in chat_qs:
         emb = np.asarray(enc.encode(q), dtype=float)
-        comp = _clean_causal_completion(rt, emb)
+        comp = _clean_causal_completion(rt, emb, query_text=q)
         if not comp:
             print(f"  {q[:38]:<38} → нет причинного окна")
             continue

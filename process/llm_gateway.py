@@ -1085,7 +1085,7 @@ class LLMGateway:
                 from process.open_question import _clean_causal_completion
                 if enc is not None and g_ce is not None:
                     q_emb = enc.encode(user_message)
-                    comp = _clean_causal_completion(runtime, q_emb)
+                    comp = _clean_causal_completion(runtime, q_emb, query_text=user_message)
                     if comp:
                         parts = []
                         if comp.get("cause"):
