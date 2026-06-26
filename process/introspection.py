@@ -42,6 +42,39 @@ from typing import Any
 _NEGATIVE_RPE_THRESHOLD = -0.05
 
 
+def _reflect_chat(runtime: Any, prompt: str) -> str | None:
+    """One suppress-state-prefix LLM call shared by every journal writer — the
+    substrate speaks FROM its state, not about it. Returns the stripped response,
+    or None if the LLM is unavailable / the call fails / it came back empty. Each
+    writer gates BEFORE calling; this is just the call + clean-up they share."""
+    try:
+        response = runtime.llm_gateway.chat(
+            user_message=prompt,
+            substrate=runtime.substrate, state=runtime.loop.state,
+            graph=None, text_encoder=None,
+            suppress_state_prefix=True,
+        ).strip()
+    except Exception:
+        return None
+    return response or None
+
+
+def _meta_reflection_node(
+    runtime: Any, text: str, *, topic: str, confidence: float, extras: dict,
+) -> int | None:
+    """Materialise a journal entry as a `meta_reflection` graph node — the one
+    surface every writer stores to (RAG retrieve_similar pulls it into context
+    later). node_type is always `meta_reflection`; topic / confidence / extras
+    are the writer's. Returns the node id, or None on a write failure."""
+    try:
+        return runtime.text_encoder.to_graph_node(
+            runtime.graph, text, node_type="meta_reflection",
+            topic=topic, confidence=confidence, extras=extras,
+        )
+    except Exception:
+        return None
+
+
 def maybe_reflect_on_outcome(
     runtime: Any,
     query: str,
@@ -81,16 +114,8 @@ def maybe_reflect_on_outcome(
         'воды, без оговорок, без упоминания терминов вроде «LLM», '
         '«режим» или «substrate».'
     )
-    try:
-        response = runtime.llm_gateway.chat(
-            user_message=prompt,
-            substrate=runtime.substrate, state=runtime.loop.state,
-            graph=None, text_encoder=None,
-            suppress_state_prefix=True,
-        ).strip()
-    except Exception:
-        return None
-    if not response:
+    response = _reflect_chat(runtime, prompt)
+    if response is None:
         return None
     # Materialise as graph node. Confidence scales с |rpe| — the measured
     # signal that triggered the reflection (Schultz/Montague RPE magnitude:
@@ -98,19 +123,17 @@ def maybe_reflect_on_outcome(
     # |rpe| ∈ [0, 1] is the per-reflection weight; downstream tournament /
     # RAG ranking weights this against other graph nodes via node.confidence.
     conf = min(1.0, abs(float(rpe)))
-    try:
-        nid = runtime.text_encoder.to_graph_node(
-            runtime.graph, response, node_type="meta_reflection",
-            topic=label, confidence=conf,
-            extras={
-                "via": "introspection",
-                "original_query": query[:200],
-                "mode_id": label,
-                "rpe": float(rpe),
-                "final_confidence": float(final_confidence),
-            },
-        )
-    except Exception:
+    nid = _meta_reflection_node(
+        runtime, response, topic=label, confidence=conf,
+        extras={
+            "via": "introspection",
+            "original_query": query[:200],
+            "mode_id": label,
+            "rpe": float(rpe),
+            "final_confidence": float(final_confidence),
+        },
+    )
+    if nid is None:
         return None
     # Emit event — UI / user sees substrate self-reflected
     try:
@@ -123,6 +146,7 @@ def maybe_reflect_on_outcome(
         })
     except Exception:
         pass
+    return nid
 
 
 # ── 4F pattern journal (Chunk 8d) ─────────────────────────────────────────
@@ -235,36 +259,26 @@ def maybe_reflect_on_habits(runtime: Any) -> int | None:
         "ритм проявляется в работе. Без слов «substrate», «pattern», "
         "«habit», «cluster»."
     )
-    try:
-        response = runtime.llm_gateway.chat(
-            user_message=prompt,
-            substrate=runtime.substrate, state=runtime.loop.state,
-            graph=None, text_encoder=None,
-            suppress_state_prefix=True,
-        ).strip()
-    except Exception:
-        return None
-    if not response:
+    response = _reflect_chat(runtime, prompt)
+    if response is None:
         return None
 
     # Confidence ∝ pattern concentration — substrate trusts the journal
     # entry в proportion к how concentrated the measured pattern was. Both
     # shares ∈ [0, 1]; max is the dominant axis (day-of-week or hour-bucket).
     conf = max(wd_share, bk_share)
-    try:
-        nid = runtime.text_encoder.to_graph_node(
-            runtime.graph, response, node_type="meta_reflection",
-            topic="habit_journal", confidence=conf,
-            extras={
-                "via": "habit_journal",
-                "completions_total": total,
-                "top_weekday": top_wd,
-                "top_weekday_share": round(wd_share, 3),
-                "top_bucket": top_bk,
-                "top_bucket_share": round(bk_share, 3),
-            },
-        )
-    except Exception:
+    nid = _meta_reflection_node(
+        runtime, response, topic="habit_journal", confidence=conf,
+        extras={
+            "via": "habit_journal",
+            "completions_total": total,
+            "top_weekday": top_wd,
+            "top_weekday_share": round(wd_share, 3),
+            "top_bucket": top_bk,
+            "top_bucket_share": round(bk_share, 3),
+        },
+    )
+    if nid is None:
         return None
 
     runtime._last_habit_journal_wall_ts = now_wall
@@ -344,25 +358,16 @@ def maybe_retrospect(runtime: Any) -> int | None:
         "от первого лица, про себя — без советов, без слов «паттерн», «substrate». "
         "Это твоя заметка о том, кем ты становишься."
     )
-    try:
-        response = runtime.llm_gateway.chat(
-            user_message=prompt, substrate=runtime.substrate,
-            state=runtime.loop.state, graph=None, text_encoder=None,
-            suppress_state_prefix=True,
-        ).strip()
-    except Exception:
-        return None
-    if not response:
+    response = _reflect_chat(runtime, prompt)
+    if response is None:
         return None
     # Confidence ∝ how much was walked + the felt drift behind the narrative.
     conf = min(1.0, 0.4 + 0.05 * len(moments) + (drift or 0.0) * 0.2)
-    try:
-        nid = runtime.text_encoder.to_graph_node(
-            runtime.graph, response, node_type="meta_reflection",
-            topic="retrospection", confidence=conf,
-            extras={"via": "self_narrative", "moments": moments, "drift": drift},
-        )
-    except Exception:
+    nid = _meta_reflection_node(
+        runtime, response, topic="retrospection", confidence=conf,
+        extras={"via": "self_narrative", "moments": moments, "drift": drift},
+    )
+    if nid is None:
         return None
     runtime._last_retrospect_wall_ts = now_wall
     try:
@@ -435,16 +440,8 @@ def maybe_reflect_on_4f_patterns(runtime: Any) -> int | None:
         "советов user'у. Это твоя заметка про себя — что узнал про свою "
         "реакцию на нагрузку. Без слов «substrate», «pattern», «4F»."
     )
-    try:
-        response = runtime.llm_gateway.chat(
-            user_message=prompt,
-            substrate=runtime.substrate, state=runtime.loop.state,
-            graph=None, text_encoder=None,
-            suppress_state_prefix=True,
-        ).strip()
-    except Exception:
-        return None
-    if not response:
+    response = _reflect_chat(runtime, prompt)
+    if response is None:
         return None
 
     # Confidence ∝ 4F concentration — share of the dominant response (fight /
@@ -453,18 +450,16 @@ def maybe_reflect_on_4f_patterns(runtime: Any) -> int | None:
     # guaranteed by the _FOURF_MIN_NEW_EVENTS gate above.
     _4f_total = max(1, sum(counts.values()))
     conf = max(counts.values()) / _4f_total
-    try:
-        nid = runtime.text_encoder.to_graph_node(
-            runtime.graph, response, node_type="meta_reflection",
-            topic="4f_journal", confidence=conf,
-            extras={
-                "via": "4f_journal",
-                "counts": counts,
-                "regime_tally": regime_tally,
-                "events_n": len(new_entries),
-            },
-        )
-    except Exception:
+    nid = _meta_reflection_node(
+        runtime, response, topic="4f_journal", confidence=conf,
+        extras={
+            "via": "4f_journal",
+            "counts": counts,
+            "regime_tally": regime_tally,
+            "events_n": len(new_entries),
+        },
+    )
+    if nid is None:
         return None
 
     # Mark progress — next call won't double-count.
@@ -579,16 +574,8 @@ def _evening_recap(runtime: Any, today: dict) -> tuple[str, dict] | None:
         "Без советов и планов на завтра, без цифр и технических слов. Честная "
         "короткая заметка про себя."
     )
-    try:
-        response = runtime.llm_gateway.chat(
-            user_message=prompt,
-            substrate=runtime.substrate, state=runtime.loop.state,
-            graph=None, text_encoder=None,
-            suppress_state_prefix=True,
-        ).strip()
-    except Exception:
-        return None
-    if not response:
+    response = _reflect_chat(runtime, prompt)
+    if response is None:
         return None
     meta = {
         "valence_mean": round(valence_mean, 4),
@@ -649,13 +636,11 @@ def maybe_evening_briefing(runtime: Any, now: Any = None) -> int | None:
     # that swung strongly (positive ≥ 0.3 or negative ≤ -0.3) gets high
     # confidence в the recap's emotional truth. Cap at 1.0; valence ∈ [-1, 1].
     conf = min(1.0, abs(float(meta.get("valence_mean", 0.0))) * 2.0)
-    try:
-        nid = runtime.text_encoder.to_graph_node(
-            runtime.graph, response, node_type="meta_reflection",
-            topic="evening_briefing", confidence=conf,
-            extras={"via": "evening_briefing", "date": today_iso, **meta},
-        )
-    except Exception:
+    nid = _meta_reflection_node(
+        runtime, response, topic="evening_briefing", confidence=conf,
+        extras={"via": "evening_briefing", "date": today_iso, **meta},
+    )
+    if nid is None:
         return None
 
     runtime._last_evening_briefing_date = today_iso
