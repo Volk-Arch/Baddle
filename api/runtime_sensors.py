@@ -340,6 +340,16 @@ class SensorsMixin:
         if not sentences:
             return []
 
+        # Topological-role co-occ (the «inside-sentence star») — accumulate from BOOKS too, not only chat
+        # (process.chat.ingest_text_to_wave). Without this a book's words never enter co-occ, so _centre_word
+        # can't seed the causal chain from them and node 2 misfires on ingested-world words (Meori). Same call
+        # as the chat path; best-effort.
+        try:
+            from process.role_topology import accumulate_cooc
+            accumulate_cooc(self, sentences)
+        except Exception:
+            pass
+
         # 8-d text encoding — wider semantic resolution than 3-d (raised от
         # body shape). 384-d → 8 phases via QR-orthonormal — Russian-Russian
         # poetry lines теперь различимы (раньше collapsed в 3-d cluster).

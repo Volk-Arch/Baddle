@@ -354,6 +354,7 @@ def _clean_causal_completion(rt, query_emb, query_text: str = "", seed_k: int = 
                 e = _emb_of(nid)
                 if e is not None:
                     loaded[nid] = e
+        seed_ids = list(loaded)                     # the centre-word (or RAG) SEED — the chain's START node(s)
         # WALK the causal chain ±hops from the seed — load the LOCAL chain whole (a middle node else misreads
         # as a chain end → false gap), but stop at `cap` so the window stays narrow (wide window blurs W_asym).
         frontier = set(loaded)
@@ -379,7 +380,20 @@ def _clean_causal_completion(rt, query_emb, query_text: str = "", seed_k: int = 
             for a, b in g.get_edges(rel):
                 if a in loaded and b in loaded:
                     bc.plant_relation(loaded[a], loaded[b])
-        comp = bc.causal_completion_embed(query_emb)
+        # Walk the wave FROM the seed NODE of the chain, not from the blurred question. belief_causal_probe
+        # gave BOTH edges only because its query was a precise planted node; a question-embedding
+        # («почему у меори бывает большой отлив?») is blurred → forward/backward predict loses one side
+        # (causal_wave_chain_probe: «отлив» from the question → cause None, from the node → луны + светоросль,
+        # both). The seed node is the first loaded (the centre-word's sentence) — стоим на узле цепи и идём
+        # по волне. W_asym untouched — это та же волна, просто запущенная с точки, а не со стороны.
+        def _cos(a, b):
+            na, nb = float(_np.linalg.norm(a)), float(_np.linalg.norm(b))
+            return float(a @ b / (na * nb)) if na and nb else 0.0
+        # Stand on the SEED node (the centre-word's sentence, closest to the question), NOT on a walked-in
+        # neighbour — only the seed sits AT the chain point both edges extend from. (Picking the whole
+        # window's max-cosine could land on a neighbour → one edge folds onto `here`, the край teryается.)
+        seed_emb = max((loaded[n] for n in seed_ids), key=lambda e: _cos(query_emb, e)) if seed_ids else query_emb
+        comp = bc.causal_completion_embed(seed_emb)
         # cause==effect → the wave folded onto ONE neighbour both ways: no real DIRECTION, just an
         # association — not a causal pair. Drop both sides (a genuine gap, one side None, survives).
         if comp.get("cause") and comp.get("effect") and str(comp["cause"][0]) == str(comp["effect"][0]):
