@@ -54,6 +54,31 @@ class _EncodeCache:
         self._d[key] = val
 
 
+class _GraphEmbedder:
+    """Shared encode→node write. The three backends below differ only in
+    encode(); the node materialisation is identical, so it lives here once."""
+
+    def to_graph_node(
+        self,
+        graph: ActionGraph,
+        text: str,
+        node_type: str = "user_message",
+        topic: str = "chat",
+        confidence: float = 0.5,
+        extras: dict[str, Any] | None = None,
+    ) -> int:
+        """Encode text + add node к graph. Returns node_id."""
+        emb = self.encode(text)
+        return graph.add_node(
+            text=text,
+            node_type=node_type,
+            confidence=confidence,
+            embedding=emb.tolist(),
+            topic=topic,
+            extras=extras,
+        )
+
+
 DEFAULT_MODEL = "all-MiniLM-L6-v2"
 
 
@@ -64,7 +89,7 @@ class EmbedderUnavailable(RuntimeError):
     honest «...тишина...» response is the user-visible signal."""
 
 
-class TextEncoder:
+class TextEncoder(_GraphEmbedder):
     """Sentence-transformer text encoder. Lazy model load + class-level cache.
 
     Default 'all-MiniLM-L6-v2' — 384-dim embeddings, 22MB, fast.
@@ -107,26 +132,6 @@ class TextEncoder:
         """Batch encode. Returns (N, D) array."""
         return self._model.encode(texts, convert_to_numpy=True)
 
-    def to_graph_node(
-        self,
-        graph: ActionGraph,
-        text: str,
-        node_type: str = "user_message",
-        topic: str = "chat",
-        confidence: float = 0.5,
-        extras: dict[str, Any] | None = None,
-    ) -> int:
-        """Encode text + add node к graph. Returns node_id."""
-        emb = self.encode(text)
-        return graph.add_node(
-            text=text,
-            node_type=node_type,
-            confidence=confidence,
-            embedding=emb.tolist(),
-            topic=topic,
-            extras=extras,
-        )
-
 
 # Label shown in the embedding-model selector / reported by /api/config.
 # Selecting it swaps the runtime's text_encoder to the substrate's OWN char
@@ -134,7 +139,7 @@ class TextEncoder:
 CHAR_ENCODER_LABEL = "char (self-grown)"
 
 
-class CharTextEncoder:
+class CharTextEncoder(_GraphEmbedder):
     """Drop-in TextEncoder replacement backed by the substrate's CharEncoder.
 
     Same .encode / .encode_batch / .to_graph_node surface, so every existing
@@ -167,28 +172,8 @@ class CharTextEncoder:
             return np.zeros((0, self._char.output_dim), dtype=np.float32)
         return np.stack([self._char.embed(t) for t in texts])
 
-    def to_graph_node(
-        self,
-        graph: ActionGraph,
-        text: str,
-        node_type: str = "user_message",
-        topic: str = "chat",
-        confidence: float = 0.5,
-        extras: dict[str, Any] | None = None,
-    ) -> int:
-        """Encode text + add node к graph. Returns node_id."""
-        emb = self.encode(text)
-        return graph.add_node(
-            text=text,
-            node_type=node_type,
-            confidence=confidence,
-            embedding=emb.tolist(),
-            topic=topic,
-            extras=extras,
-        )
 
-
-class APIEmbedder:
+class APIEmbedder(_GraphEmbedder):
     """Semantic embedder backed by an OpenAI-compatible /v1/embeddings server.
 
     Drop-in for TextEncoder — same encode / encode_batch / to_graph_node /
@@ -271,23 +256,3 @@ class APIEmbedder:
                 f"(model={self.model_name!r})"
             )
         return np.asarray(vecs, dtype=np.float32)
-
-    def to_graph_node(
-        self,
-        graph: ActionGraph,
-        text: str,
-        node_type: str = "user_message",
-        topic: str = "chat",
-        confidence: float = 0.5,
-        extras: dict[str, Any] | None = None,
-    ) -> int:
-        """Encode text + add node к graph. Returns node_id."""
-        emb = self.encode(text)
-        return graph.add_node(
-            text=text,
-            node_type=node_type,
-            confidence=confidence,
-            embedding=emb.tolist(),
-            topic=topic,
-            extras=extras,
-        )
