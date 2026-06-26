@@ -115,11 +115,13 @@ class BeliefCore:
         return self._nearest(settled)
 
     def _predicted_next(self, from_phases: np.ndarray, lam: float = 1.0, max_steps: int = 240,
-                        bar: float = 0.5, backward: bool = False) -> tuple[np.ndarray, str | None]:
+                        bar: float = 0.5, backward: bool = False) -> tuple[np.ndarray, str | None, float]:
         """Predict the NEXT node (forward=effect, backward=cause): recognise the current node (edges OFF),
         then turn edges ON and return the FIRST attractor the field enters that is NOT the start. Horizon-
         INVARIANT — a deeper/shallower attractor (re-planted often) shifts the tempo, so a fixed step count
-        is fragile (probe: optimum moved 80→40 once nodes matured); «first different node reached» is stable."""
+        is fragile (probe: optimum moved 80→40 once nodes matured); «first different node reached» is stable.
+        Returns `(theta, key, overlap)` — the settled field plus its nearest node + overlap, so callers
+        needn't re-scan `_nearest` on the returned theta (the overlap is already computed here)."""
         anchored = self._settle(np.asarray(from_phases, dtype=float) % TWO_PI, 60, lam=0.0)  # where am I
         start, _ = self._nearest(anchored)
         theta = anchored.copy()
@@ -128,8 +130,9 @@ class BeliefCore:
             theta = self._settle(theta, block, lam=lam, backward=backward)   # edges ON → drift
             k, o = self._nearest(theta)
             if k != start and o > bar:                                   # entered a DIFFERENT node
-                return theta, k
-        return theta, self._nearest(theta)[0]
+                return theta, k, o
+        k, o = self._nearest(theta)
+        return theta, k, o
 
     def causal_completion(self, phases: np.ndarray, bar: float = 0.5) -> dict:
         """Complete the causal NEIGHBOURHOOD of a statement: predict its CAUSE (backward along learned
@@ -138,10 +141,8 @@ class BeliefCore:
         no cause → «почему?», no effect → «к чему / что дальше?». This is «иду по волне причин-следствий,
         не могу дополнить → спрашиваю» (Igor 2026-06-17), the bidirectional form of the consistency line."""
         here, _ = self.recognize(phases)
-        fwd_theta, fwd_key = self._predicted_next(phases, backward=False)
-        bwd_theta, bwd_key = self._predicted_next(phases, backward=True)
-        fwd_ov = self._nearest(fwd_theta)[1]
-        bwd_ov = self._nearest(bwd_theta)[1]
+        fwd_theta, fwd_key, fwd_ov = self._predicted_next(phases, backward=False)
+        bwd_theta, bwd_key, bwd_ov = self._predicted_next(phases, backward=True)
         effect = (fwd_key, fwd_ov) if (fwd_key != here and fwd_ov > bar) else None
         cause = (bwd_key, bwd_ov) if (bwd_key != here and bwd_ov > bar) else None
         # raw overlaps too (regardless of bar) — the edge SHARPNESS of a gap is the contrast
@@ -156,14 +157,14 @@ class BeliefCore:
 
     def predict(self, phases: np.ndarray, lam: float = 1.0) -> tuple[str | None, float]:
         """The next node the causal edges lead to from here (first attractor entered after the start)."""
-        moved, k = self._predicted_next(phases, lam=lam)
-        return self._nearest(moved)
+        _theta, k, o = self._predicted_next(phases, lam=lam)
+        return k, o
 
     def surprise(self, from_phases: np.ndarray, actual_to_phases: np.ndarray, lam: float = 1.0) -> float:
         """Causal prediction error ∈ [0,1]: predict the next node from `from`, compare to what ACTUALLY
         followed. LOW = the transition followed the learned edge; HIGH = a causal violation. The honest
         signal the broken `cortical_resonator.cross_time_surprise` could not be (global field ≠ specifics)."""
-        predicted, _ = self._predicted_next(from_phases, lam=lam)
+        predicted, _, _ = self._predicted_next(from_phases, lam=lam)
         actual = np.asarray(actual_to_phases, dtype=float) % TWO_PI
         return float((1.0 - np.cos(actual - predicted).mean()) / 2.0)
 
