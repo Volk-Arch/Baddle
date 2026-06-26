@@ -67,7 +67,7 @@ def note_gap(rt, text: str, valence=None, state_phases=None, gap_kind: str = "se
 
 
 def _engages_via_role(rt, text, emb=None):
-    """Ladder STEP 4 — «engaged by FORM, not orphan» (Igor 2026-06-23, planning/relational-topology-impl.md §Лестница). When
+    """Ladder STEP 4 — «engaged by FORM, not orphan» (Igor 2026-06-23, docs/relational-topology.md §лестница). When
     steps 1-3 found NO standout node (no exact/causal match), the input may still land in a known ROLE-CLUSTER:
     its BACKGROUND-resonance (the retrieved set's MEAN — not the absent top) stands out above the substrate's
     OWN typical background. That is «дотянулся через форму» — a structural-analog cluster exists, so the thought
