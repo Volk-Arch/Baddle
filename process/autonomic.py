@@ -274,6 +274,16 @@ def run_autonomic(rt: "Runtime") -> None:
     Failures isolated per drive.
     """
     present = rt._user_present()
+    # Rest-time consolidation of the DEFERRED phonetic pathway — the substrate fills in «how its answers
+    # sounded» (cochlear) while idle, not while replying (chat._consolidate_pending_cochlear; the synth is
+    # ~2s/sentence, kept off the reply path). At rest only — like perceptual consolidation; few per tick,
+    # amortised, never a spike. present (chat / ingest tick) skips it → the hot path stays fast.
+    if not present:
+        try:
+            from process.chat import _consolidate_pending_cochlear
+            _consolidate_pending_cochlear(rt, limit=3)
+        except Exception:
+            pass
     try:
         llm_ok = rt._llm_active() and not rt._llm_busy()
     except Exception:

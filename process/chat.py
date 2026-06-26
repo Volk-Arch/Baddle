@@ -97,26 +97,20 @@ def ingest_text_to_wave(rt: "Runtime", text: str, source: str) -> None:
     # «когда я это пережил» (V1 episodic). Same stamp the book ingest uses (one helper:
     # chem + valence + state_phases; display fields derive on read via projections.py).
     _felt = rt._felt_context()
-    # ONE embedder call for all sentences of the response — not one round-trip each (the
-    # per-sentence encode was a profiled ingest blocker, 2026-06-25, ~2s/round-trip). Phases
-    # per sentence come from this batch; cochlear stays per-sentence (a separate pathway).
+    # ONE embedder call for all sentences — not one round-trip each (profiled blocker 2026-06-25).
     try:
         all_phases = _np.asarray(adapter.encode_batch(sentences, rt.text_encoder), dtype=float) % (2 * _np.pi)
     except Exception:
         return
     for idx, sentence in enumerate(sentences):
         text_phases = all_phases[idx]
-        # Phonetic encoding — same sentence через cochlear pathway. Stored as
-        # context field, не сама phase signature (semantic stays primary
-        # address). Future wave_walk can modulate semantic recall by phonetic
-        # similarity (precision weighting). См. feedback_two_pathway_encoding.
-        cochlear_phases: list[float] | None = None
-        try:
-            cochlear = rt._cortical_text_adapter.encode(sentence)
-            cochlear_phases = [float(p) for p in
-                               _np.asarray(cochlear, dtype=float) % (2 * _np.pi)]
-        except Exception:
-            cochlear_phases = None
+        # Phonetic «how it sounded» (cochlear) is DEFERRED. Synthesising pseudo-audio + the 24-band
+        # gammatone+Hilbert filter is ~2s/sentence (profiled 2026-06-26) and runs BEFORE the reply returns
+        # → it would delay the answer. But cochlear is SECONDARY: semantic text_phases is the primary recall
+        # address; cochlear only precision-weights wave_walk + feeds REM replay, both behind
+        # `if cochlear_phases` guards. The substrate «hears its own answer» AFTER speaking it, not before —
+        # efferent copy follows the motor act. Stored None; filled AT REST by _consolidate_pending_cochlear
+        # (autonomic tick), so two-pathway recall + REM still get it, consolidated in quiet. feedback_two_pathway_encoding.
         try:
             rt.tick(1)
         except Exception:
@@ -128,12 +122,44 @@ def ingest_text_to_wave(rt: "Runtime", text: str, source: str) -> None:
                     "text": sentence[:300],
                     "source": source,
                     "kind": "sentence",
-                    "cochlear_phases": cochlear_phases,  # «how it sounded»
+                    "cochlear_phases": None,             # deferred → consolidated at rest
                     **_felt,                             # chem + valence + state_phases
                 },
             )
         except Exception:
             pass
+
+
+def _consolidate_pending_cochlear(rt, limit: int = 3) -> int:
+    """Rest-time consolidation of the DEFERRED phonetic pathway. ingest_text_to_wave stores sentence
+    snapshots with cochlear_phases=None (synth is ~2s/sentence — kept off the reply path; the substrate
+    hears its own answer AFTER speaking it). Called from the autonomic tick AT REST, this fills a few
+    pending snapshots' «how it sounded» from their stored text, so two-pathway recall + REM replay still
+    have it — consolidated in quiet, like real perceptual consolidation. Tri-state on the field: None =
+    pending, [] = tried-but-failed (no retry loop), list = done. Returns how many were filled this call."""
+    import numpy as _np
+    pm = getattr(getattr(rt, "substrate", None), "phase_memory", None)
+    adapter = getattr(rt, "_cortical_text_adapter", None)
+    if pm is None or adapter is None:
+        return 0
+    done = 0
+    for snap in pm._snapshots:
+        if done >= limit:
+            break
+        ctx = snap.context
+        if not ctx or ctx.get("cochlear_phases") is not None or ctx.get("kind") != "sentence":
+            continue                                  # already filled/tried, or not a deferred sentence snap
+        text = str(ctx.get("text", "")).strip()
+        if not text:
+            ctx["cochlear_phases"] = []               # nothing to synth — mark tried
+            continue
+        try:
+            coch = adapter.encode(text)
+            ctx["cochlear_phases"] = [float(p) for p in _np.asarray(coch, dtype=float) % (2 * _np.pi)]
+            done += 1
+        except Exception:
+            ctx["cochlear_phases"] = []               # mark tried (avoid retrying an un-synthesizable text)
+    return done
 
 
 def wave_walk(
