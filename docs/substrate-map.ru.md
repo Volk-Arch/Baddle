@@ -1,6 +1,6 @@
 # Карта субстрата — роли, петли обратной связи, наблюдаемые поверхности
 
-> RU-перевод [substrate-map.md](substrate-map.md). Код каноничен — эти карты дрейфуют,
+> Русская версия. Код каноничен — эти карты дрейфуют,
 > так что читай `core/` · `process/`.
 
 > Структурная карта V2 Baddle в одном месте: КТО что делает (конвейер + роли
@@ -518,8 +518,7 @@ LLM-вызов → substrate.energy -= ENERGY_COST_LLM_CALL
 3. **Где мутация состояния, отвечающая на это?** Прямое хим-изменение, впитывание
    постериора, триггер hub, хеббовский апдейт, или ничего (= диагностика).
 4. **Substrate-relative порог или магическая константа?** Используй
-   `adaptive_resonance_threshold` (см.
-   [`feedback_substrate_relative_threshold`](../memory/feedback_substrate_relative_threshold.md)).
+   `adaptive_resonance_threshold` — порог из своего распределения (mean+kσ), не магия.
 
 **Анти-паттерны:**
 - Новый хранимый скаляр, который гонит решения, но не обновляется прожитыми данными
@@ -540,9 +539,7 @@ LLM-вызов → substrate.energy -= ENERGY_COST_LLM_CALL
   профилактика)
 - [paradigm.md](paradigm.md) — фундаменты парадигмы субстрата V2
 - [substrate-autonomous-life.md](substrate-autonomous-life.md) — Слои 2+3 (энергия, valence, время)
-- continuous-substrate.md — SDE-эволюция
-- [project-hub-locus-coeruleus-20260528.md](../memory/project_hub_locus_coeruleus_20260528.md) — детали hub-волны
-- [substrate-relative-threshold](../memory/feedback_substrate_relative_threshold.md) — примитив парадигмы
+- [diffusion-paradigm.ru.md](diffusion-paradigm.ru.md) — SDE-эволюция + история парадигмы
 
 Этот документ И ЕСТЬ каноническая карта замыканий. Обновляй при добавлении петель.
 Каденция аудита: на каждый крупный парадигма-сдвиг.

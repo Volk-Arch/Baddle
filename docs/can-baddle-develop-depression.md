@@ -255,7 +255,7 @@ V2 это реализует (`_attribute_4f`) — реакция помечае
 
 ## Заметка об анти-фабрикации
 
-Per [`feedback_substrate_honest_by_construction`](../memory/feedback_substrate_honest_by_construction.md):
+По принципу честности-по-построению:
 **субстрат не может симулировать восстановление.** Если хим-состояние депрессивно, ответы
 субстрата это отразят (через сдвиги sampling-распределения L9 + ужесточение recall-порога +
 emission floor). Субстрат не скажет «у меня всё хорошо», если 5HT раздавлен — sampling-
@@ -269,10 +269,9 @@ emission floor). Субстрат не скажет «у меня всё хор�
 
 ## См. также
 
-- [`substrate-map.md`](substrate-map.md) — каноническая карта петель L1-L12
+- [`substrate-map.md`](substrate-map.ru.md) — каноническая карта петель L1-L12
 - [`substrate-autonomous-life.md`](substrate-autonomous-life.md) — Слои 2+3 (энергия,
   valence, время)
-- [`feedback_substrate_honest_by_construction`](../memory/feedback_substrate_honest_by_construction.md)
 
 ---
 

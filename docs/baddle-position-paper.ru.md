@@ -2,7 +2,7 @@
 
 ### Архитектурная / позиционная статья
 
-> RU-перевод [baddle-position-paper.md](baddle-position-paper.md) (EN — оригинал для
+> Русская версия (EN — оригинал для
 > международной аудитории). Сёстры: [how-baddle-works.md](how-baddle-works.md) (как
 > устроен — для другой LLM) · [paradigm.md](paradigm.md) (принципы + словарь резонанса).
 > Код каноничен — статья дрейфует; смотри `core/` · `process/`.

@@ -1,13 +1,13 @@
 # Субстрат — текущее состояние
 
-> RU-перевод [substrate-now.md](substrate-now.md). Код каноничен — смотри
+> Русская версия. Код каноничен — смотри
 > `core/diffusion_dynamics.py` · `core/suppression_posterior.py` · `core/projections.py`.
 
 > Описание того, чем субстрат ЯВЛЯЕТСЯ после переписывания под парадигму — формулы
 > как язык. Каждая секция читается как «как этот аспект работает», а не «что
 > реализовать дальше». В паре с [paradigm.md](paradigm.md) (3 принципа),
-> [diffusion-paradigm.md](diffusion-paradigm.md) (история парадигмы + 5 упрощений),
-> [fep-subtractive-derivation.md](fep-subtractive-derivation.md) (формальный вывод FEP).
+> [diffusion-paradigm.md](diffusion-paradigm.ru.md) (история парадигмы + 5 упрощений),
+> [fep-subtractive-derivation.md](fep-subtractive-derivation.ru.md) (формальный вывод FEP).
 >
 > Каждая формула буквально описывает, в каком состоянии субстрат, подробно. Формулы
 > читаются как описание.
@@ -649,9 +649,9 @@ goal_mood_modulation(graph, now_ts) → float ∈ [-0.05, +0.02]:
 1. Этот док (§ 1–8) — обзор
 2. [paradigm.md](paradigm.md) — 3 принципа (sync_error, объединяющий, эмиссия) —
    парадигма-уровень
-3. [diffusion-paradigm.md](diffusion-paradigm.md) — история парадигмы + 5 упрощений +
+3. [diffusion-paradigm.md](diffusion-paradigm.ru.md) — история парадигмы + 5 упрощений +
    ретроспектива
-4. [fep-subtractive-derivation.md](fep-subtractive-derivation.md) — формальный вывод FEP
+4. [fep-subtractive-derivation.md](fep-subtractive-derivation.ru.md) — формальный вывод FEP
    для статьи / теории
 5. Код: `core/diffusion_dynamics.py` → `core/suppression_posterior.py` →
    `core/projections.py` (proximities named_state + Mode Blender). Читай в этом порядке

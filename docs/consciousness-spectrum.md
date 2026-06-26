@@ -146,5 +146,5 @@ self-prediction (mean-reversion → self-RPE); delayed `self_distance` — от�
 `planning/roadmap.md` § UI/полировка сознания).
 Живой чек всех компонентов: [../scripts/consciousness_probe.py](../scripts/consciousness_probe.py).
 
-См. [baddle-position-paper.md](baddle-position-paper.md) §7 — falsifiable-предсказания
+См. [baddle-position-paper.md](baddle-position-paper.ru.md) §7 — falsifiable-предсказания
 по этим компонентам; [tsar-dialogue.md](tsar-dialogue.md) — они же вживую в диалоге.

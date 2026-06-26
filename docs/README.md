@@ -15,7 +15,7 @@ Baddle — непрерывно **живущий** вычислительный 
   кода (RU). Главный обзор: две системы + мост, фазовое пространство + химия, три
   органа памяти, цикл реплики, agency, эпистемический драйв, daydream, родство с
   трансформерами, «прожитое».
-- **[baddle-position-paper.md](baddle-position-paper.md)** — формальный position
+- **[baddle-position-paper.md](baddle-position-paper.ru.md)** — формальный position
   paper (EN): «Language as a peripheral organ of a living substrate», с
   фальсифицируемыми утверждениями.
 
@@ -38,20 +38,20 @@ Baddle — непрерывно **живущий** вычислительный 
 
 ## Теория (FEP / диффузия)
 
-- **[diffusion-paradigm.md](diffusion-paradigm.md)** — субтрактивная диффузия: химия
+- **[diffusion-paradigm.md](diffusion-paradigm.ru.md)** — субтрактивная диффузия: химия
   как Langevin-SDE, память = выученные ядра ингибиции.
-- **[fep-subtractive-derivation.md](fep-subtractive-derivation.md)** — формальный
+- **[fep-subtractive-derivation.md](fep-subtractive-derivation.ru.md)** — формальный
   вывод FEP→субтрактивная диффузия + предсказания P1–P9.
-- **[substrate-now.md](substrate-now.md)** — «что субстрат есть» после диффузионного
+- **[substrate-now.md](substrate-now.ru.md)** — «что субстрат есть» после диффузионного
   переписывания.
 
 ## Устройство V2 (карты)
 
-- **[substrate-map.md](substrate-map.md)** — структурная карта V2 в одном месте:
+- **[substrate-map.md](substrate-map.ru.md)** — структурная карта V2 в одном месте:
   роли + пайплайн (вход→волна→LLM→волна) · петли вход→состояние→выход→feedback ·
   наблюдаемые каналы (домены snapshot, эмиссии, SSE, endpoints).
 - **[wave-recall-flow.md](wave-recall-flow.md)** — трасса реплики через wave-recall.
-- **[encoders-pipeline.md](encoders-pipeline.md)** — кодировщики (форма vs
+- **[encoders-pipeline.md](encoders-pipeline.ru.md)** — кодировщики (форма vs
   семантика) + фонемный кортикальный канал (текст + аудио → улитка).
 - **[substrate-autonomous-life.md](substrate-autonomous-life.md)** — автономный дрейф
   химии без пользователя.

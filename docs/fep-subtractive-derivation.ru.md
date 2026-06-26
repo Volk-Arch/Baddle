@@ -1,6 +1,6 @@
 # FEP в субтрактивной рамке — формальный вывод
 
-> RU-перевод [fep-subtractive-derivation.md](fep-subtractive-derivation.md). Уравнения
+> Русская версия. Уравнения
 > и код приведены дословно. Код каноничен — смотри `core/diffusion_dynamics.py` ·
 > `core/suppression_posterior.py`.
 
@@ -12,7 +12,7 @@
 > **Аудитория:** читатель с FEP-бэкграундом (вариационная свободная энергия, активный
 > вывод). Math первичен, прозовые комментарии вторичны.
 >
-> Сёстры: [diffusion-paradigm.md](diffusion-paradigm.md) (исследование парадигмы + 5
+> Сёстры: [diffusion-paradigm.md](diffusion-paradigm.ru.md) (исследование парадигмы + 5
 > упрощений + 3 workstreams) · [paradigm.md](paradigm.md) (3 текущих принципа) ·
 > friston-loop.md (V1 PE-архитектура, прозовая) · [wave-paradigm.md](wave-paradigm.md)
 > (текущие аддитивные Слои 1–4).

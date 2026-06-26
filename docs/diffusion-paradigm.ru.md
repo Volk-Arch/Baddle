@@ -1,6 +1,6 @@
 # Субстрат как диффузионная парадигма
 
-> RU-перевод [diffusion-paradigm.md](diffusion-paradigm.md). Код каноничен — смотри
+> Русская версия. Код каноничен — смотри
 > `core/suppression_posterior.py` · `core/diffusion_dynamics.py`.
 
 > Справка по парадигме субтрактивной диффузионной рамки.
@@ -11,7 +11,7 @@
 > Субстрат авто-калибруется через накопление банка ядер из наблюдений.
 >
 > Сёстры: [paradigm.md](paradigm.md) (3 текущих принципа) ·
-> [fep-subtractive-derivation.md](fep-subtractive-derivation.md) (формальный вывод
+> [fep-subtractive-derivation.md](fep-subtractive-derivation.ru.md) (формальный вывод
 > FEP в субтрактивной рамке).
 
 ---
@@ -143,7 +143,7 @@ STOP: это зрело.
 
 - [paradigm.md](paradigm.md) § Объединяющий принцип — парадигма проекция + auto-stamp.
   Диффузия её расширяет (проекции теперь выводятся из банка ядер).
-- [fep-subtractive-derivation.md](fep-subtractive-derivation.md) — формальный вывод FEP
+- [fep-subtractive-derivation.md](fep-subtractive-derivation.ru.md) — формальный вывод FEP
   в субтрактивной рамке. Фундамент для P-проверок.
 - [paradigm.md § 3 эмиссия](paradigm.md) — субстрат-как-эмиссия (глагол). Диффузия
   делает генерацию = сэмплинг из хранилища ядер (один механизм).
