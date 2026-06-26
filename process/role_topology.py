@@ -18,7 +18,13 @@ import itertools
 
 import numpy as np
 
-# function words co-occur with everything — they'd be false hubs; drop them
+# Cold-start PRIOR — a short stop-list of function words, dropped at ingest. At SCALE the salience gate in
+# `role_class` (max(clustering,|asym|)) drops these by their OWN topology (neighbourhood scatters → low
+# clustering, asym→0), making the list redundant. But on a SMALL from-scratch corpus the topology signal is
+# sparse and can INVERT (a function word in few tight contexts looks connected; a content word spread thin looks
+# scattered — probed: «отлив»≡«почему» on a fresh substrate), so the gate alone mis-fires. This prior bootstraps
+# the cold start and the substrate OUTGROWS it as it reads more — NOT a крестыль (Igor 2026-06-26; do not re-cut,
+# the showcase regressed when removed). See docs/relational-topology.md § «Оговорка о масштабе».
 _STOP = {
     "в", "на", "и", "по", "с", "к", "у", "о", "не", "что", "как", "это", "за", "из", "для", "от", "до",
     "со", "об", "же", "бы", "ли", "да", "нет", "был", "была", "были", "быть", "есть", "весь", "вся", "все",
