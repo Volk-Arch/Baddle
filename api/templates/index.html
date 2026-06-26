@@ -1105,16 +1105,11 @@
       </div>
 
       <div class="metrics-section">
-        <h2 class="metrics-section-title">Substrate предсказывает <span class="muted">3 петли активного вывода — diaog · task · self · → NE → hub-волна</span></h2>
+        <h2 class="metrics-section-title">Substrate предсказывает <span class="muted">диалог · задача · проспектива → NE → hub-волна</span></h2>
         <div class="panel-grid">
           <section id="prediction-loop-panel" class="full-width">
             <h2>Prediction loop <span class="muted">когда subst не угадал — NE bumps, hub рассыпает старый паттерн</span></h2>
             <div class="metric-row">
-              <div class="metric-tile">
-                <div class="metric-label">NE (chem[2])</div>
-                <div class="metric-value" id="pl-ne">—</div>
-                <div class="metric-sub muted">baseline 0.5; excess → hub</div>
-              </div>
               <div class="metric-tile">
                 <div class="metric-label">Hub amplitude</div>
                 <div class="metric-value" id="pl-hub-amp">—</div>
@@ -1122,27 +1117,9 @@
               </div>
             </div>
             <div class="metric-row">
-              <div class="cognition-channel" style="flex:1">
-                <div class="cognition-label">NE excess <span class="muted" id="pl-ne-excess">—</span></div>
-                <div class="cognition-bar"><div class="cognition-fill" id="pl-ne-bar" style="background:#fbbf24;width:0%"></div></div>
-              </div>
-            </div>
-            <div class="metric-row">
               <div style="flex:1">
                 <div class="metric-label">Last trigger <span class="muted" id="pl-trigger-source">—</span></div>
                 <div class="metric-sub muted" id="pl-trigger-meta">пока никто не предсказывал мимо</div>
-              </div>
-            </div>
-            <div class="metric-row">
-              <div class="metric-tile">
-                <div class="metric-label">Composition (novelty)</div>
-                <div class="metric-value" id="pl-novelty">—</div>
-                <div class="metric-sub muted">last chain — sources stitched</div>
-              </div>
-              <div class="metric-tile">
-                <div class="metric-label">Silence ratio</div>
-                <div class="metric-value" id="pl-silence">—</div>
-                <div class="metric-sub muted" id="pl-silence-meta">tracks maturity</div>
               </div>
             </div>
           </section>

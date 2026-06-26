@@ -475,7 +475,6 @@ LLM-вызов → substrate.energy -= ENERGY_COST_LLM_CALL
 | Input surprise | ✅ | L8 — направленный appraisal |
 | Окраска sampling-параметров | ✅ | L9 — замыкается через L1 |
 | RAG кортикальный слот | ✅ | Общий с контекстом LLM (F11) |
-| novelty_score / silence_ratio | ⚠ | UI-диагностика — readout «зрелости» субстрата |
 | Spectrum / PLV | ⚠ | UI-диагностика |
 | трейс снимка постериоров | ⚠ | UI-метрика |
 | событие capacity_forecast | ⚠ | Observe-only by design |

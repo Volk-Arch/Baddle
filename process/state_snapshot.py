@@ -498,57 +498,22 @@ def _text_encoder(rt: "Runtime", ctx: dict) -> dict:
     }}
 
 
-def _maturity(rt: "Runtime", ctx: dict) -> dict:
-    """Substrate's emergent maturity signals — surfaces «is substrate
-    genuinely composing» (novelty_score on wave_walk chain) и «does
-    substrate know when to stay silent» (silent / total wave_walk ratio).
-
-    Both grow meaningfully only after substrate accumulates phase_memory.
-    Per Igor's discussion 2026-05-28 («metric novelty_score» / «silence
-    pattern at large memory»).
-    """
-    novelty = getattr(rt, "_last_wave_walk_novelty", None)
-    calls = int(getattr(rt, "_wave_walk_calls", 0))
-    silent = int(getattr(rt, "_wave_walk_silent", 0))
-    return {
-        "maturity": {
-            "novelty_last_chain": (
-                None if novelty is None else round(float(novelty), 3)
-            ),
-            "wave_walk_calls": calls,
-            "wave_walk_silent": silent,
-            "silence_ratio": (
-                None if calls < 5 else round(silent / calls, 3)
-            ),
-        },
-    }
-
-
 def _prediction_loop(rt: "Runtime", ctx: dict) -> dict:
-    """Substrate's prediction surface — NE level, hub amplitude (derived),
-    last hub trigger.
+    """Substrate's prediction surface — hub amplitude (derived) + last hub trigger.
 
     Surface for the «Substrate predicts» UI panel — external prediction errors
     (dialog response, task outcome) bump NE; the hub-волна ignites; the old
-    coherence cluster dissolves.
+    coherence cluster dissolves. (NE itself reads off the Chem-axes panel.)
     """
-    from core.locus_coeruleus import (
-        FORCING_NE_THRESHOLD,
-        NE_BASELINE,
-    )
+    from core.locus_coeruleus import FORCING_NE_THRESHOLD
 
     lc = rt.substrate.locus_coeruleus
     chem = rt.loop.state.chem
-    ne = float(chem[2])
-    ne_excess = max(0.0, ne - NE_BASELINE)
     hub_amp = float(lc.amplitude(chem))
     hub_active = hub_amp >= FORCING_NE_THRESHOLD
 
     return {
         "prediction_loop": {
-            "ne": round(ne, 3),
-            "ne_baseline": NE_BASELINE,
-            "ne_excess": round(ne_excess, 3),
             "hub_amplitude": round(hub_amp, 3),
             "hub_active": hub_active,
             "last_trigger": lc.last_trigger,
@@ -676,7 +641,6 @@ DOMAINS: list[Callable[["Runtime", dict], dict]] = [
     _spectrum,
     _text_encoder,
     _prediction_loop,
-    _maturity,
     _latest_observers,
     _consciousness_stream,
     _inner_voice,
