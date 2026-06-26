@@ -285,16 +285,17 @@ def _load_belief_window(rt, query_emb, k: int = 16) -> None:
         pass
 
 
-def _clean_causal_completion(rt, query_emb, k: int = 8):
-    """Causal completion on a CLEAN topical window — the question's OWN causal chain, not the accreted
-    conversation portrait. In chat the held working-memory portrait is chunked for bounded WM, and that
-    chunking BLURS causal direction (cause==effect==one mega-aggregate — causal_chat_probe 2026-06-25, the
-    `причинно` block went silent). Causal reasoning needs the narrow ACTIVE chain (like a prefrontal causal
-    simulation), не весь held-контекст — exactly the rest-mode «clean topical window» (_load_belief_window
-    above) that the drift already uses, here for the chat causal block. A throwaway BeliefCore leaves the
-    held portrait untouched: two windows for two operations. The wave still CARRIES the causality (W_asym
-    over learned edges, belief_causal_probe); the graph only SOURCES the nodes + their edges — основа с волны.
-    Returns a causal_completion dict with INT graph-node-id keys (clean window → no chunk:-slots), or None."""
+def _clean_causal_completion(rt, query_emb, seed_k: int = 2, hops: int = 2, cap: int = 6):
+    """Causal completion on a NARROW clean causal chain — the question's OWN local chain, not the accreted
+    held portrait (chunked for bounded WM → cause==effect, the block went silent, causal_chat_probe) and not
+    a wide RAG window either. The KEY is window SIZE: on a clean 4-node chain the wave gives sharp direction
+    (causal_edges_probe: «отлив»→cause «луны сходятся», effect «светоросль», overlap 0.61/0.67), but a wide
+    window of ~15 scattered RAG hits blurs the W_asym prediction to the bar (~0.5, false gaps). So: SEED on
+    the top-`seed_k` nodes nearest the question, then WALK the causal chain ±`hops` along followed_by/caused_by
+    from the seed (one local chain, not many fragments), capped at `cap` nodes. A throwaway BeliefCore leaves
+    the held portrait untouched — two windows for two operations; causal reasoning is a narrow active chain
+    (prefrontal causal simulation), not the whole context. The wave CARRIES the causality (W_asym,
+    belief_causal_probe); the graph only SOURCES nodes + edges — основа с волны. INT graph-node-id keys, or None."""
     import numpy as _np
     from core.belief_core import BeliefCore
     g = getattr(rt, "graph", None)
@@ -302,26 +303,36 @@ def _clean_causal_completion(rt, query_emb, k: int = 8):
     if g is None or src is None:
         return None
     try:
-        hits = g.retrieve_similar(query_emb, top_k=k, min_similarity=0.3, scope="graph",
-                                  exclude_types={"baddle_response", "wave_response", "open_question"})
-        loaded = {}
-        for nid, _sim in hits:
+        def _emb_of(nid):
             node = g.get_node(nid)
             if (node is not None and node.embedding
                     and float(getattr(node, "confidence", 0.5)) >= 0.4):
-                loaded[nid] = _np.asarray(node.embedding, dtype=float)
-        # spreading activation — pull the seed's direct causal neighbours so the local chain loads WHOLE
-        # (else a middle node misreads as a chain END → false gap), same as _load_belief_window.
-        for rel in ("caused_by", "followed_by"):
-            for a, b in g.get_edges(rel):
-                if a in loaded and b not in loaded:
-                    nb = g.get_node(b)
-                    if nb is not None and nb.embedding:
-                        loaded[b] = _np.asarray(nb.embedding, dtype=float)
-                elif b in loaded and a not in loaded:
-                    na = g.get_node(a)
-                    if na is not None and na.embedding:
-                        loaded[a] = _np.asarray(na.embedding, dtype=float)
+                return _np.asarray(node.embedding, dtype=float)
+            return None
+        # SEED — the few nodes nearest the question (one local topic, not a wide scatter).
+        hits = g.retrieve_similar(query_emb, top_k=seed_k, min_similarity=0.3, scope="graph",
+                                  exclude_types={"baddle_response", "wave_response", "open_question"})
+        loaded = {}
+        for nid, _sim in hits:
+            e = _emb_of(nid)
+            if e is not None:
+                loaded[nid] = e
+        # WALK the causal chain ±hops from the seed — load the LOCAL chain whole (a middle node else misreads
+        # as a chain end → false gap), but stop at `cap` so the window stays narrow (wide window blurs W_asym).
+        frontier = set(loaded)
+        for _ in range(hops):
+            if len(loaded) >= cap:
+                break
+            nxt = set()
+            for rel in ("caused_by", "followed_by"):
+                for a, b in g.get_edges(rel):
+                    for src_id, dst_id in ((a, b), (b, a)):
+                        if src_id in frontier and dst_id not in loaded and len(loaded) < cap:
+                            e = _emb_of(dst_id)
+                            if e is not None:
+                                loaded[dst_id] = e
+                                nxt.add(dst_id)
+            frontier = nxt
         if len(loaded) < 2:
             return None
         bc = BeliefCore(n_units=src.n, gain=src.gain)        # clean throwaway — held portrait untouched
