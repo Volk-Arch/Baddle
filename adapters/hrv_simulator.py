@@ -17,7 +17,7 @@ from typing import Optional
 
 from sensors.stream import SensorReading, SensorStream
 
-from .hrv_metrics import calculate_hrv_metrics
+from .hrv_metrics import hrv_stream_metrics
 
 
 SOURCE = "simulator"
@@ -82,16 +82,7 @@ class HRVSimulator:
         """Compute HRV metrics from buffer + push к stream (Path B feeds)."""
         if len(self._rr_buffer) < 2:
             return None
-        metrics = calculate_hrv_metrics(list(self._rr_buffer))
-        stream_metrics: dict[str, float] = {}
-        for key, sensor in (
-            ("rmssd", "hrv_rmssd"),
-            ("coherence", "hrv_coherence"),
-            ("lf_hf_ratio", "hrv_stress"),
-        ):
-            v = metrics.get(key)
-            if v is not None:
-                stream_metrics[sensor] = float(v)
+        stream_metrics, metrics = hrv_stream_metrics(self._rr_buffer)
         if stream_metrics:
             self.stream.push(SensorReading(
                 ts=ts, source=SOURCE, kind="hrv_snapshot",

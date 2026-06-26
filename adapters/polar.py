@@ -26,7 +26,7 @@ from typing import Optional
 
 from sensors.stream import SensorReading, SensorStream
 
-from .hrv_metrics import calculate_hrv_metrics
+from .hrv_metrics import hrv_stream_metrics
 
 
 log = logging.getLogger(__name__)
@@ -219,19 +219,8 @@ class PolarH10Adapter:
         """
         if len(self._rr_buffer) < 2:
             return None
-        metrics = calculate_hrv_metrics(list(self._rr_buffer))
-        # Push к stream — feed Path B posteriors (rmssd→hyst, coherence→hyst, ...)
-        stream_metrics: dict[str, float] = {}
-        for key in ("rmssd", "coherence", "lf_hf_ratio", "heart_rate"):
-            v = metrics.get(key)
-            if v is not None:
-                # Map metric name к sensor name (median_baddle.json keys)
-                sensor_name = {
-                    "rmssd": "hrv_rmssd",
-                    "coherence": "hrv_coherence",
-                    "lf_hf_ratio": "hrv_stress",
-                }.get(key, key)
-                stream_metrics[sensor_name] = float(v)
+        # stream dict feeds Path B posteriors (rmssd→hyst, coherence→hyst, ...).
+        stream_metrics, metrics = hrv_stream_metrics(self._rr_buffer)
         if stream_metrics:
             self._stream.push(SensorReading(
                 ts=time.time(), source=SOURCE, kind="hrv_snapshot",
