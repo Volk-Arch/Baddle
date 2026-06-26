@@ -27,6 +27,7 @@ _STOP = {
 }
 _MIN_NEIGHBOURS = 2     # a role needs a neighbourhood; below this there's no shape to read
 _AMONG_FLOOR = 0.3      # smooths the star ratio so a 2-neighbour node with one weak edge doesn't blow up
+_CACHE_MISS = object()  # sentinel — None is a VALID node_role result, so it can't double as a cache miss
 
 
 def _tokens(s: str) -> list[str]:
@@ -44,6 +45,8 @@ def accumulate_cooc(rt, sentences) -> None:
     inc = getattr(rt, "_word_cooc_in", None)
     if inc is None:
         inc = rt._word_cooc_in = {}
+    rt.__dict__.pop("_node_role_cache", None)      # co-occ changes → roles change → drop both caches
+    rt.__dict__.pop("_ego_cache", None)
     for s in sentences:
         toks = _tokens(s)                          # order PRESERVED (list, not set) — direction needs it
         seen = set()
@@ -69,6 +72,8 @@ def load_cooc(rt, co: dict) -> None:
         for b, w in nbrs.items():
             inc.setdefault(b, {})[a] = w
     rt._word_cooc_in = inc
+    rt.__dict__.pop("_node_role_cache", None)      # fresh co-occ → drop any stale role/ego caches
+    rt.__dict__.pop("_ego_cache", None)
 
 
 def _sym(co, a, b):
@@ -88,26 +93,33 @@ def ego_components(rt, word: str, min_size: int = 2):
     POLYSEMY: атом-ядро / linux-ядро / клетка-ядро never co-occur, so they fall into disjoint components.
     Singletons (loose context — «семья дом») are dropped: they're satellites, not senses. This is the
     discriminator degree CAN'T be (container & polysemy are both wide — container_polysemy_probe)."""
-    co = getattr(rt, "_word_cooc", {})
-    inc = getattr(rt, "_word_cooc_in", {})
-    nb = list(_neighbours(co, inc, word))
-    parent = {n: n for n in nb}
+    # Cache ALL components (down to singletons); filter by min_size on read. Deterministic for a fixed
+    # co-occ; is_relation (min_size=1) calls this over the whole vocab in role_match while node_role's context
+    # read calls it too — same O(vocab·nb²) blowup as node_role. Invalidated with the role cache on co-occ change.
+    cache = rt.__dict__.setdefault("_ego_cache", {})
+    allc = cache.get(word, _CACHE_MISS)
+    if allc is _CACHE_MISS:
+        co = getattr(rt, "_word_cooc", {})
+        inc = getattr(rt, "_word_cooc_in", {})
+        nb = list(_neighbours(co, inc, word))
+        parent = {n: n for n in nb}
 
-    def find(x):
-        while parent[x] != x:
-            parent[x] = parent[parent[x]]
-            x = parent[x]
-        return x
+        def find(x):
+            while parent[x] != x:
+                parent[x] = parent[parent[x]]
+                x = parent[x]
+            return x
 
-    for a, b in itertools.combinations(nb, 2):
-        if _sym(co, a, b) > 0:
-            ra, rb = find(a), find(b)
-            if ra != rb:
-                parent[ra] = rb
-    comps: dict = {}
-    for n in nb:
-        comps.setdefault(find(n), []).append(n)
-    return sorted((c for c in comps.values() if len(c) >= min_size), key=len, reverse=True)
+        for a, b in itertools.combinations(nb, 2):
+            if _sym(co, a, b) > 0:
+                ra, rb = find(a), find(b)
+                if ra != rb:
+                    parent[ra] = rb
+        comps: dict = {}
+        for n in nb:
+            comps.setdefault(find(n), []).append(n)
+        allc = cache[word] = sorted(comps.values(), key=len, reverse=True)
+    return [c for c in allc if len(c) >= min_size]
 
 
 def is_relation(rt, word: str) -> bool:
@@ -176,8 +188,22 @@ def node_role(rt, word: str, context=None):
     co = getattr(rt, "_word_cooc", None)
     if not co:
         return None
+    # Cache the aggregate (context=None) role — it's deterministic for a fixed co-occ, and role_match calls
+    # node_role over the WHOLE vocab while _rel_vector re-calls it for every neighbour (shared neighbours
+    # recomputed many times) → O(vocab·nb) node_role calls, each O(nb²). With books in co-occ (vocab ~950)
+    # this made role_match seconds-per-turn. The cache collapses it to one node_role per word; invalidated
+    # whenever co-occ changes (accumulate_cooc / load_cooc). Context-specific reads aren't cached (rare, sense-
+    # split per query).
+    if context is None:
+        cache = rt.__dict__.setdefault("_node_role_cache", {})
+        hit = cache.get(word, _CACHE_MISS)
+        if hit is not _CACHE_MISS:
+            return hit
     inc = getattr(rt, "_word_cooc_in", {})
-    return _role_over(co, inc, word, _context_neighbours(rt, word, context))
+    r = _role_over(co, inc, word, _context_neighbours(rt, word, context))
+    if context is None:
+        cache[word] = r
+    return r
 
 
 def _rel_vector(rt, word: str, context=None):
