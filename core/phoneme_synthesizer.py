@@ -52,7 +52,6 @@ CROSSFADE = 0.035         # raised-cosine fade between adjacent phonemes.
                           # (Y-glide ~55 ms, stop burst ~45 ms) from being
                           # fully consumed by the fade.
 F0_JITTER = 0.02          # ±2% breath-paced drift on F0
-FORMANT_JITTER = 0.02     # ±2% breath-paced drift on each formant
 
 # Spoken-voice brightness for /api/voice/say (the OUT path only). bright>0 lifts
 # F2/F3 so vowels are intelligible — front vowels (и/э/ы) otherwise lose their F2
@@ -296,27 +295,6 @@ def _render_voiced_with_formants(
     return out
 
 
-def _formant_filter(
-    source: np.ndarray,
-    formants: tuple[float, float, float],
-    rng: np.random.RandomState,
-) -> np.ndarray:
-    """Amplitude-shape the source by 3 formant resonances. Each formant
-    breathes (slow jitter) so the spectrum doesn't sound like a pure-sine chime."""
-    n = len(source)
-    t = np.arange(n) / SR
-    out = np.zeros(n)
-    for j, F in enumerate(formants):
-        amp = 1.0 / (j + 1)
-        wobble = FORMANT_JITTER * np.sin(
-            2 * np.pi * (3 + rng.rand() * 4) * t + rng.rand() * 6.28
-        )
-        F_t = F * (1.0 + wobble)
-        phase = 2 * np.pi * np.cumsum(F_t) / SR
-        out += amp * source * np.sin(phase)
-    return out
-
-
 def _glide_trajectory(
     target: float, n: int, start: float | None, end: float | None,
     transition_frac: float = 0.25,
@@ -337,27 +315,6 @@ def _glide_trajectory(
         ramp = 0.5 - 0.5 * np.cos(np.pi * np.arange(t_out) / t_out)
         arr[-t_out:] = target + (end - target) * ramp
     return arr
-
-
-def _formant_filter_dynamic(
-    source: np.ndarray,
-    formant_trajectories: list[np.ndarray],
-    rng: np.random.RandomState,
-) -> np.ndarray:
-    """Like _formant_filter but each formant is a per-sample array. Phase
-    integrates via cumsum so smooth frequency transitions stay click-free."""
-    n = len(source)
-    t = np.arange(n) / SR
-    out = np.zeros(n)
-    for j, F_t in enumerate(formant_trajectories):
-        amp = 1.0 / (j + 1)
-        wobble = FORMANT_JITTER * np.sin(
-            2 * np.pi * (3 + rng.rand() * 4) * t + rng.rand() * 6.28
-        )
-        F_eff = F_t * (1.0 + wobble)
-        phase = 2 * np.pi * np.cumsum(F_eff) / SR
-        out += amp * source * np.sin(phase)
-    return out
 
 
 def _noise_band(n: int, low: float, high: float, rng: np.random.RandomState) -> np.ndarray:
@@ -498,8 +455,8 @@ def _render_palatal_glide(
     formant shift.
 
     Uses the same source-filter additive path as vowels (clean formants,
-    no AM splatter) — earlier version still called the legacy _formant_filter
-    which was contributing к the «цокания» Igor reported."""
+    no AM splatter) — an earlier version ring-modulated the source through a
+    legacy formant filter, which was contributing к the «цокания» Igor reported."""
     n = int(0.055 / max(0.5, float(rate)) * SR)
     # Palatal formants (high F2): F1=250 (close), F2=2300 (palatal), F3=3000
     formants = [np.full(n, 250.0), np.full(n, 2300.0), np.full(n, 3000.0)]
