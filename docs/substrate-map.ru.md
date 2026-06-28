@@ -185,17 +185,17 @@ state-prefix-субстрата + история + запрос пользова
 
 | Стадия | Модуль | Ответственность |
 |---|---|---|
-| Адаптация входа | `adapters/phase_text.py` · `adapters/audio.py` · `core/timewaves.py` | Перевести физический сигнал в фазовые координаты |
+| Адаптация входа | `adapters/phase_text.py` · `adapters/phase_audio.py` · `core/timewaves.py` | Перевести физический сигнал в фазовые координаты |
 | Поток сенсора | `sensors/stream.py` | Буфер + повтор показаний сенсора |
 | Конвейер чата | `process/chat.py` | wave-only / wave-proxy / LLM fallback |
 | Шаг волны | `core/cortical_resonator.py` · `core/phase_dynamics.py` · `core/main_loop.py` | Продвижение фазы + RPE самопредсказания |
 | Память | `memory/graph.py` · `core/phase_memory.py` · `core/action_log.py` | Хранение + извлечение |
 | LLM-нарратор | `process/llm_gateway.py` · `process/cognitive_engine.py` | Сходимость hybrid_think |
-| Поверхность выхода | `api/app.py` · `api/static/main.js` | REST / SSE / UI |
+| Поверхность выхода | `api/app.py` · `api/routes/` · `api/static/` | REST / SSE / UI |
 | Автономное | `process/scout.py` · `process/pump.py` · `process/rem_cycle.py` · `process/long_period_observer.py` · `process/idea_pool.py` | Фоновые голоса |
 | Анти-аттрактор | `core/diffusion_dynamics.py` (градиент ингибиции) · `core/locus_coeruleus.py` (hub-сброс) | Побег из залипших аттракторов |
 | Вид эмиссий | `process/emissions.py` | Композирует существующие эмиттеры → ранжированная лента |
-| Проектор состояния | `process/state_snapshot.py` | 16 DOMAINS → плоский снимок |
+| Проектор состояния | `process/state_snapshot.py` | реестр `DOMAINS` → плоский снимок |
 
 ---
 
@@ -237,8 +237,8 @@ state-prefix-субстрата + история + запрос пользова
 | TimeWaves | физическая реальность | 24ч / 90мин / 7д |
 
 **Физика субстрата vs политика приложения.** Субстрат даёт сырые physics-derived сигналы
-(focus / dissonance / recall, фазовое сходство, фазы времени). Слой приложения (`process/` —
-capacity-policy, `event_compressor`, state-prefix) решает, КОГДА реагировать; его пороги
+(focus / dissonance / recall, фазовое сходство, фазы времени). Слой приложения (`process/`
+capacity-policy + state-prefix, `core/event_compressor`) решает, КОГДА реагировать; его пороги
 объявлены честно как policy-эвристики, не маскируясь под физику.
 
 | Архитектурный элемент | Биологический аналог |
@@ -823,7 +823,6 @@ SSE-шина `/api/stream/events` пушит события к подключё�
 - `GET /api/emissions?since=&limit=&floor=` — ранжированная лента эмиссий
 - `POST /api/scout`, `POST /api/collapse`, `POST /api/pump`, `POST /api/think`
 - `POST /api/idea` (cultivate) · `GET /api/idea/pool` (список сидов)
-- `POST /api/imagine`
 - `POST /api/think` принимает `mode_id` + `args` (диспетч режимов V1-порта)
 
 ### Режимы (V1-порт)

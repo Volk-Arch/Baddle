@@ -159,7 +159,7 @@ new_weight = old_weight + (1 - old_weight) · α
 ```
 flow      = gain · plasticity · near(aperture, 0.6) · near(hyst, 0.6)
 stable    = hyst · damping · (1 - aperture)
-focus     = near(aperture, 0.85) · (1 - hyst) · near(plasticity, 0.4)
+focus     = near(aperture, 0.85) · (1 - hyst) · plasticity
 explore   = plasticity · (1 - aperture) · near(gain, 0.6)
 overload  = near(aperture, 1.0) · (1 - damping) · (1 - hyst)
 apathy    = (1 - gain) · (1 - aperture) · (1 - plasticity)
@@ -326,8 +326,9 @@ Q = mean(posterior_confidence по банку) × когерентность т�
 
 Выводится в:
 - state_snapshot.autonomous_life.profile
-- токен системного промпта LLM («режим: {label}»)
 - UI substrate-strip chip-profile
+
+(в промпт LLM не идёт — состояние влияет на S2 через оптику сэмплинга, см. § 10.)
 
 ---
 
@@ -593,7 +594,7 @@ goal_mood_modulation(graph, now_ts) → float ∈ [-0.05, +0.02]:
 
 - **Vitals** (открыты по умолчанию, окрашены по диапазону + разброс): `named_state`
   (ярлык), `named_state_proximities` (гистограмма всех 8 принадлежностей), `sync_regime`,
-  `dominant_loop`, `loop_activations` (гистограмма 4 петель), `balance` (±std),
+  `dominant_loop`, `balance` (±std),
   `coherence_R`, `pattern_health`, `q_factor`, `capacity_pressure` (по контурам).
 - **State**: chem 5-вектор с ярлыками, activity_zone, frequency_regime, cortical
   (coh + active_units), clock.
