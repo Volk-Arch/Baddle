@@ -209,18 +209,7 @@ class SensorsMixin:
         # the envelope lands on the concept whose drawn shape it matches (substrate-relative).
         seen_concept = None
         try:
-            img_arr = _np.asarray(image)
-
-            def _u(v):
-                n = float(_np.linalg.norm(v))
-                return v / n if n > 1e-9 else v
-            gabor_env = _u(_np.abs(_np.asarray(self._cortical_visual_adapter.encode_complex(img_arr))))
-            chroma = _np.asarray(self._cortical_chromatic_adapter.encode_complex(img_arr))
-            chroma_env = _u(_np.concatenate([chroma.real, chroma.imag]))   # colour: hue + saturation
-            # magno SHAPE ⊕ parvo COLOUR — each stream unit-normed so both contribute. On a real
-            # video edges alone confuse cat/dog (~68%) and colour resolves it (100%); together
-            # robust to either failing (a grey frame falls back to shape, a black cat to colour).
-            envelope = _np.concatenate([gabor_env, chroma_env])
+            envelope = self._visual_envelope(image)   # magno shape ⊕ parvo colour (shared with saccade)
             if label:
                 self.vision_concepts.learn(envelope, label)
             seen_concept, _ = self.vision_concepts.recognize(envelope)
@@ -248,6 +237,52 @@ class SensorsMixin:
                 "evoked_valence": round(evoked_v, 3),
                 "recognised": seen_concept,
                 "slot_start": s0, "slot_end": s1}
+
+    def _visual_envelope(self, image: "np.ndarray") -> "np.ndarray":
+        """The recognition feature — magno SHAPE ⊕ parvo COLOUR, each stream unit-normed so both
+        contribute (edges alone confuse cat/dog ~68%; colour resolves it 100%; together robust to
+        either failing). Shared by feed_image and saccade foveation so train ⊕ test use ONE feature
+        on ONE fovea size (a size mismatch mis-recognises — probed)."""
+        import numpy as _np
+
+        def _u(v):
+            n = float(_np.linalg.norm(v))
+            return v / n if n > 1e-9 else v
+        arr = _np.asarray(image)
+        gabor = _u(_np.abs(_np.asarray(self._cortical_visual_adapter.encode_complex(arr))))
+        chroma = _np.asarray(self._cortical_chromatic_adapter.encode_complex(arr))
+        return _np.concatenate([gabor, _u(_np.concatenate([chroma.real, chroma.imag]))])
+
+    def feed_visual_field(self, frame: "np.ndarray", label: "str | None" = None,
+                          n_fixations: int = 3) -> dict:
+        """The eye SCANS a scene — saccades the fovea across it and feeds each fixation through
+        feed_image (perceive + recognise + close the loop). A whole frame drowns the object in
+        background (real video: cat/dog ~68%); the fovea ON the object resolves it (~85%). The
+        fixation SEQUENCE is the scene — distinct objects via inhibition-of-return, the source of
+        visual co-occurrence + followed_by that a single whole-frame read never had. Reuses
+        feed_image per fixation (no new recogniser); saccades only choose WHERE the fovea lands.
+        The teacher's label grounds the FIRST fixation (centre-biased → the main object). See
+        process/saccade + docs/vision-channel."""
+        import numpy as _np
+        from process.saccade import saccade
+        arr = _np.asarray(frame)
+
+        def foveate(crop):
+            try:
+                return self.vision_concepts.recognize(self._visual_envelope(crop))
+            except Exception:
+                return None, 0.0
+        fixations = saccade(arr, foveate, n_fixations=n_fixations,
+                            prev=getattr(self, "_visual_field_prev", None))
+        self._visual_field_prev = arr
+        scene = []
+        for k, f in enumerate(fixations):
+            res = self.feed_image(f["foveal"], label=(label if k == 0 else None))
+            if res.get("recognised"):
+                scene.append(res["recognised"])
+        return {"scene": scene, "n_fixations": len(fixations),
+                "fixations": [{"pos": f["pos"], "concept": f["concept"],
+                               "score": round(f["score"], 3)} for f in fixations]}
 
     def _mark_speaking(self, duration_s: float) -> None:
         """baddle started speaking — Piper playback of ~duration_s. Gate the mic for

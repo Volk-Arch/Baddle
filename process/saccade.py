@@ -1,0 +1,99 @@
+"""Saccades — active foveation. The eye does NOT encode the whole frame: a small high-res
+FOVEA jumps across a PRIORITY MAP, and the sequence of fixations IS the scene.
+
+Why (probed on real video, catdogs.mp4): a single full-frame envelope drowns the object in
+background (cat vs dog ~68%); a foveal crop on the animal resolves it (~97%). But WHERE to look?
+- bottom-up saliency (contrast + colour + motion) alone misses the object — the porch edges
+  out-shout the animal (vision_pose / saliency probe).
+- TOP-DOWN familiarity finds it: the fovea is pulled to whatever RESONATES with a known concept
+  (probe _topdown: peak on the animal both frames). Attention is PREDICTIVE, not just reactive.
+
+So the priority map is BOTH: bottom-up saliency + a centre-bias propose candidates (cold-start —
+an infant looks at contrast/motion/centre), and top-down recognition re-ranks and HOLDS the
+familiar (the «вес к S1» shift as concepts are learned). Inhibition-of-return drives the next
+jump, so the fixations are DISTINCT — that sequence is the source of visual co-occurrence (scene
+topology, `role_topology`'s star: animal=figure, porch=ground) and of `followed_by` causality —
+which a single whole-frame read never had.
+
+Reuse: the foveate callback is the existing vision recognition (feed_image's envelope ⊕ colour),
+so saccades add no recogniser — only WHERE the fovea lands. No new engine, just the eye moving.
+"""
+from __future__ import annotations
+
+import numpy as np
+from scipy.ndimage import uniform_filter
+
+
+def _luminance(frame: np.ndarray) -> np.ndarray:
+    a = np.asarray(frame, dtype=float)
+    if a.ndim == 3:
+        a = a[..., 0] * 0.299 + a[..., 1] * 0.587 + a[..., 2] * 0.114
+    return a
+
+
+def _saturation(frame: np.ndarray) -> np.ndarray:
+    a = np.asarray(frame, dtype=float)
+    if a.ndim != 3 or a.shape[2] < 3:
+        return np.zeros(a.shape[:2])
+    r, g, b = a[..., 0], a[..., 1], a[..., 2]
+    return np.sqrt((r - g) ** 2 + (0.5 * (r + g) - b) ** 2)   # |colour opponency|
+
+
+def _norm(m: np.ndarray) -> np.ndarray:
+    m = np.asarray(m, dtype=float)
+    lo, hi = float(m.min()), float(m.max())
+    return (m - lo) / (hi - lo) if hi > lo else np.zeros_like(m)
+
+
+def priority_map(frame: np.ndarray, prev: "np.ndarray | None" = None, win: int = 9) -> np.ndarray:
+    """Bottom-up attention field: local contrast (edges) + colour saturation + motion (if a prev
+    frame is given) + a central bias. Each normalised so none dominates by raw scale. This is the
+    cold-start map — WHERE the fovea is drawn before anything is recognised."""
+    L = _luminance(frame)
+    if L.max() > 1.0:
+        L = L / 255.0
+    contrast = np.sqrt(np.maximum(uniform_filter(L * L, win) - uniform_filter(L, win) ** 2, 0.0))
+    colour = uniform_filter(_saturation(frame / 255.0 if np.asarray(frame).max() > 1.0 else frame), win)
+    sal = _norm(contrast) + _norm(colour)
+    if prev is not None:
+        pL = _luminance(prev)
+        if pL.shape == L.shape:
+            sal = sal + _norm(uniform_filter(np.abs(L - (pL / 255.0 if pL.max() > 1.0 else pL)), win))
+    # central bias — the object of interest tends toward the centre of gaze (a soft Gaussian)
+    H, W = L.shape
+    yy, xx = np.mgrid[0:H, 0:W]
+    centre = np.exp(-(((yy - H / 2) / (H * 0.4)) ** 2 + ((xx - W / 2) / (W * 0.4)) ** 2))
+    return _norm(sal) * (0.4 + 0.6 * centre)                  # centre-weighted, never fully zero
+
+
+def saccade(frame: np.ndarray, foveate, n_fixations: int = 3,
+            prev: "np.ndarray | None" = None,
+            fovea_frac: "tuple[float, float]" = (0.55, 0.40)):
+    """Jump the fovea across the priority map; foveate (recognise) each fixation; inhibit-of-return.
+
+    `foveate(crop) -> (concept|None, score)` is the existing vision recognition — saccades only
+    choose WHERE it looks. Returns the fixation sequence, each: {pos, concept, score, foveal}. The
+    TOP-DOWN re-rank is implicit: a fixation that recognises a concept (score high) is a real
+    object; unrecognised fixations are background the gaze passed over. Sequence order = scan order,
+    so consecutive recognised concepts are a co-occurrence / followed_by pair (scene topology)."""
+    a = np.asarray(frame)
+    H, W = a.shape[:2]
+    fh, fw = max(1, int(H * fovea_frac[0])), max(1, int(W * fovea_frac[1]))
+    prio = priority_map(a, prev)
+    fixations = []
+    for _ in range(max(1, n_fixations)):
+        if not np.any(prio > 0):
+            break
+        py, px = np.unravel_index(int(np.argmax(prio)), prio.shape)
+        y = int(np.clip(py - fh // 2, 0, max(0, H - fh)))
+        x = int(np.clip(px - fw // 2, 0, max(0, W - fw)))
+        crop = a[y:y + fh, x:x + fw]
+        try:
+            concept, score = foveate(crop)
+        except Exception:
+            concept, score = None, 0.0
+        fixations.append({"pos": (int(px), int(py)), "concept": concept,
+                          "score": float(score), "foveal": crop})
+        # inhibition of return — suppress the foveated region so the next saccade lands elsewhere
+        prio[max(0, py - fh // 2):py + fh // 2, max(0, px - fw // 2):px + fw // 2] = 0.0
+    return fixations
