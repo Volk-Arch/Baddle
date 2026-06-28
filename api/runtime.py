@@ -570,6 +570,8 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         self.sound_memory = SoundMemory(self)
         from core.vision_concepts import VisionConcepts
         self.vision_concepts = VisionConcepts()   # learned shape attractors — vision grounding (no VLM)
+        from adapters.visual_ventral import VentralVisualEncoder
+        self._ventral_encoder = VentralVisualEncoder()   # ventral stream (DINOv2) — fine category, lazy/optional
 
         # Global wave-only mode — when True, ALL LLM activity blocked:
         # chat path falls к _wave_walk (no LLM call), background autonomic

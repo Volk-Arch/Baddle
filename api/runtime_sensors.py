@@ -239,11 +239,15 @@ class SensorsMixin:
                 "slot_start": s0, "slot_end": s1}
 
     def _visual_envelope(self, image: "np.ndarray") -> "np.ndarray":
-        """The recognition feature — magno SHAPE ⊕ parvo COLOUR, each stream unit-normed so both
-        contribute (edges alone confuse cat/dog ~68%; colour resolves it 100%; together robust to
-        either failing). Shared by feed_image and saccade foveation so train ⊕ test use ONE feature
-        on ONE fovea size (a size mismatch mis-recognises — probed)."""
+        """The recognition feature — the VENTRAL «what is it». When the ventral encoder (DINOv2) is
+        available it carries fine CATEGORY, invariant to pose/light (ginger cat ≠ red yarn — which the
+        coarse feature slurs, cos 0.98). Else it falls back to the coarse magno SHAPE ⊕ parvo COLOUR
+        envelope — the eye still recognises, just coarsely. Shared by feed_image and saccade foveation
+        so train ⊕ test use ONE feature (a feature/size mismatch mis-recognises — probed)."""
         import numpy as _np
+        ventral = self._ventral_encoder.encode(image)
+        if ventral is not None:
+            return _np.asarray(ventral, dtype=float)        # rich ventral signature (fine category)
 
         def _u(v):
             n = float(_np.linalg.norm(v))
