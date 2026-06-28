@@ -76,8 +76,8 @@ pip install -r requirements.txt
 ## Запуск
 
 ```bash
-python ui.py                  # веб-интерфейс на http://localhost:7860
-python ui.py --port 8080      # другой порт
+python run.py                 # веб-интерфейс на http://localhost:5000
+python run.py --port 8080     # другой порт
 ```
 
 Браузер откроется автоматически.
@@ -90,36 +90,22 @@ python ui.py --port 8080      # другой порт
 
 ```
 baddle/
-├── ui.py                # точка входа Flask
-├── setup.py             # установка (pip install flask numpy)
-├── requirements.txt
-├── src/
-│   ├── main.py          # утилиты: StreamCfg, cosine_similarity
-│   ├── thinking.py      # автономное мышление (tick, фазы)
-│   ├── memory/graph_logic.py   # граф, Байес, SmartDC, генерация через API
-│   ├── io/routes/graph.py      # Flask роуты графа (W14.6 split)
-│   ├── chat/                   # чат-режим
-│   ├── api_backend.py   # OpenAI-совместимый HTTP клиент
-│   └── prompts.py       # системные промпты (EN/RU)
-├── static/
-│   ├── css/style.css
-│   └── js/              # graph, chat, modes, settings
-├── templates/index.html
-├── data/                # 🔒 gitignored — все runtime-данные
-│   ├── settings.json        # API config (создаётся при первом запуске)
-│   ├── user_state.json      # состояние тела + нейрохимия
-│   ├── user_profile.json    # предпочтения и ограничения
-│   ├── goals.jsonl          # журнал целей
-│   ├── roles.json           # персоны (seeded из src/defaults.py)
-│   ├── templates.json       # шаблоны промптов (seeded)
-│   └── …                    # activity/checkins/patterns/plans
-└── workspaces/          # 🔒 gitignored — registry воркспейсов
-    └── index.json           # список + cross_edges
+├── run.py               # точка входа (Flask app из api.app)
+├── requirements.txt     # зависимости
+├── api/                 # HTTP-слой: app.py + routes/ (чат, сенсоры, эмиссии…)
+├── core/                # S1-субстрат: волна, химия, belief_core, phase_memory,
+│                        #   cortical_resonator, suppression_posterior, felt_sense…
+├── process/             # процессы над S1: режимы, open_question, chat, rem_cycle…
+├── memory/              # символьный неокортекс (graph.py)
+├── adapters/            # энкодеры входа (phase_text, phase_cochlear, polar…)
+├── sensors/             # потоки сенсоров (HRV, keystroke)
+├── scripts/             # пробы и health-чеки (substrate_vitals, clinical_probe…)
+├── data/                # 🔒 gitignored — все runtime-данные (soul, граф, цели…)
+└── docs/                # документация
 ```
 
-**При первом запуске** `data/` и `workspaces/` создаются автоматически.
-`roles.json` + `templates.json` заполнятся дефолтами из `src/defaults.py`,
-можешь править их свободно — не перезапишутся.
+**При первом запуске** `data/` создаётся автоматически; runtime-состояние субстрата
+(soul-файл, граф, цели) пишется туда и в git не попадает.
 
 ---
 

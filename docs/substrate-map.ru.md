@@ -47,14 +47,14 @@
 
 Каналы (по § «Карта поверхностей субстрата»):
 - **Текст** — чат (`/api/chat`), ингест книги (`/api/book/feed`)
-- **Сенсор** — HRV (`/api/sensor/hrv`), audio (`/api/sensor/audio`), общий сенсор
-  (`/api/feedback`)
+- **Сенсор** — тело/HRV (`/api/feedback`, `/api/hrv-sim`), клавиатура
+  (`/api/sensor/keystroke`), Polar (`/api/sensor/polar/*`)
 - **Время** — пассивно (каждый тик двигает `loop.ts`, timewaves)
 
 У каждого входа свой *адаптер*, переводящий физический сигнал в координатную систему
 субстрата:
-- `adapters/phase_text.py` — текст → 8-d кортикальная фазовая сигнатура
-- `adapters/audio.py` — форма волны audio → фазовые каналы
+- `adapters/phase_text.py` — текст → семантическая фазовая сигнатура (64-d)
+- `adapters/phase_audio.py` — форма волны audio → фазовые каналы (кохлеар)
 - `core/timewaves.py` — wall-clock → циркадная/ультрадианная фаза
 
 ### 2. Волна возмущена
@@ -621,37 +621,31 @@ LLM-вызов → substrate.energy -= ENERGY_COST_LLM_CALL
 
 ---
 
-### 1. Снимок состояния — 19 доменов
+### 1. Снимок состояния — реестр доменов
 
-`process/state_snapshot.py` — `_build_context(rt)` пред-вычисляет общие промежуточные
-один раз · 19 доменных функций берут `(rt, ctx)` · `snapshot(rt)` мёржит суб-словари в
-плоский словарь (UI back-compat). Каждый домен владеет связным срезом «что есть субстрат
-прямо сейчас».
+`process/state_snapshot.py` — `_build_context(rt)` пред-вычисляет общие промежуточные один
+раз, доменные функции берут `(rt, ctx)`, `snapshot(rt)` мёржит суб-словари в плоский словарь
+(UI back-compat). Каждый домен владеет связным срезом «что есть субстрат прямо сейчас».
 
-| # | Домен | Ключи | Заметки |
-|---|---|---|---|
-| 1 | `_kinematic` | `tick`, `ts`, `chem[5]`, `aux[3]`, `body[6]`, `coherence_R`, `distinctness` | Сырой вектор состояния + когерентность Курамото |
-| 2 | `_named` | `balance`, `named_state`, `named_state_proximities`, `horizon_state`, `aperture_radians`, `q_factor` | 8-классовое named-состояние + ширина конуса апертуры |
-| 3 | `_capacity` | `activity_zone`, `activity_zone_rich`, `capacity_pressure` | USER-state 3-контурный гейт (без внутреннего шума субстрата) |
-| 4 | `_frequency` | `frequency_regime`, `frequency_proximities`, `hrv_surprise`, `dominant_loop`, `focus_residue` | HRV-выведенный режим несущей + dom_loop |
-| 5 | `_precision_map` | `four_f_response`, `syndrome_proximities`, `balance_scales` | Декомпозиция 4F-травмы + сигнатуры синдромов + 4 биполярные шкалы |
-| 6 | `_radar` | `radar_scales` (6 осей) | Радар личности — trait/state split по A/D/E |
-| 7 | `_posteriors` | `posteriors` (per-axis байесов) | Mean/variance/evidence для 8 осей |
-| 8 | `_origin_horizon` | `origin`, `horizon` | «Куда я смотрю» (DMN/TPN) + horizon-чип |
-| 9 | `_events` | `recent_events`, `recent_interventions`, `stuck_observation` | Последние 15 волновых событий + 5 интервенций + наблюдение Слоя 3 |
-| 10 | `_quality` | `pattern_health`, `outcome` | Здоровье асимметричной связи + статы целей Слоя 4 |
-| 11 | `_antenna` | `antenna` (buffer_size + недавние наблюдения) | Long-period биологический наблюдатель |
-| 12 | `_regime` | `cognition`, `sync_regime`, `sync_regime_change_ts`, `policy` | S1/S2-нагрузка + R-C роль + capacity policy |
-| 13 | `_subsystem_counts` | `graph_nodes`, `phase_memory`, `hrv_sim_enabled`, `hrv_buffer` | Readout счётчиков / размеров |
-| 15 | `_cortical` | `cortical` (n_units / subtractive / coherence / active_coherence / active_units) | Состояние резонатора N=64 |
-| 16 | `_clock` | `clock` (clock_str / day_str / decoded) | «Чувство времени» субстрата от 3 timewaves |
-| 17 | `_autonomous_life` | `autonomous_life` (energy / valence / negative_rpe_streak / profile / couplings) | Слои 2+3 + профиль DA×5HT + ключевые выученные связи |
-| 18 | `_spectral_body` | `spectral_body` (полосы VLF/LF/HF + PLV) | FFT-линза на скользящем буфере body[3] |
-| 19 | `_spectral_cortical` | `spectral_cortical` (пик пространственной частоты + топ-3 мощности) | Пространственный FFT над кольцом фаз коры N=64 |
+> Полный актуальный реестр — кортеж `DOMAINS` в `process/state_snapshot.py` (self-documenting).
+> Здесь — группы по смыслу; детальный список ключей дрейфовал бы при каждом рефакторе, поэтому
+> за точным составом — код.
 
-**По § Объединяющий принцип:** каждый ключ здесь — проекция `f(state)`. Список DOMAINS =
-дерево метрик, сделанное видимым. Будущий ход (отложен): вложенная форма `{domain: {...}}`
-вместо плоского мёржа → дерево метрик выпадает даром, но ломает UI-совместимость.
+- **Состояние и режим** — сырой вектор (`_kinematic`: chem/aux/body, coherence_R, distinctness),
+  named-состояние + апертура (`_named`), capacity-гейт (`_capacity`), R/C-роль + нагрузка (`_regime`).
+- **Память и причинность** — байесовы постериоры осей (`_posteriors`), события + интервенции
+  (`_events`), здоровье паттернов (`_quality`), движение химии (`_chem_motion`), сдвиги связей
+  (`_coupling_shifts`), недавние мысли (`_recent_thoughts`), атрибуция действий (`_attribution`).
+- **Время и автономная жизнь** — часы из timewaves (`_clock`), felt-время (`_felt_time`),
+  энергия/настроение/профиль (`_autonomous_life`), биосигнал (`_bio`).
+- **Кора и спектр** — резонатор N=64 (`_cortical`), спектральные линзы (`_spectral_body`,
+  `_spectral_coherence`, `_spectral_cortical`, `_spectrum`).
+- **Самонаблюдение** — поток сознания (`_consciousness_stream`), внутренний голос (`_inner_voice`),
+  петля предсказания (`_prediction_loop`), наблюдатели (`_latest_observers`), эмбеддер (`_text_encoder`),
+  счётчики подсистем (`_subsystem_counts`).
+
+**По § Объединяющий принцип:** каждый ключ — проекция `f(state)`; реестр `DOMAINS` = дерево
+метрик, сделанное видимым.
 
 ---
 
