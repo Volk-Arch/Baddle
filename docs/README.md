@@ -25,7 +25,7 @@
    · 3–4 системы · фальсифицируемость.
 3. Механизмы по нужде (L2): [belief-causality.ru.md](belief-causality.ru.md) ·
    [cone.md](cone.md) · [relational-topology.md](relational-topology.md) ·
-   [encoders-pipeline.ru.md](encoders-pipeline.ru.md) ·
+   [encoders-pipeline.ru.md](encoders-pipeline.ru.md) · [vision-channel.md](vision-channel.md) ·
    [consciousness-spectrum.md](consciousness-spectrum.md).
 4. [substrate-map.ru.md](substrate-map.ru.md) — карта реализации: роли · 12 петель обратной
    связи · наблюдаемые поверхности (домены/эмиссии/SSE/endpoints).
@@ -68,6 +68,8 @@
   окрестности (⟂ эмбеддеру); два уровня звезды; salience-гейт служебных слов.
 - **[encoders-pipeline.ru.md](encoders-pipeline.ru.md)** — два кодировщика (форма vs семантика) +
   фонемный кортикальный канал (текст + аудио → улитка).
+- **[vision-channel.md](vision-channel.md)** — зрение как модальность: Gabor-сетчатка + один
+  кортикальный слот + REUSE (движение/binding/прожитое/грёзы — существующий механизм).
 - **[consciousness-spectrum.md](consciousness-spectrum.md)** — сознание как набор компонентов:
   кто чем обладает и где в нём Baddle (структурно vs вербально + 4 пробела).
 - **[substrate-now.ru.md](substrate-now.ru.md)** — справочник «что субстрат ЕСТЬ» после
