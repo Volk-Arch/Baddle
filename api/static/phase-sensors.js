@@ -24,6 +24,50 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
+// ── Vision — drop an image anywhere to feed the substrate's eye ──────────
+// FileReader → <img> → canvas downscale к 64×64 grayscale (luminance) → POST
+// /api/sensor/image. The Gabor retina reads it on the next tick: motion vs the
+// previous frame = surprise, a felt-bound visual episode laid. Drag-and-drop so
+// no panel/markup is needed (autonomous, like the keystroke listener above).
+function _feedImageFile(file) {
+  if (!file || !file.type.startsWith('image/')) return;
+  const img = new Image();
+  img.onload = () => {
+    const N = 64;
+    const cv = document.createElement('canvas');
+    cv.width = N; cv.height = N;
+    const ctx = cv.getContext('2d');
+    ctx.drawImage(img, 0, 0, N, N);
+    const px = ctx.getImageData(0, 0, N, N).data;  // RGBA, row-major
+    const gray = [];
+    for (let r = 0; r < N; r++) {
+      const row = [];
+      for (let c = 0; c < N; c++) {
+        const i = (r * N + c) * 4;
+        row.push(0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2]);  // ITU-R luminance
+      }
+      gray.push(row);
+    }
+    fetch('/api/sensor/image', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({image: gray}),
+    }).then((r) => r.json()).then((d) => console.log('👁 fed image:', d)).catch(() => {});
+    URL.revokeObjectURL(img.src);
+  };
+  img.src = URL.createObjectURL(file);
+}
+
+document.addEventListener('dragover', (e) => {
+  if (e.dataTransfer && Array.from(e.dataTransfer.items || []).some((it) => it.type.startsWith('image/'))) {
+    e.preventDefault();  // allow the drop only for images — don't hijack other drag UX
+  }
+});
+document.addEventListener('drop', (e) => {
+  const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+  if (f && f.type.startsWith('image/')) { e.preventDefault(); _feedImageFile(f); }
+});
+
 // ── «Как ты двигаешься» — 5D chem → 2D, ПЕРЕСОБРАНА 2026-06-11 (Igor:
 // «слишком много напихано и работало некорректно» — починить, не удалять).
 // Было 6 слоёв (heatmap/градиент/регионы/kernels/хвост/точка) + тогглы +
