@@ -102,7 +102,7 @@
 - **[universe-as-git.md](universe-as-git.md)** — философское эссе: дивергенция↔конвергенция как
   ритм (collapse = commit).
 
-> **Историческое (эпоха V1 — концепт верен, реализация переписана):**
-> [wave-paradigm.md](wave-paradigm.md) (companion-манифест → жив в `positioning.md`) ·
-> [wave-engine.md](wave-engine.md) (ингредиенты волнового движка → переносятся в текущие L1/L2).
-> Описывают старое дерево `src/`/`wave_mvp_free` — читать как историю, не как текущее устройство.
+> **V1-эпоха (в git-истории):** доки `wave-paradigm` / `wave-engine` удалены — концепт волнового
+> движка верен и жив в текущих доках (companion → [positioning.md](positioning.md); ингредиенты +
+> биологические аналоги + «никаких magic-чисел» → [substrate-map.ru.md](substrate-map.ru.md)
+> § «Волновой движок»). Описывали они старое дерево `wave_mvp_free`, которого больше нет.
