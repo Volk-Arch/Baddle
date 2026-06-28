@@ -31,40 +31,17 @@ except Exception:
     pass
 
 import numpy as np
-from scipy.ndimage import convolve
 
-from core.phase_memory import circular_similarity      # reuse — substrate's phase metric
-from core.appraisal import precision_weighted_surprise  # reuse — active-inference surprise
+from adapters.phase_visual import RetinalPhaseAdapter   # the real retina (probe = its regression)
+from core.phase_memory import circular_similarity        # reuse — substrate's phase metric
+from core.appraisal import precision_weighted_surprise   # reuse — active-inference surprise
 
-
-# --- minimal Gabor retina (prototype of adapters/phase_visual.py) -----------------
-def _gabor(theta: float, freq: float, sigma: float = 3.0, size: int = 21):
-    """Complex Gabor kernel: a carrier (cos + i·sin) under a Gaussian envelope.
-    theta = orientation, freq = spatial frequency (cycles/px). The biological V1
-    receptive field — the visual analog of the cochlea's gammatone."""
-    half = size // 2
-    y, x = np.mgrid[-half:half + 1, -half:half + 1]
-    x_t = x * np.cos(theta) + y * np.sin(theta)
-    env = np.exp(-(x_t ** 2 + (y * np.cos(theta) - x * np.sin(theta)) ** 2) / (2 * sigma ** 2))
-    return env * np.exp(1j * 2 * np.pi * freq * x_t)
+_retina = RetinalPhaseAdapter()
 
 
-def retinal_phase(img: np.ndarray, n_orient: int = 8, freqs=(0.10, 0.25)) -> np.ndarray:
-    """Image → per-(orientation × freq) phase vector — the visual «cochlear trace».
-    Each Gabor channel: complex response over the field → envelope-weighted circular
-    mean phase (a quiet channel shouldn't dominate). z-normed like the cochlear path.
-    Low freq ≈ periphery (coarse/wide), high freq ≈ fovea (fine) — one pass, two scales."""
-    img = (img - img.mean()) / (img.std() + 1e-8)
-    out = []
-    for f in freqs:
-        for i in range(n_orient):
-            theta = np.pi * i / n_orient
-            k = _gabor(theta, f)
-            resp = convolve(img, k.real, mode="reflect") + 1j * convolve(img, k.imag, mode="reflect")
-            env = np.abs(resp)
-            z = np.sum(env * np.exp(1j * np.angle(resp))) / (env.sum() + 1e-8)
-            out.append(np.angle(z))
-    return np.asarray(out, dtype=float)
+def retinal_phase(img: np.ndarray) -> np.ndarray:
+    """Image → visual phase signature, via the real adapter (Gabor→per-orientation phase)."""
+    return _retina.encode(img)
 
 
 # --- synthetic stimuli (controlled, no external files) ----------------------------
