@@ -41,6 +41,7 @@ class VisionConcepts:
         self._bc = BeliefCore(n_units=self._n_units, seed=self._seed)   # the visual wave neocortex
         self._proto: dict[str, np.ndarray] = {}   # word → running-mean feature (prototype, for re-plant)
         self._n: dict[str, int] = {}              # times grounded (confidence)
+        self._edges: dict[tuple, float] = {}      # (from, to) → weight — causal followed_by between concepts
         self.lr = float(learn_rate)
 
     def learn(self, feature, word: str) -> None:
@@ -60,11 +61,27 @@ class VisionConcepts:
 
     def _replant(self) -> None:
         """Rebuild the wave neocortex from the current prototypes — plant each concept as a phase
-        attractor (feature → projection → Hopfield outer-product). Cheap (few concepts); keeps the
-        planted field in sync with the prototypes instead of accumulating stale outer-products."""
+        attractor (feature → projection → Hopfield outer-product), then re-lay the causal edges so
+        followed_by survives a prototype update. Cheap (few concepts); keeps the planted field in
+        sync with the prototypes instead of accumulating stale outer-products."""
         self._bc = BeliefCore(n_units=self._n_units, seed=self._seed)
         for w, proto in self._proto.items():
-            self._bc.plant_belief(w, proto)       # project feature → phases, plant attractor
+            self._bc.plant_belief(w, proto)       # project feature → phases, plant attractor (node)
+        for (a, b), wgt in self._edges.items():   # re-lay followed_by edges among the concept nodes
+            if a in self._bc._nodes and b in self._bc._nodes:
+                self._bc.plant_edge(self._bc._nodes[a], self._bc._nodes[b], weight=wgt)
+
+    def learn_transition(self, prev_word: str, cur_word: str) -> None:
+        """Plant a causal followed_by edge between two successive recognised concepts — active
+        inference on the WAVE (belief_core asymmetric phase edge), not in the graph. The field
+        learns what view follows what, so `predict_next` can generate the EXPECTED next, and an
+        unexpected transition (cat → suddenly dog) reads as causal surprise."""
+        a, b = str(prev_word or "").strip(), str(cur_word or "").strip()
+        if not a or not b or a == b or a not in self._proto or b not in self._proto:
+            return
+        self._edges[(a, b)] = self._edges.get((a, b), 0.0) + 1.0
+        if a in self._bc._nodes and b in self._bc._nodes:
+            self._bc.plant_edge(self._bc._nodes[a], self._bc._nodes[b], weight=1.0)
 
     def _settle(self, feature) -> "np.ndarray | None":
         """Project a feature into phases and let the field settle into an attractor (the denoise)."""
@@ -104,11 +121,20 @@ class VisionConcepts:
 
     def predict_next(self, feature) -> "tuple[str | None, float]":
         """The next VIEW the learned causal edges lead to from here (active inference — генеративное
-        предсказание следующего вида, не прошлый кадр). Empty until causal edges between views are
-        planted; reuses belief_core.predict directly because the concept is already a wave node."""
+        предсказание следующего вида, не прошлый кадр). Empty until followed_by edges are planted;
+        reuses belief_core.predict directly because the concept is already a wave node."""
         if not self._proto:
             return None, 0.0
         return self._bc.predict(self._bc._project(_unit(feature)) % TWO_PI)
+
+    def next_after(self, word: str) -> "tuple[str | None, float]":
+        """What the causal edges predict AFTER this concept — генеративный проход по волне от the
+        concept node itself. Lets feed_image ask «что я жду увидеть дальше» and flag an unexpected
+        transition (cat → suddenly dog) as causal surprise."""
+        node = self._bc._nodes.get(str(word or "").strip())
+        if node is None:
+            return None, 0.0
+        return self._bc.predict(node)
 
     def concepts(self) -> dict[str, int]:
         """Grounded concepts → times reinforced (confidence)."""
