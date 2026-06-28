@@ -1,69 +1,88 @@
-"""Vision concepts — learned shape attractors, grounded to words without a VLM.
+"""Vision concepts as WAVE attractors — узнавание фазовым резонансом, не вектором.
 
-A concept («кошка») is a generative attractor over the orientation ENVELOPE — WHICH Gabor
-channels fire, the pose-invariant «shape» — not over raw phase. Poses drift the phase, and a
-superpose of poses cancels destructively; the grounding probe (scripts/vision_grounding_probe.py)
-found the invariant lives in the envelope, not the frame. So a concept is the running prototype
-of its views' envelopes — the substrate's «drawn shape» of a cat.
+A concept («кошка») is a phase ATTRACTOR in a `belief_core` (the wave neocortex), planted from
+the recognition feature projected into phases — exactly as TEXT concepts are planted from their
+nomic embedding. Recognition is then phase resonance: the input projects to phases, the field
+SETTLES (Hopfield-in-phase), and lands on the nearest attractor — substrate-relative (a clear
+winner over the others, no magic cutoff), else None (unrecognised → novelty, not a forced guess).
 
-Recognition is predictive: the input's envelope lands on the concept whose drawn shape it best
-matches, substrate-relative (a clear winner over its own distribution, no magic cutoff) — else
-None (unrecognised → novelty, not a forced guess). A word grounds to the attractor by
-co-occurrence; with repetition the human teacher fades («вес к S1») and vision-only names what
-it sees. No VLM — the VLM only verbalises later.
-
-Minimal honest core. A richer generative form (superpose of distinct sub-views; pose as a bound
-transform `shape ⊛ pose`) can grow on top — but the prototype is what the probe pointed at, and
-it carries the invariant the raw-phase belief_core couldn't (vision-channel.md § 9).
+So vision узнаёт the way text and sound do — by its OWN wave dynamics, not a vector cos sitting
+beside the substrate. The external encoder (the DINOv2 ventral feature, or the coarse Gabor⊕colour
+envelope when it's absent) is just the EMBEDDER — like nomic for text; the WAVE recognises, and
+the weight shifts to S1 as concepts crystallise. The recognised concept IS a belief_core node, so
+causality, topology and next-view prediction run on it directly — узнавание перестаёт быть
+отдельным cos-мостом сбоку от субстрата.
 """
 from __future__ import annotations
 
 import numpy as np
 
+from core.belief_core import BeliefCore
 from core.phase_memory import adaptive_resonance_threshold
 
+TWO_PI = 2 * np.pi
 
-def _unit(envelope) -> np.ndarray:
-    """Unit-norm the envelope — magnitude varies with contrast, the SHAPE is its direction."""
-    e = np.asarray(envelope, dtype=float)
-    n = float(np.linalg.norm(e))
-    return e / n if n > 1e-9 else e
+
+def _unit(feature) -> np.ndarray:
+    """Unit-norm the feature — magnitude varies with contrast/scale, the SHAPE is its direction."""
+    f = np.asarray(feature, dtype=float)
+    n = float(np.linalg.norm(f))
+    return f / n if n > 1e-9 else f
 
 
 class VisionConcepts:
-    """Word → generative shape attractor over the orientation envelope (|encode_complex|)."""
+    """Word → phase ATTRACTOR (belief_core), planted from the projected recognition feature."""
 
-    _LONE_BAR = 0.5  # a single concept has no distribution — recognise only on a strong match
+    _LONE_BAR = 0.5  # a single concept has no distribution — recognise only on a strong resonance
 
-    def __init__(self, learn_rate: float = 0.15):
-        self._attr: dict[str, np.ndarray] = {}   # word → unit-norm envelope prototype
-        self._n: dict[str, int] = {}             # times grounded (confidence)
+    def __init__(self, n_units: int = 256, learn_rate: float = 0.15, seed: int = 11):
+        self._n_units = int(n_units)
+        self._seed = int(seed)
+        self._bc = BeliefCore(n_units=self._n_units, seed=self._seed)   # the visual wave neocortex
+        self._proto: dict[str, np.ndarray] = {}   # word → running-mean feature (prototype, for re-plant)
+        self._n: dict[str, int] = {}              # times grounded (confidence)
         self.lr = float(learn_rate)
 
-    def learn(self, envelope, word: str) -> None:
-        """Ground `word` to this shape — blend its envelope into the word's attractor (online
-        prototype). Repetition sharpens it; one view is a weak attractor (как ребёнок: много
-        кошек, не одна)."""
-        e = _unit(envelope)
+    def learn(self, feature, word: str) -> None:
+        """Ground `word` to this view — blend its feature into the word's prototype, then re-plant the
+        attractor. Repetition sharpens it; one view is a weak attractor (как ребёнок: много кошек)."""
+        f = _unit(feature)
         w = str(word or "").strip()
-        if e.size == 0 or not np.any(e) or not w:
+        if f.size == 0 or not np.any(f) or not w:
             return
-        if w not in self._attr:
-            self._attr[w] = e.copy()
+        if w not in self._proto:
+            self._proto[w] = f.copy()
             self._n[w] = 1
         else:
-            self._attr[w] = _unit((1.0 - self.lr) * self._attr[w] + self.lr * e)
+            self._proto[w] = _unit((1.0 - self.lr) * self._proto[w] + self.lr * f)
             self._n[w] += 1
+        self._replant()
 
-    def recognize(self, envelope) -> "tuple[str | None, float]":
-        """Nearest concept by envelope resonance — the attractor whose drawn shape best matches
-        the input. Substrate-relative (mean+kσ over the other concepts); None if no clear
-        winner (unrecognised → novelty)."""
-        e = _unit(envelope)
-        if not self._attr or e.size == 0 or not np.any(e):
+    def _replant(self) -> None:
+        """Rebuild the wave neocortex from the current prototypes — plant each concept as a phase
+        attractor (feature → projection → Hopfield outer-product). Cheap (few concepts); keeps the
+        planted field in sync with the prototypes instead of accumulating stale outer-products."""
+        self._bc = BeliefCore(n_units=self._n_units, seed=self._seed)
+        for w, proto in self._proto.items():
+            self._bc.plant_belief(w, proto)       # project feature → phases, plant attractor
+
+    def _settle(self, feature) -> "np.ndarray | None":
+        """Project a feature into phases and let the field settle into an attractor (the denoise)."""
+        if not self._proto:
+            return None
+        f = _unit(feature)
+        if f.size == 0 or not np.any(f):
+            return None
+        return self._bc._settle(self._bc._project(f) % TWO_PI, 80)
+
+    def recognize(self, feature) -> "tuple[str | None, float]":
+        """Pattern-complete the input onto the nearest visual attractor — phase resonance, not cos.
+        Substrate-relative (mean+kσ over the other concepts); None if no clear winner (→ novelty)."""
+        settled = self._settle(feature)
+        if settled is None:
             return None, 0.0
-        words = list(self._attr)
-        sims = np.array([float(e @ self._attr[w]) for w in words], dtype=float)
+        words = list(self._bc._nodes)
+        sims = np.array([float(np.cos(settled - self._bc._nodes[w]).mean()) for w in words], dtype=float)
         best = int(np.argmax(sims))
         if sims.size == 1:
             return (words[best], float(sims[best])) if sims[best] > self._LONE_BAR else (None, float(sims[best]))
@@ -73,13 +92,23 @@ class VisionConcepts:
             return words[best], float(sims[best])
         return None, float(sims[best])
 
-    def prediction_error(self, envelope, word: str) -> float:
-        """How far this view's envelope is from the concept's drawn shape ∈ [0,2] — the
-        «узнавание = denoise» error. 0 = perfectly predicted, 2 = opposite. Unknown word → 2."""
-        a = self._attr.get(str(word or "").strip())
-        if a is None:
+    def prediction_error(self, feature, word: str) -> float:
+        """How far this view settles from the concept's attractor ∈ [0,2] — «узнавание = denoise»
+        error. 0 = perfectly predicted, 2 = opposite. Unknown word → 2."""
+        w = str(word or "").strip()
+        node = self._bc._nodes.get(w)
+        settled = self._settle(feature)
+        if node is None or settled is None:
             return 2.0
-        return float(1.0 - _unit(envelope) @ a)
+        return float(1.0 - np.cos(settled - node).mean())
+
+    def predict_next(self, feature) -> "tuple[str | None, float]":
+        """The next VIEW the learned causal edges lead to from here (active inference — генеративное
+        предсказание следующего вида, не прошлый кадр). Empty until causal edges between views are
+        planted; reuses belief_core.predict directly because the concept is already a wave node."""
+        if not self._proto:
+            return None, 0.0
+        return self._bc.predict(self._bc._project(_unit(feature)) % TWO_PI)
 
     def concepts(self) -> dict[str, int]:
         """Grounded concepts → times reinforced (confidence)."""
