@@ -160,9 +160,39 @@ class SensorsMixin:
                 self._appraise_and_apply(surprise)   # NE/ACh from motion (DA stays text's)
             except Exception:
                 pass
+        # Lived-vs-seen (§11), READ before WRITE (no self-match, like sound recognition):
+        # the frame resonates with felt-bound VISUAL memories and re-awakens THEIR affect —
+        # a sight echoing a charged moment colours the mood; one resonant with nothing
+        # charged stays flat. Same _evoked_affect as text (shape-filtered → visual only).
+        evoked_v = 0.0
+        try:
+            ev_val, ev_int = self._evoked_affect(phases)
+            if ev_int > 0.0:
+                evoked_v = float(ev_val)
+                self.loop._pending_felt_valence = (
+                    float(self.loop._pending_felt_valence or 0.0) + ev_val)
+        except Exception:
+            pass
+        # Remember — a SEEN frame is a hippocampal episode (a visual signature bound to «how
+        # I felt when I saw it»), but only when it's worth a memory: visually NEW (motion /
+        # scene-change surprise) OR a CHARGED moment, else a neutral static frame isn't
+        # re-stored every tick — density follows novelty + charge (§11 subjective time).
+        # merge=False appends distinct: circular_similarity on visual phases would falsely
+        # fold near frames AND overwrite the felt stamp (the cochlear path's reason too).
+        try:
+            felt = self._felt_context()
+            charged = abs(float(felt.get("valence") or 0.0)) > 0.15
+            if surprise > 0.1 or charged or self._visual_expectation is None:
+                self.substrate.phase_memory.add(
+                    phases, ts=float(self.loop.ts), merge=False,
+                    context={"source": "visual", "kind": "seen",
+                             "text": "\U0001F441 увиденное", **felt})
+        except Exception:
+            pass
         self._visual_expectation = phases.copy()
         s0, s1 = self.CORTICAL_VISUAL_SLOTS
         return {"seen": True, "surprise": round(float(surprise), 3),
+                "evoked_valence": round(evoked_v, 3),
                 "slot_start": s0, "slot_end": s1}
 
     def _mark_speaking(self, duration_s: float) -> None:
