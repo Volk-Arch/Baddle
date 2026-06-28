@@ -377,8 +377,9 @@ def api_sensor_image():
         return jsonify({"ok": False, "error": f"invalid image: {e}"}), 400
     if img.ndim not in (2, 3) or img.size == 0:
         return jsonify({"ok": False, "error": "image must be a non-empty 2-D (or HxWx3) array"}), 400
+    label = data.get("label")   # optional teacher word («это кошка») — grounds the shape, no VLM
     rt = get_runtime()
-    result = rt.feed_image(img)
+    result = rt.feed_image(img, label=label)
     return jsonify({"ok": True, **result})
 
 

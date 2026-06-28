@@ -116,13 +116,17 @@ class SensorsMixin:
         return {"slot_start": start, "slot_end": end, "stored_memory": stored,
                 "is_self": bool(is_self)}
 
-    def feed_image(self, image: "np.ndarray") -> dict:
+    def feed_image(self, image: "np.ndarray", label: "str | None" = None) -> dict:
         """Vision path — the substrate SEES a frame. The Gabor retina writes the visual
         cortical slot (it binds with meaning via cross-time STDP, same machinery as
         text/audio); the DIFFERENCE from the previous frame is movement = a prediction-error
         surprise that moves the chemistry through the SAME appraisal as text/sound (no new
         engine). A single frame is near-meaningless — the substrate reacts to MOTION: static
-        → ~0 surprise («мелькнуло»), a scene-cut → a jolt (NE-spike). See adapters/phase_visual."""
+        → ~0 surprise («мелькнуло»), a scene-cut → a jolt (NE-spike).
+
+        `label` (a teacher's «это кошка») grounds the word to the frame's SHAPE — recognition
+        and grounding run on the orientation envelope (vision_concepts), pose-invariant, no VLM.
+        See adapters/phase_visual + core/vision_concepts."""
         import numpy as _np
         try:
             phases = _np.asarray(
@@ -189,10 +193,25 @@ class SensorsMixin:
                              "text": "\U0001F441 увиденное", **felt})
         except Exception:
             pass
+        # Concept grounding (no VLM) — recognise the SHAPE by its orientation envelope (the
+        # pose-invariant carrier the grounding probe found; raw phase drifts with pose). A
+        # `label` from a teacher («это кошка») grounds the word to the shape attractor; with
+        # repetition the teacher fades and vision-only names it. Recognition is predictive —
+        # the envelope lands on the concept whose drawn shape it matches (substrate-relative).
+        seen_concept = None
+        try:
+            envelope = _np.abs(
+                _np.asarray(self._cortical_visual_adapter.encode_complex(_np.asarray(image))))
+            if label:
+                self.vision_concepts.learn(envelope, label)
+            seen_concept, _ = self.vision_concepts.recognize(envelope)
+        except Exception:
+            pass
         self._visual_expectation = phases.copy()
         s0, s1 = self.CORTICAL_VISUAL_SLOTS
         return {"seen": True, "surprise": round(float(surprise), 3),
                 "evoked_valence": round(evoked_v, 3),
+                "recognised": seen_concept,
                 "slot_start": s0, "slot_end": s1}
 
     def _mark_speaking(self, duration_s: float) -> None:

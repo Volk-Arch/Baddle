@@ -563,6 +563,8 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         # flow, one place (process/sound_memory); feed_audio / recall_audio delegate.
         from process.sound_memory import SoundMemory
         self.sound_memory = SoundMemory(self)
+        from core.vision_concepts import VisionConcepts
+        self.vision_concepts = VisionConcepts()   # learned shape attractors — vision grounding (no VLM)
 
         # Global wave-only mode — when True, ALL LLM activity blocked:
         # chat path falls к _wave_walk (no LLM call), background autonomic
