@@ -6,6 +6,8 @@
 > + [process/open_question.py](../process/open_question.py); эти страницы дрейфуют.
 >
 > Сёстры: [how-baddle-works.md](how-baddle-works.md) (вся архитектура — три органа памяти) ·
+> [relational-topology.md](relational-topology.md) (§«Два уровня звезды» — ОТКУДА растут причинные
+> рёбра: followed_by-топология co-occ событий; здесь — как волна их ПРОХОДИТ) ·
 > [concepts.md](concepts.md) (примитивы как операции над ландшафтом) ·
 > [architecture-qa.md](architecture-qa.md) (§3 стабилизация, §6 конфликт цепей) ·
 > [baddle-position-paper.ru.md](baddle-position-paper.ru.md) (фальсифицируемые claim'ы).
@@ -104,6 +106,12 @@ composite = Σ wₖ · e^{iξₖ}        → (фазы = angle(composite), ам�
    роста ядра) → нет бесконечных предельных циклов, обход самозавершается.
 
 Эпилепсии/хаоса нет: асимметрия — ограниченный дрейф поверх симметричной основы.
+
+> ⊙ ОТКУДА берутся причинные рёбра: из **проживания** (constant conjunction) — но не отдельным
+> детектором, а тем же топологическим примитивом на уровне СОБЫТИЙ: звезда co-occ между
+> предложениями (`followed_by`), где `asym` = направление причины. Разбор —
+> [relational-topology.md § «Два уровня звезды»](relational-topology.md). Здесь — как волна эти
+> рёбра ПРОХОДИТ (§4 ниже).
 
 ---
 
