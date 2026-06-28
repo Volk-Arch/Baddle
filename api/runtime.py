@@ -538,11 +538,13 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         from adapters.phase_rag import RAG_DIM
         from adapters.phase_text import PhaseTextAdapter, TEXT_PHASE_DIM
         from adapters.phase_visual import RetinalPhaseAdapter, VISUAL_DIM
+        from adapters.phase_chromatic import ChromaticPhaseAdapter, CHROMATIC_DIM
         self._cortical_text_adapter = PhoneticTextAdapter(n_channels=PHONEMIC_DIM)   # FORM «как звучит»
         self._cortical_semantic_adapter = PhaseTextAdapter(                          # MEANING «что значит»
             n_phases=TEXT_PHASE_DIM, projection_seed=42)
         self._cortical_audio_adapter = CochlearPhaseAdapter(n_channels=PHONEMIC_DIM)
-        self._cortical_visual_adapter = RetinalPhaseAdapter()                        # VISION (Gabor retina)
+        self._cortical_visual_adapter = RetinalPhaseAdapter()                        # VISION magno (Gabor edges)
+        self._cortical_chromatic_adapter = ChromaticPhaseAdapter()                   # VISION parvo (colour)
         # Slot allocation — multi-modal input (each modality on its own slot; form + meaning ride
         # TOGETHER for text, todo-32; vision is one more modality, same binding cortex):
         # [0, 21)     phonemic — text-as-audio + microphone (cochlear FORM / timbre, «как звучит»)
@@ -550,15 +552,18 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         #             and cross-time STDP learns causal MEANING, not just form-transitions
         # [85, 88)    body broadcast — body[3] (breath/hr/typing) → cortex
         # [88, 92)    RAG — top-K graph retrieval node phases (stable hash)
-        # [92, 108)   visual — Gabor retina (orientation×scale edge phases, see phase_visual)
-        # [108, 111)  time (circadian/ultradian/infradian) — auto-filled each tick
+        # [92, 108)   visual magno — Gabor retina (orientation×scale edge phases, see phase_visual)
+        # [108, 112)  visual parvo — colour opponency (hue phase · saturation, see phase_chromatic)
+        # [112, 115)  time (circadian/ultradian/infradian) — auto-filled each tick
         _sem_end = PHONEMIC_DIM + TEXT_PHASE_DIM
         _rag_end = _sem_end + 3 + RAG_DIM
+        _vis_end = _rag_end + VISUAL_DIM
         self.CORTICAL_PHONEMIC_SLOTS = (0, PHONEMIC_DIM)
         self.CORTICAL_SEMANTIC_SLOTS = (PHONEMIC_DIM, _sem_end)
         self.CORTICAL_BODY_SLOTS = (_sem_end, _sem_end + 3)
         self.CORTICAL_RAG_SLOTS = (_sem_end + 3, _rag_end)
-        self.CORTICAL_VISUAL_SLOTS = (_rag_end, _rag_end + VISUAL_DIM)
+        self.CORTICAL_VISUAL_SLOTS = (_rag_end, _vis_end)
+        self.CORTICAL_CHROMATIC_SLOTS = (_vis_end, _vis_end + CHROMATIC_DIM)
         # Sound memory — the substrate hears, remembers, recognises a sound. One
         # flow, one place (process/sound_memory); feed_audio / recall_audio delegate.
         from process.sound_memory import SoundMemory

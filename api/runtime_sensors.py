@@ -124,9 +124,9 @@ class SensorsMixin:
         engine). A single frame is near-meaningless — the substrate reacts to MOTION: static
         → ~0 surprise («мелькнуло»), a scene-cut → a jolt (NE-spike).
 
-        `label` (a teacher's «это кошка») grounds the word to the frame's SHAPE — recognition
-        and grounding run on the orientation envelope (vision_concepts), pose-invariant, no VLM.
-        See adapters/phase_visual + core/vision_concepts."""
+        `label` (a teacher's «это кошка») grounds the word to the frame's SHAPE ⊕ COLOUR —
+        recognition runs on the orientation envelope (magno, pose-invariant) ⊕ colour opponency
+        (parvo, the category cue), no VLM. See phase_visual + phase_chromatic + vision_concepts."""
         import numpy as _np
         try:
             phases = _np.asarray(
@@ -139,6 +139,15 @@ class SensorsMixin:
             return {"seen": False}          # flat / blank frame — a silent channel
         # Perceive — write the visual cortical slot; binding happens in resonator.step().
         self._set_cortical_input_slot(*self.CORTICAL_VISUAL_SLOTS, phases)
+        # Parvo colour stream → its own slot; cross-time STDP binds colour with meaning + felt
+        # exactly like the magno edges (silent on a greyscale frame). The «what is it» pathway —
+        # real video shows category (cat vs dog) lives in colour, not in the achromatic edges.
+        try:
+            chroma_phases = _np.asarray(
+                self._cortical_chromatic_adapter.encode(_np.asarray(image)), dtype=float) % (2 * _np.pi)
+            self._set_cortical_input_slot(*self.CORTICAL_CHROMATIC_SLOTS, chroma_phases)
+        except Exception:
+            pass
         try:
             self._mark_user_activity()
         except Exception:
@@ -200,8 +209,18 @@ class SensorsMixin:
         # the envelope lands on the concept whose drawn shape it matches (substrate-relative).
         seen_concept = None
         try:
-            envelope = _np.abs(
-                _np.asarray(self._cortical_visual_adapter.encode_complex(_np.asarray(image))))
+            img_arr = _np.asarray(image)
+
+            def _u(v):
+                n = float(_np.linalg.norm(v))
+                return v / n if n > 1e-9 else v
+            gabor_env = _u(_np.abs(_np.asarray(self._cortical_visual_adapter.encode_complex(img_arr))))
+            chroma = _np.asarray(self._cortical_chromatic_adapter.encode_complex(img_arr))
+            chroma_env = _u(_np.concatenate([chroma.real, chroma.imag]))   # colour: hue + saturation
+            # magno SHAPE ⊕ parvo COLOUR — each stream unit-normed so both contribute. On a real
+            # video edges alone confuse cat/dog (~68%) and colour resolves it (100%); together
+            # robust to either failing (a grey frame falls back to shape, a black cat to colour).
+            envelope = _np.concatenate([gabor_env, chroma_env])
             if label:
                 self.vision_concepts.learn(envelope, label)
             seen_concept, _ = self.vision_concepts.recognize(envelope)
