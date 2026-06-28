@@ -344,6 +344,44 @@ def api_sensor_audio():
     return jsonify({"ok": True, **result})
 
 
+@bp.route("/api/sensor/image", methods=["POST"])
+def api_sensor_image():
+    """Push an image → the visual cortical slot [92, 108) (Gabor retina).
+
+    Body: {"image": [[float, ...], ...]}  — a 2-D luminance array (rows × cols), or
+    {"pixels": [...], "width": W, "height": H} flat row-major. Typically a small
+    downscaled grayscale frame от a canvas / camera.
+
+    Returns: {ok, seen, surprise, evoked_valence, slot_start, slot_end}. The substrate
+    SEES it on the next tick через the Gabor retina — MOTION (frame-to-frame phase change)
+    drives NE/ACh, and a felt-bound visual episode is laid (lived-vs-seen). Same appraisal
+    engine as text/audio — vision is one more modality, not a separate pipeline.
+    """
+    import numpy as _np
+
+    data = request.get_json(silent=True) or {}
+    image = data.get("image")
+    if image is None:
+        pixels, w, h = data.get("pixels"), data.get("width"), data.get("height")
+        if pixels is not None and w and h:
+            try:
+                image = _np.asarray(pixels, dtype=float).reshape(int(h), int(w))
+            except Exception as e:
+                return jsonify({"ok": False, "error": f"invalid pixels: {e}"}), 400
+    if image is None:
+        return jsonify(
+            {"ok": False, "error": "image (2-D array) or pixels+width+height required"}), 400
+    try:
+        img = _np.asarray(image, dtype=float)
+    except Exception as e:
+        return jsonify({"ok": False, "error": f"invalid image: {e}"}), 400
+    if img.ndim not in (2, 3) or img.size == 0:
+        return jsonify({"ok": False, "error": "image must be a non-empty 2-D (or HxWx3) array"}), 400
+    rt = get_runtime()
+    result = rt.feed_image(img)
+    return jsonify({"ok": True, **result})
+
+
 @bp.route("/api/book/feed", methods=["POST"])
 def api_book_feed():
     """Ingest long-form text → substrate. Body: {text, source?, max_sentences?}.
