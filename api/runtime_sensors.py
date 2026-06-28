@@ -226,6 +226,22 @@ class SensorsMixin:
             seen_concept, _ = self.vision_concepts.recognize(envelope)
         except Exception:
             pass
+        # Close the loop — a recognised object LIGHTS its concept in the semantic field, so vision
+        # pulls meaning + felt + recall through the SAME path text does (seeing a cat → «кошка» in
+        # mind → its associations rise). The raw visual phase DRIFTS with pose, so STDP can't bind
+        # it stably (probe: emergent visual→semantic FAILS on drifting poses); the pose-invariant
+        # ENVELOPE recognition is the honest bridge — recognition activates the concept, not the
+        # drifting frame. Only when vision recognises something (no concept → no semantic write,
+        # leaving a live text turn's meaning untouched).
+        if seen_concept:
+            try:
+                sem = _np.asarray(
+                    self._cortical_semantic_adapter.encode(seen_concept, self.text_encoder),
+                    dtype=float) % (2 * _np.pi)
+                if sem.size and _np.any(sem):
+                    self._set_cortical_input_slot(*self.CORTICAL_SEMANTIC_SLOTS, sem)
+            except Exception:
+                pass
         self._visual_expectation = phases.copy()
         s0, s1 = self.CORTICAL_VISUAL_SLOTS
         return {"seen": True, "surprise": round(float(surprise), 3),
