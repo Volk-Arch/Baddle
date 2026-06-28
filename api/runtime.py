@@ -515,9 +515,10 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         self.streaming_dt: float = 0.05  # ts increment per streaming step
 
         # V1 N=64 cortical resonator integration (Phase C V1 closure).
-        # Channel buffer: 24 input slots + 3 time slots = 27. Adapters write
-        # к input slots via _set_cortical_input_slot helper. TimeWaves auto-
-        # fill last 3 slots каждый tick. cortical_resonator.step() runs at
+        # Channel buffer: cortical_input_width() input slots + 3 time slots (sized from
+        # n_channels). Adapters write к input slots via _set_cortical_input_slot helper.
+        # TimeWaves auto-fill the LAST 3 slots каждый tick ([n_input:n_input+3], so they
+        # follow the input width as modalities are added). cortical_resonator.step() runs at
         # tick end после all input updates.
         import numpy as _np_init
         self._cortical_channels: _np_init.ndarray = _np_init.zeros(
