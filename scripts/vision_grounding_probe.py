@@ -142,15 +142,29 @@ def main() -> None:
     print(f"    new dog envelope → dog {e_dd:.3f} vs cat {e_dc:.3f}")
     print(f"    → invariant IS in the envelope, not the raw phase: {'YES' if env_ok else 'NO'}\n")
 
+    # [4] THE BUILD — VisionConcepts grounds «кошка»/«собака» on the ENVELOPE (the carrier the
+    #     probe pointed at) and recognises a NEW, unseen-pose view by predictive resonance.
+    from core.vision_concepts import VisionConcepts
+    vc = VisionConcepts()
+    for v in cat_train:
+        vc.learn(env(v), "кошка")
+    for v in dog_train:
+        vc.learn(env(v), "собака")
+    cat_rec, cat_s = vc.recognize(env(cat_new))
+    dog_rec, dog_s = vc.recognize(env(dog_new))
+    pe_cat = vc.prediction_error(env(cat_new), "кошка")
+    build_ok = (cat_rec == "кошка" and dog_rec == "собака")
+    print("[4] BUILD — VisionConcepts (envelope attractor) recognises a NEW (unseen-pose) view:")
+    print(f"    new cat view → {cat_rec!r} ({cat_s:.3f}, PE {pe_cat:.3f})   want 'кошка'")
+    print(f"    new dog view → {dog_rec!r} ({dog_s:.3f})                want 'собака'")
+    print(f"    → envelope grounding recognises the invariant across poses: {'PASS' if build_ok else 'FAIL'}\n")
+
     print("=== VERDICT ===")
-    print(f"  cluster → one attractor recognises a NEW view (phase-Hopfield): {'YES' if abstraction_ok else 'NO'}")
-    print(f"  abstraction beats frame-memorisation (phase-Hopfield):         {'YES' if beats else 'NO'}")
-    print(f"  invariant lives in the ENVELOPE (which orientations):          {'YES' if env_ok else 'NO'}")
-    print(f"  → predictive grounding via raw-phase belief_core:              "
-          f"{'SUPPORTED' if (abstraction_ok and beats) else 'NEEDS WORK'}")
-    if env_ok and not abstraction_ok:
-        print("  → DIAGNOSIS: invariant is real (envelope) but the encode()-phase loses it;")
-        print("    grounding must abstract on the envelope / orientation STRUCTURE, not raw phase.")
+    print(f"  [diag] phase-Hopfield holds the invariant: {'YES' if abstraction_ok else 'NO (poses drift the phase)'}")
+    print(f"  [diag] invariant lives in the ENVELOPE:    {'YES' if env_ok else 'NO'}")
+    print(f"  [BUILD] VisionConcepts learns «кошка» on the envelope, no VLM: {'YES' if build_ok else 'NO'}")
+    print(f"  → predictive grounding (attractor on the envelope):           "
+          f"{'SUPPORTED' if build_ok else 'NEEDS WORK'}")
 
 
 if __name__ == "__main__":
