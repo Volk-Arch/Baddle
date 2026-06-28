@@ -18,7 +18,10 @@ Mechanism (Hopfield principle, Nobel 2024, in phase form — Hoppensteadt-Izhike
   · settle: θ̇_i = Im(z̄_i (W_sym z)_i) + λ·Im(z̄_i (W_asym z)_i)   — SMALL step (dt-like), so the field
             settles into an attractor instead of overshooting (the gain lesson from the causal probe).
 
-No magic constants: gain/λ are dt-like integration scales; recognition uses substrate-relative overlap.
+gain/λ are dt-like integration scales; recognition uses a substrate-relative overlap. The `bar`
+(settle-convergence / decode floor, 0.5/0.25) is fixed by design — it tests ONE overlap against a single
+reached attractor, with no candidate distribution to take mean+kσ over (unlike recall/resonance sites,
+which ARE substrate-relative). A fixed convergence floor, not a magic recall cutoff.
 """
 from __future__ import annotations
 
