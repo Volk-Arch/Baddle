@@ -116,6 +116,55 @@ class SensorsMixin:
         return {"slot_start": start, "slot_end": end, "stored_memory": stored,
                 "is_self": bool(is_self)}
 
+    def feed_image(self, image: "np.ndarray") -> dict:
+        """Vision path — the substrate SEES a frame. The Gabor retina writes the visual
+        cortical slot (it binds with meaning via cross-time STDP, same machinery as
+        text/audio); the DIFFERENCE from the previous frame is movement = a prediction-error
+        surprise that moves the chemistry through the SAME appraisal as text/sound (no new
+        engine). A single frame is near-meaningless — the substrate reacts to MOTION: static
+        → ~0 surprise («мелькнуло»), a scene-cut → a jolt (NE-spike). See adapters/phase_visual."""
+        import numpy as _np
+        try:
+            phases = _np.asarray(
+                self._cortical_visual_adapter.encode(_np.asarray(image)),
+                dtype=float,
+            ) % (2 * _np.pi)
+        except Exception:
+            return {"seen": False}
+        if phases.size == 0 or not _np.any(phases):
+            return {"seen": False}          # flat / blank frame — a silent channel
+        # Perceive — write the visual cortical slot; binding happens in resonator.step().
+        self._set_cortical_input_slot(*self.CORTICAL_VISUAL_SLOTS, phases)
+        try:
+            self._mark_user_activity()
+        except Exception:
+            pass
+        # Movement = surprise: the frame-to-frame phase change, read under the substrate's
+        # precision, drives NE/ACh via the existing appraisal (active inference — the
+        # DIFFERENCE between frames is the signal). No FramePredictor: the previous frame IS
+        # the prediction. Static → ~0; a cut → a jolt.
+        prev = self._visual_expectation
+        surprise = 0.0
+        if prev is not None and getattr(prev, "shape", None) == phases.shape:
+            from core.phase_memory import phase_proximity
+            from core.projections import q_factor
+            from core.appraisal import precision_weighted_surprise
+            prox = float(phase_proximity(phases, prev))
+            try:
+                focus = float(q_factor(self.substrate.posteriors,
+                                       body_phases=self.loop.state.body))
+            except Exception:
+                focus = 0.0
+            surprise = precision_weighted_surprise(prox, prox, focus)
+            try:
+                self._appraise_and_apply(surprise)   # NE/ACh from motion (DA stays text's)
+            except Exception:
+                pass
+        self._visual_expectation = phases.copy()
+        s0, s1 = self.CORTICAL_VISUAL_SLOTS
+        return {"seen": True, "surprise": round(float(surprise), 3),
+                "slot_start": s0, "slot_end": s1}
+
     def _mark_speaking(self, duration_s: float) -> None:
         """baddle started speaking — Piper playback of ~duration_s. Gate the mic for
         that long plus a reverb tail so it never hears its own voice (echo)."""
