@@ -33,3 +33,6 @@ scripts/*.png
 scripts/g2p_wavs/
 scripts/tsar_out.md
 v1/graphs
+
+# User-supplied media (probe videos, books) — data, not source
+media/
