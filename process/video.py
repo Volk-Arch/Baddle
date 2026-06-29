@@ -333,10 +333,17 @@ class VideoStream:
         else:
             try:
                 prio = priority_map(arr, self._frames[-2] if len(self._frames) >= 2 else None)
+                pg = getattr(self, "_gaze", None)
+                if pg is not None:                       # smooth PURSUIT — bias toward the last gaze so the
+                    yy2, xx2 = np.mgrid[0:H, 0:W]        # eye FOLLOWS the object frame-to-frame (слежение),
+                    pursuit = np.exp(-(((yy2 - pg[1] * H) / (0.22 * H)) ** 2  # not re-saccading every tick; a
+                                       + ((xx2 - pg[0] * W) / (0.22 * W)) ** 2))  # strongly-salient FAR point
+                    prio = prio * (0.45 + 0.55 * pursuit)   # still wins (a saccade) past the pursuit floor
                 py, px = np.unravel_index(int(np.argmax(prio)), prio.shape)
-                gx, gy = px / W, py / H                  # the most INTERESTING point (salient ⊕ centre-biased)
+                gx, gy = px / W, py / H                  # the most INTERESTING point (salient ⊕ centre ⊕ pursuit)
             except Exception:
                 gx, gy = 0.5, 0.5
+        self._gaze = (gx, gy)                            # remember the gaze for next frame's pursuit
         rad = max(6, int(0.30 * min(H, W)))             # round fovea — central high-acuity zone (circular)
         cx, cy = int(gx * W), int(gy * H)
         yy, xx = np.mgrid[0:H, 0:W]
