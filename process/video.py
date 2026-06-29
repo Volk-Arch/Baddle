@@ -142,6 +142,26 @@ def _silhouette_feature(frame, mask, retina):
     return np.concatenate([c.real, c.imag])
 
 
+def _object_thumb(frame, mask, size: int = 44):
+    """A small RGB crop of the segmented object — the VISUAL MEMORY of how it looked, for the daydream
+    / held-in-mind display («что субстрат помнит видел»). Bbox of the mask, downscaled. None if tiny."""
+    arr = np.asarray(frame, dtype=float)
+    if mask is None or getattr(mask, "shape", None) != arr.shape[:2]:
+        return None
+    ys, xs = np.where(mask)
+    if len(xs) < 9:
+        return None
+    crop = arr[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+    if crop.ndim == 2:
+        crop = np.stack([crop] * 3, axis=-1)
+    try:
+        from PIL import Image as _Im
+        im = _Im.fromarray(np.clip(crop, 0, 255).astype("uint8")).resize((size, size), _Im.BILINEAR)
+        return np.asarray(im, dtype="uint8")
+    except Exception:
+        return None
+
+
 def _object_parts(frame, mask, k: int = 5, min_px: int = 25):
     """Split a segmented object into PARTS by colour+position — colour is RIGHT here, WITHIN a part
     (skin, shirt, jacket are each ~uniform); it only failed at the object level (face≠shirt). The
@@ -213,6 +233,7 @@ class ObjectTracker:
         self.bar = float(bar)          # resonance below this = a different / new object
         self._seed = int(seed)
         self._protos: "dict[int, np.ndarray]" = {}     # object id → riding prototype feature
+        self._thumbs: "dict[int, np.ndarray]" = {}     # object id → last-seen thumbnail (visual memory)
         self._next = 0
         self._last_seen: "dict[int, int]" = {}
 
@@ -227,9 +248,11 @@ class ObjectTracker:
         key, ov = bc._nearest(bc._settle(bc._project(np.asarray(feature, dtype=float)), 80))
         return (int(key) if key is not None else None), float(ov)
 
-    def observe(self, feature, t: int = 0):
+    def observe(self, feature, thumb=None, t: int = 0):
         """Identify the object in this view — SAME tracked object (ride its prototype) or NEW (plant).
-        Returns (object_id, is_new, overlap). Identity persists across views by the riding chain."""
+        Returns (object_id, is_new, overlap). Identity persists across views by the riding chain.
+        `thumb` (a small crop of the object) is the VISUAL MEMORY — the held image refreshes to the
+        latest view, so a daydream / a glance away can show what the object looked like."""
         if feature is None or not np.any(feature):
             return None, False, 0.0
         feature = np.asarray(feature, dtype=float)
@@ -237,11 +260,15 @@ class ObjectTracker:
         if oid is not None and ov >= self.bar:
             self._protos[oid] = (1.0 - self.lr) * self._protos[oid] + self.lr * feature   # RIDE
             self._last_seen[oid] = int(t)
+            if thumb is not None:
+                self._thumbs[oid] = thumb               # refresh the held image to the latest view
             return oid, False, ov
         nid = self._next
         self._next += 1
         self._protos[nid] = feature.copy()                  # a NEW object enters the scene
         self._last_seen[nid] = int(t)
+        if thumb is not None:
+            self._thumbs[nid] = thumb
         return nid, True, ov
 
     @property
@@ -330,7 +357,8 @@ class VideoStream:
         if mask is None:
             return None, False
         feat = _silhouette_feature(frame, mask, self._retina)
-        oid, new, _ov = self._tracker.observe(feat, t=len(self._frames))
+        thumb = _object_thumb(frame, mask)              # the visual memory of how the object looks now
+        oid, new, _ov = self._tracker.observe(feat, thumb=thumb, t=len(self._frames))
         self._last_mask, self._last_frame_arr, self._last_object_id = mask, np.asarray(frame), oid
         return oid, new
 

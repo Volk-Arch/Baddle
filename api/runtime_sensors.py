@@ -327,6 +327,21 @@ class SensorsMixin:
                                         round(float(ys.max() - ys.min()) / h, 3)]
         except Exception:
             pass
+        try:                              # VISUAL MEMORY — thumbnails of objects the substrate holds
+            import io as _io, base64 as _b64                           # (in-view + held-in-mind), the
+            from PIL import Image as _PImg                             # raw stuff of visual thinking
+            tk = getattr(vs, "_tracker", None)
+            cur = getattr(vs, "_last_object_id", None)
+            thumbs = []
+            if tk is not None:
+                for oid, th in list(getattr(tk, "_thumbs", {}).items())[-6:]:
+                    buf = _io.BytesIO()
+                    _PImg.fromarray(th).save(buf, "PNG")
+                    thumbs.append({"id": int(oid), "in_view": bool(oid == cur),
+                                   "img": "data:image/png;base64," + _b64.b64encode(buf.getvalue()).decode()})
+            trace["memory_thumbs"] = thumbs
+        except Exception:
+            pass
         return trace
 
     def _mark_speaking(self, duration_s: float) -> None:

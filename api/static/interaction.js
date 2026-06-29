@@ -220,6 +220,29 @@ function renderHierarchy(tree) {
   host.appendChild(node(tree, 0));
 }
 
+function renderThumbs(thumbs) {
+  const host = document.getElementById('cam-thumbs');
+  if (!host) return;
+  if (!thumbs || !thumbs.length) {
+    host.innerHTML = '<span style="font-size:12px;color:#5a5a62;">пока пусто — субстрат запомнит, что увидит</span>';
+    return;
+  }
+  host.innerHTML = '';
+  thumbs.forEach((tb) => {
+    const cell = document.createElement('div');
+    cell.style.cssText = 'text-align:center;';
+    const img = document.createElement('img');
+    img.src = tb.img;
+    img.style.cssText = 'width:48px;height:48px;border-radius:6px;object-fit:cover;border:1.5px solid ' +
+      (tb.in_view ? '#46e08a' : '#33343c') + ';opacity:' + (tb.in_view ? '1' : '0.5') + ';';
+    const lbl = document.createElement('div');
+    lbl.textContent = '#' + tb.id + (tb.in_view ? '' : ' · в уме');
+    lbl.style.cssText = 'font-size:10px;color:' + (tb.in_view ? '#9fe0c0' : '#74747c') + ';margin-top:3px;';
+    cell.appendChild(img); cell.appendChild(lbl);
+    host.appendChild(cell);
+  });
+}
+
 function drawPreview() {
   const prev = document.getElementById('cam-preview');
   const video = camState.video;
@@ -263,6 +286,7 @@ function _runStreamLoop() {
       if (res.ok) {
         camState.bbox = res.object_bbox || null;
         if (res.hierarchy) renderHierarchy(res.hierarchy);
+        if (res.memory_thumbs) renderThumbs(res.memory_thumbs);
         if (status) {
           status.textContent = (camState.source || '') + 'объектов: ' + (res.n_objects ?? 0) +
             (res.object_new ? ' · новый!' : '') + (res.looming > 0.5 ? ' · приближается' : '');
