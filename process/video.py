@@ -142,6 +142,61 @@ def _silhouette_feature(frame, mask, retina):
     return np.concatenate([c.real, c.imag])
 
 
+def _object_parts(frame, mask, k: int = 5, min_px: int = 25):
+    """Split a segmented object into PARTS by colour+position — colour is RIGHT here, WITHIN a part
+    (skin, shirt, jacket are each ~uniform); it only failed at the object level (face≠shirt). The
+    level below the object in the container hierarchy. Returns (label_map, part_ids) or (None, [])."""
+    arr = np.asarray(frame, dtype=float)
+    if arr.ndim != 3 or mask is None or getattr(mask, "shape", None) != arr.shape[:2]:
+        return None, []
+    ys, xs = np.where(mask)
+    if len(xs) < min_px * 2:
+        return None, []
+    h, w = mask.shape
+    try:
+        from scipy.cluster.vq import kmeans2
+        feat = np.stack([arr[ys, xs, 0], arr[ys, xs, 1], arr[ys, xs, 2],
+                         xs * 0.7 * 255.0 / w, ys * 0.7 * 255.0 / h], axis=-1).astype(float)
+        _c, lab = kmeans2(feat, k, minit="++", seed=2, iter=20)
+    except Exception:
+        return None, []
+    parts = np.full(mask.shape, -1, dtype=int)
+    parts[ys, xs] = lab
+    pids = [p for p in range(k) if int((parts == p).sum()) >= min_px]
+    return parts, pids
+
+
+def _part_roles(parts, pids):
+    """Topological role of each part — REUSE role_topology over the parts' spatial-ADJACENCY co-occ
+    (parts that touch co-occur). Returns {pid: (role, star)}: the CENTRE part (core, high star) vs
+    PERIPHERY (detail). One level of the recursive scene>object>parts container hierarchy; no new
+    mechanism — role_class already reads centre/container/periphery, just fed a visual co-occ."""
+    if parts is None or len(pids) < 2:
+        return {p: ("centre", 0.0) for p in pids}
+    co = {f"p{p}": {} for p in pids}
+    for dy, dx in ((1, 0), (0, 1)):
+        a = parts[:-dy or None, :-dx or None]
+        b = parts[dy:, dx:]
+        m = (a != b) & (a >= 0) & (b >= 0)
+        for pa, pb in zip(a[m], b[m]):
+            ka, kb = f"p{pa}", f"p{pb}"
+            co[ka][kb] = co[ka].get(kb, 0.0) + 1.0
+            co[kb][ka] = co[kb].get(ka, 0.0) + 1.0
+    rt = type("_RT", (), {})()
+    rt._word_cooc = co
+    rt._word_cooc_in = co
+    from process.role_topology import role_class, node_role
+    out = {}
+    for p in pids:
+        try:
+            cls = role_class(rt, f"p{p}")
+            r = node_role(rt, f"p{p}")
+            out[p] = (cls or "periphery", float(r[0]) if r else 0.0)
+        except Exception:
+            out[p] = ("periphery", 0.0)
+    return out
+
+
 class ObjectTracker:
     """Objects as RIDING attractors. An object is a belief_core node whose prototype SLIDES with it
     frame-to-frame; identity is the CONTINUITY of that chain (front→profile→back stays ONE object),
@@ -219,6 +274,9 @@ class VideoStream:
         from adapters.phase_visual import RetinalPhaseAdapter
         self._retina = RetinalPhaseAdapter()
         self._tracker = ObjectTracker()
+        self._last_mask = None            # last object mask + frame + id — for hierarchy()
+        self._last_frame_arr = None
+        self._last_object_id = None
 
     def _focus(self, fixations: list, expected: Optional[str] = None) -> Optional[str]:
         """FOCUS = the loudest WAVE — what occupies the «inner space of thought». Amplitude = the
@@ -273,7 +331,26 @@ class VideoStream:
             return None, False
         feat = _silhouette_feature(frame, mask, self._retina)
         oid, new, _ov = self._tracker.observe(feat, t=len(self._frames))
+        self._last_mask, self._last_frame_arr, self._last_object_id = mask, np.asarray(frame), oid
         return oid, new
+
+    def hierarchy(self):
+        """The perceptual CONTAINER tree the substrate holds now (Igor's «вот контейнер, вот что
+        внутри»): scene (container) > tracked objects (centre/periphery of the scene) > parts
+        (centre-core / periphery-detail by role_topology). Recursive nesting; `role_class` reused per
+        level — no new mechanism, just a visual co-occ fed in. {kind, role, children} — the shape a UI
+        renders directly (the live form of the perception-hierarchy widget)."""
+        objects = []
+        mask, frame, oid = self._last_mask, self._last_frame_arr, self._last_object_id
+        if mask is not None and frame is not None and oid is not None:
+            parts, pids = _object_parts(frame, mask)
+            roles = _part_roles(parts, pids)
+            part_nodes = [{"kind": "part", "id": int(p), "role": roles[p][0],
+                           "star": round(roles[p][1], 2)} for p in pids]
+            objects.append({"kind": "object", "id": int(oid), "role": "centre", "tracked": True,
+                            "n_parts": len(part_nodes), "children": part_nodes})
+        return {"kind": "scene", "role": "container",
+                "n_objects": self._tracker.n_objects, "children": objects}
 
     def feed_frame(self, frame) -> dict:
         """One stream tick — perceive a frame (saccade + recognise + loop), then judge it against the
