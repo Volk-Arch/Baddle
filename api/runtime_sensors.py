@@ -331,18 +331,29 @@ class SensorsMixin:
                 trace["object_mask"] = {"w": mw, "h": mh, "cells": small.astype(int).flatten().tolist()}
         except Exception:
             pass
-        try:                              # VISUAL MEMORY — thumbnails of objects the substrate holds
-            import io as _io, base64 as _b64                           # (in-view + held-in-mind), the
-            from PIL import Image as _PImg                             # raw stuff of visual thinking
-            tk = getattr(vs, "_tracker", None)
-            cur = getattr(vs, "_last_object_id", None)
+        try:                              # VISUAL MEMORY — what the substrate holds of an object: the LIVE
+            import io as _io, base64 as _b64                           # crisp view (in-view = real percept,
+            from PIL import Image as _PImg                             # sharp & honest) ⊕ the WAVE RECALL it
+            tk = getattr(vs, "_tracker", None)                         # actually carries (recon from the
+            cur = getattr(vs, "_last_object_id", None)                 # belief feature — blurry, as memory
+            retina = getattr(vs, "_retina", None)                      # is; #5). UI overlays crisp as a hack.
+
+            def _png(arr):
+                buf = _io.BytesIO()
+                _PImg.fromarray(arr).save(buf, "PNG")
+                return "data:image/png;base64," + _b64.b64encode(buf.getvalue()).decode()
+
             thumbs = []
             if tk is not None:
+                protos = getattr(tk, "_protos", {})
                 for oid, th in list(getattr(tk, "_thumbs", {}).items())[-6:]:
-                    buf = _io.BytesIO()
-                    _PImg.fromarray(th).save(buf, "PNG")
-                    thumbs.append({"id": int(oid), "in_view": bool(oid == cur),
-                                   "img": "data:image/png;base64," + _b64.b64encode(buf.getvalue()).decode()})
+                    entry = {"id": int(oid), "in_view": bool(oid == cur), "img": _png(th)}
+                    proto = protos.get(oid)
+                    if retina is not None and proto is not None and oid == cur:   # recon the SHOWN one only
+                        recon = retina.reconstruct_silhouette(proto)   # the held wave image, reconstructed
+                        if recon is not None:
+                            entry["recon"] = _png(recon)
+                    thumbs.append(entry)
             trace["memory_thumbs"] = thumbs
         except Exception:
             pass

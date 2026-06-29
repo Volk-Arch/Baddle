@@ -27,7 +27,7 @@ from __future__ import annotations
 from typing import Optional
 
 import numpy as np
-from scipy.ndimage import convolve
+from scipy.ndimage import convolve, zoom
 
 # Orientation × spatial-frequency bank. Low freq = periphery (coarse/wide), high = fovea
 # (fine) — one pass, two resolutions. VISUAL_DIM is the cortical channel width (single
@@ -138,3 +138,31 @@ class RetinalPhaseAdapter:
                     e = env[ys[i]:ys[i + 1], xs[j]:xs[j + 1]]
                     out[c * grid * grid + i * grid + j] = np.sum(e * np.exp(1j * np.angle(p))) / (e.size + 1e-9)
         return out
+
+    def reconstruct_silhouette(self, feature, out_hw: tuple[int, int] = (64, 64)) -> Optional[np.ndarray]:
+        """Inverse of `encode_local` — the substrate's HELD wave image, made viewable («что субстрат
+        смутно помнит»). Upsample each channel's patch field (the [Re, Im] vector a belief_core node
+        holds) to full res, re-project through the same Gabor, sum the real parts: a blurry SILHOUETTE,
+        not a stored photo — memory is phase, recall is reconstruction (#5, probe-validated; the lattice
+        mush was a blocky stamp, not the encoding). The bluriness is HONEST — exactly the spatial detail
+        the held feature carries, no more (densifying for prettiness would store detail cognition doesn't
+        use). `feature` = the [real, imag] concat of encode_local; grid inferred from its length. → uint8
+        grayscale (H, W), contrast-stretched; None if the vector doesn't match this bank."""
+        feat = np.asarray(feature, dtype=float)
+        if feat.size < 2 * self.n_channels:
+            return None
+        half = feat.size // 2
+        c = feat[:half] + 1j * feat[half:]
+        grid = int(round((c.size / self.n_channels) ** 0.5))
+        if grid < 1 or self.n_channels * grid * grid != c.size:
+            return None
+        c = c.reshape(self.n_channels, grid, grid)
+        h, w = out_hw
+        out = np.zeros((h, w))
+        for ch, k in enumerate(self._kernels):
+            up_r = zoom(c[ch].real, (h / grid, w / grid), order=1)
+            up_i = zoom(c[ch].imag, (h / grid, w / grid), order=1)
+            out += convolve(up_r, k.real, mode="reflect") - convolve(up_i, k.imag, mode="reflect")
+        lo, hi = np.percentile(out, 2), np.percentile(out, 98)
+        out = np.clip((out - lo) / (hi - lo + 1e-9), 0, 1)
+        return (255 * out).astype(np.uint8)

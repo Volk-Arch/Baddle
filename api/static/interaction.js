@@ -236,15 +236,39 @@ function renderThumbs(thumbs) {
     return;
   }
   const remembered = thumbs.length;
+  const hasRecon = !!current.recon;
+  // HONEST default — the wave image the substrate actually holds (blurry, as memory is). The crisp
+  // camera frame is an opt-in OVERLAY (a clarity hack, explicitly marked) — live sight is sharp, recall
+  // is not. Toggle state persists in camState so the ~1Hz re-render doesn't reset it.
+  const showCrisp = camState.crispOverlay || !hasRecon;
   host.innerHTML = '';
   const cell = document.createElement('div');
   cell.style.cssText = 'display:flex;align-items:center;gap:14px;';
   const img = document.createElement('img');
-  img.src = current.img;
-  img.style.cssText = 'width:72px;height:72px;border-radius:8px;object-fit:cover;border:1.5px solid #46e08a;';
+  img.src = showCrisp ? current.img : current.recon;
+  img.style.cssText = 'width:72px;height:72px;border-radius:8px;object-fit:cover;border:1.5px solid ' +
+    (showCrisp ? '#caa24a' : '#46e08a') + ';';
   const meta = document.createElement('div');
-  meta.innerHTML = '<div style="font-size:13px;color:#dfe2ea;">образ объекта #' + current.id + '</div>' +
-    '<div style="font-size:11px;color:#74747c;margin-top:4px;">в памяти ' + remembered + ' ' + _pluralObraz(remembered) + '</div>';
+  const title = document.createElement('div');
+  title.textContent = 'образ объекта #' + current.id;
+  title.style.cssText = 'font-size:13px;color:#dfe2ea;';
+  const sub = document.createElement('div');
+  sub.style.cssText = 'font-size:11px;margin-top:3px;color:' + (showCrisp ? '#caa24a' : '#7fb89a') + ';';
+  sub.textContent = showCrisp ? '↑ точный кадр · наложение (хак для ясности)'
+                              : '↑ волновой образ — как держит субстрат';
+  const cnt = document.createElement('div');
+  cnt.style.cssText = 'font-size:11px;color:#74747c;margin-top:3px;';
+  cnt.textContent = 'в памяти ' + remembered + ' ' + _pluralObraz(remembered);
+  meta.appendChild(title); meta.appendChild(sub); meta.appendChild(cnt);
+  if (hasRecon) {
+    const lbl = document.createElement('label');
+    lbl.style.cssText = 'display:flex;align-items:center;gap:6px;font-size:11px;color:#9a9aa2;margin-top:7px;cursor:pointer;';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox'; cb.checked = !!camState.crispOverlay;
+    cb.addEventListener('change', () => { camState.crispOverlay = cb.checked; renderThumbs(thumbs); });
+    lbl.appendChild(cb); lbl.appendChild(document.createTextNode('наложить точный кадр'));
+    meta.appendChild(lbl);
+  }
   cell.appendChild(img); cell.appendChild(meta);
   host.appendChild(cell);
 }
