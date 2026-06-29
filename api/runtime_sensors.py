@@ -116,6 +116,301 @@ class SensorsMixin:
         return {"slot_start": start, "slot_end": end, "stored_memory": stored,
                 "is_self": bool(is_self)}
 
+    def feed_image(self, image: "np.ndarray", label: "str | None" = None) -> dict:
+        """Vision path — the substrate SEES a frame. The Gabor retina writes the visual
+        cortical slot (it binds with meaning via cross-time STDP, same machinery as
+        text/audio); the DIFFERENCE from the previous frame is movement = a prediction-error
+        surprise that moves the chemistry through the SAME appraisal as text/sound (no new
+        engine). A single frame is near-meaningless — the substrate reacts to MOTION: static
+        → ~0 surprise («мелькнуло»), a scene-cut → a jolt (NE-spike).
+
+        `label` (a teacher's «это кошка») grounds the word to the frame's SHAPE ⊕ COLOUR —
+        recognition runs on the orientation envelope (magno, pose-invariant) ⊕ colour opponency
+        (parvo, the category cue), no VLM. See phase_visual + phase_chromatic + vision_concepts."""
+        import numpy as _np
+        try:
+            phases = _np.asarray(
+                self._cortical_visual_adapter.encode(_np.asarray(image)),
+                dtype=float,
+            ) % (2 * _np.pi)
+        except Exception:
+            return {"seen": False}
+        if phases.size == 0 or not _np.any(phases):
+            return {"seen": False}          # flat / blank frame — a silent channel
+        # Perceive — write the visual cortical slot; binding happens in resonator.step().
+        self._set_cortical_input_slot(*self.CORTICAL_VISUAL_SLOTS, phases)
+        # Parvo colour stream → its own slot; cross-time STDP binds colour with meaning + felt
+        # exactly like the magno edges (silent on a greyscale frame). The «what is it» pathway —
+        # real video shows category (cat vs dog) lives in colour, not in the achromatic edges.
+        try:
+            chroma_phases = _np.asarray(
+                self._cortical_chromatic_adapter.encode(_np.asarray(image)), dtype=float) % (2 * _np.pi)
+            self._set_cortical_input_slot(*self.CORTICAL_CHROMATIC_SLOTS, chroma_phases)
+        except Exception:
+            pass
+        try:
+            self._mark_user_activity()
+        except Exception:
+            pass
+        # Movement = surprise: the frame-to-frame phase change, read under the substrate's
+        # precision, drives NE/ACh via the existing appraisal (active inference — the
+        # DIFFERENCE between frames is the signal). No FramePredictor: the previous frame IS
+        # the prediction. Static → ~0; a cut → a jolt.
+        prev = self._visual_expectation
+        surprise = 0.0
+        if prev is not None and getattr(prev, "shape", None) == phases.shape:
+            from core.phase_memory import phase_proximity
+            from core.projections import q_factor
+            from core.appraisal import precision_weighted_surprise
+            prox = float(phase_proximity(phases, prev))
+            try:
+                focus = float(q_factor(self.substrate.posteriors,
+                                       body_phases=self.loop.state.body))
+            except Exception:
+                focus = 0.0
+            surprise = precision_weighted_surprise(prox, prox, focus)
+            try:
+                self._appraise_and_apply(surprise)   # NE/ACh from motion (DA stays text's)
+            except Exception:
+                pass
+        # Lived-vs-seen (§11), READ before WRITE (no self-match, like sound recognition):
+        # the frame resonates with felt-bound VISUAL memories and re-awakens THEIR affect —
+        # a sight echoing a charged moment colours the mood; one resonant with nothing
+        # charged stays flat. Same _evoked_affect as text (shape-filtered → visual only).
+        evoked_v = 0.0
+        try:
+            ev_val, ev_int = self._evoked_affect(phases)
+            if ev_int > 0.0:
+                evoked_v = float(ev_val)
+                self.loop._pending_felt_valence = (
+                    float(self.loop._pending_felt_valence or 0.0) + ev_val)
+        except Exception:
+            pass
+        # Remember — a SEEN frame is a hippocampal episode (a visual signature bound to «how
+        # I felt when I saw it»), but only when it's worth a memory: visually NEW (motion /
+        # scene-change surprise) OR a CHARGED moment, else a neutral static frame isn't
+        # re-stored every tick — density follows novelty + charge (§11 subjective time).
+        # merge=False appends distinct: circular_similarity on visual phases would falsely
+        # fold near frames AND overwrite the felt stamp (the cochlear path's reason too).
+        try:
+            felt = self._felt_context()
+            charged = abs(float(felt.get("valence") or 0.0)) > 0.15
+            if surprise > 0.1 or charged or self._visual_expectation is None:
+                self.substrate.phase_memory.add(
+                    phases, ts=float(self.loop.ts), merge=False,
+                    context={"source": "visual", "kind": "seen",
+                             "text": "\U0001F441 увиденное", **felt})
+        except Exception:
+            pass
+        # Concept grounding (no VLM) — recognise the SHAPE by its orientation envelope (the
+        # pose-invariant carrier the grounding probe found; raw phase drifts with pose). A
+        # `label` from a teacher («это кошка») grounds the word to the shape attractor; with
+        # repetition the teacher fades and vision-only names it. Recognition is predictive —
+        # the envelope lands on the concept whose drawn shape it matches (substrate-relative).
+        seen_concept = None
+        try:
+            envelope = self._visual_envelope(image)   # magno shape ⊕ parvo colour (shared with saccade)
+            if label:
+                self.vision_concepts.learn(envelope, label)
+            seen_concept, _ = self.vision_concepts.recognize(envelope)
+        except Exception:
+            pass
+        # Close the loop — a recognised object LIGHTS its concept in the semantic field, so vision
+        # pulls meaning + felt + recall through the SAME path text does (seeing a cat → «кошка» in
+        # mind → its associations rise). The raw visual phase DRIFTS with pose, so STDP can't bind
+        # it stably (probe: emergent visual→semantic FAILS on drifting poses); the pose-invariant
+        # ENVELOPE recognition is the honest bridge — recognition activates the concept, not the
+        # drifting frame. Only when vision recognises something (no concept → no semantic write,
+        # leaving a live text turn's meaning untouched).
+        if seen_concept:
+            try:
+                sem = _np.asarray(
+                    self._cortical_semantic_adapter.encode(seen_concept, self.text_encoder),
+                    dtype=float) % (2 * _np.pi)
+                if sem.size and _np.any(sem):
+                    self._set_cortical_input_slot(*self.CORTICAL_SEMANTIC_SLOTS, sem)
+            except Exception:
+                pass
+        # Causal followed_by between views is TEMPORAL (between FRAMES in a stream), NOT the saccade
+        # order WITHIN one frame — that order is spatial co-occ (feeds the grid), not time-causality.
+        # So feed_image does NOT plant followed_by here; the stream driver (process/video.VideoStream)
+        # plants the cross-frame transition and reads the generative prediction error, keeping
+        # time-causality clean of gaze order (otherwise a cut never surprises — the saccades already
+        # «saw» both concepts in one frame).
+        self._visual_expectation = phases.copy()
+        s0, s1 = self.CORTICAL_VISUAL_SLOTS
+        return {"seen": True, "surprise": round(float(surprise), 3),
+                "evoked_valence": round(evoked_v, 3),
+                "recognised": seen_concept,
+                "slot_start": s0, "slot_end": s1}
+
+    def _visual_envelope(self, image: "np.ndarray") -> "np.ndarray":
+        """The recognition feature — the VENTRAL «what is it». When the ventral encoder (DINOv2) is
+        available it carries fine CATEGORY, invariant to pose/light (ginger cat ≠ red yarn — which the
+        coarse feature slurs, cos 0.98). Else it falls back to the coarse magno SHAPE ⊕ parvo COLOUR
+        envelope — the eye still recognises, just coarsely. Shared by feed_image and saccade foveation
+        so train ⊕ test use ONE feature (a feature/size mismatch mis-recognises — probed)."""
+        import numpy as _np
+        ventral = self._ventral_encoder.encode(image)
+        if ventral is not None:
+            return _np.asarray(ventral, dtype=float)        # rich ventral signature (fine category)
+
+        def _u(v):
+            n = float(_np.linalg.norm(v))
+            return v / n if n > 1e-9 else v
+        arr = _np.asarray(image)
+        gabor = _u(_np.abs(_np.asarray(self._cortical_visual_adapter.encode_complex(arr))))
+        chroma = _np.asarray(self._cortical_chromatic_adapter.encode_complex(arr))
+        return _np.concatenate([gabor, _u(_np.concatenate([chroma.real, chroma.imag]))])
+
+    def feed_visual_field(self, frame: "np.ndarray", label: "str | None" = None,
+                          n_fixations: int = 3) -> dict:
+        """The eye SCANS a scene — saccades the fovea across it and feeds each fixation through
+        feed_image (perceive + recognise + close the loop). A whole frame drowns the object in
+        background (real video: cat/dog ~68%); the fovea ON the object resolves it (~85%). The
+        fixation SEQUENCE is the scene — distinct objects via inhibition-of-return, the source of
+        visual co-occurrence + followed_by that a single whole-frame read never had. Reuses
+        feed_image per fixation (no new recogniser); saccades only choose WHERE the fovea lands.
+        The teacher's label grounds the FIRST fixation (centre-biased → the main object). See
+        process/saccade + docs/vision-channel."""
+        import numpy as _np
+        from process.saccade import saccade
+        arr = _np.asarray(frame)
+
+        def foveate(crop):
+            try:
+                return self.vision_concepts.recognize(self._visual_envelope(crop))
+            except Exception:
+                return None, 0.0
+        fixations = saccade(arr, foveate, n_fixations=n_fixations,
+                            prev=getattr(self, "_visual_field_prev", None))
+        self._visual_field_prev = arr
+        scene = []
+        for k, f in enumerate(fixations):
+            res = self.feed_image(f["foveal"], label=(label if k == 0 else None))
+            concept = res.get("recognised")
+            if concept:
+                scene.append(concept)
+                # vision BUILDS the spatial map — the recognised object goes to its fixation
+                # position in the grid (position as phase), so «X справа от Y» reads from the field.
+                try:
+                    self._spatial.place(concept, f["pos"], arr.shape)
+                except Exception:
+                    pass
+        return {"scene": scene, "n_fixations": len(fixations),
+                "fixations": [{"pos": f["pos"], "concept": f["concept"],
+                               "score": round(f["score"], 3)} for f in fixations]}
+
+    def feed_video_frame(self, frame, focus=None) -> dict:
+        """Streaming vision — one frame of a continuous video (webcam / clip) through the STATEFUL
+        VideoStream: segment the moving object by temporal-activity (egomotion-compensated), track it
+        as a riding attractor through view-changes, build the scene>object>parts container hierarchy.
+        Holds the frame window + tracker + scene map ACROSS calls (unlike one-shot feed_image). Returns
+        the per-frame trace + the live hierarchy() tree the UI renders («вот контейнер, вот что внутри»)."""
+        vs = getattr(self, "_video_stream", None)
+        if vs is None:
+            from process.video import VideoStream
+            vs = self._video_stream = VideoStream(self)
+        if focus is not None:                # a click = a SACCADE: hold the gaze there ~8 frames, then the
+            try:                             # saliency map resumes choosing the most interesting point
+                vs._focus_point = (float(focus[0]), float(focus[1])) if focus else None
+                vs._focus_age = 8 if focus else 0
+            except Exception:
+                pass
+        trace = vs.feed_frame(frame)
+        try:
+            trace["hierarchy"] = vs.hierarchy()
+        except Exception:
+            trace["hierarchy"] = {"kind": "scene", "role": "container", "children": []}
+        try:                              # FOVEA (round, the focus) ⊕ peripheral movers (SEEN, drawn dim)
+            import numpy as _np
+            from PIL import Image as _PImg2
+            fov = getattr(vs, "_last_fovea", None)
+            if fov is not None:
+                trace["object_fovea"] = fov              # {cx, cy, r} norm — the bright round high-acuity focus
+                trace["object_bbox"] = [round(fov["cx"] - fov["r"], 3), round(fov["cy"] - fov["r"], 3),
+                                        round(2 * fov["r"], 3), round(2 * fov["r"], 3)]   # label sits on the fovea
+            masks = getattr(vs, "_last_masks", None) or []
+            if masks:                                    # peripheral movement — a labeled map, all drawn dim
+                mw, mh = 48, 27
+                lblmap = _np.zeros((mh, mw), int)
+                for i, m in enumerate(masks):
+                    small = _np.asarray(_PImg2.fromarray((m * 255).astype("uint8")).resize((mw, mh), _PImg2.NEAREST)) > 127
+                    lblmap[small] = i + 1
+                trace["object_mask"] = {"w": mw, "h": mh, "cells": lblmap.flatten().tolist(), "n": len(masks)}
+        except Exception:
+            pass
+        try:                              # VISUAL MEMORY — what the substrate holds of an object: the LIVE
+            import io as _io, base64 as _b64                           # crisp view (in-view = real percept,
+            from PIL import Image as _PImg                             # sharp & honest) ⊕ the WAVE RECALL it
+            tk = getattr(vs, "_tracker", None)                         # actually carries (recon from the
+            cur = getattr(vs, "_last_object_id", None)                 # belief feature — blurry, as memory
+            retina = getattr(vs, "_retina", None)                      # is; #5). UI overlays crisp as a hack.
+
+            def _png(arr):
+                buf = _io.BytesIO()
+                _PImg.fromarray(arr).save(buf, "PNG")
+                return "data:image/png;base64," + _b64.b64encode(buf.getvalue()).decode()
+
+            thumbs = []
+            if tk is not None:
+                protos = getattr(tk, "_protos", {})
+                for oid, th in list(getattr(tk, "_thumbs", {}).items())[-6:]:
+                    entry = {"id": int(oid), "in_view": bool(oid == cur), "img": _png(th)}
+                    feat_now = getattr(vs, "_last_feat", None) if oid == cur else None
+                    src = feat_now if feat_now is not None else protos.get(oid)   # CURRENT foveal wave (sharp)
+                    if retina is not None and src is not None and oid == cur:   # recon the SHOWN one only;
+                        recon = retina.reconstruct_silhouette(src)     # reconstruct THIS view, not the riding-
+                        if recon is not None:                          # averaged proto (which mushed «о чём думает»)
+                            rh, rw = recon.shape                       # tint with a COARSE colour from the thumb
+                            col = _np.asarray(_PImg.fromarray(th).resize((8, 8))     # — colour memory is vague, so
+                                              .resize((rw, rh), _PImg.BILINEAR), dtype="float64")  # blur it down
+                            hue = col / (col.mean(2, keepdims=True) + 1e-6)          # unit-brightness colour
+                            tint = _np.clip(hue * recon[..., None], 0, 255).astype("uint8")  # structure × hue
+                            entry["recon"] = _png(tint)
+                    thumbs.append(entry)
+            trace["memory_thumbs"] = thumbs
+        except Exception:
+            pass
+        return trace
+
+    def daydream_image(self) -> dict:
+        """Idle visual daydream (#1) — the held образы surface and DRIFT, fading with recency. Wave-only:
+        the tracker's held foveal belief-prototypes reconstructed (`reconstruct_silhouette`), one at a
+        time, wandering (the idle mind doesn't fixate). Less-recently-seen → fainter (Igor: память
+        расплывчата, чем дальше событие тем хуже). {recon, id, fade, n} or {} (nothing held). Shown when idle."""
+        import io as _io, base64 as _b64
+        import numpy as _np
+        from PIL import Image as _PImg
+        vs = getattr(self, "_video_stream", None)
+        tk = getattr(vs, "_tracker", None) if vs else None
+        retina = getattr(vs, "_retina", None) if vs else None
+        if tk is None or retina is None:
+            return {}
+        protos = getattr(tk, "_protos", {})
+        seen = getattr(tk, "_last_seen", {})
+        thumbs = getattr(tk, "_thumbs", {})
+        oids = sorted(o for o in protos if protos.get(o) is not None)
+        if not oids:
+            return {}
+        self._daydream_i = (int(getattr(self, "_daydream_i", -1)) + 1) % len(oids)   # drift to the next memory
+        oid = oids[self._daydream_i]
+        recon = retina.reconstruct_silhouette(protos[oid])
+        if recon is None:
+            return {}
+        th = thumbs.get(oid)
+        if th is not None:                              # vague colour from the held view (as the live recall)
+            rh, rw = recon.shape
+            col = _np.asarray(_PImg.fromarray(th).resize((8, 8)).resize((rw, rh), _PImg.BILINEAR), dtype="float64")
+            recon = _np.clip((col / (col.mean(2, keepdims=True) + 1e-6)) * recon[..., None], 0, 255).astype("uint8")
+        order = sorted(oids, key=lambda o: seen.get(o, 0))   # fade by recency — the older the memory, fainter
+        rank = (order.index(oid) / (len(oids) - 1)) if len(oids) > 1 else 1.0
+        fade = round(0.45 + 0.5 * rank, 2)               # oldest ~0.45 (faint), freshest ~0.95 (clear)
+        buf = _io.BytesIO()
+        _PImg.fromarray(recon).save(buf, "PNG")
+        return {"recon": "data:image/png;base64," + _b64.b64encode(buf.getvalue()).decode(),
+                "id": int(oid), "fade": fade, "n": len(oids)}
+
     def _mark_speaking(self, duration_s: float) -> None:
         """baddle started speaking — Piper playback of ~duration_s. Gate the mic for
         that long plus a reverb tail so it never hears its own voice (echo)."""

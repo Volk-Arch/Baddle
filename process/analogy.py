@@ -99,9 +99,7 @@ def find_tuning_forks(
 
     target_norm = target_text.lower()
     scored: list[dict] = []
-    for node in rt.graph.nodes:
-        if node.scope != "graph":
-            continue
+    for node in rt.graph.committed_nodes():
         if node.embedding is None:
             continue
         if not is_known_node(node):
@@ -369,6 +367,46 @@ def _phrase_probe(
         return None
 
 
+def _voice_gate(rt: "Runtime", last_ts_attr: str, cooldown_marks: float) -> bool:
+    """Shared gate for a proactive voice DURING presence (stuck / finding): there's
+    a «we» in the room, the substrate isn't silent, enough felt-time has passed
+    since its last nudge (`last_ts_attr`), and the LLM is free. True → proceed."""
+    if not rt._user_present():
+        return False
+    try:
+        from process.self_goals import VOICE_SILENT, voice_level
+        if voice_level(getattr(rt.substrate, "assertiveness", 0.5)) == VOICE_SILENT:
+            return False
+    except Exception:
+        return False
+    try:
+        _last = float(getattr(rt, last_ts_attr, 0.0))
+        if (rt.substrate.phase_memory.marks_between(_last, float(rt.loop.ts))
+                < cooldown_marks * rt._proactive_cooldown_factor()):
+            return False
+    except Exception:
+        pass
+    try:
+        if not rt._llm_active() or rt._llm_busy():
+            return False
+    except Exception:
+        return False
+    return True
+
+
+def _voice_node(rt: "Runtime", text: str, extras: dict) -> "int | None":
+    """Persist a proactive voice as an `analogy_probe` graph node so it lives in
+    the feed (the capped event store churns in seconds). Returns the node id or
+    None on failure."""
+    try:
+        return rt.text_encoder.to_graph_node(
+            rt.graph, text[:600], node_type="analogy_probe", topic="",
+            confidence=0.5, extras=extras,
+        )
+    except Exception:
+        return None
+
+
 def maybe_probe(
     rt: "Runtime", lang: str = "ru", force: bool = False, on_arrival: bool = False,
 ) -> str | None:
@@ -463,26 +501,7 @@ def maybe_voice_stuck(rt: "Runtime", lang: str = "ru") -> "str | None":
     mirror of maybe_probe's reach-out in ABSENCE): a companion working alongside you
     names the spin. Composes the existing stuck signal (converge_reason) + presence +
     assertiveness; posts a graph node like a probe. Best-effort."""
-    if not rt._user_present():
-        return None    # «мы» — only when there's a «we» in the room
-    try:
-        from process.self_goals import VOICE_SILENT, voice_level
-        if voice_level(getattr(rt.substrate, "assertiveness", 0.5)) == VOICE_SILENT:
-            return None
-    except Exception:
-        return None
-    # Felt-time cooldown — don't nag every stuck tick.
-    try:
-        _last = float(getattr(rt, "_last_stuck_voice_loop_ts", 0.0))
-        if (rt.substrate.phase_memory.marks_between(_last, float(rt.loop.ts))
-                < _STUCK_VOICE_COOLDOWN_MARKS * rt._proactive_cooldown_factor()):
-            return None
-    except Exception:
-        pass
-    try:
-        if not rt._llm_active() or rt._llm_busy():
-            return None
-    except Exception:
+    if not _voice_gate(rt, "_last_stuck_voice_loop_ts", _STUCK_VOICE_COOLDOWN_MARKS):
         return None
     prompt = (
         "Ты заметил, что вы с собеседником застряли — мысль кружит на одном месте, не "
@@ -500,13 +519,7 @@ def maybe_voice_stuck(rt: "Runtime", lang: str = "ru") -> "str | None":
     if not text:
         return None
     rt._last_stuck_voice_loop_ts = float(rt.loop.ts)
-    nid = None
-    try:
-        nid = rt.text_encoder.to_graph_node(
-            rt.graph, text[:600], node_type="analogy_probe", topic="",
-            confidence=0.5, extras={"deficit": "stuck_together"})
-    except Exception:
-        pass
+    nid = _voice_node(rt, text, {"deficit": "stuck_together"})
     try:
         rt._emit_event("stuck_voice", {"node_id": nid, "text": text[:600]})
     except Exception:
@@ -524,25 +537,7 @@ def maybe_voice_finding(rt: "Runtime", lang: str = "ru") -> "str | None":
     of probe/stuck: not a deficit, a find. Relevance = embedding resonance to the user's
     goals (already computed by the auto-embedder), so this reuses what's there; gated by
     presence + assertiveness + a felt-time cooldown. Best-effort."""
-    if not rt._user_present():
-        return None    # share WITH the user, when they're here
-    try:
-        from process.self_goals import VOICE_SILENT, voice_level
-        if voice_level(getattr(rt.substrate, "assertiveness", 0.5)) == VOICE_SILENT:
-            return None
-    except Exception:
-        return None
-    try:
-        _last = float(getattr(rt, "_last_finding_loop_ts", 0.0))
-        if (rt.substrate.phase_memory.marks_between(_last, float(rt.loop.ts))
-                < _FINDING_COOLDOWN_MARKS * rt._proactive_cooldown_factor()):
-            return None
-    except Exception:
-        pass
-    try:
-        if not rt._llm_active() or rt._llm_busy():
-            return None
-    except Exception:
+    if not _voice_gate(rt, "_last_finding_loop_ts", _FINDING_COOLDOWN_MARKS):
         return None
     import numpy as np
     graph = rt.graph
@@ -594,14 +589,8 @@ def maybe_voice_finding(rt: "Runtime", lang: str = "ru") -> "str | None":
         return None
     rt._last_finding_loop_ts = float(rt.loop.ts)
     rt._last_finding_node_id = thought.id
-    nid = None
-    try:
-        nid = rt.text_encoder.to_graph_node(
-            rt.graph, text[:600], node_type="analogy_probe", topic="", confidence=0.5,
-            extras={"deficit": "finding", "goal_id": best_goal.id,
-                    "resonance": round(best_sim, 3)})
-    except Exception:
-        pass
+    nid = _voice_node(rt, text, {"deficit": "finding", "goal_id": best_goal.id,
+                                 "resonance": round(best_sim, 3)})
     try:
         rt._emit_event("finding_voice", {
             "node_id": nid, "text": text[:600], "goal_id": best_goal.id,
@@ -640,8 +629,8 @@ def _recent_stuck_target(rt: "Runtime") -> tuple[str | None, int | None]:
     if arc:
         return str(arc), None
     best = None
-    for node in rt.graph.nodes:
-        if node.scope != "graph" or node.type not in _BRIDGE_TARGET_TYPES:
+    for node in rt.graph.committed_nodes():
+        if node.type not in _BRIDGE_TARGET_TYPES:
             continue
         if not (node.text or "").strip():
             continue

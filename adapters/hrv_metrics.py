@@ -42,6 +42,26 @@ def calculate_pnn50(rr_intervals: list[float]) -> Optional[float]:
     return (count / (len(rr_intervals) - 1)) * 100
 
 
+def _tachogram_fft(rr_intervals: list[float], sampling_rate: float = 4.0):
+    """RR tachogram → `(fft_freq, fft_values)` after uniform resample + detrend,
+    or `None` if too short. The shared resample→detrend→FFT preamble of every HRV
+    spectral read (band powers, coherence, breath phase); callers differ only in
+    what they extract from the spectrum and wrap this in their own try/except."""
+    if len(rr_intervals) < 10:
+        return None
+    time_points = np.cumsum([0] + rr_intervals[:-1])
+    total_time = float(time_points[-1] + rr_intervals[-1])
+    num_samples = int(total_time / (1000.0 / sampling_rate))
+    if num_samples < 10:
+        return None
+    uniform_time = np.linspace(0, total_time, num_samples)
+    interpolated_rr = np.interp(uniform_time, time_points, rr_intervals)
+    detrended = interpolated_rr - np.mean(interpolated_rr)
+    fft_values = np.fft.fft(detrended)
+    fft_freq = np.fft.fftfreq(len(detrended), 1.0 / sampling_rate)
+    return fft_freq, fft_values
+
+
 def calculate_frequency_domain(
     rr_intervals: list[float], sampling_rate: float = 4.0,
 ) -> dict[str, Optional[float]]:
@@ -51,22 +71,11 @@ def calculate_frequency_domain(
         LF: 0.04-0.15 Hz
         HF: 0.15-0.4 Hz
     """
-    if len(rr_intervals) < 10:
-        return {"lf": None, "hf": None, "lf_hf_ratio": None}
-
     try:
-        time_points = np.cumsum([0] + rr_intervals[:-1])
-        total_time = float(time_points[-1] + rr_intervals[-1])
-        num_samples = int(total_time / (1000.0 / sampling_rate))
-        if num_samples < 10:
+        spec = _tachogram_fft(rr_intervals, sampling_rate)
+        if spec is None:
             return {"lf": None, "hf": None, "lf_hf_ratio": None}
-
-        uniform_time = np.linspace(0, total_time, num_samples)
-        interpolated_rr = np.interp(uniform_time, time_points, rr_intervals)
-        detrended = interpolated_rr - np.mean(interpolated_rr)
-
-        fft_values = np.fft.fft(detrended)
-        fft_freq = np.fft.fftfreq(len(detrended), 1.0 / sampling_rate)
+        fft_freq, fft_values = spec
         power = np.abs(fft_values) ** 2
 
         lf_mask = (fft_freq >= 0.04) & (fft_freq <= 0.15)
@@ -104,22 +113,11 @@ def calculate_hrv_band_powers(
         LF:  0.04 - 0.15   — sympathetic + vagal
         HF:  0.15 - 0.4    — parasympathetic (respiratory sinus arrhythmia)
     """
-    if len(rr_intervals) < 10:
-        return {"vlf": None, "lf": None, "hf": None, "lf_hf_ratio": None}
-
     try:
-        time_points = np.cumsum([0] + rr_intervals[:-1])
-        total_time = float(time_points[-1] + rr_intervals[-1])
-        num_samples = int(total_time / (1000.0 / sampling_rate))
-        if num_samples < 10:
+        spec = _tachogram_fft(rr_intervals, sampling_rate)
+        if spec is None:
             return {"vlf": None, "lf": None, "hf": None, "lf_hf_ratio": None}
-
-        uniform_time = np.linspace(0, total_time, num_samples)
-        interpolated_rr = np.interp(uniform_time, time_points, rr_intervals)
-        detrended = interpolated_rr - np.mean(interpolated_rr)
-
-        fft_values = np.fft.fft(detrended)
-        fft_freq = np.fft.fftfreq(len(detrended), 1.0 / sampling_rate)
+        fft_freq, fft_values = spec
         power = np.abs(fft_values) ** 2
 
         vlf_mask = (fft_freq >= 0.0) & (fft_freq < 0.04)
@@ -147,22 +145,11 @@ def calculate_coherence(rr_intervals: list[float]) -> Optional[float]:
     High = clear dominant frequency (around 0.1 Hz, breathing-heart sync).
     Low = noisy spectrum, no dominant peak.
     """
-    if len(rr_intervals) < 10:
-        return None
-
     try:
-        time_points = np.cumsum([0] + rr_intervals[:-1])
-        total_time = float(time_points[-1] + rr_intervals[-1])
-        num_samples = int(total_time / (1000.0 / 4.0))
-        if num_samples < 10:
+        spec = _tachogram_fft(rr_intervals)
+        if spec is None:
             return None
-
-        uniform_time = np.linspace(0, total_time, num_samples)
-        interpolated_rr = np.interp(uniform_time, time_points, rr_intervals)
-        detrended = interpolated_rr - np.mean(interpolated_rr)
-
-        fft_values = np.fft.fft(detrended)
-        fft_freq = np.fft.fftfreq(len(detrended), 1.0 / 4.0)
+        fft_freq, fft_values = spec
         power = np.abs(fft_values) ** 2
 
         coh_mask = (fft_freq >= 0.04) & (fft_freq <= 0.26)
@@ -207,3 +194,28 @@ def calculate_hrv_metrics(rr_intervals: list[float]) -> dict[str, Optional[float
         metrics.update({"lf": None, "hf": None, "lf_hf_ratio": None, "coherence": None})
 
     return metrics
+
+
+# Metric → Path-B sensor-name map (median_baddle.json keys), shared by the real
+# (polar) and simulated HRV sensors' snapshot push.
+_HRV_SENSOR_NAMES = {
+    "rmssd": "hrv_rmssd",
+    "coherence": "hrv_coherence",
+    "lf_hf_ratio": "hrv_stress",
+    "heart_rate": "heart_rate",
+}
+
+
+def hrv_stream_metrics(
+    rr_intervals: list[float],
+) -> tuple[dict[str, float], dict[str, Optional[float]]]:
+    """`({sensor_name: value}, full_metrics)` for an HRV snapshot — the metric→
+    sensor mapping the polar + simulated sensors both feed to Path B posteriors.
+    The stream dict carries only the mappable metrics that came back non-None."""
+    metrics = calculate_hrv_metrics(list(rr_intervals))
+    stream = {
+        sensor: float(metrics[key])
+        for key, sensor in _HRV_SENSOR_NAMES.items()
+        if metrics.get(key) is not None
+    }
+    return stream, metrics

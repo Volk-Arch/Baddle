@@ -137,14 +137,19 @@ self-prediction (mean-reversion → self-RPE); delayed `self_distance` — от�
   субстрат предсказывает исход по похожим прошлым (`action_log` → outcome_rpe), воздерживается,
   если предсказуемо плохо. vitals P20. ⊙ Мир узкий (user-world) — active inference на
   существующей поверхности действий, не богатый embodiment.
-- **#4 Мультимодальность** ⊙ открыт — больше модальностей для binding (vision и т.д.). Это
-  РОСТ кода (новый encoder/канал), не замыкание; парадигма уже умеет binding — отдельный
-  крупный chunk, не литмус-малый. Осознанно отложен.
+- **#4 Мультимодальность** ✅ (зрение + пространство) — зрение целиком ВОЛНОВОЕ: магно (Gabor-края) ⊕
+  парво (цвет + вентральный признак) → узнавание фазовым резонансом `belief_core`; саккады (активная
+  фовеация) · непрерывный предиктивный ПОТОК (active inference) · окна интеграции (магно/парво темп) ·
+  фокус = громкая волна · врождённые паттерны (looming, лица). И **пространство** — та же волна в 2D,
+  ОДНО целое со зрением (grid-cells = позиция-фаза, навигация = `followed_by`, path integration). Всё
+  прочее (binding, прожитое, грёзы, причинность, мир концепта из текста) — **REUSE**; новое только «глаз».
+  Парадигма умеет binding — целая способность без нового движка ([vision-channel.md](vision-channel.md) ·
+  [spatial-cognition.md](spatial-cognition.md)).
 
 Лестница само-сравнения (мета ↔ ретроспекция), фокус-ось + петли, форма на hero, проактивный
 голос, внутренний голос — РЕАЛИЗОВАНЫ (roadmap закрыт 2026-06-14; остаточная полировка —
 `planning/roadmap.md` § UI/полировка сознания).
 Живой чек всех компонентов: [../scripts/consciousness_probe.py](../scripts/consciousness_probe.py).
 
-См. [baddle-position-paper.md](baddle-position-paper.md) §7 — falsifiable-предсказания
+См. [baddle-position-paper.md](baddle-position-paper.ru.md) §7 — falsifiable-предсказания
 по этим компонентам; [tsar-dialogue.md](tsar-dialogue.md) — они же вживую в диалоге.

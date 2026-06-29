@@ -36,7 +36,7 @@ Two S2 referents, two views (tick-storm lesson, 2026-06-09):
   метрику (Igor 2026-05-18): автономная активность субстрата не должна
   выглядеть как усталость пользователя.
 
-Transient state, не persisted (like main_loop._self_rpe_history).
+Transient state, не persisted — rebuilt from the live tick stream each run.
 """
 
 from __future__ import annotations

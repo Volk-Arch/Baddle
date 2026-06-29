@@ -1,77 +1,113 @@
 # Baddle — документация
 
-Baddle — непрерывно **живущий** вычислительный субстрат (волны Курамото +
-нейрохимия как SDE), к которому LLM подключена как **орган языка**. Не чат-бот и не
-«RAG поверх LLM». Документы по категориям; код намеренно не дублируем (устаревает —
-читай код).
+**Baddle** — непрерывно живущий вычислительный субстрат: тело из связанных осцилляторов
+(волны Курамото) + нейрохимия как стохастическое поле (SDE), к которому LLM подключена как
+**орган языка**, а не как «агент». Не чат-бот и не «RAG поверх LLM»: думает субстрат, LLM
+озвучивает его состояние.
 
-## Начни отсюда
+> Это путеводитель. Выбери **маршрут по роли** ниже — или иди по **слоям** (L0→L5) сверху
+> вниз. Код каноничен; доки дрейфуют — при расхождении верь `core/` · `process/`.
 
-- **[principles.md](principles.md)** — ПРИНЦИПЫ проекта: литмус (эмерджентное = меньше
-  кода, не больше), honest-by-construction (компонент засчитывается, если он в субстрате, а
-  не в словах LLM), falsifiability, архитектура (3–4 системы), парадигма, процесс. Главные
-  правила, по которым всё строится.
-- **[how-baddle-works.md](how-baddle-works.md)** — как всё устроено, целиком, без
-  кода (RU). Главный обзор: две системы + мост, фазовое пространство + химия, три
-  органа памяти, цикл реплики, agency, эпистемический драйв, daydream, родство с
-  трансформерами, «прожитое».
-- **[baddle-position-paper.md](baddle-position-paper.md)** — формальный position
-  paper (EN): «Language as a peripheral organ of a living substrate», с
-  фальсифицируемыми утверждениями.
+---
 
-## Концепции
+## С чего начать — три маршрута
 
-- **[cone.md](cone.md)** — Байесовский конус: геометрия + темп мышления, пять
-  операций, ошибка предсказания как двигатель, замкнутый контур конус→оптика.
-- **[concepts.md](concepts.md)** — концепт-хаб: конус (кратко) · режимы мышления ·
-  ритм дивергенция/конвергенция · нагрузка (Power) · аналогия-камертон · индекс
-  хрупкости · спектр организма (6 декад) · assertiveness (ручка характера).
-- **[universe-as-git.md](universe-as-git.md)** — ритм дивергенция↔конвергенция как
-  фундамент (collapse = commit).
-- **[paradigm.md](paradigm.md)** — принципы Baddle + словарь резонанса (единое
-  поле, конус-резонатор, прогностическая ошибка = разность фаз, ВНС-несущая,
-  нейрохимия-параметры) · **[wave-paradigm.md](wave-paradigm.md)** ·
-  **[wave-engine.md](wave-engine.md)** — companion-парадигма + wave-движок.
-- **[consciousness-spectrum.md](consciousness-spectrum.md)** — сознание как спектр
-  компонентов (arousal → autonoetic → мета): кто их имеет (человек / животные /
-  растения) и где в нём Baddle (структурно vs вербально + gaps).
+### 🎯 Руководитель / стратегия (~15 мин) — зачем это и почему не «ещё один AI-ассистент»
+1. [positioning.md](positioning.md) — огонь (AGI) и очаг (AHI): почему один AGI < AGI + AHI.
+2. [baddle-position-paper.ru.md](baddle-position-paper.ru.md) (тезис) — «язык как периферийный
+   орган живого субстрата».
+3. [tsar-dialogue.md](tsar-dialogue.md) — живой прогон: что субстрат реально умеет, и что в нём
+   делает волна, а что — лишь формулирует LLM.
 
-## Теория (FEP / диффузия)
+### 🛠 Тех-лид / архитектор (~60–90 мин) — как устроено целиком
+1. [how-baddle-works.md](how-baddle-works.md) — вся архитектура, без кода (**позвоночник**).
+2. [principles.md](principles.md) — литмус (эмерджентное = меньше кода) · honest-by-construction
+   · 3–4 системы · фальсифицируемость.
+3. Механизмы по нужде (L2): [belief-causality.ru.md](belief-causality.ru.md) ·
+   [cone.md](cone.md) · [relational-topology.md](relational-topology.md) ·
+   [encoders-pipeline.ru.md](encoders-pipeline.ru.md) · [vision-channel.md](vision-channel.md) ·
+   [consciousness-spectrum.md](consciousness-spectrum.md).
+4. [substrate-map.ru.md](substrate-map.ru.md) — карта реализации: роли · 12 петель обратной
+   связи · наблюдаемые поверхности (домены/эмиссии/SSE/endpoints).
 
-- **[diffusion-paradigm.md](diffusion-paradigm.md)** — субтрактивная диффузия: химия
-  как Langevin-SDE, память = выученные ядра ингибиции.
-- **[fep-subtractive-derivation.md](fep-subtractive-derivation.md)** — формальный
-  вывод FEP→субтрактивная диффузия + предсказания P1–P9.
-- **[substrate-now.md](substrate-now.md)** — «что субстрат есть» после диффузионного
-  переписывания.
+### 🔬 Исследователь / due-diligence — формально и фальсифицируемо
+1. [baddle-position-paper.ru.md](baddle-position-paper.ru.md) — тезис + фальсифицируемые
+   предсказания + честные «чего НЕ заявляем».
+2. [diffusion-paradigm.ru.md](diffusion-paradigm.ru.md) → [substrate-now.ru.md](substrate-now.ru.md)
+   → [fep-subtractive-derivation.ru.md](fep-subtractive-derivation.ru.md) — субтрактивная
+   диффузия: концепт → механизм → формальный вывод (FEP-эквивалентность).
+3. [architecture-qa.md](architecture-qa.md) — ответы ИЗ КОДА на «трудные» вопросы рецензента
+   (стабильность асимметричного Хопфилда, hub-сброс, runaway-предохранители, конфликт цепей).
 
-## Устройство V2 (карты)
+---
 
-- **[substrate-map.md](substrate-map.md)** — структурная карта V2 в одном месте:
-  роли + пайплайн (вход→волна→LLM→волна) · петли вход→состояние→выход→feedback ·
-  наблюдаемые каналы (домены snapshot, эмиссии, SSE, endpoints).
-- **[wave-recall-flow.md](wave-recall-flow.md)** — трасса реплики через wave-recall.
-- **[encoders-pipeline.md](encoders-pipeline.md)** — кодировщики (форма vs
-  семантика) + фонемный кортикальный канал (текст + аудио → улитка).
-- **[substrate-autonomous-life.md](substrate-autonomous-life.md)** — автономный дрейф
-  химии без пользователя.
-- **[tsar-dialogue.md](tsar-dialogue.md)** — мастер-диалог: один сквозной прогон через все
-  способности (самоконцепт / причина→следствие / границы мира / чем занимался / провенанс /
-  felt-дрейф) с аннотациями «что демонстрирует» (`scripts/tsar_dialogue.py`).
-- **[architecture-qa.md](architecture-qa.md)** — Q&A по механике субстрата (ответы из кода на
-  вопросы внешнего рецензента: паджинг RAM↔граф · hub-волна · конфликт цепей · REM · ферментация).
+## Карта по слоям
 
-## Позиционирование / эссе
+### L0 · Зачем (руководитель)
+- **[positioning.md](positioning.md)** — огонь/очаг (AGI vs AHI) + companion-парадигма: метрики
+  описывают СУБСТРАТ, не пользователя.
+- **[baddle-position-paper.ru.md](baddle-position-paper.ru.md)** — публикуемый тезис; растворяет
+  4 трудные проблемы агентных стеков физикой субстрата.
 
-- **[positioning.md](positioning.md)** — «огонь и очаг» (AGI vs AHI) +
-  companion-framing (метрики описывают субстрат, не пользователя).
-- **[protocol-vs-app.md](protocol-vs-app.md)** — протокол-видение vs app.
-- **[coherence-article.md](coherence-article.md)** — Habr-статья: когерентность ×
-  distinctness.
-- **[can-baddle-develop-depression.md](can-baddle-develop-depression.md)** —
-  клинические режимы как эмерджентные.
+### L1 · Что и как (тех, целиком)
+- **[how-baddle-works.md](how-baddle-works.md)** — обзор всей архитектуры без кода: две системы +
+  мост, фазовое пространство + химия, три органа памяти, цикл реплики, agency, эпистемический
+  драйв, daydream, родство с трансформерами.
+- **[principles.md](principles.md)** — конституция проекта: литмус, honest-by-construction,
+  фальсифицируемость, архитектура 3–4 систем.
+- **[diffusion-paradigm.ru.md](diffusion-paradigm.ru.md)** — субтрактивная парадигма в 5
+  упрощениях (+ честная рамка «реально vs желаемое»).
 
-## Архив
+### L2 · Механизмы (тех, по нужде)
+- **[belief-causality.ru.md](belief-causality.ru.md)** — волновой неокортекс: концепт = фазовый
+  аттрактор · суперпозиция (`superpose`/`bind`) · проход причины←/следствия→ · незавершённость
+  рождает вопрос.
+- **[cone.md](cone.md)** — байесовский конус: геометрия + темп мышления, 5 операций,
+  ошибка предсказания как двигатель, замыкание конус→оптика-LLM.
+- **[relational-topology.md](relational-topology.md)** — роль/причинность из топологии
+  окрестности (⟂ эмбеддеру); два уровня звезды; salience-гейт служебных слов.
+- **[encoders-pipeline.ru.md](encoders-pipeline.ru.md)** — два кодировщика (форма vs семантика) +
+  фонемный кортикальный канал (текст + аудио → улитка).
+- **[vision-channel.md](vision-channel.md)** — зрение как модальность: Gabor-сетчатка + один
+  кортикальный слот + REUSE (движение/binding/прожитое/грёзы — существующий механизм).
+- **[vision-and-motor.md](vision-and-motor.md)** — синтез: восприятие и действие = ОДНА
+  active-inference петля; как зрение легло на reuse и так же ляжет МОТОРНАЯ КОРА (слот +
+  проприоцепция + симулятор) → baddle начинает ДЕЙСТВОВАТЬ.
+- **[consciousness-spectrum.md](consciousness-spectrum.md)** — сознание как набор компонентов:
+  кто чем обладает и где в нём Baddle (структурно vs вербально + 4 пробела).
+- **[substrate-now.ru.md](substrate-now.ru.md)** — справочник «что субстрат ЕСТЬ» после
+  переписывания: каждая подсистема (chem/SDE/posteriors/named_state/Q/capacity/память).
+- **[substrate-autonomous-life.md](substrate-autonomous-life.md)** — 3 слоя автономной жизни
+  (циркадная база · резерв энергии · погода настроения) без пользователя.
+- **[behavior-geometry.md](behavior-geometry.md)** — фоновые поведения как регионы одной
+  когнитивной плоскости (улягшесть × пластичность, DA-gain).
 
-- **[_v1-archive/](_v1-archive/)** — доки эпохи V1 (RGK, `src/`-архитектура,
-  таймерные циклы, EMA-химия). Сохранены для истории; **не** описывают V2.
+### L3 · Формально / фальсифицируемо (исследователь)
+- **[baddle-position-paper.ru.md](baddle-position-paper.ru.md)** — канонический источник
+  фальсифицируемых предсказаний.
+- **[fep-subtractive-derivation.ru.md](fep-subtractive-derivation.ru.md)** — формальный вывод
+  FEP→субтрактивная диффузия + доказательство эквивалентности.
+- **[architecture-qa.md](architecture-qa.md)** — защита «трудных мест» с цитатами из кода.
+
+### L4 · Реализация (due-diligence)
+- **[substrate-map.ru.md](substrate-map.ru.md)** — структурная карта V2: роли + пайплайн · 12
+  петель · полный инвентарь поверхностей (домены/эмиссии/SSE/endpoints).
+- **[wave-recall-flow.md](wave-recall-flow.md)** — трасса одной реплики через wave-only recall.
+
+### L5 · Показ
+- **[tsar-dialogue.md](tsar-dialogue.md)** — сквозной «царь-диалог» через все способности на
+  обученном субстрате, с разметкой «что дала волна vs что озвучила LLM».
+
+### Приложение / эссе (опционально)
+- **[concepts.md](concepts.md)** — глоссарий универсальных идей (указатели в L2-механизмы).
+- **[protocol-vs-app.md](protocol-vs-app.md)** — видение «Baddle = протокол человек↔любая LLM».
+- **[can-baddle-develop-depression.md](can-baddle-develop-depression.md)** — клинические режимы
+  как эмерджентные (живой показ хим-динамики).
+- **[coherence-article.md](coherence-article.md)** — научпоп: когерентность × distinctness.
+- **[universe-as-git.md](universe-as-git.md)** — философское эссе: дивергенция↔конвергенция как
+  ритм (collapse = commit).
+
+> **V1-эпоха (в git-истории):** доки `wave-paradigm` / `wave-engine` удалены — концепт волнового
+> движка верен и жив в текущих доках (companion → [positioning.md](positioning.md); ингредиенты +
+> биологические аналоги + «никаких magic-чисел» → [substrate-map.ru.md](substrate-map.ru.md)
+> § «Волновой движок»). Описывали они старое дерево `wave_mvp_free`, которого больше нет.

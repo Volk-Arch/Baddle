@@ -1493,16 +1493,6 @@ button:disabled {
   font-variant-numeric: tabular-nums;
   font-weight: 500;
 }
-#sync-pe-spark {
-  width: 100%;
-  height: 44px;
-  display: block;
-  background: var(--bg);
-  border-radius: 6px;
-  margin-top: 10px;
-  padding: 4px;
-  border: 1px solid rgba(255, 255, 255, 0.02);
-}
 
 /* ── Scrollbar ──────────────────────────────────────────────────────── */
 
@@ -4203,7 +4193,7 @@ header.header-slim .brand-text { display: flex; align-items: baseline; gap: 7px;
   letter-spacing: -0.5px;
 }
 
-#F-trend-svg, #sync-pe-spark {
+#F-trend-svg {
   width: 100%;
   height: 56px;
   display: block;
@@ -4544,10 +4534,6 @@ header.header-slim .brand-text { display: flex; align-items: baseline; gap: 7px;
   color: #fbbf24;
   font-weight: 700;
   transition: color 240ms ease;
-}
-#prediction-loop-panel.is-hub-firing #pl-ne-bar {
-  background: #fbbf24 !important;
-  box-shadow: 0 0 8px rgba(251, 191, 36, 0.65);
 }
 
 /* ─────────────────────────────────────────────────────────────────

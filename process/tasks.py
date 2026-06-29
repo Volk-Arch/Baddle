@@ -240,8 +240,8 @@ def list_tasks(
     keep only tasks с deadline < this ts.
     """
     out: list[Node] = []
-    for n in graph.nodes:
-        if n.type != "task" or n.scope != "graph":
+    for n in graph.committed_nodes():
+        if n.type != "task":
             continue
         if status is not None and n.extras.get("status") != status:
             continue
@@ -272,8 +272,8 @@ def get_touched_today(graph: ActionGraph) -> list[Node]:
     """Tasks с флагом touched_today=True (evening retro / not-yet-finished
     visualisation)."""
     return [
-        n for n in graph.nodes
-        if n.type == "task" and n.scope == "graph"
+        n for n in graph.committed_nodes()
+        if n.type == "task"
         and n.extras.get("touched_today")
     ]
 
@@ -294,8 +294,8 @@ def find_active_task_fuzzy(
         return None
     best_id: int | None = None
     best_score = float(threshold)
-    for n in graph.nodes:
-        if n.type != "task" or n.scope != "graph":
+    for n in graph.committed_nodes():
+        if n.type != "task":
             continue
         if n.extras.get("status") not in LIVE_STATUSES:
             continue
@@ -590,8 +590,8 @@ def reset_touched_flags(graph: ActionGraph) -> int:
     """Clear touched_today on all live tasks. Called midnight-ish via
     Runtime daily-gate. Returns count cleared."""
     cleared = 0
-    for n in graph.nodes:
-        if n.type != "task" or n.scope != "graph":
+    for n in graph.committed_nodes():
+        if n.type != "task":
             continue
         if n.extras.get("touched_today"):
             n.extras["touched_today"] = False
@@ -710,8 +710,8 @@ def list_backlog_for_day(
     now = float(now_ts if now_ts is not None else _time.time())
 
     candidates: list[Node] = []
-    for n in graph.nodes:
-        if n.type != "task" or n.scope != "graph":
+    for n in graph.committed_nodes():
+        if n.type != "task":
             continue
         if n.extras.get("status") not in LIVE_STATUSES:
             continue
@@ -960,8 +960,8 @@ def category_recovery_load(
     decay_rate = math.log(2.0) / half_life
     cutoff_ts = float(now_ts) - 5.0 * half_life
     out: dict[str, float] = {}
-    for n in graph.nodes:
-        if n.type != "task" or n.scope != "graph":
+    for n in graph.committed_nodes():
+        if n.type != "task":
             continue
         if n.extras.get("status") != STATUS_DONE:
             continue
@@ -997,8 +997,8 @@ def task_stats(
     by_status: dict[str, int] = {s: 0 for s in TASK_STATUSES}
     total = 0
     touched = 0
-    for n in graph.nodes:
-        if n.type != "task" or n.scope != "graph":
+    for n in graph.committed_nodes():
+        if n.type != "task":
             continue
         if origin is not None and n.extras.get("origin", ORIGIN_USER) != origin:
             continue

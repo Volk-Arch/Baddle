@@ -319,7 +319,7 @@ def run_rem_cycle(
             bc = getattr(substrate, "belief_core", None)
             if bc is not None and graph is not None:
                 ranked = sorted(
-                    (n for n in graph.nodes if n.scope == "graph" and n.embedding
+                    (n for n in graph.committed_nodes() if n.embedding
                      and int(getattr(n, "replay_touches", 0)) > 0),
                     key=lambda n: int(n.replay_touches), reverse=True)[:32]
                 if ranked:

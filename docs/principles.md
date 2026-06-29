@@ -62,8 +62,8 @@
 - Субстрат = **генеративная модель в фазовом пространстве** (диффузия / денойзинг).
 - **FEP / active inference** — минимизация free energy через perception И action.
 - Подробно: [how-baddle-works.md](how-baddle-works.md) (RU explainer) ·
-  [baddle-position-paper.md](baddle-position-paper.md) (§7 — falsifiable claims) ·
-  [diffusion-paradigm.md](diffusion-paradigm.md) · [consciousness-spectrum.md](consciousness-spectrum.md).
+  [baddle-position-paper.md](baddle-position-paper.ru.md) (§7 — falsifiable claims) ·
+  [diffusion-paradigm.md](diffusion-paradigm.ru.md) · [consciousness-spectrum.md](consciousness-spectrum.md).
 
 ## Код и процесс
 

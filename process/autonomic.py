@@ -147,46 +147,44 @@ def _elaborate_pull(rt: "Runtime") -> float:
     return _coherence(rt) * _satiation(rt)
 
 
-def _urge_scout(rt: "Runtime") -> float:
-    """Explore-urge READOUT — DA × explore-pull (scattered thought + information hunger). ⊙ scout is
-    NO LONGER dispatched by this urge: removed as a tonic drive (2026-06-17), now fires POINTED at a
-    surfaced open_question. Kept as the canonical «inclination to explore» metric the §7 dark-room
-    claim asserts against (epistemic_probe F / vitals P1) — inclination is real (urge-LEVEL); turning
-    it into per-tick action was the storm (firing-FREQUENCY)."""
+# ── The cognitive plane — 4 drives = the 4 CORNERS of (settledness × plasticity), DA-gained ──
+# Igor 2026-06-26 (spiral-2D реврейм): the star-vector move at the BEHAVIOUR level. scout/idea_pool/
+# wave_search/analogy_bridge factor EXACTLY (cognitive_2d_dig — 100% argmax, val-diff 2e-16) into ONE
+# generator: urge = DA × pull[settledness] × gate[plasticity]. The chem-state sits somewhere on this plane
+# and the activation rolls to the QUADRANT it's in — a NEW cognitive drive is a new CORNER, not a new
+# formula. (The 3 AFFECT drives — mood/reflect/time — ride OTHER chem axes; a separate region, kept apart.)
+#   · settledness (pull): `_explore_pull` (scattered field → seek out) ↔ `_elaborate_pull` (settled → dwell);
+#   · plasticity (gate):  motivation alone (DA) ↔ motivation × learning-readiness (DA·ACh) = divergent/convergent.
+def _cognitive_urge(rt: "Runtime", pull, plastic: bool) -> float:
     try:
-        return float(rt.loop.state.chem[0]) * _explore_pull(rt)
+        gain = float(rt.loop.state.chem[0])              # DA — motivation (the plane's overall gain)
+        if plastic:
+            gain *= float(rt.loop.state.chem[3])         # × ACh — learning-readiness
+        return gain * pull(rt)
     except Exception:
-        return 0.5
+        return 0.25 if plastic else 0.5                  # neutral fallback (preserves the per-corner default)
+
+
+def _urge_scout(rt: "Runtime") -> float:
+    """explore · motivation corner. ⊙ NOT dispatched (removed as a tonic drive 2026-06-17 — the starvation
+    override stormed every idle tick); kept as the canonical «inclination to explore» metric the §7 dark-room
+    claim asserts against (epistemic_probe / vitals). Inclination is real (urge-LEVEL); per-tick action was the storm."""
+    return _cognitive_urge(rt, _explore_pull, plastic=False)
 
 
 def _urge_idea_pool(rt: "Runtime") -> float:
-    """Cultivate (divergent) — DA · ACh × explore-pull (scattered thought + hunger). DA·ACh =
-    motivation × plasticity-gate."""
-    try:
-        chem = rt.loop.state.chem
-        return float(chem[0]) * float(chem[3]) * _explore_pull(rt)
-    except Exception:
-        return 0.25
+    """explore · learning corner — cultivate divergent ideas (scattered thought, learning-ready)."""
+    return _cognitive_urge(rt, _explore_pull, plastic=True)
 
 
 def _urge_wave_search(rt: "Runtime") -> float:
-    """Elaborate — DA × elaborate-pull (a settled thought the substrate is sated enough to dig).
-    A settled resonant substrate digs what the current state reminds it of; starvation suppresses
-    dwelling (don't ruminate when the well's run dry — go explore instead)."""
-    try:
-        return float(rt.loop.state.chem[0]) * _elaborate_pull(rt)
-    except Exception:
-        return 0.5
+    """elaborate · motivation corner — dig a settled thought the substrate is sated enough to dwell on."""
+    return _cognitive_urge(rt, _elaborate_pull, plastic=False)
 
 
 def _urge_analogy_bridge(rt: "Runtime") -> float:
-    """Bridge (convergent) — DA · ACh × elaborate-pull. Learning-ready + a settled thought →
-    connect what coheres; starvation suppresses it (explore instead)."""
-    try:
-        chem = rt.loop.state.chem
-        return float(chem[0]) * float(chem[3]) * _elaborate_pull(rt)
-    except Exception:
-        return 0.25
+    """elaborate · learning corner — bridge a settled thought to known structure (convergent)."""
+    return _cognitive_urge(rt, _elaborate_pull, plastic=True)
 
 
 def _urge_reflect(rt: "Runtime") -> float:

@@ -54,7 +54,7 @@ function renderCompanionMetrics(s) {
   });
 
   // Prediction-loop panel — 3 RPE sources → NE → hub-волна
-  renderPredictionLoop(s.prediction_loop, s.maturity);
+  renderPredictionLoop(s.prediction_loop);
 
   // Outcome panel
   const outEl = document.getElementById('outcome-content');
@@ -76,34 +76,17 @@ function renderCompanionMetrics(s) {
 }
 
 let _lastTriggerTs = null;
-function renderPredictionLoop(pl, maturity) {
+function renderPredictionLoop(pl) {
   if (!pl) return;
   const _txt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
-  const _bar = (id, pct) => { const el = document.getElementById(id); if (el) el.style.width = `${Math.min(100, Math.max(0, pct))}%`; };
-  _txt('pl-ne', (pl.ne ?? 0).toFixed(3));
-  const hubAmp = pl.hub_amplitude ?? 0;
-  _txt('pl-hub-amp', hubAmp.toFixed(3));
+  _txt('pl-hub-amp', (pl.hub_amplitude ?? 0).toFixed(3));
   _txt('pl-hub-state', pl.hub_active ? 'active — hub-волна давит' : 'silent');
-  const lastRpe = (pl.self_rpe_recent && pl.self_rpe_recent.length)
-    ? pl.self_rpe_recent[pl.self_rpe_recent.length - 1] : 0;
-  _txt('pl-self-rpe', (lastRpe || 0).toFixed(4));
-  _txt('pl-self-threshold', `порог ${(pl.self_rpe_threshold || 0).toFixed(4)}`);
-  const lastRpeMulti = (pl.self_rpe_multi_recent && pl.self_rpe_multi_recent.length)
-    ? pl.self_rpe_multi_recent[pl.self_rpe_multi_recent.length - 1] : 0;
-  _txt('pl-self-rpe-multi', (lastRpeMulti || 0).toFixed(4));
-  _txt('pl-self-multi-threshold', `порог ${(pl.self_rpe_multi_threshold || 0).toFixed(4)}`);
-  // NE excess bar: max useful range ≈ 0.5 (chem[2]=1.0 = max excess 0.5)
-  const excess = pl.ne_excess ?? 0;
-  _txt('pl-ne-excess', `+${excess.toFixed(3)}`);
-  _bar('pl-ne-bar', excess * 200);  // 0.5 → 100%
   // Last trigger card — pulse animation when a NEW trigger fires.
   const t = pl.last_trigger;
   if (t) {
     const sourceLabel = {
       dialog: 'dialog — не угадал ответ user',
       task: 'task — outcome ≠ expected',
-      self: 'self — собственный прогноз chem мимо',
-      'self-trend': 'self-trend — chem поплыла не туда',
     }[t.source] || t.source;
     _txt('pl-trigger-source', sourceLabel);
     _txt('pl-trigger-meta', `magnitude ${(t.magnitude || 0).toFixed(4)} · NE → ${(t.ne_after || 0).toFixed(3)}${t.ts !== null ? ` · @ ${t.ts.toFixed(1)}s` : ''}`);
@@ -120,51 +103,17 @@ function renderPredictionLoop(pl, maturity) {
     _txt('pl-trigger-source', '—');
     _txt('pl-trigger-meta', 'пока никто не предсказывал мимо');
   }
-  // Maturity — novelty + silence_ratio (Igor's diagnostic metrics)
-  const m = maturity || {};
-  const nov = m.novelty_last_chain;
-  _txt('pl-novelty', nov === null || nov === undefined ? '—' : nov.toFixed(3));
-  const sr = m.silence_ratio;
-  if (sr === null || sr === undefined) {
-    _txt('pl-silence', '—');
-    _txt('pl-silence-meta', `${m.wave_walk_calls ?? 0} calls — warming up`);
-  } else {
-    _txt('pl-silence', `${(sr * 100).toFixed(0)}%`);
-    _txt('pl-silence-meta', `${m.wave_walk_silent ?? 0} silent / ${m.wave_walk_calls ?? 0} total`);
-  }
 }
 
 function renderMetrics(m, traj) {
   // Sync error tiles
   const se = m.sync_error || {};
   const elF = document.getElementById('sync-F');
-  const elPe = document.getElementById('sync-pe-mean');
   const elBal = document.getElementById('sync-balance');
   const elTick = document.getElementById('metrics-tick');
   if (elF) elF.textContent = typeof se.F === 'number' ? se.F.toFixed(3) : '—';
-  if (elPe) elPe.textContent = typeof se.pe_mean === 'number' ? se.pe_mean.toFixed(3) : '—';
   if (elBal) elBal.textContent = typeof se.balance === 'number' ? se.balance.toFixed(3) : '—';
   if (elTick) elTick.textContent = m.tick_count;
-
-  // EMA fast/slow/delta tiles
-  const fastEl = document.getElementById('sync-pe-fast');
-  const slowEl = document.getElementById('sync-pe-slow');
-  const deltaEl = document.getElementById('sync-pe-delta');
-  const deltaHint = document.getElementById('sync-pe-delta-hint');
-  const fast = typeof se.pe_ema_fast === 'number' ? se.pe_ema_fast : 0;
-  const slow = typeof se.pe_ema_slow === 'number' ? se.pe_ema_slow : 0;
-  const delta = typeof se.pe_ema_delta === 'number' ? se.pe_ema_delta : (fast - slow);
-  if (fastEl) fastEl.textContent = fast.toFixed(3);
-  if (slowEl) slowEl.textContent = slow.toFixed(3);
-  if (deltaEl) {
-    deltaEl.textContent = (delta >= 0 ? '+' : '') + delta.toFixed(3);
-    deltaEl.style.color = delta < -0.001 ? '#34d399' : delta > 0.001 ? '#f87171' : '';
-  }
-  if (deltaHint) {
-    deltaHint.textContent = Math.abs(delta) < 0.001
-      ? 'ровно — устойчивое состояние'
-      : delta < 0 ? '↓ recently improving' : '↑ recently degrading';
-  }
 
   // V1 dashboard: memory size + last consolidation surface
   const elMem = document.getElementById('metrics-memory');
@@ -207,20 +156,6 @@ function renderMetrics(m, traj) {
       }).join(' ');
       fLine.setAttribute('points', points);
     }
-  }
-
-  // PE sparkline
-  const peLine = document.getElementById('sync-pe-line');
-  const pe = se.pe_recent || [];
-  if (peLine && pe.length) {
-    const W = 400, H = 44;
-    const maxPe = Math.max(0.001, ...pe);
-    const points = pe.map((v, i) => {
-      const x = (i / Math.max(1, pe.length - 1)) * W;
-      const y = H - (v / maxPe) * (H - 6) - 3;
-      return `${x.toFixed(1)},${y.toFixed(1)}`;
-    }).join(' ');
-    peLine.setAttribute('points', points);
   }
 
   // Goal stats

@@ -18,8 +18,11 @@ scans all registered sources, returning ranked coherent items.
 - Attention substrate-driven — high-coherence items surface без explicit
   attention manager
 - DMN/insight emerges from cross-component resonance
-- LLM gating без explicit rules — LLM call fires только when graph + memory
-  phases give insufficient resonance (substrate «нужно достроить»)
+- LLM как fallback — `find_resonant` даёт сигнал «достаточно ли резонанса в
+  graph+memory». ⚠ Но AUTO-skip-on-resonance СНЯТ (process/chat.py — «the AUTO
+  path no longer bypasses the LLM»): в норме LLM ВСЕГДА озвучивает (substrate
+  подаёт ему богатый контекст), `wave_only` flag = явный режим без LLM. Сигнал
+  есть; авто-гейтинг по нему — нет.
 
 **Implementation pattern — minimal metadata convention.** Не infrastructure
 overhaul. Каждое extension small (subsystem registers query function,

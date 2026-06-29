@@ -1,6 +1,6 @@
 # Карта субстрата — роли, петли обратной связи, наблюдаемые поверхности
 
-> RU-перевод [substrate-map.md](substrate-map.md). Код каноничен — эти карты дрейфуют,
+> Русская версия. Код каноничен — эти карты дрейфуют,
 > так что читай `core/` · `process/`.
 
 > Структурная карта V2 Baddle в одном месте: КТО что делает (конвейер + роли
@@ -47,23 +47,24 @@
 
 Каналы (по § «Карта поверхностей субстрата»):
 - **Текст** — чат (`/api/chat`), ингест книги (`/api/book/feed`)
-- **Сенсор** — HRV (`/api/sensor/hrv`), audio (`/api/sensor/audio`), общий сенсор
-  (`/api/feedback`)
+- **Сенсор** — тело/HRV (`/api/feedback`, `/api/hrv-sim`), клавиатура
+  (`/api/sensor/keystroke`), Polar (`/api/sensor/polar/*`)
 - **Время** — пассивно (каждый тик двигает `loop.ts`, timewaves)
 
 У каждого входа свой *адаптер*, переводящий физический сигнал в координатную систему
 субстрата:
-- `adapters/phase_text.py` — текст → 8-d кортикальная фазовая сигнатура
-- `adapters/audio.py` — форма волны audio → фазовые каналы
+- `adapters/phase_text.py` — текст → семантическая фазовая сигнатура (64-d)
+- `adapters/phase_audio.py` — форма волны audio → фазовые каналы (кохлеар)
 - `core/timewaves.py` — wall-clock → циркадная/ультрадианная фаза
 
 ### 2. Волна возмущена
 
 Адаптер толкает данные входа к субстрату. Шаг кортикального резонатора. Generator
 предсказывает + интегрирует. Эмиттятся волновые события (focus / dissonance / recall).
-Возможно интервенция от детектора залипания Слоя 3.
+Возможно структурная анти-аттракторная коррекция (субтрактивные ядра толкают прочь от
+насыщенных областей) + hub-сброс `locus_coeruleus` при залипании.
 
-См. [wave-paradigm.md](wave-paradigm.md) §§ Слои 1–4 для архитектуры слоёв.
+См. § «Волновой движок» ниже (ингредиенты + биологические аналоги).
 
 ### 3. LLM нарративит (если активна)
 
@@ -184,17 +185,81 @@ state-prefix-субстрата + история + запрос пользова
 
 | Стадия | Модуль | Ответственность |
 |---|---|---|
-| Адаптация входа | `adapters/phase_text.py` · `adapters/audio.py` · `core/timewaves.py` | Перевести физический сигнал в фазовые координаты |
+| Адаптация входа | `adapters/phase_text.py` · `adapters/phase_audio.py` · `core/timewaves.py` | Перевести физический сигнал в фазовые координаты |
 | Поток сенсора | `sensors/stream.py` | Буфер + повтор показаний сенсора |
 | Конвейер чата | `process/chat.py` | wave-only / wave-proxy / LLM fallback |
 | Шаг волны | `core/cortical_resonator.py` · `core/phase_dynamics.py` · `core/main_loop.py` | Продвижение фазы + RPE самопредсказания |
 | Память | `memory/graph.py` · `core/phase_memory.py` · `core/action_log.py` | Хранение + извлечение |
 | LLM-нарратор | `process/llm_gateway.py` · `process/cognitive_engine.py` | Сходимость hybrid_think |
-| Поверхность выхода | `api/app.py` · `api/static/main.js` | REST / SSE / UI |
+| Поверхность выхода | `api/app.py` · `api/routes/` · `api/static/` | REST / SSE / UI |
 | Автономное | `process/scout.py` · `process/pump.py` · `process/rem_cycle.py` · `process/long_period_observer.py` · `process/idea_pool.py` | Фоновые голоса |
 | Анти-аттрактор | `core/diffusion_dynamics.py` (градиент ингибиции) · `core/locus_coeruleus.py` (hub-сброс) | Побег из залипших аттракторов |
 | Вид эмиссий | `process/emissions.py` | Композирует существующие эмиттеры → ранжированная лента |
-| Проектор состояния | `process/state_snapshot.py` | 16 DOMAINS → плоский снимок |
+| Проектор состояния | `process/state_snapshot.py` | реестр `DOMAINS` → плоский снимок |
+
+---
+
+## Волновой движок — ингредиенты, биологические аналоги, никаких magic-чисел
+
+Из чего собран осцилляторный субстрат. Физика: `core/cortical_resonator.py` (Курамото + STDP +
+Дейл + гомеостаз + ring) · `core/timewaves.py` · `core/diffusion_dynamics.py` (SDE) ·
+`core/locus_coeruleus.py` (hub).
+
+- **Phase coupling (Курамото)** — drive = Σ W_ij·sin(φ_j − φ_i) + intrinsic_velocity: тянет фазу
+  осциллятора к каналу (не amplitude-модуляция).
+- **STDP** — `W_ij ← cos(prev_φ_j − φ_i)` через leaky-integrator; естественно асимметрична
+  (усиливается, когда j каузально ведёт i) — это и несёт причинность.
+- **Закон Дейла (E/I)** — 80/20 возбуждающих/тормозных, консистентный знак на исходящих связях
+  (глутамат + / GABA −); биологическая константа, не tuning.
+- **Гомеостатическое масштабирование** — row-L2-norm → 1 после каждого Hebbian-апдейта: bounded
+  total drive, без насыщения к ±1.
+- **Локальная связность (ring)** — Gaussian distance-decay по кольцу (char-length `√N`):
+  локальные функциональные кластеры без global-sync.
+- **TimeWaves** — circadian / ultradian / infradian с ФИЗИЧЕСКИМИ периодами (24ч / 90мин / 7д).
+- **Замыкание петли** — эмиссия заселяет feedback-каналы на ~50 тиков (эхоическая память):
+  субстрат «слышит» свой выход.
+- **Анти-аттрактор + hub-сброс** — субтрактивные ядра толкают состояние ПРОЧЬ от насыщенных
+  областей (свойство, не детектор); при залипании hub-волна `locus_coeruleus` растворяет кластер.
+
+**Никаких magic-strengths** — каждый масштаб физики выводим, не подкручен:
+
+| Параметр | Источник | Scale |
+|---|---|---|
+| Пластичность | топология | `1/√N` |
+| W init | Xavier | `1/√fan-in` |
+| Intrinsic velocity | пик норм. плотности | `1/√(2π)` ≈ 0.4 |
+| E/I ratio | кортикальная биология | 0.8 |
+| Локальная длина | случайный граф | `√N` |
+| Row-norm target | unit-конвенция | 1 |
+| Порог эмиссии | квантиль | 75-й перцентиль |
+| Спонтанный порог | z-score | 2σ outlier |
+| Анти-дубль | сходство | 0.95 («practically same») |
+| TimeWaves | физическая реальность | 24ч / 90мин / 7д |
+
+**Физика субстрата vs политика приложения.** Субстрат даёт сырые physics-derived сигналы
+(focus / dissonance / recall, фазовое сходство, фазы времени). Слой приложения (`process/`
+capacity-policy + state-prefix, `core/event_compressor`) решает, КОГДА реагировать; его пороги
+объявлены честно как policy-эвристики, не маскируясь под физику.
+
+| Архитектурный элемент | Биологический аналог |
+|---|---|
+| Phase coupling | синаптическая передача с фазовой синхронизацией |
+| STDP cross-time | spike-timing-dependent plasticity |
+| Закон Дейла | глутамат (E) / GABA (I) — консистентный выброс |
+| Intrinsic velocity | собственная частота нейрона из мембранной динамики |
+| Гомеостаз | синаптический гомеостаз firing-rate |
+| Локальная связность | кортикальный микроконтур (V1/A1) |
+| Ring-топология | pinwheel / orientation-map организация коры |
+| TimeWaves | SCN циркадный + locus coeruleus arousal |
+| Feedback echo | кортико-таламо-кортикальная петля, эхоическая память |
+| Фазовая память | гиппокампальная phase precession + replay |
+| Focus-эмиссия | устойчивое внимание / когнитивный замок |
+| Dissonance-событие | mismatch negativity (ERP) |
+| Спонтанный recall | DMN-driven всплытие памяти |
+| Предиктивный rollout | active inference / ментальная симуляция |
+
+> Сальважено из удалённого `wave-engine.md` (V1-прототип `wave_mvp_free`): концепт волнового
+> движка верен и текущ — дерево прототипа нет. Текущая реализация — файлы выше.
 
 ---
 
@@ -202,7 +267,6 @@ state-prefix-субстрата + история + запрос пользова
 
 - [paradigm.md](paradigm.md) — 3 принципа (prime directive, объединяющий принцип, эмиссия)
 - § «Карта поверхностей субстрата» — инвентарь наблюдаемых каналов
-- [wave-paradigm.md](wave-paradigm.md) — архитектура слоёв волнового организма
 - [positioning.md](positioning.md) — метрики = ЕГО состояние, толчок пользователя = вектор
 - [positioning.md](positioning.md) — видение протокол vs приложение
 
@@ -291,8 +355,6 @@ REM-консолидация течёт между ними. **Не схлопы
 | Спонтанный голос | `runtime.spontaneous` каждые ~2с | Dialog RPE umbrella (F6) — автономный голос субстрата тоже предсказывает пользователя |
 | Завершение / отказ от задачи | `_attribute_task_rpe` | Task RPE → NE→hub + впитывание постериора + 4F valence absorb |
 | Исход цели | `_attribute_goal_rpe` | Как задача + хеббовское Слоя 4 |
-| Самопредсказание (один тик) | `_check_prediction_rpe('self')` | NE→hub через общий механизм |
-| Самопредсказание (дрейф мульти-тик) | `_check_prediction_rpe('self-trend')` | NE→hub |
 | Стрик фрустрации (3+ негатива) | По агрегату `_attribute_task_rpe` | NE→hub source='frustration_streak' (F4) |
 | Recall wave observer'а | `WaveObserver.observe` → эмиттит recall-событие | `snap.weight += replay_boost` через retrieve (F7 — встроено) |
 | REM-цикл | `wave_replay.replay` + consolidate_content_graph | Хеббовский K + couplings + replay_touches → прунинг |
@@ -326,18 +388,12 @@ REM-консолидация течёт между ними. **Не схлопы
                 if streak ≥ 3: NE += task_rpe_ne_gain · |rpe| (F4)
 ```
 
-### L3 — Самопредсказание субстрата
-```
-каждый тик:
-  prev_chem = state.chem.copy()
-  expected = baseline + (prev − baseline)·exp(−γ·dt)
-  → происходит denoising_step
-  → actual = state.chem после шага
-  → self_rpe = mean(|actual − expected|)
-  → adaptive_resonance_threshold (mean+2σ на скользящих 100)
-  → выброс → NE += self_rpe_ne_gain · self_rpe → hub
-```
-Плюс мульти-тик: предсказать 10 тиков вперёд через FIFO; то же гейтирование.
+### L3 — Самопредсказание субстрата — УДАЛЕНО (аудит на сжатие, 2026-06-26)
+Замер |actual − expected| химии за тик мерил собственный thermal noise SDE
+(denoising = reversion + σ·dW) и ничего не решал — NE-arousal от него снят
+2026-06-12, сам замер + его UI-панель удалены. Инвариант «NE не будит себя сам»
+держит `arousal_probe`. Настоящие источники arousal — внешние RPE: L1 (диалог),
+L2 (задача/цель), L11 (проспектива).
 
 ### L4 — Сброс hub-волной
 ```
@@ -483,7 +539,6 @@ LLM-вызов → substrate.energy -= ENERGY_COST_LLM_CALL
 | Input surprise | ✅ | L8 — направленный appraisal |
 | Окраска sampling-параметров | ✅ | L9 — замыкается через L1 |
 | RAG кортикальный слот | ✅ | Общий с контекстом LLM (F11) |
-| novelty_score / silence_ratio | ⚠ | UI-диагностика — readout «зрелости» субстрата |
 | Spectrum / PLV | ⚠ | UI-диагностика |
 | трейс снимка постериоров | ⚠ | UI-метрика |
 | событие capacity_forecast | ⚠ | Observe-only by design |
@@ -527,8 +582,7 @@ LLM-вызов → substrate.energy -= ENERGY_COST_LLM_CALL
 3. **Где мутация состояния, отвечающая на это?** Прямое хим-изменение, впитывание
    постериора, триггер hub, хеббовский апдейт, или ничего (= диагностика).
 4. **Substrate-relative порог или магическая константа?** Используй
-   `adaptive_resonance_threshold` (см.
-   [`feedback_substrate_relative_threshold`](../memory/feedback_substrate_relative_threshold.md)).
+   `adaptive_resonance_threshold` — порог из своего распределения (mean+kσ), не магия.
 
 **Анти-паттерны:**
 - Новый хранимый скаляр, который гонит решения, но не обновляется прожитыми данными
@@ -549,9 +603,7 @@ LLM-вызов → substrate.energy -= ENERGY_COST_LLM_CALL
   профилактика)
 - [paradigm.md](paradigm.md) — фундаменты парадигмы субстрата V2
 - [substrate-autonomous-life.md](substrate-autonomous-life.md) — Слои 2+3 (энергия, valence, время)
-- continuous-substrate.md — SDE-эволюция
-- [project-hub-locus-coeruleus-20260528.md](../memory/project_hub_locus_coeruleus_20260528.md) — детали hub-волны
-- [substrate-relative-threshold](../memory/feedback_substrate_relative_threshold.md) — примитив парадигмы
+- [diffusion-paradigm.ru.md](diffusion-paradigm.ru.md) — SDE-эволюция + история парадигмы
 
 Этот документ И ЕСТЬ каноническая карта замыканий. Обновляй при добавлении петель.
 Каденция аудита: на каждый крупный парадигма-сдвиг.
@@ -569,37 +621,31 @@ LLM-вызов → substrate.energy -= ENERGY_COST_LLM_CALL
 
 ---
 
-### 1. Снимок состояния — 19 доменов
+### 1. Снимок состояния — реестр доменов
 
-`process/state_snapshot.py` — `_build_context(rt)` пред-вычисляет общие промежуточные
-один раз · 19 доменных функций берут `(rt, ctx)` · `snapshot(rt)` мёржит суб-словари в
-плоский словарь (UI back-compat). Каждый домен владеет связным срезом «что есть субстрат
-прямо сейчас».
+`process/state_snapshot.py` — `_build_context(rt)` пред-вычисляет общие промежуточные один
+раз, доменные функции берут `(rt, ctx)`, `snapshot(rt)` мёржит суб-словари в плоский словарь
+(UI back-compat). Каждый домен владеет связным срезом «что есть субстрат прямо сейчас».
 
-| # | Домен | Ключи | Заметки |
-|---|---|---|---|
-| 1 | `_kinematic` | `tick`, `ts`, `chem[5]`, `aux[3]`, `body[6]`, `coherence_R`, `distinctness` | Сырой вектор состояния + когерентность Курамото |
-| 2 | `_named` | `balance`, `named_state`, `named_state_proximities`, `horizon_state`, `aperture_radians`, `q_factor` | 8-классовое named-состояние + ширина конуса апертуры |
-| 3 | `_capacity` | `activity_zone`, `activity_zone_rich`, `capacity_pressure` | USER-state 3-контурный гейт (без внутреннего шума субстрата) |
-| 4 | `_frequency` | `frequency_regime`, `frequency_proximities`, `hrv_surprise`, `dominant_loop`, `focus_residue` | HRV-выведенный режим несущей + dom_loop |
-| 5 | `_precision_map` | `four_f_response`, `syndrome_proximities`, `balance_scales` | Декомпозиция 4F-травмы + сигнатуры синдромов + 4 биполярные шкалы |
-| 6 | `_radar` | `radar_scales` (6 осей) | Радар личности — trait/state split по A/D/E |
-| 7 | `_posteriors` | `posteriors` (per-axis байесов) | Mean/variance/evidence для 8 осей |
-| 8 | `_origin_horizon` | `origin`, `horizon` | «Куда я смотрю» (DMN/TPN) + horizon-чип |
-| 9 | `_events` | `recent_events`, `recent_interventions`, `stuck_observation` | Последние 15 волновых событий + 5 интервенций + наблюдение Слоя 3 |
-| 10 | `_quality` | `pattern_health`, `outcome` | Здоровье асимметричной связи + статы целей Слоя 4 |
-| 11 | `_antenna` | `antenna` (buffer_size + недавние наблюдения) | Long-period биологический наблюдатель |
-| 12 | `_regime` | `cognition`, `sync_regime`, `sync_regime_change_ts`, `policy` | S1/S2-нагрузка + R-C роль + capacity policy |
-| 13 | `_subsystem_counts` | `graph_nodes`, `phase_memory`, `hrv_sim_enabled`, `hrv_buffer` | Readout счётчиков / размеров |
-| 15 | `_cortical` | `cortical` (n_units / subtractive / coherence / active_coherence / active_units) | Состояние резонатора N=64 |
-| 16 | `_clock` | `clock` (clock_str / day_str / decoded) | «Чувство времени» субстрата от 3 timewaves |
-| 17 | `_autonomous_life` | `autonomous_life` (energy / valence / negative_rpe_streak / profile / couplings) | Слои 2+3 + профиль DA×5HT + ключевые выученные связи |
-| 18 | `_spectral_body` | `spectral_body` (полосы VLF/LF/HF + PLV) | FFT-линза на скользящем буфере body[3] |
-| 19 | `_spectral_cortical` | `spectral_cortical` (пик пространственной частоты + топ-3 мощности) | Пространственный FFT над кольцом фаз коры N=64 |
+> Полный актуальный реестр — кортеж `DOMAINS` в `process/state_snapshot.py` (self-documenting).
+> Здесь — группы по смыслу; детальный список ключей дрейфовал бы при каждом рефакторе, поэтому
+> за точным составом — код.
 
-**По § Объединяющий принцип:** каждый ключ здесь — проекция `f(state)`. Список DOMAINS =
-дерево метрик, сделанное видимым. Будущий ход (отложен): вложенная форма `{domain: {...}}`
-вместо плоского мёржа → дерево метрик выпадает даром, но ломает UI-совместимость.
+- **Состояние и режим** — сырой вектор (`_kinematic`: chem/aux/body, coherence_R, distinctness),
+  named-состояние + апертура (`_named`), capacity-гейт (`_capacity`), R/C-роль + нагрузка (`_regime`).
+- **Память и причинность** — байесовы постериоры осей (`_posteriors`), события + интервенции
+  (`_events`), здоровье паттернов (`_quality`), движение химии (`_chem_motion`), сдвиги связей
+  (`_coupling_shifts`), недавние мысли (`_recent_thoughts`), атрибуция действий (`_attribution`).
+- **Время и автономная жизнь** — часы из timewaves (`_clock`), felt-время (`_felt_time`),
+  энергия/настроение/профиль (`_autonomous_life`), биосигнал (`_bio`).
+- **Кора и спектр** — резонатор N=64 (`_cortical`), спектральные линзы (`_spectral_body`,
+  `_spectral_coherence`, `_spectral_cortical`, `_spectrum`).
+- **Самонаблюдение** — поток сознания (`_consciousness_stream`), внутренний голос (`_inner_voice`),
+  петля предсказания (`_prediction_loop`), наблюдатели (`_latest_observers`), эмбеддер (`_text_encoder`),
+  счётчики подсистем (`_subsystem_counts`).
+
+**По § Объединяющий принцип:** каждый ключ — проекция `f(state)`; реестр `DOMAINS` = дерево
+метрик, сделанное видимым.
 
 ---
 
@@ -777,7 +823,6 @@ SSE-шина `/api/stream/events` пушит события к подключё�
 - `GET /api/emissions?since=&limit=&floor=` — ранжированная лента эмиссий
 - `POST /api/scout`, `POST /api/collapse`, `POST /api/pump`, `POST /api/think`
 - `POST /api/idea` (cultivate) · `GET /api/idea/pool` (список сидов)
-- `POST /api/imagine`
 - `POST /api/think` принимает `mode_id` + `args` (диспетч режимов V1-порта)
 
 ### Режимы (V1-порт)

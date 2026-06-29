@@ -358,7 +358,7 @@ def denoising_step(
     # Per docs/fep-subtractive-derivation.md § 2.2 (q ∝ exp(-i)) and § 5.3
     # (Boltzmann-Gibbs gradient identity), substrate samples от q via Langevin
     # SDE `du = -∇i · dt + σ dW`. Per-axis kernel-bank gradient computed by
-    # `_inhibition_gradient`. CHEM ONLY: aux posteriors exert no state force
+    # `posterior.inhibition_gradient`. CHEM ONLY: aux posteriors exert no state force
     # (deleted 2026-06-11). They live in the [0,1] sensor domain while
     # state.aux is [−1,1] around neutral 0, so ANY outcome kernel (success
     # 0.65 / miss 0.35) sat above neutral and dragged idle mood DOWN —
@@ -373,7 +373,7 @@ def denoising_step(
         for i, axis in enumerate(CHEM_AXES):
             post = posteriors.get(axis)
             if post is not None:
-                grad_i_chem[i] = _inhibition_gradient(post, state.chem[i])
+                grad_i_chem[i] = post.inhibition_gradient(state.chem[i])
 
     # 3. External bias (optional nudge vector; no live caller). Body slots
     # ignored — bias_force vector matches full StateVector layout but only
@@ -438,31 +438,6 @@ def perturb_chem(
     rng = rng or np.random.default_rng()
     noise = magnitude * rng.standard_normal(state.chem.shape)
     np.clip(state.chem + noise, 0.05, 1.45, out=state.chem)
-
-
-def _inhibition_gradient(posterior, u: float) -> float:
-    """`∂i/∂u` for `SuppressionPosterior` kernel bank.
-
-    `i(u) = Σ_k weight_k · gaussian(u; centre_k, width)`
-    `∂i/∂u = Σ_k weight_k · gaussian(u; centre_k, width) · -(u - centre_k) / width²`
-
-    Sign: when `u > centre_k`, gradient is negative (`i` decreasing as `u`
-    moves further above `centre_k`). The SDE applies `-∂i/∂u`, so positive
-    correction → `u` increases → moves AWAY from `centre_k`. Anti-attractor
-    by construction.
-    """
-    if posterior.kernel_centres.size == 0:
-        return 0.0
-    w = float(posterior.kernel_width)
-    if w <= 0:
-        return 0.0
-    diffs = float(u) - posterior.kernel_centres
-    norm = 1.0 / (w * math.sqrt(2.0 * math.pi))
-    gaussians = norm * np.exp(-0.5 * (diffs / w) ** 2)
-    grad = -float(
-        np.dot(posterior.kernel_weights, gaussians * diffs / (w * w))
-    )
-    return grad
 
 
 def total_inhibition(state: StateVector, posteriors: dict | None) -> float:

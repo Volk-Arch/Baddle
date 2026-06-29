@@ -1,13 +1,13 @@
 # Субстрат — текущее состояние
 
-> RU-перевод [substrate-now.md](substrate-now.md). Код каноничен — смотри
+> Русская версия. Код каноничен — смотри
 > `core/diffusion_dynamics.py` · `core/suppression_posterior.py` · `core/projections.py`.
 
 > Описание того, чем субстрат ЯВЛЯЕТСЯ после переписывания под парадигму — формулы
 > как язык. Каждая секция читается как «как этот аспект работает», а не «что
 > реализовать дальше». В паре с [paradigm.md](paradigm.md) (3 принципа),
-> [diffusion-paradigm.md](diffusion-paradigm.md) (история парадигмы + 5 упрощений),
-> [fep-subtractive-derivation.md](fep-subtractive-derivation.md) (формальный вывод FEP).
+> [diffusion-paradigm.md](diffusion-paradigm.ru.md) (история парадигмы + 5 упрощений),
+> [fep-subtractive-derivation.md](fep-subtractive-derivation.ru.md) (формальный вывод FEP).
 >
 > Каждая формула буквально описывает, в каком состоянии субстрат, подробно. Формулы
 > читаются как описание.
@@ -159,7 +159,7 @@ new_weight = old_weight + (1 - old_weight) · α
 ```
 flow      = gain · plasticity · near(aperture, 0.6) · near(hyst, 0.6)
 stable    = hyst · damping · (1 - aperture)
-focus     = near(aperture, 0.85) · (1 - hyst) · near(plasticity, 0.4)
+focus     = near(aperture, 0.85) · (1 - hyst) · plasticity
 explore   = plasticity · (1 - aperture) · near(gain, 0.6)
 overload  = near(aperture, 1.0) · (1 - damping) · (1 - hyst)
 apathy    = (1 - gain) · (1 - aperture) · (1 - plasticity)
@@ -173,7 +173,7 @@ insight   = gain · plasticity · (1 - aperture)
 
 - `flow` = «субстрат вовлечён + учится + сбалансирован арузал + сбалансирована стабильность»
 - `stable` = «высокая стабильность + восстановление + низкий арузал»
-- `focus` = «высокий арузал + нет тормозов + умеренное обучение»
+- `focus` = «высокий арузал + нет тормозов + активное обучение»
 - `explore` = «обучение + низкий арузал + умеренный драйв»
 - `overload` = «экстремальный арузал + нет ингибиции + нет демпфирования»
 - `apathy` = «нет драйва + нет арузала + нет обучения»
@@ -326,8 +326,9 @@ Q = mean(posterior_confidence по банку) × когерентность т�
 
 Выводится в:
 - state_snapshot.autonomous_life.profile
-- токен системного промпта LLM («режим: {label}»)
 - UI substrate-strip chip-profile
+
+(в промпт LLM не идёт — состояние влияет на S2 через оптику сэмплинга, см. § 10.)
 
 ---
 
@@ -593,7 +594,7 @@ goal_mood_modulation(graph, now_ts) → float ∈ [-0.05, +0.02]:
 
 - **Vitals** (открыты по умолчанию, окрашены по диапазону + разброс): `named_state`
   (ярлык), `named_state_proximities` (гистограмма всех 8 принадлежностей), `sync_regime`,
-  `dominant_loop`, `loop_activations` (гистограмма 4 петель), `balance` (±std),
+  `dominant_loop`, `balance` (±std),
   `coherence_R`, `pattern_health`, `q_factor`, `capacity_pressure` (по контурам).
 - **State**: chem 5-вектор с ярлыками, activity_zone, frequency_regime, cortical
   (coh + active_units), clock.
@@ -649,9 +650,9 @@ goal_mood_modulation(graph, now_ts) → float ∈ [-0.05, +0.02]:
 1. Этот док (§ 1–8) — обзор
 2. [paradigm.md](paradigm.md) — 3 принципа (sync_error, объединяющий, эмиссия) —
    парадигма-уровень
-3. [diffusion-paradigm.md](diffusion-paradigm.md) — история парадигмы + 5 упрощений +
+3. [diffusion-paradigm.md](diffusion-paradigm.ru.md) — история парадигмы + 5 упрощений +
    ретроспектива
-4. [fep-subtractive-derivation.md](fep-subtractive-derivation.md) — формальный вывод FEP
+4. [fep-subtractive-derivation.md](fep-subtractive-derivation.ru.md) — формальный вывод FEP
    для статьи / теории
 5. Код: `core/diffusion_dynamics.py` → `core/suppression_posterior.py` →
    `core/projections.py` (proximities named_state + Mode Blender). Читай в этом порядке

@@ -170,9 +170,7 @@ def pick_seed(rt: "Runtime") -> int | None:
     """
     oldest_id: int | None = None
     oldest_created: str = ""
-    for node in rt.graph.nodes:
-        if node.scope != "graph":
-            continue
+    for node in rt.graph.committed_nodes():
         if not node.extras.get("idea_pool"):
             continue
         if not node.extras.get("cultivation_pending"):

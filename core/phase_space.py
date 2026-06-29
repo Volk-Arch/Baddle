@@ -21,8 +21,6 @@ something consistent.
 
 from __future__ import annotations
 
-import math
-
 import numpy as np
 
 from .state_vector import CHEM_AXES
@@ -126,21 +124,6 @@ def project_kernel(
     return project(chem)
 
 
-def _grad_inhibition(posterior, u: float) -> float:
-    """`∂i/∂u` for SuppressionPosterior kernel bank (same math as
-    core/diffusion_dynamics._inhibition_gradient). Inlined here к avoid
-    circular import."""
-    if posterior is None or posterior.kernel_centres.size == 0:
-        return 0.0
-    w = float(posterior.kernel_width)
-    if w <= 0:
-        return 0.0
-    diffs = float(u) - posterior.kernel_centres
-    norm = 1.0 / (w * math.sqrt(2.0 * math.pi))
-    gaussians = norm * np.exp(-0.5 * (diffs / w) ** 2)
-    return -float(np.dot(posterior.kernel_weights, gaussians * diffs / (w * w)))
-
-
 def gradient_5d(
     chem: np.ndarray | list,
     posteriors: dict | None,
@@ -165,7 +148,7 @@ def gradient_5d(
     g = np.zeros(5, dtype=np.float32)
     for i, axis in enumerate(CHEM_AXES):
         post = posteriors.get(axis) if posteriors else None
-        grad_i = _grad_inhibition(post, float(chem_arr[i]))
+        grad_i = post.inhibition_gradient(float(chem_arr[i])) if post is not None else 0.0
         # denoise drift + anti-attractor drift
         g[i] = (float(baseline[i]) - chem_arr[i]) * gamma - grad_i
     return g

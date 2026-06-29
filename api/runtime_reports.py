@@ -13,18 +13,6 @@ from core.diffusion_dynamics import total_inhibition
 from core.projections import balance
 
 
-def _ema(seq, alpha: float) -> float:
-    """Exponential moving average. Empty sequence -> 0.0.
-
-    Fast EMA (alpha large) reacts fast; slow EMA (alpha small) heavy inertia.
-    Used by sync_error for PE trend detection.
-    """
-    e = 0.0
-    for x in seq:
-        e = alpha * float(x) + (1 - alpha) * e
-    return e
-
-
 class ReportsMixin:
     def wave_thinking(
         self, top_k: int = 5, min_age_seconds: float = 1.0,
@@ -155,7 +143,7 @@ class ReportsMixin:
             "goals": goal_stats(self.graph),
             "interventions_by_kind": intv_counts,
             "graph_size": sum(
-                1 for n in self.graph.nodes if n.scope == "graph"
+                1 for n in self.graph.committed_nodes()
             ),
             "tick_count": self.loop.tick_count,
             "last_collapse": last_collapse,
@@ -163,34 +151,16 @@ class ReportsMixin:
         }
 
     def sync_error(self) -> dict[str, Any]:
-        """Free energy F at equilibrium + recent PE trajectory + EMA pair.
+        """Free energy F at equilibrium + balance.
 
         F = U(state | couplings, bias, anchor) — energy of current state в
         landscape. Lower = closer к attractor (better fit). Friston FEP frame:
         F ≈ negative log-evidence under Gaussian approximation.
-
-        Recent PE history = the substrate's own one-tick self-prediction RPE
-        (main_loop._self_rpe_history: |actual chem − mean-reversion expectation|).
-        Fast/slow EMA pair tracks system learning trend:
-        - `pe_ema_fast` α=0.1 — recent (last ~10 ticks dominate)
-        - `pe_ema_slow` α=0.01 — background (last ~100 ticks dominate)
-        - `pe_ema_delta = fast - slow` — negative → improving (recently lower
-          PE than baseline); positive → degrading.
         """
         F = total_inhibition(self.loop.state, self.substrate.posteriors)
-        pe = list(self.loop._self_rpe_history)
-        pe_recent = pe[-30:] if pe else []
-        fast = _ema(pe, alpha=0.1)
-        slow = _ema(pe, alpha=0.01)
         return {
             "F": float(F),
             "balance": float(balance(self.loop.state)),
-            "pe_recent": [float(p) for p in pe_recent],
-            "pe_mean": float(sum(pe_recent) / len(pe_recent)) if pe_recent else 0.0,
-            "pe_count": len(pe),
-            "pe_ema_fast": float(fast),
-            "pe_ema_slow": float(slow),
-            "pe_ema_delta": float(fast - slow),
             "tick": self.loop.tick_count,
         }
 

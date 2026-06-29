@@ -458,6 +458,14 @@ function renderState(s) {
   const aux = document.getElementById('aux-bars');
   if (aux) aux.innerHTML = AUX_NAMES.map((n, i) => renderBar(n, s.aux[i], s.posteriors[n], 'aux')).join('');
 
+  // Surfaced living signals (were computed but hidden): world-model size + identity signature.
+  const _beliefs = document.getElementById('substrate-beliefs');
+  if (_beliefs) _beliefs.textContent = (s.belief_core && typeof s.belief_core.nodes === 'number')
+    ? s.belief_core.nodes : '—';
+  const _selfSig = document.getElementById('substrate-self-sig');
+  if (_selfSig) _selfSig.textContent = Array.isArray(s.self_signature)
+    ? s.self_signature.map(v => v.toFixed(2)).join('  ·  ') : '—';
+
   const evtList = document.getElementById('events-list');
   if (evtList) {
     evtList.innerHTML = '';

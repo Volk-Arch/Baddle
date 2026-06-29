@@ -123,6 +123,10 @@ def spontaneous_recall(
         # walk to a neighbour next recall. Empty/None when the snap predates it.
         "state_phases": list(top_snap.context.get("state_phases") or []),
         "valence": top_snap.context.get("valence"),
+        # The surfaced snap's OWN signature phases (e.g. a seen frame's Gabor phases) so a
+        # modality-specific reinstatement can re-light its cortical slot — a visual daydream
+        # re-lights the visual slot, not just the felt body. Empty list if absent.
+        "phases": [float(p) for p in getattr(top_snap, "phases", [])],
     }
 
 

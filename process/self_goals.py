@@ -184,8 +184,8 @@ def _tail_pressure(value: float, samples, anchor: float, prior_span: float,
 def _autonomic_node_count(rt: Any) -> int:
     """Count of substrate autonomic-output nodes — proxy for arc progress."""
     return sum(
-        1 for n in rt.graph.nodes
-        if n.scope == "graph" and n.type in ("scout_seed", "pump_thought")
+        1 for n in rt.graph.committed_nodes()
+        if n.type in ("scout_seed", "pump_thought")
     )
 
 
@@ -194,8 +194,8 @@ def _arc_progress_count(rt: Any, topic: str) -> int:
     `arc_pursuit==topic` by the biased scout) — on-topic progress, so "arc done"
     means the substrate actually worked on the topic, not any exploration."""
     return sum(
-        1 for n in rt.graph.nodes
-        if n.scope == "graph" and n.extras.get("arc_pursuit") == topic
+        1 for n in rt.graph.committed_nodes()
+        if n.extras.get("arc_pursuit") == topic
     )
 
 

@@ -19,6 +19,8 @@ from typing import Optional
 
 import numpy as np
 
+from .hrv_metrics import _tachogram_fft
+
 
 def hr_phase_from_rr(
     rr_intervals: list[float],
@@ -53,24 +55,13 @@ def breath_phase_from_rr(rr_intervals: list[float]) -> Optional[float]:
     Returns:
         Phase ∈ [0, 2π) или None если insufficient data / no breath signal.
     """
-    if len(rr_intervals) < 10:
-        return None
-
     try:
-        time_points = np.cumsum([0] + rr_intervals[:-1])
-        total_time = float(time_points[-1] + rr_intervals[-1])
-        sampling_rate = 4.0
-        num_samples = int(total_time / (1000.0 / sampling_rate))
-        if num_samples < 10:
+        spec = _tachogram_fft(rr_intervals)
+        if spec is None:
             return None
+        fft_freq, fft_values = spec
 
-        uniform_time = np.linspace(0, total_time, num_samples)
-        interpolated = np.interp(uniform_time, time_points, rr_intervals)
-        detrended = interpolated - np.mean(interpolated)
-
-        # FFT + band-pass на breath band
-        fft_values = np.fft.fft(detrended)
-        fft_freq = np.fft.fftfreq(len(detrended), 1.0 / sampling_rate)
+        # band-pass на breath band
         band_mask = (np.abs(fft_freq) >= 0.15) & (np.abs(fft_freq) <= 0.4)
         if not np.any(band_mask):
             return None

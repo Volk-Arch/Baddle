@@ -22,6 +22,7 @@ import numpy as np
 
 from core.phoneme_synthesizer import text_to_audio
 from adapters.phase_cochlear import CochlearPhaseAdapter
+from adapters.text import _EncodeCache
 
 
 # Cortical-input dimensionality for the phonemic slot. Centralised so width
@@ -29,24 +30,6 @@ from adapters.phase_cochlear import CochlearPhaseAdapter
 # 24 total input channels — the remaining 3 carry body broadcast
 # (breath/hr/typing → cortex perception of the body).
 PHONEMIC_DIM = 21
-
-
-class _BoundedCache:
-    """FIFO text→phases cache. Skips the synth + cochlear pipeline на repeats."""
-
-    def __init__(self, size: int = 256):
-        self._size = int(size)
-        self._d: dict[str, np.ndarray] = {}
-
-    def get(self, key: str) -> "np.ndarray | None":
-        return self._d.get(key)
-
-    def put(self, key: str, val: np.ndarray) -> None:
-        if key in self._d:
-            return
-        if len(self._d) >= self._size:
-            self._d.pop(next(iter(self._d)))
-        self._d[key] = val
 
 
 class PhoneticTextAdapter:
@@ -59,7 +42,7 @@ class PhoneticTextAdapter:
     def __init__(self, n_channels: int = PHONEMIC_DIM, sr: int = 22050):
         self.n_channels = int(n_channels)
         self._cochlear = CochlearPhaseAdapter(n_channels=self.n_channels, sr=sr)
-        self._cache = _BoundedCache()
+        self._cache = _EncodeCache(size=256)
 
     def encode(self, text: str) -> np.ndarray:
         """text → (n_channels,) phases ∈ [0, 2π).

@@ -213,6 +213,7 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         # how much the input violated expectation, then resettles by its own
         # dynamics. The expectation habituates → learns the user's «weather».
         self._input_expectation = None      # circular-EMA of input phase sigs
+        self._visual_expectation = None     # previous frame's visual phases — temporal-diff (motion = surprise)
         self._last_input_surprise: dict | None = None
         self._input_surprise_coupling: float = 0.08  # (legacy v1 anneal scale)
         self._input_expectation_alpha: float = 0.9   # habituation rate (slow «weather»)
@@ -514,9 +515,10 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         self.streaming_dt: float = 0.05  # ts increment per streaming step
 
         # V1 N=64 cortical resonator integration (Phase C V1 closure).
-        # Channel buffer: 24 input slots + 3 time slots = 27. Adapters write
-        # к input slots via _set_cortical_input_slot helper. TimeWaves auto-
-        # fill last 3 slots каждый tick. cortical_resonator.step() runs at
+        # Channel buffer: cortical_input_width() input slots + 3 time slots (sized from
+        # n_channels). Adapters write к input slots via _set_cortical_input_slot helper.
+        # TimeWaves auto-fill the LAST 3 slots каждый tick ([n_input:n_input+3], so they
+        # follow the input width as modalities are added). cortical_resonator.step() runs at
         # tick end после all input updates.
         import numpy as _np_init
         self._cortical_channels: _np_init.ndarray = _np_init.zeros(
@@ -535,26 +537,43 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         from adapters.phase_cochlear import CochlearPhaseAdapter
         from adapters.phase_rag import RAG_DIM
         from adapters.phase_text import PhaseTextAdapter, TEXT_PHASE_DIM
+        from adapters.phase_visual import RetinalPhaseAdapter, VISUAL_DIM
+        from adapters.phase_chromatic import ChromaticPhaseAdapter, CHROMATIC_DIM
         self._cortical_text_adapter = PhoneticTextAdapter(n_channels=PHONEMIC_DIM)   # FORM «как звучит»
         self._cortical_semantic_adapter = PhaseTextAdapter(                          # MEANING «что значит»
             n_phases=TEXT_PHASE_DIM, projection_seed=42)
         self._cortical_audio_adapter = CochlearPhaseAdapter(n_channels=PHONEMIC_DIM)
-        # Slot allocation — TWO-PATHWAY input (form + meaning ride TOGETHER, not unified; todo-32):
-        # [0, 21)    phonemic — text-as-audio + microphone (cochlear FORM / timbre, «как звучит»)
-        # [21, 85)   semantic — PhaseTextAdapter(64) MEANING («что значит») — so units carry sense,
-        #            and cross-time STDP learns causal MEANING, not just form-transitions
-        # [85, 88)   body broadcast — body[3] (breath/hr/typing) → cortex
-        # [88, 92)   RAG — top-K graph retrieval node phases (stable hash)
-        # [92, 95)   time (circadian/ultradian/infradian) — auto-filled each tick
+        self._cortical_visual_adapter = RetinalPhaseAdapter()                        # VISION magno (Gabor edges)
+        self._cortical_chromatic_adapter = ChromaticPhaseAdapter()                   # VISION parvo (colour)
+        # Slot allocation — multi-modal input (each modality on its own slot; form + meaning ride
+        # TOGETHER for text, todo-32; vision is one more modality, same binding cortex):
+        # [0, 21)     phonemic — text-as-audio + microphone (cochlear FORM / timbre, «как звучит»)
+        # [21, 85)    semantic — PhaseTextAdapter(64) MEANING («что значит») — so units carry sense,
+        #             and cross-time STDP learns causal MEANING, not just form-transitions
+        # [85, 88)    body broadcast — body[3] (breath/hr/typing) → cortex
+        # [88, 92)    RAG — top-K graph retrieval node phases (stable hash)
+        # [92, 108)   visual magno — Gabor retina (orientation×scale edge phases, see phase_visual)
+        # [108, 112)  visual parvo — colour opponency (hue phase · saturation, see phase_chromatic)
+        # [112, 115)  time (circadian/ultradian/infradian) — auto-filled each tick
         _sem_end = PHONEMIC_DIM + TEXT_PHASE_DIM
+        _rag_end = _sem_end + 3 + RAG_DIM
+        _vis_end = _rag_end + VISUAL_DIM
         self.CORTICAL_PHONEMIC_SLOTS = (0, PHONEMIC_DIM)
         self.CORTICAL_SEMANTIC_SLOTS = (PHONEMIC_DIM, _sem_end)
         self.CORTICAL_BODY_SLOTS = (_sem_end, _sem_end + 3)
-        self.CORTICAL_RAG_SLOTS = (_sem_end + 3, _sem_end + 3 + RAG_DIM)
+        self.CORTICAL_RAG_SLOTS = (_sem_end + 3, _rag_end)
+        self.CORTICAL_VISUAL_SLOTS = (_rag_end, _vis_end)
+        self.CORTICAL_CHROMATIC_SLOTS = (_vis_end, _vis_end + CHROMATIC_DIM)
         # Sound memory — the substrate hears, remembers, recognises a sound. One
         # flow, one place (process/sound_memory); feed_audio / recall_audio delegate.
         from process.sound_memory import SoundMemory
         self.sound_memory = SoundMemory(self)
+        from core.vision_concepts import VisionConcepts
+        self.vision_concepts = VisionConcepts()   # learned shape attractors — vision grounding (no VLM)
+        from adapters.visual_ventral import VentralVisualEncoder
+        self._ventral_encoder = VentralVisualEncoder()   # ventral stream (DINOv2) — fine category, lazy/optional
+        from adapters.phase_grid import SpatialMap
+        self._spatial = SpatialMap()   # grid-cell scene map — position as phase, fed by saccade fixations
 
         # Global wave-only mode — when True, ALL LLM activity blocked:
         # chat path falls к _wave_walk (no LLM call), background autonomic
@@ -778,7 +797,7 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
 
         Gated by warmup + interval + minimum action_log size.
         """
-        if self.loop.tick_count < self.loop._SELF_RPE_WARMUP_TICKS:
+        if self.loop.tick_count < self.loop._PROSPECTIVE_WARMUP_TICKS:
             return
         if (self.loop.tick_count
                 % self._prospective_check_interval_ticks) != 0:
@@ -1326,8 +1345,8 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                         bc = getattr(self.substrate, "belief_core", None)
                         # the current topic = the most recent grounded thought (the embedder thread-EMA
                         # `_thread_emb` retired with the flow line — the held portrait is the live thread now)
-                        _recent = [n for n in self.graph.nodes
-                                   if n.scope == "graph" and n.embedding
+                        _recent = [n for n in self.graph.committed_nodes()
+                                   if n.embedding
                                    and n.type in ("user_message", "thought", "scout_seed")]
                         topic = _recent[-1].embedding if _recent else None
                         if bc is not None and topic is not None:
@@ -1421,8 +1440,6 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                 "coherence": float(coh),
                 "distinctness": float(distinctness(self.loop.state.body)),
                 "named_state": named_state(self.loop.state),
-                "pe": (self.loop._self_rpe_history[-1]
-                       if self.loop._self_rpe_history else 0.0),
                 "valence": float(self.loop.state.aux[0]),
                 "F": F,
                 # Autonomous-life Layers 2+3 — для auto_life_trajectory
@@ -1687,6 +1704,20 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         # Substrate absorbs user text → char_encoder grows over time
         if text:
             self.char_encoder.absorb(text)
+            # Show-and-tell grounding — «это X» while the eye watches names the tracked object on the
+            # WAVE feature (no DINOv2); next frames read it as «X» in the hierarchy. Vision learns words
+            # the way the rest does — told, while seeing. Isolated: only fires on «это …» with a live stream.
+            _vs = getattr(self, "_video_stream", None)
+            if _vs is not None:
+                import re as _re
+                _nm = _re.match(r"^\s*это\s+(.+)$", text.strip(), _re.IGNORECASE)
+                if _nm:
+                    _word = _nm.group(1).strip(" .!?\"'»«")[:40]
+                    if _word:
+                        try:
+                            _vs.name_object(_word)
+                        except Exception:
+                            pass
             # User push = a force: surprise vs expectation rattles the chemistry
             # (perturb_chem ∝ surprise), then it resettles by its own dynamics.
             self._absorb_input_surprise(text)

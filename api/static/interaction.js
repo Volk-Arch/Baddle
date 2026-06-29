@@ -182,6 +182,319 @@ async function toggleMic() {
 const micBtn = document.getElementById('mic-toggle');
 if (micBtn) micBtn.addEventListener('click', toggleMic);
 
+// ── «Глаз субстрата» popup — streaming vision: object outline + hierarchy ──
+//
+// 👁 opens a floating window: live camera with the SEGMENTED object outlined
+// (the substrate draws what it separated by motion), the scene>object>parts
+// hierarchy live, and room for visual thinking. getUserMedia → 128×96 → POST
+// /api/sensor/video каждые ~180ms; the bbox + tree come back per frame.
+
+const camState = { stream: null, video: null, loopId: null, running: false, inFlight: false, bbox: null };
+const CAM_ROLE_COL = {
+  container: ['#163a30', '#5DCAA5'], centre: ['#15314f', '#85B7EB'], periphery: ['#2a2a30', '#b4b2a9'],
+};
+
+function renderHierarchy(tree) {
+  const host = document.getElementById('cam-hierarchy');
+  if (!host) return;
+  host.innerHTML = '';
+  function node(d, lvl) {
+    const wrap = document.createElement('div');
+    wrap.style.cssText = 'margin-left:' + (lvl ? 14 : 0) + 'px;' +
+      (lvl ? 'border-left:1px solid #33343c;padding-left:10px;' : '');
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;align-items:center;gap:7px;padding:3px 0;';
+    const col = CAM_ROLE_COL[d.role] || CAM_ROLE_COL.periphery;
+    const label = d.kind === 'scene' ? 'сцена'
+      : d.kind === 'object' ? ((d.label || ('объект #' + d.id)) + (d.tracked ? ' · трекается' : ''))
+      : ('часть #' + d.id);
+    const star = (d.star != null) ? ('star ' + d.star) : '';
+    row.innerHTML = '<span style="color:#e6e6ea;">' + label + '</span>' +
+      '<span style="font-size:11px;padding:1px 7px;border-radius:9px;background:' + col[0] +
+      ';color:' + col[1] + ';">' + d.role + '</span>' +
+      '<span style="font-size:11px;color:#74747c;">' + star + '</span>';
+    wrap.appendChild(row);
+    (d.children || []).forEach((k) => wrap.appendChild(node(k, lvl + 1)));
+    return wrap;
+  }
+  host.appendChild(node(tree, 0));
+}
+
+function _pluralObraz(n) {
+  const a = n % 10, b = n % 100;
+  if (a === 1 && b !== 11) return 'образ';
+  if (a >= 2 && a <= 4 && (b < 10 || b >= 20)) return 'образа';
+  return 'образов';
+}
+
+function renderThumbs(thumbs) {
+  const box = document.getElementById('cam-recall');         // the right 16:9 image («о чём думает»)
+  const metaBox = document.getElementById('cam-recall-meta'); // text + checkbox, below the previews
+  if (!box || !metaBox) return;
+  const current = thumbs && thumbs.find((t) => t.in_view);
+  if (!current) {
+    box.innerHTML = '<span style="font-size:12px;color:#5a5a62;">пока пусто</span>';
+    metaBox.innerHTML = '<span style="font-size:12px;color:#5a5a62;">субстрат запомнит, что увидит</span>';
+    return;
+  }
+  const remembered = thumbs.length;
+  const hasRecon = !!current.recon;
+  // HONEST default — the wave image the substrate actually holds (blurry, as memory is). The crisp
+  // camera frame is an opt-in OVERLAY (a clarity hack, explicitly marked) — live sight is sharp, recall
+  // is not. Toggle state persists in camState so the ~1Hz re-render doesn't reset it.
+  const showCrisp = camState.crispOverlay || !hasRecon;
+  box.innerHTML = '';
+  box.style.border = '1px solid ' + (showCrisp ? '#caa24a' : '#2a6e4d');
+  const img = document.createElement('img');
+  img.src = showCrisp ? current.img : current.recon;
+  img.style.cssText = 'width:100%;height:100%;object-fit:contain;';
+  box.appendChild(img);
+  metaBox.innerHTML = '';
+  const title = document.createElement('div');
+  title.textContent = camState.label ? ('образ: ' + camState.label) : ('образ объекта #' + current.id);
+  title.style.cssText = 'font-size:13px;color:#dfe2ea;';
+  const sub = document.createElement('div');
+  sub.style.cssText = 'font-size:11px;margin-top:3px;color:' + (showCrisp ? '#caa24a' : '#7fb89a') + ';';
+  sub.textContent = showCrisp ? 'точный кадр · наложение (хак для ясности)'
+                              : 'волновой образ — как держит субстрат';
+  const cnt = document.createElement('div');
+  cnt.style.cssText = 'font-size:11px;color:#74747c;margin-top:3px;';
+  cnt.textContent = 'в памяти ' + remembered + ' ' + _pluralObraz(remembered);
+  metaBox.appendChild(title); metaBox.appendChild(sub); metaBox.appendChild(cnt);
+  if (hasRecon) {
+    const lbl = document.createElement('label');
+    lbl.style.cssText = 'display:flex;align-items:center;gap:6px;font-size:11px;color:#9a9aa2;margin-top:7px;cursor:pointer;';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox'; cb.checked = !!camState.crispOverlay;
+    cb.addEventListener('change', () => { camState.crispOverlay = cb.checked; renderThumbs(thumbs); });
+    lbl.appendChild(cb); lbl.appendChild(document.createTextNode('наложить точный кадр'));
+    metaBox.appendChild(lbl);
+  }
+}
+
+function drawPreview() {
+  const prev = document.getElementById('cam-preview');
+  const video = camState.video;
+  if (!prev || !video || !video.videoWidth) return;
+  const ctx = prev.getContext('2d');
+  ctx.drawImage(video, 0, 0, prev.width, prev.height);
+  const m = camState.mask;
+  if (m && m.cells) {                                        // peripheral MOVEMENT — seen, drawn dim (not focus)
+    const cw = prev.width / m.w, ch = prev.height / m.h;
+    ctx.fillStyle = 'rgba(150,152,160,0.09)';
+    for (let i = 0; i < m.cells.length; i++) {
+      if (!m.cells[i]) continue;
+      const cx = i % m.w, cy = (i / m.w) | 0;
+      ctx.fillRect(cx * cw, cy * ch, cw + 0.6, ch + 0.6);
+    }
+    ctx.strokeStyle = '#8a8c95'; ctx.lineWidth = 1.5; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.beginPath();
+    for (let i = 0; i < m.cells.length; i++) {
+      const v = m.cells[i]; if (!v) continue;
+      const cx = i % m.w, cy = (i / m.w) | 0, x = cx * cw, y = cy * ch;
+      const up = cy > 0 ? m.cells[i - m.w] : 0, dn = cy < m.h - 1 ? m.cells[i + m.w] : 0;
+      const lf = cx > 0 ? m.cells[i - 1] : 0, rt = cx < m.w - 1 ? m.cells[i + 1] : 0;
+      if (up !== v) { ctx.moveTo(x, y); ctx.lineTo(x + cw, y); }
+      if (dn !== v) { ctx.moveTo(x, y + ch); ctx.lineTo(x + cw, y + ch); }
+      if (lf !== v) { ctx.moveTo(x, y); ctx.lineTo(x, y + ch); }
+      if (rt !== v) { ctx.moveTo(x + cw, y); ctx.lineTo(x + cw, y + ch); }
+    }
+    ctx.stroke();
+  }
+  const fov = camState.fovea;
+  if (fov) {                                                 // the FOVEA — a round, bright high-acuity focus
+    const r = fov.r * Math.min(prev.width, prev.height);
+    const X = fov.cx * prev.width, Y = fov.cy * prev.height;
+    ctx.beginPath(); ctx.arc(X, Y, r, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(70,224,138,0.10)'; ctx.fill();
+    ctx.strokeStyle = '#46e08a'; ctx.lineWidth = 2.5; ctx.stroke();
+  } else if (camState.bbox) {
+    const [x, y, w, h] = camState.bbox;
+    ctx.strokeStyle = '#46e08a'; ctx.lineWidth = 2;
+    ctx.strokeRect(x * prev.width, y * prev.height, w * prev.width, h * prev.height);
+  }
+  if (camState.bbox) {                                       // label at the object's top
+    const [x, y] = camState.bbox;
+    ctx.fillStyle = '#46e08a'; ctx.font = '12px sans-serif';
+    const ly = y * prev.height - 4;
+    ctx.fillText(camState.label || 'объект', x * prev.width + 3, ly > 11 ? ly : 12);
+  }
+}
+
+function _runStreamLoop() {
+  const cap = document.getElementById('cam-capture');
+  const W = 160, H = 90;                                   // 16:9 — match a 16:9 source so it isn't squished
+  cap.width = W; cap.height = H;
+  const cctx = cap.getContext('2d', { willReadFrequently: true });
+  const status = document.getElementById('cam-status');
+  camState.loopId = setInterval(async () => {
+    const video = camState.video;
+    if (!camState.running || !video || !video.videoWidth) return;
+    drawPreview();                                          // live frame (camera or video file) + outline
+    if (camState.inFlight) return;
+    cctx.drawImage(video, 0, 0, W, H);
+    const data = cctx.getImageData(0, 0, W, H).data;
+    const pixels = new Array(W * H * 3);
+    for (let i = 0, j = 0; i < data.length; i += 4) {
+      pixels[j++] = data[i]; pixels[j++] = data[i + 1]; pixels[j++] = data[i + 2];
+    }
+    camState.inFlight = true;
+    const focus = camState.pendingFocus; camState.pendingFocus = null;   // a click → focus once, backend then follows
+    try {
+      const r = await fetch('/api/sensor/video', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pixels, width: W, height: H, channels: 3, focus: focus || undefined }),
+      });
+      const res = await r.json();
+      if (res.ok) {
+        camState.bbox = res.object_bbox || null;
+        camState.mask = res.object_mask || null;
+        camState.fovea = res.object_fovea || null;       // the round high-acuity focus (saliency gaze)
+        camState.label = (res.hierarchy && res.hierarchy.children && res.hierarchy.children[0]
+          && res.hierarchy.children[0].label) || null;
+        if (res.hierarchy) renderHierarchy(res.hierarchy);
+        if (res.memory_thumbs) renderThumbs(res.memory_thumbs);
+        if (status) {
+          const nObj = (res.object_mask && res.object_mask.n) || 0;     // movers in THIS frame
+          status.textContent = (camState.source || '') + 'объектов: ' + nObj +
+            (res.object_new ? ' · новый!' : '') + (res.looming > 0.5 ? ' · приближается' : '');
+        }
+      }
+    } catch (e) {
+      if (status) status.textContent = 'ошибка: ' + e.message;
+    } finally {
+      camState.inFlight = false;
+    }
+  }, 180);
+}
+
+async function startCamera() {
+  const status = document.getElementById('cam-status');
+  const btn = document.getElementById('cam-toggle');
+  stopDaydream();                                          // a live frame stream replaces the daydream
+  try {
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error('getUserMedia не поддерживается');
+    camState.stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 360 } });
+    const video = camState.video = document.getElementById('cam-video');
+    video.srcObject = camState.stream; video.removeAttribute('src'); video.loop = false;
+    await video.play().catch(() => {});
+    camState.running = true; camState.source = '';
+    if (btn) btn.textContent = 'выключить камеру';
+    if (status) status.textContent = 'камера активна';
+    _runStreamLoop();
+  } catch (e) {
+    if (status) status.textContent = 'нет доступа: ' + e.message;
+  }
+}
+
+async function startVideoFile(file) {
+  if (camState.running) stopCamera();
+  stopDaydream();                                          // a real frame stream replaces the daydream
+  const status = document.getElementById('cam-status');
+  const video = camState.video = document.getElementById('cam-video');
+  video.srcObject = null;
+  if (camState._url) URL.revokeObjectURL(camState._url);
+  camState._url = URL.createObjectURL(file);
+  video.src = camState._url; video.loop = true; video.muted = true;
+  await video.play().catch(() => {});
+  camState.running = true; camState.source = '🎞 ';
+  if (status) status.textContent = 'видео: ' + file.name;
+  _runStreamLoop();
+}
+
+function stopCamera() {
+  camState.running = false; camState.bbox = null; camState.source = '';
+  if (camState.loopId) { clearInterval(camState.loopId); camState.loopId = null; }
+  if (camState.stream) { camState.stream.getTracks().forEach((t) => t.stop()); camState.stream = null; }
+  const video = document.getElementById('cam-video');
+  if (video) { try { video.pause(); } catch (e) { /* ignore */ } video.removeAttribute('src'); video.srcObject = null; video.loop = false; }
+  if (camState._url) { URL.revokeObjectURL(camState._url); camState._url = null; }
+  const btn = document.getElementById('cam-toggle');
+  if (btn) btn.textContent = 'включить камеру';
+  const status = document.getElementById('cam-status');
+  if (status) status.textContent = 'выключена';
+  const prev = document.getElementById('cam-preview');    // idle → clear «что видит» (no live input)
+  if (prev) { try { prev.getContext('2d').clearRect(0, 0, prev.width, prev.height); } catch (e) { /* ignore */ } }
+  camState.mask = null; camState.fovea = null; camState.bbox = null;
+  const vm = document.getElementById('vision-modal');     // back to idle → resume the daydream
+  if (vm && !vm.hasAttribute('hidden')) startDaydream();
+}
+
+function startDaydream() {                                  // idle visual daydream (#1) — held образы surface, drift, fade
+  stopDaydream();
+  const box = document.getElementById('cam-recall');
+  const meta = document.getElementById('cam-recall-meta');
+  if (!box || !meta) return;
+  const tick = async () => {
+    if (camState.running) { stopDaydream(); return; }       // a live frame took over — no daydream
+    try {
+      const res = await (await fetch('/api/sensor/daydream')).json();
+      if (res.ok && res.recon) {
+        box.innerHTML = ''; box.style.border = '1px solid #2a3a4a';
+        const img = document.createElement('img');
+        img.src = res.recon;
+        img.style.cssText = 'width:100%;height:100%;object-fit:contain;opacity:' + res.fade +
+          ';filter:blur(' + ((1 - res.fade) * 1.6).toFixed(1) + 'px);';   // older memory → fainter + vaguer
+        box.appendChild(img);
+        meta.innerHTML = '<div style="font-size:13px;color:#bfc6d6;">грёза · образ #' + res.id + '</div>' +
+          '<div style="font-size:11px;margin-top:3px;color:#7a8aa0;">всплыло из памяти · ' +
+          Math.round(res.fade * 100) + '% ясности</div>' +
+          '<div style="font-size:11px;color:#74747c;margin-top:3px;">в памяти ' + res.n + ' ' + _pluralObraz(res.n) + '</div>';
+      } else {
+        box.innerHTML = '<span style="font-size:12px;color:#5a5a62;">пока нечего вспоминать</span>';
+        meta.innerHTML = '<span style="font-size:12px;color:#5a5a62;">субстрат ещё ничего не видел</span>';
+      }
+    } catch (e) { /* idle */ }
+  };
+  tick();
+  camState.daydreamId = setInterval(tick, 2600);
+}
+function stopDaydream() {
+  if (camState.daydreamId) { clearInterval(camState.daydreamId); camState.daydreamId = null; }
+}
+
+function openVision() {
+  const m = document.getElementById('vision-modal');
+  if (m) m.removeAttribute('hidden');
+  if (!camState.running) startDaydream();                   // idle → the substrate daydreams its held образы
+}
+function closeVision() {
+  const m = document.getElementById('vision-modal');
+  if (m) m.setAttribute('hidden', '');
+  stopDaydream();
+  stopCamera();
+}
+
+const visionBtn = document.getElementById('vision-toggle');
+if (visionBtn) visionBtn.addEventListener('click', openVision);
+const visionCloseBtn = document.getElementById('vision-close');
+if (visionCloseBtn) visionCloseBtn.addEventListener('click', closeVision);
+const visionModalEl = document.getElementById('vision-modal');
+if (visionModalEl) visionModalEl.addEventListener('click', (e) => { if (e.target === visionModalEl) closeVision(); });
+const camToggleBtn = document.getElementById('cam-toggle');
+if (camToggleBtn) camToggleBtn.addEventListener('click', () => { camState.running ? stopCamera() : startCamera(); });
+const videoFileBtn = document.getElementById('video-file-btn');
+const videoFileInput = document.getElementById('video-file-input');
+if (videoFileBtn && videoFileInput) {
+  videoFileBtn.addEventListener('click', () => videoFileInput.click());
+  videoFileInput.addEventListener('change', (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (f) startVideoFile(f);
+    e.target.value = '';
+  });
+}
+const camPreviewEl = document.getElementById('cam-preview');
+if (camPreviewEl) {
+  camPreviewEl.style.cursor = 'crosshair';
+  camPreviewEl.addEventListener('click', (e) => {           // a SACCADE — «посмотри сюда»: the gaze jumps to
+    const status = document.getElementById('cam-status');   // the click and holds ~8 frames, then saliency resumes
+    if (!status) return;
+    const rect = camPreviewEl.getBoundingClientRect();
+    camState.pendingFocus = [(e.clientX - rect.left) / rect.width, (e.clientY - rect.top) / rect.height];
+    status.textContent = '✦ перевёл взгляд сюда';
+  });
+}
+
 // ── Push-to-talk — speak WORDS to baddle (vosk transcribes → grounded reply) ──
 //
 // The mic button (🎙) feeds the substrate raw audio (timbre/resonance, continuous).

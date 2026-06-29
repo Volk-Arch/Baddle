@@ -1,0 +1,541 @@
+"""VideoStream — vision as a continuous predictive STREAM, not discrete frames.
+
+`feed_image` sees ONE frame. Real vision is a flow: предсказали → кадр → сравнили с ожиданием →
+ошибка предсказания → скорректировали прогноз (active inference во времени, Фристон). VideoStream
+drives that loop over a frame sequence — the way `process/radio` feeds audio: each frame goes
+through `feed_visual_field` (saccade + recognise + close the loop + followed_by), the substrate
+predicts the next view, so an UNexpected frame (a scene cut, a cyclist from a corner) spikes
+prediction error → the loudest concept steals FOCUS. Reuses feed_visual_field per frame — the
+stream only sequences time, no new recogniser.
+
+Probe-first (`spatial_probe`, continuous-vision probe): predictable stream → prediction error 0,
+the unexpected transition → spike; navigation/space already reuse belief_core + grid. The
+integration WINDOW (how many frames fold into one judgement) is the magno/parvo tempo: short =
+fast reaction to small motion, long = accumulate non-urgent change, deeper (Igor: 50ms cat /
+200-300ms human — a window, NOT compute latency).
+"""
+from __future__ import annotations
+
+from typing import Iterable, Optional
+
+import numpy as np
+
+
+def _egomotion(a, b) -> "tuple[int, int]":
+    """Global frame shift of b relative to a (dx, dy) via phase correlation — the viewpoint's own
+    motion between frames (optical flow's global component), no cv2. Drives path integration: as I
+    move, the world slides opposite, and the grid shifts to keep static objects world-stable."""
+    a = a.mean(2) if a.ndim == 3 else a
+    b = b.mean(2) if b.ndim == 3 else b
+    A, B = np.fft.fft2(a), np.fft.fft2(b)
+    R = A * np.conj(B)
+    R /= np.abs(R) + 1e-9
+    r = np.fft.ifft2(R).real
+    pk = np.unravel_index(int(np.argmax(r)), r.shape)
+    h, w = a.shape
+    dy = pk[0] - (h if pk[0] > h // 2 else 0)
+    dx = pk[1] - (w if pk[1] > w // 2 else 0)
+    return int(dx), int(dy)
+
+
+def _looming(prev, cur, nb: int = 40) -> int:
+    """Radial expansion between frames — an object growing from the centre (приближение = угроза).
+    The radial intensity profile is cross-correlated: an OUTWARD shift = the object's border moved
+    out = it's getting closer. Returns the shift in bins (>0 approach, <0 recede), no cv2 — the
+    innate looming detector of the magno path (a thing flying AT you → startle before you name it)."""
+    def profile(f):
+        g = f if f.ndim == 2 else f.mean(2)
+        h, w = g.shape
+        y, x = np.mgrid[0:h, 0:w]
+        rad = np.sqrt((x - w / 2.0) ** 2 + (y - h / 2.0) ** 2)
+        bins = np.linspace(0, rad.max(), nb + 1)
+        pr = np.zeros(nb)
+        for i in range(nb):
+            m = (rad >= bins[i]) & (rad < bins[i + 1])
+            pr[i] = np.abs(g[m]).mean() if m.any() else 0.0
+        return pr - pr.mean()
+    pp, pc = profile(prev), profile(cur)
+    xc = np.correlate(pc, pp, mode="full")
+    pk = int(np.argmax(xc))
+    off = 0.0
+    if 0 < pk < len(xc) - 1:                          # parabolic sub-bin peak → fractional shift
+        d = xc[pk - 1] - 2 * xc[pk] + xc[pk + 1]
+        off = 0.5 * (xc[pk - 1] - xc[pk + 1]) / d if abs(d) > 1e-9 else 0.0
+    return float(pk + off - (nb - 1))
+
+
+def _warp_scale(img, s: float, cy: float, cx: float):
+    """Scale `img` by `s` about (cy, cx) — the un-zoom that removes forward-motion expansion."""
+    from scipy.ndimage import affine_transform
+    M = np.array([[1.0 / s, 0.0], [0.0, 1.0 / s]])
+    off = [cy - cy / s, cx - cx / s]
+    return affine_transform(img, M, offset=off, order=1, mode="nearest")
+
+
+def _global_scale(prev, cur, foe=None, lo: float = 0.96, hi: float = 1.04, steps: int = 17) -> float:
+    """Forward-motion egomotion — the global ZOOM between frames. Walking forward, the background
+    EXPANDS from a focus-of-expansion (FOE); `_egomotion`'s (dx,dy) phase-correlation can't see an
+    expansion (it's not a shift). A centre-zoom search returns the scale that best aligns prev→cur.
+    Shift ⊕ scale stabilise the background so `_temporal_activity` sees only the object's OWN motion.
+    FOE defaults to the frame centre (walking straight ahead). Returns ~1.0 for a static camera."""
+    a = prev.mean(2) if np.asarray(prev).ndim == 3 else np.asarray(prev, dtype=float)
+    b = cur.mean(2) if np.asarray(cur).ndim == 3 else np.asarray(cur, dtype=float)
+    h, w = a.shape
+    cy, cx = (h / 2.0, w / 2.0) if foe is None else foe
+    best = (float("inf"), 1.0)
+    for s in np.linspace(lo, hi, steps):
+        try:
+            aw = _warp_scale(a, float(s), cy, cx)
+        except Exception:
+            return 1.0
+        d = float(((aw - b)[8:-8, 8:-8] ** 2).mean())
+        if d < best[0]:
+            best = (d, float(s))
+    return best[1]
+
+
+def _temporal_activity(frames, thr_k: float = 0.3, min_frac: float = 0.008):
+    """Objects from MOTION — the emergent figure/ground primitive (no colour, no learned objectness).
+    Per-pixel temporal VARIANCE over a frame window: a moving thing varies in time, the still background
+    ~doesn't. Returns a LIST of boolean masks — every connected mover ≥ min_frac of the frame, LARGEST
+    first; [] if none. Several movers → several objects (the click picks which is in focus). Assumes a
+    still background — the caller egomotion-compensates the window first so only own-motion remains."""
+    if frames is None or len(frames) < 3:
+        return []
+    stack = np.array([np.asarray(f).mean(2) if np.asarray(f).ndim == 3 else np.asarray(f, dtype=float)
+                      for f in frames], dtype=float)
+    stack = stack - stack.reshape(len(stack), -1).mean(1)[:, None, None]   # remove per-frame exposure
+    std = stack.std(0)
+    if std.max() < 1e-9:
+        return []
+    m = std > std.mean() + thr_k * std.std()
+    try:
+        from scipy.ndimage import binary_closing, binary_fill_holes, label
+        m = binary_fill_holes(binary_closing(m, iterations=2))
+        lbl, n = label(m)
+        if n == 0:
+            return []
+        sizes = np.bincount(lbl.ravel()); sizes[0] = 0
+        min_px = max(4, int(min_frac * m.size))
+        comps = sorted([(int(sizes[i]), i) for i in range(1, n + 1) if sizes[i] >= min_px], reverse=True)
+        return [lbl == i for _, i in comps]
+    except Exception:
+        return [m] if m.any() else []
+
+
+def _depth_segments(depth, n_levels: int = 6, min_frac: float = 0.01):
+    """STEREO seam (the ONE right path): an object = a connected region of COHERENT DEPTH. Depth binds
+    parts that look different or move differently (a truck's cab+bed share depth; a TURNING body stays
+    one depth — depth never splits rotation, where motion does) and is bounded by depth discontinuities.
+    Binocular disparity plugs in HERE (~2 weeks); until then `_segment_objects` falls back to motion.
+    Quantise depth into levels → connected components per level. Returns object masks (largest first)."""
+    d = np.asarray(depth, dtype=float)
+    if d.size == 0:
+        return []
+    lo, hi = np.percentile(d, 2), np.percentile(d, 98)
+    q = np.clip(((d - lo) / (hi - lo + 1e-9) * n_levels).astype(int), 0, n_levels - 1)
+    from scipy.ndimage import label
+    out, min_px = [], max(4, int(min_frac * d.size))
+    for lv in range(n_levels):
+        lbl, n = label(q == lv)
+        sizes = np.bincount(lbl.ravel()); sizes[0] = 0
+        out += [lbl == i for i in range(1, n + 1) if sizes[i] >= min_px]
+    return sorted(out, key=lambda m: -int(m.sum()))
+
+
+def _segment_objects(frames, depth=None):
+    """Objects from the scene — the ONE depth-first path, stereo-ready. `depth` (a disparity map) is the
+    SEAM: given it (stereo, soon), segment by depth coherence (`_depth_segments`) — the clean general
+    binder. Until stereo, depth is None → fall back to MOTION ⊕ GOOD-CONTINUATION (Igor #2): the moving
+    pixels, with gaps CLOSED so a body fragmented by uneven motion-variance re-connects into one (Gestalt
+    continuation), then connected components. The foveal RECOGNITION then names the bound object (Igor #1 —
+    learned up close binds it as a whole). Callers don't change when stereo fills `depth` — one seam."""
+    if depth is not None:
+        return _depth_segments(depth)
+    masks = _temporal_activity(frames)               # moving pixels (fragmented by uneven variance)
+    if not masks:
+        return []
+    union = masks[0].copy()
+    for m in masks[1:]:
+        union |= m
+    from scipy.ndimage import binary_closing, binary_fill_holes, label
+    bound = binary_fill_holes(binary_closing(union, iterations=4))   # close gaps → continuation re-binds
+    lbl, n = label(bound)
+    if n == 0:
+        return []
+    sizes = np.bincount(lbl.ravel()); sizes[0] = 0
+    min_px = max(4, int(0.008 * bound.size))
+    return sorted([lbl == i for i in range(1, n + 1) if sizes[i] >= min_px], key=lambda m: -int(m.sum()))
+
+
+def _object_parts(frame, mask, k: int = 5, min_px: int = 25):
+    """Split a segmented object into PARTS by colour+position — colour is RIGHT here, WITHIN a part
+    (skin, shirt, jacket are each ~uniform); it only failed at the object level (face≠shirt). The
+    level below the object in the container hierarchy. Returns (label_map, part_ids) or (None, [])."""
+    arr = np.asarray(frame, dtype=float)
+    if arr.ndim != 3 or mask is None or getattr(mask, "shape", None) != arr.shape[:2]:
+        return None, []
+    ys, xs = np.where(mask)
+    if len(xs) < min_px * 2:
+        return None, []
+    h, w = mask.shape
+    try:
+        from scipy.cluster.vq import kmeans2
+        feat = np.stack([arr[ys, xs, 0], arr[ys, xs, 1], arr[ys, xs, 2],
+                         xs * 0.7 * 255.0 / w, ys * 0.7 * 255.0 / h], axis=-1).astype(float)
+        _c, lab = kmeans2(feat, k, minit="++", seed=2, iter=20)
+    except Exception:
+        return None, []
+    parts = np.full(mask.shape, -1, dtype=int)
+    parts[ys, xs] = lab
+    pids = [p for p in range(k) if int((parts == p).sum()) >= min_px]
+    return parts, pids
+
+
+def _part_roles(parts, pids):
+    """Topological role of each part — REUSE role_topology over the parts' spatial-ADJACENCY co-occ
+    (parts that touch co-occur). Returns {pid: (role, star)}: the CENTRE part (core, high star) vs
+    PERIPHERY (detail). One level of the recursive scene>object>parts container hierarchy; no new
+    mechanism — role_class already reads centre/container/periphery, just fed a visual co-occ."""
+    if parts is None or len(pids) < 2:
+        return {p: ("centre", 0.0) for p in pids}
+    co = {f"p{p}": {} for p in pids}
+    for dy, dx in ((1, 0), (0, 1)):
+        a = parts[:-dy or None, :-dx or None]
+        b = parts[dy:, dx:]
+        m = (a != b) & (a >= 0) & (b >= 0)
+        for pa, pb in zip(a[m], b[m]):
+            ka, kb = f"p{pa}", f"p{pb}"
+            co[ka][kb] = co[ka].get(kb, 0.0) + 1.0
+            co[kb][ka] = co[kb].get(ka, 0.0) + 1.0
+    rt = type("_RT", (), {})()
+    rt._word_cooc = co
+    rt._word_cooc_in = co
+    from process.role_topology import role_class, node_role
+    out = {}
+    for p in pids:
+        try:
+            cls = role_class(rt, f"p{p}")
+            r = node_role(rt, f"p{p}")
+            out[p] = (cls or "periphery", float(r[0]) if r else 0.0)
+        except Exception:
+            out[p] = ("periphery", 0.0)
+    return out
+
+
+class ObjectTracker:
+    """Objects as RIDING attractors. An object is a belief_core node whose prototype SLIDES with it
+    frame-to-frame; identity is the CONTINUITY of that chain (front→profile→back stays ONE object),
+    NOT class-recognition (which can't bridge those views — front↔back overlap ~0.3 on the wave
+    feature; 11 probes confirmed low-level class recognition fails on real backgrounds). observe():
+    the current view resonates with a tracked object → SAME, ride its prototype; no clear winner →
+    a NEW object is planted. The wave SETTLES onto the nearest object (substrate-relative); reuses
+    belief_core — no separate matcher. This subsumes «invariant recognition»: not needed, continuity
+    carries identity (probe br_track_wave: riding held 25/25 through a turn, static lost it)."""
+
+    def __init__(self, n_units: int = 256, lr: float = 0.25, bar: float = 0.6, seed: int = 5):
+        self._n = int(n_units)
+        self.lr = float(lr)            # how fast the prototype rides toward the new view
+        self.bar = float(bar)          # resonance below this = a different / new object
+        self._seed = int(seed)
+        self._protos: "dict[int, np.ndarray]" = {}     # object id → riding prototype feature
+        self._thumbs: "dict[int, np.ndarray]" = {}     # object id → last-seen thumbnail (visual memory)
+        self._next = 0
+        self._last_seen: "dict[int, int]" = {}
+
+    def _resonance(self, feature):
+        """Settle the feature onto the tracked-object attractors → (best_id, overlap)."""
+        if not self._protos:
+            return None, 0.0
+        from core.belief_core import BeliefCore
+        bc = BeliefCore(n_units=self._n, seed=self._seed)
+        for oid, proto in self._protos.items():
+            bc.plant_belief(str(oid), proto)
+        key, ov = bc._nearest(bc._settle(bc._project(np.asarray(feature, dtype=float)), 80))
+        return (int(key) if key is not None else None), float(ov)
+
+    def observe(self, feature, thumb=None, t: int = 0):
+        """Identify the object in this view — SAME tracked object (ride its prototype) or NEW (plant).
+        Returns (object_id, is_new, overlap). Identity persists across views by the riding chain.
+        `thumb` (a small crop of the object) is the VISUAL MEMORY — the held image refreshes to the
+        latest view, so a daydream / a glance away can show what the object looked like."""
+        if feature is None or not np.any(feature):
+            return None, False, 0.0
+        feature = np.asarray(feature, dtype=float)
+        oid, ov = self._resonance(feature)
+        if oid is not None and ov >= self.bar:
+            self._protos[oid] = (1.0 - self.lr) * self._protos[oid] + self.lr * feature   # RIDE
+            self._last_seen[oid] = int(t)
+            if thumb is not None:
+                self._thumbs[oid] = thumb               # refresh the held image to the latest view
+            return oid, False, ov
+        nid = self._next
+        self._next += 1
+        self._protos[nid] = feature.copy()                  # a NEW object enters the scene
+        self._last_seen[nid] = int(t)
+        if thumb is not None:
+            self._thumbs[nid] = thumb
+        return nid, True, ov
+
+    @property
+    def n_objects(self) -> int:
+        return len(self._protos)
+
+
+class VideoStream:
+    """Drive the predictive vision loop over a frame sequence; report focus + prediction error."""
+
+    def __init__(self, runtime, n_fixations: int = 4, parvo_window: int = 5,
+                 looming_threshold: float = 0.5, activity_window: int = 8):
+        self.rt = runtime
+        self.n_fixations = int(n_fixations)
+        # integration windows: magno = THIS frame (~50ms, fast reaction to motion), parvo узнавание
+        # accumulates over a window (~200ms @ ~40ms/frame) — awareness LAGS startle, stable to a
+        # single-frame slip (Igor: 50ms cat reaction / 200-300ms human depth — a window, not latency).
+        self.parvo_window = int(parvo_window)
+        self._window: list = []                  # recent foci — the parvo integration window
+        self._prev_parvo: Optional[str] = None
+        # looming startle fires above this radial-expansion rate; calibrate on a real POV video
+        # (a fast approach = угроза, a slow one = friend walking — only the fast one should jolt).
+        self.looming_threshold = float(looming_threshold)
+        # OBJECT segmentation + tracking — a window of egomotion-compensated frames → temporal-activity
+        # mask (the object stands out by its own motion) → silhouette wave-feature → RIDING attractor.
+        # The object is held by CONTINUITY through view-changes, NOT recognised by class — assembled
+        # from the body_rotate / face.mp4 probes (DINOv2-free; replaces the disproven innate _face_score).
+        self.activity_window = int(activity_window)
+        self._frames: list = []                  # recent frames, warped into the latest frame's coords
+        from adapters.phase_visual import RetinalPhaseAdapter
+        self._retina = RetinalPhaseAdapter()
+        self._tracker = ObjectTracker()
+        from core.vision_concepts import VisionConcepts
+        self._concepts = VisionConcepts()        # WAVE class-recognition (no DINOv2) on the SAME silhouette
+        #                                          feature tracking uses — «это человек» grounds it, then the
+        #                                          object reads as «человек» by phase resonance. A coarse class
+        #                                          (distinct silhouette); fine category isn't claimed (probe #3).
+        self._last_mask = None            # last object mask + frame + id — for hierarchy()
+        self._last_frame_arr = None
+        self._last_object_id = None
+
+    def _focus(self, fixations: list, expected: Optional[str] = None) -> Optional[str]:
+        """FOCUS = the loudest WAVE — what occupies the «inner space of thought». Amplitude = the
+        recognition strength, RAISED for the UNEXPECTED (a concept the wave didn't predict): the
+        prediction error makes it louder, so the new / looming thing steals focus — the cyclist over
+        the familiar friend. argmax amplitude across the scene's objects, not a bare majority."""
+        amps: dict = {}
+        for f in fixations:
+            c = f.get("concept")
+            if not c:
+                continue
+            amp = float(f.get("score", 0.0))
+            if expected and c != expected:
+                amp += 0.5                      # unexpected → louder (prediction-error boost)
+            amps[c] = max(amps.get(c, 0.0), amp)
+        return max(amps, key=amps.get) if amps else None
+
+    @staticmethod
+    def _warp(f, dx, dy, s, cy, cx):
+        """Shift ⊕ scale a held frame into the new frame's coordinates (egomotion compensation)."""
+        out = np.roll(np.roll(f, int(dy), axis=0), int(dx), axis=1)
+        if abs(s - 1.0) > 1e-3:
+            try:
+                out = _warp_scale(out, s, cy, cx)
+            except Exception:
+                pass
+        return out
+
+    def _push_frame(self, arr):
+        """Accrue an egomotion-COMPENSATED window: warp the held frames into the new frame's coords
+        (shift from `_egomotion` ⊕ scale from `_global_scale`) so the BACKGROUND is stable across the
+        window and `_temporal_activity` sees only the object's OWN motion. Bounded to activity_window."""
+        g = arr.mean(2) if arr.ndim == 3 else np.asarray(arr, dtype=float)
+        prev = getattr(self, "_prev_frame", None)
+        if self._frames and prev is not None and getattr(prev, "shape", None) == arr.shape:
+            try:
+                dx, dy = _egomotion(prev, arr)
+                s = _global_scale(prev, arr)
+                h, w = g.shape
+                self._frames = [self._warp(f, dx, dy, s, h / 2.0, w / 2.0) for f in self._frames]
+            except Exception:
+                pass
+        self._frames.append(g)
+        self._frames = self._frames[-self.activity_window:]
+
+    def _track_object(self, frame):
+        """Active FOVEATION (biology) → (object_id, is_new). The gaze lands on the most INTERESTING point —
+        the saccade `priority_map` (contrast ⊕ colour ⊕ motion ⊕ centre-bias), so the focus tends centre but
+        goes where it's salient; a click is a brief saccade override («посмотри сюда»). The FOVEA is a ROUND
+        high-acuity patch there, and ONLY it enters the wave — the periphery is suppressed (the input IS the
+        aperture, no extra denoise). Tracked as a riding attractor. Other movers are SEEN (peripheral
+        outlines `_last_masks`), drawn dim, not the focus. Blank fovea → (None, False)."""
+        from process.saccade import priority_map
+        arr = np.asarray(frame, dtype=float)
+        g = arr.mean(2) if arr.ndim == 3 else arr
+        H, W = g.shape
+        click, age = getattr(self, "_focus_point", None), int(getattr(self, "_focus_age", 0))
+        if click is not None and age > 0:               # a click saccade holds the gaze for a few frames
+            gx, gy = click
+            self._focus_age = age - 1
+        else:
+            try:
+                prio = priority_map(arr, self._frames[-2] if len(self._frames) >= 2 else None)
+                pg = getattr(self, "_gaze", None)
+                if pg is not None:                       # smooth PURSUIT — bias toward the last gaze so the
+                    yy2, xx2 = np.mgrid[0:H, 0:W]        # eye FOLLOWS the object frame-to-frame (слежение),
+                    pursuit = np.exp(-(((yy2 - pg[1] * H) / (0.22 * H)) ** 2  # not re-saccading every tick; a
+                                       + ((xx2 - pg[0] * W) / (0.22 * W)) ** 2))  # strongly-salient FAR point
+                    prio = prio * (0.45 + 0.55 * pursuit)   # still wins (a saccade) past the pursuit floor
+                py, px = np.unravel_index(int(np.argmax(prio)), prio.shape)
+                gx, gy = px / W, py / H                  # the most INTERESTING point (salient ⊕ centre ⊕ pursuit)
+            except Exception:
+                gx, gy = 0.5, 0.5
+        self._gaze = (gx, gy)                            # remember the gaze for next frame's pursuit
+        rad = max(6, int(0.30 * min(H, W)))             # round fovea — central high-acuity zone (circular)
+        cx, cy = int(gx * W), int(gy * H)
+        yy, xx = np.mgrid[0:H, 0:W]
+        fov = ((xx - cx) ** 2 + (yy - cy) ** 2) <= rad ** 2
+        self._last_fovea = {"cx": round(gx, 3), "cy": round(gy, 3), "r": round(rad / min(H, W), 3)}
+        depth = getattr(self, "_depth_map", None)       # stereo disparity plugs in here (~2 weeks); None today
+        self._last_masks = _segment_objects(self._frames, depth)   # depth-first objects (motion+continuation now)
+        self._last_mask = fov                           # the foveal region (parts cluster within it)
+        ys, xs = np.where(fov)
+        y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
+        c = self._retina.encode_local((g * fov)[y0:y1, x0:x1], grid=16)   # round foveal patch → wave (periphery
+        #                                          off); grid 16 (not 6) — a sharper recall («о чём думает» was too blurry)
+        feat = np.concatenate([c.real, c.imag]) if np.any(np.abs(c) > 1e-9) else None
+        self._last_feat = feat                          # the CURRENT foveal wave — the recall reconstructs THIS
+        #                                                 (sharp, one view) not the riding-averaged proto (mush)
+        self._last_frame_arr = arr
+        if feat is None:
+            self._last_object_id = None
+            return None, False
+        rgb = arr if arr.ndim == 3 else np.stack([arr] * 3, axis=-1)
+        sq = (rgb * fov[..., None])[y0:y1, x0:x1]
+        try:
+            from PIL import Image as _Im
+            thumb = np.asarray(_Im.fromarray(np.clip(sq, 0, 255).astype("uint8")).resize((44, 44), _Im.BILINEAR), "uint8")
+        except Exception:
+            thumb = None
+        oid, new, _ov = self._tracker.observe(feat, thumb=thumb, t=len(self._frames))
+        self._last_object_id = oid
+        return oid, new
+
+    def name_object(self, word: str) -> bool:
+        """Ground a word to the CURRENTLY tracked object's wave feature (its riding belief prototype) —
+        teaching by show-and-tell («это человек»). Recognition then names the object by phase resonance,
+        no DINOv2. Called from the chat hook when the user names what's on screen."""
+        oid = self._last_object_id
+        proto = self._tracker._protos.get(oid) if oid is not None else None
+        if proto is None or not str(word or "").strip():
+            return False
+        self._concepts.learn(proto, str(word).strip())
+        return True
+
+    def _object_label(self, oid):
+        """The class the wave recognises this object as («человек»), or None → UI shows «объект #N»."""
+        proto = self._tracker._protos.get(oid)
+        if proto is None:
+            return None
+        try:
+            word, _s = self._concepts.recognize(proto)
+            return word
+        except Exception:
+            return None
+
+    def hierarchy(self):
+        """The perceptual CONTAINER tree the substrate holds now (Igor's «вот контейнер, вот что
+        внутри»): scene (container) > tracked objects (centre/periphery of the scene) > parts
+        (centre-core / periphery-detail by role_topology). Recursive nesting; `role_class` reused per
+        level — no new mechanism, just a visual co-occ fed in. {kind, role, children} — the shape a UI
+        renders directly (the live form of the perception-hierarchy widget)."""
+        objects = []
+        mask, frame, oid = self._last_mask, self._last_frame_arr, self._last_object_id
+        if mask is not None and frame is not None and oid is not None:
+            parts, pids = _object_parts(frame, mask)
+            roles = _part_roles(parts, pids)
+            part_nodes = [{"kind": "part", "id": int(p), "role": roles[p][0],
+                           "star": round(roles[p][1], 2)} for p in pids]
+            objects.append({"kind": "object", "id": int(oid), "role": "centre", "tracked": True,
+                            "label": self._object_label(oid),   # the recognised class, or None
+                            "n_parts": len(part_nodes), "children": part_nodes})
+        return {"kind": "scene", "role": "container",
+                "n_objects": self._tracker.n_objects, "children": objects}
+
+    def feed_frame(self, frame) -> dict:
+        """One stream tick — perceive a frame (saccade + recognise + loop), then judge it against the
+        TEMPORAL prediction. The cross-frame followed_by lives HERE, not in feed_image: предсказали
+        следующий фокус → увидели → ошибка. A focus the wave didn't expect (cut, cyclist) spikes
+        prediction error and an NE jolt, so the loud new thing steals focus. Returns the per-frame
+        trace {scene, focus, prediction_error}."""
+        arr = np.asarray(frame)
+        self._push_frame(arr)             # accrue the egomotion-compensated window (segmentation input)
+        # path integration — egomotion between frames shifts the grid, so a static object keeps its
+        # WORLD position as I move (the world slides opposite my motion). Phase-correlation flow.
+        looming = 0
+        prev = getattr(self, "_prev_frame", None)
+        if prev is not None and getattr(prev, "shape", None) == arr.shape:
+            try:
+                dx, dy = _egomotion(prev, arr)
+                h, w = arr.shape[:2]
+                self.rt._spatial.shift(np.array([dx / w, dy / h]))
+            except Exception:
+                pass
+            # looming — radial expansion (something flying AT me) → innate magno startle BEFORE I
+            # name it. The threat detector: a fast approach jolts NE on top of motion/surprise.
+            try:
+                looming = _looming(prev, arr)
+                if looming >= self.looming_threshold:       # approaching fast enough → startle
+                    self.rt._appraise_and_apply(0.7)        # looming startle (NE jolt, угроза)
+            except Exception:
+                pass
+        self._prev_frame = arr
+        # OBJECT — segment the moving thing (temporal-activity over the compensated window) and TRACK
+        # it as a riding attractor: a tracked object continues as ITSELF through any turn (continuity,
+        # not class-recognition), a genuinely NEW object entering the scene is salient → orienting NE.
+        # Replaces the disproven innate _face_score (11-probe negative — low-level face detection is
+        # pareidolia on a real background; identity is carried by tracking, not invariant recognition).
+        object_id, object_new = None, False
+        try:
+            object_id, object_new = self._track_object(arr)
+            if object_new and object_id is not None and object_id > 0:   # a new object (not the first seen)
+                self.rt._appraise_and_apply(0.4)        # something new entered the scene → orienting NE jolt
+        except Exception:
+            pass
+        res = self.rt.feed_visual_field(frame, n_fixations=self.n_fixations)
+        scene = res.get("scene", [])
+        expected, _ = (self.rt.vision_concepts.next_after(self._prev_parvo)
+                       if self._prev_parvo else (None, 0.0))      # what I expect to see next
+        focus = self._focus(res.get("fixations", []), expected)   # MAGNO — loudest wave (recognition + PE boost)
+        # PARVO integration window — узнавание накапливается за окно (~200ms), осознание устойчиво и
+        # ОТСТАЁТ от магно (startle до осознания). Short window = fast/jittery, long = stable/deep.
+        self._window.append(focus)
+        self._window = self._window[-self.parvo_window:]
+        voted = [w for w in self._window if w]
+        parvo = max(set(voted), key=voted.count) if voted else None
+        # MAGNO startle — the fast focus diverged from the slow parvo awareness («вижу новое, ещё не
+        # осознал»): the short window reacts before the long one catches up.
+        magno_startle = 1.0 if (focus and parvo and focus != parvo) else 0.0
+        # TEMPORAL followed_by + generative prediction error on the STABLE parvo awareness (not the
+        # jittery per-frame focus) — a deliberate transition surprises, a one-frame slip doesn't.
+        prediction_error = 0.0
+        if self._prev_parvo and parvo and self._prev_parvo != parvo:
+            expected, _ = self.rt.vision_concepts.next_after(self._prev_parvo)
+            self.rt.vision_concepts.learn_transition(self._prev_parvo, parvo)
+            if expected and expected != parvo:
+                prediction_error = 1.0
+                try:
+                    self.rt._appraise_and_apply(0.6)        # generative prediction error → NE jolt
+                except Exception:
+                    pass
+        self._prev_parvo = parvo or self._prev_parvo
+        return {"scene": scene, "focus": focus, "parvo": parvo,
+                "magno_startle": magno_startle, "prediction_error": prediction_error,
+                "looming": round(float(looming), 2),
+                "object_id": object_id, "object_new": bool(object_new),
+                "n_objects": self._tracker.n_objects,
+                "fixations": res.get("fixations", [])}
+
+    def feed(self, frames: Iterable) -> list:
+        """Run the whole stream; returns the per-frame trace (focus, prediction_error). The
+        substrate LIVES the video — узнаёт знакомое, прогноз сходится на предсказуемом, рвётся и
+        смещает фокус на неожиданном. The trace is what a demo plots (PE + focus over time)."""
+        return [{"t": i, **self.feed_frame(fr)} for i, fr in enumerate(frames)]

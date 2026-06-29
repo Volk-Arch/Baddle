@@ -155,9 +155,7 @@ def collect(
 
     # 3. Graph nodes — autonomic outputs (scout / pump / collapse /
     # REM / idea). Walk active graph; skip deleted / archived.
-    for node in rt.graph.nodes:
-        if node.scope != "graph":
-            continue
+    for node in rt.graph.committed_nodes():
         label = EMISSION_GRAPH_TYPES.get(node.type)
         if label is None:
             continue

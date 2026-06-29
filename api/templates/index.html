@@ -475,11 +475,55 @@
               </div>
             </span>
             <input id="chat-input" type="text" placeholder="скажи что-нибудь — substrate слушает" autofocus>
+            <button type="button" id="vision-toggle" class="icon-btn" title="Глаз субстрата — камера, отделение объекта движением, иерархия восприятия">
+              <span class="vision-icon">👁</span>
+            </button>
             <button type="button" id="talk-toggle" class="icon-btn talk-btn" title="Говорить голосом — нажми и держи, скажи фразу, отпусти (vosk распознаёт слова)">
               <span id="talk-icon" class="talk-icon">🗣</span>
             </button>
             <button type="submit">→</button>
           </form>
+          <div id="vision-modal" hidden style="position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;backdrop-filter:blur(2px);">
+            <div style="background:#15161a;border:1px solid #2c2e36;border-radius:14px;width:760px;max-width:94vw;box-shadow:0 24px 70px rgba(0,0,0,.55);overflow:hidden;">
+              <div style="display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid #2c2e36;">
+                <span style="font-weight:500;font-size:15px;color:#e8e8ea;">👁 Зрение субстрата</span>
+                <button id="vision-close" type="button" style="background:none;border:none;color:#9a9aa2;font-size:18px;cursor:pointer;line-height:1;">✕</button>
+              </div>
+              <div style="display:flex;gap:14px;padding:16px 18px 0;">
+                <div style="flex:1 1 0;min-width:0;">
+                  <div style="font-size:11px;color:#6f6f78;margin-bottom:8px;text-transform:uppercase;letter-spacing:.05em;">что видит</div>
+                  <div style="position:relative;width:100%;aspect-ratio:16/9;border-radius:10px;overflow:hidden;background:#0a0a0c;border:1px solid #23242b;">
+                    <canvas id="cam-preview" width="384" height="216" style="display:block;width:100%;height:100%;"></canvas>
+                  </div>
+                </div>
+                <div style="flex:1 1 0;min-width:0;">
+                  <div style="font-size:11px;color:#6f6f78;margin-bottom:8px;text-transform:uppercase;letter-spacing:.05em;">о чём думает</div>
+                  <div id="cam-recall" style="position:relative;width:100%;aspect-ratio:16/9;border-radius:10px;overflow:hidden;background:#0a0a0c;border:1px solid #23242b;display:flex;align-items:center;justify-content:center;">
+                    <span style="font-size:12px;color:#5a5a62;">пока пусто</span>
+                  </div>
+                </div>
+              </div>
+              <div style="display:flex;gap:14px;padding:11px 18px 4px;align-items:flex-start;">
+                <div style="flex:1 1 0;min-width:0;">
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                    <button id="cam-toggle" type="button" style="background:#222530;border:1px solid #34384a;color:#dfe2ea;border-radius:8px;padding:6px 12px;font-size:13px;cursor:pointer;">включить камеру</button>
+                    <button id="video-file-btn" type="button" style="background:#1c1f28;border:1px solid #34384a;color:#aeb4c2;border-radius:8px;padding:6px 12px;font-size:13px;cursor:pointer;">показать видео</button>
+                  </div>
+                  <div id="cam-status" style="font-size:12px;color:#8a8a92;margin-top:8px;">выключена</div>
+                  <input id="video-file-input" type="file" accept="video/*" hidden>
+                </div>
+                <div id="cam-recall-meta" style="flex:1 1 0;min-width:0;">
+                  <span style="font-size:12px;color:#5a5a62;">субстрат запомнит, что увидит</span>
+                </div>
+              </div>
+              <div style="padding:12px 18px;border-top:1px solid #2c2e36;margin-top:8px;">
+                <div style="font-size:11px;color:#6f6f78;text-transform:uppercase;letter-spacing:.05em;margin-bottom:9px;">иерархия восприятия</div>
+                <div id="cam-hierarchy" style="font-size:13px;color:#d8d8dc;line-height:1.55;min-height:80px;">наведи камеру на движущийся объект — субстрат отделит его и разложит на части</div>
+              </div>
+              <video id="cam-video" autoplay playsinline muted hidden></video>
+              <canvas id="cam-capture" hidden></canvas>
+            </div>
+          </div>
           <!-- Тоновые чипы печати (тема складывается / почерк / синхрон) переехали
                в шапку героя (Igor: «перенести наверх») — см. .hero-substrate. -->
           <!-- Auto-detection banner — appears когда /api/intent matches a mode -->
@@ -994,18 +1038,14 @@
       <details class="metrics-theme" open>
         <summary class="metrics-theme-title">⏱ Время <span class="muted">куда движется — динамика во времени</span></summary>
       <div class="metrics-section">
-        <h2 class="metrics-section-title">Free energy &amp; sync <span class="muted">F · PE trajectory · balance</span></h2>
+        <h2 class="metrics-section-title">Free energy &amp; sync <span class="muted">F · balance</span></h2>
         <div class="panel-grid">
           <section id="sync-error-panel" class="full-width">
-            <h2>Sync error <span class="muted">F (free energy) · PE trajectory · balance</span></h2>
+            <h2>Sync error <span class="muted">F (free energy) · balance</span></h2>
             <div class="metric-row">
               <div class="metric-tile">
                 <div class="metric-label">F</div>
                 <div class="metric-value" id="sync-F">—</div>
-              </div>
-              <div class="metric-tile">
-                <div class="metric-label">PE mean</div>
-                <div class="metric-value" id="sync-pe-mean">—</div>
               </div>
               <div class="metric-tile">
                 <div class="metric-label">Balance</div>
@@ -1029,28 +1069,8 @@
                  xmlns="http://www.w3.org/2000/svg">
               <polyline id="F-trend-line" fill="none" stroke="#22d3ee" stroke-width="1.2"/>
             </svg>
-            <svg id="sync-pe-spark" viewBox="0 0 400 44" preserveAspectRatio="none"
-                 xmlns="http://www.w3.org/2000/svg">
-              <polyline id="sync-pe-line" fill="none" stroke="#fbbf24" stroke-width="1.2"/>
-            </svg>
-            <div class="ema-row">
-              <div class="metric-tile">
-                <div class="metric-label">PE EMA fast (α=0.1)</div>
-                <div class="metric-value" id="sync-pe-fast">—</div>
-              </div>
-              <div class="metric-tile">
-                <div class="metric-label">PE EMA slow (α=0.01)</div>
-                <div class="metric-value" id="sync-pe-slow">—</div>
-              </div>
-              <div class="metric-tile">
-                <div class="metric-label">Δ (fast - slow)</div>
-                <div class="metric-value" id="sync-pe-delta">—</div>
-                <div class="metric-sub muted" id="sync-pe-delta-hint">— = ровно</div>
-              </div>
-            </div>
             <div class="legend">
               <span class="legend-item"><span class="dot" style="background:#22d3ee"></span>F trend</span>
-              <span class="legend-item"><span class="dot" style="background:#fbbf24"></span>PE recent</span>
             </div>
           </section>
 
@@ -1086,7 +1106,7 @@
       </div>
 
       <div class="metrics-section">
-        <h2 class="metrics-section-title">Substrate state <span class="muted">chem profile · posteriors · pentagon</span></h2>
+        <h2 class="metrics-section-title">Substrate state <span class="muted">chem profile · posteriors · identity</span></h2>
         <div class="panel-grid">
           <section id="chem-panel">
             <h2>Chem axes</h2>
@@ -1096,6 +1116,22 @@
           <section id="aux-panel">
             <h2>Aux + posteriors</h2>
             <div id="aux-bars"></div>
+          </section>
+
+          <section id="identity-panel" class="full-width">
+            <h2>Идентичность <span class="muted">мир-модель + подпись self — растут с прожитым</span></h2>
+            <div class="metric-row">
+              <div class="metric-tile">
+                <div class="metric-label">Мир-модель</div>
+                <div class="metric-value" id="substrate-beliefs">—</div>
+                <div class="metric-sub muted">узлов причинности (belief_core)</div>
+              </div>
+              <div class="metric-tile">
+                <div class="metric-label">Self-signature</div>
+                <div class="metric-value" id="substrate-self-sig" style="font-size:14px">—</div>
+                <div class="metric-sub muted">4D подпись идентичности (аффект-фаза)</div>
+              </div>
+            </div>
           </section>
         </div>
       </div>
@@ -1129,54 +1165,21 @@
       </div>
 
       <div class="metrics-section">
-        <h2 class="metrics-section-title">Substrate предсказывает <span class="muted">3 петли активного вывода — diaog · task · self · → NE → hub-волна</span></h2>
+        <h2 class="metrics-section-title">Substrate предсказывает <span class="muted">диалог · задача · проспектива → NE → hub-волна</span></h2>
         <div class="panel-grid">
           <section id="prediction-loop-panel" class="full-width">
             <h2>Prediction loop <span class="muted">когда subst не угадал — NE bumps, hub рассыпает старый паттерн</span></h2>
             <div class="metric-row">
               <div class="metric-tile">
-                <div class="metric-label">NE (chem[2])</div>
-                <div class="metric-value" id="pl-ne">—</div>
-                <div class="metric-sub muted">baseline 0.5; excess → hub</div>
-              </div>
-              <div class="metric-tile">
                 <div class="metric-label">Hub amplitude</div>
                 <div class="metric-value" id="pl-hub-amp">—</div>
                 <div class="metric-sub muted" id="pl-hub-state">silent</div>
-              </div>
-              <div class="metric-tile">
-                <div class="metric-label">Self-RPE (spike)</div>
-                <div class="metric-value" id="pl-self-rpe">—</div>
-                <div class="metric-sub muted" id="pl-self-threshold">—</div>
-              </div>
-              <div class="metric-tile">
-                <div class="metric-label">Self-trend (drift)</div>
-                <div class="metric-value" id="pl-self-rpe-multi">—</div>
-                <div class="metric-sub muted" id="pl-self-multi-threshold">—</div>
-              </div>
-            </div>
-            <div class="metric-row">
-              <div class="cognition-channel" style="flex:1">
-                <div class="cognition-label">NE excess <span class="muted" id="pl-ne-excess">—</span></div>
-                <div class="cognition-bar"><div class="cognition-fill" id="pl-ne-bar" style="background:#fbbf24;width:0%"></div></div>
               </div>
             </div>
             <div class="metric-row">
               <div style="flex:1">
                 <div class="metric-label">Last trigger <span class="muted" id="pl-trigger-source">—</span></div>
                 <div class="metric-sub muted" id="pl-trigger-meta">пока никто не предсказывал мимо</div>
-              </div>
-            </div>
-            <div class="metric-row">
-              <div class="metric-tile">
-                <div class="metric-label">Composition (novelty)</div>
-                <div class="metric-value" id="pl-novelty">—</div>
-                <div class="metric-sub muted">last chain — sources stitched</div>
-              </div>
-              <div class="metric-tile">
-                <div class="metric-label">Silence ratio</div>
-                <div class="metric-value" id="pl-silence">—</div>
-                <div class="metric-sub muted" id="pl-silence-meta">tracks maturity</div>
               </div>
             </div>
           </section>

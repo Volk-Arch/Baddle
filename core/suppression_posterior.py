@@ -178,6 +178,24 @@ class SuppressionPosterior:
 
     # ── Core operations ────────────────────────────────────────────────
 
+    def _gaussians(self, query: float):
+        """`(diffs, gaussian_k)` of the kernel bank at `query`, or `(None, None)`
+        if the bank is empty / width degenerate. The ONE place the Gaussian is
+        evaluated — `project` (Σ w·g) and `inhibition_gradient` (Σ w·g·−Δ/w²) both
+        read it, so the kernel maths lives here once instead of three times.
+        """
+        if self.kernel_centres.size == 0:
+            return None, None
+        # gaussian(q; c, w) = (1 / (w·√(2π))) · exp(-(q-c)² / (2·w²)). The
+        # normalisation cancels for relative comparisons; kept for absolute
+        # interpretability.
+        w = float(self.kernel_width)
+        if w <= 0:
+            return None, None
+        diffs = float(query) - self.kernel_centres
+        norm = 1.0 / (w * math.sqrt(2.0 * math.pi))
+        return diffs, norm * np.exp(-0.5 * (diffs / w) ** 2)
+
     def project(self, query: float) -> float:
         """Suppression strength at `query` — Σ weight_k · gaussian(q; c_k, w).
 
@@ -185,18 +203,27 @@ class SuppressionPosterior:
         terms: `i(query)` — the suppression force что substrate's posterior
         applies at `query`.
         """
-        if self.kernel_centres.size == 0:
+        _diffs, gaussians = self._gaussians(query)
+        if gaussians is None:
             return 0.0
-        # gaussian(q; c, w) = (1 / (w·√(2π))) · exp(-(q-c)² / (2·w²))
-        # Normalisation constant cancels for relative comparisons; keep
-        # for absolute interpretability.
-        w = float(self.kernel_width)
-        if w <= 0:
-            return 0.0
-        diffs = float(query) - self.kernel_centres
-        norm = 1.0 / (w * math.sqrt(2.0 * math.pi))
-        gaussians = norm * np.exp(-0.5 * (diffs / w) ** 2)
         return float(np.dot(self.kernel_weights, gaussians))
+
+    def inhibition_gradient(self, u: float) -> float:
+        """`∂i/∂u` of the kernel bank — Σ weight_k · gaussian(u; c_k, w)·−(u−c_k)/w².
+
+        The Langevin SDE in `diffusion_dynamics.denoising_step` applies `−∂i/∂u`,
+        so the correction pushes `u` AWAY from kernel centres — anti-attractor by
+        construction; `phase_space.gradient_5d` reads the same drift. 0.0 on an
+        empty / degenerate bank. (Folded onto the data class from the twin free
+        functions `_inhibition_gradient` / `_grad_inhibition` — both callers now
+        reuse it from the posterior they already hold, so the copy once «inlined
+        to avoid a circular import» is no longer needed.)
+        """
+        diffs, gaussians = self._gaussians(u)
+        if gaussians is None:
+            return 0.0
+        w = float(self.kernel_width)
+        return -float(np.dot(self.kernel_weights, gaussians * diffs / (w * w)))
 
     def update(
         self,

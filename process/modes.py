@@ -1,4 +1,4 @@
-"""V1-port: 14 thinking-mode recipes ported к V2 hybrid_think.
+"""V1-port: 11 thinking-mode recipes ported к V2 hybrid_think (14 V1 modes − 3 skipped below).
 
 V1 had separate `execute_mode_*` functions с per-mode LLM workflows. V2's
 cognitive_engine.hybrid_think is a single convergence orchestrator —

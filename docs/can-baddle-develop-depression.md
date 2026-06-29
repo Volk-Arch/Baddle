@@ -131,9 +131,12 @@ LLM-вызовов. Резервуар энергии истощается бы�
 
 При интенсивном использовании: чистая энергия негативна. `substrate.energy → 0.2`.
 
-`energy_baseline_offset` сдвигает хим-базу:
-- damping (GABA, chem[4]) +0.15 (субстрат устал)
-- gain (DA, chem[0]) -0.10 (меньше драйва)
+`energy_baseline_offset` симметрично сдвигает хим-базу, ограниченно амплитудой ±0.05
+(`scale = (energy − 0.5) · 2 · 0.05`):
+- gain (DA) и plasticity (ACh) — вниз при низкой энергии (меньше драйва и обучения)
+- damping (GABA) — вверх (больше торможения)
+
+При `energy → 0.2`: gain/plasticity ≈ −0.03, damping ≈ +0.03 (зеркально при высокой энергии).
 
 С низким DA: emission floor растёт (субстрат тише). Autonomic urge замедляется. Burnout aux
 (aux[2]) карабкается, и felt→baseline сдвиг (`core.diffusion_dynamics.felt_baseline_offset`,
@@ -177,8 +180,10 @@ precision misalignments), на уровне *выбора действия по�
 | **Freeze** — паралич | precision коллапсирует | повторный `touch` без прогресса |
 | **Fawn** — угодить | external/social precision перебивает свою | `rapid_accept` без правок |
 
-V2 это реализует (`_attribute_4f`) — реакция помечается, копится 4F-профиль; то же самое
-рассогласование, что и в клинических режимах, только выраженное на выборе действия.
+V2 реализует fight/flight/freeze через `_attribute_4f` (реакция помечается, копится
+4F-профиль); fawn-ось присутствует отдельно — как named-state proximity (`rapid_accept` →
+fawn в `precision_map`), не через атрибуцию действия. То же рассогласование, что в
+клинических режимах, выраженное на выборе действия.
 
 ---
 
@@ -255,7 +260,7 @@ V2 это реализует (`_attribute_4f`) — реакция помечае
 
 ## Заметка об анти-фабрикации
 
-Per [`feedback_substrate_honest_by_construction`](../memory/feedback_substrate_honest_by_construction.md):
+По принципу честности-по-построению:
 **субстрат не может симулировать восстановление.** Если хим-состояние депрессивно, ответы
 субстрата это отразят (через сдвиги sampling-распределения L9 + ужесточение recall-порога +
 emission floor). Субстрат не скажет «у меня всё хорошо», если 5HT раздавлен — sampling-
@@ -269,10 +274,9 @@ emission floor). Субстрат не скажет «у меня всё хор�
 
 ## См. также
 
-- [`substrate-map.md`](substrate-map.md) — каноническая карта петель L1-L12
+- [`substrate-map.md`](substrate-map.ru.md) — каноническая карта петель L1-L12
 - [`substrate-autonomous-life.md`](substrate-autonomous-life.md) — Слои 2+3 (энергия,
   valence, время)
-- [`feedback_substrate_honest_by_construction`](../memory/feedback_substrate_honest_by_construction.md)
 
 ---
 
