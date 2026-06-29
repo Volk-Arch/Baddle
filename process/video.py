@@ -353,8 +353,11 @@ class VideoStream:
         self._last_mask = fov                           # the foveal region (parts cluster within it)
         ys, xs = np.where(fov)
         y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
-        c = self._retina.encode_local((g * fov)[y0:y1, x0:x1])   # round foveal patch → wave (periphery off)
+        c = self._retina.encode_local((g * fov)[y0:y1, x0:x1], grid=16)   # round foveal patch → wave (periphery
+        #                                          off); grid 16 (not 6) — a sharper recall («о чём думает» was too blurry)
         feat = np.concatenate([c.real, c.imag]) if np.any(np.abs(c) > 1e-9) else None
+        self._last_feat = feat                          # the CURRENT foveal wave — the recall reconstructs THIS
+        #                                                 (sharp, one view) not the riding-averaged proto (mush)
         self._last_frame_arr = arr
         if feat is None:
             self._last_object_id = None

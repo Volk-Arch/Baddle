@@ -357,10 +357,11 @@ class SensorsMixin:
                 protos = getattr(tk, "_protos", {})
                 for oid, th in list(getattr(tk, "_thumbs", {}).items())[-6:]:
                     entry = {"id": int(oid), "in_view": bool(oid == cur), "img": _png(th)}
-                    proto = protos.get(oid)
-                    if retina is not None and proto is not None and oid == cur:   # recon the SHOWN one only
-                        recon = retina.reconstruct_silhouette(proto)   # held wave image — achromatic structure,
-                        if recon is not None:                          # FULL (not masked — a cut-out reads worse)
+                    feat_now = getattr(vs, "_last_feat", None) if oid == cur else None
+                    src = feat_now if feat_now is not None else protos.get(oid)   # CURRENT foveal wave (sharp)
+                    if retina is not None and src is not None and oid == cur:   # recon the SHOWN one only;
+                        recon = retina.reconstruct_silhouette(src)     # reconstruct THIS view, not the riding-
+                        if recon is not None:                          # averaged proto (which mushed «о чём думает»)
                             rh, rw = recon.shape                       # tint with a COARSE colour from the thumb
                             col = _np.asarray(_PImg.fromarray(th).resize((8, 8))     # — colour memory is vague, so
                                               .resize((rw, rh), _PImg.BILINEAR), dtype="float64")  # blur it down
