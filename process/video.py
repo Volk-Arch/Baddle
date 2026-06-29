@@ -1,0 +1,64 @@
+"""VideoStream — vision as a continuous predictive STREAM, not discrete frames.
+
+`feed_image` sees ONE frame. Real vision is a flow: предсказали → кадр → сравнили с ожиданием →
+ошибка предсказания → скорректировали прогноз (active inference во времени, Фристон). VideoStream
+drives that loop over a frame sequence — the way `process/radio` feeds audio: each frame goes
+through `feed_visual_field` (saccade + recognise + close the loop + followed_by), the substrate
+predicts the next view, so an UNexpected frame (a scene cut, a cyclist from a corner) spikes
+prediction error → the loudest concept steals FOCUS. Reuses feed_visual_field per frame — the
+stream only sequences time, no new recogniser.
+
+Probe-first (`spatial_probe`, continuous-vision probe): predictable stream → prediction error 0,
+the unexpected transition → spike; navigation/space already reuse belief_core + grid. The
+integration WINDOW (how many frames fold into one judgement) is the magno/parvo tempo: short =
+fast reaction to small motion, long = accumulate non-urgent change, deeper (Igor: 50ms cat /
+200-300ms human — a window, NOT compute latency).
+"""
+from __future__ import annotations
+
+from typing import Iterable, Optional
+
+
+class VideoStream:
+    """Drive the predictive vision loop over a frame sequence; report focus + prediction error."""
+
+    def __init__(self, runtime, n_fixations: int = 4):
+        self.rt = runtime
+        self.n_fixations = int(n_fixations)
+        self._prev_focus: Optional[str] = None
+
+    def _focus(self, scene: list) -> Optional[str]:
+        """FOCUS = the loudest concept — what occupies the «inner space of thought». Here the
+        dominant object across the saccade fixations; prediction error / looming will raise a
+        concept's amplitude so it steals focus (the cyclist over the friend)."""
+        return max(set(scene), key=scene.count) if scene else None
+
+    def feed_frame(self, frame) -> dict:
+        """One stream tick — perceive a frame (saccade + recognise + loop), then judge it against the
+        TEMPORAL prediction. The cross-frame followed_by lives HERE, not in feed_image: предсказали
+        следующий фокус → увидели → ошибка. A focus the wave didn't expect (cut, cyclist) spikes
+        prediction error and an NE jolt, so the loud new thing steals focus. Returns the per-frame
+        trace {scene, focus, prediction_error}."""
+        res = self.rt.feed_visual_field(frame, n_fixations=self.n_fixations)
+        scene = res.get("scene", [])
+        focus = self._focus(scene)
+        prediction_error = 0.0
+        if self._prev_focus and focus and self._prev_focus != focus:
+            expected, _ = self.rt.vision_concepts.next_after(self._prev_focus)   # what the wave drew
+            self.rt.vision_concepts.learn_transition(self._prev_focus, focus)    # learn the TEMPORAL edge
+            if expected and expected != focus:                                  # the wave didn't predict it
+                prediction_error = 1.0
+                try:
+                    self.rt._appraise_and_apply(0.6)        # generative prediction error → NE jolt
+                except Exception:
+                    pass
+        self._prev_focus = focus or self._prev_focus
+        return {"scene": scene, "focus": focus,
+                "prediction_error": prediction_error,
+                "fixations": res.get("fixations", [])}
+
+    def feed(self, frames: Iterable) -> list:
+        """Run the whole stream; returns the per-frame trace (focus, prediction_error). The
+        substrate LIVES the video — узнаёт знакомое, прогноз сходится на предсказуемом, рвётся и
+        смещает фокус на неожиданном. The trace is what a demo plots (PE + focus over time)."""
+        return [{"t": i, **self.feed_frame(fr)} for i, fr in enumerate(frames)]

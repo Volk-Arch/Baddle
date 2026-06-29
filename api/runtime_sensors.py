@@ -231,21 +231,12 @@ class SensorsMixin:
                     self._set_cortical_input_slot(*self.CORTICAL_SEMANTIC_SLOTS, sem)
             except Exception:
                 pass
-        # Active inference on the WAVE — generative next-VIEW prediction (not the prev frame). The
-        # recognised concept is a belief_core node, so followed_by between successive views is a
-        # plant_edge, and «what do I expect next» is a causal проход. An UNEXPECTED transition (cat →
-        # suddenly dog) the wave didn't predict reads as causal surprise → a jolt, on top of motion.
-        prev_seen = getattr(self, "_prev_seen_concept", None)
-        if seen_concept:
-            try:
-                if prev_seen and prev_seen != seen_concept:
-                    expected, _ = self.vision_concepts.next_after(prev_seen)   # what the wave drew
-                    self.vision_concepts.learn_transition(prev_seen, seen_concept)  # learn the actual
-                    if expected and expected != seen_concept:
-                        self._appraise_and_apply(0.6)        # generative prediction error → NE jolt
-                self._prev_seen_concept = seen_concept
-            except Exception:
-                pass
+        # Causal followed_by between views is TEMPORAL (between FRAMES in a stream), NOT the saccade
+        # order WITHIN one frame — that order is spatial co-occ (feeds the grid), not time-causality.
+        # So feed_image does NOT plant followed_by here; the stream driver (process/video.VideoStream)
+        # plants the cross-frame transition and reads the generative prediction error, keeping
+        # time-causality clean of gaze order (otherwise a cut never surprises — the saccades already
+        # «saw» both concepts in one frame).
         self._visual_expectation = phases.copy()
         s0, s1 = self.CORTICAL_VISUAL_SLOTS
         return {"seen": True, "surprise": round(float(surprise), 3),
