@@ -123,6 +123,51 @@ def _temporal_activity(frames, thr_k: float = 0.3, min_frac: float = 0.008):
         return [m] if m.any() else []
 
 
+def _depth_segments(depth, n_levels: int = 6, min_frac: float = 0.01):
+    """STEREO seam (the ONE right path): an object = a connected region of COHERENT DEPTH. Depth binds
+    parts that look different or move differently (a truck's cab+bed share depth; a TURNING body stays
+    one depth — depth never splits rotation, where motion does) and is bounded by depth discontinuities.
+    Binocular disparity plugs in HERE (~2 weeks); until then `_segment_objects` falls back to motion.
+    Quantise depth into levels → connected components per level. Returns object masks (largest first)."""
+    d = np.asarray(depth, dtype=float)
+    if d.size == 0:
+        return []
+    lo, hi = np.percentile(d, 2), np.percentile(d, 98)
+    q = np.clip(((d - lo) / (hi - lo + 1e-9) * n_levels).astype(int), 0, n_levels - 1)
+    from scipy.ndimage import label
+    out, min_px = [], max(4, int(min_frac * d.size))
+    for lv in range(n_levels):
+        lbl, n = label(q == lv)
+        sizes = np.bincount(lbl.ravel()); sizes[0] = 0
+        out += [lbl == i for i in range(1, n + 1) if sizes[i] >= min_px]
+    return sorted(out, key=lambda m: -int(m.sum()))
+
+
+def _segment_objects(frames, depth=None):
+    """Objects from the scene — the ONE depth-first path, stereo-ready. `depth` (a disparity map) is the
+    SEAM: given it (stereo, soon), segment by depth coherence (`_depth_segments`) — the clean general
+    binder. Until stereo, depth is None → fall back to MOTION ⊕ GOOD-CONTINUATION (Igor #2): the moving
+    pixels, with gaps CLOSED so a body fragmented by uneven motion-variance re-connects into one (Gestalt
+    continuation), then connected components. The foveal RECOGNITION then names the bound object (Igor #1 —
+    learned up close binds it as a whole). Callers don't change when stereo fills `depth` — one seam."""
+    if depth is not None:
+        return _depth_segments(depth)
+    masks = _temporal_activity(frames)               # moving pixels (fragmented by uneven variance)
+    if not masks:
+        return []
+    union = masks[0].copy()
+    for m in masks[1:]:
+        union |= m
+    from scipy.ndimage import binary_closing, binary_fill_holes, label
+    bound = binary_fill_holes(binary_closing(union, iterations=4))   # close gaps → continuation re-binds
+    lbl, n = label(bound)
+    if n == 0:
+        return []
+    sizes = np.bincount(lbl.ravel()); sizes[0] = 0
+    min_px = max(4, int(0.008 * bound.size))
+    return sorted([lbl == i for i in range(1, n + 1) if sizes[i] >= min_px], key=lambda m: -int(m.sum()))
+
+
 def _object_parts(frame, mask, k: int = 5, min_px: int = 25):
     """Split a segmented object into PARTS by colour+position — colour is RIGHT here, WITHIN a part
     (skin, shirt, jacket are each ~uniform); it only failed at the object level (face≠shirt). The
@@ -349,7 +394,8 @@ class VideoStream:
         yy, xx = np.mgrid[0:H, 0:W]
         fov = ((xx - cx) ** 2 + (yy - cy) ** 2) <= rad ** 2
         self._last_fovea = {"cx": round(gx, 3), "cy": round(gy, 3), "r": round(rad / min(H, W), 3)}
-        self._last_masks = _temporal_activity(self._frames)   # peripheral movers — SEEN, drawn dim
+        depth = getattr(self, "_depth_map", None)       # stereo disparity plugs in here (~2 weeks); None today
+        self._last_masks = _segment_objects(self._frames, depth)   # depth-first objects (motion+continuation now)
         self._last_mask = fov                           # the foveal region (parts cluster within it)
         ys, xs = np.where(fov)
         y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
