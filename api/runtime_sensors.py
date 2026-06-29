@@ -350,28 +350,14 @@ class SensorsMixin:
                     entry = {"id": int(oid), "in_view": bool(oid == cur), "img": _png(th)}
                     proto = protos.get(oid)
                     if retina is not None and proto is not None and oid == cur:   # recon the SHOWN one only
-                        lm = getattr(vs, "_last_mask", None)           # silhouette shape ⊕ real proportions
-                        ar, mcrop = 1.0, None
-                        if lm is not None:
-                            yy, xx = _np.where(lm)
-                            if len(xx) > 4:
-                                y0, y1, x0, x1 = yy.min(), yy.max() + 1, xx.min(), xx.max() + 1
-                                ar = (x1 - x0) / (y1 - y0)             # keep the object's true proportions
-                                mcrop = lm[y0:y1, x0:x1]
-                        H = 84
-                        W = max(24, int(round(H * ar)))
-                        recon = retina.reconstruct_silhouette(proto, out_hw=(H, W))  # held wave — achromatic edges
-                        if recon is not None:
-                            col = _np.asarray(_PImg.fromarray(th).resize((8, 8))     # COARSE colour from thumb —
-                                              .resize((W, H), _PImg.BILINEAR), dtype="float64")  # colour memory vague
+                        recon = retina.reconstruct_silhouette(proto)   # held wave image — achromatic structure,
+                        if recon is not None:                          # FULL (not masked — a cut-out reads worse)
+                            rh, rw = recon.shape                       # tint with a COARSE colour from the thumb
+                            col = _np.asarray(_PImg.fromarray(th).resize((8, 8))     # — colour memory is vague, so
+                                              .resize((rw, rh), _PImg.BILINEAR), dtype="float64")  # blur it down
                             hue = col / (col.mean(2, keepdims=True) + 1e-6)          # unit-brightness colour
-                            rgb = _np.clip(hue * recon[..., None], 0, 255)           # structure × hue
-                            if mcrop is not None:                      # MASK to the silhouette → the образ floats
-                                a = _np.asarray(_PImg.fromarray((mcrop * 255).astype("uint8")).resize((W, H), _PImg.BILINEAR), dtype="float64")
-                            else:
-                                a = _np.full((H, W), 255.0)
-                            rgba = _np.dstack([rgb, a]).astype("uint8")
-                            entry["recon"] = _png(rgba)
+                            tint = _np.clip(hue * recon[..., None], 0, 255).astype("uint8")  # structure × hue
+                            entry["recon"] = _png(tint)
                     thumbs.append(entry)
             trace["memory_thumbs"] = thumbs
         except Exception:
