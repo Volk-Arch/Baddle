@@ -288,8 +288,15 @@ class SensorsMixin:
         scene = []
         for k, f in enumerate(fixations):
             res = self.feed_image(f["foveal"], label=(label if k == 0 else None))
-            if res.get("recognised"):
-                scene.append(res["recognised"])
+            concept = res.get("recognised")
+            if concept:
+                scene.append(concept)
+                # vision BUILDS the spatial map — the recognised object goes to its fixation
+                # position in the grid (position as phase), so «X справа от Y» reads from the field.
+                try:
+                    self._spatial.place(concept, f["pos"], arr.shape)
+                except Exception:
+                    pass
         return {"scene": scene, "n_fixations": len(fixations),
                 "fixations": [{"pos": f["pos"], "concept": f["concept"],
                                "score": round(f["score"], 3)} for f in fixations]}

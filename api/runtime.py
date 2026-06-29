@@ -572,6 +572,8 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         self.vision_concepts = VisionConcepts()   # learned shape attractors — vision grounding (no VLM)
         from adapters.visual_ventral import VentralVisualEncoder
         self._ventral_encoder = VentralVisualEncoder()   # ventral stream (DINOv2) — fine category, lazy/optional
+        from adapters.phase_grid import SpatialMap
+        self._spatial = SpatialMap()   # grid-cell scene map — position as phase, fed by saccade fixations
 
         # Global wave-only mode — when True, ALL LLM activity blocked:
         # chat path falls к _wave_walk (no LLM call), background autonomic
