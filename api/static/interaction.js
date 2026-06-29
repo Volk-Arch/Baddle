@@ -287,14 +287,21 @@ function drawPreview() {
       const cx = i % m.w, cy = (i / m.w) | 0;
       ctx.fillRect(cx * cw, cy * ch, cw + 0.6, ch + 0.6);
     }
-    ctx.fillStyle = '#46e08a';                               // bright edge cells = the contour
-    for (let i = 0; i < m.cells.length; i++) {
+    ctx.strokeStyle = '#46e08a';                             // THIN contour — stroke the boundary SEGMENTS
+    ctx.lineWidth = 2; ctx.lineCap = 'round'; ctx.lineJoin = 'round';  // between mask and empty/off-frame
+    ctx.beginPath();                                         // cells (off-frame counts as empty, so the
+    for (let i = 0; i < m.cells.length; i++) {               // silhouette CLOSES at the frame edge)
       if (!m.cells[i]) continue;
       const cx = i % m.w, cy = (i / m.w) | 0;
+      const x = cx * cw, y = cy * ch;
       const up = cy > 0 ? m.cells[i - m.w] : 0, dn = cy < m.h - 1 ? m.cells[i + m.w] : 0;
       const lf = cx > 0 ? m.cells[i - 1] : 0, rt = cx < m.w - 1 ? m.cells[i + 1] : 0;
-      if (!up || !dn || !lf || !rt) ctx.fillRect(cx * cw, cy * ch, cw + 0.6, ch + 0.6);
+      if (!up) { ctx.moveTo(x, y); ctx.lineTo(x + cw, y); }
+      if (!dn) { ctx.moveTo(x, y + ch); ctx.lineTo(x + cw, y + ch); }
+      if (!lf) { ctx.moveTo(x, y); ctx.lineTo(x, y + ch); }
+      if (!rt) { ctx.moveTo(x + cw, y); ctx.lineTo(x + cw, y + ch); }
     }
+    ctx.stroke();
   } else if (camState.bbox) {
     const [x, y, w, h] = camState.bbox;
     ctx.strokeStyle = '#46e08a'; ctx.lineWidth = 2;
