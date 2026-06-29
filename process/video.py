@@ -41,10 +41,15 @@ def _egomotion(a, b) -> "tuple[int, int]":
 class VideoStream:
     """Drive the predictive vision loop over a frame sequence; report focus + prediction error."""
 
-    def __init__(self, runtime, n_fixations: int = 4):
+    def __init__(self, runtime, n_fixations: int = 4, parvo_window: int = 5):
         self.rt = runtime
         self.n_fixations = int(n_fixations)
-        self._prev_focus: Optional[str] = None
+        # integration windows: magno = THIS frame (~50ms, fast reaction to motion), parvo узнавание
+        # accumulates over a window (~200ms @ ~40ms/frame) — awareness LAGS startle, stable to a
+        # single-frame slip (Igor: 50ms cat reaction / 200-300ms human depth — a window, not latency).
+        self.parvo_window = int(parvo_window)
+        self._window: list = []                  # recent foci — the parvo integration window
+        self._prev_parvo: Optional[str] = None
 
     def _focus(self, scene: list) -> Optional[str]:
         """FOCUS = the loudest concept — what occupies the «inner space of thought». Here the
@@ -72,20 +77,31 @@ class VideoStream:
         self._prev_frame = arr
         res = self.rt.feed_visual_field(frame, n_fixations=self.n_fixations)
         scene = res.get("scene", [])
-        focus = self._focus(scene)
+        focus = self._focus(scene)                  # MAGNO-level — this frame, fast
+        # PARVO integration window — узнавание накапливается за окно (~200ms), осознание устойчиво и
+        # ОТСТАЁТ от магно (startle до осознания). Short window = fast/jittery, long = stable/deep.
+        self._window.append(focus)
+        self._window = self._window[-self.parvo_window:]
+        voted = [w for w in self._window if w]
+        parvo = max(set(voted), key=voted.count) if voted else None
+        # MAGNO startle — the fast focus diverged from the slow parvo awareness («вижу новое, ещё не
+        # осознал»): the short window reacts before the long one catches up.
+        magno_startle = 1.0 if (focus and parvo and focus != parvo) else 0.0
+        # TEMPORAL followed_by + generative prediction error on the STABLE parvo awareness (not the
+        # jittery per-frame focus) — a deliberate transition surprises, a one-frame slip doesn't.
         prediction_error = 0.0
-        if self._prev_focus and focus and self._prev_focus != focus:
-            expected, _ = self.rt.vision_concepts.next_after(self._prev_focus)   # what the wave drew
-            self.rt.vision_concepts.learn_transition(self._prev_focus, focus)    # learn the TEMPORAL edge
-            if expected and expected != focus:                                  # the wave didn't predict it
+        if self._prev_parvo and parvo and self._prev_parvo != parvo:
+            expected, _ = self.rt.vision_concepts.next_after(self._prev_parvo)
+            self.rt.vision_concepts.learn_transition(self._prev_parvo, parvo)
+            if expected and expected != parvo:
                 prediction_error = 1.0
                 try:
                     self.rt._appraise_and_apply(0.6)        # generative prediction error → NE jolt
                 except Exception:
                     pass
-        self._prev_focus = focus or self._prev_focus
-        return {"scene": scene, "focus": focus,
-                "prediction_error": prediction_error,
+        self._prev_parvo = parvo or self._prev_parvo
+        return {"scene": scene, "focus": focus, "parvo": parvo,
+                "magno_startle": magno_startle, "prediction_error": prediction_error,
                 "fixations": res.get("fixations", [])}
 
     def feed(self, frames: Iterable) -> list:
