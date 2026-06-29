@@ -301,6 +301,11 @@ class VideoStream:
         from adapters.phase_visual import RetinalPhaseAdapter
         self._retina = RetinalPhaseAdapter()
         self._tracker = ObjectTracker()
+        from core.vision_concepts import VisionConcepts
+        self._concepts = VisionConcepts()        # WAVE class-recognition (no DINOv2) on the SAME silhouette
+        #                                          feature tracking uses — «это человек» grounds it, then the
+        #                                          object reads as «человек» by phase resonance. A coarse class
+        #                                          (distinct silhouette); fine category isn't claimed (probe #3).
         self._last_mask = None            # last object mask + frame + id — for hierarchy()
         self._last_frame_arr = None
         self._last_object_id = None
@@ -362,6 +367,28 @@ class VideoStream:
         self._last_mask, self._last_frame_arr, self._last_object_id = mask, np.asarray(frame), oid
         return oid, new
 
+    def name_object(self, word: str) -> bool:
+        """Ground a word to the CURRENTLY tracked object's wave feature (its riding belief prototype) —
+        teaching by show-and-tell («это человек»). Recognition then names the object by phase resonance,
+        no DINOv2. Called from the chat hook when the user names what's on screen."""
+        oid = self._last_object_id
+        proto = self._tracker._protos.get(oid) if oid is not None else None
+        if proto is None or not str(word or "").strip():
+            return False
+        self._concepts.learn(proto, str(word).strip())
+        return True
+
+    def _object_label(self, oid):
+        """The class the wave recognises this object as («человек»), or None → UI shows «объект #N»."""
+        proto = self._tracker._protos.get(oid)
+        if proto is None:
+            return None
+        try:
+            word, _s = self._concepts.recognize(proto)
+            return word
+        except Exception:
+            return None
+
     def hierarchy(self):
         """The perceptual CONTAINER tree the substrate holds now (Igor's «вот контейнер, вот что
         внутри»): scene (container) > tracked objects (centre/periphery of the scene) > parts
@@ -376,6 +403,7 @@ class VideoStream:
             part_nodes = [{"kind": "part", "id": int(p), "role": roles[p][0],
                            "star": round(roles[p][1], 2)} for p in pids]
             objects.append({"kind": "object", "id": int(oid), "role": "centre", "tracked": True,
+                            "label": self._object_label(oid),   # the recognised class, or None
                             "n_parts": len(part_nodes), "children": part_nodes})
         return {"kind": "scene", "role": "container",
                 "n_objects": self._tracker.n_objects, "children": objects}

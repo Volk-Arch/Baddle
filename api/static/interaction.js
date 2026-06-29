@@ -206,7 +206,7 @@ function renderHierarchy(tree) {
     row.style.cssText = 'display:flex;align-items:center;gap:7px;padding:3px 0;';
     const col = CAM_ROLE_COL[d.role] || CAM_ROLE_COL.periphery;
     const label = d.kind === 'scene' ? 'сцена'
-      : d.kind === 'object' ? ('объект #' + d.id + (d.tracked ? ' · трекается' : ''))
+      : d.kind === 'object' ? ((d.label || ('объект #' + d.id)) + (d.tracked ? ' · трекается' : ''))
       : ('часть #' + d.id);
     const star = (d.star != null) ? ('star ' + d.star) : '';
     row.innerHTML = '<span style="color:#e6e6ea;">' + label + '</span>' +
@@ -251,7 +251,7 @@ function renderThumbs(thumbs) {
   box.appendChild(img);
   metaBox.innerHTML = '';
   const title = document.createElement('div');
-  title.textContent = 'образ объекта #' + current.id;
+  title.textContent = camState.label ? ('образ: ' + camState.label) : ('образ объекта #' + current.id);
   title.style.cssText = 'font-size:13px;color:#dfe2ea;';
   const sub = document.createElement('div');
   sub.style.cssText = 'font-size:11px;margin-top:3px;color:' + (showCrisp ? '#caa24a' : '#7fb89a') + ';';
