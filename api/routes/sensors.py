@@ -383,6 +383,40 @@ def api_sensor_image():
     return jsonify({"ok": True, **result})
 
 
+@bp.route("/api/sensor/video", methods=["POST"])
+def api_sensor_video():
+    """Push a video FRAME → the STREAMING visual path (VideoStream): segment the moving object by
+    its own motion, track it through view-changes as a riding attractor, build the scene>object>parts
+    container hierarchy. STATEFUL — holds the frame window + tracker across calls (unlike one-shot
+    /api/sensor/image). Body: {pixels, width, height, channels?} row-major RGB (HxWx3, channels=3) or
+    grayscale (HxW), or {image} nested array. Returns the per-frame trace {object_id, object_new,
+    n_objects, looming, magno_startle, ...} + the live `hierarchy` tree the UI renders."""
+    import numpy as _np
+    data = request.get_json(silent=True) or {}
+    image = data.get("image")
+    if image is None:
+        pixels, w, h = data.get("pixels"), data.get("width"), data.get("height")
+        ch = int(data.get("channels", 3))
+        if pixels is not None and w and h:
+            try:
+                shape = (int(h), int(w), ch) if ch > 1 else (int(h), int(w))
+                image = _np.asarray(pixels, dtype=float).reshape(shape)
+            except Exception as e:
+                return jsonify({"ok": False, "error": f"invalid pixels: {e}"}), 400
+    if image is None:
+        return jsonify(
+            {"ok": False, "error": "pixels+width+height (+channels) or image required"}), 400
+    try:
+        img = _np.asarray(image, dtype=float)
+    except Exception as e:
+        return jsonify({"ok": False, "error": f"invalid image: {e}"}), 400
+    if img.ndim not in (2, 3) or img.size == 0:
+        return jsonify({"ok": False, "error": "image must be HxW or HxWx3"}), 400
+    rt = get_runtime()
+    result = rt.feed_video_frame(img)
+    return jsonify({"ok": True, **result})
+
+
 @bp.route("/api/book/feed", methods=["POST"])
 def api_book_feed():
     """Ingest long-form text → substrate. Body: {text, source?, max_sentences?}.

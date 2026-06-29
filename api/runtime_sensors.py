@@ -301,6 +301,34 @@ class SensorsMixin:
                 "fixations": [{"pos": f["pos"], "concept": f["concept"],
                                "score": round(f["score"], 3)} for f in fixations]}
 
+    def feed_video_frame(self, frame) -> dict:
+        """Streaming vision — one frame of a continuous video (webcam / clip) through the STATEFUL
+        VideoStream: segment the moving object by temporal-activity (egomotion-compensated), track it
+        as a riding attractor through view-changes, build the scene>object>parts container hierarchy.
+        Holds the frame window + tracker + scene map ACROSS calls (unlike one-shot feed_image). Returns
+        the per-frame trace + the live hierarchy() tree the UI renders («вот контейнер, вот что внутри»)."""
+        vs = getattr(self, "_video_stream", None)
+        if vs is None:
+            from process.video import VideoStream
+            vs = self._video_stream = VideoStream(self)
+        trace = vs.feed_frame(frame)
+        try:
+            trace["hierarchy"] = vs.hierarchy()
+        except Exception:
+            trace["hierarchy"] = {"kind": "scene", "role": "container", "children": []}
+        try:                              # object outline [x,y,w,h] norm — UI draws it on the preview
+            import numpy as _np
+            m = getattr(vs, "_last_mask", None)
+            if m is not None and m.any():
+                ys, xs = _np.where(m)
+                h, w = m.shape
+                trace["object_bbox"] = [round(float(xs.min()) / w, 3), round(float(ys.min()) / h, 3),
+                                        round(float(xs.max() - xs.min()) / w, 3),
+                                        round(float(ys.max() - ys.min()) / h, 3)]
+        except Exception:
+            pass
+        return trace
+
     def _mark_speaking(self, duration_s: float) -> None:
         """baddle started speaking — Piper playback of ~duration_s. Gate the mic for
         that long plus a reverb tail so it never hears its own voice (echo)."""

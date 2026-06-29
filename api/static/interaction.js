@@ -182,6 +182,141 @@ async function toggleMic() {
 const micBtn = document.getElementById('mic-toggle');
 if (micBtn) micBtn.addEventListener('click', toggleMic);
 
+// ── «Глаз субстрата» popup — streaming vision: object outline + hierarchy ──
+//
+// 👁 opens a floating window: live camera with the SEGMENTED object outlined
+// (the substrate draws what it separated by motion), the scene>object>parts
+// hierarchy live, and room for visual thinking. getUserMedia → 128×96 → POST
+// /api/sensor/video каждые ~180ms; the bbox + tree come back per frame.
+
+const camState = { stream: null, video: null, loopId: null, running: false, inFlight: false, bbox: null };
+const CAM_ROLE_COL = {
+  container: ['#163a30', '#5DCAA5'], centre: ['#15314f', '#85B7EB'], periphery: ['#2a2a30', '#b4b2a9'],
+};
+
+function renderHierarchy(tree) {
+  const host = document.getElementById('cam-hierarchy');
+  if (!host) return;
+  host.innerHTML = '';
+  function node(d, lvl) {
+    const wrap = document.createElement('div');
+    wrap.style.cssText = 'margin-left:' + (lvl ? 14 : 0) + 'px;' +
+      (lvl ? 'border-left:1px solid #33343c;padding-left:10px;' : '');
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;align-items:center;gap:7px;padding:3px 0;';
+    const col = CAM_ROLE_COL[d.role] || CAM_ROLE_COL.periphery;
+    const label = d.kind === 'scene' ? 'сцена'
+      : d.kind === 'object' ? ('объект #' + d.id + (d.tracked ? ' · трекается' : ''))
+      : ('часть #' + d.id);
+    const star = (d.star != null) ? ('star ' + d.star) : '';
+    row.innerHTML = '<span style="color:#e6e6ea;">' + label + '</span>' +
+      '<span style="font-size:11px;padding:1px 7px;border-radius:9px;background:' + col[0] +
+      ';color:' + col[1] + ';">' + d.role + '</span>' +
+      '<span style="font-size:11px;color:#74747c;">' + star + '</span>';
+    wrap.appendChild(row);
+    (d.children || []).forEach((k) => wrap.appendChild(node(k, lvl + 1)));
+    return wrap;
+  }
+  host.appendChild(node(tree, 0));
+}
+
+function drawPreview() {
+  const prev = document.getElementById('cam-preview');
+  const video = camState.video;
+  if (!prev || !video || !video.videoWidth) return;
+  const ctx = prev.getContext('2d');
+  ctx.drawImage(video, 0, 0, prev.width, prev.height);
+  if (camState.bbox) {                                       // the substrate's object outline
+    const [x, y, w, h] = camState.bbox;
+    ctx.strokeStyle = '#46e08a'; ctx.lineWidth = 2;
+    ctx.strokeRect(x * prev.width, y * prev.height, w * prev.width, h * prev.height);
+    ctx.fillStyle = '#46e08a'; ctx.font = '11px sans-serif';
+    const ly = y * prev.height - 4;
+    ctx.fillText('объект', x * prev.width + 3, ly > 10 ? ly : 11);
+  }
+}
+
+async function startCamera() {
+  const status = document.getElementById('cam-status');
+  const btn = document.getElementById('cam-toggle');
+  try {
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error('getUserMedia не поддерживается');
+    camState.stream = await navigator.mediaDevices.getUserMedia({ video: { width: 320, height: 240 } });
+    const video = camState.video = document.getElementById('cam-video');
+    video.srcObject = camState.stream;
+    await video.play().catch(() => {});
+    camState.running = true;
+    if (btn) btn.textContent = 'выключить камеру';
+    if (status) status.textContent = 'активна';
+    const cap = document.getElementById('cam-capture');
+    const W = 128, H = 96;
+    cap.width = W; cap.height = H;
+    const cctx = cap.getContext('2d', { willReadFrequently: true });
+    camState.loopId = setInterval(async () => {
+      if (!camState.running || !video.videoWidth) return;
+      drawPreview();                                          // live video + last object outline
+      if (camState.inFlight) return;
+      cctx.drawImage(video, 0, 0, W, H);
+      const data = cctx.getImageData(0, 0, W, H).data;
+      const pixels = new Array(W * H * 3);
+      for (let i = 0, j = 0; i < data.length; i += 4) {
+        pixels[j++] = data[i]; pixels[j++] = data[i + 1]; pixels[j++] = data[i + 2];
+      }
+      camState.inFlight = true;
+      try {
+        const r = await fetch('/api/sensor/video', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pixels, width: W, height: H, channels: 3 }),
+        });
+        const res = await r.json();
+        if (res.ok) {
+          camState.bbox = res.object_bbox || null;
+          if (res.hierarchy) renderHierarchy(res.hierarchy);
+          if (status) {
+            status.textContent = 'вижу объектов: ' + (res.n_objects ?? 0) +
+              (res.object_new ? ' · новый!' : '') + (res.looming > 0.5 ? ' · приближается' : '');
+          }
+        }
+      } catch (e) {
+        if (status) status.textContent = 'ошибка: ' + e.message;
+      } finally {
+        camState.inFlight = false;
+      }
+    }, 180);
+  } catch (e) {
+    if (status) status.textContent = 'нет доступа: ' + e.message;
+  }
+}
+
+function stopCamera() {
+  camState.running = false; camState.bbox = null;
+  if (camState.loopId) { clearInterval(camState.loopId); camState.loopId = null; }
+  if (camState.stream) { camState.stream.getTracks().forEach((t) => t.stop()); camState.stream = null; }
+  const btn = document.getElementById('cam-toggle');
+  if (btn) btn.textContent = 'включить камеру';
+  const status = document.getElementById('cam-status');
+  if (status) status.textContent = 'выключена';
+}
+
+function openVision() {
+  const m = document.getElementById('vision-modal');
+  if (m) m.removeAttribute('hidden');
+}
+function closeVision() {
+  const m = document.getElementById('vision-modal');
+  if (m) m.setAttribute('hidden', '');
+  stopCamera();
+}
+
+const visionBtn = document.getElementById('vision-toggle');
+if (visionBtn) visionBtn.addEventListener('click', openVision);
+const visionCloseBtn = document.getElementById('vision-close');
+if (visionCloseBtn) visionCloseBtn.addEventListener('click', closeVision);
+const visionModalEl = document.getElementById('vision-modal');
+if (visionModalEl) visionModalEl.addEventListener('click', (e) => { if (e.target === visionModalEl) closeVision(); });
+const camToggleBtn = document.getElementById('cam-toggle');
+if (camToggleBtn) camToggleBtn.addEventListener('click', () => { camState.running ? stopCamera() : startCamera(); });
+
 // ── Push-to-talk — speak WORDS to baddle (vosk transcribes → grounded reply) ──
 //
 // The mic button (🎙) feeds the substrate raw audio (timbre/resonance, continuous).
