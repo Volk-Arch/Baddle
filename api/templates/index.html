@@ -484,33 +484,41 @@
             <button type="submit">→</button>
           </form>
           <div id="vision-modal" hidden style="position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;backdrop-filter:blur(2px);">
-            <div style="background:#15161a;border:1px solid #2c2e36;border-radius:14px;width:580px;max-width:94vw;box-shadow:0 24px 70px rgba(0,0,0,.55);overflow:hidden;">
+            <div style="background:#15161a;border:1px solid #2c2e36;border-radius:14px;width:760px;max-width:94vw;box-shadow:0 24px 70px rgba(0,0,0,.55);overflow:hidden;">
               <div style="display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid #2c2e36;">
                 <span style="font-weight:500;font-size:15px;color:#e8e8ea;">👁 Зрение субстрата</span>
                 <button id="vision-close" type="button" style="background:none;border:none;color:#9a9aa2;font-size:18px;cursor:pointer;line-height:1;">✕</button>
               </div>
-              <div style="display:flex;gap:16px;padding:16px 18px;">
-                <div style="flex:0 0 auto;">
-                  <div style="position:relative;width:256px;height:192px;border-radius:10px;overflow:hidden;background:#0a0a0c;border:1px solid #23242b;">
-                    <canvas id="cam-preview" width="256" height="192" style="display:block;width:256px;height:192px;"></canvas>
+              <div style="display:flex;gap:14px;padding:16px 18px 0;">
+                <div style="flex:1 1 0;min-width:0;">
+                  <div style="font-size:11px;color:#6f6f78;margin-bottom:8px;text-transform:uppercase;letter-spacing:.05em;">что видит</div>
+                  <div style="position:relative;width:100%;aspect-ratio:16/9;border-radius:10px;overflow:hidden;background:#0a0a0c;border:1px solid #23242b;">
+                    <canvas id="cam-preview" width="384" height="216" style="display:block;width:100%;height:100%;"></canvas>
                   </div>
-                  <div style="display:flex;align-items:center;gap:8px;margin-top:11px;flex-wrap:wrap;">
+                </div>
+                <div style="flex:1 1 0;min-width:0;">
+                  <div style="font-size:11px;color:#6f6f78;margin-bottom:8px;text-transform:uppercase;letter-spacing:.05em;">о чём думает</div>
+                  <div id="cam-recall" style="position:relative;width:100%;aspect-ratio:16/9;border-radius:10px;overflow:hidden;background:#0a0a0c;border:1px solid #23242b;display:flex;align-items:center;justify-content:center;">
+                    <span style="font-size:12px;color:#5a5a62;">пока пусто</span>
+                  </div>
+                </div>
+              </div>
+              <div style="display:flex;gap:14px;padding:11px 18px 4px;align-items:flex-start;">
+                <div style="flex:1 1 0;min-width:0;">
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                     <button id="cam-toggle" type="button" style="background:#222530;border:1px solid #34384a;color:#dfe2ea;border-radius:8px;padding:6px 12px;font-size:13px;cursor:pointer;">включить камеру</button>
                     <button id="video-file-btn" type="button" style="background:#1c1f28;border:1px solid #34384a;color:#aeb4c2;border-radius:8px;padding:6px 12px;font-size:13px;cursor:pointer;">показать видео</button>
                   </div>
                   <div id="cam-status" style="font-size:12px;color:#8a8a92;margin-top:8px;">выключена</div>
                   <input id="video-file-input" type="file" accept="video/*" hidden>
                 </div>
-                <div style="flex:1 1 auto;min-width:0;">
-                  <div style="font-size:11px;color:#6f6f78;margin-bottom:8px;text-transform:uppercase;letter-spacing:.05em;">иерархия восприятия</div>
-                  <div id="cam-hierarchy" style="font-size:13px;color:#d8d8dc;line-height:1.55;min-height:130px;">наведи камеру на движущийся объект — субстрат отделит его и разложит на части</div>
+                <div id="cam-recall-meta" style="flex:1 1 0;min-width:0;">
+                  <span style="font-size:12px;color:#5a5a62;">субстрат запомнит, что увидит</span>
                 </div>
               </div>
-              <div style="padding:12px 18px;border-top:1px solid #2c2e36;">
-                <div style="font-size:11px;color:#6f6f78;text-transform:uppercase;letter-spacing:.05em;margin-bottom:9px;">визуальное мышление — образы в памяти</div>
-                <div id="cam-thumbs" style="display:flex;gap:10px;flex-wrap:wrap;min-height:50px;align-items:center;">
-                  <span style="font-size:12px;color:#5a5a62;">пока пусто — субстрат запомнит, что увидит</span>
-                </div>
+              <div style="padding:12px 18px;border-top:1px solid #2c2e36;margin-top:8px;">
+                <div style="font-size:11px;color:#6f6f78;text-transform:uppercase;letter-spacing:.05em;margin-bottom:9px;">иерархия восприятия</div>
+                <div id="cam-hierarchy" style="font-size:13px;color:#d8d8dc;line-height:1.55;min-height:80px;">наведи камеру на движущийся объект — субстрат отделит его и разложит на части</div>
               </div>
               <video id="cam-video" autoplay playsinline muted hidden></video>
               <canvas id="cam-capture" hidden></canvas>

@@ -228,11 +228,13 @@ function _pluralObraz(n) {
 }
 
 function renderThumbs(thumbs) {
-  const host = document.getElementById('cam-thumbs');
-  if (!host) return;
+  const box = document.getElementById('cam-recall');         // the right 16:9 image («о чём думает»)
+  const metaBox = document.getElementById('cam-recall-meta'); // text + checkbox, below the previews
+  if (!box || !metaBox) return;
   const current = thumbs && thumbs.find((t) => t.in_view);
   if (!current) {
-    host.innerHTML = '<span style="font-size:12px;color:#5a5a62;">пока пусто — субстрат запомнит, что увидит</span>';
+    box.innerHTML = '<span style="font-size:12px;color:#5a5a62;">пока пусто</span>';
+    metaBox.innerHTML = '<span style="font-size:12px;color:#5a5a62;">субстрат запомнит, что увидит</span>';
     return;
   }
   const remembered = thumbs.length;
@@ -241,25 +243,24 @@ function renderThumbs(thumbs) {
   // camera frame is an opt-in OVERLAY (a clarity hack, explicitly marked) — live sight is sharp, recall
   // is not. Toggle state persists in camState so the ~1Hz re-render doesn't reset it.
   const showCrisp = camState.crispOverlay || !hasRecon;
-  host.innerHTML = '';
-  const cell = document.createElement('div');
-  cell.style.cssText = 'display:flex;align-items:center;gap:14px;';
+  box.innerHTML = '';
+  box.style.border = '1px solid ' + (showCrisp ? '#caa24a' : '#2a6e4d');
   const img = document.createElement('img');
   img.src = showCrisp ? current.img : current.recon;
-  img.style.cssText = 'width:72px;height:72px;border-radius:8px;object-fit:cover;border:1.5px solid ' +
-    (showCrisp ? '#caa24a' : '#46e08a') + ';';
-  const meta = document.createElement('div');
+  img.style.cssText = 'width:100%;height:100%;object-fit:contain;';
+  box.appendChild(img);
+  metaBox.innerHTML = '';
   const title = document.createElement('div');
   title.textContent = 'образ объекта #' + current.id;
   title.style.cssText = 'font-size:13px;color:#dfe2ea;';
   const sub = document.createElement('div');
   sub.style.cssText = 'font-size:11px;margin-top:3px;color:' + (showCrisp ? '#caa24a' : '#7fb89a') + ';';
-  sub.textContent = showCrisp ? '↑ точный кадр · наложение (хак для ясности)'
-                              : '↑ волновой образ — как держит субстрат';
+  sub.textContent = showCrisp ? 'точный кадр · наложение (хак для ясности)'
+                              : 'волновой образ — как держит субстрат';
   const cnt = document.createElement('div');
   cnt.style.cssText = 'font-size:11px;color:#74747c;margin-top:3px;';
   cnt.textContent = 'в памяти ' + remembered + ' ' + _pluralObraz(remembered);
-  meta.appendChild(title); meta.appendChild(sub); meta.appendChild(cnt);
+  metaBox.appendChild(title); metaBox.appendChild(sub); metaBox.appendChild(cnt);
   if (hasRecon) {
     const lbl = document.createElement('label');
     lbl.style.cssText = 'display:flex;align-items:center;gap:6px;font-size:11px;color:#9a9aa2;margin-top:7px;cursor:pointer;';
@@ -267,10 +268,8 @@ function renderThumbs(thumbs) {
     cb.type = 'checkbox'; cb.checked = !!camState.crispOverlay;
     cb.addEventListener('change', () => { camState.crispOverlay = cb.checked; renderThumbs(thumbs); });
     lbl.appendChild(cb); lbl.appendChild(document.createTextNode('наложить точный кадр'));
-    meta.appendChild(lbl);
+    metaBox.appendChild(lbl);
   }
-  cell.appendChild(img); cell.appendChild(meta);
-  host.appendChild(cell);
 }
 
 function drawPreview() {
@@ -311,7 +310,7 @@ function drawPreview() {
 
 function _runStreamLoop() {
   const cap = document.getElementById('cam-capture');
-  const W = 128, H = 96;
+  const W = 160, H = 90;                                   // 16:9 — match a 16:9 source so it isn't squished
   cap.width = W; cap.height = H;
   const cctx = cap.getContext('2d', { willReadFrequently: true });
   const status = document.getElementById('cam-status');
@@ -358,7 +357,7 @@ async function startCamera() {
   const btn = document.getElementById('cam-toggle');
   try {
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('getUserMedia не поддерживается');
-    camState.stream = await navigator.mediaDevices.getUserMedia({ video: { width: 320, height: 240 } });
+    camState.stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 360 } });
     const video = camState.video = document.getElementById('cam-video');
     video.srcObject = camState.stream; video.removeAttribute('src'); video.loop = false;
     await video.play().catch(() => {});
