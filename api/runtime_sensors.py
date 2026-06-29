@@ -374,6 +374,43 @@ class SensorsMixin:
             pass
         return trace
 
+    def daydream_image(self) -> dict:
+        """Idle visual daydream (#1) — the held образы surface and DRIFT, fading with recency. Wave-only:
+        the tracker's held foveal belief-prototypes reconstructed (`reconstruct_silhouette`), one at a
+        time, wandering (the idle mind doesn't fixate). Less-recently-seen → fainter (Igor: память
+        расплывчата, чем дальше событие тем хуже). {recon, id, fade, n} or {} (nothing held). Shown when idle."""
+        import io as _io, base64 as _b64
+        import numpy as _np
+        from PIL import Image as _PImg
+        vs = getattr(self, "_video_stream", None)
+        tk = getattr(vs, "_tracker", None) if vs else None
+        retina = getattr(vs, "_retina", None) if vs else None
+        if tk is None or retina is None:
+            return {}
+        protos = getattr(tk, "_protos", {})
+        seen = getattr(tk, "_last_seen", {})
+        thumbs = getattr(tk, "_thumbs", {})
+        oids = sorted(o for o in protos if protos.get(o) is not None)
+        if not oids:
+            return {}
+        self._daydream_i = (int(getattr(self, "_daydream_i", -1)) + 1) % len(oids)   # drift to the next memory
+        oid = oids[self._daydream_i]
+        recon = retina.reconstruct_silhouette(protos[oid])
+        if recon is None:
+            return {}
+        th = thumbs.get(oid)
+        if th is not None:                              # vague colour from the held view (as the live recall)
+            rh, rw = recon.shape
+            col = _np.asarray(_PImg.fromarray(th).resize((8, 8)).resize((rw, rh), _PImg.BILINEAR), dtype="float64")
+            recon = _np.clip((col / (col.mean(2, keepdims=True) + 1e-6)) * recon[..., None], 0, 255).astype("uint8")
+        order = sorted(oids, key=lambda o: seen.get(o, 0))   # fade by recency — the older the memory, fainter
+        rank = (order.index(oid) / (len(oids) - 1)) if len(oids) > 1 else 1.0
+        fade = round(0.45 + 0.5 * rank, 2)               # oldest ~0.45 (faint), freshest ~0.95 (clear)
+        buf = _io.BytesIO()
+        _PImg.fromarray(recon).save(buf, "PNG")
+        return {"recon": "data:image/png;base64," + _b64.b64encode(buf.getvalue()).decode(),
+                "id": int(oid), "fade": fade, "n": len(oids)}
+
     def _mark_speaking(self, duration_s: float) -> None:
         """baddle started speaking — Piper playback of ~duration_s. Gate the mic for
         that long plus a reverb tail so it never hears its own voice (echo)."""

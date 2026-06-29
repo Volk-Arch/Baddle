@@ -371,6 +371,7 @@ function _runStreamLoop() {
 async function startCamera() {
   const status = document.getElementById('cam-status');
   const btn = document.getElementById('cam-toggle');
+  stopDaydream();                                          // a live frame stream replaces the daydream
   try {
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('getUserMedia не поддерживается');
     camState.stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 360 } });
@@ -388,6 +389,7 @@ async function startCamera() {
 
 async function startVideoFile(file) {
   if (camState.running) stopCamera();
+  stopDaydream();                                          // a real frame stream replaces the daydream
   const status = document.getElementById('cam-status');
   const video = camState.video = document.getElementById('cam-video');
   video.srcObject = null;
@@ -411,15 +413,55 @@ function stopCamera() {
   if (btn) btn.textContent = 'включить камеру';
   const status = document.getElementById('cam-status');
   if (status) status.textContent = 'выключена';
+  const prev = document.getElementById('cam-preview');    // idle → clear «что видит» (no live input)
+  if (prev) { try { prev.getContext('2d').clearRect(0, 0, prev.width, prev.height); } catch (e) { /* ignore */ } }
+  camState.mask = null; camState.fovea = null; camState.bbox = null;
+  const vm = document.getElementById('vision-modal');     // back to idle → resume the daydream
+  if (vm && !vm.hasAttribute('hidden')) startDaydream();
+}
+
+function startDaydream() {                                  // idle visual daydream (#1) — held образы surface, drift, fade
+  stopDaydream();
+  const box = document.getElementById('cam-recall');
+  const meta = document.getElementById('cam-recall-meta');
+  if (!box || !meta) return;
+  const tick = async () => {
+    if (camState.running) { stopDaydream(); return; }       // a live frame took over — no daydream
+    try {
+      const res = await (await fetch('/api/sensor/daydream')).json();
+      if (res.ok && res.recon) {
+        box.innerHTML = ''; box.style.border = '1px solid #2a3a4a';
+        const img = document.createElement('img');
+        img.src = res.recon;
+        img.style.cssText = 'width:100%;height:100%;object-fit:contain;opacity:' + res.fade +
+          ';filter:blur(' + ((1 - res.fade) * 1.6).toFixed(1) + 'px);';   // older memory → fainter + vaguer
+        box.appendChild(img);
+        meta.innerHTML = '<div style="font-size:13px;color:#bfc6d6;">грёза · образ #' + res.id + '</div>' +
+          '<div style="font-size:11px;margin-top:3px;color:#7a8aa0;">всплыло из памяти · ' +
+          Math.round(res.fade * 100) + '% ясности</div>' +
+          '<div style="font-size:11px;color:#74747c;margin-top:3px;">в памяти ' + res.n + ' ' + _pluralObraz(res.n) + '</div>';
+      } else {
+        box.innerHTML = '<span style="font-size:12px;color:#5a5a62;">пока нечего вспоминать</span>';
+        meta.innerHTML = '<span style="font-size:12px;color:#5a5a62;">субстрат ещё ничего не видел</span>';
+      }
+    } catch (e) { /* idle */ }
+  };
+  tick();
+  camState.daydreamId = setInterval(tick, 2600);
+}
+function stopDaydream() {
+  if (camState.daydreamId) { clearInterval(camState.daydreamId); camState.daydreamId = null; }
 }
 
 function openVision() {
   const m = document.getElementById('vision-modal');
   if (m) m.removeAttribute('hidden');
+  if (!camState.running) startDaydream();                   // idle → the substrate daydreams its held образы
 }
 function closeVision() {
   const m = document.getElementById('vision-modal');
   if (m) m.setAttribute('hidden', '');
+  stopDaydream();
   stopCamera();
 }
 

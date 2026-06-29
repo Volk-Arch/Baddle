@@ -418,6 +418,13 @@ def api_sensor_video():
     return jsonify({"ok": True, **result})
 
 
+@bp.route("/api/sensor/daydream")
+def api_sensor_daydream():
+    """Idle visual daydream — a held образ surfaces, drifting + fading with recency (#1). The UI polls
+    this when the eye is idle (no live frame), so «о чём думает» wanders the substrate's held images."""
+    return jsonify({"ok": True, **get_runtime().daydream_image()})
+
+
 @bp.route("/api/book/feed", methods=["POST"])
 def api_book_feed():
     """Ingest long-form text → substrate. Body: {text, source?, max_sentences?}.
