@@ -38,10 +38,37 @@ def _egomotion(a, b) -> "tuple[int, int]":
     return int(dx), int(dy)
 
 
+def _looming(prev, cur, nb: int = 40) -> int:
+    """Radial expansion between frames — an object growing from the centre (приближение = угроза).
+    The radial intensity profile is cross-correlated: an OUTWARD shift = the object's border moved
+    out = it's getting closer. Returns the shift in bins (>0 approach, <0 recede), no cv2 — the
+    innate looming detector of the magno path (a thing flying AT you → startle before you name it)."""
+    def profile(f):
+        g = f if f.ndim == 2 else f.mean(2)
+        h, w = g.shape
+        y, x = np.mgrid[0:h, 0:w]
+        rad = np.sqrt((x - w / 2.0) ** 2 + (y - h / 2.0) ** 2)
+        bins = np.linspace(0, rad.max(), nb + 1)
+        pr = np.zeros(nb)
+        for i in range(nb):
+            m = (rad >= bins[i]) & (rad < bins[i + 1])
+            pr[i] = np.abs(g[m]).mean() if m.any() else 0.0
+        return pr - pr.mean()
+    pp, pc = profile(prev), profile(cur)
+    xc = np.correlate(pc, pp, mode="full")
+    pk = int(np.argmax(xc))
+    off = 0.0
+    if 0 < pk < len(xc) - 1:                          # parabolic sub-bin peak → fractional shift
+        d = xc[pk - 1] - 2 * xc[pk] + xc[pk + 1]
+        off = 0.5 * (xc[pk - 1] - xc[pk + 1]) / d if abs(d) > 1e-9 else 0.0
+    return float(pk + off - (nb - 1))
+
+
 class VideoStream:
     """Drive the predictive vision loop over a frame sequence; report focus + prediction error."""
 
-    def __init__(self, runtime, n_fixations: int = 4, parvo_window: int = 5):
+    def __init__(self, runtime, n_fixations: int = 4, parvo_window: int = 5,
+                 looming_threshold: float = 0.5):
         self.rt = runtime
         self.n_fixations = int(n_fixations)
         # integration windows: magno = THIS frame (~50ms, fast reaction to motion), parvo узнавание
@@ -50,6 +77,9 @@ class VideoStream:
         self.parvo_window = int(parvo_window)
         self._window: list = []                  # recent foci — the parvo integration window
         self._prev_parvo: Optional[str] = None
+        # looming startle fires above this radial-expansion rate; calibrate on a real POV video
+        # (a fast approach = угроза, a slow one = friend walking — only the fast one should jolt).
+        self.looming_threshold = float(looming_threshold)
 
     def _focus(self, fixations: list, expected: Optional[str] = None) -> Optional[str]:
         """FOCUS = the loudest WAVE — what occupies the «inner space of thought». Amplitude = the
@@ -76,12 +106,21 @@ class VideoStream:
         arr = np.asarray(frame)
         # path integration — egomotion between frames shifts the grid, so a static object keeps its
         # WORLD position as I move (the world slides opposite my motion). Phase-correlation flow.
+        looming = 0
         prev = getattr(self, "_prev_frame", None)
         if prev is not None and getattr(prev, "shape", None) == arr.shape:
             try:
                 dx, dy = _egomotion(prev, arr)
                 h, w = arr.shape[:2]
                 self.rt._spatial.shift(np.array([dx / w, dy / h]))
+            except Exception:
+                pass
+            # looming — radial expansion (something flying AT me) → innate magno startle BEFORE I
+            # name it. The threat detector: a fast approach jolts NE on top of motion/surprise.
+            try:
+                looming = _looming(prev, arr)
+                if looming >= self.looming_threshold:       # approaching fast enough → startle
+                    self.rt._appraise_and_apply(0.7)        # looming startle (NE jolt, угроза)
             except Exception:
                 pass
         self._prev_frame = arr
@@ -114,7 +153,7 @@ class VideoStream:
         self._prev_parvo = parvo or self._prev_parvo
         return {"scene": scene, "focus": focus, "parvo": parvo,
                 "magno_startle": magno_startle, "prediction_error": prediction_error,
-                "fixations": res.get("fixations", [])}
+                "looming": round(float(looming), 2), "fixations": res.get("fixations", [])}
 
     def feed(self, frames: Iterable) -> list:
         """Run the whole stream; returns the per-frame trace (focus, prediction_error). The
