@@ -51,11 +51,21 @@ class VideoStream:
         self._window: list = []                  # recent foci — the parvo integration window
         self._prev_parvo: Optional[str] = None
 
-    def _focus(self, scene: list) -> Optional[str]:
-        """FOCUS = the loudest concept — what occupies the «inner space of thought». Here the
-        dominant object across the saccade fixations; prediction error / looming will raise a
-        concept's amplitude so it steals focus (the cyclist over the friend)."""
-        return max(set(scene), key=scene.count) if scene else None
+    def _focus(self, fixations: list, expected: Optional[str] = None) -> Optional[str]:
+        """FOCUS = the loudest WAVE — what occupies the «inner space of thought». Amplitude = the
+        recognition strength, RAISED for the UNEXPECTED (a concept the wave didn't predict): the
+        prediction error makes it louder, so the new / looming thing steals focus — the cyclist over
+        the familiar friend. argmax amplitude across the scene's objects, not a bare majority."""
+        amps: dict = {}
+        for f in fixations:
+            c = f.get("concept")
+            if not c:
+                continue
+            amp = float(f.get("score", 0.0))
+            if expected and c != expected:
+                amp += 0.5                      # unexpected → louder (prediction-error boost)
+            amps[c] = max(amps.get(c, 0.0), amp)
+        return max(amps, key=amps.get) if amps else None
 
     def feed_frame(self, frame) -> dict:
         """One stream tick — perceive a frame (saccade + recognise + loop), then judge it against the
@@ -77,7 +87,9 @@ class VideoStream:
         self._prev_frame = arr
         res = self.rt.feed_visual_field(frame, n_fixations=self.n_fixations)
         scene = res.get("scene", [])
-        focus = self._focus(scene)                  # MAGNO-level — this frame, fast
+        expected, _ = (self.rt.vision_concepts.next_after(self._prev_parvo)
+                       if self._prev_parvo else (None, 0.0))      # what I expect to see next
+        focus = self._focus(res.get("fixations", []), expected)   # MAGNO — loudest wave (recognition + PE boost)
         # PARVO integration window — узнавание накапливается за окно (~200ms), осознание устойчиво и
         # ОТСТАЁТ от магно (startle до осознания). Short window = fast/jittery, long = stable/deep.
         self._window.append(focus)
