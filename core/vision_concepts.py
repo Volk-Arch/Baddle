@@ -136,6 +136,23 @@ class VisionConcepts:
             return None, 0.0
         return self._bc.predict(node)
 
+    def route(self, start: str, goal: str, max_steps: int = 8) -> list:
+        """Mental NAVIGATION — a route from start to goal by spreading activation along the
+        followed_by edges (the wave «прокладывает маршрут», диван→дверь→кухня). Greedy walk along
+        the strongest learned transitions; returns the place sequence, or [] if it doesn't reach the
+        goal. Pure belief_core (concepts/route layer); the grid gives the metric beside it."""
+        cur, path, seen = str(start or "").strip(), [], set()
+        cur and path.append(cur)
+        seen.add(cur)
+        for _ in range(max_steps):
+            if cur == goal:
+                return path
+            nxt, _ = self.next_after(cur)
+            if not nxt or nxt in seen:
+                break
+            path.append(nxt); seen.add(nxt); cur = nxt
+        return path if path and path[-1] == goal else []
+
     def concepts(self) -> dict[str, int]:
         """Grounded concepts → times reinforced (confidence)."""
         return dict(self._n)

@@ -18,6 +18,25 @@ from __future__ import annotations
 
 from typing import Iterable, Optional
 
+import numpy as np
+
+
+def _egomotion(a, b) -> "tuple[int, int]":
+    """Global frame shift of b relative to a (dx, dy) via phase correlation — the viewpoint's own
+    motion between frames (optical flow's global component), no cv2. Drives path integration: as I
+    move, the world slides opposite, and the grid shifts to keep static objects world-stable."""
+    a = a.mean(2) if a.ndim == 3 else a
+    b = b.mean(2) if b.ndim == 3 else b
+    A, B = np.fft.fft2(a), np.fft.fft2(b)
+    R = A * np.conj(B)
+    R /= np.abs(R) + 1e-9
+    r = np.fft.ifft2(R).real
+    pk = np.unravel_index(int(np.argmax(r)), r.shape)
+    h, w = a.shape
+    dy = pk[0] - (h if pk[0] > h // 2 else 0)
+    dx = pk[1] - (w if pk[1] > w // 2 else 0)
+    return int(dx), int(dy)
+
 
 class VideoStream:
     """Drive the predictive vision loop over a frame sequence; report focus + prediction error."""
@@ -39,6 +58,18 @@ class VideoStream:
         следующий фокус → увидели → ошибка. A focus the wave didn't expect (cut, cyclist) spikes
         prediction error and an NE jolt, so the loud new thing steals focus. Returns the per-frame
         trace {scene, focus, prediction_error}."""
+        arr = np.asarray(frame)
+        # path integration — egomotion between frames shifts the grid, so a static object keeps its
+        # WORLD position as I move (the world slides opposite my motion). Phase-correlation flow.
+        prev = getattr(self, "_prev_frame", None)
+        if prev is not None and getattr(prev, "shape", None) == arr.shape:
+            try:
+                dx, dy = _egomotion(prev, arr)
+                h, w = arr.shape[:2]
+                self.rt._spatial.shift(np.array([dx / w, dy / h]))
+            except Exception:
+                pass
+        self._prev_frame = arr
         res = self.rt.feed_visual_field(frame, n_fixations=self.n_fixations)
         scene = res.get("scene", [])
         focus = self._focus(scene)
