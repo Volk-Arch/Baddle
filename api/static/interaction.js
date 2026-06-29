@@ -279,29 +279,32 @@ function drawPreview() {
   const ctx = prev.getContext('2d');
   ctx.drawImage(video, 0, 0, prev.width, prev.height);
   const m = camState.mask;
-  if (m && m.cells) {                                        // REAL outline — the object's shape (mask)
+  if (m && m.cells) {                                        // multi-object outlines (labeled map 0..N)
     const cw = prev.width / m.w, ch = prev.height / m.h;
-    ctx.fillStyle = 'rgba(70,224,138,0.20)';
-    for (let i = 0; i < m.cells.length; i++) {
-      if (!m.cells[i]) continue;
+    const F = m.focus || 1;                                  // the object IN FOCUS — bright; others dim
+    for (let i = 0; i < m.cells.length; i++) {               // translucent fill per object
+      const v = m.cells[i]; if (!v) continue;
+      ctx.fillStyle = v === F ? 'rgba(70,224,138,0.20)' : 'rgba(150,152,160,0.11)';
       const cx = i % m.w, cy = (i / m.w) | 0;
       ctx.fillRect(cx * cw, cy * ch, cw + 0.6, ch + 0.6);
     }
-    ctx.strokeStyle = '#46e08a';                             // THIN contour — stroke the boundary SEGMENTS
-    ctx.lineWidth = 2; ctx.lineCap = 'round'; ctx.lineJoin = 'round';  // between mask and empty/off-frame
-    ctx.beginPath();                                         // cells (off-frame counts as empty, so the
-    for (let i = 0; i < m.cells.length; i++) {               // silhouette CLOSES at the frame edge)
-      if (!m.cells[i]) continue;
-      const cx = i % m.w, cy = (i / m.w) | 0;
-      const x = cx * cw, y = cy * ch;
-      const up = cy > 0 ? m.cells[i - m.w] : 0, dn = cy < m.h - 1 ? m.cells[i + m.w] : 0;
-      const lf = cx > 0 ? m.cells[i - 1] : 0, rt = cx < m.w - 1 ? m.cells[i + 1] : 0;
-      if (!up) { ctx.moveTo(x, y); ctx.lineTo(x + cw, y); }
-      if (!dn) { ctx.moveTo(x, y + ch); ctx.lineTo(x + cw, y + ch); }
-      if (!lf) { ctx.moveTo(x, y); ctx.lineTo(x, y + ch); }
-      if (!rt) { ctx.moveTo(x + cw, y); ctx.lineTo(x + cw, y + ch); }
+    ctx.lineWidth = 2; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    for (let pass = 0; pass < 2; pass++) {                   // boundary SEGMENTS — non-focus first, focus on top
+      const wantFocus = pass === 1;
+      ctx.strokeStyle = wantFocus ? '#46e08a' : '#8a8c95';
+      ctx.beginPath();
+      for (let i = 0; i < m.cells.length; i++) {
+        const v = m.cells[i]; if (!v || (v === F) !== wantFocus) continue;
+        const cx = i % m.w, cy = (i / m.w) | 0, x = cx * cw, y = cy * ch;
+        const up = cy > 0 ? m.cells[i - m.w] : 0, dn = cy < m.h - 1 ? m.cells[i + m.w] : 0;
+        const lf = cx > 0 ? m.cells[i - 1] : 0, rt = cx < m.w - 1 ? m.cells[i + 1] : 0;
+        if (up !== v) { ctx.moveTo(x, y); ctx.lineTo(x + cw, y); }     // neighbour a DIFFERENT object/bg → edge
+        if (dn !== v) { ctx.moveTo(x, y + ch); ctx.lineTo(x + cw, y + ch); }
+        if (lf !== v) { ctx.moveTo(x, y); ctx.lineTo(x, y + ch); }
+        if (rt !== v) { ctx.moveTo(x + cw, y); ctx.lineTo(x + cw, y + ch); }
+      }
+      ctx.stroke();
     }
-    ctx.stroke();
   } else if (camState.bbox) {
     const [x, y, w, h] = camState.bbox;
     ctx.strokeStyle = '#46e08a'; ctx.lineWidth = 2;
@@ -333,10 +336,11 @@ function _runStreamLoop() {
       pixels[j++] = data[i]; pixels[j++] = data[i + 1]; pixels[j++] = data[i + 2];
     }
     camState.inFlight = true;
+    const focus = camState.pendingFocus; camState.pendingFocus = null;   // a click → focus once, backend then follows
     try {
       const r = await fetch('/api/sensor/video', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pixels, width: W, height: H, channels: 3 }),
+        body: JSON.stringify({ pixels, width: W, height: H, channels: 3, focus: focus || undefined }),
       });
       const res = await r.json();
       if (res.ok) {
@@ -347,7 +351,8 @@ function _runStreamLoop() {
         if (res.hierarchy) renderHierarchy(res.hierarchy);
         if (res.memory_thumbs) renderThumbs(res.memory_thumbs);
         if (status) {
-          status.textContent = (camState.source || '') + 'объектов: ' + (res.n_objects ?? 0) +
+          const nObj = (res.object_mask && res.object_mask.n) || 0;     // movers in THIS frame
+          status.textContent = (camState.source || '') + 'объектов: ' + nObj +
             (res.object_new ? ' · новый!' : '') + (res.looming > 0.5 ? ' · приближается' : '');
         }
       }
@@ -440,9 +445,15 @@ if (camPreviewEl) {
     const status = document.getElementById('cam-status');
     if (!m || !m.cells || !status) return;
     const rect = camPreviewEl.getBoundingClientRect();
-    const cx = Math.min(m.w - 1, Math.max(0, Math.floor((e.clientX - rect.left) / rect.width * m.w)));
-    const cy = Math.min(m.h - 1, Math.max(0, Math.floor((e.clientY - rect.top) / rect.height * m.h)));
-    status.textContent = m.cells[cy * m.w + cx] ? '✦ выбран ' + (camState.label || 'объект') : 'мимо объекта — это фон';
+    const nx = (e.clientX - rect.left) / rect.width, ny = (e.clientY - rect.top) / rect.height;
+    const cx = Math.min(m.w - 1, Math.max(0, Math.floor(nx * m.w)));
+    const cy = Math.min(m.h - 1, Math.max(0, Math.floor(ny * m.h)));
+    if (m.cells[cy * m.w + cx]) {                            // clicked an object → make IT the focus (backend follows)
+      camState.pendingFocus = [nx, ny];
+      status.textContent = '✦ фокус на объекте';
+    } else {
+      status.textContent = 'мимо объекта — это фон';
+    }
   });
 }
 

@@ -413,7 +413,8 @@ def api_sensor_video():
     if img.ndim not in (2, 3) or img.size == 0:
         return jsonify({"ok": False, "error": "image must be HxW or HxWx3"}), 400
     rt = get_runtime()
-    result = rt.feed_video_frame(img)
+    focus = data.get("focus")          # [x, y] norm — a click promoting an object to focus, or null/absent
+    result = rt.feed_video_frame(img, focus=focus)
     return jsonify({"ok": True, **result})
 
 

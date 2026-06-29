@@ -301,7 +301,7 @@ class SensorsMixin:
                 "fixations": [{"pos": f["pos"], "concept": f["concept"],
                                "score": round(f["score"], 3)} for f in fixations]}
 
-    def feed_video_frame(self, frame) -> dict:
+    def feed_video_frame(self, frame, focus=None) -> dict:
         """Streaming vision — one frame of a continuous video (webcam / clip) through the STATEFUL
         VideoStream: segment the moving object by temporal-activity (egomotion-compensated), track it
         as a riding attractor through view-changes, build the scene>object>parts container hierarchy.
@@ -311,24 +311,36 @@ class SensorsMixin:
         if vs is None:
             from process.video import VideoStream
             vs = self._video_stream = VideoStream(self)
+        if focus is not None:                # a click set a new focus target [x, y] norm; else keep current
+            try:
+                vs._focus_point = (float(focus[0]), float(focus[1])) if focus else None
+            except Exception:
+                pass
         trace = vs.feed_frame(frame)
         try:
             trace["hierarchy"] = vs.hierarchy()
         except Exception:
             trace["hierarchy"] = {"kind": "scene", "role": "container", "children": []}
-        try:                              # object outline [x,y,w,h] norm — UI draws it on the preview
-            import numpy as _np
-            m = getattr(vs, "_last_mask", None)
-            if m is not None and m.any():
-                ys, xs = _np.where(m)
-                h, w = m.shape
-                trace["object_bbox"] = [round(float(xs.min()) / w, 3), round(float(ys.min()) / h, 3),
-                                        round(float(xs.max() - xs.min()) / w, 3),
-                                        round(float(ys.max() - ys.min()) / h, 3)]
-                from PIL import Image as _PImg2          # real OUTLINE — the object's SHAPE (mask),
-                mw, mh = 48, 27                          # 16:9 downsample (matches preview); UI traces the form
-                small = _np.asarray(_PImg2.fromarray((m * 255).astype("uint8")).resize((mw, mh), _PImg2.NEAREST)) > 127
-                trace["object_mask"] = {"w": mw, "h": mh, "cells": small.astype(int).flatten().tolist()}
+        try:                              # multi-object outlines — a LABELED map (0=bg, 1..N per mover,
+            import numpy as _np           # largest first); `focus` = the index in focus. UI draws each,
+            from PIL import Image as _PImg2  # focus bright; a click picks one to focus («выбрать объект»).
+            masks = getattr(vs, "_last_masks", None) or []
+            fi = getattr(vs, "_last_focus_idx", 0)
+            if masks:
+                primary = masks[fi] if fi < len(masks) else masks[0]
+                ys, xs = _np.where(primary)              # bbox of the FOCUS object (label sits on it)
+                h, w = primary.shape
+                if len(xs):
+                    trace["object_bbox"] = [round(float(xs.min()) / w, 3), round(float(ys.min()) / h, 3),
+                                            round(float(xs.max() - xs.min()) / w, 3),
+                                            round(float(ys.max() - ys.min()) / h, 3)]
+                mw, mh = 48, 27                          # 16:9 downsample (matches preview)
+                lblmap = _np.zeros((mh, mw), int)
+                for i, m in enumerate(masks):
+                    small = _np.asarray(_PImg2.fromarray((m * 255).astype("uint8")).resize((mw, mh), _PImg2.NEAREST)) > 127
+                    lblmap[small] = i + 1                # 1..N (largest first; smaller overwrite on overlap)
+                trace["object_mask"] = {"w": mw, "h": mh, "cells": lblmap.flatten().tolist(),
+                                        "focus": int(fi) + 1, "n": len(masks)}
         except Exception:
             pass
         try:                              # VISUAL MEMORY — what the substrate holds of an object: the LIVE

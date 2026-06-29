@@ -94,31 +94,33 @@ def _global_scale(prev, cur, foe=None, lo: float = 0.96, hi: float = 1.04, steps
     return best[1]
 
 
-def _temporal_activity(frames, thr_k: float = 0.3):
-    """Object from MOTION — the emergent figure/ground primitive (no colour, no learned objectness,
-    ~эмерджентно). Per-pixel temporal VARIANCE over a frame window: the moving object varies in time,
-    the still background ~doesn't, so it falls away. Returns a boolean object mask (largest filled
-    component) or None. Assumes a still background — the caller egomotion-compensates the window first
-    (shift ⊕ scale) so only the object's own motion remains. Per-frame exposure removed first."""
+def _temporal_activity(frames, thr_k: float = 0.3, min_frac: float = 0.008):
+    """Objects from MOTION — the emergent figure/ground primitive (no colour, no learned objectness).
+    Per-pixel temporal VARIANCE over a frame window: a moving thing varies in time, the still background
+    ~doesn't. Returns a LIST of boolean masks — every connected mover ≥ min_frac of the frame, LARGEST
+    first; [] if none. Several movers → several objects (the click picks which is in focus). Assumes a
+    still background — the caller egomotion-compensates the window first so only own-motion remains."""
     if frames is None or len(frames) < 3:
-        return None
+        return []
     stack = np.array([np.asarray(f).mean(2) if np.asarray(f).ndim == 3 else np.asarray(f, dtype=float)
                       for f in frames], dtype=float)
     stack = stack - stack.reshape(len(stack), -1).mean(1)[:, None, None]   # remove per-frame exposure
     std = stack.std(0)
     if std.max() < 1e-9:
-        return None
+        return []
     m = std > std.mean() + thr_k * std.std()
     try:
         from scipy.ndimage import binary_closing, binary_fill_holes, label
         m = binary_fill_holes(binary_closing(m, iterations=2))
         lbl, n = label(m)
-        if n > 1:
-            sizes = np.bincount(lbl.ravel()); sizes[0] = 0   # keep the largest component (the object)
-            m = lbl == int(sizes.argmax())
+        if n == 0:
+            return []
+        sizes = np.bincount(lbl.ravel()); sizes[0] = 0
+        min_px = max(4, int(min_frac * m.size))
+        comps = sorted([(int(sizes[i]), i) for i in range(1, n + 1) if sizes[i] >= min_px], reverse=True)
+        return [lbl == i for _, i in comps]
     except Exception:
-        pass
-    return m if m.any() else None
+        return [m] if m.any() else []
 
 
 def _silhouette_feature(frame, mask, retina):
@@ -355,16 +357,34 @@ class VideoStream:
         self._frames = self._frames[-self.activity_window:]
 
     def _track_object(self, frame):
-        """Segment the moving object (temporal-activity over the compensated window) and TRACK it as a
-        riding attractor → (object_id, is_new). Identity holds through view-changes by continuity, not
-        class-recognition. Quiet window / no object → (None, False)."""
-        mask = _temporal_activity(self._frames)
-        if mask is None:
+        """Segment the moving objectS and track the FOCUS one as a riding attractor → (object_id, is_new).
+        Focus = the component under `_focus_point` (set by a click), else the largest; the rest are kept as
+        outlines (`_last_masks`) for the click to pick among. Focus re-centres on its own mass each frame
+        so it FOLLOWS the object. Identity by continuity, not class. Quiet window → (None, False)."""
+        masks = _temporal_activity(self._frames)
+        self._last_masks = masks
+        if not masks:
+            self._last_mask = None
             return None, False
-        feat = _silhouette_feature(frame, mask, self._retina)
-        thumb = _object_thumb(frame, mask)              # the visual memory of how the object looks now
+        fi = 0                                          # focus index — the component under the click point
+        fp = getattr(self, "_focus_point", None)
+        if fp is not None:
+            for i, m in enumerate(masks):
+                h, w = m.shape
+                px, py = int(fp[0] * w), int(fp[1] * h)
+                if 0 <= py < h and 0 <= px < w and m[py, px]:
+                    fi = i
+                    break
+        primary = masks[fi]
+        self._last_focus_idx = fi
+        ys, xs = np.where(primary)                      # focus follows the object — re-centre on its mass
+        if len(xs):
+            h, w = primary.shape
+            self._focus_point = (float(xs.mean()) / w, float(ys.mean()) / h)
+        feat = _silhouette_feature(frame, primary, self._retina)
+        thumb = _object_thumb(frame, primary)           # the visual memory of how the focus object looks
         oid, new, _ov = self._tracker.observe(feat, thumb=thumb, t=len(self._frames))
-        self._last_mask, self._last_frame_arr, self._last_object_id = mask, np.asarray(frame), oid
+        self._last_mask, self._last_frame_arr, self._last_object_id = primary, np.asarray(frame), oid
         return oid, new
 
     def name_object(self, word: str) -> bool:
