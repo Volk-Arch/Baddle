@@ -325,6 +325,10 @@ class SensorsMixin:
                 trace["object_bbox"] = [round(float(xs.min()) / w, 3), round(float(ys.min()) / h, 3),
                                         round(float(xs.max() - xs.min()) / w, 3),
                                         round(float(ys.max() - ys.min()) / h, 3)]
+                from PIL import Image as _PImg2          # real OUTLINE — the object's SHAPE (mask),
+                mw, mh = 40, 30                          # downsampled, not a square; UI traces the form
+                small = _np.asarray(_PImg2.fromarray((m * 255).astype("uint8")).resize((mw, mh), _PImg2.NEAREST)) > 127
+                trace["object_mask"] = {"w": mw, "h": mh, "cells": small.astype(int).flatten().tolist()}
         except Exception:
             pass
         try:                              # VISUAL MEMORY — thumbnails of objects the substrate holds

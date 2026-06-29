@@ -220,27 +220,33 @@ function renderHierarchy(tree) {
   host.appendChild(node(tree, 0));
 }
 
+function _pluralObraz(n) {
+  const a = n % 10, b = n % 100;
+  if (a === 1 && b !== 11) return 'образ';
+  if (a >= 2 && a <= 4 && (b < 10 || b >= 20)) return 'образа';
+  return 'образов';
+}
+
 function renderThumbs(thumbs) {
   const host = document.getElementById('cam-thumbs');
   if (!host) return;
-  if (!thumbs || !thumbs.length) {
+  const current = thumbs && thumbs.find((t) => t.in_view);
+  if (!current) {
     host.innerHTML = '<span style="font-size:12px;color:#5a5a62;">пока пусто — субстрат запомнит, что увидит</span>';
     return;
   }
+  const remembered = thumbs.length;
   host.innerHTML = '';
-  thumbs.forEach((tb) => {
-    const cell = document.createElement('div');
-    cell.style.cssText = 'text-align:center;';
-    const img = document.createElement('img');
-    img.src = tb.img;
-    img.style.cssText = 'width:48px;height:48px;border-radius:6px;object-fit:cover;border:1.5px solid ' +
-      (tb.in_view ? '#46e08a' : '#33343c') + ';opacity:' + (tb.in_view ? '1' : '0.5') + ';';
-    const lbl = document.createElement('div');
-    lbl.textContent = '#' + tb.id + (tb.in_view ? '' : ' · в уме');
-    lbl.style.cssText = 'font-size:10px;color:' + (tb.in_view ? '#9fe0c0' : '#74747c') + ';margin-top:3px;';
-    cell.appendChild(img); cell.appendChild(lbl);
-    host.appendChild(cell);
-  });
+  const cell = document.createElement('div');
+  cell.style.cssText = 'display:flex;align-items:center;gap:14px;';
+  const img = document.createElement('img');
+  img.src = current.img;
+  img.style.cssText = 'width:72px;height:72px;border-radius:8px;object-fit:cover;border:1.5px solid #46e08a;';
+  const meta = document.createElement('div');
+  meta.innerHTML = '<div style="font-size:13px;color:#dfe2ea;">образ объекта #' + current.id + '</div>' +
+    '<div style="font-size:11px;color:#74747c;margin-top:4px;">в памяти ' + remembered + ' ' + _pluralObraz(remembered) + '</div>';
+  cell.appendChild(img); cell.appendChild(meta);
+  host.appendChild(cell);
 }
 
 function drawPreview() {
@@ -249,13 +255,33 @@ function drawPreview() {
   if (!prev || !video || !video.videoWidth) return;
   const ctx = prev.getContext('2d');
   ctx.drawImage(video, 0, 0, prev.width, prev.height);
-  if (camState.bbox) {                                       // the substrate's object outline
+  const m = camState.mask;
+  if (m && m.cells) {                                        // REAL outline — the object's shape (mask)
+    const cw = prev.width / m.w, ch = prev.height / m.h;
+    ctx.fillStyle = 'rgba(70,224,138,0.20)';
+    for (let i = 0; i < m.cells.length; i++) {
+      if (!m.cells[i]) continue;
+      const cx = i % m.w, cy = (i / m.w) | 0;
+      ctx.fillRect(cx * cw, cy * ch, cw + 0.6, ch + 0.6);
+    }
+    ctx.fillStyle = '#46e08a';                               // bright edge cells = the contour
+    for (let i = 0; i < m.cells.length; i++) {
+      if (!m.cells[i]) continue;
+      const cx = i % m.w, cy = (i / m.w) | 0;
+      const up = cy > 0 ? m.cells[i - m.w] : 0, dn = cy < m.h - 1 ? m.cells[i + m.w] : 0;
+      const lf = cx > 0 ? m.cells[i - 1] : 0, rt = cx < m.w - 1 ? m.cells[i + 1] : 0;
+      if (!up || !dn || !lf || !rt) ctx.fillRect(cx * cw, cy * ch, cw + 0.6, ch + 0.6);
+    }
+  } else if (camState.bbox) {
     const [x, y, w, h] = camState.bbox;
     ctx.strokeStyle = '#46e08a'; ctx.lineWidth = 2;
     ctx.strokeRect(x * prev.width, y * prev.height, w * prev.width, h * prev.height);
-    ctx.fillStyle = '#46e08a'; ctx.font = '11px sans-serif';
+  }
+  if (camState.bbox) {                                       // label at the object's top
+    const [x, y] = camState.bbox;
+    ctx.fillStyle = '#46e08a'; ctx.font = '12px sans-serif';
     const ly = y * prev.height - 4;
-    ctx.fillText('объект', x * prev.width + 3, ly > 10 ? ly : 11);
+    ctx.fillText(camState.label || 'объект', x * prev.width + 3, ly > 11 ? ly : 12);
   }
 }
 
@@ -285,6 +311,9 @@ function _runStreamLoop() {
       const res = await r.json();
       if (res.ok) {
         camState.bbox = res.object_bbox || null;
+        camState.mask = res.object_mask || null;
+        camState.label = (res.hierarchy && res.hierarchy.children && res.hierarchy.children[0]
+          && res.hierarchy.children[0].label) || null;
         if (res.hierarchy) renderHierarchy(res.hierarchy);
         if (res.memory_thumbs) renderThumbs(res.memory_thumbs);
         if (status) {
@@ -371,6 +400,19 @@ if (videoFileBtn && videoFileInput) {
     const f = e.target.files && e.target.files[0];
     if (f) startVideoFile(f);
     e.target.value = '';
+  });
+}
+const camPreviewEl = document.getElementById('cam-preview');
+if (camPreviewEl) {
+  camPreviewEl.style.cursor = 'crosshair';
+  camPreviewEl.addEventListener('click', (e) => {
+    const m = camState.mask;
+    const status = document.getElementById('cam-status');
+    if (!m || !m.cells || !status) return;
+    const rect = camPreviewEl.getBoundingClientRect();
+    const cx = Math.min(m.w - 1, Math.max(0, Math.floor((e.clientX - rect.left) / rect.width * m.w)));
+    const cy = Math.min(m.h - 1, Math.max(0, Math.floor((e.clientY - rect.top) / rect.height * m.h)));
+    status.textContent = m.cells[cy * m.w + cx] ? '✦ выбран ' + (camState.label || 'объект') : 'мимо объекта — это фон';
   });
 }
 
