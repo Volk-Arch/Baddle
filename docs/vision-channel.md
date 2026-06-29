@@ -11,6 +11,7 @@
 > Сёстры: [how-baddle-works.md](how-baddle-works.md) (вся архитектура — три органа памяти) ·
 > [encoders-pipeline.md](encoders-pipeline.ru.md) (кодировщики + кортикальный вход) ·
 > [relational-topology.md](relational-topology.md) (роль и мир объекта — из текста, куда визуал заземляется) ·
+> [spatial-cognition.md](spatial-cognition.md) (пространство — та же волна в 2D, кормится саккадами) ·
 > [consciousness-spectrum.md](consciousness-spectrum.md) (§ Достройка — #4 мультимодальность).
 
 ---
