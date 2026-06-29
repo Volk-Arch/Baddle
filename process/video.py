@@ -64,33 +64,141 @@ def _looming(prev, cur, nb: int = 40) -> int:
     return float(pk + off - (nb - 1))
 
 
-def _face_score(img, eye_r: int = 6, eye_gap: int = 18) -> float:
-    """Innate FACE schema — TWO dark spots (eyes) at face spacing over a lighter region. A face is
-    special from birth (FFA → social interest / DA), detected BEFORE it's learned. Coarse — the
-    minimal two-eye template (§5 InnatePatternResonator); a trained FFA would be richer, but the
-    schema fires on faces (probe: face +2.9 vs noise/scrambled +0.2). Returns the best match score."""
-    g = img if img.ndim == 2 else img.mean(2)
-    s = g.std()
-    if s < 1e-9:
-        return 0.0
-    g = (g - g.mean()) / s
-    h, w = g.shape
-    best = -9.0
-    lo, hi = eye_gap + eye_r, w - eye_gap - eye_r
-    for cy in range(eye_r, h - 2 * eye_r, 6):
-        for cx in range(lo, hi, 6):
-            le = g[cy - eye_r:cy + eye_r, cx - eye_gap - eye_r:cx - eye_gap + eye_r].mean()
-            re = g[cy - eye_r:cy + eye_r, cx + eye_gap - eye_r:cx + eye_gap + eye_r].mean()
-            cheek = g[cy:cy + 2 * eye_r, cx - eye_r:cx + eye_r].mean()   # lighter below/between eyes
-            best = max(best, float(cheek - 0.5 * (le + re)))            # eyes dark, face light → high
-    return best
+def _warp_scale(img, s: float, cy: float, cx: float):
+    """Scale `img` by `s` about (cy, cx) — the un-zoom that removes forward-motion expansion."""
+    from scipy.ndimage import affine_transform
+    M = np.array([[1.0 / s, 0.0], [0.0, 1.0 / s]])
+    off = [cy - cy / s, cx - cx / s]
+    return affine_transform(img, M, offset=off, order=1, mode="nearest")
+
+
+def _global_scale(prev, cur, foe=None, lo: float = 0.96, hi: float = 1.04, steps: int = 17) -> float:
+    """Forward-motion egomotion — the global ZOOM between frames. Walking forward, the background
+    EXPANDS from a focus-of-expansion (FOE); `_egomotion`'s (dx,dy) phase-correlation can't see an
+    expansion (it's not a shift). A centre-zoom search returns the scale that best aligns prev→cur.
+    Shift ⊕ scale stabilise the background so `_temporal_activity` sees only the object's OWN motion.
+    FOE defaults to the frame centre (walking straight ahead). Returns ~1.0 for a static camera."""
+    a = prev.mean(2) if np.asarray(prev).ndim == 3 else np.asarray(prev, dtype=float)
+    b = cur.mean(2) if np.asarray(cur).ndim == 3 else np.asarray(cur, dtype=float)
+    h, w = a.shape
+    cy, cx = (h / 2.0, w / 2.0) if foe is None else foe
+    best = (float("inf"), 1.0)
+    for s in np.linspace(lo, hi, steps):
+        try:
+            aw = _warp_scale(a, float(s), cy, cx)
+        except Exception:
+            return 1.0
+        d = float(((aw - b)[8:-8, 8:-8] ** 2).mean())
+        if d < best[0]:
+            best = (d, float(s))
+    return best[1]
+
+
+def _temporal_activity(frames, thr_k: float = 0.3):
+    """Object from MOTION — the emergent figure/ground primitive (no colour, no learned objectness,
+    ~эмерджентно). Per-pixel temporal VARIANCE over a frame window: the moving object varies in time,
+    the still background ~doesn't, so it falls away. Returns a boolean object mask (largest filled
+    component) or None. Assumes a still background — the caller egomotion-compensates the window first
+    (shift ⊕ scale) so only the object's own motion remains. Per-frame exposure removed first."""
+    if frames is None or len(frames) < 3:
+        return None
+    stack = np.array([np.asarray(f).mean(2) if np.asarray(f).ndim == 3 else np.asarray(f, dtype=float)
+                      for f in frames], dtype=float)
+    stack = stack - stack.reshape(len(stack), -1).mean(1)[:, None, None]   # remove per-frame exposure
+    std = stack.std(0)
+    if std.max() < 1e-9:
+        return None
+    m = std > std.mean() + thr_k * std.std()
+    try:
+        from scipy.ndimage import binary_closing, binary_fill_holes, label
+        m = binary_fill_holes(binary_closing(m, iterations=2))
+        lbl, n = label(m)
+        if n > 1:
+            sizes = np.bincount(lbl.ravel()); sizes[0] = 0   # keep the largest component (the object)
+            m = lbl == int(sizes.argmax())
+    except Exception:
+        pass
+    return m if m.any() else None
+
+
+def _silhouette_feature(frame, mask, retina):
+    """The object's VIEW signature — retinotopic Gabor (`phase_visual.encode_local`) of the MASKED
+    silhouette, as a real [Re, Im] vector. A WAVE feature (our retina, no DINOv2): a silhouette's
+    local phase configuration rides SMOOTHLY with a turn, which is all tracking needs — continuity,
+    not class invariance (front↔back aren't alike, the riding attractor carries identity across them).
+    Masked so background inside the bbox doesn't pollute the signature. None if too small."""
+    arr = np.asarray(frame, dtype=float)
+    g = arr.mean(2) if arr.ndim == 3 else arr
+    if mask is not None and getattr(mask, "shape", None) == g.shape:
+        ys, xs = np.where(mask)
+        if len(xs) < 4:
+            return None
+        crop = (g * mask)[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+    else:
+        crop = g
+    c = retina.encode_local(crop)
+    if not np.any(np.abs(c) > 1e-9):
+        return None
+    return np.concatenate([c.real, c.imag])
+
+
+class ObjectTracker:
+    """Objects as RIDING attractors. An object is a belief_core node whose prototype SLIDES with it
+    frame-to-frame; identity is the CONTINUITY of that chain (front→profile→back stays ONE object),
+    NOT class-recognition (which can't bridge those views — front↔back overlap ~0.3 on the wave
+    feature; 11 probes confirmed low-level class recognition fails on real backgrounds). observe():
+    the current view resonates with a tracked object → SAME, ride its prototype; no clear winner →
+    a NEW object is planted. The wave SETTLES onto the nearest object (substrate-relative); reuses
+    belief_core — no separate matcher. This subsumes «invariant recognition»: not needed, continuity
+    carries identity (probe br_track_wave: riding held 25/25 through a turn, static lost it)."""
+
+    def __init__(self, n_units: int = 256, lr: float = 0.25, bar: float = 0.6, seed: int = 5):
+        self._n = int(n_units)
+        self.lr = float(lr)            # how fast the prototype rides toward the new view
+        self.bar = float(bar)          # resonance below this = a different / new object
+        self._seed = int(seed)
+        self._protos: "dict[int, np.ndarray]" = {}     # object id → riding prototype feature
+        self._next = 0
+        self._last_seen: "dict[int, int]" = {}
+
+    def _resonance(self, feature):
+        """Settle the feature onto the tracked-object attractors → (best_id, overlap)."""
+        if not self._protos:
+            return None, 0.0
+        from core.belief_core import BeliefCore
+        bc = BeliefCore(n_units=self._n, seed=self._seed)
+        for oid, proto in self._protos.items():
+            bc.plant_belief(str(oid), proto)
+        key, ov = bc._nearest(bc._settle(bc._project(np.asarray(feature, dtype=float)), 80))
+        return (int(key) if key is not None else None), float(ov)
+
+    def observe(self, feature, t: int = 0):
+        """Identify the object in this view — SAME tracked object (ride its prototype) or NEW (plant).
+        Returns (object_id, is_new, overlap). Identity persists across views by the riding chain."""
+        if feature is None or not np.any(feature):
+            return None, False, 0.0
+        feature = np.asarray(feature, dtype=float)
+        oid, ov = self._resonance(feature)
+        if oid is not None and ov >= self.bar:
+            self._protos[oid] = (1.0 - self.lr) * self._protos[oid] + self.lr * feature   # RIDE
+            self._last_seen[oid] = int(t)
+            return oid, False, ov
+        nid = self._next
+        self._next += 1
+        self._protos[nid] = feature.copy()                  # a NEW object enters the scene
+        self._last_seen[nid] = int(t)
+        return nid, True, ov
+
+    @property
+    def n_objects(self) -> int:
+        return len(self._protos)
 
 
 class VideoStream:
     """Drive the predictive vision loop over a frame sequence; report focus + prediction error."""
 
     def __init__(self, runtime, n_fixations: int = 4, parvo_window: int = 5,
-                 looming_threshold: float = 0.5, face_threshold: float = 1.0):
+                 looming_threshold: float = 0.5, activity_window: int = 8):
         self.rt = runtime
         self.n_fixations = int(n_fixations)
         # integration windows: magno = THIS frame (~50ms, fast reaction to motion), parvo узнавание
@@ -102,7 +210,15 @@ class VideoStream:
         # looming startle fires above this radial-expansion rate; calibrate on a real POV video
         # (a fast approach = угроза, a slow one = friend walking — only the fast one should jolt).
         self.looming_threshold = float(looming_threshold)
-        self.face_threshold = float(face_threshold)   # innate face schema above this → social DA
+        # OBJECT segmentation + tracking — a window of egomotion-compensated frames → temporal-activity
+        # mask (the object stands out by its own motion) → silhouette wave-feature → RIDING attractor.
+        # The object is held by CONTINUITY through view-changes, NOT recognised by class — assembled
+        # from the body_rotate / face.mp4 probes (DINOv2-free; replaces the disproven innate _face_score).
+        self.activity_window = int(activity_window)
+        self._frames: list = []                  # recent frames, warped into the latest frame's coords
+        from adapters.phase_visual import RetinalPhaseAdapter
+        self._retina = RetinalPhaseAdapter()
+        self._tracker = ObjectTracker()
 
     def _focus(self, fixations: list, expected: Optional[str] = None) -> Optional[str]:
         """FOCUS = the loudest WAVE — what occupies the «inner space of thought». Amplitude = the
@@ -120,6 +236,45 @@ class VideoStream:
             amps[c] = max(amps.get(c, 0.0), amp)
         return max(amps, key=amps.get) if amps else None
 
+    @staticmethod
+    def _warp(f, dx, dy, s, cy, cx):
+        """Shift ⊕ scale a held frame into the new frame's coordinates (egomotion compensation)."""
+        out = np.roll(np.roll(f, int(dy), axis=0), int(dx), axis=1)
+        if abs(s - 1.0) > 1e-3:
+            try:
+                out = _warp_scale(out, s, cy, cx)
+            except Exception:
+                pass
+        return out
+
+    def _push_frame(self, arr):
+        """Accrue an egomotion-COMPENSATED window: warp the held frames into the new frame's coords
+        (shift from `_egomotion` ⊕ scale from `_global_scale`) so the BACKGROUND is stable across the
+        window and `_temporal_activity` sees only the object's OWN motion. Bounded to activity_window."""
+        g = arr.mean(2) if arr.ndim == 3 else np.asarray(arr, dtype=float)
+        prev = getattr(self, "_prev_frame", None)
+        if self._frames and prev is not None and getattr(prev, "shape", None) == arr.shape:
+            try:
+                dx, dy = _egomotion(prev, arr)
+                s = _global_scale(prev, arr)
+                h, w = g.shape
+                self._frames = [self._warp(f, dx, dy, s, h / 2.0, w / 2.0) for f in self._frames]
+            except Exception:
+                pass
+        self._frames.append(g)
+        self._frames = self._frames[-self.activity_window:]
+
+    def _track_object(self, frame):
+        """Segment the moving object (temporal-activity over the compensated window) and TRACK it as a
+        riding attractor → (object_id, is_new). Identity holds through view-changes by continuity, not
+        class-recognition. Quiet window / no object → (None, False)."""
+        mask = _temporal_activity(self._frames)
+        if mask is None:
+            return None, False
+        feat = _silhouette_feature(frame, mask, self._retina)
+        oid, new, _ov = self._tracker.observe(feat, t=len(self._frames))
+        return oid, new
+
     def feed_frame(self, frame) -> dict:
         """One stream tick — perceive a frame (saccade + recognise + loop), then judge it against the
         TEMPORAL prediction. The cross-frame followed_by lives HERE, not in feed_image: предсказали
@@ -127,6 +282,7 @@ class VideoStream:
         prediction error and an NE jolt, so the loud new thing steals focus. Returns the per-frame
         trace {scene, focus, prediction_error}."""
         arr = np.asarray(frame)
+        self._push_frame(arr)             # accrue the egomotion-compensated window (segmentation input)
         # path integration — egomotion between frames shifts the grid, so a static object keeps its
         # WORLD position as I move (the world slides opposite my motion). Phase-correlation flow.
         looming = 0
@@ -147,14 +303,16 @@ class VideoStream:
             except Exception:
                 pass
         self._prev_frame = arr
-        # innate FACE schema — a face is special from birth (FFA): raises DA (social interest, draws
-        # the gaze), detected BEFORE it's named. Two-eye template, resident, not learned.
-        face = 0.0
+        # OBJECT — segment the moving thing (temporal-activity over the compensated window) and TRACK
+        # it as a riding attractor: a tracked object continues as ITSELF through any turn (continuity,
+        # not class-recognition), a genuinely NEW object entering the scene is salient → orienting NE.
+        # Replaces the disproven innate _face_score (11-probe negative — low-level face detection is
+        # pareidolia on a real background; identity is carried by tracking, not invariant recognition).
+        object_id, object_new = None, False
         try:
-            face = _face_score(arr)
-            if face > self.face_threshold:
-                st = self.rt.loop.state
-                st.chem[0] = float(np.clip(st.chem[0] + 0.15, 0.05, 1.45))   # DA — social interest
+            object_id, object_new = self._track_object(arr)
+            if object_new and object_id is not None and object_id > 0:   # a new object (not the first seen)
+                self.rt._appraise_and_apply(0.4)        # something new entered the scene → orienting NE jolt
         except Exception:
             pass
         res = self.rt.feed_visual_field(frame, n_fixations=self.n_fixations)
@@ -186,7 +344,9 @@ class VideoStream:
         self._prev_parvo = parvo or self._prev_parvo
         return {"scene": scene, "focus": focus, "parvo": parvo,
                 "magno_startle": magno_startle, "prediction_error": prediction_error,
-                "looming": round(float(looming), 2), "face": round(float(face), 2),
+                "looming": round(float(looming), 2),
+                "object_id": object_id, "object_new": bool(object_new),
+                "n_objects": self._tracker.n_objects,
                 "fixations": res.get("fixations", [])}
 
     def feed(self, frames: Iterable) -> list:

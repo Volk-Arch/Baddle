@@ -106,3 +106,35 @@ class RetinalPhaseAdapter:
         if not np.any(np.abs(c) > 1e-9):
             return np.zeros(self.n_channels)
         return np.angle(c) % (2 * np.pi)
+
+    def encode_local(self, image: Optional[np.ndarray], grid: int = 6) -> np.ndarray:
+        """(n_channels·grid·grid,) complex — env-weighted phase per PATCH per channel. RETINOTOPIC:
+        keeps WHERE each oriented line sits, where encode()/encode_complex() pool the whole field into
+        ONE phase per channel (losing position — fine for «is this orientation present», blind to
+        configuration). A silhouette's LOCAL phase configuration changes SMOOTHLY under a slow turn, so
+        an object's riding attractor follows it frame-to-frame (object tracking). Flat / empty → zeros."""
+        n = self.n_channels * grid * grid
+        if image is None:
+            return np.zeros(n, dtype=np.complex128)
+        img = np.asarray(image, dtype=np.float64)
+        if img.ndim == 3:
+            img = img.mean(axis=2)
+        if img.ndim != 2 or img.size == 0:
+            return np.zeros(n, dtype=np.complex128)
+        std = float(img.std())
+        if std < 1e-9:
+            return np.zeros(n, dtype=np.complex128)
+        img = (img - img.mean()) / std
+        h, w = img.shape
+        ys = np.linspace(0, h, grid + 1).astype(int)
+        xs = np.linspace(0, w, grid + 1).astype(int)
+        out = np.zeros(n, dtype=np.complex128)
+        for c, k in enumerate(self._kernels):
+            resp = convolve(img, k.real, mode="reflect") + 1j * convolve(img, k.imag, mode="reflect")
+            env = np.abs(resp)
+            for i in range(grid):
+                for j in range(grid):
+                    p = resp[ys[i]:ys[i + 1], xs[j]:xs[j + 1]]
+                    e = env[ys[i]:ys[i + 1], xs[j]:xs[j + 1]]
+                    out[c * grid * grid + i * grid + j] = np.sum(e * np.exp(1j * np.angle(p))) / (e.size + 1e-9)
+        return out
