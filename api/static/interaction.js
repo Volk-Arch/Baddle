@@ -236,6 +236,46 @@ function drawPreview() {
   }
 }
 
+function _runStreamLoop() {
+  const cap = document.getElementById('cam-capture');
+  const W = 128, H = 96;
+  cap.width = W; cap.height = H;
+  const cctx = cap.getContext('2d', { willReadFrequently: true });
+  const status = document.getElementById('cam-status');
+  camState.loopId = setInterval(async () => {
+    const video = camState.video;
+    if (!camState.running || !video || !video.videoWidth) return;
+    drawPreview();                                          // live frame (camera or video file) + outline
+    if (camState.inFlight) return;
+    cctx.drawImage(video, 0, 0, W, H);
+    const data = cctx.getImageData(0, 0, W, H).data;
+    const pixels = new Array(W * H * 3);
+    for (let i = 0, j = 0; i < data.length; i += 4) {
+      pixels[j++] = data[i]; pixels[j++] = data[i + 1]; pixels[j++] = data[i + 2];
+    }
+    camState.inFlight = true;
+    try {
+      const r = await fetch('/api/sensor/video', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pixels, width: W, height: H, channels: 3 }),
+      });
+      const res = await r.json();
+      if (res.ok) {
+        camState.bbox = res.object_bbox || null;
+        if (res.hierarchy) renderHierarchy(res.hierarchy);
+        if (status) {
+          status.textContent = (camState.source || '') + 'объектов: ' + (res.n_objects ?? 0) +
+            (res.object_new ? ' · новый!' : '') + (res.looming > 0.5 ? ' · приближается' : '');
+        }
+      }
+    } catch (e) {
+      if (status) status.textContent = 'ошибка: ' + e.message;
+    } finally {
+      camState.inFlight = false;
+    }
+  }, 180);
+}
+
 async function startCamera() {
   const status = document.getElementById('cam-status');
   const btn = document.getElementById('cam-toggle');
@@ -243,55 +283,38 @@ async function startCamera() {
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('getUserMedia не поддерживается');
     camState.stream = await navigator.mediaDevices.getUserMedia({ video: { width: 320, height: 240 } });
     const video = camState.video = document.getElementById('cam-video');
-    video.srcObject = camState.stream;
+    video.srcObject = camState.stream; video.removeAttribute('src'); video.loop = false;
     await video.play().catch(() => {});
-    camState.running = true;
+    camState.running = true; camState.source = '';
     if (btn) btn.textContent = 'выключить камеру';
-    if (status) status.textContent = 'активна';
-    const cap = document.getElementById('cam-capture');
-    const W = 128, H = 96;
-    cap.width = W; cap.height = H;
-    const cctx = cap.getContext('2d', { willReadFrequently: true });
-    camState.loopId = setInterval(async () => {
-      if (!camState.running || !video.videoWidth) return;
-      drawPreview();                                          // live video + last object outline
-      if (camState.inFlight) return;
-      cctx.drawImage(video, 0, 0, W, H);
-      const data = cctx.getImageData(0, 0, W, H).data;
-      const pixels = new Array(W * H * 3);
-      for (let i = 0, j = 0; i < data.length; i += 4) {
-        pixels[j++] = data[i]; pixels[j++] = data[i + 1]; pixels[j++] = data[i + 2];
-      }
-      camState.inFlight = true;
-      try {
-        const r = await fetch('/api/sensor/video', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ pixels, width: W, height: H, channels: 3 }),
-        });
-        const res = await r.json();
-        if (res.ok) {
-          camState.bbox = res.object_bbox || null;
-          if (res.hierarchy) renderHierarchy(res.hierarchy);
-          if (status) {
-            status.textContent = 'вижу объектов: ' + (res.n_objects ?? 0) +
-              (res.object_new ? ' · новый!' : '') + (res.looming > 0.5 ? ' · приближается' : '');
-          }
-        }
-      } catch (e) {
-        if (status) status.textContent = 'ошибка: ' + e.message;
-      } finally {
-        camState.inFlight = false;
-      }
-    }, 180);
+    if (status) status.textContent = 'камера активна';
+    _runStreamLoop();
   } catch (e) {
     if (status) status.textContent = 'нет доступа: ' + e.message;
   }
 }
 
+async function startVideoFile(file) {
+  if (camState.running) stopCamera();
+  const status = document.getElementById('cam-status');
+  const video = camState.video = document.getElementById('cam-video');
+  video.srcObject = null;
+  if (camState._url) URL.revokeObjectURL(camState._url);
+  camState._url = URL.createObjectURL(file);
+  video.src = camState._url; video.loop = true; video.muted = true;
+  await video.play().catch(() => {});
+  camState.running = true; camState.source = '🎞 ';
+  if (status) status.textContent = 'видео: ' + file.name;
+  _runStreamLoop();
+}
+
 function stopCamera() {
-  camState.running = false; camState.bbox = null;
+  camState.running = false; camState.bbox = null; camState.source = '';
   if (camState.loopId) { clearInterval(camState.loopId); camState.loopId = null; }
   if (camState.stream) { camState.stream.getTracks().forEach((t) => t.stop()); camState.stream = null; }
+  const video = document.getElementById('cam-video');
+  if (video) { try { video.pause(); } catch (e) { /* ignore */ } video.removeAttribute('src'); video.srcObject = null; video.loop = false; }
+  if (camState._url) { URL.revokeObjectURL(camState._url); camState._url = null; }
   const btn = document.getElementById('cam-toggle');
   if (btn) btn.textContent = 'включить камеру';
   const status = document.getElementById('cam-status');
@@ -316,6 +339,16 @@ const visionModalEl = document.getElementById('vision-modal');
 if (visionModalEl) visionModalEl.addEventListener('click', (e) => { if (e.target === visionModalEl) closeVision(); });
 const camToggleBtn = document.getElementById('cam-toggle');
 if (camToggleBtn) camToggleBtn.addEventListener('click', () => { camState.running ? stopCamera() : startCamera(); });
+const videoFileBtn = document.getElementById('video-file-btn');
+const videoFileInput = document.getElementById('video-file-input');
+if (videoFileBtn && videoFileInput) {
+  videoFileBtn.addEventListener('click', () => videoFileInput.click());
+  videoFileInput.addEventListener('change', (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (f) startVideoFile(f);
+    e.target.value = '';
+  });
+}
 
 // ── Push-to-talk — speak WORDS to baddle (vosk transcribes → grounded reply) ──
 //

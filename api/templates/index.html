@@ -494,10 +494,12 @@
                   <div style="position:relative;width:256px;height:192px;border-radius:10px;overflow:hidden;background:#0a0a0c;border:1px solid #23242b;">
                     <canvas id="cam-preview" width="256" height="192" style="display:block;width:256px;height:192px;"></canvas>
                   </div>
-                  <div style="display:flex;align-items:center;gap:9px;margin-top:11px;">
+                  <div style="display:flex;align-items:center;gap:8px;margin-top:11px;flex-wrap:wrap;">
                     <button id="cam-toggle" type="button" style="background:#222530;border:1px solid #34384a;color:#dfe2ea;border-radius:8px;padding:6px 12px;font-size:13px;cursor:pointer;">включить камеру</button>
-                    <span id="cam-status" style="font-size:12px;color:#8a8a92;">выключена</span>
+                    <button id="video-file-btn" type="button" style="background:#1c1f28;border:1px solid #34384a;color:#aeb4c2;border-radius:8px;padding:6px 12px;font-size:13px;cursor:pointer;">показать видео</button>
                   </div>
+                  <div id="cam-status" style="font-size:12px;color:#8a8a92;margin-top:8px;">выключена</div>
+                  <input id="video-file-input" type="file" accept="video/*" hidden>
                 </div>
                 <div style="flex:1 1 auto;min-width:0;">
                   <div style="font-size:11px;color:#6f6f78;margin-bottom:8px;text-transform:uppercase;letter-spacing:.05em;">иерархия восприятия</div>
