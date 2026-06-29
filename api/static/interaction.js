@@ -279,32 +279,35 @@ function drawPreview() {
   const ctx = prev.getContext('2d');
   ctx.drawImage(video, 0, 0, prev.width, prev.height);
   const m = camState.mask;
-  if (m && m.cells) {                                        // multi-object outlines (labeled map 0..N)
+  if (m && m.cells) {                                        // peripheral MOVEMENT — seen, drawn dim (not focus)
     const cw = prev.width / m.w, ch = prev.height / m.h;
-    const F = m.focus || 1;                                  // the object IN FOCUS — bright; others dim
-    for (let i = 0; i < m.cells.length; i++) {               // translucent fill per object
-      const v = m.cells[i]; if (!v) continue;
-      ctx.fillStyle = v === F ? 'rgba(70,224,138,0.20)' : 'rgba(150,152,160,0.11)';
+    ctx.fillStyle = 'rgba(150,152,160,0.09)';
+    for (let i = 0; i < m.cells.length; i++) {
+      if (!m.cells[i]) continue;
       const cx = i % m.w, cy = (i / m.w) | 0;
       ctx.fillRect(cx * cw, cy * ch, cw + 0.6, ch + 0.6);
     }
-    ctx.lineWidth = 2; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    for (let pass = 0; pass < 2; pass++) {                   // boundary SEGMENTS — non-focus first, focus on top
-      const wantFocus = pass === 1;
-      ctx.strokeStyle = wantFocus ? '#46e08a' : '#8a8c95';
-      ctx.beginPath();
-      for (let i = 0; i < m.cells.length; i++) {
-        const v = m.cells[i]; if (!v || (v === F) !== wantFocus) continue;
-        const cx = i % m.w, cy = (i / m.w) | 0, x = cx * cw, y = cy * ch;
-        const up = cy > 0 ? m.cells[i - m.w] : 0, dn = cy < m.h - 1 ? m.cells[i + m.w] : 0;
-        const lf = cx > 0 ? m.cells[i - 1] : 0, rt = cx < m.w - 1 ? m.cells[i + 1] : 0;
-        if (up !== v) { ctx.moveTo(x, y); ctx.lineTo(x + cw, y); }     // neighbour a DIFFERENT object/bg → edge
-        if (dn !== v) { ctx.moveTo(x, y + ch); ctx.lineTo(x + cw, y + ch); }
-        if (lf !== v) { ctx.moveTo(x, y); ctx.lineTo(x, y + ch); }
-        if (rt !== v) { ctx.moveTo(x + cw, y); ctx.lineTo(x + cw, y + ch); }
-      }
-      ctx.stroke();
+    ctx.strokeStyle = '#8a8c95'; ctx.lineWidth = 1.5; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.beginPath();
+    for (let i = 0; i < m.cells.length; i++) {
+      const v = m.cells[i]; if (!v) continue;
+      const cx = i % m.w, cy = (i / m.w) | 0, x = cx * cw, y = cy * ch;
+      const up = cy > 0 ? m.cells[i - m.w] : 0, dn = cy < m.h - 1 ? m.cells[i + m.w] : 0;
+      const lf = cx > 0 ? m.cells[i - 1] : 0, rt = cx < m.w - 1 ? m.cells[i + 1] : 0;
+      if (up !== v) { ctx.moveTo(x, y); ctx.lineTo(x + cw, y); }
+      if (dn !== v) { ctx.moveTo(x, y + ch); ctx.lineTo(x + cw, y + ch); }
+      if (lf !== v) { ctx.moveTo(x, y); ctx.lineTo(x, y + ch); }
+      if (rt !== v) { ctx.moveTo(x + cw, y); ctx.lineTo(x + cw, y + ch); }
     }
+    ctx.stroke();
+  }
+  const fov = camState.fovea;
+  if (fov) {                                                 // the FOVEA — a round, bright high-acuity focus
+    const r = fov.r * Math.min(prev.width, prev.height);
+    const X = fov.cx * prev.width, Y = fov.cy * prev.height;
+    ctx.beginPath(); ctx.arc(X, Y, r, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(70,224,138,0.10)'; ctx.fill();
+    ctx.strokeStyle = '#46e08a'; ctx.lineWidth = 2.5; ctx.stroke();
   } else if (camState.bbox) {
     const [x, y, w, h] = camState.bbox;
     ctx.strokeStyle = '#46e08a'; ctx.lineWidth = 2;
@@ -346,6 +349,7 @@ function _runStreamLoop() {
       if (res.ok) {
         camState.bbox = res.object_bbox || null;
         camState.mask = res.object_mask || null;
+        camState.fovea = res.object_fovea || null;       // the round high-acuity focus (saliency gaze)
         camState.label = (res.hierarchy && res.hierarchy.children && res.hierarchy.children[0]
           && res.hierarchy.children[0].label) || null;
         if (res.hierarchy) renderHierarchy(res.hierarchy);
@@ -440,20 +444,12 @@ if (videoFileBtn && videoFileInput) {
 const camPreviewEl = document.getElementById('cam-preview');
 if (camPreviewEl) {
   camPreviewEl.style.cursor = 'crosshair';
-  camPreviewEl.addEventListener('click', (e) => {
-    const m = camState.mask;
-    const status = document.getElementById('cam-status');
-    if (!m || !m.cells || !status) return;
+  camPreviewEl.addEventListener('click', (e) => {           // a SACCADE — «посмотри сюда»: the gaze jumps to
+    const status = document.getElementById('cam-status');   // the click and holds ~8 frames, then saliency resumes
+    if (!status) return;
     const rect = camPreviewEl.getBoundingClientRect();
-    const nx = (e.clientX - rect.left) / rect.width, ny = (e.clientY - rect.top) / rect.height;
-    const cx = Math.min(m.w - 1, Math.max(0, Math.floor(nx * m.w)));
-    const cy = Math.min(m.h - 1, Math.max(0, Math.floor(ny * m.h)));
-    if (m.cells[cy * m.w + cx]) {                            // clicked an object → make IT the focus (backend follows)
-      camState.pendingFocus = [nx, ny];
-      status.textContent = '✦ фокус на объекте';
-    } else {
-      status.textContent = 'мимо объекта — это фон';
-    }
+    camState.pendingFocus = [(e.clientX - rect.left) / rect.width, (e.clientY - rect.top) / rect.height];
+    status.textContent = '✦ перевёл взгляд сюда';
   });
 }
 

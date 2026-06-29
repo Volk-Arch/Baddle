@@ -311,9 +311,10 @@ class SensorsMixin:
         if vs is None:
             from process.video import VideoStream
             vs = self._video_stream = VideoStream(self)
-        if focus is not None:                # a click set a new focus target [x, y] norm; else keep current
-            try:
+        if focus is not None:                # a click = a SACCADE: hold the gaze there ~8 frames, then the
+            try:                             # saliency map resumes choosing the most interesting point
                 vs._focus_point = (float(focus[0]), float(focus[1])) if focus else None
+                vs._focus_age = 8 if focus else 0
             except Exception:
                 pass
         trace = vs.feed_frame(frame)
@@ -321,26 +322,22 @@ class SensorsMixin:
             trace["hierarchy"] = vs.hierarchy()
         except Exception:
             trace["hierarchy"] = {"kind": "scene", "role": "container", "children": []}
-        try:                              # multi-object outlines — a LABELED map (0=bg, 1..N per mover,
-            import numpy as _np           # largest first); `focus` = the index in focus. UI draws each,
-            from PIL import Image as _PImg2  # focus bright; a click picks one to focus («выбрать объект»).
+        try:                              # FOVEA (round, the focus) ⊕ peripheral movers (SEEN, drawn dim)
+            import numpy as _np
+            from PIL import Image as _PImg2
+            fov = getattr(vs, "_last_fovea", None)
+            if fov is not None:
+                trace["object_fovea"] = fov              # {cx, cy, r} norm — the bright round high-acuity focus
+                trace["object_bbox"] = [round(fov["cx"] - fov["r"], 3), round(fov["cy"] - fov["r"], 3),
+                                        round(2 * fov["r"], 3), round(2 * fov["r"], 3)]   # label sits on the fovea
             masks = getattr(vs, "_last_masks", None) or []
-            fi = getattr(vs, "_last_focus_idx", 0)
-            if masks:
-                primary = masks[fi] if fi < len(masks) else masks[0]
-                ys, xs = _np.where(primary)              # bbox of the FOCUS object (label sits on it)
-                h, w = primary.shape
-                if len(xs):
-                    trace["object_bbox"] = [round(float(xs.min()) / w, 3), round(float(ys.min()) / h, 3),
-                                            round(float(xs.max() - xs.min()) / w, 3),
-                                            round(float(ys.max() - ys.min()) / h, 3)]
-                mw, mh = 48, 27                          # 16:9 downsample (matches preview)
+            if masks:                                    # peripheral movement — a labeled map, all drawn dim
+                mw, mh = 48, 27
                 lblmap = _np.zeros((mh, mw), int)
                 for i, m in enumerate(masks):
                     small = _np.asarray(_PImg2.fromarray((m * 255).astype("uint8")).resize((mw, mh), _PImg2.NEAREST)) > 127
-                    lblmap[small] = i + 1                # 1..N (largest first; smaller overwrite on overlap)
-                trace["object_mask"] = {"w": mw, "h": mh, "cells": lblmap.flatten().tolist(),
-                                        "focus": int(fi) + 1, "n": len(masks)}
+                    lblmap[small] = i + 1
+                trace["object_mask"] = {"w": mw, "h": mh, "cells": lblmap.flatten().tolist(), "n": len(masks)}
         except Exception:
             pass
         try:                              # VISUAL MEMORY — what the substrate holds of an object: the LIVE

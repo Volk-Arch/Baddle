@@ -123,47 +123,6 @@ def _temporal_activity(frames, thr_k: float = 0.3, min_frac: float = 0.008):
         return [m] if m.any() else []
 
 
-def _silhouette_feature(frame, mask, retina):
-    """The object's VIEW signature — retinotopic Gabor (`phase_visual.encode_local`) of the MASKED
-    silhouette, as a real [Re, Im] vector. A WAVE feature (our retina, no DINOv2): a silhouette's
-    local phase configuration rides SMOOTHLY with a turn, which is all tracking needs — continuity,
-    not class invariance (front↔back aren't alike, the riding attractor carries identity across them).
-    Masked so background inside the bbox doesn't pollute the signature. None if too small."""
-    arr = np.asarray(frame, dtype=float)
-    g = arr.mean(2) if arr.ndim == 3 else arr
-    if mask is not None and getattr(mask, "shape", None) == g.shape:
-        ys, xs = np.where(mask)
-        if len(xs) < 4:
-            return None
-        crop = (g * mask)[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
-    else:
-        crop = g
-    c = retina.encode_local(crop)
-    if not np.any(np.abs(c) > 1e-9):
-        return None
-    return np.concatenate([c.real, c.imag])
-
-
-def _object_thumb(frame, mask, size: int = 44):
-    """A small RGB crop of the segmented object — the VISUAL MEMORY of how it looked, for the daydream
-    / held-in-mind display («что субстрат помнит видел»). Bbox of the mask, downscaled. None if tiny."""
-    arr = np.asarray(frame, dtype=float)
-    if mask is None or getattr(mask, "shape", None) != arr.shape[:2]:
-        return None
-    ys, xs = np.where(mask)
-    if len(xs) < 9:
-        return None
-    crop = arr[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
-    if crop.ndim == 2:
-        crop = np.stack([crop] * 3, axis=-1)
-    try:
-        from PIL import Image as _Im
-        im = _Im.fromarray(np.clip(crop, 0, 255).astype("uint8")).resize((size, size), _Im.BILINEAR)
-        return np.asarray(im, dtype="uint8")
-    except Exception:
-        return None
-
-
 def _object_parts(frame, mask, k: int = 5, min_px: int = 25):
     """Split a segmented object into PARTS by colour+position — colour is RIGHT here, WITHIN a part
     (skin, shirt, jacket are each ~uniform); it only failed at the object level (face≠shirt). The
@@ -357,34 +316,51 @@ class VideoStream:
         self._frames = self._frames[-self.activity_window:]
 
     def _track_object(self, frame):
-        """Segment the moving objectS and track the FOCUS one as a riding attractor → (object_id, is_new).
-        Focus = the component under `_focus_point` (set by a click), else the largest; the rest are kept as
-        outlines (`_last_masks`) for the click to pick among. Focus re-centres on its own mass each frame
-        so it FOLLOWS the object. Identity by continuity, not class. Quiet window → (None, False)."""
-        masks = _temporal_activity(self._frames)
-        self._last_masks = masks
-        if not masks:
-            self._last_mask = None
+        """Active FOVEATION (biology) → (object_id, is_new). The gaze lands on the most INTERESTING point —
+        the saccade `priority_map` (contrast ⊕ colour ⊕ motion ⊕ centre-bias), so the focus tends centre but
+        goes where it's salient; a click is a brief saccade override («посмотри сюда»). The FOVEA is a ROUND
+        high-acuity patch there, and ONLY it enters the wave — the periphery is suppressed (the input IS the
+        aperture, no extra denoise). Tracked as a riding attractor. Other movers are SEEN (peripheral
+        outlines `_last_masks`), drawn dim, not the focus. Blank fovea → (None, False)."""
+        from process.saccade import priority_map
+        arr = np.asarray(frame, dtype=float)
+        g = arr.mean(2) if arr.ndim == 3 else arr
+        H, W = g.shape
+        click, age = getattr(self, "_focus_point", None), int(getattr(self, "_focus_age", 0))
+        if click is not None and age > 0:               # a click saccade holds the gaze for a few frames
+            gx, gy = click
+            self._focus_age = age - 1
+        else:
+            try:
+                prio = priority_map(arr, self._frames[-2] if len(self._frames) >= 2 else None)
+                py, px = np.unravel_index(int(np.argmax(prio)), prio.shape)
+                gx, gy = px / W, py / H                  # the most INTERESTING point (salient ⊕ centre-biased)
+            except Exception:
+                gx, gy = 0.5, 0.5
+        rad = max(6, int(0.30 * min(H, W)))             # round fovea — central high-acuity zone (circular)
+        cx, cy = int(gx * W), int(gy * H)
+        yy, xx = np.mgrid[0:H, 0:W]
+        fov = ((xx - cx) ** 2 + (yy - cy) ** 2) <= rad ** 2
+        self._last_fovea = {"cx": round(gx, 3), "cy": round(gy, 3), "r": round(rad / min(H, W), 3)}
+        self._last_masks = _temporal_activity(self._frames)   # peripheral movers — SEEN, drawn dim
+        self._last_mask = fov                           # the foveal region (parts cluster within it)
+        ys, xs = np.where(fov)
+        y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
+        c = self._retina.encode_local((g * fov)[y0:y1, x0:x1])   # round foveal patch → wave (periphery off)
+        feat = np.concatenate([c.real, c.imag]) if np.any(np.abs(c) > 1e-9) else None
+        self._last_frame_arr = arr
+        if feat is None:
+            self._last_object_id = None
             return None, False
-        fi = 0                                          # focus index — the component under the click point
-        fp = getattr(self, "_focus_point", None)
-        if fp is not None:
-            for i, m in enumerate(masks):
-                h, w = m.shape
-                px, py = int(fp[0] * w), int(fp[1] * h)
-                if 0 <= py < h and 0 <= px < w and m[py, px]:
-                    fi = i
-                    break
-        primary = masks[fi]
-        self._last_focus_idx = fi
-        ys, xs = np.where(primary)                      # focus follows the object — re-centre on its mass
-        if len(xs):
-            h, w = primary.shape
-            self._focus_point = (float(xs.mean()) / w, float(ys.mean()) / h)
-        feat = _silhouette_feature(frame, primary, self._retina)
-        thumb = _object_thumb(frame, primary)           # the visual memory of how the focus object looks
+        rgb = arr if arr.ndim == 3 else np.stack([arr] * 3, axis=-1)
+        sq = (rgb * fov[..., None])[y0:y1, x0:x1]
+        try:
+            from PIL import Image as _Im
+            thumb = np.asarray(_Im.fromarray(np.clip(sq, 0, 255).astype("uint8")).resize((44, 44), _Im.BILINEAR), "uint8")
+        except Exception:
+            thumb = None
         oid, new, _ov = self._tracker.observe(feat, thumb=thumb, t=len(self._frames))
-        self._last_mask, self._last_frame_arr, self._last_object_id = primary, np.asarray(frame), oid
+        self._last_object_id = oid
         return oid, new
 
     def name_object(self, word: str) -> bool:
