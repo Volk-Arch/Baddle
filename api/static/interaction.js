@@ -354,6 +354,10 @@ function _runStreamLoop() {
           && res.hierarchy.children[0].label) || null;
         if (res.hierarchy) renderHierarchy(res.hierarchy);
         if (res.memory_thumbs) renderThumbs(res.memory_thumbs);
+        const predEl = document.getElementById('cam-predict');   // active inference — «воображаю дальше: X»
+        if (predEl) predEl.innerHTML = res.predicted_next        // empty until view-transitions are learned
+          ? '<span style="color:#6f6f78;">воображаю дальше:</span> <span style="color:#85B7EB;">' + res.predicted_next + '</span>'
+          : '';
         if (status) {
           const nObj = (res.object_mask && res.object_mask.n) || 0;     // movers in THIS frame
           status.textContent = (camState.source || '') + 'объектов: ' + nObj +
@@ -416,6 +420,8 @@ function stopCamera() {
   const prev = document.getElementById('cam-preview');    // idle → clear «что видит» (no live input)
   if (prev) { try { prev.getContext('2d').clearRect(0, 0, prev.width, prev.height); } catch (e) { /* ignore */ } }
   camState.mask = null; camState.fovea = null; camState.bbox = null;
+  const pred = document.getElementById('cam-predict');    // clear «воображаю дальше» (no live stream)
+  if (pred) pred.innerHTML = '';
   const vm = document.getElementById('vision-modal');     // back to idle → resume the daydream
   if (vm && !vm.hasAttribute('hidden')) startDaydream();
 }

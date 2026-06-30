@@ -527,11 +527,19 @@ class VideoStream:
                 except Exception:
                     pass
         self._prev_parvo = parvo or self._prev_parvo
+        # ACTIVE INFERENCE made visible — what the wave IMAGINES seeing next: a generative pass along
+        # the learned followed_by edges from the CURRENT awareness (belief_core.predict on the concept
+        # node, the same edges that flag an unexpected transition above). Empty until view-transitions
+        # are learned (cold → None); surfaces «воображаю дальше: X» in the UI as the stream teaches it.
+        predicted_next, predicted_conf = (
+            self.rt.vision_concepts.next_after(parvo) if parvo else (None, 0.0))
         return {"scene": scene, "focus": focus, "parvo": parvo,
                 "magno_startle": magno_startle, "prediction_error": prediction_error,
                 "looming": round(float(looming), 2),
                 "object_id": object_id, "object_new": bool(object_new),
                 "n_objects": self._tracker.n_objects,
+                "predicted_next": predicted_next,
+                "predicted_conf": round(float(predicted_conf), 3),
                 "fixations": res.get("fixations", [])}
 
     def feed(self, frames: Iterable) -> list:
