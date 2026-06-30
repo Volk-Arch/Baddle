@@ -41,9 +41,9 @@ async function loadConfig() {
     if (lEl && d.learning_mode !== undefined) {
       lEl.checked = !!d.learning_mode;
     }
-    const vEl = document.getElementById('cfg-use-ventral');
-    if (vEl && d.use_ventral !== undefined) {
-      vEl.checked = !!d.use_ventral;
+    const ventralEl = document.getElementById('cfg-use-ventral');
+    if (ventralEl && d.use_ventral !== undefined) {
+      ventralEl.checked = !!d.use_ventral;
     }
     const asEl = document.getElementById('cfg-associativity');
     if (asEl && d.associativity !== undefined) {
