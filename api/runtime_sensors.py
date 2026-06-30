@@ -291,6 +291,9 @@ class SensorsMixin:
         fixations = saccade(arr, foveate, n_fixations=n_fixations,
                             prev=getattr(self, "_visual_field_prev", None))
         self._visual_field_prev = arr
+        aH, aW = arr.shape[:2]                       # hold the scan's fixations (norm pos + foveal crop) so the
+        self._last_fixations = [((f["pos"][0] / aW, f["pos"][1] / aH), f["foveal"])   # recall can MOSAIC them —
+                                for f in fixations]   # «the picture of the whole built from saccades», not one fovea
         scene = []
         for k, f in enumerate(fixations):
             res = self.feed_image(f["foveal"], label=(label if k == 0 else None),
@@ -309,6 +312,47 @@ class SensorsMixin:
         return {"scene": scene, "n_fixations": len(fixations),
                 "fixations": [{"pos": f["pos"], "concept": f["concept"],
                                "score": round(f["score"], 3)} for f in fixations]}
+
+    def _scene_mosaic(self, out_hw: "tuple[int, int]" = (108, 192)) -> "str | None":
+        """«Where the gaze has BEEN» — the held scene as a MOSAIC of fixation recons placed at their gaze
+        positions (the brain builds the picture of the whole from saccades, not one fovea). Each fixation's
+        L (magno silhouette) ⊕ ab (parvo colour) is wave-reconstructed and feathered in at its position.
+        Blurry + patchy — honest (wave recall = coverage, not a photo). PNG data-URL, or None until a scan."""
+        import numpy as _np
+        import io as _io, base64 as _b64
+        from PIL import Image as _PImg
+        fix = getattr(self, "_last_fixations", None)
+        if not fix:
+            return None
+        H, W = out_hw
+        canvas = _np.zeros((H, W, 3)); wsum = _np.zeros((H, W, 1)) + 1e-6
+        yy, xx = _np.mgrid[0:H, 0:W]
+        fh, fw = int(H * 0.5), int(W * 0.5)
+        for (gx, gy), crop in fix:
+            crop = _np.asarray(crop, dtype=float)
+            if crop.size == 0:
+                continue
+            gray = crop.mean(2) if crop.ndim == 3 else crop
+            c = self._cortical_visual_adapter.encode_local(gray, grid=16)
+            L = self._cortical_visual_adapter.reconstruct_silhouette(
+                _np.concatenate([c.real, c.imag]), out_hw=(fh, fw))
+            if L is None:
+                continue
+            patch = None
+            if crop.ndim == 3:                       # colour each fixation from its own opponent chroma (wave)
+                ch = self._cortical_chromatic_adapter.encode_complex(crop)
+                patch = self._cortical_chromatic_adapter.reconstruct_rgb(ch, L)
+            if patch is None:
+                patch = _np.stack([L] * 3, axis=-1).astype("uint8")
+            px, py = gx * W, gy * H                  # gaze position in mosaic coords
+            y0 = int(_np.clip(py - fh // 2, 0, H - fh)); x0 = int(_np.clip(px - fw // 2, 0, W - fw))
+            full = _np.zeros((H, W, 3)); full[y0:y0 + fh, x0:x0 + fw] = patch
+            feather = _np.exp(-(((yy - py) / (0.32 * H)) ** 2 + ((xx - px) / (0.32 * W)) ** 2))[..., None]
+            canvas += full * feather; wsum += feather
+        mosaic = _np.clip(canvas / wsum, 0, 255).astype("uint8")
+        buf = _io.BytesIO()
+        _PImg.fromarray(mosaic).save(buf, "PNG")
+        return "data:image/png;base64," + _b64.b64encode(buf.getvalue()).decode()
 
     def feed_video_frame(self, frame, focus=None) -> dict:
         """Streaming vision — one frame of a continuous video (webcam / clip) through the STATEFUL
@@ -379,6 +423,10 @@ class SensorsMixin:
                             entry["recon"] = _png(rgb if rgb is not None else recon)
                     thumbs.append(entry)
             trace["memory_thumbs"] = thumbs
+        except Exception:
+            pass
+        try:                              # «о чём думает» as the whole SCENE built from saccades (a mosaic of
+            trace["scene_recall"] = self._scene_mosaic()   # fixation recons), not only the one foveated object
         except Exception:
             pass
         return trace

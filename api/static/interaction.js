@@ -272,6 +272,22 @@ function renderThumbs(thumbs) {
   }
 }
 
+function renderSceneRecall(dataUrl) {                          // «о чём думает» = the whole SCENE the gaze built
+  const box = document.getElementById('cam-recall');          // from saccades (a mosaic of fixation recons),
+  const metaBox = document.getElementById('cam-recall-meta'); // not a single foveated object
+  if (!box) return;
+  box.innerHTML = '';
+  box.style.border = '1px solid #2a6e4d';
+  const img = document.createElement('img');
+  img.src = dataUrl;
+  img.style.cssText = 'width:100%;height:100%;object-fit:contain;';
+  box.appendChild(img);
+  if (metaBox) {
+    metaBox.innerHTML = '<div style="font-size:13px;color:#dfe2ea;">сцена — где взгляд побывал</div>'
+      + '<div style="font-size:11px;color:#7fb89a;margin-top:3px;">мозаика из саккад (волновой recall, L⊕ab)</div>';
+  }
+}
+
 function drawPreview() {
   const prev = document.getElementById('cam-preview');
   const video = camState.video;
@@ -353,7 +369,8 @@ function _runStreamLoop() {
         camState.label = (res.hierarchy && res.hierarchy.children && res.hierarchy.children[0]
           && res.hierarchy.children[0].label) || null;
         if (res.hierarchy) renderHierarchy(res.hierarchy);
-        if (res.memory_thumbs) renderThumbs(res.memory_thumbs);
+        if (res.scene_recall) renderSceneRecall(res.scene_recall);    // «о чём думает» = whole scene (mosaic
+        else if (res.memory_thumbs) renderThumbs(res.memory_thumbs);  // from saccades) ▸ fallback: one object
         const predEl = document.getElementById('cam-predict');   // active inference — «воображаю дальше: X»
         if (predEl) predEl.innerHTML = res.predicted_next        // empty until view-transitions are learned
           ? '<span style="color:#6f6f78;">воображаю дальше:</span> <span style="color:#85B7EB;">' + res.predicted_next + '</span>'
