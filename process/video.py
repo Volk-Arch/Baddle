@@ -305,7 +305,9 @@ class VideoStream:
         self.activity_window = int(activity_window)
         self._frames: list = []                  # recent frames, warped into the latest frame's coords
         from adapters.phase_visual import RetinalPhaseAdapter
+        from adapters.phase_chromatic import ChromaticPhaseAdapter
         self._retina = RetinalPhaseAdapter()
+        self._chroma = ChromaticPhaseAdapter()   # parvo colour of the fovea — held for wave COLOUR recall (a/b)
         self._tracker = ObjectTracker()
         from core.vision_concepts import VisionConcepts
         self._concepts = VisionConcepts()        # WAVE class-recognition (no DINOv2) on the SAME silhouette
@@ -315,6 +317,7 @@ class VideoStream:
         self._last_mask = None            # last object mask + frame + id — for hierarchy()
         self._last_frame_arr = None
         self._last_object_id = None
+        self._last_chroma = None          # current foveal opponent chroma — the COLOUR half of recall (a/b)
 
     def _focus(self, fixations: list, expected: Optional[str] = None) -> Optional[str]:
         """FOCUS = the loudest WAVE — what occupies the «inner space of thought». Amplitude = the
@@ -407,9 +410,11 @@ class VideoStream:
         self._last_frame_arr = arr
         if feat is None:
             self._last_object_id = None
+            self._last_chroma = None
             return None, False
         rgb = arr if arr.ndim == 3 else np.stack([arr] * 3, axis=-1)
         sq = (rgb * fov[..., None])[y0:y1, x0:x1]
+        self._last_chroma = self._chroma.encode_complex(sq)   # hold the fovea's opponent colour for recall
         try:
             from PIL import Image as _Im
             thumb = np.asarray(_Im.fromarray(np.clip(sq, 0, 255).astype("uint8")).resize((44, 44), _Im.BILINEAR), "uint8")

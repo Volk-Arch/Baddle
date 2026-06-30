@@ -23,6 +23,7 @@ from __future__ import annotations
 from typing import Optional
 
 import numpy as np
+from scipy.ndimage import zoom
 
 # Parvo colour is coarse spatially — a small grid is the honest resolution. GRID×GRID cells,
 # one opponent phasor each. CHROMATIC_DIM is the cortical slot width (single source of truth),
@@ -79,3 +80,29 @@ class ChromaticPhaseAdapter:
         if not np.any(np.abs(c) > 1e-9):
             return np.zeros(self.n_channels)
         return np.angle(c) % (2 * np.pi)
+
+    def reconstruct_rgb(self, chroma, lightness, gain: float = 2.5) -> "Optional[np.ndarray]":
+        """Colour the magno silhouette with the HELD opponent chroma — wave COLOUR recall (the LAB pair
+        completed: the magno `reconstruct_silhouette` gives L, this adds a/b). `chroma` = the (grid²,)
+        complex opponent feature (a + i·b per cell) the substrate holds for the object; `lightness` =
+        the (H, W) uint8 magno silhouette. Upsamples the coarse opponent grid and inverts the opponency
+        at each pixel given its L (a = r−g, b = ½(r+g)−bl) → RGB. So «рыжая кошка» recalls its colour
+        from the WAVE, not from a stored thumbnail (#5 — recall is reconstruction, not a photo, for
+        colour too; colour memory is honestly COARSE — a few opponent cells, not per-pixel). → (H,W,3)
+        uint8, or None if the feature/lightness don't match."""
+        c = np.asarray(chroma)
+        g = int(round(c.size ** 0.5)) if c.size else 0
+        if c.size == 0 or g * g != c.size:
+            return None
+        L = np.asarray(lightness, dtype=float)
+        if L.ndim != 2 or L.size == 0:
+            return None
+        h, w = L.shape
+        Ln = L / 255.0
+        a = zoom(np.clip(c.real, -1.0, 1.0).reshape(g, g), (h / g, w / g), order=1) * gain
+        b = zoom(np.clip(c.imag, -1.0, 1.0).reshape(g, g), (h / g, w / g), order=1) * gain
+        r = Ln + 0.5 * a + b / 3.0
+        gr = Ln - 0.5 * a + b / 3.0
+        bl = Ln - 2.0 * b / 3.0
+        rgb = np.clip(np.stack([r, gr, bl], axis=-1), 0.0, 1.0)
+        return (255.0 * rgb).astype(np.uint8)

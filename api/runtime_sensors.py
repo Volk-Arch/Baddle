@@ -368,15 +368,15 @@ class SensorsMixin:
                     entry = {"id": int(oid), "in_view": bool(oid == cur), "img": _png(th)}
                     feat_now = getattr(vs, "_last_feat", None) if oid == cur else None
                     src = feat_now if feat_now is not None else protos.get(oid)   # CURRENT foveal wave (sharp)
-                    if retina is not None and src is not None and oid == cur:   # recon the SHOWN one only;
-                        recon = retina.reconstruct_silhouette(src)     # reconstruct THIS view, not the riding-
-                        if recon is not None:                          # averaged proto (which mushed «о чём думает»)
-                            rh, rw = recon.shape                       # tint with a COARSE colour from the thumb
-                            col = _np.asarray(_PImg.fromarray(th).resize((8, 8))     # — colour memory is vague, so
-                                              .resize((rw, rh), _PImg.BILINEAR), dtype="float64")  # blur it down
-                            hue = col / (col.mean(2, keepdims=True) + 1e-6)          # unit-brightness colour
-                            tint = _np.clip(hue * recon[..., None], 0, 255).astype("uint8")  # structure × hue
-                            entry["recon"] = _png(tint)
+                    if retina is not None and src is not None and oid == cur:   # recon the SHOWN one only
+                        recon = retina.reconstruct_silhouette(src)     # L — the magno silhouette (wave FORM), THIS
+                        #                                                view not the riding-averaged proto (mush)
+                        chroma = getattr(vs, "_last_chroma", None)     # a/b — the held opponent colour (wave)
+                        chad = getattr(vs, "_chroma", None)
+                        if recon is not None:                          # held образ = L⊕ab, BOTH from the wave —
+                            rgb = (chad.reconstruct_rgb(chroma, recon)  # colour recalled from MEMORY, not a thumb
+                                   if chad is not None and chroma is not None else None)
+                            entry["recon"] = _png(rgb if rgb is not None else recon)
                     thumbs.append(entry)
             trace["memory_thumbs"] = thumbs
         except Exception:
