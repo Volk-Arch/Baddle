@@ -325,9 +325,11 @@ class SensorsMixin:
         if not fix:
             return None
         H, W = out_hw
+        # recall colour at the finer grid-6 chroma (VideoStream._chroma) — grid-2 parvo upsamples to monochrome
+        cad = getattr(getattr(self, "_video_stream", None), "_chroma", None) or self._cortical_chromatic_adapter
         canvas = _np.zeros((H, W, 3)); wsum = _np.zeros((H, W, 1)) + 1e-6
         yy, xx = _np.mgrid[0:H, 0:W]
-        fh, fw = int(H * 0.5), int(W * 0.5)
+        fh, fw = int(H * 0.42), int(W * 0.42)
         for (gx, gy), crop in fix:
             crop = _np.asarray(crop, dtype=float)
             if crop.size == 0:
@@ -340,14 +342,14 @@ class SensorsMixin:
                 continue
             patch = None
             if crop.ndim == 3:                       # colour each fixation from its own opponent chroma (wave)
-                ch = self._cortical_chromatic_adapter.encode_complex(crop)
-                patch = self._cortical_chromatic_adapter.reconstruct_rgb(ch, L)
+                patch = cad.reconstruct_rgb(cad.encode_complex(crop), L)
             if patch is None:
                 patch = _np.stack([L] * 3, axis=-1).astype("uint8")
             px, py = gx * W, gy * H                  # gaze position in mosaic coords
             y0 = int(_np.clip(py - fh // 2, 0, H - fh)); x0 = int(_np.clip(px - fw // 2, 0, W - fw))
             full = _np.zeros((H, W, 3)); full[y0:y0 + fh, x0:x0 + fw] = patch
-            feather = _np.exp(-(((yy - py) / (0.32 * H)) ** 2 + ((xx - px) / (0.32 * W)) ** 2))[..., None]
+            # TIGHT feather → tiles with SOFT seams (one image, the overlap is a soft border, not stacked exposures)
+            feather = _np.exp(-(((yy - py) / (0.20 * H)) ** 2 + ((xx - px) / (0.20 * W)) ** 2))[..., None]
             canvas += full * feather; wsum += feather
         mosaic = _np.clip(canvas / wsum, 0, 255).astype("uint8")
         buf = _io.BytesIO()

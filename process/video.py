@@ -313,7 +313,8 @@ class VideoStream:
         from adapters.phase_visual import RetinalPhaseAdapter
         from adapters.phase_chromatic import ChromaticPhaseAdapter
         self._retina = RetinalPhaseAdapter()
-        self._chroma = ChromaticPhaseAdapter()   # parvo colour of the fovea — held for wave COLOUR recall (a/b)
+        self._chroma = ChromaticPhaseAdapter(grid=6)   # foveal colour for RECALL — finer than parvo-recognition
+        #                                                grid 2 (which upsamples to ~monochrome) yet coarser than form 16
         self._tracker = ObjectTracker()
         from core.vision_concepts import VisionConcepts
         self._concepts = VisionConcepts()        # WAVE class-recognition (no DINOv2) on the SAME silhouette
