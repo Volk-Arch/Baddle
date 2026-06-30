@@ -240,6 +240,7 @@ class ObjectTracker:
         self._seed = int(seed)
         self._protos: "dict[int, np.ndarray]" = {}     # object id → riding prototype feature
         self._thumbs: "dict[int, np.ndarray]" = {}     # object id → last-seen thumbnail (visual memory)
+        self._chroma: "dict[int, np.ndarray]" = {}     # object id → last-seen opponent chroma (COLOUR memory)
         self._next = 0
         self._last_seen: "dict[int, int]" = {}
 
@@ -254,11 +255,12 @@ class ObjectTracker:
         key, ov = bc._nearest(bc._settle(bc._project(np.asarray(feature, dtype=float)), 80))
         return (int(key) if key is not None else None), float(ov)
 
-    def observe(self, feature, thumb=None, t: int = 0):
+    def observe(self, feature, thumb=None, chroma=None, t: int = 0):
         """Identify the object in this view — SAME tracked object (ride its prototype) or NEW (plant).
         Returns (object_id, is_new, overlap). Identity persists across views by the riding chain.
-        `thumb` (a small crop of the object) is the VISUAL MEMORY — the held image refreshes to the
-        latest view, so a daydream / a glance away can show what the object looked like."""
+        `thumb` (a small crop) + `chroma` (the opponent a/b feature) are the VISUAL MEMORY — the held
+        form ⊕ COLOUR refresh to the latest view, so a daydream / a glance away recalls it (form from the
+        riding proto, colour wave-reconstructed from the held chroma — same L⊕ab as the live recall)."""
         if feature is None or not np.any(feature):
             return None, False, 0.0
         feature = np.asarray(feature, dtype=float)
@@ -268,6 +270,8 @@ class ObjectTracker:
             self._last_seen[oid] = int(t)
             if thumb is not None:
                 self._thumbs[oid] = thumb               # refresh the held image to the latest view
+            if chroma is not None:
+                self._chroma[oid] = chroma              # refresh the held COLOUR (last view, not riding-averaged)
             return oid, False, ov
         nid = self._next
         self._next += 1
@@ -275,6 +279,8 @@ class ObjectTracker:
         self._last_seen[nid] = int(t)
         if thumb is not None:
             self._thumbs[nid] = thumb
+        if chroma is not None:
+            self._chroma[nid] = chroma
         return nid, True, ov
 
     @property
@@ -420,7 +426,8 @@ class VideoStream:
             thumb = np.asarray(_Im.fromarray(np.clip(sq, 0, 255).astype("uint8")).resize((44, 44), _Im.BILINEAR), "uint8")
         except Exception:
             thumb = None
-        oid, new, _ov = self._tracker.observe(feat, thumb=thumb, t=len(self._frames))
+        oid, new, _ov = self._tracker.observe(feat, thumb=thumb, chroma=self._last_chroma,
+                                              t=len(self._frames))
         self._last_object_id = oid
         return oid, new
 

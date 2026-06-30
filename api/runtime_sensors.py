@@ -407,11 +407,12 @@ class SensorsMixin:
         recon = retina.reconstruct_silhouette(protos[oid])
         if recon is None:
             return {}
-        th = thumbs.get(oid)
-        if th is not None:                              # vague colour from the held view (as the live recall)
-            rh, rw = recon.shape
-            col = _np.asarray(_PImg.fromarray(th).resize((8, 8)).resize((rw, rh), _PImg.BILINEAR), dtype="float64")
-            recon = _np.clip((col / (col.mean(2, keepdims=True) + 1e-6)) * recon[..., None], 0, 255).astype("uint8")
+        chroma = getattr(tk, "_chroma", {}).get(oid)    # the held opponent colour (a/b) — wave COLOUR recall
+        chad = getattr(vs, "_chroma", None)
+        if chroma is not None and chad is not None:     # daydream in colour, from the WAVE (L⊕ab), not a thumb —
+            rgb = chad.reconstruct_rgb(chroma, recon)   # same colour recall as the live «о чём думает»
+            if rgb is not None:
+                recon = rgb
         order = sorted(oids, key=lambda o: seen.get(o, 0))   # fade by recency — the older the memory, fainter
         rank = (order.index(oid) / (len(oids) - 1)) if len(oids) > 1 else 1.0
         fade = round(0.45 + 0.5 * rank, 2)               # oldest ~0.45 (faint), freshest ~0.95 (clear)
