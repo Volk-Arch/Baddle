@@ -116,7 +116,8 @@ class SensorsMixin:
         return {"slot_start": start, "slot_end": end, "stored_memory": stored,
                 "is_self": bool(is_self)}
 
-    def feed_image(self, image: "np.ndarray", label: "str | None" = None) -> dict:
+    def feed_image(self, image: "np.ndarray", label: "str | None" = None,
+                   appraise: bool = True) -> dict:
         """Vision path — the substrate SEES a frame. The Gabor retina writes the visual
         cortical slot (it binds with meaning via cross-time STDP, same machinery as
         text/audio); the DIFFERENCE from the previous frame is movement = a prediction-error
@@ -170,7 +171,11 @@ class SensorsMixin:
                 focus = 0.0
             surprise = precision_weighted_surprise(prox, prox, focus)
             try:
-                self._appraise_and_apply(surprise)   # NE/ACh from motion (DA stays text's)
+                if appraise:                         # saccadic suppression: a fixation JUMP within a
+                    self._appraise_and_apply(surprise)   # saccade scan is the EYE moving, not the WORLD —
+                #                                          gazing across objects must not jolt NE (the brain
+                #                                          blanks the cortex mid-saccade); real visual surprise
+                #                                          is cross-FRAME (VideoStream parvo/looming), not per-fixation.
             except Exception:
                 pass
         # Lived-vs-seen (§11), READ before WRITE (no self-match, like sound recognition):
@@ -288,7 +293,10 @@ class SensorsMixin:
         self._visual_field_prev = arr
         scene = []
         for k, f in enumerate(fixations):
-            res = self.feed_image(f["foveal"], label=(label if k == 0 else None))
+            res = self.feed_image(f["foveal"], label=(label if k == 0 else None),
+                                  appraise=False)   # saccadic suppression — scanning the scene is the eye
+            #                                         moving across fixations, not the world changing; the
+            #                                         cross-frame jolt comes from VideoStream, not the scan.
             concept = res.get("recognised")
             if concept:
                 scene.append(concept)
