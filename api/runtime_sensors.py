@@ -251,9 +251,10 @@ class SensorsMixin:
         envelope — the eye still recognises, just coarsely. Shared by feed_image and saccade foveation
         so train ⊕ test use ONE feature (a feature/size mismatch mis-recognises — probed)."""
         import numpy as _np
-        ventral = self._ventral_encoder.encode(image)
-        if ventral is not None:
-            return _np.asarray(ventral, dtype=float)        # rich ventral signature (fine category)
+        if getattr(self, "use_ventral", False):              # opt-in (Settings): DINOv2 fine category at
+            ventral = self._ventral_encoder.encode(image)    # ~58ms/frame — OFF by default so live stays wave
+            if ventral is not None:
+                return _np.asarray(ventral, dtype=float)     # rich ventral signature (fine category)
 
         def _u(v):
             n = float(_np.linalg.norm(v))

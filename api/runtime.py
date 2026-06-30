@@ -245,6 +245,11 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         # form-warmup. User-driven (not input-arousal), so noise can't self-open it — the
         # user owns what they feed while studying. See _form_learnability.
         self.learning_mode: bool = False
+        # DINOv2 ventral toggle (UI «детальное узнавание», persisted): OFF by default — vision stays
+        # purely WAVE (identity = wave tracking, coarse class = Gabor⊕colour). ON adds the DINOv2
+        # ventral feature for FINE category (cat≠yarn) at ~58ms/frame — too slow for the live stream,
+        # so it's opt-in. Honest future role: TEACHER of a wave ventral hierarchy, then it too retires.
+        self.use_ventral: bool = False
         # Associativity (latent-inhibition / openness trait) ∈ [0,1] — how easily
         # a memory INTRUDES at rest: maps to the spontaneous-recall salience gate
         # (z). 0.5 = the canonical 2σ outlier; →1 dreamy (low threshold, memories

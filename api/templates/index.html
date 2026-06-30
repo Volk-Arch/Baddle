@@ -1479,6 +1479,11 @@
               <span>Режим обучения</span>
             </label>
             <p class="muted" style="font-size:12px;margin:4px 0 0">когда включено — baddle принимает незнакомое как обучаемое: новый домен / лексику вовлекает глубоко (вникает, связывает, запоминает) сразу, не дожидаясь привыкания к форме. Выключено (по умолчанию) — незнакомая форма сперва отсеивается как шум и прогревается постепенно. Включай, когда сознательно учишь baddle новому.</p>
+            <label style="display:flex;align-items:center;gap:8px;margin-top:12px">
+              <input id="cfg-use-ventral" type="checkbox" style="margin:0">
+              <span>Детальное узнавание (DINOv2)</span>
+            </label>
+            <p class="muted" style="font-size:12px;margin:4px 0 0">по умолчанию выключено — зрение целиком волновое: «кто это» держит трекинг (непрерывность вида), грубый класс — волна. Включи для тонкой КАТЕГОРИИ на статике (рыжая кошка ≠ красный клубок, где грубой сетчатки мало) — ценой внешнего энкодера DINOv2 ~58мс/кадр (для живого видео медленно). Узнавание остаётся волновым; DINOv2 — лишь эмбеддер-учитель, как nomic для текста.</p>
             <label style="display:flex;align-items:center;gap:8px;margin-top:12px">Ассоциативность
               <input id="cfg-associativity" type="range" min="0" max="1" step="0.05" value="0.5" style="flex:1">
               <span id="cfg-associativity-val" class="muted">0.5</span>

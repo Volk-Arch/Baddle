@@ -154,6 +154,8 @@ def api_config():
                 pass
         if "learning_mode" in data:
             rt.learning_mode = bool(data["learning_mode"])
+        if "use_ventral" in data:
+            rt.use_ventral = bool(data["use_ventral"])
         # Identity — the companion is the user's, so the name is theirs to set. Empty
         # name → keep «baddle» (a substrate must answer to something).
         if "name" in data:
@@ -215,6 +217,7 @@ def api_config():
         )),
         "state_channels": dict(getattr(rt.substrate, "state_channels", {}) or {}),
         "learning_mode": bool(getattr(rt, "learning_mode", False)),
+        "use_ventral": bool(getattr(rt, "use_ventral", False)),
         "associativity": float(getattr(rt, "associativity", 0.5)),
         "proactive_cadence": float(getattr(rt, "proactive_cadence", 0.5)),
         "voice": str(getattr(rt, "voice", "ruslan")),
