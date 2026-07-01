@@ -27,6 +27,7 @@
       stereo: false,   // also render the right eye (parallax → disparity) when on
       autopilot: false, // the SUBSTRATE drives — extSteer/extThrottle come from its motor command
       extSteer: 0, extThrottle: 0,
+      light: 'green', lightTimer: 0, lineDist: 1.4, ranRed: false,   // traffic light + stop line (a learned hazard)
       keys: {},
     };
 
@@ -64,6 +65,18 @@
       st.offroad = Math.abs(st.carX) > 0.92;
       if (st.offroad && st.crash <= 0) st.crash = 0.45;
       if (st.crash > 0) { st.crash -= dt; if (st.offroad) st.carX *= 0.9; }
+
+      // TRAFFIC LIGHT — cycles red/green; a stop line approaches; crossing it on RED is a damaging event.
+      // The world punishes it (like a crash), but the light is a LEARNED object: the substrate sees the red
+      // view + the toll and learns красный = урон itself — there is no «if red» rule inside the substrate.
+      st.lightTimer += dt;
+      if (st.lightTimer > 3.4) { st.light = st.light === 'red' ? 'green' : 'red'; st.lightTimer = 0; }
+      st.ranRed = false;
+      st.lineDist -= st.speed * dt * 0.4;
+      if (st.lineDist <= 0) {
+        if (st.light === 'red') { st.ranRed = true; st.crash = Math.max(st.crash, 0.45); }   // ran a red → damage
+        st.lineDist = 1.4 + Math.random() * 0.8;
+      }
 
       render(curv, ctx, 0);                              // left eye — the primary/mono stream
       if (st.stereo) render(curv, ctxR, PARALLAX);       // right eye — near rows shifted → disparity
@@ -120,7 +133,19 @@
         }
       }
 
-      // crash flash — off-road hit
+      // TRAFFIC LIGHT lamp (top-centre, big & bright → visible in chroma → the view key) + the stop line
+      const lampR = Math.max(5, W * 0.045);
+      tctx.beginPath(); tctx.arc(W * 0.5, hor * 0.52, lampR, 0, Math.PI * 2);
+      tctx.fillStyle = st.light === 'red' ? '#ee2f2f' : '#33e047'; tctx.fill();
+      tctx.strokeStyle = '#101114'; tctx.lineWidth = 2; tctx.stroke();
+      if (st.lineDist < 1.0) {                            // stop line — a white transverse bar at its depth
+        const t = 1 - st.lineDist;
+        const ly = hor + (H - hor) * t;
+        tctx.fillStyle = '#eef0f2';
+        tctx.fillRect(cx(t) - hw(t), ly - Math.max(1, 2 * t), hw(t) * 2, Math.max(1.5, 4 * t));
+      }
+
+      // crash flash — off-road hit or ran-a-red
       if (st.crash > 0) {
         tctx.fillStyle = 'rgba(210,40,40,' + Math.min(0.55, st.crash) + ')';
         tctx.fillRect(0, 0, W, H);
