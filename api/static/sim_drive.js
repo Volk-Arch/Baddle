@@ -52,15 +52,19 @@
       }
 
       const curv = curvatureAt(st.s);
-      const targetSpeed = st.auto ? 0.62 : Math.max(0.12, 0.6 + st.throttle * 0.42);
-      st.speed += (targetSpeed - st.speed) * Math.min(1, dt * 2.2);
+      const targetSpeed = st.auto ? 0.6 : Math.max(0.0, 0.55 + st.throttle * 0.45);   // throttle can bring it to a stop
+      st.speed += (targetSpeed - st.speed) * Math.min(1, dt * 1.8);   // engine inertia — eases toward target
       st.s += st.speed * dt * 2.6;                       // travel → optical flow
 
-      // the bend pushes the car outward (centrifugal); steering counters it. Auto-cruise steers
-      // into the curve to hold the lane; the human overrides with arrows.
-      const steerCmd = st.auto ? curv * 0.52 : st.steer;
-      st.carX += (curv * 0.95 - steerCmd * 1.5) * dt;
-      st.carX = Math.max(-1.3, Math.min(1.3, st.carX));
+      // STEERING → HEADING with inertia + a caster self-centring: the car HOLDS a line like a real car
+      // instead of drifting perpetually. Steer turns the heading (and it decays back toward straight); the
+      // car travels along that heading. The road curving under it pushes it outward, so it must actively
+      // steer to stay centred — a real driving task, not a sideways shove. (Igor: «вечно дрифтит».)
+      const steerCmd = st.auto ? curv * 0.9 : st.steer;
+      st.heading = (st.heading || 0) * 0.93 + steerCmd * dt * 2.4;    // inertia (holds) + caster (returns to 0)
+      st.heading = Math.max(-0.9, Math.min(0.9, st.heading));
+      st.carX += (st.heading * 1.3 - curv * 0.6) * st.speed * dt * 1.8;   // travels along heading; the bend pushes out
+      st.carX = Math.max(-1.4, Math.min(1.4, st.carX));
 
       // off-road → a crash flash + the car scrubs back toward the tarmac (bounced off the verge)
       st.offroad = Math.abs(st.carX) > 0.92;

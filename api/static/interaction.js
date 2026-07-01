@@ -377,7 +377,7 @@ function _runStreamLoop() {
     try {
       const r = await fetch('/api/sensor/video', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pixels, width: W, height: H, channels: 3, focus: focus || undefined, pixels_right: pixelsRight, crashed: (sim && (sim.state.offroad || sim.state.ranRed || sim.state.hitOncoming)) || undefined, crash_speed: (sim && (sim.state.offroad || sim.state.ranRed || sim.state.hitOncoming)) ? sim.state.speed : undefined }),
+        body: JSON.stringify({ pixels, width: W, height: H, channels: 3, focus: focus || undefined, pixels_right: pixelsRight, crashed: (sim && (sim.state.offroad || sim.state.ranRed || sim.state.hitOncoming)) || undefined, crash_speed: (sim && (sim.state.offroad || sim.state.ranRed || sim.state.hitOncoming)) ? sim.state.speed : undefined, skip_recall: (camState.showRecall === false) || undefined }),
       });
       const res = await r.json();
       if (res.ok) {
@@ -572,6 +572,12 @@ const simStereoCb = document.getElementById('sim-stereo');
 if (simStereoCb) simStereoCb.addEventListener('change', () => { if (camState.sim) camState.sim.state.stereo = simStereoCb.checked; });
 const simMotorCb = document.getElementById('sim-motor');
 if (simMotorCb) simMotorCb.addEventListener('change', () => { camState.motorMode = simMotorCb.checked; if (camState.sim) camState.sim.state.autopilot = simMotorCb.checked; });
+const simRecallCb = document.getElementById('sim-recall');   // «о чём думает» mosaic is costly — let the user off it
+if (simRecallCb) simRecallCb.addEventListener('change', () => {
+  camState.showRecall = simRecallCb.checked;
+  const box = document.getElementById('cam-recall');
+  if (box && !simRecallCb.checked) box.innerHTML = '<span style="font-size:12px;color:#5a5a62;">выключено — быстрее</span>';
+});
 const hierHead = document.getElementById('cam-hier-head');   // collapse the perception tree so it doesn't jump
 if (hierHead) hierHead.addEventListener('click', () => {
   const h = document.getElementById('cam-hierarchy'), a = document.getElementById('cam-hier-arrow');

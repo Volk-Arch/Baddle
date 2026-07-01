@@ -431,7 +431,8 @@ def api_sensor_video():
         except Exception:
             img_right = None
     result = rt.feed_video_frame(img, focus=focus, frame_right=img_right, crashed=bool(data.get("crashed", False)),
-                                 crash_speed=float(data.get("crash_speed", 0.0) or 0.0))
+                                 crash_speed=float(data.get("crash_speed", 0.0) or 0.0),
+                                 skip_recall=bool(data.get("skip_recall", False)))
     return jsonify({"ok": True, **result})
 
 
