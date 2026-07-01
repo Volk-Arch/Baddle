@@ -354,12 +354,20 @@ function _runStreamLoop() {
     for (let i = 0, j = 0; i < data.length; i += 4) {
       pixels[j++] = data[i]; pixels[j++] = data[i + 1]; pixels[j++] = data[i + 2];
     }
+    let pixelsRight;                                        // STEREO — capture the sim's right eye too (disparity)
+    const sim = camState.sim;
+    if (sim && sim.state.stereo && sim.canvasR) {
+      cctx.drawImage(sim.canvasR, 0, 0, W, H);             // reuse the capture canvas for the right frame
+      const dR = cctx.getImageData(0, 0, W, H).data;
+      pixelsRight = new Array(W * H * 3);
+      for (let i = 0, j = 0; i < dR.length; i += 4) { pixelsRight[j++] = dR[i]; pixelsRight[j++] = dR[i + 1]; pixelsRight[j++] = dR[i + 2]; }
+    }
     camState.inFlight = true;
     const focus = camState.pendingFocus; camState.pendingFocus = null;   // a click → focus once, backend then follows
     try {
       const r = await fetch('/api/sensor/video', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pixels, width: W, height: H, channels: 3, focus: focus || undefined }),
+        body: JSON.stringify({ pixels, width: W, height: H, channels: 3, focus: focus || undefined, pixels_right: pixelsRight }),
       });
       const res = await r.json();
       if (res.ok) {
@@ -428,6 +436,7 @@ function startSimDrive() {                                  // POV drive simulat
   if (camState.running) stopCamera();
   stopDaydream();                                          // a live frame stream replaces the daydream
   const sim = camState.sim = createDriveSim(320, 180);
+  sim.state.stereo = !!(document.getElementById('sim-stereo') || {}).checked;   // honour the stereo checkbox
   camState.video = sim.canvas;                             // the stream loop drawImage's the canvas like a <video>
   camState.running = true; camState.source = '🏎 ';
   const btn = document.getElementById('cam-toggle');
@@ -528,6 +537,8 @@ const camToggleBtn = document.getElementById('cam-toggle');
 if (camToggleBtn) camToggleBtn.addEventListener('click', () => { camState.running ? stopCamera() : startCamera(); });
 const simDriveBtn = document.getElementById('sim-drive-btn');
 if (simDriveBtn) simDriveBtn.addEventListener('click', () => { (camState.running && camState.sim) ? stopCamera() : startSimDrive(); });
+const simStereoCb = document.getElementById('sim-stereo');
+if (simStereoCb) simStereoCb.addEventListener('change', () => { if (camState.sim) camState.sim.state.stereo = simStereoCb.checked; });
 const videoFileBtn = document.getElementById('video-file-btn');
 const videoFileInput = document.getElementById('video-file-input');
 if (videoFileBtn && videoFileInput) {

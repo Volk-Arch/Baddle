@@ -356,7 +356,7 @@ class SensorsMixin:
         _PImg.fromarray(mosaic).save(buf, "PNG")
         return "data:image/png;base64," + _b64.b64encode(buf.getvalue()).decode()
 
-    def feed_video_frame(self, frame, focus=None) -> dict:
+    def feed_video_frame(self, frame, focus=None, frame_right=None) -> dict:
         """Streaming vision — one frame of a continuous video (webcam / clip) through the STATEFUL
         VideoStream: segment the moving object by temporal-activity (egomotion-compensated), track it
         as a riding attractor through view-changes, build the scene>object>parts container hierarchy.
@@ -372,7 +372,8 @@ class SensorsMixin:
                 vs._focus_age = 8 if focus else 0
             except Exception:
                 pass
-        trace = vs.feed_frame(frame)
+        trace = vs.feed_frame(frame, frame_right=frame_right)
+        trace["stereo"] = getattr(vs, "_depth_map", None) is not None   # depth came from a right-eye frame
         try:
             trace["hierarchy"] = vs.hierarchy()
         except Exception:

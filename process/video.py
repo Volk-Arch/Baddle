@@ -64,6 +64,27 @@ def _looming(prev, cur, nb: int = 40) -> int:
     return float(pk + off - (nb - 1))
 
 
+def _disparity(left, right, max_disp: int = 24, win: int = 9) -> "np.ndarray | None":
+    """Horizontal block-matching stereo (epipolar) — the two eyes differ by a horizontal shift that
+    grows with closeness, so per-pixel disparity IS a depth proxy. For each candidate shift d, aggregate
+    SSD over a window; the per-pixel winner is the disparity (larger = nearer). np.roll + uniform_filter,
+    same toolkit as the saccade priority map — no cv2, no new engine. → float map (0..max_disp), monotone
+    with closeness (probe: a near patch recovers its true shift; a receding gradient rises far→near)."""
+    from scipy.ndimage import uniform_filter
+    L = left.mean(2) if left.ndim == 3 else np.asarray(left, dtype=float)
+    R = right.mean(2) if right.ndim == 3 else np.asarray(right, dtype=float)
+    if L.shape != R.shape or L.size == 0:
+        return None
+    if L.max() > 1.0:
+        L = L / 255.0
+    if R.max() > 1.0:
+        R = R / 255.0
+    cost = np.empty((max_disp,) + L.shape)
+    for d in range(max_disp):
+        cost[d] = uniform_filter((L - np.roll(R, d, axis=1)) ** 2, win)
+    return uniform_filter(np.argmin(cost, axis=0).astype(float), win)
+
+
 def _warp_scale(img, s: float, cy: float, cx: float):
     """Scale `img` by `s` about (cy, cx) — the un-zoom that removes forward-motion expansion."""
     from scipy.ndimage import affine_transform
@@ -473,13 +494,18 @@ class VideoStream:
         return {"kind": "scene", "role": "container",
                 "n_objects": self._tracker.n_objects, "children": objects}
 
-    def feed_frame(self, frame) -> dict:
+    def feed_frame(self, frame, frame_right=None) -> dict:
         """One stream tick — perceive a frame (saccade + recognise + loop), then judge it against the
         TEMPORAL prediction. The cross-frame followed_by lives HERE, not in feed_image: предсказали
         следующий фокус → увидели → ошибка. A focus the wave didn't expect (cut, cyclist) spikes
         prediction error and an NE jolt, so the loud new thing steals focus. Returns the per-frame
         trace {scene, focus, prediction_error}."""
         arr = np.asarray(frame)
+        # STEREO (opt-in): a right-eye frame → horizontal disparity IS depth. It plugs into _depth_map,
+        # which _track_object reads to segment objects BY DEPTH (a turn is ONE depth, not fragmented by
+        # motion). Mono (frame_right=None) → _depth_map None → the motion path, unchanged.
+        self._depth_map = (_disparity(arr, np.asarray(frame_right))
+                           if frame_right is not None else None)
         self._push_frame(arr)             # accrue the egomotion-compensated window (segmentation input)
         # path integration — egomotion between frames shifts the grid, so a static object keeps its
         # WORLD position as I move (the world slides opposite my motion). Phase-correlation flow.

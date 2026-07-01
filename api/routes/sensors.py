@@ -414,7 +414,23 @@ def api_sensor_video():
         return jsonify({"ok": False, "error": "image must be HxW or HxWx3"}), 400
     rt = get_runtime()
     focus = data.get("focus")          # [x, y] norm — a click promoting an object to focus, or null/absent
-    result = rt.feed_video_frame(img, focus=focus)
+    # optional RIGHT-eye frame → stereo depth (same body shape, *_right keys); absent → mono, unchanged
+    img_right = data.get("image_right")
+    if img_right is None:
+        rpx, rw, rh = data.get("pixels_right"), data.get("width"), data.get("height")
+        rch = int(data.get("channels", 3))
+        if rpx is not None and rw and rh:
+            try:
+                rshape = (int(rh), int(rw), rch) if rch > 1 else (int(rh), int(rw))
+                img_right = _np.asarray(rpx, dtype=float).reshape(rshape)
+            except Exception:
+                img_right = None
+    if img_right is not None:
+        try:
+            img_right = _np.asarray(img_right, dtype=float)
+        except Exception:
+            img_right = None
+    result = rt.feed_video_frame(img, focus=focus, frame_right=img_right)
     return jsonify({"ok": True, **result})
 
 
