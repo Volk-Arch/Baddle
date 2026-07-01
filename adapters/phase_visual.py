@@ -159,18 +159,13 @@ class RetinalPhaseAdapter:
         if img is None:
             return np.zeros(n, dtype=np.complex128)
         r = self._bank(img)                                 # [2C, H, W]
-        H, W = r.shape[1], r.shape[2]
-        rr, ri = r[:self.n_channels], r[self.n_channels:]   # [C, H, W] each
-        ys = np.linspace(0, H, grid + 1).astype(int)
-        xs = np.linspace(0, W, grid + 1).astype(int)
-        vals = torch.empty((self.n_channels, grid, grid, 2), dtype=r.dtype, device=r.device)
-        for i in range(grid):
-            for j in range(grid):
-                sl = (slice(None), slice(ys[i], ys[i + 1]), slice(xs[j], xs[j + 1]))
-                vals[:, i, j, 0] = rr[sl].reshape(self.n_channels, -1).mean(1)
-                vals[:, i, j, 1] = ri[sl].reshape(self.n_channels, -1).mean(1)
-        v = vals.cpu().numpy()
-        return (v[..., 0] + 1j * v[..., 1]).reshape(-1)     # c·grid² + i·grid + j order
+        # per-patch mean over a grid×grid tiling — one adaptive-pool instead of a grid² python loop of means
+        # (removes ~4k tiny torch means/frame). Patch bounds match ceil-vs-floor at the edge, so it's ≈ the
+        # old linspace tiling; probe-checked to keep recognition identical.
+        pooled = F.adaptive_avg_pool2d(r.unsqueeze(0), (grid, grid))[0]   # [2C, grid, grid]
+        rr, ri = pooled[:self.n_channels], pooled[self.n_channels:]
+        comp = (rr + 1j * ri).cpu().numpy()                 # [C, grid, grid] → c·grid² + i·grid + j order
+        return comp.reshape(-1)
 
     def reconstruct_silhouette(self, feature, out_hw: tuple[int, int] = (64, 64)) -> Optional[np.ndarray]:
         """Inverse of `encode_local` — the substrate's HELD wave image, made viewable («что субстрат
