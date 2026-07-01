@@ -456,17 +456,24 @@ class SensorsMixin:
             trace["scene_recall"] = self._scene_mosaic_cache
         except Exception:
             pass
-        # MOTOR OUTPUT (шаг 2 — the substrate ACTS): the first emission OUT into the world. Steer toward
-        # where the eye is drawn (fovea offset from centre), ease off / brake on nearness. The eye + depth
-        # already resonate; this reads them OUT as a continuous command, closing the perceive⊕act loop.
-        # Minimal + honest: perception → command. The motor SLOT (phase) + agency outcome come next.
+        # MOTOR — active inference, NOT a formula (chunk 1's steer=fovea was a hardcoded reflex, dropped).
+        # The substrate EXPLORES the wheel: steer is a smooth random foray (an OU walk — a hand feeling for
+        # the wheel, not a jerk), throttle comes from DRIVE — the energy homeostat: a rested body moves, a
+        # depleted one (crashed too often → toward existential_floor) eases off. So врезание→energy↓→caution
+        # is a lived homeostatic loop, not a rule. The command is the substrate's OWN, logged as an agency
+        # action so its outcome (a crash spends energy) teaches it. Learning the wheel BY command = the motor
+        # slot (next). «Почему едет»: a rested body drives. «Может стоять»: depleted / at-floor → ~0 throttle.
         try:
-            fov = getattr(vs, "_last_fovea", None)
-            near = float(getattr(vs, "_last_nearness", 0.0) or 0.0)
-            if fov is not None:
-                steer = max(-1.0, min(1.0, (float(fov["cx"]) - 0.5) * 2.0))    # eye L/R → steer toward focus
-                throttle = max(-1.0, min(1.0, 0.6 - max(0.0, near) / 10.0))     # close ahead → ease off / brake
-                trace["motor"] = {"steer": round(steer, 3), "throttle": round(throttle, 3)}
+            import numpy as _np
+            energy = float(getattr(self.substrate, "energy", 0.5))
+            self._motor_steer = float(_np.clip(
+                getattr(self, "_motor_steer", 0.0) * 0.85 + _np.random.normal(0.0, 0.16), -1.0, 1.0))
+            throttle = float(_np.clip((energy - 0.2) * 1.2, -0.2, 1.0))       # drive from the body's reserve
+            trace["motor"] = {"steer": round(self._motor_steer, 3), "throttle": round(throttle, 3)}
+            try:
+                self._record_action("drive")      # agency — the act; crash backfills its outcome (learning)
+            except Exception:
+                pass
         except Exception:
             pass
         return trace
