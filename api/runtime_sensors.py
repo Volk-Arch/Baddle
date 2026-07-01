@@ -410,6 +410,11 @@ class SensorsMixin:
                     prev_motor.outcome_rpe = 0.12          # moved — the exploratory goal met
                 else:
                     prev_motor.outcome_rpe = -0.05         # stalled — no novelty gained
+                # STEERING is an ACT — feed felt-AGENCY the same way the verbal "respond" does (runtime.py:770),
+                # so driving is LIVED («я веду, и выходит так»): a clean move lifts «я причина», a crash drops it.
+                # Then it surfaces on its OWN in «currently feel» — the substrate SENSES it's driving, no «you are
+                # driving» injected into the prompt (that would be role-play; this is proprioception of the act).
+                self.loop._pending_felt_agency = float(prev_motor.outcome_rpe)
             except Exception:
                 pass
             self._pending_motor_entry = None
