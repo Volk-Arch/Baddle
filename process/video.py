@@ -425,8 +425,20 @@ class VideoStream:
         yy, xx = np.mgrid[0:H, 0:W]
         fov = ((xx - cx) ** 2 + (yy - cy) ** 2) <= rad ** 2
         self._last_fovea = {"cx": round(gx, 3), "cy": round(gy, 3), "r": round(rad / min(H, W), 3)}
-        depth = getattr(self, "_depth_map", None)       # stereo disparity plugs in here (~2 weeks); None today
-        self._last_masks = _segment_objects(self._frames, depth)   # depth-first objects (motion+continuation now)
+        depth = getattr(self, "_depth_map", None)       # stereo disparity (opt-in); None on the mono path
+        self._last_masks = _segment_objects(self._frames, depth)   # depth-first objects (else motion+continuation)
+        # DEPTH as distance — the gaze's nearness RELATIVE to the scene: a focus markedly closer than its
+        # surroundings = «что-то близко впереди» (a wall, a car), which jolts NE the same way looming does.
+        # Substrate-relative (fovea vs scene median), not an absolute metre — the substrate feels «ближе», not «5 м».
+        self._last_nearness = 0.0
+        if depth is not None:
+            near = float(depth[fov].mean()) - float(np.median(depth))
+            self._last_nearness = round(near, 2)
+            if near > 3.0:                              # gaze ~3+ disparity nearer than the scene → a close thing ahead
+                try:
+                    self.rt._appraise_and_apply(min(0.8, 0.3 + near / 24.0))   # «близко впереди» → NE (like looming)
+                except Exception:
+                    pass
         self._last_mask = fov                           # the foveal region (parts cluster within it)
         ys, xs = np.where(fov)
         y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1

@@ -374,6 +374,7 @@ class SensorsMixin:
                 pass
         trace = vs.feed_frame(frame, frame_right=frame_right)
         trace["stereo"] = getattr(vs, "_depth_map", None) is not None   # depth came from a right-eye frame
+        trace["nearness"] = getattr(vs, "_last_nearness", 0.0)           # gaze depth vs scene — «близко впереди»
         try:
             trace["hierarchy"] = vs.hierarchy()
         except Exception:
