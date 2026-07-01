@@ -622,6 +622,7 @@ if (camPreviewEl) {
     ectx.strokeStyle = '#46e08a'; ectx.lineWidth = 3; ectx.lineJoin = 'round'; ectx.lineCap = 'round';
     ectx.beginPath();
     pts.forEach((p, i) => i ? ectx.lineTo(p[0], p[1]) : ectx.moveTo(p[0], p[1]));
+    if (pts.length > 8 && Math.hypot(pts[0][0] - pts[pts.length - 1][0], pts[0][1] - pts[pts.length - 1][1]) < 10) ectx.closePath();  // closed loop
     ectx.stroke();
     ectx.fillStyle = '#85B7EB'; ectx.beginPath(); ectx.arc(pts[0][0], pts[0][1], 4, 0, 7); ectx.fill();  // start
   }
@@ -629,10 +630,30 @@ if (camPreviewEl) {
   ed.addEventListener('pointerdown', (e) => { drawing = true; pts = [pos(e)]; redraw(); ed.setPointerCapture(e.pointerId); });
   ed.addEventListener('pointermove', (e) => { if (!drawing) return; const p = pos(e); if (!pts.length || Math.hypot(p[0] - pts[pts.length - 1][0], p[1] - pts[pts.length - 1][1]) > 4) { pts.push(p); redraw(); } });
   window.addEventListener('pointerup', () => { drawing = false; });
+  function alignTrack(p) {                        // «выравнивание» like a photo editor: smooth the shaky hand-drawn
+    if (p.length < 4) return p;                   // stroke AND close the loop (a track is a circuit), then re-smooth the join
+    const smooth = (arr, win, wrap) => arr.map((_, i) => {
+      let x = 0, y = 0, c = 0;
+      for (let k = -win; k <= win; k++) { const j = wrap ? (i + k + arr.length) % arr.length : i + k; if (j >= 0 && j < arr.length) { x += arr[j][0]; y += arr[j][1]; c++; } }
+      return [x / c, y / c];
+    });
+    let sm = smooth(p, 2, false);                  // GENTLE — tame the hand-jitter, keep the actual corners (Igor: «повороты урежутся»)
+    const last = sm[sm.length - 1], first = sm[0];
+    const n = Math.max(2, Math.round(Math.hypot(first[0] - last[0], first[1] - last[1]) / 6));
+    for (let i = 1; i < n; i++) { const t = i / n; sm.push([last[0] + (first[0] - last[0]) * t, last[1] + (first[1] - last[1]) * t]); }
+    sm.push(first.slice());                         // explicitly CLOSE the loop (start = end)
+    return smooth(sm, 2, true);                     // gentle wrap-smooth so the closing join is seamless
+  }
   function applyTrack(points) {
     if (!points || points.length < 4) { const s = document.getElementById('cam-status'); if (s) s.textContent = 'нарисуй трассу — зажми и веди по полю'; return; }
+    const aligned = alignTrack(points);
+    pts = aligned; redraw();                        // show the ALIGNED (smoothed + closed) track back to the user
     if (!camState.sim) startSimDrive();
-    if (camState.sim && camState.sim.setTrack) { camState.sim.setTrack(points); camState.sim.state.s = 0; }
+    if (camState.sim && camState.sim.setTrack) {
+      camState.sim.setTrack(aligned); camState.sim.state.s = 0;
+      const mc = document.getElementById('drive-map'); if (mc && camState.sim.drawMap) camState.sim.drawMap(mc.getContext('2d'), mc.width, mc.height);   // refresh the map to the new track
+      const st = document.getElementById('cam-status'); if (st) st.textContent = 'поехали по твоей трассе ✓';
+    }
   }
   const cl = document.getElementById('track-clear'); if (cl) cl.addEventListener('click', () => { pts = []; redraw(); });
   const ap = document.getElementById('track-apply'); if (ap) ap.addEventListener('click', () => applyTrack(pts));

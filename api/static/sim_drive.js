@@ -67,10 +67,10 @@
     // Build a track from a user-drawn top-down outline (canvas points): resample by arc-length, take the
     // signed heading-change per step as curvature. «Нарисуй трассу — субстрат поедет по ней.»
     function setTrack(pts) {
-      if (!pts || pts.length < 4) { userTrackCurv = null; return false; }
+      if (!pts || pts.length < 4) { userTrackCurv = null; buildTrackPath(); return false; }
       const N = 120, seg = []; let total = 0;
       for (let i = 1; i < pts.length; i++) { const d = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); seg.push(d); total += d; }
-      if (total < 1) { userTrackCurv = null; return false; }
+      if (total < 1) { userTrackCurv = null; buildTrackPath(); return false; }
       const step = total / N, rs = [pts[0].slice()]; let si = 0, sacc = 0;
       for (let n = 1; n < N; n++) {
         const target = n * step;
@@ -79,20 +79,22 @@
         rs.push([pts[si][0] + (pts[si + 1][0] - pts[si][0]) * t, pts[si][1] + (pts[si + 1][1] - pts[si][1]) * t]);
       }
       const raw = new Array(N).fill(0);
-      for (let i = 1; i < N - 1; i++) {
-        const h1 = Math.atan2(rs[i][1] - rs[i - 1][1], rs[i][0] - rs[i - 1][0]);
-        const h2 = Math.atan2(rs[i + 1][1] - rs[i][1], rs[i + 1][0] - rs[i][0]);
+      for (let i = 0; i < N; i++) {                        // WRAP indices so the curvature closes the loop too
+        const pm = rs[(i - 1 + N) % N], pc = rs[i], pn = rs[(i + 1) % N];
+        const h1 = Math.atan2(pc[1] - pm[1], pc[0] - pm[0]);
+        const h2 = Math.atan2(pn[1] - pc[1], pn[0] - pc[0]);
         let dh = h2 - h1; while (dh > Math.PI) dh -= 2 * Math.PI; while (dh < -Math.PI) dh += 2 * Math.PI;
         raw[i] = dh * 9;                                   // heading change → sim curvature scale
       }
-      const sm = new Array(N).fill(0);                     // smooth so corners aren't spiky
-      for (let i = 0; i < N; i++) { let a = 0, c = 0; for (let k = -2; k <= 2; k++) { const j = i + k; if (j >= 0 && j < N) { a += raw[j]; c++; } } sm[i] = Math.max(-1.4, Math.min(1.4, a / c)); }
-      userTrackCurv = sm; return true;
+      const sm = new Array(N).fill(0);                     // light wrap-smooth (win 2) — tames jitter, keeps corners
+      for (let i = 0; i < N; i++) { let a = 0; for (let k = -2; k <= 2; k++) a += raw[(i + k + N) % N]; sm[i] = Math.max(-1.4, Math.min(1.4, a / 5)); }
+      userTrackCurv = sm; buildTrackPath(); return true;
     }
 
-    // top-down OUTLINE of the circuit — integrate curvature → heading → an (x,y) path. Feeds a mini-map so
-    // you can see WHERE on the lap the car is and the shape of the corners ahead (Igor: «добавить карту трассы»).
-    const trackPath = (function () {
+    // top-down OUTLINE of the circuit — integrate curvature → heading → an (x,y) path. Feeds the mini-map.
+    // REBUILT whenever the track changes (setTrack) so a drawn track shows on the map too.
+    let trackPath = null;
+    function buildTrackPath() {
       const pts = []; let x = 0, y = 0, hd = 0; const STEP = 0.4;
       for (let s = 0; s <= TRACK_LEN + 0.01; s += STEP) {
         hd += curvatureAt(s) * STEP * 0.14; x += Math.sin(hd) * STEP; y -= Math.cos(hd) * STEP;
@@ -100,8 +102,9 @@
       }
       let minx = Infinity, maxx = -Infinity, miny = Infinity, maxy = -Infinity;
       for (const p of pts) { minx = Math.min(minx, p.x); maxx = Math.max(maxx, p.x); miny = Math.min(miny, p.y); maxy = Math.max(maxy, p.y); }
-      return { pts, minx, maxx, miny, maxy };
-    })();
+      trackPath = { pts, minx, maxx, miny, maxy };
+    }
+    buildTrackPath();
 
     function drawMap(mctx, W, H) {
       const pad = 12, tp = trackPath;
