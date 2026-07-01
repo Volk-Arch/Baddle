@@ -84,7 +84,9 @@
         const h1 = Math.atan2(pc[1] - pm[1], pc[0] - pm[0]);
         const h2 = Math.atan2(pn[1] - pc[1], pn[0] - pc[0]);
         let dh = h2 - h1; while (dh > Math.PI) dh -= 2 * Math.PI; while (dh < -Math.PI) dh += 2 * Math.PI;
-        raw[i] = dh * 9;                                   // heading change → sim curvature scale
+        raw[i] = -dh * 9;                                  // NEGATED: canvas y points DOWN, which flips the heading-
+        //                                                   change sign; without this the POV/steer bent OPPOSITE to
+        //                                                   the drawn track & the map (Igor: «на карте право, POV лево»)
       }
       const sm = new Array(N).fill(0);                     // light wrap-smooth (win 2) — tames jitter, keeps corners
       for (let i = 0; i < N; i++) { let a = 0; for (let k = -2; k <= 2; k++) a += raw[(i + k + N) % N]; sm[i] = Math.max(-1.4, Math.min(1.4, a / 5)); }
