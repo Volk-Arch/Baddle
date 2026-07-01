@@ -361,7 +361,7 @@ class SensorsMixin:
         _PImg.fromarray(mosaic).save(buf, "PNG")
         return "data:image/png;base64," + _b64.b64encode(buf.getvalue()).decode()
 
-    def feed_video_frame(self, frame, focus=None, frame_right=None, crashed=False) -> dict:
+    def feed_video_frame(self, frame, focus=None, frame_right=None, crashed=False, crash_speed=0.0) -> dict:
         """Streaming vision — one frame of a continuous video (webcam / clip) through the STATEFUL
         VideoStream: segment the moving object by temporal-activity (egomotion-compensated), track it
         as a riding attractor through view-changes, build the scene>object>parts container hierarchy.
@@ -383,7 +383,7 @@ class SensorsMixin:
             try:
                 prev_thr = float(prev_motor.command[1]) if len(prev_motor.command) > 1 else 0.0
                 if crashed:
-                    prev_motor.outcome_rpe = -0.6
+                    prev_motor.outcome_rpe = -(0.4 + 0.4 * float(crash_speed))   # faster crash → worse lesson
                 elif prev_thr > 0.1:
                     prev_motor.outcome_rpe = 0.12          # moved — the exploratory goal met
                 else:
@@ -392,9 +392,10 @@ class SensorsMixin:
                 pass
             self._pending_motor_entry = None
         if crashed:                          # the world bit back — a crash spends real ENERGY (the stake) +
-            try:                             # a startle (NE) like looming: «удар». Врезание HURTS now — a lived
-                self.substrate.energy = max(0.0, float(self.substrate.energy) - 0.08)   # trade of the body, not a −score.
-                self._appraise_and_apply(0.7)          # existential_floor picks it up: repeated crashes → «угасаю»
+            try:                             # a startle (NE) like looming: «удар». Faster hit → bigger toll (∝ speed),
+                cost = 0.04 + 0.12 * float(crash_speed)    # like a real body: a high-speed crash costs more.
+                self.substrate.energy = max(0.0, float(self.substrate.energy) - cost)   # a lived trade, not a −score.
+                self._appraise_and_apply(min(1.0, 0.5 + float(crash_speed)))   # harder hit → bigger startle
             except Exception:
                 pass
         if focus is not None:                # a click = a SACCADE: hold the gaze there ~8 frames, then the
