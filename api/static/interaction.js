@@ -189,7 +189,7 @@ if (micBtn) micBtn.addEventListener('click', toggleMic);
 // hierarchy live, and room for visual thinking. getUserMedia → 128×96 → POST
 // /api/sensor/video каждые ~180ms; the bbox + tree come back per frame.
 
-const camState = { stream: null, video: null, loopId: null, running: false, inFlight: false, bbox: null };
+const camState = { stream: null, video: null, loopId: null, running: false, inFlight: false, bbox: null, sim: null, simRAF: null };
 const CAM_ROLE_COL = {
   container: ['#163a30', '#5DCAA5'], centre: ['#15314f', '#85B7EB'], periphery: ['#2a2a30', '#b4b2a9'],
 };
@@ -291,7 +291,7 @@ function renderSceneRecall(dataUrl) {                          // «о чём д
 function drawPreview() {
   const prev = document.getElementById('cam-preview');
   const video = camState.video;
-  if (!prev || !video || !video.videoWidth) return;
+  if (!prev || !video || !(video.videoWidth || video.width)) return;   // <video> or a <canvas> (sim)
   const ctx = prev.getContext('2d');
   ctx.drawImage(video, 0, 0, prev.width, prev.height);
   const m = camState.mask;
@@ -339,13 +339,13 @@ function drawPreview() {
 
 function _runStreamLoop() {
   const cap = document.getElementById('cam-capture');
-  const W = 160, H = 90;                                   // 16:9 — match a 16:9 source so it isn't squished
+  const W = 256, H = 144;                                  // 16:9 capture — acuity/latency balance (160×90 was too coarse, 320×180 too heavy)
   cap.width = W; cap.height = H;
   const cctx = cap.getContext('2d', { willReadFrequently: true });
   const status = document.getElementById('cam-status');
   camState.loopId = setInterval(async () => {
     const video = camState.video;
-    if (!camState.running || !video || !video.videoWidth) return;
+    if (!camState.running || !video || !(video.videoWidth || video.width)) return;   // <video> or sim <canvas>
     drawPreview();                                          // live frame (camera or video file) + outline
     if (camState.inFlight) return;
     cctx.drawImage(video, 0, 0, W, H);
@@ -423,8 +423,38 @@ async function startVideoFile(file) {
   _runStreamLoop();
 }
 
+function startSimDrive() {                                  // POV drive simulator → same visual path
+  if (typeof createDriveSim !== 'function') return;
+  if (camState.running) stopCamera();
+  stopDaydream();                                          // a live frame stream replaces the daydream
+  const sim = camState.sim = createDriveSim(320, 180);
+  camState.video = sim.canvas;                             // the stream loop drawImage's the canvas like a <video>
+  camState.running = true; camState.source = '🏎 ';
+  const btn = document.getElementById('cam-toggle');
+  if (btn) btn.textContent = 'выключить';
+  const status = document.getElementById('cam-status');
+  if (status) status.textContent = 'симулятор · авто-круз (стрелки — руль)';
+  document.addEventListener('keydown', sim.key);
+  document.addEventListener('keyup', sim.key);
+  let last = performance.now();
+  const frame = (now) => {
+    if (!camState.sim) return;                             // stopped
+    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    sim.step(dt);
+    camState.simRAF = requestAnimationFrame(frame);
+  };
+  camState.simRAF = requestAnimationFrame(frame);
+  _runStreamLoop();                                        // captures sim.canvas → /api/sensor/video
+}
+
 function stopCamera() {
   camState.running = false; camState.bbox = null; camState.source = '';
+  if (camState.simRAF) { cancelAnimationFrame(camState.simRAF); camState.simRAF = null; }
+  if (camState.sim) {                                       // stop the drive simulator + its key handlers
+    document.removeEventListener('keydown', camState.sim.key);
+    document.removeEventListener('keyup', camState.sim.key);
+    camState.sim = null; camState.video = null;
+  }
   if (camState.loopId) { clearInterval(camState.loopId); camState.loopId = null; }
   if (camState.stream) { camState.stream.getTracks().forEach((t) => t.stop()); camState.stream = null; }
   const video = document.getElementById('cam-video');
@@ -496,6 +526,8 @@ const visionModalEl = document.getElementById('vision-modal');
 if (visionModalEl) visionModalEl.addEventListener('click', (e) => { if (e.target === visionModalEl) closeVision(); });
 const camToggleBtn = document.getElementById('cam-toggle');
 if (camToggleBtn) camToggleBtn.addEventListener('click', () => { camState.running ? stopCamera() : startCamera(); });
+const simDriveBtn = document.getElementById('sim-drive-btn');
+if (simDriveBtn) simDriveBtn.addEventListener('click', () => { (camState.running && camState.sim) ? stopCamera() : startSimDrive(); });
 const videoFileBtn = document.getElementById('video-file-btn');
 const videoFileInput = document.getElementById('video-file-input');
 if (videoFileBtn && videoFileInput) {
