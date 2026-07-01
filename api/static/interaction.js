@@ -483,7 +483,8 @@ function startSimDrive() {                                  // POV drive simulat
   const btn = document.getElementById('cam-toggle');
   if (btn) btn.textContent = 'выключить';
   const status = document.getElementById('cam-status');
-  if (status) status.textContent = 'симулятор · авто-круз (стрелки — руль)';
+  if (status) status.textContent = 'симулятор · стрелки — руль/газ, или включи «субстрат рулит»';
+  const mapWrap = document.getElementById('drive-map-wrap'); if (mapWrap) mapWrap.style.display = '';   // show the mini-map
   document.addEventListener('keydown', sim.key);
   document.addEventListener('keyup', sim.key);
   let last = performance.now();
@@ -491,6 +492,7 @@ function startSimDrive() {                                  // POV drive simulat
     if (!camState.sim) return;                             // stopped
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
     sim.step(dt);
+    if (sim.drawMap) { const mc = document.getElementById('drive-map'); if (mc) sim.drawMap(mc.getContext('2d'), mc.width, mc.height); }
     camState.simRAF = requestAnimationFrame(frame);
   };
   camState.simRAF = requestAnimationFrame(frame);
@@ -501,6 +503,7 @@ function stopCamera() {
   camState.running = false; camState.bbox = null; camState.source = '';
   const peekWrap = document.getElementById('chat-vision-peek');
   if (peekWrap) peekWrap.setAttribute('hidden', '');           // hide the chat peek when the stream stops
+  const mapWrap = document.getElementById('drive-map-wrap'); if (mapWrap) mapWrap.style.display = 'none';
   if (camState.simRAF) { cancelAnimationFrame(camState.simRAF); camState.simRAF = null; }
   if (camState.sim) {                                       // stop the drive simulator + its key handlers
     document.removeEventListener('keydown', camState.sim.key);

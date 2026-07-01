@@ -58,6 +58,35 @@
       return a[1] + (b[1] - a[1]) * u;                     // smooth blend between control points
     }
 
+    // top-down OUTLINE of the circuit — integrate curvature → heading → an (x,y) path. Feeds a mini-map so
+    // you can see WHERE on the lap the car is and the shape of the corners ahead (Igor: «добавить карту трассы»).
+    const trackPath = (function () {
+      const pts = []; let x = 0, y = 0, hd = 0; const STEP = 0.4;
+      for (let s = 0; s <= TRACK_LEN + 0.01; s += STEP) {
+        hd += curvatureAt(s) * STEP * 0.14; x += Math.sin(hd) * STEP; y -= Math.cos(hd) * STEP;
+        pts.push({ x, y });
+      }
+      let minx = Infinity, maxx = -Infinity, miny = Infinity, maxy = -Infinity;
+      for (const p of pts) { minx = Math.min(minx, p.x); maxx = Math.max(maxx, p.x); miny = Math.min(miny, p.y); maxy = Math.max(maxy, p.y); }
+      return { pts, minx, maxx, miny, maxy };
+    })();
+
+    function drawMap(mctx, W, H) {
+      const pad = 12, tp = trackPath;
+      const sc = Math.min((W - 2 * pad) / (tp.maxx - tp.minx || 1), (H - 2 * pad) / (tp.maxy - tp.miny || 1));
+      const ox = (W - (tp.maxx - tp.minx) * sc) / 2, oy = (H - (tp.maxy - tp.miny) * sc) / 2;
+      const X = (p) => ox + (p.x - tp.minx) * sc, Y = (p) => oy + (p.y - tp.miny) * sc;
+      mctx.clearRect(0, 0, W, H);
+      mctx.strokeStyle = '#3a3d48'; mctx.lineWidth = 5; mctx.lineJoin = 'round'; mctx.lineCap = 'round';
+      mctx.beginPath();
+      tp.pts.forEach((p, i) => { const xx = X(p), yy = Y(p); i ? mctx.lineTo(xx, yy) : mctx.moveTo(xx, yy); });
+      mctx.stroke();
+      const f = (((st.s / TRACK_LEN) % 1) + 1) % 1;        // the car at the current lap fraction
+      const cp = tp.pts[Math.min(tp.pts.length - 1, Math.floor(f * tp.pts.length))];
+      mctx.fillStyle = st.crash > 0 ? '#e0503c' : '#46e08a';
+      mctx.beginPath(); mctx.arc(X(cp), Y(cp), 4.5, 0, Math.PI * 2); mctx.fill();
+    }
+
     function step(dt) {
       // read the keyboard (set by key() below)
       st.steer = (st.keys.r ? 1 : 0) - (st.keys.l ? 1 : 0);
@@ -244,7 +273,7 @@
       e.preventDefault();
     }
 
-    return { canvas, canvasR, step, key, state: st };
+    return { canvas, canvasR, step, key, state: st, drawMap };
   }
 
   global.createDriveSim = createDriveSim;
