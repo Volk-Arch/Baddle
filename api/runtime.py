@@ -544,12 +544,14 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         from adapters.phase_text import PhaseTextAdapter, TEXT_PHASE_DIM
         from adapters.phase_visual import RetinalPhaseAdapter, VISUAL_DIM
         from adapters.phase_chromatic import ChromaticPhaseAdapter, CHROMATIC_DIM
+        from adapters.phase_motor import MotorPhaseAdapter, MOTOR_DIM
         self._cortical_text_adapter = PhoneticTextAdapter(n_channels=PHONEMIC_DIM)   # FORM «как звучит»
         self._cortical_semantic_adapter = PhaseTextAdapter(                          # MEANING «что значит»
             n_phases=TEXT_PHASE_DIM, projection_seed=42)
         self._cortical_audio_adapter = CochlearPhaseAdapter(n_channels=PHONEMIC_DIM)
         self._cortical_visual_adapter = RetinalPhaseAdapter()                        # VISION magno (Gabor edges)
         self._cortical_chromatic_adapter = ChromaticPhaseAdapter()                   # VISION parvo (colour)
+        self._cortical_motor_adapter = MotorPhaseAdapter()                           # MOTOR — the substrate's own acts
         # Slot allocation — multi-modal input (each modality on its own slot; form + meaning ride
         # TOGETHER for text, todo-32; vision is one more modality, same binding cortex):
         # [0, 21)     phonemic — text-as-audio + microphone (cochlear FORM / timbre, «как звучит»)
@@ -569,6 +571,8 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         self.CORTICAL_RAG_SLOTS = (_sem_end + 3, _rag_end)
         self.CORTICAL_VISUAL_SLOTS = (_rag_end, _vis_end)
         self.CORTICAL_CHROMATIC_SLOTS = (_vis_end, _vis_end + CHROMATIC_DIM)
+        _chr_end = _vis_end + CHROMATIC_DIM
+        self.CORTICAL_MOTOR_SLOTS = (_chr_end, _chr_end + MOTOR_DIM)                  # the substrate's OWN command, in the field
         # Sound memory — the substrate hears, remembers, recognises a sound. One
         # flow, one place (process/sound_memory); feed_audio / recall_audio delegate.
         from process.sound_memory import SoundMemory

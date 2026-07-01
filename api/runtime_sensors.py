@@ -480,6 +480,11 @@ class SensorsMixin:
             self._motor_steer = float(_np.clip(
                 getattr(self, "_motor_steer", 0.0) * 0.85 + _np.random.normal(0.0, 0.16), -1.0, 1.0))
             throttle = float(_np.clip((energy - 0.2) * 1.2, -0.2, 1.0))       # drive from the body's reserve
+            try:                             # command → its cortical slot: the act sits IN the field, so the
+                mph = self._cortical_motor_adapter.encode([self._motor_steer, throttle])   # SAME cross-time STDP that
+                self._set_cortical_input_slot(*self.CORTICAL_MOTOR_SLOTS, mph)   # binds view⊕sound⊕sense now binds command⊕view⊕outcome (волново)
+            except Exception:
+                pass
             trace["motor"] = {"steer": round(self._motor_steer, 3), "throttle": round(throttle, 3)}
             try:
                 self._pending_motor_entry = self._record_action("drive")   # agency — the act; next tick's

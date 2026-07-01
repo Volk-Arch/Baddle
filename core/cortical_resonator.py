@@ -34,7 +34,8 @@ def cortical_input_width() -> int:
     from adapters.phase_rag import RAG_DIM
     from adapters.phase_visual import VISUAL_DIM
     from adapters.phase_chromatic import CHROMATIC_DIM
-    return PHONEMIC_DIM + TEXT_PHASE_DIM + 3 + RAG_DIM + VISUAL_DIM + CHROMATIC_DIM
+    from adapters.phase_motor import MOTOR_DIM
+    return PHONEMIC_DIM + TEXT_PHASE_DIM + 3 + RAG_DIM + VISUAL_DIM + CHROMATIC_DIM + MOTOR_DIM
 
 
 class CorticalResonator:
