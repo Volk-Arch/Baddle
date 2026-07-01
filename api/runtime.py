@@ -2065,7 +2065,7 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         except Exception:
             return None
 
-    def _record_action(self, action: str, subject: str = "", command: "list[float] | None" = None) -> "ActionLogEntry | None":
+    def _record_action(self, action: str, subject: str = "", command: "list[float] | None" = None, signature=None) -> "ActionLogEntry | None":
         """Log one significant-tick action к the episodic ActionLog, returning
         the entry so a later outcome can be backfilled onto it (the agency
         loop — `_apply_dialog_feedback` stamps `outcome_rpe` when the reply
@@ -2085,7 +2085,7 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                 tick=self.loop.tick_count,
                 ts=self.loop.ts,
                 action=action,
-                phase_signature=self._current_phase_signature(),
+                phase_signature=self._current_phase_signature() if signature is None else signature,
                 sync_regime=self._current_sync_regime(),
                 pattern_health=self._current_pattern_health(),
                 wall_ts=_time.time(),  # calendar stamp → «что ты делал вчера / по утрам»

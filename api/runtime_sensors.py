@@ -491,9 +491,17 @@ class SensorsMixin:
             # without crashing), NOT because energy is high (человек едет из цели, не от сил). For each DOF:
             # recall acts from felt-states like now, pull toward what its outcome rewarded, blend with an OU
             # foray. energy modulates the foray AMPLITUDE only (a depleted body probes cautiously, small moves).
+            # VIEW-keyed policy — signature is felt ⊕ the current VISUAL slot (Gabor magno ⊕ chroma parvo),
+            # so «in a state that LOOKS like this» matches, not just «feels like this». View is steadier than
+            # felt (which drifts) and carries COLOUR — a red light becomes a distinguishable view the substrate
+            # can learn to fear once it discovers красный = урон.
+            probe = None
             pull_s, pull_t, wsum = 0.0, 0.0, 0.0
             try:
-                probe = self._current_phase_signature()
+                felt = _np.asarray(self._current_phase_signature(), dtype=float)
+                ch = getattr(self, "_cortical_channels", None)
+                probe = (_np.concatenate([felt, _np.asarray(ch[self.CORTICAL_VISUAL_SLOTS[0]:self.CORTICAL_CHROMATIC_SLOTS[1]], dtype=float)])
+                         if ch is not None else felt)
                 for _i, sim, e in self.action_log.query_similar(probe, k=8, metric="circular"):
                     if e.outcome_rpe is None or len(e.command) < 2:
                         continue
@@ -517,7 +525,7 @@ class SensorsMixin:
                 pass
             trace["motor"] = {"steer": round(steer, 3), "throttle": round(throttle, 3)}
             try:                             # log the act WITH its full command → future policy recall; next
-                self._pending_motor_entry = self._record_action("drive", command=[steer, throttle])
+                self._pending_motor_entry = self._record_action("drive", command=[steer, throttle], signature=probe)
             except Exception:                #                            tick's outcome (goal met / crash) backfills
                 pass
         except Exception:
