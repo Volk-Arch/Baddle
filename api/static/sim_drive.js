@@ -49,7 +49,7 @@
       [0.80, -0.95], [0.86, 0.58],         // T6 left, T7 right
       [0.93, 0.00], [1.00, 0.00],          // onto the start straight — closes the loop
     ];
-    let userTrackCurv = null;    // a user-drawn track (signed curvature samples over the lap); null → Sochi default
+    let userTrackCurv = null, userMapPts = null;    // a user-drawn track: curvature samples (drive) + outline points (map); null → Sochi
 
     function curvatureAt(s) {
       const f = (((s / TRACK_LEN) % 1) + 1) % 1;          // lap fraction [0,1)
@@ -67,10 +67,10 @@
     // Build a track from a user-drawn top-down outline (canvas points): resample by arc-length, take the
     // signed heading-change per step as curvature. «Нарисуй трассу — субстрат поедет по ней.»
     function setTrack(pts) {
-      if (!pts || pts.length < 4) { userTrackCurv = null; buildTrackPath(); return false; }
+      if (!pts || pts.length < 4) { userTrackCurv = null; userMapPts = null; buildTrackPath(); return false; }
       const N = 120, seg = []; let total = 0;
       for (let i = 1; i < pts.length; i++) { const d = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); seg.push(d); total += d; }
-      if (total < 1) { userTrackCurv = null; buildTrackPath(); return false; }
+      if (total < 1) { userTrackCurv = null; userMapPts = null; buildTrackPath(); return false; }
       const step = total / N, rs = [pts[0].slice()]; let si = 0, sacc = 0;
       for (let n = 1; n < N; n++) {
         const target = n * step;
@@ -88,17 +88,19 @@
       }
       const sm = new Array(N).fill(0);                     // light wrap-smooth (win 2) — tames jitter, keeps corners
       for (let i = 0; i < N; i++) { let a = 0; for (let k = -2; k <= 2; k++) a += raw[(i + k + N) % N]; sm[i] = Math.max(-1.4, Math.min(1.4, a / 5)); }
-      userTrackCurv = sm; buildTrackPath(); return true;
+      userTrackCurv = sm; userMapPts = rs; buildTrackPath(); return true;   // rs = the closed resampled outline for the map
     }
 
     // top-down OUTLINE of the circuit — integrate curvature → heading → an (x,y) path. Feeds the mini-map.
     // REBUILT whenever the track changes (setTrack) so a drawn track shows on the map too.
     let trackPath = null;
     function buildTrackPath() {
-      const pts = []; let x = 0, y = 0, hd = 0; const STEP = 0.4;
-      for (let s = 0; s <= TRACK_LEN + 0.01; s += STEP) {
-        hd += curvatureAt(s) * STEP * 0.14; x += Math.sin(hd) * STEP; y -= Math.cos(hd) * STEP;
-        pts.push({ x, y });
+      let pts;
+      if (userMapPts) {                                   // a drawn track → the map IS the outline (closed, fits) — no
+        pts = userMapPts.map((p) => ({ x: p[0], y: p[1] }));   // integral drift, no crop, the car dot loops smoothly
+      } else {                                            // the built-in Sochi track → integrate curvature → path
+        pts = []; let x = 0, y = 0, hd = 0; const STEP = 0.4;
+        for (let s = 0; s <= TRACK_LEN + 0.01; s += STEP) { hd += curvatureAt(s) * STEP * 0.14; x += Math.sin(hd) * STEP; y -= Math.cos(hd) * STEP; pts.push({ x, y }); }
       }
       let minx = Infinity, maxx = -Infinity, miny = Infinity, maxy = -Infinity;
       for (const p of pts) { minx = Math.min(minx, p.x); maxx = Math.max(maxx, p.x); miny = Math.min(miny, p.y); maxy = Math.max(maxy, p.y); }
@@ -228,7 +230,10 @@
       const vanX = W / 2 + curv * W * 0.32;              // vanishing point bends with the curve — strong swing so
       //                                                    the bend READS on video and gives the gaze a real van offset
       const carBX = W / 2 - st.carX * W * 0.42;          // my offset slides the road base sideways
-      const cx = (t) => vanX + (carBX - vanX) * t - eyeShift * t;   // parallax: near rows shift, horizon fixed
+      // road CENTRE at depth t — not a straight wedge: a curv-driven ARC (t·(1−t) bulge) so the road actually
+      // BENDS on screen in a corner, the way a real road curves away, instead of a straight road with a
+      // side-shifted vanishing point (Igor: «не видно изгибов, она прямая всегда»).
+      const cx = (t) => vanX + (carBX - vanX) * t - eyeShift * t + curv * W * 0.42 * t * (1 - t);
       const hw = (t) => (W * 0.012) + (W * 0.46 - W * 0.012) * t;   // road half-width: horizon → bottom
 
       // asphalt slab
@@ -321,7 +326,7 @@
     }
 
     function setLights(list) { st.userLights = list || []; st._prevLightF = null; }   // user-placed lights (by lap fraction)
-    return { canvas, canvasR, step, key, state: st, drawMap, setTrack, setLights };
+    return { canvas, canvasR, step, key, state: st, drawMap, setTrack, setLights, curvAt: curvatureAt };
   }
 
   global.createDriveSim = createDriveSim;
