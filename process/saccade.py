@@ -45,6 +45,18 @@ def _norm(m: np.ndarray) -> np.ndarray:
     return (m - lo) / (hi - lo) if hi > lo else np.zeros_like(m)
 
 
+_CENTRE_BIAS: dict = {}                                # soft-Gaussian centre weight per frame shape (frame-independent)
+
+
+def _centre_bias(H: int, W: int) -> np.ndarray:
+    c = _CENTRE_BIAS.get((H, W))
+    if c is None:
+        yy, xx = np.mgrid[0:H, 0:W]
+        c = np.exp(-(((yy - H / 2) / (H * 0.4)) ** 2 + ((xx - W / 2) / (W * 0.4)) ** 2))
+        _CENTRE_BIAS[(H, W)] = c
+    return c
+
+
 def priority_map(frame: np.ndarray, prev: "np.ndarray | None" = None, win: int = 9) -> np.ndarray:
     """Bottom-up attention field: local contrast (edges) + colour saturation + motion (if a prev
     frame is given) + a central bias. Each normalised so none dominates by raw scale. This is the
@@ -59,11 +71,8 @@ def priority_map(frame: np.ndarray, prev: "np.ndarray | None" = None, win: int =
         pL = _luminance(prev)
         if pL.shape == L.shape:
             sal = sal + _norm(uniform_filter(np.abs(L - (pL / 255.0 if pL.max() > 1.0 else pL)), win))
-    # central bias — the object of interest tends toward the centre of gaze (a soft Gaussian)
-    H, W = L.shape
-    yy, xx = np.mgrid[0:H, 0:W]
-    centre = np.exp(-(((yy - H / 2) / (H * 0.4)) ** 2 + ((xx - W / 2) / (W * 0.4)) ** 2))
-    return _norm(sal) * (0.4 + 0.6 * centre)                  # centre-weighted, never fully zero
+    # central bias — the object of interest tends toward the centre of gaze (a soft Gaussian, cached per shape)
+    return _norm(sal) * (0.4 + 0.6 * _centre_bias(*L.shape))  # centre-weighted, never fully zero
 
 
 def saccade(frame: np.ndarray, foveate, n_fixations: int = 3,

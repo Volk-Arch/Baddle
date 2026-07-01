@@ -38,21 +38,32 @@ def _egomotion(a, b) -> "tuple[int, int]":
     return int(dx), int(dy)
 
 
+_LOOM_BINS: dict = {}                                # radial bin membership per frame shape (frame-independent)
+
+
 def _looming(prev, cur, nb: int = 40) -> int:
     """Radial expansion between frames — an object growing from the centre (приближение = угроза).
     The radial intensity profile is cross-correlated: an OUTWARD shift = the object's border moved
     out = it's getting closer. Returns the shift in bins (>0 approach, <0 recede), no cv2 — the
-    innate looming detector of the magno path (a thing flying AT you → startle before you name it)."""
+    innate looming detector of the magno path (a thing flying AT you → startle before you name it).
+    The radial histogram is a cached bin-index ⊕ np.bincount, not a per-bin Python loop (Δ=0)."""
     def profile(f):
         g = f if f.ndim == 2 else f.mean(2)
         h, w = g.shape
-        y, x = np.mgrid[0:h, 0:w]
-        rad = np.sqrt((x - w / 2.0) ** 2 + (y - h / 2.0) ** 2)
-        bins = np.linspace(0, rad.max(), nb + 1)
-        pr = np.zeros(nb)
-        for i in range(nb):
-            m = (rad >= bins[i]) & (rad < bins[i + 1])
-            pr[i] = np.abs(g[m]).mean() if m.any() else 0.0
+        cache = _LOOM_BINS.get((h, w, nb))
+        if cache is None:                            # rad/bins depend only on shape → build once per shape
+            y, x = np.mgrid[0:h, 0:w]
+            rad = np.sqrt((x - w / 2.0) ** 2 + (y - h / 2.0) ** 2)
+            bins = np.linspace(0, rad.max(), nb + 1)
+            idx = np.searchsorted(bins, rad.ravel(), side="right") - 1   # bins[i]<=r<bins[i+1]; r==max excluded
+            valid = (idx >= 0) & (idx < nb)
+            iv = idx[valid]
+            cnt = np.bincount(iv, minlength=nb).astype(float)
+            cache = (iv, valid, np.where(cnt > 0, cnt, 1.0), cnt > 0)
+            _LOOM_BINS[(h, w, nb)] = cache
+        iv, valid, cnt_safe, nz = cache
+        s = np.bincount(iv, weights=np.abs(g).ravel()[valid], minlength=nb)
+        pr = np.where(nz, s / cnt_safe, 0.0)         # per-bin mean = Σ/count (identical to g[m].mean())
         return pr - pr.mean()
     pp, pc = profile(prev), profile(cur)
     xc = np.correlate(pc, pp, mode="full")
@@ -98,21 +109,30 @@ def _global_scale(prev, cur, foe=None, lo: float = 0.96, hi: float = 1.04, steps
     EXPANDS from a focus-of-expansion (FOE); `_egomotion`'s (dx,dy) phase-correlation can't see an
     expansion (it's not a shift). A centre-zoom search returns the scale that best aligns prev→cur.
     Shift ⊕ scale stabilise the background so `_temporal_activity` sees only the object's OWN motion.
-    FOE defaults to the frame centre (walking straight ahead). Returns ~1.0 for a static camera."""
+    FOE defaults to the frame centre (walking straight ahead). Returns ~1.0 for a static camera.
+    Coarse-to-fine over the SAME linspace grid: evaluate every 2nd scale, then the neighbours of the
+    coarse best — for a unimodal MSE(s) that lands on the exact full-sweep argmin (Δ=0 verified on a
+    POV clip), at ~11 warps instead of 17."""
     a = prev.mean(2) if np.asarray(prev).ndim == 3 else np.asarray(prev, dtype=float)
     b = cur.mean(2) if np.asarray(cur).ndim == 3 else np.asarray(cur, dtype=float)
     h, w = a.shape
     cy, cx = (h / 2.0, w / 2.0) if foe is None else foe
-    best = (float("inf"), 1.0)
-    for s in np.linspace(lo, hi, steps):
-        try:
-            aw = _warp_scale(a, float(s), cy, cx)
-        except Exception:
-            return 1.0
-        d = float(((aw - b)[8:-8, 8:-8] ** 2).mean())
-        if d < best[0]:
-            best = (d, float(s))
-    return best[1]
+    grid = np.linspace(lo, hi, steps)
+    vals: dict = {}
+
+    def _mse(i):
+        aw = _warp_scale(a, float(grid[i]), cy, cx)
+        return float(((aw - b)[8:-8, 8:-8] ** 2).mean())
+    try:
+        for i in range(0, steps, 2):                 # coarse sweep — every 2nd scale
+            vals[i] = _mse(i)
+        bi = min(vals, key=vals.get)
+        for i in (bi - 1, bi + 1):                   # refine — the two neighbours of the coarse best
+            if 0 <= i < steps and i not in vals:
+                vals[i] = _mse(i)
+    except Exception:
+        return 1.0
+    return float(grid[min(vals, key=vals.get)])
 
 
 def _temporal_activity(frames, thr_k: float = 0.3, min_frac: float = 0.008):
