@@ -371,6 +371,17 @@ class SensorsMixin:
         if vs is None:
             from process.video import VideoStream
             vs = self._video_stream = VideoStream(self)
+        # AGENCY BACKFILL — close the command→outcome loop: the PREVIOUS tick's motor act gets its lived
+        # outcome stamped now (crash → bad, survived → mildly good). This is what teaches «that command led
+        # here» — the same outcome_rpe primitive the verbal "respond" act uses, now on "drive". The
+        # prospective brake then recognises the felt-config that tends to end badly and eases off ahead.
+        prev_motor = getattr(self, "_pending_motor_entry", None)
+        if prev_motor is not None:
+            try:
+                prev_motor.outcome_rpe = -0.6 if crashed else 0.05
+            except Exception:
+                pass
+            self._pending_motor_entry = None
         if crashed:                          # the world bit back — a crash spends real ENERGY (the stake) +
             try:                             # a startle (NE) like looming: «удар». Врезание HURTS now — a lived
                 self.substrate.energy = max(0.0, float(self.substrate.energy) - 0.08)   # trade of the body, not a −score.
@@ -471,7 +482,8 @@ class SensorsMixin:
             throttle = float(_np.clip((energy - 0.2) * 1.2, -0.2, 1.0))       # drive from the body's reserve
             trace["motor"] = {"steer": round(self._motor_steer, 3), "throttle": round(throttle, 3)}
             try:
-                self._record_action("drive")      # agency — the act; crash backfills its outcome (learning)
+                self._pending_motor_entry = self._record_action("drive")   # agency — the act; next tick's
+                #                            outcome (crash / survived) backfills onto it → the command learns
             except Exception:
                 pass
         except Exception:
