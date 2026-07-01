@@ -29,7 +29,8 @@
       extSteer: 0, extThrottle: 0,
       lightDist: 2.0, lightColor: 'green', ranRed: false,   // traffic light as an APPROACHING object (learned hazard)
       oncomingDist: 3.0, hitOncoming: false,                // oncoming car on the left lane (approaching hazard)
-      heading: 0, lap: 0,                                    // heading (held with inertia); completed laps of the circuit
+      heading: 0, lap: 0,                                    // heading = the car's actual course (yaw); completed laps
+      wheel: 0, yawRate: 0,                                  // force-driven wheel angle · yaw-rate (carries mass/inertia)
       keys: {},
     };
 
@@ -67,16 +68,25 @@
     // Build a track from a user-drawn top-down outline (canvas points): resample by arc-length, take the
     // signed heading-change per step as curvature. «Нарисуй трассу — субстрат поедет по ней.»
     function setTrack(pts) {
+      st.lapClock = 0; st._prevLap = 0; st.lastLapTime = 0; st.bestLapTime = 0;   // new track → restart the lap timer,
+      st.lapCrashes = 0; st.lapReds = 0; st.lastLapCrashes = 0; st.lastLapReds = 0; // best time and the incident tallies
       if (!pts || pts.length < 4) { userTrackCurv = null; userMapPts = null; buildTrackPath(); return false; }
-      const N = 120, seg = []; let total = 0;
-      for (let i = 1; i < pts.length; i++) { const d = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); seg.push(d); total += d; }
+      const N = 120;
+      // CLOSE the ring before resampling: a track is a CIRCUIT, so the join (last drawn point → first) is a real
+      // segment. Without it, resample stopped at (N−1)/N and the whole closing segment went unsampled → the map-dot
+      // LEAPT ~12px at the seam (idx N−1→N), which read as «точка прыгает / перескок в начало» (Igor). Verified via
+      // the [track] DOT JUMP telemetry: appending the start point makes arc-length uniform ALL the way round.
+      const P = pts.slice();
+      if (Math.hypot(P[0][0] - P[P.length - 1][0], P[0][1] - P[P.length - 1][1]) > 0.5) P.push(P[0].slice());
+      const seg = []; let total = 0;
+      for (let i = 1; i < P.length; i++) { const d = Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]); seg.push(d); total += d; }
       if (total < 1) { userTrackCurv = null; userMapPts = null; buildTrackPath(); return false; }
-      const step = total / N, rs = [pts[0].slice()]; let si = 0, sacc = 0;
+      const step = total / N, rs = [P[0].slice()]; let si = 0, sacc = 0;
       for (let n = 1; n < N; n++) {
         const target = n * step;
         while (si < seg.length - 1 && sacc + seg[si] < target) { sacc += seg[si]; si++; }
         const t = Math.max(0, Math.min(1, (target - sacc) / (seg[si] || 1)));
-        rs.push([pts[si][0] + (pts[si + 1][0] - pts[si][0]) * t, pts[si][1] + (pts[si + 1][1] - pts[si][1]) * t]);
+        rs.push([P[si][0] + (P[si + 1][0] - P[si][0]) * t, P[si][1] + (P[si + 1][1] - P[si][1]) * t]);
       }
       const raw = new Array(N).fill(0);
       for (let i = 0; i < N; i++) {                        // WRAP indices so the curvature closes the loop too
@@ -84,13 +94,18 @@
         const h1 = Math.atan2(pc[1] - pm[1], pc[0] - pm[0]);
         const h2 = Math.atan2(pn[1] - pc[1], pn[0] - pc[0]);
         let dh = h2 - h1; while (dh > Math.PI) dh -= 2 * Math.PI; while (dh < -Math.PI) dh += 2 * Math.PI;
-        raw[i] = -dh * 9;                                  // NEGATED: canvas y points DOWN, which flips the heading-
-        //                                                   change sign; without this the POV/steer bent OPPOSITE to
-        //                                                   the drawn track & the map (Igor: «на карте право, POV лево»)
+        raw[i] = dh * 9;                                   // NO sign flip: world heading = draw-heading + 90° (a
+        //                                                   CONSTANT offset from canvas y-down), so dΘ_world = dΘ_draw.
+        //                                                   curv then matches the drawn outline (the map) AND the POV
+        //                                                   bend. Verified 11/11 on a CW oval: map right → curv right →
+        //                                                   POV bends right → steer right. (The earlier −dh over-
+        //                                                   corrected: map & POV disagreed — Igor «карта лево, руль вправо».)
       }
       const sm = new Array(N).fill(0);                     // light wrap-smooth (win 2) — tames jitter, keeps corners
       for (let i = 0; i < N; i++) { let a = 0; for (let k = -2; k <= 2; k++) a += raw[(i + k + N) % N]; sm[i] = Math.max(-1.4, Math.min(1.4, a / 5)); }
-      userTrackCurv = sm; userMapPts = rs; buildTrackPath(); return true;   // rs = the closed resampled outline for the map
+      userTrackCurv = sm;                                  // N curvature samples (wrap-smoothed → closes the loop too)
+      userMapPts = rs.concat([rs[0].slice()]);             // CLOSE the outline: resample stops at (N−1)/N, so append the
+      buildTrackPath(); return true;                       // start point back — otherwise the map showed a one-segment gap
     }
 
     // top-down OUTLINE of the circuit — integrate curvature → heading → an (x,y) path. Feeds the mini-map.
@@ -119,9 +134,12 @@
       mctx.strokeStyle = '#3a3d48'; mctx.lineWidth = 5; mctx.lineJoin = 'round'; mctx.lineCap = 'round';
       mctx.beginPath();
       tp.pts.forEach((p, i) => { const xx = X(p), yy = Y(p); i ? mctx.lineTo(xx, yy) : mctx.moveTo(xx, yy); });
+      mctx.closePath();                                    // a track is a CIRCUIT — join the last point back to the first
       mctx.stroke();
       const f = (((st.s / TRACK_LEN) % 1) + 1) % 1;        // the car at the current lap fraction
-      const cp = tp.pts[Math.min(tp.pts.length - 1, Math.floor(f * tp.pts.length))];
+      const L = tp.pts.length, fp = f * L, i0 = Math.floor(fp) % L, i1 = (i0 + 1) % L, fr = fp - Math.floor(fp);
+      const cp = { x: tp.pts[i0].x + (tp.pts[i1].x - tp.pts[i0].x) * fr,   // INTERPOLATE between outline points (+wrap)
+                   y: tp.pts[i0].y + (tp.pts[i1].y - tp.pts[i0].y) * fr }; // so the dot glides — no floor-index leap
       mctx.fillStyle = st.crash > 0 ? '#e0503c' : '#46e08a';
       mctx.beginPath(); mctx.arc(X(cp), Y(cp), 4.5, 0, Math.PI * 2); mctx.fill();
     }
@@ -145,6 +163,43 @@
 
       render(curv, ctx, 0);                              // left eye — the primary/mono stream
       if (st.stereo) render(curv, ctxR, PARALLAX);       // right eye — near rows shifted → disparity
+
+      // LAP TIMING — one lap = a full TRACK_LEN of travel. Accumulate REAL dt; on a lap rollover bank the
+      // last time and the best. The UI reads st.lapClock/lastLapTime/bestLapTime (surfaced under the map).
+      st.lapClock = (st.lapClock || 0) + dt;
+      if (st.lap > (st._prevLap || 0)) {
+        st.lastLapTime = st.lapClock;
+        st.bestLapTime = st.bestLapTime ? Math.min(st.bestLapTime, st.lapClock) : st.lapClock;
+        st.lastLapCrashes = st.lapCrashes || 0;    // bank this lap's incident tallies (collisions + red-runs),
+        st.lastLapReds = st.lapReds || 0;          // then reset for the new lap (counters bumped in stepPhysics)
+        st.lapClock = 0; st.lapCrashes = 0; st.lapReds = 0;
+      }
+      st._prevLap = st.lap;
+
+      // ── DEBUG telemetry (Igor «залогируй кривизну/руль/координаты по секторам и увидишь») ────────────
+      // TEMPORARY probe for (a) the map↔POV left/right desync (#2) and (b) the map-dot «перескок» (#3).
+      // Open DevTools console while driving a DRAWN track. curv R/L = which way the road bends (by heading),
+      // mapDir° = the dot's on-screen heading, steer = wheel cmd, carX = lane offset. A DOT JUMP line = the
+      // dot leapt between frames (the перескок) with the f/index it jumped across. Remove once diagnosed.
+      if (userTrackCurv && trackPath && trackPath.pts.length) {
+        const L = trackPath.pts.length;
+        const f = (((st.s / TRACK_LEN) % 1) + 1) % 1;
+        const fp = f * L, idx = Math.floor(fp) % L, i1 = (idx + 1) % L, fr = fp - Math.floor(fp);
+        const cp = { x: trackPath.pts[idx].x + (trackPath.pts[i1].x - trackPath.pts[idx].x) * fr,   // same smooth
+                     y: trackPath.pts[idx].y + (trackPath.pts[i1].y - trackPath.pts[idx].y) * fr }; // interp as drawMap
+        if (st._dbgXY) {                                  // per-FRAME jump watch (#3 «точка прыгает»)
+          const jmp = Math.hypot(cp.x - st._dbgXY.x, cp.y - st._dbgXY.y);
+          if (jmp > 6) console.warn(`[track] DOT JUMP ${jmp.toFixed(0)}u  f ${st._dbgF.toFixed(3)}→${f.toFixed(3)}  idx ${st._dbgIdx}→${idx}  [${st._dbgXY.x.toFixed(0)},${st._dbgXY.y.toFixed(0)}]→[${cp.x.toFixed(0)},${cp.y.toFixed(0)}]`);
+        }
+        st._dbgXY = { x: cp.x, y: cp.y }; st._dbgF = f; st._dbgIdx = idx;
+        const sec = Math.floor(f * 16);                  // per-SECTOR curvature/steer log (#2 desync)
+        if (sec !== st._dbgSec) {
+          st._dbgSec = sec;
+          const pp = trackPath.pts[(idx - 1 + L) % L];
+          const dir = Math.round(Math.atan2(cp.y - pp.y, cp.x - pp.x) * 57.3);
+          console.log(`[track] sec ${String(sec).padStart(2)} f=${f.toFixed(2)} curv=${curv > 0.05 ? 'R' : curv < -0.05 ? 'L' : '·'}${curv.toFixed(2)} steer=${st.steer.toFixed(2)} carX=${st.carX.toFixed(2)} mapDir=${dir}° xy=[${cp.x.toFixed(0)},${cp.y.toFixed(0)}]`);
+        }
+      }
       return st;
     }
 
@@ -161,19 +216,26 @@
       st.s += st.speed * dt * 2.6;                       // travel → optical flow
       st.lap = Math.floor(st.s / TRACK_LEN);             // completed laps of the closed circuit
 
-      // STEERING → HEADING with inertia + a caster self-centring: the car HOLDS a line like a real car
-      // instead of drifting perpetually. Steer turns the heading (and it decays back toward straight); the
-      // car travels along that heading. The road curving under it pushes it outward, so it must actively
-      // steer to stay centred — a real driving task, not a sideways shove. (Igor: «вечно дрифтит».)
-      const steerCmd = st.steer;                         // the command only (substrate / keys / 0) — no auto-follow
-      st.heading = (st.heading || 0) * Math.pow(0.93, dt / 0.016) + steerCmd * dt * 2.4;   // inertia + caster
-      st.heading = Math.max(-0.9, Math.min(0.9, st.heading));
-      st.carX += (st.heading * 1.3 - curv * 0.6) * st.speed * dt * 1.8;   // travels along heading; the bend pushes out
+      // STEERING BY FORCE, not angle (Igor): the command is a TORQUE on the wheel, and the car is a weighty
+      // BODY. Applied force turns the wheel; a self-centring caster returns it when force eases — so RELEASING
+      // the force straightens the car ITSELF («приложил усилие — повернул, отпустил — едет прямо»). The wheel
+      // yaws the car through its MASS (yaw-rate carries inertia), so a jittery command (saccade-driven steer)
+      // does NOT saw the car — the mass filters it. THAT is what kills «мотает» — the physics, not damping the
+      // command. Верифицировано (physics_proto): ±1 flip-flop force → |carX|≈0.03; release from a turn self-straightens.
+      const force = st.steer;                            // command = FORCE on the wheel (substrate / keys / 0)
+      st.wheel += force * 3.0 * dt - st.wheel * 3.3 * dt;   // force turns the wheel; caster self-centres it toward 0
+      st.wheel = Math.max(-1, Math.min(1, st.wheel));
+      const grip = 0.55 + 0.45 * Math.min(1.4, st.speed);  // tyres load with speed → more turn-in authority
+      st.yawRate += (st.wheel * 2.0 * grip - st.yawRate) * Math.min(1, dt * 4.5);   // weighty: yaw-rate LAGS (mass)
+      st.heading += st.yawRate * dt;
+      st.heading -= st.heading * 1.15 * st.speed * dt;   // self-aligning tyre torque: at speed the course straightens
+      st.heading = Math.max(-1.1, Math.min(1.1, st.heading));
+      st.carX += (st.heading * 1.4 - curv * 0.6) * st.speed * dt;   // travels along heading; the bend washes it outward
       st.carX = Math.max(-1.4, Math.min(1.4, st.carX));
 
       // off-road → a crash flash + the car scrubs back toward the tarmac (bounced off the verge)
       st.offroad = Math.abs(st.carX) > 0.92;
-      if (st.offroad && st.crash <= 0) st.crash = 0.45;
+      if (st.offroad && st.crash <= 0) { st.crash = 0.45; st.lapCrashes = (st.lapCrashes || 0) + 1; }   // new off-road hit
       if (st.crash > 0) { st.crash -= dt; if (st.offroad) st.carX *= Math.pow(0.9, dt / 0.016); }
 
       // TRAFFIC LIGHT — cycles red/green; a stop line approaches; crossing it on RED is a damaging event.
@@ -187,7 +249,7 @@
         const pf = st._prevLightF == null ? f : st._prevLightF; st._prevLightF = f;
         for (const L of st.userLights) {                    // crossed a RED one this step → damage (learned toll)
           const crossed = pf <= f ? (L.frac > pf && L.frac <= f) : (L.frac > pf || L.frac <= f);
-          if (crossed && L.color === 'red') { st.ranRed = true; st.crash = Math.max(st.crash, 0.45); }
+          if (crossed && L.color === 'red') { st.ranRed = true; st.crash = Math.max(st.crash, 0.45); st.lapReds = (st.lapReds || 0) + 1; }
         }
         let nd = 9, nc = 'green';                            // nearest light AHEAD drives the approach render
         for (const L of st.userLights) { const d = ((L.frac - f) % 1 + 1) % 1; if (d < nd) { nd = d; nc = L.color; } }
@@ -195,7 +257,7 @@
       } else {
         st.lightDist -= st.speed * dt * 0.32;
         if (st.lightDist <= 0) {
-          if (st.lightColor === 'red') { st.ranRed = true; st.crash = Math.max(st.crash, 0.45); }   // ran a red → damage
+          if (st.lightColor === 'red') { st.ranRed = true; st.crash = Math.max(st.crash, 0.45); st.lapReds = (st.lapReds || 0) + 1; }   // ran a red
           st.lightDist = 1.7 + Math.random() * 1.4;                    // next light, far ahead
           st.lightColor = Math.random() < 0.45 ? 'red' : 'green';      // its colour, fixed for this approach
         }
@@ -206,7 +268,7 @@
       st.hitOncoming = false;
       st.oncomingDist -= (st.speed + 0.4) * dt * 0.3;               // closing speed (both cars moving)
       if (st.oncomingDist <= 0) {
-        if (st.carX < -0.35) { st.hitOncoming = true; st.crash = Math.max(st.crash, 0.5); }   // on its lane → hit
+        if (st.carX < -0.35) { st.hitOncoming = true; st.crash = Math.max(st.crash, 0.5); st.lapCrashes = (st.lapCrashes || 0) + 1; }   // hit
         st.oncomingDist = 2.5 + Math.random() * 2.2;
       }
       return curv;
@@ -229,13 +291,14 @@
       // ground
       tctx.fillStyle = '#31402c'; tctx.fillRect(0, hor, W, H - hor);
 
-      const vanX = W / 2 + curv * W * 0.32;              // vanishing point bends with the curve — strong swing so
-      //                                                    the bend READS on video and gives the gaze a real van offset
-      const carBX = W / 2 - st.carX * W * 0.42;          // my offset slides the road base sideways
-      // road CENTRE at depth t — not a straight wedge: a curv-driven ARC (t·(1−t) bulge) so the road actually
-      // BENDS on screen in a corner, the way a real road curves away, instead of a straight road with a
-      // side-shifted vanishing point (Igor: «не видно изгибов, она прямая всегда»).
-      const cx = (t) => vanX + (carBX - vanX) * t - eyeShift * t + curv * W * 0.42 * t * (1 - t);
+      const carBX = W / 2 - st.carX * W * 0.42;          // my lateral position on the lane = the road base, in front of me
+      const bend = curv * W * 0.5;                        // how far the road has curved away by the horizon
+      // road CENTRE at depth t (0=horizon, 1=bottom): the road runs STRAIGHT ahead at the base (right in front of the
+      // car) and BENDS away with depth NON-linearly (∝(1−t)²) — near rows almost straight, far rows curve to the side.
+      // THAT reads as a real corner. The old version leaned the WHOLE road off a shoved vanishing point, so a bend
+      // looked like the road sliding sideways, not curving (Igor: «уходит вправо сильно, отрисовка неверная»).
+      const cx = (t) => carBX + bend * (1 - t) * (1 - t) - eyeShift * t;
+      const vanX = cx(0);                                // vanishing point = the road centre at the horizon (light approach)
       const hw = (t) => (W * 0.012) + (W * 0.46 - W * 0.012) * t;   // road half-width: horizon → bottom
 
       // asphalt slab

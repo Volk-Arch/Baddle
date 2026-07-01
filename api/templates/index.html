@@ -537,8 +537,8 @@
           <button id="cam-toggle" type="button" class="drive-btn primary">включить камеру</button>
           <button id="video-file-btn" type="button" class="drive-btn">показать видео</button>
           <button id="sim-drive-btn" type="button" class="drive-btn">🏎 симулятор</button>
-          <label class="drive-chk" title="две камеры → глубина из диспаратности"><input type="checkbox" id="sim-stereo"> стерео 👓</label>
-          <label class="drive-chk" title="субстрат сам ведёт: взгляд ведёт руль, тормоз на близком"><input type="checkbox" id="sim-motor"> субстрат рулит 🧠</label>
+          <label class="drive-chk" title="две камеры → глубина из диспаратности"><input type="checkbox" id="sim-stereo" checked> стерео</label>
+          <label class="drive-chk" title="субстрат сам ведёт: взгляд ведёт руль, тормоз на близком"><input type="checkbox" id="sim-motor" checked> субстрат рулит</label>
           <input id="video-file-input" type="file" accept="video/*" hidden>
         </div>
         <div id="cam-status" class="muted" style="font-size:12px;">выключено</div>
@@ -564,6 +564,13 @@
         <div id="drive-map-wrap" class="drive-map-wrap" style="display:none;">
           <div class="drive-label">карта трассы</div>
           <canvas id="drive-map" width="240" height="130"></canvas>
+          <div id="drive-telemetry" class="drive-telemetry">
+            <div class="drive-tele-row"><span>круг</span><b id="tele-lap">—</b></div>
+            <div class="drive-tele-row"><span>последний</span><b id="tele-last">—</b></div>
+            <div class="drive-tele-row"><span>лучший</span><b id="tele-best">—</b></div>
+            <div class="drive-tele-row"><span>столкновения</span><b id="tele-crashes" class="tele-count">0</b></div>
+            <div class="drive-tele-row"><span>на красный</span><b id="tele-reds" class="tele-count">0</b></div>
+          </div>
         </div>
         <!-- своя трасса — нарисуй, субстрат поедет по ней -->
         <details class="drive-collapse">

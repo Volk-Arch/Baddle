@@ -398,7 +398,12 @@ function _runStreamLoop() {
         }
         if (res.motor) {                                       // MOTOR gauges — руль (влево/вправо) + газ/тормоз
           const cm = document.getElementById('cam-motor'); if (cm) cm.style.display = 'block';
-          const s = res.motor.steer, th = res.motor.throttle;
+          // The STEER gauge shows the WHEEL ANGLE the car actually holds (sim physics), NOT the substrate's raw
+          // FORCE command (res.motor.steer). Under force-control the two DIVERGE — force can push left while the
+          // wheels are still turned right (a counter-steer to settle), so a force-fed gauge read «влево» while the
+          // car turned right (Igor: «отображение поворота рассинхронено»). The wheel angle matches view/heading.
+          const s = (camState.sim && typeof camState.sim.state.wheel === 'number') ? camState.sim.state.wheel : res.motor.steer;
+          const th = res.motor.throttle;
           const ms = document.getElementById('mot-steer'); if (ms) ms.style.left = 'calc(' + (50 + Math.max(-1, Math.min(1, s)) * 46) + '% - 1.5px)';
           const stx = document.getElementById('mot-steer-txt'); if (stx) stx.textContent = Math.abs(s) < 0.05 ? 'прямо' : (s < 0 ? 'влево ' : 'вправо ') + Math.abs(s).toFixed(2);
           const mt = document.getElementById('mot-throttle'); if (mt) { mt.style.width = Math.min(100, Math.abs(th) * 100) + '%'; mt.style.background = th < 0 ? '#e07a7a' : '#85B7EB'; }
@@ -470,6 +475,23 @@ async function startVideoFile(file) {
   _runStreamLoop();
 }
 
+// Live drive telemetry under the map: lap clock (running) / last / best, and the per-lap incident tallies
+// (collisions + red-light runs, reset each lap in sim.step). mm:ss.ss, or ss.ssс under a minute.
+function _fmtLap(sec) {
+  if (!sec || sec <= 0) return '—';
+  const m = Math.floor(sec / 60), s = sec - m * 60;
+  return m ? m + ':' + s.toFixed(2).padStart(5, '0') : s.toFixed(2) + 'с';
+}
+function _updateDriveTelemetry(s) {
+  const set = (id, v) => { const e = document.getElementById(id); if (e) e.textContent = v; };
+  set('tele-lap', _fmtLap(s.lapClock));
+  set('tele-last', _fmtLap(s.lastLapTime));
+  set('tele-best', _fmtLap(s.bestLapTime));
+  const tally = (id, n) => { const e = document.getElementById(id); if (e) { e.textContent = n || 0; e.classList.toggle('hot', (n || 0) > 0); } };
+  tally('tele-crashes', s.lapCrashes);   // this lap so far
+  tally('tele-reds', s.lapReds);
+}
+
 function startSimDrive() {                                  // POV drive simulator → same visual path
   if (typeof createDriveSim !== 'function') return;
   if (camState.running) stopCamera();
@@ -493,6 +515,7 @@ function startSimDrive() {                                  // POV drive simulat
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
     sim.step(dt);
     if (sim.drawMap) { const mc = document.getElementById('drive-map'); if (mc) sim.drawMap(mc.getContext('2d'), mc.width, mc.height); }
+    _updateDriveTelemetry(sim.state);
     camState.simRAF = requestAnimationFrame(frame);
   };
   camState.simRAF = requestAnimationFrame(frame);

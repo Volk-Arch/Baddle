@@ -1967,7 +1967,12 @@ button:disabled {
 .drive-btn { background: #1c1f28; border: 1px solid #34384a; color: #aeb4c2; border-radius: 8px; padding: 7px 14px; font-size: 13px; cursor: pointer; }
 .drive-btn.primary { background: #222530; color: #dfe2ea; }
 .drive-btn:hover { border-color: #464b60; }
-.drive-chk { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: #aeb4c2; cursor: pointer; }
+.drive-chk { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: #aeb4c2; cursor: pointer;
+  background: #1c1f28; border: 1px solid #34384a; border-radius: 8px; padding: 6px 12px; user-select: none;
+  transition: background .15s, border-color .15s, color .15s; }
+.drive-chk:hover { border-color: #464b60; }
+.drive-chk input { accent-color: #46e08a; width: 14px; height: 14px; margin: 0; cursor: pointer; }
+.drive-chk:has(input:checked) { background: #16241c; border-color: #2f6e4a; color: #eaf2ec; }
 .drive-gauges { display: flex; gap: 26px; margin: 12px 0; max-width: 540px; }
 .drive-gauge { display: flex; align-items: center; gap: 8px; flex: 1; font-size: 12px; color: #8a8a92; }
 .drive-gauge-lb { width: 30px; }
@@ -1980,6 +1985,11 @@ button:disabled {
 .drive-view-main { max-width: 560px; margin-bottom: 4px; }
 .drive-map-wrap { margin-top: 14px; }
 .drive-map-wrap canvas { display: block; background: #0c0d10; border: 1px solid #23242b; border-radius: 8px; }
+.drive-telemetry { margin-top: 8px; max-width: 240px; display: flex; flex-direction: column; gap: 3px; }
+.drive-tele-row { display: flex; justify-content: space-between; align-items: baseline; font-size: 12px; color: #8a8a92; }
+.drive-tele-row b { color: #dfe2ea; font-variant-numeric: tabular-nums; font-weight: 600; }
+.drive-tele-row b.tele-count { color: #6a6a72; }
+.drive-tele-row b.tele-count.hot { color: #e0715c; }   /* a nonzero incident tally glows */
 .drive-collapse { border-top: 1px solid #2c2e36; margin-top: 14px; }
 .drive-collapse > summary { font-size: 11px; color: var(--text-dim); text-transform: uppercase; letter-spacing: .05em; cursor: pointer; padding: 10px 0 2px; list-style: none; user-select: none; }
 .drive-collapse > summary::-webkit-details-marker { display: none; }

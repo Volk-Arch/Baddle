@@ -15,6 +15,10 @@ from flask_sock import Sock
 from ._core import get_runtime  # noqa: F401  — re-export: run.py imports it от here
 
 app = Flask(__name__)
+# DEV: never cache static assets. Igor edits JS/CSS live; a stale cached sim_drive.js once showed the OLD
+# curvature sign long after the fix landed on disk. 0 → the browser revalidates every load (304 if unchanged),
+# so a plain reload always picks up the latest file — no more «всё ещё показывает старое» from cache.
+app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0
 sock = Sock(app)
 
 
