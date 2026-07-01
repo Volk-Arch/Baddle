@@ -294,6 +294,12 @@ function drawPreview() {
   if (!prev || !video || !(video.videoWidth || video.width)) return;   // <video> or a <canvas> (sim)
   const ctx = prev.getContext('2d');
   ctx.drawImage(video, 0, 0, prev.width, prev.height);
+  // mirror a plain copy into the small chat peek + reveal it — so you can talk to the substrate about
+  // what it sees while it drives, without opening the full «Вождение» tab
+  const peek = document.getElementById('cam-peek');
+  if (peek) peek.getContext('2d').drawImage(video, 0, 0, peek.width, peek.height);
+  const peekWrap = document.getElementById('chat-vision-peek');
+  if (peekWrap && peekWrap.hasAttribute('hidden')) peekWrap.removeAttribute('hidden');
   const dep = camState.depth;
   if (dep && dep.cells) {                                    // DEPTH heatmap (stereo) — near = warm, far = cool, faint
     const dw = prev.width / dep.w, dh = prev.height / dep.h;
@@ -488,6 +494,8 @@ function startSimDrive() {                                  // POV drive simulat
 
 function stopCamera() {
   camState.running = false; camState.bbox = null; camState.source = '';
+  const peekWrap = document.getElementById('chat-vision-peek');
+  if (peekWrap) peekWrap.setAttribute('hidden', '');           // hide the chat peek when the stream stops
   if (camState.simRAF) { cancelAnimationFrame(camState.simRAF); camState.simRAF = null; }
   if (camState.sim) {                                       // stop the drive simulator + its key handlers
     document.removeEventListener('keydown', camState.sim.key);
@@ -546,24 +554,19 @@ function stopDaydream() {
   if (camState.daydreamId) { clearInterval(camState.daydreamId); camState.daydreamId = null; }
 }
 
-function openVision() {
-  const m = document.getElementById('vision-modal');
-  if (m) m.removeAttribute('hidden');
+function openVision() {                                      // the 👁 button now opens the «Вождение» tab
+  if (typeof selectTab === 'function') selectTab('drive');
   if (!camState.running) startDaydream();                   // idle → the substrate daydreams its held образы
 }
-function closeVision() {
-  const m = document.getElementById('vision-modal');
-  if (m) m.setAttribute('hidden', '');
+function closeVision() {                                     // kept for callers; there is no modal to hide now
   stopDaydream();
   stopCamera();
 }
 
 const visionBtn = document.getElementById('vision-toggle');
 if (visionBtn) visionBtn.addEventListener('click', openVision);
-const visionCloseBtn = document.getElementById('vision-close');
-if (visionCloseBtn) visionCloseBtn.addEventListener('click', closeVision);
-const visionModalEl = document.getElementById('vision-modal');
-if (visionModalEl) visionModalEl.addEventListener('click', (e) => { if (e.target === visionModalEl) closeVision(); });
+const peekOpenBtn = document.getElementById('cam-peek-open');
+if (peekOpenBtn) peekOpenBtn.addEventListener('click', () => { if (typeof selectTab === 'function') selectTab('drive'); });
 const camToggleBtn = document.getElementById('cam-toggle');
 if (camToggleBtn) camToggleBtn.addEventListener('click', () => { camState.running ? stopCamera() : startCamera(); });
 const simDriveBtn = document.getElementById('sim-drive-btn');

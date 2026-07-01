@@ -23,6 +23,10 @@
       <span class="tap-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg></span>
       <span class="tap-lb">Ассистент</span>
     </button>
+    <button class="tab" data-tab="drive">
+      <span class="tap-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.4"/><path d="M12 3.2v6.4M4.4 16.4l5.1-3M19.6 16.4l-5.1-3"/></svg></span>
+      <span class="tap-lb">Вождение</span>
+    </button>
     <button class="tab" data-tab="goals">
       <span class="tap-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21c4.5-2 7.5-6.2 7.5-11.2A7.5 7.5 0 0 0 12 2.5a7.5 7.5 0 0 0-7.5 7.3C4.5 14.8 7.5 19 12 21z"/><path d="M12 21V8.5"/><path d="M12 12.5C9.8 12.5 8 10.8 8 8.3"/><path d="M12 10.5c2 0 3.8-1.5 3.8-3.7"/></svg></span>
       <span class="tap-lb">Жизнь</span>
@@ -483,67 +487,20 @@
             </button>
             <button type="submit">→</button>
           </form>
-          <div id="vision-modal" hidden style="position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;backdrop-filter:blur(2px);">
-            <div style="background:#15161a;border:1px solid #2c2e36;border-radius:14px;width:760px;max-width:94vw;box-shadow:0 24px 70px rgba(0,0,0,.55);overflow:hidden;">
-              <div style="display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid #2c2e36;">
-                <span style="font-weight:500;font-size:15px;color:#e8e8ea;">👁 Зрение субстрата</span>
-                <button id="vision-close" type="button" style="background:none;border:none;color:#9a9aa2;font-size:18px;cursor:pointer;line-height:1;">✕</button>
-              </div>
-              <div style="display:flex;gap:14px;padding:16px 18px 0;">
-                <div style="flex:1 1 0;min-width:0;">
-                  <div style="font-size:11px;color:#6f6f78;margin-bottom:8px;text-transform:uppercase;letter-spacing:.05em;">что видит</div>
-                  <div style="position:relative;width:100%;aspect-ratio:16/9;border-radius:10px;overflow:hidden;background:#0a0a0c;border:1px solid #23242b;">
-                    <canvas id="cam-preview" width="384" height="216" style="display:block;width:100%;height:100%;"></canvas>
-                  </div>
-                </div>
-                <div style="flex:1 1 0;min-width:0;">
-                  <div style="font-size:11px;color:#6f6f78;margin-bottom:8px;text-transform:uppercase;letter-spacing:.05em;">о чём думает</div>
-                  <div id="cam-recall" style="position:relative;width:100%;aspect-ratio:16/9;border-radius:10px;overflow:hidden;background:#0a0a0c;border:1px solid #23242b;display:flex;align-items:center;justify-content:center;">
-                    <span style="font-size:12px;color:#5a5a62;">пока пусто</span>
-                  </div>
-                </div>
-              </div>
-              <div id="cam-predict" style="padding:8px 18px 0;font-size:12px;color:#6f6f78;min-height:16px;"></div>
-              <div style="display:flex;gap:14px;padding:11px 18px 4px;align-items:flex-start;">
-                <div style="flex:1 1 0;min-width:0;">
-                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                    <button id="cam-toggle" type="button" style="background:#222530;border:1px solid #34384a;color:#dfe2ea;border-radius:8px;padding:6px 12px;font-size:13px;cursor:pointer;">включить камеру</button>
-                    <button id="video-file-btn" type="button" style="background:#1c1f28;border:1px solid #34384a;color:#aeb4c2;border-radius:8px;padding:6px 12px;font-size:13px;cursor:pointer;">показать видео</button>
-                    <button id="sim-drive-btn" type="button" style="background:#1c1f28;border:1px solid #34384a;color:#aeb4c2;border-radius:8px;padding:6px 12px;font-size:13px;cursor:pointer;">🏎 симулятор</button>
-                    <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#aeb4c2;cursor:pointer;" title="две камеры → глубина из диспаратности"><input type="checkbox" id="sim-stereo" style="cursor:pointer;"> стерео 👓</label>
-                    <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#aeb4c2;cursor:pointer;" title="субстрат сам ведёт: руль за взглядом, тормоз на близком"><input type="checkbox" id="sim-motor" style="cursor:pointer;"> субстрат рулит 🧠</label>
-                    <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#aeb4c2;cursor:pointer;" title="строить recall-мозаику «о чём думает» (дорого — выключи для скорости)"><input type="checkbox" id="sim-recall" style="cursor:pointer;" checked> о чём думает 💭</label>
-                  </div>
-                  <div id="cam-status" style="font-size:12px;color:#8a8a92;margin-top:8px;">выключена</div>
-                  <div id="cam-motor" style="display:none;margin-top:9px;font-size:11px;color:#8a8a92;max-width:250px;">
-                    <div style="display:flex;align-items:center;gap:7px;margin-bottom:5px;">
-                      <span style="width:30px;">руль</span>
-                      <div style="flex:1;height:9px;background:#1c1f28;border-radius:5px;position:relative;">
-                        <div style="position:absolute;left:50%;top:-2px;bottom:-2px;width:1px;background:#3a3d48;"></div>
-                        <div id="mot-steer" style="position:absolute;top:0;bottom:0;width:3px;background:#46e08a;border-radius:2px;left:calc(50% - 1.5px);transition:left .12s;"></div>
-                      </div>
-                      <span id="mot-steer-txt" style="width:70px;text-align:right;color:#aeb4c2;">прямо</span>
-                    </div>
-                    <div style="display:flex;align-items:center;gap:7px;">
-                      <span style="width:30px;">газ</span>
-                      <div style="flex:1;height:9px;background:#1c1f28;border-radius:5px;overflow:hidden;">
-                        <div id="mot-throttle" style="height:100%;width:0;background:#85B7EB;transition:width .12s;"></div>
-                      </div>
-                      <span id="mot-throttle-txt" style="width:70px;text-align:right;color:#aeb4c2;">—</span>
-                    </div>
-                  </div>
-                  <input id="video-file-input" type="file" accept="video/*" hidden>
-                </div>
-                <div id="cam-recall-meta" style="flex:1 1 0;min-width:0;">
-                  <span style="font-size:12px;color:#5a5a62;">субстрат запомнит, что увидит</span>
-                </div>
-              </div>
-              <div style="padding:12px 18px;border-top:1px solid #2c2e36;margin-top:8px;">
-                <div id="cam-hier-head" style="font-size:11px;color:#6f6f78;text-transform:uppercase;letter-spacing:.05em;margin-bottom:9px;cursor:pointer;user-select:none;">иерархия восприятия <span id="cam-hier-arrow">▾</span></div>
-                <div id="cam-hierarchy" style="font-size:13px;color:#d8d8dc;line-height:1.55;min-height:80px;">наведи камеру на движущийся объект — субстрат отделит его и разложит на части</div>
-              </div>
-              <video id="cam-video" autoplay playsinline muted hidden></video>
-              <canvas id="cam-capture" hidden></canvas>
+          <!-- «Зрение субстрата» переехало в отдельную вкладку «Вождение» (data-tab="drive").
+               Кнопка-глаз 👁 в чате открывает её (openVision → selectTab). Скрытые video/canvas
+               для захвата остаются здесь — interaction.js рисует из них в оба превью. -->
+          <video id="cam-video" autoplay playsinline muted hidden></video>
+          <canvas id="cam-capture" hidden></canvas>
+          <!-- маленькое видео-превью «что видит субстрат» прямо в чате (говорить с ним во время езды) -->
+          <div id="chat-vision-peek" hidden style="margin-top:8px;display:flex;align-items:center;gap:10px;padding:8px;background:#141519;border:1px solid #262830;border-radius:10px;">
+            <div style="position:relative;width:132px;aspect-ratio:16/9;border-radius:7px;overflow:hidden;background:#0a0a0c;border:1px solid #23242b;flex:0 0 auto;">
+              <canvas id="cam-peek" width="176" height="99" style="display:block;width:100%;height:100%;"></canvas>
+            </div>
+            <div style="min-width:0;flex:1;">
+              <div style="font-size:11px;color:#6f6f78;text-transform:uppercase;letter-spacing:.05em;">что видит субстрат</div>
+              <div id="cam-peek-meta" style="font-size:12px;color:#9a9aa2;margin-top:3px;">едет — можно спросить, что он видит</div>
+              <button type="button" id="cam-peek-open" style="margin-top:5px;background:#222530;border:1px solid #34384a;color:#dfe2ea;border-radius:7px;padding:3px 10px;font-size:11px;cursor:pointer;">во весь экран →</button>
             </div>
           </div>
           <!-- Тоновые чипы печати (тема складывается / почерк / синхрон) переехали
@@ -565,6 +522,51 @@
           <h2>Черновики <span class="muted" id="drafts-meta">substrate предлагает — подтверди или отклони</span></h2>
           <ul id="drafts-list"></ul>
         </section>
+      </div>
+    </section>
+
+    <!-- ── Вождение / Зрение субстрата (было плавающей модалкой; теперь взрослая вкладка) ── -->
+    <section class="tab-content" data-tab="drive" hidden>
+      <div class="drive-wrap">
+        <h2>Зрение субстрата <span class="muted">что видит · о чём думает · как ведёт</span></h2>
+        <div class="drive-grid">
+          <div class="drive-view">
+            <div class="drive-label">что видит</div>
+            <div class="drive-canvas-box"><canvas id="cam-preview" width="384" height="216"></canvas></div>
+            <div id="cam-predict" class="muted" style="margin-top:7px;font-size:12px;min-height:16px;"></div>
+          </div>
+          <div class="drive-view">
+            <div class="drive-label">о чём думает</div>
+            <div id="cam-recall" class="drive-canvas-box drive-recall"><span class="muted">пока пусто</span></div>
+            <div id="cam-recall-meta" style="margin-top:7px;"><span class="muted">субстрат запомнит, что увидит</span></div>
+          </div>
+        </div>
+        <div class="drive-controls">
+          <button id="cam-toggle" type="button" class="drive-btn primary">включить камеру</button>
+          <button id="video-file-btn" type="button" class="drive-btn">показать видео</button>
+          <button id="sim-drive-btn" type="button" class="drive-btn">🏎 симулятор</button>
+          <label class="drive-chk" title="две камеры → глубина из диспаратности"><input type="checkbox" id="sim-stereo"> стерео 👓</label>
+          <label class="drive-chk" title="субстрат сам ведёт: руль за взглядом, тормоз на близком"><input type="checkbox" id="sim-motor"> субстрат рулит 🧠</label>
+          <label class="drive-chk" title="recall-мозаика «о чём думает» (дорого — выключи для скорости)"><input type="checkbox" id="sim-recall" checked> о чём думает 💭</label>
+          <input id="video-file-input" type="file" accept="video/*" hidden>
+        </div>
+        <div id="cam-status" class="muted" style="font-size:12px;">выключено</div>
+        <div id="cam-motor" class="drive-gauges" style="display:none;">
+          <div class="drive-gauge">
+            <span class="drive-gauge-lb">руль</span>
+            <div class="drive-gauge-bar"><div class="drive-gauge-mid"></div><div id="mot-steer" class="drive-gauge-steer"></div></div>
+            <span id="mot-steer-txt" class="drive-gauge-val">прямо</span>
+          </div>
+          <div class="drive-gauge">
+            <span class="drive-gauge-lb">газ</span>
+            <div class="drive-gauge-bar"><div id="mot-throttle" class="drive-gauge-throttle"></div></div>
+            <span id="mot-throttle-txt" class="drive-gauge-val">—</span>
+          </div>
+        </div>
+        <div class="drive-hier">
+          <div id="cam-hier-head" class="drive-label" style="cursor:pointer;user-select:none;margin-bottom:8px;">иерархия восприятия <span id="cam-hier-arrow">▾</span></div>
+          <div id="cam-hierarchy" style="font-size:13px;color:#d8d8dc;line-height:1.55;min-height:60px;">наведи на движущийся объект — субстрат отделит его и разложит на части</div>
+        </div>
       </div>
     </section>
 
