@@ -27,7 +27,8 @@
       stereo: false,   // also render the right eye (parallax → disparity) when on
       autopilot: false, // the SUBSTRATE drives — extSteer/extThrottle come from its motor command
       extSteer: 0, extThrottle: 0,
-      light: 'green', lightTimer: 0, lineDist: 1.4, ranRed: false,   // traffic light + stop line (a learned hazard)
+      lightDist: 2.0, lightColor: 'green', ranRed: false,   // traffic light as an APPROACHING object (learned hazard)
+      oncomingDist: 3.0, hitOncoming: false,                // oncoming car on the left lane (approaching hazard)
       keys: {},
     };
 
@@ -69,13 +70,23 @@
       // TRAFFIC LIGHT — cycles red/green; a stop line approaches; crossing it on RED is a damaging event.
       // The world punishes it (like a crash), but the light is a LEARNED object: the substrate sees the red
       // view + the toll and learns красный = урон itself — there is no «if red» rule inside the substrate.
-      st.lightTimer += dt;
-      if (st.lightTimer > 3.4) { st.light = st.light === 'red' ? 'green' : 'red'; st.lightTimer = 0; }
+      // the light is an APPROACHING object: far ahead → nears → we pass it. Its colour is fixed on approach
+      // (you see it coming and decide). No light present (far) = clear road = green. Passing on RED = damage.
       st.ranRed = false;
-      st.lineDist -= st.speed * dt * 0.4;
-      if (st.lineDist <= 0) {
-        if (st.light === 'red') { st.ranRed = true; st.crash = Math.max(st.crash, 0.45); }   // ran a red → damage
-        st.lineDist = 1.4 + Math.random() * 0.8;
+      st.lightDist -= st.speed * dt * 0.32;
+      if (st.lightDist <= 0) {
+        if (st.lightColor === 'red') { st.ranRed = true; st.crash = Math.max(st.crash, 0.45); }   // ran a red → damage
+        st.lightDist = 1.7 + Math.random() * 1.4;                    // next light, far ahead
+        st.lightColor = Math.random() < 0.45 ? 'red' : 'green';      // its colour, fixed for this approach
+      }
+
+      // ONCOMING traffic — a car nearing on the LEFT lane. Crossing the centre into it (carX < −0.35) as it
+      // arrives is a collision (looming → magno startle). Same learned-hazard pattern: keep right, or pay.
+      st.hitOncoming = false;
+      st.oncomingDist -= (st.speed + 0.4) * dt * 0.3;               // closing speed (both cars moving)
+      if (st.oncomingDist <= 0) {
+        if (st.carX < -0.35) { st.hitOncoming = true; st.crash = Math.max(st.crash, 0.5); }   // on its lane → hit
+        st.oncomingDist = 2.5 + Math.random() * 2.2;
       }
 
       render(curv, ctx, 0);                              // left eye — the primary/mono stream
@@ -125,27 +136,43 @@
         const lo0 = hw(t0) * 0.12 + 1.4, lo1 = hw(t1) * 0.12 + 1.7;
         quad(tctx, cx(t0) - hw(t0), y0, cx(t0) - hw(t0) - lo0, y0, cx(t1) - hw(t1) - lo1, y1, cx(t1) - hw(t1), y1);
         quad(tctx, cx(t0) + hw(t0), y0, cx(t0) + hw(t0) + lo0, y0, cx(t1) + hw(t1) + lo1, y1, cx(t1) + hw(t1), y1);
-        // centre dashes
-        if (((d0 * 11 + st.s * 1.9) | 0) % 2) {
-          tctx.fillStyle = '#e8e2c0';
-          const cw0 = Math.max(0.6, hw(t0) * 0.05), cw1 = Math.max(0.9, hw(t1) * 0.05);
-          quad(tctx, cx(t0) - cw0, y0, cx(t0) + cw0, y0, cx(t1) + cw1, y1, cx(t1) - cw1, y1);
+        // centre — DOUBLE SOLID yellow (разметка: do-not-cross into the oncoming lane; a safety line)
+        tctx.fillStyle = '#d9c650';
+        const cw0 = Math.max(0.5, hw(t0) * 0.03), cw1 = Math.max(0.7, hw(t1) * 0.03);
+        const g0 = hw(t0) * 0.06 + 0.8, g1 = hw(t1) * 0.06 + 1.0;
+        quad(tctx, cx(t0) - g0 - cw0, y0, cx(t0) - g0, y0, cx(t1) - g1, y1, cx(t1) - g1 - cw1, y1);
+        quad(tctx, cx(t0) + g0, y0, cx(t0) + g0 + cw0, y0, cx(t1) + g1 + cw1, y1, cx(t1) + g1, y1);
+      }
+
+      // TRAFFIC LIGHT — an APPROACHING object: visible only when near enough (else clear road), growing and
+      // descending toward the road with perspective, its colour in chroma → the view key. Passing it on red hurts.
+      if (st.lightDist < 1.3) {
+        const t = Math.max(0, 1 - st.lightDist / 1.3);   // 0 far → 1 upon us (approach)
+        const lampR = Math.max(2, W * 0.01 + W * 0.055 * t * t);   // grows as it nears
+        const lx = vanX + (W * 0.5 - vanX) * t;          // drifts from over the vanishing point toward centre
+        const ly = hor * 0.3 + (hor * 0.72) * t;         // descends from high/far toward the road
+        tctx.beginPath(); tctx.arc(lx, ly, lampR, 0, Math.PI * 2);
+        tctx.fillStyle = st.lightColor === 'red' ? '#ee2f2f' : '#33e047'; tctx.fill();
+        tctx.strokeStyle = '#101114'; tctx.lineWidth = 1.5; tctx.stroke();
+        if (t > 0.55) {                                  // stop line appears as we get close
+          const lt = (t - 0.55) / 0.45;
+          const ly2 = hor + (H - hor) * lt;
+          tctx.fillStyle = '#eef0f2';
+          tctx.fillRect(cx(lt) - hw(lt), ly2 - 2, hw(lt) * 2, Math.max(1.5, 4 * lt));
         }
       }
 
-      // TRAFFIC LIGHT lamp (top-centre, big & bright → visible in chroma → the view key) + the stop line
-      const lampR = Math.max(5, W * 0.045);
-      tctx.beginPath(); tctx.arc(W * 0.5, hor * 0.52, lampR, 0, Math.PI * 2);
-      tctx.fillStyle = st.light === 'red' ? '#ee2f2f' : '#33e047'; tctx.fill();
-      tctx.strokeStyle = '#101114'; tctx.lineWidth = 2; tctx.stroke();
-      if (st.lineDist < 1.0) {                            // stop line — a white transverse bar at its depth
-        const t = 1 - st.lineDist;
-        const ly = hor + (H - hor) * t;
-        tctx.fillStyle = '#eef0f2';
-        tctx.fillRect(cx(t) - hw(t), ly - Math.max(1, 2 * t), hw(t) * 2, Math.max(1.5, 4 * t));
+      // ONCOMING car — a dark shape on the LEFT lane, growing as it nears (looming). Its red-ish roof is a
+      // distinct coloured view the substrate learns to fear when carX drifts left across the line into it.
+      if (st.oncomingDist < 1.15) {
+        const t = Math.max(0, 1 - st.oncomingDist / 1.15);
+        const ox = cx(t) - hw(t) * 0.5, oy = hor + (H - hor) * t;
+        const ow = Math.max(4, hw(t) * 0.5 * t + 3), oh = ow * 0.75;
+        tctx.fillStyle = '#23252f'; tctx.fillRect(ox - ow / 2, oy - oh, ow, oh);
+        tctx.fillStyle = '#d05555'; tctx.fillRect(ox - ow / 2, oy - oh, ow, oh * 0.32);
       }
 
-      // crash flash — off-road hit or ran-a-red
+      // crash flash — off-road hit / ran-a-red / oncoming hit
       if (st.crash > 0) {
         tctx.fillStyle = 'rgba(210,40,40,' + Math.min(0.55, st.crash) + ')';
         tctx.fillRect(0, 0, W, H);

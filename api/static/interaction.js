@@ -377,7 +377,7 @@ function _runStreamLoop() {
     try {
       const r = await fetch('/api/sensor/video', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pixels, width: W, height: H, channels: 3, focus: focus || undefined, pixels_right: pixelsRight, crashed: (sim && (sim.state.offroad || sim.state.ranRed)) || undefined, crash_speed: (sim && (sim.state.offroad || sim.state.ranRed)) ? sim.state.speed : undefined }),
+        body: JSON.stringify({ pixels, width: W, height: H, channels: 3, focus: focus || undefined, pixels_right: pixelsRight, crashed: (sim && (sim.state.offroad || sim.state.ranRed || sim.state.hitOncoming)) || undefined, crash_speed: (sim && (sim.state.offroad || sim.state.ranRed || sim.state.hitOncoming)) ? sim.state.speed : undefined }),
       });
       const res = await r.json();
       if (res.ok) {
@@ -390,9 +390,20 @@ function _runStreamLoop() {
           camState.sim.state.extSteer = res.motor.steer;
           camState.sim.state.extThrottle = res.motor.throttle;
         }
+        if (res.motor) {                                       // MOTOR gauges — руль (влево/вправо) + газ/тормоз
+          const cm = document.getElementById('cam-motor'); if (cm) cm.style.display = 'block';
+          const s = res.motor.steer, th = res.motor.throttle;
+          const ms = document.getElementById('mot-steer'); if (ms) ms.style.left = 'calc(' + (50 + Math.max(-1, Math.min(1, s)) * 46) + '% - 1.5px)';
+          const stx = document.getElementById('mot-steer-txt'); if (stx) stx.textContent = Math.abs(s) < 0.05 ? 'прямо' : (s < 0 ? 'влево ' : 'вправо ') + Math.abs(s).toFixed(2);
+          const mt = document.getElementById('mot-throttle'); if (mt) { mt.style.width = Math.min(100, Math.abs(th) * 100) + '%'; mt.style.background = th < 0 ? '#e07a7a' : '#85B7EB'; }
+          const ttx = document.getElementById('mot-throttle-txt'); if (ttx) ttx.textContent = th < -0.02 ? 'тормоз ' + Math.abs(th).toFixed(2) : th > 0.02 ? 'газ ' + th.toFixed(2) : '—';
+        }
         camState.label = (res.hierarchy && res.hierarchy.children && res.hierarchy.children[0]
           && res.hierarchy.children[0].label) || null;
-        if (res.hierarchy) renderHierarchy(res.hierarchy);
+        camState._hierTick = (camState._hierTick || 0) + 1;   // throttle → the tree doesn't jump every frame
+        const _hierEl = document.getElementById('cam-hierarchy');
+        if (res.hierarchy && camState._hierTick % 5 === 0 && !(_hierEl && _hierEl.dataset.collapsed === '1'))
+          renderHierarchy(res.hierarchy);
         if (res.scene_recall) renderSceneRecall(res.scene_recall);    // «о чём думает» = whole scene (mosaic
         else if (res.memory_thumbs) renderThumbs(res.memory_thumbs);  // from saccades) ▸ fallback: one object
         const predEl = document.getElementById('cam-predict');   // active inference — «воображаю дальше: X»
@@ -495,6 +506,7 @@ function stopCamera() {
   const prev = document.getElementById('cam-preview');    // idle → clear «что видит» (no live input)
   if (prev) { try { prev.getContext('2d').clearRect(0, 0, prev.width, prev.height); } catch (e) { /* ignore */ } }
   camState.mask = null; camState.fovea = null; camState.bbox = null; camState.depth = null;
+  const _cm = document.getElementById('cam-motor'); if (_cm) _cm.style.display = 'none';   // hide the motor gauges
   const pred = document.getElementById('cam-predict');    // clear «воображаю дальше» (no live stream)
   if (pred) pred.innerHTML = '';
   const vm = document.getElementById('vision-modal');     // back to idle → resume the daydream
@@ -560,6 +572,15 @@ const simStereoCb = document.getElementById('sim-stereo');
 if (simStereoCb) simStereoCb.addEventListener('change', () => { if (camState.sim) camState.sim.state.stereo = simStereoCb.checked; });
 const simMotorCb = document.getElementById('sim-motor');
 if (simMotorCb) simMotorCb.addEventListener('change', () => { camState.motorMode = simMotorCb.checked; if (camState.sim) camState.sim.state.autopilot = simMotorCb.checked; });
+const hierHead = document.getElementById('cam-hier-head');   // collapse the perception tree so it doesn't jump
+if (hierHead) hierHead.addEventListener('click', () => {
+  const h = document.getElementById('cam-hierarchy'), a = document.getElementById('cam-hier-arrow');
+  if (!h) return;
+  const collapse = h.dataset.collapsed !== '1';
+  h.dataset.collapsed = collapse ? '1' : '0';
+  h.style.display = collapse ? 'none' : '';
+  if (a) a.textContent = collapse ? '▸' : '▾';
+});
 const videoFileBtn = document.getElementById('video-file-btn');
 const videoFileInput = document.getElementById('video-file-input');
 if (videoFileBtn && videoFileInput) {

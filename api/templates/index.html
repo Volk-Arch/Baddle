@@ -514,6 +514,23 @@
                     <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#aeb4c2;cursor:pointer;" title="субстрат сам ведёт: руль за взглядом, тормоз на близком"><input type="checkbox" id="sim-motor" style="cursor:pointer;"> субстрат рулит 🧠</label>
                   </div>
                   <div id="cam-status" style="font-size:12px;color:#8a8a92;margin-top:8px;">выключена</div>
+                  <div id="cam-motor" style="display:none;margin-top:9px;font-size:11px;color:#8a8a92;max-width:250px;">
+                    <div style="display:flex;align-items:center;gap:7px;margin-bottom:5px;">
+                      <span style="width:30px;">руль</span>
+                      <div style="flex:1;height:9px;background:#1c1f28;border-radius:5px;position:relative;">
+                        <div style="position:absolute;left:50%;top:-2px;bottom:-2px;width:1px;background:#3a3d48;"></div>
+                        <div id="mot-steer" style="position:absolute;top:0;bottom:0;width:3px;background:#46e08a;border-radius:2px;left:calc(50% - 1.5px);transition:left .12s;"></div>
+                      </div>
+                      <span id="mot-steer-txt" style="width:70px;text-align:right;color:#aeb4c2;">прямо</span>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:7px;">
+                      <span style="width:30px;">газ</span>
+                      <div style="flex:1;height:9px;background:#1c1f28;border-radius:5px;overflow:hidden;">
+                        <div id="mot-throttle" style="height:100%;width:0;background:#85B7EB;transition:width .12s;"></div>
+                      </div>
+                      <span id="mot-throttle-txt" style="width:70px;text-align:right;color:#aeb4c2;">—</span>
+                    </div>
+                  </div>
                   <input id="video-file-input" type="file" accept="video/*" hidden>
                 </div>
                 <div id="cam-recall-meta" style="flex:1 1 0;min-width:0;">
@@ -521,7 +538,7 @@
                 </div>
               </div>
               <div style="padding:12px 18px;border-top:1px solid #2c2e36;margin-top:8px;">
-                <div style="font-size:11px;color:#6f6f78;text-transform:uppercase;letter-spacing:.05em;margin-bottom:9px;">иерархия восприятия</div>
+                <div id="cam-hier-head" style="font-size:11px;color:#6f6f78;text-transform:uppercase;letter-spacing:.05em;margin-bottom:9px;cursor:pointer;user-select:none;">иерархия восприятия <span id="cam-hier-arrow">▾</span></div>
                 <div id="cam-hierarchy" style="font-size:13px;color:#d8d8dc;line-height:1.55;min-height:80px;">наведи камеру на движущийся объект — субстрат отделит его и разложит на части</div>
               </div>
               <video id="cam-video" autoplay playsinline muted hidden></video>
