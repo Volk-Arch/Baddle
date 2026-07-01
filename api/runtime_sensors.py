@@ -377,8 +377,17 @@ class SensorsMixin:
         # prospective brake then recognises the felt-config that tends to end badly and eases off ahead.
         prev_motor = getattr(self, "_pending_motor_entry", None)
         if prev_motor is not None:
+            # OUTCOME from the GOAL (explore without crashing), not «energy was high» — a человек едет из
+            # ЦЕЛИ, не от сил. Crash → bad; moved forward (explored, reduced uncertainty) → good; stalled →
+            # dull (no novelty). So the substrate learns to drive TOWARD the goal, газ нащупывается под неё.
             try:
-                prev_motor.outcome_rpe = -0.6 if crashed else 0.05
+                prev_thr = float(prev_motor.command[1]) if len(prev_motor.command) > 1 else 0.0
+                if crashed:
+                    prev_motor.outcome_rpe = -0.6
+                elif prev_thr > 0.1:
+                    prev_motor.outcome_rpe = 0.12          # moved — the exploratory goal met
+                else:
+                    prev_motor.outcome_rpe = -0.05         # stalled — no novelty gained
             except Exception:
                 pass
             self._pending_motor_entry = None
@@ -477,34 +486,38 @@ class SensorsMixin:
         try:
             import numpy as _np
             energy = float(getattr(self.substrate, "energy", 0.5))
-            # LEARNED PULL — recall acts from felt-states like now: pull steer toward what SURVIVED,
-            # push from what CRASHED (weighted by state-similarity × outcome). Policy from LIVED experience,
-            # not a rule: cold → 0 (pure exploration); with history → the wheel that held the road.
-            learned, wsum = 0.0, 0.0
+            # BOTH steer AND throttle are the substrate's to nascent — it drives from a GOAL (explore
+            # without crashing), NOT because energy is high (человек едет из цели, не от сил). For each DOF:
+            # recall acts from felt-states like now, pull toward what its outcome rewarded, blend with an OU
+            # foray. energy modulates the foray AMPLITUDE only (a depleted body probes cautiously, small moves).
+            pull_s, pull_t, wsum = 0.0, 0.0, 0.0
             try:
                 probe = self._current_phase_signature()
                 for _i, sim, e in self.action_log.query_similar(probe, k=8, metric="circular"):
-                    if e.outcome_rpe is None or not e.command:
+                    if e.outcome_rpe is None or len(e.command) < 2:
                         continue
-                    w = float(sim) * float(e.outcome_rpe)   # survived(+) pulls to its steer, crashed(−) pushes off
-                    learned += w * float(e.command[0]); wsum += abs(w)
+                    w = float(sim) * float(e.outcome_rpe)   # good-outcome command pulls, bad pushes off
+                    pull_s += w * float(e.command[0]); pull_t += w * float(e.command[1]); wsum += abs(w)
             except Exception:
                 pass
-            pull = (learned / wsum) if wsum > 1e-6 else 0.0
-            # explore ⊕ exploit — an OU foray blended toward the learned pull; more lived evidence → more pull
-            ou = getattr(self, "_motor_steer", 0.0) * 0.85 + _np.random.normal(0.0, 0.16)
-            conf = min(0.6, wsum)                            # how much experience backs the pull (caps → always some search)
-            self._motor_steer = float(_np.clip(ou * (1.0 - conf) + pull * conf, -1.0, 1.0))
-            throttle = float(_np.clip((energy - 0.2) * 1.2, -0.2, 1.0))       # drive from the body's reserve
+            conf = min(0.6, wsum)                           # how much lived experience backs the pull
+            amp = 0.16 * max(0.25, energy)                  # depleted → smaller forays (caution), not a газ formula
+            self._motor_steer = getattr(self, "_motor_steer", 0.0) * 0.85 + _np.random.normal(0.0, amp)
+            self._motor_throttle = getattr(self, "_motor_throttle", 0.3) * 0.85 + _np.random.normal(0.0, amp)
+            if wsum > 1e-6:                                  # exploit the learned policy per DOF
+                self._motor_steer = self._motor_steer * (1.0 - conf) + (pull_s / wsum) * conf
+                self._motor_throttle = self._motor_throttle * (1.0 - conf) + (pull_t / wsum) * conf
+            steer = self._motor_steer = float(_np.clip(self._motor_steer, -1.0, 1.0))
+            throttle = self._motor_throttle = float(_np.clip(self._motor_throttle, -0.3, 1.0))
             try:                             # command → its cortical slot: the act sits IN the field, so the
-                mph = self._cortical_motor_adapter.encode([self._motor_steer, throttle])   # SAME cross-time STDP that
-                self._set_cortical_input_slot(*self.CORTICAL_MOTOR_SLOTS, mph)   # binds view⊕sound⊕sense now binds command⊕view⊕outcome (волново)
+                mph = self._cortical_motor_adapter.encode([steer, throttle])   # SAME cross-time STDP that binds
+                self._set_cortical_input_slot(*self.CORTICAL_MOTOR_SLOTS, mph)  # view⊕sound⊕sense now binds command⊕view⊕outcome
             except Exception:
                 pass
-            trace["motor"] = {"steer": round(self._motor_steer, 3), "throttle": round(throttle, 3)}
-            try:                             # log the act WITH its command → future policy recall; next tick's
-                self._pending_motor_entry = self._record_action("drive", command=[self._motor_steer, throttle])
-            except Exception:                #                            outcome (crash / survived) backfills onto it
+            trace["motor"] = {"steer": round(steer, 3), "throttle": round(throttle, 3)}
+            try:                             # log the act WITH its full command → future policy recall; next
+                self._pending_motor_entry = self._record_action("drive", command=[steer, throttle])
+            except Exception:                #                            tick's outcome (goal met / crash) backfills
                 pass
         except Exception:
             pass
