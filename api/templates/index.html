@@ -565,6 +565,21 @@
           <div class="drive-label">карта трассы</div>
           <canvas id="drive-map" width="240" height="130"></canvas>
         </div>
+        <!-- своя трасса — нарисуй, субстрат поедет по ней -->
+        <details class="drive-collapse">
+          <summary>✎ своя трасса</summary>
+          <div class="drive-collapse-body">
+            <div class="muted" style="font-size:12px;margin-bottom:7px;">нарисуй контур трассы сверху (зажми и веди мышью) — субстрат поедет по ней</div>
+            <canvas id="track-editor" width="320" height="190" style="background:#0c0d10;border:1px solid #23242b;border-radius:8px;cursor:crosshair;touch-action:none;display:block;"></canvas>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:9px;">
+              <button type="button" id="track-apply" class="drive-btn primary">поехать по ней</button>
+              <button type="button" id="track-clear" class="drive-btn">очистить</button>
+              <button type="button" id="track-save" class="drive-btn">сохранить</button>
+              <button type="button" id="track-default" class="drive-btn">трасса по умолчанию</button>
+            </div>
+            <div id="track-saved" style="margin-top:10px;display:flex;gap:6px;flex-wrap:wrap;"></div>
+          </div>
+        </details>
         <!-- 4 · о чём думает (свёрнуто) -->
         <details class="drive-collapse">
           <summary>о чём думает</summary>

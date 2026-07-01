@@ -49,13 +49,45 @@
       [0.80, -0.95], [0.86, 0.58],         // T6 left, T7 right
       [0.93, 0.00], [1.00, 0.00],          // onto the start straight — closes the loop
     ];
+    let userTrackCurv = null;    // a user-drawn track (signed curvature samples over the lap); null → Sochi default
+
     function curvatureAt(s) {
       const f = (((s / TRACK_LEN) % 1) + 1) % 1;          // lap fraction [0,1)
+      if (userTrackCurv) {                                // drive the track the USER drew
+        const N = userTrackCurv.length;
+        return userTrackCurv[Math.min(N - 1, Math.max(0, Math.floor(f * N)))];
+      }
       let i = 0;
       while (i < NODES.length - 1 && NODES[i + 1][0] <= f) i++;
       const a = NODES[i], b = NODES[Math.min(i + 1, NODES.length - 1)];
       const u = Math.max(0, Math.min(1, (f - a[0]) / ((b[0] - a[0]) || 1)));
       return a[1] + (b[1] - a[1]) * u;                     // smooth blend between control points
+    }
+
+    // Build a track from a user-drawn top-down outline (canvas points): resample by arc-length, take the
+    // signed heading-change per step as curvature. «Нарисуй трассу — субстрат поедет по ней.»
+    function setTrack(pts) {
+      if (!pts || pts.length < 4) { userTrackCurv = null; return false; }
+      const N = 120, seg = []; let total = 0;
+      for (let i = 1; i < pts.length; i++) { const d = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); seg.push(d); total += d; }
+      if (total < 1) { userTrackCurv = null; return false; }
+      const step = total / N, rs = [pts[0].slice()]; let si = 0, sacc = 0;
+      for (let n = 1; n < N; n++) {
+        const target = n * step;
+        while (si < seg.length - 1 && sacc + seg[si] < target) { sacc += seg[si]; si++; }
+        const t = Math.max(0, Math.min(1, (target - sacc) / (seg[si] || 1)));
+        rs.push([pts[si][0] + (pts[si + 1][0] - pts[si][0]) * t, pts[si][1] + (pts[si + 1][1] - pts[si][1]) * t]);
+      }
+      const raw = new Array(N).fill(0);
+      for (let i = 1; i < N - 1; i++) {
+        const h1 = Math.atan2(rs[i][1] - rs[i - 1][1], rs[i][0] - rs[i - 1][0]);
+        const h2 = Math.atan2(rs[i + 1][1] - rs[i][1], rs[i + 1][0] - rs[i][0]);
+        let dh = h2 - h1; while (dh > Math.PI) dh -= 2 * Math.PI; while (dh < -Math.PI) dh += 2 * Math.PI;
+        raw[i] = dh * 9;                                   // heading change → sim curvature scale
+      }
+      const sm = new Array(N).fill(0);                     // smooth so corners aren't spiky
+      for (let i = 0; i < N; i++) { let a = 0, c = 0; for (let k = -2; k <= 2; k++) { const j = i + k; if (j >= 0 && j < N) { a += raw[j]; c++; } } sm[i] = Math.max(-1.4, Math.min(1.4, a / c)); }
+      userTrackCurv = sm; return true;
     }
 
     // top-down OUTLINE of the circuit — integrate curvature → heading → an (x,y) path. Feeds a mini-map so
@@ -273,7 +305,7 @@
       e.preventDefault();
     }
 
-    return { canvas, canvasR, step, key, state: st, drawMap };
+    return { canvas, canvasR, step, key, state: st, drawMap, setTrack };
   }
 
   global.createDriveSim = createDriveSim;

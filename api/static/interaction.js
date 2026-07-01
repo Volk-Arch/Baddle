@@ -610,6 +610,51 @@ if (camPreviewEl) {
   });
 }
 
+// ── Track editor — draw a top-down outline, the substrate drives the track you drew ──
+(function () {
+  const ed = document.getElementById('track-editor');
+  if (!ed) return;
+  const ectx = ed.getContext('2d');
+  let pts = [], drawing = false;
+  function redraw() {
+    ectx.clearRect(0, 0, ed.width, ed.height);
+    if (!pts.length) { ectx.fillStyle = '#5a5a62'; ectx.font = '12px sans-serif'; ectx.fillText('зажми и веди — нарисуй трассу', 14, ed.height / 2); return; }
+    ectx.strokeStyle = '#46e08a'; ectx.lineWidth = 3; ectx.lineJoin = 'round'; ectx.lineCap = 'round';
+    ectx.beginPath();
+    pts.forEach((p, i) => i ? ectx.lineTo(p[0], p[1]) : ectx.moveTo(p[0], p[1]));
+    ectx.stroke();
+    ectx.fillStyle = '#85B7EB'; ectx.beginPath(); ectx.arc(pts[0][0], pts[0][1], 4, 0, 7); ectx.fill();  // start
+  }
+  function pos(e) { const r = ed.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
+  ed.addEventListener('pointerdown', (e) => { drawing = true; pts = [pos(e)]; redraw(); ed.setPointerCapture(e.pointerId); });
+  ed.addEventListener('pointermove', (e) => { if (!drawing) return; const p = pos(e); if (!pts.length || Math.hypot(p[0] - pts[pts.length - 1][0], p[1] - pts[pts.length - 1][1]) > 4) { pts.push(p); redraw(); } });
+  window.addEventListener('pointerup', () => { drawing = false; });
+  function applyTrack(points) {
+    if (!points || points.length < 4) { const s = document.getElementById('cam-status'); if (s) s.textContent = 'нарисуй трассу — зажми и веди по полю'; return; }
+    if (!camState.sim) startSimDrive();
+    if (camState.sim && camState.sim.setTrack) { camState.sim.setTrack(points); camState.sim.state.s = 0; }
+  }
+  const cl = document.getElementById('track-clear'); if (cl) cl.addEventListener('click', () => { pts = []; redraw(); });
+  const ap = document.getElementById('track-apply'); if (ap) ap.addEventListener('click', () => applyTrack(pts));
+  const df = document.getElementById('track-default'); if (df) df.addEventListener('click', () => { if (camState.sim && camState.sim.setTrack) { camState.sim.setTrack(null); camState.sim.state.s = 0; } pts = []; redraw(); });
+  function savedTracks() { try { return JSON.parse(localStorage.getItem('baddle_tracks') || '{}'); } catch (e) { return {}; } }
+  function renderSaved() {
+    const host = document.getElementById('track-saved'); if (!host) return; host.innerHTML = '';
+    const t = savedTracks();
+    Object.keys(t).forEach((name) => {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'drive-btn'; b.style.fontSize = '12px'; b.textContent = '▸ ' + name;
+      b.addEventListener('click', () => { pts = t[name]; redraw(); applyTrack(pts); });
+      host.appendChild(b);
+    });
+  }
+  const sv = document.getElementById('track-save'); if (sv) sv.addEventListener('click', () => {
+    if (pts.length < 4) return;
+    const name = prompt('Название трассы:', 'моя трасса'); if (!name) return;
+    const t = savedTracks(); t[name] = pts; localStorage.setItem('baddle_tracks', JSON.stringify(t)); renderSaved();
+  });
+  redraw(); renderSaved();
+})();
+
 // ── Push-to-talk — speak WORDS to baddle (vosk transcribes → grounded reply) ──
 //
 // The mic button (🎙) feeds the substrate raw audio (timbre/resonance, continuous).
