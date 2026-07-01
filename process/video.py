@@ -357,11 +357,10 @@ class VideoStream:
         self._chroma = ChromaticPhaseAdapter(grid=6)   # foveal colour for RECALL — finer than parvo-recognition
         #                                                grid 2 (which upsamples to ~monochrome) yet coarser than form 16
         self._tracker = ObjectTracker()
-        from core.vision_concepts import VisionConcepts
-        self._concepts = VisionConcepts()        # WAVE class-recognition (no DINOv2) on the SAME silhouette
-        #                                          feature tracking uses — «это человек» grounds it, then the
-        #                                          object reads as «человек» by phase resonance. A coarse class
-        #                                          (distinct silhouette); fine category isn't claimed (probe #3).
+        self._concepts = self.rt.vision_concepts   # ONE concept organ (was a split 2nd VisionConcepts instance):
+        #                          WAVE class-recognition «это человек» AND the followed_by transitions now share
+        #                          it, so a grounded label and its causal edges live in the same wave graph — one
+        #                          organ of visual meaning, not two that can't see each other. (no DINOv2; probe #3.)
         self._last_mask = None            # last object mask + frame + id — for hierarchy()
         self._last_frame_arr = None
         self._last_object_id = None
@@ -394,16 +393,17 @@ class VideoStream:
                 pass
         return out
 
-    def _push_frame(self, arr):
+    def _push_frame(self, arr, dx=None, dy=None, s=None):
         """Accrue an egomotion-COMPENSATED window: warp the held frames into the new frame's coords
         (shift from `_egomotion` ⊕ scale from `_global_scale`) so the BACKGROUND is stable across the
-        window and `_temporal_activity` sees only the object's OWN motion. Bounded to activity_window."""
+        window and `_temporal_activity` sees only the object's OWN motion. Bounded to activity_window.
+        The caller passes the already-computed self-motion (dx,dy,s) so it isn't recomputed per frame."""
         g = arr.mean(2) if arr.ndim == 3 else np.asarray(arr, dtype=float)
         prev = getattr(self, "_prev_frame", None)
         if self._frames and prev is not None and getattr(prev, "shape", None) == arr.shape:
             try:
-                dx, dy = _egomotion(prev, arr)
-                s = _global_scale(prev, arr)
+                if dx is None:
+                    dx, dy = _egomotion(prev, arr); s = _global_scale(prev, arr)
                 h, w = g.shape
                 self._frames = [self._warp(f, dx, dy, s, h / 2.0, w / 2.0) for f in self._frames]
             except Exception:
@@ -538,14 +538,24 @@ class VideoStream:
         # motion). Mono (frame_right=None) → _depth_map None → the motion path, unchanged.
         self._depth_map = (_disparity(arr, np.asarray(frame_right))
                            if frame_right is not None else None)
-        self._push_frame(arr)             # accrue the egomotion-compensated window (segmentation input)
+        # SELF-MOTION perceived ONCE per frame — egomotion shift ⊕ forward zoom (scale) — then REUSED for the
+        # window warp, the grid path-integration, and the motor forward model (was computed twice: in
+        # _push_frame and here). The forward ZOOM is proprioceptive SPEED: moving forward expands the scene
+        # from the focus of expansion, so scale>1 = «я еду», ~1 = «стою» — «оцениваю свою скорость».
+        prev = getattr(self, "_prev_frame", None)
+        dx = dy = 0; scale = 1.0
+        if prev is not None and getattr(prev, "shape", None) == arr.shape:
+            try:
+                dx, dy = _egomotion(prev, arr); scale = _global_scale(prev, arr)
+            except Exception:
+                pass
+        self._last_speed = float(scale)                    # forward zoom = own speed, for the motor forward model
+        self._push_frame(arr, dx, dy, scale)               # accrue the compensated window (no re-compute)
         # path integration — egomotion between frames shifts the grid, so a static object keeps its
         # WORLD position as I move (the world slides opposite my motion). Phase-correlation flow.
         looming = 0
-        prev = getattr(self, "_prev_frame", None)
         if prev is not None and getattr(prev, "shape", None) == arr.shape:
             try:
-                dx, dy = _egomotion(prev, arr)
                 h, w = arr.shape[:2]
                 self.rt._spatial.shift(np.array([dx / w, dy / h]))
             except Exception:
@@ -559,6 +569,7 @@ class VideoStream:
             except Exception:
                 pass
         self._prev_frame = arr
+        self._last_looming = float(looming)   # radial approach — a driving-relevant perception cue (motor probe)
         # OBJECT — segment the moving thing (temporal-activity over the compensated window) and TRACK
         # it as a riding attractor: a tracked object continues as ITSELF through any turn (continuity,
         # not class-recognition), a genuinely NEW object entering the scene is salient → orienting NE.
@@ -589,9 +600,8 @@ class VideoStream:
         # jittery per-frame focus) — a deliberate transition surprises, a one-frame slip doesn't.
         prediction_error = 0.0
         if self._prev_parvo and parvo and self._prev_parvo != parvo:
-            expected, _ = self.rt.vision_concepts.next_after(self._prev_parvo)
             self.rt.vision_concepts.learn_transition(self._prev_parvo, parvo)
-            if expected and expected != parvo:
+            if expected and expected != parvo:      # `expected` already computed once above (line 587)
                 prediction_error = 1.0
                 try:
                     self.rt._appraise_and_apply(0.6)        # generative prediction error → NE jolt

@@ -511,18 +511,38 @@ class SensorsMixin:
             # without crashing), NOT because energy is high (человек едет из цели, не от сил). For each DOF:
             # recall acts from felt-states like now, pull toward what its outcome rewarded, blend with an OU
             # foray. energy modulates the foray AMPLITUDE only (a depleted body probes cautiously, small moves).
-            # VIEW-keyed policy — signature is felt ⊕ the current VISUAL slot (Gabor magno ⊕ chroma parvo),
-            # so «in a state that LOOKS like this» matches, not just «feels like this». View is steadier than
-            # felt (which drifts) and carries COLOUR — a red light becomes a distinguishable view the substrate
-            # can learn to fear once it discovers красный = урон.
-            probe = None
+            # PERCEPTION-STATE policy — the signature is WHERE the active eye looks (saccades follow the
+            # road, so gaze-x tracks the bend: a left turn pulls the gaze left) ⊕ nearness ⊕ looming.
+            # This is STEADY (perception, not the drifting felt/body — a probe showed felt csim≈0.34 over
+            # seconds) and DISCRIMINATIVE for driving (gaze-x separates left|right by ~0.38), where the
+            # pooled visual slot was view-degenerate (last saccade fixation, ~identical across scenes).
+            # The policy learns «with the road pulling my gaze THIS way, THIS command survived» — a recall
+            # key the OUTCOME grounds. The eye also LEADS the wheel directly — an innate visuomotor reflex
+            # (gaze offset → steer, like an infant reaching for what it sees, kin to the looming reflex already
+            # here): the reflex gives a competent prior from frame one, and the policy REFINES it from lived
+            # outcome (steer more/less, brake). This is NOT chunk 1's steer=fovea formula — that WAS the whole
+            # command with no learning; here the reflex is a prior the substrate forays around and experience
+            # corrects (the policy pull below can override it entirely once crashes have taught a better move).
+            probe = None; gaze_bias = 0.0
             pull_s, pull_t, wsum = 0.0, 0.0, 0.0
             try:
-                felt = _np.asarray(self._current_phase_signature(), dtype=float)
-                ch = getattr(self, "_cortical_channels", None)
-                probe = (_np.concatenate([felt, _np.asarray(ch[self.CORTICAL_VISUAL_SLOTS[0]:self.CORTICAL_CHROMATIC_SLOTS[1]], dtype=float)])
-                         if ch is not None else felt)
-                for _i, sim, e in self.action_log.query_similar(probe, k=8, metric="circular"):
+                _vs = getattr(self, "_video_stream", None)
+                _fov = getattr(_vs, "_last_fovea", None) or {}
+                _gx = float(_fov.get("cx", 0.5)); _gy = float(_fov.get("cy", 0.5))
+                gaze_bias = float(_np.clip((_gx - 0.5) * 2.5, -1.0, 1.0))   # eye leads the wheel (innate reflex)
+                _near = float(getattr(_vs, "_last_nearness", 0.0) or 0.0)
+                _loom = float(getattr(_vs, "_last_looming", 0.0) or 0.0)
+                _speed = float(getattr(_vs, "_last_speed", 1.0) or 1.0)     # forward zoom = own speed («как быстро еду»)
+                _prev_gx = getattr(self, "_prev_motor_gaze", _gx)
+                _gtrend = _gx - _prev_gx                                    # gaze drifting sideways = a bend NEARING
+                self._prev_motor_gaze = _gx
+                # FORWARD probe — «мыслишь наперёд»: where I look ⊕ how my gaze is DRIFTING (a bend nearing) ⊕ my
+                # SPEED ⊕ looming ⊕ nearness. query_similar then recalls «how did I fare ENTERING a bend like this
+                # AT this speed» → the pull leans throttle/steer toward what SURVIVED (slow entries), so the
+                # substrate lifts off BEFORE the corner from lived outcome — a fast reactive loop, not a rule.
+                probe = _np.array([_gx * 2 * _np.pi, _gtrend * 6.0, (_speed - 1.0) * 20.0,
+                                   _loom * 0.15, _near * 0.3], dtype=float)
+                for _i, sim, e in self.action_log.query_similar(probe, k=8, metric="circular", adaptive=False):
                     if e.outcome_rpe is None or len(e.command) < 2:
                         continue
                     w = float(sim) * float(e.outcome_rpe)   # good-outcome command pulls, bad pushes off
@@ -530,8 +550,11 @@ class SensorsMixin:
             except Exception:
                 pass
             conf = min(0.6, wsum)                           # how much lived experience backs the pull
-            amp = 0.16 * max(0.25, energy)                  # depleted → smaller forays (caution), not a газ formula
-            self._motor_steer = getattr(self, "_motor_steer", 0.0) * 0.85 + _np.random.normal(0.0, amp)
+            amp = 0.45 * max(0.3, energy)                   # foray wide enough to actually TRY the wheel (±0.6
+            #                     corners), OU std ≈ amp·1.9; depleted → smaller forays (caution), not a газ formula
+            # reflex-led steering: the eye leads the wheel; the foray explores (shrinks as confidence grows);
+            # the learned pull below refines it from outcome. Cold-start already tracks the road via the reflex.
+            self._motor_steer = getattr(self, "_motor_steer", 0.0) * 0.6 + gaze_bias * 0.4 + _np.random.normal(0.0, amp * (1.0 - conf))
             self._motor_throttle = getattr(self, "_motor_throttle", 0.3) * 0.85 + _np.random.normal(0.0, amp)
             if wsum > 1e-6:                                  # exploit the learned policy per DOF
                 self._motor_steer = self._motor_steer * (1.0 - conf) + (pull_s / wsum) * conf

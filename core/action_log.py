@@ -148,6 +148,8 @@ class ActionLog:
         exclude_recent: int = 0,
         metric: str = "circular",
         min_similarity: float = 0.0,
+        robust: bool = False,
+        adaptive: bool = True,
     ) -> list[tuple[int, float, ActionLogEntry]]:
         """Episodic K-NN over entries' phase signature.
 
@@ -160,6 +162,16 @@ class ActionLog:
                 invariant); "proximity" — phase_proximity (time-keyed,
                 «same moment»). См. module docstring.
             min_similarity: cutoff threshold.
+            robust: median + k·MAD cutoff instead of mean + k·σ (for mildly
+                bimodal signatures; the strong cluster still can inflate it).
+            adaptive: True (default) applies the substrate-relative outlier
+                cutoff — right for «rare resonance in noise» (prospective
+                brake). Set False for POLICY RECALL, where the goal is «the
+                k nearest past situations, weighted by similarity», not
+                «outliers past mean+kσ»: when MANY entries are relevant (a
+                cluster of past left-turns) an outlier cutoff rejects them
+                all. False → plain top-k above `min_similarity`, similarity
+                itself discounting the far ones.
 
         Returns [(index, similarity, entry)] sorted by similarity desc.
         Entries без a phase signature or с a mismatched shape are skipped.
@@ -185,10 +197,13 @@ class ActionLog:
             return []
 
         # Substrate-relative cutoff — adaptive `mean + 2σ` outlier criterion;
-        # `min_similarity` is a hard floor adaptive can only raise.
+        # `min_similarity` is a hard floor adaptive can only raise. For policy
+        # recall (adaptive=False) skip it: top-k weighted by similarity, no
+        # outlier gate (a cluster of relevant matches must NOT be rejected).
         sims = np.array([c[1] for c in candidates], dtype=float)
-        effective_min = adaptive_resonance_threshold(
-            sims, hard_floor=float(min_similarity),
+        effective_min = (
+            adaptive_resonance_threshold(sims, hard_floor=float(min_similarity), robust=robust)
+            if adaptive else float(min_similarity)
         )
         results = [
             (idx, sim, entry) for (idx, sim, entry) in candidates
