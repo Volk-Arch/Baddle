@@ -529,7 +529,8 @@ class SensorsMixin:
                 _vs = getattr(self, "_video_stream", None)
                 _fov = getattr(_vs, "_last_fovea", None) or {}
                 _gx = float(_fov.get("cx", 0.5)); _gy = float(_fov.get("cy", 0.5))
-                gaze_bias = float(_np.clip((_gx - 0.5) * 2.5, -1.0, 1.0))   # eye leads the wheel (innate reflex)
+                gaze_bias = float(_np.clip((_gx - 0.5) * 4.2, -1.0, 1.0))   # eye leads the wheel (innate reflex); gain
+                #                          strong enough to actually turn in for a bend (a small van offset = real curve)
                 _near = float(getattr(_vs, "_last_nearness", 0.0) or 0.0)
                 _loom = float(getattr(_vs, "_last_looming", 0.0) or 0.0)
                 _speed = float(getattr(_vs, "_last_speed", 1.0) or 1.0)     # forward zoom = own speed («как быстро еду»)
@@ -552,9 +553,10 @@ class SensorsMixin:
             conf = min(0.6, wsum)                           # how much lived experience backs the pull
             amp = 0.45 * max(0.3, energy)                   # foray wide enough to actually TRY the wheel (±0.6
             #                     corners), OU std ≈ amp·1.9; depleted → smaller forays (caution), not a газ formula
-            # reflex-led steering: the eye leads the wheel; the foray explores (shrinks as confidence grows);
-            # the learned pull below refines it from outcome. Cold-start already tracks the road via the reflex.
-            self._motor_steer = getattr(self, "_motor_steer", 0.0) * 0.6 + gaze_bias * 0.4 + _np.random.normal(0.0, amp * (1.0 - conf))
+            # reflex-led steering, HEAVILY smoothed — a driver doesn't SAW the wheel (Igor: «маятником влево-вправо»).
+            # Heavy inertia (0.82) + a modest gaze weight ease the wheel toward the reflex target; the foray is a
+            # SMALL dither for exploration, not a swing (a big steer-foray was the pendulum). Speed/gas keep the wide foray.
+            self._motor_steer = getattr(self, "_motor_steer", 0.0) * 0.55 + gaze_bias * 0.45 + _np.random.normal(0.0, 0.06 * (1.0 - conf))
             self._motor_throttle = getattr(self, "_motor_throttle", 0.3) * 0.85 + _np.random.normal(0.0, amp)
             if wsum > 1e-6:                                  # exploit the learned policy per DOF
                 self._motor_steer = self._motor_steer * (1.0 - conf) + (pull_s / wsum) * conf

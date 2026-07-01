@@ -149,7 +149,8 @@
       // ground
       tctx.fillStyle = '#31402c'; tctx.fillRect(0, hor, W, H - hor);
 
-      const vanX = W / 2 + curv * W * 0.18;              // vanishing point bends with the curve
+      const vanX = W / 2 + curv * W * 0.32;              // vanishing point bends with the curve — strong swing so
+      //                                                    the bend READS on video and gives the gaze a real van offset
       const carBX = W / 2 - st.carX * W * 0.42;          // my offset slides the road base sideways
       const cx = (t) => vanX + (carBX - vanX) * t - eyeShift * t;   // parallax: near rows shift, horizon fixed
       const hw = (t) => (W * 0.012) + (W * 0.46 - W * 0.012) * t;   // road half-width: horizon → bottom

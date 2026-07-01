@@ -436,7 +436,7 @@ class VideoStream:
                 hb = getattr(self, "_horizon_band", None)     # depends only on (H,W) → cache it
                 if hb is None or hb.shape != prio.shape:
                     _yy = np.mgrid[0:H, 0:W][0]
-                    hb = self._horizon_band = 0.55 + 0.45 * np.exp(-((_yy - 0.50 * H) / (0.18 * H)) ** 2)
+                    hb = self._horizon_band = 0.68 + 0.32 * np.exp(-((_yy - 0.50 * H) / (0.20 * H)) ** 2)
                 prio = prio * hb
                 pg = getattr(self, "_gaze", None)
                 if pg is not None:                       # smooth PURSUIT — bias toward the last gaze so the
