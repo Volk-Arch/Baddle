@@ -551,7 +551,7 @@ class VideoStream:
                 self.rt._appraise_and_apply(0.4)        # something new entered the scene → orienting NE jolt
         except Exception:
             pass
-        res = self.rt.feed_visual_field(frame, n_fixations=self.n_fixations)
+        res = self.rt.feed_visual_field(frame, n_fixations=self.n_fixations, depth=self._depth_map)
         scene = res.get("scene", [])
         expected, _ = (self.rt.vision_concepts.next_after(self._prev_parvo)
                        if self._prev_parvo else (None, 0.0))      # what I expect to see next

@@ -22,12 +22,17 @@ class GridCells:
 
     def __init__(self, n_cells: int = 8, seed: int = 7):
         rng = np.random.default_rng(seed)
-        # small wave vectors → no phase wrap over a normalised 0..1 field, so the decode is unambiguous
-        self.K = rng.uniform(-0.6, 0.6, (int(n_cells), 2))
+        # small wave vectors → no phase wrap over a normalised 0..1 field, so the decode is unambiguous.
+        # 3 axes: x, y, and DEPTH (z) from stereo — position in the field is now volumetric.
+        self.K = rng.uniform(-0.6, 0.6, (int(n_cells), 3))
 
     def encode(self, pos) -> np.ndarray:
-        """(n_cells,) grid phases for a NORMALISED position (x, y) ∈ [0,1]²."""
-        return (self.K @ np.asarray(pos, dtype=float)) % TWO_PI
+        """(n_cells,) grid phases for a NORMALISED position (x, y[, depth]) ∈ [0,1]³. A 2-vector (no
+        stereo) is read as depth 0 — the map stays flat, the mono path is unchanged."""
+        p = np.asarray(pos, dtype=float)
+        if p.size == 2:
+            p = np.array([p[0], p[1], 0.0])
+        return (self.K @ p) % TWO_PI
 
     def decode_vec(self, ph_a, ph_b) -> np.ndarray:
         """Recover the displacement (dx, dy) from a→b out of their phase difference (invert K)."""
@@ -45,14 +50,16 @@ class SpatialMap:
         self.grid = grid or GridCells()
         self._places: dict[str, np.ndarray] = {}    # concept → grid phase (position, never a number)
 
-    def place(self, concept: str, pos, frame_shape) -> None:
-        """Put a recognised object at its image position — normalised by the frame, then encoded to
-        phases. Re-placing updates (the object moved / a fresher fixation)."""
+    def place(self, concept: str, pos, frame_shape, depth: "float | None" = None) -> None:
+        """Put a recognised object at its image position — normalised by the frame, plus its stereo
+        DEPTH as the z axis (∈[0,1], larger = nearer) — then encoded to phases. Re-placing updates
+        (the object moved / a fresher fixation). depth None (mono) → z 0, a flat map."""
         c = str(concept or "").strip()
         if not c:
             return
         h, w = frame_shape[0], frame_shape[1]
-        norm = np.array([float(pos[0]) / max(1.0, w), float(pos[1]) / max(1.0, h)])
+        norm = np.array([float(pos[0]) / max(1.0, w), float(pos[1]) / max(1.0, h),
+                         float(depth) if depth is not None else 0.0])
         self._places[c] = self.grid.encode(norm)
 
     def relation(self, a: str, b: str) -> "dict | None":
@@ -61,9 +68,11 @@ class SpatialMap:
         if a not in self._places or b not in self._places:
             return None
         v = self.grid.decode_vec(self._places[a], self._places[b])
-        return {"dx": float(v[0]), "dy": float(v[1]), "distance": float(np.linalg.norm(v)),
+        dz = float(v[2]) if v.size > 2 else 0.0
+        return {"dx": float(v[0]), "dy": float(v[1]), "dz": dz, "distance": float(np.linalg.norm(v)),
                 "horiz": "справа" if v[0] > 0.05 else "слева" if v[0] < -0.05 else "—",
-                "vert": "ниже" if v[1] > 0.05 else "выше" if v[1] < -0.05 else "—"}
+                "vert": "ниже" if v[1] > 0.05 else "выше" if v[1] < -0.05 else "—",
+                "depth": "ближе" if dz > 0.05 else "дальше" if dz < -0.05 else "—"}
 
     def shift(self, dnorm) -> None:
         """Path integration — self-movement shifts the WHOLE field (egocentric: the world slides

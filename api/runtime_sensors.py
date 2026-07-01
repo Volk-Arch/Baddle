@@ -270,7 +270,7 @@ class SensorsMixin:
         return _np.concatenate([gabor, _u(_np.concatenate([chroma.real, chroma.imag]))])
 
     def feed_visual_field(self, frame: "np.ndarray", label: "str | None" = None,
-                          n_fixations: int = 3) -> dict:
+                          n_fixations: int = 3, depth: "np.ndarray | None" = None) -> dict:
         """The eye SCANS a scene — saccades the fovea across it and feeds each fixation through
         feed_image (perceive + recognise + close the loop). A whole frame drowns the object in
         background (real video: cat/dog ~68%); the fovea ON the object resolves it (~85%). The
@@ -306,7 +306,12 @@ class SensorsMixin:
                 # vision BUILDS the spatial map — the recognised object goes to its fixation
                 # position in the grid (position as phase), so «X справа от Y» reads from the field.
                 try:
-                    self._spatial.place(concept, f["pos"], arr.shape)
+                    d_at = None                          # the object's stereo depth at this fixation → z axis
+                    if depth is not None:
+                        fx, fy = int(f["pos"][0]), int(f["pos"][1])
+                        if 0 <= fy < depth.shape[0] and 0 <= fx < depth.shape[1]:
+                            d_at = float(depth[fy, fx]) / 24.0   # normalise disparity (0..max_disp) → [0,1]
+                    self._spatial.place(concept, f["pos"], arr.shape, depth=d_at)
                 except Exception:
                     pass
         return {"scene": scene, "n_fixations": len(fixations),
