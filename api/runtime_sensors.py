@@ -450,6 +450,19 @@ class SensorsMixin:
             trace["scene_recall"] = self._scene_mosaic_cache
         except Exception:
             pass
+        # MOTOR OUTPUT (шаг 2 — the substrate ACTS): the first emission OUT into the world. Steer toward
+        # where the eye is drawn (fovea offset from centre), ease off / brake on nearness. The eye + depth
+        # already resonate; this reads them OUT as a continuous command, closing the perceive⊕act loop.
+        # Minimal + honest: perception → command. The motor SLOT (phase) + agency outcome come next.
+        try:
+            fov = getattr(vs, "_last_fovea", None)
+            near = float(getattr(vs, "_last_nearness", 0.0) or 0.0)
+            if fov is not None:
+                steer = max(-1.0, min(1.0, (float(fov["cx"]) - 0.5) * 2.0))    # eye L/R → steer toward focus
+                throttle = max(-1.0, min(1.0, 0.6 - max(0.0, near) / 10.0))     # close ahead → ease off / brake
+                trace["motor"] = {"steer": round(steer, 3), "throttle": round(throttle, 3)}
+        except Exception:
+            pass
         return trace
 
     def daydream_image(self) -> dict:

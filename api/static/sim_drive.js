@@ -25,6 +25,8 @@
       crash: 0,        // crash-flash timer (s)
       offroad: false,  // currently off the road
       stereo: false,   // also render the right eye (parallax → disparity) when on
+      autopilot: false, // the SUBSTRATE drives — extSteer/extThrottle come from its motor command
+      extSteer: 0, extThrottle: 0,
       keys: {},
     };
 
@@ -42,6 +44,10 @@
       // read the keyboard (set by key() below)
       st.steer = (st.keys.r ? 1 : 0) - (st.keys.l ? 1 : 0);
       st.throttle = (st.keys.u ? 1 : 0) - (st.keys.d ? 1 : 0);
+      const anyKey = st.keys.l || st.keys.r || st.keys.u || st.keys.d;
+      if (st.autopilot && !anyKey) {                     // the SUBSTRATE drives — its motor command steers
+        st.steer = st.extSteer || 0; st.throttle = st.extThrottle || 0; st.auto = false;
+      }
 
       const curv = curvatureAt(st.s);
       const targetSpeed = st.auto ? 0.62 : Math.max(0.12, 0.6 + st.throttle * 0.42);

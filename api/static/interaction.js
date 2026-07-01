@@ -385,6 +385,11 @@ function _runStreamLoop() {
         camState.mask = res.object_mask || null;
         camState.fovea = res.object_fovea || null;       // the round high-acuity focus (saliency gaze)
         camState.depth = res.depth || null;              // stereo depth heatmap (near warm / far cool)
+        if (camState.motorMode && camState.sim && res.motor) {   // MOTOR — the substrate takes the wheel
+          camState.sim.state.autopilot = true;
+          camState.sim.state.extSteer = res.motor.steer;
+          camState.sim.state.extThrottle = res.motor.throttle;
+        }
         camState.label = (res.hierarchy && res.hierarchy.children && res.hierarchy.children[0]
           && res.hierarchy.children[0].label) || null;
         if (res.hierarchy) renderHierarchy(res.hierarchy);
@@ -449,6 +454,8 @@ function startSimDrive() {                                  // POV drive simulat
   stopDaydream();                                          // a live frame stream replaces the daydream
   const sim = camState.sim = createDriveSim(320, 180);
   sim.state.stereo = !!(document.getElementById('sim-stereo') || {}).checked;   // honour the stereo checkbox
+  camState.motorMode = !!(document.getElementById('sim-motor') || {}).checked;  // honour «субстрат рулит»
+  sim.state.autopilot = camState.motorMode;
   camState.video = sim.canvas;                             // the stream loop drawImage's the canvas like a <video>
   camState.running = true; camState.source = '🏎 ';
   const btn = document.getElementById('cam-toggle');
@@ -551,6 +558,8 @@ const simDriveBtn = document.getElementById('sim-drive-btn');
 if (simDriveBtn) simDriveBtn.addEventListener('click', () => { (camState.running && camState.sim) ? stopCamera() : startSimDrive(); });
 const simStereoCb = document.getElementById('sim-stereo');
 if (simStereoCb) simStereoCb.addEventListener('change', () => { if (camState.sim) camState.sim.state.stereo = simStereoCb.checked; });
+const simMotorCb = document.getElementById('sim-motor');
+if (simMotorCb) simMotorCb.addEventListener('change', () => { camState.motorMode = simMotorCb.checked; if (camState.sim) camState.sim.state.autopilot = simMotorCb.checked; });
 const videoFileBtn = document.getElementById('video-file-btn');
 const videoFileInput = document.getElementById('video-file-input');
 if (videoFileBtn && videoFileInput) {
