@@ -477,8 +477,24 @@ class SensorsMixin:
         try:
             import numpy as _np
             energy = float(getattr(self.substrate, "energy", 0.5))
-            self._motor_steer = float(_np.clip(
-                getattr(self, "_motor_steer", 0.0) * 0.85 + _np.random.normal(0.0, 0.16), -1.0, 1.0))
+            # LEARNED PULL — recall acts from felt-states like now: pull steer toward what SURVIVED,
+            # push from what CRASHED (weighted by state-similarity × outcome). Policy from LIVED experience,
+            # not a rule: cold → 0 (pure exploration); with history → the wheel that held the road.
+            learned, wsum = 0.0, 0.0
+            try:
+                probe = self._current_phase_signature()
+                for _i, sim, e in self.action_log.query_similar(probe, k=8, metric="circular"):
+                    if e.outcome_rpe is None or not e.command:
+                        continue
+                    w = float(sim) * float(e.outcome_rpe)   # survived(+) pulls to its steer, crashed(−) pushes off
+                    learned += w * float(e.command[0]); wsum += abs(w)
+            except Exception:
+                pass
+            pull = (learned / wsum) if wsum > 1e-6 else 0.0
+            # explore ⊕ exploit — an OU foray blended toward the learned pull; more lived evidence → more pull
+            ou = getattr(self, "_motor_steer", 0.0) * 0.85 + _np.random.normal(0.0, 0.16)
+            conf = min(0.6, wsum)                            # how much experience backs the pull (caps → always some search)
+            self._motor_steer = float(_np.clip(ou * (1.0 - conf) + pull * conf, -1.0, 1.0))
             throttle = float(_np.clip((energy - 0.2) * 1.2, -0.2, 1.0))       # drive from the body's reserve
             try:                             # command → its cortical slot: the act sits IN the field, so the
                 mph = self._cortical_motor_adapter.encode([self._motor_steer, throttle])   # SAME cross-time STDP that
@@ -486,10 +502,9 @@ class SensorsMixin:
             except Exception:
                 pass
             trace["motor"] = {"steer": round(self._motor_steer, 3), "throttle": round(throttle, 3)}
-            try:
-                self._pending_motor_entry = self._record_action("drive")   # agency — the act; next tick's
-                #                            outcome (crash / survived) backfills onto it → the command learns
-            except Exception:
+            try:                             # log the act WITH its command → future policy recall; next tick's
+                self._pending_motor_entry = self._record_action("drive", command=[self._motor_steer, throttle])
+            except Exception:                #                            outcome (crash / survived) backfills onto it
                 pass
         except Exception:
             pass

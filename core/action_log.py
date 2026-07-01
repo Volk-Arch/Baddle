@@ -58,6 +58,10 @@ class ActionLogEntry:
     # (the glyph convention was an unnamed protocol two writers had to agree on).
     # "" = internal bookkeeping (respond / intervention:*) — not «what I was doing».
     subject: str = ""
+    # The motor command taken at this act (steer, throttle, … the phase_motor DOF values), so the
+    # substrate can recall «in a state like this, THIS command survived / crashed» and shift its own
+    # exploration toward what held the road — policy from lived experience, not a rule.
+    command: list[float] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {
@@ -70,6 +74,7 @@ class ActionLogEntry:
             "outcome_rpe": self.outcome_rpe,
             "wall_ts": self.wall_ts,
             "subject": self.subject,
+            "command": list(self.command),
         }
 
     @classmethod
@@ -85,6 +90,7 @@ class ActionLogEntry:
             outcome_rpe=None if rpe is None else float(rpe),
             wall_ts=float(d.get("wall_ts", 0.0)),
             subject=str(d.get("subject", "")),
+            command=[float(x) for x in d.get("command", [])],
         )
 
 
@@ -110,6 +116,7 @@ class ActionLog:
         outcome_rpe: float | None = None,
         wall_ts: float = 0.0,
         subject: str = "",
+        command: "list[float] | None" = None,
     ) -> ActionLogEntry:
         """Append one significant-tick entry. FIFO eviction at capacity."""
         if phase_signature is None:
@@ -129,6 +136,7 @@ class ActionLog:
             outcome_rpe=None if outcome_rpe is None else float(outcome_rpe),
             wall_ts=float(wall_ts),
             subject=str(subject),
+            command=[] if command is None else [float(x) for x in command],
         )
         self._entries.append(entry)
         return entry
