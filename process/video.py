@@ -433,8 +433,11 @@ class VideoStream:
                 # lane lines converge on the apex), not down at the bright markings under the bonnet nor out
                 # at the verge / oncoming car. A soft forward-gaze band lets the van-point win, so gaze tracks
                 # «куда ехать» over the loudest bottom-up contrast — the missing top-down the audit flagged.
-                _yy = np.mgrid[0:H, 0:W][0]
-                prio = prio * (0.55 + 0.45 * np.exp(-((_yy - 0.50 * H) / (0.18 * H)) ** 2))
+                hb = getattr(self, "_horizon_band", None)     # depends only on (H,W) → cache it
+                if hb is None or hb.shape != prio.shape:
+                    _yy = np.mgrid[0:H, 0:W][0]
+                    hb = self._horizon_band = 0.55 + 0.45 * np.exp(-((_yy - 0.50 * H) / (0.18 * H)) ** 2)
+                prio = prio * hb
                 pg = getattr(self, "_gaze", None)
                 if pg is not None:                       # smooth PURSUIT — bias toward the last gaze so the
                     yy2, xx2 = np.mgrid[0:H, 0:W]        # eye FOLLOWS the object frame-to-frame (слежение),
