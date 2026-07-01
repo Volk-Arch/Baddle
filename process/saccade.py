@@ -89,11 +89,13 @@ def saccade(frame: np.ndarray, foveate, n_fixations: int = 3,
         x = int(np.clip(px - fw // 2, 0, max(0, W - fw)))
         crop = a[y:y + fh, x:x + fw]
         try:
-            concept, score = foveate(crop)
+            res = foveate(crop)
+            concept, score = res[0], res[1]
+            feats = res[2] if len(res) > 2 else None      # foveate may return cached features (Gabor dedup)
         except Exception:
-            concept, score = None, 0.0
+            concept, score, feats = None, 0.0, None
         fixations.append({"pos": (int(px), int(py)), "concept": concept,
-                          "score": float(score), "foveal": crop})
+                          "score": float(score), "foveal": crop, "features": feats})
         # inhibition of return — suppress the foveated region so the next saccade lands elsewhere
         prio[max(0, py - fh // 2):py + fh // 2, max(0, px - fw // 2):px + fw // 2] = 0.0
     return fixations

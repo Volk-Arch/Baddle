@@ -116,8 +116,29 @@ class SensorsMixin:
         return {"slot_start": start, "slot_end": end, "stored_memory": stored,
                 "is_self": bool(is_self)}
 
+    def _visual_features(self, image) -> dict:
+        """Gabor bank ⊕ chroma computed ONCE → {phases (cortical-slot input), envelope (recognition)}.
+        foveate + feed_image share a crop but each recomputed the Gabor pass (≈3× per fixation) — the eye's
+        dominant cost; sharing these features cuts it to 1×. Ventral (opt-in): envelope from DINOv2, phases
+        still from the magno Gabor. Identical results, no behaviour change — pure de-duplication."""
+        import numpy as _np
+        arr = _np.asarray(image)
+        gc = _np.asarray(self._cortical_visual_adapter.encode_complex(arr))
+        phases = (_np.angle(gc) % (2 * _np.pi)) if _np.any(_np.abs(gc) > 1e-9) else _np.zeros(gc.size)
+
+        def _u(v):
+            n = float(_np.linalg.norm(v))
+            return v / n if n > 1e-9 else v
+        if getattr(self, "use_ventral", False):
+            ventral = self._ventral_encoder.encode(arr)
+            if ventral is not None:
+                return {"phases": phases, "envelope": _np.asarray(ventral, dtype=float)}
+        chroma = _np.asarray(self._cortical_chromatic_adapter.encode_complex(arr))
+        envelope = _np.concatenate([_u(_np.abs(gc)), _u(_np.concatenate([chroma.real, chroma.imag]))])
+        return {"phases": phases, "envelope": envelope}
+
     def feed_image(self, image: "np.ndarray", label: "str | None" = None,
-                   appraise: bool = True) -> dict:
+                   appraise: bool = True, features: "dict | None" = None) -> dict:
         """Vision path — the substrate SEES a frame. The Gabor retina writes the visual
         cortical slot (it binds with meaning via cross-time STDP, same machinery as
         text/audio); the DIFFERENCE from the previous frame is movement = a prediction-error
@@ -130,10 +151,8 @@ class SensorsMixin:
         (parvo, the category cue), no VLM. See phase_visual + phase_chromatic + vision_concepts."""
         import numpy as _np
         try:
-            phases = _np.asarray(
-                self._cortical_visual_adapter.encode(_np.asarray(image)),
-                dtype=float,
-            ) % (2 * _np.pi)
+            phases = (_np.asarray(features["phases"], dtype=float) if features is not None
+                      else _np.asarray(self._cortical_visual_adapter.encode(_np.asarray(image)), dtype=float) % (2 * _np.pi))
         except Exception:
             return {"seen": False}
         if phases.size == 0 or not _np.any(phases):
@@ -214,7 +233,7 @@ class SensorsMixin:
         # the envelope lands on the concept whose drawn shape it matches (substrate-relative).
         seen_concept = None
         try:
-            envelope = self._visual_envelope(image)   # magno shape ⊕ parvo colour (shared with saccade)
+            envelope = features["envelope"] if features is not None else self._visual_envelope(image)   # shared w/ saccade
             if label:
                 self.vision_concepts.learn(envelope, label)
             seen_concept, _ = self.vision_concepts.recognize(envelope)
@@ -285,9 +304,11 @@ class SensorsMixin:
 
         def foveate(crop):
             try:
-                return self.vision_concepts.recognize(self._visual_envelope(crop))
+                feats = self._visual_features(crop)          # Gabor ONCE — reused by feed_image below (dedup)
+                c, s = self.vision_concepts.recognize(feats["envelope"])
+                return c, s, feats
             except Exception:
-                return None, 0.0
+                return None, 0.0, None
         fixations = saccade(arr, foveate, n_fixations=n_fixations,
                             prev=getattr(self, "_visual_field_prev", None))
         self._visual_field_prev = arr
@@ -297,7 +318,8 @@ class SensorsMixin:
         scene = []
         for k, f in enumerate(fixations):
             res = self.feed_image(f["foveal"], label=(label if k == 0 else None),
-                                  appraise=False)   # saccadic suppression — scanning the scene is the eye
+                                  appraise=False, features=f.get("features"))   # reuse the Gabor from foveate
+            #                                       saccadic suppression — scanning the scene is the eye
             #                                         moving across fixations, not the world changing; the
             #                                         cross-frame jolt comes from VideoStream, not the scan.
             concept = res.get("recognised")
