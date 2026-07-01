@@ -361,7 +361,7 @@ class SensorsMixin:
         _PImg.fromarray(mosaic).save(buf, "PNG")
         return "data:image/png;base64," + _b64.b64encode(buf.getvalue()).decode()
 
-    def feed_video_frame(self, frame, focus=None, frame_right=None) -> dict:
+    def feed_video_frame(self, frame, focus=None, frame_right=None, crashed=False) -> dict:
         """Streaming vision — one frame of a continuous video (webcam / clip) through the STATEFUL
         VideoStream: segment the moving object by temporal-activity (egomotion-compensated), track it
         as a riding attractor through view-changes, build the scene>object>parts container hierarchy.
@@ -371,6 +371,12 @@ class SensorsMixin:
         if vs is None:
             from process.video import VideoStream
             vs = self._video_stream = VideoStream(self)
+        if crashed:                          # the world bit back — a crash spends real ENERGY (the stake) +
+            try:                             # a startle (NE) like looming: «удар». Врезание HURTS now — a lived
+                self.substrate.energy = max(0.0, float(self.substrate.energy) - 0.08)   # trade of the body, not a −score.
+                self._appraise_and_apply(0.7)          # existential_floor picks it up: repeated crashes → «угасаю»
+            except Exception:
+                pass
         if focus is not None:                # a click = a SACCADE: hold the gaze there ~8 frames, then the
             try:                             # saliency map resumes choosing the most interesting point
                 vs._focus_point = (float(focus[0]), float(focus[1])) if focus else None
