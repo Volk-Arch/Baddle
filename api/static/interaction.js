@@ -615,7 +615,8 @@ if (camPreviewEl) {
   const ed = document.getElementById('track-editor');
   if (!ed) return;
   const ectx = ed.getContext('2d');
-  let pts = [], drawing = false;
+  let pts = [], drawing = false, lights = [], lightMode = false;   // lights: [{frac 0..1, color}]
+  function lightXY(L) { const i = Math.min(pts.length - 1, Math.floor(L.frac * pts.length)); return pts[i]; }   // where a light sits on the path
   function redraw() {
     ectx.clearRect(0, 0, ed.width, ed.height);
     if (!pts.length) { ectx.fillStyle = '#5a5a62'; ectx.font = '12px sans-serif'; ectx.fillText('зажми и веди — нарисуй трассу', 14, ed.height / 2); return; }
@@ -625,9 +626,20 @@ if (camPreviewEl) {
     if (pts.length > 8 && Math.hypot(pts[0][0] - pts[pts.length - 1][0], pts[0][1] - pts[pts.length - 1][1]) < 10) ectx.closePath();  // closed loop
     ectx.stroke();
     ectx.fillStyle = '#85B7EB'; ectx.beginPath(); ectx.arc(pts[0][0], pts[0][1], 4, 0, 7); ectx.fill();  // start
+    lights.forEach((L) => { const xy = lightXY(L); if (!xy) return; ectx.fillStyle = L.color === 'red' ? '#ee2f2f' : '#33e047'; ectx.beginPath(); ectx.arc(xy[0], xy[1], 6, 0, 7); ectx.fill(); ectx.strokeStyle = '#0a0a0c'; ectx.lineWidth = 1.5; ectx.stroke(); });
   }
   function pos(e) { const r = ed.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
-  ed.addEventListener('pointerdown', (e) => { drawing = true; pts = [pos(e)]; redraw(); ed.setPointerCapture(e.pointerId); });
+  ed.addEventListener('pointerdown', (e) => {
+    const p = pos(e);
+    if (lightMode) {                                // place / cycle a traffic light on the nearest track point
+      if (pts.length < 4) return;
+      let hit = -1; lights.forEach((L, i) => { const xy = lightXY(L); if (xy && Math.hypot(xy[0] - p[0], xy[1] - p[1]) < 12) hit = i; });
+      if (hit >= 0) { if (lights[hit].color === 'red') lights[hit].color = 'green'; else lights.splice(hit, 1); }  // red → green → gone
+      else { let bi = 0, bd = 1e9; pts.forEach((q, i) => { const d = Math.hypot(q[0] - p[0], q[1] - p[1]); if (d < bd) { bd = d; bi = i; } }); lights.push({ frac: bi / pts.length, color: 'red' }); }
+      redraw(); return;
+    }
+    drawing = true; pts = [pos(e)]; lights = []; redraw(); ed.setPointerCapture(e.pointerId);   // a new stroke clears old lights
+  });
   ed.addEventListener('pointermove', (e) => { if (!drawing) return; const p = pos(e); if (!pts.length || Math.hypot(p[0] - pts[pts.length - 1][0], p[1] - pts[pts.length - 1][1]) > 4) { pts.push(p); redraw(); } });
   window.addEventListener('pointerup', () => { drawing = false; });
   function alignTrack(p) {                        // «выравнивание» like a photo editor: smooth the shaky hand-drawn
@@ -651,27 +663,29 @@ if (camPreviewEl) {
     if (!camState.sim) startSimDrive();
     if (camState.sim && camState.sim.setTrack) {
       camState.sim.setTrack(aligned); camState.sim.state.s = 0;
+      if (camState.sim.setLights) camState.sim.setLights(lights);          // your placed lights
       const mc = document.getElementById('drive-map'); if (mc && camState.sim.drawMap) camState.sim.drawMap(mc.getContext('2d'), mc.width, mc.height);   // refresh the map to the new track
       const st = document.getElementById('cam-status'); if (st) st.textContent = 'поехали по твоей трассе ✓';
     }
   }
-  const cl = document.getElementById('track-clear'); if (cl) cl.addEventListener('click', () => { pts = []; redraw(); });
+  const cl = document.getElementById('track-clear'); if (cl) cl.addEventListener('click', () => { pts = []; lights = []; redraw(); });
   const ap = document.getElementById('track-apply'); if (ap) ap.addEventListener('click', () => applyTrack(pts));
-  const df = document.getElementById('track-default'); if (df) df.addEventListener('click', () => { if (camState.sim && camState.sim.setTrack) { camState.sim.setTrack(null); camState.sim.state.s = 0; } pts = []; redraw(); });
+  const df = document.getElementById('track-default'); if (df) df.addEventListener('click', () => { if (camState.sim) { if (camState.sim.setTrack) camState.sim.setTrack(null); if (camState.sim.setLights) camState.sim.setLights([]); camState.sim.state.s = 0; } pts = []; lights = []; redraw(); });
+  const lt = document.getElementById('track-light'); if (lt) lt.addEventListener('click', () => { lightMode = !lightMode; lt.classList.toggle('primary', lightMode); lt.textContent = lightMode ? '💡 режим светофора ✓' : '💡 ставить светофор'; const s = document.getElementById('cam-status'); if (s && lightMode) s.textContent = 'клик по трассе ставит светофор (клик по нему: цвет / убрать)'; });
   function savedTracks() { try { return JSON.parse(localStorage.getItem('baddle_tracks') || '{}'); } catch (e) { return {}; } }
   function renderSaved() {
     const host = document.getElementById('track-saved'); if (!host) return; host.innerHTML = '';
     const t = savedTracks();
     Object.keys(t).forEach((name) => {
       const b = document.createElement('button'); b.type = 'button'; b.className = 'drive-btn'; b.style.fontSize = '12px'; b.textContent = '▸ ' + name;
-      b.addEventListener('click', () => { pts = t[name]; redraw(); applyTrack(pts); });
+      b.addEventListener('click', () => { const d = t[name]; pts = Array.isArray(d) ? d : (d.pts || []); lights = Array.isArray(d) ? [] : (d.lights || []); redraw(); applyTrack(pts); });
       host.appendChild(b);
     });
   }
   const sv = document.getElementById('track-save'); if (sv) sv.addEventListener('click', () => {
     if (pts.length < 4) return;
     const name = prompt('Название трассы:', 'моя трасса'); if (!name) return;
-    const t = savedTracks(); t[name] = pts; localStorage.setItem('baddle_tracks', JSON.stringify(t)); renderSaved();
+    const t = savedTracks(); t[name] = { pts, lights }; localStorage.setItem('baddle_tracks', JSON.stringify(t)); renderSaved();
   });
   redraw(); renderSaved();
 })();

@@ -178,11 +178,23 @@
       // the light is an APPROACHING object: far ahead → nears → we pass it. Its colour is fixed on approach
       // (you see it coming and decide). No light present (far) = clear road = green. Passing on RED = damage.
       st.ranRed = false;
-      st.lightDist -= st.speed * dt * 0.32;
-      if (st.lightDist <= 0) {
-        if (st.lightColor === 'red') { st.ranRed = true; st.crash = Math.max(st.crash, 0.45); }   // ran a red → damage
-        st.lightDist = 1.7 + Math.random() * 1.4;                    // next light, far ahead
-        st.lightColor = Math.random() < 0.45 ? 'red' : 'green';      // its colour, fixed for this approach
+      if (st.userLights && st.userLights.length) {          // lights the USER placed on the track (by lap fraction)
+        const f = (((st.s / TRACK_LEN) % 1) + 1) % 1;
+        const pf = st._prevLightF == null ? f : st._prevLightF; st._prevLightF = f;
+        for (const L of st.userLights) {                    // crossed a RED one this step → damage (learned toll)
+          const crossed = pf <= f ? (L.frac > pf && L.frac <= f) : (L.frac > pf || L.frac <= f);
+          if (crossed && L.color === 'red') { st.ranRed = true; st.crash = Math.max(st.crash, 0.45); }
+        }
+        let nd = 9, nc = 'green';                            // nearest light AHEAD drives the approach render
+        for (const L of st.userLights) { const d = ((L.frac - f) % 1 + 1) % 1; if (d < nd) { nd = d; nc = L.color; } }
+        st.lightDist = nd * 8; st.lightColor = nc;           // lap-fraction ahead → render's lightDist units
+      } else {
+        st.lightDist -= st.speed * dt * 0.32;
+        if (st.lightDist <= 0) {
+          if (st.lightColor === 'red') { st.ranRed = true; st.crash = Math.max(st.crash, 0.45); }   // ran a red → damage
+          st.lightDist = 1.7 + Math.random() * 1.4;                    // next light, far ahead
+          st.lightColor = Math.random() < 0.45 ? 'red' : 'green';      // its colour, fixed for this approach
+        }
       }
 
       // ONCOMING traffic — a car nearing on the LEFT lane. Crossing the centre into it (carX < −0.35) as it
@@ -308,7 +320,8 @@
       e.preventDefault();
     }
 
-    return { canvas, canvasR, step, key, state: st, drawMap, setTrack };
+    function setLights(list) { st.userLights = list || []; st._prevLightF = null; }   // user-placed lights (by lap fraction)
+    return { canvas, canvasR, step, key, state: st, drawMap, setTrack, setLights };
   }
 
   global.createDriveSim = createDriveSim;
