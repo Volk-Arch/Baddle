@@ -463,9 +463,13 @@ class VideoStream:
         if depth is not None:
             near = float(depth[fov].mean()) - float(np.median(depth))
             self._last_nearness = round(near, 2)
-            if near > 3.0:                              # gaze ~3+ disparity nearer than the scene → a close thing ahead
+            # SUBSTRATE-RELATIVE «близко впереди»: the fovea is nearer than the scene's OWN depth spread, not a
+            # magic disparity number tied to the sim's parallax — so it works on ANY camera (real stereo has a
+            # different disparity scale). Jolt ∝ how many spreads it stands out (like looming). (audit M5)
+            spread = float(np.std(depth)) + 1e-6
+            if near > 2.0 * spread:
                 try:
-                    self.rt._appraise_and_apply(min(0.8, 0.3 + near / 24.0))   # «близко впереди» → NE (like looming)
+                    self.rt._appraise_and_apply(min(0.8, 0.3 + near / (6.0 * spread)))   # «близко впереди» → NE
                 except Exception:
                     pass
         self._last_mask = fov                           # the foveal region (parts cluster within it)
