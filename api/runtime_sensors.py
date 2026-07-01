@@ -216,6 +216,16 @@ class SensorsMixin:
         # re-stored every tick — density follows novelty + charge (§11 subjective time).
         # merge=False appends distinct: circular_similarity on visual phases would falsely
         # fold near frames AND overwrite the felt stamp (the cochlear path's reason too).
+        # Recognise FIRST — a named view («дорога») carries its WORD into the memory's text so recall can
+        # SAY it; an unlabelled cold view records the honest PERCEPT (movement) instead — never a bare «увиденное».
+        seen_concept = None
+        try:
+            _env = features["envelope"] if features is not None else self._visual_envelope(image)
+            if label:
+                self.vision_concepts.learn(_env, label)
+            seen_concept, _ = self.vision_concepts.recognize(_env)
+        except Exception:
+            pass
         try:
             felt = self._felt_context()
             charged = abs(float(felt.get("valence") or 0.0)) > 0.15
@@ -223,7 +233,8 @@ class SensorsMixin:
                 self.substrate.phase_memory.add(
                     phases, ts=float(self.loop.ts), merge=False,
                     context={"source": "visual", "kind": "seen",
-                             "text": "\U0001F441 увиденное", **felt})
+                             "text": (seen_concept or ("\U0001F441 что-то движется" if surprise > 0.35
+                                                       else "\U0001F441 в поле зрения")), **felt})
         except Exception:
             pass
         # Concept grounding (no VLM) — recognise the SHAPE by its orientation envelope (the
@@ -231,14 +242,7 @@ class SensorsMixin:
         # `label` from a teacher («это кошка») grounds the word to the shape attractor; with
         # repetition the teacher fades and vision-only names it. Recognition is predictive —
         # the envelope lands on the concept whose drawn shape it matches (substrate-relative).
-        seen_concept = None
-        try:
-            envelope = features["envelope"] if features is not None else self._visual_envelope(image)   # shared w/ saccade
-            if label:
-                self.vision_concepts.learn(envelope, label)
-            seen_concept, _ = self.vision_concepts.recognize(envelope)
-        except Exception:
-            pass
+        # (seen_concept was recognised above, before the memory write, so its word can enter recall)
         # Close the loop — a recognised object LIGHTS its concept in the semantic field, so vision
         # pulls meaning + felt + recall through the SAME path text does (seeing a cat → «кошка» in
         # mind → its associations rise). The raw visual phase DRIFTS with pose, so STDP can't bind
