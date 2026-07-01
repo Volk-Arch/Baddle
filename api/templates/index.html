@@ -479,9 +479,6 @@
               </div>
             </span>
             <input id="chat-input" type="text" placeholder="скажи что-нибудь — substrate слушает" autofocus>
-            <button type="button" id="vision-toggle" class="icon-btn" title="Глаз субстрата — камера, отделение объекта движением, иерархия восприятия">
-              <span class="vision-icon">👁</span>
-            </button>
             <button type="button" id="talk-toggle" class="icon-btn talk-btn" title="Говорить голосом — нажми и держи, скажи фразу, отпусти (vosk распознаёт слова)">
               <span id="talk-icon" class="talk-icon">🗣</span>
             </button>
@@ -528,29 +525,24 @@
     <!-- ── Вождение / Зрение субстрата (было плавающей модалкой; теперь взрослая вкладка) ── -->
     <section class="tab-content" data-tab="drive" hidden>
       <div class="drive-wrap">
-        <h2>Зрение субстрата <span class="muted">что видит · о чём думает · как ведёт</span></h2>
-        <div class="drive-grid">
-          <div class="drive-view">
-            <div class="drive-label">что видит</div>
-            <div class="drive-canvas-box"><canvas id="cam-preview" width="384" height="216"></canvas></div>
-            <div id="cam-predict" class="muted" style="margin-top:7px;font-size:12px;min-height:16px;"></div>
-          </div>
-          <div class="drive-view">
-            <div class="drive-label">о чём думает</div>
-            <div id="cam-recall" class="drive-canvas-box drive-recall"><span class="muted">пока пусто</span></div>
-            <div id="cam-recall-meta" style="margin-top:7px;"><span class="muted">субстрат запомнит, что увидит</span></div>
-          </div>
+        <h2>Зрение субстрата <span class="muted">что видит · как ведёт</span></h2>
+        <!-- 1 · что видит -->
+        <div class="drive-view drive-view-main">
+          <div class="drive-label">что видит</div>
+          <div class="drive-canvas-box"><canvas id="cam-preview" width="384" height="216"></canvas></div>
+          <div id="cam-predict" class="muted" style="margin-top:7px;font-size:12px;min-height:16px;"></div>
         </div>
+        <!-- 2 · источник + режим -->
         <div class="drive-controls">
           <button id="cam-toggle" type="button" class="drive-btn primary">включить камеру</button>
           <button id="video-file-btn" type="button" class="drive-btn">показать видео</button>
           <button id="sim-drive-btn" type="button" class="drive-btn">🏎 симулятор</button>
           <label class="drive-chk" title="две камеры → глубина из диспаратности"><input type="checkbox" id="sim-stereo"> стерео 👓</label>
-          <label class="drive-chk" title="субстрат сам ведёт: руль за взглядом, тормоз на близком"><input type="checkbox" id="sim-motor"> субстрат рулит 🧠</label>
-          <label class="drive-chk" title="recall-мозаика «о чём думает» (дорого — выключи для скорости)"><input type="checkbox" id="sim-recall" checked> о чём думает 💭</label>
+          <label class="drive-chk" title="субстрат сам ведёт: взгляд ведёт руль, тормоз на близком"><input type="checkbox" id="sim-motor"> субстрат рулит 🧠</label>
           <input id="video-file-input" type="file" accept="video/*" hidden>
         </div>
         <div id="cam-status" class="muted" style="font-size:12px;">выключено</div>
+        <!-- 3 · руль · газ · скорость -->
         <div id="cam-motor" class="drive-gauges" style="display:none;">
           <div class="drive-gauge">
             <span class="drive-gauge-lb">руль</span>
@@ -562,11 +554,26 @@
             <div class="drive-gauge-bar"><div id="mot-throttle" class="drive-gauge-throttle"></div></div>
             <span id="mot-throttle-txt" class="drive-gauge-val">—</span>
           </div>
+          <div class="drive-gauge">
+            <span class="drive-gauge-lb">скор.</span>
+            <div class="drive-gauge-bar"><div id="mot-speed" class="drive-gauge-speed"></div></div>
+            <span id="mot-speed-txt" class="drive-gauge-val">—</span>
+          </div>
         </div>
-        <div class="drive-hier">
-          <div id="cam-hier-head" class="drive-label" style="cursor:pointer;user-select:none;margin-bottom:8px;">иерархия восприятия <span id="cam-hier-arrow">▾</span></div>
-          <div id="cam-hierarchy" style="font-size:13px;color:#d8d8dc;line-height:1.55;min-height:60px;">наведи на движущийся объект — субстрат отделит его и разложит на части</div>
-        </div>
+        <!-- 4 · о чём думает (свёрнуто) -->
+        <details class="drive-collapse">
+          <summary>о чём думает</summary>
+          <div class="drive-collapse-body">
+            <div id="cam-recall" class="drive-canvas-box drive-recall"><span class="muted">пока пусто</span></div>
+            <div id="cam-recall-meta" style="margin-top:7px;"><span class="muted">субстрат запомнит, что увидит</span></div>
+            <label class="drive-chk" style="margin-top:9px;" title="строить волновой образ recall (дорого — снижает fps)"><input type="checkbox" id="sim-recall" checked> строить образ (дорого)</label>
+          </div>
+        </details>
+        <!-- 5 · иерархия восприятия (свёрнуто) -->
+        <details class="drive-collapse">
+          <summary>иерархия восприятия</summary>
+          <div id="cam-hierarchy" class="drive-collapse-body" style="font-size:13px;color:#d8d8dc;line-height:1.55;min-height:60px;">наведи на движущийся объект — субстрат отделит его и разложит на части</div>
+        </details>
       </div>
     </section>
 

@@ -403,6 +403,10 @@ function _runStreamLoop() {
           const stx = document.getElementById('mot-steer-txt'); if (stx) stx.textContent = Math.abs(s) < 0.05 ? 'прямо' : (s < 0 ? 'влево ' : 'вправо ') + Math.abs(s).toFixed(2);
           const mt = document.getElementById('mot-throttle'); if (mt) { mt.style.width = Math.min(100, Math.abs(th) * 100) + '%'; mt.style.background = th < 0 ? '#e07a7a' : '#85B7EB'; }
           const ttx = document.getElementById('mot-throttle-txt'); if (ttx) ttx.textContent = th < -0.02 ? 'тормоз ' + Math.abs(th).toFixed(2) : th > 0.02 ? 'газ ' + th.toFixed(2) : '—';
+          // actual SPEED — the car's real velocity (sim), what the substrate's forward zoom senses
+          const sp = camState.sim ? (camState.sim.state.speed || 0) : null;
+          const msp = document.getElementById('mot-speed'); if (msp) msp.style.width = (sp == null ? 0 : Math.min(100, sp * 90)) + '%';
+          const sptx = document.getElementById('mot-speed-txt'); if (sptx) sptx.textContent = sp == null ? '—' : Math.round(sp * 100) + ' км/ч';
         }
         camState.label = (res.hierarchy && res.hierarchy.children && res.hierarchy.children[0]
           && res.hierarchy.children[0].label) || null;
@@ -410,8 +414,9 @@ function _runStreamLoop() {
         const _hierEl = document.getElementById('cam-hierarchy');
         if (res.hierarchy && camState._hierTick % 5 === 0 && !(_hierEl && _hierEl.dataset.collapsed === '1'))
           renderHierarchy(res.hierarchy);
-        if (res.scene_recall) renderSceneRecall(res.scene_recall);    // «о чём думает» = whole scene (mosaic
-        else if (res.memory_thumbs) renderThumbs(res.memory_thumbs);  // from saccades) ▸ fallback: one object
+        if (camState.showRecall === false) { /* «строить образ» off — leave the «выключено» placeholder, no swap */ }
+        else if (res.scene_recall) renderSceneRecall(res.scene_recall);   // «о чём думает» = whole scene (mosaic
+        else if (res.memory_thumbs) renderThumbs(res.memory_thumbs);      // from saccades) ▸ fallback: one object
         const predEl = document.getElementById('cam-predict');   // active inference — «воображаю дальше: X»
         if (predEl) predEl.innerHTML = res.predicted_next        // empty until view-transitions are learned
           ? '<span style="color:#6f6f78;">воображаю дальше:</span> <span style="color:#85B7EB;">' + res.predicted_next + '</span>'
@@ -563,8 +568,6 @@ function closeVision() {                                     // kept for callers
   stopCamera();
 }
 
-const visionBtn = document.getElementById('vision-toggle');
-if (visionBtn) visionBtn.addEventListener('click', openVision);
 const peekOpenBtn = document.getElementById('cam-peek-open');
 if (peekOpenBtn) peekOpenBtn.addEventListener('click', () => { if (typeof selectTab === 'function') selectTab('drive'); });
 const camToggleBtn = document.getElementById('cam-toggle');
@@ -581,15 +584,7 @@ if (simRecallCb) simRecallCb.addEventListener('change', () => {
   const box = document.getElementById('cam-recall');
   if (box && !simRecallCb.checked) box.innerHTML = '<span style="font-size:12px;color:#5a5a62;">выключено — быстрее</span>';
 });
-const hierHead = document.getElementById('cam-hier-head');   // collapse the perception tree so it doesn't jump
-if (hierHead) hierHead.addEventListener('click', () => {
-  const h = document.getElementById('cam-hierarchy'), a = document.getElementById('cam-hier-arrow');
-  if (!h) return;
-  const collapse = h.dataset.collapsed !== '1';
-  h.dataset.collapsed = collapse ? '1' : '0';
-  h.style.display = collapse ? 'none' : '';
-  if (a) a.textContent = collapse ? '▸' : '▾';
-});
+// иерархия и «о чём думает» теперь нативные <details> (свёрнуты по умолчанию) — свой JS не нужен
 const videoFileBtn = document.getElementById('video-file-btn');
 const videoFileInput = document.getElementById('video-file-input');
 if (videoFileBtn && videoFileInput) {

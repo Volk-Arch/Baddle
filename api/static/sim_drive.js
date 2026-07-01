@@ -21,7 +21,7 @@
       carX: 0,         // lateral offset from lane centre [-1.3..1.3], |x|>0.92 = off the road
       steer: 0,        // steering command [-1..1]
       throttle: 0,     // pedal [-1..1]
-      auto: true,      // auto-cruise follows the road; any arrow hands control to the human
+      driven: false,   // is anyone actually at the wheel (substrate or keys); else the car idles straight
       crash: 0,        // crash-flash timer (s)
       offroad: false,  // currently off the road
       stereo: false,   // also render the right eye (parallax → disparity) when on
@@ -63,8 +63,9 @@
       st.steer = (st.keys.r ? 1 : 0) - (st.keys.l ? 1 : 0);
       st.throttle = (st.keys.u ? 1 : 0) - (st.keys.d ? 1 : 0);
       const anyKey = st.keys.l || st.keys.r || st.keys.u || st.keys.d;
+      st.driven = anyKey || st.autopilot;                // someone is actually at the wheel (keys OR substrate)
       if (st.autopilot && !anyKey) {                     // the SUBSTRATE drives — its motor command steers
-        st.steer = st.extSteer || 0; st.throttle = st.extThrottle || 0; st.auto = false;
+        st.steer = st.extSteer || 0; st.throttle = st.extThrottle || 0;
       }
 
       // integrate physics in FIXED sub-steps (~16ms) so the car holds the line at ANY frame rate —
@@ -83,9 +84,11 @@
     // is identical at 60fps and frame-rate independent below it. Returns the current curvature to render.
     function stepPhysics(dt) {
       const curv = curvatureAt(st.s);
-      // auto-cruise LIFTS OFF for corners (a demo baseline that can actually lap); manual/AI throttle is free.
-      const targetSpeed = st.auto ? Math.max(0.28, 0.62 - 0.42 * Math.abs(curv))
-                                  : Math.max(0.0, 0.55 + st.throttle * 0.45);   // throttle can bring it to a stop
+      // NO phantom auto-driver: with nobody at the wheel (substrate off + no keys) the car just idles
+      // straight and slows — it does NOT steer itself round the track (Igor: «кто-то управляет странно»).
+      // Switch on «субстрат рулит» or steer with the arrows. When driven, the throttle rules the speed.
+      const targetSpeed = st.driven ? Math.max(0.0, 0.55 + st.throttle * 0.45)
+                                    : 0.30;              // unmanned → a slow idle roll (will run wide in a bend)
       st.speed += (targetSpeed - st.speed) * Math.min(1, dt * 1.8);   // engine inertia — eases toward target
       st.s += st.speed * dt * 2.6;                       // travel → optical flow
       st.lap = Math.floor(st.s / TRACK_LEN);             // completed laps of the closed circuit
@@ -94,7 +97,7 @@
       // instead of drifting perpetually. Steer turns the heading (and it decays back toward straight); the
       // car travels along that heading. The road curving under it pushes it outward, so it must actively
       // steer to stay centred — a real driving task, not a sideways shove. (Igor: «вечно дрифтит».)
-      const steerCmd = st.auto ? curv * 0.9 : st.steer;
+      const steerCmd = st.steer;                         // the command only (substrate / keys / 0) — no auto-follow
       st.heading = (st.heading || 0) * Math.pow(0.93, dt / 0.016) + steerCmd * dt * 2.4;   // inertia + caster
       st.heading = Math.max(-0.9, Math.min(0.9, st.heading));
       st.carX += (st.heading * 1.3 - curv * 0.6) * st.speed * dt * 1.8;   // travels along heading; the bend pushes out
@@ -238,7 +241,6 @@
         default: return;
       }
       e.preventDefault();
-      st.auto = !(st.keys.l || st.keys.r || st.keys.u || st.keys.d);
     }
 
     return { canvas, canvasR, step, key, state: st };
