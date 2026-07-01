@@ -294,6 +294,16 @@ function drawPreview() {
   if (!prev || !video || !(video.videoWidth || video.width)) return;   // <video> or a <canvas> (sim)
   const ctx = prev.getContext('2d');
   ctx.drawImage(video, 0, 0, prev.width, prev.height);
+  const dep = camState.depth;
+  if (dep && dep.cells) {                                    // DEPTH heatmap (stereo) — near = warm, far = cool, faint
+    const dw = prev.width / dep.w, dh = prev.height / dep.h;
+    for (let i = 0; i < dep.cells.length; i++) {
+      const v = dep.cells[i] / 255;                          // 0 far → 1 near
+      ctx.fillStyle = 'rgba(' + ((230 * v) | 0) + ',' + ((70 * (1 - v)) | 0) + ',' + ((230 * (1 - v)) | 0) + ',0.20)';
+      const cx = i % dep.w, cy = (i / dep.w) | 0;
+      ctx.fillRect(cx * dw, cy * dh, dw + 0.6, dh + 0.6);
+    }
+  }
   const m = camState.mask;
   if (m && m.cells) {                                        // peripheral MOVEMENT — seen, drawn dim (not focus)
     const cw = prev.width / m.w, ch = prev.height / m.h;
@@ -374,6 +384,7 @@ function _runStreamLoop() {
         camState.bbox = res.object_bbox || null;
         camState.mask = res.object_mask || null;
         camState.fovea = res.object_fovea || null;       // the round high-acuity focus (saliency gaze)
+        camState.depth = res.depth || null;              // stereo depth heatmap (near warm / far cool)
         camState.label = (res.hierarchy && res.hierarchy.children && res.hierarchy.children[0]
           && res.hierarchy.children[0].label) || null;
         if (res.hierarchy) renderHierarchy(res.hierarchy);
@@ -386,7 +397,8 @@ function _runStreamLoop() {
         if (status) {
           const nObj = (res.object_mask && res.object_mask.n) || 0;     // movers in THIS frame
           status.textContent = (camState.source || '') + 'объектов: ' + nObj +
-            (res.object_new ? ' · новый!' : '') + (res.looming > 0.5 ? ' · приближается' : '');
+            (res.object_new ? ' · новый!' : '') + (res.looming > 0.5 ? ' · приближается' : '') +
+            (res.nearness > 3 ? ' · близко впереди!' : '');
         }
       }
     } catch (e) {
@@ -475,7 +487,7 @@ function stopCamera() {
   if (status) status.textContent = 'выключена';
   const prev = document.getElementById('cam-preview');    // idle → clear «что видит» (no live input)
   if (prev) { try { prev.getContext('2d').clearRect(0, 0, prev.width, prev.height); } catch (e) { /* ignore */ } }
-  camState.mask = null; camState.fovea = null; camState.bbox = null;
+  camState.mask = null; camState.fovea = null; camState.bbox = null; camState.depth = null;
   const pred = document.getElementById('cam-predict');    // clear «воображаю дальше» (no live stream)
   if (pred) pred.innerHTML = '';
   const vm = document.getElementById('vision-modal');     // back to idle → resume the daydream

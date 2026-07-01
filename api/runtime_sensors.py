@@ -400,6 +400,12 @@ class SensorsMixin:
                     small = _np.asarray(_PImg2.fromarray((m * 255).astype("uint8")).resize((mw, mh), _PImg2.NEAREST)) > 127
                     lblmap[small] = i + 1
                 trace["object_mask"] = {"w": mw, "h": mh, "cells": lblmap.flatten().tolist(), "n": len(masks)}
+            dm = getattr(vs, "_depth_map", None)          # DEPTH heatmap for the UI (stereo): near = hot, far = cool
+            if dm is not None:
+                dw, dh = 48, 27
+                mx = float(dm.max()) or 1.0
+                dsmall = _np.asarray(_PImg2.fromarray((_np.clip(dm / mx, 0, 1) * 255).astype("uint8")).resize((dw, dh), _PImg2.BILINEAR))
+                trace["depth"] = {"w": dw, "h": dh, "cells": dsmall.flatten().tolist()}
         except Exception:
             pass
         try:                              # VISUAL MEMORY — what the substrate holds of an object: the LIVE
