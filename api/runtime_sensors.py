@@ -427,8 +427,14 @@ class SensorsMixin:
             trace["memory_thumbs"] = thumbs
         except Exception:
             pass
-        try:                              # «о чём думает» as the whole SCENE built from saccades (a mosaic of
-            trace["scene_recall"] = self._scene_mosaic()   # fixation recons), not only the one foveated object
+        try:                              # «о чём думает» — the whole SCENE built from saccades (a mosaic of
+            # fixation recons). Costly (grid-16 encode_local + reconstruct × fixations) and recall drifts
+            # slowly, so rebuild ~1×/sec and reuse between frames — a UI view, not perception; no need at
+            # frame rate (kept perception untouched, this was ~340ms/frame of pure visualisation).
+            self._scene_mosaic_i = getattr(self, "_scene_mosaic_i", 0) + 1
+            if self._scene_mosaic_i % 5 == 0 or not getattr(self, "_scene_mosaic_cache", None):
+                self._scene_mosaic_cache = self._scene_mosaic()
+            trace["scene_recall"] = self._scene_mosaic_cache
         except Exception:
             pass
         return trace
