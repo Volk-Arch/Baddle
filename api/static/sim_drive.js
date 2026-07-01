@@ -29,17 +29,33 @@
       extSteer: 0, extThrottle: 0,
       lightDist: 2.0, lightColor: 'green', ranRed: false,   // traffic light as an APPROACHING object (learned hazard)
       oncomingDist: 3.0, hitOncoming: false,                // oncoming car on the left lane (approaching hazard)
+      heading: 0, lap: 0,                                    // heading (held with inertia); completed laps of the circuit
       keys: {},
     };
 
-    // the track — gentle S-curves, plus a slow gate that occasionally opens onto a tight hairpin, so
-    // «прямая», «плавный поворот» and «крутой поворот» all recur (the substrate learns the followed_by
-    // transition between them, and a sharp bend drives a louder egomotion/looming signal).
+    // the TRACK — a CLOSED CIRCUIT that loops every TRACK_LEN of travel (s mod TRACK_LEN), a
+    // Sochi-Autodrom-inspired sequence of straights and corners. The tight ones must be BRAKED for:
+    // a fast entry washes carX wide (heading can't cancel a big curv at speed), so «прямая → тормоз →
+    // поворот» is a real driving task the substrate learns, not a shove. curv sign: + right, − left.
+    // Control points in lap-fraction [0,1) → linearly interpolated → curvature varies smoothly.
+    const TRACK_LEN = 52;
+    const NODES = [
+      [0.00, 0.00], [0.09, 0.00],          // start / finish straight
+      [0.13, 0.85], [0.17, 0.30],          // T1  — right, lift off
+      [0.22, -1.20], [0.31, -0.55],        // T2  — long left hairpin (heavy brake, the Sochi T3 signature)
+      [0.38, 0.00], [0.50, 0.00],          // back straight
+      [0.54, 0.72], [0.60, -0.66],         // T3-T4 — right → left esses
+      [0.66, 0.46], [0.72, 0.00],          // T5 kink → short straight
+      [0.80, -0.95], [0.86, 0.58],         // T6 left, T7 right
+      [0.93, 0.00], [1.00, 0.00],          // onto the start straight — closes the loop
+    ];
     function curvatureAt(s) {
-      const base = 0.55 * Math.sin(s * 0.33) + 0.30 * Math.sin(s * 0.107 + 1.3);
-      const gate = Math.sin(s * 0.045 + 0.6);             // slow window opener
-      const sharp = gate > 0.72 ? 1.15 * Math.sin(s * 0.8) : 0;   // occasional tight bends
-      return Math.max(-1.6, Math.min(1.6, base + sharp));
+      const f = (((s / TRACK_LEN) % 1) + 1) % 1;          // lap fraction [0,1)
+      let i = 0;
+      while (i < NODES.length - 1 && NODES[i + 1][0] <= f) i++;
+      const a = NODES[i], b = NODES[Math.min(i + 1, NODES.length - 1)];
+      const u = Math.max(0, Math.min(1, (f - a[0]) / ((b[0] - a[0]) || 1)));
+      return a[1] + (b[1] - a[1]) * u;                     // smooth blend between control points
     }
 
     function step(dt) {
@@ -51,17 +67,35 @@
         st.steer = st.extSteer || 0; st.throttle = st.extThrottle || 0; st.auto = false;
       }
 
+      // integrate physics in FIXED sub-steps (~16ms) so the car holds the line at ANY frame rate —
+      // a slow frame (large dt) would otherwise over-integrate heading/carX and wash off the road.
+      // Input is read once (above); render happens once (below); only the physics is sub-stepped.
+      const sub = Math.max(1, Math.ceil(dt / 0.018));
+      let curv = 0;
+      for (let k = 0; k < sub; k++) curv = stepPhysics(dt / sub);
+
+      render(curv, ctx, 0);                              // left eye — the primary/mono stream
+      if (st.stereo) render(curv, ctxR, PARALLAX);       // right eye — near rows shifted → disparity
+      return st;
+    }
+
+    // ONE physics sub-step (dt already sub-divided). Decays are dt-scaled (^(dt/0.016)) so the result
+    // is identical at 60fps and frame-rate independent below it. Returns the current curvature to render.
+    function stepPhysics(dt) {
       const curv = curvatureAt(st.s);
-      const targetSpeed = st.auto ? 0.6 : Math.max(0.0, 0.55 + st.throttle * 0.45);   // throttle can bring it to a stop
+      // auto-cruise LIFTS OFF for corners (a demo baseline that can actually lap); manual/AI throttle is free.
+      const targetSpeed = st.auto ? Math.max(0.28, 0.62 - 0.42 * Math.abs(curv))
+                                  : Math.max(0.0, 0.55 + st.throttle * 0.45);   // throttle can bring it to a stop
       st.speed += (targetSpeed - st.speed) * Math.min(1, dt * 1.8);   // engine inertia — eases toward target
       st.s += st.speed * dt * 2.6;                       // travel → optical flow
+      st.lap = Math.floor(st.s / TRACK_LEN);             // completed laps of the closed circuit
 
       // STEERING → HEADING with inertia + a caster self-centring: the car HOLDS a line like a real car
       // instead of drifting perpetually. Steer turns the heading (and it decays back toward straight); the
       // car travels along that heading. The road curving under it pushes it outward, so it must actively
       // steer to stay centred — a real driving task, not a sideways shove. (Igor: «вечно дрифтит».)
       const steerCmd = st.auto ? curv * 0.9 : st.steer;
-      st.heading = (st.heading || 0) * 0.93 + steerCmd * dt * 2.4;    // inertia (holds) + caster (returns to 0)
+      st.heading = (st.heading || 0) * Math.pow(0.93, dt / 0.016) + steerCmd * dt * 2.4;   // inertia + caster
       st.heading = Math.max(-0.9, Math.min(0.9, st.heading));
       st.carX += (st.heading * 1.3 - curv * 0.6) * st.speed * dt * 1.8;   // travels along heading; the bend pushes out
       st.carX = Math.max(-1.4, Math.min(1.4, st.carX));
@@ -69,7 +103,7 @@
       // off-road → a crash flash + the car scrubs back toward the tarmac (bounced off the verge)
       st.offroad = Math.abs(st.carX) > 0.92;
       if (st.offroad && st.crash <= 0) st.crash = 0.45;
-      if (st.crash > 0) { st.crash -= dt; if (st.offroad) st.carX *= 0.9; }
+      if (st.crash > 0) { st.crash -= dt; if (st.offroad) st.carX *= Math.pow(0.9, dt / 0.016); }
 
       // TRAFFIC LIGHT — cycles red/green; a stop line approaches; crossing it on RED is a damaging event.
       // The world punishes it (like a crash), but the light is a LEARNED object: the substrate sees the red
@@ -92,10 +126,7 @@
         if (st.carX < -0.35) { st.hitOncoming = true; st.crash = Math.max(st.crash, 0.5); }   // on its lane → hit
         st.oncomingDist = 2.5 + Math.random() * 2.2;
       }
-
-      render(curv, ctx, 0);                              // left eye — the primary/mono stream
-      if (st.stereo) render(curv, ctxR, PARALLAX);       // right eye — near rows shifted → disparity
-      return st;
+      return curv;
     }
 
     function quad(tctx, ax, ay, bx, by, cx_, cy, dx, dy) {
@@ -140,10 +171,11 @@
         const lo0 = hw(t0) * 0.12 + 1.4, lo1 = hw(t1) * 0.12 + 1.7;
         quad(tctx, cx(t0) - hw(t0), y0, cx(t0) - hw(t0) - lo0, y0, cx(t1) - hw(t1) - lo1, y1, cx(t1) - hw(t1), y1);
         quad(tctx, cx(t0) + hw(t0), y0, cx(t0) + hw(t0) + lo0, y0, cx(t1) + hw(t1) + lo1, y1, cx(t1) + hw(t1), y1);
-        // centre — DOUBLE SOLID yellow (разметка: do-not-cross into the oncoming lane; a safety line)
-        tctx.fillStyle = '#d9c650';
-        const cw0 = Math.max(0.5, hw(t0) * 0.03), cw1 = Math.max(0.7, hw(t1) * 0.03);
-        const g0 = hw(t0) * 0.06 + 0.8, g1 = hw(t1) * 0.06 + 1.0;
+        // centre — DOUBLE SOLID yellow (разметка: do-not-cross into the oncoming lane; a safety line).
+        // Bright and a touch thicker so it reads clearly at the coarse retina resolution.
+        tctx.fillStyle = '#f2cf28';
+        const cw0 = Math.max(0.7, hw(t0) * 0.045), cw1 = Math.max(1.0, hw(t1) * 0.045);
+        const g0 = hw(t0) * 0.06 + 0.9, g1 = hw(t1) * 0.06 + 1.1;
         quad(tctx, cx(t0) - g0 - cw0, y0, cx(t0) - g0, y0, cx(t1) - g1, y1, cx(t1) - g1 - cw1, y1);
         quad(tctx, cx(t0) + g0, y0, cx(t0) + g0 + cw0, y0, cx(t1) + g1 + cw1, y1, cx(t1) + g1, y1);
       }
@@ -166,14 +198,26 @@
         }
       }
 
-      // ONCOMING car — a dark shape on the LEFT lane, growing as it nears (looming). Its red-ish roof is a
-      // distinct coloured view the substrate learns to fear when carX drifts left across the line into it.
+      // ONCOMING car — a MODELLED car on the LEFT lane, growing as it nears (looming). A trapezoid body
+      // (roof narrower than the sill → a 3-D read), a dark-red cabin, a windscreen and, once close,
+      // headlights: a distinct coloured/shaped view the substrate learns to fear when carX drifts left.
       if (st.oncomingDist < 1.15) {
         const t = Math.max(0, 1 - st.oncomingDist / 1.15);
         const ox = cx(t) - hw(t) * 0.5, oy = hor + (H - hor) * t;
-        const ow = Math.max(4, hw(t) * 0.5 * t + 3), oh = ow * 0.75;
-        tctx.fillStyle = '#23252f'; tctx.fillRect(ox - ow / 2, oy - oh, ow, oh);
-        tctx.fillStyle = '#d05555'; tctx.fillRect(ox - ow / 2, oy - oh, ow, oh * 0.32);
+        const ow = Math.max(5, hw(t) * 0.5 * t + 3), oh = ow * 0.72;
+        const topW = ow * 0.66;                          // roof narrower than the sill → perspective volume
+        tctx.fillStyle = '#20222c';                      // body (trapezoid, sill wider than roof)
+        quad(tctx, ox - topW / 2, oy - oh, ox + topW / 2, oy - oh, ox + ow / 2, oy, ox - ow / 2, oy);
+        tctx.fillStyle = '#7d1f22';                      // dark-red cabin (its distinct colour)
+        tctx.fillRect(ox - topW / 2, oy - oh, topW, oh * 0.34);
+        tctx.fillStyle = '#0e1016';                      // windscreen
+        tctx.fillRect(ox - topW * 0.4, oy - oh * 0.62, topW * 0.8, oh * 0.28);
+        if (t > 0.5) {                                   // headlights once close enough to matter
+          const hr = Math.max(1, ow * 0.1);
+          tctx.fillStyle = '#ffe9a6';
+          tctx.beginPath(); tctx.arc(ox - ow * 0.28, oy - oh * 0.12, hr, 0, Math.PI * 2); tctx.fill();
+          tctx.beginPath(); tctx.arc(ox + ow * 0.28, oy - oh * 0.12, hr, 0, Math.PI * 2); tctx.fill();
+        }
       }
 
       // crash flash — off-road hit / ran-a-red / oncoming hit
