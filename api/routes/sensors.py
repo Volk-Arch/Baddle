@@ -447,9 +447,10 @@ def api_sensor_video():
 def api_sim_drive_start():
     """Start the in-process drive loop. Body (all optional): {realtime: bool=true, duration_s: float,
     seed: int, frame_dt: float=0.18, track: [curv…] (drawn track), lights: [{frac,color}…], city:
-    bool, restart: bool}. Depth is the world's own geometry, fed on every frame (no stereo option —
-    the rendered pair was noise to block-matching). One session at a time; restart=true replaces a
-    running one. NOTE: stop the browser's own video stream first — both feed the SAME VideoStream."""
+    bool, eyes: bool=false, restart: bool}. Depth source: the world's own geometry on every frame
+    (default), or eyes=true — «с двух глаз»: the textured pair → block-matching earns the depth, the
+    real stereo-camera chain. One session at a time; restart=true replaces a running one. NOTE: stop
+    the browser's own video stream first — both feed the SAME VideoStream."""
     data = request.get_json(silent=True) or {}
     rt = get_runtime()
     existing = getattr(rt, "_drive_run", None)
@@ -469,10 +470,12 @@ def api_sim_drive_start():
         frame_dt=float(data.get("frame_dt", 0.18) or 0.18),
         realtime=bool(data.get("realtime", True)),
         duration_s=data.get("duration_s"),
-        thin_dt=(float(_thin) if _thin else None))
+        thin_dt=(float(_thin) if _thin else None),
+        eyes=bool(data.get("eyes", False)))
     rt._drive_run = run
     run.start()
-    return jsonify({"ok": True, "realtime": run.realtime, "duration_s": run.duration_s})
+    return jsonify({"ok": True, "realtime": run.realtime, "eyes": run.eyes,
+                    "duration_s": run.duration_s})
 
 
 @bp.route("/api/sim/drive/stop", methods=["POST"])

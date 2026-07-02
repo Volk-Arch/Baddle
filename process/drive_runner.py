@@ -23,10 +23,12 @@ class DriveRun:
 
     def __init__(self, rt, world, frame_dt: float = 0.18, realtime: bool = True,
                  duration_s: "float | None" = None,
-                 thin_dt: "float | None" = 0.06):
-        # DEPTH rides every render for free (drive_world paints its own geometry): the sim's stereo
-        # PAIR was noise to block-matching (flat fills — probe 2026-07-02), so the right-eye render
-        # died; the depth path is now always exercised — what «симулятор всегда со стерео» was for.
+                 thin_dt: "float | None" = 0.06, eyes: bool = False):
+        # Depth source. Default: the world's own geometry rides every render for free (ground-truth
+        # sandbox channel). eyes=True — «глубина с двух глаз»: render the RIGHT eye too and let
+        # block-matching (_disparity) earn the depth from the textured pair, exactly the real
+        # stereo-camera chain (thick-tick cadence, held between — the sensor-honest mode; Igor).
+        self.eyes = bool(eyes)
         self.rt = rt
         self.world = world
         self.frame_dt = float(frame_dt)
@@ -77,19 +79,25 @@ class DriveRun:
                 thick = (i % self.thick_every == 0)
                 t0 = time.perf_counter()
                 self.world.step(step_dt, steer=steer, throttle=throttle, driven=True)
+                # eyes mode: right eye first, so frame_hi/self.depth end up as the LEFT eye's after
+                # the second render; depth is then EARNED by _disparity on the thick tick (held
+                # between — the real camera's cadence). Default: ground-truth depth EVERY tick (thin
+                # included) — it rides the render for free, and the collision reflex is a thin-tick
+                # citizen: it must see CURRENT depth while an obstacle closes.
+                right = self.world.render(eye_shift=9.0) if (self.eyes and thick) else None
                 frame = self.world.render()
                 crashed, crash_speed, crash_kinds = self.world.take_hits()
-                # ground-truth depth EVERY tick (thin included) — the render paints it for free, and
-                # the collision reflex is a thin-tick citizen: it must see CURRENT depth, not a value
-                # held from the last thick tick while the obstacle closes.
                 trace = self.rt.feed_video_frame(
-                    frame, depth=self.world.depth, crashed=crashed, crash_speed=crash_speed,
+                    frame, frame_right=right, depth=(None if self.eyes else self.world.depth),
+                    crashed=crashed, crash_speed=crash_speed,
                     crash_kinds=crash_kinds, skip_recall=True, dt=step_dt, thin=not thick)
                 m = trace.get("motor") or {}
                 steer = float(m.get("steer", 0.0))
                 throttle = float(m.get("throttle", 0.0))
                 self.motor = {"steer": steer, "throttle": throttle}
-                self.last_frame = frame
+                # the viewer streams the CRISP render (render_scale×) — the substrate's retina frame
+                # stays the small one; fovea coords are normalised, so the ring lands right anyway
+                self.last_frame = self.world.frame_hi if self.world.frame_hi is not None else frame
                 # Pre-encode the POV JPEG in the loop (ready bytes for the frame.jpg route, no PIL in the
                 # request path). THROTTLED to ~every 3rd tick on a THIN tick (i%3==1, avoiding the heavy
                 # thick tick) — encoding EVERY tick (16/s) starved the drive itself down to ~3Hz (Igor spotted
@@ -121,7 +129,7 @@ class DriveRun:
             "proc_ms": round(proc * 1000, 1), "wall_hz": round(wall_hz, 2),
             "thin_dt": self.thin_dt, "thick_every": self.thick_every,
             "proc_thick_ms": round((self.proc_thick_ema or 0.0) * 1000, 1),
-            "realtime": self.realtime,
+            "realtime": self.realtime, "eyes": self.eyes,
             "motor": {"steer": round(self.motor["steer"], 3), "throttle": round(self.motor["throttle"], 3)},
             "telemetry": self.world.telemetry(),
         }
