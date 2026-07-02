@@ -453,6 +453,20 @@ class VideoStream:
         yy, xx = np.mgrid[0:H, 0:W]
         fov = ((xx - cx) ** 2 + (yy - cy) ** 2) <= rad ** 2
         self._last_fovea = {"cx": round(gx, 3), "cy": round(gy, 3), "r": round(rad / min(H, W), 3)}
+        # PERCEPT AT GAZE for the motor key — foveal opponent colour axes (a: red↔green, b: blue↔yellow).
+        # Not «всё красное» semantics (Igor): no category here — the KEY is what the eye actually sees;
+        # in this world the only red disc over the road IS the lamp, in a rich world aliases (a red ad)
+        # split by OUTCOMES (crossing an ad is never punished), and scene-naming later names the class.
+        try:
+            if arr.ndim == 3:
+                _reg = arr[max(0, cy - rad):cy + rad, max(0, cx - rad):cx + rad]
+                _r = float(_reg[..., 0].mean()); _g = float(_reg[..., 1].mean()); _b = float(_reg[..., 2].mean())
+                _sum = max(1.0, _r + _g + _b)
+                self._last_gaze_ab = (3.0 * (_r - _g) / _sum, 3.0 * (_b - (_r + _g) / 2.0) / _sum)
+            else:
+                self._last_gaze_ab = (0.0, 0.0)
+        except Exception:
+            self._last_gaze_ab = (0.0, 0.0)
         depth = getattr(self, "_depth_map", None)       # stereo disparity (opt-in); None on the mono path
         # DEPTH as distance — the gaze's nearness RELATIVE to the scene: a focus markedly closer than its
         # surroundings = «что-то близко впереди» (a wall, a car), which jolts NE the same way looming does.
