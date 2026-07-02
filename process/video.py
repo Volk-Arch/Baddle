@@ -422,10 +422,10 @@ class VideoStream:
         arr = np.asarray(frame, dtype=float)
         g = arr.mean(2) if arr.ndim == 3 else arr
         H, W = g.shape
-        click, age = getattr(self, "_focus_point", None), int(getattr(self, "_focus_age", 0))
-        if click is not None and age > 0:               # a click saccade holds the gaze for a few frames
-            gx, gy = click
-            self._focus_age = age - 1
+        click, age = getattr(self, "_focus_point", None), float(getattr(self, "_focus_age", 0))
+        if click is not None and age > 0:               # a click saccade holds the gaze ~1.5s of REAL time
+            gx, gy = click                              # (age counts 180ms design ticks; a slow cadence
+            self._focus_age = age - getattr(self, "_dt_rel", 1.0)   # burns them faster, not longer)
         else:
             try:
                 prio = priority_map(arr, self._frames[-2] if len(self._frames) >= 2 else None)
@@ -539,13 +539,19 @@ class VideoStream:
         return {"kind": "scene", "role": "container",
                 "n_objects": self._tracker.n_objects, "children": objects}
 
-    def feed_frame(self, frame, frame_right=None) -> dict:
+    def feed_frame(self, frame, frame_right=None, dt: float = 0.18) -> dict:
         """One stream tick — perceive a frame (saccade + recognise + loop), then judge it against the
         TEMPORAL prediction. The cross-frame followed_by lives HERE, not in feed_image: предсказали
         следующий фокус → увидели → ошибка. A focus the wave didn't expect (cut, cyclist) spikes
         prediction error and an NE jolt, so the loud new thing steals focus. Returns the per-frame
         trace {scene, focus, prediction_error}."""
         arr = np.asarray(frame)
+        # REAL inter-frame time (the browser stamps each sent frame) — per-interval diffs (forward zoom,
+        # looming, click-hold) are otherwise CADENCE-dependent: the design assumed ~5.5Hz, but under load
+        # the effective rate sank to ~1.5Hz and every rate-feature silently changed units (audit
+        # 2026-07-02). `rel` = interval in 180ms design ticks; rate features rescale by it so their
+        # learned scales hold at ANY cadence. Clamped — a stalled tab must not blow the windows open.
+        rel = self._dt_rel = float(np.clip((float(dt) if dt else 0.18) / 0.18, 0.25, 8.0))
         # STEREO (opt-in): a right-eye frame → horizontal disparity IS depth. It plugs into _depth_map,
         # which _track_object reads to segment objects BY DEPTH (a turn is ONE depth, not fragmented by
         # motion). Mono (frame_right=None) → _depth_map None → the motion path, unchanged.
@@ -559,11 +565,16 @@ class VideoStream:
         dx = dy = 0; scale = 1.0
         if prev is not None and getattr(prev, "shape", None) == arr.shape:
             try:
-                dx, dy = _egomotion(prev, arr); scale = _global_scale(prev, arr)
+                # search window widened by rel — over a longer interval the true zoom accrues as a POWER
+                # of the per-tick rate, so the fixed ±4% grid would saturate and under-read speed.
+                dx, dy = _egomotion(prev, arr); scale = _global_scale(prev, arr, lo=0.96 ** rel, hi=1.04 ** rel)
             except Exception:
                 pass
-        self._last_speed = float(scale)                    # forward zoom = own speed, for the motor forward model
-        self._push_frame(arr, dx, dy, scale)               # accrue the compensated window (no re-compute)
+        # forward zoom = own speed, for the motor forward model — normalised to the 180ms design tick
+        # (scale is the zoom over THIS interval; the rel-th root is the per-tick rate).
+        self._last_speed = float(scale) ** (1.0 / rel)
+        self._push_frame(arr, dx, dy, scale)               # accrue the compensated window (RAW inter-frame
+        #                                                    transform — the warp aligns actual frames)
         # path integration — egomotion between frames shifts the grid, so a static object keeps its
         # WORLD position as I move (the world slides opposite my motion). Phase-correlation flow.
         looming = 0
@@ -576,9 +587,9 @@ class VideoStream:
             # looming — radial expansion (something flying AT me) → innate magno startle BEFORE I
             # name it. The threat detector: a fast approach jolts NE on top of motion/surprise.
             try:
-                looming = _looming(prev, arr)
-                if looming >= self.looming_threshold:       # approaching fast enough → startle
-                    self.rt._appraise_and_apply(0.7)        # looming startle (NE jolt, угроза)
+                looming = _looming(prev, arr) / rel         # expansion accrues with the interval → per-tick RATE,
+                if looming >= self.looming_threshold:       # so the startle threshold means the same speed of
+                    self.rt._appraise_and_apply(0.7)        # approach at any cadence (looming startle, угроза)
             except Exception:
                 pass
         self._prev_frame = arr

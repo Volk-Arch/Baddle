@@ -387,7 +387,7 @@ class SensorsMixin:
         _PImg.fromarray(mosaic).save(buf, "PNG")
         return "data:image/png;base64," + _b64.b64encode(buf.getvalue()).decode()
 
-    def feed_video_frame(self, frame, focus=None, frame_right=None, crashed=False, crash_speed=0.0, skip_recall=False) -> dict:
+    def feed_video_frame(self, frame, focus=None, frame_right=None, crashed=False, crash_speed=0.0, skip_recall=False, dt=0.18) -> dict:
         """Streaming vision — one frame of a continuous video (webcam / clip) through the STATEFUL
         VideoStream: segment the moving object by temporal-activity (egomotion-compensated), track it
         as a riding attractor through view-changes, build the scene>object>parts container hierarchy.
@@ -435,7 +435,7 @@ class SensorsMixin:
                 vs._focus_age = 8 if focus else 0
             except Exception:
                 pass
-        trace = vs.feed_frame(frame, frame_right=frame_right)
+        trace = vs.feed_frame(frame, frame_right=frame_right, dt=dt)
         trace["stereo"] = getattr(vs, "_depth_map", None) is not None   # depth came from a right-eye frame
         trace["nearness"] = getattr(vs, "_last_nearness", 0.0)           # gaze depth vs scene — «близко впереди»
         try:
@@ -516,6 +516,10 @@ class SensorsMixin:
         try:
             import numpy as _np
             energy = float(getattr(self.substrate, "energy", 0.5))
+            # REAL inter-frame interval in 180ms design ticks (the browser stamps dt) — the trend, the OU
+            # noise and the smoothings below are per-interval processes; unscaled they'd speed up or slow
+            # down with server load (the audit measured 1.5Hz against the 5.5Hz design).
+            _rel = float(_np.clip((float(dt) if dt else 0.18) / 0.18, 0.25, 8.0))
             # BOTH steer AND throttle are the substrate's to nascent — it drives from a GOAL (explore
             # without crashing), NOT because energy is high (человек едет из цели, не от сил). For each DOF:
             # recall acts from felt-states like now, pull toward what its outcome rewarded, blend with an OU
@@ -544,8 +548,8 @@ class SensorsMixin:
                 _loom = float(getattr(_vs, "_last_looming", 0.0) or 0.0)
                 _speed = float(getattr(_vs, "_last_speed", 1.0) or 1.0)     # forward zoom = own speed («как быстро еду»)
                 _prev_gx = getattr(self, "_prev_motor_gaze", _gx)
-                _gtrend = _gx - _prev_gx                                    # gaze drifting sideways = a bend NEARING
-                self._prev_motor_gaze = _gx
+                _gtrend = (_gx - _prev_gx) / _rel                           # gaze drifting sideways = a bend NEARING
+                self._prev_motor_gaze = _gx                                 # (per design tick — drift RATE, not raw diff)
                 # FORWARD probe — «мыслишь наперёд»: where I look ⊕ how my gaze is DRIFTING (a bend nearing) ⊕ my
                 # SPEED ⊕ looming ⊕ nearness. query_similar then recalls «how did I fare ENTERING a bend like this
                 # AT this speed» → the pull leans throttle/steer toward what SURVIVED (slow entries), so the
@@ -576,8 +580,11 @@ class SensorsMixin:
             # reflex-led steering, HEAVILY smoothed — a driver doesn't SAW the wheel (Igor: «маятником влево-вправо»).
             # Heavy inertia (0.82) + a modest gaze weight ease the wheel toward the reflex target; the foray is a
             # SMALL dither for exploration, not a swing (a big steer-foray was the pendulum). Speed/gas keep the wide foray.
-            self._motor_steer = getattr(self, "_motor_steer", 0.0) * 0.55 + gaze_bias * 0.45 + _np.random.normal(0.0, 0.06 * (1.0 - conf))
-            self._motor_throttle = getattr(self, "_motor_throttle", 0.3) * 0.85 + _np.random.normal(0.0, amp)
+            # time-honest smoothing: the inertia coefficients are per-180ms-tick → exponentiate by the real
+            # interval (a slow frame relaxes further), and the OU dither diffuses with √interval.
+            _a, _b = 0.55 ** _rel, 0.85 ** _rel
+            self._motor_steer = getattr(self, "_motor_steer", 0.0) * _a + gaze_bias * (1.0 - _a) + _np.random.normal(0.0, 0.06 * (1.0 - conf) * _np.sqrt(_rel))
+            self._motor_throttle = getattr(self, "_motor_throttle", 0.3) * _b + _np.random.normal(0.0, amp * _np.sqrt(_rel))
             if wsum > 1e-6:                                  # exploit the learned policy per DOF
                 self._motor_steer = self._motor_steer * (1.0 - conf) + (pull_s / wsum) * conf
                 self._motor_throttle = self._motor_throttle * (1.0 - conf) + (pull_t / wsum) * conf
