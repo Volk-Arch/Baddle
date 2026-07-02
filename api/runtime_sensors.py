@@ -549,14 +549,31 @@ class SensorsMixin:
                 _vs = getattr(self, "_video_stream", None)
                 _fov = getattr(_vs, "_last_fovea", None) or {}
                 _gx = float(_fov.get("cx", 0.5)); _gy = float(_fov.get("cy", 0.5))
-                gaze_bias = float(_np.clip((_gx - 0.5) * 4.2, -1.0, 1.0))   # eye leads the wheel (innate reflex); gain
-                #                          strong enough to actually turn in for a bend (a small van offset = real curve)
+                # DORSAL gate — the wheel follows the LOOK-AHEAD gaze, not every fixation (Igor: «вижу
+                # светофор, но не фокусируюсь — заметил, принял к сведению, посматриваю»). The eye stays
+                # free to visit hazards (that's how красный=урон binds), but the reflex couples through a
+                # HELD gaze whose update rate is weighted by the SAME forward-gaze band the saccades use
+                # top-down: trajectory gaze lives in the horizon band (fast follow, a corner-apex jump
+                # steers within ~2 frames); a hazard check — the CLOSING oncoming, near objects — drops
+                # below the band and barely moves the held gaze (no target-fixation steering). Probe
+                # 2026-07-02: lamp glances 13% (fine), oncoming CAPTURED the fovea 59% of its approach,
+                # wheel twitched ×1.8 after gaze jumps; mover-masks can't discriminate (the streaming
+                # road segments as movers too, 97%) — the band geometry can, and it already exists.
+                _band_w = float(_np.exp(-(((_gy - 0.50) / 0.20) ** 2)))     # _horizon_band's own gaussian
+                _beta = 1.0 - (1.0 - 0.45 * _band_w) ** _rel                # in-band ≈0.45/design tick
+                _held = float(getattr(self, "_motor_gaze_held", _gx))
+                _held += (_gx - _held) * _beta
+                self._motor_gaze_held = _held
+                gaze_bias = float(_np.clip((_held - 0.5) * 4.2, -1.0, 1.0))   # eye leads the wheel (innate reflex);
+                #                          gain strong enough to actually turn in for a bend (small van offset = real curve)
                 _near = float(getattr(_vs, "_last_nearness", 0.0) or 0.0)
                 _loom = float(getattr(_vs, "_last_looming", 0.0) or 0.0)
                 _speed = float(getattr(_vs, "_last_speed", 1.0) or 1.0)     # forward zoom = own speed («как быстро еду»)
-                _prev_gx = getattr(self, "_prev_motor_gaze", _gx)
-                _gtrend = (_gx - _prev_gx) / _rel                           # gaze drifting sideways = a bend NEARING
-                self._prev_motor_gaze = _gx                                 # (per design tick — drift RATE, not raw diff)
+                _prev_gx = getattr(self, "_prev_motor_gaze", _held)
+                _gtrend = (_held - _prev_gx) / _rel                         # HELD gaze drifting = a bend NEARING
+                self._prev_motor_gaze = _held                               # (per design tick — drift RATE; glances
+                _gx = _held                                                 # don't spike it). Probe keys on the held
+                #                                                             gaze too — recall = trajectory-state.
                 # FORWARD probe — «мыслишь наперёд»: where I look ⊕ how my gaze is DRIFTING (a bend nearing) ⊕ my
                 # SPEED ⊕ looming ⊕ nearness. query_similar then recalls «how did I fare ENTERING a bend like this
                 # AT this speed» → the pull leans throttle/steer toward what SURVIVED (slow entries), so the
