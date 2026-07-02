@@ -466,38 +466,41 @@ class SensorsMixin:
                 trace["depth"] = {"w": dw, "h": dh, "cells": dsmall.flatten().tolist()}
         except Exception:
             pass
-        try:                              # VISUAL MEMORY — what the substrate holds of an object: the LIVE
-            import io as _io, base64 as _b64                           # crisp view (in-view = real percept,
-            from PIL import Image as _PImg                             # sharp & honest) ⊕ the WAVE RECALL it
-            tk = getattr(vs, "_tracker", None)                         # actually carries (recon from the
-            cur = getattr(vs, "_last_object_id", None)                 # belief feature — blurry, as memory
-            retina = getattr(vs, "_retina", None)                      # is; #5). UI overlays crisp as a hack.
+        if skip_recall:                       # «строить образ» off — the thumbs/recon are a UI view too (a
+            trace["memory_thumbs"] = []       # PNG + a reconstruct EVERY frame); the audit found they kept
+        else:                                 # burning per-frame budget even with recall switched off.
+            try:                              # VISUAL MEMORY — what the substrate holds of an object: the LIVE
+                import io as _io, base64 as _b64                           # crisp view (in-view = real percept,
+                from PIL import Image as _PImg                             # sharp & honest) ⊕ the WAVE RECALL it
+                tk = getattr(vs, "_tracker", None)                         # actually carries (recon from the
+                cur = getattr(vs, "_last_object_id", None)                 # belief feature — blurry, as memory
+                retina = getattr(vs, "_retina", None)                      # is; #5). UI overlays crisp as a hack.
 
-            def _png(arr):
-                buf = _io.BytesIO()
-                _PImg.fromarray(arr).save(buf, "PNG")
-                return "data:image/png;base64," + _b64.b64encode(buf.getvalue()).decode()
+                def _png(arr):
+                    buf = _io.BytesIO()
+                    _PImg.fromarray(arr).save(buf, "PNG")
+                    return "data:image/png;base64," + _b64.b64encode(buf.getvalue()).decode()
 
-            thumbs = []
-            if tk is not None:
-                protos = getattr(tk, "_protos", {})
-                for oid, th in list(getattr(tk, "_thumbs", {}).items())[-6:]:
-                    entry = {"id": int(oid), "in_view": bool(oid == cur), "img": _png(th)}
-                    feat_now = getattr(vs, "_last_feat", None) if oid == cur else None
-                    src = feat_now if feat_now is not None else protos.get(oid)   # CURRENT foveal wave (sharp)
-                    if retina is not None and src is not None and oid == cur:   # recon the SHOWN one only
-                        recon = retina.reconstruct_silhouette(src)     # L — the magno silhouette (wave FORM), THIS
-                        #                                                view not the riding-averaged proto (mush)
-                        chroma = getattr(vs, "_last_chroma", None)     # a/b — the held opponent colour (wave)
-                        chad = getattr(vs, "_chroma", None)
-                        if recon is not None:                          # held образ = L⊕ab, BOTH from the wave —
-                            rgb = (chad.reconstruct_rgb(chroma, recon)  # colour recalled from MEMORY, not a thumb
-                                   if chad is not None and chroma is not None else None)
-                            entry["recon"] = _png(rgb if rgb is not None else recon)
-                    thumbs.append(entry)
-            trace["memory_thumbs"] = thumbs
-        except Exception:
-            pass
+                thumbs = []
+                if tk is not None:
+                    protos = getattr(tk, "_protos", {})
+                    for oid, th in list(getattr(tk, "_thumbs", {}).items())[-6:]:
+                        entry = {"id": int(oid), "in_view": bool(oid == cur), "img": _png(th)}
+                        feat_now = getattr(vs, "_last_feat", None) if oid == cur else None
+                        src = feat_now if feat_now is not None else protos.get(oid)   # CURRENT foveal wave (sharp)
+                        if retina is not None and src is not None and oid == cur:   # recon the SHOWN one only
+                            recon = retina.reconstruct_silhouette(src)     # L — the magno silhouette (wave FORM), THIS
+                            #                                                view not the riding-averaged proto (mush)
+                            chroma = getattr(vs, "_last_chroma", None)     # a/b — the held opponent colour (wave)
+                            chad = getattr(vs, "_chroma", None)
+                            if recon is not None:                          # held образ = L⊕ab, BOTH from the wave —
+                                rgb = (chad.reconstruct_rgb(chroma, recon)  # colour recalled from MEMORY, not a thumb
+                                       if chad is not None and chroma is not None else None)
+                                entry["recon"] = _png(rgb if rgb is not None else recon)
+                        thumbs.append(entry)
+                trace["memory_thumbs"] = thumbs
+            except Exception:
+                pass
         if not skip_recall:               # «о чём думает» — the whole SCENE built from saccades (a mosaic of
             try:                          # fixation recons). Costly (grid-16 encode_local + reconstruct); a UI
                 self._scene_mosaic_i = getattr(self, "_scene_mosaic_i", 0) + 1   # view, not perception — the user
