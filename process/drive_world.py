@@ -7,9 +7,10 @@ in-process the loop runs at its honest rate. Two uses: the «серверный 
 /api/sim/drive/state), and HEADLESS fast-forward runs that accumulate LIVED experience (action_log
 entries, crash tolls, laps) faster than real time — the forward-brake needs exactly that прожитый опыт.
 
-KEEP IN SYNC with sim_drive.js (stepPhysics / render): the browser sim stays the human-driven twin
-(arrow keys, drawn tracks) of this world. Same constants, same curvature sign (+ right, − left), same
-crash-latch semantics (events live one physics substep — latch until the frame consumer reads them).
+KEEP THE PHYSICS IN SYNC with sim_drive.js (stepPhysics): the browser twin still drives the track
+editor's curvature maths + the mini-map. Same constants, same curvature sign (+ right, − left), same
+crash-latch semantics. The RENDER has deliberately diverged: texture/props/hi-res live HERE (the JS
+POV render is vestigial — the server is always the driver and the viewer streams its frames).
 """
 from __future__ import annotations
 
@@ -57,8 +58,15 @@ _CAR_GLASS = (14, 16, 22); _CAR_LIGHTS = (255, 233, 166)
 _CROSS_CAR = (46, 150, 168); _CROSS_ROOF = (28, 92, 104)     # crossing car — teal (distinct from oncoming red)
 _PED_BODY = (232, 196, 120); _PED_HEAD = (208, 168, 132)     # pedestrian — warm sand (stands out on asphalt/grass)
 _CRASH = (210, 40, 40)
+_TRUNK = (66, 50, 38); _CROWN = (40, 78, 44)                 # roadside trees (nature circuit)
+_FACADE = (56, 60, 72); _WINDOW = (228, 200, 130); _ROOF = (38, 40, 50)   # city buildings
+_POLE = (56, 58, 64); _HOUSING = (24, 26, 32)                # traffic-light gantry + signal head
+_RED_DIM = (86, 34, 34); _GREEN_DIM = (30, 70, 38)           # the inactive lamp, visibly off
 _DEPTH_SCALE = 16.0    # nearness at the bumper row — the disparity-px family the real camera's
 #                        block-matching also lands in, so depth consumers stay source-agnostic
+_TEX_TILE = 192        # procedural noise tile (seeded once) — sampled with WORLD-anchored coords, so
+#                        surface grain streams with motion (real optical flow) and shifts with eye
+#                        parallax (real stereo cues: this is what block-matching matches)
 
 
 class DriveWorld:
@@ -66,9 +74,21 @@ class DriveWorld:
     equally a training harness and a probe fixture. All rates are dt-scaled exactly like the JS."""
 
     def __init__(self, w: int = 256, h: int = 144, track_curv: "list[float] | None" = None,
-                 lights: "list[dict] | None" = None, seed: "int | None" = None, city: bool = False):
+                 lights: "list[dict] | None" = None, seed: "int | None" = None, city: bool = False,
+                 render_scale: int = 2):
         self.w, self.h = int(w), int(h)
+        # The SUBSTRATE's retina stays w×h (the vision budget is calibrated for it); the world RENDERS
+        # at render_scale× — the crisp frame feeds the viewer stream and the right-eye matching, the
+        # substrate gets an area-mean downsample (a real camera's optics blur the same way).
+        self.render_scale = max(1, int(render_scale))
         self.rng = np.random.default_rng(seed)
+        # world-anchored surface grain (asphalt/grass/sky) — seeded ONCE so runs stay deterministic
+        self._tex = self.rng.random((_TEX_TILE, _TEX_TILE)) - 0.5
+        # roadside props pinned to TRACK positions (they approach with travel like every world object):
+        # (lap_fraction, side, size 0.55..1.0) — trees on the nature circuit, buildings in the city
+        self._props = [((k + float(self.rng.random()) * 0.6) / 22.0,
+                        -1 if (k % 2) else 1,
+                        0.55 + 0.45 * float(self.rng.random())) for k in range(22)]
         self.track_curv = [float(c) for c in track_curv] if track_curv else None   # user-drawn track (N samples)
         self.city = bool(city)                          # city = sharp 90° block corners (CITY_NODES)
         self._nodes = CITY_NODES if city else NODES
@@ -103,7 +123,8 @@ class DriveWorld:
         self.lap_crashes = 0; self.lap_reds = 0
         self.last_lap_crashes = 0; self.last_lap_reds = 0
         self._prev_lap = 0
-        self.depth: "np.ndarray | None" = None   # ground-truth nearness map — painted by every render()
+        self.depth: "np.ndarray | None" = None      # ground-truth nearness map — painted by every render()
+        self.frame_hi: "np.ndarray | None" = None   # the crisp render_scale× frame — viewer stream + eyes
 
     # ── track ────────────────────────────────────────────────────────────────
     def curvature_at(self, s: float) -> float:
@@ -249,27 +270,32 @@ class DriveWorld:
         return curv
 
     # ── render ───────────────────────────────────────────────────────────────
-    def render(self) -> np.ndarray:
-        """POV frame (H,W,3 uint8) — the same geometry as the JS render: the road runs straight at the
-        base and bends away ∝(1−t)²; markings stream with s (optical flow); the light and the oncoming
-        car approach with perspective. Drawn per-ROW (the JS draws 24 depth bands — visually the same
-        curve, and rows vectorise).
+    def render(self, eye_shift: float = 0.0) -> np.ndarray:
+        """POV frame (h,w,3 uint8 — the substrate's retina size) — road straight at the base, bending
+        away ∝(1−t)²; markings and WORLD-ANCHORED surface grain stream with s (real optical flow);
+        objects approach with perspective. Internally drawn at render_scale× (`self.frame_hi` keeps
+        the crisp frame for the viewer stream and eye matching), area-mean downsampled for the retina.
 
-        Alongside the colour the world paints its own DEPTH (`self.depth`, H×W nearness: 0 = sky,
-        _DEPTH_SCALE at the bumper). The probe (2026-07-02) showed block-matching a rendered stereo
-        pair returns edge artefacts, not objects — flat synthetic fills give it nothing to match. But
-        the world KNOWS its geometry, so it hands true depth over directly (a training sandbox may —
-        CARLA ships a depth camera for the same reason); `_disparity` stays the REAL-camera path.
-        The ground recedes row by row while an upright object (car, pedestrian) holds ONE closeness
-        over its whole height — exactly the «mass standing above the ground plane» signature the
-        path-block primitive reads."""
-        W, H = self.w, self.h
+        eye_shift (substrate px) = horizontal parallax of near content — the RIGHT eye. With the
+        textured surfaces the pair now carries genuine stereo cues (grain shifts ∝ nearness), so
+        block-matching works on the render — «глубина с двух глаз» is an honest opt-in again.
+
+        Alongside the colour the world paints its own DEPTH (`self.depth`, retina-size nearness: 0 =
+        sky, _DEPTH_SCALE at the bumper) — the sandbox's ground-truth channel (CARLA-style), default
+        depth source; `_disparity` serves the two-eye mode and the real camera. The ground recedes row
+        by row while an upright object holds ONE closeness over its height — the «mass standing above
+        the ground plane» signature the path-block primitive reads."""
+        S = self.render_scale
+        W, H = self.w * S, self.h * S
+        eshift = float(eye_shift) * S
         hor = int(round(H * 0.42))
         img = np.empty((H, W, 3), dtype=np.float64)
-        # sky gradient + ground
+        # sky — gradient + a faint cloud field (far → zero parallax, zero flow: honestly at infinity)
         g = np.linspace(0.0, 1.0, hor)[:, None]
         img[:hor] = (1 - g[..., None]) * np.array(_SKY_TOP) + g[..., None] * np.array(_SKY_BOT)
-        img[hor:] = _GROUND
+        sky_rows = (np.arange(hor)[:, None] // 6) % _TEX_TILE
+        sky_cols = ((np.arange(W)[None, :] + int(self.s * 0.4)) // 5) % _TEX_TILE
+        img[:hor] += (self._tex[sky_rows, sky_cols] * 7.0 * g)[..., None]
         # depth — the flat ground plane: nearness grows with the row (t=0 horizon → far, t=1 → bumper)
         dep = np.zeros((H, W), dtype=np.float64)
         dep[hor:] = _DEPTH_SCALE * ((np.arange(hor, H) - hor) / max(1, H - hor))[:, None]
@@ -277,9 +303,26 @@ class DriveWorld:
         curv = self.curvature_at(self.s)
         car_bx = W / 2 - self.car_x * W * 0.42
         bend = curv * W * 0.5
-        cx = lambda t: car_bx + bend * (1 - t) * (1 - t)
+        cx = lambda t: car_bx + bend * (1 - t) * (1 - t) - eshift * t
         hw = lambda t: (W * 0.012) + (W * 0.46 - W * 0.012) * t
         van_x = cx(0.0)
+
+        # ground + road slab, fully vectorised, textured in ROAD coordinates: longitudinal streams
+        # with s (compressed toward the horizon like the markings), lateral sticks to the road centre
+        # — so the grain flows with driving, bends with the road and parallax-shifts with the eye.
+        ys_t = ((np.arange(hor, H) - hor) / max(1, H - hor))
+        row_c = car_bx + bend * (1 - ys_t) ** 2 - eshift * ys_t
+        row_half = (W * 0.012) + (W * 0.46 - W * 0.012) * ys_t
+        lat = (np.arange(W)[None, :] - row_c[:, None]) / row_half[:, None]      # x in road half-widths
+        on_road = np.abs(lat) < 1.0
+        img[hor:] = np.where(on_road[..., None], np.array(_ASPHALT, float), np.array(_GROUND, float))
+        lon_idx = ((ys_t * ys_t * 140.0 + self.s * 22.0) % _TEX_TILE).astype(int)
+        lat_idx = (np.abs(lat) * 96.0).astype(int) % _TEX_TILE
+        grain = self._tex[lon_idx[:, None], lat_idx]
+        # amp: asphalt fine/dim, verges coarser/brighter; fades with distance (real optics blur far
+        # texture — and it keeps the far field from shimmering at sub-pixel texel sizes)
+        amp = np.where(on_road, 9.0, 14.0) * (0.3 + 0.7 * ys_t[:, None])
+        img[hor:] += (grain * amp)[..., None]
 
         def row_fill(y, x0, x1, color, d=None):
             a, b = int(max(0, math.floor(x0))), int(min(W, math.ceil(x1)))
@@ -291,7 +334,6 @@ class DriveWorld:
         for y in range(hor, H):
             t = (y - hor) / max(1, H - hor)
             c, half = cx(t), hw(t)
-            row_fill(y, c - half, c + half, _ASPHALT)
             # rumble strips (alternating) on both verges — phase runs with s → forward optical flow
             rum = int(t * t * 9 + self.s * 1.5) % 2
             edge = _RUM_A if rum else _RUM_B
@@ -314,14 +356,69 @@ class DriveWorld:
             if d is not None:
                 dep[y0:y1, x0:x1][m] = d
 
-        # traffic light — approaching lamp + stop line once close
+        # ROADSIDE PROPS — pinned to track positions, approaching with travel like everything else:
+        # buildings in the city, trees on the nature circuit. They give the scene bulk (presentable),
+        # feed looming/flow at the verges, and stand as textured verticals — prime stereo anchors.
+        # Painted far→near so closer props occlude; genuine depth content (d = their closeness).
+        f_now = (self.s / TRACK_LEN) % 1.0
+        VIEW = 0.15                                     # how far ahead (lap fraction) props are visible
+        seen = []
+        for pf, side, size in self._props:
+            df = (pf - f_now) % 1.0
+            if df < VIEW:
+                seen.append((1.0 - df / VIEW, side, size, pf))
+        for t, side, size, pf in sorted(seen):          # far (small t) first — near overpaints
+            pd = _DEPTH_SCALE * t
+            px_ = cx(t) + side * hw(t) * (1.55 + 0.5 * size)
+            base = hor + (H - hor) * t
+            if self.city:                               # building: facade + window grid + roof band
+                bw = max(4.0, hw(t) * (0.55 + 0.5 * size) * t + 3)
+                bh = bw * (1.1 + 0.9 * size)
+                x0b, x1b = int(max(0, px_ - bw / 2)), int(min(W, px_ + bw / 2))
+                y0b, y1b = int(max(0, base - bh)), int(min(H, base))
+                if x1b > x0b and y0b < y1b:
+                    img[y0b:y1b, x0b:x1b] = _FACADE
+                    wy = ((np.arange(y0b, y1b)[:, None] - y0b + int(pf * 91)) // max(2, int(3 * t * S))) % _TEX_TILE
+                    wx = ((np.arange(x0b, x1b)[None, :] + int(pf * 57)) // max(2, int(2 * t * S))) % _TEX_TILE
+                    lit = self._tex[wy, wx] > 0.22      # some windows lit, deterministic per building
+                    img[y0b:y1b, x0b:x1b][lit] = _WINDOW
+                    yr = int(max(0, y0b - max(1, bh * 0.06)))
+                    img[yr:y0b, x0b:x1b] = _ROOF
+                    dep[max(0, yr):y1b, x0b:x1b] = pd
+            else:                                       # tree: trunk bar + crown disc
+                ph_ = max(5.0, hw(t) * (0.5 + 0.45 * size) * t + 4)
+                tw = max(1.0, ph_ * 0.10)
+                for yy2 in range(int(max(0, base - ph_ * 0.55)), int(min(H, base))):
+                    row_fill(yy2, px_ - tw / 2, px_ + tw / 2, _TRUNK, d=pd)
+                disc(px_, base - ph_ * 0.62, ph_ * 0.38, _CROWN, d=pd)
+
+        # traffic light — a SIGNAL HEAD on a roadside gantry (was a bare floating disc — «красный шар
+        # в небе»): pole at the verge + arm + dark housing, red on top / green below, the inactive
+        # lamp visibly off. Still hangs above the corridor — depth pops it, no path-block; braking
+        # for red stays LEARNED. The pole is a textured vertical: a prime stereo anchor.
         if self.light_dist < 1.3:
             t = max(0.0, 1 - self.light_dist / 1.3)
-            lamp_r = max(2.0, W * 0.01 + W * 0.055 * t * t)
+            ld = _DEPTH_SCALE * t
+            lamp_r = max(1.6, (W * 0.01 + W * 0.055 * t * t) * 0.72)
             lx = van_x + (W * 0.5 - van_x) * t
             ly = hor * 0.3 + hor * 0.72 * t
-            disc(lx, ly, lamp_r, _RED_LAMP if self.light_color == "red" else _GREEN_LAMP,
-                 d=_DEPTH_SCALE * t)    # the lamp hangs above the corridor — depth pops it, no path-block
+            box_w, box_h = lamp_r * 1.5, lamp_r * 2.6
+            pole_x = cx(t) + hw(t) * 1.35
+            base_y = hor + (H - hor) * t
+            pw = max(1.0, lamp_r * 0.22)
+            for yy2 in range(int(max(0, ly - box_h)), int(min(H, base_y))):   # pole: verge → head top
+                row_fill(yy2, pole_x - pw, pole_x + pw, _POLE, d=ld)
+            ah0 = int(max(0, ly - box_h - max(1.0, lamp_r * 0.35)))
+            for yy2 in range(ah0, int(max(0, ly - box_h))):                   # arm: pole → head
+                row_fill(yy2, min(lx, pole_x), max(lx, pole_x), _POLE, d=ld)
+            x0b, x1b = int(max(0, lx - box_w)), int(min(W, lx + box_w))
+            y0b, y1b = int(max(0, ly - box_h)), int(min(H, ly + box_h))
+            if x1b > x0b and y1b > y0b:
+                img[y0b:y1b, x0b:x1b] = _HOUSING
+                dep[y0b:y1b, x0b:x1b] = ld
+            on_red = self.light_color == "red"
+            disc(lx, ly - lamp_r * 1.2, lamp_r, _RED_LAMP if on_red else _RED_DIM, d=ld)
+            disc(lx, ly + lamp_r * 1.2, lamp_r, _GREEN_LAMP if not on_red else _GREEN_DIM, d=ld)
             if t > 0.55:
                 lt = (t - 0.55) / 0.45
                 y2 = int(hor + (H - hor) * lt)
@@ -389,8 +486,17 @@ class DriveWorld:
             a = min(0.55, self.crash)
             img = img * (1 - a) + np.array(_CRASH, dtype=float) * a
 
-        self.depth = dep
-        return np.clip(img, 0, 255).astype(np.uint8)
+        hi = np.clip(img, 0, 255).astype(np.uint8)
+        if S == 1:
+            self.frame_hi = hi
+            self.depth = dep
+            return hi
+        # retina downsample (area mean = a camera's optical blur); depth averages the same way — the
+        # 1px blended halo at object edges stays far inside the path-block gate's own spread.
+        self.frame_hi = hi
+        frame = img.reshape(self.h, S, self.w, S, 3).mean(axis=(1, 3))
+        self.depth = dep.reshape(self.h, S, self.w, S).mean(axis=(1, 3))
+        return np.clip(frame, 0, 255).astype(np.uint8)
 
     # ── telemetry for the /state endpoint ────────────────────────────────────
     def telemetry(self) -> dict:
