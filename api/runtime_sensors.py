@@ -550,9 +550,20 @@ class SensorsMixin:
                 # SPEED ⊕ looming ⊕ nearness. query_similar then recalls «how did I fare ENTERING a bend like this
                 # AT this speed» → the pull leans throttle/steer toward what SURVIVED (slow entries), so the
                 # substrate lifts off BEFORE the corner from lived outcome — a fast reactive loop, not a rule.
-                probe = _np.array([_gx * 2 * _np.pi, _gtrend * 6.0, (_speed - 1.0) * 20.0,
-                                   _loom * 0.15, _near * 0.3], dtype=float)
-                for _i, sim, e in self.action_log.query_similar(probe, k=8, metric="circular", adaptive=False):
+                # HONEST probe space: these are FEATURES, not phases — circular_similarity wraps every
+                # dimension mod 2π, so the old gaze·2π made far-left ≈ far-right (similarity 0.97) and the
+                # ad-hoc scalings left loom/near near-constant dilution (audit 2026-07-02). Map each feature
+                # into the HALF circle [0, π]: extremes are maximally distant, nothing wraps, all five dims
+                # carry equal weight. action="drive" — the log also holds verbal acts whose FELT signature
+                # has the same 5-d shape; without the kind filter they matched by shape and a bad dialog
+                # outcome steered the wheel.
+                def _ph(v, lo, hi):
+                    return float(_np.clip((v - lo) / (hi - lo), 0.0, 1.0)) * _np.pi
+                probe = _np.array([_ph(_gx, 0.0, 1.0), _ph(_gtrend, -0.25, 0.25),
+                                   _ph(_speed, 0.96, 1.04),      # forward zoom — the _global_scale search range
+                                   _ph(_loom, -4.0, 4.0), _ph(_near, 0.0, 4.0)], dtype=float)
+                for _i, sim, e in self.action_log.query_similar(probe, k=8, metric="circular",
+                                                                adaptive=False, action="drive"):
                     if e.outcome_rpe is None or len(e.command) < 2:
                         continue
                     w = float(sim) * float(e.outcome_rpe)   # good-outcome command pulls, bad pushes off
@@ -571,7 +582,10 @@ class SensorsMixin:
                 self._motor_steer = self._motor_steer * (1.0 - conf) + (pull_s / wsum) * conf
                 self._motor_throttle = self._motor_throttle * (1.0 - conf) + (pull_t / wsum) * conf
             steer = self._motor_steer = float(_np.clip(self._motor_steer, -1.0, 1.0))
-            throttle = self._motor_throttle = float(_np.clip(self._motor_throttle, -0.3, 1.0))
+            # FULL brake range [−1, 1] — the old −0.3 floor meant the sim's target speed never dropped
+            # below 0.415 (a human's ArrowDown reaches 0.1), so the substrate PHYSICALLY could not slow
+            # for the hairpin no matter what it learned (audit 2026-07-02). Same actuator as the human.
+            throttle = self._motor_throttle = float(_np.clip(self._motor_throttle, -1.0, 1.0))
             try:                             # command → its cortical slot: the act sits IN the field, so the
                 mph = self._cortical_motor_adapter.encode([steer, throttle])   # SAME cross-time STDP that binds
                 self._set_cortical_input_slot(*self.CORTICAL_MOTOR_SLOTS, mph)  # view⊕sound⊕sense now binds command⊕view⊕outcome

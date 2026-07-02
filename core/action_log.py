@@ -150,6 +150,8 @@ class ActionLog:
         min_similarity: float = 0.0,
         robust: bool = False,
         adaptive: bool = True,
+        action: str | None = None,
+        exclude_action: str | None = None,
     ) -> list[tuple[int, float, ActionLogEntry]]:
         """Episodic K-NN over entries' phase signature.
 
@@ -172,6 +174,12 @@ class ActionLog:
                 cluster of past left-turns) an outlier cutoff rejects them
                 all. False → plain top-k above `min_similarity`, similarity
                 itself discounting the far ones.
+            action / exclude_action: keep only / drop entries of one action
+                kind. The log holds TWO signature spaces of the same shape —
+                "drive" keys on perception (gaze⊕trend⊕speed⊕loom⊕near),
+                verbal acts key on the felt body — so a query must compare
+                like with like: shape alone can't tell them apart (audit
+                2026-07-02, verbal↔motor cross-contamination).
 
         Returns [(index, similarity, entry)] sorted by similarity desc.
         Entries без a phase signature or с a mismatched shape are skipped.
@@ -186,6 +194,10 @@ class ActionLog:
         for idx in range(horizon):
             entry = self._entries[idx]
             if not entry.phase_signature:
+                continue
+            if action is not None and entry.action != action:
+                continue
+            if exclude_action is not None and entry.action == exclude_action:
                 continue
             sig = np.asarray(entry.phase_signature, dtype=float)
             if sig.shape != probe.shape:

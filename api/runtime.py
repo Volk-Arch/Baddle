@@ -815,8 +815,11 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             return
         try:
             probe = self._current_phase_signature()
+            # exclude "drive": motor entries key on PERCEPTION (gaze⊕speed…), same 5-d shape as the felt
+            # signature this probe carries — without the kind filter they matched by shape and a random
+            # steering outcome could fire (or mask) the prospective brake (audit 2026-07-02).
             hits = self.action_log.query_similar(
-                probe, k=10, metric="circular",
+                probe, k=10, metric="circular", exclude_action="drive",
             )
         except Exception:
             return
@@ -2058,7 +2061,7 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                 return None
             hits = log.query_similar(
                 self._current_phase_signature(), k=5, exclude_recent=1,
-                metric="proximity")
+                metric="proximity", exclude_action="drive")   # drive keys on perception, not felt — same shape, other space
             rpes = [float(e.outcome_rpe) for (_i, _s, e) in hits
                     if e.outcome_rpe is not None]
             return sum(rpes) / len(rpes) if rpes else None
