@@ -371,14 +371,7 @@ function _runStreamLoop() {
     for (let i = 0, j = 0; i < data.length; i += 4) {
       pixels[j++] = data[i]; pixels[j++] = data[i + 1]; pixels[j++] = data[i + 2];
     }
-    let pixelsRight;                                        // STEREO — capture the sim's right eye too (disparity)
     const sim = camState.sim;
-    if (sim && sim.state.stereo && sim.canvasR) {
-      cctx.drawImage(sim.canvasR, 0, 0, W, H);             // reuse the capture canvas for the right frame
-      const dR = cctx.getImageData(0, 0, W, H).data;
-      pixelsRight = new Array(W * H * 3);
-      for (let i = 0, j = 0; i < dR.length; i += 4) { pixelsRight[j++] = dR[i]; pixelsRight[j++] = dR[i + 1]; pixelsRight[j++] = dR[i + 2]; }
-    }
     camState.inFlight = true;
     const focus = camState.pendingFocus; camState.pendingFocus = null;   // a click → focus once, backend then follows
     // CRASH delivery — read the LATCHED hits (sim latches ranRed/hitOncoming, which live one ~16ms physics
@@ -397,7 +390,7 @@ function _runStreamLoop() {
     try {
       const r = await fetch('/api/sensor/video', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pixels, width: W, height: H, channels: 3, dt: +frameDt.toFixed(3), focus: focus || undefined, pixels_right: pixelsRight, crashed: simCrashed || undefined, crash_speed: simCrashed ? simCrashSpeed : undefined, crash_kinds: simCrashed ? crashKinds : undefined, skip_recall: (camState.showRecall === false) || undefined }),
+        body: JSON.stringify({ pixels, width: W, height: H, channels: 3, dt: +frameDt.toFixed(3), focus: focus || undefined, crashed: simCrashed || undefined, crash_speed: simCrashed ? simCrashSpeed : undefined, crash_kinds: simCrashed ? crashKinds : undefined, skip_recall: (camState.showRecall === false) || undefined }),
       });
       const res = await r.json();
       if (res.ok) {
@@ -530,7 +523,6 @@ async function startServerDrive(opts) {
   opts = opts || {};
   if (camState.running) stopCamera();                      // both would feed the SAME VideoStream
   stopDaydream();
-  const stereo = !!(document.getElementById('sim-stereo') || {}).checked;
   const city = !!(document.getElementById('sim-city') || {}).checked;    // город: 90° повороты + перекрёстки + пешеходы
   const status = document.getElementById('cam-status');
   if (!srvState.mapSim && typeof createDriveSim === 'function') srvState.mapSim = createDriveSim(4, 2);   // map + curv maths
@@ -549,7 +541,7 @@ async function startServerDrive(opts) {
   try {
     const r = await fetch('/api/sim/drive/start', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ realtime: true, stereo, city, restart: true, track: track || undefined, lights: lights || undefined }),
+      body: JSON.stringify({ realtime: true, city, restart: true, track: track || undefined, lights: lights || undefined }),
     });
     if (!(await r.json()).ok) throw new Error('сервер не стартовал');
   } catch (e) {
@@ -694,7 +686,7 @@ const camToggleBtn = document.getElementById('cam-toggle');
 if (camToggleBtn) camToggleBtn.addEventListener('click', () => { camState.running ? stopCamera() : startCamera(); });
 const srvDriveBtn = document.getElementById('srv-drive-btn');
 if (srvDriveBtn) srvDriveBtn.addEventListener('click', () => { srvState.on ? stopServerDrive() : startServerDrive(); });
-// stereo (#sim-stereo) is read at start of the server drive; toggling mid-run applies on the next «поехать».
+// depth is the world's own geometry now, fed on every frame — no stereo toggle (the rendered pair was noise).
 const simRecallCb = document.getElementById('sim-recall');   // «о чём думает» mosaic is costly — let the user off it
 if (simRecallCb) simRecallCb.addEventListener('change', () => {
   camState.showRecall = simRecallCb.checked;

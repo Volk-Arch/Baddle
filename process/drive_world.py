@@ -57,6 +57,8 @@ _CAR_GLASS = (14, 16, 22); _CAR_LIGHTS = (255, 233, 166)
 _CROSS_CAR = (46, 150, 168); _CROSS_ROOF = (28, 92, 104)     # crossing car — teal (distinct from oncoming red)
 _PED_BODY = (232, 196, 120); _PED_HEAD = (208, 168, 132)     # pedestrian — warm sand (stands out on asphalt/grass)
 _CRASH = (210, 40, 40)
+_DEPTH_SCALE = 16.0    # nearness at the bumper row — the disparity-px family the real camera's
+#                        block-matching also lands in, so depth consumers stay source-agnostic
 
 
 class DriveWorld:
@@ -101,6 +103,7 @@ class DriveWorld:
         self.lap_crashes = 0; self.lap_reds = 0
         self.last_lap_crashes = 0; self.last_lap_reds = 0
         self._prev_lap = 0
+        self.depth: "np.ndarray | None" = None   # ground-truth nearness map — painted by every render()
 
     # ── track ────────────────────────────────────────────────────────────────
     def curvature_at(self, s: float) -> float:
@@ -246,11 +249,20 @@ class DriveWorld:
         return curv
 
     # ── render ───────────────────────────────────────────────────────────────
-    def render(self, eye_shift: float = 0.0) -> np.ndarray:
+    def render(self) -> np.ndarray:
         """POV frame (H,W,3 uint8) — the same geometry as the JS render: the road runs straight at the
         base and bends away ∝(1−t)²; markings stream with s (optical flow); the light and the oncoming
         car approach with perspective. Drawn per-ROW (the JS draws 24 depth bands — visually the same
-        curve, and rows vectorise). eye_shift = horizontal parallax of the near rows (stereo right eye)."""
+        curve, and rows vectorise).
+
+        Alongside the colour the world paints its own DEPTH (`self.depth`, H×W nearness: 0 = sky,
+        _DEPTH_SCALE at the bumper). The probe (2026-07-02) showed block-matching a rendered stereo
+        pair returns edge artefacts, not objects — flat synthetic fills give it nothing to match. But
+        the world KNOWS its geometry, so it hands true depth over directly (a training sandbox may —
+        CARLA ships a depth camera for the same reason); `_disparity` stays the REAL-camera path.
+        The ground recedes row by row while an upright object (car, pedestrian) holds ONE closeness
+        over its whole height — exactly the «mass standing above the ground plane» signature the
+        path-block primitive reads."""
         W, H = self.w, self.h
         hor = int(round(H * 0.42))
         img = np.empty((H, W, 3), dtype=np.float64)
@@ -258,18 +270,23 @@ class DriveWorld:
         g = np.linspace(0.0, 1.0, hor)[:, None]
         img[:hor] = (1 - g[..., None]) * np.array(_SKY_TOP) + g[..., None] * np.array(_SKY_BOT)
         img[hor:] = _GROUND
+        # depth — the flat ground plane: nearness grows with the row (t=0 horizon → far, t=1 → bumper)
+        dep = np.zeros((H, W), dtype=np.float64)
+        dep[hor:] = _DEPTH_SCALE * ((np.arange(hor, H) - hor) / max(1, H - hor))[:, None]
 
         curv = self.curvature_at(self.s)
         car_bx = W / 2 - self.car_x * W * 0.42
         bend = curv * W * 0.5
-        cx = lambda t: car_bx + bend * (1 - t) * (1 - t) - eye_shift * t
+        cx = lambda t: car_bx + bend * (1 - t) * (1 - t)
         hw = lambda t: (W * 0.012) + (W * 0.46 - W * 0.012) * t
         van_x = cx(0.0)
 
-        def row_fill(y, x0, x1, color):
+        def row_fill(y, x0, x1, color, d=None):
             a, b = int(max(0, math.floor(x0))), int(min(W, math.ceil(x1)))
             if b > a:
                 img[y, a:b] = color
+                if d is not None:               # an upright object: constant closeness over its height
+                    dep[y, a:b] = d
 
         for y in range(hor, H):
             t = (y - hor) / max(1, H - hor)
@@ -286,7 +303,7 @@ class DriveWorld:
             row_fill(y, c - gap - cw, c - gap, _YELLOW)
             row_fill(y, c + gap, c + gap + cw, _YELLOW)
 
-        def disc(cx_, cy_, r, color):
+        def disc(cx_, cy_, r, color, d=None):
             x0, x1 = int(max(0, cx_ - r - 1)), int(min(W, cx_ + r + 2))
             y0, y1 = int(max(0, cy_ - r - 1)), int(min(H, cy_ + r + 2))
             if x1 <= x0 or y1 <= y0:
@@ -294,6 +311,8 @@ class DriveWorld:
             yy, xx = np.mgrid[y0:y1, x0:x1]
             m = (xx - cx_) ** 2 + (yy - cy_) ** 2 <= r * r
             img[y0:y1, x0:x1][m] = color
+            if d is not None:
+                dep[y0:y1, x0:x1][m] = d
 
         # traffic light — approaching lamp + stop line once close
         if self.light_dist < 1.3:
@@ -301,7 +320,8 @@ class DriveWorld:
             lamp_r = max(2.0, W * 0.01 + W * 0.055 * t * t)
             lx = van_x + (W * 0.5 - van_x) * t
             ly = hor * 0.3 + hor * 0.72 * t
-            disc(lx, ly, lamp_r, _RED_LAMP if self.light_color == "red" else _GREEN_LAMP)
+            disc(lx, ly, lamp_r, _RED_LAMP if self.light_color == "red" else _GREEN_LAMP,
+                 d=_DEPTH_SCALE * t)    # the lamp hangs above the corridor — depth pops it, no path-block
             if t > 0.55:
                 lt = (t - 0.55) / 0.45
                 y2 = int(hor + (H - hor) * lt)
@@ -312,6 +332,7 @@ class DriveWorld:
         # oncoming car — grows on the left lane (looming); body + dark-red cabin + windscreen + lights
         if self.oncoming_dist < 1.15:
             t = max(0.0, 1 - self.oncoming_dist / 1.15)
+            od = _DEPTH_SCALE * t
             ox = cx(t) - hw(t) * 0.5
             oy = hor + (H - hor) * t
             ow = max(5.0, hw(t) * 0.5 * t + 3); oh = ow * 0.72
@@ -320,52 +341,55 @@ class DriveWorld:
             for yy2 in range(y0, y1):                        # trapezoid: roof narrower than the sill
                 u = (yy2 - (oy - oh)) / max(1e-6, oh)        # 0 roof → 1 sill
                 wd = top_w + (ow - top_w) * u
-                row_fill(yy2, ox - wd / 2, ox + wd / 2, _CAR_BODY)
+                row_fill(yy2, ox - wd / 2, ox + wd / 2, _CAR_BODY, d=od)
             yc1 = int(min(H, oy - oh + oh * 0.34))
             for yy2 in range(y0, yc1):
-                row_fill(yy2, ox - top_w / 2, ox + top_w / 2, _CAR_CABIN)
+                row_fill(yy2, ox - top_w / 2, ox + top_w / 2, _CAR_CABIN, d=od)
             yg0, yg1 = int(max(0, oy - oh * 0.62)), int(min(H, oy - oh * 0.34))
             for yy2 in range(yg0, yg1):
-                row_fill(yy2, ox - top_w * 0.4, ox + top_w * 0.4, _CAR_GLASS)
+                row_fill(yy2, ox - top_w * 0.4, ox + top_w * 0.4, _CAR_GLASS, d=od)
             if t > 0.5:
                 hr = max(1.0, ow * 0.1)
-                disc(ox - ow * 0.28, oy - oh * 0.12, hr, _CAR_LIGHTS)
-                disc(ox + ow * 0.28, oy - oh * 0.12, hr, _CAR_LIGHTS)
+                disc(ox - ow * 0.28, oy - oh * 0.12, hr, _CAR_LIGHTS, d=od)
+                disc(ox + ow * 0.28, oy - oh * 0.12, hr, _CAR_LIGHTS, d=od)
 
         # CROSSING car — a teal car pulling across my path at the intersection ahead (distinct from the
         # dark-red oncoming). Shown only when present; it drifts from its side toward my lane as I approach
         # (lateral ∝ remaining distance), reading as «a car cutting across in front». Brake or T-bone it.
         if self.cross_present and self.cross_dist < 1.3:
             t = max(0.0, 1 - self.cross_dist / 1.3)
+            cd = _DEPTH_SCALE * t
             lane = self.cross_side * (0.15 + 0.5 * (self.cross_dist / 1.3))   # far→offset, near→toward centre
             ccx = cx(t) + lane * hw(t) * 1.3
             oy = hor + (H - hor) * t
             cw = max(7.0, hw(t) * 0.75 * t + 5); ch = cw * 0.5
             y0, y1 = int(max(0, oy - ch)), int(min(H, oy))
             for yy2 in range(y0, y1):
-                row_fill(yy2, ccx - cw / 2, ccx + cw / 2, _CROSS_CAR)
+                row_fill(yy2, ccx - cw / 2, ccx + cw / 2, _CROSS_CAR, d=cd)
             yr0, yr1 = int(max(0, oy - ch)), int(min(H, oy - ch * 0.45))   # roof band (darker)
             for yy2 in range(yr0, yr1):
-                row_fill(yy2, ccx - cw * 0.42, ccx + cw * 0.42, _CROSS_ROOF)
+                row_fill(yy2, ccx - cw * 0.42, ccx + cw * 0.42, _CROSS_ROOF, d=cd)
 
         # PEDESTRIAN — a small upright figure (head + body) on the road, present-or-not, stepping toward my
         # lane as I near. Brake and they cross; barrel in and you hit them.
         if self.ped_present and self.ped_dist < 1.1:
             t = max(0.0, 1 - self.ped_dist / 1.1)
+            pd = _DEPTH_SCALE * t
             lane = self.ped_side * (0.1 + 0.45 * (self.ped_dist / 1.1))
             pcx = cx(t) + lane * hw(t) * 1.2
             oy = hor + (H - hor) * t
             ph = max(6.0, hw(t) * 0.55 * t + 6); pw = max(2.0, ph * 0.32)
             y0, y1 = int(max(0, oy - ph)), int(min(H, oy))
             for yy2 in range(y0, y1):                             # body (a slim bar)
-                row_fill(yy2, pcx - pw / 2, pcx + pw / 2, _PED_BODY)
-            disc(pcx, oy - ph, max(1.5, pw * 0.6), _PED_HEAD)     # head
+                row_fill(yy2, pcx - pw / 2, pcx + pw / 2, _PED_BODY, d=pd)
+            disc(pcx, oy - ph, max(1.5, pw * 0.6), _PED_HEAD, d=pd)   # head
 
-        # crash flash
+        # crash flash — colour only; the geometry (depth) is untouched by the flash
         if self.crash > 0:
             a = min(0.55, self.crash)
             img = img * (1 - a) + np.array(_CRASH, dtype=float) * a
 
+        self.depth = dep
         return np.clip(img, 0, 255).astype(np.uint8)
 
     # ── telemetry for the /state endpoint ────────────────────────────────────

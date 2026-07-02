@@ -549,7 +549,7 @@ class VideoStream:
         return {"kind": "scene", "role": "container",
                 "n_objects": self._tracker.n_objects, "children": objects}
 
-    def feed_frame(self, frame, frame_right=None, dt: float = 0.18, thin: bool = False) -> dict:
+    def feed_frame(self, frame, frame_right=None, depth=None, dt: float = 0.18, thin: bool = False) -> dict:
         """One stream tick — perceive a frame (saccade + recognise + loop), then judge it against the
         TEMPORAL prediction. The cross-frame followed_by lives HERE, not in feed_image: предсказали
         следующий фокус → увидели → ошибка. A focus the wave didn't expect (cut, cyclist) spikes
@@ -569,6 +569,13 @@ class VideoStream:
         # learned scales hold at ANY cadence. Clamped — a stalled tab must not blow the windows open.
         rel = self._dt_rel = float(np.clip((float(dt) if dt else 0.18) / 0.18, 0.25, 8.0))
         self._dt_thick_acc = float(getattr(self, "_dt_thick_acc", 0.0)) + (float(dt) if dt else 0.18)
+        # GROUND-TRUTH depth (the sim's own geometry; a real depth camera would land here too) — fresh
+        # EVERY tick, thin included: it rides the source's render for free, and the collision reflex
+        # needs CURRENT depth while an obstacle closes, not a value held from the last thick tick.
+        # Block-matching `_disparity` (below, thick-only) remains the real STEREO-camera path — the
+        # sim's rendered pair was noise to it (flat fills, nothing to match; probe 2026-07-02).
+        if depth is not None:
+            self._depth_map = np.asarray(depth, dtype=float)
         # looming — radial expansion (something flying AT me) → innate magno startle BEFORE I name it.
         # Runs EVERY tick (thin included — the threat reflex is the fast layer's whole point) against the
         # previous SEEN frame of any kind, rate-normalised by the call interval.
@@ -598,8 +605,9 @@ class VideoStream:
         # STEREO (opt-in): a right-eye frame → horizontal disparity IS depth. It plugs into _depth_map,
         # which _track_object reads to segment objects BY DEPTH (a turn is ONE depth, not fragmented by
         # motion). Mono (frame_right=None) → _depth_map None → the motion path, unchanged.
-        self._depth_map = (_disparity(arr, np.asarray(frame_right))
-                           if frame_right is not None else None)
+        if depth is None:
+            self._depth_map = (_disparity(arr, np.asarray(frame_right))
+                               if frame_right is not None else None)
         # SELF-MOTION perceived ONCE per thick frame — egomotion shift ⊕ forward zoom (scale) — then REUSED
         # for the window warp, the grid path-integration, and the motor forward model. The forward ZOOM is
         # proprioceptive SPEED: moving forward expands the scene from the focus of expansion.

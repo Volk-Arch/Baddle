@@ -22,11 +22,11 @@ class DriveRun:
     """One driving session: a daemon thread over (world, runtime). Start once; poll state(); stop()."""
 
     def __init__(self, rt, world, frame_dt: float = 0.18, realtime: bool = True,
-                 stereo: bool = True, duration_s: "float | None" = None,
+                 duration_s: "float | None" = None,
                  thin_dt: "float | None" = 0.06):
-        # stereo ON by default (Igor: «симулятор всегда со стерео») — every DriveRun (browser, headless
-        # training, self-willed ride) renders both eyes + depth so the stereo path is always exercised;
-        # the UI checkbox can still turn it off for raw speed.
+        # DEPTH rides every render for free (drive_world paints its own geometry): the sim's stereo
+        # PAIR was noise to block-matching (flat fills — probe 2026-07-02), so the right-eye render
+        # died; the depth path is now always exercised — what «симулятор всегда со стерео» was for.
         self.rt = rt
         self.world = world
         self.frame_dt = float(frame_dt)
@@ -36,7 +36,6 @@ class DriveRun:
         self.thin_dt = float(thin_dt) if thin_dt else None
         self.thick_every = max(1, round(self.frame_dt / self.thin_dt)) if self.thin_dt else 1
         self.realtime = bool(realtime)
-        self.stereo = bool(stereo)
         self.duration_s = float(duration_s) if duration_s else None
         self.stop_event = threading.Event()
         self.thread: "threading.Thread | None" = None
@@ -79,10 +78,12 @@ class DriveRun:
                 t0 = time.perf_counter()
                 self.world.step(step_dt, steer=steer, throttle=throttle, driven=True)
                 frame = self.world.render()
-                right = self.world.render(eye_shift=9.0) if (self.stereo and thick) else None
                 crashed, crash_speed, crash_kinds = self.world.take_hits()
+                # ground-truth depth EVERY tick (thin included) — the render paints it for free, and
+                # the collision reflex is a thin-tick citizen: it must see CURRENT depth, not a value
+                # held from the last thick tick while the obstacle closes.
                 trace = self.rt.feed_video_frame(
-                    frame, frame_right=right, crashed=crashed, crash_speed=crash_speed,
+                    frame, depth=self.world.depth, crashed=crashed, crash_speed=crash_speed,
                     crash_kinds=crash_kinds, skip_recall=True, dt=step_dt, thin=not thick)
                 m = trace.get("motor") or {}
                 steer = float(m.get("steer", 0.0))
@@ -120,7 +121,7 @@ class DriveRun:
             "proc_ms": round(proc * 1000, 1), "wall_hz": round(wall_hz, 2),
             "thin_dt": self.thin_dt, "thick_every": self.thick_every,
             "proc_thick_ms": round((self.proc_thick_ema or 0.0) * 1000, 1),
-            "realtime": self.realtime, "stereo": self.stereo,
+            "realtime": self.realtime,
             "motor": {"steer": round(self.motor["steer"], 3), "throttle": round(self.motor["throttle"], 3)},
             "telemetry": self.world.telemetry(),
         }

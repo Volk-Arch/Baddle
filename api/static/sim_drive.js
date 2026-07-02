@@ -7,13 +7,9 @@
   'use strict';
 
   function createDriveSim(w, h) {
-    const canvas = document.createElement('canvas');          // left eye (the mono / primary stream)
+    const canvas = document.createElement('canvas');
     canvas.width = w; canvas.height = h;
     const ctx = canvas.getContext('2d');
-    const canvasR = document.createElement('canvas');         // right eye (only drawn when stereo is on)
-    canvasR.width = w; canvasR.height = h;
-    const ctxR = canvasR.getContext('2d');
-    const PARALLAX = 9;                                        // px shift of the NEAREST rows between eyes (disparity)
 
     const st = {
       s: 0,            // distance travelled — drives optical flow + the curvature schedule
@@ -24,7 +20,6 @@
       driven: false,   // is anyone actually at the wheel (substrate or keys); else the car idles straight
       crash: 0,        // crash-flash timer (s)
       offroad: false,  // currently off the road
-      stereo: false,   // also render the right eye (parallax → disparity) when on
       autopilot: false, // the SUBSTRATE drives — extSteer/extThrottle come from its motor command
       extSteer: 0, extThrottle: 0,
       lightDist: 2.0, lightColor: 'green', ranRed: false,   // traffic light as an APPROACHING object (learned hazard)
@@ -190,8 +185,7 @@
       let curv = 0;
       for (let k = 0; k < sub; k++) curv = stepPhysics(dt / sub);
 
-      render(curv, ctx, 0);                              // left eye — the primary/mono stream
-      if (st.stereo) render(curv, ctxR, PARALLAX);       // right eye — near rows shifted → disparity
+      render(curv, ctx);
 
       // LAP TIMING — one lap = a full TRACK_LEN of travel. Accumulate REAL dt; on a lap rollover bank the
       // last time and the best. The UI reads st.lapClock/lastLapTime/bestLapTime (surfaced under the map).
@@ -292,10 +286,9 @@
       tctx.lineTo(cx_, cy); tctx.lineTo(dx, dy); tctx.closePath(); tctx.fill();
     }
 
-    // Draw the POV road into `tctx`. eyeShift = horizontal parallax of the NEAREST rows (px): 0 for the
-    // left/mono eye, +PARALLAX for the right. Far rows (t→0) don't move, near rows (t→1) shift most, so the
-    // left/right pair carries a real depth-gradient of disparity (far≈0, near≈PARALLAX) for block-matching.
-    function render(curv, tctx, eyeShift) {
+    // Draw the POV road into `tctx`. (The right-eye parallax render died with sim stereo — the flat
+    // synthetic fills gave block-matching nothing to match; the server world hands over true depth.)
+    function render(curv, tctx) {
       const W = canvas.width, H = canvas.height, hor = Math.round(H * 0.42);
       // sky
       const g = tctx.createLinearGradient(0, 0, 0, hor);
@@ -310,7 +303,7 @@
       // car) and BENDS away with depth NON-linearly (∝(1−t)²) — near rows almost straight, far rows curve to the side.
       // THAT reads as a real corner. The old version leaned the WHOLE road off a shoved vanishing point, so a bend
       // looked like the road sliding sideways, not curving (Igor: «уходит вправо сильно, отрисовка неверная»).
-      const cx = (t) => carBX + bend * (1 - t) * (1 - t) - eyeShift * t;
+      const cx = (t) => carBX + bend * (1 - t) * (1 - t);
       const vanX = cx(0);                                // vanishing point = the road centre at the horizon (light approach)
       const hw = (t) => (W * 0.012) + (W * 0.46 - W * 0.012) * t;   // road half-width: horizon → bottom
 
@@ -405,7 +398,7 @@
 
     function setLights(list) { st.userLights = list || []; st._prevLightF = null; }   // user-placed lights (by lap fraction)
     function setCity(on) { cityMode = !!on; if (!userTrackCurv) buildTrackPath(); }   // город → boxy map (rebuild path)
-    return { canvas, canvasR, step, key, state: st, drawMap, setTrack, setLights, setCity, curvAt: curvatureAt };
+    return { canvas, step, key, state: st, drawMap, setTrack, setLights, setCity, curvAt: curvatureAt };
   }
 
   global.createDriveSim = createDriveSim;

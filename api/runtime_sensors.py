@@ -408,8 +408,8 @@ class SensorsMixin:
         _PImg.fromarray(mosaic).save(buf, "PNG")
         return "data:image/png;base64," + _b64.b64encode(buf.getvalue()).decode()
 
-    def feed_video_frame(self, frame, focus=None, frame_right=None, crashed=False, crash_speed=0.0,
-                         crash_kinds=0, skip_recall=False, dt=0.18, thin=False) -> dict:
+    def feed_video_frame(self, frame, focus=None, frame_right=None, depth=None, crashed=False,
+                         crash_speed=0.0, crash_kinds=0, skip_recall=False, dt=0.18, thin=False) -> dict:
         """Streaming vision — one frame of a continuous video (webcam / clip) through the STATEFUL
         VideoStream: segment the moving object by temporal-activity (egomotion-compensated), track it
         as a riding attractor through view-changes, build the scene>object>parts container hierarchy.
@@ -520,8 +520,9 @@ class SensorsMixin:
                 vs._focus_age = 8 if focus else 0
             except Exception:
                 pass
-        trace = vs.feed_frame(frame, frame_right=frame_right, dt=dt, thin=thin)
-        trace["stereo"] = getattr(vs, "_depth_map", None) is not None   # depth came from a right-eye frame
+        trace = vs.feed_frame(frame, frame_right=frame_right, depth=depth, dt=dt, thin=thin)
+        trace["stereo"] = getattr(vs, "_depth_map", None) is not None   # depth is live (ground-truth channel
+        #                                                                 or a right-eye frame's disparity)
         trace["nearness"] = getattr(vs, "_last_nearness", 0.0)           # gaze depth vs scene — «близко впереди»
         if thin:                          # FAST-THIN steering tick: no UI payload (hierarchy/masks/thumbs/
             self._motor_emit(trace, dt)   # mosaic are thick views) — straight to the wheel and out.

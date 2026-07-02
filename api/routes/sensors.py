@@ -445,10 +445,11 @@ def api_sensor_video():
 # опыт (fills action_log faster than real time — the forward brake's food).
 @bp.route("/api/sim/drive/start", methods=["POST"])
 def api_sim_drive_start():
-    """Start the in-process drive loop. Body (all optional): {realtime: bool=true, stereo: bool=false,
-    duration_s: float, seed: int, frame_dt: float=0.18, track: [curv…] (drawn track), lights:
-    [{frac,color}…], restart: bool}. One session at a time; restart=true replaces a running one.
-    NOTE: stop the browser's own video stream first — both feed the SAME VideoStream state."""
+    """Start the in-process drive loop. Body (all optional): {realtime: bool=true, duration_s: float,
+    seed: int, frame_dt: float=0.18, track: [curv…] (drawn track), lights: [{frac,color}…], city:
+    bool, restart: bool}. Depth is the world's own geometry, fed on every frame (no stereo option —
+    the rendered pair was noise to block-matching). One session at a time; restart=true replaces a
+    running one. NOTE: stop the browser's own video stream first — both feed the SAME VideoStream."""
     data = request.get_json(silent=True) or {}
     rt = get_runtime()
     existing = getattr(rt, "_drive_run", None)
@@ -467,13 +468,11 @@ def api_sim_drive_start():
         rt, world,
         frame_dt=float(data.get("frame_dt", 0.18) or 0.18),
         realtime=bool(data.get("realtime", True)),
-        stereo=bool(data.get("stereo", True)),        # stereo ON by default (Igor: sim always with stereo)
         duration_s=data.get("duration_s"),
         thin_dt=(float(_thin) if _thin else None))
     rt._drive_run = run
     run.start()
-    return jsonify({"ok": True, "realtime": run.realtime, "stereo": run.stereo,
-                    "duration_s": run.duration_s})
+    return jsonify({"ok": True, "realtime": run.realtime, "duration_s": run.duration_s})
 
 
 @bp.route("/api/sim/drive/stop", methods=["POST"])
