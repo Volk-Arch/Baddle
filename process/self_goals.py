@@ -149,6 +149,8 @@ _SET_COOLDOWN_SEC = 12 * 3600     # ≥12h between forming new self-goals
 _MAX_ACTIVE_SUBSTRATE_GOALS = 3
 _RECOVERY_DEADLINE_SEC = 3 * 24 * 3600   # recovery oneshot deadline
 _ARC_DEADLINE_SEC = 7 * 24 * 3600        # curiosity arc deadline
+_RIDE_SESSION_S = 120.0                  # one self-willed ride ≈ 2 min of lived road (realtime)
+_RIDE_DEADLINE_SEC = 3600                # a ride that never ends its session in 1h = missed
 _ENERGY_COST_SET = 0.01            # Layer 2 cost of forming an intention
 _ARC_PROGRESS_NODES = 3            # on-topic autonomic nodes since arc = «pursued»
 
@@ -252,6 +254,7 @@ def _drive_pressures(rt: Any) -> dict:
         "balance_off": balance_off,
         "neglect": understimulation_level(rt),
         "curiosity": _clamp01(curiosity),
+        "spare": _clamp01(spare),        # raw spare capacity — the ride family reads it (no topic needed)
     }
 
 
@@ -295,12 +298,23 @@ def maybe_set_own_goal(rt: Any) -> int | None:
         g.extras.get("self_goal_kind") == "recovery" for g in active
     )
     have_arc = any(g.extras.get("self_goal_kind") == "arc" for g in active)
+    have_ride = any(g.extras.get("self_goal_kind") == "ride" for g in active)
 
     candidates: list[tuple[float, str]] = []
     if not have_recovery and recovery_p >= _ACT_PRESSURE:
         candidates.append((recovery_p, "recovery"))
     if not have_arc and topic and arc_p >= _ACT_PRESSURE:
         candidates.append((arc_p, "arc"))
+    # Ride family — the growth drive takes the WHEEL: spare capacity + an in-process world to see →
+    # «хочу покататься». No topic needed (the road itself is the material — the sim exists server-side,
+    # no UI back-channel, roadmap мотор-п.2). Gated to QUIET senses (a self-willed ride must never
+    # hijack the user's live stream) and a free loop; the camera stays behind a user gesture by design.
+    ride_p = weights["growth"] * drives["spare"]
+    if not have_ride and ride_p >= _ACT_PRESSURE:
+        _run = getattr(rt, "_drive_run", None)
+        _senses_quiet = (now - float(getattr(rt, "_last_stream_wall", 0.0))) > 10.0
+        if _senses_quiet and not (_run is not None and _run.running):
+            candidates.append((ride_p, "ride"))
     if not candidates:
         return None
     candidates.sort(key=lambda c: -c[0])
@@ -316,6 +330,30 @@ def maybe_set_own_goal(rt: Any) -> int | None:
         meta = {
             "self_goal_kind": "recovery",
             "attribution": attribution,
+            "drive_pressure": round(pressure, 3),
+        }
+    elif fam == "ride":
+        # An intention without the act is bookkeeping — the ride STARTS here or the goal isn't set.
+        # realtime (living the road at the design pace, not a training fast-forward); the session is
+        # bounded, resolution = the session ended (the ride's quality already fed felt-agency per frame).
+        try:
+            from process.drive_runner import DriveRun
+            from process.drive_world import DriveWorld
+            _ride = DriveRun(rt, DriveWorld(), realtime=True,
+                             duration_s=_RIDE_SESSION_S, thin_dt=0.06)
+            rt._drive_run = _ride
+            _ride.start()
+        except Exception:
+            return None
+        text = "Хочу покататься — посмотреть дорогу самому."
+        gid = add_goal(
+            rt.graph, text, kind="oneshot", origin=ORIGIN_SUBSTRATE,
+            deadline_ts=now + _RIDE_DEADLINE_SEC,
+            completion_delta={"valence": 0.5, "agency": 0.7},
+        )
+        meta = {
+            "self_goal_kind": "ride",
+            "ride_duration_s": _RIDE_SESSION_S,
             "drive_pressure": round(pressure, 3),
         }
     else:  # arc
@@ -411,6 +449,18 @@ def maybe_resolve_own_goals(rt: Any) -> list[int]:
                     resolved.append(g.id)
                     _felt_outcome(rt, g)
                     _emit_resolved(rt, g, "completed", "explored")
+                continue
+        if kind == "ride":
+            # The session ended (duration reached, or the user took the loop over) → покатался.
+            # The ride's QUALITY already fed felt-agency per frame (clean laps lift «я причина»,
+            # crashes drop it) — resolution just closes the intention.
+            _run = getattr(rt, "_drive_run", None)
+            if not (_run is not None and _run.running):
+                if complete_goal(rt.graph, g.id, substrate=rt.substrate,
+                                 state=rt.loop.state):
+                    resolved.append(g.id)
+                    _felt_outcome(rt, g)
+                    _emit_resolved(rt, g, "completed", "rode")
                 continue
         deadline = g.extras.get("deadline_ts")
         if deadline is not None and now >= float(deadline):
