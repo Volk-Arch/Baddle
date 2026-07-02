@@ -669,14 +669,9 @@ class SensorsMixin:
                 # outcome steered the wheel.
                 def _ph(v, lo, hi):
                     return float(_np.clip((v - lo) / (hi - lo), 0.0, 1.0)) * _np.pi
-                _ab = getattr(_vs, "_last_gaze_ab", (0.0, 0.0)) or (0.0, 0.0)
-                # 7-d probe: … ⊕ the PERCEPT at gaze (foveal opponent colour) — «глядя на ЭТО» becomes a
-                # recallable context (the red-light probe measured Δ=+0.02 red-vs-green braking: the key
-                # was colour-blind, tolls landed with nothing to recall them by). Category-free by design.
                 probe = _np.array([_ph(_gx, 0.0, 1.0), _ph(_gtrend, -0.25, 0.25),
                                    _ph(_speed, 0.96, 1.04),      # forward zoom — the _global_scale search range
-                                   _ph(_loom, -4.0, 4.0), _ph(_near, 0.0, 4.0),
-                                   _ph(float(_ab[0]), -1.0, 1.0), _ph(float(_ab[1]), -1.0, 1.0)], dtype=float)
+                                   _ph(_loom, -4.0, 4.0), _ph(_near, 0.0, 4.0)], dtype=float)
                 _nb = []                                     # (sim, steer, throttle, rpe) — the lived neighborhood
                 for _i, sim, e in self.action_log.query_similar(probe, k=8, metric="circular",
                                                                 adaptive=False, action="drive"):
