@@ -467,7 +467,7 @@ def api_sim_drive_start():
         rt, world,
         frame_dt=float(data.get("frame_dt", 0.18) or 0.18),
         realtime=bool(data.get("realtime", True)),
-        stereo=bool(data.get("stereo", False)),
+        stereo=bool(data.get("stereo", True)),        # stereo ON by default (Igor: sim always with stereo)
         duration_s=data.get("duration_s"),
         thin_dt=(float(_thin) if _thin else None))
     rt._drive_run = run

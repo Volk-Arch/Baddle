@@ -22,8 +22,11 @@ class DriveRun:
     """One driving session: a daemon thread over (world, runtime). Start once; poll state(); stop()."""
 
     def __init__(self, rt, world, frame_dt: float = 0.18, realtime: bool = True,
-                 stereo: bool = False, duration_s: "float | None" = None,
+                 stereo: bool = True, duration_s: "float | None" = None,
                  thin_dt: "float | None" = 0.06):
+        # stereo ON by default (Igor: «симулятор всегда со стерео») — every DriveRun (browser, headless
+        # training, self-willed ride) renders both eyes + depth so the stereo path is always exercised;
+        # the UI checkbox can still turn it off for raw speed.
         self.rt = rt
         self.world = world
         self.frame_dt = float(frame_dt)
