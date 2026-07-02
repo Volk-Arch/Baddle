@@ -354,6 +354,7 @@ function drawPreview() {
 }
 
 function _runStreamLoop() {
+  if (typeof srvState !== 'undefined' && srvState.on) stopServerDrive();   // one source: local stream replaces the server loop
   const cap = document.getElementById('cam-capture');
   const W = 256, H = 144;                                  // 16:9 capture — acuity/latency balance (160×90 was too coarse, 320×180 too heavy)
   cap.width = W; cap.height = H;
@@ -409,21 +410,12 @@ function _runStreamLoop() {
           camState.sim.state.extThrottle = res.motor.throttle;
         }
         if (res.motor) {                                       // MOTOR gauges — руль (влево/вправо) + газ/тормоз
-          const cm = document.getElementById('cam-motor'); if (cm) cm.style.display = 'block';
           // The STEER gauge shows the WHEEL ANGLE the car actually holds (sim physics), NOT the substrate's raw
           // FORCE command (res.motor.steer). Under force-control the two DIVERGE — force can push left while the
           // wheels are still turned right (a counter-steer to settle), so a force-fed gauge read «влево» while the
           // car turned right (Igor: «отображение поворота рассинхронено»). The wheel angle matches view/heading.
           const s = (camState.sim && typeof camState.sim.state.wheel === 'number') ? camState.sim.state.wheel : res.motor.steer;
-          const th = res.motor.throttle;
-          const ms = document.getElementById('mot-steer'); if (ms) ms.style.left = 'calc(' + (50 + Math.max(-1, Math.min(1, s)) * 46) + '% - 1.5px)';
-          const stx = document.getElementById('mot-steer-txt'); if (stx) stx.textContent = Math.abs(s) < 0.05 ? 'прямо' : (s < 0 ? 'влево ' : 'вправо ') + Math.abs(s).toFixed(2);
-          const mt = document.getElementById('mot-throttle'); if (mt) { mt.style.width = Math.min(100, Math.abs(th) * 100) + '%'; mt.style.background = th < 0 ? '#e07a7a' : '#85B7EB'; }
-          const ttx = document.getElementById('mot-throttle-txt'); if (ttx) ttx.textContent = th < -0.02 ? 'тормоз ' + Math.abs(th).toFixed(2) : th > 0.02 ? 'газ ' + th.toFixed(2) : '—';
-          // actual SPEED — the car's real velocity (sim), what the substrate's forward zoom senses
-          const sp = camState.sim ? (camState.sim.state.speed || 0) : null;
-          const msp = document.getElementById('mot-speed'); if (msp) msp.style.width = (sp == null ? 0 : Math.min(100, sp * 90)) + '%';
-          const sptx = document.getElementById('mot-speed-txt'); if (sptx) sptx.textContent = sp == null ? '—' : Math.round(sp * 100) + ' км/ч';
+          _updateMotorGauges(s, res.motor.throttle, camState.sim ? (camState.sim.state.speed || 0) : null);
         }
         camState.label = (res.hierarchy && res.hierarchy.children && res.hierarchy.children[0]
           && res.hierarchy.children[0].label) || null;
@@ -487,6 +479,19 @@ async function startVideoFile(file) {
   _runStreamLoop();
 }
 
+// MOTOR gauges — one renderer for both loops (browser stream + server-drive viewer): wheel angle,
+// throttle/brake bar, speed. `wheel` is the held wheel ANGLE (not the raw force command — see the
+// stream-loop comment), `speed` null hides the bar.
+function _updateMotorGauges(wheel, throttle, speed) {
+  const cm = document.getElementById('cam-motor'); if (cm) cm.style.display = 'block';
+  const ms = document.getElementById('mot-steer'); if (ms) ms.style.left = 'calc(' + (50 + Math.max(-1, Math.min(1, wheel)) * 46) + '% - 1.5px)';
+  const stx = document.getElementById('mot-steer-txt'); if (stx) stx.textContent = Math.abs(wheel) < 0.05 ? 'прямо' : (wheel < 0 ? 'влево ' : 'вправо ') + Math.abs(wheel).toFixed(2);
+  const mt = document.getElementById('mot-throttle'); if (mt) { mt.style.width = Math.min(100, Math.abs(throttle) * 100) + '%'; mt.style.background = throttle < 0 ? '#e07a7a' : '#85B7EB'; }
+  const ttx = document.getElementById('mot-throttle-txt'); if (ttx) ttx.textContent = throttle < -0.02 ? 'тормоз ' + Math.abs(throttle).toFixed(2) : throttle > 0.02 ? 'газ ' + throttle.toFixed(2) : '—';
+  const msp = document.getElementById('mot-speed'); if (msp) msp.style.width = (speed == null ? 0 : Math.min(100, speed * 90)) + '%';
+  const sptx = document.getElementById('mot-speed-txt'); if (sptx) sptx.textContent = speed == null ? '—' : Math.round(speed * 100) + ' км/ч';
+}
+
 // Live drive telemetry under the map: lap clock (running) / last / best, and the per-lap incident tallies
 // (collisions + red-light runs, reset each lap in sim.step). mm:ss.ss, or ss.ssс under a minute.
 function _fmtLap(sec) {
@@ -532,6 +537,74 @@ function startSimDrive() {                                  // POV drive simulat
   };
   camState.simRAF = requestAnimationFrame(frame);
   _runStreamLoop();                                        // captures sim.canvas → /api/sensor/video
+}
+
+// ── SERVER drive — the world↔substrate loop lives in the SERVER process (process/drive_runner);
+// the browser is a VIEWER: poll /api/sim/drive/state ~4Гц, draw the POV png + fovea ring, feed the
+// gauges + lap telemetry, and reuse the local sim's drawMap for the track dot (same Sochi outline).
+// No frames cross HTTP in the control loop — the audit measured that transport stole ~390ms of every
+// 503ms browser-driven frame. The local 🏎 sim stays the human-driven twin (arrows, drawn tracks).
+const srvState = { on: false, pollId: null, fovea: null, mapSim: null };
+async function startServerDrive() {
+  if (camState.running) stopCamera();                      // both would feed the SAME VideoStream
+  stopDaydream();
+  const stereo = !!(document.getElementById('sim-stereo') || {}).checked;
+  const status = document.getElementById('cam-status');
+  try {
+    const r = await fetch('/api/sim/drive/start', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ realtime: true, stereo, restart: true }),
+    });
+    if (!(await r.json()).ok) throw new Error('сервер не стартовал');
+  } catch (e) {
+    if (status) status.textContent = 'серверный прогон: ' + e.message;
+    return;
+  }
+  srvState.on = true;
+  const btn = document.getElementById('srv-drive-btn'); if (btn) btn.textContent = '⏹ остановить прогон';
+  const mapWrap = document.getElementById('drive-map-wrap'); if (mapWrap) mapWrap.style.display = '';
+  if (!srvState.mapSim && typeof createDriveSim === 'function') srvState.mapSim = createDriveSim(4, 2);   // map renderer only
+  const prev = document.getElementById('cam-preview');
+  const pctx = prev ? prev.getContext('2d') : null;
+  const img = new Image();
+  img.onload = () => {
+    if (!pctx) return;
+    pctx.drawImage(img, 0, 0, prev.width, prev.height);
+    const f = srvState.fovea;
+    if (f) {                                               // the round high-acuity focus, like the local overlay
+      pctx.beginPath(); pctx.arc(f.cx * prev.width, f.cy * prev.height, f.r * Math.min(prev.width, prev.height), 0, Math.PI * 2);
+      pctx.strokeStyle = '#46e08a'; pctx.lineWidth = 2.5; pctx.stroke();
+    }
+  };
+  srvState.pollId = setInterval(async () => {
+    try {
+      const res = await (await fetch('/api/sim/drive/state')).json();
+      if (!res.ok) return;
+      if (res.pov) { srvState.fovea = res.fovea || null; img.src = res.pov; }
+      if (status) status.textContent = '⚙ серверный прогон · ' + (res.wall_hz || 0) + ' Гц · кадр ' +
+        Math.round(res.proc_ms || 0) + 'ms' + (res.error ? ' · ошибка: ' + res.error : (res.running ? '' : ' · завершён'));
+      const t = res.telemetry || {};
+      if (res.motor) _updateMotorGauges(typeof t.wheel === 'number' ? t.wheel : res.motor.steer, res.motor.throttle, t.speed);
+      _updateDriveTelemetry(t);
+      if (srvState.mapSim && typeof t.frac === 'number') {   // ride the local map renderer: same outline+dot
+        srvState.mapSim.state.s = t.frac * 52;               // TRACK_LEN of the twin sim
+        srvState.mapSim.state.crash = t.offroad ? 0.3 : 0;
+        const mc = document.getElementById('drive-map');
+        if (mc) srvState.mapSim.drawMap(mc.getContext('2d'), mc.width, mc.height);
+      }
+    } catch (e) { /* keep polling */ }
+  }, 250);
+}
+async function stopServerDrive() {
+  if (srvState.pollId) { clearInterval(srvState.pollId); srvState.pollId = null; }
+  srvState.on = false;
+  try { await fetch('/api/sim/drive/stop', { method: 'POST' }); } catch (e) { /* already down */ }
+  const btn = document.getElementById('srv-drive-btn'); if (btn) btn.textContent = '⚙ серверный прогон';
+  const status = document.getElementById('cam-status'); if (status) status.textContent = 'серверный прогон остановлен';
+  const mapWrap = document.getElementById('drive-map-wrap'); if (mapWrap) mapWrap.style.display = 'none';
+  const cm = document.getElementById('cam-motor'); if (cm) cm.style.display = 'none';
+  const prev = document.getElementById('cam-preview');
+  if (prev) { try { prev.getContext('2d').clearRect(0, 0, prev.width, prev.height); } catch (e) { /* ignore */ } }
 }
 
 function stopCamera() {
@@ -612,6 +685,8 @@ const camToggleBtn = document.getElementById('cam-toggle');
 if (camToggleBtn) camToggleBtn.addEventListener('click', () => { camState.running ? stopCamera() : startCamera(); });
 const simDriveBtn = document.getElementById('sim-drive-btn');
 if (simDriveBtn) simDriveBtn.addEventListener('click', () => { (camState.running && camState.sim) ? stopCamera() : startSimDrive(); });
+const srvDriveBtn = document.getElementById('srv-drive-btn');
+if (srvDriveBtn) srvDriveBtn.addEventListener('click', () => { srvState.on ? stopServerDrive() : startServerDrive(); });
 const simStereoCb = document.getElementById('sim-stereo');
 if (simStereoCb) simStereoCb.addEventListener('change', () => { if (camState.sim) camState.sim.state.stereo = simStereoCb.checked; });
 const simMotorCb = document.getElementById('sim-motor');
