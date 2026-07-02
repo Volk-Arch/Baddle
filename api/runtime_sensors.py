@@ -500,6 +500,10 @@ class SensorsMixin:
                     parts.append("проехал на красный — удар")
                 if _k & 4:
                     parts.append("столкнулся со встречной машиной")
+                if _k & 8:
+                    parts.append("врезался в машину на перекрёстке")
+                if _k & 16:
+                    parts.append("сбил пешехода")
                 if (_k & 1) and not (_prev_kinds & 1):
                     parts.append("вылетел с дороги")
                 if parts:

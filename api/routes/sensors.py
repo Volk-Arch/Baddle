@@ -461,7 +461,7 @@ def api_sim_drive_start():
     world = DriveWorld(
         w=256, h=144,
         track_curv=data.get("track"), lights=data.get("lights"),
-        seed=data.get("seed"))
+        seed=data.get("seed"), city=bool(data.get("city", False)))
     _thin = data.get("thin_dt", 0.06)          # fast-thin steering cadence; 0/null → single-cadence
     run = DriveRun(
         rt, world,

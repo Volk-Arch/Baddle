@@ -30,6 +30,21 @@ NODES = [
     (0.93, 0.00), (1.00, 0.00),          # onto the start straight — closes the loop
 ]
 
+# CITY block — sharp ~90° corners with straights between (Igor «повороты на 90 как в городе»). A
+# sustained high curvature over a short segment reads as a right-angle turn; the substrate must brake
+# HARD for these (a fast entry washes straight off). curv sign: + right, − left.
+CITY_NODES = [
+    (0.00, 0.0), (0.12, 0.0),
+    (0.14, 1.5), (0.20, 1.5), (0.22, 0.0),      # sharp RIGHT
+    (0.35, 0.0),
+    (0.37, -1.5), (0.43, -1.5), (0.45, 0.0),    # sharp LEFT
+    (0.58, 0.0),
+    (0.60, 1.5), (0.66, 1.5), (0.68, 0.0),      # sharp RIGHT
+    (0.82, 0.0),
+    (0.84, -1.5), (0.90, -1.5), (0.92, 0.0),    # sharp LEFT
+    (1.00, 0.0),
+]
+
 # palette (sim_drive.js hex → RGB)
 _SKY_TOP = (36, 48, 80); _SKY_BOT = (115, 130, 160)
 _GROUND = (49, 64, 44); _ASPHALT = (59, 62, 69)
@@ -39,6 +54,8 @@ _RED_LAMP = (238, 47, 47); _GREEN_LAMP = (51, 224, 71)
 _STOP_LINE = (238, 240, 242)
 _CAR_BODY = (32, 34, 44); _CAR_CABIN = (125, 31, 34)
 _CAR_GLASS = (14, 16, 22); _CAR_LIGHTS = (255, 233, 166)
+_CROSS_CAR = (46, 150, 168); _CROSS_ROOF = (28, 92, 104)     # crossing car — teal (distinct from oncoming red)
+_PED_BODY = (232, 196, 120); _PED_HEAD = (208, 168, 132)     # pedestrian — warm sand (stands out on asphalt/grass)
 _CRASH = (210, 40, 40)
 
 
@@ -47,10 +64,12 @@ class DriveWorld:
     equally a training harness and a probe fixture. All rates are dt-scaled exactly like the JS."""
 
     def __init__(self, w: int = 256, h: int = 144, track_curv: "list[float] | None" = None,
-                 lights: "list[dict] | None" = None, seed: "int | None" = None):
+                 lights: "list[dict] | None" = None, seed: "int | None" = None, city: bool = False):
         self.w, self.h = int(w), int(h)
         self.rng = np.random.default_rng(seed)
         self.track_curv = [float(c) for c in track_curv] if track_curv else None   # user-drawn track (N samples)
+        self.city = bool(city)                          # city = sharp 90° block corners (CITY_NODES)
+        self._nodes = CITY_NODES if city else NODES
         self.user_lights = [{"frac": float(L["frac"]), "color": str(L.get("color", "red"))}
                             for L in (lights or [])] or None
         # — car state (sim_drive.js `st`) —
@@ -65,6 +84,13 @@ class DriveWorld:
         self.lap = 0
         self.light_dist = 2.0; self.light_color = "green"; self.ran_red = False
         self.oncoming_dist = 3.0; self.hit_oncoming = False
+        # — CITY hazards (perpendicular traffic + pedestrians): an approaching intersection where a car
+        #   crosses / a person steps out; each takes a fixed TIME to clear, so arriving FAST = a hit and
+        #   BRAKING lets it pass (learnable). Distances close with MY speed; *_age = time since it started.
+        self.cross_dist = 2.6; self.cross_age = 0.0; self.cross_side = 1; self.hit_cross = False
+        self.cross_present = bool(self.rng.random() < 0.6)
+        self.ped_dist = 4.0; self.ped_age = 0.0; self.ped_side = -1; self.hit_ped = False
+        self.ped_present = bool(self.rng.random() < 0.5)
         self._prev_light_f: "float | None" = None
         # — event latches (same semantics as sim_drive.js _latchHit: physics events live one ~16ms
         #   substep; latch kind-bits + impact speed until the frame consumer reads & clears) —
@@ -82,10 +108,11 @@ class DriveWorld:
         if self.track_curv:
             n = len(self.track_curv)
             return self.track_curv[min(n - 1, max(0, int(f * n)))]
+        nodes = self._nodes
         i = 0
-        while i < len(NODES) - 1 and NODES[i + 1][0] <= f:
+        while i < len(nodes) - 1 and nodes[i + 1][0] <= f:
             i += 1
-        a = NODES[i]; b = NODES[min(i + 1, len(NODES) - 1)]
+        a = nodes[i]; b = nodes[min(i + 1, len(nodes) - 1)]
         u = max(0.0, min(1.0, (f - a[0]) / ((b[0] - a[0]) or 1.0)))
         return a[1] + (b[1] - a[1]) * u
 
@@ -184,6 +211,35 @@ class DriveWorld:
                 self.hit_oncoming = True; self.crash = max(self.crash, 0.5)
                 self.lap_crashes += 1; self._latch_hit(2)
             self.oncoming_dist = 2.5 + float(self.rng.random()) * 2.2
+
+        # CROSSING car — at some intersections a car is pulling across my path; arriving FAST hits it,
+        # BRAKING (speed below the cruise base) lets it clear. Present-or-not per intersection (visible in
+        # the render when present), so the substrate learns «see a car crossing → brake». crash_kind 8.
+        self.hit_cross = False
+        self.cross_age += dt
+        self.cross_dist -= self.speed * dt * 0.5
+        if self.cross_dist <= 0:
+            if self.cross_present and self.speed > 0.55:     # didn't slow → T-bone
+                self.hit_cross = True; self.crash = max(self.crash, 0.5)
+                self.lap_crashes += 1; self._latch_hit(3)
+            self.cross_dist = 2.0 + float(self.rng.random()) * 2.5
+            self.cross_present = float(self.rng.random()) < 0.6
+            self.cross_side = 1 if float(self.rng.random()) < 0.5 else -1
+            self.cross_age = 0.0
+
+        # PEDESTRIAN stepping onto the road — same learnable shape (present-or-not, brake to avoid). Slightly
+        # more forgiving speed gate (people are slower / you can squeeze past a bit later). crash_kind 16.
+        self.hit_ped = False
+        self.ped_age += dt
+        self.ped_dist -= self.speed * dt * 0.45
+        if self.ped_dist <= 0:
+            if self.ped_present and self.speed > 0.5:
+                self.hit_ped = True; self.crash = max(self.crash, 0.45)
+                self.lap_crashes += 1; self._latch_hit(4)
+            self.ped_dist = 3.0 + float(self.rng.random()) * 3.5
+            self.ped_present = float(self.rng.random()) < 0.5
+            self.ped_side = -1 if float(self.rng.random()) < 0.5 else 1
+            self.ped_age = 0.0
         return curv
 
     # ── render ───────────────────────────────────────────────────────────────
@@ -272,6 +328,35 @@ class DriveWorld:
                 hr = max(1.0, ow * 0.1)
                 disc(ox - ow * 0.28, oy - oh * 0.12, hr, _CAR_LIGHTS)
                 disc(ox + ow * 0.28, oy - oh * 0.12, hr, _CAR_LIGHTS)
+
+        # CROSSING car — a teal car pulling across my path at the intersection ahead (distinct from the
+        # dark-red oncoming). Shown only when present; it drifts from its side toward my lane as I approach
+        # (lateral ∝ remaining distance), reading as «a car cutting across in front». Brake or T-bone it.
+        if self.cross_present and self.cross_dist < 1.3:
+            t = max(0.0, 1 - self.cross_dist / 1.3)
+            lane = self.cross_side * (0.15 + 0.5 * (self.cross_dist / 1.3))   # far→offset, near→toward centre
+            ccx = cx(t) + lane * hw(t) * 1.3
+            oy = hor + (H - hor) * t
+            cw = max(7.0, hw(t) * 0.75 * t + 5); ch = cw * 0.5
+            y0, y1 = int(max(0, oy - ch)), int(min(H, oy))
+            for yy2 in range(y0, y1):
+                row_fill(yy2, ccx - cw / 2, ccx + cw / 2, _CROSS_CAR)
+            yr0, yr1 = int(max(0, oy - ch)), int(min(H, oy - ch * 0.45))   # roof band (darker)
+            for yy2 in range(yr0, yr1):
+                row_fill(yy2, ccx - cw * 0.42, ccx + cw * 0.42, _CROSS_ROOF)
+
+        # PEDESTRIAN — a small upright figure (head + body) on the road, present-or-not, stepping toward my
+        # lane as I near. Brake and they cross; barrel in and you hit them.
+        if self.ped_present and self.ped_dist < 1.1:
+            t = max(0.0, 1 - self.ped_dist / 1.1)
+            lane = self.ped_side * (0.1 + 0.45 * (self.ped_dist / 1.1))
+            pcx = cx(t) + lane * hw(t) * 1.2
+            oy = hor + (H - hor) * t
+            ph = max(6.0, hw(t) * 0.55 * t + 6); pw = max(2.0, ph * 0.32)
+            y0, y1 = int(max(0, oy - ph)), int(min(H, oy))
+            for yy2 in range(y0, y1):                             # body (a slim bar)
+                row_fill(yy2, pcx - pw / 2, pcx + pw / 2, _PED_BODY)
+            disc(pcx, oy - ph, max(1.5, pw * 0.6), _PED_HEAD)     # head
 
         # crash flash
         if self.crash > 0:

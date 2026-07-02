@@ -531,6 +531,7 @@ async function startServerDrive(opts) {
   if (camState.running) stopCamera();                      // both would feed the SAME VideoStream
   stopDaydream();
   const stereo = !!(document.getElementById('sim-stereo') || {}).checked;
+  const city = !!(document.getElementById('sim-city') || {}).checked;    // город: 90° повороты + перекрёстки + пешеходы
   const status = document.getElementById('cam-status');
   if (!srvState.mapSim && typeof createDriveSim === 'function') srvState.mapSim = createDriveSim(4, 2);   // map + curv maths
   // a drawn track → curvature samples (reuse the sim's own setTrack maths) + the map outline; the
@@ -547,7 +548,7 @@ async function startServerDrive(opts) {
   try {
     const r = await fetch('/api/sim/drive/start', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ realtime: true, stereo, restart: true, track: track || undefined, lights: lights || undefined }),
+      body: JSON.stringify({ realtime: true, stereo, city, restart: true, track: track || undefined, lights: lights || undefined }),
     });
     if (!(await r.json()).ok) throw new Error('сервер не стартовал');
   } catch (e) {
