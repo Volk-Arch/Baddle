@@ -438,6 +438,63 @@ def api_sensor_video():
     return jsonify({"ok": True, **result})
 
 
+# ── Server-side drive — the world + substrate in ONE process (process/drive_world + drive_runner).
+# The browser is a VIEWER (poll /state), not the transport: the audit (2026-07-02) measured the
+# HTTP/queueing wrapper stealing ~390ms of every 503ms frame. realtime=False = fast-forward прожитый
+# опыт (fills action_log faster than real time — the forward brake's food).
+@bp.route("/api/sim/drive/start", methods=["POST"])
+def api_sim_drive_start():
+    """Start the in-process drive loop. Body (all optional): {realtime: bool=true, stereo: bool=false,
+    duration_s: float, seed: int, frame_dt: float=0.18, track: [curv…] (drawn track), lights:
+    [{frac,color}…], restart: bool}. One session at a time; restart=true replaces a running one.
+    NOTE: stop the browser's own video stream first — both feed the SAME VideoStream state."""
+    data = request.get_json(silent=True) or {}
+    rt = get_runtime()
+    existing = getattr(rt, "_drive_run", None)
+    if existing is not None and existing.running:
+        if not data.get("restart"):
+            return jsonify({"ok": True, "already_running": True})
+        existing.stop()
+    from process.drive_runner import DriveRun
+    from process.drive_world import DriveWorld
+    world = DriveWorld(
+        w=256, h=144,
+        track_curv=data.get("track"), lights=data.get("lights"),
+        seed=data.get("seed"))
+    run = DriveRun(
+        rt, world,
+        frame_dt=float(data.get("frame_dt", 0.18) or 0.18),
+        realtime=bool(data.get("realtime", True)),
+        stereo=bool(data.get("stereo", False)),
+        duration_s=data.get("duration_s"))
+    rt._drive_run = run
+    run.start()
+    return jsonify({"ok": True, "realtime": run.realtime, "stereo": run.stereo,
+                    "duration_s": run.duration_s})
+
+
+@bp.route("/api/sim/drive/stop", methods=["POST"])
+def api_sim_drive_stop():
+    """Stop the drive loop; returns the final state (telemetry survives until the next start)."""
+    rt = get_runtime()
+    run = getattr(rt, "_drive_run", None)
+    if run is None:
+        return jsonify({"ok": True, "was_running": False})
+    was = run.running
+    run.stop()
+    return jsonify({"ok": True, "was_running": was, **run.state(with_pov=False)})
+
+
+@bp.route("/api/sim/drive/state")
+def api_sim_drive_state():
+    """Live readout the browser-viewer polls: POV png + fovea + motor + lap telemetry + wall_hz."""
+    rt = get_runtime()
+    run = getattr(rt, "_drive_run", None)
+    if run is None:
+        return jsonify({"ok": True, "running": False})
+    return jsonify({"ok": True, **run.state(with_pov=request.args.get("pov", "1") != "0")})
+
+
 @bp.route("/api/sensor/daydream")
 def api_sensor_daydream():
     """Idle visual daydream — a held образ surfaces, drifting + fading with recency (#1). The UI polls

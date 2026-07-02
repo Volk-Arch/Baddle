@@ -1,0 +1,112 @@
+"""In-process drive loop — the world (process/drive_world) and the substrate in ONE process:
+step → render → feed_video_frame → motor command → step. The browser's stream loop is replaced by a
+plain thread, so the transport/queueing wrapper (~390ms of every 503ms live frame, audit 2026-07-02)
+disappears and the loop runs at the perception math's honest rate.
+
+Two modes:
+  realtime=True  — pace to the sim tick (sleep the remainder): the substrate drives at the DESIGN
+                   cadence (~5.5Гц of wall time) and the browser can watch via /api/sim/drive/state.
+  realtime=False — fast-forward: no sleep, sim time outruns wall time (~1.5-2×) — the прожитый-опыт
+                   harness (long runs fill action_log with lived corners/crashes for the forward brake).
+
+dt honesty: the world advances a FIXED frame_dt of sim time per frame and the same frame_dt is passed
+to feed_video_frame — rel=1, all rate features at design calibration, runs deterministic (seedable).
+"""
+from __future__ import annotations
+
+import threading
+import time
+
+
+class DriveRun:
+    """One driving session: a daemon thread over (world, runtime). Start once; poll state(); stop()."""
+
+    def __init__(self, rt, world, frame_dt: float = 0.18, realtime: bool = True,
+                 stereo: bool = False, duration_s: "float | None" = None):
+        self.rt = rt
+        self.world = world
+        self.frame_dt = float(frame_dt)
+        self.realtime = bool(realtime)
+        self.stereo = bool(stereo)
+        self.duration_s = float(duration_s) if duration_s else None
+        self.stop_event = threading.Event()
+        self.thread: "threading.Thread | None" = None
+        # live readout for /api/sim/drive/state
+        self.frames = 0
+        self.sim_time = 0.0
+        self.proc_ema: "float | None" = None      # smoothed per-frame processing cost (s)
+        self.last_frame = None                    # latest POV (np.uint8 HxWx3) — PNG-encoded on request
+        self.motor = {"steer": 0.0, "throttle": 0.0}
+        self.error: "str | None" = None
+
+    # ── lifecycle ────────────────────────────────────────────────────────────
+    def start(self) -> None:
+        self.thread = threading.Thread(target=self._loop, name="baddle-drive", daemon=True)
+        self.thread.start()
+
+    def stop(self, join_timeout: float = 3.0) -> None:
+        self.stop_event.set()
+        t = self.thread
+        if t is not None and t.is_alive():
+            t.join(timeout=join_timeout)
+
+    @property
+    def running(self) -> bool:
+        return bool(self.thread is not None and self.thread.is_alive())
+
+    # ── the loop ─────────────────────────────────────────────────────────────
+    def _loop(self) -> None:
+        steer, throttle = 0.0, 0.0
+        try:
+            while not self.stop_event.is_set():
+                if self.duration_s is not None and self.sim_time >= self.duration_s:
+                    break
+                t0 = time.perf_counter()
+                self.world.step(self.frame_dt, steer=steer, throttle=throttle, driven=True)
+                frame = self.world.render()
+                right = self.world.render(eye_shift=9.0) if self.stereo else None
+                crashed, crash_speed = self.world.take_hits()
+                trace = self.rt.feed_video_frame(
+                    frame, frame_right=right, crashed=crashed, crash_speed=crash_speed,
+                    skip_recall=True, dt=self.frame_dt)
+                m = trace.get("motor") or {}
+                steer = float(m.get("steer", 0.0))
+                throttle = float(m.get("throttle", 0.0))
+                self.motor = {"steer": steer, "throttle": throttle}
+                self.last_frame = frame
+                self.frames += 1
+                self.sim_time += self.frame_dt
+                proc = time.perf_counter() - t0
+                self.proc_ema = proc if self.proc_ema is None else self.proc_ema * 0.9 + proc * 0.1
+                if self.realtime:
+                    time.sleep(max(0.0, self.frame_dt - proc))
+        except Exception as e:                     # surface in /state — a dead loop must be visible
+            self.error = f"{type(e).__name__}: {e}"
+
+    # ── readout ──────────────────────────────────────────────────────────────
+    def state(self, with_pov: bool = True) -> dict:
+        proc = self.proc_ema or 0.0
+        wall_hz = (1.0 / max(proc, self.frame_dt) if self.realtime else (1.0 / proc if proc else 0.0))
+        out = {
+            "running": self.running, "error": self.error,
+            "frames": self.frames, "sim_time": round(self.sim_time, 1),
+            "proc_ms": round(proc * 1000, 1), "wall_hz": round(wall_hz, 2),
+            "realtime": self.realtime, "stereo": self.stereo,
+            "motor": {"steer": round(self.motor["steer"], 3), "throttle": round(self.motor["throttle"], 3)},
+            "telemetry": self.world.telemetry(),
+        }
+        vs = getattr(self.rt, "_video_stream", None)
+        fov = getattr(vs, "_last_fovea", None) if vs is not None else None
+        if fov:
+            out["fovea"] = fov
+        if with_pov and self.last_frame is not None:
+            try:
+                import base64 as _b64
+                import io as _io
+                from PIL import Image as _PImg
+                buf = _io.BytesIO()
+                _PImg.fromarray(self.last_frame).save(buf, "PNG")
+                out["pov"] = "data:image/png;base64," + _b64.b64encode(buf.getvalue()).decode()
+            except Exception:
+                pass
+        return out
