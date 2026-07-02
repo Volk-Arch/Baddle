@@ -116,8 +116,22 @@
       if (userMapPts) {                                   // a drawn track → the map IS the outline (closed, fits) — no
         pts = userMapPts.map((p) => ({ x: p[0], y: p[1] }));   // integral drift, no crop, the car dot loops smoothly
       } else {                                            // the built-in Sochi track → integrate curvature → path
-        pts = []; let x = 0, y = 0, hd = 0; const STEP = 0.4;
-        for (let s = 0; s <= TRACK_LEN + 0.01; s += STEP) { hd += curvatureAt(s) * STEP * 0.14; x += Math.sin(hd) * STEP; y -= Math.cos(hd) * STEP; pts.push({ x, y }); }
+        // CLOSE the projection. The schedule's net turn is −36°, not the −360° a circuit needs (NODES
+        // were tuned for the POV feel, not global closure) — a raw integral drew an OPEN sliver whose
+        // legs overlap, and at the lap wrap the dot LEAPT across it (Igor: «перескок сверху вниз, где
+        // разворот почти 180»). Add the uniform closing curvature c so the outline closes EXACTLY:
+        // the map is a closed PROJECTION of the curvature schedule; physics is road-relative, untouched.
+        const GAIN = 0.14, STEP = 0.4;
+        let net = 0;
+        for (let s = 0; s < TRACK_LEN; s += STEP) net += curvatureAt(s) * STEP * GAIN;
+        const c = (-2 * Math.PI - net) / (TRACK_LEN * GAIN);
+        pts = []; let x = 0, y = 0, hd = 0;
+        for (let s = 0; s <= TRACK_LEN + 0.01; s += STEP) { hd += (curvatureAt(s) + c) * STEP * GAIN; x += Math.sin(hd) * STEP; y -= Math.cos(hd) * STEP; pts.push({ x, y }); }
+        const gx = pts[pts.length - 1].x - pts[0].x, gy = pts[pts.length - 1].y - pts[0].y;
+        for (let i = 0; i < pts.length; i++) {            // heading closure ≠ position closure: smear the residual
+          const u = i / (pts.length - 1);                 // drift evenly along the lap (loop-closure relaxation) so
+          pts[i].x -= gx * u; pts[i].y -= gy * u;         // first == last EXACTLY — the dot glides through the seam
+        }
       }
       let minx = Infinity, maxx = -Infinity, miny = Infinity, maxy = -Infinity;
       for (const p of pts) { minx = Math.min(minx, p.x); maxx = Math.max(maxx, p.x); miny = Math.min(miny, p.y); maxy = Math.max(maxy, p.y); }
