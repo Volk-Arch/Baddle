@@ -428,15 +428,21 @@ class SensorsMixin:
         # prospective brake then recognises the felt-config that tends to end badly and eases off ahead.
         prev_motor = getattr(self, "_pending_motor_entry", None)
         if prev_motor is not None:
-            # OUTCOME from the GOAL (explore without crashing), not «energy was high» — a человек едет из
-            # ЦЕЛИ, не от сил. Crash → bad; moved forward (explored, reduced uncertainty) → good; stalled →
-            # dull (no novelty). So the substrate learns to drive TOWARD the goal, газ нащупывается под неё.
+            # OUTCOME from the GOAL (explore without crashing — and COVER ROAD: скорость сама цель, Igor
+            # 2026-07-02 «быстрее круги, чтобы пытался»), not «energy was high» — a человек едет из ЦЕЛИ.
+            # Crash → bad; moved → good ∝ the substrate's OWN sense of speed (forward-zoom proprioception,
+            # not world telemetry): surviving FAST out-rewards surviving slow, so the policy pulls toward
+            # pace where pace survived — while the crash toll already scales with speed, so the racer's
+            # trade (speed is worth it, a fast crash costs more) is built into the outcomes themselves.
             try:
                 prev_thr = float(prev_motor.command[1]) if len(prev_motor.command) > 1 else 0.0
                 if crashed:
                     prev_motor.outcome_rpe = -(0.65 + 0.5 * float(crash_speed))   # faster crash → worse lesson
                 elif prev_thr > 0.1:
-                    prev_motor.outcome_rpe = 0.12          # moved — the exploratory goal met
+                    _vs0 = getattr(self, "_video_stream", None)
+                    _zoom = float(getattr(_vs0, "_last_speed", 1.0) or 1.0)       # own speed sense, ~[0.96..1.04]
+                    _pace = float(min(1.2, max(0.0, (_zoom - 1.0) / 0.04)))       # 0 crawl → 1 full design pace
+                    prev_motor.outcome_rpe = 0.05 + 0.15 * _pace   # moved — worth MORE the faster it moved
                 else:
                     prev_motor.outcome_rpe = -0.05         # stalled — no novelty gained
                 # STEERING is an ACT — feed felt-AGENCY the same way the verbal "respond" does (runtime.py:770),
