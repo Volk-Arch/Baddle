@@ -380,10 +380,22 @@ function _runStreamLoop() {
     }
     camState.inFlight = true;
     const focus = camState.pendingFocus; camState.pendingFocus = null;   // a click → focus once, backend then follows
+    // CRASH delivery — read the LATCHED hits (sim latches ranRed/hitOncoming, which live one ~16ms physics
+    // step, until we actually send a frame), so the toll reaches the substrate 100%, not the ~2% lottery of
+    // sampling the instantaneous flags (audit 2026-07-02). Impact speed comes from the latch (speed AT hit).
+    const hitLatch = sim ? (sim.state.hitLatch || 0) : 0;
+    const simCrashed = !!(sim && (sim.state.offroad || hitLatch));
+    const simCrashSpeed = simCrashed ? Math.max(sim.state.hitLatchSpeed || 0, sim.state.speed) : 0;
+    if (sim) { sim.state.hitLatch = 0; sim.state.hitLatchSpeed = 0; }
+    // dt — REAL seconds since the previous SENT frame (the server has no clock for our cadence: features
+    // like looming/zoom/gaze-trend are per-interval diffs, and the interval varies with server load).
+    const nowTs = performance.now();
+    const frameDt = camState._lastSentTs ? Math.min(2.0, (nowTs - camState._lastSentTs) / 1000) : 0.18;
+    camState._lastSentTs = nowTs;
     try {
       const r = await fetch('/api/sensor/video', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pixels, width: W, height: H, channels: 3, focus: focus || undefined, pixels_right: pixelsRight, crashed: (sim && (sim.state.offroad || sim.state.ranRed || sim.state.hitOncoming)) || undefined, crash_speed: (sim && (sim.state.offroad || sim.state.ranRed || sim.state.hitOncoming)) ? sim.state.speed : undefined, skip_recall: (camState.showRecall === false) || undefined }),
+        body: JSON.stringify({ pixels, width: W, height: H, channels: 3, dt: +frameDt.toFixed(3), focus: focus || undefined, pixels_right: pixelsRight, crashed: simCrashed || undefined, crash_speed: simCrashed ? simCrashSpeed : undefined, skip_recall: (camState.showRecall === false) || undefined }),
       });
       const res = await r.json();
       if (res.ok) {

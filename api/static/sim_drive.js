@@ -203,6 +203,15 @@
       return st;
     }
 
+    // Physics events (ranRed / hitOncoming) live ONE sub-step (~16ms), but the stream loop samples the
+    // state only when it SENDS a frame (~180ms+, slower when the server lags) — unlatched, the toll
+    // reached the substrate ~2% of the time, so «красный = урон» never actually got its lesson (audit
+    // 2026-07-02). Latch every hit (bit per kind + impact speed) until the stream loop reads & clears it.
+    function _latchHit(kind) {                             // 0 off-road · 1 ran-red · 2 oncoming
+      st.hitLatch = (st.hitLatch || 0) | (1 << kind);
+      st.hitLatchSpeed = Math.max(st.hitLatchSpeed || 0, st.speed);   // speed AT impact, not at capture
+    }
+
     // ONE physics sub-step (dt already sub-divided). Decays are dt-scaled (^(dt/0.016)) so the result
     // is identical at 60fps and frame-rate independent below it. Returns the current curvature to render.
     function stepPhysics(dt) {
@@ -235,7 +244,7 @@
 
       // off-road → a crash flash + the car scrubs back toward the tarmac (bounced off the verge)
       st.offroad = Math.abs(st.carX) > 0.92;
-      if (st.offroad && st.crash <= 0) { st.crash = 0.45; st.lapCrashes = (st.lapCrashes || 0) + 1; }   // new off-road hit
+      if (st.offroad && st.crash <= 0) { st.crash = 0.45; st.lapCrashes = (st.lapCrashes || 0) + 1; _latchHit(0); }   // new off-road hit
       if (st.crash > 0) { st.crash -= dt; if (st.offroad) st.carX *= Math.pow(0.9, dt / 0.016); }
 
       // TRAFFIC LIGHT — cycles red/green; a stop line approaches; crossing it on RED is a damaging event.
@@ -249,7 +258,7 @@
         const pf = st._prevLightF == null ? f : st._prevLightF; st._prevLightF = f;
         for (const L of st.userLights) {                    // crossed a RED one this step → damage (learned toll)
           const crossed = pf <= f ? (L.frac > pf && L.frac <= f) : (L.frac > pf || L.frac <= f);
-          if (crossed && L.color === 'red') { st.ranRed = true; st.crash = Math.max(st.crash, 0.45); st.lapReds = (st.lapReds || 0) + 1; }
+          if (crossed && L.color === 'red') { st.ranRed = true; st.crash = Math.max(st.crash, 0.45); st.lapReds = (st.lapReds || 0) + 1; _latchHit(1); }
         }
         let nd = 9, nc = 'green';                            // nearest light AHEAD drives the approach render
         for (const L of st.userLights) { const d = ((L.frac - f) % 1 + 1) % 1; if (d < nd) { nd = d; nc = L.color; } }
@@ -257,7 +266,7 @@
       } else {
         st.lightDist -= st.speed * dt * 0.32;
         if (st.lightDist <= 0) {
-          if (st.lightColor === 'red') { st.ranRed = true; st.crash = Math.max(st.crash, 0.45); st.lapReds = (st.lapReds || 0) + 1; }   // ran a red
+          if (st.lightColor === 'red') { st.ranRed = true; st.crash = Math.max(st.crash, 0.45); st.lapReds = (st.lapReds || 0) + 1; _latchHit(1); }   // ran a red
           st.lightDist = 1.7 + Math.random() * 1.4;                    // next light, far ahead
           st.lightColor = Math.random() < 0.45 ? 'red' : 'green';      // its colour, fixed for this approach
         }
@@ -268,7 +277,7 @@
       st.hitOncoming = false;
       st.oncomingDist -= (st.speed + 0.4) * dt * 0.3;               // closing speed (both cars moving)
       if (st.oncomingDist <= 0) {
-        if (st.carX < -0.35) { st.hitOncoming = true; st.crash = Math.max(st.crash, 0.5); st.lapCrashes = (st.lapCrashes || 0) + 1; }   // hit
+        if (st.carX < -0.35) { st.hitOncoming = true; st.crash = Math.max(st.crash, 0.5); st.lapCrashes = (st.lapCrashes || 0) + 1; _latchHit(2); }   // hit
         st.oncomingDist = 2.5 + Math.random() * 2.2;
       }
       return curv;
