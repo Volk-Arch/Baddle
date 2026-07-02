@@ -518,61 +518,45 @@ function _updateDriveTelemetry(s) {
   tally('tele-reds', s.lapReds);
 }
 
-function startSimDrive() {                                  // POV drive simulator → same visual path
-  if (typeof createDriveSim !== 'function') return;
-  if (camState.running) stopCamera();
-  stopDaydream();                                          // a live frame stream replaces the daydream
-  const sim = camState.sim = createDriveSim(320, 180);
-  sim.state.stereo = !!(document.getElementById('sim-stereo') || {}).checked;   // honour the stereo checkbox
-  camState.motorMode = !!(document.getElementById('sim-motor') || {}).checked;  // honour «субстрат рулит»
-  sim.state.autopilot = camState.motorMode;
-  camState.video = sim.canvas;                             // the stream loop drawImage's the canvas like a <video>
-  camState.running = true; camState.source = '🏎 ';
-  const btn = document.getElementById('cam-toggle');
-  if (btn) btn.textContent = 'выключить';
-  const status = document.getElementById('cam-status');
-  if (status) status.textContent = 'симулятор · стрелки — руль/газ, или включи «субстрат рулит»';
-  const mapWrap = document.getElementById('drive-map-wrap'); if (mapWrap) mapWrap.style.display = '';   // show the mini-map
-  document.addEventListener('keydown', sim.key);
-  document.addEventListener('keyup', sim.key);
-  let last = performance.now();
-  const frame = (now) => {
-    if (!camState.sim) return;                             // stopped
-    const dt = Math.min(0.05, (now - last) / 1000); last = now;
-    sim.step(dt);
-    if (sim.drawMap) { const mc = document.getElementById('drive-map'); if (mc) sim.drawMap(mc.getContext('2d'), mc.width, mc.height); }
-    _updateDriveTelemetry(sim.state);
-    camState.simRAF = requestAnimationFrame(frame);
-  };
-  camState.simRAF = requestAnimationFrame(frame);
-  _runStreamLoop();                                        // captures sim.canvas → /api/sensor/video
-}
-
 // ── SERVER drive — the world↔substrate loop lives in the SERVER process (process/drive_runner);
 // the browser is a VIEWER: poll /api/sim/drive/state ~4Гц, draw the POV png + fovea ring, feed the
 // gauges + lap telemetry, and reuse the local sim's drawMap for the track dot (same Sochi outline).
 // No frames cross HTTP in the control loop — the audit measured that transport stole ~390ms of every
-// 503ms browser-driven frame. The local 🏎 sim stays the human-driven twin (arrows, drawn tracks).
+// 503ms browser-driven frame. sim_drive.js stays only as the MAP renderer + the track editor's
+// curvature maths — the substrate is always the driver (no human keys). `opts.trackPts` = a drawn
+// track (canvas points) → curvature samples for the server + the map outline; else the built-in circuit.
 const srvState = { on: false, pollId: null, fovea: null, mapSim: null };
-async function startServerDrive() {
+async function startServerDrive(opts) {
+  opts = opts || {};
   if (camState.running) stopCamera();                      // both would feed the SAME VideoStream
   stopDaydream();
   const stereo = !!(document.getElementById('sim-stereo') || {}).checked;
   const status = document.getElementById('cam-status');
+  if (!srvState.mapSim && typeof createDriveSim === 'function') srvState.mapSim = createDriveSim(4, 2);   // map + curv maths
+  // a drawn track → curvature samples (reuse the sim's own setTrack maths) + the map outline; the
+  // server's DriveWorld drives these curvatures, the map shows the same drawn ring.
+  let track = null;
+  const lights = opts.lights || null;
+  if (opts.trackPts && opts.trackPts.length >= 4 && srvState.mapSim) {
+    srvState.mapSim.setTrack(opts.trackPts);
+    const N = 120; track = [];
+    for (let i = 0; i < N; i++) track.push(srvState.mapSim.curvAt((i / N) * 52));
+  } else if (srvState.mapSim && srvState.mapSim.setTrack) {
+    srvState.mapSim.setTrack(null);                        // reset the map to the built-in circuit
+  }
   try {
     const r = await fetch('/api/sim/drive/start', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ realtime: true, stereo, restart: true }),
+      body: JSON.stringify({ realtime: true, stereo, restart: true, track: track || undefined, lights: lights || undefined }),
     });
     if (!(await r.json()).ok) throw new Error('сервер не стартовал');
   } catch (e) {
-    if (status) status.textContent = 'серверный прогон: ' + e.message;
+    if (status) status.textContent = 'не запустился: ' + e.message;
     return;
   }
   srvState.on = true;
-  const btn = document.getElementById('srv-drive-btn'); if (btn) btn.textContent = '⏹ остановить прогон';
+  const btn = document.getElementById('srv-drive-btn'); if (btn) btn.textContent = '⏹ остановить';
   const mapWrap = document.getElementById('drive-map-wrap'); if (mapWrap) mapWrap.style.display = '';
-  if (!srvState.mapSim && typeof createDriveSim === 'function') srvState.mapSim = createDriveSim(4, 2);   // map renderer only
   const prev = document.getElementById('cam-preview');
   const pctx = prev ? prev.getContext('2d') : null;
   const img = new Image();
@@ -590,7 +574,7 @@ async function startServerDrive() {
       const res = await (await fetch('/api/sim/drive/state')).json();
       if (!res.ok) return;
       if (res.pov) { srvState.fovea = res.fovea || null; img.src = res.pov; }
-      if (status) status.textContent = '⚙ серверный прогон · ' + (res.wall_hz || 0) + ' Гц · кадр ' +
+      if (status) status.textContent = '🏎 субстрат едет · ' + (res.wall_hz || 0) + ' Гц · кадр ' +
         Math.round(res.proc_ms || 0) + 'ms' + (res.error ? ' · ошибка: ' + res.error : (res.running ? '' : ' · завершён'));
       const t = res.telemetry || {};
       if (res.motor) _updateMotorGauges(typeof t.wheel === 'number' ? t.wheel : res.motor.steer, res.motor.throttle, t.speed);
@@ -608,8 +592,8 @@ async function stopServerDrive() {
   if (srvState.pollId) { clearInterval(srvState.pollId); srvState.pollId = null; }
   srvState.on = false;
   try { await fetch('/api/sim/drive/stop', { method: 'POST' }); } catch (e) { /* already down */ }
-  const btn = document.getElementById('srv-drive-btn'); if (btn) btn.textContent = '⚙ серверный прогон';
-  const status = document.getElementById('cam-status'); if (status) status.textContent = 'серверный прогон остановлен';
+  const btn = document.getElementById('srv-drive-btn'); if (btn) btn.textContent = '🏎 поехать';
+  const status = document.getElementById('cam-status'); if (status) status.textContent = 'остановлено';
   const mapWrap = document.getElementById('drive-map-wrap'); if (mapWrap) mapWrap.style.display = 'none';
   const cm = document.getElementById('cam-motor'); if (cm) cm.style.display = 'none';
   const prev = document.getElementById('cam-preview');
@@ -692,14 +676,9 @@ const peekOpenBtn = document.getElementById('cam-peek-open');
 if (peekOpenBtn) peekOpenBtn.addEventListener('click', () => { if (typeof selectTab === 'function') selectTab('drive'); });
 const camToggleBtn = document.getElementById('cam-toggle');
 if (camToggleBtn) camToggleBtn.addEventListener('click', () => { camState.running ? stopCamera() : startCamera(); });
-const simDriveBtn = document.getElementById('sim-drive-btn');
-if (simDriveBtn) simDriveBtn.addEventListener('click', () => { (camState.running && camState.sim) ? stopCamera() : startSimDrive(); });
 const srvDriveBtn = document.getElementById('srv-drive-btn');
 if (srvDriveBtn) srvDriveBtn.addEventListener('click', () => { srvState.on ? stopServerDrive() : startServerDrive(); });
-const simStereoCb = document.getElementById('sim-stereo');
-if (simStereoCb) simStereoCb.addEventListener('change', () => { if (camState.sim) camState.sim.state.stereo = simStereoCb.checked; });
-const simMotorCb = document.getElementById('sim-motor');
-if (simMotorCb) simMotorCb.addEventListener('change', () => { camState.motorMode = simMotorCb.checked; if (camState.sim) camState.sim.state.autopilot = simMotorCb.checked; });
+// stereo (#sim-stereo) is read at start of the server drive; toggling mid-run applies on the next «поехать».
 const simRecallCb = document.getElementById('sim-recall');   // «о чём думает» mosaic is costly — let the user off it
 if (simRecallCb) simRecallCb.addEventListener('change', () => {
   camState.showRecall = simRecallCb.checked;
@@ -779,17 +758,13 @@ if (camPreviewEl) {
     if (!points || points.length < 4) { const s = document.getElementById('cam-status'); if (s) s.textContent = 'нарисуй трассу — зажми и веди по полю'; return; }
     const aligned = alignTrack(points);
     pts = aligned; redraw();                        // show the ALIGNED (smoothed + closed) track back to the user
-    if (!camState.sim) startSimDrive();
-    if (camState.sim && camState.sim.setTrack) {
-      camState.sim.setTrack(aligned); camState.sim.state.s = 0;
-      if (camState.sim.setLights) camState.sim.setLights(lights);          // your placed lights
-      const mc = document.getElementById('drive-map'); if (mc && camState.sim.drawMap) camState.sim.drawMap(mc.getContext('2d'), mc.width, mc.height);   // refresh the map to the new track
-      const st = document.getElementById('cam-status'); if (st) st.textContent = 'поехали по твоей трассе ✓';
-    }
+    // the SUBSTRATE drives the drawn track on the server — startServerDrive sends the curvature + your lights
+    startServerDrive({ trackPts: aligned, lights: lights.map((L) => ({ frac: L.frac, color: L.color })) });
+    const st = document.getElementById('cam-status'); if (st) st.textContent = 'поехали по твоей трассе ✓';
   }
   const cl = document.getElementById('track-clear'); if (cl) cl.addEventListener('click', () => { pts = []; lights = []; redraw(); });
   const ap = document.getElementById('track-apply'); if (ap) ap.addEventListener('click', () => applyTrack(pts));
-  const df = document.getElementById('track-default'); if (df) df.addEventListener('click', () => { if (camState.sim) { if (camState.sim.setTrack) camState.sim.setTrack(null); if (camState.sim.setLights) camState.sim.setLights([]); camState.sim.state.s = 0; } pts = []; lights = []; redraw(); });
+  const df = document.getElementById('track-default'); if (df) df.addEventListener('click', () => { pts = []; lights = []; redraw(); if (srvState.on) startServerDrive(); });   // back to the built-in circuit
   const lt = document.getElementById('track-light'); if (lt) lt.addEventListener('click', () => { lightMode = !lightMode; lt.classList.toggle('primary', lightMode); lt.textContent = lightMode ? '💡 режим светофора ✓' : '💡 ставить светофор'; const s = document.getElementById('cam-status'); if (s && lightMode) s.textContent = 'клик по трассе ставит светофор (клик по нему: цвет / убрать)'; });
   function savedTracks() { try { return JSON.parse(localStorage.getItem('baddle_tracks') || '{}'); } catch (e) { return {}; } }
   function renderSaved() {
