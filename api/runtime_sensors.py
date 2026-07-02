@@ -422,14 +422,13 @@ class SensorsMixin:
             except Exception:
                 pass
             self._pending_motor_entry = None
-        if crashed:                          # the world bit back — a crash spends real ENERGY (the stake) +
-            try:                             # a startle (NE) like looming: «удар». Faster hit → bigger toll (∝ speed),
-                # continuous damage (scraping off-road) is charged per FRAME → scale by the real interval,
-                # else the toll rate follows the cadence (the in-process loop at 5.5Гц burned 3.6× the
-                # browser's 1.5Гц for the same excursion). Toll ∝ time in the damaging state, like a body.
-                _crel = float(min(8.0, max(0.25, (float(dt) if dt else 0.18) / 0.18)))
-                cost = (0.07 + 0.18 * float(crash_speed)) * _crel   # a lived trade per design tick, not a −score.
-                self.substrate.energy = max(0.0, float(self.substrate.energy) - cost)
+        if crashed:                          # the world bit back — a crash is PAIN, not hunger: the startle
+            try:                             # (NE/ACh кас­кад, как looming) + the backfilled outcome_rpe carry
+                # the whole lesson. It used to ALSO drain metabolic energy («ставка»), which pinned energy
+                # to 0 for entire runs (existential floor stuck, exploration amplitude crushed) while
+                # learning demonstrably proceeded WITHOUT it (lived run 2026-07-02: crashes/lap fell at
+                # energy=0.00) — the stake was a vestige in this loop. Energy is metabolism again: spent
+                # by effort, recovered by rest. (Igor + audit, решение «(а)».)
                 self._appraise_and_apply(min(1.0, 0.6 + float(crash_speed)))   # harder hit → bigger startle
             except Exception:
                 pass
