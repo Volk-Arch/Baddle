@@ -398,6 +398,9 @@ class SensorsMixin:
         if vs is None:
             from process.video import VideoStream
             vs = self._video_stream = VideoStream(self)
+        import time as _time
+        self._last_stream_wall = _time.time()   # live sensorimotor stream = NOT rest (autonomic reads this:
+        #                                         консолидация ждёт тишины — вождение не покой, 2026-07-02)
         # AGENCY BACKFILL — close the command→outcome loop: the PREVIOUS tick's motor act gets its lived
         # outcome stamped now (crash → bad, survived → mildly good). This is what teaches «that command led
         # here» — the same outcome_rpe primitive the verbal "respond" act uses, now on "drive". The
