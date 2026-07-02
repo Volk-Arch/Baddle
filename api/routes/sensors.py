@@ -488,6 +488,25 @@ def api_sim_drive_stop():
     return jsonify({"ok": True, "was_running": was, **run.state(with_pov=False)})
 
 
+@bp.route("/api/sim/drive/frame.jpg")
+def api_sim_drive_frame():
+    """The latest POV as a single JPEG (fovea baked in). The UI chains these via <img>.onload for a
+    smooth ~15fps stream WITHOUT holding a worker thread — a long-lived MJPEG stream starves the Flask
+    dev server (SSE + pollers already use threads), so short one-shot requests are the right shape."""
+    import time as _time
+    rt = get_runtime()
+    run = getattr(rt, "_drive_run", None)
+    if run is None:
+        return Response(b"", status=404)
+    run._jpeg_wanted = _time.time()                       # ask the loop to keep pre-encoding (throttled there)
+    jpg = run._last_jpeg                                   # ready bytes only — NO encode in the request path
+    if jpg is None:                                        # (a thick vision tick would block it, starving the
+        jpg = run.jpeg_frame()                            # drive); encode once here only until the loop primes it
+    if jpg is None:
+        return Response(b"", status=404)
+    return Response(jpg, mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
 @bp.route("/api/sim/drive/state")
 def api_sim_drive_state():
     """Live readout the browser-viewer polls: POV png + fovea + motor + lap telemetry + wall_hz."""

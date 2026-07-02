@@ -557,23 +557,36 @@ async function startServerDrive(opts) {
   srvState.on = true;
   const btn = document.getElementById('srv-drive-btn'); if (btn) btn.textContent = '⏹ остановить';
   const mapWrap = document.getElementById('drive-map-wrap'); if (mapWrap) mapWrap.style.display = '';
-  const prev = document.getElementById('cam-preview');
-  const pctx = prev ? prev.getContext('2d') : null;
-  const img = new Image();
-  img.onload = () => {
-    if (!pctx) return;
-    pctx.drawImage(img, 0, 0, prev.width, prev.height);
-    const f = srvState.fovea;
-    if (f) {                                               // the round high-acuity focus, like the local overlay
-      pctx.beginPath(); pctx.arc(f.cx * prev.width, f.cy * prev.height, f.r * Math.min(prev.width, prev.height), 0, Math.PI * 2);
-      pctx.strokeStyle = '#46e08a'; pctx.lineWidth = 2.5; pctx.stroke();
-    }
-  };
+  // POV = JPEG frames pulled by FETCH → blob → objectURL (fovea baked in). Why not <img src> directly: the
+  // browser gives image loads LOW priority and starves them when the connection pool is saturated (the app's
+  // SSE + thinking-stream + pollers hold the 6 HTTP/1.1 sockets), so an <img src=frame.jpg> just hangs — even
+  // a static asset does. fetch() is high-priority and gets through; the blob loads into the <img> instantly
+  // (in-memory, no socket). A chained loop self-paces to the encode rate (~10fps) with no overlap.
+  const prev = document.getElementById('cam-preview'); if (prev) prev.style.display = 'none';
+  const strm = document.getElementById('drive-stream');
+  if (strm) {
+    strm.style.display = 'block';
+    (async () => {
+      while (srvState.on) {
+        try {
+          const r = await fetch('/api/sim/drive/frame.jpg?t=' + Date.now());
+          if (r.ok) {
+            const url = URL.createObjectURL(await r.blob());
+            const old = strm.src; strm.src = url;
+            if (old && old.startsWith('blob:')) URL.revokeObjectURL(old);
+          }
+        } catch (e) { /* keep trying */ }
+        await new Promise((res) => setTimeout(res, 120));   // ~5fps: match the loop's throttled encode, and keep
+        //                                                     the request load LIGHT so it doesn't starve the drive
+      }
+      if (strm.src && strm.src.startsWith('blob:')) { URL.revokeObjectURL(strm.src); strm.src = ''; }
+    })();
+  }
+  // the poll now carries ONLY gauges/map/telemetry (pov=0 → light) at a comfortable 4Hz.
   srvState.pollId = setInterval(async () => {
     try {
-      const res = await (await fetch('/api/sim/drive/state')).json();
+      const res = await (await fetch('/api/sim/drive/state?pov=0')).json();
       if (!res.ok) return;
-      if (res.pov) { srvState.fovea = res.fovea || null; img.src = res.pov; }
       if (status) status.textContent = '🏎 субстрат едет · ' + (res.wall_hz || 0) + ' Гц · кадр ' +
         Math.round(res.proc_ms || 0) + 'ms' + (res.error ? ' · ошибка: ' + res.error : (res.running ? '' : ' · завершён'));
       const t = res.telemetry || {};
@@ -596,8 +609,9 @@ async function stopServerDrive() {
   const status = document.getElementById('cam-status'); if (status) status.textContent = 'остановлено';
   const mapWrap = document.getElementById('drive-map-wrap'); if (mapWrap) mapWrap.style.display = 'none';
   const cm = document.getElementById('cam-motor'); if (cm) cm.style.display = 'none';
+  const strm = document.getElementById('drive-stream'); if (strm) { strm.style.display = 'none'; }   // the fetch loop exits on srvState.on=false + revokes its blob
   const prev = document.getElementById('cam-preview');
-  if (prev) { try { prev.getContext('2d').clearRect(0, 0, prev.width, prev.height); } catch (e) { /* ignore */ } }
+  if (prev) { prev.style.display = ''; try { prev.getContext('2d').clearRect(0, 0, prev.width, prev.height); } catch (e) { /* ignore */ } }
 }
 
 function stopCamera() {

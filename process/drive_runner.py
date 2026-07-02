@@ -43,6 +43,8 @@ class DriveRun:
         self.proc_ema: "float | None" = None       # smoothed per-tick processing cost (s), all ticks
         self.proc_thick_ema: "float | None" = None  # smoothed per-THICK-tick cost (s)
         self.last_frame = None                    # latest POV (np.uint8 HxWx3) — PNG-encoded on request
+        self._last_jpeg: "bytes | None" = None     # POV pre-encoded in the loop (see _loop) for the frame.jpg route
+        self._jpeg_wanted = 0.0                    # wall-ts the route last asked for a frame (gate the encode)
         self.motor = {"steer": 0.0, "throttle": 0.0}
         self.error: "str | None" = None
 
@@ -84,6 +86,13 @@ class DriveRun:
                 throttle = float(m.get("throttle", 0.0))
                 self.motor = {"steer": steer, "throttle": throttle}
                 self.last_frame = frame
+                # Pre-encode the POV JPEG in the loop (ready bytes for the frame.jpg route, no PIL in the
+                # request path). THROTTLED to ~every 3rd tick on a THIN tick (i%3==1, avoiding the heavy
+                # thick tick) — encoding EVERY tick (16/s) starved the drive itself down to ~3Hz (Igor spotted
+                # the sag). ~5-6 encodes/s is smooth enough and leaves the drive at its full rate. Only while
+                # watched (route stamps _jpeg_wanted).
+                if (i % 3) == 1 and (time.time() - self._jpeg_wanted) < 2.0:
+                    self._last_jpeg = self.jpeg_frame()
                 self.frames += 1
                 self.sim_time += step_dt
                 proc = time.perf_counter() - t0
@@ -127,3 +136,29 @@ class DriveRun:
             except Exception:
                 pass
         return out
+
+    def jpeg_frame(self, scale: int = 1, quality: int = 72) -> "bytes | None":
+        """The latest POV as JPEG (fovea drawn on a display copy). NATIVE size by default (CSS scales the
+        <img>) — the cheapest encode, so the GIL-bound dev server serves frames fast under the app's poll
+        load. The UI fetches these ~as-fast-as-served into a blob → objectURL for smooth video."""
+        frame = self.last_frame
+        if frame is None:
+            return None
+        try:
+            import io as _io
+            from PIL import Image as _PImg, ImageDraw as _ImageDraw
+            img = _PImg.fromarray(frame)
+            if scale > 1:
+                img = img.resize((img.width * scale, img.height * scale), _PImg.BILINEAR)
+            vs = getattr(self.rt, "_video_stream", None)
+            fov = getattr(vs, "_last_fovea", None) if vs is not None else None
+            if fov:                                        # the round high-acuity focus, baked into the frame
+                d = _ImageDraw.Draw(img)
+                cx, cy = float(fov["cx"]) * img.width, float(fov["cy"]) * img.height
+                r = float(fov["r"]) * min(img.width, img.height)
+                d.ellipse([cx - r, cy - r, cx + r, cy + r], outline=(70, 224, 138), width=2)
+            buf = _io.BytesIO()
+            img.save(buf, "JPEG", quality=quality)
+            return buf.getvalue()
+        except Exception:
+            return None
