@@ -175,10 +175,10 @@ class ActionLog:
                 all. False → plain top-k above `min_similarity`, similarity
                 itself discounting the far ones.
             action / exclude_action: keep only / drop entries of one action
-                kind. The log holds TWO signature spaces of the same shape —
-                "drive" keys on perception (gaze⊕trend⊕speed⊕loom⊕near),
-                verbal acts key on the felt body — so a query must compare
-                like with like: shape alone can't tell them apart (audit
+                kind. The log holds TWO signature spaces — "drive" keys on
+                perception (gaze⊕trend⊕speed⊕loom⊕near⊕path-block), verbal
+                acts key on the felt body — so a query must compare like
+                with like: shape alone can't tell them apart (audit
                 2026-07-02, verbal↔motor cross-contamination).
 
         Returns [(index, similarity, entry)] sorted by similarity desc.

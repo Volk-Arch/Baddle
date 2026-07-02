@@ -655,6 +655,7 @@ class SensorsMixin:
                 #                          gain strong enough to actually turn in for a bend (small van offset = real curve)
                 _near = float(getattr(_vs, "_last_nearness", 0.0) or 0.0)
                 _loom = float(getattr(_vs, "_last_looming", 0.0) or 0.0)
+                _blk = float(getattr(_vs, "_last_path_block", 0.0) or 0.0)   # mass converging on my path
                 _speed = float(getattr(_vs, "_last_speed", 1.0) or 1.0)     # forward zoom = own speed («как быстро еду»)
                 _prev_gx = getattr(self, "_prev_motor_gaze", _held)
                 _gtrend = (_held - _prev_gx) / _rel                         # HELD gaze drifting = a bend NEARING
@@ -676,7 +677,14 @@ class SensorsMixin:
                     return float(_np.clip((v - lo) / (hi - lo), 0.0, 1.0)) * _np.pi
                 probe = _np.array([_ph(_gx, 0.0, 1.0), _ph(_gtrend, -0.25, 0.25),
                                    _ph(_speed, 0.96, 1.04),      # forward zoom — the _global_scale search range
-                                   _ph(_loom, -4.0, 4.0), _ph(_near, 0.0, 4.0)], dtype=float)
+                                   _ph(_loom, -4.0, 4.0), _ph(_near, 0.0, 4.0),
+                                   # path-block as a STATE the policy can see: the collision reflex below
+                                   # is the innate prior, but only with the blocked state IN the recall
+                                   # key can lived outcomes refine it (brake earlier, need the override
+                                   # less) — exactly how the gaze reflex is refined via gaze-in-probe.
+                                   # In normal driving the dim sits at 0 for every entry (no dilution);
+                                   # old 5-d entries are shape-skipped and wash out of the deque.
+                                   _ph(_blk, 0.0, 1.0)], dtype=float)
                 _nb = []                                     # (sim, steer, throttle, rpe) — the lived neighborhood
                 for _i, sim, e in self.action_log.query_similar(probe, k=8, metric="circular",
                                                                 adaptive=False, action="drive"):
@@ -724,6 +732,22 @@ class SensorsMixin:
             # below 0.415 (a human's ArrowDown reaches 0.1), so the substrate PHYSICALLY could not slow
             # for the hairpin no matter what it learned (audit 2026-07-02). Same actuator as the human.
             throttle = self._motor_throttle = float(_np.clip(self._motor_throttle, -1.0, 1.0))
+            # COLLISION REFLEX — innate, pre-categorical (Igor: «не нужно ЗНАТЬ что это, чтобы не
+            # въехать: либо уходишь в бок, либо тормозишь в 0»). path-block (severity = nearness ×
+            # predicted crossing of my corridor) FLOORS the throttle toward a full stop and pushes the
+            # wheel AWAY from the mass's side. Applied to the EMITTED command, not the OU/policy state:
+            # a brainstem override while the path is blocked, gone the instant it clears. The final
+            # command is what gets logged, and the blocked state is in the probe (6th dim) — lived
+            # outcome refines the response prospectively; the backstop itself is never unlearned.
+            try:
+                _vs3 = getattr(self, "_video_stream", None)
+                _blk3 = float(getattr(_vs3, "_last_path_block", 0.0) or 0.0)
+                _boff3 = float(getattr(_vs3, "_last_path_off", 0.0) or 0.0)
+                if _blk3 > 0.0:
+                    throttle = float(min(throttle, 0.3 - 1.3 * _blk3))   # sev→1 ⇒ −1: brake to a FULL STOP
+                    steer = float(_np.clip(steer - 0.55 * _boff3 * _blk3, -1.0, 1.0))   # evade AWAY from its side
+            except Exception:
+                pass
             try:                             # command → its cortical slot: the act sits IN the field, so the
                 mph = self._cortical_motor_adapter.encode([steer, throttle])   # SAME cross-time STDP that binds
                 self._set_cortical_input_slot(*self.CORTICAL_MOTOR_SLOTS, mph)  # view⊕sound⊕sense now binds command⊕view⊕outcome
