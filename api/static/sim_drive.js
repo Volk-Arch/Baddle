@@ -189,31 +189,6 @@
         st.lapClock = 0; st.lapCrashes = 0; st.lapReds = 0;
       }
       st._prevLap = st.lap;
-
-      // ── DEBUG telemetry (Igor «залогируй кривизну/руль/координаты по секторам и увидишь») ────────────
-      // TEMPORARY probe for (a) the map↔POV left/right desync (#2) and (b) the map-dot «перескок» (#3).
-      // Open DevTools console while driving a DRAWN track. curv R/L = which way the road bends (by heading),
-      // mapDir° = the dot's on-screen heading, steer = wheel cmd, carX = lane offset. A DOT JUMP line = the
-      // dot leapt between frames (the перескок) with the f/index it jumped across. Remove once diagnosed.
-      if (userTrackCurv && trackPath && trackPath.pts.length) {
-        const L = trackPath.pts.length;
-        const f = (((st.s / TRACK_LEN) % 1) + 1) % 1;
-        const fp = f * L, idx = Math.floor(fp) % L, i1 = (idx + 1) % L, fr = fp - Math.floor(fp);
-        const cp = { x: trackPath.pts[idx].x + (trackPath.pts[i1].x - trackPath.pts[idx].x) * fr,   // same smooth
-                     y: trackPath.pts[idx].y + (trackPath.pts[i1].y - trackPath.pts[idx].y) * fr }; // interp as drawMap
-        if (st._dbgXY) {                                  // per-FRAME jump watch (#3 «точка прыгает»)
-          const jmp = Math.hypot(cp.x - st._dbgXY.x, cp.y - st._dbgXY.y);
-          if (jmp > 6) console.warn(`[track] DOT JUMP ${jmp.toFixed(0)}u  f ${st._dbgF.toFixed(3)}→${f.toFixed(3)}  idx ${st._dbgIdx}→${idx}  [${st._dbgXY.x.toFixed(0)},${st._dbgXY.y.toFixed(0)}]→[${cp.x.toFixed(0)},${cp.y.toFixed(0)}]`);
-        }
-        st._dbgXY = { x: cp.x, y: cp.y }; st._dbgF = f; st._dbgIdx = idx;
-        const sec = Math.floor(f * 16);                  // per-SECTOR curvature/steer log (#2 desync)
-        if (sec !== st._dbgSec) {
-          st._dbgSec = sec;
-          const pp = trackPath.pts[(idx - 1 + L) % L];
-          const dir = Math.round(Math.atan2(cp.y - pp.y, cp.x - pp.x) * 57.3);
-          console.log(`[track] sec ${String(sec).padStart(2)} f=${f.toFixed(2)} curv=${curv > 0.05 ? 'R' : curv < -0.05 ? 'L' : '·'}${curv.toFixed(2)} steer=${st.steer.toFixed(2)} carX=${st.carX.toFixed(2)} mapDir=${dir}° xy=[${cp.x.toFixed(0)},${cp.y.toFixed(0)}]`);
-        }
-      }
       return st;
     }
 
