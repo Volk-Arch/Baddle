@@ -22,10 +22,16 @@ class DriveRun:
     """One driving session: a daemon thread over (world, runtime). Start once; poll state(); stop()."""
 
     def __init__(self, rt, world, frame_dt: float = 0.18, realtime: bool = True,
-                 stereo: bool = False, duration_s: "float | None" = None):
+                 stereo: bool = False, duration_s: "float | None" = None,
+                 thin_dt: "float | None" = 0.06):
         self.rt = rt
         self.world = world
         self.frame_dt = float(frame_dt)
+        # FAST-THIN cadence (мозжечок): the loop ticks every thin_dt (gaze+looming+motor only, ~20-35ms)
+        # and runs the FULL perception every k-th tick so the thick cadence stays exactly frame_dt.
+        # None/0 → single-cadence (every tick thick), the pre-split behaviour.
+        self.thin_dt = float(thin_dt) if thin_dt else None
+        self.thick_every = max(1, round(self.frame_dt / self.thin_dt)) if self.thin_dt else 1
         self.realtime = bool(realtime)
         self.stereo = bool(stereo)
         self.duration_s = float(duration_s) if duration_s else None
@@ -34,7 +40,8 @@ class DriveRun:
         # live readout for /api/sim/drive/state
         self.frames = 0
         self.sim_time = 0.0
-        self.proc_ema: "float | None" = None      # smoothed per-frame processing cost (s)
+        self.proc_ema: "float | None" = None       # smoothed per-tick processing cost (s), all ticks
+        self.proc_thick_ema: "float | None" = None  # smoothed per-THICK-tick cost (s)
         self.last_frame = None                    # latest POV (np.uint8 HxWx3) — PNG-encoded on request
         self.motor = {"steer": 0.0, "throttle": 0.0}
         self.error: "str | None" = None
@@ -57,40 +64,50 @@ class DriveRun:
     # ── the loop ─────────────────────────────────────────────────────────────
     def _loop(self) -> None:
         steer, throttle = 0.0, 0.0
+        step_dt = self.thin_dt or self.frame_dt
+        i = 0
         try:
             while not self.stop_event.is_set():
                 if self.duration_s is not None and self.sim_time >= self.duration_s:
                     break
+                thick = (i % self.thick_every == 0)
                 t0 = time.perf_counter()
-                self.world.step(self.frame_dt, steer=steer, throttle=throttle, driven=True)
+                self.world.step(step_dt, steer=steer, throttle=throttle, driven=True)
                 frame = self.world.render()
-                right = self.world.render(eye_shift=9.0) if self.stereo else None
+                right = self.world.render(eye_shift=9.0) if (self.stereo and thick) else None
                 crashed, crash_speed, crash_kinds = self.world.take_hits()
                 trace = self.rt.feed_video_frame(
                     frame, frame_right=right, crashed=crashed, crash_speed=crash_speed,
-                    crash_kinds=crash_kinds, skip_recall=True, dt=self.frame_dt)
+                    crash_kinds=crash_kinds, skip_recall=True, dt=step_dt, thin=not thick)
                 m = trace.get("motor") or {}
                 steer = float(m.get("steer", 0.0))
                 throttle = float(m.get("throttle", 0.0))
                 self.motor = {"steer": steer, "throttle": throttle}
                 self.last_frame = frame
                 self.frames += 1
-                self.sim_time += self.frame_dt
+                self.sim_time += step_dt
                 proc = time.perf_counter() - t0
                 self.proc_ema = proc if self.proc_ema is None else self.proc_ema * 0.9 + proc * 0.1
+                if thick:
+                    self.proc_thick_ema = (proc if self.proc_thick_ema is None
+                                           else self.proc_thick_ema * 0.8 + proc * 0.2)
                 if self.realtime:
-                    time.sleep(max(0.0, self.frame_dt - proc))
+                    time.sleep(max(0.0, step_dt - proc))
+                i += 1
         except Exception as e:                     # surface in /state — a dead loop must be visible
             self.error = f"{type(e).__name__}: {e}"
 
     # ── readout ──────────────────────────────────────────────────────────────
     def state(self, with_pov: bool = True) -> dict:
         proc = self.proc_ema or 0.0
-        wall_hz = (1.0 / max(proc, self.frame_dt) if self.realtime else (1.0 / proc if proc else 0.0))
+        step_dt = self.thin_dt or self.frame_dt
+        wall_hz = (1.0 / max(proc, step_dt) if self.realtime else (1.0 / proc if proc else 0.0))
         out = {
             "running": self.running, "error": self.error,
             "frames": self.frames, "sim_time": round(self.sim_time, 1),
             "proc_ms": round(proc * 1000, 1), "wall_hz": round(wall_hz, 2),
+            "thin_dt": self.thin_dt, "thick_every": self.thick_every,
+            "proc_thick_ms": round((self.proc_thick_ema or 0.0) * 1000, 1),
             "realtime": self.realtime, "stereo": self.stereo,
             "motor": {"steer": round(self.motor["steer"], 3), "throttle": round(self.motor["throttle"], 3)},
             "telemetry": self.world.telemetry(),

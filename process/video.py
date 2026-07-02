@@ -411,15 +411,14 @@ class VideoStream:
         self._frames.append(g)
         self._frames = self._frames[-self.activity_window:]
 
-    def _track_object(self, frame):
-        """Active FOVEATION (biology) → (object_id, is_new). The gaze lands on the most INTERESTING point —
-        the saccade `priority_map` (contrast ⊕ colour ⊕ motion ⊕ centre-bias), so the focus tends centre but
-        goes where it's salient; a click is a brief saccade override («посмотри сюда»). The FOVEA is a ROUND
-        high-acuity patch there, and ONLY it enters the wave — the periphery is suppressed (the input IS the
-        aperture, no extra denoise). Tracked as a riding attractor. Other movers are SEEN (peripheral
-        outlines `_last_masks`), drawn dim, not the focus. Blank fovea → (None, False)."""
+    def _select_gaze(self, arr):
+        """GAZE SELECTION — the fast half of foveation (the fast-thin steering tick runs ONLY this):
+        saccade priority (contrast ⊕ colour ⊕ motion ⊕ centre) × the forward-gaze horizon band ×
+        smooth pursuit → the fovea; plus depth-nearness at the gaze («близко впереди» → NE). Updates
+        `_last_fovea` / `_gaze` / `_last_nearness` and returns (gx, gy, fov_mask, g, H, W) for the
+        thick path to continue with (segmentation, foveal encode, tracking)."""
         from process.saccade import priority_map
-        arr = np.asarray(frame, dtype=float)
+        arr = np.asarray(arr, dtype=float)
         g = arr.mean(2) if arr.ndim == 3 else arr
         H, W = g.shape
         click, age = getattr(self, "_focus_point", None), float(getattr(self, "_focus_age", 0))
@@ -455,7 +454,6 @@ class VideoStream:
         fov = ((xx - cx) ** 2 + (yy - cy) ** 2) <= rad ** 2
         self._last_fovea = {"cx": round(gx, 3), "cy": round(gy, 3), "r": round(rad / min(H, W), 3)}
         depth = getattr(self, "_depth_map", None)       # stereo disparity (opt-in); None on the mono path
-        self._last_masks = _segment_objects(self._frames, depth)   # depth-first objects (else motion+continuation)
         # DEPTH as distance — the gaze's nearness RELATIVE to the scene: a focus markedly closer than its
         # surroundings = «что-то близко впереди» (a wall, a car), which jolts NE the same way looming does.
         # Substrate-relative (fovea vs scene median), not an absolute metre — the substrate feels «ближе», not «5 м».
@@ -472,6 +470,18 @@ class VideoStream:
                     self.rt._appraise_and_apply(min(0.8, 0.3 + near / (6.0 * spread)))   # «близко впереди» → NE
                 except Exception:
                     pass
+        return gx, gy, fov, g, H, W
+
+    def _track_object(self, frame):
+        """Active FOVEATION (biology) → (object_id, is_new). The gaze lands on the most INTERESTING point
+        (see `_select_gaze` — the fast half); the FOVEA is a ROUND high-acuity patch there, and ONLY it
+        enters the wave — the periphery is suppressed (the input IS the aperture, no extra denoise).
+        Tracked as a riding attractor. Other movers are SEEN (peripheral outlines `_last_masks`), drawn
+        dim, not the focus. Blank fovea → (None, False)."""
+        arr = np.asarray(frame, dtype=float)
+        gx, gy, fov, g, H, W = self._select_gaze(arr)
+        depth = getattr(self, "_depth_map", None)       # stereo disparity (opt-in); None on the mono path
+        self._last_masks = _segment_objects(self._frames, depth)   # depth-first objects (else motion+continuation)
         self._last_mask = fov                           # the foveal region (parts cluster within it)
         ys, xs = np.where(fov)
         y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
@@ -539,12 +549,18 @@ class VideoStream:
         return {"kind": "scene", "role": "container",
                 "n_objects": self._tracker.n_objects, "children": objects}
 
-    def feed_frame(self, frame, frame_right=None, dt: float = 0.18) -> dict:
+    def feed_frame(self, frame, frame_right=None, dt: float = 0.18, thin: bool = False) -> dict:
         """One stream tick — perceive a frame (saccade + recognise + loop), then judge it against the
         TEMPORAL prediction. The cross-frame followed_by lives HERE, not in feed_image: предсказали
         следующий фокус → увидели → ошибка. A focus the wave didn't expect (cut, cyclist) spikes
         prediction error and an NE jolt, so the loud new thing steals focus. Returns the per-frame
-        trace {scene, focus, prediction_error}."""
+        trace {scene, focus, prediction_error}.
+
+        thin=True — the FAST steering tick (мозжечок, «три волны» fast layer): only what the wheel
+        consumes runs — looming + gaze selection (priority×band×pursuit → fovea, nearness off the HELD
+        depth) — ~20-35ms instead of ~110-135. Everything else (zoom/speed, the compensated window,
+        segmentation, tracking, recognition, belief, parvo) is THICK-only and its latest values HOLD
+        between thick ticks; thick rates are measured thick-to-thick over the ACCUMULATED interval."""
         arr = np.asarray(frame)
         # REAL inter-frame time (the browser stamps each sent frame) — per-interval diffs (forward zoom,
         # looming, click-hold) are otherwise CADENCE-dependent: the design assumed ~5.5Hz, but under load
@@ -552,48 +568,65 @@ class VideoStream:
         # 2026-07-02). `rel` = interval in 180ms design ticks; rate features rescale by it so their
         # learned scales hold at ANY cadence. Clamped — a stalled tab must not blow the windows open.
         rel = self._dt_rel = float(np.clip((float(dt) if dt else 0.18) / 0.18, 0.25, 8.0))
+        self._dt_thick_acc = float(getattr(self, "_dt_thick_acc", 0.0)) + (float(dt) if dt else 0.18)
+        # looming — radial expansion (something flying AT me) → innate magno startle BEFORE I name it.
+        # Runs EVERY tick (thin included — the threat reflex is the fast layer's whole point) against the
+        # previous SEEN frame of any kind, rate-normalised by the call interval.
+        prev_any = getattr(self, "_prev_any_frame", None)
+        looming = 0.0
+        if prev_any is not None and getattr(prev_any, "shape", None) == arr.shape:
+            try:
+                looming = _looming(prev_any, arr) / rel     # expansion accrues with the interval → per-tick RATE,
+                if looming >= self.looming_threshold:       # so the startle threshold means the same speed of
+                    self.rt._appraise_and_apply(0.7)        # approach at any cadence (looming startle, угроза)
+            except Exception:
+                pass
+        self._prev_any_frame = arr
+        self._last_looming = float(looming)   # radial approach — a driving-relevant perception cue (motor probe)
+        if thin:
+            try:
+                self._select_gaze(arr)                      # fovea + pursuit + nearness (held depth) → the wheel
+            except Exception:
+                pass
+            return {"thin": True, "looming": round(float(looming), 2),
+                    "n_objects": self._tracker.n_objects}
+        # ── THICK tick — full perception ─────────────────────────────────────────────────────────────
+        # zoom/egomotion compare THICK-to-THICK: the interval is the ACCUMULATED time since the last
+        # thick frame (thin calls in between don't advance the thick clock's frame pair).
+        rel_thick = float(np.clip(self._dt_thick_acc / 0.18, 0.25, 8.0))
+        self._dt_thick_acc = 0.0
         # STEREO (opt-in): a right-eye frame → horizontal disparity IS depth. It plugs into _depth_map,
         # which _track_object reads to segment objects BY DEPTH (a turn is ONE depth, not fragmented by
         # motion). Mono (frame_right=None) → _depth_map None → the motion path, unchanged.
         self._depth_map = (_disparity(arr, np.asarray(frame_right))
                            if frame_right is not None else None)
-        # SELF-MOTION perceived ONCE per frame — egomotion shift ⊕ forward zoom (scale) — then REUSED for the
-        # window warp, the grid path-integration, and the motor forward model (was computed twice: in
-        # _push_frame and here). The forward ZOOM is proprioceptive SPEED: moving forward expands the scene
-        # from the focus of expansion, so scale>1 = «я еду», ~1 = «стою» — «оцениваю свою скорость».
+        # SELF-MOTION perceived ONCE per thick frame — egomotion shift ⊕ forward zoom (scale) — then REUSED
+        # for the window warp, the grid path-integration, and the motor forward model. The forward ZOOM is
+        # proprioceptive SPEED: moving forward expands the scene from the focus of expansion.
         prev = getattr(self, "_prev_frame", None)
         dx = dy = 0; scale = 1.0
         if prev is not None and getattr(prev, "shape", None) == arr.shape:
             try:
-                # search window widened by rel — over a longer interval the true zoom accrues as a POWER
-                # of the per-tick rate, so the fixed ±4% grid would saturate and under-read speed.
-                dx, dy = _egomotion(prev, arr); scale = _global_scale(prev, arr, lo=0.96 ** rel, hi=1.04 ** rel)
+                # search window widened by rel_thick — over a longer interval the true zoom accrues as a
+                # POWER of the per-tick rate, so the fixed ±4% grid would saturate and under-read speed.
+                dx, dy = _egomotion(prev, arr)
+                scale = _global_scale(prev, arr, lo=0.96 ** rel_thick, hi=1.04 ** rel_thick)
             except Exception:
                 pass
         # forward zoom = own speed, for the motor forward model — normalised to the 180ms design tick
-        # (scale is the zoom over THIS interval; the rel-th root is the per-tick rate).
-        self._last_speed = float(scale) ** (1.0 / rel)
+        # (scale is the zoom over the thick interval; the rel_thick-th root is the per-tick rate).
+        self._last_speed = float(scale) ** (1.0 / rel_thick)
         self._push_frame(arr, dx, dy, scale)               # accrue the compensated window (RAW inter-frame
         #                                                    transform — the warp aligns actual frames)
-        # path integration — egomotion between frames shifts the grid, so a static object keeps its
+        # path integration — egomotion between thick frames shifts the grid, so a static object keeps its
         # WORLD position as I move (the world slides opposite my motion). Phase-correlation flow.
-        looming = 0
         if prev is not None and getattr(prev, "shape", None) == arr.shape:
             try:
                 h, w = arr.shape[:2]
                 self.rt._spatial.shift(np.array([dx / w, dy / h]))
             except Exception:
                 pass
-            # looming — radial expansion (something flying AT me) → innate magno startle BEFORE I
-            # name it. The threat detector: a fast approach jolts NE on top of motion/surprise.
-            try:
-                looming = _looming(prev, arr) / rel         # expansion accrues with the interval → per-tick RATE,
-                if looming >= self.looming_threshold:       # so the startle threshold means the same speed of
-                    self.rt._appraise_and_apply(0.7)        # approach at any cadence (looming startle, угроза)
-            except Exception:
-                pass
         self._prev_frame = arr
-        self._last_looming = float(looming)   # radial approach — a driving-relevant perception cue (motor probe)
         # OBJECT — segment the moving thing (temporal-activity over the compensated window) and TRACK
         # it as a riding attractor: a tracked object continues as ITSELF through any turn (continuity,
         # not class-recognition), a genuinely NEW object entering the scene is salient → orienting NE.

@@ -388,7 +388,7 @@ class SensorsMixin:
         return "data:image/png;base64," + _b64.b64encode(buf.getvalue()).decode()
 
     def feed_video_frame(self, frame, focus=None, frame_right=None, crashed=False, crash_speed=0.0,
-                         crash_kinds=0, skip_recall=False, dt=0.18) -> dict:
+                         crash_kinds=0, skip_recall=False, dt=0.18, thin=False) -> dict:
         """Streaming vision — one frame of a continuous video (webcam / clip) through the STATEFUL
         VideoStream: segment the moving object by temporal-activity (egomotion-compensated), track it
         as a riding attractor through view-changes, build the scene>object>parts container hierarchy.
@@ -462,9 +462,12 @@ class SensorsMixin:
                 vs._focus_age = 8 if focus else 0
             except Exception:
                 pass
-        trace = vs.feed_frame(frame, frame_right=frame_right, dt=dt)
+        trace = vs.feed_frame(frame, frame_right=frame_right, dt=dt, thin=thin)
         trace["stereo"] = getattr(vs, "_depth_map", None) is not None   # depth came from a right-eye frame
         trace["nearness"] = getattr(vs, "_last_nearness", 0.0)           # gaze depth vs scene — «близко впереди»
+        if thin:                          # FAST-THIN steering tick: no UI payload (hierarchy/masks/thumbs/
+            self._motor_emit(trace, dt)   # mosaic are thick views) — straight to the wheel and out.
+            return trace
         try:
             trace["hierarchy"] = vs.hierarchy()
         except Exception:
@@ -536,13 +539,15 @@ class SensorsMixin:
                 trace["scene_recall"] = self._scene_mosaic_cache
             except Exception:
                 pass
-        # MOTOR — active inference, NOT a formula (chunk 1's steer=fovea was a hardcoded reflex, dropped).
-        # The substrate EXPLORES the wheel: steer is a smooth random foray (an OU walk — a hand feeling for
-        # the wheel, not a jerk), throttle comes from DRIVE — the energy homeostat: a rested body moves, a
-        # depleted one (crashed too often → toward existential_floor) eases off. So врезание→energy↓→caution
-        # is a lived homeostatic loop, not a rule. The command is the substrate's OWN, logged as an agency
-        # action so its outcome (a crash spends energy) teaches it. Learning the wheel BY command = the motor
-        # slot (next). «Почему едет»: a rested body drives. «Может стоять»: depleted / at-floor → ~0 throttle.
+        self._motor_emit(trace, dt)
+        return trace
+
+    def _motor_emit(self, trace, dt) -> None:
+        """MOTOR — active inference, NOT a formula (chunk 1's steer=fovea was a hardcoded reflex, dropped).
+        The substrate EXPLORES the wheel: steer is a smooth random foray (an OU walk — a hand feeling for
+        the wheel, not a jerk) around the reflex prior, refined by the outcome-weighted policy pull; a
+        crash is PAIN (startle + rpe), energy modulates only the foray amplitude. Runs on EVERY tick —
+        thin (the fast steering layer) and thick — off the freshest HELD perception features."""
         try:
             import numpy as _np
             energy = float(getattr(self.substrate, "energy", 0.5))
@@ -652,7 +657,6 @@ class SensorsMixin:
                 pass
         except Exception:
             pass
-        return trace
 
     def daydream_image(self) -> dict:
         """Idle visual daydream (#1) — the held образы surface and DRIFT, fading with recency. Wave-only:

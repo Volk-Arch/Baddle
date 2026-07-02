@@ -462,12 +462,14 @@ def api_sim_drive_start():
         w=256, h=144,
         track_curv=data.get("track"), lights=data.get("lights"),
         seed=data.get("seed"))
+    _thin = data.get("thin_dt", 0.06)          # fast-thin steering cadence; 0/null → single-cadence
     run = DriveRun(
         rt, world,
         frame_dt=float(data.get("frame_dt", 0.18) or 0.18),
         realtime=bool(data.get("realtime", True)),
         stereo=bool(data.get("stereo", False)),
-        duration_s=data.get("duration_s"))
+        duration_s=data.get("duration_s"),
+        thin_dt=(float(_thin) if _thin else None))
     rt._drive_run = run
     run.start()
     return jsonify({"ok": True, "realtime": run.realtime, "stereo": run.stereo,
