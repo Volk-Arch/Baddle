@@ -672,12 +672,30 @@ class SensorsMixin:
                 probe = _np.array([_ph(_gx, 0.0, 1.0), _ph(_gtrend, -0.25, 0.25),
                                    _ph(_speed, 0.96, 1.04),      # forward zoom — the _global_scale search range
                                    _ph(_loom, -4.0, 4.0), _ph(_near, 0.0, 4.0)], dtype=float)
+                _nb = []                                     # (sim, steer, throttle, rpe) — the lived neighborhood
                 for _i, sim, e in self.action_log.query_similar(probe, k=8, metric="circular",
                                                                 adaptive=False, action="drive"):
                     if e.outcome_rpe is None or len(e.command) < 2:
                         continue
                     w = float(sim) * float(e.outcome_rpe)   # good-outcome command pulls, bad pushes off
                     pull_s += w * float(e.command[0]); pull_t += w * float(e.command[1]); wsum += abs(w)
+                    _nb.append((float(sim), float(e.command[0]), float(e.command[1]), float(e.outcome_rpe)))
+                # COUNTERFACTUAL GRADIENT — the weighted mean only INTERPOLATES the tried (probe: «policy
+                # вспоминает только пробованное»); the same neighborhood also carries the TREND of outcome
+                # over command — «чем медленнее входил, тем лучше выходило» — so step the pull PAST the
+                # tried range along that trend (weighted least-squares slope per DOF, step bounded ±0.25).
+                # Generalisation from lived data, not a fabricated rollout: the direction is earned.
+                self._pull_step_s = self._pull_step_t = 0.0
+                if len(_nb) >= 4:
+                    _ws = _np.array([n[0] for n in _nb]); _rr = _np.array([n[3] for n in _nb])
+                    _rm = float((_ws * _rr).sum() / _ws.sum())
+                    for _dof, _attr in ((1, "_pull_step_s"), (2, "_pull_step_t")):
+                        _cc = _np.array([n[_dof] for n in _nb])
+                        _cm = float((_ws * _cc).sum() / _ws.sum())
+                        _var = float((_ws * (_cc - _cm) ** 2).sum())
+                        if _var > 1e-4:                      # a flat neighborhood has no trend to follow
+                            _slope = float((_ws * (_cc - _cm) * (_rr - _rm)).sum()) / _var
+                            setattr(self, _attr, float(_np.clip(0.35 * _slope, -0.25, 0.25)))
             except Exception:
                 pass
             conf = min(0.6, wsum)                           # how much lived experience backs the pull
@@ -691,9 +709,11 @@ class SensorsMixin:
             _a, _b = 0.55 ** _rel, 0.85 ** _rel
             self._motor_steer = getattr(self, "_motor_steer", 0.0) * _a + gaze_bias * (1.0 - _a) + _np.random.normal(0.0, 0.06 * (1.0 - conf) * _np.sqrt(_rel))
             self._motor_throttle = getattr(self, "_motor_throttle", 0.3) * _b + _np.random.normal(0.0, amp * _np.sqrt(_rel))
-            if wsum > 1e-6:                                  # exploit the learned policy per DOF
-                self._motor_steer = self._motor_steer * (1.0 - conf) + (pull_s / wsum) * conf
-                self._motor_throttle = self._motor_throttle * (1.0 - conf) + (pull_t / wsum) * conf
+            if wsum > 1e-6:                                  # exploit the learned policy per DOF: the tried
+                _tgt_s = pull_s / wsum + float(getattr(self, "_pull_step_s", 0.0))   # mean PLUS the earned
+                _tgt_t = pull_t / wsum + float(getattr(self, "_pull_step_t", 0.0))   # outcome-trend step
+                self._motor_steer = self._motor_steer * (1.0 - conf) + _tgt_s * conf
+                self._motor_throttle = self._motor_throttle * (1.0 - conf) + _tgt_t * conf
             steer = self._motor_steer = float(_np.clip(self._motor_steer, -1.0, 1.0))
             # FULL brake range [−1, 1] — the old −0.3 floor meant the sim's target speed never dropped
             # below 0.415 (a human's ArrowDown reaches 0.1), so the substrate PHYSICALLY could not slow
