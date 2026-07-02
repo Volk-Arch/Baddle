@@ -151,7 +151,10 @@ class DriveWorld:
 
     def _step_physics(self, dt: float, force: float, throttle: float, driven: bool) -> float:
         curv = self.curvature_at(self.s)
-        target = max(0.0, 0.55 + throttle * 0.45) if driven else 0.30
+        # FULL brake → FULL STOP (Igor: «ни разу не видел тормоза в 0»). The old +throttle*0.45 floored
+        # target speed at 0.1 (0.55−0.45), so a full brake never stopped the car; *0.55 lets throttle=−1
+        # reach 0 — «либо уходишь в бок, либо тормозишь в 0 если препятствие».
+        target = max(0.0, 0.55 + throttle * 0.55) if driven else 0.30
         self.speed += (target - self.speed) * min(1.0, dt * 1.8)
         self.s += self.speed * dt * 2.6
         self.lap = int(self.s // TRACK_LEN)
