@@ -307,10 +307,12 @@ def maybe_set_own_goal(rt: Any) -> int | None:
         candidates.append((arc_p, "arc"))
     # Ride family — the growth drive takes the WHEEL: spare capacity + an in-process world to see →
     # «хочу покататься». No topic needed (the road itself is the material — the sim exists server-side,
-    # no UI back-channel, roadmap мотор-п.2). Gated to QUIET senses (a self-willed ride must never
-    # hijack the user's live stream) and a free loop; the camera stays behind a user gesture by design.
+    # no UI back-channel, roadmap мотор-п.2). Fires only when the substrate is ALONE (a bored organism
+    # goes for a drive) — NOT while the user is here: else a fresh full-energy substrate grabs the wheel
+    # on the first tick and collides with the human's own manual drive (observed 2026-07-02). Also gated
+    # to quiet senses + a free loop; the camera stays behind a user gesture by design.
     ride_p = weights["growth"] * drives["spare"]
-    if not have_ride and ride_p >= _ACT_PRESSURE:
+    if not have_ride and ride_p >= _ACT_PRESSURE and not rt._user_present():
         _run = getattr(rt, "_drive_run", None)
         _senses_quiet = (now - float(getattr(rt, "_last_stream_wall", 0.0))) > 10.0
         if _senses_quiet and not (_run is not None and _run.running):
