@@ -50,7 +50,21 @@
       [0.80, -0.95], [0.86, 0.58],         // T6 left, T7 right
       [0.93, 0.00], [1.00, 0.00],          // onto the start straight — closes the loop
     ];
+    // CITY block — mirror of drive_world.py CITY_NODES: sharp ~90° corners + straights, so the mini-map
+    // shows the boxy city loop (not the Sochi oval) when the server drives «город».
+    const CITY_NODES = [
+      [0.00, 0.0], [0.12, 0.0],
+      [0.14, 1.5], [0.20, 1.5], [0.22, 0.0],
+      [0.35, 0.0],
+      [0.37, -1.5], [0.43, -1.5], [0.45, 0.0],
+      [0.58, 0.0],
+      [0.60, 1.5], [0.66, 1.5], [0.68, 0.0],
+      [0.82, 0.0],
+      [0.84, -1.5], [0.90, -1.5], [0.92, 0.0],
+      [1.00, 0.0],
+    ];
     let userTrackCurv = null, userMapPts = null;    // a user-drawn track: curvature samples (drive) + outline points (map); null → Sochi
+    let cityMode = false;                           // город: use CITY_NODES for the built-in track/map
 
     function curvatureAt(s) {
       const f = (((s / TRACK_LEN) % 1) + 1) % 1;          // lap fraction [0,1)
@@ -58,9 +72,10 @@
         const N = userTrackCurv.length;
         return userTrackCurv[Math.min(N - 1, Math.max(0, Math.floor(f * N)))];
       }
+      const nodes = cityMode ? CITY_NODES : NODES;
       let i = 0;
-      while (i < NODES.length - 1 && NODES[i + 1][0] <= f) i++;
-      const a = NODES[i], b = NODES[Math.min(i + 1, NODES.length - 1)];
+      while (i < nodes.length - 1 && nodes[i + 1][0] <= f) i++;
+      const a = nodes[i], b = nodes[Math.min(i + 1, nodes.length - 1)];
       const u = Math.max(0, Math.min(1, (f - a[0]) / ((b[0] - a[0]) || 1)));
       return a[1] + (b[1] - a[1]) * u;                     // smooth blend between control points
     }
@@ -389,7 +404,8 @@
     }
 
     function setLights(list) { st.userLights = list || []; st._prevLightF = null; }   // user-placed lights (by lap fraction)
-    return { canvas, canvasR, step, key, state: st, drawMap, setTrack, setLights, curvAt: curvatureAt };
+    function setCity(on) { cityMode = !!on; if (!userTrackCurv) buildTrackPath(); }   // город → boxy map (rebuild path)
+    return { canvas, canvasR, step, key, state: st, drawMap, setTrack, setLights, setCity, curvAt: curvatureAt };
   }
 
   global.createDriveSim = createDriveSim;

@@ -534,6 +534,7 @@ async function startServerDrive(opts) {
   const city = !!(document.getElementById('sim-city') || {}).checked;    // город: 90° повороты + перекрёстки + пешеходы
   const status = document.getElementById('cam-status');
   if (!srvState.mapSim && typeof createDriveSim === 'function') srvState.mapSim = createDriveSim(4, 2);   // map + curv maths
+  if (srvState.mapSim && srvState.mapSim.setCity) srvState.mapSim.setCity(city);   // город → boxy map outline
   // a drawn track → curvature samples (reuse the sim's own setTrack maths) + the map outline; the
   // server's DriveWorld drives these curvatures, the map shows the same drawn ring.
   let track = null;
