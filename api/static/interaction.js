@@ -385,7 +385,8 @@ function _runStreamLoop() {
     // step, until we actually send a frame), so the toll reaches the substrate 100%, not the ~2% lottery of
     // sampling the instantaneous flags (audit 2026-07-02). Impact speed comes from the latch (speed AT hit).
     const hitLatch = sim ? (sim.state.hitLatch || 0) : 0;
-    const simCrashed = !!(sim && (sim.state.offroad || hitLatch));
+    const crashKinds = sim ? (hitLatch | (sim.state.offroad ? 1 : 0)) : 0;   // 1 off-road · 2 red · 4 oncoming
+    const simCrashed = !!crashKinds;
     const simCrashSpeed = simCrashed ? Math.max(sim.state.hitLatchSpeed || 0, sim.state.speed) : 0;
     if (sim) { sim.state.hitLatch = 0; sim.state.hitLatchSpeed = 0; }
     // dt — REAL seconds since the previous SENT frame (the server has no clock for our cadence: features
@@ -396,7 +397,7 @@ function _runStreamLoop() {
     try {
       const r = await fetch('/api/sensor/video', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pixels, width: W, height: H, channels: 3, dt: +frameDt.toFixed(3), focus: focus || undefined, pixels_right: pixelsRight, crashed: simCrashed || undefined, crash_speed: simCrashed ? simCrashSpeed : undefined, skip_recall: (camState.showRecall === false) || undefined }),
+        body: JSON.stringify({ pixels, width: W, height: H, channels: 3, dt: +frameDt.toFixed(3), focus: focus || undefined, pixels_right: pixelsRight, crashed: simCrashed || undefined, crash_speed: simCrashed ? simCrashSpeed : undefined, crash_kinds: simCrashed ? crashKinds : undefined, skip_recall: (camState.showRecall === false) || undefined }),
       });
       const res = await r.json();
       if (res.ok) {

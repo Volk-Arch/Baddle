@@ -432,6 +432,7 @@ def api_sensor_video():
             img_right = None
     result = rt.feed_video_frame(img, focus=focus, frame_right=img_right, crashed=bool(data.get("crashed", False)),
                                  crash_speed=float(data.get("crash_speed", 0.0) or 0.0),
+                                 crash_kinds=int(data.get("crash_kinds", 0) or 0),   # bitmask: 1 off-road · 2 red · 4 oncoming
                                  skip_recall=bool(data.get("skip_recall", False)),
                                  dt=float(data.get("dt", 0.18) or 0.18))   # real seconds since the previous frame
 

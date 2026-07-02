@@ -65,10 +65,10 @@ class DriveRun:
                 self.world.step(self.frame_dt, steer=steer, throttle=throttle, driven=True)
                 frame = self.world.render()
                 right = self.world.render(eye_shift=9.0) if self.stereo else None
-                crashed, crash_speed = self.world.take_hits()
+                crashed, crash_speed, crash_kinds = self.world.take_hits()
                 trace = self.rt.feed_video_frame(
                     frame, frame_right=right, crashed=crashed, crash_speed=crash_speed,
-                    skip_recall=True, dt=self.frame_dt)
+                    crash_kinds=crash_kinds, skip_recall=True, dt=self.frame_dt)
                 m = trace.get("motor") or {}
                 steer = float(m.get("steer", 0.0))
                 throttle = float(m.get("throttle", 0.0))

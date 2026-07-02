@@ -387,7 +387,8 @@ class SensorsMixin:
         _PImg.fromarray(mosaic).save(buf, "PNG")
         return "data:image/png;base64," + _b64.b64encode(buf.getvalue()).decode()
 
-    def feed_video_frame(self, frame, focus=None, frame_right=None, crashed=False, crash_speed=0.0, skip_recall=False, dt=0.18) -> dict:
+    def feed_video_frame(self, frame, focus=None, frame_right=None, crashed=False, crash_speed=0.0,
+                         crash_kinds=0, skip_recall=False, dt=0.18) -> dict:
         """Streaming vision — one frame of a continuous video (webcam / clip) through the STATEFUL
         VideoStream: segment the moving object by temporal-activity (egomotion-compensated), track it
         as a riding attractor through view-changes, build the scene>object>parts container hierarchy.
@@ -432,6 +433,29 @@ class SensorsMixin:
                 self._appraise_and_apply(min(1.0, 0.6 + float(crash_speed)))   # harder hit → bigger startle
             except Exception:
                 pass
+            # INCIDENT → EPISODE, told in words — the same ingest primitive chat turns use (text-phases +
+            # felt with state_phases inside), so (а) chat recall can retell the trip and (б) the EXISTING
+            # spontaneous channel surfaces it by state-resonance later — «сам вспомнил-сказал», never an
+            # event→utterance hardcode. One-shot kinds (red / oncoming) are latched upstream and arrive
+            # once; off-road plants only on its RISING edge, not per scraping frame. (контуры 3+4, 2026-07-02)
+            try:
+                _prev_kinds = int(getattr(self, "_prev_crash_kinds", 0))
+                _k = int(crash_kinds)
+                parts = []
+                if _k & 2:
+                    parts.append("проехал на красный — удар")
+                if _k & 4:
+                    parts.append("столкнулся со встречной машиной")
+                if (_k & 1) and not (_prev_kinds & 1):
+                    parts.append("вылетел с дороги")
+                if parts:
+                    if float(crash_speed) > 0.8:
+                        parts.append("на скорости")
+                    from process.chat import ingest_text_to_wave
+                    ingest_text_to_wave(self, "за рулём: " + ", ".join(parts), source="drive_incident")
+            except Exception:
+                pass
+        self._prev_crash_kinds = int(crash_kinds) if crashed else 0
         if focus is not None:                # a click = a SACCADE: hold the gaze there ~8 frames, then the
             try:                             # saliency map resumes choosing the most interesting point
                 vs._focus_point = (float(focus[0]), float(focus[1])) if focus else None

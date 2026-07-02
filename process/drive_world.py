@@ -94,13 +94,16 @@ class DriveWorld:
         self.hit_latch |= (1 << kind)
         self.hit_latch_speed = max(self.hit_latch_speed, self.speed)
 
-    def take_hits(self) -> "tuple[bool, float]":
+    def take_hits(self) -> "tuple[bool, float, int]":
         """Read & clear the crash latch — call once per CONSUMED frame (the runner's twin of the
-        browser stream loop's latch read). offroad is a live continuous flag, latched hits one-shot."""
-        crashed = bool(self.offroad or self.hit_latch)
+        browser stream loop's latch read). offroad is a live continuous flag, latched hits one-shot.
+        Returns (crashed, impact_speed, kinds) — kinds = bitmask 1 off-road · 2 ran-red · 4 oncoming:
+        the WORLD's own physics semantics (what happened), not an appearance label."""
+        kinds = int(self.hit_latch) | (1 if self.offroad else 0)
+        crashed = bool(kinds)
         speed = max(self.hit_latch_speed, self.speed if crashed else 0.0)
         self.hit_latch = 0; self.hit_latch_speed = 0.0
-        return crashed, (speed if crashed else 0.0)
+        return crashed, (speed if crashed else 0.0), kinds
 
     def step(self, dt: float, steer: float = 0.0, throttle: float = 0.0, driven: bool = True) -> float:
         """Advance the world by `dt` seconds of SIM time in fixed ~16ms substeps (frame-rate honest,
