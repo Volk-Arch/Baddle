@@ -462,6 +462,30 @@ class SensorsMixin:
             # spontaneous channel surfaces it by state-resonance later — «сам вспомнил-сказал», never an
             # event→utterance hardcode. One-shot kinds (red / oncoming) are latched upstream and arrive
             # once; off-road plants only on its RISING edge, not per scraping frame. (контуры 3+4, 2026-07-02)
+            # CREDIT WHERE THE CAUSE WAS — eligibility trace, not «blame the last twitch»: at the thin
+            # cadence the single-entry backfill pinned the whole toll on the command ~60ms before impact,
+            # while the commands that CAUSED it (the fast entry 0.5-1.5s earlier) kept their «moved»
+            # +0.12 — actively wrong credit, hence statistics-slow learning (Igor: люди не учат через
+            # 500 аварий — словил, научился). Spread the toll back over the approach with a ~0.6s decay
+            # (the physical timescale of a corner entry), never lifting an already-worse stamp.
+            try:
+                import math as _math
+                _toll = 0.65 + 0.5 * float(crash_speed)
+                _step = float(dt) if dt else 0.18
+                _back = 0
+                for _idx in range(len(self.action_log._entries) - 1, -1, -1):
+                    _e = self.action_log._entries[_idx]
+                    if _e.action != "drive":
+                        continue
+                    _back += 1
+                    _age = _back * _step
+                    if _age > 1.5:
+                        break
+                    _stamp = -_toll * _math.exp(-_age / 0.6)
+                    if _e.outcome_rpe is None or _stamp < float(_e.outcome_rpe):
+                        _e.outcome_rpe = _stamp
+            except Exception:
+                pass
             try:
                 _prev_kinds = int(getattr(self, "_prev_crash_kinds", 0))
                 _k = int(crash_kinds)
