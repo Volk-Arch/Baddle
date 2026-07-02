@@ -470,6 +470,61 @@ class VideoStream:
                     self.rt._appraise_and_apply(min(0.8, 0.3 + near / (6.0 * spread)))   # «близко впереди» → NE
                 except Exception:
                     pass
+        # PATH-BLOCK — pre-categorical «mass in my corridor» (Igor: не въезжать в ЛЮБОЕ препятствие;
+        # ЗНАТЬ что это — не нужно). Depth-only geometry, no recognition: per row, the ground plane is
+        # the scene's OWN dominant depth (row median across the width); anything standing ABOVE it is an
+        # upright mass. The trajectory corridor CONVERGES with distance like a lane in perspective —
+        # each pixel's allowed offset from centre scales with its own nearness — so oncoming traffic in
+        # the adjacent lane never enters it (at distance everything huddles near the vanishing point; a
+        # fixed screen wedge would phantom-brake every pass), while a crosser/pedestrian converging on
+        # my path does. The lamp hangs above the corridor and lane markings lie ON the ground plane —
+        # neither fires: braking for red stays LEARNED, only blocking mass is innate. Gaze-independent
+        # (the dorsal gate rightly keeps the eye on the trajectory — the probe showed fovea-nearness
+        # misses the hazard). severity = the mass's nearness relative to my closest visible range
+        # (0..1 → urgency); off = which side of the corridor it stands (−1 left … +1 right). Thin-tick
+        # citizen — this pair is what the collision reflex in _motor_emit consumes.
+        self._last_path_block = 0.0; self._last_path_off = 0.0
+        if depth is not None:
+            try:
+                dh, dw = depth.shape
+                dmax = float(depth.max()) + 1e-6
+                lower = depth[int(0.55 * dh):, :]                  # the near field, where driving goes
+                row_med = np.median(lower, axis=1)                 # the ground plane, row by row
+                excess = lower - row_med[:, None]                  # what stands above it
+                # own-distribution gate (same shape as «близко впереди»): only mass that stands OUT of
+                # the field's excess spread counts — a real camera's depth noise self-calibrates away.
+                gate = float(excess.mean()) + 2.0 * float(excess.std())
+                corridor = (np.abs(np.arange(dw, dtype=float) - 0.5 * dw)[None, :]
+                            < (0.22 * dw) * (lower / dmax))        # my lane, converging with distance
+                m = (excess > max(gate, 1e-6)) & corridor
+                if m.any():
+                    blk_d = float(lower[m].max())                  # the mass's nearness = urgency
+                    colw = (excess * m).max(axis=0)                # per-column strength → which side
+                    cen = float((colw * np.arange(dw)).sum() / (colw.sum() + 1e-6))
+                    half = 0.22 * dw * (blk_d / dmax) + 1e-6       # corridor half-width AT the mass
+                    off = float(np.clip((cen - 0.5 * dw) / half, -1.0, 1.0))
+                    # «пересечёт ли траекторию» — predict the mass's corridor position ~1s ahead from
+                    # its OWN drift (dorsal motion, still no recognition): a crosser/pedestrian
+                    # CONVERGES on the centre (threat grows), oncoming holding its lane rides the edge
+                    # drifting nowhere (it passes — probe: blk hit 0.96@off −0.85 on every разъезд, a
+                    # flat reflex would phantom-brake each one). Drift smoothed per real interval like
+                    # every rate here; threat = how central the mass will BE, not where it is.
+                    rel = float(getattr(self, "_dt_rel", 1.0))
+                    prev = getattr(self, "_path_off_prev", None)
+                    doff = ((off - prev) / rel) if prev is not None else 0.0
+                    gsm = 0.6 ** rel
+                    doff_sm = float(getattr(self, "_path_doff", 0.0)) * gsm + doff * (1 - gsm)
+                    self._path_doff = doff_sm
+                    self._path_off_prev = off
+                    threat = 1.0 - min(1.0, abs(off + doff_sm * 6.0))   # ~1s ahead (6 design ticks)
+                    self._last_path_block = round((blk_d / dmax) * threat, 3)
+                    self._last_path_off = round(off, 3)
+                else:
+                    self._path_off_prev = None; self._path_doff = 0.0
+            except Exception:
+                pass
+        else:
+            self._path_off_prev = None; self._path_doff = 0.0
         return gx, gy, fov, g, H, W
 
     def _track_object(self, frame):
