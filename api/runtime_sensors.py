@@ -228,8 +228,29 @@ class SensorsMixin:
             pass
         try:
             felt = self._felt_context()
-            charged = abs(float(felt.get("valence") or 0.0)) > 0.15
-            if surprise > 0.1 or charged or self._visual_expectation is None:
+            # «стоит ли памяти» — SUBSTRATE-RELATIVE on a stream: the fixed bars (surprise 0.1,
+            # |valence| 0.15) were tuned for occasional stills, but a live road keeps motion-surprise
+            # above the one AND a post-crash mood above the other on EVERY saccade — 600 sim-s of
+            # driving planted 13.3k «seen» episodes, «помнил каждый взгляд» (Igor: я не помню все
+            # светофоры — только из ряда вон). Both bars now ride their OWN recent distributions
+            # (mean+2σ, the house primitive): an episode takes an OUTLIER — a surprise beyond the
+            # flow's norm or a charge SPIKE beyond the current mood (sustained gloom is a baseline,
+            # not a per-glance memory). Sparse stills (few samples) keep the old fixed bars.
+            from collections import deque
+            s_hist = getattr(self, "_seen_surprise_hist", None)
+            if s_hist is None:
+                s_hist = self._seen_surprise_hist = deque(maxlen=120)
+                self._seen_charge_hist = deque(maxlen=120)
+            c_hist = self._seen_charge_hist
+            val = abs(float(felt.get("valence") or 0.0))
+            s_bar, c_bar = 0.1, 0.15
+            if len(s_hist) >= 30:
+                from core.phase_memory import adaptive_resonance_threshold
+                s_bar = max(0.1, adaptive_resonance_threshold(list(s_hist), sigma_k=2.0))
+                c_bar = max(0.15, adaptive_resonance_threshold(list(c_hist), sigma_k=2.0))
+            s_hist.append(float(surprise)); c_hist.append(val)
+            charged = val > c_bar
+            if surprise > s_bar or charged or self._visual_expectation is None:
                 self.substrate.phase_memory.add(
                     phases, ts=float(self.loop.ts), merge=False,
                     context={"source": "visual", "kind": "seen",
