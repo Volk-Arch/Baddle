@@ -486,7 +486,15 @@ function _updateMotorGauges(wheel, throttle, speed) {
   const cm = document.getElementById('cam-motor'); if (cm) cm.style.display = 'block';
   const ms = document.getElementById('mot-steer'); if (ms) ms.style.left = 'calc(' + (50 + Math.max(-1, Math.min(1, wheel)) * 46) + '% - 1.5px)';
   const stx = document.getElementById('mot-steer-txt'); if (stx) stx.textContent = Math.abs(wheel) < 0.05 ? 'прямо' : (wheel < 0 ? 'влево ' : 'вправо ') + Math.abs(wheel).toFixed(2);
-  const mt = document.getElementById('mot-throttle'); if (mt) { mt.style.width = Math.min(100, Math.abs(throttle) * 100) + '%'; mt.style.background = throttle < 0 ? '#e07a7a' : '#85B7EB'; }
+  // centre-split like the wheel (Igor: одной полосой сложно следить): right of centre = газ (blue),
+  // left of centre = тормоз (red); the bar grows OUT from the middle in the pedal's direction.
+  const mt = document.getElementById('mot-throttle');
+  if (mt) {
+    const half = Math.min(50, Math.abs(throttle) * 50);
+    mt.style.width = half + '%';
+    mt.style.left = throttle < 0 ? (50 - half) + '%' : '50%';
+    mt.style.background = throttle < 0 ? '#e07a7a' : '#85B7EB';
+  }
   const ttx = document.getElementById('mot-throttle-txt'); if (ttx) ttx.textContent = throttle < -0.02 ? 'тормоз ' + Math.abs(throttle).toFixed(2) : throttle > 0.02 ? 'газ ' + throttle.toFixed(2) : '—';
   const msp = document.getElementById('mot-speed'); if (msp) msp.style.width = (speed == null ? 0 : Math.min(100, speed * 90)) + '%';
   const sptx = document.getElementById('mot-speed-txt'); if (sptx) sptx.textContent = speed == null ? '—' : Math.round(speed * 100) + ' км/ч';
