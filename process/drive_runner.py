@@ -89,6 +89,7 @@ class DriveRun:
                 crashed, crash_speed, crash_kinds = self.world.take_hits()
                 trace = self.rt.feed_video_frame(
                     frame, frame_right=right, depth=(None if self.eyes else self.world.depth),
+                    semantic=self.world.semantic,     # the sandbox teacher layer (real camera: None)
                     crashed=crashed, crash_speed=crash_speed,
                     crash_kinds=crash_kinds, skip_recall=True, dt=step_dt, thin=not thick)
                 m = trace.get("motor") or {}

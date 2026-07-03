@@ -40,8 +40,14 @@ def ground_domain(depth):
     Returns (y0, lower, excess, gate, row_med_ground)."""
     d = np.asarray(depth, dtype=float)
     row_med = np.median(d, axis=1)
-    floor_rows = np.where(row_med > 0.02 * float(d.max() + 1e-9))[0]
-    y0 = int(floor_rows[0]) if floor_rows.size else int(0.5 * d.shape[0])
+    ok = row_med > 0.02 * float(d.max() + 1e-9)
+    # the GROUND is the contiguous floor band that touches the BUMPER (bottom row) — an overhead
+    # structure wide enough to own a row's median (a signal arm across half the frame) must not
+    # drag the domain up into the sky (it did: y0=15, 47 sky rows of metric-wall, tau x100)
+    not_ok = np.where(~ok)[0]
+    y0 = int(not_ok[-1] + 1) if not_ok.size else 0
+    if y0 >= d.shape[0] - 5:
+        y0 = int(0.5 * d.shape[0])
     lower = d[y0:, :]
     med1 = row_med[y0:]
     exc1 = np.clip(lower - med1[:, None], 0.0, None)
@@ -57,32 +63,26 @@ def ground_domain(depth):
 
 
 def _sweep(phi, cv, ch):
-    """One full fast-sweeping cycle: 4 orderings of the upwind Godunov update. Vectorised along the
-    row; sequential along the sweep axis (a few cycles converge where Jacobi needs hundreds).
-
-    Per cell solve ((t−a)⁺/cv)² + ((t−b)⁺/ch)² = 1 with a = best VERTICAL neighbour (axis cost cv),
-    b = best HORIZONTAL neighbour (axis cost ch):
-      one-sided t₁ = min(a+cv, b+ch); two-sided valid when disc = cv²+ch²−(a−b)² > 0 and t₂ ≥ max(a,b)."""
+    """One full fast-sweeping cycle: down and up passes, sequential along the sweep axis (Gauss-
+    Seidel vertically), with EXACT in-row lateral propagation as one vector op — the prefix-min
+    trick: candidate(x) = min over x' of v(x') + pathcost(x'..x) computes L→R as
+    minimum.accumulate(v − p) + p and R→L as reversed-accumulate(v + p) − p, where p = cumsum of
+    horizontal step costs. (The earlier shifted-neighbour update was Jacobi laterally — ~1px per
+    cycle: a 12px jog around an overhead mass needed 6+ cycles and read as a WALL at cycles=2.)
+    The metric is Manhattan-anisotropic (no diagonal quadratic) — a uniform mild overestimate that
+    cancels in the flow ratio."""
     fh, fw = phi.shape
     for down in (False, True):
         rows = range(fh) if down else range(fh - 1, -1, -1)
-        for _lr in (False, True):
-            for y in rows:
-                a = np.minimum(phi[y - 1, :] if y > 0 else BIG,
-                               phi[y + 1, :] if y < fh - 1 else BIG)
-                row = phi[y, :]
-                b = np.minimum(np.concatenate(([BIG], row[:-1])),
-                               np.concatenate((row[1:], [BIG])))
-                cvr, chn = cv[y, :], ch[y, :]
-                t1 = np.minimum(a + cvr, b + chn)
-                s = cvr ** 2 + chn ** 2
-                disc = s - (a - b) ** 2
-                ok = disc > 0
-                t2 = np.where(ok,
-                              (a * chn ** 2 + b * cvr ** 2 + cvr * chn * np.sqrt(np.where(ok, disc, 0.0))) / s,
-                              BIG)
-                t2 = np.where(t2 >= np.maximum(a, b), t2, BIG)
-                phi[y, :] = np.minimum(row, np.minimum(t1, t2))
+        for y in rows:
+            a = np.minimum(phi[y - 1, :] if y > 0 else BIG,
+                           phi[y + 1, :] if y < fh - 1 else BIG)
+            v = np.minimum(phi[y, :], a + cv[y, :])
+            c = ch[y, :]
+            p = np.concatenate(([0.0], np.cumsum(0.5 * (c[:-1] + c[1:]))))
+            l2r = np.minimum.accumulate(v - p) + p
+            r2l = np.minimum.accumulate((v + p)[::-1])[::-1] - p
+            phi[y, :] = np.minimum(v, np.minimum(l2r, r2l))
     return phi
 
 
@@ -116,7 +116,7 @@ class AffordanceField:
         self.movers = []           # [(cy,cx,rad,vy,vx)] field coords — the viewer draws their futures
 
     # ── build ────────────────────────────────────────────────────────────────
-    def build(self, depth, movers=(), speed_frac=1.0, candidates=(1.0, 0.55, 0.2)):
+    def build(self, depth, movers=(), speed_frac=1.0, candidates=(1.0, 0.55, 0.2), semantic=None):
         """depth: retina-size nearness map. movers: [(cy_field, cx, radius, vy, vx)] px/s in field
         coords. speed_frac: my current speed sense ∈ (0..1] of design pace — candidates are FRACTIONS
         OF IT (keep / ease / brake), and it prices lateral steps (перегрузка: на скорости вбок не
@@ -135,6 +135,25 @@ class AffordanceField:
         dfloor = np.clip(dmed / (np.median(np.abs(dmed)) + 1e-9), 0.05, None)
         ver = lat / dfloor
         Zg = (excess / gate) ** 2                            # standing mass (geometry layer)
+        # SEMANTIC layer (composable, Igor 2026-07-03): in the sandbox the WORLD paints it (teacher,
+        # the GT-depth pattern — learned-vision earns the same layer on real input later). The gains
+        # are the teacher's, not the substrate's: 0=прочее → the verge is passable but PRICIER (road
+        # preference — the pace lever); 2=стоп-линия под КРАСНЫМ → a wall while red («красный —
+        # сильное поле»); 3=человек → a strong field regardless of size (пешехода не объезжают
+        # впритирку, потому что человек).
+        if semantic is not None:
+            sm = np.asarray(semantic)[y0:, :]
+            if sm.shape == Zg.shape:
+                Zg = Zg + np.where(sm == 0, 1.2, 0.0) \
+                        + np.where(sm == 2, 300.0, 0.0)      # красный = стена, не лежачий полицейский
+                ped = (sm == 3)
+                if ped.any():
+                    # a PERSON is strong AND WIDE — personal space: the narrow figure itself is
+                    # trivially cheap to skim past; the bubble makes the berth generous and, in-lane,
+                    # spans enough road that waiting beats squeezing (Igor: «сильное поле, тк человек»)
+                    from scipy.ndimage import gaussian_filter as _gf
+                    bubble = _gf(ped.astype(float), 6.0)
+                    Zg = Zg + 20.0 * ped + 60.0 * bubble
         goal = np.zeros((fh, fw), bool)
         goal[0:3, :] = excess[0:3, :] < gate
         if not goal.any():
@@ -158,6 +177,11 @@ class AffordanceField:
         tau1_full = solve_field(cv1, ch1, goal)
         tau1_capped = np.where(tau1_full >= BIG / 2, 30.0, tau1_full)
         yy, xx = (np.mgrid[0:fh, 0:fw] if movers else (None, None))
+        sem_ped = None
+        if semantic is not None:
+            _sm2 = np.asarray(semantic)[y0:, :]
+            if _sm2.shape == (fh, fw):
+                sem_ped = (_sm2 == 3)
 
         def race(v_frac):
             if not movers:
@@ -169,9 +193,14 @@ class AffordanceField:
                 dx = xx - (cx_m + vx * t)                    # uncertainty scaled by ITS OWN speed,
                 spd_m = min(float(np.hypot(vy, vx)), 24.0)   # MASS-CONSERVING: the probability of the
                 rad0 = max(rad, 2.0)                         # mover spreads over the cone, so its
-                r_eff = rad0 + 0.5 * spd_m * t               # density FALLS — far fog is fog, not a
-                amp = 12.0 * (rad0 / r_eff) ** 2             # wall (the blanket deadlocked the car at
-                zdyn += amp * np.exp(-(dy ** 2 + dx ** 2) / (2 * r_eff ** 2))   # near-zero own speed)
+                amp0 = 12.0                                  # density FALLS — far fog is fog, not a
+                if sem_ped is not None and sem_ped[int(np.clip(cy_m, 0, fh - 1)),
+                                                   int(np.clip(cx_m, 0, fw - 1))]:
+                    rad0 += 6.0; amp0 = 40.0                 # a WALKING person: the personal-space
+                #                                              bubble RIDES the race into the future
+                r_eff = rad0 + 0.5 * spd_m * t               # wall (the blanket deadlocked the car at
+                amp = amp0 * (rad0 / r_eff) ** 2             # near-zero own speed)
+                zdyn += amp * np.exp(-(dy ** 2 + dx ** 2) / (2 * r_eff ** 2))
             cv, chh = medium(zdyn, v_frac)
             return solve_field(cv, chh, goal)
 

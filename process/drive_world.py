@@ -125,6 +125,8 @@ class DriveWorld:
         self._prev_lap = 0
         self.depth: "np.ndarray | None" = None      # ground-truth nearness map — painted by every render()
         self.frame_hi: "np.ndarray | None" = None   # the crisp render_scale× frame — viewer stream + eyes
+        self.semantic: "np.ndarray | None" = None   # teacher channel (CARLA-pattern): 0 прочее · 1 асфальт ·
+        #                                             2 стоп-линия при КРАСНОМ · 3 пешеход — красится рендером
 
     # ── track ────────────────────────────────────────────────────────────────
     def curvature_at(self, s: float) -> float:
@@ -299,6 +301,10 @@ class DriveWorld:
         # depth — the flat ground plane: nearness grows with the row (t=0 horizon → far, t=1 → bumper)
         dep = np.zeros((H, W), dtype=np.float64)
         dep[hor:] = _DEPTH_SCALE * ((np.arange(hor, H) - hor) / max(1, H - hor))[:, None]
+        # semantic — the sandbox's TEACHER channel (the world knows what everything is, like its
+        # depth): the affordance field reads it as a composable impedance layer; learned-vision will
+        # earn the same layer on real input later and this teacher dies (the GT-depth pattern).
+        sem = np.zeros((H, W), dtype=np.uint8)
 
         curv = self.curvature_at(self.s)
         car_bx = W / 2 - self.car_x * W * 0.42
@@ -316,6 +322,7 @@ class DriveWorld:
         lat = (np.arange(W)[None, :] - row_c[:, None]) / row_half[:, None]      # x in road half-widths
         on_road = np.abs(lat) < 1.0
         img[hor:] = np.where(on_road[..., None], np.array(_ASPHALT, float), np.array(_GROUND, float))
+        sem[hor:][on_road] = 1                                                  # асфальт
         # NB the SIGN: driving forward runs OVER the grain — at a fixed screen row the pattern must
         # flow DOWN (toward the viewer), i.e. lon DECREASES with s. The + sign scrolled it away and
         # the zoom sense read a coherent CONTRACTION (0.96-0.97) all drive long (probe 2026-07-03).
@@ -411,7 +418,10 @@ class DriveWorld:
             ld = _DEPTH_SCALE * t
             lamp_r = max(1.6, (W * 0.01 + W * 0.055 * t * t) * 0.72)
             lx = van_x + (W * 0.5 - van_x) * t
-            ly = hor * 0.3 + hor * 0.72 * t
+            # the head is OVERHEAD infrastructure — it grows as it nears but stays ABOVE the horizon
+            # (the old 0.3+0.72·t sagged it into the ground field up close, where it hung over the
+            # road centre and ate the goal band — a phantom «wall» for the affordance field)
+            ly = hor * (0.22 + 0.48 * t)
             box_w, box_h = lamp_r * 1.5, lamp_r * 2.6
             pole_x = cx(t) + hw(t) * 1.35
             base_y = hor + (H - hor) * t
@@ -435,6 +445,8 @@ class DriveWorld:
                 th = max(2, int(4 * lt))
                 for yy2 in range(max(hor, y2 - th // 2), min(H, y2 + th - th // 2)):
                     row_fill(yy2, cx(lt) - hw(lt), cx(lt) + hw(lt), _STOP_LINE)
+                    if self.light_color == "red":            # семантика: запрет ПОД красным — во всю
+                        sem[yy2, :] = 2                      # ширину (стоп не объезжают по газону)
 
         # oncoming car — grows on the left lane (looming); body + dark-red cabin + windscreen + lights
         if self.oncoming_dist < 1.15:
@@ -489,7 +501,20 @@ class DriveWorld:
             y0, y1 = int(max(0, oy - ph)), int(min(H, oy))
             for yy2 in range(y0, y1):                             # body (a slim bar)
                 row_fill(yy2, pcx - pw / 2, pcx + pw / 2, _PED_BODY, d=pd)
+                sem[yy2, int(max(0, pcx - pw / 2)):int(min(W, pcx + pw / 2 + 1))] = 3   # человек
             disc(pcx, oy - ph, max(1.5, pw * 0.6), _PED_HEAD, d=pd)   # head
+            hr = max(1.5, pw * 0.6)
+            sem[int(max(0, oy - ph - hr)):int(min(H, oy - ph + hr + 1)),
+                int(max(0, pcx - hr)):int(min(W, pcx + hr + 1))] = 3
+            # семантика УЧИТЕЛЯ: человек ЗАЯВИЛ переход — его полоса (от него до противоположного
+            # края дороги) принадлежит ему, пока он на ней; гонку с пешеходом не выигрывают, даже
+            # когда физика позволяет (социальная норма, не геометрия)
+            claim_y0, claim_y1 = int(max(hor, oy - max(3, ph * 0.25))), int(min(H, oy + 2))
+            edge = cx(t) + (-self.ped_side) * hw(t)               # противоположный край дороги
+            cl0, cl1 = (int(max(0, pcx - pw)), int(min(W, edge))) if self.ped_side < 0 else \
+                       (int(max(0, edge)), int(min(W, pcx + pw)))
+            if cl1 > cl0:
+                sem[claim_y0:claim_y1, cl0:cl1] = 3
 
         # crash flash — colour only; the geometry (depth) is untouched by the flash
         if self.crash > 0:
@@ -500,12 +525,15 @@ class DriveWorld:
         if S == 1:
             self.frame_hi = hi
             self.depth = dep
+            self.semantic = sem
             return hi
         # retina downsample (area mean = a camera's optical blur); depth averages the same way — the
         # 1px blended halo at object edges stays far inside the path-block gate's own spread.
+        # semantic reduces by MAX: the categories are priority-ordered (человек > стоп-линия > асфальт).
         self.frame_hi = hi
         frame = img.reshape(self.h, S, self.w, S, 3).mean(axis=(1, 3))
         self.depth = dep.reshape(self.h, S, self.w, S).mean(axis=(1, 3))
+        self.semantic = sem.reshape(self.h, S, self.w, S).max(axis=(1, 3))
         return np.clip(frame, 0, 255).astype(np.uint8)
 
     # ── telemetry for the /state endpoint ────────────────────────────────────
