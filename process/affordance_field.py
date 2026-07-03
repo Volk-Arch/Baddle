@@ -43,9 +43,12 @@ _GATE_K = 2.0          # own-distribution outlier gate (same shape the vision ep
 NZ, NX = 32, 64        # cells: forward (world u) × lateral (road half-widths)
 Z_MAX, X_MAX = 8.0, 3.2
 _CZ, _CX = Z_MAX / NZ, 2.0 * X_MAX / NX
-_LAT_VF = 0.3          # my lateral authority as a fraction of forward pace (physics: a lane change
-#                        takes ~a second at speed) — prices the solver's lateral step AND the
-#                        lane-change counterfactual with the same number
+A_LAT = 1.0            # my lateral authority, hw/s — CONSTANT in speed (the sim's own steering
+#                        physics: heading decays ∝ speed, so equilibrium lateral rate is speed-
+#                        free; a real car's ~2-3 m/s is the same order in half-widths). It prices
+#                        the lateral step in TIME and draws the per-pace REACHABILITY CONE —
+#                        перегрузка is geometry, not a multiplier: at pace v a side exit beyond
+#                        |x| = A_LAT·z/v is not dearer, it is UNREACHABLE.
 
 
 def ground_domain(depth):
@@ -296,8 +299,20 @@ class AffordanceField:
             # the bubble the way the filter's area-normalisation would (the image-space mask had
             # hundreds of pixels; a BEV ped is 1-4 cells)
             imp0 = imp0 + 20.0 * ped_bev + 60.0 * (bub / (float(bub.max()) + 1e-9))
+        # GOAL = the FRONTIER: where the ROAD leaves the observed grid — the far edge OR the sides
+        # (at a 90° corner the road exits the cone SIDEWAYS; a far-z-only goal left the corner
+        # roadless, every bend read as a clinch and the city gate collapsed to blocked=75%). The
+        # side exit doubles as the corner-speed law: reaching it prices the lateral work, and the
+        # fastest candidate whose lateral work still flows IS the corner pace. Road running into
+        # occlusion mid-grid is NOT a goal — the fog stays passable at its speed-priced cost, so
+        # easing toward an occluded continuation emerges from pricing, not from a myopic target.
+        zmin = NZ // 5
         goal = np.zeros((NZ, NX), bool)
-        goal[-3:, :] = state[-3:, :] != 2                    # unknown included: дорога продолжается
+        goal[-3:, :] = road[-3:, :]
+        goal[zmin:, 0:2] |= road[zmin:, 0:2]
+        goal[zmin:, -2:] |= road[zmin:, -2:]
+        if not goal.any():
+            goal[-3:, :] = state[-3:, :] != 2                # no road in sight: far band, fog included
         if not goal.any():
             goal[-3:, :] = True
         cz, cx = 1, NX // 2
@@ -312,11 +327,18 @@ class AffordanceField:
             self._goal_phi = np.tile((1.0 - lean) * min(1.0, abs(float(nav))) * 0.35 * tau_free_full,
                                      (NZ, 1))
         yy, xx2 = np.mgrid[0:NZ, 0:NX]
+        zz_cell = (yy + 0.5) * _CZ
+        xx_cell = (xx2 + 0.5) * _CX - X_MAX
 
         def medium(zdyn, v_u, vf):
-            m = 1.0 + imp0 + zdyn + unk * (1.5 + 5.0 * vf * vf)
+            # the reachability CONE at this pace: lateral rate is A_LAT regardless of speed, so
+            # cells beyond |x| = A_LAT·z/v cannot be reached without shedding — walls FOR THIS
+            # CANDIDATE (corner speed emerges here: braking widens the cone until the road's side
+            # exit falls inside it)
+            cone = np.abs(xx_cell) > (A_LAT * zz_cell / v_u + 0.35)
+            m = 1.0 + imp0 + zdyn + unk * (1.5 + 5.0 * vf * vf) + 300.0 * cone
             cv = (_CZ / v_u) * m
-            chh = (_CX / (v_u * _LAT_VF)) * m * (1.0 + 2.2 * float(speed_frac) * vf)
+            chh = (_CX / A_LAT) * m
             return cv, chh
 
         # a full-pace pass gives the arrival-time ESTIMATE the race places movers with (the exact
@@ -326,6 +348,18 @@ class AffordanceField:
         cv1, ch1 = medium(0.0, vf_full * v_design, vf_full)
         tau1_full = solve_field(cv1, ch1, goal, goal_phi=self._goal_phi)
         tau1_capped = np.where(tau1_full >= BIG / 2, 3.0 * tau_free_full, tau1_full)
+        # the flow REFERENCE carries the goal's own geometry: the free Manhattan time to the
+        # nearest goal cell — straight road → the old Z_MAX/v; a corner's side exit → its honest
+        # forward+lateral work. Without this every bend read as blocked: the lateral trek is real
+        # WORK the straight ideal never contained.
+        _gz, _gx = np.where(goal)
+        _gz_u = _gz * _CZ + _CZ
+        _glat_t = np.abs((_gx + 0.5) * _CX - X_MAX) / A_LAT
+
+        def tau_ref(v_u):
+            if not _gz_u.size:
+                return Z_MAX / v_u
+            return float(np.min(_gz_u / v_u + _glat_t))
 
         def race(vf):
             v_u = max(1e-2, vf) * v_design
@@ -365,7 +399,7 @@ class AffordanceField:
             vf = max(1e-2, cf * float(speed_frac))
             phi = race(vf)
             tau = float(phi[cz, cx])
-            flow = (Z_MAX / (vf * v_design)) / max(tau, 1e-9)
+            flow = tau_ref(vf * v_design) / max(tau, 1e-9)
             if best is None:
                 best = (phi, tau, flow, vf)                  # keep the fastest for readouts
             if flow > 0.55 and tau < BIG / 2:                # flows ≈ freely at this speed
@@ -376,21 +410,26 @@ class AffordanceField:
         phi, tau, flow, vf = best
         self.phi = phi
         self.tau_car = tau
-        self.tau_free = Z_MAX / max(1e-2, vf * v_design)
+        self.tau_free = tau_ref(max(1e-2, vf * v_design))
         self.flow = float(np.clip(flow, 0.0, 1.0))
         self.pressure = float(np.clip(1.0 - self.flow, 0.0, 1.0))
         # ── DECISIONS: the solved φ is a value surface over every position — read the neighbour
         # lanes as counterfactual STARTS, priced by the lane-change itself (same lateral authority
         # the solver uses). «Если я сейчас перестроюсь, модель станет такой — и это лучший вариант».
         v_u = vf * v_design
+        self._v_u = v_u
         self.lane_reads = []
         best_off, best_val = 0.0, None
         tau_here = tau if tau < BIG / 2 else None
         for off in (-1.0, -0.5, 0.0, 0.5, 1.0):
+            mc = abs(off) / A_LAT                            # the same lateral authority, in time
+            # read the counterfactual where the lane change COMPLETES (z = v·mc) — at the cone's
+            # apex every lateral cell is honestly walled (you can't BE one lane over instantly),
+            # the offset start only exists downstream
+            zbk = int(np.clip(cz + (v_u * mc) / _CZ, 0, NZ - 1))
             cxk = int(np.clip(cx + round(off / _CX), 0, NX - 1))
-            tk = float(phi[cz, cxk])
+            tk = float(phi[zbk, cxk])
             tk = tk if tk < BIG / 2 else None
-            mc = abs(off) / (v_u * _LAT_VF) * (1.0 + 2.2 * float(speed_frac) * vf)
             self.lane_reads.append((off, tk, mc))
             if tk is not None and (best_val is None or tk + mc < best_val):
                 best_off, best_val = off, tk + mc
@@ -421,14 +460,16 @@ class AffordanceField:
         return path
 
     def lane_paths(self, max_steps=24):
-        """Ghost descents from the counterfactual lane STARTS — «если перестроюсь, модель станет
-        такой» made visible. [(off_hw, [(z_bin, x_bin), ...])] for readable offsets."""
+        """Ghost descents from the counterfactual lane-change COMPLETION cells — «если перестроюсь,
+        модель станет такой» made visible. [(off_hw, [(z_bin, x_bin), ...])] for readable offsets."""
         out = []
-        for off, tk, _mc in self.lane_reads:
+        v_u = float(getattr(self, "_v_u", 1.0))
+        for off, tk, mc in self.lane_reads:
             if tk is None or abs(off) < 1e-9:
                 continue
+            sz = int(np.clip(1 + (v_u * mc) / _CZ, 0, NZ - 1))
             sx = int(np.clip(NX // 2 + round(off / _CX), 0, NX - 1))
-            out.append((off, self.trajectory(max_steps=max_steps, start=(1, sx))))
+            out.append((off, self.trajectory(max_steps=max_steps, start=(sz, sx))))
         return out
 
     def escape_dir(self, steps=12):
