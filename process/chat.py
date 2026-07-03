@@ -289,11 +289,23 @@ def wave_walk(
                     dist[v] = nd
                     prev_node[v] = u
                     _hq.heappush(pq, (nd, v))
-        order = sorted(range(1, m + 1), key=lambda v: dist[v])[:n_steps]
+        # CLONE FOLDING — the one honest half of the dead lateral inhibition: the same text
+        # re-ingested N times (10× «привет») arrives as a pack and would eat the chain. Fold
+        # arrivals nearly identical to an already-chosen item; the threshold is the window's OWN
+        # p99 sim (clones live in the extreme tail; a diverse memory's p99 stays above kin, so
+        # RELATIVES — за-рулём family — still arrive together, which inhibition used to kill).
+        dup_thr = float(pool[-max(1, len(pool) // 100)])
+        chosen_ph: list = []
+        order = sorted(range(1, m + 1), key=lambda v: dist[v])
         for v in order:
+            if len(chain) >= n_steps:
+                break
             if dist[v] >= INF / 2:
                 continue
             sim_v, snap, _ph = window[v - 1]
+            if chosen_ph and any(float(circular_similarity(_ph, c)) >= dup_thr for c in chosen_ph):
+                continue
+            chosen_ph.append(_ph)
             ctx = snap.context or {}
             via = []
             cur = prev_node[v]
