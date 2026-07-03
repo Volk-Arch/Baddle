@@ -98,8 +98,10 @@ class DriveWorld:
         self.track_curv = [float(c) for c in track_curv] if track_curv else None   # user-drawn track (N samples)
         self.city = bool(city)                          # city = sharp 90° block corners (CITY_NODES)
         self._nodes = CITY_NODES if city else NODES
-        self.user_lights = [{"frac": float(L["frac"]), "color": str(L.get("color", "red"))}
-                            for L in (lights or [])] or None
+        # lights=None → the default timed light; lights=[] → NO lights at all (чистый темп /
+        # ступень школы); lights=[...] → user-drawn track lights
+        self.user_lights = ([{"frac": float(L["frac"]), "color": str(L.get("color", "red"))}
+                             for L in lights] if lights is not None else None)
         # — car state (sim_drive.js `st`) —
         self.s = 0.0            # distance travelled — drives optical flow + the curvature schedule
         self.speed = 0.55
@@ -232,7 +234,7 @@ class DriveWorld:
 
         # traffic light — approaching object; crossing on RED = the learned-hazard toll
         self.ran_red = False
-        if self.user_lights:
+        if self.user_lights is not None:                   # [] = no lights: dist stays far, green
             f = (self.s / TRACK_LEN) % 1.0
             pf = f if self._prev_light_f is None else self._prev_light_f
             self._prev_light_f = f
