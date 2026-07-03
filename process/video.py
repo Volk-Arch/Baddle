@@ -703,7 +703,8 @@ class VideoStream:
                 # space. An outlier squeeze over the field's OWN recent history jolts NE/ACh (the
                 # same appraisal nearness and looming use) — the ENTRY into tightness startles;
                 # sustained pressure habituates as the history adapts (длящееся уныние не событие).
-                pr = float(self._last_field.pressure)
+                # тесно и когда поток сжат, и когда стена ДАВИТ сбоку (peripersonal squeeze)
+                pr = float(max(self._last_field.pressure, self._last_field.squeeze))
                 hist = getattr(self, "_press_hist", None)
                 if hist is None:
                     from collections import deque as _dq

@@ -117,6 +117,8 @@ class AffordanceField:
         self.shed = 0.0            # 1 − chosen candidate: how much of MY pace the medium says to shed
         self.side = 0.0            # lateral gradient at the car ∈ [-1..1] (+ = cheaper to the right)
         self.pressure = 0.0        # how much the medium resists vs its own free pace (0 = масло)
+        self.squeeze = 0.0         # peripersonal margin: near mass BESIDE the car (0 = просторно)
+        self.shy = 0.0             # the direction AWAY from the heavier side ∈ [-1..1] (+ = right)
         self.movers = []           # [(cy,cx,rad,vy,vx)] field coords — the viewer draws their futures
 
     # ── build ────────────────────────────────────────────────────────────────
@@ -140,6 +142,24 @@ class AffordanceField:
         dfloor = np.clip(dmed / (np.median(np.abs(dmed)) + 1e-9), 0.05, None)
         ver = lat / dfloor
         Zg = (excess / gate) ** 2                            # standing mass (geometry layer)
+        # LATERAL CLEARANCE — «стена, рядом с которой иду, буквально давит» (Igor): the near-field
+        # standing MASS beside the car, weighted by lateral closeness — «интеграл давления слева
+        # минус справа». A side wall never deforms the route (side/shed stay 0 — probe E's
+        # no-phantom is the same coin), but a body keeps a margin: `shy` = the direction away,
+        # `squeeze` = bounded magnitude (m/(1+m); the gate already scales excess — no constants).
+        # Consumers: a small innate steer bias (люди отжимаются от стены на ладонь) and the
+        # pressure→NE felt (вход в тесноту колет, длящаяся привыкает). Geometry only — semantic
+        # verges are painted BELOW and must not press (газон не давит).
+        # Weight = the mass's OWN nearness (an image-column gaussian was the fixed-corridor trap
+        # again: a wall alongside lives at the FRAME EDGE in perspective, not near the car column).
+        nh = max(2, fh // 2)
+        _dmx = float(lower.max()) + 1e-9
+        press = Zg[fh - nh:, :] * (lower[fh - nh:, :] / _dmx)
+        pl = float(press[:, : fw // 2].mean())
+        pr_ = float(press[:, fw // 2:].mean())
+        m_sq = 0.5 * (pl + pr_)
+        self.squeeze = float(m_sq / (1.0 + m_sq))
+        self.shy = float(-(pr_ - pl) / (pl + pr_ + 1e-9)) * min(1.0, m_sq)
         # SEMANTIC layer (composable, Igor 2026-07-03): in the sandbox the WORLD paints it (teacher,
         # the GT-depth pattern — learned-vision earns the same layer on real input later). The gains
         # are the teacher's, not the substrate's: 0=прочее → the verge is passable but PRICIER (road

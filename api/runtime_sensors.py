@@ -747,6 +747,11 @@ class SensorsMixin:
                 _vs3 = getattr(self, "_video_stream", None)
                 _fld3 = getattr(_vs3, "_last_field", None)
                 if _fld3 is not None and getattr(_fld3, "phi", None) is not None:
+                    # (The always-on peripersonal SHY-steer was probed OUT here — seeded ladder:
+                    # offroad 16 → 31 → 48 at gains 0 / 0.18 / 0.35: in a building-lined world a
+                    # constant bias destabilises the fresh substrate's lane keeping. The squeeze IS
+                    # still FELT (pressure→NE) — the wall presses on the chemistry, not the wheel;
+                    # the steer half returns with the learned road layer / lane-margin scaling.)
                     _shed3 = float(getattr(_fld3, "shed", 0.0) or 0.0)
                     if 0.0 < _shed3 < 0.999:
                         throttle = float(min(throttle, 0.3 - 1.3 * _shed3))
