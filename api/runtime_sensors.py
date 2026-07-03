@@ -769,8 +769,13 @@ class SensorsMixin:
                         self._pace_floor = _pf                  # the first shed kills the floor)
                         throttle = float(max(throttle, _pf))
                     elif _shed3 < 0.999:
-                        self._pace_floor = 0.0
-                        throttle = float(min(throttle, 0.3 - 1.3 * _shed3))
+                        # the ratchet PRESSES DOWN to the brake cap instead of vanishing — the old
+                        # zeroing made a sawtooth (floor 1.0 -> 0 -> re-climb); with the continuous
+                        # shed the cap itself is smooth, so deceleration is a slope, not a step
+                        _cap = 0.3 - 1.3 * _shed3
+                        self._pace_floor = float(min(float(getattr(self, "_pace_floor", 0.0)),
+                                                     max(0.0, _cap)))
+                        throttle = float(min(throttle, _cap))
                         steer = float(_np.clip(steer + 0.45 * float(_fld3.side) * _shed3, -1.0, 1.0))
                     else:
                         # BLOCKED. A full stop is for a true dead-end only. The way out is the

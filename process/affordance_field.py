@@ -167,7 +167,7 @@ class AffordanceField:
         return scale / (scale + np.maximum(z, 0.0))
 
     # ── build ────────────────────────────────────────────────────────────────
-    def build(self, depth, movers=(), speed_frac=1.0, candidates=(1.3, 1.0, 0.55, 0.2),
+    def build(self, depth, movers=(), speed_frac=1.0,
               semantic=None, nav=0.0, law=("recip", 1.0, 1.0), ego_dx_px=0.0, dt_s=0.18):
         """depth: retina-size nearness map. movers: [(col_px, t_own, rad_px, vx_px_s, vt_s)] —
         image-tracked blobs with their OWN nearness and its rate (the projection turns both into
@@ -442,28 +442,44 @@ class AffordanceField:
             cv, chh = medium(zdyn, v_u, vf)
             return solve_field(cv, chh, goal, goal_phi=self._goal_phi)
 
-        # candidates: PRESS / keep / ease / brake at fractions of MY CURRENT pace, fastest first.
-        # The UP candidate (1.3×) is the least-action law read the other way — «русло само задаёт
-        # темп воды»: the race genuinely tests the faster pace (narrower cone, dearer fog, movers
-        # raced at the earlier arrival), so the medium itself LICENSES speeding up; the motor's
-        # symmetric reflex eases the throttle toward it. Without this the field only ever CAPPED
-        # pace and a cold substrate crawled a free straight.
-        self.v_open = 0.0
-        self.shed = 1.0                                      # nothing flows → shed everything (stop)
-        best = None
-        for cf in sorted(candidates, reverse=True):
-            vf = max(1e-2, cf * float(speed_frac))
+        # THE PACE IS CONTINUOUS: «самый быстрый темп, при котором поле ещё течёт» is by
+        # definition a continuous quantity — the old candidate LADDER (1.3/1.0/0.55/0.2) was its
+        # discretisation and the wheel felt it as QUANTUM jumps of throttle (Igor). Bisect the
+        # pace instead: the top probe is the UP license (1.3× of current — «русло само задаёт темп
+        # воды», the race honestly re-verifies: narrower cone, dearer fog, movers at the earlier
+        # arrival); flowing there = one solve, same budget as the ladder's happy path.
+        def probe_pace(vf):
             phi = race(vf)
             tau = float(phi[cz, cx])
             flow = tau_ref(vf * v_design) / max(tau, 1e-9)
-            if best is None:
-                best = (phi, tau, flow, vf)                  # keep the fastest for readouts
-            if flow > 0.55 and tau < BIG / 2:                # flows ≈ freely at this speed
-                self.v_open = vf
-                self.shed = float(np.clip(1.0 - cf, 0.0, 1.0))
-                best = (phi, tau, flow, vf)
-                break
-        phi, tau, flow, vf = best
+            return phi, tau, flow, (flow > 0.55 and tau < BIG / 2)
+
+        sf = max(1e-2, float(speed_frac))
+        hi = 1.3 * sf
+        lo = max(1e-2, 0.15 * sf)
+        best = probe_pace(hi)
+        if best[3]:                                          # the UP pace flows — license it
+            vf = hi
+        else:
+            fastest = best                                   # keep the fastest solve for readouts
+            low = probe_pace(lo)
+            if not low[3]:                                   # not even a crawl flows: blocked
+                vf = lo
+                best = fastest
+            else:
+                vf_lo, vf_hi = lo, hi
+                best = low
+                for _ in range(3):                           # ~0.14·sf resolution — под шаг физики
+                    mid = 0.5 * (vf_lo + vf_hi)
+                    pm = probe_pace(mid)
+                    if pm[3]:
+                        vf_lo, best = mid, pm
+                    else:
+                        vf_hi = mid
+                vf = vf_lo
+        phi, tau, flow, ok = best
+        self.v_open = vf if ok else 0.0
+        self.shed = float(np.clip(1.0 - vf / sf, 0.0, 1.0)) if ok else 1.0
         self.phi = phi
         self.tau_car = tau
         self.tau_free = tau_ref(max(1e-2, vf * v_design))
