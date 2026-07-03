@@ -693,6 +693,21 @@ class VideoStream:
                 movers = self._field_movers(dx, dy, scale, rel_thick)
                 spd = float(np.clip((float(self._last_speed) - 1.0) / 0.04, 0.05, 1.0))
                 self._last_field = AffordanceField().build(self._depth_map, movers=movers, speed_frac=spd)
+                # PRESSURE → CHEM (Igor: «машина смещается — я чувствую, как ДАВИТ; стена рядом
+                # давит») — the medium's resistance against its own free pace is FELT, peripersonal
+                # space. An outlier squeeze over the field's OWN recent history jolts NE/ACh (the
+                # same appraisal nearness and looming use) — the ENTRY into tightness startles;
+                # sustained pressure habituates as the history adapts (длящееся уныние не событие).
+                pr = float(self._last_field.pressure)
+                hist = getattr(self, "_press_hist", None)
+                if hist is None:
+                    from collections import deque as _dq
+                    hist = self._press_hist = _dq(maxlen=120)
+                if len(hist) > 8:
+                    mu = float(np.mean(hist)); sd = float(np.std(hist)) + 1e-6
+                    if pr > mu + 2.0 * sd and pr > 0.05:
+                        self.rt._appraise_and_apply(min(0.8, 0.3 + (pr - mu) / (6.0 * sd)))
+                hist.append(pr)
             except Exception:
                 pass
         else:
