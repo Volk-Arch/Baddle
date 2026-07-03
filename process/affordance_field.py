@@ -292,6 +292,23 @@ class AffordanceField:
         imp0 = np.where(state == 1, np.where(road, 0.0, 1.2),
                         np.where(state == 2, 300.0, 0.0))
         unk = (state == 0)
+        # I HAVE A BODY (Igor: «у самого здания сильнее, чем дальше — тем меньше»): the grid held
+        # my centre as a POINT, so the descent could graze a wall at one cell's width. The hard
+        # core = my own half-width dilated onto every occupied cell (configuration space — pure
+        # geometry); the soft tail = control uncertainty that GROWS WITH PACE (fast past a wall →
+        # a wider berth, the same physics as the speed-priced fog). The pedestrian's bubble is
+        # this same primitive with a SOCIAL core — persons stay wider than bodies.
+        occ_m = (state == 2)
+        if occ_m.any():
+            from scipy.ndimage import binary_dilation as _bd, gaussian_filter as _gf2
+            body_x = max(1, int(round(0.35 / _CX / 2 + 0.5)))          # my half-width ≈ 0.35 hw
+            core = _bd(occ_m, structure=np.ones((1, 2 * body_x + 1), bool)) & ~occ_m
+            imp0 = imp0 + 300.0 * core
+            halo = _gf2((occ_m | core).astype(float), 1.2)
+            halo = halo / (float(halo.max()) + 1e-9)
+            self._halo = halo                                # pace-scaled in medium() below
+        else:
+            self._halo = None
         if ped_bev.any():
             from scipy.ndimage import gaussian_filter as _gf
             bub = _gf(ped_bev.astype(float), 4.0)
@@ -337,6 +354,8 @@ class AffordanceField:
             # exit falls inside it)
             cone = np.abs(xx_cell) > (A_LAT * zz_cell / v_u + 0.35)
             m = 1.0 + imp0 + zdyn + unk * (1.5 + 5.0 * vf * vf) + 300.0 * cone
+            if self._halo is not None:
+                m = m + 6.0 * vf * self._halo                # берегись стены тем шире, чем быстрее
             cv = (_CZ / v_u) * m
             chh = (_CX / A_LAT) * m
             return cv, chh
