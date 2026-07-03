@@ -110,7 +110,7 @@ class DriveWorld:
         self.crash = 0.0        # crash-flash timer (s)
         self.offroad = False
         self.lap = 0
-        self.light_dist = 2.0; self.light_color = "green"; self.ran_red = False
+        self.light_dist = 4.0; self.light_color = "green"; self.ran_red = False
         self._light_phase_t = 0.0   # colour lives on a TIMER (a real light cycles on its own —
         #                             the old distance-gated flip meant standing at red froze the
         #                             red forever once the field honestly stopped 3.5u out)
@@ -264,16 +264,20 @@ class DriveWorld:
                 if self.light_color == "red":              # ...while red = the lesson (toll)
                     self.ran_red = True; self.crash = max(self.crash, 0.45)
                     self.lap_reds += 1; self._latch_hit(1)
-                self.light_dist = 1.7 + float(self.rng.random()) * 1.4
+                # a light every 6-12u (~4-6 per lap) — the old 1.7-3.1u meant the car spent half
+                # its life standing at reds once stopping became honest (dramaturgy, not physics)
+                self.light_dist = 6.0 + float(self.rng.random()) * 6.0
 
         # oncoming car on the LEFT lane — crossing the centre into it as it arrives = collision
         self.hit_oncoming = False
-        self.oncoming_dist -= (self.speed + 0.4) * dt * 0.3
+        self.oncoming_dist -= (self.speed + 0.4) * dt * 0.6   # closes 2× the old rate — the old
+        #                                                       actor was ~5× slower than traffic
+        #                                                       (dramatic time); still gentle
         if self.oncoming_dist <= 0:
             if self.car_x < -0.35:
                 self.hit_oncoming = True; self.crash = max(self.crash, 0.5)
                 self.lap_crashes += 1; self._latch_hit(2)
-            self.oncoming_dist = 2.5 + float(self.rng.random()) * 2.2
+            self.oncoming_dist = 5.0 + float(self.rng.random()) * 5.0   # a duel every ~10s, not ~3.5
 
         # CROSSING car — at some intersections a car is pulling across my path; arriving FAST hits it,
         # BRAKING (speed below the cruise base) lets it clear. Present-or-not per intersection (visible in
@@ -324,7 +328,8 @@ class DriveWorld:
         S = self.render_scale
         W, H = self.w * S, self.h * S
         eshift = float(eye_shift) * S
-        hor = int(round(H * 0.42))
+        hor = int(round(H * 0.48))                      # dashcam sits low: horizon near the frame
+        #                                                 centre (0.42 read as a drone looking down)
         img = np.empty((H, W, 3), dtype=np.float64)
         # sky — gradient + a faint cloud field (far → zero parallax, zero flow: honestly at infinity)
         g = np.linspace(0.0, 1.0, hor)[:, None]
@@ -424,7 +429,7 @@ class DriveWorld:
             px_ = cx(t) + side * hw(t) * (1.55 + 0.5 * size)
             base = hor + (H - hor) * t
             if self.city:                               # building: facade + window grid + roof band
-                bw = max(4.0, hw(t) * (0.55 + 0.5 * size) * t + 3)
+                bw = max(4.0, hw(t) * (0.55 + 0.5 * size) * (0.5 + 0.5 * t) + 3)
                 bh = bw * (1.1 + 0.9 * size)
                 x0b, x1b = int(max(0, px_ - bw / 2)), int(min(W, px_ + bw / 2))
                 y0b, y1b = int(max(0, base - bh)), int(min(H, base))
@@ -438,7 +443,7 @@ class DriveWorld:
                     img[yr:y0b, x0b:x1b] = _ROOF
                     dep[max(0, yr):y1b, x0b:x1b] = pd
             else:                                       # tree: trunk bar + crown disc
-                ph_ = max(5.0, hw(t) * (0.5 + 0.45 * size) * t + 4)
+                ph_ = max(5.0, hw(t) * (0.5 + 0.45 * size) * (0.5 + 0.5 * t) + 4)
                 tw = max(1.0, ph_ * 0.10)
                 for yy2 in range(int(max(0, base - ph_ * 0.55)), int(min(H, base))):
                     row_fill(yy2, px_ - tw / 2, px_ + tw / 2, _TRUNK, d=pd)
@@ -489,7 +494,9 @@ class DriveWorld:
             od = _DEPTH_SCALE * t
             ox = cx(t) - hw(t) * 0.5
             oy = hor + (H - hor) * t
-            ow = max(5.0, hw(t) * 0.5 * t + 3); oh = ow * 0.72
+            # hw(t) IS the perspective ruler — the old extra ·t shrank actors QUADRATICALLY with
+            # distance (Igor: «встречка кажется сильно меньше»); a real car fills ~3/4 of its lane
+            ow = max(4.0, hw(t) * 0.72); oh = ow * 0.72
             top_w = ow * 0.66
             y0, y1 = int(max(0, oy - oh)), int(min(H, oy))
             for yy2 in range(y0, y1):                        # trapezoid: roof narrower than the sill
@@ -516,7 +523,7 @@ class DriveWorld:
             lane = self.cross_side * (0.15 + 0.5 * (self.cross_dist / 1.3))   # far→offset, near→toward centre
             ccx = cx(t) + lane * hw(t) * 1.3
             oy = hor + (H - hor) * t
-            cw = max(7.0, hw(t) * 0.75 * t + 5); ch = cw * 0.5
+            cw = max(6.0, hw(t) * 0.9); ch = cw * 0.5   # side profile: longer than a lane is wide
             y0, y1 = int(max(0, oy - ch)), int(min(H, oy))
             for yy2 in range(y0, y1):
                 row_fill(yy2, ccx - cw / 2, ccx + cw / 2, _CROSS_CAR, d=cd)
@@ -532,7 +539,7 @@ class DriveWorld:
             lane = self.ped_side * (0.1 + 0.45 * (self.ped_dist / 1.1))
             pcx = cx(t) + lane * hw(t) * 1.2
             oy = hor + (H - hor) * t
-            ph = max(6.0, hw(t) * 0.55 * t + 6); pw = max(2.0, ph * 0.32)
+            ph = max(5.0, hw(t) * 0.52); pw = max(2.0, ph * 0.32)   # ~1.8m against a 3.5m lane
             y0, y1 = int(max(0, oy - ph)), int(min(H, oy))
             for yy2 in range(y0, y1):                             # body (a slim bar)
                 row_fill(yy2, pcx - pw / 2, pcx + pw / 2, _PED_BODY, d=pd)
