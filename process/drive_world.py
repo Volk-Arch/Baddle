@@ -129,6 +129,13 @@ class DriveWorld:
         #                                             2 стоп-линия при КРАСНОМ · 3 пешеход — красится рендером
 
     # ── track ────────────────────────────────────────────────────────────────
+    def nav_hint(self, lookahead_u: float = 4.0) -> float:
+        """Навигатор/знаки — the road's continuation BEYOND what the eye sees (the render bends the
+        road by the CURRENT curvature only, so an upcoming 90° corner is literally invisible until
+        entered). A real car has this input (signs, «через 100 метров направо») — teacher-grade like
+        depth/semantic. Returns the curvature ~lookahead units ahead."""
+        return float(self.curvature_at(self.s + float(lookahead_u)))
+
     def curvature_at(self, s: float) -> float:
         f = (s / TRACK_LEN) % 1.0
         if self.track_curv:

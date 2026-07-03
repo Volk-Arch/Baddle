@@ -287,11 +287,16 @@ def run_autonomic(rt: "Runtime") -> None:
             _consolidate_pending_cochlear(rt, limit=3)
         except Exception:
             pass
-        # (Drive REM-replay lived in this gate for a day — probe-NEG 2026-07-03 twice over: the
-        # log-trend stamp is REDUNDANT — the inline counterfactual gradient consumes the SAME
-        # neighbourhood trend at every recall; A/B drive-sleep-drive showed no benefit. A real
-        # rollout needs information the log doesn't hold: the FIELD at the грабли moment, or the
-        # learned forward model. См. memory drive-chain.)
+        # REM-replay from ГРАБЛИ-снапшоты — field-informed rollout. (The log-trend forms were
+        # probe-NEG ×2 the same day: inline flood / rest-time redundancy — the log's own trend is
+        # already consumed inline. The FIELD rebuilt from the stored crash scene carries what the
+        # log doesn't.) Once a minute, ≤3 stamps — a trickle against the 8000-deque.
+        try:
+            if _time.time() - float(getattr(rt, "_last_rem_replay", 0.0)) > 60.0:
+                rt._last_rem_replay = _time.time()
+                rt._rem_replay_grabli(max_stamps=3)
+        except Exception:
+            pass
     try:
         llm_ok = rt._llm_active() and not rt._llm_busy()
     except Exception:

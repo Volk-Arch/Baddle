@@ -409,7 +409,7 @@ class SensorsMixin:
         return "data:image/png;base64," + _b64.b64encode(buf.getvalue()).decode()
 
     def feed_video_frame(self, frame, focus=None, frame_right=None, depth=None, semantic=None,
-                         crashed=False, crash_speed=0.0, crash_kinds=0, skip_recall=False,
+                         nav=0.0, crashed=False, crash_speed=0.0, crash_kinds=0, skip_recall=False,
                          dt=0.18, thin=False) -> dict:
         """Streaming vision — one frame of a continuous video (webcam / clip) through the STATEFUL
         VideoStream: segment the moving object by temporal-activity (egomotion-compensated), track it
@@ -428,6 +428,31 @@ class SensorsMixin:
         # here» — the same outcome_rpe primitive the verbal "respond" act uses, now on "drive". The
         # prospective brake then recognises the felt-config that tends to end badly and eases off ahead.
         prev_motor = getattr(self, "_pending_motor_entry", None)
+        if crashed and prev_motor is not None:
+            # ГРАБЛИ-СНАПШОТ для REM-реплея (Igor: «rollout доделать, снапшот») — the log's trend was
+            # REDUNDANT (probe-NEG ×2); the field at the моменте граблей is the information the log
+            # doesn't hold. Store the raw ingredients (depth+semantic+state), NOT verdicts — the
+            # rest-time replay rebuilds the field and asks it which UNTRIED command would have flowed.
+            # (Captured BEFORE the backfill below consumes/clears the pending entry.)
+            try:
+                _vsx = getattr(self, "_video_stream", None)
+                _dm = getattr(_vsx, "_depth_map", None) if _vsx is not None else None
+                if _dm is not None and prev_motor.phase_signature:
+                    from collections import deque as _dq
+                    import numpy as _np0
+                    if not hasattr(self, "_grabli_snaps"):
+                        self._grabli_snaps = _dq(maxlen=40)
+                    _zoomx = float(getattr(_vsx, "_last_speed", 1.0) or 1.0)
+                    self._grabli_snaps.append({
+                        "sig": list(prev_motor.phase_signature),
+                        "cmd": list(prev_motor.command),
+                        "depth": _np0.array(_dm, copy=True),
+                        "semantic": (_np0.array(semantic, copy=True) if semantic is not None else None),
+                        "speed_frac": float(_np0.clip((_zoomx - 1.0) / 0.04, 0.05, 1.0)),
+                        "done": False,
+                    })
+            except Exception:
+                pass
         if prev_motor is not None:
             # OUTCOME from the GOAL (explore without crashing — and COVER ROAD: скорость сама цель, Igor
             # 2026-07-02 «быстрее круги, чтобы пытался»), not «energy was high» — a человек едет из ЦЕЛИ.
@@ -524,7 +549,7 @@ class SensorsMixin:
             except Exception:
                 pass
         trace = vs.feed_frame(frame, frame_right=frame_right, depth=depth, semantic=semantic,
-                              dt=dt, thin=thin)
+                              nav=nav, dt=dt, thin=thin)
         trace["stereo"] = getattr(vs, "_depth_map", None) is not None   # depth is live (ground-truth channel
         #                                                                 or a right-eye frame's disparity)
         trace["nearness"] = getattr(vs, "_last_nearness", 0.0)           # gaze depth vs scene — «близко впереди»
@@ -798,6 +823,73 @@ class SensorsMixin:
                 pass
         except Exception:
             pass
+
+    def _rem_replay_grabli(self, max_stamps: int = 3) -> int:
+        """REM-replay from ГРАБЛИ-снапшоты — the rest-time rollout. Both log-trend forms were
+        probe-NEG (2026-07-03: flood / redundancy) because the log's local trend is already consumed
+        inline; the FIELD rebuilt from the stored crash scene carries what the log doesn't. For each
+        unprocessed снапшот the field is asked which UNTRIED command would have FLOWED:
+        - pace: the field's own v_open/shed → the reflex's own actuator mapping;
+        - side: the field's own way out (trajectory drift, side fallback).
+        The stamp's MAGNITUDE is borrowed from lived positives of the same neighbourhood — no
+        invented rpe maps (the second probe-NEG's lesson): «здесь непробованное прошло бы, как
+        проходили хорошие случаи». source="imagined", discounted; ≤max_stamps per rest pass."""
+        import numpy as _np
+        snaps = getattr(self, "_grabli_snaps", None)
+        if not snaps:
+            return 0
+        from process.affordance_field import AffordanceField
+        done = 0
+        for g in snaps:
+            if done >= int(max_stamps):
+                break
+            if g.get("done"):
+                continue
+            g["done"] = True
+            try:
+                f = AffordanceField().build(g["depth"], movers=(),
+                                            speed_frac=float(g["speed_frac"]),
+                                            semantic=g.get("semantic"))
+                if f.phi is None:
+                    continue
+                sig = _np.asarray(g["sig"], dtype=float)
+                nb = [e for _, s, e in self.action_log.query_similar(
+                          sig, k=12, metric="circular", adaptive=False, action="drive")
+                      if getattr(e, "source", "lived") == "lived" and e.outcome_rpe is not None]
+                goods = [float(e.outcome_rpe) for e in nb if e.outcome_rpe > 0]
+                if not goods:
+                    continue                     # nothing lived-good to borrow a scale from
+                borrow = float(_np.mean(goods)) * 0.7
+                cmd0 = list(g.get("cmd") or [0.0, 0.0])
+                stamped = False
+                shed = float(getattr(f, "shed", 0.0) or 0.0)
+                if shed > 0.0:                   # the field: LESS pace would have flowed here
+                    self.action_log.record(
+                        tick=self.loop.tick_count, ts=self.loop.ts, action="drive",
+                        phase_signature=sig, outcome_rpe=borrow,
+                        command=[float(cmd0[0]), float(0.3 - 1.3 * shed)],
+                        source="imagined", subject="rem")
+                    stamped = True
+                esc = 0.0
+                tr = f.trajectory(max_steps=24)
+                if len(tr) >= 6:
+                    k = min(12, len(tr) - 1)
+                    esc = float(_np.clip((tr[k][1] - tr[0][1]) / 6.0, -1.0, 1.0))
+                if abs(esc) < 0.05:
+                    esc = float(getattr(f, "side", 0.0) or 0.0)
+                if abs(esc) >= 0.05:             # the field's own way out of this scene
+                    self.action_log.record(
+                        tick=self.loop.tick_count, ts=self.loop.ts, action="drive",
+                        phase_signature=sig, outcome_rpe=borrow,
+                        command=[float(_np.clip(0.7 * esc, -1.0, 1.0)),
+                                 float(cmd0[1]) if len(cmd0) > 1 else 0.0],
+                        source="imagined", subject="rem")
+                    stamped = True
+                if stamped:
+                    done += 1
+            except Exception:
+                continue
+        return done
 
     def daydream_image(self) -> dict:
         """Idle visual daydream (#1) — the held образы surface and DRIFT, fading with recency. Wave-only:

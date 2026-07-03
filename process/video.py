@@ -596,7 +596,7 @@ class VideoStream:
         return {"kind": "scene", "role": "container",
                 "n_objects": self._tracker.n_objects, "children": objects}
 
-    def feed_frame(self, frame, frame_right=None, depth=None, semantic=None,
+    def feed_frame(self, frame, frame_right=None, depth=None, semantic=None, nav: float = 0.0,
                    dt: float = 0.18, thin: bool = False) -> dict:
         """One stream tick — perceive a frame (saccade + recognise + loop), then judge it against the
         TEMPORAL prediction. The cross-frame followed_by lives HERE, not in feed_image: предсказали
@@ -694,7 +694,8 @@ class VideoStream:
                 movers = self._field_movers(dx, dy, scale, rel_thick)
                 spd = float(np.clip((float(self._last_speed) - 1.0) / 0.04, 0.05, 1.0))
                 self._last_field = AffordanceField().build(self._depth_map, movers=movers,
-                                                           speed_frac=spd, semantic=semantic)
+                                                           speed_frac=spd, semantic=semantic,
+                                                           nav=float(nav))
                 # PRESSURE → CHEM (Igor: «машина смещается — я чувствую, как ДАВИТ; стена рядом
                 # давит») — the medium's resistance against its own free pace is FELT, peripersonal
                 # space. An outlier squeeze over the field's OWN recent history jolts NE/ACh (the

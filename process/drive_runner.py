@@ -90,6 +90,7 @@ class DriveRun:
                 trace = self.rt.feed_video_frame(
                     frame, frame_right=right, depth=(None if self.eyes else self.world.depth),
                     semantic=self.world.semantic,     # the sandbox teacher layer (real camera: None)
+                    nav=self.world.nav_hint(),        # знаки/навигатор — дорога за пределами взгляда
                     crashed=crashed, crash_speed=crash_speed,
                     crash_kinds=crash_kinds, skip_recall=True, dt=step_dt, thin=not thick)
                 m = trace.get("motor") or {}

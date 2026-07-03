@@ -86,14 +86,18 @@ def _sweep(phi, cv, ch):
     return phi
 
 
-def solve_field(cost_v, cost_h, goal_mask, cycles=2):
-    """Arrival-time field from the goal band through an anisotropic cost medium."""
+def solve_field(cost_v, cost_h, goal_mask, cycles=2, goal_phi=None):
+    """Arrival-time field from the goal band through an anisotropic cost medium. goal_phi (fh,fw)
+    seeds the goal cells with a NON-uniform start — how the known-but-unseen road continuation
+    (навигатор/знаки) leans the far goal toward the turn side."""
     phi = np.full(cost_v.shape, BIG)
-    phi[goal_mask] = 0.0
+    seed = 0.0 if goal_phi is None else goal_phi[goal_mask]
+    phi[goal_mask] = seed
     for _ in range(cycles):
         prev = np.minimum(phi, 1e6)
         phi = _sweep(phi, cost_v, cost_h)
-        phi[goal_mask] = 0.0
+        phi[goal_mask] = np.minimum(phi[goal_mask], BIG)
+        phi[goal_mask] = seed
         if np.allclose(np.minimum(phi, 1e6), prev, atol=1e-3):
             break
     return phi
@@ -116,7 +120,8 @@ class AffordanceField:
         self.movers = []           # [(cy,cx,rad,vy,vx)] field coords — the viewer draws their futures
 
     # ── build ────────────────────────────────────────────────────────────────
-    def build(self, depth, movers=(), speed_frac=1.0, candidates=(1.0, 0.55, 0.2), semantic=None):
+    def build(self, depth, movers=(), speed_frac=1.0, candidates=(1.0, 0.55, 0.2), semantic=None,
+              nav=0.0):
         """depth: retina-size nearness map. movers: [(cy_field, cx, radius, vy, vx)] px/s in field
         coords. speed_frac: my current speed sense ∈ (0..1] of design pace — candidates are FRACTIONS
         OF IT (keep / ease / brake), and it prices lateral steps (перегрузка: на скорости вбок не
@@ -160,6 +165,16 @@ class AffordanceField:
             goal[0:3, :] = True
         cy, cx = fh - 2, fw // 2
         V0 = 60.0                                            # field-lengths/s at design pace
+        # НАВИГАТОР/знаки: the road continues where the eye can't see («поворот направо, которого ещё
+        # не видно») — the goal band leans toward the known continuation, so the trajectory
+        # PRE-POSITIONS (перестроиться заранее). Teacher-grade input a real car has. The lean is a
+        # non-uniform goal seed, scaled by the scene's own free pace — a bias, never a wall.
+        self._goal_phi = None
+        if abs(float(nav)) > 1e-3:
+            xs = np.arange(fw, dtype=float) / max(fw - 1, 1)
+            lean = xs if float(nav) > 0 else (1.0 - xs)      # turn side starts cheaper
+            colv = (1.0 - lean) * min(1.0, abs(float(nav))) * 0.35 * (lat[:cy].sum() / V0)
+            self._goal_phi = np.tile(colv, (fh, 1))
         # flow reference — the IDEAL flat floor of this scene's lateral geometry, straight up from
         # the car (an analytic sum, no solve): what «по маслу» would cost. The walled metric must
         # NOT define its own baseline (v1 probe lesson — the wall was in the reference too).
@@ -174,7 +189,7 @@ class AffordanceField:
         # pass 1 once at full pace: an empty-medium tau scales EXACTLY as 1/v (cost ∝ 1/v), so every
         # candidate reuses it as tau1/vf — one solve instead of one per candidate
         cv1, ch1 = medium(0.0, 1.0)
-        tau1_full = solve_field(cv1, ch1, goal)
+        tau1_full = solve_field(cv1, ch1, goal, goal_phi=self._goal_phi)
         tau1_capped = np.where(tau1_full >= BIG / 2, 30.0, tau1_full)
         yy, xx = (np.mgrid[0:fh, 0:fw] if movers else (None, None))
         sem_ped = None
@@ -202,7 +217,7 @@ class AffordanceField:
                 amp = amp0 * (rad0 / r_eff) ** 2             # near-zero own speed)
                 zdyn += amp * np.exp(-(dy ** 2 + dx ** 2) / (2 * r_eff ** 2))
             cv, chh = medium(zdyn, v_frac)
-            return solve_field(cv, chh, goal)
+            return solve_field(cv, chh, goal, goal_phi=self._goal_phi)
 
         # candidates: keep / ease / brake at fractions of MY CURRENT pace, fastest first
         self.v_open = 0.0
