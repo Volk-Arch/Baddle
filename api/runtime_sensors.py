@@ -428,11 +428,6 @@ class SensorsMixin:
         # here» — the same outcome_rpe primitive the verbal "respond" act uses, now on "drive". The
         # prospective brake then recognises the felt-config that tends to end badly and eases off ahead.
         prev_motor = getattr(self, "_pending_motor_entry", None)
-        # (Rollout-through-STAMPS is probe-NEG ×3 — 2026-07-03/04: inline field-map, rest log-trend,
-        # rest FIELD-informed with a seeded A/B (legs identical: OFF 51→19, ON 51→37 — SEVEN stamps
-        # halved the learning). The interface itself is wrong: a confident pseudo-outcome pulls via
-        # KNN into mirrored states lived truth never endorsed. If imagination returns, it returns as
-        # an EXPLORATION bias (OU foray direction), never as fake outcomes in the lived log.)
         if prev_motor is not None:
             # OUTCOME from the GOAL (explore without crashing — and COVER ROAD: скорость сама цель, Igor
             # 2026-07-02 «быстрее круги, чтобы пытался»), not «energy was high» — a человек едет из ЦЕЛИ.
@@ -489,9 +484,7 @@ class SensorsMixin:
                     _e = self.action_log._entries[_idx]
                     if _e.action != "drive":
                         continue
-                    if getattr(_e, "source", "lived") != "lived":
-                        continue                 # imagined stamps were never TAKEN — no crash credit,
-                    _back += 1                   # and they must not age the trace of real commands
+                    _back += 1
                     _age = _back * _step
                     if _age > 1.5:
                         break
@@ -786,11 +779,6 @@ class SensorsMixin:
                             throttle = float(min(throttle, -0.92))
             except Exception:
                 pass
-            # (Inline forward-rollout stamping lived here for a day — probe-NEGATIVE 2026-07-03:
-            # the VTE gate under constraint fired ~7/s, 1792 imagined stamps flooded 240 sim-s and
-            # DROWNED the lived gradient — crashes/lap trend 44→24 without it, 39→40 with; and the
-            # τ→rpe map was hand-made numbers. The counterfactual home is REST-replay (REM над
-            # прогонами, few and high-quality) — the `source` provenance and the trace guard stay.)
             try:                             # command → its cortical slot: the act sits IN the field, so the
                 mph = self._cortical_motor_adapter.encode([steer, throttle])   # SAME cross-time STDP that binds
                 self._set_cortical_input_slot(*self.CORTICAL_MOTOR_SLOTS, mph)  # view⊕sound⊕sense now binds command⊕view⊕outcome

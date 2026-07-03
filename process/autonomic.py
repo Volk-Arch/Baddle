@@ -287,11 +287,6 @@ def run_autonomic(rt: "Runtime") -> None:
             _consolidate_pending_cochlear(rt, limit=3)
         except Exception:
             pass
-        # (Drive rollout-through-stamps died here THREE times — 2026-07-03/04: inline field-map,
-        # rest log-trend, rest field-informed; the seeded A/B was decisive (OFF 51→19, ON 51→37 —
-        # seven stamps halved lived learning). Fake outcomes in the lived log are the wrong
-        # interface for imagination; a future form would bias EXPLORATION (OU foray direction),
-        # not outcomes. См. memory drive-chain.)
     try:
         llm_ok = rt._llm_active() and not rt._llm_busy()
     except Exception:

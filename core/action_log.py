@@ -62,10 +62,6 @@ class ActionLogEntry:
     # substrate can recall «in a state like this, THIS command survived / crashed» and shift its own
     # exploration toward what held the road — policy from lived experience, not a rule.
     command: list[float] = field(default_factory=list)
-    # Provenance: "lived" — the act happened; "imagined" — a forward-rollout stamped the UNTRIED
-    # (сам додумался): the policy recalls both, but an imagined lesson is written discounted and a
-    # lived outcome on the same ground outweighs it. First-class, like the graph's provenance.
-    source: str = "lived"
 
     def to_dict(self) -> dict:
         return {
@@ -79,7 +75,6 @@ class ActionLogEntry:
             "wall_ts": self.wall_ts,
             "subject": self.subject,
             "command": list(self.command),
-            "source": self.source,
         }
 
     @classmethod
@@ -96,7 +91,6 @@ class ActionLogEntry:
             wall_ts=float(d.get("wall_ts", 0.0)),
             subject=str(d.get("subject", "")),
             command=[float(x) for x in d.get("command", [])],
-            source=str(d.get("source", "lived")),
         )
 
 
@@ -123,7 +117,6 @@ class ActionLog:
         wall_ts: float = 0.0,
         subject: str = "",
         command: "list[float] | None" = None,
-        source: str = "lived",
     ) -> ActionLogEntry:
         """Append one significant-tick entry. FIFO eviction at capacity."""
         if phase_signature is None:
@@ -144,7 +137,6 @@ class ActionLog:
             wall_ts=float(wall_ts),
             subject=str(subject),
             command=[] if command is None else [float(x) for x in command],
-            source=str(source),
         )
         self._entries.append(entry)
         return entry
