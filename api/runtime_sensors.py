@@ -409,8 +409,8 @@ class SensorsMixin:
         return "data:image/png;base64," + _b64.b64encode(buf.getvalue()).decode()
 
     def feed_video_frame(self, frame, focus=None, frame_right=None, depth=None, semantic=None,
-                         nav=0.0, crashed=False, crash_speed=0.0, crash_kinds=0, skip_recall=False,
-                         dt=0.18, thin=False) -> dict:
+                         nav=0.0, depth_law=None, crashed=False, crash_speed=0.0, crash_kinds=0,
+                         skip_recall=False, dt=0.18, thin=False) -> dict:
         """Streaming vision — one frame of a continuous video (webcam / clip) through the STATEFUL
         VideoStream: segment the moving object by temporal-activity (egomotion-compensated), track it
         as a riding attractor through view-changes, build the scene>object>parts container hierarchy.
@@ -522,7 +522,7 @@ class SensorsMixin:
             except Exception:
                 pass
         trace = vs.feed_frame(frame, frame_right=frame_right, depth=depth, semantic=semantic,
-                              nav=nav, dt=dt, thin=thin)
+                              nav=nav, depth_law=depth_law, dt=dt, thin=thin)
         trace["stereo"] = getattr(vs, "_depth_map", None) is not None   # depth is live (ground-truth channel
         #                                                                 or a right-eye frame's disparity)
         trace["nearness"] = getattr(vs, "_last_nearness", 0.0)           # gaze depth vs scene — «близко впереди»
@@ -757,28 +757,16 @@ class SensorsMixin:
                         throttle = float(min(throttle, 0.3 - 1.3 * _shed3))
                         steer = float(_np.clip(steer + 0.45 * float(_fld3.side) * _shed3, -1.0, 1.0))
                     elif _shed3 >= 0.999:
-                        # BLOCKED. A full stop is for a true dead-end only. The way out is asked of
-                        # the BEV clinch-breaker FIRST (top-down, «за зданием = НЕИЗВЕСТНО ≠ стена» +
-                        # nav — the image field can't represent the occluded continuation, so its
-                        # escape is myopic at buildings), then the image trajectory, then side.
+                        # BLOCKED. A full stop is for a true dead-end only. The way out is the
+                        # field's OWN descent: the medium is top-down and the shadow BEHIND a mass
+                        # is UNKNOWN — fog at a cost, not a wall — so the trajectory already
+                        # threads «за зданием» (the separate BEV rescue pass dissolved into the
+                        # medium, 2026-07-04). Fallback: the lane counterfactual (side).
                         _esc = 0.0
                         try:
-                            import os as _os
-                            _dm3 = getattr(_vs3, "_depth_map", None)
-                            if _dm3 is not None and not _os.environ.get("BADDLE_BEV_OFF"):
-                                _esc, _bflow = _fld3.bev_escape(
-                                    _dm3, semantic=getattr(_vs3, "_last_semantic", None),
-                                    nav=float(getattr(_vs3, "_last_nav", 0.0) or 0.0))
+                            _esc = float(_fld3.escape_dir())
                         except Exception:
                             pass
-                        if abs(_esc) < 0.05:
-                            try:
-                                _tr = _fld3.trajectory(max_steps=24)
-                                if len(_tr) >= 6:
-                                    _k = min(12, len(_tr) - 1)
-                                    _esc = float(_np.clip((_tr[_k][1] - _tr[0][1]) / 6.0, -1.0, 1.0))
-                            except Exception:
-                                pass
                         if abs(_esc) < 0.05:
                             _esc = float(getattr(_fld3, "side", 0.0) or 0.0)
                         if abs(_esc) >= 0.05:

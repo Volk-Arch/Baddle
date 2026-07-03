@@ -111,6 +111,10 @@ class DriveWorld:
         self.offroad = False
         self.lap = 0
         self.light_dist = 2.0; self.light_color = "green"; self.ran_red = False
+        self._light_phase_t = 0.0   # colour lives on a TIMER (a real light cycles on its own —
+        #                             the old distance-gated flip meant standing at red froze the
+        #                             red forever once the field honestly stopped 3.5u out)
+        self._light_phase_dur = 8.0
         self.oncoming_dist = 3.0; self.hit_oncoming = False
         # — CITY hazards (perpendicular traffic + pedestrians): an approaching intersection where a car
         #   crosses / a person steps out; each takes a fixed TIME to clear, so arriving FAST = a hit and
@@ -133,6 +137,13 @@ class DriveWorld:
         self.frame_hi: "np.ndarray | None" = None   # the crisp render_scale× frame — viewer stream + eyes
         self.semantic: "np.ndarray | None" = None   # teacher channel (CARLA-pattern): 0 прочее · 1 асфальт ·
         #                                             2 стоп-линия при КРАСНОМ · 3 пешеход — красится рендером
+
+    def depth_law(self) -> tuple:
+        """The GT depth channel's sensor contract for the field's projection — teacher-grade, like
+        depth itself (a real rig knows the same from rectification + odometry): (kind, scale,
+        v_design). Nearness is LINEAR in distance over the visible range (arcade render law), and
+        the design pace is the full-throttle world rate (target speed × the s-integration gain)."""
+        return ("linear", _VIEW_FRAC * TRACK_LEN, (0.55 + 0.55) * 2.6)
 
     # ── track ────────────────────────────────────────────────────────────────
     def nav_hint(self, lookahead_u: float = 4.0) -> float:
@@ -238,12 +249,22 @@ class DriveWorld:
             self.light_dist = nd * 8.0; self.light_color = nc
         else:
             self.light_dist -= self.speed * dt * 0.32
-            if self.light_dist <= 0:
+            self._light_phase_t += dt                      # the light's own clock, not my approach
+            if self._light_phase_t >= self._light_phase_dur:
+                self._light_phase_t = 0.0
                 if self.light_color == "red":
+                    self.light_color = "green"
+                    self._light_phase_dur = 8.0 + float(self.rng.random()) * 8.0
+                else:
+                    self.light_color = "red" if float(self.rng.random()) < 0.45 else "green"
+                    self._light_phase_dur = (5.0 + float(self.rng.random()) * 5.0
+                                             if self.light_color == "red"
+                                             else 8.0 + float(self.rng.random()) * 8.0)
+            if self.light_dist <= 0:                       # crossing the line
+                if self.light_color == "red":              # ...while red = the lesson (toll)
                     self.ran_red = True; self.crash = max(self.crash, 0.45)
                     self.lap_reds += 1; self._latch_hit(1)
                 self.light_dist = 1.7 + float(self.rng.random()) * 1.4
-                self.light_color = "red" if float(self.rng.random()) < 0.45 else "green"
 
         # oncoming car on the LEFT lane — crossing the centre into it as it arrives = collision
         self.hit_oncoming = False
@@ -527,7 +548,10 @@ class DriveWorld:
             edge = cx(t) + (-self.ped_side) * hw(t)               # противоположный край дороги
             cl0, cl1 = (int(max(0, pcx - pw)), int(min(W, edge))) if self.ped_side < 0 else \
                        (int(max(0, edge)), int(min(W, pcx + pw)))
-            if cl1 > cl0:
+            # «пока он на ней»: the claim exists once the figure actually reaches the road band —
+            # visible-from-afar (one world law) must not claim the crossing from two half-widths
+            # out on the verge (he'd own the road for the whole approach)
+            if cl1 > cl0 and abs(lane) * 1.2 <= 1.05:
                 sem[claim_y0:claim_y1, cl0:cl1] = 3
 
         # crash flash — colour only; the geometry (depth) is untouched by the flash

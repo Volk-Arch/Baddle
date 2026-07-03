@@ -415,11 +415,14 @@ class VideoStream:
         """Standing-mass blobs + their velocities for the affordance field's time race. Centroids are
         matched thick-to-thick with the PREVIOUS frame's centroids warped by the SAME egomotion
         (dx,dy,scale) the window warp uses — otherwise my own motion reads as «everything moves»
-        (probe v1: an uncompensated diff gave the crosser +200px/s sideways). Top-3 blobs, px/s."""
+        (probe v1: an uncompensated diff gave the crosser +200px/s sideways). Top-3 blobs.
+        Returns the BEV field's mover contract: (col_px, own_nearness, rad_px, vx_px_s, vt_s) —
+        the blob's own depth and its RATE, which the projection turns into world velocities."""
         from process.affordance_field import ground_domain
         depth = self._depth_map
         y0, lower, excess, gate, _med = ground_domain(depth)
         h, w = depth.shape
+        dmax = float(np.max(depth)) + 1e-9
         blobs = []
         m = excess > gate
         if m.any():
@@ -431,27 +434,29 @@ class VideoStream:
                     break
                 ys, xs = np.where(lbl == i)
                 blobs.append((float(ys.mean()) + y0, float(xs.mean()),
-                              float(np.sqrt(sizes[i] / np.pi))))          # retina coords
+                              float(np.sqrt(sizes[i] / np.pi)),
+                              float(np.median(lower[ys, xs])) / dmax))    # retina coords + own t
         prev = getattr(self, "_prev_field_blobs", [])
         dt = max(float(rel_thick) * 0.18, 1e-3)
         movers = []
-        for (ry, rx, rad) in blobs:
-            vy = vx = 0.0
+        for (ry, rx, rad, t_m) in blobs:
+            vy = vx = vt = 0.0
             if prev:
                 cand = []
-                for (py, px, _pr) in prev:                    # prev centroid warped into THIS frame
+                for (py, px, _pr, pt) in prev:                # prev centroid warped into THIS frame
                     wy2 = (py - h / 2.0) * scale + h / 2.0 + dy
                     wx2 = (px - w / 2.0) * scale + w / 2.0 + dx
-                    cand.append(((wy2 - ry) ** 2 + (wx2 - rx) ** 2, wy2, wx2))
-                d2, wy2, wx2 = min(cand)
+                    cand.append(((wy2 - ry) ** 2 + (wx2 - rx) ** 2, wy2, wx2, pt))
+                d2, wy2, wx2, pt = min(cand)
                 if d2 < 25 ** 2:                              # matched — else a NEW mass (v unknown)
                     vy, vx = (ry - wy2) / dt, (rx - wx2) / dt
+                    vt = (t_m - pt) / dt
             # a MOVER is a mass that would displace by more than its own size within the field's
             # horizon (~2s) — its own radius sets the scale. Static masses (buildings, poles) stay
-            # geometry (Zg already carries them); listing them as movers double-counted and, with
-            # the uncertainty cone, inflated them into road-blockers (smoke deadlock 2026-07-03).
+            # geometry (the occupied cells already carry them); listing them as movers double-counted
+            # and, with the uncertainty cone, inflated them into road-blockers (deadlock 2026-07-03).
             if float(np.hypot(vy, vx)) * 2.0 > rad:
-                movers.append((ry - y0, rx, rad, vy, vx))     # field coords for the build
+                movers.append((rx, t_m, rad, vx, vt))         # the projection's mover contract
         self._prev_field_blobs = blobs
         return movers
 
@@ -597,7 +602,7 @@ class VideoStream:
                 "n_objects": self._tracker.n_objects, "children": objects}
 
     def feed_frame(self, frame, frame_right=None, depth=None, semantic=None, nav: float = 0.0,
-                   dt: float = 0.18, thin: bool = False) -> dict:
+                   depth_law=None, dt: float = 0.18, thin: bool = False) -> dict:
         """One stream tick — perceive a frame (saccade + recognise + loop), then judge it against the
         TEMPORAL prediction. The cross-frame followed_by lives HERE, not in feed_image: предсказали
         следующий фокус → увидели → ошибка. A focus the wave didn't expect (cut, cyclist) spikes
@@ -624,6 +629,8 @@ class VideoStream:
         # sim's rendered pair was noise to it (flat fills, nothing to match; probe 2026-07-02).
         if depth is not None:
             self._depth_map = np.asarray(depth, dtype=float)
+            if depth_law is not None:                        # the source's sensor contract
+                self._depth_law = depth_law
         # looming — radial expansion (something flying AT me) → innate magno startle BEFORE I name it.
         # Runs EVERY tick (thin included — the threat reflex is the fast layer's whole point) against the
         # previous SEEN frame of any kind, rate-normalised by the call interval.
@@ -693,11 +700,12 @@ class VideoStream:
                 from process.affordance_field import AffordanceField
                 movers = self._field_movers(dx, dy, scale, rel_thick)
                 spd = float(np.clip((float(self._last_speed) - 1.0) / 0.04, 0.05, 1.0))
+                # the sensor's declared nearness law (rectification-grade): the sim world hands its
+                # own; the disparity path is the pinhole family with an uncalibrated scale for now
+                law = getattr(self, "_depth_law", None) or ("recip", 1.0, 1.0)
                 self._last_field = AffordanceField().build(self._depth_map, movers=movers,
                                                            speed_frac=spd, semantic=semantic,
-                                                           nav=float(nav))
-                self._last_semantic = semantic              # held for the BEV clinch-breaker
-                self._last_nav = float(nav)
+                                                           nav=float(nav), law=law)
                 # PRESSURE → CHEM (Igor: «машина смещается — я чувствую, как ДАВИТ; стена рядом
                 # давит») — the medium's resistance against its own free pace is FELT, peripersonal
                 # space. An outlier squeeze over the field's OWN recent history jolts NE/ACh (the

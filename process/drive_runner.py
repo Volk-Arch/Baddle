@@ -91,6 +91,7 @@ class DriveRun:
                     frame, frame_right=right, depth=(None if self.eyes else self.world.depth),
                     semantic=self.world.semantic,     # the sandbox teacher layer (real camera: None)
                     nav=self.world.nav_hint(),        # знаки/навигатор — дорога за пределами взгляда
+                    depth_law=self.world.depth_law(),  # sensor contract (nearness law + design pace)
                     crashed=crashed, crash_speed=crash_speed,
                     crash_kinds=crash_kinds, skip_recall=True, dt=step_dt, thin=not thick)
                 m = trace.get("motor") or {}
@@ -169,45 +170,90 @@ class DriveRun:
             S = max(1, arr.shape[0] // self.world.h)       # display px per retina px
             if fld is not None and getattr(fld, "phi", None) is not None:
                 arr = arr.astype(_np.int16).copy()
-                phi = fld.phi
-                p = _np.where(phi >= 1e6, _np.nan, phi)
-                mx = _np.nanmax(p)
-                if mx and mx > 0:
-                    # isochrones — the wavefronts, spaced by an eighth of the field's own span
-                    step = mx / 8.0
-                    lines = (_np.mod(p, step) < step * 0.12) & ~_np.isnan(p)
-                    ly, lx = _np.where(lines)
-                    ry = (ly + fld.y0)                     # retina rows
-                    for sy in range(S):
-                        for sx in range(S):
-                            arr[ry * S + sy, lx * S + sx, 1] = _np.minimum(
-                                255, arr[ry * S + sy, lx * S + sx, 1] + 46)
-                    # blocked medium (unreached cells) — a faint red veil: «волна сюда не доходит»
-                    dy2, dx2 = _np.where(_np.isnan(p))
-                    ry2 = (dy2 + fld.y0)
-                    for sy in range(S):
-                        for sx in range(S):
-                            arr[ry2 * S + sy, dx2 * S + sx, 0] = _np.minimum(
-                                255, arr[ry2 * S + sy, dx2 * S + sx, 0] + 40)
+                # the BEV field painted back onto the pixels that fed it (inverse projection)
+                phi_px, okm = fld.phi_image()
+                if phi_px is not None:
+                    p = _np.where(okm & (phi_px < 1e6), phi_px, _np.nan)
+                    mx = _np.nanmax(p)
+                    if mx and mx > 0:
+                        # isochrones — the wavefronts, spaced by an eighth of the field's own span
+                        step = mx / 8.0
+                        lines = (_np.mod(p, step) < step * 0.12) & ~_np.isnan(p)
+                        ly, lx = _np.where(lines)
+                        ry = (ly + fld.y0)                 # retina rows
+                        for sy in range(S):
+                            for sx in range(S):
+                                arr[ry * S + sy, lx * S + sx, 1] = _np.minimum(
+                                    255, arr[ry * S + sy, lx * S + sx, 1] + 46)
+                        # blocked medium (unreached cells) — a faint red veil: «волна сюда не доходит»
+                        dy2, dx2 = _np.where(okm & (phi_px >= 1e6))
+                        ry2 = (dy2 + fld.y0)
+                        for sy in range(S):
+                            for sx in range(S):
+                                arr[ry2 * S + sy, dx2 * S + sx, 0] = _np.minimum(
+                                    255, arr[ry2 * S + sy, dx2 * S + sx, 0] + 40)
                 arr = _np.clip(arr, 0, 255).astype(_np.uint8)
             img = _PImg.fromarray(arr)
             if scale > 1:
                 img = img.resize((img.width * scale, img.height * scale), _PImg.BILINEAR)
             d = _ImageDraw.Draw(img)
             if fld is not None and getattr(fld, "phi", None) is not None:
-                # trajectory NOW — the wave's own down-gradient path from the car
-                tr = fld.trajectory()
+                # trajectory NOW — the wave's own down-gradient path, reprojected onto the POV
+                tr = fld.to_image(fld.trajectory())
                 if len(tr) > 2:
-                    pts = [(x * S * scale, y * S * scale) for (y, x) in tr[::4]]
+                    pts = [(x * S * scale, y * S * scale) for (y, x) in tr[::2]]
                     d.line(pts, fill=(120, 235, 160), width=max(2, S * scale // 2))
                 # each mover's raced FUTURE — ghost ring at «где он будет, когда я туда доеду»
-                for (cy, cx, rad, vy, vx) in getattr(fld, "movers", []):
-                    tloc = float(_np.clip(fld.phi[int(min(max(cy, 0), fld.phi.shape[0] - 1)),
-                                                  int(min(max(cx, 0), fld.phi.shape[1] - 1))], 0, 6.0))
-                    gy = (cy + vy * tloc + fld.y0) * S * scale
-                    gx = (cx + vx * tloc) * S * scale
-                    rr = (rad + 8.0 * tloc) * S * scale
+                for (gy, gx, rr) in fld.mover_ghosts():
+                    gy *= S * scale; gx *= S * scale; rr *= S * scale
                     d.ellipse([gx - rr, gy - rr, gx + rr, gy + rr], outline=(255, 180, 80), width=2)
+                # ── BEV inset — the space×time×decisions model itself, top-right, z up: cells
+                # (free road / verge / occupied / fog-unknown), the descent NOW, each mover's raced
+                # future, and the counterfactual lane ghosts («если перестроюсь — модель такая»).
+                try:
+                    from process.affordance_field import NZ as _NZ, NX as _NX, Z_MAX as _ZM, X_MAX as _XM
+                    st_g, road_g = fld.state, getattr(fld, "road", None)
+                    if st_g is not None:
+                        cs = 2 * max(1, scale)
+                        bx0, by0 = img.width - _NX * cs - 10, 10
+                        cell = _np.zeros((_NZ, _NX, 3), _np.uint8); cell[:] = (44, 44, 56)
+                        cell[st_g == 1] = (38, 52, 42)
+                        if road_g is not None:
+                            cell[(st_g == 1) & road_g] = (32, 74, 46)
+                        cell[st_g == 2] = (186, 58, 48)
+                        inset = _PImg.fromarray(cell[::-1], "RGB").resize((_NX * cs, _NZ * cs),
+                                                                          _PImg.NEAREST)
+                        d.rectangle([bx0 - 2, by0 - 2, bx0 + _NX * cs + 1, by0 + _NZ * cs + 1],
+                                    outline=(90, 100, 112))
+                        img.paste(inset, (bx0, by0))
+
+                        def _bp(zb, xb):
+                            return (bx0 + (xb + 0.5) * cs, by0 + (_NZ - 1 - zb + 0.5) * cs)
+                        for off, pth in fld.lane_paths():          # decision ghosts, dim
+                            if len(pth) > 2:
+                                d.line([_bp(z, x) for z, x in pth], fill=(140, 144, 156), width=1)
+                        trb = fld.trajectory()
+                        if len(trb) > 2:                           # the descent NOW, bright
+                            d.line([_bp(z, x) for z, x in trb], fill=(120, 235, 160), width=2)
+                        czu, cxu = _ZM / _NZ, 2 * _XM / _NX
+                        for (z0, x0, rad_hw, vz, vx) in fld.movers:
+                            zb = z0 / czu; xb = (x0 + _XM) / cxu
+                            if not (0 <= zb < _NZ and 0 <= xb < _NX):
+                                continue
+                            tl = float(_np.clip(fld.phi[int(zb), int(xb)], 0.0, 6.0))
+                            p0 = _bp(zb, xb)                       # the mover NOW — dot
+                            d.ellipse([p0[0] - 2, p0[1] - 2, p0[0] + 2, p0[1] + 2],
+                                      fill=(255, 180, 80))
+                            gzb = (z0 + vz * tl) / czu; gxb = (x0 + vx * tl + _XM) / cxu
+                            if 0 <= gzb < _NZ and 0 <= gxb < _NX:  # its raced future — ring
+                                pg = _bp(gzb, gxb)
+                                rr2 = max(3.0, (rad_hw / cxu) * cs * (1.0 + 0.3 * tl))
+                                d.ellipse([pg[0] - rr2, pg[1] - rr2, pg[0] + rr2, pg[1] + rr2],
+                                          outline=(255, 180, 80), width=1)
+                        e0 = _bp(1, _NX // 2)                      # ego
+                        d.ellipse([e0[0] - 2, e0[1] - 2, e0[0] + 2, e0[1] + 2], fill=(240, 244, 248))
+                except Exception:
+                    pass
             fov = getattr(vs, "_last_fovea", None) if vs is not None else None
             if fov:                                        # the round high-acuity focus, baked into the frame
                 cx, cy = float(fov["cx"]) * img.width, float(fov["cy"]) * img.height
