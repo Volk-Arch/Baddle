@@ -781,48 +781,11 @@ class SensorsMixin:
                             throttle = float(min(throttle, -0.92))
             except Exception:
                 pass
-            # FORWARD ROLLOUT — «проиграть непробованное» (Igor; the policy recalls only the TRIED —
-            # audit 2026-07-02). The FIELD is the forward model of space: counterfactual commands are
-            # played through it and their predicted outcomes STAMPED into the log with
-            # source="imagined" (сам додумался), discounted — so the next similar state recalls the
-            # untried option without having crashed into it first. VTE gate (vicarious trial-and-
-            # error): imagine only when lived support is thin (wsum small) or the medium is
-            # constrained (shed>0) — а rate-limit keeps imagination from flooding the lived log.
-            try:
-                _fld4 = getattr(getattr(self, "_video_stream", None), "_last_field", None)
-                self._imagine_cool = int(getattr(self, "_imagine_cool", 0)) - 1
-                if (probe is not None and _fld4 is not None and getattr(_fld4, "phi", None) is not None
-                        and not getattr(self, "_imagine_off", False)
-                        and (wsum < 0.1 or float(getattr(_fld4, "shed", 0.0)) > 0.0)
-                        and self._imagine_cool <= 0):
-                    self._imagine_cool = 8          # ~every 8th motor tick under the gate (кадровые
-                    #                                 часы, не loop.ts — тот стоит в headless-прогонах)
-                    _phi4 = _fld4.phi
-                    _fh4, _fw4 = _phi4.shape
-                    _cy4, _cx4 = _fh4 - 2, _fw4 // 2
-                    _t0 = float(_phi4[_cy4, _cx4])
-                    _shed4 = float(getattr(_fld4, "shed", 0.0) or 0.0)
-                    _stamps = []
-                    for _si in (-0.6, -0.25, 0.25, 0.6):     # lateral counterfactuals: ~1s of this
-                        _off = int(_np.clip(_si * 45.0, -_fw4 // 2 + 2, _fw4 // 2 - 2))   # steer ≈ 45px
-                        _tt = float(_phi4[_cy4, min(max(_cx4 + _off, 0), _fw4 - 1)])
-                        if _tt >= 1e6 or _t0 >= 1e6:
-                            _pred = -0.45                    # would end in an unreachable pocket
-                        else:
-                            _pred = float(_np.clip((_t0 - _tt) * 2.0, -0.35, 0.2))   # toward flow = good
-                        _stamps.append(([_si, throttle], _pred))
-                    if _shed4 > 0.0:                         # pace counterfactuals under constraint:
-                        _stamps.append(([steer, 0.3], -(0.35 + 0.4 * _shed4)))   # keeping pace ends badly
-                        _stamps.append(([steer, 0.3 - 1.3 * _shed4], 0.12))      # shedding survives
-                    for _cmd, _pred in _stamps:
-                        self.action_log.record(
-                            tick=self.loop.tick_count, ts=self.loop.ts, action="drive",
-                            phase_signature=probe, sync_regime=self._current_sync_regime(),
-                            pattern_health=self._current_pattern_health(),
-                            outcome_rpe=float(_pred) * 0.6,   # an imagined lesson is weaker than a lived one
-                            command=[float(_cmd[0]), float(_cmd[1])], source="imagined")
-            except Exception:
-                pass
+            # (Inline forward-rollout stamping lived here for a day — probe-NEGATIVE 2026-07-03:
+            # the VTE gate under constraint fired ~7/s, 1792 imagined stamps flooded 240 sim-s and
+            # DROWNED the lived gradient — crashes/lap trend 44→24 without it, 39→40 with; and the
+            # τ→rpe map was hand-made numbers. The counterfactual home is REST-replay (REM над
+            # прогонами, few and high-quality) — the `source` provenance and the trace guard stay.)
             try:                             # command → its cortical slot: the act sits IN the field, so the
                 mph = self._cortical_motor_adapter.encode([steer, throttle])   # SAME cross-time STDP that binds
                 self._set_cortical_input_slot(*self.CORTICAL_MOTOR_SLOTS, mph)  # view⊕sound⊕sense now binds command⊕view⊕outcome
