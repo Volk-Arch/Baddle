@@ -411,6 +411,50 @@ class VideoStream:
         self._frames.append(g)
         self._frames = self._frames[-self.activity_window:]
 
+    def _field_movers(self, dx, dy, scale, rel_thick):
+        """Standing-mass blobs + their velocities for the affordance field's time race. Centroids are
+        matched thick-to-thick with the PREVIOUS frame's centroids warped by the SAME egomotion
+        (dx,dy,scale) the window warp uses — otherwise my own motion reads as «everything moves»
+        (probe v1: an uncompensated diff gave the crosser +200px/s sideways). Top-3 blobs, px/s."""
+        from process.affordance_field import ground_domain
+        depth = self._depth_map
+        y0, lower, excess, gate, _med = ground_domain(depth)
+        h, w = depth.shape
+        blobs = []
+        m = excess > gate
+        if m.any():
+            from scipy.ndimage import label as _label
+            lbl, n = _label(m)
+            sizes = np.bincount(lbl.ravel()); sizes[0] = 0
+            for i in np.argsort(sizes)[::-1][:3]:
+                if sizes[i] < 8:
+                    break
+                ys, xs = np.where(lbl == i)
+                blobs.append((float(ys.mean()) + y0, float(xs.mean()),
+                              float(np.sqrt(sizes[i] / np.pi))))          # retina coords
+        prev = getattr(self, "_prev_field_blobs", [])
+        dt = max(float(rel_thick) * 0.18, 1e-3)
+        movers = []
+        for (ry, rx, rad) in blobs:
+            vy = vx = 0.0
+            if prev:
+                cand = []
+                for (py, px, _pr) in prev:                    # prev centroid warped into THIS frame
+                    wy2 = (py - h / 2.0) * scale + h / 2.0 + dy
+                    wx2 = (px - w / 2.0) * scale + w / 2.0 + dx
+                    cand.append(((wy2 - ry) ** 2 + (wx2 - rx) ** 2, wy2, wx2))
+                d2, wy2, wx2 = min(cand)
+                if d2 < 25 ** 2:                              # matched — else a NEW mass (v unknown)
+                    vy, vx = (ry - wy2) / dt, (rx - wx2) / dt
+            # a MOVER is a mass that would displace by more than its own size within the field's
+            # horizon (~2s) — its own radius sets the scale. Static masses (buildings, poles) stay
+            # geometry (Zg already carries them); listing them as movers double-counted and, with
+            # the uncertainty cone, inflated them into road-blockers (smoke deadlock 2026-07-03).
+            if float(np.hypot(vy, vx)) * 2.0 > rad:
+                movers.append((ry - y0, rx, rad, vy, vx))     # field coords for the build
+        self._prev_field_blobs = blobs
+        return movers
+
     def _select_gaze(self, arr):
         """GAZE SELECTION — the fast half of foveation (the fast-thin steering tick runs ONLY this):
         saccade priority (contrast ⊕ colour ⊕ motion ⊕ centre) × the forward-gaze horizon band ×
@@ -470,61 +514,9 @@ class VideoStream:
                     self.rt._appraise_and_apply(min(0.8, 0.3 + near / (6.0 * spread)))   # «близко впереди» → NE
                 except Exception:
                     pass
-        # PATH-BLOCK — pre-categorical «mass in my corridor» (Igor: не въезжать в ЛЮБОЕ препятствие;
-        # ЗНАТЬ что это — не нужно). Depth-only geometry, no recognition: per row, the ground plane is
-        # the scene's OWN dominant depth (row median across the width); anything standing ABOVE it is an
-        # upright mass. The trajectory corridor CONVERGES with distance like a lane in perspective —
-        # each pixel's allowed offset from centre scales with its own nearness — so oncoming traffic in
-        # the adjacent lane never enters it (at distance everything huddles near the vanishing point; a
-        # fixed screen wedge would phantom-brake every pass), while a crosser/pedestrian converging on
-        # my path does. The lamp hangs above the corridor and lane markings lie ON the ground plane —
-        # neither fires: braking for red stays LEARNED, only blocking mass is innate. Gaze-independent
-        # (the dorsal gate rightly keeps the eye on the trajectory — the probe showed fovea-nearness
-        # misses the hazard). severity = the mass's nearness relative to my closest visible range
-        # (0..1 → urgency); off = which side of the corridor it stands (−1 left … +1 right). Thin-tick
-        # citizen — this pair is what the collision reflex in _motor_emit consumes.
-        self._last_path_block = 0.0; self._last_path_off = 0.0
-        if depth is not None:
-            try:
-                dh, dw = depth.shape
-                dmax = float(depth.max()) + 1e-6
-                lower = depth[int(0.55 * dh):, :]                  # the near field, where driving goes
-                row_med = np.median(lower, axis=1)                 # the ground plane, row by row
-                excess = lower - row_med[:, None]                  # what stands above it
-                # own-distribution gate (same shape as «близко впереди»): only mass that stands OUT of
-                # the field's excess spread counts — a real camera's depth noise self-calibrates away.
-                gate = float(excess.mean()) + 2.0 * float(excess.std())
-                corridor = (np.abs(np.arange(dw, dtype=float) - 0.5 * dw)[None, :]
-                            < (0.22 * dw) * (lower / dmax))        # my lane, converging with distance
-                m = (excess > max(gate, 1e-6)) & corridor
-                if m.any():
-                    blk_d = float(lower[m].max())                  # the mass's nearness = urgency
-                    colw = (excess * m).max(axis=0)                # per-column strength → which side
-                    cen = float((colw * np.arange(dw)).sum() / (colw.sum() + 1e-6))
-                    half = 0.22 * dw * (blk_d / dmax) + 1e-6       # corridor half-width AT the mass
-                    off = float(np.clip((cen - 0.5 * dw) / half, -1.0, 1.0))
-                    # «пересечёт ли траекторию» — predict the mass's corridor position ~1s ahead from
-                    # its OWN drift (dorsal motion, still no recognition): a crosser/pedestrian
-                    # CONVERGES on the centre (threat grows), oncoming holding its lane rides the edge
-                    # drifting nowhere (it passes — probe: blk hit 0.96@off −0.85 on every разъезд, a
-                    # flat reflex would phantom-brake each one). Drift smoothed per real interval like
-                    # every rate here; threat = how central the mass will BE, not where it is.
-                    rel = float(getattr(self, "_dt_rel", 1.0))
-                    prev = getattr(self, "_path_off_prev", None)
-                    doff = ((off - prev) / rel) if prev is not None else 0.0
-                    gsm = 0.6 ** rel
-                    doff_sm = float(getattr(self, "_path_doff", 0.0)) * gsm + doff * (1 - gsm)
-                    self._path_doff = doff_sm
-                    self._path_off_prev = off
-                    threat = 1.0 - min(1.0, abs(off + doff_sm * 6.0))   # ~1s ahead (6 design ticks)
-                    self._last_path_block = round((blk_d / dmax) * threat, 3)
-                    self._last_path_off = round(off, 3)
-                else:
-                    self._path_off_prev = None; self._path_doff = 0.0
-            except Exception:
-                pass
-        else:
-            self._path_off_prev = None; self._path_doff = 0.0
+        # (The corridor/severity/drift path-block primitive lived here one day — 2026-07-02/03. The
+        # AFFORDANCE FIELD subsumed it (probe 8/8): built on the thick tick in feed_frame, read by
+        # the motor as its held «чувство степеней свободы» — see process/affordance_field.py.)
         return gx, gy, fov, g, H, W
 
     def _track_object(self, frame):
@@ -690,6 +682,22 @@ class VideoStream:
             except Exception:
                 pass
         self._prev_frame = arr
+        # AFFORDANCE FIELD — the drivable world as a medium (Igor 2026-07-03; probe 8/8). Built on
+        # the THICK tick: the race already carries time (movers sit where they WILL be at my arrival,
+        # widening with uncertainty), so the held field stays honest between ticks; the motor reads
+        # it every thin tick. Movers = excess blobs, egomotion-compensated. speed_frac = my OWN pace
+        # sense (forward zoom), which also prices lateral steps (перегрузка).
+        if self._depth_map is not None:
+            try:
+                from process.affordance_field import AffordanceField
+                movers = self._field_movers(dx, dy, scale, rel_thick)
+                spd = float(np.clip((float(self._last_speed) - 1.0) / 0.04, 0.05, 1.0))
+                self._last_field = AffordanceField().build(self._depth_map, movers=movers, speed_frac=spd)
+            except Exception:
+                pass
+        else:
+            self._last_field = None
+            self._prev_field_blobs = []
         # OBJECT — segment the moving thing (temporal-activity over the compensated window) and TRACK
         # it as a riding attractor: a tracked object continues as ITSELF through any turn (continuity,
         # not class-recognition), a genuinely NEW object entering the scene is salient → orienting NE.

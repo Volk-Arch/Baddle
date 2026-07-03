@@ -150,22 +150,64 @@ class DriveRun:
         return out
 
     def jpeg_frame(self, scale: int = 1, quality: int = 72) -> "bytes | None":
-        """The latest POV as JPEG (fovea drawn on a display copy). NATIVE size by default (CSS scales the
-        <img>) — the cheapest encode, so the GIL-bound dev server serves frames fast under the app's poll
-        load. The UI fetches these ~as-fast-as-served into a blob → objectURL for smooth video."""
+        """The latest POV as JPEG (fovea + the affordance-field WAVES drawn on a display copy —
+        «нарисовать волны на том, что видит»: isochrone fronts of the held field, the down-gradient
+        trajectory NOW, and each mover's raced FUTURE ghost). NATIVE size by default; display-side
+        only — the substrate never sees the overlay."""
         frame = self.last_frame
         if frame is None:
             return None
         try:
             import io as _io
+            import numpy as _np
             from PIL import Image as _PImg, ImageDraw as _ImageDraw
-            img = _PImg.fromarray(frame)
+            vs = getattr(self.rt, "_video_stream", None)
+            fld = getattr(vs, "_last_field", None) if vs is not None else None
+            arr = frame
+            S = max(1, arr.shape[0] // self.world.h)       # display px per retina px
+            if fld is not None and getattr(fld, "phi", None) is not None:
+                arr = arr.astype(_np.int16).copy()
+                phi = fld.phi
+                p = _np.where(phi >= 1e6, _np.nan, phi)
+                mx = _np.nanmax(p)
+                if mx and mx > 0:
+                    # isochrones — the wavefronts, spaced by an eighth of the field's own span
+                    step = mx / 8.0
+                    lines = (_np.mod(p, step) < step * 0.12) & ~_np.isnan(p)
+                    ly, lx = _np.where(lines)
+                    ry = (ly + fld.y0)                     # retina rows
+                    for sy in range(S):
+                        for sx in range(S):
+                            arr[ry * S + sy, lx * S + sx, 1] = _np.minimum(
+                                255, arr[ry * S + sy, lx * S + sx, 1] + 46)
+                    # blocked medium (unreached cells) — a faint red veil: «волна сюда не доходит»
+                    dy2, dx2 = _np.where(_np.isnan(p))
+                    ry2 = (dy2 + fld.y0)
+                    for sy in range(S):
+                        for sx in range(S):
+                            arr[ry2 * S + sy, dx2 * S + sx, 0] = _np.minimum(
+                                255, arr[ry2 * S + sy, dx2 * S + sx, 0] + 40)
+                arr = _np.clip(arr, 0, 255).astype(_np.uint8)
+            img = _PImg.fromarray(arr)
             if scale > 1:
                 img = img.resize((img.width * scale, img.height * scale), _PImg.BILINEAR)
-            vs = getattr(self.rt, "_video_stream", None)
+            d = _ImageDraw.Draw(img)
+            if fld is not None and getattr(fld, "phi", None) is not None:
+                # trajectory NOW — the wave's own down-gradient path from the car
+                tr = fld.trajectory()
+                if len(tr) > 2:
+                    pts = [(x * S * scale, y * S * scale) for (y, x) in tr[::4]]
+                    d.line(pts, fill=(120, 235, 160), width=max(2, S * scale // 2))
+                # each mover's raced FUTURE — ghost ring at «где он будет, когда я туда доеду»
+                for (cy, cx, rad, vy, vx) in getattr(fld, "movers", []):
+                    tloc = float(_np.clip(fld.phi[int(min(max(cy, 0), fld.phi.shape[0] - 1)),
+                                                  int(min(max(cx, 0), fld.phi.shape[1] - 1))], 0, 6.0))
+                    gy = (cy + vy * tloc + fld.y0) * S * scale
+                    gx = (cx + vx * tloc) * S * scale
+                    rr = (rad + 8.0 * tloc) * S * scale
+                    d.ellipse([gx - rr, gy - rr, gx + rr, gy + rr], outline=(255, 180, 80), width=2)
             fov = getattr(vs, "_last_fovea", None) if vs is not None else None
             if fov:                                        # the round high-acuity focus, baked into the frame
-                d = _ImageDraw.Draw(img)
                 cx, cy = float(fov["cx"]) * img.width, float(fov["cy"]) * img.height
                 r = float(fov["r"]) * min(img.width, img.height)
                 d.ellipse([cx - r, cy - r, cx + r, cy + r], outline=(70, 224, 138), width=2)

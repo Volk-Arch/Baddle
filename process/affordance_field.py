@@ -31,13 +31,26 @@ _GATE_K = 2.0          # own-distribution outlier gate (same shape the vision ep
 def ground_domain(depth):
     """The drivable field of view. Rows where the depth map actually sees FLOOR: row-median nearness
     above the map's own noise floor (sky rows sit at ~0 for GT and for far disparity alike).
-    Returns (y0, lower, excess, gate, row_med)."""
+
+    TWO-PASS ground plane: pass 1 (plain row median) finds the standing masses; pass 2 re-takes the
+    median over GROUND cells only. A building filling half the view otherwise DRAGS the row median to
+    its own constant depth, Δrow_med collapses, and the wall-metric reads «vertical surface across
+    the whole road» — the debug caught the car SEALED off (tau_car=∞, reachable 0.89) nose-to-a-house
+    forever. A true full-width wall leaves no ground cells — the fallback keeps it impassable.
+    Returns (y0, lower, excess, gate, row_med_ground)."""
     d = np.asarray(depth, dtype=float)
     row_med = np.median(d, axis=1)
     floor_rows = np.where(row_med > 0.02 * float(d.max() + 1e-9))[0]
     y0 = int(floor_rows[0]) if floor_rows.size else int(0.5 * d.shape[0])
     lower = d[y0:, :]
-    med = row_med[y0:]
+    med1 = row_med[y0:]
+    exc1 = np.clip(lower - med1[:, None], 0.0, None)
+    gate1 = max(float(exc1.mean()) + _GATE_K * float(exc1.std()), 1e-6)
+    ground = exc1 <= gate1
+    n_g = ground.sum(axis=1)
+    med = np.where(n_g >= lower.shape[1] // 4,
+                   np.nanmedian(np.where(ground, lower, np.nan), axis=1),
+                   med1)                                   # too little ground in the row → pass-1 (wall)
     excess = np.clip(lower - med[:, None], 0.0, None)
     gate = float(excess.mean()) + _GATE_K * float(excess.std())
     return y0, lower, excess, max(gate, 1e-6), med
@@ -97,8 +110,10 @@ class AffordanceField:
         self.tau_free = None       # same on an EMPTY medium (the scene's own pace baseline)
         self.flow = 1.0            # tau_free/tau_car ∈ (0..1] — 1 = flows freely, →0 = blocked
         self.v_open = 1.0          # fastest candidate fraction that still flows (the brake law)
+        self.shed = 0.0            # 1 − chosen candidate: how much of MY pace the medium says to shed
         self.side = 0.0            # lateral gradient at the car ∈ [-1..1] (+ = cheaper to the right)
         self.pressure = 0.0        # how much the medium resists vs its own free pace (0 = масло)
+        self.movers = []           # [(cy,cx,rad,vy,vx)] field coords — the viewer draws their futures
 
     # ── build ────────────────────────────────────────────────────────────────
     def build(self, depth, movers=(), speed_frac=1.0, candidates=(1.0, 0.55, 0.2)):
@@ -108,6 +123,7 @@ class AffordanceField:
         прыгнешь). v_open = the fastest candidate (absolute fraction) whose field still FLOWS."""
         y0, lower, excess, gate, med = ground_domain(depth)
         self.y0 = y0
+        self.movers = list(movers)
         fh, fw = lower.shape
         if fh < 6:
             self.phi = None
@@ -150,14 +166,18 @@ class AffordanceField:
             zdyn = np.zeros((fh, fw))
             for (cy_m, cx_m, rad, vy, vx) in movers:         # the mover at MY arrival time; its
                 dy = yy - (cy_m + vy * t)                    # future spreads with time — a cone of
-                dx = xx - (cx_m + vx * t)                    # uncertainty (чужие намерения неизвестны)
-                r_eff = max(rad, 2.0) + 8.0 * t
-                zdyn += 12.0 * np.exp(-(dy ** 2 + dx ** 2) / (2 * r_eff ** 2))
+                dx = xx - (cx_m + vx * t)                    # uncertainty scaled by ITS OWN speed,
+                spd_m = min(float(np.hypot(vy, vx)), 24.0)   # MASS-CONSERVING: the probability of the
+                rad0 = max(rad, 2.0)                         # mover spreads over the cone, so its
+                r_eff = rad0 + 0.5 * spd_m * t               # density FALLS — far fog is fog, not a
+                amp = 12.0 * (rad0 / r_eff) ** 2             # wall (the blanket deadlocked the car at
+                zdyn += amp * np.exp(-(dy ** 2 + dx ** 2) / (2 * r_eff ** 2))   # near-zero own speed)
             cv, chh = medium(zdyn, v_frac)
             return solve_field(cv, chh, goal)
 
         # candidates: keep / ease / brake at fractions of MY CURRENT pace, fastest first
         self.v_open = 0.0
+        self.shed = 1.0                                      # nothing flows → shed everything (stop)
         best = None
         for cf in sorted(candidates, reverse=True):
             vf = max(1e-2, cf * speed_frac)
@@ -168,6 +188,7 @@ class AffordanceField:
                 best = (phi, tau, flow, vf)                  # keep the fastest for readouts
             if flow > 0.55 and tau < BIG / 2:                # flows ≈ freely at this speed
                 self.v_open = vf
+                self.shed = float(np.clip(1.0 - cf, 0.0, 1.0))
                 best = (phi, tau, flow, vf)
                 break
         phi, tau, flow, vf = best

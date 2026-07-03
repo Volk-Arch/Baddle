@@ -316,7 +316,10 @@ class DriveWorld:
         lat = (np.arange(W)[None, :] - row_c[:, None]) / row_half[:, None]      # x in road half-widths
         on_road = np.abs(lat) < 1.0
         img[hor:] = np.where(on_road[..., None], np.array(_ASPHALT, float), np.array(_GROUND, float))
-        lon_idx = ((ys_t * ys_t * 140.0 + self.s * 22.0) % _TEX_TILE).astype(int)
+        # NB the SIGN: driving forward runs OVER the grain — at a fixed screen row the pattern must
+        # flow DOWN (toward the viewer), i.e. lon DECREASES with s. The + sign scrolled it away and
+        # the zoom sense read a coherent CONTRACTION (0.96-0.97) all drive long (probe 2026-07-03).
+        lon_idx = ((ys_t * ys_t * 140.0 - self.s * 22.0) % _TEX_TILE).astype(int)
         lat_idx = (np.abs(lat) * 96.0).astype(int) % _TEX_TILE
         grain = self._tex[lon_idx[:, None], lat_idx]
         # amp: asphalt fine/dim, verges coarser/brighter; fades with distance (real optics blur far

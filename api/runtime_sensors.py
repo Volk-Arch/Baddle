@@ -655,7 +655,8 @@ class SensorsMixin:
                 #                          gain strong enough to actually turn in for a bend (small van offset = real curve)
                 _near = float(getattr(_vs, "_last_nearness", 0.0) or 0.0)
                 _loom = float(getattr(_vs, "_last_looming", 0.0) or 0.0)
-                _blk = float(getattr(_vs, "_last_path_block", 0.0) or 0.0)   # mass converging on my path
+                _fld = getattr(_vs, "_last_field", None)      # the held affordance field
+                _prs = float(getattr(_fld, "pressure", 0.0) or 0.0) if _fld is not None else 0.0
                 _speed = float(getattr(_vs, "_last_speed", 1.0) or 1.0)     # forward zoom = own speed («как быстро еду»)
                 _prev_gx = getattr(self, "_prev_motor_gaze", _held)
                 _gtrend = (_held - _prev_gx) / _rel                         # HELD gaze drifting = a bend NEARING
@@ -678,13 +679,13 @@ class SensorsMixin:
                 probe = _np.array([_ph(_gx, 0.0, 1.0), _ph(_gtrend, -0.25, 0.25),
                                    _ph(_speed, 0.96, 1.04),      # forward zoom — the _global_scale search range
                                    _ph(_loom, -4.0, 4.0), _ph(_near, 0.0, 4.0),
-                                   # path-block as a STATE the policy can see: the collision reflex below
-                                   # is the innate prior, but only with the blocked state IN the recall
-                                   # key can lived outcomes refine it (brake earlier, need the override
-                                   # less) — exactly how the gaze reflex is refined via gaze-in-probe.
-                                   # In normal driving the dim sits at 0 for every entry (no dilution);
-                                   # old 5-d entries are shape-skipped and wash out of the deque.
-                                   _ph(_blk, 0.0, 1.0)], dtype=float)
+                                   # field PRESSURE as a STATE the policy can see: the field reflex
+                                   # below is the innate prior, but only with the constrained state IN
+                                   # the recall key can lived outcomes refine it (brake earlier, need
+                                   # the override less) — the gaze-in-probe pattern. Free driving
+                                   # holds the dim at 0 (no dilution); the scale matches the old
+                                   # path-block dim, so lived 6-d entries stay comparable.
+                                   _ph(_prs, 0.0, 1.0)], dtype=float)
                 _nb = []                                     # (sim, steer, throttle, rpe) — the lived neighborhood
                 for _i, sim, e in self.action_log.query_similar(probe, k=8, metric="circular",
                                                                 adaptive=False, action="drive"):
@@ -732,20 +733,48 @@ class SensorsMixin:
             # below 0.415 (a human's ArrowDown reaches 0.1), so the substrate PHYSICALLY could not slow
             # for the hairpin no matter what it learned (audit 2026-07-02). Same actuator as the human.
             throttle = self._motor_throttle = float(_np.clip(self._motor_throttle, -1.0, 1.0))
-            # COLLISION REFLEX — innate, pre-categorical (Igor: «не нужно ЗНАТЬ что это, чтобы не
-            # въехать: либо уходишь в бок, либо тормозишь в 0»). path-block (severity = nearness ×
-            # predicted crossing of my corridor) FLOORS the throttle toward a full stop and pushes the
-            # wheel AWAY from the mass's side. Applied to the EMITTED command, not the OU/policy state:
-            # a brainstem override while the path is blocked, gone the instant it clears. The final
-            # command is what gets logged, and the blocked state is in the probe (6th dim) — lived
-            # outcome refines the response prospectively; the backstop itself is never unlearned.
+            # AFFORDANCE-FIELD reflex — innate, pre-categorical (Igor: «либо уходишь в бок, либо
+            # тормозишь в 0», now as the medium's own answer). The field already RACED my candidate
+            # paces against every mass's future: shed = how much pace the medium says to give up
+            # (1 = nothing flows → floor reaches −1, a full stop); side = which lateral neighbour
+            # lies on the cheaper route (уход rather than push-away — the detour BEHIND a crosser
+            # falls out of the path itself). Applied to the EMITTED command, not the OU/policy
+            # state — a brainstem override, gone when the medium opens; the constrained state is in
+            # the probe (pressure dim), so lived outcome refines the response prospectively.
             try:
                 _vs3 = getattr(self, "_video_stream", None)
-                _blk3 = float(getattr(_vs3, "_last_path_block", 0.0) or 0.0)
-                _boff3 = float(getattr(_vs3, "_last_path_off", 0.0) or 0.0)
-                if _blk3 > 0.0:
-                    throttle = float(min(throttle, 0.3 - 1.3 * _blk3))   # sev→1 ⇒ −1: brake to a FULL STOP
-                    steer = float(_np.clip(steer - 0.55 * _boff3 * _blk3, -1.0, 1.0))   # evade AWAY from its side
+                _fld3 = getattr(_vs3, "_last_field", None)
+                if _fld3 is not None and getattr(_fld3, "phi", None) is not None:
+                    _shed3 = float(getattr(_fld3, "shed", 0.0) or 0.0)
+                    if 0.0 < _shed3 < 0.999:
+                        throttle = float(min(throttle, 0.3 - 1.3 * _shed3))
+                        steer = float(_np.clip(steer + 0.45 * float(_fld3.side) * _shed3, -1.0, 1.0))
+                    elif _shed3 >= 0.999:
+                        # BLOCKED. A full stop is for a true dead-end only — the field usually still
+                        # FLOWS around the mass (debug: nose-to-a-house, reachable 0.94), and its own
+                        # down-gradient path IS the way out; the ±3px side gradient is myopic there
+                        # (symmetric tie → the car parked forever). Read the trajectory's early drift
+                        # → CREEP toward it with the wheel hard over (thr −0.82 → target pace ~0.1,
+                        # «переползти носом»); no path at all → stand still (стена).
+                        _esc = 0.0
+                        try:
+                            _tr = _fld3.trajectory(max_steps=24)
+                            if len(_tr) >= 6:
+                                _k = min(12, len(_tr) - 1)
+                                _esc = float(_np.clip((_tr[_k][1] - _tr[0][1]) / 6.0, -1.0, 1.0))
+                        except Exception:
+                            pass
+                        if abs(_esc) < 0.05:
+                            _esc = float(getattr(_fld3, "side", 0.0) or 0.0)
+                        if abs(_esc) >= 0.05:
+                            throttle = float(min(throttle, -0.82))
+                            steer = float(_np.clip(steer + 0.7 * _esc, -1.0, 1.0))
+                        else:
+                            # symmetric tie: a DEAD stop froze the view and the tie never broke
+                            # (debug: 16 sim-s parked). Nudge at a barely-perceptible pace — the
+                            # scene shifts, the field's path finds its side, the OU wheel wobble
+                            # does the rest. Into a true wall this scrubs harmlessly at ~0.04.
+                            throttle = float(min(throttle, -0.92))
             except Exception:
                 pass
             try:                             # command → its cortical slot: the act sits IN the field, so the
