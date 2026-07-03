@@ -287,6 +287,11 @@ def run_autonomic(rt: "Runtime") -> None:
             _consolidate_pending_cochlear(rt, limit=3)
         except Exception:
             pass
+        # (Drive REM-replay lived in this gate for a day — probe-NEG 2026-07-03 twice over: the
+        # log-trend stamp is REDUNDANT — the inline counterfactual gradient consumes the SAME
+        # neighbourhood trend at every recall; A/B drive-sleep-drive showed no benefit. A real
+        # rollout needs information the log doesn't hold: the FIELD at the грабли moment, or the
+        # learned forward model. См. memory drive-chain.)
     try:
         llm_ok = rt._llm_active() and not rt._llm_busy()
     except Exception:
