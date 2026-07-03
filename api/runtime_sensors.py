@@ -752,20 +752,28 @@ class SensorsMixin:
                         throttle = float(min(throttle, 0.3 - 1.3 * _shed3))
                         steer = float(_np.clip(steer + 0.45 * float(_fld3.side) * _shed3, -1.0, 1.0))
                     elif _shed3 >= 0.999:
-                        # BLOCKED. A full stop is for a true dead-end only — the field usually still
-                        # FLOWS around the mass (debug: nose-to-a-house, reachable 0.94), and its own
-                        # down-gradient path IS the way out; the ±3px side gradient is myopic there
-                        # (symmetric tie → the car parked forever). Read the trajectory's early drift
-                        # → CREEP toward it with the wheel hard over (thr −0.82 → target pace ~0.1,
-                        # «переползти носом»); no path at all → stand still (стена).
+                        # BLOCKED. A full stop is for a true dead-end only. The way out is asked of
+                        # the BEV clinch-breaker FIRST (top-down, «за зданием = НЕИЗВЕСТНО ≠ стена» +
+                        # nav — the image field can't represent the occluded continuation, so its
+                        # escape is myopic at buildings), then the image trajectory, then side.
                         _esc = 0.0
                         try:
-                            _tr = _fld3.trajectory(max_steps=24)
-                            if len(_tr) >= 6:
-                                _k = min(12, len(_tr) - 1)
-                                _esc = float(_np.clip((_tr[_k][1] - _tr[0][1]) / 6.0, -1.0, 1.0))
+                            import os as _os
+                            _dm3 = getattr(_vs3, "_depth_map", None)
+                            if _dm3 is not None and not _os.environ.get("BADDLE_BEV_OFF"):
+                                _esc, _bflow = _fld3.bev_escape(
+                                    _dm3, semantic=getattr(_vs3, "_last_semantic", None),
+                                    nav=float(getattr(_vs3, "_last_nav", 0.0) or 0.0))
                         except Exception:
                             pass
+                        if abs(_esc) < 0.05:
+                            try:
+                                _tr = _fld3.trajectory(max_steps=24)
+                                if len(_tr) >= 6:
+                                    _k = min(12, len(_tr) - 1)
+                                    _esc = float(_np.clip((_tr[_k][1] - _tr[0][1]) / 6.0, -1.0, 1.0))
+                            except Exception:
+                                pass
                         if abs(_esc) < 0.05:
                             _esc = float(getattr(_fld3, "side", 0.0) or 0.0)
                         if abs(_esc) >= 0.05:

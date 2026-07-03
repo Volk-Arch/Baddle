@@ -246,6 +246,76 @@ class AffordanceField:
         return self
 
     # ── readouts ─────────────────────────────────────────────────────────────
+    def bev_escape(self, depth, semantic=None, nav=0.0):
+        """BEV clinch-breaker (3D item (а), first slice): a top-down grid where the shadow BEHIND a
+        mass is UNKNOWN — fog at a cost, not a wall (the image-space field can't represent «за
+        зданием», so a nose-to-a-house clinch looks sealed and the escape goes myopic). Built ON
+        DEMAND at clinches only. Returns (esc_dir ∈ [−1..1], flow ∈ [0..1]) — the way around per
+        the BEV field's own trajectory, and how freely it flows there."""
+        NZ, NX = 28, 48
+        y0, lower, excess, gate, med = ground_domain(depth)
+        fh, fw = lower.shape
+        if fh < 6:
+            return 0.0, 1.0
+        t_px = np.clip(lower / (float(depth.max()) + 1e-9), 1e-3, 1.0)
+        t_row = np.clip((med / (float(depth.max()) + 1e-9)), 1e-3, 1.0)[:, None] * np.ones((fh, fw))
+        hw_px = np.maximum(6.0, fw * (0.012 + 0.448 * t_row))
+        xs = (np.arange(fw)[None, :] - fw / 2.0) / hw_px                     # road half-widths
+        mass = excess > gate
+        t_use = np.where(mass, t_px, t_row)                                  # mass at ITS nearness
+        z = np.minimum(8.999, 1.0 / t_use - 1.0)
+        iz = np.clip((z / 9.0 * NZ).astype(int), 0, NZ - 1)
+        ix = np.clip(((xs + 3.2) / 6.4 * NX).astype(int), 0, NX - 1)
+        state = np.zeros((NZ, NX), dtype=np.uint8)                           # 0 unknown · 1 free · 2 occ
+        verge = np.zeros((NZ, NX), dtype=bool)
+        state[iz[~mass], ix[~mass]] = 1
+        # single-bin z-gaps between free cells close (projection striping, not real unknown)
+        gapped = (state[1:-1, :] == 0) & (state[:-2, :] == 1) & (state[2:, :] == 1)
+        state[1:-1, :][gapped] = 1
+        state[iz[mass], ix[mass]] = 2                                        # occupied overrides
+        for cx_ in range(NX):                                                # shadow: fog behind mass
+            occ = np.where(state[:, cx_] == 2)[0]
+            if occ.size:
+                col = state[occ.min() + 1:, cx_]
+                col[col == 1] = 0
+        if semantic is not None:
+            sm = np.asarray(semantic)[y0:, :]
+            if sm.shape == (fh, fw):
+                red = (sm == 2) & ~mass
+                if red.any():                                                # красная стена и в BEV
+                    state[iz[red], ix[red]] = 2
+                grass = (sm == 0) & ~mass                                    # дорожный слой и в BEV —
+                verge[iz[grass], ix[grass]] = True                           # иначе побег ведёт по газону
+                road = (sm == 1) & ~mass                                     # (смоук: offroad 18→54)
+                verge[iz[road], ix[road]] = False
+        cost = np.where(state == 1, np.where(verge, 2.2, 1.0),
+                        np.where(state == 2, 300.0, 2.5))                    # fog passable, not wall
+        goal = np.zeros((NZ, NX), dtype=bool)
+        goal[-3:, :] = state[-3:, :] != 2
+        gp = None
+        if abs(float(nav)) > 1e-3:                                           # nav lean, BEV's own scale
+            xg = np.arange(NX, dtype=float) / (NX - 1)
+            lean = xg if float(nav) > 0 else 1.0 - xg
+            gp = np.tile((1.0 - lean) * min(1.0, abs(float(nav))) * 0.35 * NZ, (NZ, 1))
+        phi = solve_field(cost, cost, goal, cycles=3, goal_phi=gp)
+        cz, cx0 = 1, NX // 2
+        tau = float(phi[cz, cx0])
+        if tau >= BIG / 2:
+            return 0.0, 0.0
+        y, x = cz, cx0
+        for _ in range(30):                                                  # follow the flow out
+            best, by, bx = phi[y, x], y, x
+            for dy, dx in ((1, 0), (0, -1), (0, 1), (1, -1), (1, 1)):
+                ny, nx2 = y + dy, x + dx
+                if 0 <= ny < NZ and 0 <= nx2 < NX and phi[ny, nx2] < best:
+                    best, by, bx = phi[ny, nx2], ny, nx2
+            if (by, bx) == (y, x):
+                break
+            y, x = by, bx
+        esc = float(np.clip((x - cx0) / 6.0, -1.0, 1.0))
+        flow = float(np.clip(NZ / max(tau, 1e-9), 0.0, 1.0))
+        return esc, flow
+
     def trajectory(self, max_steps=220):
         """Down-gradient polyline from the car — «траектория сейчас» for the viewer overlay.
         Returns [(y_retina, x)] or []."""

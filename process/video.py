@@ -696,6 +696,8 @@ class VideoStream:
                 self._last_field = AffordanceField().build(self._depth_map, movers=movers,
                                                            speed_frac=spd, semantic=semantic,
                                                            nav=float(nav))
+                self._last_semantic = semantic              # held for the BEV clinch-breaker
+                self._last_nav = float(nav)
                 # PRESSURE → CHEM (Igor: «машина смещается — я чувствую, как ДАВИТ; стена рядом
                 # давит») — the medium's resistance against its own free pace is FELT, peripersonal
                 # space. An outlier squeeze over the field's OWN recent history jolts NE/ACh (the
