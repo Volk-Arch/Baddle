@@ -122,9 +122,13 @@ class DriveWorld:
         #   crosses / a person steps out; each takes a fixed TIME to clear, so arriving FAST = a hit and
         #   BRAKING lets it pass (learnable). Distances close with MY speed; *_age = time since it started.
         self.cross_dist = 2.6; self.cross_age = 0.0; self.cross_side = 1; self.hit_cross = False
-        self.cross_present = bool(self.rng.random() < 0.6)
+        self.cross_present = bool(self.rng.random() < 0.6) and self.city
         self.ped_dist = 4.0; self.ped_age = 0.0; self.ped_side = -1; self.hit_ped = False
-        self.ped_present = bool(self.rng.random() < 0.5)
+        self.ped_present = bool(self.rng.random() < 0.5) and self.city
+        # (the flags are CITY hazards by design — the comment above always said so — but the coin
+        # flips were never gated: a pedestrian stepped onto the country highway every ~9u. The old
+        # pop-in visibility hid them; the honest world surfaced it. The rng draws stay
+        # unconditional so a seed's stream is identical across track kinds.)
         self._prev_light_f: "float | None" = None
         # — event latches (same semantics as sim_drive.js _latchHit: physics events live one ~16ms
         #   substep; latch kind-bits + impact speed until the frame consumer reads & clears) —
@@ -292,7 +296,7 @@ class DriveWorld:
                 self.hit_cross = True; self.crash = max(self.crash, 0.5)
                 self.lap_crashes += 1; self._latch_hit(3)
             self.cross_dist = 2.0 + float(self.rng.random()) * 2.5
-            self.cross_present = float(self.rng.random()) < 0.6
+            self.cross_present = (float(self.rng.random()) < 0.6) and self.city
             self.cross_side = 1 if float(self.rng.random()) < 0.5 else -1
             self.cross_age = 0.0
 
@@ -306,7 +310,7 @@ class DriveWorld:
                 self.hit_ped = True; self.crash = max(self.crash, 0.45)
                 self.lap_crashes += 1; self._latch_hit(4)
             self.ped_dist = 3.0 + float(self.rng.random()) * 3.5
-            self.ped_present = float(self.rng.random()) < 0.5
+            self.ped_present = (float(self.rng.random()) < 0.5) and self.city
             self.ped_side = -1 if float(self.rng.random()) < 0.5 else 1
             self.ped_age = 0.0
         return curv

@@ -167,8 +167,8 @@ class AffordanceField:
         return scale / (scale + np.maximum(z, 0.0))
 
     # ── build ────────────────────────────────────────────────────────────────
-    def build(self, depth, movers=(), speed_frac=1.0, candidates=(1.0, 0.55, 0.2), semantic=None,
-              nav=0.0, law=("recip", 1.0, 1.0), ego_dx_px=0.0, dt_s=0.18):
+    def build(self, depth, movers=(), speed_frac=1.0, candidates=(1.3, 1.0, 0.55, 0.2),
+              semantic=None, nav=0.0, law=("recip", 1.0, 1.0), ego_dx_px=0.0, dt_s=0.18):
         """depth: retina-size nearness map. movers: [(col_px, t_own, rad_px, vx_px_s, vt_s)] —
         image-tracked blobs with their OWN nearness and its rate (the projection turns both into
         world velocities; my own approach is subtracted via the declared design pace, so a static
@@ -176,6 +176,7 @@ class AffordanceField:
         (kind, scale, v_design_u_s) contract. ego_dx_px/dt_s: my own image shift and the interval —
         they re-warp the held short-term memory (reuse ONE instance across ticks to keep it)."""
         self._law = law
+        self._sf = float(speed_frac)
         v_design = float(law[2]) if len(law) > 2 else 1.0
         y0, lower, excess, gate, med = ground_domain(depth)
         self.y0 = y0
@@ -441,7 +442,12 @@ class AffordanceField:
             cv, chh = medium(zdyn, v_u, vf)
             return solve_field(cv, chh, goal, goal_phi=self._goal_phi)
 
-        # candidates: keep / ease / brake at fractions of MY CURRENT pace, fastest first
+        # candidates: PRESS / keep / ease / brake at fractions of MY CURRENT pace, fastest first.
+        # The UP candidate (1.3×) is the least-action law read the other way — «русло само задаёт
+        # темп воды»: the race genuinely tests the faster pace (narrower cone, dearer fog, movers
+        # raced at the earlier arrival), so the medium itself LICENSES speeding up; the motor's
+        # symmetric reflex eases the throttle toward it. Without this the field only ever CAPPED
+        # pace and a cold substrate crawled a free straight.
         self.v_open = 0.0
         self.shed = 1.0                                      # nothing flows → shed everything (stop)
         best = None

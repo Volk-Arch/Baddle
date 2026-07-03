@@ -753,15 +753,32 @@ class SensorsMixin:
                     # still FELT (pressure→NE) — the wall presses on the chemistry, not the wheel;
                     # the steer half returns with the learned road layer / lane-margin scaling.)
                     _shed3 = float(getattr(_fld3, "shed", 0.0) or 0.0)
-                    if 0.0 < _shed3 < 0.999:
+                    if _shed3 <= 0.0:
+                        # the SYMMETRIC half of the reflex — «путь наименьшего сопротивления» for
+                        # PACE: the UP candidate raced clean (narrower cone, dearer fog, movers at
+                        # the earlier arrival), so the medium itself licenses speeding up. A pace
+                        # RATCHET builds while the flow holds and vanishes at the first shed —
+                        # without it the field only ever braked and a cold substrate crawled a
+                        # free straight (Igor: «сама физика должна давать меньше»).
+                        _pf = float(getattr(self, "_pace_floor", 0.0))
+                        if float(getattr(_fld3, "v_open", 0.0) or 0.0) > \
+                                float(getattr(_fld3, "_sf", 1.0) or 1.0) * 1.05:
+                            _pf = min(0.6, _pf + 0.08 * _rel)
+                        else:
+                            _pf = 0.0
+                        self._pace_floor = _pf
+                        throttle = float(max(throttle, _pf))
+                    elif _shed3 < 0.999:
+                        self._pace_floor = 0.0
                         throttle = float(min(throttle, 0.3 - 1.3 * _shed3))
                         steer = float(_np.clip(steer + 0.45 * float(_fld3.side) * _shed3, -1.0, 1.0))
-                    elif _shed3 >= 0.999:
+                    else:
                         # BLOCKED. A full stop is for a true dead-end only. The way out is the
                         # field's OWN descent: the medium is top-down and the shadow BEHIND a mass
                         # is UNKNOWN — fog at a cost, not a wall — so the trajectory already
                         # threads «за зданием» (the separate BEV rescue pass dissolved into the
                         # medium, 2026-07-04). Fallback: the lane counterfactual (side).
+                        self._pace_floor = 0.0
                         _esc = 0.0
                         try:
                             _esc = float(_fld3.escape_dir())
