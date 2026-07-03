@@ -147,6 +147,7 @@ class AffordanceField:
         self._t_row = None         # row nearness profile — inverse projection for to_image()
         self._law = ("recip", 1.0, 1.0)
         self._fw = 0
+        self._mem = None           # short-term spatial permanence: (cells 0/1 verge/2 occ/3 road, age)
 
     # ── sensor adapter ───────────────────────────────────────────────────────
     @staticmethod
@@ -167,12 +168,13 @@ class AffordanceField:
 
     # ── build ────────────────────────────────────────────────────────────────
     def build(self, depth, movers=(), speed_frac=1.0, candidates=(1.0, 0.55, 0.2), semantic=None,
-              nav=0.0, law=("recip", 1.0, 1.0)):
+              nav=0.0, law=("recip", 1.0, 1.0), ego_dx_px=0.0, dt_s=0.18):
         """depth: retina-size nearness map. movers: [(col_px, t_own, rad_px, vx_px_s, vt_s)] —
         image-tracked blobs with their OWN nearness and its rate (the projection turns both into
         world velocities; my own approach is subtracted via the declared design pace, so a static
         mass comes out ~still). speed_frac: my pace sense ∈ (0..1] of design. law: the sensor's
-        (kind, scale, v_design_u_s) contract."""
+        (kind, scale, v_design_u_s) contract. ego_dx_px/dt_s: my own image shift and the interval —
+        they re-warp the held short-term memory (reuse ONE instance across ticks to keep it)."""
         self._law = law
         v_design = float(law[2]) if len(law) > 2 else 1.0
         y0, lower, excess, gate, med = ground_domain(depth)
@@ -249,6 +251,35 @@ class AffordanceField:
                 if pd_.any():
                     ped_bev[izm[pd_], ix[pd_]] = True
                     state[izm[pd_], ix[pd_]] = 2
+        # ── SHORT-TERM SPATIAL PERMANENCE — «память красит туман», первая честная доля (Igor):
+        # the road seen a moment ago stays KNOWN while a building occludes it NOW (the corner
+        # case). The buffer lives in the ego frame, re-warped by MY OWN motion each build
+        # (forward shift + small-angle yaw shear from my own image drift) and decays in ~2.5s —
+        # object permanence for the MEDIUM, not a map (lap-scale allocentric memory is a
+        # different organ: needs loop closure, waits). Fused BEFORE the goal, so a remembered
+        # road at the border is an honest frontier: «я видел — дорога там продолжается».
+        obs = state.astype(np.uint8).copy()
+        obs[road & (state == 1)] = 3                         # 0 unk · 1 verge · 2 occ · 3 road
+        v_ego = max(0.05, float(speed_frac)) * (float(law[2]) if len(law) > 2 else 1.0)
+        if self._mem is not None and self._mem[0].shape == obs.shape:
+            m_s, m_a = self._mem
+            zz_i, xx_i = np.mgrid[0:NZ, 0:NX]
+            ds_c = v_ego * float(dt_s) / _CZ                 # cells I advanced since the last build
+            yaw = -float(ego_dx_px) / max(fw, 1)             # my own turn, small-angle per tick
+            src_z = zz_i + ds_c
+            src_x = xx_i + yaw * (zz_i + 0.5) * (_CZ / _CX)
+            from scipy.ndimage import map_coordinates as _mco
+            w_s = _mco(m_s, [src_z, src_x], order=0, mode="constant", cval=0)
+            w_a = _mco(m_a, [src_z, src_x], order=0, mode="constant", cval=99.0) + float(dt_s)
+            take = (obs == 0) & (w_s > 0) & (w_a < 2.5)
+            if take.any():
+                state = state.copy()
+                state[take] = np.where(w_s[take] == 3, 1, w_s[take]).astype(np.uint8)
+                road = road | (take & (w_s == 3))
+            self._mem = (np.where(obs > 0, obs, np.where(take, w_s, 0)).astype(np.uint8),
+                         np.where(obs > 0, 0.0, np.where(take, w_a, 99.0)).astype(np.float32))
+        else:
+            self._mem = (obs, np.zeros((NZ, NX), np.float32))
         self.state = state
         self.road = road
         self._pix = (np.where(mass, izm, izg[:, None] * np.ones((1, fw), int)).astype(int), ix, inx)

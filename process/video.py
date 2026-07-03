@@ -703,9 +703,16 @@ class VideoStream:
                 # the sensor's declared nearness law (rectification-grade): the sim world hands its
                 # own; the disparity path is the pinhole family with an uncalibrated scale for now
                 law = getattr(self, "_depth_law", None) or ("recip", 1.0, 1.0)
-                self._last_field = AffordanceField().build(self._depth_map, movers=movers,
-                                                           speed_frac=spd, semantic=semantic,
-                                                           nav=float(nav), law=law)
+                # ONE field instance across ticks — it carries the short-term spatial memory
+                # (пере-варпится моим же движением; свежий stream = свежая память)
+                fobj = getattr(self, "_field_obj", None)
+                if fobj is None:
+                    fobj = self._field_obj = AffordanceField()
+                self._last_field = fobj.build(self._depth_map, movers=movers,
+                                              speed_frac=spd, semantic=semantic,
+                                              nav=float(nav), law=law,
+                                              ego_dx_px=float(dx),
+                                              dt_s=float(rel_thick) * 0.18)
                 # PRESSURE → CHEM (Igor: «машина смещается — я чувствую, как ДАВИТ; стена рядом
                 # давит») — the medium's resistance against its own free pace is FELT, peripersonal
                 # space. An outlier squeeze over the field's OWN recent history jolts NE/ACh (the
@@ -727,6 +734,7 @@ class VideoStream:
         else:
             self._last_field = None
             self._prev_field_blobs = []
+            self._field_obj = None
         # OBJECT — segment the moving thing (temporal-activity over the compensated window) and TRACK
         # it as a riding attractor: a tracked object continues as ITSELF through any turn (continuity,
         # not class-recognition), a genuinely NEW object entering the scene is salient → orienting NE.
