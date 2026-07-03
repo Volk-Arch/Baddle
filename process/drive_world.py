@@ -337,16 +337,23 @@ class DriveWorld:
         for y in range(hor, H):
             t = (y - hor) / max(1, H - hor)
             c, half = cx(t), hw(t)
-            # rumble strips (alternating) on both verges — phase runs with s → forward optical flow
-            rum = int(t * t * 9 + self.s * 1.5) % 2
+            # rumble strips (alternating) on both verges — phase runs with s (same flow direction as
+            # the grain: the pattern comes TOWARD the viewer)
+            rum = int(t * t * 9 - self.s * 1.5) % 2
             edge = _RUM_A if rum else _RUM_B
             lo = half * 0.12 + 1.5
             row_fill(y, c - half - lo, c - half, edge)
             row_fill(y, c + half, c + half + lo, edge)
-            # centre — DOUBLE SOLID yellow
+            # centre — DOUBLE SOLID yellow, with WORN paint: brightness modulated by the same
+            # world-anchored grain. Semantically still сплошная; perceptually the line now CARRIES
+            # longitudinal flow — sterile constant paint was a strong STATIC edge that pinned the
+            # phase-correlation at dy=0 and starved the pace sense (real paint is never sterile).
+            wear = 0.82 + 0.5 * float(self._tex[int(t * t * 140.0 - self.s * 22.0) % _TEX_TILE,
+                                                 int(abs(c) * 0.37) % _TEX_TILE])
+            yel = tuple(float(np.clip(ch_ * wear, 0, 255)) for ch_ in _YELLOW)
             cw = max(0.8, half * 0.045); gap = half * 0.06 + 1.0
-            row_fill(y, c - gap - cw, c - gap, _YELLOW)
-            row_fill(y, c + gap, c + gap + cw, _YELLOW)
+            row_fill(y, c - gap - cw, c - gap, yel)
+            row_fill(y, c + gap, c + gap + cw, yel)
 
         def disc(cx_, cy_, r, color, d=None):
             x0, x1 = int(max(0, cx_ - r - 1)), int(min(W, cx_ + r + 2))
