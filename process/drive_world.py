@@ -64,6 +64,12 @@ _POLE = (56, 58, 64); _HOUSING = (24, 26, 32)                # traffic-light gan
 _RED_DIM = (86, 34, 34); _GREEN_DIM = (30, 70, 38)           # the inactive lamp, visibly off
 _DEPTH_SCALE = 16.0    # nearness at the bumper row — the disparity-px family the real camera's
 #                        block-matching also lands in, so depth consumers stay source-agnostic
+_VIEW_FRAC = 0.15      # visible range as a lap fraction — THE world's one nearness law. Hazards used
+#                        to carry their own scales (oncoming /1.15, crosser /1.3, ped /1.1, light
+#                        /1.3): each POPPED into existence a second before contact and its depth
+#                        disagreed with the ground/prop law by up to ~12× at the same world distance —
+#                        an impossible world no top-down field can represent (BEV probe 2026-07-04
+#                        caught it). One law: t = 1 − dist/(­_VIEW_FRAC·TRACK_LEN) for EVERYTHING.
 _TEX_TILE = 192        # procedural noise tile (seeded once) — sampled with WORLD-anchored coords, so
 #                        surface grain streams with motion (real optical flow) and shifts with eye
 #                        parallax (real stereo cues: this is what block-matching matches)
@@ -319,6 +325,7 @@ class DriveWorld:
         cx = lambda t: car_bx + bend * (1 - t) * (1 - t) - eshift * t
         hw = lambda t: (W * 0.012) + (W * 0.46 - W * 0.012) * t
         van_x = cx(0.0)
+        vu = _VIEW_FRAC * TRACK_LEN                     # the ONE nearness law: t = 1 − dist/vu
 
         # ground + road slab, fully vectorised, textured in ROAD coordinates: longitudinal streams
         # with s (compressed toward the horizon like the markings), lateral sticks to the road centre
@@ -385,7 +392,7 @@ class DriveWorld:
         # feed looming/flow at the verges, and stand as textured verticals — prime stereo anchors.
         # Painted far→near so closer props occlude; genuine depth content (d = their closeness).
         f_now = (self.s / TRACK_LEN) % 1.0
-        VIEW = 0.15                                     # how far ahead (lap fraction) props are visible
+        VIEW = _VIEW_FRAC                               # how far ahead (lap fraction) props are visible
         seen = []
         for pf, side, size in self._props:
             df = (pf - f_now) % 1.0
@@ -420,8 +427,8 @@ class DriveWorld:
         # в небе»): pole at the verge + arm + dark housing, red on top / green below, the inactive
         # lamp visibly off. Still hangs above the corridor — depth pops it, no path-block; braking
         # for red stays LEARNED. The pole is a textured vertical: a prime stereo anchor.
-        if self.light_dist < 1.3:
-            t = max(0.0, 1 - self.light_dist / 1.3)
+        if self.light_dist < vu:
+            t = max(0.0, 1 - self.light_dist / vu)
             ld = _DEPTH_SCALE * t
             lamp_r = max(1.6, (W * 0.01 + W * 0.055 * t * t) * 0.72)
             lx = van_x + (W * 0.5 - van_x) * t
@@ -456,8 +463,8 @@ class DriveWorld:
                         sem[yy2, :] = 2                      # ширину (стоп не объезжают по газону)
 
         # oncoming car — grows on the left lane (looming); body + dark-red cabin + windscreen + lights
-        if self.oncoming_dist < 1.15:
-            t = max(0.0, 1 - self.oncoming_dist / 1.15)
+        if self.oncoming_dist < vu:
+            t = max(0.0, 1 - self.oncoming_dist / vu)
             od = _DEPTH_SCALE * t
             ox = cx(t) - hw(t) * 0.5
             oy = hor + (H - hor) * t
@@ -482,8 +489,8 @@ class DriveWorld:
         # CROSSING car — a teal car pulling across my path at the intersection ahead (distinct from the
         # dark-red oncoming). Shown only when present; it drifts from its side toward my lane as I approach
         # (lateral ∝ remaining distance), reading as «a car cutting across in front». Brake or T-bone it.
-        if self.cross_present and self.cross_dist < 1.3:
-            t = max(0.0, 1 - self.cross_dist / 1.3)
+        if self.cross_present and self.cross_dist < vu:
+            t = max(0.0, 1 - self.cross_dist / vu)
             cd = _DEPTH_SCALE * t
             lane = self.cross_side * (0.15 + 0.5 * (self.cross_dist / 1.3))   # far→offset, near→toward centre
             ccx = cx(t) + lane * hw(t) * 1.3
@@ -498,8 +505,8 @@ class DriveWorld:
 
         # PEDESTRIAN — a small upright figure (head + body) on the road, present-or-not, stepping toward my
         # lane as I near. Brake and they cross; barrel in and you hit them.
-        if self.ped_present and self.ped_dist < 1.1:
-            t = max(0.0, 1 - self.ped_dist / 1.1)
+        if self.ped_present and self.ped_dist < vu:
+            t = max(0.0, 1 - self.ped_dist / vu)
             pd = _DEPTH_SCALE * t
             lane = self.ped_side * (0.1 + 0.45 * (self.ped_dist / 1.1))
             pcx = cx(t) + lane * hw(t) * 1.2
