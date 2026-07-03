@@ -287,16 +287,11 @@ def run_autonomic(rt: "Runtime") -> None:
             _consolidate_pending_cochlear(rt, limit=3)
         except Exception:
             pass
-        # REM-replay from ГРАБЛИ-снапшоты — field-informed rollout. (The log-trend forms were
-        # probe-NEG ×2 the same day: inline flood / rest-time redundancy — the log's own trend is
-        # already consumed inline. The FIELD rebuilt from the stored crash scene carries what the
-        # log doesn't.) Once a minute, ≤3 stamps — a trickle against the 8000-deque.
-        try:
-            if _time.time() - float(getattr(rt, "_last_rem_replay", 0.0)) > 60.0:
-                rt._last_rem_replay = _time.time()
-                rt._rem_replay_grabli(max_stamps=3)
-        except Exception:
-            pass
+        # (Drive rollout-through-stamps died here THREE times — 2026-07-03/04: inline field-map,
+        # rest log-trend, rest field-informed; the seeded A/B was decisive (OFF 51→19, ON 51→37 —
+        # seven stamps halved lived learning). Fake outcomes in the lived log are the wrong
+        # interface for imagination; a future form would bias EXPLORATION (OU foray direction),
+        # not outcomes. См. memory drive-chain.)
     try:
         llm_ok = rt._llm_active() and not rt._llm_busy()
     except Exception:
