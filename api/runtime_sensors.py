@@ -763,10 +763,10 @@ class SensorsMixin:
                         _pf = float(getattr(self, "_pace_floor", 0.0))
                         if float(getattr(_fld3, "v_open", 0.0) or 0.0) > \
                                 float(getattr(_fld3, "_sf", 1.0) or 1.0) * 1.05:
-                            _pf = min(0.6, _pf + 0.08 * _rel)
-                        else:
-                            _pf = 0.0
-                        self._pace_floor = _pf
+                            _pf = min(1.0, _pf + 0.08 * _rel)   # bound = the actuator; the medium's
+                        else:                                   # own license IS the ceiling (the UP
+                            _pf = 0.0                           # race re-verifies every thick tick,
+                        self._pace_floor = _pf                  # the first shed kills the floor)
                         throttle = float(max(throttle, _pf))
                     elif _shed3 < 0.999:
                         self._pace_floor = 0.0
