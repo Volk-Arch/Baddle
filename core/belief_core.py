@@ -50,12 +50,22 @@ class BeliefCore:
     def _project(self, embedding) -> np.ndarray:
         """Fixed random projection embedding → N phases ∈ [0,2π). Unit-norm input so R@e ~ N(0,1) and
         tanh spans the range (probe belief_core_probe: under-scaled input collapses all concepts to π).
-        R is seed-deterministic — survives a restart without being saved."""
-        e = np.asarray(embedding, dtype=float)
+        R is seed-deterministic — survives a restart without being saved.
+
+        float32 + a one-slot memo: with the ~12k-d foveal features the float64 matmul read ~25MB
+        per call (9ms on the profile) and the SAME vector projects twice per thick tick
+        (recognition → plant). Same seed stream, precision far under any attractor basin."""
+        e = np.asarray(embedding, dtype=np.float32)
         e = e / (np.linalg.norm(e) + 1e-9)
         if self._R is None or self._R.shape[1] != e.shape[0]:
-            self._R = np.random.default_rng(self._seed + 1).standard_normal((self.n, e.shape[0]))
-        return (np.tanh(self._R @ e) + 1.0) * np.pi
+            self._R = (np.random.default_rng(self._seed + 1)
+                       .standard_normal((self.n, e.shape[0])).astype(np.float32))
+        key = e.tobytes()
+        if getattr(self, "_proj_key", None) == key:
+            return self._proj_val.copy()
+        out = ((np.tanh(self._R @ e) + 1.0) * np.pi).astype(float)
+        self._proj_key, self._proj_val = key, out
+        return out.copy()
 
     def plant_belief(self, key: str, embedding) -> None:
         """Plant a concept (graph node) as an attractor, from its semantic embedding."""
