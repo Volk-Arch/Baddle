@@ -543,6 +543,9 @@ class SensorsMixin:
         if thin:                          # FAST-THIN steering tick: no UI payload (hierarchy/masks/thumbs/
             self._motor_emit(trace, dt)   # mosaic are thick views) — straight to the wheel and out.
             return trace
+        if parvo:                         # parvo publishes HELD perception state and leaves: no UI
+            return trace                  # payload (that feeds the browser-camera HTTP path; FreeRun
+            #                               drops the trace) and no motor — the wheel is thin's organ
         try:
             trace["hierarchy"] = vs.hierarchy()
         except Exception:
@@ -614,9 +617,7 @@ class SensorsMixin:
                 trace["scene_recall"] = self._scene_mosaic_cache
             except Exception:
                 pass
-        if not parvo:            # the wheel is a fast-path organ: a parallel parvo tick publishes held
-            #                      perception and leaves the OU/policy/action-log state to thin ticks
-            self._motor_emit(trace, dt)
+        self._motor_emit(trace, dt)
         return trace
 
     def _motor_emit(self, trace, dt) -> None:

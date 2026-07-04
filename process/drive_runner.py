@@ -135,6 +135,56 @@ def _pov_jpeg(rt, frame, retina_h: int, scale: int = 1, quality: int = 72) -> "b
         return None
 
 
+def _serialize_overlay(rt, ring) -> None:
+    """Publish the held field's viewer trace into the ring's overlay block (server → host): the
+    full-retina φ surface, the descent, raced-future ghosts, BEV cells and decision ghosts. The
+    HOST paints these on every world frame — the server pays serialization (~1-2ms at the parvo
+    cadence), not per-frame PIL."""
+    import numpy as np
+    vs = getattr(rt, "_video_stream", None)
+    fld = getattr(vs, "_last_field", None) if vs is not None else None
+    if fld is None or getattr(fld, "phi", None) is None:
+        return
+    try:
+        from process.affordance_field import NX, NZ, X_MAX, Z_MAX
+        h, w = ring.h, ring.w
+        phi_full = np.full((h, w), -1.0, np.float32)
+        phi_px, okm = fld.phi_image()
+        if phi_px is not None:
+            y0 = int(fld.y0)
+            band = np.where(okm, phi_px, -1.0).astype(np.float32)
+            phi_full[y0:y0 + band.shape[0]] = band
+        traj = [(float(y), float(x)) for (y, x) in fld.to_image(fld.trajectory())]
+        ghosts = [(float(gy), float(gx), float(rr)) for (gy, gx, rr) in fld.mover_ghosts()]
+        st_g, road_g = fld.state, getattr(fld, "road", None)
+        bev = None
+        if st_g is not None:
+            cell = np.zeros((NZ, NX, 3), np.uint8); cell[:] = (44, 44, 56)
+            cell[st_g == 1] = (38, 52, 42)
+            if road_g is not None:
+                cell[(st_g == 1) & road_g] = (32, 74, 46)
+            cell[st_g == 2] = (186, 58, 48)
+            bev = cell
+        lanes = [pth for _off, pth in fld.lane_paths()][:2]
+        lane1 = [(float(z), float(x)) for z, x in lanes[0]] if len(lanes) > 0 else []
+        lane2 = [(float(z), float(x)) for z, x in lanes[1]] if len(lanes) > 1 else []
+        btraj = [(float(z), float(x)) for z, x in fld.trajectory()]
+        czu, cxu = Z_MAX / NZ, 2 * X_MAX / NX
+        movs = []
+        for (z0, x0, rad_hw, vz, vx) in fld.movers:
+            zb = z0 / czu; xb = (x0 + X_MAX) / cxu
+            if not (0 <= zb < NZ and 0 <= xb < NX):
+                continue
+            tl = float(np.clip(fld.phi[int(zb), int(xb)], 0.0, 6.0))
+            gzb = (z0 + vz * tl) / czu; gxb = (x0 + vx * tl + X_MAX) / cxu
+            rr2 = max(3.0, (rad_hw / cxu) * 2 * (1.0 + 0.3 * tl))   # inset px at the host's cs=2
+            movs.append((zb, xb, gzb, gxb, rr2))
+        ring.write_overlay(traj=traj, ghosts=ghosts, bev_cells=bev, bev_traj=btraj,
+                           lane1=lane1, lane2=lane2, movers=movs, phi_full=phi_full)
+    except Exception:
+        pass
+
+
 def _pov_sidecar(run) -> None:
     """POV encoder SIDECAR thread: the overlay+JPEG cost 10ms typ/44ms p95 — inline in a drive loop
     it skipped beats whenever someone watched. Paces itself while the frame.jpg route shows interest;
@@ -362,7 +412,8 @@ class FreeRun(_RunBase):
         self.thread.start()
         self._parvo_thread = threading.Thread(target=self._parvo_loop, name="baddle-parvo", daemon=True)
         self._parvo_thread.start()
-        threading.Thread(target=_pov_sidecar, args=(self,), name="baddle-drive-pov", daemon=True).start()
+        # no POV sidecar here: the HOST paints the waves and encodes at the world's fps — the
+        # frame.jpg route serves ready bytes straight from the ring (viewer at ~30fps, zero server PIL)
 
     def stop(self, join_timeout: float = 3.0) -> None:
         self.stop_event.set()
@@ -433,6 +484,9 @@ class FreeRun(_RunBase):
                 steer = float(m.get("steer", 0.0)); throttle = float(m.get("throttle", 0.0))
                 self.ring.write_motor(steer, throttle)   # ZOH — the world holds it until the next one
                 self.motor = {"steer": steer, "throttle": throttle}
+                fov = getattr(getattr(self.rt, "_video_stream", None), "_last_fovea", None)
+                if fov:                                  # the thin-owned gaze rides to the host painter
+                    self.ring.write_fovea(fov["cx"], fov["cy"], fov["r"])
                 self.last_frame = slot["frame_hi"]
                 self._last_meta = slot["meta"]
                 self._frame_seq += 1
@@ -487,6 +541,8 @@ class FreeRun(_RunBase):
                     semantic=sem, nav=float(slot["meta"][S_NAV]),
                     depth_law=self.ring.depth_law(),
                     skip_recall=True, dt=dt, thin=False, parvo=True)
+                if self.ring.view_wanted():              # someone watches → ship the fresh field trace
+                    _serialize_overlay(self.rt, self.ring)
                 proc = time.perf_counter() - t_tick
                 self.proc_thick_ema = (proc if self.proc_thick_ema is None
                                        else self.proc_thick_ema * 0.8 + proc * 0.2)
@@ -530,6 +586,7 @@ class FreeRun(_RunBase):
         proc = self.proc_ema or 0.0
         vs = getattr(self.rt, "_video_stream", None)
         tk = getattr(vs, "_tracker", None) if vs is not None else None
+        from process.drive_host import H_JPEG_FPS
         out.update({
             "mode": "free_run",
             "wall_hz": round(1.0 / max(proc, self.thin_dt), 2) if proc else 0.0,
@@ -538,6 +595,7 @@ class FreeRun(_RunBase):
             "thin_gap_max_ms": round(self._thin_gap_max * 1000, 1),
             "eyes": self.eyes,
             "world_fps": round(self.world_fps, 1),
+            "viewer_fps": round(float(self.ring.header[H_JPEG_FPS]), 1) if self.ring.header is not None else 0.0,
             "n_objects": (tk.n_objects if tk is not None else 0),   # recognition health at a glance
         })
         meta = getattr(self, "_last_meta", None)

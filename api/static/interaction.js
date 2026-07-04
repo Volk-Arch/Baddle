@@ -571,9 +571,9 @@ async function startServerDrive(opts) {
             if (old && old.startsWith('blob:')) URL.revokeObjectURL(old);
           }
         } catch (e) { /* keep trying */ }
-        await new Promise((res) => setTimeout(res, 100));   // ~10fps: the world renders in its OWN process now
-        //                                                     (free-run), so the fetch only costs the sampler a
-        //                                                     little GIL — match the sidecar's encode pace
+        await new Promise((res) => setTimeout(res, 33));    // ~30fps: the HOST paints waves + encodes on its own
+        //                                                     cores; the route hands ready bytes from shm, so a
+        //                                                     fetch costs the server microseconds, not PIL time
       }
       if (strm.src && strm.src.startsWith('blob:')) { URL.revokeObjectURL(strm.src); strm.src = ''; }
     })();

@@ -43,14 +43,29 @@ H_MAGIC = 0; H_W = 1; H_H = 2; H_S = 3; H_K = 4; H_EYES = 5; H_RIGHT_EVERY = 6
 H_FPS_TARGET = 7; H_WRITE_IDX = 8; H_FRAME_CTR = 9; H_FPS_EMA = 10
 H_READY = 11; H_ERROR = 12
 H_DL_SCALE = 13; H_DL_V = 14; H_DL_HWA = 15; H_DL_HWB = 16
+H_JPEG_FPS = 17
 _HEADER_N = 24
 _MAGIC = 47821.0  # 0xBADD
 
 # ── ctrl cells ───────────────────────────────────────────────────────────────
 C_SEQ = 0; C_STEER = 1; C_THROTTLE = 2; C_STOP = 3; C_HEARTBEAT = 4
-_CTRL_N = 8
+C_FOVEA_CX = 5; C_FOVEA_CY = 6; C_FOVEA_R = 7      # thin-owned gaze, ~16Hz (3 plain f64 — a torn
+C_VIEW_WANTED = 8                                   # read is half a pixel, invisible)
+_CTRL_N = 16
 
 _HITS_CAP = 64
+
+# ── viewer overlay (server → host) + ready JPEG (host → server) ─────────────
+# The waves drawn on what the world sees, at the WORLD's fps: the parvo tick serializes the held
+# field's trace (isochrone surface, descent, ghosts, BEV cells) into the overlay block; the host's
+# encode thread paints it on every fresh frame and publishes ready JPEG bytes — the viewer chain
+# costs the server zero PIL under its GIL.
+_OV_TRAJ_CAP = 64; _OV_GHOST_CAP = 8; _OV_LANE_CAP = 64; _OV_MOV_CAP = 8
+_OV_BEV_CAP = 64 * 128 * 3          # BEV cell RGB buffer (current grid 32×64 — headroom ×4)
+_JPEG_CAP = 192 * 1024              # 288×512 q72 lands at ~20-40KB
+OV_NZ = 0; OV_NX = 1; OV_N_TRAJ = 2; OV_N_GHOST = 3; OV_N_BEV_TRAJ = 4
+OV_N_LANE1 = 5; OV_N_LANE2 = 6; OV_N_MOV = 7
+_OV_META_N = 12
 
 # ── slot meta cells ──────────────────────────────────────────────────────────
 S_SEQ = 0; S_SIM_TIME = 1; S_NAV = 2; S_OFFROAD = 3; S_SPEED = 4; S_WHEEL = 5
@@ -95,6 +110,24 @@ class DriveRing:
         self._ro_tail = ro; ro += 8
         self._right_bytes = _al(ro)
         off += (self._right_bytes * 2) if eyes else 0
+        # overlay block (server → host): seq + meta + polylines + BEV cells + full-retina φ + tail
+        self._o_ov = off
+        vo = _al((1 + _OV_META_N) * 8)
+        self._vo_traj = vo; vo += _al(_OV_TRAJ_CAP * 2 * 8)
+        self._vo_ghost = vo; vo += _al(_OV_GHOST_CAP * 3 * 8)
+        self._vo_bev = vo; vo += _al(_OV_BEV_CAP)
+        self._vo_btraj = vo; vo += _al(_OV_LANE_CAP * 2 * 8)
+        self._vo_lane1 = vo; vo += _al(_OV_LANE_CAP * 2 * 8)
+        self._vo_lane2 = vo; vo += _al(_OV_LANE_CAP * 2 * 8)
+        self._vo_mov = vo; vo += _al(_OV_MOV_CAP * 5 * 8)
+        self._vo_phi = vo; vo += _al(h * w * 4)
+        self._vo_tail = vo; vo += 8
+        self._ov_bytes = _al(vo)
+        off += self._ov_bytes
+        # JPEG double buffer (host → server): 2 × [seq, len, bytes]
+        self._o_jpg = off
+        self._jpg_slot_bytes = _al(2 * 8 + _JPEG_CAP)
+        off += self._jpg_slot_bytes * 2
         self.total_bytes = off
         if shm is not None:
             self._attach()
@@ -130,11 +163,32 @@ class DriveRing:
                     "sem": np.frombuffer(buf, np.uint8, h * w, offset=b + self._ro_sem).reshape(h, w),
                     "tail": f8(b + self._ro_tail, 1),
                 })
+        b = self._o_ov
+        self._ov = {
+            "seq": f8(b, 1), "meta": f8(b + 8, _OV_META_N),
+            "traj": f8(b + self._vo_traj, _OV_TRAJ_CAP * 2),
+            "ghost": f8(b + self._vo_ghost, _OV_GHOST_CAP * 3),
+            "bev": np.frombuffer(buf, np.uint8, _OV_BEV_CAP, offset=b + self._vo_bev),
+            "btraj": f8(b + self._vo_btraj, _OV_LANE_CAP * 2),
+            "lane1": f8(b + self._vo_lane1, _OV_LANE_CAP * 2),
+            "lane2": f8(b + self._vo_lane2, _OV_LANE_CAP * 2),
+            "mov": f8(b + self._vo_mov, _OV_MOV_CAP * 5),
+            "phi": np.frombuffer(buf, np.float32, h * w, offset=b + self._vo_phi).reshape(h, w),
+            "tail": f8(b + self._vo_tail, 1),
+        }
+        self._jpgs = []
+        for i in range(2):
+            b = self._o_jpg + i * self._jpg_slot_bytes
+            self._jpgs.append({
+                "hdr": f8(b, 2),   # [seq, len]
+                "buf": np.frombuffer(buf, np.uint8, _JPEG_CAP, offset=b + 16),
+            })
 
     def close(self) -> None:
         """Release every numpy view so SharedMemory.close() can unmap (exported-pointer guard)."""
         self.header = self.ctrl = self.hits = None
         self._slots = []; self._rights = []
+        self._ov = None; self._jpgs = []
 
     # ── host side ────────────────────────────────────────────────────────────
     def init_header(self, fps: float, right_every: int, depth_law: tuple) -> None:
@@ -248,6 +302,97 @@ class DriveRing:
     def request_stop(self) -> None:
         self.ctrl[C_STOP] = 1.0
 
+    def write_fovea(self, cx: float, cy: float, r: float) -> None:
+        c = self.ctrl
+        c[C_FOVEA_CX] = float(cx); c[C_FOVEA_CY] = float(cy); c[C_FOVEA_R] = float(r)
+
+    def set_view_wanted(self) -> None:
+        import time
+        self.ctrl[C_VIEW_WANTED] = time.time()
+
+    def write_overlay(self, traj=None, ghosts=None, bev_cells=None, bev_traj=None,
+                      lane1=None, lane2=None, movers=None, phi_full=None) -> None:
+        """Serialize the held field's viewer trace (server → host). Arrays are lists of tuples in
+        RETINA/BEV coordinates; phi_full is the full-retina float32 φ (<0 = no data, ≥1e6 = blocked)."""
+        ov = self._ov
+        ov["seq"][0] = 0.0
+        m = ov["meta"]; m[:] = 0.0
+
+        def _fill(view, rows, cap, width):
+            n = min(len(rows), cap)
+            for i in range(n):
+                view[i * width:(i + 1) * width] = [float(v) for v in rows[i][:width]]
+            return float(n)
+        m[OV_N_TRAJ] = _fill(ov["traj"], traj or [], _OV_TRAJ_CAP, 2)
+        m[OV_N_GHOST] = _fill(ov["ghost"], ghosts or [], _OV_GHOST_CAP, 3)
+        m[OV_N_BEV_TRAJ] = _fill(ov["btraj"], bev_traj or [], _OV_LANE_CAP, 2)
+        m[OV_N_LANE1] = _fill(ov["lane1"], lane1 or [], _OV_LANE_CAP, 2)
+        m[OV_N_LANE2] = _fill(ov["lane2"], lane2 or [], _OV_LANE_CAP, 2)
+        m[OV_N_MOV] = _fill(ov["mov"], movers or [], _OV_MOV_CAP, 5)
+        if bev_cells is not None:
+            nz, nx = bev_cells.shape[:2]
+            m[OV_NZ] = nz; m[OV_NX] = nx
+            ov["bev"][:nz * nx * 3] = np.asarray(bev_cells, np.uint8).reshape(-1)
+        if phi_full is not None:
+            ov["phi"][:] = phi_full
+        else:
+            ov["phi"][:] = -1.0
+        seq = float(ov["tail"][0]) + 1.0
+        ov["tail"][0] = seq; ov["seq"][0] = seq
+
+    # ── host side (viewer) ───────────────────────────────────────────────────
+    def view_wanted(self, within_s: float = 2.0) -> bool:
+        import time
+        return (time.time() - float(self.ctrl[C_VIEW_WANTED])) < within_s
+
+    def read_fovea(self) -> "tuple[float, float, float]":
+        c = self.ctrl
+        return float(c[C_FOVEA_CX]), float(c[C_FOVEA_CY]), float(c[C_FOVEA_R])
+
+    def read_overlay(self) -> "dict | None":
+        ov = self._ov
+        for _ in range(3):
+            seq = float(ov["seq"][0])
+            if seq <= 0.0:
+                return None
+            m = ov["meta"].copy()
+            out = {
+                "seq": int(seq), "nz": int(m[OV_NZ]), "nx": int(m[OV_NX]),
+                "traj": ov["traj"][:int(m[OV_N_TRAJ]) * 2].reshape(-1, 2).copy(),
+                "ghost": ov["ghost"][:int(m[OV_N_GHOST]) * 3].reshape(-1, 3).copy(),
+                "btraj": ov["btraj"][:int(m[OV_N_BEV_TRAJ]) * 2].reshape(-1, 2).copy(),
+                "lane1": ov["lane1"][:int(m[OV_N_LANE1]) * 2].reshape(-1, 2).copy(),
+                "lane2": ov["lane2"][:int(m[OV_N_LANE2]) * 2].reshape(-1, 2).copy(),
+                "mov": ov["mov"][:int(m[OV_N_MOV]) * 5].reshape(-1, 5).copy(),
+                "phi": ov["phi"].copy(),
+            }
+            nz, nx = out["nz"], out["nx"]
+            if nz and nx:
+                out["bev"] = ov["bev"][:nz * nx * 3].reshape(nz, nx, 3).copy()
+            if float(ov["tail"][0]) == seq and float(ov["seq"][0]) == seq:
+                return out
+        return None
+
+    def write_jpeg(self, data: bytes) -> None:
+        if len(data) > _JPEG_CAP:
+            return
+        # write into the slot the reader is NOT on: the reader always takes the higher seq
+        seq = max(float(self._jpgs[0]["hdr"][0]), float(self._jpgs[1]["hdr"][0])) + 1.0
+        s = self._jpgs[int(seq) % 2]
+        s["hdr"][0] = 0.0
+        s["buf"][:len(data)] = np.frombuffer(data, np.uint8)
+        s["hdr"][1] = float(len(data))
+        s["hdr"][0] = seq
+
+    def read_jpeg(self) -> "bytes | None":
+        a, b = self._jpgs
+        s = a if float(a["hdr"][0]) >= float(b["hdr"][0]) else b
+        seq = float(s["hdr"][0]); n = int(s["hdr"][1])
+        if seq <= 0.0 or n <= 0:
+            return None
+        data = bytes(s["buf"][:n])
+        return data if float(s["hdr"][0]) == seq else None
+
     def telemetry(self, meta) -> dict:
         """The /state telemetry dict, decoded from slot meta — same keys as DriveWorld.telemetry()."""
         return {
@@ -261,6 +406,122 @@ class DriveRing:
             "lightDist": round(float(meta[S_LIGHT_DIST]), 2),
             "lightColor": _LIGHT_NAME.get(float(meta[S_LIGHT_COLOR]), "green"),
         }
+
+
+# ── the viewer painter (host side) ───────────────────────────────────────────
+
+def _draw_pov(frame_hi, retina_h: int, ov: "dict | None", fovea, quality: int = 72) -> bytes:
+    """Paint the substrate's waves on the world's fresh frame and encode — the same overlay the
+    server used to draw (isochrone fronts of the held field, the descent NOW, raced-future ghosts,
+    the BEV inset, the fovea ring), fed from the serialized overlay block instead of the live field
+    object. Runs on the HOST's cores at the world's fps; display-side only."""
+    import io
+    from PIL import Image, ImageDraw
+    arr = frame_hi
+    S = max(1, arr.shape[0] // int(retina_h))
+    if ov is not None:
+        phi = ov["phi"]
+        ok = phi >= 0.0
+        if ok.any():
+            arr = arr.astype(np.int16).copy()
+            p = np.where(ok & (phi < 1e6), phi, np.nan)
+            mx = np.nanmax(p)
+            if mx and mx > 0:
+                # isochrones — the wavefronts, spaced by an eighth of the field's own span
+                step = mx / 8.0
+                lines = (np.mod(p, step) < step * 0.12) & ~np.isnan(p)
+                ly, lx = np.where(lines)
+                for sy in range(S):
+                    for sx in range(S):
+                        arr[ly * S + sy, lx * S + sx, 1] = np.minimum(
+                            255, arr[ly * S + sy, lx * S + sx, 1] + 46)
+                dy2, dx2 = np.where(ok & (phi >= 1e6))     # blocked medium — a faint red veil
+                for sy in range(S):
+                    for sx in range(S):
+                        arr[dy2 * S + sy, dx2 * S + sx, 0] = np.minimum(
+                            255, arr[dy2 * S + sy, dx2 * S + sx, 0] + 40)
+            arr = np.clip(arr, 0, 255).astype(np.uint8)
+    img = Image.fromarray(arr)
+    d = ImageDraw.Draw(img)
+    if ov is not None:
+        tr = ov["traj"]
+        if len(tr) > 2:                                    # the descent NOW, on the POV
+            pts = [(x * S, y * S) for (y, x) in tr[::2]]
+            d.line(pts, fill=(120, 235, 160), width=max(2, S // 2))
+        for (gy, gx, rr) in ov["ghost"]:                   # each mover's raced FUTURE
+            gy *= S; gx *= S; rr *= S
+            d.ellipse([gx - rr, gy - rr, gx + rr, gy + rr], outline=(255, 180, 80), width=2)
+        nz, nx = ov.get("nz", 0), ov.get("nx", 0)
+        if nz and nx and ov.get("bev") is not None:        # BEV inset — the model itself, top-right
+            cs = 2
+            bx0, by0 = img.width - nx * cs - 10, 10
+            inset = Image.fromarray(ov["bev"][::-1], "RGB").resize((nx * cs, nz * cs), Image.NEAREST)
+            d.rectangle([bx0 - 2, by0 - 2, bx0 + nx * cs + 1, by0 + nz * cs + 1],
+                        outline=(90, 100, 112))
+            img.paste(inset, (bx0, by0))
+
+            def _bp(zb, xb):
+                return (bx0 + (xb + 0.5) * cs, by0 + (nz - 1 - zb + 0.5) * cs)
+            for lane in (ov["lane1"], ov["lane2"]):        # decision ghosts, dim
+                if len(lane) > 2:
+                    d.line([_bp(z, x) for z, x in lane], fill=(140, 144, 156), width=1)
+            bt = ov["btraj"]
+            if len(bt) > 2:                                # the descent NOW, bright
+                d.line([_bp(z, x) for z, x in bt], fill=(120, 235, 160), width=2)
+            for (zb, xb, gzb, gxb, rr2) in ov["mov"]:
+                p0 = _bp(zb, xb)                           # the mover NOW — dot
+                d.ellipse([p0[0] - 2, p0[1] - 2, p0[0] + 2, p0[1] + 2], fill=(255, 180, 80))
+                if 0 <= gzb < nz and 0 <= gxb < nx:        # its raced future — ring
+                    pg = _bp(gzb, gxb)
+                    d.ellipse([pg[0] - rr2, pg[1] - rr2, pg[0] + rr2, pg[1] + rr2],
+                              outline=(255, 180, 80), width=1)
+            e0 = _bp(1, nx // 2)                           # ego
+            d.ellipse([e0[0] - 2, e0[1] - 2, e0[0] + 2, e0[1] + 2], fill=(240, 244, 248))
+    cx, cy, r = fovea
+    if r > 0:                                              # the round high-acuity focus
+        cxp, cyp = cx * img.width, cy * img.height
+        rp = r * min(img.width, img.height)
+        d.ellipse([cxp - rp, cyp - rp, cxp + rp, cyp + rp], outline=(70, 224, 138), width=2)
+    buf = io.BytesIO()
+    img.save(buf, "JPEG", quality=quality)
+    return buf.getvalue()
+
+
+def _viewer_loop(ring: DriveRing, shared: dict, stop_evt) -> None:
+    """The host's encode thread: paint waves on every fresh frame while someone watches, publish
+    ready JPEG bytes into the shm double buffer. PIL releases the GIL through its C passes, so the
+    world loop next door barely feels it — and the SERVER pays nothing at all."""
+    import time
+    last_ctr = -1
+    last_ov_seq = -1.0
+    ov = None
+    fps_ema = None
+    while not stop_evt.is_set():
+        if not ring.view_wanted():
+            time.sleep(0.10)
+            continue
+        frame = shared.get("frame")
+        ctr = shared.get("ctr", -1)
+        if frame is None or ctr == last_ctr:
+            time.sleep(0.004)
+            continue
+        t0 = time.perf_counter()
+        try:
+            seq = float(ring._ov["seq"][0])
+            if seq > 0 and seq != last_ov_seq:
+                nv = ring.read_overlay()
+                if nv is not None:
+                    ov = nv
+                    last_ov_seq = float(nv["seq"])
+            ring.write_jpeg(_draw_pov(frame, ring.h, ov, ring.read_fovea()))
+            last_ctr = ctr
+        except Exception:
+            time.sleep(0.05)
+            continue
+        el = time.perf_counter() - t0
+        fps = 1.0 / max(el, 1.0 / 60.0)
+        fps_ema = fps if fps_ema is None else fps_ema * 0.9 + fps * 0.1
+        ring.header[H_JPEG_FPS] = fps_ema
 
 
 # ── the host process ─────────────────────────────────────────────────────────
@@ -297,6 +558,11 @@ def host_main(shm_name: str, cfg: dict) -> None:
         fps = float(cfg.get("fps", 30.0)); rdt = 1.0 / fps
         right_every = max(1, int(cfg.get("right_every", 6)))
         ring.init_header(fps, right_every, world.depth_law())
+        import threading
+        shared: dict = {}
+        stop_evt = threading.Event()
+        threading.Thread(target=_viewer_loop, args=(ring, shared, stop_evt),
+                         name="drive-host-viewer", daemon=True).start()
         ctr = 0
         fps_ema = None
         t_prev = time.perf_counter()
@@ -329,6 +595,8 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 ring.push_hit(kinds, spd)
             ring.publish(ctr, _meta_from(world, sim_time, world.nav_hint(), TRACK_LEN),
                          retina, world.depth, world.semantic, world.frame_hi)
+            shared["frame"] = world.frame_hi               # render() allocates fresh arrays — the
+            shared["ctr"] = ctr                            # viewer thread paints a stable object
             el_fps = 1.0 / max(el, 0.25 * rdt)
             fps_ema = el_fps if fps_ema is None else fps_ema * 0.9 + el_fps * 0.1
             ring.header[H_FPS_EMA] = fps_ema
@@ -343,6 +611,11 @@ def host_main(shm_name: str, cfg: dict) -> None:
             pass
         traceback.print_exc()
     finally:
+        try:
+            stop_evt.set()                                  # the viewer thread drops its views first
+            time.sleep(0.05)
+        except Exception:
+            pass
         ring.close()
         shm.close()
 

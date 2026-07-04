@@ -504,14 +504,23 @@ def api_sim_drive_stop():
 
 @bp.route("/api/sim/drive/frame.jpg")
 def api_sim_drive_frame():
-    """The latest POV as a single JPEG (fovea baked in). The UI chains these via <img>.onload for a
-    smooth ~15fps stream WITHOUT holding a worker thread — a long-lived MJPEG stream starves the Flask
-    dev server (SSE + pollers already use threads), so short one-shot requests are the right shape."""
+    """The latest POV as a single JPEG (waves + fovea baked in). The UI chains these via <img>.onload
+    for a smooth stream WITHOUT holding a worker thread — a long-lived MJPEG stream starves the Flask
+    dev server (SSE + pollers already use threads), so short one-shot requests are the right shape.
+    FreeRun: the HOST paints and encodes at the world's ~30fps — ready bytes straight from the shm
+    ring, zero PIL under the server's GIL. DriveRun (lockstep): the sidecar thread as before."""
     import time as _time
     rt = get_runtime()
     run = getattr(rt, "_drive_run", None)
     if run is None:
         return Response(b"", status=404)
+    ring = getattr(run, "ring", None)
+    if ring is not None:                                   # FreeRun — the host is the painter
+        ring.set_view_wanted()
+        jpg = ring.read_jpeg()
+        if jpg is None:
+            return Response(b"", status=404)               # first frames still cooking — JS retries
+        return Response(jpg, mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
     run._jpeg_wanted = _time.time()                       # ask the loop to keep pre-encoding (throttled there)
     jpg = run._last_jpeg                                   # ready bytes only — NO encode in the request path
     if jpg is None:                                        # (a thick vision tick would block it, starving the
