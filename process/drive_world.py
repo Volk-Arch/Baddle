@@ -147,9 +147,11 @@ class DriveWorld:
     def depth_law(self) -> tuple:
         """The GT depth channel's sensor contract for the field's projection — teacher-grade, like
         depth itself (a real rig knows the same from rectification + odometry): (kind, scale,
-        v_design). Nearness is LINEAR in distance over the visible range (arcade render law), and
-        the design pace is the full-throttle world rate (target speed × the s-integration gain)."""
-        return ("linear", _VIEW_FRAC * TRACK_LEN, (0.55 + 0.55) * 2.6)
+        v_design, road_hw_profile). Nearness is LINEAR in distance over the visible range (arcade
+        render law); design pace = full-throttle world rate (target speed × the s-gain); the road
+        half-width profile mirrors render()'s own hw lambda — the world DECLARES its lateral
+        ruler, the field must not hard-know renderer internals."""
+        return ("linear", _VIEW_FRAC * TRACK_LEN, (0.55 + 0.55) * 2.6, (0.012, 0.46 - 0.012))
 
     # ── track ────────────────────────────────────────────────────────────────
     def nav_hint(self, lookahead_u: float = 4.0) -> float:

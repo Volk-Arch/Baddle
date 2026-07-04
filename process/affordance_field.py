@@ -49,6 +49,9 @@ A_LAT = 1.0            # my lateral authority, hw/s — CONSTANT in speed (the s
 #                        the lateral step in TIME and draws the per-pace REACHABILITY CONE —
 #                        перегрузка is geometry, not a multiplier: at pace v a side exit beyond
 #                        |x| = A_LAT·z/v is not dearer, it is UNREACHABLE.
+BODY_HW = 0.35         # my half-width in road half-widths (a car fills ~0.7 of its lane). ONE
+#                        body constant, two duties: occupied dilates by it (configuration space)
+#                        and the reachability cone carries it as near-slack.
 
 
 def ground_domain(depth):
@@ -166,6 +169,14 @@ class AffordanceField:
             return 1.0 - z / scale
         return scale / (scale + np.maximum(z, 0.0))
 
+    def _hw_px(self, t):
+        """The road half-width in px at nearness t — the scene's LATERAL RULER. Its profile is
+        part of the source's declared contract (the sim world hands its own road law, exactly as
+        it hands the depth law; a real camera earns it from the learned road edge later) — the
+        field must not hard-know any renderer's internals."""
+        a, b = (self._law[3] if len(self._law) > 3 else (0.012, 0.448))
+        return np.maximum(6.0, self._fw * (a + b * t))
+
     # ── build ────────────────────────────────────────────────────────────────
     def build(self, depth, movers=(), speed_frac=1.0,
               semantic=None, nav=0.0, law=("recip", 1.0, 1.0), ego_dx_px=0.0, dt_s=0.18):
@@ -191,8 +202,8 @@ class AffordanceField:
         self._t_row = t_row
         mass = excess > gate
         cols = np.arange(fw)[None, :] - (fw - 1) / 2.0
-        hw_row = np.maximum(6.0, fw * (0.012 + 0.448 * t_row))[:, None]
-        hw_own = np.maximum(6.0, fw * (0.012 + 0.448 * t_px))
+        hw_row = self._hw_px(t_row)[:, None]
+        hw_own = self._hw_px(t_px)
         xs = cols / np.where(mass, hw_own, hw_row * np.ones_like(t_px))
         z_g = np.clip(self._z_of(t_row, law), 0.0, Z_MAX - 1e-6)
         z_m = np.clip(self._z_of(t_px, law), 0.0, Z_MAX - 1e-6)
@@ -305,7 +316,7 @@ class AffordanceField:
         self.movers = []
         for (col, t_m, rad_px, vx_px, vt) in movers:
             t_m = float(np.clip(t_m, 1e-3, 1.0))
-            hw_m = max(6.0, fw * (0.012 + 0.448 * t_m))
+            hw_m = float(self._hw_px(t_m))
             z0 = float(self._z_of(t_m, law))
             x0 = (float(col) - (fw - 1) / 2.0) / hw_m
             if law[0] == "linear":
@@ -333,7 +344,7 @@ class AffordanceField:
         occ_m = (state == 2)
         if occ_m.any():
             from scipy.ndimage import binary_dilation as _bd, gaussian_filter as _gf2
-            body_x = max(1, int(round(0.35 / _CX / 2 + 0.5)))          # my half-width ≈ 0.35 hw
+            body_x = max(1, int(round(BODY_HW / _CX / 2 + 0.5)))
             core = _bd(occ_m, structure=np.ones((1, 2 * body_x + 1), bool)) & ~occ_m
             imp0 = imp0 + 300.0 * core
             halo = _gf2((occ_m | core).astype(float), 1.2)
@@ -384,7 +395,7 @@ class AffordanceField:
             # cells beyond |x| = A_LAT·z/v cannot be reached without shedding — walls FOR THIS
             # CANDIDATE (corner speed emerges here: braking widens the cone until the road's side
             # exit falls inside it)
-            cone = np.abs(xx_cell) > (A_LAT * zz_cell / v_u + 0.35)
+            cone = np.abs(xx_cell) > (A_LAT * zz_cell / v_u + BODY_HW)
             m = 1.0 + imp0 + zdyn + unk * (1.5 + 5.0 * vf * vf) + 300.0 * cone
             if self._halo is not None:
                 m = m + 6.0 * vf * self._halo                # берегись стены тем шире, чем быстрее
@@ -571,7 +582,7 @@ class AffordanceField:
             if not pt:
                 continue
             t_g = float(np.clip(self._t_of(zg, self._law), 1e-3, 1.0))
-            r_px = max(3.0, rad_hw * self._fw * (0.012 + 0.448 * t_g) * (1.0 + 0.4 * tloc))
+            r_px = max(3.0, rad_hw * float(self._hw_px(t_g)) * (1.0 + 0.4 * tloc))
             out.append((pt[0][0], pt[0][1], r_px))
         return out
 
@@ -586,7 +597,7 @@ class AffordanceField:
             z = (zb + 0.5) * _CZ
             t = float(np.clip(self._t_of(z, self._law), 1e-3, 1.0))
             r = int(np.clip(np.searchsorted(self._t_row, t), 0, fh - 1))
-            hw = max(6.0, self._fw * (0.012 + 0.448 * t))
+            hw = float(self._hw_px(t))
             c = (self._fw - 1) / 2.0 + ((xb + 0.5) * _CX - X_MAX) * hw
             out.append((r + self.y0, float(np.clip(c, 0, self._fw - 1))))
         return out
