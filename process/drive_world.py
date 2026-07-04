@@ -345,6 +345,23 @@ class DriveWorld:
         sky_rows = (np.arange(hor)[:, None] // 6) % _TEX_TILE
         sky_cols = ((np.arange(W)[None, :] + int(self.s * 0.4)) // 5) % _TEX_TILE
         img[:hor] += (self._tex[sky_rows, sky_cols] * 7.0 * g)[..., None]
+        # sun + halo — screen-anchored like the sky (honestly at infinity, zero flow); a warm
+        # band hugs the horizon (atmospheric scattering, ties the sky to the haze below).
+        # Windowed: only the halo's own box is touched, not the whole sky.
+        sun_r = H * 0.045
+        sx_, sy_ = W * 0.72, hor * 0.30
+        gr_ = sun_r * 7.0
+        bx0, bx1 = int(max(0, sx_ - gr_)), int(min(W, sx_ + gr_ + 1))
+        by0, by1 = int(max(0, sy_ - gr_)), int(min(hor, sy_ + gr_ + 1))
+        if bx1 > bx0 and by1 > by0:
+            yy_s, xx_s = np.mgrid[by0:by1, bx0:bx1]
+            dsun = np.sqrt((xx_s - sx_) ** 2 + (yy_s - sy_) ** 2)
+            fall = np.clip(1.0 - dsun / gr_, 0, 1)
+            img[by0:by1, bx0:bx1] += (fall * fall)[..., None] * np.array((58.0, 46.0, 26.0))
+            img[by0:by1, bx0:bx1] = np.where((dsun <= sun_r)[..., None],
+                                             np.array((255.0, 246.0, 214.0)),
+                                             img[by0:by1, bx0:bx1])
+        img[:hor] += (g ** 3)[..., None] * np.array((26.0, 16.0, 4.0))
         # depth — the flat ground plane: nearness grows with the row (t=0 horizon → far, t=1 → bumper)
         dep = np.zeros((H, W), dtype=np.float64)
         dep[hor:] = _DEPTH_SCALE * ((np.arange(hor, H) - hor) / max(1, H - hor))[:, None]
@@ -381,6 +398,10 @@ class DriveWorld:
         # texture — and it keeps the far field from shimmering at sub-pixel texel sizes)
         amp = np.where(on_road, 9.0, 14.0) * (0.3 + 0.7 * ys_t[:, None])
         img[hor:] += (grain * amp)[..., None]
+        # road crown — the slab is subtly lighter at its centre, darker to the edges (wet-worn
+        # asphalt shading; kills the «flat fill» read). Masked: road pixels only.
+        _cg = np.clip(1.0 - np.abs(lat[on_road]), 0.0, 1.0)
+        img[hor:][on_road] *= (0.90 + 0.12 * np.sqrt(_cg))[:, None]
 
         def row_fill(y, x0, x1, color, d=None):
             a, b = int(max(0, math.floor(x0))), int(min(W, math.ceil(x1)))
@@ -409,6 +430,11 @@ class DriveWorld:
             cw = max(0.8, half * 0.045); gap = half * 0.06 + 1.0
             row_fill(y, c - gap - cw, c - gap, yel)
             row_fill(y, c + gap, c + gap + cw, yel)
+            # white EDGE lines just inside the verge, worn like the centre paint
+            ew = max(0.6, half * 0.03)
+            wht = tuple(float(np.clip(226 * wear, 0, 255)) for _ in range(3))
+            row_fill(y, c - half + ew * 2.2, c - half + ew * 3.2, wht)
+            row_fill(y, c + half - ew * 3.2, c + half - ew * 2.2, wht)
 
         def disc(cx_, cy_, r, color, d=None):
             x0, x1 = int(max(0, cx_ - r - 1)), int(min(W, cx_ + r + 2))
@@ -420,6 +446,19 @@ class DriveWorld:
             img[y0:y1, x0:x1][m] = color
             if d is not None:
                 dep[y0:y1, x0:x1][m] = d
+
+        def shadow(cx_, base_y, wpx):
+            """Soft contact ellipse under an object — colour only (depth/semantic untouched):
+            grounded things stop floating, the single loudest «не из 90-х» cue."""
+            h_ = max(1.5, wpx * 0.16)
+            x0, x1 = int(max(0, cx_ - wpx)), int(min(W, cx_ + wpx + 1))
+            y0, y1 = int(max(0, base_y - h_)), int(min(H, base_y + h_ + 1))
+            if x1 <= x0 or y1 <= y0:
+                return
+            yy, xx = np.mgrid[y0:y1, x0:x1]
+            e = ((xx - cx_) / max(1e-3, wpx)) ** 2 + ((yy - base_y) / h_) ** 2
+            a = np.clip(1.0 - e, 0.0, 1.0) * 0.40
+            img[y0:y1, x0:x1] *= (1.0 - a)[..., None]
 
         # ROADSIDE PROPS — pinned to track positions, approaching with travel like everything else:
         # buildings in the city, trees on the nature circuit. They give the scene bulk (presentable),
@@ -442,20 +481,29 @@ class DriveWorld:
                 x0b, x1b = int(max(0, px_ - bw / 2)), int(min(W, px_ + bw / 2))
                 y0b, y1b = int(max(0, base - bh)), int(min(H, base))
                 if x1b > x0b and y0b < y1b:
-                    img[y0b:y1b, x0b:x1b] = _FACADE
+                    shadow(px_ + bw * 0.10, base, bw * 0.62)
+                    # facade with a vertical LIGHT gradient (sky-lit top) + a darker side return
+                    # on the sun-away edge — the flat box reads as a volume
+                    vg = np.linspace(1.18, 0.82, y1b - y0b)[:, None, None]
+                    img[y0b:y1b, x0b:x1b] = np.array(_FACADE, float) * vg
                     wy = ((np.arange(y0b, y1b)[:, None] - y0b + int(pf * 91)) // max(2, int(3 * t * S))) % _TEX_TILE
                     wx = ((np.arange(x0b, x1b)[None, :] + int(pf * 57)) // max(2, int(2 * t * S))) % _TEX_TILE
                     lit = self._tex[wy, wx] > 0.22      # some windows lit, deterministic per building
                     img[y0b:y1b, x0b:x1b][lit] = _WINDOW
+                    sr = max(1, int((x1b - x0b) * 0.14))
+                    img[y0b:y1b, x1b - sr:x1b] *= 0.68  # side return (fake 3D edge)
                     yr = int(max(0, y0b - max(1, bh * 0.06)))
                     img[yr:y0b, x0b:x1b] = _ROOF
                     dep[max(0, yr):y1b, x0b:x1b] = pd
-            else:                                       # tree: trunk bar + crown disc
+            else:                                       # tree: trunk + LAYERED crown, sun-lit top
                 ph_ = max(5.0, hw(t) * (0.5 + 0.45 * size) * (0.5 + 0.5 * t) + 4)
                 tw = max(1.0, ph_ * 0.10)
+                shadow(px_, base, ph_ * 0.45)
                 for yy2 in range(int(max(0, base - ph_ * 0.55)), int(min(H, base))):
                     row_fill(yy2, px_ - tw / 2, px_ + tw / 2, _TRUNK, d=pd)
-                disc(px_, base - ph_ * 0.62, ph_ * 0.38, _CROWN, d=pd)
+                disc(px_, base - ph_ * 0.58, ph_ * 0.40, (32, 62, 36), d=pd)
+                disc(px_ - ph_ * 0.06, base - ph_ * 0.68, ph_ * 0.32, _CROWN, d=pd)
+                disc(px_ - ph_ * 0.13, base - ph_ * 0.80, ph_ * 0.20, (58, 106, 56), d=pd)
 
         # traffic light — a SIGNAL HEAD on a roadside gantry (was a bare floating disc — «красный шар
         # в небе»): pole at the verge + arm + dark housing, red on top / green below, the inactive
@@ -487,6 +535,17 @@ class DriveWorld:
             on_red = self.light_color == "red"
             disc(lx, ly - lamp_r * 1.2, lamp_r, _RED_LAMP if on_red else _RED_DIM, d=ld)
             disc(lx, ly + lamp_r * 1.2, lamp_r, _GREEN_LAMP if not on_red else _GREEN_DIM, d=ld)
+            # the LIT lamp glows — an additive halo (colour only): the signal reads from afar,
+            # like a real LED head at dusk
+            gy_ = ly + (-1.2 if on_red else 1.2) * lamp_r
+            gcol = np.array(_RED_LAMP if on_red else _GREEN_LAMP, float)
+            gr = lamp_r * 3.2
+            gx0, gx1 = int(max(0, lx - gr)), int(min(W, lx + gr + 1))
+            gy0, gy1 = int(max(0, gy_ - gr)), int(min(H, gy_ + gr + 1))
+            if gx1 > gx0 and gy1 > gy0:
+                yy_g, xx_g = np.mgrid[gy0:gy1, gx0:gx1]
+                fall = np.clip(1.0 - np.sqrt((xx_g - lx) ** 2 + (yy_g - gy_) ** 2) / gr, 0, 1) ** 2
+                img[gy0:gy1, gx0:gx1] += fall[..., None] * gcol * 0.35
             if t > 0.55:
                 lt = (t - 0.55) / 0.45
                 y2 = int(hor + (H - hor) * lt)
@@ -506,6 +565,7 @@ class DriveWorld:
             # distance (Igor: «встречка кажется сильно меньше»); a real car fills ~3/4 of its lane
             ow = max(4.0, hw(t) * 0.72); oh = ow * 0.72
             top_w = ow * 0.66
+            shadow(ox, oy, ow * 0.60)
             y0, y1 = int(max(0, oy - oh)), int(min(H, oy))
             for yy2 in range(y0, y1):                        # trapezoid: roof narrower than the sill
                 u = (yy2 - (oy - oh)) / max(1e-6, oh)        # 0 roof → 1 sill
@@ -517,6 +577,11 @@ class DriveWorld:
             yg0, yg1 = int(max(0, oy - oh * 0.62)), int(min(H, oy - oh * 0.34))
             for yy2 in range(yg0, yg1):
                 row_fill(yy2, ox - top_w * 0.4, ox + top_w * 0.4, _CAR_GLASS, d=od)
+            if yg1 > yg0:                                    # windscreen glint — one bright sliver
+                row_fill(yg0, ox - top_w * 0.34, ox + top_w * 0.05, (170, 190, 205), d=od)
+            wr = max(1.2, ow * 0.09)                         # wheels ground the body
+            disc(ox - ow * 0.34, oy - wr * 0.4, wr, (16, 17, 20), d=od)
+            disc(ox + ow * 0.34, oy - wr * 0.4, wr, (16, 17, 20), d=od)
             if t > 0.5:
                 hr = max(1.0, ow * 0.1)
                 disc(ox - ow * 0.28, oy - oh * 0.12, hr, _CAR_LIGHTS, d=od)
@@ -532,12 +597,19 @@ class DriveWorld:
             ccx = cx(t) + lane * hw(t) * 1.3
             oy = hor + (H - hor) * t
             cw = max(6.0, hw(t) * 0.9); ch = cw * 0.5   # side profile: longer than a lane is wide
+            shadow(ccx, oy, cw * 0.58)
             y0, y1 = int(max(0, oy - ch)), int(min(H, oy))
             for yy2 in range(y0, y1):
                 row_fill(yy2, ccx - cw / 2, ccx + cw / 2, _CROSS_CAR, d=cd)
             yr0, yr1 = int(max(0, oy - ch)), int(min(H, oy - ch * 0.45))   # roof band (darker)
             for yy2 in range(yr0, yr1):
                 row_fill(yy2, ccx - cw * 0.42, ccx + cw * 0.42, _CROSS_ROOF, d=cd)
+            yw0 = int(max(0, oy - ch * 0.42))                              # side windows strip
+            for yy2 in range(yw0, int(max(0, oy - ch * 0.18))):
+                row_fill(yy2, ccx - cw * 0.34, ccx + cw * 0.30, (20, 44, 52), d=cd)
+            wr2 = max(1.2, cw * 0.08)                                      # wheels
+            disc(ccx - cw * 0.30, oy - wr2 * 0.4, wr2, (14, 15, 18), d=cd)
+            disc(ccx + cw * 0.30, oy - wr2 * 0.4, wr2, (14, 15, 18), d=cd)
 
         # PEDESTRIAN — a small upright figure (head + body) on the road, present-or-not, stepping toward my
         # lane as I near. Brake and they cross; barrel in and you hit them.
@@ -548,9 +620,20 @@ class DriveWorld:
             pcx = cx(t) + lane * hw(t) * 1.2
             oy = hor + (H - hor) * t
             ph = max(5.0, hw(t) * 0.52); pw = max(2.0, ph * 0.32)   # ~1.8m against a 3.5m lane
+            shadow(pcx, oy, ph * 0.30)
             y0, y1 = int(max(0, oy - ph)), int(min(H, oy))
-            for yy2 in range(y0, y1):                             # body (a slim bar)
-                row_fill(yy2, pcx - pw / 2, pcx + pw / 2, _PED_BODY, d=pd)
+            leg_y = int(oy - ph * 0.42)                           # torso above, WALKING legs below —
+            step = math.sin(self.ped_age * 6.0) * pw * 0.45       # a figure, not a bar
+            for yy2 in range(y0, y1):
+                if yy2 < leg_y:
+                    row_fill(yy2, pcx - pw / 2, pcx + pw / 2, _PED_BODY, d=pd)
+                else:
+                    u = (yy2 - leg_y) / max(1, y1 - leg_y)
+                    lw = max(0.8, pw * 0.26)
+                    row_fill(yy2, pcx - pw * 0.22 + step * u - lw / 2,
+                             pcx - pw * 0.22 + step * u + lw / 2, _PED_BODY, d=pd)
+                    row_fill(yy2, pcx + pw * 0.22 - step * u - lw / 2,
+                             pcx + pw * 0.22 - step * u + lw / 2, _PED_BODY, d=pd)
                 sem[yy2, int(max(0, pcx - pw / 2)):int(min(W, pcx + pw / 2 + 1))] = 3   # человек
             disc(pcx, oy - ph, max(1.5, pw * 0.6), _PED_HEAD, d=pd)   # head
             hr = max(1.5, pw * 0.6)
@@ -569,10 +652,21 @@ class DriveWorld:
             if cl1 > cl0 and abs(lane) * 1.2 <= 1.05:
                 sem[claim_y0:claim_y1, cl0:cl1] = 3
 
-        # crash flash — colour only; the geometry (depth) is untouched by the flash
+        # aerial perspective — the world's OWN depth drives the haze (colour only; depth and
+        # semantic teachers untouched): far content melts toward the horizon sky, near stays
+        # crisp. With the one-nearness-law world the actors now EMERGE from the haze instead of
+        # popping in — atmosphere for the eye, honest optics for the retina.
+        _f = np.clip(1.0 - dep[hor:] / _DEPTH_SCALE, 0.0, 1.0)
+        hz = (_f * _f * 0.50)[..., None]
+        img[hor:] = img[hor:] * (1.0 - hz) + np.array(_SKY_BOT, float) * hz
+
+        # crash flash — a red VIGNETTE (edges bleed inward), not a full-frame tint; colour only
         if self.crash > 0:
             a = min(0.55, self.crash)
-            img = img * (1 - a) + np.array(_CRASH, dtype=float) * a
+            yy_v, xx_v = np.mgrid[0:H, 0:W]
+            ed = np.maximum(np.abs(xx_v - W / 2) / (W / 2), np.abs(yy_v - H / 2) / (H / 2))
+            av = (a * (0.25 + 0.75 * ed ** 2))[..., None]
+            img = img * (1 - av) + np.array(_CRASH, dtype=float) * av
 
         hi = np.clip(img, 0, 255).astype(np.uint8)
         if S == 1:
