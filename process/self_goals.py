@@ -336,13 +336,11 @@ def maybe_set_own_goal(rt: Any) -> int | None:
         }
     elif fam == "ride":
         # An intention without the act is bookkeeping — the ride STARTS here or the goal isn't set.
-        # realtime (living the road at the design pace, not a training fast-forward); the session is
-        # bounded, resolution = the session ended (the ride's quality already fed felt-agency per frame).
+        # FreeRun (living the road at the world's own pace, not a training fast-forward); the session
+        # is bounded, resolution = the session ended (the ride's quality already fed felt-agency per frame).
         try:
-            from process.drive_runner import DriveRun
-            from process.drive_world import DriveWorld
-            _ride = DriveRun(rt, DriveWorld(), realtime=True,
-                             duration_s=_RIDE_SESSION_S, thin_dt=0.06)
+            from process.drive_runner import FreeRun
+            _ride = FreeRun(rt, duration_s=_RIDE_SESSION_S, thin_dt=0.06)
             rt._drive_run = _ride
             _ride.start()
         except Exception:

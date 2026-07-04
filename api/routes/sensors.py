@@ -439,18 +439,19 @@ def api_sensor_video():
     return jsonify({"ok": True, **result})
 
 
-# ── Server-side drive — the world + substrate in ONE process (process/drive_world + drive_runner).
-# The browser is a VIEWER (poll /state), not the transport: the audit (2026-07-02) measured the
-# HTTP/queueing wrapper stealing ~390ms of every 503ms frame. realtime=False = fast-forward прожитый
-# опыт (fills action_log faster than real time — the forward brake's food).
+# ── Server-side drive. realtime=true (default) → FreeRun: the world in its OWN process (30fps
+# shared-memory ring, ZOH motor), the substrate samples at its own cadence — viewer FPS and decision
+# rate decoupled. realtime=false → DriveRun: lockstep fast-forward прожитый опыт (fills action_log
+# faster than real time — the forward brake's food) + every seeded/deterministic probe.
 @bp.route("/api/sim/drive/start", methods=["POST"])
 def api_sim_drive_start():
-    """Start the in-process drive loop. Body (all optional): {realtime: bool=true, duration_s: float,
-    seed: int, frame_dt: float=0.18, track: [curv…] (drawn track), lights: [{frac,color}…], city:
-    bool, eyes: bool=false, restart: bool}. Depth source: the world's own geometry on every frame
-    (default), or eyes=true — «с двух глаз»: the textured pair → block-matching earns the depth, the
-    real stereo-camera chain. One session at a time; restart=true replaces a running one. NOTE: stop
-    the browser's own video stream first — both feed the SAME VideoStream."""
+    """Start the drive session. Body (all optional): {realtime: bool=true, duration_s: float,
+    seed: int, frame_dt: float=0.18, thin_dt: float=0.06, track: [curv…] (drawn track), lights:
+    [{frac,color}…], city: bool, eyes: bool=false, fps: float=30 (free-run world), restart: bool}.
+    Depth source: the world's own geometry on every frame (default), or eyes=true — «с двух глаз»:
+    the textured pair → block-matching earns the depth, the real stereo-camera chain. One session
+    at a time; restart=true replaces a running one. NOTE: stop the browser's own video stream
+    first — both feed the SAME VideoStream."""
     data = request.get_json(silent=True) or {}
     rt = get_runtime()
     existing = getattr(rt, "_drive_run", None)
@@ -458,24 +459,35 @@ def api_sim_drive_start():
         if not data.get("restart"):
             return jsonify({"ok": True, "already_running": True})
         existing.stop()
-    from process.drive_runner import DriveRun
-    from process.drive_world import DriveWorld
-    world = DriveWorld(
-        w=256, h=144,
-        track_curv=data.get("track"), lights=data.get("lights"),
-        seed=data.get("seed"), city=bool(data.get("city", False)))
     _thin = data.get("thin_dt", 0.06)          # fast-thin steering cadence; 0/null → single-cadence
-    run = DriveRun(
-        rt, world,
-        frame_dt=float(data.get("frame_dt", 0.18) or 0.18),
-        realtime=bool(data.get("realtime", True)),
-        duration_s=data.get("duration_s"),
-        thin_dt=(float(_thin) if _thin else None),
-        eyes=bool(data.get("eyes", False)))
+    world_kw = {"track": data.get("track"), "lights": data.get("lights"),
+                "seed": data.get("seed"), "city": bool(data.get("city", False))}
+    if bool(data.get("realtime", True)):
+        from process.drive_runner import FreeRun
+        run = FreeRun(
+            rt,
+            frame_dt=float(data.get("frame_dt", 0.18) or 0.18),
+            thin_dt=float(_thin or 0.06),
+            duration_s=data.get("duration_s"),
+            eyes=bool(data.get("eyes", False)),
+            world_kw=world_kw, fps=float(data.get("fps", 30.0) or 30.0))
+    else:
+        from process.drive_runner import DriveRun
+        from process.drive_world import DriveWorld
+        world = DriveWorld(
+            w=256, h=144,
+            track_curv=world_kw["track"], lights=world_kw["lights"],
+            seed=world_kw["seed"], city=world_kw["city"])
+        run = DriveRun(
+            rt, world,
+            frame_dt=float(data.get("frame_dt", 0.18) or 0.18),
+            duration_s=data.get("duration_s"),
+            thin_dt=(float(_thin) if _thin else None),
+            eyes=bool(data.get("eyes", False)))
     rt._drive_run = run
     run.start()
-    return jsonify({"ok": True, "realtime": run.realtime, "eyes": run.eyes,
-                    "duration_s": run.duration_s})
+    return jsonify({"ok": True, "mode": ("free_run" if bool(data.get("realtime", True)) else "lockstep"),
+                    "eyes": run.eyes, "duration_s": run.duration_s})
 
 
 @bp.route("/api/sim/drive/stop", methods=["POST"])

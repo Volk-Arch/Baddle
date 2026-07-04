@@ -571,9 +571,9 @@ async function startServerDrive(opts) {
             if (old && old.startsWith('blob:')) URL.revokeObjectURL(old);
           }
         } catch (e) { /* keep trying */ }
-        await new Promise((res) => setTimeout(res, 200));   // ~5fps: match the loop's throttled encode (~every 3rd
-        //                                                     thin tick), and keep the request load LIGHT — every
-        //                                                     fetch steals the GIL from the drive loop itself
+        await new Promise((res) => setTimeout(res, 100));   // ~10fps: the world renders in its OWN process now
+        //                                                     (free-run), so the fetch only costs the sampler a
+        //                                                     little GIL — match the sidecar's encode pace
       }
       if (strm.src && strm.src.startsWith('blob:')) { URL.revokeObjectURL(strm.src); strm.src = ''; }
     })();
@@ -583,8 +583,10 @@ async function startServerDrive(opts) {
     try {
       const res = await (await fetch('/api/sim/drive/state?pov=0')).json();
       if (!res.ok) return;
-      if (status) status.textContent = '🏎 субстрат едет · ' + (res.wall_hz || 0) + ' Гц · кадр ' +
-        Math.round(res.proc_ms || 0) + 'ms' + (res.error ? ' · ошибка: ' + res.error : (res.running ? '' : ' · завершён'));
+      if (status) status.textContent = '🏎 субстрат едет · ' +
+        (res.world_fps ? 'мир ' + Math.round(res.world_fps) + 'fps · решения ' : '') +
+        (res.wall_hz || 0) + ' Гц · тик ' + Math.round(res.proc_ms || 0) + 'ms' +
+        (res.error ? ' · ошибка: ' + res.error : (res.running ? '' : ' · завершён'));
       const t = res.telemetry || {};
       if (res.motor) _updateMotorGauges(typeof t.wheel === 'number' ? t.wheel : res.motor.steer, res.motor.throttle, t.speed);
       _updateDriveTelemetry(t);
