@@ -467,8 +467,8 @@ class SensorsMixin:
             # INCIDENT → EPISODE, told in words — the same ingest primitive chat turns use (text-phases +
             # felt with state_phases inside), so (а) chat recall can retell the trip and (б) the EXISTING
             # spontaneous channel surfaces it by state-resonance later — «сам вспомнил-сказал», never an
-            # event→utterance hardcode. One-shot kinds (red / oncoming) are latched upstream and arrive
-            # once; off-road plants only on its RISING edge, not per scraping frame. (контуры 3+4, 2026-07-02)
+            # event→utterance hardcode. Every kind plants on its RISING edge only (see below), not per
+            # crashed sample. (контуры 3+4, 2026-07-02; edge widened 2026-07-05)
             # CREDIT WHERE THE CAUSE WAS — eligibility trace, not «blame the last twitch»: at the thin
             # cadence the single-entry backfill pinned the whole toll on the command ~60ms before impact,
             # while the commands that CAUSED it (the fast entry 0.5-1.5s earlier) kept their «moved»
@@ -494,8 +494,12 @@ class SensorsMixin:
             except Exception:
                 pass
             try:
-                _prev_kinds = int(getattr(self, "_prev_crash_kinds", 0))
-                _k = int(crash_kinds)
+                # RISING EDGE for EVERY kind, not just off-road: an incident is told once per
+                # episode — scraping the same wall (or the same duel replayed across consecutive
+                # crashed samples) is ONE lived event, not a story per frame. Under a crash storm
+                # the per-sample retellings each cost an ingest thread (embedder HTTP + phases)
+                # and strangled the free-run loop through the GIL (probe 2026-07-05).
+                _k = int(crash_kinds) & ~int(getattr(self, "_prev_crash_kinds", 0))
                 parts = []
                 if _k & 2:
                     parts.append("проехал на красный — удар")
@@ -505,7 +509,7 @@ class SensorsMixin:
                     parts.append("врезался в машину на перекрёстке")
                 if _k & 16:
                     parts.append("сбил пешехода")
-                if (_k & 1) and not (_prev_kinds & 1):
+                if _k & 1:
                     parts.append("вылетел с дороги")
                 if parts:
                     if float(crash_speed) > 0.8:
