@@ -410,7 +410,7 @@ class SensorsMixin:
 
     def feed_video_frame(self, frame, focus=None, frame_right=None, depth=None, semantic=None,
                          nav=0.0, depth_law=None, crashed=False, crash_speed=0.0, crash_kinds=0,
-                         skip_recall=False, dt=0.18, thin=False) -> dict:
+                         skip_recall=False, dt=0.18, thin=False, parvo=False) -> dict:
         """Streaming vision — one frame of a continuous video (webcam / clip) through the STATEFUL
         VideoStream: segment the moving object by temporal-activity (egomotion-compensated), track it
         as a riding attractor through view-changes, build the scene>object>parts container hierarchy.
@@ -428,7 +428,8 @@ class SensorsMixin:
         # here» — the same outcome_rpe primitive the verbal "respond" act uses, now on "drive". The
         # prospective brake then recognises the felt-config that tends to end badly and eases off ahead.
         prev_motor = getattr(self, "_pending_motor_entry", None)
-        if prev_motor is not None:
+        if prev_motor is not None and not parvo:    # the act↔outcome loop lives on the thin cadence —
+            #                                         a parallel parvo tick neither closes nor opens acts
             # OUTCOME from the GOAL (explore without crashing — and COVER ROAD: скорость сама цель, Igor
             # 2026-07-02 «быстрее круги, чтобы пытался»), not «energy was high» — a человек едет из ЦЕЛИ.
             # Crash → bad; moved → good ∝ the substrate's OWN sense of speed (forward-zoom proprioception,
@@ -526,7 +527,8 @@ class SensorsMixin:
                                kwargs={"source": "drive_incident"}, daemon=True).start()
             except Exception:
                 pass
-        self._prev_crash_kinds = int(crash_kinds) if crashed else 0
+        if not parvo:                        # crash channel (pain + episodes + edge state) is thin-owned
+            self._prev_crash_kinds = int(crash_kinds) if crashed else 0
         if focus is not None:                # a click = a SACCADE: hold the gaze there ~8 frames, then the
             try:                             # saliency map resumes choosing the most interesting point
                 vs._focus_point = (float(focus[0]), float(focus[1])) if focus else None
@@ -534,7 +536,7 @@ class SensorsMixin:
             except Exception:
                 pass
         trace = vs.feed_frame(frame, frame_right=frame_right, depth=depth, semantic=semantic,
-                              nav=nav, depth_law=depth_law, dt=dt, thin=thin)
+                              nav=nav, depth_law=depth_law, dt=dt, thin=thin, parvo=parvo)
         trace["stereo"] = getattr(vs, "_depth_map", None) is not None   # depth is live (ground-truth channel
         #                                                                 or a right-eye frame's disparity)
         trace["nearness"] = getattr(vs, "_last_nearness", 0.0)           # gaze depth vs scene — «близко впереди»
@@ -612,7 +614,9 @@ class SensorsMixin:
                 trace["scene_recall"] = self._scene_mosaic_cache
             except Exception:
                 pass
-        self._motor_emit(trace, dt)
+        if not parvo:            # the wheel is a fast-path organ: a parallel parvo tick publishes held
+            #                      perception and leaves the OU/policy/action-log state to thin ticks
+            self._motor_emit(trace, dt)
         return trace
 
     def _motor_emit(self, trace, dt) -> None:

@@ -411,15 +411,16 @@ class VideoStream:
         self._frames.append(g)
         self._frames = self._frames[-self.activity_window:]
 
-    def _field_movers(self, dx, dy, scale, rel_thick):
+    def _field_movers(self, dx, dy, scale, rel_thick, depth=None):
         """Standing-mass blobs + their velocities for the affordance field's time race. Centroids are
         matched thick-to-thick with the PREVIOUS frame's centroids warped by the SAME egomotion
         (dx,dy,scale) the window warp uses — otherwise my own motion reads as «everything moves»
         (probe v1: an uncompensated diff gave the crosser +200px/s sideways). Top-3 blobs.
         Returns the BEV field's mover contract: (col_px, own_nearness, rad_px, vx_px_s, vt_s) —
-        the blob's own depth and its RATE, which the projection turns into world velocities."""
+        the blob's own depth and its RATE, which the projection turns into world velocities.
+        `depth` — the caller's tick-consistent snapshot (a parallel thin tick republishes _depth_map)."""
         from process.affordance_field import ground_domain
-        depth = self._depth_map
+        depth = self._depth_map if depth is None else depth
         y0, lower, excess, gate, _med = ground_domain(depth)
         h, w = depth.shape
         dmax = float(np.max(depth)) + 1e-9
@@ -524,14 +525,27 @@ class VideoStream:
         # the motor as its held «чувство степеней свободы» — see process/affordance_field.py.)
         return gx, gy, fov, g, H, W
 
-    def _track_object(self, frame):
+    def _track_object(self, frame, gaze=None):
         """Active FOVEATION (biology) → (object_id, is_new). The gaze lands on the most INTERESTING point
         (see `_select_gaze` — the fast half); the FOVEA is a ROUND high-acuity patch there, and ONLY it
         enters the wave — the periphery is suppressed (the input IS the aperture, no extra denoise).
         Tracked as a riding attractor. Other movers are SEEN (peripheral outlines `_last_masks`), drawn
-        dim, not the focus. Blank fovea → (None, False)."""
+        dim, not the focus. Blank fovea → (None, False).
+
+        `gaze=(gx, gy)` — a parallel parvo tick CONSUMES the thin-owned gaze instead of moving it
+        (the _select_gaze double-writer mine): the fovea mask is rebuilt on THIS frame at that spot,
+        and none of the gaze/fovea/nearness state is touched."""
         arr = np.asarray(frame, dtype=float)
-        gx, gy, fov, g, H, W = self._select_gaze(arr)
+        if gaze is None:
+            gx, gy, fov, g, H, W = self._select_gaze(arr)
+        else:
+            g = arr.mean(2) if arr.ndim == 3 else arr
+            H, W = g.shape
+            gx, gy = float(gaze[0]), float(gaze[1])
+            rad = max(6, int(0.30 * min(H, W)))         # same round fovea _select_gaze builds
+            cx, cy = int(gx * W), int(gy * H)
+            yy, xx = np.mgrid[0:H, 0:W]
+            fov = ((xx - cx) ** 2 + (yy - cy) ** 2) <= rad ** 2
         depth = getattr(self, "_depth_map", None)       # stereo disparity (opt-in); None on the mono path
         self._last_masks = _segment_objects(self._frames, depth)   # depth-first objects (else motion+continuation)
         self._last_mask = fov                           # the foveal region (parts cluster within it)
@@ -602,7 +616,7 @@ class VideoStream:
                 "n_objects": self._tracker.n_objects, "children": objects}
 
     def feed_frame(self, frame, frame_right=None, depth=None, semantic=None, nav: float = 0.0,
-                   depth_law=None, dt: float = 0.18, thin: bool = False) -> dict:
+                   depth_law=None, dt: float = 0.18, thin: bool = False, parvo: bool = False) -> dict:
         """One stream tick — perceive a frame (saccade + recognise + loop), then judge it against the
         TEMPORAL prediction. The cross-frame followed_by lives HERE, not in feed_image: предсказали
         следующий фокус → увидели → ошибка. A focus the wave didn't expect (cut, cyclist) spikes
@@ -613,15 +627,25 @@ class VideoStream:
         consumes runs — looming + gaze selection (priority×band×pursuit → fovea, nearness off the HELD
         depth) — ~20-35ms instead of ~110-135. Everything else (zoom/speed, the compensated window,
         segmentation, tracking, recognition, belief, parvo) is THICK-only and its latest values HOLD
-        between thick ticks; thick rates are measured thick-to-thick over the ACCUMULATED interval."""
+        between thick ticks; thick rates are measured thick-to-thick over the ACCUMULATED interval.
+
+        parvo=True — the same full perception running on a WORKER thread BESIDE the thin ticks (the
+        magno/parvo split is parallel in a brain too). The magno channel belongs to thin: no looming,
+        no gaze write (the tracker consumes a SNAPSHOT of the thin-owned gaze), no live-depth blanking
+        — the parvo tick computes and then PUBLISHES held state (field, tracker, concepts, windows) by
+        plain assignment. thin=False, parvo=False = the synchronous lockstep tick, byte-for-byte the
+        probe harness's behaviour."""
         arr = np.asarray(frame)
         # REAL inter-frame time (the browser stamps each sent frame) — per-interval diffs (forward zoom,
         # looming, click-hold) are otherwise CADENCE-dependent: the design assumed ~5.5Hz, but under load
         # the effective rate sank to ~1.5Hz and every rate-feature silently changed units (audit
         # 2026-07-02). `rel` = interval in 180ms design ticks; rate features rescale by it so their
         # learned scales hold at ANY cadence. Clamped — a stalled tab must not blow the windows open.
-        rel = self._dt_rel = float(np.clip((float(dt) if dt else 0.18) / 0.18, 0.25, 8.0))
-        self._dt_thick_acc = float(getattr(self, "_dt_thick_acc", 0.0)) + (float(dt) if dt else 0.18)
+        rel = float(np.clip((float(dt) if dt else 0.18) / 0.18, 0.25, 8.0))
+        if not parvo:
+            self._dt_rel = rel          # the thin/lockstep cadence owns the live-rate state; a parallel
+            #                             parvo tick measures thick-to-thick via the accumulator below
+            self._dt_thick_acc = float(getattr(self, "_dt_thick_acc", 0.0)) + (float(dt) if dt else 0.18)
         # GROUND-TRUTH depth (the sim's own geometry; a real depth camera would land here too) — fresh
         # EVERY tick, thin included: it rides the source's render for free, and the collision reflex
         # needs CURRENT depth while an obstacle closes, not a value held from the last thick tick.
@@ -633,18 +657,21 @@ class VideoStream:
                 self._depth_law = depth_law
         # looming — radial expansion (something flying AT me) → innate magno startle BEFORE I name it.
         # Runs EVERY tick (thin included — the threat reflex is the fast layer's whole point) against the
-        # previous SEEN frame of any kind, rate-normalised by the call interval.
-        prev_any = getattr(self, "_prev_any_frame", None)
-        looming = 0.0
-        if prev_any is not None and getattr(prev_any, "shape", None) == arr.shape:
-            try:
-                looming = _looming(prev_any, arr) / rel     # expansion accrues with the interval → per-tick RATE,
-                if looming >= self.looming_threshold:       # so the startle threshold means the same speed of
-                    self.rt._appraise_and_apply(0.7)        # approach at any cadence (looming startle, угроза)
-            except Exception:
-                pass
-        self._prev_any_frame = arr
-        self._last_looming = float(looming)   # radial approach — a driving-relevant perception cue (motor probe)
+        # previous SEEN frame of any kind, rate-normalised by the call interval. MAGNO-owned: a parallel
+        # parvo tick must not advance the frame pair under the reflex.
+        looming = float(getattr(self, "_last_looming", 0.0))
+        if not parvo:
+            prev_any = getattr(self, "_prev_any_frame", None)
+            looming = 0.0
+            if prev_any is not None and getattr(prev_any, "shape", None) == arr.shape:
+                try:
+                    looming = _looming(prev_any, arr) / rel     # expansion accrues with the interval → per-tick RATE,
+                    if looming >= self.looming_threshold:       # so the startle threshold means the same speed of
+                        self.rt._appraise_and_apply(0.7)        # approach at any cadence (looming startle, угроза)
+                except Exception:
+                    pass
+            self._prev_any_frame = arr
+            self._last_looming = float(looming)   # radial approach — a driving-relevant perception cue (motor probe)
         if thin:
             try:
                 self._select_gaze(arr)                      # fovea + pursuit + nearness (held depth) → the wheel
@@ -655,14 +682,21 @@ class VideoStream:
         # ── THICK tick — full perception ─────────────────────────────────────────────────────────────
         # zoom/egomotion compare THICK-to-THICK: the interval is the ACCUMULATED time since the last
         # thick frame (thin calls in between don't advance the thick clock's frame pair).
-        rel_thick = float(np.clip(self._dt_thick_acc / 0.18, 0.25, 8.0))
+        rel_thick = float(np.clip(float(getattr(self, "_dt_thick_acc", 0.0)) / 0.18, 0.25, 8.0))
         self._dt_thick_acc = 0.0
         # STEREO (opt-in): a right-eye frame → horizontal disparity IS depth. It plugs into _depth_map,
         # which _track_object reads to segment objects BY DEPTH (a turn is ONE depth, not fragmented by
-        # motion). Mono (frame_right=None) → _depth_map None → the motion path, unchanged.
+        # motion). Mono (frame_right=None) → _depth_map None → the motion path, unchanged. A parvo tick
+        # may EARN depth (disparity) but never blanks it — mono-parvo rides the thin ticks' live depth.
         if depth is None:
-            self._depth_map = (_disparity(arr, np.asarray(frame_right))
-                               if frame_right is not None else None)
+            if frame_right is not None:
+                self._depth_map = _disparity(arr, np.asarray(frame_right))
+            elif not parvo:
+                self._depth_map = None
+        # one SNAPSHOT of depth for the whole tick — a parallel thin tick may republish _depth_map
+        # mid-pass (and on the very first parvo tick it may not exist yet); the field and the
+        # fixations must see one consistent map
+        depth_now = getattr(self, "_depth_map", None)
         # SELF-MOTION perceived ONCE per thick frame — egomotion shift ⊕ forward zoom (scale) — then REUSED
         # for the window warp, the grid path-integration, and the motor forward model. The forward ZOOM is
         # proprioceptive SPEED: moving forward expands the scene from the focus of expansion.
@@ -695,10 +729,10 @@ class VideoStream:
         # widening with uncertainty), so the held field stays honest between ticks; the motor reads
         # it every thin tick. Movers = excess blobs, egomotion-compensated. speed_frac = my OWN pace
         # sense (forward zoom), which also prices lateral steps (перегрузка).
-        if self._depth_map is not None:
+        if depth_now is not None:
             try:
                 from process.affordance_field import AffordanceField
-                movers = self._field_movers(dx, dy, scale, rel_thick)
+                movers = self._field_movers(dx, dy, scale, rel_thick, depth=depth_now)
                 spd = float(np.clip((float(self._last_speed) - 1.0) / 0.04, 0.05, 1.0))
                 # the sensor's declared nearness law (rectification-grade): the sim world hands its
                 # own; the disparity path is the pinhole family with an uncalibrated scale for now
@@ -708,7 +742,7 @@ class VideoStream:
                 fobj = getattr(self, "_field_obj", None)
                 if fobj is None:
                     fobj = self._field_obj = AffordanceField()
-                self._last_field = fobj.build(self._depth_map, movers=movers,
+                self._last_field = fobj.build(depth_now, movers=movers,
                                               speed_frac=spd, semantic=semantic,
                                               nav=float(nav), law=law,
                                               ego_dx_px=float(dx),
@@ -742,12 +776,15 @@ class VideoStream:
         # pareidolia on a real background; identity is carried by tracking, not invariant recognition).
         object_id, object_new = None, False
         try:
-            object_id, object_new = self._track_object(arr)
+            # parvo consumes the thin-owned gaze as a snapshot (never moves the fovea from the worker);
+            # the synchronous lockstep tick keeps selecting its own gaze, exactly as before.
+            gaze = getattr(self, "_gaze", None) if parvo else None
+            object_id, object_new = self._track_object(arr, gaze=gaze)
             if object_new and object_id is not None and object_id > 0:   # a new object (not the first seen)
                 self.rt._appraise_and_apply(0.4)        # something new entered the scene → orienting NE jolt
         except Exception:
             pass
-        res = self.rt.feed_visual_field(frame, n_fixations=self.n_fixations, depth=self._depth_map)
+        res = self.rt.feed_visual_field(frame, n_fixations=self.n_fixations, depth=depth_now)
         scene = res.get("scene", [])
         expected, _ = (self.rt.vision_concepts.next_after(self._prev_parvo)
                        if self._prev_parvo else (None, 0.0))      # what I expect to see next

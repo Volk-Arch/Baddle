@@ -2,10 +2,11 @@
 
 FreeRun (the LIVE shape) — the world runs in its OWN process (process/drive_host): physics steps by
 wall time, the render lands in a shared-memory ring at ~30fps, the last motor command is held between
-decisions (zero-order hold). Here a sampler thread reads the LATEST frame at the substrate's own
-cadence (thin ~60ms steering, thick every k-th tick) and writes the next command. Viewer FPS and the
-decision rate are DECOUPLED (Igor's principle: «FPS зрителя ≠ частота решений») — a slow thick tick
-delays nothing but its own next decision, frames wait for nobody, motor latency is real.
+decisions (zero-order hold). TWO substrate threads sample it — magno/parvo parallel, like a brain:
+the thin sampler steers every ~60ms and NEVER waits for recognition; the parvo worker runs the full
+perception at its own ~180ms pace and publishes the held state (field, tracker, windows) the wheel
+steers by. Viewer FPS, the steering rate and the recognition rate are all DECOUPLED (Igor's
+principle: «FPS зрителя ≠ частота решений») — frames wait for nobody, motor latency is real.
 
 DriveRun (the PROBE shape) — world and substrate in ONE thread, lockstep: step → render → feed →
 motor → step, a FIXED frame_dt of sim time per frame. No sleep: sim time outruns wall time (~1.5-2×).
@@ -310,8 +311,11 @@ class DriveRun(_RunBase):
 
 class FreeRun(_RunBase):
     """The live drive session: the world free-runs in process/drive_host (30fps into a shared ring,
-    ZOH motor), this sampler thread decides at the substrate's own cadence. stop() lowers the ctrl
-    flag; the host also dies on its own if our heartbeat goes stale (orphan protection)."""
+    ZOH motor). TWO substrate threads sample it — magno/parvo as parallel paths, like a brain:
+    the SAMPLER ticks thin every thin_dt (gaze + looming + wheel; it never waits for recognition),
+    the PARVO WORKER runs the full perception at ~frame_dt and publishes held state (field, tracker,
+    windows) the thin ticks steer by. stop() lowers the ctrl flag; the host also dies on its own if
+    our heartbeat goes stale (orphan protection)."""
 
     def __init__(self, rt, frame_dt: float = 0.18, thin_dt: float = 0.06,
                  duration_s: "float | None" = None, eyes: bool = False,
@@ -319,11 +323,13 @@ class FreeRun(_RunBase):
                  w: int = 256, h: int = 144, render_scale: int = 2):
         self._init_readout(rt)
         self.eyes = bool(eyes)
-        self.frame_dt = float(frame_dt)
+        self.frame_dt = float(frame_dt)     # the parvo worker's pace (a long tick just shifts phase)
         self.thin_dt = float(thin_dt) if thin_dt else 0.06
-        self.thick_every = max(1, round(self.frame_dt / self.thin_dt))
         self.duration_s = float(duration_s) if duration_s else None
         self.world_fps = 0.0
+        self.parvo_hz = 0.0
+        self._thin_gap_max = 0.0            # decaying max of thin-to-thin gaps — the decoupling proof
+        self._parvo_thread: "threading.Thread | None" = None
         self._h = int(h)
         # ── shared ring + the world process ──
         import json
@@ -354,6 +360,8 @@ class FreeRun(_RunBase):
     def start(self) -> None:
         self.thread = threading.Thread(target=self._loop, name="baddle-freerun", daemon=True)
         self.thread.start()
+        self._parvo_thread = threading.Thread(target=self._parvo_loop, name="baddle-parvo", daemon=True)
+        self._parvo_thread.start()
         threading.Thread(target=_pov_sidecar, args=(self,), name="baddle-drive-pov", daemon=True).start()
 
     def stop(self, join_timeout: float = 3.0) -> None:
@@ -364,26 +372,32 @@ class FreeRun(_RunBase):
         else:
             self._shutdown_world()
 
-    # ── the sampler loop ─────────────────────────────────────────────────────
+    def _await_world(self) -> bool:
+        """Both loops park here until the host publishes (numpy import ~1s). False → don't run."""
+        t0 = time.time()
+        while not self.ring.ready():
+            if self.stop_event.is_set():
+                return False
+            if self.proc.poll() is not None:
+                self.error = "world process died on start"
+                return False
+            if time.time() - t0 > 20.0:
+                self.error = "world process not ready in 20s"
+                return False
+            time.sleep(0.05)
+        return True
+
+    # ── the MAGNO sampler — thin ticks only, never waits for recognition ────
     def _loop(self) -> None:
         from process.drive_host import H_FPS_EMA, S_NAV, S_SIM_TIME
         try:
-            t0 = time.time()                       # world boot: numpy import ~1s
-            while not self.ring.ready():
-                if self.stop_event.is_set():
-                    return
-                if self.proc.poll() is not None:
-                    self.error = "world process died on start"
-                    return
-                if time.time() - t0 > 20.0:
-                    self.error = "world process not ready in 20s"
-                    return
-                time.sleep(0.05)
+            if not self._await_world():
+                return
             hits_head = 0
             prev_seq = -1
             prev_sim = None
+            prev_start = None
             self._last_meta = None
-            i = 0
             next_t = time.perf_counter()
             while not self.stop_event.is_set():
                 self.ring.heartbeat()
@@ -396,28 +410,25 @@ class FreeRun(_RunBase):
                 if slot is None or slot["seq"] == prev_seq:
                     time.sleep(0.004)              # the world hasn't published a fresh frame yet
                     continue
-                thick = (i % self.thick_every == 0)
                 t_tick = time.perf_counter()
+                if prev_start is not None:         # thin-to-thin gap — the decoupling proof: it must
+                    gap = t_tick - prev_start      # stay ~thin_dt even while a parvo tick runs long
+                    self._thin_gap_max = max(gap, self._thin_gap_max * 0.98)
+                prev_start = t_tick
                 sim_t = float(slot["meta"][S_SIM_TIME])
                 # dt = SIM time between the frames actually consumed — rate features ride the
-                # world's own clock, jitter and thick-tick lag included (that is the honesty)
+                # world's own clock, jitter included (that is the honesty)
                 dt = (sim_t - prev_sim) if prev_sim is not None else self.thin_dt
                 dt = min(max(dt, 0.25 * self.thin_dt), 4.0 * self.frame_dt)
                 prev_sim = sim_t; prev_seq = slot["seq"]
                 hits_head, crashed, crash_speed, crash_kinds = self.ring.hits_since(hits_head)
-                frame, depth, sem = slot["retina"], slot["depth"], slot["semantic"]
-                frame_right = None
-                if self.eyes and thick:
-                    pair = self.ring.latest_right()   # a self-consistent stereo pair (same pose)
-                    if pair is not None:
-                        frame, frame_right, sem = pair["left"], pair["right"], pair["sem"]
                 trace = self.rt.feed_video_frame(
-                    frame, frame_right=frame_right,
-                    depth=(None if self.eyes else depth),
-                    semantic=sem, nav=float(slot["meta"][S_NAV]),
+                    slot["retina"],
+                    depth=(None if self.eyes else slot["depth"]),
+                    nav=float(slot["meta"][S_NAV]),
                     depth_law=self.ring.depth_law(),
                     crashed=crashed, crash_speed=crash_speed, crash_kinds=crash_kinds,
-                    skip_recall=True, dt=dt, thin=not thick)
+                    skip_recall=True, dt=dt, thin=True)
                 m = trace.get("motor") or {}
                 steer = float(m.get("steer", 0.0)); throttle = float(m.get("throttle", 0.0))
                 self.ring.write_motor(steer, throttle)   # ZOH — the world holds it until the next one
@@ -429,20 +440,65 @@ class FreeRun(_RunBase):
                 self.sim_time = sim_t
                 proc = time.perf_counter() - t_tick
                 self.proc_ema = proc if self.proc_ema is None else self.proc_ema * 0.9 + proc * 0.1
-                if thick:
-                    self.proc_thick_ema = (proc if self.proc_thick_ema is None
-                                           else self.proc_thick_ema * 0.8 + proc * 0.2)
                 self.world_fps = float(self.ring.header[H_FPS_EMA])
-                # pace to the NEXT thin decision; a long thick tick just shifts the phase (no burst)
+                # pace to the NEXT thin decision; a slow tick just shifts the phase (no burst)
                 next_t = max(next_t + self.thin_dt, time.perf_counter())
                 delay = next_t - time.perf_counter()
                 if delay > 0:
                     self.stop_event.wait(delay)
-                i += 1
         except Exception as e:                     # surface in /state — a dead loop must be visible
             self.error = f"{type(e).__name__}: {e}"
         finally:
+            self.stop_event.set()                  # the parvo worker exits before the ring unmaps
+            pt = self._parvo_thread
+            if pt is not None and pt.is_alive():
+                pt.join(timeout=3.0)
             self._shutdown_world()
+
+    # ── the PARVO worker — full perception beside the wheel, publishes held state ──
+    def _parvo_loop(self) -> None:
+        from process.drive_host import S_NAV, S_SIM_TIME
+        try:
+            if not self._await_world():
+                return
+            prev_seq = -1
+            prev_sim = None
+            next_t = time.perf_counter()
+            while not self.stop_event.is_set():
+                slot = self.ring.latest()
+                if slot is None or slot["seq"] == prev_seq:
+                    time.sleep(0.004)
+                    continue
+                t_tick = time.perf_counter()
+                sim_t = float(slot["meta"][S_SIM_TIME])
+                dt = (sim_t - prev_sim) if prev_sim is not None else self.frame_dt
+                dt = min(max(dt, 0.25 * self.thin_dt), 4.0 * self.frame_dt)
+                prev_sim = sim_t; prev_seq = slot["seq"]
+                frame, sem = slot["retina"], slot["semantic"]
+                frame_right = None
+                if self.eyes:
+                    pair = self.ring.latest_right()   # a self-consistent stereo pair (same pose)
+                    if pair is not None:
+                        frame, frame_right, sem = pair["left"], pair["right"], pair["sem"]
+                # depth=None on purpose: mono-parvo rides the thin ticks' live GT depth (feed_frame
+                # never blanks it on a parvo tick); the eyes pair EARNS depth via disparity here.
+                self.rt.feed_video_frame(
+                    frame, frame_right=frame_right, depth=None,
+                    semantic=sem, nav=float(slot["meta"][S_NAV]),
+                    depth_law=self.ring.depth_law(),
+                    skip_recall=True, dt=dt, thin=False, parvo=True)
+                proc = time.perf_counter() - t_tick
+                self.proc_thick_ema = (proc if self.proc_thick_ema is None
+                                       else self.proc_thick_ema * 0.8 + proc * 0.2)
+                self.parvo_hz = 1.0 / max(proc, self.frame_dt)
+                # pace to frame_dt; a long recognition pass just shifts its own phase — the wheel
+                # upstairs never waits (this is chunk B's whole point)
+                next_t = max(next_t + self.frame_dt, time.perf_counter())
+                delay = next_t - time.perf_counter()
+                if delay > 0:
+                    self.stop_event.wait(delay)
+        except Exception as e:
+            self.error = f"parvo: {type(e).__name__}: {e}"   # the wheel keeps steering on held state
 
     def _shutdown_world(self) -> None:
         try:
@@ -472,12 +528,17 @@ class FreeRun(_RunBase):
     def state(self, with_pov: bool = True) -> dict:
         out = self._state_common(with_pov)
         proc = self.proc_ema or 0.0
+        vs = getattr(self.rt, "_video_stream", None)
+        tk = getattr(vs, "_tracker", None) if vs is not None else None
         out.update({
             "mode": "free_run",
             "wall_hz": round(1.0 / max(proc, self.thin_dt), 2) if proc else 0.0,
-            "thin_dt": self.thin_dt, "thick_every": self.thick_every,
+            "thin_dt": self.thin_dt, "frame_dt": self.frame_dt,
+            "parvo_hz": round(self.parvo_hz, 2),
+            "thin_gap_max_ms": round(self._thin_gap_max * 1000, 1),
             "eyes": self.eyes,
             "world_fps": round(self.world_fps, 1),
+            "n_objects": (tk.n_objects if tk is not None else 0),   # recognition health at a glance
         })
         meta = getattr(self, "_last_meta", None)
         if meta is not None:
