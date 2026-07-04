@@ -33,6 +33,7 @@ class VentralVisualEncoder:
         self._model = None
         self._torch = None
         self._failed = False
+        self.device = "cpu"          # resolved on load — same auto rule as the retina
 
     def available(self) -> bool:
         self._ensure()
@@ -47,6 +48,11 @@ class VentralVisualEncoder:
             self._torch = torch
             self._model = AutoModel.from_pretrained(self.model_id)
             self._model.eval()
+            # same device rule as the retina (BADDLE_VISION_DEVICE / auto-cuda): the ventral pass
+            # was silently CPU-only — 49ms per call there vs single digits on the card
+            from adapters.phase_visual import _resolve_device
+            self.device = _resolve_device()
+            self._model.to(self.device)
         except Exception:
             self._failed = True          # no torch / offline / model missing → caller falls back to coarse
 
@@ -67,10 +73,10 @@ class VentralVisualEncoder:
                 arr = arr * 255.0
             im = Image.fromarray(arr.astype("uint8")).convert("RGB").resize((224, 224))
             x = (np.asarray(im, np.float32) / 255.0 - _MEAN) / _STD
-            t = self._torch.tensor(np.transpose(x, (2, 0, 1))[None])
+            t = self._torch.tensor(np.transpose(x, (2, 0, 1))[None]).to(self.device)
             with self._torch.no_grad():
                 out = self._model(pixel_values=t)
-            v = out.last_hidden_state[:, 0].squeeze().numpy()   # CLS token = whole-image signature
+            v = out.last_hidden_state[:, 0].squeeze().cpu().numpy()   # CLS token = whole-image signature
             n = float(np.linalg.norm(v))
             return v / n if n > 1e-9 else None
         except Exception:
