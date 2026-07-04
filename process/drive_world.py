@@ -370,19 +370,30 @@ class DriveWorld:
         # earn the same layer on real input later and this teacher dies (the GT-depth pattern).
         sem = np.zeros((H, W), dtype=np.uint8)
 
-        curv = self.curvature_at(self.s)
         car_bx = W / 2 - self.car_x * W * 0.42
-        bend = curv * W * 0.5
-        cx = lambda t: car_bx + bend * (1 - t) * (1 - t) - eshift * t
+        vu = _VIEW_FRAC * TRACK_LEN                     # the ONE nearness law: t = 1 − dist/vu
+        # the road bends by the INTEGRATED curvature profile ahead, not one current value — the
+        # single-curv arc made an upcoming corner literally invisible until entered (and a track
+        # dominated by one long left READ as «сплошной левый», Igor): x(d) = k·∫∫curv, the double
+        # integral of the schedule, so esses show as esses and a right turn is seen before the
+        # apex. k keeps the old visual steepness for constant curv; depth/semantic ride the same
+        # cx, so the field sees the bend exactly as the eye does. nav_hint keeps the road BEYOND vu.
+        _n_s = 25
+        _us = np.linspace(0.0, vu, _n_s)
+        _cuv = np.array([self.curvature_at(self.s + float(u)) for u in _us])
+        _du = vu / (_n_s - 1)
+        _c2 = np.concatenate(([0.0], np.cumsum(np.cumsum(_cuv)[:-1]))) * _du * _du
+        _k = W / (vu * vu)
+        _xoff = lambda t: np.interp((1.0 - t) * vu, _us, _k * _c2)
+        cx = lambda t: car_bx + _xoff(t) - eshift * t
         hw = lambda t: (W * 0.012) + (W * 0.46 - W * 0.012) * t
         van_x = cx(0.0)
-        vu = _VIEW_FRAC * TRACK_LEN                     # the ONE nearness law: t = 1 − dist/vu
 
         # ground + road slab, fully vectorised, textured in ROAD coordinates: longitudinal streams
         # with s (compressed toward the horizon like the markings), lateral sticks to the road centre
         # — so the grain flows with driving, bends with the road and parallax-shifts with the eye.
         ys_t = ((np.arange(hor, H) - hor) / max(1, H - hor))
-        row_c = car_bx + bend * (1 - ys_t) ** 2 - eshift * ys_t
+        row_c = car_bx + _xoff(ys_t) - eshift * ys_t
         row_half = (W * 0.012) + (W * 0.46 - W * 0.012) * ys_t
         lat = (np.arange(W)[None, :] - row_c[:, None]) / row_half[:, None]      # x in road half-widths
         on_road = np.abs(lat) < 1.0
