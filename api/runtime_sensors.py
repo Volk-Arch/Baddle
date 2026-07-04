@@ -511,7 +511,15 @@ class SensorsMixin:
                     if float(crash_speed) > 0.8:
                         parts.append("на скорости")
                     from process.chat import ingest_text_to_wave
-                    ingest_text_to_wave(self, "за рулём: " + ", ".join(parts), source="drive_incident")
+                    import threading as _th
+                    # OFF the sensing thread: the cochlear encode is ~2s of CPU, and inline it
+                    # froze the drive loop DEAD for seconds at every significant incident (the
+                    # probe showed 0Hz windows every ~15s — the «падает до 3Гц» Igor watched).
+                    # The episode settling a beat after the moment is honest — it does in a
+                    # head too. Incidents are rare: one short-lived thread each.
+                    _th.Thread(target=ingest_text_to_wave,
+                               args=(self, "за рулём: " + ", ".join(parts)),
+                               kwargs={"source": "drive_incident"}, daemon=True).start()
             except Exception:
                 pass
         self._prev_crash_kinds = int(crash_kinds) if crashed else 0

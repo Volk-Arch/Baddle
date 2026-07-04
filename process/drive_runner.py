@@ -47,8 +47,9 @@ class DriveRun:
         self.proc_ema: "float | None" = None       # smoothed per-tick processing cost (s), all ticks
         self.proc_thick_ema: "float | None" = None  # smoothed per-THICK-tick cost (s)
         self.last_frame = None                    # latest POV (np.uint8 HxWx3) — PNG-encoded on request
-        self._last_jpeg: "bytes | None" = None     # POV pre-encoded in the loop (see _loop) for the frame.jpg route
+        self._last_jpeg: "bytes | None" = None     # POV pre-encoded by the SIDECAR for the frame.jpg route
         self._jpeg_wanted = 0.0                    # wall-ts the route last asked for a frame (gate the encode)
+        self._frame_seq = 0                        # loop bumps it; the sidecar encodes only fresh frames
         self.motor = {"steer": 0.0, "throttle": 0.0}
         self.error: "str | None" = None
 
@@ -56,6 +57,23 @@ class DriveRun:
     def start(self) -> None:
         self.thread = threading.Thread(target=self._loop, name="baddle-drive", daemon=True)
         self.thread.start()
+        # POV encoder SIDECAR: the overlay+JPEG cost 10ms typ/44ms p95 — inline in the drive
+        # loop it skipped beats whenever someone watched. It paces itself to ~5fps while the
+        # route shows interest; the frame.jpg route still serves ready bytes.
+        threading.Thread(target=self._encode_loop, name="baddle-drive-pov", daemon=True).start()
+
+    def _encode_loop(self) -> None:
+        last_seq = -1
+        while not self.stop_event.is_set():
+            if (time.time() - self._jpeg_wanted) < 2.0 and self._frame_seq != last_seq:
+                last_seq = self._frame_seq
+                try:
+                    j = self.jpeg_frame()
+                    if j:
+                        self._last_jpeg = j
+                except Exception:
+                    pass
+            time.sleep(0.18)
 
     def stop(self, join_timeout: float = 3.0) -> None:
         self.stop_event.set()
@@ -101,13 +119,12 @@ class DriveRun:
                 # the viewer streams the CRISP render (render_scale×) — the substrate's retina frame
                 # stays the small one; fovea coords are normalised, so the ring lands right anyway
                 self.last_frame = self.world.frame_hi if self.world.frame_hi is not None else frame
-                # Pre-encode the POV JPEG in the loop (ready bytes for the frame.jpg route, no PIL in the
-                # request path). THROTTLED to ~every 3rd tick on a THIN tick (i%3==1, avoiding the heavy
-                # thick tick) — encoding EVERY tick (16/s) starved the drive itself down to ~3Hz (Igor spotted
-                # the sag). ~5-6 encodes/s is smooth enough and leaves the drive at its full rate. Only while
-                # watched (route stamps _jpeg_wanted).
-                if (i % 3) == 1 and (time.time() - self._jpeg_wanted) < 2.0:
-                    self._last_jpeg = self.jpeg_frame()
+                # The POV JPEG is encoded by a SIDECAR thread (see _encode_loop), not here: the
+                # inline pre-encode cost the DRIVE thread 10ms typ‑/44ms p95 per frame — regular
+                # skipped beats on a 60ms tick budget whenever someone watched. The loop only
+                # marks that a fresh frame exists; the sidecar paces itself to ~5fps while watched
+                # (the frame.jpg route still serves ready bytes — no PIL in the request path).
+                self._frame_seq += 1
                 self.frames += 1
                 self.sim_time += step_dt
                 proc = time.perf_counter() - t0

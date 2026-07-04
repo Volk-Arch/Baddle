@@ -908,7 +908,17 @@ setInterval(refreshSaveStatus, 15000);
 
 // Poll state every 1s while background tick runs on server.
 // Reflects continuous substrate evolution without manual ticks.
+// While the SERVER DRIVE runs, the loop owns the GIL — the state trio
+// (/api/state + /api/trajectory + /api/sync-error) is the heaviest poller
+// in the app, so it drops to 1/5 rate for the ride (chem chips still move,
+// just lazily; the drive tab has its own light 2Hz gauges).
 setInterval(() => {
+  try {
+    if (typeof srvState !== 'undefined' && srvState.on) {
+      window._stateSkip = ((window._stateSkip || 0) + 1) % 5;
+      if (window._stateSkip) return;
+    }
+  } catch (e) { /* srvState not loaded yet */ }
   refreshState();
 }, 1000);
 
@@ -1014,6 +1024,14 @@ setInterval(() => { loadDrafts(); }, 20000);
 // Poll cortical activation circle every 400ms when Wave tab visible.
 // 64 dots × phase × activation — substrate sculpting visible live.
 setInterval(() => {
+  // during a server drive this was the TOP request consumer (2.4/s) — the
+  // avatar can breathe at 1/2s while the loop owns the GIL
+  try {
+    if (typeof srvState !== 'undefined' && srvState.on && currentTab !== 'metrics') {
+      window._avSkip = ((window._avSkip || 0) + 1) % 5;
+      if (window._avSkip) return;
+    }
+  } catch (e) { /* not loaded yet */ }
   if (typeof currentTab === 'string' && currentTab === 'metrics') {
     loadCorticalCircle();
   } else {

@@ -571,8 +571,9 @@ async function startServerDrive(opts) {
             if (old && old.startsWith('blob:')) URL.revokeObjectURL(old);
           }
         } catch (e) { /* keep trying */ }
-        await new Promise((res) => setTimeout(res, 120));   // ~5fps: match the loop's throttled encode, and keep
-        //                                                     the request load LIGHT so it doesn't starve the drive
+        await new Promise((res) => setTimeout(res, 200));   // ~5fps: match the loop's throttled encode (~every 3rd
+        //                                                     thin tick), and keep the request load LIGHT — every
+        //                                                     fetch steals the GIL from the drive loop itself
       }
       if (strm.src && strm.src.startsWith('blob:')) { URL.revokeObjectURL(strm.src); strm.src = ''; }
     })();
@@ -594,7 +595,7 @@ async function startServerDrive(opts) {
         if (mc) srvState.mapSim.drawMap(mc.getContext('2d'), mc.width, mc.height);
       }
     } catch (e) { /* keep polling */ }
-  }, 250);
+  }, 500);
 }
 async function stopServerDrive() {
   if (srvState.pollId) { clearInterval(srvState.pollId); srvState.pollId = null; }
