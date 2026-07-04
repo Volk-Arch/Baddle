@@ -102,6 +102,11 @@ class DriveRun:
                 # between — the real camera's cadence). Default: ground-truth depth EVERY tick (thin
                 # included) — it rides the render for free, and the collision reflex is a thin-tick
                 # citizen: it must see CURRENT depth while an obstacle closes.
+                # (An alternating render_scale «hi only for the sidecar's ticks» was probed OUT
+                # here: the retina's DIET must be constant — flipping S=1/S=2 texture per tick
+                # broke object continuity, every thick tick hatched a NEW belief and the settle
+                # matrix grew until the loop froze seconds. The 17.5ms/tick hi paint stays: it is
+                # the camera's honest area-mean optics, not a waste.)
                 right = self.world.render(eye_shift=9.0) if (self.eyes and thick) else None
                 frame = self.world.render()
                 crashed, crash_speed, crash_kinds = self.world.take_hits()

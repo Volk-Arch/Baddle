@@ -31,7 +31,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from core.phase_memory import circular_similarity, phase_proximity
+# (similarity math lives in phase_memory; query_similar computes it VECTORISED in place —
+# the per-entry function calls were the motor tick's single biggest line item)
 
 DEFAULT_MAX_SIZE = 8000
 
@@ -104,6 +105,23 @@ class ActionLog:
     def __init__(self, max_size: int = DEFAULT_MAX_SIZE):
         self.max_size = int(max_size)
         self._entries: deque[ActionLogEntry] = deque(maxlen=self.max_size)
+        # incremental K-NN index: per-(action, dim) parallel rows appended on record, pruned
+        # lazily as FIFO eviction overtakes them. Entry i's seq = _seq − len(_entries) + i, so
+        # the deque itself stays the single source of truth; the buckets only skip the O(n)
+        # python gather that cost the motor tick ~5-9ms at capacity.
+        self._seq = 0
+        self._buckets: dict[tuple[str, int], dict[str, list]] = {}
+
+    def _append(self, entry: "ActionLogEntry") -> None:
+        self._entries.append(entry)
+        self._seq += 1
+        if entry.phase_signature:
+            b = self._buckets.setdefault(
+                (entry.action, len(entry.phase_signature)),
+                {"seq": [], "sig": [], "ent": []})
+            b["seq"].append(self._seq - 1)
+            b["sig"].append(entry.phase_signature)
+            b["ent"].append(entry)
 
     def record(
         self,
@@ -138,7 +156,7 @@ class ActionLog:
             subject=str(subject),
             command=[] if command is None else [float(x) for x in command],
         )
-        self._entries.append(entry)
+        self._append(entry)
         return entry
 
     def query_similar(
@@ -188,25 +206,47 @@ class ActionLog:
         probe = np.asarray(probe_phases, dtype=float)
         if probe.size == 0:
             return []
-        sim_fn = phase_proximity if metric == "proximity" else circular_similarity
         horizon = max(0, len(self._entries) - int(exclude_recent))
-        candidates: list[tuple[int, float, ActionLogEntry]] = []
-        for idx in range(horizon):
-            entry = self._entries[idx]
-            if not entry.phase_signature:
+        # bucket gather → ONE vectorised similarity pass. The per-entry python loop with a
+        # sim-fn call each cost the motor tick ~7ms at 600 drive entries and ~9ms toward the
+        # 8000 capacity; the buckets hand back exactly the same rows, the math is the same
+        # |mean e^{iΔ}| / mean cos Δ — just stacked.
+        n_dim = int(probe.size)
+        base = self._seq - len(self._entries)
+        limit_seq = base + horizon
+        rows_seq: list[int] = []
+        rows_sig: list[list[float]] = []
+        rows_ent: list[ActionLogEntry] = []
+        for (act, dim), b in self._buckets.items():
+            if dim != n_dim:
                 continue
-            if action is not None and entry.action != action:
+            if action is not None and act != action:
                 continue
-            if exclude_action is not None and entry.action == exclude_action:
+            if exclude_action is not None and act == exclude_action:
                 continue
-            sig = np.asarray(entry.phase_signature, dtype=float)
-            if sig.shape != probe.shape:
-                continue
-            sim = sim_fn(probe, sig)
-            candidates.append((idx, float(sim), entry))
-
-        if not candidates:
+            seqs = b["seq"]
+            drop = 0                                     # lazy prune of FIFO-evicted rows
+            while drop < len(seqs) and seqs[drop] < base:
+                drop += 1
+            if drop:
+                del b["seq"][:drop]; del b["sig"][:drop]; del b["ent"][:drop]
+            rows_seq.extend(b["seq"]); rows_sig.extend(b["sig"]); rows_ent.extend(b["ent"])
+        if not rows_seq:
             return []
+        seq_a = np.asarray(rows_seq)
+        keep = seq_a < limit_seq
+        if not keep.any():
+            return []
+        diff = np.asarray(rows_sig, dtype=float)[keep] - probe[None, :]
+        if metric == "proximity":
+            sims_v = np.cos(diff).mean(axis=1)
+        else:
+            sims_v = np.abs(np.exp(1j * diff).mean(axis=1))
+        kept_idx = (seq_a[keep] - base).tolist()
+        kept_ent = [e for e, k in zip(rows_ent, keep) if k]
+        candidates: list[tuple[int, float, ActionLogEntry]] = [
+            (i, float(sv), e) for i, sv, e in zip(kept_idx, sims_v, kept_ent)
+        ]
 
         # Substrate-relative cutoff — adaptive `mean + 2σ` outlier criterion;
         # `min_similarity` is a hard floor adaptive can only raise. For policy
@@ -289,5 +329,5 @@ class ActionLog:
         max_size = int(d.get("max_size", DEFAULT_MAX_SIZE))
         instance = cls(max_size=max_size)
         for entry_d in d.get("entries", []):
-            instance._entries.append(ActionLogEntry.from_dict(entry_d))
+            instance._append(ActionLogEntry.from_dict(entry_d))   # keeps the K-NN buckets in sync
         return instance
