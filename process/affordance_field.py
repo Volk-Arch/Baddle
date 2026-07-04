@@ -447,9 +447,23 @@ class AffordanceField:
                     if ped_bev[iz0, ix0]:
                         rad0 += 3.0; amp0 = 40.0             # a WALKING person: the personal-space
                     #                                          bubble RIDES the race into the future
-                    r_eff = rad0 + 0.5 * spd_c * t
-                    amp = amp0 * (rad0 / r_eff) ** 2
-                    zdyn = zdyn + amp * np.exp(-(dy ** 2 + dx ** 2) / (2 * r_eff ** 2))
+                    # ANISOTROPIC uncertainty: a tracked mover's future smears ALONG its own
+                    # velocity (the speed's magnitude is the noisy read), barely ACROSS it (the
+                    # heading holds — a car keeps its lane, a walker his line). The old isotropic
+                    # cone bled the oncoming car's probability sideways and its own-lane density
+                    # thinned to fog — the field only reacted when nearly touching (Igor: «на
+                    # встречку реагирует очень поздно»). Mass-conserving in 2D: amp ∝ rad0²/(σa·σb).
+                    s_a = rad0 + 0.5 * spd_c * t             # along the path — as before
+                    s_b = rad0 + 0.1 * spd_c * t             # across — direction is the stable read
+                    if spd_c > 1e-6:
+                        uz, ux = vzc / spd_c, vxc / spd_c
+                        a_ = dy * uz + dx * ux
+                        b_ = -dy * ux + dx * uz
+                    else:
+                        a_, b_ = dy, dx                      # static-ish: isotropic, as before
+                    amp = amp0 * (rad0 * rad0) / (s_a * s_b)
+                    zdyn = zdyn + amp * np.exp(-(a_ ** 2 / (2 * s_a ** 2)
+                                                 + b_ ** 2 / (2 * s_b ** 2)))
             cv, chh = medium(zdyn, v_u, vf)
             return solve_field(cv, chh, goal, goal_phi=self._goal_phi)
 
@@ -523,23 +537,50 @@ class AffordanceField:
         return self
 
     # ── readouts ─────────────────────────────────────────────────────────────
+    def _phi_at(self, fy: float, fx: float) -> float:
+        """Bilinear φ at float BEV coords (blocked cells capped so the surface stays finite)."""
+        p = self._phi_capped
+        iy = int(np.clip(fy, 0, NZ - 2)); ix2 = int(np.clip(fx, 0, NX - 2))
+        ty, tx = fy - iy, fx - ix2
+        return float((p[iy, ix2] * (1 - tx) + p[iy, ix2 + 1] * tx) * (1 - ty)
+                     + (p[iy + 1, ix2] * (1 - tx) + p[iy + 1, ix2 + 1] * tx) * ty)
+
     def trajectory(self, max_steps=64, start=None):
-        """Down-gradient polyline in BEV cells — «траектория сейчас» from the car, or from any
-        START cell (the lane counterfactuals descend from their offset). [(z_bin, x_bin)]."""
+        """The wave's own STREAMLINE — descend the bilinear ∇φ in float BEV coords, half-cell
+        steps, from the car (or any counterfactual START). A wave has a continuous gradient: the
+        old integer neighbour-argmin sawtoothed across the flat valley (dx sign-flipping tick to
+        tick) and could exit through a pure 90° side-step — a discretisation artifact the physics
+        never had (Igor: «это же волна, она не может резко так скатываться»). [(z, x)] floats;
+        max_steps keeps its old meaning — path length in CELLS."""
         if self.phi is None:
             return []
-        y, x = start if start is not None else (1, NX // 2)
-        path = [(y, x)]
-        for _ in range(max_steps):
-            best, by, bx = self.phi[y, x], y, x
-            for dy, dx in ((1, 0), (0, -1), (0, 1), (1, -1), (1, 1)):
-                ny, nx2 = y + dy, x + dx
-                if 0 <= ny < NZ and 0 <= nx2 < NX and self.phi[ny, nx2] < best:
-                    best, by, bx = self.phi[ny, nx2], ny, nx2
-            if (by, bx) == (y, x):
+        # cap blocked cells to a finite ceiling: the gradient then points smoothly AWAY from
+        # walls instead of exploding across the BIG boundary
+        self._phi_capped = np.minimum(self.phi, 3.0 * float(np.max(np.where(self.phi < BIG / 2,
+                                                                            self.phi, 0.0))) + 1.0)
+        y0s, x0s = start if start is not None else (1, NX // 2)
+        fy, fx = float(y0s), float(x0s)
+        path = [(fy, fx)]
+        step = 0.5
+        cur = self._phi_at(fy, fx)
+        for _ in range(int(max_steps / step)):
+            iy = int(np.clip(fy, 0, NZ - 2)); ix2 = int(np.clip(fx, 0, NX - 2))
+            ty, tx = fy - iy, fx - ix2
+            p = self._phi_capped
+            gz = ((p[iy + 1, ix2] - p[iy, ix2]) * (1 - tx)
+                  + (p[iy + 1, ix2 + 1] - p[iy, ix2 + 1]) * tx)
+            gx = ((p[iy, ix2 + 1] - p[iy, ix2]) * (1 - ty)
+                  + (p[iy + 1, ix2 + 1] - p[iy + 1, ix2]) * ty)
+            n = float(np.hypot(gz, gx))
+            if n < 1e-9:
                 break
-            y, x = by, bx
-            path.append((y, x))
+            ny2 = float(np.clip(fy - step * gz / n, 0.0, NZ - 1.0))
+            nx3 = float(np.clip(fx - step * gx / n, 0.0, NX - 1.0))
+            nxt = self._phi_at(ny2, nx3)
+            if nxt >= cur - 1e-9:                 # reached the goal plateau / a basin floor
+                break
+            fy, fx, cur = ny2, nx3, nxt
+            path.append((fy, fx))
         return path
 
     def lane_paths(self, max_steps=24):
