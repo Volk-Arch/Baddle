@@ -296,12 +296,15 @@ class ObjectTracker:
         key, ov = bc._nearest(bc._settle(bc._project(np.asarray(feature, dtype=float)), 80))
         return (int(key) if key is not None else None), float(ov)
 
-    def observe(self, feature, thumb=None, chroma=None, t: int = 0):
+    def observe(self, feature, thumb=None, chroma=None, t: int = 0, allow_new: bool = True):
         """Identify the object in this view — SAME tracked object (ride its prototype) or NEW (plant).
         Returns (object_id, is_new, overlap). Identity persists across views by the riding chain.
         `thumb` (a small crop) + `chroma` (the opponent a/b feature) are the VISUAL MEMORY — the held
         form ⊕ COLOUR refresh to the latest view, so a daydream / a glance away recalls it (form from the
-        riding proto, colour wave-reconstructed from the held chroma — same L⊕ab as the live recall)."""
+        riding proto, colour wave-reconstructed from the held chroma — same L⊕ab as the live recall).
+
+        allow_new=False — tunnel vision's other half: a familiar thing is recognised anywhere, but
+        an UNKNOWN view outside the tunnel does not become an identity («пролетело — не заметил»)."""
         if feature is None or not np.any(feature):
             return None, False, 0.0
         feature = np.asarray(feature, dtype=float)
@@ -314,6 +317,8 @@ class ObjectTracker:
             if chroma is not None:
                 self._chroma[oid] = chroma              # refresh the held COLOUR (last view, not riding-averaged)
             return oid, False, ov
+        if not allow_new:
+            return None, False, ov
         nid = self._next
         self._next += 1
         self._protos[nid] = feature.copy()                  # a NEW object enters the scene
@@ -515,6 +520,22 @@ class VideoStream:
                     _yy = np.mgrid[0:H, 0:W][0]
                     hb = self._horizon_band = 0.68 + 0.32 * np.exp(-((_yy - 0.50 * H) / (0.20 * H)) ** 2)
                 prio = prio * hb
+                # TUNNEL VISION — the useful field of view NARROWS with speed (Igor: «как не
+                # замечать лишнего»): a racer doesn't inspect roadside trees, they stream by as
+                # flow. The tunnel is the horizon band's lateral twin, width ∝ 1/own-pace: standing
+                # still it is wide open (curiosity intact), at full pace the eye holds the vanishing
+                # region. The floor keeps STRONG peripheral motion able to steal a saccade (a
+                # crosser stepping out) — the magno reflexes (looming, field) see the whole frame
+                # regardless. Recognition follows the eye, so this is what stops the tracker from
+                # birthing a proto per roadside glance at speed (objs 119→195/6min soak).
+                _spd_t = float(np.clip((float(getattr(self, "_last_speed", 1.0)) - 1.0) / 0.04,
+                                       0.0, 1.0))
+                _sig_t = 0.45 / (1.0 + 2.2 * _spd_t)
+                self._tunnel_sigma = _sig_t
+                _xn = getattr(self, "_tunnel_xn", None)
+                if _xn is None or _xn.shape[1] != W:
+                    _xn = self._tunnel_xn = (np.arange(W, dtype=float) / max(W - 1, 1))[None, :]
+                prio = prio * (0.25 + 0.75 * np.exp(-0.5 * ((_xn - 0.5) / _sig_t) ** 2))
                 pg = getattr(self, "_gaze", None)
                 if pg is not None:                       # smooth PURSUIT — bias toward the last gaze so the
                     yy2, xx2 = np.mgrid[0:H, 0:W]        # eye FOLLOWS the object frame-to-frame (слежение),
@@ -597,8 +618,12 @@ class VideoStream:
             thumb = np.asarray(_Im.fromarray(np.clip(sq, 0, 255).astype("uint8")).resize((44, 44), _Im.BILINEAR), "uint8")
         except Exception:
             thumb = None
+        # tunnel gate for BIRTH: recognition works anywhere, but an unknown view becomes a new
+        # identity only inside the speed-narrowed tunnel (σ written by the thin gaze tick)
+        sig_t = float(getattr(self, "_tunnel_sigma", 0.45))
         oid, new, _ov = self._tracker.observe(feat, thumb=thumb, chroma=self._last_chroma,
-                                              t=len(self._frames))
+                                              t=len(self._frames),
+                                              allow_new=(abs(gx - 0.5) <= 2.0 * sig_t))
         self._last_object_id = oid
         return oid, new
 
