@@ -563,6 +563,13 @@ function attachServerDriveView() {
   const btn = document.getElementById('srv-drive-btn'); if (btn) btn.textContent = '⏹ остановить';
   const mapWrap = document.getElementById('drive-map-wrap'); if (mapWrap) mapWrap.style.display = '';
   const fieldWrap = document.getElementById('drive-field-wrap'); if (fieldWrap) fieldWrap.style.display = '';
+  // the track map needs the local twin-sim renderer; a tab that ATTACHES (auto-start / другая вкладка /
+  // API) never ran the START path that builds it, so the map sat blank. Build it here too (built-in
+  // circuit — the attaching tab doesn't know the drawn track, но кольцо + точка честны).
+  if (!srvState.mapSim && typeof createDriveSim === 'function') {
+    srvState.mapSim = createDriveSim(4, 2);
+    if (srvState.mapSim.setTrack) srvState.mapSim.setTrack(null);
+  }
   // POV = JPEG frames pulled by FETCH → blob → objectURL (fovea baked in). Why not <img src> directly: the
   // browser gives image loads LOW priority and starves them when the connection pool is saturated (the app's
   // SSE + thinking-stream + pollers hold the 6 HTTP/1.1 sockets), so an <img src=frame.jpg> just hangs — even

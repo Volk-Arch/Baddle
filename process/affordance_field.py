@@ -59,6 +59,10 @@ R_MIN_U = 1.2          # the body's minimum turning radius in world u — the NO
 #                        можно сразу») — exactly how the CARLA ego walked itself into arcades. A
 #                        linear wedge was probed and rejected on paper: it walls the honest 90°
 #                        arc (x=z=R) and the city gate would collapse again.
+_LINE_COST = 6.0       # the CENTRE double-solid as a VISCOUS ridge (Igor: «двойная сплошная = вязкий
+#                        объект»): ~5× the verge's price, far below the wall's 300 — crossing into the
+#                        oncoming lane COSTS, so the wave holds its lane, yet in extremis (a wall on my
+#                        own side) it still yields. Geometric: the midline of the road's own asphalt span.
 
 
 def ground_domain(depth):
@@ -387,6 +391,20 @@ class AffordanceField:
             # the bubble the way the filter's area-normalisation would (the image-space mask had
             # hundreds of pixels; a BEV ped is 1-4 cells)
             imp0 = imp0 + 20.0 * ped_bev + 60.0 * (bub / (float(bub.max()) + 1e-9))
+        # CENTRE double-solid = a VISCOUS ridge at the road's own midline — crossing into the oncoming
+        # lane costs (finite, yieldable), so the wave holds its lane instead of wandering across. No
+        # teacher channel: the divider IS the midpoint of each row's asphalt span (the car rides offset
+        # in its lane, so the ridge sits to its side and pins the descent to the right of it).
+        self._line_bev = None
+        if road.any():
+            _xs = np.arange(NX, dtype=float)
+            ridge = np.zeros((NZ, NX), float)
+            for _z in range(NZ):
+                _cols = np.where(road[_z])[0]
+                if len(_cols) >= 6:                          # a genuine two-lane span, not a sliver
+                    ridge[_z] = np.exp(-0.5 * ((_xs - float(_cols.mean())) / 1.6) ** 2)
+            imp0 = imp0 + _LINE_COST * ridge
+            self._line_bev = ridge > 0.35                    # for the viewer to draw the divider
         # GOAL = the FRONTIER: where the ROAD leaves the observed grid — the far edge OR the sides
         # (at a 90° corner the road exits the cone SIDEWAYS; a far-z-only goal left the corner
         # roadless, every bend read as a clinch and the city gate collapsed to blocked=75%). The
@@ -624,6 +642,20 @@ class AffordanceField:
                 break
             fy, fx, cur = ny2, nx3, nxt
             path.append((fy, fx))
+        # SMOOTH the descent into a gentle least-action CURVE (Igor: «слегка изогнутая кривая, не ёлочка;
+        # волновая система — это система кривых»). The per-cell descent zig-zags on the Manhattan-anisotropic
+        # φ — a discretisation herringbone the wave never had. Fit a low-order parametric curve (z(t), x(t)):
+        # degree 2 = one gentle bend (one anchor point on the line), degree 3 = an S (two anchors — его
+        # «синусоида»). Least-squares averages the zig-zag into the curve the field means; escape_dir (the
+        # steer) then reads a clean lateral drift instead of sawing. The endpoints (car, horizon) are honoured
+        # by the fit, so it can't wander off the descent — it just stops threading the grid's teeth.
+        if len(path) >= 6:
+            pa = np.asarray(path, dtype=float)
+            t = np.linspace(0.0, 1.0, len(pa))
+            deg = 3 if len(pa) >= 9 else 2
+            cz = np.polyfit(t, pa[:, 0], deg); cx = np.polyfit(t, pa[:, 1], deg)
+            path = [(float(z), float(x))
+                    for z, x in zip(np.polyval(cz, t), np.polyval(cx, t))]
         return path
 
     def lane_paths(self, max_steps=24, max_time_s=None):

@@ -522,31 +522,8 @@ def _draw_pov(frame_hi, retina_h: int, ov: "dict | None", fovea, law,
                 gx2, gy2 = g[0]
                 d.ellipse([gx2 - rr_px, gy2 - rr_px, gx2 + rr_px, gy2 + rr_px],
                           outline=(255, 180, 80), width=2)
-        if nz and nx and ov.get("bev") is not None:        # BEV inset — the model itself, top-right
-            cs = 2
-            bx0, by0 = img.width - nx * cs - 10, 10
-            inset = Image.fromarray(ov["bev"][::-1], "RGB").resize((nx * cs, nz * cs), Image.NEAREST)
-            d.rectangle([bx0 - 2, by0 - 2, bx0 + nx * cs + 1, by0 + nz * cs + 1],
-                        outline=(90, 100, 112))
-            img.paste(inset, (bx0, by0))
-
-            def _bp(zb, xb):
-                return (bx0 + (xb + 0.5) * cs, by0 + (nz - 1 - (zb - dz_cells) + 0.5) * cs)
-            for lane in ov["lanes"]:                       # decision ghosts, dim
-                if len(lane) > 2:
-                    d.line([_bp(z, x) for z, x in lane], fill=(140, 144, 156), width=1)
-            bt = ov["btraj"]
-            if len(bt) > 2:                                # the descent NOW, bright
-                d.line([_bp(z, x) for z, x in bt], fill=(120, 235, 160), width=2)
-            for (zb, xb, gzb, gxb, rr2) in ov["mov"]:
-                p0 = _bp(zb, xb)                           # the mover NOW — dot
-                d.ellipse([p0[0] - 2, p0[1] - 2, p0[0] + 2, p0[1] + 2], fill=(255, 180, 80))
-                if 0 <= gzb < nz and 0 <= gxb < nx:        # its raced future — ring
-                    pg = _bp(gzb, gxb)
-                    d.ellipse([pg[0] - rr2, pg[1] - rr2, pg[0] + rr2, pg[1] + rr2],
-                              outline=(255, 180, 80), width=1)
-            e0 = _bp(1 + dz_cells, nx // 2)                # ego (warp-neutral)
-            d.ellipse([e0[0] - 2, e0[1] - 2, e0[0] + 2, e0[1] + 2], fill=(240, 244, 248))
+        # (the top-right BEV inset lived here — retired 2026-07-05: the «как понимает» panel now renders
+        # the whole field ISOMETRICALLY beside the POV, so a squashed top-down thumbnail is redundant.)
     cx, cy, r = fovea
     if r > 0:                                              # the round high-acuity focus
         cxp, cyp = cx * img.width, cy * img.height

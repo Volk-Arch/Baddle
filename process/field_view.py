@@ -88,6 +88,16 @@ def render_field_iso(field, w: int = 560, h: int = 420) -> "np.ndarray | None":
                         and int(phi[z, x] // pstep) != int(phi[z + 1, x] // pstep)):
                     d.line([iso(z + 1, x), iso(z + 1, x + 1)], fill=_WAVE + (255,), width=3)
 
+        # ── the centre double-solid divider (the viscous ridge the wave holds its lane against) ──
+        line_bev = getattr(field, "_line_bev", None)
+        if line_bev is not None:
+            line_bev = np.asarray(line_bev)
+            for z in range(NZ - 1):
+                cols = np.where(line_bev[z])[0]
+                if len(cols):
+                    xm = float(cols.mean())
+                    d.line([iso(z, xm), iso(z + 1, xm)], fill=(228, 202, 74, 220), width=2)
+
         # ── lane-change counterfactual ghosts, then the chosen descent (bright) ──
         try:
             for _off, pth in field.lane_paths(max_time_s=3.0):

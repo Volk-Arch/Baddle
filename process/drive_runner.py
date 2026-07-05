@@ -75,54 +75,8 @@ def _pov_jpeg(rt, frame, retina_h: int, scale: int = 1, quality: int = 72) -> "b
             for (gy, gx, rr) in fld.mover_ghosts():
                 gy *= S * scale; gx *= S * scale; rr *= S * scale
                 d.ellipse([gx - rr, gy - rr, gx + rr, gy + rr], outline=(255, 180, 80), width=2)
-            # ── BEV inset — the space×time×decisions model itself, top-right, z up: cells
-            # (free road / verge / occupied / fog-unknown), the descent NOW, each mover's raced
-            # future, and the counterfactual lane ghosts («если перестроюсь — модель такая»).
-            try:
-                import numpy as _np2
-                from process.affordance_field import NZ as _NZ, NX as _NX, Z_MAX as _ZM, X_MAX as _XM
-                st_g, road_g = fld.state, getattr(fld, "road", None)
-                if st_g is not None:
-                    cs = 2 * max(1, scale)
-                    bx0, by0 = img.width - _NX * cs - 10, 10
-                    cell = _np2.zeros((_NZ, _NX, 3), _np2.uint8); cell[:] = (44, 44, 56)
-                    cell[st_g == 1] = (38, 52, 42)
-                    if road_g is not None:
-                        cell[(st_g == 1) & road_g] = (32, 74, 46)
-                    cell[st_g == 2] = (186, 58, 48)
-                    inset = _PImg.fromarray(cell[::-1], "RGB").resize((_NX * cs, _NZ * cs),
-                                                                      _PImg.NEAREST)
-                    d.rectangle([bx0 - 2, by0 - 2, bx0 + _NX * cs + 1, by0 + _NZ * cs + 1],
-                                outline=(90, 100, 112))
-                    img.paste(inset, (bx0, by0))
-
-                    def _bp(zb, xb):
-                        return (bx0 + (xb + 0.5) * cs, by0 + (_NZ - 1 - zb + 0.5) * cs)
-                    for off, pth in fld.lane_paths():          # decision ghosts, dim
-                        if len(pth) > 2:
-                            d.line([_bp(z, x) for z, x in pth], fill=(140, 144, 156), width=1)
-                    trb = fld.trajectory()
-                    if len(trb) > 2:                           # the descent NOW, bright
-                        d.line([_bp(z, x) for z, x in trb], fill=(120, 235, 160), width=2)
-                    czu, cxu = _ZM / _NZ, 2 * _XM / _NX
-                    for (z0, x0, rad_hw, vz, vx) in fld.movers:
-                        zb = z0 / czu; xb = (x0 + _XM) / cxu
-                        if not (0 <= zb < _NZ and 0 <= xb < _NX):
-                            continue
-                        tl = float(_np2.clip(fld.phi[int(zb), int(xb)], 0.0, 6.0))
-                        p0 = _bp(zb, xb)                       # the mover NOW — dot
-                        d.ellipse([p0[0] - 2, p0[1] - 2, p0[0] + 2, p0[1] + 2],
-                                  fill=(255, 180, 80))
-                        gzb = (z0 + vz * tl) / czu; gxb = (x0 + vx * tl + _XM) / cxu
-                        if 0 <= gzb < _NZ and 0 <= gxb < _NX:  # its raced future — ring
-                            pg = _bp(gzb, gxb)
-                            rr2 = max(3.0, (rad_hw / cxu) * cs * (1.0 + 0.3 * tl))
-                            d.ellipse([pg[0] - rr2, pg[1] - rr2, pg[0] + rr2, pg[1] + rr2],
-                                      outline=(255, 180, 80), width=1)
-                    e0 = _bp(1, _NX // 2)                      # ego
-                    d.ellipse([e0[0] - 2, e0[1] - 2, e0[0] + 2, e0[1] + 2], fill=(240, 244, 248))
-            except Exception:
-                pass
+            # (the top-right BEV inset lived here — retired 2026-07-05: the «как понимает» panel renders
+            # the whole field ISOMETRICALLY beside the POV, so a squashed top-down thumbnail is redundant.)
         fov = getattr(vs, "_last_fovea", None) if vs is not None else None
         if fov:                                        # the round high-acuity focus, baked into the frame
             cx, cy = float(fov["cx"]) * img.width, float(fov["cy"]) * img.height
