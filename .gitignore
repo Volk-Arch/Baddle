@@ -1,6 +1,7 @@
 # IDE / venv / build
 .idea/
 .venv/
+.venv-carla/
 .claude/
 models/
 llama-server/
