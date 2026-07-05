@@ -562,6 +562,7 @@ function attachServerDriveView() {
   srvState.on = true;
   const btn = document.getElementById('srv-drive-btn'); if (btn) btn.textContent = '⏹ остановить';
   const mapWrap = document.getElementById('drive-map-wrap'); if (mapWrap) mapWrap.style.display = '';
+  const fieldWrap = document.getElementById('drive-field-wrap'); if (fieldWrap) fieldWrap.style.display = '';
   // POV = JPEG frames pulled by FETCH → blob → objectURL (fovea baked in). Why not <img src> directly: the
   // browser gives image loads LOW priority and starves them when the connection pool is saturated (the app's
   // SSE + thinking-stream + pollers hold the 6 HTTP/1.1 sockets), so an <img src=frame.jpg> just hangs — even
@@ -586,6 +587,25 @@ function attachServerDriveView() {
         //                                                     fetch costs the server microseconds, not PIL time
       }
       if (strm.src && strm.src.startsWith('blob:')) { URL.revokeObjectURL(strm.src); strm.src = ''; }
+    })();
+  }
+  // the ISOMETRIC FIELD map — the substrate's spatial understanding — chained like the POV but slower
+  // (the server renders it, time-gated to ~5.5fps; 404 while the first field is still cooking).
+  const fieldImg = document.getElementById('drive-field');
+  if (fieldImg) {
+    (async () => {
+      while (srvState.on) {
+        try {
+          const r = await fetch('/api/sim/drive/field.jpg?t=' + Date.now());
+          if (r.ok) {
+            const url = URL.createObjectURL(await r.blob());
+            const old = fieldImg.src; fieldImg.src = url;
+            if (old && old.startsWith('blob:')) URL.revokeObjectURL(old);
+          }
+        } catch (e) { /* keep trying */ }
+        await new Promise((res) => setTimeout(res, 180));
+      }
+      if (fieldImg.src && fieldImg.src.startsWith('blob:')) { URL.revokeObjectURL(fieldImg.src); fieldImg.src = ''; }
     })();
   }
   // the poll now carries ONLY gauges/map/telemetry (pov=0 → light) at a comfortable 4Hz.
@@ -616,6 +636,7 @@ async function stopServerDrive() {
   const btn = document.getElementById('srv-drive-btn'); if (btn) btn.textContent = '🏎 поехать';
   const status = document.getElementById('cam-status'); if (status) status.textContent = 'остановлено';
   const mapWrap = document.getElementById('drive-map-wrap'); if (mapWrap) mapWrap.style.display = 'none';
+  const fieldWrap = document.getElementById('drive-field-wrap'); if (fieldWrap) fieldWrap.style.display = 'none';
   const cm = document.getElementById('cam-motor'); if (cm) cm.style.display = 'none';
   const strm = document.getElementById('drive-stream'); if (strm) { strm.style.display = 'none'; }   // the fetch loop exits on srvState.on=false + revokes its blob
   const prev = document.getElementById('cam-preview');

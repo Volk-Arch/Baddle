@@ -532,6 +532,12 @@
           <div class="drive-canvas-box" style="position:relative;"><canvas id="cam-preview" width="384" height="216"></canvas><img id="drive-stream" alt="" style="display:none;position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:inherit;"></div>
           <div id="cam-predict" class="muted" style="margin-top:7px;font-size:12px;min-height:16px;"></div>
         </div>
+        <!-- 1b · как понимает — изометрическая карта поля аффордансов (степени свободы: коридор,
+             встречка + её будущее, стена/светофор, туман, выбранный путь). Только для симулятора. -->
+        <div class="drive-view drive-view-field" id="drive-field-wrap" style="display:none;">
+          <div class="drive-label">как понимает <span class="muted">поле аффордансов</span></div>
+          <div class="drive-canvas-box" style="position:relative;"><img id="drive-field" alt="" style="width:100%;height:100%;object-fit:contain;border-radius:inherit;"></div>
+        </div>
         <!-- 2 · источник + режим -->
         <div class="drive-controls">
           <button id="cam-toggle" type="button" class="drive-btn primary">включить камеру</button>
