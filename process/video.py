@@ -274,6 +274,14 @@ class ObjectTracker:
     belief_core — no separate matcher. This subsumes «invariant recognition»: not needed, continuity
     carries identity (probe br_track_wave: riding held 25/25 through a turn, static lost it)."""
 
+    # object PERMANENCE horizon: an object not re-seen in this many observe-ticks has driven out of the
+    # world — forget it. The tracker holds SHORT-TERM continuity, not a lifelong registry; without this
+    # `_protos` grew unbounded and _resonance re-plants ALL of them every parvo tick (O(n)), so a soak
+    # starved parvo (objs 5→125, parvo 5.5→2.4Hz — the «здоровье узнавания» tail). ~40 ticks ≈ several
+    # seconds at parvo pace; a thing gone that long is re-born fresh if it returns (place-memory is a
+    # different organ). Bounding n_objects keeps resonance — and therefore parvo — fast.
+    _STALE_TICKS = 40
+
     def __init__(self, n_units: int = 256, lr: float = 0.25, bar: float = 0.6, seed: int = 5):
         self._n = int(n_units)
         self.lr = float(lr)            # how fast the prototype rides toward the new view
@@ -284,6 +292,7 @@ class ObjectTracker:
         self._chroma: "dict[int, np.ndarray]" = {}     # object id → last-seen opponent chroma (COLOUR memory)
         self._next = 0
         self._last_seen: "dict[int, int]" = {}
+        self._tick = 0                 # monotonic observe counter (len(_frames) is capped → useless for recency)
 
     def _resonance(self, feature):
         """Settle the feature onto the tracked-object attractors → (best_id, overlap)."""
@@ -308,10 +317,17 @@ class ObjectTracker:
         if feature is None or not np.any(feature):
             return None, False, 0.0
         feature = np.asarray(feature, dtype=float)
+        self._tick += 1
+        if self._protos:                                # forget objects long gone from view BEFORE the
+            stale = [k for k, s in self._last_seen.items()   # resonance re-plants them — keeps it O(few)
+                     if self._tick - s > self._STALE_TICKS]
+            for k in stale:
+                self._protos.pop(k, None); self._thumbs.pop(k, None)
+                self._chroma.pop(k, None); self._last_seen.pop(k, None)
         oid, ov = self._resonance(feature)
         if oid is not None and ov >= self.bar:
             self._protos[oid] = (1.0 - self.lr) * self._protos[oid] + self.lr * feature   # RIDE
-            self._last_seen[oid] = int(t)
+            self._last_seen[oid] = self._tick
             if thumb is not None:
                 self._thumbs[oid] = thumb               # refresh the held image to the latest view
             if chroma is not None:
@@ -322,7 +338,7 @@ class ObjectTracker:
         nid = self._next
         self._next += 1
         self._protos[nid] = feature.copy()                  # a NEW object enters the scene
-        self._last_seen[nid] = int(t)
+        self._last_seen[nid] = self._tick
         if thumb is not None:
             self._thumbs[nid] = thumb
         if chroma is not None:
