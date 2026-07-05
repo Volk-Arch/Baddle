@@ -539,16 +539,26 @@ async function startServerDrive(opts) {
   } else if (srvState.mapSim && srvState.mapSim.setTrack) {
     srvState.mapSim.setTrack(null);                        // reset the map to the built-in circuit
   }
+  const carla = !!(document.getElementById('sim-carla') || {}).checked;  // мир = CARLA за тем же кольцом
   try {
     const r = await fetch('/api/sim/drive/start', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ realtime: true, city, eyes, restart: true, track: track || undefined, lights: lights || undefined }),
+      body: JSON.stringify({ realtime: true, city, eyes, restart: true, track: track || undefined,
+                             lights: lights || undefined, engine: carla ? 'carla' : undefined }),
     });
     if (!(await r.json()).ok) throw new Error('сервер не стартовал');
   } catch (e) {
     if (status) status.textContent = 'не запустился: ' + e.message;
     return;
   }
+  attachServerDriveView();
+}
+
+// The VIEW half, separate from the start: a session begun elsewhere (API, a probe, an earlier tab)
+// keeps running server-side — the tab must ATTACH to it, not sit «пусто» until the button spawns a
+// new one (Igor hit exactly that: a live CARLA session, an empty tab).
+function attachServerDriveView() {
+  if (srvState.on) return;
   srvState.on = true;
   const btn = document.getElementById('srv-drive-btn'); if (btn) btn.textContent = '⏹ остановить';
   const mapWrap = document.getElementById('drive-map-wrap'); if (mapWrap) mapWrap.style.display = '';
@@ -611,6 +621,16 @@ async function stopServerDrive() {
   const prev = document.getElementById('cam-preview');
   if (prev) { prev.style.display = ''; try { prev.getContext('2d').clearRect(0, 0, prev.width, prev.height); } catch (e) { /* ignore */ } }
 }
+
+// AUTO-ATTACH: a session started elsewhere (API, a probe, an earlier tab) keeps running server-side
+// — the tab hooks its view up on sight instead of sitting empty until the button spawns a NEW one.
+setInterval(async () => {
+  if (srvState.on) return;
+  try {
+    const res = await (await fetch('/api/sim/drive/state?pov=0')).json();
+    if (res && res.ok && res.running) attachServerDriveView();
+  } catch (e) { /* server quiet */ }
+}, 3000);
 
 function stopCamera() {
   camState.running = false; camState.bbox = null; camState.source = '';

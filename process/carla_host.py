@@ -32,9 +32,12 @@ _HW_PROFILE = (0.012, 0.36)   # road half-width ruler vs nearness — city lane 
 _DEPTH_SCALE = 16.0           # bumper-row nearness family (drive_world parity)
 
 
-def _to_retina(hi: np.ndarray) -> np.ndarray:
-    h2, w2 = hi.shape[0] // 2, hi.shape[1] // 2
-    return hi.reshape(h2, 2, w2, 2, 3).mean(axis=(1, 3)).astype(np.uint8)
+def _to_retina(hi: np.ndarray, s: int) -> np.ndarray:
+    """Area-mean downsample ×s — the camera's optics; the retina STAYS 256×144 (the field and the
+    depth statistics are resolution-free — row medians and mass gates don't sharpen with pixels),
+    only the viewer's frame_hi grows with render_scale (free on the UE4 GPU)."""
+    h2, w2 = hi.shape[0] // s, hi.shape[1] // s
+    return hi.reshape(h2, s, w2, s, 3).mean(axis=(1, 3)).astype(np.uint8)
 
 
 def host_main(shm_name: str, cfg: dict) -> None:
@@ -82,7 +85,10 @@ def host_main(shm_name: str, cfg: dict) -> None:
         if ego is None:
             raise RuntimeError("no free spawn point")
         actors.append(ego)
-        W, H = int(cfg["w"]) * 2, int(cfg["h"]) * 2
+        S = max(1, int(cfg.get("render_scale", 2)))
+        W, H = int(cfg["w"]) * S, int(cfg["h"]) * S
+        spectator = world.get_spectator()          # the UE4 window follows the ego — «в открытом
+        #                                            движке общий вид, субстрата не видно» (Igor)
 
         def cam(kind, w, h):
             cb = bp.find(kind)
@@ -216,9 +222,20 @@ def host_main(shm_name: str, cfg: dict) -> None:
             if kinds:
                 wt.lap_crashes += 1
                 ring.push_hit(kinds, min(1.5, speed_u / max(V_DESIGN_U, 1e-6)))
-            retina = _to_retina(hi)
+            retina = _to_retina(hi, S)
             ring.publish(ctr, _meta_from(wt, sim_time, 0.0, 52.0),
                          retina, nearness, sem_out, hi)
+            if ctr % 15 == 0:                      # chase-cam for the UE4 window (see the substrate!)
+                try:
+                    tf = ego.get_transform()
+                    yaw = math.radians(tf.rotation.yaw)
+                    spectator.set_transform(carla.Transform(
+                        carla.Location(x=tf.location.x - 8.0 * math.cos(yaw),
+                                       y=tf.location.y - 8.0 * math.sin(yaw),
+                                       z=tf.location.z + 5.0),
+                        carla.Rotation(pitch=-18.0, yaw=tf.rotation.yaw)))
+                except Exception:
+                    pass
             shared["frame"] = hi
             shared["ctr"] = ctr
             shared["sim"] = sim_time
@@ -239,7 +256,14 @@ def host_main(shm_name: str, cfg: dict) -> None:
         try:
             if stop_evt is not None:
                 stop_evt.set()
-                time.sleep(0.05)
+                time.sleep(0.15)
+        except Exception:
+            pass
+        # ASYNC FIRST: if this process gets killed mid-cleanup, a world left in synchronous_mode
+        # with no ticker freezes the whole simulator (the next client times out on connect — hit
+        # exactly that after a 2s-wait kill). Actor sweep can fail later; the settings must not.
+        try:
+            world.apply_settings(original)
         except Exception:
             pass
         for a in actors:
@@ -247,10 +271,6 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 a.destroy()
             except Exception:
                 pass
-        try:
-            world.apply_settings(original)
-        except Exception:
-            pass
         ring.close()
         shm.close()
 

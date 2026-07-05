@@ -472,7 +472,10 @@ def api_sim_drive_start():
             thin_dt=float(_thin or 0.06),
             duration_s=data.get("duration_s"),
             eyes=bool(data.get("eyes", False)),
-            world_kw=world_kw, fps=float(data.get("fps", 30.0) or 30.0))
+            world_kw=world_kw, fps=float(data.get("fps", 30.0) or 30.0),
+            # the retina stays 256×144 (field/depth statistics are resolution-free); the CARLA
+            # viewer frame rides the UE4 GPU — crisper for free
+            render_scale=(3 if world_kw.get("engine") == "carla" else 2))
     else:
         from process.drive_runner import DriveRun
         from process.drive_world import DriveWorld

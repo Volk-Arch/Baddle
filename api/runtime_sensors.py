@@ -752,71 +752,52 @@ class SensorsMixin:
             # below 0.415 (a human's ArrowDown reaches 0.1), so the substrate PHYSICALLY could not slow
             # for the hairpin no matter what it learned (audit 2026-07-02). Same actuator as the human.
             throttle = self._motor_throttle = float(_np.clip(self._motor_throttle, -1.0, 1.0))
-            # AFFORDANCE-FIELD reflex — innate, pre-categorical (Igor: «либо уходишь в бок, либо
-            # тормозишь в 0», now as the medium's own answer). The field already RACED my candidate
-            # paces against every mass's future: shed = how much pace the medium says to give up
-            # (1 = nothing flows → floor reaches −1, a full stop); side = which lateral neighbour
-            # lies on the cheaper route (уход rather than push-away — the detour BEHIND a crosser
-            # falls out of the path itself). Applied to the EMITTED command, not the OU/policy
-            # state — a brainstem override, gone when the medium opens; the constrained state is in
-            # the probe (pressure dim), so lived outcome refines the response prospectively.
+            # AFFORDANCE-FIELD reflex — innate, pre-categorical, and CONTINUOUS (Igor: «это же
+            # волновой процесс… нажать можно от 0 до 100 плавно»). The field's race already
+            # answers with a continuous quantity: v_open = the fastest pace fraction that still
+            # FLOWS (0 = nothing does, up to 1.3× current). The sandbox pedal is the same axis —
+            # target speed = v_max·(1+t)/2, so the medium's license IS a pedal position:
+            # cap = 2·v_open − 1. The old three-branch switch (free / squeezed / blocked, with
+            # fixed −0.82/−0.92 brake steps and an argmax-of-5-lanes side) discretised exactly
+            # what the wave computes smoothly — the branches, both brake constants and the lane
+            # quantisation collapse into the cap plus the streamline's own continuous lean.
             try:
                 _vs3 = getattr(self, "_video_stream", None)
                 _fld3 = getattr(_vs3, "_last_field", None)
                 if _fld3 is not None and getattr(_fld3, "phi", None) is not None:
-                    # (The always-on peripersonal SHY-steer was probed OUT here — seeded ladder:
-                    # offroad 16 → 31 → 48 at gains 0 / 0.18 / 0.35: in a building-lined world a
-                    # constant bias destabilises the fresh substrate's lane keeping. The squeeze IS
-                    # still FELT (pressure→NE) — the wall presses on the chemistry, not the wheel;
-                    # the steer half returns with the learned road layer / lane-margin scaling.)
-                    _shed3 = float(getattr(_fld3, "shed", 0.0) or 0.0)
-                    if _shed3 <= 0.0:
-                        # the SYMMETRIC half of the reflex — «путь наименьшего сопротивления» for
-                        # PACE: the UP candidate raced clean (narrower cone, dearer fog, movers at
-                        # the earlier arrival), so the medium itself licenses speeding up. A pace
-                        # RATCHET builds while the flow holds and vanishes at the first shed —
-                        # without it the field only ever braked and a cold substrate crawled a
-                        # free straight (Igor: «сама физика должна давать меньше»).
-                        _pf = float(getattr(self, "_pace_floor", 0.0))
-                        if float(getattr(_fld3, "v_open", 0.0) or 0.0) > \
-                                float(getattr(_fld3, "_sf", 1.0) or 1.0) * 1.05:
-                            _pf = min(1.0, _pf + 0.08 * _rel)   # bound = the actuator; the medium's
-                        else:                                   # own license IS the ceiling (the UP
-                            _pf = 0.0                           # race re-verifies every thick tick,
-                        self._pace_floor = _pf                  # the first shed kills the floor)
-                        throttle = float(max(throttle, _pf))
-                    elif _shed3 < 0.999:
-                        # the ratchet PRESSES DOWN to the brake cap instead of vanishing — the old
-                        # zeroing made a sawtooth (floor 1.0 -> 0 -> re-climb); with the continuous
-                        # shed the cap itself is smooth, so deceleration is a slope, not a step
-                        _cap = 0.3 - 1.3 * _shed3
-                        self._pace_floor = float(min(float(getattr(self, "_pace_floor", 0.0)),
-                                                     max(0.0, _cap)))
+                    _sf3 = float(getattr(_fld3, "_sf", 1.0) or 1.0)
+                    _vopen = float(getattr(_fld3, "v_open", 0.0) or 0.0)
+                    # v_open is a probe AROUND my current pace (bisection tops out at 1.3×sf), not
+                    # an absolute license — capping the pedal by it while STANDING self-locks the
+                    # car at zero (2·0.065−1 = −0.87 forever; the 2-min smoke sat at lap 0). The
+                    # asymmetry is honest: UPWARD the medium's ceiling is UNMEASURED beyond the
+                    # probe → only the ratchet climbs; DOWNWARD v_open IS the license and the cap
+                    # is its continuous pedal position: cap = 2·v_open − 1.
+                    _pf = float(getattr(self, "_pace_floor", 0.0))
+                    if _vopen > _sf3 * 1.05:                     # flows above me → climb, no cap
+                        _pf = min(1.0, _pf + 0.08 * _rel)        # bound = the actuator
+                    else:                                        # give pace — down to the license
+                        _cap = 2.0 * _vopen - 1.0
+                        _pf = float(min(_pf, max(0.0, _cap)))
                         throttle = float(min(throttle, _cap))
-                        steer = float(_np.clip(steer + 0.45 * float(_fld3.side) * _shed3, -1.0, 1.0))
-                    else:
-                        # BLOCKED. A full stop is for a true dead-end only. The way out is the
-                        # field's OWN descent: the medium is top-down and the shadow BEHIND a mass
-                        # is UNKNOWN — fog at a cost, not a wall — so the trajectory already
-                        # threads «за зданием» (the separate BEV rescue pass dissolved into the
-                        # medium, 2026-07-04). Fallback: the lane counterfactual (side).
-                        self._pace_floor = 0.0
+                        if _cap <= -0.96:
+                            # a DEAD stop froze the view and the field never re-decided (16 sim-s
+                            # parked, debug 2026-07-03): perception needs the scene to keep
+                            # shifting — a barely-perceptible creep is the eye's saccade
+                            throttle = float(max(throttle, -0.96))
+                    self._pace_floor = _pf
+                    throttle = float(_np.clip(max(throttle, _pf), -1.0, 1.0))
+                    # the lean is the STREAMLINE's own — continuous direction of the descent,
+                    # weighted by how much pace the medium says to give up (free flow → straight
+                    # descent → the term vanishes by itself). Replaces the 5-lane argmax side.
+                    _give = float(_np.clip(1.0 - _vopen / max(_sf3, 1e-2), 0.0, 1.0))
+                    if _give > 1e-3:
                         _esc = 0.0
                         try:
                             _esc = float(_fld3.escape_dir())
                         except Exception:
                             pass
-                        if abs(_esc) < 0.05:
-                            _esc = float(getattr(_fld3, "side", 0.0) or 0.0)
-                        if abs(_esc) >= 0.05:
-                            throttle = float(min(throttle, -0.82))
-                            steer = float(_np.clip(steer + 0.7 * _esc, -1.0, 1.0))
-                        else:
-                            # symmetric tie: a DEAD stop froze the view and the tie never broke
-                            # (debug: 16 sim-s parked). Nudge at a barely-perceptible pace — the
-                            # scene shifts, the field's path finds its side, the OU wheel wobble
-                            # does the rest. Into a true wall this scrubs harmlessly at ~0.04.
-                            throttle = float(min(throttle, -0.92))
+                        steer = float(_np.clip(steer + 0.55 * _esc * _give, -1.0, 1.0))
             except Exception:
                 pass
             try:                             # command → its cortical slot: the act sits IN the field, so the

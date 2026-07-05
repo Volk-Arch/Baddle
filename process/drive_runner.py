@@ -579,7 +579,9 @@ class FreeRun(_RunBase):
         except Exception:
             pass
         try:
-            self.proc.wait(timeout=2.0)
+            # CARLA needs the longer grace: its host must restore async settings over RPC before
+            # dying — a kill mid-cleanup leaves the whole simulator frozen in sync mode
+            self.proc.wait(timeout=(8.0 if getattr(self, "engine", "numpy") == "carla" else 2.0))
         except Exception:
             try:
                 self.proc.kill()
