@@ -52,6 +52,13 @@ A_LAT = 1.0            # my lateral authority, hw/s — CONSTANT in speed (the s
 BODY_HW = 0.35         # my half-width in road half-widths (a car fills ~0.7 of its lane). ONE
 #                        body constant, two duties: occupied dilates by it (configuration space)
 #                        and the reachability cone carries it as near-slack.
+R_MIN_U = 1.2          # the body's minimum turning radius in world u — the NONHOLONOMIC bound: a
+#                        car cannot move sideways, its lateral reach over a short path is the arc
+#                        x = R − √(R²−z²) (quadratic near the nose, free past a quarter turn). The
+#                        time-only cone (A_LAT·z/v) opened to the WHOLE world at a crawl («вбок
+#                        можно сразу») — exactly how the CARLA ego walked itself into arcades. A
+#                        linear wedge was probed and rejected on paper: it walls the honest 90°
+#                        arc (x=z=R) and the city gate would collapse again.
 
 
 def ground_domain(depth):
@@ -410,8 +417,15 @@ class AffordanceField:
             # the reachability CONE at this pace: lateral rate is A_LAT regardless of speed, so
             # cells beyond |x| = A_LAT·z/v cannot be reached without shedding — walls FOR THIS
             # CANDIDATE (corner speed emerges here: braking widens the cone until the road's side
-            # exit falls inside it)
-            cone = np.abs(xx_cell) > (A_LAT * zz_cell / v_u + BODY_HW)
+            # exit falls inside it). AND the nonholonomic ARC |x| ≤ R−√(R²−z²): sideways reach is
+            # bounded by the path's own geometry as well as by time — at a crawl the time cone
+            # alone opened everywhere, licensing lateral walks a car cannot make; past a quarter
+            # turn (z ≥ R) the arc frees everything, so honest 90° corners stay reachable.
+            arc = np.where(zz_cell < R_MIN_U,
+                           R_MIN_U - np.sqrt(np.maximum(R_MIN_U ** 2 - zz_cell ** 2, 0.0)),
+                           X_MAX)
+            reach = np.minimum(A_LAT * zz_cell / v_u, arc)
+            cone = np.abs(xx_cell) > (reach + BODY_HW)
             m = 1.0 + imp0 + zdyn + unk * (1.5 + 5.0 * vf * vf) + 300.0 * cone
             if self._halo is not None:
                 m = m + 6.0 * vf * self._halo                # берегись стены тем шире, чем быстрее
