@@ -65,12 +65,28 @@ def ground_domain(depth):
     impassable. Returns (y0, lower, excess, gate, row_med_ground)."""
     d = np.asarray(depth, dtype=float)
     row_med = np.median(d, axis=1)
-    ok = row_med > 0.02 * float(d.max() + 1e-9)
-    # the GROUND is the contiguous floor band that touches the BUMPER (bottom row) — an overhead
-    # structure wide enough to own a row's median (a signal arm across half the frame) must not
-    # drag the domain up into the sky (it did: y0=15, 47 sky rows of metric-wall, tau x100)
-    not_ok = np.where(~ok)[0]
-    y0 = int(not_ok[-1] + 1) if not_ok.size else 0
+    # THE FLOOR IS WHAT KEEPS COMING CLOSER — the contiguous bumper-touching run of rows whose
+    # median ADVANCES row to row. The old cutoff (row_med > 2% of max) assumed SKY above the
+    # horizon; a city fills the frame to the top with honestly-near facades, the domain swallowed
+    # them and their flat median block built a full-width phantom wall (CARLA probe 2026-07-05:
+    # y0=0, shed=1 on an open street). Growth is the floor's own signature — sky (flat ~0) and
+    # facades (flat at their distance) BOTH fail it; the sandbox horizon lands on the same row
+    # the old rule found. Single-row stalls pass (a marking band, a light's arm); two in a row =
+    # the horizon.
+    adv = row_med[1:] - row_med[:-1]                    # nearness rising toward the bumper
+    pos = adv[adv > 1e-9]
+    adv_med = float(np.median(pos)) if pos.size else 1e-9
+    grow = adv > 0.05 * adv_med
+    y0 = 0
+    run = 0
+    for r in range(len(adv) - 1, -1, -1):
+        if grow[r]:
+            run = 0
+        else:
+            run += 1
+            if run >= 2:
+                y0 = r + run
+                break
     if y0 >= d.shape[0] - 5:
         y0 = int(0.5 * d.shape[0])
     lower = d[y0:, :]
