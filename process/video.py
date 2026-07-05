@@ -437,28 +437,56 @@ class VideoStream:
                 blobs.append((float(ys.mean()) + y0, float(xs.mean()),
                               float(np.sqrt(sizes[i] / np.pi)),
                               float(np.median(lower[ys, xs])) / dmax))    # retina coords + own t
-        prev = getattr(self, "_prev_field_blobs", [])
         dt = max(float(rel_thick) * 0.18, 1e-3)
+        # A mass has INERTIA — its velocity cannot jump tick to tick (Igor: «мир не меняется
+        # мгновенно; расчёт от кадра к кадру не должен скакать»). The raw two-tick centroid diff
+        # divided by 0.18s turned every pixel of segmentation noise into a huge velocity spike:
+        # the mover's bump breathed, φ breathed, v_open jumped by 0.66 p90 on an EMPTY straight
+        # (jitter probe 2026-07-05). Tracks now carry the constant-velocity MLE — the cumulative
+        # mean v̂ += (v_meas − v̂)/n — with a self-relative residual reset: a residual above the
+        # track's own spread = a real manoeuvre, restart the estimate. Not an EMA primitive: n
+        # grows, the estimator converges; the reset is what keeps it honest under turns.
+        tracks = getattr(self, "_mover_tracks", [])
+        new_tracks = []
         movers = []
         for (ry, rx, rad, t_m) in blobs:
-            vy = vx = vt = 0.0
-            if prev:
-                cand = []
-                for (py, px, _pr, pt) in prev:                # prev centroid warped into THIS frame
-                    wy2 = (py - h / 2.0) * scale + h / 2.0 + dy
-                    wx2 = (px - w / 2.0) * scale + w / 2.0 + dx
-                    cand.append(((wy2 - ry) ** 2 + (wx2 - rx) ** 2, wy2, wx2, pt))
-                d2, wy2, wx2, pt = min(cand)
-                if d2 < 25 ** 2:                              # matched — else a NEW mass (v unknown)
-                    vy, vx = (ry - wy2) / dt, (rx - wx2) / dt
-                    vt = (t_m - pt) / dt
+            best = None
+            for tr in tracks:
+                wy2 = (tr["y"] - h / 2.0) * scale + h / 2.0 + dy
+                wx2 = (tr["x"] - w / 2.0) * scale + w / 2.0 + dx
+                d2 = (wy2 - ry) ** 2 + (wx2 - rx) ** 2
+                if d2 < 25 ** 2 and (best is None or d2 < best[0]):
+                    best = (d2, wy2, wx2, tr)
+            if best is None:
+                new_tracks.append({"y": ry, "x": rx, "t": t_m, "vy": 0.0, "vx": 0.0,
+                                   "vt": 0.0, "n": 0, "r2": 0.0})
+                continue
+            _d2, wy2, wx2, tr = best
+            tracks.remove(tr)                              # one blob per track
+            vy_m, vx_m = (ry - wy2) / dt, (rx - wx2) / dt
+            vt_m = (t_m - tr["t"]) / dt
+            n = tr["n"]
+            if n >= 1:
+                res = float(np.hypot(vy_m - tr["vy"], vx_m - tr["vx"]))
+                sig = float(np.sqrt(tr["r2"] / max(n, 1))) + 1e-6
+                if n >= 3 and res > 2.5 * sig:
+                    n = 0                                  # manoeuvre — the constant-v model broke
+                else:
+                    tr["r2"] += res * res
+            k = 1.0 / (n + 1.0)
+            tr["vy"] += (vy_m - tr["vy"]) * k
+            tr["vx"] += (vx_m - tr["vx"]) * k
+            tr["vt"] += (vt_m - tr["vt"]) * k
+            tr["n"] = n + 1
+            tr["y"], tr["x"], tr["t"] = ry, rx, t_m
+            new_tracks.append(tr)
             # a MOVER is a mass that would displace by more than its own size within the field's
             # horizon (~2s) — its own radius sets the scale. Static masses (buildings, poles) stay
             # geometry (the occupied cells already carry them); listing them as movers double-counted
             # and, with the uncertainty cone, inflated them into road-blockers (deadlock 2026-07-03).
-            if float(np.hypot(vy, vx)) * 2.0 > rad:
-                movers.append((rx, t_m, rad, vx, vt))         # the projection's mover contract
-        self._prev_field_blobs = blobs
+            if float(np.hypot(tr["vy"], tr["vx"])) * 2.0 > rad:
+                movers.append((rx, t_m, rad, tr["vx"], tr["vt"]))   # the projection's mover contract
+        self._mover_tracks = new_tracks
         return movers
 
     def _select_gaze(self, arr):

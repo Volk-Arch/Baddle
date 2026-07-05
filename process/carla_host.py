@@ -75,7 +75,8 @@ def host_main(shm_name: str, cfg: dict) -> None:
                     pass
         vbp = (bp.filter("vehicle.*model3*") or bp.filter("vehicle.*"))[0]
         vbp.set_attribute("role_name", "baddle_ego")
-        spawns = world.get_map().get_spawn_points()
+        cmap = world.get_map()
+        spawns = cmap.get_spawn_points()
         first = int(cfg.get("spawn", 0))
         ego = None
         for k in range(len(spawns)):           # the wanted point first, then walk the list
@@ -85,6 +86,17 @@ def host_main(shm_name: str, cfg: dict) -> None:
         if ego is None:
             raise RuntimeError("no free spawn point")
         actors.append(ego)
+        try:
+            # SNAP to the nearest driving lane's centre, aligned ALONG it — a spawn that faces a
+            # kerb sends the cold substrate onto the pavement in its first blind second
+            wp = cmap.get_waypoint(ego.get_location(), project_to_road=True,
+                                   lane_type=carla.LaneType.Driving)
+            if wp is not None:
+                tf = wp.transform
+                tf.location.z += 0.3
+                ego.set_transform(tf)
+        except Exception:
+            pass
         S = max(1, int(cfg.get("render_scale", 2)))
         W, H = int(cfg["w"]) * S, int(cfg["h"]) * S
         spectator = world.get_spectator()          # the UE4 window follows the ego — «в открытом
@@ -111,7 +123,40 @@ def host_main(shm_name: str, cfg: dict) -> None:
         lv = world.spawn_actor(bp.find("sensor.other.lane_invasion"), carla.Transform(), attach_to=ego)
         actors.append(lv); lv.listen(lane_q.put)
 
-        ring.init_header(fps, 6, ("linear", 8.0, V_DESIGN_U, _HW_PROFILE))
+        # AUTO lateral ruler: the world declares its own road half-width, measured, not assumed —
+        # stand for a beat, read the semantic road run around the centre on the bumper rows over
+        # ~45 frames, take the median. (The sandbox hands its ruler analytically; a real rig earns
+        # it from the learned road edge later — this adapter earns it from the teacher channel.)
+        hw_meas = []
+        for _ in range(45):
+            ego.apply_control(carla.VehicleControl(brake=1.0))
+            world.tick()
+            try:
+                sm = q_sem.get(timeout=2.0)
+                while not q_rgb.empty():
+                    q_rgb.get_nowait()
+                while not q_dep.empty():
+                    q_dep.get_nowait()
+                tg = np.frombuffer(sm.raw_data, np.uint8).reshape(cfg["h"], cfg["w"], 4)[:, :, 2]
+                roadm = (tg == 1) | (tg == 24)
+                cxm = cfg["w"] // 2
+                for r in range(cfg["h"] - 1, cfg["h"] - 25, -1):
+                    if not roadm[r, cxm]:
+                        continue
+                    lo = cxm
+                    while lo > 0 and roadm[r, lo - 1]:
+                        lo -= 1
+                    hi2 = cxm
+                    while hi2 < cfg["w"] - 1 and roadm[r, hi2 + 1]:
+                        hi2 += 1
+                    hw_meas.append(0.5 * (hi2 - lo))
+            except Exception:
+                pass
+        hw_profile = _HW_PROFILE
+        if len(hw_meas) > 30:
+            b_est = float(np.clip(float(np.median(hw_meas)) / cfg["w"] - 0.012, 0.15, 0.48))
+            hw_profile = (0.012, b_est)
+        ring.init_header(fps, 6, ("linear", 8.0, V_DESIGN_U, hw_profile))
         import threading
         shared: dict = {}
         stop_evt = threading.Event()

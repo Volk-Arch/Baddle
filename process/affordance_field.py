@@ -311,6 +311,11 @@ class AffordanceField:
                 state = state.copy()
                 state[take] = np.where(w_s[take] == 3, 1, w_s[take]).astype(np.uint8)
                 road = road | (take & (w_s == 3))
+            # (A two-look hold on VANISHING masses was probed here and rejected — 2026-07-05: traj
+            # jitter 0.79→1.01, no gain. The residual shake is the flat valley's own honesty: φ is
+            # near-equal across an open road, the descent is rightfully indifferent to ±1 cell;
+            # the DECISIONS the wheel reads — v_open/side — are what the mover-inertia fix
+            # steadied. Не пере-пробовать.)
             self._mem = (np.where(obs > 0, obs, np.where(take, w_s, 0)).astype(np.uint8),
                          np.where(obs > 0, 0.0, np.where(take, w_a, 99.0)).astype(np.float32))
         else:
