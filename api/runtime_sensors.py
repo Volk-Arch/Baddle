@@ -2,6 +2,16 @@
 input-family methods extracted from the Runtime god-object (SensorsMixin)."""
 from __future__ import annotations
 
+# SELECTIVE-ENCODING JND — a drive tick is stored only if its nearest already-stored
+# experience is less similar than this. The 6-d motor probe maps its features (gaze,
+# gaze-trend, speed, looming, nearness, field-pressure) into a FIXED [0, π] scale, so
+# circular_similarity is world-independent and this is an honest perceptual just-noticeable-
+# difference, not a substrate-relative cutoff. Calibrated: a lived trace's CONSECUTIVE ticks
+# (the same moment 60ms apart) sit at median similarity 0.9998 — «the same driving situation».
+# At 0.999 the log keeps ~1 tick in 5 (the genuinely-distinct states) and drops the near-exact
+# cruise duplicates; the 8000 cap then fills in ~40 sim-min instead of 8 (probe 2026-07-05).
+_MOTOR_WRITE_JND = 0.999
+
 
 class SensorsMixin:
     def feed_live_text(self, buffer: str) -> dict:
@@ -479,14 +489,16 @@ class SensorsMixin:
             try:
                 import math as _math
                 _toll = 0.65 + 0.5 * float(crash_speed)
-                _step = float(dt) if dt else 0.18
-                _back = 0
+                # AGE from the entry's own sim-time, not entries-walked × dt: selective encoding
+                # leaves gaps in the log (steady cruise isn't stored), so a hop-count age would
+                # over-reach the ~0.6s decay window. The true elapsed time is honest under any
+                # storage density (near a crash the danger ticks ARE all stored — distinct signatures).
+                _now = float(self.loop.ts)
                 for _idx in range(len(self.action_log._entries) - 1, -1, -1):
                     _e = self.action_log._entries[_idx]
                     if _e.action != "drive":
                         continue
-                    _back += 1
-                    _age = _back * _step
+                    _age = _now - float(_e.ts)
                     if _age > 1.5:
                         break
                     _stamp = -_toll * _math.exp(-_age / 0.6)
@@ -651,6 +663,8 @@ class SensorsMixin:
             # corrects (the policy pull below can override it entirely once crashes have taught a better move).
             probe = None; gaze_bias = 0.0
             pull_s, pull_t, wsum = 0.0, 0.0, 0.0
+            _nb = []                                     # lived neighborhood; defined here so the
+            #                                              selective-encoding gate is safe if perception throws
             try:
                 _vs = getattr(self, "_video_stream", None)
                 _fov = getattr(_vs, "_last_fovea", None) or {}
@@ -807,8 +821,21 @@ class SensorsMixin:
                 pass
             trace["motor"] = {"steer": round(steer, 3), "throttle": round(throttle, 3)}
             try:                             # log the act WITH its full command → future policy recall; next
-                self._pending_motor_entry = self._record_action("drive", command=[steer, throttle], signature=probe)
-            except Exception:                #                            tick's outcome (goal met / crash) backfills
+                #                            tick's outcome (goal met / crash) backfills it.
+                # SELECTIVE ENCODING — the substrate STORES what surprised it, not every 60ms tick on a
+                # clock. `_nb` (queried above, on the log as it stood BEFORE this act) is the lived
+                # neighborhood sorted by similarity; `_nb[0][0]` = the nearest stored experience. When
+                # that neighbour is all-but-identical (≥ the JND), this state is already densely in the
+                # log — one more copy teaches the policy nothing and only balloons the O(n) recall query.
+                # The 6-d probe already carries the danger dims (looming/nearness/pressure), so an
+                # off-nominal state is a DISTINCT signature = novel = always stored; only steady cruise
+                # is dropped. Biology's own gate: the hippocampus lays a trace on novelty, not on a clock.
+                # The entry is still BUILT (store=False) so the one-tick outcome backfill + felt-agency —
+                # proprioception of the act — run unchanged; it just doesn't enter the recalled log.
+                _novel = (not _nb) or _nb[0][0] < _MOTOR_WRITE_JND
+                self._pending_motor_entry = self._record_action(
+                    "drive", command=[steer, throttle], signature=probe, store=_novel)
+            except Exception:
                 pass
         except Exception:
             pass

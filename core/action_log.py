@@ -135,8 +135,15 @@ class ActionLog:
         wall_ts: float = 0.0,
         subject: str = "",
         command: "list[float] | None" = None,
+        store: bool = True,
     ) -> ActionLogEntry:
-        """Append one significant-tick entry. FIFO eviction at capacity."""
+        """Build one significant-tick entry (FIFO eviction at capacity).
+
+        store=False builds and returns the entry WITHOUT adding it to the log —
+        the caller still gets an object to hold for a one-tick outcome backfill
+        (felt-agency is per-tick proprioception), but the episodic log itself
+        is spared a redundant near-duplicate. Selective encoding: the substrate
+        stores what SURPRISED it, not every tick on a clock (см. _motor_emit)."""
         if phase_signature is None:
             sig: list[float] = []
         else:
@@ -156,7 +163,8 @@ class ActionLog:
             subject=str(subject),
             command=[] if command is None else [float(x) for x in command],
         )
-        self._append(entry)
+        if store:
+            self._append(entry)
         return entry
 
     def query_similar(
