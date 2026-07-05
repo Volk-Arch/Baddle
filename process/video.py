@@ -515,11 +515,13 @@ class VideoStream:
                 # lane lines converge on the apex), not down at the bright markings under the bonnet nor out
                 # at the verge / oncoming car. A soft forward-gaze band lets the van-point win, so gaze tracks
                 # «куда ехать» over the loudest bottom-up contrast — the missing top-down the audit flagged.
-                hb = getattr(self, "_horizon_band", None)     # depends only on (H,W) → cache it
-                if hb is None or hb.shape != prio.shape:
-                    _yy = np.mgrid[0:H, 0:W][0]
-                    hb = self._horizon_band = 0.68 + 0.32 * np.exp(-((_yy - 0.50 * H) / (0.20 * H)) ** 2)
-                prio = prio * hb
+                # top-down «куда приехать» band — centered on the PATH-END row (not a fixed horizon), so
+                # in a bend the eye rides up INTO the corner where the descent leads. lt = (col, row) frac.
+                lt_x, lt_y = getattr(self, "_look_target", (0.5, 0.42))
+                _yy = getattr(self, "_yy_grid", None)
+                if _yy is None or _yy.shape != prio.shape:
+                    _yy = self._yy_grid = np.mgrid[0:H, 0:W][0].astype(float)
+                prio = prio * (0.55 + 0.45 * np.exp(-((_yy - lt_y * H) / (0.20 * H)) ** 2))
                 # TUNNEL VISION — the useful field of view NARROWS with speed (Igor: «как не
                 # замечать лишнего»): a racer doesn't inspect roadside trees, they stream by as
                 # flow. The tunnel is the horizon band's lateral twin, width ∝ 1/own-pace: standing
@@ -535,7 +537,7 @@ class VideoStream:
                 _xn = getattr(self, "_tunnel_xn", None)
                 if _xn is None or _xn.shape[1] != W:
                     _xn = self._tunnel_xn = (np.arange(W, dtype=float) / max(W - 1, 1))[None, :]
-                prio = prio * (0.25 + 0.75 * np.exp(-0.5 * ((_xn - 0.5) / _sig_t) ** 2))
+                prio = prio * (0.25 + 0.75 * np.exp(-0.5 * ((_xn - lt_x) / _sig_t) ** 2))  # tunnel on the LOOK dir
                 pg = getattr(self, "_gaze", None)
                 if pg is not None:                       # smooth PURSUIT — bias toward the last gaze so the
                     yy2, xx2 = np.mgrid[0:H, 0:W]        # eye FOLLOWS the object frame-to-frame (слежение),
@@ -800,6 +802,22 @@ class VideoStream:
                                               nav=float(nav), law=law,
                                               ego_dx_px=float(dx),
                                               dt_s=float(rel_thick) * 0.18)
+                # LOOK WHERE YOU WANT TO ARRIVE (Igor / racing rule): the fovea looks AHEAD, swung
+                # LATERALLY toward where the predicted path leads — into the corner, not straight. The
+                # swing = the descent's own lateral drift (far end vs the car); a fixed forward row keeps
+                # the eye on the vanishing-point band, not down at the hood (the raw endpoint collapses
+                # near when the path is constrained). A demanding hazard still steals a saccade through
+                # the bottom-up priority — this only sets where the eye RESTS. Held here (parvo); the thin
+                # gaze reads it cheaply.
+                try:
+                    from process.affordance_field import NX as _NXf
+                    _tr = self._last_field.trajectory(max_time_s=3.0)
+                    _lat = 0.0
+                    if len(_tr) >= 4:
+                        _lat = float(np.clip((_tr[-1][1] - _tr[0][1]) / (_NXf * 0.25), -1.0, 1.0))
+                    self._look_target = (float(np.clip(0.5 + 0.42 * _lat, 0.05, 0.95)), 0.42)
+                except Exception:
+                    pass
                 # PRESSURE → CHEM (Igor: «машина смещается — я чувствую, как ДАВИТ; стена рядом
                 # давит») — the medium's resistance against its own free pace is FELT, peripersonal
                 # space. An outlier squeeze over the field's OWN recent history jolts NE/ACh (the

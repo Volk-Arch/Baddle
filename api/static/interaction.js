@@ -739,7 +739,8 @@ if (camToggleBtn) camToggleBtn.addEventListener('click', () => { camState.runnin
 const srvDriveBtn = document.getElementById('srv-drive-btn');
 if (srvDriveBtn) srvDriveBtn.addEventListener('click', () => { srvState.on ? stopServerDrive() : startServerDrive(); });
 // depth is the world's own geometry now, fed on every frame — no stereo toggle (the rendered pair was noise).
-const simRecallCb = document.getElementById('sim-recall');   // «о чём думает» mosaic is costly — let the user off it
+const simRecallCb = document.getElementById('sim-recall');   // «о чём думает» mosaic is costly — off by default now
+if (simRecallCb) camState.showRecall = simRecallCb.checked;  // honour the checkbox on LOAD (change fires only on toggle)
 if (simRecallCb) simRecallCb.addEventListener('change', () => {
   camState.showRecall = simRecallCb.checked;
   const box = document.getElementById('cam-recall');
