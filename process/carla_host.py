@@ -1,0 +1,259 @@
+"""CARLA world HOST — the SAME shared-ring contract as process/drive_host, the world is CARLA's
+UE4 engine. The decoupling bought exactly this: the world is a process behind a seqlock ring; the
+substrate samples frames and writes motor and cannot tell the numpy sandbox from a AAA simulator.
+
+Runs on its OWN interpreter (.venv-carla, Python 3.12 — the carla wheel's ABI), spawned by FreeRun:
+    <.venv-carla python> -m process.carla_host <shm_name> <cfg-json>
+process.drive_host imports cleanly there (numpy-only) and provides the ring protocol AND the
+viewer painter — the waves overlay works over Town10 exactly as over the sandbox.
+
+Contract mapping (the CarlaWorld adapter the roadmap sketched):
+  RGB 512x288        → frame_hi; retina = area-mean half (a camera's optics, as the sandbox)
+  depth camera       → our nearness: t = 1 − clip(d_m / VIEW_M); linear law, VIEW_M ↔ Z_MAX
+  semantic camera    → teacher layer: Road/RoadLine → 1 · Pedestrian → 3 (red-light wall: later)
+  collision sensor   → crash_kinds: vehicle 4 · walker 16 · static 1  (+ lane invasion → 1)
+  apply_control      → ZOH from the ctrl block: throttle ≥ 0 → gas, < 0 → brake
+  sync_mode 30fps    → world.tick() paces the ring exactly like the sandbox host's wall clock
+"""
+from __future__ import annotations
+
+import json
+import math
+import queue
+import sys
+import time
+
+import numpy as np
+
+VIEW_M = 60.0                 # visible range in metres ↔ the field's Z_MAX span (1 u = 7.5 m)
+U_PER_M = 8.0 / VIEW_M
+V_DESIGN_U = 8.3 * U_PER_M    # design pace ≈ 30 km/h city cruise, in field units/s
+_HW_PROFILE = (0.012, 0.36)   # road half-width ruler vs nearness — city lane geometry, fov 90°
+_DEPTH_SCALE = 16.0           # bumper-row nearness family (drive_world parity)
+
+
+def _to_retina(hi: np.ndarray) -> np.ndarray:
+    h2, w2 = hi.shape[0] // 2, hi.shape[1] // 2
+    return hi.reshape(h2, 2, w2, 2, 3).mean(axis=(1, 3)).astype(np.uint8)
+
+
+def host_main(shm_name: str, cfg: dict) -> None:
+    import traceback
+    from multiprocessing import shared_memory
+
+    import carla
+
+    from process.drive_host import (C_HEARTBEAT, C_STOP, H_FPS_EMA, DriveRing,
+                                    _meta_from, _viewer_loop)
+
+    shm = shared_memory.SharedMemory(name=shm_name)
+    ring = DriveRing(shm, w=cfg["w"], h=cfg["h"], S=cfg.get("render_scale", 2),
+                     K=cfg.get("ring_slots", 4), eyes=False)
+    client = carla.Client(cfg.get("carla_host", "127.0.0.1"), int(cfg.get("carla_port", 2000)))
+    client.set_timeout(15.0)
+    world = client.get_world()
+    original = world.get_settings()
+    actors = []
+    stop_evt = None
+    try:
+        fps = float(cfg.get("fps", 30.0))
+        s = world.get_settings()
+        s.synchronous_mode = True
+        s.fixed_delta_seconds = 1.0 / fps
+        world.apply_settings(s)
+        bp = world.get_blueprint_library()
+        # sweep orphans of a previous session (a killed server leaves its ego parked ON the spawn
+        # point — the next spawn collides and the host dies before the first frame)
+        for a in world.get_actors().filter("*"):
+            if getattr(a, "attributes", {}).get("role_name") == "baddle_ego":
+                try:
+                    a.destroy()
+                except Exception:
+                    pass
+        vbp = (bp.filter("vehicle.*model3*") or bp.filter("vehicle.*"))[0]
+        vbp.set_attribute("role_name", "baddle_ego")
+        spawns = world.get_map().get_spawn_points()
+        first = int(cfg.get("spawn", 0))
+        ego = None
+        for k in range(len(spawns)):           # the wanted point first, then walk the list
+            ego = world.try_spawn_actor(vbp, spawns[(first + k) % len(spawns)])
+            if ego is not None:
+                break
+        if ego is None:
+            raise RuntimeError("no free spawn point")
+        actors.append(ego)
+        W, H = int(cfg["w"]) * 2, int(cfg["h"]) * 2
+
+        def cam(kind, w, h):
+            cb = bp.find(kind)
+            cb.set_attribute("image_size_x", str(w))
+            cb.set_attribute("image_size_y", str(h))
+            cb.set_attribute("fov", "90")
+            a = world.spawn_actor(cb, carla.Transform(carla.Location(x=1.3, z=1.6)), attach_to=ego)
+            actors.append(a)
+            q: "queue.Queue" = queue.Queue()
+            a.listen(q.put)
+            return q
+
+        q_rgb = cam("sensor.camera.rgb", W, H)
+        q_dep = cam("sensor.camera.depth", cfg["w"], cfg["h"])
+        q_sem = cam("sensor.camera.semantic_segmentation", cfg["w"], cfg["h"])
+        hits: "queue.Queue" = queue.Queue()
+        col = world.spawn_actor(bp.find("sensor.other.collision"), carla.Transform(), attach_to=ego)
+        actors.append(col); col.listen(hits.put)
+        lane_q: "queue.Queue" = queue.Queue()
+        lv = world.spawn_actor(bp.find("sensor.other.lane_invasion"), carla.Transform(), attach_to=ego)
+        actors.append(lv); lv.listen(lane_q.put)
+
+        ring.init_header(fps, 6, ("linear", 8.0, V_DESIGN_U, _HW_PROFILE))
+        import threading
+        shared: dict = {}
+        stop_evt = threading.Event()
+        threading.Thread(target=_viewer_loop, args=(ring, shared, stop_evt),
+                         name="carla-host-viewer", daemon=True).start()
+
+        class _W:                                   # the telemetry shim _meta_from reads
+            pass
+        wt = _W()
+        wt.lap = 0; wt.lap_clock = 0.0; wt.last_lap_time = 0.0; wt.best_lap_time = 0.0
+        wt.lap_crashes = 0; wt.lap_reds = 0; wt.last_lap_crashes = 0; wt.last_lap_reds = 0
+        wt.light_dist = 9.0; wt.light_color = "green"
+        wt.offroad = False; wt.wheel = 0.0; wt.car_x = 0.0; wt.s = 0.0; wt.speed = 0.0
+
+        world.tick()
+        for q in (q_rgb, q_dep, q_sem):
+            while not q.empty():
+                q.get_nowait()
+        ctr = 0
+        sim_time = 0.0
+        fps_ema = None
+        hb_grace = time.time() + 30.0
+        t_prev = time.perf_counter()
+        last_hit_t = -9.0
+        stuck_since = None
+        reverse_until = -1.0
+        while True:
+            steer, throttle, stop = ring.read_ctrl()
+            if stop:
+                break
+            hb = float(ring.ctrl[C_HEARTBEAT])
+            if hb > 0:
+                hb_grace = max(hb_grace, hb + 10.0)
+            if time.time() > hb_grace:
+                break
+            # our throttle is the sandbox's TARGET-PACE lever, not a pedal: t=0 → cruise, t=−1 →
+            # creep-to-stop (the blocked-escape crawls at ~0.3 m/s there — raw brake=0.82 nailed
+            # the car to the kerb and the escape could never walk it out). A longitudinal
+            # P-controller turns the lever into CARLA pedals.
+            v_now = ego.get_velocity()
+            v_ms = math.sqrt(v_now.x ** 2 + v_now.y ** 2)
+            target_ms = max(0.0, (1.0 + float(throttle)) * 0.5 * 8.3)
+            if sim_time < 1.5:
+                target_ms = min(target_ms, 1.2)  # eyes open before the gas: the field needs its
+                #                                  first parvo ticks before cruise pace is honest
+            # BODY reflex, adapter-level: pressed against a SOLID body (contact + pinned + still
+            # asking to move) → back off for a beat with mirrored steer. The sandbox has no solid
+            # walls, so the substrate's crawl-out never met this; reverse is the actuator's own
+            # degree the substrate doesn't drive yet.
+            now_s = sim_time
+            pinned = (target_ms > 0.3 and v_ms < 0.25 and (now_s - last_hit_t) < 0.6)
+            if pinned and stuck_since is None:
+                stuck_since = now_s
+            elif not pinned:
+                stuck_since = None
+            if stuck_since is not None and (now_s - stuck_since) > 0.7 and now_s > reverse_until:
+                reverse_until = now_s + 0.9
+                stuck_since = None
+            if now_s < reverse_until:
+                ego.apply_control(carla.VehicleControl(
+                    throttle=0.4, reverse=True,
+                    steer=float(np.clip(-steer, -1.0, 1.0))))
+            else:
+                err = target_ms - v_ms
+                ego.apply_control(carla.VehicleControl(
+                    throttle=float(np.clip(0.30 * err, 0.0, 0.85)),
+                    brake=float(np.clip(-0.35 * err, 0.0, 1.0)) if err < -0.3 else 0.0,
+                    steer=float(np.clip(steer, -1.0, 1.0))))
+            world.tick()
+            sim_time += 1.0 / fps
+            ctr += 1
+            rgb = q_rgb.get(timeout=2.0)
+            dep = q_dep.get(timeout=2.0)
+            sem = q_sem.get(timeout=2.0)
+            hi = np.frombuffer(rgb.raw_data, np.uint8).reshape(H, W, 4)[:, :, [2, 1, 0]].copy()
+            a_dep = np.frombuffer(dep.raw_data, np.uint8).reshape(cfg["h"], cfg["w"], 4)
+            d_m = (a_dep[:, :, 2].astype(np.float64) + a_dep[:, :, 1] * 256.0
+                   + a_dep[:, :, 0] * 65536.0) / (2 ** 24 - 1) * 1000.0
+            nearness = np.clip(1.0 - d_m / VIEW_M, 0.0, 1.0) * _DEPTH_SCALE
+            tags = np.frombuffer(sem.raw_data, np.uint8).reshape(cfg["h"], cfg["w"], 4)[:, :, 2]
+            sem_out = np.zeros_like(tags)
+            sem_out[(tags == 1) | (tags == 24)] = 1          # Road + RoadLine — the drivable teacher
+            sem_out[tags == 12] = 3                          # Pedestrian
+            kinds = 0
+            contact = False
+            while not hits.empty():
+                ev = hits.get_nowait()
+                contact = True
+                other = getattr(ev, "other_actor", None)
+                tid = getattr(other, "type_id", "") if other is not None else ""
+                kinds |= 4 if "vehicle" in tid else (16 if "walker" in tid else 1)
+            if contact:
+                # contact EPISODE edge: a car pinned against a kerb fires the sensor EVERY tick
+                # (~30 события/с flooded the pain channel); scraping the same body is ONE lesson
+                if (sim_time - last_hit_t) > 0.5:
+                    pass                                     # fresh episode → kinds stays
+                else:
+                    kinds = 0                                # continuing scrape → already told
+                last_hit_t = sim_time
+            while not lane_q.empty():
+                ev = lane_q.get_nowait()
+                if any("Solid" in str(m.type) for m in getattr(ev, "crossed_lane_markings", [])):
+                    kinds |= 1
+            v = ego.get_velocity()
+            speed_u = math.sqrt(v.x ** 2 + v.y ** 2) * U_PER_M
+            wt.speed = speed_u / 2.6                         # telemetry family: world speed = u/s / s-gain
+            wt.wheel = float(steer); wt.s += speed_u / 2.6 * (1.0 / fps)
+            if kinds:
+                wt.lap_crashes += 1
+                ring.push_hit(kinds, min(1.5, speed_u / max(V_DESIGN_U, 1e-6)))
+            retina = _to_retina(hi)
+            ring.publish(ctr, _meta_from(wt, sim_time, 0.0, 52.0),
+                         retina, nearness, sem_out, hi)
+            shared["frame"] = hi
+            shared["ctr"] = ctr
+            shared["sim"] = sim_time
+            shared["v_u"] = speed_u
+            now = time.perf_counter()
+            el = now - t_prev; t_prev = now
+            inst = 1.0 / max(el, 1e-3)
+            fps_ema = inst if fps_ema is None else fps_ema * 0.9 + inst * 0.1
+            ring.header[H_FPS_EMA] = min(fps_ema, fps)
+    except Exception:
+        try:
+            from process.drive_host import H_ERROR
+            ring.header[H_ERROR] = 1.0
+        except Exception:
+            pass
+        traceback.print_exc()
+    finally:
+        try:
+            if stop_evt is not None:
+                stop_evt.set()
+                time.sleep(0.05)
+        except Exception:
+            pass
+        for a in actors:
+            try:
+                a.destroy()
+            except Exception:
+                pass
+        try:
+            world.apply_settings(original)
+        except Exception:
+            pass
+        ring.close()
+        shm.close()
+
+
+if __name__ == "__main__":
+    host_main(sys.argv[1], json.loads(sys.argv[2]))

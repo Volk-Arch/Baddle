@@ -307,10 +307,14 @@ class DriveRing:
 
     def write_fovea(self, cx: float, cy: float, r: float) -> None:
         c = self.ctrl
+        if c is None:
+            return
         c[C_FOVEA_CX] = float(cx); c[C_FOVEA_CY] = float(cy); c[C_FOVEA_R] = float(r)
 
     def set_view_wanted(self) -> None:
         import time
+        if self.ctrl is None:                  # a route poking a session that already shut down
+            return
         self.ctrl[C_VIEW_WANTED] = time.time()
 
     def write_overlay(self, bev_traj=None, lanes=None, movers=None, bev_cells=None,
@@ -398,6 +402,8 @@ class DriveRing:
         s["hdr"][0] = seq
 
     def read_jpeg(self) -> "bytes | None":
+        if not self._jpgs:
+            return None
         a, b = self._jpgs
         s = a if float(a["hdr"][0]) >= float(b["hdr"][0]) else b
         seq = float(s["hdr"][0]); n = int(s["hdr"][1])

@@ -461,7 +461,9 @@ def api_sim_drive_start():
         existing.stop()
     _thin = data.get("thin_dt", 0.06)          # fast-thin steering cadence; 0/null → single-cadence
     world_kw = {"track": data.get("track"), "lights": data.get("lights"),
-                "seed": data.get("seed"), "city": bool(data.get("city", False))}
+                "seed": data.get("seed"), "city": bool(data.get("city", False)),
+                "engine": data.get("engine"),   # "carla" → the UE4 world behind the same ring
+                "spawn": data.get("spawn"), "carla_port": data.get("carla_port")}
     if bool(data.get("realtime", True)):
         from process.drive_runner import FreeRun
         run = FreeRun(

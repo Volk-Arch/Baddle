@@ -397,13 +397,27 @@ class FreeRun(_RunBase):
         self.shm = shared_memory.SharedMemory(name=name, create=True, size=layout.total_bytes)
         self.ring = DriveRing(self.shm, w=w, h=h, S=render_scale, K=4, eyes=self.eyes)
         cfg = {"w": w, "h": h, "render_scale": render_scale, "eyes": self.eyes, "fps": float(fps)}
-        for k in ("track", "lights", "seed", "city"):
+        for k in ("track", "lights", "seed", "city", "spawn", "carla_port"):
             if world_kw and world_kw.get(k) is not None:
                 cfg[k] = world_kw[k]
         # subprocess, NOT multiprocessing: a spawn child re-imports the parent's __main__ (the whole
         # Flask server); `-m process.drive_host` is born clean — numpy + drive_world only.
+        # engine="carla" — the SAME ring contract served by CARLA's UE4 (process/carla_host) on its
+        # OWN interpreter (.venv-carla, py3.12 — the carla wheel's ABI). The decoupling bought this:
+        # the substrate cannot tell the sandbox from a AAA world.
         root = Path(__file__).resolve().parent.parent
-        self.proc = subprocess.Popen([sys.executable, "-m", "process.drive_host", name, json.dumps(cfg)],
+        self.engine = str((world_kw or {}).get("engine") or "numpy")
+        if self.engine == "carla":
+            pyexe = root / ".venv-carla" / "Scripts" / "python.exe"
+            if not pyexe.exists():
+                raise RuntimeError("engine=carla needs .venv-carla (py3.12 + the carla wheel)")
+            module = "process.carla_host"
+            self.eyes = False                      # no stereo lane from CARLA yet
+            cfg["eyes"] = False
+        else:
+            pyexe = Path(sys.executable)
+            module = "process.drive_host"
+        self.proc = subprocess.Popen([str(pyexe), "-m", module, name, json.dumps(cfg)],
                                      cwd=str(root))
 
     def _retina_h(self) -> int:
@@ -592,6 +606,7 @@ class FreeRun(_RunBase):
         from process.drive_host import H_JPEG_FPS
         out.update({
             "mode": "free_run",
+            "engine": getattr(self, "engine", "numpy"),
             "wall_hz": round(1.0 / max(proc, self.thin_dt), 2) if proc else 0.0,
             "thin_dt": self.thin_dt, "frame_dt": self.frame_dt,
             "parvo_hz": round(self.parvo_hz, 2),
