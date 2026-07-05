@@ -429,101 +429,15 @@ class DriveRing:
 
 # ── the viewer painter (host side) ───────────────────────────────────────────
 
-def _chaikin(pts, iters: int = 2):
-    """Corner-cutting smoothing — the drawn line is a CURVE, not a polyline of cells (Igor:
-    «траектория должна быть векторной»). Keeps endpoints."""
-    for _ in range(iters):
-        if len(pts) < 3:
-            return pts
-        out = [pts[0]]
-        for a, b in zip(pts, pts[1:]):
-            out.append((a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25))
-            out.append((a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75))
-        out.append(pts[-1])
-        pts = out
-    return pts
-
-
-def _draw_pov(frame_hi, retina_h: int, ov: "dict | None", fovea, law,
-              sim_now: float = 0.0, v_u: float = 0.0, quality: int = 72) -> bytes:
-    """Paint the substrate's waves on the world's fresh frame and encode. The trace arrives in BEV
-    coords + the projection table; the host projects it itself and EGO-WARPS it by the sim time
-    elapsed since the parvo tick (the field refreshes at ~5.5Hz — unwarped, the line visibly froze
-    and lagged behind the 30fps world). The possibility FAN (the counterfactual lane descents) is
-    drawn dim under the bright chosen descent — «сначала все траектории возможны, остаются
-    несколько» made visible. Display-side only."""
+def _draw_pov(frame_hi, fovea, quality: int = 72) -> bytes:
+    """Encode the world's fresh frame with ONLY the fovea focus ring on it. The affordance-field waves
+    (isochrones, the chosen descent, the possibility fan, the movers' raced futures) all moved to the
+    «как понимает» isometric panel — the POV now shows just what the eye SEES plus WHERE it looks (Igor
+    2026-07-05: «раз появилась изо-карта, с картинки убрать всё кроме фовеа»)."""
     import io
     from PIL import Image, ImageDraw
-    arr = frame_hi
-    S = max(1, arr.shape[0] // int(retina_h))
-    if ov is not None:
-        phi = ov["phi"]
-        ok = phi >= 0.0
-        if ok.any():
-            arr = arr.astype(np.int16).copy()
-            p = np.where(ok & (phi < 1e6), phi, np.nan)
-            mx = np.nanmax(p)
-            if mx and mx > 0:
-                # isochrones — the wavefronts, spaced by an eighth of the field's own span
-                step = mx / 8.0
-                lines = (np.mod(p, step) < step * 0.12) & ~np.isnan(p)
-                ly, lx = np.where(lines)
-                for sy in range(S):
-                    for sx in range(S):
-                        arr[ly * S + sy, lx * S + sx, 1] = np.minimum(
-                            255, arr[ly * S + sy, lx * S + sx, 1] + 46)
-                dy2, dx2 = np.where(ok & (phi >= 1e6))     # blocked medium — a faint red veil
-                for sy in range(S):
-                    for sx in range(S):
-                        arr[dy2 * S + sy, dx2 * S + sx, 0] = np.minimum(
-                            255, arr[dy2 * S + sy, dx2 * S + sx, 0] + 40)
-            arr = np.clip(arr, 0, 255).astype(np.uint8)
-    img = Image.fromarray(arr)
+    img = Image.fromarray(frame_hi)
     d = ImageDraw.Draw(img)
-    if ov is not None and len(ov.get("trow", ())) > 3 and ov.get("fw", 0) > 0:
-        trow = ov["trow"]
-        fh = len(trow)
-        y0 = ov["y0"]; fw = ov["fw"]
-        nz, nx = max(1, ov["nz"]), max(1, ov["nx"])
-        zmax, xmax = ov["z_max"], ov["x_max"]
-        cz_u, cx_hw = zmax / nz, 2.0 * xmax / nx
-        scale, hwa, hwb = float(law[0]), float(law[1]), float(law[2])
-        # my own advance since the field was built — shift the trace toward me (ZOH + ego-warp,
-        # the same honesty the field's short-term memory uses)
-        dz_cells = max(0.0, (float(sim_now) - float(ov["sim_time"]))) * v_u / cz_u
-
-        def _proj(pts):
-            """BEV [(zb, xb)] → display [(px, py)]; drops points that leave the grid/rows."""
-            out = []
-            for (zb, xb) in pts:
-                zb = zb - dz_cells
-                if zb < 0.0:
-                    continue
-                z = (zb + 0.5) * cz_u
-                t = min(max(1.0 - z / scale, 1e-3), 1.0)
-                r = int(np.clip(np.searchsorted(trow, t), 0, fh - 1))
-                hw = max(6.0, fw * (hwa + hwb * t))
-                c = (fw - 1) / 2.0 + ((xb + 0.5) * cx_hw - xmax) * hw
-                if 0 <= c < fw:
-                    out.append((c * S, (r + y0) * S))
-            return out
-        for lane in ov["lanes"]:                           # the possibility fan — dim branches
-            pts = _proj(lane)
-            if len(pts) > 2:
-                d.line(_chaikin(pts), fill=(130, 150, 140), width=max(1, S // 2))
-        pts = _proj(ov["btraj"])                           # the chosen descent — bright, on top
-        if len(pts) > 2:
-            d.line(_chaikin(pts), fill=(120, 235, 160), width=max(2, S // 2))
-        for (zb, xb, gzb, gxb, _rr) in ov["mov"]:          # each mover's raced FUTURE ring on POV
-            g = _proj([(gzb, gxb)])
-            if g:
-                t_g = min(max(1.0 - ((gzb - dz_cells + 0.5) * cz_u) / scale, 1e-3), 1.0)
-                rr_px = max(3.0, 0.25 * max(6.0, fw * (hwa + hwb * t_g))) * S
-                gx2, gy2 = g[0]
-                d.ellipse([gx2 - rr_px, gy2 - rr_px, gx2 + rr_px, gy2 + rr_px],
-                          outline=(255, 180, 80), width=2)
-        # (the top-right BEV inset lived here — retired 2026-07-05: the «как понимает» panel now renders
-        # the whole field ISOMETRICALLY beside the POV, so a squashed top-down thumbnail is redundant.)
     cx, cy, r = fovea
     if r > 0:                                              # the round high-acuity focus
         cxp, cyp = cx * img.width, cy * img.height
@@ -540,8 +454,6 @@ def _viewer_loop(ring: DriveRing, shared: dict, stop_evt) -> None:
     world loop next door barely feels it — and the SERVER pays nothing at all."""
     import time
     last_ctr = -1
-    last_ov_seq = -1.0
-    ov = None
     fps_ema = None
     while not stop_evt.is_set():
         if not ring.view_wanted():
@@ -554,17 +466,7 @@ def _viewer_loop(ring: DriveRing, shared: dict, stop_evt) -> None:
             continue
         t0 = time.perf_counter()
         try:
-            seq = float(ring._ov["seq"][0])
-            if seq > 0 and seq != last_ov_seq:
-                nv = ring.read_overlay()
-                if nv is not None:
-                    ov = nv
-                    last_ov_seq = float(nv["seq"])
-            hd = ring.header
-            law = (float(hd[H_DL_SCALE]), float(hd[H_DL_HWA]), float(hd[H_DL_HWB]))
-            ring.write_jpeg(_draw_pov(frame, ring.h, ov, ring.read_fovea(), law,
-                                      sim_now=float(shared.get("sim", 0.0)),
-                                      v_u=float(shared.get("v_u", 0.0))))
+            ring.write_jpeg(_draw_pov(frame, ring.read_fovea()))
             last_ctr = ctr
         except Exception:
             time.sleep(0.05)

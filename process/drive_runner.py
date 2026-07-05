@@ -22,61 +22,19 @@ import time
 # ── the POV JPEG path, shared by both runners ────────────────────────────────
 
 def _pov_jpeg(rt, frame, retina_h: int, scale: int = 1, quality: int = 72) -> "bytes | None":
-    """A POV frame as JPEG with the affordance-field WAVES drawn on a display copy — «нарисовать
-    волны на том, что видит»: isochrone fronts of the held field, the down-gradient trajectory NOW,
-    each mover's raced FUTURE ghost, and the BEV inset. Display-side only — the substrate never
-    sees the overlay."""
+    """A POV frame as JPEG with ONLY the fovea focus ring — the affordance-field waves (isochrones,
+    trajectory, mover ghosts, blocked veil) moved to the «как понимает» isometric panel (Igor
+    2026-07-05), so the picture shows just what the eye SEES plus WHERE it looks. Display-side only."""
     if frame is None:
         return None
     try:
         import io as _io
-        import numpy as _np
         from PIL import Image as _PImg, ImageDraw as _ImageDraw
         vs = getattr(rt, "_video_stream", None)
-        fld = getattr(vs, "_last_field", None) if vs is not None else None
-        arr = frame
-        S = max(1, arr.shape[0] // int(retina_h))      # display px per retina px
-        if fld is not None and getattr(fld, "phi", None) is not None:
-            arr = arr.astype(_np.int16).copy()
-            # the BEV field painted back onto the pixels that fed it (inverse projection)
-            phi_px, okm = fld.phi_image()
-            if phi_px is not None:
-                p = _np.where(okm & (phi_px < 1e6), phi_px, _np.nan)
-                mx = _np.nanmax(p)
-                if mx and mx > 0:
-                    # isochrones — the wavefronts, spaced by an eighth of the field's own span
-                    step = mx / 8.0
-                    lines = (_np.mod(p, step) < step * 0.12) & ~_np.isnan(p)
-                    ly, lx = _np.where(lines)
-                    ry = (ly + fld.y0)                 # retina rows
-                    for sy in range(S):
-                        for sx in range(S):
-                            arr[ry * S + sy, lx * S + sx, 1] = _np.minimum(
-                                255, arr[ry * S + sy, lx * S + sx, 1] + 46)
-                    # blocked medium (unreached cells) — a faint red veil: «волна сюда не доходит»
-                    dy2, dx2 = _np.where(okm & (phi_px >= 1e6))
-                    ry2 = (dy2 + fld.y0)
-                    for sy in range(S):
-                        for sx in range(S):
-                            arr[ry2 * S + sy, dx2 * S + sx, 0] = _np.minimum(
-                                255, arr[ry2 * S + sy, dx2 * S + sx, 0] + 40)
-            arr = _np.clip(arr, 0, 255).astype(_np.uint8)
-        img = _PImg.fromarray(arr)
+        img = _PImg.fromarray(frame)
         if scale > 1:
             img = img.resize((img.width * scale, img.height * scale), _PImg.BILINEAR)
         d = _ImageDraw.Draw(img)
-        if fld is not None and getattr(fld, "phi", None) is not None:
-            # trajectory NOW — the wave's own down-gradient path, reprojected onto the POV
-            tr = fld.to_image(fld.trajectory())
-            if len(tr) > 2:
-                pts = [(x * S * scale, y * S * scale) for (y, x) in tr[::2]]
-                d.line(pts, fill=(120, 235, 160), width=max(2, S * scale // 2))
-            # each mover's raced FUTURE — ghost ring at «где он будет, когда я туда доеду»
-            for (gy, gx, rr) in fld.mover_ghosts():
-                gy *= S * scale; gx *= S * scale; rr *= S * scale
-                d.ellipse([gx - rr, gy - rr, gx + rr, gy + rr], outline=(255, 180, 80), width=2)
-            # (the top-right BEV inset lived here — retired 2026-07-05: the «как понимает» panel renders
-            # the whole field ISOMETRICALLY beside the POV, so a squashed top-down thumbnail is redundant.)
         fov = getattr(vs, "_last_fovea", None) if vs is not None else None
         if fov:                                        # the round high-acuity focus, baked into the frame
             cx, cy = float(fov["cx"]) * img.width, float(fov["cy"]) * img.height
@@ -87,59 +45,6 @@ def _pov_jpeg(rt, frame, retina_h: int, scale: int = 1, quality: int = 72) -> "b
         return buf.getvalue()
     except Exception:
         return None
-
-
-def _serialize_overlay(rt, ring, sim_time: float = 0.0) -> None:
-    """Publish the held field's viewer trace into the ring's overlay block (server → host), all in
-    BEV coords + the projection table — the host projects, EGO-WARPS between parvo ticks and
-    paints. The descent carries the INTENTION HORIZON (~3s of path time): the full run to the goal
-    ended in the perspective-flattened horizon rows (a fake 90° shelf) and its length flickered
-    with goal distance. The lane fan ships whole — «сначала все траектории возможны, остаются
-    несколько» drawn dim under the chosen line."""
-    import numpy as np
-    vs = getattr(rt, "_video_stream", None)
-    fld = getattr(vs, "_last_field", None) if vs is not None else None
-    if fld is None or getattr(fld, "phi", None) is None:
-        return
-    try:
-        from process.affordance_field import NX, NZ, X_MAX, Z_MAX
-        h, w = ring.h, ring.w
-        phi_full = np.full((h, w), -1.0, np.float32)
-        phi_px, okm = fld.phi_image()
-        if phi_px is not None:
-            y0 = int(fld.y0)
-            band = np.where(okm, phi_px, -1.0).astype(np.float32)
-            phi_full[y0:y0 + band.shape[0]] = band
-        st_g, road_g = fld.state, getattr(fld, "road", None)
-        bev = None
-        if st_g is not None:
-            cell = np.zeros((NZ, NX, 3), np.uint8); cell[:] = (44, 44, 56)
-            cell[st_g == 1] = (38, 52, 42)
-            if road_g is not None:
-                cell[(st_g == 1) & road_g] = (32, 74, 46)
-            cell[st_g == 2] = (186, 58, 48)
-            bev = cell
-        lanes = [[(float(z), float(x)) for z, x in pth]
-                 for _off, pth in fld.lane_paths(max_time_s=3.0)][:4]
-        btraj = [(float(z), float(x)) for z, x in fld.trajectory(max_time_s=3.0)]
-        czu, cxu = Z_MAX / NZ, 2 * X_MAX / NX
-        movs = []
-        for (z0, x0, rad_hw, vz, vx) in fld.movers:
-            zb = z0 / czu; xb = (x0 + X_MAX) / cxu
-            if not (0 <= zb < NZ and 0 <= xb < NX):
-                continue
-            tl = float(np.clip(fld.phi[int(zb), int(xb)], 0.0, 6.0))
-            gzb = (z0 + vz * tl) / czu; gxb = (x0 + vx * tl + X_MAX) / cxu
-            rr2 = max(3.0, (rad_hw / cxu) * 2 * (1.0 + 0.3 * tl))   # inset px at the host's cs=2
-            movs.append((zb, xb, gzb, gxb, rr2))
-        t_row = getattr(fld, "_t_row", None)
-        ring.write_overlay(bev_traj=btraj, lanes=lanes, movers=movs, bev_cells=bev,
-                           phi_full=phi_full,
-                           t_row=(t_row if t_row is not None else []),
-                           y0=int(fld.y0), fw=int(getattr(fld, "_fw", 0)),
-                           sim_time=float(sim_time), z_max=Z_MAX, x_max=X_MAX)
-    except Exception:
-        pass
 
 
 def _pov_sidecar(run) -> None:
@@ -512,8 +417,6 @@ class FreeRun(_RunBase):
                     semantic=sem, nav=float(slot["meta"][S_NAV]),
                     depth_law=self.ring.depth_law(),
                     skip_recall=True, dt=dt, thin=False, parvo=True)
-                if self.ring.view_wanted():              # someone watches → ship the fresh field trace
-                    _serialize_overlay(self.rt, self.ring, sim_time=sim_t)
                 proc = time.perf_counter() - t_tick
                 self.proc_thick_ema = (proc if self.proc_thick_ema is None
                                        else self.proc_thick_ema * 0.8 + proc * 0.2)
