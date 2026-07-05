@@ -545,13 +545,18 @@ class AffordanceField:
         return float((p[iy, ix2] * (1 - tx) + p[iy, ix2 + 1] * tx) * (1 - ty)
                      + (p[iy + 1, ix2] * (1 - tx) + p[iy + 1, ix2 + 1] * tx) * ty)
 
-    def trajectory(self, max_steps=64, start=None):
+    def trajectory(self, max_steps=64, start=None, max_time_s=None):
         """The wave's own STREAMLINE — descend the bilinear ∇φ in float BEV coords, half-cell
         steps, from the car (or any counterfactual START). A wave has a continuous gradient: the
         old integer neighbour-argmin sawtoothed across the flat valley (dx sign-flipping tick to
         tick) and could exit through a pure 90° side-step — a discretisation artifact the physics
         never had (Igor: «это же волна, она не может резко так скатываться»). [(z, x)] floats;
-        max_steps keeps its old meaning — path length in CELLS."""
+        max_steps keeps its old meaning — path length in CELLS.
+
+        max_time_s — the INTENTION HORIZON: stop where the path's own elapsed time (φ_start −
+        φ_here) exceeds it. The viewer draws «куда доеду за ~3с», not the descent's full run to
+        the goal — the full line ended at the horizon rows where perspective flattens any lateral
+        move into a fake 90° shelf, and its length flickered with goal distance (Igor's пп. 1, 4)."""
         if self.phi is None:
             return []
         # cap blocked cells to a finite ceiling: the gradient then points smoothly AWAY from
@@ -563,7 +568,10 @@ class AffordanceField:
         path = [(fy, fx)]
         step = 0.5
         cur = self._phi_at(fy, fx)
+        phi0 = cur
         for _ in range(int(max_steps / step)):
+            if max_time_s is not None and (phi0 - cur) >= max_time_s:
+                break
             iy = int(np.clip(fy, 0, NZ - 2)); ix2 = int(np.clip(fx, 0, NX - 2))
             ty, tx = fy - iy, fx - ix2
             p = self._phi_capped
@@ -583,7 +591,7 @@ class AffordanceField:
             path.append((fy, fx))
         return path
 
-    def lane_paths(self, max_steps=24):
+    def lane_paths(self, max_steps=24, max_time_s=None):
         """Ghost descents from the counterfactual lane-change COMPLETION cells — «если перестроюсь,
         модель станет такой» made visible. [(off_hw, [(z_bin, x_bin), ...])] for readable offsets."""
         out = []
@@ -593,7 +601,8 @@ class AffordanceField:
                 continue
             sz = int(np.clip(1 + (v_u * mc) / _CZ, 0, NZ - 1))
             sx = int(np.clip(NX // 2 + round(off / _CX), 0, NX - 1))
-            out.append((off, self.trajectory(max_steps=max_steps, start=(sz, sx))))
+            out.append((off, self.trajectory(max_steps=max_steps, start=(sz, sx),
+                                             max_time_s=max_time_s)))
         return out
 
     def escape_dir(self, steps=12):

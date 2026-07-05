@@ -135,11 +135,13 @@ def _pov_jpeg(rt, frame, retina_h: int, scale: int = 1, quality: int = 72) -> "b
         return None
 
 
-def _serialize_overlay(rt, ring) -> None:
-    """Publish the held field's viewer trace into the ring's overlay block (server → host): the
-    full-retina φ surface, the descent, raced-future ghosts, BEV cells and decision ghosts. The
-    HOST paints these on every world frame — the server pays serialization (~1-2ms at the parvo
-    cadence), not per-frame PIL."""
+def _serialize_overlay(rt, ring, sim_time: float = 0.0) -> None:
+    """Publish the held field's viewer trace into the ring's overlay block (server → host), all in
+    BEV coords + the projection table — the host projects, EGO-WARPS between parvo ticks and
+    paints. The descent carries the INTENTION HORIZON (~3s of path time): the full run to the goal
+    ended in the perspective-flattened horizon rows (a fake 90° shelf) and its length flickered
+    with goal distance. The lane fan ships whole — «сначала все траектории возможны, остаются
+    несколько» drawn dim under the chosen line."""
     import numpy as np
     vs = getattr(rt, "_video_stream", None)
     fld = getattr(vs, "_last_field", None) if vs is not None else None
@@ -154,8 +156,6 @@ def _serialize_overlay(rt, ring) -> None:
             y0 = int(fld.y0)
             band = np.where(okm, phi_px, -1.0).astype(np.float32)
             phi_full[y0:y0 + band.shape[0]] = band
-        traj = [(float(y), float(x)) for (y, x) in fld.to_image(fld.trajectory())]
-        ghosts = [(float(gy), float(gx), float(rr)) for (gy, gx, rr) in fld.mover_ghosts()]
         st_g, road_g = fld.state, getattr(fld, "road", None)
         bev = None
         if st_g is not None:
@@ -165,10 +165,9 @@ def _serialize_overlay(rt, ring) -> None:
                 cell[(st_g == 1) & road_g] = (32, 74, 46)
             cell[st_g == 2] = (186, 58, 48)
             bev = cell
-        lanes = [pth for _off, pth in fld.lane_paths()][:2]
-        lane1 = [(float(z), float(x)) for z, x in lanes[0]] if len(lanes) > 0 else []
-        lane2 = [(float(z), float(x)) for z, x in lanes[1]] if len(lanes) > 1 else []
-        btraj = [(float(z), float(x)) for z, x in fld.trajectory()]
+        lanes = [[(float(z), float(x)) for z, x in pth]
+                 for _off, pth in fld.lane_paths(max_time_s=3.0)][:4]
+        btraj = [(float(z), float(x)) for z, x in fld.trajectory(max_time_s=3.0)]
         czu, cxu = Z_MAX / NZ, 2 * X_MAX / NX
         movs = []
         for (z0, x0, rad_hw, vz, vx) in fld.movers:
@@ -179,8 +178,12 @@ def _serialize_overlay(rt, ring) -> None:
             gzb = (z0 + vz * tl) / czu; gxb = (x0 + vx * tl + X_MAX) / cxu
             rr2 = max(3.0, (rad_hw / cxu) * 2 * (1.0 + 0.3 * tl))   # inset px at the host's cs=2
             movs.append((zb, xb, gzb, gxb, rr2))
-        ring.write_overlay(traj=traj, ghosts=ghosts, bev_cells=bev, bev_traj=btraj,
-                           lane1=lane1, lane2=lane2, movers=movs, phi_full=phi_full)
+        t_row = getattr(fld, "_t_row", None)
+        ring.write_overlay(bev_traj=btraj, lanes=lanes, movers=movs, bev_cells=bev,
+                           phi_full=phi_full,
+                           t_row=(t_row if t_row is not None else []),
+                           y0=int(fld.y0), fw=int(getattr(fld, "_fw", 0)),
+                           sim_time=float(sim_time), z_max=Z_MAX, x_max=X_MAX)
     except Exception:
         pass
 
@@ -542,7 +545,7 @@ class FreeRun(_RunBase):
                     depth_law=self.ring.depth_law(),
                     skip_recall=True, dt=dt, thin=False, parvo=True)
                 if self.ring.view_wanted():              # someone watches → ship the fresh field trace
-                    _serialize_overlay(self.rt, self.ring)
+                    _serialize_overlay(self.rt, self.ring, sim_time=sim_t)
                 proc = time.perf_counter() - t_tick
                 self.proc_thick_ema = (proc if self.proc_thick_ema is None
                                        else self.proc_thick_ema * 0.8 + proc * 0.2)

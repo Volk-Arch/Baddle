@@ -57,15 +57,19 @@ _HITS_CAP = 64
 
 # ── viewer overlay (server → host) + ready JPEG (host → server) ─────────────
 # The waves drawn on what the world sees, at the WORLD's fps: the parvo tick serializes the held
-# field's trace (isochrone surface, descent, ghosts, BEV cells) into the overlay block; the host's
-# encode thread paints it on every fresh frame and publishes ready JPEG bytes — the viewer chain
-# costs the server zero PIL under its GIL.
-_OV_TRAJ_CAP = 64; _OV_GHOST_CAP = 8; _OV_LANE_CAP = 64; _OV_MOV_CAP = 8
+# field's trace (isochrone surface, BEV descent + the possibility FAN, movers) into the overlay
+# block IN BEV COORDS plus the projection table (t_row/y0/law) — the host projects and paints on
+# every fresh frame, EGO-WARPING the trace by the sim time elapsed since the parvo tick (the
+# overlay refreshes at ~5.5Hz on a 30fps stream; unwarped it visibly froze between field ticks).
+# The viewer chain costs the server zero PIL under its GIL.
+_OV_LANE_CAP = 64; _OV_MOV_CAP = 8; _OV_TROW_CAP = 96
 _OV_BEV_CAP = 64 * 128 * 3          # BEV cell RGB buffer (current grid 32×64 — headroom ×4)
 _JPEG_CAP = 192 * 1024              # 288×512 q72 lands at ~20-40KB
-OV_NZ = 0; OV_NX = 1; OV_N_TRAJ = 2; OV_N_GHOST = 3; OV_N_BEV_TRAJ = 4
-OV_N_LANE1 = 5; OV_N_LANE2 = 6; OV_N_MOV = 7
-_OV_META_N = 12
+OV_NZ = 0; OV_NX = 1; OV_N_TRAJ = 2
+OV_N_L1 = 3; OV_N_L2 = 4; OV_N_L3 = 5; OV_N_L4 = 6
+OV_N_MOV = 7; OV_SIM_TIME = 8; OV_FH = 9; OV_Y0 = 10; OV_FW = 11
+OV_ZMAX = 12; OV_XMAX = 13
+_OV_META_N = 16
 
 # ── slot meta cells ──────────────────────────────────────────────────────────
 S_SEQ = 0; S_SIM_TIME = 1; S_NAV = 2; S_OFFROAD = 3; S_SPEED = 4; S_WHEEL = 5
@@ -110,16 +114,17 @@ class DriveRing:
         self._ro_tail = ro; ro += 8
         self._right_bytes = _al(ro)
         off += (self._right_bytes * 2) if eyes else 0
-        # overlay block (server → host): seq + meta + polylines + BEV cells + full-retina φ + tail
+        # overlay block (server → host): seq + meta + BEV polylines (descent + 4-lane fan) + BEV
+        # cells + movers + the projection table (t_row) + full-retina φ + tail
         self._o_ov = off
         vo = _al((1 + _OV_META_N) * 8)
-        self._vo_traj = vo; vo += _al(_OV_TRAJ_CAP * 2 * 8)
-        self._vo_ghost = vo; vo += _al(_OV_GHOST_CAP * 3 * 8)
         self._vo_bev = vo; vo += _al(_OV_BEV_CAP)
         self._vo_btraj = vo; vo += _al(_OV_LANE_CAP * 2 * 8)
-        self._vo_lane1 = vo; vo += _al(_OV_LANE_CAP * 2 * 8)
-        self._vo_lane2 = vo; vo += _al(_OV_LANE_CAP * 2 * 8)
+        self._vo_lanes = []
+        for _ in range(4):
+            self._vo_lanes.append(vo); vo += _al(_OV_LANE_CAP * 2 * 8)
         self._vo_mov = vo; vo += _al(_OV_MOV_CAP * 5 * 8)
+        self._vo_trow = vo; vo += _al(_OV_TROW_CAP * 4)
         self._vo_phi = vo; vo += _al(h * w * 4)
         self._vo_tail = vo; vo += 8
         self._ov_bytes = _al(vo)
@@ -166,13 +171,11 @@ class DriveRing:
         b = self._o_ov
         self._ov = {
             "seq": f8(b, 1), "meta": f8(b + 8, _OV_META_N),
-            "traj": f8(b + self._vo_traj, _OV_TRAJ_CAP * 2),
-            "ghost": f8(b + self._vo_ghost, _OV_GHOST_CAP * 3),
             "bev": np.frombuffer(buf, np.uint8, _OV_BEV_CAP, offset=b + self._vo_bev),
             "btraj": f8(b + self._vo_btraj, _OV_LANE_CAP * 2),
-            "lane1": f8(b + self._vo_lane1, _OV_LANE_CAP * 2),
-            "lane2": f8(b + self._vo_lane2, _OV_LANE_CAP * 2),
+            "lanes": [f8(b + o, _OV_LANE_CAP * 2) for o in self._vo_lanes],
             "mov": f8(b + self._vo_mov, _OV_MOV_CAP * 5),
+            "trow": np.frombuffer(buf, np.float32, _OV_TROW_CAP, offset=b + self._vo_trow),
             "phi": np.frombuffer(buf, np.float32, h * w, offset=b + self._vo_phi).reshape(h, w),
             "tail": f8(b + self._vo_tail, 1),
         }
@@ -310,10 +313,12 @@ class DriveRing:
         import time
         self.ctrl[C_VIEW_WANTED] = time.time()
 
-    def write_overlay(self, traj=None, ghosts=None, bev_cells=None, bev_traj=None,
-                      lane1=None, lane2=None, movers=None, phi_full=None) -> None:
-        """Serialize the held field's viewer trace (server → host). Arrays are lists of tuples in
-        RETINA/BEV coordinates; phi_full is the full-retina float32 φ (<0 = no data, ≥1e6 = blocked)."""
+    def write_overlay(self, bev_traj=None, lanes=None, movers=None, bev_cells=None,
+                      phi_full=None, t_row=None, y0: int = 0, fw: int = 0,
+                      sim_time: float = 0.0, z_max: float = 8.0, x_max: float = 3.2) -> None:
+        """Serialize the held field's viewer trace (server → host), all in BEV coords + the
+        projection table (t_row/y0 + the law already in the header) — the host projects and
+        ego-warps. phi_full is the full-retina float32 φ (<0 = no data, ≥1e6 = blocked)."""
         ov = self._ov
         ov["seq"][0] = 0.0
         m = ov["meta"]; m[:] = 0.0
@@ -323,16 +328,22 @@ class DriveRing:
             for i in range(n):
                 view[i * width:(i + 1) * width] = [float(v) for v in rows[i][:width]]
             return float(n)
-        m[OV_N_TRAJ] = _fill(ov["traj"], traj or [], _OV_TRAJ_CAP, 2)
-        m[OV_N_GHOST] = _fill(ov["ghost"], ghosts or [], _OV_GHOST_CAP, 3)
-        m[OV_N_BEV_TRAJ] = _fill(ov["btraj"], bev_traj or [], _OV_LANE_CAP, 2)
-        m[OV_N_LANE1] = _fill(ov["lane1"], lane1 or [], _OV_LANE_CAP, 2)
-        m[OV_N_LANE2] = _fill(ov["lane2"], lane2 or [], _OV_LANE_CAP, 2)
+        m[OV_N_TRAJ] = _fill(ov["btraj"], bev_traj or [], _OV_LANE_CAP, 2)
+        for k in range(4):
+            rows = lanes[k] if lanes and k < len(lanes) else []
+            m[OV_N_L1 + k] = _fill(ov["lanes"][k], rows, _OV_LANE_CAP, 2)
         m[OV_N_MOV] = _fill(ov["mov"], movers or [], _OV_MOV_CAP, 5)
         if bev_cells is not None:
             nz, nx = bev_cells.shape[:2]
             m[OV_NZ] = nz; m[OV_NX] = nx
             ov["bev"][:nz * nx * 3] = np.asarray(bev_cells, np.uint8).reshape(-1)
+        if t_row is not None:
+            tr = np.asarray(t_row, np.float32)[:_OV_TROW_CAP]
+            ov["trow"][:len(tr)] = tr
+            m[OV_FH] = float(len(tr))
+        m[OV_Y0] = float(y0); m[OV_FW] = float(fw)
+        m[OV_SIM_TIME] = float(sim_time)
+        m[OV_ZMAX] = float(z_max); m[OV_XMAX] = float(x_max)
         if phi_full is not None:
             ov["phi"][:] = phi_full
         else:
@@ -358,12 +369,14 @@ class DriveRing:
             m = ov["meta"].copy()
             out = {
                 "seq": int(seq), "nz": int(m[OV_NZ]), "nx": int(m[OV_NX]),
-                "traj": ov["traj"][:int(m[OV_N_TRAJ]) * 2].reshape(-1, 2).copy(),
-                "ghost": ov["ghost"][:int(m[OV_N_GHOST]) * 3].reshape(-1, 3).copy(),
-                "btraj": ov["btraj"][:int(m[OV_N_BEV_TRAJ]) * 2].reshape(-1, 2).copy(),
-                "lane1": ov["lane1"][:int(m[OV_N_LANE1]) * 2].reshape(-1, 2).copy(),
-                "lane2": ov["lane2"][:int(m[OV_N_LANE2]) * 2].reshape(-1, 2).copy(),
+                "btraj": ov["btraj"][:int(m[OV_N_TRAJ]) * 2].reshape(-1, 2).copy(),
+                "lanes": [ov["lanes"][k][:int(m[OV_N_L1 + k]) * 2].reshape(-1, 2).copy()
+                          for k in range(4)],
                 "mov": ov["mov"][:int(m[OV_N_MOV]) * 5].reshape(-1, 5).copy(),
+                "trow": ov["trow"][:int(m[OV_FH])].copy(),
+                "y0": int(m[OV_Y0]), "fw": int(m[OV_FW]),
+                "sim_time": float(m[OV_SIM_TIME]),
+                "z_max": float(m[OV_ZMAX]), "x_max": float(m[OV_XMAX]),
                 "phi": ov["phi"].copy(),
             }
             nz, nx = out["nz"], out["nx"]
@@ -410,11 +423,29 @@ class DriveRing:
 
 # ── the viewer painter (host side) ───────────────────────────────────────────
 
-def _draw_pov(frame_hi, retina_h: int, ov: "dict | None", fovea, quality: int = 72) -> bytes:
-    """Paint the substrate's waves on the world's fresh frame and encode — the same overlay the
-    server used to draw (isochrone fronts of the held field, the descent NOW, raced-future ghosts,
-    the BEV inset, the fovea ring), fed from the serialized overlay block instead of the live field
-    object. Runs on the HOST's cores at the world's fps; display-side only."""
+def _chaikin(pts, iters: int = 2):
+    """Corner-cutting smoothing — the drawn line is a CURVE, not a polyline of cells (Igor:
+    «траектория должна быть векторной»). Keeps endpoints."""
+    for _ in range(iters):
+        if len(pts) < 3:
+            return pts
+        out = [pts[0]]
+        for a, b in zip(pts, pts[1:]):
+            out.append((a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25))
+            out.append((a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75))
+        out.append(pts[-1])
+        pts = out
+    return pts
+
+
+def _draw_pov(frame_hi, retina_h: int, ov: "dict | None", fovea, law,
+              sim_now: float = 0.0, v_u: float = 0.0, quality: int = 72) -> bytes:
+    """Paint the substrate's waves on the world's fresh frame and encode. The trace arrives in BEV
+    coords + the projection table; the host projects it itself and EGO-WARPS it by the sim time
+    elapsed since the parvo tick (the field refreshes at ~5.5Hz — unwarped, the line visibly froze
+    and lagged behind the 30fps world). The possibility FAN (the counterfactual lane descents) is
+    drawn dim under the bright chosen descent — «сначала все траектории возможны, остаются
+    несколько» made visible. Display-side only."""
     import io
     from PIL import Image, ImageDraw
     arr = frame_hi
@@ -443,15 +474,48 @@ def _draw_pov(frame_hi, retina_h: int, ov: "dict | None", fovea, quality: int = 
             arr = np.clip(arr, 0, 255).astype(np.uint8)
     img = Image.fromarray(arr)
     d = ImageDraw.Draw(img)
-    if ov is not None:
-        tr = ov["traj"]
-        if len(tr) > 2:                                    # the descent NOW, on the POV
-            pts = [(x * S, y * S) for (y, x) in tr[::2]]
-            d.line(pts, fill=(120, 235, 160), width=max(2, S // 2))
-        for (gy, gx, rr) in ov["ghost"]:                   # each mover's raced FUTURE
-            gy *= S; gx *= S; rr *= S
-            d.ellipse([gx - rr, gy - rr, gx + rr, gy + rr], outline=(255, 180, 80), width=2)
-        nz, nx = ov.get("nz", 0), ov.get("nx", 0)
+    if ov is not None and len(ov.get("trow", ())) > 3 and ov.get("fw", 0) > 0:
+        trow = ov["trow"]
+        fh = len(trow)
+        y0 = ov["y0"]; fw = ov["fw"]
+        nz, nx = max(1, ov["nz"]), max(1, ov["nx"])
+        zmax, xmax = ov["z_max"], ov["x_max"]
+        cz_u, cx_hw = zmax / nz, 2.0 * xmax / nx
+        scale, hwa, hwb = float(law[0]), float(law[1]), float(law[2])
+        # my own advance since the field was built — shift the trace toward me (ZOH + ego-warp,
+        # the same honesty the field's short-term memory uses)
+        dz_cells = max(0.0, (float(sim_now) - float(ov["sim_time"]))) * v_u / cz_u
+
+        def _proj(pts):
+            """BEV [(zb, xb)] → display [(px, py)]; drops points that leave the grid/rows."""
+            out = []
+            for (zb, xb) in pts:
+                zb = zb - dz_cells
+                if zb < 0.0:
+                    continue
+                z = (zb + 0.5) * cz_u
+                t = min(max(1.0 - z / scale, 1e-3), 1.0)
+                r = int(np.clip(np.searchsorted(trow, t), 0, fh - 1))
+                hw = max(6.0, fw * (hwa + hwb * t))
+                c = (fw - 1) / 2.0 + ((xb + 0.5) * cx_hw - xmax) * hw
+                if 0 <= c < fw:
+                    out.append((c * S, (r + y0) * S))
+            return out
+        for lane in ov["lanes"]:                           # the possibility fan — dim branches
+            pts = _proj(lane)
+            if len(pts) > 2:
+                d.line(_chaikin(pts), fill=(130, 150, 140), width=max(1, S // 2))
+        pts = _proj(ov["btraj"])                           # the chosen descent — bright, on top
+        if len(pts) > 2:
+            d.line(_chaikin(pts), fill=(120, 235, 160), width=max(2, S // 2))
+        for (zb, xb, gzb, gxb, _rr) in ov["mov"]:          # each mover's raced FUTURE ring on POV
+            g = _proj([(gzb, gxb)])
+            if g:
+                t_g = min(max(1.0 - ((gzb - dz_cells + 0.5) * cz_u) / scale, 1e-3), 1.0)
+                rr_px = max(3.0, 0.25 * max(6.0, fw * (hwa + hwb * t_g))) * S
+                gx2, gy2 = g[0]
+                d.ellipse([gx2 - rr_px, gy2 - rr_px, gx2 + rr_px, gy2 + rr_px],
+                          outline=(255, 180, 80), width=2)
         if nz and nx and ov.get("bev") is not None:        # BEV inset — the model itself, top-right
             cs = 2
             bx0, by0 = img.width - nx * cs - 10, 10
@@ -461,8 +525,8 @@ def _draw_pov(frame_hi, retina_h: int, ov: "dict | None", fovea, quality: int = 
             img.paste(inset, (bx0, by0))
 
             def _bp(zb, xb):
-                return (bx0 + (xb + 0.5) * cs, by0 + (nz - 1 - zb + 0.5) * cs)
-            for lane in (ov["lane1"], ov["lane2"]):        # decision ghosts, dim
+                return (bx0 + (xb + 0.5) * cs, by0 + (nz - 1 - (zb - dz_cells) + 0.5) * cs)
+            for lane in ov["lanes"]:                       # decision ghosts, dim
                 if len(lane) > 2:
                     d.line([_bp(z, x) for z, x in lane], fill=(140, 144, 156), width=1)
             bt = ov["btraj"]
@@ -475,7 +539,7 @@ def _draw_pov(frame_hi, retina_h: int, ov: "dict | None", fovea, quality: int = 
                     pg = _bp(gzb, gxb)
                     d.ellipse([pg[0] - rr2, pg[1] - rr2, pg[0] + rr2, pg[1] + rr2],
                               outline=(255, 180, 80), width=1)
-            e0 = _bp(1, nx // 2)                           # ego
+            e0 = _bp(1 + dz_cells, nx // 2)                # ego (warp-neutral)
             d.ellipse([e0[0] - 2, e0[1] - 2, e0[0] + 2, e0[1] + 2], fill=(240, 244, 248))
     cx, cy, r = fovea
     if r > 0:                                              # the round high-acuity focus
@@ -513,7 +577,11 @@ def _viewer_loop(ring: DriveRing, shared: dict, stop_evt) -> None:
                 if nv is not None:
                     ov = nv
                     last_ov_seq = float(nv["seq"])
-            ring.write_jpeg(_draw_pov(frame, ring.h, ov, ring.read_fovea()))
+            hd = ring.header
+            law = (float(hd[H_DL_SCALE]), float(hd[H_DL_HWA]), float(hd[H_DL_HWB]))
+            ring.write_jpeg(_draw_pov(frame, ring.h, ov, ring.read_fovea(), law,
+                                      sim_now=float(shared.get("sim", 0.0)),
+                                      v_u=float(shared.get("v_u", 0.0))))
             last_ctr = ctr
         except Exception:
             time.sleep(0.05)
@@ -597,6 +665,8 @@ def host_main(shm_name: str, cfg: dict) -> None:
                          retina, world.depth, world.semantic, world.frame_hi)
             shared["frame"] = world.frame_hi               # render() allocates fresh arrays — the
             shared["ctr"] = ctr                            # viewer thread paints a stable object
+            shared["sim"] = sim_time                       # for the overlay's ego-warp
+            shared["v_u"] = world.speed * 2.6              # my pace in world u/s (the s-gain)
             el_fps = 1.0 / max(el, 0.25 * rdt)
             fps_ema = el_fps if fps_ema is None else fps_ema * 0.9 + el_fps * 0.1
             ring.header[H_FPS_EMA] = fps_ema

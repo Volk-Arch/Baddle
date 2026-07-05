@@ -36,3 +36,6 @@ v1/graphs
 
 # User-supplied media (probe videos, books) — data, not source
 media/
+
+# CARLA simulator drop-in (Igor keeps the distribution here) — a world engine, not source
+CARLA/
