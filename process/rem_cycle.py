@@ -14,6 +14,11 @@ associations) on 24h circadian trigger:
      add manual_link edges. «Парадоксальные связи»: близкие по смыслу но
      не linked — creative bridge.
 
+  3. **NREM consolidation** — systems consolidation (гиппокамп→неокортекс):
+     cluster near-duplicate nodes → LLM-синтез-узел → archive members.
+     The SAME organ as manual collapse (`process/consolidate.py`), let run
+     nightly — экземпляры уплотняются в схемы, не хоардятся.
+
 Trigger: circadian phase near target hour (e.g. 3am) + >24h since last run.
 """
 
@@ -265,12 +270,13 @@ def run_rem_cycle(
     skip_wave_replay: bool = False,
     skip_emotional: bool = False,
     skip_creative: bool = False,
+    skip_nrem: bool = False,
     skip_pruning: bool = False,
     n_replays: int = 5,
     replay_ticks: int = 20,
     health_score: float = 1.0,
 ) -> dict:
-    """Full REM cycle: wave replay → emotional → creative → pruning.
+    """Full sleep cycle: wave replay → emotional → creative → NREM → pruning.
 
     Phase 0 (wave replay) — hippocampal SP-wave analogue. Re-experience
     random phase_memory snapshots, Hebbian strengthens recurring patterns.
@@ -278,7 +284,9 @@ def run_rem_cycle(
 
     Phase 1 (emotional, LLM): pump top-N confidence graph nodes.
     Phase 2 (creative): embedding-close + path-far pairs → manual_link edges.
-    Phase 3 (pruning): Hebbian decay + content prune (low-conf + old).
+    Phase 3 (NREM, LLM): systems consolidation — near-duplicate clusters
+    collapse into synthesis nodes, members archived (экземпляры → схема).
+    Phase 4 (pruning): Hebbian decay + content prune (low-conf + old).
 
     `skip_*` flags allow selective firing (e.g. skip_emotional когда
     LLM unavailable). Each phase failure isolated, не aborts cycle.
@@ -350,6 +358,21 @@ def run_rem_cycle(
         except Exception as e:
             summary["creative"] = {"error": str(e)}
 
+    if skip_nrem:
+        summary["nrem"] = {"skipped": True}
+    else:
+        try:
+            from process.consolidate import collapse_until_no_more_clusters
+            # The organ's own calibration (MOSTLY_SATURATED) — sleep runs
+            # the same collapse as the manual route, just unattended.
+            synth_ids = collapse_until_no_more_clusters(
+                graph, text_encoder, llm_gateway, substrate, state,
+            )
+            summary["nrem"] = {"consolidated": len(synth_ids),
+                               "node_ids": synth_ids}
+        except Exception as e:
+            summary["nrem"] = {"error": str(e)}
+
     if skip_pruning:
         summary["pruning"] = {"skipped": True}
     else:
@@ -395,6 +418,7 @@ def maybe_run(rt: "Any") -> None:  # noqa: F821 — Runtime-typed at runtime
             rt.text_encoder, rt.llm_gateway,
             rt.substrate, rt.loop.state,
             skip_emotional=not rt._llm_active(),
+            skip_nrem=not rt._llm_active(),
             health_score=rt._current_pattern_health(),
         )
         rt._last_rem_run_ts = rt.loop.ts

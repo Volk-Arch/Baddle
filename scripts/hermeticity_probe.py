@@ -174,7 +174,8 @@ def main() -> int:
         from process.rem_cycle import run_rem_cycle
         summary = run_rem_cycle(
             rt.graph, pump_fn, rt.text_encoder, rt.llm_gateway, rt.substrate, rt.loop.state,
-            skip_emotional=True, skip_creative=True, skip_pruning=True,
+            skip_emotional=True, skip_creative=True, skip_nrem=True,
+            skip_pruning=True,
         )
         print(f"    wave_replay: {summary.get('wave_replay')}")
         print(f"    belief_resident: {summary.get('belief_resident')}")
