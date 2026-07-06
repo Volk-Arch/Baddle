@@ -617,6 +617,19 @@ class SensorsMixin:
                                 rgb = (chad.reconstruct_rgb(chroma, recon)  # colour recalled from MEMORY, not a thumb
                                        if chad is not None and chroma is not None else None)
                                 entry["recon"] = _png(rgb if rgb is not None else recon)
+                            # INTERNAL EYE (top-down) — reconstruct from the HELD model (the riding
+                            # prototype, an EMA over views), NOT this frame: it COMPLETES what the retina
+                            # lacks (occlusion, periphery), so the substrate «sees» its held FORM, not the
+                            # raw input (probe 2026-07-06: fills an occluded region 1.00 vs bottom-up 0.24).
+                            # Cold (proto ≈ one view) → internal ≈ retina; warm → it DIVERGES, more complete
+                            # — «вижу не сетчатку, а переделанную мозгом картину» (falsifiable maturation).
+                            held = protos.get(oid)
+                            if held is not None:
+                                irec = retina.reconstruct_silhouette(held)
+                                if irec is not None:
+                                    irgb = (chad.reconstruct_rgb(chroma, irec)
+                                            if chad is not None and chroma is not None else None)
+                                    entry["internal"] = _png(irgb if irgb is not None else irec)
                         thumbs.append(entry)
                 trace["memory_thumbs"] = thumbs
             except Exception:
