@@ -194,7 +194,7 @@ const CAM_ROLE_COL = {
   container: ['#163a30', '#5DCAA5'], centre: ['#15314f', '#85B7EB'], periphery: ['#2a2a30', '#b4b2a9'],
 };
 
-function renderHierarchy(tree) {
+function renderHierarchy(tree, spatial) {
   const host = document.getElementById('cam-hierarchy');
   if (!host) return;
   host.innerHTML = '';
@@ -218,6 +218,17 @@ function renderHierarchy(tree) {
     return wrap;
   }
   host.appendChild(node(tree, 0));
+  // «что где» — the scene's spatial layout, read from the grid field (SpatialMap.relation): shown when
+  // ≥2 recognised objects share the scene, so the panel carries the LAYOUT, not just the parts tree.
+  if (spatial && spatial.length) {
+    const sp = document.createElement('div');
+    sp.style.cssText = 'margin-top:8px;padding-top:7px;border-top:1px solid #33343c;font-size:12px;color:#9a9aa2;line-height:1.5;';
+    sp.innerHTML = '<span style="color:#74747c;">где что:</span> ' + spatial.map(function (r) {
+      const p = [r.horiz, r.vert, r.depth].filter(function (x) { return x && x !== '—'; }).join(' ');
+      return '<span style="color:#c8c8d0;">' + r.b + '</span> ' + p + ' <span style="color:#74747c;">от</span> <span style="color:#c8c8d0;">' + r.a + '</span>';
+    }).join('; ');
+    host.appendChild(sp);
+  }
 }
 
 function _pluralObraz(n) {
@@ -416,7 +427,7 @@ function _runStreamLoop() {
         camState._hierTick = (camState._hierTick || 0) + 1;   // throttle → the tree doesn't jump every frame
         const _hierEl = document.getElementById('cam-hierarchy');
         if (res.hierarchy && camState._hierTick % 5 === 0 && !(_hierEl && _hierEl.dataset.collapsed === '1'))
-          renderHierarchy(res.hierarchy);
+          renderHierarchy(res.hierarchy, res.spatial);
         if (camState.showRecall === false) { /* «строить образ» off — leave the «выключено» placeholder, no swap */ }
         else if (res.scene_recall) renderSceneRecall(res.scene_recall);   // «о чём думает» = whole scene (mosaic
         else if (res.memory_thumbs) renderThumbs(res.memory_thumbs);      // from saccades) ▸ fallback: one object
