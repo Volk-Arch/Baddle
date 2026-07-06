@@ -184,7 +184,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
         stuck_since = None
         reverse_until = -1.0
         while True:
-            steer, throttle, stop = ring.read_ctrl()
+            steer, throttle, stop, reverse = ring.read_ctrl()
             if stop:
                 break
             hb = float(ring.ctrl[C_HEARTBEAT])
@@ -202,13 +202,12 @@ def host_main(shm_name: str, cfg: dict) -> None:
             if sim_time < 1.5:
                 target_ms = min(target_ms, 1.2)  # eyes open before the gas: the field needs its
                 #                                  first parvo ticks before cruise pace is honest
-            # BODY reflex, adapter-level: pressed against a SOLID body (contact + pinned + still
-            # asking to move) → back off for a beat with mirrored steer. This is a SPINAL stopgap: the
-            # substrate now DRIVES reverse as a seen manoeuvre in the numpy sandbox (field block=geometry
-            # → look behind → back to a target; process/drive_runner), but that режим reaches the world
-            # through the ring's forward-only ctrl. Porting it here (a reverse bit in ctrl + a rear
-            # render over the shm) is the CARLA remainder; until then this reflex keeps the city car
-            # off the kerb. TODO: replace with the ring-driven block=geometry manoeuvre.
+            # REVERSE — the substrate now DRIVES it: the field reads block=geometry, and the phased
+            # manoeuvre (process/drive_runner) raises the ring's reverse bit; CARLA obeys it here. The
+            # timer-reflex below is demoted to a SPINAL fallback — a pin the substrate doesn't call
+            # itself (contact + pinned + still asking to move). Last CARLA remainder: the rear VIEW —
+            # a rear camera published over the shm, so the backing is SEEN, not by the forward field's
+            # dead-end read alone (the numpy leg turns its eye around; CARLA needs a real rear sensor).
             now_s = sim_time
             pinned = (target_ms > 0.3 and v_ms < 0.25 and (now_s - last_hit_t) < 0.6)
             if pinned and stuck_since is None:
@@ -218,7 +217,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
             if stuck_since is not None and (now_s - stuck_since) > 0.7 and now_s > reverse_until:
                 reverse_until = now_s + 0.9
                 stuck_since = None
-            if now_s < reverse_until:
+            if reverse or now_s < reverse_until:            # the substrate's decision, or the spinal net
                 ego.apply_control(carla.VehicleControl(
                     throttle=0.4, reverse=True,
                     steer=float(np.clip(-steer, -1.0, 1.0))))
