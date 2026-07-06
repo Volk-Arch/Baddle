@@ -448,6 +448,13 @@ class VideoStream:
         from core.vision_concepts import VisionConcepts
         self._shape_concepts = VisionConcepts(n_units=128, seed=17)
         self._last_shape = None           # the foveal object's silhouette signature (category-by-FORM)
+        # LEARNED SEMANTIC field — the road/verge layer EARNED from the retina (Gabor⊕chroma); the sim's
+        # GT semantic is the TEACHER that dies (weight to S1). Once the prototypes mature the field reads
+        # the LEARNED layer; the teacher keeps guarding the rare hazards (red/ped) until they're learned.
+        from process.learned_semantic import LearnedSemantic
+        self._learned_sem = LearnedSemantic(grid=8)
+        self._sem_teacher_w = 1.0         # exposed maturation read: 1 = pure teacher, →0 as the eye earns it
+        self._use_learned_sem = True      # toggle: field reads the LEARNED layer once mature (else pure teacher)
         self._last_mask = None            # last object mask + frame + id — for hierarchy()
         self._last_frame_arr = None
         self._last_object_id = None
@@ -888,8 +895,28 @@ class VideoStream:
                 fobj = getattr(self, "_field_obj", None)
                 if fobj is None:
                     fobj = self._field_obj = AffordanceField()
+                # LEARNED SEMANTIC — earn the layer from the retina; teacher dies as it matures. Train on
+                # the GT when present, then the field reads the LEARNED layer once mature (the teacher only
+                # still supplies the rare safety-critical hazards red/ped). Real camera (semantic=None) →
+                # learned alone. Falsifiable: _sem_teacher_w falls as the eye earns road/verge.
+                sem_for_field = semantic
+                try:
+                    if semantic is not None:
+                        self._learned_sem.observe(frame, semantic)
+                    learned = self._learned_sem.predict(frame, np.asarray(depth_now).shape)
+                    mat = self._learned_sem.maturity
+                    self._sem_teacher_w = round(1.0 - mat, 2)
+                    if learned is not None and mat >= 0.5 and self._use_learned_sem:
+                        sem_for_field = learned
+                        if semantic is not None:              # teacher still guards the rare hazards
+                            gt = np.asarray(semantic)
+                            if gt.shape == sem_for_field.shape:
+                                sem_for_field = sem_for_field.copy()
+                                sem_for_field[(gt == 2) | (gt == 3)] = gt[(gt == 2) | (gt == 3)]
+                except Exception:
+                    sem_for_field = semantic
                 self._last_field = fobj.build(depth_now, movers=movers,
-                                              speed_frac=spd, semantic=semantic,
+                                              speed_frac=spd, semantic=sem_for_field,
                                               nav=float(nav), law=law,
                                               ego_dx_px=float(dx),
                                               dt_s=float(rel_thick) * 0.18)
