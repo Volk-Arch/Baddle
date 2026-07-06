@@ -75,6 +75,7 @@ _TEX_TILE = 192        # procedural noise tile (seeded once) — sampled with WO
 #                        surface grain streams with motion (real optical flow) and shifts with eye
 #                        parallax (real stereo cues: this is what block-matching matches)
 _WALL_STOP = 0.45      # world-u gap at which the nose meets a barrier — the car can't drive through
+_REVERSE_PACE = 0.35   # backing-up pace (world speed units, negative) — slow, the way a car reverses
 
 
 class DriveWorld:
@@ -201,13 +202,15 @@ class DriveWorld:
         self.hit_latch = 0; self.hit_latch_speed = 0.0
         return crashed, (speed if crashed else 0.0), kinds
 
-    def step(self, dt: float, steer: float = 0.0, throttle: float = 0.0, driven: bool = True) -> float:
+    def step(self, dt: float, steer: float = 0.0, throttle: float = 0.0, driven: bool = True,
+             reverse: bool = False) -> float:
         """Advance the world by `dt` seconds of SIM time in fixed ~16ms substeps (frame-rate honest,
-        same as the JS step). steer = FORCE on the wheel [-1..1]; throttle [-1..1]. Returns curvature."""
+        same as the JS step). steer = FORCE on the wheel [-1..1]; throttle [-1..1]. reverse=True → back
+        up (a signed pace, the manoeuvre out of a dead-end). Returns curvature."""
         sub = max(1, math.ceil(dt / 0.018))
         curv = 0.0
         for _ in range(sub):
-            curv = self._step_physics(dt / sub, float(steer), float(throttle), driven)
+            curv = self._step_physics(dt / sub, float(steer), float(throttle), driven, reverse)
         # lap timing — accumulate sim dt; on rollover bank last/best + incident tallies
         self.lap_clock += dt
         if self.lap > self._prev_lap:
@@ -218,12 +221,16 @@ class DriveWorld:
         self._prev_lap = self.lap
         return curv
 
-    def _step_physics(self, dt: float, force: float, throttle: float, driven: bool) -> float:
+    def _step_physics(self, dt: float, force: float, throttle: float, driven: bool,
+                      reverse: bool = False) -> float:
         curv = self.curvature_at(self.s)
         # FULL brake → FULL STOP (Igor: «ни разу не видел тормоза в 0»). The old +throttle*0.45 floored
         # target speed at 0.1 (0.55−0.45), so a full brake never stopped the car; *0.55 lets throttle=−1
         # reach 0 — «либо уходишь в бок, либо тормозишь в 0 если препятствие».
-        target = max(0.0, 0.55 + throttle * 0.55) if driven else 0.30
+        # REVERSE — backing out of a dead-end: a slow SIGNED pace (s walks back), the wheel still steers
+        # (so the substrate can back where the rear field says is open). Not a formula for WHEN to
+        # reverse — that's the substrate's call from block=geometry; this is only the actuator obeying.
+        target = -_REVERSE_PACE if reverse else (max(0.0, 0.55 + throttle * 0.55) if driven else 0.30)
         self.speed += (target - self.speed) * min(1.0, dt * 1.8)
         self.s += self.speed * dt * 2.6
         # WALL — a solid barrier can't be driven THROUGH: moving into it pins the nose and kills forward

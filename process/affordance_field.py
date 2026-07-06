@@ -571,19 +571,19 @@ class AffordanceField:
         self.flow = float(np.clip(flow, 0.0, 1.0))
         self.pressure = float(np.clip(1.0 - self.flow, 0.0, 1.0))
         # WHY forward is closed — geometry (a wall → back OUT) vs the teacher's stop (red/ped → WAIT).
-        # When even a crawl won't flow (v_open collapsed), read what blocks the lane straight ahead. The
-        # test is not «is there a geometric cell» (a light's pole / kerb paints a few) but «does geometry
-        # fill the WHOLE lane in some near row» — a wall you cannot go around. A red leaves the lane
-        # geometrically OPEN (it blocks via semantics, the stop-line), so the honest move is to wait, not
-        # reverse. The reverse режим gates on THIS. No new solve — reads the state already built.
+        # When even a crawl won't flow (v_open collapsed), read what blocks the lane straight ahead and
+        # ask which DOMINATES: geometric mass, or the teacher's paint (red stop-line / ped). A wall is
+        # mostly mass (a light's pole paints only a couple of geometric cells, far fewer than the stop-
+        # line's semantic ones). Comparing the areas is robust as the wall recedes on the way out (a
+        # strict «fills the whole lane» flickered to semantic mid-manoeuvre). No new solve.
         self._sem_occ = sem_occ
         corridor = np.abs(xx_hw) < BODY_HW * 2.0            # the car's own lane width
         near = zz_u < 1.8
         occ_ahead = (self.state == 2) & near[:, None] & corridor[None, :]
-        geom = occ_ahead & ~sem_occ
-        if self.v_open < 0.12 * sf and bool(occ_ahead.any()):
-            walled = any(bool(geom[iz, corridor].all()) for iz in np.where(near)[0])
-            self.block = "geometry" if walled else "semantic"
+        geom_n = int((occ_ahead & ~sem_occ).sum())
+        sem_n = int((occ_ahead & sem_occ).sum())
+        if self.v_open < 0.12 * sf and (geom_n + sem_n) > 0:
+            self.block = "geometry" if geom_n > sem_n else "semantic"
         else:
             self.block = "none"
         # ── DECISIONS: the solved φ is a value surface over every position — read the neighbour
