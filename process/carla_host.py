@@ -203,9 +203,12 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 target_ms = min(target_ms, 1.2)  # eyes open before the gas: the field needs its
                 #                                  first parvo ticks before cruise pace is honest
             # BODY reflex, adapter-level: pressed against a SOLID body (contact + pinned + still
-            # asking to move) → back off for a beat with mirrored steer. The sandbox has no solid
-            # walls, so the substrate's crawl-out never met this; reverse is the actuator's own
-            # degree the substrate doesn't drive yet.
+            # asking to move) → back off for a beat with mirrored steer. This is a SPINAL stopgap: the
+            # substrate now DRIVES reverse as a seen manoeuvre in the numpy sandbox (field block=geometry
+            # → look behind → back to a target; process/drive_runner), but that режим reaches the world
+            # through the ring's forward-only ctrl. Porting it here (a reverse bit in ctrl + a rear
+            # render over the shm) is the CARLA remainder; until then this reflex keeps the city car
+            # off the kerb. TODO: replace with the ring-driven block=geometry manoeuvre.
             now_s = sim_time
             pinned = (target_ms > 0.3 and v_ms < 0.25 and (now_s - last_hit_t) < 0.6)
             if pinned and stuck_since is None:
