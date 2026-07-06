@@ -194,8 +194,9 @@ class DriveWorld:
     def take_hits(self) -> "tuple[bool, float, int]":
         """Read & clear the crash latch — call once per CONSUMED frame (the runner's twin of the
         browser stream loop's latch read). offroad is a live continuous flag, latched hits one-shot.
-        Returns (crashed, impact_speed, kinds) — kinds = bitmask 1 off-road · 2 ran-red · 4 oncoming:
-        the WORLD's own physics semantics (what happened), not an appearance label."""
+        Returns (crashed, impact_speed, kinds) — kinds = bitmask (bit = `_latch_hit` arg): 1 off-road ·
+        2 ran-red · 4 oncoming · 8 crossing car · 16 pedestrian · 32 wall-contact: the WORLD's own
+        physics semantics (what happened), not an appearance label."""
         kinds = int(self.hit_latch) | (1 if self.offroad else 0)
         crashed = bool(kinds)
         speed = max(self.hit_latch_speed, self.speed if crashed else 0.0)

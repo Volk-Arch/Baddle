@@ -1110,6 +1110,7 @@ class VideoStream:
         predicted_next, predicted_conf = (
             self.rt.vision_concepts.next_after(parvo) if parvo else (None, 0.0))
         return {"scene": scene, "focus": focus, "parvo": parvo,
+                "spatial": res.get("spatial", []),   # «что где» — objects' layout, read from the grid field
                 "magno_startle": magno_startle, "prediction_error": prediction_error,
                 "looming": round(float(looming), 2),
                 "object_id": object_id, "object_new": bool(object_new),

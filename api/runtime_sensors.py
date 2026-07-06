@@ -371,7 +371,18 @@ class SensorsMixin:
                     self._spatial.place(concept, f["pos"], arr.shape, depth=d_at)
                 except Exception:
                     pass
+        # READ the spatial map back — «X справа/ниже/ближе Y» from the phase field (the map was only
+        # WRITTEN before; relation() had no caller). So a scene of ≥2 recognised objects carries their
+        # layout, not just their names — «что где», the read side of position-as-phase.
+        spatial = []
+        for _i, _a in enumerate(scene):
+            for _b in scene[_i + 1:]:
+                rel = self._spatial.relation(_a, _b)   # _b with respect to _a
+                if rel and (rel["horiz"] != "—" or rel["vert"] != "—" or rel["depth"] != "—"):
+                    spatial.append({"a": _a, "b": _b, "horiz": rel["horiz"],
+                                    "vert": rel["vert"], "depth": rel["depth"]})
         return {"scene": scene, "n_fixations": len(fixations),
+                "spatial": spatial,
                 "fixations": [{"pos": f["pos"], "concept": f["concept"],
                                "score": round(f["score"], 3)} for f in fixations]}
 
