@@ -448,6 +448,8 @@ class VideoStream:
         from core.vision_concepts import VisionConcepts
         self._shape_concepts = VisionConcepts(n_units=128, seed=17)
         self._last_shape = None           # the foveal object's silhouette signature (category-by-FORM)
+        self._shape_conf = 0.0            # running recognition confidence (the «earns it» read)
+        self._shape_teacher_w = 1.0       # teacher-decay: 1 = leans on naming/DINO, →0 as shapes are learned
         # LEARNED SEMANTIC field — the road/verge layer EARNED from the retina (Gabor⊕chroma); the sim's
         # GT semantic is the TEACHER that dies (weight to S1). Once the prototypes mature the field reads
         # the LEARNED layer; the teacher keeps guarding the rare hazards (red/ped) until they're learned.
@@ -744,7 +746,15 @@ class VideoStream:
         if shape is None:
             return None
         try:
-            word, _s = self._shape_concepts.recognize(shape)
+            word, score = self._shape_concepts.recognize(shape)
+            # TEACHER DECAY (shape) — as the substrate LEARNS shapes (grounded by naming) and recognises
+            # them CONFIDENTLY, its reliance on the teacher (naming / the DINO fallback) FALLS: the
+            # falsifiable «вес к S1» curve, the same shape as the semantic layer's _sem_teacher_w.
+            # coverage (distinct shapes learned toward a target) × running recognition confidence =
+            # maturity; teacher weight = 1 − it. On the unknown (low conf) the teacher is still needed.
+            self._shape_conf = 0.9 * self._shape_conf + 0.1 * (float(score) if word is not None else 0.0)
+            cov = min(1.0, len(self._shape_concepts.concepts()) / 6.0)
+            self._shape_teacher_w = round(1.0 - cov * max(0.0, self._shape_conf), 2)
             return word
         except Exception:
             return None
@@ -1012,6 +1022,10 @@ class VideoStream:
                 "n_objects": self._tracker.n_objects,
                 "predicted_next": predicted_next,
                 "predicted_conf": round(float(predicted_conf), 3),
+                # the two «учитель отмирает» maturation curves (weight to S1) — the field's semantic
+                # layer and the object's shape recognition each earn their teacher off over time
+                "sem_teacher_w": float(getattr(self, "_sem_teacher_w", 1.0)),
+                "shape_teacher_w": float(getattr(self, "_shape_teacher_w", 1.0)),
                 "fixations": res.get("fixations", [])}
 
     def feed(self, frames: Iterable) -> list:
