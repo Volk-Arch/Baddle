@@ -217,10 +217,14 @@ def _segment_objects(frames, depth=None):
     return sorted([lbl == i for i in range(1, n + 1) if sizes[i] >= min_px], key=lambda m: -int(m.sum()))
 
 
-def _object_parts(frame, mask, k: int = 5, min_px: int = 25):
-    """Split a segmented object into PARTS by colour+position — colour is RIGHT here, WITHIN a part
-    (skin, shirt, jacket are each ~uniform); it only failed at the object level (face≠shirt). The
-    level below the object in the container hierarchy. Returns (label_map, part_ids) or (None, [])."""
+def _object_parts(frame, mask, min_px: int = 25, kmax: int = 4, sil_bar: float = 0.5):
+    """Split an object into PARTS — the DATA-DRIVEN number of appearance-coherent regions (cab+bed
+    = 2, a uniform sign = 1), NOT a fixed k. Colour is the part cue (skin, shirt, cab, bed are each
+    ~uniform); position is a WEAK tiebreaker (down-weighted) so a split follows appearance, not the
+    grid. The count EMERGES from the silhouette: the k∈[2,kmax] with the best cluster separation, or
+    1 when no split beats the bar (the object is one uniform thing). The old fixed k=5 carved EVERY
+    object — even a plain sign — into 5 arbitrary clusters (probe 2026-07-06: foveal parts were
+    ALWAYS ~5). Returns (label_map, part_ids) or (None, [])."""
     arr = np.asarray(frame, dtype=float)
     if arr.ndim != 3 or mask is None or getattr(mask, "shape", None) != arr.shape[:2]:
         return None, []
@@ -230,14 +234,28 @@ def _object_parts(frame, mask, k: int = 5, min_px: int = 25):
     h, w = mask.shape
     try:
         from scipy.cluster.vq import kmeans2
+        from sklearn.metrics import silhouette_score
+        # colour-dominant features: RGB raw-scaled, position ×0.25 (a weak split of same-colour blobs)
         feat = np.stack([arr[ys, xs, 0], arr[ys, xs, 1], arr[ys, xs, 2],
-                         xs * 0.7 * 255.0 / w, ys * 0.7 * 255.0 / h], axis=-1).astype(float)
-        _c, lab = kmeans2(feat, k, minit="++", seed=2, iter=20)
+                         xs * 0.25 * 255.0 / w, ys * 0.25 * 255.0 / h], axis=-1).astype(float)
+        fz = (feat - feat.mean(0)) / (feat.std(0) + 1e-9)
+        # emergent k via silhouette on a subsample (O(n²)); final kmeans uses all pixels
+        idx = np.random.default_rng(2).choice(len(fz), min(len(fz), 300), replace=False)
+        best_k, best_s = 1, -1.0
+        for k in range(2, min(kmax, len(fz) // 15) + 1):
+            _c, lab = kmeans2(fz[idx], k, minit="++", seed=2, iter=25)
+            if len(set(lab.tolist())) < k:
+                continue
+            s = float(silhouette_score(fz[idx], lab))
+            if s > best_s:
+                best_s, best_k = s, k
+        k_star = best_k if best_s >= sil_bar else 1
+        _c, lab = kmeans2(fz, k_star, minit="++", seed=2, iter=25)
     except Exception:
         return None, []
     parts = np.full(mask.shape, -1, dtype=int)
     parts[ys, xs] = lab
-    pids = [p for p in range(k) if int((parts == p).sum()) >= min_px]
+    pids = [p for p in range(k_star) if int((parts == p).sum()) >= min_px]
     return parts, pids
 
 
