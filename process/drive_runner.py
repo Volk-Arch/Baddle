@@ -278,6 +278,7 @@ class FreeRun(_RunBase):
         self._thin_gap_max = 0.0            # decaying max of thin-to-thin gaps — the decoupling proof
         self._parvo_thread: "threading.Thread | None" = None
         self._h = int(h)
+        self._reverse_left = 0.0            # world-u still to back out of a dead-end (ring path)
         # ── shared ring + the world process ──
         import json
         import secrets
@@ -291,7 +292,7 @@ class FreeRun(_RunBase):
         self.shm = shared_memory.SharedMemory(name=name, create=True, size=layout.total_bytes)
         self.ring = DriveRing(self.shm, w=w, h=h, S=render_scale, K=4, eyes=self.eyes)
         cfg = {"w": w, "h": h, "render_scale": render_scale, "eyes": self.eyes, "fps": float(fps)}
-        for k in ("track", "lights", "seed", "city", "spawn", "carla_port"):
+        for k in ("track", "lights", "seed", "city", "spawn", "carla_port", "wall_at"):
             if world_kw and world_kw.get(k) is not None:
                 cfg[k] = world_kw[k]
         # subprocess, NOT multiprocessing: a spawn child re-imports the parent's __main__ (the whole
@@ -351,7 +352,7 @@ class FreeRun(_RunBase):
 
     # ── the MAGNO sampler — thin ticks only, never waits for recognition ────
     def _loop(self) -> None:
-        from process.drive_host import H_FPS_EMA, S_NAV, S_SIM_TIME
+        from process.drive_host import H_FPS_EMA, S_NAV, S_SIM_TIME, S_SPEED
         try:
             if not self._await_world():
                 return
@@ -393,7 +394,20 @@ class FreeRun(_RunBase):
                     skip_recall=True, dt=dt, thin=True)
                 m = trace.get("motor") or {}
                 steer = float(m.get("steer", 0.0)); throttle = float(m.get("throttle", 0.0))
-                self.ring.write_motor(steer, throttle)   # ZOH — the world holds it until the next one
+                # REVERSE RÉGIME (ring path) — the same phased manoeuvre as in-process: enter when the
+                # field says geometry AND the car is pinned (speed died); back a bounded target reading
+                # the REAR frames the host now publishes; forward is only re-checked once done. speed
+                # rides the meta; while backing the rear field steers and the reverse law sets the pace.
+                speed = float(slot["meta"][S_SPEED])
+                block = getattr(getattr(getattr(self.rt, "_video_stream", None), "_last_field", None), "block", "none")
+                if self._reverse_left > 0.0:
+                    self._reverse_left -= abs(speed) * dt * 2.6
+                elif block == "geometry" and abs(speed) < 0.12:
+                    self._reverse_left = 3.0
+                backing = self._reverse_left > 0.0
+                if backing:
+                    throttle = 0.0
+                self.ring.write_motor(steer, throttle, reverse=backing)   # ZOH — world holds it until the next
                 self.motor = {"steer": steer, "throttle": throttle}
                 fov = getattr(getattr(self.rt, "_video_stream", None), "_last_fovea", None)
                 if fov:                                  # the thin-owned gaze rides to the host painter

@@ -51,6 +51,8 @@ _MAGIC = 47821.0  # 0xBADD
 C_SEQ = 0; C_STEER = 1; C_THROTTLE = 2; C_STOP = 3; C_HEARTBEAT = 4
 C_FOVEA_CX = 5; C_FOVEA_CY = 6; C_FOVEA_R = 7      # thin-owned gaze, ~16Hz (3 plain f64 — a torn
 C_VIEW_WANTED = 8                                   # read is half a pixel, invisible)
+C_REVERSE = 9                                       # 1.0 = the substrate is backing out of a dead-end
+#                                                     (block=geometry manoeuvre) — host steps + renders REAR
 _CTRL_N = 16
 
 _HITS_CAP = 64
@@ -232,9 +234,9 @@ class DriveRing:
         self.hits[2 + i * 2] = float(kinds); self.hits[3 + i * 2] = float(speed)
         self.hits[0] = float(head + 1)                      # count last — reader sees complete rows
 
-    def read_ctrl(self) -> "tuple[float, float, bool]":
+    def read_ctrl(self) -> "tuple[float, float, bool, bool]":
         c = self.ctrl
-        return float(c[C_STEER]), float(c[C_THROTTLE]), bool(c[C_STOP])
+        return float(c[C_STEER]), float(c[C_THROTTLE]), bool(c[C_STOP]), bool(c[C_REVERSE])
 
     # ── server side ──────────────────────────────────────────────────────────
     def ready(self) -> bool:
@@ -293,9 +295,10 @@ class DriveRing:
             kinds |= int(self.hits[2 + i * 2]); speed = max(speed, float(self.hits[3 + i * 2]))
         return head, bool(kinds), speed, kinds
 
-    def write_motor(self, steer: float, throttle: float) -> None:
+    def write_motor(self, steer: float, throttle: float, reverse: bool = False) -> None:
         c = self.ctrl
         c[C_STEER] = float(steer); c[C_THROTTLE] = float(throttle)
+        c[C_REVERSE] = 1.0 if reverse else 0.0
         c[C_SEQ] = c[C_SEQ] + 1.0
 
     def heartbeat(self) -> None:
@@ -507,7 +510,8 @@ def host_main(shm_name: str, cfg: dict) -> None:
         from process.drive_world import DriveWorld, TRACK_LEN
         world = DriveWorld(w=cfg["w"], h=cfg["h"], track_curv=cfg.get("track"),
                            lights=cfg.get("lights"), seed=cfg.get("seed"),
-                           city=cfg.get("city", False), render_scale=cfg.get("render_scale", 2))
+                           city=cfg.get("city", False), render_scale=cfg.get("render_scale", 2),
+                           wall_at=cfg.get("wall_at"))
         fps = float(cfg.get("fps", 30.0)); rdt = 1.0 / fps
         right_every = max(1, int(cfg.get("right_every", 6)))
         ring.init_header(fps, right_every, world.depth_law())
@@ -523,7 +527,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
         sim_time = 0.0
         hb_grace = time.time() + 30.0                       # let the server boot its sampler
         while True:
-            steer, throttle, stop = ring.read_ctrl()
+            steer, throttle, stop, reverse = ring.read_ctrl()
             if stop:
                 break
             hb = float(ring.ctrl[C_HEARTBEAT])
@@ -534,21 +538,28 @@ def host_main(shm_name: str, cfg: dict) -> None:
             now = time.perf_counter()
             el = now - t_prev; t_prev = now
             dt = min(max(el, 0.25 * rdt), 3.0 * rdt)        # honest wall dt; clamp survives stalls
-            world.step(dt, steer=steer, throttle=throttle, driven=True)
+            world.step(dt, steer=steer, throttle=throttle, driven=True, reverse=reverse)
             sim_time += dt
             ctr += 1
-            if ring.eyes and (ctr % right_every == 0):      # right eye FIRST — the second render
+            # REVERSE — the substrate is backing out of a dead-end: the eye turns around, so the ring
+            # carries the REAR channels (the perception loop reads them like any frame). No stereo behind.
+            if reverse:
+                retina = world.render(back=True)
+                dep_pub, sem_pub, hi_pub = world.depth_back, world.semantic_back, world.frame_hi_back
+            elif ring.eyes and (ctr % right_every == 0):    # right eye FIRST — the second render
                 right = world.render(eye_shift=9.0)         # leaves frame_hi/depth/sem as the LEFT's
                 retina = world.render()
                 ring.publish_right(retina, right, world.semantic, ctr, sim_time)
+                dep_pub, sem_pub, hi_pub = world.depth, world.semantic, world.frame_hi
             else:
                 retina = world.render()
+                dep_pub, sem_pub, hi_pub = world.depth, world.semantic, world.frame_hi
             crashed, spd, kinds = world.take_hits()
             if crashed:
                 ring.push_hit(kinds, spd)
             ring.publish(ctr, _meta_from(world, sim_time, world.nav_hint(), TRACK_LEN),
-                         retina, world.depth, world.semantic, world.frame_hi)
-            shared["frame"] = world.frame_hi               # render() allocates fresh arrays — the
+                         retina, dep_pub, sem_pub, hi_pub)
+            shared["frame"] = hi_pub                        # render() allocates fresh arrays — the
             shared["ctr"] = ctr                            # viewer thread paints a stable object
             shared["sim"] = sim_time                       # for the overlay's ego-warp
             shared["v_u"] = world.speed * 2.6              # my pace in world u/s (the s-gain)
