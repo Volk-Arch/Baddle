@@ -295,6 +295,41 @@ def _shape_signature(mask, n_bins: int = 64, n_harm: int = 10):
     return fd / (np.linalg.norm(fd) + 1e-9)
 
 
+def _mask_chroma(frame, mask):
+    """The OBJECT's colour as a compact opponent summary — mean (a = red−green, b = yellow−blue) over
+    the silhouette's OWN pixels. Category recognition's colour half: a red sign and a blue sign share
+    a silhouette (the frequency signature is form-blind), so form alone collapses them; the mean
+    opponent is what tells them apart. Coarse on purpose (parvo colour IS coarse — a colour, not a
+    texture map). Greyscale frame / empty mask → zeros: a silent channel, no colour pull, like a flat
+    retinal field. Reuses the parvo opponency (`_opponent`), the same «what is it» axis as recall."""
+    arr = np.asarray(frame, dtype=float)
+    m = np.asarray(mask, dtype=bool)
+    if arr.ndim != 3 or arr.shape[2] < 3 or not m.any():
+        return np.zeros(2)
+    if arr.max() > 1.0:
+        arr = arr / 255.0
+    from adapters.phase_chromatic import _opponent
+    a, yb = _opponent(arr[..., :3])
+    return np.array([float(a[m].mean()), float(yb[m].mean())])
+
+
+def _fuse_form_colour(shape, colour):
+    """Category feature = FORM ⊕ COLOUR — the silhouette's frequency signature and the object's mean
+    opponent colour, each unit-normed then concatenated (equal pull: colour separates same-shape
+    objects without drowning form, probe-verified stable across the weight). Fixed dim 10+2 → the
+    shape belief_core never re-projects. None if there's no silhouette; a colourless object rides on
+    form alone (its colour half is zeros — the silent channel). VisionConcepts unit-norms the whole."""
+    if shape is None:
+        return None
+    s = np.asarray(shape, dtype=float)
+    ns = float(np.linalg.norm(s))
+    s = s / ns if ns > 1e-9 else s
+    c = np.asarray(colour if colour is not None else np.zeros(2), dtype=float)
+    nc = float(np.linalg.norm(c))
+    c = c / nc if nc > 1e-9 else c
+    return np.concatenate([s, c])
+
+
 def _part_roles(parts, pids):
     """Topological role of each part — REUSE role_topology over the parts' spatial-ADJACENCY co-occ
     (parts that touch co-occur). Returns {pid: (role, star)}: the CENTRE part (core, high star) vs
@@ -440,14 +475,17 @@ class VideoStream:
         self._chroma = ChromaticPhaseAdapter(grid=6)   # foveal colour for RECALL — finer than parvo-recognition
         #                                                grid 2 (which upsamples to ~monochrome) yet coarser than form 16
         self._tracker = ObjectTracker()
-        # SHAPE recognition — a DEDICATED organ (its own VisionConcepts) keyed on the silhouette's
-        # frequency signature (_shape_signature), NOT the shared vision_concepts: that one is fed the
-        # 24-d parvo envelope, and belief_core rebuilds its projection on a dim change — a 10-d shape
-        # would thrash it. The Gabor foveal proto (8192-d) that used to label objects was probe-NEG on
-        # category AND dim-inconsistent with the envelope; shape is what a truck's OUTLINE actually is.
+        # FORM⊕COLOUR recognition — a DEDICATED organ (its own VisionConcepts) keyed on the object's
+        # silhouette frequency signature (_shape_signature) FUSED with its mean opponent colour, NOT the
+        # shared vision_concepts: that one is fed the 24-d parvo envelope, and belief_core rebuilds its
+        # projection on a dim change — a 12-d form⊕colour would thrash it. The Gabor foveal proto
+        # (8192-d) that used to label objects was probe-NEG on category. Form is what a truck's OUTLINE
+        # is; colour is what a red sign is (the outline can't tell it from a blue one) — узнавание reads
+        # BOTH (probe: form-only is a coin-flip on colour, the fusion recovers it without losing form).
         from core.vision_concepts import VisionConcepts
         self._shape_concepts = VisionConcepts(n_units=128, seed=17)
-        self._last_shape = None           # the foveal object's silhouette signature (category-by-FORM)
+        self._last_shape = None           # the foveal object's silhouette signature (form half)
+        self._last_form_colour = None     # the foveal object's mean opponent colour (colour half)
         self._shape_conf = 0.0            # running recognition confidence (the «earns it» read)
         self._shape_teacher_w = 1.0       # teacher-decay: 1 = leans on naming/DINO, →0 as shapes are learned
         # LEARNED SEMANTIC field — the road/verge layer EARNED from the retina (Gabor⊕chroma); the sim's
@@ -692,13 +730,16 @@ class VideoStream:
         self._last_masks = _segment_objects(self._frames, depth)   # depth-first objects (else motion+continuation)
         self._last_mask = fov                           # the foveal region (parts cluster within it)
         # the SHAPE the eye is on — the silhouette of the figure-ground object under the fovea, read as
-        # its frequency signature (the V4 contour organ). Feeds category-by-FORM; None on open road.
+        # its frequency signature (the V4 contour organ) PLUS its mean opponent colour. Feeds category
+        # by FORM⊕COLOUR; both None on open road (no figure under the fovea).
         self._last_shape = None
+        self._last_form_colour = None
         if self._last_masks:
             best = max(self._last_masks,
                        key=lambda m: int((m & fov).sum()) if m.shape == fov.shape else 0)
             if best.shape == fov.shape and int((best & fov).sum()) > 4:
                 self._last_shape = _shape_signature(best)
+                self._last_form_colour = _mask_chroma(arr, best)   # the object's colour, from its own pixels
         ys, xs = np.where(fov)
         y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
         c = self._retina.encode_local((g * fov)[y0:y1, x0:x1], grid=16)   # round foveal patch → wave (periphery
@@ -732,21 +773,22 @@ class VideoStream:
         """Ground a word to the CURRENTLY tracked object's wave feature (its riding belief prototype) —
         teaching by show-and-tell («это человек»). Recognition then names the object by phase resonance,
         no DINOv2. Called from the chat hook when the user names what's on screen."""
-        shape = self._last_shape
-        if shape is None or not str(word or "").strip():
+        feat = _fuse_form_colour(self._last_shape, self._last_form_colour)
+        if feat is None or not str(word or "").strip():
             return False
-        self._shape_concepts.learn(shape, str(word).strip())   # ground the WORD to the silhouette's FORM
+        self._shape_concepts.learn(feat, str(word).strip())   # ground the WORD to the FORM⊕COLOUR
         return True
 
     def _object_label(self, oid):
         """The class the wave recognises this object as («человек»), or None → UI shows «объект #N».
-        Recognition is by the silhouette's SHAPE (the V4 signature), not the raw Gabor patch — a
-        truck is known by its OUTLINE. `oid` is the tracked id; the shape is the current foveal one."""
-        shape = self._last_shape
-        if shape is None:
+        Recognition is by the silhouette's SHAPE (the V4 signature) fused with its COLOUR, not the raw
+        Gabor patch — a truck is known by its OUTLINE, a red sign by BOTH (a blue one shares the
+        outline). `oid` is the tracked id; the form⊕colour is the current foveal object's."""
+        feat = _fuse_form_colour(self._last_shape, self._last_form_colour)
+        if feat is None:
             return None
         try:
-            word, score = self._shape_concepts.recognize(shape)
+            word, score = self._shape_concepts.recognize(feat)
             # TEACHER DECAY (shape) — as the substrate LEARNS shapes (grounded by naming) and recognises
             # them CONFIDENTLY, its reliance on the teacher (naming / the DINO fallback) FALLS: the
             # falsifiable «вес к S1» curve, the same shape as the semantic layer's _sem_teacher_w.
