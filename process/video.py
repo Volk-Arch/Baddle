@@ -164,24 +164,32 @@ def _temporal_activity(frames, thr_k: float = 0.3, min_frac: float = 0.008):
         return [m] if m.any() else []
 
 
-def _depth_segments(depth, n_levels: int = 6, min_frac: float = 0.01):
-    """STEREO seam (the ONE right path): an object = a connected region of COHERENT DEPTH. Depth binds
-    parts that look different or move differently (a truck's cab+bed share depth; a TURNING body stays
-    one depth — depth never splits rotation, where motion does) and is bounded by depth discontinuities.
-    Binocular disparity plugs in HERE (~2 weeks); until then `_segment_objects` falls back to motion.
-    Quantise depth into levels → connected components per level. Returns object masks (largest first)."""
+def _depth_segments(depth, min_frac: float = 0.006):
+    """FIGURE-GROUND, not depth-level slicing: an object is a connected region that PROTRUDES above
+    the GROUND plane; the floor is ONE surface, not a stack of «objects». Reuses the affordance
+    field's `ground_domain` (`excess > gate` = mass) so segmentation and the field share ONE
+    ground/figure split — a human sees the road as one ground with things standing out of it, and
+    doesn't «see» boundaries where the smooth floor just recedes.
+
+    The old n_levels quantisation carved the continuous ground into ~6 horizontal depth bands, each a
+    phantom «object» — probe 2026-07-06: of ~8.5 masks/frame, ~8.4 were ground bands and ~0.2 real.
+    The over-segmentation was self-inflicted boundary computation (Igor: «человек делит физически
+    прекрасно»), not scene noise — task-irrelevance is a SEPARATE attention stage (the tunnel/fovea)."""
     d = np.asarray(depth, dtype=float)
     if d.size == 0:
         return []
-    lo, hi = np.percentile(d, 2), np.percentile(d, 98)
-    q = np.clip(((d - lo) / (hi - lo + 1e-9) * n_levels).astype(int), 0, n_levels - 1)
-    from scipy.ndimage import label
-    out, min_px = [], max(4, int(min_frac * d.size))
-    for lv in range(n_levels):
-        lbl, n = label(q == lv)
-        sizes = np.bincount(lbl.ravel()); sizes[0] = 0
-        out += [lbl == i for i in range(1, n + 1) if sizes[i] >= min_px]
-    return sorted(out, key=lambda m: -int(m.sum()))
+    from process.affordance_field import ground_domain
+    from scipy.ndimage import label, binary_closing, binary_fill_holes
+    y0, lower, excess, gate, med = ground_domain(d)
+    mass = np.zeros(d.shape, bool)
+    mass[y0:] = excess > gate                                        # what stands out of the floor = figure
+    mass = binary_fill_holes(binary_closing(mass, iterations=1))     # crisp, closed silhouettes
+    lbl, n = label(mass)
+    if n == 0:
+        return []
+    sizes = np.bincount(lbl.ravel()); sizes[0] = 0
+    min_px = max(4, int(min_frac * d.size))
+    return sorted([lbl == i for i in range(1, n + 1) if sizes[i] >= min_px], key=lambda m: -int(m.sum()))
 
 
 def _segment_objects(frames, depth=None):
