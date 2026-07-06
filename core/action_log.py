@@ -321,7 +321,11 @@ class ActionLog:
         return best
 
     def clear(self) -> None:
+        # wipe the bucket index too — it is the source `query_similar` reads, so
+        # clearing only `_entries` left stale rows answering queries after a reset.
         self._entries.clear()
+        self._buckets.clear()
+        self._seq = 0
 
     def __len__(self) -> int:
         return len(self._entries)
