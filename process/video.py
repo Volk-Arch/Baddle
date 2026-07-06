@@ -331,33 +331,39 @@ def _fuse_form_colour(shape, colour):
 
 
 def _part_roles(parts, pids):
-    """Topological role of each part — REUSE role_topology over the parts' spatial-ADJACENCY co-occ
-    (parts that touch co-occur). Returns {pid: (role, star)}: the CENTRE part (core, high star) vs
-    PERIPHERY (detail). One level of the recursive scene>object>parts container hierarchy; no new
-    mechanism — role_class already reads centre/container/periphery, just fed a visual co-occ."""
+    """Topological role of each part — REUSE role_topology over the parts' spatial co-occ. Returns
+    {pid: (role, star, asym)}: role/star = centre-core vs periphery-detail (undirected shape); asym =
+    the part's GRAVITY DIRECTION (+ = sits ABOVE, − = below). The co-occ is ORIENTED top→bottom (the
+    higher part is the source), so the SAME role_topology.asym that carries causality reads part
+    ARRANGEMENT — «колесо под корпусом» — which the holistic contour is blind to (a mirror flips the
+    sign; probe 2026-07-06). No new mechanism: gravity is the ORDER the asym axis needs, as word order
+    is in text. One level of the recursive scene>object>parts hierarchy."""
     if parts is None or len(pids) < 2:
-        return {p: ("centre", 0.0) for p in pids}
+        return {p: ("centre", 0.0, 0.0) for p in pids}
+    cy = {p: float(np.where(parts == p)[0].mean()) for p in pids}    # row centroid — gravity order (y grows DOWN)
     co = {f"p{p}": {} for p in pids}
+    inc = {f"p{p}": {} for p in pids}                                 # in-edge mirror (asym needs it)
     for dy, dx in ((1, 0), (0, 1)):
         a = parts[:-dy or None, :-dx or None]
         b = parts[dy:, dx:]
         m = (a != b) & (a >= 0) & (b >= 0)
         for pa, pb in zip(a[m], b[m]):
-            ka, kb = f"p{pa}", f"p{pb}"
-            co[ka][kb] = co[ka].get(kb, 0.0) + 1.0
-            co[kb][ka] = co[kb].get(ka, 0.0) + 1.0
+            src, dst = (pa, pb) if cy[pa] < cy[pb] else (pb, pa)      # HIGHER part = source → lower = sink
+            ks, kd = f"p{src}", f"p{dst}"
+            co[ks][kd] = co[ks].get(kd, 0.0) + 1.0
+            inc[kd][ks] = inc[kd].get(ks, 0.0) + 1.0
     rt = type("_RT", (), {})()
     rt._word_cooc = co
-    rt._word_cooc_in = co
+    rt._word_cooc_in = inc
     from process.role_topology import role_class, node_role
     out = {}
     for p in pids:
         try:
             cls = role_class(rt, f"p{p}")
             r = node_role(rt, f"p{p}")
-            out[p] = (cls or "periphery", float(r[0]) if r else 0.0)
+            out[p] = (cls or "periphery", float(r[0]) if r else 0.0, float(r[3]) if r else 0.0)
         except Exception:
-            out[p] = ("periphery", 0.0)
+            out[p] = ("periphery", 0.0, 0.0)
     return out
 
 
