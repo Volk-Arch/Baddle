@@ -151,6 +151,9 @@ class DriveWorld:
         self.frame_hi: "np.ndarray | None" = None   # the crisp render_scale× frame — viewer stream + eyes
         self.semantic: "np.ndarray | None" = None   # teacher channel (CARLA-pattern): 0 прочее · 1 асфальт ·
         #                                             2 стоп-линия при КРАСНОМ · 3 пешеход — красится рендером
+        self.depth_back: "np.ndarray | None" = None      # REAR view channels (render(back=True)) — the reverse
+        self.semantic_back: "np.ndarray | None" = None   # manoeuvre's «eye turned around»; forward stays intact
+        self.frame_hi_back: "np.ndarray | None" = None
 
     def depth_law(self) -> tuple:
         """The GT depth channel's sensor contract for the field's projection — teacher-grade, like
@@ -338,11 +341,17 @@ class DriveWorld:
         return curv
 
     # ── render ───────────────────────────────────────────────────────────────
-    def render(self, eye_shift: float = 0.0) -> np.ndarray:
+    def render(self, eye_shift: float = 0.0, back: bool = False) -> np.ndarray:
         """POV frame (h,w,3 uint8 — the substrate's retina size) — road straight at the base, bending
         away ∝(1−t)²; markings and WORLD-ANCHORED surface grain stream with s (real optical flow);
         objects approach with perspective. Internally drawn at render_scale× (`self.frame_hi` keeps
         the crisp frame for the viewer stream and eye matching), area-mean downsampled for the retina.
+
+        back=True → the REAR view: the eye turns around (the reverse manoeuvre). The road behind me
+        recedes (curvature sampled at s−u, the way I came), and forward hazards aren't drawn — they're
+        ahead, out of a rear view. So the substrate SEES where it's backing into and the field solves
+        that scene the same way. The road just travelled is free (I was on it a moment ago) — honest
+        for the dead-end case; a car pulling up behind is a later refinement (needs rear-object tracking).
 
         eye_shift (substrate px) = horizontal parallax of near content — the RIGHT eye. With the
         textured surfaces the pair now carries genuine stereo cues (grain shifts ∝ nearness), so
@@ -356,6 +365,7 @@ class DriveWorld:
         S = self.render_scale
         W, H = self.w * S, self.h * S
         eshift = float(eye_shift) * S
+        _dir = -1.0 if back else 1.0                    # rear view samples the road the way I CAME (s−u)
         hor = int(round(H * 0.48))                      # dashcam sits low: horizon near the frame
         #                                                 centre (0.42 read as a drone looking down)
         img = np.empty((H, W, 3), dtype=np.float64)
@@ -400,7 +410,7 @@ class DriveWorld:
         # cx, so the field sees the bend exactly as the eye does. nav_hint keeps the road BEYOND vu.
         _n_s = 25
         _us = np.linspace(0.0, vu, _n_s)
-        _cuv = np.array([self.curvature_at(self.s + float(u)) for u in _us])
+        _cuv = np.array([self.curvature_at(self.s + _dir * float(u)) for u in _us])
         _du = vu / (_n_s - 1)
         _c2 = np.concatenate(([0.0], np.cumsum(np.cumsum(_cuv)[:-1]))) * _du * _du
         _k = W / (vu * vu)
@@ -498,7 +508,7 @@ class DriveWorld:
         f_now = (self.s / TRACK_LEN) % 1.0
         VIEW = _VIEW_FRAC                               # how far ahead (lap fraction) props are visible
         seen = []
-        for pf, side, size in self._props:
+        for pf, side, size in (self._props if not back else []):   # props are ahead-pinned; none in a rear view
             df = (pf - f_now) % 1.0
             if df < VIEW:
                 seen.append((1.0 - df / VIEW, side, size, pf))
@@ -540,7 +550,7 @@ class DriveWorld:
         # в небе»): pole at the verge + arm + dark housing, red on top / green below, the inactive
         # lamp visibly off. Still hangs above the corridor — depth pops it, no path-block; braking
         # for red stays LEARNED. The pole is a textured vertical: a prime stereo anchor.
-        if self.light_dist < vu:
+        if self.light_dist < vu and not back:
             t = max(0.0, 1 - self.light_dist / vu)
             ld = _DEPTH_SCALE * t
             lamp_r = max(1.6, (W * 0.01 + W * 0.055 * t * t) * 0.72)
@@ -590,7 +600,7 @@ class DriveWorld:
         # signature the field reads), full road width + a margin. Depth marks it OCCUPIED; the semantic
         # channel is left untouched — this is GEOMETRY, not the teacher's red. So the field can tell a
         # structural dead-end (a wall → back out) from a semantic stop (red → wait): the whole point.
-        if self.wall_s is not None and self.wall_dist < vu:
+        if self.wall_s is not None and self.wall_dist < vu and not back:   # the wall is AHEAD — not in a rear view
             t = max(0.0, 1 - self.wall_dist / vu)
             wd = _DEPTH_SCALE * t
             wy1 = int(min(H, hor + (H - hor) * t))           # base row at this closeness
@@ -603,7 +613,7 @@ class DriveWorld:
                 dep[wy0:wy1, wx0:wx1] = wd                   # one closeness over the height → a mass, not floor
 
         # oncoming car — grows on the left lane (looming); body + dark-red cabin + windscreen + lights
-        if self.oncoming_dist < vu:
+        if self.oncoming_dist < vu and not back:
             t = max(0.0, 1 - self.oncoming_dist / vu)
             od = _DEPTH_SCALE * t
             ox = cx(t) - hw(t) * 0.5
@@ -637,7 +647,7 @@ class DriveWorld:
         # CROSSING car — a teal car pulling across my path at the intersection ahead (distinct from the
         # dark-red oncoming). Shown only when present; it drifts from its side toward my lane as I approach
         # (lateral ∝ remaining distance), reading as «a car cutting across in front». Brake or T-bone it.
-        if self.cross_present and self.cross_dist < vu:
+        if self.cross_present and self.cross_dist < vu and not back:
             t = max(0.0, 1 - self.cross_dist / vu)
             cd = _DEPTH_SCALE * t
             lane = self.cross_side * (0.15 + 0.5 * (self.cross_dist / 1.3))   # far→offset, near→toward centre
@@ -660,7 +670,7 @@ class DriveWorld:
 
         # PEDESTRIAN — a small upright figure (head + body) on the road, present-or-not, stepping toward my
         # lane as I near. Brake and they cross; barrel in and you hit them.
-        if self.ped_present and self.ped_dist < vu:
+        if self.ped_present and self.ped_dist < vu and not back:
             t = max(0.0, 1 - self.ped_dist / vu)
             pd = _DEPTH_SCALE * t
             lane = self.ped_side * (0.1 + 0.45 * (self.ped_dist / 1.1))
@@ -716,19 +726,22 @@ class DriveWorld:
             img = img * (1 - av) + np.array(_CRASH, dtype=float) * av
 
         hi = np.clip(img, 0, 255).astype(np.uint8)
-        if S == 1:
-            self.frame_hi = hi
-            self.depth = dep
-            self.semantic = sem
-            return hi
         # retina downsample (area mean = a camera's optical blur); depth averages the same way — the
         # 1px blended halo at object edges stays far inside the path-block gate's own spread.
         # semantic reduces by MAX: the categories are priority-ordered (человек > стоп-линия > асфальт).
-        self.frame_hi = hi
-        frame = img.reshape(self.h, S, self.w, S, 3).mean(axis=(1, 3))
-        self.depth = dep.reshape(self.h, S, self.w, S).mean(axis=(1, 3))
-        self.semantic = sem.reshape(self.h, S, self.w, S).max(axis=(1, 3))
-        return np.clip(frame, 0, 255).astype(np.uint8)
+        if S == 1:
+            frame_out, dep_out, sem_out = hi, dep, sem
+        else:
+            frame_out = np.clip(img.reshape(self.h, S, self.w, S, 3).mean(axis=(1, 3)), 0, 255).astype(np.uint8)
+            dep_out = dep.reshape(self.h, S, self.w, S).mean(axis=(1, 3))
+            sem_out = sem.reshape(self.h, S, self.w, S).max(axis=(1, 3))
+        # a rear view writes its OWN channels — the forward depth/semantic the perception loop reads
+        # every tick must not be clobbered by a reverse-manoeuvre glance behind.
+        if back:
+            self.frame_hi_back = hi; self.depth_back = dep_out; self.semantic_back = sem_out
+        else:
+            self.frame_hi = hi; self.depth = dep_out; self.semantic = sem_out
+        return frame_out
 
     # ── telemetry for the /state endpoint ────────────────────────────────────
     def telemetry(self) -> dict:
