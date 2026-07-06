@@ -313,12 +313,51 @@ def _mask_chroma(frame, mask):
     return np.array([float(a[m].mean()), float(yb[m].mean())])
 
 
-def _fuse_form_colour(shape, colour):
-    """Category feature = FORM ⊕ COLOUR — the silhouette's frequency signature and the object's mean
-    opponent colour, each unit-normed then concatenated (equal pull: colour separates same-shape
-    objects without drowning form, probe-verified stable across the weight). Fixed dim 10+2 → the
-    shape belief_core never re-projects. None if there's no silhouette; a colourless object rides on
-    form alone (its colour half is zeros — the silent channel). VisionConcepts unit-norms the whole."""
+_STRUCT_N = 16   # oscillators of the part-graph FHRR signature (small — colour+role, not a texture map)
+
+
+def _object_structure(frame, mask):
+    """The object's STRUCTURE as a wave signature — «часть→целое», the piece the holistic contour is
+    blind to (a mirror flips its parts but not its outline). Each part is bound (FHRR: phase addition,
+    belief_core's binding primitive) to its ROLE (star ⊕ gravity-asym from _part_roles), and the parts
+    are superposed. So «red-ABOVE-blue» ⊛ its role ≠ «blue-above-red» ⊛ its role ≠ their bare sum
+    (probe 2026-07-06: mirror cos 0.39, sum-cos 0.17 — a NEW pattern, not the sum). Reuses the wave
+    algebra already in belief_core — no new mechanism, gravity is the order the asym axis needs. Returns
+    a (2·_STRUCT_N,) real vector (cos⊕sin of the superposed phases), or None for a uniform 1-part object
+    (no internal structure → the channel is silent, the object rides on form⊕colour)."""
+    parts, pids = _object_parts(frame, mask)
+    if parts is None or len(pids) < 2:
+        return None
+    roles = _part_roles(parts, pids)
+    arr = np.asarray(frame, dtype=float)
+    rng = np.random.default_rng(7)                       # seed-fixed projection (deterministic across calls)
+    Rp = rng.standard_normal((_STRUCT_N, 3))             # part colour (RGB) → phases
+    Rr = rng.standard_normal((_STRUCT_N, 2))             # role (star, gravity-asym) → phases
+
+    def _proj(R, e):
+        e = np.asarray(e, dtype=float)
+        e = e / (np.linalg.norm(e) + 1e-9)
+        return (np.tanh(R @ e) + 1.0) * np.pi
+
+    acc = np.zeros(_STRUCT_N, dtype=complex)
+    for p in pids:
+        yy, xx = np.where(parts == p)
+        col = arr[yy, xx].mean(0)[:3]
+        role = roles[p]                                  # (class, star, asym)
+        bound = (_proj(Rp, col) + _proj(Rr, [role[1], role[2]])) % (2 * np.pi)   # part ⊛ role
+        acc += np.exp(1j * bound)                        # superpose the bound parts
+    ph = np.angle(acc) % (2 * np.pi)
+    return np.concatenate([np.cos(ph), np.sin(ph)])
+
+
+def _fuse_recognition(shape, colour, structure, beta_s: float = 0.6):
+    """Category feature = FORM ⊕ COLOUR ⊕ STRUCTURE — the silhouette's frequency signature, the object's
+    mean opponent colour, and its part-graph FHRR signature, each unit-normed then concatenated. Form
+    is the outline, colour tells a red sign from a blue, structure tells «колесо под корпусом» from its
+    mirror (which form+colour share). beta_s < 1 keeps form/colour leading and structure refining (like
+    colour's own weight). Fixed dim 10+2+2·_STRUCT_N → the shape belief_core never re-projects; a
+    uniform / colourless / silhouette-less object rides its silent channels (zeros). Whole unit-normed
+    downstream by VisionConcepts."""
     if shape is None:
         return None
     s = np.asarray(shape, dtype=float)
@@ -327,7 +366,10 @@ def _fuse_form_colour(shape, colour):
     c = np.asarray(colour if colour is not None else np.zeros(2), dtype=float)
     nc = float(np.linalg.norm(c))
     c = c / nc if nc > 1e-9 else c
-    return np.concatenate([s, c])
+    st = np.asarray(structure if structure is not None else np.zeros(2 * _STRUCT_N), dtype=float)
+    nst = float(np.linalg.norm(st))
+    st = (beta_s * st / nst) if nst > 1e-9 else st
+    return np.concatenate([s, c, st])
 
 
 def _part_roles(parts, pids):
@@ -492,6 +534,7 @@ class VideoStream:
         self._shape_concepts = VisionConcepts(n_units=128, seed=17)
         self._last_shape = None           # the foveal object's silhouette signature (form half)
         self._last_form_colour = None     # the foveal object's mean opponent colour (colour half)
+        self._last_structure = None       # the foveal object's part-graph FHRR signature (structure half)
         self._shape_conf = 0.0            # running recognition confidence (the «earns it» read)
         self._shape_teacher_w = 1.0       # teacher-decay: 1 = leans on naming/DINO, →0 as shapes are learned
         # LEARNED SEMANTIC field — the road/verge layer EARNED from the retina (Gabor⊕chroma); the sim's
@@ -740,12 +783,14 @@ class VideoStream:
         # by FORM⊕COLOUR; both None on open road (no figure under the fovea).
         self._last_shape = None
         self._last_form_colour = None
+        self._last_structure = None
         if self._last_masks:
             best = max(self._last_masks,
                        key=lambda m: int((m & fov).sum()) if m.shape == fov.shape else 0)
             if best.shape == fov.shape and int((best & fov).sum()) > 4:
                 self._last_shape = _shape_signature(best)
                 self._last_form_colour = _mask_chroma(arr, best)   # the object's colour, from its own pixels
+                self._last_structure = _object_structure(arr, best)   # the part-graph «часть→целое» wave signature
         ys, xs = np.where(fov)
         y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
         c = self._retina.encode_local((g * fov)[y0:y1, x0:x1], grid=16)   # round foveal patch → wave (periphery
@@ -779,18 +824,19 @@ class VideoStream:
         """Ground a word to the CURRENTLY tracked object's wave feature (its riding belief prototype) —
         teaching by show-and-tell («это человек»). Recognition then names the object by phase resonance,
         no DINOv2. Called from the chat hook when the user names what's on screen."""
-        feat = _fuse_form_colour(self._last_shape, self._last_form_colour)
+        feat = _fuse_recognition(self._last_shape, self._last_form_colour, self._last_structure)
         if feat is None or not str(word or "").strip():
             return False
-        self._shape_concepts.learn(feat, str(word).strip())   # ground the WORD to the FORM⊕COLOUR
+        self._shape_concepts.learn(feat, str(word).strip())   # ground the WORD to FORM⊕COLOUR⊕STRUCTURE
         return True
 
     def _object_label(self, oid):
         """The class the wave recognises this object as («человек»), or None → UI shows «объект #N».
-        Recognition is by the silhouette's SHAPE (the V4 signature) fused with its COLOUR, not the raw
-        Gabor patch — a truck is known by its OUTLINE, a red sign by BOTH (a blue one shares the
-        outline). `oid` is the tracked id; the form⊕colour is the current foveal object's."""
-        feat = _fuse_form_colour(self._last_shape, self._last_form_colour)
+        Recognition is by the silhouette's SHAPE (V4) fused with its COLOUR and its part-graph STRUCTURE
+        — a truck is known by its OUTLINE, a red sign by colour (a blue one shares the outline), «колесо
+        под корпусом» by structure (its mirror shares outline AND colour). `oid` is the tracked id; the
+        form⊕colour⊕structure is the current foveal object's."""
+        feat = _fuse_recognition(self._last_shape, self._last_form_colour, self._last_structure)
         if feat is None:
             return None
         try:
