@@ -259,6 +259,42 @@ def _object_parts(frame, mask, min_px: int = 25, kmax: int = 4, sil_bar: float =
     return parts, pids
 
 
+def _shape_signature(mask, n_bins: int = 64, n_harm: int = 10):
+    """The silhouette's SHAPE as a frequency signature — the contour organ the retina lacked (V4).
+    r(θ) = centroid→boundary distance per angle → FFT magnitudes, normalised: translation-invariant
+    (centroid-relative), scale-invariant (÷mean r), rotation-invariant (magnitudes). «Shape as
+    resonant modes» — the same wave/resonator physics as the rest of the substrate. A truck's
+    silhouette, a face's oval ARE curves; this reads them. Probe 2026-07-06: separates 6 shapes at
+    acc 1.0 pose-invariant (a raw silhouette 0.5), and the sim's own object silhouettes at retina res
+    0.67 (trees 0.80). Feeds category recognition by FORM where the raw Gabor patch was probe-NEG.
+    Returns a unit n_harm-vector, or None if the silhouette is too small."""
+    m = np.asarray(mask, dtype=bool)
+    ys, xs = np.where(m)
+    if len(xs) < 16:
+        return None
+    from scipy.ndimage import binary_erosion
+    cy, cx = ys.mean(), xs.mean()
+    by, bx = np.where(m & ~binary_erosion(m))
+    if len(bx) < 12:
+        return None
+    ang = np.arctan2(by - cy, bx - cx)
+    rad = np.hypot(by - cy, bx - cx)
+    bins = ((ang + np.pi) / (2 * np.pi) * n_bins).astype(int) % n_bins
+    r = np.full(n_bins, np.nan)
+    for b in range(n_bins):
+        sel = rad[bins == b]
+        if len(sel):
+            r[b] = sel.max()                              # outer boundary per angle (the silhouette)
+    good = ~np.isnan(r)
+    if good.sum() < n_bins // 2:
+        return None
+    idx = np.arange(n_bins)
+    r = np.interp(idx, idx[good], r[good], period=n_bins)  # close the contour over unseen angles
+    r = r / (r.mean() + 1e-9)                             # scale-invariant
+    fd = np.abs(np.fft.rfft(r))[1:1 + n_harm]             # rotation/translation-invariant magnitudes
+    return fd / (np.linalg.norm(fd) + 1e-9)
+
+
 def _part_roles(parts, pids):
     """Topological role of each part — REUSE role_topology over the parts' spatial-ADJACENCY co-occ
     (parts that touch co-occur). Returns {pid: (role, star)}: the CENTRE part (core, high star) vs
@@ -404,10 +440,14 @@ class VideoStream:
         self._chroma = ChromaticPhaseAdapter(grid=6)   # foveal colour for RECALL — finer than parvo-recognition
         #                                                grid 2 (which upsamples to ~monochrome) yet coarser than form 16
         self._tracker = ObjectTracker()
-        self._concepts = self.rt.vision_concepts   # ONE concept organ (was a split 2nd VisionConcepts instance):
-        #                          WAVE class-recognition «это человек» AND the followed_by transitions now share
-        #                          it, so a grounded label and its causal edges live in the same wave graph — one
-        #                          organ of visual meaning, not two that can't see each other. (no DINOv2; probe #3.)
+        # SHAPE recognition — a DEDICATED organ (its own VisionConcepts) keyed on the silhouette's
+        # frequency signature (_shape_signature), NOT the shared vision_concepts: that one is fed the
+        # 24-d parvo envelope, and belief_core rebuilds its projection on a dim change — a 10-d shape
+        # would thrash it. The Gabor foveal proto (8192-d) that used to label objects was probe-NEG on
+        # category AND dim-inconsistent with the envelope; shape is what a truck's OUTLINE actually is.
+        from core.vision_concepts import VisionConcepts
+        self._shape_concepts = VisionConcepts(n_units=128, seed=17)
+        self._last_shape = None           # the foveal object's silhouette signature (category-by-FORM)
         self._last_mask = None            # last object mask + frame + id — for hierarchy()
         self._last_frame_arr = None
         self._last_object_id = None
@@ -642,6 +682,14 @@ class VideoStream:
         depth = getattr(self, "_depth_map", None)       # stereo disparity (opt-in); None on the mono path
         self._last_masks = _segment_objects(self._frames, depth)   # depth-first objects (else motion+continuation)
         self._last_mask = fov                           # the foveal region (parts cluster within it)
+        # the SHAPE the eye is on — the silhouette of the figure-ground object under the fovea, read as
+        # its frequency signature (the V4 contour organ). Feeds category-by-FORM; None on open road.
+        self._last_shape = None
+        if self._last_masks:
+            best = max(self._last_masks,
+                       key=lambda m: int((m & fov).sum()) if m.shape == fov.shape else 0)
+            if best.shape == fov.shape and int((best & fov).sum()) > 4:
+                self._last_shape = _shape_signature(best)
         ys, xs = np.where(fov)
         y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
         c = self._retina.encode_local((g * fov)[y0:y1, x0:x1], grid=16)   # round foveal patch → wave (periphery
@@ -675,20 +723,21 @@ class VideoStream:
         """Ground a word to the CURRENTLY tracked object's wave feature (its riding belief prototype) —
         teaching by show-and-tell («это человек»). Recognition then names the object by phase resonance,
         no DINOv2. Called from the chat hook when the user names what's on screen."""
-        oid = self._last_object_id
-        proto = self._tracker._protos.get(oid) if oid is not None else None
-        if proto is None or not str(word or "").strip():
+        shape = self._last_shape
+        if shape is None or not str(word or "").strip():
             return False
-        self._concepts.learn(proto, str(word).strip())
+        self._shape_concepts.learn(shape, str(word).strip())   # ground the WORD to the silhouette's FORM
         return True
 
     def _object_label(self, oid):
-        """The class the wave recognises this object as («человек»), or None → UI shows «объект #N»."""
-        proto = self._tracker._protos.get(oid)
-        if proto is None:
+        """The class the wave recognises this object as («человек»), or None → UI shows «объект #N».
+        Recognition is by the silhouette's SHAPE (the V4 signature), not the raw Gabor patch — a
+        truck is known by its OUTLINE. `oid` is the tracked id; the shape is the current foveal one."""
+        shape = self._last_shape
+        if shape is None:
             return None
         try:
-            word, _s = self._concepts.recognize(proto)
+            word, _s = self._shape_concepts.recognize(shape)
             return word
         except Exception:
             return None
