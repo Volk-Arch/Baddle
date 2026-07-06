@@ -118,10 +118,11 @@ class ActionLog:
         if entry.phase_signature:
             b = self._buckets.setdefault(
                 (entry.action, len(entry.phase_signature)),
-                {"seq": [], "sig": [], "ent": []})
+                {"seq": [], "sig": [], "ent": [], "_arr": None})
             b["seq"].append(self._seq - 1)
             b["sig"].append(entry.phase_signature)
             b["ent"].append(entry)
+            b["_arr"] = None                         # invalidate the cached signature matrix (rebuilt lazily)
 
     def record(
         self,
@@ -223,8 +224,8 @@ class ActionLog:
         base = self._seq - len(self._entries)
         limit_seq = base + horizon
         rows_seq: list[int] = []
-        rows_sig: list[list[float]] = []
         rows_ent: list[ActionLogEntry] = []
+        arrs: list[np.ndarray] = []
         for (act, dim), b in self._buckets.items():
             if dim != n_dim:
                 continue
@@ -238,18 +239,28 @@ class ActionLog:
                 drop += 1
             if drop:
                 del b["seq"][:drop]; del b["sig"][:drop]; del b["ent"][:drop]
-            rows_seq.extend(b["seq"]); rows_sig.extend(b["sig"]); rows_ent.extend(b["ent"])
+                b["_arr"] = None
+            if not b["seq"]:
+                continue
+            # cached signature MATRIX per bucket — the py-list→np.array marshalling (~47% of the motor
+            # tick at capacity, parsing ~8000×6 py-floats) ran EVERY query; now it's rebuilt only when
+            # the bucket changed (append / prune), and the hot path reuses the array (memcpy concat).
+            if b.get("_arr") is None:
+                b["_arr"] = np.asarray(b["sig"], dtype=float)
+            rows_seq.extend(b["seq"]); rows_ent.extend(b["ent"]); arrs.append(b["_arr"])
         if not rows_seq:
             return []
         seq_a = np.asarray(rows_seq)
         keep = seq_a < limit_seq
         if not keep.any():
             return []
-        diff = np.asarray(rows_sig, dtype=float)[keep] - probe[None, :]
-        if metric == "proximity":
-            sims_v = np.cos(diff).mean(axis=1)
+        sig_all = arrs[0] if len(arrs) == 1 else np.concatenate(arrs, axis=0)
+        diff = sig_all - probe[None, :]                  # compare against all, mask the 1-D sims (cheaper
+        if metric == "proximity":                        # than a 2-D fancy-index copy of sig_all[keep])
+            sims_full = np.cos(diff).mean(axis=1)
         else:
-            sims_v = np.abs(np.exp(1j * diff).mean(axis=1))
+            sims_full = np.abs(np.exp(1j * diff).mean(axis=1))
+        sims_v = sims_full[keep]
         kept_idx = (seq_a[keep] - base).tolist()
         kept_ent = [e for e, k in zip(rows_ent, keep) if k]
         candidates: list[tuple[int, float, ActionLogEntry]] = [
