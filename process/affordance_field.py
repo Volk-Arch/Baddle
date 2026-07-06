@@ -170,6 +170,9 @@ class AffordanceField:
         self.lane_reads = []       # [(off_hw, tau_s|None, move_cost_s)] — «если перестроюсь» readings
         self.lane_gain = 0.0       # how much the best alternative beats staying put (÷ tau_free)
         self.pressure = 0.0        # how much the medium resists vs its own free pace (0 = масло)
+        self.block = "none"        # WHY forward is closed: "geometry" (a wall → reverse) · "semantic"
+        #                            (red/ped → wait) · "none" (open) — the reverse manoeuvre's gate
+        self._sem_occ = None       # cells occupied by the teacher (red/ped) vs geometric mass
         self.squeeze = 0.0         # peripersonal margin: near mass BESIDE the car (0 = просторно)
         self.shy = 0.0             # the direction AWAY from the heavier side ∈ [-1..1] (+ = right)
         self.movers = []           # BEV [(z_u, x_hw, rad_hw, vz_u_s, vx_hw_s)] — viewer draws futures
@@ -271,6 +274,8 @@ class AffordanceField:
             state[izg[np.where(wallpx)[0]], ix[wallpx]] = 2
         road = np.zeros((NZ, NX), bool)
         ped_bev = np.zeros((NZ, NX), bool)
+        sem_occ = np.zeros((NZ, NX), bool)   # cells occupied BY THE TEACHER (red/ped), not by geometry —
+        #                                      so a closed forward can say WHY: a wall (mass) vs a red (wait)
         if semantic is not None:
             sm = np.asarray(semantic)[y0:, :]
             if sm.shape == (fh, fw):
@@ -282,14 +287,16 @@ class AffordanceField:
                 road = np.cumsum(dr, axis=0)[:NZ, :] > 0
                 red = (sm == 2)                              # красный = стена, ВО ВСЮ ширину ряда:
                 if red.any():                                # the world's claim spans the road AND
-                    state[izg[np.where(red.any(axis=1))[0]], :] = 2   # beyond the camera's cone —
-                #                                              стоп не объезжают по газону (an edge-
-                #                                              clipped projection used to grant this
-                #                                              by accident; the drift fix ended it)
+                    rr = izg[np.where(red.any(axis=1))[0]]    # beyond the camera's cone —
+                    state[rr, :] = 2                          # стоп не объезжают по газону (an edge-
+                    sem_occ[rr, :] = True                     # clipped projection used to grant this
+                #                                              by accident; the drift fix ended it) —
+                #                                              a TEACHER block, not geometry (wait, don't reverse)
                 pd_ = (sm == 3) & inx
                 if pd_.any():
                     ped_bev[izm[pd_], ix[pd_]] = True
                     state[izm[pd_], ix[pd_]] = 2
+                    sem_occ[izm[pd_], ix[pd_]] = True         # a person is a teacher-block too (wait/yield)
         # ── SHORT-TERM SPATIAL PERMANENCE — «память красит туман», первая честная доля (Igor):
         # the road seen a moment ago stays KNOWN while a building occludes it NOW (the corner
         # case). The buffer lives in the ego frame, re-warped by MY OWN motion each build
@@ -563,6 +570,22 @@ class AffordanceField:
         self.tau_free = tau_ref(max(1e-2, vf * v_design))
         self.flow = float(np.clip(flow, 0.0, 1.0))
         self.pressure = float(np.clip(1.0 - self.flow, 0.0, 1.0))
+        # WHY forward is closed — geometry (a wall → back OUT) vs the teacher's stop (red/ped → WAIT).
+        # When even a crawl won't flow (v_open collapsed), read what blocks the lane straight ahead. The
+        # test is not «is there a geometric cell» (a light's pole / kerb paints a few) but «does geometry
+        # fill the WHOLE lane in some near row» — a wall you cannot go around. A red leaves the lane
+        # geometrically OPEN (it blocks via semantics, the stop-line), so the honest move is to wait, not
+        # reverse. The reverse режим gates on THIS. No new solve — reads the state already built.
+        self._sem_occ = sem_occ
+        corridor = np.abs(xx_hw) < BODY_HW * 2.0            # the car's own lane width
+        near = zz_u < 1.8
+        occ_ahead = (self.state == 2) & near[:, None] & corridor[None, :]
+        geom = occ_ahead & ~sem_occ
+        if self.v_open < 0.12 * sf and bool(occ_ahead.any()):
+            walled = any(bool(geom[iz, corridor].all()) for iz in np.where(near)[0])
+            self.block = "geometry" if walled else "semantic"
+        else:
+            self.block = "none"
         # ── DECISIONS: the solved φ is a value surface over every position — read the neighbour
         # lanes as counterfactual STARTS, priced by the lane-change itself (same lateral authority
         # the solver uses). «Если я сейчас перестроюсь, модель станет такой — и это лучший вариант».

@@ -60,6 +60,7 @@ _PED_BODY = (232, 196, 120); _PED_HEAD = (208, 168, 132)     # pedestrian — wa
 _CRASH = (210, 40, 40)
 _TRUNK = (66, 50, 38); _CROWN = (40, 78, 44)                 # roadside trees (nature circuit)
 _FACADE = (56, 60, 72); _WINDOW = (228, 200, 130); _ROOF = (38, 40, 50)   # city buildings
+_WALL = (96, 100, 108)                                       # a solid barrier across the road (concrete)
 _POLE = (56, 58, 64); _HOUSING = (24, 26, 32)                # traffic-light gantry + signal head
 _RED_DIM = (86, 34, 34); _GREEN_DIM = (30, 70, 38)           # the inactive lamp, visibly off
 _DEPTH_SCALE = 16.0    # nearness at the bumper row — the disparity-px family the real camera's
@@ -73,6 +74,7 @@ _VIEW_FRAC = 0.15      # visible range as a lap fraction — THE world's one nea
 _TEX_TILE = 192        # procedural noise tile (seeded once) — sampled with WORLD-anchored coords, so
 #                        surface grain streams with motion (real optical flow) and shifts with eye
 #                        parallax (real stereo cues: this is what block-matching matches)
+_WALL_STOP = 0.45      # world-u gap at which the nose meets a barrier — the car can't drive through
 
 
 class DriveWorld:
@@ -81,7 +83,7 @@ class DriveWorld:
 
     def __init__(self, w: int = 256, h: int = 144, track_curv: "list[float] | None" = None,
                  lights: "list[dict] | None" = None, seed: "int | None" = None, city: bool = False,
-                 render_scale: int = 2):
+                 render_scale: int = 2, wall_at: "float | None" = None):
         self.w, self.h = int(w), int(h)
         # The SUBSTRATE's retina stays w×h (the vision budget is calibrated for it); the world RENDERS
         # at render_scale× — the crisp frame feeds the viewer stream and the right-eye matching, the
@@ -118,6 +120,12 @@ class DriveWorld:
         #                             red forever once the field honestly stopped 3.5u out)
         self._light_phase_dur = 8.0
         self.oncoming_dist = 3.0; self.hit_oncoming = False
+        # WALL — a solid barrier ACROSS the road at a track position (world-u): a STRUCTURAL dead-end
+        # (geometry, a standing mass), unlike the red light's SEMANTIC stop (geometry open, just wait).
+        # Off by default; wall_at (lap-fraction) plants one for the reverse scenario — the car meets it,
+        # forward has no path, and getting out needs to back off. Doesn't respawn (a fixture, not a lap event).
+        self.wall_s = float(wall_at) * TRACK_LEN if wall_at is not None else None
+        self.wall_dist = 99.0; self.hit_wall = False
         # — CITY hazards (perpendicular traffic + pedestrians): an approaching intersection where a car
         #   crosses / a person steps out; each takes a fixed TIME to clear, so arriving FAST = a hit and
         #   BRAKING lets it pass (learnable). Distances close with MY speed; *_age = time since it started.
@@ -215,6 +223,18 @@ class DriveWorld:
         target = max(0.0, 0.55 + throttle * 0.55) if driven else 0.30
         self.speed += (target - self.speed) * min(1.0, dt * 1.8)
         self.s += self.speed * dt * 2.6
+        # WALL — a solid barrier can't be driven THROUGH: moving into it pins the nose and kills forward
+        # speed. (Reverse — a signed command, built next — is speed < 0 and walks s back out freely.)
+        self.hit_wall = False
+        if self.wall_s is not None:
+            gap = self.wall_s - self.s
+            if gap <= _WALL_STOP and self.speed > 0.0:
+                if self.speed > 0.05:                       # drove into it — a contact (learned: don't)
+                    self.hit_wall = True; self.crash = max(self.crash, 0.35); self._latch_hit(5)
+                self.s = self.wall_s - _WALL_STOP           # nose pinned to the barrier
+                self.speed = 0.0
+                gap = _WALL_STOP
+            self.wall_dist = max(0.0, gap)
         self.lap = int(self.s // TRACK_LEN)
 
         # steering by FORCE: force turns the wheel, a caster self-centres it; the wheel yaws the car
@@ -565,6 +585,22 @@ class DriveWorld:
                     row_fill(yy2, cx(lt) - hw(lt), cx(lt) + hw(lt), _STOP_LINE)
                     if self.light_color == "red":            # семантика: запрет ПОД красным — во всю
                         sem[yy2, :] = 2                      # ширину (стоп не объезжают по газону)
+
+        # WALL across the road — a STANDING MASS holding ONE closeness over its height (the path-block
+        # signature the field reads), full road width + a margin. Depth marks it OCCUPIED; the semantic
+        # channel is left untouched — this is GEOMETRY, not the teacher's red. So the field can tell a
+        # structural dead-end (a wall → back out) from a semantic stop (red → wait): the whole point.
+        if self.wall_s is not None and self.wall_dist < vu:
+            t = max(0.0, 1 - self.wall_dist / vu)
+            wd = _DEPTH_SCALE * t
+            wy1 = int(min(H, hor + (H - hor) * t))           # base row at this closeness
+            wy0 = int(max(hor, wy1 - (H - hor) * (0.30 + 0.55 * t)))   # grows taller as it nears
+            wx0 = int(max(0, cx(t) - hw(t) * 1.2))
+            wx1 = int(min(W, cx(t) + hw(t) * 1.2))
+            if wx1 > wx0 and wy1 > wy0:
+                img[wy0:wy1, wx0:wx1] = _WALL
+                img[wy0:min(H, wy0 + max(1, int((wy1 - wy0) * 0.12))), wx0:wx1] = _ROOF   # top shading (3D lip)
+                dep[wy0:wy1, wx0:wx1] = wd                   # one closeness over the height → a mass, not floor
 
         # oncoming car — grows on the left lane (looming); body + dark-red cabin + windscreen + lights
         if self.oncoming_dist < vu:
