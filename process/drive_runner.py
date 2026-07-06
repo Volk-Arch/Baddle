@@ -140,6 +140,20 @@ class DriveRun(_RunBase):
         self.thin_dt = float(thin_dt) if thin_dt else None
         self.thick_every = max(1, round(self.frame_dt / self.thin_dt)) if self.thin_dt else 1
         self.duration_s = float(duration_s) if duration_s else None
+        self._reverse_left = 0.0     # world-u still to back out of a dead-end (0 = driving forward)
+
+    def _plan_reverse(self, cap: float = 3.0) -> float:
+        """Look behind ONCE and set the exit target — how far to back. Igor: you can't look both ways
+        at once, so the manoeuvre builds a point to reach, then backs to it (no forward/rear flip each
+        tick). Rear open → back a bounded distance, then re-check forward; rear also blocked → 0 (truly
+        stuck, don't reverse into a wall). The world already painted depth_back on the look behind."""
+        from process.affordance_field import AffordanceField
+        db, sb = self.world.depth_back, self.world.semantic_back
+        if db is None:
+            return 0.0
+        f = AffordanceField()
+        f.build(db, speed_frac=0.1, semantic=sb, law=self.world.depth_law())
+        return cap if f.block == "none" else 0.0
 
     def _retina_h(self) -> int:
         return self.world.h
@@ -167,30 +181,51 @@ class DriveRun(_RunBase):
                     break
                 thick = (i % self.thick_every == 0)
                 t0 = time.perf_counter()
-                self.world.step(step_dt, steer=steer, throttle=throttle, driven=True)
-                # eyes mode: right eye first, so frame_hi/self.depth end up as the LEFT eye's after
-                # the second render; depth is then EARNED by _disparity on the thick tick (held
-                # between — the real camera's cadence). Default: ground-truth depth EVERY tick (thin
-                # included) — it rides the render for free, and the collision reflex is a thin-tick
-                # citizen: it must see CURRENT depth while an obstacle closes.
-                # (An alternating render_scale «hi only for the sidecar's ticks» was probed OUT
-                # here: the retina's DIET must be constant — flipping S=1/S=2 texture per tick
-                # broke object continuity, every thick tick hatched a NEW belief and the settle
-                # matrix grew until the loop froze seconds. The 17.5ms/tick hi paint stays: it is
-                # the camera's honest area-mean optics, not a waste.)
-                right = self.world.render(eye_shift=9.0) if (self.eyes and thick) else None
-                frame = self.world.render()
-                crashed, crash_speed, crash_kinds = self.world.take_hits()
-                trace = self.rt.feed_video_frame(
-                    frame, frame_right=right, depth=(None if self.eyes else self.world.depth),
-                    semantic=self.world.semantic,     # the sandbox teacher layer (real camera: None)
-                    nav=self.world.nav_hint(),        # знаки/навигатор — дорога за пределами взгляда
-                    depth_law=self.world.depth_law(),  # sensor contract (nearness law + design pace)
-                    crashed=crashed, crash_speed=crash_speed,
-                    crash_kinds=crash_kinds, skip_recall=True, dt=step_dt, thin=not thick)
-                m = trace.get("motor") or {}
-                steer = float(m.get("steer", 0.0))
-                throttle = float(m.get("throttle", 0.0))
+                # REVERSE RÉGIME — forward is a geometric dead-end (block=geometry: a wall, not a red).
+                # Igor: you can't look both ways at once, so build the exit target from ONE look behind,
+                # back to it, THEN face forward again. No forward/rear oscillation: while backing we read
+                # the REAR field (where I'm going) and only re-check forward once the target is reached.
+                vs = getattr(self.rt, "_video_stream", None)
+                fld = getattr(vs, "_last_field", None) if vs is not None else None
+                block = getattr(fld, "block", "none") if fld is not None else "none"
+                # enter only on a real dead-end: geometry ahead AND actually pinned (speed died). A
+                # transient geometry read mid-corner (the road swinging away) isn't a wall — the car is
+                # still MOVING through it; a wall stops you. So «blocked AND stopped» = time to reverse.
+                stalled = abs(self.world.speed) < 0.12
+                if self._reverse_left <= 0.0 and block == "geometry" and stalled:
+                    self.world.render(back=True)                     # the one look behind
+                    self._reverse_left = self._plan_reverse()        # → exit target (0 if rear blocked too)
+                if self._reverse_left > 0.0:
+                    frame = self.world.render(back=True)             # eye turned around while backing
+                    self.world.step(step_dt, steer=steer, throttle=0.0, reverse=True)
+                    self._reverse_left -= abs(self.world.speed) * step_dt * 2.6
+                    self.world.take_hits()                           # drain the latch (no forward crash while backing)
+                    trace = self.rt.feed_video_frame(
+                        frame, depth=self.world.depth_back, semantic=self.world.semantic_back,
+                        nav=0.0, depth_law=self.world.depth_law(),
+                        skip_recall=True, dt=step_dt, thin=not thick)
+                    m = trace.get("motor") or {}
+                    steer = float(m.get("steer", 0.0)); throttle = 0.0   # the rear field steers the retreat
+                else:
+                    # eyes mode: right eye first, so frame_hi/self.depth end up as the LEFT eye's after
+                    # the second render; depth is then EARNED by _disparity on the thick tick (held
+                    # between — the real camera's cadence). Default: ground-truth depth EVERY tick (thin
+                    # included) — it rides the render for free, and the collision reflex is a thin-tick
+                    # citizen: it must see CURRENT depth while an obstacle closes.
+                    self.world.step(step_dt, steer=steer, throttle=throttle, driven=True)
+                    right = self.world.render(eye_shift=9.0) if (self.eyes and thick) else None
+                    frame = self.world.render()
+                    crashed, crash_speed, crash_kinds = self.world.take_hits()
+                    trace = self.rt.feed_video_frame(
+                        frame, frame_right=right, depth=(None if self.eyes else self.world.depth),
+                        semantic=self.world.semantic,     # the sandbox teacher layer (real camera: None)
+                        nav=self.world.nav_hint(),        # знаки/навигатор — дорога за пределами взгляда
+                        depth_law=self.world.depth_law(),  # sensor contract (nearness law + design pace)
+                        crashed=crashed, crash_speed=crash_speed,
+                        crash_kinds=crash_kinds, skip_recall=True, dt=step_dt, thin=not thick)
+                    m = trace.get("motor") or {}
+                    steer = float(m.get("steer", 0.0))
+                    throttle = float(m.get("throttle", 0.0))
                 self.motor = {"steer": steer, "throttle": throttle}
                 # the viewer streams the CRISP render (render_scale×) — the substrate's retina frame
                 # stays the small one; fovea coords are normalised, so the ring lands right anyway
