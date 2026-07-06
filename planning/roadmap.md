@@ -96,9 +96,9 @@ Pick by appetite. `[ ]` open · `[-]` deferred. (Сделанное живёт �
 - [ ] **CARLA — калибровка тела под город** (мост ЕСТЬ git 2026-07-05: `process/carla_host`, тот же shm-контракт,
   Town10 работает без изменений). Остаток: латеральная линейка hw-профиля под полосы (выученный дорожный слой
   возьмёт позже) · спавн на проезжей части (waypoint через map API) · парво в городе 2-5Гц (профилировать толстый
-  тик) · **reverse-ring-порт** (манёвр ПОСТРОЕН in-process: `field.block=geometry`→взгляд назад→цель→сдал, фазовый;
-  CARLA через ring = reverse-bit в ctrl + rear-render over shm, timer-рефлекс `carla_host` пока stopgap) · стоп-линия
-  красного как учитель · curriculum городами. numpy-мир ОСТАЁТСЯ probe-fixture (детерминизм, сеяные A/B).
+  тик) · **reverse rear-камера** (манёвр ПОСТРОЕН+через ring: `field.block=geometry`→взгляд назад→цель→сдал; CARLA
+  слушает `C_REVERSE` bit, движение есть, timer демотнут в fallback — остаток ТОЛЬКО реальная rear-камера над shm,
+  чтобы backing был ВИДИМ) · стоп-линия красного как учитель · curriculum городами. numpy-мир ОСТАЁТСЯ probe-fixture.
 
 - [ ] **Пространство: read-back + память МАРШРУТА (allocentric)** — (1) мелочь: `SpatialMap.relation` декодирует
   «что где» (ближе/дальше/лево/право по z-grid) но 0 UI-callers — дочитать в UI/chat. (2) короткая форма памяти
