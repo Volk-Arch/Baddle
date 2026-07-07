@@ -1,5 +1,5 @@
 """Learned semantic field — road/verge/red/ped EARNED from the retina (Gabor⊕chroma),
-the sim's ground-truth semantic the TEACHER that DIES (learned-vision.md; the same «вес к
+the sim's ground-truth semantic the TEACHER that DIES (docs/vision-channel.md; the same «вес к
 S1» pattern as STT for hearing and the LLM for meaning).
 
 Each retinal patch votes its category by the NEAREST learned prototype (resonance), the
