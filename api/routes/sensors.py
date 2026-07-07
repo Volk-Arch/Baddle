@@ -439,6 +439,25 @@ def api_sensor_video():
     return jsonify({"ok": True, **result})
 
 
+@bp.route("/api/vision/teach", methods=["POST"])
+def api_vision_teach():
+    """Teach the FOVEAL object its name and properties by click-and-describe — the UI click focuses the
+    object (POST /api/sensor/video with `focus`), then this grounds the words to their facets: category→
+    fuse, colour→opponent, surface→texture (each the same VisionConcepts.learn, a teacher that decays).
+    Body: {category?, colour?, texture?} (any subset). Returns what actually grounded + the fresh describe."""
+    data = request.get_json(silent=True) or {}
+    rt = get_runtime()
+    vs = getattr(rt, "_video_stream", None)
+    if vs is None:
+        return jsonify({"ok": False, "error": "no live vision stream — start the camera first"}), 400
+    try:
+        got = vs.learn_object_properties(category=data.get("category"),
+                                         colour=data.get("colour"), texture=data.get("texture"))
+        return jsonify({"ok": True, "learned": got, "describe": vs.describe_object()})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
 # ── Server-side drive. realtime=true (default) → FreeRun: the world in its OWN process (30fps
 # shared-memory ring, ZOH motor), the substrate samples at its own cadence — viewer FPS and decision
 # rate decoupled. realtime=false → DriveRun: lockstep fast-forward прожитый опыт (fills action_log

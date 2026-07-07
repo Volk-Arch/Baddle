@@ -194,7 +194,7 @@ const CAM_ROLE_COL = {
   container: ['#163a30', '#5DCAA5'], centre: ['#15314f', '#85B7EB'], periphery: ['#2a2a30', '#b4b2a9'],
 };
 
-function renderHierarchy(tree, spatial) {
+function renderHierarchy(tree, spatial, describe) {
   const host = document.getElementById('cam-hierarchy');
   if (!host) return;
   host.innerHTML = '';
@@ -229,6 +229,30 @@ function renderHierarchy(tree, spatial) {
     }).join('; ');
     host.appendChild(sp);
   }
+  // «какое оно» — the foveal object's SPOKEN facets (colour/surface), + click-to-teach. The camera
+  // click already focuses the object (POST /api/sensor/video `focus`); «научить» grounds the words.
+  const dHost = document.createElement('div');
+  dHost.style.cssText = 'margin-top:8px;padding-top:7px;border-top:1px solid #33343c;font-size:12px;line-height:1.6;';
+  const dParts = (describe && Object.keys(describe).length)
+    ? Object.entries(describe).map(function (e) { return '<span style="color:#74747c;">' + e[0] + ':</span> <span style="color:#c8c8d0;">' + e[1] + '</span>'; }).join(', ')
+    : '<span style="color:#5a5a62;">свойства пока не выучены</span>';
+  dHost.innerHTML = '<span style="color:#74747c;">какое оно:</span> ' + dParts + ' ';
+  const tb = document.createElement('button');
+  tb.textContent = 'научить';
+  tb.style.cssText = 'margin-left:6px;font-size:11px;padding:1px 8px;border-radius:8px;border:1px solid #33343c;background:#15314f;color:#85B7EB;cursor:pointer;';
+  tb.onclick = function () {
+    const category = (prompt('что это? (Enter — пропустить)') || '').trim();
+    const colour = (prompt('какого цвета?') || '').trim();
+    const texture = (prompt('какая поверхность? (пушистое / гладкое …)') || '').trim();
+    if (!category && !colour && !texture) return;
+    fetch('/api/vision/teach', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ category: category, colour: colour, texture: texture }) })
+      .then(function (r) { return r.json(); })
+      .then(function (j) { if (j && j.ok) { tb.textContent = 'запомнил ✓'; setTimeout(function () { tb.textContent = 'научить'; }, 1500); } })
+      .catch(function () {});
+  };
+  dHost.appendChild(tb);
+  host.appendChild(dHost);
 }
 
 function _pluralObraz(n) {
@@ -427,7 +451,7 @@ function _runStreamLoop() {
         camState._hierTick = (camState._hierTick || 0) + 1;   // throttle → the tree doesn't jump every frame
         const _hierEl = document.getElementById('cam-hierarchy');
         if (res.hierarchy && camState._hierTick % 5 === 0 && !(_hierEl && _hierEl.dataset.collapsed === '1'))
-          renderHierarchy(res.hierarchy, res.spatial);
+          renderHierarchy(res.hierarchy, res.spatial, res.describe);
         if (camState.showRecall === false) { /* «строить образ» off — leave the «выключено» placeholder, no swap */ }
         else if (res.scene_recall) renderSceneRecall(res.scene_recall);   // «о чём думает» = whole scene (mosaic
         else if (res.memory_thumbs) renderThumbs(res.memory_thumbs);      // from saccades) ▸ fallback: one object

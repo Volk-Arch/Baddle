@@ -581,6 +581,7 @@ class SensorsMixin:
             #                               drops the trace) and no motor — the wheel is thin's organ
         try:
             trace["hierarchy"] = vs.hierarchy()
+            trace["describe"] = vs.describe_object()   # «какое оно» — the foveal object's spoken facets (что·цвет·поверхность)
         except Exception:
             trace["hierarchy"] = {"kind": "scene", "role": "container", "children": []}
         try:                              # FOVEA (round, the focus) ⊕ peripheral movers (SEEN, drawn dim)
