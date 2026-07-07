@@ -134,7 +134,9 @@ class SensorsMixin:
         import numpy as _np
         arr = _np.asarray(image)
         gc = _np.asarray(self._cortical_visual_adapter.encode_complex(arr))
-        phases = (_np.angle(gc) % (2 * _np.pi)) if _np.any(_np.abs(gc) > 1e-9) else _np.zeros(gc.size)
+        mag = _np.abs(gc)
+        phases = (_np.angle(gc) % (2 * _np.pi)) if _np.any(mag > 1e-9) else _np.zeros(gc.size)
+        vis_gain = mag / (mag.max() + 1e-12)   # r of θ⊕r: |c|/max — a near-dead orientation → ~0
 
         def _u(v):
             n = float(_np.linalg.norm(v))
@@ -142,10 +144,10 @@ class SensorsMixin:
         if getattr(self, "use_ventral", False):
             ventral = self._ventral_encoder.encode(arr)
             if ventral is not None:
-                return {"phases": phases, "envelope": _np.asarray(ventral, dtype=float)}
+                return {"phases": phases, "envelope": _np.asarray(ventral, dtype=float), "vis_gain": vis_gain}
         chroma = _np.asarray(self._cortical_chromatic_adapter.encode_complex(arr))
         envelope = _np.concatenate([_u(_np.abs(gc)), _u(_np.concatenate([chroma.real, chroma.imag]))])
-        return {"phases": phases, "envelope": envelope}
+        return {"phases": phases, "envelope": envelope, "vis_gain": vis_gain}
 
     def feed_image(self, image: "np.ndarray", label: "str | None" = None,
                    appraise: bool = True, features: "dict | None" = None) -> dict:
@@ -161,21 +163,29 @@ class SensorsMixin:
         (parvo, the category cue), no VLM. See phase_visual + phase_chromatic + vision_concepts."""
         import numpy as _np
         try:
-            phases = (_np.asarray(features["phases"], dtype=float) if features is not None
-                      else _np.asarray(self._cortical_visual_adapter.encode(_np.asarray(image)), dtype=float) % (2 * _np.pi))
+            if features is not None:
+                phases = _np.asarray(features["phases"], dtype=float)
+                vis_gain = _np.asarray(features.get("vis_gain", _np.ones(phases.size)), dtype=float)
+            else:                                    # cold path — one Gabor pass gives both θ and r
+                gc = _np.asarray(self._cortical_visual_adapter.encode_complex(_np.asarray(image)))
+                mag = _np.abs(gc)
+                phases = (_np.angle(gc) % (2 * _np.pi)) if _np.any(mag > 1e-9) else _np.zeros(gc.size)
+                vis_gain = mag / (mag.max() + 1e-12)
         except Exception:
             return {"seen": False}
         if phases.size == 0 or not _np.any(phases):
             return {"seen": False}          # flat / blank frame — a silent channel
-        # Perceive — write the visual cortical slot; binding happens in resonator.step().
-        self._set_cortical_input_slot(*self.CORTICAL_VISUAL_SLOTS, phases)
+        # Perceive — write the visual cortical slot (θ) + its envelope (r); binding in resonator.step().
+        self._set_cortical_input_slot(*self.CORTICAL_VISUAL_SLOTS, phases, gain=vis_gain)
         # Parvo colour stream → its own slot; cross-time STDP binds colour with meaning + felt
         # exactly like the magno edges (silent on a greyscale frame). The «what is it» pathway —
         # real video shows category (cat vs dog) lives in colour, not in the achromatic edges.
-        try:
-            chroma_phases = _np.asarray(
-                self._cortical_chromatic_adapter.encode(_np.asarray(image)), dtype=float) % (2 * _np.pi)
-            self._set_cortical_input_slot(*self.CORTICAL_CHROMATIC_SLOTS, chroma_phases)
+        try:                                          # one chroma pass gives both hue (θ) and saturation (r)
+            cc = _np.asarray(self._cortical_chromatic_adapter.encode_complex(_np.asarray(image)))
+            cmag = _np.abs(cc)
+            chroma_phases = (_np.angle(cc) % (2 * _np.pi)) if _np.any(cmag > 1e-9) else _np.zeros(cc.size)
+            chroma_gain = cmag / (cmag.max() + 1e-12)
+            self._set_cortical_input_slot(*self.CORTICAL_CHROMATIC_SLOTS, chroma_phases, gain=chroma_gain)
         except Exception:
             pass
         try:
@@ -1352,11 +1362,18 @@ class SensorsMixin:
 
     def _set_cortical_input_slot(
         self, start: int, end: int, phases: "np.ndarray",
+        gain: "np.ndarray | None" = None,
     ) -> None:
         """Write phases (length end-start) к cortical channel slots [start, end).
 
         Out-of-range slots clipped; wrong-length input zero-padded или truncated.
         Adapters call this between ticks to drive cortical resonator inputs.
+
+        `gain` — optional per-channel drive strength (the r of the θ⊕r input: the
+        sensory ENVELOPE |c|, e.g. vision/chroma saturation). Written to the parallel
+        _cortical_gain slot so a near-dead channel drives the resonator weakly (see
+        CorticalResonator.step). None → the slot's gain is left as-is (a pure phase
+        channel keeps its ones default — no zero-clobber, exactly like the phases).
         """
         import numpy as _np
         n_input = self.substrate.cortical_resonator.n_input_channels
@@ -1373,6 +1390,10 @@ class SensorsMixin:
                 arr % (2 * _np.pi)
             )
             # Remaining slot positions keep previous values (no zero-clobber)
+        if gain is not None:
+            garr = _np.asarray(gain, dtype=float).flatten()
+            gn = min(garr.shape[0], slot_len)
+            self._cortical_gain[start:start + gn] = garr[:gn]   # r rides beside θ; unset tail persists
 
     def _apply_cortical_tone(self) -> None:
         """Live typing pre-tunes the felt cone (cortical → substrate tone).

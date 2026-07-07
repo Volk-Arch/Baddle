@@ -104,6 +104,7 @@ class CorticalResonator:
         # Cross-time STDP tracking
         self.prev_phases = self.phases.copy()
         self.prev_channel_phases = np.zeros(self.n_channels)
+        self.prev_channel_gain = np.ones(self.n_channels)   # r that fired at prev_channel_phases (STDP gate)
         self._first_step = True
 
         # Realized per-unit angular velocity last tick (rad/tick = the actual
@@ -143,25 +144,45 @@ class CorticalResonator:
     def n_channels(self) -> int:
         return self.n_input_channels + self.n_time_channels
 
-    def step(self, channel_phases: np.ndarray) -> None:
+    def step(self, channel_phases: np.ndarray,
+             channel_gain: "np.ndarray | None" = None) -> None:
         """One tick — one stabilization event.
 
         Triadic: distinct (pairwise sin diff) → tension (weighted sum) →
         collapse (phase advance + Hebbian update).
 
-        Raises ValueError if channel_phases shape mismatch.
+        `channel_gain` — per-channel drive strength (the Gabor/chroma ENVELOPE: how
+        strongly this channel actually fired this tick — the r of the θ⊕r input, where
+        θ = channel_phases). None → all-ones: a pure phase channel (body / time / text
+        is always «on», amplitude carries no meaning there). A channel that barely fired
+        (gain≈0) neither drives the wave nor inhibits — biology's contrast response (weak
+        stimulus → weak drive). NO threshold: the envelope IS the gate, so a near-dead
+        channel silences its own noise-phase instead of pushing the field at full weight
+        (the |c| that `encode()` drops before the cortex ever sees it).
+
+        Raises ValueError if channel_phases / channel_gain shape mismatch.
         """
         if channel_phases.shape != (self.n_channels,):
             raise ValueError(
                 f"Expected ({self.n_channels},), got {channel_phases.shape}"
             )
+        if channel_gain is None:
+            gain = np.ones(self.n_channels)
+        else:
+            gain = np.asarray(channel_gain, dtype=float)
+            if gain.shape != (self.n_channels,):
+                raise ValueError(
+                    f"channel_gain expected ({self.n_channels},), got {gain.shape}"
+                )
 
         # 1. distinct — pairwise differences A≠B на круге
         ch_distinct = np.sin(channel_phases[None, :] - self.phases[:, None])
         int_distinct = np.sin(self.phases[None, :] - self.phases[:, None])
 
         # 2. tension — weighted accumulation, no K constant — W matrices хранят effective coupling
-        ext_drive = (self.W_in * ch_distinct).sum(axis=1)
+        # each channel drives ∝ how strongly it fired (gain = envelope r); a channel that
+        # didn't fire (gain≈0) adds ~0 drive instead of its noise-phase at full weight.
+        ext_drive = (self.W_in * ch_distinct * gain[None, :]).sum(axis=1)
         int_drive = (self.W_internal * int_distinct).sum(axis=1)
         drive = self.intrinsic_velocity + ext_drive + int_drive
 
@@ -180,7 +201,8 @@ class CorticalResonator:
             ch_diff = channel_phases[None, :] - self.phases[:, None]
             misalignment = (1.0 - np.cos(ch_diff)) / 2.0  # [0, 1] per pair
             inhibition_per_ch = np.abs(self.W_in) * misalignment
-            inhibition_summed = (inhibition_per_ch * channel_active[None, :]).sum(axis=1)
+            # gain-weighted: a weakly-firing channel inhibits weakly (same r as the drive)
+            inhibition_summed = (inhibition_per_ch * (channel_active * gain)[None, :]).sum(axis=1)
             # Normalize by active channel count — иначе много active channels
             # crush all units. Average means: per-channel scale invariant
             # of how many channels firing.
@@ -203,11 +225,15 @@ class CorticalResonator:
         if self._first_step:
             self._first_step = False
         else:
-            # W_in — channel drives all positive (sensory excitatory)
+            # W_in — channel drives all positive (sensory excitatory). Gated by prev_channel_gain: a
+            # channel that didn't fire last tick (gain≈0) makes NO Hebbian change (its W_in is frozen),
+            # so a near-dead sensory channel can't imprint its noise-phase and steal row-norm budget from
+            # the live ones (probe: ungated, 7 dead channels held their FULL proportional 22.6% — not the
+            # ~2.5% first guessed). Biology: no presynaptic firing → no plasticity.
             ch_corr = np.cos(self.prev_channel_phases[None, :]
                               - self.phases[:, None])
             target_w_in = np.abs(ch_corr)
-            self.W_in += (target_w_in - self.W_in) * self._plasticity_scale
+            self.W_in += (target_w_in - self.W_in) * self._plasticity_scale * self.prev_channel_gain[None, :]
 
             # W_internal — Dale's law per source column + locality mask
             int_corr = np.cos(self.prev_phases[None, :]
@@ -225,6 +251,7 @@ class CorticalResonator:
 
         # Track для next tick's STDP
         self.prev_channel_phases = channel_phases.copy()
+        self.prev_channel_gain = gain.copy()
         self.prev_phases = self.phases.copy()
 
     def _normalize_rows(self) -> None:
@@ -372,6 +399,7 @@ class CorticalResonator:
         inst.activation = inst.baseline_activation.copy()
         inst.prev_phases = inst.phases.copy()
         inst.prev_channel_phases = np.zeros(inst.n_channels)
+        inst.prev_channel_gain = np.ones(inst.n_channels)
         inst._first_step = True
         inst.last_velocity = np.zeros(inst.n_units)
         inst._plasticity_scale = 1.0 / np.sqrt(inst.n_units)

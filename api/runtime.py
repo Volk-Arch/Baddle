@@ -529,6 +529,14 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         self._cortical_channels: _np_init.ndarray = _np_init.zeros(
             self.substrate.cortical_resonator.n_channels,
         )
+        # r of the θ⊕r cortical input — per-channel drive strength (the Gabor/chroma envelope).
+        # ONES = a pure phase channel (body / time / text is always «on»); vision & chroma
+        # overwrite their slot each frame with |c|/max, so a near-dead orientation stops pushing
+        # the field with its noise-phase (see CorticalResonator.step channel_gain). Persistent
+        # alongside _cortical_channels — a slot's r survives ticks it isn't refreshed, like its θ.
+        self._cortical_gain: _np_init.ndarray = _np_init.ones(
+            self.substrate.cortical_resonator.n_channels,
+        )
         # Phonemic input — text and audio share ONE function into the cortical
         # input. Text → IPA → pseudo-audio → cochlear → 21-d phases; microphone
         # waveform → SAME cochlear → 21-d phases. Substrate doesn't distinguish
@@ -1200,7 +1208,7 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                     self._cortical_channels[_bs:_bs + _n_body] = (
                         _body[:_n_body] % (2 * _np_ck.pi)
                     )
-                self.substrate.cortical_resonator.step(self._cortical_channels)
+                self.substrate.cortical_resonator.step(self._cortical_channels, self._cortical_gain)
             except Exception:
                 pass  # don't break tick chain — resonator failure isolated
             # Live typing pre-tunes the felt cone (cortical → substrate tone).
