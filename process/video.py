@@ -970,6 +970,39 @@ class VideoStream:
             pass
         return out
 
+    def describe_scene(self, max_objects: int = 5) -> list:
+        """EVERY figure-ground object with its spoken facets — not only the focal one. Each object mask
+        (_last_masks) read through the SAME facet concepts (category·colour·surface) + its centroid, so
+        the substrate can say «слева серый гладкий, справа коричневый пушистый», and search-by-description
+        can match a NON-focal object. Computed on demand (not per frame) — reuses the facet functions, no
+        per-object store. Only objects that resonate with SOMETHING taught are returned (honest silence)."""
+        out = []
+        arr = self._last_frame_arr
+        if not self._last_masks or arr is None:
+            return out
+        for m in sorted(self._last_masks, key=lambda mm: -int(mm.sum()))[:max_objects]:
+            try:
+                col = _mask_chroma(arr, m); tex = _object_texture(arr, m, self._retina)
+                feat = _fuse_recognition(_shape_signature(m), col, _object_structure(arr, m), tex)
+                e = {}
+                if feat is not None and self._shape_concepts.concepts():
+                    w, _s = self._shape_concepts.recognize(feat)
+                    if w: e["что"] = w
+                if col is not None and self._colour_concepts.concepts():
+                    w, _s = self._colour_concepts.recognize(col)
+                    if w: e["цвет"] = w
+                if tex is not None and self._texture_concepts.concepts():
+                    w, _s = self._texture_concepts.recognize(self._texture_decorr(tex))
+                    if w: e["поверхность"] = w
+                if e:
+                    ys, xs = np.where(m)
+                    e["pos"] = (round(float(xs.mean()) / max(1, arr.shape[1]), 2),
+                                round(float(ys.mean()) / max(1, arr.shape[0]), 2))
+                    out.append(e)
+            except Exception:
+                continue
+        return out
+
     def hierarchy(self):
         """The perceptual CONTAINER tree the substrate holds now (Igor's «вот контейнер, вот что
         внутри»): scene (container) > tracked objects (centre/periphery of the scene) > parts

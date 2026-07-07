@@ -1304,15 +1304,22 @@ class LLMGateway:
                 identity_anchor = ""
 
         # PERCEPTION — «что я сейчас вижу»: the substrate's live visual state surfaced to the reply, so
-        # it can SPEAK about what it sees (что·цвет·поверхность of the foveal object ⊕ «X справа от Y»
-        # layout) exactly as it speaks from felt/memory. EPHEMERAL — empty when no fresh frame / nothing
-        # recognised, so it only appears when there IS something seen (not a stale claim). Read-only: the
-        # facets/spatial are already computed by vision; this is the missing carry into language.
+        # it can SPEAK about what it sees exactly as it speaks from felt/memory. EVERY figure-ground object
+        # with its spoken facets («слева — серый гладкий; справа — коричневый пушистый») ⊕ the «X справа от
+        # Y» layout. EPHEMERAL — empty when no fresh frame / nothing recognised (not a stale claim). Read-
+        # only: the facets/spatial are already computed by vision; this is the missing carry into language.
         vision_context = ""
         try:
             _vs = getattr(runtime, "_video_stream", None) if runtime is not None else None
             if _vs is not None:
-                _desc = _vs.describe_object()                     # {что, цвет, поверхность}
+                _items = []
+                for _o in _vs.describe_scene():                   # every object: {что, цвет, поверхность, pos}
+                    _props = ", ".join(str(_o[_k]) for _k in ("что", "цвет", "поверхность") if _k in _o)
+                    if not _props:
+                        continue
+                    _px = (_o.get("pos") or [0.5])[0]
+                    _where = "слева" if _px < 0.4 else "справа" if _px > 0.6 else "по центру"
+                    _items.append(f"{_where} — {_props}")
                 _sp = getattr(runtime, "_spatial", None)
                 _rels = []
                 if _sp is not None:
@@ -1323,8 +1330,7 @@ class LLMGateway:
                             if _r and (_r["horiz"] != "—" or _r["vert"] != "—" or _r["depth"] != "—"):
                                 _axis = _r["horiz"] if _r["horiz"] != "—" else _r["vert"] if _r["vert"] != "—" else _r["depth"]
                                 _rels.append(f"{_b} {_axis} от {_a}")
-                _what = ", ".join(str(v) for v in _desc.values()) if _desc else ""
-                _seen = "; ".join(x for x in [_what, "; ".join(_rels[:3])] if x)
+                _seen = "; ".join(_items + _rels[:3])
                 if _seen:
                     vision_context = f"\n[вижу сейчас: {_seen}]" if lang == "ru" else f"\n[seeing now: {_seen}]"
         except Exception:
