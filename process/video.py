@@ -350,14 +350,62 @@ def _object_structure(frame, mask):
     return np.concatenate([np.cos(ph), np.sin(ph)])
 
 
-def _fuse_recognition(shape, colour, structure, beta_s: float = 0.6):
-    """Category feature = FORM ⊕ COLOUR ⊕ STRUCTURE — the silhouette's frequency signature, the object's
-    mean opponent colour, and its part-graph FHRR signature, each unit-normed then concatenated. Form
-    is the outline, colour tells a red sign from a blue, structure tells «колесо под корпусом» from its
-    mirror (which form+colour share). beta_s < 1 keeps form/colour leading and structure refining (like
-    colour's own weight). Fixed dim 10+2+2·_STRUCT_N → the shape belief_core never re-projects; a
-    uniform / colourless / silhouette-less object rides its silent channels (zeros). Whole unit-normed
-    downstream by VisionConcepts."""
+_TEX_DIM = 16 + 2 * 4 + 5   # V1 marginals (VISUAL_DIM 16) ⊕ V2 corr: cross-orient Δθ per scale (2·4) + cross-scale Δθ (5) = 29
+
+
+def _object_texture(frame, mask, retina):
+    """The object's SURFACE as a V1→V2 texture signature — «мех или гладкий клубок» INSIDE one outline,
+    the facet form/colour/structure are all blind to (a cat and a ball of yarn can share the silhouette,
+    the mean colour AND the part-graph; the WEAVE is what separates them). V1 = the Gabor bank already
+    run; V2 (Freeman & Simoncelli 2013) = CORRELATIONS across V1 channels — cross-orientation within
+    scale ⊕ cross-scale energy correlations, ROTATION-AVERAGED over absolute orientation (only Δθ kept),
+    so a fur rotated is still fur — the same invariance move _shape_signature gave form. Read over the
+    silhouette's OWN grid cells (background excluded, like _mask_chroma) → the surface, not the scene.
+    marg (V1, 1st order) ⊕ corr (V2, 2nd order), each unit. Probe 2026-07-07: fur↔yarn margin +0.063
+    (the DINO niche), 8 real textures at 84% (chance 12%). None for a silhouette too small to carry a
+    statistic (a silent channel — the object rides on form⊕colour⊕structure)."""
+    m = np.asarray(mask, dtype=bool)
+    ys, xs = np.where(m)
+    if len(xs) < 64:
+        return None
+    y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
+    if min(y1 - y0, x1 - x0) < 24:
+        return None
+    grid = int(np.clip(min(y1 - y0, x1 - x0) // 10, 6, 16))   # V2 RF scales with the object; cell ~10px
+    loc = np.asarray(retina.encode_local(np.asarray(frame)[y0:y1, x0:x1], grid=grid))
+    C = retina.n_channels
+    E = np.abs(loc.reshape(C, grid, grid))
+    from scipy.ndimage import zoom
+    mc = m[y0:y1, x0:x1].astype(float)
+    sel = (zoom(mc, (grid / mc.shape[0], grid / mc.shape[1]), order=1) > 0.5).ravel()
+    if int(sel.sum()) < 4:                                    # too little surface inside the grid → silent
+        return None
+    S, O = len(retina.freqs), retina.n_orientations
+    Ef = E.reshape(C, -1)[:, sel]                             # [C, surface cells only]
+    marg = Ef.mean(1); marg = marg / (np.linalg.norm(marg) + 1e-9)       # V1 energy per channel
+    En = Ef.reshape(S, O, -1)
+    En = En - En.mean(2, keepdims=True)
+    En = En / (np.linalg.norm(En, axis=2, keepdims=True) + 1e-9)         # spatial unit per channel
+    corr = []
+    for s in range(S):                                       # cross-orientation within scale, by Δθ
+        for d in range(1, O // 2 + 1):
+            corr.append(float(np.mean([En[s, o] @ En[s, (o + d) % O] for o in range(O)])))
+    for d in range(0, O // 2 + 1):                           # cross-scale, by orientation offset Δθ
+        corr.append(float(np.mean([En[0, o] @ En[1, (o + d) % O] for o in range(O)])))
+    corr = np.asarray(corr); corr = corr / (np.linalg.norm(corr) + 1e-9)
+    v = np.concatenate([marg, corr])
+    return v / (np.linalg.norm(v) + 1e-9)                     # (_TEX_DIM,) unit — like the other facets
+
+
+def _fuse_recognition(shape, colour, structure, texture=None, beta_s: float = 0.6, beta_t: float = 0.6):
+    """Category feature = FORM ⊕ COLOUR ⊕ STRUCTURE ⊕ TEXTURE — the silhouette's frequency signature, the
+    object's mean opponent colour, its part-graph FHRR signature, and its V1→V2 surface texture, each
+    unit-normed then concatenated. Form is the outline, colour tells a red sign from a blue, structure
+    tells «колесо под корпусом» from its mirror (which form+colour share), texture tells a cat from a
+    ball of yarn (which share the outline, the colour AND the parts — only the WEAVE differs). beta_s /
+    beta_t < 1 keep form/colour leading and structure/texture refining. Fixed dim 10+2+2·_STRUCT_N+_TEX_DIM
+    → the shape belief_core never re-projects; a uniform / colourless / silhouette-less / smooth object
+    rides its silent channels (zeros). Whole unit-normed downstream by VisionConcepts."""
     if shape is None:
         return None
     s = np.asarray(shape, dtype=float)
@@ -369,7 +417,10 @@ def _fuse_recognition(shape, colour, structure, beta_s: float = 0.6):
     st = np.asarray(structure if structure is not None else np.zeros(2 * _STRUCT_N), dtype=float)
     nst = float(np.linalg.norm(st))
     st = (beta_s * st / nst) if nst > 1e-9 else st
-    return np.concatenate([s, c, st])
+    tx = np.asarray(texture if texture is not None else np.zeros(_TEX_DIM), dtype=float)
+    ntx = float(np.linalg.norm(tx))
+    tx = (beta_t * tx / ntx) if ntx > 1e-9 else tx
+    return np.concatenate([s, c, st, tx])
 
 
 def _part_roles(parts, pids):
@@ -535,6 +586,7 @@ class VideoStream:
         self._last_shape = None           # the foveal object's silhouette signature (form half)
         self._last_form_colour = None     # the foveal object's mean opponent colour (colour half)
         self._last_structure = None       # the foveal object's part-graph FHRR signature (structure half)
+        self._last_texture = None         # the foveal object's V1→V2 surface texture (the surface facet)
         self._shape_conf = 0.0            # running recognition confidence (the «earns it» read)
         self._shape_teacher_w = 1.0       # teacher-decay: 1 = leans on naming/DINO, →0 as shapes are learned
         # LEARNED SEMANTIC field — the road/verge layer EARNED from the retina (Gabor⊕chroma); the sim's
@@ -784,6 +836,7 @@ class VideoStream:
         self._last_shape = None
         self._last_form_colour = None
         self._last_structure = None
+        self._last_texture = None
         if self._last_masks:
             best = max(self._last_masks,
                        key=lambda m: int((m & fov).sum()) if m.shape == fov.shape else 0)
@@ -791,6 +844,7 @@ class VideoStream:
                 self._last_shape = _shape_signature(best)
                 self._last_form_colour = _mask_chroma(arr, best)   # the object's colour, from its own pixels
                 self._last_structure = _object_structure(arr, best)   # the part-graph «часть→целое» wave signature
+                self._last_texture = _object_texture(arr, best, self._retina)   # V1→V2 surface texture (мех vs клубок)
         ys, xs = np.where(fov)
         y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
         c = self._retina.encode_local((g * fov)[y0:y1, x0:x1], grid=16)   # round foveal patch → wave (periphery
@@ -824,7 +878,7 @@ class VideoStream:
         """Ground a word to the CURRENTLY tracked object's wave feature (its riding belief prototype) —
         teaching by show-and-tell («это человек»). Recognition then names the object by phase resonance,
         no DINOv2. Called from the chat hook when the user names what's on screen."""
-        feat = _fuse_recognition(self._last_shape, self._last_form_colour, self._last_structure)
+        feat = _fuse_recognition(self._last_shape, self._last_form_colour, self._last_structure, self._last_texture)
         if feat is None or not str(word or "").strip():
             return False
         self._shape_concepts.learn(feat, str(word).strip())   # ground the WORD to FORM⊕COLOUR⊕STRUCTURE
@@ -836,7 +890,7 @@ class VideoStream:
         — a truck is known by its OUTLINE, a red sign by colour (a blue one shares the outline), «колесо
         под корпусом» by structure (its mirror shares outline AND colour). `oid` is the tracked id; the
         form⊕colour⊕structure is the current foveal object's."""
-        feat = _fuse_recognition(self._last_shape, self._last_form_colour, self._last_structure)
+        feat = _fuse_recognition(self._last_shape, self._last_form_colour, self._last_structure, self._last_texture)
         if feat is None:
             return None
         try:
