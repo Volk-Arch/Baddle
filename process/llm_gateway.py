@@ -1303,11 +1303,37 @@ class LLMGateway:
             except Exception:
                 identity_anchor = ""
 
+        # PERCEPTION — «что я сейчас вижу»: the substrate's live visual state surfaced to the reply, so
+        # it can SPEAK about what it sees (что·цвет·поверхность of the foveal object ⊕ «X справа от Y»
+        # layout) exactly as it speaks from felt/memory. EPHEMERAL — empty when no fresh frame / nothing
+        # recognised, so it only appears when there IS something seen (not a stale claim). Read-only: the
+        # facets/spatial are already computed by vision; this is the missing carry into language.
+        vision_context = ""
+        try:
+            _vs = getattr(runtime, "_video_stream", None) if runtime is not None else None
+            if _vs is not None:
+                _desc = _vs.describe_object()                     # {что, цвет, поверхность}
+                _sp = getattr(runtime, "_spatial", None)
+                _rels = []
+                if _sp is not None:
+                    _pl = _sp.places()
+                    for _i, _a in enumerate(_pl):
+                        for _b in _pl[_i + 1:]:
+                            _r = _sp.relation(_a, _b)
+                            if _r and (_r["horiz"] != "—" or _r["vert"] != "—" or _r["depth"] != "—"):
+                                _axis = _r["horiz"] if _r["horiz"] != "—" else _r["vert"] if _r["vert"] != "—" else _r["depth"]
+                                _rels.append(f"{_b} {_axis} от {_a}")
+                _what = ", ".join(str(v) for v in _desc.values()) if _desc else ""
+                _seen = "; ".join(x for x in [_what, "; ".join(_rels[:3])] if x)
+                if _seen:
+                    vision_context = f"\n[вижу сейчас: {_seen}]" if lang == "ru" else f"\n[seeing now: {_seen}]"
+        except Exception:
+            vision_context = ""
         if suppress_state_prefix:
             base = system_prompt_base or ""
             system = f"{directive}{base}".strip()
         else:
-            blocks = f"{self_context}{felt_cue}{wave_context}{causal_context}{rag_context}{process_context}{form_context}{stranger_context}"
+            blocks = f"{self_context}{felt_cue}{vision_context}{wave_context}{causal_context}{rag_context}{process_context}{form_context}{stranger_context}"
             # ONE service note covers every bracketed block — the per-block
             # «не пиши эту строку» tails were saying it six times. The marker
             # legend rides here too, DYNAMIC over ALL blocks (wave/state/RAG

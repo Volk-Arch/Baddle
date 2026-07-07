@@ -583,6 +583,16 @@ class VideoStream:
         # BOTH (probe: form-only is a coin-flip on colour, the fusion recovers it without losing form).
         from core.vision_concepts import VisionConcepts
         self._shape_concepts = VisionConcepts(n_units=128, seed=17)
+        # PROPERTY concepts — the SAME primitive on a SINGLE facet, so a facet can be SPOKEN, not only
+        # fused into a category: colour from the opponent, surface from the V1→V2 texture. Learned by the
+        # user's «серая, пушистая» (teacher that decays), recognised back for «какое оно». Texture is dense
+        # (all surfaces cos>0.9) so belief settle collapses on it raw (probe 07-07: 7%); DECORRELATE it —
+        # subtract the running-mean texture (cortical divisive-norm) — and belief separates (76%). The
+        # opponent is already decorrelated (r−g, b−y), so colour plants directly (63%).
+        from collections import deque
+        self._colour_concepts = VisionConcepts(n_units=64, seed=19)    # opponent → «серый/красный»
+        self._texture_concepts = VisionConcepts(n_units=128, seed=23)  # decorrelated V2 → «пушистое/гладкое»
+        self._texture_hist = deque(maxlen=200)   # recent textures → their mean is the decorrelation baseline
         self._last_shape = None           # the foveal object's silhouette signature (form half)
         self._last_form_colour = None     # the foveal object's mean opponent colour (colour half)
         self._last_structure = None       # the foveal object's part-graph FHRR signature (structure half)
@@ -845,6 +855,8 @@ class VideoStream:
                 self._last_form_colour = _mask_chroma(arr, best)   # the object's colour, from its own pixels
                 self._last_structure = _object_structure(arr, best)   # the part-graph «часть→целое» wave signature
                 self._last_texture = _object_texture(arr, best, self._retina)   # V1→V2 surface texture (мех vs клубок)
+                if self._last_texture is not None:
+                    self._texture_hist.append(self._last_texture)   # feed the decorrelation baseline
         ys, xs = np.where(fov)
         y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
         c = self._retina.encode_local((g * fov)[y0:y1, x0:x1], grid=16)   # round foveal patch → wave (periphery
@@ -906,6 +918,57 @@ class VideoStream:
             return word
         except Exception:
             return None
+
+    def _texture_decorr(self, sig):
+        """Decorrelate a texture signature — subtract the running-mean texture (cortical divisive-norm),
+        so belief SEPARATES dense surfaces instead of collapsing them (probe 07-07: raw 7% → decorr 76%).
+        Empty history → pass through (cold start plants the absolute signature, re-centres as it fills)."""
+        if sig is None:
+            return None
+        s = np.asarray(sig, dtype=float)
+        return s - np.mean(self._texture_hist, axis=0) if self._texture_hist else s
+
+    def learn_object_properties(self, category: "str | None" = None, colour: "str | None" = None,
+                                texture: "str | None" = None) -> dict:
+        """Teach the foveal object its NAME and its PROPERTIES by show-and-tell («это кошка, серая,
+        пушистая») — each word grounds to its OWN facet (category→fuse, colour→opponent, surface→
+        decorrelated V2), so the facet can later be SPOKEN, not only fused into the category. Each is
+        the same VisionConcepts.learn (a teacher that decays). Returns what actually grounded — a facet
+        whose signature is silent this frame is skipped (no colour on a grey frame, no texture on a
+        silhouette too small)."""
+        got = {}
+        c = str(category or "").strip()
+        if c and self.name_object(c):
+            got["что"] = c
+        col = str(colour or "").strip()
+        if col and self._last_form_colour is not None:
+            self._colour_concepts.learn(self._last_form_colour, col); got["цвет"] = col
+        tex = str(texture or "").strip()
+        if tex and self._last_texture is not None:
+            self._texture_concepts.learn(self._texture_decorr(self._last_texture), tex); got["поверхность"] = tex
+        return got
+
+    def describe_object(self) -> dict:
+        """«Какое оно» — the foveal object read back through EACH facet's concepts: category (fuse),
+        colour (opponent), surface (decorrelated V2). Only facets the substrate has been TAUGHT and now
+        recognises resonate; an untaught / unsure facet stays absent — honest «не знаю», not a guessed
+        word. The read side of the property concepts: what the substrate can SAY about what it sees."""
+        out = {}
+        lbl = self._object_label(self._last_object_id)
+        if lbl:
+            out["что"] = lbl
+        try:
+            if self._last_form_colour is not None and self._colour_concepts.concepts():
+                w, _s = self._colour_concepts.recognize(self._last_form_colour)
+                if w:
+                    out["цвет"] = w
+            if self._last_texture is not None and self._texture_concepts.concepts():
+                w, _s = self._texture_concepts.recognize(self._texture_decorr(self._last_texture))
+                if w:
+                    out["поверхность"] = w
+        except Exception:
+            pass
+        return out
 
     def hierarchy(self):
         """The perceptual CONTAINER tree the substrate holds now (Igor's «вот контейнер, вот что

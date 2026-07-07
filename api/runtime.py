@@ -1730,7 +1730,8 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             _vs = getattr(self, "_video_stream", None)
             if _vs is not None:
                 import re as _re
-                _nm = _re.match(r"^\s*это\s+(.+)$", text.strip(), _re.IGNORECASE)
+                _t = text.strip()
+                _nm = _re.match(r"^\s*это\s+(.+)$", _t, _re.IGNORECASE)
                 if _nm:
                     _word = _nm.group(1).strip(" .!?\"'»«")[:40]
                     if _word:
@@ -1738,6 +1739,17 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                             _vs.name_object(_word)
                         except Exception:
                             pass
+                # PROPERTY grounding — «цвет серый» / «поверхность пушистая» teach ONE facet by name
+                # (one word ↔ one facet keeps the property belief separable), the show-and-tell «какое оно».
+                _cm = _re.match(r"^\s*цвет[а-я]*\s+(.+)$", _t, _re.IGNORECASE)
+                _tm = _re.match(r"^\s*(?:поверхност[а-я]*|текстур[а-я]*|на ощупь)\s+(.+)$", _t, _re.IGNORECASE)
+                try:
+                    if _cm:
+                        _vs.learn_object_properties(colour=_cm.group(1).strip(" .!?\"'»«")[:40])
+                    elif _tm:
+                        _vs.learn_object_properties(texture=_tm.group(1).strip(" .!?\"'»«")[:40])
+                except Exception:
+                    pass
             # User push = a force: surprise vs expectation rattles the chemistry
             # (perturb_chem ∝ surprise), then it resettles by its own dynamics.
             self._absorb_input_surprise(text)
