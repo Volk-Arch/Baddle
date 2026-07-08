@@ -350,7 +350,14 @@ def _object_structure(frame, mask):
     return np.concatenate([np.cos(ph), np.sin(ph)])
 
 
-_TEX_DIM = 16 + 2 * 4 + 5   # V1 marginals (VISUAL_DIM 16) ⊕ V2 corr: cross-orient Δθ per scale (2·4) + cross-scale Δθ (5) = 29
+def _tex_dim() -> int:
+    """Texture-signature width — DERIVED from the bank, not hardcoded: V1 marginals (VISUAL_DIM) ⊕ V2
+    correlations (cross-orientation Δθ within each scale, + cross-scale Δθ for each ADJACENT octave
+    pair). Octave bank (0.05, 0.10, 0.25) × 8 orientations → 24 + 3·4 + 2·5 = 46. Add a scale to the
+    bank and this follows; nothing else in the facet needs touching."""
+    from adapters.phase_visual import VISUAL_DIM, N_ORIENTATIONS, SPATIAL_FREQS
+    S, O = len(SPATIAL_FREQS), N_ORIENTATIONS
+    return VISUAL_DIM + S * (O // 2) + (S - 1) * (O // 2 + 1)
 
 
 def _object_texture(frame, mask, retina):
@@ -361,9 +368,9 @@ def _object_texture(frame, mask, retina):
     scale ⊕ cross-scale energy correlations, ROTATION-AVERAGED over absolute orientation (only Δθ kept),
     so a fur rotated is still fur — the same invariance move _shape_signature gave form. Read over the
     silhouette's OWN grid cells (background excluded, like _mask_chroma) → the surface, not the scene.
-    marg (V1, 1st order) ⊕ corr (V2, 2nd order), each unit. Probe 2026-07-07: fur↔yarn margin +0.063
-    (the DINO niche), 8 real textures at 84% (chance 12%). None for a silhouette too small to carry a
-    statistic (a silent channel — the object rides on form⊕colour⊕structure)."""
+    marg (V1, 1st order) ⊕ corr (V2, 2nd order), each unit. Probe 2026-07-07: fur↔yarn 93% through the
+    real belief path (79% on the old 2-freq bank — the octave 0.05 lifted it), 8 real textures. None for
+    a silhouette too small to carry a statistic (a silent channel — the object rides on form⊕colour⊕structure)."""
     m = np.asarray(mask, dtype=bool)
     ys, xs = np.where(m)
     if len(xs) < 64:
@@ -390,11 +397,12 @@ def _object_texture(frame, mask, retina):
     for s in range(S):                                       # cross-orientation within scale, by Δθ
         for d in range(1, O // 2 + 1):
             corr.append(float(np.mean([En[s, o] @ En[s, (o + d) % O] for o in range(O)])))
-    for d in range(0, O // 2 + 1):                           # cross-scale, by orientation offset Δθ
-        corr.append(float(np.mean([En[0, o] @ En[1, (o + d) % O] for o in range(O)])))
+    for s in range(S - 1):                                   # cross-scale between ADJACENT octaves, by Δθ
+        for d in range(0, O // 2 + 1):
+            corr.append(float(np.mean([En[s, o] @ En[s + 1, (o + d) % O] for o in range(O)])))
     corr = np.asarray(corr); corr = corr / (np.linalg.norm(corr) + 1e-9)
     v = np.concatenate([marg, corr])
-    return v / (np.linalg.norm(v) + 1e-9)                     # (_TEX_DIM,) unit — like the other facets
+    return v / (np.linalg.norm(v) + 1e-9)                     # (_tex_dim(),) unit — like the other facets
 
 
 def _fuse_recognition(shape, colour, structure, texture=None, beta_s: float = 0.6, beta_t: float = 0.6):
@@ -403,7 +411,7 @@ def _fuse_recognition(shape, colour, structure, texture=None, beta_s: float = 0.
     unit-normed then concatenated. Form is the outline, colour tells a red sign from a blue, structure
     tells «колесо под корпусом» from its mirror (which form+colour share), texture tells a cat from a
     ball of yarn (which share the outline, the colour AND the parts — only the WEAVE differs). beta_s /
-    beta_t < 1 keep form/colour leading and structure/texture refining. Fixed dim 10+2+2·_STRUCT_N+_TEX_DIM
+    beta_t < 1 keep form/colour leading and structure/texture refining. Fixed dim 10+2+2·_STRUCT_N+_tex_dim()
     → the shape belief_core never re-projects; a uniform / colourless / silhouette-less / smooth object
     rides its silent channels (zeros). Whole unit-normed downstream by VisionConcepts."""
     if shape is None:
@@ -417,7 +425,7 @@ def _fuse_recognition(shape, colour, structure, texture=None, beta_s: float = 0.
     st = np.asarray(structure if structure is not None else np.zeros(2 * _STRUCT_N), dtype=float)
     nst = float(np.linalg.norm(st))
     st = (beta_s * st / nst) if nst > 1e-9 else st
-    tx = np.asarray(texture if texture is not None else np.zeros(_TEX_DIM), dtype=float)
+    tx = np.asarray(texture if texture is not None else np.zeros(_tex_dim()), dtype=float)
     ntx = float(np.linalg.norm(tx))
     tx = (beta_t * tx / ntx) if ntx > 1e-9 else tx
     return np.concatenate([s, c, st, tx])

@@ -38,12 +38,17 @@ import torch
 import torch.nn.functional as F
 from scipy.ndimage import zoom
 
-# Orientation × spatial-frequency bank. Low freq = periphery (coarse/wide), high = fovea
-# (fine) — one pass, two resolutions. VISUAL_DIM is the cortical channel width (single
-# source of truth for cortical_input_width + runtime slot layout), like PHONEMIC_DIM.
+# Orientation × spatial-frequency bank, spaced in OCTAVES (0.05 → 0.10 → 0.25). Low freq =
+# periphery (coarse/wide), high = fovea (fine) — one pass, three resolutions. The coarse 0.05 is
+# what MAGNO actually wants (the magnocellular path is LOW spatial / high temporal), and probe
+# 07-07 measured it: the V2 texture signature jumps 76% → 83% (belief, 8 real textures) when the
+# coarse scale is there; 0.03 is already too coarse (76%), and 0.05 needs 0.25 beside it (80% alone).
+# Cost is ~+9% on the Gabor pass (batched conv), and the cortex re-inits its W_in on a width change.
+# VISUAL_DIM is the cortical channel width (single source of truth for cortical_input_width +
+# runtime slot layout), like PHONEMIC_DIM.
 N_ORIENTATIONS = 8
-SPATIAL_FREQS = (0.10, 0.25)
-VISUAL_DIM = N_ORIENTATIONS * len(SPATIAL_FREQS)   # 16
+SPATIAL_FREQS = (0.05, 0.10, 0.25)
+VISUAL_DIM = N_ORIENTATIONS * len(SPATIAL_FREQS)   # 24
 
 
 def _gabor(theta: float, freq: float, sigma: float = 3.0, size: int = 21) -> np.ndarray:
