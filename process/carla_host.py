@@ -210,12 +210,20 @@ def host_main(shm_name: str, cfg: dict) -> None:
             # a rear camera published over the shm, so the backing is SEEN, not by the forward field's
             # dead-end read alone (the numpy leg turns its eye around; CARLA needs a real rear sensor).
             now_s = sim_time
-            pinned = (target_ms > 0.3 and v_ms < 0.25 and (now_s - last_hit_t) < 0.6)
+            # pinned = ASKING to move and the body not answering (efference vs afference) — a
+            # recent hit is no longer required: a nose against a KERB below the camera's view
+            # pushes silently (no impact event, field reads free — the car sat at throttle 1.0
+            # / speed 0.03, probe 2026-07-09). A red light / field cap keeps target LOW, so
+            # the longer patience can't false-fire there.
+            hit_pin = (target_ms > 0.3 and v_ms < 0.25 and (now_s - last_hit_t) < 0.6)
+            push_pin = (target_ms > 1.0 and v_ms < 0.25)
+            pinned = hit_pin or push_pin
             if pinned and stuck_since is None:
                 stuck_since = now_s
             elif not pinned:
                 stuck_since = None
-            if stuck_since is not None and (now_s - stuck_since) > 0.7 and now_s > reverse_until:
+            patience = 0.7 if hit_pin else 2.0
+            if stuck_since is not None and (now_s - stuck_since) > patience and now_s > reverse_until:
                 reverse_until = now_s + 0.9
                 stuck_since = None
             if reverse or now_s < reverse_until:            # the substrate's decision, or the spinal net

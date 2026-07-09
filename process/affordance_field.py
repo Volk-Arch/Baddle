@@ -66,6 +66,14 @@ _LINE_COST = 6.0       # the CENTRE double-solid as a VISCOUS ridge (Igor: «д�
 #                        объект»): ~5× the verge's price, far below the wall's 300 — crossing into the
 #                        oncoming lane COSTS, so the wave holds its lane, yet in extremis (a wall on my
 #                        own side) it still yields. Geometric: the midline of the road's own asphalt span.
+_RELIEF_GAIN = 4.0     # GROUND RELIEF as viscosity (Igor: «бордюр ВЫСТУПАЕТ от дороги — он должен быть
+#                        возмущением в поле; машина чувствительна к любому изменению поверхности»): the
+#                        sub-mass residual of the excess gate (a kerb ≈ 7% local nearness at 1.6m camera,
+#                        far below the standing-mass bar) prices the cell ∝ excess/gate ∈ (0..1]. A kerb
+#                        line = a soft ridge along the carriageway, a raised plaza = a viscous plateau, a
+#                        speed bump prices ITSELF on the road. Substrate-relative by construction: a noisy
+#                        stereo source has a bigger own gate → weaker relief; the sandbox's flat world
+#                        carries none (parity).
 
 
 def ground_domain(depth):
@@ -358,6 +366,18 @@ class AffordanceField:
         self.state = state
         self.road = road
         self._pix = (np.where(mass, izm, izg[:, None] * np.ones((1, fw), int)).astype(int), ix, inx)
+        # GROUND RELIEF — the sub-mass residual of the excess gate, per BEV cell (max of its
+        # pixels: a kerb LINE must not dilute in the cell's road pixels). The mass gate is for
+        # standing things; a step is not a mass, but the depth CARRIES it — the wave should
+        # feel it as viscosity, not read it as free (город: плитка была бесплатной — и волна
+        # резала диагонали через площадь).
+        rel_px = np.clip(excess / gate, 0.0, 1.0)
+        gsel = ground & ~wallpx
+        relief = np.zeros((NZ, NX))
+        if gsel.any():
+            izg_full = izg[:, None] * np.ones((1, fw), int)
+            np.maximum.at(relief, (izg_full[gsel], ix[gsel]), rel_px[gsel])
+        self._relief = relief
         # ── peripersonal clearance — «стена, рядом с которой иду, буквально давит» (Igor): near
         # occupied cells BESIDE the car, weighted by closeness. In world units at last — the image
         # version needed the mass's own nearness as a proxy weight; here beside-ness IS the grid.
@@ -415,6 +435,15 @@ class AffordanceField:
             self._halo = halo                                # pace-scaled in medium() below
         else:
             self._halo = None
+        # GROUND RELIEF joins the medium OUTSIDE the halo's support: the sub-gate depth skirt
+        # around a standing mass is the mass's own transition — the halo already prices it, and
+        # double-charging made the sandbox wave shy off the racing line (smoke: best +1.2s).
+        # Relief owns the ground's OWN steps — kerb lines, raised plazas, speed bumps — which
+        # live away from masses.
+        rel_eff = relief * (state == 1)
+        if self._halo is not None:
+            rel_eff = rel_eff * (self._halo < 0.05)
+        imp0 = imp0 + _RELIEF_GAIN * rel_eff
         if ped_bev.any():
             from scipy.ndimage import gaussian_filter as _gf
             bub = _gf(ped_bev.astype(float), 4.0)
