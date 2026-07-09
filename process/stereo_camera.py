@@ -29,6 +29,32 @@ class StereoCamera:
         self.right_left = bool(right_left)
         self.retina = (int(retina[0]), int(retina[1]))
         self.cap = self._open(index, int(width), int(height))
+        self._rect = self._load_rectify()   # rectify maps from process/stereo_calib.npz, or None
+
+    def _load_rectify(self):
+        """Build undistort+rectify maps from the saved calibration, or None if uncalibrated. Calibration
+        (process/stereo_calib.npz: KL,DL,KR,DR,R,T from a chessboard run — see scripts/stereo_calib/)
+        is what turns the raw pair's ±8px vertical epipolar drift into horizontal lines so block-matching
+        works (probe 07-07: dense depth 13%→41% on the desk, the reach «щель» becomes legible). k1-only
+        distortion + alpha=0 keep the FOVEAL centre clean (the board covered the centre = where the eye
+        looks). Re-run scripts/stereo_calib if the camera or focus changes."""
+        import os
+        p = os.path.join(os.path.dirname(__file__), "stereo_calib.npz")
+        if not os.path.exists(p):
+            return None
+        try:
+            cv2 = self._cv2
+            c = np.load(p)
+            KL, DL, KR, DR, R, T = c["KL"], c["DL"], c["KR"], c["DR"], c["R"], c["T"]
+            imsize = tuple(int(x) for x in c["imsize"])
+            R1, R2, P1, P2, Q, _, _ = cv2.stereoRectify(KL, DL, KR, DR, imsize, R, T,
+                                                        flags=cv2.CALIB_ZERO_DISPARITY, alpha=0.0)
+            mLx, mLy = cv2.initUndistortRectifyMap(KL, DL, R1, P1, imsize, cv2.CV_32FC1)
+            mRx, mRy = cv2.initUndistortRectifyMap(KR, DR, R2, P2, imsize, cv2.CV_32FC1)
+            return {"mLx": mLx, "mLy": mLy, "mRx": mRx, "mRy": mRy, "Q": Q,
+                    "swap": bool(c["swap_eyes"]) if "swap_eyes" in c else True}
+        except Exception:
+            return None
 
     def _open(self, index, width, height):
         cv2 = self._cv2
@@ -54,7 +80,8 @@ class StereoCamera:
 
     def read(self):
         """→ (left_eye, right_eye) retina-sized RGB uint8, or (None, None) on a dropped frame.
-        Feed as `runtime.feed_video_frame(left_eye, frame_right=right_eye)`."""
+        Feed as `runtime.feed_video_frame(left_eye, frame_right=right_eye)`. Mono/nearness path —
+        unchanged; dense-depth callers use `read_rectified()`."""
         ok, fr = self.cap.read()
         if not ok or fr is None:
             return None, None
@@ -62,6 +89,31 @@ class StereoCamera:
         a, b = fr[:, :w], fr[:, w:]                         # left half, right half of the frame
         left, right = (b, a) if self.right_left else (a, b)  # RIGHT|LEFT camera → left EYE is the right half
         return self._to_retina(left), self._to_retina(right)
+
+    def read_rectified(self):
+        """→ (left, right) NATIVE-res grayscale, undistorted + RECTIFIED (epipolars horizontal), in the
+        order SGBM wants (positive disparity). None if uncalibrated or a dropped frame. This is the pair
+        for dense depth: `cv2.StereoSGBM.compute(left, right) / 16` → disparity, reproject with `Q` →
+        (x,y,z) voxels. probe 07-07: 41% dense on the desk, the reach gap reads far vs the near book."""
+        if self._rect is None:
+            return None, None
+        ok, fr = self.cap.read()
+        if not ok or fr is None:
+            return None, None
+        cv2 = self._cv2
+        w = fr.shape[1] // 2
+        a, b = fr[:, :w], fr[:, w:]
+        left, right = (b, a) if self.right_left else (a, b)   # to physical eyes
+        gL = cv2.cvtColor(left, cv2.COLOR_BGR2GRAY)
+        gR = cv2.cvtColor(right, cv2.COLOR_BGR2GRAY)
+        rL = cv2.remap(gL, self._rect["mLx"], self._rect["mLy"], cv2.INTER_LINEAR)
+        rR = cv2.remap(gR, self._rect["mRx"], self._rect["mRy"], cv2.INTER_LINEAR)
+        return (rR, rL) if self._rect["swap"] else (rL, rR)   # swap → SGBM's positive-disparity convention
+
+    @property
+    def Q(self):
+        """4×4 reprojection matrix (disparity → 3-D) from calibration, or None. `cv2.reprojectImageTo3D`."""
+        return None if self._rect is None else self._rect["Q"]
 
     def release(self):
         try:
