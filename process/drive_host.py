@@ -44,6 +44,11 @@ H_FPS_TARGET = 7; H_WRITE_IDX = 8; H_FRAME_CTR = 9; H_FPS_EMA = 10
 H_READY = 11; H_ERROR = 12
 H_DL_SCALE = 13; H_DL_V = 14; H_DL_HWA = 15; H_DL_HWB = 16
 H_JPEG_FPS = 17
+H_DL_BODY = 18     # the BODY's half-width in road-halfwidth units — part of the sensor contract:
+#                    the sandbox car honestly fills 0.7 of its lane (0.35), a real car on a wide
+#                    city road is much slimmer; a fixed constant FATTENED the config space and
+#                    the gap past parked cars read impassable (Igor: «нужно считать что оно
+#                    проходит по полю, а не точка» — и наоборот: не толще себя)
 _HEADER_N = 24
 _MAGIC = 47821.0  # 0xBADD
 
@@ -204,6 +209,7 @@ class DriveRing:
         hd[H_WRITE_IDX] = -1.0; hd[H_FRAME_CTR] = 0.0
         _kind, scale, v, hw = depth_law
         hd[H_DL_SCALE] = scale; hd[H_DL_V] = v; hd[H_DL_HWA] = hw[0]; hd[H_DL_HWB] = hw[1]
+        hd[H_DL_BODY] = hw[2] if len(hw) > 2 else 0.35
         hd[H_READY] = 1.0
 
     def publish(self, ctr: int, meta: "np.ndarray", retina, depth, semantic, frame_hi) -> None:
@@ -245,7 +251,7 @@ class DriveRing:
     def depth_law(self) -> tuple:
         hd = self.header
         return ("linear", float(hd[H_DL_SCALE]), float(hd[H_DL_V]),
-                (float(hd[H_DL_HWA]), float(hd[H_DL_HWB])))
+                (float(hd[H_DL_HWA]), float(hd[H_DL_HWB]), float(hd[H_DL_BODY]) or 0.35))
 
     def latest(self) -> "dict | None":
         """Copy the last COMPLETE slot out (seqlock-checked). ~0.7MB memcpy — ≈0.1ms."""

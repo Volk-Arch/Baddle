@@ -225,7 +225,7 @@ class AffordanceField:
         part of the source's declared contract (the sim world hands its own road law, exactly as
         it hands the depth law; a real camera earns it from the learned road edge later) — the
         field must not hard-know any renderer's internals."""
-        a, b = (self._law[3] if len(self._law) > 3 else (0.012, 0.448))
+        a, b = (self._law[3][:2] if len(self._law) > 3 else (0.012, 0.448))
         return np.maximum(6.0, self._fw * (a + b * t))
 
     # ── build ────────────────────────────────────────────────────────────────
@@ -240,6 +240,12 @@ class AffordanceField:
         self._law = law
         self._sf = float(speed_frac)
         v_design = float(law[2]) if len(law) > 2 else 1.0
+        # the BODY's half-width is part of the sensor contract now (law[3][2]): the sandbox car
+        # fills 0.7 of its lane (0.35), a real car on a wide city road is much slimmer — the
+        # fixed constant fattened config space and the pass between the stop line and parked
+        # cars read impassable (Igor, 2026-07-09)
+        body_hw = (float(law[3][2]) if len(law) > 3 and len(law[3]) > 2 else BODY_HW)
+        self._body_hw = body_hw
         y0, lower, excess, gate, med = ground_domain(depth)
         self.y0 = y0
         fh, fw = lower.shape
@@ -437,7 +443,7 @@ class AffordanceField:
         occ_m = (state == 2)
         if occ_m.any():
             from scipy.ndimage import binary_dilation as _bd, gaussian_filter as _gf2
-            body_x = max(1, int(round(BODY_HW / _CX / 2 + 0.5)))
+            body_x = max(1, int(round(body_hw / _CX / 2 + 0.5)))
             core = _bd(occ_m, structure=np.ones((1, 2 * body_x + 1), bool)) & ~occ_m
             imp0 = imp0 + 300.0 * core
             halo = _gf2((occ_m | core).astype(float), 1.2)
@@ -518,7 +524,7 @@ class AffordanceField:
                            R_MIN_U - np.sqrt(np.maximum(R_MIN_U ** 2 - zz_cell ** 2, 0.0)),
                            X_MAX)
             reach = np.minimum(A_LAT * zz_cell / v_u, arc)
-            cone = np.abs(xx_cell) > (reach + BODY_HW)
+            cone = np.abs(xx_cell) > (reach + body_hw)
             m = 1.0 + imp0 + zdyn + unk * (1.5 + 5.0 * vf * vf) + 300.0 * cone
             if self._halo is not None:
                 m = m + 6.0 * vf * self._halo                # берегись стены тем шире, чем быстрее
@@ -640,7 +646,7 @@ class AffordanceField:
         # line's semantic ones). Comparing the areas is robust as the wall recedes on the way out (a
         # strict «fills the whole lane» flickered to semantic mid-manoeuvre). No new solve.
         self._sem_occ = sem_occ
-        corridor = np.abs(xx_hw) < BODY_HW * 2.0            # the car's own lane width
+        corridor = np.abs(xx_hw) < body_hw * 2.0            # the car's own lane width
         near = zz_u < 1.8
         occ_ahead = (self.state == 2) & near[:, None] & corridor[None, :]
         geom_n = int((occ_ahead & ~sem_occ).sum())
@@ -649,6 +655,11 @@ class AffordanceField:
             self.block = "geometry" if geom_n > sem_n else "semantic"
         else:
             self.block = "none"
+        # how far ahead the corridor's nearest mass sits (world-u; None = clear) — the reverse
+        # manoeuvre's own ruler: «отступай, пока дуге тела не хватит разгона», not a stopwatch
+        _occ_corr = (self.state == 2) & corridor[None, :]
+        _rows = np.where(_occ_corr.any(axis=1))[0]
+        self.block_z = (float((_rows.min() + 0.5) * _CZ) if _rows.size else None)
         # ── DECISIONS: the solved φ is a value surface over every position — read the neighbour
         # lanes as counterfactual STARTS, priced by the lane-change itself (same lateral authority
         # the solver uses). «Если я сейчас перестроюсь, модель станет такой — и это лучший вариант».

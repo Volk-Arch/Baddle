@@ -163,7 +163,9 @@ class DriveWorld:
         render law); design pace = full-throttle world rate (target speed × the s-gain); the road
         half-width profile mirrors render()'s own hw lambda — the world DECLARES its lateral
         ruler, the field must not hard-know renderer internals."""
-        return ("linear", _VIEW_FRAC * TRACK_LEN, (0.55 + 0.55) * 2.6, (0.012, 0.46 - 0.012))
+        return ("linear", _VIEW_FRAC * TRACK_LEN, (0.55 + 0.55) * 2.6,
+                (0.012, 0.46 - 0.012, 0.35))    # + body half-width in road-hw units — the sandbox
+        #                                         car honestly fills ~0.7 of its lane
 
     # ── track ────────────────────────────────────────────────────────────────
     def nav_hint(self, lookahead_u: float = 4.0) -> float:

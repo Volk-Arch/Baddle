@@ -846,24 +846,22 @@ class SensorsMixin:
                             throttle = float(max(throttle, -0.96))
                     self._pace_floor = _pf
                     throttle = float(_np.clip(max(throttle, _pf), -1.0, 1.0))
-                    # the lean is the STREAMLINE's own — continuous direction of the descent,
-                    # weighted by how much pace the medium says to give up (free flow → straight
-                    # descent → the term vanishes by itself). Replaces the 5-lane argmax side.
-                    _give = float(_np.clip(1.0 - _vopen / max(_sf3, 1e-2), 0.0, 1.0))
-                    if _give > 1e-3:
-                        _esc = 0.0
-                        try:
-                            # read the lean from where I'll BE when this command bites, not from
-                            # where the field last saw me: field age (the accumulator since the
-                            # last thick tick — real, per tick) + the body's own actuation lag
-                            # (measured below; prior until lived). The committed segment of the
-                            # streamline is spent — no command issued now can change it.
-                            _esc = float(_fld3.escape_dir(
-                                from_time_s=float(getattr(_vs3, "_dt_thick_acc", 0.0) or 0.0)
-                                + float(getattr(self, "_tau_act", _TAU_ACT_PRIOR))))
-                        except Exception:
-                            pass
-                        steer = float(_np.clip(steer + 0.55 * _esc * _give, -1.0, 1.0))
+                    # the lean is the STREAMLINE's own — the continuous direction of the descent
+                    # IS the wheel's command, applied ALWAYS: on a free straight it vanishes by
+                    # itself (the descent runs straight). It used to be gated by «how much pace
+                    # the medium says to shed» — the ring's minimal form, where every turn was a
+                    # constraint. The CITY broke that coupling: a wide junction FLOWS at full
+                    # pace while the streamline bends 90° — the blue line turned, the wheel never
+                    # followed (Igor watched exactly this, 2026-07-09). Read from where I'll BE
+                    # when the command bites (field age + the body's lived lag) — the committed
+                    # segment is spent.
+                    try:
+                        _esc = float(_fld3.escape_dir(
+                            from_time_s=float(getattr(_vs3, "_dt_thick_acc", 0.0) or 0.0)
+                            + float(getattr(self, "_tau_act", _TAU_ACT_PRIOR))))
+                        steer = float(_np.clip(steer + 0.55 * _esc, -1.0, 1.0))
+                    except Exception:
+                        pass
             except Exception:
                 pass
             try:                             # command → its cortical slot: the act sits IN the field, so the

@@ -415,7 +415,7 @@ class FreeRun(_RunBase):
                 speed = float(slot["meta"][S_SPEED])
                 block = getattr(getattr(getattr(self.rt, "_video_stream", None), "_last_field", None), "block", "none")
                 if self._reverse_left > 0.0:
-                    self._reverse_left -= abs(speed) * dt * 2.6
+                    self._reverse_left -= abs(speed) * dt * 2.6      # world-u actually retreated
                     # the target drains by DISTANCE — a body pinned front AND rear (the
                     # courtyard clinch) can never walk it off and backed forever, throttle
                     # nailed to 0 (CARLA probe 2026-07-09: 200s parked in reverse, field
@@ -434,7 +434,17 @@ class FreeRun(_RunBase):
                         self._rev_stall = 0.0
                 elif (block == "geometry" and abs(speed) < 0.12
                       and sim_t >= getattr(self, "_rev_cool_until", 0.0)):
-                    self._reverse_left = 3.0
+                    # the retreat target is the GEOMETRY's own requirement, not a stopwatch or a
+                    # fixed length (Igor: «мерять длину разблокированного пути»): the body's arc
+                    # frees everything past a quarter turn (R_MIN_U), so back exactly the runway
+                    # the nose is missing — R_MIN_U minus the blocker's own distance, read from
+                    # the forward field at entry. A fixed 3.0 was ~2s of sandbox backing but ~9s
+                    # of the Chaos body's — half a block after the path had cleared.
+                    from process.affordance_field import R_MIN_U as _RMIN, _CZ as _CZu
+                    _fldr = getattr(getattr(self.rt, "_video_stream", None), "_last_field", None)
+                    _zblk = getattr(_fldr, "block_z", None)
+                    self._reverse_left = (max(2.0 * _CZu, _RMIN + 2.0 * _CZu - _zblk)
+                                          if _zblk is not None else _RMIN)
                     self._rev_stall = 0.0
                 backing = self._reverse_left > 0.0
                 if backing:

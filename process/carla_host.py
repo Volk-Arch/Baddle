@@ -142,15 +142,21 @@ def host_main(shm_name: str, cfg: dict) -> None:
         # ~45 frames, take the median. (The sandbox hands its ruler analytically; a real rig earns
         # it from the learned road edge later — this adapter earns it from the teacher channel.)
         hw_meas = []
+        hw_meas_m = []                            # the same half-width in METERS (via the row's own
+        #                                           depth) — the ruler that sizes the BODY fraction
         for _ in range(45):
             ego.apply_control(carla.VehicleControl(brake=1.0))
             world.tick()
             try:
                 sm = q_sem.get(timeout=2.0)
-                for _q in (q_rgb, q_dep, q_rgb_b, q_dep_b, q_sem_b):
+                dp = q_dep.get(timeout=2.0)
+                for _q in (q_rgb, q_rgb_b, q_dep_b, q_sem_b):
                     while not _q.empty():
                         _q.get_nowait()
                 tg = np.frombuffer(sm.raw_data, np.uint8).reshape(cfg["h"], cfg["w"], 4)[:, :, 2]
+                a_d = np.frombuffer(dp.raw_data, np.uint8).reshape(cfg["h"], cfg["w"], 4)
+                dm_r = (a_d[:, :, 2].astype(np.float64) + a_d[:, :, 1] * 256.0
+                        + a_d[:, :, 0] * 65536.0) / (2 ** 24 - 1) * 1000.0
                 roadm = (tg == 1) | (tg == 24)
                 cxm = cfg["w"] // 2
                 for r in range(cfg["h"] - 1, cfg["h"] - 25, -1):
@@ -163,12 +169,26 @@ def host_main(shm_name: str, cfg: dict) -> None:
                     while hi2 < cfg["w"] - 1 and roadm[r, hi2 + 1]:
                         hi2 += 1
                     hw_meas.append(0.5 * (hi2 - lo))
+                    # px → meters at this row's own road depth (fov 90°: W px span 2·d meters)
+                    d_r = float(np.median(dm_r[r, lo:hi2 + 1]))
+                    hw_meas_m.append(0.5 * (hi2 - lo) * 2.0 * d_r / cfg["w"])
             except Exception:
                 pass
         hw_profile = _HW_PROFILE
         if len(hw_meas) > 30:
             b_est = float(np.clip(float(np.median(hw_meas)) / cfg["w"] - 0.012, 0.15, 0.48))
-            hw_profile = (0.012, b_est)
+            # BODY contract: my half-width over the road's own — a real car on a wide city road
+            # is far slimmer than the sandbox's 0.35 lane-filler; the fixed constant fattened
+            # config space and the pass between the stop line and parked cars read impassable
+            body_frac = 0.35
+            try:
+                bb_y = float(ego.bounding_box.extent.y)
+                road_hw_m = float(np.median(hw_meas_m))
+                if road_hw_m > 0.5:
+                    body_frac = float(np.clip(bb_y / road_hw_m, 0.08, 0.45))
+            except Exception:
+                pass
+            hw_profile = (0.012, b_est, body_frac)
         ring.init_header(fps, 6, ("linear", 8.0, V_DESIGN_U, hw_profile))
         import threading
         shared: dict = {}
@@ -384,7 +404,8 @@ def host_main(shm_name: str, cfg: dict) -> None:
             retina = _to_retina(hi, S)
             ring.publish(ctr, _meta_from(wt, sim_time, 0.0, 52.0),
                          retina, nearness, sem_out, hi)
-            if ctr % 15 == 0:                      # chase-cam for the UE4 window (see the substrate!)
+            if ctr % 2 == 0:                       # chase-cam for the engine window — ~10Hz follow
+                #                                    (every 15 ticks JUMPED ~10m between updates)
                 try:
                     tf = ego.get_transform()
                     yaw = math.radians(tf.rotation.yaw)
