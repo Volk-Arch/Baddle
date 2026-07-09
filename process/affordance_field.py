@@ -254,6 +254,27 @@ class AffordanceField:
         dz_med = float(np.median(pos)) if pos.size else 1e-9
         vert = np.zeros(fh, bool)
         vert[:-1] = dzr < 0.05 * dz_med
+        # CANOPY, not wall (Town10 probe 2026-07-09: an overpass spanning the street read as a
+        # full-width wall at z≈0.9u with honest road before AND after — the car parked at a
+        # phantom). The projection is 2.5D, height is gone; the honest tell is the OCCLUSION
+        # GAP: a wall/fence HIDES a stripe of ground behind itself (depth jumps past the band
+        # by ~its height × range), while the road passes UNDER a bridge right at the band's own
+        # depth (z resumes contiguously above it). A stalled run whose far side resumes within
+        # a few cells is overhead — passable, not a wall.
+        r0 = 0
+        while r0 < fh - 1:
+            if not vert[r0]:
+                r0 += 1
+                continue
+            r1 = r0
+            while r1 + 1 < fh - 1 and vert[r1 + 1]:
+                r1 += 1
+            if r0 > 0:
+                nearest_beyond = float(z_g[r0 - 1])          # the row just past the band
+                if nearest_beyond > float(z_g[r1]) and \
+                        (nearest_beyond - float(z_g[r1])) < 3.0 * _CZ:
+                    vert[r0:r1 + 1] = False
+            r0 = r1 + 1
         # the wall itself = the median-owning pixels of a vertical row; a road visible BESIDE the
         # median-owner must keep filling (per-PIXEL break, not per-row — a building owning a run of
         # row medians otherwise severed the whole row's floor and fogged the open road next to it)

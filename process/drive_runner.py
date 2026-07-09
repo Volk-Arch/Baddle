@@ -309,6 +309,16 @@ class FreeRun(_RunBase):
             module = "process.carla_host"
             self.eyes = False                      # no stereo lane from CARLA yet
             cfg["eyes"] = False
+            # UE4 at Low quality is CPU-BOUND (sync tick + sensor encode, GPU ~3%); our torch
+            # conv defaults to EVERY core and the parvo tick starved the engine's tick loop —
+            # client timeouts, the world died (Igor watched it in Task Manager, 2026-07-09).
+            # While a CARLA session lives, the math yields cores; restored on shutdown.
+            try:
+                import torch
+                self._torch_threads_prev = torch.get_num_threads()
+                torch.set_num_threads(2)
+            except Exception:
+                self._torch_threads_prev = None
         else:
             pyexe = Path(sys.executable)
             module = "process.drive_host"
@@ -402,8 +412,23 @@ class FreeRun(_RunBase):
                 block = getattr(getattr(getattr(self.rt, "_video_stream", None), "_last_field", None), "block", "none")
                 if self._reverse_left > 0.0:
                     self._reverse_left -= abs(speed) * dt * 2.6
-                elif block == "geometry" and abs(speed) < 0.12:
+                    # the target drains by DISTANCE — a body pinned front AND rear (the
+                    # courtyard clinch) can never walk it off and backed forever, throttle
+                    # nailed to 0 (CARLA probe 2026-07-09: 200s parked in reverse, field
+                    # flowing, pace ratchet at 1.0 behind the latch). Stalled time has its
+                    # own budget: abandon, cool off, let forward re-decide — re-arming is
+                    # cheap if the dead-end is real.
+                    if abs(speed) < 0.12:
+                        self._rev_stall = getattr(self, "_rev_stall", 0.0) + dt
+                        if self._rev_stall > 2.5:
+                            self._reverse_left = 0.0
+                            self._rev_cool_until = sim_t + 3.0
+                    else:
+                        self._rev_stall = 0.0
+                elif (block == "geometry" and abs(speed) < 0.12
+                      and sim_t >= getattr(self, "_rev_cool_until", 0.0)):
                     self._reverse_left = 3.0
+                    self._rev_stall = 0.0
                 backing = self._reverse_left > 0.0
                 if backing:
                     throttle = 0.0
@@ -484,6 +509,12 @@ class FreeRun(_RunBase):
             self.ring.request_stop()
         except Exception:
             pass
+        if getattr(self, "_torch_threads_prev", None):
+            try:
+                import torch
+                torch.set_num_threads(self._torch_threads_prev)
+            except Exception:
+                pass
         try:
             # CARLA needs the longer grace: its host must restore async settings over RPC before
             # dying — a kill mid-cleanup leaves the whole simulator frozen in sync mode

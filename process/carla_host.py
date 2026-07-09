@@ -183,6 +183,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
         last_hit_t = -9.0
         stuck_since = None
         reverse_until = -1.0
+        offroad_prev = False
         while True:
             steer, throttle, stop, reverse = ring.read_ctrl()
             if stop:
@@ -260,8 +261,34 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 last_hit_t = sim_time
             while not lane_q.empty():
                 ev = lane_q.get_nowait()
-                if any("Solid" in str(m.type) for m in getattr(ev, "crossed_lane_markings", [])):
+                # Solid line AND the kerb: the wheel crossing a curb is a PHYSICAL surface event
+                # (Igor: «тротуар — это физика, как стена; машина чувствительна к любому изменению
+                # поверхности») — the sandbox's offroad bit, not a learned rule
+                if any(("Solid" in str(m.type)) or ("Curb" in str(m.type))
+                       for m in getattr(ev, "crossed_lane_markings", [])):
                     kinds |= 1
+            # OFFROAD — sandbox parity (its |x|>0.92 flag = the world's own physics semantics):
+            # the ego farther than the lane's own half-width from the nearest DRIVING lane centre
+            # is off the carriageway. Edge-gated like contact: entering the pavement is ONE
+            # lesson, standing on it is not a 30Hz pain hose. The world declares it (map is
+            # rectification-grade world knowledge, same contract as the depth law) — the
+            # substrate still LEARNS what it means through the toll.
+            if ctr % 6 == 0:                        # ~5Hz is plenty for a surface verdict
+                try:
+                    wp_now = cmap.get_waypoint(ego.get_location(), project_to_road=True,
+                                               lane_type=carla.LaneType.Driving)
+                    off_now = True
+                    if wp_now is not None:
+                        dloc = wp_now.transform.location
+                        egol2 = ego.get_location()
+                        off_now = (math.hypot(dloc.x - egol2.x, dloc.y - egol2.y)
+                                   > 0.6 * float(wp_now.lane_width))
+                    if off_now and not offroad_prev and v_ms > 0.5:
+                        kinds |= 1                   # the moment of leaving the road, felt once
+                    offroad_prev = off_now
+                    wt.offroad = off_now
+                except Exception:
+                    pass
             v = ego.get_velocity()
             speed_u = math.sqrt(v.x ** 2 + v.y ** 2) * U_PER_M
             wt.speed = speed_u / 2.6                         # telemetry family: world speed = u/s / s-gain
@@ -313,6 +340,15 @@ def host_main(shm_name: str, cfg: dict) -> None:
             world.apply_settings(original)
         except Exception:
             pass
+        for a in actors:
+            try:
+                # a LISTENING sensor destroyed mid-stream is the classic UE4 crash-on-cleanup
+                # (the engine died after every session — the «restart крэшит UE4» gotcha):
+                # stop the stream first, then destroy
+                if getattr(a, "is_listening", False):
+                    a.stop()
+            except Exception:
+                pass
         for a in actors:
             try:
                 a.destroy()

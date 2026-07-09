@@ -920,6 +920,15 @@ class SensorsMixin:
         if pub is None or int(pub[0]) == self._lag_seq:
             return
         self._lag_seq = int(pub[0])
+        # identification only while the body ANSWERS the wheel: parked, steering turns nothing
+        # and the scene's own flicker correlates with noise (the CARLA probe watched the mean
+        # walk down on a standing car). Speed sense = the same forward-zoom normalisation the
+        # field's pace and the tunnel use; the seq is consumed either way (a stale drift value
+        # must not re-enter later under a fresh timestamp).
+        _spd = (float(getattr(getattr(self, "_video_stream", None), "_last_speed", 1.0) or 1.0)
+                - 1.0) / 0.04
+        if _spd < 0.1:
+            return
         self._lag_obs.append((t, float(pub[1])))
         if len(self._lag_obs) < 24 or self._lag_seq % 12:    # fit ~ every dozen thick ticks
             return
