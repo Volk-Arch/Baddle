@@ -23,7 +23,8 @@ mechanisms = different organs**, не overlapping schemas. Keep separate.
 | -------------------- | ------------------------------------------------------ | ---------------------------- |
 | Sensory/motor cortex | Realtime resonance через STDP-learned W                | `core/cortical_resonator.py` |
 | Hippocampus          | Phase/context-bound («когда мне было так — всплывает») | `core/phase_memory.py`       |
-| Neocortex            | Semantic/relational (cosine + graph traversal)         | `memory/graph.py`            |
+| Neocortex (symbolic) | Semantic/relational (cosine + graph traversal)         | `memory/graph.py`            |
+| Neocortex (WAVE)     | Phase attractors — узнавание/причинность/концепты (settle к аттрактору); граф УЧИТ, belief УЗНАЁТ и ТАЕТ | `core/belief_core.py` |
 
 
 
@@ -37,7 +38,7 @@ modules. The shape:
 | System                       | Role                                                                                                                                                                                                                                                                |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **S1 — wave/chem substrate** | the continuous emergent PROCESS (Kuramoto body + neurochem SDE + felt-sense + self-signature + posteriors + locus_coeruleus + wave_observer). Behaviours EMERGE from its state — they are FACETS of one system, not separate engines.                               |
-| **Memory (3 organs)**        | phase_memory (hippocampus) · graph (neocortex) · cortical_resonator (cortex).                                                                                                                                                                                       |
+| **Memory (organs)**          | phase_memory (hippocampus) · neocortex = graph (symbolic, УЧИТ) ⊕ **`belief_core`** (WAVE — узнавание/причинность/концепты/аналогии/vision·property-concepts, УЗНАЁТ+ТАЕТ) · cortical_resonator (cortex, STDP). belief несёт бо́льшую часть «узнавания» — не забывать.                          |
 | **S2 — LLM**                 | deliberate reasoning. Its tools + deep-think pipeline (`cognitive_engine`, modes, tool routing / intent selection) are **DELIBERATELY rich + explicit — the cool reasoning lives here. Do NOT "emergent-ify" S2's tooling / routing / depth; that is intentional.** |
 | **Bridge**                   | input → S1 → (S1-confidence gates) → S2 → S2 result ingested back into S1. **Sequential.** The WEIGHT shifts toward S1 as the substrate matures (it answers from its own recall more — substrate-relative confidence, not keywords).                                |
 
@@ -90,6 +91,21 @@ Pick by appetite. `[ ]` open · `[-]` deferred. **Только ОТКРЫТОЕ*
   Настоящий путь (НЕ глубина): **движение бликов** (specular temporal — двигать камеру, блик плывёт когерентно) · **узнавание
   ОТРАЖЁННОГО** (зеркало = ЭТА сцена отражённо, через `vision_concepts`) · **хиральная инверсия** (лево-право). Probe-first ПЕРЕД стройкой.
 
+- [ ] **Предсказательная моторика (forward model, +200мс)** — рулить НЕ из текущего кадра (всегда опаздывает: сенсомоторная петля
+  ~100-200мс), а из ПРЕДСКАЗАННОГО «где буду через 200мс при этом руле» (мозжечок/forward model). Зёрна есть: active inference
+  (парадигма) · `belief_core.predict_next` (следующий вид) · cadence развязал темп решений от FPS. Не хватает МОТОРНОГО forward model.
+  probe-first: бьёт ли «руление-из-предсказанного-будущего» реактивное. ⊙ Топ-глубина моторики.
+
+- [ ] **Звук↔объект↔пространство** — звук + вид объекта СО-АКТИВНЫ → связь (тот же паттерн со-активности, how-baddle §8): «этот звук
+  = эта машина». ⊙ ПОСЛЕ выученного слуха (нужны звук-концепты). Акустической локализации НЕТ (один микрофон, нет ITD/ILD) —
+  «источник» = ВЫУЧЕННАЯ ассоциация звук↔концепт, не триангуляция.
+
+- [ ] **Хождение — больше степеней свободы** — локомоция (ноги/баланс, N DOF) вместо руль/газ (2 DOF); каждую степень субстрат
+  нащупывает тем же циклом ([[motor_active_inference]]). Богаче моторное развитие. Требует движка ниже.
+
+- [ ] **Движок мира вместо numpy-sim** — numpy-мир = probe-fixture (нарочно простой); готовый python-физдвижок (pybullet/pymunk) даёт
+  коллизии · степени свободы · локомоцию → богаче сенсорика субстрату. ⊙ Инженерия МИРА, не субстрата — держать ОТДЕЛЬНО от substrate-работы.
+
 
 
 ### ✎ Полировка (мелкие доводки)
@@ -97,6 +113,16 @@ Pick by appetite. `[ ]` open · `[-]` deferred. **Только ОТКРЫТОЕ*
 - [ ] **reverse rear-камера** (в CARLA) — манёвр построен+через ring (CARLA слушает `C_REVERSE`, движение есть, timer
   в fallback); остаток ТОЛЬКО реальная rear-камера над shm, чтобы backing был ВИДИМ (сейчас по forward dead-end read).
   ⏳ нужен живой UE4 (probe-first не выйдет без него).
+
+- [ ] **user_present от камеры** — третий канал присутствия рядом с `typing_phase` + чат: лицо/движение в кадре → present.
+  Малый код (движущийся объект близко = присутствие; лицо — cv2-детектор если нужно). Мультимодально, не creep.
+
+- [ ] **Звук мотора в sim** — тон по RPM/throttle через `phoneme_synthesizer` (форманты) → cochlear → субстрат СЛЫШИТ свою скорость
+  (проприоцепция слухом), привязка звук↔скорость↔усилие. Дёшево, переиспользует готовое. probe: связывается ли тон с мотор-состоянием.
+
+- [ ] **affordance — РЕВИЗИЯ, не стройка** — `affordance_field` моторный, НО belief `followed_by` рёбра = УЖЕ causal affordance
+  концептов («что возможно из этого»). probe-first: РЕАЛЬНА ли разница механизмов (impedance-поле vs фазовые рёбра), стоит
+  ли унифицировать в один примитив, или это одно под двумя именами. Скорее концептуальная ревизия.
 
 
 
@@ -120,4 +146,8 @@ Pick by appetite. `[ ]` open · `[-]` deferred. **Только ОТКРЫТОЕ*
 
 - [-] **Радио / live-источник** — `process/radio.py` готов; отложено: live WAV/URL + самообучение из звуковых
 причинных последовательностей. Дёшево, волновая алгебра закрыта.
+
+- [-] **Чтение с бумаги · письмо ручкой · рисование** (далеко, ориентир) — моторика ВОСПРОИЗВОДИТ волновой паттерн (траектория
+  руки), ровно как голос воспроизводится формантным синтезом: моторная кора = обратный проектор волны. Чтение = vision→фонемы.
+  Принцип верен и красив, объём большой — держать как дальний ориентир, не активный пункт.
 
