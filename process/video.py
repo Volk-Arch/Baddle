@@ -1128,6 +1128,9 @@ class VideoStream:
         # forward zoom = own speed, for the motor forward model — normalised to the 180ms design tick
         # (scale is the zoom over the thick interval; the rel_thick-th root is the per-tick rate).
         self._last_speed = float(scale) ** (1.0 / rel_thick)
+        # my own image drift — the turn the world shows back; ONE tuple assignment (seq, value):
+        # the motor's body-lag sense (thin thread) consumes each publication exactly once
+        self._ego_pub = (int(getattr(self, "_ego_pub", (0, 0.0))[0]) + 1, float(dx))
         self._push_frame(arr, dx, dy, scale)               # accrue the compensated window (RAW inter-frame
         #                                                    transform — the warp aligns actual frames)
         # path integration — egomotion between thick frames shifts the grid, so a static object keeps its
@@ -1194,7 +1197,11 @@ class VideoStream:
                     _tr = self._last_field.trajectory(max_time_s=3.0)
                     _lat = 0.0
                     if len(_tr) >= 4:
-                        _lat = float(np.clip((_tr[-1][1] - _tr[0][1]) / (_NXf * 0.25), -1.0, 1.0))
+                        # aim past the COMMITTED segment (actuation lag; the field is fresh here,
+                        # so no age term) — the eye rests where the path leads from where I'll BE
+                        _i0 = self._last_field.time_index(
+                            _tr, float(getattr(self.rt, "_tau_act", 0.0)))
+                        _lat = float(np.clip((_tr[-1][1] - _tr[_i0][1]) / (_NXf * 0.25), -1.0, 1.0))
                     self._look_target = (float(np.clip(0.5 + 0.42 * _lat, 0.05, 0.95)), 0.42)
                 except Exception:
                     pass

@@ -13,7 +13,10 @@ lives, and the three axes Igor asked for are the grid's own structure, not featu
   TIME      the eikonal's arrival time τ(z,x) IS «что будет дальше, если катиться»: movers are
             raced against MY arrival — their bump sits where they WILL be when I get there, with
             a mass-conserving uncertainty cone. Brake = the fastest candidate pace that still
-            FLOWS (v_open/shed), not a distance threshold.
+            FLOWS (v_open/shed), not a distance threshold. The axis closes on MY OWN body too:
+            the wheel reads the descent from the point where I WILL be when the command bites
+            (field age + the body's lived lag — see time_index/escape_dir), not from the car
+            cell — the streamline is its own forward model, no body simulator.
   DECISIONS solved FROM the goal, φ is a value surface over EVERY position at once: «если сейчас
             перестроюсь — модель станет такой» = read the descent from the neighbour lane, one
             solve, no re-simulation. side = the best lateral start (minus the lane-change cost);
@@ -695,16 +698,33 @@ class AffordanceField:
                                              max_time_s=max_time_s)))
         return out
 
-    def escape_dir(self, steps=12):
+    def time_index(self, tr, t_s: float) -> int:
+        """First streamline point whose elapsed φ-time reaches t_s — «где буду через t_s, если
+        следовать полю». φ IS arrival time, so the descent is its own forward model: no body
+        simulator, the prediction was already solved. Reads that steer the body start THERE —
+        the segment before it is committed (field age + actuation lag), no command issued now
+        can change it."""
+        if t_s <= 1e-6 or len(tr) < 4:
+            return 0
+        phi0 = self._phi_at(tr[0][0], tr[0][1])
+        for j, (fy, fx) in enumerate(tr):
+            if (phi0 - self._phi_at(fy, fx)) >= t_s:
+                return min(j, len(tr) - 3)
+        return len(tr) - 3
+
+    def escape_dir(self, steps=12, from_time_s=0.0):
         """Lateral lean of the field's own way out ∈ [−1..1] (+ = right), read at clinches. The
         medium is top-down: the shadow BEHIND a mass is UNKNOWN — fog at a cost, not a wall — so
         the plain descent already threads «за зданием» (the separate BEV rescue pass dissolved
-        into the medium, 2026-07-04)."""
-        tr = self.trajectory(max_steps=steps + 2)
+        into the medium, 2026-07-04). from_time_s starts the read at the streamline point that
+        far ahead in the field's OWN time — the committed-path subtraction (probe 2026-07-09:
+        the advance buys the wheel a lighter filter; offroad/contacts −20% at equal saw)."""
+        tr = self.trajectory(max_steps=steps + 2 + (8 if from_time_s > 1e-6 else 0))
         if len(tr) < 4:
             return 0.0
-        k = min(steps, len(tr) - 1)
-        return float(np.clip((tr[k][1] - tr[0][1]) * _CX, -1.0, 1.0))
+        i0 = self.time_index(tr, from_time_s)
+        k = min(i0 + steps, len(tr) - 1)
+        return float(np.clip((tr[k][1] - tr[i0][1]) * _CX, -1.0, 1.0))
 
     def mover_ghosts(self):
         """Each mover's raced FUTURE for the viewer overlay: [(row, col, r_px)] retina coords —

@@ -12,6 +12,13 @@ from __future__ import annotations
 # cruise duplicates; the 8000 cap then fills in ~40 sim-min instead of 8 (probe 2026-07-05).
 _MOTOR_WRITE_JND = 0.999
 
+# BODY-LAG prior (s) — the actuator's command→turn dead time before the substrate has LIVED
+# enough to measure its own (see _sense_body_lag): read-advance = half the cascade's group
+# delay (a command re-issued every tick acts over its dead time, not its full settle). The
+# sandbox body: wheel 1/3.3 + yaw 1/4.5 ≈ 0.52s group delay → 0.26. A different body (CARLA)
+# measures its own and this prior retires.
+_TAU_ACT_PRIOR = 0.26
+
 
 class SensorsMixin:
     def feed_live_text(self, buffer: str) -> dict:
@@ -783,12 +790,15 @@ class SensorsMixin:
             conf = min(0.6, wsum)                           # how much lived experience backs the pull
             amp = 0.45 * max(0.3, energy)                   # foray wide enough to actually TRY the wheel (±0.6
             #                     corners), OU std ≈ amp·1.9; depleted → smaller forays (caution), not a газ formula
-            # reflex-led steering, HEAVILY smoothed — a driver doesn't SAW the wheel (Igor: «маятником влево-вправо»).
-            # Heavy inertia (0.82) + a modest gaze weight ease the wheel toward the reflex target; the foray is a
-            # SMALL dither for exploration, not a swing (a big steer-foray was the pendulum). Speed/gas keep the wide foray.
+            # reflex-led steering, smoothed — a driver doesn't SAW the wheel (Igor: «маятником влево-вправо»);
+            # the foray is a SMALL dither for exploration, not a swing. Speed/gas keep the wide foray.
+            # The filter used to be HEAVIER (0.55): it was doing double duty — noise smoothing AND masking
+            # the sensorimotor lag. The committed-path advance (escape_dir from_time_s below) carries the
+            # lag honestly now, so the filter sheds that duty: probe 2026-07-09, advance+lighter filter =
+            # offroad/contacts −20% at EQUAL saw (lighter alone: saw +9% — the advance pays for it).
             # time-honest smoothing: the inertia coefficients are per-180ms-tick → exponentiate by the real
             # interval (a slow frame relaxes further), and the OU dither diffuses with √interval.
-            _a, _b = 0.55 ** _rel, 0.85 ** _rel
+            _a, _b = 0.40 ** _rel, 0.85 ** _rel
             self._motor_steer = getattr(self, "_motor_steer", 0.0) * _a + gaze_bias * (1.0 - _a) + _np.random.normal(0.0, 0.06 * (1.0 - conf) * _np.sqrt(_rel))
             self._motor_throttle = getattr(self, "_motor_throttle", 0.3) * _b + _np.random.normal(0.0, amp * _np.sqrt(_rel))
             if wsum > 1e-6:                                  # exploit the learned policy per DOF: the tried
@@ -843,7 +853,14 @@ class SensorsMixin:
                     if _give > 1e-3:
                         _esc = 0.0
                         try:
-                            _esc = float(_fld3.escape_dir())
+                            # read the lean from where I'll BE when this command bites, not from
+                            # where the field last saw me: field age (the accumulator since the
+                            # last thick tick — real, per tick) + the body's own actuation lag
+                            # (measured below; prior until lived). The committed segment of the
+                            # streamline is spent — no command issued now can change it.
+                            _esc = float(_fld3.escape_dir(
+                                from_time_s=float(getattr(_vs3, "_dt_thick_acc", 0.0) or 0.0)
+                                + float(getattr(self, "_tau_act", _TAU_ACT_PRIOR))))
                         except Exception:
                             pass
                         steer = float(_np.clip(steer + 0.55 * _esc * _give, -1.0, 1.0))
@@ -872,8 +889,65 @@ class SensorsMixin:
                     "drive", command=[steer, throttle], signature=probe, store=_novel)
             except Exception:
                 pass
+            try:
+                self._sense_body_lag(steer, float(dt) if dt else 0.06)
+            except Exception:
+                pass
         except Exception:
             pass
+
+    def _sense_body_lag(self, steer: float, dt: float) -> None:
+        """The body's own command→turn lag, LIVED not declared (cerebellar timing): the steer
+        history cross-correlated against my own image drift (ego_dx — the turn the world shows
+        back). The read-advance is HALF the measured lag: a command re-issued every tick acts
+        over the cascade's dead time, not its full settle (sandbox: measured ≈0.5s group delay
+        → 0.26 sits in the probe's optimum plateau). Converging-mean estimator per the
+        mover-track pattern (no EMA); a residual burst = a DIFFERENT body answered the same
+        command (sim → CARLA) → the estimate re-seeds itself and feels out the new body."""
+        import numpy as _np
+        from collections import deque as _dq
+        t = self._lag_clock = float(getattr(self, "_lag_clock", 0.0)) + dt
+        if getattr(self, "_lag_cmd", None) is None:
+            self._lag_cmd = _dq(maxlen=256)      # (t, steer) at the wheel's own cadence (~15s)
+            self._lag_obs = _dq(maxlen=64)       # (t, ego_dx) one per thick publication
+            self._lag_seq = 0
+            self._lag_n = 0
+            self._lag_mean = 0.0
+            self._lag_resid = _dq(maxlen=12)
+            self._tau_act = _TAU_ACT_PRIOR       # identity until lived evidence (n≥8 below)
+        self._lag_cmd.append((t, float(steer)))
+        pub = getattr(getattr(self, "_video_stream", None), "_ego_pub", None)
+        if pub is None or int(pub[0]) == self._lag_seq:
+            return
+        self._lag_seq = int(pub[0])
+        self._lag_obs.append((t, float(pub[1])))
+        if len(self._lag_obs) < 24 or self._lag_seq % 12:    # fit ~ every dozen thick ticks
+            return
+        to = _np.array([o[0] for o in self._lag_obs]); vo = _np.array([o[1] for o in self._lag_obs])
+        tc = _np.array([c[0] for c in self._lag_cmd]); vc = _np.array([c[1] for c in self._lag_cmd])
+        if float(vc.std()) < 1e-3 or float(vo.std()) < 1e-3:
+            return                                            # straight cruise: nothing to identify
+        lags = _np.arange(0.0, 0.91, 0.06)
+        cors = _np.nan_to_num(_np.array(
+            [abs(float(_np.corrcoef(_np.interp(to - L, tc, vc), vo)[0, 1])) for L in lags]))
+        j = int(_np.argmax(cors))
+        if not _np.isfinite(cors[j]) or cors[j] < float(cors.mean()) + float(cors.std()):
+            return                                            # peak must stand out of the curve's own spread
+        tau_i = float(lags[j])
+        if 0 < j < len(lags) - 1:                             # parabolic sub-bin refine
+            d = (cors[j - 1] - cors[j + 1]) / (2.0 * (cors[j - 1] - 2.0 * cors[j] + cors[j + 1]) + 1e-9)
+            tau_i += float(_np.clip(d, -1.0, 1.0)) * 0.06
+        if self._lag_n >= 4 and len(self._lag_resid) >= 4:
+            sig = float(_np.std(self._lag_resid)) + 1e-3
+            if abs(tau_i - self._lag_mean) > 2.5 * sig:       # a different body answered
+                self._lag_n = 0
+                self._lag_resid.clear()
+        if self._lag_n:
+            self._lag_resid.append(tau_i - self._lag_mean)
+        self._lag_n += 1
+        self._lag_mean += (tau_i - self._lag_mean) / self._lag_n
+        if self._lag_n >= 8:                                  # identity until lived evidence
+            self._tau_act = 0.5 * self._lag_mean
 
     def daydream_image(self) -> dict:
         """Idle visual daydream (#1) — the held образы surface and DRIFT, fading with recency. Wave-only:
