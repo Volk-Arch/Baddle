@@ -302,10 +302,14 @@ class FreeRun(_RunBase):
         # the substrate cannot tell the sandbox from a AAA world.
         root = Path(__file__).resolve().parent.parent
         self.engine = str((world_kw or {}).get("engine") or "numpy")
-        if self.engine == "carla":
-            pyexe = root / ".venv-carla" / "Scripts" / "python.exe"
+        if self.engine in ("carla", "carla10"):
+            # carla = UE4 0.9.16 (.venv-carla) · carla10 = UE5 0.10 (.venv-carla10, CarlaUnreal.exe).
+            # SAME host module: the API surface we use is identical (semantic tags, sensors, TL
+            # stop-waypoints all verified equal); only the wheel's ABI home differs.
+            venv = ".venv-carla10" if self.engine == "carla10" else ".venv-carla"
+            pyexe = root / venv / "Scripts" / "python.exe"
             if not pyexe.exists():
-                raise RuntimeError("engine=carla needs .venv-carla (py3.12 + the carla wheel)")
+                raise RuntimeError(f"engine={self.engine} needs {venv} (py3.12 + the carla wheel)")
             module = "process.carla_host"
             self.eyes = False                      # no stereo lane from CARLA yet
             cfg["eyes"] = False

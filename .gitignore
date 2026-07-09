@@ -40,3 +40,5 @@ media/
 
 # CARLA simulator drop-in (Igor keeps the distribution here) — a world engine, not source
 CARLA/
+
+Carla2/
