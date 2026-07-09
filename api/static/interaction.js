@@ -579,7 +579,8 @@ async function startServerDrive(opts) {
     const r = await fetch('/api/sim/drive/start', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ realtime: true, city, eyes, restart: true, track: track || undefined,
-                             lights: lights || undefined, engine: carla ? 'carla' : undefined }),
+                             lights: lights || undefined,
+                             engine: carla ? 'carla10' : undefined }),  // UE5 (0.10) — тело города
     });
     if (!(await r.json()).ok) throw new Error('сервер не стартовал');
   } catch (e) {

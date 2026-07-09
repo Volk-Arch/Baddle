@@ -96,21 +96,31 @@ def ground_domain(depth):
     # the old rule found. Single-row stalls pass (a marking band, a light's arm); two in a row =
     # the horizon.
     adv = row_med[1:] - row_med[:-1]                    # nearness rising toward the bumper
-    pos = adv[adv > 1e-9]
-    adv_med = float(np.median(pos)) if pos.size else 1e-9
-    grow = adv > 0.05 * adv_med
-    y0 = 0
-    run = 0
-    for r in range(len(adv) - 1, -1, -1):
-        if grow[r]:
-            run = 0
-        else:
-            run += 1
-            if run >= 2:
-                y0 = r + run
-                break
-    if y0 >= d.shape[0] - 5:
+    # WALL IN THE FACE — a structure filling the view point-blank leaves NO floor to find:
+    # the advance scan below then rides pure depth noise and y0 OSCILLATED (112↔0↔34 in the
+    # colonnade clinch, the field flapping between a midget domain and full-frame garbage).
+    # The floor's own signature is its depth SPAN (bumper-near … horizon-far); when the row
+    # medians span less than ~5% of the map's own scale there is no floor in view — pin the
+    # domain to the lower half (stable) and let the stall detector paint the wall: an honest,
+    # steady BLOCKED read instead of noise.
+    if float(row_med.max() - row_med.min()) < 0.05 * (float(d.max()) + 1e-9):
         y0 = int(0.5 * d.shape[0])
+    else:
+        pos = adv[adv > 1e-9]
+        adv_med = float(np.median(pos)) if pos.size else 1e-9
+        grow = adv > 0.05 * adv_med
+        y0 = 0
+        run = 0
+        for r in range(len(adv) - 1, -1, -1):
+            if grow[r]:
+                run = 0
+            else:
+                run += 1
+                if run >= 2:
+                    y0 = r + run
+                    break
+        if y0 >= d.shape[0] - 5:
+            y0 = int(0.5 * d.shape[0])
     lower = d[y0:, :]
     med1 = row_med[y0:]
     exc1 = np.clip(lower - med1[:, None], 0.0, None)

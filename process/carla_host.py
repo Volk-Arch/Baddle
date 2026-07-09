@@ -73,7 +73,10 @@ def host_main(shm_name: str, cfg: dict) -> None:
                     a.destroy()
                 except Exception:
                     pass
-        vbp = (bp.filter("vehicle.*model3*") or bp.filter("vehicle.*"))[0]
+        # the charger is the body the longitudinal hold-map was MEASURED on (step probe
+        # 2026-07-09: ff ≈ 0.28+0.045·v_t); an arbitrary garage pick handed us a Sprinter van
+        vbp = (bp.filter("vehicle.dodge.charger") or bp.filter("vehicle.*model3*")
+               or bp.filter("vehicle.*"))[0]
         vbp.set_attribute("role_name", "baddle_ego")
         cmap = world.get_map()
         spawns = cmap.get_spawn_points()
@@ -102,12 +105,12 @@ def host_main(shm_name: str, cfg: dict) -> None:
         spectator = world.get_spectator()          # the UE4 window follows the ego — «в открытом
         #                                            движке общий вид, субстрата не видно» (Igor)
 
-        def cam(kind, w, h, x=1.3, yaw=0.0):
+        def cam(kind, w, h, x=1.3, z=1.6, yaw=0.0):
             cb = bp.find(kind)
             cb.set_attribute("image_size_x", str(w))
             cb.set_attribute("image_size_y", str(h))
             cb.set_attribute("fov", "90")
-            a = world.spawn_actor(cb, carla.Transform(carla.Location(x=x, z=1.6),
+            a = world.spawn_actor(cb, carla.Transform(carla.Location(x=x, z=z),
                                                       carla.Rotation(yaw=yaw)), attach_to=ego)
             actors.append(a)
             q: "queue.Queue" = queue.Queue()
@@ -118,11 +121,15 @@ def host_main(shm_name: str, cfg: dict) -> None:
         q_dep = cam("sensor.camera.depth", cfg["w"], cfg["h"])
         q_sem = cam("sensor.camera.semantic_segmentation", cfg["w"], cfg["h"])
         # REAR eye — the reverse manoeuvre's «глаз повернулся» (the numpy leg renders back=True;
-        # here a real rear rig). Published INSTEAD of the forward triple while backing — the
-        # substrate sees where it is GOING, zero ring/runner changes.
-        q_rgb_b = cam("sensor.camera.rgb", W, H, x=-1.6, yaw=180.0)
-        q_dep_b = cam("sensor.camera.depth", cfg["w"], cfg["h"], x=-1.6, yaw=180.0)
-        q_sem_b = cam("sensor.camera.semantic_segmentation", cfg["w"], cfg["h"], x=-1.6, yaw=180.0)
+        # here a real rear rig at the BUMPER, backup-camera style — mounted mid-car it framed
+        # the trunk). Published INSTEAD of the forward triple while the substrate's OWN
+        # manoeuvre runs (ring bit — the blind 0.9s spinal bursts keep the forward eye: a
+        # reflex needs no view and the alternation whiplashed the tracker). Retina-sized rgb:
+        # three extra full render targets dragged the UE5 world to 7fps with the window up.
+        q_rgb_b = cam("sensor.camera.rgb", cfg["w"], cfg["h"], x=-2.3, z=1.3, yaw=180.0)
+        q_dep_b = cam("sensor.camera.depth", cfg["w"], cfg["h"], x=-2.3, z=1.3, yaw=180.0)
+        q_sem_b = cam("sensor.camera.semantic_segmentation", cfg["w"], cfg["h"], x=-2.3, z=1.3,
+                      yaw=180.0)
         hits: "queue.Queue" = queue.Queue()
         col = world.spawn_actor(bp.find("sensor.other.collision"), carla.Transform(), attach_to=ego)
         actors.append(col); col.listen(hits.put)
@@ -265,9 +272,13 @@ def host_main(shm_name: str, cfg: dict) -> None:
             rgb_b = q_rgb_b.get(timeout=2.0)
             dep_b = q_dep_b.get(timeout=2.0)
             sem_b = q_sem_b.get(timeout=2.0)
-            if rev_active:                       # backing: the eye is turned around — publish the
-                rgb, dep, sem = rgb_b, dep_b, sem_b   # rear triple (steer already mirrored above)
-            hi = np.frombuffer(rgb.raw_data, np.uint8).reshape(H, W, 4)[:, :, [2, 1, 0]].copy()
+            if reverse:                          # the substrate's OWN manoeuvre: the eye is turned
+                dep, sem = dep_b, sem_b          # around (steer already mirrored above); the rear
+                hi = np.frombuffer(rgb_b.raw_data, np.uint8                 # rgb is retina-sized —
+                                   ).reshape(cfg["h"], cfg["w"], 4)[:, :, [2, 1, 0]]
+                hi = np.kron(hi, np.ones((S, S, 1), np.uint8))              # upscale for the viewer
+            else:
+                hi = np.frombuffer(rgb.raw_data, np.uint8).reshape(H, W, 4)[:, :, [2, 1, 0]].copy()
             a_dep = np.frombuffer(dep.raw_data, np.uint8).reshape(cfg["h"], cfg["w"], 4)
             d_m = (a_dep[:, :, 2].astype(np.float64) + a_dep[:, :, 1] * 256.0
                    + a_dep[:, :, 0] * 65536.0) / (2 ** 24 - 1) * 1000.0

@@ -479,10 +479,15 @@ def api_sim_drive_start():
             return jsonify({"ok": True, "already_running": True})
         existing.stop()
     _thin = data.get("thin_dt", 0.06)          # fast-thin steering cadence; 0/null → single-cadence
+    _eng = data.get("engine")
     world_kw = {"track": data.get("track"), "lights": data.get("lights"),
                 "seed": data.get("seed"), "city": bool(data.get("city", False)),
-                "engine": data.get("engine"),   # "carla" → the UE4 world behind the same ring
-                "spawn": data.get("spawn"), "carla_port": data.get("carla_port")}
+                "engine": _eng,                 # "carla10" (UE5) / "carla" (UE4) за тем же кольцом
+                # a vetted road spawn for the city until the CURRICULUM owns spawn choice —
+                # the default point 0 is a pedestrian courtyard (the cold substrate's worst
+                # cold start; probe 2026-07-09)
+                "spawn": data.get("spawn", 60 if _eng in ("carla", "carla10") else None),
+                "carla_port": data.get("carla_port")}
     if bool(data.get("realtime", True)):
         from process.drive_runner import FreeRun
         run = FreeRun(
@@ -491,10 +496,14 @@ def api_sim_drive_start():
             thin_dt=float(_thin or 0.06),
             duration_s=data.get("duration_s"),
             eyes=bool(data.get("eyes", False)),
-            world_kw=world_kw, fps=float(data.get("fps", 30.0) or 30.0),
+            # the CARLA world is CPU-bound in sync mode (tick + sensor encode) and the UE5
+            # viewport adds its own load when the window is open — 20fps is the probed-solid
+            # pace (the default 30 crawled to 7 world-fps with the window up, 2026-07-09)
+            world_kw=world_kw, fps=float(data.get("fps") or
+                                         (20.0 if _eng in ("carla", "carla10") else 30.0)),
             # the retina stays 256×144 (field/depth statistics are resolution-free); the CARLA
-            # viewer frame rides the UE4 GPU — crisper for free
-            render_scale=(3 if world_kw.get("engine") == "carla" else 2))
+            # viewer frame rides the engine's GPU — crisper for free
+            render_scale=(3 if world_kw.get("engine") in ("carla", "carla10") else 2))
     else:
         from process.drive_runner import DriveRun
         from process.drive_world import DriveWorld
