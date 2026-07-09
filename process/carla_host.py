@@ -102,12 +102,13 @@ def host_main(shm_name: str, cfg: dict) -> None:
         spectator = world.get_spectator()          # the UE4 window follows the ego — «в открытом
         #                                            движке общий вид, субстрата не видно» (Igor)
 
-        def cam(kind, w, h):
+        def cam(kind, w, h, x=1.3, yaw=0.0):
             cb = bp.find(kind)
             cb.set_attribute("image_size_x", str(w))
             cb.set_attribute("image_size_y", str(h))
             cb.set_attribute("fov", "90")
-            a = world.spawn_actor(cb, carla.Transform(carla.Location(x=1.3, z=1.6)), attach_to=ego)
+            a = world.spawn_actor(cb, carla.Transform(carla.Location(x=x, z=1.6),
+                                                      carla.Rotation(yaw=yaw)), attach_to=ego)
             actors.append(a)
             q: "queue.Queue" = queue.Queue()
             a.listen(q.put)
@@ -116,6 +117,12 @@ def host_main(shm_name: str, cfg: dict) -> None:
         q_rgb = cam("sensor.camera.rgb", W, H)
         q_dep = cam("sensor.camera.depth", cfg["w"], cfg["h"])
         q_sem = cam("sensor.camera.semantic_segmentation", cfg["w"], cfg["h"])
+        # REAR eye — the reverse manoeuvre's «глаз повернулся» (the numpy leg renders back=True;
+        # here a real rear rig). Published INSTEAD of the forward triple while backing — the
+        # substrate sees where it is GOING, zero ring/runner changes.
+        q_rgb_b = cam("sensor.camera.rgb", W, H, x=-1.6, yaw=180.0)
+        q_dep_b = cam("sensor.camera.depth", cfg["w"], cfg["h"], x=-1.6, yaw=180.0)
+        q_sem_b = cam("sensor.camera.semantic_segmentation", cfg["w"], cfg["h"], x=-1.6, yaw=180.0)
         hits: "queue.Queue" = queue.Queue()
         col = world.spawn_actor(bp.find("sensor.other.collision"), carla.Transform(), attach_to=ego)
         actors.append(col); col.listen(hits.put)
@@ -133,10 +140,9 @@ def host_main(shm_name: str, cfg: dict) -> None:
             world.tick()
             try:
                 sm = q_sem.get(timeout=2.0)
-                while not q_rgb.empty():
-                    q_rgb.get_nowait()
-                while not q_dep.empty():
-                    q_dep.get_nowait()
+                for _q in (q_rgb, q_dep, q_rgb_b, q_dep_b, q_sem_b):
+                    while not _q.empty():
+                        _q.get_nowait()
                 tg = np.frombuffer(sm.raw_data, np.uint8).reshape(cfg["h"], cfg["w"], 4)[:, :, 2]
                 roadm = (tg == 1) | (tg == 24)
                 cxm = cfg["w"] // 2
@@ -172,7 +178,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
         wt.offroad = False; wt.wheel = 0.0; wt.car_x = 0.0; wt.s = 0.0; wt.speed = 0.0
 
         world.tick()
-        for q in (q_rgb, q_dep, q_sem):
+        for q in (q_rgb, q_dep, q_sem, q_rgb_b, q_dep_b, q_sem_b):
             while not q.empty():
                 q.get_nowait()
         ctr = 0
@@ -184,6 +190,12 @@ def host_main(shm_name: str, cfg: dict) -> None:
         stuck_since = None
         reverse_until = -1.0
         offroad_prev = False
+        # RED LIGHT = the sandbox's teacher (semantic 2 -> the field builds a WAIT wall; running
+        # it = kinds bit 2 through the same crash channel — no «if red» in the substrate, the
+        # world delivers the расплата and belief learns красный itself, exactly the sandbox arc)
+        lights = world.get_actors().filter("traffic.traffic_light*")
+        red_stop = None            # (x, y) of MY lane's stop line while its light is red
+        red_crossed = False
         while True:
             steer, throttle, stop, reverse = ring.read_ctrl()
             if stop:
@@ -226,14 +238,22 @@ def host_main(shm_name: str, cfg: dict) -> None:
             if stuck_since is not None and (now_s - stuck_since) > patience and now_s > reverse_until:
                 reverse_until = now_s + 0.9
                 stuck_since = None
-            if reverse or now_s < reverse_until:            # the substrate's decision, or the spinal net
+            rev_active = bool(reverse or now_s < reverse_until)
+            if rev_active:                                  # the substrate's decision, or the spinal net
                 ego.apply_control(carla.VehicleControl(
-                    throttle=0.4, reverse=True,
+                    throttle=0.55, reverse=True,            # Chaos launches lazier than PhysX (0.4 took
+                    #                                         3.3s to 2 m/s — the runner's stall budget
+                    #                                         aborted honest manoeuvres)
                     steer=float(np.clip(-steer, -1.0, 1.0))))
             else:
                 err = target_ms - v_ms
+                # Chaos drivetrain needs FEEDFORWARD: pure P sagged far below target (step probe
+                # 2026-07-09: 0.30 throttle holds only 1.8 m/s, 0.60 holds 8.7 — the car
+                # «трогается вяло и вязнет»). Hold-map ff ≈ 0.28 + 0.045·v_target, P closes the
+                # residual; below 1 m/s stay pure P — the dead-stop creep must stay a creep.
+                ff = (0.28 + 0.045 * target_ms) if target_ms > 1.0 else 0.0
                 ego.apply_control(carla.VehicleControl(
-                    throttle=float(np.clip(0.30 * err, 0.0, 0.85)),
+                    throttle=float(np.clip(ff + 0.15 * err, 0.0, 0.85)),
                     brake=float(np.clip(-0.35 * err, 0.0, 1.0)) if err < -0.3 else 0.0,
                     steer=float(np.clip(steer, -1.0, 1.0))))
             world.tick()
@@ -242,6 +262,11 @@ def host_main(shm_name: str, cfg: dict) -> None:
             rgb = q_rgb.get(timeout=2.0)
             dep = q_dep.get(timeout=2.0)
             sem = q_sem.get(timeout=2.0)
+            rgb_b = q_rgb_b.get(timeout=2.0)
+            dep_b = q_dep_b.get(timeout=2.0)
+            sem_b = q_sem_b.get(timeout=2.0)
+            if rev_active:                       # backing: the eye is turned around — publish the
+                rgb, dep, sem = rgb_b, dep_b, sem_b   # rear triple (steer already mirrored above)
             hi = np.frombuffer(rgb.raw_data, np.uint8).reshape(H, W, 4)[:, :, [2, 1, 0]].copy()
             a_dep = np.frombuffer(dep.raw_data, np.uint8).reshape(cfg["h"], cfg["w"], 4)
             d_m = (a_dep[:, :, 2].astype(np.float64) + a_dep[:, :, 1] * 256.0
@@ -275,6 +300,47 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 if any(("Solid" in str(m.type)) or ("Curb" in str(m.type))
                        for m in getattr(ev, "crossed_lane_markings", [])):
                     kinds |= 1
+            # RED LIGHT — the sandbox teacher, city edition. Refresh ~1.3Hz: the nearest RED
+            # light whose stop line controls MY lane ahead (stop waypoints share the approach
+            # road and lane sign). Painting/crossing below run per tick off this cache.
+            if ctr % 15 == 1:
+                red_stop = None
+                try:
+                    egol_r = ego.get_location()
+                    wp_e = cmap.get_waypoint(egol_r, project_to_road=True,
+                                             lane_type=carla.LaneType.Driving)
+                    best_d = None
+                    for tl in lights:
+                        if tl.get_state() != carla.TrafficLightState.Red:
+                            continue
+                        for swp in tl.get_stop_waypoints():
+                            if wp_e is None or swp.road_id != wp_e.road_id \
+                                    or (swp.lane_id * wp_e.lane_id) <= 0:
+                                continue
+                            sl = swp.transform.location
+                            d = math.hypot(sl.x - egol_r.x, sl.y - egol_r.y)
+                            if d < VIEW_M and (best_d is None or d < best_d):
+                                best_d = d
+                                red_stop = (sl.x, sl.y)
+                except Exception:
+                    red_stop = None
+                if red_stop is None:
+                    red_crossed = False
+                wt.light_color = "red" if red_stop is not None else "green"
+            if red_stop is not None and not rev_active:
+                egol_r = ego.get_location()
+                fwd_r = ego.get_transform().get_forward_vector()
+                dxr, dyr = red_stop[0] - egol_r.x, red_stop[1] - egol_r.y
+                d_stop = math.hypot(dxr, dyr)
+                wt.light_dist = d_stop * U_PER_M
+                if (dxr * fwd_r.x + dyr * fwd_r.y) > 0.0:
+                    # paint the stop line where the DEPTH says that distance lies on the road —
+                    # the field turns semantic 2 into the full-width WAIT wall (sandbox parity)
+                    band = (np.abs(d_m - d_stop) < 2.0) & (sem_out == 1)
+                    sem_out[band] = 2
+                elif d_stop > 1.5 and not red_crossed and v_ms > 0.8:
+                    kinds |= 2                   # ran the red — the world's own расплата, once
+                    red_crossed = True
             # OFFROAD — sandbox parity (its |x|>0.92 flag = the world's own physics semantics):
             # the ego farther than the lane's own half-width from the nearest DRIVING lane centre
             # is off the carriageway. Edge-gated like contact: entering the pavement is ONE

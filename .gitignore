@@ -42,3 +42,4 @@ media/
 CARLA/
 
 Carla2/
+.venv-carla10/

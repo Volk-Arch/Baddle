@@ -421,8 +421,11 @@ class FreeRun(_RunBase):
                     # nailed to 0 (CARLA probe 2026-07-09: 200s parked in reverse, field
                     # flowing, pace ratchet at 1.0 behind the latch). Stalled time has its
                     # own budget: abandon, cool off, let forward re-decide — re-arming is
-                    # cheap if the dead-end is real.
-                    if abs(speed) < 0.12:
+                    # cheap if the dead-end is real. The in-manoeuvre bar is LOWER than the
+                    # entry's pinned bar (0.12): the Chaos body takes ~2s to reach 2 m/s in
+                    # reverse and the budget was aborting honest launches — stalled means
+                    # NOT MOVING, not «slower than a third of cruise».
+                    if abs(speed) < 0.06:
                         self._rev_stall = getattr(self, "_rev_stall", 0.0) + dt
                         if self._rev_stall > 2.5:
                             self._reverse_left = 0.0
