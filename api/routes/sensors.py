@@ -483,10 +483,9 @@ def api_sim_drive_start():
     world_kw = {"track": data.get("track"), "lights": data.get("lights"),
                 "seed": data.get("seed"), "city": bool(data.get("city", False)),
                 "engine": _eng,                 # "carla10" (UE5) / "carla" (UE4) за тем же кольцом
-                # a vetted road spawn for the city until the CURRICULUM owns spawn choice —
-                # the default point 0 is a pedestrian courtyard (the cold substrate's worst
-                # cold start; probe 2026-07-09)
-                "spawn": data.get("spawn", 60 if _eng in ("carla", "carla10") else None),
+                # spawn omitted → the host's CURRICULUM pick: the longest pre-junction runway
+                # by the map's own waypoint walk (point 0 was a pedestrian courtyard)
+                "spawn": data.get("spawn"),
                 "carla_port": data.get("carla_port")}
     if bool(data.get("realtime", True)):
         from process.drive_runner import FreeRun

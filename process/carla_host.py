@@ -80,7 +80,27 @@ def host_main(shm_name: str, cfg: dict) -> None:
         vbp.set_attribute("role_name", "baddle_ego")
         cmap = world.get_map()
         spawns = cmap.get_spawn_points()
-        first = int(cfg.get("spawn", 0))
+        # CURRICULUM SPAWN: born on a RUNWAY, not in a clinch. spawn=-1 (auto) ranks the
+        # points by how far their lane runs before the next junction (the map's own knowledge,
+        # waypoint walk) — the cold substrate gets road to learn on before its first corner.
+        # An explicit index still wins (probes pin their scenes).
+        first = int(cfg.get("spawn", -1) if cfg.get("spawn") is not None else -1)
+        if first < 0:
+            def runway(sp):
+                try:
+                    wp = cmap.get_waypoint(sp.location, project_to_road=True,
+                                           lane_type=carla.LaneType.Driving)
+                    d = 0.0
+                    for _ in range(12):                      # walk up to 120m ahead
+                        nxt = wp.next(10.0)
+                        if not nxt or nxt[0].is_junction:
+                            break
+                        wp = nxt[0]
+                        d += 10.0
+                    return d
+                except Exception:
+                    return 0.0
+            first = max(range(len(spawns)), key=lambda i: runway(spawns[i]))
         ego = None
         for k in range(len(spawns)):           # the wanted point first, then walk the list
             ego = world.try_spawn_actor(vbp, spawns[(first + k) % len(spawns)])
@@ -356,8 +376,15 @@ def host_main(shm_name: str, cfg: dict) -> None:
                         if tl.get_state() != carla.TrafficLightState.Red:
                             continue
                         for swp in tl.get_stop_waypoints():
+                            # MY LANE's light exactly (Igor: «машину и траекторию считаем
+                            # тоннелем») — a same-direction NEIGHBOUR lane's red (a turn
+                            # section) used to paint MY stop while my own light stood green.
+                            # The teacher speaks lane-language: the light belongs to the lane,
+                            # and changing lanes changes my light naturally. Substrate-side
+                            # gating by own trajectory would be creep — the teacher paints
+                            # accurately instead.
                             if wp_e is None or swp.road_id != wp_e.road_id \
-                                    or (swp.lane_id * wp_e.lane_id) <= 0:
+                                    or swp.lane_id != wp_e.lane_id:
                                 continue
                             sl = swp.transform.location
                             d = math.hypot(sl.x - egol_r.x, sl.y - egol_r.y)
@@ -368,6 +395,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
                     red_stop = None
                 if red_stop is None:
                     red_crossed = False
+                    wt.light_dist = 9.0                      # sandbox default — «far, none matters»
                 wt.light_color = "red" if red_stop is not None else "green"
             if red_stop is not None and not rev_active:
                 egol_r = ego.get_location()
