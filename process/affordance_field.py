@@ -113,16 +113,19 @@ def ground_domain(depth):
         pos = adv[adv > 1e-9]
         adv_med = float(np.median(pos)) if pos.size else 1e-9
         grow = adv > 0.05 * adv_med
-        y0 = 0
-        run = 0
-        for r in range(len(adv) - 1, -1, -1):
-            if grow[r]:
-                run = 0
-            else:
-                run += 1
-                if run >= 2:
-                    y0 = r + run
-                    break
+        # THE HORIZON IS WHERE THE FLOOR STARTS COMING CLOSER — scan from the TOP for the
+        # first SUSTAINED growth (two rows in a row). The old bottom-up first-stall scan took
+        # a median-OWNING near structure (a colonnade band) for the horizon and cut the far
+        # road off — the clinch y0 flailed 86↔132 and the picture shrank to a midget. A
+        # mid-domain stall is the vert/canopy detector's business, not the horizon's: the
+        # pillar band now lives INSIDE the domain and paints as the wall it is. Sky and
+        # city facades stay excluded exactly as before — neither grows.
+        for r in range(len(adv) - 1):
+            if grow[r] and grow[r + 1]:
+                y0 = r
+                break
+        else:
+            y0 = int(0.5 * d.shape[0])             # nothing grows anywhere — wall-in-face kin
         if y0 >= d.shape[0] - 5:
             y0 = int(0.5 * d.shape[0])
     lower = d[y0:, :]
