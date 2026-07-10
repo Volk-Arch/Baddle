@@ -221,6 +221,17 @@ def host_main(shm_name: str, cfg: dict) -> None:
         # it = kinds bit 2 through the same crash channel — no «if red» in the substrate, the
         # world delivers the расплата and belief learns красный itself, exactly the sandbox arc)
         lights = world.get_actors().filter("traffic.traffic_light*")
+        # Town10HD (0.10) ships its lights FROZEN (a 10s census showed zero phase changes) — a
+        # frozen red is an ETERNAL wait, a frozen green never teaches. Wake the cycle: the same
+        # timed light the sandbox runs (its lesson needs the phase to CHANGE).
+        try:
+            world.freeze_all_traffic_lights(False)
+            for _tl in lights:
+                _tl.set_green_time(8.0)
+                _tl.set_red_time(6.0)
+                _tl.set_yellow_time(1.5)
+        except Exception:
+            pass
         red_stop = None            # (x, y) of MY lane's stop line while its light is red
         red_crossed = False
         while True:
