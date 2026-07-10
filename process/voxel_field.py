@@ -199,7 +199,7 @@ class VoxelField:
         gz = float((c[1, :, :] - c[0, :, :]) .ravel() @ (wy * wx.T).ravel()) / self.vox
         return np.array([gx, gy, gz])
 
-    def reach(self, start_mm, max_steps: int = 400) -> dict:
+    def reach(self, start_mm, max_steps: int = 900) -> dict:
         """The reach answer from a hand-entry point: τ (mm of equivalent free path), flow vs the
         straight free line, the streamline [(x,y,z) mm], and the WORST medium along it — worst <
         wall means the way is open (through fog = «не вижу, но щель возможна»)."""
@@ -258,12 +258,15 @@ class VoxelField:
                 worst = max(worst, float(self._m[i]))
         # SMOOTH the descent (the 2-D field's own move, one floor up): the Manhattan metric's
         # saddle hops and voxel steps herringbone the raw line — «очень изогнуты на концах»
-        # (Igor). A centred running mean (shrinking window at the ends, so the endpoints hold)
-        # keeps the path local — a global polyfit here could visually cut through a wall.
-        # worst was read on the RAW path — the honest medium, not the cosmetic line.
+        # (Igor). A centred running mean whose window TRULY shrinks to 1 at both ends — the
+        # first cut averaged the last three points and the drawn line stopped short of the
+        # goal star («не доходят до нужной точки»). Local by construction — a global polyfit
+        # could visually cut through a wall. worst was read on the RAW path above.
         if len(path) >= 5:
             P = np.asarray(path)
-            path = [P[max(0, i - 2):i + 3].mean(axis=0) for i in range(len(P))]
+            n_p = len(P)
+            path = [P[i - w:i + w + 1].mean(axis=0)
+                    for i in range(n_p) for w in (min(i, n_p - 1 - i, 2),)]
         return {"tau": (float(tau) if tau < BIG / 2 else None),
                 "flow": (float(np.clip(straight / max(tau, 1e-9), 0.0, 1.0))
                          if tau < BIG / 2 else 0.0),
@@ -379,7 +382,7 @@ class VoxelRun:
                 self._prev = depth
                 if self._pending is not None:
                     (fx, fy), self._pending = self._pending, None
-                    self._resolve_goal(depth, f, cx, cy, fx, fy)
+                    self._resolve_goal(depth, f, cx, cy, B, fx, fy)
                 now = time.time()
                 if now - last_draw > 0.2:
                     last_draw = now
@@ -389,7 +392,7 @@ class VoxelRun:
             cam.release()
 
     # ── the click → goal → reach ─────────────────────────────────────────────
-    def _resolve_goal(self, depth, f, cx, cy, fx, fy):
+    def _resolve_goal(self, depth, f, cx, cy, baseline, fx, fy):
         """Pixel fractions → the observed point on that ray (median depth in a growing window —
         a hole under the finger borrows its ring), then solve + reach."""
         H, W = depth.shape
@@ -406,12 +409,14 @@ class VoxelRun:
             return
         gx, gy = (u - cx) * z / f, (v - cy) * z / f
         # aim SHORT of the surface along the ray — the surface voxel is occupied and the hand's
-        # dilation claims its neighbours, so the retreat must clear BOTH: a hand-width in mm or
-        # the grid's own (dilation+1.5) voxels, whichever is larger (a coarse 50 mm grid put the
-        # 80 mm retreat inside the config-space wall and every click read «сквозь стену»)
+        # dilation claims its neighbours, so the retreat must clear the grid ((dilation+1.5)
+        # voxels), the hand (2·HAND_R), AND the depth's own noise at this range (z²/(f·B), the
+        # same law the carve margin uses — a far wall is ±26 cm of splatted fuzz at 3.3 m, and
+        # a fixed 12.5 cm retreat drowned inside it: every far click read «сквозь стену»)
         vf = self.vf
         it = int(np.ceil(HAND_R / vf.vox))
-        retreat = max(2.0 * HAND_R, (it + 1.5) * vf.vox)
+        retreat = max(2.0 * HAND_R, (it + 1.5) * vf.vox,
+                      (z * z) / max(f * baseline, 1e-6) + (it + 0.5) * vf.vox)
         p = np.array([gx, gy, z]) * max(0.0, (z - retreat) / max(z, 1e-6))
         # a click through a doorway aims BEYOND the field — pull the goal back along its own
         # ray to where the volume ends (the reach answers as far as the field reaches)
@@ -441,15 +446,24 @@ class VoxelRun:
         import cv2
         vf = self.vf
         H, W = depth.shape
-        # left eye (half-res) + the goal + the path projected back onto the pixels
+        # left eye (half-res) + the goal + the path projected back onto the pixels. The path's
+        # first stretch runs 20-40 cm from the camera BELOW the frame — those points project to
+        # thousands of pixels off-screen, and unfiltered segments drew long false chords across
+        # the view (Igor: «рисуется криво в глазу, на поле сверху нормально»). Only segments
+        # whose BOTH ends sit within the slightly-padded frame are the eye's to draw.
         left = cv2.cvtColor(cv2.resize(L, (W, H)), cv2.COLOR_GRAY2BGR)
         if self.res and self.res.get("path"):
             pts = []
             for (px, py, pz) in self.res["path"]:
                 if pz > 1e-6:
-                    pts.append((int(f * px / pz + cx), int(f * py / pz + cy)))
+                    uu, vv = f * px / pz + cx, f * py / pz + cy
+                    pts.append((int(uu), int(vv))
+                               if -0.2 * W < uu < 1.2 * W and -0.2 * H < vv < 1.2 * H else None)
+                else:
+                    pts.append(None)
             for a, b in zip(pts[:-1], pts[1:]):
-                cv2.line(left, a, b, (80, 220, 80), 2, cv2.LINE_AA)
+                if a is not None and b is not None:
+                    cv2.line(left, a, b, (80, 220, 80), 2, cv2.LINE_AA)
         if self.goal is not None:
             gu = int(f * self.goal[0] / self.goal[2] + cx)
             gv = int(f * self.goal[1] / self.goal[2] + cy)
