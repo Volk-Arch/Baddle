@@ -105,6 +105,20 @@ class _RunBase:
         fov = getattr(vs, "_last_fovea", None) if vs is not None else None
         if fov:
             out["fovea"] = fov
+        # the held VOLUME's words (voxel on the car): sectors × nearest mass × occlusion shadow.
+        # to_m: CARLA declares 1u = VIEW_M/8 metres; the sandbox's units are its own.
+        vd = getattr(vs, "_voxel_drive", None) if vs is not None else None
+        if vd is not None:
+            try:
+                eng = getattr(self, "engine", None)          # FreeRun; DriveRun = sandbox
+                if eng in ("carla", "carla10"):
+                    from process.carla_host import VIEW_M as _VM
+                    _to_m = _VM / 8.0
+                else:
+                    _to_m = 1.0
+                out["voxel"] = vd.describe(to_m=_to_m)
+            except Exception:
+                pass
         if with_pov and self.last_frame is not None:
             try:
                 import base64 as _b64

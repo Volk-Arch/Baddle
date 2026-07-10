@@ -345,6 +345,21 @@ def host_main(shm_name: str, cfg: dict) -> None:
             a_dep = np.frombuffer(dep.raw_data, np.uint8).reshape(cfg["h"], cfg["w"], 4)
             d_m = (a_dep[:, :, 2].astype(np.float64) + a_dep[:, :, 1] * 256.0
                    + a_dep[:, :, 0] * 65536.0) / (2 ** 24 - 1) * 1000.0
+            # UE5's depth target leaks NEAR-JUNK texels — wandering patches, worst along the
+            # bottom rows, reading 0..2 m where nothing can be (outside the body nothing sits
+            # nearer than camera→nose ~1 m; and below the frame's own horizon-half the nearest
+            # honest scene is the ROAD at ≥2.9 m — camera height over the fov's down-tilt).
+            # The BEV's row-medians swallowed them; the voxel volume splats every point and
+            # grew a permanent phantom «mass at 1.4 m» dead ahead. The sensor's owner repairs
+            # its own frame: a sub-floor texel takes the honest value from the row above.
+            _thr = np.full((d_m.shape[0], 1), 0.9)
+            _thr[d_m.shape[0] // 2 + 16:] = 2.5
+            bad = d_m < _thr
+            if bad.any():
+                for _r in range(1, d_m.shape[0]):
+                    rb = bad[_r]
+                    if rb.any():
+                        d_m[_r, rb] = d_m[_r - 1, rb]
             nearness = np.clip(1.0 - d_m / VIEW_M, 0.0, 1.0) * _DEPTH_SCALE
             tags = np.frombuffer(sem.raw_data, np.uint8).reshape(cfg["h"], cfg["w"], 4)[:, :, 2]
             sem_out = np.zeros_like(tags)

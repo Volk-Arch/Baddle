@@ -1185,6 +1185,36 @@ class VideoStream:
                                               nav=float(nav), law=law,
                                               ego_dx_px=float(dx),
                                               dt_s=float(rel_thick) * 0.18)
+                # VOXEL ON THE CAR — the held VOLUME: the third dimension the BEV projection
+                # drops (height). Same held rule (observation overwrites, the unseen lives),
+                # same egomotion (warp = the BEV re-warp one floor up), fed by the SAME depth
+                # through the SAME declared law; the eye's pinhole is the sensor's fov-90
+                # contract (f = W/2). What the volume buys over the BEV: a bridge/canopy is a
+                # mass WITH FREE UNDER IT — geometry, not the occlusion-gap heuristic. Units:
+                # world-u, height y DOWN (camera level 0, the ground ≈ +0.3u). ⚠ The sandbox's
+                # arcade render is NOT a vertical pinhole: near ground takes a squashed pseudo-
+                # height and bends upward at the bumper — the volume is mechanics-true there
+                # (fill/warp/shadows), height-true only on a real pinhole (CARLA).
+                try:
+                    from process.affordance_field import BIG as _BIGv, X_MAX as _XMv, Z_MAX as _ZMv
+                    from process.voxel_field import VoxelField as _VF
+                    vd = getattr(self, "_voxel_drive", None)
+                    if vd is None:
+                        vd = self._voxel_drive = _VF(
+                            ((-_XMv, _XMv), (-0.9, 0.45), (0.125, _ZMv), 0.125))
+                    h_d, w_d = np.asarray(depth_now).shape
+                    v_design = float(law[2]) if len(law) > 2 else 1.0
+                    vd.warp(spd * v_design * float(rel_thick) * 0.18,
+                            2.0 * float(dx) / max(w_d, 1))   # yaw = dx/f, f = W/2 (fov-90 pinhole)
+                    t_map = np.clip(np.asarray(depth_now, float)
+                                    / (float(np.max(depth_now)) + 1e-9), 1e-3, 1.0)
+                    # t at the ceiling means «zero distance from the lens» — unphysical for any
+                    # OUTWARD sensor (UE5's depth target leaks such texels along its bottom
+                    # row); a hole, not a claim — ingest leaves holes alone
+                    z_map = np.where(t_map >= 0.995, np.nan, AffordanceField._z_of(t_map, law))
+                    vd.ingest(z_map, f=w_d / 2.0, cx=w_d / 2.0, cy=h_d / 2.0, baseline=_BIGv)
+                except Exception:
+                    pass
                 # LOOK WHERE YOU WANT TO ARRIVE (Igor / racing rule): the fovea looks AHEAD, swung
                 # LATERALLY toward where the predicted path leads — into the corner, not straight. The
                 # swing = the descent's own lateral drift (far end vs the car); a fixed forward row keeps

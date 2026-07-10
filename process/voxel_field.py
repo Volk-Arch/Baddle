@@ -104,13 +104,17 @@ class VoxelField:
         zobs = np.where(seen, zobs, 0.0)      # keep inf out of the arithmetic below
         # stereo noise grows ~z² (dz = z²·Δd/(f·B) at Δd ≈ 1 px) — the carve margin is the
         # geometry's own, not a magic floor
-        margin = np.maximum(self.vox, (zobs * zobs) / max(f * baseline, 1e-6))
+        noise = (zobs * zobs) / max(f * baseline, 1e-6)
+        margin = np.maximum(self.vox, noise)
         free = seen & (self._ZZ < zobs - margin)
-        # hysteresis, two bars of the same noise distribution (the IMU pattern): ONE point may
-        # claim a surface, but erasing it takes seeing clearly BEYOND it (2×margin) — otherwise
-        # ±1-step depth noise flickered ~6% of the surface occ↔free every frame. A removed
-        # object still vanishes at once: the depth behind it jumps by far more than the margin.
-        free &= (self.state != 2) | (self._ZZ < zobs - 2.0 * margin)
+        # hysteresis, two bars of the same NOISE distribution (the IMU pattern): ONE point may
+        # claim a surface, but erasing it takes seeing clearly beyond it by another noise-width
+        # — otherwise ±1-step depth flicker ate ~6% of the surface occ↔free every frame. The
+        # second bar is the SENSOR's, not the grid's: a 2×margin bar collapsed to two voxels on
+        # the car's coarse GT grid and warp-smeared phantoms near the bumper became UNERASABLE
+        # (the road behind them never read «far enough»). A noise-free teacher depth erases at
+        # the carve bar itself — no hysteresis needed where nothing flickers.
+        free &= (self.state != 2) | (self._ZZ < zobs - margin - noise)
         self.state[free] = 1
         # splat the surface itself
         ys, xs = np.where(np.isfinite(d))
@@ -199,41 +203,81 @@ class VoxelField:
         gz = float((c[1, :, :] - c[0, :, :]) .ravel() @ (wy * wx.T).ravel()) / self.vox
         return np.array([gx, gy, gz])
 
-    def describe(self) -> str:
+    def warp(self, ds_units: float, yaw_rad: float) -> None:
+        """EGOMOTION slides the held volume through the grid — the BEV held-grid's move, one
+        dimension up: I advance ds along my own z and turn yaw about the vertical axis; the
+        WORLD does the opposite. Cells that slide in from beyond the edge are UNKNOWN (fog) —
+        exactly the BEV's cval. Height (y) rides untouched: ground vehicles don't roll/pitch
+        here (the sim has no vertical motion; CARLA's is noise at this voxel size)."""
+        if abs(ds_units) < 1e-9 and abs(yaw_rad) < 1e-9:
+            return
+        from scipy.ndimage import map_coordinates
+        zz, yy, xx = np.mgrid[0:self.nz, 0:self.ny, 0:self.nx].astype(float)
+        zc = (zz + 0.5) + self.z0 / self.vox          # cell centres in vox units FROM THE CAMERA
+        xc = (xx + 0.5) + self.x0 / self.vox
+        c, s = float(np.cos(yaw_rad)), float(np.sin(yaw_rad))
+        src_z = (c * zc + s * xc) + ds_units / self.vox - self.z0 / self.vox - 0.5
+        src_x = (-s * zc + c * xc) - self.x0 / self.vox - 0.5
+        self.state = map_coordinates(self.state, [src_z, yy, src_x],
+                                     order=0, mode="constant", cval=0)
+
+    def describe(self, to_m: float = 0.001) -> str:
         """The volume put into WORDS — the substrate's own modality speaking (a field, not
         objects): per sector of the eye's cone (left / centre / right), the nearest MASS, the
         occlusion SHADOW behind it («за ней не видно до…»), and how deep the free space runs.
         No names here on purpose: the percept block carries this next to the named facets
         (describe_scene) and S2 glues «слева серый гладкий» to «слева масса в 0.9 м» itself —
-        no object↔voxel machinery. Metric metres — the voxel organ is the one map that has them."""
-        iy0 = max(0, int((0 - self.y0) / self.vox))
-        iy1 = min(self.ny, int((0.7 * self.y1 - self.y0) / self.vox))
-        if iy1 <= iy0:
+        no object↔voxel machinery. Metric metres — the voxel organ is the one map that has
+        them; to_m converts this field's own units (mm for the desk eye, world-u on the car)."""
+        # the scan band is the WHOLE column above the floor: the FLOOR is not a «mass» («по
+        # центру масса в 0.2 м» was the road itself) — it is the dominant occupied layer in the
+        # volume's own lower half; no floor found → the upper-0.7 fallback (a wall-facing desk
+        # eye). Starting from the volume's TOP keeps an overhead mass (a bridge) in the scan.
+        occ_y = (self.state == 2).sum(axis=(0, 2))
+        half = self.ny // 2
+        iy1 = (half + int(occ_y[half:].argmax())) if occ_y[half:].max() > 0 \
+            else min(self.ny, int((0.7 * self.y1 - self.y0) / self.vox))
+        if iy1 <= 0:
             return ""
-        band = self.state[:, iy0:iy1, :]
-        occ = (band == 2).any(axis=1)                      # (nz, nx)
-        free = (band == 1).any(axis=1)
-        unk = ~occ & ~free
-        n3 = max(1, self.nx // 3)
+        # the scan lives in the eye's own CONE — and the exact cone already exists BY
+        # CONSTRUCTION: the projection's in-frame mask (aspect, off-centre principal point and
+        # all). A rectangular grid's cells outside it are blind forever (never carved) — warp
+        # residue parks there and an unmasked scan read it as «масса в 1.4 м» on an open
+        # street (the near ground below the frame's bottom edge was the worst offender).
+        # Sectors split by AZIMUTH, not absolute x: centre ±15°, flanks to the fov edge.
+        cone3 = self._proj[3][:, :iy1, :] if self._proj is not None \
+            else np.ones((self.nz, iy1, self.nx), bool)
+        band = self.state[:, :iy1, :]
+        occ = ((band == 2) & cone3).any(axis=1)            # (nz, nx)
+        free = ((band == 1) & cone3).any(axis=1)
+        seen = cone3.any(axis=1)                           # the eye can in principle see here
+        unk = seen & ~occ & ~free
+        az = np.arctan2(self._XX[:, 0, :], self._ZZ[:, 0, :])
         parts = []
-        for name, sl in (("слева", slice(0, n3)), ("по центру", slice(n3, 2 * n3)),
-                         ("справа", slice(2 * n3, self.nx))):
-            o, fr, un = occ[:, sl], free[:, sl], unk[:, sl]
+        for name, sec in (("слева", az < -np.pi / 12),
+                          ("по центру", np.abs(az) <= np.pi / 12),
+                          ("справа", az > np.pi / 12)):
+            m = seen & sec
+            o, fr, un = occ & m, free & m, unk & m
             zs = np.where(o.any(axis=1))[0]
             if zs.size:
                 iz_n = int(zs.min())
-                z_n = (self.z0 + (iz_n + 0.5) * self.vox) / 1000.0
+                z_n = (self.z0 + (iz_n + 0.5) * self.vox) * to_m
                 seg = f"масса в {z_n:.1f} м"
                 # the shadow: rows past the mass where the sector is mostly unseen — occlusion
                 # falls out of the projection, so «за ней не видно» is the grid's own state
-                sh = np.where(un[iz_n + 1:].mean(axis=1) > 0.6)[0]
+                mrow = m[iz_n + 1:].sum(axis=1)
+                sh = np.where(un[iz_n + 1:].sum(axis=1) > 0.6 * np.maximum(mrow, 1))[0]
                 if sh.size:
-                    z_sh = (self.z0 + (iz_n + 1 + int(sh.max()) + 0.5) * self.vox) / 1000.0
-                    if z_sh - z_n > 0.15:
+                    z_sh_u = self.z0 + (iz_n + 1 + int(sh.max()) + 0.5) * self.vox
+                    z_sh = z_sh_u * to_m
+                    if z_sh_u > self.z1 - 1.5 * self.vox:
+                        seg += ", за ней не видно дальше"     # the shadow runs off the field
+                    elif z_sh - z_n > 0.15:
                         seg += f", за ней не видно до {z_sh:.1f} м"
                 parts.append(f"{name} {seg}")
             elif fr.any():
-                z_f = (self.z0 + (int(np.where(fr.any(axis=1))[0].max()) + 0.5) * self.vox) / 1000.0
+                z_f = (self.z0 + (int(np.where(fr.any(axis=1))[0].max()) + 0.5) * self.vox) * to_m
                 parts.append(f"{name} свободно до {z_f:.1f} м")
             else:
                 parts.append(f"{name} не видно")
