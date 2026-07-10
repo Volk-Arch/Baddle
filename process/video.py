@@ -1180,21 +1180,18 @@ class VideoStream:
                                 sem_for_field[(gt == 2) | (gt == 3)] = gt[(gt == 2) | (gt == 3)]
                 except Exception:
                     sem_for_field = semantic
-                self._last_field = fobj.build(depth_now, movers=movers,
-                                              speed_frac=spd, semantic=sem_for_field,
-                                              nav=float(nav), law=law,
-                                              ego_dx_px=float(dx),
-                                              dt_s=float(rel_thick) * 0.18)
                 # VOXEL ON THE CAR — the held VOLUME: the third dimension the BEV projection
                 # drops (height). Same held rule (observation overwrites, the unseen lives),
                 # same egomotion (warp = the BEV re-warp one floor up), fed by the SAME depth
                 # through the SAME declared law; the eye's pinhole is the sensor's fov-90
-                # contract (f = W/2). What the volume buys over the BEV: a bridge/canopy is a
-                # mass WITH FREE UNDER IT — geometry, not the occlusion-gap heuristic. Units:
-                # world-u, height y DOWN (camera level 0, the ground ≈ +0.3u). ⚠ The sandbox's
-                # arcade render is NOT a vertical pinhole: near ground takes a squashed pseudo-
+                # contract (f = W/2). Runs BEFORE the field build: the field asks the volume
+                # whether a stalled band is a canopy (mass with passage under — the volume
+                # KNOWS height, the old occlusion-gap heuristic guessed it). Units: world-u,
+                # height y DOWN (camera level 0, the ground ≈ +0.3u). ⚠ The sandbox's arcade
+                # render is NOT a vertical pinhole: near ground takes a squashed pseudo-
                 # height and bends upward at the bumper — the volume is mechanics-true there
                 # (fill/warp/shadows), height-true only on a real pinhole (CARLA).
+                vd = None
                 try:
                     from process.affordance_field import BIG as _BIGv, X_MAX as _XMv, Z_MAX as _ZMv
                     from process.voxel_field import VoxelField as _VF
@@ -1246,6 +1243,12 @@ class VideoStream:
                             pass
                 except Exception:
                     pass
+                self._last_field = fobj.build(depth_now, movers=movers,
+                                              speed_frac=spd, semantic=sem_for_field,
+                                              nav=float(nav), law=law,
+                                              ego_dx_px=float(dx),
+                                              dt_s=float(rel_thick) * 0.18,
+                                              voxel=vd)
                 # LOOK WHERE YOU WANT TO ARRIVE (Igor / racing rule): the fovea looks AHEAD, swung
                 # LATERALLY toward where the predicted path leads — into the corner, not straight. The
                 # swing = the descent's own lateral drift (far end vs the car); a fixed forward row keeps

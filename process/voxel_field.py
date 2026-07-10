@@ -235,6 +235,42 @@ class VoxelField:
         self.state = map_coordinates(self.state, [src_z, yy, src_x],
                                      order=0, mode="constant", cval=0)
 
+    def _floor_iy(self) -> int:
+        """The FLOOR layer: the dominant occupied y-layer of the volume's own lower half (the
+        road under the car, the desk/floor before the parked eye); none seen → the upper-0.7
+        fallback (a wall-facing desk eye)."""
+        occ_y = (self.state == 2).sum(axis=(0, 2))
+        half = self.ny // 2
+        return (half + int(occ_y[half:].argmax())) if occ_y[half:].max() > 0 \
+            else min(self.ny, int((0.7 * self.y1 - self.y0) / self.vox))
+
+    def passage_under(self, z_lo, z_hi, x_lo, x_hi) -> "tuple[bool, float]":
+        """Is the mass in the band z∈[z_lo..z_hi], x∈[x_lo..x_hi] an OVERHEAD span — a mass
+        with clear passage under it down to the floor? PER COLUMN: a pole under the bridge is
+        honest occupancy in ITS column and must not wall the span; the span is overhead where
+        MOST occupied columns keep a gap ≥2 voxels with seen-free between their lowest mass
+        cell and the floor. → (is_passage, clear_height_in_field_units). The BEV's 2.5D
+        occlusion-gap guess dissolves into this read — the volume simply KNOWS height."""
+        iy1 = self._floor_iy()
+        iz0 = max(0, int(np.floor((z_lo - self.z0) / self.vox)))
+        iz1 = min(self.nz, int(np.ceil((z_hi - self.z0) / self.vox)) + 1)
+        ix0 = max(0, int(np.floor((x_lo - self.x0) / self.vox)))
+        ix1 = min(self.nx, int(np.ceil((x_hi - self.x0) / self.vox)) + 1)
+        if iz1 <= iz0 or ix1 <= ix0 or iy1 <= 0:
+            return False, 0.0
+        band = self.state[iz0:iz1, :iy1, ix0:ix1]           # (nzb, iy1, nxb)
+        occ_cols = (band == 2).any(axis=1)                  # (nzb, nxb)
+        n_occ, gaps = 0, []
+        for bz, bx in np.argwhere(occ_cols):
+            col = band[bz, :, bx]
+            b = int(np.where(col == 2)[0].max())
+            n_occ += 1
+            if (iy1 - 1 - b) >= 2 and (col[b + 1:] == 1).any():
+                gaps.append(iy1 - 1 - b)
+        if n_occ and gaps and len(gaps) >= 0.5 * n_occ:
+            return True, float(np.median(gaps)) * self.vox
+        return False, 0.0
+
     def describe(self, to_m: float = 0.001) -> str:
         """The volume put into WORDS — the substrate's own modality speaking (a field, not
         objects): per sector of the eye's cone (left / centre / right), the nearest MASS, the
@@ -244,13 +280,9 @@ class VoxelField:
         no object↔voxel machinery. Metric metres — the voxel organ is the one map that has
         them; to_m converts this field's own units (mm for the desk eye, world-u on the car)."""
         # the scan band is the WHOLE column above the floor: the FLOOR is not a «mass» («по
-        # центру масса в 0.2 м» was the road itself) — it is the dominant occupied layer in the
-        # volume's own lower half; no floor found → the upper-0.7 fallback (a wall-facing desk
-        # eye). Starting from the volume's TOP keeps an overhead mass (a bridge) in the scan.
-        occ_y = (self.state == 2).sum(axis=(0, 2))
-        half = self.ny // 2
-        iy1 = (half + int(occ_y[half:].argmax())) if occ_y[half:].max() > 0 \
-            else min(self.ny, int((0.7 * self.y1 - self.y0) / self.vox))
+        # центру масса в 0.2 м» was the road itself). Starting from the volume's TOP keeps an
+        # overhead mass (a bridge) in the scan.
+        iy1 = self._floor_iy()
         if iy1 <= 0:
             return ""
         # the scan lives in the eye's own CONE — and the exact cone already exists BY
@@ -279,26 +311,14 @@ class VoxelField:
                 z_n = (self.z0 + (iz_n + 0.5) * self.vox) * to_m
                 seg = f"масса в {z_n:.1f} м"
                 # CANOPY: a mass with FREE under it down to the floor is an overhead span, not
-                # a wall — the third dimension the BEV projection cannot tell apart (its
-                # occlusion-gap heuristic guesses this from 2.5D). PER COLUMN: a pole standing
-                # under the bridge at the verge is honest occupancy in ITS column and must not
-                # wall the span — the span is overhead where MOST of its columns keep a clear
-                # gap (≥2 voxels with seen-free) between their lowest mass cell and the floor.
+                # a wall (passage_under: per-column, so a pole at the verge stays honest in
+                # ITS column without walling the span)
                 xs_o = np.where(o[iz_n])[0]
-                # int+slice+array indexing puts the ARRAY axis first: rows are x-columns here
-                sub = self.state[iz_n, :iy1, xs_o]            # (len(xs_o), iy1)
-                gaps = []
-                for k in range(sub.shape[0]):
-                    col = sub[k]                              # this x-column top→floor
-                    occ_y = np.where(col == 2)[0]
-                    if not occ_y.size:
-                        continue
-                    b = int(occ_y.max())
-                    if (iy1 - 1 - b) >= 2 and (col[b + 1:] == 1).any():
-                        gaps.append(iy1 - 1 - b)
-                if gaps and len(gaps) >= 0.5 * max(1, sub.shape[0]):
-                    clear = float(np.median(gaps)) * self.vox * to_m
-                    seg = f"навес в {z_n:.1f} м, под ним свободно ~{clear:.1f} м"
+                ok_p, clear_u = self.passage_under(
+                    self.z0 + iz_n * self.vox, self.z0 + (iz_n + 1) * self.vox,
+                    self.x0 + xs_o.min() * self.vox, self.x0 + (xs_o.max() + 1) * self.vox)
+                if ok_p:
+                    seg = f"навес в {z_n:.1f} м, под ним свободно ~{clear_u * to_m:.1f} м"
                 # the shadow: rows past the mass where the sector is mostly unseen — occlusion
                 # falls out of the projection, so «за ней не видно» is the grid's own state
                 mrow = m[iz_n + 1:].sum(axis=1)

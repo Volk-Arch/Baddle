@@ -242,7 +242,8 @@ class AffordanceField:
 
     # ── build ────────────────────────────────────────────────────────────────
     def build(self, depth, movers=(), speed_frac=1.0,
-              semantic=None, nav=0.0, law=("recip", 1.0, 1.0), ego_dx_px=0.0, dt_s=0.18):
+              semantic=None, nav=0.0, law=("recip", 1.0, 1.0), ego_dx_px=0.0, dt_s=0.18,
+              voxel=None):
         """depth: retina-size nearness map. movers: [(col_px, t_own, rad_px, vx_px_s, vt_s)] —
         image-tracked blobs with their OWN nearness and its rate (the projection turns both into
         world velocities; my own approach is subtracted via the declared design pace, so a static
@@ -290,27 +291,31 @@ class AffordanceField:
         dz_med = float(np.median(pos)) if pos.size else 1e-9
         vert = np.zeros(fh, bool)
         vert[:-1] = dzr < 0.05 * dz_med
-        # CANOPY, not wall (Town10 probe 2026-07-09: an overpass spanning the street read as a
-        # full-width wall at z≈0.9u with honest road before AND after — the car parked at a
-        # phantom). The projection is 2.5D, height is gone; the honest tell is the OCCLUSION
-        # GAP: a wall/fence HIDES a stripe of ground behind itself (depth jumps past the band
-        # by ~its height × range), while the road passes UNDER a bridge right at the band's own
-        # depth (z resumes contiguously above it). A stalled run whose far side resumes within
-        # a few cells is overhead — passable, not a wall.
-        r0 = 0
-        while r0 < fh - 1:
-            if not vert[r0]:
-                r0 += 1
-                continue
-            r1 = r0
-            while r1 + 1 < fh - 1 and vert[r1 + 1]:
-                r1 += 1
-            if r0 > 0:
-                nearest_beyond = float(z_g[r0 - 1])          # the row just past the band
-                if nearest_beyond > float(z_g[r1]) and \
-                        (nearest_beyond - float(z_g[r1])) < 3.0 * _CZ:
+        # CANOPY, not wall — the VOLUME's read (Town10 probe 2026-07-09: an overpass spanning
+        # the street read as a full-width wall and the car parked at a phantom). Height is
+        # gone from this 2.5D projection, so the old code GUESSED overhead by the occlusion
+        # gap (the far side resuming contiguously past the band); the voxel volume simply
+        # KNOWS height — a stalled band whose mass hangs with clear passage under it (per
+        # column, so a pole at the verge stays a pole) is overhead. That heuristic dissolved
+        # into voxel.passage_under. No voxel riding along (bare probes, a mono eye) → a
+        # stalled band honestly stays a wall: 2.5D alone cannot tell.
+        if voxel is not None:
+            r0 = 0
+            while r0 < fh - 1:
+                if not vert[r0]:
+                    r0 += 1
+                    continue
+                r1 = r0
+                while r1 + 1 < fh - 1 and vert[r1 + 1]:
+                    r1 += 1
+                z_lo = float(min(z_g[r0], z_g[r1])); z_hi = float(max(z_g[r0], z_g[r1]))
+                try:
+                    ok_p, _ = voxel.passage_under(z_lo - _CZ, z_hi + _CZ, -2.0, 2.0)
+                except Exception:
+                    ok_p = False
+                if ok_p:
                     vert[r0:r1 + 1] = False
-            r0 = r1 + 1
+                r0 = r1 + 1
         # the wall itself = the median-owning pixels of a vertical row; a road visible BESIDE the
         # median-owner must keep filling (per-PIXEL break, not per-row — a building owning a run of
         # row medians otherwise severed the whole row's floor and fogged the open road next to it)
