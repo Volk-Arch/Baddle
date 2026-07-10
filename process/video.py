@@ -1223,8 +1223,11 @@ class VideoStream:
                     if pr > mu + 2.0 * sd and pr > 0.05:
                         self.rt._appraise_and_apply(min(0.8, 0.3 + (pr - mu) / (6.0 * sd)))
                 hist.append(pr)
-            except Exception:
-                pass
+            except Exception as e:
+                # a repeating build exception SILENTLY freezes the held field (the wheel then
+                # steers a fossil — the probe watched six bit-identical samples). Keep the
+                # guard, surface the cause.
+                self._field_err = f"{type(e).__name__}: {e}"
         else:
             self._last_field = None
             self._prev_field_blobs = []

@@ -918,14 +918,18 @@ class SensorsMixin:
         if pub is None or int(pub[0]) == self._lag_seq:
             return
         self._lag_seq = int(pub[0])
-        # identification only while the body ANSWERS the wheel: parked, steering turns nothing
-        # and the scene's own flicker correlates with noise (the CARLA probe watched the mean
-        # walk down on a standing car). Speed sense = the same forward-zoom normalisation the
-        # field's pace and the tunnel use; the seq is consumed either way (a stale drift value
-        # must not re-enter later under a fresh timestamp).
+        # identification only while the body ANSWERS the wheel — and answers in ONE regime:
+        # parked, steering turns nothing (UE4 flicker fed the mean garbage); braking/launching,
+        # the cascade's dynamics differ from cruise and every regime change fired the
+        # body-change reset (city probe 2026-07-10: n stuck at 2-4, resets eating maturation).
+        # CRUISE-GATE: moving AND steady — the reset goes back to meaning «a different body».
+        # Speed sense = the same forward-zoom normalisation the field's pace and tunnel use;
+        # the seq is consumed either way (a stale drift value must not re-enter later).
         _spd = (float(getattr(getattr(self, "_video_stream", None), "_last_speed", 1.0) or 1.0)
                 - 1.0) / 0.04
-        if _spd < 0.1:
+        _steady = abs(_spd - float(getattr(self, "_lag_prev_spd", _spd))) < 0.15
+        self._lag_prev_spd = _spd
+        if _spd < 0.1 or not _steady:
             return
         self._lag_obs.append((t, float(pub[1])))
         if len(self._lag_obs) < 24 or self._lag_seq % 12:    # fit ~ every dozen thick ticks
