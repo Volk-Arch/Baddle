@@ -31,11 +31,6 @@ import numpy as np
 
 from process.affordance_field import BIG, _sweep
 
-DESK = ((-600.0, 600.0), (-450.0, 450.0), (150.0, 1350.0), 25.0)
-#        x right            y DOWN           z forward       voxel edge — mm. The default volume:
-#        the desk in front of the parked camera; 25 mm ≈ a passable hand-gap (~120 mm) spans ~5
-#        cells. The volume is the SENSOR-BODY contract (like the retina size) — a room-scale
-#        scene passes its own bounds/voxel; the field's physics is scale-free.
 HAND_R = 40.0                  # mm — the hand's half-width: ONE body constant, the BEV BODY_HW's
 #                                sibling. Occupied dilates by it (configuration space): a gap
 #                                narrower than the hand is a wall FOR THE HAND, not for the eye.
@@ -44,12 +39,28 @@ _W_UNK = 2.5                   # fog at a cost: the BEV crawl-fog price (reach h
 #                                scale it — an arm explores the unseen at the same care)
 
 
+def auto_volume(depth, f: float, cx: float, cy: float):
+    """The working volume is the EYE'S OWN CONE cut at the scene's depth tail — nothing to pick
+    (the desk/room preset radio died here). x/y bounds are the frustum at z1 (honestly asymmetric:
+    the calibration's principal point sits well off-centre), z1 = the scene's own p97 depth, and
+    the voxel edge scales with it — so the GRID is ~the same ~63×35×60 whatever the scene, only
+    its metric changes. A hand (2·HAND_R) spans ≥3 voxels even at the far clamp."""
+    d = np.asarray(depth, dtype=float)
+    ok = np.isfinite(d)
+    z1 = float(np.clip(np.percentile(d[ok], 97) * 1.15, 800.0, 4000.0)) if ok.any() else 2000.0
+    H, W = d.shape
+    vox = float(np.clip(z1 / 64.0, 20.0, 50.0))
+    return (((0 - cx) * z1 / f, (W - cx) * z1 / f),
+            ((0 - cy) * z1 / f, (H - cy) * z1 / f),
+            (150.0, z1), vox)
+
+
 class VoxelField:
     """The held voxel picture + the reach eikonal. `ingest()` per rectified frame (observation
     overwrites, holes leave the held state alone), `solve(goal)` relaxes τ from the goal,
     `reach(start)` reads τ + the streamline. All coordinates in camera-frame mm."""
 
-    def __init__(self, volume=DESK):
+    def __init__(self, volume):
         (self.x0, self.x1), (self.y0, self.y1), (self.z0, self.z1), self.vox = volume
         self.nx = int((self.x1 - self.x0) / self.vox)
         self.ny = int((self.y1 - self.y0) / self.vox)
@@ -245,6 +256,14 @@ class VoxelField:
             i = self._idx(p)
             if i is not None and self._m is not None:
                 worst = max(worst, float(self._m[i]))
+        # SMOOTH the descent (the 2-D field's own move, one floor up): the Manhattan metric's
+        # saddle hops and voxel steps herringbone the raw line — «очень изогнуты на концах»
+        # (Igor). A centred running mean (shrinking window at the ends, so the endpoints hold)
+        # keeps the path local — a global polyfit here could visually cut through a wall.
+        # worst was read on the RAW path — the honest medium, not the cosmetic line.
+        if len(path) >= 5:
+            P = np.asarray(path)
+            path = [P[max(0, i - 2):i + 3].mean(axis=0) for i in range(len(P))]
         return {"tau": (float(tau) if tau < BIG / 2 else None),
                 "flow": (float(np.clip(straight / max(tau, 1e-9), 0.0, 1.0))
                          if tau < BIG / 2 else 0.0),
@@ -280,22 +299,17 @@ def dense_depth(left, right, Q):
     return depth, f, cx, cy, B
 
 
-ROOM = ((-1600.0, 1600.0), (-900.0, 800.0), (150.0, 3200.0), 50.0)
-#        a room-scale preset: the same field, coarser voxel (the reach question is then
-#        «пронести руку/предмет», not thread a finger)
-
-
 class VoxelRun:
     """The voxel organ's live host — camera → dense depth → the held field, one small thread the
-    UI polls (the sim-drive shape: one-shot JPEGs + state JSON; no MJPEG worker starvation). A
-    click on the left eye becomes the GOAL (pixel ray × its own observed depth), the reach runs
+    UI polls (the sim-drive shape: one-shot JPEGs + state JSON; no MJPEG worker starvation). The
+    volume comes from the FIRST frame (auto_volume — the eye's cone on the scene's depth tail);
+    a click on the left eye becomes the GOAL (pixel ray × its own observed depth), the reach runs
     in the loop. Also owns the RECALIBRATION arc: release the eye, run the board dance
     (scripts/stereo_calib: grab pairs → SB-corner fit), the refit lands in
     process/stereo_calib.npz, the eye reopens on it."""
 
-    def __init__(self, volume: str = "room"):
-        self.vf = VoxelField(ROOM if volume == "room" else DESK)
-        self.volume = volume
+    def __init__(self):
+        self.vf = None                   # born from the first frame's own scene
         self.running = False
         self.frames = 0
         self.valid = 0.0                 # share of pixels with disparity — focus feedback #1
@@ -325,13 +339,6 @@ class VoxelRun:
         self.running = False
         return self
 
-    def set_volume(self, volume: str):
-        """Desk/room swap — a fresh field (the held picture is scale-bound)."""
-        self.volume = volume
-        self.vf = VoxelField(ROOM if volume == "room" else DESK)
-        self.goal = None
-        self.res = None
-
     def set_goal(self, fx: float, fy: float):
         """A click on the live left frame, in [0..1] fractions — resolved in the loop against
         the frame's own depth (the pixel ray needs its z)."""
@@ -350,12 +357,17 @@ class VoxelRun:
                 self.error = "нет калибровки — запусти её кнопкой"
                 return
             last_draw = 0.0
+            fresh = True
             while self.running:
                 L, R = cam.read_rectified()
                 if L is None:
                     time.sleep(0.1)
                     continue
                 depth, f, cx, cy, B = dense_depth(L, R, cam.Q)
+                if fresh:                    # each start looks at the scene anew: the volume is
+                    fresh = False            # the first frame's own cone×depth-tail
+                    self.vf = VoxelField(auto_volume(depth, f, cx, cy))
+                    self.goal, self.res = None, None
                 self.shares = self.vf.ingest(depth, f, cx, cy, B)
                 self.frames += 1
                 ok = np.isfinite(depth)
@@ -393,10 +405,14 @@ class VoxelRun:
             self.res = {"tau": None, "note": "не вижу глубины под кликом"}
             return
         gx, gy = (u - cx) * z / f, (v - cy) * z / f
-        # aim a hand-width SHORT of the surface along the ray — the surface voxel itself is
-        # occupied, τ there is priced as wall; the reachable air just before it is the goal
+        # aim SHORT of the surface along the ray — the surface voxel is occupied and the hand's
+        # dilation claims its neighbours, so the retreat must clear BOTH: a hand-width in mm or
+        # the grid's own (dilation+1.5) voxels, whichever is larger (a coarse 50 mm grid put the
+        # 80 mm retreat inside the config-space wall and every click read «сквозь стену»)
         vf = self.vf
-        p = np.array([gx, gy, z]) * max(0.0, (z - 2.0 * HAND_R) / max(z, 1e-6))
+        it = int(np.ceil(HAND_R / vf.vox))
+        retreat = max(2.0 * HAND_R, (it + 1.5) * vf.vox)
+        p = np.array([gx, gy, z]) * max(0.0, (z - retreat) / max(z, 1e-6))
         # a click through a doorway aims BEYOND the field — pull the goal back along its own
         # ray to where the volume ends (the reach answers as far as the field reaches)
         k = min(1.0,
@@ -513,7 +529,7 @@ class VoxelRun:
             self._calib["lines"].append("✓ калибровка вшита — открываю глаз")
             self._calib["running"] = False
             self._prev = None
-            self.vf = VoxelField(ROOM if self.volume == "room" else DESK)
+            self.vf = None                       # the reopened eye re-measures its volume
             if was:
                 self.start()
 
@@ -522,7 +538,10 @@ class VoxelRun:
 
     def state(self) -> dict:
         r = self.res or {}
-        return {"running": self.running, "frames": self.frames, "volume": self.volume,
+        vf = self.vf
+        vol = (f"{vf.nx}×{vf.ny}×{vf.nz} @ {vf.vox:.0f}мм, z до {vf.z1 / 1000:.1f}м"
+               if vf is not None else None)
+        return {"running": self.running, "frames": self.frames, "volume": vol,
                 "valid": round(self.valid, 3),
                 "noise_mm": (round(self.noise_mm, 1) if self.noise_mm is not None else None),
                 "shares": {k: round(v, 3) for k, v in self.shares.items()},
@@ -535,11 +554,11 @@ class VoxelRun:
                 "error": self.error}
 
 
-def _demo(n: int = 8, goal=None, volume=DESK):
+def _demo(n: int = 8, goal=None):
     """Live: build the scene's voxel picture from the parked camera, optionally solve a reach.
-    Run: .venv/Scripts/python.exe -m process.voxel_field [room] [gx gy gz]"""
+    Run: .venv/Scripts/python.exe -m process.voxel_field [gx gy gz]"""
     from process.stereo_camera import StereoCamera
-    vf = VoxelField(volume)
+    vf = None
     with StereoCamera() as cam:
         if cam.Q is None:
             print("no calibration — run scripts/stereo_calib")
@@ -549,9 +568,12 @@ def _demo(n: int = 8, goal=None, volume=DESK):
             if L is None:
                 continue
             depth, f, cx, cy, B = dense_depth(L, R, cam.Q)
+            if vf is None:
+                vf = VoxelField(auto_volume(depth, f, cx, cy))
+                print(f"volume: {vf.nx}×{vf.ny}×{vf.nz} @ {vf.vox:.0f}mm, z to {vf.z1:.0f}")
             sh = vf.ingest(depth, f, cx, cy, B)
             print(f"frame {i}: free {sh['free']:.2f}  occ {sh['occ']:.3f}  unknown {sh['unknown']:.2f}")
-    if goal is not None:
+    if vf is not None and goal is not None:
         import time
         t0 = time.time()
         vf.solve(goal)
@@ -563,9 +585,5 @@ def _demo(n: int = 8, goal=None, volume=DESK):
 
 if __name__ == "__main__":
     import sys
-    args = sys.argv[1:]
-    vol = ROOM if args and args[0] == "room" else DESK
-    if args and args[0] == "room":
-        args = args[1:]
-    g = tuple(float(v) for v in args[:3]) if len(args) >= 3 else None
-    _demo(goal=g, volume=vol)
+    g = tuple(float(v) for v in sys.argv[1:4]) if len(sys.argv) >= 4 else None
+    _demo(goal=g)

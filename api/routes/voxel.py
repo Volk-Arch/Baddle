@@ -1,9 +1,10 @@
 """voxel routes — the manipulation-scale depth organ's live viewer + recalibration button.
 The host is process/voxel_field.VoxelRun (camera → SGBM depth → held voxels → reach); these
-routes are the sim-drive shape: one-shot JPEGs the <img> chain polls + a state JSON."""
+routes are the sim-drive shape: one-shot JPEGs the <img> chain polls + a state JSON. The panel
+lives inside the main UI's «Действия» tab (static/voxel.js)."""
 from __future__ import annotations
 
-from flask import Blueprint, Response, jsonify, render_template, request
+from flask import Blueprint, Response, jsonify, request
 
 from .._core import get_runtime
 
@@ -19,20 +20,12 @@ def _run(create: bool = False):
     return run
 
 
-@bp.route("/voxel")
-def voxel_page():
-    return render_template("voxel.html")
-
-
 @bp.route("/api/voxel/start", methods=["POST"])
 def api_voxel_start():
-    """Open the stereo eye and run the voxel loop. Body: {volume: "room"|"desk"}. NOTE: the
-    physical camera is exclusive — stop other consumers of the same device first."""
-    data = request.get_json(silent=True) or {}
+    """Open the stereo eye and run the voxel loop. The working volume measures itself from the
+    first frame (the eye's cone × the scene's depth tail). NOTE: the physical camera is
+    exclusive — stop other consumers of the same device first."""
     run = _run(create=True)
-    vol = data.get("volume")
-    if vol in ("room", "desk") and vol != run.volume:
-        run.set_volume(vol)
     run.start()
     return jsonify({"ok": True, **run.state()})
 
@@ -61,18 +54,6 @@ def api_voxel_goal():
         return jsonify({"ok": False, "reason": "not_running"}), 400
     run.set_goal(float(data.get("fx", 0.5)), float(data.get("fy", 0.5)))
     return jsonify({"ok": True})
-
-
-@bp.route("/api/voxel/volume", methods=["POST"])
-def api_voxel_volume():
-    """Swap the working volume (desk ↔ room) — a fresh held picture at the right voxel scale."""
-    data = request.get_json(silent=True) or {}
-    run = _run(create=True)
-    vol = str(data.get("volume", "room"))
-    if vol not in ("room", "desk"):
-        return jsonify({"ok": False, "reason": "volume?"}), 400
-    run.set_volume(vol)
-    return jsonify({"ok": True, **run.state()})
 
 
 @bp.route("/api/voxel/calibrate", methods=["POST"])
