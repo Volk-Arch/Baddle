@@ -47,6 +47,7 @@
       $('vox-toggle').textContent = running ? 'выключить глаз' : 'включить глаз';
       $('vox-status').textContent = s.error ? ('⚠ ' + s.error)
         : running ? `${s.volume || ''} · кадр ${s.frames}` : 'выключен';
+      $('vox-scene').textContent = (running && s.scene) ? s.scene : '';
       $('vox-focus').innerHTML = (s.valid === undefined || !running) ? '' :
         `валидная глубина <b>${Math.round((s.valid || 0) * 100)}%</b> · шум <b>${s.noise_mm == null ? '—' : s.noise_mm + ' мм'}</b>`;
       const r = s.reach;

@@ -1333,6 +1333,17 @@ class LLMGateway:
                 _seen = "; ".join(_items + _rels[:3])
                 if _seen:
                     vision_context = f"\n[вижу сейчас: {_seen}]" if lang == "ru" else f"\n[seeing now: {_seen}]"
+            # THE VOLUME SPEAKS — the voxel organ's live geometry, no names (the named facets
+            # above sit beside it; S2 glues «слева серый гладкий» to «слева масса в 0.9 м»
+            # itself — no object↔voxel machinery). Occlusion is the grid's own state, so «за
+            # ней не видно до…» answers «что за чем стоит» honestly. Ephemeral like the rest:
+            # only while the stereo eye actually runs.
+            _vr = getattr(runtime, "_voxel_run", None) if runtime is not None else None
+            if _vr is not None and _vr.running and _vr.vf is not None and _vr.frames > 3:
+                _vol = _vr.vf.describe()
+                if _vol:
+                    vision_context += (f"\n[объём (стерео-глаз): {_vol}]" if lang == "ru"
+                                       else f"\n[volume (stereo eye): {_vol}]")
         except Exception:
             vision_context = ""
         if suppress_state_prefix:

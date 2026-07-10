@@ -199,6 +199,46 @@ class VoxelField:
         gz = float((c[1, :, :] - c[0, :, :]) .ravel() @ (wy * wx.T).ravel()) / self.vox
         return np.array([gx, gy, gz])
 
+    def describe(self) -> str:
+        """The volume put into WORDS — the substrate's own modality speaking (a field, not
+        objects): per sector of the eye's cone (left / centre / right), the nearest MASS, the
+        occlusion SHADOW behind it («за ней не видно до…»), and how deep the free space runs.
+        No names here on purpose: the percept block carries this next to the named facets
+        (describe_scene) and S2 glues «слева серый гладкий» to «слева масса в 0.9 м» itself —
+        no object↔voxel machinery. Metric metres — the voxel organ is the one map that has them."""
+        iy0 = max(0, int((0 - self.y0) / self.vox))
+        iy1 = min(self.ny, int((0.7 * self.y1 - self.y0) / self.vox))
+        if iy1 <= iy0:
+            return ""
+        band = self.state[:, iy0:iy1, :]
+        occ = (band == 2).any(axis=1)                      # (nz, nx)
+        free = (band == 1).any(axis=1)
+        unk = ~occ & ~free
+        n3 = max(1, self.nx // 3)
+        parts = []
+        for name, sl in (("слева", slice(0, n3)), ("по центру", slice(n3, 2 * n3)),
+                         ("справа", slice(2 * n3, self.nx))):
+            o, fr, un = occ[:, sl], free[:, sl], unk[:, sl]
+            zs = np.where(o.any(axis=1))[0]
+            if zs.size:
+                iz_n = int(zs.min())
+                z_n = (self.z0 + (iz_n + 0.5) * self.vox) / 1000.0
+                seg = f"масса в {z_n:.1f} м"
+                # the shadow: rows past the mass where the sector is mostly unseen — occlusion
+                # falls out of the projection, so «за ней не видно» is the grid's own state
+                sh = np.where(un[iz_n + 1:].mean(axis=1) > 0.6)[0]
+                if sh.size:
+                    z_sh = (self.z0 + (iz_n + 1 + int(sh.max()) + 0.5) * self.vox) / 1000.0
+                    if z_sh - z_n > 0.15:
+                        seg += f", за ней не видно до {z_sh:.1f} м"
+                parts.append(f"{name} {seg}")
+            elif fr.any():
+                z_f = (self.z0 + (int(np.where(fr.any(axis=1))[0].max()) + 0.5) * self.vox) / 1000.0
+                parts.append(f"{name} свободно до {z_f:.1f} м")
+            else:
+                parts.append(f"{name} не видно")
+        return "; ".join(parts)
+
     def reach(self, start_mm, max_steps: int = 900) -> dict:
         """The reach answer from a hand-entry point: τ (mm of equivalent free path), flow vs the
         straight free line, the streamline [(x,y,z) mm], and the WORST medium along it — worst <
@@ -556,6 +596,7 @@ class VoxelRun:
         vol = (f"{vf.nx}×{vf.ny}×{vf.nz} @ {vf.vox:.0f}мм, z до {vf.z1 / 1000:.1f}м"
                if vf is not None else None)
         return {"running": self.running, "frames": self.frames, "volume": vol,
+                "scene": (self.vf.describe() if (self.running and self.vf is not None) else None),
                 "valid": round(self.valid, 3),
                 "noise_mm": (round(self.noise_mm, 1) if self.noise_mm is not None else None),
                 "shares": {k: round(v, 3) for k, v in self.shares.items()},
