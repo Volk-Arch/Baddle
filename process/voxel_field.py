@@ -281,8 +281,258 @@ def dense_depth(left, right, Q):
 
 
 ROOM = ((-1600.0, 1600.0), (-900.0, 800.0), (150.0, 3200.0), 50.0)
-#        a room-scale preset for the demo: the same field, coarser voxel (the reach question is
-#        then «пронести руку/предмет», not thread a finger)
+#        a room-scale preset: the same field, coarser voxel (the reach question is then
+#        «пронести руку/предмет», not thread a finger)
+
+
+class VoxelRun:
+    """The voxel organ's live host — camera → dense depth → the held field, one small thread the
+    UI polls (the sim-drive shape: one-shot JPEGs + state JSON; no MJPEG worker starvation). A
+    click on the left eye becomes the GOAL (pixel ray × its own observed depth), the reach runs
+    in the loop. Also owns the RECALIBRATION arc: release the eye, run the board dance
+    (scripts/stereo_calib: grab pairs → SB-corner fit), the refit lands in
+    process/stereo_calib.npz, the eye reopens on it."""
+
+    def __init__(self, volume: str = "room"):
+        self.vf = VoxelField(ROOM if volume == "room" else DESK)
+        self.volume = volume
+        self.running = False
+        self.frames = 0
+        self.valid = 0.0                 # share of pixels with disparity — focus feedback #1
+        self.noise_mm = None             # median |Δz| frame-to-frame — focus feedback #2
+        self.shares = {}
+        self.goal = None
+        self.res = None                  # last reach readout
+        self._pending = None             # (fx, fy) click in frame fractions, waiting for the loop
+        self._jpg = {}
+        self._calib = {"running": False, "lines": []}
+        self._prev = None
+        self.error = None
+        self._th = None
+
+    # ── lifecycle ────────────────────────────────────────────────────────────
+    def start(self):
+        import threading
+        if self.running:
+            return self
+        self.running = True
+        self.error = None
+        self._th = threading.Thread(target=self._loop, daemon=True, name="voxel-run")
+        self._th.start()
+        return self
+
+    def stop(self):
+        self.running = False
+        return self
+
+    def set_volume(self, volume: str):
+        """Desk/room swap — a fresh field (the held picture is scale-bound)."""
+        self.volume = volume
+        self.vf = VoxelField(ROOM if volume == "room" else DESK)
+        self.goal = None
+        self.res = None
+
+    def set_goal(self, fx: float, fy: float):
+        """A click on the live left frame, in [0..1] fractions — resolved in the loop against
+        the frame's own depth (the pixel ray needs its z)."""
+        self._pending = (float(fx), float(fy))
+
+    def _loop(self):
+        import time
+        from process.stereo_camera import StereoCamera
+        try:
+            cam = StereoCamera()
+        except Exception as e:
+            self.error, self.running = f"камера: {e}", False
+            return
+        try:
+            if cam.Q is None:
+                self.error = "нет калибровки — запусти её кнопкой"
+                return
+            last_draw = 0.0
+            while self.running:
+                L, R = cam.read_rectified()
+                if L is None:
+                    time.sleep(0.1)
+                    continue
+                depth, f, cx, cy, B = dense_depth(L, R, cam.Q)
+                self.shares = self.vf.ingest(depth, f, cx, cy, B)
+                self.frames += 1
+                ok = np.isfinite(depth)
+                self.valid = float(ok.mean())
+                if self._prev is not None and self._prev.shape == depth.shape:
+                    both = ok & np.isfinite(self._prev)
+                    if both.any():
+                        self.noise_mm = float(np.median(np.abs(depth[both] - self._prev[both])))
+                self._prev = depth
+                if self._pending is not None:
+                    (fx, fy), self._pending = self._pending, None
+                    self._resolve_goal(depth, f, cx, cy, fx, fy)
+                now = time.time()
+                if now - last_draw > 0.2:
+                    last_draw = now
+                    self._render(L, depth, f, cx, cy)
+                time.sleep(0.05)
+        finally:
+            cam.release()
+
+    # ── the click → goal → reach ─────────────────────────────────────────────
+    def _resolve_goal(self, depth, f, cx, cy, fx, fy):
+        """Pixel fractions → the observed point on that ray (median depth in a growing window —
+        a hole under the finger borrows its ring), then solve + reach."""
+        H, W = depth.shape
+        u, v = int(fx * (W - 1)), int(fy * (H - 1))
+        z = None
+        for r in (2, 5, 10, 20):
+            win = depth[max(0, v - r):v + r + 1, max(0, u - r):u + r + 1]
+            good = win[np.isfinite(win)]
+            if good.size >= 3:
+                z = float(np.median(good))
+                break
+        if z is None:
+            self.res = {"tau": None, "note": "не вижу глубины под кликом"}
+            return
+        gx, gy = (u - cx) * z / f, (v - cy) * z / f
+        # aim a hand-width SHORT of the surface along the ray — the surface voxel itself is
+        # occupied, τ there is priced as wall; the reachable air just before it is the goal
+        vf = self.vf
+        p = np.array([gx, gy, z]) * max(0.0, (z - 2.0 * HAND_R) / max(z, 1e-6))
+        # a click through a doorway aims BEYOND the field — pull the goal back along its own
+        # ray to where the volume ends (the reach answers as far as the field reaches)
+        k = min(1.0,
+                (vf.x1 - vf.vox) / p[0] if p[0] > vf.x1 - vf.vox else 1.0,
+                (vf.x0 + vf.vox) / p[0] if p[0] < vf.x0 + vf.vox else 1.0,
+                (vf.y1 - vf.vox) / p[1] if p[1] > vf.y1 - vf.vox else 1.0,
+                (vf.y0 + vf.vox) / p[1] if p[1] < vf.y0 + vf.vox else 1.0,
+                (vf.z1 - vf.vox) / p[2] if p[2] > vf.z1 - vf.vox else 1.0)
+        p = p * max(0.0, k)
+        p[2] = max(p[2], vf.z0 + vf.vox)
+        self.goal = tuple(float(x) for x in p)
+        if vf.solve(self.goal) is None:
+            self.res = {"tau": None, "note": "цель вне поля"}
+            return
+        start = (0.0, 0.5 * vf.y1, vf.z0 + 150.0)
+        self.res = vf.reach(start)
+
+    # ── renders (loop-side, time-gated; requests take ready bytes) ──────────
+    @staticmethod
+    def _jpeg(bgr, q=80):
+        import cv2
+        ok, buf = cv2.imencode(".jpg", bgr, [int(cv2.IMWRITE_JPEG_QUALITY), q])
+        return buf.tobytes() if ok else None
+
+    def _render(self, L, depth, f, cx, cy):
+        import cv2
+        vf = self.vf
+        H, W = depth.shape
+        # left eye (half-res) + the goal + the path projected back onto the pixels
+        left = cv2.cvtColor(cv2.resize(L, (W, H)), cv2.COLOR_GRAY2BGR)
+        if self.res and self.res.get("path"):
+            pts = []
+            for (px, py, pz) in self.res["path"]:
+                if pz > 1e-6:
+                    pts.append((int(f * px / pz + cx), int(f * py / pz + cy)))
+            for a, b in zip(pts[:-1], pts[1:]):
+                cv2.line(left, a, b, (80, 220, 80), 2, cv2.LINE_AA)
+        if self.goal is not None:
+            gu = int(f * self.goal[0] / self.goal[2] + cx)
+            gv = int(f * self.goal[1] / self.goal[2] + cy)
+            cv2.drawMarker(left, (gu, gv), (60, 220, 255), cv2.MARKER_STAR, 22, 2)
+        self._jpg["frame"] = self._jpeg(left)
+        # depth colormap — the focus-turning viewer (near warm, holes dark)
+        d8 = np.zeros((H, W), np.uint8)
+        okm = np.isfinite(depth)
+        if okm.any():
+            lo, hi = np.percentile(depth[okm], [2, 98])
+            d8[okm] = np.clip(255 * (1.0 - (depth[okm] - lo) / max(1e-6, hi - lo)),
+                              0, 255).astype(np.uint8)
+        dep = cv2.applyColorMap(d8, cv2.COLORMAP_TURBO)
+        dep[~okm] = (25, 25, 25)
+        self._jpg["depth"] = self._jpeg(dep)
+        # top-down field over the object-height band, far at top
+        iy0 = int((0 - vf.y0) / vf.vox)
+        iy1 = min(vf.ny, int((0.7 * vf.y1 - vf.y0) / vf.vox))
+        band = vf.state[:, iy0:iy1, :]
+        st = np.zeros((vf.nz, vf.nx), np.uint8)
+        st[(band == 1).any(axis=1)] = 1
+        st[(band == 2).any(axis=1)] = 2
+        sc = max(4, 320 // vf.nx)
+        img = np.zeros((vf.nz * sc, vf.nx * sc, 3), np.uint8)
+        for s, c in ((0, (55, 55, 55)), (1, (230, 230, 230)), (2, (45, 45, 210))):
+            img[np.kron(st[::-1] == s, np.ones((sc, sc), bool))] = c
+        if self.res and self.res.get("path"):
+            for (px, py, pz) in self.res["path"]:
+                cxp = int((px - vf.x0) / vf.vox * sc)
+                czp = int((vf.nz - (pz - vf.z0) / vf.vox) * sc)
+                cv2.circle(img, (cxp, czp), max(1, sc // 3), (70, 210, 70), -1)
+        if self.goal is not None:
+            gxp = int((self.goal[0] - vf.x0) / vf.vox * sc)
+            gzp = int((vf.nz - (self.goal[2] - vf.z0) / vf.vox) * sc)
+            cv2.drawMarker(img, (gxp, gzp), (60, 220, 255), cv2.MARKER_STAR, 3 * sc, 2)
+        self._jpg["field"] = self._jpeg(img)
+
+    def jpeg(self, kind: str):
+        return self._jpg.get(kind)
+
+    # ── recalibration (camera moved / focus turned) ─────────────────────────
+    def calibrate(self):
+        """The full board dance, backgrounded: release the eye → clear old pairs → calib_auto
+        (grab ~20 board poses, Igor moves the board) → calib_run (SB corners, FIX_INTRINSIC,
+        writes process/stereo_calib.npz) → the eye reopens on the fresh fit. Progress lines
+        land in state()['calib']."""
+        import glob
+        import os
+        import subprocess
+        import sys
+        import threading
+        if self._calib["running"]:
+            return False
+        was = self.running
+        self.stop()
+        self._calib = {"running": True, "lines": ["останавливаю глаз…"]}
+
+        def _dance():
+            root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            calib_dir = os.path.join(root, "scripts", "stereo_calib")
+            for p in glob.glob(os.path.join(calib_dir, "calib", "pair_*.png")):
+                os.remove(p)                       # a NEW fit — old poses are the old focus
+            if self._th is not None:
+                self._th.join(timeout=5.0)         # the camera must be free for the grabber
+            env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
+            for script in ("calib_auto.py", "calib_run.py"):
+                self._calib["lines"].append(f"── {script}")
+                pr = subprocess.Popen([sys.executable, os.path.join(calib_dir, script)],
+                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                      text=True, encoding="utf-8", errors="replace", env=env)
+                for line in pr.stdout:
+                    self._calib["lines"] = (self._calib["lines"] + [line.rstrip()])[-14:]
+                if pr.wait() != 0:
+                    self._calib["lines"].append(f"✗ {script} упал")
+                    self._calib["running"] = False
+                    return
+            self._calib["lines"].append("✓ калибровка вшита — открываю глаз")
+            self._calib["running"] = False
+            self._prev = None
+            self.vf = VoxelField(ROOM if self.volume == "room" else DESK)
+            if was:
+                self.start()
+
+        threading.Thread(target=_dance, daemon=True, name="voxel-calib").start()
+        return True
+
+    def state(self) -> dict:
+        r = self.res or {}
+        return {"running": self.running, "frames": self.frames, "volume": self.volume,
+                "valid": round(self.valid, 3),
+                "noise_mm": (round(self.noise_mm, 1) if self.noise_mm is not None else None),
+                "shares": {k: round(v, 3) for k, v in self.shares.items()},
+                "goal": (tuple(round(v) for v in self.goal) if self.goal else None),
+                "reach": {"tau": (round(r["tau"]) if r.get("tau") is not None else None),
+                          "flow": round(r.get("flow", 0.0), 2),
+                          "worst": r.get("worst"), "note": r.get("note")} if r else None,
+                "calib": {"running": self._calib["running"],
+                          "lines": self._calib["lines"][-10:]},
+                "error": self.error}
 
 
 def _demo(n: int = 8, goal=None, volume=DESK):

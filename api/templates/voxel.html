@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Baddle — воксельное поле</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: 'Inter', -apple-system, 'Segoe UI', sans-serif; background: #0a0a0f;
+         color: #e4e4e7; margin: 0; padding: 14px 18px; font-size: 13px; }
+  h1 { font-size: 15px; font-weight: 600; margin: 0 0 10px; color: #a1a1aa; }
+  h1 b { color: #818cf8; }
+  .row { display: flex; gap: 14px; flex-wrap: wrap; align-items: flex-start; }
+  .card { background: #18181b; border: 1px solid #27272a; border-radius: 10px; padding: 10px; }
+  .card h2 { font-size: 11px; font-weight: 500; color: #71717a; margin: 0 0 8px;
+             text-transform: uppercase; letter-spacing: .06em; }
+  img.view { display: block; border-radius: 6px; background: #111; max-width: 640px; }
+  #frame { cursor: crosshair; }
+  #field { max-width: 340px; }
+  button { background: #1f1f24; color: #e4e4e7; border: 1px solid #3f3f46; border-radius: 7px;
+           padding: 6px 14px; font-size: 12px; cursor: pointer; }
+  button:hover { border-color: #818cf8; }
+  button.warn { border-color: #7c2d12; color: #fbbf24; }
+  label { color: #a1a1aa; margin-right: 8px; }
+  .stats { font-family: 'JetBrains Mono', Consolas, monospace; font-size: 12px; line-height: 1.7;
+           color: #a1a1aa; white-space: pre; }
+  .stats b { color: #e4e4e7; }
+  .ok { color: #34d399; } .bad { color: #f87171; } .fog { color: #fbbf24; }
+  #caliblog { font-family: 'JetBrains Mono', Consolas, monospace; font-size: 11px; color: #71717a;
+              white-space: pre-wrap; max-width: 640px; margin-top: 6px; min-height: 0; }
+  .hint { color: #52525b; font-size: 11px; margin-top: 6px; }
+</style>
+</head>
+<body>
+<h1><b>воксельное поле</b> — глубина стола/комнаты · клик по кадру = точка досягания</h1>
+
+<div class="row" style="margin-bottom: 12px; align-items: center;">
+  <button id="btn-start">старт</button>
+  <button id="btn-stop">стоп</button>
+  <span>
+    <label><input type="radio" name="vol" value="room" checked> комната</label>
+    <label><input type="radio" name="vol" value="desk"> стол</label>
+  </span>
+  <button id="btn-calib" class="warn" title="доска 9×6 в обе камеры, ~20 поз — двигай её между щелчками">
+    перекалибровать (доска)
+  </button>
+  <span id="status" class="stats"></span>
+</div>
+
+<div class="row">
+  <div class="card">
+    <h2>левый глаз — кликни цель</h2>
+    <img id="frame" class="view" alt="">
+    <div class="hint">путь руки рисуется прямо на кадре; звезда — цель</div>
+  </div>
+  <div class="card">
+    <h2>глубина — крути фокус до минимального шума</h2>
+    <img id="depth" class="view" alt="">
+    <div class="stats" id="focus"></div>
+  </div>
+  <div class="card">
+    <h2>поле сверху</h2>
+    <img id="field" class="view" alt="">
+    <div class="stats" id="reach"></div>
+  </div>
+</div>
+<div id="caliblog"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+let running = false;
+
+function poll(imgId, url) {
+  const img = $(imgId);
+  const tick = () => {
+    if (!running) { setTimeout(tick, 800); return; }
+    const next = new Image();
+    next.onload = () => { img.src = next.src; setTimeout(tick, 220); };
+    next.onerror = () => setTimeout(tick, 600);
+    next.src = url + '?t=' + Date.now();
+  };
+  tick();
+}
+poll('frame', '/api/voxel/frame.jpg');
+poll('depth', '/api/voxel/depth.jpg');
+poll('field', '/api/voxel/field.jpg');
+
+async function post(url, body) {
+  const r = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'},
+                              body: JSON.stringify(body || {})});
+  return r.json();
+}
+
+$('btn-start').onclick = () =>
+  post('/api/voxel/start', {volume: document.querySelector('input[name=vol]:checked').value});
+$('btn-stop').onclick = () => post('/api/voxel/stop');
+document.querySelectorAll('input[name=vol]').forEach(r =>
+  r.onchange = () => post('/api/voxel/volume', {volume: r.value}));
+$('btn-calib').onclick = () => {
+  if (confirm('Перекалибровка: держи шахматную доску 9×6 перед камерой и двигай её между щелчками (~20 поз, около минуты). Начать?'))
+    post('/api/voxel/calibrate');
+};
+
+$('frame').onclick = e => {
+  const r = e.target.getBoundingClientRect();
+  post('/api/voxel/goal', {fx: (e.clientX - r.left) / r.width,
+                           fy: (e.clientY - r.top) / r.height});
+};
+
+async function stat() {
+  try {
+    const s = await (await fetch('/api/voxel/state')).json();
+    running = !!s.running;
+    $('status').textContent = s.error ? ('⚠ ' + s.error)
+      : (s.running ? `живёт · кадр ${s.frames}` : 'остановлено');
+    if (s.valid !== undefined)
+      $('focus').innerHTML =
+        `валидная глубина: <b>${Math.round((s.valid || 0) * 100)}%</b>\n` +
+        `шум кадр-к-кадру: <b>${s.noise_mm == null ? '—' : s.noise_mm + ' мм'}</b>`;
+    const r = s.reach;
+    if (r) {
+      const verdict = r.note ? `<span class="bad">${r.note}</span>`
+        : r.tau == null ? '<span class="bad">из старта не достаётся</span>'
+        : (r.worst >= 300 ? '<span class="bad">только сквозь стену — прохода нет</span>'
+           : (r.worst > 1.5 ? '<span class="fog">путь есть — частью сквозь невидимое</span>'
+                            : '<span class="ok">путь чистый — щель есть</span>'));
+      $('reach').innerHTML = (r.note || r.tau == null) ? verdict :
+        `τ = <b>${r.tau}</b> мм экв. пути · flow <b>${r.flow}</b>\n${verdict}`;
+    } else $('reach').textContent = 'цель не задана';
+    const c = s.calib || {};
+    $('caliblog').textContent = (c.running || (c.lines || []).length)
+      ? (c.lines || []).join('\n') : '';
+  } catch (e) { $('status').textContent = '…'; }
+  setTimeout(stat, 900);
+}
+stat();
+</script>
+</body>
+</html>

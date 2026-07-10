@@ -70,11 +70,11 @@ def ws_audio(ws):
 # only need get_runtime (от _core), so there is no import cycle.
 from .routes import (  # noqa: E402
     chat, config, think, wave, sensors, memory, persist,
-    goals, tasks, history, planning, insights, tools,
+    goals, tasks, history, planning, insights, tools, voxel,
 )
 
 for _bp_mod in (chat, config, think, wave, sensors, memory, persist,
-                goals, tasks, history, planning, insights, tools):
+                goals, tasks, history, planning, insights, tools, voxel):
     app.register_blueprint(_bp_mod.bp)
 
 
