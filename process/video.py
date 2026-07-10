@@ -1204,8 +1204,9 @@ class VideoStream:
                             ((-_XMv, _XMv), (-0.9, 0.45), (0.125, _ZMv), 0.125))
                     h_d, w_d = np.asarray(depth_now).shape
                     v_design = float(law[2]) if len(law) > 2 else 1.0
-                    vd.warp(spd * v_design * float(rel_thick) * 0.18,
-                            2.0 * float(dx) / max(w_d, 1))   # yaw = dx/f, f = W/2 (fov-90 pinhole)
+                    self._vox_warp = (spd * v_design * float(rel_thick) * 0.18,
+                                      2.0 * float(dx) / max(w_d, 1))  # yaw = dx/f (fov-90 pinhole)
+                    vd.warp(*self._vox_warp)
                     t_map = np.clip(np.asarray(depth_now, float)
                                     / (float(np.max(depth_now)) + 1e-9), 1e-3, 1.0)
                     # t at the ceiling means «zero distance from the lens» — unphysical for any
@@ -1213,6 +1214,20 @@ class VideoStream:
                     # row); a hole, not a claim — ingest leaves holes alone
                     z_map = np.where(t_map >= 0.995, np.nan, AffordanceField._z_of(t_map, law))
                     vd.ingest(z_map, f=w_d / 2.0, cx=w_d / 2.0, cy=h_d / 2.0, baseline=_BIGv)
+                    # the drive depth VIEWER (/api/sim/drive/depth.jpg): what the depth eye
+                    # actually carries, near=warm — the tool that caught the UE5 own-body leak
+                    import time as _t
+                    if _t.time() - getattr(self, "_depth_jpg_t", 0.0) > 0.5:
+                        self._depth_jpg_t = _t.time()
+                        try:
+                            import cv2 as _cv2
+                            _d8 = np.clip(t_map * 255, 0, 255).astype(np.uint8)
+                            _ok, _buf = _cv2.imencode(".jpg", _cv2.applyColorMap(
+                                np.kron(_d8, np.ones((2, 2), np.uint8)), _cv2.COLORMAP_TURBO))
+                            if _ok:
+                                self._depth_jpg = _buf.tobytes()
+                        except Exception:
+                            pass
                 except Exception:
                     pass
                 # LOOK WHERE YOU WANT TO ARRIVE (Igor / racing rule): the fovea looks AHEAD, swung

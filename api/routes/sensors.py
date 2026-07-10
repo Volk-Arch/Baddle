@@ -517,6 +517,9 @@ def api_sim_drive_start():
             thin_dt=(float(_thin) if _thin else None),
             eyes=bool(data.get("eyes", False)))
     rt._drive_run = run
+    vs = getattr(rt, "_video_stream", None)
+    if vs is not None:
+        vs._voxel_drive = None        # a fresh world = a fresh held volume (units/scene change)
     run.start()
     return jsonify({"ok": True, "mode": ("free_run" if bool(data.get("realtime", True)) else "lockstep"),
                     "eyes": run.eyes, "duration_s": run.duration_s})
@@ -589,6 +592,18 @@ def api_sim_drive_field():
     Image.fromarray(arr).save(buf, "JPEG", quality=78)
     jpg = buf.getvalue()
     rt._field_iso_cache = (now, jpg)
+    return Response(jpg, mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@bp.route("/api/sim/drive/depth.jpg")
+def api_sim_drive_depth():
+    """The depth eye as the substrate carries it (nearness, warm=near) — the CARLA own-body
+    leak was caught with exactly this view; loop-side bytes, nothing encoded here."""
+    rt = get_runtime()
+    vs = getattr(rt, "_video_stream", None)
+    jpg = getattr(vs, "_depth_jpg", None) if vs is not None else None
+    if jpg is None:
+        return Response(b"", status=404)
     return Response(jpg, mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
 
 

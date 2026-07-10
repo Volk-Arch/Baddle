@@ -130,8 +130,12 @@ def host_main(shm_name: str, cfg: dict) -> None:
             cb.set_attribute("image_size_x", str(w))
             cb.set_attribute("image_size_y", str(h))
             cb.set_attribute("fov", "90")
+            # RIGID explicitly: a springy attachment lets the camera nod against the body on
+            # every manoeuvre — the own hood then WANDERS across the depth frame (rows 95..143)
+            # and no standing-start body mask can pin it
             a = world.spawn_actor(cb, carla.Transform(carla.Location(x=x, z=z),
-                                                      carla.Rotation(yaw=yaw)), attach_to=ego)
+                                                      carla.Rotation(yaw=yaw)), attach_to=ego,
+                                  attachment_type=carla.AttachmentType.Rigid)
             actors.append(a)
             q: "queue.Queue" = queue.Queue()
             a.listen(q.put)
@@ -177,6 +181,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
         hw_meas = []
         hw_meas_m = []                            # the same half-width in METERS (via the row's own
         #                                           depth) — the ruler that sizes the BODY fraction
+        body_stack = []                           # standing-start depth frames → own-body mask
         for _ in range(45):
             ego.apply_control(carla.VehicleControl(brake=1.0))
             world.tick()
@@ -190,6 +195,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 a_d = np.frombuffer(dp.raw_data, np.uint8).reshape(cfg["h"], cfg["w"], 4)
                 dm_r = (a_d[:, :, 2].astype(np.float64) + a_d[:, :, 1] * 256.0
                         + a_d[:, :, 0] * 65536.0) / (2 ** 24 - 1) * 1000.0
+                body_stack.append(dm_r)
                 roadm = (tg == 1) | (tg == 24)
                 cxm = cfg["w"] // 2
                 for r in range(cfg["h"] - 1, cfg["h"] - 25, -1):
@@ -222,6 +228,25 @@ def host_main(shm_name: str, cfg: dict) -> None:
             except Exception:
                 pass
             hw_profile = (0.012, b_est, body_frac)
+        # OWN BODY IN THE DEPTH EYE — measured, not thresholded. UE5 hides the owner mesh from
+        # the primary render (the RGB never shows the hood) but NOT from the depth SceneCapture:
+        # the body sits as a permanent near surface across the lower frame (probe 2026-07-10:
+        # static camera = ZERO sub-2.5m texels over 40 frames; attached = ~11k of them, 100%
+        # persistent). Pixels steadily near through the standing start = my body; every frame
+        # they take the honest value from the row above. (Replaced two magic repair thresholds
+        # that chased this as «edge garbage» and «sub-floor junk».)
+        body_px = None
+        if len(body_stack) >= 10:
+            body_px = (np.stack(body_stack[-30:]) < 3.5).mean(axis=0) > 0.5
+            # suspension breathing: under throttle/brake pitch the hood RIM climbs a dozen
+            # rows above its standing-start place — the mask measured at rest missed it and
+            # the row-above repair then copied the rim's own 0.8-2.6 m down the whole bottom
+            # band (the phantom «масса в 1.4 м» was our own bonnet nodding). Dilate UP.
+            for _ in range(12):
+                body_px[:-1] |= body_px[1:]
+            body_px[0] = False
+            if body_px.any():
+                print(f"[carla_host] own-body depth mask: {int(body_px.sum())} px", flush=True)
         ring.init_header(fps, 6, ("linear", 8.0, V_DESIGN_U, hw_profile))
         import threading
         shared: dict = {}
@@ -345,19 +370,11 @@ def host_main(shm_name: str, cfg: dict) -> None:
             a_dep = np.frombuffer(dep.raw_data, np.uint8).reshape(cfg["h"], cfg["w"], 4)
             d_m = (a_dep[:, :, 2].astype(np.float64) + a_dep[:, :, 1] * 256.0
                    + a_dep[:, :, 0] * 65536.0) / (2 ** 24 - 1) * 1000.0
-            # UE5's depth target leaks NEAR-JUNK texels — wandering patches, worst along the
-            # bottom rows, reading 0..2 m where nothing can be (outside the body nothing sits
-            # nearer than camera→nose ~1 m; and below the frame's own horizon-half the nearest
-            # honest scene is the ROAD at ≥2.9 m — camera height over the fov's down-tilt).
-            # The BEV's row-medians swallowed them; the voxel volume splats every point and
-            # grew a permanent phantom «mass at 1.4 m» dead ahead. The sensor's owner repairs
-            # its own frame: a sub-floor texel takes the honest value from the row above.
-            _thr = np.full((d_m.shape[0], 1), 0.9)
-            _thr[d_m.shape[0] // 2 + 16:] = 2.5
-            bad = d_m < _thr
-            if bad.any():
+            # my own body is not the scene — masked pixels (measured at the standing start)
+            # take the row-above value; the depth eye then carries the WORLD only
+            if body_px is not None:
                 for _r in range(1, d_m.shape[0]):
-                    rb = bad[_r]
+                    rb = body_px[_r]
                     if rb.any():
                         d_m[_r, rb] = d_m[_r - 1, rb]
             nearness = np.clip(1.0 - d_m / VIEW_M, 0.0, 1.0) * _DEPTH_SCALE

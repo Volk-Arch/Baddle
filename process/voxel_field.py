@@ -44,7 +44,9 @@ def auto_volume(depth, f: float, cx: float, cy: float):
     (the desk/room preset radio died here). x/y bounds are the frustum at z1 (honestly asymmetric:
     the calibration's principal point sits well off-centre), z1 = the scene's own p97 depth, and
     the voxel edge scales with it — so the GRID is ~the same ~63×35×60 whatever the scene, only
-    its metric changes. A hand (2·HAND_R) spans ≥3 voxels even at the far clamp."""
+    its metric changes. A hand (2·HAND_R) spans ≥3 voxels even at the far clamp. The clamps are
+    the stereo eye's own limits: nearer than ~0.8 m the 64 mm baseline can't fuse, past ~4 m the
+    z² noise (≥0.4 m) outgrows any useful voxel."""
     d = np.asarray(depth, dtype=float)
     ok = np.isfinite(d)
     z1 = float(np.clip(np.percentile(d[ok], 97) * 1.15, 800.0, 4000.0)) if ok.any() else 2000.0
@@ -116,15 +118,27 @@ class VoxelField:
         # the carve bar itself — no hysteresis needed where nothing flickers.
         free &= (self.state != 2) | (self._ZZ < zobs - margin - noise)
         self.state[free] = 1
-        # splat the surface itself
-        ys, xs = np.where(np.isfinite(d))
+        # splat the surface itself — but only points that AGREE with their own neighbourhood:
+        # depth-EDGE texels (anti-aliased body/scene and object/background seams) carry
+        # interpolated depths that belong to NOTHING — the car's hood rim read 1-3 m and built
+        # a phantom wall dead ahead; stereo silhouettes shed the same lone outliers. Same
+        # physics as the carve footprint: a surface is locally consistent, an edge texel sits
+        # alone between two honest depths. The tolerance is the carve margin's own law.
+        from scipy.ndimage import median_filter
+        dmed = median_filter(np.where(np.isfinite(d), d, np.inf), size=3)
+        agree = np.isfinite(d) & np.isfinite(dmed) & \
+            (np.abs(d - dmed) <= np.maximum(self.vox, (d * d) / max(f * baseline, 1e-6)))
+        # floor, NOT astype(int): truncation rounds toward zero, so a point one voxel OUTSIDE
+        # the volume's near/left faces (negative fraction) landed in cell 0 as if legal — the
+        # own-body remnant at z<z0 splatted a permanent «mass at 1.4 m» dead ahead
+        ys, xs = np.where(agree)
         if ys.size:
             z = d[ys, xs]
             x = (xs - cx) * z / f
             y = (ys - cy) * z / f
-            ix = ((x - self.x0) / self.vox).astype(int)
-            iy = ((y - self.y0) / self.vox).astype(int)
-            iz = ((z - self.z0) / self.vox).astype(int)
+            ix = np.floor((x - self.x0) / self.vox).astype(int)
+            iy = np.floor((y - self.y0) / self.vox).astype(int)
+            iz = np.floor((z - self.z0) / self.vox).astype(int)
             ok = (ix >= 0) & (ix < self.nx) & (iy >= 0) & (iy < self.ny) \
                 & (iz >= 0) & (iz < self.nz)
             self.state[iz[ok], iy[ok], ix[ok]] = 2
@@ -167,9 +181,9 @@ class VoxelField:
 
     # ── readouts ─────────────────────────────────────────────────────────────
     def _idx(self, p_mm):
-        ix = int((p_mm[0] - self.x0) / self.vox)
-        iy = int((p_mm[1] - self.y0) / self.vox)
-        iz = int((p_mm[2] - self.z0) / self.vox)
+        ix = int(np.floor((p_mm[0] - self.x0) / self.vox))   # floor: trunc-to-zero admits points
+        iy = int(np.floor((p_mm[1] - self.y0) / self.vox))   # a voxel outside the near faces
+        iz = int(np.floor((p_mm[2] - self.z0) / self.vox))
         if 0 <= ix < self.nx and 0 <= iy < self.ny and 0 <= iz < self.nz:
             return iz, iy, ix
         return None
