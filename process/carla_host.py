@@ -156,6 +156,19 @@ def host_main(shm_name: str, cfg: dict) -> None:
         lane_q: "queue.Queue" = queue.Queue()
         lv = world.spawn_actor(bp.find("sensor.other.lane_invasion"), carla.Transform(), attach_to=ego)
         actors.append(lv); lv.listen(lane_q.put)
+        # IMU — the body's own surface sense (Igor: «машина чувствительна к любому изменению
+        # поверхности»). Probe 2026-07-10: kerb edge = 126 MADs over the road's own baseline,
+        # rolling ON the pavement = a continuous 365-MAD rumble — the jolt carries both the
+        # ENTRY event and the sustained «не моя поверхность». Subsumes the map-waypoint
+        # offroad oracle AND the lane-invasion Curb clause: the body feels it, the map needn't
+        # whisper it.
+        imu_latest = {"az": 9.81}
+        imu = world.spawn_actor(bp.find("sensor.other.imu"), carla.Transform(), attach_to=ego)
+        actors.append(imu)
+        imu.listen(lambda m: imu_latest.update(az=float(m.accelerometer.z)))
+        from collections import deque
+        jolt_hist: "deque" = deque(maxlen=200)   # ~10s of MOVING samples — the surface's own baseline
+        last_jolt_t = -9.0
 
         # AUTO lateral ruler: the world declares its own road half-width, measured, not assumed —
         # stand for a beat, read the semantic road run around the centre on the bumper rows over
@@ -236,7 +249,6 @@ def host_main(shm_name: str, cfg: dict) -> None:
         last_hit_t = -9.0
         stuck_since = None
         reverse_until = -1.0
-        offroad_prev = False
         # RED LIGHT = the sandbox's teacher (semantic 2 -> the field builds a WAIT wall; running
         # it = kinds bit 2 through the same crash channel — no «if red» in the substrate, the
         # world delivers the расплата and belief learns красный itself, exactly the sandbox arc)
@@ -356,10 +368,8 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 last_hit_t = sim_time
             while not lane_q.empty():
                 ev = lane_q.get_nowait()
-                # Solid line AND the kerb: the wheel crossing a curb is a PHYSICAL surface event
-                # (Igor: «тротуар — это физика, как стена; машина чувствительна к любому изменению
-                # поверхности») — the sandbox's offroad bit, not a learned rule
-                if any(("Solid" in str(m.type)) or ("Curb" in str(m.type))
+                # Solid markings = the paint-discipline lesson; the KERB is FELT now (IMU below)
+                if any("Solid" in str(m.type)
                        for m in getattr(ev, "crossed_lane_markings", [])):
                     kinds |= 1
             # RED LIGHT — the sandbox teacher, city edition. Refresh ~1.3Hz: the nearest RED
@@ -411,28 +421,29 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 elif d_stop > 1.5 and not red_crossed and v_ms > 0.8:
                     kinds |= 2                   # ran the red — the world's own расплата, once
                     red_crossed = True
-            # OFFROAD — sandbox parity (its |x|>0.92 flag = the world's own physics semantics):
-            # the ego farther than the lane's own half-width from the nearest DRIVING lane centre
-            # is off the carriageway. Edge-gated like contact: entering the pavement is ONE
-            # lesson, standing on it is not a 30Hz pain hose. The world declares it (map is
-            # rectification-grade world knowledge, same contract as the depth law) — the
-            # substrate still LEARNS what it means through the toll.
-            if ctr % 6 == 0:                        # ~5Hz is plenty for a surface verdict
-                try:
-                    wp_now = cmap.get_waypoint(ego.get_location(), project_to_road=True,
-                                               lane_type=carla.LaneType.Driving)
-                    off_now = True
-                    if wp_now is not None:
-                        dloc = wp_now.transform.location
-                        egol2 = ego.get_location()
-                        off_now = (math.hypot(dloc.x - egol2.x, dloc.y - egol2.y)
-                                   > 0.6 * float(wp_now.lane_width))
-                    if off_now and not offroad_prev and v_ms > 0.5:
-                        kinds |= 1                   # the moment of leaving the road, felt once
-                    offroad_prev = off_now
-                    wt.offroad = off_now
-                except Exception:
-                    pass
+            # SURFACE — the body's own read (replaces the map-waypoint offroad oracle: probe
+            # 2026-07-10 — kerb edge 126 MADs over the road's own baseline, pavement rolling a
+            # sustained 365-MAD rumble). Jolt over the surface's OWN recent baseline (median +
+            # 8·MAD of moving samples — the substrate-relative shape everywhere else): a
+            # kerb/pothole/speed bump SPIKES → the surface toll, edge-gated (collisions own
+            # their 0.5s); the pavement's rumble keeps wt.offroad up until the feeling
+            # HABITUATES (the rolling window absorbs it) — биология, не карта.
+            jolt = abs(float(imu_latest["az"]) - 9.81)
+            if v_ms > 1.0:
+                jolt_hist.append(jolt)
+            if len(jolt_hist) >= 40:
+                jh = np.asarray(jolt_hist)
+                med_j = float(np.median(jh))
+                mad_j = float(np.median(np.abs(jh - med_j))) + 1e-3
+                # TWO bars off the same own-distribution: FEELING rough (8·MAD — wt.offroad,
+                # habituates) vs a surface EVENT (30·MAD — the toll). The city road's own
+                # texture spikes to ~15 MADs at pace (the first bar tolled ~1/s — a pain hose,
+                # not a lesson); the kerb sits at 126 — event means СТУПЕНЬКА, not шершавость.
+                if (jolt > med_j + 30.0 * mad_j and v_ms > 1.0
+                        and (sim_time - last_hit_t) > 0.5 and (sim_time - last_jolt_t) > 0.5):
+                    kinds |= 1                       # the surface bit — felt, not mapped
+                    last_jolt_t = sim_time
+                wt.offroad = bool(float(np.median(jh[-10:])) > med_j + 8.0 * mad_j)
             v = ego.get_velocity()
             speed_u = math.sqrt(v.x ** 2 + v.y ** 2) * U_PER_M
             wt.speed = speed_u / 2.6                         # telemetry family: world speed = u/s / s-gain
