@@ -1213,6 +1213,22 @@ class VideoStream:
                     # OUTWARD sensor (UE5's depth target leaks such texels along its bottom
                     # row); a hole, not a claim — ingest leaves holes alone
                     z_map = np.where(t_map >= 0.995, np.nan, AffordanceField._z_of(t_map, law))
+                    # MY OWN BODY, learned from the stream itself: the hood BREATHES on the
+                    # suspension (pitch), so no standing-start mask can pin it — but its pixels
+                    # sit in the frame's lower half and read NEAR most of the time, which no
+                    # honest scene does while driving. A running share does the recognition;
+                    # body pixels become holes (not claims). A long clinch against a wall will
+                    # slowly eat into this too — acceptable: the near-bumper clinch is the
+                    # BEV's territory, and the share releases within seconds after.
+                    near_thr = vd.z0 + 0.04 * (vd.z1 - vd.z0)
+                    bf = getattr(self, "_vox_body_freq", None)
+                    if bf is None or bf.shape != z_map.shape:
+                        bf = self._vox_body_freq = np.zeros_like(z_map)
+                    lower = np.zeros_like(z_map, bool)
+                    lower[z_map.shape[0] // 2:, :] = True
+                    bf += 0.02 * (((np.nan_to_num(z_map, nan=0.0) < near_thr) & lower)
+                                  .astype(float) - bf)
+                    z_map = np.where(bf > 0.3, np.nan, z_map)
                     vd.ingest(z_map, f=w_d / 2.0, cx=w_d / 2.0, cy=h_d / 2.0, baseline=_BIGv)
                     # the drive depth VIEWER (/api/sim/drive/depth.jpg): what the depth eye
                     # actually carries, near=warm — the tool that caught the UE5 own-body leak
