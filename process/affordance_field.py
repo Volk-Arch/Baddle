@@ -44,6 +44,10 @@ import numpy as np
 BIG = 1e9
 _GATE_K = 2.0          # own-distribution outlier gate (same shape the vision episodes use)
 NZ, NX = 32, 64        # cells: forward (world u) × lateral (road half-widths)
+NB = 8                 # the HELD picture's TAIL behind the bumper (2u): the world slides backward
+#                        through the grid as I advance — «часть уходит назад, настолько
+#                        достраивается» (Igor). Memory/viewer rows; decisions run on the forward NZ.
+NZH = NZ + NB
 Z_MAX, X_MAX = 8.0, 3.2
 _CZ, _CX = Z_MAX / NZ, 2.0 * X_MAX / NX
 A_LAT = 1.0            # my lateral authority, hw/s — CONSTANT in speed (the sim's own steering
@@ -201,7 +205,12 @@ class AffordanceField:
         self._t_row = None         # row nearness profile — inverse projection for to_image()
         self._law = ("recip", 1.0, 1.0)
         self._fw = 0
-        self._mem = None           # short-term spatial permanence: (cells 0/1 verge/2 occ/3 road, age)
+        self._held = None          # THE HELD PICTURE: (cells 0/1 verge/2 occ/3 road, age), NZH×NX —
+        #                            the persistent ego-frame world the eye keeps extending; rows
+        #                            [0:NB) trail BEHIND the bumper
+        self.intent = None         # THE HELD INTENTION [(z,x)…]: the previous line carried by my
+        #                            own motion, corrected toward the fresh descent — not rebuilt
+        #                            from zero. Display + gaze; the wheel reads the fresh descent.
 
     # ── sensor adapter ───────────────────────────────────────────────────────
     @staticmethod
@@ -345,40 +354,50 @@ class AffordanceField:
                     ped_bev[izm[pd_], ix[pd_]] = True
                     state[izm[pd_], ix[pd_]] = 2
                     sem_occ[izm[pd_], ix[pd_]] = True         # a person is a teacher-block too (wait/yield)
-        # ── SHORT-TERM SPATIAL PERMANENCE — «память красит туман», первая честная доля (Igor):
-        # the road seen a moment ago stays KNOWN while a building occludes it NOW (the corner
-        # case). The buffer lives in the ego frame, re-warped by MY OWN motion each build
-        # (forward shift + small-angle yaw shear from my own image drift) and decays in ~2.5s —
-        # object permanence for the MEDIUM, not a map (lap-scale allocentric memory is a
-        # different organ: needs loop closure, waits). Fused BEFORE the goal, so a remembered
-        # road at the border is an honest frontier: «я видел — дорога там продолжается».
+        # ── THE HELD PICTURE — «мозг строит картинку, которая ПЛАВНО ДОПОЛНЯЕТСЯ» (Igor
+        # 2026-07-09): the grid is a PERSISTENT world picture, warped by my own motion each
+        # build and UPDATED where the eye sees. What the frame observes overwrites; what it
+        # can't see LIVES — static ground until contradicted or carried off the grid,
+        # standing masses ~2.5s (they may move), the teacher's paint (red/ped) not at all
+        # (the light changes NOW, a memory of red would haunt the green). The grid carries a
+        # TAIL behind the bumper: the world slides backward through it as I advance —
+        # «часть уходит назад, настолько достраивается». Subsumes the old _mem patch (its
+        # unknown-fill + 2.5s decay was this picture's special case). Not a map — the
+        # lap-scale allocentric organ still waits for loop closure.
+        # (A two-look hold on VANISHING masses was probed and rejected — 2026-07-05: traj
+        # jitter 0.79→1.01. The flat valley's ±1 cell indifference is honest; don't re-probe.)
         obs = state.astype(np.uint8).copy()
         obs[road & (state == 1)] = 3                         # 0 unk · 1 verge · 2 occ · 3 road
+        obs[sem_occ] = 0                                     # teacher paint is a NOW-overlay
         v_ego = max(0.05, float(speed_frac)) * (float(law[2]) if len(law) > 2 else 1.0)
-        if self._mem is not None and self._mem[0].shape == obs.shape:
-            m_s, m_a = self._mem
-            zz_i, xx_i = np.mgrid[0:NZ, 0:NX]
+        if self._held is not None and self._held[0].shape == (NZH, NX):
+            h_s, h_a = self._held
+            zz_i, xx_i = np.mgrid[0:NZH, 0:NX]
             ds_c = v_ego * float(dt_s) / _CZ                 # cells I advanced since the last build
             yaw = -float(ego_dx_px) / max(fw, 1)             # my own turn, small-angle per tick
             src_z = zz_i + ds_c
-            src_x = xx_i + yaw * (zz_i + 0.5) * (_CZ / _CX)
+            src_x = xx_i + yaw * (zz_i - NB + 0.5) * (_CZ / _CX)
             from scipy.ndimage import map_coordinates as _mco
-            w_s = _mco(m_s, [src_z, src_x], order=0, mode="constant", cval=0)
-            w_a = _mco(m_a, [src_z, src_x], order=0, mode="constant", cval=99.0) + float(dt_s)
-            take = (obs == 0) & (w_s > 0) & (w_a < 2.5)
-            if take.any():
-                state = state.copy()
-                state[take] = np.where(w_s[take] == 3, 1, w_s[take]).astype(np.uint8)
-                road = road | (take & (w_s == 3))
-            # (A two-look hold on VANISHING masses was probed here and rejected — 2026-07-05: traj
-            # jitter 0.79→1.01, no gain. The residual shake is the flat valley's own honesty: φ is
-            # near-equal across an open road, the descent is rightfully indifferent to ±1 cell;
-            # the DECISIONS the wheel reads — v_open/side — are what the mover-inertia fix
-            # steadied. Не пере-пробовать.)
-            self._mem = (np.where(obs > 0, obs, np.where(take, w_s, 0)).astype(np.uint8),
-                         np.where(obs > 0, 0.0, np.where(take, w_a, 99.0)).astype(np.float32))
+            h_s = _mco(h_s, [src_z, src_x], order=0, mode="constant", cval=0)
+            h_a = (_mco(h_a, [src_z, src_x], order=1, mode="constant", cval=1e6)
+                   + float(dt_s)).astype(np.float32)
+            self._warp = (float(ds_c), float(yaw))
         else:
-            self._mem = (obs, np.zeros((NZ, NX), np.float32))
+            h_s = np.zeros((NZH, NX), np.uint8)
+            h_a = np.full((NZH, NX), 1e6, np.float32)
+            self._warp = (0.0, 0.0)
+        seen = obs > 0
+        fwd_s = h_s[NB:]; fwd_a = h_a[NB:]
+        fwd_s[seen] = obs[seen]                              # the eye overwrites where it sees
+        fwd_a[seen] = 0.0
+        stale = (h_s == 2) & (h_a > 2.5)                     # a standing mass may have moved on
+        h_s[stale] = 0
+        self._held = (h_s, h_a)
+        state = np.where(fwd_s == 3, 1, fwd_s).astype(np.uint8)
+        road = fwd_s == 3
+        if sem_occ.any():
+            state = state.copy()
+            state[sem_occ] = 2                               # the frame's OWN teacher wall, per-build
         self.state = state
         self.road = road
         self._pix = (np.where(mass, izm, izg[:, None] * np.ones((1, fw), int)).astype(int), ix, inx)
@@ -684,6 +703,30 @@ class AffordanceField:
         self.lane_gain = (float(np.clip((tau_here - best_val) / max(self.tau_free, 1e-9), 0.0, 1.0))
                           if (tau_here is not None and best_val is not None) else
                           (0.5 if best_val is not None else 0.0))
+        # THE INTENTION HOLDS (Igor: «траектория стабильная, не перестраивается с нуля»): the
+        # line is the PREVIOUS one carried by my own motion, pulled toward the fresh descent —
+        # it settles in a few builds yet still follows a genuine re-route. Display + gaze read
+        # it; the wheel's escape lean keeps reading the fresh descent (no added control lag).
+        fresh = self.trajectory(max_steps=96)
+        blended = False
+        if self.intent is not None and len(self.intent) > 3 and len(fresh) > 3:
+            ds_c, yaw = getattr(self, "_warp", (0.0, 0.0))
+            old = np.asarray(self.intent, dtype=float)
+            old[:, 0] -= ds_c                                  # the world slid back past me
+            old[:, 1] -= yaw * (old[:, 0] + 0.5) * (_CZ / _CX)
+            old = old[old[:, 0] >= 0.5]                        # the passed part left the line
+            if len(old) > 3:
+                ti = np.linspace(0.0, 1.0, 48)
+
+                def _rs(p):
+                    t = np.linspace(0.0, 1.0, len(p))
+                    return np.stack([np.interp(ti, t, p[:, 0]), np.interp(ti, t, p[:, 1])], 1)
+
+                mix = 0.65 * _rs(old) + 0.35 * _rs(np.asarray(fresh, dtype=float))
+                self.intent = [(float(z), float(x)) for z, x in mix]
+                blended = True
+        if not blended:
+            self.intent = [(float(z), float(x)) for z, x in fresh]
         return self
 
     # ── readouts ─────────────────────────────────────────────────────────────

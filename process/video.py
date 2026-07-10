@@ -1194,7 +1194,9 @@ class VideoStream:
                 # gaze reads it cheaply.
                 try:
                     from process.affordance_field import NX as _NXf
-                    _tr = self._last_field.trajectory(max_time_s=3.0)
+                    # the eye rests on the HELD intention — stable, not rebuilt per tick
+                    _tr = (getattr(self._last_field, "intent", None)
+                           or self._last_field.trajectory(max_time_s=3.0))
                     _lat = 0.0
                     if len(_tr) >= 4:
                         # aim past the COMMITTED segment (actuation lag; the field is fresh here,

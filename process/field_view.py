@@ -32,7 +32,7 @@ def render_field_iso(field, w: int = 560, h: int = 420) -> "np.ndarray | None":
     """An RGB uint8 (h, w, 3) isometric view of an AffordanceField, or None if it can't be read."""
     try:
         from PIL import Image, ImageDraw
-        from process.affordance_field import NZ, NX, Z_MAX, X_MAX
+        from process.affordance_field import NZ, NX, NB, Z_MAX, X_MAX
         phi = getattr(field, "phi", None)
         state = getattr(field, "state", None)
         if phi is None or state is None:
@@ -41,22 +41,23 @@ def render_field_iso(field, w: int = 560, h: int = 420) -> "np.ndarray | None":
         road = getattr(field, "road", None)
         road = np.asarray(road) if road is not None else (state == 1)
         movers = list(getattr(field, "movers", []) or [])
+        held = getattr(field, "_held", None)                 # the persistent picture (with the tail)
         cz, cx = Z_MAX / NZ, 2.0 * X_MAX / NX
 
-        # tilted ground plane: forward z 0(near,bottom) -> NZ(far,top), perspective (near wide, far narrow)
+        # tilted ground plane: z −NB(behind,bottom) -> NZ(far,top), perspective (near wide, far narrow)
         ground_y, top_y = h - 24.0, 70.0
-        near_hw, far_hw = w * 0.45, w * 0.12
+        near_hw, far_hw = w * 0.47, w * 0.12
         cxp = w / 2.0
 
         def iso(z, x):
-            t = z / NZ
+            t = (z + NB) / (NZ + NB)
             sy = ground_y - t * (ground_y - top_y)
             hw = near_hw + (far_hw - near_hw) * t
             return cxp + ((x - NX / 2.0) / (NX / 2.0)) * hw, sy
 
         def iso_up(z, x, lift):
             sx, sy = iso(z, x)
-            return sx, sy - lift * (0.45 + 0.55 * (1 - z / NZ))
+            return sx, sy - lift * (0.45 + 0.55 * (1 - (z + NB) / (NZ + NB)))
 
         reach = phi < 1e6
         pmax = float(phi[reach].max()) if reach.any() else 1.0
@@ -80,6 +81,23 @@ def render_field_iso(field, w: int = 560, h: int = 420) -> "np.ndarray | None":
                         col = tuple(int(c + (wc - c) * 0.16 * dt) for c, wc in zip(col, _WAVE))
                 d.polygon([iso(z, x), iso(z, x + 1), iso(z + 1, x + 1), iso(z + 1, x)],
                           fill=col + (255,), outline=(0, 0, 0, 60))
+        # ── the TAIL — what already passed BEHIND the bumper, remembered not seen: the held
+        # picture's rows [0:NB), drawn dimmer as their memory ages («часть уходит назад»)
+        if held is not None:
+            h_s, h_a = held
+            for tz in range(NB):                     # tail row tz ↔ world z = tz − NB
+                zdraw = tz - NB
+                for x in range(NX):
+                    s = int(h_s[tz, x])
+                    if s == 0:
+                        col = _FOG
+                    else:
+                        base = _ROAD if s == 3 else (_OCC_S if s == 2 else _GRASS)
+                        fade = float(np.exp(-float(h_a[tz, x]) / 6.0))
+                        col = tuple(int(f * (0.35 + 0.5 * fade)) for f in base)
+                    d.polygon([iso(zdraw, x), iso(zdraw, x + 1),
+                               iso(zdraw + 1, x + 1), iso(zdraw + 1, x)],
+                              fill=col + (255,), outline=(0, 0, 0, 40))
 
         # ── the WAVE: arrival-time isochrones sweeping from the goal, confined to the road corridor ──
         for z in range(NZ - 1):
@@ -106,6 +124,11 @@ def render_field_iso(field, w: int = 560, h: int = 420) -> "np.ndarray | None":
         except Exception:
             pass
         try:
+            # the HELD intention to the goal, dim and STABLE — «траектория длиннее и не с
+            # нуля»; the committed ~3s stays bright on top (what the wheel is buying now)
+            traj_full = getattr(field, "intent", None) or field.trajectory(max_steps=96)
+            if len(traj_full) > 1:
+                d.line([iso(z, x) for z, x in traj_full], fill=_PATH + (110,), width=2)
             traj = field.trajectory(max_time_s=3.0)
             if len(traj) > 1:
                 d.line([iso(z, x) for z, x in traj], fill=_PATH + (255,), width=4, joint="curve")
