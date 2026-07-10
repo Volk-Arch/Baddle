@@ -278,6 +278,27 @@ class VoxelField:
                 iz_n = int(zs.min())
                 z_n = (self.z0 + (iz_n + 0.5) * self.vox) * to_m
                 seg = f"масса в {z_n:.1f} м"
+                # CANOPY: a mass with FREE under it down to the floor is an overhead span, not
+                # a wall — the third dimension the BEV projection cannot tell apart (its
+                # occlusion-gap heuristic guesses this from 2.5D). PER COLUMN: a pole standing
+                # under the bridge at the verge is honest occupancy in ITS column and must not
+                # wall the span — the span is overhead where MOST of its columns keep a clear
+                # gap (≥2 voxels with seen-free) between their lowest mass cell and the floor.
+                xs_o = np.where(o[iz_n])[0]
+                # int+slice+array indexing puts the ARRAY axis first: rows are x-columns here
+                sub = self.state[iz_n, :iy1, xs_o]            # (len(xs_o), iy1)
+                gaps = []
+                for k in range(sub.shape[0]):
+                    col = sub[k]                              # this x-column top→floor
+                    occ_y = np.where(col == 2)[0]
+                    if not occ_y.size:
+                        continue
+                    b = int(occ_y.max())
+                    if (iy1 - 1 - b) >= 2 and (col[b + 1:] == 1).any():
+                        gaps.append(iy1 - 1 - b)
+                if gaps and len(gaps) >= 0.5 * max(1, sub.shape[0]):
+                    clear = float(np.median(gaps)) * self.vox * to_m
+                    seg = f"навес в {z_n:.1f} м, под ним свободно ~{clear:.1f} м"
                 # the shadow: rows past the mass where the sector is mostly unseen — occlusion
                 # falls out of the projection, so «за ней не видно» is the grid's own state
                 mrow = m[iz_n + 1:].sum(axis=1)
