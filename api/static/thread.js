@@ -1034,11 +1034,11 @@ eventBus.on('wave_event', (e) => {
 eventBus.on('workspace_draft', () => { loadDrafts(); loadChatThread(); });
 setInterval(() => { loadDrafts(); }, 20000);
 
-// Poll cortical activation circle every 400ms when Wave tab visible.
-// 64 dots × phase × activation — substrate sculpting visible live.
+// Poll cortical activation circle every 800ms when its tab is visible. 64 dots × phase ×
+// activation — substrate sculpting visible live. PAUSED when the browser tab is hidden
+// (nothing to draw) and slowed from 400→800ms — it was the top request consumer (2.5/s).
 setInterval(() => {
-  // during a server drive this was the TOP request consumer (2.4/s) — the
-  // avatar can breathe at 1/2s while the loop owns the GIL
+  if (document.hidden) return;                          // tab backgrounded — don't poll at all
   try {
     if (typeof srvState !== 'undefined' && srvState.on && currentTab !== 'metrics') {
       window._avSkip = ((window._avSkip || 0) + 1) % 5;
@@ -1051,7 +1051,7 @@ setInterval(() => {
     // Lightweight avatar-only update for other tabs
     loadCorticalForAvatar();
   }
-}, 400);
+}, 800);
 
 // ── Typing-rate sensor ─────────────────────────────────────────────────
 // Keystrokes feed body[2] phase oscillator via POST /api/sensor/keystroke.
