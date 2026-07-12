@@ -709,6 +709,48 @@ setInterval(async () => {
   } catch (e) { /* server quiet */ }
 }, 3000);
 
+// CHAT PEEK of the substrate's OWN ride — «уехал кататься» surfaces on the chat page at a GENTLE ~3fps
+// into the small peek canvas, so you can see it drove off and ask what it sees, WITHOUT the 30fps flood
+// the «Действия» tab now avoids. Only on the assistant tab + visible, and only when a webcam isn't
+// already using the peek (drawPreview owns it then). The light state probe wakes to ~3fps frames only
+// while an autonomous ride actually runs; «во весь экран» opts into the full view (below).
+(() => {
+  const peekWrap = document.getElementById('chat-vision-peek');
+  const peek = document.getElementById('cam-peek');
+  const meta = document.getElementById('cam-peek-meta');
+  if (!peekWrap || !peek) return;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  let mine = false;                                          // is the peek showing OUR ride-frame now?
+  const chatIdle = () => (typeof currentTab !== 'undefined' && currentTab === 'assistant'
+                          && document.visibilityState === 'visible'
+                          && !(typeof camState !== 'undefined' && camState.running));
+  (async () => {
+    while (true) {
+      if (!chatIdle()) {                                     // off-chat / webcam owns the peek → yield
+        if (mine) { peekWrap.setAttribute('hidden', ''); mine = false; }
+        await sleep(1500); continue;
+      }
+      let riding = false;
+      try {
+        const st = await (await fetch('/api/sim/drive/state?pov=0')).json();
+        if (st && st.ok && st.running && st.autonomous) {    // ONLY the private ride (a user drive lives on the tab)
+          const r = await fetch('/api/sim/drive/frame.jpg?t=' + Date.now());
+          if (r.ok) {
+            const bmp = await createImageBitmap(await r.blob());
+            peek.getContext('2d').drawImage(bmp, 0, 0, peek.width, peek.height);
+            if (bmp.close) bmp.close();
+            if (peekWrap.hasAttribute('hidden')) peekWrap.removeAttribute('hidden');
+            if (meta) meta.textContent = 'уехал кататься сам — спроси, что видит';
+            mine = true; riding = true;
+          }
+        }
+      } catch (e) { /* server quiet */ }
+      if (!riding && mine) { peekWrap.setAttribute('hidden', ''); mine = false; }
+      await sleep(riding ? 320 : 2600);                      // ~3fps riding · slow probe otherwise
+    }
+  })();
+})();
+
 function stopCamera() {
   camState.running = false; camState.bbox = null; camState.source = '';
   const peekWrap = document.getElementById('chat-vision-peek');
@@ -782,7 +824,17 @@ function closeVision() {                                     // kept for callers
 }
 
 const peekOpenBtn = document.getElementById('cam-peek-open');
-if (peekOpenBtn) peekOpenBtn.addEventListener('click', () => { if (typeof selectTab === 'function') selectTab('drive'); });
+if (peekOpenBtn) peekOpenBtn.addEventListener('click', async () => {
+  if (typeof selectTab === 'function') selectTab('drive');
+  // «во весь экран» = explicit opt-in to watch the ride full-rate on the tab. The auto-attach SKIPS the
+  // private ride, so attach it by hand here (a user-started drive the tab attaches on its own anyway).
+  try {
+    if (typeof srvState !== 'undefined' && !srvState.on) {
+      const s = await (await fetch('/api/sim/drive/state?pov=0')).json();
+      if (s && s.ok && s.running && typeof attachServerDriveView === 'function') attachServerDriveView();
+    }
+  } catch (e) { /* server quiet */ }
+});
 const camToggleBtn = document.getElementById('cam-toggle');
 if (camToggleBtn) camToggleBtn.addEventListener('click', () => { camState.running ? stopCamera() : startCamera(); });
 const srvDriveBtn = document.getElementById('srv-drive-btn');
