@@ -356,6 +356,9 @@ def maybe_set_own_goal(rt: Any) -> int | None:
         try:
             from process.drive_runner import FreeRun
             _ride = FreeRun(rt, duration_s=_RIDE_SESSION_S, thin_dt=0.06)
+            _ride.autonomous = True                    # the substrate's PRIVATE joyride — the browser
+            #                                            doesn't auto-attach its view to this (only a
+            #                                            user-started drive), so an unopened tab stays quiet
             rt._drive_run = _ride
             _ride.start()
         except Exception:

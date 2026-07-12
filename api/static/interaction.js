@@ -554,6 +554,14 @@ function _updateDriveTelemetry(s) {
 // curvature maths — the substrate is always the driver (no human keys). `opts.trackPts` = a drawn
 // track (canvas points) → curvature samples for the server + the map outline; else the built-in circuit.
 const srvState = { on: false, pollId: null, fovea: null, mapSim: null };
+// The drive VIEW is a viewer's cost: 30fps POV + field + state polling. Pull frames ONLY while the
+// user is actually looking at the «Действия» tab (and the page is visible) — off-tab it idles, so a
+// server-side session (esp. the substrate's own autonomous ride) never floods the browser in the
+// background. Igor 2026-07-12: the tab «захлёбывалось» because it streamed a ride nobody opened.
+function driveTabActive() {
+  return (typeof currentTab !== 'undefined' && currentTab === 'drive'
+          && document.visibilityState === 'visible');
+}
 async function startServerDrive(opts) {
   opts = opts || {};
   if (camState.running) stopCamera();                      // both would feed the SAME VideoStream
@@ -617,6 +625,7 @@ function attachServerDriveView() {
     strm.style.display = 'block';
     (async () => {
       while (srvState.on) {
+        if (!driveTabActive()) { await new Promise((res) => setTimeout(res, 400)); continue; }  // off-tab → don't pull
         try {
           const r = await fetch('/api/sim/drive/frame.jpg?t=' + Date.now());
           if (r.ok) {
@@ -638,6 +647,7 @@ function attachServerDriveView() {
   if (fieldImg) {
     (async () => {
       while (srvState.on) {
+        if (!driveTabActive()) { await new Promise((res) => setTimeout(res, 400)); continue; }  // off-tab → don't pull
         try {
           const r = await fetch('/api/sim/drive/field.jpg?t=' + Date.now());
           if (r.ok) {
@@ -653,6 +663,7 @@ function attachServerDriveView() {
   }
   // the poll now carries ONLY gauges/map/telemetry (pov=0 → light) at a comfortable 4Hz.
   srvState.pollId = setInterval(async () => {
+    if (!driveTabActive()) return;                         // off-tab → skip the gauge/map poll too
     try {
       const res = await (await fetch('/api/sim/drive/state?pov=0')).json();
       if (!res.ok) return;
@@ -686,13 +697,15 @@ async function stopServerDrive() {
   if (prev) { prev.style.display = ''; try { prev.getContext('2d').clearRect(0, 0, prev.width, prev.height); } catch (e) { /* ignore */ } }
 }
 
-// AUTO-ATTACH: a session started elsewhere (API, a probe, an earlier tab) keeps running server-side
-// — the tab hooks its view up on sight instead of sitting empty until the button spawns a NEW one.
+// AUTO-ATTACH: a session the USER started elsewhere (API, a probe, an earlier tab) keeps running
+// server-side — the tab hooks its view up on sight instead of sitting empty. Gated to the «Действия»
+// tab being open (no background polling), and it SKIPS the substrate's own autonomous ride (`res.
+// autonomous`): that private joyride shouldn't seize the browser at 30fps behind an unrelated panel.
 setInterval(async () => {
-  if (srvState.on) return;
+  if (srvState.on || !driveTabActive()) return;
   try {
     const res = await (await fetch('/api/sim/drive/state?pov=0')).json();
-    if (res && res.ok && res.running) attachServerDriveView();
+    if (res && res.ok && res.running && !res.autonomous) attachServerDriveView();
   } catch (e) { /* server quiet */ }
 }, 3000);
 

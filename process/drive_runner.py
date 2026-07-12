@@ -586,6 +586,7 @@ class FreeRun(_RunBase):
         out.update({
             "mode": "free_run",
             "engine": getattr(self, "engine", "numpy"),
+            "autonomous": bool(getattr(self, "autonomous", False)),   # substrate's own ride — viewer won't auto-attach
             "wall_hz": round(1.0 / max(proc, self.thin_dt), 2) if proc else 0.0,
             "thin_dt": self.thin_dt, "frame_dt": self.frame_dt,
             "parvo_hz": round(self.parvo_hz, 2),
