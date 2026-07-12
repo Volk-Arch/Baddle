@@ -554,6 +554,17 @@ class ObjectTracker:
         return len(self._protos)
 
 
+# CAMERA PRESENCE — a close moving body in a REAL camera = «someone is here», the third presence
+# channel beside chat + typing. Motion FRACTION encodes closeness (a near person fills much of the
+# frame, a distant one little) — the honest mono-camera signal, no depth needed. Geometric
+# calibrations, not chem magic: a close body occupies a good chunk of the view, sensor noise / a
+# distant flicker almost none.
+_CAM_PRESENT_ENTER = 0.04   # ≥4% of the frame in motion → a close body arrived (the rising edge)
+_CAM_PRESENT_STILL = 0.01   # <1% → still or empty; sustained ⇒ they left
+_CAM_GONE_FRAMES = 30       # frames of stillness before presence drops (~3-6 s at webcam cadence) —
+#                             hysteresis so a still moment isn't «gone» and doesn't re-fire the greet
+
+
 class VideoStream:
     """Drive the predictive vision loop over a frame sequence; report focus + prediction error."""
 
@@ -1030,6 +1041,44 @@ class VideoStream:
         return {"kind": "scene", "role": "container",
                 "n_objects": self._tracker.n_objects, "children": objects}
 
+    def _sense_camera_presence(self, prev, cur) -> None:
+        """A close moving body in a REAL camera = the user is here — the third presence channel
+        beside chat + typing. This is where camera presence is EARNED honestly: the raw «any frame
+        marks the user active» was cut (a saccade scan / a driven car POV / an empty-room webcam
+        are not a user), so presence now comes from a PERSON. Motion FRACTION is the closeness cue
+        (a near person fills much of the frame). While a body is present → mark_user_activity (the
+        user is here); on the ARRIVAL edge → mark_user_arrived («looked up when someone walked in»
+        — greet-first if they'd been missed). Held through stillness (rarely gone the instant they
+        stop moving). Only called on a bare monocular frame — a driven POV declares a depth_law and
+        is filtered at the call site."""
+        a = np.asarray(cur, dtype=float); p = np.asarray(prev, dtype=float)
+        if a.shape != p.shape or a.size == 0:
+            return
+        if a.ndim == 3:                                      # RGB camera → luminance
+            a = a.mean(axis=2); p = p.mean(axis=2)
+        rng = float(a.max() - a.min()) + 1e-6
+        moving = float(np.mean(np.abs(a - p) > 0.15 * rng))  # fraction of the frame in motion
+        if moving > _CAM_PRESENT_ENTER:
+            if not getattr(self, "_cam_present", False):
+                self._cam_present = True
+                try:
+                    self.rt.mark_user_arrived()              # the meeting edge — greet-first if missed
+                except Exception:
+                    pass
+            self._cam_quiet = 0
+        elif getattr(self, "_cam_present", False):
+            if moving < _CAM_PRESENT_STILL:
+                self._cam_quiet = getattr(self, "_cam_quiet", 0) + 1
+                if self._cam_quiet > _CAM_GONE_FRAMES:
+                    self._cam_present = False                # sustained stillness ⇒ they left
+            else:
+                self._cam_quiet = 0
+        if getattr(self, "_cam_present", False):
+            try:
+                self.rt._mark_user_activity()                # a body is here → the user is present
+            except Exception:
+                pass
+
     def feed_frame(self, frame, frame_right=None, depth=None, semantic=None, nav: float = 0.0,
                    depth_law=None, dt: float = 0.18, thin: bool = False, parvo: bool = False) -> dict:
         """One stream tick — perceive a frame (saccade + recognise + loop), then judge it against the
@@ -1085,6 +1134,11 @@ class VideoStream:
                         self.rt._appraise_and_apply(0.7)        # approach at any cadence (looming startle, угроза)
                 except Exception:
                     pass
+                if depth_law is None:                           # bare mono frame = a real webcam, not a
+                    try:                                        # car POV (drive declares its sensor contract);
+                        self._sense_camera_presence(prev_any, arr)  # → «someone is here» (3rd presence channel)
+                    except Exception:
+                        pass
             self._prev_any_frame = arr
             self._last_looming = float(looming)   # radial approach — a driving-relevant perception cue (motor probe)
         if thin:

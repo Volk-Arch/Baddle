@@ -261,7 +261,11 @@ class SensorsMixin:
         except Exception:
             pass
         try:
-            self._mark_user_activity()
+            if appraise:                             # a SEEN frame = user present, but ONLY a real
+                self._mark_user_activity()           # external one: a saccade scan-fixation (appraise=
+            #                                          False) is the eye moving, and a driven car POV /
+            #                                          empty-room webcam are not the user. Streaming
+            #                                          presence is PERSON-gated in _sense_camera_presence.
         except Exception:
             pass
         # Movement = surprise: the frame-to-frame phase change, read under the substrate's
