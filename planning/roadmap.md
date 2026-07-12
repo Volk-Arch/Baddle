@@ -52,6 +52,13 @@ Pick by appetite. `[ ]` open · `[-]` deferred. **Только ОТКРЫТОЕ*
 
 ### ⛰ Большие направления — можно строить сейчас
 
+- [ ] **Консолидация «зазора» (LITMUS-рефактор)** — аудит 07-12 ([[project-gap-principle-audit-20260712]], эссе
+  `docs/the-gap.ru.md`): закон substrate-relative-порога реализован честно в recall-семье (один `adaptive_resonance_threshold`),
+  но у него **безымянный ПОТОКОВЫЙ близнец** — ~4-5 копий бегущего `mean+kσ`+«оцени-впитай» (`_DriftStats`, `_edge_sharpness_outlier`,
+  `_FlowFelt`, `_urge_standout`, `wave_observer`). Извлечь `OnlineSubstrateThreshold` = реально МЕНЬШЕ кода (лучший выигрыш). Плюс
+  ~7-8 batch-инлайнов → вызовы примитива (малый `min_samples`), и ~10 магических ПОЛОВ на similarity → относительные (честность, не LoC).
+  ⚠ НЕ форсить магию-по-физике (Gabor/окна/полосы = калибровки, creep) и перцентили p97/p99.
+
 - [ ] **Выученный слух (STT-учитель отмирает)** — следующий слой: кортекс STDP связывает акустику↔смысл → узнавание
   слов ЭМЕРДЖИРУЕТ, STT отвыкается (тот же «вес к S1»). Дизайн: [learned-hearing.md](learned-hearing.md).
 
