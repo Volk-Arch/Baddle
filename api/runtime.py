@@ -1325,6 +1325,12 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                     rc = (evt.context or {}).get("recalled_context", {})
                     recalled_text = str(rc.get("text", ""))[:200]
                     recalled_source = str(rc.get("source", ""))
+                    if recalled_source == "visual":
+                        continue     # a DRIVING phase-match, not a cognitive recall — don't
+                        #              broadcast it: it floods the events channel (the UI
+                        #              re-fetches the thinking-stream per wave_event) + the
+                        #              journal + S1. Same exclude-visual rule felt-time uses
+                        #              (cbd3eee); recall from driving is sensory noise, not thought.
                 self._emit_event("wave_event", {
                     "event_kind": evt.kind,
                     "coherence": float(evt.coherence),

@@ -964,10 +964,23 @@ setInterval(() => {
 }, 8000);
 
 // Refresh thinking stream on substrate events — appears in UI within tick
-// of firing вместо ждать poll cycle.
-eventBus.on('wave_event', () => loadThinkingStream());
-eventBus.on('intervention', () => loadThinkingStream());
-eventBus.on('spontaneous', () => loadThinkingStream());
+// of firing вместо ждать poll cycle. THROTTLED: a burst of events (e.g. many
+// wave_events per second) must not storm /api/thinking-stream — fetch on the
+// first, then coalesce the rest into one trailing refresh per 500ms (max ~2/s).
+let _tsThrottle = false;
+function _refreshThinkingThrottled() {
+  if (_tsThrottle) { _tsThrottle = 'pending'; return; }
+  _tsThrottle = true;
+  loadThinkingStream();
+  setTimeout(() => {
+    const wasPending = _tsThrottle === 'pending';
+    _tsThrottle = false;
+    if (wasPending) _refreshThinkingThrottled();   // one catch-up for events during the cooldown
+  }, 500);
+}
+eventBus.on('wave_event', () => _refreshThinkingThrottled());
+eventBus.on('intervention', () => _refreshThinkingThrottled());
+eventBus.on('spontaneous', () => _refreshThinkingThrottled());
 
 // Chat-thread refresh on emission-firing events — thread picks up new
 // autonomous voice within a tick (без ждать 30s poll). Each handler also
