@@ -439,6 +439,34 @@ def api_sensor_video():
     return jsonify({"ok": True, **result})
 
 
+@bp.route("/api/sensor/radio", methods=["POST"])
+def api_sensor_radio():
+    """Radio — a LIVE sound source into the ear, real-time paced (the substrate hears a clean digital
+    stream without a human playing it aloud). Body:
+      {"source": "<path>"}   — tune in NOW to a WAV/mp3 file (manual «play this»).
+      {"station": "<path>"}  — set the DEFAULT station: the autonomous «хочу послушать» self-goal then
+                               tunes to it on its own when bored + alone (None/"" clears it → dormant).
+      {"action": "stop"}     — silence the radio.
+    Returns the feed status. Perception is the existing sound_memory organ (segment → remember → recognise)."""
+    data = request.get_json(silent=True) or {}
+    rt = get_runtime()
+    action = str(data.get("action") or "").lower()
+    if action == "stop":
+        rt.stop_radio()
+        return jsonify({"ok": True, "running": False})
+    if "station" in data:
+        rt.radio_station = (str(data["station"]) or None) if data["station"] else None
+        return jsonify({"ok": True, "station": rt.radio_station})
+    source = data.get("source")
+    if not source:
+        return jsonify({"ok": False, "error": "source (file path) or station or action:stop required"}), 400
+    feed = rt.tune_radio(str(source), loop=bool(data.get("loop", True)),
+                         duration_s=data.get("duration_s"))
+    if feed is None:
+        return jsonify({"ok": False, "error": getattr(rt, "_radio_error", "could not tune")}), 400
+    return jsonify({"ok": True, "running": feed.running, "source": str(source)})
+
+
 @bp.route("/api/vision/teach", methods=["POST"])
 def api_vision_teach():
     """Teach the FOVEAL object its name and properties by click-and-describe — the UI click focuses the

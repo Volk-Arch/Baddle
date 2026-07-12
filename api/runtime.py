@@ -190,6 +190,11 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         self._last_audio_ts: float = -float("inf")
         self._audio_active_window_s: float = 1.0
         self._rr_active_window_s: float = 2.0  # HRV slower than audio/typing
+        # Radio — a live sound SOURCE the substrate can feed itself when bored + alone (the
+        # autonomous «хочу послушать», sibling of the ride). None = no station configured, so the
+        # self-goal stays dormant until a source is set (via /api/sensor/radio or rt.radio_station).
+        self.radio_station: "str | None" = None
+        self._radio_feed = None
         # Prospective outcome RPE — substrate predicts outcomes based on
         # action_log entries с similar phase signature. When aggregate
         # prospective_rpe drops below substrate's rolling expectation

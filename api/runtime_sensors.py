@@ -143,6 +143,38 @@ class SensorsMixin:
         return {"slot_start": start, "slot_end": end, "stored_memory": stored,
                 "is_self": bool(is_self)}
 
+    # ── radio — a live sound source the substrate can feed itself ──────────────
+    def tune_radio(self, source, loop: bool = True,
+                   duration_s: "float | None" = None) -> "object | None":
+        """Tune the ear to a LIVE stream — a clean digital feed at real-time pace, the difference
+        from the mic being that the substrate can turn it on ITSELF (no human playing sound aloud).
+        `source`: a file path (WAV via stdlib, mp3/aac via soundfile) or a mono waveform already at
+        the cochlear sr. Replaces any current feed; perception is the existing sound_memory organ."""
+        import numpy as _np
+        self.stop_radio()
+        from process.radio import RadioFeed, load_audio
+        try:
+            samples = (load_audio(source) if isinstance(source, str)
+                       else _np.asarray(source, dtype=_np.float32))
+        except Exception as e:
+            self._radio_error = f"{type(e).__name__}: {e}"
+            return None
+        self._radio_error = None
+        feed = RadioFeed(self, samples, loop=loop, duration_s=duration_s)
+        self._radio_feed = feed
+        feed.start()
+        return feed
+
+    def stop_radio(self) -> None:
+        """Silence the radio (hand the ear back). Idempotent."""
+        feed = getattr(self, "_radio_feed", None)
+        if feed is not None:
+            try:
+                feed.stop()
+            except Exception:
+                pass
+            self._radio_feed = None
+
     # ── auditory speed proprioception — the engine the car hears itself make ──
     def _engine_table(self) -> "np.ndarray":
         """speed_frac → the phonemic cochlear phases of my engine at that pace, precomputed once
