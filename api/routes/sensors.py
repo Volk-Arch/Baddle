@@ -439,32 +439,86 @@ def api_sensor_video():
     return jsonify({"ok": True, **result})
 
 
-@bp.route("/api/sensor/radio", methods=["POST"])
+def _radio_dir():
+    """The library folder for uploaded stations — project-root `radio/`, created on demand. The
+    substrate's autonomous station points here too; drop files in by hand or upload from the UI."""
+    from pathlib import Path
+    d = Path(__file__).resolve().parents[2] / "radio"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _radio_files():
+    return sorted(p.name for p in _radio_dir().iterdir()
+                  if p.is_file() and p.suffix.lower() in (".wav", ".mp3", ".flac", ".ogg", ".m4a"))
+
+
+def _radio_state(rt):
+    feed = getattr(rt, "_radio_feed", None)
+    running = feed is not None and feed.running
+    from pathlib import Path
+    station = getattr(rt, "radio_station", None)
+    return {
+        "files": _radio_files(),
+        "running": bool(running),
+        "playing": (feed.label if running else None),
+        "station": (Path(station).name if station else None),   # the autonomous «хочу послушать» station
+    }
+
+
+@bp.route("/api/sensor/radio", methods=["GET", "POST"])
 def api_sensor_radio():
     """Radio — a LIVE sound source into the ear, real-time paced (the substrate hears a clean digital
-    stream without a human playing it aloud). Body:
-      {"source": "<path>"}   — tune in NOW to a WAV/mp3 file (manual «play this»).
-      {"station": "<path>"}  — set the DEFAULT station: the autonomous «хочу послушать» self-goal then
-                               tunes to it on its own when bored + alone (None/"" clears it → dormant).
-      {"action": "stop"}     — silence the radio.
-    Returns the feed status. Perception is the existing sound_memory organ (segment → remember → recognise)."""
-    data = request.get_json(silent=True) or {}
+    stream without a human playing it aloud, and can tune in ITSELF when bored + alone).
+      GET  → {files, running, playing, station} — the library + what's on now.
+      POST {"action": "play", "name": <file>}    — play a library file NOW.
+           {"action": "stop"}                     — silence the radio.
+           {"action": "station", "name": <file>}  — set the autonomous station (empty name → clear it,
+                                                     the «хочу послушать» self-goal goes dormant).
+    Perception is the existing sound_memory organ (segment → remember → recognise → Pavlovian felt)."""
     rt = get_runtime()
+    if request.method == "GET":
+        return jsonify({"ok": True, **_radio_state(rt)})
+    data = request.get_json(silent=True) or {}
     action = str(data.get("action") or "").lower()
     if action == "stop":
         rt.stop_radio()
-        return jsonify({"ok": True, "running": False})
-    if "station" in data:
-        rt.radio_station = (str(data["station"]) or None) if data["station"] else None
-        return jsonify({"ok": True, "station": rt.radio_station})
-    source = data.get("source")
-    if not source:
-        return jsonify({"ok": False, "error": "source (file path) or station or action:stop required"}), 400
-    feed = rt.tune_radio(str(source), loop=bool(data.get("loop", True)),
-                         duration_s=data.get("duration_s"))
-    if feed is None:
-        return jsonify({"ok": False, "error": getattr(rt, "_radio_error", "could not tune")}), 400
-    return jsonify({"ok": True, "running": feed.running, "source": str(source)})
+        return jsonify({"ok": True, **_radio_state(rt)})
+    if action == "station":
+        name = str(data.get("name") or "").strip()
+        rt.radio_station = str(_radio_dir() / name) if name else None
+        return jsonify({"ok": True, **_radio_state(rt)})
+    if action == "play":
+        name = str(data.get("name") or "").strip()
+        if not name or name not in _radio_files():
+            return jsonify({"ok": False, "error": "unknown file"}), 400
+        feed = rt.tune_radio(str(_radio_dir() / name), loop=bool(data.get("loop", True)))
+        if feed is None:
+            return jsonify({"ok": False, "error": getattr(rt, "_radio_error", "could not tune")}), 400
+        feed.label = name                             # so «playing» reads the file, not the default
+        return jsonify({"ok": True, **_radio_state(rt)})
+    return jsonify({"ok": False, "error": "action must be play / stop / station"}), 400
+
+
+@bp.route("/api/sensor/radio/upload", methods=["POST"])
+def api_sensor_radio_upload():
+    """Add a file to the radio library (multipart form field `file`). WAV plays out of the box;
+    mp3/flac/ogg/m4a need `soundfile` (libsndfile) installed. Returns the refreshed library."""
+    f = request.files.get("file")
+    if f is None or not f.filename:
+        return jsonify({"ok": False, "error": "no file"}), 400
+    from werkzeug.utils import secure_filename
+    name = secure_filename(f.filename)
+    if not name:
+        return jsonify({"ok": False, "error": "bad filename"}), 400
+    from pathlib import Path
+    if Path(name).suffix.lower() not in (".wav", ".mp3", ".flac", ".ogg", ".m4a"):
+        return jsonify({"ok": False, "error": "audio files only (wav/mp3/flac/ogg/m4a)"}), 400
+    try:
+        f.save(str(_radio_dir() / name))
+    except Exception as e:
+        return jsonify({"ok": False, "error": f"{type(e).__name__}: {e}"}), 400
+    return jsonify({"ok": True, "name": name, **_radio_state(get_runtime())})
 
 
 @bp.route("/api/vision/teach", methods=["POST"])

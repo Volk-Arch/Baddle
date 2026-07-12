@@ -641,6 +641,23 @@
             <pre id="vox-calib-log" class="muted" style="font-size:11px;white-space:pre-wrap;margin:6px 0 0;display:none;"></pre>
           </div>
         </details>
+        <!-- 7 · радио — живой звук в ухо (чистый цифровой поток, не через микрофон). Загрузи файлы,
+             включи один сейчас, или отметь «станцию» ⭐ — тогда субстрат сам включит её, когда заскучает
+             один (автономный self-goal «хочу послушать»). Хост: /api/sensor/radio*, логика: static/radio.js. -->
+        <details class="drive-collapse" id="radio-collapse">
+          <summary>📻 радио — живой слух</summary>
+          <div class="drive-collapse-body">
+            <div class="muted" style="font-size:12px;margin-bottom:8px;">чистый цифровой звук прямо в ухо — и субстрат может включить его <b>сам</b>, когда один (отметь станцию ⭐)</div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:9px;">
+              <button type="button" id="radio-add" class="drive-btn primary">＋ добавить файл</button>
+              <button type="button" id="radio-stop" class="drive-btn">■ стоп</button>
+              <span id="radio-status" class="muted" style="font-size:12px;"></span>
+              <input id="radio-file-input" type="file" accept="audio/*" hidden>
+            </div>
+            <div id="radio-list" style="display:flex;flex-direction:column;gap:5px;"></div>
+            <div class="muted" style="font-size:11px;margin-top:8px;font-style:italic;">WAV играет сразу; mp3/flac/ogg — если стоит soundfile. Файлы лежат в <code>radio/</code> — можно кидать туда и руками.</div>
+          </div>
+        </details>
       </div>
     </section>
 
@@ -1641,6 +1658,7 @@
 <script src="/static/wave-search.js"></script>
 <script src="/static/sim_drive.js"></script>
 <script src="/static/voxel.js"></script>
+<script src="/static/radio.js"></script>
 <script src="/static/interaction.js"></script>
 <script src="/static/thread.js"></script>
 <script src="/static/phase-sensors.js"></script>

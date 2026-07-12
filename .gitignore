@@ -43,3 +43,6 @@ CARLA/
 
 Carla2/
 .venv-carla10/
+
+# uploaded radio stations (user audio — not source)
+radio/
