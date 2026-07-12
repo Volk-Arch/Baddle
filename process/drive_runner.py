@@ -183,6 +183,10 @@ class DriveRun(_RunBase):
         t = self.thread
         if t is not None and t.is_alive():
             t.join(timeout=join_timeout)
+        try:
+            self.rt.release_self_motion()      # engine hum off — hand the ear back at full gain
+        except Exception:
+            pass
 
     # ── the loop ─────────────────────────────────────────────────────────────
     def _loop(self) -> None:
@@ -362,6 +366,10 @@ class FreeRun(_RunBase):
             t.join(timeout=join_timeout)
         else:
             self._shutdown_world()
+        try:
+            self.rt.release_self_motion()      # engine hum off — hand the ear back at full gain
+        except Exception:
+            pass
 
     def _await_world(self) -> bool:
         """Both loops park here until the host publishes (numpy import ~1s). False → don't run."""

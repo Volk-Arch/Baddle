@@ -1128,6 +1128,14 @@ class VideoStream:
         # forward zoom = own speed, for the motor forward model — normalised to the 180ms design tick
         # (scale is the zoom over the thick interval; the rel_thick-th root is the per-tick rate).
         self._last_speed = float(scale) ** (1.0 / rel_thick)
+        # I HEAR MY OWN ENGINE — the same forward-zoom pace drives a faint engine note into the
+        # phonemic slot (auditory speed proprioception). runtime.hear_self_motion keeps it quiet,
+        # presence-free and yielding to any real voice; decoupled from depth so it hums even where
+        # the field can't build. Same pace normalisation the field uses below.
+        try:
+            self.rt.hear_self_motion(float(np.clip((float(self._last_speed) - 1.0) / 0.04, 0.05, 1.0)))
+        except Exception:
+            pass
         # my own image drift — the turn the world shows back; ONE tuple assignment (seq, value):
         # the motor's body-lag sense (thin thread) consumes each publication exactly once
         self._ego_pub = (int(getattr(self, "_ego_pub", (0, 0.0))[0]) + 1, float(dx))

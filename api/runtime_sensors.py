@@ -19,6 +19,16 @@ _MOTOR_WRITE_JND = 0.999
 # measures its own and this prior retires.
 _TAU_ACT_PRIOR = 0.26
 
+# ENGINE-SOUND (auditory speed proprioception) — the car's own engine heard faintly into the
+# phonemic slot. The cochlear response to a STEADY tone is a fixed transfer of its frequency
+# content, so the whole speed→phases map is precomputed ONCE over these bins and looked up — no
+# per-tick synth+FFT on the drive's hot thick tick.
+_ENGINE_BINS = 16
+_ENGINE_GAIN = 0.12   # how faintly the hum drives the phonemic slot — an engine you stop
+#                       noticing. Low r = weak resonator drive AND weak Hebbian imprint (§step),
+#                       so a steady note never dominates the cortical field nor spikes it into
+#                       deliberate thought; speed still binds, just slowly (habituated ambient).
+
 
 class SensorsMixin:
     def feed_live_text(self, buffer: str) -> dict:
@@ -132,6 +142,61 @@ class SensorsMixin:
         start, end = self.CORTICAL_PHONEMIC_SLOTS
         return {"slot_start": start, "slot_end": end, "stored_memory": stored,
                 "is_self": bool(is_self)}
+
+    # ── auditory speed proprioception — the engine the car hears itself make ──
+    def _engine_table(self) -> "np.ndarray":
+        """speed_frac → the phonemic cochlear phases of my engine at that pace, precomputed once
+        (16 bins). Built lazily on the first drive tick so an idle server pays nothing."""
+        import numpy as _np
+        tbl = getattr(self, "_engine_phase_table", None)
+        if tbl is not None:
+            return tbl
+        from core.phoneme_synthesizer import engine_tone
+        ad = self._cortical_audio_adapter
+        start, end = self.CORTICAL_PHONEMIC_SLOTS
+        slot = end - start
+        fracs = _np.linspace(0.05, 1.0, _ENGINE_BINS)
+        tbl = _np.zeros((_ENGINE_BINS, slot))
+        for i, s in enumerate(fracs):
+            try:
+                ph = _np.asarray(ad.encode(engine_tone(float(s))), dtype=float).flatten()
+            except Exception:
+                ph = _np.asarray(ad.encode_silent(), dtype=float).flatten()
+            tbl[i, :min(slot, ph.size)] = ph[:slot]
+        self._engine_fracs = fracs
+        self._engine_phase_table = tbl
+        return tbl
+
+    def hear_self_motion(self, speed_frac: float) -> None:
+        """The substrate HEARS its own engine — a faint, steady note whose pitch/timbre rides my
+        speed, written straight to the phonemic cortical slot. NOT via feed_audio: my own engine
+        is efference-known body sound («это я еду»), so it perceives WITHOUT presence, without a
+        prosodic-arousal jolt, without a sound-memory episode. Speed binds to the sound across
+        slots (the motor + phonemic slots are co-active); effort stays in the motor slot. A REAL
+        ear event (a voice, live typing) MASKS the hum — it yields the slot back at full gain,
+        exactly as you stop hearing the engine the moment someone speaks."""
+        import numpy as _np
+        start, end = self.CORTICAL_PHONEMIC_SLOTS
+        try:
+            audio_recent = (self.loop.ts - self._last_audio_ts) < self._audio_active_window_s
+        except Exception:
+            audio_recent = False
+        if audio_recent or getattr(self, "_live_typing_active", False):
+            self.release_self_motion()                 # a real sound owns the ear — hand it back
+            return
+        tbl = self._engine_table()
+        i = int(_np.argmin(_np.abs(self._engine_fracs - float(_np.clip(speed_frac, 0.05, 1.0)))))
+        self._set_cortical_input_slot(start, end, phases=tbl[i],
+                                      gain=_np.full(end - start, _ENGINE_GAIN))
+        self._engine_hum_on = True
+
+    def release_self_motion(self) -> None:
+        """Drive over (or a voice took the ear) — restore the phonemic slot to full gain so a
+        later voice isn't left faint by the hum's lingering low drive. Idempotent."""
+        if getattr(self, "_engine_hum_on", False):
+            start, end = self.CORTICAL_PHONEMIC_SLOTS
+            self._cortical_gain[start:end] = 1.0
+            self._engine_hum_on = False
 
     def _visual_features(self, image) -> dict:
         """Gabor bank ⊕ chroma computed ONCE → {phases (cortical-slot input), envelope (recognition)}.

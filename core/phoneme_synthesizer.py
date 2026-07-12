@@ -465,6 +465,30 @@ def _render_palatal_glide(
     return wave.astype(np.float32)
 
 
+def engine_tone(speed_frac: float, dur: float = 0.25, seed: int = 7) -> np.ndarray:
+    """The car's own engine note — a voiced buzz whose PITCH and TIMBRE rise with speed, so
+    the substrate can HEAR how fast it is going (auditory proprioception). Same source-filter
+    render as a vowel, but it is no phoneme — a steady growl, not an utterance.
+
+    speed → BOTH the sub-octave fundamental (90→150 Hz — kept under an octave so a tone's 2·F0
+    harmonics can't alias idle onto mid-speed) AND a sweeping body resonance (F1 350→1600 Hz).
+    The moving formant is what makes speed an ORDERED direction in the cochlear bank: one
+    spectral peak slides monotonically across the ERB channels (probe 2026-07-12: Spearman
+    +0.98 speed↔cochlear-distance, vs +0.58 for a plain F0 sweep that octave-aliases). Load /
+    throttle is DELIBERATELY not encoded here — it swamps the speed axis in the same 21 channels
+    and the substrate already knows its own throttle from the motor slot; sound carries speed,
+    effort binds across slots. Bright is a mild fixed engine colour, not a throttle read."""
+    s = float(np.clip(speed_frac, 0.0, 1.0))
+    f0 = 90.0 + 60.0 * s
+    f1 = 350.0 + 1250.0 * s
+    n = max(4, int(dur * SR))
+    rng = np.random.RandomState(int(seed))
+    formants = [np.full(n, f1), np.full(n, f1 * 1.8), np.full(n, 2400.0)]
+    wave = _render_voiced_with_formants(n, f0, formants, rng, bright=0.3)
+    wave *= _envelope(n, 0.03, 0.03)              # gentle attack/release — a sustained note, no click
+    return wave.astype(np.float32)
+
+
 def _crossfade_concat(chunks: list[np.ndarray]) -> np.ndarray:
     """Concatenate with raised-cosine crossfade.
 
