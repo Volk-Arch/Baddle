@@ -91,6 +91,10 @@ Pick by appetite. `[ ]` open · `[-]` deferred. **Только ОТКРЫТОЕ*
 
 - [ ] **Звук мотора в sim** — тон по RPM/throttle через `phoneme_synthesizer` (форманты) → cochlear → субстрат СЛЫШИТ свою скорость
   (проприоцепция слухом), привязка звук↔скорость↔усилие. Дёшево, переиспользует готовое. probe: связывается ли тон с мотор-состоянием.
+  ⊙ **Probe 07-12** ([[project-engine-sound-probe-20260712]]): технически ДА — **speed→formant sweep** (F1 350→1600 Hz) даёт чистый
+  упорядоченный cochlear-градиент (Spearman +0.84..0.98); linear F0 алиасит по октаве; **throttle в тембр НЕ пихать** (схлопывает
+  сетку, effort уже в motor-слоте). НО speed УЖЕ sensed эмерджентно (optic-flow forward-zoom, `_last_speed`) → маршрут ТРЕТИЙ,
+  redundant; payoff = showcase-richness, не способность. **Строить или нет = value-call (LITMUS vs показ).**
 
 
 
