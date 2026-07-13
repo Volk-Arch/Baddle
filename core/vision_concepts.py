@@ -104,7 +104,11 @@ class VisionConcepts:
         if sims.size == 1:
             return (words[best], float(sims[best])) if sims[best] > self._LONE_BAR else (None, float(sims[best]))
         rest = np.delete(sims, best)
-        bar = adaptive_resonance_threshold(rest, hard_floor=0.0)
+        # robust (median + k·MAD), not mean + k·σ: with few, densely-clustered concepts the mean+2σ bar
+        # inflates past 1.0 > max(cos) → NOTHING is ever recognised (every object stays «объект #N», and
+        # learning красный=урон by view silently never fires). Median/MAD isn't dragged by the cluster, so
+        # a genuine winner still clears the bar — the outlier-among-concepts criterion, made reachable.
+        bar = adaptive_resonance_threshold(rest, hard_floor=0.0, robust=True, sigma_k=2.5)
         if sims[best] >= bar:
             return words[best], float(sims[best])
         return None, float(sims[best])

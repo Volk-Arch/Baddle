@@ -38,21 +38,32 @@ def _egomotion(a, b) -> "tuple[int, int]":
     return int(dx), int(dy)
 
 
+_LOOM_BINS: dict = {}                                # radial bin membership per frame shape (frame-independent)
+
+
 def _looming(prev, cur, nb: int = 40) -> int:
     """Radial expansion between frames — an object growing from the centre (приближение = угроза).
     The radial intensity profile is cross-correlated: an OUTWARD shift = the object's border moved
     out = it's getting closer. Returns the shift in bins (>0 approach, <0 recede), no cv2 — the
-    innate looming detector of the magno path (a thing flying AT you → startle before you name it)."""
+    innate looming detector of the magno path (a thing flying AT you → startle before you name it).
+    The radial histogram is a cached bin-index ⊕ np.bincount, not a per-bin Python loop (Δ=0)."""
     def profile(f):
         g = f if f.ndim == 2 else f.mean(2)
         h, w = g.shape
-        y, x = np.mgrid[0:h, 0:w]
-        rad = np.sqrt((x - w / 2.0) ** 2 + (y - h / 2.0) ** 2)
-        bins = np.linspace(0, rad.max(), nb + 1)
-        pr = np.zeros(nb)
-        for i in range(nb):
-            m = (rad >= bins[i]) & (rad < bins[i + 1])
-            pr[i] = np.abs(g[m]).mean() if m.any() else 0.0
+        cache = _LOOM_BINS.get((h, w, nb))
+        if cache is None:                            # rad/bins depend only on shape → build once per shape
+            y, x = np.mgrid[0:h, 0:w]
+            rad = np.sqrt((x - w / 2.0) ** 2 + (y - h / 2.0) ** 2)
+            bins = np.linspace(0, rad.max(), nb + 1)
+            idx = np.searchsorted(bins, rad.ravel(), side="right") - 1   # bins[i]<=r<bins[i+1]; r==max excluded
+            valid = (idx >= 0) & (idx < nb)
+            iv = idx[valid]
+            cnt = np.bincount(iv, minlength=nb).astype(float)
+            cache = (iv, valid, np.where(cnt > 0, cnt, 1.0), cnt > 0)
+            _LOOM_BINS[(h, w, nb)] = cache
+        iv, valid, cnt_safe, nz = cache
+        s = np.bincount(iv, weights=np.abs(g).ravel()[valid], minlength=nb)
+        pr = np.where(nz, s / cnt_safe, 0.0)         # per-bin mean = Σ/count (identical to g[m].mean())
         return pr - pr.mean()
     pp, pc = profile(prev), profile(cur)
     xc = np.correlate(pc, pp, mode="full")
@@ -62,6 +73,27 @@ def _looming(prev, cur, nb: int = 40) -> int:
         d = xc[pk - 1] - 2 * xc[pk] + xc[pk + 1]
         off = 0.5 * (xc[pk - 1] - xc[pk + 1]) / d if abs(d) > 1e-9 else 0.0
     return float(pk + off - (nb - 1))
+
+
+def _disparity(left, right, max_disp: int = 24, win: int = 9) -> "np.ndarray | None":
+    """Horizontal block-matching stereo (epipolar) — the two eyes differ by a horizontal shift that
+    grows with closeness, so per-pixel disparity IS a depth proxy. For each candidate shift d, aggregate
+    SSD over a window; the per-pixel winner is the disparity (larger = nearer). np.roll + uniform_filter,
+    same toolkit as the saccade priority map — no cv2, no new engine. → float map (0..max_disp), monotone
+    with closeness (probe: a near patch recovers its true shift; a receding gradient rises far→near)."""
+    from scipy.ndimage import uniform_filter
+    L = left.mean(2) if left.ndim == 3 else np.asarray(left, dtype=float)
+    R = right.mean(2) if right.ndim == 3 else np.asarray(right, dtype=float)
+    if L.shape != R.shape or L.size == 0:
+        return None
+    if L.max() > 1.0:
+        L = L / 255.0
+    if R.max() > 1.0:
+        R = R / 255.0
+    cost = np.empty((max_disp,) + L.shape)
+    for d in range(max_disp):
+        cost[d] = uniform_filter((L - np.roll(R, d, axis=1)) ** 2, win)
+    return uniform_filter(np.argmin(cost, axis=0).astype(float), win)
 
 
 def _warp_scale(img, s: float, cy: float, cx: float):
@@ -77,41 +109,54 @@ def _global_scale(prev, cur, foe=None, lo: float = 0.96, hi: float = 1.04, steps
     EXPANDS from a focus-of-expansion (FOE); `_egomotion`'s (dx,dy) phase-correlation can't see an
     expansion (it's not a shift). A centre-zoom search returns the scale that best aligns prev→cur.
     Shift ⊕ scale stabilise the background so `_temporal_activity` sees only the object's OWN motion.
-    FOE defaults to the frame centre (walking straight ahead). Returns ~1.0 for a static camera."""
+    FOE defaults to the frame centre (walking straight ahead). Returns ~1.0 for a static camera.
+    Coarse-to-fine over the SAME linspace grid: evaluate every 2nd scale, then the neighbours of the
+    coarse best — for a unimodal MSE(s) that lands on the exact full-sweep argmin (Δ=0 verified on a
+    POV clip), at ~11 warps instead of 17."""
     a = prev.mean(2) if np.asarray(prev).ndim == 3 else np.asarray(prev, dtype=float)
     b = cur.mean(2) if np.asarray(cur).ndim == 3 else np.asarray(cur, dtype=float)
     h, w = a.shape
     cy, cx = (h / 2.0, w / 2.0) if foe is None else foe
-    best = (float("inf"), 1.0)
-    for s in np.linspace(lo, hi, steps):
-        try:
-            aw = _warp_scale(a, float(s), cy, cx)
-        except Exception:
-            return 1.0
-        d = float(((aw - b)[8:-8, 8:-8] ** 2).mean())
-        if d < best[0]:
-            best = (d, float(s))
-    return best[1]
+    grid = np.linspace(lo, hi, steps)
+    vals: dict = {}
+
+    def _mse(i):
+        aw = _warp_scale(a, float(grid[i]), cy, cx)
+        return float(((aw - b)[8:-8, 8:-8] ** 2).mean())
+    try:
+        for i in range(0, steps, 2):                 # coarse sweep — every 2nd scale
+            vals[i] = _mse(i)
+        bi = min(vals, key=vals.get)
+        for i in (bi - 1, bi + 1):                   # refine — the two neighbours of the coarse best
+            if 0 <= i < steps and i not in vals:
+                vals[i] = _mse(i)
+    except Exception:
+        return 1.0
+    return float(grid[min(vals, key=vals.get)])
 
 
-def _temporal_activity(frames, thr_k: float = 0.3, min_frac: float = 0.008):
-    """Objects from MOTION — the emergent figure/ground primitive (no colour, no learned objectness).
-    Per-pixel temporal VARIANCE over a frame window: a moving thing varies in time, the still background
-    ~doesn't. Returns a LIST of boolean masks — every connected mover ≥ min_frac of the frame, LARGEST
-    first; [] if none. Several movers → several objects (the click picks which is in focus). Assumes a
-    still background — the caller egomotion-compensates the window first so only own-motion remains."""
+def _motion_stack(frames):
+    """The egomotion-compensated window as a mean-subtracted float stack (per-frame exposure removed),
+    or None if too short / empty. BOTH motion signals read it: energy = its temporal std, coherence =
+    its spatially-pooled std ratio — one window, one exposure-normalisation, two readouts."""
     if frames is None or len(frames) < 3:
-        return []
+        return None
     stack = np.array([np.asarray(f).mean(2) if np.asarray(f).ndim == 3 else np.asarray(f, dtype=float)
                       for f in frames], dtype=float)
-    stack = stack - stack.reshape(len(stack), -1).mean(1)[:, None, None]   # remove per-frame exposure
-    std = stack.std(0)
-    if std.max() < 1e-9:
+    return stack - stack.reshape(len(stack), -1).mean(1)[:, None, None]
+
+
+def _mask_components(field, thr_k: float = 0.3, min_frac: float = 0.008, close_iter: int = 2):
+    """Substrate-relative figure/ground: a scalar field → connected masks above its OWN mean+kσ, LARGEST
+    first; [] if none. The SHARED segmentor for both motion readouts — temporal-activity ENERGY and motion
+    COHERENCE — so a second signal reuses ONE substrate-relative cut, not a second magic threshold."""
+    field = np.asarray(field, dtype=float)
+    if field.size == 0 or field.max() < 1e-9:
         return []
-    m = std > std.mean() + thr_k * std.std()
+    m = field > field.mean() + thr_k * field.std()
     try:
         from scipy.ndimage import binary_closing, binary_fill_holes, label
-        m = binary_fill_holes(binary_closing(m, iterations=2))
+        m = binary_fill_holes(binary_closing(m, iterations=close_iter))
         lbl, n = label(m)
         if n == 0:
             return []
@@ -123,24 +168,154 @@ def _temporal_activity(frames, thr_k: float = 0.3, min_frac: float = 0.008):
         return [m] if m.any() else []
 
 
-def _depth_segments(depth, n_levels: int = 6, min_frac: float = 0.01):
-    """STEREO seam (the ONE right path): an object = a connected region of COHERENT DEPTH. Depth binds
-    parts that look different or move differently (a truck's cab+bed share depth; a TURNING body stays
-    one depth — depth never splits rotation, where motion does) and is bounded by depth discontinuities.
-    Binocular disparity plugs in HERE (~2 weeks); until then `_segment_objects` falls back to motion.
-    Quantise depth into levels → connected components per level. Returns object masks (largest first)."""
+def _temporal_activity(frames, thr_k: float = 0.3, min_frac: float = 0.008):
+    """Objects from MOTION ENERGY — the emergent figure/ground primitive (no colour, no learned objectness).
+    Per-pixel temporal VARIANCE over a frame window: a moving thing varies in time, the still background
+    ~doesn't. Returns a LIST of boolean masks — every connected mover ≥ min_frac of the frame, LARGEST
+    first; [] if none. Several movers → several objects (the click picks which is in focus). Assumes a
+    still background — the caller egomotion-compensates the window first so only own-motion remains."""
+    stack = _motion_stack(frames)
+    if stack is None:
+        return []
+    return _mask_components(stack.std(0), thr_k, min_frac)
+
+
+def _motion_coherence(frames, sig: float = 3.0):
+    """MT motion COHERENCE — does the NEIGHBOURHOOD move together, not just «is there motion» (that's
+    energy). On a motion-DEFINED form — a shape made only of coherently-moving noise, with no static edge
+    (text-in-flicker) — energy (`_temporal_activity`'s std) fires EQUALLY on figure and ground: the form
+    is invisible to it. Coherence = std_t(spatially-blurred stack) / blur(std_t(stack)): motion that agrees
+    across a neighbourhood survives the spatial pool, independent flicker cancels. Returns a [0,1] map —
+    the coherently-moving figure bright, incoherent noise dark — gated to where motion EXISTS (energy above
+    its own mean; coherence is undefined in the still background). Still / too-short window → None.
+
+    Energy and coherence see DIFFERENT things (probe 2026-07-13): energy draws a clean object but only
+    noise on motion-text; coherence reads the text but smears a smooth object — two aspects of one motion
+    (how much / how agreed), like magno/parvo of one light. So this ADDS a readout, it does not replace."""
+    stack = _motion_stack(frames)
+    if stack is None:
+        return None
+    e = stack.std(0)
+    if e.max() < 1e-9:
+        return None
+    from scipy.ndimage import gaussian_filter
+    blur = np.stack([gaussian_filter(f, sig) for f in stack])
+    coh = gaussian_filter(blur.std(0) / (gaussian_filter(e, sig) + 1e-6), 2.0)
+    # MT coherence rides the ENERGY output — meaningful only where motion is SIGNIFICANT, the SAME
+    # substrate-relative cut the energy segmentor uses (mean+0.3σ). Weaker gates let coherence bleed into
+    # faint bloom/shadow motion OUTSIDE the real mover and phantom-segment a plain scene (probe: milk 54%
+    # of the coherent figure sat off the object); tying it to energy's own figure keeps coherence a
+    # REFINEMENT of motion (is it agreed?), never an invention of motion where energy sees none. On a
+    # motion-defined form energy is ~uniformly high across the field, so this barely cuts the form spatially.
+    coh = coh * (e > e.mean() + 0.3 * e.std())
+    m = float(coh.max())
+    return coh / m if m > 1e-9 else None
+
+
+_ME_KERNELS: dict = {}   # cached spatial Gabor quadrature pairs per (orientation) — frame-independent
+
+
+def _motion_energy_coherence(full, ds: int = 1):
+    """MT direction-coherence anomaly (Adelson-Bergen motion-energy, no cv2) — the MOTION half of reading.
+    Text where movement-coherence DEVIATES from the field: a motion-defined glyph in noise (a coherence
+    PEAK) or a still glyph over a moving field (a DIP). Downsampled for cost; returns a [0,1] map at the
+    FULL frame size, or None if the window is still (nothing moves → no motion signal)."""
+    from scipy.ndimage import gaussian_filter
+    from scipy.signal import fftconvolve
+    from PIL import Image
+    st = full[:, ::ds, ::ds].astype(float)
+    st = st - st.mean((1, 2), keepdims=True)
+    T, H, W = st.shape
+    if H < 8 or W < 8 or float(st.std()) < 1e-3:         # a still window has no motion to read
+        return None
+    tt = np.arange(-4, 5)                                # temporal quadrature — fast(odd)/slow(even) → direction
+    tcos = (np.exp(-tt ** 2 / 8.0) * np.cos(2 * np.pi * 0.18 * tt))[:, None, None]
+    tsin = (np.exp(-tt ** 2 / 8.0) * np.sin(2 * np.pi * 0.18 * tt))[:, None, None]
+    if not _ME_KERNELS:
+        c = np.arange(-6, 7); xx, yy = np.meshgrid(c, c)
+        env = np.exp(-(xx ** 2 + yy ** 2) / (2 * 3.0 ** 2))
+        for th in (0.0, np.pi / 4, np.pi / 2, 3 * np.pi / 4):
+            xr = xx * np.cos(th) + yy * np.sin(th)
+            _ME_KERNELS[th] = (env * np.cos(2 * np.pi * 0.28 * xr), env * np.sin(2 * np.pi * 0.28 * xr))
+    vx = np.zeros((H, W)); vy = np.zeros((H, W)); tot = np.zeros((H, W))
+    for th, (ge, go) in _ME_KERNELS.items():
+        # ONE batched FFT over the whole stack (axes 1,2 = space), then a batched temporal convolution.
+        se = fftconvolve(st, ge[None], mode="same", axes=(1, 2))
+        so = fftconvolve(st, go[None], mode="same", axes=(1, 2))
+        a = fftconvolve(se, tcos, mode="same", axes=0); b = fftconvolve(so, tsin, mode="same", axes=0)
+        c2 = fftconvolve(so, tcos, mode="same", axes=0); d = fftconvolve(se, tsin, mode="same", axes=0)
+        e_pos = ((a - b) ** 2 + (c2 + d) ** 2).mean(0)
+        e_neg = ((a + b) ** 2 + (c2 - d) ** 2).mean(0)
+        net = e_pos - e_neg
+        vx += net * np.cos(th); vy += net * np.sin(th)
+        tot += e_pos + e_neg
+    coh = gaussian_filter(np.sqrt(vx ** 2 + vy ** 2) / (tot + 1e-6), 2.0)
+    rm = np.abs(coh - float(np.median(coh)))             # the coherence anomaly (peak OR dip)
+    lo, hi = float(rm.min()), float(rm.max())
+    if hi <= lo:
+        return None
+    rm = (rm - lo) / (hi - lo)
+    Hf, Wf = full.shape[1], full.shape[2]
+    if (H, W) != (Hf, Wf):
+        rm = np.asarray(Image.fromarray((rm * 255).astype("uint8")).resize((Wf, Hf), Image.BILINEAR), float) / 255.0
+    return rm
+
+
+def _read_coherence(frames):
+    """READING map — where TEXT sits, letters BRIGHT. STATIC form is the BASIS (how a human reads — no
+    movement needed): dark ink on a light page is a contrast anomaly, seen at a glance. MOTION is an OVERLAY
+    (Adelson-Bergen MT), used only where static contrast can't carry the text — a motion-defined captcha, or
+    a still text a moving field would swamp. ONE map, the stronger source per pixel: static wins a page,
+    motion a captcha (probe 2026-07-13, Igor «а как человек распознаёт без движения?» — статика первична,
+    движение надстройка, как в V1: краёв даёт и сетчатка, и MT).
+
+    ONE decision — is the field STILL or MOVING? A still page → STATIC contrast (inverted luminance, dark
+    ink → bright). A moving field → MOTION energy (`_motion_energy_coherence`, which covers BOTH a
+    motion-defined captcha AND a static text over a moving background — the coherence DIP). You don't read
+    contrast off a boiling noise field, and you don't need motion off a still page; the world's own motion
+    picks the organ, as in the eye."""
+    from scipy.ndimage import gaussian_filter
+    if frames is None or len(frames) == 0:
+        return None
+    full = np.array([(np.asarray(f).mean(2) if np.asarray(f).ndim == 3 else np.asarray(f, dtype=float))
+                     for f in frames], dtype=float)
+    T = full.shape[0]
+    moved = (float((full - full.mean((1, 2), keepdims=True)).std(0).mean()) if T > 1 else 0.0)
+    if moved > 0.5 and T >= 6:                           # the field MOVES → motion-defined / static-on-moving
+        return _motion_energy_coherence(full)
+    last = full[-1]                                      # the field is STILL → static contrast (a page)
+    inv = 1.0 - last / (float(last.max()) + 1e-9)        # dark ink → bright, light page → ~0
+    static = gaussian_filter(np.clip(inv - float(np.median(inv)), 0.0, None), 1.0)
+    hi = float(static.max())
+    return static / hi if hi > 1e-9 else None
+
+
+def _depth_segments(depth, min_frac: float = 0.006):
+    """FIGURE-GROUND, not depth-level slicing: an object is a connected region that PROTRUDES above
+    the GROUND plane; the floor is ONE surface, not a stack of «objects». Reuses the affordance
+    field's `ground_domain` (`excess > gate` = mass) so segmentation and the field share ONE
+    ground/figure split — a human sees the road as one ground with things standing out of it, and
+    doesn't «see» boundaries where the smooth floor just recedes.
+
+    The old n_levels quantisation carved the continuous ground into ~6 horizontal depth bands, each a
+    phantom «object» — probe 2026-07-06: of ~8.5 masks/frame, ~8.4 were ground bands and ~0.2 real.
+    The over-segmentation was self-inflicted boundary computation (Igor: «человек делит физически
+    прекрасно»), not scene noise — task-irrelevance is a SEPARATE attention stage (the tunnel/fovea)."""
     d = np.asarray(depth, dtype=float)
     if d.size == 0:
         return []
-    lo, hi = np.percentile(d, 2), np.percentile(d, 98)
-    q = np.clip(((d - lo) / (hi - lo + 1e-9) * n_levels).astype(int), 0, n_levels - 1)
-    from scipy.ndimage import label
-    out, min_px = [], max(4, int(min_frac * d.size))
-    for lv in range(n_levels):
-        lbl, n = label(q == lv)
-        sizes = np.bincount(lbl.ravel()); sizes[0] = 0
-        out += [lbl == i for i in range(1, n + 1) if sizes[i] >= min_px]
-    return sorted(out, key=lambda m: -int(m.sum()))
+    from process.affordance_field import ground_domain
+    from scipy.ndimage import label, binary_closing, binary_fill_holes
+    y0, lower, excess, gate, med = ground_domain(d)
+    mass = np.zeros(d.shape, bool)
+    mass[y0:] = excess > gate                                        # what stands out of the floor = figure
+    mass = binary_fill_holes(binary_closing(mass, iterations=1))     # crisp, closed silhouettes
+    lbl, n = label(mass)
+    if n == 0:
+        return []
+    sizes = np.bincount(lbl.ravel()); sizes[0] = 0
+    min_px = max(4, int(min_frac * d.size))
+    return sorted([lbl == i for i in range(1, n + 1) if sizes[i] >= min_px], key=lambda m: -int(m.sum()))
 
 
 def _segment_objects(frames, depth=None):
@@ -152,7 +327,15 @@ def _segment_objects(frames, depth=None):
     learned up close binds it as a whole). Callers don't change when stereo fills `depth` — one seam."""
     if depth is not None:
         return _depth_segments(depth)
-    masks = _temporal_activity(frames)               # moving pixels (fragmented by uneven variance)
+    masks = _temporal_activity(frames)               # motion ENERGY movers (fragmented by uneven variance)
+    # motion COHERENCE movers — the figure that moves TOGETHER but has no static edge (a motion-defined
+    # form: text-in-noise). Energy is blind to it (fires on the whole flickering field); coherence lifts it
+    # out with the SAME substrate-relative cut. On a plain scene where energy already found the mover this
+    # adds ~nothing (the object moves coherently → the two agree, overlapping masks fold into one below);
+    # a motion-defined shape appears ONLY here — the reading arc's входной слой (probe 2026-07-13).
+    coh = _motion_coherence(frames)
+    if coh is not None:
+        masks = masks + _mask_components(coh, thr_k=0.5)   # stricter cut: only a clean coherent figure
     if not masks:
         return []
     union = masks[0].copy()
@@ -168,10 +351,14 @@ def _segment_objects(frames, depth=None):
     return sorted([lbl == i for i in range(1, n + 1) if sizes[i] >= min_px], key=lambda m: -int(m.sum()))
 
 
-def _object_parts(frame, mask, k: int = 5, min_px: int = 25):
-    """Split a segmented object into PARTS by colour+position — colour is RIGHT here, WITHIN a part
-    (skin, shirt, jacket are each ~uniform); it only failed at the object level (face≠shirt). The
-    level below the object in the container hierarchy. Returns (label_map, part_ids) or (None, [])."""
+def _object_parts(frame, mask, min_px: int = 25, kmax: int = 4, sil_bar: float = 0.5):
+    """Split an object into PARTS — the DATA-DRIVEN number of appearance-coherent regions (cab+bed
+    = 2, a uniform sign = 1), NOT a fixed k. Colour is the part cue (skin, shirt, cab, bed are each
+    ~uniform); position is a WEAK tiebreaker (down-weighted) so a split follows appearance, not the
+    grid. The count EMERGES from the silhouette: the k∈[2,kmax] with the best cluster separation, or
+    1 when no split beats the bar (the object is one uniform thing). The old fixed k=5 carved EVERY
+    object — even a plain sign — into 5 arbitrary clusters (probe 2026-07-06: foveal parts were
+    ALWAYS ~5). Returns (label_map, part_ids) or (None, [])."""
     arr = np.asarray(frame, dtype=float)
     if arr.ndim != 3 or mask is None or getattr(mask, "shape", None) != arr.shape[:2]:
         return None, []
@@ -181,45 +368,237 @@ def _object_parts(frame, mask, k: int = 5, min_px: int = 25):
     h, w = mask.shape
     try:
         from scipy.cluster.vq import kmeans2
+        from sklearn.metrics import silhouette_score
+        # colour-dominant features: RGB raw-scaled, position ×0.25 (a weak split of same-colour blobs)
         feat = np.stack([arr[ys, xs, 0], arr[ys, xs, 1], arr[ys, xs, 2],
-                         xs * 0.7 * 255.0 / w, ys * 0.7 * 255.0 / h], axis=-1).astype(float)
-        _c, lab = kmeans2(feat, k, minit="++", seed=2, iter=20)
+                         xs * 0.25 * 255.0 / w, ys * 0.25 * 255.0 / h], axis=-1).astype(float)
+        fz = (feat - feat.mean(0)) / (feat.std(0) + 1e-9)
+        # emergent k via silhouette on a subsample (O(n²)); final kmeans uses all pixels
+        idx = np.random.default_rng(2).choice(len(fz), min(len(fz), 300), replace=False)
+        best_k, best_s = 1, -1.0
+        for k in range(2, min(kmax, len(fz) // 15) + 1):
+            _c, lab = kmeans2(fz[idx], k, minit="++", seed=2, iter=25)
+            if len(set(lab.tolist())) < k:
+                continue
+            s = float(silhouette_score(fz[idx], lab))
+            if s > best_s:
+                best_s, best_k = s, k
+        k_star = best_k if best_s >= sil_bar else 1
+        _c, lab = kmeans2(fz, k_star, minit="++", seed=2, iter=25)
     except Exception:
         return None, []
     parts = np.full(mask.shape, -1, dtype=int)
     parts[ys, xs] = lab
-    pids = [p for p in range(k) if int((parts == p).sum()) >= min_px]
+    pids = [p for p in range(k_star) if int((parts == p).sum()) >= min_px]
     return parts, pids
 
 
-def _part_roles(parts, pids):
-    """Topological role of each part — REUSE role_topology over the parts' spatial-ADJACENCY co-occ
-    (parts that touch co-occur). Returns {pid: (role, star)}: the CENTRE part (core, high star) vs
-    PERIPHERY (detail). One level of the recursive scene>object>parts container hierarchy; no new
-    mechanism — role_class already reads centre/container/periphery, just fed a visual co-occ."""
+def _shape_signature(mask, n_bins: int = 64, n_harm: int = 10):
+    """The silhouette's SHAPE as a frequency signature — the contour organ the retina lacked (V4).
+    r(θ) = centroid→boundary distance per angle → FFT magnitudes, normalised: translation-invariant
+    (centroid-relative), scale-invariant (÷mean r), rotation-invariant (magnitudes). «Shape as
+    resonant modes» — the same wave/resonator physics as the rest of the substrate. A truck's
+    silhouette, a face's oval ARE curves; this reads them. Probe 2026-07-06: separates 6 shapes at
+    acc 1.0 pose-invariant (a raw silhouette 0.5), and the sim's own object silhouettes at retina res
+    0.67 (trees 0.80). Feeds category recognition by FORM where the raw Gabor patch was probe-NEG.
+    Returns a unit n_harm-vector, or None if the silhouette is too small."""
+    m = np.asarray(mask, dtype=bool)
+    ys, xs = np.where(m)
+    if len(xs) < 16:
+        return None
+    from scipy.ndimage import binary_erosion
+    cy, cx = ys.mean(), xs.mean()
+    by, bx = np.where(m & ~binary_erosion(m))
+    if len(bx) < 12:
+        return None
+    ang = np.arctan2(by - cy, bx - cx)
+    rad = np.hypot(by - cy, bx - cx)
+    bins = ((ang + np.pi) / (2 * np.pi) * n_bins).astype(int) % n_bins
+    r = np.full(n_bins, np.nan)
+    for b in range(n_bins):
+        sel = rad[bins == b]
+        if len(sel):
+            r[b] = sel.max()                              # outer boundary per angle (the silhouette)
+    good = ~np.isnan(r)
+    if good.sum() < n_bins // 2:
+        return None
+    idx = np.arange(n_bins)
+    r = np.interp(idx, idx[good], r[good], period=n_bins)  # close the contour over unseen angles
+    r = r / (r.mean() + 1e-9)                             # scale-invariant
+    fd = np.abs(np.fft.rfft(r))[1:1 + n_harm]             # rotation/translation-invariant magnitudes
+    return fd / (np.linalg.norm(fd) + 1e-9)
+
+
+def _mask_chroma(frame, mask):
+    """The OBJECT's colour as a compact opponent summary — mean (a = red−green, b = yellow−blue) over
+    the silhouette's OWN pixels. Category recognition's colour half: a red sign and a blue sign share
+    a silhouette (the frequency signature is form-blind), so form alone collapses them; the mean
+    opponent is what tells them apart. Coarse on purpose (parvo colour IS coarse — a colour, not a
+    texture map). Greyscale frame / empty mask → zeros: a silent channel, no colour pull, like a flat
+    retinal field. Reuses the parvo opponency (`_opponent`), the same «what is it» axis as recall."""
+    arr = np.asarray(frame, dtype=float)
+    m = np.asarray(mask, dtype=bool)
+    if arr.ndim != 3 or arr.shape[2] < 3 or not m.any():
+        return np.zeros(2)
+    if arr.max() > 1.0:
+        arr = arr / 255.0
+    from adapters.phase_chromatic import _opponent
+    a, yb = _opponent(arr[..., :3])
+    return np.array([float(a[m].mean()), float(yb[m].mean())])
+
+
+_STRUCT_N = 16   # oscillators of the part-graph FHRR signature (small — colour+role, not a texture map)
+
+
+def _object_structure(frame, mask):
+    """The object's STRUCTURE as a wave signature — «часть→целое», the piece the holistic contour is
+    blind to (a mirror flips its parts but not its outline). Each part is bound (FHRR: phase addition,
+    belief_core's binding primitive) to its ROLE (star ⊕ gravity-asym from _part_roles), and the parts
+    are superposed. So «red-ABOVE-blue» ⊛ its role ≠ «blue-above-red» ⊛ its role ≠ their bare sum
+    (probe 2026-07-06: mirror cos 0.39, sum-cos 0.17 — a NEW pattern, not the sum). Reuses the wave
+    algebra already in belief_core — no new mechanism, gravity is the order the asym axis needs. Returns
+    a (2·_STRUCT_N,) real vector (cos⊕sin of the superposed phases), or None for a uniform 1-part object
+    (no internal structure → the channel is silent, the object rides on form⊕colour)."""
+    parts, pids = _object_parts(frame, mask)
     if parts is None or len(pids) < 2:
-        return {p: ("centre", 0.0) for p in pids}
+        return None
+    roles = _part_roles(parts, pids)
+    arr = np.asarray(frame, dtype=float)
+    rng = np.random.default_rng(7)                       # seed-fixed projection (deterministic across calls)
+    Rp = rng.standard_normal((_STRUCT_N, 3))             # part colour (RGB) → phases
+    Rr = rng.standard_normal((_STRUCT_N, 2))             # role (star, gravity-asym) → phases
+
+    def _proj(R, e):
+        e = np.asarray(e, dtype=float)
+        e = e / (np.linalg.norm(e) + 1e-9)
+        return (np.tanh(R @ e) + 1.0) * np.pi
+
+    acc = np.zeros(_STRUCT_N, dtype=complex)
+    for p in pids:
+        yy, xx = np.where(parts == p)
+        col = arr[yy, xx].mean(0)[:3]
+        role = roles[p]                                  # (class, star, asym)
+        bound = (_proj(Rp, col) + _proj(Rr, [role[1], role[2]])) % (2 * np.pi)   # part ⊛ role
+        acc += np.exp(1j * bound)                        # superpose the bound parts
+    ph = np.angle(acc) % (2 * np.pi)
+    return np.concatenate([np.cos(ph), np.sin(ph)])
+
+
+def _tex_dim() -> int:
+    """Texture-signature width — DERIVED from the bank, not hardcoded: V1 marginals (VISUAL_DIM) ⊕ V2
+    correlations (cross-orientation Δθ within each scale, + cross-scale Δθ for each ADJACENT octave
+    pair). Octave bank (0.05, 0.10, 0.25) × 8 orientations → 24 + 3·4 + 2·5 = 46. Add a scale to the
+    bank and this follows; nothing else in the facet needs touching."""
+    from adapters.phase_visual import VISUAL_DIM, N_ORIENTATIONS, SPATIAL_FREQS
+    S, O = len(SPATIAL_FREQS), N_ORIENTATIONS
+    return VISUAL_DIM + S * (O // 2) + (S - 1) * (O // 2 + 1)
+
+
+def _object_texture(frame, mask, retina):
+    """The object's SURFACE as a V1→V2 texture signature — «мех или гладкий клубок» INSIDE one outline,
+    the facet form/colour/structure are all blind to (a cat and a ball of yarn can share the silhouette,
+    the mean colour AND the part-graph; the WEAVE is what separates them). V1 = the Gabor bank already
+    run; V2 (Freeman & Simoncelli 2013) = CORRELATIONS across V1 channels — cross-orientation within
+    scale ⊕ cross-scale energy correlations, ROTATION-AVERAGED over absolute orientation (only Δθ kept),
+    so a fur rotated is still fur — the same invariance move _shape_signature gave form. Read over the
+    silhouette's OWN grid cells (background excluded, like _mask_chroma) → the surface, not the scene.
+    marg (V1, 1st order) ⊕ corr (V2, 2nd order), each unit. Probe 2026-07-07: fur↔yarn 93% through the
+    real belief path (79% on the old 2-freq bank — the octave 0.05 lifted it), 8 real textures. None for
+    a silhouette too small to carry a statistic (a silent channel — the object rides on form⊕colour⊕structure)."""
+    m = np.asarray(mask, dtype=bool)
+    ys, xs = np.where(m)
+    if len(xs) < 64:
+        return None
+    y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
+    if min(y1 - y0, x1 - x0) < 24:
+        return None
+    grid = int(np.clip(min(y1 - y0, x1 - x0) // 10, 6, 16))   # V2 RF scales with the object; cell ~10px
+    loc = np.asarray(retina.encode_local(np.asarray(frame)[y0:y1, x0:x1], grid=grid))
+    C = retina.n_channels
+    E = np.abs(loc.reshape(C, grid, grid))
+    from scipy.ndimage import zoom
+    mc = m[y0:y1, x0:x1].astype(float)
+    sel = (zoom(mc, (grid / mc.shape[0], grid / mc.shape[1]), order=1) > 0.5).ravel()
+    if int(sel.sum()) < 4:                                    # too little surface inside the grid → silent
+        return None
+    S, O = len(retina.freqs), retina.n_orientations
+    Ef = E.reshape(C, -1)[:, sel]                             # [C, surface cells only]
+    marg = Ef.mean(1); marg = marg / (np.linalg.norm(marg) + 1e-9)       # V1 energy per channel
+    En = Ef.reshape(S, O, -1)
+    En = En - En.mean(2, keepdims=True)
+    En = En / (np.linalg.norm(En, axis=2, keepdims=True) + 1e-9)         # spatial unit per channel
+    corr = []
+    for s in range(S):                                       # cross-orientation within scale, by Δθ
+        for d in range(1, O // 2 + 1):
+            corr.append(float(np.mean([En[s, o] @ En[s, (o + d) % O] for o in range(O)])))
+    for s in range(S - 1):                                   # cross-scale between ADJACENT octaves, by Δθ
+        for d in range(0, O // 2 + 1):
+            corr.append(float(np.mean([En[s, o] @ En[s + 1, (o + d) % O] for o in range(O)])))
+    corr = np.asarray(corr); corr = corr / (np.linalg.norm(corr) + 1e-9)
+    v = np.concatenate([marg, corr])
+    return v / (np.linalg.norm(v) + 1e-9)                     # (_tex_dim(),) unit — like the other facets
+
+
+def _fuse_recognition(shape, colour, structure, texture=None, beta_s: float = 0.6, beta_t: float = 0.6):
+    """Category feature = FORM ⊕ COLOUR ⊕ STRUCTURE ⊕ TEXTURE — the silhouette's frequency signature, the
+    object's mean opponent colour, its part-graph FHRR signature, and its V1→V2 surface texture, each
+    unit-normed then concatenated. Form is the outline, colour tells a red sign from a blue, structure
+    tells «колесо под корпусом» from its mirror (which form+colour share), texture tells a cat from a
+    ball of yarn (which share the outline, the colour AND the parts — only the WEAVE differs). beta_s /
+    beta_t < 1 keep form/colour leading and structure/texture refining. Fixed dim 10+2+2·_STRUCT_N+_tex_dim()
+    → the shape belief_core never re-projects; a uniform / colourless / silhouette-less / smooth object
+    rides its silent channels (zeros). Whole unit-normed downstream by VisionConcepts."""
+    if shape is None:
+        return None
+    s = np.asarray(shape, dtype=float)
+    ns = float(np.linalg.norm(s))
+    s = s / ns if ns > 1e-9 else s
+    c = np.asarray(colour if colour is not None else np.zeros(2), dtype=float)
+    nc = float(np.linalg.norm(c))
+    c = c / nc if nc > 1e-9 else c
+    st = np.asarray(structure if structure is not None else np.zeros(2 * _STRUCT_N), dtype=float)
+    nst = float(np.linalg.norm(st))
+    st = (beta_s * st / nst) if nst > 1e-9 else st
+    tx = np.asarray(texture if texture is not None else np.zeros(_tex_dim()), dtype=float)
+    ntx = float(np.linalg.norm(tx))
+    tx = (beta_t * tx / ntx) if ntx > 1e-9 else tx
+    return np.concatenate([s, c, st, tx])
+
+
+def _part_roles(parts, pids):
+    """Topological role of each part — REUSE role_topology over the parts' spatial co-occ. Returns
+    {pid: (role, star, asym)}: role/star = centre-core vs periphery-detail (undirected shape); asym =
+    the part's GRAVITY DIRECTION (+ = sits ABOVE, − = below). The co-occ is ORIENTED top→bottom (the
+    higher part is the source), so the SAME role_topology.asym that carries causality reads part
+    ARRANGEMENT — «колесо под корпусом» — which the holistic contour is blind to (a mirror flips the
+    sign; probe 2026-07-06). No new mechanism: gravity is the ORDER the asym axis needs, as word order
+    is in text. One level of the recursive scene>object>parts hierarchy."""
+    if parts is None or len(pids) < 2:
+        return {p: ("centre", 0.0, 0.0) for p in pids}
+    cy = {p: float(np.where(parts == p)[0].mean()) for p in pids}    # row centroid — gravity order (y grows DOWN)
     co = {f"p{p}": {} for p in pids}
+    inc = {f"p{p}": {} for p in pids}                                 # in-edge mirror (asym needs it)
     for dy, dx in ((1, 0), (0, 1)):
         a = parts[:-dy or None, :-dx or None]
         b = parts[dy:, dx:]
         m = (a != b) & (a >= 0) & (b >= 0)
         for pa, pb in zip(a[m], b[m]):
-            ka, kb = f"p{pa}", f"p{pb}"
-            co[ka][kb] = co[ka].get(kb, 0.0) + 1.0
-            co[kb][ka] = co[kb].get(ka, 0.0) + 1.0
+            src, dst = (pa, pb) if cy[pa] < cy[pb] else (pb, pa)      # HIGHER part = source → lower = sink
+            ks, kd = f"p{src}", f"p{dst}"
+            co[ks][kd] = co[ks].get(kd, 0.0) + 1.0
+            inc[kd][ks] = inc[kd].get(ks, 0.0) + 1.0
     rt = type("_RT", (), {})()
     rt._word_cooc = co
-    rt._word_cooc_in = co
+    rt._word_cooc_in = inc
     from process.role_topology import role_class, node_role
     out = {}
     for p in pids:
         try:
             cls = role_class(rt, f"p{p}")
             r = node_role(rt, f"p{p}")
-            out[p] = (cls or "periphery", float(r[0]) if r else 0.0)
+            out[p] = (cls or "periphery", float(r[0]) if r else 0.0, float(r[3]) if r else 0.0)
         except Exception:
-            out[p] = ("periphery", 0.0)
+            out[p] = ("periphery", 0.0, 0.0)
     return out
 
 
@@ -233,6 +612,14 @@ class ObjectTracker:
     belief_core — no separate matcher. This subsumes «invariant recognition»: not needed, continuity
     carries identity (probe br_track_wave: riding held 25/25 through a turn, static lost it)."""
 
+    # object PERMANENCE horizon: an object not re-seen in this many observe-ticks has driven out of the
+    # world — forget it. The tracker holds SHORT-TERM continuity, not a lifelong registry; without this
+    # `_protos` grew unbounded and _resonance re-plants ALL of them every parvo tick (O(n)), so a soak
+    # starved parvo (objs 5→125, parvo 5.5→2.4Hz — the «здоровье узнавания» tail). ~40 ticks ≈ several
+    # seconds at parvo pace; a thing gone that long is re-born fresh if it returns (place-memory is a
+    # different organ). Bounding n_objects keeps resonance — and therefore parvo — fast.
+    _STALE_TICKS = 40
+
     def __init__(self, n_units: int = 256, lr: float = 0.25, bar: float = 0.6, seed: int = 5):
         self._n = int(n_units)
         self.lr = float(lr)            # how fast the prototype rides toward the new view
@@ -240,8 +627,10 @@ class ObjectTracker:
         self._seed = int(seed)
         self._protos: "dict[int, np.ndarray]" = {}     # object id → riding prototype feature
         self._thumbs: "dict[int, np.ndarray]" = {}     # object id → last-seen thumbnail (visual memory)
+        self._chroma: "dict[int, np.ndarray]" = {}     # object id → last-seen opponent chroma (COLOUR memory)
         self._next = 0
         self._last_seen: "dict[int, int]" = {}
+        self._tick = 0                 # monotonic observe counter (len(_frames) is capped → useless for recency)
 
     def _resonance(self, feature):
         """Settle the feature onto the tracked-object attractors → (best_id, overlap)."""
@@ -254,32 +643,60 @@ class ObjectTracker:
         key, ov = bc._nearest(bc._settle(bc._project(np.asarray(feature, dtype=float)), 80))
         return (int(key) if key is not None else None), float(ov)
 
-    def observe(self, feature, thumb=None, t: int = 0):
+    def observe(self, feature, thumb=None, chroma=None, t: int = 0, allow_new: bool = True):
         """Identify the object in this view — SAME tracked object (ride its prototype) or NEW (plant).
         Returns (object_id, is_new, overlap). Identity persists across views by the riding chain.
-        `thumb` (a small crop of the object) is the VISUAL MEMORY — the held image refreshes to the
-        latest view, so a daydream / a glance away can show what the object looked like."""
+        `thumb` (a small crop) + `chroma` (the opponent a/b feature) are the VISUAL MEMORY — the held
+        form ⊕ COLOUR refresh to the latest view, so a daydream / a glance away recalls it (form from the
+        riding proto, colour wave-reconstructed from the held chroma — same L⊕ab as the live recall).
+
+        allow_new=False — tunnel vision's other half: a familiar thing is recognised anywhere, but
+        an UNKNOWN view outside the tunnel does not become an identity («пролетело — не заметил»)."""
         if feature is None or not np.any(feature):
             return None, False, 0.0
         feature = np.asarray(feature, dtype=float)
+        self._tick += 1
+        if self._protos:                                # forget objects long gone from view BEFORE the
+            stale = [k for k, s in self._last_seen.items()   # resonance re-plants them — keeps it O(few)
+                     if self._tick - s > self._STALE_TICKS]
+            for k in stale:
+                self._protos.pop(k, None); self._thumbs.pop(k, None)
+                self._chroma.pop(k, None); self._last_seen.pop(k, None)
         oid, ov = self._resonance(feature)
         if oid is not None and ov >= self.bar:
             self._protos[oid] = (1.0 - self.lr) * self._protos[oid] + self.lr * feature   # RIDE
-            self._last_seen[oid] = int(t)
+            self._last_seen[oid] = self._tick
             if thumb is not None:
                 self._thumbs[oid] = thumb               # refresh the held image to the latest view
+            if chroma is not None:
+                self._chroma[oid] = chroma              # refresh the held COLOUR (last view, not riding-averaged)
             return oid, False, ov
+        if not allow_new:
+            return None, False, ov
         nid = self._next
         self._next += 1
         self._protos[nid] = feature.copy()                  # a NEW object enters the scene
-        self._last_seen[nid] = int(t)
+        self._last_seen[nid] = self._tick
         if thumb is not None:
             self._thumbs[nid] = thumb
+        if chroma is not None:
+            self._chroma[nid] = chroma
         return nid, True, ov
 
     @property
     def n_objects(self) -> int:
         return len(self._protos)
+
+
+# CAMERA PRESENCE — a close moving body in a REAL camera = «someone is here», the third presence
+# channel beside chat + typing. Motion FRACTION encodes closeness (a near person fills much of the
+# frame, a distant one little) — the honest mono-camera signal, no depth needed. Geometric
+# calibrations, not chem magic: a close body occupies a good chunk of the view, sensor noise / a
+# distant flicker almost none.
+_CAM_PRESENT_ENTER = 0.04   # ≥4% of the frame in motion → a close body arrived (the rising edge)
+_CAM_PRESENT_STILL = 0.01   # <1% → still or empty; sustained ⇒ they left
+_CAM_GONE_FRAMES = 30       # frames of stillness before presence drops (~3-6 s at webcam cadence) —
+#                             hysteresis so a still moment isn't «gone» and doesn't re-fire the greet
 
 
 class VideoStream:
@@ -305,16 +722,67 @@ class VideoStream:
         self.activity_window = int(activity_window)
         self._frames: list = []                  # recent frames, warped into the latest frame's coords
         from adapters.phase_visual import RetinalPhaseAdapter
+        from adapters.phase_chromatic import ChromaticPhaseAdapter
         self._retina = RetinalPhaseAdapter()
+        self._chroma = ChromaticPhaseAdapter(grid=6)   # foveal colour for RECALL — finer than parvo-recognition
+        #                                                grid 2 (which upsamples to ~monochrome) yet coarser than form 16
         self._tracker = ObjectTracker()
+        # FORM⊕COLOUR recognition — a DEDICATED organ (its own VisionConcepts) keyed on the object's
+        # silhouette frequency signature (_shape_signature) FUSED with its mean opponent colour, NOT the
+        # shared vision_concepts: that one is fed the 24-d parvo envelope, and belief_core rebuilds its
+        # projection on a dim change — a 12-d form⊕colour would thrash it. The Gabor foveal proto
+        # (8192-d) that used to label objects was probe-NEG on category. Form is what a truck's OUTLINE
+        # is; colour is what a red sign is (the outline can't tell it from a blue one) — узнавание reads
+        # BOTH (probe: form-only is a coin-flip on colour, the fusion recovers it without losing form).
         from core.vision_concepts import VisionConcepts
-        self._concepts = VisionConcepts()        # WAVE class-recognition (no DINOv2) on the SAME silhouette
-        #                                          feature tracking uses — «это человек» grounds it, then the
-        #                                          object reads as «человек» by phase resonance. A coarse class
-        #                                          (distinct silhouette); fine category isn't claimed (probe #3).
+        self._shape_concepts = VisionConcepts(n_units=128, seed=17)
+        # PROPERTY concepts — the SAME primitive on a SINGLE facet, so a facet can be SPOKEN, not only
+        # fused into a category: colour from the opponent, surface from the V1→V2 texture. Learned by the
+        # user's «серая, пушистая» (teacher that decays), recognised back for «какое оно». Texture is dense
+        # (all surfaces cos>0.9) so belief settle collapses on it raw (probe 07-07: 7%); DECORRELATE it —
+        # subtract the running-mean texture (cortical divisive-norm) — and belief separates (76%). The
+        # opponent is already decorrelated (r−g, b−y), so colour plants directly (63%).
+        from collections import deque
+        self._colour_concepts = VisionConcepts(n_units=64, seed=19)    # opponent → «серый/красный»
+        self._texture_concepts = VisionConcepts(n_units=128, seed=23)  # decorrelated V2 → «пушистое/гладкое»
+        self._texture_hist = deque(maxlen=200)   # recent textures → their mean is the decorrelation baseline
+        self._last_shape = None           # the foveal object's silhouette signature (form half)
+        self._last_form_colour = None     # the foveal object's mean opponent colour (colour half)
+        self._last_structure = None       # the foveal object's part-graph FHRR signature (structure half)
+        self._last_texture = None         # the foveal object's V1→V2 surface texture (the surface facet)
+        self._shape_conf = 0.0            # running recognition confidence (the «earns it» read)
+        self._shape_teacher_w = 1.0       # teacher-decay: 1 = leans on naming/DINO, →0 as shapes are learned
+        # LEARNED SEMANTIC field — the road/verge layer EARNED from the retina (Gabor⊕chroma); the sim's
+        # GT semantic is the TEACHER that dies (weight to S1). Once the prototypes mature the field reads
+        # the LEARNED layer; the teacher keeps guarding the rare hazards (red/ped) until they're learned.
+        from process.learned_semantic import LearnedSemantic
+        self._learned_sem = LearnedSemantic(grid=8)
+        self._sem_teacher_w = 1.0         # exposed maturation read: 1 = pure teacher, →0 as the eye earns it
+        self._use_learned_sem = True      # toggle: field reads the LEARNED layer once mature (else pure teacher)
         self._last_mask = None            # last object mask + frame + id — for hierarchy()
         self._last_frame_arr = None
+        self._coherence_map = None        # MT motion-coherence layer — bright on a motion-defined form (reading)
+        # READING — a LONG raw-frame window (the flicker averages out over ~1s) + the throttled directional
+        # read-map + its saccadic scan path. Filled only while a motion-defined form is present; farneback is
+        # ~150ms so it recomputes every few thick ticks and the eye reads off the cache between.
+        from collections import deque as _deque
+        self._read_frames = _deque(maxlen=16)   # raw window for the reading map — ~16 frames is the MT sweet spot
+        #                                          (clean glyphs at ~290ms full-res; longer only adds cost)
+        self._read_map = None                   # 1 − direction-coherence, letters bright
+        self._read_scan = []                    # fixation path [{x,y,r,row}] in reading order
+        self._read_labels = []                  # the letter belief recognises at each fixation (None = unsure)
+        self._read_tick = 0                     # throttle counter for the costly farneback pass
+        # LETTER recognition — a glyph is an ATTRACTOR in a belief field (same organ as shapes/colours), keyed
+        # on the fovea's RETINOTOPIC feature (encode_local — WHERE the strokes sit). The foveal feature is
+        # dominated by a common component («ink is centred here», cos 0.84 between letters → belief collapses to
+        # one basin, 3%); DECORRELATE it by subtracting the running-mean recent letter (cortical divisive-norm,
+        # the SAME cure the texture facet uses) → belief separates the alphabet (probe 2026-07-13: 92%). The
+        # teacher (a named line) grounds glyphs; recognition then reads them back, teacher decaying as it learns.
+        self._letter_concepts = VisionConcepts(n_units=256, seed=29)
+        self._letter_hist = _deque(maxlen=60)   # recent letter features → their mean is the decorrelation baseline
+        self._read_teacher_w = 1.0              # teacher-decay: 1 = leans on naming, →0 as glyphs are learned
         self._last_object_id = None
+        self._last_chroma = None          # current foveal opponent chroma — the COLOUR half of recall (a/b)
 
     def _focus(self, fixations: list, expected: Optional[str] = None) -> Optional[str]:
         """FOCUS = the loudest WAVE — what occupies the «inner space of thought». Amplitude = the
@@ -343,16 +811,17 @@ class VideoStream:
                 pass
         return out
 
-    def _push_frame(self, arr):
+    def _push_frame(self, arr, dx=None, dy=None, s=None):
         """Accrue an egomotion-COMPENSATED window: warp the held frames into the new frame's coords
         (shift from `_egomotion` ⊕ scale from `_global_scale`) so the BACKGROUND is stable across the
-        window and `_temporal_activity` sees only the object's OWN motion. Bounded to activity_window."""
+        window and `_temporal_activity` sees only the object's OWN motion. Bounded to activity_window.
+        The caller passes the already-computed self-motion (dx,dy,s) so it isn't recomputed per frame."""
         g = arr.mean(2) if arr.ndim == 3 else np.asarray(arr, dtype=float)
         prev = getattr(self, "_prev_frame", None)
         if self._frames and prev is not None and getattr(prev, "shape", None) == arr.shape:
             try:
-                dx, dy = _egomotion(prev, arr)
-                s = _global_scale(prev, arr)
+                if dx is None:
+                    dx, dy = _egomotion(prev, arr); s = _global_scale(prev, arr)
                 h, w = g.shape
                 self._frames = [self._warp(f, dx, dy, s, h / 2.0, w / 2.0) for f in self._frames]
             except Exception:
@@ -360,24 +829,128 @@ class VideoStream:
         self._frames.append(g)
         self._frames = self._frames[-self.activity_window:]
 
-    def _track_object(self, frame):
-        """Active FOVEATION (biology) → (object_id, is_new). The gaze lands on the most INTERESTING point —
-        the saccade `priority_map` (contrast ⊕ colour ⊕ motion ⊕ centre-bias), so the focus tends centre but
-        goes where it's salient; a click is a brief saccade override («посмотри сюда»). The FOVEA is a ROUND
-        high-acuity patch there, and ONLY it enters the wave — the periphery is suppressed (the input IS the
-        aperture, no extra denoise). Tracked as a riding attractor. Other movers are SEEN (peripheral
-        outlines `_last_masks`), drawn dim, not the focus. Blank fovea → (None, False)."""
+    def _field_movers(self, dx, dy, scale, rel_thick, depth=None):
+        """Standing-mass blobs + their velocities for the affordance field's time race. Centroids are
+        matched thick-to-thick with the PREVIOUS frame's centroids warped by the SAME egomotion
+        (dx,dy,scale) the window warp uses — otherwise my own motion reads as «everything moves»
+        (probe v1: an uncompensated diff gave the crosser +200px/s sideways). Top-3 blobs.
+        Returns the BEV field's mover contract: (col_px, own_nearness, rad_px, vx_px_s, vt_s) —
+        the blob's own depth and its RATE, which the projection turns into world velocities.
+        `depth` — the caller's tick-consistent snapshot (a parallel thin tick republishes _depth_map)."""
+        from process.affordance_field import ground_domain
+        depth = self._depth_map if depth is None else depth
+        y0, lower, excess, gate, _med = ground_domain(depth)
+        h, w = depth.shape
+        dmax = float(np.max(depth)) + 1e-9
+        blobs = []
+        m = excess > gate
+        if m.any():
+            from scipy.ndimage import label as _label
+            lbl, n = _label(m)
+            sizes = np.bincount(lbl.ravel()); sizes[0] = 0
+            for i in np.argsort(sizes)[::-1][:3]:
+                if sizes[i] < 8:
+                    break
+                ys, xs = np.where(lbl == i)
+                blobs.append((float(ys.mean()) + y0, float(xs.mean()),
+                              float(np.sqrt(sizes[i] / np.pi)),
+                              float(np.median(lower[ys, xs])) / dmax))    # retina coords + own t
+        dt = max(float(rel_thick) * 0.18, 1e-3)
+        # A mass has INERTIA — its velocity cannot jump tick to tick (Igor: «мир не меняется
+        # мгновенно; расчёт от кадра к кадру не должен скакать»). The raw two-tick centroid diff
+        # divided by 0.18s turned every pixel of segmentation noise into a huge velocity spike:
+        # the mover's bump breathed, φ breathed, v_open jumped by 0.66 p90 on an EMPTY straight
+        # (jitter probe 2026-07-05). Tracks now carry the constant-velocity MLE — the cumulative
+        # mean v̂ += (v_meas − v̂)/n — with a self-relative residual reset: a residual above the
+        # track's own spread = a real manoeuvre, restart the estimate. Not an EMA primitive: n
+        # grows, the estimator converges; the reset is what keeps it honest under turns.
+        tracks = getattr(self, "_mover_tracks", [])
+        new_tracks = []
+        movers = []
+        for (ry, rx, rad, t_m) in blobs:
+            best = None
+            for tr in tracks:
+                wy2 = (tr["y"] - h / 2.0) * scale + h / 2.0 + dy
+                wx2 = (tr["x"] - w / 2.0) * scale + w / 2.0 + dx
+                d2 = (wy2 - ry) ** 2 + (wx2 - rx) ** 2
+                if d2 < 25 ** 2 and (best is None or d2 < best[0]):
+                    best = (d2, wy2, wx2, tr)
+            if best is None:
+                new_tracks.append({"y": ry, "x": rx, "t": t_m, "vy": 0.0, "vx": 0.0,
+                                   "vt": 0.0, "n": 0, "r2": 0.0})
+                continue
+            _d2, wy2, wx2, tr = best
+            tracks.remove(tr)                              # one blob per track
+            vy_m, vx_m = (ry - wy2) / dt, (rx - wx2) / dt
+            vt_m = (t_m - tr["t"]) / dt
+            n = tr["n"]
+            if n >= 1:
+                res = float(np.hypot(vy_m - tr["vy"], vx_m - tr["vx"]))
+                sig = float(np.sqrt(tr["r2"] / max(n, 1))) + 1e-6
+                if n >= 3 and res > 2.5 * sig:
+                    n = 0                                  # manoeuvre — the constant-v model broke
+                else:
+                    tr["r2"] += res * res
+            k = 1.0 / (n + 1.0)
+            tr["vy"] += (vy_m - tr["vy"]) * k
+            tr["vx"] += (vx_m - tr["vx"]) * k
+            tr["vt"] += (vt_m - tr["vt"]) * k
+            tr["n"] = n + 1
+            tr["y"], tr["x"], tr["t"] = ry, rx, t_m
+            new_tracks.append(tr)
+            # a MOVER is a mass that would displace by more than its own size within the field's
+            # horizon (~2s) — its own radius sets the scale. Static masses (buildings, poles) stay
+            # geometry (the occupied cells already carry them); listing them as movers double-counted
+            # and, with the uncertainty cone, inflated them into road-blockers (deadlock 2026-07-03).
+            if float(np.hypot(tr["vy"], tr["vx"])) * 2.0 > rad:
+                movers.append((rx, t_m, rad, tr["vx"], tr["vt"]))   # the projection's mover contract
+        self._mover_tracks = new_tracks
+        return movers
+
+    def _select_gaze(self, arr):
+        """GAZE SELECTION — the fast half of foveation (the fast-thin steering tick runs ONLY this):
+        saccade priority (contrast ⊕ colour ⊕ motion ⊕ centre) × the forward-gaze horizon band ×
+        smooth pursuit → the fovea; plus depth-nearness at the gaze («близко впереди» → NE). Updates
+        `_last_fovea` / `_gaze` / `_last_nearness` and returns (gx, gy, fov_mask, g, H, W) for the
+        thick path to continue with (segmentation, foveal encode, tracking)."""
         from process.saccade import priority_map
-        arr = np.asarray(frame, dtype=float)
+        arr = np.asarray(arr, dtype=float)
         g = arr.mean(2) if arr.ndim == 3 else arr
         H, W = g.shape
-        click, age = getattr(self, "_focus_point", None), int(getattr(self, "_focus_age", 0))
-        if click is not None and age > 0:               # a click saccade holds the gaze for a few frames
-            gx, gy = click
-            self._focus_age = age - 1
+        click, age = getattr(self, "_focus_point", None), float(getattr(self, "_focus_age", 0))
+        if click is not None and age > 0:               # a click saccade holds the gaze ~1.5s of REAL time
+            gx, gy = click                              # (age counts 180ms design ticks; a slow cadence
+            self._focus_age = age - getattr(self, "_dt_rel", 1.0)   # burns them faster, not longer)
         else:
             try:
                 prio = priority_map(arr, self._frames[-2] if len(self._frames) >= 2 else None)
+                # top-down DRIVING prior — the eye looks AHEAD along the road (the horizon band where the
+                # lane lines converge on the apex), not down at the bright markings under the bonnet nor out
+                # at the verge / oncoming car. A soft forward-gaze band lets the van-point win, so gaze tracks
+                # «куда ехать» over the loudest bottom-up contrast — the missing top-down the audit flagged.
+                # top-down «куда приехать» band — centered on the PATH-END row (not a fixed horizon), so
+                # in a bend the eye rides up INTO the corner where the descent leads. lt = (col, row) frac.
+                lt_x, lt_y = getattr(self, "_look_target", (0.5, 0.42))
+                _yy = getattr(self, "_yy_grid", None)
+                if _yy is None or _yy.shape != prio.shape:
+                    _yy = self._yy_grid = np.mgrid[0:H, 0:W][0].astype(float)
+                prio = prio * (0.55 + 0.45 * np.exp(-((_yy - lt_y * H) / (0.20 * H)) ** 2))
+                # TUNNEL VISION — the useful field of view NARROWS with speed (Igor: «как не
+                # замечать лишнего»): a racer doesn't inspect roadside trees, they stream by as
+                # flow. The tunnel is the horizon band's lateral twin, width ∝ 1/own-pace: standing
+                # still it is wide open (curiosity intact), at full pace the eye holds the vanishing
+                # region. The floor keeps STRONG peripheral motion able to steal a saccade (a
+                # crosser stepping out) — the magno reflexes (looming, field) see the whole frame
+                # regardless. Recognition follows the eye, so this is what stops the tracker from
+                # birthing a proto per roadside glance at speed (objs 119→195/6min soak).
+                _spd_t = float(np.clip((float(getattr(self, "_last_speed", 1.0)) - 1.0) / 0.04,
+                                       0.0, 1.0))
+                _sig_t = 0.45 / (1.0 + 2.2 * _spd_t)
+                self._tunnel_sigma = _sig_t
+                _xn = getattr(self, "_tunnel_xn", None)
+                if _xn is None or _xn.shape[1] != W:
+                    _xn = self._tunnel_xn = (np.arange(W, dtype=float) / max(W - 1, 1))[None, :]
+                prio = prio * (0.25 + 0.75 * np.exp(-0.5 * ((_xn - lt_x) / _sig_t) ** 2))  # tunnel on the LOOK dir
                 pg = getattr(self, "_gaze", None)
                 if pg is not None:                       # smooth PURSUIT — bias toward the last gaze so the
                     yy2, xx2 = np.mgrid[0:H, 0:W]        # eye FOLLOWS the object frame-to-frame (слежение),
@@ -394,9 +967,116 @@ class VideoStream:
         yy, xx = np.mgrid[0:H, 0:W]
         fov = ((xx - cx) ** 2 + (yy - cy) ** 2) <= rad ** 2
         self._last_fovea = {"cx": round(gx, 3), "cy": round(gy, 3), "r": round(rad / min(H, W), 3)}
-        depth = getattr(self, "_depth_map", None)       # stereo disparity plugs in here (~2 weeks); None today
-        self._last_masks = _segment_objects(self._frames, depth)   # depth-first objects (motion+continuation now)
+        depth = getattr(self, "_depth_map", None)       # stereo disparity (opt-in); None on the mono path
+        # DEPTH as distance — the gaze's nearness RELATIVE to the scene: a focus markedly closer than its
+        # surroundings = «что-то близко впереди» (a wall, a car), which jolts NE the same way looming does.
+        # Substrate-relative (fovea vs scene median), not an absolute metre — the substrate feels «ближе», not «5 м».
+        self._last_nearness = 0.0
+        if depth is not None:
+            near = float(depth[fov].mean()) - float(np.median(depth))
+            self._last_nearness = round(near, 2)
+            # SUBSTRATE-RELATIVE «близко впереди»: the fovea is nearer than the scene's OWN depth spread, not a
+            # magic disparity number tied to the sim's parallax — so it works on ANY camera (real stereo has a
+            # different disparity scale). Jolt ∝ how many spreads it stands out (like looming). (audit M5)
+            spread = float(np.std(depth)) + 1e-6
+            if near > 2.0 * spread:
+                try:
+                    self.rt._appraise_and_apply(min(0.8, 0.3 + near / (6.0 * spread)))   # «близко впереди» → NE
+                except Exception:
+                    pass
+        # (The corridor/severity/drift path-block primitive lived here one day — 2026-07-02/03. The
+        # AFFORDANCE FIELD subsumed it (probe 8/8): built on the thick tick in feed_frame, read by
+        # the motor as its held «чувство степеней свободы» — see process/affordance_field.py.)
+        return gx, gy, fov, g, H, W
+
+    def _track_object(self, frame, gaze=None):
+        """Active FOVEATION (biology) → (object_id, is_new). The gaze lands on the most INTERESTING point
+        (see `_select_gaze` — the fast half); the FOVEA is a ROUND high-acuity patch there, and ONLY it
+        enters the wave — the periphery is suppressed (the input IS the aperture, no extra denoise).
+        Tracked as a riding attractor. Other movers are SEEN (peripheral outlines `_last_masks`), drawn
+        dim, not the focus. Blank fovea → (None, False).
+
+        `gaze=(gx, gy)` — a parallel parvo tick CONSUMES the thin-owned gaze instead of moving it
+        (the _select_gaze double-writer mine): the fovea mask is rebuilt on THIS frame at that spot,
+        and none of the gaze/fovea/nearness state is touched."""
+        arr = np.asarray(frame, dtype=float)
+        if gaze is None:
+            gx, gy, fov, g, H, W = self._select_gaze(arr)
+        else:
+            g = arr.mean(2) if arr.ndim == 3 else arr
+            H, W = g.shape
+            gx, gy = float(gaze[0]), float(gaze[1])
+            rad = max(6, int(0.30 * min(H, W)))         # same round fovea _select_gaze builds
+            cx, cy = int(gx * W), int(gy * H)
+            yy, xx = np.mgrid[0:H, 0:W]
+            fov = ((xx - cx) ** 2 + (yy - cy) ** 2) <= rad ** 2
+        depth = getattr(self, "_depth_map", None)       # stereo disparity (opt-in); None on the mono path
+        self._last_masks = _segment_objects(self._frames, depth)   # depth-first objects (else motion+continuation)
+        # MT motion-coherence layer — an available slice of vision (drive preview + the reading arc's input).
+        # On a plain scene the map is faint/empty; on a motion-defined form (text from flicker) the figure
+        # lifts out where energy sees only noise (probe 2026-07-13). Computed on the mono path only (stereo
+        # depth already binds figure/ground); one blur pass over the held window, so it's cheap.
+        self._coherence_map = _motion_coherence(self._frames) if depth is None else None
+        # READING — when a motion-defined form is PRESENT (the cheap scalar coherence found a coherent figure),
+        # the eye reads it: accrue the long raw window, and every few ticks recompute the directional read-map
+        # (farneback, ~150ms) + its left-to-right saccade path. Between recomputes the scan rides the cache, so
+        # the costly flow runs ~1/sec while the fovea sweeps the line each frame. Off a text scene → cleared.
+        # gate: a motion-defined form is present AND energy sees NO compact object — a coherently-moving
+        # CAR is an object (energy binds it), not text, so it must not pay the ~150ms farneback nor read as
+        # letters. Text is where coherence lifts a figure but energy only flickers (probe 2026-07-13).
+        e_compact = any(0.01 < float(m.mean()) < 0.6 for m in _temporal_activity(self._frames))
+        # TEXT present → read it. STATIC text (dark ink on a light page, seen at a glance — how a human
+        # reads, no movement) OR MOTION-defined text (a coherence figure). Not a compact energy object (a
+        # car). Static is primary; motion is the overlay for text a still frame can't carry (probe 07-13).
+        text_here = False
+        if depth is None and not e_compact:
+            mx = float(g.max())                          # dark ink is a MINORITY on a light page, so measure
+            ink = float((g < 0.6 * mx).mean()) if mx > 5 else 0.0   # the fraction notably darker than the paper
+            static_text = (0.01 < ink < 0.5) and (mx - float(g.min()) > 40)   # dark structure on a light field
+            text_here = static_text or bool(self._coherence_summary().get("present"))
+        if text_here:
+            self._read_frames.append(g)
+            self._read_tick += 1
+            fw = np.asarray(list(self._read_frames), dtype=float)
+            moved = (float((fw - fw.mean((1, 2), keepdims=True)).std(0).mean())
+                     if len(self._read_frames) > 1 else 0.0)
+            is_static = moved <= 0.5
+            # STATIC contrast is cheap → recompute every tick (a page is read at a glance); MOTION energy is
+            # ~290ms → throttle it, the eye dwells on the moving line and reads off the cache between.
+            if is_static or self._read_map is None or self._read_tick % 4 == 1:
+                rm = _read_coherence(list(self._read_frames))
+                if rm is not None:
+                    from process.saccade import reading_scan
+                    self._read_map = rm
+                    self._read_scan = reading_scan(rm)
+                    self._read_frame_gray = g            # recognise on the crisp glyph for a still page
+                    self._read_from_frame = is_static
+                    self._read_labels = [self._recognise_letter(f) for f in self._read_scan]
+        else:
+            if self._read_frames:
+                self._read_frames.clear()
+            self._read_map = None
+            self._read_scan = []
+            self._read_labels = []
+            self._read_from_frame = False
         self._last_mask = fov                           # the foveal region (parts cluster within it)
+        # the SHAPE the eye is on — the silhouette of the figure-ground object under the fovea, read as
+        # its frequency signature (the V4 contour organ) PLUS its mean opponent colour. Feeds category
+        # by FORM⊕COLOUR; both None on open road (no figure under the fovea).
+        self._last_shape = None
+        self._last_form_colour = None
+        self._last_structure = None
+        self._last_texture = None
+        if self._last_masks:
+            best = max(self._last_masks,
+                       key=lambda m: int((m & fov).sum()) if m.shape == fov.shape else 0)
+            if best.shape == fov.shape and int((best & fov).sum()) > 4:
+                self._last_shape = _shape_signature(best)
+                self._last_form_colour = _mask_chroma(arr, best)   # the object's colour, from its own pixels
+                self._last_structure = _object_structure(arr, best)   # the part-graph «часть→целое» wave signature
+                self._last_texture = _object_texture(arr, best, self._retina)   # V1→V2 surface texture (мех vs клубок)
+                if self._last_texture is not None:
+                    self._texture_hist.append(self._last_texture)   # feed the decorrelation baseline
         ys, xs = np.where(fov)
         y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
         c = self._retina.encode_local((g * fov)[y0:y1, x0:x1], grid=16)   # round foveal patch → wave (periphery
@@ -407,15 +1087,22 @@ class VideoStream:
         self._last_frame_arr = arr
         if feat is None:
             self._last_object_id = None
+            self._last_chroma = None
             return None, False
         rgb = arr if arr.ndim == 3 else np.stack([arr] * 3, axis=-1)
         sq = (rgb * fov[..., None])[y0:y1, x0:x1]
+        self._last_chroma = self._chroma.encode_complex(sq)   # hold the fovea's opponent colour for recall
         try:
             from PIL import Image as _Im
             thumb = np.asarray(_Im.fromarray(np.clip(sq, 0, 255).astype("uint8")).resize((44, 44), _Im.BILINEAR), "uint8")
         except Exception:
             thumb = None
-        oid, new, _ov = self._tracker.observe(feat, thumb=thumb, t=len(self._frames))
+        # tunnel gate for BIRTH: recognition works anywhere, but an unknown view becomes a new
+        # identity only inside the speed-narrowed tunnel (σ written by the thin gaze tick)
+        sig_t = float(getattr(self, "_tunnel_sigma", 0.45))
+        oid, new, _ov = self._tracker.observe(feat, thumb=thumb, chroma=self._last_chroma,
+                                              t=len(self._frames),
+                                              allow_new=(abs(gx - 0.5) <= 2.0 * sig_t))
         self._last_object_id = oid
         return oid, new
 
@@ -423,23 +1110,118 @@ class VideoStream:
         """Ground a word to the CURRENTLY tracked object's wave feature (its riding belief prototype) —
         teaching by show-and-tell («это человек»). Recognition then names the object by phase resonance,
         no DINOv2. Called from the chat hook when the user names what's on screen."""
-        oid = self._last_object_id
-        proto = self._tracker._protos.get(oid) if oid is not None else None
-        if proto is None or not str(word or "").strip():
+        feat = _fuse_recognition(self._last_shape, self._last_form_colour, self._last_structure, self._last_texture)
+        if feat is None or not str(word or "").strip():
             return False
-        self._concepts.learn(proto, str(word).strip())
+        self._shape_concepts.learn(feat, str(word).strip())   # ground the WORD to FORM⊕COLOUR⊕STRUCTURE
         return True
 
     def _object_label(self, oid):
-        """The class the wave recognises this object as («человек»), or None → UI shows «объект #N»."""
-        proto = self._tracker._protos.get(oid)
-        if proto is None:
+        """The class the wave recognises this object as («человек»), or None → UI shows «объект #N».
+        Recognition is by the silhouette's SHAPE (V4) fused with its COLOUR and its part-graph STRUCTURE
+        — a truck is known by its OUTLINE, a red sign by colour (a blue one shares the outline), «колесо
+        под корпусом» by structure (its mirror shares outline AND colour). `oid` is the tracked id; the
+        form⊕colour⊕structure is the current foveal object's."""
+        feat = _fuse_recognition(self._last_shape, self._last_form_colour, self._last_structure, self._last_texture)
+        if feat is None:
             return None
         try:
-            word, _s = self._concepts.recognize(proto)
+            word, score = self._shape_concepts.recognize(feat)
+            # TEACHER DECAY (shape) — as the substrate LEARNS shapes (grounded by naming) and recognises
+            # them CONFIDENTLY, its reliance on the teacher (naming / the DINO fallback) FALLS: the
+            # falsifiable «вес к S1» curve, the same shape as the semantic layer's _sem_teacher_w.
+            # coverage (distinct shapes learned toward a target) × running recognition confidence =
+            # maturity; teacher weight = 1 − it. On the unknown (low conf) the teacher is still needed.
+            self._shape_conf = 0.9 * self._shape_conf + 0.1 * (float(score) if word is not None else 0.0)
+            cov = min(1.0, len(self._shape_concepts.concepts()) / 6.0)
+            self._shape_teacher_w = round(1.0 - cov * max(0.0, self._shape_conf), 2)
             return word
         except Exception:
             return None
+
+    def _texture_decorr(self, sig):
+        """Decorrelate a texture signature — subtract the running-mean texture (cortical divisive-norm),
+        so belief SEPARATES dense surfaces instead of collapsing them (probe 07-07: raw 7% → decorr 76%).
+        Empty history → pass through (cold start plants the absolute signature, re-centres as it fills)."""
+        if sig is None:
+            return None
+        s = np.asarray(sig, dtype=float)
+        return s - np.mean(self._texture_hist, axis=0) if self._texture_hist else s
+
+    def learn_object_properties(self, category: "str | None" = None, colour: "str | None" = None,
+                                texture: "str | None" = None) -> dict:
+        """Teach the foveal object its NAME and its PROPERTIES by show-and-tell («это кошка, серая,
+        пушистая») — each word grounds to its OWN facet (category→fuse, colour→opponent, surface→
+        decorrelated V2), so the facet can later be SPOKEN, not only fused into the category. Each is
+        the same VisionConcepts.learn (a teacher that decays). Returns what actually grounded — a facet
+        whose signature is silent this frame is skipped (no colour on a grey frame, no texture on a
+        silhouette too small)."""
+        got = {}
+        c = str(category or "").strip()
+        if c and self.name_object(c):
+            got["что"] = c
+        col = str(colour or "").strip()
+        if col and self._last_form_colour is not None:
+            self._colour_concepts.learn(self._last_form_colour, col); got["цвет"] = col
+        tex = str(texture or "").strip()
+        if tex and self._last_texture is not None:
+            self._texture_concepts.learn(self._texture_decorr(self._last_texture), tex); got["поверхность"] = tex
+        return got
+
+    def describe_object(self) -> dict:
+        """«Какое оно» — the foveal object read back through EACH facet's concepts: category (fuse),
+        colour (opponent), surface (decorrelated V2). Only facets the substrate has been TAUGHT and now
+        recognises resonate; an untaught / unsure facet stays absent — honest «не знаю», not a guessed
+        word. The read side of the property concepts: what the substrate can SAY about what it sees."""
+        out = {}
+        lbl = self._object_label(self._last_object_id)
+        if lbl:
+            out["что"] = lbl
+        try:
+            if self._last_form_colour is not None and self._colour_concepts.concepts():
+                w, _s = self._colour_concepts.recognize(self._last_form_colour)
+                if w:
+                    out["цвет"] = w
+            if self._last_texture is not None and self._texture_concepts.concepts():
+                w, _s = self._texture_concepts.recognize(self._texture_decorr(self._last_texture))
+                if w:
+                    out["поверхность"] = w
+        except Exception:
+            pass
+        return out
+
+    def describe_scene(self, max_objects: int = 5) -> list:
+        """EVERY figure-ground object with its spoken facets — not only the focal one. Each object mask
+        (_last_masks) read through the SAME facet concepts (category·colour·surface) + its centroid, so
+        the substrate can say «слева серый гладкий, справа коричневый пушистый», and search-by-description
+        can match a NON-focal object. Computed on demand (not per frame) — reuses the facet functions, no
+        per-object store. Only objects that resonate with SOMETHING taught are returned (honest silence)."""
+        out = []
+        arr = self._last_frame_arr
+        if not self._last_masks or arr is None:
+            return out
+        for m in sorted(self._last_masks, key=lambda mm: -int(mm.sum()))[:max_objects]:
+            try:
+                col = _mask_chroma(arr, m); tex = _object_texture(arr, m, self._retina)
+                feat = _fuse_recognition(_shape_signature(m), col, _object_structure(arr, m), tex)
+                e = {}
+                if feat is not None and self._shape_concepts.concepts():
+                    w, _s = self._shape_concepts.recognize(feat)
+                    if w: e["что"] = w
+                if col is not None and self._colour_concepts.concepts():
+                    w, _s = self._colour_concepts.recognize(col)
+                    if w: e["цвет"] = w
+                if tex is not None and self._texture_concepts.concepts():
+                    w, _s = self._texture_concepts.recognize(self._texture_decorr(tex))
+                    if w: e["поверхность"] = w
+                if e:
+                    ys, xs = np.where(m)
+                    e["pos"] = (round(float(xs.mean()) / max(1, arr.shape[1]), 2),
+                                round(float(ys.mean()) / max(1, arr.shape[0]), 2))
+                    out.append(e)
+            except Exception:
+                continue
+        return out
 
     def hierarchy(self):
         """The perceptual CONTAINER tree the substrate holds now (Igor's «вот контейнер, вот что
@@ -460,34 +1242,323 @@ class VideoStream:
         return {"kind": "scene", "role": "container",
                 "n_objects": self._tracker.n_objects, "children": objects}
 
-    def feed_frame(self, frame) -> dict:
+    def _sense_camera_presence(self, prev, cur) -> None:
+        """A close moving body in a REAL camera = the user is here — the third presence channel
+        beside chat + typing. This is where camera presence is EARNED honestly: the raw «any frame
+        marks the user active» was cut (a saccade scan / a driven car POV / an empty-room webcam
+        are not a user), so presence now comes from a PERSON. Motion FRACTION is the closeness cue
+        (a near person fills much of the frame). While a body is present → mark_user_activity (the
+        user is here); on the ARRIVAL edge → mark_user_arrived («looked up when someone walked in»
+        — greet-first if they'd been missed). Held through stillness (rarely gone the instant they
+        stop moving). Only called on a bare monocular frame — a driven POV declares a depth_law and
+        is filtered at the call site."""
+        a = np.asarray(cur, dtype=float); p = np.asarray(prev, dtype=float)
+        if a.shape != p.shape or a.size == 0:
+            return
+        if a.ndim == 3:                                      # RGB camera → luminance
+            a = a.mean(axis=2); p = p.mean(axis=2)
+        rng = float(a.max() - a.min()) + 1e-6
+        moving = float(np.mean(np.abs(a - p) > 0.15 * rng))  # fraction of the frame in motion
+        if moving > _CAM_PRESENT_ENTER:
+            if not getattr(self, "_cam_present", False):
+                self._cam_present = True
+                try:
+                    self.rt.mark_user_arrived()              # the meeting edge — greet-first if missed
+                except Exception:
+                    pass
+            self._cam_quiet = 0
+        elif getattr(self, "_cam_present", False):
+            if moving < _CAM_PRESENT_STILL:
+                self._cam_quiet = getattr(self, "_cam_quiet", 0) + 1
+                if self._cam_quiet > _CAM_GONE_FRAMES:
+                    self._cam_present = False                # sustained stillness ⇒ they left
+            else:
+                self._cam_quiet = 0
+        if getattr(self, "_cam_present", False):
+            try:
+                self.rt._mark_user_activity()                # a body is here → the user is present
+            except Exception:
+                pass
+
+    def feed_frame(self, frame, frame_right=None, depth=None, semantic=None, nav: float = 0.0,
+                   depth_law=None, dt: float = 0.18, thin: bool = False, parvo: bool = False) -> dict:
         """One stream tick — perceive a frame (saccade + recognise + loop), then judge it against the
         TEMPORAL prediction. The cross-frame followed_by lives HERE, not in feed_image: предсказали
         следующий фокус → увидели → ошибка. A focus the wave didn't expect (cut, cyclist) spikes
         prediction error and an NE jolt, so the loud new thing steals focus. Returns the per-frame
-        trace {scene, focus, prediction_error}."""
+        trace {scene, focus, prediction_error}.
+
+        thin=True — the FAST steering tick (мозжечок, «три волны» fast layer): only what the wheel
+        consumes runs — looming + gaze selection (priority×band×pursuit → fovea, nearness off the HELD
+        depth) — ~20-35ms instead of ~110-135. Everything else (zoom/speed, the compensated window,
+        segmentation, tracking, recognition, belief, parvo) is THICK-only and its latest values HOLD
+        between thick ticks; thick rates are measured thick-to-thick over the ACCUMULATED interval.
+
+        parvo=True — the same full perception running on a WORKER thread BESIDE the thin ticks (the
+        magno/parvo split is parallel in a brain too). The magno channel belongs to thin: no looming,
+        no gaze write (the tracker consumes a SNAPSHOT of the thin-owned gaze), no live-depth blanking
+        — the parvo tick computes and then PUBLISHES held state (field, tracker, concepts, windows) by
+        plain assignment. thin=False, parvo=False = the synchronous lockstep tick, byte-for-byte the
+        probe harness's behaviour."""
         arr = np.asarray(frame)
-        self._push_frame(arr)             # accrue the egomotion-compensated window (segmentation input)
-        # path integration — egomotion between frames shifts the grid, so a static object keeps its
-        # WORLD position as I move (the world slides opposite my motion). Phase-correlation flow.
-        looming = 0
+        # REAL inter-frame time (the browser stamps each sent frame) — per-interval diffs (forward zoom,
+        # looming, click-hold) are otherwise CADENCE-dependent: the design assumed ~5.5Hz, but under load
+        # the effective rate sank to ~1.5Hz and every rate-feature silently changed units (audit
+        # 2026-07-02). `rel` = interval in 180ms design ticks; rate features rescale by it so their
+        # learned scales hold at ANY cadence. Clamped — a stalled tab must not blow the windows open.
+        rel = float(np.clip((float(dt) if dt else 0.18) / 0.18, 0.25, 8.0))
+        if not parvo:
+            self._dt_rel = rel          # the thin/lockstep cadence owns the live-rate state; a parallel
+            #                             parvo tick measures thick-to-thick via the accumulator below
+            self._dt_thick_acc = float(getattr(self, "_dt_thick_acc", 0.0)) + (float(dt) if dt else 0.18)
+        # GROUND-TRUTH depth (the sim's own geometry; a real depth camera would land here too) — fresh
+        # EVERY tick, thin included: it rides the source's render for free, and the collision reflex
+        # needs CURRENT depth while an obstacle closes, not a value held from the last thick tick.
+        # Block-matching `_disparity` (below, thick-only) remains the real STEREO-camera path — the
+        # sim's rendered pair was noise to it (flat fills, nothing to match; probe 2026-07-02).
+        if depth is not None:
+            self._depth_map = np.asarray(depth, dtype=float)
+            if depth_law is not None:                        # the source's sensor contract
+                self._depth_law = depth_law
+        # looming — radial expansion (something flying AT me) → innate magno startle BEFORE I name it.
+        # Runs EVERY tick (thin included — the threat reflex is the fast layer's whole point) against the
+        # previous SEEN frame of any kind, rate-normalised by the call interval. MAGNO-owned: a parallel
+        # parvo tick must not advance the frame pair under the reflex.
+        looming = float(getattr(self, "_last_looming", 0.0))
+        if not parvo:
+            prev_any = getattr(self, "_prev_any_frame", None)
+            looming = 0.0
+            if prev_any is not None and getattr(prev_any, "shape", None) == arr.shape:
+                try:
+                    looming = _looming(prev_any, arr) / rel     # expansion accrues with the interval → per-tick RATE,
+                    if looming >= self.looming_threshold:       # so the startle threshold means the same speed of
+                        self.rt._appraise_and_apply(0.7)        # approach at any cadence (looming startle, угроза)
+                except Exception:
+                    pass
+                if depth_law is None:                           # bare mono frame = a real webcam, not a
+                    try:                                        # car POV (drive declares its sensor contract);
+                        self._sense_camera_presence(prev_any, arr)  # → «someone is here» (3rd presence channel)
+                    except Exception:
+                        pass
+            self._prev_any_frame = arr
+            self._last_looming = float(looming)   # radial approach — a driving-relevant perception cue (motor probe)
+        if thin:
+            try:
+                self._select_gaze(arr)                      # fovea + pursuit + nearness (held depth) → the wheel
+            except Exception:
+                pass
+            return {"thin": True, "looming": round(float(looming), 2),
+                    "n_objects": self._tracker.n_objects}
+        # ── THICK tick — full perception ─────────────────────────────────────────────────────────────
+        # zoom/egomotion compare THICK-to-THICK: the interval is the ACCUMULATED time since the last
+        # thick frame (thin calls in between don't advance the thick clock's frame pair).
+        rel_thick = float(np.clip(float(getattr(self, "_dt_thick_acc", 0.0)) / 0.18, 0.25, 8.0))
+        self._dt_thick_acc = 0.0
+        # STEREO (opt-in): a right-eye frame → horizontal disparity IS depth. It plugs into _depth_map,
+        # which _track_object reads to segment objects BY DEPTH (a turn is ONE depth, not fragmented by
+        # motion). Mono (frame_right=None) → _depth_map None → the motion path, unchanged. A parvo tick
+        # may EARN depth (disparity) but never blanks it — mono-parvo rides the thin ticks' live depth.
+        if depth is None:
+            if frame_right is not None:
+                self._depth_map = _disparity(arr, np.asarray(frame_right))
+            elif not parvo:
+                self._depth_map = None
+        # one SNAPSHOT of depth for the whole tick — a parallel thin tick may republish _depth_map
+        # mid-pass (and on the very first parvo tick it may not exist yet); the field and the
+        # fixations must see one consistent map
+        depth_now = getattr(self, "_depth_map", None)
+        # SELF-MOTION perceived ONCE per thick frame — egomotion shift ⊕ forward zoom (scale) — then REUSED
+        # for the window warp, the grid path-integration, and the motor forward model. The forward ZOOM is
+        # proprioceptive SPEED: moving forward expands the scene from the focus of expansion.
         prev = getattr(self, "_prev_frame", None)
+        dx = dy = 0; scale = 1.0
         if prev is not None and getattr(prev, "shape", None) == arr.shape:
             try:
+                # search window widened by rel_thick — over a longer interval the true zoom accrues as a
+                # POWER of the per-tick rate, so the fixed ±4% grid would saturate and under-read speed.
                 dx, dy = _egomotion(prev, arr)
+                scale = _global_scale(prev, arr, lo=0.96 ** rel_thick, hi=1.04 ** rel_thick)
+            except Exception:
+                pass
+        # forward zoom = own speed, for the motor forward model — normalised to the 180ms design tick
+        # (scale is the zoom over the thick interval; the rel_thick-th root is the per-tick rate).
+        self._last_speed = float(scale) ** (1.0 / rel_thick)
+        # I HEAR MY OWN ENGINE — the same forward-zoom pace drives a faint engine note into the
+        # phonemic slot (auditory speed proprioception). runtime.hear_self_motion keeps it quiet,
+        # presence-free and yielding to any real voice; decoupled from depth so it hums even where
+        # the field can't build. Same pace normalisation the field uses below.
+        try:
+            self.rt.hear_self_motion(float(np.clip((float(self._last_speed) - 1.0) / 0.04, 0.05, 1.0)))
+        except Exception:
+            pass
+        # my own image drift — the turn the world shows back; ONE tuple assignment (seq, value):
+        # the motor's body-lag sense (thin thread) consumes each publication exactly once
+        self._ego_pub = (int(getattr(self, "_ego_pub", (0, 0.0))[0]) + 1, float(dx))
+        self._push_frame(arr, dx, dy, scale)               # accrue the compensated window (RAW inter-frame
+        #                                                    transform — the warp aligns actual frames)
+        # path integration — egomotion between thick frames shifts the grid, so a static object keeps its
+        # WORLD position as I move (the world slides opposite my motion). Phase-correlation flow.
+        if prev is not None and getattr(prev, "shape", None) == arr.shape:
+            try:
                 h, w = arr.shape[:2]
                 self.rt._spatial.shift(np.array([dx / w, dy / h]))
             except Exception:
                 pass
-            # looming — radial expansion (something flying AT me) → innate magno startle BEFORE I
-            # name it. The threat detector: a fast approach jolts NE on top of motion/surprise.
-            try:
-                looming = _looming(prev, arr)
-                if looming >= self.looming_threshold:       # approaching fast enough → startle
-                    self.rt._appraise_and_apply(0.7)        # looming startle (NE jolt, угроза)
-            except Exception:
-                pass
         self._prev_frame = arr
+        # AFFORDANCE FIELD — the drivable world as a medium (Igor 2026-07-03; probe 8/8). Built on
+        # the THICK tick: the race already carries time (movers sit where they WILL be at my arrival,
+        # widening with uncertainty), so the held field stays honest between ticks; the motor reads
+        # it every thin tick. Movers = excess blobs, egomotion-compensated. speed_frac = my OWN pace
+        # sense (forward zoom), which also prices lateral steps (перегрузка).
+        if depth_now is not None:
+            try:
+                from process.affordance_field import AffordanceField
+                movers = self._field_movers(dx, dy, scale, rel_thick, depth=depth_now)
+                spd = float(np.clip((float(self._last_speed) - 1.0) / 0.04, 0.05, 1.0))
+                # the sensor's declared nearness law (rectification-grade): the sim world hands its
+                # own; the disparity path is the pinhole family with an uncalibrated scale for now
+                law = getattr(self, "_depth_law", None) or ("recip", 1.0, 1.0)
+                # ONE field instance across ticks — it carries the short-term spatial memory
+                # (пере-варпится моим же движением; свежий stream = свежая память)
+                fobj = getattr(self, "_field_obj", None)
+                if fobj is None:
+                    fobj = self._field_obj = AffordanceField()
+                # LEARNED SEMANTIC — earn the layer from the retina; teacher dies as it matures. Train on
+                # the GT when present, then the field reads the LEARNED layer once mature (the teacher only
+                # still supplies the rare safety-critical hazards red/ped). Real camera (semantic=None) →
+                # learned alone. Falsifiable: _sem_teacher_w falls as the eye earns road/verge.
+                sem_for_field = semantic
+                try:
+                    if semantic is not None:
+                        self._learned_sem.observe(frame, semantic)
+                    learned = self._learned_sem.predict(frame, np.asarray(depth_now).shape)
+                    mat = self._learned_sem.maturity
+                    self._sem_teacher_w = round(1.0 - mat, 2)
+                    if learned is not None and mat >= 0.5 and self._use_learned_sem:
+                        sem_for_field = learned
+                        if semantic is not None:              # teacher still guards the rare hazards
+                            gt = np.asarray(semantic)
+                            if gt.shape == sem_for_field.shape:
+                                sem_for_field = sem_for_field.copy()
+                                sem_for_field[(gt == 2) | (gt == 3)] = gt[(gt == 2) | (gt == 3)]
+                except Exception:
+                    sem_for_field = semantic
+                # VOXEL ON THE CAR — the held VOLUME: the third dimension the BEV projection
+                # drops (height). Same held rule (observation overwrites, the unseen lives),
+                # same egomotion (warp = the BEV re-warp one floor up), fed by the SAME depth
+                # through the SAME declared law; the eye's pinhole is the sensor's fov-90
+                # contract (f = W/2). Runs BEFORE the field build: the field asks the volume
+                # whether a stalled band is a canopy (mass with passage under — the volume
+                # KNOWS height, the old occlusion-gap heuristic guessed it). Units: world-u,
+                # height y DOWN (camera level 0, the ground ≈ +0.3u). ⚠ The sandbox's arcade
+                # render is NOT a vertical pinhole: near ground takes a squashed pseudo-
+                # height and bends upward at the bumper — the volume is mechanics-true there
+                # (fill/warp/shadows), height-true only on a real pinhole (CARLA).
+                vd = None
+                try:
+                    from process.affordance_field import BIG as _BIGv, X_MAX as _XMv, Z_MAX as _ZMv
+                    from process.voxel_field import VoxelField as _VF
+                    vd = getattr(self, "_voxel_drive", None)
+                    if vd is None:
+                        vd = self._voxel_drive = _VF(
+                            ((-_XMv, _XMv), (-0.9, 0.45), (0.125, _ZMv), 0.125))
+                    h_d, w_d = np.asarray(depth_now).shape
+                    v_design = float(law[2]) if len(law) > 2 else 1.0
+                    self._vox_warp = (spd * v_design * float(rel_thick) * 0.18,
+                                      2.0 * float(dx) / max(w_d, 1))  # yaw = dx/f (fov-90 pinhole)
+                    vd.warp(*self._vox_warp)
+                    t_map = np.clip(np.asarray(depth_now, float)
+                                    / (float(np.max(depth_now)) + 1e-9), 1e-3, 1.0)
+                    # t at the ceiling means «zero distance from the lens» — unphysical for any
+                    # OUTWARD sensor (UE5's depth target leaks such texels along its bottom
+                    # row); a hole, not a claim — ingest leaves holes alone
+                    z_map = np.where(t_map >= 0.995, np.nan, AffordanceField._z_of(t_map, law))
+                    # MY OWN BODY, learned from the stream itself: the hood BREATHES on the
+                    # suspension (pitch), so no standing-start mask can pin it — but its pixels
+                    # sit in the frame's lower half and read NEAR most of the time, which no
+                    # honest scene does while driving. A running share does the recognition;
+                    # body pixels become holes (not claims). A long clinch against a wall will
+                    # slowly eat into this too — acceptable: the near-bumper clinch is the
+                    # BEV's territory, and the share releases within seconds after.
+                    near_thr = vd.z0 + 0.04 * (vd.z1 - vd.z0)
+                    bf = getattr(self, "_vox_body_freq", None)
+                    if bf is None or bf.shape != z_map.shape:
+                        bf = self._vox_body_freq = np.zeros_like(z_map)
+                    lower = np.zeros_like(z_map, bool)
+                    lower[z_map.shape[0] // 2:, :] = True
+                    bf += 0.02 * (((np.nan_to_num(z_map, nan=0.0) < near_thr) & lower)
+                                  .astype(float) - bf)
+                    z_map = np.where(bf > 0.3, np.nan, z_map)
+                    vd.ingest(z_map, f=w_d / 2.0, cx=w_d / 2.0, cy=h_d / 2.0, baseline=_BIGv)
+                    # the drive depth VIEWER (/api/sim/drive/depth.jpg): what the depth eye
+                    # actually carries, near=warm — the tool that caught the UE5 own-body leak
+                    import time as _t
+                    if _t.time() - getattr(self, "_depth_jpg_t", 0.0) > 0.5:
+                        self._depth_jpg_t = _t.time()
+                        try:
+                            import cv2 as _cv2
+                            _d8 = np.clip(t_map * 255, 0, 255).astype(np.uint8)
+                            _ok, _buf = _cv2.imencode(".jpg", _cv2.applyColorMap(
+                                np.kron(_d8, np.ones((2, 2), np.uint8)), _cv2.COLORMAP_TURBO))
+                            if _ok:
+                                self._depth_jpg = _buf.tobytes()
+                        except Exception:
+                            pass
+                except Exception:
+                    pass
+                self._last_field = fobj.build(depth_now, movers=movers,
+                                              speed_frac=spd, semantic=sem_for_field,
+                                              nav=float(nav), law=law,
+                                              ego_dx_px=float(dx),
+                                              dt_s=float(rel_thick) * 0.18,
+                                              voxel=vd)
+                # LOOK WHERE YOU WANT TO ARRIVE (Igor / racing rule): the fovea looks AHEAD, swung
+                # LATERALLY toward where the predicted path leads — into the corner, not straight. The
+                # swing = the descent's own lateral drift (far end vs the car); a fixed forward row keeps
+                # the eye on the vanishing-point band, not down at the hood (the raw endpoint collapses
+                # near when the path is constrained). A demanding hazard still steals a saccade through
+                # the bottom-up priority — this only sets where the eye RESTS. Held here (parvo); the thin
+                # gaze reads it cheaply.
+                try:
+                    from process.affordance_field import NX as _NXf
+                    # the eye rests on the HELD intention — stable, not rebuilt per tick
+                    _tr = (getattr(self._last_field, "intent", None)
+                           or self._last_field.trajectory(max_time_s=3.0))
+                    _lat = 0.0
+                    if len(_tr) >= 4:
+                        # aim past the COMMITTED segment (actuation lag; the field is fresh here,
+                        # so no age term) — the eye rests where the path leads from where I'll BE
+                        _i0 = self._last_field.time_index(
+                            _tr, float(getattr(self.rt, "_tau_act", 0.0)))
+                        _lat = float(np.clip((_tr[-1][1] - _tr[_i0][1]) / (_NXf * 0.25), -1.0, 1.0))
+                    self._look_target = (float(np.clip(0.5 + 0.42 * _lat, 0.05, 0.95)), 0.42)
+                except Exception:
+                    pass
+                # PRESSURE → CHEM (Igor: «машина смещается — я чувствую, как ДАВИТ; стена рядом
+                # давит») — the medium's resistance against its own free pace is FELT, peripersonal
+                # space. An outlier squeeze over the field's OWN recent history jolts NE/ACh (the
+                # same appraisal nearness and looming use) — the ENTRY into tightness startles;
+                # sustained pressure habituates as the history adapts (длящееся уныние не событие).
+                # тесно и когда поток сжат, и когда стена ДАВИТ сбоку (peripersonal squeeze)
+                pr = float(max(self._last_field.pressure, self._last_field.squeeze))
+                hist = getattr(self, "_press_hist", None)
+                if hist is None:
+                    from collections import deque as _dq
+                    hist = self._press_hist = _dq(maxlen=120)
+                if len(hist) > 8:
+                    mu = float(np.mean(hist)); sd = float(np.std(hist)) + 1e-6
+                    if pr > mu + 2.0 * sd and pr > 0.05:
+                        self.rt._appraise_and_apply(min(0.8, 0.3 + (pr - mu) / (6.0 * sd)))
+                hist.append(pr)
+            except Exception as e:
+                # a repeating build exception SILENTLY freezes the held field (the wheel then
+                # steers a fossil — the probe watched six bit-identical samples). Keep the
+                # guard, surface the cause.
+                self._field_err = f"{type(e).__name__}: {e}"
+        else:
+            self._last_field = None
+            self._prev_field_blobs = []
+            self._field_obj = None
         # OBJECT — segment the moving thing (temporal-activity over the compensated window) and TRACK
         # it as a riding attractor: a tracked object continues as ITSELF through any turn (continuity,
         # not class-recognition), a genuinely NEW object entering the scene is salient → orienting NE.
@@ -495,12 +1566,15 @@ class VideoStream:
         # pareidolia on a real background; identity is carried by tracking, not invariant recognition).
         object_id, object_new = None, False
         try:
-            object_id, object_new = self._track_object(arr)
+            # parvo consumes the thin-owned gaze as a snapshot (never moves the fovea from the worker);
+            # the synchronous lockstep tick keeps selecting its own gaze, exactly as before.
+            gaze = getattr(self, "_gaze", None) if parvo else None
+            object_id, object_new = self._track_object(arr, gaze=gaze)
             if object_new and object_id is not None and object_id > 0:   # a new object (not the first seen)
                 self.rt._appraise_and_apply(0.4)        # something new entered the scene → orienting NE jolt
         except Exception:
             pass
-        res = self.rt.feed_visual_field(frame, n_fixations=self.n_fixations)
+        res = self.rt.feed_visual_field(frame, n_fixations=self.n_fixations, depth=depth_now)
         scene = res.get("scene", [])
         expected, _ = (self.rt.vision_concepts.next_after(self._prev_parvo)
                        if self._prev_parvo else (None, 0.0))      # what I expect to see next
@@ -518,21 +1592,166 @@ class VideoStream:
         # jittery per-frame focus) — a deliberate transition surprises, a one-frame slip doesn't.
         prediction_error = 0.0
         if self._prev_parvo and parvo and self._prev_parvo != parvo:
-            expected, _ = self.rt.vision_concepts.next_after(self._prev_parvo)
             self.rt.vision_concepts.learn_transition(self._prev_parvo, parvo)
-            if expected and expected != parvo:
+            if expected and expected != parvo:      # `expected` already computed once above (line 587)
                 prediction_error = 1.0
                 try:
                     self.rt._appraise_and_apply(0.6)        # generative prediction error → NE jolt
                 except Exception:
                     pass
         self._prev_parvo = parvo or self._prev_parvo
+        # ACTIVE INFERENCE made visible — what the wave IMAGINES seeing next: a generative pass along
+        # the learned followed_by edges from the CURRENT awareness (belief_core.predict on the concept
+        # node, the same edges that flag an unexpected transition above). Empty until view-transitions
+        # are learned (cold → None); surfaces «воображаю дальше: X» in the UI as the stream teaches it.
+        predicted_next, predicted_conf = (
+            self.rt.vision_concepts.next_after(parvo) if parvo else (None, 0.0))
         return {"scene": scene, "focus": focus, "parvo": parvo,
+                "spatial": res.get("spatial", []),   # «что где» — objects' layout, read from the grid field
                 "magno_startle": magno_startle, "prediction_error": prediction_error,
                 "looming": round(float(looming), 2),
                 "object_id": object_id, "object_new": bool(object_new),
                 "n_objects": self._tracker.n_objects,
+                "predicted_next": predicted_next,
+                "predicted_conf": round(float(predicted_conf), 3),
+                # the two «учитель отмирает» maturation curves (weight to S1) — the field's semantic
+                # layer and the object's shape recognition each earn their teacher off over time
+                "sem_teacher_w": float(getattr(self, "_sem_teacher_w", 1.0)),
+                "shape_teacher_w": float(getattr(self, "_shape_teacher_w", 1.0)),
+                "motion_coherence": self._coherence_summary(),   # MT согласованность движения — есть ли форма
                 "fixations": res.get("fixations", [])}
+
+    def _coherence_summary(self) -> dict:
+        """Compact trace read of the motion-coherence layer: is a motion-defined figure present (a shape
+        that moves TOGETHER where energy sees only flicker), and its area fraction. The full map is served
+        for preview via `coherence_preview()`; the trace carries only this summary."""
+        coh = getattr(self, "_coherence_map", None)
+        if coh is None:
+            return {"present": False}
+        movers = _mask_components(coh, thr_k=0.5)
+        frac = float(sum(int(m.sum()) for m in movers) / coh.size) if movers else 0.0
+        return {"present": bool(movers) and frac > 0.02, "figure_frac": round(frac, 3)}
+
+    def coherence_preview(self):
+        """The motion-coherence layer as a uint8 map (drive preview / reading input) — bright where motion
+        is spatially AGREED (a motion-defined form), dark on incoherent flicker. None until a window exists."""
+        coh = getattr(self, "_coherence_map", None)
+        if coh is None:
+            return None
+        return (np.clip(coh, 0.0, 1.0) * 255).astype(np.uint8)
+
+    # ── letter recognition (the reading eye names each fixation) ──────────────────────────────
+    def _letter_feature(self, fix, learn: bool = False):
+        """A fixation's DECORRELATED retinotopic foveal feature — the letter's signature. encode_local keeps
+        WHERE the strokes sit (a glyph is its stroke MAP, not a pooled orientation sum); then subtract the
+        running-mean recent letter (cortical divisive-norm) to strip the «ink is centred here» common
+        component that otherwise collapses belief. `learn` feeds the baseline. None on an empty crop.
+
+        The SOURCE is the CLEAN frame for a static page (dark ink → the same edges a human reads, no motion
+        needed — this is what a glyph IS), and the read-map only for motion-defined text where the frame
+        carries no static form. Recognising on the processed read-map blurred the glyph (probe: 64% vs 100%
+        on the clean frame); the read-map's job is to say WHERE the text is, the frame's is WHAT it is."""
+        from_frame = getattr(self, "_read_from_frame", False)
+        gray = getattr(self, "_read_frame_gray", None)
+        src = None
+        if from_frame and gray is not None:
+            H, W = gray.shape
+            x, y, rr = int(fix["x"]), int(fix["y"]), int(fix["r"])
+            c = gray[max(0, y - rr):min(H, y + rr), max(0, x - rr):min(W, x + rr)]
+            if c.size >= 16:
+                src = 255.0 - c.astype(float)            # dark ink → bright, matching read-map polarity
+        if src is None:
+            rm = self._read_map
+            if rm is None:
+                return None
+            x, y, rr = int(fix["x"]), int(fix["y"]), int(fix["r"])
+            H, W = rm.shape
+            crop = rm[max(0, y - rr):min(H, y + rr), max(0, x - rr):min(W, x + rr)]
+            if crop.size < 16:
+                return None
+            src = (crop * 255.0)
+        v = np.abs(np.asarray(self._retina.encode_local(src.astype(float), grid=6)))
+        n = float(np.linalg.norm(v))
+        if n < 1e-9:
+            return None
+        f = v / n
+        self._letter_hist.append(f)
+        if len(self._letter_hist) < 4:
+            return f
+        d = f - np.mean(self._letter_hist, axis=0)       # decorrelate: strip the common «a glyph is here» axis
+        nd = float(np.linalg.norm(d))
+        return d / nd if nd > 1e-9 else d
+
+    def _recognise_letter(self, fix):
+        """The letter belief settles onto at this fixation, or None (unsure → not yet taught / between glyphs).
+        A «space» fixation (the eye jumping a word-gap) reads as a blank, not a glyph."""
+        if fix.get("space"):
+            return " "
+        f = self._letter_feature(fix)
+        if f is None:
+            return None
+        word, _score = self._letter_concepts.recognize(f)
+        return word
+
+    def teach_reading(self, text: str) -> int:
+        """Ground the CURRENT scan's fixations to a named line («это SUP») — the teacher that decays. The
+        fixation count rarely equals the letter count (the sweep over-samples), so map each fixation to the
+        proportional letter of `text`; many passes average the smear out. Returns how many glyphs were fed."""
+        chars = [c for c in str(text or "").strip() if not c.isspace()]
+        letter_fix = [f for f in self._read_scan if not f.get("space")]   # spaces aren't glyphs to ground
+        if not letter_fix or not chars:
+            return 0
+        n = 0
+        M = len(chars)
+        for k, fix in enumerate(letter_fix):
+            f = self._letter_feature(fix, learn=True)
+            if f is None:
+                continue
+            self._letter_concepts.learn(f, chars[min(M - 1, int(k / len(letter_fix) * M))])
+            n += 1
+        # teacher decays as the alphabet is grounded — the more distinct glyphs learned, the less it leans
+        # on naming (weight to S1), the same maturation curve shape/semantic use.
+        self._read_teacher_w = float(max(0.0, 1.0 - len(self._letter_concepts.concepts()) / 33.0))
+        return n
+
+    def learn_cards(self, labeled_frames, passes: int = 6) -> int:
+        """Learn glyphs from named CARDS (one letter per card) — how a child learns the alphabet: shown a
+        big clean letter and told its name. Each card is perceived as a STILL page (static read-map, centred
+        fixation, recognise on the crisp frame) and grounded. Interleaved passes so the decorrelation
+        baseline mixes letters. `labeled_frames` = [(label, HxWx3 frame)…]. Returns distinct glyphs learned."""
+        import random as _rnd
+        items = list(labeled_frames)
+        order = items * max(1, int(passes))
+        _rnd.Random(1).shuffle(order)
+        for label, frame in order:
+            self._read_map = _read_coherence([frame])
+            if self._read_map is None:
+                continue
+            g = np.asarray(frame)
+            self._read_frame_gray = g.mean(2) if g.ndim == 3 else g.astype(float)
+            self._read_from_frame = True                 # a still card → recognise the crisp glyph itself
+            from process.saccade import reading_scan
+            self._read_scan = reading_scan(self._read_map)
+            self.teach_reading(str(label))
+        return len(self._letter_concepts.concepts())
+
+    def read_line(self) -> str:
+        """The recognised text of the current scan, in reading order — «□» where belief is unsure. The
+        UI shows this; empty until glyphs are taught."""
+        if not self._read_labels:
+            return ""
+        return "".join((w if w else "□") for w in self._read_labels)
+
+    def read_aloud_text(self) -> str:
+        """The recognised line CLEANED for the voice — unsure fixations dropped, the sweep's over-sampled
+        repeats collapsed (8 fixations over 6 glyphs read «SUUP22CH» → «SUP2CH»). This string goes to the
+        substrate's OWN formant voice (ipa via espeak → formants), so the eye reads it aloud in its own
+        voice — the glyph→sound half of «vision→phonemes», closing sight to speech (roadmap)."""
+        out = []
+        for w in self._read_labels:
+            if w and (not out or out[-1] != w):     # drop «□», collapse consecutive duplicates (incl. spaces)
+                out.append(w)
+        return "".join(out).strip()                 # no leading/trailing space from an edge word-gap
 
     def feed(self, frames: Iterable) -> list:
         """Run the whole stream; returns the per-frame trace (focus, prediction_error). The

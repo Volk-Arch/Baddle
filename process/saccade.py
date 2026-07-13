@@ -45,6 +45,18 @@ def _norm(m: np.ndarray) -> np.ndarray:
     return (m - lo) / (hi - lo) if hi > lo else np.zeros_like(m)
 
 
+_CENTRE_BIAS: dict = {}                                # soft-Gaussian centre weight per frame shape (frame-independent)
+
+
+def _centre_bias(H: int, W: int) -> np.ndarray:
+    c = _CENTRE_BIAS.get((H, W))
+    if c is None:
+        yy, xx = np.mgrid[0:H, 0:W]
+        c = np.exp(-(((yy - H / 2) / (H * 0.4)) ** 2 + ((xx - W / 2) / (W * 0.4)) ** 2))
+        _CENTRE_BIAS[(H, W)] = c
+    return c
+
+
 def priority_map(frame: np.ndarray, prev: "np.ndarray | None" = None, win: int = 9) -> np.ndarray:
     """Bottom-up attention field: local contrast (edges) + colour saturation + motion (if a prev
     frame is given) + a central bias. Each normalised so none dominates by raw scale. This is the
@@ -59,11 +71,8 @@ def priority_map(frame: np.ndarray, prev: "np.ndarray | None" = None, win: int =
         pL = _luminance(prev)
         if pL.shape == L.shape:
             sal = sal + _norm(uniform_filter(np.abs(L - (pL / 255.0 if pL.max() > 1.0 else pL)), win))
-    # central bias — the object of interest tends toward the centre of gaze (a soft Gaussian)
-    H, W = L.shape
-    yy, xx = np.mgrid[0:H, 0:W]
-    centre = np.exp(-(((yy - H / 2) / (H * 0.4)) ** 2 + ((xx - W / 2) / (W * 0.4)) ** 2))
-    return _norm(sal) * (0.4 + 0.6 * centre)                  # centre-weighted, never fully zero
+    # central bias — the object of interest tends toward the centre of gaze (a soft Gaussian, cached per shape)
+    return _norm(sal) * (0.4 + 0.6 * _centre_bias(*L.shape))  # centre-weighted, never fully zero
 
 
 def saccade(frame: np.ndarray, foveate, n_fixations: int = 3,
@@ -89,11 +98,82 @@ def saccade(frame: np.ndarray, foveate, n_fixations: int = 3,
         x = int(np.clip(px - fw // 2, 0, max(0, W - fw)))
         crop = a[y:y + fh, x:x + fw]
         try:
-            concept, score = foveate(crop)
+            res = foveate(crop)
+            concept, score = res[0], res[1]
+            feats = res[2] if len(res) > 2 else None      # foveate may return cached features (Gabor dedup)
         except Exception:
-            concept, score = None, 0.0
+            concept, score, feats = None, 0.0, None
         fixations.append({"pos": (int(px), int(py)), "concept": concept,
-                          "score": float(score), "foveal": crop})
+                          "score": float(score), "foveal": crop, "features": feats})
         # inhibition of return — suppress the foveated region so the next saccade lands elsewhere
         prio[max(0, py - fh // 2):py + fh // 2, max(0, px - fw // 2):px + fw // 2] = 0.0
     return fixations
+
+
+def reading_scan(read_map, thr_k: float = 0.5, min_row: int = 5):
+    """The saccadic READING path over a reading-map (motion-defined letters bright, `_read_coherence`).
+
+    Reading is not object-saccades: the letters don't SEGMENT (they're one motion field, no gaps between
+    them — probe 2026-07-13), so there is nothing to inhibit-of-return between. Instead the eye SWEEPS a
+    line. Find text ROWS (a Y-projection of the bright text mask → contiguous bands), then within each row
+    the fovea steps LEFT→RIGHT by ~the row height (a letter is about as wide as the line is tall). The
+    fovea is SIZED to the row, not a fixed frame fraction — so on small text it doesn't swallow a whole
+    word (Igor #1: the 30%-fovea was smaller than a world object yet bigger than a letter). Rows top→bottom,
+    columns left→right = the reading order. Returns [{x, y, r, row}] fixations (px, r = fovea radius).
+
+    No recogniser here — just WHERE the reading eye lands; the caller foveal-encodes each fixation."""
+    m = np.asarray(read_map, dtype=float)
+    if m.ndim != 2 or m.size == 0:
+        return []
+    H, W = m.shape
+    text = m > (m.mean() + thr_k * m.std())              # substrate-relative: the letters over their own map
+    if not text.any():
+        return []
+    from scipy.ndimage import gaussian_filter, binary_closing, binary_opening
+    text = binary_opening(binary_closing(text, iterations=1), iterations=1)
+    rowp = gaussian_filter(text.sum(1).astype(float), 1.5)
+    active = rowp > rowp.max() * 0.2
+    bands, s = [], None
+    for y in range(H):
+        if active[y] and s is None:
+            s = y
+        elif not active[y] and s is not None:
+            bands.append((s, y)); s = None
+    if s is not None:
+        bands.append((s, H))
+    bands = [(a, b) for a, b in bands if b - a >= min_row]
+    fix = []
+    for ri, (y0, y1) in enumerate(bands):
+        rh = y1 - y0
+        cy = (y0 + y1) // 2
+        colp = gaussian_filter(text[y0:y1].sum(0).astype(float), 1.5)
+        on = colp > colp.max() * 0.15
+        xs = np.where(on)[0]
+        if xs.size == 0:
+            continue
+        # Split the row into COMPONENTS at any gap (a run of «off» columns). A clean page separates letters
+        # by small gaps → each glyph is its own component → the eye lands ONE fixation on its CENTRE (whole
+        # glyph, as a human fixates), which recognises far better than an off-centre sweep slice (probe: 67%
+        # swept → ~100% centred). A WIDE gap (≥0.55·row-height) is a word SPACE (a blank fixation). A wide
+        # COMPONENT (a motion-defined blob where letters don't separate) is SWEPT left-to-right as before —
+        # motion text genuinely reads coarser than a clean page, one honest mechanism for both.
+        r = max(3, rh // 2)
+        splits = np.where(np.diff(xs) > max(2, int(rh * 0.12)))[0]
+        comps = np.split(xs, splits + 1)
+        prev_end = None
+        for comp in comps:
+            if comp.size == 0:
+                continue
+            c0, c1 = int(comp[0]), int(comp[-1])
+            if prev_end is not None and (c0 - prev_end) >= max(4, int(rh * 0.55)):
+                fix.append({"x": (prev_end + c0) // 2, "y": int(cy), "r": r, "row": ri, "space": True})
+            width = c1 - c0
+            if width <= int(rh * 1.4):                   # one glyph → a single centred fixation (whole letter)
+                fix.append({"x": (c0 + c1) // 2, "y": int(cy), "r": r, "row": ri})
+            else:                                        # merged / motion blob → sweep it letter by letter
+                x = c0
+                while x <= c1:
+                    fix.append({"x": int(x), "y": int(cy), "r": r, "row": ri})
+                    x += max(4, int(rh * 0.8))
+            prev_end = c1
+    return fix

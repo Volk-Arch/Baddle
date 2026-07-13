@@ -392,6 +392,7 @@ class PersistenceMixin:
                 "model": getattr(self.text_encoder, "model_name", ""),
             },
             "learning_mode": bool(self.learning_mode),
+            "use_ventral": bool(getattr(self, "use_ventral", False)),
             "associativity": float(getattr(self, "associativity", 0.5)),
             "proactive_cadence": float(getattr(self, "proactive_cadence", 0.5)),
             "voice": str(getattr(self, "voice", "ruslan")),
@@ -459,6 +460,9 @@ class PersistenceMixin:
 
         if "learning_mode" in cfg:
             self.learning_mode = bool(cfg.get("learning_mode"))
+
+        if "use_ventral" in cfg:
+            self.use_ventral = bool(cfg.get("use_ventral"))
 
         if "associativity" in cfg:
             try:

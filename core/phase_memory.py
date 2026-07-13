@@ -403,10 +403,21 @@ class PhaseMemory:
     def __len__(self) -> int:
         return len(self._snapshots)
 
-    def marks_between(self, t0: float, t1: float) -> int:
+    def marks_between(self, t0: float, t1: float, exclude_sources: "set | None" = None) -> int:
         """Count episodic marks (snapshots) with ts in [t0, t1] — the
         pacemaker-accumulator's pulses. Felt duration reads from these (their
-        density follows novelty), not the wall-clock."""
+        density follows novelty), not the wall-clock.
+
+        `exclude_sources` drops marks by `context['source']`. A proactive-voice
+        cadence (reach-out / stuck / finding) paces on experience worth SHARING —
+        NOT the flood of raw driving-perception frames (source='visual', one per
+        surprising frame) that the autonomous ride-target now pours in: unfiltered,
+        40 marks pile up in seconds of driving and the cooldown fires the same
+        reach-out again and again (Igor 2026-07-05). Felt-time itself still counts
+        all marks (driving IS eventful) — only the reach-out cadence excludes them."""
+        if exclude_sources:
+            return sum(1 for s in self._snapshots
+                       if t0 <= s.ts <= t1 and (s.context or {}).get("source") not in exclude_sources)
         return sum(1 for s in self._snapshots if t0 <= s.ts <= t1)
 
     def mark_rate(self) -> "float | None":

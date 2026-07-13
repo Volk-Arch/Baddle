@@ -68,8 +68,9 @@ def _task_to_dict(t, rt: Any | None = None) -> dict:
         if phases:
             try:
                 results = rt.action_log.query_similar(
-                    phases, k=10, metric="circular",
-                )
+                    phases, k=10, metric="circular", exclude_action="drive",
+                )   # drive entries key on perception (same 5-d shape) AND flood the log at frame rate —
+                #     they'd crowd the k=10 so a 4f_* match never surfaces
             except Exception:
                 results = []
             # Filter only к 4f_* entries; pick best.

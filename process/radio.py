@@ -16,6 +16,9 @@ This file is JUST the source→ear feeder; the perception lives in process/sound
 """
 from __future__ import annotations
 
+import threading
+import time
+
 import numpy as np
 
 # Cochlear sample rate (adapters/phase_cochlear.CochlearPhaseAdapter default). The stream must arrive
@@ -49,6 +52,91 @@ def stream_into_ear(rt, samples, chunk: int = STREAM_CHUNK, on_event=None) -> in
             except Exception:
                 pass
     return fed
+
+
+class RadioFeed:
+    """A LIVE radio into the ear — the difference from the mic: it is a clean digital feed the
+    substrate can turn on ITSELF, without a human playing sound aloud in the room. A background
+    thread plays a source into `feed_audio(streaming=True)` at REAL-TIME pace (the cochlea hears
+    natural speed while the tick loop processes), looping the source into a continuous station and
+    ending after a bounded session — start/stop like a drive, so a self-goal can «tune in» when
+    bored + alone and the resolver closes it when the session ends (mirror of the autonomous ride).
+
+    The perception downstream is entirely the existing organ (radio_probe verified it): the VAD
+    carves sound EVENTS from the flow, sound_memory remembers + recognises them, a jingle met in a
+    good moment colours the mood when it returns (Pavlov). This class is JUST the paced feeder."""
+
+    def __init__(self, rt, samples, chunk: int = STREAM_CHUNK, loop: bool = True,
+                 duration_s: "float | None" = None, label: str = "radio"):
+        self.rt = rt
+        self.samples = np.asarray(samples, dtype=np.float32).reshape(-1)
+        self.chunk = int(chunk)
+        self.loop = bool(loop)
+        self.duration_s = float(duration_s) if duration_s else None
+        self.label = str(label)
+        self.stop_event = threading.Event()
+        self.thread: "threading.Thread | None" = None
+        self.chunks_fed = 0
+        self.started_ts: "float | None" = None
+        self.error: "str | None" = None
+
+    @property
+    def running(self) -> bool:
+        return self.thread is not None and self.thread.is_alive()
+
+    def start(self) -> "RadioFeed":
+        self.started_ts = time.time()
+        self.thread = threading.Thread(target=self._loop, name="baddle-radio", daemon=True)
+        self.thread.start()
+        return self
+
+    def stop(self, join_timeout: float = 2.0) -> None:
+        self.stop_event.set()
+        t = self.thread
+        if t is not None and t.is_alive():
+            t.join(timeout=join_timeout)
+
+    def _loop(self) -> None:
+        n = len(self.samples)
+        if n == 0:
+            return
+        dt = self.chunk / float(COCHLEAR_SR)          # real-time seconds one chunk represents
+        pos = 0
+        t0 = time.perf_counter()
+        next_t = t0
+        try:
+            while not self.stop_event.is_set():
+                if self.duration_s is not None and (time.perf_counter() - t0) >= self.duration_s:
+                    break
+                end = pos + self.chunk
+                c = self.samples[pos:end]
+                pos = end
+                if pos >= n:                          # ran off the end
+                    if self.loop:
+                        pos = 0                       # wrap — the station keeps playing
+                    else:
+                        if c.size:
+                            self._feed(c)
+                        break
+                if c.size:
+                    self._feed(c)
+                next_t += dt                          # pace to real time; a slow tick just shifts phase
+                delay = next_t - time.perf_counter()
+                if delay > 0:
+                    self.stop_event.wait(delay)
+                else:
+                    next_t = time.perf_counter()
+        except Exception as e:
+            self.error = f"{type(e).__name__}: {e}"
+
+    def _feed(self, c) -> None:
+        try:
+            self.rt.feed_audio(c, streaming=True)     # EXACTLY the mic path — perceive + VAD + remember
+            self.rt._last_stream_wall = time.time()   # a live stream = NOT rest (the ride/consolidation
+            #                                           read this; keeps ride↔radio mutually exclusive)
+            self.chunks_fed += 1
+        except Exception:
+            pass
 
 
 def _resample(x: np.ndarray, sr_in: int, sr_out: int) -> np.ndarray:

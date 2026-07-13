@@ -31,7 +31,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from core.phase_memory import circular_similarity, phase_proximity
+# (similarity math lives in phase_memory; query_similar computes it VECTORISED in place —
+# the per-entry function calls were the motor tick's single biggest line item)
 
 DEFAULT_MAX_SIZE = 8000
 
@@ -58,6 +59,10 @@ class ActionLogEntry:
     # (the glyph convention was an unnamed protocol two writers had to agree on).
     # "" = internal bookkeeping (respond / intervention:*) — not «what I was doing».
     subject: str = ""
+    # The motor command taken at this act (steer, throttle, … the phase_motor DOF values), so the
+    # substrate can recall «in a state like this, THIS command survived / crashed» and shift its own
+    # exploration toward what held the road — policy from lived experience, not a rule.
+    command: list[float] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {
@@ -70,6 +75,7 @@ class ActionLogEntry:
             "outcome_rpe": self.outcome_rpe,
             "wall_ts": self.wall_ts,
             "subject": self.subject,
+            "command": list(self.command),
         }
 
     @classmethod
@@ -85,6 +91,7 @@ class ActionLogEntry:
             outcome_rpe=None if rpe is None else float(rpe),
             wall_ts=float(d.get("wall_ts", 0.0)),
             subject=str(d.get("subject", "")),
+            command=[float(x) for x in d.get("command", [])],
         )
 
 
@@ -98,6 +105,24 @@ class ActionLog:
     def __init__(self, max_size: int = DEFAULT_MAX_SIZE):
         self.max_size = int(max_size)
         self._entries: deque[ActionLogEntry] = deque(maxlen=self.max_size)
+        # incremental K-NN index: per-(action, dim) parallel rows appended on record, pruned
+        # lazily as FIFO eviction overtakes them. Entry i's seq = _seq − len(_entries) + i, so
+        # the deque itself stays the single source of truth; the buckets only skip the O(n)
+        # python gather that cost the motor tick ~5-9ms at capacity.
+        self._seq = 0
+        self._buckets: dict[tuple[str, int], dict[str, list]] = {}
+
+    def _append(self, entry: "ActionLogEntry") -> None:
+        self._entries.append(entry)
+        self._seq += 1
+        if entry.phase_signature:
+            b = self._buckets.setdefault(
+                (entry.action, len(entry.phase_signature)),
+                {"seq": [], "sig": [], "ent": [], "_arr": None})
+            b["seq"].append(self._seq - 1)
+            b["sig"].append(entry.phase_signature)
+            b["ent"].append(entry)
+            b["_arr"] = None                         # invalidate the cached signature matrix (rebuilt lazily)
 
     def record(
         self,
@@ -110,8 +135,16 @@ class ActionLog:
         outcome_rpe: float | None = None,
         wall_ts: float = 0.0,
         subject: str = "",
+        command: "list[float] | None" = None,
+        store: bool = True,
     ) -> ActionLogEntry:
-        """Append one significant-tick entry. FIFO eviction at capacity."""
+        """Build one significant-tick entry (FIFO eviction at capacity).
+
+        store=False builds and returns the entry WITHOUT adding it to the log —
+        the caller still gets an object to hold for a one-tick outcome backfill
+        (felt-agency is per-tick proprioception), but the episodic log itself
+        is spared a redundant near-duplicate. Selective encoding: the substrate
+        stores what SURPRISED it, not every tick on a clock (см. _motor_emit)."""
         if phase_signature is None:
             sig: list[float] = []
         else:
@@ -129,8 +162,10 @@ class ActionLog:
             outcome_rpe=None if outcome_rpe is None else float(outcome_rpe),
             wall_ts=float(wall_ts),
             subject=str(subject),
+            command=[] if command is None else [float(x) for x in command],
         )
-        self._entries.append(entry)
+        if store:
+            self._append(entry)
         return entry
 
     def query_similar(
@@ -140,6 +175,10 @@ class ActionLog:
         exclude_recent: int = 0,
         metric: str = "circular",
         min_similarity: float = 0.0,
+        robust: bool = False,
+        adaptive: bool = True,
+        action: str | None = None,
+        exclude_action: str | None = None,
     ) -> list[tuple[int, float, ActionLogEntry]]:
         """Episodic K-NN over entries' phase signature.
 
@@ -152,6 +191,22 @@ class ActionLog:
                 invariant); "proximity" — phase_proximity (time-keyed,
                 «same moment»). См. module docstring.
             min_similarity: cutoff threshold.
+            robust: median + k·MAD cutoff instead of mean + k·σ (for mildly
+                bimodal signatures; the strong cluster still can inflate it).
+            adaptive: True (default) applies the substrate-relative outlier
+                cutoff — right for «rare resonance in noise» (prospective
+                brake). Set False for POLICY RECALL, where the goal is «the
+                k nearest past situations, weighted by similarity», not
+                «outliers past mean+kσ»: when MANY entries are relevant (a
+                cluster of past left-turns) an outlier cutoff rejects them
+                all. False → plain top-k above `min_similarity`, similarity
+                itself discounting the far ones.
+            action / exclude_action: keep only / drop entries of one action
+                kind. The log holds TWO signature spaces — "drive" keys on
+                perception (gaze⊕trend⊕speed⊕loom⊕near⊕path-block), verbal
+                acts key on the felt body — so a query must compare like
+                with like: shape alone can't tell them apart (audit
+                2026-07-02, verbal↔motor cross-contamination).
 
         Returns [(index, similarity, entry)] sorted by similarity desc.
         Entries без a phase signature or с a mismatched shape are skipped.
@@ -160,27 +215,66 @@ class ActionLog:
         probe = np.asarray(probe_phases, dtype=float)
         if probe.size == 0:
             return []
-        sim_fn = phase_proximity if metric == "proximity" else circular_similarity
         horizon = max(0, len(self._entries) - int(exclude_recent))
-        candidates: list[tuple[int, float, ActionLogEntry]] = []
-        for idx in range(horizon):
-            entry = self._entries[idx]
-            if not entry.phase_signature:
+        # bucket gather → ONE vectorised similarity pass. The per-entry python loop with a
+        # sim-fn call each cost the motor tick ~7ms at 600 drive entries and ~9ms toward the
+        # 8000 capacity; the buckets hand back exactly the same rows, the math is the same
+        # |mean e^{iΔ}| / mean cos Δ — just stacked.
+        n_dim = int(probe.size)
+        base = self._seq - len(self._entries)
+        limit_seq = base + horizon
+        rows_seq: list[int] = []
+        rows_ent: list[ActionLogEntry] = []
+        arrs: list[np.ndarray] = []
+        for (act, dim), b in self._buckets.items():
+            if dim != n_dim:
                 continue
-            sig = np.asarray(entry.phase_signature, dtype=float)
-            if sig.shape != probe.shape:
+            if action is not None and act != action:
                 continue
-            sim = sim_fn(probe, sig)
-            candidates.append((idx, float(sim), entry))
-
-        if not candidates:
+            if exclude_action is not None and act == exclude_action:
+                continue
+            seqs = b["seq"]
+            drop = 0                                     # lazy prune of FIFO-evicted rows
+            while drop < len(seqs) and seqs[drop] < base:
+                drop += 1
+            if drop:
+                del b["seq"][:drop]; del b["sig"][:drop]; del b["ent"][:drop]
+                b["_arr"] = None
+            if not b["seq"]:
+                continue
+            # cached signature MATRIX per bucket — the py-list→np.array marshalling (~47% of the motor
+            # tick at capacity, parsing ~8000×6 py-floats) ran EVERY query; now it's rebuilt only when
+            # the bucket changed (append / prune), and the hot path reuses the array (memcpy concat).
+            if b.get("_arr") is None:
+                b["_arr"] = np.asarray(b["sig"], dtype=float)
+            rows_seq.extend(b["seq"]); rows_ent.extend(b["ent"]); arrs.append(b["_arr"])
+        if not rows_seq:
             return []
+        seq_a = np.asarray(rows_seq)
+        keep = seq_a < limit_seq
+        if not keep.any():
+            return []
+        sig_all = arrs[0] if len(arrs) == 1 else np.concatenate(arrs, axis=0)
+        diff = sig_all - probe[None, :]                  # compare against all, mask the 1-D sims (cheaper
+        if metric == "proximity":                        # than a 2-D fancy-index copy of sig_all[keep])
+            sims_full = np.cos(diff).mean(axis=1)
+        else:
+            sims_full = np.abs(np.exp(1j * diff).mean(axis=1))
+        sims_v = sims_full[keep]
+        kept_idx = (seq_a[keep] - base).tolist()
+        kept_ent = [e for e, k in zip(rows_ent, keep) if k]
+        candidates: list[tuple[int, float, ActionLogEntry]] = [
+            (i, float(sv), e) for i, sv, e in zip(kept_idx, sims_v, kept_ent)
+        ]
 
         # Substrate-relative cutoff — adaptive `mean + 2σ` outlier criterion;
-        # `min_similarity` is a hard floor adaptive can only raise.
+        # `min_similarity` is a hard floor adaptive can only raise. For policy
+        # recall (adaptive=False) skip it: top-k weighted by similarity, no
+        # outlier gate (a cluster of relevant matches must NOT be rejected).
         sims = np.array([c[1] for c in candidates], dtype=float)
-        effective_min = adaptive_resonance_threshold(
-            sims, hard_floor=float(min_similarity),
+        effective_min = (
+            adaptive_resonance_threshold(sims, hard_floor=float(min_similarity), robust=robust)
+            if adaptive else float(min_similarity)
         )
         results = [
             (idx, sim, entry) for (idx, sim, entry) in candidates
@@ -238,7 +332,11 @@ class ActionLog:
         return best
 
     def clear(self) -> None:
+        # wipe the bucket index too — it is the source `query_similar` reads, so
+        # clearing only `_entries` left stale rows answering queries after a reset.
         self._entries.clear()
+        self._buckets.clear()
+        self._seq = 0
 
     def __len__(self) -> int:
         return len(self._entries)
@@ -254,5 +352,5 @@ class ActionLog:
         max_size = int(d.get("max_size", DEFAULT_MAX_SIZE))
         instance = cls(max_size=max_size)
         for entry_d in d.get("entries", []):
-            instance._entries.append(ActionLogEntry.from_dict(entry_d))
+            instance._append(ActionLogEntry.from_dict(entry_d))   # keeps the K-NN buckets in sync
         return instance

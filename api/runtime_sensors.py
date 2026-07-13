@@ -2,6 +2,33 @@
 input-family methods extracted from the Runtime god-object (SensorsMixin)."""
 from __future__ import annotations
 
+# SELECTIVE-ENCODING JND — a drive tick is stored only if its nearest already-stored
+# experience is less similar than this. The 6-d motor probe maps its features (gaze,
+# gaze-trend, speed, looming, nearness, field-pressure) into a FIXED [0, π] scale, so
+# circular_similarity is world-independent and this is an honest perceptual just-noticeable-
+# difference, not a substrate-relative cutoff. Calibrated: a lived trace's CONSECUTIVE ticks
+# (the same moment 60ms apart) sit at median similarity 0.9998 — «the same driving situation».
+# At 0.999 the log keeps ~1 tick in 5 (the genuinely-distinct states) and drops the near-exact
+# cruise duplicates; the 8000 cap then fills in ~40 sim-min instead of 8 (probe 2026-07-05).
+_MOTOR_WRITE_JND = 0.999
+
+# BODY-LAG prior (s) — the actuator's command→turn dead time before the substrate has LIVED
+# enough to measure its own (see _sense_body_lag): read-advance = half the cascade's group
+# delay (a command re-issued every tick acts over its dead time, not its full settle). The
+# sandbox body: wheel 1/3.3 + yaw 1/4.5 ≈ 0.52s group delay → 0.26. A different body (CARLA)
+# measures its own and this prior retires.
+_TAU_ACT_PRIOR = 0.26
+
+# ENGINE-SOUND (auditory speed proprioception) — the car's own engine heard faintly into the
+# phonemic slot. The cochlear response to a STEADY tone is a fixed transfer of its frequency
+# content, so the whole speed→phases map is precomputed ONCE over these bins and looked up — no
+# per-tick synth+FFT on the drive's hot thick tick.
+_ENGINE_BINS = 16
+_ENGINE_GAIN = 0.12   # how faintly the hum drives the phonemic slot — an engine you stop
+#                       noticing. Low r = weak resonator drive AND weak Hebbian imprint (§step),
+#                       so a steady note never dominates the cortical field nor spikes it into
+#                       deliberate thought; speed still binds, just slowly (habituated ambient).
+
 
 class SensorsMixin:
     def feed_live_text(self, buffer: str) -> dict:
@@ -116,7 +143,118 @@ class SensorsMixin:
         return {"slot_start": start, "slot_end": end, "stored_memory": stored,
                 "is_self": bool(is_self)}
 
-    def feed_image(self, image: "np.ndarray", label: "str | None" = None) -> dict:
+    # ── radio — a live sound source the substrate can feed itself ──────────────
+    def tune_radio(self, source, loop: bool = True,
+                   duration_s: "float | None" = None) -> "object | None":
+        """Tune the ear to a LIVE stream — a clean digital feed at real-time pace, the difference
+        from the mic being that the substrate can turn it on ITSELF (no human playing sound aloud).
+        `source`: a file path (WAV via stdlib, mp3/aac via soundfile) or a mono waveform already at
+        the cochlear sr. Replaces any current feed; perception is the existing sound_memory organ."""
+        import numpy as _np
+        self.stop_radio()
+        from process.radio import RadioFeed, load_audio
+        try:
+            samples = (load_audio(source) if isinstance(source, str)
+                       else _np.asarray(source, dtype=_np.float32))
+        except Exception as e:
+            self._radio_error = f"{type(e).__name__}: {e}"
+            return None
+        self._radio_error = None
+        feed = RadioFeed(self, samples, loop=loop, duration_s=duration_s)
+        self._radio_feed = feed
+        feed.start()
+        return feed
+
+    def stop_radio(self) -> None:
+        """Silence the radio (hand the ear back). Idempotent."""
+        feed = getattr(self, "_radio_feed", None)
+        if feed is not None:
+            try:
+                feed.stop()
+            except Exception:
+                pass
+            self._radio_feed = None
+
+    # ── auditory speed proprioception — the engine the car hears itself make ──
+    def _engine_table(self) -> "np.ndarray":
+        """speed_frac → the phonemic cochlear phases of my engine at that pace, precomputed once
+        (16 bins). Built lazily on the first drive tick so an idle server pays nothing."""
+        import numpy as _np
+        tbl = getattr(self, "_engine_phase_table", None)
+        if tbl is not None:
+            return tbl
+        from core.phoneme_synthesizer import engine_tone
+        ad = self._cortical_audio_adapter
+        start, end = self.CORTICAL_PHONEMIC_SLOTS
+        slot = end - start
+        fracs = _np.linspace(0.05, 1.0, _ENGINE_BINS)
+        tbl = _np.zeros((_ENGINE_BINS, slot))
+        for i, s in enumerate(fracs):
+            try:
+                ph = _np.asarray(ad.encode(engine_tone(float(s))), dtype=float).flatten()
+            except Exception:
+                ph = _np.asarray(ad.encode_silent(), dtype=float).flatten()
+            tbl[i, :min(slot, ph.size)] = ph[:slot]
+        self._engine_fracs = fracs
+        self._engine_phase_table = tbl
+        return tbl
+
+    def hear_self_motion(self, speed_frac: float) -> None:
+        """The substrate HEARS its own engine — a faint, steady note whose pitch/timbre rides my
+        speed, written straight to the phonemic cortical slot. NOT via feed_audio: my own engine
+        is efference-known body sound («это я еду»), so it perceives WITHOUT presence, without a
+        prosodic-arousal jolt, without a sound-memory episode. Speed binds to the sound across
+        slots (the motor + phonemic slots are co-active); effort stays in the motor slot. A REAL
+        ear event (a voice, live typing) MASKS the hum — it yields the slot back at full gain,
+        exactly as you stop hearing the engine the moment someone speaks."""
+        import numpy as _np
+        start, end = self.CORTICAL_PHONEMIC_SLOTS
+        try:
+            audio_recent = (self.loop.ts - self._last_audio_ts) < self._audio_active_window_s
+        except Exception:
+            audio_recent = False
+        if audio_recent or getattr(self, "_live_typing_active", False):
+            self.release_self_motion()                 # a real sound owns the ear — hand it back
+            return
+        tbl = self._engine_table()
+        i = int(_np.argmin(_np.abs(self._engine_fracs - float(_np.clip(speed_frac, 0.05, 1.0)))))
+        self._set_cortical_input_slot(start, end, phases=tbl[i],
+                                      gain=_np.full(end - start, _ENGINE_GAIN))
+        self._engine_hum_on = True
+
+    def release_self_motion(self) -> None:
+        """Drive over (or a voice took the ear) — restore the phonemic slot to full gain so a
+        later voice isn't left faint by the hum's lingering low drive. Idempotent."""
+        if getattr(self, "_engine_hum_on", False):
+            start, end = self.CORTICAL_PHONEMIC_SLOTS
+            self._cortical_gain[start:end] = 1.0
+            self._engine_hum_on = False
+
+    def _visual_features(self, image) -> dict:
+        """Gabor bank ⊕ chroma computed ONCE → {phases (cortical-slot input), envelope (recognition)}.
+        foveate + feed_image share a crop but each recomputed the Gabor pass (≈3× per fixation) — the eye's
+        dominant cost; sharing these features cuts it to 1×. Ventral (opt-in): envelope from DINOv2, phases
+        still from the magno Gabor. Identical results, no behaviour change — pure de-duplication."""
+        import numpy as _np
+        arr = _np.asarray(image)
+        gc = _np.asarray(self._cortical_visual_adapter.encode_complex(arr))
+        mag = _np.abs(gc)
+        phases = (_np.angle(gc) % (2 * _np.pi)) if _np.any(mag > 1e-9) else _np.zeros(gc.size)
+        vis_gain = mag / (mag.max() + 1e-12)   # r of θ⊕r: |c|/max — a near-dead orientation → ~0
+
+        def _u(v):
+            n = float(_np.linalg.norm(v))
+            return v / n if n > 1e-9 else v
+        if getattr(self, "use_ventral", False):
+            ventral = self._ventral_encoder.encode(arr)
+            if ventral is not None:
+                return {"phases": phases, "envelope": _np.asarray(ventral, dtype=float), "vis_gain": vis_gain}
+        chroma = _np.asarray(self._cortical_chromatic_adapter.encode_complex(arr))
+        envelope = _np.concatenate([_u(_np.abs(gc)), _u(_np.concatenate([chroma.real, chroma.imag]))])
+        return {"phases": phases, "envelope": envelope, "vis_gain": vis_gain}
+
+    def feed_image(self, image: "np.ndarray", label: "str | None" = None,
+                   appraise: bool = True, features: "dict | None" = None) -> dict:
         """Vision path — the substrate SEES a frame. The Gabor retina writes the visual
         cortical slot (it binds with meaning via cross-time STDP, same machinery as
         text/audio); the DIFFERENCE from the previous frame is movement = a prediction-error
@@ -129,27 +267,37 @@ class SensorsMixin:
         (parvo, the category cue), no VLM. See phase_visual + phase_chromatic + vision_concepts."""
         import numpy as _np
         try:
-            phases = _np.asarray(
-                self._cortical_visual_adapter.encode(_np.asarray(image)),
-                dtype=float,
-            ) % (2 * _np.pi)
+            if features is not None:
+                phases = _np.asarray(features["phases"], dtype=float)
+                vis_gain = _np.asarray(features.get("vis_gain", _np.ones(phases.size)), dtype=float)
+            else:                                    # cold path — one Gabor pass gives both θ and r
+                gc = _np.asarray(self._cortical_visual_adapter.encode_complex(_np.asarray(image)))
+                mag = _np.abs(gc)
+                phases = (_np.angle(gc) % (2 * _np.pi)) if _np.any(mag > 1e-9) else _np.zeros(gc.size)
+                vis_gain = mag / (mag.max() + 1e-12)
         except Exception:
             return {"seen": False}
         if phases.size == 0 or not _np.any(phases):
             return {"seen": False}          # flat / blank frame — a silent channel
-        # Perceive — write the visual cortical slot; binding happens in resonator.step().
-        self._set_cortical_input_slot(*self.CORTICAL_VISUAL_SLOTS, phases)
+        # Perceive — write the visual cortical slot (θ) + its envelope (r); binding in resonator.step().
+        self._set_cortical_input_slot(*self.CORTICAL_VISUAL_SLOTS, phases, gain=vis_gain)
         # Parvo colour stream → its own slot; cross-time STDP binds colour with meaning + felt
         # exactly like the magno edges (silent on a greyscale frame). The «what is it» pathway —
         # real video shows category (cat vs dog) lives in colour, not in the achromatic edges.
-        try:
-            chroma_phases = _np.asarray(
-                self._cortical_chromatic_adapter.encode(_np.asarray(image)), dtype=float) % (2 * _np.pi)
-            self._set_cortical_input_slot(*self.CORTICAL_CHROMATIC_SLOTS, chroma_phases)
+        try:                                          # one chroma pass gives both hue (θ) and saturation (r)
+            cc = _np.asarray(self._cortical_chromatic_adapter.encode_complex(_np.asarray(image)))
+            cmag = _np.abs(cc)
+            chroma_phases = (_np.angle(cc) % (2 * _np.pi)) if _np.any(cmag > 1e-9) else _np.zeros(cc.size)
+            chroma_gain = cmag / (cmag.max() + 1e-12)
+            self._set_cortical_input_slot(*self.CORTICAL_CHROMATIC_SLOTS, chroma_phases, gain=chroma_gain)
         except Exception:
             pass
         try:
-            self._mark_user_activity()
+            if appraise:                             # a SEEN frame = user present, but ONLY a real
+                self._mark_user_activity()           # external one: a saccade scan-fixation (appraise=
+            #                                          False) is the eye moving, and a driven car POV /
+            #                                          empty-room webcam are not the user. Streaming
+            #                                          presence is PERSON-gated in _sense_camera_presence.
         except Exception:
             pass
         # Movement = surprise: the frame-to-frame phase change, read under the substrate's
@@ -170,7 +318,11 @@ class SensorsMixin:
                 focus = 0.0
             surprise = precision_weighted_surprise(prox, prox, focus)
             try:
-                self._appraise_and_apply(surprise)   # NE/ACh from motion (DA stays text's)
+                if appraise:                         # saccadic suppression: a fixation JUMP within a
+                    self._appraise_and_apply(surprise)   # saccade scan is the EYE moving, not the WORLD —
+                #                                          gazing across objects must not jolt NE (the brain
+                #                                          blanks the cortex mid-saccade); real visual surprise
+                #                                          is cross-FRAME (VideoStream parvo/looming), not per-fixation.
             except Exception:
                 pass
         # Lived-vs-seen (§11), READ before WRITE (no self-match, like sound recognition):
@@ -192,14 +344,46 @@ class SensorsMixin:
         # re-stored every tick — density follows novelty + charge (§11 subjective time).
         # merge=False appends distinct: circular_similarity on visual phases would falsely
         # fold near frames AND overwrite the felt stamp (the cochlear path's reason too).
+        # Recognise FIRST — a named view («дорога») carries its WORD into the memory's text so recall can
+        # SAY it; an unlabelled cold view records the honest PERCEPT (movement) instead — never a bare «увиденное».
+        seen_concept = None
+        try:
+            _env = features["envelope"] if features is not None else self._visual_envelope(image)
+            if label:
+                self.vision_concepts.learn(_env, label)
+            seen_concept, _ = self.vision_concepts.recognize(_env)
+        except Exception:
+            pass
         try:
             felt = self._felt_context()
-            charged = abs(float(felt.get("valence") or 0.0)) > 0.15
-            if surprise > 0.1 or charged or self._visual_expectation is None:
+            # «стоит ли памяти» — SUBSTRATE-RELATIVE on a stream: the fixed bars (surprise 0.1,
+            # |valence| 0.15) were tuned for occasional stills, but a live road keeps motion-surprise
+            # above the one AND a post-crash mood above the other on EVERY saccade — 600 sim-s of
+            # driving planted 13.3k «seen» episodes, «помнил каждый взгляд» (Igor: я не помню все
+            # светофоры — только из ряда вон). Both bars now ride their OWN recent distributions
+            # (mean+2σ, the house primitive): an episode takes an OUTLIER — a surprise beyond the
+            # flow's norm or a charge SPIKE beyond the current mood (sustained gloom is a baseline,
+            # not a per-glance memory). Sparse stills (few samples) keep the old fixed bars.
+            from collections import deque
+            s_hist = getattr(self, "_seen_surprise_hist", None)
+            if s_hist is None:
+                s_hist = self._seen_surprise_hist = deque(maxlen=120)
+                self._seen_charge_hist = deque(maxlen=120)
+            c_hist = self._seen_charge_hist
+            val = abs(float(felt.get("valence") or 0.0))
+            s_bar, c_bar = 0.1, 0.15
+            if len(s_hist) >= 30:
+                from core.phase_memory import adaptive_resonance_threshold
+                s_bar = max(0.1, adaptive_resonance_threshold(list(s_hist), sigma_k=2.0))
+                c_bar = max(0.15, adaptive_resonance_threshold(list(c_hist), sigma_k=2.0))
+            s_hist.append(float(surprise)); c_hist.append(val)
+            charged = val > c_bar
+            if surprise > s_bar or charged or self._visual_expectation is None:
                 self.substrate.phase_memory.add(
                     phases, ts=float(self.loop.ts), merge=False,
                     context={"source": "visual", "kind": "seen",
-                             "text": "\U0001F441 увиденное", **felt})
+                             "text": (seen_concept or ("\U0001F441 что-то движется" if surprise > 0.35
+                                                       else "\U0001F441 в поле зрения")), **felt})
         except Exception:
             pass
         # Concept grounding (no VLM) — recognise the SHAPE by its orientation envelope (the
@@ -207,14 +391,7 @@ class SensorsMixin:
         # `label` from a teacher («это кошка») grounds the word to the shape attractor; with
         # repetition the teacher fades and vision-only names it. Recognition is predictive —
         # the envelope lands on the concept whose drawn shape it matches (substrate-relative).
-        seen_concept = None
-        try:
-            envelope = self._visual_envelope(image)   # magno shape ⊕ parvo colour (shared with saccade)
-            if label:
-                self.vision_concepts.learn(envelope, label)
-            seen_concept, _ = self.vision_concepts.recognize(envelope)
-        except Exception:
-            pass
+        # (seen_concept was recognised above, before the memory write, so its word can enter recall)
         # Close the loop — a recognised object LIGHTS its concept in the semantic field, so vision
         # pulls meaning + felt + recall through the SAME path text does (seeing a cat → «кошка» in
         # mind → its associations rise). The raw visual phase DRIFTS with pose, so STDP can't bind
@@ -251,9 +428,10 @@ class SensorsMixin:
         envelope — the eye still recognises, just coarsely. Shared by feed_image and saccade foveation
         so train ⊕ test use ONE feature (a feature/size mismatch mis-recognises — probed)."""
         import numpy as _np
-        ventral = self._ventral_encoder.encode(image)
-        if ventral is not None:
-            return _np.asarray(ventral, dtype=float)        # rich ventral signature (fine category)
+        if getattr(self, "use_ventral", False):              # opt-in (Settings): DINOv2 fine category at
+            ventral = self._ventral_encoder.encode(image)    # ~58ms/frame — OFF by default so live stays wave
+            if ventral is not None:
+                return _np.asarray(ventral, dtype=float)     # rich ventral signature (fine category)
 
         def _u(v):
             n = float(_np.linalg.norm(v))
@@ -264,7 +442,7 @@ class SensorsMixin:
         return _np.concatenate([gabor, _u(_np.concatenate([chroma.real, chroma.imag]))])
 
     def feed_visual_field(self, frame: "np.ndarray", label: "str | None" = None,
-                          n_fixations: int = 3) -> dict:
+                          n_fixations: int = 3, depth: "np.ndarray | None" = None) -> dict:
         """The eye SCANS a scene — saccades the fovea across it and feeds each fixation through
         feed_image (perceive + recognise + close the loop). A whole frame drowns the object in
         background (real video: cat/dog ~68%); the fovea ON the object resolves it (~85%). The
@@ -279,29 +457,99 @@ class SensorsMixin:
 
         def foveate(crop):
             try:
-                return self.vision_concepts.recognize(self._visual_envelope(crop))
+                feats = self._visual_features(crop)          # Gabor ONCE — reused by feed_image below (dedup)
+                c, s = self.vision_concepts.recognize(feats["envelope"])
+                return c, s, feats
             except Exception:
-                return None, 0.0
+                return None, 0.0, None
         fixations = saccade(arr, foveate, n_fixations=n_fixations,
                             prev=getattr(self, "_visual_field_prev", None))
         self._visual_field_prev = arr
+        aH, aW = arr.shape[:2]                       # hold the scan's fixations (norm pos + foveal crop) so the
+        self._last_fixations = [((f["pos"][0] / aW, f["pos"][1] / aH), f["foveal"])   # recall can MOSAIC them —
+                                for f in fixations]   # «the picture of the whole built from saccades», not one fovea
         scene = []
         for k, f in enumerate(fixations):
-            res = self.feed_image(f["foveal"], label=(label if k == 0 else None))
+            res = self.feed_image(f["foveal"], label=(label if k == 0 else None),
+                                  appraise=False, features=f.get("features"))   # reuse the Gabor from foveate
+            #                                       saccadic suppression — scanning the scene is the eye
+            #                                         moving across fixations, not the world changing; the
+            #                                         cross-frame jolt comes from VideoStream, not the scan.
             concept = res.get("recognised")
             if concept:
                 scene.append(concept)
                 # vision BUILDS the spatial map — the recognised object goes to its fixation
                 # position in the grid (position as phase), so «X справа от Y» reads from the field.
                 try:
-                    self._spatial.place(concept, f["pos"], arr.shape)
+                    d_at = None                          # the object's stereo depth at this fixation → z axis
+                    if depth is not None:
+                        fx, fy = int(f["pos"][0]), int(f["pos"][1])
+                        if 0 <= fy < depth.shape[0] and 0 <= fx < depth.shape[1]:
+                            d_at = float(depth[fy, fx]) / 24.0   # normalise disparity (0..max_disp) → [0,1]
+                    self._spatial.place(concept, f["pos"], arr.shape, depth=d_at)
                 except Exception:
                     pass
+        # READ the spatial map back — «X справа/ниже/ближе Y» from the phase field (the map was only
+        # WRITTEN before; relation() had no caller). So a scene of ≥2 recognised objects carries their
+        # layout, not just their names — «что где», the read side of position-as-phase.
+        spatial = []
+        for _i, _a in enumerate(scene):
+            for _b in scene[_i + 1:]:
+                rel = self._spatial.relation(_a, _b)   # _b with respect to _a
+                if rel and (rel["horiz"] != "—" or rel["vert"] != "—" or rel["depth"] != "—"):
+                    spatial.append({"a": _a, "b": _b, "horiz": rel["horiz"],
+                                    "vert": rel["vert"], "depth": rel["depth"]})
         return {"scene": scene, "n_fixations": len(fixations),
+                "spatial": spatial,
                 "fixations": [{"pos": f["pos"], "concept": f["concept"],
                                "score": round(f["score"], 3)} for f in fixations]}
 
-    def feed_video_frame(self, frame, focus=None) -> dict:
+    def _scene_mosaic(self, out_hw: "tuple[int, int]" = (108, 192)) -> "str | None":
+        """«Where the gaze has BEEN» — the held scene as a MOSAIC of fixation recons placed at their gaze
+        positions (the brain builds the picture of the whole from saccades, not one fovea). Each fixation's
+        L (magno silhouette) ⊕ ab (parvo colour) is wave-reconstructed and feathered in at its position.
+        Blurry + patchy — honest (wave recall = coverage, not a photo). PNG data-URL, or None until a scan."""
+        import numpy as _np
+        import io as _io, base64 as _b64
+        from PIL import Image as _PImg
+        fix = getattr(self, "_last_fixations", None)
+        if not fix:
+            return None
+        H, W = out_hw
+        # recall colour at the finer grid-6 chroma (VideoStream._chroma) — grid-2 parvo upsamples to monochrome
+        cad = getattr(getattr(self, "_video_stream", None), "_chroma", None) or self._cortical_chromatic_adapter
+        canvas = _np.zeros((H, W, 3)); wsum = _np.zeros((H, W, 1)) + 1e-6
+        yy, xx = _np.mgrid[0:H, 0:W]
+        fh, fw = int(H * 0.42), int(W * 0.42)
+        for (gx, gy), crop in fix:
+            crop = _np.asarray(crop, dtype=float)
+            if crop.size == 0:
+                continue
+            gray = crop.mean(2) if crop.ndim == 3 else crop
+            c = self._cortical_visual_adapter.encode_local(gray, grid=16)
+            L = self._cortical_visual_adapter.reconstruct_silhouette(
+                _np.concatenate([c.real, c.imag]), out_hw=(fh, fw))
+            if L is None:
+                continue
+            patch = None
+            if crop.ndim == 3:                       # colour each fixation from its own opponent chroma (wave)
+                patch = cad.reconstruct_rgb(cad.encode_complex(crop), L)
+            if patch is None:
+                patch = _np.stack([L] * 3, axis=-1).astype("uint8")
+            px, py = gx * W, gy * H                  # gaze position in mosaic coords
+            y0 = int(_np.clip(py - fh // 2, 0, H - fh)); x0 = int(_np.clip(px - fw // 2, 0, W - fw))
+            full = _np.zeros((H, W, 3)); full[y0:y0 + fh, x0:x0 + fw] = patch
+            # TIGHT feather → tiles with SOFT seams (one image, the overlap is a soft border, not stacked exposures)
+            feather = _np.exp(-(((yy - py) / (0.20 * H)) ** 2 + ((xx - px) / (0.20 * W)) ** 2))[..., None]
+            canvas += full * feather; wsum += feather
+        mosaic = _np.clip(canvas / wsum, 0, 255).astype("uint8")
+        buf = _io.BytesIO()
+        _PImg.fromarray(mosaic).save(buf, "PNG")
+        return "data:image/png;base64," + _b64.b64encode(buf.getvalue()).decode()
+
+    def feed_video_frame(self, frame, focus=None, frame_right=None, depth=None, semantic=None,
+                         nav=0.0, depth_law=None, crashed=False, crash_speed=0.0, crash_kinds=0,
+                         skip_recall=False, dt=0.18, thin=False, parvo=False) -> dict:
         """Streaming vision — one frame of a continuous video (webcam / clip) through the STATEFUL
         VideoStream: segment the moving object by temporal-activity (egomotion-compensated), track it
         as a riding attractor through view-changes, build the scene>object>parts container hierarchy.
@@ -311,15 +559,137 @@ class SensorsMixin:
         if vs is None:
             from process.video import VideoStream
             vs = self._video_stream = VideoStream(self)
+        import time as _time
+        self._last_stream_wall = _time.time()   # live sensorimotor stream = NOT rest (autonomic reads this:
+        #                                         консолидация ждёт тишины — вождение не покой, 2026-07-02)
+        # AGENCY BACKFILL — close the command→outcome loop: the PREVIOUS tick's motor act gets its lived
+        # outcome stamped now (crash → bad, survived → mildly good). This is what teaches «that command led
+        # here» — the same outcome_rpe primitive the verbal "respond" act uses, now on "drive". The
+        # prospective brake then recognises the felt-config that tends to end badly and eases off ahead.
+        prev_motor = getattr(self, "_pending_motor_entry", None)
+        if prev_motor is not None and not parvo:    # the act↔outcome loop lives on the thin cadence —
+            #                                         a parallel parvo tick neither closes nor opens acts
+            # OUTCOME from the GOAL (explore without crashing — and COVER ROAD: скорость сама цель, Igor
+            # 2026-07-02 «быстрее круги, чтобы пытался»), not «energy was high» — a человек едет из ЦЕЛИ.
+            # Crash → bad; moved → good ∝ the substrate's OWN sense of speed (forward-zoom proprioception,
+            # not world telemetry): surviving FAST out-rewards surviving slow, so the policy pulls toward
+            # pace where pace survived — while the crash toll already scales with speed, so the racer's
+            # trade (speed is worth it, a fast crash costs more) is built into the outcomes themselves.
+            try:
+                prev_thr = float(prev_motor.command[1]) if len(prev_motor.command) > 1 else 0.0
+                if crashed:
+                    prev_motor.outcome_rpe = -(0.65 + 0.5 * float(crash_speed))   # faster crash → worse lesson
+                elif prev_thr > 0.1:
+                    _vs0 = getattr(self, "_video_stream", None)
+                    _zoom = float(getattr(_vs0, "_last_speed", 1.0) or 1.0)       # own speed sense, ~[0.96..1.04]
+                    _pace = float(min(1.2, max(0.0, (_zoom - 1.0) / 0.04)))       # 0 crawl → 1 full design pace
+                    prev_motor.outcome_rpe = 0.05 + 0.15 * _pace   # moved — worth MORE the faster it moved
+                else:
+                    prev_motor.outcome_rpe = -0.05         # stalled — no novelty gained
+                # STEERING is an ACT — feed felt-AGENCY the same way the verbal "respond" does (runtime.py:770),
+                # so driving is LIVED («я веду, и выходит так»): a clean move lifts «я причина», a crash drops it.
+                # Then it surfaces on its OWN in «currently feel» — the substrate SENSES it's driving, no «you are
+                # driving» injected into the prompt (that would be role-play; this is proprioception of the act).
+                self.loop._pending_felt_agency = float(prev_motor.outcome_rpe)
+            except Exception:
+                pass
+            self._pending_motor_entry = None
+        if crashed:                          # the world bit back — a crash is PAIN, not hunger: the startle
+            try:                             # (NE/ACh кас­кад, как looming) + the backfilled outcome_rpe carry
+                # the whole lesson. It used to ALSO drain metabolic energy («ставка»), which pinned energy
+                # to 0 for entire runs (existential floor stuck, exploration amplitude crushed) while
+                # learning demonstrably proceeded WITHOUT it (lived run 2026-07-02: crashes/lap fell at
+                # energy=0.00) — the stake was a vestige in this loop. Energy is metabolism again: spent
+                # by effort, recovered by rest. (Igor + audit, решение «(а)».)
+                self._appraise_and_apply(min(1.0, 0.6 + float(crash_speed)))   # harder hit → bigger startle
+            except Exception:
+                pass
+            # INCIDENT → EPISODE, told in words — the same ingest primitive chat turns use (text-phases +
+            # felt with state_phases inside), so (а) chat recall can retell the trip and (б) the EXISTING
+            # spontaneous channel surfaces it by state-resonance later — «сам вспомнил-сказал», never an
+            # event→utterance hardcode. Every kind plants on its RISING edge only (see below), not per
+            # crashed sample. (контуры 3+4, 2026-07-02; edge widened 2026-07-05)
+            # CREDIT WHERE THE CAUSE WAS — eligibility trace, not «blame the last twitch»: at the thin
+            # cadence the single-entry backfill pinned the whole toll on the command ~60ms before impact,
+            # while the commands that CAUSED it (the fast entry 0.5-1.5s earlier) kept their «moved»
+            # +0.12 — actively wrong credit, hence statistics-slow learning (Igor: люди не учат через
+            # 500 аварий — словил, научился). Spread the toll back over the approach with a ~0.6s decay
+            # (the physical timescale of a corner entry), never lifting an already-worse stamp.
+            try:
+                import math as _math
+                _toll = 0.65 + 0.5 * float(crash_speed)
+                # AGE from the entry's own sim-time, not entries-walked × dt: selective encoding
+                # leaves gaps in the log (steady cruise isn't stored), so a hop-count age would
+                # over-reach the ~0.6s decay window. The true elapsed time is honest under any
+                # storage density (near a crash the danger ticks ARE all stored — distinct signatures).
+                _now = float(self.loop.ts)
+                for _idx in range(len(self.action_log._entries) - 1, -1, -1):
+                    _e = self.action_log._entries[_idx]
+                    if _e.action != "drive":
+                        continue
+                    _age = _now - float(_e.ts)
+                    if _age > 1.5:
+                        break
+                    _stamp = -_toll * _math.exp(-_age / 0.6)
+                    if _e.outcome_rpe is None or _stamp < float(_e.outcome_rpe):
+                        _e.outcome_rpe = _stamp
+            except Exception:
+                pass
+            try:
+                # RISING EDGE for EVERY kind, not just off-road: an incident is told once per
+                # episode — scraping the same wall (or the same duel replayed across consecutive
+                # crashed samples) is ONE lived event, not a story per frame. Under a crash storm
+                # the per-sample retellings each cost an ingest thread (embedder HTTP + phases)
+                # and strangled the free-run loop through the GIL (probe 2026-07-05).
+                _k = int(crash_kinds) & ~int(getattr(self, "_prev_crash_kinds", 0))
+                parts = []
+                if _k & 2:
+                    parts.append("проехал на красный — удар")
+                if _k & 4:
+                    parts.append("столкнулся со встречной машиной")
+                if _k & 8:
+                    parts.append("врезался в машину на перекрёстке")
+                if _k & 16:
+                    parts.append("сбил пешехода")
+                if _k & 1:
+                    parts.append("вылетел с дороги")
+                if parts:
+                    if float(crash_speed) > 0.8:
+                        parts.append("на скорости")
+                    from process.chat import ingest_text_to_wave
+                    import threading as _th
+                    # OFF the sensing thread: the cochlear encode is ~2s of CPU, and inline it
+                    # froze the drive loop DEAD for seconds at every significant incident (the
+                    # probe showed 0Hz windows every ~15s — the «падает до 3Гц» Igor watched).
+                    # The episode settling a beat after the moment is honest — it does in a
+                    # head too. Incidents are rare: one short-lived thread each.
+                    _th.Thread(target=ingest_text_to_wave,
+                               args=(self, "за рулём: " + ", ".join(parts)),
+                               kwargs={"source": "drive_incident"}, daemon=True).start()
+            except Exception:
+                pass
+        if not parvo:                        # crash channel (pain + episodes + edge state) is thin-owned
+            self._prev_crash_kinds = int(crash_kinds) if crashed else 0
         if focus is not None:                # a click = a SACCADE: hold the gaze there ~8 frames, then the
             try:                             # saliency map resumes choosing the most interesting point
                 vs._focus_point = (float(focus[0]), float(focus[1])) if focus else None
                 vs._focus_age = 8 if focus else 0
             except Exception:
                 pass
-        trace = vs.feed_frame(frame)
+        trace = vs.feed_frame(frame, frame_right=frame_right, depth=depth, semantic=semantic,
+                              nav=nav, depth_law=depth_law, dt=dt, thin=thin, parvo=parvo)
+        trace["stereo"] = getattr(vs, "_depth_map", None) is not None   # depth is live (ground-truth channel
+        #                                                                 or a right-eye frame's disparity)
+        trace["nearness"] = getattr(vs, "_last_nearness", 0.0)           # gaze depth vs scene — «близко впереди»
+        if thin:                          # FAST-THIN steering tick: no UI payload (hierarchy/masks/thumbs/
+            self._motor_emit(trace, dt)   # mosaic are thick views) — straight to the wheel and out.
+            return trace
+        if parvo:                         # parvo publishes HELD perception state and leaves: no UI
+            return trace                  # payload (that feeds the browser-camera HTTP path; FreeRun
+            #                               drops the trace) and no motor — the wheel is thin's organ
         try:
             trace["hierarchy"] = vs.hierarchy()
+            trace["describe"] = vs.describe_object()   # «какое оно» — the foveal object's spoken facets (что·цвет·поверхность)
         except Exception:
             trace["hierarchy"] = {"kind": "scene", "role": "container", "children": []}
         try:                              # FOVEA (round, the focus) ⊕ peripheral movers (SEEN, drawn dim)
@@ -338,41 +708,379 @@ class SensorsMixin:
                     small = _np.asarray(_PImg2.fromarray((m * 255).astype("uint8")).resize((mw, mh), _PImg2.NEAREST)) > 127
                     lblmap[small] = i + 1
                 trace["object_mask"] = {"w": mw, "h": mh, "cells": lblmap.flatten().tolist(), "n": len(masks)}
+            dm = getattr(vs, "_depth_map", None)          # DEPTH heatmap for the UI (stereo): near = hot, far = cool
+            if dm is not None:
+                dw, dh = 48, 27
+                mx = float(dm.max()) or 1.0
+                dsmall = _np.asarray(_PImg2.fromarray((_np.clip(dm / mx, 0, 1) * 255).astype("uint8")).resize((dw, dh), _PImg2.BILINEAR))
+                trace["depth"] = {"w": dw, "h": dh, "cells": dsmall.flatten().tolist()}
+            cohmap = vs.coherence_preview()               # MT motion-COHERENCE layer — bright on a motion-defined
+            if cohmap is not None:                        # form (text-in-flicker) energy can't see; the reading view
+                cw, ch = 80, 45
+                csmall = _np.asarray(_PImg2.fromarray(cohmap).resize((cw, ch), _PImg2.BILINEAR))
+                summ = vs._coherence_summary()
+                trace["motion_coherence"] = {"w": cw, "h": ch, "cells": csmall.flatten().tolist(),
+                                             "present": bool(summ.get("present", False))}
+            # READING — the directional read-map (letters bright) + the left-to-right saccade path over it.
+            # Only present while a motion-defined TEXT is being read; the UI paints the letters and the fovea
+            # sweeping them in reading order (rows top→bottom, columns left→right).
+            rmap = getattr(vs, "_read_map", None)
+            scan = getattr(vs, "_read_scan", None)
+            if rmap is not None and scan:
+                rh0, rw0 = rmap.shape
+                rw, rh = 128, 72
+                rsmall = _np.asarray(_PImg2.fromarray((_np.clip(rmap, 0, 1) * 255).astype("uint8")).resize((rw, rh), _PImg2.BILINEAR))
+                path = [{"x": round(f["x"] / rw0, 3), "y": round(f["y"] / rh0, 3),
+                         "r": round(f["r"] / rw0, 3), "row": int(f["row"])} for f in scan]
+                trace["reading"] = {"w": rw, "h": rh, "cells": rsmall.flatten().tolist(), "scan": path,
+                                    "line": vs.read_line(),                    # recognised glyphs, «□» where unsure
+                                    "teacher_w": round(float(getattr(vs, "_read_teacher_w", 1.0)), 2)}
         except Exception:
             pass
-        try:                              # VISUAL MEMORY — what the substrate holds of an object: the LIVE
-            import io as _io, base64 as _b64                           # crisp view (in-view = real percept,
-            from PIL import Image as _PImg                             # sharp & honest) ⊕ the WAVE RECALL it
-            tk = getattr(vs, "_tracker", None)                         # actually carries (recon from the
-            cur = getattr(vs, "_last_object_id", None)                 # belief feature — blurry, as memory
-            retina = getattr(vs, "_retina", None)                      # is; #5). UI overlays crisp as a hack.
+        if skip_recall:                       # «строить образ» off — the thumbs/recon are a UI view too (a
+            trace["memory_thumbs"] = []       # PNG + a reconstruct EVERY frame); the audit found they kept
+        else:                                 # burning per-frame budget even with recall switched off.
+            try:                              # VISUAL MEMORY — what the substrate holds of an object: the LIVE
+                import io as _io, base64 as _b64                           # crisp view (in-view = real percept,
+                from PIL import Image as _PImg                             # sharp & honest) ⊕ the WAVE RECALL it
+                tk = getattr(vs, "_tracker", None)                         # actually carries (recon from the
+                cur = getattr(vs, "_last_object_id", None)                 # belief feature — blurry, as memory
+                retina = getattr(vs, "_retina", None)                      # is; #5). UI overlays crisp as a hack.
 
-            def _png(arr):
-                buf = _io.BytesIO()
-                _PImg.fromarray(arr).save(buf, "PNG")
-                return "data:image/png;base64," + _b64.b64encode(buf.getvalue()).decode()
+                def _png(arr):
+                    buf = _io.BytesIO()
+                    _PImg.fromarray(arr).save(buf, "PNG")
+                    return "data:image/png;base64," + _b64.b64encode(buf.getvalue()).decode()
 
-            thumbs = []
-            if tk is not None:
-                protos = getattr(tk, "_protos", {})
-                for oid, th in list(getattr(tk, "_thumbs", {}).items())[-6:]:
-                    entry = {"id": int(oid), "in_view": bool(oid == cur), "img": _png(th)}
-                    feat_now = getattr(vs, "_last_feat", None) if oid == cur else None
-                    src = feat_now if feat_now is not None else protos.get(oid)   # CURRENT foveal wave (sharp)
-                    if retina is not None and src is not None and oid == cur:   # recon the SHOWN one only;
-                        recon = retina.reconstruct_silhouette(src)     # reconstruct THIS view, not the riding-
-                        if recon is not None:                          # averaged proto (which mushed «о чём думает»)
-                            rh, rw = recon.shape                       # tint with a COARSE colour from the thumb
-                            col = _np.asarray(_PImg.fromarray(th).resize((8, 8))     # — colour memory is vague, so
-                                              .resize((rw, rh), _PImg.BILINEAR), dtype="float64")  # blur it down
-                            hue = col / (col.mean(2, keepdims=True) + 1e-6)          # unit-brightness colour
-                            tint = _np.clip(hue * recon[..., None], 0, 255).astype("uint8")  # structure × hue
-                            entry["recon"] = _png(tint)
-                    thumbs.append(entry)
-            trace["memory_thumbs"] = thumbs
-        except Exception:
-            pass
+                thumbs = []
+                if tk is not None:
+                    protos = getattr(tk, "_protos", {})
+                    for oid, th in list(getattr(tk, "_thumbs", {}).items())[-6:]:
+                        entry = {"id": int(oid), "in_view": bool(oid == cur), "img": _png(th)}
+                        feat_now = getattr(vs, "_last_feat", None) if oid == cur else None
+                        src = feat_now if feat_now is not None else protos.get(oid)   # CURRENT foveal wave (sharp)
+                        if retina is not None and src is not None and oid == cur:   # recon the SHOWN one only
+                            recon = retina.reconstruct_silhouette(src)     # L — the magno silhouette (wave FORM), THIS
+                            #                                                view not the riding-averaged proto (mush)
+                            chroma = getattr(vs, "_last_chroma", None)     # a/b — the held opponent colour (wave)
+                            chad = getattr(vs, "_chroma", None)
+                            if recon is not None:                          # held образ = L⊕ab, BOTH from the wave —
+                                rgb = (chad.reconstruct_rgb(chroma, recon)  # colour recalled from MEMORY, not a thumb
+                                       if chad is not None and chroma is not None else None)
+                                entry["recon"] = _png(rgb if rgb is not None else recon)
+                            # INTERNAL EYE (top-down) — reconstruct from the HELD model (the riding
+                            # prototype, an EMA over views), NOT this frame: it COMPLETES what the retina
+                            # lacks (occlusion, periphery), so the substrate «sees» its held FORM, not the
+                            # raw input (probe 2026-07-06: fills an occluded region 1.00 vs bottom-up 0.24).
+                            # Cold (proto ≈ one view) → internal ≈ retina; warm → it DIVERGES, more complete
+                            # — «вижу не сетчатку, а переделанную мозгом картину» (falsifiable maturation).
+                            held = protos.get(oid)
+                            if held is not None:
+                                irec = retina.reconstruct_silhouette(held)
+                                if irec is not None:
+                                    irgb = (chad.reconstruct_rgb(chroma, irec)
+                                            if chad is not None and chroma is not None else None)
+                                    entry["internal"] = _png(irgb if irgb is not None else irec)
+                        thumbs.append(entry)
+                trace["memory_thumbs"] = thumbs
+            except Exception:
+                pass
+        if not skip_recall:               # «о чём думает» — the whole SCENE built from saccades (a mosaic of
+            try:                          # fixation recons). Costly (grid-16 encode_local + reconstruct); a UI
+                self._scene_mosaic_i = getattr(self, "_scene_mosaic_i", 0) + 1   # view, not perception — the user
+                if self._scene_mosaic_i % 5 == 0 or not getattr(self, "_scene_mosaic_cache", None):   # can switch
+                    self._scene_mosaic_cache = self._scene_mosaic()              # it off entirely for speed.
+                trace["scene_recall"] = self._scene_mosaic_cache
+            except Exception:
+                pass
+        self._motor_emit(trace, dt)
         return trace
+
+    def _motor_emit(self, trace, dt) -> None:
+        """MOTOR — active inference, NOT a formula (chunk 1's steer=fovea was a hardcoded reflex, dropped).
+        The substrate EXPLORES the wheel: steer is a smooth random foray (an OU walk — a hand feeling for
+        the wheel, not a jerk) around the reflex prior, refined by the outcome-weighted policy pull; a
+        crash is PAIN (startle + rpe), energy modulates only the foray amplitude. Runs on EVERY tick —
+        thin (the fast steering layer) and thick — off the freshest HELD perception features."""
+        try:
+            import numpy as _np
+            energy = float(getattr(self.substrate, "energy", 0.5))
+            # REAL inter-frame interval in 180ms design ticks (the browser stamps dt) — the trend, the OU
+            # noise and the smoothings below are per-interval processes; unscaled they'd speed up or slow
+            # down with server load (the audit measured 1.5Hz against the 5.5Hz design).
+            _rel = float(_np.clip((float(dt) if dt else 0.18) / 0.18, 0.25, 8.0))
+            # BOTH steer AND throttle are the substrate's to nascent — it drives from a GOAL (explore
+            # without crashing), NOT because energy is high (человек едет из цели, не от сил). For each DOF:
+            # recall acts from felt-states like now, pull toward what its outcome rewarded, blend with an OU
+            # foray. energy modulates the foray AMPLITUDE only (a depleted body probes cautiously, small moves).
+            # PERCEPTION-STATE policy — the signature is WHERE the active eye looks (saccades follow the
+            # road, so gaze-x tracks the bend: a left turn pulls the gaze left) ⊕ nearness ⊕ looming.
+            # This is STEADY (perception, not the drifting felt/body — a probe showed felt csim≈0.34 over
+            # seconds) and DISCRIMINATIVE for driving (gaze-x separates left|right by ~0.38), where the
+            # pooled visual slot was view-degenerate (last saccade fixation, ~identical across scenes).
+            # The policy learns «with the road pulling my gaze THIS way, THIS command survived» — a recall
+            # key the OUTCOME grounds. The eye also LEADS the wheel directly — an innate visuomotor reflex
+            # (gaze offset → steer, like an infant reaching for what it sees, kin to the looming reflex already
+            # here): the reflex gives a competent prior from frame one, and the policy REFINES it from lived
+            # outcome (steer more/less, brake). This is NOT chunk 1's steer=fovea formula — that WAS the whole
+            # command with no learning; here the reflex is a prior the substrate forays around and experience
+            # corrects (the policy pull below can override it entirely once crashes have taught a better move).
+            probe = None; gaze_bias = 0.0
+            pull_s, pull_t, wsum = 0.0, 0.0, 0.0
+            _nb = []                                     # lived neighborhood; defined here so the
+            #                                              selective-encoding gate is safe if perception throws
+            try:
+                _vs = getattr(self, "_video_stream", None)
+                _fov = getattr(_vs, "_last_fovea", None) or {}
+                _gx = float(_fov.get("cx", 0.5)); _gy = float(_fov.get("cy", 0.5))
+                # DORSAL gate — the wheel follows the LOOK-AHEAD gaze, not every fixation (Igor: «вижу
+                # светофор, но не фокусируюсь — заметил, принял к сведению, посматриваю»). The eye stays
+                # free to visit hazards (that's how красный=урон binds), but the reflex couples through a
+                # HELD gaze whose update rate is weighted by the SAME forward-gaze band the saccades use
+                # top-down: trajectory gaze lives in the horizon band (fast follow, a corner-apex jump
+                # steers within ~2 frames); a hazard check — the CLOSING oncoming, near objects — drops
+                # below the band and barely moves the held gaze (no target-fixation steering). Probe
+                # 2026-07-02: lamp glances 13% (fine), oncoming CAPTURED the fovea 59% of its approach,
+                # wheel twitched ×1.8 after gaze jumps; mover-masks can't discriminate (the streaming
+                # road segments as movers too, 97%) — the band geometry can, and it already exists.
+                _band_w = float(_np.exp(-(((_gy - 0.50) / 0.20) ** 2)))     # _horizon_band's own gaussian
+                _beta = 1.0 - (1.0 - 0.45 * _band_w) ** _rel                # in-band ≈0.45/design tick
+                _held = float(getattr(self, "_motor_gaze_held", _gx))
+                _held += (_gx - _held) * _beta
+                self._motor_gaze_held = _held
+                gaze_bias = float(_np.clip((_held - 0.5) * 4.2, -1.0, 1.0))   # eye leads the wheel (innate reflex);
+                #                          gain strong enough to actually turn in for a bend (small van offset = real curve)
+                _near = float(getattr(_vs, "_last_nearness", 0.0) or 0.0)
+                _loom = float(getattr(_vs, "_last_looming", 0.0) or 0.0)
+                _fld = getattr(_vs, "_last_field", None)      # the held affordance field
+                _prs = float(getattr(_fld, "pressure", 0.0) or 0.0) if _fld is not None else 0.0
+                _speed = float(getattr(_vs, "_last_speed", 1.0) or 1.0)     # forward zoom = own speed («как быстро еду»)
+                _prev_gx = getattr(self, "_prev_motor_gaze", _held)
+                _gtrend = (_held - _prev_gx) / _rel                         # HELD gaze drifting = a bend NEARING
+                self._prev_motor_gaze = _held                               # (per design tick — drift RATE; glances
+                _gx = _held                                                 # don't spike it). Probe keys on the held
+                #                                                             gaze too — recall = trajectory-state.
+                # FORWARD probe — «мыслишь наперёд»: where I look ⊕ how my gaze is DRIFTING (a bend nearing) ⊕ my
+                # SPEED ⊕ looming ⊕ nearness. query_similar then recalls «how did I fare ENTERING a bend like this
+                # AT this speed» → the pull leans throttle/steer toward what SURVIVED (slow entries), so the
+                # substrate lifts off BEFORE the corner from lived outcome — a fast reactive loop, not a rule.
+                # HONEST probe space: these are FEATURES, not phases — circular_similarity wraps every
+                # dimension mod 2π, so the old gaze·2π made far-left ≈ far-right (similarity 0.97) and the
+                # ad-hoc scalings left loom/near near-constant dilution (audit 2026-07-02). Map each feature
+                # into the HALF circle [0, π]: extremes are maximally distant, nothing wraps, all five dims
+                # carry equal weight. action="drive" — the log also holds verbal acts whose FELT signature
+                # has the same 5-d shape; without the kind filter they matched by shape and a bad dialog
+                # outcome steered the wheel.
+                def _ph(v, lo, hi):
+                    return float(_np.clip((v - lo) / (hi - lo), 0.0, 1.0)) * _np.pi
+                probe = _np.array([_ph(_gx, 0.0, 1.0), _ph(_gtrend, -0.25, 0.25),
+                                   _ph(_speed, 0.96, 1.04),      # forward zoom — the _global_scale search range
+                                   _ph(_loom, -4.0, 4.0), _ph(_near, 0.0, 4.0),
+                                   # field PRESSURE as a STATE the policy can see: the field reflex
+                                   # below is the innate prior, but only with the constrained state IN
+                                   # the recall key can lived outcomes refine it (brake earlier, need
+                                   # the override less) — the gaze-in-probe pattern. Free driving
+                                   # holds the dim at 0 (no dilution); the scale matches the old
+                                   # path-block dim, so lived 6-d entries stay comparable.
+                                   _ph(_prs, 0.0, 1.0)], dtype=float)
+                _nb = []                                     # (sim, steer, throttle, rpe) — the lived neighborhood
+                for _i, sim, e in self.action_log.query_similar(probe, k=8, metric="circular",
+                                                                adaptive=False, action="drive"):
+                    if e.outcome_rpe is None or len(e.command) < 2:
+                        continue
+                    w = float(sim) * float(e.outcome_rpe)   # good-outcome command pulls, bad pushes off
+                    pull_s += w * float(e.command[0]); pull_t += w * float(e.command[1]); wsum += abs(w)
+                    _nb.append((float(sim), float(e.command[0]), float(e.command[1]), float(e.outcome_rpe)))
+                # COUNTERFACTUAL GRADIENT — the weighted mean only INTERPOLATES the tried (probe: «policy
+                # вспоминает только пробованное»); the same neighborhood also carries the TREND of outcome
+                # over command — «чем медленнее входил, тем лучше выходило» — so step the pull PAST the
+                # tried range along that trend (weighted least-squares slope per DOF, step bounded ±0.25).
+                # Generalisation from lived data, not a fabricated rollout: the direction is earned.
+                self._pull_step_s = self._pull_step_t = 0.0
+                if len(_nb) >= 4:
+                    _ws = _np.array([n[0] for n in _nb]); _rr = _np.array([n[3] for n in _nb])
+                    _rm = float((_ws * _rr).sum() / _ws.sum())
+                    for _dof, _attr in ((1, "_pull_step_s"), (2, "_pull_step_t")):
+                        _cc = _np.array([n[_dof] for n in _nb])
+                        _cm = float((_ws * _cc).sum() / _ws.sum())
+                        _var = float((_ws * (_cc - _cm) ** 2).sum())
+                        if _var > 1e-4:                      # a flat neighborhood has no trend to follow
+                            _slope = float((_ws * (_cc - _cm) * (_rr - _rm)).sum()) / _var
+                            setattr(self, _attr, float(_np.clip(0.35 * _slope, -0.25, 0.25)))
+            except Exception:
+                pass
+            conf = min(0.6, wsum)                           # how much lived experience backs the pull
+            amp = 0.45 * max(0.3, energy)                   # foray wide enough to actually TRY the wheel (±0.6
+            #                     corners), OU std ≈ amp·1.9; depleted → smaller forays (caution), not a газ formula
+            # reflex-led steering, smoothed — a driver doesn't SAW the wheel (Igor: «маятником влево-вправо»);
+            # the foray is a SMALL dither for exploration, not a swing. Speed/gas keep the wide foray.
+            # The filter used to be HEAVIER (0.55): it was doing double duty — noise smoothing AND masking
+            # the sensorimotor lag. The committed-path advance (escape_dir from_time_s below) carries the
+            # lag honestly now, so the filter sheds that duty: probe 2026-07-09, advance+lighter filter =
+            # offroad/contacts −20% at EQUAL saw (lighter alone: saw +9% — the advance pays for it).
+            # time-honest smoothing: the inertia coefficients are per-180ms-tick → exponentiate by the real
+            # interval (a slow frame relaxes further), and the OU dither diffuses with √interval.
+            _a, _b = 0.40 ** _rel, 0.85 ** _rel
+            self._motor_steer = getattr(self, "_motor_steer", 0.0) * _a + gaze_bias * (1.0 - _a) + _np.random.normal(0.0, 0.06 * (1.0 - conf) * _np.sqrt(_rel))
+            self._motor_throttle = getattr(self, "_motor_throttle", 0.3) * _b + _np.random.normal(0.0, amp * _np.sqrt(_rel))
+            if wsum > 1e-6:                                  # exploit the learned policy per DOF: the tried
+                _tgt_s = pull_s / wsum + float(getattr(self, "_pull_step_s", 0.0))   # mean PLUS the earned
+                _tgt_t = pull_t / wsum + float(getattr(self, "_pull_step_t", 0.0))   # outcome-trend step
+                self._motor_steer = self._motor_steer * (1.0 - conf) + _tgt_s * conf
+                self._motor_throttle = self._motor_throttle * (1.0 - conf) + _tgt_t * conf
+            steer = self._motor_steer = float(_np.clip(self._motor_steer, -1.0, 1.0))
+            # FULL brake range [−1, 1] — the old −0.3 floor meant the sim's target speed never dropped
+            # below 0.415 (a human's ArrowDown reaches 0.1), so the substrate PHYSICALLY could not slow
+            # for the hairpin no matter what it learned (audit 2026-07-02). Same actuator as the human.
+            throttle = self._motor_throttle = float(_np.clip(self._motor_throttle, -1.0, 1.0))
+            # AFFORDANCE-FIELD reflex — innate, pre-categorical, and CONTINUOUS (Igor: «это же
+            # волновой процесс… нажать можно от 0 до 100 плавно»). The field's race already
+            # answers with a continuous quantity: v_open = the fastest pace fraction that still
+            # FLOWS (0 = nothing does, up to 1.3× current). The sandbox pedal is the same axis —
+            # target speed = v_max·(1+t)/2, so the medium's license IS a pedal position:
+            # cap = 2·v_open − 1. The old three-branch switch (free / squeezed / blocked, with
+            # fixed −0.82/−0.92 brake steps and an argmax-of-5-lanes side) discretised exactly
+            # what the wave computes smoothly — the branches, both brake constants and the lane
+            # quantisation collapse into the cap plus the streamline's own continuous lean.
+            try:
+                _vs3 = getattr(self, "_video_stream", None)
+                _fld3 = getattr(_vs3, "_last_field", None)
+                if _fld3 is not None and getattr(_fld3, "phi", None) is not None:
+                    _sf3 = float(getattr(_fld3, "_sf", 1.0) or 1.0)
+                    _vopen = float(getattr(_fld3, "v_open", 0.0) or 0.0)
+                    # v_open is a probe AROUND my current pace (bisection tops out at 1.3×sf), not
+                    # an absolute license — capping the pedal by it while STANDING self-locks the
+                    # car at zero (2·0.065−1 = −0.87 forever; the 2-min smoke sat at lap 0). The
+                    # asymmetry is honest: UPWARD the medium's ceiling is UNMEASURED beyond the
+                    # probe → only the ratchet climbs; DOWNWARD v_open IS the license and the cap
+                    # is its continuous pedal position: cap = 2·v_open − 1.
+                    _pf = float(getattr(self, "_pace_floor", 0.0))
+                    if _vopen > _sf3 * 1.05:                     # flows above me → climb, no cap
+                        _pf = min(1.0, _pf + 0.08 * _rel)        # bound = the actuator
+                    else:                                        # give pace — down to the license
+                        _cap = 2.0 * _vopen - 1.0
+                        _pf = float(min(_pf, max(0.0, _cap)))
+                        throttle = float(min(throttle, _cap))
+                        if _cap <= -0.96:
+                            # a DEAD stop froze the view and the field never re-decided (16 sim-s
+                            # parked, debug 2026-07-03): perception needs the scene to keep
+                            # shifting — a barely-perceptible creep is the eye's saccade
+                            throttle = float(max(throttle, -0.96))
+                    self._pace_floor = _pf
+                    throttle = float(_np.clip(max(throttle, _pf), -1.0, 1.0))
+                    # the lean is the STREAMLINE's own — the continuous direction of the descent
+                    # IS the wheel's command, applied ALWAYS: on a free straight it vanishes by
+                    # itself (the descent runs straight). It used to be gated by «how much pace
+                    # the medium says to shed» — the ring's minimal form, where every turn was a
+                    # constraint. The CITY broke that coupling: a wide junction FLOWS at full
+                    # pace while the streamline bends 90° — the blue line turned, the wheel never
+                    # followed (Igor watched exactly this, 2026-07-09). Read from where I'll BE
+                    # when the command bites (field age + the body's lived lag) — the committed
+                    # segment is spent.
+                    try:
+                        _esc = float(_fld3.escape_dir(
+                            from_time_s=float(getattr(_vs3, "_dt_thick_acc", 0.0) or 0.0)
+                            + float(getattr(self, "_tau_act", _TAU_ACT_PRIOR))))
+                        steer = float(_np.clip(steer + 0.55 * _esc, -1.0, 1.0))
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+            try:                             # command → its cortical slot: the act sits IN the field, so the
+                mph = self._cortical_motor_adapter.encode([steer, throttle])   # SAME cross-time STDP that binds
+                self._set_cortical_input_slot(*self.CORTICAL_MOTOR_SLOTS, mph)  # view⊕sound⊕sense now binds command⊕view⊕outcome
+            except Exception:
+                pass
+            trace["motor"] = {"steer": round(steer, 3), "throttle": round(throttle, 3)}
+            try:                             # log the act WITH its full command → future policy recall; next
+                #                            tick's outcome (goal met / crash) backfills it.
+                # SELECTIVE ENCODING — the substrate STORES what surprised it, not every 60ms tick on a
+                # clock. `_nb` (queried above, on the log as it stood BEFORE this act) is the lived
+                # neighborhood sorted by similarity; `_nb[0][0]` = the nearest stored experience. When
+                # that neighbour is all-but-identical (≥ the JND), this state is already densely in the
+                # log — one more copy teaches the policy nothing and only balloons the O(n) recall query.
+                # The 6-d probe already carries the danger dims (looming/nearness/pressure), so an
+                # off-nominal state is a DISTINCT signature = novel = always stored; only steady cruise
+                # is dropped. Biology's own gate: the hippocampus lays a trace on novelty, not on a clock.
+                # The entry is still BUILT (store=False) so the one-tick outcome backfill + felt-agency —
+                # proprioception of the act — run unchanged; it just doesn't enter the recalled log.
+                _novel = (not _nb) or _nb[0][0] < _MOTOR_WRITE_JND
+                self._pending_motor_entry = self._record_action(
+                    "drive", command=[steer, throttle], signature=probe, store=_novel)
+            except Exception:
+                pass
+            try:
+                self._sense_body_lag(steer, float(dt) if dt else 0.06)
+            except Exception:
+                pass
+        except Exception:
+            pass
+
+    def _sense_body_lag(self, steer: float, dt: float) -> None:
+        """The body's own command→turn lag, LIVED not declared (cerebellar timing): the steer
+        history cross-correlated against my own image drift (ego_dx — the turn the world shows
+        back). The read-advance is HALF the measured lag: a command re-issued every tick acts
+        over the cascade's dead time, not its full settle (sandbox: measured ≈0.5s group delay
+        → 0.26 sits in the probe's optimum plateau). Converging-mean estimator per the
+        mover-track pattern (no EMA); a residual burst = a DIFFERENT body answered the same
+        command (sim → CARLA) → the estimate re-seeds itself and feels out the new body."""
+        import numpy as _np
+        from collections import deque as _dq
+        t = self._lag_clock = float(getattr(self, "_lag_clock", 0.0)) + dt
+        if getattr(self, "_lag_cmd", None) is None:
+            self._lag_cmd = _dq(maxlen=256)      # (t, steer) at the wheel's own cadence (~15s)
+            self._lag_obs = _dq(maxlen=64)       # (t, ego_dx) one per thick publication
+            self._lag_seq = 0
+            self._lag_n = 0
+            self._lag_mean = 0.0
+            self._lag_resid = _dq(maxlen=12)
+            self._tau_act = _TAU_ACT_PRIOR       # identity until lived evidence (n≥8 below)
+        self._lag_cmd.append((t, float(steer)))
+        pub = getattr(getattr(self, "_video_stream", None), "_ego_pub", None)
+        if pub is None or int(pub[0]) == self._lag_seq:
+            return
+        self._lag_seq = int(pub[0])
+        # identification only while the body ANSWERS the wheel — and answers in ONE regime:
+        # parked, steering turns nothing (UE4 flicker fed the mean garbage); braking/launching,
+        # the cascade's dynamics differ from cruise and every regime change fired the
+        # body-change reset (city probe 2026-07-10: n stuck at 2-4, resets eating maturation).
+        # CRUISE-GATE: moving AND steady — the reset goes back to meaning «a different body».
+        # Speed sense = the same forward-zoom normalisation the field's pace and tunnel use;
+        # the seq is consumed either way (a stale drift value must not re-enter later).
+        _spd = (float(getattr(getattr(self, "_video_stream", None), "_last_speed", 1.0) or 1.0)
+                - 1.0) / 0.04
+        _steady = abs(_spd - float(getattr(self, "_lag_prev_spd", _spd))) < 0.15
+        self._lag_prev_spd = _spd
+        if _spd < 0.1 or not _steady:
+            return
+        self._lag_obs.append((t, float(pub[1])))
+        if len(self._lag_obs) < 24 or self._lag_seq % 12:    # fit ~ every dozen thick ticks
+            return
+        to = _np.array([o[0] for o in self._lag_obs]); vo = _np.array([o[1] for o in self._lag_obs])
+        tc = _np.array([c[0] for c in self._lag_cmd]); vc = _np.array([c[1] for c in self._lag_cmd])
+        if float(vc.std()) < 1e-3 or float(vo.std()) < 1e-3:
+            return                                            # straight cruise: nothing to identify
+        lags = _np.arange(0.0, 0.91, 0.06)
+        cors = _np.nan_to_num(_np.array(
+            [abs(float(_np.corrcoef(_np.interp(to - L, tc, vc), vo)[0, 1])) for L in lags]))
+        j = int(_np.argmax(cors))
+        if not _np.isfinite(cors[j]) or cors[j] < float(cors.mean()) + float(cors.std()):
+            return                                            # peak must stand out of the curve's own spread
+        tau_i = float(lags[j])
+        if 0 < j < len(lags) - 1:                             # parabolic sub-bin refine
+            d = (cors[j - 1] - cors[j + 1]) / (2.0 * (cors[j - 1] - 2.0 * cors[j] + cors[j + 1]) + 1e-9)
+            tau_i += float(_np.clip(d, -1.0, 1.0)) * 0.06
+        if self._lag_n >= 4 and len(self._lag_resid) >= 4:
+            sig = float(_np.std(self._lag_resid)) + 1e-3
+            if abs(tau_i - self._lag_mean) > 2.5 * sig:       # a different body answered
+                self._lag_n = 0
+                self._lag_resid.clear()
+        if self._lag_n:
+            self._lag_resid.append(tau_i - self._lag_mean)
+        self._lag_n += 1
+        self._lag_mean += (tau_i - self._lag_mean) / self._lag_n
+        if self._lag_n >= 8:                                  # identity until lived evidence
+            self._tau_act = 0.5 * self._lag_mean
 
     def daydream_image(self) -> dict:
         """Idle visual daydream (#1) — the held образы surface and DRIFT, fading with recency. Wave-only:
@@ -398,11 +1106,12 @@ class SensorsMixin:
         recon = retina.reconstruct_silhouette(protos[oid])
         if recon is None:
             return {}
-        th = thumbs.get(oid)
-        if th is not None:                              # vague colour from the held view (as the live recall)
-            rh, rw = recon.shape
-            col = _np.asarray(_PImg.fromarray(th).resize((8, 8)).resize((rw, rh), _PImg.BILINEAR), dtype="float64")
-            recon = _np.clip((col / (col.mean(2, keepdims=True) + 1e-6)) * recon[..., None], 0, 255).astype("uint8")
+        chroma = getattr(tk, "_chroma", {}).get(oid)    # the held opponent colour (a/b) — wave COLOUR recall
+        chad = getattr(vs, "_chroma", None)
+        if chroma is not None and chad is not None:     # daydream in colour, from the WAVE (L⊕ab), not a thumb —
+            rgb = chad.reconstruct_rgb(chroma, recon)   # same colour recall as the live «о чём думает»
+            if rgb is not None:
+                recon = rgb
         order = sorted(oids, key=lambda o: seen.get(o, 0))   # fade by recency — the older the memory, fainter
         rank = (order.index(oid) / (len(oids) - 1)) if len(oids) > 1 else 1.0
         fade = round(0.45 + 0.5 * rank, 2)               # oldest ~0.45 (faint), freshest ~0.95 (clear)
@@ -861,11 +1570,18 @@ class SensorsMixin:
 
     def _set_cortical_input_slot(
         self, start: int, end: int, phases: "np.ndarray",
+        gain: "np.ndarray | None" = None,
     ) -> None:
         """Write phases (length end-start) к cortical channel slots [start, end).
 
         Out-of-range slots clipped; wrong-length input zero-padded или truncated.
         Adapters call this between ticks to drive cortical resonator inputs.
+
+        `gain` — optional per-channel drive strength (the r of the θ⊕r input: the
+        sensory ENVELOPE |c|, e.g. vision/chroma saturation). Written to the parallel
+        _cortical_gain slot so a near-dead channel drives the resonator weakly (see
+        CorticalResonator.step). None → the slot's gain is left as-is (a pure phase
+        channel keeps its ones default — no zero-clobber, exactly like the phases).
         """
         import numpy as _np
         n_input = self.substrate.cortical_resonator.n_input_channels
@@ -882,6 +1598,10 @@ class SensorsMixin:
                 arr % (2 * _np.pi)
             )
             # Remaining slot positions keep previous values (no zero-clobber)
+        if gain is not None:
+            garr = _np.asarray(gain, dtype=float).flatten()
+            gn = min(garr.shape[0], slot_len)
+            self._cortical_gain[start:start + gn] = garr[:gn]   # r rides beside θ; unset tail persists
 
     def _apply_cortical_tone(self) -> None:
         """Live typing pre-tunes the felt cone (cortical → substrate tone).

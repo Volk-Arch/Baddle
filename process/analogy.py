@@ -234,6 +234,13 @@ def explain_by_analogy(
 # is paced by what's HAPPENED, not by the clock — felt-time as a driver (Igor 2026-06-09).
 _PROBE_COOLDOWN_MARKS = 40
 
+# Proactive-voice cadences pace on episodic marks — but EXCLUDE raw driving-perception
+# (source='visual', one snapshot per surprising frame). The autonomous ride-target floods
+# these; unfiltered, the cooldown elapses in seconds of driving and the substrate repeats
+# the same reach-out over and over (Igor 2026-07-05). Reach-out cadence = experience worth
+# SHARING (chat / incidents / reflection), not a stream of «👁 в поле зрения».
+_PACE_EXCLUDE = {"visual"}
+
 
 def _probe_pressure_floor(rt: "Runtime") -> float:
     """Boldness floor — derived от substrate's assertiveness character knob.
@@ -381,7 +388,7 @@ def _voice_gate(rt: "Runtime", last_ts_attr: str, cooldown_marks: float) -> bool
         return False
     try:
         _last = float(getattr(rt, last_ts_attr, 0.0))
-        if (rt.substrate.phase_memory.marks_between(_last, float(rt.loop.ts))
+        if (rt.substrate.phase_memory.marks_between(_last, float(rt.loop.ts), exclude_sources=_PACE_EXCLUDE)
                 < cooldown_marks * rt._proactive_cooldown_factor()):
             return False
     except Exception:
@@ -430,7 +437,7 @@ def maybe_probe(
         if not on_arrival:
             try:
                 _last = float(getattr(rt, "_last_analogy_probe_loop_ts", 0.0))
-                if (rt.substrate.phase_memory.marks_between(_last, float(rt.loop.ts))
+                if (rt.substrate.phase_memory.marks_between(_last, float(rt.loop.ts), exclude_sources=_PACE_EXCLUDE)
                         < _PROBE_COOLDOWN_MARKS * rt._proactive_cooldown_factor()):
                     return None
             except Exception:
@@ -459,7 +466,14 @@ def maybe_probe(
     text = _phrase_probe(rt, kind, fork, lang=lang)
     if not text or not text.strip():
         return None
-    rt._last_analogy_probe_loop_ts = float(rt.loop.ts)
+    rt._last_analogy_probe_loop_ts = float(rt.loop.ts)   # spent the felt-time either way (no LLM busy-loop)
+    # DEDUP — never re-post an IDENTICAL reach-out (the ×7 «одно и тоже» Igor caught): if the deficit +
+    # fork haven't moved, _phrase_probe repeats itself; skip the re-post (the cooldown is reset above, so
+    # the substrate waits for new experience before trying again — no pestering with the same words).
+    _txt = text.strip()
+    if _txt == str(getattr(rt, "_last_analogy_probe_text", "")):
+        return None
+    rt._last_analogy_probe_text = _txt
     # Persist the reach-out as a graph node so it lives in the feed like its
     # neighbours (scout / chat) — `_emitted_events` is capped at 100 and churns
     # in seconds at 5 Hz, so a probe read from there vanished within ~20s

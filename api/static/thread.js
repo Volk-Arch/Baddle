@@ -908,7 +908,18 @@ setInterval(refreshSaveStatus, 15000);
 
 // Poll state every 1s while background tick runs on server.
 // Reflects continuous substrate evolution without manual ticks.
+// While the SERVER DRIVE runs, the loop owns the GIL — the state trio
+// (/api/state + /api/trajectory + /api/sync-error) is the heaviest poller
+// in the app, so it drops to 1/5 rate for the ride (chem chips still move,
+// just lazily; the drive tab has its own light 2Hz gauges).
 setInterval(() => {
+  if (document.hidden) return;                          // tab backgrounded — nothing to refresh
+  try {
+    if (typeof srvState !== 'undefined' && srvState.on) {
+      window._stateSkip = ((window._stateSkip || 0) + 1) % 5;
+      if (window._stateSkip) return;
+    }
+  } catch (e) { /* srvState not loaded yet */ }
   refreshState();
 }, 1000);
 
@@ -954,10 +965,23 @@ setInterval(() => {
 }, 8000);
 
 // Refresh thinking stream on substrate events — appears in UI within tick
-// of firing вместо ждать poll cycle.
-eventBus.on('wave_event', () => loadThinkingStream());
-eventBus.on('intervention', () => loadThinkingStream());
-eventBus.on('spontaneous', () => loadThinkingStream());
+// of firing вместо ждать poll cycle. THROTTLED: a burst of events (e.g. many
+// wave_events per second) must not storm /api/thinking-stream — fetch on the
+// first, then coalesce the rest into one trailing refresh per 500ms (max ~2/s).
+let _tsThrottle = false;
+function _refreshThinkingThrottled() {
+  if (_tsThrottle) { _tsThrottle = 'pending'; return; }
+  _tsThrottle = true;
+  loadThinkingStream();
+  setTimeout(() => {
+    const wasPending = _tsThrottle === 'pending';
+    _tsThrottle = false;
+    if (wasPending) _refreshThinkingThrottled();   // one catch-up for events during the cooldown
+  }, 500);
+}
+eventBus.on('wave_event', () => _refreshThinkingThrottled());
+eventBus.on('intervention', () => _refreshThinkingThrottled());
+eventBus.on('spontaneous', () => _refreshThinkingThrottled());
 
 // Chat-thread refresh on emission-firing events — thread picks up new
 // autonomous voice within a tick (без ждать 30s poll). Each handler also
@@ -1011,16 +1035,24 @@ eventBus.on('wave_event', (e) => {
 eventBus.on('workspace_draft', () => { loadDrafts(); loadChatThread(); });
 setInterval(() => { loadDrafts(); }, 20000);
 
-// Poll cortical activation circle every 400ms when Wave tab visible.
-// 64 dots × phase × activation — substrate sculpting visible live.
+// Poll cortical activation circle every 800ms when its tab is visible. 64 dots × phase ×
+// activation — substrate sculpting visible live. PAUSED when the browser tab is hidden
+// (nothing to draw) and slowed from 400→800ms — it was the top request consumer (2.5/s).
 setInterval(() => {
+  if (document.hidden) return;                          // tab backgrounded — don't poll at all
+  try {
+    if (typeof srvState !== 'undefined' && srvState.on && currentTab !== 'metrics') {
+      window._avSkip = ((window._avSkip || 0) + 1) % 5;
+      if (window._avSkip) return;
+    }
+  } catch (e) { /* not loaded yet */ }
   if (typeof currentTab === 'string' && currentTab === 'metrics') {
     loadCorticalCircle();
   } else {
     // Lightweight avatar-only update for other tabs
     loadCorticalForAvatar();
   }
-}, 400);
+}, 800);
 
 // ── Typing-rate sensor ─────────────────────────────────────────────────
 // Keystrokes feed body[2] phase oscillator via POST /api/sensor/keystroke.

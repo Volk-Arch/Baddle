@@ -276,7 +276,12 @@ def run_autonomic(rt: "Runtime") -> None:
     # sounded» (cochlear) while idle, not while replying (chat._consolidate_pending_cochlear; the synth is
     # ~2s/sentence, kept off the reply path). At rest only — like perceptual consolidation; few per tick,
     # amortised, never a spike. present (chat / ingest tick) skips it → the hot path stays fast.
-    if not present:
+    # REST ≠ «нет чата»: an active sensorimotor stream (driving, live camera) is not quiet either — the
+    # 2s-synth per tick crushed the drive loop ~10× while the substrate was mid-corner (incident episodes
+    # made sentences pending, 2026-07-02). Consolidate only when BOTH the user and the senses are quiet.
+    import time as _time
+    streaming = (_time.time() - float(getattr(rt, "_last_stream_wall", 0.0))) < 2.0
+    if not present and not streaming:
         try:
             from process.chat import _consolidate_pending_cochlear
             _consolidate_pending_cochlear(rt, limit=3)

@@ -197,23 +197,33 @@ class APIEmbedder(_GraphEmbedder):
         model: str = "",
         api_key: str = "",
         dim: int = 768,
-        timeout: float = 30.0,
+        timeout: float = 8.0,
     ):
+        # timeout 8s (was 30): an embedding that takes longer is useless to a live substrate —
+        # a BUSY LM Studio (qwen mid-generation) queued embedding calls for tens of seconds and
+        # whatever thread asked hung with them (the drive loop, before ingest went off-thread).
         self.api_url = (api_url or "").rstrip("/")
         self.model_name = model  # reported by /api/config GET
         self.api_key = api_key or ""
         self._dim = int(dim)
         self.timeout = float(timeout)
         self._cache = _EncodeCache()
+        self._down_until = 0.0   # circuit breaker: after a failure, fail INSTANTLY for a window
+        #                          instead of re-dancing the connection every call
 
     def _ensure_model(self) -> None:
         """No local model to load — interface parity with TextEncoder."""
 
     def _request(self, inputs: list[str]) -> list | None:
-        """POST inputs → list of embedding vectors, or None on any failure."""
+        """POST inputs → list of embedding vectors, or None on any failure. A failure OPENS the
+        breaker for 20s — callers get the same honest EmbedderUnavailable, just instantly (the
+        wave paths already treat it as «skip this plant», they retry naturally on later calls)."""
         import json
+        import time as _t
         import urllib.request
 
+        if _t.monotonic() < self._down_until:
+            return None
         url = f"{self.api_url}/v1/embeddings"
         body = json.dumps({"model": self.model_name, "input": inputs}).encode("utf-8")
         headers = {"Content-Type": "application/json", "Accept": "application/json"}
@@ -223,7 +233,9 @@ class APIEmbedder(_GraphEmbedder):
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
                 d = json.loads(resp.read().decode("utf-8"))
+            self._down_until = 0.0
         except Exception:
+            self._down_until = _t.monotonic() + 20.0
             return None
         data = d.get("data") or []
         vecs = [item.get("embedding") for item in data if item.get("embedding")]

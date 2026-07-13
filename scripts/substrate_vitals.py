@@ -637,25 +637,24 @@ def p20_active_inference() -> None:
     section("P20 · active inference — action gated by predicted outcome")
     import time as _t
 
-    from core.action_log import ActionLogEntry
     rt = _fresh_runtime()
     sig = list(rt._current_phase_signature())
     rt.action_log.clear()
     vital("no rated history → prediction None (no fabricated gate)",
           rt._predicted_action_outcome() is None)
     t = _t.time()
+    # record() through the real write path — it fills the bucket index query_similar
+    # reads (a direct _entries.append bypasses it, so the query saw nothing).
     for i in range(4):
-        rt.action_log._entries.append(ActionLogEntry(
-            tick=i, ts=float(i), action="act", phase_signature=sig, wall_ts=t,
-            outcome_rpe=-0.5))
+        rt.action_log.record(tick=i, ts=float(i), action="act",
+                             phase_signature=sig, wall_ts=t, outcome_rpe=-0.5)
     pred = rt._predicted_action_outcome()
     vital("similar acts went badly → predicted negative (would hold back)",
           pred is not None and pred < -0.3, f"{pred}")
     rt.action_log.clear()
     for i in range(4):
-        rt.action_log._entries.append(ActionLogEntry(
-            tick=i, ts=float(i), action="act", phase_signature=sig, wall_ts=t,
-            outcome_rpe=0.4))
+        rt.action_log.record(tick=i, ts=float(i), action="act",
+                             phase_signature=sig, wall_ts=t, outcome_rpe=0.4)
     pred2 = rt._predicted_action_outcome()
     vital("similar acts went well → predicted positive (act proceeds)",
           pred2 is not None and pred2 > 0, f"{pred2}")

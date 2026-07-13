@@ -63,11 +63,20 @@ class PhaseTextAdapter:
         self._projection: np.ndarray | None = None
         self._build_projection(embed_dim)
 
+    # The QR basis is deterministic per (seed, embed_dim) yet costs ~0.5s of CPU at 768² — and
+    # call sites construct adapters ad hoc (every incident ingest built one; under a crash storm
+    # those QRs alone strangled the drive loop through the GIL, free-run probe 2026-07-05).
+    # One basis per process, shared by every adapter shape.
+    _QR_CACHE: "dict[tuple[int, int], np.ndarray]" = {}
+
     def _build_projection(self, embed_dim: int) -> None:
         """QR-orthonormal projection — точно orthogonal basis, не approximation."""
-        rng = np.random.default_rng(self.projection_seed)
-        random_matrix = rng.standard_normal((embed_dim, embed_dim))
-        q, _ = np.linalg.qr(random_matrix)  # full orthonormal basis
+        q = self._QR_CACHE.get((self.projection_seed, embed_dim))
+        if q is None:
+            rng = np.random.default_rng(self.projection_seed)
+            random_matrix = rng.standard_normal((embed_dim, embed_dim))
+            q, _ = np.linalg.qr(random_matrix)  # full orthonormal basis
+            self._QR_CACHE[(self.projection_seed, embed_dim)] = q
         # Slice first n_phases columns, transpose → (n_phases, embed_dim)
         self._projection = q[:, : self.n_phases].T
         self._embed_dim = embed_dim

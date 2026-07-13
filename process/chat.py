@@ -169,22 +169,20 @@ def wave_walk(
     min_similarity: float = 0.20,
     body_blend: float = 0.5,
 ) -> list[dict]:
-    """Substrate walks через text-bound phase space — chained retrieval.
+    """FIELD recall — memory as a MEDIUM the wave relaxes through (2026-07-04; probe 2/2 vs the
+    old greedy walk's 1/2, and the chain carries provenance).
 
-    Phrase combination emerges naturally от architecture: каждый step's
-    retrieval pulls body towards выбранного memory item, next retrieve
-    смотрит из той точки. Substrate составляет ответ как ordered chain
-    фрагментов, each contextually pulled от previous.
+    The query seeds an arrival-time field over the top-M window of text-bound snapshots; edge
+    costs are RANK-CONTRAST (the window's own sim distribution — nomic sims compress into
+    0.85-0.96, a flat fill; rank restores the terrain). The chain = the first n_steps items by
+    arrival: kin entries stay together (the greedy walk's lateral inhibition pushed RELATED
+    records away), and each item carries `via` — the associative path it was recalled through
+    (кот → крыша → черепица → Феодосия).
 
-    Pipeline per step:
-      1. Query = current body[:3] (substrate's «present thought»)
-      2. Scan text-bound snapshots, circular_similarity на first 3 dims
-      3. Pick top unseen с sim >= min_similarity
-      4. Blend item's phases into body (substrate «becomes» that memory)
-      5. Repeat
+    body_blend is legacy (the cursor drift died with the greedy walk) — accepted, unused.
 
-    Returns ordered chain {text, phases, similarity, age, source} —
-    пустой list если memory не помнит ничего similar.
+    Returns ordered chain {text, phases, similarity (direct, for consumers), age_seconds,
+    source, via} — пустой list если memory не помнит ничего similar.
     """
     import numpy as _np
     from core.phase_memory import circular_similarity
@@ -218,103 +216,111 @@ def wave_walk(
 
     chain: list[dict] = []
     chain_snap_refs: list = []         # mutable refs — used by dialog RPE LTP/LTD
-    chosen_ids: set = set()            # snap identities already in the chain
-    chosen_phases_history: list = []   # for lateral inhibition (see below)
     now = float(rt.loop.ts)
 
-    for _step in range(n_steps):
-        # Scan text-bound — circular_similarity на 8-d text encoding.
-        # Skip polluted («(N.NN) ...») entries.
-        # Init 0.0 (not -1): a fully-inhibited candidate (effective == 0 — an
-        # exact duplicate-phase of one already chosen) must NOT win. Together с
-        # chosen_ids this kills both repeat modes: same snap (id) AND a distinct
-        # snap with identical phases (same text re-ingested). Empty → break.
-        best_sim = 0.0       # effective sim AFTER lateral inhibition
-        best_snap = None
-        best_raw_sim = -1.0  # untouched sim для chain payload
-        for snap in memory._snapshots:
-            if id(snap) in chosen_ids:
-                continue  # never re-pick a snap already in the chain (lateral
-                          # inhibition zeroes its effective sim, but a lone match
-                          # would still win vs the -1 init → 3× echo). Exact skip.
+    # ── FIELD RECALL (2026-07-04, probe 2/2 vs greedy 1/2) — memory as a MEDIUM the wave relaxes
+    # through, not a list the cursor greedily scans. The greedy walk + lateral inhibition died here:
+    # inhibition pushed away RELATED entries (the second «за рулём» record lost to случайный хлам),
+    # while the least-action path keeps kin together AND carries its own provenance («вспомнил через
+    # что»). Same lesson as the affordance field: collapse needs a medium with honest contrast.
+    #
+    # 1) candidates: the same filters as ever (text-bound, unpolluted, non-voice, dim-matched),
+    #    direct sim to the query with the phonetic precision modulation (two-pathway) unchanged;
+    # 2) top-M WINDOW by direct sim (the medium; admission floor = min_similarity as before);
+    # 3) RANK-CONTRAST edges — nomic sims compress into 0.85-0.96 (a flat fill, no terrain):
+    #    cost(u,v) = the fraction of the window's own pairwise sims ≥ sim(u,v) — a rare-strong link
+    #    is nearly free, a common-weak one expensive; own-distribution, no constants;
+    # 4) Dijkstra from the query; the chain = the first n_steps items by ARRIVAL, each carrying its
+    #    via-path. No lateral inhibition (the path can't repeat items), no cursor drift (the path IS
+    #    the thread of thought).
+    cands: list = []
+    for snap in memory._snapshots:
+        ctx = snap.context or {}
+        text = ctx.get("text")
+        if not text:
+            continue
+        text_str = str(text).strip()
+        if len(text_str) < 3 or is_text_polluted(text_str):
+            continue
+        if str(ctx.get("source", "")) == "voice":
+            continue  # voice fragments are audio-encoded, not text
+        snap_phases = _np.asarray(snap.phases, dtype=float)
+        if snap_phases.shape[0] != cursor_phases.shape[0]:
+            continue  # dim guard (the stale `!= 8` check once silenced ALL recall — «...тишина...»)
+        sim = float(circular_similarity(cursor_phases, snap_phases))
+        # Phonetic precision modulation (two-pathway): phonetic match keeps the semantic sim
+        # intact, mismatch halves it — on the QUERY edges (the query is what was heard/typed).
+        phon_snap = ctx.get("cochlear_phases")
+        if query_cochlear is not None and phon_snap:
+            try:
+                phon_arr = _np.asarray(phon_snap, dtype=float)
+                if phon_arr.shape == query_cochlear.shape:
+                    sim = sim * (0.5 + 0.5 * float(circular_similarity(query_cochlear, phon_arr)))
+            except Exception:
+                pass
+        if sim >= min_similarity:
+            cands.append((sim, snap, snap_phases))
+    if cands:
+        cands.sort(key=lambda c: -c[0])
+        window = cands[:48]                                  # the medium (O(M²), not O(N²))
+        m = len(window)
+        S = _np.zeros((m + 1, m + 1))
+        for i in range(m):
+            S[0, i + 1] = S[i + 1, 0] = window[i][0]
+            for j in range(i + 1, m):
+                S[i + 1, j + 1] = S[j + 1, i + 1] = float(
+                    circular_similarity(window[i][2], window[j][2]))
+        pool = _np.sort(S[_np.triu_indices(m + 1, k=1)])
+        import heapq as _hq
+        INF = 1e18
+        dist = [INF] * (m + 1)
+        prev_node = [-1] * (m + 1)
+        dist[0] = 0.0
+        pq = [(0.0, 0)]
+        while pq:
+            d, u = _hq.heappop(pq)
+            if d > dist[u] + 1e-12:
+                continue
+            for v in range(1, m + 1):
+                if v == u:
+                    continue
+                nd = d + float(1.0 - _np.searchsorted(pool, S[u, v], side="left") / len(pool)) + 1e-3
+                if nd < dist[v] - 1e-12:
+                    dist[v] = nd
+                    prev_node[v] = u
+                    _hq.heappush(pq, (nd, v))
+        # CLONE FOLDING — the one honest half of the dead lateral inhibition: the same text
+        # re-ingested N times (10× «привет») arrives as a pack and would eat the chain. Fold
+        # arrivals nearly identical to an already-chosen item; the threshold is the window's OWN
+        # p99 sim (clones live in the extreme tail; a diverse memory's p99 stays above kin, so
+        # RELATIVES — за-рулём family — still arrive together, which inhibition used to kill).
+        dup_thr = float(pool[-max(1, len(pool) // 100)])
+        chosen_ph: list = []
+        order = sorted(range(1, m + 1), key=lambda v: dist[v])
+        for v in order:
+            if len(chain) >= n_steps:
+                break
+            if dist[v] >= INF / 2:
+                continue
+            sim_v, snap, _ph = window[v - 1]
+            if chosen_ph and any(float(circular_similarity(_ph, c)) >= dup_thr for c in chosen_ph):
+                continue
+            chosen_ph.append(_ph)
             ctx = snap.context or {}
-            text = ctx.get("text")
-            if not text:
-                continue
-            text_str = str(text).strip()
-            if len(text_str) < 3:
-                continue
-            if is_text_polluted(text_str):
-                continue
-            if str(ctx.get("source", "")) == "voice":
-                continue  # voice fragments are audio-encoded, not text
-            snap_phases = _np.asarray(snap.phases, dtype=float)
-            # Match the QUERY's dim (TEXT_PHASE_DIM, 64) — stale `!= 8` check
-            # was rejecting EVERY stored snapshot since todo-28 bumped phases
-            # 8→64. That's why wave_walk returned empty chain — and the chat
-            # response was «...тишина...» on every send, including 10x «привет».
-            if snap_phases.shape[0] != cursor_phases.shape[0]:
-                continue
-            sim = float(circular_similarity(cursor_phases, snap_phases))
-            if sim < min_similarity:
-                continue
-            # Phonetic precision modulation (two-pathway): if snap carries
-            # cochlear phases AND query encoded phonetically, multiply
-            # semantic sim by phonetic precision factor (0.5 + 0.5·phonetic).
-            # Phonetic match keeps sim intact; phonetic mismatch halves it
-            # (still kept above floor if semantic strong, just lower priority).
-            phon_snap = (snap.context or {}).get("cochlear_phases")
-            if query_cochlear is not None and phon_snap:
-                try:
-                    phon_arr = _np.asarray(phon_snap, dtype=float)
-                    if phon_arr.shape == query_cochlear.shape:
-                        phon_sim = float(circular_similarity(query_cochlear, phon_arr))
-                        sim = sim * (0.5 + 0.5 * phon_sim)
-                except Exception:
-                    pass
-            # Lateral inhibition — already-chosen snaps suppress nearby
-            # candidates. Multiplicative gate: effective = sim · (1 −
-            # max_sim_to_history). Bounded в [0, sim]: paraphrase близкий
-            # к already-chosen → effective ≈ 0; distant candidate → effective
-            # ≈ sim (untouched). Chain naturally diversifies без seen_texts
-            # hack (seen_texts остаётся как exact-string belt-and-suspenders).
-            if chosen_phases_history:
-                max_sim_to_history = max(
-                    float(circular_similarity(snap_phases, prev))
-                    for prev in chosen_phases_history
-                )
-                effective = sim * (1.0 - max_sim_to_history)
-            else:
-                effective = sim
-            if effective > best_sim:
-                best_sim = effective
-                best_raw_sim = sim
-                best_snap = snap
-
-        if best_snap is None:
-            break
-
-        ctx = best_snap.context or {}
-        text_str = str(ctx.get("text", "")).strip()
-
-        chain.append({
-            "text": text_str[:200],
-            "phases": [float(p) for p in best_snap.phases],
-            "similarity": round(best_raw_sim, 3),
-            "age_seconds": round(max(0.0, now - best_snap.ts), 2),
-            "source": str(ctx.get("source", "")),
-        })
-        chain_snap_refs.append(best_snap)
-        chosen_ids.add(id(best_snap))
-        chosen_phases_history.append(_np.asarray(best_snap.phases, dtype=float))
-
-        # Cursor drifts towards chosen item's phases — next retrieval seen
-        # от new position. Substrate's «thread of thought» walks через
-        # semantic space, не body. Pure text-space traversal.
-        chosen_phases = _np.asarray(best_snap.phases, dtype=float)
-        cos_b = (1 - body_blend) * _np.cos(cursor_phases) + body_blend * _np.cos(chosen_phases)
-        sin_b = (1 - body_blend) * _np.sin(cursor_phases) + body_blend * _np.sin(chosen_phases)
-        cursor_phases = _np.arctan2(sin_b, cos_b) % (2 * _np.pi)
+            via = []
+            cur = prev_node[v]
+            while cur > 0:                                   # provenance — «вспомнил через что»
+                via.append(str((window[cur - 1][1].context or {}).get("text", ""))[:80])
+                cur = prev_node[cur]
+            chain.append({
+                "text": str(ctx.get("text", "")).strip()[:200],
+                "phases": [float(p) for p in snap.phases],
+                "similarity": round(sim_v, 3),
+                "age_seconds": round(max(0.0, now - snap.ts), 2),
+                "source": str(ctx.get("source", "")),
+                "via": list(reversed(via)),
+            })
+            chain_snap_refs.append(snap)
 
     # CAUSAL extension (cross-space ring, step 2): the walk so far traversed FELT/semantic resonance
     # (phase_memory); now let belief_core carry it ONE causal step — predict the EFFECT of the last

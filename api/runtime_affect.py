@@ -179,9 +179,13 @@ class AffectMixin:
             vp = emission.get("phases")
             if vp:
                 try:
+                    _vp = _np.asarray(vp, dtype=float)
                     self._set_cortical_input_slot(
                         *self.CORTICAL_VISUAL_SLOTS,
-                        _np.asarray(vp, dtype=float) % (2 * _np.pi))
+                        _vp % (2 * _np.pi),
+                        gain=_np.ones(_vp.size))   # recalled phases carry no envelope → drive uniform,
+                    #                                not shaped by a stale live frame's r
+
                 except Exception:
                     pass
         # ── semantic / causal channel ──

@@ -23,6 +23,10 @@
       <span class="tap-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg></span>
       <span class="tap-lb">Ассистент</span>
     </button>
+    <button class="tab" data-tab="drive">
+      <span class="tap-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.4"/><path d="M12 3.2v6.4M4.4 16.4l5.1-3M19.6 16.4l-5.1-3"/></svg></span>
+      <span class="tap-lb">Действия</span>
+    </button>
     <button class="tab" data-tab="goals">
       <span class="tap-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21c4.5-2 7.5-6.2 7.5-11.2A7.5 7.5 0 0 0 12 2.5a7.5 7.5 0 0 0-7.5 7.3C4.5 14.8 7.5 19 12 21z"/><path d="M12 21V8.5"/><path d="M12 12.5C9.8 12.5 8 10.8 8 8.3"/><path d="M12 10.5c2 0 3.8-1.5 3.8-3.7"/></svg></span>
       <span class="tap-lb">Жизнь</span>
@@ -475,53 +479,25 @@
               </div>
             </span>
             <input id="chat-input" type="text" placeholder="скажи что-нибудь — substrate слушает" autofocus>
-            <button type="button" id="vision-toggle" class="icon-btn" title="Глаз субстрата — камера, отделение объекта движением, иерархия восприятия">
-              <span class="vision-icon">👁</span>
-            </button>
             <button type="button" id="talk-toggle" class="icon-btn talk-btn" title="Говорить голосом — нажми и держи, скажи фразу, отпусти (vosk распознаёт слова)">
               <span id="talk-icon" class="talk-icon">🗣</span>
             </button>
             <button type="submit">→</button>
           </form>
-          <div id="vision-modal" hidden style="position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;backdrop-filter:blur(2px);">
-            <div style="background:#15161a;border:1px solid #2c2e36;border-radius:14px;width:760px;max-width:94vw;box-shadow:0 24px 70px rgba(0,0,0,.55);overflow:hidden;">
-              <div style="display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid #2c2e36;">
-                <span style="font-weight:500;font-size:15px;color:#e8e8ea;">👁 Зрение субстрата</span>
-                <button id="vision-close" type="button" style="background:none;border:none;color:#9a9aa2;font-size:18px;cursor:pointer;line-height:1;">✕</button>
-              </div>
-              <div style="display:flex;gap:14px;padding:16px 18px 0;">
-                <div style="flex:1 1 0;min-width:0;">
-                  <div style="font-size:11px;color:#6f6f78;margin-bottom:8px;text-transform:uppercase;letter-spacing:.05em;">что видит</div>
-                  <div style="position:relative;width:100%;aspect-ratio:16/9;border-radius:10px;overflow:hidden;background:#0a0a0c;border:1px solid #23242b;">
-                    <canvas id="cam-preview" width="384" height="216" style="display:block;width:100%;height:100%;"></canvas>
-                  </div>
-                </div>
-                <div style="flex:1 1 0;min-width:0;">
-                  <div style="font-size:11px;color:#6f6f78;margin-bottom:8px;text-transform:uppercase;letter-spacing:.05em;">о чём думает</div>
-                  <div id="cam-recall" style="position:relative;width:100%;aspect-ratio:16/9;border-radius:10px;overflow:hidden;background:#0a0a0c;border:1px solid #23242b;display:flex;align-items:center;justify-content:center;">
-                    <span style="font-size:12px;color:#5a5a62;">пока пусто</span>
-                  </div>
-                </div>
-              </div>
-              <div style="display:flex;gap:14px;padding:11px 18px 4px;align-items:flex-start;">
-                <div style="flex:1 1 0;min-width:0;">
-                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                    <button id="cam-toggle" type="button" style="background:#222530;border:1px solid #34384a;color:#dfe2ea;border-radius:8px;padding:6px 12px;font-size:13px;cursor:pointer;">включить камеру</button>
-                    <button id="video-file-btn" type="button" style="background:#1c1f28;border:1px solid #34384a;color:#aeb4c2;border-radius:8px;padding:6px 12px;font-size:13px;cursor:pointer;">показать видео</button>
-                  </div>
-                  <div id="cam-status" style="font-size:12px;color:#8a8a92;margin-top:8px;">выключена</div>
-                  <input id="video-file-input" type="file" accept="video/*" hidden>
-                </div>
-                <div id="cam-recall-meta" style="flex:1 1 0;min-width:0;">
-                  <span style="font-size:12px;color:#5a5a62;">субстрат запомнит, что увидит</span>
-                </div>
-              </div>
-              <div style="padding:12px 18px;border-top:1px solid #2c2e36;margin-top:8px;">
-                <div style="font-size:11px;color:#6f6f78;text-transform:uppercase;letter-spacing:.05em;margin-bottom:9px;">иерархия восприятия</div>
-                <div id="cam-hierarchy" style="font-size:13px;color:#d8d8dc;line-height:1.55;min-height:80px;">наведи камеру на движущийся объект — субстрат отделит его и разложит на части</div>
-              </div>
-              <video id="cam-video" autoplay playsinline muted hidden></video>
-              <canvas id="cam-capture" hidden></canvas>
+          <!-- «Зрение субстрата» переехало в отдельную вкладку «Вождение» (data-tab="drive").
+               Кнопка-глаз 👁 в чате открывает её (openVision → selectTab). Скрытые video/canvas
+               для захвата остаются здесь — interaction.js рисует из них в оба превью. -->
+          <video id="cam-video" autoplay playsinline muted hidden></video>
+          <canvas id="cam-capture" hidden></canvas>
+          <!-- маленькое видео-превью «что видит субстрат» прямо в чате (говорить с ним во время езды) -->
+          <div id="chat-vision-peek" hidden style="margin-top:8px;display:flex;align-items:center;gap:10px;padding:8px;background:#141519;border:1px solid #262830;border-radius:10px;">
+            <div style="position:relative;width:132px;aspect-ratio:16/9;border-radius:7px;overflow:hidden;background:#0a0a0c;border:1px solid #23242b;flex:0 0 auto;">
+              <canvas id="cam-peek" width="176" height="99" style="display:block;width:100%;height:100%;"></canvas>
+            </div>
+            <div style="min-width:0;flex:1;">
+              <div style="font-size:11px;color:#6f6f78;text-transform:uppercase;letter-spacing:.05em;">что видит субстрат</div>
+              <div id="cam-peek-meta" style="font-size:12px;color:#9a9aa2;margin-top:3px;">едет — можно спросить, что он видит</div>
+              <button type="button" id="cam-peek-open" style="margin-top:5px;background:#222530;border:1px solid #34384a;color:#dfe2ea;border-radius:7px;padding:3px 10px;font-size:11px;cursor:pointer;">во весь экран →</button>
             </div>
           </div>
           <!-- Тоновые чипы печати (тема складывается / почерк / синхрон) переехали
@@ -543,6 +519,186 @@
           <h2>Черновики <span class="muted" id="drafts-meta">substrate предлагает — подтверди или отклони</span></h2>
           <ul id="drafts-list"></ul>
         </section>
+      </div>
+    </section>
+
+    <!-- ── Действия — в один момент субстрат занят ОДНИМ делом. act-bar переключает
+         действие (вождение · досягание · радио), внутри вождения data-bar переключает
+         связанные данные (один вид за раз). Поллеры гейтятся ВИДИМОСТЬЮ панели
+         (offsetParent — покрывает и вкладку, и действие), не раскрытием <details>. -->
+    <section class="tab-content" data-tab="drive" hidden>
+      <div class="drive-wrap">
+        <nav class="act-bar" id="act-bar">
+          <button type="button" class="act-btn active" data-act="drive">🏎 вождение</button>
+          <button type="button" class="act-btn" data-act="vision">👁 зрение</button>
+          <button type="button" class="act-btn" data-act="reach">🖐 досягание</button>
+          <button type="button" class="act-btn" data-act="radio">📻 радио</button>
+        </nav>
+
+        <!-- ГЛАЗ — общий для вождения и зрения (оба СМОТРЯТ; симулятор рисует POV в drive-stream,
+             камера/видео — в cam-preview). selectAct показывает его для drive+vision, прячет для reach/radio. -->
+        <div class="eye-shared" id="eye-shared">
+          <div class="drive-view drive-view-main">
+            <div class="drive-label">что видит</div>
+            <div class="drive-canvas-box" style="position:relative;"><canvas id="cam-preview" width="384" height="216"></canvas><img id="drive-stream" alt="" style="display:none;position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:inherit;"></div>
+            <div id="cam-predict" class="muted" style="margin-top:7px;font-size:12px;min-height:16px;"></div>
+          </div>
+          <div id="cam-status" class="muted" style="font-size:12px;">выключено</div>
+        </div>
+
+        <!-- ═══ ВОЖДЕНИЕ — симулятор: субстрат едет сам, петля мир↔субстрат в процессе сервера ═══ -->
+        <div class="act-panel" data-act="drive">
+          <div class="drive-controls">
+            <button id="srv-drive-btn" type="button" class="drive-btn primary" title="субстрат едет сам — петля мир↔субстрат живёт в процессе сервера; браузер смотрит">🏎 поехать</button>
+            <label class="drive-chk" title="город: резкие повороты 90°, машины на перекрёстках, пешеходы"><input type="checkbox" id="sim-city"> город</label>
+            <label class="drive-chk" title="глубина с двух глаз: правый кадр + диспаратность, как на реальной стерео-камере; иначе — глубина мира (быстрее)"><input type="checkbox" id="sim-eyes"> 👀 2 глаза</label>
+            <label class="drive-chk" title="мир = CARLA (UE5 0.10, Town10HD): нужен запущенный Carla2\CarlaUnreal.exe -carla-rpc-port=2000; тот же субстрат, те же волны — другой мир за тем же кольцом"><input type="checkbox" id="sim-carla"> 🏙 CARLA</label>
+          </div>
+          <div id="cam-motor" class="drive-gauges" style="display:none;">
+            <div class="drive-gauge">
+              <span class="drive-gauge-lb">руль</span>
+              <div class="drive-gauge-bar"><div class="drive-gauge-mid"></div><div id="mot-steer" class="drive-gauge-steer"></div></div>
+              <span id="mot-steer-txt" class="drive-gauge-val">прямо</span>
+            </div>
+            <div class="drive-gauge">
+              <span class="drive-gauge-lb">газ</span>
+              <div class="drive-gauge-bar"><div class="drive-gauge-mid"></div><div id="mot-throttle" class="drive-gauge-throttle"></div></div>
+              <span id="mot-throttle-txt" class="drive-gauge-val">—</span>
+            </div>
+            <div class="drive-gauge">
+              <span class="drive-gauge-lb">скор.</span>
+              <div class="drive-gauge-bar"><div id="mot-speed" class="drive-gauge-speed"></div></div>
+              <span id="mot-speed-txt" class="drive-gauge-val">—</span>
+            </div>
+          </div>
+          <nav class="data-bar" data-bar="drive">
+            <button type="button" class="data-chip" data-view="field" title="как понимает: поле аффордансов (степени свободы)">поле</button>
+            <button type="button" class="data-chip" data-view="map" title="карта трассы + телеметрия круга">карта</button>
+            <button type="button" class="data-chip" data-view="track" title="нарисуй контур трассы — субстрат поедет по нему">✎ трасса</button>
+          </nav>
+          <div class="data-view" data-view="field" hidden>
+            <div class="drive-view drive-view-field">
+              <div class="drive-label">как понимает <span class="muted">поле аффордансов</span></div>
+              <div class="drive-canvas-box" style="position:relative;"><img id="drive-field" alt="" style="width:100%;height:100%;object-fit:contain;border-radius:inherit;"></div>
+            </div>
+          </div>
+          <div class="data-view" data-view="map" hidden>
+            <div class="drive-map-wrap">
+              <div class="drive-label">карта трассы</div>
+              <canvas id="drive-map" width="240" height="130"></canvas>
+              <div id="drive-telemetry" class="drive-telemetry">
+                <div class="drive-tele-row"><span>круг</span><b id="tele-lap">—</b></div>
+                <div class="drive-tele-row"><span>последний</span><b id="tele-last">—</b></div>
+                <div class="drive-tele-row"><span>лучший</span><b id="tele-best">—</b></div>
+                <div class="drive-tele-row"><span>столкновения</span><b id="tele-crashes" class="tele-count">0</b></div>
+                <div class="drive-tele-row"><span>на красный</span><b id="tele-reds" class="tele-count">0</b></div>
+              </div>
+            </div>
+          </div>
+          <div class="data-view" data-view="track" hidden>
+            <div class="muted" style="font-size:12px;margin-bottom:7px;">нарисуй контур трассы сверху (зажми и веди мышью) — субстрат поедет по ней</div>
+            <canvas id="track-editor" width="320" height="190" style="background:#0c0d10;border:1px solid #23242b;border-radius:8px;cursor:crosshair;touch-action:none;display:block;"></canvas>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:9px;">
+              <button type="button" id="track-apply" class="drive-btn primary">поехать по ней</button>
+              <button type="button" id="track-light" class="drive-btn" title="режим: клик по трассе ставит светофор (клик по нему меняет цвет / убирает)">💡 ставить светофор</button>
+              <button type="button" id="track-clear" class="drive-btn">очистить</button>
+              <button type="button" id="track-save" class="drive-btn">сохранить</button>
+              <button type="button" id="track-default" class="drive-btn">трасса по умолчанию</button>
+            </div>
+            <div id="track-saved" style="margin-top:10px;display:flex;gap:6px;flex-wrap:wrap;"></div>
+          </div>
+        </div>
+
+        <!-- ═══ ЗРЕНИЕ — живой глаз: веб-камера или видео-файл. Что видит + как понимает движение +
+             чтение (motion-defined текст) + иерархия + волновой recall. ═══ -->
+        <div class="act-panel" data-act="vision" hidden>
+          <div class="drive-controls">
+            <button id="cam-toggle" type="button" class="drive-btn primary">включить камеру</button>
+            <button id="video-file-btn" type="button" class="drive-btn">показать видео</button>
+            <input id="video-file-input" type="file" accept="video/*" hidden>
+          </div>
+          <nav class="data-bar" data-bar="vision">
+            <button type="button" class="data-chip" data-view="reading" title="чтение: глаз обводит буквы motion-defined текста слева-направо, сверху-вниз (фовеа под букву)">чтение</button>
+            <button type="button" class="data-chip" data-view="coher" title="согласованность движения (MT) — форма, что живёт только в непрерывном движении: текст из мерцания, невидимый на кадре">согласованность</button>
+            <button type="button" class="data-chip" data-view="recall" title="волновой recall — что субстрат запомнил из увиденного">о чём думает</button>
+            <button type="button" class="data-chip" data-view="hier" title="иерархия восприятия: объект → части">иерархия</button>
+          </nav>
+          <div class="data-view" data-view="reading" hidden>
+            <div class="drive-view drive-view-main" style="margin-bottom:0;">
+              <div class="drive-label">чтение <span class="muted" id="reading-meta">глаз ведёт по буквам</span></div>
+              <div class="drive-canvas-box" style="position:relative;"><canvas id="reading-canvas" width="384" height="216" style="width:100%;height:100%;image-rendering:pixelated;"></canvas></div>
+              <div id="reading-line" style="margin-top:8px;font-size:17px;letter-spacing:.14em;color:#dfe2ea;min-height:22px;font-family:monospace;white-space:pre-line;"></div>
+              <div style="display:flex;gap:7px;flex-wrap:wrap;align-items:center;margin-top:9px;">
+                <input id="reading-teach-input" type="text" placeholder="это здесь написано…" style="flex:1;min-width:120px;background:#141519;border:1px solid #2a2c36;color:#dfe2ea;border-radius:7px;padding:6px 10px;font-size:13px;">
+                <button type="button" id="reading-teach-btn" class="drive-btn" title="назвать строку — субстрат заземлит глифы на то, что видит; учитель отмирает по мере узнавания">научить</button>
+                <button type="button" id="reading-alphabet-btn" class="drive-btn" title="выучить весь набор глифов разом: заглавные (abc.pdf) + строчные (шрифт) + цифры (nums.pdf). Статичное чтение, как ребёнок по карточкам. ~45с">📖 алфавит</button>
+                <button type="button" id="reading-aloud-btn" class="drive-btn" title="субстрат прочитает узнанное вслух — своим формантным голосом (зрение → речь)">🔊 вслух</button>
+                <span id="reading-teacher" class="muted" style="font-size:11px;"></span>
+              </div>
+              <div class="muted" style="font-size:11px;margin-top:6px;font-style:italic;">буквы проступают из движения; фовеа (круг) идёт по ним в порядке чтения. Назови строку — глаз научится читать её сам. Подай видео с текстом-из-шума.</div>
+            </div>
+          </div>
+          <div class="data-view" data-view="coher" hidden>
+            <div class="drive-view drive-view-main" style="margin-bottom:0;">
+              <div class="drive-label">согласованность движения <span class="muted" id="coher-meta">MT · форма живёт в движении</span></div>
+              <div class="drive-canvas-box" style="position:relative;"><canvas id="coher-canvas" width="320" height="180" style="width:100%;height:100%;image-rendering:pixelated;"></canvas></div>
+              <div class="muted" style="font-size:11px;margin-top:7px;font-style:italic;">светлое = движется согласованно (форма); тёмное = случайное мерцание.</div>
+            </div>
+          </div>
+          <div class="data-view" data-view="recall" hidden>
+            <div id="cam-recall" class="drive-canvas-box drive-recall"><span class="muted">пока пусто</span></div>
+            <div id="cam-recall-meta" style="margin-top:7px;"><span class="muted">субстрат запомнит, что увидит</span></div>
+            <label class="drive-chk" style="margin-top:9px;" title="строить волновой образ recall (дорого — снижает fps)"><input type="checkbox" id="sim-recall"> строить образ (дорого)</label>
+          </div>
+          <div class="data-view" data-view="hier" hidden>
+            <div id="cam-hierarchy" style="font-size:13px;color:#d8d8dc;line-height:1.55;min-height:60px;">наведи на движущийся объект — субстрат отделит его и разложит на части</div>
+          </div>
+        </div>
+
+        <!-- ═══ досягание — воксельное поле от стерео-глубины: клик по кадру = точка
+             досягания, эйконал отвечает «пролезет ли рука». Хост: process/voxel_field.VoxelRun
+             (/api/voxel/*), логика: static/voxel.js. ⚠ стерео-камера эксклюзивна —
+             «включить камеру» в вождении и этот глаз не параллелятся. ═══ -->
+        <div class="act-panel" data-act="reach" id="vox-panel" hidden>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px;">
+            <button type="button" id="vox-toggle" class="drive-btn primary">включить глаз</button>
+            <button type="button" id="vox-calib" class="drive-btn" title="шахматная доска 9×6: ~20 поз, двигай её между щелчками (~минута); годный фит сам ляжет в process/stereo_calib.npz — кривой не тронет рабочий">📐 перекалибровать</button>
+            <span id="vox-status" class="muted" style="font-size:12px;"></span>
+          </div>
+          <div id="vox-scene" class="muted" style="font-size:12px;margin:-2px 0 8px;font-style:italic;"></div>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-start;">
+            <div>
+              <div class="drive-label">глаз — кликни цель</div>
+              <img id="vox-frame" alt="" style="width:340px;border-radius:8px;cursor:crosshair;display:block;background:#0c0d10;">
+            </div>
+            <div>
+              <div class="drive-label">глубина <span class="muted">крути фокус до min шума</span></div>
+              <img id="vox-depth" alt="" style="width:340px;border-radius:8px;display:block;background:#0c0d10;">
+              <div id="vox-focus" class="muted" style="font-size:12px;margin-top:4px;"></div>
+            </div>
+            <div>
+              <div class="drive-label">поле сверху</div>
+              <img id="vox-field" alt="" style="width:170px;border-radius:8px;display:block;background:#0c0d10;">
+              <div id="vox-reach" style="font-size:12px;margin-top:4px;max-width:170px;line-height:1.5;"></div>
+            </div>
+          </div>
+          <pre id="vox-calib-log" class="muted" style="font-size:11px;white-space:pre-wrap;margin:6px 0 0;display:none;"></pre>
+        </div>
+
+        <!-- ═══ радио — живой звук в ухо (чистый цифровой поток, не через микрофон). Загрузи
+             файлы, включи один сейчас, или отметь «станцию» ⭐ — субстрат сам включит её, когда
+             заскучает один. Хост: /api/sensor/radio* (api/routes/sensors.py), логика: static/radio.js. ═══ -->
+        <div class="act-panel" data-act="radio" id="radio-panel" hidden>
+          <div class="muted" style="font-size:12px;margin-bottom:8px;">чистый цифровой звук прямо в ухо — и субстрат может включить его <b>сам</b>, когда один (отметь станцию ⭐)</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:9px;">
+            <button type="button" id="radio-add" class="drive-btn primary">＋ добавить файл</button>
+            <button type="button" id="radio-stop" class="drive-btn">■ стоп</button>
+            <span id="radio-status" class="muted" style="font-size:12px;"></span>
+            <input id="radio-file-input" type="file" accept="audio/*" hidden>
+          </div>
+          <div id="radio-list" style="display:flex;flex-direction:column;gap:5px;"></div>
+          <div class="muted" style="font-size:11px;margin-top:8px;font-style:italic;">WAV играет сразу; mp3/flac/ogg — если стоит soundfile. Файлы лежат в <code>radio/</code> — можно кидать туда и руками.</div>
+        </div>
       </div>
     </section>
 
@@ -1478,6 +1634,11 @@
               <span>Режим обучения</span>
             </label>
             <p class="muted" style="font-size:12px;margin:4px 0 0">когда включено — baddle принимает незнакомое как обучаемое: новый домен / лексику вовлекает глубоко (вникает, связывает, запоминает) сразу, не дожидаясь привыкания к форме. Выключено (по умолчанию) — незнакомая форма сперва отсеивается как шум и прогревается постепенно. Включай, когда сознательно учишь baddle новому.</p>
+            <label style="display:flex;align-items:center;gap:8px;margin-top:12px">
+              <input id="cfg-use-ventral" type="checkbox" style="margin:0">
+              <span>Детальное узнавание (DINOv2)</span>
+            </label>
+            <p class="muted" style="font-size:12px;margin:4px 0 0">по умолчанию выключено — зрение целиком волновое: «кто это» держит трекинг (непрерывность вида), грубый класс — волна. Включи для тонкой КАТЕГОРИИ на статике (рыжая кошка ≠ красный клубок, где грубой сетчатки мало) — ценой внешнего энкодера DINOv2 ~58мс/кадр (для живого видео медленно). Узнавание остаётся волновым; DINOv2 — лишь эмбеддер-учитель, как nomic для текста.</p>
             <label style="display:flex;align-items:center;gap:8px;margin-top:12px">Ассоциативность
               <input id="cfg-associativity" type="range" min="0" max="1" step="0.05" value="0.5" style="flex:1">
               <span id="cfg-associativity-val" class="muted">0.5</span>
@@ -1536,6 +1697,9 @@
 <script src="/static/goals-modes.js"></script>
 <script src="/static/settings.js"></script>
 <script src="/static/wave-search.js"></script>
+<script src="/static/sim_drive.js"></script>
+<script src="/static/voxel.js"></script>
+<script src="/static/radio.js"></script>
 <script src="/static/interaction.js"></script>
 <script src="/static/thread.js"></script>
 <script src="/static/phase-sensors.js"></script>

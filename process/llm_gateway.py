@@ -1303,11 +1303,54 @@ class LLMGateway:
             except Exception:
                 identity_anchor = ""
 
+        # PERCEPTION — «что я сейчас вижу»: the substrate's live visual state surfaced to the reply, so
+        # it can SPEAK about what it sees exactly as it speaks from felt/memory. EVERY figure-ground object
+        # with its spoken facets («слева — серый гладкий; справа — коричневый пушистый») ⊕ the «X справа от
+        # Y» layout. EPHEMERAL — empty when no fresh frame / nothing recognised (not a stale claim). Read-
+        # only: the facets/spatial are already computed by vision; this is the missing carry into language.
+        vision_context = ""
+        try:
+            _vs = getattr(runtime, "_video_stream", None) if runtime is not None else None
+            if _vs is not None:
+                _items = []
+                for _o in _vs.describe_scene():                   # every object: {что, цвет, поверхность, pos}
+                    _props = ", ".join(str(_o[_k]) for _k in ("что", "цвет", "поверхность") if _k in _o)
+                    if not _props:
+                        continue
+                    _px = (_o.get("pos") or [0.5])[0]
+                    _where = "слева" if _px < 0.4 else "справа" if _px > 0.6 else "по центру"
+                    _items.append(f"{_where} — {_props}")
+                _sp = getattr(runtime, "_spatial", None)
+                _rels = []
+                if _sp is not None:
+                    _pl = _sp.places()
+                    for _i, _a in enumerate(_pl):
+                        for _b in _pl[_i + 1:]:
+                            _r = _sp.relation(_a, _b)
+                            if _r and (_r["horiz"] != "—" or _r["vert"] != "—" or _r["depth"] != "—"):
+                                _axis = _r["horiz"] if _r["horiz"] != "—" else _r["vert"] if _r["vert"] != "—" else _r["depth"]
+                                _rels.append(f"{_b} {_axis} от {_a}")
+                _seen = "; ".join(_items + _rels[:3])
+                if _seen:
+                    vision_context = f"\n[вижу сейчас: {_seen}]" if lang == "ru" else f"\n[seeing now: {_seen}]"
+            # THE VOLUME SPEAKS — the voxel organ's live geometry, no names (the named facets
+            # above sit beside it; S2 glues «слева серый гладкий» to «слева масса в 0.9 м»
+            # itself — no object↔voxel machinery). Occlusion is the grid's own state, so «за
+            # ней не видно до…» answers «что за чем стоит» honestly. Ephemeral like the rest:
+            # only while the stereo eye actually runs.
+            _vr = getattr(runtime, "_voxel_run", None) if runtime is not None else None
+            if _vr is not None and _vr.running and _vr.vf is not None and _vr.frames > 3:
+                _vol = _vr.vf.describe()
+                if _vol:
+                    vision_context += (f"\n[объём (стерео-глаз): {_vol}]" if lang == "ru"
+                                       else f"\n[volume (stereo eye): {_vol}]")
+        except Exception:
+            vision_context = ""
         if suppress_state_prefix:
             base = system_prompt_base or ""
             system = f"{directive}{base}".strip()
         else:
-            blocks = f"{self_context}{felt_cue}{wave_context}{causal_context}{rag_context}{process_context}{form_context}{stranger_context}"
+            blocks = f"{self_context}{felt_cue}{vision_context}{wave_context}{causal_context}{rag_context}{process_context}{form_context}{stranger_context}"
             # ONE service note covers every bracketed block — the per-block
             # «не пиши эту строку» tails were saying it six times. The marker
             # legend rides here too, DYNAMIC over ALL blocks (wave/state/RAG

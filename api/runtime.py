@@ -190,6 +190,11 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         self._last_audio_ts: float = -float("inf")
         self._audio_active_window_s: float = 1.0
         self._rr_active_window_s: float = 2.0  # HRV slower than audio/typing
+        # Radio — a live sound SOURCE the substrate can feed itself when bored + alone (the
+        # autonomous «хочу послушать», sibling of the ride). None = no station configured, so the
+        # self-goal stays dormant until a source is set (via /api/sensor/radio or rt.radio_station).
+        self.radio_station: "str | None" = None
+        self._radio_feed = None
         # Prospective outcome RPE — substrate predicts outcomes based on
         # action_log entries с similar phase signature. When aggregate
         # prospective_rpe drops below substrate's rolling expectation
@@ -245,6 +250,11 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         # form-warmup. User-driven (not input-arousal), so noise can't self-open it — the
         # user owns what they feed while studying. See _form_learnability.
         self.learning_mode: bool = False
+        # DINOv2 ventral toggle (UI «детальное узнавание», persisted): OFF by default — vision stays
+        # purely WAVE (identity = wave tracking, coarse class = Gabor⊕colour). ON adds the DINOv2
+        # ventral feature for FINE category (cat≠yarn) at ~58ms/frame — too slow for the live stream,
+        # so it's opt-in. Honest future role: TEACHER of a wave ventral hierarchy, then it too retires.
+        self.use_ventral: bool = False
         # Associativity (latent-inhibition / openness trait) ∈ [0,1] — how easily
         # a memory INTRUDES at rest: maps to the spontaneous-recall salience gate
         # (z). 0.5 = the canonical 2σ outlier; →1 dreamy (low threshold, memories
@@ -524,6 +534,14 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         self._cortical_channels: _np_init.ndarray = _np_init.zeros(
             self.substrate.cortical_resonator.n_channels,
         )
+        # r of the θ⊕r cortical input — per-channel drive strength (the Gabor/chroma envelope).
+        # ONES = a pure phase channel (body / time / text is always «on»); vision & chroma
+        # overwrite their slot each frame with |c|/max, so a near-dead orientation stops pushing
+        # the field with its noise-phase (see CorticalResonator.step channel_gain). Persistent
+        # alongside _cortical_channels — a slot's r survives ticks it isn't refreshed, like its θ.
+        self._cortical_gain: _np_init.ndarray = _np_init.ones(
+            self.substrate.cortical_resonator.n_channels,
+        )
         # Phonemic input — text and audio share ONE function into the cortical
         # input. Text → IPA → pseudo-audio → cochlear → 21-d phases; microphone
         # waveform → SAME cochlear → 21-d phases. Substrate doesn't distinguish
@@ -539,12 +557,14 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         from adapters.phase_text import PhaseTextAdapter, TEXT_PHASE_DIM
         from adapters.phase_visual import RetinalPhaseAdapter, VISUAL_DIM
         from adapters.phase_chromatic import ChromaticPhaseAdapter, CHROMATIC_DIM
+        from adapters.phase_motor import MotorPhaseAdapter, MOTOR_DIM
         self._cortical_text_adapter = PhoneticTextAdapter(n_channels=PHONEMIC_DIM)   # FORM «как звучит»
         self._cortical_semantic_adapter = PhaseTextAdapter(                          # MEANING «что значит»
             n_phases=TEXT_PHASE_DIM, projection_seed=42)
         self._cortical_audio_adapter = CochlearPhaseAdapter(n_channels=PHONEMIC_DIM)
         self._cortical_visual_adapter = RetinalPhaseAdapter()                        # VISION magno (Gabor edges)
         self._cortical_chromatic_adapter = ChromaticPhaseAdapter()                   # VISION parvo (colour)
+        self._cortical_motor_adapter = MotorPhaseAdapter()                           # MOTOR — the substrate's own acts
         # Slot allocation — multi-modal input (each modality on its own slot; form + meaning ride
         # TOGETHER for text, todo-32; vision is one more modality, same binding cortex):
         # [0, 21)     phonemic — text-as-audio + microphone (cochlear FORM / timbre, «как звучит»)
@@ -564,6 +584,8 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         self.CORTICAL_RAG_SLOTS = (_sem_end + 3, _rag_end)
         self.CORTICAL_VISUAL_SLOTS = (_rag_end, _vis_end)
         self.CORTICAL_CHROMATIC_SLOTS = (_vis_end, _vis_end + CHROMATIC_DIM)
+        _chr_end = _vis_end + CHROMATIC_DIM
+        self.CORTICAL_MOTOR_SLOTS = (_chr_end, _chr_end + MOTOR_DIM)                  # the substrate's OWN command, in the field
         # Sound memory — the substrate hears, remembers, recognises a sound. One
         # flow, one place (process/sound_memory); feed_audio / recall_audio delegate.
         from process.sound_memory import SoundMemory
@@ -806,8 +828,11 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             return
         try:
             probe = self._current_phase_signature()
+            # exclude "drive": motor entries key on PERCEPTION (gaze⊕speed…), same 5-d shape as the felt
+            # signature this probe carries — without the kind filter they matched by shape and a random
+            # steering outcome could fire (or mask) the prospective brake (audit 2026-07-02).
             hits = self.action_log.query_similar(
-                probe, k=10, metric="circular",
+                probe, k=10, metric="circular", exclude_action="drive",
             )
         except Exception:
             return
@@ -1188,7 +1213,7 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                     self._cortical_channels[_bs:_bs + _n_body] = (
                         _body[:_n_body] % (2 * _np_ck.pi)
                     )
-                self.substrate.cortical_resonator.step(self._cortical_channels)
+                self.substrate.cortical_resonator.step(self._cortical_channels, self._cortical_gain)
             except Exception:
                 pass  # don't break tick chain — resonator failure isolated
             # Live typing pre-tunes the felt cone (cortical → substrate tone).
@@ -1300,6 +1325,12 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                     rc = (evt.context or {}).get("recalled_context", {})
                     recalled_text = str(rc.get("text", ""))[:200]
                     recalled_source = str(rc.get("source", ""))
+                    if recalled_source == "visual":
+                        continue     # a DRIVING phase-match, not a cognitive recall — don't
+                        #              broadcast it: it floods the events channel (the UI
+                        #              re-fetches the thinking-stream per wave_event) + the
+                        #              journal + S1. Same exclude-visual rule felt-time uses
+                        #              (cbd3eee); recall from driving is sensory noise, not thought.
                 self._emit_event("wave_event", {
                     "event_kind": evt.kind,
                     "coherence": float(evt.coherence),
@@ -1710,7 +1741,8 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             _vs = getattr(self, "_video_stream", None)
             if _vs is not None:
                 import re as _re
-                _nm = _re.match(r"^\s*это\s+(.+)$", text.strip(), _re.IGNORECASE)
+                _t = text.strip()
+                _nm = _re.match(r"^\s*это\s+(.+)$", _t, _re.IGNORECASE)
                 if _nm:
                     _word = _nm.group(1).strip(" .!?\"'»«")[:40]
                     if _word:
@@ -1718,6 +1750,17 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                             _vs.name_object(_word)
                         except Exception:
                             pass
+                # PROPERTY grounding — «цвет серый» / «поверхность пушистая» teach ONE facet by name
+                # (one word ↔ one facet keeps the property belief separable), the show-and-tell «какое оно».
+                _cm = _re.match(r"^\s*цвет[а-я]*\s+(.+)$", _t, _re.IGNORECASE)
+                _tm = _re.match(r"^\s*(?:поверхност[а-я]*|текстур[а-я]*|на ощупь)\s+(.+)$", _t, _re.IGNORECASE)
+                try:
+                    if _cm:
+                        _vs.learn_object_properties(colour=_cm.group(1).strip(" .!?\"'»«")[:40])
+                    elif _tm:
+                        _vs.learn_object_properties(texture=_tm.group(1).strip(" .!?\"'»«")[:40])
+                except Exception:
+                    pass
             # User push = a force: surprise vs expectation rattles the chemistry
             # (perturb_chem ∝ surprise), then it resettles by its own dynamics.
             self._absorb_input_surprise(text)
@@ -2049,14 +2092,14 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                 return None
             hits = log.query_similar(
                 self._current_phase_signature(), k=5, exclude_recent=1,
-                metric="proximity")
+                metric="proximity", exclude_action="drive")   # drive keys on perception, not felt — same shape, other space
             rpes = [float(e.outcome_rpe) for (_i, _s, e) in hits
                     if e.outcome_rpe is not None]
             return sum(rpes) / len(rpes) if rpes else None
         except Exception:
             return None
 
-    def _record_action(self, action: str, subject: str = "") -> "ActionLogEntry | None":
+    def _record_action(self, action: str, subject: str = "", command: "list[float] | None" = None, signature=None, store: bool = True) -> "ActionLogEntry | None":
         """Log one significant-tick action к the episodic ActionLog, returning
         the entry so a later outcome can be backfilled onto it (the agency
         loop — `_apply_dialog_feedback` stamps `outcome_rpe` when the reply
@@ -2076,11 +2119,13 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                 tick=self.loop.tick_count,
                 ts=self.loop.ts,
                 action=action,
-                phase_signature=self._current_phase_signature(),
+                phase_signature=self._current_phase_signature() if signature is None else signature,
                 sync_regime=self._current_sync_regime(),
                 pattern_health=self._current_pattern_health(),
                 wall_ts=_time.time(),  # calendar stamp → «что ты делал вчера / по утрам»
                 subject=subject,
+                command=command,       # the motor DOF values (steer, …) → policy recall
+                store=store,           # selective encoding — a redundant cruise tick is felt, not stored
             )
         except Exception:
             return None

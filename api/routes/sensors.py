@@ -414,8 +414,419 @@ def api_sensor_video():
         return jsonify({"ok": False, "error": "image must be HxW or HxWx3"}), 400
     rt = get_runtime()
     focus = data.get("focus")          # [x, y] norm — a click promoting an object to focus, or null/absent
-    result = rt.feed_video_frame(img, focus=focus)
+    # optional RIGHT-eye frame → stereo depth (same body shape, *_right keys); absent → mono, unchanged
+    img_right = data.get("image_right")
+    if img_right is None:
+        rpx, rw, rh = data.get("pixels_right"), data.get("width"), data.get("height")
+        rch = int(data.get("channels", 3))
+        if rpx is not None and rw and rh:
+            try:
+                rshape = (int(rh), int(rw), rch) if rch > 1 else (int(rh), int(rw))
+                img_right = _np.asarray(rpx, dtype=float).reshape(rshape)
+            except Exception:
+                img_right = None
+    if img_right is not None:
+        try:
+            img_right = _np.asarray(img_right, dtype=float)
+        except Exception:
+            img_right = None
+    result = rt.feed_video_frame(img, focus=focus, frame_right=img_right, crashed=bool(data.get("crashed", False)),
+                                 crash_speed=float(data.get("crash_speed", 0.0) or 0.0),
+                                 crash_kinds=int(data.get("crash_kinds", 0) or 0),   # bitmask: 1 off-road · 2 red · 4 oncoming
+                                 skip_recall=bool(data.get("skip_recall", False)),
+                                 dt=float(data.get("dt", 0.18) or 0.18))   # real seconds since the previous frame
+
     return jsonify({"ok": True, **result})
+
+
+def _radio_dir():
+    """The library folder for uploaded stations — project-root `radio/`, created on demand. The
+    substrate's autonomous station points here too; drop files in by hand or upload from the UI."""
+    from pathlib import Path
+    d = Path(__file__).resolve().parents[2] / "radio"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _radio_files():
+    return sorted(p.name for p in _radio_dir().iterdir()
+                  if p.is_file() and p.suffix.lower() in (".wav", ".mp3", ".flac", ".ogg", ".m4a"))
+
+
+def _radio_state(rt):
+    feed = getattr(rt, "_radio_feed", None)
+    running = feed is not None and feed.running
+    from pathlib import Path
+    station = getattr(rt, "radio_station", None)
+    return {
+        "files": _radio_files(),
+        "running": bool(running),
+        "playing": (feed.label if running else None),
+        "station": (Path(station).name if station else None),   # the autonomous «хочу послушать» station
+    }
+
+
+@bp.route("/api/sensor/radio", methods=["GET", "POST"])
+def api_sensor_radio():
+    """Radio — a LIVE sound source into the ear, real-time paced (the substrate hears a clean digital
+    stream without a human playing it aloud, and can tune in ITSELF when bored + alone).
+      GET  → {files, running, playing, station} — the library + what's on now.
+      POST {"action": "play", "name": <file>}    — play a library file NOW.
+           {"action": "stop"}                     — silence the radio.
+           {"action": "station", "name": <file>}  — set the autonomous station (empty name → clear it,
+                                                     the «хочу послушать» self-goal goes dormant).
+    Perception is the existing sound_memory organ (segment → remember → recognise → Pavlovian felt)."""
+    rt = get_runtime()
+    if request.method == "GET":
+        return jsonify({"ok": True, **_radio_state(rt)})
+    data = request.get_json(silent=True) or {}
+    action = str(data.get("action") or "").lower()
+    if action == "stop":
+        rt.stop_radio()
+        return jsonify({"ok": True, **_radio_state(rt)})
+    if action == "station":
+        name = str(data.get("name") or "").strip()
+        rt.radio_station = str(_radio_dir() / name) if name else None
+        return jsonify({"ok": True, **_radio_state(rt)})
+    if action == "play":
+        name = str(data.get("name") or "").strip()
+        if not name or name not in _radio_files():
+            return jsonify({"ok": False, "error": "unknown file"}), 400
+        feed = rt.tune_radio(str(_radio_dir() / name), loop=bool(data.get("loop", True)))
+        if feed is None:
+            return jsonify({"ok": False, "error": getattr(rt, "_radio_error", "could not tune")}), 400
+        feed.label = name                             # so «playing» reads the file, not the default
+        return jsonify({"ok": True, **_radio_state(rt)})
+    return jsonify({"ok": False, "error": "action must be play / stop / station"}), 400
+
+
+@bp.route("/api/sensor/radio/upload", methods=["POST"])
+def api_sensor_radio_upload():
+    """Add a file to the radio library (multipart form field `file`). WAV plays out of the box;
+    mp3/flac/ogg/m4a need `soundfile` (libsndfile) installed. Returns the refreshed library."""
+    f = request.files.get("file")
+    if f is None or not f.filename:
+        return jsonify({"ok": False, "error": "no file"}), 400
+    from werkzeug.utils import secure_filename
+    name = secure_filename(f.filename)
+    if not name:
+        return jsonify({"ok": False, "error": "bad filename"}), 400
+    from pathlib import Path
+    if Path(name).suffix.lower() not in (".wav", ".mp3", ".flac", ".ogg", ".m4a"):
+        return jsonify({"ok": False, "error": "audio files only (wav/mp3/flac/ogg/m4a)"}), 400
+    try:
+        f.save(str(_radio_dir() / name))
+    except Exception as e:
+        return jsonify({"ok": False, "error": f"{type(e).__name__}: {e}"}), 400
+    return jsonify({"ok": True, "name": name, **_radio_state(get_runtime())})
+
+
+@bp.route("/api/vision/teach", methods=["POST"])
+def api_vision_teach():
+    """Teach the FOVEAL object its name and properties by click-and-describe — the UI click focuses the
+    object (POST /api/sensor/video with `focus`), then this grounds the words to their facets: category→
+    fuse, colour→opponent, surface→texture (each the same VisionConcepts.learn, a teacher that decays).
+    Body: {category?, colour?, texture?} (any subset). Returns what actually grounded + the fresh describe."""
+    data = request.get_json(silent=True) or {}
+    rt = get_runtime()
+    vs = getattr(rt, "_video_stream", None)
+    if vs is None:
+        return jsonify({"ok": False, "error": "no live vision stream — start the camera first"}), 400
+    try:
+        got = vs.learn_object_properties(category=data.get("category"),
+                                         colour=data.get("colour"), texture=data.get("texture"))
+        return jsonify({"ok": True, "learned": got, "describe": vs.describe_object()})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@bp.route("/api/vision/teach_reading", methods=["POST"])
+def api_vision_teach_reading():
+    """Teach the reading eye a named line («это SUP») — grounds the CURRENT scan's fixations to the letters
+    of `text` (the teacher that decays). Body: {text}. Returns glyphs fed + the freshly-read line."""
+    data = request.get_json(silent=True) or {}
+    rt = get_runtime()
+    vs = getattr(rt, "_video_stream", None)
+    if vs is None:
+        return jsonify({"ok": False, "error": "no live vision stream — start the camera / video first"}), 400
+    try:
+        fed = vs.teach_reading(str(data.get("text", "")))
+        return jsonify({"ok": True, "fed": fed, "line": vs.read_line(),
+                        "teacher_w": round(float(getattr(vs, "_read_teacher_w", 1.0)), 2)})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@bp.route("/api/vision/learn_alphabet", methods=["POST"])
+def api_vision_learn_alphabet():
+    """Learn to read — the whole glyph set at once, as a child learns from flashcards. UPPERCASE from the
+    real scanned deck (media/abc, split from abc.pdf), DIGITS from media/nums (nums.pdf), and LOWERCASE
+    RENDERED from a font: scale-invariance already carries most case pairs across (probe 07-13: 26/33 read
+    across case «for free» — the fovea's own auto-zoom), so lowercase is taught only to cover the genuinely
+    different glyph forms (а/р/… differ, not just size). Static reading, no movement. 404 if abc is absent."""
+    import glob as _glob
+    import os as _os
+    import numpy as _np
+    from PIL import Image as _PImg, ImageDraw as _Draw, ImageFont as _Font
+    rt = get_runtime()
+    vs = getattr(rt, "_video_stream", None)
+    if vs is None:
+        from process.video import VideoStream
+        vs = rt._video_stream = VideoStream(rt)
+    root = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
+    abc = sorted(_glob.glob(_os.path.join(root, "media", "abc", "p*.png")))
+    nums = sorted(_glob.glob(_os.path.join(root, "media", "nums", "p*.png")))
+    upper = list("АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ")
+    lower = list("абвгдеёжзийклмнопрстуфхцчшщъыьэюя")
+    digits = list("1234567890")
+    if len(abc) != len(upper):
+        return jsonify({"ok": False, "error": f"нет колоды media/abc ({len(abc)}/{len(upper)} карт)"}), 404
+
+    def _pack(img, W=256, H=144):                         # a glyph centred on a light page, reading size
+        img = _np.asarray(img, float)
+        gh = int(H * 0.62); gw = max(1, int(img.shape[1] * gh / img.shape[0]))
+        g = _np.asarray(_PImg.fromarray(img.astype("uint8")).resize((gw, gh)), float)
+        c = _np.full((H, W), 245.0); y0 = (H - gh) // 2; x0 = (W - gw) // 2
+        c[y0:y0 + gh, x0:x0 + gw] = g
+        return _np.stack([c] * 3, -1)
+
+    def _card(path):
+        return _pack(_PImg.open(path).convert("L"))
+
+    def _render(ch):                                      # lowercase from a font (fallback: skip if none)
+        try:
+            fnt = None
+            for nm in ("arial.ttf", "DejaVuSans.ttf"):
+                try:
+                    fnt = _Font.truetype(nm, 120); break
+                except Exception:
+                    continue
+            if fnt is None:
+                return None
+            im = _PImg.new("L", (200, 200), 255); d = _Draw.Draw(im)
+            b = d.textbbox((0, 0), ch, font=fnt)
+            d.text(((200 - b[2] - b[0]) / 2, (200 - b[3] - b[1]) / 2), ch, fill=0, font=fnt)
+            a = _np.asarray(im, float); ys, xs = _np.where(a < 128)
+            return _pack(a[ys.min() - 4:ys.max() + 4, xs.min() - 4:xs.max() + 4])
+        except Exception:
+            return None
+    try:
+        deck = [(upper[i], _card(f)) for i, f in enumerate(abc)]
+        if len(nums) == len(digits):
+            deck += [(digits[i], _card(f)) for i, f in enumerate(nums)]
+        low_rendered = 0
+        for ch in lower:
+            fr = _render(ch)
+            if fr is not None:
+                deck.append((ch, fr)); low_rendered += 1
+        learned = vs.learn_cards(deck, passes=4)         # 4 interleaved passes — belief replant grows with
+        #                                                  the deck, so keep it modest (a one-time ~45s action)
+        return jsonify({"ok": True, "learned": learned,
+                        "upper": len(abc), "digits": len(nums) if len(nums) == len(digits) else 0,
+                        "lower": low_rendered,
+                        "teacher_w": round(float(getattr(vs, "_read_teacher_w", 1.0)), 2)})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@bp.route("/api/vision/read_aloud", methods=["POST"])
+def api_vision_read_aloud():
+    """The eye READS ALOUD what it recognised — the cleaned line → the substrate's OWN formant voice
+    (espeak G2P → ipa_to_audio formants, prosody from state), NOT Piper: reading is heard in the same
+    robot-cousin voice the cochlea hears, sight closing to speech. Returns audio/wav, or 400 if nothing
+    is read yet. Body: {text?} — override the read line (else the current scan's recognised text)."""
+    import io as _io
+    import numpy as _np
+    from scipy.io import wavfile as _wavfile
+    from core.phoneme_synthesizer import text_to_audio, SR, VOICE_BRIGHT
+    from core.projections import substrate_voice_params
+    rt = get_runtime()
+    vs = getattr(rt, "_video_stream", None)
+    data = request.get_json(silent=True) or {}
+    text = str(data.get("text") or (vs.read_aloud_text() if vs is not None else "")).strip()
+    if not text:
+        return jsonify({"ok": False, "error": "nothing read yet — nothing to sound"}), 400
+    try:
+        vp = substrate_voice_params(rt.loop.state)
+    except Exception:
+        vp = {}
+    try:
+        wave = text_to_audio(text, f0=float(vp.get("f0", 120.0)), rate=float(vp.get("rate", 1.0)), bright=VOICE_BRIGHT)
+    except Exception as e:
+        return jsonify({"ok": False, "error": f"synthesis failed: {e}"}), 500
+    wave = _np.asarray(wave)
+    if wave.size == 0:
+        return jsonify({"ok": False, "error": "empty waveform"}), 500
+    try:
+        rt._mark_speaking(wave.size / float(SR))         # gate the mic during playback (echo guard)
+    except Exception:
+        pass
+    peak = float(_np.max(_np.abs(wave))) or 1.0
+    buf = _io.BytesIO()
+    _wavfile.write(buf, SR, (wave / peak * 0.85 * 32767).astype(_np.int16))
+    buf.seek(0)
+    resp = Response(buf.read(), mimetype="audio/wav")
+    resp.headers["X-Baddle-Read"] = text
+    return resp
+
+
+# ── Server-side drive. realtime=true (default) → FreeRun: the world in its OWN process (30fps
+# shared-memory ring, ZOH motor), the substrate samples at its own cadence — viewer FPS and decision
+# rate decoupled. realtime=false → DriveRun: lockstep fast-forward прожитый опыт (fills action_log
+# faster than real time — the forward brake's food) + every seeded/deterministic probe.
+@bp.route("/api/sim/drive/start", methods=["POST"])
+def api_sim_drive_start():
+    """Start the drive session. Body (all optional): {realtime: bool=true, duration_s: float,
+    seed: int, frame_dt: float=0.18, thin_dt: float=0.06, track: [curv…] (drawn track), lights:
+    [{frac,color}…], city: bool, eyes: bool=false, fps: float=30 (free-run world), restart: bool}.
+    Depth source: the world's own geometry on every frame (default), or eyes=true — «с двух глаз»:
+    the textured pair → block-matching earns the depth, the real stereo-camera chain. One session
+    at a time; restart=true replaces a running one. NOTE: stop the browser's own video stream
+    first — both feed the SAME VideoStream."""
+    data = request.get_json(silent=True) or {}
+    rt = get_runtime()
+    existing = getattr(rt, "_drive_run", None)
+    if existing is not None and existing.running:
+        if not data.get("restart"):
+            return jsonify({"ok": True, "already_running": True})
+        existing.stop()
+    _thin = data.get("thin_dt", 0.06)          # fast-thin steering cadence; 0/null → single-cadence
+    _eng = data.get("engine")
+    world_kw = {"track": data.get("track"), "lights": data.get("lights"),
+                "seed": data.get("seed"), "city": bool(data.get("city", False)),
+                "engine": _eng,                 # "carla10" (UE5) / "carla" (UE4) за тем же кольцом
+                # spawn omitted → the host's CURRICULUM pick: the longest pre-junction runway
+                # by the map's own waypoint walk (point 0 was a pedestrian courtyard)
+                "spawn": data.get("spawn"),
+                "carla_port": data.get("carla_port")}
+    if bool(data.get("realtime", True)):
+        from process.drive_runner import FreeRun
+        run = FreeRun(
+            rt,
+            frame_dt=float(data.get("frame_dt", 0.18) or 0.18),
+            thin_dt=float(_thin or 0.06),
+            duration_s=data.get("duration_s"),
+            eyes=bool(data.get("eyes", False)),
+            # the CARLA world is CPU-bound in sync mode (tick + sensor encode) and the UE5
+            # viewport adds its own load when the window is open — 20fps is the probed-solid
+            # pace (the default 30 crawled to 7 world-fps with the window up, 2026-07-09)
+            world_kw=world_kw, fps=float(data.get("fps") or
+                                         (20.0 if _eng in ("carla", "carla10") else 30.0)),
+            # the retina stays 256×144 (field/depth statistics are resolution-free); the CARLA
+            # viewer frame rides the engine's GPU — crisper for free
+            render_scale=(3 if world_kw.get("engine") in ("carla", "carla10") else 2))
+    else:
+        from process.drive_runner import DriveRun
+        from process.drive_world import DriveWorld
+        world = DriveWorld(
+            w=256, h=144,
+            track_curv=world_kw["track"], lights=world_kw["lights"],
+            seed=world_kw["seed"], city=world_kw["city"])
+        run = DriveRun(
+            rt, world,
+            frame_dt=float(data.get("frame_dt", 0.18) or 0.18),
+            duration_s=data.get("duration_s"),
+            thin_dt=(float(_thin) if _thin else None),
+            eyes=bool(data.get("eyes", False)))
+    rt._drive_run = run
+    vs = getattr(rt, "_video_stream", None)
+    if vs is not None:
+        vs._voxel_drive = None        # a fresh world = a fresh held volume (units/scene change)
+    run.start()
+    return jsonify({"ok": True, "mode": ("free_run" if bool(data.get("realtime", True)) else "lockstep"),
+                    "eyes": run.eyes, "duration_s": run.duration_s})
+
+
+@bp.route("/api/sim/drive/stop", methods=["POST"])
+def api_sim_drive_stop():
+    """Stop the drive loop; returns the final state (telemetry survives until the next start)."""
+    rt = get_runtime()
+    run = getattr(rt, "_drive_run", None)
+    if run is None:
+        return jsonify({"ok": True, "was_running": False})
+    was = run.running
+    run.stop()
+    return jsonify({"ok": True, "was_running": was, **run.state(with_pov=False)})
+
+
+@bp.route("/api/sim/drive/frame.jpg")
+def api_sim_drive_frame():
+    """The latest POV as a single JPEG (waves + fovea baked in). The UI chains these via <img>.onload
+    for a smooth stream WITHOUT holding a worker thread — a long-lived MJPEG stream starves the Flask
+    dev server (SSE + pollers already use threads), so short one-shot requests are the right shape.
+    FreeRun: the HOST paints and encodes at the world's ~30fps — ready bytes straight from the shm
+    ring, zero PIL under the server's GIL. DriveRun (lockstep): the sidecar thread as before."""
+    import time as _time
+    rt = get_runtime()
+    run = getattr(rt, "_drive_run", None)
+    if run is None:
+        return Response(b"", status=404)
+    ring = getattr(run, "ring", None)
+    if ring is not None:                                   # FreeRun — the host is the painter
+        ring.set_view_wanted()
+        jpg = ring.read_jpeg()
+        if jpg is None:
+            return Response(b"", status=404)               # first frames still cooking — JS retries
+        return Response(jpg, mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
+    run._jpeg_wanted = _time.time()                       # ask the loop to keep pre-encoding (throttled there)
+    jpg = run._last_jpeg                                   # ready bytes only — NO encode in the request path
+    if jpg is None:                                        # (a thick vision tick would block it, starving the
+        jpg = run.jpeg_frame()                            # drive); encode once here only until the loop primes it
+    if jpg is None:
+        return Response(b"", status=404)
+    return Response(jpg, mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@bp.route("/api/sim/drive/field.jpg")
+def api_sim_drive_field():
+    """The affordance field as an ISOMETRIC map — the substrate's spatial understanding drawn as a
+    tilted field of tiles: the drivable corridor, oncoming movers with their raced futures, blocked
+    walls, fog (unknown), the arrival-time wave and the chosen descent. Rendered server-side from the
+    held field (`_last_field`, built by the parvo worker), time-gated so it never hammers the GIL the
+    drive threads share. Display-only — the substrate perceives the POV camera, not this readout."""
+    import io as _io
+    import time as _time
+    rt = get_runtime()
+    vs = getattr(rt, "_video_stream", None)
+    fld = getattr(vs, "_last_field", None) if vs is not None else None
+    if fld is None:
+        return Response(b"", status=404)
+    now = _time.time()
+    cache = getattr(rt, "_field_iso_cache", None)          # (ts, jpg) — cap re-render to ~5.5fps
+    if cache is not None and cache[1] is not None and (now - cache[0]) < 0.18:
+        return Response(cache[1], mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
+    from PIL import Image
+    from process.field_view import render_field_iso
+    arr = render_field_iso(fld)
+    if arr is None:
+        return Response(b"", status=404)
+    buf = _io.BytesIO()
+    Image.fromarray(arr).save(buf, "JPEG", quality=78)
+    jpg = buf.getvalue()
+    rt._field_iso_cache = (now, jpg)
+    return Response(jpg, mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@bp.route("/api/sim/drive/depth.jpg")
+def api_sim_drive_depth():
+    """The depth eye as the substrate carries it (nearness, warm=near) — the CARLA own-body
+    leak was caught with exactly this view; loop-side bytes, nothing encoded here."""
+    rt = get_runtime()
+    vs = getattr(rt, "_video_stream", None)
+    jpg = getattr(vs, "_depth_jpg", None) if vs is not None else None
+    if jpg is None:
+        return Response(b"", status=404)
+    return Response(jpg, mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@bp.route("/api/sim/drive/state")
+def api_sim_drive_state():
+    """Live readout the browser-viewer polls: POV png + fovea + motor + lap telemetry + wall_hz."""
+    rt = get_runtime()
+    run = getattr(rt, "_drive_run", None)
+    if run is None:
+        return jsonify({"ok": True, "running": False})
+    return jsonify({"ok": True, **run.state(with_pov=request.args.get("pov", "1") != "0")})
 
 
 @bp.route("/api/sensor/daydream")

@@ -50,12 +50,22 @@ class BeliefCore:
     def _project(self, embedding) -> np.ndarray:
         """Fixed random projection embedding → N phases ∈ [0,2π). Unit-norm input so R@e ~ N(0,1) and
         tanh spans the range (probe belief_core_probe: under-scaled input collapses all concepts to π).
-        R is seed-deterministic — survives a restart without being saved."""
-        e = np.asarray(embedding, dtype=float)
+        R is seed-deterministic — survives a restart without being saved.
+
+        float32 + a one-slot memo: with the ~12k-d foveal features the float64 matmul read ~25MB
+        per call (9ms on the profile) and the SAME vector projects twice per thick tick
+        (recognition → plant). Same seed stream, precision far under any attractor basin."""
+        e = np.asarray(embedding, dtype=np.float32)
         e = e / (np.linalg.norm(e) + 1e-9)
         if self._R is None or self._R.shape[1] != e.shape[0]:
-            self._R = np.random.default_rng(self._seed + 1).standard_normal((self.n, e.shape[0]))
-        return (np.tanh(self._R @ e) + 1.0) * np.pi
+            self._R = (np.random.default_rng(self._seed + 1)
+                       .standard_normal((self.n, e.shape[0])).astype(np.float32))
+        key = e.tobytes()
+        if getattr(self, "_proj_key", None) == key:
+            return self._proj_val.copy()
+        out = ((np.tanh(self._R @ e) + 1.0) * np.pi).astype(float)
+        self._proj_key, self._proj_val = key, out
+        return out.copy()
 
     def plant_belief(self, key: str, embedding) -> None:
         """Plant a concept (graph node) as an attractor, from its semantic embedding."""
@@ -70,11 +80,13 @@ class BeliefCore:
         return self.surprise(self._project(from_embedding), self._project(to_embedding))
 
     # ── planting (the graph teaches) ────────────────────────────────────────
-    def plant_node(self, key: str, phases: np.ndarray) -> None:
-        """Plant a concept as a fixed-point attractor (outer-product Hebb)."""
+    def plant_node(self, key: str, phases: np.ndarray, weight: float = 1.0) -> None:
+        """Plant a concept as a fixed-point attractor (outer-product Hebb). `weight` scales the
+        basin DEPTH — a strongly-held concept (weight→1) is a deep well, a weakly-held one
+        (weight→0) shallow, easy to displace. Default 1.0 (a fresh / resident concept)."""
         xi = np.asarray(phases, dtype=float)[: self.n] % TWO_PI
         z = np.exp(1j * xi)
-        self.W_sym += np.outer(z, z.conj()) / self.n
+        self.W_sym += weight * np.outer(z, z.conj()) / self.n
         np.fill_diagonal(self.W_sym, 0)
         self._nodes[key] = xi.copy()
 
@@ -87,20 +99,31 @@ class BeliefCore:
 
     # ── dynamics ────────────────────────────────────────────────────────────
     def _settle(self, theta: np.ndarray, steps: int, lam: float = 0.0,
-                backward: bool = False) -> np.ndarray:
+                backward: bool = False, amp: "np.ndarray | None" = None) -> np.ndarray:
         """Gradient descent on the phase-Hopfield energy; small step = settle, not overshoot.
         drive normalised by the planted-node count so the step stays scale-stable as the core grows.
         `backward=True` drives along the transposed causal edges (W_asym† = effect→cause) — the SAME
-        learned edge run in reverse, so we can ask «what CAUSED this» as well as «what FOLLOWS»."""
+        learned edge run in reverse, so we can ask «what CAUSED this» as well as «what FOLLOWS».
+
+        `amp` — optional per-oscillator forcing (superpose's 2nd return): the drive is scaled by
+        amp/max, so a FREED oscillator (destructive-interference node, amp≈0) is held loose while a
+        PINNED one settles — a held superposition keeps its «two meanings at once» structure instead
+        of collapsing to the deepest single well. None → ones (a single percept carries no interference
+        structure; recognition settles exactly as before)."""
         theta = np.asarray(theta, dtype=float).copy()
         scale = 1.0 / max(1, len(self._nodes))
         w_asym = self.W_asym.conj().T if backward else self.W_asym
+        if amp is None:
+            gate = 1.0
+        else:
+            a = np.asarray(amp, dtype=float)
+            gate = a / (a.max() + 1e-12)
         for _ in range(steps):
             z = np.exp(1j * theta)
             drive = np.imag(np.conj(z) * (self.W_sym @ z))
             if lam and w_asym.any():
                 drive = drive + lam * np.imag(np.conj(z) * (w_asym @ z))
-            theta = (theta + self.gain * drive * scale) % TWO_PI
+            theta = (theta + self.gain * drive * scale * gate) % TWO_PI
         return theta
 
     # ── readout (this learns / answers) ─────────────────────────────────────
@@ -334,8 +357,11 @@ class BeliefCore:
         close осыпается of itself) + a success signal, alongside the external thread-surprise fray."""
         if not self._nodes:
             return 0.0
-        portrait, _amp = self.superpose(list(self._nodes.keys()))
-        settled = self._settle(np.asarray(portrait, dtype=float) % TWO_PI, steps)
+        portrait, amp = self.superpose(list(self._nodes.keys()))
+        # settle RESPECTING the interference amplitude: a scattered field (much destructive
+        # interference → low amp) no longer collapses to the deepest single well and falsely reads
+        # «coherent» — the freed oscillators stay loose, so «did the thought собраться» is honest.
+        settled = self._settle(np.asarray(portrait, dtype=float) % TWO_PI, steps, amp=amp)
         _, overlap = self._nearest(settled)
         return max(0.0, float(overlap))
 
@@ -390,7 +416,10 @@ class BeliefCore:
         self._chunk_aged(capacity, chunk_min)                    # abstract the aged excess UP into chunk-slots
         self.reset()                                             # residents only…
         for key, phases in self._hold_phases.items():
-            self.plant_node(key, phases)                        # …then re-plant the held portrait
+            # …then re-plant the held portrait — DEPTH = its hold weight, so a concept fading toward
+            # `drop` is a SHALLOWER well than a freshly-refreshed one (forgetting is gradual, not a cliff;
+            # the `_hold` weight the window already tracks now shapes the basin, not just the drop-decision).
+            self.plant_node(key, phases, weight=self._hold.get(key, 1.0))
 
     def _chunk_aged(self, capacity: int, chunk_min: int) -> None:
         """Compress the AGED coherent excess of working memory into chunk-slots (abstractions). Keep the
