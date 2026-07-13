@@ -724,7 +724,17 @@ class VideoStream:
         self._read_frames = _deque(maxlen=28)   # raw greyscale window for the reading map (longer than _frames)
         self._read_map = None                   # 1 − direction-coherence, letters bright
         self._read_scan = []                    # fixation path [{x,y,r,row}] in reading order
+        self._read_labels = []                  # the letter belief recognises at each fixation (None = unsure)
         self._read_tick = 0                     # throttle counter for the costly farneback pass
+        # LETTER recognition — a glyph is an ATTRACTOR in a belief field (same organ as shapes/colours), keyed
+        # on the fovea's RETINOTOPIC feature (encode_local — WHERE the strokes sit). The foveal feature is
+        # dominated by a common component («ink is centred here», cos 0.84 between letters → belief collapses to
+        # one basin, 3%); DECORRELATE it by subtracting the running-mean recent letter (cortical divisive-norm,
+        # the SAME cure the texture facet uses) → belief separates the alphabet (probe 2026-07-13: 92%). The
+        # teacher (a named line) grounds glyphs; recognition then reads them back, teacher decaying as it learns.
+        self._letter_concepts = VisionConcepts(n_units=256, seed=29)
+        self._letter_hist = _deque(maxlen=60)   # recent letter features → their mean is the decorrelation baseline
+        self._read_teacher_w = 1.0              # teacher-decay: 1 = leans on naming, →0 as glyphs are learned
         self._last_object_id = None
         self._last_chroma = None          # current foveal opponent chroma — the COLOUR half of recall (a/b)
 
@@ -978,11 +988,14 @@ class VideoStream:
                     from process.saccade import reading_scan
                     self._read_map = rm
                     self._read_scan = reading_scan(rm)
+                    # узнавание — each fixation's decorrelated foveal feature settles onto a letter attractor
+                    self._read_labels = [self._recognise_letter(f) for f in self._read_scan]
         else:
             if self._read_frames:
                 self._read_frames.clear()
             self._read_map = None
             self._read_scan = []
+            self._read_labels = []
         self._last_mask = fov                           # the foveal region (parts cluster within it)
         # the SHAPE the eye is on — the silhouette of the figure-ground object under the fovea, read as
         # its frequency signature (the V4 contour organ) PLUS its mean opponent colour. Feeds category
@@ -1563,6 +1576,69 @@ class VideoStream:
         if coh is None:
             return None
         return (np.clip(coh, 0.0, 1.0) * 255).astype(np.uint8)
+
+    # ── letter recognition (the reading eye names each fixation) ──────────────────────────────
+    def _letter_feature(self, fix, learn: bool = False):
+        """A fixation's DECORRELATED retinotopic foveal feature on the read-map — the letter's signature.
+        encode_local keeps WHERE the strokes sit (a glyph is its stroke MAP, not a pooled orientation sum);
+        then subtract the running-mean recent letter (cortical divisive-norm) to strip the «ink is centred
+        here» common component that otherwise collapses belief. `learn` feeds the baseline (so teaching and
+        reading share one decorrelation history). None on an empty crop."""
+        rm = self._read_map
+        if rm is None:
+            return None
+        x, y, rr = int(fix["x"]), int(fix["y"]), int(fix["r"])
+        H, W = rm.shape
+        crop = rm[max(0, y - rr):min(H, y + rr), max(0, x - rr):min(W, x + rr)]
+        if crop.size < 16:
+            return None
+        v = np.abs(np.asarray(self._retina.encode_local((crop * 255.0).astype(float), grid=6)))
+        n = float(np.linalg.norm(v))
+        if n < 1e-9:
+            return None
+        f = v / n
+        self._letter_hist.append(f)
+        if len(self._letter_hist) < 4:
+            return f
+        d = f - np.mean(self._letter_hist, axis=0)       # decorrelate: strip the common «a glyph is here» axis
+        nd = float(np.linalg.norm(d))
+        return d / nd if nd > 1e-9 else d
+
+    def _recognise_letter(self, fix):
+        """The letter belief settles onto at this fixation, or None (unsure → not yet taught / between glyphs)."""
+        f = self._letter_feature(fix)
+        if f is None:
+            return None
+        word, _score = self._letter_concepts.recognize(f)
+        return word
+
+    def teach_reading(self, text: str) -> int:
+        """Ground the CURRENT scan's fixations to a named line («это SUP») — the teacher that decays. The
+        fixation count rarely equals the letter count (the sweep over-samples), so map each fixation to the
+        proportional letter of `text`; many passes average the smear out. Returns how many glyphs were fed."""
+        chars = [c for c in str(text or "").strip() if not c.isspace()]
+        scan = self._read_scan
+        if not scan or not chars:
+            return 0
+        n = 0
+        M = len(chars)
+        for k, fix in enumerate(scan):
+            f = self._letter_feature(fix, learn=True)
+            if f is None:
+                continue
+            self._letter_concepts.learn(f, chars[min(M - 1, int(k / len(scan) * M))])
+            n += 1
+        # teacher decays as the alphabet is grounded — the more distinct glyphs learned, the less it leans
+        # on naming (weight to S1), the same maturation curve shape/semantic use.
+        self._read_teacher_w = float(max(0.0, 1.0 - len(self._letter_concepts.concepts()) / 33.0))
+        return n
+
+    def read_line(self) -> str:
+        """The recognised text of the current scan, in reading order — «□» where belief is unsure. The
+        UI shows this; empty until glyphs are taught."""
+        if not self._read_labels:
+            return ""
+        return "".join((w if w else "□") for w in self._read_labels)
 
     def feed(self, frames: Iterable) -> list:
         """Run the whole stream; returns the per-frame trace (focus, prediction_error). The
