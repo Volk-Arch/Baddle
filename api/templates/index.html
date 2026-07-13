@@ -530,102 +530,122 @@
       <div class="drive-wrap">
         <nav class="act-bar" id="act-bar">
           <button type="button" class="act-btn active" data-act="drive">🏎 вождение</button>
+          <button type="button" class="act-btn" data-act="vision">👁 зрение</button>
           <button type="button" class="act-btn" data-act="reach">🖐 досягание</button>
           <button type="button" class="act-btn" data-act="radio">📻 радио</button>
         </nav>
 
-        <!-- ═══ вождение / зрение ═══ -->
+        <!-- ГЛАЗ — общий для вождения и зрения (оба СМОТРЯТ; симулятор рисует POV в drive-stream,
+             камера/видео — в cam-preview). selectAct показывает его для drive+vision, прячет для reach/radio. -->
+        <div class="eye-shared" id="eye-shared">
+          <div class="drive-view drive-view-main">
+            <div class="drive-label">что видит</div>
+            <div class="drive-canvas-box" style="position:relative;"><canvas id="cam-preview" width="384" height="216"></canvas><img id="drive-stream" alt="" style="display:none;position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:inherit;"></div>
+            <div id="cam-predict" class="muted" style="margin-top:7px;font-size:12px;min-height:16px;"></div>
+          </div>
+          <div id="cam-status" class="muted" style="font-size:12px;">выключено</div>
+        </div>
+
+        <!-- ═══ ВОЖДЕНИЕ — симулятор: субстрат едет сам, петля мир↔субстрат в процессе сервера ═══ -->
         <div class="act-panel" data-act="drive">
-        <!-- 1 · что видит -->
-        <div class="drive-view drive-view-main">
-          <div class="drive-label">что видит</div>
-          <div class="drive-canvas-box" style="position:relative;"><canvas id="cam-preview" width="384" height="216"></canvas><img id="drive-stream" alt="" style="display:none;position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:inherit;"></div>
-          <div id="cam-predict" class="muted" style="margin-top:7px;font-size:12px;min-height:16px;"></div>
-        </div>
-        <!-- 2 · источник + режим -->
-        <div class="drive-controls">
-          <button id="cam-toggle" type="button" class="drive-btn primary">включить камеру</button>
-          <button id="video-file-btn" type="button" class="drive-btn">показать видео</button>
-          <button id="srv-drive-btn" type="button" class="drive-btn" title="субстрат едет сам — петля мир↔субстрат живёт в процессе сервера; браузер смотрит">🏎 поехать</button>
-          <label class="drive-chk" title="город: резкие повороты 90°, машины на перекрёстках, пешеходы"><input type="checkbox" id="sim-city"> город</label>
-          <label class="drive-chk" title="глубина с двух глаз: правый кадр + диспаратность, как на реальной стерео-камере; иначе — глубина мира (быстрее)"><input type="checkbox" id="sim-eyes"> 👀 2 глаза</label>
-          <label class="drive-chk" title="мир = CARLA (UE5 0.10, Town10HD): нужен запущенный Carla2\CarlaUnreal.exe -carla-rpc-port=2000; тот же субстрат, те же волны — другой мир за тем же кольцом"><input type="checkbox" id="sim-carla"> 🏙 CARLA</label>
-          <input id="video-file-input" type="file" accept="video/*" hidden>
-        </div>
-        <div id="cam-status" class="muted" style="font-size:12px;">выключено</div>
-        <!-- 3 · руль · газ · скорость -->
-        <div id="cam-motor" class="drive-gauges" style="display:none;">
-          <div class="drive-gauge">
-            <span class="drive-gauge-lb">руль</span>
-            <div class="drive-gauge-bar"><div class="drive-gauge-mid"></div><div id="mot-steer" class="drive-gauge-steer"></div></div>
-            <span id="mot-steer-txt" class="drive-gauge-val">прямо</span>
+          <div class="drive-controls">
+            <button id="srv-drive-btn" type="button" class="drive-btn primary" title="субстрат едет сам — петля мир↔субстрат живёт в процессе сервера; браузер смотрит">🏎 поехать</button>
+            <label class="drive-chk" title="город: резкие повороты 90°, машины на перекрёстках, пешеходы"><input type="checkbox" id="sim-city"> город</label>
+            <label class="drive-chk" title="глубина с двух глаз: правый кадр + диспаратность, как на реальной стерео-камере; иначе — глубина мира (быстрее)"><input type="checkbox" id="sim-eyes"> 👀 2 глаза</label>
+            <label class="drive-chk" title="мир = CARLA (UE5 0.10, Town10HD): нужен запущенный Carla2\CarlaUnreal.exe -carla-rpc-port=2000; тот же субстрат, те же волны — другой мир за тем же кольцом"><input type="checkbox" id="sim-carla"> 🏙 CARLA</label>
           </div>
-          <div class="drive-gauge">
-            <span class="drive-gauge-lb">газ</span>
-            <div class="drive-gauge-bar"><div class="drive-gauge-mid"></div><div id="mot-throttle" class="drive-gauge-throttle"></div></div>
-            <span id="mot-throttle-txt" class="drive-gauge-val">—</span>
-          </div>
-          <div class="drive-gauge">
-            <span class="drive-gauge-lb">скор.</span>
-            <div class="drive-gauge-bar"><div id="mot-speed" class="drive-gauge-speed"></div></div>
-            <span id="mot-speed-txt" class="drive-gauge-val">—</span>
-          </div>
-        </div>
-        <!-- 4 · связанные данные — data-bar показывает ОДИН вид (клик по активному чипу закрывает) -->
-        <nav class="data-bar" id="drive-data-bar">
-          <button type="button" class="data-chip" data-view="field" title="как понимает: поле аффордансов (степени свободы) — только симулятор">поле</button>
-          <button type="button" class="data-chip" data-view="map" title="карта трассы + телеметрия круга — только симулятор">карта</button>
-          <button type="button" class="data-chip" data-view="track" title="нарисуй контур трассы — субстрат поедет по нему">✎ трасса</button>
-          <button type="button" class="data-chip" data-view="coher" title="согласованность движения (MT) — форма, что живёт только в непрерывном движении: текст из мерцания, невидимый на кадре">согласованность</button>
-          <button type="button" class="data-chip" data-view="recall" title="волновой recall — что субстрат запомнил из увиденного">о чём думает</button>
-          <button type="button" class="data-chip" data-view="hier" title="иерархия восприятия: объект → части">иерархия</button>
-        </nav>
-        <div class="data-view" data-view="field" hidden>
-          <div class="drive-view drive-view-field">
-            <div class="drive-label">как понимает <span class="muted">поле аффордансов · только симулятор</span></div>
-            <div class="drive-canvas-box" style="position:relative;"><img id="drive-field" alt="" style="width:100%;height:100%;object-fit:contain;border-radius:inherit;"></div>
-          </div>
-        </div>
-        <div class="data-view" data-view="map" hidden>
-          <div class="drive-map-wrap">
-            <div class="drive-label">карта трассы</div>
-            <canvas id="drive-map" width="240" height="130"></canvas>
-            <div id="drive-telemetry" class="drive-telemetry">
-              <div class="drive-tele-row"><span>круг</span><b id="tele-lap">—</b></div>
-              <div class="drive-tele-row"><span>последний</span><b id="tele-last">—</b></div>
-              <div class="drive-tele-row"><span>лучший</span><b id="tele-best">—</b></div>
-              <div class="drive-tele-row"><span>столкновения</span><b id="tele-crashes" class="tele-count">0</b></div>
-              <div class="drive-tele-row"><span>на красный</span><b id="tele-reds" class="tele-count">0</b></div>
+          <div id="cam-motor" class="drive-gauges" style="display:none;">
+            <div class="drive-gauge">
+              <span class="drive-gauge-lb">руль</span>
+              <div class="drive-gauge-bar"><div class="drive-gauge-mid"></div><div id="mot-steer" class="drive-gauge-steer"></div></div>
+              <span id="mot-steer-txt" class="drive-gauge-val">прямо</span>
+            </div>
+            <div class="drive-gauge">
+              <span class="drive-gauge-lb">газ</span>
+              <div class="drive-gauge-bar"><div class="drive-gauge-mid"></div><div id="mot-throttle" class="drive-gauge-throttle"></div></div>
+              <span id="mot-throttle-txt" class="drive-gauge-val">—</span>
+            </div>
+            <div class="drive-gauge">
+              <span class="drive-gauge-lb">скор.</span>
+              <div class="drive-gauge-bar"><div id="mot-speed" class="drive-gauge-speed"></div></div>
+              <span id="mot-speed-txt" class="drive-gauge-val">—</span>
             </div>
           </div>
-        </div>
-        <div class="data-view" data-view="track" hidden>
-          <div class="muted" style="font-size:12px;margin-bottom:7px;">нарисуй контур трассы сверху (зажми и веди мышью) — субстрат поедет по ней</div>
-          <canvas id="track-editor" width="320" height="190" style="background:#0c0d10;border:1px solid #23242b;border-radius:8px;cursor:crosshair;touch-action:none;display:block;"></canvas>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:9px;">
-            <button type="button" id="track-apply" class="drive-btn primary">поехать по ней</button>
-            <button type="button" id="track-light" class="drive-btn" title="режим: клик по трассе ставит светофор (клик по нему меняет цвет / убирает)">💡 ставить светофор</button>
-            <button type="button" id="track-clear" class="drive-btn">очистить</button>
-            <button type="button" id="track-save" class="drive-btn">сохранить</button>
-            <button type="button" id="track-default" class="drive-btn">трасса по умолчанию</button>
+          <nav class="data-bar" data-bar="drive">
+            <button type="button" class="data-chip" data-view="field" title="как понимает: поле аффордансов (степени свободы)">поле</button>
+            <button type="button" class="data-chip" data-view="map" title="карта трассы + телеметрия круга">карта</button>
+            <button type="button" class="data-chip" data-view="track" title="нарисуй контур трассы — субстрат поедет по нему">✎ трасса</button>
+          </nav>
+          <div class="data-view" data-view="field" hidden>
+            <div class="drive-view drive-view-field">
+              <div class="drive-label">как понимает <span class="muted">поле аффордансов</span></div>
+              <div class="drive-canvas-box" style="position:relative;"><img id="drive-field" alt="" style="width:100%;height:100%;object-fit:contain;border-radius:inherit;"></div>
+            </div>
           </div>
-          <div id="track-saved" style="margin-top:10px;display:flex;gap:6px;flex-wrap:wrap;"></div>
-        </div>
-        <div class="data-view" data-view="coher" hidden>
-          <div class="drive-view drive-view-main" style="margin-bottom:0;">
-            <div class="drive-label">согласованность движения <span class="muted" id="coher-meta">MT · форма живёт в движении</span></div>
-            <div class="drive-canvas-box" style="position:relative;"><canvas id="coher-canvas" width="320" height="180" style="width:100%;height:100%;image-rendering:pixelated;"></canvas></div>
-            <div class="muted" style="font-size:11px;margin-top:7px;font-style:italic;">светлое = движется согласованно (форма); тёмное = случайное мерцание. Подай видео с текстом-из-шума — буквы проступят тут, но не на кадре.</div>
+          <div class="data-view" data-view="map" hidden>
+            <div class="drive-map-wrap">
+              <div class="drive-label">карта трассы</div>
+              <canvas id="drive-map" width="240" height="130"></canvas>
+              <div id="drive-telemetry" class="drive-telemetry">
+                <div class="drive-tele-row"><span>круг</span><b id="tele-lap">—</b></div>
+                <div class="drive-tele-row"><span>последний</span><b id="tele-last">—</b></div>
+                <div class="drive-tele-row"><span>лучший</span><b id="tele-best">—</b></div>
+                <div class="drive-tele-row"><span>столкновения</span><b id="tele-crashes" class="tele-count">0</b></div>
+                <div class="drive-tele-row"><span>на красный</span><b id="tele-reds" class="tele-count">0</b></div>
+              </div>
+            </div>
+          </div>
+          <div class="data-view" data-view="track" hidden>
+            <div class="muted" style="font-size:12px;margin-bottom:7px;">нарисуй контур трассы сверху (зажми и веди мышью) — субстрат поедет по ней</div>
+            <canvas id="track-editor" width="320" height="190" style="background:#0c0d10;border:1px solid #23242b;border-radius:8px;cursor:crosshair;touch-action:none;display:block;"></canvas>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:9px;">
+              <button type="button" id="track-apply" class="drive-btn primary">поехать по ней</button>
+              <button type="button" id="track-light" class="drive-btn" title="режим: клик по трассе ставит светофор (клик по нему меняет цвет / убирает)">💡 ставить светофор</button>
+              <button type="button" id="track-clear" class="drive-btn">очистить</button>
+              <button type="button" id="track-save" class="drive-btn">сохранить</button>
+              <button type="button" id="track-default" class="drive-btn">трасса по умолчанию</button>
+            </div>
+            <div id="track-saved" style="margin-top:10px;display:flex;gap:6px;flex-wrap:wrap;"></div>
           </div>
         </div>
-        <div class="data-view" data-view="recall" hidden>
-          <div id="cam-recall" class="drive-canvas-box drive-recall"><span class="muted">пока пусто</span></div>
-          <div id="cam-recall-meta" style="margin-top:7px;"><span class="muted">субстрат запомнит, что увидит</span></div>
-          <label class="drive-chk" style="margin-top:9px;" title="строить волновой образ recall (дорого — снижает fps)"><input type="checkbox" id="sim-recall"> строить образ (дорого)</label>
-        </div>
-        <div class="data-view" data-view="hier" hidden>
-          <div id="cam-hierarchy" style="font-size:13px;color:#d8d8dc;line-height:1.55;min-height:60px;">наведи на движущийся объект — субстрат отделит его и разложит на части</div>
-        </div>
+
+        <!-- ═══ ЗРЕНИЕ — живой глаз: веб-камера или видео-файл. Что видит + как понимает движение +
+             чтение (motion-defined текст) + иерархия + волновой recall. ═══ -->
+        <div class="act-panel" data-act="vision" hidden>
+          <div class="drive-controls">
+            <button id="cam-toggle" type="button" class="drive-btn primary">включить камеру</button>
+            <button id="video-file-btn" type="button" class="drive-btn">показать видео</button>
+            <input id="video-file-input" type="file" accept="video/*" hidden>
+          </div>
+          <nav class="data-bar" data-bar="vision">
+            <button type="button" class="data-chip" data-view="reading" title="чтение: глаз обводит буквы motion-defined текста слева-направо, сверху-вниз (фовеа под букву)">чтение</button>
+            <button type="button" class="data-chip" data-view="coher" title="согласованность движения (MT) — форма, что живёт только в непрерывном движении: текст из мерцания, невидимый на кадре">согласованность</button>
+            <button type="button" class="data-chip" data-view="recall" title="волновой recall — что субстрат запомнил из увиденного">о чём думает</button>
+            <button type="button" class="data-chip" data-view="hier" title="иерархия восприятия: объект → части">иерархия</button>
+          </nav>
+          <div class="data-view" data-view="reading" hidden>
+            <div class="drive-view drive-view-main" style="margin-bottom:0;">
+              <div class="drive-label">чтение <span class="muted" id="reading-meta">глаз ведёт по буквам</span></div>
+              <div class="drive-canvas-box" style="position:relative;"><canvas id="reading-canvas" width="384" height="216" style="width:100%;height:100%;image-rendering:pixelated;"></canvas></div>
+              <div id="reading-line" style="margin-top:8px;font-size:15px;letter-spacing:.12em;color:#dfe2ea;min-height:20px;font-family:monospace;white-space:pre-line;"></div>
+              <div class="muted" style="font-size:11px;margin-top:4px;font-style:italic;">буквы проступают из движения; фовеа (круг) идёт по ним в порядке чтения. Подай видео с текстом-из-шума.</div>
+            </div>
+          </div>
+          <div class="data-view" data-view="coher" hidden>
+            <div class="drive-view drive-view-main" style="margin-bottom:0;">
+              <div class="drive-label">согласованность движения <span class="muted" id="coher-meta">MT · форма живёт в движении</span></div>
+              <div class="drive-canvas-box" style="position:relative;"><canvas id="coher-canvas" width="320" height="180" style="width:100%;height:100%;image-rendering:pixelated;"></canvas></div>
+              <div class="muted" style="font-size:11px;margin-top:7px;font-style:italic;">светлое = движется согласованно (форма); тёмное = случайное мерцание.</div>
+            </div>
+          </div>
+          <div class="data-view" data-view="recall" hidden>
+            <div id="cam-recall" class="drive-canvas-box drive-recall"><span class="muted">пока пусто</span></div>
+            <div id="cam-recall-meta" style="margin-top:7px;"><span class="muted">субстрат запомнит, что увидит</span></div>
+            <label class="drive-chk" style="margin-top:9px;" title="строить волновой образ recall (дорого — снижает fps)"><input type="checkbox" id="sim-recall"> строить образ (дорого)</label>
+          </div>
+          <div class="data-view" data-view="hier" hidden>
+            <div id="cam-hierarchy" style="font-size:13px;color:#d8d8dc;line-height:1.55;min-height:60px;">наведи на движущийся объект — субстрат отделит его и разложит на части</div>
+          </div>
         </div>
 
         <!-- ═══ досягание — воксельное поле от стерео-глубины: клик по кадру = точка

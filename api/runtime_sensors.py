@@ -721,6 +721,18 @@ class SensorsMixin:
                 summ = vs._coherence_summary()
                 trace["motion_coherence"] = {"w": cw, "h": ch, "cells": csmall.flatten().tolist(),
                                              "present": bool(summ.get("present", False))}
+            # READING — the directional read-map (letters bright) + the left-to-right saccade path over it.
+            # Only present while a motion-defined TEXT is being read; the UI paints the letters and the fovea
+            # sweeping them in reading order (rows top→bottom, columns left→right).
+            rmap = getattr(vs, "_read_map", None)
+            scan = getattr(vs, "_read_scan", None)
+            if rmap is not None and scan:
+                rh0, rw0 = rmap.shape
+                rw, rh = 128, 72
+                rsmall = _np.asarray(_PImg2.fromarray((_np.clip(rmap, 0, 1) * 255).astype("uint8")).resize((rw, rh), _PImg2.BILINEAR))
+                path = [{"x": round(f["x"] / rw0, 3), "y": round(f["y"] / rh0, 3),
+                         "r": round(f["r"] / rw0, 3), "row": int(f["row"])} for f in scan]
+                trace["reading"] = {"w": rw, "h": rh, "cells": rsmall.flatten().tolist(), "scan": path}
         except Exception:
             pass
         if skip_recall:                       # «строить образ» off — the thumbs/recon are a UI view too (a

@@ -345,6 +345,46 @@ function renderCoherence(mc) {
   if (meta) meta.textContent = mc.present ? 'MT · форма в движении есть' : 'MT · согласованного движения нет';
 }
 
+// READING — the directional read-map (letters bright) with the fovea sweeping them in reading order.
+// The scan is a left→right, top→bottom path of fixations, each sized to its row (a letter). A pulsing
+// «current» fovea walks the path so the eye's sweep is watchable. The line below shows one slot per
+// fixation grouped by row — placeholder glyphs until the letter-teacher lands (recognition is the next
+// chunk); the POSITIONS + reading order are real now.
+let _readPulse = 0;
+function renderReading(rd) {
+  const cv = document.getElementById('reading-canvas');
+  if (!cv || cv.offsetParent === null || !rd || !rd.cells) return;
+  const { w, h, cells, scan } = rd;
+  const ctx = cv.getContext('2d');
+  const off = document.createElement('canvas'); off.width = w; off.height = h;
+  const img = off.getContext('2d').createImageData(w, h);
+  for (let i = 0; i < cells.length; i++) {
+    const v = cells[i];
+    img.data[i * 4] = v; img.data[i * 4 + 1] = v; img.data[i * 4 + 2] = Math.min(255, v + 15); img.data[i * 4 + 3] = 255;
+  }
+  off.getContext('2d').putImageData(img, 0, 0);
+  ctx.imageSmoothingEnabled = false;
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  ctx.drawImage(off, 0, 0, cv.width, cv.height);
+  // the fovea path — a circle per fixation, the «current» one (walking the sweep) brighter
+  const cur = scan && scan.length ? (_readPulse++ % scan.length) : -1;
+  (scan || []).forEach((f, k) => {
+    const x = f.x * cv.width, y = f.y * cv.height, r = Math.max(4, f.r * cv.width);
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.strokeStyle = k === cur ? '#46e08a' : 'rgba(80,180,120,0.4)';
+    ctx.lineWidth = k === cur ? 2.5 : 1;
+    ctx.stroke();
+  });
+  const meta = document.getElementById('reading-meta');
+  if (meta) meta.textContent = scan && scan.length ? ('веду по буквам · ' + scan.length + ' фиксаций') : 'ищу строки…';
+  const line = document.getElementById('reading-line');
+  if (line && scan) {
+    let s = '', lastRow = scan.length ? scan[0].row : 0;
+    scan.forEach((f) => { if (f.row !== lastRow) { s += '\n'; lastRow = f.row; } s += '□ '; });
+    line.textContent = s || '—';
+  }
+}
+
 function drawPreview() {
   const prev = document.getElementById('cam-preview');
   const video = camState.video;
@@ -456,6 +496,7 @@ function _runStreamLoop() {
         camState.fovea = res.object_fovea || null;       // the round high-acuity focus (saliency gaze)
         camState.depth = res.depth || null;              // stereo depth heatmap (near warm / far cool)
         if (res.motion_coherence) renderCoherence(res.motion_coherence);   // MT согласованность движения
+        if (res.reading) renderReading(res.reading);                       // саккадное чтение — фовеа по буквам
         if (camState.motorMode && camState.sim && res.motor) {   // MOTOR — the substrate takes the wheel
           camState.sim.state.autopilot = true;
           camState.sim.state.extSteer = res.motor.steer;
@@ -586,19 +627,31 @@ function driveTabActive() {
           && (typeof currentAct === 'undefined' || currentAct === 'drive')   // на чужом действии не тянем
           && document.visibilityState === 'visible');
 }
-// Связанные данные вождения — data-bar под гейджами показывает ОДИН вид за раз
-// (поле · карта · трасса · о чём думает · иерархия); клик по активному чипу закрывает.
-// Выбор переживает перезагрузку; поллеры поля/иерархии гейтятся выбранным видом.
-let driveView = (() => { try { return localStorage.getItem('baddleDriveView') || ''; } catch (e) { return ''; } })();
-function selectDriveView(name) {
-  driveView = name || '';
-  try { localStorage.setItem('baddleDriveView', driveView); } catch (e) {}
-  document.querySelectorAll('#drive-data-bar .data-chip').forEach(c => c.classList.toggle('active', c.dataset.view === driveView));
-  document.querySelectorAll('.act-panel[data-act="drive"] .data-view').forEach(v => v.toggleAttribute('hidden', v.dataset.view !== driveView));
+// Связанные данные — каждый data-bar (вождение · зрение) показывает ОДИН вид за раз в своей панели;
+// клик по активному чипу закрывает. Выбор переживает перезагрузку. activeView[bar] = текущий вид;
+// поллеры поля/чтения гейтятся им. Один механизм для обоих баров (per-panel).
+const activeView = {};
+function _setView(bar, name) {
+  const key = bar.dataset.bar;
+  activeView[key] = name || '';
+  try { localStorage.setItem('baddleView_' + key, activeView[key]); } catch (e) {}
+  bar.querySelectorAll('.data-chip').forEach(c => c.classList.toggle('active', c.dataset.view === activeView[key]));
+  const panel = bar.closest('.act-panel');
+  if (panel) panel.querySelectorAll('.data-view').forEach(v => v.toggleAttribute('hidden', v.dataset.view !== activeView[key]));
 }
-document.querySelectorAll('#drive-data-bar .data-chip').forEach(c =>
-  c.addEventListener('click', () => selectDriveView(c.dataset.view === driveView ? '' : c.dataset.view)));
-if (driveView) selectDriveView(driveView);
+document.querySelectorAll('.data-bar').forEach((bar) => {
+  bar.querySelectorAll('.data-chip').forEach(c =>
+    c.addEventListener('click', () => _setView(bar, activeView[bar.dataset.bar] === c.dataset.view ? '' : c.dataset.view)));
+  let v = ''; try { v = localStorage.getItem('baddleView_' + bar.dataset.bar) || ''; } catch (e) {}
+  activeView[bar.dataset.bar] = v;
+  if (v) _setView(bar, v);
+});
+// helpers the drive loop uses to know which drive-view is open + open the field on «поехать»
+function selectDriveView(name) {
+  const bar = document.querySelector('.data-bar[data-bar="drive"]');
+  if (bar) _setView(bar, name);
+}
+Object.defineProperty(window, 'driveView', { get: () => activeView.drive || '' });
 async function startServerDrive(opts) {
   opts = opts || {};
   if (camState.running) stopCamera();                      // both would feed the SAME VideoStream
@@ -847,9 +900,9 @@ function stopDaydream() {
   if (camState.daydreamId) { clearInterval(camState.daydreamId); camState.daydreamId = null; }
 }
 
-function openVision() {                                      // the 👁 button opens «Действия» на вождении
+function openVision() {                                      // the 👁 button opens «Действия» → зрение (камера/видео)
   if (typeof selectTab === 'function') selectTab('drive');
-  if (typeof selectAct === 'function') selectAct('drive');
+  if (typeof selectAct === 'function') selectAct('vision');
   if (!camState.running) startDaydream();                   // idle → the substrate daydreams its held образы
 }
 function closeVision() {                                     // kept for callers; there is no modal to hide now

@@ -291,6 +291,9 @@ function selectAct(name) {
   try { localStorage.setItem('baddleAct', name); } catch (e) {}
   document.querySelectorAll('#act-bar .act-btn').forEach(b => b.classList.toggle('active', b.dataset.act === name));
   document.querySelectorAll('.act-panel').forEach(p => p.toggleAttribute('hidden', p.dataset.act !== name));
+  // the shared EYE (preview) serves both вождение and зрение — both look; reach/radio hide it
+  const eye = document.getElementById('eye-shared');
+  if (eye) eye.toggleAttribute('hidden', !(name === 'drive' || name === 'vision'));
 }
 document.querySelectorAll('#act-bar .act-btn').forEach(b => b.addEventListener('click', () => selectAct(b.dataset.act)));
 if (currentAct !== 'drive') selectAct(currentAct);   // восстановить последнее занятие
