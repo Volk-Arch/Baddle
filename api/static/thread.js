@@ -913,6 +913,7 @@ setInterval(refreshSaveStatus, 15000);
 // in the app, so it drops to 1/5 rate for the ride (chem chips still move,
 // just lazily; the drive tab has its own light 2Hz gauges).
 setInterval(() => {
+  if (document.hidden) return;                          // tab backgrounded — nothing to refresh
   try {
     if (typeof srvState !== 'undefined' && srvState.on) {
       window._stateSkip = ((window._stateSkip || 0) + 1) % 5;
