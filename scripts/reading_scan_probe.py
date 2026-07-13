@@ -106,6 +106,17 @@ def main():
         print(f"FOVEA adaptive: text1 r~{fovea_r['text1']:.0f} vs text2 r~{fovea_r['text2']:.0f}  -> {adaptive}")
         ok &= adaptive
 
+    # SPACES — a synthetic read-map with two word-clusters and a wide gap: the scan jumps the gap with one
+    # «space» fixation, and does NOT split the narrow between-letter gaps of one word.
+    rm = np.zeros((60, 200))
+    for cx in (20, 40, 60, 120, 140, 160):
+        rm[15:55, cx - 8:cx + 8] = 1.0
+    sc = reading_scan(rm)
+    sp = [f for f in sc if f.get("space")]
+    space_ok = len(sp) == 1 and 60 < sp[0]["x"] < 120
+    print(f"SPACES : {len(sc)} fix, {len(sp)} space between the two words  -> {space_ok}")
+    ok &= space_ok
+
     print("=" * 60)
     print(f"READING SCAN — the eye sweeps the letters in order: {'PASS' if ok else 'FAIL'}")
     sys.exit(0 if ok else 1)

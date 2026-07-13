@@ -1633,7 +1633,10 @@ class VideoStream:
         return d / nd if nd > 1e-9 else d
 
     def _recognise_letter(self, fix):
-        """The letter belief settles onto at this fixation, or None (unsure → not yet taught / between glyphs)."""
+        """The letter belief settles onto at this fixation, or None (unsure → not yet taught / between glyphs).
+        A «space» fixation (the eye jumping a word-gap) reads as a blank, not a glyph."""
+        if fix.get("space"):
+            return " "
         f = self._letter_feature(fix)
         if f is None:
             return None
@@ -1645,16 +1648,16 @@ class VideoStream:
         fixation count rarely equals the letter count (the sweep over-samples), so map each fixation to the
         proportional letter of `text`; many passes average the smear out. Returns how many glyphs were fed."""
         chars = [c for c in str(text or "").strip() if not c.isspace()]
-        scan = self._read_scan
-        if not scan or not chars:
+        letter_fix = [f for f in self._read_scan if not f.get("space")]   # spaces aren't glyphs to ground
+        if not letter_fix or not chars:
             return 0
         n = 0
         M = len(chars)
-        for k, fix in enumerate(scan):
+        for k, fix in enumerate(letter_fix):
             f = self._letter_feature(fix, learn=True)
             if f is None:
                 continue
-            self._letter_concepts.learn(f, chars[min(M - 1, int(k / len(scan) * M))])
+            self._letter_concepts.learn(f, chars[min(M - 1, int(k / len(letter_fix) * M))])
             n += 1
         # teacher decays as the alphabet is grounded — the more distinct glyphs learned, the less it leans
         # on naming (weight to S1), the same maturation curve shape/semantic use.
@@ -1675,9 +1678,9 @@ class VideoStream:
         voice — the glyph→sound half of «vision→phonemes», closing sight to speech (roadmap)."""
         out = []
         for w in self._read_labels:
-            if w and (not out or out[-1] != w):     # drop «□», collapse consecutive duplicates
+            if w and (not out or out[-1] != w):     # drop «□», collapse consecutive duplicates (incl. spaces)
                 out.append(w)
-        return "".join(out)
+        return "".join(out).strip()                 # no leading/trailing space from an edge word-gap
 
     def feed(self, frames: Iterable) -> list:
         """Run the whole stream; returns the per-frame trace (focus, prediction_error). The

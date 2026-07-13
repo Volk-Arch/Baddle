@@ -151,9 +151,20 @@ def reading_scan(read_map, thr_k: float = 0.5, min_row: int = 5):
         xs = np.where(on)[0]
         if xs.size == 0:
             continue
-        x = int(xs.min())
-        stop = int(xs.max())
-        while x <= stop:
-            fix.append({"x": int(x), "y": int(cy), "r": max(3, rh // 2), "row": ri})
-            x += max(4, int(rh * 0.8))                   # step ~a letter width (row height), slight overlap
+        # WORDS — split the row at the WIDE gaps (a space is wider than the gap between letters). A run of
+        # «off» columns ≥ ~0.55·row-height is a space; the eye jumps it and reads a «пробел» (not a glyph).
+        # Narrow gaps (between letters of one word) stay inside the sweep, as before.
+        r = max(3, rh // 2)
+        gaps = np.where(np.diff(xs) > max(4, int(rh * 0.55)))[0]
+        words = np.split(xs, gaps + 1)
+        for wi, word in enumerate(words):
+            if word.size == 0:
+                continue
+            if wi > 0:                                   # the space jumped over — a blank fixation between words
+                prev_end, this_start = int(words[wi - 1][-1]), int(word[0])
+                fix.append({"x": (prev_end + this_start) // 2, "y": int(cy), "r": r, "row": ri, "space": True})
+            x, stop = int(word[0]), int(word[-1])
+            while x <= stop:
+                fix.append({"x": int(x), "y": int(cy), "r": r, "row": ri})
+                x += max(4, int(rh * 0.8))               # step ~a letter width (row height), slight overlap
     return fix
