@@ -108,3 +108,52 @@ def saccade(frame: np.ndarray, foveate, n_fixations: int = 3,
         # inhibition of return — suppress the foveated region so the next saccade lands elsewhere
         prio[max(0, py - fh // 2):py + fh // 2, max(0, px - fw // 2):px + fw // 2] = 0.0
     return fixations
+
+
+def reading_scan(read_map, thr_k: float = 0.5, min_row: int = 5):
+    """The saccadic READING path over a reading-map (motion-defined letters bright, `_read_coherence`).
+
+    Reading is not object-saccades: the letters don't SEGMENT (they're one motion field, no gaps between
+    them — probe 2026-07-13), so there is nothing to inhibit-of-return between. Instead the eye SWEEPS a
+    line. Find text ROWS (a Y-projection of the bright text mask → contiguous bands), then within each row
+    the fovea steps LEFT→RIGHT by ~the row height (a letter is about as wide as the line is tall). The
+    fovea is SIZED to the row, not a fixed frame fraction — so on small text it doesn't swallow a whole
+    word (Igor #1: the 30%-fovea was smaller than a world object yet bigger than a letter). Rows top→bottom,
+    columns left→right = the reading order. Returns [{x, y, r, row}] fixations (px, r = fovea radius).
+
+    No recogniser here — just WHERE the reading eye lands; the caller foveal-encodes each fixation."""
+    m = np.asarray(read_map, dtype=float)
+    if m.ndim != 2 or m.size == 0:
+        return []
+    H, W = m.shape
+    text = m > (m.mean() + thr_k * m.std())              # substrate-relative: the letters over their own map
+    if not text.any():
+        return []
+    from scipy.ndimage import gaussian_filter, binary_closing, binary_opening
+    text = binary_opening(binary_closing(text, iterations=1), iterations=1)
+    rowp = gaussian_filter(text.sum(1).astype(float), 1.5)
+    active = rowp > rowp.max() * 0.2
+    bands, s = [], None
+    for y in range(H):
+        if active[y] and s is None:
+            s = y
+        elif not active[y] and s is not None:
+            bands.append((s, y)); s = None
+    if s is not None:
+        bands.append((s, H))
+    bands = [(a, b) for a, b in bands if b - a >= min_row]
+    fix = []
+    for ri, (y0, y1) in enumerate(bands):
+        rh = y1 - y0
+        cy = (y0 + y1) // 2
+        colp = gaussian_filter(text[y0:y1].sum(0).astype(float), 1.5)
+        on = colp > colp.max() * 0.15
+        xs = np.where(on)[0]
+        if xs.size == 0:
+            continue
+        x = int(xs.min())
+        stop = int(xs.max())
+        while x <= stop:
+            fix.append({"x": int(x), "y": int(cy), "r": max(3, rh // 2), "row": ri})
+            x += max(4, int(rh * 0.8))                   # step ~a letter width (row height), slight overlap
+    return fix

@@ -212,6 +212,39 @@ def _motion_coherence(frames, sig: float = 3.0):
     return coh / m if m > 1e-9 else None
 
 
+def _read_coherence(frames, sig: float = 3.0):
+    """READING map — where a motion-DEFINED form (letters made of coherent flicker) sits, letters BRIGHT.
+    The scalar `_motion_coherence` DETECTS that a form is present (cheap, every frame); to actually READ it
+    the clean letter SHAPES are needed, and only a DIRECTIONAL flow gives them — the scalar signal drowns in
+    the video's vertically-correlated noise (probe 2026-07-13: at any window it lit noise stripes, not glyphs).
+    Farneback (cv2, lazy) accumulates per-pixel flow over the window; a motion-defined letter OSCILLATES so
+    its mean flow →0 while random background hallucinates a high direction-coherence, so `1 − coherence` lifts
+    the letters out (bright). Needs cv2 (else None → no reading this frame) and a LONG window (~24-30 frames)
+    to average the flicker; costs ~150ms/30f, so the caller THROTTLES + caches — reading isn't a per-frame
+    reflex, the eye dwells on a line. Biologically MT direction-coherence, the layer that reads common-fate."""
+    try:
+        import cv2
+    except Exception:
+        return None
+    if frames is None or len(frames) < 6:
+        return None
+    gs = [np.clip(np.asarray(f).mean(2) if np.asarray(f).ndim == 3 else np.asarray(f), 0, 255).astype(np.uint8)
+          for f in frames]
+    from scipy.ndimage import gaussian_filter
+    avx = avy = amag = None
+    for i in range(len(gs) - 1):
+        fl = cv2.calcOpticalFlowFarneback(gs[i], gs[i + 1], None, 0.5, 3, 15, 3, 5, 1.1, 0)
+        vx, vy = fl[..., 0], fl[..., 1]
+        if avx is None:
+            avx, avy, amag = vx.copy(), vy.copy(), np.hypot(vx, vy)
+        else:
+            avx += vx; avy += vy; amag += np.hypot(vx, vy)
+    coh = gaussian_filter(np.hypot(avx, avy) / (amag + 1e-6), sig)
+    rm = gaussian_filter(1.0 - coh, 2.0)                 # invert: letters (low dir-coherence) → bright
+    lo, hi = float(rm.min()), float(rm.max())
+    return (rm - lo) / (hi - lo) if hi > lo else None
+
+
 def _depth_segments(depth, min_frac: float = 0.006):
     """FIGURE-GROUND, not depth-level slicing: an object is a connected region that PROTRUDES above
     the GROUND plane; the floor is ONE surface, not a stack of «objects». Reuses the affordance
@@ -684,6 +717,14 @@ class VideoStream:
         self._last_mask = None            # last object mask + frame + id — for hierarchy()
         self._last_frame_arr = None
         self._coherence_map = None        # MT motion-coherence layer — bright on a motion-defined form (reading)
+        # READING — a LONG raw-frame window (the flicker averages out over ~1s) + the throttled directional
+        # read-map + its saccadic scan path. Filled only while a motion-defined form is present; farneback is
+        # ~150ms so it recomputes every few thick ticks and the eye reads off the cache between.
+        from collections import deque as _deque
+        self._read_frames = _deque(maxlen=28)   # raw greyscale window for the reading map (longer than _frames)
+        self._read_map = None                   # 1 − direction-coherence, letters bright
+        self._read_scan = []                    # fixation path [{x,y,r,row}] in reading order
+        self._read_tick = 0                     # throttle counter for the costly farneback pass
         self._last_object_id = None
         self._last_chroma = None          # current foveal opponent chroma — the COLOUR half of recall (a/b)
 
@@ -920,6 +961,28 @@ class VideoStream:
         # lifts out where energy sees only noise (probe 2026-07-13). Computed on the mono path only (stereo
         # depth already binds figure/ground); one blur pass over the held window, so it's cheap.
         self._coherence_map = _motion_coherence(self._frames) if depth is None else None
+        # READING — when a motion-defined form is PRESENT (the cheap scalar coherence found a coherent figure),
+        # the eye reads it: accrue the long raw window, and every few ticks recompute the directional read-map
+        # (farneback, ~150ms) + its left-to-right saccade path. Between recomputes the scan rides the cache, so
+        # the costly flow runs ~1/sec while the fovea sweeps the line each frame. Off a text scene → cleared.
+        # gate: a motion-defined form is present AND energy sees NO compact object — a coherently-moving
+        # CAR is an object (energy binds it), not text, so it must not pay the ~150ms farneback nor read as
+        # letters. Text is where coherence lifts a figure but energy only flickers (probe 2026-07-13).
+        e_compact = any(0.01 < float(m.mean()) < 0.6 for m in _temporal_activity(self._frames))
+        if depth is None and not e_compact and self._coherence_summary().get("present"):
+            self._read_frames.append(g)
+            self._read_tick += 1
+            if len(self._read_frames) >= 8 and (self._read_tick % 4 == 1 or self._read_map is None):
+                rm = _read_coherence(list(self._read_frames))
+                if rm is not None:
+                    from process.saccade import reading_scan
+                    self._read_map = rm
+                    self._read_scan = reading_scan(rm)
+        else:
+            if self._read_frames:
+                self._read_frames.clear()
+            self._read_map = None
+            self._read_scan = []
         self._last_mask = fov                           # the foveal region (parts cluster within it)
         # the SHAPE the eye is on — the silhouette of the figure-ground object under the fovea, read as
         # its frequency signature (the V4 contour organ) PLUS its mean opponent colour. Feeds category
