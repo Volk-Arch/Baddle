@@ -407,6 +407,18 @@ function renderReading(rd) {
   };
   btn.addEventListener('click', teach);
   inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') teach(); });
+  // read aloud — the eye sounds what it recognised, in the substrate's own formant voice (sight → speech)
+  const aloud = document.getElementById('reading-aloud-btn');
+  if (aloud) aloud.addEventListener('click', async () => {
+    try {
+      const r = await fetch('/api/vision/read_aloud', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      if (!r.ok) { const j = await r.json().catch(() => ({})); const m = document.getElementById('reading-teacher'); if (m) m.textContent = '⚠ ' + (j.error || 'нечего читать'); return; }
+      const said = r.headers.get('X-Baddle-Read') || '';
+      const url = URL.createObjectURL(await r.blob());
+      const a = new Audio(url); a.onended = () => URL.revokeObjectURL(url); a.play().catch(() => {});
+      const m = document.getElementById('reading-teacher'); if (m && said) m.textContent = 'читает вслух: ' + said;
+    } catch (e) { /* offline */ }
+  });
 })();
 
 function drawPreview() {

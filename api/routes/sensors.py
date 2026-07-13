@@ -557,6 +557,47 @@ def api_vision_teach_reading():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
+@bp.route("/api/vision/read_aloud", methods=["POST"])
+def api_vision_read_aloud():
+    """The eye READS ALOUD what it recognised — the cleaned line → the substrate's OWN formant voice
+    (espeak G2P → ipa_to_audio formants, prosody from state), NOT Piper: reading is heard in the same
+    robot-cousin voice the cochlea hears, sight closing to speech. Returns audio/wav, or 400 if nothing
+    is read yet. Body: {text?} — override the read line (else the current scan's recognised text)."""
+    import io as _io
+    import numpy as _np
+    from scipy.io import wavfile as _wavfile
+    from core.phoneme_synthesizer import text_to_audio, SR, VOICE_BRIGHT
+    from core.projections import substrate_voice_params
+    rt = get_runtime()
+    vs = getattr(rt, "_video_stream", None)
+    data = request.get_json(silent=True) or {}
+    text = str(data.get("text") or (vs.read_aloud_text() if vs is not None else "")).strip()
+    if not text:
+        return jsonify({"ok": False, "error": "nothing read yet — nothing to sound"}), 400
+    try:
+        vp = substrate_voice_params(rt.loop.state)
+    except Exception:
+        vp = {}
+    try:
+        wave = text_to_audio(text, f0=float(vp.get("f0", 120.0)), rate=float(vp.get("rate", 1.0)), bright=VOICE_BRIGHT)
+    except Exception as e:
+        return jsonify({"ok": False, "error": f"synthesis failed: {e}"}), 500
+    wave = _np.asarray(wave)
+    if wave.size == 0:
+        return jsonify({"ok": False, "error": "empty waveform"}), 500
+    try:
+        rt._mark_speaking(wave.size / float(SR))         # gate the mic during playback (echo guard)
+    except Exception:
+        pass
+    peak = float(_np.max(_np.abs(wave))) or 1.0
+    buf = _io.BytesIO()
+    _wavfile.write(buf, SR, (wave / peak * 0.85 * 32767).astype(_np.int16))
+    buf.seek(0)
+    resp = Response(buf.read(), mimetype="audio/wav")
+    resp.headers["X-Baddle-Read"] = text
+    return resp
+
+
 # ── Server-side drive. realtime=true (default) → FreeRun: the world in its OWN process (30fps
 # shared-memory ring, ZOH motor), the substrate samples at its own cadence — viewer FPS and decision
 # rate decoupled. realtime=false → DriveRun: lockstep fast-forward прожитый опыт (fills action_log

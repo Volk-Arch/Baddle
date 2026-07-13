@@ -1640,6 +1640,17 @@ class VideoStream:
             return ""
         return "".join((w if w else "□") for w in self._read_labels)
 
+    def read_aloud_text(self) -> str:
+        """The recognised line CLEANED for the voice — unsure fixations dropped, the sweep's over-sampled
+        repeats collapsed (8 fixations over 6 glyphs read «SUUP22CH» → «SUP2CH»). This string goes to the
+        substrate's OWN formant voice (ipa via espeak → formants), so the eye reads it aloud in its own
+        voice — the glyph→sound half of «vision→phonemes», closing sight to speech (roadmap)."""
+        out = []
+        for w in self._read_labels:
+            if w and (not out or out[-1] != w):     # drop «□», collapse consecutive duplicates
+                out.append(w)
+        return "".join(out)
+
     def feed(self, frames: Iterable) -> list:
         """Run the whole stream; returns the per-frame trace (focus, prediction_error). The
         substrate LIVES the video — узнаёт знакомое, прогноз сходится на предсказуемом, рвётся и
