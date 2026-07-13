@@ -1990,12 +1990,20 @@ button:disabled {
 .drive-tele-row b { color: #dfe2ea; font-variant-numeric: tabular-nums; font-weight: 600; }
 .drive-tele-row b.tele-count { color: #6a6a72; }
 .drive-tele-row b.tele-count.hot { color: #e0715c; }   /* a nonzero incident tally glows */
-.drive-collapse { border-top: 1px solid #2c2e36; margin-top: 14px; }
-.drive-collapse > summary { font-size: 11px; color: var(--text-dim); text-transform: uppercase; letter-spacing: .05em; cursor: pointer; padding: 10px 0 2px; list-style: none; user-select: none; }
-.drive-collapse > summary::-webkit-details-marker { display: none; }
-.drive-collapse > summary::before { content: '▸ '; color: #6f6f78; }
-.drive-collapse[open] > summary::before { content: '▾ '; }
-.drive-collapse-body { padding: 8px 0 12px; max-width: 420px; }
+/* ── Переключатели «Действий»: act-bar = ОДНО действие за раз (вождение · досягание ·
+   радио · …), data-bar = ОДИН вид связанных данных внутри действия. Заменили стопку
+   <details class="drive-collapse"> — навал панелей, из которого вкладка состояла раньше. ── */
+.act-bar { display: flex; gap: 8px; flex-wrap: wrap; margin: 2px 0 16px; }
+.act-btn { background: #1c1f28; border: 1px solid #34384a; color: #aeb4c2; border-radius: 9px;
+  padding: 8px 16px; font-size: 13px; cursor: pointer; transition: background .15s, border-color .15s, color .15s; }
+.act-btn:hover { border-color: #464b60; }
+.act-btn.active { background: #16241c; border-color: #2f6e4a; color: #eaf2ec; }
+.data-bar { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 14px; padding-top: 10px; border-top: 1px solid #2c2e36; }
+.data-chip { background: transparent; border: 1px solid transparent; color: var(--text-dim); border-radius: 7px;
+  padding: 4px 10px; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; cursor: pointer; }
+.data-chip:hover { color: var(--text); border-color: #34384a; }
+.data-chip.active { color: #7fb89a; border-color: #2f6e4a; background: #14231a; }
+.data-view { padding: 10px 0 12px; max-width: 560px; }
 @media (max-width: 640px) { .drive-view-main { max-width: 100%; } }
 
 /* ── Тапбар снизу (chunk 3) — переопределяет .tabs. order:10 → низ #app flex. ─ */

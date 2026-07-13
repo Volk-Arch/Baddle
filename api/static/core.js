@@ -281,6 +281,20 @@ function selectTab(name) {
   if (name === 'assistant' && typeof loadActiveTask === 'function') loadActiveTask();
 }
 
+// «Действия» — переключатель занятий: в один момент субстрат занят ОДНИМ делом
+// (вождение · досягание · радио · …). selectAct только переключает DOM — панельные
+// поллеры (voxel.js, radio.js, drive-поллеры interaction.js) сами гейтятся
+// ВИДИМОСТЬЮ своей панели, поэтому смена действия глушит чужие потоки без хуков.
+let currentAct = (() => { try { return localStorage.getItem('baddleAct') || 'drive'; } catch (e) { return 'drive'; } })();
+function selectAct(name) {
+  currentAct = name;
+  try { localStorage.setItem('baddleAct', name); } catch (e) {}
+  document.querySelectorAll('#act-bar .act-btn').forEach(b => b.classList.toggle('active', b.dataset.act === name));
+  document.querySelectorAll('.act-panel').forEach(p => p.toggleAttribute('hidden', p.dataset.act !== name));
+}
+document.querySelectorAll('#act-bar .act-btn').forEach(b => b.addEventListener('click', () => selectAct(b.dataset.act)));
+if (currentAct !== 'drive') selectAct(currentAct);   // восстановить последнее занятие
+
 async function refreshState() {
   try {
     const [stateR, trajR, seR] = await Promise.all([

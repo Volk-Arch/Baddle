@@ -450,7 +450,7 @@ function _runStreamLoop() {
           && res.hierarchy.children[0].label) || null;
         camState._hierTick = (camState._hierTick || 0) + 1;   // throttle → the tree doesn't jump every frame
         const _hierEl = document.getElementById('cam-hierarchy');
-        if (res.hierarchy && camState._hierTick % 5 === 0 && !(_hierEl && _hierEl.dataset.collapsed === '1'))
+        if (res.hierarchy && camState._hierTick % 5 === 0 && _hierEl && _hierEl.offsetParent !== null)
           renderHierarchy(res.hierarchy, res.spatial, res.describe);
         if (camState.showRecall === false) { /* «строить образ» off — leave the «выключено» placeholder, no swap */ }
         else if (res.scene_recall) renderSceneRecall(res.scene_recall);   // «о чём думает» = whole scene (mosaic
@@ -560,8 +560,22 @@ const srvState = { on: false, pollId: null, fovea: null, mapSim: null };
 // background. Igor 2026-07-12: the tab «захлёбывалось» because it streamed a ride nobody opened.
 function driveTabActive() {
   return (typeof currentTab !== 'undefined' && currentTab === 'drive'
+          && (typeof currentAct === 'undefined' || currentAct === 'drive')   // на чужом действии не тянем
           && document.visibilityState === 'visible');
 }
+// Связанные данные вождения — data-bar под гейджами показывает ОДИН вид за раз
+// (поле · карта · трасса · о чём думает · иерархия); клик по активному чипу закрывает.
+// Выбор переживает перезагрузку; поллеры поля/иерархии гейтятся выбранным видом.
+let driveView = (() => { try { return localStorage.getItem('baddleDriveView') || ''; } catch (e) { return ''; } })();
+function selectDriveView(name) {
+  driveView = name || '';
+  try { localStorage.setItem('baddleDriveView', driveView); } catch (e) {}
+  document.querySelectorAll('#drive-data-bar .data-chip').forEach(c => c.classList.toggle('active', c.dataset.view === driveView));
+  document.querySelectorAll('.act-panel[data-act="drive"] .data-view').forEach(v => v.toggleAttribute('hidden', v.dataset.view !== driveView));
+}
+document.querySelectorAll('#drive-data-bar .data-chip').forEach(c =>
+  c.addEventListener('click', () => selectDriveView(c.dataset.view === driveView ? '' : c.dataset.view)));
+if (driveView) selectDriveView(driveView);
 async function startServerDrive(opts) {
   opts = opts || {};
   if (camState.running) stopCamera();                      // both would feed the SAME VideoStream
@@ -605,8 +619,7 @@ function attachServerDriveView() {
   if (srvState.on) return;
   srvState.on = true;
   const btn = document.getElementById('srv-drive-btn'); if (btn) btn.textContent = '⏹ остановить';
-  const mapWrap = document.getElementById('drive-map-wrap'); if (mapWrap) mapWrap.style.display = '';
-  const fieldWrap = document.getElementById('drive-field-wrap'); if (fieldWrap) fieldWrap.style.display = '';
+  if (!driveView) selectDriveView('field');                  // едет → открой «как понимает», если вид не выбран
   // the track map needs the local twin-sim renderer; a tab that ATTACHES (auto-start / другая вкладка /
   // API) never ran the START path that builds it, so the map sat blank. Build it here too (built-in
   // circuit — the attaching tab doesn't know the drawn track, но кольцо + точка честны).
@@ -647,7 +660,7 @@ function attachServerDriveView() {
   if (fieldImg) {
     (async () => {
       while (srvState.on) {
-        if (!driveTabActive()) { await new Promise((res) => setTimeout(res, 400)); continue; }  // off-tab → don't pull
+        if (!driveTabActive() || driveView !== 'field') { await new Promise((res) => setTimeout(res, 400)); continue; }  // вид скрыт → не тянем
         try {
           const r = await fetch('/api/sim/drive/field.jpg?t=' + Date.now());
           if (r.ok) {
@@ -689,8 +702,6 @@ async function stopServerDrive() {
   try { await fetch('/api/sim/drive/stop', { method: 'POST' }); } catch (e) { /* already down */ }
   const btn = document.getElementById('srv-drive-btn'); if (btn) btn.textContent = '🏎 поехать';
   const status = document.getElementById('cam-status'); if (status) status.textContent = 'остановлено';
-  const mapWrap = document.getElementById('drive-map-wrap'); if (mapWrap) mapWrap.style.display = 'none';
-  const fieldWrap = document.getElementById('drive-field-wrap'); if (fieldWrap) fieldWrap.style.display = 'none';
   const cm = document.getElementById('cam-motor'); if (cm) cm.style.display = 'none';
   const strm = document.getElementById('drive-stream'); if (strm) { strm.style.display = 'none'; }   // the fetch loop exits on srvState.on=false + revokes its blob
   const prev = document.getElementById('cam-preview');
@@ -755,7 +766,6 @@ function stopCamera() {
   camState.running = false; camState.bbox = null; camState.source = '';
   const peekWrap = document.getElementById('chat-vision-peek');
   if (peekWrap) peekWrap.setAttribute('hidden', '');           // hide the chat peek when the stream stops
-  const mapWrap = document.getElementById('drive-map-wrap'); if (mapWrap) mapWrap.style.display = 'none';
   if (camState.simRAF) { cancelAnimationFrame(camState.simRAF); camState.simRAF = null; }
   if (camState.sim) {                                       // stop the drive simulator + its key handlers
     document.removeEventListener('keydown', camState.sim.key);
@@ -814,8 +824,9 @@ function stopDaydream() {
   if (camState.daydreamId) { clearInterval(camState.daydreamId); camState.daydreamId = null; }
 }
 
-function openVision() {                                      // the 👁 button now opens the «Вождение» tab
+function openVision() {                                      // the 👁 button opens «Действия» на вождении
   if (typeof selectTab === 'function') selectTab('drive');
+  if (typeof selectAct === 'function') selectAct('drive');
   if (!camState.running) startDaydream();                   // idle → the substrate daydreams its held образы
 }
 function closeVision() {                                     // kept for callers; there is no modal to hide now
@@ -826,6 +837,7 @@ function closeVision() {                                     // kept for callers
 const peekOpenBtn = document.getElementById('cam-peek-open');
 if (peekOpenBtn) peekOpenBtn.addEventListener('click', async () => {
   if (typeof selectTab === 'function') selectTab('drive');
+  if (typeof selectAct === 'function') selectAct('drive');
   // «во весь экран» = explicit opt-in to watch the ride full-rate on the tab. The auto-attach SKIPS the
   // private ride, so attach it by hand here (a user-started drive the tab attaches on its own anyway).
   try {
@@ -847,7 +859,7 @@ if (simRecallCb) simRecallCb.addEventListener('change', () => {
   const box = document.getElementById('cam-recall');
   if (box && !simRecallCb.checked) box.innerHTML = '<span style="font-size:12px;color:#5a5a62;">выключено — быстрее</span>';
 });
-// иерархия и «о чём думает» теперь нативные <details> (свёрнуты по умолчанию) — свой JS не нужен
+// иерархия и «о чём думает» — виды data-bar (selectDriveView); рендер иерархии гейтится видимостью
 const videoFileBtn = document.getElementById('video-file-btn');
 const videoFileInput = document.getElementById('video-file-input');
 if (videoFileBtn && videoFileInput) {

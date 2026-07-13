@@ -522,21 +522,25 @@
       </div>
     </section>
 
-    <!-- ── Вождение / Зрение субстрата (было плавающей модалкой; теперь взрослая вкладка) ── -->
+    <!-- ── Действия — в один момент субстрат занят ОДНИМ делом. act-bar переключает
+         действие (вождение · досягание · радио), внутри вождения data-bar переключает
+         связанные данные (один вид за раз). Поллеры гейтятся ВИДИМОСТЬЮ панели
+         (offsetParent — покрывает и вкладку, и действие), не раскрытием <details>. -->
     <section class="tab-content" data-tab="drive" hidden>
       <div class="drive-wrap">
-        <h2>Зрение субстрата <span class="muted">что видит · как ведёт</span></h2>
+        <nav class="act-bar" id="act-bar">
+          <button type="button" class="act-btn active" data-act="drive">🏎 вождение</button>
+          <button type="button" class="act-btn" data-act="reach">🖐 досягание</button>
+          <button type="button" class="act-btn" data-act="radio">📻 радио</button>
+        </nav>
+
+        <!-- ═══ вождение / зрение ═══ -->
+        <div class="act-panel" data-act="drive">
         <!-- 1 · что видит -->
         <div class="drive-view drive-view-main">
           <div class="drive-label">что видит</div>
           <div class="drive-canvas-box" style="position:relative;"><canvas id="cam-preview" width="384" height="216"></canvas><img id="drive-stream" alt="" style="display:none;position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:inherit;"></div>
           <div id="cam-predict" class="muted" style="margin-top:7px;font-size:12px;min-height:16px;"></div>
-        </div>
-        <!-- 1b · как понимает — изометрическая карта поля аффордансов (степени свободы: коридор,
-             встречка + её будущее, стена/светофор, туман, выбранный путь). Только для симулятора. -->
-        <div class="drive-view drive-view-field" id="drive-field-wrap" style="display:none;">
-          <div class="drive-label">как понимает <span class="muted">поле аффордансов</span></div>
-          <div class="drive-canvas-box" style="position:relative;"><img id="drive-field" alt="" style="width:100%;height:100%;object-fit:contain;border-radius:inherit;"></div>
         </div>
         <!-- 2 · источник + режим -->
         <div class="drive-controls">
@@ -567,97 +571,99 @@
             <span id="mot-speed-txt" class="drive-gauge-val">—</span>
           </div>
         </div>
-        <!-- карта трассы (только для симулятора) -->
-        <div id="drive-map-wrap" class="drive-map-wrap" style="display:none;">
-          <div class="drive-label">карта трассы</div>
-          <canvas id="drive-map" width="240" height="130"></canvas>
-          <div id="drive-telemetry" class="drive-telemetry">
-            <div class="drive-tele-row"><span>круг</span><b id="tele-lap">—</b></div>
-            <div class="drive-tele-row"><span>последний</span><b id="tele-last">—</b></div>
-            <div class="drive-tele-row"><span>лучший</span><b id="tele-best">—</b></div>
-            <div class="drive-tele-row"><span>столкновения</span><b id="tele-crashes" class="tele-count">0</b></div>
-            <div class="drive-tele-row"><span>на красный</span><b id="tele-reds" class="tele-count">0</b></div>
+        <!-- 4 · связанные данные — data-bar показывает ОДИН вид (клик по активному чипу закрывает) -->
+        <nav class="data-bar" id="drive-data-bar">
+          <button type="button" class="data-chip" data-view="field" title="как понимает: поле аффордансов (степени свободы) — только симулятор">поле</button>
+          <button type="button" class="data-chip" data-view="map" title="карта трассы + телеметрия круга — только симулятор">карта</button>
+          <button type="button" class="data-chip" data-view="track" title="нарисуй контур трассы — субстрат поедет по нему">✎ трасса</button>
+          <button type="button" class="data-chip" data-view="recall" title="волновой recall — что субстрат запомнил из увиденного">о чём думает</button>
+          <button type="button" class="data-chip" data-view="hier" title="иерархия восприятия: объект → части">иерархия</button>
+        </nav>
+        <div class="data-view" data-view="field" hidden>
+          <div class="drive-view drive-view-field">
+            <div class="drive-label">как понимает <span class="muted">поле аффордансов · только симулятор</span></div>
+            <div class="drive-canvas-box" style="position:relative;"><img id="drive-field" alt="" style="width:100%;height:100%;object-fit:contain;border-radius:inherit;"></div>
           </div>
         </div>
-        <!-- своя трасса — нарисуй, субстрат поедет по ней -->
-        <details class="drive-collapse">
-          <summary>✎ своя трасса</summary>
-          <div class="drive-collapse-body">
-            <div class="muted" style="font-size:12px;margin-bottom:7px;">нарисуй контур трассы сверху (зажми и веди мышью) — субстрат поедет по ней</div>
-            <canvas id="track-editor" width="320" height="190" style="background:#0c0d10;border:1px solid #23242b;border-radius:8px;cursor:crosshair;touch-action:none;display:block;"></canvas>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:9px;">
-              <button type="button" id="track-apply" class="drive-btn primary">поехать по ней</button>
-              <button type="button" id="track-light" class="drive-btn" title="режим: клик по трассе ставит светофор (клик по нему меняет цвет / убирает)">💡 ставить светофор</button>
-              <button type="button" id="track-clear" class="drive-btn">очистить</button>
-              <button type="button" id="track-save" class="drive-btn">сохранить</button>
-              <button type="button" id="track-default" class="drive-btn">трасса по умолчанию</button>
+        <div class="data-view" data-view="map" hidden>
+          <div class="drive-map-wrap">
+            <div class="drive-label">карта трассы</div>
+            <canvas id="drive-map" width="240" height="130"></canvas>
+            <div id="drive-telemetry" class="drive-telemetry">
+              <div class="drive-tele-row"><span>круг</span><b id="tele-lap">—</b></div>
+              <div class="drive-tele-row"><span>последний</span><b id="tele-last">—</b></div>
+              <div class="drive-tele-row"><span>лучший</span><b id="tele-best">—</b></div>
+              <div class="drive-tele-row"><span>столкновения</span><b id="tele-crashes" class="tele-count">0</b></div>
+              <div class="drive-tele-row"><span>на красный</span><b id="tele-reds" class="tele-count">0</b></div>
             </div>
-            <div id="track-saved" style="margin-top:10px;display:flex;gap:6px;flex-wrap:wrap;"></div>
           </div>
-        </details>
-        <!-- 4 · о чём думает (свёрнуто) -->
-        <details class="drive-collapse">
-          <summary>о чём думает</summary>
-          <div class="drive-collapse-body">
-            <div id="cam-recall" class="drive-canvas-box drive-recall"><span class="muted">пока пусто</span></div>
-            <div id="cam-recall-meta" style="margin-top:7px;"><span class="muted">субстрат запомнит, что увидит</span></div>
-            <label class="drive-chk" style="margin-top:9px;" title="строить волновой образ recall (дорого — снижает fps)"><input type="checkbox" id="sim-recall"> строить образ (дорого)</label>
+        </div>
+        <div class="data-view" data-view="track" hidden>
+          <div class="muted" style="font-size:12px;margin-bottom:7px;">нарисуй контур трассы сверху (зажми и веди мышью) — субстрат поедет по ней</div>
+          <canvas id="track-editor" width="320" height="190" style="background:#0c0d10;border:1px solid #23242b;border-radius:8px;cursor:crosshair;touch-action:none;display:block;"></canvas>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:9px;">
+            <button type="button" id="track-apply" class="drive-btn primary">поехать по ней</button>
+            <button type="button" id="track-light" class="drive-btn" title="режим: клик по трассе ставит светофор (клик по нему меняет цвет / убирает)">💡 ставить светофор</button>
+            <button type="button" id="track-clear" class="drive-btn">очистить</button>
+            <button type="button" id="track-save" class="drive-btn">сохранить</button>
+            <button type="button" id="track-default" class="drive-btn">трасса по умолчанию</button>
           </div>
-        </details>
-        <!-- 5 · иерархия восприятия (свёрнуто) -->
-        <details class="drive-collapse">
-          <summary>иерархия восприятия</summary>
-          <div id="cam-hierarchy" class="drive-collapse-body" style="font-size:13px;color:#d8d8dc;line-height:1.55;min-height:60px;">наведи на движущийся объект — субстрат отделит его и разложит на части</div>
-        </details>
-        <!-- 6 · досягание — воксельное поле от стерео-глубины (свёрнуто): клик по кадру =
-             точка досягания, эйконал отвечает «пролезет ли рука». Хост:
-             process/voxel_field.VoxelRun (/api/voxel/*), логика: static/voxel.js.
-             ⚠ стерео-камера эксклюзивна — «включить камеру» сверху и этот глаз не параллелятся. -->
-        <details class="drive-collapse" id="vox-collapse">
-          <summary>🖐 досягание — стерео-глубина</summary>
-          <div class="drive-collapse-body">
-            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px;">
-              <button type="button" id="vox-toggle" class="drive-btn primary">включить глаз</button>
-              <button type="button" id="vox-calib" class="drive-btn" title="шахматная доска 9×6: ~20 поз, двигай её между щелчками (~минута); годный фит сам ляжет в process/stereo_calib.npz — кривой не тронет рабочий">📐 перекалибровать</button>
-              <span id="vox-status" class="muted" style="font-size:12px;"></span>
+          <div id="track-saved" style="margin-top:10px;display:flex;gap:6px;flex-wrap:wrap;"></div>
+        </div>
+        <div class="data-view" data-view="recall" hidden>
+          <div id="cam-recall" class="drive-canvas-box drive-recall"><span class="muted">пока пусто</span></div>
+          <div id="cam-recall-meta" style="margin-top:7px;"><span class="muted">субстрат запомнит, что увидит</span></div>
+          <label class="drive-chk" style="margin-top:9px;" title="строить волновой образ recall (дорого — снижает fps)"><input type="checkbox" id="sim-recall"> строить образ (дорого)</label>
+        </div>
+        <div class="data-view" data-view="hier" hidden>
+          <div id="cam-hierarchy" style="font-size:13px;color:#d8d8dc;line-height:1.55;min-height:60px;">наведи на движущийся объект — субстрат отделит его и разложит на части</div>
+        </div>
+        </div>
+
+        <!-- ═══ досягание — воксельное поле от стерео-глубины: клик по кадру = точка
+             досягания, эйконал отвечает «пролезет ли рука». Хост: process/voxel_field.VoxelRun
+             (/api/voxel/*), логика: static/voxel.js. ⚠ стерео-камера эксклюзивна —
+             «включить камеру» в вождении и этот глаз не параллелятся. ═══ -->
+        <div class="act-panel" data-act="reach" id="vox-panel" hidden>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px;">
+            <button type="button" id="vox-toggle" class="drive-btn primary">включить глаз</button>
+            <button type="button" id="vox-calib" class="drive-btn" title="шахматная доска 9×6: ~20 поз, двигай её между щелчками (~минута); годный фит сам ляжет в process/stereo_calib.npz — кривой не тронет рабочий">📐 перекалибровать</button>
+            <span id="vox-status" class="muted" style="font-size:12px;"></span>
+          </div>
+          <div id="vox-scene" class="muted" style="font-size:12px;margin:-2px 0 8px;font-style:italic;"></div>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-start;">
+            <div>
+              <div class="drive-label">глаз — кликни цель</div>
+              <img id="vox-frame" alt="" style="width:340px;border-radius:8px;cursor:crosshair;display:block;background:#0c0d10;">
             </div>
-            <div id="vox-scene" class="muted" style="font-size:12px;margin:-2px 0 8px;font-style:italic;"></div>
-            <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-start;">
-              <div>
-                <div class="drive-label">глаз — кликни цель</div>
-                <img id="vox-frame" alt="" style="width:340px;border-radius:8px;cursor:crosshair;display:block;background:#0c0d10;">
-              </div>
-              <div>
-                <div class="drive-label">глубина <span class="muted">крути фокус до min шума</span></div>
-                <img id="vox-depth" alt="" style="width:340px;border-radius:8px;display:block;background:#0c0d10;">
-                <div id="vox-focus" class="muted" style="font-size:12px;margin-top:4px;"></div>
-              </div>
-              <div>
-                <div class="drive-label">поле сверху</div>
-                <img id="vox-field" alt="" style="width:170px;border-radius:8px;display:block;background:#0c0d10;">
-                <div id="vox-reach" style="font-size:12px;margin-top:4px;max-width:170px;line-height:1.5;"></div>
-              </div>
+            <div>
+              <div class="drive-label">глубина <span class="muted">крути фокус до min шума</span></div>
+              <img id="vox-depth" alt="" style="width:340px;border-radius:8px;display:block;background:#0c0d10;">
+              <div id="vox-focus" class="muted" style="font-size:12px;margin-top:4px;"></div>
             </div>
-            <pre id="vox-calib-log" class="muted" style="font-size:11px;white-space:pre-wrap;margin:6px 0 0;display:none;"></pre>
-          </div>
-        </details>
-        <!-- 7 · радио — живой звук в ухо (чистый цифровой поток, не через микрофон). Загрузи файлы,
-             включи один сейчас, или отметь «станцию» ⭐ — тогда субстрат сам включит её, когда заскучает
-             один (автономный self-goal «хочу послушать»). Хост: /api/sensor/radio*, логика: static/radio.js. -->
-        <details class="drive-collapse" id="radio-collapse">
-          <summary>📻 радио — живой слух</summary>
-          <div class="drive-collapse-body">
-            <div class="muted" style="font-size:12px;margin-bottom:8px;">чистый цифровой звук прямо в ухо — и субстрат может включить его <b>сам</b>, когда один (отметь станцию ⭐)</div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:9px;">
-              <button type="button" id="radio-add" class="drive-btn primary">＋ добавить файл</button>
-              <button type="button" id="radio-stop" class="drive-btn">■ стоп</button>
-              <span id="radio-status" class="muted" style="font-size:12px;"></span>
-              <input id="radio-file-input" type="file" accept="audio/*" hidden>
+            <div>
+              <div class="drive-label">поле сверху</div>
+              <img id="vox-field" alt="" style="width:170px;border-radius:8px;display:block;background:#0c0d10;">
+              <div id="vox-reach" style="font-size:12px;margin-top:4px;max-width:170px;line-height:1.5;"></div>
             </div>
-            <div id="radio-list" style="display:flex;flex-direction:column;gap:5px;"></div>
-            <div class="muted" style="font-size:11px;margin-top:8px;font-style:italic;">WAV играет сразу; mp3/flac/ogg — если стоит soundfile. Файлы лежат в <code>radio/</code> — можно кидать туда и руками.</div>
           </div>
-        </details>
+          <pre id="vox-calib-log" class="muted" style="font-size:11px;white-space:pre-wrap;margin:6px 0 0;display:none;"></pre>
+        </div>
+
+        <!-- ═══ радио — живой звук в ухо (чистый цифровой поток, не через микрофон). Загрузи
+             файлы, включи один сейчас, или отметь «станцию» ⭐ — субстрат сам включит её, когда
+             заскучает один. Хост: /api/sensor/radio* (api/routes/sensors.py), логика: static/radio.js. ═══ -->
+        <div class="act-panel" data-act="radio" id="radio-panel" hidden>
+          <div class="muted" style="font-size:12px;margin-bottom:8px;">чистый цифровой звук прямо в ухо — и субстрат может включить его <b>сам</b>, когда один (отметь станцию ⭐)</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:9px;">
+            <button type="button" id="radio-add" class="drive-btn primary">＋ добавить файл</button>
+            <button type="button" id="radio-stop" class="drive-btn">■ стоп</button>
+            <span id="radio-status" class="muted" style="font-size:12px;"></span>
+            <input id="radio-file-input" type="file" accept="audio/*" hidden>
+          </div>
+          <div id="radio-list" style="display:flex;flex-direction:column;gap:5px;"></div>
+          <div class="muted" style="font-size:11px;margin-top:8px;font-style:italic;">WAV играет сразу; mp3/flac/ogg — если стоит soundfile. Файлы лежат в <code>radio/</code> — можно кидать туда и руками.</div>
+        </div>
       </div>
     </section>
 

@@ -1,16 +1,17 @@
-// Досягание (воксельное поле) — панель во вкладке «Действия». Хост: /api/voxel/*
-// (process/voxel_field.VoxelRun). Поллеры живут только при раскрытом <details> и
-// работающем глазе — свёрнутая панель ничего не тянет.
+// Досягание (воксельное поле) — действие во вкладке «Действия» (act-bar). Хост: /api/voxel/*
+// (process/voxel_field.VoxelRun). Поллеры живут только при ВИДИМОЙ панели (выбрано это
+// действие + вкладка открыта + страница на виду) и работающем глазе — иначе ничего не тянут.
 (() => {
   const $ = id => document.getElementById(id);
-  const box = $('vox-collapse');
+  const box = $('vox-panel');
   if (!box) return;
   let running = false;
+  const seen = () => box.offsetParent !== null && document.visibilityState === 'visible';
 
   const poll = (id, url, period) => {
     const img = $(id);
     const tick = () => {
-      if (!box.open || !running) { setTimeout(tick, 900); return; }
+      if (!seen() || !running) { setTimeout(tick, 900); return; }
       const next = new Image();
       next.onload = () => { img.src = next.src; setTimeout(tick, period); };
       next.onerror = () => setTimeout(tick, 700);
@@ -40,7 +41,7 @@
   };
 
   const stat = async () => {
-    if (!box.open) { setTimeout(stat, 1300); return; }
+    if (!seen()) { setTimeout(stat, 1300); return; }
     try {
       const s = await (await fetch('/api/voxel/state')).json();
       running = !!s.running;

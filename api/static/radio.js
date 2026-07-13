@@ -1,10 +1,11 @@
-// Радио — панель во вкладке «Действия»: загрузка файлов + запуск сейчас + автономная станция ⭐
-// (субстрат включит её сам, когда заскучает один). Хост: /api/sensor/radio* (api/routes/sensors.py).
-// Поллер живёт только при раскрытом <details> — свёрнутая панель ничего не тянет.
+// Радио — действие во вкладке «Действия» (act-bar): загрузка файлов + запуск сейчас + автономная
+// станция ⭐ (субстрат включит её сам, когда заскучает один). Хост: /api/sensor/radio*
+// (api/routes/sensors.py). Поллер живёт только при ВИДИМОЙ панели — иначе ничего не тянет.
 (() => {
   const $ = id => document.getElementById(id);
-  const box = $('radio-collapse');
+  const box = $('radio-panel');
   if (!box) return;
+  const seen = () => box.offsetParent !== null && document.visibilityState === 'visible';
 
   const post = (body) => fetch('/api/sensor/radio', {
     method: 'POST', headers: {'Content-Type': 'application/json'},
@@ -67,10 +68,9 @@
     e.target.value = '';
   };
 
-  const tick = () => {                                   // keep «играет сейчас» fresh while open
-    if (box.open) refresh();
-    setTimeout(tick, box.open ? 2000 : 1500);
+  const tick = () => {                                   // keep «играет сейчас» fresh while visible
+    if (seen()) refresh();
+    setTimeout(tick, seen() ? 2000 : 1500);
   };
-  box.addEventListener('toggle', () => { if (box.open) refresh(); });
   tick();
 })();
