@@ -212,37 +212,64 @@ def _motion_coherence(frames, sig: float = 3.0):
     return coh / m if m > 1e-9 else None
 
 
-def _read_coherence(frames, sig: float = 3.0):
-    """READING map — where a motion-DEFINED form (letters made of coherent flicker) sits, letters BRIGHT.
-    The scalar `_motion_coherence` DETECTS that a form is present (cheap, every frame); to actually READ it
-    the clean letter SHAPES are needed, and only a DIRECTIONAL flow gives them — the scalar signal drowns in
-    the video's vertically-correlated noise (probe 2026-07-13: at any window it lit noise stripes, not glyphs).
-    Farneback (cv2, lazy) accumulates per-pixel flow over the window; a motion-defined letter OSCILLATES so
-    its mean flow →0 while random background hallucinates a high direction-coherence, so `1 − coherence` lifts
-    the letters out (bright). Needs cv2 (else None → no reading this frame) and a LONG window (~24-30 frames)
-    to average the flicker; costs ~150ms/30f, so the caller THROTTLES + caches — reading isn't a per-frame
-    reflex, the eye dwells on a line. Biologically MT direction-coherence, the layer that reads common-fate."""
-    try:
-        import cv2
-    except Exception:
-        return None
+_ME_KERNELS: dict = {}   # cached spatial Gabor quadrature pairs per (orientation) — frame-independent
+
+
+def _read_coherence(frames, ds: int = 1):
+    """READING map — where TEXT sits, letters BRIGHT. Honest MT (V1/MT motion-energy, Adelson-Bergen 1985),
+    no cv2. Text is where movement-COHERENCE DEVIATES from the field: a motion-defined glyph moves coherently
+    in a noisy field (a coherence PEAK), a static glyph sits still in a moving field (a coherence DIP) — ONE
+    mechanism reads both (probe 2026-07-13, Igor: «у биологии нет выбора … читалось и так и так»).
+
+    Pipeline: oriented spatio-temporal Gabor quadrature → directional motion-energy per orientation →
+    the population's net direction VECTOR / total energy = MT direction-coherence (agreement) → read-map =
+    |coherence − median(coherence)| (the anomaly, bright either way). Downsampled (ds) for the ~180ms cost;
+    the caller throttles + caches — reading is a dwell, not a per-frame reflex. Replaces the farneback proxy
+    with the real thing: motion-energy is how V1 direction cells actually compute motion, and it needs no cv2."""
+    from scipy.ndimage import gaussian_filter
+    from scipy.signal import fftconvolve
+    from PIL import Image
     if frames is None or len(frames) < 6:
         return None
-    gs = [np.clip(np.asarray(f).mean(2) if np.asarray(f).ndim == 3 else np.asarray(f), 0, 255).astype(np.uint8)
-          for f in frames]
-    from scipy.ndimage import gaussian_filter
-    avx = avy = amag = None
-    for i in range(len(gs) - 1):
-        fl = cv2.calcOpticalFlowFarneback(gs[i], gs[i + 1], None, 0.5, 3, 15, 3, 5, 1.1, 0)
-        vx, vy = fl[..., 0], fl[..., 1]
-        if avx is None:
-            avx, avy, amag = vx.copy(), vy.copy(), np.hypot(vx, vy)
-        else:
-            avx += vx; avy += vy; amag += np.hypot(vx, vy)
-    coh = gaussian_filter(np.hypot(avx, avy) / (amag + 1e-6), sig)
-    rm = gaussian_filter(1.0 - coh, 2.0)                 # invert: letters (low dir-coherence) → bright
+    st = np.array([(np.asarray(f).mean(2) if np.asarray(f).ndim == 3 else np.asarray(f, dtype=float))[::ds, ::ds]
+                   for f in frames], dtype=float)
+    st = st - st.mean((1, 2), keepdims=True)             # remove per-frame exposure
+    T, H, W = st.shape
+    if H < 8 or W < 8:
+        return None
+    tt = np.arange(-4, 5)                                # temporal quadrature — fast(odd)/slow(even) → direction
+    tcos = (np.exp(-tt ** 2 / 8.0) * np.cos(2 * np.pi * 0.18 * tt))[:, None, None]
+    tsin = (np.exp(-tt ** 2 / 8.0) * np.sin(2 * np.pi * 0.18 * tt))[:, None, None]
+
+    if not _ME_KERNELS:
+        c = np.arange(-6, 7); xx, yy = np.meshgrid(c, c)
+        env = np.exp(-(xx ** 2 + yy ** 2) / (2 * 3.0 ** 2))
+        for th in (0.0, np.pi / 4, np.pi / 2, 3 * np.pi / 4):
+            xr = xx * np.cos(th) + yy * np.sin(th)
+            _ME_KERNELS[th] = (env * np.cos(2 * np.pi * 0.28 * xr), env * np.sin(2 * np.pi * 0.28 * xr))
+    vx = np.zeros((H, W)); vy = np.zeros((H, W)); tot = np.zeros((H, W))
+    for th, (ge, go) in _ME_KERNELS.items():
+        # ONE batched FFT over the whole stack (axes 1,2 = space) — not T separate convolutions (10× faster);
+        # then a batched temporal convolution (axis 0) for the fast/slow quadrature → direction selectivity.
+        se = fftconvolve(st, ge[None], mode="same", axes=(1, 2))    # spatial even, all frames at once
+        so = fftconvolve(st, go[None], mode="same", axes=(1, 2))    # spatial odd
+        a = fftconvolve(se, tcos, mode="same", axes=0); b = fftconvolve(so, tsin, mode="same", axes=0)
+        c2 = fftconvolve(so, tcos, mode="same", axes=0); d = fftconvolve(se, tsin, mode="same", axes=0)
+        e_pos = ((a - b) ** 2 + (c2 + d) ** 2).mean(0)   # motion one way along this orientation
+        e_neg = ((a + b) ** 2 + (c2 - d) ** 2).mean(0)   # the opposite way
+        net = e_pos - e_neg
+        vx += net * np.cos(th); vy += net * np.sin(th)
+        tot += e_pos + e_neg
+    coh = gaussian_filter(np.sqrt(vx ** 2 + vy ** 2) / (tot + 1e-6), 2.0)   # MT population direction coherence
+    rm = np.abs(coh - float(np.median(coh)))             # text = the coherence ANOMALY (peak OR dip)
     lo, hi = float(rm.min()), float(rm.max())
-    return (rm - lo) / (hi - lo) if hi > lo else None
+    if hi <= lo:
+        return None
+    rm = (rm - lo) / (hi - lo)
+    if ds > 1:                                           # back to the frame size the scan/fovea work in
+        rm = np.asarray(Image.fromarray((rm * 255).astype("uint8")).resize(
+            (W * ds, H * ds), Image.BILINEAR), dtype=float) / 255.0
+    return rm
 
 
 def _depth_segments(depth, min_frac: float = 0.006):
@@ -721,7 +748,8 @@ class VideoStream:
         # read-map + its saccadic scan path. Filled only while a motion-defined form is present; farneback is
         # ~150ms so it recomputes every few thick ticks and the eye reads off the cache between.
         from collections import deque as _deque
-        self._read_frames = _deque(maxlen=28)   # raw greyscale window for the reading map (longer than _frames)
+        self._read_frames = _deque(maxlen=16)   # raw window for the reading map — ~16 frames is the MT sweet spot
+        #                                          (clean glyphs at ~290ms full-res; longer only adds cost)
         self._read_map = None                   # 1 − direction-coherence, letters bright
         self._read_scan = []                    # fixation path [{x,y,r,row}] in reading order
         self._read_labels = []                  # the letter belief recognises at each fixation (None = unsure)
