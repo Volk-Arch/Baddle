@@ -135,24 +135,28 @@ def _global_scale(prev, cur, foe=None, lo: float = 0.96, hi: float = 1.04, steps
     return float(grid[min(vals, key=vals.get)])
 
 
-def _temporal_activity(frames, thr_k: float = 0.3, min_frac: float = 0.008):
-    """Objects from MOTION — the emergent figure/ground primitive (no colour, no learned objectness).
-    Per-pixel temporal VARIANCE over a frame window: a moving thing varies in time, the still background
-    ~doesn't. Returns a LIST of boolean masks — every connected mover ≥ min_frac of the frame, LARGEST
-    first; [] if none. Several movers → several objects (the click picks which is in focus). Assumes a
-    still background — the caller egomotion-compensates the window first so only own-motion remains."""
+def _motion_stack(frames):
+    """The egomotion-compensated window as a mean-subtracted float stack (per-frame exposure removed),
+    or None if too short / empty. BOTH motion signals read it: energy = its temporal std, coherence =
+    its spatially-pooled std ratio — one window, one exposure-normalisation, two readouts."""
     if frames is None or len(frames) < 3:
-        return []
+        return None
     stack = np.array([np.asarray(f).mean(2) if np.asarray(f).ndim == 3 else np.asarray(f, dtype=float)
                       for f in frames], dtype=float)
-    stack = stack - stack.reshape(len(stack), -1).mean(1)[:, None, None]   # remove per-frame exposure
-    std = stack.std(0)
-    if std.max() < 1e-9:
+    return stack - stack.reshape(len(stack), -1).mean(1)[:, None, None]
+
+
+def _mask_components(field, thr_k: float = 0.3, min_frac: float = 0.008, close_iter: int = 2):
+    """Substrate-relative figure/ground: a scalar field → connected masks above its OWN mean+kσ, LARGEST
+    first; [] if none. The SHARED segmentor for both motion readouts — temporal-activity ENERGY and motion
+    COHERENCE — so a second signal reuses ONE substrate-relative cut, not a second magic threshold."""
+    field = np.asarray(field, dtype=float)
+    if field.size == 0 or field.max() < 1e-9:
         return []
-    m = std > std.mean() + thr_k * std.std()
+    m = field > field.mean() + thr_k * field.std()
     try:
         from scipy.ndimage import binary_closing, binary_fill_holes, label
-        m = binary_fill_holes(binary_closing(m, iterations=2))
+        m = binary_fill_holes(binary_closing(m, iterations=close_iter))
         lbl, n = label(m)
         if n == 0:
             return []
@@ -162,6 +166,50 @@ def _temporal_activity(frames, thr_k: float = 0.3, min_frac: float = 0.008):
         return [lbl == i for _, i in comps]
     except Exception:
         return [m] if m.any() else []
+
+
+def _temporal_activity(frames, thr_k: float = 0.3, min_frac: float = 0.008):
+    """Objects from MOTION ENERGY — the emergent figure/ground primitive (no colour, no learned objectness).
+    Per-pixel temporal VARIANCE over a frame window: a moving thing varies in time, the still background
+    ~doesn't. Returns a LIST of boolean masks — every connected mover ≥ min_frac of the frame, LARGEST
+    first; [] if none. Several movers → several objects (the click picks which is in focus). Assumes a
+    still background — the caller egomotion-compensates the window first so only own-motion remains."""
+    stack = _motion_stack(frames)
+    if stack is None:
+        return []
+    return _mask_components(stack.std(0), thr_k, min_frac)
+
+
+def _motion_coherence(frames, sig: float = 3.0):
+    """MT motion COHERENCE — does the NEIGHBOURHOOD move together, not just «is there motion» (that's
+    energy). On a motion-DEFINED form — a shape made only of coherently-moving noise, with no static edge
+    (text-in-flicker) — energy (`_temporal_activity`'s std) fires EQUALLY on figure and ground: the form
+    is invisible to it. Coherence = std_t(spatially-blurred stack) / blur(std_t(stack)): motion that agrees
+    across a neighbourhood survives the spatial pool, independent flicker cancels. Returns a [0,1] map —
+    the coherently-moving figure bright, incoherent noise dark — gated to where motion EXISTS (energy above
+    its own mean; coherence is undefined in the still background). Still / too-short window → None.
+
+    Energy and coherence see DIFFERENT things (probe 2026-07-13): energy draws a clean object but only
+    noise on motion-text; coherence reads the text but smears a smooth object — two aspects of one motion
+    (how much / how agreed), like magno/parvo of one light. So this ADDS a readout, it does not replace."""
+    stack = _motion_stack(frames)
+    if stack is None:
+        return None
+    e = stack.std(0)
+    if e.max() < 1e-9:
+        return None
+    from scipy.ndimage import gaussian_filter
+    blur = np.stack([gaussian_filter(f, sig) for f in stack])
+    coh = gaussian_filter(blur.std(0) / (gaussian_filter(e, sig) + 1e-6), 2.0)
+    # MT coherence rides the ENERGY output — meaningful only where motion is SIGNIFICANT, the SAME
+    # substrate-relative cut the energy segmentor uses (mean+0.3σ). Weaker gates let coherence bleed into
+    # faint bloom/shadow motion OUTSIDE the real mover and phantom-segment a plain scene (probe: milk 54%
+    # of the coherent figure sat off the object); tying it to energy's own figure keeps coherence a
+    # REFINEMENT of motion (is it agreed?), never an invention of motion where energy sees none. On a
+    # motion-defined form energy is ~uniformly high across the field, so this barely cuts the form spatially.
+    coh = coh * (e > e.mean() + 0.3 * e.std())
+    m = float(coh.max())
+    return coh / m if m > 1e-9 else None
 
 
 def _depth_segments(depth, min_frac: float = 0.006):
@@ -201,7 +249,15 @@ def _segment_objects(frames, depth=None):
     learned up close binds it as a whole). Callers don't change when stereo fills `depth` — one seam."""
     if depth is not None:
         return _depth_segments(depth)
-    masks = _temporal_activity(frames)               # moving pixels (fragmented by uneven variance)
+    masks = _temporal_activity(frames)               # motion ENERGY movers (fragmented by uneven variance)
+    # motion COHERENCE movers — the figure that moves TOGETHER but has no static edge (a motion-defined
+    # form: text-in-noise). Energy is blind to it (fires on the whole flickering field); coherence lifts it
+    # out with the SAME substrate-relative cut. On a plain scene where energy already found the mover this
+    # adds ~nothing (the object moves coherently → the two agree, overlapping masks fold into one below);
+    # a motion-defined shape appears ONLY here — the reading arc's входной слой (probe 2026-07-13).
+    coh = _motion_coherence(frames)
+    if coh is not None:
+        masks = masks + _mask_components(coh, thr_k=0.5)   # stricter cut: only a clean coherent figure
     if not masks:
         return []
     union = masks[0].copy()
@@ -627,6 +683,7 @@ class VideoStream:
         self._use_learned_sem = True      # toggle: field reads the LEARNED layer once mature (else pure teacher)
         self._last_mask = None            # last object mask + frame + id — for hierarchy()
         self._last_frame_arr = None
+        self._coherence_map = None        # MT motion-coherence layer — bright on a motion-defined form (reading)
         self._last_object_id = None
         self._last_chroma = None          # current foveal opponent chroma — the COLOUR half of recall (a/b)
 
@@ -858,6 +915,11 @@ class VideoStream:
             fov = ((xx - cx) ** 2 + (yy - cy) ** 2) <= rad ** 2
         depth = getattr(self, "_depth_map", None)       # stereo disparity (opt-in); None on the mono path
         self._last_masks = _segment_objects(self._frames, depth)   # depth-first objects (else motion+continuation)
+        # MT motion-coherence layer — an available slice of vision (drive preview + the reading arc's input).
+        # On a plain scene the map is faint/empty; on a motion-defined form (text from flicker) the figure
+        # lifts out where energy sees only noise (probe 2026-07-13). Computed on the mono path only (stereo
+        # depth already binds figure/ground); one blur pass over the held window, so it's cheap.
+        self._coherence_map = _motion_coherence(self._frames) if depth is None else None
         self._last_mask = fov                           # the foveal region (parts cluster within it)
         # the SHAPE the eye is on — the silhouette of the figure-ground object under the fovea, read as
         # its frequency signature (the V4 contour organ) PLUS its mean opponent colour. Feeds category
@@ -1417,7 +1479,27 @@ class VideoStream:
                 # layer and the object's shape recognition each earn their teacher off over time
                 "sem_teacher_w": float(getattr(self, "_sem_teacher_w", 1.0)),
                 "shape_teacher_w": float(getattr(self, "_shape_teacher_w", 1.0)),
+                "motion_coherence": self._coherence_summary(),   # MT согласованность движения — есть ли форма
                 "fixations": res.get("fixations", [])}
+
+    def _coherence_summary(self) -> dict:
+        """Compact trace read of the motion-coherence layer: is a motion-defined figure present (a shape
+        that moves TOGETHER where energy sees only flicker), and its area fraction. The full map is served
+        for preview via `coherence_preview()`; the trace carries only this summary."""
+        coh = getattr(self, "_coherence_map", None)
+        if coh is None:
+            return {"present": False}
+        movers = _mask_components(coh, thr_k=0.5)
+        frac = float(sum(int(m.sum()) for m in movers) / coh.size) if movers else 0.0
+        return {"present": bool(movers) and frac > 0.02, "figure_frac": round(frac, 3)}
+
+    def coherence_preview(self):
+        """The motion-coherence layer as a uint8 map (drive preview / reading input) — bright where motion
+        is spatially AGREED (a motion-defined form), dark on incoherent flicker. None until a window exists."""
+        coh = getattr(self, "_coherence_map", None)
+        if coh is None:
+            return None
+        return (np.clip(coh, 0.0, 1.0) * 255).astype(np.uint8)
 
     def feed(self, frames: Iterable) -> list:
         """Run the whole stream; returns the per-frame trace (focus, prediction_error). The
