@@ -714,6 +714,13 @@ class SensorsMixin:
                 mx = float(dm.max()) or 1.0
                 dsmall = _np.asarray(_PImg2.fromarray((_np.clip(dm / mx, 0, 1) * 255).astype("uint8")).resize((dw, dh), _PImg2.BILINEAR))
                 trace["depth"] = {"w": dw, "h": dh, "cells": dsmall.flatten().tolist()}
+            cohmap = vs.coherence_preview()               # MT motion-COHERENCE layer — bright on a motion-defined
+            if cohmap is not None:                        # form (text-in-flicker) energy can't see; the reading view
+                cw, ch = 80, 45
+                csmall = _np.asarray(_PImg2.fromarray(cohmap).resize((cw, ch), _PImg2.BILINEAR))
+                summ = vs._coherence_summary()
+                trace["motion_coherence"] = {"w": cw, "h": ch, "cells": csmall.flatten().tolist(),
+                                             "present": bool(summ.get("present", False))}
         except Exception:
             pass
         if skip_recall:                       # «строить образ» off — the thumbs/recon are a UI view too (a

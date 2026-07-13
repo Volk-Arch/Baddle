@@ -323,6 +323,28 @@ function renderSceneRecall(dataUrl) {                          // «о чём д
   }
 }
 
+// MT motion-coherence layer — grey map where bright = neighbourhood moving together (a motion-defined
+// form: text-in-flicker, invisible on a still frame), dark = incoherent noise. Only paints while its
+// view is visible (offsetParent). The reading arc's входной слой, made watchable.
+function renderCoherence(mc) {
+  const cv = document.getElementById('coher-canvas');
+  if (!cv || cv.offsetParent === null || !mc || !mc.cells) return;
+  const { w, h, cells } = mc;
+  const ctx = cv.getContext('2d');
+  const img = ctx.createImageData(w, h);
+  for (let i = 0; i < cells.length; i++) {
+    const v = cells[i];                                  // 0..255 coherence
+    img.data[i * 4] = v; img.data[i * 4 + 1] = v; img.data[i * 4 + 2] = Math.min(255, v + 20); img.data[i * 4 + 3] = 255;
+  }
+  const off = document.createElement('canvas'); off.width = w; off.height = h;
+  off.getContext('2d').putImageData(img, 0, 0);
+  ctx.imageSmoothingEnabled = false;
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  ctx.drawImage(off, 0, 0, cv.width, cv.height);
+  const meta = document.getElementById('coher-meta');
+  if (meta) meta.textContent = mc.present ? 'MT · форма в движении есть' : 'MT · согласованного движения нет';
+}
+
 function drawPreview() {
   const prev = document.getElementById('cam-preview');
   const video = camState.video;
@@ -433,6 +455,7 @@ function _runStreamLoop() {
         camState.mask = res.object_mask || null;
         camState.fovea = res.object_fovea || null;       // the round high-acuity focus (saliency gaze)
         camState.depth = res.depth || null;              // stereo depth heatmap (near warm / far cool)
+        if (res.motion_coherence) renderCoherence(res.motion_coherence);   // MT согласованность движения
         if (camState.motorMode && camState.sim && res.motor) {   // MOTOR — the substrate takes the wheel
           camState.sim.state.autopilot = true;
           camState.sim.state.extSteer = res.motor.steer;

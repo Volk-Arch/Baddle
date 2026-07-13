@@ -576,6 +576,7 @@
           <button type="button" class="data-chip" data-view="field" title="как понимает: поле аффордансов (степени свободы) — только симулятор">поле</button>
           <button type="button" class="data-chip" data-view="map" title="карта трассы + телеметрия круга — только симулятор">карта</button>
           <button type="button" class="data-chip" data-view="track" title="нарисуй контур трассы — субстрат поедет по нему">✎ трасса</button>
+          <button type="button" class="data-chip" data-view="coher" title="согласованность движения (MT) — форма, что живёт только в непрерывном движении: текст из мерцания, невидимый на кадре">согласованность</button>
           <button type="button" class="data-chip" data-view="recall" title="волновой recall — что субстрат запомнил из увиденного">о чём думает</button>
           <button type="button" class="data-chip" data-view="hier" title="иерархия восприятия: объект → части">иерархия</button>
         </nav>
@@ -609,6 +610,13 @@
             <button type="button" id="track-default" class="drive-btn">трасса по умолчанию</button>
           </div>
           <div id="track-saved" style="margin-top:10px;display:flex;gap:6px;flex-wrap:wrap;"></div>
+        </div>
+        <div class="data-view" data-view="coher" hidden>
+          <div class="drive-view drive-view-main" style="margin-bottom:0;">
+            <div class="drive-label">согласованность движения <span class="muted" id="coher-meta">MT · форма живёт в движении</span></div>
+            <div class="drive-canvas-box" style="position:relative;"><canvas id="coher-canvas" width="320" height="180" style="width:100%;height:100%;image-rendering:pixelated;"></canvas></div>
+            <div class="muted" style="font-size:11px;margin-top:7px;font-style:italic;">светлое = движется согласованно (форма); тёмное = случайное мерцание. Подай видео с текстом-из-шума — буквы проступят тут, но не на кадре.</div>
+          </div>
         </div>
         <div class="data-view" data-view="recall" hidden>
           <div id="cam-recall" class="drive-canvas-box drive-recall"><span class="muted">пока пусто</span></div>
