@@ -215,32 +215,22 @@ def _motion_coherence(frames, sig: float = 3.0):
 _ME_KERNELS: dict = {}   # cached spatial Gabor quadrature pairs per (orientation) — frame-independent
 
 
-def _read_coherence(frames, ds: int = 1):
-    """READING map — where TEXT sits, letters BRIGHT. Honest MT (V1/MT motion-energy, Adelson-Bergen 1985),
-    no cv2. Text is where movement-COHERENCE DEVIATES from the field: a motion-defined glyph moves coherently
-    in a noisy field (a coherence PEAK), a static glyph sits still in a moving field (a coherence DIP) — ONE
-    mechanism reads both (probe 2026-07-13, Igor: «у биологии нет выбора … читалось и так и так»).
-
-    Pipeline: oriented spatio-temporal Gabor quadrature → directional motion-energy per orientation →
-    the population's net direction VECTOR / total energy = MT direction-coherence (agreement) → read-map =
-    |coherence − median(coherence)| (the anomaly, bright either way). Downsampled (ds) for the ~180ms cost;
-    the caller throttles + caches — reading is a dwell, not a per-frame reflex. Replaces the farneback proxy
-    with the real thing: motion-energy is how V1 direction cells actually compute motion, and it needs no cv2."""
+def _motion_energy_coherence(full, ds: int = 1):
+    """MT direction-coherence anomaly (Adelson-Bergen motion-energy, no cv2) — the MOTION half of reading.
+    Text where movement-coherence DEVIATES from the field: a motion-defined glyph in noise (a coherence
+    PEAK) or a still glyph over a moving field (a DIP). Downsampled for cost; returns a [0,1] map at the
+    FULL frame size, or None if the window is still (nothing moves → no motion signal)."""
     from scipy.ndimage import gaussian_filter
     from scipy.signal import fftconvolve
     from PIL import Image
-    if frames is None or len(frames) < 6:
-        return None
-    st = np.array([(np.asarray(f).mean(2) if np.asarray(f).ndim == 3 else np.asarray(f, dtype=float))[::ds, ::ds]
-                   for f in frames], dtype=float)
-    st = st - st.mean((1, 2), keepdims=True)             # remove per-frame exposure
+    st = full[:, ::ds, ::ds].astype(float)
+    st = st - st.mean((1, 2), keepdims=True)
     T, H, W = st.shape
-    if H < 8 or W < 8:
+    if H < 8 or W < 8 or float(st.std()) < 1e-3:         # a still window has no motion to read
         return None
     tt = np.arange(-4, 5)                                # temporal quadrature — fast(odd)/slow(even) → direction
     tcos = (np.exp(-tt ** 2 / 8.0) * np.cos(2 * np.pi * 0.18 * tt))[:, None, None]
     tsin = (np.exp(-tt ** 2 / 8.0) * np.sin(2 * np.pi * 0.18 * tt))[:, None, None]
-
     if not _ME_KERNELS:
         c = np.arange(-6, 7); xx, yy = np.meshgrid(c, c)
         env = np.exp(-(xx ** 2 + yy ** 2) / (2 * 3.0 ** 2))
@@ -249,27 +239,55 @@ def _read_coherence(frames, ds: int = 1):
             _ME_KERNELS[th] = (env * np.cos(2 * np.pi * 0.28 * xr), env * np.sin(2 * np.pi * 0.28 * xr))
     vx = np.zeros((H, W)); vy = np.zeros((H, W)); tot = np.zeros((H, W))
     for th, (ge, go) in _ME_KERNELS.items():
-        # ONE batched FFT over the whole stack (axes 1,2 = space) — not T separate convolutions (10× faster);
-        # then a batched temporal convolution (axis 0) for the fast/slow quadrature → direction selectivity.
-        se = fftconvolve(st, ge[None], mode="same", axes=(1, 2))    # spatial even, all frames at once
-        so = fftconvolve(st, go[None], mode="same", axes=(1, 2))    # spatial odd
+        # ONE batched FFT over the whole stack (axes 1,2 = space), then a batched temporal convolution.
+        se = fftconvolve(st, ge[None], mode="same", axes=(1, 2))
+        so = fftconvolve(st, go[None], mode="same", axes=(1, 2))
         a = fftconvolve(se, tcos, mode="same", axes=0); b = fftconvolve(so, tsin, mode="same", axes=0)
         c2 = fftconvolve(so, tcos, mode="same", axes=0); d = fftconvolve(se, tsin, mode="same", axes=0)
-        e_pos = ((a - b) ** 2 + (c2 + d) ** 2).mean(0)   # motion one way along this orientation
-        e_neg = ((a + b) ** 2 + (c2 - d) ** 2).mean(0)   # the opposite way
+        e_pos = ((a - b) ** 2 + (c2 + d) ** 2).mean(0)
+        e_neg = ((a + b) ** 2 + (c2 - d) ** 2).mean(0)
         net = e_pos - e_neg
         vx += net * np.cos(th); vy += net * np.sin(th)
         tot += e_pos + e_neg
-    coh = gaussian_filter(np.sqrt(vx ** 2 + vy ** 2) / (tot + 1e-6), 2.0)   # MT population direction coherence
-    rm = np.abs(coh - float(np.median(coh)))             # text = the coherence ANOMALY (peak OR dip)
+    coh = gaussian_filter(np.sqrt(vx ** 2 + vy ** 2) / (tot + 1e-6), 2.0)
+    rm = np.abs(coh - float(np.median(coh)))             # the coherence anomaly (peak OR dip)
     lo, hi = float(rm.min()), float(rm.max())
     if hi <= lo:
         return None
     rm = (rm - lo) / (hi - lo)
-    if ds > 1:                                           # back to the frame size the scan/fovea work in
-        rm = np.asarray(Image.fromarray((rm * 255).astype("uint8")).resize(
-            (W * ds, H * ds), Image.BILINEAR), dtype=float) / 255.0
+    Hf, Wf = full.shape[1], full.shape[2]
+    if (H, W) != (Hf, Wf):
+        rm = np.asarray(Image.fromarray((rm * 255).astype("uint8")).resize((Wf, Hf), Image.BILINEAR), float) / 255.0
     return rm
+
+
+def _read_coherence(frames):
+    """READING map — where TEXT sits, letters BRIGHT. STATIC form is the BASIS (how a human reads — no
+    movement needed): dark ink on a light page is a contrast anomaly, seen at a glance. MOTION is an OVERLAY
+    (Adelson-Bergen MT), used only where static contrast can't carry the text — a motion-defined captcha, or
+    a still text a moving field would swamp. ONE map, the stronger source per pixel: static wins a page,
+    motion a captcha (probe 2026-07-13, Igor «а как человек распознаёт без движения?» — статика первична,
+    движение надстройка, как в V1: краёв даёт и сетчатка, и MT).
+
+    ONE decision — is the field STILL or MOVING? A still page → STATIC contrast (inverted luminance, dark
+    ink → bright). A moving field → MOTION energy (`_motion_energy_coherence`, which covers BOTH a
+    motion-defined captcha AND a static text over a moving background — the coherence DIP). You don't read
+    contrast off a boiling noise field, and you don't need motion off a still page; the world's own motion
+    picks the organ, as in the eye."""
+    from scipy.ndimage import gaussian_filter
+    if frames is None or len(frames) == 0:
+        return None
+    full = np.array([(np.asarray(f).mean(2) if np.asarray(f).ndim == 3 else np.asarray(f, dtype=float))
+                     for f in frames], dtype=float)
+    T = full.shape[0]
+    moved = (float((full - full.mean((1, 2), keepdims=True)).std(0).mean()) if T > 1 else 0.0)
+    if moved > 0.5 and T >= 6:                           # the field MOVES → motion-defined / static-on-moving
+        return _motion_energy_coherence(full)
+    last = full[-1]                                      # the field is STILL → static contrast (a page)
+    inv = 1.0 - last / (float(last.max()) + 1e-9)        # dark ink → bright, light page → ~0
+    static = gaussian_filter(np.clip(inv - float(np.median(inv)), 0.0, None), 1.0)
+    hi = float(static.max())
+    return static / hi if hi > 1e-9 else None
 
 
 def _depth_segments(depth, min_frac: float = 0.006):
@@ -1007,16 +1025,31 @@ class VideoStream:
         # CAR is an object (energy binds it), not text, so it must not pay the ~150ms farneback nor read as
         # letters. Text is where coherence lifts a figure but energy only flickers (probe 2026-07-13).
         e_compact = any(0.01 < float(m.mean()) < 0.6 for m in _temporal_activity(self._frames))
-        if depth is None and not e_compact and self._coherence_summary().get("present"):
+        # TEXT present → read it. STATIC text (dark ink on a light page, seen at a glance — how a human
+        # reads, no movement) OR MOTION-defined text (a coherence figure). Not a compact energy object (a
+        # car). Static is primary; motion is the overlay for text a still frame can't carry (probe 07-13).
+        text_here = False
+        if depth is None and not e_compact:
+            lo = float(np.percentile(g, 15)); hi = float(np.percentile(g, 85))
+            ink = float((g < lo + 0.4 * (hi - lo)).mean()) if hi > lo + 5 else 0.0
+            static_text = (0.02 < ink < 0.45) and (hi - lo > 40)   # dark structure on a lighter field
+            text_here = static_text or bool(self._coherence_summary().get("present"))
+        if text_here:
             self._read_frames.append(g)
             self._read_tick += 1
-            if len(self._read_frames) >= 8 and (self._read_tick % 4 == 1 or self._read_map is None):
+            if self._read_tick % 4 == 1 or self._read_map is None:
                 rm = _read_coherence(list(self._read_frames))
                 if rm is not None:
                     from process.saccade import reading_scan
                     self._read_map = rm
                     self._read_scan = reading_scan(rm)
-                    # узнавание — each fixation's decorrelated foveal feature settles onto a letter attractor
+                    # the recognition SOURCE: clean frame for a static page, read-map for motion-defined —
+                    # decided by how much the window MOVED (a still page → recognise the crisp glyph itself)
+                    fw = np.asarray(list(self._read_frames), dtype=float)
+                    moved = (float((fw - fw.mean((1, 2), keepdims=True)).std(0).mean())
+                             if len(self._read_frames) > 1 else 0.0)
+                    self._read_frame_gray = g
+                    self._read_from_frame = moved < 0.5
                     self._read_labels = [self._recognise_letter(f) for f in self._read_scan]
         else:
             if self._read_frames:
@@ -1024,6 +1057,7 @@ class VideoStream:
             self._read_map = None
             self._read_scan = []
             self._read_labels = []
+            self._read_from_frame = False
         self._last_mask = fov                           # the foveal region (parts cluster within it)
         # the SHAPE the eye is on — the silhouette of the figure-ground object under the fovea, read as
         # its frequency signature (the V4 contour organ) PLUS its mean opponent colour. Feeds category
@@ -1607,20 +1641,35 @@ class VideoStream:
 
     # ── letter recognition (the reading eye names each fixation) ──────────────────────────────
     def _letter_feature(self, fix, learn: bool = False):
-        """A fixation's DECORRELATED retinotopic foveal feature on the read-map — the letter's signature.
-        encode_local keeps WHERE the strokes sit (a glyph is its stroke MAP, not a pooled orientation sum);
-        then subtract the running-mean recent letter (cortical divisive-norm) to strip the «ink is centred
-        here» common component that otherwise collapses belief. `learn` feeds the baseline (so teaching and
-        reading share one decorrelation history). None on an empty crop."""
-        rm = self._read_map
-        if rm is None:
-            return None
-        x, y, rr = int(fix["x"]), int(fix["y"]), int(fix["r"])
-        H, W = rm.shape
-        crop = rm[max(0, y - rr):min(H, y + rr), max(0, x - rr):min(W, x + rr)]
-        if crop.size < 16:
-            return None
-        v = np.abs(np.asarray(self._retina.encode_local((crop * 255.0).astype(float), grid=6)))
+        """A fixation's DECORRELATED retinotopic foveal feature — the letter's signature. encode_local keeps
+        WHERE the strokes sit (a glyph is its stroke MAP, not a pooled orientation sum); then subtract the
+        running-mean recent letter (cortical divisive-norm) to strip the «ink is centred here» common
+        component that otherwise collapses belief. `learn` feeds the baseline. None on an empty crop.
+
+        The SOURCE is the CLEAN frame for a static page (dark ink → the same edges a human reads, no motion
+        needed — this is what a glyph IS), and the read-map only for motion-defined text where the frame
+        carries no static form. Recognising on the processed read-map blurred the glyph (probe: 64% vs 100%
+        on the clean frame); the read-map's job is to say WHERE the text is, the frame's is WHAT it is."""
+        from_frame = getattr(self, "_read_from_frame", False)
+        gray = getattr(self, "_read_frame_gray", None)
+        src = None
+        if from_frame and gray is not None:
+            H, W = gray.shape
+            x, y, rr = int(fix["x"]), int(fix["y"]), int(fix["r"])
+            c = gray[max(0, y - rr):min(H, y + rr), max(0, x - rr):min(W, x + rr)]
+            if c.size >= 16:
+                src = 255.0 - c.astype(float)            # dark ink → bright, matching read-map polarity
+        if src is None:
+            rm = self._read_map
+            if rm is None:
+                return None
+            x, y, rr = int(fix["x"]), int(fix["y"]), int(fix["r"])
+            H, W = rm.shape
+            crop = rm[max(0, y - rr):min(H, y + rr), max(0, x - rr):min(W, x + rr)]
+            if crop.size < 16:
+                return None
+            src = (crop * 255.0)
+        v = np.abs(np.asarray(self._retina.encode_local(src.astype(float), grid=6)))
         n = float(np.linalg.norm(v))
         if n < 1e-9:
             return None

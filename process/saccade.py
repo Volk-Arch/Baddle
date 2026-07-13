@@ -151,20 +151,29 @@ def reading_scan(read_map, thr_k: float = 0.5, min_row: int = 5):
         xs = np.where(on)[0]
         if xs.size == 0:
             continue
-        # WORDS — split the row at the WIDE gaps (a space is wider than the gap between letters). A run of
-        # «off» columns ≥ ~0.55·row-height is a space; the eye jumps it and reads a «пробел» (not a glyph).
-        # Narrow gaps (between letters of one word) stay inside the sweep, as before.
+        # Split the row into COMPONENTS at any gap (a run of «off» columns). A clean page separates letters
+        # by small gaps → each glyph is its own component → the eye lands ONE fixation on its CENTRE (whole
+        # glyph, as a human fixates), which recognises far better than an off-centre sweep slice (probe: 67%
+        # swept → ~100% centred). A WIDE gap (≥0.55·row-height) is a word SPACE (a blank fixation). A wide
+        # COMPONENT (a motion-defined blob where letters don't separate) is SWEPT left-to-right as before —
+        # motion text genuinely reads coarser than a clean page, one honest mechanism for both.
         r = max(3, rh // 2)
-        gaps = np.where(np.diff(xs) > max(4, int(rh * 0.55)))[0]
-        words = np.split(xs, gaps + 1)
-        for wi, word in enumerate(words):
-            if word.size == 0:
+        splits = np.where(np.diff(xs) > max(2, int(rh * 0.12)))[0]
+        comps = np.split(xs, splits + 1)
+        prev_end = None
+        for comp in comps:
+            if comp.size == 0:
                 continue
-            if wi > 0:                                   # the space jumped over — a blank fixation between words
-                prev_end, this_start = int(words[wi - 1][-1]), int(word[0])
-                fix.append({"x": (prev_end + this_start) // 2, "y": int(cy), "r": r, "row": ri, "space": True})
-            x, stop = int(word[0]), int(word[-1])
-            while x <= stop:
-                fix.append({"x": int(x), "y": int(cy), "r": r, "row": ri})
-                x += max(4, int(rh * 0.8))               # step ~a letter width (row height), slight overlap
+            c0, c1 = int(comp[0]), int(comp[-1])
+            if prev_end is not None and (c0 - prev_end) >= max(4, int(rh * 0.55)):
+                fix.append({"x": (prev_end + c0) // 2, "y": int(cy), "r": r, "row": ri, "space": True})
+            width = c1 - c0
+            if width <= int(rh * 1.4):                   # one glyph → a single centred fixation (whole letter)
+                fix.append({"x": (c0 + c1) // 2, "y": int(cy), "r": r, "row": ri})
+            else:                                        # merged / motion blob → sweep it letter by letter
+                x = c0
+                while x <= c1:
+                    fix.append({"x": int(x), "y": int(cy), "r": r, "row": ri})
+                    x += max(4, int(rh * 0.8))
+            prev_end = c1
     return fix
