@@ -414,7 +414,7 @@ function renderReading(rd) {
     if (meta) meta.textContent = 'учу алфавит с карточек…';
     try {
       const r = await (await fetch('/api/vision/learn_alphabet', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).json();
-      if (meta) meta.textContent = r.ok ? ('выучил ' + r.learned + '/' + r.total + ' букв · учитель ' + Math.round((r.teacher_w == null ? 1 : r.teacher_w) * 100) + '%')
+      if (meta) meta.textContent = r.ok ? ('выучил ' + r.learned + ' глифов (' + r.upper + '↑ ' + (r.lower || 0) + '↓ ' + (r.digits || 0) + '#) · учитель ' + Math.round((r.teacher_w == null ? 1 : r.teacher_w) * 100) + '%')
                                         : ('⚠ ' + (r.error || 'нет колоды'));
     } catch (e) { if (meta) meta.textContent = '⚠ не вышло'; }
   });

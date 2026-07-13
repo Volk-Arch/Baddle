@@ -559,34 +559,71 @@ def api_vision_teach_reading():
 
 @bp.route("/api/vision/learn_alphabet", methods=["POST"])
 def api_vision_learn_alphabet():
-    """Learn the alphabet from the card deck in `media/abc/` (one letter per page, split from abc.pdf, in
-    alphabet order) — teach the reading eye every glyph at once, as a child learns from flashcards. Static
-    reading, no movement. Returns how many glyphs were grounded. 404 if the deck isn't present locally."""
+    """Learn to read — the whole glyph set at once, as a child learns from flashcards. UPPERCASE from the
+    real scanned deck (media/abc, split from abc.pdf), DIGITS from media/nums (nums.pdf), and LOWERCASE
+    RENDERED from a font: scale-invariance already carries most case pairs across (probe 07-13: 26/33 read
+    across case «for free» — the fovea's own auto-zoom), so lowercase is taught only to cover the genuinely
+    different glyph forms (а/р/… differ, not just size). Static reading, no movement. 404 if abc is absent."""
     import glob as _glob
     import os as _os
     import numpy as _np
-    from PIL import Image as _PImg
+    from PIL import Image as _PImg, ImageDraw as _Draw, ImageFont as _Font
     rt = get_runtime()
     vs = getattr(rt, "_video_stream", None)
     if vs is None:
         from process.video import VideoStream
         vs = rt._video_stream = VideoStream(rt)
     root = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
-    files = sorted(_glob.glob(_os.path.join(root, "media", "abc", "p*.png")))
-    alpha = list("АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ")
-    if len(files) != len(alpha):
-        return jsonify({"ok": False, "error": f"нет колоды media/abc ({len(files)}/{len(alpha)} карт)"}), 404
+    abc = sorted(_glob.glob(_os.path.join(root, "media", "abc", "p*.png")))
+    nums = sorted(_glob.glob(_os.path.join(root, "media", "nums", "p*.png")))
+    upper = list("АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ")
+    lower = list("абвгдеёжзийклмнопрстуфхцчшщъыьэюя")
+    digits = list("1234567890")
+    if len(abc) != len(upper):
+        return jsonify({"ok": False, "error": f"нет колоды media/abc ({len(abc)}/{len(upper)} карт)"}), 404
 
-    def _card(path, W=256, H=144):                       # a letter centred on a light page, reading size
-        img = _np.asarray(_PImg.open(path).convert("L"), float)
-        gh = int(H * 0.66); gw = max(1, int(img.shape[1] * gh / img.shape[0]))
+    def _pack(img, W=256, H=144):                         # a glyph centred on a light page, reading size
+        img = _np.asarray(img, float)
+        gh = int(H * 0.62); gw = max(1, int(img.shape[1] * gh / img.shape[0]))
         g = _np.asarray(_PImg.fromarray(img.astype("uint8")).resize((gw, gh)), float)
         c = _np.full((H, W), 245.0); y0 = (H - gh) // 2; x0 = (W - gw) // 2
         c[y0:y0 + gh, x0:x0 + gw] = g
         return _np.stack([c] * 3, -1)
+
+    def _card(path):
+        return _pack(_PImg.open(path).convert("L"))
+
+    def _render(ch):                                      # lowercase from a font (fallback: skip if none)
+        try:
+            fnt = None
+            for nm in ("arial.ttf", "DejaVuSans.ttf"):
+                try:
+                    fnt = _Font.truetype(nm, 120); break
+                except Exception:
+                    continue
+            if fnt is None:
+                return None
+            im = _PImg.new("L", (200, 200), 255); d = _Draw.Draw(im)
+            b = d.textbbox((0, 0), ch, font=fnt)
+            d.text(((200 - b[2] - b[0]) / 2, (200 - b[3] - b[1]) / 2), ch, fill=0, font=fnt)
+            a = _np.asarray(im, float); ys, xs = _np.where(a < 128)
+            return _pack(a[ys.min() - 4:ys.max() + 4, xs.min() - 4:xs.max() + 4])
+        except Exception:
+            return None
     try:
-        learned = vs.learn_cards([(alpha[i], _card(f)) for i, f in enumerate(files)])
-        return jsonify({"ok": True, "learned": learned, "total": len(alpha),
+        deck = [(upper[i], _card(f)) for i, f in enumerate(abc)]
+        if len(nums) == len(digits):
+            deck += [(digits[i], _card(f)) for i, f in enumerate(nums)]
+        low_rendered = 0
+        for ch in lower:
+            fr = _render(ch)
+            if fr is not None:
+                deck.append((ch, fr)); low_rendered += 1
+        learned = vs.learn_cards(deck, passes=4)         # 4 interleaved passes — belief replant grows with
+        #                                                  the deck, so keep it modest (a one-time ~45s action)
+        return jsonify({"ok": True, "learned": learned,
+                        "upper": len(abc), "digits": len(nums) if len(nums) == len(digits) else 0,
+                        "lower": low_rendered,
                         "teacher_w": round(float(getattr(vs, "_read_teacher_w", 1.0)), 2)})
     except Exception as e:
         return jsonify({"ok": False, "error": str(e)}), 500
