@@ -1030,26 +1030,27 @@ class VideoStream:
         # car). Static is primary; motion is the overlay for text a still frame can't carry (probe 07-13).
         text_here = False
         if depth is None and not e_compact:
-            lo = float(np.percentile(g, 15)); hi = float(np.percentile(g, 85))
-            ink = float((g < lo + 0.4 * (hi - lo)).mean()) if hi > lo + 5 else 0.0
-            static_text = (0.02 < ink < 0.45) and (hi - lo > 40)   # dark structure on a lighter field
+            mx = float(g.max())                          # dark ink is a MINORITY on a light page, so measure
+            ink = float((g < 0.6 * mx).mean()) if mx > 5 else 0.0   # the fraction notably darker than the paper
+            static_text = (0.01 < ink < 0.5) and (mx - float(g.min()) > 40)   # dark structure on a light field
             text_here = static_text or bool(self._coherence_summary().get("present"))
         if text_here:
             self._read_frames.append(g)
             self._read_tick += 1
-            if self._read_tick % 4 == 1 or self._read_map is None:
+            fw = np.asarray(list(self._read_frames), dtype=float)
+            moved = (float((fw - fw.mean((1, 2), keepdims=True)).std(0).mean())
+                     if len(self._read_frames) > 1 else 0.0)
+            is_static = moved <= 0.5
+            # STATIC contrast is cheap → recompute every tick (a page is read at a glance); MOTION energy is
+            # ~290ms → throttle it, the eye dwells on the moving line and reads off the cache between.
+            if is_static or self._read_map is None or self._read_tick % 4 == 1:
                 rm = _read_coherence(list(self._read_frames))
                 if rm is not None:
                     from process.saccade import reading_scan
                     self._read_map = rm
                     self._read_scan = reading_scan(rm)
-                    # the recognition SOURCE: clean frame for a static page, read-map for motion-defined —
-                    # decided by how much the window MOVED (a still page → recognise the crisp glyph itself)
-                    fw = np.asarray(list(self._read_frames), dtype=float)
-                    moved = (float((fw - fw.mean((1, 2), keepdims=True)).std(0).mean())
-                             if len(self._read_frames) > 1 else 0.0)
-                    self._read_frame_gray = g
-                    self._read_from_frame = moved < 0.5
+                    self._read_frame_gray = g            # recognise on the crisp glyph for a still page
+                    self._read_from_frame = is_static
                     self._read_labels = [self._recognise_letter(f) for f in self._read_scan]
         else:
             if self._read_frames:
