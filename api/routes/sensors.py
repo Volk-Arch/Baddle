@@ -540,6 +540,23 @@ def api_vision_teach():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
+@bp.route("/api/vision/teach_reading", methods=["POST"])
+def api_vision_teach_reading():
+    """Teach the reading eye a named line («это SUP») — grounds the CURRENT scan's fixations to the letters
+    of `text` (the teacher that decays). Body: {text}. Returns glyphs fed + the freshly-read line."""
+    data = request.get_json(silent=True) or {}
+    rt = get_runtime()
+    vs = getattr(rt, "_video_stream", None)
+    if vs is None:
+        return jsonify({"ok": False, "error": "no live vision stream — start the camera / video first"}), 400
+    try:
+        fed = vs.teach_reading(str(data.get("text", "")))
+        return jsonify({"ok": True, "fed": fed, "line": vs.read_line(),
+                        "teacher_w": round(float(getattr(vs, "_read_teacher_w", 1.0)), 2)})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
 # ── Server-side drive. realtime=true (default) → FreeRun: the world in its OWN process (30fps
 # shared-memory ring, ZOH motor), the substrate samples at its own cadence — viewer FPS and decision
 # rate decoupled. realtime=false → DriveRun: lockstep fast-forward прожитый опыт (fills action_log

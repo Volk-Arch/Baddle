@@ -378,12 +378,36 @@ function renderReading(rd) {
   const meta = document.getElementById('reading-meta');
   if (meta) meta.textContent = scan && scan.length ? ('веду по буквам · ' + scan.length + ' фиксаций') : 'ищу строки…';
   const line = document.getElementById('reading-line');
-  if (line && scan) {
+  if (line && scan) {                                    // the recognised glyphs (rd.line), «□» where unsure,
+    const glyphs = (rd.line || '').split('');            // grouped into the scan's rows — reading order
     let s = '', lastRow = scan.length ? scan[0].row : 0;
-    scan.forEach((f) => { if (f.row !== lastRow) { s += '\n'; lastRow = f.row; } s += '□ '; });
-    line.textContent = s || '—';
+    scan.forEach((f, k) => { if (f.row !== lastRow) { s += '\n'; lastRow = f.row; } s += (glyphs[k] || '□') + ' '; });
+    line.textContent = s.trim() || '—';
   }
+  const tw = document.getElementById('reading-teacher');
+  if (tw && typeof rd.teacher_w === 'number') tw.textContent = 'учитель ' + Math.round(rd.teacher_w * 100) + '%';
 }
+// teach the reading eye a named line — grounds the current sweep's glyphs; the teacher decays as it learns
+(() => {
+  const btn = document.getElementById('reading-teach-btn');
+  const inp = document.getElementById('reading-teach-input');
+  if (!btn || !inp) return;
+  const teach = async () => {
+    const t = inp.value.trim();
+    if (!t) return;
+    try {
+      const r = await (await fetch('/api/vision/teach_reading', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: t }),
+      })).json();
+      const meta = document.getElementById('reading-teacher');
+      if (meta) meta.textContent = r.ok ? ('выучил ' + r.fed + ' · учитель ' + Math.round((r.teacher_w || 1) * 100) + '%')
+                                        : ('⚠ ' + (r.error || 'нет потока'));
+      if (r.ok) inp.value = '';
+    } catch (e) { /* offline */ }
+  };
+  btn.addEventListener('click', teach);
+  inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') teach(); });
+})();
 
 function drawPreview() {
   const prev = document.getElementById('cam-preview');

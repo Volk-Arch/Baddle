@@ -732,7 +732,9 @@ class SensorsMixin:
                 rsmall = _np.asarray(_PImg2.fromarray((_np.clip(rmap, 0, 1) * 255).astype("uint8")).resize((rw, rh), _PImg2.BILINEAR))
                 path = [{"x": round(f["x"] / rw0, 3), "y": round(f["y"] / rh0, 3),
                          "r": round(f["r"] / rw0, 3), "row": int(f["row"])} for f in scan]
-                trace["reading"] = {"w": rw, "h": rh, "cells": rsmall.flatten().tolist(), "scan": path}
+                trace["reading"] = {"w": rw, "h": rh, "cells": rsmall.flatten().tolist(), "scan": path,
+                                    "line": vs.read_line(),                    # recognised glyphs, «□» where unsure
+                                    "teacher_w": round(float(getattr(vs, "_read_teacher_w", 1.0)), 2)}
         except Exception:
             pass
         if skip_recall:                       # «строить образ» off — the thumbs/recon are a UI view too (a
