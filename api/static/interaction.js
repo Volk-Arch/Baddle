@@ -400,7 +400,7 @@ function renderReading(rd) {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: t }),
       })).json();
       const meta = document.getElementById('reading-teacher');
-      if (meta) meta.textContent = r.ok ? ('выучил ' + r.fed + ' · учитель ' + Math.round((r.teacher_w || 1) * 100) + '%')
+      if (meta) meta.textContent = r.ok ? ('выучил ' + r.fed + ' · учитель ' + Math.round((r.teacher_w == null ? 1 : r.teacher_w) * 100) + '%')
                                         : ('⚠ ' + (r.error || 'нет потока'));
       if (r.ok) inp.value = '';
     } catch (e) { /* offline */ }
@@ -408,6 +408,16 @@ function renderReading(rd) {
   btn.addEventListener('click', teach);
   inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') teach(); });
   // read aloud — the eye sounds what it recognised, in the substrate's own formant voice (sight → speech)
+  const alpha = document.getElementById('reading-alphabet-btn');
+  if (alpha) alpha.addEventListener('click', async () => {
+    const meta = document.getElementById('reading-teacher');
+    if (meta) meta.textContent = 'учу алфавит с карточек…';
+    try {
+      const r = await (await fetch('/api/vision/learn_alphabet', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).json();
+      if (meta) meta.textContent = r.ok ? ('выучил ' + r.learned + '/' + r.total + ' букв · учитель ' + Math.round((r.teacher_w == null ? 1 : r.teacher_w) * 100) + '%')
+                                        : ('⚠ ' + (r.error || 'нет колоды'));
+    } catch (e) { if (meta) meta.textContent = '⚠ не вышло'; }
+  });
   const aloud = document.getElementById('reading-aloud-btn');
   if (aloud) aloud.addEventListener('click', async () => {
     try {

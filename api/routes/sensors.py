@@ -557,6 +557,41 @@ def api_vision_teach_reading():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
+@bp.route("/api/vision/learn_alphabet", methods=["POST"])
+def api_vision_learn_alphabet():
+    """Learn the alphabet from the card deck in `media/abc/` (one letter per page, split from abc.pdf, in
+    alphabet order) — teach the reading eye every glyph at once, as a child learns from flashcards. Static
+    reading, no movement. Returns how many glyphs were grounded. 404 if the deck isn't present locally."""
+    import glob as _glob
+    import os as _os
+    import numpy as _np
+    from PIL import Image as _PImg
+    rt = get_runtime()
+    vs = getattr(rt, "_video_stream", None)
+    if vs is None:
+        from process.video import VideoStream
+        vs = rt._video_stream = VideoStream(rt)
+    root = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
+    files = sorted(_glob.glob(_os.path.join(root, "media", "abc", "p*.png")))
+    alpha = list("АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ")
+    if len(files) != len(alpha):
+        return jsonify({"ok": False, "error": f"нет колоды media/abc ({len(files)}/{len(alpha)} карт)"}), 404
+
+    def _card(path, W=256, H=144):                       # a letter centred on a light page, reading size
+        img = _np.asarray(_PImg.open(path).convert("L"), float)
+        gh = int(H * 0.66); gw = max(1, int(img.shape[1] * gh / img.shape[0]))
+        g = _np.asarray(_PImg.fromarray(img.astype("uint8")).resize((gw, gh)), float)
+        c = _np.full((H, W), 245.0); y0 = (H - gh) // 2; x0 = (W - gw) // 2
+        c[y0:y0 + gh, x0:x0 + gw] = g
+        return _np.stack([c] * 3, -1)
+    try:
+        learned = vs.learn_cards([(alpha[i], _card(f)) for i, f in enumerate(files)])
+        return jsonify({"ok": True, "learned": learned, "total": len(alpha),
+                        "teacher_w": round(float(getattr(vs, "_read_teacher_w", 1.0)), 2)})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
 @bp.route("/api/vision/read_aloud", methods=["POST"])
 def api_vision_read_aloud():
     """The eye READS ALOUD what it recognised — the cleaned line → the substrate's OWN formant voice

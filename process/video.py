@@ -1714,6 +1714,27 @@ class VideoStream:
         self._read_teacher_w = float(max(0.0, 1.0 - len(self._letter_concepts.concepts()) / 33.0))
         return n
 
+    def learn_cards(self, labeled_frames, passes: int = 6) -> int:
+        """Learn glyphs from named CARDS (one letter per card) — how a child learns the alphabet: shown a
+        big clean letter and told its name. Each card is perceived as a STILL page (static read-map, centred
+        fixation, recognise on the crisp frame) and grounded. Interleaved passes so the decorrelation
+        baseline mixes letters. `labeled_frames` = [(label, HxWx3 frame)…]. Returns distinct glyphs learned."""
+        import random as _rnd
+        items = list(labeled_frames)
+        order = items * max(1, int(passes))
+        _rnd.Random(1).shuffle(order)
+        for label, frame in order:
+            self._read_map = _read_coherence([frame])
+            if self._read_map is None:
+                continue
+            g = np.asarray(frame)
+            self._read_frame_gray = g.mean(2) if g.ndim == 3 else g.astype(float)
+            self._read_from_frame = True                 # a still card → recognise the crisp glyph itself
+            from process.saccade import reading_scan
+            self._read_scan = reading_scan(self._read_map)
+            self.teach_reading(str(label))
+        return len(self._letter_concepts.concepts())
+
     def read_line(self) -> str:
         """The recognised text of the current scan, in reading order — «□» where belief is unsure. The
         UI shows this; empty until glyphs are taught."""
