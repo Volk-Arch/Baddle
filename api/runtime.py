@@ -68,7 +68,7 @@ def _default_llm_config() -> LLMConfig:
 # rare real voice (reach-out / briefing / life) within seconds — the «появилось и
 # пропало» bug. No view reads them from the log: /api/state serves the _last_*
 # fields, the live graphs read the SSE stream. So they go to subscribers only.
-_TELEMETRY_KINDS = frozenset({"cortical_tone", "input_surprise", "drawing"})
+_TELEMETRY_KINDS = frozenset({"cortical_tone", "input_surprise", "drawing", "prediction_error"})
 
 # Emitted-event kinds that fold into the daily cold tier (event_compressor) so
 # the own-week overlay has per-day "what baddle lived" counts. The rest of
@@ -1877,6 +1877,31 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                 q.put_nowait(evt)
             except Exception:
                 pass
+
+    def _emit_prediction_error(self, source: str, magnitude, trigger: str = "",
+                               verdict=None, ne=None) -> None:
+        """A prediction-ERROR spike — the substrate expected one thing and got another. Surfaced live so the
+        UI can show WHERE the substrate was surprised (речь / зрение / моторика / …), how big, and by what.
+        Only notable spikes, throttled per source (a per-frame trickle would drown the real jolts)."""
+        try:
+            mag = float(magnitude)
+        except (TypeError, ValueError):
+            return
+        if mag < 0.04:
+            return
+        import time as _t
+        now = _t.time()
+        last = getattr(self, "_pe_last_ts", None)
+        if last is None:
+            last = self._pe_last_ts = {}
+        if now - last.get(source, 0.0) < 0.4:            # per-source throttle — keep the real jolts legible
+            return
+        last[source] = now
+        self._emit_event("prediction_error", {
+            "source": source, "magnitude": round(mag, 3),
+            "trigger": str(trigger or "")[:80], "verdict": verdict,
+            "ne": round(float(ne), 3) if ne is not None else None,
+        })
 
     def _mark_origin(self, origin: str) -> None:
         """Update provenance tracker. Called от input handlers."""

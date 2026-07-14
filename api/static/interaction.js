@@ -1342,6 +1342,44 @@ eventBus.connect();
 // the substrate's hand, arriving on its own — a chat «напиши X» or an autonomous «хочу записать» self-goal
 eventBus.on('drawing', (e) => { if (window.renderIncomingDrawing) window.renderIncomingDrawing(e); });
 
+// ⚡ prediction errors — WHERE the substrate was surprised (речь / зрение / моторика), how big, by what.
+// The oddball P300-analog, live: a rare/unexpected input spikes; a predicted stream stays quiet.
+const _peIcon = { 'речь': '💬', 'зрение': '👁', 'моторика': '🏎', 'причинность': '🔗' };
+const _peColor = { 'речь': '#7db3ff', 'зрение': '#8ad6a0', 'моторика': '#e6a15c', 'причинность': '#c79be6' };
+function _peRow(e, count) {
+  const mag = Math.max(0, Math.min(1, +e.magnitude || 0));
+  const col = _peColor[e.source] || '#9aa';
+  const barW = Math.round(6 + mag * 90);
+  return '<span style="width:18px;text-align:center;">' + (_peIcon[e.source] || '⚡') + '</span>'
+    + '<span style="width:74px;color:' + col + ';font-size:11px;">' + escapeHtml(e.source || '?') + '</span>'
+    + '<span style="flex:0 0 100px;height:8px;background:#17181c;border-radius:4px;overflow:hidden;">'
+    + '<span style="display:block;height:100%;width:' + barW + 'px;background:' + col + ';"></span></span>'
+    + '<span style="width:40px;color:#9aa;font-size:11px;">' + mag.toFixed(2) + '</span>'
+    + '<span style="flex:1;color:#cfd2da;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">'
+    + escapeHtml(e.trigger || '') + (e.verdict ? ' <span style="color:#e0863a;">· ' + escapeHtml(e.verdict) + '</span>' : '')
+    + (count > 1 ? ' <span style="color:#6b6f7a;">×' + count + '</span>' : '') + '</span>';
+}
+eventBus.on('prediction_error', (e) => {
+  const ul = document.getElementById('pred-error-stream');
+  if (!ul) return;
+  const empty = document.getElementById('pred-error-empty');
+  if (empty) empty.style.display = 'none';
+  const key = (e.source || '') + '|' + (e.trigger || '');
+  const top = ul.firstChild;
+  if (top && top._peKey === key) {                       // collapse a repeated jolt (a crashing ride, …) into one row
+    top._peCount = (top._peCount || 1) + 1;
+    top._peMax = Math.max(top._peMax || 0, +e.magnitude || 0);
+    top.innerHTML = _peRow({ ...e, magnitude: top._peMax }, top._peCount);
+    return;
+  }
+  const li = document.createElement('li');
+  li.style.cssText = 'display:flex;align-items:center;gap:8px;padding:3px 0;border-bottom:1px solid #1c1d22;';
+  li._peKey = key; li._peCount = 1; li._peMax = +e.magnitude || 0;
+  li.innerHTML = _peRow(e, 1);
+  ul.insertBefore(li, ul.firstChild);
+  while (ul.children.length > 30) ul.removeChild(ul.lastChild);
+});
+
 const memoryClearBtn = document.getElementById('memory-clear');
 if (memoryClearBtn) {
   memoryClearBtn.addEventListener('click', async () => {

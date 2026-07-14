@@ -320,6 +320,7 @@ class SensorsMixin:
             try:
                 if appraise:                         # saccadic suppression: a fixation JUMP within a
                     self._appraise_and_apply(surprise)   # saccade scan is the EYE moving, not the WORLD —
+                    self._emit_prediction_error("зрение", surprise, "резкая смена вида")   # cross-frame jolt
                 #                                          gazing across objects must not jolt NE (the brain
                 #                                          blanks the cortex mid-saccade); real visual surprise
                 #                                          is cross-FRAME (VideoStream parvo/looming), not per-fixation.
@@ -579,6 +580,7 @@ class SensorsMixin:
                 prev_thr = float(prev_motor.command[1]) if len(prev_motor.command) > 1 else 0.0
                 if crashed:
                     prev_motor.outcome_rpe = -(0.65 + 0.5 * float(crash_speed))   # faster crash → worse lesson
+                    self._emit_prediction_error("моторика", abs(prev_motor.outcome_rpe), "удар — вышло не так", verdict="jolt")
                 elif prev_thr > 0.1:
                     _vs0 = getattr(self, "_video_stream", None)
                     _zoom = float(getattr(_vs0, "_last_speed", 1.0) or 1.0)       # own speed sense, ~[0.96..1.04]
@@ -1901,6 +1903,8 @@ class SensorsMixin:
         }
         try:
             self._emit_event("input_surprise", dict(self._last_input_surprise))
+            self._emit_prediction_error(                 # …and onto the unified «where surprised» timeline
+                "речь", total_surprise, text, verdict=verdict, ne=appraisal.get("arousal"))
         except Exception:
             pass
 
