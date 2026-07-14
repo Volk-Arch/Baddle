@@ -531,6 +531,7 @@
         <nav class="act-bar" id="act-bar">
           <button type="button" class="act-btn active" data-act="drive">🏎 вождение</button>
           <button type="button" class="act-btn" data-act="vision">👁 зрение</button>
+          <button type="button" class="act-btn" data-act="draw">✎ рисование</button>
           <button type="button" class="act-btn" data-act="reach">🖐 досягание</button>
           <button type="button" class="act-btn" data-act="radio">📻 радио</button>
         </nav>
@@ -652,6 +653,27 @@
           </div>
           <div class="data-view" data-view="hier" hidden>
             <div id="cam-hierarchy" style="font-size:13px;color:#d8d8dc;line-height:1.55;min-height:60px;">наведи на движущийся объект — субстрат отделит его и разложит на части</div>
+          </div>
+        </div>
+
+        <!-- ═══ РИСОВАНИЕ — моторный близнец чтения: перо ВОСПРОИЗВОДИТ удержанную волну буквы
+             траекторией (моторная кора = обратный проектор волны, как голос формантным синтезом).
+             Рука ведёт по той же гэйборовой энергии, которой глаз читает; глаз читает свою руку
+             назад (sight→hand→sight). Хост: VideoStream.draw (/api/vision/draw), перо:
+             process/drawing.pen_trajectory, логика: static/interaction.js. ═══ -->
+        <div class="act-panel" data-act="draw" hidden>
+          <div class="drive-controls">
+            <input id="draw-letter" type="text" maxlength="1" placeholder="буква" title="буква из колоды media/abc — глаз удержит её волну, рука нарисует"
+                   style="width:70px;background:#141519;border:1px solid #2a2c36;color:#dfe2ea;border-radius:7px;padding:6px 10px;font-size:15px;text-align:center;">
+            <button id="draw-btn" type="button" class="drive-btn primary" title="перо воспроизведёт удержанную волну буквы — смотри, как рука ведёт штрих за штрихом">✎ нарисовать</button>
+            <button id="draw-seen-btn" type="button" class="drive-btn" title="нарисовать то, что глаз читает СЕЙЧАС (наведи камеру/видео на текст в «зрении»)">рисовать что вижу</button>
+            <span id="draw-status" class="muted" style="font-size:12px;"></span>
+          </div>
+          <div class="drive-view drive-view-main" style="margin-bottom:0;">
+            <div class="drive-label">рука рисует <span class="muted" id="draw-meta">воспроизводит удержанную волну</span></div>
+            <div class="drive-canvas-box" style="position:relative;"><canvas id="draw-canvas" width="384" height="216" style="width:100%;height:100%;background:#0c0d10;border-radius:inherit;"></canvas></div>
+            <div id="draw-line" style="margin-top:8px;font-size:16px;color:#dfe2ea;min-height:22px;font-family:monospace;"></div>
+            <div class="muted" style="font-size:11px;margin-top:6px;font-style:italic;">перо ведёт по удержанной волне буквы — той же энергии, которой глаз её читает; никакого скелета, траектория рождается из «иди туда, где чернила ещё не легли». Потом глаз читает то, что нарисовала рука.</div>
           </div>
         </div>
 

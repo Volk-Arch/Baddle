@@ -431,6 +431,64 @@ function renderReading(rd) {
   });
 })();
 
+// РИСОВАНИЕ — the hand reproduces a held wave as a pen trajectory (the motor twin of reading aloud).
+// POST /api/vision/draw returns the trajectory (page coords, pen-up breaks) + what the eye reads its own
+// ink back as; here we WATCH the pen lay it stroke by stroke, then show the sight→hand→sight closure.
+(() => {
+  const btn = document.getElementById('draw-btn');
+  const seen = document.getElementById('draw-seen-btn');
+  const inp = document.getElementById('draw-letter');
+  const cv = document.getElementById('draw-canvas');
+  if (!btn || !cv) return;
+  const status = document.getElementById('draw-status');
+  const lineEl = document.getElementById('draw-line');
+  let anim = null;
+
+  function animate(traj, fhw, done) {
+    if (anim) { cancelAnimationFrame(anim); anim = null; }
+    const ctx = cv.getContext('2d');
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    if (!traj || !traj.length) { if (done) done(); return; }
+    const fw = (fhw && fhw[1]) || 256, fh = (fhw && fhw[0]) || 144;
+    const sx = cv.width / fw, sy = cv.height / fh;
+    ctx.strokeStyle = '#e6e9f2'; ctx.lineWidth = 2.4; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    let i = 0;
+    const speed = Math.max(1, Math.round(traj.length / 150));   // ~2.5s to draw, whatever the point count
+    function step() {
+      for (let k = 0; k < speed && i < traj.length; k++, i++) {
+        const p = traj[i];
+        if (p[2] && i > 0 && traj[i - 1][2]) {                  // pen-down segment (skip across a lift)
+          ctx.beginPath(); ctx.moveTo(traj[i - 1][0] * sx, traj[i - 1][1] * sy); ctx.lineTo(p[0] * sx, p[1] * sy); ctx.stroke();
+        }
+      }
+      if (i < traj.length) { anim = requestAnimationFrame(step); }
+      else { anim = null; if (done) done(); }
+    }
+    step();
+  }
+
+  function runDraw(body) {
+    if (status) status.textContent = 'рисую…';
+    if (lineEl) lineEl.textContent = '';
+    fetch('/api/vision/draw', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then(r => r.json()).then(d => {
+        if (!d.ok) { if (status) status.textContent = '⚠ ' + (d.error || 'не вышло'); return; }
+        if (status) status.textContent = d.strokes + ' штрих.' + (d.saw ? (' · держит «' + d.saw + '»') : '');
+        animate(d.traj, d.frame_hw, () => {
+          if (lineEl) lineEl.textContent = (d.saw ? ('увидел «' + d.saw + '» → ') : '') + 'глаз читает свою руку как «' + (d.read_back || '□') + '»';
+        });
+      }).catch(() => { if (status) status.textContent = '⚠ офлайн'; });
+  }
+
+  btn.addEventListener('click', () => {
+    const ch = (inp && inp.value.trim()) || '';
+    if (!ch) { if (status) status.textContent = 'впиши букву (А–Я)'; if (inp) inp.focus(); return; }
+    runDraw({ letter: ch });
+  });
+  if (seen) seen.addEventListener('click', () => runDraw({}));
+  if (inp) inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') btn.click(); });
+})();
+
 function drawPreview() {
   const prev = document.getElementById('cam-preview');
   const video = camState.video;

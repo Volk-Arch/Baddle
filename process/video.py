@@ -1807,6 +1807,38 @@ class VideoStream:
             return None
         return (np.clip(d["ink"], 0.0, 1.0) * 255).astype(np.uint8)
 
+    def attend_page(self, frame) -> list:
+        """Attend a still page — set the read-state (static contrast map + a centred fixation on each glyph)
+        so the eye HOLDS the glyph's wave, ready to recognise OR draw. The single-frame form of the live
+        static-reading path: hand a card / snapshot, the eye reads it at a glance. Returns the scan."""
+        from process.saccade import reading_scan
+        g = np.asarray(frame, dtype=float)
+        rm = _read_coherence([g])
+        self._read_map = rm
+        self._read_frame_gray = g.mean(2) if g.ndim == 3 else g
+        self._read_from_frame = True
+        self._read_scan = reading_scan(rm) if rm is not None else []
+        self._read_labels = [self._recognise_letter(f) for f in self._read_scan]
+        return self._read_scan
+
+    def read_drawing(self) -> str:
+        """Read the pen's OWN ink back — the eye attends its drawing as a page and recognises it. This is
+        the closure of sight→hand→sight (the twin of hearing back what the voice said). Returns the read
+        line, «» if nothing is drawn. Note: this re-attends the ink, so the held wave is now the drawing."""
+        ink = self.drawing_ink()
+        if ink is None:
+            return ""
+        H, W = 144, 256                                  # a light page the reading eye can look at
+        ih, iw = ink.shape
+        gh = int(H * 0.7); gw = max(1, int(iw * gh / ih))
+        from PIL import Image
+        g = np.asarray(Image.fromarray(ink).resize((gw, gh)), float)
+        page = np.full((H, W), 245.0)
+        y0 = (H - gh) // 2; x0 = (W - gw) // 2
+        page[y0:y0 + gh, x0:x0 + gw] = 245.0 - g[:H - y0, :W - x0]   # ink dark on light
+        self.attend_page(np.stack([page] * 3, -1))
+        return self.read_line()
+
     def feed(self, frames: Iterable) -> list:
         """Run the whole stream; returns the per-frame trace (focus, prediction_error). The
         substrate LIVES the video — узнаёт знакомое, прогноз сходится на предсказуемом, рвётся и
