@@ -443,7 +443,8 @@ class SensorsMixin:
         return _np.concatenate([gabor, _u(_np.concatenate([chroma.real, chroma.imag]))])
 
     def feed_visual_field(self, frame: "np.ndarray", label: "str | None" = None,
-                          n_fixations: int = 3, depth: "np.ndarray | None" = None) -> dict:
+                          n_fixations: int = 3, depth: "np.ndarray | None" = None,
+                          expect: "str | None" = None, mu: float = 0.0) -> dict:
         """The eye SCANS a scene — saccades the fovea across it and feeds each fixation through
         feed_image (perceive + recognise + close the loop). A whole frame drowns the object in
         background (real video: cat/dog ~68%); the fovea ON the object resolves it (~85%). The
@@ -451,20 +452,44 @@ class SensorsMixin:
         visual co-occurrence + followed_by that a single whole-frame read never had. Reuses
         feed_image per fixation (no new recogniser); saccades only choose WHERE the fovea lands.
         The teacher's label grounds the FIRST fixation (centre-biased → the main object). See
-        process/saccade + docs/vision-channel."""
+        process/saccade + docs/vision-channel.
+
+        `expect`/`mu` — the STANDING expectation the caller held BEFORE this frame arrived (VideoStream
+        predicts the next view from the previous tick's awareness). It rides into each fixation as a
+        top-down prior, PRECISION-WEIGHTED exactly as `recognise_form`: bottom-up reads first, a sharp
+        percept is never overridden, and only an AMBIGUOUS one is tipped toward the expectation. So the
+        eye now perceives what it expects to see — while «честно не знаю» survives (an unknown thing
+        stays unknown, it does not become the expectation)."""
         import numpy as _np
         from process.saccade import saccade
         arr = _np.asarray(frame)
+        exp = (expect or "").strip() or None
+        mu = max(0.0, float(mu))
 
         def foveate(crop):
             try:
                 feats = self._visual_features(crop)          # Gabor ONCE — reused by feed_image below (dedup)
-                c, s = self.vision_concepts.recognize(feats["envelope"])
+                c, s = self.vision_concepts.recognize(feats["envelope"])   # bottom-up first
+                if c is None and exp is not None and mu > 0.0:   # ambiguous → the standing expectation tips it
+                    c1, s1 = self.vision_concepts.recognize(feats["envelope"], expect=exp, mu=mu)
+                    if c1 is not None:
+                        c, s = c1, s1
                 return c, s, feats
             except Exception:
                 return None, 0.0, None
+        # The expectation AIMS THE GAZE: if the thing I expect to see next has a place on the map,
+        # the fovea is pulled there before the frame is even scanned («жду машину → смотрю, где машины
+        # бывают» — contextual guidance). Salience still multiplies through, so a loud surprise wins.
+        bias = None
+        if exp is not None and mu > 0.0:
+            try:
+                w = self._spatial.where(exp)
+                if w is not None:
+                    bias = (w[0], w[1], mu)
+            except Exception:
+                bias = None
         fixations = saccade(arr, foveate, n_fixations=n_fixations,
-                            prev=getattr(self, "_visual_field_prev", None))
+                            prev=getattr(self, "_visual_field_prev", None), bias=bias)
         self._visual_field_prev = arr
         aH, aW = arr.shape[:2]                       # hold the scan's fixations (norm pos + foveal crop) so the
         self._last_fixations = [((f["pos"][0] / aW, f["pos"][1] / aH), f["foveal"])   # recall can MOSAIC them —

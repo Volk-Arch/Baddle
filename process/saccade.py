@@ -77,18 +77,31 @@ def priority_map(frame: np.ndarray, prev: "np.ndarray | None" = None, win: int =
 
 def saccade(frame: np.ndarray, foveate, n_fixations: int = 3,
             prev: "np.ndarray | None" = None,
-            fovea_frac: "tuple[float, float]" = (0.55, 0.40)):
+            fovea_frac: "tuple[float, float]" = (0.55, 0.40),
+            bias: "tuple[float, float, float] | None" = None):
     """Jump the fovea across the priority map; foveate (recognise) each fixation; inhibit-of-return.
 
     `foveate(crop) -> (concept|None, score)` is the existing vision recognition — saccades only
-    choose WHERE it looks. Returns the fixation sequence, each: {pos, concept, score, foveal}. The
-    TOP-DOWN re-rank is implicit: a fixation that recognises a concept (score high) is a real
-    object; unrecognised fixations are background the gaze passed over. Sequence order = scan order,
-    so consecutive recognised concepts are a co-occurrence / followed_by pair (scene topology)."""
+    choose WHERE it looks. Returns the fixation sequence, each: {pos, concept, score, foveal}.
+    Sequence order = scan order, so consecutive recognised concepts are a co-occurrence /
+    followed_by pair (scene topology).
+
+    `bias=(x, y, strength)` — the TOP-DOWN re-rank, now explicit (it used to be claimed «implicit»,
+    which meant it did not exist): the caller's STANDING expectation of what comes next, aimed at
+    where that thing has been seen (SpatialMap.where). It MULTIPLIES the bottom-up field rather than
+    replacing it — salience still wins on a loud surprise — and `strength` is the prediction's own
+    confidence, so a sure expectation pulls the gaze and a vague one barely tilts it. This is what
+    makes the eye SAMPLE its prediction (active inference) instead of only judging it afterwards."""
     a = np.asarray(frame)
     H, W = a.shape[:2]
     fh, fw = max(1, int(H * fovea_frac[0])), max(1, int(W * fovea_frac[1]))
     prio = priority_map(a, prev)
+    if bias is not None:
+        bx, by, bstr = float(bias[0]), float(bias[1]), max(0.0, float(bias[2]))
+        if bstr > 0.0:
+            yy, xx = np.mgrid[0:H, 0:W]
+            pull = np.exp(-(((yy - by * H) / (H * 0.3)) ** 2 + ((xx - bx * W) / (W * 0.3)) ** 2))
+            prio = prio * (1.0 + bstr * pull)
     fixations = []
     for _ in range(max(1, n_fixations)):
         if not np.any(prio > 0):

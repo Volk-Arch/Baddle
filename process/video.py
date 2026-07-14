@@ -1581,10 +1581,19 @@ class VideoStream:
                 self.rt._appraise_and_apply(0.4)        # something new entered the scene → orienting NE jolt
         except Exception:
             pass
-        res = self.rt.feed_visual_field(frame, n_fixations=self.n_fixations, depth=depth_now)
+        # THE EXPECTATION STANDS BEFORE THE DATA. `next_after` reads the PREVIOUS tick's awareness, so it
+        # was computable all along — it used to be evaluated one line BELOW the frame it should have
+        # anticipated, which made it a judge of the percept instead of its cause. Hoisted above the eye, the
+        # same generative pass (belief_core's followed_by edges) now PRIMES perception: it rides into every
+        # fixation as a top-down prior whose strength IS the prediction's own confidence (substrate-relative
+        # — a sure expectation pulls hard, a vague one barely at all; no magic mu). Precision-weighted inside
+        # feed_visual_field: a sharp percept overrides it, only an ambiguous one is tipped. Perception is now
+        # predict → look → correct, not look → be surprised.
+        expected, expected_conf = (self.rt.vision_concepts.next_after(self._prev_parvo)
+                                   if self._prev_parvo else (None, 0.0))   # what I expect to see next
+        res = self.rt.feed_visual_field(frame, n_fixations=self.n_fixations, depth=depth_now,
+                                        expect=expected, mu=float(expected_conf))
         scene = res.get("scene", [])
-        expected, _ = (self.rt.vision_concepts.next_after(self._prev_parvo)
-                       if self._prev_parvo else (None, 0.0))      # what I expect to see next
         focus = self._focus(res.get("fixations", []), expected)   # MAGNO — loudest wave (recognition + PE boost)
         # PARVO integration window — узнавание накапливается за окно (~200ms), осознание устойчиво и
         # ОТСТАЁТ от магно (startle до осознания). Short window = fast/jittery, long = stable/deep.
