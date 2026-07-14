@@ -253,6 +253,23 @@ def collect(
         out = [e for e in out if e["ts"] > float(since_ts)]
     out = [e for e in out if e["salience"] >= floor]
     out.sort(key=lambda e: e["salience"], reverse=True)
+    # Per-kind cap on the high-volume graph-node emissions. A fresh scout / pump lingers ~1h in the
+    # salience window, and collect() re-walks the graph every ~1s, so a whole RUN of them re-surfaces →
+    # the feed «floods» even at a low creation rate (Igor). Keep only the freshest few (out is salience-
+    # desc); the substrate still HAD the thoughts — the FEED just shouldn't wall them. Replaces the
+    # client-only collapse in thread.js.
+    caps = {"scout": 3, "pump": 3}
+    if caps:
+        seen: dict[str, int] = {}
+        kept = []
+        for e in out:
+            k = e["kind"]
+            if k in caps:
+                seen[k] = seen.get(k, 0) + 1
+                if seen[k] > caps[k]:
+                    continue
+            kept.append(e)
+        out = kept
     return out[: max(1, int(limit))]
 
 

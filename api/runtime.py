@@ -1403,8 +1403,11 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                                 self.graph, self.text_encoder, self.llm_gateway,
                                 self.substrate, self.loop.state,
                             )
+                            # A scout ATTEMPT spends the cooldown — even a BARREN one (3 tries, no novelty).
+                            # It tried; a fruitless probe must not leave the clock unmoved and let the next
+                            # dissonance re-fire it back-to-back (the storm вектор — scout_storm_probe).
+                            self._last_wave_probe_ts = self.loop.ts
                             if nid is not None:
-                                self._last_wave_probe_ts = self.loop.ts
                                 n = self.graph.get_node(nid)
                                 if n is not None:
                                     n.extras["trigger"] = "wave_dissonance"
