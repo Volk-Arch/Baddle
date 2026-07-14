@@ -422,6 +422,8 @@ def maybe_run(rt: "Any") -> None:  # noqa: F821 — Runtime-typed at runtime
             health_score=rt._current_pattern_health(),
         )
         rt._last_rem_run_ts = rt.loop.ts
+        import time as _t
+        rt._last_rem_wall_ts = _t.time()             # wall-clock stamp so the dream surfaces + age-decays in the feed
         # Phase-tag automatic via graph.phase_stamper — REM-pumped nodes
         # auto-tagged at creation per § Unifying principle move 2.
         # NO _record_s2 — REM is substrate's autonomic consolidation

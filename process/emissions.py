@@ -49,20 +49,41 @@ EMISSION_GRAPH_TYPES: dict[str, str] = {
 EMISSION_KIND_SALIENCE: dict[str, float] = {
     "chat":        1.00,   # substrate's reactive voice к user
     "briefing":    1.00,   # proactive daily ritual — morning posture / evening recap
-    "analogy_probe": 0.95, # proactive reach-out via a tuning fork on deficit
+    "analogy_probe": 0.95, # proactive reach-out via a tuning fork on deficit (fallback for an untagged one)
+    # …the tuning fork is THREE behaviours — split so the feed says which, not one 🎚 chip repeating:
+    "reach_out":   0.95,   #   окликнул — reach-out on a deficit while the user is away
+    "stuck":       0.90,   #   застряли — «we're stuck», a nudge while present
+    "finding":     0.95,   #   находка — an own thought that resonated with the user's goal (a gift)
     "antenna":     1.00,   # outside-view companion observation
     "life":        0.95,   # baddle's volitional voice — own goals/plans/actions
     "spontaneous": 0.90,   # z-score outlier phase recall
     "collapse":    0.85,   # consolidation synthesis
+    "rem":         0.85,   # the nightly dream — creative merges + emotional consolidation, seen when you wake
     "draft":       0.80,   # pending user review
     "idea":        0.65,   # user-seeded pool entry
     "scout":       0.55,   # adjacent thought
     "pump":        0.55,   # iterative elaboration
 }
 
-# Age decay — `exp(−age_s / HALF_LIFE)`. 1 hour half-life — emissions
-# past their first hour fade to ~37%, past 3h к ~5%.
-EMISSION_HALF_LIFE_SECONDS = 3600.0
+# Age decay — `exp(−age_s / HALF_LIFE)`. The half-life is PER KIND: it should match how long the thought
+# stays RELEVANT, not a single 1h clock. A fleeting scout is stale in an hour; a nightly consolidation (born
+# ~3am) must still be there when you WAKE, an hourly antenna within the day, a rest-pump when you return.
+# A single 1h half-life made every low-frequency / rest / nightly emission invisible before you looked
+# (Igor: «pump/collapse/antenna давно не видел») — the real killer, not the floor or the cap. Noisy graph-
+# node kinds keep the short window (they also flood → capped); rare, distilled, ritual kinds persist.
+EMISSION_HALF_LIFE_SECONDS = 3600.0                     # default / scout — fleeting adjacent thought
+EMISSION_HALF_LIFE_BY_KIND: dict[str, float] = {
+    "scout":        3600.0,          # 1h — ephemeral, and capped
+    "pump":         3 * 3600.0,      # 3h — a rest elaboration survives until you come back
+    "spontaneous":  6 * 3600.0,      # 6h — a surfaced memory lingers a while
+    "idea":         6 * 3600.0,
+    "reach_out":    6 * 3600.0, "stuck": 6 * 3600.0, "finding": 6 * 3600.0,
+    "antenna":      18 * 3600.0,     # an outside-view observation stays through the day
+    "collapse":     24 * 3600.0,     # a nightly consolidation must reach the morning look
+    "life":         24 * 3600.0,     # a volitional act / plan
+    "briefing":     18 * 3600.0,     # the daily ritual holds through its half-day
+    "rem":          24 * 3600.0,     # a dream, seen when you wake
+}
 
 # Substrate-state floor — minimum salience an emission must clear к surface.
 # Anchored к 0.25 (max curation when substrate has zero motivation×confidence)
@@ -77,8 +98,27 @@ def emission_salience(kind: str, ts: float, now_ts: float) -> float:
     """Salience = kind_weight × age_decay. Pure function — caller
     compares к the substrate-state floor to filter the feed."""
     base = EMISSION_KIND_SALIENCE.get(kind, 0.5)
+    half_life = EMISSION_HALF_LIFE_BY_KIND.get(kind, EMISSION_HALF_LIFE_SECONDS)
     age = max(0.0, float(now_ts) - float(ts))
-    return base * math.exp(-age / EMISSION_HALF_LIFE_SECONDS)
+    return base * math.exp(-age / half_life)
+
+
+def _rem_dream_text(summary: "dict | None") -> str:
+    """A one-line first-person read of the night's REM cycle — «что» inside the 💤 dream. Empty when the
+    cycle did nothing worth surfacing."""
+    if not isinstance(summary, dict):
+        return ""
+    parts = []
+    emo = summary.get("emotional")
+    if isinstance(emo, dict) and emo.get("pumped"):
+        parts.append(f"оживил {emo['pumped']} чувственных воспоминаний")
+    cre = summary.get("creative")
+    if isinstance(cre, dict) and cre.get("merged"):
+        parts.append(f"связал {cre['merged']} далёких образов")
+    nrem = summary.get("nrem")
+    if isinstance(nrem, dict) and nrem.get("consolidated"):
+        parts.append(f"уплотнил {nrem['consolidated']} воспоминаний")
+    return ("Видел сон — " + ", ".join(parts) + ".") if parts else ""
 
 
 def _lifecycle_voice_text(evt: dict) -> str:
@@ -153,6 +193,19 @@ def collect(
             "ref_id": None,
         })
 
+    # 2bis. REM dream — the nightly consolidation cycle surfaced as ITS OWN 💤, not hidden as generic
+    # pump/collapse. One per night; a 24h half-life carries it to the morning look. «Откуда»: run_rem_cycle
+    # (creative merges of distant memories + emotional consolidation); «что»: how much it wove/consolidated.
+    try:
+        rem = getattr(rt, "_last_rem_summary", None)
+        rem_ts = getattr(rt, "_last_rem_wall_ts", None)
+        if rem and rem_ts:
+            txt = _rem_dream_text(rem)
+            if txt:
+                out.append({"kind": "rem", "ts": float(rem_ts), "text": txt, "ref_id": None})
+    except Exception:
+        pass
+
     # 3. Graph nodes — autonomic outputs (scout / pump / collapse /
     # REM / idea). Walk active graph; skip deleted / archived.
     for node in rt.graph.committed_nodes():
@@ -162,6 +215,9 @@ def collect(
         text = str(node.text or "").strip()
         if not text:
             continue
+        if label == "analogy_probe":         # split the tuning fork by WHY it spoke — one chip conflated
+            d = str(node.extras.get("deficit") or "").lower()   # находка / застряли / окликнул (see analogy.py)
+            label = {"finding": "finding", "stuck_together": "stuck"}.get(d, "reach_out")
         ts_epoch = _iso_to_epoch(node.created_at) or 0.0
         out.append({
             "kind": label,
