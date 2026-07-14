@@ -1845,6 +1845,18 @@ class VideoStream:
             oy = ox = 0
             frame_hw = [int(field.shape[0]), int(field.shape[1])]
         else:
+            # a shown picture (or the last frame). A COLOUR painting is PAINTED — its colour fields laid
+            # down (a filled scene is not a contour: the sun/sky have no edges to trace); thin line-art and
+            # text are TRACED by the contour pen. Split by whether the picture actually carries colour.
+            rgb_src = None
+            if image is not None and np.asarray(image).ndim == 3:
+                rgb_src = np.asarray(image, dtype=float)
+            else:
+                lf = getattr(self, "_last_frame_arr", None)
+                if lf is not None and np.asarray(lf).ndim == 3:
+                    rgb_src = np.asarray(lf, dtype=float)
+            if rgb_src is not None and self._is_colourful(rgb_src):
+                return self._paint_image(rgb_src)
             held = self._held_ink_field(src=image)
             if held is None:
                 self._drawing = None
@@ -1888,6 +1900,53 @@ class VideoStream:
             c = perc[min(H - 1, max(0, int(y))), min(W - 1, max(0, int(x)))]
             out.append([int(c[0]), int(c[1]), int(c[2])])
         return out
+
+    @staticmethod
+    def _is_colourful(rgb) -> bool:
+        """Does the picture carry real COLOUR (a painting/photo) vs be near-grey line-art? Mean saturation
+        over the non-near-white pixels. High → paint the colour fields; low → trace contours."""
+        rgb = np.asarray(rgb, dtype=float)
+        if rgb.ndim != 3:
+            return False
+        mx = rgb.max(2); mn = rgb.min(2)
+        sat = (mx - mn) / (mx + 1e-6)
+        ink = mx < 245                                   # ignore the paper
+        # 0.03 cleanly splits a pastel painting (measured 0.09) from grey line-art (exactly 0 — R=G=B)
+        return bool(ink.any()) and float(sat[ink].mean()) > 0.03
+
+    def _paint_image(self, rgb) -> dict:
+        """PAINT a colour picture — the hand shades its perceived colour FIELDS. A filled painting is not a
+        contour: a boustrophedon sweep lays colour where the picture differs from its paper (the corners'
+        background), leaving paper for the background. Reproduces sun/sky/ground as colour where a contour
+        pen would catch only sharp edges. Colour is the coarse perceived hue (low-res colour sense); the
+        rows are a plausible shading motion, wide-brushed (`line_w`) so they fill."""
+        from scipy.ndimage import gaussian_filter
+        rgb = np.asarray(rgb, dtype=float)
+        H, W, _ = rgb.shape
+        perc = np.stack([gaussian_filter(rgb[:, :, c], 3) for c in range(3)], -1)
+        bg = np.mean([perc[0, 0], perc[0, -1], perc[-1, 0], perc[-1, -1]], 0)
+        brush, step, tol = 4, 6, 30.0
+        traj, colors = [], []
+        down = False
+        for gy in range(brush, H - brush, step):
+            xs = list(range(brush, W - brush, step))
+            if (gy // step) % 2:
+                xs = xs[::-1]
+            for gx in xs:
+                col = perc[gy, gx]
+                if float(np.linalg.norm(col - bg)) < tol:
+                    down = False                         # background → lift, leave the paper bare
+                    continue
+                traj.append((float(gx), float(gy), bool(down)))
+                colors.append([int(col[0]), int(col[1]), int(col[2])])
+                down = True
+            down = False                                 # lift at each row's end
+        ink = perc.mean(2) / 255.0                        # luminance placeholder (a painting isn't read back)
+        strokes = 1 + sum(1 for (_, _, d) in traj if not d) if traj else 0
+        self._drawing = {"traj": traj, "ink": ink, "origin": (0, 0), "frame_hw": [H, W],
+                         "hw": [H, W], "strokes": int(strokes), "from_memory": False,
+                         "colors": colors, "paint": True, "line_w": step}
+        return self._drawing
 
     def write(self, text: str, height: int = 72, gap: int = 22, space: int = 44) -> dict:
         """WRITE a word — the hand spells a held thought, glyph by glyph from memory, laid left-to-right.

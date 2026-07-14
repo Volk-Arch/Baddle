@@ -680,6 +680,7 @@ def api_vision_draw():
       {}     — draw whatever the eye is reading now (live)."""
     data = request.get_json(silent=True) or {}
     text = str(data.get("text") or data.get("letter") or "").strip()
+    image_b64 = str(data.get("image_b64") or "").strip()
     demo = str(data.get("demo") or "").strip()
     rt = get_runtime()
     vs = getattr(rt, "_video_stream", None)
@@ -689,7 +690,16 @@ def api_vision_draw():
     if text and not vs._letter_forms:
         return jsonify({"ok": False, "error": "алфавит ещё не выучен — нажми «📖 алфавит», чтобы впечатать формы букв"}), 400
     demo_img = None
-    if demo:
+    if image_b64:                                        # a picture the user chose from a file → redraw in colour
+        import base64 as _b64, io as _io
+        import numpy as _np
+        from PIL import Image as _PImg
+        try:
+            raw = image_b64.split(",", 1)[1] if "," in image_b64 else image_b64
+            demo_img = _np.asarray(_PImg.open(_io.BytesIO(_b64.b64decode(raw))).convert("RGB"), float)
+        except Exception as e:
+            return jsonify({"ok": False, "error": f"не смог прочитать картинку: {e}"}), 400
+    elif demo:
         import os as _os
         import numpy as _np
         from PIL import Image as _PImg
@@ -711,7 +721,8 @@ def api_vision_draw():
     read_back = vs.read_drawing().strip() if text else ""   # close the loop for WRITING; a picture isn't «read» as letters
     return jsonify({"ok": True, "traj": d["traj"], "strokes": d["strokes"], "colors": d.get("colors"),
                     "hw": d["hw"], "frame_hw": d["frame_hw"], "from_memory": d.get("from_memory", False),
-                    "is_image": bool(demo or (not text)), "saw": saw.strip(), "read_back": read_back})
+                    "paint": bool(d.get("paint")), "line_w": d.get("line_w"),
+                    "is_image": bool(demo or image_b64 or (not text)), "saw": saw.strip(), "read_back": read_back})
 
 
 # ── Server-side drive. realtime=true (default) → FreeRun: the world in its OWN process (30fps

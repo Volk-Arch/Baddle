@@ -444,14 +444,16 @@ function renderReading(rd) {
   const lineEl = document.getElementById('draw-line');
   let anim = null;
 
-  function animate(traj, fhw, done, colors) {
+  function animate(traj, fhw, done, colors, lineW) {
     if (anim) { cancelAnimationFrame(anim); anim = null; }
     const ctx = cv.getContext('2d');
     ctx.clearRect(0, 0, cv.width, cv.height);
     if (!traj || !traj.length) { if (done) done(); return; }
     const fw = (fhw && fhw[1]) || 256, fh = (fhw && fhw[0]) || 144;
     const sx = cv.width / fw, sy = cv.height / fh;
-    ctx.lineWidth = 2.4; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    // paint mode sends a frame-space band width (line_w) so the shading rows fill; else a thin pen line
+    ctx.lineWidth = lineW ? Math.max(2.4, lineW * sx * 1.5) : 2.4;
+    ctx.lineCap = lineW ? 'butt' : 'round'; ctx.lineJoin = 'round';
     const defColor = '#e6e9f2';
     let i = 0;
     const speed = Math.max(1, Math.round(traj.length / 150));   // ~2.5s to draw, whatever the point count
@@ -475,13 +477,13 @@ function renderReading(rd) {
     fetch('/api/vision/draw', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
       .then(r => r.json()).then(d => {
         if (!d.ok) { if (status) status.textContent = '⚠ ' + (d.error || 'не вышло'); return; }
-        if (status) status.textContent = d.strokes + ' штрих.' + (d.from_memory ? ' · из памяти' : (d.is_image ? (d.colors ? ' · перерисовка в цвете' : ' · перерисовка') : (d.saw ? (' · держит «' + d.saw + '»') : '')));
+        if (status) status.textContent = d.strokes + ' штрих.' + (d.from_memory ? ' · из памяти' : (d.is_image ? (d.paint ? ' · рисую красками' : (d.colors ? ' · перерисовка в цвете' : ' · перерисовка')) : (d.saw ? (' · держит «' + d.saw + '»') : '')));
         animate(d.traj, d.frame_hw, () => {
           if (!lineEl) return;
-          if (d.is_image) { lineEl.textContent = d.colors ? 'перерисовал по контурам, в цвете — тон каждого штриха взят там, где вёл' : 'перерисовал по контурам — перо ведёт по краям, буквы ни при чём'; return; }
+          if (d.is_image) { lineEl.textContent = d.paint ? 'рука закрасила поля цвета — солнце, гора, земля, а фон оставила бумагой' : (d.colors ? 'перерисовал по контурам, в цвете — тон каждого штриха взят там, где вёл' : 'перерисовал по контурам — перо ведёт по краям, буквы ни при чём'); return; }
           const src = d.from_memory ? ('из памяти «' + (d.saw || '') + '» → ') : (d.saw ? ('увидел «' + d.saw + '» → ') : '');
           lineEl.textContent = src + 'глаз читает свою руку как «' + (d.read_back || '□') + '»';
-        }, d.colors);
+        }, d.colors, d.line_w);
       }).catch(() => { if (status) status.textContent = '⚠ офлайн'; });
   }
 
@@ -491,10 +493,28 @@ function renderReading(rd) {
     runDraw({ text: t });
   });
   if (seen) seen.addEventListener('click', () => runDraw({}));
-  const demo = document.getElementById('draw-demo-btn');
-  if (demo) demo.addEventListener('click', () => runDraw({ demo: 'shapes' }));
-  const demo2 = document.getElementById('draw-demo2-btn');
-  if (demo2) demo2.addEventListener('click', () => runDraw({ demo: 'landscape' }));
+  // pick any image file → downscale to the substrate's coarse view → redraw it in colour
+  const fileBtn = document.getElementById('draw-file-btn');
+  const fileInp = document.getElementById('draw-file-input');
+  if (fileBtn && fileInp) {
+    fileBtn.addEventListener('click', () => fileInp.click());
+    fileInp.addEventListener('change', () => {
+      const f = fileInp.files && fileInp.files[0];
+      if (!f) return;
+      if (status) status.textContent = 'смотрю картинку…';
+      const img = new Image();
+      img.onload = () => {
+        const max = 480, s = Math.min(1, max / Math.max(img.width, img.height));
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(img.width * s)); c.height = Math.max(1, Math.round(img.height * s));
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        runDraw({ image_b64: c.toDataURL('image/jpeg', 0.9) });
+        fileInp.value = '';
+      };
+      img.onerror = () => { if (status) status.textContent = '⚠ не смог прочитать файл'; };
+      img.src = URL.createObjectURL(f);
+    });
+  }
   const alpha = document.getElementById('draw-alphabet-btn');
   if (alpha) alpha.addEventListener('click', async () => {
     if (status) status.textContent = 'учу алфавит с карточек (~45с)…';
