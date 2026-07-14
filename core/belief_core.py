@@ -99,7 +99,8 @@ class BeliefCore:
 
     # ── dynamics ────────────────────────────────────────────────────────────
     def _settle(self, theta: np.ndarray, steps: int, lam: float = 0.0,
-                backward: bool = False, amp: "np.ndarray | None" = None) -> np.ndarray:
+                backward: bool = False, amp: "np.ndarray | None" = None,
+                target: "np.ndarray | None" = None, mu: float = 0.0) -> np.ndarray:
         """Gradient descent on the phase-Hopfield energy; small step = settle, not overshoot.
         drive normalised by the planted-node count so the step stays scale-stable as the core grows.
         `backward=True` drives along the transposed causal edges (W_asym† = effect→cause) — the SAME
@@ -109,7 +110,12 @@ class BeliefCore:
         amp/max, so a FREED oscillator (destructive-interference node, amp≈0) is held loose while a
         PINNED one settles — a held superposition keeps its «two meanings at once» structure instead
         of collapsing to the deepest single well. None → ones (a single percept carries no interference
-        structure; recognition settles exactly as before)."""
+        structure; recognition settles exactly as before).
+
+        `target` / `mu` — a TOP-DOWN EXPECTATION: a phase pattern the settle is pulled toward with strength
+        `mu` (`mu·sin(target − theta)`), the active-inference prior. On an AMBIGUOUS percept the pull tips
+        the settle to the expected attractor; on a CLEAR one the bottom-up energy dominates and the pull is
+        overridden — the brain corrects «прЯвет», not a sharp signal. mu=0 → recognition exactly as before."""
         theta = np.asarray(theta, dtype=float).copy()
         scale = 1.0 / max(1, len(self._nodes))
         w_asym = self.W_asym.conj().T if backward else self.W_asym
@@ -118,11 +124,14 @@ class BeliefCore:
         else:
             a = np.asarray(amp, dtype=float)
             gate = a / (a.max() + 1e-12)
+        tgt = None if target is None or not mu else np.asarray(target, dtype=float)[: self.n]
         for _ in range(steps):
             z = np.exp(1j * theta)
             drive = np.imag(np.conj(z) * (self.W_sym @ z))
             if lam and w_asym.any():
                 drive = drive + lam * np.imag(np.conj(z) * (w_asym @ z))
+            if tgt is not None:
+                drive = drive + mu * np.sin(tgt - theta)      # top-down pull toward the expected pattern
             theta = (theta + self.gain * drive * scale * gate) % TWO_PI
         return theta
 
@@ -135,9 +144,13 @@ class BeliefCore:
                 best, score = k, o
         return best, score
 
-    def recognize(self, phases: np.ndarray, steps: int = 80) -> tuple[str | None, float]:
-        """Pattern completion: settle from `phases` (nodes only), return the nearest node + overlap."""
-        settled = self._settle(np.asarray(phases, dtype=float) % TWO_PI, steps)
+    def recognize(self, phases: np.ndarray, steps: int = 80,
+                  expect: "str | None" = None, mu: float = 0.0) -> tuple[str | None, float]:
+        """Pattern completion: settle from `phases` (nodes only), return the nearest node + overlap.
+        `expect` (a known node key) + `mu` add a top-down expectation pull toward that concept — the
+        active-inference prior (biases an ambiguous percept, overridden by a clear one)."""
+        target = self._nodes.get(expect) if expect else None
+        settled = self._settle(np.asarray(phases, dtype=float) % TWO_PI, steps, target=target, mu=mu)
         return self._nearest(settled)
 
     def _predicted_next(self, from_phases: np.ndarray, lam: float = 1.0, max_steps: int = 240,

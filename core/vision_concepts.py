@@ -83,19 +83,23 @@ class VisionConcepts:
         if a in self._bc._nodes and b in self._bc._nodes:
             self._bc.plant_edge(self._bc._nodes[a], self._bc._nodes[b], weight=1.0)
 
-    def _settle(self, feature) -> "np.ndarray | None":
-        """Project a feature into phases and let the field settle into an attractor (the denoise)."""
+    def _settle(self, feature, expect: "str | None" = None, mu: float = 0.0) -> "np.ndarray | None":
+        """Project a feature into phases and let the field settle into an attractor (the denoise).
+        `expect` + `mu` add a top-down expectation pull toward that learned concept (active-inference prior)."""
         if not self._proto:
             return None
         f = _unit(feature)
         if f.size == 0 or not np.any(f):
             return None
-        return self._bc._settle(self._bc._project(f) % TWO_PI, 80)
+        target = self._bc._nodes.get(expect) if expect else None
+        return self._bc._settle(self._bc._project(f) % TWO_PI, 80, target=target, mu=mu)
 
-    def recognize(self, feature) -> "tuple[str | None, float]":
+    def recognize(self, feature, expect: "str | None" = None, mu: float = 0.0) -> "tuple[str | None, float]":
         """Pattern-complete the input onto the nearest visual attractor — phase resonance, not cos.
-        Substrate-relative (mean+kσ over the other concepts); None if no clear winner (→ novelty)."""
-        settled = self._settle(feature)
+        Substrate-relative (mean+kσ over the other concepts); None if no clear winner (→ novelty).
+        `expect` + `mu` bias the settle toward an EXPECTED concept (top-down prior): an ambiguous view
+        tips to the expectation, a clear one overrides it."""
+        settled = self._settle(feature, expect=expect, mu=mu)
         if settled is None:
             return None, 0.0
         words = list(self._bc._nodes)

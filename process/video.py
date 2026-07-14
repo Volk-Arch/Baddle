@@ -786,6 +786,7 @@ class VideoStream:
         self._object_forms = {}                 # imprinted DRAWABLE form per NAMED thing (shape/object) it has SEEN
         self._form_concepts = VisionConcepts(n_units=256, seed=31)   # SHAPE/object recognition (separate from letters)
         self._form_hist = _deque(maxlen=60)     # decorrelation baseline for shape features (own, not letters')
+        self._last_form_name = None             # last named shape — context for the next recognition's prior
         self._word_memory = set()               # KNOWN words — the top-down prior that corrects noisy letters
         self._last_object_id = None
         self._last_chroma = None          # current foveal opponent chroma — the COLOUR half of recall (a/b)
@@ -1804,15 +1805,44 @@ class VideoStream:
         self.teach_words([name])
         return name.lower() in self._object_forms
 
-    def recognise_form(self, frame, thr: float = 0.30):
+    def recognise_form(self, frame, thr: float = 0.30, expect: Optional[str] = None,
+                       mu: float = 0.6, context: bool = False):
         """Name a shape/object the eye is shown — settle its whole-shape feature to the nearest LEARNED form
-        concept. Returns (name, score) if it resonates enough, else (None, score): the substrate honestly
-        does NOT recognise what it never learned (low score = «не знаю, что это»)."""
+        concept. Returns (name, score), or (None, score) when nothing is learned/resonates («не знаю»).
+
+        Active inference, PRECISION-WEIGHTED: first read bottom-up. A CLEAR percept (a definite winner) is
+        returned as-is — the EXPECTATION never overrides a sharp signal. Only when the read is AMBIGUOUS (no
+        clear winner) does an `expect`-ation tip the settle toward it (`belief_core._settle`'s top-down pull)
+        — the brain corrects the uncertain, not the obvious. A real triangle stays a triangle even if you
+        expected a square; a genuinely ambiguous shape becomes the expected one.
+
+        `expect` is the honest expectation channel — a caller/context that KNOWS what's likely. `context=True`
+        additionally lets the substrate's OWN prediction (`next_after` of the last shape) prime perception and
+        learns the transition — but it is OPT-IN, not the default: with a heavily-ambiguous input there is no
+        reliable bottom-up guard, so an over-eager auto-prior would name an UNKNOWN thing as the expectation
+        (probe 2026-07-14) — breaking «честно не знаю». So autonomy stays behind a confident, real sequence."""
         feat = self._whole_shape_feature(frame)
         if feat is None:
             return (None, 0.0)
-        name, score = self._form_concepts.recognize(feat)
-        return (name, float(score)) if score >= thr else (None, float(score))
+        exp = (expect or "").strip().lower() or None
+        if exp is None and context:                              # the substrate's OWN expectation from context
+            prev = getattr(self, "_last_form_name", None)
+            if prev:
+                nxt, _ = self._form_concepts.next_after(prev)
+                exp = nxt
+        name0, s0 = self._form_concepts.recognize(feat)          # bottom-up (no prior)
+        result, score = (name0, s0)
+        if not (name0 is not None and s0 >= thr) and exp is not None:   # ambiguous → let the expectation decide
+            name1, s1 = self._form_concepts.recognize(feat, expect=exp, mu=mu)
+            if name1 is not None and s1 >= thr:
+                result, score = name1, s1
+        result = result if (result is not None and score >= thr) else None
+        if result is not None and context:                       # grow the world-model + remember for next time
+            prev = getattr(self, "_last_form_name", None)
+            if prev and prev != result:
+                self._form_concepts.learn_transition(prev, result)
+            self._last_form_name = result
+        return (result, float(score))
 
     def _recall_form(self, name: str):
         """The drawable field recalled from memory for a name — a glyph (case-tolerant) OR a learned
