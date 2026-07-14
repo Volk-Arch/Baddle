@@ -643,7 +643,9 @@ def api_vision_read_aloud():
     rt = get_runtime()
     vs = getattr(rt, "_video_stream", None)
     data = request.get_json(silent=True) or {}
-    text = str(data.get("text") or (vs.read_aloud_text() if vs is not None else "")).strip()
+    # read aloud through the word PRIOR — the substrate sounds the word it settled on, not the noisy letters
+    read = (vs.read_corrected() if vs is not None else "") or (vs.read_aloud_text() if vs is not None else "")
+    text = str(data.get("text") or read).strip()
     if not text:
         return jsonify({"ok": False, "error": "nothing read yet — nothing to sound"}), 400
     try:

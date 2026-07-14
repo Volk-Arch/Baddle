@@ -783,6 +783,7 @@ class VideoStream:
         self._read_teacher_w = 1.0              # teacher-decay: 1 = leans on naming, →0 as glyphs are learned
         self._drawing = None                    # last hand-drawing: {traj, ink, …} — the motor echo of reading
         self._letter_forms = {}                 # imprinted DRAWABLE form per glyph — the hand draws from memory
+        self._word_memory = set()               # KNOWN words — the top-down prior that corrects noisy letters
         self._last_object_id = None
         self._last_chroma = None          # current foveal opponent chroma — the COLOUR half of recall (a/b)
 
@@ -1792,6 +1793,74 @@ class VideoStream:
                 out.append(w)
         return "".join(out).strip()                 # no leading/trailing space from an edge word-gap
 
+    # ── predictive reading (the brain is a PREDICTOR — a word prior corrects noisy letters) ────────
+    def teach_words(self, words) -> int:
+        """Add KNOWN words to the reading prior. A read word with letter-noise settles to the nearest known
+        word — «прЯвет»→«привет» — the top-down correction the audit flagged missing (recognition was purely
+        bottom-up, per-letter). The substrate also knows the words IT writes and the words in its own
+        vocabulary; this is the explicit-teaching channel."""
+        n0 = len(self._word_memory)
+        for w in words or []:
+            w = str(w).strip().lower()
+            if len(w) >= 2 and w.isalpha():
+                self._word_memory.add(w)
+        return len(self._word_memory) - n0
+
+    def _known_words(self) -> list:
+        """The reading prior's vocabulary: words explicitly taught / written PLUS the substrate's own
+        vocabulary (frequent word-nodes in the graph — it corrects toward words it has actually met)."""
+        words = set(self._word_memory)
+        try:
+            for n in getattr(self.rt.graph, "nodes", [])[-400:]:
+                for tok in str(getattr(n, "text", "") or "").split():
+                    tok = "".join(ch for ch in tok.lower() if ch.isalpha())
+                    if len(tok) >= 3:
+                        words.add(tok)
+        except Exception:
+            pass
+        return list(words)
+
+    @staticmethod
+    def _resemble(a: str, b: str) -> float:
+        """Letter resemblance ∈ [0,1] — case-blind, length-aware (a same-length word with one swapped letter
+        scores above a longer near-match). The metric the word prior settles by."""
+        import difflib
+        a, b = a.lower(), b.lower()
+        r = difflib.SequenceMatcher(None, a, b).ratio()
+        if len(a) == len(b) and a:
+            r = 0.5 * r + 0.5 * (sum(x == y for x, y in zip(a, b)) / len(a))
+        return r
+
+    def _correct_word(self, w: str, thr: float = 0.62) -> str:
+        """Settle a noisy read word to the nearest KNOWN word (top-down prior), or keep it if nothing
+        resonates enough — a non-word must NOT be forced onto a real word (the brain corrects «прЯвет», not
+        gibberish). A word of the SAME length gets a small bonus (a 6-letter noisy read prefers a 6-letter
+        known word — the length is strong evidence), which rescues even 3-letters-wrong reads without pulling
+        gibberish onto a word. Case of the original is kept."""
+        raw = (w or "").strip()
+        core = raw.replace("□", "")
+        if len(core) < 2:
+            return raw
+        best, bs = None, 0.0
+        for kw in self._known_words():
+            s = self._resemble(core, kw)
+            if len(kw) == len(core):
+                s = min(1.0, s + 0.12)                    # same length = strong evidence it's this word
+            if s > bs:
+                bs, best = s, kw
+        if best is None or bs < thr or best.lower() == core.lower():
+            return raw
+        return best.upper() if core.isupper() else best   # preserve ALL-CAPS shout, else the known spelling
+
+    def read_corrected(self) -> str:
+        """The read line PASSED THROUGH the word prior — each word settled to the nearest known word. This is
+        predictive reading: bottom-up letters give a noisy guess, the top-down lexicon corrects it. Falls back
+        to the raw line word-for-word when nothing is known / resonates."""
+        line = self.read_aloud_text()
+        if not line:
+            return ""
+        return " ".join(self._correct_word(w) for w in line.split())
+
     # ── drawing (the hand reproduces the held wave — the motor echo of sight) ──────────────────
     def _held_ink_field(self, src=None):
         """The wave the eye HOLDS of what it sees, as an edge-energy field for the pen to follow: the
@@ -1983,6 +2052,7 @@ class VideoStream:
         hw = [height + 2 * pad, int(cursor + gap)]
         ink = render_ink(traj, (hw[0], hw[1]), brush=float(getattr(self, "_pen_brush", 2.2)))
         strokes = 1 + sum(1 for (_, _, d) in traj if not d)
+        self.teach_words(text.split())               # the substrate KNOWS the words it writes — a reading prior
         self._drawing = {"traj": traj, "ink": ink, "origin": (0, 0), "frame_hw": hw, "hw": hw,
                          "strokes": int(strokes), "from_memory": True, "text": text}
         return self._drawing
@@ -2026,7 +2096,7 @@ class VideoStream:
         y0 = (H - gh) // 2; x0 = 30
         page[y0:y0 + gh, x0:x0 + gw] = 245.0 - g          # ink dark on light
         self.attend_page(np.stack([page] * 3, -1))
-        return self.read_line()
+        return self.read_corrected()                      # predictive read-back: the word prior fixes letter noise
 
     def feed(self, frames: Iterable) -> list:
         """Run the whole stream; returns the per-frame trace (focus, prediction_error). The
