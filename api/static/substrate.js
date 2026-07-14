@@ -402,6 +402,7 @@ function renderState(s) {
   renderWaveQuality(s);
   renderSpectrum(s);
   renderFragility(s);
+  renderMaturation(s);
   renderInputTone(s);
   renderIdentity(s);
   renderInputSurprise(s);

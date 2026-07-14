@@ -714,6 +714,51 @@ function renderInputSurprise(s) {
   _surpriseHideTimer = setTimeout(() => { el.hidden = true; el.textContent = ''; }, 6000);
 }
 
+// Maturation — «вес смещается к S1», read across every sense that has a teacher.
+// The project's central claim, in one place: the substrate taking over from the
+// instruments that carried it. Each curve is produced by the organ that owns it.
+function renderMaturation(s) {
+  const el = document.getElementById('maturation-content');
+  if (!el) return;
+  const m = s && s.maturation;
+  if (!m || (!m.hearing && !m.vision && !m.dialogue)) {
+    el.innerHTML = '<div class="muted" style="font-size:12px">' +
+      'ещё не с чего взрослеть — поговори, покажи буквы, скажи что-нибудь в микрофон</div>';
+    return;
+  }
+  const tiles = [];
+  const h = m.hearing;
+  if (h) {
+    // teacher_share falls as words ground — so the SUBSTRATE's share is its complement.
+    const own = Math.round((1 - (h.teacher_share ?? 1)) * 100);
+    const col = own > 60 ? '#34d399' : own > 25 ? '#f59e0b' : '#71717a';
+    tiles.push(
+      `<div class="metric-tile"><div class="metric-label">Слух — слышу сам</div>
+         <div class="metric-value" style="color:${col}">${own}%</div>
+         <div class="metric-sub muted">${h.vocabulary || 0} слов · vosk нёс ${h.teacher_calls || 0}, сам ${h.own_calls || 0}</div></div>`);
+  }
+  const v = m.vision;
+  if (v) {
+    // teacher_w: 1 = still leaning on being told, → 0 as it recognises on its own.
+    const own = Math.round((1 - (v.read_teacher_w ?? 1)) * 100);
+    const col = own > 60 ? '#34d399' : own > 25 ? '#f59e0b' : '#71717a';
+    tiles.push(
+      `<div class="metric-tile"><div class="metric-label">Зрение — читаю сам</div>
+         <div class="metric-value" style="color:${col}">${own}%</div>
+         <div class="metric-sub muted">${v.letters || 0} букв · ${v.forms || 0} форм</div></div>`);
+  }
+  const d = m.dialogue;
+  if (d) {
+    const pct = Math.round((d.mean ?? 0) * 100);
+    const col = pct > 50 ? '#34d399' : pct > 20 ? '#f59e0b' : '#71717a';
+    tiles.push(
+      `<div class="metric-tile"><div class="metric-label">Диалог — своё содержание</div>
+         <div class="metric-value" style="color:${col}">${pct}%</div>
+         <div class="metric-sub muted">этот ход ${Math.round((d.weight ?? 0) * 100)}% · ${d.turns || 0} реплик</div></div>`);
+  }
+  el.innerHTML = `<div class="metric-row">${tiles.join('')}</div>`;
+}
+
 // Fragility index — critical-slowing-down readout (observe-only). The «how
 // brittle right now» third observable beside balance + phase trajectory.
 function renderFragility(s) {

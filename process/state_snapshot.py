@@ -617,6 +617,50 @@ def _inner_voice(rt: "Runtime", ctx: dict) -> dict:
 # ── Registry ───────────────────────────────────────────────────────────
 
 
+def _maturation(rt: "Runtime", ctx: dict) -> dict:
+    """«Вес смещается к S1» — the one curve, read across every modality that has a teacher.
+
+    Each sense started out carried by an external instrument and is supposed to outgrow it. Those
+    curves existed separately and nowhere together, so nobody could see the actual claim of this
+    project happening (or failing to): the substrate taking over from its teachers.
+
+      · hearing — the share of turns still handed to vosk, and the vocabulary it hears by itself.
+      · reading / semantics / shapes — the eye's teacher-decay weights (1 = leaning on being told,
+        → 0 as it recognises on its own).
+      · dialogue — how much of what gets SAID traces back to the substrate's own recall rather than
+        being filled in by the language organ (process/s1_weight). Not a gate — the organ always
+        speaks — but the honest reading of «weight to S1».
+
+    Read-only: every number here is produced by the organ that owns it. Nothing is computed twice."""
+    vs = getattr(rt, "_video_stream", None)
+    hearing = getattr(rt, "_hearing", None)
+    out: dict = {}
+    if hearing is not None:
+        try:
+            m = hearing.maturity()
+            out["hearing"] = {
+                "vocabulary": m["vocabulary"],
+                "teacher_share": m["teacher_share"],   # vosk's share — falls as words ground
+                "own_calls": m["own_calls"],
+                "teacher_calls": m["teacher_calls"],
+            }
+        except Exception:
+            pass
+    if vs is not None:
+        out["vision"] = {
+            "read_teacher_w": round(float(getattr(vs, "_read_teacher_w", 1.0)), 3),
+            "sem_teacher_w": round(float(getattr(vs, "_sem_teacher_w", 1.0)), 3),
+            "shape_teacher_w": round(float(getattr(vs, "_shape_teacher_w", 1.0)), 3),
+            "letters": len(getattr(vs, "_letter_concepts", None).concepts())
+            if getattr(vs, "_letter_concepts", None) else 0,
+            "forms": len(getattr(vs, "_object_forms", {}) or {}),
+        }
+    s1 = getattr(rt, "_last_s1_weight", None)
+    if s1:
+        out["dialogue"] = s1
+    return {"maturation": out} if out else {"maturation": None}
+
+
 DOMAINS: list[Callable[["Runtime", dict], dict]] = [
     _kinematic,
     _named,
@@ -644,6 +688,7 @@ DOMAINS: list[Callable[["Runtime", dict], dict]] = [
     _latest_observers,
     _consciousness_stream,
     _inner_voice,
+    _maturation,
 ]
 
 

@@ -978,6 +978,14 @@ def execute(
         except Exception:
             pass
     if response:
+        # «Вес к S1», measured: how much of what was just said came out of the substrate's own recall,
+        # and how much the language organ filled in. Not a gate — the organ always speaks — but the
+        # honest curve the phrase always meant (process/s1_weight).
+        try:
+            from process.s1_weight import s1_content_weight
+            s1_content_weight(rt, response)
+        except Exception:
+            pass
         try:
             rt.streaming_adapter.push_text(response)
         except Exception:
