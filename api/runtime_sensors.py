@@ -1755,14 +1755,8 @@ class SensorsMixin:
         text = (text or "").strip()
         if not text:
             return
-        try:
-            phases = _np.asarray(
-                self._cortical_text_adapter.encode(text),
-                dtype=float,
-            ) % (2 * _np.pi)
-        except Exception:
-            return
-        if phases.size == 0:
+        phases = self._expectation_phases(text)      # MEANING, not sound — see _expectation_phases
+        if phases is None or phases.size == 0:
             return
         # State-conditional surprise (active inference): predict the input from TWO
         # expectations — the slow «weather» baseline + the fast «current thread» —
@@ -1956,6 +1950,36 @@ class SensorsMixin:
         except Exception:
             pass
 
+    def _expectation_phases(self, text: str):
+        """The space the dialogue's expectation lives in — MEANING, not sound.
+
+        It used to be the PHONEMIC code («как звучит»), and that quietly made the whole promise
+        undeliverable: built on the whole-clip cochlea, that code is blind to content — «привет как
+        дела» and «квантовая хромодинамика разрушила мой отпуск» measure as proximity 1.000, i.e.
+        IDENTICAL. So the standing expectation was predicting the SOUND of the next turn, and
+        `_absorb_input_surprise`'s claim that «a topic jump rattles it» was structurally impossible,
+        no matter how the bars were tuned. The substrate could not be surprised by a change of
+        subject, because it never expected a subject at all.
+
+        The semantic channel separates those pairs (0.86 / 0.90 vs 1.000 for identical) and is what
+        «predict-input» was always meant to be. The phonemic code keeps its real job — feeding the
+        cortical slots, where «how it sounds» is exactly right.
+
+        Falls back to the phonemic code if the semantic encode fails, so a dead embedder degrades the
+        expectation rather than deleting it. (`text_encoder` itself already falls back to the
+        substrate's OWN grown char-encoder, so this is the last resort, not the usual path.)"""
+        import numpy as _np
+        try:
+            return _np.asarray(
+                self._cortical_semantic_adapter.encode(text, self.text_encoder),
+                dtype=float) % (2 * _np.pi)
+        except Exception:
+            try:
+                return _np.asarray(
+                    self._cortical_text_adapter.encode(text), dtype=float) % (2 * _np.pi)
+            except Exception:
+                return None
+
     def _absorb_own_utterance(self, text: str) -> None:
         """I HEAR MYSELF: my own reply moves the expectation of what comes next.
 
@@ -1972,12 +1996,8 @@ class SensorsMixin:
         text = (text or "").strip()
         if not text:
             return
-        try:
-            phases = _np.asarray(
-                self._cortical_text_adapter.encode(text), dtype=float) % (2 * _np.pi)
-        except Exception:
-            return
-        if phases.size == 0:
+        phases = self._expectation_phases(text)      # the SAME space the incoming turn is judged in
+        if phases is None or phases.size == 0:
             return
         cx = self._context_expectation
         if cx is None or getattr(cx, "shape", None) != phases.shape:
