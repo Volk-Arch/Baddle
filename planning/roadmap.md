@@ -93,15 +93,15 @@ Pick by appetite. `[ ]` open · `[-]` deferred. **Только ОТКРЫТОЕ*
   secret.jpg распознаётся (4/4 фигуры + круг=О), незнакомое → «не знаю» (probe `object_forms_probe.py`).
   **Остаток (probe-first):** captcha/связный пропорциональный текст (сегментация — фронтир) · буква→фонема СВОЯ.
 
-- [ ] **Active inference СКВОЗНО — top-down приор в узнавание** (аудит 2026-07-14). AI подключён ТОЧЕЧНО: сильно (predict→error→**коррекция/обучение**)
-  в моторике (`runtime_sensors` outcome_rpe+eligibility), belief_core (recognize+predict+surprise+causal_completion), диалоге (dialog-RPE→5HT/LTP/agency);
-  плюс frame-diff-сюрприз, chem-posterior. НО узнавание в основном **bottom-up**: predict→**сюрприз/внимание** есть, predict→**коррекция оценки** почти
-  нигде. ⊙ Чтение слов — **СДЕЛАНО** (word-prior). Остаётся: **объектное** узнавание с приором ожидания — ⊙ **probe 2026-07-14: readout-boost СЛАБ**
-  (шум collapse'ит settle к сильному аттрактору ДО boost'а); нужен **settle-level λ-drive к ожидаемому аттрактору В belief_core._settle** (добавить
-  target-drive term, не post-hoc) — это core-change, probe-first (не пере-байесить чёткий сигнал) · **речь/фонемы** через belief_core вместо vosk.
-- [ ] **Биологичное РАСПОЗНАВАНИЕ намерения (не regex-перехват)** — `_parse_hand_command` (chat «напиши/нарисуй X») это hardcoded intercept-scaffold, НЕ
-  биологично (Игорь). Честный путь: субстрат УЧИТСЯ узнавать намерение из волны — прожил «напиши X»→действие→ассоциация (как учит всё), потом узнаёт
-  резонансом (обобщает «начерти круг»), не regex. Кандидат: интент через `route_chat_intent` (резонанс+affinity) + belief-экземпляры намерений, не keyword. Probe-first.
+- [~] **Active inference СКВОЗНО — top-down приор в узнавание** (аудит 2026-07-14). AI подключён ТОЧЕЧНО: сильно (predict→error→**коррекция/обучение**)
+  в моторике, belief_core, диалоге. Узнавание было **bottom-up** (predict→сюрприз есть, predict→коррекция нет). ⊙ **СДЕЛАНО:** чтение слов (word-prior) +
+  **объектный приор** (2026-07-14, `eba8a05`): `belief_core._settle` получил `target`/`mu` top-down тягу к ожидаемому аттрактору; `recognise_form`
+  precision-weighted (чёткий сигнал НЕ перебивается, ambiguous — тянется к ожиданию; probe rescue 3/3 · override 0/4 · honest «не знаю» · autonomous
+  круг→квадрат). ⚠ auto-context OPT-IN (нет bottom-up guard на destroyed-сигнал). **Остаётся:** **речь/фонемы** через belief_core вместо vosk (followed_by
+  фонем + whole-word аттракторы — тот же паттерн).
+- [x] ~~**Биологичное РАСПОЗНАВАНИЕ намерения**~~ — СДЕЛАНО (2026-07-14, `4a391e5`): `process/hand_intent.py` узнаёт «напиши/нарисуй» **резонансом** с
+  выученными экземплярами (⊕ chat-экземпляры контрастом), НЕ regex — «изобрази собаку»/«начерти круг» срабатывают без keyword (probe 13/14), учится из
+  опыта (`learn_hand_phrasing` растит экземпляры). regex = bootstrap-seed + offline-fallback. Верифицировано вживую.
 
 
 
