@@ -473,9 +473,12 @@ function renderReading(rd) {
     fetch('/api/vision/draw', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
       .then(r => r.json()).then(d => {
         if (!d.ok) { if (status) status.textContent = '⚠ ' + (d.error || 'не вышло'); return; }
-        if (status) status.textContent = d.strokes + ' штрих.' + (d.saw ? (' · держит «' + d.saw + '»') : '');
+        if (status) status.textContent = d.strokes + ' штрих.' + (d.from_memory ? ' · из памяти' : (d.saw ? (' · держит «' + d.saw + '»') : ''));
         animate(d.traj, d.frame_hw, () => {
-          if (lineEl) lineEl.textContent = (d.saw ? ('увидел «' + d.saw + '» → ') : '') + 'глаз читает свою руку как «' + (d.read_back || '□') + '»';
+          if (lineEl) {
+            const src = d.from_memory ? ('из памяти «' + (d.saw || '') + '» → ') : (d.saw ? ('увидел «' + d.saw + '» → ') : '');
+            lineEl.textContent = src + 'глаз читает свою руку как «' + (d.read_back || '□') + '»';
+          }
         });
       }).catch(() => { if (status) status.textContent = '⚠ офлайн'; });
   }

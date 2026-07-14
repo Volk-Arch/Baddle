@@ -672,14 +672,11 @@ def api_vision_read_aloud():
 
 @bp.route("/api/vision/draw", methods=["POST"])
 def api_vision_draw():
-    """The hand DRAWS the held wave of the attended glyph — the motor twin of reading aloud. Returns the
-    pen trajectory (page coords, with pen-up breaks) so the UI can WATCH it draw stroke by stroke, plus
-    what the eye reads its OWN ink back as (sight→hand→sight closes). Body: {letter?} — draw a specific
-    card from the abc deck (a one-click offline demo); else draw whatever the eye is currently reading."""
-    import glob as _glob
-    import os as _os
-    import numpy as _np
-    from PIL import Image as _PImg
+    """The hand DRAWS a held wave as a pen trajectory — the motor twin of reading aloud. Returns the
+    trajectory (with pen-up breaks) so the UI can WATCH it draw stroke by stroke, plus what the eye reads
+    its OWN ink back as (sight→hand→sight closes). Body: {letter?} — draw a glyph FROM MEMORY (its imprinted
+    form; needs «выучить алфавит» first — a human draws «А» without a copy in front of them); else draw
+    whatever the eye is reading now."""
     data = request.get_json(silent=True) or {}
     letter = str(data.get("letter") or "").strip()
     rt = get_runtime()
@@ -687,30 +684,18 @@ def api_vision_draw():
     if vs is None:
         from process.video import VideoStream
         vs = rt._video_stream = VideoStream(rt)
-    if letter:
-        upper = list("АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ")
-        root = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
-        abc = sorted(_glob.glob(_os.path.join(root, "media", "abc", "p*.png")))
-        if letter.upper() not in upper or len(abc) != len(upper):
-            return jsonify({"ok": False, "error": f"нет карты для «{letter}» (колода media/abc?)"}), 404
-        img = _np.asarray(_PImg.open(abc[upper.index(letter.upper())]).convert("L"), float)
-        H, W = 144, 256; gh = int(H * 0.66); gw = max(1, int(img.shape[1] * gh / img.shape[0]))
-        g = _np.asarray(_PImg.fromarray(img.astype("uint8")).resize((gw, gh)), float)
-        page = _np.full((H, W), 245.0); y0 = (H - gh) // 2; x0 = (W - gw) // 2
-        page[y0:y0 + gh, x0:x0 + gw] = g
-        vs.attend_page(_np.stack([page] * 3, -1))
-    saw = vs.read_line() if getattr(vs, "_read_scan", None) else ""
+    if letter and not (letter in vs._letter_forms or letter.upper() in vs._letter_forms or letter.lower() in vs._letter_forms):
+        return jsonify({"ok": False, "error": f"«{letter}» ещё не выучена — нажми «📖 алфавит», чтобы впечатать формы"}), 400
+    saw = letter if letter else (vs.read_line().strip() if getattr(vs, "_read_scan", None) else "")
     try:
-        d = vs.draw()
+        d = vs.draw(letter or None)
     except Exception as e:
         return jsonify({"ok": False, "error": str(e)}), 500
     if not d:
         return jsonify({"ok": False, "error": "нечего рисовать — глаз ничего не удерживает (наведи на текст / выбери букву)"}), 400
-    gray = getattr(vs, "_read_frame_gray", None)          # the page the trajectory lives in — grab BEFORE read-back
-    fh, fw = (gray.shape if gray is not None else (d["hw"][0], d["hw"][1]))
     read_back = vs.read_drawing()                         # close the loop — read the pen's own ink (re-attends the ink)
     return jsonify({"ok": True, "traj": d["traj"], "strokes": d["strokes"],
-                    "hw": d["hw"], "frame_hw": [int(fh), int(fw)],
+                    "hw": d["hw"], "frame_hw": d["frame_hw"], "from_memory": d.get("from_memory", False),
                     "saw": saw.strip(), "read_back": read_back.strip()})
 
 

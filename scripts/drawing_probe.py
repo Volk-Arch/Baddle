@@ -1,17 +1,18 @@
-"""Drawing closes sight→hand→sight — the eye reads its own hand.
+"""Drawing closes sight→hand→sight — the eye reads its own hand, FROM MEMORY.
 
 The hand DRAWS a held wave as a pen trajectory, the motor twin of reading aloud: where the voice
-unrolls a held phonetic wave into audio the ear hears back, the pen unrolls a held VISUAL wave
-into ink the eye reads back. `VideoStream.draw()` follows the retina's own edge energy of the
-attended glyph (`process.drawing.pen_trajectory` — the inverse projector, no skeletonizer) and
-lays ink; that ink is then fed BACK through the reading eye. If the eye reads the pen's own glyph
-as the same letter, drawing is real and closed.
+unrolls a held phonetic wave into audio the ear hears back, the pen unrolls a held VISUAL wave into
+ink the eye reads back. Learning the alphabet from cards IMPRINTS each glyph's drawable form (its
+dense edge-energy field — the shape-memory, a separate trace from the belief recognition key, which
+is a blob if reconstructed). Then the hand draws a letter FROM MEMORY, no card in front of it (as a
+human writes «А» without a copy), and the ink is fed back through the reading eye. If the eye reads
+the pen's own glyph as the same letter, drawing is real and closed.
 
 Checks:
-  TAUGHT   — the eye learns the alphabet from cards (reading side, already proven).
-  CLOSURE  — for each test letter: attend the card → draw() → feed the ink back → recognise.
-             Target ≥ 60% (last run 69%; misses are shape-similar confusions on small glyphs,
-             not the mechanism — Б↔З, Г↔Т).
+  TAUGHT   — the eye learns the alphabet from cards (reading side) AND imprints drawable forms.
+  MEMORY   — for each test letter: draw(letter) from the imprinted form → feed the ink back →
+             recognise. Target ≥ 60% (last run 69%; misses are shape-similar confusions on small
+             glyphs, not the mechanism — Б↔З, Г↔Т).
 
 Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/drawing_probe.py
 """
@@ -88,22 +89,17 @@ def main():
     rt.hrv_sim.enabled = False
     vs = VideoStream(rt)
 
-    # teach the alphabet (the reading side, already proven) — full set so the decorrelation baseline is rich
-    rng = np.random.default_rng(1)
-    order = ALPHA * 6
-    rng.shuffle(order)
-    for ch in order:
-        if perceive(vs, card(files, ch, int(rng.integers(-3, 4)))):
-            vs.teach_reading(ch)
-    taught = len(vs._letter_concepts.concepts())
-    print(f"TAUGHT : {taught}/{len(ALPHA)} glyphs")
-    ok = taught == len(ALPHA)
+    # learn the alphabet from cards — teaches READING and imprints each glyph's DRAWABLE form (shape-memory)
+    deck = [(ch, card(files, ch)) for ch in ALPHA]
+    taught = vs.learn_cards(deck, passes=6)
+    forms = len(vs._letter_forms)
+    print(f"TAUGHT : {taught}/{len(ALPHA)} glyphs · {forms} drawable forms imprinted")
+    ok = taught == len(ALPHA) and forms == len(ALPHA)
 
     hits = 0
     miss = []
     for ch in TEST:
-        perceive(vs, card(files, ch))         # attend the glyph — hold its wave
-        d = vs.draw()                          # the hand reproduces it as a pen trajectory
+        d = vs.draw(ch)                        # draw FROM MEMORY — no card in front of the eye
         ink = vs.drawing_ink()
         if ink is None:
             miss.append(f"{ch}->∅")
@@ -113,12 +109,12 @@ def main():
         if pred != ch:
             miss.append(f"{ch}->{pred}")
     acc = hits / len(TEST)
-    print(f"CLOSURE: {hits}/{len(TEST)} = {acc:.0%} — the eye reads its own hand"
+    print(f"MEMORY : {hits}/{len(TEST)} = {acc:.0%} — the eye reads its own hand, drawn from memory"
           + (f"  miss: {miss}" if miss else ""))
     ok &= acc >= 0.60
 
     print("=" * 60)
-    print(f"DRAWING — sight→hand→sight: {'PASS' if ok else 'FAIL'}")
+    print(f"DRAWING — sight→hand→sight, from memory: {'PASS' if ok else 'FAIL'}")
     sys.exit(0 if ok else 1)
 
 

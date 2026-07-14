@@ -782,6 +782,7 @@ class VideoStream:
         self._letter_hist = _deque(maxlen=60)   # recent letter features → their mean is the decorrelation baseline
         self._read_teacher_w = 1.0              # teacher-decay: 1 = leans on naming, →0 as glyphs are learned
         self._drawing = None                    # last hand-drawing: {traj, ink, …} — the motor echo of reading
+        self._letter_forms = {}                 # imprinted DRAWABLE form per glyph — the hand draws from memory
         self._last_object_id = None
         self._last_chroma = None          # current foveal opponent chroma — the COLOUR half of recall (a/b)
 
@@ -1734,7 +1735,44 @@ class VideoStream:
             from process.saccade import reading_scan
             self._read_scan = reading_scan(self._read_map)
             self.teach_reading(str(label))
+            self._imprint_form(str(label))               # …and imprint its DRAWABLE form (shape-memory)
         return len(self._letter_concepts.concepts())
+
+    def _imprint_form(self, label: str) -> None:
+        """Seal the glyph's canonical DRAWABLE form — its dense edge-energy field, kept compact per label so
+        the hand can reproduce it with NO card present (a human draws «А» from memory, not from a copy in
+        front of them). This is a SEPARATE trace from the belief recognition key (grid-6 decorrelated — a
+        blob if reconstructed): the shape you can DRAW ≠ the key you RECOGNISE by, as in a brain. The field
+        is the same one `_held_ink_field` computes live (probe: recall draws as well as live, 69%)."""
+        label = (label or "").strip()
+        if not label:
+            return
+        held = self._held_ink_field()
+        if held is None:
+            return
+        from scipy.ndimage import zoom
+        field = held[0]
+        h, w = field.shape                               # downsample to a max side of ~48 — a few hundred
+        s = 48.0 / max(h, w)                             # floats/glyph, plenty for the pen (probe-checked)
+        if s < 1.0:
+            field = zoom(field, (s, s), order=1)
+        self._letter_forms[label] = field.astype(np.float32)
+
+    def _recall_form(self, letter: str):
+        """The drawable field recalled from memory for a glyph name (case-tolerant), upsampled back to a
+        drawable resolution. None if the glyph was never imprinted (learn the alphabet first)."""
+        forms = getattr(self, "_letter_forms", {})
+        small = None
+        for k in (letter, letter.upper(), letter.lower()):
+            if k in forms:
+                small = forms[k]
+                break
+        if small is None:
+            return None
+        from scipy.ndimage import zoom
+        h, w = small.shape
+        s = 96.0 / max(h, w)                             # up to a smooth drawing size; the pen is size-agnostic
+        return zoom(small.astype(float), (s, s), order=1) if s > 1.0 else small.astype(float)
 
     def read_line(self) -> str:
         """The recognised text of the current scan, in reading order — «□» where belief is unsure. The
@@ -1780,23 +1818,38 @@ class VideoStream:
         x0, x1 = max(0, xs.min() - pad), min(E.shape[1], xs.max() + pad)
         return E[y0:y1, x0:x1], (int(y0), int(x0))
 
-    def draw(self) -> dict:
-        """Draw what the eye is reading — the hand reproduces the held wave as a pen trajectory, and the
-        ink is legible to the eye that held it (sight→hand→sight, the motor twin of reading aloud). Held
-        edge-energy → `pen_trajectory` (the inverse projector) → `render_ink`. Stores + returns the stroke
-        path (page coords, with pen-up breaks) and the ink raster. Empty dict when nothing is attended."""
-        held = self._held_ink_field()
-        if held is None:
-            self._drawing = None
-            return {}
-        field, (oy, ox) = held
+    def draw(self, letter: Optional[str] = None) -> dict:
+        """The hand reproduces a held wave as a pen trajectory — the motor twin of reading aloud, its ink
+        legible to the eye that held it (sight→hand→sight). Two sources of the held wave:
+          • `letter` given → recall its IMPRINTED form from memory (a human draws «А» without a copy in
+            front of them); {} if that glyph was never learned.
+          • else → the VIVID field of whatever the eye is reading now (draw what you see).
+        Field → `pen_trajectory` (the inverse projector) → `render_ink`. Stores + returns the stroke path
+        (with pen-up breaks), the ink, and the coord space (`frame_hw`) the trajectory lives in."""
+        letter = str(letter or "").strip()
+        if letter:
+            field = self._recall_form(letter)
+            if field is None:
+                self._drawing = None
+                return {}
+            oy = ox = 0
+            frame_hw = [int(field.shape[0]), int(field.shape[1])]
+        else:
+            held = self._held_ink_field()
+            if held is None:
+                self._drawing = None
+                return {}
+            field, (oy, ox) = held
+            gray = getattr(self, "_read_frame_gray", None)
+            frame_hw = [int(gray.shape[0]), int(gray.shape[1])] if gray is not None else [int(field.shape[0]), int(field.shape[1])]
         from process.drawing import pen_trajectory, render_ink
         local = pen_trajectory(field)
         ink = render_ink(local, field.shape, brush=float(getattr(self, "_pen_brush", 2.2)))
-        traj = [(float(x + ox), float(y + oy), bool(d)) for (x, y, d) in local]   # → page coords
+        traj = [(float(x + ox), float(y + oy), bool(d)) for (x, y, d) in local]   # → page / field coords
         strokes = 1 + sum(1 for (_, _, d) in local if not d) if local else 0
-        self._drawing = {"traj": traj, "ink": ink, "origin": (oy, ox),
-                         "hw": [int(field.shape[0]), int(field.shape[1])], "strokes": int(strokes)}
+        self._drawing = {"traj": traj, "ink": ink, "origin": (oy, ox), "frame_hw": frame_hw,
+                         "hw": [int(field.shape[0]), int(field.shape[1])], "strokes": int(strokes),
+                         "from_memory": bool(letter)}
         return self._drawing
 
     def drawing_ink(self):
