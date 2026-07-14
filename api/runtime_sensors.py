@@ -1228,6 +1228,7 @@ class SensorsMixin:
         if self._hearing is None:
             from process.hearing import LearnedHearing
             self._hearing = LearnedHearing(self)
+            self._hearing.load_dict(getattr(self, "_hearing_saved", None))   # an earlier life's words
         return self._hearing
 
     def _hear_voice(self, wf) -> None:

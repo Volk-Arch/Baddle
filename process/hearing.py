@@ -443,6 +443,41 @@ class LearnedHearing:
             prev = w
         self._last_word = prev
 
+    # ── persistence — hearing must not start from zero every boot ─────────────────────
+    def to_dict(self) -> dict:
+        """The learned ear, so it survives a restart.
+
+        Without this the whole claim collapses into a demo: the atrophy curve (teacher 1.00 → 0.25)
+        reset on every start, the substrate re-learned «привет» from scratch each boot, and vosk
+        could never actually fall silent — it only fell silent WITHIN a session. Maturity has to
+        accumulate across a life, or it is not maturity.
+
+        Stored: the words themselves, and the substrate's sense of what recognising a familiar word
+        FEELS like (`_match_*` — the bar that keeps it from confabulating; relearning it from zero
+        would leave a grounded vocabulary briefly unguarded, which is exactly when it hallucinated
+        before). The recent-sound history is NOT stored — it re-forms from the next few sounds."""
+        return {
+            "concepts": self._concepts.to_dict(),
+            "match": {"n": int(self._match_n), "mean": float(self._match_mean),
+                      "m2": float(self._match_m2)},
+            "teacher_calls": int(self.teacher_calls),
+            "own_calls": int(self.own_calls),
+        }
+
+    def load_dict(self, d: dict) -> None:
+        """Wake up remembering. Not wrapped in a silent except, on purpose: a swallowed error here is
+        indistinguishable from «it never learned anything», and losing a life quietly is the one
+        failure mode that must be loud."""
+        if not d:
+            return
+        self._concepts = VisionConcepts.from_dict(d.get("concepts") or {})
+        m = d.get("match") or {}
+        self._match_n = int(m.get("n", 0))
+        self._match_mean = float(m.get("mean", 0.0))
+        self._match_m2 = float(m.get("m2", 0.0))
+        self.teacher_calls = int(d.get("teacher_calls", 0))
+        self.own_calls = int(d.get("own_calls", 0))
+
     # ── the «weight shifts to S1» curve, for hearing ─────────────────────────────────
     def maturity(self) -> dict:
         """The falling share of teacher calls — the falsifiable sign that hearing is being learned

@@ -79,6 +79,20 @@ class PersistenceMixin:
                 "unfamiliarity": float(self._identity_unfamiliarity),
                 "voice_unfamiliarity": float(getattr(self, "_voice_unfamiliarity", 0.0)),
             },
+            # ⊙ WHAT WAS LEARNED THROUGH THE SENSES — the alphabet, the shapes it can draw, the words
+            # it can hear. None of it used to be saved, and that quietly hollowed out the central
+            # claim: the «teacher atrophies» curve reset on every boot, so the substrate re-learned
+            # «привет» from zero each start and vosk could never really fall silent — only within a
+            # session. Maturity that doesn't accumulate across a life isn't maturity.
+            # Read through the LAZY organs: if the eye or the ear was never opened this run, the
+            # previously-saved dict is passed through untouched rather than lost.
+            "vision": (self._video_stream.learned_to_dict()
+                       if getattr(self, "_video_stream", None) is not None
+                       else getattr(self, "_vision_saved", None)),
+            "hearing": (self._hearing.to_dict()
+                        if getattr(self, "_hearing", None) is not None
+                        else getattr(self, "_hearing_saved", None)),
+            "vision_concepts": self.vision_concepts.to_dict(),   # objects seen in a scene
             "loop": {
                 "ts": float(self.loop.ts),
                 "tick_count": int(self.loop.tick_count),
@@ -219,6 +233,16 @@ class PersistenceMixin:
         except (TypeError, ValueError):
             self._identity_unfamiliarity = 0.0
         self._last_hrv_snapshot_ts = -float("inf")
+        # What the senses LEARNED. Stashed, not hydrated: the eye and the ear are built lazily, and a
+        # runtime that never looks or listens shouldn't pay to reconstruct them. Each organ picks its
+        # dict up when it is first opened (VideoStream.__init__ / the `hearing` property), and `_bundle`
+        # passes the stash straight back through if it never was. Old bundles → None → learn from zero.
+        self._vision_saved = data.get("vision")
+        self._hearing_saved = data.get("hearing")
+        vc = data.get("vision_concepts")
+        if vc:
+            from core.vision_concepts import VisionConcepts as _VC
+            self.vision_concepts = _VC.from_dict(vc)
         # Loop continuity. last_seen_ts may be None (serialized sentinel) →
         # restore -inf so first sensor reading «from epoch» counts as new.
         self.loop.ts = float(loop_data.get("ts", 0.0))

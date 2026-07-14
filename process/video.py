@@ -790,6 +790,50 @@ class VideoStream:
         self._word_memory = set()               # KNOWN words — the top-down prior that corrects noisy letters
         self._last_object_id = None
         self._last_chroma = None          # current foveal opponent chroma — the COLOUR half of recall (a/b)
+        # What was learned in an earlier life — hydrated here rather than at load, so a runtime that
+        # never opens an eye still never pays for building one.
+        self.learned_from_dict(getattr(runtime, "_vision_saved", None))
+
+    # ── persistence — the alphabet and the shapes must outlive the process ────────────
+    def learned_to_dict(self) -> dict:
+        """Everything the eye LEARNED: what it recognises (letters, shapes) and what it can DRAW.
+
+        The two are separate traces on purpose — the key you recognise by is not the shape you can
+        draw — so both are kept. Without this, «📖 выучить алфавит» had to be re-pressed every boot,
+        and the substrate could not draw a letter it had known yesterday."""
+        def _forms(d):
+            return {k: [[round(float(v), 4) for v in row] for row in np.asarray(f)]
+                    for k, f in (d or {}).items()}
+        return {
+            "letter_concepts": self._letter_concepts.to_dict(),
+            "form_concepts": self._form_concepts.to_dict(),
+            "letter_forms": _forms(self._letter_forms),
+            "object_forms": _forms(self._object_forms),
+            "word_memory": sorted(self._word_memory),
+            # the teacher-decay curves — «вес к S1» is a lifetime measure, not a per-session one
+            "read_teacher_w": float(getattr(self, "_read_teacher_w", 1.0)),
+            "sem_teacher_w": float(getattr(self, "_sem_teacher_w", 1.0)),
+            "shape_teacher_w": float(getattr(self, "_shape_teacher_w", 1.0)),
+        }
+
+    def learned_from_dict(self, d: "dict | None") -> None:
+        """Wake up remembering. Deliberately NOT wrapped in a silent except: a swallowed error here
+        looks exactly like «nothing was ever learned», and that is the one failure that must never be
+        quiet — it hid this very bug (the ctor's parameter is `runtime`, not `rt`, so the lookup threw
+        NameError and the whole learned life was dropped without a word)."""
+        if not d:
+            return
+        from core.vision_concepts import VisionConcepts
+        self._letter_concepts = VisionConcepts.from_dict(d.get("letter_concepts") or {})
+        self._form_concepts = VisionConcepts.from_dict(d.get("form_concepts") or {})
+        self._letter_forms = {k: np.asarray(f, dtype=float)
+                              for k, f in (d.get("letter_forms") or {}).items()}
+        self._object_forms = {k: np.asarray(f, dtype=float)
+                              for k, f in (d.get("object_forms") or {}).items()}
+        self._word_memory = set(d.get("word_memory") or [])
+        self._read_teacher_w = float(d.get("read_teacher_w", 1.0))
+        self._sem_teacher_w = float(d.get("sem_teacher_w", 1.0))
+        self._shape_teacher_w = float(d.get("shape_teacher_w", 1.0))
 
     def _focus(self, fixations: list, expected: Optional[str] = None) -> Optional[str]:
         """FOCUS = the loudest WAVE — what occupies the «inner space of thought». Amplitude = the

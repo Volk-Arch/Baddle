@@ -164,3 +164,30 @@ class VisionConcepts:
     def concepts(self) -> dict[str, int]:
         """Grounded concepts → times reinforced (confidence)."""
         return dict(self._n)
+
+    # ── persistence (what was LEARNED must outlive the process) ──────────────────────
+    # This organ is not «vision»: letters, object shapes and now heard WORDS are all concepts in it.
+    # So one serializer covers every one of them — and the alternative was three. Only the prototypes,
+    # their exposure counts and the causal edges are stored: the wave field is REBUILT from them on
+    # load (`_replant`), exactly as it is rebuilt after every act of learning. Nothing that can be
+    # re-derived is persisted.
+    def to_dict(self) -> dict:
+        return {
+            "n_units": int(self._n_units),
+            "seed": int(self._seed),
+            "lr": float(self.lr),
+            "proto": {w: [round(float(v), 5) for v in p] for w, p in self._proto.items()},
+            "n": {w: int(c) for w, c in self._n.items()},
+            "edges": [[a, b, float(wt)] for (a, b), wt in self._edges.items()],
+        }
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "VisionConcepts":
+        obj = cls(n_units=int(d.get("n_units", 256)),
+                  learn_rate=float(d.get("lr", 0.15)),
+                  seed=int(d.get("seed", 11)))
+        obj._proto = {w: np.asarray(p, dtype=float) for w, p in (d.get("proto") or {}).items()}
+        obj._n = {w: int(c) for w, c in (d.get("n") or {}).items()}
+        obj._edges = {(a, b): float(wt) for a, b, wt in (d.get("edges") or [])}
+        obj._replant()                      # the field is grown back from the prototypes, not stored
+        return obj
