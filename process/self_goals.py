@@ -149,9 +149,14 @@ _SET_COOLDOWN_SEC = 12 * 3600     # ≥12h between forming new self-goals
 _MAX_ACTIVE_SUBSTRATE_GOALS = 3
 _RECOVERY_DEADLINE_SEC = 3 * 24 * 3600   # recovery oneshot deadline
 _ARC_DEADLINE_SEC = 7 * 24 * 3600        # curiosity arc deadline
-_RIDE_SESSION_S = 120.0                  # one self-willed ride ≈ 2 min of lived road (realtime)
-_RIDE_DEADLINE_SEC = 3600                # a ride that never ends its session in 1h = missed
-_RADIO_SESSION_S = 120.0                 # one self-willed listen ≈ 2 min of real airwaves (realtime)
+# A self-willed ride/listen ENDS NATURALLY — when the substrate is tired (energy fell below its norm) or
+# the impulse is spent (the spare capacity / curiosity that fueled it relaxed), not on a fixed clock. These
+# are only the bounds: a MIN so it's a ride, not a twitch, and a long MAX safety cap so it can't run forever
+# if the state never says «enough» (a genuinely energized substrate simply rides longer — that's natural).
+_RIDE_MIN_S = 25.0                       # a ride lasts at least this before it can end itself
+_RIDE_MAX_S = 900.0                      # safety backstop (15 min) — the FreeRun's own duration cap
+_RIDE_DEADLINE_SEC = 3600                # a ride whose session never closes in 1h = missed
+_RADIO_MAX_S = 900.0                     # same backstop for a self-willed listen
 _ENERGY_COST_SET = 0.01            # Layer 2 cost of forming an intention
 _ARC_PROGRESS_NODES = 3            # on-topic autonomic nodes since arc = «pursued»
 
@@ -381,11 +386,11 @@ def maybe_set_own_goal(rt: Any) -> int | None:
         }
     elif fam == "ride":
         # An intention without the act is bookkeeping — the ride STARTS here or the goal isn't set.
-        # FreeRun (living the road at the world's own pace, not a training fast-forward); the session
-        # is bounded, resolution = the session ended (the ride's quality already fed felt-agency per frame).
+        # FreeRun (living the road at the world's own pace, not a training fast-forward). No fixed session:
+        # the resolver ENDS it when the substrate is tired / has ridden its fill — only a long safety cap.
         try:
             from process.drive_runner import FreeRun
-            _ride = FreeRun(rt, duration_s=_RIDE_SESSION_S, thin_dt=0.06)
+            _ride = FreeRun(rt, duration_s=_RIDE_MAX_S, thin_dt=0.06)
             _ride.autonomous = True                    # the substrate's PRIVATE joyride — the browser
             #                                            doesn't auto-attach its view to this (only a
             #                                            user-started drive), so an unopened tab stays quiet
@@ -401,15 +406,15 @@ def maybe_set_own_goal(rt: Any) -> int | None:
         )
         meta = {
             "self_goal_kind": "ride",
-            "ride_duration_s": _RIDE_SESSION_S,
+            "started_ts": now,                         # the resolver reads this for the min-ride floor
             "drive_pressure": round(pressure, 3),
         }
     elif fam == "radio":
-        # Tune in HERE or the goal isn't set — the intention IS the act (like the ride). A bounded
-        # session so the resolver closes it; perception + felt-binding are the sound_memory organ.
+        # Tune in HERE or the goal isn't set — the intention IS the act (like the ride). No fixed session:
+        # the resolver closes it when the substrate has heard its fill / tires. Long safety cap only.
         try:
             feed = rt.tune_radio(getattr(rt, "radio_station", None), loop=True,
-                                 duration_s=_RADIO_SESSION_S)
+                                 duration_s=_RADIO_MAX_S)
             if feed is None:
                 return None
         except Exception:
@@ -422,7 +427,7 @@ def maybe_set_own_goal(rt: Any) -> int | None:
         )
         meta = {
             "self_goal_kind": "radio",
-            "listen_duration_s": _RADIO_SESSION_S,
+            "started_ts": now,
             "drive_pressure": round(pressure, 3),
         }
     elif fam == "write":
@@ -542,27 +547,53 @@ def maybe_resolve_own_goals(rt: Any) -> list[int]:
                     _emit_resolved(rt, g, "completed", "explored")
                 continue
         if kind == "ride":
-            # The session ended (duration reached, or the user took the loop over) → покатался.
-            # The ride's QUALITY already fed felt-agency per frame (clean laps lift «я причина»,
-            # crashes drop it) — resolution just closes the intention.
+            # Ends NATURALLY, not on a clock: the substrate rides until it's TIRED (energy fell below its
+            # own norm) or has ridden its FILL (the spare capacity that fueled the outing relaxed) — the
+            # same set↔resolve symmetry as recovery. Below a min it's still riding; the user taking the
+            # loop over, or the safety cap, also ends it. The ride's QUALITY already fed felt-agency per
+            # frame (clean laps lift «я причина», crashes drop it) — resolution just closes the intention.
             _run = getattr(rt, "_drive_run", None)
-            if not (_run is not None and _run.running):
+            running = _run is not None and _run.running
+            reason = "rode"
+            if running and (now - float(g.extras.get("started_ts", now))) >= _RIDE_MIN_S:
+                tired = drives.get("energy_low", 0.0) >= _ACT_PRESSURE
+                sated = character_weights(rt)["growth"] * drives.get("spare", 0.0) < _DRIVE_RELIEVED
+                if tired or sated:
+                    try:
+                        _run.stop()
+                    except Exception:
+                        pass
+                    running = False
+                    reason = "устал" if tired else "накатался"
+            if not running:
                 if complete_goal(rt.graph, g.id, substrate=rt.substrate,
                                  state=rt.loop.state):
                     resolved.append(g.id)
                     _felt_outcome(rt, g)
-                    _emit_resolved(rt, g, "completed", "rode")
+                    _emit_resolved(rt, g, "completed", reason)
                 continue
         if kind == "radio":
-            # The session ended (duration reached) → послушал. The heard sounds already fed the
-            # sound-memory organ + Pavlovian felt per event; resolution just closes the intention.
+            # Same natural end as the ride: listen until sated (the curiosity that tuned in relaxed) or
+            # tired. The heard sounds already fed the sound-memory organ + Pavlovian felt per event.
             _rad = getattr(rt, "_radio_feed", None)
-            if not (_rad is not None and _rad.running):
+            running = _rad is not None and _rad.running
+            reason = "listened"
+            if running and (now - float(g.extras.get("started_ts", now))) >= _RIDE_MIN_S:
+                tired = drives.get("energy_low", 0.0) >= _ACT_PRESSURE
+                sated = character_weights(rt)["growth"] * drives.get("curiosity", 0.0) < _DRIVE_RELIEVED
+                if tired or sated:
+                    try:
+                        _rad.stop()
+                    except Exception:
+                        pass
+                    running = False
+                    reason = "устал" if tired else "наслушался"
+            if not running:
                 if complete_goal(rt.graph, g.id, substrate=rt.substrate,
                                  state=rt.loop.state):
                     resolved.append(g.id)
                     _felt_outcome(rt, g)
-                    _emit_resolved(rt, g, "completed", "listened")
+                    _emit_resolved(rt, g, "completed", reason)
                 continue
         deadline = g.extras.get("deadline_ts")
         if deadline is not None and now >= float(deadline):
