@@ -694,11 +694,11 @@ def api_vision_draw():
         import numpy as _np
         from PIL import Image as _PImg
         root = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
-        demo_files = {"shapes": "secret.jpg"}
+        demo_files = {"shapes": "secret.jpg", "landscape": "images.jpg"}
         path = _os.path.join(root, "media", demo_files.get(demo, ""))
         if not _os.path.exists(path):
             return jsonify({"ok": False, "error": f"нет демо-картинки «{demo}»"}), 404
-        demo_img = _np.asarray(_PImg.open(path).convert("L"), float)
+        demo_img = _np.asarray(_PImg.open(path).convert("RGB"), float)   # colour — the pen tints by perceived hue
     try:
         d = vs.write(text) if text else vs.draw(image=demo_img)
     except Exception as e:
@@ -709,7 +709,7 @@ def api_vision_draw():
         return jsonify({"ok": False, "error": msg}), 400
     saw = text if text else (vs.read_line().strip() if (not demo and getattr(vs, "_read_scan", None)) else "")
     read_back = vs.read_drawing().strip() if text else ""   # close the loop for WRITING; a picture isn't «read» as letters
-    return jsonify({"ok": True, "traj": d["traj"], "strokes": d["strokes"],
+    return jsonify({"ok": True, "traj": d["traj"], "strokes": d["strokes"], "colors": d.get("colors"),
                     "hw": d["hw"], "frame_hw": d["frame_hw"], "from_memory": d.get("from_memory", False),
                     "is_image": bool(demo or (not text)), "saw": saw.strip(), "read_back": read_back})
 

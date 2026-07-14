@@ -1864,7 +1864,30 @@ class VideoStream:
         self._drawing = {"traj": traj, "ink": ink, "origin": (oy, ox), "frame_hw": frame_hw,
                          "hw": [int(field.shape[0]), int(field.shape[1])], "strokes": int(strokes),
                          "from_memory": bool(letter)}
+        # COLOUR — the pen draws contours (V1 edges are achromatic), but tints each stroke by the PERCEIVED
+        # colour there: a coarse (blurred) read of the source, since the substrate's colour sense is low-res,
+        # not pixel-exact. Only for a colour scene — letters/mono redraws stay the default ink colour.
+        if is_scene:
+            src_rgb = image if (image is not None and np.asarray(image).ndim == 3) else None
+            if src_rgb is None:
+                lf = getattr(self, "_last_frame_arr", None)
+                src_rgb = lf if (lf is not None and np.asarray(lf).ndim == 3) else None
+            if src_rgb is not None:
+                self._drawing["colors"] = self._perceived_colors(traj, np.asarray(src_rgb, dtype=float))
         return self._drawing
+
+    def _perceived_colors(self, traj, rgb):
+        """One coarse perceived colour per trajectory point — a blurred read of the source (the substrate
+        sees colour at low spatial resolution). Returns [[r,g,b]…] uint8 parallel to `traj`, for the UI to
+        tint each stroke the colour the eye held there."""
+        from scipy.ndimage import gaussian_filter
+        perc = np.stack([gaussian_filter(rgb[:, :, c], 6) for c in range(3)], -1)
+        H, W = perc.shape[:2]
+        out = []
+        for (x, y, _d) in traj:
+            c = perc[min(H - 1, max(0, int(y))), min(W - 1, max(0, int(x)))]
+            out.append([int(c[0]), int(c[1]), int(c[2])])
+        return out
 
     def write(self, text: str, height: int = 72, gap: int = 22, space: int = 44) -> dict:
         """WRITE a word — the hand spells a held thought, glyph by glyph from memory, laid left-to-right.

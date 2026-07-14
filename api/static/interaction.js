@@ -444,20 +444,22 @@ function renderReading(rd) {
   const lineEl = document.getElementById('draw-line');
   let anim = null;
 
-  function animate(traj, fhw, done) {
+  function animate(traj, fhw, done, colors) {
     if (anim) { cancelAnimationFrame(anim); anim = null; }
     const ctx = cv.getContext('2d');
     ctx.clearRect(0, 0, cv.width, cv.height);
     if (!traj || !traj.length) { if (done) done(); return; }
     const fw = (fhw && fhw[1]) || 256, fh = (fhw && fhw[0]) || 144;
     const sx = cv.width / fw, sy = cv.height / fh;
-    ctx.strokeStyle = '#e6e9f2'; ctx.lineWidth = 2.4; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.lineWidth = 2.4; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    const defColor = '#e6e9f2';
     let i = 0;
     const speed = Math.max(1, Math.round(traj.length / 150));   // ~2.5s to draw, whatever the point count
     function step() {
       for (let k = 0; k < speed && i < traj.length; k++, i++) {
         const p = traj[i];
         if (p[2] && i > 0 && traj[i - 1][2]) {                  // pen-down segment (skip across a lift)
+          ctx.strokeStyle = (colors && colors[i]) ? ('rgb(' + colors[i][0] + ',' + colors[i][1] + ',' + colors[i][2] + ')') : defColor;
           ctx.beginPath(); ctx.moveTo(traj[i - 1][0] * sx, traj[i - 1][1] * sy); ctx.lineTo(p[0] * sx, p[1] * sy); ctx.stroke();
         }
       }
@@ -473,13 +475,13 @@ function renderReading(rd) {
     fetch('/api/vision/draw', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
       .then(r => r.json()).then(d => {
         if (!d.ok) { if (status) status.textContent = '⚠ ' + (d.error || 'не вышло'); return; }
-        if (status) status.textContent = d.strokes + ' штрих.' + (d.from_memory ? ' · из памяти' : (d.is_image ? ' · перерисовка' : (d.saw ? (' · держит «' + d.saw + '»') : '')));
+        if (status) status.textContent = d.strokes + ' штрих.' + (d.from_memory ? ' · из памяти' : (d.is_image ? (d.colors ? ' · перерисовка в цвете' : ' · перерисовка') : (d.saw ? (' · держит «' + d.saw + '»') : '')));
         animate(d.traj, d.frame_hw, () => {
           if (!lineEl) return;
-          if (d.is_image) { lineEl.textContent = 'перерисовал по контурам — перо ведёт по краям, буквы ни при чём'; return; }
+          if (d.is_image) { lineEl.textContent = d.colors ? 'перерисовал по контурам, в цвете — тон каждого штриха взят там, где вёл' : 'перерисовал по контурам — перо ведёт по краям, буквы ни при чём'; return; }
           const src = d.from_memory ? ('из памяти «' + (d.saw || '') + '» → ') : (d.saw ? ('увидел «' + d.saw + '» → ') : '');
           lineEl.textContent = src + 'глаз читает свою руку как «' + (d.read_back || '□') + '»';
-        });
+        }, d.colors);
       }).catch(() => { if (status) status.textContent = '⚠ офлайн'; });
   }
 
@@ -491,6 +493,19 @@ function renderReading(rd) {
   if (seen) seen.addEventListener('click', () => runDraw({}));
   const demo = document.getElementById('draw-demo-btn');
   if (demo) demo.addEventListener('click', () => runDraw({ demo: 'shapes' }));
+  const demo2 = document.getElementById('draw-demo2-btn');
+  if (demo2) demo2.addEventListener('click', () => runDraw({ demo: 'landscape' }));
+  const alpha = document.getElementById('draw-alphabet-btn');
+  if (alpha) alpha.addEventListener('click', async () => {
+    if (status) status.textContent = 'учу алфавит с карточек (~45с)…';
+    alpha.disabled = true;
+    try {
+      const r = await (await fetch('/api/vision/learn_alphabet', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).json();
+      if (status) status.textContent = r.ok ? ('выучил ' + r.learned + ' форм — теперь можно писать из памяти')
+                                            : ('⚠ ' + (r.error || 'нет колоды'));
+    } catch (e) { if (status) status.textContent = '⚠ не вышло'; }
+    alpha.disabled = false;
+  });
   if (inp) inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') btn.click(); });
 })();
 
