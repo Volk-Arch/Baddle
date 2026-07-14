@@ -1066,6 +1066,27 @@ class SensorsMixin:
         except Exception:
             pass
 
+    def _predicted_ego_dx(self) -> "float | None":
+        """What the world SHOULD slide, given what I told the wheel — the body's forward model.
+
+        `g · steer(t − τ)`: the gain says how much the body turns the view, the lag says when. Both are
+        LIVED (fitted from the substrate's own commands against its own image drift), never declared —
+        so a different body (sim → CARLA) is felt out rather than assumed, and a body that has not yet
+        been felt out predicts NOTHING. This is the piece the motor system was missing: it knew which
+        command tended to pay, but not what it would SEE if it turned. A forecast of value is not a
+        model of the world."""
+        import numpy as _np
+        if int(getattr(self, "_gain_n", 0)) < 4 or int(getattr(self, "_lag_n", 0)) < 8:
+            return None                                   # not yet lived — predict nothing, err nothing
+        cmd = getattr(self, "_lag_cmd", None)
+        if not cmd or len(cmd) < 2:
+            return None
+        t_now = float(getattr(self, "_lag_clock", 0.0))
+        tau = float(getattr(self, "_lag_mean", 0.0))
+        tc = _np.array([c[0] for c in cmd])
+        vc = _np.array([c[1] for c in cmd])
+        return float(getattr(self, "_gain_mean", 0.0)) * float(_np.interp(t_now - tau, tc, vc))
+
     def _sense_body_lag(self, steer: float, dt: float) -> None:
         """The body's own command→turn lag, LIVED not declared (cerebellar timing): the steer
         history cross-correlated against my own image drift (ego_dx — the turn the world shows
@@ -1090,6 +1111,23 @@ class SensorsMixin:
         if pub is None or int(pub[0]) == self._lag_seq:
             return
         self._lag_seq = int(pub[0])
+        # PREDICT THE SENSATION, THEN LOOK. Before this drift is used for anything, ask what the
+        # forward model expected it to be: g · steer(t − τ) — «I turned the wheel that much, that long
+        # ago, so the world should have slid THIS much». The residual is an honest sensory prediction
+        # error — the world answered differently than my body was told to make it (a skid, ice, a
+        # kerb, another hand on the wheel) — and it is a prediction of an OBSERVATION, which is what
+        # the motor system never had. Silent until the model is lived (no model → no error to make).
+        try:
+            _pred = self._predicted_ego_dx()
+            if _pred is not None:
+                _err = abs(float(pub[1]) - _pred)
+                self._last_body_pe = _err
+                if _err > 0.02:
+                    self._emit_prediction_error(
+                        "тело", _err,
+                        f"повернул — ждал сдвиг {_pred:+.2f}, мир сдвинулся {float(pub[1]):+.2f}")
+        except Exception:
+            pass
         # identification only while the body ANSWERS the wheel — and answers in ONE regime:
         # parked, steering turns nothing (UE4 flicker fed the mean garbage); braking/launching,
         # the cascade's dynamics differ from cruise and every regime change fired the
@@ -1131,6 +1169,19 @@ class SensorsMixin:
         self._lag_mean += (tau_i - self._lag_mean) / self._lag_n
         if self._lag_n >= 8:                                  # identity until lived evidence
             self._tau_act = 0.5 * self._lag_mean
+        # ⊙ THE OTHER HALF OF THE FORWARD MODEL. The lag says WHEN the body answers the wheel; this
+        # says HOW MUCH — the slope of «my own image drift» against «what I told the wheel τ ago».
+        # With both, the substrate can predict the SENSATION its command will produce, not merely the
+        # VALUE its command tends to fetch. That was the audit's real motor gap: it remembered which
+        # command survived, it could not say what it would SEE if it turned. Least-squares slope on
+        # the same lived pairs the lag is already fitted from — no new data, no new sensor.
+        _cmd_at = _np.interp(to - tau_i, tc, vc)              # what I commanded, τ before I saw this
+        _cv = float(_cmd_at.var())
+        if _cv > 1e-6:
+            g_i = float(((_cmd_at - _cmd_at.mean()) * (vo - vo.mean())).sum() / (_cv * len(vo)))
+            self._gain_n = int(getattr(self, "_gain_n", 0)) + 1
+            self._gain_mean = float(getattr(self, "_gain_mean", 0.0))
+            self._gain_mean += (g_i - self._gain_mean) / self._gain_n   # converging mean, as the lag
 
     def daydream_image(self) -> dict:
         """Idle visual daydream (#1) — the held образы surface and DRIFT, fading with recency. Wave-only:
