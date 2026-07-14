@@ -61,3 +61,19 @@ def hand_draw(rt: Any, trigger: str = "chat") -> Optional[dict]:
         return None
     _emit(rt, d, act="draw", label="", trigger=trigger, read_back="")
     return {"act": "draw", "strokes": d.get("strokes")}
+
+
+def hand_draw_form(rt: Any, name: str, trigger: str = "chat") -> Optional[dict]:
+    """Draw a NAMED thing's form FROM MEMORY — a glyph, or a shape/object the substrate was shown and named
+    (`teach_form`). None if it has never seen `name` (the caller says «не знаю, как выглядит»)."""
+    vs = _video(rt)
+    if not vs.knows_form(name):
+        return None
+    try:
+        d = vs.draw(letter=name)                          # recall the imprinted form and lay it down
+    except Exception:
+        return None
+    if not d:
+        return None
+    _emit(rt, d, act="draw", label=name, trigger=trigger, read_back="")
+    return {"act": "draw", "name": name, "strokes": d.get("strokes")}

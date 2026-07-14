@@ -783,6 +783,9 @@ class VideoStream:
         self._read_teacher_w = 1.0              # teacher-decay: 1 = leans on naming, →0 as glyphs are learned
         self._drawing = None                    # last hand-drawing: {traj, ink, …} — the motor echo of reading
         self._letter_forms = {}                 # imprinted DRAWABLE form per glyph — the hand draws from memory
+        self._object_forms = {}                 # imprinted DRAWABLE form per NAMED thing (shape/object) it has SEEN
+        self._form_concepts = VisionConcepts(n_units=256, seed=31)   # SHAPE/object recognition (separate from letters)
+        self._form_hist = _deque(maxlen=60)     # decorrelation baseline for shape features (own, not letters')
         self._word_memory = set()               # KNOWN words — the top-down prior that corrects noisy letters
         self._last_object_id = None
         self._last_chroma = None          # current foveal opponent chroma — the COLOUR half of recall (a/b)
@@ -1739,16 +1742,17 @@ class VideoStream:
             self._imprint_form(str(label))               # …and imprint its DRAWABLE form (shape-memory)
         return len(self._letter_concepts.concepts())
 
-    def _imprint_form(self, label: str) -> None:
-        """Seal the glyph's canonical DRAWABLE form — its dense edge-energy field, kept compact per label so
-        the hand can reproduce it with NO card present (a human draws «А» from memory, not from a copy in
-        front of them). This is a SEPARATE trace from the belief recognition key (grid-6 decorrelated — a
-        blob if reconstructed): the shape you can DRAW ≠ the key you RECOGNISE by, as in a brain. The field
-        is the same one `_held_ink_field` computes live (probe: recall draws as well as live, 69%)."""
+    def _imprint_form(self, label: str, store=None, src=None) -> None:
+        """Seal a canonical DRAWABLE form — the dense edge-energy field of what's attended, kept compact per
+        label so the hand can reproduce it with NO copy present (a human draws «А», or a triangle, from
+        memory). A SEPARATE trace from the belief recognition key (grid-6 decorrelated — a blob if
+        reconstructed): the shape you can DRAW ≠ the key you RECOGNISE by, as in a brain. `store` is the dict
+        it lands in (glyphs → `_letter_forms`; named shapes/objects → `_object_forms`); `src` overrides the
+        source image (else the attended field)."""
         label = (label or "").strip()
         if not label:
             return
-        held = self._held_ink_field()
+        held = self._held_ink_field(src=src)
         if held is None:
             return
         from scipy.ndimage import zoom
@@ -1757,16 +1761,70 @@ class VideoStream:
         s = 48.0 / max(h, w)                             # floats/glyph, plenty for the pen (probe-checked)
         if s < 1.0:
             field = zoom(field, (s, s), order=1)
-        self._letter_forms[label] = field.astype(np.float32)
+        (self._letter_forms if store is None else store)[label] = field.astype(np.float32)
 
-    def _recall_form(self, letter: str):
-        """The drawable field recalled from memory for a glyph name (case-tolerant), upsampled back to a
-        drawable resolution. None if the glyph was never imprinted (learn the alphabet first)."""
-        forms = getattr(self, "_letter_forms", {})
+    def _whole_shape_feature(self, gray):
+        """One feature for the WHOLE attended shape — a shape/object is ONE thing, not a text line. Crop to
+        the ink bbox, encode retinotopically (WHERE the strokes sit), decorrelate against recent SHAPES (its
+        own baseline, so «a form is centred here» doesn't collapse belief — the same cure letters use)."""
+        g = np.asarray(gray, dtype=float)
+        if g.ndim == 3:
+            g = g.mean(2)
+        mx = float(g.max())
+        if mx < 5:
+            return None
+        ys, xs = np.where(g < 0.6 * mx)                  # the ink
+        if len(xs) < 8:
+            return None
+        crop = (mx - g)[ys.min():ys.max() + 1, xs.min():xs.max() + 1]   # dark ink → bright
+        v = np.abs(np.asarray(self._retina.encode_local(crop.astype(float), grid=6)))
+        n = float(np.linalg.norm(v))
+        if n < 1e-9:
+            return None
+        f = v / n
+        self._form_hist.append(f)
+        if len(self._form_hist) < 3:
+            return f
+        d = f - np.mean(self._form_hist, axis=0)
+        nd = float(np.linalg.norm(d))
+        return d / nd if nd > 1e-9 else d
+
+    def teach_form(self, name: str, frame) -> bool:
+        """Learn how a NAMED thing looks — «это треугольник» while showing it (ONE shape/object per frame).
+        Two traces, as for letters: RECOGNISE it (whole-shape feature → name, in its own concept store) AND
+        imprint its DRAWABLE form (`_object_forms`, so the hand draws it FROM MEMORY). What it has NOT been
+        shown, it honestly can't draw/name. Returns True if a form was captured."""
+        name = str(name or "").strip()
+        if not name:
+            return False
+        feat = self._whole_shape_feature(frame)          # RECOGNISE: the whole shape's signature → its name
+        if feat is not None:
+            self._form_concepts.learn(feat, name.lower())
+        self._imprint_form(name.lower(), store=self._object_forms, src=np.asarray(frame))   # DRAW: its form
+        self.teach_words([name])
+        return name.lower() in self._object_forms
+
+    def recognise_form(self, frame, thr: float = 0.30):
+        """Name a shape/object the eye is shown — settle its whole-shape feature to the nearest LEARNED form
+        concept. Returns (name, score) if it resonates enough, else (None, score): the substrate honestly
+        does NOT recognise what it never learned (low score = «не знаю, что это»)."""
+        feat = self._whole_shape_feature(frame)
+        if feat is None:
+            return (None, 0.0)
+        name, score = self._form_concepts.recognize(feat)
+        return (name, float(score)) if score >= thr else (None, float(score))
+
+    def _recall_form(self, name: str):
+        """The drawable field recalled from memory for a name — a glyph (case-tolerant) OR a learned
+        shape/object. Upsampled to a drawable resolution. None if it was never imprinted — i.e. the
+        substrate has NOT seen this and honestly can't draw it."""
         small = None
-        for k in (letter, letter.upper(), letter.lower()):
-            if k in forms:
-                small = forms[k]
+        for forms in (getattr(self, "_letter_forms", {}), getattr(self, "_object_forms", {})):
+            for k in (name, name.upper(), name.lower()):
+                if k in forms:
+                    small = forms[k]
+                    break
+            if small is not None:
                 break
         if small is None:
             return None
@@ -1774,6 +1832,11 @@ class VideoStream:
         h, w = small.shape
         s = 96.0 / max(h, w)                             # up to a smooth drawing size; the pen is size-agnostic
         return zoom(small.astype(float), (s, s), order=1) if s > 1.0 else small.astype(float)
+
+    def knows_form(self, name: str) -> bool:
+        """Has the substrate learned how `name` looks (a glyph or a shown shape/object)? The honest gate for
+        «нарисуй X» — draw it if known, else say it doesn't know."""
+        return self._recall_form(name) is not None
 
     def read_line(self) -> str:
         """The recognised text of the current scan, in reading order — «□» where belief is unsure. The

@@ -672,6 +672,57 @@ def api_vision_read_aloud():
     return resp
 
 
+@bp.route("/api/vision/teach_form", methods=["POST"])
+def api_vision_teach_form():
+    """Learn how a NAMED thing looks — «это треугольник» while showing it (one shape/object per image). The
+    substrate imprints its DRAWABLE form (so «нарисуй треугольник» works from memory) AND a recognition
+    concept (so it NAMES it when seen). Body: {name, image_b64}. What it isn't shown, it honestly can't
+    draw/name."""
+    import base64 as _b64, io as _io
+    import numpy as _np
+    from PIL import Image as _PImg
+    data = request.get_json(silent=True) or {}
+    name = str(data.get("name") or "").strip()
+    image_b64 = str(data.get("image_b64") or "").strip()
+    if not name or not image_b64:
+        return jsonify({"ok": False, "error": "нужны имя и картинка"}), 400
+    rt = get_runtime()
+    vs = getattr(rt, "_video_stream", None)
+    if vs is None:
+        from process.video import VideoStream
+        vs = rt._video_stream = VideoStream(rt)
+    try:
+        raw = image_b64.split(",", 1)[1] if "," in image_b64 else image_b64
+        img = _np.asarray(_PImg.open(_io.BytesIO(_b64.b64decode(raw))).convert("RGB"), float)
+        ok = vs.teach_form(name, img)
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+    return jsonify({"ok": bool(ok), "name": name, "known_forms": sorted(vs._object_forms.keys())})
+
+
+@bp.route("/api/vision/recognise", methods=["POST"])
+def api_vision_recognise():
+    """Name what the substrate is shown — settle a shape/object to the nearest LEARNED form, honestly «не
+    знаю» when nothing resonates. Body: {image_b64}. This is «что это?» for a shown picture."""
+    import base64 as _b64, io as _io
+    import numpy as _np
+    from PIL import Image as _PImg
+    data = request.get_json(silent=True) or {}
+    image_b64 = str(data.get("image_b64") or "").strip()
+    rt = get_runtime()
+    vs = getattr(rt, "_video_stream", None)
+    if vs is None or not image_b64:
+        return jsonify({"ok": False, "error": "нет картинки / зрения"}), 400
+    try:
+        raw = image_b64.split(",", 1)[1] if "," in image_b64 else image_b64
+        img = _np.asarray(_PImg.open(_io.BytesIO(_b64.b64decode(raw))).convert("RGB"), float)
+        name, score = vs.recognise_form(img)
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+    return jsonify({"ok": True, "name": name, "score": round(score, 2),
+                    "reply": (f"Это «{name}»." if name else "Не знаю, что это — я такого не видел. Научи: покажи и назови.")})
+
+
 @bp.route("/api/vision/draw", methods=["POST"])
 def api_vision_draw():
     """The hand DRAWS / WRITES a held wave as a pen trajectory — the motor twin of reading aloud. Returns

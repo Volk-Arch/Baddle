@@ -515,6 +515,34 @@ function renderReading(rd) {
       img.src = URL.createObjectURL(f);
     });
   }
+  // teach a NAMED shape/object from a file — the substrate learns how it looks (draw-from-memory + naming)
+  const teachName = document.getElementById('draw-teach-name');
+  const teachBtn = document.getElementById('draw-teach-btn');
+  const teachFile = document.getElementById('draw-teach-file');
+  if (teachBtn && teachFile) {
+    teachBtn.addEventListener('click', () => {
+      const nm = (teachName && teachName.value.trim()) || '';
+      if (!nm) { if (status) status.textContent = 'впиши имя фигуры, потом покажи картинку'; if (teachName) teachName.focus(); return; }
+      teachFile.click();
+    });
+    teachFile.addEventListener('change', () => {
+      const f = teachFile.files && teachFile.files[0];
+      const nm = (teachName && teachName.value.trim()) || '';
+      if (!f || !nm) return;
+      const img = new Image();
+      img.onload = () => {
+        const max = 300, s = Math.min(1, max / Math.max(img.width, img.height));
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(img.width * s)); c.height = Math.max(1, Math.round(img.height * s));
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        fetch('/api/vision/teach_form', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: nm, image_b64: c.toDataURL('image/jpeg', 0.9) }) })
+          .then(r => r.json()).then(d => { if (status) status.textContent = d.ok ? ('запомнил, как выглядит «' + nm + '» — теперь скажи «нарисуй ' + nm + '»') : ('⚠ ' + (d.error || 'не вышло')); })
+          .catch(() => { if (status) status.textContent = '⚠ офлайн'; });
+        teachFile.value = '';
+      };
+      img.src = URL.createObjectURL(f);
+    });
+  }
   const alpha = document.getElementById('draw-alphabet-btn');
   if (alpha) alpha.addEventListener('click', async () => {
     if (status) status.textContent = 'учу алфавит с карточек (~45с)…';

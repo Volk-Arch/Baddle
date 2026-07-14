@@ -636,19 +636,29 @@ def execute(
 
     # ──── Hand: «напиши / нарисуй X» → the substrate WRITES / DRAWS it with its own hand ──
     # A direct command to the body, not a question for the LLM (mirrors the search_memory branch below).
-    # It writes text from its learned glyph forms, or redraws what the eye sees, and emits a 'drawing'
-    # event the client renders on the drawing panel. Honest boundary: the hand recalls+reproduces LETTER
-    # forms — it has no form of an arbitrary object, so «нарисуй кота» writes the WORD «кот»; a picture of
-    # a cat would need object-form memory (not built). «нарисуй что видишь» redraws the live view.
+    # «напиши X» writes text from its learned glyph forms; «нарисуй X» draws X's FORM if it has seen it (a
+    # glyph, or a shape/object it was shown and named) — else it honestly says it doesn't know how X looks
+    # (it draws from memory only what it has actually seen). «нарисуй что видишь» redraws the live view. It
+    # emits a 'drawing' event the client renders on the drawing panel.
     _hand = _parse_hand_command(text)
     if _hand is not None:
-        from process.hand import hand_write, hand_draw
+        from process.hand import hand_write, hand_draw, hand_draw_form
         verb, arg = _hand
         vs = getattr(rt, "_video_stream", None)
         if verb == "redraw":
             res = hand_draw(rt, trigger="chat")
             response_text = ("✎ Перерисовываю, что вижу — рука повторяет контуры. Смотри «Действия» → «рисование»."
                              if res else "Сейчас мне нечего перерисовать — глаз ничего не держит (включи камеру или видео в «зрении»).")
+        elif verb == "draw":
+            # draw X's form FROM MEMORY — only if the substrate has seen it (honest «не знаю» otherwise)
+            if vs is not None and vs.knows_form(arg):
+                res = hand_draw_form(rt, arg, trigger="chat")
+                response_text = (f"✎ Рисую «{arg}» по памяти — смотри «Действия» → «рисование»." if res
+                                 else f"Знаю «{arg}», но нарисовать сейчас не вышло.")
+            else:
+                response_text = (f"Я не знаю, как выглядит «{arg}» — я рисую по памяти только то, что видел глазами. "
+                                 f"Покажи мне (наведи камеру в «зрении» или научи «это {arg}»), и я запомню, как это выглядит. "
+                                 f"А ещё могу НАПИСАТЬ это слово — скажи «напиши {arg}».")
         elif not (vs is not None and getattr(vs, "_letter_forms", None)):
             response_text = "Я ещё не выучил формы букв — нажми «📖 выучить алфавит» в «рисовании», и я напишу это своей рукой."
         else:
@@ -658,9 +668,6 @@ def execute(
                 response_text = f"✍ Пишу «{arg}» своей рукой — смотри «Действия» → «рисование»."
                 if rb:
                     response_text += f" Читаю свою руку назад: «{rb}»."
-                if verb == "draw" and len(arg) > 1:
-                    response_text += ("\n\n(Форму предмета по памяти я не рисую — помню только то, что видел глазами; "
-                                      "поэтому «нарисуй» я превращаю в письмо слова. Покажи предмет камерой — перерисую с натуры.)")
             else:
                 response_text = f"«{arg}» написать не вышло — таких букв я ещё не знаю."
         try:

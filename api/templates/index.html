@@ -670,6 +670,10 @@
             <button id="draw-seen-btn" type="button" class="drive-btn" title="перерисовать то, что глаз видит СЕЙЧАС — любую форму, не только буквы (наведи камеру/видео в «зрении»)">перерисовать что вижу</button>
             <button id="draw-file-btn" type="button" class="drive-btn" title="выбрать картинку из файла и перерисовать её В ЦВЕТЕ — перо ведёт по контурам, тон каждого штриха берёт из воспринятого цвета">🖼 перерисовать картинку</button>
             <input id="draw-file-input" type="file" accept="image/*" hidden>
+            <input id="draw-teach-name" type="text" maxlength="20" placeholder="имя фигуры" title="покажи фигуру/предмет из файла и назови — субстрат запомнит, КАК это выглядит, и потом нарисует по памяти («нарисуй треугольник»)"
+                   style="width:110px;background:#141519;border:1px solid #2a2c36;color:#dfe2ea;border-radius:7px;padding:6px 10px;font-size:13px;">
+            <button id="draw-teach-btn" type="button" class="drive-btn" title="показать картинку из файла и запомнить её под этим именем — потом «нарисуй <имя>» воспроизведёт по памяти">🧠 показать и запомнить</button>
+            <input id="draw-teach-file" type="file" accept="image/*" hidden>
             <span id="draw-status" class="muted" style="font-size:12px;"></span>
           </div>
           <div class="drive-view drive-view-main" style="margin-bottom:0;">
