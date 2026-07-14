@@ -781,6 +781,7 @@ class VideoStream:
         self._letter_concepts = VisionConcepts(n_units=256, seed=29)
         self._letter_hist = _deque(maxlen=60)   # recent letter features → their mean is the decorrelation baseline
         self._read_teacher_w = 1.0              # teacher-decay: 1 = leans on naming, →0 as glyphs are learned
+        self._drawing = None                    # last hand-drawing: {traj, ink, …} — the motor echo of reading
         self._last_object_id = None
         self._last_chroma = None          # current foveal opponent chroma — the COLOUR half of recall (a/b)
 
@@ -1752,6 +1753,59 @@ class VideoStream:
             if w and (not out or out[-1] != w):     # drop «□», collapse consecutive duplicates (incl. spaces)
                 out.append(w)
         return "".join(out).strip()                 # no leading/trailing space from an edge word-gap
+
+    # ── drawing (the hand reproduces the held wave — the motor echo of sight) ──────────────────
+    def _held_ink_field(self):
+        """The wave the eye HOLDS of the glyph(s) it attends to, as an edge-energy field for the pen to
+        follow: the retina's OWN dense Gabor energy (`phase_visual._bank`) of the attended page's ink,
+        cropped to where the ink is. This is the VIVID imprint (the form seen now), not the dim grid-6
+        recall a belief concept stores — you draw crisply only what you see clearly. Returns (field,
+        (y0, x0)) so the trajectory maps back to page coords, or None when nothing is attended."""
+        gray = getattr(self, "_read_frame_gray", None)
+        if gray is None:
+            return None
+        import torch
+        ink = 255.0 - np.asarray(gray, dtype=float)      # dark ink → bright, the read-map polarity
+        img = self._retina._prep(ink)
+        if img is None:
+            return None
+        r = self._retina._bank(img)                      # [2C, H, W] real ⊕ imag
+        C = self._retina.n_channels
+        E = torch.sqrt(r[:C] ** 2 + r[C:] ** 2).sum(0).cpu().numpy()   # edge energy — bright along strokes
+        ys, xs = np.where(E > 0.25 * float(E.max()))
+        if len(xs) < 8:
+            return None
+        pad = 4
+        y0, y1 = max(0, ys.min() - pad), min(E.shape[0], ys.max() + pad)
+        x0, x1 = max(0, xs.min() - pad), min(E.shape[1], xs.max() + pad)
+        return E[y0:y1, x0:x1], (int(y0), int(x0))
+
+    def draw(self) -> dict:
+        """Draw what the eye is reading — the hand reproduces the held wave as a pen trajectory, and the
+        ink is legible to the eye that held it (sight→hand→sight, the motor twin of reading aloud). Held
+        edge-energy → `pen_trajectory` (the inverse projector) → `render_ink`. Stores + returns the stroke
+        path (page coords, with pen-up breaks) and the ink raster. Empty dict when nothing is attended."""
+        held = self._held_ink_field()
+        if held is None:
+            self._drawing = None
+            return {}
+        field, (oy, ox) = held
+        from process.drawing import pen_trajectory, render_ink
+        local = pen_trajectory(field)
+        ink = render_ink(local, field.shape, brush=float(getattr(self, "_pen_brush", 2.2)))
+        traj = [(float(x + ox), float(y + oy), bool(d)) for (x, y, d) in local]   # → page coords
+        strokes = 1 + sum(1 for (_, _, d) in local if not d) if local else 0
+        self._drawing = {"traj": traj, "ink": ink, "origin": (oy, ox),
+                         "hw": [int(field.shape[0]), int(field.shape[1])], "strokes": int(strokes)}
+        return self._drawing
+
+    def drawing_ink(self):
+        """The pen's ink as a uint8 raster (0 = paper, 255 = ink) — for preview + for feeding the drawing
+        back through the reading eye. None until `draw()` has run on an attended glyph."""
+        d = getattr(self, "_drawing", None)
+        if not d:
+            return None
+        return (np.clip(d["ink"], 0.0, 1.0) * 255).astype(np.uint8)
 
     def feed(self, frames: Iterable) -> list:
         """Run the whole stream; returns the per-frame trace (focus, prediction_error). The
