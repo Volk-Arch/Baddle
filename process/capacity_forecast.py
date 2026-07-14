@@ -159,12 +159,17 @@ def forecast_energy(rt: "Runtime", energy_floor: float = 0.3) -> float:
         hist = rt._energy_history = deque(maxlen=_HISTORY)
     hist.append(now_e)
     if len(hist) < _MIN_SAMPLES:
+        rt._energy_projected = now_e
         return now_e
     depletion = [1.0 - e for e in hist]                     # rises as the reserve drains
     _t, slope, _accel = _project_crossing(depletion, _HORIZON, 1.0 - float(energy_floor))
-    if slope <= 0.0:                                        # recovering / flat → nothing to foresee
-        return now_e
-    projected = max(0.0, min(1.0, now_e - slope * _HORIZON))
+    # ⊙ A FORECAST MUST BE ABLE TO SAY «no longer». This used to write `_energy_projected` ONLY while
+    # the reserve was draining, and simply return on recovery — leaving the last pessimistic figure
+    # standing forever. The gate reads `min(energy, projected)`, so one bad stretch latched the
+    # substrate into permanent «tired»: it recovered, and the LLM stayed throttled anyway. A prediction
+    # that can only ever get worse is not a prediction, it is a ratchet. Recovering → project NOW.
+    projected = (now_e if slope <= 0.0
+                 else max(0.0, min(1.0, now_e - slope * _HORIZON)))
     rt._energy_projected = projected
     return projected
 

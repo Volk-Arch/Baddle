@@ -1650,15 +1650,27 @@ class VideoStream:
         magno_startle = 1.0 if (focus and parvo and focus != parvo) else 0.0
         # TEMPORAL followed_by + generative prediction error on the STABLE parvo awareness (not the
         # jittery per-frame focus) — a deliberate transition surprises, a one-frame slip doesn't.
-        prediction_error = 0.0
+        # The world model LEARNS from what actually followed what…
         if self._prev_parvo and parvo and self._prev_parvo != parvo:
             self.rt.vision_concepts.learn_transition(self._prev_parvo, parvo)
-            if expected and expected != parvo:      # `expected` already computed once above (line 587)
-                prediction_error = 1.0
-                try:
-                    self.rt._appraise_and_apply(0.6)        # generative prediction error → NE jolt
-                except Exception:
-                    pass
+        # …and the ERROR is judged against the EXPECTATION, independently of whether the view changed.
+        #
+        # It used to live INSIDE the «the view changed» branch, which made the canonical case of
+        # predictive coding structurally unreachable: expect a cat to turn into a dog, keep seeing the
+        # cat — the expectation is violated, and the old code recorded nothing, because nothing moved.
+        # A prediction is broken by what FAILS to happen just as much as by what does.
+        #
+        # And it is PRECISION-WEIGHTED now: the magnitude is the expectation's own confidence (which was
+        # computed above and thrown away, while a hard 1.0 / 0.6 was used instead). A vague hunch that
+        # misses is a shrug; a sure prediction that misses is a jolt. Everything else in the substrate is
+        # weighted this way — this was the exception.
+        prediction_error = 0.0
+        if expected and parvo and parvo != expected:
+            prediction_error = float(expected_conf)
+            try:
+                self.rt._appraise_and_apply(min(1.0, float(expected_conf)))
+            except Exception:
+                pass
         self._prev_parvo = parvo or self._prev_parvo
         # ACTIVE INFERENCE made visible — what the wave IMAGINES seeing next: a generative pass along
         # the learned followed_by edges from the CURRENT awareness (belief_core.predict on the concept

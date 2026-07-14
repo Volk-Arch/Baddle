@@ -56,9 +56,16 @@ class _Eye:
 
 
 def _drive(rt, steer_seq, gain=TRUE_GAIN, lag=TRUE_LAG, dt=0.06, obey=True, noise=0.002):
-    """Live a stretch of driving: command the wheel, and let the WORLD answer through the eye."""
+    """Live a stretch of driving: command the wheel, and let the WORLD answer through the eye.
+
+    The steering history CARRIES ACROSS calls (kept on rt). It used to restart empty each call, which
+    meant the first `lag/dt` ticks of every stretch had the world answering a command that had not been
+    given — a simulated skid, manufactured by the probe. It produced exactly 4 phantom jolts (τ=0.24s
+    at 0.06s ⇒ 4 ticks), and I nearly went and «fixed» the substrate for it."""
     eye = rt._video_stream
-    hist = []
+    hist = getattr(rt, "_probe_steer_hist", None)
+    if hist is None:
+        hist = rt._probe_steer_hist = []
     for k, s in enumerate(steer_seq):
         hist.append(s)
         back = int(round(lag / dt))
@@ -101,6 +108,7 @@ def main() -> None:
     check("an obedient body barely surprises it", obedient < 0.05, f"err={obedient:.3f}")
 
     print("\n=== D. a SKID is a sensory prediction error (a fact about the world) ===")
+    ne_before = float(rt.loop.state.chem[2])
     _drive(rt, list(rng.uniform(0.4, 0.6, 60)), obey=False)     # wheel turns, world does NOT slide
     skid = float(getattr(rt, "_last_body_pe", 0.0))
     print(f"   the wheel turns and nothing happens → prediction error {skid:.3f}")
@@ -108,6 +116,38 @@ def main() -> None:
           f"skid {skid:.3f} vs obedient {obedient:.3f}")
     check("…and it was emitted as a prediction error, from «тело»",
           any(src == "тело" for src, _ in rt._pe), f"{len(rt._pe)} emissions")
+
+    print("\n=== E. …and the error COMES BACK — it reaches the substrate, not just the UI ===")
+    # Counted at the appraisal, NOT via ΔNE: the chemistry saturates, and a NE already at its ceiling
+    # would hide a real jolt. What matters is whether the error was ever HANDED to the substrate — a
+    # prediction error that only lights the interface is a readout, not a percept.
+    def _fresh():
+        r = Runtime()
+        r._video_stream = _Eye()
+        r._pe, r._appraised = [], []
+        r._emit_prediction_error = lambda s, m, t="", **k: r._pe.append((s, float(m)))
+        _orig = r._appraise_and_apply
+        r._appraise_and_apply = lambda s, *a, **k: (r._appraised.append(float(s)), _orig(s, *a, **k))[1]
+        return r
+
+    rt_skid = _fresh()
+    _drive(rt_skid, list(rng.uniform(-0.6, 0.6, 900)))              # learn the body…
+    rt_skid._appraised.clear()
+    _drive(rt_skid, list(rng.uniform(0.4, 0.6, 60)), obey=False)    # …then it stops answering
+    print(f"   a body that stops answering → {len(rt_skid._appraised)} appraisals "
+          f"(strongest {max(rt_skid._appraised or [0]):.2f})")
+    check("the skid is HANDED to the substrate (the chemistry appraises it)",
+          len(rt_skid._appraised) > 0, f"{len(rt_skid._appraised)} appraisals")
+
+    rt_ok = _fresh()
+    _drive(rt_ok, list(rng.uniform(-0.6, 0.6, 900)))
+    rt_ok._appraised.clear()
+    rt_ok._pe.clear()
+    _drive(rt_ok, list(rng.uniform(-0.6, 0.6, 300)), obey=True)     # a long, obedient stretch
+    jolts = sum(1 for s, _ in rt_ok._pe if s == "тело")
+    print(f"   300 obedient ticks → {jolts} «тело» jolts, {len(rt_ok._appraised)} appraisals")
+    check("an obedient body does NOT flood the substrate with phantom skids",
+          len(rt_ok._appraised) == 0, f"{len(rt_ok._appraised)} appraisals")
 
     print("\n" + "=" * 64)
     print(f"BODY FORWARD MODEL: {sum(RESULTS)}/{len(RESULTS)} green")

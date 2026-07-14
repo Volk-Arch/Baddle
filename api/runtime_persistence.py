@@ -93,6 +93,18 @@ class PersistenceMixin:
                         if getattr(self, "_hearing", None) is not None
                         else getattr(self, "_hearing_saved", None)),
             "vision_concepts": self.vision_concepts.to_dict(),   # objects seen in a scene
+            # The BODY it has felt out — how much the world slides per unit of steer (`gain`) and how
+            # long it takes to answer (`lag`). Learned from lived command/drift pairs, and until now
+            # thrown away on every restart: the substrate woke up unable to predict its own body and
+            # had to re-identify it before it could be surprised by a skid again. The ear keeps its
+            # words across lives; the body must keep itself.
+            "body_model": {
+                "gain_n": int(getattr(self, "_gain_n", 0)),
+                "gain_mean": float(getattr(self, "_gain_mean", 0.0)),
+                "lag_n": int(getattr(self, "_lag_n", 0)),
+                "lag_mean": float(getattr(self, "_lag_mean", 0.0)),
+                "tau_act": float(getattr(self, "_tau_act", 0.0)),
+            },
             "loop": {
                 "ts": float(self.loop.ts),
                 "tick_count": int(self.loop.tick_count),
@@ -239,6 +251,17 @@ class PersistenceMixin:
         # passes the stash straight back through if it never was. Old bundles → None → learn from zero.
         self._vision_saved = data.get("vision")
         self._hearing_saved = data.get("hearing")
+        # The felt-out body — restored directly (no lazy organ owns it). A body that answers
+        # DIFFERENTLY after the restart (sim → CARLA) re-seeds itself anyway: `_sense_body_lag` resets
+        # its estimate on a residual burst, which is exactly «a different body answered».
+        bm = data.get("body_model") or {}
+        if bm:
+            self._gain_n = int(bm.get("gain_n", 0))
+            self._gain_mean = float(bm.get("gain_mean", 0.0))
+            self._lag_n = int(bm.get("lag_n", 0))
+            self._lag_mean = float(bm.get("lag_mean", 0.0))
+            if bm.get("tau_act"):
+                self._tau_act = float(bm["tau_act"])
         vc = data.get("vision_concepts")
         if vc:
             from core.vision_concepts import VisionConcepts as _VC

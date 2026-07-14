@@ -1122,10 +1122,45 @@ class SensorsMixin:
             if _pred is not None:
                 _err = abs(float(pub[1]) - _pred)
                 self._last_body_pe = _err
-                if _err > 0.02:
+                # …and the error must COME BACK. A prediction error that only lights the UI is not a
+                # prediction error, it is a readout — the substrate would feel NOTHING at the moment
+                # the world stopped obeying it. So it appraises: NE (orient — my grip just broke), ACh
+                # (learn — the body or the road is not what I thought).
+                #
+                # But «unobeyed» is NOT «a rare error». A z-bar on the residual fires on measurement
+                # noise, however high you set it: on an obedient body the residual is tiny and steady,
+                # so its own tail is tiny too, and a 3σ blip is still a blip (measured: 3 phantom jolts
+                # in 300 obedient ticks). The honest question is not «is this error unusual» but «is it
+                # the size of the ORDER I gave» — the world can only be said to have disobeyed when it
+                # moved by a fraction of what my command demanded. That ratio is dimensionless and needs
+                # no magic scale: a skid reads ~1.0 (I turned, nothing happened), an obedient body ~0.01.
+                # …and it can only be ASKED of a command worth disobeying. With the wheel near centre the
+                # predicted drift is ~0, so any speck of noise divides into a huge ratio — measured, that
+                # alone produced 16 phantom skids in 300 obedient ticks. Nothing was disobeyed there,
+                # because nothing much was ordered. So the question is put only when the order is at least
+                # as big as this body's ordinary order (its own running mean — no fixed scale).
+                _pn = int(getattr(self, "_body_cmd_n", 0)) + 1
+                _pm = float(getattr(self, "_body_cmd_mean", 0.0))
+                self._body_cmd_n = _pn
+                self._body_cmd_mean = _pm + (abs(_pred) - _pm) / _pn
+                # …and it must be unlike this body's ordinary miss. A forward model is never exact, so a
+                # residual always exists; without this the tail of ordinary noise still trickled through
+                # (measured: 4 phantom skids in 300 obedient ticks — small, but the chemistry would live
+                # in a permanent light tremor). Compared against the body's OWN mean error, no fixed scale.
+                _en = int(getattr(self, "_body_err_n", 0)) + 1
+                _em = float(getattr(self, "_body_err_mean", 0.0))
+                self._body_err_n = _en
+                self._body_err_mean = _em + (_err - _em) / _en
+                _rel = _err / (abs(_pred) + 1e-3)
+                self._last_body_rel = _rel
+                # I ordered plainly · the world moved less than half of it · and this miss is nothing
+                # like how wrong I usually am.
+                if abs(_pred) >= _pm and _rel >= 0.5 and _err > 3.0 * _em:
                     self._emit_prediction_error(
                         "тело", _err,
-                        f"повернул — ждал сдвиг {_pred:+.2f}, мир сдвинулся {float(pub[1]):+.2f}")
+                        f"повернул — ждал сдвиг {_pred:+.2f}, мир сдвинулся {float(pub[1]):+.2f}",
+                        verdict="jolt")
+                    self._appraise_and_apply(min(1.0, _rel))
         except Exception:
             pass
         # identification only while the body ANSWERS the wheel — and answers in ONE regime:
@@ -2019,7 +2054,6 @@ class SensorsMixin:
             from process.role_topology import reading_surprise
             stumble = reading_surprise(self, text)
             if stumble and stumble["z"] >= 2.0:          # an outlier against its OWN reading
-                self._last_reading_stumble = stumble
                 self._emit_prediction_error(
                     "чтение", float(stumble["surprise"]),
                     f"не ждал «{stumble['word']}» после «{stumble['after']}»", verdict="jolt")
