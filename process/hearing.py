@@ -289,6 +289,101 @@ class LearnedHearing:
             segs.append(x[run * win:])
         return segs or ([x] if x.size else [])
 
+    # ── carving running speech with EXPECTATION, where silence has nothing to find ────
+    # A pause is a crutch. Fluent speech has no gaps between words, so the silence splitter returns
+    # one lump, nothing binds, and the teacher carries that turn forever. But a boundary is not
+    # really made of silence — it is where PREDICTION BREAKS (Saffran: infants segment a gapless
+    # stream by exactly this). Both halves already exist here: attractors that resonate, and
+    # followed_by edges that say what usually comes next. So the ear carves the stream with what it
+    # already knows: sweep the window, and cut where a KNOWN word has just been heard.
+    _CARVE_STEP_MS = 20        # how finely the window's end is swept
+    _CARVE_MIN_MS = 120        # a word cannot be briefer than this
+    _CARVE_MAX_MS = 900        # …nor longer
+
+    def carve(self, wav, sr: int = 22050, use_prior: bool = True, strict: bool = True) -> list:
+        """Cut a gapless stream into the words it recognises, by resonance rather than by silence.
+
+        ⊙ PROVEN, AND NOT YET USABLE — kept because both halves of that sentence matter, and the
+        second one is the expensive lesson.
+
+        PROVEN: expectation really can carve running speech. On «привет кот дом» spoken with no gaps
+        at all, the silence splitter returns 2 lumps; this returns 3 words with the boundaries in the
+        right places (2 of the 3 words correct). That is the mechanism Igor asked for — a boundary is
+        where prediction breaks, not where the air goes quiet (Saffran) — and it works.
+
+        NOT USABLE: a greedy sweep cannot be made honest. Trying hundreds of windows is hundreds of
+        chances to be wrong, and every bar we put on it failed in one of two directions, measured:
+          · no bar        → a stream of three words it had NEVER heard was carved, with confidence,
+                            into four words it knew. Confabulation.
+          · per-window peak (winner must be an outlier among the windows tried) → it then found ONE
+                            word out of three. The peak rule kills real boundaries too.
+          · whole-path bar (the carve must resonate like known speech ON AVERAGE) → silence, always:
+                            fluent speech genuinely resonates WORSE than isolated words (imprecise
+                            cuts, coarticulation), so a bar learned on clean words is unreachable.
+        The multiple-comparisons problem lives in the sweep itself, so no threshold on a window — or
+        on the mean of windows — can answer it. What this needs is a real sequence decoder: score
+        WHOLE segmentations (word hypotheses ⊕ followed_by transitions, Viterbi/beam), and reject the
+        best path against a null model rather than against a per-word bar. That is its own chunk.
+
+        Until then `listen` does NOT call this, and a gapless turn honestly goes to the teacher: an
+        ear that confabulates is worse than an ear that defers. `strict=False` returns the raw carve
+        (what the mechanism can do); `strict=True` adds the whole-path bar (honest, and usually mute).
+        """
+        x = np.asarray(wav, dtype=float).reshape(-1)
+        step = max(1, int(sr * self._CARVE_STEP_MS / 1000.0))
+        lo = int(sr * self._CARVE_MIN_MS / 1000.0)
+        hi = int(sr * self._CARVE_MAX_MS / 1000.0)
+        # ⊙ Costly by construction, and deliberately so. Pre-filtering the stream once and reading each
+        # window off a running sum would be far faster — but `hilbert` is global, so a window read that
+        # way is NOT the feature the words were learned on (measured: cos 0.93 against it). In a phase
+        # space this crowded, 0.93 is a different sound. Carving must hear exactly what learning heard,
+        # so every window pays for its own cochlear pass; the sweep is narrowed instead.
+        out: list = []
+        heard_scores: list = []
+        prev = self._last_word if use_prior else None
+        i = 0
+        while i + lo <= x.size:
+            cands, scores = [], []
+            for end in range(i + lo, min(i + hi, x.size) + 1, step):
+                w, s = self._resonate_seg(x[i:end], prev if use_prior else None)
+                scores.append(s)
+                if w is not None:
+                    cands.append((w, s, end))
+            if not cands:
+                i += step                      # nothing here resonates — slide on, invent nothing
+                continue
+            ok = max(cands, key=lambda c: c[1])
+            out.append(ok[0])
+            heard_scores.append(float(ok[1]))
+            prev = ok[0]
+            i = ok[2]
+
+        if not out or not strict:
+            return out
+        # The whole-path bar (see the docstring): honest, and — because fluent speech resonates worse
+        # than the isolated words it was learned from — usually mute. Kept as the measurement it is.
+        if self._match_n >= 4 and float(np.mean(heard_scores)) < self._match_mean:
+            return []
+        return out
+
+    def _resonate_seg(self, seg, expect: Optional[str]) -> tuple:
+        """One candidate window → (word|None, score), through the SAME feature learning used.
+
+        Decorrelated like the rest of hearing, but WITHOUT absorbing: sweeping a stream is a
+        hypothesis, not a hearing, and a hypothesis must not shift the substrate's sense of what
+        «common» sounds like (hundreds of windows would otherwise drag the common axis around)."""
+        f = _unit(np.asarray(self._framed(seg), dtype=float))
+        if not np.any(f):
+            return (None, 0.0)
+        if len(self._hist) >= 4:
+            f = _unit(f - np.mean(self._hist, axis=0))
+        w, s = self._resonate(f)
+        if w is None and expect:
+            nxt, conf = self._concepts.next_after(expect)
+            if nxt:
+                w, s = self._resonate(f, expect=nxt, mu=max(0.0, float(conf)))
+        return (w, s)
+
     def listen(self, wav, sr: int = 22050, teacher=None) -> dict:
         """A whole spoken turn → text, hearing as much of it as it can ITSELF.
 
@@ -316,6 +411,10 @@ class LearnedHearing:
             return {"text": " ".join(words), "source": "self", "words": words,
                     "maturity": self.maturity()}
 
+        # ⊙ `carve` (expectation-based segmentation) is NOT called here — see its docstring. It really
+        # does cut fluent speech where silence cannot, but a greedy sweep cannot be made honest, and an
+        # ear that confabulates is worse than an ear that defers. Until it is a proper sequence decoder,
+        # a gapless turn is carried by the teacher — and nothing is learned from it.
         if teacher is None:
             from process import listen_words
             teacher = ((lambda w: listen_words.transcribe(w, sr))

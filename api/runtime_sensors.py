@@ -1764,7 +1764,7 @@ class SensorsMixin:
         text = (text or "").strip()
         if not text:
             return
-        phases = self._expectation_phases(text)      # MEANING, not sound — see _expectation_phases
+        phases = self._expectation_phases(text, absorb=True)   # MEANING, not sound; perception absorbs
         if phases is None or phases.size == 0:
             return
         # State-conditional surprise (active inference): predict the input from TWO
@@ -1959,8 +1959,11 @@ class SensorsMixin:
         except Exception:
             pass
 
-    def _expectation_phases(self, text: str):
+    def _expectation_phases(self, text: str, absorb: bool = False):
         """The space the dialogue's expectation lives in — MEANING, not sound.
+
+        (`absorb` is vestigial — kept so callers read symmetrically with perception. Nothing is
+        absorbed: see the NEG note on decorrelation below.)
 
         It used to be the PHONEMIC code («как звучит»), and that quietly made the whole promise
         undeliverable: built on the whole-clip cochlea, that code is blind to content — «привет как
@@ -1973,6 +1976,18 @@ class SensorsMixin:
         The semantic channel separates those pairs (0.86 / 0.90 vs 1.000 for identical) and is what
         «predict-input» was always meant to be. The phonemic code keeps its real job — feeding the
         cortical slots, where «how it sounds» is exactly right.
+
+        ⊙ NEG — DO NOT decorrelate turns against the recent mean. Meaning IS crowded here (on-topic
+        0.881 vs off-topic 0.861 — a true signal under a big common axis), and subtracting a running
+        mean is exactly what rescued letters (a common component of 0.84 collapsed letter-belief to
+        3%) and words (raw features separated 100%, through belief only 37.5%). It fails here, and the
+        reason is worth keeping: for a retina or a cochlea the common component is a SENSOR ARTEFACT
+        (all ink is ink, all speech is speech). For turns it is the TOPIC — the very thing we predict.
+        Measured: with a history on one subject (i.e. an ordinary conversation) the separation
+        INVERTS, −0.046 — the thread gets bleached out while the off-topic line keeps its colour and
+        reads as nearer. It helps only when the history is diverse enough to be an axis of «language»
+        rather than of the subject (+0.030 vs +0.020 baseline) — a gain not worth a mechanism that
+        breaks precisely when the user stays on one topic.
 
         Falls back to the phonemic code if the semantic encode fails, so a dead embedder degrades the
         expectation rather than deleting it. (`text_encoder` itself already falls back to the
@@ -2005,7 +2020,7 @@ class SensorsMixin:
         text = (text or "").strip()
         if not text:
             return
-        phases = self._expectation_phases(text)      # the SAME space the incoming turn is judged in
+        phases = self._expectation_phases(text, absorb=True)   # the SAME space the incoming turn is judged in
         if phases is None or phases.size == 0:
             return
         cx = self._context_expectation
