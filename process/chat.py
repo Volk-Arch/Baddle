@@ -635,15 +635,17 @@ def execute(
         wave_resonance_items = []
 
     # ──── Hand: «напиши / нарисуй X» → the substrate WRITES / DRAWS it with its own hand ──
-    # A direct command to the body, not a question for the LLM (mirrors the search_memory branch below).
-    # «напиши X» writes text from its learned glyph forms; «нарисуй X» draws X's FORM if it has seen it (a
-    # glyph, or a shape/object it was shown and named) — else it honestly says it doesn't know how X looks
-    # (it draws from memory only what it has actually seen). «нарисуй что видишь» redraws the live view. It
-    # emits a 'drawing' event the client renders on the drawing panel.
-    _hand = _parse_hand_command(text)
+    # The intent is RECOGNISED by resonance (process.hand_intent), not a regex intercept — «изобрази
+    # собаку» / «можешь начертить круг» fire the same as «нарисуй X», and the substrate learns the phrasing
+    # from use (regex is only the bootstrap seed + offline fallback). «напиши X» writes text from its learned
+    # glyph forms; «нарисуй X» draws X's FORM if it has seen it, else honestly says it doesn't know how X
+    # looks; «нарисуй что видишь» redraws the live view. It emits a 'drawing' event the client renders.
+    from process.hand_intent import recognise_hand_intent, learn_hand_phrasing
+    _hand = recognise_hand_intent(rt, text)
     if _hand is not None:
         from process.hand import hand_write, hand_draw, hand_draw_form
         verb, arg = _hand
+        learn_hand_phrasing(rt, text, verb)                  # grow the intent's exemplars from experience
         vs = getattr(rt, "_video_stream", None)
         if verb == "redraw":
             res = hand_draw(rt, trigger="chat")
