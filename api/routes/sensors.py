@@ -672,31 +672,46 @@ def api_vision_read_aloud():
 
 @bp.route("/api/vision/draw", methods=["POST"])
 def api_vision_draw():
-    """The hand DRAWS a held wave as a pen trajectory — the motor twin of reading aloud. Returns the
-    trajectory (with pen-up breaks) so the UI can WATCH it draw stroke by stroke, plus what the eye reads
-    its OWN ink back as (sight→hand→sight closes). Body: {letter?} — draw a glyph FROM MEMORY (its imprinted
-    form; needs «выучить алфавит» first — a human draws «А» without a copy in front of them); else draw
-    whatever the eye is reading now."""
+    """The hand DRAWS / WRITES a held wave as a pen trajectory — the motor twin of reading aloud. Returns
+    the trajectory (with pen-up breaks) so the UI can WATCH it lay stroke by stroke, plus what the eye
+    reads its OWN ink back as (sight→hand→sight closes). Body:
+      {text} — WRITE a letter or a whole word FROM MEMORY (each glyph's imprinted form; needs «выучить
+               алфавит» first — a human writes «кот» without a copy in front of them),
+      {}     — draw whatever the eye is reading now (live)."""
     data = request.get_json(silent=True) or {}
-    letter = str(data.get("letter") or "").strip()
+    text = str(data.get("text") or data.get("letter") or "").strip()
+    demo = str(data.get("demo") or "").strip()
     rt = get_runtime()
     vs = getattr(rt, "_video_stream", None)
     if vs is None:
         from process.video import VideoStream
         vs = rt._video_stream = VideoStream(rt)
-    if letter and not (letter in vs._letter_forms or letter.upper() in vs._letter_forms or letter.lower() in vs._letter_forms):
-        return jsonify({"ok": False, "error": f"«{letter}» ещё не выучена — нажми «📖 алфавит», чтобы впечатать формы"}), 400
-    saw = letter if letter else (vs.read_line().strip() if getattr(vs, "_read_scan", None) else "")
+    if text and not vs._letter_forms:
+        return jsonify({"ok": False, "error": "алфавит ещё не выучен — нажми «📖 алфавит», чтобы впечатать формы букв"}), 400
+    demo_img = None
+    if demo:
+        import os as _os
+        import numpy as _np
+        from PIL import Image as _PImg
+        root = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
+        demo_files = {"shapes": "secret.jpg"}
+        path = _os.path.join(root, "media", demo_files.get(demo, ""))
+        if not _os.path.exists(path):
+            return jsonify({"ok": False, "error": f"нет демо-картинки «{demo}»"}), 404
+        demo_img = _np.asarray(_PImg.open(path).convert("L"), float)
     try:
-        d = vs.draw(letter or None)
+        d = vs.write(text) if text else vs.draw(image=demo_img)
     except Exception as e:
         return jsonify({"ok": False, "error": str(e)}), 500
     if not d:
-        return jsonify({"ok": False, "error": "нечего рисовать — глаз ничего не удерживает (наведи на текст / выбери букву)"}), 400
-    read_back = vs.read_drawing()                         # close the loop — read the pen's own ink (re-attends the ink)
+        msg = (f"«{text}» нечем написать — эти буквы ещё не выучены («📖 алфавит»)" if text
+               else "нечего рисовать — глаз ничего не видит (включи камеру/видео в «зрении» или выбери пример)")
+        return jsonify({"ok": False, "error": msg}), 400
+    saw = text if text else (vs.read_line().strip() if (not demo and getattr(vs, "_read_scan", None)) else "")
+    read_back = vs.read_drawing().strip() if text else ""   # close the loop for WRITING; a picture isn't «read» as letters
     return jsonify({"ok": True, "traj": d["traj"], "strokes": d["strokes"],
                     "hw": d["hw"], "frame_hw": d["frame_hw"], "from_memory": d.get("from_memory", False),
-                    "saw": saw.strip(), "read_back": read_back.strip()})
+                    "is_image": bool(demo or (not text)), "saw": saw.strip(), "read_back": read_back})
 
 
 # ── Server-side drive. realtime=true (default) → FreeRun: the world in its OWN process (30fps

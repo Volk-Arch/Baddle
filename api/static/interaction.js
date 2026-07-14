@@ -473,22 +473,24 @@ function renderReading(rd) {
     fetch('/api/vision/draw', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
       .then(r => r.json()).then(d => {
         if (!d.ok) { if (status) status.textContent = '⚠ ' + (d.error || 'не вышло'); return; }
-        if (status) status.textContent = d.strokes + ' штрих.' + (d.from_memory ? ' · из памяти' : (d.saw ? (' · держит «' + d.saw + '»') : ''));
+        if (status) status.textContent = d.strokes + ' штрих.' + (d.from_memory ? ' · из памяти' : (d.is_image ? ' · перерисовка' : (d.saw ? (' · держит «' + d.saw + '»') : '')));
         animate(d.traj, d.frame_hw, () => {
-          if (lineEl) {
-            const src = d.from_memory ? ('из памяти «' + (d.saw || '') + '» → ') : (d.saw ? ('увидел «' + d.saw + '» → ') : '');
-            lineEl.textContent = src + 'глаз читает свою руку как «' + (d.read_back || '□') + '»';
-          }
+          if (!lineEl) return;
+          if (d.is_image) { lineEl.textContent = 'перерисовал по контурам — перо ведёт по краям, буквы ни при чём'; return; }
+          const src = d.from_memory ? ('из памяти «' + (d.saw || '') + '» → ') : (d.saw ? ('увидел «' + d.saw + '» → ') : '');
+          lineEl.textContent = src + 'глаз читает свою руку как «' + (d.read_back || '□') + '»';
         });
       }).catch(() => { if (status) status.textContent = '⚠ офлайн'; });
   }
 
   btn.addEventListener('click', () => {
-    const ch = (inp && inp.value.trim()) || '';
-    if (!ch) { if (status) status.textContent = 'впиши букву (А–Я)'; if (inp) inp.focus(); return; }
-    runDraw({ letter: ch });
+    const t = (inp && inp.value.trim()) || '';
+    if (!t) { if (status) status.textContent = 'впиши букву или слово'; if (inp) inp.focus(); return; }
+    runDraw({ text: t });
   });
   if (seen) seen.addEventListener('click', () => runDraw({}));
+  const demo = document.getElementById('draw-demo-btn');
+  if (demo) demo.addEventListener('click', () => runDraw({ demo: 'shapes' }));
   if (inp) inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') btn.click(); });
 })();
 

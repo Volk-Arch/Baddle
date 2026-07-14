@@ -663,17 +663,18 @@
              process/drawing.pen_trajectory, логика: static/interaction.js. ═══ -->
         <div class="act-panel" data-act="draw" hidden>
           <div class="drive-controls">
-            <input id="draw-letter" type="text" maxlength="1" placeholder="буква" title="буква ИЗ ПАМЯТИ — впечатанная форма (нажми «📖 алфавит» в «зрении», чтобы выучить); рука нарисует без карточки перед глазами"
-                   style="width:70px;background:#141519;border:1px solid #2a2c36;color:#dfe2ea;border-radius:7px;padding:6px 10px;font-size:15px;text-align:center;">
-            <button id="draw-btn" type="button" class="drive-btn primary" title="перо воспроизведёт впечатанную волну буквы ИЗ ПАМЯТИ — смотри, как рука ведёт штрих за штрихом">✎ нарисовать</button>
-            <button id="draw-seen-btn" type="button" class="drive-btn" title="нарисовать то, что глаз читает СЕЙЧАС (наведи камеру/видео на текст в «зрении»)">рисовать что вижу</button>
+            <input id="draw-letter" type="text" maxlength="14" placeholder="буква или слово" title="буква или СЛОВО ИЗ ПАМЯТИ — по впечатанным формам (нажми «📖 алфавит» в «зрении», чтобы выучить); рука напишет без образца перед глазами"
+                   style="width:150px;background:#141519;border:1px solid #2a2c36;color:#dfe2ea;border-radius:7px;padding:6px 10px;font-size:15px;">
+            <button id="draw-btn" type="button" class="drive-btn primary" title="рука напишет слово ИЗ ПАМЯТИ — по впечатанным волновым формам букв; смотри, как ведёт штрих за штрихом">✎ написать</button>
+            <button id="draw-seen-btn" type="button" class="drive-btn" title="перерисовать то, что глаз видит СЕЙЧАС — любую форму, не только буквы (наведи камеру/видео в «зрении»)">перерисовать что вижу</button>
+            <button id="draw-demo-btn" type="button" class="drive-btn" title="показать субстрату картинку (звезда·круг·квадрат·треугольник) и перерисовать её — перо ведёт по контурам, буквы ни при чём">🖼 пример</button>
             <span id="draw-status" class="muted" style="font-size:12px;"></span>
           </div>
           <div class="drive-view drive-view-main" style="margin-bottom:0;">
-            <div class="drive-label">рука рисует <span class="muted" id="draw-meta">воспроизводит впечатанную волну</span></div>
+            <div class="drive-label">рука пишет <span class="muted" id="draw-meta">воспроизводит впечатанную волну</span></div>
             <div class="drive-canvas-box" style="position:relative;"><canvas id="draw-canvas" width="384" height="216" style="width:100%;height:100%;background:#0c0d10;border-radius:inherit;"></canvas></div>
             <div id="draw-line" style="margin-top:8px;font-size:16px;color:#dfe2ea;min-height:22px;font-family:monospace;"></div>
-            <div class="muted" style="font-size:11px;margin-top:6px;font-style:italic;">рука рисует букву ИЗ ПАМЯТИ — по впечатанной с карточек волновой форме, без образца перед глазами (как человек пишет «А»). Перо ведёт по той же гэйборовой энергии, которой глаз читает; никакого скелета, траектория рождается из «иди туда, где чернила ещё не легли». Потом глаз читает свою руку назад. Сначала выучи алфавит: «зрение» → «📖 алфавит».</div>
+            <div class="muted" style="font-size:11px;margin-top:6px;font-style:italic;">рука пишет слово ИЗ ПАМЯТИ — по впечатанным с карточек волновым формам букв, без образца перед глазами (как человек пишет «кот»). Перо ведёт по той же гэйборовой энергии, которой глаз читает; никакого скелета — траектория рождается из «иди туда, где чернила ещё не легли». Потом глаз читает свою руку назад. Сначала выучи алфавит: «зрение» → «📖 алфавит».</div>
           </div>
         </div>
 

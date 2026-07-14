@@ -113,6 +113,22 @@ def main():
           + (f"  miss: {miss}" if miss else ""))
     ok &= acc >= 0.60
 
+    # WRITE — the hand spells whole WORDS from memory (composition of the letter forms), and the eye reads
+    # the written line back. Exact word read-back COMPOUNDS the per-letter tolerance (~0.69^len), so it's
+    # reported, not gated hard; the gate is just that the pipe writes AND at least one word reads back — the
+    # segmentation of connected hand-writing is the reading frontier, not the hand's.
+    words = ["КОТ", "ДОМ", "МАМА"]
+    wh = 0
+    wr = []
+    for w in words:
+        d = vs.write(w)
+        read = vs.read_drawing().strip()          # the eye reads the written line back
+        wrote = bool(d) and d.get("strokes", 0) > 0
+        wh += (read.upper().replace(" ", "") == w)
+        wr.append(f"{w}->{read or '∅'}")
+    print(f"WRITE  : {wh}/{len(words)} words read back exactly (per-letter bound ~0.69^len) — {wr}")
+    ok &= wh >= 1 and bool(vs.write('КОТ'))
+
     print("=" * 60)
     print(f"DRAWING — sight→hand→sight, from memory: {'PASS' if ok else 'FAIL'}")
     sys.exit(0 if ok else 1)

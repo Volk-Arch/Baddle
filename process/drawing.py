@@ -42,6 +42,7 @@ def pen_trajectory(
     consume: float = 3.0,
     thr_frac: float = 0.30,
     max_points: int = 4000,
+    local_r: float = 9.0,
 ) -> List[PenPoint]:
     """Held edge-energy field → the pen's path (list of (x, y, pen_down)).
 
@@ -49,9 +50,11 @@ def pen_trajectory(
     edge energy of the attended glyph). The pen starts at the brightest point, lays ink, CONSUMES
     the held energy under it (that ink is now explained), and looks ahead along each candidate
     heading for the direction carrying the most remaining energy — biased toward its current
-    heading (momentum). When no heading has energy ahead, the ridge has ended: the pen lifts
-    (pen_down False) and jumps to the brightest remaining ink to start a new stroke. It stops when
-    the held wave is drawn (remaining < threshold) or the point budget is spent."""
+    heading (momentum). When no heading has energy ahead, the ridge has ended: the pen first looks
+    for un-drawn ink NEARBY and continues the stroke there (a hand resumes locally, it doesn't
+    teleport — this roughly halves the lifts, so strokes read as continuous); only if nothing is
+    near does it lift (pen_down False) and jump to the brightest remaining ink for a new stroke. It
+    stops when the held wave is drawn (remaining < threshold) or the point budget is spent."""
     f = np.asarray(field, dtype=float)
     if f.ndim != 2 or f.size == 0 or float(f.max()) <= 0:
         return []
@@ -86,12 +89,22 @@ def pen_trajectory(
                 s *= 0.55 + 0.45 * (dx * hx + dy * hy)  # bias toward continuing (penalise reversal)
             if s > best_s:
                 best_s, best = s, (dx, dy)
-        if best_s < thr:                                # ridge ended → lift + jump to the next stroke
+        if best_s < thr:                                # ridge ended
+            # resume NEARBY if there's un-drawn ink close — a hand continues the stroke, it doesn't teleport
+            wy0, wy1 = max(0, int(py - local_r)), min(H, int(py + local_r + 1))
+            wx0, wx1 = max(0, int(px - local_r)), min(W, int(px + local_r + 1))
+            win = remaining[wy0:wy1, wx0:wx1]
+            if float(win.max()) >= thr:
+                ly, lx = np.unravel_index(int(np.argmax(win)), win.shape)
+                px, py = float(wx0 + lx), float(wy0 + ly)
+                hx, hy = 0.0, 0.0
+                traj.append((px, py, True))             # a short continuation — the pen stays down
+                continue
             if remaining.max() < thr:
                 break
-            px, py = _jump()
+            px, py = _jump()                            # nothing near → lift and start a stroke elsewhere
             hx, hy = 0.0, 0.0
-            traj.append((px, py, False))                # pen-up marker (a gap, a new stroke begins)
+            traj.append((px, py, False))                # pen-up marker (a real gap, a new stroke begins)
             continue
         px += best[0] * step
         py += best[1] * step

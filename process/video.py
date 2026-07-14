@@ -1793,23 +1793,31 @@ class VideoStream:
         return "".join(out).strip()                 # no leading/trailing space from an edge word-gap
 
     # ── drawing (the hand reproduces the held wave — the motor echo of sight) ──────────────────
-    def _held_ink_field(self):
-        """The wave the eye HOLDS of the glyph(s) it attends to, as an edge-energy field for the pen to
-        follow: the retina's OWN dense Gabor energy (`phase_visual._bank`) of the attended page's ink,
-        cropped to where the ink is. This is the VIVID imprint (the form seen now), not the dim grid-6
-        recall a belief concept stores — you draw crisply only what you see clearly. Returns (field,
-        (y0, x0)) so the trajectory maps back to page coords, or None when nothing is attended."""
-        gray = getattr(self, "_read_frame_gray", None)
+    def _held_ink_field(self, src=None):
+        """The wave the eye HOLDS of what it sees, as an edge-energy field for the pen to follow: the
+        retina's OWN dense Gabor energy (`phase_visual._bank`), cropped to where the contours are. This is
+        the VIVID imprint (the form seen now), not the dim grid-6 recall a belief concept stores — you draw
+        crisply only what you see clearly. It is LETTER-AGNOSTIC — edge energy is edge energy — so a shown
+        SHAPE or picture is redrawn as a line-drawing, not only text. `src` overrides the source image; else
+        the attended page, else the last frame the eye saw. Returns (field, (y0, x0)) or None."""
+        gray = src
+        if gray is None:
+            gray = getattr(self, "_read_frame_gray", None)          # attended text
+        if gray is None:
+            gray = getattr(self, "_last_frame_arr", None)           # else the last picture the eye saw — redraw it
         if gray is None:
             return None
+        g = np.asarray(gray, dtype=float)
+        if g.ndim == 3:
+            g = g.mean(2)
         import torch
-        ink = 255.0 - np.asarray(gray, dtype=float)      # dark ink → bright, the read-map polarity
-        img = self._retina._prep(ink)
+        ink = 255.0 - g                                  # |Gabor| is polarity-blind, so this is identity for an
+        img = self._retina._prep(ink)                    # image; for text it keeps dark ink bright (read polarity)
         if img is None:
             return None
         r = self._retina._bank(img)                      # [2C, H, W] real ⊕ imag
         C = self._retina.n_channels
-        E = torch.sqrt(r[:C] ** 2 + r[C:] ** 2).sum(0).cpu().numpy()   # edge energy — bright along strokes
+        E = torch.sqrt(r[:C] ** 2 + r[C:] ** 2).sum(0).cpu().numpy()   # edge energy — bright along strokes/contours
         ys, xs = np.where(E > 0.25 * float(E.max()))
         if len(xs) < 8:
             return None
@@ -1818,15 +1826,17 @@ class VideoStream:
         x0, x1 = max(0, xs.min() - pad), min(E.shape[1], xs.max() + pad)
         return E[y0:y1, x0:x1], (int(y0), int(x0))
 
-    def draw(self, letter: Optional[str] = None) -> dict:
+    def draw(self, letter: Optional[str] = None, image=None) -> dict:
         """The hand reproduces a held wave as a pen trajectory — the motor twin of reading aloud, its ink
-        legible to the eye that held it (sight→hand→sight). Two sources of the held wave:
-          • `letter` given → recall its IMPRINTED form from memory (a human draws «А» without a copy in
-            front of them); {} if that glyph was never learned.
-          • else → the VIVID field of whatever the eye is reading now (draw what you see).
+        legible to the eye that held it (sight→hand→sight). Sources of the held wave:
+          • `letter` → recall its IMPRINTED form from memory (a human draws «А» without a copy); {} if
+            that glyph was never learned.
+          • `image` → REDRAW a shown picture (any form — the pen follows edge energy, letter-agnostic).
+          • else → the VIVID field of whatever the eye sees now (attended text, or the last frame).
         Field → `pen_trajectory` (the inverse projector) → `render_ink`. Stores + returns the stroke path
         (with pen-up breaks), the ink, and the coord space (`frame_hw`) the trajectory lives in."""
         letter = str(letter or "").strip()
+        is_scene = False
         if letter:
             field = self._recall_form(letter)
             if field is None:
@@ -1835,15 +1845,19 @@ class VideoStream:
             oy = ox = 0
             frame_hw = [int(field.shape[0]), int(field.shape[1])]
         else:
-            held = self._held_ink_field()
+            held = self._held_ink_field(src=image)
             if held is None:
                 self._drawing = None
                 return {}
             field, (oy, ox) = held
-            gray = getattr(self, "_read_frame_gray", None)
-            frame_hw = [int(gray.shape[0]), int(gray.shape[1])] if gray is not None else [int(field.shape[0]), int(field.shape[1])]
+            is_scene = True
+            base = image if image is not None else getattr(self, "_read_frame_gray", None)
+            if base is None:
+                base = getattr(self, "_last_frame_arr", None)
+            base = np.asarray(base) if base is not None else None
+            frame_hw = [int(base.shape[0]), int(base.shape[1])] if base is not None else [int(field.shape[0]), int(field.shape[1])]
         from process.drawing import pen_trajectory, render_ink
-        local = pen_trajectory(field)
+        local = pen_trajectory(field, max_points=8000 if is_scene else 4000)   # a scene has many contours
         ink = render_ink(local, field.shape, brush=float(getattr(self, "_pen_brush", 2.2)))
         traj = [(float(x + ox), float(y + oy), bool(d)) for (x, y, d) in local]   # → page / field coords
         strokes = 1 + sum(1 for (_, _, d) in local if not d) if local else 0
@@ -1852,9 +1866,48 @@ class VideoStream:
                          "from_memory": bool(letter)}
         return self._drawing
 
+    def write(self, text: str, height: int = 72, gap: int = 22, space: int = 44) -> dict:
+        """WRITE a word — the hand spells a held thought, glyph by glyph from memory, laid left-to-right.
+        The motor twin of reading a LINE aloud: `read_aloud_text` sounds the recognised line, `write`
+        draws one. Each letter is recalled (`_recall_form`) and its pen trajectory offset by a running
+        cursor, with a lift between glyphs; the ink is rendered from the combined path (one source of
+        truth). Unknown / unlearned glyphs advance the cursor as a blank. {} if nothing could be written."""
+        from process.drawing import pen_trajectory, render_ink
+        from scipy.ndimage import zoom
+        text = str(text or "")
+        cursor = float(gap)
+        pad = 8
+        traj: list = []
+        for ch in text:
+            if ch.isspace():
+                cursor += space
+                continue
+            fld = self._recall_form(ch)
+            if fld is None:
+                cursor += space                          # unlearned glyph → a gap, not a guess
+                continue
+            f = zoom(fld, (height / fld.shape[0], height / fld.shape[0]), order=1)
+            local = pen_trajectory(f)
+            if not local:
+                cursor += space
+                continue
+            for (x, y, d) in local:
+                traj.append((float(x + cursor), float(y + pad), bool(d)))
+            traj.append((traj[-1][0], traj[-1][1], False))   # lift the pen between glyphs
+            cursor += f.shape[1] + gap
+        if not traj:
+            self._drawing = None
+            return {}
+        hw = [height + 2 * pad, int(cursor + gap)]
+        ink = render_ink(traj, (hw[0], hw[1]), brush=float(getattr(self, "_pen_brush", 2.2)))
+        strokes = 1 + sum(1 for (_, _, d) in traj if not d)
+        self._drawing = {"traj": traj, "ink": ink, "origin": (0, 0), "frame_hw": hw, "hw": hw,
+                         "strokes": int(strokes), "from_memory": True, "text": text}
+        return self._drawing
+
     def drawing_ink(self):
         """The pen's ink as a uint8 raster (0 = paper, 255 = ink) — for preview + for feeding the drawing
-        back through the reading eye. None until `draw()` has run on an attended glyph."""
+        back through the reading eye. None until `draw()` / `write()` has run."""
         d = getattr(self, "_drawing", None)
         if not d:
             return None
@@ -1877,18 +1930,19 @@ class VideoStream:
     def read_drawing(self) -> str:
         """Read the pen's OWN ink back — the eye attends its drawing as a page and recognises it. This is
         the closure of sight→hand→sight (the twin of hearing back what the voice said). Returns the read
-        line, «» if nothing is drawn. Note: this re-attends the ink, so the held wave is now the drawing."""
+        line, «» if nothing is drawn. The page ADAPTS to the ink width, so a single glyph or a whole
+        written word both land at reading size. Note: this re-attends the ink (the held wave is now it)."""
         ink = self.drawing_ink()
         if ink is None:
             return ""
-        H, W = 144, 256                                  # a light page the reading eye can look at
-        ih, iw = ink.shape
-        gh = int(H * 0.7); gw = max(1, int(iw * gh / ih))
         from PIL import Image
+        ih, iw = ink.shape
+        gh = 72; gw = max(1, int(iw * gh / ih))          # fixed reading height, width by aspect (words go wide)
         g = np.asarray(Image.fromarray(ink).resize((gw, gh)), float)
+        H, W = gh + 60, gw + 60                          # margins so fixations sit inside the field
         page = np.full((H, W), 245.0)
-        y0 = (H - gh) // 2; x0 = (W - gw) // 2
-        page[y0:y0 + gh, x0:x0 + gw] = 245.0 - g[:H - y0, :W - x0]   # ink dark on light
+        y0 = (H - gh) // 2; x0 = 30
+        page[y0:y0 + gh, x0:x0 + gw] = 245.0 - g          # ink dark on light
         self.attend_page(np.stack([page] * 3, -1))
         return self.read_line()
 
