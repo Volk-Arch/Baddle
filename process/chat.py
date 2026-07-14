@@ -400,6 +400,29 @@ def _input_settled(retrieved) -> bool:
         return False
 
 
+def _parse_hand_command(text: str):
+    """A direct command to the HAND, or None. Returns ("write"|"draw"|"redraw", arg):
+      «напиши / напечатай X»      → write the text X by hand,
+      «нарисуй / изобрази X»      → draw X (a word → written; «что видишь» → redraw live),
+      «перерисуй…» / «…что видишь» → redraw whatever the eye sees now.
+    Not a question for the LLM — the body acts. Case preserved for the written word."""
+    import re
+    raw = (text or "").strip()
+    m = re.match(r"^\s*(напиши|напечатай|нарисуй|изобрази|перерису\w+)\b(.*)$", raw, re.IGNORECASE)
+    if not m:
+        return None
+    verb_raw = m.group(1).lower()
+    arg = m.group(2).strip()
+    arg = re.sub(r"^((мне|нам|пожалуйста|слово|букву|цифру|это|вот\s+это)\s+)+", "", arg, flags=re.IGNORECASE).strip()
+    arg = arg.strip(" \"'«».,!?:;—-").strip()
+    if verb_raw.startswith("перерису") or re.search(r"что\s+(видишь|вижу|перед)", arg, re.IGNORECASE):
+        return ("redraw", "")
+    verb = "write" if verb_raw in ("напиши", "напечатай") else "draw"
+    if not arg:
+        return ("redraw", "") if verb == "draw" else None
+    return (verb, arg)
+
+
 def execute(
     rt: "Runtime",
     text: str,
@@ -610,6 +633,56 @@ def execute(
     except Exception:
         wave_resonance_lines = []
         wave_resonance_items = []
+
+    # ──── Hand: «напиши / нарисуй X» → the substrate WRITES / DRAWS it with its own hand ──
+    # A direct command to the body, not a question for the LLM (mirrors the search_memory branch below).
+    # It writes text from its learned glyph forms, or redraws what the eye sees, and emits a 'drawing'
+    # event the client renders on the drawing panel. Honest boundary: the hand recalls+reproduces LETTER
+    # forms — it has no form of an arbitrary object, so «нарисуй кота» writes the WORD «кот»; a picture of
+    # a cat would need object-form memory (not built). «нарисуй что видишь» redraws the live view.
+    _hand = _parse_hand_command(text)
+    if _hand is not None:
+        from process.hand import hand_write, hand_draw
+        verb, arg = _hand
+        vs = getattr(rt, "_video_stream", None)
+        if verb == "redraw":
+            res = hand_draw(rt, trigger="chat")
+            response_text = ("✎ Перерисовываю, что вижу — рука повторяет контуры. Смотри «Действия» → «рисование»."
+                             if res else "Сейчас мне нечего перерисовать — глаз ничего не держит (включи камеру или видео в «зрении»).")
+        elif not (vs is not None and getattr(vs, "_letter_forms", None)):
+            response_text = "Я ещё не выучил формы букв — нажми «📖 выучить алфавит» в «рисовании», и я напишу это своей рукой."
+        else:
+            res = hand_write(rt, arg, trigger="chat")
+            if res:
+                rb = (res.get("read_back") or "").strip()
+                response_text = f"✍ Пишу «{arg}» своей рукой — смотри «Действия» → «рисование»."
+                if rb:
+                    response_text += f" Читаю свою руку назад: «{rb}»."
+                if verb == "draw" and len(arg) > 1:
+                    response_text += ("\n\n(Форму предмета по памяти я не рисую — помню только то, что видел глазами; "
+                                      "поэтому «нарисуй» я превращаю в письмо слова. Покажи предмет камерой — перерисую с натуры.)")
+            else:
+                response_text = f"«{arg}» написать не вышло — таких букв я ещё не знаю."
+        try:
+            user_nid = rt.text_encoder.to_graph_node(
+                rt.graph, text, node_type="user_message", topic="hand_command", confidence=1.0)
+            rt.graph.link_chat_continuation(user_nid)
+        except Exception:
+            user_nid = -1
+        response_nid = -1
+        try:
+            response_nid = rt.text_encoder.to_graph_node(
+                rt.graph, response_text, node_type="baddle_response", topic="hand_command",
+                confidence=0.8, extras={"via": "hand", "act": _hand[0]})
+        except Exception:
+            pass
+        try:
+            record_session_turn(rt, session_id, user_nid, response_nid)
+            rt._track_response_for_dialog_rpe(response_text, getattr(rt, "_last_chain_snap_refs", []))
+        except Exception:
+            pass
+        return (response_text, rt.state_snapshot(), response_nid,
+                wave_resonance_lines, wave_resonance_items)
 
     # ──── Tool-routed: substrate enters research mode (cognitive engine) ──
     # Igor's «подумать» chip / explicit trigger keyword → hybrid_think

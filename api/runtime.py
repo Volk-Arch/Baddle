@@ -68,7 +68,7 @@ def _default_llm_config() -> LLMConfig:
 # rare real voice (reach-out / briefing / life) within seconds — the «появилось и
 # пропало» bug. No view reads them from the log: /api/state serves the _last_*
 # fields, the live graphs read the SSE stream. So they go to subscribers only.
-_TELEMETRY_KINDS = frozenset({"cortical_tone", "input_surprise"})
+_TELEMETRY_KINDS = frozenset({"cortical_tone", "input_surprise", "drawing"})
 
 # Emitted-event kinds that fold into the daily cold tier (event_compressor) so
 # the own-week overlay has per-day "what baddle lived" counts. The rest of

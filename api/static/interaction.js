@@ -507,6 +507,20 @@ function renderReading(rd) {
     alpha.disabled = false;
   });
   if (inp) inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') btn.click(); });
+
+  // Render a drawing the substrate produced on its OWN (a chat command «напиши X», or the autonomous
+  // «хочу записать, что на уме» self-goal) — the same hand, arriving via an SSE 'drawing' event instead
+  // of the button. On a chat trigger we bring the drawing panel forward (the user asked to see it); an
+  // autonomous doodle renders quietly where it can be found.
+  window.renderIncomingDrawing = function (d) {
+    if (!d || !d.traj) return;
+    if (d.trigger === 'chat') { try { if (window.selectTab) selectTab('drive'); } catch (e) {} try { if (window.selectAct) selectAct('draw'); } catch (e) {} }
+    const label = d.label ? ('«' + d.label + '»') : '';
+    if (status) status.textContent = (d.act === 'write' ? '✍ пишу ' : '✎ рисую ') + label + (d.from_memory ? ' · из памяти' : '');
+    animate(d.traj, d.frame_hw, () => {
+      if (lineEl) lineEl.textContent = (d.act === 'write' ? 'рука написала ' : 'рука нарисовала ') + label + (d.read_back ? (' → читает назад «' + d.read_back + '»') : '');
+    }, d.colors);
+  };
 })();
 
 function drawPreview() {
@@ -1277,6 +1291,8 @@ const eventBus = {
   },
 };
 eventBus.connect();
+// the substrate's hand, arriving on its own — a chat «напиши X» or an autonomous «хочу записать» self-goal
+eventBus.on('drawing', (e) => { if (window.renderIncomingDrawing) window.renderIncomingDrawing(e); });
 
 const memoryClearBtn = document.getElementById('memory-clear');
 if (memoryClearBtn) {

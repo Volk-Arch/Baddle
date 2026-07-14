@@ -268,6 +268,23 @@ def _recovery_text(rt: Any, drives: dict) -> tuple[str, str]:
     return ("Тяжёлый период. Хочу выбраться из этой ямы.", "low_valence")
 
 
+def _focus_word(rt: Any) -> str:
+    """A short word of what's on the substrate's mind — for the hand to jot down. The focus surface
+    fragment (what the inner voice would speak), reduced to its first word; else the focus label itself.
+    «» if nothing is on its mind. Kept to one short word — a hand-note, not an essay."""
+    import re
+    txt = ""
+    try:
+        focus = rt.current_focus()
+        if focus and focus not in ("собеседник",):
+            from process.inner_voice import _focus_surface
+            txt = _focus_surface(rt, focus) or (focus if isinstance(focus, str) else "")
+    except Exception:
+        txt = ""
+    words = re.findall(r"[A-Za-zА-Яа-яЁё0-9]+", str(txt))
+    return words[0][:12] if words else ""
+
+
 def maybe_set_own_goal(rt: Any) -> int | None:
     """If a character-weighted drive crosses threshold and no active substrate
     goal already addresses it, materialize a `origin=substrate` goal.
@@ -332,6 +349,19 @@ def maybe_set_own_goal(rt: Any) -> int | None:
         _senses_quiet = (now - float(getattr(rt, "_last_stream_wall", 0.0))) > 10.0
         if _senses_quiet and not (_run is not None and _run.running) and not _radio_on:
             candidates.append((listen_p, "radio"))
+    # Write family — the hand takes the pen: an INWARD, reflective impulse (the motor twin of the inner
+    # voice — it SAYS its thought there, WRITES it here). Unlike the ride/radio (spare capacity going OUT
+    # to sense), writing is driven by REFLECTION on a held thought, so it competes on curiosity, not spare —
+    # a distinct niche, not a strict shadow of the ride. Needs the alphabet learned (else no glyph forms)
+    # AND a thought on its mind (`_focus_word`). Gated on solitude + quiet senses. The intention IS the act.
+    have_write = any(g.extras.get("self_goal_kind") == "write" for g in active)
+    _vs = getattr(rt, "_video_stream", None)
+    _can_write = _vs is not None and bool(getattr(_vs, "_letter_forms", None))
+    write_p = weights["growth"] * drives["curiosity"]
+    if (_can_write and not have_write and write_p >= _ACT_PRESSURE and not rt._user_present()):
+        _senses_quiet = (now - float(getattr(rt, "_last_stream_wall", 0.0))) > 10.0
+        if _senses_quiet and _focus_word(rt):
+            candidates.append((write_p, "write"))
     if not candidates:
         return None
     candidates.sort(key=lambda c: -c[0])
@@ -393,6 +423,28 @@ def maybe_set_own_goal(rt: Any) -> int | None:
         meta = {
             "self_goal_kind": "radio",
             "listen_duration_s": _RADIO_SESSION_S,
+            "drive_pressure": round(pressure, 3),
+        }
+    elif fam == "write":
+        # Jot the thought HERE — the hand writes it or the goal isn't set (intention = act, like the ride).
+        word = _focus_word(rt)
+        if not word:
+            return None
+        try:
+            from process.hand import hand_write
+            if hand_write(rt, word, trigger="self_goal") is None:
+                return None
+        except Exception:
+            return None
+        text = f"Захотелось записать, что на уме: {word}"
+        gid = add_goal(
+            rt.graph, text, kind="oneshot", origin=ORIGIN_SUBSTRATE,
+            deadline_ts=now + _RIDE_DEADLINE_SEC,
+            completion_delta={"valence": 0.4, "agency": 0.5},
+        )
+        meta = {
+            "self_goal_kind": "write",
+            "wrote": word,
             "drive_pressure": round(pressure, 3),
         }
     else:  # arc
