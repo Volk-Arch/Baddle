@@ -176,9 +176,18 @@ def _tail_pressure(value: float, samples, anchor: float, prior_span: float,
     `below=False` → pressure when value is HIGH (spare capacity = energy above
     your norm). Hot (≥ `_DRIVE_MIN_SAMPLES`): how many σ past the substrate's own
     mean, saturating at `_DRIVE_FULL_SIGMA` σ — self-calibrated, no fixed scale.
-    Cold start: a newborn prior over `prior_span` from `anchor`. Either way the
-    scale is principled — learned σ when known, an explicit prior before that.
-    """
+    Cold start: a newborn prior over `prior_span` from `anchor`.
+
+    ⊙ EXCEPT for the ABOVE-tail, which on a cold start is ZERO — not the prior.
+    A SURPLUS is by definition relative: «energy above MY norm». A substrate with no history HAS no
+    norm, so it cannot have a surplus — it was simply born full. Reading a full tank as «above my
+    norm» gave a newborn maximum spare capacity on its very first tick, and it went straight for a
+    drive (Igor observed exactly this on a clean start, 2026-07-14: «он на чистом запуске сразу рвётся
+    гонять»). A DEFICIT can still be judged absolutely — an empty tank is bad however young you are —
+    which is why only this side changes.
+
+    Same class of error as the ones this session already found in hearing: with no distribution to
+    speak against, «I don't know» must not be reported as an extreme."""
     sign = 1.0 if below else -1.0
     if samples and len(samples) >= _DRIVE_MIN_SAMPLES:
         mean = sum(samples) / len(samples)
@@ -186,6 +195,8 @@ def _tail_pressure(value: float, samples, anchor: float, prior_span: float,
         if std > 1e-9:
             return _clamp01(sign * (mean - value) / (_DRIVE_FULL_SIGMA * std))
         return _clamp01(sign * (mean - value) / prior_span)
+    if not below:
+        return 0.0                     # no norm yet → no surplus yet (a newborn isn't bored)
     return _clamp01(sign * (anchor - value) / prior_span)
 
 
