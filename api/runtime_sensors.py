@@ -2010,6 +2010,22 @@ class SensorsMixin:
                 "речь", total_surprise, text, verdict=verdict, ne=appraisal.get("arousal"))
         except Exception:
             pass
+        # …and READ it, word by word. The turn above is judged whole — one number for the message —
+        # but a sentence is met by a reader running ahead of it, and an odd word planted mid-sentence
+        # should jolt EXACTLY THERE, even when the message is otherwise on a familiar subject. This
+        # reads the substrate's own word-order model forward (which nothing did) and reports the
+        # stumble; the arousal is the substrate's own, so a familiar sentence costs it nothing.
+        try:
+            from process.role_topology import reading_surprise
+            stumble = reading_surprise(self, text)
+            if stumble and stumble["z"] >= 2.0:          # an outlier against its OWN reading
+                self._last_reading_stumble = stumble
+                self._emit_prediction_error(
+                    "чтение", float(stumble["surprise"]),
+                    f"не ждал «{stumble['word']}» после «{stumble['after']}»", verdict="jolt")
+                self._appraise_and_apply(float(stumble["surprise"]) * 0.5)
+        except Exception:
+            pass
 
     def _expectation_phases(self, text: str, absorb: bool = False):
         """The space the dialogue's expectation lives in — MEANING, not sound.
