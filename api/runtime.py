@@ -214,9 +214,11 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         self._last_cortical_tone: dict | None = None
         # User push = vector, not goal (autonomy-framing). A committed message is
         # a FORCE: surprise vs a running input-expectation (minimal predict-input)
-        # drives a perturb_chem shove ∝ surprise — the chemistry gets rattled by
+        # drives the appraisal shove ∝ surprise (`_appraise_and_apply` — NE/ACh/DA;
+        # `perturb_chem` is dead, it has no callers) — the chemistry gets rattled by
         # how much the input violated expectation, then resettles by its own
-        # dynamics. The expectation habituates → learns the user's «weather».
+        # dynamics. The expectation habituates → learns the user's «weather», and
+        # the substrate's OWN reply moves the thread half of it (_absorb_own_utterance).
         self._input_expectation = None      # circular-EMA of input phase sigs
         self._visual_expectation = None     # previous frame's visual phases — temporal-diff (motion = surprise)
         self._last_input_surprise: dict | None = None
@@ -1818,6 +1820,10 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             response_text = result[0]
             if isinstance(response_text, str) and response_text:
                 self.char_encoder.absorb(response_text)
+                # …and the substrate HEARS ITSELF: its own turn moves the thread's expectation, so the
+                # user's next reply is judged against a conversation the substrate actually took part in
+                # (it used to be surprised by an answer to its own question). Closes the dialogue loop.
+                self._absorb_own_utterance(response_text)
         except Exception:
             pass
         return result
@@ -1948,10 +1954,18 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         """Live LLM-budget check для converge-циклов (scout/pump) — тот же
         гейт, что run_autonomic, но опрошенный МЕЖДУ медленными вызовами
         внутри одного drive-fire (центральный гейт видит spans только
-        постфактум — tick-storm hole #2)."""
+        постфактум — tick-storm hole #2).
+
+        ALLOSTATIC: the gate judges the reserve the substrate WILL have, not the one it has now
+        (`capacity_forecast.forecast_energy` projects the drain — the same crossing search the user's
+        overload contours use, aimed at itself). A reserve that is still comfortable but falling fast
+        already defers the non-critical LLM, so the substrate eases off BEFORE it burns out instead of
+        collapsing and then resting. The floor is unchanged — only the value it is asked about."""
         try:
+            e = float(self.substrate.energy)
+            proj = float(getattr(self, "_energy_projected", e))
             return self.cognition_load.should_defer_llm(
-                self.loop.ts, energy=self.substrate.energy)
+                self.loop.ts, energy=min(e, proj))
         except Exception:
             return False
 

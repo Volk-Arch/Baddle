@@ -137,6 +137,38 @@ def forecast_capacity(
     return out
 
 
+def forecast_energy(rt: "Runtime", energy_floor: float = 0.3) -> float:
+    """The substrate's OWN reserve, projected forward — allostasis for its LLM budget.
+
+    Energy was pure post-hoc bookkeeping: spend → sag → defer once already under the floor (a
+    reactive homeostat that only ever notices exhaustion after arriving in it). The projector that
+    could see it coming existed — `_project_crossing` — but was aimed only at the USER's contours and
+    wired to a dashboard.
+
+    So aim it at ourselves. Feed it DEPLETION (1 − energy), which RISES toward its limit exactly as
+    an overload contour does, and the same crossing search answers «am I heading for empty». The
+    gate then judges the reserve it WILL have, not the one it has — the substrate eases off the
+    deliberate work BEFORE burning out, instead of collapsing and then resting. No new threshold:
+    the floor stays the one `should_defer_llm` already uses.
+
+    Returns the projected energy ∈ [0,1] (== current when there's no trend or too little history)."""
+    now_e = float(getattr(rt.substrate, "energy", 1.0))
+    hist = getattr(rt, "_energy_history", None)
+    if hist is None:
+        from collections import deque
+        hist = rt._energy_history = deque(maxlen=_HISTORY)
+    hist.append(now_e)
+    if len(hist) < _MIN_SAMPLES:
+        return now_e
+    depletion = [1.0 - e for e in hist]                     # rises as the reserve drains
+    _t, slope, _accel = _project_crossing(depletion, _HORIZON, 1.0 - float(energy_floor))
+    if slope <= 0.0:                                        # recovering / flat → nothing to foresee
+        return now_e
+    projected = max(0.0, min(1.0, now_e - slope * _HORIZON))
+    rt._energy_projected = projected
+    return projected
+
+
 def maybe_forecast_capacity(rt: "Runtime", force: bool = False):
     """Per-tick hook (self-gated to a coarse interval). Samples the smoothed
     capacity into a rolling history, then — on cooldown — emits a
@@ -148,6 +180,10 @@ def maybe_forecast_capacity(rt: "Runtime", force: bool = False):
                 return None
         except Exception:
             return None
+    try:
+        forecast_energy(rt)          # …and project the substrate's OWN reserve on the same beat
+    except Exception:
+        pass
     try:
         cap = rt._smoothed_capacity_pressure()
     except Exception:

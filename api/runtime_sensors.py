@@ -605,7 +605,6 @@ class SensorsMixin:
                 prev_thr = float(prev_motor.command[1]) if len(prev_motor.command) > 1 else 0.0
                 if crashed:
                     prev_motor.outcome_rpe = -(0.65 + 0.5 * float(crash_speed))   # faster crash → worse lesson
-                    self._emit_prediction_error("моторика", abs(prev_motor.outcome_rpe), "удар — вышло не так", verdict="jolt")
                 elif prev_thr > 0.1:
                     _vs0 = getattr(self, "_video_stream", None)
                     _zoom = float(getattr(_vs0, "_last_speed", 1.0) or 1.0)       # own speed sense, ~[0.96..1.04]
@@ -613,6 +612,21 @@ class SensorsMixin:
                     prev_motor.outcome_rpe = 0.05 + 0.15 * _pace   # moved — worth MORE the faster it moved
                 else:
                     prev_motor.outcome_rpe = -0.05         # stalled — no novelty gained
+                # PREDICTION ERROR — expected MINUS lived (the ERN analog). It used to emit |outcome_rpe|,
+                # which has no predicted term at all: a crash was called «ошибка предсказания» purely for
+                # being bad. An outcome is only surprising RELATIVE to what the policy expected here — and
+                # when nothing was expected (no lived neighborhood) there is no prediction to err against,
+                # so nothing is emitted. A crash the substrate SAW COMING is now barely a surprise; a crash
+                # out of a felt-config that always went fine is a jolt.
+                _pred = getattr(self, "_pending_motor_predicted", None)
+                if _pred is not None:
+                    _err = abs(float(_pred) - float(prev_motor.outcome_rpe))
+                    if _err > 0.05:
+                        self._emit_prediction_error(
+                            "моторика", _err,
+                            f"ждал {float(_pred):+.2f}, вышло {float(prev_motor.outcome_rpe):+.2f}",
+                            verdict="jolt" if crashed else None)
+                self._pending_motor_predicted = None
                 # STEERING is an ACT — feed felt-AGENCY the same way the verbal "respond" does (runtime.py:770),
                 # so driving is LIVED («я веду, и выходит так»): a clean move lifts «я причина», a crash drops it.
                 # Then it surfaces on its OWN in «currently feel» — the substrate SENSES it's driving, no «you are
@@ -918,6 +932,12 @@ class SensorsMixin:
                     w = float(sim) * float(e.outcome_rpe)   # good-outcome command pulls, bad pushes off
                     pull_s += w * float(e.command[0]); pull_t += w * float(e.command[1]); wsum += abs(w)
                     _nb.append((float(sim), float(e.command[0]), float(e.command[1]), float(e.outcome_rpe)))
+                # EXPECTED OUTCOME of acting from here — the sim-weighted mean of what these very
+                # felt-configs led to. This is the substrate's PREDICTION, and it stands BEFORE the act.
+                # Without it a «motor prediction error» is just |outcome| (which is exactly what it used
+                # to emit — a post-hoc fiction with no predicted term in the formula).
+                self._motor_expected_rpe = (
+                    float(sum(n[0] * n[3] for n in _nb) / sum(n[0] for n in _nb)) if _nb else None)
                 # COUNTERFACTUAL GRADIENT — the weighted mean only INTERPOLATES the tried (probe: «policy
                 # вспоминает только пробованное»); the same neighborhood also carries the TREND of outcome
                 # over command — «чем медленнее входил, тем лучше выходило» — so step the pull PAST the
@@ -1034,6 +1054,9 @@ class SensorsMixin:
                 _novel = (not _nb) or _nb[0][0] < _MOTOR_WRITE_JND
                 self._pending_motor_entry = self._record_action(
                     "drive", command=[steer, throttle], signature=probe, store=_novel)
+                # hold the expectation ALONGSIDE the act, so next tick's outcome can be judged against
+                # what was actually predicted — the ERN analog (expected vs lived), not |outcome|
+                self._pending_motor_predicted = getattr(self, "_motor_expected_rpe", None)
             except Exception:
                 pass
             try:
@@ -1932,6 +1955,38 @@ class SensorsMixin:
                 "речь", total_surprise, text, verdict=verdict, ne=appraisal.get("arousal"))
         except Exception:
             pass
+
+    def _absorb_own_utterance(self, text: str) -> None:
+        """I HEAR MYSELF: my own reply moves the expectation of what comes next.
+
+        The thread's expectation used to be built from the USER's turns alone — so when the substrate
+        itself changed the subject and the user simply followed, the reply came back as a «surprise»
+        against a thread the substrate had already left. The dialogue loop was open at exactly the
+        point where an agent's own act should re-enter its model of the world.
+
+        Only the fast CONTEXT expectation («what this conversation is about now») absorbs my voice —
+        both of us author the thread. The slow `_input_expectation` stays the model of the USER's
+        weather; feeding my own words into it would let it drift into self-echo, predicting myself
+        instead of them."""
+        import numpy as _np
+        text = (text or "").strip()
+        if not text:
+            return
+        try:
+            phases = _np.asarray(
+                self._cortical_text_adapter.encode(text), dtype=float) % (2 * _np.pi)
+        except Exception:
+            return
+        if phases.size == 0:
+            return
+        cx = self._context_expectation
+        if cx is None or getattr(cx, "shape", None) != phases.shape:
+            self._context_expectation = phases.copy()
+            return
+        ca = self._context_expectation_alpha
+        cc = ca * _np.cos(cx) + (1 - ca) * _np.cos(phases)
+        cs = ca * _np.sin(cx) + (1 - ca) * _np.sin(phases)
+        self._context_expectation = _np.arctan2(cs, cc) % (2 * _np.pi)
 
     def _appraise_and_apply(
         self, surprise: float, novelty: float = 0.0,

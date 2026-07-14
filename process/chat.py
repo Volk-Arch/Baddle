@@ -645,7 +645,7 @@ def execute(
     if _hand is not None:
         from process.hand import hand_write, hand_draw, hand_draw_form
         verb, arg = _hand
-        learn_hand_phrasing(rt, text, verb)                  # grow the intent's exemplars from experience
+        res = None                                           # did the hand actually ACT? (learn only then)
         vs = getattr(rt, "_video_stream", None)
         if verb == "redraw":
             res = hand_draw(rt, trigger="chat")
@@ -672,6 +672,11 @@ def execute(
                     response_text += f" Читаю свою руку назад: «{rb}»."
             else:
                 response_text = f"«{arg}» написать не вышло — таких букв я ещё не знаю."
+        # The intent is confirmed by its CONSEQUENCE, not by its own echo: an exemplar is kept only when
+        # the hand actually acted. Learning it before the attempt (as this did) let a misfire entrench
+        # itself — a classifier that can only dig in. Now a failed act teaches nothing.
+        if res:
+            learn_hand_phrasing(rt, text, verb)
         try:
             user_nid = rt.text_encoder.to_graph_node(
                 rt.graph, text, node_type="user_message", topic="hand_command", confidence=1.0)
@@ -842,15 +847,16 @@ def execute(
     except Exception:
         pass  # fall through к normal chat if intent routing fails
 
-    # ──── Substrate self-recall (pre-cognition) — decides what to say ──────
-    # The substrate walks its own text-bound phase space FIRST and forms an
-    # answer from memory BEFORE deciding whether to consult System 2 (the LLM).
-    # If this recall is outlier-strong FOR the substrate (substrate-relative
-    # confidence, _recall_is_confident — no magic floor) it answers from itself
-    # and skips the LLM: «substrate decides what to say», a Libet-style content
-    # commitment formed before the verbal layer. Otherwise it escalates to the
-    # LLM. Recall runs BEFORE ingesting this turn → genuine past, not an echo of
-    # the just-said message. The explicit wave_only flag forces the wave answer.
+    # ──── Substrate self-recall (pre-cognition) — decides what to SAY ──────
+    # The substrate walks its own text-bound phase space FIRST and forms the CONTENT from memory
+    # before the verbal layer speaks: «substrate decides what to say», a Libet-style commitment
+    # formed before the words. Recall runs BEFORE ingesting this turn → genuine past, not an echo
+    # of the just-said message.
+    # HONEST BOUNDARY (audit 2026-07-14): this shapes WHAT is said, it does NOT gate WHETHER the LLM
+    # speaks. There is no `_recall_is_confident` — that function never existed, the comment claiming
+    # it did was aspiration. In the AUTO path the LLM always verbalises (core/wave_bridge: «сигнал
+    # есть; авто-гейтинг по нему — нет»); only the explicit wave_only flag answers from the wave
+    # alone. An automatic S1-confidence gate is an OPEN roadmap item, not current behaviour.
     try:
         _self_chain = wave_walk(rt, text, n_steps=3)
     except Exception:

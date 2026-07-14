@@ -30,6 +30,32 @@ def _emit(rt: Any, d: dict, act: str, label: str, trigger: str, read_back: str) 
         pass
 
 
+def _close_write_loop(rt: Any, intended: str, read_back: str) -> float:
+    """Writing is a FORWARD MODEL: to write X is to predict that the eye will SEE X. So the ink read
+    back is not a UI decoration — it is the sensory consequence of my own act, and its mismatch with
+    what I meant is an honest sensorimotor prediction error (predicted − observed), not |outcome|.
+
+    Closes the hand's loop the same way «drive» closes the wheel's: log the act, stamp its lived
+    outcome, feed felt-AGENCY («я причина — вышло, как задумал»). Returns the match ∈ [0,1]. All of
+    it best-effort — the hand must never break the caller."""
+    from difflib import SequenceMatcher
+    match = SequenceMatcher(None, intended.lower(), (read_back or "").lower()).ratio()
+    try:
+        # the error IS the surprise — a hand that wrote what it meant is unsurprising; a scrawl jolts
+        rt._emit_prediction_error(
+            "рука", 1.0 - match, f"написал «{intended}», прочитал «{read_back or '—'}»")
+    except Exception:
+        pass
+    try:
+        entry = rt._record_action("write", subject=intended)
+        if entry is not None:
+            entry.outcome_rpe = float(match - 0.5)     # read back what I meant → good; a scrawl → bad
+        rt.loop._pending_felt_agency = float(match - 0.5)
+    except Exception:
+        pass
+    return float(match)
+
+
 def hand_write(rt: Any, text: str, trigger: str = "chat") -> Optional[dict]:
     """Write `text` by hand from the imprinted glyph forms. Emits a 'drawing' event so the client renders
     it. Returns a short summary, or None if the alphabet isn't learned / nothing could be written."""
@@ -45,8 +71,10 @@ def hand_write(rt: Any, text: str, trigger: str = "chat") -> Optional[dict]:
         read_back = vs.read_drawing().strip()
     except Exception:
         pass
+    match = _close_write_loop(rt, text, read_back)     # eye → own ink → back into the substrate
     _emit(rt, d, act="write", label=text, trigger=trigger, read_back=read_back)
-    return {"act": "write", "text": text, "strokes": d.get("strokes"), "read_back": read_back}
+    return {"act": "write", "text": text, "strokes": d.get("strokes"),
+            "read_back": read_back, "match": round(match, 3)}
 
 
 def hand_draw(rt: Any, trigger: str = "chat") -> Optional[dict]:
