@@ -310,13 +310,27 @@ class SensorsMixin:
             from core.phase_memory import phase_proximity
             from core.projections import q_factor
             from core.appraisal import precision_weighted_surprise
-            prox = float(phase_proximity(phases, prev))
+            # TWO predictors, as the ear and the dialogue have — because with only one, precision has
+            # nothing to weigh. This used to pass the SAME proximity in both slots
+            # (`precision_weighted_surprise(prox, prox, focus)`), and the algebra collapses:
+            # f·p + (1−f)·p = p. The Q-factor was computed, handed in, and could not possibly matter —
+            # «precision-weighted» was decoration on a plain frame-difference.
+            #   · fast   — the previous frame: the scene I am IN (sharp, local).
+            #   · slow   — the visual «weather»: what the world has generally looked like (broad).
+            # A focused substrate trusts the sharp local predictor, so a cut in the scene rattles it; a
+            # diffuse one falls back on the weather and is hard to startle. Same shape as the dialogue's
+            # thread-vs-weather blend, and now precision actually decides between them.
+            prox_fast = float(phase_proximity(phases, prev))
+            weather = getattr(self, "_visual_weather", None)
+            prox_slow = (float(phase_proximity(phases, weather))
+                         if weather is not None
+                         and getattr(weather, "shape", None) == phases.shape else prox_fast)
             try:
                 focus = float(q_factor(self.substrate.posteriors,
                                        body_phases=self.loop.state.body))
             except Exception:
                 focus = 0.0
-            surprise = precision_weighted_surprise(prox, prox, focus)
+            surprise = precision_weighted_surprise(prox_slow, prox_fast, focus)
             try:
                 if appraise:                         # saccadic suppression: a fixation JUMP within a
                     self._appraise_and_apply(surprise)   # saccade scan is the EYE moving, not the WORLD —
@@ -416,6 +430,18 @@ class SensorsMixin:
         # time-causality clean of gaze order (otherwise a cut never surprises — the saccades already
         # «saw» both concepts in one frame).
         self._visual_expectation = phases.copy()
+        # …and the slow «weather» habituates behind it — a circular EMA of everything the eye has seen,
+        # so «what the world usually looks like» is LEARNED rather than assumed. Same habituation the
+        # dialogue's weather uses; a familiar room stops being news.
+        import numpy as _np_w
+        _w = getattr(self, "_visual_weather", None)
+        if _w is None or getattr(_w, "shape", None) != phases.shape:
+            self._visual_weather = phases.copy()
+        else:
+            _a = self._visual_weather_alpha
+            _c = _a * _np_w.cos(_w) + (1.0 - _a) * _np_w.cos(phases)
+            _s = _a * _np_w.sin(_w) + (1.0 - _a) * _np_w.sin(phases)
+            self._visual_weather = _np_w.arctan2(_s, _c) % (2 * _np_w.pi)
         s0, s1 = self.CORTICAL_VISUAL_SLOTS
         return {"seen": True, "surprise": round(float(surprise), 3),
                 "evoked_valence": round(evoked_v, 3),
@@ -2002,6 +2028,39 @@ class SensorsMixin:
                 self._form_typ_mean = _fa * self._form_typ_mean + (1.0 - _fa) * _typ
                 self._form_typ_m2 = _fa * self._form_typ_m2 + (1.0 - _fa) * _typ * _typ
             self._form_typ_n += 1
+        except Exception:
+            pass
+        # ⊙ CAUSAL prediction error — the honest signal that has been sitting unused. `belief_core.
+        # surprise` walks the substrate's LEARNED cause→effect edges forward from the previous thought
+        # and compares where they LED to where the input actually landed: 0 = the transition followed a
+        # learned edge, 1 = a causal violation. It is a different question from the surprise above —
+        # that one asks «is this the subject I expected», this asks «does this FOLLOW from what came
+        # before» — and the most honest prediction error in the codebase had ZERO callers, while its
+        # only live consumer threw the gradient away and kept a boolean («could I complete it or not»).
+        # Substrate-relative, judged against its own causal-violation history, and folded into the same
+        # appraisal (a jarring non-sequitur is arousing — the N400, not the P3a).
+        causal_pe = 0.0
+        try:
+            bc = self.substrate.belief_core
+            if getattr(bc, "n_nodes", 0) >= 2:
+                cur_emb = _np.asarray(self.text_encoder.encode(text), dtype=float)
+                prev_emb = getattr(self, "_last_causal_emb", None)
+                if prev_emb is not None and prev_emb.shape == cur_emb.shape:
+                    causal_pe = float(bc.surprise_embed(prev_emb, cur_emb))
+                    cn = int(getattr(self, "_causal_pe_n", 0))
+                    cm = float(getattr(self, "_causal_pe_mean", 0.0))
+                    cm2 = float(getattr(self, "_causal_pe_m2", 0.0))
+                    csd = max(1e-6, max(0.0, cm2 - cm ** 2) ** 0.5)
+                    cz = (causal_pe - cm) / csd if cn >= 8 else 0.0
+                    self._causal_pe_n = cn + 1
+                    self._causal_pe_mean = cm + (causal_pe - cm) / (cn + 1)
+                    self._causal_pe_m2 = cm2 + (causal_pe ** 2 - cm2) / (cn + 1)
+                    if cz >= 2.0:                 # an outlier against its OWN causal history
+                        self._emit_prediction_error(
+                            "причинность", causal_pe,
+                            "это не следует из того, что было", verdict="jolt")
+                        total_surprise = min(1.0, total_surprise + causal_pe * 0.5)
+                self._last_causal_emb = cur_emb
         except Exception:
             pass
         appraisal: dict = {}

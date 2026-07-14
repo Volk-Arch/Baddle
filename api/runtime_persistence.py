@@ -65,6 +65,10 @@ class PersistenceMixin:
             # so a node's role keeps maturing across sessions. Only out-edges persist; the
             # in-edge mirror is rebuilt as the transpose on load (one source of truth).
             "word_cooc": getattr(self, "_word_cooc", {}),
+            # …and the ADJACENCY model beside it — what word FOLLOWS what. Different question, different
+            # store: co-occ answers «who are a word's neighbours» (its topological role), this answers
+            # «what comes next» (reading forward). Without it the reader starts every life illiterate.
+            "word_next": getattr(self, "_word_next", {}),
             # Identity profiles — the known people (hand ⊕ voice) survive a restart so
             # recognition isn't relearned from scratch each boot. Centroids → plain
             # lists; both modalities optional (a voice-only person has no text «sig»).
@@ -217,7 +221,7 @@ class PersistenceMixin:
         # Directed word co-occ — rebuild the role carrier + its in-edge mirror. Old
         # bundles without the key → empty store (forward-compatible, like above).
         from process.role_topology import load_cooc
-        load_cooc(self, data.get("word_cooc", {}))
+        load_cooc(self, data.get("word_cooc", {}), data.get("word_next", {}))
         # Identity profiles — known «hands» (forward-compatible: old bundles → empty,
         # recognition re-learns from use). Centroids back to arrays.
         import numpy as _np_id

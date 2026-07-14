@@ -53,8 +53,20 @@ def accumulate_cooc(rt, sentences) -> None:
         inc = rt._word_cooc_in = {}
     rt.__dict__.pop("_node_role_cache", None)      # co-occ changes → roles change → drop both caches
     rt.__dict__.pop("_ego_cache", None)
+    # …and the ADJACENCY model, which is a different thing entirely. `co[a][b]` above means «a occurred
+    # somewhere BEFORE b in this sentence» — at any distance — which is exactly what the topological role
+    # needs (a neighbourhood, not an order). It is NOT «b follows a», and reading a sentence forward
+    # needs precisely that: what comes NEXT. Building the stumble on the co-occurrence map let a word
+    # five places away count as a prediction; `nxt[a][b]` counts only true neighbours.
+    nxt = getattr(rt, "_word_next", None)
+    if nxt is None:
+        nxt = rt._word_next = {}
     for s in sentences:
         toks = _tokens(s)                          # order PRESERVED (list, not set) — direction needs it
+        for i in range(len(toks) - 1):             # immediate successors — the reading model
+            a, b = toks[i], toks[i + 1]
+            if a != b:
+                nxt.setdefault(a, {})[b] = nxt.setdefault(a, {}).get(b, 0.0) + 1.0
         seen = set()
         for i in range(len(toks)):
             for j in range(i + 1, len(toks)):
@@ -66,7 +78,7 @@ def accumulate_cooc(rt, sentences) -> None:
                 inc.setdefault(b, {})[a] = inc.setdefault(b, {}).get(a, 0.0) + 1.0
 
 
-def reading_surprise(rt, text: str, window: int = 4) -> "dict | None":
+def reading_surprise(rt, text: str, window: int = 2) -> "dict | None":
     """Read a sentence WORD BY WORD, predicting each next word — and stumble where prediction breaks.
 
     Until now a message was judged whole: one surprise number for the entire turn, computed once it had
@@ -76,9 +88,12 @@ def reading_surprise(rt, text: str, window: int = 4) -> "dict | None":
     — чтобы удивлялся на вставленные в текст неожиданные слова.» Not while it is being TYPED — reading
     what was written, which is a different thing and the right one.)
 
-    The model already exists and nobody read it forward: `_word_cooc[a][b]` is how often a preceded b,
-    grown from every sentence the substrate ever ingested and persisted across lives. So: from the words
-    already read, ask what should come next — then compare it to what actually did.
+    Reads the ADJACENCY model (`_word_next[a][b]` — how often b came IMMEDIATELY after a), grown from
+    every sentence the substrate ever ingested and persisted across lives. It used to read `_word_cooc`,
+    which counts «a occurred somewhere before b» at ANY distance — so a word five places away scored as
+    a prediction, and «предсказание следующего слова» was a claim the model could not support. The
+    co-occurrence map keeps its own (correct) job: the topological ROLE, which wants a neighbourhood,
+    not an order. The last two words are the context; a longer one is not a next-word model.
 
     A word's surprise is RELATIVE to what was expected instead (`1 − got/best`): 0 when it is precisely
     what the context led to, 1 when nothing led there at all. Words the substrate has never met are
@@ -87,8 +102,9 @@ def reading_surprise(rt, text: str, window: int = 4) -> "dict | None":
 
     Returns the worst stumble — {word, after, surprise, z} — or None (nothing read, or nothing known)."""
     toks = _tokens(text)
+    nxt = getattr(rt, "_word_next", None) or {}
     co = getattr(rt, "_word_cooc", None) or {}
-    if len(toks) < 2 or not co:
+    if len(toks) < 2 or not nxt:
         return None
     worst = None
     for i in range(1, len(toks)):
@@ -96,8 +112,8 @@ def reading_surprise(rt, text: str, window: int = 4) -> "dict | None":
         if w not in co and w not in (getattr(rt, "_word_cooc_in", None) or {}):
             continue                                   # never met it — that is novelty, not violation
         expect: dict = {}
-        for c in toks[max(0, i - window):i]:           # what I have read so far
-            for b, n in (co.get(c) or {}).items():
+        for c in toks[max(0, i - window):i]:           # the word(s) just read — what follows THEM
+            for b, n in (nxt.get(c) or {}).items():
                 expect[b] = expect.get(b, 0.0) + float(n)
         if not expect:
             continue
@@ -126,12 +142,17 @@ def reading_surprise(rt, text: str, window: int = 4) -> "dict | None":
     return worst
 
 
-def load_cooc(rt, co: dict) -> None:
+def load_cooc(rt, co: dict, nxt: "dict | None" = None) -> None:
     """Restore the directed co-occ store from a bundle and rebuild the in-edge mirror
     as its transpose. Only `_word_cooc` (out-edges, `co[a][b]` = a-before-b count) is
     persisted — `_word_cooc_in` is DERIVED, never written to disk, so there's one
     source of truth and the mirror can't drift from it (this is why the bundle holds
-    half the data). A reset / missing-key load passes `{}` → an empty store."""
+    half the data). A reset / missing-key load passes `{}` → an empty store.
+
+    `nxt` = the ADJACENCY model (`_word_next`), a separate store with a separate job: what word
+    actually FOLLOWS what. Reading forward needs it, and it must survive a restart like everything
+    else the substrate learns — otherwise the reader is illiterate every boot."""
+    rt._word_next = {a: dict(nbrs) for a, nbrs in (nxt or {}).items()}
     rt._word_cooc = {a: dict(nbrs) for a, nbrs in (co or {}).items()}
     inc: dict = {}
     for a, nbrs in rt._word_cooc.items():

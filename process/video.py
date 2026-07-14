@@ -1383,7 +1383,14 @@ class VideoStream:
                 try:
                     looming = _looming(prev_any, arr) / rel     # expansion accrues with the interval → per-tick RATE,
                     if looming >= self.looming_threshold:       # so the startle threshold means the same speed of
-                        self.rt._appraise_and_apply(0.7)        # approach at any cadence (looming startle, угроза)
+                        # An innate reflex, honestly — NOT a prediction error, and it never claimed to be
+                        # (a thing flying at you startles you before you can name it, let alone expect it).
+                        # But its size is not a constant: `looming` IS the rate of approach, computed right
+                        # here and then thrown away for a flat 0.7. A thing drifting toward you and a thing
+                        # hurled at you are not the same startle. Scaled by its own rate, relative to the
+                        # threshold at which the reflex fires at all — no new number.
+                        self.rt._appraise_and_apply(
+                            min(1.0, 0.5 * looming / max(1e-6, self.looming_threshold)))
                 except Exception:
                     pass
                 if depth_law is None:                           # bare mono frame = a real webcam, not a
@@ -1622,7 +1629,13 @@ class VideoStream:
             gaze = getattr(self, "_gaze", None) if parvo else None
             object_id, object_new = self._track_object(arr, gaze=gaze)
             if object_new and object_id is not None and object_id > 0:   # a new object (not the first seen)
-                self.rt._appraise_and_apply(0.4)        # something new entered the scene → orienting NE jolt
+                # A newcomer is NOVELTY, not a violated prediction — nothing had been predicted about it,
+                # so nothing was broken. The startle it deserves ALREADY arrives through the frame-
+                # difference surprise (a new thing changes the picture); a flat 0.4 on top of that
+                # double-counted it, and dressed a constant up as an error. What the frame-difference
+                # does NOT carry is that this thing is UNFAMILIAR — and that is the DA / Wundt channel,
+                # where a newcomer belongs (interest, not alarm).
+                self.rt._appraise_and_apply(0.0, novelty=1.0)
         except Exception:
             pass
         # THE EXPECTATION STANDS BEFORE THE DATA. `next_after` reads the PREVIOUS tick's awareness, so it

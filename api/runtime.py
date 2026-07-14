@@ -220,7 +220,9 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         # dynamics. The expectation habituates → learns the user's «weather», and
         # the substrate's OWN reply moves the thread half of it (_absorb_own_utterance).
         self._input_expectation = None      # circular-EMA of input phase sigs
-        self._visual_expectation = None     # previous frame's visual phases — temporal-diff (motion = surprise)
+        self._visual_expectation = None     # FAST: previous frame's phases — the scene I'm in
+        self._visual_weather = None         # SLOW: circular-EMA of all seen frames — «how the world looks»
+        self._visual_weather_alpha = 0.95   # habituation rate (slow, like the dialogue's weather)
         self._last_input_surprise: dict | None = None
         self._input_surprise_coupling: float = 0.08  # (legacy v1 anneal scale)
         self._input_expectation_alpha: float = 0.9   # habituation rate (slow «weather»)
@@ -698,7 +700,7 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         comparing against a response from minutes ago skews 5HT/NE)."""
         import numpy as _np
         import time as _t
-        from core.phase_memory import circular_similarity
+        from core.phase_memory import phase_proximity
         if self._last_response_phases is None:
             return None
         # F5 — age gate. After `_dialog_rpe_max_age_s` seconds without a
@@ -720,7 +722,16 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             return None
         if cur.shape != self._last_response_phases.shape:
             return None
-        return float(circular_similarity(cur, self._last_response_phases))
+        # ⊙ CLOSENESS, not shift-invariant similarity. This used to call `circular_similarity`, whose
+        # whole point is that a CONSTANT phase offset doesn't matter (|⟨e^{iΔ}⟩| — two distant moments
+        # match if their difference vector is uniform). That is the right tool for «are these the same
+        # SHAPE of thought», and the wrong one for «did they stay on what I just said» — a reply about
+        # something else entirely can sit at a uniform offset and score as a perfect match. The input
+        # channel next door already rejects it for exactly this reason («NOT circular_similarity, which
+        # is shift-invariant»), and the two cannot both be right about the same question.
+        # `phase_proximity` = mean cos Δ ∈ [−1,1]; rescaled to [0,1] so the 0.5 neutral anchor the
+        # feedback is calibrated around still means «neither confirmed nor contradicted».
+        return float((phase_proximity(cur, self._last_response_phases) + 1.0) / 2.0)
 
     def _apply_dialog_feedback(self, rpe: "float | None") -> None:
         """Push dialog RPE через three channels:

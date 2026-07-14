@@ -223,13 +223,17 @@ class LearnedHearing:
     _MATURE_EXPOSURES = 3
 
     def hear(self, wav, teacher=None) -> dict:
-        """One heard utterance → a word. The substrate tries FIRST; the teacher is called only when
-        its own recognition comes up empty OR still rests on a green attractor — so the vosk share
-        falls as the vocabulary matures, and only then.
+        """ONE word, spoken alone — the dictation path, and NOT a duplicate of `listen`.
 
-        `teacher(wav) -> str` defaults to vosk (process.listen_words). A teacher's word is LEARNED
-        (sound ↔ label) and the transition from the previous word is planted, so the sequence model
-        that primes the next recognition grows out of ordinary listening."""
+        The two are different modes of hearing speech, and the difference is the whole point: a word
+        offered on its own is taken WHOLE (this), while running speech must first be cut at its
+        silences (`listen`). Collapsing this into a shim over `listen` looked like removing a
+        duplicate and was a real regression: the segmenter trims a lone word's edges, so it no longer
+        matches the prototype learned from the whole utterance — recognition fell 23/24 → 15/24 and it
+        began confabulating («самолёт» heard as «хлеб»). Learning and hearing must see the same thing.
+
+        Not called in production (`listen` owns the microphone) — it is how the substrate is TAUGHT a
+        word directly, and how the learning probes speak to it."""
         word, score = self.recognise(wav)
         if word is not None and self._concepts._n.get(word, 0) < self._MATURE_EXPOSURES:
             word = None                       # heard it, but not yet often enough to trust myself
