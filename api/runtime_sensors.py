@@ -1221,6 +1221,15 @@ class SensorsMixin:
         except Exception:
             pass
 
+    @property
+    def hearing(self):
+        """The substrate's learned hearing — words by its own resonance, vosk as a teacher that
+        atrophies (process/hearing). Lazy: a runtime that never listens never builds it."""
+        if self._hearing is None:
+            from process.hearing import LearnedHearing
+            self._hearing = LearnedHearing(self)
+        return self._hearing
+
     def _hear_voice(self, wf) -> None:
         """Speaker identity from a heard VOICE — «whose voice is this?», the heard twin
         of the typing-hand channel (core/voice_identity). Voice rides the SAME identity

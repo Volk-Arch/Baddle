@@ -270,22 +270,25 @@ def api_voice_say():
 def api_voice_listen():
     """Spoken turn → words → grounded reply (the voice half of «learned hearing»).
 
-    The substrate already hears the VOICE (timbre → identity, resonance); vosk the
-    WORD-teacher (process/listen_words) decodes the words it can't yet decode itself.
+    The substrate hears the VOICE (timbre → identity) and now the WORDS: `rt.hearing`
+    settles each segment of the turn onto its own word attractors, and vosk — the
+    teacher (process/listen_words) — is called only for what it cannot yet hear itself.
+    As the vocabulary matures the teacher falls silent; `maturity` reports that share,
+    so «вес смещается к S1» is a measurement, not a claim.
+
     The honest boundary (planning/learned-hearing.md): the transcript enters the SAME
     grounded path typed text takes (`rt.chat` — anchored, felt, wave/RAG-grounded) —
-    «voice = keyboard», baddle answers as ITSELF, not a raw LLM Q&A. The same audio
-    also feeds the speaker-identity channel (`_hear_voice`), so the reply knows whose
-    voice it heard.
+    «voice = keyboard», baddle answers as ITSELF, not a raw LLM Q&A.
 
     Body: {"waveform": [float…], "sr": int}  (mic/sim audio) — or {"text": "…"} to
-    bypass STT (testing). Returns {heard, reply, voice_identity}. Heard a voice but no
-    words → honest «звук без слов» (the timbre/resonance path still ran)."""
+    bypass hearing entirely (testing). Returns {heard, reply, voice_identity, hearing}.
+    Heard a voice but no words → honest «звук без слов» (the timbre path still ran)."""
     import numpy as _np
     data = request.get_json(silent=True) or {}
     rt = get_runtime()
     heard = (data.get("text") or "").strip()
     voice_identity = None
+    hearing_info = None
     wf = data.get("waveform")
     if wf:
         try:
@@ -294,14 +297,17 @@ def api_voice_listen():
             rt._hear_voice(x)                      # whose voice (gated to voiced)
             voice_identity = rt._last_voice_identity
             if not heard:
-                from process import listen_words
-                heard = listen_words.transcribe(x, sr)
+                res = rt.hearing.listen(x, sr)     # ITS OWN ears first; the teacher only for the rest
+                heard = res.get("text") or ""
+                hearing_info = {"source": res.get("source"),
+                                "maturity": res.get("maturity")}
         except Exception:
             pass
     if not heard:
         # Heard a voice but not the words — honest (the timbre/resonance path still ran).
         return jsonify({"ok": True, "heard": "", "reply": None,
-                        "voice_identity": voice_identity, "note": "звук без слов"})
+                        "voice_identity": voice_identity, "hearing": hearing_info,
+                        "note": "звук без слов"})
     # Grounded reply — the SAME path typed text takes (voice = keyboard). prefer_chat:
     # «just talk», never surprise-run a think cycle on a spoken turn.
     try:
@@ -314,6 +320,7 @@ def api_voice_listen():
         pass
     return jsonify({"ok": True, "heard": heard, "reply": response,
                     "response_id": response_id, "voice_identity": voice_identity,
+                    "hearing": hearing_info,          # who heard it — the substrate or its teacher
                     "wave_resonance": resonance})
 
 

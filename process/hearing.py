@@ -97,10 +97,16 @@ class LearnedHearing:
         n_ch = self._adapter.n_channels
         if x.size < COCHLEAR_FRAMES * 2:
             return np.zeros(COCHLEAR_FRAMES * n_ch)
+        # A frame of a short word can be briefer than the cochlea's own impulse response; pad it so
+        # the gammatone convolution still has something to run on (a hair cell doesn't fail on a
+        # short sound — it just rings less).
+        min_frame = int(0.04 * getattr(self._adapter, "sr", 22050)) + 2
         bounds = np.linspace(0, x.size, COCHLEAR_FRAMES + 1, dtype=int)
         frames = []
         for i in range(COCHLEAR_FRAMES):
             seg = x[bounds[i]:bounds[i + 1]]
+            if seg.size < min_frame:
+                seg = np.pad(seg, (0, min_frame - seg.size))
             env = np.abs(np.asarray(self._adapter.encode_complex(seg), dtype=complex))
             frames.append(np.log1p(env * 1000.0))     # cochlear log compression, as `encode` does
         return np.concatenate(frames)
@@ -178,7 +184,11 @@ class LearnedHearing:
         # sound like a word I actually know? Answered against the PROTOTYPE, and against the substrate's
         # own experience of familiar speech (mean − 2σ over teacher-vouched hearings) — no fixed floor.
         # Below it → «не знаю», and the teacher is asked. This is what keeps hearing from confabulating.
-        if self._match_n >= 8:
+        #
+        # The guard arms as soon as there is a spread to speak against (4 samples). It used to wait for
+        # 8, and in the gap between «vocabulary grounded» and «guard armed» the substrate confidently
+        # heard a phrase of words it had never met — the confabulation this whole bar exists to stop.
+        if self._match_n >= 4:
             proto = self._concepts._proto.get(words[best])
             if proto is not None:
                 sd_m = (self._match_m2 / self._match_n) ** 0.5
@@ -241,6 +251,98 @@ class LearnedHearing:
             self._concepts.learn_transition(self._last_word, word)   # what follows what — the prior grows
         self._last_word = word
         return {"word": word, "source": source, "score": round(float(score), 3)}
+
+    # ── listening to a real utterance (a PHRASE, not a single word) ──────────────────
+    # A spoken turn is a stream; the substrate hears WORDS. Splitting the stream is the ear's half of
+    # the problem reading has with proportional text — and it is honest to say where it ends: words
+    # spoken with no gap between them stay one segment, and the teacher keeps carrying those.
+    _SIL_MS = 60           # a gap shorter than this is inside a word, not between two
+    _MIN_WORD_MS = 90      # anything briefer is a click, not a word
+
+    def _segments(self, wav, sr: int) -> list:
+        """Cut an utterance at its silences. The bar is the sound's OWN quiet — a fraction of its
+        median energy — not a fixed dB floor, so a whisper and a shout segment alike."""
+        x = np.asarray(wav, dtype=float).reshape(-1)
+        win = max(1, int(sr * 0.01))                            # 10 ms frames
+        n = x.size // win
+        if n < 3:
+            return [x] if x.size else []
+        e = np.array([float(np.sqrt((x[i * win:(i + 1) * win] ** 2).mean() + 1e-12))
+                      for i in range(n)])
+        bar = 0.25 * float(np.median(e[e > 0])) if np.any(e > 0) else 0.0
+        loud = e > bar
+        segs, run = [], None
+        gap = 0
+        min_gap = max(1, int(self._SIL_MS / 10))
+        for i, is_loud in enumerate(loud):
+            if is_loud:
+                if run is None:
+                    run = i
+                gap = 0
+            elif run is not None:
+                gap += 1
+                if gap >= min_gap:
+                    if (i - gap - run) * 10 >= self._MIN_WORD_MS:
+                        segs.append(x[run * win:(i - gap) * win])
+                    run, gap = None, 0
+        if run is not None and (n - run) * 10 >= self._MIN_WORD_MS:
+            segs.append(x[run * win:])
+        return segs or ([x] if x.size else [])
+
+    def listen(self, wav, sr: int = 22050, teacher=None) -> dict:
+        """A whole spoken turn → text, hearing as much of it as it can ITSELF.
+
+        Each segment is settled first. If the substrate recognises them all, the teacher is never
+        called — that is the entire point, and it is what makes the atrophy curve real rather than
+        decorative. Otherwise the teacher transcribes the turn, and its words are bound to the
+        segments — but ONLY when the counts line up. A mismatch means the split disagrees with the
+        teacher (running speech, an elided gap), and binding sound to the wrong label would poison
+        the vocabulary for good; so nothing is learned from that turn, and it is simply carried.
+
+        Returns {text, source: 'self'|'teacher'|'mixed'|'none', words, maturity}."""
+        segs = self._segments(wav, sr)
+        if not segs:
+            return {"text": "", "source": "none", "words": [], "maturity": self.maturity()}
+
+        heard = [self.recognise(s) for s in segs]
+        for i, (w, _s) in enumerate(heard):                    # green attractors aren't trusted alone
+            if w is not None and self._concepts._n.get(w, 0) < self._MATURE_EXPOSURES:
+                heard[i] = (None, 0.0)
+        words = [w for w, _ in heard]
+
+        if all(w is not None for w in words):                  # heard the whole turn by myself
+            self.own_calls += len(words)
+            self._plant_sequence(words)
+            return {"text": " ".join(words), "source": "self", "words": words,
+                    "maturity": self.maturity()}
+
+        if teacher is None:
+            from process import listen_words
+            teacher = ((lambda w: listen_words.transcribe(w, sr))
+                       if listen_words.available() else None)
+        told = (teacher(np.asarray(wav, dtype=float)) or "").strip().lower() if teacher else ""
+        if not told:
+            return {"text": "", "source": "none", "words": [],
+                    "maturity": self.maturity()}
+        self.teacher_calls += 1
+        t_words = told.split()
+        if len(t_words) == len(segs):                          # the split agrees → safe to bind
+            for seg, w in zip(segs, t_words):
+                self.learn(seg, w)
+            self._plant_sequence(t_words)
+        self.own_calls += sum(1 for w in words if w is not None)
+        source = "mixed" if any(w is not None for w in words) else "teacher"
+        return {"text": told, "source": source, "words": t_words,
+                "maturity": self.maturity()}
+
+    def _plant_sequence(self, words: list) -> None:
+        """What follows what — the sequence prior grows out of ordinary listening."""
+        prev = self._last_word
+        for w in words:
+            if prev and w and prev != w:
+                self._concepts.learn_transition(prev, w)
+            prev = w
+        self._last_word = prev
 
     # ── the «weight shifts to S1» curve, for hearing ─────────────────────────────────
     def maturity(self) -> dict:

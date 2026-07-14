@@ -297,6 +297,10 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         # a recognised voice (свой) warms the mood, a stranger (чужой) raises unease.
         self._voice_unfamiliarity: float = 0.0          # EMA of voice form-surprise
         self._last_voice_identity: dict | None = None
+        # Learned hearing — the substrate's OWN word recognition (process/hearing). vosk is its
+        # teacher and is meant to fall silent; built lazily so a runtime that never listens pays
+        # nothing for it.
+        self._hearing = None
         # Self-recognition (biological) — baddle hears its own voice but knows «это я».
         # Efference copy (`_speaking_until` — it knows when it speaks) + a portrait of
         # its OWN voice (`_own_voice_sig`, built from Piper output) catch a tail echo.
