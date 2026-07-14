@@ -23,7 +23,8 @@
 1. [how-baddle-works.md](how-baddle-works.md) — вся архитектура, без кода (**позвоночник**).
 2. [principles.md](principles.md) — литмус (эмерджентное = меньше кода) · honest-by-construction
    · 3–4 системы · фальсифицируемость.
-3. Механизмы по нужде (L2): [belief-causality.ru.md](belief-causality.ru.md) ·
+3. Механизмы по нужде (L2): [active-inference.md](active-inference.md) ·
+   [belief-causality.ru.md](belief-causality.ru.md) ·
    [cone.md](cone.md) · [relational-topology.md](relational-topology.md) ·
    [encoders-pipeline.ru.md](encoders-pipeline.ru.md) · [vision-channel.md](vision-channel.md) ·
    [consciousness-spectrum.md](consciousness-spectrum.md).
@@ -62,6 +63,9 @@
 - **[belief-causality.ru.md](belief-causality.ru.md)** — волновой неокортекс: концепт = фазовый
   аттрактор · суперпозиция (`superpose`/`bind`) · проход причины←/следствия→ · незавершённость
   рождает вопрос.
+- **[active-inference.md](active-inference.md)** — карта связанности: где предсказание ВЕДЁТ, а где
+  лишь судит задним числом; где петля «действие→следствие→причина» замкнута. Три разных механизма,
+  которые все зовутся «предсказанием», и четыре способа обмануть себя им.
 - **[cone.md](cone.md)** — байесовский конус: геометрия + темп мышления, 5 операций,
   ошибка предсказания как двигатель, замыкание конус→оптика-LLM.
 - **[relational-topology.md](relational-topology.md)** — роль/причинность из топологии
