@@ -631,6 +631,11 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         # substrate holds pace through a blind turn (it knows what's there) and needn't call S2 to wonder;
         # on an unknown one it eases off (Igor). Familiarity = the running «my route prediction holds».
         self._route_familiarity = 0.0        # EMA of route-prediction hits — how well I know where I am
+        # A place has NO word (it is an auto-id attractor, «route#5») — but the substrate can still REFER
+        # to it, the way we say «то, за золотым зданием»: deictically, by what stands there. Each place
+        # keeps its human-readable marks (turn side/sharpness, which side the built mass sat) so it can be
+        # DESCRIBED without a name — a pre-lexical reference to a real-but-unnamed concept (Igor).
+        self._route_place_meta = {}          # place id → {side, sharp, left, right} for a deictic description
 
         # Global wave-only mode — when True, ALL LLM activity blocked:
         # chat path falls к _wave_walk (no LLM call), background autonomic

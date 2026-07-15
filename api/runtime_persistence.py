@@ -108,6 +108,7 @@ class PersistenceMixin:
                            "mean": [float(x) for x in self._route_cue_mean],
                            "m2": [float(x) for x in self._route_cue_m2]}
                           if getattr(self, "_route_cue_mean", None) is not None else None),
+            "route_meta": dict(getattr(self, "_route_place_meta", {}) or {}),   # deictic marks — refer to a place wordlessly
             # The BODY it has felt out — how much the world slides per unit of steer (`gain`) and how
             # long it takes to answer (`lag`). Learned from lived command/drift pairs, and until now
             # thrown away on every restart: the substrate woke up unable to predict its own body and
@@ -291,6 +292,9 @@ class PersistenceMixin:
             self._route_cue_n = int(rc.get("n", 0))
             self._route_cue_mean = _np_rc.asarray(rc.get("mean"), dtype=float)
             self._route_cue_m2 = _np_rc.asarray(rc.get("m2"), dtype=float)
+        rm = data.get("route_meta")              # …and the deictic marks, so a revived place can still be described
+        if rm:
+            self._route_place_meta = dict(rm)
         # Loop continuity. last_seen_ts may be None (serialized sentinel) →
         # restore -inf so first sensor reading «from epoch» counts as new.
         self.loop.ts = float(loop_data.get("ts", 0.0))

@@ -1324,6 +1324,24 @@ class SensorsMixin:
         right = float(top[:, -w3:].std())
         return _np.array([left, right], dtype=float)
 
+    def _describe_route_place(self, place: str) -> str:
+        """REFER to a place that has no word — deictically, by what stands there (Igor: «то, за золотым
+        зданием»). Built from the marks kept when it was first met: which way the turn went, and which
+        side carried the built mass (relative to my OWN typical, so «застройка слева» means MORE than
+        usual there, not an absolute). A pre-lexical handle on a real-but-unnamed concept, not its id."""
+        m = self._route_place_meta.get(place)
+        if not m:
+            return place
+        turn = "поворот направо" if m.get("side", 0.0) > 0 else "поворот налево"
+        base, left, right = self._route_cue_mean, m.get("left"), m.get("right")
+        marks = []
+        if left is not None and right is not None and base is not None:
+            if left > float(base[0]) * 1.15 and left >= right:
+                marks.append("застройка слева")
+            elif right > float(base[1]) * 1.15 and right > left:
+                marks.append("застройка справа")
+        return turn + (", " + " и ".join(marks) if marks else "")
+
     def _route_context_feature(self) -> "np.ndarray":
         """The place's identity = the last K decision points, each carrying its turn ANGLE θ(side, sharpness)
         AND the CONSTELLATION sensed there (structure left, structure right, a lamp — Igor's «комплексно»).
@@ -1380,6 +1398,10 @@ class SensorsMixin:
         is_new = place is None or float(score) < self._ROUTE_SAME_BAR
         if is_new:                                               # not a near-exact context → a NEW place
             place = f"route#{len(self._route_places.concepts())}"
+            self._route_place_meta[place] = {                    # its deictic marks — how to REFER to it wordlessly
+                "side": float(side), "sharp": float(mag),
+                "left": (float(cue[0]) if cue is not None else None),
+                "right": (float(cue[1]) if cue is not None else None)}
         self._route_places.learn(feat, place)                    # plant / sharpen the place attractor
         if self._route_prev_place and self._route_prev_place != place:
             self._route_places.learn_transition(self._route_prev_place, place)   # the ROUTE edge
@@ -1410,8 +1432,10 @@ class SensorsMixin:
         if predicted is not None:                                # I held an expectation — did the route hold?
             try:
                 self._emit_event("route", {
-                    "place": place, "expected": predicted, "hit": bool(predicted == place),
-                    "next": nxt, "conf": round(float(conf), 3), "fam": round(float(self._route_familiarity), 3),
+                    "place": place, "desc": self._describe_route_place(place),   # refer to it without a word
+                    "expected": predicted, "hit": bool(predicted == place),
+                    "next": nxt, "next_desc": (self._describe_route_place(nxt) if nxt else None),  # «жду … впереди»
+                    "conf": round(float(conf), 3), "fam": round(float(self._route_familiarity), 3),
                     "known": len(self._route_places.concepts())})
             except Exception:
                 pass
