@@ -1685,6 +1685,20 @@ class VideoStream:
             except Exception:
                 pass
         self._prev_parvo = parvo or self._prev_parvo
+        # VISUAL EFFERENCE (relay) — the optical flow from my OWN driving is efference-known, the twin of
+        # the engine note (hear_self_motion) and the saccade (_saccading): one corollary-discharge principle
+        # across ear, eye and body. So on a driven POV the relay's visual attention is set from the EGO-
+        # COMPENSATED residual — the temporal prediction error (what the motion-model did NOT foresee) plus
+        # looming — NOT the raw self-flow that feed_visual_field just wrote. My own predictable flow adapts
+        # out (attention → half), a mover / a looming thing (a lamppost, oncoming) breaks through on its own
+        # residual. This is the honest input-gate the exclude_sources={'visual'} patch was standing in for.
+        if depth_law is not None:                    # a driven POV declares its sensor contract — I am moving
+            try:
+                _resid = max(float(prediction_error),
+                             min(1.0, float(looming) / max(1e-6, float(self.looming_threshold))))
+                self.rt._relay_attend("visual", _resid)
+            except Exception:
+                pass
         # ACTIVE INFERENCE made visible — what the wave IMAGINES seeing next: a generative pass along
         # the learned followed_by edges from the CURRENT awareness (belief_core.predict on the concept
         # node, the same edges that flag an unexpected transition above). Empty until view-transitions
