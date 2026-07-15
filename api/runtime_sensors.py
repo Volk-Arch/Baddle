@@ -254,7 +254,7 @@ class SensorsMixin:
         return {"phases": phases, "envelope": envelope, "vis_gain": vis_gain}
 
     def feed_image(self, image: "np.ndarray", label: "str | None" = None,
-                   appraise: bool = True, features: "dict | None" = None) -> dict:
+                   features: "dict | None" = None) -> dict:
         """Vision path — the substrate SEES a frame. The Gabor retina writes the visual
         cortical slot (it binds with meaning via cross-time STDP, same machinery as
         text/audio); the DIFFERENCE from the previous frame is movement = a prediction-error
@@ -262,10 +262,26 @@ class SensorsMixin:
         engine). A single frame is near-meaningless — the substrate reacts to MOTION: static
         → ~0 surprise («мелькнуло»), a scene-cut → a jolt (NE-spike).
 
+        The SURPRISE and the presence mark are gated by the RELAY's visual precision
+        (`_channel_precision` on the visual slots): a fixation inside a saccade scan drops it to
+        ~0 (the eye's own efference — «gazing across objects is me moving, not the world»), so the
+        cross-fixation jolt neither startles NE nor marks the user present. This replaces the old
+        `appraise=False` flag — same suppression, but now it is the relay's one precision say, the
+        vector sleep / focus / presence will also ride.
+
         `label` (a teacher's «это кошка») grounds the word to the frame's SHAPE ⊕ COLOUR —
         recognition runs on the orientation envelope (magno, pose-invariant) ⊕ colour opponency
         (parvo, the category cue), no VLM. See phase_visual + phase_chromatic + vision_concepts."""
         import numpy as _np
+        # Relay precision on the visual channel right now (magno ⊕ parvo). 1 = fully trusted
+        # (a real external frame); ~0 = suppressed (a saccade's own scan efference). Gates the
+        # NE jolt and the presence mark below — the substrate's «how much do I trust my eyes
+        # this instant».
+        _vs, _ve = self.CORTICAL_VISUAL_SLOTS
+        _ce0, _ce1 = self.CORTICAL_CHROMATIC_SLOTS
+        _pi_v = float(min(self._channel_precision[_vs:_ve].mean(),
+                          self._channel_precision[_ce0:_ce1].mean()))
+        _vision_open = _pi_v >= 0.5                # relay is passing the visual channel (not mid-saccade)
         try:
             if features is not None:
                 phases = _np.asarray(features["phases"], dtype=float)
@@ -293,10 +309,10 @@ class SensorsMixin:
         except Exception:
             pass
         try:
-            if appraise:                             # a SEEN frame = user present, but ONLY a real
-                self._mark_user_activity()           # external one: a saccade scan-fixation (appraise=
-            #                                          False) is the eye moving, and a driven car POV /
-            #                                          empty-room webcam are not the user. Streaming
+            if _vision_open:                         # a SEEN frame = user present, but ONLY a real
+                self._mark_user_activity()           # external one: a saccade scan-fixation drops visual
+            #                                          precision to ~0 (the eye moving), and a driven car
+            #                                          POV / empty-room webcam are not the user. Streaming
             #                                          presence is PERSON-gated in _sense_camera_presence.
         except Exception:
             pass
@@ -331,13 +347,12 @@ class SensorsMixin:
             except Exception:
                 focus = 0.0
             surprise = precision_weighted_surprise(prox_slow, prox_fast, focus)
-            try:
-                if appraise:                         # saccadic suppression: a fixation JUMP within a
-                    self._appraise_and_apply(surprise)   # saccade scan is the EYE moving, not the WORLD —
-                    self._emit_prediction_error("зрение", surprise, "резкая смена вида")   # cross-frame jolt
-                #                                          gazing across objects must not jolt NE (the brain
-                #                                          blanks the cortex mid-saccade); real visual surprise
-                #                                          is cross-FRAME (VideoStream parvo/looming), not per-fixation.
+            try:                                     # saccadic suppression via the relay: a fixation JUMP
+                s = surprise * _pi_v                  # within a scan is the EYE moving, not the WORLD, so the
+                if s > 0.0:                           # scan's own visual efference (precision ~0) mutes the
+                    self._appraise_and_apply(s)       # cross-fixation jolt — the brain blanks the cortex mid-
+                    self._emit_prediction_error("зрение", s, "резкая смена вида")   # saccade. Real visual
+                #                                          surprise is cross-FRAME (VideoStream parvo/looming).
             except Exception:
                 pass
         # Lived-vs-seen (§11), READ before WRITE (no self-match, like sound recognition):
@@ -520,13 +535,19 @@ class SensorsMixin:
         aH, aW = arr.shape[:2]                       # hold the scan's fixations (norm pos + foveal crop) so the
         self._last_fixations = [((f["pos"][0] / aW, f["pos"][1] / aH), f["foveal"])   # recall can MOSAIC them —
                                 for f in fixations]   # «the picture of the whole built from saccades», not one fovea
+        # Saccadic efference — the relay drops the visual channel's precision to ~0 WHILE the eye
+        # scans across fixations: gaze crossing objects is ME moving, not the world, so each fixation's
+        # feed_image mutes its cross-fixation jolt and doesn't mark presence (this WAS appraise=False;
+        # it is now the relay's one precision say — the vector sleep/focus will also ride). The visual
+        # and chroma slots are contiguous, so one slice covers both; restored after the scan.
+        _sv0, _sc1 = self.CORTICAL_VISUAL_SLOTS[0], self.CORTICAL_CHROMATIC_SLOTS[1]
+        _pi_saved = self._channel_precision[_sv0:_sc1].copy()
+        self._channel_precision[_sv0:_sc1] = 0.0
         scene = []
         for k, f in enumerate(fixations):
             res = self.feed_image(f["foveal"], label=(label if k == 0 else None),
-                                  appraise=False, features=f.get("features"))   # reuse the Gabor from foveate
-            #                                       saccadic suppression — scanning the scene is the eye
-            #                                         moving across fixations, not the world changing; the
-            #                                         cross-frame jolt comes from VideoStream, not the scan.
+                                  features=f.get("features"))   # reuse the Gabor from foveate; surprise/
+            #                                       presence are muted by the dropped visual precision above
             concept = res.get("recognised")
             if concept:
                 scene.append(concept)
@@ -541,6 +562,7 @@ class SensorsMixin:
                     self._spatial.place(concept, f["pos"], arr.shape, depth=d_at)
                 except Exception:
                     pass
+        self._channel_precision[_sv0:_sc1] = _pi_saved   # scan over — the eyes are trusted again
         # READ the spatial map back — «X справа/ниже/ближе Y» from the phase field (the map was only
         # WRITTEN before; relation() had no caller). So a scene of ≥2 recognised objects carries their
         # layout, not just their names — «что где», the read side of position-as-phase.

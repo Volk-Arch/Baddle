@@ -550,6 +550,16 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         self._cortical_gain: _np_init.ndarray = _np_init.ones(
             self.substrate.cortical_resonator.n_channels,
         )
+        # SENSORY RELAY (thalamic gate) — per-channel TOP-DOWN precision ∈ [0, 1]: «how much to
+        # trust this channel right now». The single point where the cortex decides what to pass:
+        # the resonator is driven by `_cortical_gain × _channel_precision`, so `_cortical_gain` stays
+        # the bottom-up envelope (|c|) while precision is the top-down say (expectation / arousal /
+        # sleep / saccadic efference). ONES = fully open (identity) — the substrate before any relay
+        # modulation drives exactly as it did. Modulators multiply into it each tick (chunk 1: the
+        # saccadic drop; sleep / focus / presence fold onto the SAME vector, not three patches).
+        self._channel_precision: _np_init.ndarray = _np_init.ones(
+            self.substrate.cortical_resonator.n_channels,
+        )
         # Phonemic input — text and audio share ONE function into the cortical
         # input. Text → IPA → pseudo-audio → cochlear → 21-d phases; microphone
         # waveform → SAME cochlear → 21-d phases. Substrate doesn't distinguish
@@ -1269,7 +1279,11 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                     self._cortical_channels[_bs:_bs + _n_body] = (
                         _body[:_n_body] % (2 * _np_ck.pi)
                     )
-                self.substrate.cortical_resonator.step(self._cortical_channels, self._cortical_gain)
+                # The relay's one gate: bottom-up envelope × top-down precision. A channel the
+                # cortex is not trusting right now (a saccade's own visual efference, a dimmed
+                # modality) drives the field weakly even when its raw envelope is loud.
+                self.substrate.cortical_resonator.step(
+                    self._cortical_channels, self._cortical_gain * self._channel_precision)
             except Exception:
                 pass  # don't break tick chain — resonator failure isolated
             # Live typing pre-tunes the felt cone (cortical → substrate tone).
