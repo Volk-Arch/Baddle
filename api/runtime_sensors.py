@@ -1006,6 +1006,14 @@ class SensorsMixin:
             # below 0.415 (a human's ArrowDown reaches 0.1), so the substrate PHYSICALLY could not slow
             # for the hairpin no matter what it learned (audit 2026-07-02). Same actuator as the human.
             throttle = self._motor_throttle = float(_np.clip(self._motor_throttle, -1.0, 1.0))
+            # ROUTE CAUTION (chunk 3) — knowing the route lifts caution; NOT knowing keeps it (Igor: «не
+            # знаешь путь — едешь осторожнее»). Applies ONLY while a route is predicted (I'm on a remembered
+            # lap): as familiarity rises the throttle eases toward full; where the prediction is failing (a
+            # new / wrong junction) it stays careful. Off any route — a newborn with no map — it does NOT
+            # apply (не наказываем за отсутствие карты). It only ever SLOWS an unknown lap, never speeds one
+            # up: the field's v_open cap below still owns safety. Bounded ×[0.7,1.0]; forward pace only.
+            if self._route_expect is not None and throttle > 0.0:
+                throttle *= 0.7 + 0.3 * float(_np.clip(self._route_familiarity, 0.0, 1.0))
             # AFFORDANCE-FIELD reflex — innate, pre-categorical, and CONTINUOUS (Igor: «это же
             # волновой процесс… нажать можно от 0 до 100 плавно»). The field's race already
             # answers with a continuous quantity: v_open = the fastest pace fraction that still
@@ -1369,14 +1377,29 @@ class SensorsMixin:
         feat = self._route_context_feature()
         place, score = self._route_places.recognize(feat)        # been here? (phase resonance, substrate-relative)
         predicted = self._route_expect
-        if place is None or float(score) < self._ROUTE_SAME_BAR:  # not a near-exact context → a NEW place
+        is_new = place is None or float(score) < self._ROUTE_SAME_BAR
+        if is_new:                                               # not a near-exact context → a NEW place
             place = f"route#{len(self._route_places.concepts())}"
         self._route_places.learn(feat, place)                    # plant / sharpen the place attractor
         if self._route_prev_place and self._route_prev_place != place:
             self._route_places.learn_transition(self._route_prev_place, place)   # the ROUTE edge
+        # ROUTE PREDICTION drives ATTENTION + CONFIDENCE (chunk 3) — it does NOT steer:
+        #   · a NEW junction is NOVELTY (interest — the DA/Wundt channel, not alarm);
+        #   · a KNOWN junction where the route expected a DIFFERENT known one is a route SURPRISE (the N400
+        #     of navigation — «я думал, тут другой перекрёсток»), arousing in proportion to how SURE I was;
+        #   · a hit quietly confirms. Familiarity (the running hit rate) is what lifts caution in the motor tick.
+        hit = 1.0 if (not is_new and predicted is not None and place == predicted) else 0.0
+        try:
+            if is_new:
+                self._appraise_and_apply(0.0, novelty=1.0)
+            elif predicted is not None and place != predicted:
+                self._appraise_and_apply(min(1.0, float(self._route_familiarity)))
+        except Exception:
+            pass
+        self._route_familiarity = 0.9 * float(self._route_familiarity) + 0.1 * hit   # running «I know this route»
         # what the lap says comes NEXT — the strongest DURABLE followed_by edge (argmax), not the wave
         # settle: with a handful of similar place-attractors the settle drifts to a neighbour, but the
-        # edge COUNTS are exact. This is «воображаю за поворотом» → primes the next recognition, can lead.
+        # edge COUNTS are exact. This is «воображаю за поворотом» → primes the next recognition.
         edges = self._route_places._edges
         outs = {b: w for (a, b), w in edges.items() if a == place}
         total = sum(outs.values())
@@ -1388,7 +1411,7 @@ class SensorsMixin:
             try:
                 self._emit_event("route", {
                     "place": place, "expected": predicted, "hit": bool(predicted == place),
-                    "next": nxt, "conf": round(float(conf), 3),
+                    "next": nxt, "conf": round(float(conf), 3), "fam": round(float(self._route_familiarity), 3),
                     "known": len(self._route_places.concepts())})
             except Exception:
                 pass

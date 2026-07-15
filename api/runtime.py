@@ -627,6 +627,10 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         self._route_cue_m2 = None            # running M2 (Welford) → the spread each cue is z-scored by
         self._route_pending = None           # the turn IN PROGRESS: its peak + the constellation averaged
         #                                      over the whole turn (one edge frame jitters; the mean is stable)
+        # Knowing the route does NOT steer (the field does) — it lifts CAUTION: on a lap it remembers, the
+        # substrate holds pace through a blind turn (it knows what's there) and needn't call S2 to wonder;
+        # on an unknown one it eases off (Igor). Familiarity = the running «my route prediction holds».
+        self._route_familiarity = 0.0        # EMA of route-prediction hits — how well I know where I am
 
         # Global wave-only mode — when True, ALL LLM activity blocked:
         # chat path falls к _wave_walk (no LLM call), background autonomic
