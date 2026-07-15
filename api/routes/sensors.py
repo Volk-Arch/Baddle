@@ -941,7 +941,25 @@ def api_sim_drive_state():
     run = getattr(rt, "_drive_run", None)
     if run is None:
         return jsonify({"ok": True, "running": False})
-    return jsonify({"ok": True, **run.state(with_pov=request.args.get("pov", "1") != "0")})
+    st = run.state(with_pov=request.args.get("pov", "1") != "0")
+    # SENSORY RELAY live readout — the top-down precision the relay applies to the input right now:
+    # wake (circadian ∨ arousal tone), the visual attention (routine self-flow dims, a mover breaks
+    # through), the applied visual precision (wake × attention), and whether the eye is mid-saccade.
+    try:
+        import numpy as _np
+        _att = getattr(rt, "_relay_attention", {}) or {}
+        _vs = getattr(rt, "CORTICAL_VISUAL_SLOTS", None)
+        _vprec = (float(_np.asarray(rt._channel_precision[_vs[0]:_vs[1]]).mean())
+                  if _vs is not None else 1.0)
+        st["relay"] = {
+            "wake": round(float(getattr(rt, "_relay_wake", 1.0)), 3),
+            "visual_attention": round(float(_att.get("visual", 1.0)), 3),
+            "visual_precision": round(_vprec, 3),
+            "saccading": bool(getattr(rt, "_saccading", False)),
+        }
+    except Exception:
+        pass
+    return jsonify({"ok": True, **st})
 
 
 @bp.route("/api/sensor/daydream")
