@@ -1295,16 +1295,32 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                 _circ = float((1.0 - _np_ck.cos(float(tw_phases[0]))) / 2.0)      # noon→1 tonic, midnight→0 burst
                 _ne_ar = min(1.0, abs(float(self.loop.state.chem[2]) - 0.5) * 2.0)  # arousal keeps it awake
                 self._relay_wake = _wake = max(_circ, _ne_ar)
-                # Sleep sets the arousal tone; repetition suppression (chunk 3) then ALLOCATES it per
-                # modality — a routine channel dims toward half, a surprising one stays sharp. The relay's
-                # precision is the product: wake × attention. Chroma shares vision's attention (one object).
+                # TOP-DOWN readiness (chunk 5, Feldman-Friston) — attention RAISES precision on the channel
+                # it EXPECTS input on, so the expected is not dimmed by the repetition-suppression floor
+                # («жду важное на этом канале → готов, не дремлю»). The expectation is not invented — it is
+                # what the substrate already predicts: current_focus (the one object of awareness) says a
+                # conversation → readiness on hearing; a KNOWN route (route_expect) → readiness on vision,
+                # by how well the route is known (_route_familiarity). This is the bottom-up-dim ⊕ top-down-
+                # lift pair the relay needed — suppression pulls the routine down, expectation lifts the awaited.
+                _ready: dict = {}
+                try:
+                    _foc = self.current_focus()
+                    if _foc == "собеседник":
+                        from core.suppression_posterior import MOSTLY_SATURATED
+                        _ready["phonemic"] = MOSTLY_SATURATED          # waiting to hear the interlocutor
+                    if getattr(self, "_route_expect", None) is not None:
+                        _ready["visual"] = float(getattr(self, "_route_familiarity", 0.0))   # ready for the known place
+                except Exception:
+                    pass
+                # precision = wake × max(bottom-up attention, top-down readiness). Chroma shares vision.
                 _att = self._relay_attention
                 for _s, _e, _mod in (
                     (*self.CORTICAL_PHONEMIC_SLOTS, "phonemic"),
                     (*self.CORTICAL_VISUAL_SLOTS, "visual"),
                     (*self.CORTICAL_CHROMATIC_SLOTS, "visual"),
                 ):
-                    self._channel_precision[_s:_e] = _wake * float(_att.get(_mod, 1.0))
+                    self._channel_precision[_s:_e] = _wake * max(
+                        float(_att.get(_mod, 1.0)), float(_ready.get(_mod, 0.0)))
                 # The relay's one gate: bottom-up envelope × top-down precision. A channel the
                 # cortex is not trusting right now (a saccade's own visual efference, a dimmed
                 # modality) drives the field weakly even when its raw envelope is loud.
