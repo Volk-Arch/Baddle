@@ -560,6 +560,8 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         self._channel_precision: _np_init.ndarray = _np_init.ones(
             self.substrate.cortical_resonator.n_channels,
         )
+        self._relay_wake: float = 1.0     # relay's arousal tone ∈ [0,1] (1 = tonic/awake), surfaced for UI/probes
+        self._saccading: bool = False     # saccadic efference (corollary discharge) — mutes surprise/presence mid-scan
         # Phonemic input — text and audio share ONE function into the cortical
         # input. Text → IPA → pseudo-audio → cochlear → 21-d phases; microphone
         # waveform → SAME cochlear → 21-d phases. Substrate doesn't distinguish
@@ -1279,6 +1281,21 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                     self._cortical_channels[_bs:_bs + _n_body] = (
                         _body[:_n_body] % (2 * _np_ck.pi)
                     )
+                # SLEEP GATE (sensory relay, chunk 2) — thalamic relay cells pass input in TONIC mode
+                # while depolarised by the arousal tone, and fall to BURST (sensory input dimmed) as it
+                # withdraws in sleep. That tone is the circadian rhythm the substrate ALREADY runs (timewaves:
+                # NE-arousal peaks midday, GABA quiets ~11pm; REM itself fires on the night phase) OR a live
+                # arousal that keeps it awake (a real jolt / interaction). Deep night AND calm → burst, the
+                # eyes/ears dim, so REM stops being perceptually identical to waking; day OR arousal → tonic.
+                # Carried onto the SENSORY channels only (phonemic/visual/chroma) — body/time keep driving,
+                # which is exactly how dreams run on internal activity while the senses are gated. Not a new
+                # rhythm invented: the existing circadian tone reaching the gate where the thalamus applies it.
+                _circ = float((1.0 - _np_ck.cos(float(tw_phases[0]))) / 2.0)      # noon→1 tonic, midnight→0 burst
+                _ne_ar = min(1.0, abs(float(self.loop.state.chem[2]) - 0.5) * 2.0)  # arousal keeps it awake
+                self._relay_wake = _wake = max(_circ, _ne_ar)
+                for _s, _e in (self.CORTICAL_PHONEMIC_SLOTS, self.CORTICAL_VISUAL_SLOTS,
+                               self.CORTICAL_CHROMATIC_SLOTS):
+                    self._channel_precision[_s:_e] = _wake
                 # The relay's one gate: bottom-up envelope × top-down precision. A channel the
                 # cortex is not trusting right now (a saccade's own visual efference, a dimmed
                 # modality) drives the field weakly even when its raw envelope is loud.
