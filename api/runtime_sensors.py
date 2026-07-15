@@ -1258,6 +1258,9 @@ class SensorsMixin:
     #                              but the same context under steer noise stays ~0.97 — so this bar keeps a
     #                              revisit recognised while a genuinely different turn-sequence plants anew.
     #                              (Too loose → «first word ate the world»; too tight → a place per lap.)
+    _ROUTE_CUE_WARMUP = 16       # constellations to learn the cue spread over (~2 city laps), THEN freeze the
+    #                              normaliser — a still-drifting mean/σ z-scores the same junction differently
+    #                              each lap and spawns a fresh place; a frozen one gives a revisit the same z.
 
     def _detect_route_reper(self, steer: float, dt: float) -> None:
         """A ROUTE LANDMARK from my OWN wheel — a SUSTAINED turn, not the exploration dither. The steer is
@@ -1271,40 +1274,96 @@ class SensorsMixin:
         mag = abs(self._route_turn_accum)
         peaks = self._route_turn_peaks
         bar = (float(_np.mean(peaks)) * 0.6 if len(peaks) >= 4 else self._ROUTE_TURN_PRIOR)
-        if not self._route_armed and mag >= bar:                 # entered a turn → one landmark
+        if not self._route_armed and mag >= bar:                 # entered a turn → begin a landmark
             self._route_armed = True
-            peaks.append(mag)
-            self._route_step(1.0 if self._route_turn_accum > 0 else -1.0, mag)
-        elif self._route_armed and mag < bar * 0.4:              # wheel unwound → ready for the next
+            peaks.append(mag)                                    # the bar rides the ENTRY magnitude — same signal
+            #                                                      as it judges against, so a gentle kink still fires
+            self._route_pending = {"side": 1.0 if self._route_turn_accum > 0 else -1.0,
+                                   "peak": mag, "csum": _np.zeros(2), "cn": 0}
+        if self._route_armed and self._route_pending is not None:
+            self._route_pending["peak"] = max(self._route_pending["peak"], mag)   # the turn's SHARPNESS = its peak
+            cue = self._route_scene_cues()                       # AVERAGE the constellation over the whole turn —
+            if cue is not None:                                  # a single edge frame jitters between laps and
+                self._route_pending["csum"] += cue               # spawns places; the turn's MEAN is reproducible
+                self._route_pending["cn"] += 1
+        if self._route_armed and mag < bar * 0.4:                # wheel unwound → the turn is a landmark now
             self._route_armed = False
+            p, self._route_pending = self._route_pending, None
+            if p is not None:
+                self._route_step(p["side"], p["peak"], (p["csum"] / p["cn"]) if p["cn"] else None)
+
+    def _route_scene_cues(self) -> "np.ndarray | None":
+        """The CONSTELLATION at this decision point — landmarks sensed TOGETHER (Igor: not one object,
+        the combination «здание слева»). The cues are STANDING structure: how much built mass breaks the
+        plain sky on the LEFT of the road and on the RIGHT (a building → high local std, empty sky → low).
+        Each is weak alone (a lone side is regular — probed); the combination with the turn separates places
+        that the turn alone (period-2 on a symmetric lap) cannot. Deliberately NOT the traffic light's
+        COLOUR: it cycles on a timer, so the same junction looks red one lap and green the next — that is
+        state, not identity, and folding it in spawned a fresh place every lap (probed). «Какой сам светофор
+        не важно» (Igor). None if the eye has produced no frame yet (bare probe → turn-only, chunk 1)."""
+        import numpy as _np
+        arr = getattr(getattr(self, "_video_stream", None), "_last_frame_arr", None)
+        if arr is None:
+            return None
+        f = _np.asarray(arr, dtype=float)
+        if f.ndim != 3 or f.shape[2] < 3:
+            return None
+        f = f / 255.0 if float(f.max()) > 1.5 else f
+        H, W = f.shape[:2]
+        top = f[: max(1, H // 2)].mean(2)                        # sky + buildings live up here
+        w3 = max(1, W // 3)
+        left = float(top[:, :w3].std())                          # built mass beside the road vs plain sky
+        right = float(top[:, -w3:].std())
+        return _np.array([left, right], dtype=float)
 
     def _route_context_feature(self) -> "np.ndarray":
-        """The place's identity = the last K turns, each turn a single ANGLE θ(side, sharpness) laid down
-        as (cos θ, sin θ) per position. Right (+) sits near 0, left (−) near π — so opposite sides are ~π
-        apart (cos → −1, strongly distinct), while sharpness SLIDES θ within the side: a hairpin and a
-        gentle kink differ SMOOTHLY. Continuous on purpose — a hard sharpness bin jitters across its edge
-        under steer noise and spawns phantom places (probed); an angle just wobbles a little, so the same
-        corner stays the same place while a real hairpin-vs-kink still separates. Newest last; history pads."""
+        """The place's identity = the last K decision points, each carrying its turn ANGLE θ(side, sharpness)
+        AND the CONSTELLATION sensed there (structure left, structure right, a lamp — Igor's «комплексно»).
+        Per position: (cos θ, sin θ, tanh z_left, tanh z_right, tanh z_light). θ: right (+) near 0, left (−)
+        near π, so opposite sides are ~π apart (cos → −1) while sharpness slides θ within the side (continuous
+        — a hard bin jitters and spawns phantom places, probed). The constellation is z-scored to its own
+        running spread then tanh'd into [−1,1] so a weak-but-discriminative side/light cue weighs the same as
+        the strong turn — WITHOUT it the angle drowns them and a symmetric R,L,R,L lap stays 2 places; WITH it
+        all 4 corners separate (probed). Zero until the eye has sensed a few (cold → turn-only, chunk 1). Newest last."""
         import numpy as _np
         K = int(self._route_ctx.maxlen)
-        v = _np.zeros(2 * K, dtype=float)
+        v = _np.zeros(4 * K, dtype=float)
         ctx = list(self._route_ctx)
-        for i, (s, m) in enumerate(ctx):
-            pos = K - len(ctx) + i                               # right-align: newest turn at the end
+        for i, (s, m, z) in enumerate(ctx):
+            pos = K - len(ctx) + i                               # right-align: newest at the end
             sign = 1.0 if s > 0 else -1.0
-            theta = (0.0 if s > 0 else _np.pi) + sign * 0.7 * min(float(m), 1.4)   # side sets the sector, sharpness slides within
-            v[2 * pos] = _np.cos(theta)
-            v[2 * pos + 1] = _np.sin(theta)
+            theta = (0.0 if s > 0 else _np.pi) + sign * 0.7 * min(float(m), 1.4)   # side sets sector, sharpness slides
+            v[4 * pos] = _np.cos(theta)
+            v[4 * pos + 1] = _np.sin(theta)
+            v[4 * pos + 2:4 * pos + 4] = _np.tanh(_np.asarray(z, dtype=float))     # constellation, balanced against θ
         return v
 
-    def _route_step(self, side: float, mag: float) -> None:
-        """A turn landmark fired — advance the route: the last few turns ARE this place; recognise it (been
-        here?) or plant it (new, auto id), lay the edge FROM the place just left (the route), and read what
-        the sequence predicts comes NEXT — the expectation that primes the next recognition and can lead the
-        wheel (predict-first, as vision's expectation aims the gaze). The whole VisionConcepts engine is
-        reused (attractor · followed_by · route · persistence); this is only the wiring."""
+    def _route_step(self, side: float, mag: float, cue: "np.ndarray | None") -> None:
+        """A turn landmark fired — advance the route: the last few decision points ARE this place; recognise
+        it (been here?) or plant it (new, auto id), lay the edge FROM the place just left (the route), and read
+        what the sequence predicts comes NEXT — the expectation that primes the next recognition and can lead
+        the wheel (predict-first, as vision's expectation aims the gaze). The whole VisionConcepts engine is
+        reused (attractor · followed_by · route · persistence); this is only the wiring. `cue` = the
+        constellation averaged over the turn (None if the eye was cold → turn-only, chunk 1)."""
+        import numpy as _np
         from core.vision_concepts import VisionConcepts
-        self._route_ctx.append((float(side), float(mag)))        # this turn: its side AND its sharpness
+        # z-score the constellation against my own running spread (Welford), so a weak cue that VARIES
+        # across places still weighs in. Silent (zeros) until a few are sensed — no distribution yet means
+        # no z (deficit is absolute; «how unusual» needs the spread first).
+        if cue is not None:
+            n = self._route_cue_n = int(self._route_cue_n) + 1
+            if self._route_cue_mean is None:
+                self._route_cue_mean = cue.copy(); self._route_cue_m2 = _np.zeros_like(cue)
+            elif n <= self._ROUTE_CUE_WARMUP:                    # learn the spread, then FREEZE it: a drifting
+                d = cue - self._route_cue_mean                   # normaliser scores the SAME junction differently
+                self._route_cue_mean = self._route_cue_mean + d / n   # across laps and spawns a place each time
+                self._route_cue_m2 = self._route_cue_m2 + d * (cue - self._route_cue_mean)
+            n_eff = min(n, self._ROUTE_CUE_WARMUP)
+            zcue = ((cue - self._route_cue_mean) / (_np.sqrt(self._route_cue_m2 / n_eff) + 1e-6)
+                    if n >= 8 else _np.zeros_like(cue))
+        else:
+            zcue = _np.zeros(2, dtype=float)
+        self._route_ctx.append((float(side), float(mag), zcue))  # this decision point: turn ⊕ constellation
         if self._route_places is None:
             self._route_places = VisionConcepts(n_units=64, seed=29)
         feat = self._route_context_feature()

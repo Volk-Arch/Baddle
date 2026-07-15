@@ -618,6 +618,15 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         self._route_prev_place = None        # the landmark just left — the route edge's source
         self._route_turn_peaks = deque(maxlen=64)   # |accum| at each fire — my OWN turn distribution (the bar)
         self._route_expect = None            # what the sequence predicts next — primes recognition + can lead
+        # A place is not one object but a CONSTELLATION sensed together (Igor: «светофор с перекрёстком и
+        # зданием слева» — комплексно, не по одному). Each cue (structure left, structure right, a lamp)
+        # is weak alone; normalised to its own running spread so the strong turn angle doesn't drown them
+        # (probed: with normalisation the constellation tells all 4 symmetric corners apart; turn alone 0/4).
+        self._route_cue_n = 0                # constellations sensed — arms the normalisation
+        self._route_cue_mean = None          # running mean of [left, right] cues
+        self._route_cue_m2 = None            # running M2 (Welford) → the spread each cue is z-scored by
+        self._route_pending = None           # the turn IN PROGRESS: its peak + the constellation averaged
+        #                                      over the whole turn (one edge frame jitters; the mean is stable)
 
         # Global wave-only mode — when True, ALL LLM activity blocked:
         # chat path falls к _wave_walk (no LLM call), background autonomic

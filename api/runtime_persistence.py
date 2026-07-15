@@ -102,6 +102,12 @@ class PersistenceMixin:
             # edges ARE the route, so a lived lap outlives the restart the way the ear's words do.
             "route_places": (self._route_places.to_dict()
                              if getattr(self, "_route_places", None) is not None else None),
+            # …and the CONSTELLATION normaliser (the cues' running mean/spread) — the places were LEARNT
+            # z-scored by it, so a revisit only scores the same if it survives too (like the body's gain/lag).
+            "route_cue": ({"n": int(getattr(self, "_route_cue_n", 0)),
+                           "mean": [float(x) for x in self._route_cue_mean],
+                           "m2": [float(x) for x in self._route_cue_m2]}
+                          if getattr(self, "_route_cue_mean", None) is not None else None),
             # The BODY it has felt out — how much the world slides per unit of steer (`gain`) and how
             # long it takes to answer (`lag`). Learned from lived command/drift pairs, and until now
             # thrown away on every restart: the substrate woke up unable to predict its own body and
@@ -279,6 +285,12 @@ class PersistenceMixin:
         if rp:
             from core.vision_concepts import VisionConcepts as _VC
             self._route_places = _VC.from_dict(rp)
+        rc = data.get("route_cue")               # …with the constellation normaliser the places were learnt by
+        if rc and rc.get("mean") is not None:
+            import numpy as _np_rc
+            self._route_cue_n = int(rc.get("n", 0))
+            self._route_cue_mean = _np_rc.asarray(rc.get("mean"), dtype=float)
+            self._route_cue_m2 = _np_rc.asarray(rc.get("m2"), dtype=float)
         # Loop continuity. last_seen_ts may be None (serialized sentinel) →
         # restore -inf so first sensor reading «from epoch» counts as new.
         self.loop.ts = float(loop_data.get("ts", 0.0))
