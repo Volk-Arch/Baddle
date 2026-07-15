@@ -1089,6 +1089,10 @@ class SensorsMixin:
                 self._sense_body_lag(steer, float(dt) if dt else 0.06)
             except Exception:
                 pass
+            try:                             # remember the ROUTE — this turn is a landmark in the lap
+                self._detect_route_reper(steer, float(dt) if dt else 0.06)
+            except Exception:
+                pass
         except Exception:
             pass
 
@@ -1243,6 +1247,92 @@ class SensorsMixin:
             self._gain_n = int(getattr(self, "_gain_n", 0)) + 1
             self._gain_mean = float(getattr(self, "_gain_mean", 0.0))
             self._gain_mean += (g_i - self._gain_mean) / self._gain_n   # converging mean, as the lag
+
+    # ── route memory — the lap as a SEQUENCE of my own turns (ideothetic path memory) ──────────────
+    _ROUTE_TURN_PRIOR = 0.32     # |held steer| that counts as «a real turn» UNTIL I've turned enough to
+    #                              judge it against my own. Deficit is absolute (near-zero accum is «no
+    #                              turn» at any age); only «big enough» needs the prior, then goes relative.
+    _ROUTE_SAME_BAR = 0.88       # «been here» = a NEAR-EXACT turn-context, not merely the closest one. The
+    #                              organ's own recognise bar (_LONE_BAR 0.5 / MAD) is too loose for a place:
+    #                              a context differing by ONE turn's SIDE still scores ~0.33 here (well below),
+    #                              but the same context under steer noise stays ~0.97 — so this bar keeps a
+    #                              revisit recognised while a genuinely different turn-sequence plants anew.
+    #                              (Too loose → «first word ate the world»; too tight → a place per lap.)
+
+    def _detect_route_reper(self, steer: float, dt: float) -> None:
+        """A ROUTE LANDMARK from my OWN wheel — a SUSTAINED turn, not the exploration dither. The steer is
+        leaky-integrated (a real turn holds one sign and accrues; the dither oscillates and cancels); when
+        the held turn crosses my OWN typical-turn bar it fires ONE landmark (side = sign), debounced until
+        the wheel unwinds. No fixed «what is a turn» angle — the bar is a fraction of my mean released turn,
+        with a prior until a few are lived. This is the only NEW sensing; everything after reuses the engine."""
+        import numpy as _np
+        a = 0.85 ** (float(dt) / 0.06) if dt else 0.85            # leak, time-honest (a slow frame forgets more)
+        self._route_turn_accum = float(getattr(self, "_route_turn_accum", 0.0)) * a + float(steer) * (1.0 - a)
+        mag = abs(self._route_turn_accum)
+        peaks = self._route_turn_peaks
+        bar = (float(_np.mean(peaks)) * 0.6 if len(peaks) >= 4 else self._ROUTE_TURN_PRIOR)
+        if not self._route_armed and mag >= bar:                 # entered a turn → one landmark
+            self._route_armed = True
+            peaks.append(mag)
+            self._route_step(1.0 if self._route_turn_accum > 0 else -1.0, mag)
+        elif self._route_armed and mag < bar * 0.4:              # wheel unwound → ready for the next
+            self._route_armed = False
+
+    def _route_context_feature(self) -> "np.ndarray":
+        """The place's identity = the last K turns, each turn a single ANGLE θ(side, sharpness) laid down
+        as (cos θ, sin θ) per position. Right (+) sits near 0, left (−) near π — so opposite sides are ~π
+        apart (cos → −1, strongly distinct), while sharpness SLIDES θ within the side: a hairpin and a
+        gentle kink differ SMOOTHLY. Continuous on purpose — a hard sharpness bin jitters across its edge
+        under steer noise and spawns phantom places (probed); an angle just wobbles a little, so the same
+        corner stays the same place while a real hairpin-vs-kink still separates. Newest last; history pads."""
+        import numpy as _np
+        K = int(self._route_ctx.maxlen)
+        v = _np.zeros(2 * K, dtype=float)
+        ctx = list(self._route_ctx)
+        for i, (s, m) in enumerate(ctx):
+            pos = K - len(ctx) + i                               # right-align: newest turn at the end
+            sign = 1.0 if s > 0 else -1.0
+            theta = (0.0 if s > 0 else _np.pi) + sign * 0.7 * min(float(m), 1.4)   # side sets the sector, sharpness slides within
+            v[2 * pos] = _np.cos(theta)
+            v[2 * pos + 1] = _np.sin(theta)
+        return v
+
+    def _route_step(self, side: float, mag: float) -> None:
+        """A turn landmark fired — advance the route: the last few turns ARE this place; recognise it (been
+        here?) or plant it (new, auto id), lay the edge FROM the place just left (the route), and read what
+        the sequence predicts comes NEXT — the expectation that primes the next recognition and can lead the
+        wheel (predict-first, as vision's expectation aims the gaze). The whole VisionConcepts engine is
+        reused (attractor · followed_by · route · persistence); this is only the wiring."""
+        from core.vision_concepts import VisionConcepts
+        self._route_ctx.append((float(side), float(mag)))        # this turn: its side AND its sharpness
+        if self._route_places is None:
+            self._route_places = VisionConcepts(n_units=64, seed=29)
+        feat = self._route_context_feature()
+        place, score = self._route_places.recognize(feat)        # been here? (phase resonance, substrate-relative)
+        predicted = self._route_expect
+        if place is None or float(score) < self._ROUTE_SAME_BAR:  # not a near-exact context → a NEW place
+            place = f"route#{len(self._route_places.concepts())}"
+        self._route_places.learn(feat, place)                    # plant / sharpen the place attractor
+        if self._route_prev_place and self._route_prev_place != place:
+            self._route_places.learn_transition(self._route_prev_place, place)   # the ROUTE edge
+        # what the lap says comes NEXT — the strongest DURABLE followed_by edge (argmax), not the wave
+        # settle: with a handful of similar place-attractors the settle drifts to a neighbour, but the
+        # edge COUNTS are exact. This is «воображаю за поворотом» → primes the next recognition, can lead.
+        edges = self._route_places._edges
+        outs = {b: w for (a, b), w in edges.items() if a == place}
+        total = sum(outs.values())
+        nxt = max(outs, key=outs.get) if outs else None
+        conf = (outs[nxt] / total) if nxt and total else 0.0
+        self._route_prev_place = place
+        self._route_expect = nxt
+        if predicted is not None:                                # I held an expectation — did the route hold?
+            try:
+                self._emit_event("route", {
+                    "place": place, "expected": predicted, "hit": bool(predicted == place),
+                    "next": nxt, "conf": round(float(conf), 3),
+                    "known": len(self._route_places.concepts())})
+            except Exception:
+                pass
 
     def daydream_image(self) -> dict:
         """Idle visual daydream (#1) — the held образы surface and DRIFT, fading with recency. Wave-only:

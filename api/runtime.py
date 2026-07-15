@@ -604,6 +604,20 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         self._ventral_encoder = VentralVisualEncoder()   # ventral stream (DINOv2) — fine category, lazy/optional
         from adapters.phase_grid import SpatialMap
         self._spatial = SpatialMap()   # grid-cell scene map — position as phase, fed by saccade fixations
+        # ROUTE MEMORY — the lap remembered as a SEQUENCE of turn landmarks (ideothetic: my own wheel).
+        # A place is WHERE-IN-THE-SEQUENCE, not a snapshot: whole-scene views blur (probed — the road/sky
+        # common component drowns the landmark, the cochlea lesson on wheels), but the last few turns ARE
+        # its identity (probe: the 4 corners R,L,R,L are told apart by a 3-turn context, not by one). Lazy —
+        # a substrate that never drives never grows it. The organ is a VisionConcepts (attractor · followed_by
+        # · route · persistence, all reused); the only new parts are the turn detector and a context feature.
+        # The metric (how FAR between turns) is the grid's job, later.
+        self._route_places = None            # VisionConcepts over turn-context features (lazy)
+        self._route_turn_accum = 0.0         # leaky integral of my own steer — a sustained turn accrues
+        self._route_armed = False            # one landmark per turn (debounce until the wheel unwinds)
+        self._route_ctx = deque(maxlen=3)    # the last 3 turn sides — the place's identity (probe: K=3)
+        self._route_prev_place = None        # the landmark just left — the route edge's source
+        self._route_turn_peaks = deque(maxlen=64)   # |accum| at each fire — my OWN turn distribution (the bar)
+        self._route_expect = None            # what the sequence predicts next — primes recognition + can lead
 
         # Global wave-only mode — when True, ALL LLM activity blocked:
         # chat path falls к _wave_walk (no LLM call), background autonomic

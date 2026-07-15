@@ -97,6 +97,11 @@ class PersistenceMixin:
                         if getattr(self, "_hearing", None) is not None
                         else getattr(self, "_hearing_saved", None)),
             "vision_concepts": self.vision_concepts.to_dict(),   # objects seen in a scene
+            # ROUTE MEMORY — the lap as a sequence of turn landmarks (ideothetic). Same VisionConcepts
+            # serializer as every other concept organ; None until the substrate has driven. Its followed_by
+            # edges ARE the route, so a lived lap outlives the restart the way the ear's words do.
+            "route_places": (self._route_places.to_dict()
+                             if getattr(self, "_route_places", None) is not None else None),
             # The BODY it has felt out — how much the world slides per unit of steer (`gain`) and how
             # long it takes to answer (`lag`). Learned from lived command/drift pairs, and until now
             # thrown away on every restart: the substrate woke up unable to predict its own body and
@@ -270,6 +275,10 @@ class PersistenceMixin:
         if vc:
             from core.vision_concepts import VisionConcepts as _VC
             self.vision_concepts = _VC.from_dict(vc)
+        rp = data.get("route_places")            # the driven lap — rebuilt from its prototypes + route edges
+        if rp:
+            from core.vision_concepts import VisionConcepts as _VC
+            self._route_places = _VC.from_dict(rp)
         # Loop continuity. last_seen_ts may be None (serialized sentinel) →
         # restore -inf so first sensor reading «from epoch» counts as new.
         self.loop.ts = float(loop_data.get("ts", 0.0))
