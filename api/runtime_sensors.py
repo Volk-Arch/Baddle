@@ -1024,7 +1024,20 @@ class SensorsMixin:
                 # confirmed clear → risk fades → faster). Knowledge serving the decision, not the wheel —
                 # the field's v_open cap still owns safety, this only ever slows the approach to a known risk.
                 risk_next = float(_np.clip(self._route_place_risk.get(self._route_expect, 0.0), 0.0, 1.0))
-                throttle *= (0.7 + 0.3 * fam) * (1.0 - 0.4 * risk_next)
+                # …but memory only gets its say WHERE SIGHT CAN'T reach (Igor: knowledge is raised by the
+                # decision, used only when relevant). The field already knows its blindness — unknown/fog
+                # cells beyond the turn; where it SEES (free/occ), perception leads and the remembered risk
+                # is muted, where it's blind the memory speaks. This is the precision-switch «what to trust
+                # now» that the sensory relay is at large — the route's first crystal of it, not a patch.
+                blind = 1.0
+                try:
+                    _st = getattr(getattr(self, "_video_stream", None), "_last_field", None)
+                    _st = getattr(_st, "state", None)
+                    if _st is not None and getattr(_st, "size", 0) > 0:
+                        blind = float((_np.asarray(_st) == 0).mean())   # fraction of the field still unseen
+                except Exception:
+                    blind = 1.0
+                throttle *= (0.7 + 0.3 * fam) * (1.0 - 0.4 * risk_next * blind)
             # AFFORDANCE-FIELD reflex — innate, pre-categorical, and CONTINUOUS (Igor: «это же
             # волновой процесс… нажать можно от 0 до 100 плавно»). The field's race already
             # answers with a continuous quantity: v_open = the fastest pace fraction that still
