@@ -1395,7 +1395,15 @@ class SensorsMixin:
         feat = self._route_context_feature()
         place, score = self._route_places.recognize(feat)        # been here? (phase resonance, substrate-relative)
         predicted = self._route_expect
-        is_new = place is None or float(score) < self._ROUTE_SAME_BAR
+        # EXPOSURE-adaptive bar — a well-travelled junction is a DEEPER attractor, so a near miss folds
+        # back INTO it instead of spawning a phantom duplicate (constellation noise otherwise splits one
+        # junction into several, and the phantoms muddy the prediction). A strong place loosens its bar
+        # toward the chunk-2 floor; an unknown one keeps the strict near-exact bar. No pruning pass — the
+        # graph cleans itself as it is re-driven, the way a rehearsed memory stops fragmenting.
+        bar = self._ROUTE_SAME_BAR
+        if place is not None:
+            bar -= min(0.15, 0.015 * int(self._route_places.concepts().get(place, 0)))
+        is_new = place is None or float(score) < bar
         if is_new:                                               # not a near-exact context → a NEW place
             place = f"route#{len(self._route_places.concepts())}"
             self._route_place_meta[place] = {                    # its deictic marks — how to REFER to it wordlessly
