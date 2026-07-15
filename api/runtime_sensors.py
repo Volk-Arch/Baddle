@@ -1336,9 +1336,12 @@ class SensorsMixin:
         base, left, right = self._route_cue_mean, m.get("left"), m.get("right")
         marks = []
         if left is not None and right is not None and base is not None:
-            if left > float(base[0]) * 1.15 and left >= right:
+            # name a built side RELATIVE to the other, not against an absolute bar the sim's faint
+            # buildings rarely clear: the more-built side, if it leads by a clear margin AND carries
+            # more than the road's usual structure (so an empty verge stays unnamed).
+            if left > right * 1.12 and left > float(base[0]):
                 marks.append("застройка слева")
-            elif right > float(base[1]) * 1.15 and right > left:
+            elif right > left * 1.12 and right > float(base[1]):
                 marks.append("застройка справа")
         return turn + (", " + " и ".join(marks) if marks else "")
 
