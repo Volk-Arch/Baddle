@@ -637,6 +637,14 @@ function renderFocus(s) {
   const parts = [];
   if (att) parts.push('внимание: ' + att);
   if (sigForm) parts.push(sigForm);
+  // Sensory relay — what the input gate is doing now. Shown only when it's actively DIMMING
+  // (drowsing in the circadian night, or the eye riding its own predictable flow while driving /
+  // on a static scene) — «на чём внимание» at the INPUT, beside the concept-level focus above.
+  const r = s && s.relay;
+  if (r) {
+    if (r.wake < 0.5) parts.push('сенсорика дремлет');
+    else if (r.visual <= 0.6) parts.push('глаз на потоке');
+  }
   if (!parts.length) { el.hidden = true; el.textContent = ''; return; }
   el.textContent = parts.join(' · ');
   el.style.color = sigForm ? '#f59e0b' : '#a78bfa';   // amber when the form is off, violet otherwise

@@ -661,7 +661,22 @@ def _maturation(rt: "Runtime", ctx: dict) -> dict:
     return {"maturation": out} if out else {"maturation": None}
 
 
+def _relay(rt: "Runtime", ctx: dict) -> dict:
+    """The sensory relay — what the thalamic gate passes to the cortex right now: the arousal TONE
+    (wake — circadian ∨ arousal; low = drowsing toward burst) and per-channel ATTENTION (a routine
+    channel dims toward half, a surprising one stays sharp). This is «на чём внимание» at the INPUT,
+    beside consciousness's «на чём внимание» at the concept level (current_focus)."""
+    att = getattr(rt, "_relay_attention", {}) or {}
+    return {"relay": {
+        "wake": round(float(getattr(rt, "_relay_wake", 1.0)), 3),
+        "visual": round(float(att.get("visual", 1.0)), 3),
+        "phonemic": round(float(att.get("phonemic", 1.0)), 3),
+        "saccading": bool(getattr(rt, "_saccading", False)),
+    }}
+
+
 DOMAINS: list[Callable[["Runtime", dict], dict]] = [
+    _relay,
     _kinematic,
     _named,
     _attribution,
