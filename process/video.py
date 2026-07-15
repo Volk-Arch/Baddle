@@ -1705,6 +1705,7 @@ class VideoStream:
         # are learned (cold → None); surfaces «воображаю дальше: X» in the UI as the stream teaches it.
         predicted_next, predicted_conf = (
             self.rt.vision_concepts.next_after(parvo) if parvo else (None, 0.0))
+        self.rt._relay_expected_visual = float(predicted_conf or 0.0)   # top-down: is the next view confidently expected?
         return {"scene": scene, "focus": focus, "parvo": parvo,
                 "spatial": res.get("spatial", []),   # «что где» — objects' layout, read from the grid field
                 "magno_startle": magno_startle, "prediction_error": prediction_error,

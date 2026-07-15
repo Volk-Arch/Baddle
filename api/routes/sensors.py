@@ -956,6 +956,7 @@ def api_sim_drive_state():
             "visual_attention": round(float(_att.get("visual", 1.0)), 3),
             "visual_precision": round(_vprec, 3),
             "saccading": bool(getattr(rt, "_saccading", False)),
+            "expected_visual": round(float(getattr(rt, "_relay_expected_visual", 0.0)), 3),
         }
     except Exception:
         pass
