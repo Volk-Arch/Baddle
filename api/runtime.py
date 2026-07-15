@@ -636,6 +636,13 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         # keeps its human-readable marks (turn side/sharpness, which side the built mass sat) so it can be
         # DESCRIBED without a name — a pre-lexical reference to a real-but-unnamed concept (Igor).
         self._route_place_meta = {}          # place id → {side, sharp, left, right} for a deictic description
+        # THE WORLD BEYOND THE TURN (Igor): knowledge that serves the DECISION, not a map for its own sake.
+        # A place carries the RISK lived there (a crash / a scrape / a hard fight for the line) — so on a
+        # blind turn the substrate can ask memory «was it dangerous past here?» and ease off BEFORE it sees,
+        # then push again once it confirms clear. It modulates caution, never the wheel; and it is raised by
+        # the approach, not imagined for every corner.
+        self._route_place_risk = {}          # place id → EMA of harm lived at/approaching it
+        self._route_recent_harm = 0.0        # rolling «how badly it's been going» — stamped onto the place
 
         # Global wave-only mode — when True, ALL LLM activity blocked:
         # chat path falls к _wave_walk (no LLM call), background autonomic

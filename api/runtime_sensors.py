@@ -658,6 +658,11 @@ class SensorsMixin:
                 # Then it surfaces on its OWN in «currently feel» — the substrate SENSES it's driving, no «you are
                 # driving» injected into the prompt (that would be role-play; this is proprioception of the act).
                 self.loop._pending_felt_agency = float(prev_motor.outcome_rpe)
+                # …and this outcome colours the ROUTE — harm here (a crash, a bad scrape) raises a rolling
+                # «how badly it's going» that the next reper stamps onto the place, so the world beyond the
+                # turn is remembered as RISK, not geometry. A clean stretch lets it fade (max of decay, new).
+                _harm = max(0.0, -float(prev_motor.outcome_rpe))
+                self._route_recent_harm = max(0.9 * float(getattr(self, "_route_recent_harm", 0.0)), _harm)
             except Exception:
                 pass
             self._pending_motor_entry = None
@@ -1013,7 +1018,13 @@ class SensorsMixin:
             # apply (не наказываем за отсутствие карты). It only ever SLOWS an unknown lap, never speeds one
             # up: the field's v_open cap below still owns safety. Bounded ×[0.7,1.0]; forward pace only.
             if self._route_expect is not None and throttle > 0.0:
-                throttle *= 0.7 + 0.3 * float(_np.clip(self._route_familiarity, 0.0, 1.0))
+                fam = float(_np.clip(self._route_familiarity, 0.0, 1.0))
+                # THE WORLD BEYOND THE TURN — a danger REMEMBERED past this turn puts caution back that
+                # familiarity had lifted («встречная за скрытым поворотом → может быть там → аккуратнее»;
+                # confirmed clear → risk fades → faster). Knowledge serving the decision, not the wheel —
+                # the field's v_open cap still owns safety, this only ever slows the approach to a known risk.
+                risk_next = float(_np.clip(self._route_place_risk.get(self._route_expect, 0.0), 0.0, 1.0))
+                throttle *= (0.7 + 0.3 * fam) * (1.0 - 0.4 * risk_next)
             # AFFORDANCE-FIELD reflex — innate, pre-categorical, and CONTINUOUS (Igor: «это же
             # волновой процесс… нажать можно от 0 до 100 плавно»). The field's race already
             # answers with a continuous quantity: v_open = the fastest pace fraction that still
@@ -1430,6 +1441,11 @@ class SensorsMixin:
         except Exception:
             pass
         self._route_familiarity = 0.9 * float(self._route_familiarity) + 0.1 * hit   # running «I know this route»
+        # stamp the RISK lived approaching here onto this place (the world beyond the previous turn): a crash
+        # or a bad scrape on the way in makes «past there» dangerous, and a clean pass lets it fade. On a
+        # revisit the prediction of THIS place then carries its risk — memory of danger, not geometry.
+        self._route_place_risk[place] = (0.7 * float(self._route_place_risk.get(place, 0.0))
+                                         + 0.3 * float(getattr(self, "_route_recent_harm", 0.0)))
         # what the lap says comes NEXT — the strongest DURABLE followed_by edge (argmax), not the wave
         # settle: with a handful of similar place-attractors the settle drifts to a neighbour, but the
         # edge COUNTS are exact. This is «воображаю за поворотом» → primes the next recognition.
