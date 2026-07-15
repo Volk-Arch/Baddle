@@ -562,6 +562,8 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         )
         self._relay_wake: float = 1.0     # relay's arousal tone ∈ [0,1] (1 = tonic/awake), surfaced for UI/probes
         self._saccading: bool = False     # saccadic efference (corollary discharge) — mutes surprise/presence mid-scan
+        self._relay_attention: dict = {}  # per-modality precision from repetition suppression (routine dims, surprise breaks through)
+        self._relay_pe_max: dict = {}     # per-modality decaying max surprise — the substrate-relative «loud» scale
         # Phonemic input — text and audio share ONE function into the cortical
         # input. Text → IPA → pseudo-audio → cochlear → 21-d phases; microphone
         # waveform → SAME cochlear → 21-d phases. Substrate doesn't distinguish
@@ -1293,9 +1295,16 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                 _circ = float((1.0 - _np_ck.cos(float(tw_phases[0]))) / 2.0)      # noon→1 tonic, midnight→0 burst
                 _ne_ar = min(1.0, abs(float(self.loop.state.chem[2]) - 0.5) * 2.0)  # arousal keeps it awake
                 self._relay_wake = _wake = max(_circ, _ne_ar)
-                for _s, _e in (self.CORTICAL_PHONEMIC_SLOTS, self.CORTICAL_VISUAL_SLOTS,
-                               self.CORTICAL_CHROMATIC_SLOTS):
-                    self._channel_precision[_s:_e] = _wake
+                # Sleep sets the arousal tone; repetition suppression (chunk 3) then ALLOCATES it per
+                # modality — a routine channel dims toward half, a surprising one stays sharp. The relay's
+                # precision is the product: wake × attention. Chroma shares vision's attention (one object).
+                _att = self._relay_attention
+                for _s, _e, _mod in (
+                    (*self.CORTICAL_PHONEMIC_SLOTS, "phonemic"),
+                    (*self.CORTICAL_VISUAL_SLOTS, "visual"),
+                    (*self.CORTICAL_CHROMATIC_SLOTS, "visual"),
+                ):
+                    self._channel_precision[_s:_e] = _wake * float(_att.get(_mod, 1.0))
                 # The relay's one gate: bottom-up envelope × top-down precision. A channel the
                 # cortex is not trusting right now (a saccade's own visual efference, a dimmed
                 # modality) drives the field weakly even when its raw envelope is loud.

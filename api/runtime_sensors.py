@@ -253,6 +253,21 @@ class SensorsMixin:
         envelope = _np.concatenate([_u(_np.abs(gc)), _u(_np.concatenate([chroma.real, chroma.imag]))])
         return {"phases": phases, "envelope": envelope, "vis_gain": vis_gain}
 
+    def _relay_attend(self, modality: str, surprise: float) -> None:
+        """Repetition suppression (relay attention, chunk 3) — attention as precision on prediction error
+        (Feldman-Friston). A modality carrying only ROUTINE (surprise small against its OWN loudest scale)
+        adapts and its precision falls toward HALF_SATURATED (biology's ~50% repetition suppression); a
+        surprise at that scale restores it to 1 — the loud/looming input, the lamppost, breaks through.
+        The scale is a decaying running MAX of the modality's surprise (substrate-relative, no magic bar).
+        This is what keeps a jammed field from drowning the signal (probe: overload sank it to 0.65) and
+        dims the self-driven road's routine flood WITHOUT a hand-coded exclude_sources filter — the flood
+        is simply predictable, so it adapts out."""
+        from core.suppression_posterior import HALF_SATURATED
+        s = max(0.0, float(surprise))
+        mx = max(s, 0.99 * float(self._relay_pe_max.get(modality, s)))   # decaying «loudest surprise» scale
+        self._relay_pe_max[modality] = mx
+        self._relay_attention[modality] = HALF_SATURATED + (1.0 - HALF_SATURATED) * min(1.0, s / (mx + 1e-6))
+
     def feed_image(self, image: "np.ndarray", label: "str | None" = None,
                    features: "dict | None" = None) -> dict:
         """Vision path — the substrate SEES a frame. The Gabor retina writes the visual
@@ -348,6 +363,7 @@ class SensorsMixin:
                 if _awake_to_frame:                  # is the EYE moving, not the WORLD, so the scan's own
                     self._appraise_and_apply(surprise)   # efference mutes the cross-fixation jolt — the brain
                     self._emit_prediction_error("зрение", surprise, "резкая смена вида")   # blanks the cortex
+                    self._relay_attend("visual", surprise)   # feed the relay: routine vision adapts, a jolt keeps it sharp
                 #                                          mid-saccade. Real visual surprise is cross-FRAME.
             except Exception:
                 pass
@@ -2323,6 +2339,7 @@ class SensorsMixin:
         try:
             appraisal = self._appraise_and_apply(
                 total_surprise, novelty, self._novelty_mean, form_learn)
+            self._relay_attend("phonemic", total_surprise)   # relay: routine speech/sound adapts, a surprise stays sharp
         except Exception:
             pass
         # Habituate BOTH predictors toward this input (circular-EMA = mean of unit
