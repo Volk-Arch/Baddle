@@ -67,7 +67,11 @@ class VisionConcepts:
         graph-free prior hearing uses; the wave holds recognition, not what-follows-what."""
         self._bc = BeliefCore(n_units=self._n_units, seed=self._seed)
         for w, proto in self._proto.items():
-            self._bc.plant_belief(w, proto)       # project feature → phases, plant attractor (node)
+            # weight ~ how OFTEN this concept was grounded → a deeper basin for a frequently-lived one
+            # (idea 4: the wave carries frequency in DEPTH, as the store did in node multiplicity). A gentle
+            # log so a 100×-seen concept doesn't swamp a fresh one; ×1 for a once-seen. Plant ONCE (not N
+            # times) — no stale outer-products, the depth is clean.
+            self._bc.plant_belief(w, proto, weight=1.0 + float(np.log(max(1, self._n.get(w, 1)))))
 
     def learn_transition(self, prev_word: str, cur_word: str) -> None:
         """Strengthen the succession prev→cur — a Hebbian COUNT (`_edges`), not a planted wave edge.

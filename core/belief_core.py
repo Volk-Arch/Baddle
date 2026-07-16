@@ -69,9 +69,11 @@ class BeliefCore:
         self._proj_key, self._proj_val = key, out
         return out.copy()
 
-    def plant_belief(self, key: str, embedding) -> None:
-        """Plant a concept (graph node) as an attractor, from its semantic embedding."""
-        self.plant_node(key, self._project(embedding))
+    def plant_belief(self, key: str, embedding, weight: float = 1.0) -> None:
+        """Plant a concept (graph node) as an attractor, from its semantic embedding. `weight` scales the
+        basin DEPTH — a concept re-lived often is planted deeper (weight ~ frequency), so «what comes to
+        mind» (`related`) and recognition (`_settle`) favour it — the word-frequency effect (idea 4)."""
+        self.plant_node(key, self._project(embedding), weight=weight)
 
     def plant_relation(self, from_embedding, to_embedding, weight: float = 1.0) -> None:
         """Plant a causal edge between two concepts, from their embeddings (graph teaches the wave)."""
@@ -294,7 +296,20 @@ class BeliefCore:
         if not others:
             return []
         bar = adaptive_resonance_threshold(np.array([o for _, o in others]), sigma_k=sigma_k, robust=True)
-        return sorted(((k, round(o, 3)) for k, o in others if o >= bar), key=lambda t: -t[1])[:top_k]
+        rel = [(k, o) for k, o in others if o >= bar]                     # WHICH are related — raw overlap (the bar)
+        # …but a FREQUENTLY-lived concept comes to mind FIRST among them (idea 4): lift the RANK by basin
+        # DEPTH (grows when a concept is re-planted with weight ~ frequency), a gentle log — not a takeover.
+        # The bar above stays on RAW overlap, so depth reorders, never changes membership; `familiarity`
+        # (the absolute «have I met this») reads raw overlap too — frequency must not inflate it.
+        rel.sort(key=lambda t: -t[1] * (1.0 + np.log1p(self._depth(t[0]))))
+        return [(k, round(o, 3)) for k, o in rel][:top_k]
+
+    def _depth(self, key) -> float:
+        """Basin depth of a planted concept = z†W_sym z / n — how strongly the field holds it. Grows when
+        the concept is re-planted (weight ~ frequency); ≈1 for a once-lived concept. The wave's carrier of
+        frequency, where the graph used node multiplicity."""
+        z = np.exp(1j * self._nodes[key])
+        return float(np.real(np.conj(z) @ (self.W_sym @ z)) / self.n)
 
     def familiarity(self, cue) -> float:
         """«Have I met this?» — recognition STRENGTH ∈ [0,1], the honest novelty signal (1 − this = novel).

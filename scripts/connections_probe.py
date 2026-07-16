@@ -116,6 +116,25 @@ def main() -> None:
     check("a stranger is NOT (familiarity → 0, no «нет распределения» trap)", fam_new < 0.4, f"{fam_new:.2f}")
     check("familiar and stranger are cleanly separable", min(fam_known) > fam_new)
 
+    print("\n=== F. frequency — a FREQUENT concept comes to mind first (idea 4), familiarity stays honest ===")
+    bc2 = BeliefCore(n_units=512, seed=5)
+    a = RNG.standard_normal(D); a /= np.linalg.norm(a)
+    b = RNG.standard_normal(D); b /= np.linalg.norm(b)
+    q = a + b; q /= np.linalg.norm(q)                          # equidistant → overlap can't decide
+    for _ in range(6):
+        bc2.plant_belief("frequent", a)                       # lived 6× → deeper basin
+    bc2.plant_belief("rare", b)                               # lived once
+    for i in range(6):
+        d = RNG.standard_normal(D); bc2.plant_belief(f"d{i}", d / np.linalg.norm(d))
+    order = [k for k, _ in bc2.related(q, top_k=8)]
+    check("depth-weighted related brings the FREQUENT concept to mind before the RARE",
+          "frequent" in order and ("rare" not in order or order.index("frequent") < order.index("rare")),
+          f"order={order[:4]}")
+    # familiarity of a stranger must NOT be inflated by the frequent concept's depth
+    s = RNG.standard_normal(D); s /= np.linalg.norm(s)
+    check("familiarity stays honest — frequency does not make a stranger «met»", bc2.familiarity(s) < 0.4,
+          f"stranger fam {bc2.familiarity(s):.2f}")
+
     print("\n" + "=" * 64)
     print(f"CONNECTIONS RADIAL: {sum(RESULTS)}/{len(RESULTS)} green")
     print("=" * 64)
