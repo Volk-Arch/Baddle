@@ -2287,6 +2287,15 @@ class SensorsMixin:
                     _emb, top_k=1, min_similarity=0.0)
                 _top = float(_hits[0][1]) if _hits else 0.0
                 novelty = max(0.0, min(1.0, 1.0 - _top))
+                # …but familiarity is «a trace in ANY memory organ», not just the symbolic store. If
+                # belief_core RECOGNISES this — pattern-completes onto a crystallised concept — it is
+                # NOT novel, whatever the store's nearest row says. So the substrate's own recognition
+                # can only LOWER novelty; the graph carries what the wave hasn't crystallised yet, and
+                # the wave's share rises as it learns (вес к S1). `familiarity` is the honest recognition
+                # strength (best match over the field's baseline) — NOT `related`, which fires on strangers.
+                _bc = getattr(self.substrate, "belief_core", None)
+                if _bc is not None:
+                    novelty = min(novelty, 1.0 - float(_bc.familiarity(_emb)))
             except Exception:
                 novelty = 0.0
         # Track the substrate's typical novelty (slow «weather» EMA) — the operating

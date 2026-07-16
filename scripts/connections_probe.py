@@ -105,6 +105,17 @@ def main() -> None:
     check("…and the cues themselves are excluded",
           not ({"c3_m0", "c3_m1"} & {r for r, _ in rel_multi}))
 
+    print("\n=== E. familiarity — «have I met this?» (the honest novelty signal, NOT related) ===")
+    # a KNOWN concept's own embedding → recognised (→1); a random far vector → stranger (→0). related()
+    # would fire on the stranger (substrate-relative); familiarity must NOT — it's an ABSOLUTE question.
+    fam_known = [bc.familiarity(emb[k]) for k in emb]
+    stranger = RNG.standard_normal(D)
+    fam_new = bc.familiarity(stranger / np.linalg.norm(stranger))
+    print(f"   known {np.mean(fam_known):.2f} (min {min(fam_known):.2f})   stranger {fam_new:.2f}")
+    check("a known concept is recognised (familiarity → 1)", min(fam_known) > 0.6, f"min {min(fam_known):.2f}")
+    check("a stranger is NOT (familiarity → 0, no «нет распределения» trap)", fam_new < 0.4, f"{fam_new:.2f}")
+    check("familiar and stranger are cleanly separable", min(fam_known) > fam_new)
+
     print("\n" + "=" * 64)
     print(f"CONNECTIONS RADIAL: {sum(RESULTS)}/{len(RESULTS)} green")
     print("=" * 64)

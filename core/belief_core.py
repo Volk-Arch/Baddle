@@ -296,6 +296,30 @@ class BeliefCore:
         bar = adaptive_resonance_threshold(np.array([o for _, o in others]), sigma_k=sigma_k, robust=True)
         return sorted(((k, round(o, 3)) for k, o in others if o >= bar), key=lambda t: -t[1])[:top_k]
 
+    def familiarity(self, cue) -> float:
+        """«Have I met this?» — recognition STRENGTH ∈ [0,1], the honest novelty signal (1 − this = novel).
+        1 = a known concept: it pattern-completes onto ITS attractor (one overlap ≈ 1, the rest at the
+        field's baseline). 0 = a stranger: it settles onto nothing, every overlap sits at that baseline.
+
+        NOT `related()` — that is substrate-RELATIVE and returns the least-unrelated even for a stranger
+        («нет распределения → экстремум», measured to fire on every novel input), so it cannot answer an
+        ABSOLUTE «is this close to anything». This asks how far the BEST match stands over the input's OWN
+        baseline overlap with the field: a stranger's best barely clears its mean (→0), a known concept's
+        towers over it (→1). Substrate-relative to the field's SCALE (baseline + a saturated attractor),
+        no absolute cutoff. 0 under 3 concepts — no field to recognise against."""
+        if isinstance(cue, str):
+            xi = self._nodes.get(cue)
+            if xi is None:
+                return 0.0
+        else:
+            xi = self._project(np.asarray(cue, dtype=float)) % TWO_PI
+        if len(self._nodes) < 3:
+            return 0.0
+        ov = np.array([float(np.cos(xi - x).mean()) for x in self._nodes.values()])
+        o_max = float(ov.max())
+        base = float((ov.sum() - o_max) / (len(ov) - 1))     # the input's own baseline overlap with the field
+        return float(np.clip((o_max - base) / (1.0 - base + 1e-9), 0.0, 1.0))
+
     # ── the ABSTRACTION reading — «тема = сумма волн» (Igor 2026-06-22, the missing floor) ───────────
     # A theme is NOT one concept, and NOT the blurred superposition-MIX of its concepts (отлив's phase ≠
     # светоросль's — averaging them is mud; the царь-прогон proved nearest-overlap blurs to ~0.5 for
