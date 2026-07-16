@@ -315,16 +315,15 @@ class FreeRun(_RunBase):
                 cfg[k] = world_kw[k]
         # subprocess, NOT multiprocessing: a spawn child re-imports the parent's __main__ (the whole
         # Flask server); `-m process.drive_host` is born clean — numpy + drive_world only.
-        # engine="carla" — the SAME ring contract served by CARLA's UE4 (process/carla_host) on its
-        # OWN interpreter (.venv-carla, py3.12 — the carla wheel's ABI). The decoupling bought this:
+        # engine="carla10" — the SAME ring contract served by CARLA's UE5 (process/carla_host) on its
+        # OWN interpreter (.venv-carla10, py3.12 — the carla wheel's ABI). The decoupling bought this:
         # the substrate cannot tell the sandbox from a AAA world.
         root = Path(__file__).resolve().parent.parent
         self.engine = str((world_kw or {}).get("engine") or "numpy")
         if self.engine in ("carla", "carla10"):
-            # carla = UE4 0.9.16 (.venv-carla) · carla10 = UE5 0.10 (.venv-carla10, CarlaUnreal.exe).
-            # SAME host module: the API surface we use is identical (semantic tags, sensors, TL
-            # stop-waypoints all verified equal); only the wheel's ABI home differs.
-            venv = ".venv-carla10" if self.engine == "carla10" else ".venv-carla"
+            # CARLA UE5 0.10 (.venv-carla10, CarlaUnreal.exe). UE4 0.9.16 (.venv-carla) was retired
+            # 2026-07-16 — only the wheel's ABI home differed; the host module + API surface are one.
+            venv = ".venv-carla10"
             pyexe = root / venv / "Scripts" / "python.exe"
             if not pyexe.exists():
                 raise RuntimeError(f"engine={self.engine} needs {venv} (py3.12 + the carla wheel)")

@@ -1,9 +1,9 @@
 """CARLA world HOST — the SAME shared-ring contract as process/drive_host, the world is CARLA's
-UE4 engine. The decoupling bought exactly this: the world is a process behind a seqlock ring; the
+UE5 engine. The decoupling bought exactly this: the world is a process behind a seqlock ring; the
 substrate samples frames and writes motor and cannot tell the numpy sandbox from a AAA simulator.
 
-Runs on its OWN interpreter (.venv-carla, Python 3.12 — the carla wheel's ABI), spawned by FreeRun:
-    <.venv-carla python> -m process.carla_host <shm_name> <cfg-json>
+Runs on its OWN interpreter (.venv-carla10, Python 3.12 — the carla wheel's ABI), spawned by FreeRun:
+    <.venv-carla10 python> -m process.carla_host <shm_name> <cfg-json>
 process.drive_host imports cleanly there (numpy-only) and provides the ring protocol AND the
 viewer painter — the waves overlay works over Town10 exactly as over the sandbox.
 
