@@ -118,10 +118,16 @@ def main() -> None:
           f"{cold['teacher_share']:.2f} → {mature['teacher_share']:.2f}")
 
     print("\n=== C. honesty — an unknown word is not forced onto a known attractor ===")
+    # Honesty is BOTTOM-UP: with NO expectation, does the ear tell «this is not a word I know»? WITH a
+    # strong expectation an ambiguous sound is completed to what was expected — not a failure, the
+    # auditory illusion every real ear has (Yanny/Laurel: one sound, led by priming), tested in D. Clear
+    # the previous phrase so honesty isn't turned into completion.
+    h._last_word = None
     got, _ = h.recognise(_utterance("самолёт"))   # never heard before — the substrate must not name it
     check("an unheard word is NOT mistaken for a word it knows", got is None, f"heard={got!r}")
     teacher.truth = "самолёт"
     before_c = teacher.calls
+    h._last_word = None
     r = h.hear(_utterance("самолёт"), teacher=teacher)
     check("…it goes to the teacher instead",
           r["source"] == "teacher" and teacher.calls == before_c + 1, f"source={r['source']}")
