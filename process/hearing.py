@@ -163,15 +163,26 @@ class LearnedHearing:
     _Z_BAR = 2.0
 
     def _resonate(self, feat, expect: Optional[str] = None, mu: float = 0.0) -> tuple:
-        """Settle, then keep the winner only if it is an OUTLIER among the other known words."""
-        settled = self._concepts._settle(feat, expect=expect, mu=mu)
-        if settled is None:
-            return (None, 0.0)
-        nodes = self._concepts._bc._nodes
-        words = list(nodes)
+        """Name the sound by its nearest decorrelated PROTOTYPE, kept only if that winner is an
+        OUTLIER among the other known words — and lifted toward what the last word predicts.
+
+        Decides on the prototype, NOT the belief settle. Measured on a real mouth (record2, LOO):
+        the settle denoises a little but over-commits, confabulating a heard word onto an acoustic
+        NEIGHBOUR (кот→тик) — 42% confidently wrong; the word survived the ear and died in the
+        neocortex. The decorrelated prototype the organ already keeps carries ~2× the settle's
+        recognition, so deciding on it HALVES the confabulation into honest «не знаю» (defer → the
+        teacher) at no cost to what it gets right. The settle's one real job here — hosting the
+        top-down prior — becomes a precision-weighted lift on the EXPECTED word's match, so active
+        inference survives: an ambiguous sound tips to what usually follows, a crisp one overrides it."""
+        proto = self._concepts._proto
+        words = list(proto)
         if len(words) < self._MIN_CONTRAST:
             return (None, 0.0)
-        sims = np.array([float(np.cos(settled - nodes[w]).mean()) for w in words])
+        # `feat` is already unit-normed + decorrelated by `_decorrelated`, the same form the match
+        # distribution below was accumulated on — so the decision and the guard speak one language.
+        sims = np.array([float(_unit(proto[w]) @ feat) for w in words])
+        if expect in proto and mu > 0.0:               # top-down prior — lift the EXPECTED word,
+            sims[words.index(expect)] += float(mu) * float(sims.std())   # scaled to the spread, no floor
         best = int(np.argmax(sims))
         rest = np.delete(sims, best)
         sd = float(rest.std())
@@ -181,25 +192,19 @@ class LearnedHearing:
         # Standing out among the words I know is NOT enough — an unknown word stands out too, simply by
         # landing nearest to something (measured: «велосипед» and «абракадабра», never heard, scored
         # z = 3.4 and 4.4 and were named with confidence). So also ask the honest question: does this
-        # sound like a word I actually know? Answered against the PROTOTYPE, and against the substrate's
-        # own experience of familiar speech (mean − 2σ over teacher-vouched hearings) — no fixed floor.
-        # Below it → «не знаю», and the teacher is asked. This is what keeps hearing from confabulating.
-        #
-        # The guard arms as soon as there is a spread to speak against (4 samples). It used to wait for
-        # 8, and in the gap between «vocabulary grounded» and «guard armed» the substrate confidently
-        # heard a phrase of words it had never met — the confabulation this whole bar exists to stop.
+        # match as well as a word I actually KNOW usually matches its prototype? — the running mean − 2σ
+        # over teacher-vouched hearings, now over the SAME quantity the decision uses (self-consistent),
+        # no fixed floor. Below it → «не знаю», and the teacher is asked. This is what stops confabulation.
         if self._match_n >= 4:
-            proto = self._concepts._proto.get(words[best])
-            if proto is not None:
-                sd_m = (self._match_m2 / self._match_n) ** 0.5
-                if float(_unit(proto) @ feat) < self._match_mean - self._Z_BAR * sd_m:
-                    return (None, float(sims[best]))
+            sd_m = (self._match_m2 / self._match_n) ** 0.5
+            if float(sims[best]) < self._match_mean - self._Z_BAR * sd_m:
+                return (None, float(sims[best]))
         return (words[best], float(sims[best]))
 
     def recognise(self, wav) -> tuple:
-        """Settle the heard sound onto a word attractor, PRIMED by what usually follows the last word.
+        """Name the heard sound by its nearest prototype, PRIMED by what usually follows the last word.
 
-        The prior is precision-weighted the way the eye's is: bottom-up settles first, and the
+        The prior is precision-weighted the way the eye's is: bottom-up reads first, and the
         expectation only tips a read that had no clear winner — a crisply heard word overrides what
         was expected, an ambiguous one is rescued by it. Returns (word|None, score)."""
         raw = self._framed(wav)
