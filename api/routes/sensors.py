@@ -294,10 +294,12 @@ def api_voice_listen():
         try:
             x = _np.asarray(wf, dtype=float)
             sr = int(data.get("sr", 22050))
-            rt._hear_voice(x)                      # whose voice (gated to voiced)
+            rt._hear_voice(x)                      # whose voice (gated to voiced) → sets _active_profile
             voice_identity = rt._last_voice_identity
             if not heard:
-                res = rt.hearing.listen(x, sr)     # ITS OWN ears first; the teacher only for the rest
+                # WHO ⊥ WHAT: the identity organ just named the speaker; the ear talker-normalises
+                # the words to THAT person, never guessing «my person» itself.
+                res = rt.hearing.listen(x, sr, speaker=rt._active_profile)  # ITS OWN ears first
                 heard = res.get("text") or ""
                 hearing_info = {"source": res.get("source"),
                                 "maturity": res.get("maturity")}
