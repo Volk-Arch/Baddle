@@ -97,7 +97,11 @@ def api_chat():
             emb = rt.text_encoder.encode(text)
             similar = rt.graph.retrieve_similar(emb, top_k=1, min_similarity=0.0)
             top_sim = float(similar[0][1]) if similar else 0.0
-            topic_novel = (1.0 - top_sim) > HALF_SATURATED
+            novelty = 1.0 - top_sim
+            _bc = getattr(rt.substrate, "belief_core", None)
+            if _bc is not None:                                  # the wave knows this topic → not novel
+                novelty = min(novelty, 1.0 - float(_bc.familiarity(emb)))
+            topic_novel = novelty > HALF_SATURATED
         # Only deepen when there's actually material to converge on — a cold /
         # near-empty store does a fast single-shot chat instead of a slow think.
         store_has_material = len(rt.graph.nodes) >= _CHAT_ESCALATE_MIN_NODES

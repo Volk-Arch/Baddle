@@ -1869,6 +1869,9 @@ class SensorsMixin:
                             _emb, top_k=1, min_similarity=0.0, exclude_ids={nid})
                         novelty = max(0.0, min(
                             1.0, 1.0 - (float(_hits[0][1]) if _hits else 0.0)))
+                        _bc = getattr(self.substrate, "belief_core", None)
+                        if _bc is not None:                       # recognised by the wave → not novel
+                            novelty = min(novelty, 1.0 - float(_bc.familiarity(_emb)))
                 except Exception:
                     novelty = 0.0
                 self._appraise_and_apply(
