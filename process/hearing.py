@@ -46,6 +46,10 @@ def _unit(v) -> np.ndarray:
 # 7 frames — the probe's optimum (k=3 → 81.5%, k=7 → 87.7%). Equal frames, not natural ones: the
 # word is TIME-NORMALISED, which is what lets one node hold utterances of different tempo (the probe
 # varies tempo ±18% and identity survives). Fewer frames blur the order back into a timbre.
+# ⊙ More frames (10) lift whole-word recognition on a real mouth (69→75%, record2 LOO) but do NOT
+# sharpen CONSONANTS — equal frames dilute the brief onset with the shared vowel, and 10 tripped the
+# synth cold-start gate. Sharper consonants want onset-emphasis / natural-rate frames, not more equal
+# ones — its own chunk, deferred.
 COCHLEAR_FRAMES = 7
 
 
@@ -57,6 +61,7 @@ class LearnedHearing:
         self._adapter = CochlearPhaseAdapter()
         self._concepts = VisionConcepts(n_units=256, seed=seed)  # word → phase attractor (same organ)
         self._last_word: Optional[str] = None
+        self._assoc: dict = {}                                   # {prev: {cur: weight}} — Hebbian succession, graph-free
         self._hist: deque = deque(maxlen=32)                     # recent sounds → the common component
         # «What a word I actually know resonates like» — grown from teacher-vouched hearings (Welford).
         self._match_n = 0
@@ -209,6 +214,47 @@ class LearnedHearing:
                 return (None, float(sims[best]))
         return (words[best], float(sims[best]))
 
+    # ── the prior, WITHOUT a graph ────────────────────────────────────────────────────
+    # «What follows what» was a followed_by edge planted in the neocortex (belief_core), and the ear
+    # walked that little directed graph for its expectation. It doesn't need one. The context is
+    # already the last word; the succession is a Hebbian weight over the words themselves, read back
+    # in FEATURE space — the successors summed into one expected feature, resonated against the
+    # prototypes. Measured on real connected speech (record4), this graph-free prior matched the edge
+    # graph's rescue AND predicted adj→noun cleaner (the directed edges mispredicted сильный→кот where
+    # the association got it right). The graph is a scaffold the association subsumes — so the ear
+    # stops planting edges and reads its own field. (belief_core keeps its edges for vision/route.)
+    def _associate(self, prev: str, cur: str) -> None:
+        """cur followed prev → strengthen their succession (Hebbian, no edge planted)."""
+        p, c = str(prev or "").strip(), str(cur or "").strip()
+        if not p or not c or p == c:
+            return
+        self._assoc.setdefault(p, {})
+        self._assoc[p][c] = self._assoc[p].get(c, 0.0) + 1.0
+
+    def _predict_next(self, word: str) -> tuple:
+        """What usually follows `word` — the prior, as an associative recall in feature space rather
+        than a graph walk. Each successor is weighted by how often it followed and summed into one
+        expected feature; the nearest prototype to that blend is the expectation. (word|None, conf)."""
+        succ = self._assoc.get(str(word or "").strip())
+        proto = self._concepts._proto
+        if not succ or not proto:
+            return (None, 0.0)
+        total = sum(succ.values()) or 1.0
+        dim = len(next(iter(proto.values())))
+        pred = np.zeros(dim)
+        for c, w in succ.items():
+            if c in proto:
+                pred = pred + (w / total) * _unit(proto[c])
+        if not np.any(pred):
+            return (None, 0.0)
+        pred = _unit(pred)
+        best, bs = None, -2.0
+        for w, pv in proto.items():
+            s = float(_unit(pv) @ pred)
+            if s > bs:
+                best, bs = w, s
+        return (best, max(0.0, bs))
+
     def recognise(self, wav) -> tuple:
         """Name the heard sound by its nearest prototype, PRIMED by what usually follows the last word.
 
@@ -221,7 +267,7 @@ class LearnedHearing:
         feat = self._decorrelated(raw)
         word, score = self._resonate(feat)                    # bottom-up first
         if word is None and self._last_word:                  # ambiguous → what usually follows?
-            expect, conf = self._concepts.next_after(self._last_word)
+            expect, conf = self._predict_next(self._last_word)
             if expect:
                 word, score = self._resonate(feat, expect=expect, mu=max(0.0, float(conf)))
         return (word, float(score))
@@ -265,7 +311,7 @@ class LearnedHearing:
         else:
             self.own_calls += 1
         if self._last_word and word and self._last_word != word:
-            self._concepts.learn_transition(self._last_word, word)   # what follows what — the prior grows
+            self._associate(self._last_word, word)              # what follows what — the prior grows
         self._last_word = word
         return {"word": word, "source": source, "score": round(float(score), 3)}
 
@@ -405,7 +451,7 @@ class LearnedHearing:
             f = _unit(f - np.mean(self._hist, axis=0))
         w, s = self._resonate(f)
         if w is None and expect:
-            nxt, conf = self._concepts.next_after(expect)
+            nxt, conf = self._predict_next(expect)
             if nxt:
                 w, s = self._resonate(f, expect=nxt, mu=max(0.0, float(conf)))
         return (w, s)
@@ -461,11 +507,11 @@ class LearnedHearing:
                 "maturity": self.maturity()}
 
     def _plant_sequence(self, words: list) -> None:
-        """What follows what — the sequence prior grows out of ordinary listening."""
+        """What follows what — the sequence prior grows out of ordinary listening (Hebbian, no graph)."""
         prev = self._last_word
         for w in words:
             if prev and w and prev != w:
-                self._concepts.learn_transition(prev, w)
+                self._associate(prev, w)
             prev = w
         self._last_word = prev
 
@@ -478,12 +524,14 @@ class LearnedHearing:
         could never actually fall silent — it only fell silent WITHIN a session. Maturity has to
         accumulate across a life, or it is not maturity.
 
-        Stored: the words themselves, and the substrate's sense of what recognising a familiar word
-        FEELS like (`_match_*` — the bar that keeps it from confabulating; relearning it from zero
-        would leave a grounded vocabulary briefly unguarded, which is exactly when it hallucinated
-        before). The recent-sound history is NOT stored — it re-forms from the next few sounds."""
+        Stored: the words themselves, the succession the ear has learned (`_assoc` — the graph-free
+        prior, so «понимание с полуслова» outlives a restart too), and the substrate's sense of what
+        recognising a familiar word FEELS like (`_match_*` — the bar that keeps it from confabulating;
+        relearning it from zero would leave a grounded vocabulary briefly unguarded, which is exactly
+        when it hallucinated before). The recent-sound history is NOT stored — it re-forms."""
         return {
             "concepts": self._concepts.to_dict(),
+            "assoc": {p: dict(c) for p, c in self._assoc.items()},
             "match": {"n": int(self._match_n), "mean": float(self._match_mean),
                       "m2": float(self._match_m2)},
             "teacher_calls": int(self.teacher_calls),
@@ -497,6 +545,7 @@ class LearnedHearing:
         if not d:
             return
         self._concepts = VisionConcepts.from_dict(d.get("concepts") or {})
+        self._assoc = {p: dict(c) for p, c in (d.get("assoc") or {}).items()}
         m = d.get("match") or {}
         self._match_n = int(m.get("n", 0))
         self._match_mean = float(m.get("mean", 0.0))
@@ -507,8 +556,8 @@ class LearnedHearing:
     # ── the «weight shifts to S1» curve, for hearing ─────────────────────────────────
     def maturity(self) -> dict:
         """The falling share of teacher calls — the falsifiable sign that hearing is being learned
-        (planning/learned-hearing.md: «доля обращений к STT на ЗНАКОМОЙ речи ПАДАЕТ»). Without it,
-        it is far too easy to believe the substrate hears when the teacher is quietly doing the work."""
+        («доля обращений к STT на ЗНАКОМОЙ речи ПАДАЕТ»). Without it, it is far too easy to believe
+        the substrate hears when the teacher is quietly doing the work."""
         total = self.teacher_calls + self.own_calls
         return {
             "vocabulary": len(self._concepts._proto),
