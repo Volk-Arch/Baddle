@@ -264,8 +264,8 @@ class LearnedHearing:
     _MIN_WORD_MS = 90      # anything briefer is a click, not a word
 
     def _segments(self, wav, sr: int) -> list:
-        """Cut an utterance at its silences. The bar is the sound's OWN quiet — a fraction of its
-        median energy — not a fixed dB floor, so a whisper and a shout segment alike."""
+        """Cut an utterance at its silences. The bar is the sound's OWN quiet — a fraction of how
+        loud it gets WHEN sounding — not a fixed dB floor, so a whisper and a shout segment alike."""
         x = np.asarray(wav, dtype=float).reshape(-1)
         win = max(1, int(sr * 0.01))                            # 10 ms frames
         n = x.size // win
@@ -273,7 +273,16 @@ class LearnedHearing:
             return [x] if x.size else []
         e = np.array([float(np.sqrt((x[i * win:(i + 1) * win] ** 2).mean() + 1e-12))
                       for i in range(n)])
-        bar = 0.25 * float(np.median(e[e > 0])) if np.any(e > 0) else 0.0
+        # Silence is quiet relative to the SPEECH, not to the whole clip. The old bar took a
+        # fraction of the MEDIAN frame — which silently inverts when the utterance is mostly pause
+        # (a real mouth speaking isolated words with gaps): the median then sits DOWN in the
+        # silence itself, the bar falls below the room floor, every frame reads «loud», and the turn
+        # never splits — measured, 65s of clearly-spoken words collapsed to ONE segment. Anchor the
+        # bar to the sound's own LOUD level instead — the median of the above-median frames — so a
+        # clip that is 10% or 90% speech segments alike.
+        med = float(np.median(e[e > 0])) if np.any(e > 0) else 0.0
+        loud_level = float(np.median(e[e > med])) if np.any(e > med) else med
+        bar = 0.15 * loud_level
         loud = e > bar
         segs, run = [], None
         gap = 0
