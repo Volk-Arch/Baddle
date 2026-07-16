@@ -96,6 +96,15 @@ def main() -> None:
     check("an embedding cue surfaces the right cluster", hit >= 2,
           f"query near c2 → {[r for r, _ in rel_q]} ({hit}/3 in c2)")
 
+    print("\n=== D. the multi-cue query — superpose several cues, find the shared region ===")
+    # two cues from cluster 3 → the REST of cluster 3 should surface (a context query, not one word)
+    rel_multi = bc.related(["c3_m0", "c3_m1"], top_k=3)
+    hit_m = sum(1 for r, _ in rel_multi if cluster_of.get(r) == 3)
+    check("superposed cues surface their shared cluster (idea 3)", hit_m >= 2,
+          f"superpose(c3_m0, c3_m1) → {[r for r, _ in rel_multi]} ({hit_m} in c3)")
+    check("…and the cues themselves are excluded",
+          not ({"c3_m0", "c3_m1"} & {r for r, _ in rel_multi}))
+
     print("\n" + "=" * 64)
     print(f"CONNECTIONS RADIAL: {sum(RESULTS)}/{len(RESULTS)} green")
     print("=" * 64)

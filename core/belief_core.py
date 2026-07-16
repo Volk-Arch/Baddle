@@ -270,20 +270,29 @@ class BeliefCore:
     # relatedness as an associative GIST — loose by nature (that IS association), sharper as the field's
     # resolution grows. Precise retrieval stays indexed; this is the mind's «что рядом», not exact RAG.
     def related(self, cue, top_k: int = 5, sigma_k: float = 1.0) -> list:
-        """The concepts most RELATED to `cue` — a planted concept KEY (its neighbourhood) or a query
-        EMBEDDING (projected in, the graph-cosine twin). Substrate-relative: the outliers over the
-        field's OWN overlap distribution (robust median+MAD — a few related among many unrelated), not a
-        magic cutoff. Returns [(key, overlap)] desc, self excluded, at most `top_k`; [] under 3 concepts
-        (no distribution to speak against)."""
+        """The concepts most RELATED to `cue` — the lateral read. `cue` is a planted concept KEY (its
+        neighbourhood), a LIST of keys (their SUPERPOSITION — «what is near ALL of these», a multi-cue
+        context query the graph's single-vector cosine cannot do; measured to surface the shared region,
+        even soft-analogy: {москва,франция}→париж), or a query EMBEDDING (projected in, the cosine twin).
+        Substrate-relative: outliers over the field's OWN overlap distribution (robust median+MAD — a few
+        related among many unrelated), not a magic cutoff. Returns [(key, overlap)] desc, cue(s) excluded,
+        at most `top_k`; [] under 3 concepts (no distribution to speak against).
+
+        (Linear analogy by phase arithmetic — c+b−a — does NOT survive the tanh/phase projection, measured
+        0/6; superposition is the wave's combinational query, arithmetic stays on the raw embedding.)"""
         if isinstance(cue, str):
-            xi, exclude = self._nodes.get(cue), cue
+            xi, exclude = self._nodes.get(cue), {cue}
             if xi is None:
                 return []
+        elif isinstance(cue, (list, tuple)) and cue and all(isinstance(c, str) for c in cue):
+            xi, exclude = self.superpose(cue)[0], set(cue)     # SUPERPOSE the cues → their shared region
         else:
-            xi, exclude = self._project(np.asarray(cue, dtype=float)) % TWO_PI, None
+            xi, exclude = self._project(np.asarray(cue, dtype=float)) % TWO_PI, set()
         if len(self._nodes) < 3:
             return []
-        others = [(k, float(np.cos(xi - x).mean())) for k, x in self._nodes.items() if k != exclude]
+        others = [(k, float(np.cos(xi - x).mean())) for k, x in self._nodes.items() if k not in exclude]
+        if not others:
+            return []
         bar = adaptive_resonance_threshold(np.array([o for _, o in others]), sigma_k=sigma_k, robust=True)
         return sorted(((k, round(o, 3)) for k, o in others if o >= bar), key=lambda t: -t[1])[:top_k]
 
