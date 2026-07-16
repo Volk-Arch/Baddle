@@ -453,8 +453,6 @@ def _apply_dialectic_belief(
 # default when the LLM (or the heuristic fallback) is unsure.
 AUTO_TYPES = ("hypothesis", "fact", "question", "observation", "thought")
 
-# Negation cues for the auto_evidence heuristic fallback.
-_NEGATION_CUES = ("не ", "нет", "но ", "однако", "напротив", "опроверг")
 
 
 def auto_type(
@@ -505,57 +503,6 @@ def auto_type(
     return "thought", 0.5
 
 
-def auto_evidence(
-    llm_gateway: LLMGateway,
-    substrate: Substrate,
-    state: StateVector,
-    parent_text: str,
-    child_text: str,
-) -> tuple[str, float]:
-    """Classify a parent↔child relation → (relation, strength) — never fails.
-
-    `relation` ∈ {supports, contradicts}; `strength` ∈ [0, 1]. Asks the LLM
-    for «ПОДДЕРЖИВАЕТ/ОПРОВЕРГАЕТ СИЛА»; on failure falls back к a
-    negation-cue heuristic on the child text. Feeds `graph.bump_evidence`.
-
-    Per V1 graph_logic._auto_evidence_relation.
-    """
-    parent = (parent_text or "").strip()
-    child = (child_text or "").strip()
-    if not parent or not child:
-        return "supports", 0.5
-    prompt = (
-        f'Гипотеза: «{parent}»\n'
-        f'Свидетельство: «{child}»\n\n'
-        'Свидетельство ПОДДЕРЖИВАЕТ или ОПРОВЕРГАЕТ гипотезу? '
-        'Сила — число 0-100. Ответь РОВНО двумя словами: '
-        '«ПОДДЕРЖИВАЕТ СИЛА» или «ОПРОВЕРГАЕТ СИЛА».'
-    )
-    try:
-        response = llm_gateway.chat(
-            user_message=prompt, substrate=substrate, state=state,
-            graph=None, text_encoder=None,
-        ).strip().lower()
-    except Exception:
-        response = ""
-    parts = response.split()
-    if parts:
-        strength = 0.5
-        if len(parts) >= 2:
-            try:
-                strength = float(parts[1].rstrip("%.,")) / 100.0
-            except ValueError:
-                strength = 0.5
-        strength = max(0.0, min(1.0, strength))
-        if parts[0].startswith("поддерж"):
-            return "supports", strength
-        if parts[0].startswith("опроверг") or parts[0].startswith("противоре"):
-            return "contradicts", strength
-    # Heuristic fallback — negation cues in the child text
-    low = child.lower()
-    if any(cue in low for cue in _NEGATION_CUES):
-        return "contradicts", 0.6
-    return "supports", 0.5
 
 
 def add_node_classified(
