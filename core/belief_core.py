@@ -27,6 +27,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from core.phase_memory import adaptive_resonance_threshold
+
 TWO_PI = 2 * np.pi
 
 
@@ -259,6 +261,31 @@ class BeliefCore:
         ph = np.asarray(phases, dtype=float)
         out = {k: float(np.cos(ph - xi).mean()) for k, xi in self._nodes.items()}
         return {k: round(v, 3) for k, v in sorted(out.items(), key=lambda t: -t[1]) if v > bar}
+
+    # ── the CONNECTIONS radial — «what is RELATED», the star's third read ──────────────────────────
+    # Recognition settles onto the ONE nearest attractor; cause/effect walk the directed edges. This
+    # reads the LATERAL neighbourhood — the concepts a cue phase-OVERLAPS, «what comes to mind» beside
+    # what caused it and what follows. A READOUT of W_sym (the same field the organ already holds), the
+    # wave twin of the graph's cosine retrieval: measured, the phase overlap recovers embedding
+    # relatedness as an associative GIST — loose by nature (that IS association), sharper as the field's
+    # resolution grows. Precise retrieval stays indexed; this is the mind's «что рядом», not exact RAG.
+    def related(self, cue, top_k: int = 5, sigma_k: float = 1.0) -> list:
+        """The concepts most RELATED to `cue` — a planted concept KEY (its neighbourhood) or a query
+        EMBEDDING (projected in, the graph-cosine twin). Substrate-relative: the outliers over the
+        field's OWN overlap distribution (robust median+MAD — a few related among many unrelated), not a
+        magic cutoff. Returns [(key, overlap)] desc, self excluded, at most `top_k`; [] under 3 concepts
+        (no distribution to speak against)."""
+        if isinstance(cue, str):
+            xi, exclude = self._nodes.get(cue), cue
+            if xi is None:
+                return []
+        else:
+            xi, exclude = self._project(np.asarray(cue, dtype=float)) % TWO_PI, None
+        if len(self._nodes) < 3:
+            return []
+        others = [(k, float(np.cos(xi - x).mean())) for k, x in self._nodes.items() if k != exclude]
+        bar = adaptive_resonance_threshold(np.array([o for _, o in others]), sigma_k=sigma_k, robust=True)
+        return sorted(((k, round(o, 3)) for k, o in others if o >= bar), key=lambda t: -t[1])[:top_k]
 
     # ── the ABSTRACTION reading — «тема = сумма волн» (Igor 2026-06-22, the missing floor) ───────────
     # A theme is NOT one concept, and NOT the blurred superposition-MIX of its concepts (отлив's phase ≠
