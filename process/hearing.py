@@ -180,21 +180,29 @@ class LearnedHearing:
             return (None, 0.0)
         # `feat` is already unit-normed + decorrelated by `_decorrelated`, the same form the match
         # distribution below was accumulated on — so the decision and the guard speak one language.
-        sims = np.array([float(_unit(proto[w]) @ feat) for w in words])
-        if expect in proto and mu > 0.0:               # top-down prior — lift the EXPECTED word,
-            sims[words.index(expect)] += float(mu) * float(sims.std())   # scaled to the spread, no floor
-        best = int(np.argmax(sims))
-        rest = np.delete(sims, best)
+        sims = np.array([float(_unit(proto[w]) @ feat) for w in words])   # RAW bottom-up match
+        decide = sims
+        if expect in proto and mu > 0.0:
+            # Top-down prior — lift the EXPECTED word for the DECISION only, by up to the honesty
+            # margin (_Z_BAR·σ at full confidence): a confident context can tip an ambiguous sound
+            # by as much as the bar it must clear, no more. The lift moves WHICH word wins, never
+            # WHETHER — the guard below reads the RAW match, so the prior cannot conjure a word the
+            # ear did not hear. Measured on real connected speech (record4): rescues «тик» «с
+            # полуслова» and lifts context-rescue 2/4→3/4, without hallucinating an absent word.
+            decide = sims.copy()
+            decide[words.index(expect)] += self._Z_BAR * float(mu) * float(sims.std())
+        best = int(np.argmax(decide))
+        rest = np.delete(decide, best)
         sd = float(rest.std())
-        z = (float(sims[best]) - float(rest.mean())) / sd if sd > 1e-9 else 0.0
+        z = (float(decide[best]) - float(rest.mean())) / sd if sd > 1e-9 else 0.0
         if z < self._Z_BAR:
             return (None, float(sims[best]))
         # Standing out among the words I know is NOT enough — an unknown word stands out too, simply by
         # landing nearest to something (measured: «велосипед» and «абракадабра», never heard, scored
         # z = 3.4 and 4.4 and were named with confidence). So also ask the honest question: does this
         # match as well as a word I actually KNOW usually matches its prototype? — the running mean − 2σ
-        # over teacher-vouched hearings, now over the SAME quantity the decision uses (self-consistent),
-        # no fixed floor. Below it → «не знаю», and the teacher is asked. This is what stops confabulation.
+        # over teacher-vouched hearings, over the RAW bottom-up match (NOT the lifted one: the prior tips
+        # which word, the ear says whether it's there at all). Below it → «не знаю», the teacher is asked.
         if self._match_n >= 4:
             sd_m = (self._match_m2 / self._match_n) ** 0.5
             if float(sims[best]) < self._match_mean - self._Z_BAR * sd_m:
