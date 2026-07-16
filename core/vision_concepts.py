@@ -61,27 +61,24 @@ class VisionConcepts:
 
     def _replant(self) -> None:
         """Rebuild the wave neocortex from the current prototypes — plant each concept as a phase
-        attractor (feature → projection → Hopfield outer-product), then re-lay the causal edges so
-        followed_by survives a prototype update. Cheap (few concepts); keeps the planted field in
-        sync with the prototypes instead of accumulating stale outer-products."""
+        attractor (feature → projection → Hopfield outer-product). Cheap (few concepts); keeps the
+        planted field in sync with the prototypes instead of accumulating stale outer-products.
+        Succession is NOT re-laid into the wave — it lives in `_edges` as a Hebbian COUNT, the same
+        graph-free prior hearing uses; the wave holds recognition, not what-follows-what."""
         self._bc = BeliefCore(n_units=self._n_units, seed=self._seed)
         for w, proto in self._proto.items():
             self._bc.plant_belief(w, proto)       # project feature → phases, plant attractor (node)
-        for (a, b), wgt in self._edges.items():   # re-lay followed_by edges among the concept nodes
-            if a in self._bc._nodes and b in self._bc._nodes:
-                self._bc.plant_edge(self._bc._nodes[a], self._bc._nodes[b], weight=wgt)
 
     def learn_transition(self, prev_word: str, cur_word: str) -> None:
-        """Plant a causal followed_by edge between two successive recognised concepts — active
-        inference on the WAVE (belief_core asymmetric phase edge), not in the graph. The field
-        learns what view follows what, so `predict_next` can generate the EXPECTED next, and an
-        unexpected transition (cat → suddenly dog) reads as causal surprise."""
+        """Strengthen the succession prev→cur — a Hebbian COUNT (`_edges`), not a planted wave edge.
+        The count is what the route lap already trusts over the belief-settle («the settle drifts to a
+        neighbour among similar attractors, but the edge COUNTS are exact»), so views learn what follows
+        what the same graph-free way hearing does; `next_after` reads the count, an unexpected transition
+        (cat → suddenly dog) is the surprise."""
         a, b = str(prev_word or "").strip(), str(cur_word or "").strip()
         if not a or not b or a == b or a not in self._proto or b not in self._proto:
             return
         self._edges[(a, b)] = self._edges.get((a, b), 0.0) + 1.0
-        if a in self._bc._nodes and b in self._bc._nodes:
-            self._bc.plant_edge(self._bc._nodes[a], self._bc._nodes[b], weight=1.0)
 
     def _settle(self, feature, expect: "str | None" = None, mu: float = 0.0) -> "np.ndarray | None":
         """Project a feature into phases and let the field settle into an attractor (the denoise).
@@ -127,16 +124,19 @@ class VisionConcepts:
             return 2.0
         return float(1.0 - np.cos(settled - node).mean())
 
-
     def next_after(self, word: str) -> "tuple[str | None, float]":
-        """What the causal edges predict AFTER this concept — генеративный проход по волне от the
-        concept node itself. Lets feed_image ask «что я жду увидеть дальше» and flag an unexpected
-        transition (cat → suddenly dog) as causal surprise."""
-        node = self._bc._nodes.get(str(word or "").strip())
-        if node is None:
+        """What usually follows `word` — the strongest Hebbian succession COUNT (argmax over `_edges`),
+        weighted by how consistently it followed (count / total). Graph-free: NO wave-settle pass, which
+        drifts to a neighbour among similar attractors (the route lap found the counts exact instead —
+        this unifies views onto the same read). Lets the eye ask «что я жду увидеть дальше» and flag an
+        unexpected transition as surprise. (word|None, conf)."""
+        a = str(word or "").strip()
+        outs = {b: w for (p, b), w in self._edges.items() if p == a}
+        if not outs:
             return None, 0.0
-        return self._bc.predict(node)
-
+        total = sum(outs.values())
+        nxt = max(outs, key=outs.get)
+        return nxt, float(outs[nxt]) / total if total else 0.0
 
     def concepts(self) -> dict[str, int]:
         """Grounded concepts → times reinforced (confidence)."""
@@ -145,9 +145,9 @@ class VisionConcepts:
     # ── persistence (what was LEARNED must outlive the process) ──────────────────────
     # This organ is not «vision»: letters, object shapes and now heard WORDS are all concepts in it.
     # So one serializer covers every one of them — and the alternative was three. Only the prototypes,
-    # their exposure counts and the causal edges are stored: the wave field is REBUILT from them on
-    # load (`_replant`), exactly as it is rebuilt after every act of learning. Nothing that can be
-    # re-derived is persisted.
+    # their exposure counts and the succession COUNTS (`_edges`, the graph-free Hebbian prior) are
+    # stored: the wave field is REBUILT from the prototypes on load (`_replant`), exactly as it is
+    # rebuilt after every act of learning. Nothing that can be re-derived is persisted.
     def to_dict(self) -> dict:
         return {
             "n_units": int(self._n_units),

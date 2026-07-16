@@ -1507,14 +1507,10 @@ class SensorsMixin:
         # revisit the prediction of THIS place then carries its risk — memory of danger, not geometry.
         self._route_place_risk[place] = (0.7 * float(self._route_place_risk.get(place, 0.0))
                                          + 0.3 * float(getattr(self, "_route_recent_harm", 0.0)))
-        # what the lap says comes NEXT — the strongest DURABLE followed_by edge (argmax), not the wave
-        # settle: with a handful of similar place-attractors the settle drifts to a neighbour, but the
-        # edge COUNTS are exact. This is «воображаю за поворотом» → primes the next recognition.
-        edges = self._route_places._edges
-        outs = {b: w for (a, b), w in edges.items() if a == place}
-        total = sum(outs.values())
-        nxt = max(outs, key=outs.get) if outs else None
-        conf = (outs[nxt] / total) if nxt and total else 0.0
+        # what the lap says comes NEXT — the strongest DURABLE succession COUNT (argmax), the same
+        # graph-free read `next_after` now serves for every concept: with similar place-attractors the
+        # wave settle drifts to a neighbour, but the edge COUNTS are exact. «Воображаю за поворотом».
+        nxt, conf = self._route_places.next_after(place)
         self._route_prev_place = place
         self._route_expect = nxt
         if predicted is not None:                                # I held an expectation — did the route hold?
