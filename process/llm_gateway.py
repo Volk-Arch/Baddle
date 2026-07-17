@@ -1061,12 +1061,19 @@ class LLMGateway:
                     if len(rag_lines) >= rag_top_k:
                         break
                 if rag_lines:
-                    r_header = (
-                        "[Связанное из твоей памяти — опирайся, если по делу; "
-                        "не цитируй дословно]"
-                        if lang == "ru" else "Related memory:"
-                    )
-                    rag_context = f"\n\n{r_header}\n" + "\n".join(rag_lines)
+                    # ONE «что всплыло» block: if the wave recall already opened it, the graph-RAG lines
+                    # CONTINUE under the same heading (no second «Связанное» title — the two were deduped
+                    # line-by-line above; a separate header just said «всплыло» twice). Only when the wave
+                    # surfaced nothing does RAG carry its own heading.
+                    if (wave_context or "").strip():
+                        rag_context = "\n" + "\n".join(rag_lines)
+                    else:
+                        r_header = (
+                            "[Связанное из твоей памяти — опирайся, если по делу; "
+                            "не цитируй дословно]"
+                            if lang == "ru" else "Related memory:"
+                        )
+                        rag_context = f"\n\n{r_header}\n" + "\n".join(rag_lines)
 
         # CAUSAL grounding (belief_core world-model). RAG above brings WHAT resonates; this brings
         # WHY/WHERE-TO — the cause the topic follows from + the effect it leads to, COMPLETED on the wave
@@ -1102,6 +1109,47 @@ class LLMGateway:
                                 + "\n".join(parts))
             except Exception:
                 pass
+
+        # «О ЧЁМ МЫСЛЬ КАК ЦЕЛОЕ» — the ABSTRACTION the settled portrait holds: the held concepts + any
+        # theme-CHUNK (expanded to its members so the name is concrete). This is the ИТОГ «на каком уровне
+        # я сейчас думаю» — the altitude the wave settled at — so the reply speaks at that level, not only
+        # from isolated surfaced facts. The hierarchy chunks (task 2a) become VISIBLE to the LLM here for
+        # the first time. Silent on a cold / scattered portrait (nothing coherent held).
+        abstraction_context = ""
+        try:
+            _bc = getattr(substrate, "belief_core", None)
+            _g_ab = graph if graph is not None else (getattr(runtime, "graph", None) if runtime is not None else None)
+            if _bc is not None and _g_ab is not None and lang == "ru":
+                from process.open_question import _centre_word
+                _skip = {"baddle_response", "wave_response", "open_question"}
+
+                def _name(nid):                                   # the concept a node is ABOUT (its centre word), not the sentence
+                    _n = _g_ab.get_node(int(nid))
+                    if not (_n and getattr(_n, "text", "") and getattr(_n, "type", "") not in _skip):
+                        return None
+                    return (_centre_word(runtime, _n.text) if runtime is not None else None) or _n.text[:20].strip()
+
+                _names, _themes = [], []
+                for _k in _bc.held_keys()[:10]:
+                    _mem = _bc.chunk_members(str(_k))
+                    if _mem:                                       # a chunk = an abstraction the wave formed itself
+                        _mt = [nm for _m in _mem[:3] if str(_m).isdigit() and (nm := _name(_m))]
+                        if len(_mt) >= 2:
+                            _themes.append("·".join(dict.fromkeys(_mt)))
+                    elif str(_k).isdigit():
+                        _nm = _name(_k)
+                        if _nm and _nm not in _names:              # dedup — one concept once
+                            _names.append(_nm)
+                _parts = []
+                if _themes:
+                    _parts.append("темы: " + "; ".join(f"«{t}»" for t in _themes[:2]))
+                if _names:
+                    _parts.append("держится: " + ", ".join(_names[:6]))
+                if _parts:
+                    abstraction_context = ("\n\n[О чём мысль как целое — держишь эти темы; говори с этого уровня]\n"
+                                           + " · ".join(_parts))
+        except Exception:
+            abstraction_context = ""
 
         # Qwen3 directive — suppress reasoning_content phase.
         # Other models ignore the token.
@@ -1350,7 +1398,7 @@ class LLMGateway:
             base = system_prompt_base or ""
             system = f"{directive}{base}".strip()
         else:
-            blocks = f"{self_context}{felt_cue}{vision_context}{wave_context}{causal_context}{rag_context}{process_context}{form_context}{stranger_context}"
+            blocks = f"{self_context}{felt_cue}{vision_context}{abstraction_context}{wave_context}{causal_context}{rag_context}{process_context}{form_context}{stranger_context}"
             # ONE service note covers every bracketed block — the per-block
             # «не пиши эту строку» tails were saying it six times. The marker
             # legend rides here too, DYNAMIC over ALL blocks (wave/state/RAG
@@ -1384,7 +1432,7 @@ class LLMGateway:
             # world_grounding probe, on a world it never learned). Wording is HARD on purpose: the soft
             # version («можешь порассуждать») was a loophole qwen used to invent lore anyway — same lesson
             # as the activity-window note above. (Igor 2026-06-18: «не надо придумывать LLM ничего».)
-            content = f"{self_context}{wave_context}{causal_context}{rag_context}{process_context}"
+            content = f"{self_context}{abstraction_context}{wave_context}{causal_context}{rag_context}{process_context}"
             if not content.strip():
                 void = (
                     ("[По этому в твоей памяти и опыте ПУСТО — ни одного фрагмента не всплыло. Если это "
