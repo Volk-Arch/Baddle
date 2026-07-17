@@ -45,6 +45,16 @@ _DURABLE_REM_FACTOR = 0.7        # NIGHT synaptic downscale (Tononi SHY, Igor «
 #                                  gentle, «не терять сильно»: day-deepened survive, rarely-recognised sink
 _DURABLE_REM_FLOOR = 0.6         # below this AFTER a downscale → atrophied (a one-off day sinks; 2+ days last)
 
+# Concept consolidation (stage 3a, Igor 2026-07-17) — a CONCEPT often ACTIVE in the held portrait crystallises
+# into the RESIDENT self-core, downscaled at REM (same LTP + homeostasis as chunks, on concretes). The resident
+# is read from the WAVE (held-activity), NOT graph replay_touches — belief узнаёт + КРИСТАЛЛИЗУЕТ сам, completing
+# scaffold→atrophy. The graph stays store · RAG-grounding · confidence · teacher (its own roles, kept). A concept
+# nid is a STABLE key → exact-key deepen (no resonance-match — unlike a chunk, whose key varies with its members).
+_DURABLE_CONCEPT_CAP = 48        # pool of crystallising concretes; the resident takes the top-N
+_DURABLE_CONCEPT_DEEPEN = 0.3    # per held-activation (LTP)
+_DURABLE_CONCEPT_INIT = 0.3
+_RESIDENT_TOP_N = 32             # self-core size (matches the old graph top-32)
+
 
 class BeliefCore:
     def __init__(self, n_units: int = 256, gain: float = 0.1, seed: int = 42):
@@ -62,6 +72,7 @@ class BeliefCore:
         self._hold_phases: dict[str, np.ndarray] = {}             # held concept's phases (for re-planting)
         self._chunk_src: dict[str, list] = {}                     # chunk key → [(member key, phases)] (recursive «разворот»)
         self._durable_chunks: dict[str, list] = {}                # chunk key → [phases, weight, src] — CONSOLIDATED, survives reset
+        self._durable_concepts: dict[str, list] = {}              # concept nid → [phases, weight] — held-activity → WAVE resident (3a)
 
     # ── embedding projection (the organ is its own adapter: embedding → N phases) ──
     def _project(self, embedding) -> np.ndarray:
@@ -567,6 +578,20 @@ class BeliefCore:
             key = str(key)
             self._hold_phases[key] = np.asarray(phases, dtype=float) % TWO_PI
             self._hold[key] = 1.0                                 # …the resonant refresh to full hold
+            # WAVE RESIDENT (3a) — an ACTIVE concept crystallises: held-activity deepens its durable weight, so
+            # the often-active concretes become the self-core (consolidate_wave_resident) instead of graph
+            # replay_touches. concretes only (chunks consolidate via _durable_chunks); exact nid key — a
+            # concept's identity is stable, unlike a chunk's varying member key.
+            if not key.startswith("chunk:"):
+                dc = self._durable_concepts.get(key)
+                if dc is not None:
+                    dc[0] = self._hold_phases[key]
+                    dc[1] += _DURABLE_CONCEPT_DEEPEN
+                else:
+                    self._durable_concepts[key] = [self._hold_phases[key].copy(), _DURABLE_CONCEPT_INIT]
+                    if len(self._durable_concepts) > _DURABLE_CONCEPT_CAP:
+                        weakest = min(self._durable_concepts, key=lambda k: self._durable_concepts[k][1])
+                        del self._durable_concepts[weakest]
         for k in [k for k, w in self._hold.items() if w < drop]:
             self._hold.pop(k, None)                               # forgotten — out of the portrait
             self._hold_phases.pop(k, None)
@@ -668,18 +693,32 @@ class BeliefCore:
 
     def rem_downscale(self, factor: float = _DURABLE_REM_FACTOR, floor: float = _DURABLE_REM_FLOOR) -> int:
         """REM synaptic homeostasis (Tononi SHY; Igor «ночью связи ослабевают при сне»). Every consolidated
-        chunk's basin WEAKENS by `factor` — global and gentle, so «не терять сильно за ночь»: a chunk the day
-        deepened (high weight) stays above `floor`, a rarely-recognised one sinks below and ATROPHIES. Two
-        days of use → survives the night's downscale; a one-off day sinks. This is the wave-native REM
-        consolidation of abstractions — replacing the graph replay_touches path (belief узнаёт, граф тает).
-        Returns the number pruned. Called from the REM cycle (process/rem_cycle)."""
+        basin — chunk-abstraction AND concept — WEAKENS by `factor`, global and gentle («не терять сильно за
+        ночь»): what the day deepened (high weight) stays above `floor`, the rarely-active sinks below and
+        ATROPHIES. Two days of use → survives; a one-off day sinks. Wave-native REM consolidation replacing the
+        graph replay_touches path (belief узнаёт + кристаллизует сам). Returns the number pruned. Called from REM."""
         pruned = 0
-        for ck in list(self._durable_chunks):
-            self._durable_chunks[ck][1] *= float(factor)
-            if self._durable_chunks[ck][1] < float(floor):
-                del self._durable_chunks[ck]
-                pruned += 1
+        for store in (self._durable_chunks, self._durable_concepts):
+            for k in list(store):
+                store[k][1] *= float(factor)
+                if store[k][1] < float(floor):
+                    del store[k]
+                    pruned += 1
         return pruned
+
+    def consolidate_wave_resident(self, top_n: int = _RESIDENT_TOP_N) -> int:
+        """Stage 3a — the RESIDENT self-core read from the WAVE, not graph replay_touches: the most-often-ACTIVE
+        concepts (highest held-activity weight) crystallise as resident («кто я» = what surfaces most). belief
+        узнаёт + КРИСТАЛЛИЗУЕТ сам — completing scaffold→atrophy; the graph keeps its own roles (store · RAG ·
+        confidence · teacher). Resident edges that still join two residents survive. Idempotent, called from REM."""
+        if not self._durable_concepts:
+            return 0
+        top = sorted(self._durable_concepts, key=lambda k: self._durable_concepts[k][1], reverse=True)[:top_n]
+        self._resident_nodes = {k: self._durable_concepts[k][0].copy() for k in top}
+        keys = set(self._resident_nodes)
+        self._resident_edges = [(a, b) for a, b in self._resident_edges if a in keys and b in keys]
+        self.reset()                                             # rebuild W with the wave-chosen self-core
+        return len(top)
 
     def held_keys(self) -> list:
         """Concepts currently held in working memory, by descending hold weight («что держится в уме»)."""
