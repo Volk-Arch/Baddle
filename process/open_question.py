@@ -251,31 +251,18 @@ def _load_belief_window(rt, query_emb, k: int = 16) -> None:
                     loaded[b] = bc._project(g.get_node(b).embedding)
                 elif b in seed and a not in loaded and _loadable(g.get_node(a)):
                     loaded[a] = bc._project(g.get_node(a).embedding)
-        # HELD vs CLEAN emerges from PRESENCE — no explicit flag; the substrate's own «есть ли собеседник»
-        # decides whether it holds the conversation portrait or pages a clean causal window.
-        hold = False
-        try:
-            hold = bool(rt._user_present())
-        except Exception:
-            hold = False
-        if hold:
-            # WORKING MEMORY — the conversation lives as an accreting phase PORTRAIT, and the FRAY is now
-            # EMERGENT, not measured (Igor 2026-06-22: «зачем считать перескоки — фокус просто смещается,
-            # картинка сыпется как СЛЕДСТВИЕ»). The real lever was the INTAKE, not the measurement: the held
-            # bloated because up-to-64 RAG hits/turn overwhelmed any exit. So the intake is CAPPED (k=16, the
-            # working-memory budget — perceive much, hold few); then a topic-jump retrieves DIFFERENT hits →
-            # the old aren't refreshed → they fade by base decay (GRADUALLY, more human) + chunk + drop, and
-            # focus shifts to the fresh hits of itself. No disrupt / cycle-completion fray scalar — measuring
-            # «fit» was extracting one thing from the superposition; the picture frays of itself. theme_fit
-            # lives on only as the flow-break QUESTION trigger + telemetry, not a fray driver.
-            bc.accrete_window([(str(nid), ph) for nid, ph in loaded.items()])
-        else:
-            # CLEAN topical window — the drift's causal_completion needs ONLY this input's chain, not the
-            # accreted conversation portrait (accreted unrelated concepts would pollute the wave → false
-            # gaps). So self-gap detection / causal-wander page in fresh, like the original RAM swap.
-            bc.reset()
-            for nid, ph in loaded.items():
-                bc.plant_node(str(nid), ph)
+        # SUPPRESSION, NOT RESET (Igor 2026-07-17: «у человека нет reset — есть подавление лишнего»). ONE
+        # regime whether the user is here or the substrate wanders alone: the window ACCRETES a phase
+        # portrait — fresh causal/RAG hits refresh to full basin depth, the standing field DECAYS (× decay^
+        # fray) and the faded drop out. Stale concepts are SUPPRESSED, not erased; a resonant concept the
+        # drift just bore survives the decay (reentry), the off-topic fade. The reason a hard `reset` existed
+        # in solitude — the drift's causal_completion polluted by accreted concepts → false gaps — is now
+        # dissolved: causality is a CLEAN directed-topology projection (belief_core._predicted_next), so a
+        # suppressed, edge-less concept projects to ~0 and cannot pollute the read (docs/wave-operations.ru.md,
+        # «замер vs динамика»). The bloat lever was always the INTAKE (capped k=16), never the wipe. «Держу
+        # разговор; один — мысль блуждает» is the SAME accreting field — the fray just runs faster when the
+        # drift jumps topic and nothing refreshes the old.
+        bc.accrete_window([(str(nid), ph) for nid, ph in loaded.items()])
         # re-plant causal edges among the HELD set (phases already projected)
         for rel in ("caused_by", "followed_by"):
             for a, b in g.get_edges(rel):
