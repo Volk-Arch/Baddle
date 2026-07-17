@@ -473,6 +473,7 @@ class PersistenceMixin:
             },
             "learning_mode": bool(self.learning_mode),
             "s2_teaches": bool(getattr(self, "s2_teaches", True)),
+            "chat_push_mode": bool(getattr(self, "chat_push_mode", False)),
             "use_ventral": bool(getattr(self, "use_ventral", False)),
             "associativity": float(getattr(self, "associativity", 0.5)),
             "proactive_cadence": float(getattr(self, "proactive_cadence", 0.5)),
@@ -544,6 +545,9 @@ class PersistenceMixin:
 
         if "s2_teaches" in cfg:
             self.s2_teaches = bool(cfg.get("s2_teaches"))
+
+        if "chat_push_mode" in cfg:
+            self.chat_push_mode = bool(cfg.get("chat_push_mode"))
 
         if "use_ventral" in cfg:
             self.use_ventral = bool(cfg.get("use_ventral"))

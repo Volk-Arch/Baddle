@@ -156,6 +156,8 @@ def api_config():
             rt.learning_mode = bool(data["learning_mode"])
         if "s2_teaches" in data:
             rt.s2_teaches = bool(data["s2_teaches"])
+        if "chat_push_mode" in data:
+            rt.chat_push_mode = bool(data["chat_push_mode"])
         if "use_ventral" in data:
             rt.use_ventral = bool(data["use_ventral"])
         # Identity — the companion is the user's, so the name is theirs to set. Empty
@@ -220,6 +222,7 @@ def api_config():
         "state_channels": dict(getattr(rt.substrate, "state_channels", {}) or {}),
         "learning_mode": bool(getattr(rt, "learning_mode", False)),
         "s2_teaches": bool(getattr(rt, "s2_teaches", True)),
+        "chat_push_mode": bool(getattr(rt, "chat_push_mode", False)),
         "use_ventral": bool(getattr(rt, "use_ventral", False)),
         "associativity": float(getattr(rt, "associativity", 0.5)),
         "proactive_cadence": float(getattr(rt, "proactive_cadence", 0.5)),
