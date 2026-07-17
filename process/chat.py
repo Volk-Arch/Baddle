@@ -51,8 +51,13 @@ def is_text_polluted(text: str) -> bool:
 
 
 def ingest_response_to_wave(rt: "Runtime", response_text: str) -> None:
-    """LLM response → sentence-level text-bound snapshots."""
-    ingest_text_to_wave(rt, response_text, source="baddle_response")
+    """LLM response → sentence-level text-bound snapshots, provenance «от языка» (TEACHER, not lived-own).
+    The reply came THROUGH the language organ (LLM), which voices the wave's own settled thought but also
+    fills in knowledge of its own — so what re-surfaces must read as «озвучил язык», like a teacher's words,
+    not «я это сам прожил/подумал» (Igor 2026-07-17: разделить своё от подсказанного). The WAVE-only path
+    (`wave_response`, no LLM) stays «сам говорил» — that IS the substrate's own. felt-stamp is softened at
+    ingest (heard ≠ lived all through the body)."""
+    ingest_text_to_wave(rt, response_text, source="language_voiced")
 
 
 def ingest_text_to_wave(rt: "Runtime", text: str, source: str) -> None:
@@ -97,6 +102,14 @@ def ingest_text_to_wave(rt: "Runtime", text: str, source: str) -> None:
     # «когда я это пережил» (V1 episodic). Same stamp the book ingest uses (one helper:
     # chem + valence + state_phases; display fields derive on read via projections.py).
     _felt = rt._felt_context()
+    if source == "language_voiced" and "valence" in _felt:
+        # heard ≠ lived all through the body — soften the affective stamp so a re-surfacing teacher-line
+        # colours the mood LESS than a genuinely lived moment (the «echo, not event» gain the daydream uses).
+        try:
+            from api.runtime_affect import _DAYDREAM_AFFECT_GAIN as _voiced_gain
+        except Exception:
+            _voiced_gain = 0.33
+        _felt = {**_felt, "valence": float(_felt.get("valence", 0.0)) * _voiced_gain}
     # ONE embedder call for all sentences — not one round-trip each (profiled blocker 2026-06-25).
     try:
         all_phases = _np.asarray(adapter.encode_batch(sentences, rt.text_encoder), dtype=float) % (2 * _np.pi)

@@ -356,6 +356,7 @@ def _provenance_tag(ctx: dict) -> str:
     src = str(ctx.get("source", ""))
     return ("прочитал" if src.startswith(("book", "self:"))
             else "тебе говорили" if src == "user_message"
+            else "от языка" if src == "language_voiced"
             else "сам говорил" if src in ("baddle_response", "wave_response")
             else "сам додумался" if src in ("scout_seed", "pump_thought")
             else "")
@@ -414,6 +415,9 @@ _MARKER_LEGEND_RU: tuple[tuple[tuple[str, ...], str], ...] = (
     (("тебе говорили",), "«тебе говорили» = сказал собеседник"),
     (("сам говорил",),
      "«сам говорил» = ТВОЯ ЖЕ прошлая реплика (не слова собеседника — не приписывай ему)"),
+    (("от языка",),
+     "«от языка» = это ОЗВУЧИЛ твой язык (орган речи); знание могло прийти ЧЕРЕЗ него, как от учителя — "
+     "НЕ выдавай за лично прожитое, отделяй своё от подсказанного"),
     (("сам додумался",),
      "«сам додумался» = твоя ВНУТРЕННЯЯ мысль (сам набрёл в раздумьях) — это НЕ "
      "разговор: вы этого НЕ обсуждали, собеседник её не видел"),
@@ -445,6 +449,9 @@ _MARKER_LEGEND_EN: tuple[tuple[tuple[str, ...], str], ...] = (
     (("сам говорил",),
      "«сам говорил» = YOUR OWN past reply (not the interlocutor's words — "
      "don't attribute it to them)"),
+    (("от языка",),
+     "«от языка» = your language organ VOICED this; the knowledge may have come THROUGH it, like from a "
+     "teacher — don't pass it off as personally lived, separate your own from what was prompted"),
     (("сам додумался",),
      "«сам додумался» = your OWN internal thought (you arrived at it yourself) — "
      "NOT a conversation: it was never discussed, the interlocutor hasn't seen it"),
