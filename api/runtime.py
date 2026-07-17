@@ -254,6 +254,10 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         # form-warmup. User-driven (not input-arousal), so noise can't self-open it — the
         # user owns what they feed while studying. See _form_learnability.
         self.learning_mode: bool = False
+        # S2-teaches toggle (Igor 2026-07-17, persisted): True = the LLM reply re-enters the wave as «от
+        # языка» (a teacher); False = S2 is a pure VERBALIZER (voices the ИТОГ, the wave learns only from its
+        # own experience/perception). A knob to run both regimes and compare. Default True.
+        self.s2_teaches: bool = True
         # DINOv2 ventral toggle (UI «детальное узнавание», persisted): OFF by default — vision stays
         # purely WAVE (identity = wave tracking, coarse class = Gabor⊕colour). ON adds the DINOv2
         # ventral feature for FINE category (cat≠yarn) at ~58ms/frame — too slow for the live stream,

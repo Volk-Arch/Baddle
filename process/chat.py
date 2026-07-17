@@ -56,7 +56,14 @@ def ingest_response_to_wave(rt: "Runtime", response_text: str) -> None:
     fills in knowledge of its own — so what re-surfaces must read as «озвучил язык», like a teacher's words,
     not «я это сам прожил/подумал» (Igor 2026-07-17: разделить своё от подсказанного). The WAVE-only path
     (`wave_response`, no LLM) stays «сам говорил» — that IS the substrate's own. felt-stamp is softened at
-    ingest (heard ≠ lived all through the body)."""
+    ingest (heard ≠ lived all through the body).
+
+    GATED by `rt.s2_teaches` (Igor 2026-07-17): False → S2 is a pure VERBALIZER (voices the wave's settled
+    ИТОГ, but the wave does NOT learn from the spoken reply — the substrate grows only from its own
+    experience/perception, language stays a mouth). True (default) → S2 also TEACHES (the reply re-enters as
+    «от языка»). A knob to run both regimes and compare how the wave grows."""
+    if not getattr(rt, "s2_teaches", True):
+        return                                   # verbalizer-only — the wave doesn't learn from its voiced reply
     ingest_text_to_wave(rt, response_text, source="language_voiced")
 
 
