@@ -198,6 +198,30 @@ def _subsystem_counts(rt: "Runtime", ctx: dict) -> dict:
     }
 
 
+def _channel_speeds(rt: "Runtime") -> dict:
+    """Wave SPEED per cortical channel (movement over baseline in each oscillator slot) — Igor 2026-07-17:
+    split the «о чём думает» panel by СЛУХ / МЫШЛЕНИЕ / ВИЗУАЛ so you SEE what moves and WHERE. Slot = a
+    range of the resonator's units (phonemic = hearing, semantic = thinking, visual = seeing)."""
+    import numpy as _np
+    cr = getattr(rt.substrate, "cortical_resonator", None)
+    if cr is None or getattr(cr, "last_velocity", None) is None:
+        return {}
+    vel = _np.abs(_np.asarray(cr.last_velocity, dtype=float) - _np.asarray(cr.intrinsic_velocity, dtype=float))
+    n = len(vel)
+
+    def _ch(slots) -> float:
+        try:
+            s, e = int(slots[0]), min(int(slots[1]), n)
+            return round(float(_np.mean(vel[s:e])), 3) if e > s else 0.0
+        except Exception:
+            return 0.0
+    return {
+        "слух": _ch(getattr(rt, "CORTICAL_PHONEMIC_SLOTS", (0, 0))),
+        "мышление": _ch(getattr(rt, "CORTICAL_SEMANTIC_SLOTS", (0, 0))),
+        "визуал": _ch(getattr(rt, "CORTICAL_VISUAL_SLOTS", (0, 0))),
+    }
+
+
 def _cortical(rt: "Runtime", ctx: dict) -> dict:
     """N=64 cortical resonator coherence / active count / subtractive flag, plus the wave-neocortex
     (belief_core) size — how many beliefs have crystallised from lived experience (self-beliefs first)."""
@@ -214,6 +238,7 @@ def _cortical(rt: "Runtime", ctx: dict) -> dict:
             # the mind moving (a thought in progress) vs a thought that dozrela.
             "speed": round(float(getattr(rt, "_coupling_smooth", 0.0)), 3),
             "moving": bool(getattr(rt, "_coupling_armed", False)),   # armed = a thought is MOVING (not yet settled)
+            "channels": _channel_speeds(rt),                         # per-channel speed — слух/мышление/визуал (что движется куда)
         },
         "belief_core": {"nodes": int(bc.n_nodes) if bc is not None else 0},
     }

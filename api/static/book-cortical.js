@@ -83,6 +83,17 @@ function renderCortical(c) {
   if (active) active.textContent = `${c.active_units || 0} / ${n}`;
   if (coh) coh.textContent = typeof c.coherence === 'number' ? c.coherence.toFixed(3) : '—';
   if (actCoh) actCoh.textContent = typeof c.active_coherence === 'number' ? c.active_coherence.toFixed(3) : '—';
+  // Wave SPEED by channel (Igor 2026-07-17) — «осело» (slow) vs «движется» (thinking); слух/мышление/визуал
+  // show WHAT moves and WHERE. flow = coherent but moving; settled = the thought dozrela.
+  const ch = document.getElementById('cortical-channels');
+  if (ch) {
+    const chans = c.channels || {};
+    const spd = typeof c.speed === 'number' ? c.speed.toFixed(2) : '—';
+    const state = c.moving ? '⚡ движется' : '● осело';
+    const parts = ['слух', 'мышление', 'визуал']
+      .map(k => `${k} ${typeof chans[k] === 'number' ? chans[k].toFixed(1) : '—'}`);
+    ch.textContent = `${state} (${spd}) · ` + parts.join(' · ');
+  }
 }
 
 async function loadCorticalCircle() {
