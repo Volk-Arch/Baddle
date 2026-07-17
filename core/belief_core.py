@@ -673,10 +673,10 @@ class BeliefCore:
                 if res > best_res:
                     best_res, best_k = res, dk
             if best_k is not None:
-                e = self._durable_chunks[best_k]
-                e[0] = cph.copy()                                # refresh to the latest instance of the theme
-                e[1] += _DURABLE_CHUNK_DEEPEN                     # recognised → deeper basin
-                e[2] = list(self._chunk_src[chunk_key])
+                # RECOGNISED → deepen the basin (LTP). Keep phases + src STABLE: refreshing them to each latest
+                # instance accretes nesting (durable maxDepth 16→24 on a long drift — a durable-side runaway).
+                # An abstraction is STABLE — recognition strengthens it, it does not restructure it.
+                self._durable_chunks[best_k][1] += _DURABLE_CHUNK_DEEPEN
             else:
                 self._durable_chunks[chunk_key] = [cph.copy(), _DURABLE_CHUNK_INIT,
                                                    list(self._chunk_src[chunk_key])]
