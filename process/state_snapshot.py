@@ -209,6 +209,11 @@ def _cortical(rt: "Runtime", ctx: dict) -> dict:
             "coherence": rt.substrate.cortical_resonator.coherence(),
             "active_coherence": rt.substrate.cortical_resonator.active_coherence(),
             "active_units": rt.substrate.cortical_resonator.active_unit_count(),
+            # wave SPEED (movement over the resting baseline) — «осело» (settled, slow) vs «движется» (thinking).
+            # Igor 2026-07-17: осело = скорость упала, NOT coherence; this is what the «о чём думает» panel shows —
+            # the mind moving (a thought in progress) vs a thought that dozrela.
+            "speed": round(float(getattr(rt, "_coupling_smooth", 0.0)), 3),
+            "moving": bool(getattr(rt, "_coupling_armed", False)),   # armed = a thought is MOVING (not yet settled)
         },
         "belief_core": {"nodes": int(bc.n_nodes) if bc is not None else 0},
     }

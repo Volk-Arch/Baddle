@@ -1704,6 +1704,10 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                 if _settled:                            # the settle EDGE is the event; ИТОГ is its content (may be empty on a cold core)
                     self._emit_event("settled", _settled)
                     self._record_s1("settled")
+                    try:
+                        self._maybe_voice_settled(_settled)   # «придумал» → LLM voices the settled thought (gated)
+                    except Exception:
+                        pass
             except Exception:
                 pass
 
@@ -1954,6 +1958,36 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             pass
         return result
 
+    def _expand_keys(self, key, _depth: int = 0) -> list:
+        """Recursively expand a belief chunk-key to its concrete member keys (chunk-of-chunks → concretes)."""
+        bc = getattr(self.substrate, "belief_core", None)
+        if bc is None or _depth > 4 or not str(key).startswith("chunk:"):
+            return [key]
+        out = []
+        for m in bc.chunk_members(key):
+            out.extend(self._expand_keys(m, _depth + 1))
+        return out
+
+    def _readable_itog(self, decode) -> list:
+        """The settled portrait's concepts, HUMAN-READABLE — expand chunk-slots to their concrete members and
+        map belief keys → graph node texts (short). Turns the raw recursive chunk-keys into «о чём» the thought
+        settled — for the «придумал» reply and the panel."""
+        concepts, seen = [], set()
+        keys = list(decode.keys()) if isinstance(decode, dict) else list(decode)
+        for key in keys:
+            for m in self._expand_keys(key):
+                try:
+                    node = self.graph.get_node(int(m))
+                    w = (getattr(node, "text", "") or "").strip()[:50]
+                except Exception:
+                    w = ""
+                if w and w.lower() not in seen:
+                    seen.add(w.lower())
+                    concepts.append(w)
+                if len(concepts) >= 6:
+                    return concepts
+        return concepts
+
     def _detect_settling(self) -> "dict | None":
         """«Придумал» — a thought SETTLED. The coupling-drive (movement OVER the resting baseline = the
         resonator's ext+int tension, `last_velocity − intrinsic_velocity`) rose on a perturbation (the mind
@@ -2001,11 +2035,54 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                 try:
                     hp = bc.held_portrait()
                     if hp:
-                        itog = [str(k) for k in list(hp[2])[:6]]   # what the settled portrait carries
+                        itog = self._readable_itog(hp[2])          # concepts (chunks expanded → graph texts), readable
                 except Exception:
                     pass
             return {"itog": itog, "coupling": round(coupling, 3)}
         return None
+
+    def _maybe_voice_settled(self, settled: dict) -> None:
+        """«Придумал» → the LLM VOICES the settled thought. The wave collected the ИТОГ; the language organ
+        only puts it into words (like scout voicing a gap / bind_insight a metaphor). NOT an answer to a
+        question — the substrate's own thought dozrela, so it speaks. Gated on the oracle being free + the
+        shared voice cooldown (thoughts punctuate, don't spam). The reply re-enters as «от языка» (teacher)
+        via ingest_response_to_wave IF s2_teaches."""
+        itog = settled.get("itog") or []
+        if len(itog) < 2:
+            return                                            # nothing substantial settled — stay quiet
+        import time as _t
+        try:
+            from process.open_question import QUESTION_COOLDOWN_S
+        except Exception:
+            QUESTION_COOLDOWN_S = 8.0
+        if not (self._llm_active() and not self._llm_busy()
+                and _t.time() - float(getattr(self, "_last_question_ts", 0.0)) >= QUESTION_COOLDOWN_S):
+            return
+        prompt = (f"У тебя собралась мысль, в ней сошлись: {', '.join(str(x)[:40] for x in itog[:6])}. "
+                  "Скажи эту мысль ОДНОЙ живой фразой от первого лица — что именно связалось или пришло; "
+                  "не объясняй, не перечисляй, без кавычек.")
+        try:
+            text = self.llm_gateway.chat(
+                prompt, self.substrate, self.loop.state,
+                graph=None, text_encoder=None, rag_top_k=0, runtime=self).strip()
+        except Exception:
+            return
+        if not text:
+            return
+        self._last_question_ts = _t.time()
+        mid = None
+        try:
+            mid = self.graph.add_node(text[:300], node_type="baddle_response", topic="chat",
+                                      extras={"via": "settled_thought"})
+        except Exception:
+            pass
+        self._emit_event("thought", {"text": text[:400], "itog": itog[:6],
+                                      "node_id": int(mid) if mid is not None else None})
+        try:
+            from process.chat import ingest_response_to_wave
+            ingest_response_to_wave(self, text)               # re-enters as «от языка» IF s2_teaches
+        except Exception:
+            pass
 
     def spontaneous(self) -> Optional[dict]:
         """V1-style spontaneous emission: z-score outlier memory recall.
