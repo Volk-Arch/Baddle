@@ -46,7 +46,7 @@ class BeliefCore:
         self.phases = np.random.default_rng(seed).uniform(0, TWO_PI, self.n)
         self._hold: dict[str, float] = {}                         # working-memory hold weight per concept
         self._hold_phases: dict[str, np.ndarray] = {}             # held concept's phases (for re-planting)
-        self._chunk_src: dict[str, list] = {}                     # chunk key → member phases (for «разворот» — expand)
+        self._chunk_src: dict[str, list] = {}                     # chunk key → [(member key, phases)] (recursive «разворот»)
 
     # ── embedding projection (the organ is its own adapter: embedding → N phases) ──
     def _project(self, embedding) -> np.ndarray:
@@ -347,19 +347,29 @@ class BeliefCore:
     # СУММА волн, разложенная как Фурье на моды». The Hopfield matrix W_sym = Σ z z† IS that sum — its
     # energy z†Wz = Σᵢ λᵢ|vᵢ†z|² is the eigenvalue-weighted projection onto the theme's MODES (the literal
     # Фурье-разложение). NOT a second system — a READOUT of the matrix the substrate already holds.
+    def _expand_chunk(self, key) -> "list | None":
+        """Recursively expand a chunk-slot to its CONCRETE member phases (chunk-of-chunks → … → concretes);
+        None if `key` is not a chunk. The recursion keeps abstraction-OVER-abstraction sharp: matching unpacks
+        every floor down to specifics (Igor 2026-07-17), never against the blurry top superposition."""
+        src = self._chunk_src.get(key)
+        if not src:
+            return None
+        out = []
+        for mkey, mph in src:
+            sub = self._expand_chunk(mkey)
+            out.extend(sub if sub is not None else [mph])
+        return out
+
     def _theme_members(self):
         """The phase patterns of the current THEME — the held portrait, with CHUNK slots EXPANDED back to
-        their member concretes. Biology: to judge «в теме ли», you unpack the abstraction to its specifics —
-        wander UP to the chunk and back DOWN to its members (Igor 2026-06-22). So STORAGE stays bounded
-        (slots = concretes + chunks), but MATCHING is SHARP (against the expanded concretes, not the blurry
-        chunk-superposition). Else all planted nodes (cold portrait)."""
+        their member concretes (recursively: chunk-of-chunks → … → concretes). Biology: to judge «в теме ли»,
+        you unpack the abstraction to its specifics — wander UP to the chunk and back DOWN to its members
+        (Igor 2026-06-22). So STORAGE stays bounded (slots = concretes + chunks), but MATCHING is SHARP
+        (against the expanded concretes, not the blurry chunk-superposition). Else all planted nodes (cold)."""
         out = []
         for k, ph in self._hold_phases.items():
-            src = self._chunk_src.get(k)
-            if src:
-                out.extend(src)                                  # разворот: chunk → its member concretes
-            else:
-                out.append(ph)
+            exp = self._expand_chunk(k)
+            out.extend(exp if exp else [ph])                     # разворот: chunk (any depth) → its concretes
         return out if len(out) >= 2 else list(self._nodes.values())
 
     def field_resonance(self, phases, members=None) -> float:
@@ -387,8 +397,12 @@ class BeliefCore:
         """The held memory as coherent THEME-clusters: each CHUNK expanded to its members (one aged theme) +
         the loose recent concretes as the current cluster. Bounded storage (chunk slots) reads out as the
         themes it holds; theme_fit takes the MAX fit over them — «belongs to ANY held theme»."""
-        clusters = [src for k, src in self._chunk_src.items()
-                    if k in self._hold_phases and len(src) >= 2]
+        clusters = []
+        for k in self._chunk_src:                                # each held chunk (any depth) → its concretes
+            if k in self._hold_phases:
+                exp = self._expand_chunk(k)
+                if exp and len(exp) >= 2:
+                    clusters.append(exp)
         loose = [ph for k, ph in self._hold_phases.items() if k not in self._chunk_src]
         if len(loose) >= 2:
             clusters.append(loose)
@@ -519,12 +533,12 @@ class BeliefCore:
         top-`capacity` concretes by hold weight SHARP; among the aged tail, repeatedly take the DENSEST
         coherent cluster (mutual resonance > mean+σ — substrate-relative) of size ≥ `chunk_min` and replace
         it with ONE superposition node = its abstraction. Breadth survives (the chunk resonates + decodes to
-        members via the graph); held stays bounded by ABSTRACTING UP, not dropping. Concretes only — a
-        chunk-of-chunks (abstraction over abstraction) is a later recursion. The chunk's `chunk:`-prefixed
-        key carries its members so it can be expanded back."""
+        members via the graph); held stays bounded by ABSTRACTING UP, not dropping. RECURSIVE — a chunk is
+        itself eligible, so an aged cluster of sub-chunks compresses into a chunk-of-chunks (abstraction over
+        abstraction, Igor 2026-07-17); `_chunk_src` carries members for the recursive «разворот» to concretes."""
         for _ in range(self.n):                                  # compress until ≤ capacity or no cluster
             concretes = sorted(
-                ((self._hold.get(k, 0.0), k) for k in self._hold_phases if not str(k).startswith("chunk:")),
+                ((self._hold.get(k, 0.0), k) for k in self._hold_phases),   # chunks included → recursion
                 reverse=True)
             if len(concretes) <= capacity:
                 return
@@ -554,14 +568,14 @@ class BeliefCore:
                 self._hold_phases.pop(k, None)
             self._hold[chunk_key] = chunk_w
             self._hold_phases[chunk_key] = np.angle(composite) % TWO_PI
-            self._chunk_src[chunk_key] = member_phases           # the chunk can be expanded back to these
+            self._chunk_src[chunk_key] = list(zip(mkeys, member_phases))   # (member key, phases) — recursively expandable
 
     def chunk_members(self, key: str) -> list:
-        """The member keys folded into a `chunk:` slot — its expansion («разворот абстракции»). Empty for
-        a plain concrete. The wave-native expansion is decode(chunk_phase) against the graph; this is the
-        exact membership the chunk was built from (no re-decode needed when the keys suffice)."""
-        key = str(key)
-        return key[len("chunk:"):].split("|") if key.startswith("chunk:") else []
+        """The member keys folded into a chunk-slot — ONE level of «разворот». Empty for a concrete. For a
+        chunk-of-chunks these are sub-chunk keys (recurse for deeper, or `_expand_chunk` straight to the
+        concrete phases). Reads `_chunk_src` — the exact membership the chunk was built from."""
+        src = self._chunk_src.get(str(key))
+        return [mk for mk, _ in src] if src else []
 
     def held_keys(self) -> list:
         """Concepts currently held in working memory, by descending hold weight («что держится в уме»)."""
