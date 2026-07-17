@@ -347,17 +347,41 @@ class BeliefCore:
     # СУММА волн, разложенная как Фурье на моды». The Hopfield matrix W_sym = Σ z z† IS that sum — its
     # energy z†Wz = Σᵢ λᵢ|vᵢ†z|² is the eigenvalue-weighted projection onto the theme's MODES (the literal
     # Фурье-разложение). NOT a second system — a READOUT of the matrix the substrate already holds.
-    def _expand_chunk(self, key) -> "list | None":
+    def _expand_chunk(self, key, _seen=None) -> "list | None":
         """Recursively expand a chunk-slot to its CONCRETE member phases (chunk-of-chunks → … → concretes);
         None if `key` is not a chunk. The recursion keeps abstraction-OVER-abstraction sharp: matching unpacks
-        every floor down to specifics (Igor 2026-07-17), never against the blurry top superposition."""
+        every floor down to specifics (Igor 2026-07-17), never against the blurry top superposition. A `_seen`
+        path-guard makes a self-referential chunk key terminate (its member phase stands in for the cycle) —
+        the theme-read must never recurse without bound on a nested key."""
         src = self._chunk_src.get(key)
         if not src:
             return None
+        if _seen is None:
+            _seen = set()
+        if key in _seen:
+            return None
+        _seen.add(key)
         out = []
         for mkey, mph in src:
-            sub = self._expand_chunk(mkey)
+            sub = self._expand_chunk(mkey, _seen)
             out.extend(sub if sub is not None else [mph])
+        return out
+
+    def _chunk_concrete_keys(self, key, _seen=None) -> set:
+        """The set of CONCRETE member keys a chunk abstracts (recursively; a concrete returns itself). Lets
+        chunking RECOGNISE what an abstraction already covers, so a concrete already folded into a chunk of
+        the same cluster is not re-abstracted alongside it (the self-wrap runaway, chunk_runaway_probe)."""
+        if _seen is None:
+            _seen = set()
+        if key in _seen:
+            return set()
+        _seen.add(key)
+        src = self._chunk_src.get(key)
+        if not src:
+            return {key}                                     # a concrete
+        out: set = set()
+        for mk, _ in src:
+            out |= self._chunk_concrete_keys(mk, _seen)
         return out
 
     def _theme_members(self):
@@ -557,6 +581,22 @@ class BeliefCore:
             if len(members) < chunk_min:                         # densest cluster still too small → stop
                 return
             mkeys = [aged[i] for i in members]
+            # BIOLOGY — recognise, don't re-wrap. A concrete already covered by a CHUNK member of this SAME
+            # cluster is REDUNDANT (its abstraction is held) — DROP it, don't re-abstract «chunk:c6|c7» + c6,c7
+            # into «chunk:c6|c7|chunk:c6|c7» every accrete (chunk_runaway_probe: _chunk_src grew unbounded,
+            # depth ≈ #accretes → theme-read mud). Dropping the dup SHRINKS held (bounded WM), then we re-
+            # evaluate the tail; a genuine super-chunk (distinct sub-chunks / fresh concretes) carries no
+            # redundancy → compressed as before, so real chunk-of-chunks still forms.
+            covered: set = set()
+            for k in mkeys:
+                if str(k).startswith("chunk:"):
+                    covered |= self._chunk_concrete_keys(k)
+            redundant = [k for k in mkeys if not str(k).startswith("chunk:") and k in covered]
+            if redundant:
+                for k in redundant:
+                    self._hold.pop(k, None)                       # the abstraction already holds it — let the dup go
+                    self._hold_phases.pop(k, None)
+                continue                                          # held shrank; re-evaluate the aged excess
             composite = np.zeros(self.n, dtype=complex)
             for i in members:
                 composite += np.exp(1j * phs[i])                 # the abstraction = superposition of members
