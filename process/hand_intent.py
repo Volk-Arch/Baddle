@@ -18,9 +18,12 @@ from typing import Any, Optional, Tuple
 import numpy as np
 
 # Seed exemplars — the bootstrap «meaning» of each intent (grows with experience). CHAT pulls the other
-# way so an ordinary message doesn't fire a hand action.
+# way so an ordinary message doesn't fire a hand action. NB: keep everyday greetings/chat words OUT of the
+# write/draw seeds — «напиши привет» literally held «привет», so a bare «привет» hello resonated as a write
+# command and a cold substrate answered the greeting with «выучи алфавит» (2026-07-17). The seed teaches the
+# FORM «напиши X»; an explicit «напиши привет» still fires write by its verb, the bare hello no longer does.
 _SEEDS = {
-    "write": ["напиши привет", "напечатай слово дом", "запиши это слово", "выведи буквами моё имя"],
+    "write": ["напиши слово мама", "напечатай слово дом", "запиши это слово", "выведи буквами моё имя"],
     "draw": ["нарисуй кота", "изобрази круг", "начерти треугольник", "нарисуй мне домик"],
     "redraw": ["перерисуй что видишь", "повтори рисунок с картинки", "срисуй эту фигуру"],
     "chat": ["как дела", "расскажи про море", "что ты думаешь о свободе", "почему небо голубое",
@@ -84,11 +87,22 @@ def _extract_object(text: str, verb: str) -> str:
 
 
 def recognise_hand_intent(rt: Any, text: str) -> Optional[Tuple[str, str]]:
-    """(«write»|«draw»|«redraw», object) if the message resonates as a hand command, else None. Semantic
-    resonance with learned exemplars; falls back to the regex bootstrap when embeddings are unavailable."""
+    """(«write»|«draw»|«redraw», object) if the message is a hand command, else None. An EXPLICIT imperative
+    is taken by its VERB (the verb NAMES the act — «напиши X» writes, «нарисуй X» draws); anything else is
+    read by semantic RESONANCE with learned exemplars, which generalises the non-canonical phrasings a regex
+    can't («начерти круг», «можешь изобразить кота»). A bare «привет» has no command verb and doesn't
+    resonate as one → chat."""
     text = (text or "").strip()
     if not text:
         return None
+    # Explicit imperative FIRST — the verb is the act's own name, so trust it over a marginal resonance that
+    # blurs by the OBJECT's embedding: «напиши слово кот» kept drifting to draw (the «кот» ≈ «нарисуй кота»),
+    # «напиши привет» fell under the chat margin. The regex only matches a leading command verb, so «расскажи
+    # про рисование» / a bare «привет» stay None here and fall through to resonance/chat (Igor 2026-07-17).
+    from process.chat import _parse_hand_command
+    direct = _parse_hand_command(text)
+    if direct is not None:
+        return direct
     try:
         ex = _exemplars(rt)
         m = _embed(rt, text)
@@ -102,14 +116,19 @@ def recognise_hand_intent(rt: Any, text: str) -> Optional[Tuple[str, str]]:
         verb = max(body, key=body.get)
         if body[verb] < _FLOOR or body[verb] < chat + _MARGIN:
             return None                                   # resonates more with plain chat → not a command
+        # ANCHOR the intent on a real command verb: the winning intent must carry one of ITS OWN verb-stems
+        # in the text. «расскажи про рисование» resonates with redraw off the NOUN «рисование» but has no
+        # redraw verb (перерису/срису/…) — a MENTION, not a command. Real non-canonical commands all carry
+        # their stem («начерти», «срисуй», «изобрази»), so this sheds only the false mentions (Igor 2026-07-17).
+        low = text.lower()
+        if not any(s in low for s in _VERB_STEMS.get(verb, [])):
+            return None
         arg = _extract_object(text, verb)
         if verb != "redraw" and not arg:
             return None
         return (verb, arg)
     except Exception:
-        # bootstrap / offline — the seed regex still recognises the canonical imperative forms
-        from process.chat import _parse_hand_command
-        return _parse_hand_command(text)
+        return None                                       # embeddings offline — the regex above already tried
 
 
 def learn_hand_phrasing(rt: Any, text: str, verb: str) -> None:
