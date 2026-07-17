@@ -31,6 +31,20 @@ from core.phase_memory import adaptive_resonance_threshold
 
 TWO_PI = 2 * np.pi
 
+# Chunk consolidation (Igor 2026-07-17) — a chunk that RE-FORMS (its theme is abstracted again = recognised)
+# CRYSTALLISES: its basin deepens and it survives the working-window reset, exactly as phase_memory's
+# «repeated patterns accumulate weight → resist eviction naturally» (the hippocampal pattern, ported to the
+# neocortex). Bounded like Miller's budget; the weakest atrophy. This is the wave-native «what is lived often
+# enough crystallises here» from the docstring — no graph replay_touches, no LLM verbalize.
+_DURABLE_CHUNK_CAP = 24          # ceiling on consolidated abstractions (weakest evicted over it)
+_DURABLE_CHUNK_DEEPEN = 0.5      # re-recognised → basin depth += this (LTP — «2 дня подряд → устойчивее»)
+_DURABLE_CHUNK_INIT = 1.0        # a freshly-formed chunk enters at this depth
+_DURABLE_CHUNK_MATCH = 0.5       # a forming chunk RESONATING with a durable one above this = the same theme
+#                                  re-abstracted (plant-then-match) → deepen it, not register a near-duplicate
+_DURABLE_REM_FACTOR = 0.7        # NIGHT synaptic downscale (Tononi SHY, Igor «связи ослабевают при сне») —
+#                                  gentle, «не терять сильно»: day-deepened survive, rarely-recognised sink
+_DURABLE_REM_FLOOR = 0.6         # below this AFTER a downscale → atrophied (a one-off day sinks; 2+ days last)
+
 
 class BeliefCore:
     def __init__(self, n_units: int = 256, gain: float = 0.1, seed: int = 42):
@@ -47,6 +61,7 @@ class BeliefCore:
         self._hold: dict[str, float] = {}                         # working-memory hold weight per concept
         self._hold_phases: dict[str, np.ndarray] = {}             # held concept's phases (for re-planting)
         self._chunk_src: dict[str, list] = {}                     # chunk key → [(member key, phases)] (recursive «разворот»)
+        self._durable_chunks: dict[str, list] = {}                # chunk key → [phases, weight, src] — CONSOLIDATED, survives reset
 
     # ── embedding projection (the organ is its own adapter: embedding → N phases) ──
     def _project(self, embedding) -> np.ndarray:
@@ -517,6 +532,18 @@ class BeliefCore:
                 za, zb = np.exp(1j * self._nodes[a]), np.exp(1j * self._nodes[b])
                 self.W_asym += np.outer(zb, za.conj()) / self.n
         np.fill_diagonal(self.W_asym, 0)
+        # PERSIST consolidated chunks — an EARNED durable (like the resident self-core, but grown by
+        # recognition, not pinned): a crystallised abstraction survives the working-window swap so it re-enters
+        # compose/theme_fit next turn. Skip one still HELD (the caller re-plants it — don't double the basin).
+        for ck, entry in self._durable_chunks.items():
+            if ck in self._hold_phases:
+                continue
+            xi = np.asarray(entry[0], dtype=float)[: self.n] % TWO_PI
+            z = np.exp(1j * xi)
+            self.W_sym += min(float(entry[1]), 1.0) * np.outer(z, z.conj()) / self.n
+            self._nodes[ck] = xi.copy()
+            self._chunk_src[ck] = list(entry[2])
+        np.fill_diagonal(self.W_sym, 0)
 
     def accrete_window(self, items, fray: float = 1.0, decay: float = 0.85, drop: float = 0.2,
                        capacity: int = 7, chunk_min: int = 3) -> None:
@@ -609,6 +636,28 @@ class BeliefCore:
             self._hold[chunk_key] = chunk_w
             self._hold_phases[chunk_key] = np.angle(composite) % TWO_PI
             self._chunk_src[chunk_key] = list(zip(mkeys, member_phases))   # (member key, phases) — recursively expandable
+            # CONSOLIDATE — a forming chunk is RECOGNISED by RESONANCE against the durable set (plant-then-
+            # match: the SAME theme re-abstracted even if its member set drifted — chunks form from varying
+            # aged clusters, so an EXACT key rarely recurs). A resonant match deepens that durable's basin (LTP,
+            # «2 дня подряд → устойчивее»); else it's a fresh abstraction → register; evict the weakest over
+            # the cap (unimportant отмирает). phase_memory-style weight accretion, ported to the neocortex.
+            cph = self._hold_phases[chunk_key]
+            best_k, best_res = None, _DURABLE_CHUNK_MATCH
+            for dk, entry in self._durable_chunks.items():
+                res = float(np.cos(cph - entry[0]).mean())
+                if res > best_res:
+                    best_res, best_k = res, dk
+            if best_k is not None:
+                e = self._durable_chunks[best_k]
+                e[0] = cph.copy()                                # refresh to the latest instance of the theme
+                e[1] += _DURABLE_CHUNK_DEEPEN                     # recognised → deeper basin
+                e[2] = list(self._chunk_src[chunk_key])
+            else:
+                self._durable_chunks[chunk_key] = [cph.copy(), _DURABLE_CHUNK_INIT,
+                                                   list(self._chunk_src[chunk_key])]
+                if len(self._durable_chunks) > _DURABLE_CHUNK_CAP:
+                    weakest = min(self._durable_chunks, key=lambda k: self._durable_chunks[k][1])
+                    del self._durable_chunks[weakest]
 
     def chunk_members(self, key: str) -> list:
         """The member keys folded into a chunk-slot — ONE level of «разворот». Empty for a concrete. For a
@@ -616,6 +665,21 @@ class BeliefCore:
         concrete phases). Reads `_chunk_src` — the exact membership the chunk was built from."""
         src = self._chunk_src.get(str(key))
         return [mk for mk, _ in src] if src else []
+
+    def rem_downscale(self, factor: float = _DURABLE_REM_FACTOR, floor: float = _DURABLE_REM_FLOOR) -> int:
+        """REM synaptic homeostasis (Tononi SHY; Igor «ночью связи ослабевают при сне»). Every consolidated
+        chunk's basin WEAKENS by `factor` — global and gentle, so «не терять сильно за ночь»: a chunk the day
+        deepened (high weight) stays above `floor`, a rarely-recognised one sinks below and ATROPHIES. Two
+        days of use → survives the night's downscale; a one-off day sinks. This is the wave-native REM
+        consolidation of abstractions — replacing the graph replay_touches path (belief узнаёт, граф тает).
+        Returns the number pruned. Called from the REM cycle (process/rem_cycle)."""
+        pruned = 0
+        for ck in list(self._durable_chunks):
+            self._durable_chunks[ck][1] *= float(factor)
+            if self._durable_chunks[ck][1] < float(floor):
+                del self._durable_chunks[ck]
+                pruned += 1
+        return pruned
 
     def held_keys(self) -> list:
         """Concepts currently held in working memory, by descending hold weight («что держится в уме»)."""

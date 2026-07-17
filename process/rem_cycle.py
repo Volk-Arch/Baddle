@@ -339,6 +339,17 @@ def run_rem_cycle(
                     summary["belief_resident"] = {"nodes": len(keys), "edges": len(edges)}
         except Exception as e:
             summary["belief_resident"] = {"error": str(e)}
+        # Wave-native REM consolidation of ABSTRACTIONS — durable chunks WEAKEN (synaptic homeostasis, Tononi;
+        # «ночью связи ослабевают при сне»): those the day's recognition deepened survive, the rarely-used
+        # atrophy. The chunk hierarchy consolidates in the WAVE, not via graph replay_touches — belief узнаёт,
+        # граф тает (Igor 2026-07-17, the durable-chunk path).
+        try:
+            bc_d = getattr(substrate, "belief_core", None)
+            if bc_d is not None:
+                pruned = bc_d.rem_downscale()
+                summary["belief_chunk_consolidation"] = {"pruned": pruned, "durable": len(bc_d._durable_chunks)}
+        except Exception as e:
+            summary["belief_chunk_consolidation"] = {"error": str(e)}
 
     if skip_emotional:
         summary["emotional"] = {"skipped": True}
