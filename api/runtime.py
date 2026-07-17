@@ -1695,6 +1695,18 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                 except Exception:
                     pass
 
+            # «Придумал» — a thought SETTLED (coupling-drive relaxed after a perturbation). NOT a reply to a
+            # question: the substrate's own thought dozrela (Igor 2026-07-17 — сообщение только ТОЛКАЕТ; осело
+            # = скорость упала). The SAME settle edge drives dialogue (pushed → settled) and rest (drift →
+            # settled). Emit the ИТОГ (what the settled portrait carries) — the mind's «закончил мысль».
+            try:
+                _settled = self._detect_settling()
+                if _settled:                            # the settle EDGE is the event; ИТОГ is its content (may be empty on a cold core)
+                    self._emit_event("settled", _settled)
+                    self._record_s1("settled")
+            except Exception:
+                pass
+
             # Mood-recovery + time-keyed recall теперь ride на autonomic
             # urge dispatch (process.autonomic) — chem state decides when
             # к fire, не magic cooldowns.
@@ -1941,6 +1953,59 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         except Exception:
             pass
         return result
+
+    def _detect_settling(self) -> "dict | None":
+        """«Придумал» — a thought SETTLED. The coupling-drive (movement OVER the resting baseline = the
+        resonator's ext+int tension, `last_velocity − intrinsic_velocity`) rose on a perturbation (the mind
+        moving) and has now RELAXED back — the field agreed on an attractor. Igor 2026-07-17: осело = СКОРОСТЬ
+        упала, NOT coherence (flow is coherent-but-moving); a reply isn't «to a question» — the substrate's
+        own thought dozrela, your message only PUSHES it. Substrate-relative: a slow EMA baseline + spread;
+        a REAL rise above baseline+1.5σ ARMS it, a fall back to baseline FIRES once (needs a fresh rise to
+        re-arm → can't spam). Same edge fires in dialogue (pushed → settled) and at rest (drift → settled).
+        Returns the ИТОГ (what the settled portrait carries) on the settle edge, else None."""
+        import numpy as _np
+        cr = getattr(self.substrate, "cortical_resonator", None)
+        if cr is None or getattr(cr, "last_velocity", None) is None:
+            return None
+        raw = float(_np.mean(_np.abs(cr.last_velocity - cr.intrinsic_velocity)))
+        sm = getattr(self, "_coupling_smooth", None)
+        coupling = raw if sm is None else 0.75 * sm + 0.25 * raw    # smooth the per-tick resonator noise
+        self._coupling_smooth = coupling
+        b = getattr(self, "_coupling_baseline", None)
+        if b is None:                                       # first tick — seed the resting scale
+            self._coupling_baseline = coupling
+            self._coupling_spread = 0.0
+            self._coupling_armed = False
+            self._settle_cooldown = 0
+            return None
+        cd = getattr(self, "_settle_cooldown", 0)
+        if cd > 0:
+            self._settle_cooldown = cd - 1                  # one «придумал» per thought — quiet before the next
+        armed = getattr(self, "_coupling_armed", False)
+        sp = getattr(self, "_coupling_spread", 0.0)
+        if coupling > b + 1.5 * sp:
+            if cd <= 0:
+                self._coupling_armed = True                 # the mind is MOVING (perturbed) — arm; the RESTING
+            return None                                     # baseline is FROZEN while armed (a spike mustn't inflate it)
+        if not armed:
+            a = 0.05                                         # calm — track the RESTING scale (only when not perturbed)
+            self._coupling_baseline = (1 - a) * b + a * coupling
+            self._coupling_spread = (1 - a) * sp + a * abs(coupling - self._coupling_baseline)
+            return None
+        if coupling <= b + 0.5 * sp:                        # armed + fell back near rest → SETTLED = придумал
+            self._coupling_armed = False
+            self._settle_cooldown = 20                      # a thought takes a few seconds — silence the detector before the next
+            bc = getattr(self.substrate, "belief_core", None)
+            itog = None
+            if bc is not None and getattr(bc, "n_nodes", 0) >= 2:
+                try:
+                    hp = bc.held_portrait()
+                    if hp:
+                        itog = [str(k) for k in list(hp[2])[:6]]   # what the settled portrait carries
+                except Exception:
+                    pass
+            return {"itog": itog, "coupling": round(coupling, 3)}
+        return None
 
     def spontaneous(self) -> Optional[dict]:
         """V1-style spontaneous emission: z-score outlier memory recall.
