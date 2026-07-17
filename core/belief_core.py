@@ -157,25 +157,30 @@ class BeliefCore:
         settled = self._settle(np.asarray(phases, dtype=float) % TWO_PI, steps, target=target, mu=mu)
         return self._nearest(settled)
 
-    def _predicted_next(self, from_phases: np.ndarray, lam: float = 1.0, max_steps: int = 240,
-                        bar: float = 0.5, backward: bool = False) -> tuple[np.ndarray, str | None, float]:
-        """Predict the NEXT node (forward=effect, backward=cause): recognise the current node (edges OFF),
-        then turn edges ON and return the FIRST attractor the field enters that is NOT the start. Horizon-
-        INVARIANT — a deeper/shallower attractor (re-planted often) shifts the tempo, so a fixed step count
-        is fragile (probe: optimum moved 80→40 once nodes matured); «first different node reached» is stable.
-        Returns `(theta, key, overlap)` — the settled field plus its nearest node + overlap, so callers
-        needn't re-scan `_nearest` on the returned theta (the overlap is already computed here)."""
-        anchored = self._settle(np.asarray(from_phases, dtype=float) % TWO_PI, 60, lam=0.0)  # where am I
+    def _predicted_next(self, from_phases: np.ndarray, backward: bool = False) -> tuple[np.ndarray, str | None, float]:
+        """Predict the NEXT node (forward=effect, backward=cause) as a CLEAN read of the DIRECTED topology
+        W_asym ALONE — «что за чем» is the asymmetric PROJECTION, not a settle on the blended field. Recognise
+        where we are (W_sym), then take ONE directed step along the edges (backward → W_asymᵀ = incoming edge =
+        cause). Reading the directed part alone is why a phase-twin — an abstraction that merely sits NEAR a
+        chain node — cannot intercept the causal answer: it carries no directed edge, so it projects to ~0 here
+        even at full basin weight (scratchpad/topology_read_probe). «Рядом» (W_sym) and «за чем» (W_asym) are the
+        symmetric and directed parts of the ONE field W; recognition/drift SUPERPOSE both (settle), a MEASUREMENT
+        reads its component cleanly. Returns (predicted_phases, key, overlap): overlap is the normalised
+        projection zₖ†(W z)/n — an attractor reached by an edge → ~1, a node with no edge → ~0, so the caller's
+        bar reads absence as «no cause/effect» (the gap). Was a settle+_nearest walk that blended W_sym in and
+        let a phase-neighbour hijack the causal read (the mixing the загадка names)."""
+        anchored = self._settle(np.asarray(from_phases, dtype=float) % TWO_PI, 60, lam=0.0)  # recognise: where am I (W_sym)
         start, _ = self._nearest(anchored)
-        theta = anchored.copy()
-        block = 10
-        for _ in range(0, max_steps, block):
-            theta = self._settle(theta, block, lam=lam, backward=backward)   # edges ON → drift
-            k, o = self._nearest(theta)
-            if k != start and o > bar:                                   # entered a DIFFERENT node
-                return theta, k, o
-        k, o = self._nearest(theta)
-        return theta, k, o
+        v = (self.W_asym.conj().T if backward else self.W_asym) @ np.exp(1j * anchored)       # one DIRECTED step
+        pred = np.angle(v) % TWO_PI
+        best, score = None, -1.0
+        for k, xi in self._nodes.items():
+            if k == start:
+                continue
+            o = float(np.real(np.exp(-1j * xi) @ v) / self.n)                                 # normalised projection zₖ†(W z)/n
+            if o > score:
+                best, score = k, o
+        return pred, best, score
 
     def causal_completion(self, phases: np.ndarray, bar: float = 0.5) -> dict:
         """Complete the causal NEIGHBOURHOOD of a statement: predict its CAUSE (backward along learned
@@ -198,16 +203,16 @@ class BeliefCore:
         """causal_completion from an embedding (projects to the working-window phase space first)."""
         return self.causal_completion(self._project(embedding), bar=bar)
 
-    def predict(self, phases: np.ndarray, lam: float = 1.0) -> tuple[str | None, float]:
-        """The next node the causal edges lead to from here (first attractor entered after the start)."""
-        _theta, k, o = self._predicted_next(phases, lam=lam)
+    def predict(self, phases: np.ndarray) -> tuple[str | None, float]:
+        """The next node the causal edges lead to from here — the directed W_asym projection (`_predicted_next`)."""
+        _theta, k, o = self._predicted_next(phases)
         return k, o
 
-    def surprise(self, from_phases: np.ndarray, actual_to_phases: np.ndarray, lam: float = 1.0) -> float:
-        """Causal prediction error ∈ [0,1]: predict the next node from `from`, compare to what ACTUALLY
-        followed. LOW = the transition followed the learned edge; HIGH = a causal violation. The honest
-        signal the broken `cortical_resonator.cross_time_surprise` could not be (global field ≠ specifics)."""
-        predicted, _, _ = self._predicted_next(from_phases, lam=lam)
+    def surprise(self, from_phases: np.ndarray, actual_to_phases: np.ndarray) -> float:
+        """Causal prediction error ∈ [0,1]: predict the next node from `from` (directed W_asym read), compare
+        to what ACTUALLY followed. LOW = the transition followed the learned edge; HIGH = a causal violation. The
+        honest signal the broken `cortical_resonator.cross_time_surprise` could not be (global field ≠ specifics)."""
+        predicted, _, _ = self._predicted_next(from_phases)
         actual = np.asarray(actual_to_phases, dtype=float) % TWO_PI
         return float((1.0 - np.cos(actual - predicted).mean()) / 2.0)
 
