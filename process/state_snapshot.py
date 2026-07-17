@@ -241,6 +241,10 @@ def _cortical(rt: "Runtime", ctx: dict) -> dict:
             "channels": _channel_speeds(rt),                         # per-channel speed — слух/мышление/визуал (что движется куда)
         },
         "belief_core": {"nodes": int(bc.n_nodes) if bc is not None else 0},
+        # ХОД МЫСЛЕЙ (Igor 2026-07-17) — the trail of recently SETTLED thoughts (each «придумал» ИТОГ =
+        # the concepts that dozreli), newest last. The «мысли baddle» panel shows the flow, not just the
+        # current one — сами мысли, их ход.
+        "thoughts": list(getattr(rt, "_thought_trail", []) or [])[-6:],
     }
 
 

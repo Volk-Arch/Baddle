@@ -659,7 +659,20 @@ function renderInnerVoice(s) {
   const iv = s && s.inner_voice;
   const ft = document.getElementById('iv-focus');
   const tx = document.getElementById('iv-text');
-  if (!iv || !iv.text) { el.style.opacity = '0'; return; }  // fade out, keep the space
+  // ХОД МЫСЛЕЙ (Igor 2026-07-17) — the trail of recently settled thoughts («придумал» ИТОГ), newest last.
+  const stream = document.getElementById('iv-stream');
+  const thoughts = (s && s.cortical && s.cortical.thoughts) || [];
+  if (stream) {
+    stream.innerHTML = thoughts.slice(-4).map(t => {
+      const c = (t.itog || []).slice(0, 3).map(x => String(x).slice(0, 34)).join(' · ');
+      return c ? `<div class="iv-thought">→ придумал: ${c}</div>` : '';
+    }).filter(Boolean).join('');
+  }
+  const hasStream = !!(stream && thoughts.length);
+  if (!iv || !iv.text) {                                    // no current voice — but show the trail if any
+    if (hasStream) { el.style.opacity = '1'; if (tx) tx.textContent = ''; if (ft) ft.textContent = '‹ ход мыслей ›'; return; }
+    el.style.opacity = '0'; return;                          // fade out, keep the space
+  }
   if (ft) ft.textContent = iv.focus ? '‹ ' + iv.focus + ' ›' : '‹ внутри ›';
   if (tx) tx.textContent = iv.text;
   el.style.opacity = '1';

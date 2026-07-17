@@ -1708,6 +1708,10 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                 if _settled:                            # the settle EDGE is the event; ИТОГ is its content (may be empty on a cold core)
                     self._emit_event("settled", _settled)
                     self._record_s1("settled")
+                    if _settled.get("itog"):            # keep a short TRAIL of settled thoughts — the «ход мыслей» for the panel
+                        _tr = getattr(self, "_thought_trail", None) or []
+                        _tr.append({"itog": list(_settled["itog"])[:5], "t": int(self.loop.tick_count)})
+                        self._thought_trail = _tr[-6:]
                     try:
                         self._maybe_voice_settled(_settled)   # «придумал» → LLM voices the settled thought (gated)
                     except Exception:
