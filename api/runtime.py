@@ -583,15 +583,21 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         self._cortical_chromatic_adapter = ChromaticPhaseAdapter()                   # VISION parvo (colour)
         self._cortical_motor_adapter = MotorPhaseAdapter()                           # MOTOR — the substrate's own acts
         # Slot allocation — multi-modal input (each modality on its own slot; form + meaning ride
-        # TOGETHER for text, todo-32; vision is one more modality, same binding cortex):
-        # [0, 21)     phonemic — text-as-audio + microphone (cochlear FORM / timbre, «как звучит»)
-        # [21, 85)    semantic — PhaseTextAdapter(64) MEANING («что значит») — so units carry sense,
-        #             and cross-time STDP learns causal MEANING, not just form-transitions
-        # [85, 88)    body broadcast — body[3] (breath/hr/typing) → cortex
-        # [88, 92)    RAG — top-K graph retrieval node phases (stable hash)
-        # [92, 108)   visual magno — Gabor retina (orientation×scale edge phases, see phase_visual)
-        # [108, 112)  visual parvo — colour opponency (hue phase · saturation, see phase_chromatic)
-        # [112, 115)  time (circadian/ultradian/infradian) — auto-filled each tick
+        # TOGETHER for text, todo-32; vision is one more modality, same binding cortex). Written as
+        # WIDTHS, not absolute ranges: the ranges are computed below from the constants, and a
+        # hardcoded list of them silently rots — it did, when the Gabor bank gained its coarse
+        # octave (601f456, VISUAL_DIM 16→24) and this comment kept describing the old field.
+        #   PHONEMIC_DIM    phonemic — text-as-audio + microphone (cochlear FORM / timbre, «как звучит»)
+        #   TEXT_PHASE_DIM  semantic — PhaseTextAdapter MEANING («что значит») — so units carry sense,
+        #                   and cross-time STDP learns causal MEANING, not just form-transitions
+        #   3               body broadcast — body[3] (breath/hr/typing) → cortex
+        #   RAG_DIM         RAG — top-K graph retrieval node phases (stable hash of the node ID)
+        #   VISUAL_DIM      visual magno — Gabor retina (orientation×scale edge phases, phase_visual)
+        #   CHROMATIC_DIM   visual parvo — colour opponency (hue phase · saturation, phase_chromatic)
+        #   MOTOR_DIM       motor — the substrate's OWN command, in the field
+        #   + 3 time        circadian/ultradian/infradian — auto-filled each tick, after the inputs
+        # `cortical_input_width()` (core/cortical_resonator) is the single source of truth for the
+        # total; print the CORTICAL_*_SLOTS pairs if you need the live numbers.
         _sem_end = PHONEMIC_DIM + TEXT_PHASE_DIM
         _rag_end = _sem_end + 3 + RAG_DIM
         _vis_end = _rag_end + VISUAL_DIM
