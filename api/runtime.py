@@ -570,7 +570,7 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         # against the embedder directly, not through the cortical input slots.
         from adapters.phase_text_phonemic import PhoneticTextAdapter, PHONEMIC_DIM
         from adapters.phase_cochlear import CochlearPhaseAdapter
-        from adapters.phase_rag import RAG_DIM
+        from adapters.phase_belief import BELIEF_DIM
         from adapters.phase_text import PhaseTextAdapter, TEXT_PHASE_DIM
         from adapters.phase_visual import RetinalPhaseAdapter, VISUAL_DIM
         from adapters.phase_chromatic import ChromaticPhaseAdapter, CHROMATIC_DIM
@@ -591,7 +591,8 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         #   TEXT_PHASE_DIM  semantic — PhaseTextAdapter MEANING («что значит») — so units carry sense,
         #                   and cross-time STDP learns causal MEANING, not just form-transitions
         #   3               body broadcast — body[3] (breath/hr/typing) → cortex
-        #   RAG_DIM         RAG — top-K graph retrieval node phases (stable hash of the node ID)
+        #   BELIEF_DIM      belief — the wave neocortex's HELD PORTRAIT, a subset of its oscillators
+        #                   (adapters/phase_belief; replaced the RAG node-id hash, which anti-bound)
         #   VISUAL_DIM      visual magno — Gabor retina (orientation×scale edge phases, phase_visual)
         #   CHROMATIC_DIM   visual parvo — colour opponency (hue phase · saturation, phase_chromatic)
         #   MOTOR_DIM       motor — the substrate's OWN command, in the field
@@ -599,13 +600,13 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         # `cortical_input_width()` (core/cortical_resonator) is the single source of truth for the
         # total; print the CORTICAL_*_SLOTS pairs if you need the live numbers.
         _sem_end = PHONEMIC_DIM + TEXT_PHASE_DIM
-        _rag_end = _sem_end + 3 + RAG_DIM
-        _vis_end = _rag_end + VISUAL_DIM
+        _bel_end = _sem_end + 3 + BELIEF_DIM
+        _vis_end = _bel_end + VISUAL_DIM
         self.CORTICAL_PHONEMIC_SLOTS = (0, PHONEMIC_DIM)
         self.CORTICAL_SEMANTIC_SLOTS = (PHONEMIC_DIM, _sem_end)
         self.CORTICAL_BODY_SLOTS = (_sem_end, _sem_end + 3)
-        self.CORTICAL_RAG_SLOTS = (_sem_end + 3, _rag_end)
-        self.CORTICAL_VISUAL_SLOTS = (_rag_end, _vis_end)
+        self.CORTICAL_BELIEF_SLOTS = (_sem_end + 3, _bel_end)
+        self.CORTICAL_VISUAL_SLOTS = (_bel_end, _vis_end)
         self.CORTICAL_CHROMATIC_SLOTS = (_vis_end, _vis_end + CHROMATIC_DIM)
         _chr_end = _vis_end + CHROMATIC_DIM
         self.CORTICAL_MOTOR_SLOTS = (_chr_end, _chr_end + MOTOR_DIM)                  # the substrate's OWN command, in the field
@@ -1292,6 +1293,22 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                     self._cortical_channels[_bs:_bs + _n_body] = (
                         _body[:_n_body] % (2 * _np_ck.pi)
                     )
+                # belief → cortex: the wave neocortex's HELD PORTRAIT stands in the field the way the
+                # body does — continuously, read at TICK START, not pushed on an event. What is being
+                # held IS a standing state, so it belongs beside breath and hr rather than arriving as
+                # a message. This is the slot the graph's RAG hash used to occupy; that code carried no
+                # distance (two близких nodes → unrelated phases) and measured as ANTI-binding, while
+                # belief's phases track meaning at +0.83. A SUBSET of its oscillators, not a projection
+                # — mixing phases linearly destroys the metric (adapters/phase_belief explains both).
+                try:
+                    from adapters.phase_belief import encode_portrait
+                    _bc = getattr(self.substrate, "belief_core", None)
+                    _hp = _bc.held_portrait() if _bc is not None else None
+                    _els, _ele = self.CORTICAL_BELIEF_SLOTS
+                    self._cortical_channels[_els:_ele] = encode_portrait(
+                        _hp[0] if _hp else None, _ele - _els)
+                except Exception:
+                    pass
                 # SLEEP GATE (sensory relay, chunk 2) — thalamic relay cells pass input in TONIC mode
                 # while depolarised by the arousal tone, and fall to BURST (sensory input dimmed) as it
                 # withdraws in sleep. That tone is the circadian rhythm the substrate ALREADY runs (timewaves:

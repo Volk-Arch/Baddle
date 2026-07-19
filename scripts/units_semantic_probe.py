@@ -3,7 +3,8 @@
 Igor 2026-06-17: cross-time STDP lives on W_internal (units↔units) = time + the units field. If that
 field is SEMANTIC, then units+STDP is the «time + meaning» carrier in the WAVE (no graph, no LLM).
 Test it isolated: meaning-pairs with DIFFERENT form (дождь/ливень, врач/доктор) vs form-pairs with
-DIFFERENT meaning (кот/ток, лес/сел). Feed each word into cortex (phonemic + live RAG), read the
+DIFFERENT meaning (кот/ток, лес/сел). Feed each word into cortex (phonemic FORM + semantic MEANING —
+the RAG hash channel is gone, 2026-07-19), read the
 unit attractor signature; compare within-pair similarity. If MEANING-pairs land closer than
 FORM-pairs, the units are semantic → the carrier is real, and the fix is to feed it more meaning.
 
@@ -33,27 +34,17 @@ def main() -> None:
     import numpy as np
     from api.runtime import Runtime
     from core.phase_memory import circular_similarity
-    from adapters.phase_rag import RAG_DIM, encode_retrieved
 
     print("loading _self_scratch (RAG live)…", flush=True)
     rt = Runtime(auto_load=True)
     cr = rt.substrate.cortical_resonator
     pps, ppe = rt.CORTICAL_PHONEMIC_SLOTS
-    rps, rpe = rt.CORTICAL_RAG_SLOTS
 
     def signature(word, settle=10, hold=6):
         for _ in range(settle):
             rt.tick(1)                                  # idle — let the field relax off the prev word
         for _ in range(hold):
             emb = rt.text_encoder.encode(word)
-            try:
-                retrieved = rt.graph.retrieve_similar(
-                    emb, top_k=max(RAG_DIM, 8), min_similarity=0.4, scope="graph",
-                    exclude_types={"baddle_response", "wave_response"})
-                rag = encode_retrieved(retrieved[:RAG_DIM], n_channels=RAG_DIM)
-                rt._set_cortical_input_slot(rps, rpe, phases=np.asarray(rag, float) % (2 * np.pi))
-            except Exception:
-                pass
             ph = np.asarray(rt._cortical_text_adapter.encode(word), float) % (2 * np.pi)
             rt._set_cortical_input_slot(pps, ppe, phases=ph)
             try:                                            # MEANING path (todo-32) — the new channel

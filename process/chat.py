@@ -527,33 +527,23 @@ def execute(
     except Exception:
         pass
 
-    # RAG cortical input — top-K graph retrievals as stable per-node phases.
-    # Lights up alongside the phonemic pattern so CorticalResonator's STDP can
-    # tie phonemic form к the activation cluster of «which past nodes resonate
-    # with this message». «Кот» and «кошка» retrieve overlapping nodes → over
-    # time both phonemic patterns bind к the same units (form↔concept).
-    # Exclude baddle's own outputs (same as LLM gateway) to avoid self-mimicry.
-    # RAG retrieval — drives BOTH cortex slot (here) AND LLM context (in
-    # llm_gateway). Over-fetch к max(RAG_DIM, LLM rag default) and stash на
-    # runtime для llm_gateway re-use. F11 audit close: one graph walk per
-    # chat turn instead of two.
+    # RAG retrieval for the LLM's context. It no longer drives a cortical slot: that channel carried
+    # `node_id_to_phase`, a stable HASH of the retrieved node's id at a rank-dependent position, and a
+    # hash has no metric — two semantically close nodes get unrelated angles, so STDP could only bind
+    # exact repeats. Measured with the unrelated-pair baseline the old probe lacked: training on a
+    # shared retrieval pushed «кот»/«кошка» APART while an unrelated pair drifted together, binding
+    # specificity −0.102. The field's memory channel is now belief's held portrait (written every tick
+    # in the runtime tick, adapters/phase_belief) — the organ that recognises, on a code that carries
+    # distance. The graph keeps its own four roles, RAG for the LLM among them (docs/graph-roles.ru.md).
     try:
-        from adapters.phase_rag import RAG_DIM, encode_retrieved
         if rt.graph is not None and rt.text_encoder is not None:
             query_emb = rt.text_encoder.encode(text)
-            # Over-fetch: enough для cortex (RAG_DIM) + LLM (~3-5 typical)
-            # с buffer для dedup trim downstream.
-            overfetch = max(RAG_DIM, 8)
             retrieved = rt.graph.retrieve_similar(
                 query_emb,
-                top_k=overfetch,
+                top_k=8,                       # what the LLM context wants, with dedup headroom
                 min_similarity=0.4,
                 scope="graph",
                 exclude_types={"baddle_response", "wave_response"},
-            )
-            rag_phases = encode_retrieved(retrieved[:RAG_DIM], n_channels=RAG_DIM)
-            rt._set_cortical_input_slot(
-                *rt.CORTICAL_RAG_SLOTS, phases=rag_phases,
             )
             # Stash for llm_gateway — avoids second graph walk per turn.
             rt._last_rag_cache = {
