@@ -1,10 +1,11 @@
-"""PhaseTextAdapter — V1-parity text → phase vector projection.
+"""PhaseTextAdapter — text → phase vector projection.
 
-Lifts text embedding (384-dim) к N phase channels via QR-orthonormal
-projection + magnitude-preserving scale √(embed_dim/N) + tanh squash +
-[0, 2π] mapping. Same text → same phases (deterministic), different text
-→ different phases. QR гарантирует точно orthonormal basis (preserves
-semantic distance via isometry).
+Lifts a text embedding к N phase channels: unit-norm → Gaussian projection
+→ tanh squash → [0, 2π]. Same text → same phases (deterministic), different
+text → different phases. A Gaussian row's own norm sets the scale, so the
+projected components land at ~N(0,1) and tanh spans its range — см.
+`_build_projection` for why the earlier QR-orthonormal basis + √(embed_dim/N)
+scale collapsed every text into a band around π.
 
 V1 had n_phases=24 driving resonator input channels. V2's body substrate
 N=3 (breath/hr/typing). Adapter outputs N=3 phases by default — они
@@ -40,14 +41,14 @@ TEXT_PHASE_DIM = 64
 class PhaseTextAdapter:
     """Projects sentence-transformer embedding к N phase channels.
 
-    Pipeline (V1-parity, см. v1/wave_engine/adapters.py):
-      text → encoder.encode() → embed_dim vector → QR-orthonormal projection
-      (N × embed_dim) → × √(embed_dim/N) magnitude preservation → tanh() →
-      [-1, 1] → +1 / *π → phases [0, 2π].
+    Pipeline:
+      text → encoder.encode() → embed_dim vector → unit-norm → Gaussian
+      projection (N × embed_dim) → tanh() → [-1, 1] → +1 / *π → phases [0, 2π].
 
     Deterministic — same text always maps к same phases (projection seeded).
-    QR-orthonormal preserves semantic distance via isometry over orthogonal
-    basis (vs. Johnson-Lindenstrauss approximation в naive random projection).
+    Johnson-Lindenstrauss: a random Gaussian projection preserves distances in
+    expectation, and unlike an orthonormal basis every row mixes all input
+    dimensions — which is what survives the per-component tanh (measured).
     """
 
     def __init__(
@@ -59,29 +60,33 @@ class PhaseTextAdapter:
         self.n_phases = n_phases
         self.projection_seed = projection_seed
         self._embed_dim = embed_dim
-        self._scale: float = 1.0
         self._projection: np.ndarray | None = None
         self._build_projection(embed_dim)
 
-    # The QR basis is deterministic per (seed, embed_dim) yet costs ~0.5s of CPU at 768² — and
-    # call sites construct adapters ad hoc (every incident ingest built one; under a crash storm
-    # those QRs alone strangled the drive loop through the GIL, free-run probe 2026-07-05).
-    # One basis per process, shared by every adapter shape.
-    _QR_CACHE: "dict[tuple[int, int], np.ndarray]" = {}
-
     def _build_projection(self, embed_dim: int) -> None:
-        """QR-orthonormal projection — точно orthogonal basis, не approximation."""
-        q = self._QR_CACHE.get((self.projection_seed, embed_dim))
-        if q is None:
-            rng = np.random.default_rng(self.projection_seed)
-            random_matrix = rng.standard_normal((embed_dim, embed_dim))
-            q, _ = np.linalg.qr(random_matrix)  # full orthonormal basis
-            self._QR_CACHE[(self.projection_seed, embed_dim)] = q
-        # Slice first n_phases columns, transpose → (n_phases, embed_dim)
-        self._projection = q[:, : self.n_phases].T
+        """Gaussian projection — a row's norm IS the scale, so components land at ~N(0,1).
+
+        Was a QR-orthonormal basis × √(embed_dim / n_phases). That scale restored the projected
+        VECTOR NORM — but `tanh` is a PER-COMPONENT nonlinearity, and a unit-norm vector spread
+        over N components sits at ~1/√N each. So tanh never left its linear region (measured
+        mean|x| = 0.10) and every text collapsed into a band around π: different words scored 0.89
+        phase-proximity against a 0.004 random floor, using 5% of the circle. `belief_core._project`
+        already carries exactly this correction and names the failure — «under-scaled input
+        collapses all concepts to π».
+
+        A standard-normal row has norm ~√embed_dim, so row·ê ~ N(0,1) with no scale constant at
+        all. Measured on 105 word pairs against embedder cosine: usable phase range 0.124 → 0.710
+        (×5.7) with the meaning-correlation unchanged (0.709 → 0.688). The QR isometry argument is
+        real inside the linear subspace, but loses once a per-component squash follows it — QR at
+        the same corrected scale drops the correlation to 0.441.
+
+        ⚠ Text phase codes change wholesale: snapshots and `phases_at_creation` tags written by the
+        old projection no longer match new queries. Clean start for text-addressed recall, not a
+        migration. All live encoders share this projection, so they stay mutually consistent.
+        """
+        self._projection = (np.random.default_rng(self.projection_seed)
+                            .standard_normal((self.n_phases, embed_dim)))
         self._embed_dim = embed_dim
-        # V1 magnitude preservation — projection contracts dim, scale compensates
-        self._scale = float(np.sqrt(embed_dim / max(1, self.n_phases)))
 
     def encode(self, text: str, text_encoder: TextEncoder) -> np.ndarray:
         """Returns N-dim phase vector в [0, 2π]."""
@@ -90,8 +95,11 @@ class PhaseTextAdapter:
         # If embed_dim changed (different encoder model), rebuild projection
         if emb_arr.shape[0] != self._embed_dim:
             self._build_projection(emb_arr.shape[0])
-        projected = (self._projection @ emb_arr) * self._scale  # N-dim
-        squashed = np.tanh(projected)  # [-1, 1]
+        # Unit-norm input is what makes the projected components ~N(0,1) — the substrate's own
+        # grown char-encoder fallback doesn't normalise, and an under-norm vector would put tanh
+        # back in its linear region (the collapse this adapter was just fixed for).
+        unit = emb_arr / (np.linalg.norm(emb_arr) + 1e-9)
+        squashed = np.tanh(self._projection @ unit)  # [-1, 1]
         phases = (squashed + 1.0) * np.pi  # [0, 2π]
         return phases
 
@@ -108,8 +116,8 @@ class PhaseTextAdapter:
             return np.zeros(self.n_phases, dtype=float)
         if emb_arr.shape[0] != self._embed_dim:
             self._build_projection(emb_arr.shape[0])
-        projected = (self._projection @ emb_arr) * self._scale  # N-dim
-        squashed = np.tanh(projected)  # [-1, 1]
+        unit = emb_arr / (np.linalg.norm(emb_arr) + 1e-9)
+        squashed = np.tanh(self._projection @ unit)  # [-1, 1]
         return (squashed + 1.0) * np.pi  # [0, 2π]
 
     def encode_batch(
@@ -120,6 +128,6 @@ class PhaseTextAdapter:
         embs_arr = np.asarray(embs, dtype=float)
         if embs_arr.shape[1] != self._embed_dim:
             self._build_projection(embs_arr.shape[1])
-        projected = (embs_arr @ self._projection.T) * self._scale  # (N, n_phases)
-        squashed = np.tanh(projected)
+        unit = embs_arr / (np.linalg.norm(embs_arr, axis=1, keepdims=True) + 1e-9)
+        squashed = np.tanh(unit @ self._projection.T)  # (N_texts, n_phases)
         return (squashed + 1.0) * np.pi
