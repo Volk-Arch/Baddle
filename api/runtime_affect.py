@@ -224,6 +224,17 @@ class AffectMixin:
                 pass
             ph = self._cortical_text_adapter.encode(drift_text)
             self._set_cortical_input_slot(*self.CORTICAL_PHONEMIC_SLOTS, ph)
+            # …and the MEANING slot beside it, the way a heard message does (process/chat: «units carry
+            # sense, so cross-time STDP learns causal MEANING from lived experience, not just form-
+            # transitions»). Only the chat half of that two-pathway design was ever wired: the drift wrote
+            # FORM alone, so the substrate's OWN thinking taught its cortex nothing but sound-shape — and
+            # form is the degenerate channel (different words sit at 0.81–0.92 phase-proximity, a cochlea
+            # erases order by design). Its own thought deserves the same two pathways an outside voice gets.
+            try:
+                _sem = self._cortical_semantic_adapter.encode(drift_text, self.text_encoder)
+                self._set_cortical_input_slot(*self.CORTICAL_SEMANTIC_SLOTS, _sem)
+            except Exception:
+                pass
 
     def _maybe_self_gap(self, emb, text: str) -> None:
         """Self-learning-at-rest (docs how-baddle-works § «Сны наяву»). The daydream drift
