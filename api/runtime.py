@@ -2109,20 +2109,26 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
     def _maybe_voice_settled(self, settled: dict) -> None:
         """«Придумал» → the LLM VOICES the settled thought. The wave collected the ИТОГ; the language organ
         only puts it into words (like scout voicing a gap / bind_insight a metaphor). NOT an answer to a
-        question — the substrate's own thought dozrela, so it speaks. Gated on the oracle being free + the
-        shared voice cooldown (thoughts punctuate, don't spam). The reply re-enters as «от языка» (teacher)
-        via ingest_response_to_wave IF s2_teaches."""
+        question — the substrate's own thought dozrela, so it speaks. The reply re-enters as «от языка»
+        (teacher) via ingest_response_to_wave IF s2_teaches.
+
+        NOT on the question cooldown. It used to borrow `QUESTION_COOLDOWN_S` = 90 s, a hand-picked
+        number whose stated job is «don't pepper» — but peppering was the SAME thought re-announcing
+        itself, and that is now gated on content (b7a6cd3). Measured on a warm drift: the substrate
+        produces a genuinely new thought every 27 s on its own (11 in 300 s, intervals 5–56 s), so the
+        90 s timer silenced 100% of them — it was suppressing exactly what the content gate had just
+        established was worth saying. Two different acts were sharing one constant: asking the USER a
+        question is a social act that should be rare, having a thought is not.
+
+        What throttles it now is the substrate's own economics, which already exist: the oracle must be
+        free (speaking takes time — `_llm_busy`), the thought must be substantial (≥2 concepts), and it
+        must be NEW. Energy depletes per LLM call, so a tired substrate speaks less by construction."""
         itog = settled.get("itog") or []
         if len(itog) < 2:
             return                                            # nothing substantial settled — stay quiet
         import time as _t
-        try:
-            from process.open_question import QUESTION_COOLDOWN_S
-        except Exception:
-            QUESTION_COOLDOWN_S = 8.0
-        if not (self._llm_active() and not self._llm_busy()
-                and _t.time() - float(getattr(self, "_last_question_ts", 0.0)) >= QUESTION_COOLDOWN_S):
-            return
+        if not (self._llm_active() and not self._llm_busy()):
+            return                                            # the voice is busy — speaking takes time
         prompt = (f"У тебя собралась мысль, в ней сошлись: {', '.join(str(x)[:40] for x in itog[:6])}. "
                   "Скажи эту мысль ОДНОЙ живой фразой от первого лица — что именно связалось или пришло; "
                   "не объясняй, не перечисляй, без кавычек.")
@@ -2134,6 +2140,10 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             return
         if not text:
             return
+        # Still STAMPS the shared voice clock even though it no longer READS it: having just spoken
+        # genuinely occupies the channel, so the paths that should be rare (asking the user a question,
+        # a proactive finding) still back off. The asymmetry is the point — a thought is not a question,
+        # so it must not inherit the question's rarity budget, but it does use the same mouth.
         self._last_question_ts = _t.time()
         mid = None
         try:
