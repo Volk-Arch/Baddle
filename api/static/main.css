@@ -3949,9 +3949,9 @@ header.header-slim .brand-text { display: flex; align-items: baseline; gap: 7px;
 .hero-substrate .header-forecast,
 .hero-substrate .input-tone { margin: 0; font-size: 10.5px; color: #71717a; line-height: 1.4; font-family: 'Inter', -apple-system, sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hero-substrate .header-motion .motion-time { margin-left: 6px; opacity: 0.6; }
-/* Тоновые чипы печати в стеке шапки (Igor: «наверх, без значков») — цвет
-   семантический ставится inline из renderInputTone/renderIdentity/…;
-   пустые скрыты атрибутом hidden — строку не резервируют. */
+/* Чипы в стеке шапки (Igor: «наверх, без значков») — цвет семантический
+   ставится inline из renderIdentity/renderInputSurprise/…; пустые скрыты
+   атрибутом hidden — строку не резервируют. */
 .hero-substrate .input-tone[hidden] { display: none; }
 .thread-bubble {
   max-width: 86%;

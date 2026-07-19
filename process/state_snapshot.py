@@ -557,14 +557,13 @@ def _prediction_loop(rt: "Runtime", ctx: dict) -> dict:
 
 def _latest_observers(rt: "Runtime", ctx: dict) -> dict:
     """Latest values stashed by per-tick observers (capacity_forecast,
-    fragility EWS, cortical_tone, input_surprise, identity). Each runs
+    fragility EWS, input_surprise, identity). Each runs
     elsewhere и stashes its latest на Runtime; this domain just surfaces
     them so the snapshot stays a single source rather than relying on
     bolt-on appends in Runtime.state_snapshot."""
     return {
         "capacity_forecast": getattr(rt, "_capacity_forecast_latest", None),
         "fragility": getattr(rt, "_fragility_latest", None),
-        "cortical_tone": getattr(rt, "_last_cortical_tone", None),
         "input_surprise": getattr(rt, "_last_input_surprise", None),
         "identity": getattr(rt, "_last_identity", None),
     }

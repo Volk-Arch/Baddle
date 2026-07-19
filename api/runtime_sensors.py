@@ -38,17 +38,15 @@ class SensorsMixin:
         commit (Enter): substrate hears the message as a single audio-like
         event, the way ears do, not letter-by-letter. Live typing still
         registers PRESENCE — typing cadence flows separately into body[2] via
-        the typing_phase adapter (POST /api/sensor/keystroke) — and gates
-        cortical-tone coupling on a real user being there. Backspace / edits
+        the typing_phase adapter (POST /api/sensor/keystroke). Backspace / edits
         don't have to self-correct anymore because nothing is being written
         к cortical slots from the buffer.
         """
         text = (buffer or "").strip()
         if not text:
             self._live_typing_active = False
-            self._last_cortical_tone = None
             return {"ok": True, "cleared": True}
-        self._live_typing_active = True   # tick pre-tunes the cone while typing
+        self._live_typing_active = True   # a real sound/typing owns the ear (engine sound defers)
         self._mark_user_activity()        # typing = presence (gates DMN + tone)
         return {"ok": True}
 
@@ -2057,69 +2055,6 @@ class SensorsMixin:
             garr = _np.asarray(gain, dtype=float).flatten()
             gn = min(garr.shape[0], slot_len)
             self._cortical_gain[start:start + gn] = garr[:gn]   # r rides beside θ; unset tail persists
-
-    def _apply_cortical_tone(self) -> None:
-        """Live typing pre-tunes the felt cone (cortical → substrate tone).
-
-        While the user types, the cortical field's coherence DRIFT couples into the
-        substrate's OWN convergence↔divergence cone every tick — a topic that
-        'clicks' (coherence rising vs its own recent mean) leans toward CONVERGENCE
-        (engagement); a scattering field leans toward DIVERGENCE (openness). The
-        coupling is CONTINUOUS and signed: ΔK = k_gain · dR — proportional to the
-        MEASURED drift, so it self-extinguishes as dR→0 and rises/falls cancel (K
-        never ratchets). No threshold, no cooldown, no fixed delta — the appraisal
-        pattern (response ∝ a measured primitive). converge_K takes a signed
-        magnitude (negative = uniform loosen), so one call spans both directions.
-        _last_cortical_tone is the observable the chip reads (sign of the drift,
-        gated by a DISPLAY-only epsilon — no state mutation hangs on it)."""
-        import time as _t
-        # Gate honours three user-input modalities — typing (writes phonemic
-        # slots via PhoneticTextAdapter), mic audio (writes same slots via
-        # CochlearPhaseAdapter), AND RR/HRV (writes body[0,1] phases via
-        # `_inject_hrv_phases`, body slots feed cortex too). Все три = ways
-        # user влияет on substrate. Outside any user input, cortex's intrinsic
-        # STDP + recurrent dynamics produce continuous noise (probe: idle dR
-        # ≈ 0.08 vs ≈ 0.15 active — gate protects body K from ungated drift).
-        # F2 audit close + Igor 2026-05-28 RR parity.
-        audio_recent = (
-            (self.loop.ts - self._last_audio_ts)
-            < self._audio_active_window_s
-        )
-        rr_recent = (
-            (self.loop.ts - getattr(self.loop, "_last_rr_inject_ts", -float("inf")))
-            < self._rr_active_window_s
-        )
-        if not (self._live_typing_active or audio_recent or rr_recent):
-            return
-        # Any of the three modalities active IS user presence — fast-loop
-        # check, не the 90s DMN presence window. Skip _user_present() здесь.
-        cr = self.substrate.cortical_resonator
-        try:
-            R = float(cr.coherence())
-            D = float(cr.distinctness())
-        except Exception:
-            return
-        prev = self._cortical_tone_coh_ema or R
-        a = self._cortical_tone_ema_rate
-        self._cortical_tone_coh_ema = (1.0 - a) * prev + a * R
-        dR = R - prev  # coherence rising vs the field's OWN recent mean
-        # Continuous signed coupling into the cone (k_gain · dR). Absolute coherence
-        # is always low on a 64-unit field, so it's the DRIFT that carries the tone.
-        self.substrate.phase_dynamics.converge_K(self._cortical_tone_k_gain * dR)
-        # Observable for the chip — sign of the drift, shown only when notable.
-        if abs(dR) < self._cortical_tone_show_eps:
-            return
-        self._last_cortical_tone = {
-            "effect": "engagement" if dR > 0 else "openness",
-            "magnitude": round(abs(self._cortical_tone_k_gain * dR), 4),
-            "coherence": round(R, 3),
-            "distinctness": round(D, 3),
-            "ts": _t.time(),
-        }
-        try:
-            self._emit_event("cortical_tone", dict(self._last_cortical_tone))
-        except Exception:
-            pass
 
     def _form_learnability(self, text: str) -> float:
         """The substrate's perceptual FLUENCY with this input's FORM ∈ [0,1] — 1 = a

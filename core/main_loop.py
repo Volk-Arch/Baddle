@@ -79,9 +79,6 @@ class MainLoop:
         self.ts: float = 0.0
         self.tick_count: int = 0
         self._last_seen_ts: float = -float("inf")
-        # RR injection timestamp — Runtime's cortical-tone gate reads this к
-        # honour HRV as third user-input modality (parity с typing/mic).
-        self._last_rr_inject_ts: float = -float("inf")
         # Felt-sense evidence buffers — Runtime drops event-driven evidence here
         # (valence on input appraisal, agency on action outcome); tick() consumes
         # + clears them updating the slow felt-sense. None ⇒ no evidence this tick.
@@ -335,13 +332,7 @@ class MainLoop:
         return self.sigma_phase + excess * 2.0 * self.sigma_amp
 
     def _inject_hrv_phases(self) -> None:
-        """Path A — extract phases от recent RR readings → state.body[0,1].
-
-        Also marks `_last_rr_inject_ts = self.ts` when injection succeeds —
-        Runtime's cortical-tone gate uses this к recognise HRV as third
-        user-input modality (parity с typing/mic). Без mark, HRV users
-        wouldn't get cortical→body K closure that typing/mic users have.
-        """
+        """Path A — extract phases от recent RR readings → state.body[0,1]."""
         from adapters.hrv_phase import breath_phase_from_rr, hr_phase_from_rr
 
         rr_readings = self.sensor_stream.recent(kinds={"rr_event"})
@@ -363,7 +354,6 @@ class MainLoop:
             aux=self.state.aux.copy(),
             body=new_body,
         )
-        self._last_rr_inject_ts = self.ts
 
     def _inject_typing_phase(self, dt: float) -> None:
         """Path A — typing rate over rolling window → body[2] frequency.

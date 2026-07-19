@@ -603,27 +603,6 @@ function _drawSpectrum() {
   }
 }
 
-// Live-typing tone — the cortical field's response to your in-progress text
-// pre-tunes the felt cone (engagement = converge, openness = diverge). Fades a
-// few seconds after you stop typing (server stamps ts; goes quiet on send).
-function renderInputTone(s) {
-  const el = document.getElementById('input-tone');
-  if (!el) return;
-  const t = s && s.cortical_tone;
-  const fresh = t && t.ts && (Date.now() / 1000 - t.ts) < 4.0;
-  if (!fresh) { el.hidden = true; el.textContent = ''; return; }
-  if (t.effect === 'engagement') {
-    el.textContent = 'тема складывается · вовлечённость ▲';
-    el.style.color = '#34d399';
-  } else if (t.effect === 'openness') {
-    el.textContent = 'новое · открытость ▲';
-    el.style.color = '#60a5fa';
-  } else {
-    el.hidden = true; el.textContent = ''; return;
-  }
-  el.hidden = false;
-}
-
 // Focus + thinking-form — the object of attention now (drive winner / interlocutor) and
 // a SIGNIFICANT thinking-form (по кругу / расфокус), made visible on the band, not only
 // the heart-popover. Quiet on a diffuse focus + neutral form.

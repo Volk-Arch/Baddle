@@ -403,7 +403,6 @@ function renderState(s) {
   renderSpectrum(s);
   renderFragility(s);
   renderMaturation(s);
-  renderInputTone(s);
   renderIdentity(s);
   renderInputSurprise(s);
   renderFocus(s);

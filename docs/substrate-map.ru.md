@@ -358,7 +358,7 @@ REM-консолидация течёт между ними. **Не схлопы
 | Стрик фрустрации (3+ негатива) | По агрегату `_attribute_task_rpe` | NE→hub source='frustration_streak' (F4) |
 | Recall wave observer'а | `WaveObserver.observe` → эмиттит recall-событие | `snap.weight += replay_boost` через retrieve (F7 — встроено) |
 | REM-цикл | `wave_replay.replay` + consolidate_content_graph | Хеббовский K + couplings + replay_touches → прунинг |
-| Кортикальный тон | `_apply_cortical_tone` (печать ИЛИ mic активны) | `converge_K(k_gain · dR)` → связь тела Курамото (F2) |
+| Кора → тело | `converge_reason` по истории когерентности `wave_observer` (она мерится НА фазах коры) | `converge_K(severity)` → связь тела Курамото. Медленная, substrate-relative. ⊘ Потактовый «кортикальный тон» (`ΔK ∝ dR`) ВЫРЕЗАН 2026-07-19: замер показал, что `dR` = потактовая ДРОЖЬ поля (lag-1 автокорр −0.5, signed/\|d\| ≈ 0.01, не меняется под реальным вводом) → случайное блуждание по K под вывеской «вовлечённость/открытость». Непрерывная честная связь кора→тело — ОТКРЫТЫЙ вопрос. |
 
 ---
 

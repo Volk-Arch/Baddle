@@ -64,11 +64,11 @@ def _default_llm_config() -> LLMConfig:
 
 
 # Per-tick telemetry — feeds the live SSE graphs only, NOT the history log. At
-# 5 Hz cortical_tone / input_surprise would churn the 100-event cap and evict the
-# rare real voice (reach-out / briefing / life) within seconds — the «появилось и
-# пропало» bug. No view reads them from the log: /api/state serves the _last_*
-# fields, the live graphs read the SSE stream. So they go to subscribers only.
-_TELEMETRY_KINDS = frozenset({"cortical_tone", "input_surprise", "drawing", "prediction_error"})
+# 5 Hz input_surprise would churn the 100-event cap and evict the rare real voice
+# (reach-out / briefing / life) within seconds — the «появилось и пропало» bug.
+# No view reads them from the log: /api/state serves the _last_* fields, the live
+# graphs read the SSE stream. So they go to subscribers only.
+_TELEMETRY_KINDS = frozenset({"input_surprise", "drawing", "prediction_error"})
 
 # Emitted-event kinds that fold into the daily cold tier (event_compressor) so
 # the own-week overlay has per-day "what baddle lived" counts. The rest of
@@ -176,20 +176,12 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         # the autonomous DMN's LLM hooks pause so the single LLM worker serves
         # the chat (the DMN runs at rest). 0 disables the gate.
         self._user_present_window_seconds: float = 90.0
-        # Live-typing tone — the cortical field's response to the in-progress chat
-        # buffer pre-tunes the felt cone (converge=engagement / diverge=openness).
-        # CONTINUOUS coupling: ΔK = k_gain · dR (signed, ∝ the measured coherence
-        # drift) — self-extinguishing, no threshold / cooldown / fixed delta.
-        # `_cortical_tone_coh_ema` defines dR (drift vs the field's own recent mean).
+        # Live typing = PRESENCE. A real sound or live typing owns the ear, so the
+        # engine-sound feed defers to it (`_engine_sound`); nothing is written к
+        # cortical slots from the in-progress buffer (input lands on commit).
         self._live_typing_active: bool = False
-        # User-input recency for cortical-tone gate. Three modalities now
-        # gated в parity (Igor 2026-05-28): typing (via `_live_typing_active`),
-        # mic audio (via `_last_audio_ts`), and HRV/RR sensor input (via
-        # `loop._last_rr_inject_ts`). Без any of these, cortex's intrinsic
-        # STDP+recurrent noise (probe: idle dR ~0.08) would drag body K.
         self._last_audio_ts: float = -float("inf")
         self._audio_active_window_s: float = 1.0
-        self._rr_active_window_s: float = 2.0  # HRV slower than audio/typing
         # Radio — a live sound SOURCE the substrate can feed itself when bored + alone (the
         # autonomous «хочу послушать», sibling of the ride). None = no station configured, so the
         # self-goal stays dormant until a source is set (via /api/sensor/radio or rt.radio_station).
@@ -207,11 +199,6 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         self._prospective_check_interval_ticks: int = 50  # ~10s @ 5Hz
         self._PROSPECTIVE_MIN_SAMPLES: int = 10
         self.prospective_rpe_ne_gain: float = 0.4
-        self._cortical_tone_coh_ema: float = 0.0
-        self._cortical_tone_ema_rate: float = 0.15   # EMA rate for the drift baseline
-        self._cortical_tone_k_gain: float = 0.1      # structural coupling gain (∝ dR)
-        self._cortical_tone_show_eps: float = 0.005  # display-only: chip label gate
-        self._last_cortical_tone: dict | None = None
         # User push = vector, not goal (autonomy-framing). A committed message is
         # a FORCE: surprise vs a running input-expectation (minimal predict-input)
         # drives the appraisal shove ∝ surprise (`_appraise_and_apply` — NE/ACh/DA;
@@ -1278,12 +1265,20 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                 self._cortical_channels[n_input:n_input + tw_phases.shape[0]] = (
                     tw_phases % (2 * _np_ck.pi)
                 )
-                # Body → cortex (seam #2 — two-way with cortical-tone): the
-                # physiological rhythm (breath/hr/typing) drives the body
-                # channels so the cortex PERCEIVES the body. With
-                # _apply_cortical_tone (cortex coherence → body coupling K) the
-                # loop is two-way → phonemic input + body + time genuinely
-                # converge in the one N=64 resonator.
+                # Body → cortex: the physiological rhythm (breath/hr/typing) drives
+                # the body channels so the cortex PERCEIVES the body — phonemic input
+                # + body + time meet in the one N=64 resonator. Reads the body as of
+                # TICK START (loop.tick runs below), which is what keeps the organ
+                # update parallel rather than order-dependent.
+                # The way BACK (cortex → body) is the divergence guard below:
+                # wave_observer measures coherence ON the cortical phases, and
+                # converge_reason turns a sustained low into a Kuramoto pull. That is
+                # a slow, substrate-relative link. The old per-tick `_apply_cortical_tone`
+                # (ΔK ∝ the field's coherence drift) was cut 2026-07-19 — measured, its
+                # dR was the 64-unit field's per-step JITTER (lag-1 autocorr −0.5,
+                # signed/|d| ≈ 0.01, unchanged by real input), so it random-walked body K
+                # while labelling the sign «engagement / openness». A continuous, HONEST
+                # cortex→body coupling is an open question, not a solved one.
                 _bs, _be = self.CORTICAL_BODY_SLOTS
                 _body = _np_ck.asarray(self.loop.state.body, dtype=float)
                 _n_body = min(_be - _bs, _body.shape[0])
@@ -1336,11 +1331,6 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                     self._cortical_channels, self._cortical_gain * self._channel_precision)
             except Exception:
                 pass  # don't break tick chain — resonator failure isolated
-            # Live typing pre-tunes the felt cone (cortical → substrate tone).
-            try:
-                self._apply_cortical_tone()
-            except Exception:
-                pass
             # dt = the REAL tick interval so model time = wall-clock time (one clock
             # with the timewaves, which already resync to the wall). gamma/sigma are
             # calibrated for this in MainLoop.__init__ (per-real-second invariants).
