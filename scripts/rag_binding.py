@@ -84,6 +84,23 @@ def _build_channels(rt: Runtime, text: str, with_rag: bool) -> np.ndarray:
     return channels
 
 
+def _fresh(rt: Runtime) -> CorticalResonator:
+    """An untrained resonator the SAME WIDTH as the runtime's field.
+
+    The probe used to hardcode CorticalResonator(seed=42) = 31 channels, from when the field was
+    phonemic+RAG+time only. The layout has since grown (semantic 64, body 3, visual 16, chroma 4,
+    motor…), so it raised «Expected (31,), got (125,)» and had not been run since. Take the width
+    from the live field so it can't go stale again.
+    """
+    live = rt.substrate.cortical_resonator
+    return CorticalResonator(
+        n_units=live.n_units,
+        n_input_channels=live.n_input_channels,
+        n_time_channels=live.n_channels - live.n_input_channels,
+        seed=42,
+    )
+
+
 def _settle(cr: CorticalResonator, channels: np.ndarray, n_steps: int) -> np.ndarray:
     """Drive resonator с `channels` for n_steps, return final phases."""
     for _ in range(n_steps):
@@ -117,16 +134,16 @@ def main() -> None:
 
     # ── Baseline: untrained resonator (same seed as fresh) ─────────────────
     print("\n→ Baseline (untrained) probe...")
-    cr_base = CorticalResonator(seed=42)
+    cr_base = _fresh(rt)
     base_kot_phases = _settle(cr_base, kot_probe, n_steps=10)
-    cr_base2 = CorticalResonator(seed=42)
+    cr_base2 = _fresh(rt)
     base_koshka_phases = _settle(cr_base2, koshka_probe, n_steps=10)
     baseline_sim = _coherence_with_pattern(base_kot_phases, base_koshka_phases)
     print(f"   coherence(кот, кошка) = {baseline_sim:.4f}")
 
     # ── Trained: alternate train pairs N iterations ───────────────────────
     print("\n→ Training (alternating pairs, 60 steps)...")
-    cr_trained = CorticalResonator(seed=42)
+    cr_trained = _fresh(rt)
     n_train = 60
     for i in range(n_train):
         cr_trained.step(kot_train if i % 2 == 0 else koshka_train)
@@ -137,13 +154,13 @@ def main() -> None:
     print("\n→ Trained probe (phonemic-only, no RAG)...")
     # Reset phases к initial conditions for a clean readout — STDP-learned
     # W_in carries the binding, current phases are transient state.
-    trained_kot = CorticalResonator(seed=42)
+    trained_kot = _fresh(rt)
     trained_kot.W_in = cr_trained.W_in.copy()
     trained_kot.W_internal = cr_trained.W_internal.copy()
     trained_kot._first_step = True
     kot_trained_phases = _settle(trained_kot, kot_probe, n_steps=10)
 
-    trained_koshka = CorticalResonator(seed=42)
+    trained_koshka = _fresh(rt)
     trained_koshka.W_in = cr_trained.W_in.copy()
     trained_koshka.W_internal = cr_trained.W_internal.copy()
     trained_koshka._first_step = True
