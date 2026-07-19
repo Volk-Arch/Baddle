@@ -2051,7 +2051,25 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                 try:
                     hp = bc.held_portrait()
                     if hp:
+                        # ANTI-DUPLICATE — you do not have the same realisation six times in a row.
+                        # The detector re-arms faster than the held portrait moves, so an unchanged
+                        # portrait kept settling and re-announcing itself: measured on a warm live
+                        # chat, 14 settles produced 3 distinct ИТОГs, one repeated verbatim six times.
+                        # The voice cooldown only spaces thoughts in TIME and never asks whether this
+                        # is the thought it just had. `spontaneous_recall` already holds the rule —
+                        # «skip if current state ≈ last emission signature».
+                        # Compared on the ИТОГ — the thought AS ANNOUNCED. Two weaker granularities
+                        # were measured first and both let verbatim repeats through: the portrait's
+                        # PHASES drift every step (the window accretes and frays), so a 0.95 proximity
+                        # bar never fired; and the raw DECODE keys differ while `_readable_itog` — which
+                        # caps at six and dedupes by text — still yields the identical list. What
+                        # repeats is what gets said, so that is what «the same thought» has to mean.
+                        # Exact equality, no threshold to invent. The field genuinely settled (the
+                        # detector's state above updates either way); it is only not a NEW thought.
                         itog = self._readable_itog(hp[2])          # concepts (chunks expanded → graph texts), readable
+                        if itog and tuple(itog) == getattr(self, "_settled_last_itog", None):
+                            return None
+                        self._settled_last_itog = tuple(itog)
                 except Exception:
                     pass
             return {"itog": itog, "coupling": round(coupling, 3)}
