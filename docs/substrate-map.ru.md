@@ -319,7 +319,7 @@ REM-консолидация течёт между ними. **Не схлопы
 |---|---|---|
 | Текст пользователя (commit чата) | Фонемная кора + тело через стриминг + chem через input-surprise + dialog RPE | `process/chat.py:execute → llm_gateway → _absorb_input_surprise` |
 | Mic audio | Фонемная кора (тот же CochlearPhaseAdapter, что текст) + присутствие | `runtime.feed_audio` |
-| Печать (нажатия клавиш) | `body[2]` фаза печати + присутствие пользователя + гейт кортикального тона | `main_loop._inject_typing_phase` |
+| Печать (нажатия клавиш) | `body[2]` фаза печати + присутствие пользователя | `main_loop._inject_typing_phase` |
 | HRV (RR-показания) | `body[0]` дыхание + `body[1]` hr + постериоры | `main_loop._inject_hrv_phases` |
 | Time waves | Модуляция хим-базы + кортикальные слоты времени | `diffusion_dynamics.autonomous_baseline` |
 | Резервуар энергии | Сдвиг хим-базы (устал→демпфирование) | `diffusion_dynamics.energy_baseline_offset` |
