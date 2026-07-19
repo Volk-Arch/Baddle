@@ -26,6 +26,12 @@ OPEN_Q_BETA = 1.0
 # AND its FORM is readable (not alien key-mash) — «открытость × форма-своя» (see
 # maybe_note_gap). Both halves mature with the substrate, so no charge/novelty floor is needed.
 QUESTION_COOLDOWN_S = 90.0    # don't pepper — a surfaced question every ~1.5 min at most
+# MY OWN VOICE — node types the causal window must never build on. Efference copy: what I said is not
+# evidence about the world the way another's utterance is, and a wave that thinks about its own last
+# reply predicts itself instead of them (`_absorb_own_utterance` states the same principle for the
+# dialogue expectation). Named once so the seed retrieval and the spreading activation cannot drift
+# apart — they did, and the reply came back one hop past the exclusion.
+_OWN_VOICE_TYPES = frozenset({"baddle_response", "wave_response", "open_question"})
 _CYCLE_MIN_NODES = 3          # portrait must hold ≥ this to read cycle_completion / theme_fit meaningfully (a
 #                            # trivial 1-node portrait is degenerately «collected» 1.0 ≠ a real held thought).
 QUESTION_SURFACE_PROX = 0.45  # state-resonance bar for an open gap to «всплыть» now
@@ -231,10 +237,19 @@ def _load_belief_window(rt, query_emb, k: int = 16) -> None:
             # BAYES link: don't build causality on a node the substrate EXAMINED and REJECTED (Beta
             # belief < 0.4) — its causal edges aren't trusted. Untouched nodes (0.5 prior) load normally;
             # same bar as RAG grounding (ad1caea). So Bayes confidence gates what the causal wave is built on.
+            # OWN VOICE: the type gate lives HERE, not only on the retrieval below, because the spreading
+            # activation loads causal neighbours directly — and chat links a user turn to baddle's reply
+            # with `followed_by`, so every reply came straight back one hop past the retrieval's exclusion.
+            # Measured on a cold substrate: the held portrait carried 13 `baddle_response` nodes and the
+            # ИТОГ led with baddle's own last words in 6 of 8 settles, so each «придумал» re-voiced the
+            # previous reply. `_absorb_own_utterance` already states the principle — feeding my own words
+            # back «would let it drift into self-echo, predicting myself instead of them»; it just wasn't
+            # enforced where the window is built. One rule, one place, honoured by every load path.
             return (node is not None and node.embedding
+                    and str(getattr(node, "type", "")) not in _OWN_VOICE_TYPES
                     and float(getattr(node, "confidence", 0.5)) >= 0.4)
         hits = g.retrieve_similar(query_emb, top_k=k, min_similarity=0.3, scope="graph",
-                                  exclude_types={"baddle_response", "wave_response", "open_question"})
+                                  exclude_types=set(_OWN_VOICE_TYPES))
         loaded = {}                                  # nid → projected phases (for accretion + edges)
         for nid, _sim in hits:
             node = g.get_node(nid)
