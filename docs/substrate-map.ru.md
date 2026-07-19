@@ -146,7 +146,7 @@ UI-поверхности (по § «Карта поверхностей суб�
 | **phase_memory** | фазо-связанные текстовые снимки (гиппокамп) | `core/phase_memory.py` |
 | **graph** | семантические узлы + рёбра (неокортекс, символьная форма) | `memory/graph.py` |
 | **belief_core** | аттракторы + 3 луча (причина/следствие ⊕ **СВЯЗИ** `related`) + узнавание `familiarity` (честная новизна); частота = ГЛУБИНА бассейна (неокортекс, ВОЛНОВАЯ форма; RAM-окно из графа + резидент self) | `core/belief_core.py` |
-| **cortical_resonator** | STDP-веса (кора, ГЛОБАЛЬНОЕ поле) | `core/cortical_resonator.py` |
+| **cortical_resonator** | STDP-веса (кора, ГЛОБАЛЬНОЕ поле — место встречи модальностей: форма · смысл · тело · **belief** · зрение · моторика · время) | `core/cortical_resonator.py` |
 | **action_log** | последовательность эпизодов субстрата (Марков) | `core/action_log.py` |
 | **event-log** | каждое эмитнутое событие — ЕДИНСТВЕННОЕ хранилище (живая SSE-шина + запрашиваемая история): `_emitted_events` | `api/runtime.py` `_emit_event` |
 
@@ -324,7 +324,7 @@ REM-консолидация течёт между ними. **Не схлопы
 | Time waves | Модуляция хим-базы + кортикальные слоты времени | `diffusion_dynamics.autonomous_baseline` |
 | Резервуар энергии | Сдвиг хим-базы (устал→демпфирование) | `diffusion_dynamics.energy_baseline_offset` |
 | Hub LocusCoeruleus | Член forcing в шаге Курамото | `phase_dynamics.step(forcing=...)` |
-| RAG-извлечение | Кортикальный RAG-слот + контекст промпта LLM | `chat.py + llm_gateway` (F11 общий) |
+| RAG-извлечение | Контекст промпта LLM (кортикальный RAG-слот УБРАН 07-19 — хеш номера узла, метрики нет, анти-связывание −0.102; его место занял belief) | `chat.py + llm_gateway` |
 
 ---
 
@@ -591,7 +591,7 @@ LLM-вызов → substrate.energy -= ENERGY_COST_LLM_CALL
 | Кортикальный тон (HRV/RR) | ✅ | L7 — паритет 3-й user-input модальности |
 | Input surprise | ✅ | L8 — направленный appraisal |
 | Окраска sampling-параметров | ✅ | L9 — замыкается через L1 |
-| RAG кортикальный слот | ✅ | Общий с контекстом LLM (F11) |
+| RAG кортикальный слот | ⊘ убран 07-19 | Заменён слотом **belief** (held portrait, `adapters/phase_belief`) — код с метрикой вместо хеша |
 | Spectrum / PLV | ⚠ | UI-диагностика |
 | трейс снимка постериоров | ⚠ | UI-метрика |
 | прогноз ёмкости пользователя | ⚠ | Observe-only by design |
