@@ -287,6 +287,23 @@ class CorticalResonator:
         mask = ~np.eye(n, dtype=bool)
         return float((sin_diff[mask] ** 2).mean())
 
+    def efferent(self) -> np.ndarray:
+        """What this area PROJECTS — its bound state, as a real vector (cos ⊕ sin of the unit phases).
+
+        A cortical area with afferents and no efferents does not exist. This field had `W_in`
+        (channels → units) and `W_internal` (units → units) and NO output at all, so nothing
+        downstream could read what it bound: measured, a sustained perturbation of the field reached
+        belief_core 0.000 over 280 ticks, and at the settle edge the substrate could report THAT a
+        thought had settled while taking WHAT it settled on from the graph instead.
+
+        cos ⊕ sin is how phase is read everywhere else here, and it deliberately keeps this out of a
+        linear phase MIX: mixing phases destroys their metric (measured — a Gaussian 256→K projection
+        of a phase code scored WORSE than simply sampling K of its channels, at every K). The
+        receiving organ re-projects this real vector through its own input path, the way it ingests
+        any other content.
+        """
+        return np.concatenate([np.cos(self.phases), np.sin(self.phases)])
+
     def attractor_signature(self) -> np.ndarray:
         """Sorted phases — rotation-invariant attractor pattern fingerprint.
 

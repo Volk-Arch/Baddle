@@ -2047,6 +2047,7 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             bc = getattr(self.substrate, "belief_core", None)
             itog = None
             if bc is not None and getattr(bc, "n_nodes", 0) >= 2:
+                self._hand_field_up(bc)                            # FEEDFORWARD: what the field settled ON
                 try:
                     hp = bc.held_portrait()
                     if hp:
@@ -2055,6 +2056,37 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                     pass
             return {"itog": itog, "coupling": round(coupling, 3)}
         return None
+
+    def _hand_field_up(self, bc) -> None:
+        """The binding field hands its bound state UP to the wave neocortex (feedforward).
+
+        Sensory/binding cortex → association cortex is the direction content travels on, and it was
+        the one pair in this substrate with zero coupling — the field had no efferent at all, so at
+        this very edge the substrate could say THAT a thought settled while the ИТОГ below described
+        whatever the GRAPH had loaded into belief. The field's own state never reached anyone.
+
+        Gated by coherence, not by a clock: the settle edge IS the moment the field is bound, which
+        is when a real area transmits (communication-through-coherence, Fries). The state re-enters
+        belief through its ordinary input path (`_project`), so it lands in the held portrait and the
+        existing machinery — chunking, durable deepening, REM downscale — treats it like any other
+        concept, with no new caps or bookkeeping.
+
+        Plant-then-match, the same rule and the same bar (`_DURABLE_CHUNK_MATCH`) the durable chunks
+        use: a bound state that resonates with one already known IS that one and deepens it — it is
+        not wrapped into a new concept. That lesson cost two runaway fixes (92146ba, 8b15511)."""
+        try:
+            from core.belief_core import _DURABLE_CHUNK_MATCH
+            phases = bc._project(self.substrate.cortical_resonator.efferent())
+            known, score = bc.recognize(phases)
+            if not (isinstance(known, str) and known.startswith("field:")
+                    and float(score) >= _DURABLE_CHUNK_MATCH):
+                n = int(getattr(self, "_field_states_seen", 0))   # detector state lives on the instance
+                known = f"field:{n}"                              # via getattr, like the rest of this detector
+                self._field_states_seen = n + 1
+            bc.plant_node(known, phases)
+            self._emit_event("field_bound", {"concept": known, "overlap": round(float(score), 3)})
+        except Exception:
+            pass                                            # an organ's efferent must not break the tick
 
     def _maybe_voice_settled(self, settled: dict) -> None:
         """«Придумал» → the LLM VOICES the settled thought. The wave collected the ИТОГ; the language organ
