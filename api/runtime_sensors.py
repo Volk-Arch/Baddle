@@ -402,27 +402,36 @@ class SensorsMixin:
             self.substrate.phase_memory.add(
                 ep, ts=float(self.loop.ts), context=ctx, merge=True)
 
-    def _place_expects(self, view: "str | None") -> "tuple[str | None, float]":
-        """What the hippocampus says stands at `view` — the strongest episode bound there, as a WORD.
-        Returns (concept, weight); (None, 0.0) when the place holds no named episode yet.
+    def _place_episode(self, view: "str | None", named: bool = False):
+        """The strongest episode bound at `view` — what the hippocampus says stands there.
 
-        ⚠ Reads the EPISODE group, not the store. `_ahead_gaze` calls this every single frame, so a
-        full scan here is a per-frame O(store) cost on the eye's hot path — it measured +13 ms/frame
-        at 20k snapshots, and it is invisible until you look for it, because the store is small until
-        it isn't."""
+        ⚠ Reads the EPISODE group, not the store. This runs every single frame, so a full scan here
+        is a per-frame O(store) cost on the eye's hot path — it measured +13 ms/frame at 20k
+        snapshots, and it is invisible until you look for it, because the store is small until it
+        isn't."""
         shape = getattr(self, "_episode_shape", None)
         if not view or shape is None:
-            return None, 0.0
+            return None
         best, w_best = None, 0.0
         try:
             for snap in self.substrate.phase_memory._shape_group(shape):
                 c = snap.context or {}
-                if (c.get("view") == view and c.get("source") == "episode"
-                        and c.get("text") and float(snap.weight) > w_best):
-                    best, w_best = str(c["text"]), float(snap.weight)
+                if c.get("view") != view or c.get("source") != "episode":
+                    continue
+                if named and not c.get("text"):
+                    continue
+                if float(snap.weight) > w_best:
+                    best, w_best = snap, float(snap.weight)
         except Exception:
-            return None, 0.0
-        return best, w_best
+            return None
+        return best
+
+    def _place_expects(self, view: "str | None") -> "tuple[str | None, float]":
+        """What stands at `view`, as a WORD — for `feed_visual_field(expect=…)`, which names concepts.
+        (None, 0.0) when the place holds no NAMED episode yet."""
+        s = self._place_episode(view, named=True)
+        return ((str((s.context or {}).get("text")), float(s.weight)) if s is not None
+                else (None, 0.0))
 
     def _ahead_gaze(self, frame) -> "tuple | None":
         """Let the place the road is about to become AIM THE EYE — the top half of the loop.
