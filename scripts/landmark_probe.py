@@ -45,6 +45,7 @@ class _Eye:
     _place_expects = SensorsMixin._place_expects   # no episodes on a bare eye → (None, 0.0), no store needed
     _place_concepts = SensorsMixin._place_concepts
     _place_name = SensorsMixin._place_name
+    _place_address = SensorsMixin._place_address
     _ahead_gaze = SensorsMixin._ahead_gaze
 
     def __init__(self):

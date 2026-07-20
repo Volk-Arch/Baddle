@@ -430,6 +430,46 @@ class SensorsMixin:
             return []
         return sorted(best.items(), key=lambda kv: -kv[1])
 
+    def _place_address(self, view: "str | None") -> "np.ndarray | None":
+        """A place's ADDRESS in the shared phase space — the superpose of what durably stands in it.
+
+        The other end of the operation `_place_name` already implements. `wave-operations`: **чанк =
+        суперпозиция когерентного кластера → одна метаяма**, and **«чанк — АДРЕС, не сжатие»** — the
+        members survive for unfolding. Storage bounded (one pattern for a whole place), matching
+        sharp (unfold to the members) — not a contradiction, two ends of one thing. Until now only
+        the unfold existed, so a place had contents but no handle.
+
+        ⊙⊙ It needs NO TEACHER, which is what makes it usable today: an episode's object half is a
+        phase pattern in the SAME 256-d space concepts live in, so a place is addressable before
+        anything standing in it has a name. Weighted by episode durability — a place is addressed by
+        what it reliably holds, not by whatever passed through once.
+
+        ⊘ NOT `bind`. A phase SUM lets the two halves' errors cancel — measured, +1.000 for a pair
+        that should be a stranger — which is why the EPISODE stays a conjunction. Superpose is the
+        address; conjunction is identity. Different jobs, different operations (`vision-pipeline` §6).
+
+        Measured (`place_address_probe`, driven capture, leave-one-lap-out): the address matches the
+        same place on a lap it never saw at 1.28 ± 0.27σ over 4 folds against a different place, and
+        resonates for its own members at +0.72σ. ⚠ It IS blurrier than its members (+0.70 against
+        +0.47 between places) — exactly the «усреднение фаз → муть» the doc predicts, and exactly why
+        nothing sharp may be judged on the address itself."""
+        import numpy as _np
+        shape = getattr(self, "_episode_shape", None)
+        if not view or shape is None:
+            return None
+        z = None
+        try:
+            for snap in self.substrate.phase_memory._shape_group(shape):
+                c = snap.context or {}
+                if c.get("view") != view or c.get("source") != "episode":
+                    continue
+                obj = _np.asarray(snap.phases[_SCENE_UNITS:], dtype=float)
+                w = float(snap.weight)
+                z = (w * _np.exp(1j * obj)) if z is None else z + w * _np.exp(1j * obj)
+        except Exception:
+            return None
+        return None if z is None else (_np.angle(z) % (2 * _np.pi))
+
     def _place_expects(self, view: "str | None") -> "tuple[str | None, float]":
         """What stands at `view`, as ONE WORD — `feed_visual_field(expect=…)` drives
         `vision_concepts.recognize(expect=)`, which needs a concept, not a phrase."""
