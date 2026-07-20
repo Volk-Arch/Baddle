@@ -23,6 +23,11 @@ from core.phase_memory import adaptive_resonance_threshold
 
 TWO_PI = 2 * np.pi
 
+# A separator needs a POPULATION to keep apart. Below this the set is not one yet, and
+# orthogonalising a lone trace only throws its detail away — measured: blanket separation from the
+# first prototype halves drawing recall and word reading, the guard restores both.
+_SEPARATION_MIN_CONCEPTS = 3
+
 
 def _unit(feature) -> np.ndarray:
     """Unit-norm the feature — magnitude varies with contrast/scale, the SHAPE is its direction."""
@@ -86,21 +91,27 @@ class VisionConcepts:
                                   weight=1.0 + float(np.log(max(1, self._n.get(w, 1)))))
 
     def _separation_helps(self) -> bool:
-        """Ask, don't assume: does the separator actually spread THIS concept set apart?
+        """Does the separator actually spread THIS set apart, right now? Two things, both earned.
 
-        The dentate is not free — k-winner-take-all discards the graded margin, which is exactly
-        what fine discrimination lives on. So it earns its place per concept set instead of being
-        wired in blanket: recognition of whole scenes rose 20% → 56% with it, while LETTERS got
-        worse (reading_predictive and drawing both regressed), because letters were never the
-        correlated case — they are already distinct and only lose resolution.
+        A YOUNG organ must not separate. With one or two prototypes there is no population to be
+        orthogonal to, and orthogonalising a lone trace only throws its detail away — the field's
+        first attractors are laid in the wrong space and everything after is anchored to them.
+        Blanket separation reads 'S2UP2HCH' for 'SHUP2UCH', drops drawing recall to 6/16 from 12/16
+        and end-to-end word reading to 1/3 from 3/3; the guard restores all three.
 
-        The criterion is a COMPARISON, not a bar: project the prototypes both ways and keep
-        whichever leaves the concepts less alike. No constant, and it re-decides as the set grows —
-        a young set of two distinct shapes needs no separation, a filling one of near-identical
-        views does.
+        And past the guard it still has to ASK, per replant, because the answer keeps changing as a
+        set fills: on the live letter organ the comparison says no on 70 of 260 replants, and taking
+        it out — separating unconditionally once mature — breaks reading and drawing again. The
+        criterion is a COMPARISON, never a bar: project the prototypes both ways, keep whichever
+        leaves the concepts further apart.
+
+        ⚠ I claimed once that a mature letter organ is simply indifferent and cut this back to the
+        guard alone. Two probes went red. The A/B that suggested it compared «rule» against «forced
+        off» and found them equal — which says the rule's ANSWER was often no, not that the question
+        was idle. Equal outcomes do not mean an idle mechanism.
         """
-        if len(self._proto) < 3:
-            return False                      # nothing to spread apart yet
+        if len(self._proto) < _SEPARATION_MIN_CONCEPTS:
+            return False
         protos = list(self._proto.values())
 
         def spread(fn) -> float:
