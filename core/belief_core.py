@@ -673,6 +673,12 @@ class BeliefCore:
             # forming chunk matched the first durable, and ONE view ate a whole route (carla_view_
             # stream_probe: 1 view over 341 m, recognition at chance). Substrate-relative, per the
             # house rule that a threshold comes from the substrate's own distribution.
+            # ⊘ An OUTLIER criterion (`adaptive_resonance_threshold` over the durable set, which is
+            # what `vision_concepts.recognize` uses) was tried here and is WORSE: consecutive chunks
+            # from one window are near-duplicates, and a cluster of duplicates HIDES ITSELF — half
+            # the distribution is the candidate's own siblings, so the bar climbs to ~1.0 and even a
+            # 0.997 match is refused. Basin width collapses those duplicates correctly. What it costs
+            # is recall across a gap: see scene_chunk_probe stage C.
             cph = self._hold_phases[chunk_key]
             best_k, best_res = None, min(
                 float(np.cos(cph - np.asarray(p)).mean()) for _, p in self._chunk_src[chunk_key])

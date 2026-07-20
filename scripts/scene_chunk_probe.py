@@ -17,18 +17,28 @@ biology rather than chosen:
   B · THE WINDOW MUST BE ABLE TO AGE A TAIL. With the defaults, a one-frame-at-a-time stream
     saturates held at 10 survivors (decay .85 / drop .2); capacity 7 leaves an aged tail of
     exactly 3 = `chunk_min`, and a 3-item tail can never clear its own mean+σ cluster bar. The
-    defaults sit precisely on the boundary where nothing ever abstracts. ⊙ Uniformity is NOT the
-    obstacle (that was the first hypothesis, and it is false): uniform tails of 5, 10, 20, 40
-    chunk perfectly well. Only size 3 fails.
+    defaults sit precisely on the boundary where nothing ever abstracts. ⊙ NECESSARY, NOT
+    SUFFICIENT: the cluster bar is mean+σ over the tail's own mutual resonance, so a tail of
+    NEAR-IDENTICAL frames finds no cluster either — a near-static camera at a high frame rate is
+    exactly that case (`body_rotate`, a studio shot, never abstracts at any capacity here).
+    ⚠ «Uniformity is irrelevant» was an earlier reading of this and it was too strong: on
+    SYNTHETIC streams a uniform tail of 5+ chunks fine, but real near-static frames carry less
+    structure than the synthetic jitter did. The size-3 boundary is exact; the rest is a gradient.
 
-  C · A SCENE CUT MUST FRAY THE PORTRAIT. Fed back-to-back, held carries frames ACROSS the cut and
-    the chunk formed at the boundary is a hybrid of two scenes. `accrete_window` already takes
-    `fray`, and no visual path sets it. Biologically this is event segmentation (Zacks): a spike
-    in prediction error at an event boundary flushes working memory — and the substrate ALREADY
-    computes visual surprise against its own running distribution (`_seen_surprise_hist`,
-    `_emit_prediction_error("зрение", …, "резкая смена вида")`). Here that signal is stood in for
-    by the view's own rate of change, z-scored against its own spread — substrate-relative, no
-    threshold in absolute units of anything.
+  C · WHAT THE STATIC CASE COSTS. A still scene met again after a gap is never CONFUSED with
+    another (precision intact, 0 false alarms), but it is not recognised either: it lays a
+    SECOND view of the same place. The information is present — a revisit's view resonates 0.795
+    with its own scene's stored views against 0.491 with every other scene's — but the
+    consolidation bar is the basin's width, measured from CONSECUTIVE frames (~0.98), while a
+    genuine revisit sits near 0.80. The bar is calibrated on frame jitter, not on how much a
+    place varies between visits. ⊘ An outlier criterion does not fix it and was reverted:
+    consecutive chunks are near-duplicates, and a cluster of duplicates hides itself, driving
+    the bar to ~1.0 so even a 0.997 match is refused.
+
+⊙ Where one view ENDS and the next begins (event segmentation via `fray`, which the substrate
+already has the signal for — `_seen_surprise_hist`, `_emit_prediction_error("зрение", …, "резкая
+смена вида")`) is decided on a DRIVEN route against ground-truth position, not here:
+`carla_view_stream_probe`. Five clips cannot tell a good boundary rule from a bad one.
 
 ⚠ Probe hygiene, learned the hard way in this file's own history:
   · a «revisit» window must hold REAL frames — the clips run 5.04s, so a window sampled at 5s
@@ -64,7 +74,7 @@ from adapters.phase_chromatic import ChromaticPhaseAdapter  # noqa: E402
 # reports against — belief_core now derives it from each chunk's own basin width.
 _REF_BAR = 0.5
 
-VISITS, TLEN, NF = [0.3, 1.8, 3.3], 1.2, 10
+VISITS, TLEN, NF, RATE = [0.3, 1.8, 3.3], 1.2, 20, 20
 DEGENERATE = {"text1", "text2"}          # motion-defined text — a static frame is pure noise, not a scene
 CHUNK_MIN, DECAY, DROP = 3, 0.85, 0.2
 GRID = 6
@@ -117,7 +127,7 @@ def frames_of(name, ss):
     d = tempfile.mkdtemp(prefix="scenechunk_")
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", str(ss), "-i",
                     os.path.join(_ROOT, "media", name + ".mp4"), "-t", str(TLEN),
-                    "-vf", "scale=256:144", "-r", "10", os.path.join(d, "%03d.png")],
+                    "-vf", "scale=256:144", "-r", str(RATE), os.path.join(d, "%03d.png")],
                    capture_output=True)
     fs = sorted(glob.glob(os.path.join(d, "*.png")))
     if len(fs) < NF:
@@ -180,28 +190,101 @@ def main():
     # ── B · the window boundary ─────────────────────────────────────────────────────
     print("\n=== B · WINDOW — the defaults sit exactly where nothing can abstract ===")
     sat = int(np.ceil(np.log(DROP) / np.log(DECAY)))
-    long_stream = frames[(scenes[0], 0)] * 3
-    out = {}
-    for cap in (7, 5):
-        bc = BeliefCore()
-        for i, im in enumerate(long_stream):
-            bc.accrete_window([(f"f{i}", bc._project(layout(im)))], fray=1.0, decay=DECAY,
-                              drop=DROP, capacity=cap, chunk_min=CHUNK_MIN)
-        out[cap] = len([k for k in bc._hold_phases if k.startswith("chunk:")])
-        print(f"   capacity {cap}: held saturates at {sat} · aged tail {sat-cap} "
-              f"(chunk_min {CHUNK_MIN}) → chunks formed {out[cap]}")
-    sB = out[7] == 0 and out[5] >= 1
-    print(f"   {'PASS' if sB else 'FAIL'} — a trickle NEVER abstracts at the default capacity, and "
-          f"does as soon as the aged tail can exceed chunk_min")
+    print(f"   held saturates at {sat} survivors (decay {DECAY} / drop {DROP}); capacity 7 leaves "
+          f"an aged tail of {sat-7} = chunk_min {CHUNK_MIN}")
+    print(f"   {'scene':14s} {'cap 7':>7} {'cap 5':>7}   (chunks formed over 3x the window)")
+    got7 = got5 = 0
+    for c in scenes:
+        row = {}
+        for cap in (7, 5):
+            b = BeliefCore()
+            stream = frames[(c, 0)] * 3
+            for i, im in enumerate(stream):
+                b.accrete_window([(f"f{i}", b._project(layout(im)))], fray=1.0, decay=DECAY,
+                                 drop=DROP, capacity=cap, chunk_min=CHUNK_MIN)
+            row[cap] = len([k for k in b._hold_phases if k.startswith("chunk:")])
+        got7 += int(row[7] > 0)
+        got5 += int(row[5] > 0)
+        print(f"   {c:14s} {row[7]:>7} {row[5]:>7}")
+    sB = got7 == 0 and got5 > got7
+    print(f"   {'PASS' if sB else 'FAIL'} — at the DEFAULT capacity nothing ever abstracts "
+          f"({got7}/{len(scenes)} scenes); widening the tail rescues {got5}/{len(scenes)}")
+    print("   ⊙ Necessary, not sufficient: the cluster bar is mean+σ over the tail's own mutual")
+    print("     resonance, so a tail of NEAR-IDENTICAL frames still finds no cluster. A near-static")
+    print("     camera at a high frame rate is exactly that case — the scenes that fail here are the")
+    print("     ones where nothing in the frame moves between samples.")
+
+    # ── C · STATIC scenes end to end — what the derived bar costs across a GAP ───────
+    print("\n=== C · STATIC — a still-camera scene met again after a gap ===")
+    print("   (the driven route is the moving case; here the observer stays put and time passes)")
+    bc = BeliefCore()
+    cut = Cut()
+    reg, false_alarm, owner = {}, 0, {}
+    for c in scenes:                       # first visit — lay a view down for each scene in turn
+        before = set(bc._durable_chunks)
+        w0 = {k: v[1] for k, v in bc._durable_chunks.items()}
+        for i, im in enumerate(frames[(c, 0)]):
+            f = layout(im)
+            bc.accrete_window([(f"{c}v0f{i}", bc._project(f))], fray=cut.fray(f), decay=DECAY,
+                              drop=DROP, capacity=5, chunk_min=CHUNK_MIN)
+        reg[c] = set(bc._durable_chunks) - before
+        for k in reg[c]:
+            owner[k] = c
+        if before and any(v[1] > w0[k] + 1e-9 for k, v in bc._durable_chunks.items() if k in w0):
+            false_alarm += 1               # a scene never seen before deepened an older scene's view
+    print(f"   first visits: {sum(1 for c in scenes if reg[c])}/{len(scenes)} scenes laid a view "
+          f"({len(bc._durable_chunks)} durable) · false alarms {false_alarm}/{len(scenes)-1}")
+
+    hits = confusions = trials = 0
+    own_best, other_best = [], []
+    for visit in (1, 2):                   # meet each scene again, in never-seen frames
+        for c in scenes:
+            if (c, visit) not in frames:
+                continue
+            trials += 1
+            snap = {k: v[0].copy() for k, v in bc._durable_chunks.items()}
+            w0 = {k: v[1] for k, v in bc._durable_chunks.items()}
+            for i, im in enumerate(frames[(c, visit)]):
+                f = layout(im)
+                bc.accrete_window([(f"{c}v{visit}f{i}", bc._project(f))], fray=cut.fray(f),
+                                  decay=DECAY, drop=DROP, capacity=5, chunk_min=CHUNK_MIN)
+            deep = {k for k, v in bc._durable_chunks.items() if k in w0 and v[1] > w0[k] + 1e-9}
+            hits += int(bool(deep & reg[c]))
+            confusions += int(bool({k for k in deep if owner.get(k) not in (None, c)}))
+            fresh = [k for k in bc._durable_chunks if k not in snap]
+            if fresh:                      # how well did the NEW view resonate with what was stored?
+                cph = bc._durable_chunks[fresh[-1]][0]
+                o = [float(np.cos(cph - snap[k]).mean()) for k in snap if owner.get(k) == c]
+                q = [float(np.cos(cph - snap[k]).mean()) for k in snap if owner.get(k) not in (None, c)]
+                if o:
+                    own_best.append(max(o))
+                if q:
+                    other_best.append(max(q))
+            for k in fresh:
+                owner.setdefault(k, c)
+    print(f"   revisits: {hits}/{trials} recognised their OWN view · "
+          f"{confusions}/{trials} deepened another scene's")
+    if own_best and other_best:
+        print(f"   the information IS there: a revisit's view resonates {np.mean(own_best):.3f} "
+              f"with its own scene's stored views vs {np.mean(other_best):.3f} with every other "
+              f"scene's")
+    sC = confusions == 0 and false_alarm == 0
+    print(f"   {'PASS' if sC else 'FAIL'} — nothing is confused with anything")
+    print(f"   ⊘ OPEN, and characterised: recall across a gap is {100*hits/max(trials,1):.0f}%. The")
+    print("     basin width is measured from CONSECUTIVE frames (~0.98 apart), while the same scene")
+    print("     met minutes later sits near 0.80 — the bar is calibrated on frame jitter, not on how")
+    print("     much a place varies between visits. So a revisit lays a SECOND view of the same place")
+    print("     instead of deepening the first. Precision is intact; «я это видел» is not there yet.")
+    print("     ⊙ An outlier criterion does not fix it — consecutive chunks are near-duplicates and a")
+    print("     cluster of duplicates hides itself, driving the bar to ~1.0 (tried, reverted).")
 
     print("\n=== verdict ===")
-    ok = sA and sB
-    print(f"  {'PASS' if ok else 'FAIL'} — a scene is its LAYOUT, and the window has to be able to "
-          f"age a tail before anything abstracts at all")
-    print("  ⊙ The third condition — where one view ENDS and the next begins (event segmentation,")
-    print("    `fray`) — and the consolidation bar are decided on a DRIVEN stream with ground-truth")
-    print("    position, not on five clips: scripts/carla_view_stream_probe.py. Five scenes cannot")
-    print("    tell a good boundary rule from a bad one; a two-lap route can.")
+    ok = sA and sB and sC
+    print(f"  {'PASS' if ok else 'FAIL'} — a scene is its LAYOUT, the window has to be able to age "
+          f"a tail, and a still scene met again is never confused with another")
+    print("  ⊙ Where one view ENDS and the next begins (event segmentation, `fray`) and the")
+    print("    consolidation bar are decided on the DRIVEN route with ground-truth position:")
+    print("    scripts/carla_view_stream_probe.py. Five clips cannot tell a good rule from a bad one.")
     return 0 if ok else 1
 
 
