@@ -45,7 +45,13 @@ from core.belief_core import BeliefCore  # noqa: E402
 from core.phase_memory import PhaseMemory  # noqa: E402
 from process.saccade import saccade  # noqa: E402
 
-DATA = os.path.join(_ROOT, "media", "carla_route")
+# Which capture to ask. The teleported route is the default (it is what the binding was first
+# measured on); `drive` is the DRIVEN one — real speed, braking into corners, time-spaced frames —
+# and the honest test of whether any of this survives contact with driving.
+#   PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/episode_bind_probe.py drive
+_WHICH = (sys.argv[1] if len(sys.argv) > 1 else "route").strip().lower()
+DATA = os.path.join(_ROOT, "media",
+                    "carla_drive_route" if _WHICH.startswith("d") else "carla_route")
 # The object pathway's own projector — its own organ, its own seed. SWEPT, not chosen: the place
 # memory's own headline swung 2.4–6.7 m across projection seeds, so a single draw of a random
 # projection is one roll of a die and reporting it alone is how a marginal result gets believed.
@@ -228,7 +234,12 @@ def main():
     poses = np.load(pp)
     lap = poses[:, 3].astype(int)
     laps = sorted(set(lap.tolist()))
-    print(f"{len(frames)} frames · laps {laps} · LEAVE-ONE-LAP-OUT, every lap held out in turn\n")
+    print(f"[{_WHICH}] {os.path.basename(DATA)} — {len(frames)} frames · laps {laps} · "
+          f"LEAVE-ONE-LAP-OUT, every lap held out in turn")
+    if poses.shape[1] > 4:
+        sp = poses[:, 4]
+        print(f"        speed {sp.min():.1f}–{sp.max():.1f} m/s (sd {sp.std():.2f}) — a DRIVEN capture")
+    print()
 
     rows = scan(frames, depths, lap)
     print(f"rows: {len(rows)} attended frames × {N_FIX} fixations\n")
@@ -328,8 +339,14 @@ def main():
     print(f"  episode unfolds place→object, and the pair carries it: {'PASS' if s2 else 'FAIL'}")
     print(f"  the expectation reaches forward to the arrival: {'PASS' if s3 else 'FAIL'}")
     print("  ⊙ The episode lives in the HIPPOCAMPUS — neither branch was touched, and nothing was")
-    print("    built: the merge that firms it is the store's own. The felt third of (место ⊕ объект")
-    print("    ⊕ состояние) needs a live drive with speed; this binds the two halves teleport has.")
+    print("    built: the merge that firms it is the store's own.")
+    if poses.shape[1] > 4:
+        print("  ⊙ Measured on a DRIVEN capture — the binding survives real speed and braking into")
+        print("    corners. The felt third is laid into context here but its CONTRIBUTION is still")
+        print("    unmeasured: it rides as metadata, not in the phases the merge compares.")
+    else:
+        print("    The felt third of (место ⊕ объект ⊕ состояние) needs a live drive with speed;")
+        print("    this binds the two halves a teleported route has. Run with `drive` for the rest.")
     return 0 if s2 else 1
 
 
