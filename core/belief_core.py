@@ -39,7 +39,6 @@ TWO_PI = 2 * np.pi
 _DURABLE_CHUNK_CAP = 24          # ceiling on consolidated abstractions (weakest evicted over it)
 _DURABLE_CHUNK_DEEPEN = 0.5      # re-recognised → basin depth += this (LTP — «2 дня подряд → устойчивее»)
 _DURABLE_CHUNK_INIT = 1.0        # a freshly-formed chunk enters at this depth
-_DURABLE_CHUNK_MATCH = 0.5       # a forming chunk RESONATING with a durable one above this = the same theme
 #                                  re-abstracted (plant-then-match) → deepen it, not register a near-duplicate
 _DURABLE_REM_FACTOR = 0.7        # NIGHT synaptic downscale (Tononi SHY, Igor «связи ослабевают при сне») —
 #                                  gentle, «не терять сильно»: day-deepened survive, rarely-recognised sink
@@ -666,8 +665,17 @@ class BeliefCore:
             # aged clusters, so an EXACT key rarely recurs). A resonant match deepens that durable's basin (LTP,
             # «2 дня подряд → устойчивее»); else it's a fresh abstraction → register; evict the weakest over
             # the cap (unimportant отмирает). phase_memory-style weight accretion, ported to the neocortex.
+            # The match bar is the basin's OWN WIDTH, not a constant: a chunk IS the superposition of
+            # its members, so how tightly they sit on it is the natural «how close counts as the same»
+            # — a candidate is that abstraction when it falls inside the basin the members themselves
+            # define. The old fixed 0.5 held only while the corpus was text concepts; on a sensory
+            # stream two DIFFERENT city streets resonate ~0.53, so the bar sat under the noise, every
+            # forming chunk matched the first durable, and ONE view ate a whole route (carla_view_
+            # stream_probe: 1 view over 341 m, recognition at chance). Substrate-relative, per the
+            # house rule that a threshold comes from the substrate's own distribution.
             cph = self._hold_phases[chunk_key]
-            best_k, best_res = None, _DURABLE_CHUNK_MATCH
+            best_k, best_res = None, min(
+                float(np.cos(cph - np.asarray(p)).mean()) for _, p in self._chunk_src[chunk_key])
             for dk, entry in self._durable_chunks.items():
                 res = float(np.cos(cph - entry[0]).mean())
                 if res > best_res:

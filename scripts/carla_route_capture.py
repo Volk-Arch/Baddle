@@ -1,0 +1,128 @@
+"""carla_route_capture — the SAME route driven twice, so a revisit is a real revisit.
+
+The autopilot capture produced 230 «revisits» and not one of them shared a heading: over 90 s the
+car never drove the same street the same way twice, it came back the other way. A view is
+directional — the opposite carriageway shows the opposite hemifield — so any «do you recognise
+this place» test on that data was unpassable by construction, and the sparse-formation verdict it
+produced said nothing about the substrate.
+
+Here the ego is walked along a fixed waypoint route at ~1.5 m steps and the route is run TWICE,
+the second lap laterally and angularly jittered. Same places, same headings, never the same frame.
+Position is recorded per frame so «is the car back where this view was laid» stays ground truth.
+
+⚠ Runs on .venv-carla10:  .venv-carla10/Scripts/python.exe scripts/carla_route_capture.py
+"""
+from __future__ import annotations
+
+import os
+import sys
+import math
+
+import numpy as np
+
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "media", "carla_route")
+W, H, FOV = 256, 144, 90.0
+STEP_M, ROUTE_M, LAPS = 1.5, 340.0, 2
+JITTER_LAT, JITTER_YAW = 0.7, 4.0
+
+
+def main() -> int:
+    import carla
+    import queue
+
+    os.makedirs(OUT, exist_ok=True)
+    client = carla.Client("127.0.0.1", 2000)
+    client.set_timeout(60.0)
+    world = client.get_world()
+    original = world.get_settings()
+    actors = []
+    try:
+        s = world.get_settings()
+        s.synchronous_mode = True
+        s.fixed_delta_seconds = 0.05
+        world.apply_settings(s)
+        bp = world.get_blueprint_library()
+        for a in world.get_actors().filter("*"):
+            if getattr(a, "attributes", {}).get("role_name", "").startswith("baddle_"):
+                try:
+                    a.destroy()
+                except Exception:
+                    pass
+        cmap = world.get_map()
+
+        # a ROUTE: walk the road graph forward, preferring to go straight so the lap covers
+        # distinct street rather than circling one block
+        wp = cmap.get_waypoint(cmap.get_spawn_points()[0].location, project_to_road=True)
+        route, travelled = [wp], 0.0
+        while travelled < ROUTE_M:
+            nxt = route[-1].next(STEP_M)
+            if not nxt:
+                break
+            pick = nxt[0]
+            if len(nxt) > 1:                       # at a fork keep the straightest continuation
+                cur = route[-1].transform.rotation.yaw
+                pick = min(nxt, key=lambda w: abs((w.transform.rotation.yaw - cur + 180) % 360 - 180))
+            travelled += route[-1].transform.location.distance(pick.transform.location)
+            route.append(pick)
+        print(f"[route] {len(route)} waypoints, {travelled:.0f} m", flush=True)
+
+        cam_bp = bp.find("sensor.camera.rgb")
+        cam_bp.set_attribute("image_size_x", str(W))
+        cam_bp.set_attribute("image_size_y", str(H))
+        cam_bp.set_attribute("fov", str(FOV))
+        vbp = (bp.filter("vehicle.dodge.charger") or bp.filter("vehicle.*"))[0]
+        vbp.set_attribute("role_name", "baddle_route_probe")
+        veh = world.try_spawn_actor(vbp, route[0].transform)
+        if veh is None:
+            print("[route] spawn blocked")
+            return 1
+        actors.append(veh)
+        cam = world.spawn_actor(cam_bp, carla.Transform(carla.Location(x=1.4, z=1.5)), attach_to=veh)
+        actors.append(cam)
+        q = queue.Queue()
+        cam.listen(q.put)
+
+        rng = np.random.default_rng(11)
+        n = len(route) * LAPS
+        frames = np.zeros((n, H, W, 3), dtype=np.uint8)
+        poses = np.zeros((n, 4), dtype=np.float64)      # x, y, yaw, lap
+        k = 0
+        for lap in range(LAPS):
+            for wpt in route:
+                tr = wpt.transform
+                yaw = tr.rotation.yaw
+                loc = carla.Location(x=tr.location.x, y=tr.location.y, z=tr.location.z + 0.3)
+                rot = carla.Rotation(pitch=0.0, yaw=yaw, roll=0.0)
+                if lap > 0:                              # a second lap, not a second playback
+                    lat = float(rng.uniform(-JITTER_LAT, JITTER_LAT))
+                    loc.x += lat * math.cos(math.radians(yaw + 90.0))
+                    loc.y += lat * math.sin(math.radians(yaw + 90.0))
+                    rot.yaw += float(rng.uniform(-JITTER_YAW, JITTER_YAW))
+                veh.set_transform(carla.Transform(loc, rot))
+                world.tick()
+                while not q.empty():
+                    q.get()
+                world.tick()
+                img = q.get(timeout=20.0)
+                frames[k] = np.frombuffer(img.raw_data, dtype=np.uint8).reshape(H, W, 4)[..., :3][..., ::-1]
+                poses[k] = (loc.x, loc.y, rot.yaw, lap)
+                k += 1
+            print(f"[route] lap {lap} captured ({k} frames)", flush=True)
+        np.save(os.path.join(OUT, "frames.npy"), frames[:k])
+        np.save(os.path.join(OUT, "poses.npy"), poses[:k])
+        print(f"[route] {k} frames over {LAPS} laps → media/carla_route/", flush=True)
+        return 0
+    finally:
+        for a in reversed(actors):
+            try:
+                a.destroy()
+            except Exception:
+                pass
+        try:
+            world.apply_settings(original)
+        except Exception:
+            pass
+
+
+if __name__ == "__main__":
+    sys.exit(main())

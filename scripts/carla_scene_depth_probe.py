@@ -34,9 +34,13 @@ if _ROOT not in sys.path:
 
 import numpy as np  # noqa: E402
 
-from core.belief_core import BeliefCore, _DURABLE_CHUNK_MATCH  # noqa: E402
+from core.belief_core import BeliefCore  # noqa: E402
 from adapters.phase_visual import RetinalPhaseAdapter  # noqa: E402
 from adapters.phase_chromatic import ChromaticPhaseAdapter  # noqa: E402
+
+# The bar the substrate USED to consolidate on, kept here only as the reference this probe
+# reports against — belief_core now derives it from each chunk's own basin width.
+_REF_BAR = 0.5
 
 DATA = os.path.join(_ROOT, "media", "carla_scenes")
 GRID = 6
@@ -131,7 +135,7 @@ def main():
                          for a in visits for b in visits])
         pooled = float(np.sqrt((same.var() + diff.var()) / 2)) or 1e-9
         sep = (same.mean() - diff.mean()) / pooled
-        fa = int((diff > _DURABLE_CHUNK_MATCH).sum())
+        fa = int((diff > _REF_BAR).sum())
         clean = same.min() > diff.max()
         dim = fn(*views[(places[0], visits[0])]).size
         results[name] = (sep, fa / len(diff), clean)

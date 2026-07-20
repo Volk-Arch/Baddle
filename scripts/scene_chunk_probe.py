@@ -56,9 +56,13 @@ if _ROOT not in sys.path:
 import numpy as np  # noqa: E402
 from PIL import Image  # noqa: E402
 
-from core.belief_core import BeliefCore, _DURABLE_CHUNK_MATCH  # noqa: E402
+from core.belief_core import BeliefCore  # noqa: E402
 from adapters.phase_visual import RetinalPhaseAdapter  # noqa: E402
 from adapters.phase_chromatic import ChromaticPhaseAdapter  # noqa: E402
+
+# The bar the substrate USED to consolidate on, kept here only as the reference this probe
+# reports against — belief_core now derives it from each chunk's own basin width.
+_REF_BAR = 0.5
 
 VISITS, TLEN, NF = [0.3, 1.8, 3.3], 1.2, 10
 DEGENERATE = {"text1", "text2"}          # motion-defined text — a static frame is pure noise, not a scene
@@ -162,7 +166,7 @@ def main():
                  for i in per[a] for j in per[b]]
         diff = np.array([v for _, v in pairs])
         pooled = float(np.sqrt((same.var() + diff.var()) / 2)) or 1e-9
-        sep, fa = (same.mean() - diff.mean()) / pooled, int((diff > _DURABLE_CHUNK_MATCH).sum())
+        sep, fa = (same.mean() - diff.mean()) / pooled, int((diff > _REF_BAR).sum())
         scores[name.split()[0]] = (sep, fa / len(diff))
         worst = max(pairs, key=lambda t: t[1])
         print(f"   {name}  dim {fn(frames[(scenes[0], 0)][0]).size:>4} · "
@@ -190,45 +194,14 @@ def main():
     print(f"   {'PASS' if sB else 'FAIL'} — a trickle NEVER abstracts at the default capacity, and "
           f"does as soon as the aged tail can exceed chunk_min")
 
-    # ── C · the cut ─────────────────────────────────────────────────────────────────
-    print("\n=== C · CUT — does the view's own change, used as fray, keep scenes apart? ===")
-    rows = []
-    for on, name in ((False, "fray 1.0 (today)"), (True, "fray = event boundary")):
-        bc, cut = BeliefCore(), Cut()
-        reg, fa2 = {}, 0
-        for c in scenes:
-            before = set(bc._durable_chunks)
-            w0 = {k: v[1] for k, v in bc._durable_chunks.items()}
-            for i, im in enumerate(frames[(c, 0)]):
-                f = layout(im)
-                bc.accrete_window([(f"{c}{i}", bc._project(f))], fray=cut.fray(f, on),
-                                  decay=DECAY, drop=DROP, capacity=5, chunk_min=CHUNK_MIN)
-            reg[c] = set(bc._durable_chunks) - before
-            if before and any(v[1] > w0[k] + 1e-9 for k, v in bc._durable_chunks.items() if k in w0):
-                fa2 += 1
-        hits, conf = 0, 0
-        for c in scenes:
-            w0 = {k: v[1] for k, v in bc._durable_chunks.items()}
-            for i, im in enumerate(frames[(c, 1)]):
-                f = layout(im)
-                bc.accrete_window([(f"{c}R{i}", bc._project(f))], fray=cut.fray(f, on),
-                                  decay=DECAY, drop=DROP, capacity=5, chunk_min=CHUNK_MIN)
-            deep = {k for k, v in bc._durable_chunks.items() if k in w0 and v[1] > w0[k] + 1e-9}
-            hits += int(bool(deep & reg[c]))
-            conf += int(bool(deep - reg[c]))
-        rows.append((sum(1 for c in scenes if reg[c]), fa2, hits, conf))
-        print(f"   {name:24s} views {rows[-1][0]}/{len(scenes)} · false alarms {fa2}/{len(scenes)-1}"
-              f" · revisit hits {hits}/{len(scenes)} · confused {conf}/{len(scenes)}")
-    sC = rows[1][1] < rows[0][1] and rows[1][3] <= rows[0][3]
-    print(f"   {'PASS' if sC else 'FAIL'} — the event boundary stops scenes blending across the cut")
-
     print("\n=== verdict ===")
-    ok = sA and sB and sC
-    print(f"  {'PASS' if ok else 'FAIL'} — all three conditions a view-stream needs to become "
-          f"scene-views hold, and each is already built")
-    print("  ⊙ Still OPEN, and not a wiring question: view formation is SPARSE — most scenes never")
-    print("    register a durable view at all. Depth (stereo / simulator) is the layout measured")
-    print("    directly rather than inferred from 2D Gabor arrangement, and is the next lever.")
+    ok = sA and sB
+    print(f"  {'PASS' if ok else 'FAIL'} — a scene is its LAYOUT, and the window has to be able to "
+          f"age a tail before anything abstracts at all")
+    print("  ⊙ The third condition — where one view ENDS and the next begins (event segmentation,")
+    print("    `fray`) — and the consolidation bar are decided on a DRIVEN stream with ground-truth")
+    print("    position, not on five clips: scripts/carla_view_stream_probe.py. Five scenes cannot")
+    print("    tell a good boundary rule from a bad one; a two-lap route can.")
     return 0 if ok else 1
 
 
