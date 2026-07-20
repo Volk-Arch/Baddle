@@ -30,6 +30,16 @@ _ENGINE_GAIN = 0.12   # how faintly the hum drives the phonemic slot — an engi
 #                       deliberate thought; speed still binds, just slowly (habituated ambient).
 
 
+# The place organ's field. ⚠ The result VARIES WITH THE PROJECTION DRAW and that is a property, not
+# a bug: `_project` throws ~900-d layout into this many phases, and how much structure survives
+# depends on the random matrix. Across four seeds at 256 units the runtime probe reads a 2.4-6.7 m
+# median with 67-100% inside 10 m. Widening to 512 does NOT settle it (54-100%) — so the width stays
+# at the house default and the seed is BeliefCore's own, chosen for being unchosen rather than for
+# scoring well. Read the probe's number as one draw, not as the expectation.
+_SCENE_UNITS = 256
+_SCENE_SEED = 42
+
+
 class SensorsMixin:
     def feed_live_text(self, buffer: str) -> dict:
         """Live-typing presence signal — flag + activity mark only.
@@ -250,6 +260,72 @@ class SensorsMixin:
         chroma = _np.asarray(self._cortical_chromatic_adapter.encode_complex(arr))
         envelope = _np.concatenate([_u(_np.abs(gc)), _u(_np.concatenate([chroma.real, chroma.imag]))])
         return {"phases": phases, "envelope": envelope, "vis_gain": vis_gain}
+
+    def _scene_layout(self, image) -> "np.ndarray":
+        """The SPATIAL ENVELOPE of the whole field — the same Gabor bank pooled RETINOTOPICALLY ⊕ the
+        opponent grid. A place is its geometry, not its contents, so the feature that answers «where am
+        I» has to KEEP position where the object feature deliberately throws it away (vision-channel
+        §2quinquies: global 1.30σ → retinotopic 3.79σ on 16 city places; on a two-lap route the same
+        view met again reads 5.14 pooled sd above a different one)."""
+        import numpy as _np
+        arr = _np.asarray(image)
+        _, loc = self._cortical_visual_adapter.encode_both(arr, grid=6)
+        chroma = _np.asarray(self._cortical_chromatic_adapter.encode_complex(arr))
+
+        def _u(v):
+            n = float(_np.linalg.norm(v))
+            return v / n if n > 1e-9 else v
+        return _np.concatenate([_u(_np.abs(loc)), _u(_np.concatenate([chroma.real, chroma.imag]))])
+
+    def see_place(self, image) -> dict:
+        """One frame of the view-stream → the place memory. Three things had to be right and each is
+        already built (scene_chunk_probe · carla_view_stream_probe):
+
+        · the LAYOUT feature, because a place is its geometry (`_scene_layout`);
+        · a window whose aged tail can EXCEED `chunk_min` — the accretion defaults sit exactly on the
+          boundary where a one-frame-at-a-time trickle never abstracts anything at all (held saturates
+          at 10, capacity 7 leaves a tail of exactly 3 = chunk_min, and a 3-tail cannot cluster);
+        · `fray` from the view's OWN rate of change — event segmentation (Zacks): a spike of prediction
+          error at a boundary flushes working memory, so held stops carrying frames across a scene cut
+          and the chunk formed there stops being a hybrid of two places.
+
+        On a scripted route driven twice this lays 31 views over 341 m and a recognition locates the
+        car to a median 1.2 m, 100% within 10 m, against a 69.7 m chance null.
+        Returns {view, known, n_views} — `known` is True when this frame deepened a view already laid."""
+        import numpy as _np
+        from core.belief_core import BeliefCore
+        bc = getattr(self, "_scene_views", None)
+        if bc is None:
+            bc = self._scene_views = BeliefCore(n_units=_SCENE_UNITS, seed=_SCENE_SEED)   # its own organ, its own place on the ladder
+            self._scene_prev = None
+            self._scene_change: list = []
+            self._scene_step = 0
+        f = self._scene_layout(image)
+        if f.size == 0 or not _np.any(f):
+            return {"view": None, "known": False, "n_views": len(bc._durable_chunks)}
+        # how UNUSUAL this jump is against the stream's own spread — substrate-relative, no threshold
+        d = 0.0
+        if self._scene_prev is not None:
+            a = self._scene_prev / (_np.linalg.norm(self._scene_prev) + 1e-9)
+            b = f / (_np.linalg.norm(f) + 1e-9)
+            d = 1.0 - float(a @ b)
+        self._scene_prev = f
+        fray = 1.0
+        if len(self._scene_change) >= 5:
+            m, s = float(_np.mean(self._scene_change)), float(_np.std(self._scene_change)) or 1e-9
+            fray = 1.0 + max(0.0, (d - m) / s)
+        self._scene_change.append(d)
+        if len(self._scene_change) > 200:
+            self._scene_change.pop(0)
+        before = {k: v[1] for k, v in bc._durable_chunks.items()}
+        self._scene_step += 1
+        bc.accrete_window([(f"v{self._scene_step}", bc._project(f))], fray=fray,
+                          capacity=5, chunk_min=3)
+        deepened = [k for k, v in bc._durable_chunks.items()
+                    if k in before and v[1] > before[k] + 1e-9]
+        fresh = [k for k in bc._durable_chunks if k not in before]
+        return {"view": (deepened or fresh or [None])[0],
+                "known": bool(deepened), "n_views": len(bc._durable_chunks)}
 
     def _relay_attend(self, modality: str, surprise: float) -> None:
         """Repetition suppression (relay attention, chunk 3) — attention as precision on prediction error
@@ -562,6 +638,15 @@ class SensorsMixin:
         # mute its cross-fixation NE jolt + presence mark (this retired the appraise=False flag), and the
         # visual channel's DRIVE precision drops so the scan doesn't push the resonator. Two separate
         # effects of one efference — one on «did the world change», one on drive; both cleared after.
+        # WHERE AM I — read once per FRAME, before the fovea starts picking things out of it. A place is
+        # the whole field's layout, so it is not a per-fixation question: the fovea answers «what is
+        # that», the spatial envelope answers «which place is this». Two reads of one frame, and they
+        # want opposite things from the same Gabor bank (§2quinquies) — hence a separate organ.
+        place = None
+        try:
+            place = self.see_place(arr)
+        except Exception:
+            pass
         _sv0, _sc1 = self.CORTICAL_VISUAL_SLOTS[0], self.CORTICAL_CHROMATIC_SLOTS[1]
         _pi_saved = self._channel_precision[_sv0:_sc1].copy()
         self._channel_precision[_sv0:_sc1] = 0.0
@@ -599,6 +684,7 @@ class SensorsMixin:
                                     "vert": rel["vert"], "depth": rel["depth"]})
         return {"scene": scene, "n_fixations": len(fixations),
                 "spatial": spatial,
+                "place": place,          # WHICH place this frame is — «я это видел», or a view just laid
                 "fixations": [{"pos": f["pos"], "concept": f["concept"],
                                "score": round(f["score"], 3)} for f in fixations]}
 

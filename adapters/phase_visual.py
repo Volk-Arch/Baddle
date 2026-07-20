@@ -172,6 +172,23 @@ class RetinalPhaseAdapter:
         comp = (rr + 1j * ri).cpu().numpy()                 # [C, grid, grid] → c·grid² + i·grid + j order
         return comp.reshape(-1)
 
+    def encode_both(self, image: Optional[np.ndarray], grid: int = 6) -> tuple:
+        """(`encode_complex`, `encode_local`) from ONE bank pass — the conv IS the eye's dominant cost,
+        and the two poolings answer different questions about the same response: the global mean says
+        WHAT is there (position-invariant, the ventral read), the retinotopic tiling says WHERE each
+        line sits (the spatial envelope a PLACE is made of). Running the bank twice to get both was
+        the obvious waste once a scene-view read joined the object read on the same frame."""
+        img = self._prep(image)
+        if img is None:
+            z = np.zeros(self.n_channels, dtype=np.complex128)
+            return z, np.zeros(self.n_channels * grid * grid, dtype=np.complex128)
+        r = self._bank(img)                                  # [2C, H, W] — the expensive part, once
+        m = r.reshape(2 * self.n_channels, -1).mean(1).cpu().numpy()
+        glob = m[:self.n_channels] + 1j * m[self.n_channels:]
+        pooled = F.adaptive_avg_pool2d(r.unsqueeze(0), (grid, grid))[0]
+        rr, ri = pooled[:self.n_channels], pooled[self.n_channels:]
+        return glob, (rr + 1j * ri).cpu().numpy().reshape(-1)
+
     def reconstruct_silhouette(self, feature, out_hw: tuple[int, int] = (64, 64)) -> Optional[np.ndarray]:
         """Inverse of `encode_local` — the substrate's HELD wave image, made viewable («что субстрат
         смутно помнит»). Upsample each channel's patch field (the [Re, Im] vector a belief_core node
