@@ -18,6 +18,7 @@ from __future__ import annotations
 import numpy as np
 
 from core.belief_core import BeliefCore
+from core.dentate import DentateGyrus
 from core.phase_memory import adaptive_resonance_threshold
 
 TWO_PI = 2 * np.pi
@@ -39,6 +40,15 @@ class VisionConcepts:
         self._n_units = int(n_units)
         self._seed = int(seed)
         self._bc = BeliefCore(n_units=self._n_units, seed=self._seed)   # the visual wave neocortex
+        # PATTERN SEPARATION before the attractor store (core/dentate). Recognition here is a SETTLE,
+        # and a settle only finds the right basin while the stored patterns are near-orthogonal —
+        # raw sensory features are not (every frame of a room resonates with every other), so the
+        # field was landing in mixtures: 20% correct and 80% WRONG NAME on held-out frames, against
+        # 60%/40% with the separator. Kept OUT of `_proto`, which stays in feature space so
+        # persistence does not blow up by two orders; separation is applied at plant and at settle,
+        # both sides, so they match. Seed-deterministic — rebuilt on load like the field itself.
+        self._dg = DentateGyrus(seed=self._seed)
+        self._separate = False    # decided per concept set by `_separation_helps`
         self._proto: dict[str, np.ndarray] = {}   # word → running-mean feature (prototype, for re-plant)
         self._n: dict[str, int] = {}              # times grounded (confidence)
         self._edges: dict[tuple, float] = {}      # (from, to) → weight — causal followed_by between concepts
@@ -66,12 +76,40 @@ class VisionConcepts:
         Succession is NOT re-laid into the wave — it lives in `_edges` as a Hebbian COUNT, the same
         graph-free prior hearing uses; the wave holds recognition, not what-follows-what."""
         self._bc = BeliefCore(n_units=self._n_units, seed=self._seed)
+        self._separate = self._separation_helps()
         for w, proto in self._proto.items():
             # weight ~ how OFTEN this concept was grounded → a deeper basin for a frequently-lived one
             # (idea 4: the wave carries frequency in DEPTH, as the store did in node multiplicity). A gentle
             # log so a 100×-seen concept doesn't swamp a fresh one; ×1 for a once-seen. Plant ONCE (not N
             # times) — no stale outer-products, the depth is clean.
-            self._bc.plant_belief(w, proto, weight=1.0 + float(np.log(max(1, self._n.get(w, 1)))))
+            self._bc.plant_belief(w, self._dg(proto) if self._separate else proto,
+                                  weight=1.0 + float(np.log(max(1, self._n.get(w, 1)))))
+
+    def _separation_helps(self) -> bool:
+        """Ask, don't assume: does the separator actually spread THIS concept set apart?
+
+        The dentate is not free — k-winner-take-all discards the graded margin, which is exactly
+        what fine discrimination lives on. So it earns its place per concept set instead of being
+        wired in blanket: recognition of whole scenes rose 20% → 56% with it, while LETTERS got
+        worse (reading_predictive and drawing both regressed), because letters were never the
+        correlated case — they are already distinct and only lose resolution.
+
+        The criterion is a COMPARISON, not a bar: project the prototypes both ways and keep
+        whichever leaves the concepts less alike. No constant, and it re-decides as the set grows —
+        a young set of two distinct shapes needs no separation, a filling one of near-identical
+        views does.
+        """
+        if len(self._proto) < 3:
+            return False                      # nothing to spread apart yet
+        protos = list(self._proto.values())
+
+        def spread(fn) -> float:
+            ph = [self._bc._project(fn(p)) for p in protos]
+            r = [float(np.cos(ph[i] - ph[j]).mean())
+                 for i in range(len(ph)) for j in range(i + 1, len(ph))]
+            return float(np.mean(r))          # lower = concepts further apart = easier to tell apart
+
+        return spread(self._dg) < spread(lambda p: p)
 
     def learn_transition(self, prev_word: str, cur_word: str) -> None:
         """Strengthen the succession prev→cur — a Hebbian COUNT (`_edges`), not a planted wave edge.
@@ -93,7 +131,9 @@ class VisionConcepts:
         if f.size == 0 or not np.any(f):
             return None
         target = self._bc._nodes.get(expect) if expect else None
-        return self._bc._settle(self._bc._project(f) % TWO_PI, 80, target=target, mu=mu)
+        return self._bc._settle(
+            self._bc._project(self._dg(f) if self._separate else f) % TWO_PI, 80,
+            target=target, mu=mu)
 
     def recognize(self, feature, expect: "str | None" = None, mu: float = 0.0) -> "tuple[str | None, float]":
         """Pattern-complete the input onto the nearest visual attractor — phase resonance, not cos.
