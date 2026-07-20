@@ -302,6 +302,11 @@ class SensorsMixin:
             self._scene_step = 0
             self._scene_last = None                    # the view being held — the walk starts here
             self._scene_edges: dict = {}               # view → {next view: count}
+            # The RAW layout each view was built from, kept beside the phases because they answer
+            # different questions: phases recognise (which place is this), the layout AIMS (where in
+            # the field is the thing that makes it that place). `_project` is a random projection —
+            # it destroys retinotopy, so «where» cannot be read back out of the phases at all.
+            self._scene_look: dict = {}                # view → running-mean layout
         f = self._scene_layout(image)
         if f.size == 0 or not _np.any(f):
             return {"view": None, "known": False, "n_views": len(bc._durable_chunks)}
@@ -332,12 +337,59 @@ class SensorsMixin:
         # neighbour among similar attractors, but the edge COUNTS are exact». Immediate repeats are
         # collapsed — a view still being held is not a step. This is the whole carrier for «what is
         # around the corner»: the succession IS the prediction.
+        if view is not None:
+            prev = self._scene_look.get(view)
+            self._scene_look[view] = f if prev is None else 0.9 * prev + 0.1 * f
         if view is not None and view != self._scene_last:
             if self._scene_last is not None:
                 e = self._scene_edges.setdefault(self._scene_last, {})
                 e[view] = e.get(view, 0.0) + 1.0
             self._scene_last = view
         return {"view": view, "known": bool(deepened), "n_views": len(bc._durable_chunks)}
+
+    def _ahead_gaze(self, frame) -> "tuple | None":
+        """Let the place the road is about to become AIM THE EYE — the top half of the loop.
+
+        The object path already had this: expect a named thing, ask the map where such things sit,
+        pull the fovea there. A place cannot use that — a view has no position, it IS the whole
+        field. But the layout is RETINOTOPIC, so the predicted view says where the structure that
+        makes it that place should appear: compare what is expected against what is here, cell by
+        cell, and the biggest expected change is where to look.
+
+        This closes the loop the landmark work needs — expect → look → bind → predict better. Until
+        it was closed the gaze was chosen bottom-up on every pass, so nothing could firm up with
+        repetition and a landmark had no way to select itself (probed: object similarity at the same
+        place went 0.827 → 0.814 over four laps, drifting rather than settling).
+
+        Returns `(x, y, strength)` for `saccade(bias=…)`, or None when there is nothing to expect.
+        Salience still multiplies through, so a loud surprise keeps the right of way."""
+        import numpy as _np
+        try:
+            ahead = self.what_is_ahead(steps=1)
+        except Exception:
+            return None
+        conf = float(ahead.get("confidence") or 0.0)
+        want = self._scene_look.get(ahead.get("view"))
+        if want is None or conf <= 0.0:
+            return None
+        try:
+            here = self._scene_layout(frame)
+            n_ch = self._cortical_visual_adapter.n_channels
+            cells = 36                                   # the grid `_scene_layout` pools on (6×6)
+            g = n_ch * cells
+            if here.size < g or _np.asarray(want).size < g:
+                return None
+            want = _np.asarray(want, dtype=float)
+            a = _np.abs(here[:g]).reshape(n_ch, cells).mean(0)
+            b = _np.abs(want[:g]).reshape(n_ch, cells).mean(0)
+            d = _np.abs(b - a)
+            if not _np.any(d):
+                return None
+            k = int(_np.argmax(d))
+            side = int(cells ** 0.5)
+            return ((k % side + 0.5) / side, (k // side + 0.5) / side, conf)
+        except Exception:
+            return None
 
     def what_is_ahead(self, steps: int = 2) -> dict:
         """What the road holds `steps` views on — CONTENT, not a risk scalar.
@@ -673,6 +725,8 @@ class SensorsMixin:
                     bias = (w[0], w[1], mu)
             except Exception:
                 bias = None
+        if bias is None:
+            bias = self._ahead_gaze(arr)     # nothing named to look for → let the PLACE aim the eye
         fixations = saccade(arr, foveate, n_fixations=n_fixations,
                             prev=getattr(self, "_visual_field_prev", None), bias=bias)
         self._visual_field_prev = arr

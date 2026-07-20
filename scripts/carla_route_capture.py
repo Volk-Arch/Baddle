@@ -1,4 +1,4 @@
-"""carla_route_capture — the SAME route driven twice, so a revisit is a real revisit.
+"""carla_route_capture — the SAME route driven several times, so a revisit is a real revisit.
 
 The autopilot capture produced 230 «revisits» and not one of them shared a heading: over 90 s the
 car never drove the same street the same way twice, it came back the other way. A view is
@@ -6,9 +6,14 @@ directional — the opposite carriageway shows the opposite hemifield — so any
 this place» test on that data was unpassable by construction, and the sparse-formation verdict it
 produced said nothing about the substrate.
 
-Here the ego is walked along a fixed waypoint route at ~1.5 m steps and the route is run TWICE,
-the second lap laterally and angularly jittered. Same places, same headings, never the same frame.
+Here the ego is walked along a fixed waypoint route at ~1.5 m steps and the route is run several
+times, every lap after the first laterally and angularly jittered. Same places, same headings, never the same frame.
 Position is recorded per frame so «is the car back where this view was laid» stays ground truth.
+
+⊙ FOUR laps and a DEPTH channel (Igor 07-20): landmarks cannot appear in one pass — they self-select
+through a loop (expect → look → bind → predict better), so learning needs repeats; and «how near is
+that thing» decides whether it is worth attending at all, since a far house is visible from many
+places and localises none of them.
 
 ⚠ Runs on .venv-carla10:  .venv-carla10/Scripts/python.exe scripts/carla_route_capture.py
 """
@@ -22,7 +27,7 @@ import numpy as np
 
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "media", "carla_route")
 W, H, FOV = 256, 144, 90.0
-STEP_M, ROUTE_M, LAPS = 1.5, 340.0, 2
+STEP_M, ROUTE_M, LAPS = 1.5, 340.0, 4
 JITTER_LAT, JITTER_YAW = 0.7, 4.0
 
 
@@ -67,9 +72,11 @@ def main() -> int:
         print(f"[route] {len(route)} waypoints, {travelled:.0f} m", flush=True)
 
         cam_bp = bp.find("sensor.camera.rgb")
-        cam_bp.set_attribute("image_size_x", str(W))
-        cam_bp.set_attribute("image_size_y", str(H))
-        cam_bp.set_attribute("fov", str(FOV))
+        dep_bp = bp.find("sensor.camera.depth")
+        for b in (cam_bp, dep_bp):
+            b.set_attribute("image_size_x", str(W))
+            b.set_attribute("image_size_y", str(H))
+            b.set_attribute("fov", str(FOV))
         vbp = (bp.filter("vehicle.dodge.charger") or bp.filter("vehicle.*"))[0]
         vbp.set_attribute("role_name", "baddle_route_probe")
         veh = world.try_spawn_actor(vbp, route[0].transform)
@@ -77,14 +84,18 @@ def main() -> int:
             print("[route] spawn blocked")
             return 1
         actors.append(veh)
-        cam = world.spawn_actor(cam_bp, carla.Transform(carla.Location(x=1.4, z=1.5)), attach_to=veh)
-        actors.append(cam)
-        q = queue.Queue()
+        eye = carla.Transform(carla.Location(x=1.4, z=1.5))
+        cam = world.spawn_actor(cam_bp, eye, attach_to=veh)
+        dep = world.spawn_actor(dep_bp, eye, attach_to=veh)
+        actors += [cam, dep]
+        q, qd = queue.Queue(), queue.Queue()
         cam.listen(q.put)
+        dep.listen(qd.put)
 
         rng = np.random.default_rng(11)
         n = len(route) * LAPS
         frames = np.zeros((n, H, W, 3), dtype=np.uint8)
+        depths = np.zeros((n, H, W), dtype=np.float32)   # metres — «how near is that thing»
         poses = np.zeros((n, 4), dtype=np.float64)      # x, y, yaw, lap
         k = 0
         for lap in range(LAPS):
@@ -102,13 +113,19 @@ def main() -> int:
                 world.tick()
                 while not q.empty():
                     q.get()
+                while not qd.empty():
+                    qd.get()
                 world.tick()
-                img = q.get(timeout=20.0)
+                img, idp = q.get(timeout=20.0), qd.get(timeout=20.0)
                 frames[k] = np.frombuffer(img.raw_data, dtype=np.uint8).reshape(H, W, 4)[..., :3][..., ::-1]
+                raw = np.frombuffer(idp.raw_data, dtype=np.uint8).reshape(H, W, 4).astype(np.float64)
+                depths[k] = ((raw[..., 2] + raw[..., 1] * 256.0 + raw[..., 0] * 65536.0)
+                             / 16777215.0 * 1000.0).astype(np.float32)
                 poses[k] = (loc.x, loc.y, rot.yaw, lap)
                 k += 1
             print(f"[route] lap {lap} captured ({k} frames)", flush=True)
         np.save(os.path.join(OUT, "frames.npy"), frames[:k])
+        np.save(os.path.join(OUT, "depths.npy"), depths[:k])
         np.save(os.path.join(OUT, "poses.npy"), poses[:k])
         print(f"[route] {k} frames over {LAPS} laps → media/carla_route/", flush=True)
         return 0
