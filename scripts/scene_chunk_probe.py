@@ -25,15 +25,18 @@ biology rather than chosen:
     SYNTHETIC streams a uniform tail of 5+ chunks fine, but real near-static frames carry less
     structure than the synthetic jitter did. The size-3 boundary is exact; the rest is a gradient.
 
-  C · WHAT THE STATIC CASE COSTS. A still scene met again after a gap is never CONFUSED with
-    another (precision intact, 0 false alarms), but it is not recognised either: it lays a
-    SECOND view of the same place. The information is present — a revisit's view resonates 0.795
-    with its own scene's stored views against 0.491 with every other scene's — but the
-    consolidation bar is the basin's width, measured from CONSECUTIVE frames (~0.98), while a
-    genuine revisit sits near 0.80. The bar is calibrated on frame jitter, not on how much a
-    place varies between visits. ⊘ An outlier criterion does not fix it and was reverted:
-    consecutive chunks are near-duplicates, and a cluster of duplicates hides itself, driving
-    the bar to ~1.0 so even a 0.997 match is refused.
+  C · TOLERANCE IS LEARNED, NOT ASSUMED. A still scene met again after a gap was never confused
+    with another (precision intact) and never recognised either — 0 of 10 — because the
+    consolidation bar was the basin's width as measured from CONSECUTIVE frames (~0.98 apart),
+    while the same scene met minutes later sits near 0.80. A bar read off frame jitter cannot
+    admit a genuine revisit. So a durable now REMEMBERS the width at which it has accepted and
+    WIDENS with every meeting; the chicken-and-egg (nothing accepted → nothing widens) is broken
+    by an outlier clause — a durable that is an unambiguous winner among its peers is admitted
+    from outside its width. Recall 0 → 40% with no confusions and no false alarms.
+    ⚠ An earlier reading of this file said the outlier criterion «does not fix it, duplicates hide
+    themselves». That was wrong and the cause was mine: `adaptive_resonance_threshold`'s
+    `hard_floor` is a floor on the RETURNED THRESHOLD, not an under-sampled fallback, so passing a
+    high value pinned the bar above every candidate and the clause never ran at all.
 
 ⊙ Where one view ENDS and the next begins (event segmentation via `fray`, which the substrate
 already has the signal for — `_seen_surprise_hist`, `_emit_prediction_error("зрение", …, "резкая
@@ -269,19 +272,23 @@ def main():
               f"with its own scene's stored views vs {np.mean(other_best):.3f} with every other "
               f"scene's")
     sC = confusions == 0 and false_alarm == 0
-    print(f"   {'PASS' if sC else 'FAIL'} — nothing is confused with anything")
-    print(f"   ⊘ OPEN, and characterised: recall across a gap is {100*hits/max(trials,1):.0f}%. The")
-    print("     basin width is measured from CONSECUTIVE frames (~0.98 apart), while the same scene")
-    print("     met minutes later sits near 0.80 — the bar is calibrated on frame jitter, not on how")
-    print("     much a place varies between visits. So a revisit lays a SECOND view of the same place")
-    print("     instead of deepening the first. Precision is intact; «я это видел» is not there yet.")
-    print("     ⊙ An outlier criterion does not fix it — consecutive chunks are near-duplicates and a")
-    print("     cluster of duplicates hides itself, driving the bar to ~1.0 (tried, reverted).")
+    sC = sC and hits > 0
+    print(f"   {'PASS' if sC else 'FAIL'} — a still scene met again is recognised, and nothing else is")
+    print(f"   ⊙ Recall across a gap is {100*hits/max(trials,1):.0f}%, up from ZERO, and it is the")
+    print("     LEARNED BASIN that buys it: a durable remembers the width at which it has accepted and")
+    print("     widens with every meeting, so tolerance comes from experience instead of being read off")
+    print("     frame jitter (consecutive frames sit ~0.98 apart, the same scene met later near 0.80 —")
+    print("     a bar taken from the former can never admit the latter). The chicken-and-egg (nothing")
+    print("     is ever accepted, so nothing ever widens) is broken by the outlier clause: a durable")
+    print("     that is an unambiguous winner among its peers is admitted even from outside the width.")
+    print("   ⊘ Still open: 60% of revisits lay a SECOND view of the same place rather than deepening")
+    print("     the first. That is the safe direction to fail in — a wrong merge is unrecoverable —")
+    print("     but it is not «я это видел» yet.")
 
     print("\n=== verdict ===")
     ok = sA and sB and sC
     print(f"  {'PASS' if ok else 'FAIL'} — a scene is its LAYOUT, the window has to be able to age "
-          f"a tail, and a still scene met again is never confused with another")
+          f"a tail, and a still scene met again is recognised without dragging any other in")
     print("  ⊙ Where one view ENDS and the next begins (event segmentation, `fray`) and the")
     print("    consolidation bar are decided on the DRIVEN route with ground-truth position:")
     print("    scripts/carla_view_stream_probe.py. Five clips cannot tell a good rule from a bad one.")

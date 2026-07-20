@@ -169,18 +169,24 @@ def main():
                      float((dd < NEAR_M).mean()) if lv else 0.0))
         print(f"   {name:>16} {rows[-1][0]:>6} {rows[-1][1]:>13} {rows[-1][2]:>11.1f} m "
               f"{100*rows[-1][3]:>10.0f}%")
-    s3 = rows[1][0] < rows[0][0] and rows[1][1] > rows[0][1]
-    print(f"   {'PASS' if s3 else 'FAIL'} — the boundary does not stop false merges (the derived bar "
-          f"already does); it decides WHERE a view begins and ends, so the set stops fragmenting "
-          f"({rows[0][0]}→{rows[1][0]} views) and recall rises ({rows[0][1]}→{rows[1][1]})")
+    s3 = rows[1][3] > rows[0][3] and rows[1][2] < rows[0][2]
+    print(f"   {'PASS' if s3 else 'FAIL'} — the boundary decides WHERE a view begins and ends, and "
+          f"that is what makes a recognition MEAN something: without it the set fragments "
+          f"({rows[1][0]}→{rows[0][0]} views) and recognitions fire more often "
+          f"({rows[1][1]}→{rows[0][1]}) but land {rows[0][2]:.1f} m away instead of "
+          f"{rows[1][2]:.1f} m ({100*rows[0][3]:.0f}% vs {100*rows[1][3]:.0f}% within {NEAR_M:.0f} m)")
+    print("   ⊙ So both knobs trade the same way and must be read together: more merging buys recall")
+    print("     and spends precision. The boundary is what keeps a view a PLACE rather than a blur of")
+    print("     several, which is why its recognitions are the ones that locate the car.")
 
     print("\n=== verdict ===")
     ok = s0 and s1 and s2 and s3
     print(f"  {'PASS' if ok else 'FAIL'} — a driven view-stream lays down views that MEAN places, "
           f"through the existing chunker")
-    print("  ⊙ TWO fixes, and they do different jobs: the match bar derived from the basin's own")
-    print("    width stops one view eating the world (precision), and the event boundary decides")
-    print("    where a view starts and stops (consolidation, hence recall).")
+    print("  ⊙ THREE things, and each does a different job. The basin's own WIDTH stops one view")
+    print("    eating the world. The basin WIDENS with every meeting, so tolerance is learned from")
+    print("    experience rather than read off frame jitter. And the event BOUNDARY decides where a")
+    print("    view begins and ends — which is what keeps a recognition meaning a place.")
     return 0 if ok else 1
 
 

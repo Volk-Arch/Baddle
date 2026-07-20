@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from core.phase_memory import adaptive_resonance_threshold
+from core.phase_memory import _ADAPTIVE_MIN_SAMPLES, adaptive_resonance_threshold
 
 TWO_PI = 2 * np.pi
 
@@ -49,6 +49,14 @@ _DURABLE_REM_FLOOR = 0.6         # below this AFTER a downscale → atrophied (a
 # is read from the WAVE (held-activity), NOT graph replay_touches — belief узнаёт + КРИСТАЛЛИЗУЕТ сам, completing
 # scaffold→atrophy. The graph stays store · RAG-grounding · confidence · teacher (its own roles, kept). A concept
 # nid is a STABLE key → exact-key deepen (no resonance-match — unlike a chunk, whose key varies with its members).
+_DURABLE_OUTLIER_K = 5.0         # strictness of the «is this durable an unambiguous winner» clause.
+#                                  STRICTER than the 2.5 `vision_concepts.recognize` uses for the same
+#                                  shape of question, and deliberately: naming an object wrong is cheap
+#                                  and correctable, MERGING TWO MEMORIES is not — the view that gets
+#                                  absorbed is gone. Swept on both regimes (driven route ⊕ static
+#                                  scenes): below 5 the route's recognitions start landing far from
+#                                  where the view was laid (67-91% within 10 m instead of 100%), above
+#                                  it recall falls with nothing bought back.
 _DURABLE_CONCEPT_CAP = 48        # pool of crystallising concretes; the resident takes the top-N
 _DURABLE_CONCEPT_DEEPEN = 0.3    # per held-activation (LTP)
 _DURABLE_CONCEPT_INIT = 0.3
@@ -673,27 +681,53 @@ class BeliefCore:
             # forming chunk matched the first durable, and ONE view ate a whole route (carla_view_
             # stream_probe: 1 view over 341 m, recognition at chance). Substrate-relative, per the
             # house rule that a threshold comes from the substrate's own distribution.
-            # ⊘ An OUTLIER criterion (`adaptive_resonance_threshold` over the durable set, which is
-            # what `vision_concepts.recognize` uses) was tried here and is WORSE: consecutive chunks
-            # from one window are near-duplicates, and a cluster of duplicates HIDES ITSELF — half
-            # the distribution is the candidate's own siblings, so the bar climbs to ~1.0 and even a
-            # 0.997 match is refused. Basin width collapses those duplicates correctly. What it costs
-            # is recall across a gap: see scene_chunk_probe stage C.
+            # ⊙⊙ THE BASIN WIDENS WITH EXPERIENCE. Its width starts as the spread of the members that
+            # built it — but those are CONSECUTIVE samples, ~0.98 apart, while the same scene met again
+            # later sits near 0.80: a bar read off frame-jitter is far tighter than how much a thing
+            # actually varies between encounters, so nothing is ever re-recognised. A durable therefore
+            # REMEMBERS the width at which it has accepted, and every acceptance widens it — the
+            # tolerance is learned from meetings, not assumed. (Same shape as phase_memory's weight
+            # accretion, which this block already borrows for depth.)
+            # Two ways in, and they cover the two regimes:
+            #   · INSIDE the learned width — a duplicate, or a variation this basin already admits;
+            #   · an unambiguous OUTLIER among the durables — a revisit the basin has NOT learned yet.
+            # The outlier clause alone was tried and failed: consecutive chunks are near-duplicates, so
+            # half the distribution is the candidate's own siblings and a cluster of duplicates HIDES
+            # ITSELF, driving the bar to ~1.0. It works only BECAUSE the width clause keeps the durable
+            # set deduplicated. With no distribution yet, the floor disables the outlier clause and the
+            # conservative width alone decides — a wrong MERGE is unrecoverable (one view ate a whole
+            # route), a wrong SPLIT costs a slot a later meeting can still deepen.
             cph = self._hold_phases[chunk_key]
-            best_k, best_res = None, min(
-                float(np.cos(cph - np.asarray(p)).mean()) for _, p in self._chunk_src[chunk_key])
-            for dk, entry in self._durable_chunks.items():
-                res = float(np.cos(cph - entry[0]).mean())
-                if res > best_res:
-                    best_res, best_k = res, dk
+            own = min(float(np.cos(cph - np.asarray(p)).mean())
+                      for _, p in self._chunk_src[chunk_key])
+            best_k, best_res = None, own
+            if self._durable_chunks:
+                dks = list(self._durable_chunks)
+                sims = np.array([float(np.cos(cph - self._durable_chunks[d][0]).mean()) for d in dks])
+                bi = int(sims.argmax())
+                rest = np.delete(sims, bi)
+                matched = sims[bi] >= self._durable_chunks[dks[bi]][3]
+                if not matched and rest.size >= _ADAPTIVE_MIN_SAMPLES:
+                    # ⚠ hard_floor is a FLOOR ON THE RETURNED THRESHOLD, not an under-sampled
+                    # fallback — passing anything high here silently pins the bar above every
+                    # candidate and the clause never fires (it cost two rounds to notice). The
+                    # under-sampled case is gated by `rest.size` instead, so a young durable set
+                    # is judged by the conservative width alone.
+                    matched = sims[bi] >= adaptive_resonance_threshold(
+                        rest, sigma_k=_DURABLE_OUTLIER_K, hard_floor=0.0, robust=True)
+                if matched:
+                    best_k, best_res = dks[bi], float(sims[bi])
             if best_k is not None:
                 # RECOGNISED → deepen the basin (LTP). Keep phases + src STABLE: refreshing them to each latest
                 # instance accretes nesting (durable maxDepth 16→24 on a long drift — a durable-side runaway).
                 # An abstraction is STABLE — recognition strengthens it, it does not restructure it.
                 self._durable_chunks[best_k][1] += _DURABLE_CHUNK_DEEPEN
+                # …and WIDEN to admit what it just accepted: next time this much variation is
+                # already «the same thing». The tolerance is learned from meetings.
+                self._durable_chunks[best_k][3] = min(self._durable_chunks[best_k][3], best_res)
             else:
                 self._durable_chunks[chunk_key] = [cph.copy(), _DURABLE_CHUNK_INIT,
-                                                   list(self._chunk_src[chunk_key])]
+                                                   list(self._chunk_src[chunk_key]), own]
                 if len(self._durable_chunks) > _DURABLE_CHUNK_CAP:
                     weakest = min(self._durable_chunks, key=lambda k: self._durable_chunks[k][1])
                     del self._durable_chunks[weakest]
