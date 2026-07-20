@@ -621,7 +621,7 @@ class BeliefCore:
         members via the graph); held stays bounded by ABSTRACTING UP, not dropping. RECURSIVE — a chunk is
         itself eligible, so an aged cluster of sub-chunks compresses into a chunk-of-chunks (abstraction over
         abstraction, Igor 2026-07-17); `_chunk_src` carries members for the recursive «разворот» to concretes."""
-        for _ in range(self.n):                                  # compress until ≤ capacity or no cluster
+        for _ in range(self.n):                                  # compress until held is back under capacity
             concretes = sorted(
                 ((self._hold.get(k, 0.0), k) for k in self._hold_phases),   # chunks included → recursion
                 reverse=True)
@@ -630,18 +630,18 @@ class BeliefCore:
             aged = [k for _, k in concretes[capacity:]]          # the low-weight tail (out of sharp focus)
             if len(aged) < chunk_min:
                 return
+            # ⊙⊙ NO MEMBERSHIP TEST — what survived the decay TOGETHER is already the coactive set.
+            # There used to be one: build the tail's mutual-resonance matrix and keep whoever cleared
+            # mean+σ. Two things were wrong with it. It asked who is EXCEPTIONAL, which is the wrong
+            # question for a cluster (a cluster is who is mutually close), and on a UNIFORM tail —
+            # what a still camera produces, every frame a copy — the spread collapses, the bar lands
+            # on the mean, and NOBODY clears it: 0 of 20 pairs, so a perfect cluster was rejected for
+            # being perfect and a static scene laid no view at all. Asking «who belongs» instead
+            # (mean−σ) scores identically to asking nothing, which is the tell: the test was a second
+            # filter on a selection the window had already made. Hebb's selection is the coactivity,
+            # and `fray` is what decides where one view ends — not a bar over the survivors.
             phs = [self._hold_phases[k] for k in aged]
-            m = len(phs)
-            O = np.array([[max(0.0, float(np.cos(phs[i] - phs[j]).mean())) if i != j else 0.0
-                           for j in range(m)] for i in range(m)])
-            pos = O[O > 0]
-            bar = float(pos.mean() + pos.std()) if pos.size else 1.0
-            deg = (O > bar).sum(axis=1)
-            seed = int(deg.argmax())
-            members = [seed] + [j for j in range(m) if j != seed and O[seed, j] > bar]
-            if len(members) < chunk_min:                         # densest cluster still too small → stop
-                return
-            mkeys = [aged[i] for i in members]
+            mkeys = list(aged)
             # BIOLOGY — recognise, don't re-wrap. A concrete already covered by a CHUNK member of this SAME
             # cluster is REDUNDANT (its abstraction is held) — DROP it, don't re-abstract «chunk:c6|c7» + c6,c7
             # into «chunk:c6|c7|chunk:c6|c7» every accrete (chunk_runaway_probe: _chunk_src grew unbounded,
@@ -659,11 +659,11 @@ class BeliefCore:
                     self._hold_phases.pop(k, None)
                 continue                                          # held shrank; re-evaluate the aged excess
             composite = np.zeros(self.n, dtype=complex)
-            for i in members:
-                composite += np.exp(1j * phs[i])                 # the abstraction = superposition of members
+            for ph in phs:
+                composite += np.exp(1j * ph)                     # the abstraction = superposition of members
             chunk_key = "chunk:" + "|".join(sorted(str(k) for k in mkeys))
             chunk_w = max(self._hold.get(k, 0.0) for k in mkeys)
-            member_phases = [phs[i].copy() for i in members]     # keep the specifics for «разворот»
+            member_phases = [ph.copy() for ph in phs]            # keep the specifics for «разворот»
             for k in mkeys:
                 self._hold.pop(k, None)
                 self._hold_phases.pop(k, None)

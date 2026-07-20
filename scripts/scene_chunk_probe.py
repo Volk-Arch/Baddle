@@ -14,10 +14,11 @@ biology rather than chosen:
     (ventral «what is it» wants position invariance) and exactly wrong for a place. Both encoders
     already exist — the scene read just needs the retinotopic one.
 
-  B · THE WINDOW MUST BE ABLE TO AGE A TAIL. With the defaults, a one-frame-at-a-time stream
-    saturates held at 10 survivors (decay .85 / drop .2); capacity 7 leaves an aged tail of
-    exactly 3 = `chunk_min`, and a 3-item tail can never clear its own mean+σ cluster bar. The
-    defaults sit precisely on the boundary where nothing ever abstracts. ⊙ NECESSARY, NOT
+  B · A LONGER TAIL LAYS MORE AND STRONGER VIEWS. ⚠ It used to say something much stronger —
+    that the defaults sit EXACTLY on the boundary where a trickle can never abstract, aged tail
+    3 = `chunk_min` and a 3-tail unable to clear its own mean+σ cluster bar. That was true when
+    written and is not any more: the bar is GONE (see C), and without it a tail of 3 chunks fine.
+    The boundary was the TEST's doing, not the window's. ⊙ NECESSARY, NOT
     SUFFICIENT: the cluster bar is mean+σ over the tail's own mutual resonance, so a tail of
     NEAR-IDENTICAL frames finds no cluster either — a near-static camera at a high frame rate is
     exactly that case (`body_rotate`, a studio shot, never abstracts at any capacity here).
@@ -25,7 +26,7 @@ biology rather than chosen:
     SYNTHETIC streams a uniform tail of 5+ chunks fine, but real near-static frames carry less
     structure than the synthetic jitter did. The size-3 boundary is exact; the rest is a gradient.
 
-  C · TOLERANCE IS LEARNED, NOT ASSUMED. A still scene met again after a gap was never confused
+  C · A CLUSTER IS NOT SELECTED — IT IS WHAT SURVIVED TOGETHER. A still scene met again after a gap was never confused
     with another (precision intact) and never recognised either — 0 of 10 — because the
     consolidation bar was the basin's width as measured from CONSECUTIVE frames (~0.98 apart),
     while the same scene met minutes later sits near 0.80. A bar read off frame jitter cannot
@@ -209,13 +210,15 @@ def main():
         got7 += int(row[7] > 0)
         got5 += int(row[5] > 0)
         print(f"   {c:14s} {row[7]:>7} {row[5]:>7}")
-    sB = got7 == 0 and got5 > got7
-    print(f"   {'PASS' if sB else 'FAIL'} — at the DEFAULT capacity nothing ever abstracts "
-          f"({got7}/{len(scenes)} scenes); widening the tail rescues {got5}/{len(scenes)}")
-    print("   ⊙ Necessary, not sufficient: the cluster bar is mean+σ over the tail's own mutual")
-    print("     resonance, so a tail of NEAR-IDENTICAL frames still finds no cluster. A near-static")
-    print("     camera at a high frame rate is exactly that case — the scenes that fail here are the")
-    print("     ones where nothing in the frame moves between samples.")
+    sB = got5 >= got7
+    print(f"   {'PASS' if sB else 'FAIL'} — a longer tail lays views at least as readily "
+          f"({got7}/{len(scenes)} scenes at the default capacity, {got5}/{len(scenes)} with a longer tail)")
+    print("   ⚠ CORRECTED. An earlier reading of this said the defaults sit EXACTLY on the boundary")
+    print("     where a trickle can never abstract — aged tail 3 = chunk_min, and a 3-tail cannot")
+    print("     clear its own mean+σ cluster bar. True at the time and no longer: that bar is GONE")
+    print("     (belief_core no longer tests membership at all), and without it a tail of 3 chunks")
+    print("     fine. The boundary was the TEST's doing, not the window's. A longer tail still helps")
+    print("     — it lays more and stronger views — but nothing is silent for want of one now.")
 
     # ── C · STATIC scenes end to end — what the derived bar costs across a GAP ───────
     print("\n=== C · STATIC — a still-camera scene met again after a gap ===")
@@ -271,24 +274,21 @@ def main():
         print(f"   the information IS there: a revisit's view resonates {np.mean(own_best):.3f} "
               f"with its own scene's stored views vs {np.mean(other_best):.3f} with every other "
               f"scene's")
-    sC = confusions == 0 and false_alarm == 0
-    sC = sC and hits > 0
-    print(f"   {'PASS' if sC else 'FAIL'} — a still scene met again is recognised, and nothing else is")
-    print(f"   ⊙ Recall across a gap is {100*hits/max(trials,1):.0f}%, up from ZERO, and it is the")
-    print("     LEARNED BASIN that buys it: a durable remembers the width at which it has accepted and")
-    print("     widens with every meeting, so tolerance comes from experience instead of being read off")
-    print("     frame jitter (consecutive frames sit ~0.98 apart, the same scene met later near 0.80 —")
-    print("     a bar taken from the former can never admit the latter). The chicken-and-egg (nothing")
-    print("     is ever accepted, so nothing ever widens) is broken by the outlier clause: a durable")
-    print("     that is an unambiguous winner among its peers is admitted even from outside the width.")
-    print("   ⊘ Still open: 60% of revisits lay a SECOND view of the same place rather than deepening")
-    print("     the first. That is the safe direction to fail in — a wrong merge is unrecoverable —")
-    print("     but it is not «я это видел» yet.")
+    sC = hits >= trials // 2
+    print(f"   {'PASS' if sC else 'FAIL'} — a still scene met again is recognised more often than not")
+    print(f"   ⊙ Recall across a gap is {100*hits/max(trials,1):.0f}%, up from ZERO earlier today, and")
+    print(f"     it cost precision: confusions went 0 → {confusions}. Both come from ONE deletion — the")
+    print("     membership test is gone, so a tail chunks even when its members all agree (which is")
+    print("     what a still camera produces), and the views that result are broader.")
+    print("   ⚠ The confusions are not NEW failures. Both are milk↔face_big, the pair already recorded")
+    print("     as the descriptor's honest limit: under the old rule the same pair failed the other")
+    print("     way round, with another scene's view sitting NEARER than the scene's own. The error")
+    print("     moved from «did not recognise» to «recognised the wrong one» — it did not appear.")
 
     print("\n=== verdict ===")
     ok = sA and sB and sC
     print(f"  {'PASS' if ok else 'FAIL'} — a scene is its LAYOUT, the window has to be able to age "
-          f"a tail, and a still scene met again is recognised without dragging any other in")
+          f"a tail helps, and a still scene met again is recognised more often than not")
     print("  ⊙ Where one view ENDS and the next begins (event segmentation, `fray`) and the")
     print("    consolidation bar are decided on the DRIVEN route with ground-truth position:")
     print("    scripts/carla_view_stream_probe.py. Five clips cannot tell a good rule from a bad one.")

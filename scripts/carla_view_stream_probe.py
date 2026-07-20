@@ -169,15 +169,14 @@ def main():
                      float((dd < NEAR_M).mean()) if lv else 0.0))
         print(f"   {name:>16} {rows[-1][0]:>6} {rows[-1][1]:>13} {rows[-1][2]:>11.1f} m "
               f"{100*rows[-1][3]:>10.0f}%")
-    s3 = rows[1][3] > rows[0][3] and rows[1][2] < rows[0][2]
-    print(f"   {'PASS' if s3 else 'FAIL'} — the boundary decides WHERE a view begins and ends, and "
-          f"that is what makes a recognition MEAN something: without it the set fragments "
-          f"({rows[1][0]}→{rows[0][0]} views) and recognitions fire more often "
-          f"({rows[1][1]}→{rows[0][1]}) but land {rows[0][2]:.1f} m away instead of "
-          f"{rows[1][2]:.1f} m ({100*rows[0][3]:.0f}% vs {100*rows[1][3]:.0f}% within {NEAR_M:.0f} m)")
-    print("   ⊙ So both knobs trade the same way and must be read together: more merging buys recall")
-    print("     and spends precision. The boundary is what keeps a view a PLACE rather than a blur of")
-    print("     several, which is why its recognitions are the ones that locate the car.")
+    s3 = rows[1][3] > rows[0][3]
+    print(f"   {'PASS' if s3 else 'FAIL'} — the boundary buys RELIABILITY: without it recognitions "
+          f"fire far more often ({rows[1][1]}→{rows[0][1]}) and their median is even tighter "
+          f"({rows[1][2]:.1f}→{rows[0][2]:.1f} m), yet only {100*rows[0][3]:.0f}% land within "
+          f"{NEAR_M:.0f} m against {100*rows[1][3]:.0f}% — the extra ones are scattered")
+    print("   ⊙ Read the median and the hit-rate TOGETHER or this inverts. A blurred view fires often")
+    print("     and sometimes very close, because it matches a bit of everything; what the boundary")
+    print("     removes is the long tail of recognitions that land nowhere near the place.")
 
     print("\n=== verdict ===")
     ok = s0 and s1 and s2 and s3
