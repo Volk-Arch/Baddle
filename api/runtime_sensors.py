@@ -402,8 +402,10 @@ class SensorsMixin:
             self.substrate.phase_memory.add(
                 ep, ts=float(self.loop.ts), context=ctx, merge=True)
 
-    def _place_episode(self, view: "str | None", named: bool = False):
-        """The strongest episode bound at `view` — what the hippocampus says stands there.
+    def _place_concepts(self, view: "str | None") -> list:
+        """What the hippocampus says STANDS at `view` — the named things bound there, strongest
+        first, one entry per concept. The single scan behind both «what do I expect here» and the
+        place's NAME.
 
         ⚠ Reads the EPISODE group, not the store. This runs every single frame, so a full scan here
         is a per-frame O(store) cost on the eye's hot path — it measured +13 ms/frame at 20k
@@ -411,27 +413,69 @@ class SensorsMixin:
         isn't."""
         shape = getattr(self, "_episode_shape", None)
         if not view or shape is None:
-            return None
-        best, w_best = None, 0.0
+            return []
+        best: dict = {}
         try:
             for snap in self.substrate.phase_memory._shape_group(shape):
                 c = snap.context or {}
                 if c.get("view") != view or c.get("source") != "episode":
                     continue
-                if named and not c.get("text"):
+                t = str(c.get("text") or "").strip()
+                if not t:
                     continue
-                if float(snap.weight) > w_best:
-                    best, w_best = snap, float(snap.weight)
+                w = float(snap.weight)
+                if w > best.get(t, 0.0):
+                    best[t] = w
         except Exception:
-            return None
-        return best
+            return []
+        return sorted(best.items(), key=lambda kv: -kv[1])
 
     def _place_expects(self, view: "str | None") -> "tuple[str | None, float]":
-        """What stands at `view`, as a WORD — for `feed_visual_field(expect=…)`, which names concepts.
-        (None, 0.0) when the place holds no NAMED episode yet."""
-        s = self._place_episode(view, named=True)
-        return ((str((s.context or {}).get("text")), float(s.weight)) if s is not None
-                else (None, 0.0))
+        """What stands at `view`, as ONE WORD — `feed_visual_field(expect=…)` drives
+        `vision_concepts.recognize(expect=)`, which needs a concept, not a phrase."""
+        got = self._place_concepts(view)
+        return (got[0][0], got[0][1]) if got else (None, 0.0)
+
+    def _place_name(self, view: "str | None", top: int = 3) -> "str | None":
+        """A place NAMED BY WHAT STANDS IN IT — «заправка · дом», read left to right.
+
+        Igor's framing, and the way into the last hole of the pipeline: a place does not need an
+        invented atom, it needs to be named by its contents. That makes the name out of concepts
+        living in the SHARED field, so a place finally becomes something the substrate can think
+        WITH — the «bridge by the view's name», rather than dragging correlated views into the
+        concept field and drowning it (the disease the dentate exists to prevent).
+
+        ⊙⊙ The relation is carried by WORD ORDER, not by a preposition, and that is a measurement
+        rather than a style choice. `place_name_probe`: the lateral relation keeps its sign across
+        visits 92% of the time against a 56% ± 17% null, while vertical and depth are underpowered
+        (n≈10-13, null sd 23-30%) and depth is confounded besides — driving toward a thing changes
+        what is nearer. So the one axis that survives a revisit is left-to-right, and left-to-right
+        is exactly what an ordering encodes. It also sidesteps Russian case entirely: «дом справа от
+        заправки» needs declension this code has no business inventing, an ordering needs none.
+
+        ⊙ Composed from the SET the place reliably holds, never from tracking one thing between
+        visits: matched one-to-one the constituents read a weak +0.44σ, while «the landmark is AMONG
+        the fixations» reads 0.96σ. The set is what is stable.
+
+        ⚠ Composed ONLY WHILE STANDING HERE. `SpatialMap` is a global EGOCENTRIC map of the CURRENT
+        scene — `shift` slides the whole field with egomotion — so the ordering can be read now and
+        can never be reconstructed later by querying the map. Concepts the current scene cannot
+        place keep their strength order instead of inventing a position for them."""
+        got = self._place_concepts(view)
+        if not got:
+            return None
+        names = [t for t, _ in got[:max(1, int(top))]]
+        if len(names) == 1:
+            return names[0]
+        placed, unplaced = [], []
+        for t in names:
+            try:
+                w = self._spatial.where(t)
+            except Exception:
+                w = None
+            (placed if w is not None else unplaced).append((t, w[0] if w else 0.0))
+        placed.sort(key=lambda tw: tw[1])              # left → right, the axis that survives a revisit
+        return " · ".join([t for t, _ in placed] + [t for t, _ in unplaced])
 
     def _ahead_gaze(self, frame) -> "tuple | None":
         """Let the place the road is about to become AIM THE EYE — the top half of the loop.
@@ -513,7 +557,11 @@ class SensorsMixin:
             v = best
         return {"view": v, "confidence": round(conf, 3),
                 "members": [p for _, p in (bc._chunk_src.get(v) or [])],
-                "expect": self._place_expects(v)[0]}
+                "expect": self._place_expects(v)[0],
+                # …and the SAME prediction, in language: «что за поворотом» as the place's own name
+                # rather than as a view id. `expect` stays ONE concept because it drives the
+                # recogniser's prior; the name is for thought and speech, which want the whole place.
+                "place_name": self._place_name(v)}
 
     def _relay_attend(self, modality: str, surprise: float) -> None:
         """Repetition suppression (relay attention, chunk 3) — attention as precision on prediction error
@@ -864,9 +912,13 @@ class SensorsMixin:
                     pass
         self._channel_precision[_sv0:_sc1] = _pi_saved   # scan over — the eyes are trusted again
         self._saccading = False
-        # …and the two branches finally MEET: where I am ⊗ what stands here, laid as one episode.
+        # …and the two branches finally MEET: where I am ⊗ what stands here, laid as one episode —
+        # then the place is asked to SAY ITSELF, while the scene that makes the ordering readable is
+        # still the one in front of the eye (the spatial map is egocentric and current, §_place_name).
         try:
             self._lay_episodes(place, attended)
+            if place is not None:
+                place["name"] = self._place_name(place.get("view"))
         except Exception:
             pass
         # READ the spatial map back — «X справа/ниже/ближе Y» from the phase field (the map was only
