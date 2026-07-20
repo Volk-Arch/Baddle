@@ -49,6 +49,8 @@ _DURABLE_REM_FLOOR = 0.6         # below this AFTER a downscale → atrophied (a
 # is read from the WAVE (held-activity), NOT graph replay_touches — belief узнаёт + КРИСТАЛЛИЗУЕТ сам, completing
 # scaffold→atrophy. The graph stays store · RAG-grounding · confidence · teacher (its own roles, kept). A concept
 # nid is a STABLE key → exact-key deepen (no resonance-match — unlike a chunk, whose key varies with its members).
+_DURABLE_ACCEPT_MEMORY = 12      # how many accepted residuals a basin keeps — its own width is read
+#                                  from their mean − σ, so the width RECOVERS instead of ratcheting open
 _DURABLE_OUTLIER_K = 5.0         # strictness of the «is this durable an unambiguous winner» clause.
 #                                  STRICTER than the 2.5 `vision_concepts.recognize` uses for the same
 #                                  shape of question, and deliberately: naming an object wrong is cheap
@@ -722,12 +724,28 @@ class BeliefCore:
                 # instance accretes nesting (durable maxDepth 16→24 on a long drift — a durable-side runaway).
                 # An abstraction is STABLE — recognition strengthens it, it does not restructure it.
                 self._durable_chunks[best_k][1] += _DURABLE_CHUNK_DEEPEN
-                # …and WIDEN to admit what it just accepted: next time this much variation is
-                # already «the same thing». The tolerance is learned from meetings.
-                self._durable_chunks[best_k][3] = min(self._durable_chunks[best_k][3], best_res)
+                # …and re-read the basin's width from the SPREAD of what it has accepted.
+                # ⊙⊙ THE COMPARATOR. `best_res` is the residual this merge was accepted at, and the
+                # code used to throw it away. It is an error signal: measured against ground-truth
+                # position on a driven route, merges that landed on the WRONG place carry a
+                # residual 1.7-2.5 pooled sd above the ones that landed right (r = +0.62…+0.75
+                # across merge rates). That is CA1's job — compare what was predicted against what
+                # arrived — and the quantity was already in hand.
+                # ⚠ It replaces a RATCHET. `width = min(width, res)` only ever opened, so ONE
+                # distant merge widened the basin permanently and the next distant one widened it
+                # again — «one view eats the world» with extra steps, and this project has been
+                # bitten by exactly that shape before (a forecast that only moved down → «tired»
+                # forever). Mean − σ over the accepted set recovers: a run of good merges pulls the
+                # width back in, and a single outlier cannot pry it open for good.
+                acc = self._durable_chunks[best_k][4]
+                acc.append(best_res)
+                if len(acc) > _DURABLE_ACCEPT_MEMORY:
+                    acc.pop(0)
+                a = np.asarray(acc, dtype=float)
+                self._durable_chunks[best_k][3] = float(a.mean() - a.std())
             else:
                 self._durable_chunks[chunk_key] = [cph.copy(), _DURABLE_CHUNK_INIT,
-                                                   list(self._chunk_src[chunk_key]), own]
+                                                   list(self._chunk_src[chunk_key]), own, [own]]
                 if len(self._durable_chunks) > _DURABLE_CHUNK_CAP:
                     weakest = min(self._durable_chunks, key=lambda k: self._durable_chunks[k][1])
                     del self._durable_chunks[weakest]
