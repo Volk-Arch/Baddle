@@ -35,6 +35,7 @@ class _Eye:
     """The live methods, on production adapters — the wiring is what is under test."""
     see_place = SensorsMixin.see_place
     what_is_ahead = SensorsMixin.what_is_ahead
+    _place_expects = SensorsMixin._place_expects   # no episodes on a bare eye → (None, 0.0), no store needed
     _scene_layout = SensorsMixin._scene_layout
 
     def __init__(self):

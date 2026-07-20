@@ -347,6 +347,83 @@ class SensorsMixin:
             self._scene_last = view
         return {"view": view, "known": bool(deepened), "n_views": len(bc._durable_chunks)}
 
+    def _lay_episodes(self, place: "dict | None", attended: list) -> None:
+        """BIND «where I am» to «what stands there» — the stage the two visual branches never had.
+
+        Both branches already run on every frame and their answers never met: the place did not know
+        what stood in it, the object did not know where it is usually seen. A landmark is neither —
+        «за поворотом дом» is an OBJECT AT A DECISION POINT, so it lives on the join. Three attempts
+        to build it inside one branch or the other failed while being technically correct, because
+        «what» and «where» converge in neither: in humans they meet in the HIPPOCAMPUS, and the
+        result of the convergence is an EPISODE.
+
+        So nothing is built here. `phase_memory` is that organ and it already does the whole job:
+        concat(place, object) makes its own merge bar demand BOTH halves agree (the place half alone
+        tops out at half the mean), and merge-on-add IS «крепнет повторами» — the same pair met again
+        blends and takes weight, which is exactly how a landmark selects itself over repeats. The
+        text rule that already governs merging does the rest for free: a recognised object carries
+        its word, so two different things at one place stay two episodes, while unnamed roadside
+        structure folds by resemblance.
+
+        ⊙ The object half is projected WITHOUT the dentate. Sparsification buys orthogonality for
+        the settle at the cost of gradation (vision-channel §2septies), and a merge is a graded
+        comparison — the separator belongs on recognition, not here.
+
+        ⊙ This write is self-limiting where the ungated «seen» write is not: repetition FOLDS, so
+        the store grows with the number of distinct place⊗object pairs rather than with time.
+
+        Measured (episode_bind_probe, 4-lap CARLA route, leave-one-lap-out): asked on a lap it never
+        saw, a place's strongest surviving episode recalls what stands there at 0.99 ± 0.19σ over 20
+        lap×seed runs, beating a shuffled binding in 4/4 folds; and it reaches FORWARD — the view the
+        succession predicts carries what the eye actually attends on arrival, 1.26 ± 0.45σ over 692
+        arrivals. Corner coverage 12% → 36%, where the place-only portrait frayed worst."""
+        import numpy as _np
+        if not place:
+            return
+        view = place.get("view")
+        bc = getattr(self, "_scene_views", None)
+        if not view or bc is None or view not in bc._durable_chunks:
+            return
+        ph_place = _np.asarray(bc._durable_chunks[view][0], dtype=float)
+        felt = self._felt_context()          # the «состояние» third — the moment it was lived in
+        for f, concept in attended:
+            env = (f.get("features") or {}).get("envelope")
+            if env is None:
+                continue
+            try:
+                ph_obj = _np.asarray(self.vision_concepts._bc._project(env), dtype=float)
+            except Exception:
+                continue
+            ctx = {"source": "episode", "view": view, **felt}
+            if concept:
+                ctx["text"] = concept
+            ep = _np.concatenate([ph_place, ph_obj])
+            self._episode_shape = ep.shape      # so the read side can find episodes without a full scan
+            self.substrate.phase_memory.add(
+                ep, ts=float(self.loop.ts), context=ctx, merge=True)
+
+    def _place_expects(self, view: "str | None") -> "tuple[str | None, float]":
+        """What the hippocampus says stands at `view` — the strongest episode bound there, as a WORD.
+        Returns (concept, weight); (None, 0.0) when the place holds no named episode yet.
+
+        ⚠ Reads the EPISODE group, not the store. `_ahead_gaze` calls this every single frame, so a
+        full scan here is a per-frame O(store) cost on the eye's hot path — it measured +13 ms/frame
+        at 20k snapshots, and it is invisible until you look for it, because the store is small until
+        it isn't."""
+        shape = getattr(self, "_episode_shape", None)
+        if not view or shape is None:
+            return None, 0.0
+        best, w_best = None, 0.0
+        try:
+            for snap in self.substrate.phase_memory._shape_group(shape):
+                c = snap.context or {}
+                if (c.get("view") == view and c.get("source") == "episode"
+                        and c.get("text") and float(snap.weight) > w_best):
+                    best, w_best = str(c["text"]), float(snap.weight)
+        except Exception:
+            return None, 0.0
+        return best, w_best
+
     def _ahead_gaze(self, frame) -> "tuple | None":
         """Let the place the road is about to become AIM THE EYE — the top half of the loop.
 
@@ -406,24 +483,28 @@ class SensorsMixin:
         with distance the way anything predictive does — 29% at 41 m, 20% at 61 m, gone by 88 m —
         so the honest reach is «around the corner», not «down the road».
 
-        Returns {view, confidence, members} — `members` are the expanded chunk's phase patterns, ready
-        to ride into `feed_visual_field(expect=…)` as a top-down prior, or to be compared against what
-        actually arrives as prediction error."""
+        Returns {view, confidence, members, expect} — `members` are the expanded chunk's phase
+        patterns, and `expect` is the OBJECT the hippocampus has bound to that place (§4): the
+        prediction stops being a view id and becomes «за поворотом дом», ready to ride into
+        `feed_visual_field(expect=…)` as a top-down prior or to be compared against what actually
+        arrives as prediction error."""
         bc = getattr(self, "_scene_views", None)
         v = self._scene_last
+        _empty = {"view": None, "confidence": 0.0, "members": [], "expect": None}
         if bc is None or v is None:
-            return {"view": None, "confidence": 0.0, "members": []}
+            return dict(_empty)
         conf = 1.0
         for _ in range(max(1, int(steps))):
             nxt = self._scene_edges.get(v)
             if not nxt:
-                return {"view": None, "confidence": 0.0, "members": []}
+                return dict(_empty)
             total = sum(nxt.values())
             best = max(nxt, key=nxt.get)
             conf *= float(nxt[best]) / total if total else 0.0
             v = best
         return {"view": v, "confidence": round(conf, 3),
-                "members": [p for _, p in (bc._chunk_src.get(v) or [])]}
+                "members": [p for _, p in (bc._chunk_src.get(v) or [])],
+                "expect": self._place_expects(v)[0]}
 
     def _relay_attend(self, modality: str, surprise: float) -> None:
         """Repetition suppression (relay attention, chunk 3) — attention as precision on prediction error
@@ -752,11 +833,13 @@ class SensorsMixin:
         self._channel_precision[_sv0:_sc1] = 0.0
         self._saccading = True
         scene = []
+        attended = []            # (fixation, concept-or-None) — the object half of each episode below
         for k, f in enumerate(fixations):
             res = self.feed_image(f["foveal"], label=(label if k == 0 else None),
                                   features=f.get("features"))   # reuse the Gabor from foveate; surprise/
             #                                       presence are muted by the dropped visual precision above
             concept = res.get("recognised")
+            attended.append((f, concept))
             if concept:
                 scene.append(concept)
                 # vision BUILDS the spatial map — the recognised object goes to its fixation
@@ -772,6 +855,11 @@ class SensorsMixin:
                     pass
         self._channel_precision[_sv0:_sc1] = _pi_saved   # scan over — the eyes are trusted again
         self._saccading = False
+        # …and the two branches finally MEET: where I am ⊗ what stands here, laid as one episode.
+        try:
+            self._lay_episodes(place, attended)
+        except Exception:
+            pass
         # READ the spatial map back — «X справа/ниже/ближе Y» from the phase field (the map was only
         # WRITTEN before; relation() had no caller). So a scene of ≥2 recognised objects carries their
         # layout, not just their names — «что где», the read side of position-as-phase.

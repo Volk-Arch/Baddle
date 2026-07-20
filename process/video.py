@@ -1648,6 +1648,21 @@ class VideoStream:
         # predict → look → correct, not look → be surprised.
         expected, expected_conf = (self.rt.vision_concepts.next_after(self._prev_parvo)
                                    if self._prev_parvo else (None, 0.0))   # what I expect to see next
+        # …but object→object succession does not know WHERE IT IS, and on a road where nothing has
+        # been named it has nothing to work with at all. The PLACE does: `what_is_ahead` walks the
+        # view succession to the place the road is about to become, and §4's episode says what stands
+        # there. So the expectation prefers «что там за поворотом» over «что обычно следует за этим»
+        # whenever the hippocampus holds a named episode for the predicted place — the same top-down
+        # prior, sourced from the branch that actually knows. Object succession stays the fallback:
+        # it is what a placeless scene (a room, a video, a still) has.
+        # ⚠ Confidence still comes from the PREDICTION's own certainty — a place seen once pulls
+        # weakly. Knowledge SERVES the action here, it does not steer: a sharp percept still wins.
+        try:
+            ahead = self.rt.what_is_ahead(steps=1)
+            if ahead.get("expect"):
+                expected, expected_conf = ahead["expect"], float(ahead.get("confidence") or 0.0)
+        except Exception:
+            pass
         res = self.rt.feed_visual_field(frame, n_fixations=self.n_fixations, depth=depth_now,
                                         expect=expected, mu=float(expected_conf))
         scene = res.get("scene", [])
