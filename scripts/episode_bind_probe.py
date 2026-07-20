@@ -158,6 +158,58 @@ def unfold(train, test, rng):
     return (a.mean() - b.mean()) / pooled, len(a), len(best)
 
 
+def forward(train, test, rng):
+    """Does the binding reach FORWARD IN TIME — the wire §5 has been missing?
+
+    Today the eye's top-down expectation comes from `vision_concepts.next_after(prev object)`
+    (process/video.py) — object→object succession, which knows nothing about where it is and has
+    nothing at all to work with on a road where nothing is named. The place knows. So: walk the
+    succession counts (learned on TRAIN laps only — the eye's own `_scene_edges` sees every lap,
+    which would leak) from the view being seen now, take the predicted view's episode, and ask
+    whether its object half matches what the eye actually attends WHEN THE CAR GETS THERE.
+
+    Null: the same question answered by a DIFFERENT place's episode — an expectation that exists
+    but is not about here. Returns (separation σ, n arrivals)."""
+    edges = {}
+    prev = None
+    for r in train:                                    # immediate repeats collapsed, as `see_place` does
+        v = r["view"]
+        if prev is not None and v != prev:
+            edges.setdefault(prev, {})[v] = edges.setdefault(prev, {}).get(v, 0.0) + 1.0
+        prev = v
+    cross = cross_lap(bind(train)[1])
+    best = {}
+    for j in cross:
+        if len(j["views"]) == 1:
+            v = next(iter(j["views"]))
+            if v not in best or j["snap"].weight > best[v]["snap"].weight:
+                best[v] = j
+    hit = lambda pred, row: max(float(np.cos(pred - o).mean()) for o in row["objs"])  # noqa: E731
+    true, null = [], []
+    keys = [v for v in best]
+    for n, r in enumerate(test):
+        nxt = edges.get(r["view"])
+        if not nxt:
+            continue
+        v2 = max(nxt, key=nxt.get)
+        j = best.get(v2)
+        if j is None:
+            continue
+        arrival = next((t for t in test[n + 1:] if t["view"] == v2), None)
+        if arrival is None:
+            continue
+        true.append(hit(j["snap"].phases[_SCENE_UNITS:], arrival))
+        alt = [k for k in keys if k != v2]
+        if alt:
+            k = alt[int(rng.integers(len(alt)))]
+            null.append(hit(best[k]["snap"].phases[_SCENE_UNITS:], arrival))
+    if len(true) < 3 or len(null) < 3:
+        return None, len(true)
+    a, b = np.array(true), np.array(null)
+    pooled = float(np.sqrt((a.var() + b.var()) / 2)) or 1e-9
+    return (a.mean() - b.mean()) / pooled, len(a)
+
+
 def shuffled(train, rng):
     """Break the place↔object correspondence, keep both marginals: each frame keeps three attended
     objects, but they are drawn from elsewhere on the route."""
@@ -176,14 +228,12 @@ def main():
     poses = np.load(pp)
     lap = poses[:, 3].astype(int)
     laps = sorted(set(lap.tolist()))
-    test_lap = laps[-1]
-    print(f"{len(frames)} frames · laps {laps} (episodes learn on {laps[:-1]}, unfold asked on {test_lap})\n")
+    print(f"{len(frames)} frames · laps {laps} · LEAVE-ONE-LAP-OUT, every lap held out in turn\n")
 
     rows = scan(frames, depths, lap)
-    train = [r for r in rows if r["lap"] != test_lap]
-    test = [r for r in rows if r["lap"] == test_lap]
-    print(f"rows: {len(rows)} attended frames × {N_FIX} fixations · {len(train)} train · "
-          f"{len(test)} held-out\n")
+    print(f"rows: {len(rows)} attended frames × {N_FIX} fixations\n")
+    folds = [([r for r in rows if r["lap"] != L], [r for r in rows if r["lap"] == L]) for L in laps]
+    train, test = folds[-1]     # the single fold used for the descriptive report below
 
     # ═══ 1 · report: do episodes firm across laps at all? ═══
     mem, journal = bind(at_seed(train, OBJ_SEEDS[0]))
@@ -196,35 +246,64 @@ def main():
               f"{sum(1 for j in cross if len(j['views']) == 1)}/{len(cross)} kept a single view")
     print("   ⊙ a COUNT is not evidence — promiscuous merging inflates it. The gate is below.\n")
 
-    # ═══ 2 · THE GATE — the episode unfolds, and a shuffled binding cannot. Every seed. ═══
-    print("=== 2 · the episode unfolds: place → its object, on the held-out lap ===")
-    print(f"   {'seed':>6} {'places':>7} {'asked':>6} {'real':>8} {'shuffled':>16}")
+    # ═══ 2 · THE GATE — the episode unfolds, and a shuffled binding cannot. Every seed × every fold. ═══
+    print("=== 2 · the episode unfolds: place → its object, on a lap it never saw ===")
+    print(f"   {'held out':>9} {'real (over seeds)':>22} {'shuffled':>18}")
     reals, margins = [], []
-    for s in OBJ_SEEDS:
-        tr, te = at_seed(train, s), at_seed(test, s)
-        sep, n_asked, n_places = unfold(tr, te, np.random.default_rng(1))
-        if sep is None:
-            print(f"   {s:>6} {n_places:>7} {n_asked:>6}   — nothing askable")
+    for L, (tr_rows, te_rows) in zip(laps, folds):
+        per_seed, per_null = [], []
+        for s in OBJ_SEEDS:
+            tr, te = at_seed(tr_rows, s), at_seed(te_rows, s)
+            sep, _, _ = unfold(tr, te, np.random.default_rng(1))
+            if sep is None:
+                continue
+            per_seed.append(sep)
+            per_null.extend(x for x in
+                            (unfold(shuffled(tr, np.random.default_rng(100 + k)), te,
+                                    np.random.default_rng(1))[0] for k in range(3))
+                            if x is not None)
+        if not per_seed:
+            print(f"   {'lap ' + str(L):>9}   — nothing askable")
             continue
-        nulls = [unfold(shuffled(tr, np.random.default_rng(100 + k)), te,
-                        np.random.default_rng(1))[0] for k in range(5)]
-        nulls = [x for x in nulls if x is not None]
-        nm = float(np.mean(nulls)) if nulls else 0.0
-        ns = float(np.std(nulls)) if nulls else 0.0
-        reals.append(sep)
-        margins.append(sep - (nm + 2 * max(ns, 1e-9)))
-        print(f"   {s:>6} {n_places:>7} {n_asked:>6} {sep:>7.2f}σ {nm:>9.2f} ± {ns:.2f}σ")
+        nm = float(np.mean(per_null)) if per_null else 0.0
+        ns = float(np.std(per_null)) if per_null else 0.0
+        reals.extend(per_seed)
+        margins.append(float(np.mean(per_seed)) - (nm + 2 * max(ns, 1e-9)))
+        print(f"   {'lap ' + str(L):>9} {np.mean(per_seed):>13.2f} ± {np.std(per_seed):.2f}σ "
+              f"{nm:>11.2f} ± {ns:.2f}σ")
     s2 = False
     if reals:
         won = sum(1 for m in margins if m > 0)
-        print(f"\n   real across seeds: {np.mean(reals):.2f} ± {np.std(reals):.2f}σ "
-              f"(min {min(reals):.2f}, max {max(reals):.2f})")
-        print(f"   beats its own shuffled control in {won}/{len(reals)} seeds")
-        s2 = np.mean(reals) >= 0.5 and won >= (len(reals) + 1) // 2
+        print(f"\n   pooled over {len(reals)} lap×seed runs: {np.mean(reals):.2f} ± "
+              f"{np.std(reals):.2f}σ (min {min(reals):.2f}, max {max(reals):.2f})")
+        print(f"   the fold beats its own shuffled control in {won}/{len(margins)} laps")
+        s2 = np.mean(reals) >= 0.5 and won >= (len(margins) + 1) // 2
         print(f"   {'PASS' if s2 else 'FAIL'} — the surviving episode answers «что здесь стоит», "
               f"and it is the PAIR that carries it\n")
 
-    # ═══ 3 · report: do the survivors COVER the corners? (the place-only portrait frays there) ═══
+    # ═══ 3 · does the expectation reach FORWARD — the §5 wire, before it is built ═══
+    print("=== 3 · the place says what is coming: expectation at the moment of ARRIVAL ===")
+    fwd, arrivals = [], 0
+    for L, (tr_rows, te_rows) in zip(laps, folds):
+        for s in OBJ_SEEDS:
+            sep, n = forward(at_seed(tr_rows, s), at_seed(te_rows, s), np.random.default_rng(5))
+            arrivals += n
+            if sep is not None:
+                fwd.append(sep)
+    s3 = False
+    if fwd:
+        print(f"   {arrivals} arrivals over {len(fwd)} lap×seed runs · against an expectation "
+              f"from a DIFFERENT place")
+        print(f"   separation: {np.mean(fwd):.2f} ± {np.std(fwd):.2f}σ "
+              f"(min {min(fwd):.2f}, max {max(fwd):.2f}) · "
+              f"{sum(1 for x in fwd if x > 0)}/{len(fwd)} runs positive")
+        s3 = np.mean(fwd) >= 0.5 and sum(1 for x in fwd if x > 0) >= 0.75 * len(fwd)
+        print(f"   {'PASS' if s3 else 'FAIL'} — the predicted PLACE carries what will be seen there, "
+              f"so it can ride into `expect=`\n")
+    else:
+        print("   INCONCLUSIVE — too few arrivals to measure\n")
+
+    # ═══ 4 · report: do the survivors COVER the corners? (the place-only portrait frays there) ═══
     yaw = poses[:, 2]
     dyaw = np.abs(((np.diff(yaw) + 180.0) % 360.0) - 180.0)
     dyaw = np.convolve(dyaw, np.ones(5) / 5.0, mode="same")
@@ -239,7 +318,7 @@ def main():
         near[max(0, f - 5):f + 6] = True
     cov_c = float(near[corner].mean()) if corner.any() else 0.0
     cov_s = float(near[~corner].mean()) if (~corner).any() else 0.0
-    print("=== 3 · corner coverage (report) ===")
+    print("=== 4 · corner coverage (report) ===")
     print(f"   corners: {int(corner.sum())}/{len(poses)} frames ({corner.mean():.0%}), "
           f"bar = mean+σ of turn rate = {bar:.2f}°/frame")
     print(f"   a cross-lap episode within ±5 frames: corners {cov_c:.0%} · straights {cov_s:.0%}")
@@ -247,6 +326,7 @@ def main():
 
     print("=== verdict ===")
     print(f"  episode unfolds place→object, and the pair carries it: {'PASS' if s2 else 'FAIL'}")
+    print(f"  the expectation reaches forward to the arrival: {'PASS' if s3 else 'FAIL'}")
     print("  ⊙ The episode lives in the HIPPOCAMPUS — neither branch was touched, and nothing was")
     print("    built: the merge that firms it is the store's own. The felt third of (место ⊕ объект")
     print("    ⊕ состояние) needs a live drive with speed; this binds the two halves teleport has.")
