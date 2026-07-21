@@ -62,7 +62,8 @@ def main():
             fld = getattr(vs, "_last_field", None) if vs is not None else None
             held = None if (fld is None or getattr(fld, "_held", None) is None) else fld._held[0].copy()
             now = time.time() - t0
-            samples.append((now, thr, float(seq), float(dx), float(st.get("sim_time", 0.0))))
+            steer = float(st.get("motor", {}).get("steer", 0.0))   # the STEER efference — the turn commanded
+            samples.append((now, thr, float(seq), float(dx), float(st.get("sim_time", 0.0)), steer))
             if held is not None:
                 held_stack.append(held.astype(np.uint8))
                 held_ts.append(now)
