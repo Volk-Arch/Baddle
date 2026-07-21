@@ -386,6 +386,12 @@ class SensorsMixin:
             return
         ph_place = _np.asarray(bc._durable_chunks[view][0], dtype=float)
         felt = self._felt_context()          # the «состояние» third — the moment it was lived in
+        # «смотришь ≠ запоминаешь» — a place-anchor is laid ONLY on a memorable frame (feed_image's
+        # own «из ряда вон» gate). But the WEATHER habituates to EVERY frame regardless: «как мир
+        # обычно выглядит» has to include the routine road, or the corner stops standing out against
+        # it. So the weather update is unconditional, the laying is gated. Default True keeps bare-eye
+        # probes (no feed_image gate) laying as before.
+        memorable = getattr(self, "_frame_memorable", True)
         for f, concept in attended:
             env = (f.get("features") or {}).get("envelope")
             if env is None:
@@ -394,14 +400,13 @@ class SensorsMixin:
                 ph_obj = _np.asarray(self.vision_concepts._bc._project(env), dtype=float)
             except Exception:
                 continue
-            # «как мир обычно выглядит» in the object-projection space — a slow circular EMA of every
-            # attended object. A place's CORNER is the member that stands out AGAINST this weather
-            # (novelty), and the address weights toward it; the weather is what makes «distinctive»
-            # meaningful. Same habituation the visual field's weather uses, one space over.
+            # a slow circular EMA of every attended object — the weather the corner stands out against.
             _zc = _np.exp(1j * ph_obj)
             _w0 = getattr(self, "_obj_weather", None)
             self._obj_weather = (ph_obj.copy() if _w0 is None
                                  else _np.angle(0.98 * _np.exp(1j * _w0) + 0.02 * _zc) % (2 * _np.pi))
+            if not memorable:
+                continue                     # looked, did not encode — the routine road lays no place
             ctx = {"source": "episode", "view": view, **felt}
             if concept:
                 ctx["text"] = concept
@@ -796,7 +801,16 @@ class SensorsMixin:
                 c_bar = max(0.15, adaptive_resonance_threshold(list(c_hist), sigma_k=2.0))
             s_hist.append(float(surprise)); c_hist.append(val)
             charged = val > c_bar
-            if surprise > s_bar or charged or self._visual_expectation is None:
+            memorable = surprise > s_bar or charged        # «из ряда вон» — the same gate, exposed
+            if memorable:
+                # a place-anchor is laid only on a memorable frame — «смотришь ≠ запоминаешь» (Igor
+                # 07-21): novelty draws the eye, a consequence encodes. This is the SAME outlier gate
+                # that keeps «seen» rare, so places ride the substrate's own significance signal
+                # rather than a second one; the cold-start clause below is NOT memorable (a first
+                # frame is not a landmark). Measured: gating drops place-anchors ~25× and the
+                # survivors recur and separate far better than a random same-count set.
+                self._frame_memorable = True
+            if memorable or self._visual_expectation is None:
                 self.substrate.phase_memory.add(
                     phases, ts=float(self.loop.ts), merge=False,
                     context={"source": "visual", "kind": "seen",
@@ -955,6 +969,7 @@ class SensorsMixin:
         _pi_saved = self._channel_precision[_sv0:_sc1].copy()
         self._channel_precision[_sv0:_sc1] = 0.0
         self._saccading = True
+        self._frame_memorable = False    # set by feed_image's «из ряда вон» gate; consumed by _lay_episodes
         scene = []
         attended = []            # (fixation, concept-or-None) — the object half of each episode below
         for k, f in enumerate(fixations):
