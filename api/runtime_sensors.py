@@ -394,6 +394,14 @@ class SensorsMixin:
                 ph_obj = _np.asarray(self.vision_concepts._bc._project(env), dtype=float)
             except Exception:
                 continue
+            # «как мир обычно выглядит» in the object-projection space — a slow circular EMA of every
+            # attended object. A place's CORNER is the member that stands out AGAINST this weather
+            # (novelty), and the address weights toward it; the weather is what makes «distinctive»
+            # meaningful. Same habituation the visual field's weather uses, one space over.
+            _zc = _np.exp(1j * ph_obj)
+            _w0 = getattr(self, "_obj_weather", None)
+            self._obj_weather = (ph_obj.copy() if _w0 is None
+                                 else _np.angle(0.98 * _np.exp(1j * _w0) + 0.02 * _zc) % (2 * _np.pi))
             ctx = {"source": "episode", "view": view, **felt}
             if concept:
                 ctx["text"] = concept
@@ -441,33 +449,51 @@ class SensorsMixin:
 
         ⊙⊙ It needs NO TEACHER, which is what makes it usable today: an episode's object half is a
         phase pattern in the SAME 256-d space concepts live in, so a place is addressable before
-        anything standing in it has a name. Weighted by episode durability — a place is addressed by
-        what it reliably holds, not by whatever passed through once.
+        anything standing in it has a name.
+
+        ⊙⊙ ADDRESSED BY ITS CORNER, not by the average of the scene (Igor 07-21: a place is «синее
+        здание», the distinctive thing that stands out — not a view laid every 10 m). Each member is
+        weighted by durability × novelty² — «distinctive AND reliable» — where novelty is its distance
+        from the object weather. The plain durability mean overlapped +0.71 between DIFFERENT places,
+        because every place shares the road/sky background; anchoring on the corner drops that to 0.53,
+        and the corner is a STABLE landmark (the distinctive object recurs at a place at +1.41σ). A
+        generic place with no standout falls back to the durability mean.
 
         ⊘ NOT `bind`. A phase SUM lets the two halves' errors cancel — measured, +1.000 for a pair
         that should be a stranger — which is why the EPISODE stays a conjunction. Superpose is the
         address; conjunction is identity. Different jobs, different operations (`vision-pipeline` §6).
 
-        Measured (`place_address_probe`, driven capture, leave-one-lap-out): the address matches the
-        same place on a lap it never saw at 1.28 ± 0.27σ over 4 folds against a different place, and
-        resonates for its own members at +0.72σ. ⚠ It IS blurrier than its members (+0.70 against
-        +0.47 between places) — exactly the «усреднение фаз → муть» the doc predicts, and exactly why
-        nothing sharp may be judged on the address itself."""
+        ⚠ The address is still blurrier than its raw members — «усреднение фаз → муть» is a property
+        of superposition — which is exactly why sharp judgement lives on the unfold, never here."""
         import numpy as _np
         shape = getattr(self, "_episode_shape", None)
         if not view or shape is None:
             return None
-        z = None
+        weather = getattr(self, "_obj_weather", None)
+        z_corner = z_dur = None                # corner-weighted, and a durability-only fallback
         try:
             for snap in self.substrate.phase_memory._shape_group(shape):
                 c = snap.context or {}
                 if c.get("view") != view or c.get("source") != "episode":
                     continue
                 obj = _np.asarray(snap.phases[_SCENE_UNITS:], dtype=float)
-                w = float(snap.weight)
-                z = (w * _np.exp(1j * obj)) if z is None else z + w * _np.exp(1j * obj)
+                zc = _np.exp(1j * obj)
+                dur = float(snap.weight)
+                z_dur = dur * zc if z_dur is None else z_dur + dur * zc
+                # weight toward the CORNER — the distinctive member, novelty against the weather.
+                # durability × novelty² = «distinctive AND reliable» = the crystallised corner, the
+                # anchor that recurs. Measured (place_corner_probe, driven capture): this drops the
+                # overlap between DIFFERENT places from 0.71 (the plain mean) to 0.53, because the
+                # generic road/sky background — what every place shares — stops dominating the sum.
+                if weather is not None:
+                    nov = max(0.0, 1.0 - float(_np.cos(obj - weather).mean()))
+                    wc = dur * nov * nov
+                    z_corner = wc * zc if z_corner is None else z_corner + wc * zc
         except Exception:
             return None
+        # a generic place (no member stood out) leaves the corner sum degenerate — fall back to the
+        # durability mean rather than address it by noise
+        z = z_corner if (z_corner is not None and float(_np.abs(z_corner).mean()) > 1e-6) else z_dur
         return None if z is None else (_np.angle(z) % (2 * _np.pi))
 
     def _place_expects(self, view: "str | None") -> "tuple[str | None, float]":
