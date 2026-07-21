@@ -80,13 +80,15 @@ Pick by appetite. `[ ]` open · `[-]` deferred. **Только ОТКРЫТОЕ*
   ведут сквозь дрейфующую абстракцию), не холодное узнавание со встречки.
   ✅ **Основа = аффорданс `_held`** (BEV, варпится СВОИМ движением — ведёт структуру СКВОЗЬ поворот, 7% смены кадр-
   к-кадру); **цельность-карта** сшита позой+курсом за 4 круга (`held_field_map` — маршрут рисует себя, oracle-поза).
-  ⊘ **ОТКРЫТО: DRIFT-CORRECTION (loop-closure) — единственный недостающий кусок.** Активный режим ПРОБОВАН
-  (07-21, `drive_ownpose_capture` + FreeRun/carla10 headless: субстрат САМ рулит, свои сигналы логируются;
-  `held_field_map_livepose`). Own-pose dead-reckoning **ДРЕЙФУЕТ 98%** на 396 м: курс из dx интегрируется
-  ШУМНО (corr 0.59 с GT-yaw, over-read 3.5× от forward-expansion/mover bias на прямых), а скорость-эфферентность
-  ≠ реальной. НО те же held-снимки на ИСТИННОЙ позе (GT-ceiling) дают КОГЕРЕНТНУЮ компактную карту → `_held`
-  верен, недостаёт ТОЛЬКО коррекции позы (loop-closure через узнавание места; same-heading узнаёт 77%). Биология:
-  path-integration ВСЕГДА дрейфует, нужен якорь. (GT-хук: `carla_host` `BADDLE_POSE_LOG`, env-gated, off в проде.)
+  ✅⊘ **DRIFT-CORRECTION (loop-closure) ПОСТРОЕН — дрейф ПОПОЛАМ** (07-21, `held_field_map_loopclose`). Активный
+  режим headless РАБОТАЕТ (`drive_ownpose_capture` + FreeRun/carla10: субстрат САМ рулит, логирую эфферентность/
+  курс/held; `held_field_map_livepose` vs GT-хук `carla_host BADDLE_POSE_LOG`, env-gated off в проде). Own
+  dead-reckoning ДРЕЙФУЕТ 97% (курс из dx over-read 3.5×, corr 0.59 от forward-expansion/mover bias; эфф-скорость
+  ≠ реальной), НО held-BEV узнаёт same-heading ревизит → 2D pose-graph (soft-L1) стягивает траекторию:
+  **97% → 35%** (медиана 257→127 м, halved). GT-ceiling когерентен → `_held` верен. ⊘ Остаток 35% гейтит ДВОЁ,
+  оба с ясным путём: ДЕТЕКЦИЯ (held-BEV лишь +1.30σ с перекрытием → нужен LAYOUT-узнаватель 77%) и ОДОМЕТРИЯ
+  (dx смещён forward-expansion'ом → чистый курс = STEER-эфферентность, не dx). Биология: path-integration ВСЕГДА
+  дрейфует, нужен ЯКОРЬ — он построен.
   ⊘ Мелкое: КАТЕГОРИЯ сцены (род места несёт ГЛУБИНА +0.24σ, слабо) · координаты · расщепление во вложенный
   объект (chunk-of-chunks есть, нет потребителя) · много маршрутов.
 
