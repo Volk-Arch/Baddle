@@ -21,6 +21,7 @@ import numpy as np  # noqa: E402
 
 OUT = os.path.join(_ROOT, "media", "carla_live")
 DURATION = float(sys.argv[1]) if len(sys.argv) > 1 else 30.0
+W, H = 256, 144
 
 
 def main():
@@ -51,7 +52,7 @@ def main():
         run.stop()
         return 1
 
-    samples, held_stack, held_ts = [], [], []
+    samples, held_stack, held_ts, frame_stack = [], [], [], []
     t0 = time.time()
     while time.time() - t0 < DURATION:
         try:
@@ -61,12 +62,16 @@ def main():
             seq, dx = getattr(vs, "_ego_pub", (0, 0.0)) if vs is not None else (0, 0.0)
             fld = getattr(vs, "_last_field", None) if vs is not None else None
             held = None if (fld is None or getattr(fld, "_held", None) is None) else fld._held[0].copy()
+            frame = getattr(vs, "_prev_frame", None) if vs is not None else None   # retina for the layout signature
             now = time.time() - t0
             steer = float(st.get("motor", {}).get("steer", 0.0))   # the STEER efference — the turn commanded
             samples.append((now, thr, float(seq), float(dx), float(st.get("sim_time", 0.0)), steer))
             if held is not None:
                 held_stack.append(held.astype(np.uint8))
                 held_ts.append(now)
+                fr = np.asarray(frame) if frame is not None else None
+                frame_stack.append(fr[:, :, :3].astype(np.uint8) if (fr is not None and fr.ndim == 3
+                                   and fr.shape[:2] == (H, W)) else np.zeros((H, W, 3), np.uint8))
         except Exception as e:
             print(f"  sample err: {e}", flush=True)
         time.sleep(0.2)
@@ -76,8 +81,9 @@ def main():
     time.sleep(0.5)
     samples = np.array(samples, dtype=np.float64)
     held = np.array(held_stack, dtype=np.uint8) if held_stack else np.empty((0,))
-    np.savez(os.path.join(OUT, "live_log.npz"), samples=samples,
-             held=held, held_ts=np.array(held_ts, dtype=np.float64))
+    frames = np.array(frame_stack, dtype=np.uint8) if frame_stack else np.empty((0,))
+    np.savez_compressed(os.path.join(OUT, "live_log.npz"), samples=samples,
+                        held=held, held_ts=np.array(held_ts, dtype=np.float64), frames=frames)
     thr = samples[:, 1] if len(samples) else np.array([0.0])
     print(f"[drive] {len(samples)} samples · {len(held_stack)} held snapshots · {frames_done} world frames")
     print(f"[drive] throttle-lever range {thr.min():+.2f}..{thr.max():+.2f} (mean {thr.mean():+.2f}) "
