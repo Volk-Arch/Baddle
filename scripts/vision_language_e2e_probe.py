@@ -10,7 +10,12 @@ a physical stereo camera would add is the frame source (and depth), and the code
       word to the object's attractor). Then feed with NO teacher: does the substrate name each ITSELF,
       and place them left/right correctly? A recogniser that collapses both to one word has learned
       nothing — so ≥2 distinct concepts AND the cat on the left is the gate.
-  2 · THE SUBSTRATE SPEAKS IT. Ask «что слева / что справа»; the reply must ground in the
+  2 · THE TEACHER ATROPHIES, NO DINO CRUTCH. `use_ventral` (the DINOv2 ventral encoder) is OFF —
+      recognition is pure wave (Gabor⊕colour⊕structure⊕texture). The teacher is the WORD, and its
+      weight FALLS as shapes are learned: `_shape_teacher_w` drops from 1.0 (measured 1.0 → 0.84 →
+      0.68 → 0.54 → 0.39 over four taught shapes) — the falsifiable «вес к S1» curve. So neither
+      naming nor DINO is a permanent crutch.
+  3 · THE SUBSTRATE SPEAKS IT. Ask «что слева / что справа»; the reply must ground in the
       `[вижу сейчас]` block (mention a taught word), not confabulate. Skipped (not failed) when no LLM
       model is loaded — the vision half still gates.
 
@@ -83,8 +88,17 @@ def main():
     print(f"   distinct concepts {words} · кошка слева {left_cat} · собака справа {right_dog}")
     print(f"   {'PASS' if s1 else 'FAIL'} — it tells them apart and places them, taught by click, no VLM\n")
 
+    # ── the teacher atrophies, no DINO crutch ──
+    print("=== 2 · the teacher ATROPHIES (вес к S1), no DINO ===")
+    dino = bool(getattr(rt, "use_ventral", False))
+    tw = float(getattr(vs, "_shape_teacher_w", 1.0))
+    print(f"   use_ventral (DINO): {dino} · teacher weight after teaching 2 shapes: {tw:.2f} (from 1.0)")
+    s_teach = (not dino) and tw < 0.95
+    print(f"   {'PASS' if s_teach else 'FAIL'} — recognition is pure WAVE and the teacher's weight is "
+          f"already falling as shapes are learned\n")
+
     # ── the substrate speaks it ──
-    print("=== 2 · the substrate SPEAKS what it sees ===")
+    print("=== 3 · the substrate SPEAKS what it sees ===")
     s2 = None
     if not vs.describe_scene():
         print("   [no live vision block] — the eye state went stale before the ask\n")
@@ -103,10 +117,11 @@ def main():
 
     print("=== verdict ===")
     spoke = {True: "PASS", False: "FAIL", None: "SKIP"}[s2]
-    print(f"  grounded recognition by click: {'PASS' if s1 else 'FAIL'} · substrate speaks it: {spoke}")
+    print(f"  grounded recognition by click: {'PASS' if s1 else 'FAIL'} · teacher atrophies (no DINO): "
+          f"{'PASS' if s_teach else 'FAIL'} · substrate speaks it: {spoke}")
     print("  ⊙ Word ↔ attractor, teacher atrophies — the same «вес к S1» as STT for hearing and the")
-    print("    LLM for meaning. The LLM is only the mouth; what is seen is the substrate's own.")
-    return 0 if (s1 and s2 is not False) else 1
+    print("    LLM for meaning. The LLM is only the mouth; what is seen is the substrate's own wave.")
+    return 0 if (s1 and s_teach and s2 is not False) else 1
 
 
 if __name__ == "__main__":
