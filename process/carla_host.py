@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import queue
 import sys
 import time
@@ -58,6 +59,9 @@ def host_main(shm_name: str, cfg: dict) -> None:
     original = world.get_settings()
     actors = []
     stop_evt = None
+    # optional GT-pose log for own-pose validation — env-gated, OFF in production (no file → no-op)
+    _pose_log = (open(os.environ["BADDLE_POSE_LOG"], "w", buffering=1)
+                 if os.environ.get("BADDLE_POSE_LOG") else None)
     try:
         fps = float(cfg.get("fps", 30.0))
         s = world.get_settings()
@@ -477,6 +481,13 @@ def host_main(shm_name: str, cfg: dict) -> None:
                     last_jolt_t = sim_time
                 wt.offroad = bool(float(np.median(jh[-10:])) > med_j + 8.0 * mad_j)
             v = ego.get_velocity()
+            if _pose_log is not None:
+                try:
+                    _tp = ego.get_transform()
+                    _pose_log.write(f"{ctr},{sim_time:.3f},{_tp.location.x:.3f},"
+                                    f"{_tp.location.y:.3f},{_tp.rotation.yaw:.3f}\n")
+                except Exception:
+                    pass
             speed_u = math.sqrt(v.x ** 2 + v.y ** 2) * U_PER_M
             wt.speed = speed_u / 2.6                         # telemetry family: world speed = u/s / s-gain
             wt.wheel = float(steer); wt.s += speed_u / 2.6 * (1.0 / fps)
