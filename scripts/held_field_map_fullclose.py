@@ -82,9 +82,16 @@ def main():
 
     # BODY calibration (proprioceptive stand-in): forward-speed scale + steer->yaw gain, 2 scalars
     gt_path = float(np.hypot(np.diff(gxs), np.diff(gys)).sum())
-    cmd = (1.0 + thr) * 0.5 * 8.3
-    s_v = gt_path / max(1e-6, float((cmd * dts).sum()))          # commanded pace lags actual by ~2.6x
-    v = cmd * s_v
+    # FORWARD SPEED from GROUND optic flow (the EYE, not the throttle) — the road under the bumper
+    # streams down ∝ v (corr 0.75; forward_speed_probe), where commanded throttle ANTI-correlates
+    # (-0.61 — it's effort, not speed). frames are per-held-snapshot; smooth the flow, align to sample
+    # times, calibrate to path with ONE body scalar (flow→metres, GT stand-in for the proprio gain).
+    from process.video import _ground_flow
+    gflow = np.array([_ground_flow(frames[k - 1], frames[k]) if k > 0 else 0.0 for k in range(len(frames))])
+    gflow = np.convolve(gflow, np.ones(5) / 5, mode="same")
+    v_raw = np.interp(t, hts, gflow)
+    s_v = gt_path / max(1e-6, float((v_raw * dts).sum()))
+    v = v_raw * s_v
     # HEADING from the GYROSCOPE (semicircular canals) — direct yaw-rate, |corr| 0.93 with GT vs
     # steer's 0.42 on curves (vestibular_heading_probe). The otolith path ay/v measured 0.10 — buried
     # in gravity + surface vibration; the canals are the clean turn organ (Igor's own отолиты⊥каналы:
@@ -102,8 +109,8 @@ def main():
     own[:, 0] = gxs[0] + np.cumsum(v * dts * np.cos(head))
     own[:, 1] = gys[0] + np.cumsum(v * dts * np.sin(head))
     own[:, 2] = head
-    print(f"body gains: speed x{s_v:.2f} (commanded/actual) · {src}->yaw k={k:.3f} · "
-          f"heading corr {head_corr:.3f} (the {src} heading itself — drift below is the SPEED residual, not heading)")
+    print(f"body gains: flow->metres x{s_v:.3f} · {src}->yaw k={k:.3f} · heading corr {head_corr:.3f} "
+          f"(heading = gyro, speed = ground-flow — both proprioceptive; own path-integration median below)")
 
     lay = layouts(frames)
     hp = np.zeros((len(held), 3))          # GT per held snapshot (scoring only)
@@ -185,9 +192,9 @@ def main():
         a.plot(gxs, gys, "-", color="#1565c0", lw=1.4, alpha=0.6, label="GT")
         a.plot(poses[:, 0], poses[:, 1], "-", color="#c0392b", lw=1.2, alpha=0.85, label="estimate")
         a.set_aspect("equal"); a.set_title(ttl, fontsize=11); a.legend(loc="upper right")
-    fig.suptitle(f"FULL CLOSURE: {src} heading (corr {head_corr:.2f}) + {len(loops)} layout closures "
-                 f"({100*tp/max(1,len(loops)):.0f}% true) + pose-graph → drift {100*d_own[-1]/gt_path:.0f}% → "
-                 f"{100*d_cor[-1]/gt_path:.0f}% of {gt_path:.0f} m (residual = speed)", fontsize=12)
+    fig.suptitle(f"FULL CLOSURE: {src} heading (corr {head_corr:.2f}) + ground-flow speed → own path-"
+                 f"integration median {np.median(d_own):.0f} m ({100*np.median(d_own)/gt_path:.0f}%) of {gt_path:.0f} m "
+                 f"· end {100*d_own[-1]/gt_path:.0f}% · both senses proprioceptive (gyro + vision)", fontsize=12)
     out = os.path.join(DATA, "held_map_fullclose.png")
     fig.savefig(out, dpi=110, bbox_inches="tight")
     print(f"→ {os.path.relpath(out, _ROOT)}")

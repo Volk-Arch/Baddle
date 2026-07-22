@@ -104,6 +104,28 @@ def _warp_scale(img, s: float, cy: float, cx: float):
     return affine_transform(img, M, offset=off, order=1, mode="nearest")
 
 
+def _ground_flow(prev, cur) -> float:
+    """Forward SPEED from near-GROUND optic flow — the road under the bumper streams DOWNWARD as the
+    body moves forward, and the vertical shift (px/frame) rises with pace. Bottom-centre strip so a
+    turn's horizontal flow doesn't dominate. THIS is what carries speed (corr 0.75 smoothed) where the
+    global zoom is parallax-blind (r~0.12; scripts/forward_speed_probe.py). Returns the downward shift px."""
+    if prev is None or getattr(prev, "shape", None) != getattr(cur, "shape", None):
+        return 0.0
+    a = prev.mean(2) if np.asarray(prev).ndim == 3 else np.asarray(prev, dtype=float)
+    b = cur.mean(2) if np.asarray(cur).ndim == 3 else np.asarray(cur, dtype=float)
+    h, w = a.shape
+    a = a[int(h * 0.82):, int(w * 0.30):int(w * 0.70)]
+    b = b[int(h * 0.82):, int(w * 0.30):int(w * 0.70)]
+    best, bs = -2.0, 0
+    for sh in range(0, 24):                              # downward shift maximising the strip's match
+        aa, bb = a[:a.shape[0] - sh], b[sh:]
+        if aa.std() > 1e-3 and bb.std() > 1e-3:
+            c = float(np.corrcoef(aa.ravel(), bb.ravel())[0, 1])
+            if c > best:
+                best, bs = c, sh
+    return float(bs)
+
+
 def _global_scale(prev, cur, foe=None, lo: float = 0.96, hi: float = 1.04, steps: int = 17) -> float:
     """Forward-motion egomotion — the global ZOOM between frames. Walking forward, the background
     EXPANDS from a focus-of-expansion (FOE); `_egomotion`'s (dx,dy) phase-correlation can't see an
@@ -1438,9 +1460,15 @@ class VideoStream:
                 scale = _global_scale(prev, arr, lo=0.96 ** rel_thick, hi=1.04 ** rel_thick)
             except Exception:
                 pass
-        # forward zoom = own speed, for the motor forward model — normalised to the 180ms design tick
-        # (scale is the zoom over the thick interval; the rel_thick-th root is the per-tick rate).
-        self._last_speed = float(scale) ** (1.0 / rel_thick)
+        # forward SPEED = own pace, for the motor forward model. The zoom (scale, kept above for the
+        # warp) is parallax-blind for PACE (r~0.12) — so speed now reads the near-GROUND optic flow
+        # instead: the road under the bumper streams down ∝ v (corr 0.75; forward_speed_probe).
+        # Smoothed (texture noise) + normalised to the body's own running-peak flow, onto the same
+        # [1.0..1.04] pace-scale downstream already reads.
+        gf = _ground_flow(prev, arr)
+        self._gflow_sm = 0.6 * float(getattr(self, "_gflow_sm", 0.0)) + 0.4 * gf
+        self._gflow_peak = max(0.98 * float(getattr(self, "_gflow_peak", 1.0)), self._gflow_sm, 1.0)
+        self._last_speed = 1.0 + float(np.clip(self._gflow_sm / self._gflow_peak, 0.0, 1.0)) * 0.04
         # I HEAR MY OWN ENGINE — the same forward-zoom pace drives a faint engine note into the
         # phonemic slot (auditory speed proprioception). runtime.hear_self_motion keeps it quiet,
         # presence-free and yielding to any real voice; decoupled from depth so it hums even where
