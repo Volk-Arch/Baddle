@@ -31,6 +31,7 @@
    [belief-causality.ru.md](belief-causality.ru.md) ·
    [cone.md](cone.md) · [relational-topology.md](relational-topology.md) ·
    [encoders-pipeline.ru.md](encoders-pipeline.ru.md) · [vision-channel.md](vision-channel.md) ·
+   [discomfort-organ.md](discomfort-organ.md) — телесное неудобство как один вектор ·
    [consciousness-spectrum.md](consciousness-spectrum.md).
 4. [substrate-map.ru.md](substrate-map.ru.md) — карта реализации: роли · 12 петель обратной
    связи · наблюдаемые поверхности (домены/эмиссии/SSE/endpoints).
