@@ -1030,11 +1030,11 @@ class VideoStream:
             # magic disparity number tied to the sim's parallax — so it works on ANY camera (real stereo has a
             # different disparity scale). Jolt ∝ how many spreads it stands out (like looming). (audit M5)
             spread = float(np.std(depth)) + 1e-6
-            if near > 2.0 * spread:
-                try:
-                    self.rt._appraise_and_apply(min(0.8, 0.3 + near / (6.0 * spread)))   # «близко впереди» → NE
-                except Exception:
-                    pass
+            # «близко впереди» → the tonic discomfort organ: the fovea standing nearer than the
+            # scene's own depth spread is a bodily load (how many spreads it stands out is the raw,
+            # substrate-relative — works on any camera). `_feel` scales it against nearness's own
+            # rest-scale. Subsumes the old outlier-jolt appraisal (one organ, not per-grain triggers).
+            self.rt._feel("near", max(0.0, near) / spread)
         # (The corridor/severity/drift path-block primitive lived here one day — 2026-07-02/03. The
         # AFFORDANCE FIELD subsumed it (probe 8/8): built on the thick tick in feed_frame, read by
         # the motor as its held «чувство степеней свободы» — see process/affordance_field.py.)
@@ -1592,22 +1592,14 @@ class VideoStream:
                     self._look_target = (float(np.clip(0.5 + 0.42 * _lat, 0.05, 0.95)), 0.42)
                 except Exception:
                     pass
-                # PRESSURE → CHEM (Igor: «машина смещается — я чувствую, как ДАВИТ; стена рядом
-                # давит») — the medium's resistance against its own free pace is FELT, peripersonal
-                # space. An outlier squeeze over the field's OWN recent history jolts NE/ACh (the
-                # same appraisal nearness and looming use) — the ENTRY into tightness startles;
-                # sustained pressure habituates as the history adapts (длящееся уныние не событие).
-                # тесно и когда поток сжат, и когда стена ДАВИТ сбоку (peripersonal squeeze)
+                # PRESSURE → the tonic DISCOMFORT organ (Igor: «машина смещается — я чувствую, как
+                # ДАВИТ; стена рядом давит») — the medium's resistance against its own free pace, and
+                # a side squeeze, are peripersonal space FELT: a bodily load like the vestibular one.
+                # `_feel` judges it against pressure's OWN slow rest-scale and holds the felt tone DOWN
+                # while it presses — sustained pressure stays felt («держится пока давит»), not faded
+                # in seconds. Subsumes the old per-grain outlier-jolt block (one organ, not triggers).
                 pr = float(max(self._last_field.pressure, self._last_field.squeeze))
-                hist = getattr(self, "_press_hist", None)
-                if hist is None:
-                    from collections import deque as _dq
-                    hist = self._press_hist = _dq(maxlen=120)
-                if len(hist) > 8:
-                    mu = float(np.mean(hist)); sd = float(np.std(hist)) + 1e-6
-                    if pr > mu + 2.0 * sd and pr > 0.05:
-                        self.rt._appraise_and_apply(min(0.8, 0.3 + (pr - mu) / (6.0 * sd)))
-                hist.append(pr)
+                self.rt._feel("pressure", pr)
             except Exception as e:
                 # a repeating build exception SILENTLY freezes the held field (the wheel then
                 # steers a fossil — the probe watched six bit-identical samples). Keep the

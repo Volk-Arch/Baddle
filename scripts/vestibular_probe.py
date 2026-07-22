@@ -48,7 +48,8 @@ def drive_frame(rt, world, steer: float, throttle: float, rng):
     vision is a separate tract whose novelty would write the same tone."""
     world.step(DT, steer=steer, throttle=throttle, driven=True)
     rt._feel_load(world.g_lat, world.g_lon)
-    disc = float(rt.loop._discomfort)                 # what the organ feels, before tick consumes it
+    srcs = rt.loop._disc_sources
+    disc = max(srcs.values()) if srcs else 0.0        # loudest grain — what the organ feels this frame
     rt.loop.tick(dt=DT, rng=rng)
     aux0 = float(rt.loop.state.aux[0])
     g = math.hypot(world.g_lat, world.g_lon)
@@ -105,6 +106,28 @@ def main() -> None:
     check("E. tone RECOVERS on exit (a state, not a scar)",
           a_ret[-10:].mean() > a_sharp.mean() + 0.05 and d_ret[-10:].mean() < 0.1,
           f"return aux[0]={a_ret[-10:].mean():+.3f}, discomfort={d_ret[-10:].mean():.3f}")
+
+    # SUBSUMPTION — pressure is a SECOND grain of the same organ, judged against its OWN rest-scale.
+    print("\n=== subsumption: pressure is a second grain of the same organ ===")
+    for _ in range(90):                               # pressure learns its own ordinary level (~0.15)
+        rt._feel("pressure", 0.15)
+        rt.loop.tick(dt=DT, rng=rng)
+    rt._feel("pressure", 0.15)
+    p_ord = rt.loop._disc_sources.get("pressure", 0.0)
+    rt._feel("pressure", 0.6)                          # a hard squeeze — high over pressure's own scale
+    p_high = rt.loop._disc_sources.get("pressure", 0.0)
+    # co-active grains: a loud vestibular load + a quiet pressure → the vector is the MAX
+    rt._feel("vestibular", 5.0 * float(getattr(rt, "_disc_scales", {}).get("vestibular", 0.3)))
+    rt._feel("pressure", 0.15)
+    v_only = rt.loop._disc_sources.get("vestibular", 0.0)
+    combined = max(rt.loop._disc_sources.values())
+    print(f"   pressure: ordinary={p_ord:.3f}  hard={p_high:.3f}   |   "
+          f"co-active max: vestibular={v_only:.3f} → vector={combined:.3f}")
+    check("F. pressure is a grain — ordinary comfortable, hard squeeze uncomfortable",
+          p_ord < 0.1 and p_high > 0.3, f"ordinary={p_ord:.3f}, hard={p_high:.3f}")
+    check("G. the vector is MAX across grains (loudest load is how the body feels)",
+          abs(combined - v_only) < 1e-6 and combined > 0.3,
+          f"vector={combined:.3f} = vestibular {v_only:.3f} (pressure quiet)")
 
     print("\n" + "=" * 64)
     print(f"VESTIBULAR (tonic): {sum(RESULTS)}/{len(RESULTS)} green")

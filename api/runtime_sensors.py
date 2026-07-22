@@ -2904,34 +2904,38 @@ class SensorsMixin:
             "valence": round(float(valence), 4),
         }
 
-    # Vestibular rest-scale — a SLOW running level of the body's own typical LOADED specific force.
-    # Slow on purpose: a single sustained corner must NOT habituate the body to itself, so «избыток»
-    # stays relative to the usual ride, not the last few seconds (the med+MAD window did the latter —
-    # it faded a long steady load in ~12 s, wrong for «держится пока сила»). Rest and an ordinary
-    # maneuver sit at/under the scale; force ABOVE it is discomfort.
-    _G_ADAPT = 0.003         # rest-scale adaptation per loaded frame — minutes, not seconds
+    # Discomfort organ — one TONIC vector, many grains (Igor 2026-07-22). Each source keeps its own
+    # SLOW gomeostatic rest-scale: units differ (G in world-u, pressure ∈[0,1], nearness in depth-
+    # spreads), so «избыток» is judged per-source against the body's typical load there — not
+    # absolutely, and not against a fast window that would habituate a sustained load away in seconds.
+    _DISC_ADAPT = 0.003      # per-source rest-scale adaptation per loaded frame — minutes, not seconds
+
+    def _feel(self, source: str, raw: float) -> None:
+        """One grain of bodily load → the shared tonic discomfort vector. Its contribution is the
+        excess of `raw` over this source's own slow rest-scale; main_loop takes the MAX across grains
+        as the current load and biases aux[0] (the felt tone) down by it — held while the force acts,
+        relaxed when it lifts. Rest / an ordinary ride sits at or under the scale → 0. This is the
+        organ; the grains (vestibular, pressure, nearness…) just hand it a raw magnitude."""
+        raw = float(raw)
+        scales = getattr(self, "_disc_scales", None)
+        if scales is None:
+            scales = self._disc_scales = {}
+        scale = scales.get(source, 0.0)
+        if scale < 1e-6:
+            scale = max(raw, 1e-6)                            # bootstrap on the first sample
+        if raw > 0.3 * scale:                                # adapt only while LOADED — rest doesn't count
+            scale = scale + (raw - scale) * self._DISC_ADAPT
+        scales[source] = scale
+        srcs = getattr(self.loop, "_disc_sources", None)
+        if srcs is None:
+            srcs = self.loop._disc_sources = {}
+        srcs[source] = float(min(1.0, max(0.0, (raw - scale) / scale)))   # excess over the typical ride ∈ [0,1]
 
     def _feel_load(self, g_lat: float, g_lon: float) -> None:
-        """VESTIBULAR felt-load → TONIC discomfort (Igor 2026-07-21..22). The body feels the specific
-        force the eye can't: a corner's sideways throw (lateral = centripetal yaw_rate·speed) + a hard
-        brake's shove (longitudinal Δspeed/dt). Its magnitude ABOVE the body's own gomeostatic
-        rest-scale becomes tonic discomfort — `loop._discomfort`, which main_loop reads as a bias
-        holding aux[0] (valence) DOWN while the force acts; drift relaxes it back the moment it lifts
-        («пока сила, потом норма»). NOT the old habituating window and NOT the slow felt-evidence path:
-        a long corner keeps feeling loaded, and it fades on exit, not over hours. A sharp RISE also
-        startles (phasic NE, like looming/crash) — binding that spike to an outcome into a lasting
-        stamp is the plasticity-gate (chunk 3). First source of the general discomfort organ;
-        pressure/looming/jolt subsume into the same tonic vector next."""
+        """VESTIBULAR grain (Igor 2026-07-21) — the specific force the eye can't see: lateral (a
+        corner's sideways throw, centripetal yaw_rate·speed) + longitudinal (a brake's shove,
+        Δspeed/dt). Its magnitude is one source of the tonic discomfort organ (`_feel`). The sandbox
+        feeds it from DriveWorld; CARLA will feed the same from the IMU — one organ, two sources."""
         import numpy as _np
-        g = float(_np.hypot(float(g_lat), float(g_lon)))
-        scale = float(getattr(self, "_g_scale", 0.0))
-        if scale < 1e-6:
-            scale = max(g, 1e-6)                              # bootstrap on the first sample
-        if g > 0.3 * scale:                                  # adapt only while LOADED — rest/straight don't count
-            scale = scale + (g - scale) * self._G_ADAPT
-        self._g_scale = scale
-        disc = float(min(1.0, max(0.0, (g - scale) / scale)))  # excess over the typical ride, ∈ [0,1]
-        self.loop._discomfort = disc                           # tonic — main_loop holds aux[0] down by it
-        # (A sharp RISE also deserves a phasic startle, but binding it to an OUTCOME into a lasting
-        #  stamp — the plasticity-gate — is chunk 3; kept out of the tonic carrier so it stays clean.)
+        self._feel("vestibular", float(_np.hypot(float(g_lat), float(g_lon))))
 

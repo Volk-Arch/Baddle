@@ -84,10 +84,12 @@ class MainLoop:
         # + clears them updating the slow felt-sense. None ⇒ no evidence this tick.
         self._pending_felt_valence: float | None = None
         self._pending_felt_agency: float | None = None
-        # Discomfort — a TONIC negative-valence load (vestibular G today; pressure/looming/jolt to
-        # subsume). Written each drive frame (_feel_load); read below as a bias on aux[0] so a felt
-        # force holds the tone DOWN while it acts and drift relaxes it back when it lifts («держится
-        # пока сила, потом норма»). Held, not an evidence pulse — it decays here without fresh force.
+        # Discomfort — a TONIC negative-valence load. Grains (vestibular G, peripersonal pressure,
+        # nearness; jolt/looming to follow) write per-source contributions via `_feel`; tick() takes
+        # the MAX as the current load and biases aux[0] down by it (a felt force holds the tone DOWN
+        # while it acts; drift relaxes it back when it lifts — «держится пока сила, потом норма»).
+        # Each source fades here so a grain that goes quiet lifts off. `_discomfort` = the read scalar.
+        self._disc_sources: dict = {}
         self._discomfort: float = 0.0
         # ACh-thaw — a surprising input's phasic-ACh injection (AROUSAL_ACH ·
         # surprise) lifts the felt-sense decay for one tick, so a real jolt
@@ -159,7 +161,9 @@ class MainLoop:
         # acts; drift_aux relaxes back to the felt baseline the moment it lifts. Oживляет the dormant
         # bias_force channel — no new machinery, a missing driver. Written live each drive frame; here
         # it decays so it fades when no force feeds it (a stopped drive doesn't leave the tone pinned).
-        disc = float(getattr(self, "_discomfort", 0.0) or 0.0)
+        srcs = getattr(self, "_disc_sources", None)
+        disc = max(srcs.values()) if srcs else 0.0             # loudest grain = how the body feels now
+        self._discomfort = float(disc)
         bias_force = None
         if disc > 1e-4:
             from core.diffusion_dynamics import _N_CHEM
@@ -173,7 +177,9 @@ class MainLoop:
             baseline_chem=baseline_chem,
             baseline_aux=self.substrate.felt,  # aux relaxes toward the felt-sense
         )
-        self._discomfort = disc * 0.6                          # fades without fresh force (live feed overwrites)
+        if srcs:                                               # each grain fades unless a fresh frame refreshes it
+            for _k in list(srcs):
+                srcs[_k] *= 0.6
 
         # 4b. Layer 2 — idle energy recovery (depletion happens push-based
         # at LLMGateway.chat). Capped к 1.0 («fully rested»).
