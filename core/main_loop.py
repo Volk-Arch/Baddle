@@ -164,6 +164,20 @@ class MainLoop:
         srcs = getattr(self, "_disc_sources", None)
         disc = max(srcs.values()) if srcs else 0.0             # loudest grain = how the body feels now
         self._discomfort = float(disc)
+        # STARTLE — a sharp RISE in the load (any grain suddenly loud) fires phasic NE: orient to the
+        # sudden BEFORE any outcome (pressure/nearness lost this when they went tonic in chunk 2;
+        # looming keeps its own innate reflex). A clean locus burst, sized by the rise — NOT via
+        # _appraise, which would let the plasticity-gate stamp a harmless spike (breaking «a load that
+        # led to nothing doesn't scar»). A jump, not a drift: only a fast rise orients.
+        _prev_disc = getattr(self, "_prev_disc_level", 0.0)
+        _rise = disc - _prev_disc
+        self._prev_disc_level = disc
+        if _rise > 0.2:
+            try:
+                self.substrate.locus_coeruleus.trigger(
+                    self.state.chem, _rise, source="discomfort")
+            except Exception:
+                pass
         bias_force = None
         if disc > 1e-4:
             from core.diffusion_dynamics import _N_CHEM

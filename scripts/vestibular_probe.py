@@ -129,6 +129,28 @@ def main() -> None:
           abs(combined - v_only) < 1e-6 and combined > 0.3,
           f"vector={combined:.3f} = vestibular {v_only:.3f} (pressure quiet)")
 
+    # STARTLE — a SUDDEN load (a grain jumping in one frame — a squeeze appearing, an object close)
+    # fires phasic NE to orient. A GRADUAL load (G ramps over ~0.5 s as yaw_rate lags through mass)
+    # does not startle — the tonic tone carries it; the body doesn't jump at a corner it drove into.
+    # A held load does not re-fire. NE off chem[2].
+    print("\n=== startle: phasic NE on a SUDDEN load, not on a gradual/held one ===")
+    for _ in range(30):                               # settle pressure at an ordinary level
+        rt._feel("pressure", 0.15)
+        rt.loop.tick(dt=DT, rng=rng)
+    ne_rest = float(rt.loop.state.chem[2])
+    rt._feel("pressure", 0.9)                          # SUDDEN squeeze — disc jumps in one frame
+    rt.loop.tick(dt=DT, rng=rng)
+    ne_jump = float(rt.loop.state.chem[2])
+    for _ in range(25):                               # held high — no new jump
+        rt._feel("pressure", 0.9)
+        rt.loop.tick(dt=DT, rng=rng)
+    ne_held = float(rt.loop.state.chem[2])
+    print(f"   NE: rest={ne_rest:.3f} → sudden squeeze={ne_jump:.3f} → held={ne_held:.3f}")
+    check("H. a SUDDEN load fires phasic NE (orient to the surprise)",
+          ne_jump > ne_rest + 0.02, f"rest={ne_rest:.3f} → sudden={ne_jump:.3f}")
+    check("I. a HELD load does not re-fire startle (NE relaxes, not climbs)",
+          ne_held < ne_jump, f"sudden={ne_jump:.3f} → held={ne_held:.3f}")
+
     print("\n" + "=" * 64)
     print(f"VESTIBULAR (tonic): {sum(RESULTS)}/{len(RESULTS)} green")
     print("=" * 64)
