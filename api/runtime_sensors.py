@@ -2904,53 +2904,34 @@ class SensorsMixin:
             "valence": round(float(valence), 4),
         }
 
-    # Vestibular load bars — MAD-units over the body's OWN recent ride (the offroad-surface
-    # shape: med + k·MAD of a rolling window). K1 = a sustained load begins to feel uncomfortable,
-    # K2 = a sharp jolt startles. First pass; calibrated to the sandbox's own G distribution by
-    # scripts/vestibular_probe.py.
-    _G_WINDOW = 200          # samples of recent ride the baseline is read from
-    _G_WARMUP = 60           # need a window before any bar has meaning
-    _G_DISCOMFORT_K = 2.0    # MADs over own median where discomfort begins
-    _G_STARTLE_K = 6.0       # MADs over own median that reads as a jolt (NE startle)
-    _G_SCALE = 0.15          # excess-MAD → valence / startle magnitude
+    # Vestibular rest-scale — a SLOW running level of the body's own typical LOADED specific force.
+    # Slow on purpose: a single sustained corner must NOT habituate the body to itself, so «избыток»
+    # stays relative to the usual ride, not the last few seconds (the med+MAD window did the latter —
+    # it faded a long steady load in ~12 s, wrong for «держится пока сила»). Rest and an ordinary
+    # maneuver sit at/under the scale; force ABOVE it is discomfort.
+    _G_ADAPT = 0.003         # rest-scale adaptation per loaded frame — minutes, not seconds
 
     def _feel_load(self, g_lat: float, g_lon: float) -> None:
-        """VESTIBULAR felt-sense (Igor 2026-07-21) — the body feels the specific force the eye
-        can't: a corner's sideways throw (lateral = centripetal yaw_rate·speed) + a hard brake's
-        shove (longitudinal Δspeed/dt). How much G is «a lot» can't be judged absolutely — an
-        EXCESS is only excess against this body's OWN recent ride, so it is read in MAD-units off a
-        rolling window (the same substrate-relative shape the offroad surface uses). Two bars off
-        that one distribution: a sustained excess is DISCOMFORT (negative valence into the SAME
-        felt channel «движение бодрит» lifts and the crash appraisal writes — it habituates as the
-        window absorbs a steady load); a sharp spike STARTLES through the SAME arousal path
-        looming/crash use (NE aperture + ACh-thaw). Not driving → g≈0 → within baseline → no
-        evidence, the valence axis just decays. No new felt machinery — a new SENSE feeding the
-        existing one (the litmus: a missing sensor, not a new organ)."""
+        """VESTIBULAR felt-load → TONIC discomfort (Igor 2026-07-21..22). The body feels the specific
+        force the eye can't: a corner's sideways throw (lateral = centripetal yaw_rate·speed) + a hard
+        brake's shove (longitudinal Δspeed/dt). Its magnitude ABOVE the body's own gomeostatic
+        rest-scale becomes tonic discomfort — `loop._discomfort`, which main_loop reads as a bias
+        holding aux[0] (valence) DOWN while the force acts; drift relaxes it back the moment it lifts
+        («пока сила, потом норма»). NOT the old habituating window and NOT the slow felt-evidence path:
+        a long corner keeps feeling loaded, and it fades on exit, not over hours. A sharp RISE also
+        startles (phasic NE, like looming/crash) — binding that spike to an outcome into a lasting
+        stamp is the plasticity-gate (chunk 3). First source of the general discomfort organ;
+        pressure/looming/jolt subsume into the same tonic vector next."""
         import numpy as _np
         g = float(_np.hypot(float(g_lat), float(g_lon)))
-        hist = getattr(self, "_g_hist", None)
-        if hist is None:
-            from collections import deque
-            hist = self._g_hist = deque(maxlen=self._G_WINDOW)
-        hist.append(g)
-        if len(hist) < self._G_WARMUP:
-            return                                            # no baseline yet — can't judge excess
-        arr = _np.asarray(hist, dtype=float)
-        med = float(_np.median(arr))
-        mad = float(_np.median(_np.abs(arr - med))) + 1e-6
-        excess = (g - med) / mad                              # in the body's own MAD units
-        if excess <= self._G_DISCOMFORT_K:
-            return                                            # within the usual ride — comfortable
-        # STARTLE first (a jolt over the second bar): the same appraisal looming/crash use. It
-        # REWRITES pending valence from ΔF, so the bodily discomfort is laid on top of it, below.
-        if excess > self._G_STARTLE_K:
-            try:
-                self._appraise_and_apply(min(1.0, (excess - self._G_STARTLE_K) * self._G_SCALE))
-            except Exception:
-                pass
-        # DISCOMFORT — a sustained load over the body's baseline lowers valence, capped so one hard
-        # corner doesn't peg the mood, accumulated into the same pending-valence evidence.
-        disc = min(1.0, (excess - self._G_DISCOMFORT_K) * self._G_SCALE)
-        self.loop._pending_felt_valence = float(
-            getattr(self.loop, "_pending_felt_valence", 0.0) or 0.0) - disc
+        scale = float(getattr(self, "_g_scale", 0.0))
+        if scale < 1e-6:
+            scale = max(g, 1e-6)                              # bootstrap on the first sample
+        if g > 0.3 * scale:                                  # adapt only while LOADED — rest/straight don't count
+            scale = scale + (g - scale) * self._G_ADAPT
+        self._g_scale = scale
+        disc = float(min(1.0, max(0.0, (g - scale) / scale)))  # excess over the typical ride, ∈ [0,1]
+        self.loop._discomfort = disc                           # tonic — main_loop holds aux[0] down by it
+        # (A sharp RISE also deserves a phasic startle, but binding it to an OUTCOME into a lasting
+        #  stamp — the plasticity-gate — is chunk 3; kept out of the tonic carrier so it stays clean.)
 

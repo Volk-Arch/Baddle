@@ -84,6 +84,11 @@ class MainLoop:
         # + clears them updating the slow felt-sense. None ⇒ no evidence this tick.
         self._pending_felt_valence: float | None = None
         self._pending_felt_agency: float | None = None
+        # Discomfort — a TONIC negative-valence load (vestibular G today; pressure/looming/jolt to
+        # subsume). Written each drive frame (_feel_load); read below as a bias on aux[0] so a felt
+        # force holds the tone DOWN while it acts and drift relaxes it back when it lifts («держится
+        # пока сила, потом норма»). Held, not an evidence pulse — it decays here without fresh force.
+        self._discomfort: float = 0.0
         # ACh-thaw — a surprising input's phasic-ACh injection (AROUSAL_ACH ·
         # surprise) lifts the felt-sense decay for one tick, so a real jolt
         # re-opens the feeling faster (mood timescale state-dependent: idle
@@ -150,13 +155,25 @@ class MainLoop:
         except Exception:
             baseline_chem = None  # fallback к static 0.5 if timewaves broken
 
+        # Discomfort → a TONIC bias on aux[0] (valence): a felt load holds the tone down WHILE it
+        # acts; drift_aux relaxes back to the felt baseline the moment it lifts. Oживляет the dormant
+        # bias_force channel — no new machinery, a missing driver. Written live each drive frame; here
+        # it decays so it fades when no force feeds it (a stopped drive doesn't leave the tone pinned).
+        disc = float(getattr(self, "_discomfort", 0.0) or 0.0)
+        bias_force = None
+        if disc > 1e-4:
+            from core.diffusion_dynamics import _N_CHEM
+            bias_force = np.zeros(self.state.n_units())
+            bias_force[_N_CHEM] = -disc                        # aux[0] = valence — load lowers the felt tone
         self.state = denoising_step(
             self.state, self.substrate.posteriors,
             gamma=self.gamma,
             dt=dt, sigma=self.sigma_amp, rng=rng,
+            bias_force=bias_force,
             baseline_chem=baseline_chem,
             baseline_aux=self.substrate.felt,  # aux relaxes toward the felt-sense
         )
+        self._discomfort = disc * 0.6                          # fades without fresh force (live feed overwrites)
 
         # 4b. Layer 2 — idle energy recovery (depletion happens push-based
         # at LLMGateway.chat). Capped к 1.0 («fully rested»).
