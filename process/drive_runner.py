@@ -240,7 +240,8 @@ class DriveRun(_RunBase):
                         nav=self.world.nav_hint(),        # знаки/навигатор — дорога за пределами взгляда
                         depth_law=self.world.depth_law(),  # sensor contract (nearness law + design pace)
                         crashed=crashed, crash_speed=crash_speed,
-                        crash_kinds=crash_kinds, skip_recall=True, dt=step_dt, thin=not thick)
+                        crash_kinds=crash_kinds, g_lat=self.world.g_lat, g_lon=self.world.g_lon,
+                        skip_recall=True, dt=step_dt, thin=not thick)
                     m = trace.get("motor") or {}
                     steer = float(m.get("steer", 0.0))
                     throttle = float(m.get("throttle", 0.0))

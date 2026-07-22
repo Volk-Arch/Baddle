@@ -1063,6 +1063,7 @@ class SensorsMixin:
 
     def feed_video_frame(self, frame, focus=None, frame_right=None, depth=None, semantic=None,
                          nav=0.0, depth_law=None, crashed=False, crash_speed=0.0, crash_kinds=0,
+                         g_lat=0.0, g_lon=0.0,
                          skip_recall=False, dt=0.18, thin=False, parvo=False) -> dict:
         """Streaming vision — one frame of a continuous video (webcam / clip) through the STATEFUL
         VideoStream: segment the moving object by temporal-activity (egomotion-compensated), track it
@@ -1204,6 +1205,7 @@ class SensorsMixin:
                 pass
         if not parvo:                        # crash channel (pain + episodes + edge state) is thin-owned
             self._prev_crash_kinds = int(crash_kinds) if crashed else 0
+            self._feel_load(g_lat, g_lon)    # vestibular: the body's own felt load (G the eye can't see)
         if focus is not None:                # a click = a SACCADE: hold the gaze there ~8 frames, then the
             try:                             # saliency map resumes choosing the most interesting point
                 vs._focus_point = (float(focus[0]), float(focus[1])) if focus else None
@@ -2901,4 +2903,54 @@ class SensorsMixin:
             "delta_f": round(float(f1 - f0), 4),
             "valence": round(float(valence), 4),
         }
+
+    # Vestibular load bars — MAD-units over the body's OWN recent ride (the offroad-surface
+    # shape: med + k·MAD of a rolling window). K1 = a sustained load begins to feel uncomfortable,
+    # K2 = a sharp jolt startles. First pass; calibrated to the sandbox's own G distribution by
+    # scripts/vestibular_probe.py.
+    _G_WINDOW = 200          # samples of recent ride the baseline is read from
+    _G_WARMUP = 60           # need a window before any bar has meaning
+    _G_DISCOMFORT_K = 2.0    # MADs over own median where discomfort begins
+    _G_STARTLE_K = 6.0       # MADs over own median that reads as a jolt (NE startle)
+    _G_SCALE = 0.15          # excess-MAD → valence / startle magnitude
+
+    def _feel_load(self, g_lat: float, g_lon: float) -> None:
+        """VESTIBULAR felt-sense (Igor 2026-07-21) — the body feels the specific force the eye
+        can't: a corner's sideways throw (lateral = centripetal yaw_rate·speed) + a hard brake's
+        shove (longitudinal Δspeed/dt). How much G is «a lot» can't be judged absolutely — an
+        EXCESS is only excess against this body's OWN recent ride, so it is read in MAD-units off a
+        rolling window (the same substrate-relative shape the offroad surface uses). Two bars off
+        that one distribution: a sustained excess is DISCOMFORT (negative valence into the SAME
+        felt channel «движение бодрит» lifts and the crash appraisal writes — it habituates as the
+        window absorbs a steady load); a sharp spike STARTLES through the SAME arousal path
+        looming/crash use (NE aperture + ACh-thaw). Not driving → g≈0 → within baseline → no
+        evidence, the valence axis just decays. No new felt machinery — a new SENSE feeding the
+        existing one (the litmus: a missing sensor, not a new organ)."""
+        import numpy as _np
+        g = float(_np.hypot(float(g_lat), float(g_lon)))
+        hist = getattr(self, "_g_hist", None)
+        if hist is None:
+            from collections import deque
+            hist = self._g_hist = deque(maxlen=self._G_WINDOW)
+        hist.append(g)
+        if len(hist) < self._G_WARMUP:
+            return                                            # no baseline yet — can't judge excess
+        arr = _np.asarray(hist, dtype=float)
+        med = float(_np.median(arr))
+        mad = float(_np.median(_np.abs(arr - med))) + 1e-6
+        excess = (g - med) / mad                              # in the body's own MAD units
+        if excess <= self._G_DISCOMFORT_K:
+            return                                            # within the usual ride — comfortable
+        # STARTLE first (a jolt over the second bar): the same appraisal looming/crash use. It
+        # REWRITES pending valence from ΔF, so the bodily discomfort is laid on top of it, below.
+        if excess > self._G_STARTLE_K:
+            try:
+                self._appraise_and_apply(min(1.0, (excess - self._G_STARTLE_K) * self._G_SCALE))
+            except Exception:
+                pass
+        # DISCOMFORT — a sustained load over the body's baseline lowers valence, capped so one hard
+        # corner doesn't peg the mood, accumulated into the same pending-valence evidence.
+        disc = min(1.0, (excess - self._G_DISCOMFORT_K) * self._G_SCALE)
+        self.loop._pending_felt_valence = float(
+            getattr(self.loop, "_pending_felt_valence", 0.0) or 0.0) - disc
 
