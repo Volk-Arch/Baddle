@@ -97,11 +97,13 @@ def main():
     A = np.vstack([pc, np.ones_like(pc)]).T
     k, b = np.linalg.lstsq(A, gyu - gyu[0], rcond=None)[0]        # turn->yaw gain
     head = gyu[0] + k * pc + b
+    head_corr = float(np.corrcoef(head, gyu)[0, 1])                  # heading quality on its own
     own = np.zeros((len(s), 3))
     own[:, 0] = gxs[0] + np.cumsum(v * dts * np.cos(head))
     own[:, 1] = gys[0] + np.cumsum(v * dts * np.sin(head))
     own[:, 2] = head
-    print(f"body gains: speed x{s_v:.2f} (commanded/actual) · {src}->yaw k={k:.3f}")
+    print(f"body gains: speed x{s_v:.2f} (commanded/actual) · {src}->yaw k={k:.3f} · "
+          f"heading corr {head_corr:.3f} (the {src} heading itself — drift below is the SPEED residual, not heading)")
 
     lay = layouts(frames)
     hp = np.zeros((len(held), 3))          # GT per held snapshot (scoring only)
@@ -183,8 +185,9 @@ def main():
         a.plot(gxs, gys, "-", color="#1565c0", lw=1.4, alpha=0.6, label="GT")
         a.plot(poses[:, 0], poses[:, 1], "-", color="#c0392b", lw=1.2, alpha=0.85, label="estimate")
         a.set_aspect("equal"); a.set_title(ttl, fontsize=11); a.legend(loc="upper right")
-    fig.suptitle(f"FULL CLOSURE: steer heading + {len(loops)} layout closures ({100*tp/max(1,len(loops)):.0f}% true) + "
-                 f"pose-graph → drift {100*d_own[-1]/gt_path:.0f}% → {100*d_cor[-1]/gt_path:.0f}% of {gt_path:.0f} m", fontsize=12)
+    fig.suptitle(f"FULL CLOSURE: {src} heading (corr {head_corr:.2f}) + {len(loops)} layout closures "
+                 f"({100*tp/max(1,len(loops)):.0f}% true) + pose-graph → drift {100*d_own[-1]/gt_path:.0f}% → "
+                 f"{100*d_cor[-1]/gt_path:.0f}% of {gt_path:.0f} m (residual = speed)", fontsize=12)
     out = os.path.join(DATA, "held_map_fullclose.png")
     fig.savefig(out, dpi=110, bbox_inches="tight")
     print(f"→ {os.path.relpath(out, _ROOT)}")

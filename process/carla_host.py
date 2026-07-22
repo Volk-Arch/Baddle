@@ -124,6 +124,17 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 ego.set_transform(tf)
         except Exception:
             pass
+        # AUTOPILOT — env-gated: the CARLA Traffic Manager drives (reliable road-following that CLOSES
+        # loops through the block) while the substrate still SEES every frame (held field) and the IMU
+        # logs the real turns. For CAPTURING a loop-closing drive when the newborn policy won't gas —
+        # a data-capture aid, never the product path (the substrate drives itself in the real run).
+        _autopilot = bool(os.environ.get("BADDLE_AUTOPILOT"))
+        if _autopilot:
+            try:
+                ego.set_autopilot(True)
+                print("[carla_host] AUTOPILOT on — TM drives, substrate observes + IMU logs", flush=True)
+            except Exception as _e:
+                print(f"[carla_host] autopilot failed: {_e}", flush=True)
         S = max(1, int(cfg.get("render_scale", 2)))
         W, H = int(cfg["w"]) * S, int(cfg["h"]) * S
         spectator = world.get_spectator()          # the UE4 window follows the ego — «в открытом
@@ -344,7 +355,9 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 reverse_until = now_s + 0.9
                 stuck_since = None
             rev_active = bool(reverse or now_s < reverse_until)
-            if rev_active:                                  # the substrate's decision, or the spinal net
+            if _autopilot:
+                pass                                        # TM drives — skip substrate control (it still sees + IMU logs)
+            elif rev_active:                                # the substrate's decision, or the spinal net
                 ego.apply_control(carla.VehicleControl(
                     throttle=0.55, reverse=True,            # Chaos launches lazier than PhysX (0.4 took
                     #                                         3.3s to 2 m/s — the runner's stall budget
