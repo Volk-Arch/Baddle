@@ -2872,6 +2872,16 @@ class SensorsMixin:
         # Valence feeds the slow felt-sense as evidence (not a direct aux bump);
         # aux follows the felt-sense via baseline_aux. main_loop.tick consumes it.
         self.loop._pending_felt_valence = float(valence)
+        # PLASTICITY-GATE (Igor 2026-07-22, три-фактор: след = неудобство × пластичность). A TONIC
+        # discomfort load, on its own, leaves no scar — it lifts when the force lifts (chunk 1). But a
+        # load bound to a SURPRISING outcome (a hard corner that ended in a crash, not one merely
+        # driven through) leaves a STAMP: the surprise IS the plasticity modulator, so the felt-
+        # evidence deepens by surprise × load. An equally hard corner with no surprise (s≈0) writes
+        # nothing extra — that difference is «всплеск, который ПРИВЁЛ к чему-то». One gate for every
+        # grain (vestibular, pressure, …), not per-grain; the tonic vector already carries the load.
+        _disc = getattr(self.loop, "_disc_sources", None)
+        if _disc and s > 1e-3:
+            self.loop._pending_felt_valence = float(self.loop._pending_felt_valence or 0.0) - s * max(_disc.values())
         # ACh-thaw — the phasic-ACh injection (the chem[3] bump just applied) also
         # lifts the felt-sense decay for one tick, so a surprising input re-opens
         # the slow feeling (mood timescale state-dependent: idle sticky, surprised
