@@ -170,10 +170,16 @@ def host_main(shm_name: str, cfg: dict) -> None:
         # ENTRY event and the sustained «не моя поверхность». Subsumes the map-waypoint
         # offroad oracle AND the lane-invasion Curb clause: the body feels it, the map needn't
         # whisper it.
-        imu_latest = {"az": 9.81}
+        imu_latest = {"az": 9.81, "ay": 0.0, "gz": 0.0}
         imu = world.spawn_actor(bp.find("sensor.other.imu"), carla.Transform(), attach_to=ego)
         actors.append(imu)
-        imu.listen(lambda m: imu_latest.update(az=float(m.accelerometer.z)))
+        # az = surface rumble (offroad feel, below). ay = LATERAL specific force (otoliths) → the
+        # vestibular heading on curves: yaw-rate = G_lat / v (centripetal) — the turn sense vision
+        # lacks (steer catches the wheel, not the road's curvature). gz = gyroscope yaw-rate direct
+        # (semicircular canals), logged alongside as a cross-check. Taken from the IMU DIRECTLY —
+        # otoliths sense acceleration, not (speed−prev)/dt (which would be circular).
+        imu.listen(lambda m: imu_latest.update(
+            az=float(m.accelerometer.z), ay=float(m.accelerometer.y), gz=float(m.gyroscope.z)))
         from collections import deque
         jolt_hist: "deque" = deque(maxlen=200)   # ~10s of MOVING samples — the surface's own baseline
         last_jolt_t = -9.0
@@ -484,8 +490,12 @@ def host_main(shm_name: str, cfg: dict) -> None:
             if _pose_log is not None:
                 try:
                     _tp = ego.get_transform()
+                    # x,y,yaw = GT (oracle — scoring only). ay,gz = the body's OWN vestibular sense
+                    # (lateral G + gyro yaw-rate), logged here for sync; the map reads THEM as the
+                    # heading sensor, never the GT pose.
                     _pose_log.write(f"{ctr},{sim_time:.3f},{_tp.location.x:.3f},"
-                                    f"{_tp.location.y:.3f},{_tp.rotation.yaw:.3f}\n")
+                                    f"{_tp.location.y:.3f},{_tp.rotation.yaw:.3f},"
+                                    f"{imu_latest['ay']:.4f},{imu_latest['gz']:.4f}\n")
                 except Exception:
                     pass
             speed_u = math.sqrt(v.x ** 2 + v.y ** 2) * U_PER_M

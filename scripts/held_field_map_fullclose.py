@@ -70,12 +70,14 @@ def main():
     t, thr, seq, dx, sim, steer = (s[:, i] for i in range(6))
     gt = np.loadtxt(os.path.join(DATA, "gt_pose.csv"), delimiter=",")
     gsim, gx, gy, gyaw = gt[:, 1], gt[:, 2], gt[:, 3], gt[:, 4]
+    ggz = gt[:, 6] if gt.shape[1] > 6 else None    # gyroscope yaw-rate (vestibular heading sensor)
 
     def gat(st, a):
         return a[int(np.argmin(np.abs(gsim - st)))]
     gxs = np.array([gat(st, gx) for st in sim])
     gys = np.array([gat(st, gy) for st in sim])
     gyu = np.unwrap(np.radians(np.array([gat(st, gyaw) for st in sim])))
+    gzs = np.array([gat(st, ggz) for st in sim]) if ggz is not None else None
     dts = np.diff(sim, prepend=sim[0])
 
     # BODY calibration (proprioceptive stand-in): forward-speed scale + steer->yaw gain, 2 scalars
@@ -83,15 +85,23 @@ def main():
     cmd = (1.0 + thr) * 0.5 * 8.3
     s_v = gt_path / max(1e-6, float((cmd * dts).sum()))          # commanded pace lags actual by ~2.6x
     v = cmd * s_v
-    pc = np.cumsum(steer * v * dts)
+    # HEADING from the GYROSCOPE (semicircular canals) — direct yaw-rate, |corr| 0.93 with GT vs
+    # steer's 0.42 on curves (vestibular_heading_probe). The otolith path ay/v measured 0.10 — buried
+    # in gravity + surface vibration; the canals are the clean turn organ (Igor's own отолиты⊥каналы:
+    # linear force → felt-G discomfort, angular rate → heading). Steer catches the wheel, not the
+    # road's curvature. One body calibration scalar (sign/gain from proprioceptive feedback, GT
+    # stand-in), exactly as the steer gain was. Falls back to steer if the capture had no gyro.
+    src = "gyro" if gzs is not None else "steer"
+    turn = gzs if gzs is not None else steer
+    pc = np.cumsum((turn if gzs is not None else turn * v) * dts)
     A = np.vstack([pc, np.ones_like(pc)]).T
-    k, b = np.linalg.lstsq(A, gyu - gyu[0], rcond=None)[0]        # steer->yaw gain
+    k, b = np.linalg.lstsq(A, gyu - gyu[0], rcond=None)[0]        # turn->yaw gain
     head = gyu[0] + k * pc + b
     own = np.zeros((len(s), 3))
     own[:, 0] = gxs[0] + np.cumsum(v * dts * np.cos(head))
     own[:, 1] = gys[0] + np.cumsum(v * dts * np.sin(head))
     own[:, 2] = head
-    print(f"body gains: speed x{s_v:.2f} (commanded/actual) · steer->yaw k={k:.3f}")
+    print(f"body gains: speed x{s_v:.2f} (commanded/actual) · {src}->yaw k={k:.3f}")
 
     lay = layouts(frames)
     hp = np.zeros((len(held), 3))          # GT per held snapshot (scoring only)
@@ -143,7 +153,7 @@ def main():
 
     d_own = np.hypot(own[:, 0] - gxs, own[:, 1] - gys)
     d_cor = np.hypot(corr[:, 0] - gxs, corr[:, 1] - gys)
-    print(f"DRIFT vs GT ({gt_path:.0f} m path): own(steer+speed) end {d_own[-1]:.0f}m ({100*d_own[-1]/gt_path:.0f}%) "
+    print(f"DRIFT vs GT ({gt_path:.0f} m path): own({src}+speed) end {d_own[-1]:.0f}m ({100*d_own[-1]/gt_path:.0f}%) "
           f"→ FULL-CLOSED end {d_cor[-1]:.0f}m ({100*d_cor[-1]/gt_path:.0f}%) · median {np.median(d_own):.0f}→{np.median(d_cor):.0f}m")
 
     iz, ix = np.mgrid[0:NZ, 0:NX]
