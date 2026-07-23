@@ -722,7 +722,16 @@ class SensorsMixin:
         as text), and no body perceives its breathing as a number (Igor 2026-07-23)."""
         srcs = getattr(self.loop, "_disc_sources", None) or {}
         hot = sorted(((float(v), k) for k, v in srcs.items() if float(v) > 0.0), reverse=True)
-        return [self._BODY_WORDS.get(k, k) for _v, k in hot]
+        if hot:
+            return [self._BODY_WORDS.get(k, k) for _v, k in hot]
+        # ⊙ QUIET IS AN ANSWER, and saying so is not the same as saying nothing. Measured: with the
+        # block absent at rest, «что ты сейчас чувствуешь» drew invented sensation — «как будто в
+        # носу лежит пыль», and there is no nose. Silence and «nothing to report» are different
+        # messages to a language organ: the first is a hole it fills, the second is content.
+        # ⚠ Only once the body has actually been felt. A substrate whose grains have no rest-scale
+        # yet has no bodily sense at all, and «ровно» would be a claim it cannot make.
+        return (["в теле ровно, нагрузки нет"]
+                if (getattr(self, "_disc_scales", None) or {}) else [])
 
     def where_was_i(self, ts: float) -> dict:
         """«Я был там, когда случилось X» — the place the substrate stood at a given MOMENT.
