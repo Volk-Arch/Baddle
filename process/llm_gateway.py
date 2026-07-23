@@ -515,7 +515,19 @@ def _wave_resonance_lines(
                     suffix = f"  ⟨тогда: {ns}, {mood}⟩"
                 except Exception:
                     pass
-        lines.append(f"  • {prefix}{text_str[:140]}{suffix}")
+        # …AND WHERE IT HAPPENED. «Я был там, когда случилось X» needed no new binding: the
+        # episode and the memory are both moments, and the moment is addressable (`where_was_i`
+        # — timewave phase proximity, not a join on numbers). Silent unless the map was actually
+        # looking then, so a recalled line never acquires a place it cannot have had.
+        where = ""
+        try:
+            _w = runtime.where_was_i(float(snap.ts)) if runtime is not None else {}
+            if _w:
+                where = (f" — было это в месте: {_w['name']}" if _w.get("name")
+                         else " — было это в знакомом мне месте")
+        except Exception:
+            where = ""
+        lines.append(f"  • {prefix}{text_str[:140]}{where}{suffix}")
         chosen_refs.append(snap)
         if len(lines) >= top_k:
             break

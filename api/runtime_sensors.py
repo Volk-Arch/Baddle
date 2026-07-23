@@ -675,6 +675,64 @@ class SensorsMixin:
             pass
         return out
 
+    def where_was_i(self, ts: float) -> dict:
+        """«Я был там, когда случилось X» — the place the substrate stood at a given MOMENT.
+
+        The naive form of this is a join on `ts`, and it is wrong for a reason worth keeping:
+        the substrate does not know time as a number, it RUNS it. `TimeWaves.phases_at()` is a
+        pure function of the moment — «time itself is the address», nothing has to be stored —
+        so «когда» is answered by phase proximity in the organ that owns it, exactly like every
+        other recall here. (Igor 2026-07-23: «join по TS там разве не кодируется волнами
+        времени?» — it is.)
+
+        ⊙ And it costs nothing to stay in the organ. Measured (`place_when_probe`): over a
+        157-second drive the timewave address lands on the right moment 100%, matching the raw-ts
+        ceiling exactly, against 0% for a random episode. The circadian and infradian channels are
+        FLAT at this scale (0.011 and 0.002 rad swept over the whole drive — the window principle),
+        but the phase is computed, not perceived, so the ultradian sliver is a perfect index: a
+        monotone function of the moment is an exact ordering however small the arc.
+        ⊙⊙ Past roughly half the shortest period the address ALIASES — a moment at the same hour
+        on another day matches. That is not a defect either: «когда» becoming «в такое же время»
+        once the exact moment is out of reach is what remembering time is like.
+
+        ⊗ The felt state signature is NOT the carrier, though it is the intuitive candidate
+        («когда мне было так — всплывает»): same probe, 17% against the timewaves' 100%. It
+        agrees with what closed the felt third — state follows the DRIVING, not the moment.
+
+        Returns {} when the map cannot answer honestly: no episodes, or the moment falls outside
+        the stretch they cover (asking about a time the substrate was not looking is not a
+        question the map may guess at)."""
+        import numpy as _np
+        from core.timewaves import TimeWaves
+        from core.phase_memory import phase_proximity
+        shape = getattr(self, "_episode_shape", None)
+        if shape is None:
+            return {}
+        eps = [(float(s.ts), (s.context or {}).get("view"))
+               for s in self.substrate.phase_memory._shape_group(shape)
+               if (s.context or {}).get("source") == "episode" and (s.context or {}).get("view")]
+        if len(eps) < 2:
+            return {}
+        eps.sort()
+        stamps = _np.array([t for t, _ in eps])
+        # ⊙⊙ TWO QUESTIONS, AND ONLY ONE OF THEM IS PHASE. «Which place» is phase — that is the
+        # organ's own address. «Was the map even running then» must NOT be, precisely BECAUSE
+        # the address aliases: a moment from another day carries almost the same phase and would
+        # otherwise walk off with a place it never saw. So coverage is judged on the plain stretch
+        # the episodes span, and the aliasing stays safe instead of becoming a lie.
+        lo, hi = float(stamps[0]), float(stamps[-1])
+        margin = (float(_np.median(_np.diff(stamps))) if len(stamps) > 2 else (hi - lo)) * 4.0
+        if not (lo - margin <= float(ts) <= hi + margin):
+            return {}
+        q = TimeWaves.phases_at(float(ts))
+        k = int(_np.argmax([phase_proximity(q, TimeWaves.phases_at(t)) for t in stamps]))
+        view = eps[k][1]
+        out: dict = {"view": view, "ts": stamps[k]}
+        nm = self._place_name(view)
+        if nm:
+            out["name"] = nm
+        return out
+
     def _relay_attend(self, modality: str, surprise: float) -> None:
         """Repetition suppression (relay attention, chunk 3) — attention as precision on prediction error
         (Feldman-Friston). A modality carrying only ROUTINE (surprise small against its OWN loudest scale)
