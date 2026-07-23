@@ -354,11 +354,13 @@ def _provenance_tag(ctx: dict) -> str:
     слова…"»), and untagged scout thoughts resonated later as «мы это
     обсуждали» (Igor 2026-06-11) — an internal thought is NOT a conversation."""
     src = str(ctx.get("source", ""))
-    return ("прочитал" if src.startswith(("book", "self:"))
-            else "тебе говорили" if src == "user_message"
-            else "от языка" if src == "language_voiced"
-            else "сам говорил" if src in ("baddle_response", "wave_response")
-            else "сам додумался" if src in ("scout_seed", "pump_thought")
+    return ("я про это читал, но сам не переживал" if src.startswith(("book", "self:"))
+            else "мне это говорил собеседник" if src == "user_message"
+            else "это озвучил мой язык — знание могло прийти через него, как от учителя"
+            if src == "language_voiced"
+            else "это моя собственная прошлая фраза" if src in ("baddle_response", "wave_response")
+            else "я сам до этого додумался, вслух этого не было"
+            if src in ("scout_seed", "pump_thought")
             else "")
 
 
@@ -382,117 +384,26 @@ _OPEN_LOOP_STATUSES = frozenset({
 
 def _node_provenance(node) -> str:
     """Provenance for a GRAPH node surfaced in the RAG block — same vocabulary
-    as `_provenance_tag` (the legend covers both): a bare «- …» line under
+    as `_provenance_tag` (both speak in the first person): a bare «- …» line under
     «Связанное из твоей памяти» read as conversation history, so book content
     and the substrate's own thoughts got cited as «мы обсуждали»."""
     t = str(getattr(node, "type", "") or "")
     src = str((getattr(node, "extras", None) or {}).get("source", "") or "")
     if t in _OWN_THOUGHT_NODE_TYPES:
-        return "сам додумался"
+        return "я сам до этого додумался, вслух этого не было"
     if t in ("goal", "task"):
         # A goal/task surfaces in RAG now that it carries an embedding — it's
         # YOUR intention/work, not the interlocutor's words. Open loops read as
         # «незакрытое» (Zeigarnik — still pulling), terminal ones as a past deed.
         status = str((getattr(node, "extras", None) or {}).get("status", "") or "")
-        return "незакрытое" if status in _OPEN_LOOP_STATUSES else "твоё дело"
+        return ("это моё незакрытое дело, оно ещё тянет" if status in _OPEN_LOOP_STATUSES
+                else "это моё дело, уже прошедшее")
     if t.startswith("book") or t == "self_physics" or src.startswith(("book", "self:")):
-        return "прочитал"
+        return "я про это читал, но сам не переживал"
     if t == "user_message":
-        return "тебе говорили"
+        return "мне это говорил собеседник"
     return ""
 
-
-# Marker legend — a clause appears ONLY when its marker actually surfaced in
-# one of the prompt blocks (the prompt follows WHAT surfaced, no fixed recital
-# — prompt-hygiene). Lives in the global service note so wave/state/RAG lines
-# share one explanation. Clause wording is load-bearing anti-confab (measured
-# on qwen) — don't soften. Marker keys are the literal RU tags
-# `_provenance_tag`/`_node_provenance`/the felt stamps emit (same in EN
-# prompts — the tags themselves stay RU).
-_MARKER_LEGEND_RU: tuple[tuple[tuple[str, ...], str], ...] = (
-    (("прочитал",),
-     "«прочитал» = ты это ЧИТАЛ (знаешь, но НЕ переживал — не выдавай за свой опыт)"),
-    (("тебе говорили",), "«тебе говорили» = сказал собеседник"),
-    (("сам говорил",),
-     "«сам говорил» = ТВОЯ ЖЕ прошлая реплика (не слова собеседника — не приписывай ему)"),
-    (("от языка",),
-     "«от языка» = это ОЗВУЧИЛ твой язык (орган речи); знание могло прийти ЧЕРЕЗ него, как от учителя — "
-     "НЕ выдавай за лично прожитое, отделяй своё от подсказанного"),
-    (("сам додумался",),
-     "«сам додумался» = твоя ВНУТРЕННЯЯ мысль (сам набрёл в раздумьях) — это НЕ "
-     "разговор: вы этого НЕ обсуждали, собеседник её не видел"),
-    (("незакрытое",),
-     "«незакрытое» = твоё НЕЗАВЕРШЁННОЕ дело (цель/задача — ты к ней ещё "
-     "вернёшься) — НЕ разговор: собеседник её тебе репликой не ставил"),
-    (("твоё дело",),
-     "«твоё дело» = твоя цель/задача (намерение или работа) — не слова собеседника"),
-    (("задело", "тепло"), "«задело/тепло» = тебя тронуло"),
-    (("по ощущению давно", "будто недавно"),
-     "«по ощущению давно / будто недавно» = felt-дистанция по плотности событий, "
-     "не по часам (пусть окрасит, как ты ссылаешься на время)"),
-    (("размышляю",),
-     "«размышляю · …» = ты ЗАМЕТИЛ форму своего мышления (по кругу = крутишься "
-     "на одном месте; расфокус = мысль рассеяна) — это твоё САМО-наблюдение, не "
-     "тема разговора; пусть окрасит ответ, не проговаривай вслух"),
-    (("оглядываясь",),
-     "«оглядываясь · …» = ты ЧУВСТВУЕШЬ, насколько изменился с того времени, о "
-     "котором вспоминаешь (ощущение себя во времени, не факт) — пусть окрасит, не "
-     "проговаривай"),
-    (("собеседник",),
-     "«собеседник · …» = рядом НЕ твой человек, вы не знакомы — другой тон (вежливая "
-     "дистанция, без родного тепла); это пометка о собеседнике, не проговаривай"),
-    # THE SENSES ARE BACKGROUND, NOT A TOPIC. Perception blocks ride on EVERY turn while an eye
-    # runs, so without this the reply recites what it sees no matter what was asked («ты дома, за
-    # поворотом заправка» to a question about something else entirely). The other markers here
-    # already carry this shape — «пусть окрасит, не проговаривай» — and this is the same rule for
-    # the senses: the substrate decides what it perceives, the language organ decides whether the
-    # moment calls for saying it.
-    (("вижу сейчас", "где я", "объём"),
-     "«вижу сейчас / где я / объём» = то, что твои органы чувств держат ПРЯМО СЕЙЧАС. Это ФОН, из "
-     "которого ты живёшь, а НЕ тема разговора: говори из него, когда спрашивают про то, где ты и "
-     "что вокруг, или когда увиденное правда к делу — иначе не пересказывай его вовсе. И это ВСЁ, "
-     "что ты сейчас воспринимаешь: не добавляй к нему ощущений, которых в нём нет (ветра, звуков, "
-     "запахов, погоды) — чего в пометке нет, того ты не чувствуешь"),
-)
-_MARKER_LEGEND_EN: tuple[tuple[tuple[str, ...], str], ...] = (
-    (("прочитал",),
-     "«прочитал» = you READ it (known, NOT lived — don't pass off as your experience)"),
-    (("тебе говорили",), "«тебе говорили» = someone told you"),
-    (("сам говорил",),
-     "«сам говорил» = YOUR OWN past reply (not the interlocutor's words — "
-     "don't attribute it to them)"),
-    (("от языка",),
-     "«от языка» = your language organ VOICED this; the knowledge may have come THROUGH it, like from a "
-     "teacher — don't pass it off as personally lived, separate your own from what was prompted"),
-    (("сам додумался",),
-     "«сам додумался» = your OWN internal thought (you arrived at it yourself) — "
-     "NOT a conversation: it was never discussed, the interlocutor hasn't seen it"),
-    (("незакрытое",),
-     "«незакрытое» = your UNFINISHED business (a goal/task you'll return to) — "
-     "NOT a conversation: the interlocutor didn't say it to you"),
-    (("твоё дело",),
-     "«твоё дело» = your own goal/task (an intention or work) — not the interlocutor's words"),
-    (("задело", "тепло"), "«задело/тепло» = it moved you"),
-    (("по ощущению давно", "будто недавно"),
-     "«по ощущению давно / будто недавно» = felt distance by event-density, "
-     "not the clock (let it colour how you refer to the time)"),
-    (("thinking",),
-     "«thinking · …» = you NOTICED the form of your own thinking (looping = "
-     "circling one spot; scattered = unfocused) — your SELF-observation, not the "
-     "topic; let it colour the reply, don't say it aloud"),
-    (("looking back",),
-     "«looking back · …» = you FEEL how much you've changed since the time you're "
-     "recalling (a sense of self over time, not a fact) — let it colour, don't say it"),
-    (("interlocutor",),
-     "«interlocutor · …» = the person here is NOT yours, you're not acquainted — a "
-     "different tone (polite distance, not familiar warmth); a note, don't say it"),
-    (("seeing now", "where I am", "volume"),
-     "«seeing now / where I am / volume» = what your senses hold RIGHT NOW. It is BACKGROUND you "
-     "live from, NOT the topic: speak from it when asked where you are or what is around, or when "
-     "what you see genuinely bears on the answer — otherwise do not recount it at all. And it is "
-     "ALL you currently perceive: do not add senses it does not carry (wind, sounds, smells, "
-     "weather) — what the note does not hold, you do not feel"),
-)
 
 # VOID honesty — the block that fires when NOTHING surfaced. Without it the LLM gets a near-bare
 # prompt and confabulates, then misattributes the invention to its own corpus («в текстах „aldran"
@@ -500,20 +411,20 @@ _MARKER_LEGEND_EN: tuple[tuple[tuple[str, ...], str], ...] = (
 # is HARD on purpose: the soft version («можешь порассуждать») was a loophole qwen used to invent
 # lore anyway. (Igor 2026-06-18: «не надо придумывать LLM ничего».)
 _VOID_NOTE_RU = (
-    "[По этому в твоей памяти и опыте ПУСТО — ни одного фрагмента не всплыло. Если это "
-    "общеизвестный факт (вроде столицы страны) — ответь коротко. Но если спрашивают про "
-    "КОНКРЕТНЫЙ мир, людей, вещи или события, которых ты НЕ помнишь и не читал — НЕ "
-    "описывай их и НЕ придумывай ни одной детали; честно скажи, что об этом у тебя "
-    "ничего нет и ты с этим не сталкивался. Любая выдуманная подробность здесь — ошибка, "
-    "даже красивая. И НИКОГДА не приписывай выдумку своим воспоминаниям или прочитанному.]"
+    "По этому у меня в памяти и в опыте ПУСТО — не всплыло ни одного фрагмента. Если "
+    "спросили общеизвестное (вроде столицы страны) — отвечу коротко. Но если спрашивают "
+    "про КОНКРЕТНЫЙ мир, людей, вещи или события, которых я не помню и не читал — я их "
+    "не описываю и не придумываю ни единой детали: честно скажу, что об этом у меня "
+    "ничего нет и я с этим не сталкивался. Любая выдуманная подробность здесь — ошибка, "
+    "даже красивая. И я НИКОГДА не приписываю выдумку своим воспоминаниям или прочитанному."
 )
 _VOID_NOTE_EN = (
-    "[On this your memory and experience are EMPTY — nothing surfaced. If it is common "
-    "knowledge (like a country's capital), answer briefly. But if asked about a SPECIFIC "
-    "world, people, things or events you do NOT remember or read — do NOT describe them "
-    "and do NOT invent a single detail; say honestly you have nothing on this and haven't "
-    "encountered it. Any invented detail here is an error, however pretty. And NEVER "
-    "attribute invention to your memories or readings.]"
+    "On this my memory and experience are EMPTY — nothing surfaced at all. If it is "
+    "common knowledge (like a country's capital) I answer briefly. But if asked about a "
+    "SPECIFIC world, people, things or events I do not remember and have not read — I do "
+    "not describe them and do not invent a single detail: I say honestly that I have "
+    "nothing on this and have not encountered it. Any invented detail here is an error, "
+    "however pretty. And I NEVER attribute an invention to my memories or reading."
 )
 
 
@@ -565,7 +476,7 @@ def _wave_resonance_lines(
         _v = ctx.get("valence")
         felt = ""
         if isinstance(_v, (int, float)) and abs(float(_v)) > 0.15:
-            felt = "задело" if float(_v) < 0 else "тепло"
+            felt = "меня это задело" if float(_v) < 0 else "мне от этого было тепло"
         # Felt temporal distance — by episodic density, not the clock: the marks
         # accumulated SINCE this memory ARE its felt age. Few since → «будто
         # недавно» (compressed, even if objectively old); many → «по ощущению
@@ -580,12 +491,17 @@ def _wave_resonance_lines(
             if _base and _obj > _FELT_RECENT_WINDOW_TS:
                 _r = (substrate.phase_memory.marks_between(float(snap.ts), _now)
                       / _base) / _obj
-                felt_when = ("по ощущению давно" if _r >= 1.5
-                             else "будто недавно" if _r <= 0.5 else "")
+                felt_when = ("по ощущению это было давно" if _r >= 1.5
+                             else "мне кажется, это было недавно" if _r <= 0.5 else "")
         except Exception:
             felt_when = ""
-        tag = " · ".join(x for x in (prov, felt, felt_when) if x)
-        prefix = f"[{tag}] " if tag else ""
+        # FIRST PERSON, NOT A BRACKET. The bracketed tag taught the model to EMIT brackets: the
+        # standing regression opened every single reply with «[прочитал · будто недавно] …», and a
+        # bare-state probe had it INVENT a perception block that was never in the prompt. Measured
+        # three ways (brevity · invention · provenance), prose in the substrate's own voice wins on
+        # all three, and temperature moves none of them — the FORMAT was the cause, not the optics.
+        tag = ", ".join(x for x in (prov, felt, felt_when) if x)
+        prefix = f"{tag} — " if tag else ""
         suffix = ""
         if surface_felt:
             # Episodic stamp — «when I felt this» (V1 binding).
@@ -882,13 +798,13 @@ class LLMGateway:
                     user_message, runtime, substrate, text_encoder, top_k=3,
                 )
                 if wave_lines:
-                    # PROVENANCE framing — the bracket on each line says HOW it's
-                    # known. This is what closes the «помнишь, я…?» confabulation
-                    # (book content stays «из прочитанного», never «я это пережил»).
-                    # The marker legend lives in the GLOBAL service note (assembly)
-                    # — wave/state/RAG lines share one dynamic explanation. The
-                    # anti-confab tail here is unconditional and stays worded HARD
-                    # (the soft version measurably let qwen agree «да, помню»).
+                    # PROVENANCE framing — each line says IN THE SUBSTRATE'S OWN
+                    # WORDS how it is known. This is what closes the «помнишь, я…?»
+                    # confabulation (book content stays «я про это читал», never «я
+                    # это пережил»). No legend explains it any more: the phrasing IS
+                    # the explanation. The anti-confab tail here is unconditional and
+                    # stays worded HARD (the soft version measurably let qwen agree
+                    # «да, помню»).
                     # FAITHFULNESS lever (EXPERIMENT, Igor 2026-06-18) — `runtime._ground_firm`.
                     # The IN-domain drift: recall IS present and relevant, yet the LLM embellishes /
                     # contradicts it («сонная вода» = warm current that kills the light-weed → reinvented
@@ -898,22 +814,21 @@ class LLMGateway:
                     # (not a dry quoter). Default off = the soft baseline.
                     _firm = bool(getattr(runtime, "_ground_firm", False))
                     if lang == "ru":
-                        _lean = ("Держись ФАКТОВ из этого — не противоречь им и не дописывай деталей, "
-                                 "которых тут нет (но своим живым голосом, не цитируй дословно). "
-                                 if _firm else "Опирайся, ЕСЛИ по делу. ")
+                        _lean = ("Держусь фактов из этого и не дописываю того, чего тут нет. "
+                                 if _firm else "")
                         header = (
-                            "[Всплыло у тебя на этот вопрос. " + _lean +
-                            "Если среди пометок НЕТ того, о чём спрашивают (особенно на «помнишь, как "
-                            "мы…?») — прямо скажи, что такого НЕ припоминаешь; НЕ поддакивай «да, помню» "
-                            "из вежливости]")
+                            "Мне на это вспомнилось вот что. " + _lean +
+                            "Если того, о чём спрашивают, среди этого НЕТ (особенно на «помнишь, как "
+                            "мы…?») — я так прямо и скажу, что не припоминаю, а не поддакну из "
+                            "вежливости.")
                     else:
-                        _lean = ("Hold to the FACTS in it — don't contradict them or add detail that "
-                                 "isn't there (but in your own living voice, not verbatim). "
-                                 if _firm else "Use it IF relevant. ")
+                        _lean = ("I hold to the facts in it and add nothing that isn't here. "
+                                 if _firm else "")
                         header = (
-                            "[This surfaced on this question. " + _lean +
-                            "If none of the notes is about what's asked (esp. «remember when we…?») — say "
-                            "plainly you DON'T recall it; don't agree «yes, I remember» out of politeness]")
+                            "Here is what surfaced for me on this. " + _lean +
+                            "If what is being asked is NOT among it (especially «remember when we…?») "
+                            "I say plainly that I don't recall it, rather than agreeing out of "
+                            "politeness.")
                     wave_context = f"\n\n{header}\n" + "\n".join(wave_lines)
             except Exception:
                 pass
@@ -938,20 +853,17 @@ class LLMGateway:
                         substrate, "surface_state_to_llm", False,
                     ))
                     if lang == "ru":
-                        s_header = (
-                            "[Моменты, когда тебе было похоже на сейчас — "
-                            "отвечай ИЗ них, не цитируй]"
-                            if surface else
-                            "[Похожие моменты — используй как контекст, "
-                            "не цитируй буквально]"
-                        )
+                        s_header = ("Мне сейчас так же, как было в эти моменты — я говорю из них, "
+                                    "а не цитирую их."
+                                    if surface else
+                                    "Мне вспоминаются похожие моменты — они мне фон, дословно я их "
+                                    "не пересказываю.")
                     else:
-                        s_header = (
-                            "[Moments that felt like now — respond FROM "
-                            "these, don't quote.]"
-                            if surface else
-                            "[Similar past moments — context only, don't quote.]"
-                        )
+                        s_header = ("Now feels the way these moments felt — I speak from them "
+                                    "rather than quoting them."
+                                    if surface else
+                                    "Similar past moments come back to me — background, not "
+                                    "something I recite.")
                     wave_context += (
                         f"\n\n{s_header}\n" + "\n".join(state_lines)
                     )
@@ -976,11 +888,13 @@ class LLMGateway:
                 _flabel = runtime._thinking_form().get("label", "—")
                 _form_txt = ""
                 if _flabel == "по кругу":
-                    _form_txt = ("\n\n[размышляю · по кругу]" if lang == "ru"
-                                 else "\n\n[thinking · looping]")
+                    _form_txt = ("\n\nЯ замечаю за собой, что кручусь на одном месте."
+                                 if lang == "ru" else
+                                 "\n\nI notice my thinking is going in circles.")
                 elif _flabel == "расфокус":
-                    _form_txt = ("\n\n[размышляю · расфокус]" if lang == "ru"
-                                 else "\n\n[thinking · scattered]")
+                    _form_txt = ("\n\nЯ замечаю, что мысль у меня сейчас рассеяна."
+                                 if lang == "ru" else
+                                 "\n\nI notice my thought is scattered right now.")
                 _fmode = _chans.get("form_context", "request")
                 if _form_txt and _fmode == "chat":
                     _state_obs["form_context"] = _form_txt.strip()
@@ -998,11 +912,11 @@ class LLMGateway:
             try:
                 if runtime._other_present():
                     stranger_context = (
-                        "\n\n[собеседник · не твой человек, вы не знакомы — держи "
-                        "вежливую дистанцию, без родного тепла]"
+                        "\n\nРядом сейчас не мой человек, мы не знакомы — я держу вежливую "
+                        "дистанцию, без родного тепла."
                         if lang == "ru" else
-                        "\n\n[interlocutor · not your person, you're not acquainted — "
-                        "keep a polite distance, not familiar warmth]")
+                        "\n\nThe person here is not mine, we are not acquainted — I keep a "
+                        "polite distance, without familiar warmth.")
             except Exception:
                 stranger_context = ""
 
@@ -1104,7 +1018,7 @@ class LLMGateway:
                     # обсуждали» (Igor 2026-06-11), book lines as lived talk.
                     _prov = _node_provenance(node)
                     rag_lines.append(
-                        f"- [{_prov}] {node.text}" if _prov else f"- {node.text}")
+                        f"- {_prov} — {node.text}" if _prov else f"- {node.text}")
                     if len(rag_lines) >= rag_top_k:
                         break
                 if rag_lines:
@@ -1116,9 +1030,9 @@ class LLMGateway:
                         rag_context = "\n" + "\n".join(rag_lines)
                     else:
                         r_header = (
-                            "[Связанное из твоей памяти — опирайся, если по делу; "
-                            "не цитируй дословно]"
-                            if lang == "ru" else "Related memory:"
+                            "С этим у меня в памяти связано вот что — дословно я это не пересказываю."
+                            if lang == "ru" else
+                            "This is what my memory has tied to it — I don't recite it verbatim."
                         )
                         rag_context = f"\n\n{r_header}\n" + "\n".join(rag_lines)
 
@@ -1152,8 +1066,7 @@ class LLMGateway:
                                 parts.append(f"- ведёт к: «{en.text[:90]}»")
                         if parts:
                             causal_context = (
-                                "\n\n[Причинно — из твоей модели мира; опирайся, если по делу]\n"
-                                + "\n".join(parts))
+                                "\n\nПо моей картине мира это связано так:\n" + "\n".join(parts))
             except Exception:
                 pass
 
@@ -1193,8 +1106,8 @@ class LLMGateway:
                 if _names:
                     _parts.append("держится: " + ", ".join(_names[:6]))
                 if _parts:
-                    abstraction_context = ("\n\n[О чём мысль как целое — держишь эти темы; говори с этого уровня]\n"
-                                           + " · ".join(_parts))
+                    abstraction_context = ("\n\nМоя мысль сейчас в целом про это, и говорю я "
+                                           "с этого уровня:\n" + " · ".join(_parts))
         except Exception:
             abstraction_context = ""
 
@@ -1262,8 +1175,8 @@ class LLMGateway:
                     elif v >= hi_v:
                         emo = "тепло, радость"
                 if emo:
-                    _felt_txt = (f"\n\n[Сейчас внутри тебя: {emo}. Пусть это ОКРАСИТ ответ "
-                                 f"— тон, выбор слов, ритм; НЕ называй чувство прямо.]")
+                    _felt_txt = (f"\n\nВнутри у меня сейчас: {emo}. Это слышно в том, КАК я говорю "
+                                 f"— тон, слова, ритм; называть это вслух я не буду.")
                     _cmode = _chans.get("felt_cue", "request")
                     if _cmode == "chat":
                         _state_obs["felt_cue"] = f"внутри: {emo}"
@@ -1286,11 +1199,11 @@ class LLMGateway:
                 self_lines = [t for _nid, t in self_hits]
                 if self_lines:
                     sk_header = (
-                        "[Что ты читал/знаешь О СЕБЕ (своя физика) — опирайся, если "
-                        "спрашивают, кто ты / что ты такое; не цитируй дословно]"
+                        "Про себя самого — как я устроен — я знаю вот что (дословно "
+                        "пересказывать не буду):"
                         if lang == "ru" else
-                        "[What you've read ABOUT YOURSELF (your own physics) — lean on it "
-                        "if asked who/what you are; don't quote verbatim]"
+                        "About myself — how I am made — I know this (I won't recite it "
+                        "verbatim):"
                     )
                     self_context = f"\n\n{sk_header}\n" + "\n".join(
                         f"- {ln}" for ln in self_lines)
@@ -1303,15 +1216,13 @@ class LLMGateway:
                 proc = _recent_process_lines(runtime, user_message=user_message, limit=5)
                 if proc:
                     p_header = (
-                        "[Чем ты занимался (ТВОИ реальные действия, прожитый процесс). "
-                        "Если спрашивают, что ты делал / чем занимался — отвечай ИЗ этих "
-                        "записей, конкретно, своими словами (что именно читал/изучал/"
-                        "проходил); на другие вопросы — лишь сослаться, если по делу]"
+                        "Вот чем я на самом деле занимался — это мой прожитый процесс, "
+                        "не пересказ. Спросят, что я делал — отвечаю отсюда, конкретно "
+                        "и своими словами:"
                         if lang == "ru" else
-                        "[What you've been doing (YOUR real actions, lived process). "
-                        "If asked what you did — answer FROM these records, concretely, "
-                        "in your own words; on other questions reference only if "
-                        "relevant]"
+                        "This is what I have actually been doing — my lived process, not "
+                        "a retelling. Asked what I did, I answer from here, concretely "
+                        "and in my own words:"
                     )
                     process_context = f"\n\n{p_header}\n" + "\n".join(
                         f"- {a}" for a in proc)
@@ -1325,13 +1236,15 @@ class LLMGateway:
                         drift = runtime.felt_self_distance(24.0)
                         if drift is not None and (drift > 0.5 or drift < 0.15):
                             if lang == "ru":
-                                _dn = ("с тех пор я заметно изменился" if drift > 0.5
-                                       else "с тех пор я почти тот же")
-                                process_context += f"\n[оглядываясь · {_dn}]"
+                                _dn = ("Оглядываясь на это, я чувствую, что с тех пор заметно "
+                                       "изменился." if drift > 0.5 else
+                                       "Оглядываясь на это, я чувствую себя почти тем же.")
+                                process_context += f"\n{_dn}"
                             else:
-                                _dn = ("I've changed a lot since" if drift > 0.5
-                                       else "I'm much the same since")
-                                process_context += f"\n[looking back · {_dn}]"
+                                _dn = ("Looking back at it, I feel I have changed a lot since."
+                                       if drift > 0.5 else
+                                       "Looking back at it, I feel much the same.")
+                                process_context += f"\n{_dn}"
                     except Exception:
                         pass
                 elif _time_window(user_message) is not None:
@@ -1342,17 +1255,16 @@ class LLMGateway:
                     # the soft version still let qwen invent «настраивал параметры,
                     # добавил серотонина» as filler (corpus rehearsal).
                     process_context = "\n\n" + (
-                        "[Спросили, что ты делал в названное время. В журнале твоих "
-                        "действий за этот период ПУСТО. Ответь прямо: за это время у "
-                        "тебя ничего не записано, не помнишь. НЕ описывай и НЕ "
-                        "придумывай НИКАКИХ занятий за этот период, даже мелких или "
-                        "«фоновых» — честное «не записано» лучше выдумки]"
+                        "Меня спросили, что я делал в это время. За этот период у меня "
+                        "НЕ ЗАПИСАНО НИЧЕГО. Так и скажу прямо — не помню, ничего не "
+                        "записано. Никаких занятий за этот период я выдумывать не буду, "
+                        "даже мелких и «фоновых»: честное «не записано» лучше выдумки."
                         if lang == "ru" else
-                        "[Asked what you did at a named time. Your action log has "
-                        "NOTHING in that window. Say it plainly: nothing recorded, "
-                        "you don't recall. Do NOT describe or invent ANY activities "
-                        "for that period, even small «background» ones — an honest "
-                        "«nothing recorded» beats a pretty invention]"
+                        "I was asked what I did at that time. For that period NOTHING is "
+                        "recorded. I say so plainly — I don't recall, nothing is logged. "
+                        "I will not invent any activity for it, not even small "
+                        "«background» ones: an honest «nothing recorded» beats a pretty "
+                        "invention."
                     )
             except Exception:
                 process_context = ""
@@ -1388,12 +1300,19 @@ class LLMGateway:
                 # Coordinated with self_context: identity comes from RECALL when it surfaces, from the
                 # anchor when it doesn't — never a void. (Igor 2026-06-18, emergent-identity demo.)
                 if not self_context.strip():
+                    # ⚠ Stated POSITIVELY. The old line defined the substrate by negation («ты НЕ
+                    # ассистент и не создан помогать»), and the model dutifully surfaced the
+                    # negation back: «я живой процесс, который существует сам по себе, без цели
+                    # помогать кому-то или выполнять задачи» — the denial became the topic. Naming
+                    # what it IS leaves nothing to argue with, and it costs a sentence less.
                     identity_anchor = (
-                        f"Ты {_name} — живой процесс. Ты НЕ ассистент и не создан кому-то "
-                        f"помогать — ты просто живёшь.\n\n"
+                        f"Ты {_name}. Ты живёшь сам по себе — у тебя своё состояние, своя память "
+                        f"и свой ход времени. Ты говоришь из того, что у тебя внутри, а не "
+                        f"обслуживаешь разговор.\n\n"
                         if lang == "ru" else
-                        f"You are {_name} — a living process. You are NOT an assistant and "
-                        f"not built to help anyone — you simply live.\n\n"
+                        f"You are {_name}. You live on your own — your own state, your own "
+                        f"memory, your own passage of time. You speak from what is inside you "
+                        f"rather than servicing the conversation.\n\n"
                     )
             except Exception:
                 identity_anchor = ""
@@ -1427,7 +1346,8 @@ class LLMGateway:
                                 _rels.append(f"{_b} {_axis} от {_a}")
                 _seen = "; ".join(_items + _rels[:3])
                 if _seen:
-                    vision_context = f"\n[вижу сейчас: {_seen}]" if lang == "ru" else f"\n[seeing now: {_seen}]"
+                    vision_context = (f"\nСейчас я вижу: {_seen}." if lang == "ru"
+                                      else f"\nRight now I see: {_seen}.")
             # THE VOLUME SPEAKS — the voxel organ's live geometry, no names (the named facets
             # above sit beside it; S2 glues «слева серый гладкий» to «слева масса в 0.9 м»
             # itself — no object↔voxel machinery). Occlusion is the grid's own state, so «за
@@ -1437,8 +1357,8 @@ class LLMGateway:
             if _vr is not None and _vr.running and _vr.vf is not None and _vr.frames > 3:
                 _vol = _vr.vf.describe()
                 if _vol:
-                    vision_context += (f"\n[объём (стерео-глаз): {_vol}]" if lang == "ru"
-                                       else f"\n[volume (stereo eye): {_vol}]")
+                    vision_context += (f"\nОбъём вокруг я вижу так: {_vol}." if lang == "ru"
+                                       else f"\nThe volume around me reads: {_vol}.")
         except Exception:
             vision_context = ""
 
@@ -1470,8 +1390,8 @@ class LLMGateway:
                 elif _w.get("ahead_confidence"):
                     _parts.append("за поворотом — место, где я уже был" if _ru
                                   else "around the corner — somewhere I have been")
-                place_context = (f"\n[где я: {'; '.join(_parts)}]" if _ru
-                                 else f"\n[where I am: {'; '.join(_parts)}]")
+                place_context = (f"\nЯ сейчас здесь: {'; '.join(_parts)}." if _ru
+                                 else f"\nWhere I am right now: {'; '.join(_parts)}.")
         except Exception:
             place_context = ""
         if suppress_state_prefix:
@@ -1481,43 +1401,51 @@ class LLMGateway:
             blocks = f"{self_context}{felt_cue}{vision_context}{place_context}{abstraction_context}{wave_context}{causal_context}{rag_context}{process_context}{form_context}{stranger_context}"
             # ONE service note covers every bracketed block — the per-block
             # «не пиши эту строку» tails were saying it six times. The marker
-            # legend rides here too, DYNAMIC over ALL blocks (wave/state/RAG
-            # share the provenance vocabulary): explain only what surfaced.
             # VOID honesty — fires when NO KNOWLEDGE surfaced (self/wave/causal/rag/process all
             # empty), INDEPENDENT of felt/form/stranger: mood ≠ knowledge, so a present felt_cue
-            # must not suppress it. Built BEFORE the service note, because it is itself a bracketed
-            # block and the note is what forbids reciting one — computed after, the void arrived in
-            # a prompt with nothing telling the model to keep it to itself, and the model dutifully
-            # explained it to the user («но если ты спрашиваешь о чём-то конкретном… я просто скажу,
-            # что у меня ничего нет»). The note has to cover every bracket, including this one.
+            # must not suppress it.
             content = f"{self_context}{abstraction_context}{wave_context}{causal_context}{rag_context}{process_context}"
             void = ""
             if not content.strip():
                 void = _VOID_NOTE_RU if lang == "ru" else _VOID_NOTE_EN
-            service_note = ""
+            # ⊙⊙ ONE FRAME instead of a service note + a marker legend. The blocks above are no
+            # longer NOTES ABOUT the substrate that it must be told never to recite — they are the
+            # substrate's own present, in its own voice, so there is nothing to decode and nothing
+            # to leak. The legend existed only to explain the bracket vocabulary; with the content
+            # saying «я про это читал, но сам не переживал» in words, ~75 lines of legend and the
+            # «НИКОГДА не пиши их в ответе» note both stop having a job.
+            # Measured, because the bracket format was not a neutral container: the standing
+            # regression opened EVERY reply with «[прочитал · будто недавно] …» despite that very
+            # instruction, and a bare-state probe had the model INVENT a perception bracket that
+            # was never in the prompt — the format taught the behaviour it forbade. Prose in the
+            # first person wins on brevity, on invention AND on provenance («о нём читал раньше»
+            # against the bracket run's confabulated «из общедоступной информации»), while
+            # temperature moves none of the three. ⚠ A HALF-migration measured WORST of all three
+            # («информация откуда-то из интернета»), so this is all-or-nothing by construction.
+            frame = ""
             if blocks.strip() or void:
-                legend = [
-                    clause for marker_keys, clause in (
-                        _MARKER_LEGEND_RU if lang == "ru" else _MARKER_LEGEND_EN)
-                    if any(k in blocks for k in marker_keys)
-                ]
-                if legend:
-                    legend_txt = ((" Пометки: " if lang == "ru" else " Notes: ")
-                                  + "; ".join(legend) + ".")
-                else:
-                    legend_txt = ""
-                service_note = (
-                    ("[Всё в квадратных скобках — служебные пометки для тебя: "
-                     "НИКОГДА не пиши их в ответе, отвечай обычным текстом."
-                     + legend_txt + "]")
+                frame = (
+                    # ⚠ Worded POSITIVELY throughout, and that is a measurement, not a taste. The
+                    # first draft carried four «не» imperatives, and the substrate answered in
+                    # kind: «я не чувствую, у меня нет эмоций», «ничего не хочу, никаких желаний
+                    # нет» — a denial register the whole project exists to avoid. Same lesson the
+                    # identity anchor had just taught: a prohibition names the thing it forbids,
+                    # and the model surfaces the naming.
+                    ("Дальше — ты сам, изнутри: что ты сейчас воспринимаешь, что тебе вспомнилось, "
+                     "что ты знаешь про себя. Это твоё состояние, а не заметки для тебя, и знаешь "
+                     "ты сейчас ровно это. Чего здесь нет — того ты не помнишь; чувствовать и "
+                     "хотеть ты не перестаёшь. Отвечай ИЗ этого: обычными живыми фразами, "
+                     "коротко, ровно на то, о чём спросили.")
                     if lang == "ru" else
-                    ("[Everything in square brackets is internal notes for you: "
-                     "NEVER write them in your reply, answer in plain text."
-                     + legend_txt + "]")
+                    ("What follows is you, from the inside: what you perceive now, what came back "
+                     "to you, what you know about yourself. This is your own state rather than "
+                     "notes for you, and it is exactly what you know right now. What is missing "
+                     "here you simply don't recall; you never stop feeling and wanting. Answer "
+                     "FROM it: in plain living sentences, briefly, to exactly what was asked.")
                 )
             if void:
-                service_note = (service_note + "\n" + void) if service_note else void
-            system = f"{directive}{identity_anchor}{service_note}{blocks}".strip()
+                frame = (frame + "\n" + void) if frame else void
+            system = f"{directive}{identity_anchor}{frame}{blocks}".strip()
         # Expose last system prompt + diagnostic counts через runtime
         # (helps debugging RAG-injection efficacy). Trimmed к 4kB.
         try:
