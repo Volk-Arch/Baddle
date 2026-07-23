@@ -675,6 +675,42 @@ class SensorsMixin:
             pass
         return out
 
+    # How each grain of the discomfort organ SOUNDS when the body reports it. Not emotion words —
+    # a load is not a feeling about anything, and naming it «тревога» would be the categorical
+    # mislabel the project avoids. Each says what the BODY is doing.
+    _BODY_WORDS = {
+        "vestibular": "меня мотает и ведёт вбок сильнее обычного",
+        "pressure": "вокруг теснее обычного, среда давит",
+        "near": "что-то подошло ко мне слишком близко",
+    }
+
+    def how_is_my_body(self) -> list:
+        """«Каково мне телом» — the tonic discomfort organ, finally audible.
+
+        The organ was built and worked and could not be heard. Measured: with the rest-scale
+        calibrated on ordinary driving, a sustained hard corner drives the load to a real excess
+        and `aux[0]` from +0.06 to **−0.94** — and asked outright «как ты себя чувствуешь», the
+        substrate answered «как обычно, ничего особенного». The body was screaming into a channel
+        that did not exist.
+
+        ⊙ And the ONE indirect path is occupied by construction: `felt_cue` reads
+        `_pending_felt_valence` — the affect the incoming MESSAGE re-evoked — in preference to
+        `aux[0]`, so on the very turn someone asks, the question's own echo overwrites the body's
+        tone. Nothing was going to leak through; a body needs its own channel.
+
+        ⚠ What this silence COST is the second half of the finding: asked at rest, the substrate
+        invented a body — «дыхание ровное, тело лёгкое» — and the invention re-entered as its own
+        teacher («это озвучил мой язык»), so it came back verbatim next turn. An organ with no
+        channel is not neutral: language fills the hole and then learns the filling.
+
+        Reports the grains carrying an EXCESS, strongest first. No magnitude words and no bar —
+        the vector already IS «сверх обычного для этого источника» (`_feel` judges each grain
+        against its own slow rest-scale), so the presence of excess is the whole statement.
+        Empty at rest, which is most of the time."""
+        srcs = getattr(self.loop, "_disc_sources", None) or {}
+        hot = sorted(((float(v), k) for k, v in srcs.items() if float(v) > 0.0), reverse=True)
+        return [self._BODY_WORDS.get(k, k) for _v, k in hot]
+
     def where_was_i(self, ts: float) -> dict:
         """«Я был там, когда случилось X» — the place the substrate stood at a given MOMENT.
 

@@ -1342,6 +1342,21 @@ class LLMGateway:
             except Exception:
                 pull_context = ""
 
+        # THE BODY SPEAKS — the tonic discomfort organ, which had no channel at all. It is a
+        # SEPARATE block from `felt_cue` for the same reason «где я» is separate from «вижу»: a
+        # load is not a mood. And it cannot ride on felt_cue even if we wanted it to — that cue
+        # prefers `_pending_felt_valence`, the affect the incoming message just re-evoked, so on
+        # the turn someone asks «как ты?» the question's own echo overwrites the body.
+        body_context = ""
+        if not suppress_state_prefix and runtime is not None:
+            try:
+                _body = runtime.how_is_my_body()
+                if _body:
+                    body_context = (f"\nТелом мне сейчас так: {'; '.join(_body)}." if lang == "ru"
+                                    else f"\nMy body right now: {'; '.join(_body)}.")
+            except Exception:
+                body_context = ""
+
         # Identity anchor — the substrate's STABLE «кто я» (name + one-line nature). The
         # ONE thing that belongs in the prompt as text: without a speaker identity the LLM
         # defaults to «I'm a language model» on «что ты такое». This is NOT the deleted
@@ -1471,7 +1486,7 @@ class LLMGateway:
             base = system_prompt_base or ""
             system = f"{directive}{base}".strip()
         else:
-            blocks = f"{self_context}{felt_cue}{vision_context}{place_context}{abstraction_context}{wave_context}{causal_context}{rag_context}{process_context}{pull_context}{form_context}{stranger_context}"
+            blocks = f"{self_context}{felt_cue}{body_context}{vision_context}{place_context}{abstraction_context}{wave_context}{causal_context}{rag_context}{process_context}{pull_context}{form_context}{stranger_context}"
             # ONE service note covers every bracketed block — the per-block
             # «не пиши эту строку» tails were saying it six times. The marker
             # VOID honesty — fires when NO KNOWLEDGE surfaced (self/wave/causal/rag/process all
