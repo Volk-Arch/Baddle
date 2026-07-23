@@ -406,7 +406,7 @@ def _provenance_tag(ctx: dict) -> str:
             if src == "language_voiced"
             else "это моя собственная прошлая фраза" if src in ("baddle_response", "wave_response")
             else "я сам до этого додумался, вслух этого не было"
-            if src in ("scout_seed", "pump_thought")
+            if src in ("scout_seed", "pump_thought", "settled_thought")
             else "")
 
 

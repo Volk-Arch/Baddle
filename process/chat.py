@@ -58,10 +58,13 @@ def ingest_response_to_wave(rt: "Runtime", response_text: str) -> None:
     (`wave_response`, no LLM) stays «сам говорил» — that IS the substrate's own. felt-stamp is softened at
     ingest (heard ≠ lived all through the body).
 
-    GATED by `rt.s2_teaches` (Igor 2026-07-17): False → S2 is a pure VERBALIZER (voices the wave's settled
-    ИТОГ, but the wave does NOT learn from the spoken reply — the substrate grows only from its own
-    experience/perception, language stays a mouth). True (default) → S2 also TEACHES (the reply re-enters as
-    «от языка»). A knob to run both regimes and compare how the wave grows."""
+    GATED by `rt.s2_teaches`, and OFF by default since 2026-07-23: S2 is a pure VERBALIZER — it voices,
+    the wave does not learn from the spoken REPLY. Measured cost of the old default: over half of new
+    snapshots were the model's own words, and on recall the wave put its own confabulation ABOVE what
+    the interlocutor actually said.
+    ⊙ This gate is about REPLIES ONLY. The substrate's own settled thought («придумал») writes to the
+    wave unconditionally and as «сам додумался» — its content is the wave's own ИТОГ, and it was never
+    what «обратное эхо» meant. It used to share this function, so the switch-off silenced it too."""
     if not getattr(rt, "s2_teaches", False):
         return                                   # verbalizer-only — the wave doesn't learn from its voiced reply
     ingest_text_to_wave(rt, response_text, source="language_voiced")

@@ -2100,8 +2100,9 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
     def _maybe_voice_settled(self, settled: dict) -> None:
         """«Придумал» → the LLM VOICES the settled thought. The wave collected the ИТОГ; the language organ
         only puts it into words (like scout voicing a gap / bind_insight a metaphor). NOT an answer to a
-        question — the substrate's own thought dozrela, so it speaks. The reply re-enters as «от языка»
-        (teacher) via ingest_response_to_wave IF s2_teaches.
+        question — the substrate's own thought dozrela, so it speaks. It re-enters the wave as «сам
+        додумался» (its own), NOT as «от языка» — and NOT on the reply gate: `s2_teaches` governs
+        whether a spoken REPLY teaches the wave, and a settled thought is not a reply.
 
         NOT on the question cooldown. It used to borrow `QUESTION_COOLDOWN_S` = 90 s, a hand-picked
         number whose stated job is «don't pepper» — but peppering was the SAME thought re-announcing
@@ -2145,8 +2146,18 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         self._emit_event("thought", {"text": text[:400], "itog": itog[:6],
                                       "node_id": int(mid) if mid is not None else None})
         try:
-            from process.chat import ingest_response_to_wave
-            ingest_response_to_wave(self, text)               # re-enters as «от языка» IF s2_teaches
+            # ⊙⊙ A SETTLED THOUGHT IS NOT A REPLY, so it does NOT ride the reply gate. Both used to
+            # go through `ingest_response_to_wave`, so switching the echo off (07-23) silenced this
+            # too — and it is the one thing that should never have been silenced: the CONTENT is the
+            # wave's own ИТОГ (≥2 concepts, gated on being NEW), only the wording is S2's. Measured
+            # over an idle run: with it cut, the wave grew +3 snapshots in 22 minutes while 55
+            # thoughts came and went into the graph alone. It enters as «сам додумался», never as
+            # «от языка» — the substrate thought this, the mouth only said it.
+            # ⊘ The inner voice deliberately stays out: it fires on a 25 s cooldown about whatever
+            # holds focus, so it is ambient monologue rather than a formed thought, and ingesting it
+            # would fill the wave with one-liners.
+            from process.chat import ingest_text_to_wave
+            ingest_text_to_wave(self, text, source="settled_thought")
         except Exception:
             pass
 
