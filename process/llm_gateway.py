@@ -441,6 +441,18 @@ _MARKER_LEGEND_RU: tuple[tuple[tuple[str, ...], str], ...] = (
     (("собеседник",),
      "«собеседник · …» = рядом НЕ твой человек, вы не знакомы — другой тон (вежливая "
      "дистанция, без родного тепла); это пометка о собеседнике, не проговаривай"),
+    # THE SENSES ARE BACKGROUND, NOT A TOPIC. Perception blocks ride on EVERY turn while an eye
+    # runs, so without this the reply recites what it sees no matter what was asked («ты дома, за
+    # поворотом заправка» to a question about something else entirely). The other markers here
+    # already carry this shape — «пусть окрасит, не проговаривай» — and this is the same rule for
+    # the senses: the substrate decides what it perceives, the language organ decides whether the
+    # moment calls for saying it.
+    (("вижу сейчас", "где я", "объём"),
+     "«вижу сейчас / где я / объём» = то, что твои органы чувств держат ПРЯМО СЕЙЧАС. Это ФОН, из "
+     "которого ты живёшь, а НЕ тема разговора: говори из него, когда спрашивают про то, где ты и "
+     "что вокруг, или когда увиденное правда к делу — иначе не пересказывай его вовсе. И это ВСЁ, "
+     "что ты сейчас воспринимаешь: не добавляй к нему ощущений, которых в нём нет (ветра, звуков, "
+     "запахов, погоды) — чего в пометке нет, того ты не чувствуешь"),
 )
 _MARKER_LEGEND_EN: tuple[tuple[tuple[str, ...], str], ...] = (
     (("прочитал",),
@@ -474,6 +486,34 @@ _MARKER_LEGEND_EN: tuple[tuple[tuple[str, ...], str], ...] = (
     (("interlocutor",),
      "«interlocutor · …» = the person here is NOT yours, you're not acquainted — a "
      "different tone (polite distance, not familiar warmth); a note, don't say it"),
+    (("seeing now", "where I am", "volume"),
+     "«seeing now / where I am / volume» = what your senses hold RIGHT NOW. It is BACKGROUND you "
+     "live from, NOT the topic: speak from it when asked where you are or what is around, or when "
+     "what you see genuinely bears on the answer — otherwise do not recount it at all. And it is "
+     "ALL you currently perceive: do not add senses it does not carry (wind, sounds, smells, "
+     "weather) — what the note does not hold, you do not feel"),
+)
+
+# VOID honesty — the block that fires when NOTHING surfaced. Without it the LLM gets a near-bare
+# prompt and confabulates, then misattributes the invention to its own corpus («в текстах „aldran"
+# говорится про жемчужную соль…», world_grounding probe, on a world it never learned). The wording
+# is HARD on purpose: the soft version («можешь порассуждать») was a loophole qwen used to invent
+# lore anyway. (Igor 2026-06-18: «не надо придумывать LLM ничего».)
+_VOID_NOTE_RU = (
+    "[По этому в твоей памяти и опыте ПУСТО — ни одного фрагмента не всплыло. Если это "
+    "общеизвестный факт (вроде столицы страны) — ответь коротко. Но если спрашивают про "
+    "КОНКРЕТНЫЙ мир, людей, вещи или события, которых ты НЕ помнишь и не читал — НЕ "
+    "описывай их и НЕ придумывай ни одной детали; честно скажи, что об этом у тебя "
+    "ничего нет и ты с этим не сталкивался. Любая выдуманная подробность здесь — ошибка, "
+    "даже красивая. И НИКОГДА не приписывай выдумку своим воспоминаниям или прочитанному.]"
+)
+_VOID_NOTE_EN = (
+    "[On this your memory and experience are EMPTY — nothing surfaced. If it is common "
+    "knowledge (like a country's capital), answer briefly. But if asked about a SPECIFIC "
+    "world, people, things or events you do NOT remember or read — do NOT describe them "
+    "and do NOT invent a single detail; say honestly you have nothing on this and haven't "
+    "encountered it. Any invented detail here is an error, however pretty. And NEVER "
+    "attribute invention to your memories or readings.]"
 )
 
 
@@ -1401,17 +1441,61 @@ class LLMGateway:
                                        else f"\n[volume (stereo eye): {_vol}]")
         except Exception:
             vision_context = ""
+
+        # WHERE AM I — the map's own read, kept a SEPARATE block from «вижу сейчас» because it is a
+        # separate organ answering a separate question (`vision-pipeline` §0: «что это» wants
+        # position thrown away, «где я» IS the position). The map has been building itself every
+        # frame since navigation closed and none of it ever reached language — the substrate could
+        # drive through a corner and not be able to say it had been there.
+        # ⚠ Says only what the map holds: «знакомо» without a name is the usual honest answer on a
+        # road nobody has taught, and a first visit says so rather than inventing familiarity.
+        place_context = ""
+        try:
+            _w = runtime.where_am_i() if runtime is not None else {}
+            if _w:
+                _ru = lang == "ru"
+                # ⚠ A place is named BY WHAT STANDS IN IT, and the line has to SAY so. The bare
+                # noun («[где я: дом]») was read as «ты дома» — the name of the place became a
+                # claim about being at home, which is a different sentence entirely.
+                _known = (("знакомое место" if _ru else "a familiar place") if _w.get("known")
+                          else ("новое место, я тут впервые" if _ru
+                                else "a new place, my first time here"))
+                _parts = [_known if not _w.get("name")
+                          else (f"{_known}, тут стоит: {_w['name']}" if _ru
+                                else f"{_known}, standing here: {_w['name']}")]
+                _ah = _w.get("ahead_name")
+                if _ah:
+                    _parts.append((f"за поворотом место, где стоит: {_ah}" if _ru
+                                   else f"around the corner, a place holding: {_ah}"))
+                elif _w.get("ahead_confidence"):
+                    _parts.append("за поворотом — место, где я уже был" if _ru
+                                  else "around the corner — somewhere I have been")
+                place_context = (f"\n[где я: {'; '.join(_parts)}]" if _ru
+                                 else f"\n[where I am: {'; '.join(_parts)}]")
+        except Exception:
+            place_context = ""
         if suppress_state_prefix:
             base = system_prompt_base or ""
             system = f"{directive}{base}".strip()
         else:
-            blocks = f"{self_context}{felt_cue}{vision_context}{abstraction_context}{wave_context}{causal_context}{rag_context}{process_context}{form_context}{stranger_context}"
+            blocks = f"{self_context}{felt_cue}{vision_context}{place_context}{abstraction_context}{wave_context}{causal_context}{rag_context}{process_context}{form_context}{stranger_context}"
             # ONE service note covers every bracketed block — the per-block
             # «не пиши эту строку» tails were saying it six times. The marker
             # legend rides here too, DYNAMIC over ALL blocks (wave/state/RAG
             # share the provenance vocabulary): explain only what surfaced.
+            # VOID honesty — fires when NO KNOWLEDGE surfaced (self/wave/causal/rag/process all
+            # empty), INDEPENDENT of felt/form/stranger: mood ≠ knowledge, so a present felt_cue
+            # must not suppress it. Built BEFORE the service note, because it is itself a bracketed
+            # block and the note is what forbids reciting one — computed after, the void arrived in
+            # a prompt with nothing telling the model to keep it to itself, and the model dutifully
+            # explained it to the user («но если ты спрашиваешь о чём-то конкретном… я просто скажу,
+            # что у меня ничего нет»). The note has to cover every bracket, including this one.
+            content = f"{self_context}{abstraction_context}{wave_context}{causal_context}{rag_context}{process_context}"
+            void = ""
+            if not content.strip():
+                void = _VOID_NOTE_RU if lang == "ru" else _VOID_NOTE_EN
             service_note = ""
-            if blocks.strip():
+            if blocks.strip() or void:
                 legend = [
                     clause for marker_keys, clause in (
                         _MARKER_LEGEND_RU if lang == "ru" else _MARKER_LEGEND_EN)
@@ -1431,31 +1515,7 @@ class LLMGateway:
                      "NEVER write them in your reply, answer in plain text."
                      + legend_txt + "]")
                 )
-            # VOID honesty — fire when NO KNOWLEDGE surfaced (self/wave/causal/rag/process all empty),
-            # INDEPENDENT of felt/form/stranger: mood ≠ knowledge, so a present felt_cue must not suppress
-            # this (the trigger bug that let it through first). The marker legend rides on blocks that
-            # don't exist in the void, so without this the LLM gets a near-bare prompt and confabulates —
-            # and misattributes it to its own corpus («в текстах „aldran" говорится про жемчужную соль…»,
-            # world_grounding probe, on a world it never learned). Wording is HARD on purpose: the soft
-            # version («можешь порассуждать») was a loophole qwen used to invent lore anyway — same lesson
-            # as the activity-window note above. (Igor 2026-06-18: «не надо придумывать LLM ничего».)
-            content = f"{self_context}{abstraction_context}{wave_context}{causal_context}{rag_context}{process_context}"
-            if not content.strip():
-                void = (
-                    ("[По этому в твоей памяти и опыте ПУСТО — ни одного фрагмента не всплыло. Если это "
-                     "общеизвестный факт (вроде столицы страны) — ответь коротко. Но если спрашивают про "
-                     "КОНКРЕТНЫЙ мир, людей, вещи или события, которых ты НЕ помнишь и не читал — НЕ "
-                     "описывай их и НЕ придумывай ни одной детали; честно скажи, что об этом у тебя "
-                     "ничего нет и ты с этим не сталкивался. Любая выдуманная подробность здесь — ошибка, "
-                     "даже красивая. И НИКОГДА не приписывай выдумку своим воспоминаниям или прочитанному.]")
-                    if lang == "ru" else
-                    ("[On this your memory and experience are EMPTY — nothing surfaced. If it is common "
-                     "knowledge (like a country's capital), answer briefly. But if asked about a SPECIFIC "
-                     "world, people, things or events you do NOT remember or read — do NOT describe them "
-                     "and do NOT invent a single detail; say honestly you have nothing on this and haven't "
-                     "encountered it. Any invented detail here is an error, however pretty. And NEVER "
-                     "attribute invention to your memories or readings.]")
-                )
+            if void:
                 service_note = (service_note + "\n" + void) if service_note else void
             system = f"{directive}{identity_anchor}{service_note}{blocks}".strip()
         # Expose last system prompt + diagnostic counts через runtime

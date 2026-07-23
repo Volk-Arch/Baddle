@@ -332,6 +332,9 @@ class SensorsMixin:
                     if k in before and v[1] > before[k] + 1e-9]
         fresh = [k for k in bc._durable_chunks if k not in before]
         view = (deepened or fresh or [None])[0]
+        # «знакомо» is DEEPENED, never «is it in the store» — every view `_scene_last` can hold is in
+        # the store by construction, so the second reading is a word that can never be wrong.
+        self._scene_known = bool(deepened)
         # WHAT FOLLOWS WHAT — a Hebbian COUNT between consecutive views, not a planted wave edge.
         # The route lap already established which of the two to trust: «the settle drifts to a
         # neighbour among similar attractors, but the edge COUNTS are exact». Immediate repeats are
@@ -633,6 +636,44 @@ class SensorsMixin:
                 # rather than as a view id. `expect` stays ONE concept because it drives the
                 # recogniser's prior; the name is for thought and speech, which want the whole place.
                 "place_name": self._place_name(v)}
+
+    def where_am_i(self) -> dict:
+        """«Где я» — the READ side of the map, which the conversation never had.
+
+        Navigation closed a while ago (`spatial-cognition` §9) and the map has been building itself
+        every frame since, but none of it reached language: the substrate could drive through a
+        corner and could not say it had been there. This is the same shape as `describe_scene` and
+        the voxel's `describe` — the organ answers, the gateway only formats — and it is a pure
+        READ: everything below was already computed by the eye on the frames that went past.
+
+        ⊙ It is a SEPARATE answer from «что вижу», not a longer one. The ventral branch answers
+        «что это» and the medial branch «где я»; they run on the same frame and want opposite
+        things from it (`vision-pipeline` §0/§3), so folding them into one line would be merging
+        two organs in the prompt after keeping them apart everywhere else.
+
+        ⚠ Every field can be absent and NONE is invented. `name` needs things standing here to have
+        been named, which on a road no one has taught is simply nothing — «знакомо» without a name
+        is the honest answer and it is the one a place gives most of the time. `known` is DEEPENED,
+        not «is this view in the store»: the store-membership reading is always true, so it would
+        be a word that cannot fail (`place_reader_probe` B: 79% on a first lap against 100% on
+        later ones — it separates, which is the whole reason to say it)."""
+        bc = getattr(self, "_scene_views", None)
+        v = getattr(self, "_scene_last", None)
+        if bc is None or not v:
+            return {}
+        out: dict = {"view": v, "known": bool(getattr(self, "_scene_known", False)),
+                     "n_places": len(bc._durable_chunks)}
+        nm = self._place_name(v)
+        if nm:
+            out["name"] = nm
+        try:
+            a = self.what_is_ahead(steps=1)
+            if a.get("view"):
+                out["ahead_name"] = a.get("place_name")
+                out["ahead_confidence"] = a.get("confidence")
+        except Exception:
+            pass
+        return out
 
     def _relay_attend(self, modality: str, surprise: float) -> None:
         """Repetition suppression (relay attention, chunk 3) — attention as precision on prediction error
