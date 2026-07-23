@@ -221,7 +221,7 @@ def api_config():
         )),
         "state_channels": dict(getattr(rt.substrate, "state_channels", {}) or {}),
         "learning_mode": bool(getattr(rt, "learning_mode", False)),
-        "s2_teaches": bool(getattr(rt, "s2_teaches", True)),
+        "s2_teaches": bool(getattr(rt, "s2_teaches", False)),
         "chat_push_mode": bool(getattr(rt, "chat_push_mode", False)),
         "use_ventral": bool(getattr(rt, "use_ventral", False)),
         "associativity": float(getattr(rt, "associativity", 0.5)),

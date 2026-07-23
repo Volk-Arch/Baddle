@@ -705,7 +705,9 @@ def state_resonance_lines(
                     suffix = f"  ⟨когда было: {ns}, {mood}⟩"
                 except Exception:
                     pass
-        _prefix = f"[{_prov}] " if _prov else ""
+        # first person like every other line — a leftover bracket here was enough to put one
+        # back into the prompt, and the format is what teaches the model to emit brackets
+        _prefix = f"{_prov} — " if _prov else ""
         lines.append(f"  • {_prefix}{text[:140]}{suffix}")
 
     return lines

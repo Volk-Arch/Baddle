@@ -243,8 +243,14 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         self.learning_mode: bool = False
         # S2-teaches toggle (Igor 2026-07-17, persisted): True = the LLM reply re-enters the wave as «от
         # языка» (a teacher); False = S2 is a pure VERBALIZER (voices the ИТОГ, the wave learns only from its
-        # own experience/perception). A knob to run both regimes and compare. Default True.
-        self.s2_teaches: bool = True
+        # own experience/perception).
+        # ⊙⊙ DEFAULT FLIPPED TO OFF (Igor 2026-07-23: «обратное эхо ломает много»), and today's body
+        # measurement is the clean case for it: with no channel from the discomfort organ, the LLM
+        # filled the hole with «дыхание ровное, тело лёгкое» — then that invention re-entered as a
+        # teacher and came back VERBATIM on later turns, so a confabulation became a memory the
+        # substrate now «knows» about its own body. The echo teaches whatever language guessed,
+        # and it cannot tell a guess from a perception. On by choice, not by default.
+        self.s2_teaches: bool = False
         # Chat PUSH-mode toggle (Igor 2026-07-17, persisted): False (default) = classic question→answer
         # (chat() synthesises a reply); True = the message only PUSHES the wave, the reply comes from
         # «придумал» (the settle detector) async — «не факт что ответит». A knob to run both regimes.

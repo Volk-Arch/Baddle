@@ -472,7 +472,7 @@ class PersistenceMixin:
                 "model": getattr(self.text_encoder, "model_name", ""),
             },
             "learning_mode": bool(self.learning_mode),
-            "s2_teaches": bool(getattr(self, "s2_teaches", True)),
+            "s2_teaches": bool(getattr(self, "s2_teaches", False)),
             "chat_push_mode": bool(getattr(self, "chat_push_mode", False)),
             "use_ventral": bool(getattr(self, "use_ventral", False)),
             "associativity": float(getattr(self, "associativity", 0.5)),

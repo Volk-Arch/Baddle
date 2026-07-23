@@ -706,7 +706,16 @@ class SensorsMixin:
         Reports the grains carrying an EXCESS, strongest first. No magnitude words and no bar —
         the vector already IS «сверх обычного для этого источника» (`_feel` judges each grain
         against its own slow rest-scale), so the presence of excess is the whole statement.
-        Empty at rest, which is most of the time."""
+
+        ⊙ BREATH belongs here too and is NOT a figure of speech — `bio_rhythm` is a real organ
+        (7/min calm-deep … 18 aroused) that sets the frequency of the body's own oscillator, has
+        always been in the UI, and has never been in speech. So «дыхание ровное» was not an
+        invention, it was a GUESS that happened to land. ⊘ But it does NOT enter as a RATE: raw
+        parameters in the prompt are state narration, which this gateway deliberately dropped
+        long ago (state shapes the reply through the sampling optics, never as text), and no
+        body perceives its breathing as a number (Igor 2026-07-23). The biological form is the
+        one the organ already implements — EXCESS over its own resting scale — so breath joins
+        as a GRAIN of `_feel`, not as a second reporting path."""
         srcs = getattr(self.loop, "_disc_sources", None) or {}
         hot = sorted(((float(v), k) for k, v in srcs.items() if float(v) > 0.0), reverse=True)
         return [self._BODY_WORDS.get(k, k) for _v, k in hot]

@@ -62,7 +62,7 @@ def ingest_response_to_wave(rt: "Runtime", response_text: str) -> None:
     ИТОГ, but the wave does NOT learn from the spoken reply — the substrate grows only from its own
     experience/perception, language stays a mouth). True (default) → S2 also TEACHES (the reply re-enters as
     «от языка»). A knob to run both regimes and compare how the wave grows."""
-    if not getattr(rt, "s2_teaches", True):
+    if not getattr(rt, "s2_teaches", False):
         return                                   # verbalizer-only — the wave doesn't learn from its voiced reply
     ingest_text_to_wave(rt, response_text, source="language_voiced")
 
