@@ -42,7 +42,7 @@ def _inner_in_pause(rt, steps: int = 3):
             rt.tick(25)              # advance — autonomic fires, a drive wins → focus
         except Exception:
             pass
-        rt._last_inner_voice_ts = 0.0    # bypass the wall cooldown for the run
+        rt._inner_voice_last_key = None    # clear the content-gate so each staged focus can speak
         focus = rt.current_focus()
         iv = maybe_inner_voice(rt)
         if iv:

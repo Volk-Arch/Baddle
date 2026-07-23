@@ -167,8 +167,12 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         self._focus_drive: str = ""
         self._focus_drive_ts: float = 0.0
         self._focus_hold_seconds: float = 30.0
-        # Inner voice — the DMN monologue про current_focus (см. process/inner_voice).
-        self._last_inner_voice_ts: float = 0.0
+        # Inner voice — the DMN monologue про current_focus (см. process/inner_voice). Gated on
+        # CONTENT novelty (the focus⊕surface pair), not a wall clock — this holds the last said pair.
+        self._inner_voice_last_key: "tuple | None" = None
+        # The one mouth for self-directed LLM voices (settled thought + inner voice), run OFF the
+        # tick so the blocking round-trip never stalls driving — see `_voice_async`.
+        self._voice_thread = None
         # Ignition (GWT) — loop ts of the last sustained-coherence focus event; while fresh,
         # the attended content is «globally available» (stronger consolidation, focus holds).
         self._ignition_ts: float = -float("inf")
@@ -1210,7 +1214,9 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             # — closes focus→awareness: you can't think about everything at once.
             try:
                 from process.inner_voice import maybe_inner_voice
-                maybe_inner_voice(self)
+                # OFF the tick, like the settled thought — the inner voice fires while idle/driving
+                # (silent on the interlocutor), so its blocking LLM call must not stall the loop.
+                self._voice_async(lambda: maybe_inner_voice(self))
             except Exception:
                 pass
             # Self-goal loop (process/self_goals) — substrate sets + resolves
@@ -1537,7 +1543,12 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                     except Exception:
                         pass
                     try:
-                        if not resolved:                     # wave didn't know the cause → external oracle
+                        # …but the LLM oracle YIELDS to the senses. The wave's own causal completion
+                        # above (no LLM) still runs mid-drive; only the external probe — a synchronous
+                        # round-trip that would stall the corner — waits for the stream to quiet. The
+                        # dissonance keeps its charge; the cooldown is only spent when a probe actually
+                        # fires, so a deferred one re-tries the moment the senses are free.
+                        if not resolved and not self._senses_live():   # wave didn't know the cause → external oracle
                             nid = scout_fn(
                                 self.graph, self.text_encoder, self.llm_gateway,
                                 self.substrate, self.loop.state,
@@ -1696,9 +1707,13 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                         # Wave-only daydream — at REST a surfaced memory
                         # reinstates its signature, so the next recall (~2s)
                         # surfaces a NEIGHBOUR: a resonance walk through memory
-                        # emerges from the recall that already runs (no LLM).
+                        # emerges from the recall that already runs.
                         # Gated to rest — never hijacks the state mid-dialogue.
-                        if not self._user_present():
+                        # ⊘ …and REST excludes an active stream: the drift re-hears its text
+                        # through the embedder (~seconds), so mid-drive it stalls the loop like
+                        # any other rest-time reflection. streaming ≠ rest — the same line the
+                        # cochlear consolidation draws (`process/autonomic`). Resumes when quiet.
+                        if not self._user_present() and not self._senses_live():
                             try:
                                 self._daydream_drift(em)
                             except Exception:
@@ -1731,10 +1746,8 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                         _tr = getattr(self, "_thought_trail", None) or []
                         _tr.append({"itog": list(_settled["itog"])[:5], "t": int(self.loop.tick_count)})
                         self._thought_trail = _tr[-6:]
-                    try:
-                        self._maybe_voice_settled(_settled)   # «придумал» → LLM voices the settled thought (gated)
-                    except Exception:
-                        pass
+                    # OFF the tick — the LLM round-trip must not stall driving (`_voice_async`).
+                    self._voice_async(lambda: self._maybe_voice_settled(_settled))
             except Exception:
                 pass
 
@@ -2096,6 +2109,40 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                     pass
             return {"itog": itog, "coupling": round(coupling, 3)}
         return None
+
+    def _senses_live(self) -> bool:
+        """A live sensorimotor stream (driving, camera) within the last 2 s. While it runs, the
+        SENSES own the tick, so heavy autonomous LLM cognition (scout-on-gap, the daydream's
+        role-bridge / bind-insight, the deep-think drives) must YIELD — fired mid-corner each is a
+        multi-second synchronous chain that stalls the drive loop, the same lesson the cochlear
+        synth taught (`process/autonomic`, «streaming ≠ rest»). It resumes the moment the senses
+        quiet. `self_goals` already reads `_last_stream_wall` inline for the same judgement; this
+        is that judgement named once. The self-directed VOICES don't use this — they dispatch off
+        the tick (`_voice_async`), so the substrate still speaks its mind while driving."""
+        import time as _t
+        return (_t.time() - float(getattr(self, "_last_stream_wall", 0.0))) < 2.0
+
+    def _voice_async(self, fn) -> None:
+        """Run a proactive LLM voice OFF the tick. The round-trip is a BLOCKING HTTP call, and
+        inline it stalls the loop — `process/video`'s incident ingest carries the same measured
+        note («froze the drive loop DEAD for seconds… 0 Hz windows»). ONE MOUTH: while a voice is
+        being produced, another cannot start — speaking takes time, which is the honest enforcement
+        of what `_llm_busy` only forecasts, and it serialises the self-directed voices (a settled
+        thought and the inner monologue share one mouth) instead of racing them. Best-effort daemon;
+        the state writes inside `fn` are try/except-guarded exactly like the incident path's."""
+        import threading as _th
+        t = getattr(self, "_voice_thread", None)
+        if t is not None and t.is_alive():
+            return                                   # the mouth is busy — one voice at a time
+
+        def _run():
+            try:
+                fn()
+            except Exception:
+                pass
+        th = _th.Thread(target=_run, daemon=True)
+        self._voice_thread = th
+        th.start()
 
     def _maybe_voice_settled(self, settled: dict) -> None:
         """«Придумал» → the LLM VOICES the settled thought. The wave collected the ИТОГ; the language organ

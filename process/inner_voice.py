@@ -12,8 +12,6 @@ from __future__ import annotations
 
 from typing import Any
 
-_INNER_VOICE_COOLDOWN_S = 25.0   # a thought ~every half-minute when settled, not a stream
-
 # Each focus object frames WHAT the inner voice is about (the «о чём я сейчас»).
 _FOCUS_FRAME = {
     "прошлое": "ты оглядываешься на то, что прожил",
@@ -53,10 +51,6 @@ def maybe_inner_voice(rt: Any, lang: str = "ru") -> "str | None":
     focus = rt.current_focus()
     if focus is None or focus == "собеседник":
         return None    # diffuse → no monologue; talking to the user ≠ inner voice
-    import time as _t
-    last = float(getattr(rt, "_last_inner_voice_ts", 0.0))
-    if (_t.time() - last) < _INNER_VOICE_COOLDOWN_S:
-        return None
     try:
         if not rt._llm_active() or rt._llm_busy():
             return None
@@ -64,6 +58,16 @@ def maybe_inner_voice(rt: Any, lang: str = "ru") -> "str | None":
         return None
     frame = _FOCUS_FRAME.get(focus, f"твоё внимание на «{focus}»")
     surfaced = _focus_surface(rt, focus)
+    # ⊙ NO WALL CLOCK. A magic 25 s only spaced the monologue in TIME, never asked whether it is
+    # the SAME thought — the exact instrument the settled-thought path already retired (b7a6cd3,
+    # `_detect_settling`: «kept re-announcing itself; gate on content, not a clock»). The inner
+    # voice is even more clearly «having a thought» than «asking a question», so it gets the same
+    # rule: fire only when the OBJECT of attention or the fragment it rests on has actually
+    # changed. Focus is a HELD readout (`_focus_hold_seconds`), so this tracks change, not a
+    # flicker; the RATE is throttled by `_llm_busy` above (speaking takes time), like every voice.
+    key = (focus, surfaced)
+    if key == getattr(rt, "_inner_voice_last_key", None):
+        return None
     prompt = (
         f"Внутренний голос, поток сознания. Сейчас {frame}. "
         + (f"Всплывает: «{surfaced}». " if surfaced else "")
@@ -78,7 +82,7 @@ def maybe_inner_voice(rt: Any, lang: str = "ru") -> "str | None":
         return None
     if not text:
         return None
-    rt._last_inner_voice_ts = _t.time()
+    rt._inner_voice_last_key = key                 # this thought is said — don't re-say it unchanged
     try:
         rt._emit_event("inner_voice", {"focus": focus, "text": text[:400]})
     except Exception:

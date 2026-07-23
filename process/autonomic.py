@@ -309,7 +309,15 @@ def run_autonomic(rt: "Runtime") -> None:
     for d in _drives():
         if d.pause_when_present and present:
             continue
-        if d.needs_llm and not llm_ok:
+        # HEAVY DEEP-THINK YIELDS TO THE SENSES. A scout/pump converge cycle is a MULTI-SECOND
+        # synchronous LLM chain; fired mid-corner it stalls the drive loop exactly as the cochlear
+        # synth did — the very lesson learned one function up (streaming ≠ rest). The senses own the
+        # loop while a stream is live; deep-think resumes the moment they quiet (2 s window). This is
+        # NOT emergent-ifying S2's depth (roadmap keeps its tooling rich): its machinery is
+        # untouched, only WHEN it fires — you don't work a puzzle mid-corner. The settled thought and
+        # inner voice are NOT autonomic drives — they dispatch OFF the tick (`_voice_async`), so the
+        # substrate still speaks its mind while driving; only the heavy converge cycles wait.
+        if d.needs_llm and (not llm_ok or streaming):
             continue
         try:
             score = float(d.urge(rt))

@@ -515,8 +515,14 @@ def _scout_on_gap(rt, node, lang: str = "ru"):
     the gap's own embedding (n_attempts=1, no convergence loop); its output re-enters the wave, and
     if it resonates with the gap it helps discharge it. This is now the ONLY autonomous scout — scout
     was removed as a tonic urge-drive (process/autonomic), so its frequency = the rate of surfaced
-    questions, not DA («волна сформировала запрос → точечно в scout», Igor 2026-06-17). Best-effort."""
+    questions, not DA («волна сформировала запрос → точечно в scout», Igor 2026-06-17). Best-effort.
+
+    ⊘ Yields while the senses own the loop (`_senses_live`): a scout probe is a synchronous LLM
+    round-trip, and fired mid-corner it stalls the drive loop. The gap keeps its charge and the
+    probe fires once the stream quiets — nothing is lost, only deferred."""
     try:
+        if rt._senses_live():
+            return None
         from process.scout import scout as _scout
         nid = _scout(
             rt.graph, rt.text_encoder, rt.llm_gateway, rt.substrate, rt.loop.state,
