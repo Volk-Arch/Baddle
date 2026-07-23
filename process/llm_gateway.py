@@ -177,6 +177,52 @@ def _time_window(user_message: "str | None"):
     return _ok
 
 
+def _current_pull_lines(runtime: "Any", limit: int = 3) -> "list[str]":
+    """«Чего ты хочешь» — the loops that are still OPEN, strongest pull first.
+
+    Asked directly, the substrate answered «ничего конкретного, просто существую» while
+    carrying an active goal that reads «Давно не было общения — попробую вытянуть себя сам».
+    The want was there; it had no channel into speech — the same hole the map had until the
+    reader, one organ over. (Igor 2026-07-23; ⊗ the denial is NOT from the first-person
+    prompt — measured against a worktree at the previous commit, where the same question
+    answered «мне ничего не нужно… если тебе нужна помощь, я постараюсь помочь». The reframe
+    removed the assistant-speak and the bracket leak; the emptiness it did not cause.)
+
+    Nothing new is computed. An intention already sits at MAXIMUM Beta variance until an
+    outcome resolves it — that IS the Zeigarnik charge, and `_node_uncertainty` is the
+    reading of it the scout already selects on. Ranking by it means the thing that pulls
+    hardest is the thing that surfaces, which is what «чего мне сейчас хочется» means.
+
+    ⊙ No bar and no threshold: what excludes a finished goal is its STATUS, a structural
+    fact, not a cutoff. (A charge bar would have been degenerate anyway — three goals do
+    not make a distribution to be an outlier in.)"""
+    from process.scout import _node_uncertainty
+    g = getattr(runtime, "graph", None)
+    if g is None:
+        return []
+    scored: list = []
+    try:
+        for n in g.nodes:
+            if str(getattr(n, "type", "")) not in ("goal", "task", "open_question"):
+                continue
+            ex = getattr(n, "extras", None) or {}
+            # an open_question carries no status — it is open by existing
+            if str(getattr(n, "type", "")) != "open_question":
+                if str(ex.get("status", "")) not in _OPEN_LOOP_STATUSES:
+                    continue
+            txt = str(getattr(n, "text", "") or "").strip()
+            if not txt:
+                continue
+            try:
+                scored.append((float(_node_uncertainty(n)), txt[:120]))
+            except Exception:
+                continue
+    except Exception:
+        return []
+    scored.sort(key=lambda x: -x[0])
+    return [t for _u, t in scored[:max(1, int(limit))]]
+
+
 def _recent_process_lines(
     runtime: "Any", user_message: "str | None" = None, limit: int = 6,
 ) -> "list[str]":
@@ -1281,6 +1327,21 @@ class LLMGateway:
             except Exception:
                 process_context = ""
 
+        # WHAT PULLS ME — the open loops, beside «чем занимался» because they are the two
+        # halves of one thing: what I did and what I have not finished. A want the substrate
+        # carries but cannot say is the same hole the map had, one organ over.
+        pull_context = ""
+        if not suppress_state_prefix and runtime is not None:
+            try:
+                pulls = _current_pull_lines(runtime)
+                if pulls:
+                    pull_context = (
+                        ("\n\nНезакрытое, что меня ещё тянет:\n" if lang == "ru" else
+                         "\n\nUnfinished, still pulling at me:\n")
+                        + "\n".join(f"- {p}" for p in pulls))
+            except Exception:
+                pull_context = ""
+
         # Identity anchor — the substrate's STABLE «кто я» (name + one-line nature). The
         # ONE thing that belongs in the prompt as text: without a speaker identity the LLM
         # defaults to «I'm a language model» on «что ты такое». This is NOT the deleted
@@ -1410,12 +1471,15 @@ class LLMGateway:
             base = system_prompt_base or ""
             system = f"{directive}{base}".strip()
         else:
-            blocks = f"{self_context}{felt_cue}{vision_context}{place_context}{abstraction_context}{wave_context}{causal_context}{rag_context}{process_context}{form_context}{stranger_context}"
+            blocks = f"{self_context}{felt_cue}{vision_context}{place_context}{abstraction_context}{wave_context}{causal_context}{rag_context}{process_context}{pull_context}{form_context}{stranger_context}"
             # ONE service note covers every bracketed block — the per-block
             # «не пиши эту строку» tails were saying it six times. The marker
             # VOID honesty — fires when NO KNOWLEDGE surfaced (self/wave/causal/rag/process all
             # empty), INDEPENDENT of felt/form/stranger: mood ≠ knowledge, so a present felt_cue
             # must not suppress it.
+            # ⚠ `pull_context` is deliberately NOT here. A want is not KNOWLEDGE about the world,
+            # and the void note asks «do I know anything on this» — a substrate almost always has
+            # an open loop, so counting it would silence the void permanently.
             content = f"{self_context}{abstraction_context}{wave_context}{causal_context}{rag_context}{process_context}"
             void = ""
             if not content.strip():
