@@ -373,9 +373,32 @@ class SensorsMixin:
             self._object_feat: dict = {}                      # oid → last fused FEATURE (for teach-on-answer, active learning)
             self._object_pos: dict = {}                       # oid → last {cx,cy,bbox} in the frame — the DEICTIC pointer (where the eye looked)
             self._object_step = 0
+            self._object_gist = None                          # coarse frame gist — change gate (don't re-learn static)
             self._object_proj = BeliefCore(n_units=_SCENE_UNITS, seed=_SCENE_SEED + 1)
         proj = self._object_proj
         arr = _np.asarray(image, dtype=float)
+        # CHANGE-GATE — the picture is continuous; a near-identical frame teaches nothing and only inflates
+        # weight by STANDING, not by re-ENCOUNTER (Igor: «не каждый кадр»). Process only when the coarse gist
+        # moved. Cheap: an 8×8 luminance thumbnail, cosine against the last processed one.
+        try:
+            g = arr.mean(axis=2) if arr.ndim == 3 else arr
+            step = max(1, g.shape[0] // 8), max(1, g.shape[1] // 8)
+            gist = g[::step[0], ::step[1]].reshape(-1)[:64]
+            gist = gist / (_np.linalg.norm(gist) + 1e-9)
+            prev = self._object_gist
+            if prev is not None and prev.shape == gist.shape and float(prev @ gist) > 0.985:
+                # scene unchanged — DON'T re-encode (no weight inflation from standing still), but the
+                # objects are still HELD: standing at a thing IS how you dwell on it (Igor). Bump their
+                # dwell so a stood-at object becomes askable, and keep them held.
+                lastseen = getattr(self, "_object_last_seen", [])
+                now = {s["id"] for s in lastseen}
+                pd = getattr(self, "_object_dwell", {})
+                self._object_dwell = {oid: pd.get(oid, 0) + 1 for oid in now}
+                self._object_held = now
+                return {"objects": lastseen, "n_objects": len(protos), "static": True}
+            self._object_gist = gist
+        except Exception:
+            pass
         try:
             masks = _segment_objects(None, _np.asarray(depth, dtype=float)) if depth is not None else None
         except Exception:
@@ -421,6 +444,19 @@ class SensorsMixin:
             except Exception:
                 pass
             seen.append({"id": oid, "known": known})
+        # DWELL — how long each object has been held (consecutive frames it stayed in the field). Slow /
+        # standing → dwell grows → askable; a drive-by melькает → dwell stays low → rarely asked, no timer.
+        now_held = {s["id"] for s in seen}
+        pd = getattr(self, "_object_dwell", {})
+        self._object_dwell = {oid: (pd.get(oid, 0) + 1 if oid in now_held else 0)
+                              for oid in set(pd) | now_held}
+        self._object_held = now_held
+        self._object_last_seen = seen
+        # «не ответил — пропустили»: the question is tied to the SHARED view; if the object left the field,
+        # drop it (ephemeral, no lingering «what was that thing 40 s ago»).
+        ask = getattr(self, "_object_asking", None)
+        if ask is not None and ask not in now_held:
+            self._object_asking = None
         return {"objects": seen, "n_objects": len(protos)}
 
     def object_deixis(self, oid: str) -> str:
@@ -461,6 +497,16 @@ class SensorsMixin:
         protos = getattr(self, "_object_protos", None)
         if not protos or not (self._llm_active() and not self._llm_busy()):
             return
+        # already waiting on an answer — one question at a time (asynchronous: it rides the voice thread
+        # off the tick, so the drive never stalls; the answer teaches the durable object whenever it comes)
+        if getattr(self, "_object_asking", None) is not None:
+            return
+        # ⊙ NO timer. The gate is BIOLOGICAL: you can only ask about a thing you are DWELLING on — one held
+        # in the field long enough to point at and hear an answer (Igor: «чтобы учиться надо стоять/ходить
+        # больше; при езде сложно»). A drive-by melькает — low dwell — so questions stay rare by themselves,
+        # no cooldown. Standing / slow → the object dwells → you ask. «Не ответил — пропустили»: the question
+        # is dropped the moment the object leaves the field (see_object clears `_object_asking`)."""
+        held = getattr(self, "_object_held", None) or {}
         weights = getattr(self, "_object_weight", {})
         named = getattr(self, "_object_named", None)
         if named is None:
@@ -468,9 +514,13 @@ class SensorsMixin:
         asked = getattr(self, "_object_asked", None)
         if asked is None:
             asked = self._object_asked = set()
-        # a DURABLE object (recurred) that has no name and hasn't been asked about
-        cands = [(w, oid) for oid, w in weights.items()
-                 if w >= 3.0 and oid not in named and oid not in asked]
+        # HELD right now and stable in focus — a DURABLE (familiar, recurred) object OR one DWELT on long
+        # enough that it isn't a mere flicker. Both are the same gate seen two ways: you ask about a thing
+        # you are actually looking at. Longest-dwelt first — the steadiest referent. No timer anywhere.
+        dwell = getattr(self, "_object_dwell", {})
+        cands = [(dwell.get(oid, 0), oid) for oid in held
+                 if oid not in named and oid not in asked
+                 and (weights.get(oid, 0) >= 3.0 or dwell.get(oid, 0) >= 3)]
         if not cands:
             return
         _, oid = max(cands)
@@ -505,6 +555,10 @@ class SensorsMixin:
             return None
         nm = str(name).strip()
         self._object_named[oid] = nm
+        tw = getattr(self, "_object_teacher", None)
+        if tw is None:
+            tw = self._object_teacher = {}
+        tw[oid] = 1.0                                         # teacher scaffold — full now, atrophies over sleep
         try:
             self.vision_concepts.learn(feat, nm)              # the recogniser learns the word (teacher, will atrophy)
         except Exception:
@@ -512,6 +566,28 @@ class SensorsMixin:
         self._object_asking = None
         self._emit_event("object_taught", {"object": oid, "name": nm})
         return oid
+
+    def _atrophy_object_teachers(self, factor: float = 0.75, floor: float = 0.2) -> int:
+        """Учитель ОТМИРАЕТ (our standing rule). A taught object name is a SCAFFOLD — recognition rests on
+        the SELF-LEARNED address (see_object), the human's answer only put a word on it. So the teacher-hold
+        decays each sleep (Tononi SHY, the shape belief.rem_downscale already uses), and once it drops below
+        floor the word is SELF-carried: the substrate knows the object as its own, named, the human's role
+        forgotten (`_object_selfnamed`). What kept being SEEN since teaching earned its address; the rest
+        just fades as an unused scaffold. Returns how many teachers fully atrophied. Called from REM."""
+        tw = getattr(self, "_object_teacher", None)
+        if not tw:
+            return 0
+        gone = 0
+        for oid in list(tw):
+            tw[oid] *= float(factor)
+            if tw[oid] < float(floor):
+                del tw[oid]
+                sn = getattr(self, "_object_selfnamed", None)
+                if sn is None:
+                    sn = self._object_selfnamed = set()
+                sn.add(oid)                                   # name now rests on the self-learned address
+                gone += 1
+        return gone
 
     def _scene_map_to_dict(self) -> "dict | None":
         """Serialise the place/scene organ so the driven MAP outlives a restart (Igor 07-23). The
