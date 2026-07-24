@@ -589,6 +589,60 @@ class SensorsMixin:
                 gone += 1
         return gone
 
+    def learn_object_consequence(self, oid: str, consequence: str) -> "str | None":
+        """An object carries not only a NAME («что это») but a CONSEQUENCE («что делать / что будет») — красный
+        светофор → СТОП, яма → объехать (Igor 07-24). This is W_asym («что за чем»), the SAME directed causality
+        that runs on text concepts (`_predicted_next`), now on the object address: plant a directed edge
+        object → consequence in the object organ's field. Taught like a name (actively / by teacher, atrophies).
+        ⊙ It GENERALISES because the edge lives in the shared phase space, not a lookup: a NEW object near a
+        taught one projects the similar consequence. Returns the consequence bound, or None."""
+        import numpy as _np
+        proj = getattr(self, "_object_proj", None)
+        obj_ph = getattr(self, "_object_protos", {}).get(oid)
+        if proj is None or obj_ph is None or not str(consequence).strip():
+            return None
+        cons = str(consequence).strip()[:40]
+        try:
+            cons_ph = proj._project(_np.asarray(self.text_encoder.encode(cons), dtype=float))
+        except Exception:
+            return None
+        op = _np.asarray(obj_ph, dtype=float)
+        proj.plant_node(str(oid), op)                         # the object as a node in the field
+        proj.plant_node(f"cons:{cons}", cons_ph)              # the consequence concept
+        proj.plant_edge(op, cons_ph)                          # object → consequence (W_asym, directed «что за чем»)
+        cn = getattr(self, "_object_cons", None)
+        if cn is None:
+            cn = self._object_cons = {}
+        cn.setdefault(str(oid), set()).add(cons)
+        self._emit_event("object_consequence_learned", {"object": oid, "consequence": cons})
+        return cons
+
+    def object_consequence(self, oid: str) -> "str | None":
+        """What FOLLOWS this object — «увидел красный → стоп». Read by RESONANCE with the objects that carry
+        a consequence: the strongest match, but only if it STANDS OUT (substrate-relative, mean+σ of the
+        rest), so it GENERALISES to a similar object (красный сигнал ≈ красный светофор) yet stays HONEST for
+        one near nothing taught (стол → None). ⊙ Not `_predicted_next` here: a settle drifts and gave a
+        nameless object a near-miss consequence; the direct resonance-to-source is cleaner and IS the W_asym
+        read (object → the object it resembles → that one's consequence). Returns the word or None."""
+        import numpy as _np
+        obj_ph = getattr(self, "_object_protos", {}).get(oid)
+        cons = getattr(self, "_object_cons", None)
+        protos = getattr(self, "_object_protos", {})
+        if obj_ph is None or not cons:
+            return None
+        op = _np.asarray(obj_ph, dtype=float)
+        srcs = [k for k in cons if k in protos]
+        if not srcs:
+            return None
+        sims = _np.array([float(_np.cos(op - _np.asarray(protos[k], dtype=float)).mean()) for k in srcs])
+        bi = int(sims.argmax())
+        rest = _np.delete(sims, bi)
+        # STANDS OUT — resonates with one consequence-carrying object above how it resonates with the rest
+        bar = float(rest.mean() + rest.std()) if rest.size >= 2 else 0.45
+        if sims[bi] < bar or sims[bi] < 0.3:
+            return None                                       # near nothing taught — honest «не знаю»
+        return sorted(cons[srcs[bi]])[0]                      # the consequence of the object it resembles
+
     def _scene_map_to_dict(self) -> "dict | None":
         """Serialise the place/scene organ so the driven MAP outlives a restart (Igor 07-23). The
         organ is a BeliefCore (its durable chunks now persist) PLUS the state that makes those
