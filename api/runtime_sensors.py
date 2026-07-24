@@ -630,11 +630,9 @@ class SensorsMixin:
         floor the word is SELF-carried: the substrate knows the object as its own, named, the human's role
         forgotten (`_object_selfnamed`). What kept being SEEN since teaching earned its address; the rest
         just fades as an unused scaffold. Returns how many teachers fully atrophied. Called from REM."""
-        tw = getattr(self, "_object_teacher", None)
-        if not tw:
-            return 0
         gone = 0
-        for oid in list(tw):
+        tw = getattr(self, "_object_teacher", None)
+        for oid in list(tw or {}):
             tw[oid] *= float(factor)
             if tw[oid] < float(floor):
                 del tw[oid]
@@ -642,6 +640,14 @@ class SensorsMixin:
                 if sn is None:
                     sn = self._object_selfnamed = set()
                 sn.add(oid)                                   # name now rests on the self-learned address
+                gone += 1
+        # …and the CONSEQUENCE teacher atrophies the same way — «красный → стоп» was told, but once the
+        # object recurs and the W_asym edge carries the action, the human's role fades (self-carried).
+        ct = getattr(self, "_object_cons_teacher", None)
+        for oid in list(ct or {}):
+            ct[oid] *= float(factor)
+            if ct[oid] < float(floor):
+                del ct[oid]
                 gone += 1
         return gone
 
@@ -670,6 +676,10 @@ class SensorsMixin:
         if cn is None:
             cn = self._object_cons = {}
         cn.setdefault(str(oid), set()).add(cons)
+        ct = getattr(self, "_object_cons_teacher", None)
+        if ct is None:
+            ct = self._object_cons_teacher = {}
+        ct[str(oid)] = 1.0                                    # consequence teacher scaffold — atrophies like the name
         self._emit_event("object_consequence_learned", {"object": oid, "consequence": cons})
         return cons
 
