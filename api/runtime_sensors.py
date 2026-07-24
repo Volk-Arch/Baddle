@@ -1337,6 +1337,11 @@ class SensorsMixin:
             place = self.see_place(arr)
         except Exception:
             pass
+        if depth is not None:                        # objects self-learn their identity alongside the place map
+            try:
+                self.see_object(arr, depth)          # the visual spiral's floor, wired into the live vision path
+            except Exception:
+                pass
         _sv0, _sc1 = self.CORTICAL_VISUAL_SLOTS[0], self.CORTICAL_CHROMATIC_SLOTS[1]
         _pi_saved = self._channel_precision[_sv0:_sc1].copy()
         self._channel_precision[_sv0:_sc1] = 0.0

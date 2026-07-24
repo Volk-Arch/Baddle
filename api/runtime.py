@@ -1911,6 +1911,19 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         # Substrate absorbs user text → char_encoder grows over time
         if text:
             self.char_encoder.absorb(text)
+            # ANSWER to the substrate's OWN «что это?» — active learning (Igor). If it asked about a
+            # nameless object last turn (`_object_asking`), THIS reply teaches it: the substrate initiated,
+            # so a bare answer «столб» / «это столб» binds the word to the object it pointed at, then
+            # atrophies. Distinct from show-and-tell below (there the USER initiates «это X»).
+            if getattr(self, "_object_asking", None):
+                import re as _re0
+                _ans = _re0.sub(r"^\s*(это|этот|эта|вот|там)\s+", "", text.strip(), flags=_re0.IGNORECASE)
+                _ans = _ans.strip(" .!?\"'»«")[:40]
+                if _ans:
+                    try:
+                        self.teach_object_name(_ans)
+                    except Exception:
+                        pass
             # Show-and-tell grounding — «это X» while the eye watches names the tracked object on the
             # WAVE feature (no DINOv2); next frames read it as «X» in the hierarchy. Vision learns words
             # the way the rest does — told, while seeing. Isolated: only fires on «это …» with a live stream.
@@ -2222,10 +2235,15 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             pass
 
     def _on_settle_voice(self, settled: dict) -> None:
-        """One voice-thread act on a settle: first try to NAME a fresh nameless metawell (the spiral
-        rung — rare, gated), then voice the settled thought. Serial, one mouth (`_voice_async`)."""
+        """One voice-thread act on a settle: NAME a fresh nameless metawell (spiral rung), ASK about a
+        known-but-nameless OBJECT (active learning — «что это?»), then voice the settled thought. All rare,
+        gated, serial — one mouth (`_voice_async`)."""
         try:
             self._maybe_name_chunk()
+        except Exception:
+            pass
+        try:
+            self._curious_about_object()          # active learning: point at a nameless object, ask its name
         except Exception:
             pass
         self._maybe_voice_settled(settled)
