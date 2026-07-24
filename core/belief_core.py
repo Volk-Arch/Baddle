@@ -804,12 +804,29 @@ class BeliefCore:
     # ── persistence — only the RESIDENT self-core is durable; the working window is ephemeral
     # (reloads from the graph on the next context), so W is NOT saved (smaller bundle, RAM-model honest).
     def to_dict(self) -> dict:
+        # ⊙⊙ The CONSOLIDATED layer is durable across a RELOAD, not just a within-session reset()
+        # (Igor 07-23: «chunk of chunks должно сохраняться»). The old bundle saved only the resident
+        # self-core, on the bet that the wave rebuilds its abstractions from the GRAPH — but a
+        # chunk-of-chunks is a wave-native crystallisation (a place, a letter form, a self-learned
+        # identity) with NO graph text behind it, so it could not be rebuilt and was simply lost at
+        # every session boundary. `chunk_persistence_probe` measured it on plain concepts: 4 chunks
+        # recognising their theme at +0.94 → 0 after reload. A self-learned abstraction that vanishes
+        # at a boundary was never really learned. So the earned durables persist too. `_chunk_src` is
+        # NOT saved separately — its members ride in each durable's entry[2], and reset() restores it.
         return {
             "n_units": self.n,
             "gain": self.gain,
             "seed": self._seed,
             "resident_nodes": {k: v.tolist() for k, v in self._resident_nodes.items()},
             "resident_edges": [list(e) for e in self._resident_edges],
+            "durable_chunks": {
+                k: [np.asarray(v[0]).tolist(), float(v[1]),
+                    [[str(mk), np.asarray(mp).tolist()] for mk, mp in v[2]],
+                    float(v[3]), [float(x) for x in v[4]]]
+                for k, v in self._durable_chunks.items()
+            },
+            "durable_concepts": {k: [np.asarray(v[0]).tolist(), float(v[1])]
+                                 for k, v in self._durable_concepts.items()},
         }
 
     @classmethod
@@ -820,7 +837,18 @@ class BeliefCore:
             inst._resident_nodes = {k: np.asarray(v, dtype=float)
                                     for k, v in d.get("resident_nodes", {}).items()}
             inst._resident_edges = [tuple(e) for e in d.get("resident_edges", [])]
-            inst.reset()                                  # rebuild W from the resident self-core
+            # Restore the consolidated layer BEFORE reset() — reset() re-plants each durable chunk
+            # into W and rebuilds `_chunk_src` from its members (entry[2]), so the abstraction is
+            # not just present but WORKS (recognises its theme) the moment the core loads.
+            inst._durable_chunks = {
+                k: [np.asarray(v[0], dtype=float), float(v[1]),
+                    [(str(mk), np.asarray(mp, dtype=float)) for mk, mp in v[2]],
+                    float(v[3]), [float(x) for x in v[4]]]
+                for k, v in d.get("durable_chunks", {}).items()
+            }
+            inst._durable_concepts = {k: [np.asarray(v[0], dtype=float), float(v[1])]
+                                      for k, v in d.get("durable_concepts", {}).items()}
+            inst.reset()                                  # rebuild W from resident + durable chunks
         except Exception:
             pass                                          # corrupt/old bundle → empty core, relearns
         return inst
