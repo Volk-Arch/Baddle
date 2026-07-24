@@ -2011,9 +2011,15 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         return result
 
     def _expand_keys(self, key, _depth: int = 0) -> list:
-        """Recursively expand a belief chunk-key to its concrete member keys (chunk-of-chunks → concretes)."""
+        """Expand a belief chunk-key to its READABLE leaves. ⊙⊙ A NAMED sub-chunk is a LEAF at any depth —
+        its name subsumes its members, so the spiral reads through the RUNGS (chunk-of-chunks «животные,
+        растения» → «существа»), not down to the raw concretes. An UNNAMED chunk unfolds one level; a
+        concrete is itself. This is what makes the subsumption recursive — a named rung participates as a
+        concept wherever it sits."""
         bc = getattr(self.substrate, "belief_core", None)
         if bc is None or _depth > 4 or not str(key).startswith("chunk:"):
+            return [key]
+        if bc.chunk_name(key):                       # named rung → keep the key; `_readable_itog` reads its name
             return [key]
         out = []
         for m in bc.chunk_members(key):
@@ -2021,30 +2027,24 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         return out
 
     def _readable_itog(self, decode) -> list:
-        """The settled portrait's concepts, HUMAN-READABLE — expand chunk-slots to their concrete members and
-        map belief keys → graph node texts (short). Turns the raw recursive chunk-keys into «о чём» the thought
-        settled — for the «придумал» reply and the panel."""
+        """The settled portrait's concepts, HUMAN-READABLE — expand chunk-slots to their leaves and map each
+        leaf to a word: a NAMED (sub-)chunk → its one word (subsumption, any depth), a concrete → its graph
+        node text. Turns the raw recursive chunk-keys into «о чём» the thought settled — for the «придумал»
+        reply and the panel."""
         concepts, seen = [], set()
         bc = getattr(self.substrate, "belief_core", None)
         keys = list(decode.keys()) if isinstance(decode, dict) else list(decode)
         for key in keys:
-            # ⊙⊙ A NAMED metawell reads out as its ONE word — the spiral rung. This SUBSUMES the member
-            # enumeration: an unnamed chunk still unfolds to its parts (below), a named one participates
-            # in the thought AS a concept, not as a list. That is what naming buys (abstraction-spiral §3).
-            nm = bc.chunk_name(key) if bc is not None else None
-            if nm:
-                if nm.lower() not in seen:
-                    seen.add(nm.lower())
-                    concepts.append(nm)
-                if len(concepts) >= 6:
-                    return concepts
-                continue
             for m in self._expand_keys(key):
-                try:
-                    node = self.graph.get_node(int(m))
-                    w = (getattr(node, "text", "") or "").strip()[:50]
-                except Exception:
-                    w = ""
+                nm = bc.chunk_name(m) if bc is not None else None
+                if nm:                               # a named rung reads out as its ONE word, not its parts
+                    w = nm.strip()[:50]
+                else:
+                    try:
+                        node = self.graph.get_node(int(m))
+                        w = (getattr(node, "text", "") or "").strip()[:50]
+                    except Exception:
+                        w = ""
                 if w and w.lower() not in seen:
                     seen.add(w.lower())
                     concepts.append(w)

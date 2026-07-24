@@ -83,6 +83,7 @@ class BeliefCore:
         self._durable_chunks: dict[str, list] = {}                # chunk key → [phases, weight, src] — CONSOLIDATED, survives reset
         self._durable_concepts: dict[str, list] = {}              # concept nid → [phases, weight] — held-activity → WAVE resident (3a)
         self._chunk_names: dict[str, str] = {}                    # durable chunk key → its NAME (a word read OFF the metawell, S2-proposed + wave-gated) — the spiral's rung
+        self._chunk_name_ph: dict[str, np.ndarray] = {}           # durable chunk key → its name's phase (so an upper rung matches word-against-word with the names below it)
 
     # ── embedding projection (the organ is its own adapter: embedding → N phases) ──
     def _project(self, embedding) -> np.ndarray:
@@ -704,8 +705,16 @@ class BeliefCore:
             own = min(float(np.cos(cph - np.asarray(p)).mean())
                       for _, p in self._chunk_src[chunk_key])
             best_k, best_res = None, own
-            if self._durable_chunks:
-                dks = list(self._durable_chunks)
+            # ⊙⊙ MATCH ONLY WITHIN THE SAME HIERARCHY LEVEL. A chunk-of-chunks (its members are chunks) is
+            # NOT a re-visit of a floor-1 chunk it superposes: superpose(животные,растения,еда) resonates
+            # with «животные» above its width, so the matcher would DEEPEN «животные» and the L2 abstraction
+            # «существа» would never crystallise (spiral_recursion_probe: L2 stuck in held over 6 reps, the
+            # spiral read but did not climb). A rung and the rung above it are distinct — compare like with
+            # like (members-are-chunks vs members-are-concretes).
+            cand_l2 = any(str(mk).startswith("chunk:") for mk, _ in self._chunk_src[chunk_key])
+            dks = [d for d, e in self._durable_chunks.items()
+                   if any(str(mk).startswith("chunk:") for mk, _ in e[2]) == cand_l2]
+            if dks:
                 sims = np.array([float(np.cos(cph - self._durable_chunks[d][0]).mean()) for d in dks])
                 bi = int(sims.argmax())
                 rest = np.delete(sims, bi)
@@ -751,6 +760,7 @@ class BeliefCore:
                     weakest = min(self._durable_chunks, key=lambda k: self._durable_chunks[k][1])
                     del self._durable_chunks[weakest]
                     self._chunk_names.pop(weakest, None)         # a forgotten chunk drops its name too
+                    self._chunk_name_ph.pop(weakest, None)
 
     def chunk_members(self, key: str) -> list:
         """The member keys folded into a chunk-slot — ONE level of «разворот». Empty for a concrete. For a
@@ -786,16 +796,25 @@ class BeliefCore:
         src = self._chunk_src.get(str(chunk_key))
         if not src:
             return False, 0.0, 0.0
-        member_phs = [np.asarray(p, dtype=float) for _, p in src]
+        # a member is represented by what it IS in the field: a NAMED sub-chunk by its NAME-phase (so an L2
+        # name matches word-against-word with the floor-1 names, exactly as the read-out climbs through the
+        # rungs), an unnamed member by its own phase. Without this an L2 name is matched against the blurry
+        # superpose-of-superposes and the signal vanishes (measured: right and control names both ~0.13).
+        member_phs = [self._chunk_name_ph.get(str(mk), np.asarray(mp, dtype=float)) for mk, mp in src]
         nph = np.asarray(name_phases, dtype=float)[: self.n] % TWO_PI
 
-        def fit(ph):                                          # SHARP: mean resonance with the concretes
-            return float(np.mean([float(np.cos(ph - mp).mean()) for mp in member_phs]))
+        def fit(ph):                                          # SHARP: mean resonance with the members
+            return float(np.mean([float(np.cos(ph - np.asarray(mp)).mean()) for mp in member_phs]))
 
         res = fit(nph)
-        members = {str(mk) for mk, _ in src}
+        # exclude EVERYTHING under this chunk from the control, RECURSIVELY — its direct members AND, for a
+        # chunk-of-chunks, the concretes of its sub-chunks. Else a sub-chunk's own members (собака under the
+        # «животные» rung of an L2) sit in the control, resonate high with the metawell, and inflate the bar
+        # so no abstract L2 name can pass (measured: bar +0.279, every candidate rejected). A name is judged
+        # against words OUTSIDE the abstraction, never against its own parts at any depth.
+        excluded = self._chunk_concrete_keys(str(chunk_key)) | {str(mk) for mk, _ in src}
         ctrl = [fit(np.asarray(v[0], dtype=float))
-                for k, v in self._durable_concepts.items() if str(k) not in members]
+                for k, v in self._durable_concepts.items() if str(k) not in excluded]
         if len(ctrl) >= 3:
             a = np.asarray(ctrl)                             # how a TYPICAL known word fits these members
         else:                                                # cold start — random-phase floor
@@ -812,6 +831,7 @@ class BeliefCore:
         fits, _res, _bar = self.name_gate(key, name_phases, sigma_k=sigma_k)
         if fits and str(key) in self._durable_chunks:
             self._chunk_names[str(key)] = name
+            self._chunk_name_ph[str(key)] = np.asarray(name_phases, dtype=float)[: self.n] % TWO_PI
         return fits
 
     def rem_downscale(self, factor: float = _DURABLE_REM_FACTOR, floor: float = _DURABLE_REM_FLOOR) -> int:
@@ -827,6 +847,7 @@ class BeliefCore:
                 if store[k][1] < float(floor):
                     del store[k]
                     self._chunk_names.pop(k, None)               # a pruned chunk loses its name (use-it-or-lose-it)
+                    self._chunk_name_ph.pop(k, None)
                     pruned += 1
         return pruned
 
@@ -888,6 +909,7 @@ class BeliefCore:
             # a named metawell is a spiral rung — its name must outlive the reload alongside its body
             # (same gap the 07-24 audit closed for the body: «existing ≠ persisted»).
             "chunk_names": dict(self._chunk_names),
+            "chunk_name_ph": {k: np.asarray(v).tolist() for k, v in self._chunk_name_ph.items()},
         }
 
     @classmethod
@@ -912,6 +934,9 @@ class BeliefCore:
             # names ride alongside — only for chunks that actually reloaded (a stale name has no body)
             inst._chunk_names = {str(k): str(v) for k, v in d.get("chunk_names", {}).items()
                                  if str(k) in inst._durable_chunks}
+            inst._chunk_name_ph = {str(k): np.asarray(v, dtype=float)
+                                   for k, v in d.get("chunk_name_ph", {}).items()
+                                   if str(k) in inst._durable_chunks}
             inst.reset()                                  # rebuild W from resident + durable chunks
         except Exception:
             pass                                          # corrupt/old bundle → empty core, relearns
