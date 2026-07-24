@@ -110,6 +110,10 @@ class PersistenceMixin:
                           if getattr(self, "_route_cue_mean", None) is not None else None),
             "route_meta": dict(getattr(self, "_route_place_meta", {}) or {}),   # deictic marks — refer to a place wordlessly
             "route_risk": dict(getattr(self, "_route_place_risk", {}) or {}),   # the world beyond the turn — risk lived at each place
+            # THE DRIVEN MAP — the place/scene organ («где я», «что за поворотом», «я был там когда X»).
+            # Built itself every frame and was thrown away on every restart; now it outlives the boundary
+            # like the ear's words and the route's landmarks (Igor 07-23). None until a place is seen.
+            "scene_map": self._scene_map_to_dict(),
             # The BODY it has felt out — how much the world slides per unit of steer (`gain`) and how
             # long it takes to answer (`lag`). Learned from lived command/drift pairs, and until now
             # thrown away on every restart: the substrate woke up unable to predict its own body and
@@ -299,6 +303,10 @@ class PersistenceMixin:
         rk = data.get("route_risk")              # …and the risk lived at each place (the world beyond the turn)
         if rk:
             self._route_place_risk = {k: float(v) for k, v in rk.items()}
+        try:
+            self._scene_map_from_dict(data.get("scene_map"))   # the driven map — «где я» survives the reload
+        except Exception:
+            pass
         # Loop continuity. last_seen_ts may be None (serialized sentinel) →
         # restore -inf so first sensor reading «from epoch» counts as new.
         self.loop.ts = float(loop_data.get("ts", 0.0))

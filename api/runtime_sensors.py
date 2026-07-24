@@ -350,6 +350,58 @@ class SensorsMixin:
             self._scene_last = view
         return {"view": view, "known": bool(deepened), "n_views": len(bc._durable_chunks)}
 
+    def _scene_map_to_dict(self) -> "dict | None":
+        """Serialise the place/scene organ so the driven MAP outlives a restart (Igor 07-23). The
+        organ is a BeliefCore (its durable chunks now persist) PLUS the state that makes those
+        chunks a map: the succession counts `_scene_edges` (what follows what — «что за поворотом»),
+        the retinotopic layouts `_scene_look` (where to LOOK for a place), the fray history, and the
+        object weather the corner stands out against. Episodes (place⊗object) already ride in
+        phase_memory (the soul), so «что стоит в месте» survives with the store — this carries the
+        PLACE side that had no home. None until the substrate has actually seen a place."""
+        import numpy as _np
+        bc = getattr(self, "_scene_views", None)
+        if bc is None:
+            return None
+        es = getattr(self, "_episode_shape", None)
+        ow = getattr(self, "_obj_weather", None)
+        return {
+            "views": bc.to_dict(),
+            "step": int(getattr(self, "_scene_step", 0)),
+            "last": getattr(self, "_scene_last", None),
+            "known": bool(getattr(self, "_scene_known", False)),
+            "edges": {v: {k: float(c) for k, c in nx.items()}
+                      for v, nx in getattr(self, "_scene_edges", {}).items()},
+            "look": {v: _np.asarray(f, dtype=float).tolist()
+                     for v, f in getattr(self, "_scene_look", {}).items()},
+            "change": [float(x) for x in getattr(self, "_scene_change", [])],
+            "episode_shape": list(es) if es is not None else None,
+            "obj_weather": _np.asarray(ow, dtype=float).tolist() if ow is not None else None,
+        }
+
+    def _scene_map_from_dict(self, d: "dict | None") -> None:
+        """Rebuild the place/scene organ from a bundle. Sets EVERY sibling `see_place` would
+        otherwise init lazily — with `_scene_views` restored, see_place skips its init block, so a
+        missing sibling would AttributeError on the next frame."""
+        import numpy as _np
+        from core.belief_core import BeliefCore
+        if not d:
+            return
+        self._scene_views = BeliefCore.from_dict(d["views"])
+        self._scene_prev = None
+        self._scene_change = [float(x) for x in d.get("change", [])]
+        self._scene_step = int(d.get("step", 0))
+        self._scene_last = d.get("last")
+        self._scene_known = bool(d.get("known", False))
+        self._scene_edges = {v: {k: float(c) for k, c in nx.items()}
+                             for v, nx in d.get("edges", {}).items()}
+        self._scene_look = {v: _np.asarray(f, dtype=float) for v, f in d.get("look", {}).items()}
+        es = d.get("episode_shape")
+        if es is not None:
+            self._episode_shape = tuple(es)
+        ow = d.get("obj_weather")
+        if ow is not None:
+            self._obj_weather = _np.asarray(ow, dtype=float)
+
     def _lay_episodes(self, place: "dict | None", attended: list) -> None:
         """BIND «where I am» to «what stands there» — the stage the two visual branches never had.
 
