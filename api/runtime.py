@@ -1924,6 +1924,15 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                         self.teach_object_name(_ans)
                     except Exception:
                         pass
+            # ANSWER to the substrate's «что с этим делать?» — active learning of the CONSEQUENCE. If it
+            # asked what to DO about a named object last turn, this reply teaches the object → action edge.
+            elif getattr(self, "_consequence_asking", None):
+                _ca = text.strip().strip(" .!?\"'»«")[:40]
+                if _ca:
+                    try:
+                        self.teach_object_consequence(_ca)
+                    except Exception:
+                        pass
             # Show-and-tell grounding — «это X» while the eye watches names the tracked object on the
             # WAVE feature (no DINOv2); next frames read it as «X» in the hierarchy. Vision learns words
             # the way the rest does — told, while seeing. Isolated: only fires on «это …» with a live stream.
@@ -2244,6 +2253,10 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             pass
         try:
             self._curious_about_object()          # active learning: point at a nameless object, ask its name
+        except Exception:
+            pass
+        try:
+            self._curious_about_consequence()     # …and if it's named but its consequence unknown, ask «что делать?»
         except Exception:
             pass
         self._maybe_voice_settled(settled)
@@ -2607,7 +2620,45 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                 metric="proximity", exclude_action="drive")   # drive keys on perception, not felt — same shape, other space
             rpes = [float(e.outcome_rpe) for (_i, _s, e) in hits
                     if e.outcome_rpe is not None]
-            return sum(rpes) / len(rpes) if rpes else None
+            hist = sum(rpes) / len(rpes) if rpes else None
+            # ⊙ The CONSEQUENCE of what I SEE reaches active inference: a held object whose consequence
+            # means STOP/AVOID predicts a NEGATIVE outcome for continuing, GO a positive one — the object →
+            # action edge (W_asym) steering the act BEFORE reacting. Combined with the felt-history prediction.
+            cbias = self._consequence_outcome_bias()
+            if cbias is None:
+                return hist
+            return cbias if hist is None else 0.5 * hist + 0.5 * cbias
+        except Exception:
+            return None
+
+    def _consequence_outcome_bias(self) -> "float | None":
+        """Predicted outcome from what I SEE — the object→consequence edge (`object_consequence`) reaching
+        active inference. A currently-held object whose consequence resonates with STOP/DANGER biases the
+        outcome NEGATIVE (hold back / change the act); one resonant with GO biases positive. This is «что
+        делать» steering the motor act, not a reflex: perception predicts the outcome, the act follows
+        (Igor: следствие правит действие). Returns a bias in ~[-1, 1], or None if nothing in view carries
+        a consequence. Substrate-relative to the semantic axis stop↔go, no hand-set action table."""
+        try:
+            held = getattr(self, "_object_held", None) or {}
+            proj = getattr(self, "_object_proj", None)
+            if not held or proj is None:
+                return None
+            cons = [c for c in (self.object_consequence(o) for o in held) if c]
+            if not cons:
+                return None
+            import numpy as _np
+
+            def ph(w):
+                return proj._project(_np.asarray(self.text_encoder.encode(w), dtype=float))
+            stop_ph = ph("стоп остановиться опасность нельзя тормозить")
+            go_ph = ph("ехать продолжать можно вперёд свободно")
+            biases = []
+            for c in cons:
+                cph = ph(c)
+                s = float(_np.cos(cph - stop_ph).mean())
+                g = float(_np.cos(cph - go_ph).mean())
+                biases.append(g - s)                          # GO → positive outcome, STOP → negative
+            return float(_np.mean(biases))
         except Exception:
             return None
 

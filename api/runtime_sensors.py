@@ -457,6 +457,9 @@ class SensorsMixin:
         ask = getattr(self, "_object_asking", None)
         if ask is not None and ask not in now_held:
             self._object_asking = None
+        cask = getattr(self, "_consequence_asking", None)
+        if cask is not None and cask not in now_held:
+            self._consequence_asking = None                   # consequence question also ephemeral
         return {"objects": seen, "n_objects": len(protos)}
 
     def object_deixis(self, oid: str) -> str:
@@ -543,6 +546,59 @@ class SensorsMixin:
         self._emit_event("object_question", {"object": oid, "deixis": desc, "text": text[:300],
                                              "bbox": pos.get("bbox"), "cx": pos.get("cx"), "cy": pos.get("cy")})
         self._record_s1("object_question")
+
+    def _curious_about_consequence(self):
+        """ACTIVE LEARNING of the CONSEQUENCE (Igor 07-24) — the substrate knows WHAT an object is but not
+        what to DO about it, so it asks «что с этим делать?». The next rung of «рождение вопроса»: the object
+        has a NAME (self-learned + taught) but no W_asym edge forward — the missing side is the CONSEQUENCE.
+        Same gates as the name question: one mouth, held + dwelt (you ask about a thing you are looking at),
+        ephemeral (object leaves → dropped). Answer teaches `learn_object_consequence`, which atrophies."""
+        protos = getattr(self, "_object_protos", None)
+        if not protos or not (self._llm_active() and not self._llm_busy()):
+            return
+        if getattr(self, "_object_asking", None) is not None or getattr(self, "_consequence_asking", None) is not None:
+            return                                            # one question at a time (name OR consequence)
+        held = getattr(self, "_object_held", None) or {}
+        named = getattr(self, "_object_named", {})
+        dwell = getattr(self, "_object_dwell", {})
+        cons_asked = getattr(self, "_consequence_asked", None)
+        if cons_asked is None:
+            cons_asked = self._consequence_asked = set()
+        # a NAMED object, held + dwelt, that has NO consequence yet and wasn't already asked about
+        cands = [(dwell.get(oid, 0), oid) for oid in held
+                 if oid in named and oid not in cons_asked
+                 and dwell.get(oid, 0) >= 3 and self.object_consequence(oid) is None]
+        if not cands:
+            return
+        _, oid = max(cands)
+        nm = named[oid]
+        prompt = (f"Ты ВИДИШЬ знакомый предмет — «{nm}» — узнаёшь его, но не знаешь, ЧТО с ним ДЕЛАТЬ или что "
+                  "он предвещает. Спроси у человека ОДНОЙ короткой живой фразой от первого лица, что делать, "
+                  "когда видишь такое. Только вопрос, без кавычек и пояснений.")
+        try:
+            text = self.llm_gateway.chat(prompt, self.substrate, self.loop.state,
+                                         graph=None, text_encoder=None, rag_top_k=0, runtime=self).strip()
+        except Exception:
+            return
+        if not text:
+            return
+        cons_asked.add(oid)
+        self._consequence_asking = oid                        # the next user turn teaches this object's consequence
+        pos = getattr(self, "_object_pos", {}).get(oid) or {}
+        self._emit_event("consequence_question", {"object": oid, "name": nm, "text": text[:300],
+                                                  "bbox": pos.get("bbox"), "cx": pos.get("cx"), "cy": pos.get("cy")})
+        self._record_s1("consequence_question")
+
+    def teach_object_consequence(self, consequence: str) -> "str | None":
+        """The human ANSWERED «что с этим делать?» — bind the consequence to the object the substrate asked
+        about (`learn_object_consequence` → a W_asym edge object → action). Active learning, substrate-
+        initiated; distinct from the NAME answer (`teach_object_name`). Returns the object id, or None."""
+        oid = getattr(self, "_consequence_asking", None)
+        if not oid or not str(consequence).strip():
+            return None
+        got = self.learn_object_consequence(oid, str(consequence).strip())
+        self._consequence_asking = None
+        return oid if got else None
 
     def teach_object_name(self, name: str) -> "str | None":
         """The human ANSWERED the substrate's «что это?» — bind the word to the object it just asked about.
