@@ -370,6 +370,7 @@ class SensorsMixin:
         if protos is None:
             protos = self._object_protos = {}                 # oid → riding fused phase (the durable identity)
             self._object_weight: dict = {}                    # oid → deepen weight (use-it-or-lose-it)
+            self._object_feat: dict = {}                      # oid → last fused FEATURE (for teach-on-answer, active learning)
             self._object_step = 0
             self._object_proj = BeliefCore(n_units=_SCENE_UNITS, seed=_SCENE_SEED + 1)
         proj = self._object_proj
@@ -408,8 +409,86 @@ class SensorsMixin:
                 oid = f"obj{self._object_step}"
                 protos[oid] = ph.copy()
                 self._object_weight[oid] = 1.0
+            self._object_feat[oid] = _np.asarray(fused, dtype=float)   # keep the feature for teach-on-answer
             seen.append({"id": oid, "known": known})
         return {"objects": seen, "n_objects": len(protos)}
+
+    def object_deixis(self, oid: str) -> str:
+        """A wordless POINTER to a known-but-nameless object — deixis is exactly reference WITHOUT a name
+        (the roadmap's «wordless refer» seed). A recognised-but-unnamed object can only be POINTED at until
+        a facet is itself named — and the pointer is enough for «что это?». If the recogniser happens to
+        half-match something already taught, offer that as a hedge («похоже на …»), else pure deixis."""
+        hint = ""
+        try:
+            feat = getattr(self, "_object_feat", {}).get(oid)
+            vc = getattr(self, "vision_concepts", None)
+            if feat is not None and vc is not None and getattr(vc, "concepts", lambda: [])():
+                w, s = vc.recognize(feat)
+                if w and 0.3 < float(s) < 0.6:                # a weak resemblance — a hedge, not a name
+                    hint = f", похоже на {w}"
+        except Exception:
+            pass
+        return f"вот это{hint} — узнаю по виду, но не помню названия"
+
+    def _curious_about_object(self):
+        """ACTIVE LEARNING — the substrate ASKS about an object it KNOWS but cannot NAME (Igor: «субстрат
+        спрашивает человека»). see_object gives a durable self-learned identity (an address), but with no
+        word it is «крутится на языке» — held, recognised, nameless. So the substrate does the epistemic act
+        (active inference): it asks «что это?» with a DEICTIC pointer (object_deixis), and the answer teaches
+        the name (`teach_object_name`), which then ATROPHIES — the address carries recognition, the word only
+        scaffolds. Rooted in «рождение вопроса» (wave-operations): a missing side of a relation IS a question;
+        here the missing side is the NAME of a known object. Fires from the voice thread, gated on the object
+        being DURABLE (asked-about only what recurs) and NEW (not already asked), through the one mouth."""
+        protos = getattr(self, "_object_protos", None)
+        if not protos or not (self._llm_active() and not self._llm_busy()):
+            return
+        weights = getattr(self, "_object_weight", {})
+        named = getattr(self, "_object_named", None)
+        if named is None:
+            named = self._object_named = {}                   # oid → taught name (atrophy-tracked)
+        asked = getattr(self, "_object_asked", None)
+        if asked is None:
+            asked = self._object_asked = set()
+        # a DURABLE object (recurred) that has no name and hasn't been asked about
+        cands = [(w, oid) for oid, w in weights.items()
+                 if w >= 3.0 and oid not in named and oid not in asked]
+        if not cands:
+            return
+        _, oid = max(cands)
+        desc = self.object_deixis(oid)
+        prompt = (f"Ты ВИДИШЬ предмет ({desc}) — узнаёшь его по виду, но НЕ знаешь, как он называется. "
+                  "Спроси у человека ОДНОЙ короткой живой фразой от первого лица, что это за предмет. "
+                  "Только вопрос, без кавычек и пояснений.")
+        try:
+            text = self.llm_gateway.chat(prompt, self.substrate, self.loop.state,
+                                         graph=None, text_encoder=None, rag_top_k=0, runtime=self).strip()
+        except Exception:
+            return
+        if not text:
+            return
+        asked.add(oid)
+        self._object_asking = oid                             # the answer to the NEXT user turn teaches this object
+        self._emit_event("object_question", {"object": oid, "deixis": desc, "text": text[:300]})
+        self._record_s1("object_question")
+
+    def teach_object_name(self, name: str) -> "str | None":
+        """The human ANSWERED the substrate's «что это?» — bind the word to the object it just asked about.
+        The address was self-learned (see_object); the name scaffolds on top and the recogniser (VisionConcepts)
+        learns it too, so next time the object is NAMED, not «obj5». Atrophy is the existing pattern: once the
+        object recurs named, the taught word is redundant. Returns the object id taught, or None."""
+        oid = getattr(self, "_object_asking", None)
+        feat = getattr(self, "_object_feat", {}).get(oid) if oid else None
+        if not oid or feat is None or not str(name).strip():
+            return None
+        nm = str(name).strip()
+        self._object_named[oid] = nm
+        try:
+            self.vision_concepts.learn(feat, nm)              # the recogniser learns the word (teacher, will atrophy)
+        except Exception:
+            pass
+        self._object_asking = None
+        self._emit_event("object_taught", {"object": oid, "name": nm})
+        return oid
 
     def _scene_map_to_dict(self) -> "dict | None":
         """Serialise the place/scene organ so the driven MAP outlives a restart (Igor 07-23). The
