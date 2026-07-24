@@ -829,6 +829,15 @@ class VideoStream:
         return {
             "letter_concepts": self._letter_concepts.to_dict(),
             "form_concepts": self._form_concepts.to_dict(),
+            # OBJECT recognition by show-and-tell («это человек») and its named FACETS («цвет серый»,
+            # «поверхность пушистая») — these learn persistently via name_object /
+            # learn_object_properties, but were dropped on every reload: the eye woke up unable to
+            # recognise an object it had been taught, and re-teaching was the only way. Same shape as
+            # the scene map's gap (Igor 07-24 audit). VisionConcepts serialises fine — it just was
+            # never in the bundle.
+            "shape_concepts": self._shape_concepts.to_dict(),
+            "colour_concepts": self._colour_concepts.to_dict(),
+            "texture_concepts": self._texture_concepts.to_dict(),
             "letter_forms": _forms(self._letter_forms),
             "object_forms": _forms(self._object_forms),
             "word_memory": sorted(self._word_memory),
@@ -848,6 +857,14 @@ class VideoStream:
         from core.vision_concepts import VisionConcepts
         self._letter_concepts = VisionConcepts.from_dict(d.get("letter_concepts") or {})
         self._form_concepts = VisionConcepts.from_dict(d.get("form_concepts") or {})
+        # taught objects + their facets — restore only when the bundle carries them (old bundles
+        # keep the fresh __init__ organs, so a pre-fix save doesn't wipe a running session)
+        if d.get("shape_concepts"):
+            self._shape_concepts = VisionConcepts.from_dict(d["shape_concepts"])
+        if d.get("colour_concepts"):
+            self._colour_concepts = VisionConcepts.from_dict(d["colour_concepts"])
+        if d.get("texture_concepts"):
+            self._texture_concepts = VisionConcepts.from_dict(d["texture_concepts"])
         self._letter_forms = {k: np.asarray(f, dtype=float)
                               for k, f in (d.get("letter_forms") or {}).items()}
         self._object_forms = {k: np.asarray(f, dtype=float)
