@@ -82,6 +82,7 @@ class BeliefCore:
         self._chunk_src: dict[str, list] = {}                     # chunk key → [(member key, phases)] (recursive «разворот»)
         self._durable_chunks: dict[str, list] = {}                # chunk key → [phases, weight, src] — CONSOLIDATED, survives reset
         self._durable_concepts: dict[str, list] = {}              # concept nid → [phases, weight] — held-activity → WAVE resident (3a)
+        self._chunk_names: dict[str, str] = {}                    # durable chunk key → its NAME (a word read OFF the metawell, S2-proposed + wave-gated) — the spiral's rung
 
     # ── embedding projection (the organ is its own adapter: embedding → N phases) ──
     def _project(self, embedding) -> np.ndarray:
@@ -749,6 +750,7 @@ class BeliefCore:
                 if len(self._durable_chunks) > _DURABLE_CHUNK_CAP:
                     weakest = min(self._durable_chunks, key=lambda k: self._durable_chunks[k][1])
                     del self._durable_chunks[weakest]
+                    self._chunk_names.pop(weakest, None)         # a forgotten chunk drops its name too
 
     def chunk_members(self, key: str) -> list:
         """The member keys folded into a chunk-slot — ONE level of «разворот». Empty for a concrete. For a
@@ -756,6 +758,61 @@ class BeliefCore:
         concrete phases). Reads `_chunk_src` — the exact membership the chunk was built from."""
         src = self._chunk_src.get(str(key))
         return [mk for mk, _ in src] if src else []
+
+    def chunk_name(self, key: str) -> "str | None":
+        """The NAME a durable chunk has earned, or None while it is still a nameless metawell. A named
+        chunk is a rung on the spiral: it reads out as ONE word instead of a member list, so it can enter
+        the next floor's superposition as an element (docs/abstraction-spiral.ru.md)."""
+        return self._chunk_names.get(str(key))
+
+    def name_gate(self, chunk_key: str, name_phases: np.ndarray, sigma_k: float = 1.5,
+                  n_rand: int = 48) -> "tuple[bool, float, float]":
+        """The WAVE GATE on an S2-PROPOSED name (name_resonance_probe: S2 generates, the wave gates). A
+        name is accepted only when it fits the metawell above how a TYPICAL known word does — honest-by-
+        construction, the place_says_itself rule made mechanical: the word is read OFF the result, never
+        asserted into it. Its job is to catch an S2 MISFIRE, not to judge aesthetics.
+
+        Two design choices the probes forced:
+          · SHARP, not blurry — resonance is measured against the members (the unfolded concretes), NOT
+            the superposition-metawell. Averaging phases is «муть» (wave-operations); a name resonates
+            with the SPECIFICS it names. Mean over members = sharp matching.
+          · a REAL-WORD control, not random phases — an unrelated WORD resonates ~0.1-0.18 (embeddings
+            share structure), while random phases resonate ~0 and scale as 1/√n, so a random-phase bar
+            collapses in a large belief and lets any word through (measured: bar +0.056 at n=256). The
+            control is the field's OTHER known concepts — how a typical word sits on these members — with
+            this chunk's own members excluded (a member fits trivially: the ceiling, not a control). Bar =
+            mean+kσ. Random phases are only the cold-start fallback (< 3 other concepts known).
+        Returns (fits, resonance, bar)."""
+        src = self._chunk_src.get(str(chunk_key))
+        if not src:
+            return False, 0.0, 0.0
+        member_phs = [np.asarray(p, dtype=float) for _, p in src]
+        nph = np.asarray(name_phases, dtype=float)[: self.n] % TWO_PI
+
+        def fit(ph):                                          # SHARP: mean resonance with the concretes
+            return float(np.mean([float(np.cos(ph - mp).mean()) for mp in member_phs]))
+
+        res = fit(nph)
+        members = {str(mk) for mk, _ in src}
+        ctrl = [fit(np.asarray(v[0], dtype=float))
+                for k, v in self._durable_concepts.items() if str(k) not in members]
+        if len(ctrl) >= 3:
+            a = np.asarray(ctrl)                             # how a TYPICAL known word fits these members
+        else:                                                # cold start — random-phase floor
+            rng = np.random.default_rng(self._seed)
+            a = np.array([fit(rng.uniform(0, TWO_PI, self.n)) for _ in range(n_rand)])
+        bar = float(a.mean() + sigma_k * a.std())
+        return res > bar and res > 0.0, res, bar
+
+    def name_chunk(self, key: str, name: str, name_phases: np.ndarray,
+                   sigma_k: float = 1.0) -> bool:
+        """Give a durable chunk a name IF it passes `name_gate`. The name is stored as a read-off label,
+        NOT written into the chunk key (which stays the member-address «chunk:…|…»): place_says_itself —
+        merging discovers sameness, the name is read off the result. Returns True if the name took."""
+        fits, _res, _bar = self.name_gate(key, name_phases, sigma_k=sigma_k)
+        if fits and str(key) in self._durable_chunks:
+            self._chunk_names[str(key)] = name
+        return fits
 
     def rem_downscale(self, factor: float = _DURABLE_REM_FACTOR, floor: float = _DURABLE_REM_FLOOR) -> int:
         """REM synaptic homeostasis (Tononi SHY; Igor «ночью связи ослабевают при сне»). Every consolidated
@@ -769,6 +826,7 @@ class BeliefCore:
                 store[k][1] *= float(factor)
                 if store[k][1] < float(floor):
                     del store[k]
+                    self._chunk_names.pop(k, None)               # a pruned chunk loses its name (use-it-or-lose-it)
                     pruned += 1
         return pruned
 
@@ -827,6 +885,9 @@ class BeliefCore:
             },
             "durable_concepts": {k: [np.asarray(v[0]).tolist(), float(v[1])]
                                  for k, v in self._durable_concepts.items()},
+            # a named metawell is a spiral rung — its name must outlive the reload alongside its body
+            # (same gap the 07-24 audit closed for the body: «existing ≠ persisted»).
+            "chunk_names": dict(self._chunk_names),
         }
 
     @classmethod
@@ -848,6 +909,9 @@ class BeliefCore:
             }
             inst._durable_concepts = {k: [np.asarray(v[0], dtype=float), float(v[1])]
                                       for k, v in d.get("durable_concepts", {}).items()}
+            # names ride alongside — only for chunks that actually reloaded (a stale name has no body)
+            inst._chunk_names = {str(k): str(v) for k, v in d.get("chunk_names", {}).items()
+                                 if str(k) in inst._durable_chunks}
             inst.reset()                                  # rebuild W from resident + durable chunks
         except Exception:
             pass                                          # corrupt/old bundle → empty core, relearns

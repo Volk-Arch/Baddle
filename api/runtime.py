@@ -1747,7 +1747,8 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                         _tr.append({"itog": list(_settled["itog"])[:5], "t": int(self.loop.tick_count)})
                         self._thought_trail = _tr[-6:]
                     # OFF the tick — the LLM round-trip must not stall driving (`_voice_async`).
-                    self._voice_async(lambda: self._maybe_voice_settled(_settled))
+                    # One mouth: name a fresh metawell (rare) THEN voice the thought, in one thread.
+                    self._voice_async(lambda: self._on_settle_voice(_settled))
             except Exception:
                 pass
 
@@ -2024,8 +2025,20 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         map belief keys → graph node texts (short). Turns the raw recursive chunk-keys into «о чём» the thought
         settled — for the «придумал» reply and the panel."""
         concepts, seen = [], set()
+        bc = getattr(self.substrate, "belief_core", None)
         keys = list(decode.keys()) if isinstance(decode, dict) else list(decode)
         for key in keys:
+            # ⊙⊙ A NAMED metawell reads out as its ONE word — the spiral rung. This SUBSUMES the member
+            # enumeration: an unnamed chunk still unfolds to its parts (below), a named one participates
+            # in the thought AS a concept, not as a list. That is what naming buys (abstraction-spiral §3).
+            nm = bc.chunk_name(key) if bc is not None else None
+            if nm:
+                if nm.lower() not in seen:
+                    seen.add(nm.lower())
+                    concepts.append(nm)
+                if len(concepts) >= 6:
+                    return concepts
+                continue
             for m in self._expand_keys(key):
                 try:
                     node = self.graph.get_node(int(m))
@@ -2207,6 +2220,65 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             ingest_text_to_wave(self, text, source="settled_thought")
         except Exception:
             pass
+
+    def _on_settle_voice(self, settled: dict) -> None:
+        """One voice-thread act on a settle: first try to NAME a fresh nameless metawell (the spiral
+        rung — rare, gated), then voice the settled thought. Serial, one mouth (`_voice_async`)."""
+        try:
+            self._maybe_name_chunk()
+        except Exception:
+            pass
+        self._maybe_voice_settled(settled)
+
+    def _maybe_name_chunk(self) -> None:
+        """Give a nameless durable metawell a NAME — the spiral rung (docs/abstraction-spiral.ru.md,
+        Igor 2026-07-24). The wave crystallised a chunk-of-chunks (a durable BODY); now S2 proposes a
+        word by UNFOLDING its members (name_resonance_probe: S2 GENERATES — the metawell's own resonance
+        can't single the name out from its parts), and the WAVE GATES it (`name_gate`: accepted only if
+        the word resonates with the metawell above chance — honest-by-construction, place_says_itself's
+        rule that the name is READ OFF the result, never written into the key). A named chunk then reads
+        out as ONE word (`_readable_itog` subsumes the member list) and can enter the next floor's
+        superposition as an element. Silent for a VISION metawell — its members are wordless (the object-
+        identity island), so there is nothing to name it FROM yet."""
+        import numpy as _np
+        bc = getattr(self.substrate, "belief_core", None)
+        if bc is None or not getattr(bc, "_durable_chunks", None):
+            return
+        held = set(bc.held_keys())
+        cands = [k for k in bc._durable_chunks
+                 if str(k).startswith("chunk:") and not bc.chunk_name(k) and k in held]
+        if not cands:
+            return
+        key = cands[0]
+        members = self._readable_itog({key: None})       # unfold to member WORDS (unnamed → its members)
+        if len(members) < 2:
+            return                                        # wordless members (vision island) — nothing to name from
+        if not (self._llm_active() and not self._llm_busy()):
+            return                                        # one mouth — the voice is busy
+        prompt = (f"Набор понятий, которые сошлись в одну тему: {', '.join(members[:6])}. "
+                  "Назови эту тему ОДНИМ обобщающим словом (существительное). "
+                  "Только само слово — без кавычек, без пояснений.")
+        try:
+            raw = self.llm_gateway.chat(prompt, self.substrate, self.loop.state,
+                                        graph=None, text_encoder=None, rag_top_k=0, runtime=self).strip()
+        except Exception:
+            return
+        name = (raw.split()[0].strip(".,!?;:«»\"'()[]").lower() if raw else "")
+        if not name or len(name) > 40:
+            return
+        try:
+            nph = bc._project(_np.asarray(self.text_encoder.encode(name), dtype=float))
+        except Exception:
+            return
+        # the WAVE decides — a name counts when it SITS in the field, not because S2 said it
+        if bc.name_chunk(key, name, nph):
+            try:                                          # the name is now a concept too — it can be recalled, linked, analogised
+                self.graph.add_node(name, node_type="chunk_name", topic="abstraction",
+                                    extras={"names_chunk": str(key), "members": members[:6]})
+            except Exception:
+                pass
+            self._emit_event("chunk_named", {"name": name, "members": members[:6], "chunk": str(key)})
+            self._record_s1("chunk_named")
 
     def spontaneous(self) -> Optional[dict]:
         """V1-style spontaneous emission: z-score outlier memory recall.
