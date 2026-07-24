@@ -1,0 +1,121 @@
+"""reverse_drive_probe — drive the same route the OTHER way: place ≠ route.
+
+The other-AI follow-up (Igor 07-24): a place is order-independent — the SAME layout is the same
+place whichever way you pass it, so it must be RECOGNISED on a reverse drive. But the succession
+(`_scene_edges`, «что за поворотом») is DIRECTIONAL — it learned A→B→C, so the reverse order C→B→A
+must SURPRISE it. If both hold, the place abstraction and the route are provably different organs:
+one recognises, the other predicts, and only the predictor breaks when the order reverses.
+
+Uses the freshly-persistent map (`scene_map`): learn forward, save, then test each direction on a
+clean reload so neither pass contaminates the other's model.
+
+  A · PLACES (order-independent) — reverse-driving the learned map lays ~0 new places (recognised),
+      the same as a forward re-drive. Direction doesn't change WHAT a place is.
+  B · SUCCESSION (directional) — the FORWARD-learned edges predict the forward walk well and the
+      reverse walk poorly. The route knows its direction; reversing it breaks the prediction.
+
+Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/reverse_drive_probe.py
+"""
+import os
+import sys
+import tempfile
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_ROOT = os.path.dirname(_HERE)
+if _ROOT not in sys.path:
+    sys.path.insert(0, _ROOT)
+
+import numpy as np  # noqa: E402
+
+DATA = os.path.join(_ROOT, "media", "carla_drive_route")
+
+
+def drive(rt, frames, order):
+    """Feed frames in `order`, return the WALK — the sequence of distinct views visited."""
+    walk = []
+    for i in order:
+        rt.see_place(np.asarray(frames[i], dtype=float))
+        v = rt._scene_last
+        if v and (not walk or walk[-1] != v):
+            walk.append(v)
+    return walk
+
+
+def predict_accuracy(walk, edges):
+    """For each consecutive (v_i → v_{i+1}) in the walk, does the succession model's top guess from
+    v_i land on v_{i+1}? The model is the FORWARD-learned `edges` (never the reverse pass's own)."""
+    hits = tot = 0
+    for a, b in zip(walk, walk[1:]):
+        nxt = edges.get(a)
+        if not nxt:
+            continue
+        tot += 1
+        hits += int(max(nxt, key=nxt.get) == b)
+    return (hits / tot if tot else 0.0), tot
+
+
+def main():
+    fp = os.path.join(DATA, "frames.npy")
+    if not os.path.exists(fp):
+        print(f"  [SKIP] needs a capture in {os.path.basename(DATA)}")
+        return 1
+    from api.runtime import Runtime
+    frames = np.load(fp, mmap_mode="r")
+    n = min(len(frames), 900)
+
+    # ── learn forward ──
+    rt = Runtime(auto_load=False)
+    walk_fwd = drive(rt, frames, range(n))
+    learned = len(rt._scene_views._durable_chunks)
+    edges = {k: dict(v) for k, v in rt._scene_edges.items()}       # the forward succession model
+    print(f"learned forward: {learned} places · walk of {len(walk_fwd)} distinct views · "
+          f"{sum(len(v) for v in edges.values())} edges\n")
+    if learned < 3 or len(walk_fwd) < 5:
+        print("  INCONCLUSIVE — too little learnt to test")
+        return 1
+
+    bundle = os.path.join(tempfile.mkdtemp(prefix="revdrive_"), "soul.json")
+    rt.save(bundle)
+
+    # ═══ A · PLACES — recognised whichever way you drive ═══
+    fwd = Runtime(auto_load=False); fwd.load(bundle)
+    drive(fwd, frames, range(n))
+    new_fwd = len(fwd._scene_views._durable_chunks) - learned
+
+    rev = Runtime(auto_load=False); rev.load(bundle)
+    edges_frozen = {k: dict(v) for k, v in rev._scene_edges.items()}   # forward model, before reverse mutates it
+    walk_rev = drive(rev, frames, range(n - 1, -1, -1))
+    new_rev = len(rev._scene_views._durable_chunks) - learned
+
+    print("=== A · PLACES — order-independent (recognised both ways) ===")
+    print(f"   forward re-drive: +{new_fwd} new places")
+    print(f"   reverse drive   : +{new_rev} new places")
+    a_ok = new_rev <= max(2, int(0.25 * learned))
+    print(f"   {'PASS' if a_ok else 'FAIL'} — a place is the same place whichever way you pass it\n")
+
+    # ═══ B · SUCCESSION — directional (forward predicts forward, not reverse) ═══
+    fwd_acc, fwd_n = predict_accuracy(walk_fwd, edges)
+    rev_acc, rev_n = predict_accuracy(walk_rev, edges_frozen)
+    print("=== B · SUCCESSION — directional (the route knows its way) ===")
+    print(f"   forward walk, forward model: {fwd_acc:.0%} predicted (n={fwd_n})")
+    print(f"   reverse walk, forward model: {rev_acc:.0%} predicted (n={rev_n})")
+    b_ok = fwd_acc > rev_acc + 0.2 and fwd_acc > 0.3
+    print(f"   {'PASS' if b_ok else 'FAIL'} — reversing the drive SURPRISES the succession\n")
+
+    print("=== verdict ===")
+    if a_ok and b_ok:
+        print("  ⊙ Place and route are DIFFERENT organs, shown by dissociation: the place abstraction")
+        print("    recognises both directions (order-independent), while the succession predicts")
+        print("    forward and breaks in reverse (directional). Recognising WHERE ≠ knowing WHAT'S")
+        print("    NEXT — and only the second cares which way you're going.")
+    elif a_ok and not b_ok:
+        print("  ⊗ Places recognise both ways, but the succession does NOT break on reversal — either")
+        print("    the walk is too symmetric to tell, or the edges aren't as directional as assumed.")
+    else:
+        print("  ⊗ Places are NOT recognised on the reverse drive — the place abstraction is leaking")
+        print("    direction it shouldn't (a place should not depend on how you arrived).")
+    return 0 if (a_ok and b_ok) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
