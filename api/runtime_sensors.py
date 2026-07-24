@@ -371,6 +371,7 @@ class SensorsMixin:
             protos = self._object_protos = {}                 # oid → riding fused phase (the durable identity)
             self._object_weight: dict = {}                    # oid → deepen weight (use-it-or-lose-it)
             self._object_feat: dict = {}                      # oid → last fused FEATURE (for teach-on-answer, active learning)
+            self._object_pos: dict = {}                       # oid → last {cx,cy,bbox} in the frame — the DEICTIC pointer (where the eye looked)
             self._object_step = 0
             self._object_proj = BeliefCore(n_units=_SCENE_UNITS, seed=_SCENE_SEED + 1)
         proj = self._object_proj
@@ -410,14 +411,32 @@ class SensorsMixin:
                 protos[oid] = ph.copy()
                 self._object_weight[oid] = 1.0
             self._object_feat[oid] = _np.asarray(fused, dtype=float)   # keep the feature for teach-on-answer
+            try:                                              # WHERE it is — the deictic pointer for «что это?»
+                mm = _np.asarray(m)
+                ys, xs = _np.where(mm)
+                H, W = mm.shape[:2]
+                self._object_pos[oid] = {"cx": float(xs.mean()) / max(1, W),
+                                         "cy": float(ys.mean()) / max(1, H),
+                                         "bbox": [int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())]}
+            except Exception:
+                pass
             seen.append({"id": oid, "known": known})
         return {"objects": seen, "n_objects": len(protos)}
 
     def object_deixis(self, oid: str) -> str:
-        """A wordless POINTER to a known-but-nameless object — deixis is exactly reference WITHOUT a name
-        (the roadmap's «wordless refer» seed). A recognised-but-unnamed object can only be POINTED at until
-        a facet is itself named — and the pointer is enough for «что это?». If the recogniser happens to
-        half-match something already taught, offer that as a hedge («похоже на …»), else pure deixis."""
+        """A POINTER to a known-but-nameless object — deixis is reference WITHOUT a name (the roadmap's
+        «wordless refer» seed). Joint attention needs a shared referent, so the pointer is SPATIAL: where
+        the eye looked (`_object_pos` centroid) → «слева / справа / передо мной», so the human, seeing the
+        SAME frame (bbox rides in the emit), knows WHICH object. Words alone are ambiguous and would need
+        facet-words the nameless object lacks; the position is the finger. A weak recogniser half-match is
+        offered as a hedge («похоже на …»), never as a name."""
+        where = ""
+        pos = getattr(self, "_object_pos", {}).get(oid)
+        if pos:
+            cx, cy = float(pos.get("cx", 0.5)), float(pos.get("cy", 0.5))
+            horiz = "слева" if cx < 0.38 else "справа" if cx > 0.62 else "прямо передо мной"
+            near = " ближе ко мне" if cy > 0.6 else " вдали" if cy < 0.4 else ""
+            where = f", {horiz}{near}"
         hint = ""
         try:
             feat = getattr(self, "_object_feat", {}).get(oid)
@@ -428,7 +447,7 @@ class SensorsMixin:
                     hint = f", похоже на {w}"
         except Exception:
             pass
-        return f"вот это{hint} — узнаю по виду, но не помню названия"
+        return f"вот это{where}{hint} — узнаю по виду, но не помню названия"
 
     def _curious_about_object(self):
         """ACTIVE LEARNING — the substrate ASKS about an object it KNOWS but cannot NAME (Igor: «субстрат
@@ -468,7 +487,11 @@ class SensorsMixin:
             return
         asked.add(oid)
         self._object_asking = oid                             # the answer to the NEXT user turn teaches this object
-        self._emit_event("object_question", {"object": oid, "deixis": desc, "text": text[:300]})
+        pos = getattr(self, "_object_pos", {}).get(oid) or {}
+        # the bbox rides along so the UI can HIGHLIGHT the object on the shared frame — joint attention,
+        # the substrate points and the human sees WHICH thing, not just hears a description
+        self._emit_event("object_question", {"object": oid, "deixis": desc, "text": text[:300],
+                                             "bbox": pos.get("bbox"), "cx": pos.get("cx"), "cy": pos.get("cy")})
         self._record_s1("object_question")
 
     def teach_object_name(self, name: str) -> "str | None":
