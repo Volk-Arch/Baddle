@@ -350,6 +350,67 @@ class SensorsMixin:
             self._scene_last = view
         return {"view": view, "known": bool(deepened), "n_views": len(bc._durable_chunks)}
 
+    def see_object(self, image, depth=None) -> dict:
+        """Objects as SELF-LEARNED identities — Igor's «объект = абстракция граней» made live. Each
+        segmented object's FACETS (form ⊕ colour ⊕ texture ⊕ structure = `_fuse_recognition`) are the
+        members; the object is the chunk-address over them, recognised by RESONANCE against a durable proto
+        set, riding the matched proto (RIDE = the abstraction is stable, узнавание углубляет) or planting a
+        new one. SHARP over fused facets, NOT the averaged envelope surrogate the old identity probe used —
+        facet_conjunction_probe: fused facets separate objects +0.479 where the envelope got 28% < null.
+
+        A DIFFERENT organ from the place map (`_scene_views`, layout) and the short-term `ObjectTracker`
+        (frame-to-frame continuity): this is the LONG-TERM identity, the visual spiral's bottom floor — an
+        object is an abstraction, the same spiral on visual members. The bar is substrate-relative (mean+σ
+        of resonance with the OTHER protos), no magic constant. Returns the recognised/fresh object ids."""
+        import numpy as _np
+        from process.video import (_segment_objects, _shape_signature, _mask_chroma,
+                                    _object_texture, _object_structure, _fuse_recognition)
+        from core.belief_core import BeliefCore
+        protos = getattr(self, "_object_protos", None)
+        if protos is None:
+            protos = self._object_protos = {}                 # oid → riding fused phase (the durable identity)
+            self._object_weight: dict = {}                    # oid → deepen weight (use-it-or-lose-it)
+            self._object_step = 0
+            self._object_proj = BeliefCore(n_units=_SCENE_UNITS, seed=_SCENE_SEED + 1)
+        proj = self._object_proj
+        arr = _np.asarray(image, dtype=float)
+        try:
+            masks = _segment_objects(None, _np.asarray(depth, dtype=float)) if depth is not None else None
+        except Exception:
+            masks = None
+        if not masks:
+            return {"objects": [], "n_objects": len(protos)}
+        seen = []
+        for m in sorted(masks, key=lambda mm: -int(_np.asarray(mm).sum()))[:5]:
+            try:
+                fused = _fuse_recognition(_shape_signature(m), _mask_chroma(arr, m),
+                                          _object_structure(arr, m),
+                                          _object_texture(arr, m, self._cortical_visual_adapter))
+            except Exception:
+                continue
+            if fused is None:
+                continue
+            ph = proj._project(_np.asarray(fused, dtype=float))
+            oid, known = None, False
+            if protos:
+                keys = list(protos)
+                sims = _np.array([float(_np.cos(ph - protos[k]).mean()) for k in keys])
+                bi = int(sims.argmax())
+                rest = _np.delete(sims, bi)
+                # substrate-relative: this object stands out from the OTHER learned objects (not a constant)
+                bar = float(rest.mean() + rest.std()) if rest.size >= 3 else 0.45
+                if sims[bi] >= bar and sims[bi] > 0.3:
+                    oid, known = keys[bi], True
+                    protos[oid] = 0.75 * protos[oid] + 0.25 * ph      # RIDE toward the new view
+                    self._object_weight[oid] = self._object_weight.get(oid, 0.0) + 1.0
+            if oid is None:
+                self._object_step += 1
+                oid = f"obj{self._object_step}"
+                protos[oid] = ph.copy()
+                self._object_weight[oid] = 1.0
+            seen.append({"id": oid, "known": known})
+        return {"objects": seen, "n_objects": len(protos)}
+
     def _scene_map_to_dict(self) -> "dict | None":
         """Serialise the place/scene organ so the driven MAP outlives a restart (Igor 07-23). The
         organ is a BeliefCore (its durable chunks now persist) PLUS the state that makes those
