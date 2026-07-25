@@ -59,7 +59,9 @@ _DURABLE_OUTLIER_K = 5.0         # strictness of the «is this durable an unambi
 #                                  scenes): below 5 the route's recognitions start landing far from
 #                                  where the view was laid (67-91% within 10 m instead of 100%), above
 #                                  it recall falls with nothing bought back.
-_DURABLE_CONCEPT_CAP = 48        # pool of crystallising concretes; the resident takes the top-N
+_DURABLE_CONCEPT_CAP = 512       # pool of crystallising concretes; the resident takes the top-N
+#                                  ⊙ 48 was a working-set number. Crystallised concepts are LONG-TERM —
+#                                  they should not be evicted to make room for this afternoon (Igor 07-25).
 _DURABLE_CONCEPT_DEEPEN = 0.3    # per held-activation (LTP)
 _DURABLE_CONCEPT_INIT = 0.3
 _RESIDENT_TOP_N = 32             # self-core size (matches the old graph top-32)
@@ -67,7 +69,7 @@ _RESIDENT_TOP_N = 32             # self-core size (matches the old graph top-32)
 
 class BeliefCore:
     def __init__(self, n_units: int = 256, gain: float = 0.1, seed: int = 42,
-                 chunk_cap: "int | None" = None):
+                 chunk_cap: "int | None" = None, merge_by: str = "resonance"):
         self.n = int(n_units)
         self.gain = float(gain)
         self._seed = int(seed)
@@ -78,6 +80,15 @@ class BeliefCore:
         # ceiling for both silently capped reading at 24 words, which is why a taught page came back
         # as real words in the wrong places — 133 taught, 24 kept, the rest evicted.
         self.chunk_cap = None if chunk_cap is None else int(chunk_cap)
+        # ⊙⊙ WHAT COUNTS AS «THE SAME» — and the organ has to say, because the two answers are
+        # opposite. For THEMES, sameness is RESEMBLANCE: «животные» met again in a different mix is
+        # the same theme re-abstracted, and merging by resonance is what makes an abstraction
+        # accumulate instead of fragmenting. For a VOCABULARY, sameness is IDENTITY: «кот» and «ток»
+        # resonate strongly and are not two sightings of one word. Measured on a taught page — under
+        # resonance-merging 40 shown words kept only 26 addresses, 14 collapsed into neighbours, and
+        # reading came back as real words in the wrong places. Same machinery, one honest question:
+        # is this thing a variation, or another thing?
+        self.merge_by = str(merge_by)
         self.W_sym = np.zeros((self.n, self.n), dtype=complex)    # planted nodes (Hermitian)
         self.W_asym = np.zeros((self.n, self.n), dtype=complex)   # directed causal edges
         self._nodes: dict[str, np.ndarray] = {}                   # key → ξ (to name what's recognised)
@@ -722,6 +733,12 @@ class BeliefCore:
             cand_l2 = any(str(mk).startswith("chunk:") for mk, _ in self._chunk_src[chunk_key])
             dks = [d for d, e in self._durable_chunks.items()
                    if any(str(mk).startswith("chunk:") for mk, _ in e[2]) == cand_l2]
+            if self.merge_by == "identity":
+                # the SAME members in the same places, or nothing — a lexicon deepens a word it has
+                # met before and registers a new one otherwise; it never lets a neighbour absorb it
+                dks = []
+                if chunk_key in self._durable_chunks:
+                    best_k, best_res = chunk_key, 1.0
             if dks:
                 sims = np.array([float(np.cos(cph - self._durable_chunks[d][0]).mean()) for d in dks])
                 bi = int(sims.argmax())

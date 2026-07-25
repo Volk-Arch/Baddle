@@ -206,7 +206,7 @@ class PhaseMemory:
 
     def __init__(
         self,
-        max_size: int = 50000,
+        max_size: int = 400_000,   # days of living, not hours — RAM is cheap here (Igor 07-25):
         merge_threshold: float = 0.85,
     ):
         self.max_size = max_size
