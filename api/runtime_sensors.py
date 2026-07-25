@@ -874,6 +874,62 @@ class SensorsMixin:
                 parts.append((int(slot), ch))
         return "".join(c for _i, c in sorted(parts))
 
+    def teach_pointing(self, image, points) -> dict:
+        """A TEACHER LEADS THE EYE — «показывают и учат читать построчно, по слогам» (Igor 07-25).
+
+        The teacher touches a spot and says what is there; the eye takes whatever it holds AT that
+        spot and binds the name to it. Two things are learned from one act, and neither is declared:
+
+          · the WORD — the unit under the finger gets its name, exactly as an object does when a
+            human answers «что это?»;
+          · the DIRECTION — the finger's own path is the order. This is what could not be learned
+            from the page itself: the scan hands its points back in the order IT chose, so learning
+            from them only echoed the rule (measured: naming the same ink left-to-right and then
+            right-to-left gave one identical direction). A teacher's hand is independent of the
+            scan, so «слева направо» — or the other way, for another script — arrives as evidence.
+
+        `points` = [{x, y, name}] in the order the teacher touched them, in image pixels. Pointing at
+        PART of a word teaches that part — the syllable a child is led through is the same act on a
+        smaller unit, and needs nothing extra here.
+
+        Returns {taught, direction} — what was bound, and the direction now believed."""
+        import numpy as _np
+        vs = getattr(self, "_video_stream", None)
+        if vs is None:
+            from process.video import VideoStream
+            vs = self._video_stream = VideoStream(self)
+        pts = [p for p in (points or []) if p and p.get("name")]
+        if not pts:
+            return {"taught": 0, "direction": getattr(self, "_read_dir", None)}
+        got = vs.see_page_words(image)
+        if not got:
+            return {"taught": 0, "direction": getattr(self, "_read_dir", None)}
+        taught = 0
+        touched = []
+        for p in pts:
+            px, py = float(p.get("x", 0.0)), float(p.get("y", 0.0))
+            # what the eye holds under the finger — nearest by where the units actually sit
+            near = min(got, key=lambda w: (float(w.get("x", 0.0)) - px) ** 2
+                       + (float(w.get("y", 0.0)) - py) ** 2)
+            for _ in range(8):                            # a word settles over several meetings
+                self.see_word(near["units"])
+            if self.teach_word(str(p["name"])):
+                taught += 1
+            touched.append({"x": px, "y": py})
+            try:
+                vs.teach_words([str(p["name"])])
+            except Exception:
+                pass
+        # …and the FINGER'S OWN PATH is the direction — evidence the page could not give
+        prev = None
+        for p in pts:
+            if prev is not None:
+                self.learn_word_succession(str(prev["name"]), str(p["name"]))
+            prev = p
+        self.learn_reading_direction(touched)
+        return {"taught": taught, "direction": tuple(round(float(v), 3)
+                                                     for v in (getattr(self, "_read_dir", None) or (0.0, 0.0)))}
+
     def learn_reading_direction(self, words) -> None:
         """WHICH WAY TEXT RUNS — learned from being read TO, never declared (Igor 07-25: «мозг
         выучивает, что слово пишется слева направо… а у арабов наоборот»).
@@ -899,10 +955,26 @@ class SensorsMixin:
         if len(pts) < 2:
             return
         steps = [(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts, pts[1:])]
-        fwd = [s for s in steps if (s[0] ** 2 + s[1] ** 2) ** 0.5 > 1e-6]
+        # ⊙ each step counts ONCE, whatever its length: the mean of raw steps is dominated by the
+        # rare LINE RETURN (one long jump outweighed several short ones and tilted the direction to
+        # (0.88, 0.475), which then read the page as «ест мак кот»). Unit steps make it a vote on
+        # DIRECTION — the many small moves along the line carry it, the return leans it slightly,
+        # which is what «преобладающее направление» means.
+        fwd = []
+        for sx, sy in steps:
+            n = (sx * sx + sy * sy) ** 0.5
+            if n > 1e-6:
+                fwd.append((sx / n, sy / n))
         if not fwd:
             return
         v = _np.asarray(fwd, dtype=float).mean(axis=0)
+        # …and the LINE RETURN is a step AGAINST the prevailing one, so it names itself: take the
+        # vote, then re-take it among the steps that agree with it. The return drops out as an
+        # outlier the same way a place's corner stands out against its weather — no rule about
+        # «end of line», and it works whichever way the script runs.
+        agree = [f for f in fwd if float(f[0] * v[0] + f[1] * v[1]) > 0.0]
+        if len(agree) >= 2:
+            v = _np.asarray(agree, dtype=float).mean(axis=0)
         n = float(_np.hypot(v[0], v[1]))
         if n < 1e-6:
             return

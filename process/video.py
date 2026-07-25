@@ -2170,7 +2170,10 @@ class VideoStream:
             if n > 1e-6:
                 dx, dy = dx / n, dy / n
                 # project each word onto the learned direction; the line step is what breaks ties
-                out.sort(key=lambda w: (round((w["y"] * dy - w["x"] * dx) / 40.0),
+                # along the learned direction, grouped by the PERPENDICULAR (the line): for a
+                # direction d=(dx,dy) the across-axis is (-dy, dx) — a line is a band of equal
+                # across-value, and within it words are ordered by how far along d they sit
+                out.sort(key=lambda w: (round((-w["x"] * dy + w["y"] * dx) / 40.0),
                                         w["x"] * dx + w["y"] * dy))
         return out
 
