@@ -772,18 +772,43 @@ class SensorsMixin:
         if vs is None:
             from process.video import VideoStream
             vs = self._video_stream = VideoStream(self)
-        names = [w for w in str(text or "").split() if w]
+        raw = str(text or "")
+        names = [w for w in raw.split() if w]
         got = vs.see_page_words(image)
         if not got or not names:
             return {"taught": [], "n_words": len(got), "n_names": len(names)}
+        # ⊙⊙ MATCH LINE TO LINE when the text has lines. Stretching one proportional map across a
+        # whole page fails as soon as the counts differ — a hyphenated word is TWO components and one
+        # name, so every later word takes its neighbour's name and the page reads back as fluent
+        # nonsense (measured: 133 components against 111 names → 0% correct, «многочисленных» sitting
+        # where the title should be). Per line the drift cannot accumulate: it is reset at every row.
+        text_lines = [ln.split() for ln in raw.splitlines() if ln.strip()]
         taught = []
         M = len(names)
         for _ in range(max(1, int(passes))):
             got = vs.see_page_words(image)
-            for k, item in enumerate(got):
-                name = names[min(M - 1, int(k / max(1, len(got)) * M))]
-                self.see_word(item["units"])
-                self.teach_word(name)
+            rows: dict = {}
+            for item in got:
+                rows.setdefault(item["row"], []).append(item)
+            row_keys = sorted(rows)
+            for ri, rk in enumerate(row_keys):
+                line = rows[rk]
+                # this row's names: its own line when the text has as many lines, else the page share
+                if text_lines:
+                    # rows map to LINES proportionally — the counts need not be equal (the eye may
+                    # split a line in two, or miss a short one), but the drift is reset every row
+                    # instead of accumulating across the page
+                    ln_names = text_lines[min(len(text_lines) - 1,
+                                              int(ri / max(1, len(row_keys)) * len(text_lines)))] or names
+                else:
+                    a = int(ri / max(1, len(row_keys)) * M)
+                    b = int((ri + 1) / max(1, len(row_keys)) * M)
+                    ln_names = names[a:b] or names
+                L = len(ln_names)
+                for k, item in enumerate(line):
+                    name = ln_names[min(L - 1, int(k / max(1, len(line)) * L))]
+                    self.see_word(item["units"])
+                    self.teach_word(name)
         for k, item in enumerate(vs.see_page_words(image)):
             name = names[min(M - 1, int(k / max(1, len(got)) * M))]
             taught.append({"units": item["units"], "name": name,
