@@ -182,6 +182,10 @@ def reading_scan(read_map, thr_k: float = 0.5, min_row: int = 5):
                 fix.append({"x": (prev_end + c0) // 2, "y": int(cy), "r": r, "row": ri, "space": True})
             width = c1 - c0
             if width <= int(rh * 1.4):                   # one glyph → a single centred fixation (whole letter)
+                # ⊘ Sizing the crop to the GLYPH's own width instead of the row was tried (07-25) and
+                # is WRONG: it reads plausible for proportional type, but the hand's own strokes are
+                # not laid out like print, and drawing recall fell to 19% while word reading did not
+                # improve. The row-height crop is shared by print and handwriting; that is why it wins.
                 fix.append({"x": (c0 + c1) // 2, "y": int(cy), "r": r, "row": ri})
             else:                                        # merged / motion blob → sweep it letter by letter
                 x = c0

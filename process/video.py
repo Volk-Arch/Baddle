@@ -1827,7 +1827,16 @@ class VideoStream:
         if n < 1e-9:
             return None
         f = v / n
-        self._letter_hist.append(f)
+        # ⊙⊙ THE BASELINE IS LEARNED, NOT RUNNING — and `learn` finally does what this docstring always
+        # said it did. It was appended UNCONDITIONALLY, so reading a WORD refilled the baseline with
+        # that word's own letters (4-8 fixations, read over and over, against maxlen 60): the mean
+        # stopped being «ink is centred here» and became «this word», so subtracting it removed
+        # exactly what those letters share. Measured: 6/6 letters on shuffled cards, then 0/3 of the
+        # same letters inside a word — wrong, but STABLY wrong, because the contaminating context was
+        # itself stable. A decorrelator has to be the baseline of the ALPHABET, held still while
+        # reading, or it cancels the signal it exists to expose.
+        if learn:
+            self._letter_hist.append(f)
         if len(self._letter_hist) < 4:
             return f
         d = f - np.mean(self._letter_hist, axis=0)       # decorrelate: strip the common «a glyph is here» axis
