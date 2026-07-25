@@ -457,6 +457,17 @@ class SensorsMixin:
             self._consequence_asking = None                   # consequence question also ephemeral
         return {"objects": seen, "n_objects": len(protos)}
 
+    def _letter_organ(self):
+        """WHERE THE LETTERS LIVE. Reading has its own recogniser (`VideoStream._letter_concepts`) —
+        one of the seven instances of the organ, not a call into the general one (vision-channel
+        §2septies). A word must be built over THAT, or it would fold phases of things the eye never
+        read as letters. Falls back to the general concepts when there is no reading stream yet."""
+        vs = getattr(self, "_video_stream", None)
+        lc = getattr(vs, "_letter_concepts", None) if vs is not None else None
+        if lc is not None and getattr(lc, "_bc", None) is not None and lc._bc._nodes:
+            return lc
+        return getattr(self, "vision_concepts", None)
+
     def see_word(self, letters: "list[str]", fray: float = 1.0) -> dict:
         """A WORD IS A CHUNK OVER LETTERS — the same spiral one floor up, not a segmentation engine
         (Igor 07-23: «не сегментация, а тот же орган на уровень выше»). A letter settled out of
@@ -483,7 +494,7 @@ class SensorsMixin:
         if bc is None:
             bc = self._word_views = BeliefCore(n_units=_SCENE_UNITS, seed=_SCENE_SEED + 2)
             self._word_slots: dict = {}                   # position → its own phase pattern (the ROLE)
-        vc = getattr(self, "vision_concepts", None)
+        vc = self._letter_organ()
         seq = [str(c) for c in (letters or []) if str(c).strip()]
         if not seq or vc is None:
             return {"word": None, "known": False, "n_words": len(bc._durable_chunks)}
@@ -579,7 +590,7 @@ class SensorsMixin:
         if bc is None or not bc._durable_chunks:
             return None, 0.0
         seq = [str(c) for c in (letters or []) if str(c).strip()]
-        vc = getattr(self, "vision_concepts", None)
+        vc = self._letter_organ()
         if not seq or vc is None:
             return None, 0.0
         z = _np.zeros(bc.n, dtype=complex)
