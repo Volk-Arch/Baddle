@@ -15,6 +15,11 @@ holds the claim to the two things that make it a real rung rather than a lookup 
   3 · WHOLE-WORD recognition (the fast path) — a familiar word answers as ONE unit.
   4 · UNFOLD (the slow path) — a word is still its letters; the same chunk read from the other end.
   5 · HONEST — a word never read is not recognised as some other word (no forced guess).
+  6 · SUCCESSION — the letters also wire к→о→т as Hebbian counts, so the reader runs AHEAD of the
+      text. This is the field's OTHER reading: the slot binding is W_sym («which word is this»),
+      succession is W_asym («what follows»). The reverse-drive probe isolated exactly this pair —
+      places recognised unchanged (+0), succession collapsing 79% → 9%, because only one of the two
+      carries direction.
 
 The letters come from the eye's OWN organ (`vision_concepts` attractors), not a second encoder.
 
@@ -109,6 +114,18 @@ def main():
     print(f"   {_ok(s5)} — no forced guess; the slow path (letters) is what answers here\n")
     if not s5:
         fails.append(f"5: an unread word was claimed as {got_x!r}")
+
+    # ═══ 6 · W_asym — the reader runs AHEAD of the text ═══
+    print("=== 6 · succession — «что за чем» (W_asym), the half the reverse drive isolated ===")
+    nxt_k, c_k = rt.expect_letter("к")
+    nxt_m, c_m = rt.expect_letter("м")
+    nxt_x, c_x = rt.expect_letter("ш")            # never read — must predict NOTHING
+    print(f"   после «к» ждём {nxt_k!r} ({c_k:.2f})   после «м» ждём {nxt_m!r} ({c_m:.2f})")
+    print(f"   после «ш» (не читалась) → {nxt_x!r}")
+    s6 = nxt_k == "о" and nxt_m == "о" and nxt_x is None
+    print(f"   {_ok(s6)} — the address says WHICH word, succession says WHAT FOLLOWS\n")
+    if not s6:
+        fails.append(f"6: succession wrong ({nxt_k!r}/{nxt_m!r}/{nxt_x!r})")
 
     print("=== verdict ===")
     if not fails:

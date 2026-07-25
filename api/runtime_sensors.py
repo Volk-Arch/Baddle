@@ -499,6 +499,19 @@ class SensorsMixin:
             items.append((f"{ch}@{i}", (_np.asarray(base, dtype=float) + slot) % (2 * _np.pi)))
         if not items:
             return {"word": None, "known": False, "n_words": len(bc._durable_chunks)}
+        # ⊙⊙ THE OTHER READING OF THE FIELD (Igor 07-25). The slot binding above is `W_sym` — it makes
+        # the word an ADDRESS that can be recognised whole, and it is the same fix that saved hearing
+        # («усреднение по длительности не хранит порядок» → вернуть время в представление). But a
+        # reader also runs AHEAD of the text, and that is `W_asym`: к→о→т, «что за чем». The reverse
+        # drive measured exactly this split — places were recognised unchanged while succession fell
+        # 79% → 9%, because succession is the one that carries direction. Hebbian COUNTS, graph-free,
+        # the same form `vision_concepts._edges` and hearing's `_assoc` already use.
+        ed = getattr(self, "_word_edges", None)
+        if ed is None:
+            ed = self._word_edges = {}
+        for (ka, _pa), (kb, _pb) in zip(items, items[1:]):
+            a, b = ka.split("@")[0], kb.split("@")[0]
+            ed[(a, b)] = ed.get((a, b), 0.0) + 1.0
         before = {k: v[1] for k, v in bc._durable_chunks.items()}
         # ONE LETTER AT A TIME — the eye reads by fixations, and the window needs the early letters to
         # AGE before their cluster can fold. Handing the whole word at once gives every letter hold=1,
@@ -529,6 +542,20 @@ class SensorsMixin:
                 pass
         return {"word": bc.chunk_name(key) if key else None, "key": key,
                 "known": bool(deepened), "n_words": len(bc._durable_chunks)}
+
+    def expect_letter(self, after: str) -> "tuple[str | None, float]":
+        """What letter usually FOLLOWS this one — the reader running ahead of the text («что за чем»,
+        `W_asym`). The strongest Hebbian count, weighted by how consistently it followed; None when
+        nothing has followed it yet, so an unread letter predicts honestly nothing rather than the
+        commonest letter. Same read as `vision_concepts.next_after` and hearing's succession — the
+        counts are exact where a wave settle drifts to a neighbour among similar attractors."""
+        ed = getattr(self, "_word_edges", None) or {}
+        outs = {b: w for (a, b), w in ed.items() if a == str(after)}
+        if not outs:
+            return None, 0.0
+        total = sum(outs.values())
+        nxt = max(outs, key=outs.get)
+        return nxt, (float(outs[nxt]) / total if total else 0.0)
 
     @staticmethod
     def _word_from_keys(keys) -> str:
