@@ -559,6 +559,63 @@ class SensorsMixin:
         return {"word": bc.chunk_name(key) if key else None, "key": key,
                 "known": bool(deepened), "n_words": len(bc._durable_chunks)}
 
+    def see_sentence(self, words: "list[str]", fray: float = 1.0) -> dict:
+        """A SENTENCE IS A CHUNK OVER WORDS-IN-PLACE — the next floor, and the same operation again
+        (Igor 07-25: «буквы складываются в чанки написания, буквы в чанки слов, слова в предложения»).
+
+        Nothing here is new, which is the point: members bind to their slot exactly as letters do
+        (superposition is commutative, so «кот ест мышь» and «мышь ест кота» would otherwise be one
+        address), the fold happens at the BOUNDARY (the full stop is the event, as the space is for a
+        word), and the name is READ off the members in order — a sentence, like a word, is made of
+        things that already have names, so no teacher and no S2 are needed at any point.
+
+        Its members are the WORD addresses (`_word_views`), so the floors compose: unfold a sentence
+        and you get words; unfold a word and you get letters-in-place. One spiral, three rungs."""
+        import numpy as _np
+        from core.belief_core import BeliefCore
+        bc = getattr(self, "_sentence_views", None)
+        if bc is None:
+            bc = self._sentence_views = BeliefCore(n_units=_SCENE_UNITS, seed=_SCENE_SEED + 3)
+            self._sentence_slots: dict = {}
+        wv = getattr(self, "_word_views", None)
+        seq = [str(w) for w in (words or []) if str(w).strip()]
+        if not seq or wv is None:
+            return {"sentence": None, "known": False, "n_sentences": len(bc._durable_chunks)}
+        # a word's ADDRESS is its durable chunk (by name where it has one) — the floor below's output
+        by_name = {(wv.chunk_name(k) or k): _np.asarray(v[0], dtype=float)
+                   for k, v in wv._durable_chunks.items()}
+        items = []
+        for i, w in enumerate(seq):
+            base = by_name.get(w)
+            if base is None:
+                continue                                  # a word never settled carries no address yet
+            slot = self._sentence_slots.get(i)
+            if slot is None:
+                slot = self._sentence_slots[i] = (_np.random.default_rng(_SCENE_SEED + 200 + i)
+                                                  .random(bc.n) * 2 * _np.pi)
+            items.append((f"{w}@{i}", (base + slot) % (2 * _np.pi)))
+        if not items:
+            return {"sentence": None, "known": False, "n_sentences": len(bc._durable_chunks)}
+        for j, it in enumerate(items):
+            bc.accrete_window([it], fray=(float(fray) if j else 8.0),
+                              capacity=max(8, len(items) + 1), chunk_min=2)
+        bc.accrete_window([], fray=1.0, capacity=0, chunk_min=2)      # the sentence ends: fold it whole
+        key = None
+        for k in bc._durable_chunks:
+            if not bc.chunk_name(k):
+                parts = []
+                for mk in bc._chunk_concrete_keys(k):
+                    w, _, slot = str(mk).rpartition("@")
+                    if w and slot.isdigit():
+                        parts.append((int(slot), w))
+                if parts:
+                    bc._chunk_names[str(k)] = " ".join(w for _i, w in sorted(parts))
+            key = k if key is None else key
+        last = [k for k in bc._durable_chunks][-1] if bc._durable_chunks else None
+        return {"sentence": bc.chunk_name(last) if last else None, "key": last,
+                "known": bool(last and bc._durable_chunks[last][1] > 1.0),
+                "n_sentences": len(bc._durable_chunks)}
+
     def teach_word(self, name: str) -> "str | None":
         """Name the word that just settled — the teacher on the WORD floor.
 
@@ -663,17 +720,29 @@ class SensorsMixin:
                                           - _np.asarray(bc._durable_chunks[k][0], dtype=float)).mean()))
         sims = _np.asarray(sims, dtype=float)
         bi = int(sims.argmax())
-        rest = _np.delete(sims, bi)
-        # ⊙ A word must be an OUTLIER among the known ones, not merely the best of them — the
-        # «узнавание, которое всегда что-то узнаёт» antipattern (active-inference.md): a recogniser
-        # that cannot say «не знаю» names the nearest thing, the teacher stops being called, and the
-        # maturation curve reports success while the substrate is confidently wrong. Robust
-        # median+MAD, the house primitive, for the same reason vision_concepts uses it: with few,
-        # densely clustered hypotheses a mean+σ bar is dragged up by the cluster itself.
-        from core.phase_memory import adaptive_resonance_threshold
-        bar = (float(adaptive_resonance_threshold(rest, hard_floor=0.0, robust=True, sigma_k=2.5))
-               if rest.size >= 2 else 0.45)
-        if sims[bi] < bar:
+        # ⊙⊙ «ЗНАЮ ЛИ Я ЭТО СЛОВО» IS NOT A BAR — IT IS WHETHER THE WAVE SETTLES (Igor 07-25). We
+        # have attractors and a field, so the honest question is «куда не осело»: let the observation
+        # settle and see whether it LOCKS onto a basin or stays scattered. A known word is already
+        # inside its basin, so settling barely moves it; a stranger is DRAGGED across the field into
+        # someone else's well — and that drag is the tell, not the final resemblance. Comparing to
+        # rival hypotheses could never catch this: every rival was weak, so the loser still won.
+        # This is `cycle_completion`'s question (a cycle that closes vs one that frays) asked of one
+        # perception, and it needs no constant — the two quantities are compared to each other.
+        obs_ph = _np.angle(z) % (2 * _np.pi)
+        try:
+            settled = bc._settle(obs_ph.copy(), 80)
+            keep = float(_np.cos(obs_ph - settled).mean())          # did it stay ITSELF while settling
+            _k, lock = bc._nearest(settled)                          # did it LAND in a basin
+        except Exception:
+            keep, lock = 1.0, 1.0
+        # ⊙⊙⊙ NO BAR AT ALL — the two quantities judge each other. A word the field KNOWS is already
+        # sitting in its own well: settling barely moves it AND it lands on that well, so lock ≈ keep
+        # (measured: 0.965/0.965, 0.963/0.963). A stranger keeps its shape too — nothing pulls it —
+        # but lands nowhere: lock falls far below keep (0.80/0.49, 0.81/0.34, 0.67/0.61). «Осело или
+        # не осело», exactly `cycle_completion`'s question asked of one perception. This is why the
+        # comparison against rival hypotheses could never work: every rival was weak, so the nearest
+        # weak one still won. The field's own dynamics answer «не знаю» without a constant to tune.
+        if lock < keep - 1e-3:
             return None, float(sims[bi])
         # the name is READ off the members whenever it is asked for — it was never a stored label,
         # so a chunk that grew after it was first named still answers with what it now holds

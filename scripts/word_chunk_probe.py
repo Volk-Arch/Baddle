@@ -20,6 +20,8 @@ holds the claim to the two things that make it a real rung rather than a lookup 
       succession is W_asym («what follows»). The reverse-drive probe isolated exactly this pair —
       places recognised unchanged (+0), succession collapsing 79% → 9%, because only one of the two
       carries direction.
+  7 · THE NEXT FLOOR — words fold into a sentence by the same operation, and it names itself from
+      its words, because at that rung the members are already words too.
 
 The letters come from the eye's OWN organ (`vision_concepts` attractors), not a second encoder.
 
@@ -126,6 +128,24 @@ def main():
     print(f"   {_ok(s6)} — the address says WHICH word, succession says WHAT FOLLOWS\n")
     if not s6:
         fails.append(f"6: succession wrong ({nxt_k!r}/{nxt_m!r}/{nxt_x!r})")
+
+    # =7 · THE NEXT FLOOR — words fold into a sentence, by the same operation
+    print("=== 7 · the next floor: words fold into a SENTENCE, same operation ===")
+    for w in ("кот", "молоко"):
+        read(w, times=10)
+    read("ест", times=10)
+    s_out = None
+    for _ in range(10):
+        s_out = rt.see_sentence(["кот", "ест", "молоко"])
+    other = None
+    for _ in range(10):
+        other = rt.see_sentence(["молоко", "ест", "кот"])
+    print(f"   «кот ест молоко» → {s_out['sentence']!r}")
+    print(f"   «молоко ест кот» → {other['sentence']!r}   (same words, other order)")
+    s7 = (s_out["sentence"] == "кот ест молоко" and other["sentence"] == "молоко ест кот")
+    print(f"   {_ok(s7)} — a sentence names itself from its words, and word ORDER is carried\n")
+    if not s7:
+        fails.append(f"7: sentence floor gave {s_out['sentence']!r} / {other['sentence']!r}")
 
     print("=== verdict ===")
     if not fails:
