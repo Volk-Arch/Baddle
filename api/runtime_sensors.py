@@ -671,11 +671,17 @@ class SensorsMixin:
                 {"word": word, "score": round(float(score), 3), "units": item["units"],
                  "gap": float(item.get("gap", 0.0)), "lead": float(item.get("lead", 0.0))})
         out, sentences = [], []
+        # A SENTENCE IS AN ORDER, so it may only be folded once the order is KNOWN. Where the text
+        # runs is learned from a teacher's hand (`learn_reading_direction`); with no such experience
+        # the eye still sweeps — a saccade policy is not a reading rule — but the words it collects
+        # are a SET, not a line, and folding them into a sentence would claim the very thing that has
+        # not been learned yet. So the page still reads word by word, and stays silent one floor up.
+        knows_order = getattr(self, "_read_dir", None) is not None
         for row in sorted(lines):
             row_words = lines[row]
             out.append(row_words)
             known = [w["word"] for w in row_words if w["word"]]
-            if len(known) >= 2:
+            if knows_order and len(known) >= 2:
                 s = self.see_sentence(known)              # the line, one floor up
                 if s.get("sentence"):
                     sentences.append(s["sentence"])
@@ -686,54 +692,16 @@ class SensorsMixin:
         # max 1.00 — a full stop adds no space, because it sits inside the word's own component; and
         # line steps are so uniform (median 0.94) that a median+kMAD bar lands ON the median and cuts
         # 12 «paragraphs» out of 17 lines. A ratio-to-median bar «works» only because it is tuned.
-        # The boundary is not in the ink. It is where the wave SETTLES — see `read_flow`.
+        # ⊙⊙ …but that verdict is about the page's DIVISIONS, and it does not carry to the WORD, which
+        # was the standing assumption here («the boundary is not in the ink — see read_flow»). Measured
+        # against the printed page with an aligned metric (`reading_boundary_probe`), the settle-as-
+        # boundary reader loses on the same fixations: 92% recall / 71% precision for the ink component
+        # against 62% / 54%, and worse still on a small vocabulary, where nearly any window resonates
+        # with something. Print PUTS the boundary in the ink — a word's letters touch and the space
+        # between words does not — and reading it there is not a declared rule but the cue the modality
+        # actually carries. A modality without gaps (a voice, a joined hand) will need another cue, and
+        # that is a different floor's problem. `read_flow` is gone rather than kept as a fallback.
         return {"lines": out, "text": text, "sentences": sentences}
-
-    def read_flow(self, image, max_units: int = 14) -> dict:
-        """READ AS A FLOW — the boundary is where the wave SETTLES, not where the ink has a gap.
-
-        Igor 07-25: «это не визуальное, а семантическое разделение слов». A reader does not measure
-        spaces. Units arrive left→right, top→bottom; they accrete; and the moment what is held
-        SETTLES onto a known word, that word is read and the window starts over. Nothing is cut in
-        advance — recognition does the cutting, which is why it needs no bar and no rule about
-        spaces, stops or indents.
-
-        ⊙ It is the same organ one floor down doing the same thing: a word is recognised when the
-        field lands it in a basin (`read_word`: lock ≥ keep), so «слово кончилось» and «слово
-        узналось» are one event, not two. What never settles is emitted as an unknown run — the
-        honest «здесь что-то есть, но я его не знаю», which is exactly what the substrate then asks
-        about.
-
-        ⊘ Punctuation is NOT a separator here. A stop sits inside the word's own component (no space
-        before it) and adds no gap — measured. It belongs to the floor above as a marker of TONE,
-        not to this one as a knife.
-
-        Returns {read: [{word, units}], text, unknown} — `word` is None for a run that never settled."""
-        vs = getattr(self, "_video_stream", None)
-        if vs is None:
-            from process.video import VideoStream
-            vs = self._video_stream = VideoStream(self)
-        stream = vs.see_page_words(image)                 # units in reading order (rows, then left→right)
-        flat: list = []
-        for item in stream:
-            flat.extend(item["units"])
-        read: list = []
-        window: list = []
-        for u in flat:
-            window.append(u)
-            word, _score = self.read_word(window)
-            if word:                                      # it settled → that IS the boundary
-                read.append({"word": word, "units": list(window)})
-                window = []
-            elif len(window) >= int(max_units):
-                # nothing settled in a span longer than any word it knows — hand it over unread and
-                # keep going, rather than swallow the rest of the line into one run
-                read.append({"word": None, "units": list(window)})
-                window = []
-        if window:
-            read.append({"word": None, "units": list(window)})
-        text = " ".join(r["word"] or "?" for r in read)
-        return {"read": read, "text": text, "unknown": sum(1 for r in read if not r["word"])}
 
     def think_about_reading(self, doc: dict) -> dict:
         """WHAT WAS READ BECOMES THOUGHT — the end of the tract (Igor: «возникновение мыслей в
