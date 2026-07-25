@@ -538,8 +538,15 @@ class SensorsMixin:
         # out as nested twos (`chunk:л@0|н@3`, two units of four), addresses stayed partial and
         # neighbours bled into each other. The space between words is the event that folds: one
         # accretion with no room at all takes the whole held cluster into a SINGLE chunk.
+        # ⊙⊙ A WORD IS ONE EVENT, so nothing inside it decays. It was fed as a STREAM — each unit
+        # aged the ones before it — and members fell below the drop threshold BEFORE the word ended:
+        # 0.85^n < 0.2 past ten units, so a chunk never held more than NINE members no matter how
+        # long the word (measured: 14→9, 13→9, 11→9, 10→9). The address of a long word was therefore
+        # always partial, which is why neither ranking nor an exact match could find it. Decay
+        # belongs BETWEEN events — the boundary already frays hard — not inside one.
         for j, it in enumerate(items):
             bc.accrete_window([it], fray=(float(fray) if j else 8.0),
+                              decay=(1.0 if j else 0.85),
                               capacity=max(8, len(items) + 1), chunk_min=2)
         bc.accrete_window([], fray=1.0, capacity=0, chunk_min=2)      # ← the word ends: fold it whole
         deepened = [k for k, v in bc._durable_chunks.items() if k in before and v[1] > before[k] + 1e-9]
@@ -599,8 +606,15 @@ class SensorsMixin:
         if not items:
             return {"sentence": None, "known": False, "n_sentences": len(bc._durable_chunks)}
         before = {k: v[1] for k, v in bc._durable_chunks.items()}
+        # ⊙⊙ A WORD IS ONE EVENT, so nothing inside it decays. It was fed as a STREAM — each unit
+        # aged the ones before it — and members fell below the drop threshold BEFORE the word ended:
+        # 0.85^n < 0.2 past ten units, so a chunk never held more than NINE members no matter how
+        # long the word (measured: 14→9, 13→9, 11→9, 10→9). The address of a long word was therefore
+        # always partial, which is why neither ranking nor an exact match could find it. Decay
+        # belongs BETWEEN events — the boundary already frays hard — not inside one.
         for j, it in enumerate(items):
             bc.accrete_window([it], fray=(float(fray) if j else 8.0),
+                              decay=(1.0 if j else 0.85),
                               capacity=max(8, len(items) + 1), chunk_min=2)
         bc.accrete_window([], fray=1.0, capacity=0, chunk_min=2)      # the sentence ends: fold it whole
         # ⊙ the chunk that settled THIS time — deepened or fresh. Taking «the last key in the dict»
