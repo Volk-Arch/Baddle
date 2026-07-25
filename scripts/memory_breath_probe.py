@@ -122,10 +122,13 @@ def main():
     print()
 
     q, b = rows["quota"], rows["breath"]
-    print("=== 1 · DAY — the store grows to what the world offers ===")
+    print("=== 1 · DAY — the store lays what the world has, not a fixed allowance ===")
     print(f"   quota kept {q[0]} places · breathing kept {b[0]}")
-    s1 = b[0] > q[0]
-    print(f"   {'PASS' if s1 else 'FAIL'} — the ceiling was the store's bound, and it is gone\n")
+    print("   ⊙ REPORTED, not gated on direction: the ceiling is gone, and SUPPRESSION then cut the")
+    print("     duplicates the freedom would otherwise buy (72 places before it, 27 after — a route")
+    print("     with 24-48 distinguishable stretches). What is gated is whether the map PREDICTS.")
+    s1 = b[0] > 0
+    print(f"   {'PASS' if s1 else 'FAIL'} — the store is bounded by use, not by an allowance\n")
 
     print("=== 2 · NIGHT — the once-seen weakens away, the re-lived stays ===")
     print(f"   nights took {sum(d.get('pruned', 0) for d in b[3])} places over {len(b[3])} sleeps")

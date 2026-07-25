@@ -310,6 +310,21 @@ class SensorsMixin:
         f = self._scene_layout(image)
         if f.size == 0 or not _np.any(f):
             return {"view": None, "known": False, "n_views": len(bc._durable_chunks)}
+        # ⊙⊙⊙ A PLACE IS WHAT STANDS OUT, NOT WHAT IS THERE (Igor 07-25: «объекты человек распознаёт в
+        # отрыве от остального — оно в фокусе, остальное подавлено»). Adding similar waves REINFORCES
+        # what they share and cancels what tells them apart, so a code that is «the whole view» is
+        # dominated by the road every view has in common: measured, «I am here again» resonates 0.954
+        # and «this is the next stretch» 0.857 — everything alike at the third decimal, and the merge
+        # bar (0.957) sat ABOVE a genuine revisit. Suppressing the habitual surround leaves the same
+        # WINNER (the revisit ranks first on 81% of stretches either way) but TRIPLES the margin it
+        # wins by: 0.751 against 0.447. Only then can «same or new» be decided at all.
+        # ⊙ The surround is the stream's own running average — the same «weather a corner stands out
+        # against» the object half already keeps (`_obj_weather`), at the same rate, on the place half.
+        # ⊘ NOT a phase shift: subtracting a constant from both sides leaves cos(θi−θj) untouched —
+        # measured as a no-op. Suppression has to happen in the FEATURE, before the projection.
+        w = getattr(self, "_scene_weather", None)
+        self._scene_weather = f.copy() if w is None else 0.98 * w + 0.02 * f
+        f_focus = f - self._scene_weather
         # how UNUSUAL this jump is against the stream's own spread — substrate-relative, no threshold
         d = 0.0
         if self._scene_prev is not None:
@@ -326,7 +341,7 @@ class SensorsMixin:
             self._scene_change.pop(0)
         before = {k: v[1] for k, v in bc._durable_chunks.items()}
         self._scene_step += 1
-        bc.accrete_window([(f"v{self._scene_step}", bc._project(f))], fray=fray,
+        bc.accrete_window([(f"v{self._scene_step}", bc._project(f_focus))], fray=fray,
                           capacity=5, chunk_min=3)
         deepened = [k for k, v in bc._durable_chunks.items()
                     if k in before and v[1] > before[k] + 1e-9]
