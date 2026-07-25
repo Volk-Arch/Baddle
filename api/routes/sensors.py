@@ -834,6 +834,38 @@ def api_vision_teach_word():
                               else f"Запомнил «{name}» — пока читаю неуверенно, покажи ещё раз.")})
 
 
+@bp.route("/api/vision/teach_pointing", methods=["POST"])
+def api_vision_teach_pointing():
+    """THE TEACHER LEADS THE EYE — a finger on each word, in reading order, saying what is there.
+
+    Two things are learned from the one act and neither is declared: the word under the finger takes
+    its name, and the finger's PATH gives the reading direction — the evidence the page itself cannot
+    give (learning order from the scan only echoes the scan). Left-to-right settles at (+1,0),
+    right-to-left on the same ink at (−1,0). Pointing at part of a word teaches that part, so being
+    led through syllables is the same act on a smaller unit.
+
+    Body: {image_b64, points: [{x, y, name}]} — x/y in IMAGE pixels, in the order touched."""
+    import base64 as _b64, io as _io
+    import numpy as _np
+    from PIL import Image as _PImg
+    data = request.get_json(silent=True) or {}
+    image_b64 = str(data.get("image_b64") or "").strip()
+    points = data.get("points") or []
+    rt = get_runtime()
+    if not image_b64 or not points:
+        return jsonify({"ok": False, "error": "нужны картинка и точки с именами"}), 400
+    try:
+        raw = image_b64.split(",", 1)[1] if "," in image_b64 else image_b64
+        img = _np.asarray(_PImg.open(_io.BytesIO(_b64.b64decode(raw))).convert("RGB"), float)
+        r = rt.teach_pointing(img, points)
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+    d = r.get("direction") or (0.0, 0.0)
+    return jsonify({"ok": True, "taught": r.get("taught", 0), "direction": list(d),
+                    "reply": (f"Провёл по {r.get('taught', 0)} словам. Понял, куда идёт текст: "
+                              + ("слева направо." if float(d[0]) > 0 else "справа налево."))})
+
+
 @bp.route("/api/vision/draw", methods=["POST"])
 def api_vision_draw():
     """The hand DRAWS / WRITES a held wave as a pen trajectory — the motor twin of reading aloud. Returns

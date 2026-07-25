@@ -535,6 +535,41 @@ function renderReading(rd) {
       if (r.ok) { if (teachIn) teachIn.value = ''; if (r.reads_back) sound(r.reads_back); }
     } catch (e) { if (status) status.textContent = '⚠ офлайн'; }
   };
+  // 👆 ВЕСТИ ПАЛЬЦЕМ — the teacher points at each word in order and names it. The path itself teaches
+  // WHICH WAY the text runs, which is why the clicks must be in reading order and not sorted here.
+  let pointing = false, pts = [];
+  const pbtn = document.getElementById('wordread-point-btn');
+  if (pbtn) pbtn.addEventListener('click', async () => {
+    if (!pointing) {
+      pointing = true; pts = [];
+      pbtn.textContent = '👆 веду… (клик по слову)';
+      if (said) said.textContent = 'Показывай: кликай по словам ПО ПОРЯДКУ и называй каждое.';
+      return;
+    }
+    pointing = false; pbtn.textContent = '👆 вести пальцем';
+    if (!pts.length || !lastImage) { if (said) said.textContent = 'Ничего не показал.'; return; }
+    if (status) status.textContent = 'учусь у тебя…';
+    try {
+      const r = await (await fetch('/api/vision/teach_pointing', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ image_b64: lastImage, points: pts })
+      })).json();
+      if (said) said.textContent = r.ok ? (r.reply || '') : ('⚠ ' + (r.error || 'не вышло'));
+      if (status && r.ok) status.textContent = 'направление ' + (r.direction || []).map(v => v.toFixed(2)).join(', ');
+    } catch (e) { if (status) status.textContent = '⚠ офлайн'; }
+    pts = [];
+  });
+  cv.addEventListener('click', (e) => {                 // a touch on a word, while leading
+    if (!pointing) return;
+    const r = cv.getBoundingClientRect();
+    const x = (e.clientX - r.left) * cv.width / r.width;
+    const y = (e.clientY - r.top) * cv.height / r.height;
+    const name = (prompt('Что здесь написано?') || '').trim();
+    if (!name) return;
+    pts.push({ x, y, name });
+    if (status) status.textContent = 'показано слов: ' + pts.length + ' (нажми «веду…», когда закончишь)';
+  });
+
   const tbtn = document.getElementById('wordread-teach-btn');
   if (tbtn) tbtn.addEventListener('click', teach);
   if (teachIn) teachIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') teach(); });
