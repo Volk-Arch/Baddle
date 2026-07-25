@@ -10,9 +10,19 @@ Measured on rendered proportional words:
      words read differently from each other, though not one «letter» in them is the correct letter.
      Both facts together are the frame: the address is real, the letters are not the point.
   ✅ each word settles its OWN address off the page.
-  ⊘ whole-word recognition is 1/4 — the accretion folds a word in PIECES (кот → chunk:л@0|н@3, two
-     units of four), so addresses stay partial and neighbours bleed («окно» read as «молоко»).
-     That is the open end: a word has to fold as ONE cluster, not as nested pairs.
+  ✅ whole-word recognition 3/4 off the page, letters never consulted («кот» and «молоко» at +1.000).
+     This came from folding the word at its BOUNDARY: letters accrete with room to spare, and the
+     space between words is the event that takes the whole held cluster into ONE chunk. Folding
+     DURING the word (capacity=1) ripened a pair by the third letter, so «кот» settled as nested
+     twos, addresses stayed partial and neighbours bled. Reading is also INFERENCE now, not
+     accumulation (Igor: «человек не видит напрямую»): each known word is a hypothesis scored by how
+     well it explains the fixations actually seen, judged on its MEMBERS — so a partial address is
+     no longer a dead end.
+  ⊘ OPEN: an unread word is still claimed — «стон» reads as «окно» (+0.396). The margin is wide
+     (true reads sit at 1.000/0.804), so the miss is the BAR, not the evidence: a robust median+MAD
+     over the rival hypotheses does not catch it, because the rivals are all weak. What is needed is
+     a bar against how a word explains itself WHEN IT IS RIGHT, not against its competitors — the
+     `name_gate` shape (compare to the typical known) rather than an outlier test among candidates.
 ⊗ Not to be fixed with a segmenter (roadmap: «зрелый путь = абстракция выше»), and the earlier
   suspicion that the letter organ must learn letters INSIDE words is now unnecessary — the frame
   says the eye never reads them there. `teach_reading` has always known this: it maps fixations to
@@ -193,13 +203,14 @@ def main():
         print("    the alphabet is Cyrillic and the spacing is proportional — which is the thing this")
         print("    item was about, and the thing a digit dataset could not have provided.")
         return 0
-    print("  ⊘ THE WALL, held with numbers (this is the probe's job, not a regression):")
+    print("  ⊘ OPEN, held with numbers (this probe measures a boundary, it is not a gate):")
     for f in fails:
         print(f"    · {f}")
-    print("    A letter learned ALONE does not survive company, and the scan cuts a word into one")
-    print("    more piece than it has letters. Not to be fixed with a segmenter — either the members")
-    print("    become the fixations themselves (+ a vocabulary prior for the name), or the letter")
-    print("    organ learns its letters INSIDE words. The rung above is green either way.")
+    print("    Words ARE read whole off the page now (3/4, «кот» and «молоко» exactly), and letters")
+    print("    are never consulted — the frame holds. What is left is honesty at the edge: an unread")
+    print("    word is claimed rather than refused. The margin is wide (1.000/0.804 true vs 0.396")
+    print("    false), so the fix belongs in the BAR — judged against how a word explains itself when")
+    print("    right, the way name_gate compares to a typical known word, not against weak rivals.")
     return 1
 
 

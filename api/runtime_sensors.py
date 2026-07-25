@@ -531,13 +531,16 @@ class SensorsMixin:
         # «what decides where one view ends». Without it the tail carried letters across words and the
         # chunks came out as «к@0|т@2|л@2|м@0» — a hybrid of three words, the same failure `see_place`
         # would have on a scene cut.
-        # ⊙ capacity=1: a word is SHORT, so the window must fold at every step or a three-letter word
-        # never exceeds its own capacity and nothing settles at all (measured: cap=2 → 0 durable
-        # chunks after 12 readings; cap=1 → the word). What comes out is a chunk-of-CHUNKS — «ко» ⊕
-        # «т» — which is the spiral itself, arriving one floor lower than we had ever run it.
+        # ⊙⊙ THE WORD FOLDS AT ITS BOUNDARY, AS ONE CLUSTER. Letters go in one at a time (the eye
+        # reads by fixations, and the early ones must AGE), but with room to spare — folding DURING
+        # the word is what broke it: at capacity=1 a pair is ripe by the third letter, so «кот» came
+        # out as nested twos (`chunk:л@0|н@3`, two units of four), addresses stayed partial and
+        # neighbours bled into each other. The space between words is the event that folds: one
+        # accretion with no room at all takes the whole held cluster into a SINGLE chunk.
         for j, it in enumerate(items):
             bc.accrete_window([it], fray=(float(fray) if j else 8.0),
-                              capacity=1, chunk_min=2)
+                              capacity=max(8, len(items) + 1), chunk_min=2)
+        bc.accrete_window([], fray=1.0, capacity=0, chunk_min=2)      # ← the word ends: fold it whole
         deepened = [k for k, v in bc._durable_chunks.items() if k in before and v[1] > before[k] + 1e-9]
         fresh = [k for k in bc._durable_chunks if k not in before]
         key = (deepened or fresh or [None])[0]
@@ -626,13 +629,50 @@ class SensorsMixin:
             n += 1
         if not n:
             return None, 0.0
-        ph = _np.angle(z) % (2 * _np.pi)
+        obs = {}                                          # what was actually seen, per slot
+        for i, ch in enumerate(seq):
+            base = vc._bc._nodes.get(ch)
+            slot = self._word_slots.get(i)
+            if base is not None and slot is not None:
+                obs[i] = (_np.asarray(base, dtype=float) + slot) % (2 * _np.pi)
         keys = list(bc._durable_chunks)
-        sims = _np.array([float(_np.cos(ph - _np.asarray(bc._durable_chunks[k][0], dtype=float)).mean())
-                          for k in keys])
+        # ⊙⊙ NOT bottom-up accumulation — INFERENCE (Igor 07-25: «человек не видит напрямую, мозг
+        # строит картинку через active inference»). Each known word is a HYPOTHESIS, and it is scored
+        # by how well IT explains the fixations actually seen: for every member the hypothesis has in
+        # a slot, how close the observation in that slot lies. A word whose address settled only in
+        # PIECES still explains its slots, so a partial chunk stops being a dead end — which is
+        # exactly where the accumulate-then-match read failed (1/4).
+        # ⊙ Judged on the MEMBERS, never on the superposition: «усреднение фаз → муть», sharp
+        # matching lives on the unfold — the same rule `name_gate` follows.
+        sims = []
+        for k in keys:
+            ev, m = 0.0, 0
+            for mk, mph in (bc._chunk_src.get(k) or [(k, bc._durable_chunks[k][0])]):
+                _ch, _, slot = str(mk).rpartition("@")
+                if not slot.isdigit():
+                    continue
+                o = obs.get(int(slot))
+                if o is None:
+                    continue
+                ev += float(_np.cos(o - _np.asarray(mph, dtype=float)).mean())
+                m += 1
+            if m:                                         # coverage counts: explaining 3 slots beats 1
+                sims.append(ev / m * (m / max(len(obs), 1)) ** 0.5)
+            else:                                         # no slot overlap → fall back on the address
+                sims.append(float(_np.cos((_np.angle(z) % (2 * _np.pi))
+                                          - _np.asarray(bc._durable_chunks[k][0], dtype=float)).mean()))
+        sims = _np.asarray(sims, dtype=float)
         bi = int(sims.argmax())
         rest = _np.delete(sims, bi)
-        bar = float(rest.mean() + rest.std()) if rest.size >= 2 else 0.45
+        # ⊙ A word must be an OUTLIER among the known ones, not merely the best of them — the
+        # «узнавание, которое всегда что-то узнаёт» antipattern (active-inference.md): a recogniser
+        # that cannot say «не знаю» names the nearest thing, the teacher stops being called, and the
+        # maturation curve reports success while the substrate is confidently wrong. Robust
+        # median+MAD, the house primitive, for the same reason vision_concepts uses it: with few,
+        # densely clustered hypotheses a mean+σ bar is dragged up by the cluster itself.
+        from core.phase_memory import adaptive_resonance_threshold
+        bar = (float(adaptive_resonance_threshold(rest, hard_floor=0.0, robust=True, sigma_k=2.5))
+               if rest.size >= 2 else 0.45)
         if sims[bi] < bar:
             return None, float(sims[bi])
         # the name is READ off the members whenever it is asked for — it was never a stored label,
