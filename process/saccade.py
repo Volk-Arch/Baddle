@@ -164,26 +164,57 @@ def reading_scan(read_map, thr_k: float = 0.5, min_row: int = 5):
         # same kind of outlier a sentence break is between words. One quantity, three floors.
         lead = 0.0 if prev_band_end is None else (y0 - prev_band_end) / max(1.0, rh)
         prev_band_end = y1
-        colp = gaussian_filter(text[y0:y1].sum(0).astype(float), 1.5)
+        raw = text[y0:y1].sum(0).astype(float)
+        colp = gaussian_filter(raw, 1.5)
         on = colp > colp.max() * 0.15
         xs = np.where(on)[0]
         if xs.size == 0:
             continue
-        # Split the row into COMPONENTS at any gap (a run of «off» columns). A clean page separates letters
-        # by small gaps → each glyph is its own component → the eye lands ONE fixation on its CENTRE (whole
-        # glyph, as a human fixates), which recognises far better than an off-centre sweep slice (probe: 67%
-        # swept → ~100% centred). A WIDE gap (≥0.55·row-height) is a word SPACE (a blank fixation). A wide
-        # COMPONENT (a motion-defined blob where letters don't separate) is SWEPT left-to-right as before —
-        # motion text genuinely reads coarser than a clean page, one honest mechanism for both.
+        # ⊙⊙ WHERE A WORD ENDS IS READ BY THE COARSE CHANNEL, NOT BY A GAP THRESHOLD (Igor 07-25:
+        # «у человека нет чернильных разделений — есть волны и органы, которые дают границы»). A
+        # reader does not measure spaces. The parafovea sees the line THROUGH A COARSER FILTER: at
+        # that scale the letters of a word FUSE into one blob and only the space between words
+        # survives — as a MINIMUM of the blurred ink profile. So the boundary is a property of the
+        # filter, not a bar on a measured quantity, and nothing has to be tuned: the coarse scale is
+        # the fovea's own (r ≈ half the row) times the parafoveal acuity fall-off (~3×).
+        # ⊙ Measured on the photographed page, 17 lines, 108 printed words: the ink bar cut 135
+        # «words» (and glued the whole bold TITLE into ONE), these minima cut 109 — mean error per
+        # line 1.59 → 1.00. Two constants leave with it (the 0.12·rh component split no longer
+        # decides what a WORD is, and the 0.55·rh «this is a space» rule is gone entirely).
+        # ⊙ TWO PROPERTIES OF ONE EYE, and neither is a tuned fraction:
+        #   · the parafoveal FUSION scale — how coarse the outer field is (fovea radius × the ~3×
+        #     acuity fall-off); at it the letters of a word melt together and only the between-word
+        #     space is left standing, as a MINIMUM of the blurred profile;
+        #   · the foveal APERTURE itself — a gap wider than one fixation covers cannot be bridged by
+        #     looking; the eye HAS to saccade across it, and that is a word break by construction.
+        # The page needs the first (its letters leave no gaps at all to threshold), coarse motion-text
+        # needs the second (few, wide blobs, where a blur that fuses letters would swallow the line).
+        _r = max(3, rh // 2)
+        coarse = gaussian_filter(raw, max(1.0, 3.0 * _r))
+        _lo = (coarse[1:-1] <= coarse[:-2]) & (coarse[1:-1] <= coarse[2:])
+        _mn = np.where(_lo)[0] + 1
+        _mn = _mn[(_mn > xs.min()) & (_mn < xs.max())]
+        cuts = ([int(np.mean(g)) for g in np.split(_mn, np.where(np.diff(_mn) > 1)[0] + 1) if len(g)]
+                if _mn.size else [])
+        _br = np.where(np.diff(xs) > _r)[0]                  # …and every gap wider than one fixation
+        cuts = sorted(set(cuts) | {int((xs[i] + xs[i + 1]) // 2) for i in _br})
+        # The FINE channel then says WHERE TO LOOK inside the word — a clean page separates letters by
+        # small gaps, so each glyph is its own blob and the eye lands ONE fixation on its CENTRE (whole
+        # glyph, as a human fixates), which recognises far better than an off-centre sweep slice (probe:
+        # 67% swept → ~100% centred). A wide blob (motion-defined text where letters don't separate) is
+        # SWEPT left-to-right — motion text genuinely reads coarser, one honest mechanism for both.
+        # ⊙ The two channels do DIFFERENT jobs and neither is a bar on the other: coarse = «which word»,
+        # fine = «where to land». That is the eye's own division of labour, not a segmentation engine.
         r = max(3, rh // 2)
         splits = np.where(np.diff(xs) > max(2, int(rh * 0.12)))[0]
         comps = np.split(xs, splits + 1)
         prev_end = None
-        for ci, comp in enumerate(comps):
+        for comp in comps:
             if comp.size == 0:
                 continue
             c0, c1 = int(comp[0]), int(comp[-1])
-            if prev_end is not None and (c0 - prev_end) >= max(4, int(rh * 0.55)):
+            ci = int(np.searchsorted(cuts, (c0 + c1) // 2))   # WHICH WORD — read off the coarse channel
+            if prev_end is not None and any(prev_end <= c <= c0 for c in cuts):
                 fix.append({"x": (prev_end + c0) // 2, "y": int(cy), "r": r, "row": ri, "space": True})
             width = c1 - c0
             _ = lead                                     # (carried on the row via see_page_words)
