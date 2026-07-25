@@ -66,10 +66,18 @@ _RESIDENT_TOP_N = 32             # self-core size (matches the old graph top-32)
 
 
 class BeliefCore:
-    def __init__(self, n_units: int = 256, gain: float = 0.1, seed: int = 42):
+    def __init__(self, n_units: int = 256, gain: float = 0.1, seed: int = 42,
+                 chunk_cap: "int | None" = None):
         self.n = int(n_units)
         self.gain = float(gain)
         self._seed = int(seed)
+        # ⊙⊙ THE CEILING BELONGS TO THE ORGAN, not to the class. 24 is a working-memory number — how
+        # many abstractions a thought juggles — and it is right where this core holds THEMES. A core
+        # that holds a VOCABULARY is a different organ on the same machinery: a reader knows tens of
+        # thousands of words and forgets none of them to make room for the next line. Leaving one
+        # ceiling for both silently capped reading at 24 words, which is why a taught page came back
+        # as real words in the wrong places — 133 taught, 24 kept, the rest evicted.
+        self.chunk_cap = None if chunk_cap is None else int(chunk_cap)
         self.W_sym = np.zeros((self.n, self.n), dtype=complex)    # planted nodes (Hermitian)
         self.W_asym = np.zeros((self.n, self.n), dtype=complex)   # directed causal edges
         self._nodes: dict[str, np.ndarray] = {}                   # key → ξ (to name what's recognised)
@@ -756,7 +764,7 @@ class BeliefCore:
             else:
                 self._durable_chunks[chunk_key] = [cph.copy(), _DURABLE_CHUNK_INIT,
                                                    list(self._chunk_src[chunk_key]), own, [own]]
-                if len(self._durable_chunks) > _DURABLE_CHUNK_CAP:
+                if len(self._durable_chunks) > (self.chunk_cap or _DURABLE_CHUNK_CAP):
                     weakest = min(self._durable_chunks, key=lambda k: self._durable_chunks[k][1])
                     del self._durable_chunks[weakest]
                     self._chunk_names.pop(weakest, None)         # a forgotten chunk drops its name too

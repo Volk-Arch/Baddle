@@ -492,7 +492,8 @@ class SensorsMixin:
         from core.belief_core import BeliefCore
         bc = getattr(self, "_word_views", None)
         if bc is None:
-            bc = self._word_views = BeliefCore(n_units=_SCENE_UNITS, seed=_SCENE_SEED + 2)
+            bc = self._word_views = BeliefCore(n_units=_SCENE_UNITS, seed=_SCENE_SEED + 2,
+                                              chunk_cap=8192)   # a VOCABULARY, not a working set
             self._word_slots: dict = {}                   # position → its own phase pattern (the ROLE)
         vc = self._letter_organ()
         seq = [str(c) for c in (letters or []) if str(c).strip()]
@@ -575,7 +576,8 @@ class SensorsMixin:
         from core.belief_core import BeliefCore
         bc = getattr(self, "_sentence_views", None)
         if bc is None:
-            bc = self._sentence_views = BeliefCore(n_units=_SCENE_UNITS, seed=_SCENE_SEED + 3)
+            bc = self._sentence_views = BeliefCore(n_units=_SCENE_UNITS, seed=_SCENE_SEED + 3,
+                                                  chunk_cap=4096)
             self._sentence_slots: dict = {}
         wv = getattr(self, "_word_views", None)
         seq = [str(w) for w in (words or []) if str(w).strip()]
