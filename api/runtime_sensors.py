@@ -653,7 +653,7 @@ class SensorsMixin:
         text = "\n".join(" ".join(w["word"] or "?" for w in row) for row in out)
         return {"lines": out, "text": text, "sentences": sentences}
 
-    def teach_document(self, image, text: str, passes: int = 8) -> dict:
+    def teach_document(self, image, text: str, passes: int = 16) -> dict:
         """CORRECT the reading — «здесь написано вот это». Names every word the eye picked out of the
         page, in order, from the line you give.
 
@@ -663,6 +663,10 @@ class SensorsMixin:
         maps fixations onto letters, «because the fixation count rarely equals the letter count». The
         substrate is not told where the boundaries are; it is told what stands there, and the naming
         lands on whatever it actually held. Repeated showings average the mismatch out.
+
+        ⊙ 16 showings by default, not a handful: a LONG word needs more meetings than a short one to
+        survive the window together (measured on rendered pages, and again on a photographed line —
+        «и» settles at once, «архитектуры» takes a dozen).
 
         Returns {taught: [(what it held → name)], n_words, n_names}."""
         vs = getattr(self, "_video_stream", None)
