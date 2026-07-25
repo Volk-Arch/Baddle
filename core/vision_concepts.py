@@ -27,6 +27,9 @@ TWO_PI = 2 * np.pi
 # orthogonalising a lone trace only throws its detail away — measured: blanket separation from the
 # first prototype halves drawing recall and word reading, the guard restores both.
 _SEPARATION_MIN_CONCEPTS = 3
+# …and the comparison is answered on at most this many prototypes: it is a mean over pairs, which a
+# sample estimates, while comparing all of them is O(V²) on every single grounded word.
+_SEPARATION_SAMPLE = 24
 
 
 def _unit(feature) -> np.ndarray:
@@ -55,6 +58,7 @@ class VisionConcepts:
         self._dg = DentateGyrus(seed=self._seed)
         self._separate = False    # decided per concept set by `_separation_helps`
         self._proto: dict[str, np.ndarray] = {}   # word → running-mean feature (prototype, for re-plant)
+        self._planted: dict[str, tuple] = {}      # word → (phases, depth) currently dug into W — so one can be re-dug
         self._n: dict[str, int] = {}              # times grounded (confidence)
         self._edges: dict[tuple, float] = {}      # (from, to) → weight — causal followed_by between concepts
         self.lr = float(learn_rate)
@@ -72,23 +76,50 @@ class VisionConcepts:
         else:
             self._proto[w] = _unit((1.0 - self.lr) * self._proto[w] + self.lr * f)
             self._n[w] += 1
-        self._replant()
+        # ⊙⊙ ONE CONCEPT MOVED, SO ONE WELL IS RE-DUG — not the whole field. Learning re-planted every
+        # prototype it had ever known, so grounding a word cost O(everything grounded): measured on
+        # the live organ, 1 ms at one concept against 1284 ms at three hundred, while RECOGNISING
+        # stayed flat (10 → 13 ms). Seven of these organs run (letters, shapes, colour, texture…), so
+        # that was the ceiling on how much a substrate could be taught to see. W is a sum of rank-1
+        # wells: the one that changed is subtracted and put back at its new depth, and the rest are
+        # untouched. Same field, exactly — only the separator's ANSWER can move every well at once,
+        # and that is the one case that still rebuilds.
+        sep = self._separation_helps()
+        if sep != self._separate:          # the separator changed its mind → every well moves
+            self._replant(separate=sep)
+        else:
+            self._plant_one(w)             # …otherwise only this one did, new or not
 
-    def _replant(self) -> None:
+    def _plant_one(self, w: str) -> None:
+        """Re-dig ONE concept's basin at its current shape and depth (subtract the old, add the new)."""
+        old = self._planted.get(w)
+        if old is not None:
+            z = np.exp(1j * old[0])
+            self._bc.W_sym -= old[1] * np.outer(z, z.conj()) / self._bc.n
+        proto = self._proto[w]
+        xi = self._bc._project(self._dg(proto) if self._separate else proto)
+        weight = 1.0 + float(np.log(max(1, self._n.get(w, 1))))
+        z = np.exp(1j * xi)
+        self._bc.W_sym += weight * np.outer(z, z.conj()) / self._bc.n
+        np.fill_diagonal(self._bc.W_sym, 0)
+        self._bc._nodes[w] = xi.copy()
+        self._planted[w] = (xi.copy(), weight)
+
+    def _replant(self, separate: "bool | None" = None) -> None:
         """Rebuild the wave neocortex from the current prototypes — plant each concept as a phase
-        attractor (feature → projection → Hopfield outer-product). Cheap (few concepts); keeps the
-        planted field in sync with the prototypes instead of accumulating stale outer-products.
-        Succession is NOT re-laid into the wave — it lives in `_edges` as a Hebbian COUNT, the same
-        graph-free prior hearing uses; the wave holds recognition, not what-follows-what."""
+        attractor (feature → projection → Hopfield outer-product). Runs on a LOAD and whenever the
+        separator's answer flips (which re-projects everything); a single concept's learning takes
+        `_plant_one`. Succession is NOT re-laid into the wave — it lives in `_edges` as a Hebbian
+        COUNT, the same graph-free prior hearing uses; the wave holds recognition, not what-follows."""
         self._bc = BeliefCore(n_units=self._n_units, seed=self._seed)
-        self._separate = self._separation_helps()
+        self._separate = self._separation_helps() if separate is None else bool(separate)
+        self._planted = {}
         for w, proto in self._proto.items():
             # weight ~ how OFTEN this concept was grounded → a deeper basin for a frequently-lived one
             # (idea 4: the wave carries frequency in DEPTH, as the store did in node multiplicity). A gentle
             # log so a 100×-seen concept doesn't swamp a fresh one; ×1 for a once-seen. Plant ONCE (not N
             # times) — no stale outer-products, the depth is clean.
-            self._bc.plant_belief(w, self._dg(proto) if self._separate else proto,
-                                  weight=1.0 + float(np.log(max(1, self._n.get(w, 1)))))
+            self._plant_one(w)
 
     def _separation_helps(self) -> bool:
         """Does the separator actually spread THIS set apart, right now? Two things, both earned.
@@ -112,7 +143,16 @@ class VisionConcepts:
         """
         if len(self._proto) < _SEPARATION_MIN_CONCEPTS:
             return False
-        protos = list(self._proto.values())
+        # ⊙ ASKED OF A SAMPLE, because the question is a POPULATION one. «Does the separator spread
+        # this set apart» is a mean over pairs, and a mean does not need every pair — comparing all
+        # of them is O(V²) projections on EVERY grounded word, which is most of what made learning
+        # cost the size of what was already learned. A few dozen prototypes answer the same question
+        # at constant cost. Deterministic (seeded, sorted keys), so the answer does not flicker.
+        keys = sorted(self._proto)
+        if len(keys) > _SEPARATION_SAMPLE:      # an EVEN stride, not a draw: a sample that re-rolls
+            step = len(keys) / float(_SEPARATION_SAMPLE)   # every time would make the answer flicker,
+            keys = [keys[int(i * step)] for i in range(_SEPARATION_SAMPLE)]   # and each flip rebuilds
+        protos = [self._proto[k] for k in keys]
 
         def spread(fn) -> float:
             ph = [self._bc._project(fn(p)) for p in protos]
