@@ -2150,12 +2150,29 @@ class VideoStream:
             u = self._recognise_letter(f)
             if key not in groups:
                 groups[key] = []
-                meta[key] = {"gap": float(f.get("gap", 0.0)), "lead": float(f.get("lead", 0.0))}
+                meta[key] = {"gap": float(f.get("gap", 0.0)), "lead": float(f.get("lead", 0.0)),
+                             "x": float(f.get("x", 0.0)), "y": float(f.get("y", 0.0))}
                 order.append(key)
             if u and u != " ":
                 groups[key].append(u)
-        return [{"row": k[0], "word": k[1], "units": groups[k],
-                 "gap": meta[k]["gap"], "lead": meta[k]["lead"]} for k in order if groups[k]]
+        out = [{"row": k[0], "word": k[1], "units": groups[k], "gap": meta[k]["gap"],
+                "lead": meta[k]["lead"], "x": meta[k]["x"], "y": meta[k]["y"]}
+               for k in order if groups[k]]
+        # ⊙⊙ THE ORDER IS LEARNED, NOT DECLARED (Igor 07-25: «мозг выучивает, что слово пишется слева
+        # направо… а у арабов наоборот»). Where the substrate has learned a reading direction
+        # (`rt._read_dir`, laid down whenever a teacher names a line), the page is walked along IT.
+        # With no experience the scan's own left→right, top→bottom fallback stands — that is the
+        # cold start, not the law.
+        d = getattr(self.rt, "_read_dir", None)
+        if d is not None:
+            dx, dy = float(d[0]), float(d[1])
+            n = (dx * dx + dy * dy) ** 0.5
+            if n > 1e-6:
+                dx, dy = dx / n, dy / n
+                # project each word onto the learned direction; the line step is what breaks ties
+                out.sort(key=lambda w: (round((w["y"] * dy - w["x"] * dx) / 40.0),
+                                        w["x"] * dx + w["y"] * dy))
+        return out
 
     def read_corrected(self) -> str:
         """The read line PASSED THROUGH the word prior — each word settled to the nearest known word. This is

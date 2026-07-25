@@ -792,6 +792,7 @@ class SensorsMixin:
         M = len(names)
         for _ in range(max(1, int(passes))):
             got = vs.see_page_words(image)
+            self.learn_reading_direction(got)          # …and WHICH WAY the text ran, from the same showing
             rows: dict = {}
             for item in got:
                 rows.setdefault(item["row"], []).append(item)
@@ -872,6 +873,42 @@ class SensorsMixin:
             if ch and slot.isdigit():
                 parts.append((int(slot), ch))
         return "".join(c for _i, c in sorted(parts))
+
+    def learn_reading_direction(self, words) -> None:
+        """WHICH WAY TEXT RUNS — learned from being read TO, never declared (Igor 07-25: «мозг
+        выучивает, что слово пишется слева направо… а у арабов наоборот»).
+
+        Whenever a teacher names a line, the substrate sees both the ORDER of the names and WHERE
+        each word lies. The step from one word to the next is therefore observable, and its running
+        mean IS the direction: for Russian it settles pointing right (and, at a line break, left and
+        down); for Arabic the same counts would settle pointing left. Nothing here knows which — it
+        is the same Hebbian «что за чем» the rest of the substrate uses, measured in SPACE.
+
+        ⊙ Line breaks are not special-cased: a back-jump is a step like any other and simply pulls
+        the mean a little the other way, which is why the mean stays dominated by the within-line
+        direction (many small forward steps against one big return).
+
+        ⚠ AS WIRED TODAY THIS ONLY CONFIRMS THE SCAN, and the test says so plainly: taught the same
+        ink with the names given left-to-right and then right-to-left, it learns the SAME direction
+        (+0.46, +0.00) both times — because the points arrive in the order `reading_scan` produced,
+        which is left→right by construction. To be learned rather than echoed, the direction has to
+        come from where ALREADY-RECOGNISED words lie against the order the teacher says them — which
+        needs a few words known first. So direction and the hook are one problem, not two."""
+        import numpy as _np
+        pts = [(float(w.get("x", 0.0)), float(w.get("y", 0.0))) for w in (words or [])]
+        if len(pts) < 2:
+            return
+        steps = [(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts, pts[1:])]
+        fwd = [s for s in steps if (s[0] ** 2 + s[1] ** 2) ** 0.5 > 1e-6]
+        if not fwd:
+            return
+        v = _np.asarray(fwd, dtype=float).mean(axis=0)
+        n = float(_np.hypot(v[0], v[1]))
+        if n < 1e-6:
+            return
+        v = v / n
+        old = getattr(self, "_read_dir", None)
+        self._read_dir = tuple(v) if old is None else tuple(0.9 * _np.asarray(old) + 0.1 * v)
 
     def expect_word(self, after: str) -> "tuple[str | None, float]":
         """What word usually FOLLOWS this one — the reader running ahead of the text at the WORD
