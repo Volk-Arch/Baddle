@@ -267,6 +267,7 @@ def run_rem_cycle(
     substrate: Any,
     state: Any,
     *,
+    runtime: Any = None,
     skip_wave_replay: bool = False,
     skip_emotional: bool = False,
     skip_creative: bool = False,
@@ -331,9 +332,18 @@ def run_rem_cycle(
             if bc is not None:
                 pruned = bc.rem_downscale()
                 n_res = bc.consolidate_wave_resident()
-                summary["belief_resident"] = {"resident": n_res, "pruned": pruned, "source": "wave",
+                summary["belief_resident"] = {"resident": n_res, "pruned": len(pruned), "source": "wave",
                                               "durable_concepts": len(bc._durable_concepts),
                                               "durable_chunks": len(bc._durable_chunks)}
+            # ⊙⊙⊙ …AND THE NIGHT REACHES EVERY WAVE ORGAN, not only the one the self is made of. The
+            # map of places, the object identities, the vocabulary and the sentences are all the same
+            # organ on other members, and they were never sleeping: nothing weakened, nothing atrophied,
+            # so their only bound was a QUOTA — a hard ceiling of two dozen abstractions apiece, which
+            # is not how a memory ends. Day DIVERGES (lay whatever the world offers), night CONVERGES
+            # (what was not re-lived weakens and goes) — the rhythm `docs/cone.md` names as the brain's
+            # own breathing, applied where it was missing rather than described again.
+            if runtime is not None and hasattr(runtime, "sleep_wave_organs"):
+                summary["wave_organs"] = runtime.sleep_wave_organs()
         except Exception as e:
             summary["belief_resident"] = {"error": str(e)}
 
@@ -414,6 +424,7 @@ def maybe_run(rt: "Any") -> None:  # noqa: F821 — Runtime-typed at runtime
             rt.graph, pump_fn,
             rt.text_encoder, rt.llm_gateway,
             rt.substrate, rt.loop.state,
+            runtime=rt,
             skip_emotional=not rt._llm_active(),
             skip_nrem=not rt._llm_active(),
             health_score=rt._current_pattern_health(),

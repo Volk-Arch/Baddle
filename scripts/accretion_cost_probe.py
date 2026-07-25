@@ -62,7 +62,7 @@ def feed(bc, rng, n_items=6):
 
 def main():
     print("=== 1 · EXACT — the assembled field is the same field ===")
-    bc = BeliefCore(n_units=128, seed=7, chunk_cap=4096, merge_by="identity")
+    bc = BeliefCore(n_units=128, seed=7, merge_by="identity")
     rng = np.random.default_rng(0)
     worst = 0.0
     for i in range(40):
@@ -88,7 +88,7 @@ def main():
     print(f"   {'PASS' if s1b else 'FAIL'} — invalidation is not missed where it matters\n")
 
     print("=== 2 · FLAT — laying no longer costs what is already known ===")
-    bc2 = BeliefCore(n_units=256, seed=11, chunk_cap=8192, merge_by="identity")
+    bc2 = BeliefCore(n_units=256, seed=11, merge_by="identity")
     rng2 = np.random.default_rng(1)
     print(f"   {'vocabulary':>11}{'lay ms':>9}")
     curve = []

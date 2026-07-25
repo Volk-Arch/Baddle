@@ -36,7 +36,11 @@ TWO_PI = 2 * np.pi
 # «repeated patterns accumulate weight → resist eviction naturally» (the hippocampal pattern, ported to the
 # neocortex). Bounded like Miller's budget; the weakest atrophy. This is the wave-native «what is lived often
 # enough crystallises here» from the docstring — no graph replay_touches, no LLM verbalize.
-_DURABLE_CHUNK_CAP = 24          # ceiling on consolidated abstractions (weakest evicted over it)
+# ⊘ THE QUOTA IS GONE. A ceiling of two dozen consolidated abstractions per organ was a number where a
+# RHYTHM belongs: it bounded a lifetime's memory (a driven route offers ~92 places; the store held 24 and
+# evicted the rest at once), and it stood in for a night that four of the five wave organs never had.
+# Now they sleep (`sleep_wave_organs`): day diverges, night weakens what was not re-lived and takes it —
+# so what bounds the store is USE, which is the only bound a memory should have.
 _DURABLE_CHUNK_DEEPEN = 0.5      # re-recognised → basin depth += this (LTP — «2 дня подряд → устойчивее»)
 _DURABLE_CHUNK_INIT = 1.0        # a freshly-formed chunk enters at this depth
 #                                  re-abstracted (plant-then-match) → deepen it, not register a near-duplicate
@@ -69,7 +73,7 @@ _RESIDENT_TOP_N = 32             # self-core size (matches the old graph top-32)
 
 class BeliefCore:
     def __init__(self, n_units: int = 256, gain: float = 0.1, seed: int = 42,
-                 chunk_cap: "int | None" = None, merge_by: str = "resonance"):
+                 merge_by: str = "resonance"):
         self.n = int(n_units)
         self.gain = float(gain)
         self._seed = int(seed)
@@ -79,7 +83,6 @@ class BeliefCore:
         # thousands of words and forgets none of them to make room for the next line. Leaving one
         # ceiling for both silently capped reading at 24 words, which is why a taught page came back
         # as real words in the wrong places — 133 taught, 24 kept, the rest evicted.
-        self.chunk_cap = None if chunk_cap is None else int(chunk_cap)
         # ⊙⊙ WHAT COUNTS AS «THE SAME» — and the organ has to say, because the two answers are
         # opposite. For THEMES, sameness is RESEMBLANCE: «животные» met again in a different mix is
         # the same theme re-abstracted, and merging by resonance is what makes an abstraction
@@ -837,12 +840,6 @@ class BeliefCore:
                 self._durable_chunks[chunk_key] = [cph.copy(), _DURABLE_CHUNK_INIT,
                                                    list(self._chunk_src[chunk_key]), own, [own]]
                 self._base_plant(chunk_key, self._durable_chunks[chunk_key])
-                if len(self._durable_chunks) > (self.chunk_cap or _DURABLE_CHUNK_CAP):
-                    weakest = min(self._durable_chunks, key=lambda k: self._durable_chunks[k][1])
-                    del self._durable_chunks[weakest]
-                    self._base_unplant(weakest)
-                    self._chunk_names.pop(weakest, None)         # a forgotten chunk drops its name too
-                    self._chunk_name_ph.pop(weakest, None)
 
     def chunk_members(self, key: str) -> list:
         """The member keys folded into a chunk-slot — ONE level of «разворот». Empty for a concrete. For a
@@ -922,7 +919,7 @@ class BeliefCore:
         ночь»): what the day deepened (high weight) stays above `floor`, the rarely-active sinks below and
         ATROPHIES. Two days of use → survives; a one-off day sinks. Wave-native REM consolidation replacing the
         graph replay_touches path (belief узнаёт + кристаллизует сам). Returns the number pruned. Called from REM."""
-        pruned = 0
+        pruned: list = []
         for store in (self._durable_chunks, self._durable_concepts):
             for k in list(store):
                 store[k][1] *= float(factor)
@@ -930,8 +927,11 @@ class BeliefCore:
                     del store[k]
                     self._chunk_names.pop(k, None)               # a pruned chunk loses its name (use-it-or-lose-it)
                     self._chunk_name_ph.pop(k, None)
-                    pruned += 1
+                    pruned.append(k)
         self._base_sym = None            # sleep re-weighted EVERY basin — the standing field is re-assembled
+        # ⊙ WHAT DIED IS NAMED, not just counted: an abstraction rarely lives alone — a place is a node
+        # in a route, a word sits in a succession — and whoever holds those edges has to hear about it,
+        # or the graph keeps pointing at a well that is no longer there.
         return pruned
 
     def consolidate_wave_resident(self, top_n: int = _RESIDENT_TOP_N) -> int:
