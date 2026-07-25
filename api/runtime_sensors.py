@@ -548,7 +548,12 @@ class SensorsMixin:
             bc.accrete_window([it], fray=(float(fray) if j else 8.0),
                               decay=(1.0 if j else 0.85),
                               capacity=max(8, len(items) + 1), chunk_min=2)
-        bc.accrete_window([], fray=1.0, capacity=0, chunk_min=2)      # ← the word ends: fold it whole
+        # ⊙ a ONE-UNIT word («и», «в», «а») has nothing to pair with, so chunk_min=2 left it with no
+        # address at all — 9 of 40 words on a real page. A word of one unit IS that unit; the fold
+        # only has to be allowed to take it. (Its ROLE — a function word joins everything, the star
+        # topology `role_servword` reads — is a separate question from having an address.)
+        bc.accrete_window([], fray=1.0, capacity=0,
+                          chunk_min=(1 if len(items) == 1 else 2))   # ← the word ends: fold it whole
         deepened = [k for k, v in bc._durable_chunks.items() if k in before and v[1] > before[k] + 1e-9]
         fresh = [k for k in bc._durable_chunks if k not in before]
         key = (deepened or fresh or [None])[0]
