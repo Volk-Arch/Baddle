@@ -322,6 +322,16 @@ class SensorsMixin:
         # against» the object half already keeps (`_obj_weather`), at the same rate, on the place half.
         # ⊘ NOT a phase shift: subtracting a constant from both sides leaves cos(θi−θj) untouched —
         # measured as a no-op. Suppression has to happen in the FEATURE, before the projection.
+        # ⊙⊙ HOW LONG THE SURROUND REMEMBERS IS A REAL TRADE, and it was measured both ways. A memory
+        # of ~50 looks (this rate) subtracts the stretch just behind, so the code says «what is
+        # different HERE AND NOW» — the most predictive thing the map has (one step ahead: 55%), and
+        # it is DIRECTIONAL: the same route driven backwards lays 13 new places. Slowed to about one
+        # traverse of the world (~200 looks) the reverse drive lays only 7, but prediction collapses
+        # to 19%: the residual stops being about here.
+        # ⊙ Kept fast, and the direction-dependence is not treated as the defect it looks like — on a
+        # LINEAR TRACK a rodent's place fields are directional too (they fire one way along it and
+        # become non-directional only in open space). A road is a track. What a place must not depend
+        # on is WHICH LOOKS happened to be in the window, and that is what the event boundary fixes.
         w = getattr(self, "_scene_weather", None)
         self._scene_weather = f.copy() if w is None else 0.98 * w + 0.02 * f
         f_focus = f - self._scene_weather
@@ -343,6 +353,8 @@ class SensorsMixin:
         self._scene_step += 1
         bc.accrete_window([(f"v{self._scene_step}", bc._project(f_focus))], fray=fray,
                           capacity=5, chunk_min=3)
+        if fray > 2.0:                       # …the world moved on — this place is over, fold it whole
+            bc.accrete_window([], fray=1.0, capacity=0, chunk_min=3)
         deepened = [k for k, v in bc._durable_chunks.items()
                     if k in before and v[1] > before[k] + 1e-9]
         fresh = [k for k in bc._durable_chunks if k not in before]
