@@ -103,6 +103,17 @@ class BeliefCore:
         self._durable_concepts: dict[str, list] = {}              # concept nid → [phases, weight] — held-activity → WAVE resident (3a)
         self._chunk_names: dict[str, str] = {}                    # durable chunk key → its NAME (a word read OFF the metawell, S2-proposed + wave-gated) — the spiral's rung
         self._chunk_name_ph: dict[str, np.ndarray] = {}           # durable chunk key → its name's phase (so an upper rung matches word-against-word with the names below it)
+        # ⊙⊙ WHAT DOES NOT CHANGE PER FIXATION IS NOT REBUILT PER FIXATION. `reset()` used to zero W and
+        # re-plant every resident and every earned chunk — one outer product each — and it runs on EVERY
+        # accreted unit, so laying a word cost O(vocabulary): measured 43 ms at one word against 736 ms at
+        # ninety, while RECOGNISING one stayed flat (11 → 17 ms). A page is then quadratic and a book is
+        # impossible — the wall the reading arc kept hitting as «не влезает в бюджет». W is a SUM of rank-1
+        # terms, so the standing part is held assembled and only DELTAS are applied to it (a new chunk, a
+        # deepened basin, a forgotten one). Exact arithmetic, not an approximation — same W.
+        self._base_sym: np.ndarray | None = None                  # residents ⊕ every durable chunk, assembled
+        self._base_asym: np.ndarray | None = None
+        self._base_nodes: dict[str, np.ndarray] = {}              # what the assembled base has planted
+        self._base_w: dict[str, float] = {}                       # chunk key → the DEPTH it is planted at
 
     # ── embedding projection (the organ is its own adapter: embedding → N phases) ──
     def _project(self, embedding) -> np.ndarray:
@@ -556,35 +567,78 @@ class BeliefCore:
     def n_nodes(self) -> int:
         return len(self._nodes)
 
+    def _assemble_base(self) -> None:
+        """Build the STANDING field once — residents ⊕ every earned chunk. Called when it is missing
+        or when the residents themselves are swapped; a single chunk's arrival, deepening or loss is a
+        rank-1 delta instead (`_base_plant` / `_base_unplant`)."""
+        self._base_sym = np.zeros((self.n, self.n), dtype=complex)
+        self._base_asym = np.zeros((self.n, self.n), dtype=complex)
+        self._base_nodes, self._base_w = {}, {}
+        for k, xi in self._resident_nodes.items():               # the resident self-core
+            self._base_nodes[k] = xi
+            z = np.exp(1j * xi)
+            self._base_sym += np.outer(z, z.conj()) / self.n
+        for a, b in self._resident_edges:
+            if a in self._base_nodes and b in self._base_nodes:
+                za, zb = np.exp(1j * self._base_nodes[a]), np.exp(1j * self._base_nodes[b])
+                self._base_asym += np.outer(zb, za.conj()) / self.n
+        # …and the EARNED durables: a crystallised abstraction survives the working-window swap, so it
+        # re-enters compose/theme_fit next turn (grown by recognition, not pinned like the self-core).
+        for ck, entry in self._durable_chunks.items():
+            self._base_plant(ck, entry)
+        np.fill_diagonal(self._base_sym, 0)
+        np.fill_diagonal(self._base_asym, 0)
+
+    def _base_plant(self, ck: str, entry) -> None:
+        """A chunk enters the standing field, or deepens in it — the DELTA only. A basin already at
+        full depth costs nothing at all, which is the common case once a word has been met a few times."""
+        if self._base_sym is None:
+            return                                               # nothing assembled yet — it will be, whole
+        w = min(float(entry[1]), 1.0)
+        xi = np.asarray(entry[0], dtype=float)[: self.n] % TWO_PI
+        old = self._base_w.get(ck)
+        if old is not None and abs(w - old) < 1e-12 and np.array_equal(self._base_nodes.get(ck), xi):
+            return
+        if old is not None:                                      # re-planted deeper (or moved): take the old out
+            zo = np.exp(1j * self._base_nodes[ck])
+            self._base_sym -= old * np.outer(zo, zo.conj()) / self.n
+        z = np.exp(1j * xi)
+        self._base_sym += w * np.outer(z, z.conj()) / self.n
+        np.fill_diagonal(self._base_sym, 0)
+        self._base_nodes[ck], self._base_w[ck] = xi.copy(), w
+
+    def _base_unplant(self, ck: str) -> None:
+        """A chunk is forgotten — its well leaves the standing field."""
+        if self._base_sym is None or ck not in self._base_w:
+            return
+        z = np.exp(1j * self._base_nodes[ck])
+        self._base_sym -= self._base_w[ck] * np.outer(z, z.conj()) / self.n
+        np.fill_diagonal(self._base_sym, 0)
+        self._base_nodes.pop(ck, None)
+        self._base_w.pop(ck, None)
+
     def reset(self) -> None:
         """Swap OUT the working window (RAM swap); the resident self-core STAYS. W rebuilt from the
         resident base (the graph reloads the rest of the context next). «Кто я» always in RAM, the
         topic loads on top. With no residents this empties everything (pure working window)."""
-        self.W_sym[:] = 0.0
-        self.W_asym[:] = 0.0
-        self._nodes.clear()
-        for k, xi in self._resident_nodes.items():               # re-plant the resident self-core
-            self._nodes[k] = xi
-            z = np.exp(1j * xi)
-            self.W_sym += np.outer(z, z.conj()) / self.n
-        np.fill_diagonal(self.W_sym, 0)
-        for a, b in self._resident_edges:
-            if a in self._nodes and b in self._nodes:
-                za, zb = np.exp(1j * self._nodes[a]), np.exp(1j * self._nodes[b])
-                self.W_asym += np.outer(zb, za.conj()) / self.n
-        np.fill_diagonal(self.W_asym, 0)
-        # PERSIST consolidated chunks — an EARNED durable (like the resident self-core, but grown by
-        # recognition, not pinned): a crystallised abstraction survives the working-window swap so it re-enters
-        # compose/theme_fit next turn. Skip one still HELD (the caller re-plants it — don't double the basin).
-        for ck, entry in self._durable_chunks.items():
-            if ck in self._hold_phases:
+        if self._base_sym is None or len(self._base_w) != len(self._durable_chunks):
+            self._assemble_base()                                # first time, or the durables changed unseen
+        self.W_sym = self._base_sym.copy()
+        self.W_asym = self._base_asym.copy()
+        self._nodes = dict(self._base_nodes)
+        # A durable that is still HELD is re-planted by the caller — take it out of the copy rather
+        # than doubling its basin (the old code skipped it while re-planting everything else).
+        for ck in self._hold_phases:
+            w = self._base_w.get(ck)
+            if w is None:
                 continue
-            xi = np.asarray(entry[0], dtype=float)[: self.n] % TWO_PI
-            z = np.exp(1j * xi)
-            self.W_sym += min(float(entry[1]), 1.0) * np.outer(z, z.conj()) / self.n
-            self._nodes[ck] = xi.copy()
-            self._chunk_src[ck] = list(entry[2])
+            z = np.exp(1j * self._base_nodes[ck])
+            self.W_sym -= w * np.outer(z, z.conj()) / self.n
+            self._nodes.pop(ck, None)
         np.fill_diagonal(self.W_sym, 0)
+        for ck, entry in self._durable_chunks.items():
+            if ck not in self._hold_phases:
+                self._chunk_src[ck] = list(entry[2])
 
     def accrete_window(self, items, fray: float = 1.0, decay: float = 0.85, drop: float = 0.2,
                        capacity: int = 7, chunk_min: int = 3) -> None:
@@ -759,6 +813,7 @@ class BeliefCore:
                 # instance accretes nesting (durable maxDepth 16→24 on a long drift — a durable-side runaway).
                 # An abstraction is STABLE — recognition strengthens it, it does not restructure it.
                 self._durable_chunks[best_k][1] += _DURABLE_CHUNK_DEEPEN
+                self._base_plant(best_k, self._durable_chunks[best_k])   # the standing field deepens with it
                 # …and re-read the basin's width from the SPREAD of what it has accepted.
                 # ⊙⊙ THE COMPARATOR. `best_res` is the residual this merge was accepted at, and the
                 # code used to throw it away. It is an error signal: measured against ground-truth
@@ -781,9 +836,11 @@ class BeliefCore:
             else:
                 self._durable_chunks[chunk_key] = [cph.copy(), _DURABLE_CHUNK_INIT,
                                                    list(self._chunk_src[chunk_key]), own, [own]]
+                self._base_plant(chunk_key, self._durable_chunks[chunk_key])
                 if len(self._durable_chunks) > (self.chunk_cap or _DURABLE_CHUNK_CAP):
                     weakest = min(self._durable_chunks, key=lambda k: self._durable_chunks[k][1])
                     del self._durable_chunks[weakest]
+                    self._base_unplant(weakest)
                     self._chunk_names.pop(weakest, None)         # a forgotten chunk drops its name too
                     self._chunk_name_ph.pop(weakest, None)
 
@@ -874,6 +931,7 @@ class BeliefCore:
                     self._chunk_names.pop(k, None)               # a pruned chunk loses its name (use-it-or-lose-it)
                     self._chunk_name_ph.pop(k, None)
                     pruned += 1
+        self._base_sym = None            # sleep re-weighted EVERY basin — the standing field is re-assembled
         return pruned
 
     def consolidate_wave_resident(self, top_n: int = _RESIDENT_TOP_N) -> int:
@@ -887,6 +945,7 @@ class BeliefCore:
         self._resident_nodes = {k: self._durable_concepts[k][0].copy() for k in top}
         keys = set(self._resident_nodes)
         self._resident_edges = [(a, b) for a, b in self._resident_edges if a in keys and b in keys]
+        self._base_sym = None                                    # the self-core itself was swapped
         self.reset()                                             # rebuild W with the wave-chosen self-core
         return len(top)
 
@@ -903,6 +962,7 @@ class BeliefCore:
         keys = set(self._resident_nodes)
         self._resident_edges = [(str(a), str(b)) for a, b in (edges or [])
                                 if str(a) in keys and str(b) in keys]
+        self._base_sym = None                                    # a new self-core — re-assemble the standing field
         self.reset()                                             # rebuild W with the new resident base
 
     # ── persistence — only the RESIDENT self-core is durable; the working window is ephemeral
