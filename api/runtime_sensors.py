@@ -457,6 +457,129 @@ class SensorsMixin:
             self._consequence_asking = None                   # consequence question also ephemeral
         return {"objects": seen, "n_objects": len(protos)}
 
+    def see_word(self, letters: "list[str]", fray: float = 1.0) -> dict:
+        """A WORD IS A CHUNK OVER LETTERS — the same spiral one floor up, not a segmentation engine
+        (Igor 07-23: «не сегментация, а тот же орган на уровень выше»). A letter settled out of
+        strokes; a word settles out of letters, and then a familiar one is recognised WHOLE while a
+        strange one unfolds back into its letters — the two ends of «чанк = адрес + разворот».
+
+        ⊙⊙ THE MEMBER IS A LETTER-IN-A-PLACE, and that is measured, not stylistic. Superposition is
+        commutative and the chunk key is a sorted join, so plain letter members make «кот» and «ток»
+        the SAME address — cos +1.0000 exactly, and the same key `chunk:к|о|т`. Binding each letter
+        to its slot separates them (+0.36) while keeping true neighbours near (молоко/молоки +0.71,
+        кот/коту +0.76) — role-filler binding, the field's own `bind`, on the one job it is right
+        for. (⊘ It is wrong for the EPISODE — there a phase SUM lets two halves' errors cancel, so
+        that stayed a conjunction; vision-pipeline §7. Same primitive, opposite verdicts, because
+        the questions differ: an episode asks «did BOTH agree», a word asks «what sat WHERE».)
+
+        ⊙ The name needs no S2 and no teacher — it is READ OFF the members in slot order («м,о,л,о,
+        к,о» → «молоко»). Every other rung of the spiral had to ask a human or the LLM for a word;
+        this one is the first that names itself, because its members are already words.
+
+        Returns {word, known, n_words} — `known` is True when this reading deepened a word already laid."""
+        import numpy as _np
+        from core.belief_core import BeliefCore
+        bc = getattr(self, "_word_views", None)
+        if bc is None:
+            bc = self._word_views = BeliefCore(n_units=_SCENE_UNITS, seed=_SCENE_SEED + 2)
+            self._word_slots: dict = {}                   # position → its own phase pattern (the ROLE)
+        vc = getattr(self, "vision_concepts", None)
+        seq = [str(c) for c in (letters or []) if str(c).strip()]
+        if not seq or vc is None:
+            return {"word": None, "known": False, "n_words": len(bc._durable_chunks)}
+        items = []
+        for i, ch in enumerate(seq):
+            base = vc._bc._nodes.get(ch)                  # the letter's OWN attractor — no second encoder
+            if base is None:
+                continue                                  # a letter the eye has not learned carries nothing
+            slot = self._word_slots.get(i)
+            if slot is None:                              # slots are seed-fixed, so a word reads the same
+                slot = self._word_slots[i] = (_np.random.default_rng(_SCENE_SEED + 100 + i)
+                                              .random(bc.n) * 2 * _np.pi)
+            items.append((f"{ch}@{i}", (_np.asarray(base, dtype=float) + slot) % (2 * _np.pi)))
+        if not items:
+            return {"word": None, "known": False, "n_words": len(bc._durable_chunks)}
+        before = {k: v[1] for k, v in bc._durable_chunks.items()}
+        # ONE LETTER AT A TIME — the eye reads by fixations, and the window needs the early letters to
+        # AGE before their cluster can fold. Handing the whole word at once gives every letter hold=1,
+        # so nothing is aged, nothing folds, and the word only chunks later — mixed with the NEXT word.
+        # ⊙ The word BOUNDARY is an event (a space), so it frays hard: this is what `fray` is for —
+        # «what decides where one view ends». Without it the tail carried letters across words and the
+        # chunks came out as «к@0|т@2|л@2|м@0» — a hybrid of three words, the same failure `see_place`
+        # would have on a scene cut.
+        # ⊙ capacity=1: a word is SHORT, so the window must fold at every step or a three-letter word
+        # never exceeds its own capacity and nothing settles at all (measured: cap=2 → 0 durable
+        # chunks after 12 readings; cap=1 → the word). What comes out is a chunk-of-CHUNKS — «ко» ⊕
+        # «т» — which is the spiral itself, arriving one floor lower than we had ever run it.
+        for j, it in enumerate(items):
+            bc.accrete_window([it], fray=(float(fray) if j else 8.0),
+                              capacity=1, chunk_min=2)
+        deepened = [k for k, v in bc._durable_chunks.items() if k in before and v[1] > before[k] + 1e-9]
+        fresh = [k for k in bc._durable_chunks if k not in before]
+        key = (deepened or fresh or [None])[0]
+        if key and not bc.chunk_name(key):
+            # THE NAME IS THE MEMBERS, IN ORDER — «к@0|о@1|т@2» → «кот». Unfolded RECURSIVELY, because
+            # a word arrives as a chunk-of-chunks («ко» ⊕ «т»); one level would name it «т». The gate
+            # that gaurds an S2-proposed name is not needed where the name is not proposed but READ.
+            try:
+                word = self._word_from_keys(bc._chunk_concrete_keys(key))
+                if word:
+                    bc._chunk_names[str(key)] = word
+            except Exception:
+                pass
+        return {"word": bc.chunk_name(key) if key else None, "key": key,
+                "known": bool(deepened), "n_words": len(bc._durable_chunks)}
+
+    @staticmethod
+    def _word_from_keys(keys) -> str:
+        """«к@0», «о@1», «т@2» → «кот» — the letters put back in slot order. This is the whole of
+        word-naming: at this rung the members are already words, so the name is READ, not proposed."""
+        parts = []
+        for mk in keys:
+            ch, _, slot = str(mk).rpartition("@")
+            if ch and slot.isdigit():
+                parts.append((int(slot), ch))
+        return "".join(c for _i, c in sorted(parts))
+
+    def read_word(self, letters: "list[str]") -> "tuple[str | None, float]":
+        """Recognise a word WHOLE — the fast path of a mature reader (the word-superiority effect).
+        The letters-in-place project to an address and the strongest durable word answers, but only
+        if it stands out from the OTHER words (substrate-relative, no constant). None → the word is
+        strange, and the caller falls back on the letters themselves, which is the slow path and the
+        SAME chunk read from its other end (`chunk_members`)."""
+        import numpy as _np
+        bc = getattr(self, "_word_views", None)
+        if bc is None or not bc._durable_chunks:
+            return None, 0.0
+        seq = [str(c) for c in (letters or []) if str(c).strip()]
+        vc = getattr(self, "vision_concepts", None)
+        if not seq or vc is None:
+            return None, 0.0
+        z = _np.zeros(bc.n, dtype=complex)
+        n = 0
+        for i, ch in enumerate(seq):
+            base = vc._bc._nodes.get(ch)
+            slot = self._word_slots.get(i)
+            if base is None or slot is None:
+                continue
+            z += _np.exp(1j * ((_np.asarray(base, dtype=float) + slot) % (2 * _np.pi)))
+            n += 1
+        if not n:
+            return None, 0.0
+        ph = _np.angle(z) % (2 * _np.pi)
+        keys = list(bc._durable_chunks)
+        sims = _np.array([float(_np.cos(ph - _np.asarray(bc._durable_chunks[k][0], dtype=float)).mean())
+                          for k in keys])
+        bi = int(sims.argmax())
+        rest = _np.delete(sims, bi)
+        bar = float(rest.mean() + rest.std()) if rest.size >= 2 else 0.45
+        if sims[bi] < bar:
+            return None, float(sims[bi])
+        # the name is READ off the members whenever it is asked for — it was never a stored label,
+        # so a chunk that grew after it was first named still answers with what it now holds
+        return (bc.chunk_name(keys[bi]) or self._word_from_keys(bc._chunk_concrete_keys(keys[bi]))
+                or keys[bi]), float(sims[bi])
+
     def object_deixis(self, oid: str) -> str:
         """A POINTER to a known-but-nameless object — deixis is reference WITHOUT a name (the roadmap's
         «wordless refer» seed). Joint attention needs a shared referent, so the pointer is SPATIAL: where
