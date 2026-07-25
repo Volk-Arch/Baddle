@@ -744,6 +744,13 @@ class SensorsMixin:
         # weak one still won. The field's own dynamics answer «не знаю» without a constant to tune.
         if lock < keep - 1e-3:
             return None, float(sims[bi])
+        # ⊙ A LONE basin catches everything — with one or two words known there is nowhere else for a
+        # wave to land, so «did it settle» stops discriminating (measured: with only «кот» learned,
+        # «лом» settled onto it at 0.237). The same guard VisionConcepts carries as `_LONE_BAR`, and
+        # for the same reason: no distribution yet → recognise only on a strong resonance. It lapses
+        # by itself as soon as the field has rivals to be an outlier among.
+        if len(keys) < 3 and sims[bi] < 0.5:
+            return None, float(sims[bi])
         # the name is READ off the members whenever it is asked for — it was never a stored label,
         # so a chunk that grew after it was first named still answers with what it now holds
         return (bc.chunk_name(keys[bi]) or self._word_from_keys(bc._chunk_concrete_keys(keys[bi]))

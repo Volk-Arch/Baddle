@@ -2099,6 +2099,32 @@ class VideoStream:
             return raw
         return best.upper() if core.isupper() else best   # preserve ALL-CAPS shout, else the known spelling
 
+    def see_page(self, image) -> list:
+        """LOOK AT A STILL PAGE and return the units the eye holds, in reading order — the one entry
+        both the probe and the UI use, so «как субстрат читает» is a single tract rather than two
+        similar ones. A shown word / picture becomes: ink contrast (`_read_coherence`) → a fixation
+        per component (`reading_scan`) → the letter organ's read of each.
+
+        ⊙ These units are NOT guaranteed to be letters, and that is measured, not a caveat: a printed
+        word's gaps fall under the scan's split threshold, so the word is ONE component and gets swept
+        at a fixed step (кот → 4 fixations, молоко → 8). The units are stable and word-specific, which
+        is all the floor above needs — a word is recognised by its own address, not by its letters."""
+        import numpy as _np
+        from process.saccade import reading_scan
+        arr = _np.asarray(image, dtype=float)
+        self._read_map = _read_coherence([arr])
+        self._read_frame_gray = arr.mean(2) if arr.ndim == 3 else arr
+        self._read_from_frame = True
+        self._read_scan = reading_scan(self._read_map) if self._read_map is not None else []
+        out = []
+        for f in self._read_scan:
+            if f.get("space"):
+                continue
+            w = self._recognise_letter(f)
+            if w and w != " ":
+                out.append(w)
+        return out
+
     def read_corrected(self) -> str:
         """The read line PASSED THROUGH the word prior — each word settled to the nearest known word. This is
         predictive reading: bottom-up letters give a noisy guess, the top-down lexicon corrects it. Falls back

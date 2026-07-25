@@ -732,6 +732,99 @@ def api_vision_recognise():
                     "reply": (f"Это «{name}»." if name else "Не знаю, что это — я такого не видел. Научи: покажи и назови.")})
 
 
+@bp.route("/api/vision/read_word", methods=["POST"])
+def api_vision_read_word():
+    """READ A SHOWN WORD — drawn on the canvas or handed as a picture. The word floor: the eye scans
+    the page, the units it holds settle into ONE address, and a familiar word answers WHOLE (letters
+    are never consulted — a printed word is swept, so its fixations are not letters anyway).
+
+    ⊙⊙ «Не знаю» is PHYSICS here, not a threshold: the observation is let settle, and if the field
+    could not land it in any basin (lock < keep) the substrate says so — and ASKS. That question is
+    the same «рождение вопроса» the object organ does («что это?»), on the reading floor: the missing
+    side of the relation is the word's NAME, and the answer teaches it (`/api/vision/teach_word`).
+
+    Body: {image_b64, settle?: bool=true}. `settle` false = read only, don't let it accrete."""
+    import base64 as _b64, io as _io
+    import numpy as _np
+    from PIL import Image as _PImg
+    data = request.get_json(silent=True) or {}
+    image_b64 = str(data.get("image_b64") or "").strip()
+    rt = get_runtime()
+    vs = getattr(rt, "_video_stream", None)
+    if vs is None:
+        from process.video import VideoStream
+        vs = rt._video_stream = VideoStream(rt)
+    if not image_b64:
+        return jsonify({"ok": False, "error": "нет картинки"}), 400
+    try:
+        raw = image_b64.split(",", 1)[1] if "," in image_b64 else image_b64
+        img = _np.asarray(_PImg.open(_io.BytesIO(_b64.b64decode(raw))).convert("RGB"), float)
+        units = vs.see_page(img)
+    except Exception as e:
+        return jsonify({"ok": False, "error": f"не смог посмотреть: {e}"}), 400
+    if not units:
+        return jsonify({"ok": True, "word": None, "units": [], "known": False,
+                        "reply": "Я не вижу здесь текста — покажи покрупнее или темнее."})
+    word, score = rt.read_word(units)
+    if bool(data.get("settle", True)):
+        rt.see_word(units)                                # looking at it is also meeting it
+    if word:
+        return jsonify({"ok": True, "word": word, "units": units, "known": True,
+                        "score": round(float(score), 3),
+                        "reply": f"Читаю: «{word}»."})
+    # the wave did not settle — the honest answer, and the question that follows from it
+    rt._word_asking = units
+    return jsonify({"ok": True, "word": None, "units": units, "known": False,
+                    "score": round(float(score), 3),
+                    "asking": True,
+                    "reply": "Вижу слово, но не узнаю его. Что здесь написано?"})
+
+
+@bp.route("/api/vision/teach_word", methods=["POST"])
+def api_vision_teach_word():
+    """ANSWER the substrate's «что здесь написано?» — the name lands on the address the eye just
+    settled, exactly as an object's name lands on its self-learned identity. Also feeds the reading
+    prior (`teach_words`), so the same word helps correct noisy letters later.
+
+    Body: {name, image_b64?} — the picture is optional: without it the answer names what was asked
+    about last; with it the substrate looks again first (so «покажи и назови» works in one call)."""
+    import base64 as _b64, io as _io
+    import numpy as _np
+    from PIL import Image as _PImg
+    data = request.get_json(silent=True) or {}
+    name = str(data.get("name") or "").strip()
+    image_b64 = str(data.get("image_b64") or "").strip()
+    rt = get_runtime()
+    vs = getattr(rt, "_video_stream", None)
+    if not name:
+        return jsonify({"ok": False, "error": "нужно слово"}), 400
+    units = None
+    if image_b64 and vs is not None:
+        try:
+            raw = image_b64.split(",", 1)[1] if "," in image_b64 else image_b64
+            img = _np.asarray(_PImg.open(_io.BytesIO(_b64.b64decode(raw))).convert("RGB"), float)
+            units = vs.see_page(img)
+        except Exception as e:
+            return jsonify({"ok": False, "error": f"не смог посмотреть: {e}"}), 400
+    units = units or getattr(rt, "_word_asking", None)
+    if not units:
+        return jsonify({"ok": False, "error": "нечего называть — сначала покажи слово"}), 400
+    for _ in range(8):                                    # a word settles over several meetings
+        rt.see_word(units)
+    key = rt.teach_word(name)
+    if vs is not None:
+        try:
+            vs.teach_words([name])                        # …and it joins the reading prior
+        except Exception:
+            pass
+    rt._word_asking = None
+    got, score = rt.read_word(units)
+    return jsonify({"ok": True, "taught": name, "key": key, "reads_back": got,
+                    "score": round(float(score), 3),
+                    "reply": (f"Понял: «{name}». Теперь узнаю его." if got == name
+                              else f"Запомнил «{name}» — пока читаю неуверенно, покажи ещё раз.")})
+
+
 @bp.route("/api/vision/draw", methods=["POST"])
 def api_vision_draw():
     """The hand DRAWS / WRITES a held wave as a pen trajectory — the motor twin of reading aloud. Returns

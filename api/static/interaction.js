@@ -431,6 +431,114 @@ function renderReading(rd) {
   });
 })();
 
+// НАПИШИ СЛОВО — write with the mouse, the substrate reads the WORD WHOLE (its own address, not its
+// letters) and sounds it in its own voice. When the wave does not settle it says so and ASKS — the
+// same «рождение вопроса» the object organ does, on the reading floor; the answer teaches the word.
+(() => {
+  const cv = document.getElementById('wordread-canvas');
+  if (!cv) return;
+  const ctx = cv.getContext('2d');
+  const said = document.getElementById('wordread-said');
+  const status = document.getElementById('wordread-status');
+  const teachIn = document.getElementById('wordread-teach');
+  let lastImage = null;                    // what was last shown (drawing or file) — teaching re-uses it
+
+  const clear = () => {
+    ctx.fillStyle = '#f4f4f0'; ctx.fillRect(0, 0, cv.width, cv.height);
+    ctx.lineWidth = 7; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#141414';
+  };
+  clear();
+  let drawing = false;
+  const pos = (e) => {
+    const r = cv.getBoundingClientRect();
+    return [(e.clientX - r.left) * cv.width / r.width, (e.clientY - r.top) * cv.height / r.height];
+  };
+  cv.addEventListener('pointerdown', (e) => {
+    drawing = true; cv.setPointerCapture(e.pointerId);
+    const [x, y] = pos(e); ctx.beginPath(); ctx.moveTo(x, y);
+  });
+  cv.addEventListener('pointermove', (e) => {
+    if (!drawing) return;
+    const [x, y] = pos(e); ctx.lineTo(x, y); ctx.stroke();
+  });
+  cv.addEventListener('pointerup', () => { drawing = false; });
+  cv.addEventListener('pointerleave', () => { drawing = false; });
+  const clr = document.getElementById('wordread-clear');
+  if (clr) clr.addEventListener('click', () => { clear(); if (said) said.textContent = ''; lastImage = null; });
+
+  const sound = async (text) => {                       // sight → the substrate's own formant voice
+    try {
+      const r = await fetch('/api/vision/read_aloud', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text })
+      });
+      if (!r.ok) return;
+      const url = URL.createObjectURL(await r.blob());
+      const a = new Audio(url); a.onended = () => URL.revokeObjectURL(url); a.play().catch(() => {});
+    } catch (e) { /* offline */ }
+  };
+
+  const show = async (image_b64) => {
+    lastImage = image_b64;
+    if (status) status.textContent = 'смотрю…';
+    try {
+      const r = await (await fetch('/api/vision/read_word', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image_b64 })
+      })).json();
+      if (!r.ok) { if (status) status.textContent = '⚠ ' + (r.error || 'не вышло'); return; }
+      if (said) said.textContent = r.reply || '';
+      if (status) status.textContent = (r.units && r.units.length ? r.units.length + ' фиксаций' : '')
+        + (r.score != null ? ' · осело на ' + r.score : '');
+      if (r.known && r.word) { sound(r.word); if (teachIn) teachIn.value = ''; }
+      else if (r.asking && teachIn) teachIn.focus();     // it asked — the answer goes right here
+    } catch (e) { if (status) status.textContent = '⚠ офлайн'; }
+  };
+
+  const btn = document.getElementById('wordread-btn');
+  if (btn) btn.addEventListener('click', () => show(cv.toDataURL('image/png')));
+
+  const fbtn = document.getElementById('wordread-file-btn');
+  const finp = document.getElementById('wordread-file');
+  if (fbtn && finp) {
+    fbtn.addEventListener('click', () => finp.click());
+    finp.addEventListener('change', () => {
+      const f = finp.files && finp.files[0];
+      if (!f) return;
+      const rd = new FileReader();
+      rd.onload = () => {                                // draw it onto the canvas too, so it is visible
+        const im = new Image();
+        im.onload = () => {
+          clear();
+          const s = Math.min(cv.width / im.width, cv.height / im.height);
+          ctx.drawImage(im, (cv.width - im.width * s) / 2, (cv.height - im.height * s) / 2,
+                        im.width * s, im.height * s);
+          show(cv.toDataURL('image/png'));
+        };
+        im.src = String(rd.result);
+      };
+      rd.readAsDataURL(f);
+      finp.value = '';
+    });
+  }
+
+  const teach = async () => {
+    const name = (teachIn && teachIn.value || '').trim();
+    if (!name) return;
+    if (status) status.textContent = 'запоминаю…';
+    try {
+      const body = lastImage ? { name, image_b64: lastImage } : { name };
+      const r = await (await fetch('/api/vision/teach_word', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+      })).json();
+      if (said) said.textContent = r.ok ? (r.reply || '') : ('⚠ ' + (r.error || 'не вышло'));
+      if (status) status.textContent = r.ok && r.reads_back ? ('читает назад: ' + r.reads_back) : '';
+      if (r.ok) { if (teachIn) teachIn.value = ''; if (r.reads_back) sound(r.reads_back); }
+    } catch (e) { if (status) status.textContent = '⚠ офлайн'; }
+  };
+  const tbtn = document.getElementById('wordread-teach-btn');
+  if (tbtn) tbtn.addEventListener('click', teach);
+  if (teachIn) teachIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') teach(); });
+})();
+
 // РИСОВАНИЕ — the hand reproduces a held wave as a pen trajectory (the motor twin of reading aloud).
 // POST /api/vision/draw returns the trajectory (page coords, pen-up breaks) + what the eye reads its own
 // ink back as; here we WATCH the pen lay it stroke by stroke, then show the sight→hand→sight closure.

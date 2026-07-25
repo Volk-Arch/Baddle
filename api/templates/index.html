@@ -638,6 +638,27 @@
               </div>
               <div class="muted" style="font-size:11px;margin-top:6px;font-style:italic;">буквы проступают из движения; фовеа (круг) идёт по ним в порядке чтения. Назови строку — глаз научится читать её сам. Подай видео с текстом-из-шума.</div>
             </div>
+            <!-- ═══ НАПИШИ СЛОВО — субстрат читает его ЦЕЛИКОМ (этаж слова: адрес, а не буквы) и
+                 говорит вслух. Если волна не осела — честно не знает и САМ спрашивает, что это.
+                 Хост: /api/vision/read_word · /api/vision/teach_word, логика: interaction.js ═══ -->
+            <div class="drive-view drive-view-main" style="margin-top:12px;margin-bottom:0;">
+              <div class="drive-label">напиши слово <span class="muted" id="wordread-meta">субстрат прочитает его целиком</span></div>
+              <div class="drive-canvas-box" style="position:relative;background:#f4f4f0;">
+                <canvas id="wordread-canvas" width="384" height="216" style="width:100%;height:100%;cursor:crosshair;border-radius:inherit;touch-action:none;"></canvas>
+              </div>
+              <div id="wordread-said" style="margin-top:8px;font-size:16px;color:#dfe2ea;min-height:22px;"></div>
+              <div style="display:flex;gap:7px;flex-wrap:wrap;align-items:center;margin-top:9px;">
+                <button type="button" id="wordread-btn" class="drive-btn primary" title="показать написанное субстрату — он прочитает слово целиком, как зрелый читатель, или честно скажет, что не узнаёт">👁 прочитай</button>
+                <button type="button" id="wordread-clear" class="drive-btn" title="стереть холст">стереть</button>
+                <button type="button" id="wordread-file-btn" class="drive-btn" title="дать картинку со словом из файла — тот же тракт, что и для рисунка от руки">🖼 картинкой</button>
+                <input id="wordread-file" type="file" accept="image/*" hidden>
+                <input id="wordread-teach" type="text" maxlength="24" placeholder="это слово…" title="ответить на вопрос субстрата — имя ляжет на самоучёный адрес слова, как имя предмета на его идентичность"
+                       style="width:130px;background:#141519;border:1px solid #2a2c36;color:#dfe2ea;border-radius:7px;padding:6px 10px;font-size:13px;">
+                <button type="button" id="wordread-teach-btn" class="drive-btn" title="научить слову — субстрат встретит его несколько раз и запомнит адрес">научить</button>
+                <span id="wordread-status" class="muted" style="font-size:11px;"></span>
+              </div>
+              <div class="muted" style="font-size:11px;margin-top:6px;font-style:italic;">пиши мышью — как на бумаге. Субстрат читает СЛОВО целиком по его волновому адресу, а не по буквам (в слитном слове фиксации и не совпадают с буквами). «Не знаю» здесь — физика, а не порог: волне некуда осесть. Тогда он спросит сам — ответь, и слово запомнится.</div>
+            </div>
           </div>
           <div class="data-view" data-view="coher" hidden>
             <div class="drive-view drive-view-main" style="margin-bottom:0;">
