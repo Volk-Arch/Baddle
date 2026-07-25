@@ -2141,6 +2141,7 @@ class VideoStream:
         self._read_from_frame = True
         self._read_scan = reading_scan(self._read_map) if self._read_map is not None else []
         groups: dict = {}
+        meta: dict = {}
         order: list = []
         for f in self._read_scan:
             if f.get("space"):
@@ -2149,10 +2150,12 @@ class VideoStream:
             u = self._recognise_letter(f)
             if key not in groups:
                 groups[key] = []
+                meta[key] = {"gap": float(f.get("gap", 0.0)), "lead": float(f.get("lead", 0.0))}
                 order.append(key)
             if u and u != " ":
                 groups[key].append(u)
-        return [{"row": k[0], "word": k[1], "units": groups[k]} for k in order if groups[k]]
+        return [{"row": k[0], "word": k[1], "units": groups[k],
+                 "gap": meta[k]["gap"], "lead": meta[k]["lead"]} for k in order if groups[k]]
 
     def read_corrected(self) -> str:
         """The read line PASSED THROUGH the word prior — each word settled to the nearest known word. This is

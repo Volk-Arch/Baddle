@@ -640,7 +640,8 @@ class SensorsMixin:
             if settle:
                 self.see_word(item["units"])              # looking at it is meeting it
             lines.setdefault(item["row"], []).append(
-                {"word": word, "score": round(float(score), 3), "units": item["units"]})
+                {"word": word, "score": round(float(score), 3), "units": item["units"],
+                 "gap": float(item.get("gap", 0.0)), "lead": float(item.get("lead", 0.0))})
         out, sentences = [], []
         for row in sorted(lines):
             row_words = lines[row]
@@ -651,7 +652,105 @@ class SensorsMixin:
                 if s.get("sentence"):
                     sentences.append(s["sentence"])
         text = "\n".join(" ".join(w["word"] or "?" for w in row) for row in out)
+        # ⊘ NO BAR ON GEOMETRY. Splitting the page by how wide a gap or how tall a line step is was
+        # tried and is wrong twice over (Igor: «баров нет там; это не визуальное, а семантическое
+        # разделение»). Measured, both ways: word gaps on a photographed page run median 0.56 with
+        # max 1.00 — a full stop adds no space, because it sits inside the word's own component; and
+        # line steps are so uniform (median 0.94) that a median+kMAD bar lands ON the median and cuts
+        # 12 «paragraphs» out of 17 lines. A ratio-to-median bar «works» only because it is tuned.
+        # The boundary is not in the ink. It is where the wave SETTLES — see `read_flow`.
         return {"lines": out, "text": text, "sentences": sentences}
+
+    def read_flow(self, image, max_units: int = 14) -> dict:
+        """READ AS A FLOW — the boundary is where the wave SETTLES, not where the ink has a gap.
+
+        Igor 07-25: «это не визуальное, а семантическое разделение слов». A reader does not measure
+        spaces. Units arrive left→right, top→bottom; they accrete; and the moment what is held
+        SETTLES onto a known word, that word is read and the window starts over. Nothing is cut in
+        advance — recognition does the cutting, which is why it needs no bar and no rule about
+        spaces, stops or indents.
+
+        ⊙ It is the same organ one floor down doing the same thing: a word is recognised when the
+        field lands it in a basin (`read_word`: lock ≥ keep), so «слово кончилось» and «слово
+        узналось» are one event, not two. What never settles is emitted as an unknown run — the
+        honest «здесь что-то есть, но я его не знаю», which is exactly what the substrate then asks
+        about.
+
+        ⊘ Punctuation is NOT a separator here. A stop sits inside the word's own component (no space
+        before it) and adds no gap — measured. It belongs to the floor above as a marker of TONE,
+        not to this one as a knife.
+
+        Returns {read: [{word, units}], text, unknown} — `word` is None for a run that never settled."""
+        vs = getattr(self, "_video_stream", None)
+        if vs is None:
+            from process.video import VideoStream
+            vs = self._video_stream = VideoStream(self)
+        stream = vs.see_page_words(image)                 # units in reading order (rows, then left→right)
+        flat: list = []
+        for item in stream:
+            flat.extend(item["units"])
+        read: list = []
+        window: list = []
+        for u in flat:
+            window.append(u)
+            word, _score = self.read_word(window)
+            if word:                                      # it settled → that IS the boundary
+                read.append({"word": word, "units": list(window)})
+                window = []
+            elif len(window) >= int(max_units):
+                # nothing settled in a span longer than any word it knows — hand it over unread and
+                # keep going, rather than swallow the rest of the line into one run
+                read.append({"word": None, "units": list(window)})
+                window = []
+        if window:
+            read.append({"word": None, "units": list(window)})
+        text = " ".join(r["word"] or "?" for r in read)
+        return {"read": read, "text": text, "unknown": sum(1 for r in read if not r["word"])}
+
+    def think_about_reading(self, doc: dict) -> dict:
+        """WHAT WAS READ BECOMES THOUGHT — the end of the tract (Igor: «возникновение мыслей в
+        результате чтения»).
+
+        Reading that only returns a string is an OCR. Here what the eye actually recognised goes into
+        the substrate through the SAME door a book does (`ingest_book`): a graph node with its
+        embedding, text phases, `_evoked_affect` (charged content re-fires its charge, neutral stays
+        flat), a tick so the substrate RESPONDS to it, and a felt-bound snapshot. From there it is
+        indistinguishable from anything else lived — recall surfaces it, causality runs on it, and it
+        can come back on its own later.
+
+        ⊙ Only the part it actually READ is ingested — «?» words are not fed as text. What the
+        substrate did not recognise does not become something it read; that is the same honesty the
+        rest of the floor keeps.
+
+        Returns {ingested, evoked_valence, evoked_intensity, resonance} — what reading DID to it."""
+        import numpy as _np
+        pieces = [p for p in (doc.get("paragraphs") or [doc.get("text", "")]) if p]
+        text = "\n".join(pieces).replace("?", " ").strip()
+        words = [w for w in text.split() if w]
+        if len(words) < 2:
+            return {"ingested": 0, "evoked_valence": 0.0, "evoked_intensity": 0.0, "resonance": None}
+        # what it FEELS about what it read — before ingesting, so the reading is lived, not narrated
+        ev_v, ev_i = 0.0, 0.0
+        try:
+            ph = self._expectation_phases(text, absorb=False)
+            ev_v, ev_i = self._evoked_affect(_np.asarray(ph, dtype=float))
+        except Exception:
+            pass
+        n = 0
+        try:
+            n = len(self.ingest_book(text, source="read_page", node_type="book_text") or [])
+        except Exception:
+            pass
+        resonance = None
+        try:                                              # …and what it now brings to mind
+            bc = getattr(self.substrate, "belief_core", None)
+            if bc is not None and bc._nodes:
+                got = bc.related(words[0], top=3) if hasattr(bc, "related") else None
+                resonance = [g[0] if isinstance(g, (list, tuple)) else g for g in (got or [])][:3]
+        except Exception:
+            pass
+        return {"ingested": n, "evoked_valence": round(float(ev_v), 3),
+                "evoked_intensity": round(float(ev_i), 3), "resonance": resonance}
 
     def teach_document(self, image, text: str, passes: int = 16) -> dict:
         """CORRECT the reading — «здесь написано вот это». Names every word the eye picked out of the
@@ -792,8 +891,14 @@ class SensorsMixin:
                     continue
                 ev += float(_np.cos(o - _np.asarray(mph, dtype=float)).mean())
                 m += 1
-            if m:                                         # coverage counts: explaining 3 slots beats 1
-                sims.append(ev / m * (m / max(len(obs), 1)) ** 0.5)
+            if m:
+                # ⊙ the unexplained REST is charged in full, not softened by a square root. With the
+                # soft form a hypothesis that covered part of what is held still won — «кот» claimed
+                # a window of 8 units as readily as a window of 4, because nothing was owed for the
+                # other four. That is a metric that punishes nothing (the house rule: ask what yours
+                # punishes). Charging it fully is also what lets the boundary be SEMANTIC: a word is
+                # read when it explains ALL that is held, so recognition itself says where it ends.
+                sims.append(ev / m * (m / max(len(obs), 1)))
             else:                                         # no slot overlap → fall back on the address
                 sims.append(float(_np.cos((_np.angle(z) % (2 * _np.pi))
                                           - _np.asarray(bc._durable_chunks[k][0], dtype=float)).mean()))

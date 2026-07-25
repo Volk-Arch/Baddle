@@ -156,9 +156,14 @@ def reading_scan(read_map, thr_k: float = 0.5, min_row: int = 5):
         bands.append((s, H))
     bands = [(a, b) for a, b in bands if b - a >= min_row]
     fix = []
+    prev_band_end = None
     for ri, (y0, y1) in enumerate(bands):
         rh = y1 - y0
         cy = (y0 + y1) // 2
+        # ⊙ the LEADING before this line, in line-heights — a paragraph break shows up here as the
+        # same kind of outlier a sentence break is between words. One quantity, three floors.
+        lead = 0.0 if prev_band_end is None else (y0 - prev_band_end) / max(1.0, rh)
+        prev_band_end = y1
         colp = gaussian_filter(text[y0:y1].sum(0).astype(float), 1.5)
         on = colp > colp.max() * 0.15
         xs = np.where(on)[0]
@@ -181,20 +186,28 @@ def reading_scan(read_map, thr_k: float = 0.5, min_row: int = 5):
             if prev_end is not None and (c0 - prev_end) >= max(4, int(rh * 0.55)):
                 fix.append({"x": (prev_end + c0) // 2, "y": int(cy), "r": r, "row": ri, "space": True})
             width = c1 - c0
+            _ = lead                                     # (carried on the row via see_page_words)
             if width <= int(rh * 1.4):                   # one glyph → a single centred fixation (whole letter)
                 # ⊘ Sizing the crop to the GLYPH's own width instead of the row was tried (07-25) and
                 # is WRONG: it reads plausible for proportional type, but the hand's own strokes are
                 # not laid out like print, and drawing recall fell to 19% while word reading did not
                 # improve. The row-height crop is shared by print and handwriting; that is why it wins.
-                fix.append({"x": (c0 + c1) // 2, "y": int(cy), "r": r, "row": ri, "comp": ci})
+                fix.append({"x": (c0 + c1) // 2, "y": int(cy), "r": r, "row": ri, "comp": ci,
+                            "lead": lead,
+                            "gap": (0.0 if prev_end is None else (c0 - prev_end) / max(1.0, rh))})
             else:                                        # merged / motion blob → sweep it letter by letter
                 # ⊙ The sweep keeps saying WHICH component it is walking. A printed word is one
                 # component (its letter gaps fall under the split), so «which component» IS «which
                 # word» — the boundary the reader needs to know where one word ends, and the only
                 # place it is still known. Nothing is segmented here that was not already computed.
                 x = c0
+                first = True
                 while x <= c1:
-                    fix.append({"x": int(x), "y": int(cy), "r": r, "row": ri, "comp": ci})
+                    fix.append({"x": int(x), "y": int(cy), "r": r, "row": ri, "comp": ci,
+                                "lead": lead,
+                                "gap": ((0.0 if prev_end is None else (c0 - prev_end) / max(1.0, rh))
+                                        if first else 0.0)})
+                    first = False
                     x += max(4, int(rh * 0.8))
             prev_end = c1
     return fix
