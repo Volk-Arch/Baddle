@@ -1698,6 +1698,10 @@ class VideoStream:
             ahead = self.rt.what_is_ahead(steps=1)
             if ahead.get("expect"):
                 expected, expected_conf = ahead["expect"], float(ahead.get("confidence") or 0.0)
+            # …and the SAME prediction is left where the ACT can read it. The eye already paid for
+            # this scan (a place's episodes are an O(store) walk — it is not run twice), so the act
+            # inherits «что там впереди» for free instead of asking the hippocampus on its own tick.
+            self.rt._ahead_expect = (ahead.get("expect"), float(ahead.get("confidence") or 0.0))
         except Exception:
             pass
         res = self.rt.feed_visual_field(frame, n_fixations=self.n_fixations, depth=depth_now,

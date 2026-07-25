@@ -372,6 +372,7 @@ class SensorsMixin:
             self._object_weight: dict = {}                    # oid → deepen weight (use-it-or-lose-it)
             self._object_feat: dict = {}                      # oid → last fused FEATURE (for teach-on-answer, active learning)
             self._object_pos: dict = {}                       # oid → last {cx,cy,bbox} in the frame — the DEICTIC pointer (where the eye looked)
+            self._object_named: dict = {}                     # oid → taught name (atrophy-tracked) — born with the organ, not on first question
             self._object_step = 0
             self._object_gist = None                          # coarse frame gist — change gate (don't re-learn static)
             self._object_proj = BeliefCore(n_units=_SCENE_UNITS, seed=_SCENE_SEED + 1)
@@ -401,6 +402,7 @@ class SensorsMixin:
             masks = None
         if not masks:
             return {"objects": [], "n_objects": len(protos)}
+        self._object_frame = arr             # the frame these objects stand on — the patch to teach the EYE with
         seen = []
         for m in sorted(masks, key=lambda mm: -int(_np.asarray(mm).sum()))[:5]:
             try:
@@ -1221,9 +1223,7 @@ class SensorsMixin:
         # «Не ответил — пропустили»: the question dies when the object leaves the field."""
         held = getattr(self, "_object_held", None) or {}
         broke = getattr(self, "_object_grounded", None) or {}
-        named = getattr(self, "_object_named", None)
-        if named is None:
-            named = self._object_named = {}                   # oid → taught name (atrophy-tracked)
+        named = self._object_named
         asked = getattr(self, "_object_asked", None)
         if asked is None:
             asked = self._object_asked = set()
@@ -1325,8 +1325,28 @@ class SensorsMixin:
         if tw is None:
             tw = self._object_teacher = {}
         tw[oid] = 1.0                                         # teacher scaffold — full now, atrophies over sleep
+        # …and the recogniser learns the word IN THE SPACE IT IS ASKED IN. It used to be handed the
+        # FUSED facet vector the object's identity is built from (90-d), while every recognition the
+        # eye makes runs on a fixation's ENVELOPE (32-d) — so the word was planted where the eye never
+        # looks and «next time the object is NAMED» could not happen. Measured: taught from the facets,
+        # the word is recognisable only from facets; the two live in mutually random subspaces because
+        # the projection is rebuilt per input width. The object already knows WHERE it was
+        # (`_object_pos[oid]["bbox"]`), so the word is grounded on the patch the eye would foveate.
+        # ⊙ Cost lands on the ANSWER, not the frame: the crop's Gabor pass runs once, when taught.
         try:
-            self.vision_concepts.learn(feat, nm)              # the recogniser learns the word (teacher, will atrophy)
+            import numpy as _np
+            fr = getattr(self, "_object_frame", None)
+            bb = ((getattr(self, "_object_pos", None) or {}).get(oid) or {}).get("bbox")
+            crop = None
+            # …only while the thing is STILL IN VIEW: the stored box belongs to the frame it was last
+            # seen on, so cropping a later frame with it would teach the word onto whatever moved into
+            # that rectangle. The live question is ephemeral for the same reason («не ответил —
+            # пропустили»), so in the path this actually runs in, the object is there.
+            if fr is not None and bb and oid in (getattr(self, "_object_held", None) or ()):
+                x0, y0, x1, y1 = (int(v) for v in bb)
+                crop = _np.asarray(fr)[max(0, y0):y1 + 1, max(0, x0):x1 + 1]
+            self.vision_concepts.learn(
+                self._visual_features(crop)["envelope"] if crop is not None and crop.size else feat, nm)
         except Exception:
             pass
         self._object_asking = None
@@ -2807,6 +2827,20 @@ class SensorsMixin:
             # below 0.415 (a human's ArrowDown reaches 0.1), so the substrate PHYSICALLY could not slow
             # for the hairpin no matter what it learned (audit 2026-07-02). Same actuator as the human.
             throttle = self._motor_throttle = float(_np.clip(self._motor_throttle, -1.0, 1.0))
+            # MEMORY ONLY GETS ITS SAY WHERE SIGHT CAN'T REACH (Igor: knowledge is raised by the
+            # decision, used only when relevant). The field already knows its blindness — unknown/fog
+            # cells beyond the turn; where it SEES (free/occ), perception leads and what is merely
+            # remembered is muted, where it's blind the memory speaks. This is the precision-switch
+            # «what to trust now» that the sensory relay is at large — read ONCE for both readings of
+            # the world past the bend: how BAD it was there, and WHAT STANDS there.
+            blind = 1.0
+            try:
+                _st = getattr(getattr(self, "_video_stream", None), "_last_field", None)
+                _st = getattr(_st, "state", None)
+                if _st is not None and getattr(_st, "size", 0) > 0:
+                    blind = float((_np.asarray(_st) == 0).mean())       # fraction of the field still unseen
+            except Exception:
+                blind = 1.0
             # ROUTE CAUTION (chunk 3) — knowing the route lifts caution; NOT knowing keeps it (Igor: «не
             # знаешь путь — едешь осторожнее»). Applies ONLY while a route is predicted (I'm on a remembered
             # lap): as familiarity rises the throttle eases toward full; where the prediction is failing (a
@@ -2820,20 +2854,17 @@ class SensorsMixin:
                 # confirmed clear → risk fades → faster). Knowledge serving the decision, not the wheel —
                 # the field's v_open cap still owns safety, this only ever slows the approach to a known risk.
                 risk_next = float(_np.clip(self._route_place_risk.get(self._route_expect, 0.0), 0.0, 1.0))
-                # …but memory only gets its say WHERE SIGHT CAN'T reach (Igor: knowledge is raised by the
-                # decision, used only when relevant). The field already knows its blindness — unknown/fog
-                # cells beyond the turn; where it SEES (free/occ), perception leads and the remembered risk
-                # is muted, where it's blind the memory speaks. This is the precision-switch «what to trust
-                # now» that the sensory relay is at large — the route's first crystal of it, not a patch.
-                blind = 1.0
-                try:
-                    _st = getattr(getattr(self, "_video_stream", None), "_last_field", None)
-                    _st = getattr(_st, "state", None)
-                    if _st is not None and getattr(_st, "size", 0) > 0:
-                        blind = float((_np.asarray(_st) == 0).mean())   # fraction of the field still unseen
-                except Exception:
-                    blind = 1.0
                 throttle *= (0.7 + 0.3 * fam) * (1.0 - 0.4 * risk_next * blind)
+            # …and WHAT STANDS THERE, which is the other half of the same knowledge and a different
+            # memory: risk is how badly it went HERE, content is the THING that will be met. A place
+            # that predicts «яма» eases the approach because the pit's own consequence says «объехать»
+            # — the object→consequence edge reaching the wheel one place BEFORE the object is visible.
+            # No constant of mine: the ease is the prediction's own confidence (inside the bias) times
+            # the field's blindness, so a sure foresight into fog brakes and a vague one barely stirs.
+            if throttle > 0.0:
+                _ahead_b = self._ahead_outcome_bias()
+                if _ahead_b is not None and _ahead_b < 0.0:
+                    throttle *= float(1.0 - min(1.0, -_ahead_b) * blind)
             # AFFORDANCE-FIELD reflex — innate, pre-categorical, and CONTINUOUS (Igor: «это же
             # волновой процесс… нажать можно от 0 до 100 плавно»). The field's race already
             # answers with a continuous quantity: v_open = the fastest pace fraction that still

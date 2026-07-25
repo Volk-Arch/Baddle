@@ -2624,22 +2624,30 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             # ⊙ The CONSEQUENCE of what I SEE reaches active inference: a held object whose consequence
             # means STOP/AVOID predicts a NEGATIVE outcome for continuing, GO a positive one — the object →
             # action edge (W_asym) steering the act BEFORE reacting. Combined with the felt-history prediction.
-            cbias = self._consequence_outcome_bias()
+            # …and so does the consequence of what is not in sight YET (`_ahead_outcome_bias`): what I
+            # see and what I am about to meet are two readings of the SAME outcome, and the second
+            # carries its own uncertainty in its magnitude, so they average without a weight of mine.
+            seen = [b for b in (self._consequence_outcome_bias(), self._ahead_outcome_bias())
+                    if b is not None]
+            cbias = sum(seen) / len(seen) if seen else None
             if cbias is None:
                 return hist
             return cbias if hist is None else 0.5 * hist + 0.5 * cbias
         except Exception:
             return None
 
-    def _consequence_outcome_bias(self) -> "float | None":
+    def _consequence_outcome_bias(self, oids=None) -> "float | None":
         """Predicted outcome from what I SEE — the object→consequence edge (`object_consequence`) reaching
         active inference. A currently-held object whose consequence resonates with STOP/DANGER biases the
         outcome NEGATIVE (hold back / change the act); one resonant with GO biases positive. This is «что
         делать» steering the motor act, not a reflex: perception predicts the outcome, the act follows
         (Igor: следствие правит действие). Returns a bias in ~[-1, 1], or None if nothing in view carries
-        a consequence. Substrate-relative to the semantic axis stop↔go, no hand-set action table."""
+        a consequence. Substrate-relative to the semantic axis stop↔go, no hand-set action table.
+
+        `oids` overrides «what is in view» — the same read serves things merely EXPECTED
+        (`_ahead_outcome_bias`), because an outcome does not care whether its cause has arrived."""
         try:
-            held = getattr(self, "_object_held", None) or {}
+            held = (getattr(self, "_object_held", None) or {}) if oids is None else oids
             proj = getattr(self, "_object_proj", None)
             if not held or proj is None:
                 return None
@@ -2664,6 +2672,45 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                 # described. `consequence_grounding` is substrate-relative, so this adds no scale.
                 weights.append(1.0 + self.consequence_grounding(o))
             return float(_np.average(biases, weights=weights))
+        except Exception:
+            return None
+
+    def _ahead_outcome_bias(self) -> "float | None":
+        """FORESEEING THE BLOCK BEFORE CONTACT — the outcome of what the road is ABOUT to hold.
+
+        The grounding arc closed with the break read POST FACTUM: «мой акт сломался при предмете»
+        grounds the word once the thing is already under the bumper. The same knowledge is available
+        one place EARLIER, and nothing new carries it: the hippocampus binds place⊗object, so the
+        view the succession predicts already answers «что там стоит» (`what_is_ahead().expect`) —
+        and that thing's consequence is the one `_consequence_outcome_bias` reads for what is in
+        sight. The prediction becomes an outcome before the object is visible.
+
+        ⊙ The strength is the PREDICTION'S OWN confidence, not a constant of mine — the same rule the
+        top-down visual prior already runs on («no magic mu»), so a foresight the substrate is unsure
+        of cannot brake the car. ⚠ Measured, and less discriminating than it sounds: the confidence is
+        a product of successor RATIOS, so on a re-driven lap where each view has one successor it sits
+        at 1.00 (median over 47 asks). It bites where a view actually forks — a junction — and
+        nowhere else. The size that carries information here is the consequence's own semantic
+        distance: тормозить −0.131 · стоп −0.109 · объехать −0.016 · ехать +0.056 · обогнать +0.127.
+
+        ⊘ NOT a risk scalar (that layer exists and is a different memory: harm lived AT a place, which
+        an empty road can carry with no object in it at all). This one is CONTENT — «за поворотом
+        яма», the thing itself, which is why it can steer differently for different things instead of
+        only slowing down. Returns a bias in ~[-1, 1], or None when the road ahead holds nothing named.
+
+        The name is the join: a self-learned object teaches its word to the recogniser
+        (`teach_object_name`), so the episode's word and the object's address are the same thing seen
+        from two ends — and «яма» read off the place ahead finds the address that knows «объехать»."""
+        try:
+            expect, conf = getattr(self, "_ahead_expect", (None, 0.0))
+            if not expect or float(conf) <= 0.0:
+                return None
+            named = getattr(self, "_object_named", None) or {}
+            oid = next((o for o, n in named.items() if n == expect), None)
+            if oid is None:
+                return None                                   # named by a teacher, never met as an object
+            b = self._consequence_outcome_bias([oid])
+            return None if b is None else float(b) * float(conf)
         except Exception:
             return None
 
