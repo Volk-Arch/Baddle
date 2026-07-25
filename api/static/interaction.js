@@ -535,6 +535,19 @@ function renderReading(rd) {
       if (r.ok) { if (teachIn) teachIn.value = ''; if (r.reads_back) sound(r.reads_back); }
     } catch (e) { if (status) status.textContent = '⚠ офлайн'; }
   };
+  // 💭 ПОДУМАТЬ — what was read goes in through the same door a book does, so it stops being a
+  // string and becomes something lived. Only what it actually recognised: «?» is not a thought.
+  const think = document.getElementById('wordread-think-btn');
+  if (think) think.addEventListener('click', async () => {
+    if (status) status.textContent = 'обдумываю…';
+    try {
+      const r = await (await fetch('/api/vision/think_read', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}'
+      })).json();
+      if (said) said.textContent = r.ok ? (r.reply || '') : ('⚠ ' + (r.error || 'не вышло'));
+      if (status) status.textContent = '';
+    } catch (e) { if (status) status.textContent = '⚠ офлайн'; }
+  });
   // 👆 ВЕСТИ ПАЛЬЦЕМ — the teacher points at each word in order and names it. The path itself teaches
   // WHICH WAY the text runs, which is why the clicks must be in reading order and not sorted here.
   let pointing = false, pts = [];

@@ -768,6 +768,7 @@ def api_vision_read_word():
                         "reply": "Я не вижу здесь текста — покажи покрупнее или темнее."})
     unknown = [w for w in words if not w["word"]]
     rt._word_asking = unknown[0]["units"] if unknown else None
+    rt._last_read_doc = doc                          # …so «подумать» can take what was actually read
     payload = {"ok": True, "text": doc["text"], "sentences": doc["sentences"],
                "n_words": len(words), "n_unknown": len(unknown),
                "known": not unknown,
@@ -782,6 +783,35 @@ def api_vision_read_word():
         payload["reply"] = f"Читаю: «{doc['text']}» — «?» там, где не узнаю. Что там написано?"
         payload["asking"] = True
     return jsonify(payload)
+
+
+@bp.route("/api/vision/think_read", methods=["POST"])
+def api_vision_think_read():
+    """WHAT WAS READ BECOMES A THOUGHT — the end of the reading tract, and until now it had no door.
+
+    `think_about_reading` has been built for a while: what the eye actually recognised goes into the
+    substrate through the SAME entrance a book does — a graph node, text phases, `_evoked_affect`
+    (charged content re-fires its charge), a tick so the substrate RESPONDS. From there it is
+    indistinguishable from anything else lived. Only the «?» holes are left out: what it did not
+    recognise does not become something it read.
+
+    Takes the last thing read (`/api/vision/read_word`), so the human's flow is: show a page → read →
+    think about it."""
+    rt = get_runtime()
+    doc = getattr(rt, "_last_read_doc", None)
+    if not doc or not (doc.get("text") or "").strip():
+        return jsonify({"ok": False, "error": "нечего обдумывать — сначала прочитай"}), 400
+    try:
+        got = rt.think_about_reading(doc)
+    except Exception as e:
+        return jsonify({"ok": False, "error": f"не вышло: {e}"}), 400
+    n, v, i = got.get("ingested", 0), got.get("evoked_valence", 0.0), got.get("evoked_intensity", 0.0)
+    felt = ("оно во мне отозвалось" if abs(float(v)) > 0.05 or float(i) > 0.05
+            else "спокойно, ничего не всколыхнуло")
+    return jsonify({"ok": True, **got,
+                    "reply": (f"Прочитанное стало моим: {n} кусок(ов) вошли, {felt}."
+                              + (f" Всплывает: {', '.join(got['resonance'])}."
+                                 if got.get("resonance") else ""))})
 
 
 @bp.route("/api/vision/teach_word", methods=["POST"])

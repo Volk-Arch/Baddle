@@ -652,9 +652,10 @@
                 <button type="button" id="wordread-clear" class="drive-btn" title="стереть холст">стереть</button>
                 <button type="button" id="wordread-file-btn" class="drive-btn" title="дать картинку со словом из файла — тот же тракт, что и для рисунка от руки">🖼 картинкой</button>
                 <input id="wordread-file" type="file" accept="image/*" hidden>
-                <input id="wordread-teach" type="text" maxlength="80" placeholder="здесь написано…" title="ответить субстрату ИЛИ исправить его: назови всю строку целиком — имена лягут на слова по порядку, даже если он выделил их иначе"
-                       style="width:130px;background:#141519;border:1px solid #2a2c36;color:#dfe2ea;border-radius:7px;padding:6px 10px;font-size:13px;">
-                <button type="button" id="wordread-teach-btn" class="drive-btn" title="научить / ИСПРАВИТЬ: слова из строки лягут на то, что глаз выделил, по порядку — пропорционально, даже если границы слов он поставил иначе">научить · исправить</button>
+                <textarea id="wordread-teach" rows="2" placeholder="здесь написано… (страницу — по строкам, как напечатано)" title="ответить субстрату ИЛИ исправить его: назови строку целиком. Для СТРАНИЦЫ дай текст ПО СТРОКАМ — каждая строка ложится на свой ряд, а если глаз слепил два слова в одно пятно, счёт слов в твоей строке отправит его посмотреть туда ещё раз, вблизи"
+                       style="width:190px;background:#141519;border:1px solid #2a2c36;color:#dfe2ea;border-radius:7px;padding:6px 10px;font-size:13px;resize:vertical;font-family:inherit;"></textarea>
+                <button type="button" id="wordread-teach-btn" class="drive-btn" title="научить / ИСПРАВИТЬ: слова из строки лягут на то, что глаз выделил, по порядку. Для страницы — текст по строкам: счёт слов в каждой строке говорит глазу, где он слепил два слова, и он идёт смотреть туда ещё раз">научить · исправить</button>
+                <button type="button" id="wordread-think-btn" class="drive-btn" title="прочитанное становится МЫСЛЬЮ: то, что он реально узнал (без «?»), входит той же дверью, что книга — фазы, переживание, отклик. Дальше оно неотличимо от прожитого">💭 подумать</button>
                 <button type="button" id="wordread-point-btn" class="drive-btn" title="ВЕСТИ ПАЛЬЦЕМ, как учат ребёнка: включи режим, потом кликай по словам ПО ПОРЯДКУ и называй каждое. Субстрат выучит и слова, и КУДА идёт текст — хоть слева направо, хоть справа налево">👆 вести пальцем</button>
                 <span id="wordread-status" class="muted" style="font-size:11px;"></span>
               </div>
