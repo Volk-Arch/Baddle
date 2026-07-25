@@ -635,8 +635,13 @@ class SensorsMixin:
             vs = self._video_stream = VideoStream(self)
         got = vs.see_page_words(image)
         lines: dict = {}
+        prev_word = None                                   # what the reader just read — its expectation
         for item in got:
-            word, score = self.read_word(item["units"])
+            word, score = self.read_word(item["units"], after=prev_word)
+            if word:
+                if prev_word:
+                    self.learn_word_succession(prev_word, word)
+                prev_word = word
             if settle:
                 self.see_word(item["units"])              # looking at it is meeting it
             lines.setdefault(item["row"], []).append(
@@ -805,10 +810,14 @@ class SensorsMixin:
                     b = int((ri + 1) / max(1, len(row_keys)) * M)
                     ln_names = names[a:b] or names
                 L = len(ln_names)
+                prev = None
                 for k, item in enumerate(line):
                     name = ln_names[min(L - 1, int(k / max(1, len(line)) * L))]
                     self.see_word(item["units"])
                     self.teach_word(name)
+                    if prev and prev != name:
+                        self.learn_word_succession(prev, name)   # «что за чем» — the reader's prior
+                    prev = name
         for k, item in enumerate(vs.see_page_words(image)):
             name = names[min(M - 1, int(k / max(1, len(got)) * M))]
             taught.append({"units": item["units"], "name": name,
@@ -864,7 +873,30 @@ class SensorsMixin:
                 parts.append((int(slot), ch))
         return "".join(c for _i, c in sorted(parts))
 
-    def read_word(self, letters: "list[str]") -> "tuple[str | None, float]":
+    def expect_word(self, after: str) -> "tuple[str | None, float]":
+        """What word usually FOLLOWS this one — the reader running ahead of the text at the WORD
+        floor, the same Hebbian count `expect_letter` keeps one floor down. None when nothing has
+        followed it yet, so an unread neighbourhood predicts honestly nothing."""
+        ed = getattr(self, "_word_succ", None) or {}
+        outs = {b: w for (a, b), w in ed.items() if a == str(after)}
+        if not outs:
+            return None, 0.0
+        total = sum(outs.values())
+        nxt = max(outs, key=outs.get)
+        return nxt, (float(outs[nxt]) / total if total else 0.0)
+
+    def learn_word_succession(self, prev: str, cur: str) -> None:
+        """«что за чем» between WORDS — a Hebbian count, graph-free, exactly as vision_concepts does
+        between views and hearing does between heard words."""
+        a, b = str(prev or "").strip(), str(cur or "").strip()
+        if not a or not b:
+            return
+        ed = getattr(self, "_word_succ", None)
+        if ed is None:
+            ed = self._word_succ = {}
+        ed[(a, b)] = ed.get((a, b), 0.0) + 1.0
+
+    def read_word(self, letters: "list[str]", after: "str | None" = None) -> "tuple[str | None, float]":
         """Recognise a word WHOLE — the fast path of a mature reader (the word-superiority effect).
         The letters-in-place project to an address and the strongest durable word answers, but only
         if it stands out from the OTHER words (substrate-relative, no constant). None → the word is
@@ -928,6 +960,31 @@ class SensorsMixin:
                 sims.append(float(_np.cos((_np.angle(z) % (2 * _np.pi))
                                           - _np.asarray(bc._durable_chunks[k][0], dtype=float)).mean()))
         sims = _np.asarray(sims, dtype=float)
+        # ⊙⊙ ACTIVE INFERENCE ON THE PAGE (Igor 07-25): a reader does not weigh every word it knows —
+        # it EXPECTS, because it is already running ahead of the text. What followed this word before
+        # gets a top-down lift, precision-weighted by how consistently it followed, so a sure
+        # expectation pulls hard and a vague one barely tilts. It never overrides: the bottom-up
+        # evidence still ranks, exactly as `recognize(expect=, mu=)` does for a seen shape — «знание
+        # СЛУЖИТ взгляду, не рулит им». This is the answer to the page-scale wall: the field does not
+        # have to separate a hundred addresses in a vacuum, only among what may plausibly come next.
+        if after and sims.size >= 2:
+            nxt, conf = self.expect_word(after)
+            if nxt is not None and conf > 0.0:
+                # PRECISION-WEIGHTED, or it would override the eye. A first pass multiplied the
+                # expected word by (1+conf) and that DID overturn a clear percept: «дом», read
+                # correctly on its own, came back as «дам» (1.48) merely because «дам» usually
+                # follows «вода». Expectation may only tip what is AMBIGUOUS — the margin between
+                # the best and second-best evidence sets how much say it gets, so a sharp read keeps
+                # its answer and a murky one leans on what tends to come next. «Знание СЛУЖИТ
+                # взгляду, не рулит им» (vision-pipeline §5), the same rule recognise(expect=, mu=)
+                # follows for a seen shape.
+                srt = _np.sort(sims)[::-1]
+                margin = float(srt[0] - srt[1]) / (abs(float(srt[0])) + 1e-9)
+                lift = conf * max(0.0, 1.0 - margin * 4.0)   # sharp percept (wide margin) → no say
+                if lift > 0.0:
+                    for i, k in enumerate(keys):
+                        if (bc.chunk_name(k) or "") == nxt:
+                            sims[i] = float(sims[i]) * (1.0 + lift)
         bi = int(sims.argmax())
         # ⊙⊙ «ЗНАЮ ЛИ Я ЭТО СЛОВО» IS NOT A BAR — IT IS WHETHER THE WAVE SETTLES (Igor 07-25). We
         # have attractors and a field, so the honest question is «куда не осело»: let the observation
