@@ -495,7 +495,7 @@ class SensorsMixin:
         bc = getattr(self, "_word_views", None)
         if bc is None:
             bc = self._word_views = BeliefCore(n_units=_SCENE_UNITS, seed=_SCENE_SEED + 2,
-                                              chunk_cap=8192, merge_by="identity")   # a VOCABULARY: same word = same members
+                                              merge_by="identity")   # a VOCABULARY: same word = same members
             self._word_slots: dict = {}                   # position → its own phase pattern (the ROLE)
         vc = self._letter_organ()
         seq = [str(c) for c in (letters or []) if str(c).strip()]
@@ -591,7 +591,7 @@ class SensorsMixin:
         bc = getattr(self, "_sentence_views", None)
         if bc is None:
             bc = self._sentence_views = BeliefCore(n_units=_SCENE_UNITS, seed=_SCENE_SEED + 3,
-                                                  chunk_cap=4096, merge_by="identity")
+                                                  merge_by="identity")
             self._sentence_slots: dict = {}
         wv = getattr(self, "_word_views", None)
         seq = [str(w) for w in (words or []) if str(w).strip()]
@@ -661,15 +661,40 @@ class SensorsMixin:
         prev_word = None                                   # what the reader just read — its expectation
         for item in got:
             word, score = self.read_word(item["units"], after=prev_word)
-            if word:
-                if prev_word:
-                    self.learn_word_succession(prev_word, word)
-                prev_word = word
-            if settle:
-                self.see_word(item["units"])              # looking at it is meeting it
-            lines.setdefault(item["row"], []).append(
-                {"word": word, "score": round(float(score), 3), "units": item["units"],
-                 "gap": float(item.get("gap", 0.0)), "lead": float(item.get("lead", 0.0))})
+            parts = None
+            # ⊙⊙ A STUMBLE IS NOT ONLY «I DON'T KNOW IT». The louder failure is the CONFIDENT one: a
+            # blob that swallowed its neighbour still settles — onto the bigger word — and the reader
+            # never notices, because what it found does explain what it looked at. The tell is that it
+            # explains only PART: the address it landed on has fewer members than the blob has units.
+            # «Я держу больше, чем прочёл» is the same coverage the hypothesis score already charges,
+            # asked out loud, and it is what sends the gaze back.
+            if word is not None and len(item["units"]) > self._word_span(word) + 1:
+                word = None
+            if word is None:
+                # ⊙⊙⊙ WHEN IT DOES NOT SETTLE, LOOK AGAIN — CLOSER (Igor 07-25: «как обычно люди
+                # делают, остановившись и медленнее»). The eye's boundary is a PRIOR, not a verdict.
+                # A reader who stumbles does not re-parse what it already holds; it goes BACK and
+                # fixates that place on its own — and that is not a second mechanism, it is the SAME
+                # eye with a smaller field of view. The parafoveal scale is read off whatever is being
+                # looked at, so ink that fused at page scale can come apart when the page is not
+                # there: «рабочийв» is one blob in a line and two words under a returning gaze.
+                # ⊙ It costs only where the eye already failed, which is the honest place to spend.
+                prev = prev_word
+                for sub in self._look_again(image, item):
+                    w, _s = self.read_word(sub["units"], after=prev)
+                    if w:
+                        prev = w
+                    parts = (parts or []) + [(w, sub["units"])]
+            for w, units in (parts or [(word, item["units"])]):
+                if w:
+                    if prev_word:
+                        self.learn_word_succession(prev_word, w)
+                    prev_word = w
+                if settle:
+                    self.see_word(units)                  # looking at it is meeting it
+                lines.setdefault(item["row"], []).append(
+                    {"word": w, "score": round(float(score), 3), "units": units,
+                     "gap": float(item.get("gap", 0.0)), "lead": float(item.get("lead", 0.0))})
         out, sentences = [], []
         # A SENTENCE IS AN ORDER, so it may only be folded once the order is KNOWN. Where the text
         # runs is learned from a teacher's hand (`learn_reading_direction`); with no such experience
@@ -702,6 +727,96 @@ class SensorsMixin:
         # actually carries. A modality without gaps (a voice, a joined hand) will need another cue, and
         # that is a different floor's problem. `read_flow` is gone rather than kept as a fallback.
         return {"lines": out, "text": text, "sentences": sentences}
+
+    def sleep_wave_organs(self) -> dict:
+        """THE NIGHT REACHES EVERY WAVE ORGAN — the map, the objects, the words, the sentences.
+
+        Only the self's own `belief_core` used to sleep. The other four are the SAME organ on other
+        members, and nothing about them ever weakened: no downscale, no atrophy, so their one bound
+        was a hard quota of two dozen abstractions apiece — a ceiling on a lifetime, sitting where a
+        rhythm belongs. Day DIVERGES (lay whatever the world offers), night CONVERGES (what was not
+        re-lived weakens and goes): `docs/cone.md` names it as the brain's own breathing, and this is
+        that breath where it was missing.
+
+        ⊘ THE ROAD IS NOT BRIDGED, and that is measured rather than assumed. A succession points at
+        view ids, so a night that deletes views looks like it must leave the route in pieces, and I
+        built the repair (a→dead→b becomes a→b). It bought NOTHING — 31% one step ahead with it and
+        without, metres better without (3.0 against 4.7) — so it is not here. What the map does owe
+        is honesty: an edge naming a place the organ no longer holds is a road to nowhere, and it is
+        dropped with the place. ⊘ Nor do the dead return: 0% of what a night took came back under its
+        own key on a later lap, so «content-addressed memory heals itself» is not the reason either.
+        The reason the night is safe is duller and it is the one the numbers support — what survives
+        is what was RE-LIVED, and a map of re-lived places predicts better than a map truncated by a
+        quota.
+
+        Returns {organ: {pruned, left}} — what the night took from each."""
+        out: dict = {}
+        for name in ("_scene_views", "_object_proj", "_word_views", "_sentence_views"):
+            bc = getattr(self, name, None)
+            if bc is None:
+                continue
+            try:
+                gone = bc.rem_downscale()
+            except Exception:
+                continue
+            if name == "_scene_views" and gone:
+                edges, dead = getattr(self, "_scene_edges", None) or {}, set(gone)
+                for d in dead:
+                    edges.pop(d, None)
+                for succ in edges.values():
+                    for d in dead & set(succ):
+                        succ.pop(d, None)
+            out[name.strip("_")] = {"pruned": len(gone), "left": len(bc._durable_chunks)}
+        return out
+
+    def _word_span(self, name: str) -> int:
+        """How many units this word's own address is made of — «сколько я на самом деле прочёл».
+        Read off the vocabulary's stored members, so it costs a dict lookup and no field work."""
+        bc = getattr(self, "_word_views", None)
+        if bc is None:
+            return 10 ** 6                                 # no vocabulary → nothing to doubt
+        for k, nm in (bc._chunk_names or {}).items():
+            if nm == name:
+                return len(bc._chunk_concrete_keys(k) or bc._chunk_src.get(k) or [])
+        return 10 ** 6
+
+    def _look_again(self, image, item, after: "str | None" = None) -> list:
+        """A REGRESSIVE FIXATION — go back to the place that would not settle and look at it alone.
+
+        Human reading does this constantly (a regression on ~15% of words) and it is not a repair
+        pass bolted on: it is the same scan run on a smaller field. Everything the reading eye
+        measures — where the rows are, how coarse the parafovea is, where a word ends — is read off
+        WHAT IS BEING LOOKED AT. Handed one blob instead of a page, the same organ re-derives all of
+        it locally, which is exactly why a stumble is worth a second look: what fused at the scale of
+        a line can separate at the scale of a word.
+
+        Returns the sub-items the closer look found (≥2), or [] when it saw the same one thing —
+        pure perception: what it MEANS is the caller's question, and there are two callers with two
+        different reasons to doubt (a reader that could not settle, and a teacher whose text says
+        there are more words here than the eye brought back)."""
+        import numpy as _np
+        box, r = item.get("box"), float(item.get("r") or 8.0)
+        if not box:
+            return []
+        arr = _np.asarray(image, dtype=float)
+        y, pad = float(item.get("y", 0.0)), 1.5 * r
+        y0, y1 = int(max(0, y - pad)), int(min(arr.shape[0], y + pad))
+        x0, x1 = int(max(0, box[0] - r)), int(min(arr.shape[1], box[1] + r))
+        if y1 - y0 < 4 or x1 - x0 < 4:
+            return []
+        vs = getattr(self, "_video_stream", None)
+        try:
+            # foveated now, not glimpsed past: the acuity fall-off that fused these letters is gone
+            again = vs.see_page_words(arr[y0:y1, x0:x1], coarse=1.0)
+        except Exception:
+            return []
+        if len(again) < 2:                                 # the second look saw the same one thing
+            return []
+        for sub in again:                                  # …in the page's own coordinates
+            sub["row"], sub["y"] = item.get("row"), item.get("y", 0.0)
+            sub["box"] = [x0 + sub["box"][0], x0 + sub["box"][1]]
+            sub["x"] = x0 + sub.get("x", 0.0)
+        return again
 
     def think_about_reading(self, doc: dict) -> dict:
         """WHAT WAS READ BECOMES THOUGHT — the end of the tract (Igor: «возникновение мыслей в
@@ -790,6 +905,35 @@ class SensorsMixin:
             row_keys = sorted(rows)
             for ri, rk in enumerate(row_keys):
                 line = rows[rk]
+                # ⊙⊙⊙ THE TEACHER'S COUNT IS AN ERROR SIGNAL, AND THE ANSWER IS TO LOOK AGAIN. If the
+                # text says five words and the eye brought back four, the eye merged somewhere —
+                # and naming five names onto four blobs proportionally is what made a page read back
+                # as fluent nonsense (measured: the title's blob «и программные» took the name «и»,
+                # so a 12-unit address answered to a one-letter word and every later word took its
+                # neighbour's). So the widest blob gets a REGRESSIVE FIXATION (`_look_again`, the same
+                # move a stumbling reader makes) until the counts agree or a closer look finds nothing
+                # more. The teacher does not say WHERE the boundary is — it says how many there are,
+                # and the eye goes back and finds them. Proportional mapping stays for what is left.
+                _names_here = (text_lines[min(len(text_lines) - 1,
+                                              int(ri / max(1, len(row_keys)) * len(text_lines)))]
+                               if text_lines else names)
+                _tried = set()
+                while len(line) < len(_names_here):
+                    _cands = [it for it in line if id(it) not in _tried]
+                    if not _cands:
+                        break
+                    _wide = max(_cands, key=lambda it: (it.get("box") or [0, 0])[1]
+                                - (it.get("box") or [0, 0])[0])
+                    _tried.add(id(_wide))
+                    _sub = self._look_again(image, _wide)
+                    # keep the closer look only if it brings the count NEARER to what was said —
+                    # a foveated glance can also shatter a word, and then the first look was right
+                    if not _sub or abs(len(line) - 1 + len(_sub) - len(_names_here)) >= abs(
+                            len(line) - len(_names_here)):
+                        continue
+                    line = sorted(line[:line.index(_wide)] + _sub + line[line.index(_wide) + 1:],
+                                  key=lambda it: (it.get("box") or [0, 0])[0])
+                    rows[rk] = line
                 # this row's names: its own line when the text has as many lines, else the page share
                 if text_lines:
                     # rows map to LINES proportionally — the counts need not be equal (the eye may

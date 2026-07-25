@@ -2129,7 +2129,7 @@ class VideoStream:
                 out.append(w)
         return out
 
-    def see_page_words(self, image) -> list:
+    def see_page_words(self, image, coarse: float = 3.0) -> list:
         """A page → its WORDS, in reading order: rows top→bottom, words left→right.
 
         The scan already lays the order down (`reading_scan`: rows are Y-bands, components run
@@ -2143,7 +2143,8 @@ class VideoStream:
         self._read_map = _read_coherence([arr])
         self._read_frame_gray = arr.mean(2) if arr.ndim == 3 else arr
         self._read_from_frame = True
-        self._read_scan = reading_scan(self._read_map) if self._read_map is not None else []
+        self._read_scan = (reading_scan(self._read_map, coarse=float(coarse))
+                           if self._read_map is not None else [])
         groups: dict = {}
         meta: dict = {}
         order: list = []
@@ -2155,12 +2156,18 @@ class VideoStream:
             if key not in groups:
                 groups[key] = []
                 meta[key] = {"gap": float(f.get("gap", 0.0)), "lead": float(f.get("lead", 0.0)),
-                             "x": float(f.get("x", 0.0)), "y": float(f.get("y", 0.0))}
+                             "x": float(f.get("x", 0.0)), "y": float(f.get("y", 0.0)),
+                             "r": float(f.get("r", 8.0)),
+                             "box": [float(f.get("x", 0.0))] * 2}
                 order.append(key)
+            meta[key]["box"] = [min(meta[key]["box"][0], float(f.get("x", 0.0))),
+                                max(meta[key]["box"][1], float(f.get("x", 0.0)))]
             if u and u != " ":
                 groups[key].append(u)
         out = [{"row": k[0], "word": k[1], "units": groups[k], "gap": meta[k]["gap"],
-                "lead": meta[k]["lead"], "x": meta[k]["x"], "y": meta[k]["y"]}
+                "lead": meta[k]["lead"], "x": meta[k]["x"], "y": meta[k]["y"],
+                # …and WHERE ON THE PAGE it stands, so the reader can go back and look at it again
+                "box": meta[k]["box"], "r": meta[k]["r"]}
                for k in order if groups[k]]
         # ⊙⊙ THE ORDER IS LEARNED, NOT DECLARED (Igor 07-25: «мозг выучивает, что слово пишется слева
         # направо… а у арабов наоборот»). Where the substrate has learned a reading direction

@@ -123,7 +123,7 @@ def saccade(frame: np.ndarray, foveate, n_fixations: int = 3,
     return fixations
 
 
-def reading_scan(read_map, thr_k: float = 0.5, min_row: int = 5):
+def reading_scan(read_map, thr_k: float = 0.5, min_row: int = 5, coarse: float = 3.0):
     """The saccadic READING path over a reading-map (motion-defined letters bright, `_read_coherence`).
 
     Reading is not object-saccades: the letters don't SEGMENT (they're one motion field, no gaps between
@@ -189,9 +189,13 @@ def reading_scan(read_map, thr_k: float = 0.5, min_row: int = 5):
         #     looking; the eye HAS to saccade across it, and that is a word break by construction.
         # The page needs the first (its letters leave no gaps at all to threshold), coarse motion-text
         # needs the second (few, wide blobs, where a blur that fuses letters would swallow the line).
+        # ⊙ `coarse` IS THE ACUITY FALL-OFF, and it is not a constant of the page — it is where the
+        # thing is being looked AT. Text passing through the outer field is blurred ~3× (that is the
+        # parafovea, and it is what gives the word boundary on a first pass); text the eye has gone
+        # BACK to sits in the fovea, where that fall-off is 1 and the same organ sees finer.
         _r = max(3, rh // 2)
-        coarse = gaussian_filter(raw, max(1.0, 3.0 * _r))
-        _lo = (coarse[1:-1] <= coarse[:-2]) & (coarse[1:-1] <= coarse[2:])
+        _cs = gaussian_filter(raw, max(1.0, float(coarse) * _r))
+        _lo = (_cs[1:-1] <= _cs[:-2]) & (_cs[1:-1] <= _cs[2:])
         _mn = np.where(_lo)[0] + 1
         _mn = _mn[(_mn > xs.min()) & (_mn < xs.max())]
         cuts = ([int(np.mean(g)) for g in np.split(_mn, np.where(np.diff(_mn) > 1)[0] + 1) if len(g)]
