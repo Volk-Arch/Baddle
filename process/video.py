@@ -2125,6 +2125,35 @@ class VideoStream:
                 out.append(w)
         return out
 
+    def see_page_words(self, image) -> list:
+        """A page → its WORDS, in reading order: rows top→bottom, words left→right.
+
+        The scan already lays the order down (`reading_scan`: rows are Y-bands, components run
+        left→right inside a row) and it already knows where one word ends — a printed word's letter
+        gaps fall under the split threshold, so ONE component IS one word. That component index is
+        all this needs; nothing is re-segmented. Returns [{row, word, units}] where `units` are what
+        the letter organ holds at each fixation — stable and word-specific, not necessarily letters."""
+        import numpy as _np
+        from process.saccade import reading_scan
+        arr = _np.asarray(image, dtype=float)
+        self._read_map = _read_coherence([arr])
+        self._read_frame_gray = arr.mean(2) if arr.ndim == 3 else arr
+        self._read_from_frame = True
+        self._read_scan = reading_scan(self._read_map) if self._read_map is not None else []
+        groups: dict = {}
+        order: list = []
+        for f in self._read_scan:
+            if f.get("space"):
+                continue
+            key = (int(f.get("row", 0)), int(f.get("comp", 0)))
+            u = self._recognise_letter(f)
+            if key not in groups:
+                groups[key] = []
+                order.append(key)
+            if u and u != " ":
+                groups[key].append(u)
+        return [{"row": k[0], "word": k[1], "units": groups[k]} for k in order if groups[k]]
+
     def read_corrected(self) -> str:
         """The read line PASSED THROUGH the word prior — each word settled to the nearest known word. This is
         predictive reading: bottom-up letters give a noisy guess, the top-down lexicon corrects it. Falls back

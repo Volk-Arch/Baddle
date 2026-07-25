@@ -652,12 +652,12 @@
                 <button type="button" id="wordread-clear" class="drive-btn" title="стереть холст">стереть</button>
                 <button type="button" id="wordread-file-btn" class="drive-btn" title="дать картинку со словом из файла — тот же тракт, что и для рисунка от руки">🖼 картинкой</button>
                 <input id="wordread-file" type="file" accept="image/*" hidden>
-                <input id="wordread-teach" type="text" maxlength="24" placeholder="это слово…" title="ответить на вопрос субстрата — имя ляжет на самоучёный адрес слова, как имя предмета на его идентичность"
+                <input id="wordread-teach" type="text" maxlength="80" placeholder="здесь написано…" title="ответить субстрату ИЛИ исправить его: назови всю строку целиком — имена лягут на слова по порядку, даже если он выделил их иначе"
                        style="width:130px;background:#141519;border:1px solid #2a2c36;color:#dfe2ea;border-radius:7px;padding:6px 10px;font-size:13px;">
-                <button type="button" id="wordread-teach-btn" class="drive-btn" title="научить слову — субстрат встретит его несколько раз и запомнит адрес">научить</button>
+                <button type="button" id="wordread-teach-btn" class="drive-btn" title="научить / ИСПРАВИТЬ: слова из строки лягут на то, что глаз выделил, по порядку — пропорционально, даже если границы слов он поставил иначе">научить · исправить</button>
                 <span id="wordread-status" class="muted" style="font-size:11px;"></span>
               </div>
-              <div class="muted" style="font-size:11px;margin-top:6px;font-style:italic;">пиши мышью — как на бумаге. Субстрат читает СЛОВО целиком по его волновому адресу, а не по буквам (в слитном слове фиксации и не совпадают с буквами). «Не знаю» здесь — физика, а не порог: волне некуда осесть. Тогда он спросит сам — ответь, и слово запомнится.</div>
+              <div class="muted" style="font-size:11px;margin-top:6px;font-style:italic;">пиши мышью — как на бумаге, можно НЕСКОЛЬКО СЛОВ и строк: глаз идёт слева направо, сверху вниз, строка складывается в предложение. Слово читается ЦЕЛИКОМ по волновому адресу, а не по буквам. «Не знаю» — физика, а не порог: волне некуда осесть, и тогда он спросит сам. Ответь строкой целиком — это же и ИСПРАВЛЯЕТ, если он прочитал или выделил слова не так.</div>
             </div>
           </div>
           <div class="data-view" data-view="coher" hidden>

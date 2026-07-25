@@ -486,9 +486,10 @@ function renderReading(rd) {
       })).json();
       if (!r.ok) { if (status) status.textContent = '⚠ ' + (r.error || 'не вышло'); return; }
       if (said) said.textContent = r.reply || '';
-      if (status) status.textContent = (r.units && r.units.length ? r.units.length + ' фиксаций' : '')
-        + (r.score != null ? ' · осело на ' + r.score : '');
-      if (r.known && r.word) { sound(r.word); if (teachIn) teachIn.value = ''; }
+      if (status) status.textContent = (r.n_words ? r.n_words + ' слов' : '')
+        + (r.n_unknown ? ' · не узнал ' + r.n_unknown : '')
+        + (r.sentences && r.sentences.length ? ' · предложений ' + r.sentences.length : '');
+      if (r.known && r.text) { sound(r.text); if (teachIn) teachIn.value = ''; }
       else if (r.asking && teachIn) teachIn.focus();     // it asked — the answer goes right here
     } catch (e) { if (status) status.textContent = '⚠ офлайн'; }
   };

@@ -759,25 +759,29 @@ def api_vision_read_word():
     try:
         raw = image_b64.split(",", 1)[1] if "," in image_b64 else image_b64
         img = _np.asarray(_PImg.open(_io.BytesIO(_b64.b64decode(raw))).convert("RGB"), float)
-        units = vs.see_page(img)
+        doc = rt.read_document(img, settle=bool(data.get("settle", True)))
     except Exception as e:
         return jsonify({"ok": False, "error": f"не смог посмотреть: {e}"}), 400
-    if not units:
-        return jsonify({"ok": True, "word": None, "units": [], "known": False,
+    words = [w for row in doc["lines"] for w in row]
+    if not words:
+        return jsonify({"ok": True, "text": "", "known": False,
                         "reply": "Я не вижу здесь текста — покажи покрупнее или темнее."})
-    word, score = rt.read_word(units)
-    if bool(data.get("settle", True)):
-        rt.see_word(units)                                # looking at it is also meeting it
-    if word:
-        return jsonify({"ok": True, "word": word, "units": units, "known": True,
-                        "score": round(float(score), 3),
-                        "reply": f"Читаю: «{word}»."})
-    # the wave did not settle — the honest answer, and the question that follows from it
-    rt._word_asking = units
-    return jsonify({"ok": True, "word": None, "units": units, "known": False,
-                    "score": round(float(score), 3),
-                    "asking": True,
-                    "reply": "Вижу слово, но не узнаю его. Что здесь написано?"})
+    unknown = [w for w in words if not w["word"]]
+    rt._word_asking = unknown[0]["units"] if unknown else None
+    payload = {"ok": True, "text": doc["text"], "sentences": doc["sentences"],
+               "n_words": len(words), "n_unknown": len(unknown),
+               "known": not unknown,
+               "score": max((w["score"] for w in words), default=0.0)}
+    if not unknown:
+        payload["reply"] = f"Читаю: «{doc['text']}»."
+    elif len(unknown) == len(words):
+        payload["reply"] = ("Вижу слово, но не узнаю его. Что здесь написано?" if len(words) == 1
+                            else f"Вижу здесь {len(words)} слов(а), но ни одного не узнаю. Что тут написано?")
+        payload["asking"] = True
+    else:
+        payload["reply"] = f"Читаю: «{doc['text']}» — «?» там, где не узнаю. Что там написано?"
+        payload["asking"] = True
+    return jsonify(payload)
 
 
 @bp.route("/api/vision/teach_word", methods=["POST"])
@@ -798,23 +802,28 @@ def api_vision_teach_word():
     vs = getattr(rt, "_video_stream", None)
     if not name:
         return jsonify({"ok": False, "error": "нужно слово"}), 400
-    units = None
-    if image_b64 and vs is not None:
+    if image_b64:
         try:
             raw = image_b64.split(",", 1)[1] if "," in image_b64 else image_b64
             img = _np.asarray(_PImg.open(_io.BytesIO(_b64.b64decode(raw))).convert("RGB"), float)
-            units = vs.see_page(img)
         except Exception as e:
             return jsonify({"ok": False, "error": f"не смог посмотреть: {e}"}), 400
-    units = units or getattr(rt, "_word_asking", None)
+        r = rt.teach_document(img, name)
+        doc = rt.read_document(img, settle=False)
+        ok = doc["text"].split() == name.split()
+        return jsonify({"ok": True, "taught": name, "reads_back": doc["text"],
+                        "n_words": r["n_words"], "n_names": r["n_names"],
+                        "reply": (f"Понял: «{doc['text']}». Теперь узнаю." if ok
+                                  else f"Запомнил «{name}» — пока читаю «{doc['text']}», покажи ещё раз.")})
+    units = getattr(rt, "_word_asking", None)
     if not units:
         return jsonify({"ok": False, "error": "нечего называть — сначала покажи слово"}), 400
-    for _ in range(8):                                    # a word settles over several meetings
+    for _ in range(8):
         rt.see_word(units)
     key = rt.teach_word(name)
     if vs is not None:
         try:
-            vs.teach_words([name])                        # …and it joins the reading prior
+            vs.teach_words([name])
         except Exception:
             pass
     rt._word_asking = None

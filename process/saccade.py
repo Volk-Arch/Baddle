@@ -174,7 +174,7 @@ def reading_scan(read_map, thr_k: float = 0.5, min_row: int = 5):
         splits = np.where(np.diff(xs) > max(2, int(rh * 0.12)))[0]
         comps = np.split(xs, splits + 1)
         prev_end = None
-        for comp in comps:
+        for ci, comp in enumerate(comps):
             if comp.size == 0:
                 continue
             c0, c1 = int(comp[0]), int(comp[-1])
@@ -186,11 +186,15 @@ def reading_scan(read_map, thr_k: float = 0.5, min_row: int = 5):
                 # is WRONG: it reads plausible for proportional type, but the hand's own strokes are
                 # not laid out like print, and drawing recall fell to 19% while word reading did not
                 # improve. The row-height crop is shared by print and handwriting; that is why it wins.
-                fix.append({"x": (c0 + c1) // 2, "y": int(cy), "r": r, "row": ri})
+                fix.append({"x": (c0 + c1) // 2, "y": int(cy), "r": r, "row": ri, "comp": ci})
             else:                                        # merged / motion blob → sweep it letter by letter
+                # ⊙ The sweep keeps saying WHICH component it is walking. A printed word is one
+                # component (its letter gaps fall under the split), so «which component» IS «which
+                # word» — the boundary the reader needs to know where one word ends, and the only
+                # place it is still known. Nothing is segmented here that was not already computed.
                 x = c0
                 while x <= c1:
-                    fix.append({"x": int(x), "y": int(cy), "r": r, "row": ri})
+                    fix.append({"x": int(x), "y": int(cy), "r": r, "row": ri, "comp": ci})
                     x += max(4, int(rh * 0.8))
             prev_end = c1
     return fix

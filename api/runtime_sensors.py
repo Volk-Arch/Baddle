@@ -596,25 +596,100 @@ class SensorsMixin:
             items.append((f"{w}@{i}", (base + slot) % (2 * _np.pi)))
         if not items:
             return {"sentence": None, "known": False, "n_sentences": len(bc._durable_chunks)}
+        before = {k: v[1] for k, v in bc._durable_chunks.items()}
         for j, it in enumerate(items):
             bc.accrete_window([it], fray=(float(fray) if j else 8.0),
                               capacity=max(8, len(items) + 1), chunk_min=2)
         bc.accrete_window([], fray=1.0, capacity=0, chunk_min=2)      # the sentence ends: fold it whole
-        key = None
-        for k in bc._durable_chunks:
-            if not bc.chunk_name(k):
-                parts = []
-                for mk in bc._chunk_concrete_keys(k):
-                    w, _, slot = str(mk).rpartition("@")
-                    if w and slot.isdigit():
-                        parts.append((int(slot), w))
-                if parts:
-                    bc._chunk_names[str(k)] = " ".join(w for _i, w in sorted(parts))
-            key = k if key is None else key
-        last = [k for k in bc._durable_chunks][-1] if bc._durable_chunks else None
-        return {"sentence": bc.chunk_name(last) if last else None, "key": last,
-                "known": bool(last and bc._durable_chunks[last][1] > 1.0),
-                "n_sentences": len(bc._durable_chunks)}
+        # ⊙ the chunk that settled THIS time — deepened or fresh. Taking «the last key in the dict»
+        # returned whatever was registered most recently overall, so reading a second line handed
+        # back the first line's sentence twice.
+        deepened = [k for k, v in bc._durable_chunks.items() if k in before and v[1] > before[k] + 1e-9]
+        fresh = [k for k in bc._durable_chunks if k not in before]
+        key = (fresh or deepened or [None])[0]
+        if key and not bc.chunk_name(key):
+            parts = []
+            for mk in bc._chunk_concrete_keys(key):
+                w, _, slot = str(mk).rpartition("@")
+                if w and slot.isdigit():
+                    parts.append((int(slot), w))
+            if parts:
+                bc._chunk_names[str(key)] = " ".join(w for _i, w in sorted(parts))
+        return {"sentence": bc.chunk_name(key) if key else None, "key": key,
+                "known": bool(deepened), "n_sentences": len(bc._durable_chunks)}
+
+    def read_document(self, image, settle: bool = True) -> dict:
+        """READ A PAGE — words left→right, lines top→bottom, and the line as a SENTENCE.
+
+        Every floor of the spiral does its own job here and none of them is new: the scan gives the
+        reading order, each word is recognised WHOLE by its own address (`read_word`), and the line's
+        recognised words fold into a sentence (`see_sentence`) — which then names itself from them,
+        because at that rung the members are already words.
+
+        A word the field cannot land is left as None rather than guessed, so a page reads back with
+        HOLES where it genuinely does not know — that is what the substrate then asks about. Returns
+        {lines: [[{word|None, units}]], text, sentences}."""
+        vs = getattr(self, "_video_stream", None)
+        if vs is None:
+            from process.video import VideoStream
+            vs = self._video_stream = VideoStream(self)
+        got = vs.see_page_words(image)
+        lines: dict = {}
+        for item in got:
+            word, score = self.read_word(item["units"])
+            if settle:
+                self.see_word(item["units"])              # looking at it is meeting it
+            lines.setdefault(item["row"], []).append(
+                {"word": word, "score": round(float(score), 3), "units": item["units"]})
+        out, sentences = [], []
+        for row in sorted(lines):
+            row_words = lines[row]
+            out.append(row_words)
+            known = [w["word"] for w in row_words if w["word"]]
+            if len(known) >= 2:
+                s = self.see_sentence(known)              # the line, one floor up
+                if s.get("sentence"):
+                    sentences.append(s["sentence"])
+        text = "\n".join(" ".join(w["word"] or "?" for w in row) for row in out)
+        return {"lines": out, "text": text, "sentences": sentences}
+
+    def teach_document(self, image, text: str, passes: int = 8) -> dict:
+        """CORRECT the reading — «здесь написано вот это». Names every word the eye picked out of the
+        page, in order, from the line you give.
+
+        ⊙ It fixes BOTH ways of being wrong, because they are the same repair. Misread a word → its
+        address gets the right name. Cut the page into the wrong number of words (two glued, one
+        split) → the words are matched to the given text PROPORTIONALLY, exactly as `teach_reading`
+        maps fixations onto letters, «because the fixation count rarely equals the letter count». The
+        substrate is not told where the boundaries are; it is told what stands there, and the naming
+        lands on whatever it actually held. Repeated showings average the mismatch out.
+
+        Returns {taught: [(what it held → name)], n_words, n_names}."""
+        vs = getattr(self, "_video_stream", None)
+        if vs is None:
+            from process.video import VideoStream
+            vs = self._video_stream = VideoStream(self)
+        names = [w for w in str(text or "").split() if w]
+        got = vs.see_page_words(image)
+        if not got or not names:
+            return {"taught": [], "n_words": len(got), "n_names": len(names)}
+        taught = []
+        M = len(names)
+        for _ in range(max(1, int(passes))):
+            got = vs.see_page_words(image)
+            for k, item in enumerate(got):
+                name = names[min(M - 1, int(k / max(1, len(got)) * M))]
+                self.see_word(item["units"])
+                self.teach_word(name)
+        for k, item in enumerate(vs.see_page_words(image)):
+            name = names[min(M - 1, int(k / max(1, len(got)) * M))]
+            taught.append({"units": item["units"], "name": name,
+                           "reads_back": self.read_word(item["units"])[0]})
+        try:
+            vs.teach_words(names)                          # …and they join the reading prior
+        except Exception:
+            pass
+        return {"taught": taught, "n_words": len(got), "n_names": M}
 
     def teach_word(self, name: str) -> "str | None":
         """Name the word that just settled — the teacher on the WORD floor.
