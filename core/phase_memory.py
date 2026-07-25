@@ -206,12 +206,45 @@ class PhaseMemory:
 
     def __init__(
         self,
-        max_size: int = 50000,
+        max_size: int = 400_000,   # days of living, not hours — RAM is cheap here (Igor 07-25):
         merge_threshold: float = 0.85,
     ):
         self.max_size = max_size
         self.merge_threshold = float(merge_threshold)
         self._snapshots: list[PhaseSnapshot] = []
+        self._groups: "dict | None" = None      # phase shape → snapshots of that shape (see _shape_group)
+        self._groups_n = -1
+
+    def _shape_group(self, shape) -> list:
+        """The snapshots a merge could possibly land on — a merge NEVER crosses phase shapes, and
+        this store holds several kinds at once: 8-d text, cochlear audio, and (since place⊗object
+        binding) 512-d visual episodes. Walking the whole store just to reject on shape made the
+        eye's episode write O(store): at 20k snapshots the saccade paid +15 ms/frame, a quarter of
+        its budget, in tuple comparisons alone.
+
+        Self-healing: rebuilt whenever the store's length moved underneath it (clear, from_dict, any
+        direct mutation), so no caller has to know the index exists."""
+        if self._groups is None or self._groups_n != len(self._snapshots):
+            g: dict = {}
+            for s in self._snapshots:
+                g.setdefault(s.phases.shape, []).append(s)
+            self._groups, self._groups_n = g, len(self._snapshots)
+        return self._groups.get(shape, [])
+
+    def _track(self, snap: PhaseSnapshot) -> None:
+        if self._groups is not None:
+            self._groups.setdefault(snap.phases.shape, []).append(snap)
+            self._groups_n = len(self._snapshots)
+
+    def _untrack(self, snap: PhaseSnapshot) -> None:
+        if self._groups is not None:
+            g = self._groups.get(snap.phases.shape)
+            if g:
+                try:
+                    g.remove(snap)
+                except ValueError:
+                    self._groups = None        # lost track — rebuild lazily rather than go stale
+            self._groups_n = len(self._snapshots)
 
     def add(
         self,
@@ -241,10 +274,8 @@ class PhaseMemory:
         #   text vs untexted (preserve anchor от noise inflation) → blocked
         #   different texts (semantic distinct) → blocked
         if merge:
-            best_idx, best_sim = -1, -1.0
-            for idx, snap in enumerate(self._snapshots):
-                if snap.phases.shape != phases.shape:
-                    continue
+            best_snap, best_sim = None, -1.0
+            for snap in self._shape_group(phases.shape):
                 old_text = str((snap.context or {}).get("text", "")).strip()
                 if bool(old_text) != bool(new_text):
                     continue
@@ -253,7 +284,7 @@ class PhaseMemory:
                 sim = circular_similarity(phases, snap.phases)
                 if sim > best_sim:
                     best_sim = sim
-                    best_idx = idx
+                    best_snap = snap
 
             # ACh modulates the merge bar — the Hasselmo encoding gate sets the
             # encoding granularity (см. _ENCODE_ACH_GAIN). Default (ach=None) = base.
@@ -261,8 +292,8 @@ class PhaseMemory:
             if ach is not None:
                 thr = min(0.97, max(0.70,
                           self.merge_threshold + (float(ach) - 0.5) * _ENCODE_ACH_GAIN))
-            if best_idx >= 0 and best_sim >= thr:
-                old = self._snapshots[best_idx]
+            if best_snap is not None and best_sim >= thr:
+                old = best_snap
                 old.phases = _circular_weighted_mean(
                     old.phases, phases, old.weight, 1.0,
                 )
@@ -280,6 +311,7 @@ class PhaseMemory:
         )
         if len(self._snapshots) < self.max_size:
             self._snapshots.append(snap)
+            self._track(snap)
             return
 
         # At capacity — eviction priority:
@@ -308,8 +340,11 @@ class PhaseMemory:
                     cur.weight == cand.weight and cur.ts < cand.ts
                 ):
                     evict_idx = i
+        victim = self._snapshots[evict_idx]
         del self._snapshots[evict_idx]
         self._snapshots.append(snap)
+        self._untrack(victim)     # length is unchanged by an eviction, so the self-heal cannot see it
+        self._track(snap)
 
     def retrieve(
         self,
@@ -399,6 +434,7 @@ class PhaseMemory:
 
     def clear(self) -> None:
         self._snapshots.clear()
+        self._groups, self._groups_n = None, -1
 
     def __len__(self) -> int:
         return len(self._snapshots)

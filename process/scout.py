@@ -189,6 +189,13 @@ def scout(
         similar = graph.retrieve_similar(new_emb, top_k=1, min_similarity=0.0)
         closest_sim = similar[0][1] if similar else 0.0
         novelty = 1.0 - closest_sim
+        # Familiarity is a trace in ANY memory organ: if belief_core RECOGNISES this thought as a
+        # crystallised concept, it isn't novel exploration whatever the store's nearest row says.
+        # Recognition can only LOWER novelty; the wave's share rises as it learns (вес к S1). Same
+        # honest signal the input gate uses — `familiarity`, not `related` (which fires on strangers).
+        _bc = getattr(substrate, "belief_core", None)
+        if _bc is not None:
+            novelty = min(novelty, 1.0 - float(_bc.familiarity(new_emb)))
         if novelty >= novelty_threshold:
             nid = encoder.to_graph_node(
                 graph, response,

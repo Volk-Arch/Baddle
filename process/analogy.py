@@ -542,7 +542,9 @@ def maybe_voice_stuck(rt: "Runtime", lang: str = "ru") -> "str | None":
 
 
 _FINDING_COOLDOWN_MARKS = 80   # rarer than a stuck nudge — a find is a gift, not a habit
-_FINDING_BAR = 0.40            # the calibrated RAG relevance bar — resonance to a goal
+_FINDING_BAR = 0.52            # GENUINE resonance to a goal, not loose adjacency — cos 0.40 let almost every
+#                                new scout/pump near a goal fire (Igor: камертон слишком часто). A find is a
+#                                gift: only a real, strong connection interrupts; weak adjacency stays silent.
 
 
 def maybe_voice_finding(rt: "Runtime", lang: str = "ru") -> "str | None":

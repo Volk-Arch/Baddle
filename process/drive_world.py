@@ -112,6 +112,8 @@ class DriveWorld:
         self.heading = 0.0
         self.wheel = 0.0        # force-driven wheel angle
         self.yaw_rate = 0.0     # carries mass/inertia
+        self.g_lat = 0.0        # vestibular: lateral specific force (yaw_rate·speed = centripetal)
+        self.g_lon = 0.0        # vestibular: longitudinal specific force (Δspeed/dt)
         self.crash = 0.0        # crash-flash timer (s)
         self.offroad = False
         self.lap = 0
@@ -212,8 +214,16 @@ class DriveWorld:
         up (a signed pace, the manoeuvre out of a dead-end). Returns curvature."""
         sub = max(1, math.ceil(dt / 0.018))
         curv = 0.0
+        v0 = self.speed                                    # longitudinal specific force = Δspeed over this step
         for _ in range(sub):
             curv = self._step_physics(dt / sub, float(steer), float(throttle), driven, reverse)
+        # VESTIBULAR specific force — the body feels ACCELERATION, not the road. Lateral =
+        # centripetal (yaw_rate × speed): the felt sideways throw of a corner, driven by the
+        # car's OWN rotation, not the road's curvature (curv sweeps car_x, never yaw_rate).
+        # Longitudinal = Δspeed/dt: the shove of a hard brake / launch. The otoliths sense this
+        # directly (a signed force per axis); the felt-sense reads their magnitude as bodily load.
+        self.g_lat = self.yaw_rate * self.speed
+        self.g_lon = (self.speed - v0) / max(dt, 1e-6)
         # lap timing — accumulate sim dt; on rollover bank last/best + incident tallies
         self.lap_clock += dt
         if self.lap > self._prev_lap:

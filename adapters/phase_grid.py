@@ -81,5 +81,18 @@ class SpatialMap:
         for c in self._places:
             self._places[c] = (self._places[c] - dphi) % TWO_PI
 
+    def where(self, concept: str) -> "tuple[float, float] | None":
+        """Where this concept sits, in normalised frame coords — the read-out `place` never stored.
+        Decoded as the displacement from the field CENTRE (the same `decode_vec` the relation read
+        uses), so position stays a phase and no coordinates are kept. None if never seen.
+
+        This is what lets an EXPECTATION aim the gaze: «I expect a car next → look where cars have
+        been» (contextual guidance). Egocentric — `shift` keeps it true as the viewpoint moves."""
+        p = self._places.get(str(concept or "").strip())
+        if p is None:
+            return None
+        v = self.grid.decode_vec(self.grid.encode(np.array([0.5, 0.5, 0.0])), p)
+        return (float(np.clip(0.5 + v[0], 0.0, 1.0)), float(np.clip(0.5 + v[1], 0.0, 1.0)))
+
     def places(self) -> list:
         return list(self._places)

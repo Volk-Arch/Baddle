@@ -26,6 +26,12 @@ OPEN_Q_BETA = 1.0
 # AND its FORM is readable (not alien key-mash) — «открытость × форма-своя» (see
 # maybe_note_gap). Both halves mature with the substrate, so no charge/novelty floor is needed.
 QUESTION_COOLDOWN_S = 90.0    # don't pepper — a surfaced question every ~1.5 min at most
+# MY OWN VOICE — node types the causal window must never build on. Efference copy: what I said is not
+# evidence about the world the way another's utterance is, and a wave that thinks about its own last
+# reply predicts itself instead of them (`_absorb_own_utterance` states the same principle for the
+# dialogue expectation). Named once so the seed retrieval and the spreading activation cannot drift
+# apart — they did, and the reply came back one hop past the exclusion.
+_OWN_VOICE_TYPES = frozenset({"baddle_response", "wave_response", "open_question"})
 _CYCLE_MIN_NODES = 3          # portrait must hold ≥ this to read cycle_completion / theme_fit meaningfully (a
 #                            # trivial 1-node portrait is degenerately «collected» 1.0 ≠ a real held thought).
 QUESTION_SURFACE_PROX = 0.45  # state-resonance bar for an open gap to «всплыть» now
@@ -231,10 +237,19 @@ def _load_belief_window(rt, query_emb, k: int = 16) -> None:
             # BAYES link: don't build causality on a node the substrate EXAMINED and REJECTED (Beta
             # belief < 0.4) — its causal edges aren't trusted. Untouched nodes (0.5 prior) load normally;
             # same bar as RAG grounding (ad1caea). So Bayes confidence gates what the causal wave is built on.
+            # OWN VOICE: the type gate lives HERE, not only on the retrieval below, because the spreading
+            # activation loads causal neighbours directly — and chat links a user turn to baddle's reply
+            # with `followed_by`, so every reply came straight back one hop past the retrieval's exclusion.
+            # Measured on a cold substrate: the held portrait carried 13 `baddle_response` nodes and the
+            # ИТОГ led with baddle's own last words in 6 of 8 settles, so each «придумал» re-voiced the
+            # previous reply. `_absorb_own_utterance` already states the principle — feeding my own words
+            # back «would let it drift into self-echo, predicting myself instead of them»; it just wasn't
+            # enforced where the window is built. One rule, one place, honoured by every load path.
             return (node is not None and node.embedding
+                    and str(getattr(node, "type", "")) not in _OWN_VOICE_TYPES
                     and float(getattr(node, "confidence", 0.5)) >= 0.4)
         hits = g.retrieve_similar(query_emb, top_k=k, min_similarity=0.3, scope="graph",
-                                  exclude_types={"baddle_response", "wave_response", "open_question"})
+                                  exclude_types=set(_OWN_VOICE_TYPES))
         loaded = {}                                  # nid → projected phases (for accretion + edges)
         for nid, _sim in hits:
             node = g.get_node(nid)
@@ -251,31 +266,18 @@ def _load_belief_window(rt, query_emb, k: int = 16) -> None:
                     loaded[b] = bc._project(g.get_node(b).embedding)
                 elif b in seed and a not in loaded and _loadable(g.get_node(a)):
                     loaded[a] = bc._project(g.get_node(a).embedding)
-        # HELD vs CLEAN emerges from PRESENCE — no explicit flag; the substrate's own «есть ли собеседник»
-        # decides whether it holds the conversation portrait or pages a clean causal window.
-        hold = False
-        try:
-            hold = bool(rt._user_present())
-        except Exception:
-            hold = False
-        if hold:
-            # WORKING MEMORY — the conversation lives as an accreting phase PORTRAIT, and the FRAY is now
-            # EMERGENT, not measured (Igor 2026-06-22: «зачем считать перескоки — фокус просто смещается,
-            # картинка сыпется как СЛЕДСТВИЕ»). The real lever was the INTAKE, not the measurement: the held
-            # bloated because up-to-64 RAG hits/turn overwhelmed any exit. So the intake is CAPPED (k=16, the
-            # working-memory budget — perceive much, hold few); then a topic-jump retrieves DIFFERENT hits →
-            # the old aren't refreshed → they fade by base decay (GRADUALLY, more human) + chunk + drop, and
-            # focus shifts to the fresh hits of itself. No disrupt / cycle-completion fray scalar — measuring
-            # «fit» was extracting one thing from the superposition; the picture frays of itself. theme_fit
-            # lives on only as the flow-break QUESTION trigger + telemetry, not a fray driver.
-            bc.accrete_window([(str(nid), ph) for nid, ph in loaded.items()])
-        else:
-            # CLEAN topical window — the drift's causal_completion needs ONLY this input's chain, not the
-            # accreted conversation portrait (accreted unrelated concepts would pollute the wave → false
-            # gaps). So self-gap detection / causal-wander page in fresh, like the original RAM swap.
-            bc.reset()
-            for nid, ph in loaded.items():
-                bc.plant_node(str(nid), ph)
+        # SUPPRESSION, NOT RESET (Igor 2026-07-17: «у человека нет reset — есть подавление лишнего»). ONE
+        # regime whether the user is here or the substrate wanders alone: the window ACCRETES a phase
+        # portrait — fresh causal/RAG hits refresh to full basin depth, the standing field DECAYS (× decay^
+        # fray) and the faded drop out. Stale concepts are SUPPRESSED, not erased; a resonant concept the
+        # drift just bore survives the decay (reentry), the off-topic fade. The reason a hard `reset` existed
+        # in solitude — the drift's causal_completion polluted by accreted concepts → false gaps — is now
+        # dissolved: causality is a CLEAN directed-topology projection (belief_core._predicted_next), so a
+        # suppressed, edge-less concept projects to ~0 and cannot pollute the read (docs/wave-operations.ru.md,
+        # «замер vs динамика»). The bloat lever was always the INTAKE (capped k=16), never the wipe. «Держу
+        # разговор; один — мысль блуждает» is the SAME accreting field — the fray just runs faster when the
+        # drift jumps topic and nothing refreshes the old.
+        bc.accrete_window([(str(nid), ph) for nid, ph in loaded.items()])
         # re-plant causal edges among the HELD set (phases already projected)
         for rel in ("caused_by", "followed_by"):
             for a, b in g.get_edges(rel):
@@ -513,8 +515,14 @@ def _scout_on_gap(rt, node, lang: str = "ru"):
     the gap's own embedding (n_attempts=1, no convergence loop); its output re-enters the wave, and
     if it resonates with the gap it helps discharge it. This is now the ONLY autonomous scout — scout
     was removed as a tonic urge-drive (process/autonomic), so its frequency = the rate of surfaced
-    questions, not DA («волна сформировала запрос → точечно в scout», Igor 2026-06-17). Best-effort."""
+    questions, not DA («волна сформировала запрос → точечно в scout», Igor 2026-06-17). Best-effort.
+
+    ⊘ Yields while the senses own the loop (`_senses_live`): a scout probe is a synchronous LLM
+    round-trip, and fired mid-corner it stalls the drive loop. The gap keeps its charge and the
+    probe fires once the stream quiets — nothing is lost, only deferred."""
     try:
+        if rt._senses_live():
+            return None
         from process.scout import scout as _scout
         nid = _scout(
             rt.graph, rt.text_encoder, rt.llm_gateway, rt.substrate, rt.loop.state,
@@ -824,10 +832,11 @@ def open_questions(rt) -> list:
 _DA_SUPPRESS_FRACTION: float = 0.5    # an unanswered question dips DA at half a reward's swing
 
 
-def _reward_curiosity(rt, charge: float, resolution: float = 1.0) -> None:
-    """DA on a POSITIVE reward-prediction-error — an answer RESOLVING an uncertain question is
-    better-than-expected → a DA выброс scaled by the uncertainty it cleared (`charge` = the loop's
-    Beta variance, ≈50% at α=β=1) × how well it resolved (`resolution` = answer↔question cosine).
+def _reward_curiosity(rt, charge: float, resolution: float = 1.0,
+                      expected: float = 0.5) -> None:
+    """DA on a POSITIVE reward-prediction-error — an answer resolving a question the substrate did NOT
+    expect to resolve is better-than-expected → a DA выброс scaled by that surprise (`1 − expected`,
+    the belief BEFORE the outcome) × how well it resolved (`resolution` = answer↔question cosine).
     VARYING by both, never a fixed bump (article: DA = RPE). This is the WANTING reward. Separately,
     `novelty_satiation` records LIKING («доволен, что узнал») — a DIFFERENT contour (Berridge:
     wanting ≠ liking), calibrated independently."""
@@ -835,27 +844,41 @@ def _reward_curiosity(rt, charge: float, resolution: float = 1.0) -> None:
         import numpy as _np
         from core.appraisal import NOVELTY_DA
         st = rt.loop.state
-        rpe = max(0.0, float(charge)) * max(0.0, min(1.0, float(resolution)))
+        # ⊙ A REWARD-prediction-error needs the PREDICTION. This used to scale DA by `charge` — the
+        # Beta VARIANCE — which is symmetric under α↔β: a question the substrate confidently expected
+        # to close (μ=0.9) and one it expected to fail (μ=0.1) carry the SAME variance, and so got the
+        # same dopamine. A resolution that was expected all along is not «better than expected»; one
+        # that came against the odds is. So the surprise is `1 − μ`, the belief BEFORE this outcome.
+        # (`charge` keeps its own, correct job below: how much uncertainty was actually cleared.)
+        surprise = max(0.0, min(1.0, 1.0 - float(expected)))
+        rpe = surprise * max(0.0, min(1.0, float(resolution)))
         st.chem[0] = float(_np.clip(st.chem[0] + NOVELTY_DA * rpe, 0.05, 1.45))
-        rt.substrate.novelty_satiation = max(            # liking — independent contour
-            float(getattr(rt.substrate, "novelty_satiation", 0.0)), float(charge))
+        rt.substrate.novelty_satiation = max(            # LIKING — Berridge's other contour: not «was I
+            float(getattr(rt.substrate, "novelty_satiation", 0.0)), float(charge))   # surprised» but «how
+        #                                                 much did I learn» — uncertainty cleared. Charge is right HERE.
     except Exception:
         pass
 
 
-def _curiosity_unmet(rt, charge: float) -> None:
+def _curiosity_unmet(rt, charge: float, expected: float = 0.5) -> None:
     """A question let go UNanswered = worse-than-expected → NEGATIVE reward-prediction-error → DA
     подавление (article: хуже ожидания → подавление) + a brief felt dip (Igor: «отсутствие ответа
     ухудшает состояние кратковременно»). The DA DROP is the «didn't get it» sting that pushes
-    seeking; both transient (chem reversion + felt decay settle them)."""
+    seeking; both transient (chem reversion + felt decay settle them).
+
+    ⊙ The sting is the MIRROR of the reward: it scales with how much the substrate EXPECTED this one to
+    close (`expected`). Letting go of a question it never believed it could answer barely stings; losing
+    one it was sure of hurts. Scaling it by the Beta variance instead — as this did — made both identical,
+    because a variance cannot tell hope from resignation."""
     try:
         import numpy as _np
         from core.appraisal import NOVELTY_DA
         st = rt.loop.state
+        sting = max(0.0, min(1.0, float(expected)))
         st.chem[0] = float(_np.clip(
-            st.chem[0] - NOVELTY_DA * _DA_SUPPRESS_FRACTION * float(charge), 0.05, 1.45))
+            st.chem[0] - NOVELTY_DA * _DA_SUPPRESS_FRACTION * sting, 0.05, 1.45))
         cur = getattr(rt.loop, "_pending_felt_valence", None)
-        dip = -0.15 * float(charge)
+        dip = -0.15 * sting
         rt.loop._pending_felt_valence = dip if cur is None else float(cur) + dip
     except Exception:
         pass
@@ -879,15 +902,19 @@ def close_question(rt, qid: int, resolved: bool = True, resolution: float = 1.0)
     a, b = float(getattr(node, "alpha", 1.0)), float(getattr(node, "beta", 1.0))
     pre_var = (a * b) / (((a + b) ** 2) * (a + b + 1.0)) if (a + b) > 0 else 0.0
     charge = max(0.0, min(1.0, pre_var / (1.0 / 12.0)))
+    # …and the BELIEF this outcome is judged against: P(it closes), held BEFORE the outcome arrived.
+    # The variance above says how UNSETTLED the question was; only the mean says whether what happened
+    # was better or worse than the substrate thought — and an RPE without that is not an RPE at all.
+    expected = (a / (a + b)) if (a + b) > 0 else 0.5
     ex["status"] = "answered" if resolved else "dropped"
     try:
         from process.goals import LOOP_CLOSE_STRENGTH
         if resolved:
             node.alpha = a + LOOP_CLOSE_STRENGTH
-            _reward_curiosity(rt, charge, resolution)
+            _reward_curiosity(rt, charge, resolution, expected=expected)
         else:
             node.beta = b + LOOP_CLOSE_STRENGTH
-            _curiosity_unmet(rt, charge)
+            _curiosity_unmet(rt, charge, expected=expected)
         node.confidence = round(node.alpha / (node.alpha + node.beta), 3)
     except Exception:
         pass

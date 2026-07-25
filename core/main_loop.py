@@ -79,14 +79,18 @@ class MainLoop:
         self.ts: float = 0.0
         self.tick_count: int = 0
         self._last_seen_ts: float = -float("inf")
-        # RR injection timestamp — Runtime's cortical-tone gate reads this к
-        # honour HRV as third user-input modality (parity с typing/mic).
-        self._last_rr_inject_ts: float = -float("inf")
         # Felt-sense evidence buffers — Runtime drops event-driven evidence here
         # (valence on input appraisal, agency on action outcome); tick() consumes
         # + clears them updating the slow felt-sense. None ⇒ no evidence this tick.
         self._pending_felt_valence: float | None = None
         self._pending_felt_agency: float | None = None
+        # Discomfort — a TONIC negative-valence load. Grains (vestibular G, peripersonal pressure,
+        # nearness; jolt/looming to follow) write per-source contributions via `_feel`; tick() takes
+        # the MAX as the current load and biases aux[0] down by it (a felt force holds the tone DOWN
+        # while it acts; drift relaxes it back when it lifts — «держится пока сила, потом норма»).
+        # Each source fades here so a grain that goes quiet lifts off. `_discomfort` = the read scalar.
+        self._disc_sources: dict = {}
+        self._discomfort: float = 0.0
         # ACh-thaw — a surprising input's phasic-ACh injection (AROUSAL_ACH ·
         # surprise) lifts the felt-sense decay for one tick, so a real jolt
         # re-opens the feeling faster (mood timescale state-dependent: idle
@@ -153,13 +157,43 @@ class MainLoop:
         except Exception:
             baseline_chem = None  # fallback к static 0.5 if timewaves broken
 
+        # Discomfort → a TONIC bias on aux[0] (valence): a felt load holds the tone down WHILE it
+        # acts; drift_aux relaxes back to the felt baseline the moment it lifts. Oживляет the dormant
+        # bias_force channel — no new machinery, a missing driver. Written live each drive frame; here
+        # it decays so it fades when no force feeds it (a stopped drive doesn't leave the tone pinned).
+        srcs = getattr(self, "_disc_sources", None)
+        disc = max(srcs.values()) if srcs else 0.0             # loudest grain = how the body feels now
+        self._discomfort = float(disc)
+        # STARTLE — a sharp RISE in the load (any grain suddenly loud) fires phasic NE: orient to the
+        # sudden BEFORE any outcome (pressure/nearness lost this when they went tonic in chunk 2;
+        # looming keeps its own innate reflex). A clean locus burst, sized by the rise — NOT via
+        # _appraise, which would let the plasticity-gate stamp a harmless spike (breaking «a load that
+        # led to nothing doesn't scar»). A jump, not a drift: only a fast rise orients.
+        _prev_disc = getattr(self, "_prev_disc_level", 0.0)
+        _rise = disc - _prev_disc
+        self._prev_disc_level = disc
+        if _rise > 0.2:
+            try:
+                self.substrate.locus_coeruleus.trigger(
+                    self.state.chem, _rise, source="discomfort")
+            except Exception:
+                pass
+        bias_force = None
+        if disc > 1e-4:
+            from core.diffusion_dynamics import _N_CHEM
+            bias_force = np.zeros(self.state.n_units())
+            bias_force[_N_CHEM] = -disc                        # aux[0] = valence — load lowers the felt tone
         self.state = denoising_step(
             self.state, self.substrate.posteriors,
             gamma=self.gamma,
             dt=dt, sigma=self.sigma_amp, rng=rng,
+            bias_force=bias_force,
             baseline_chem=baseline_chem,
             baseline_aux=self.substrate.felt,  # aux relaxes toward the felt-sense
         )
+        if srcs:                                               # each grain fades unless a fresh frame refreshes it
+            for _k in list(srcs):
+                srcs[_k] *= 0.6
 
         # 4b. Layer 2 — idle energy recovery (depletion happens push-based
         # at LLMGateway.chat). Capped к 1.0 («fully rested»).
@@ -335,13 +369,7 @@ class MainLoop:
         return self.sigma_phase + excess * 2.0 * self.sigma_amp
 
     def _inject_hrv_phases(self) -> None:
-        """Path A — extract phases от recent RR readings → state.body[0,1].
-
-        Also marks `_last_rr_inject_ts = self.ts` when injection succeeds —
-        Runtime's cortical-tone gate uses this к recognise HRV as third
-        user-input modality (parity с typing/mic). Без mark, HRV users
-        wouldn't get cortical→body K closure that typing/mic users have.
-        """
+        """Path A — extract phases от recent RR readings → state.body[0,1]."""
         from adapters.hrv_phase import breath_phase_from_rr, hr_phase_from_rr
 
         rr_readings = self.sensor_stream.recent(kinds={"rr_event"})
@@ -363,7 +391,6 @@ class MainLoop:
             aux=self.state.aux.copy(),
             body=new_body,
         )
-        self._last_rr_inject_ts = self.ts
 
     def _inject_typing_phase(self, dt: float) -> None:
         """Path A — typing rate over rolling window → body[2] frequency.

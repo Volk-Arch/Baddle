@@ -53,8 +53,20 @@ def accumulate_cooc(rt, sentences) -> None:
         inc = rt._word_cooc_in = {}
     rt.__dict__.pop("_node_role_cache", None)      # co-occ changes → roles change → drop both caches
     rt.__dict__.pop("_ego_cache", None)
+    # …and the ADJACENCY model, which is a different thing entirely. `co[a][b]` above means «a occurred
+    # somewhere BEFORE b in this sentence» — at any distance — which is exactly what the topological role
+    # needs (a neighbourhood, not an order). It is NOT «b follows a», and reading a sentence forward
+    # needs precisely that: what comes NEXT. Building the stumble on the co-occurrence map let a word
+    # five places away count as a prediction; `nxt[a][b]` counts only true neighbours.
+    nxt = getattr(rt, "_word_next", None)
+    if nxt is None:
+        nxt = rt._word_next = {}
     for s in sentences:
         toks = _tokens(s)                          # order PRESERVED (list, not set) — direction needs it
+        for i in range(len(toks) - 1):             # immediate successors — the reading model
+            a, b = toks[i], toks[i + 1]
+            if a != b:
+                nxt.setdefault(a, {})[b] = nxt.setdefault(a, {}).get(b, 0.0) + 1.0
         seen = set()
         for i in range(len(toks)):
             for j in range(i + 1, len(toks)):
@@ -66,12 +78,81 @@ def accumulate_cooc(rt, sentences) -> None:
                 inc.setdefault(b, {})[a] = inc.setdefault(b, {}).get(a, 0.0) + 1.0
 
 
-def load_cooc(rt, co: dict) -> None:
+def reading_surprise(rt, text: str, window: int = 2) -> "dict | None":
+    """Read a sentence WORD BY WORD, predicting each next word — and stumble where prediction breaks.
+
+    Until now a message was judged whole: one surprise number for the entire turn, computed once it had
+    all arrived. But that is not how a sentence is met. It is READ, and the reader is running ahead of
+    it — so an odd word planted mid-sentence should JOLT, exactly there, even when the turn as a whole
+    is about a familiar subject. (Igor: «пусть читает и предсказывает по мере чтения того что написали
+    — чтобы удивлялся на вставленные в текст неожиданные слова.» Not while it is being TYPED — reading
+    what was written, which is a different thing and the right one.)
+
+    Reads the ADJACENCY model (`_word_next[a][b]` — how often b came IMMEDIATELY after a), grown from
+    every sentence the substrate ever ingested and persisted across lives. It used to read `_word_cooc`,
+    which counts «a occurred somewhere before b» at ANY distance — so a word five places away scored as
+    a prediction, and «предсказание следующего слова» was a claim the model could not support. The
+    co-occurrence map keeps its own (correct) job: the topological ROLE, which wants a neighbourhood,
+    not an order. The last two words are the context; a longer one is not a next-word model.
+
+    A word's surprise is RELATIVE to what was expected instead (`1 − got/best`): 0 when it is precisely
+    what the context led to, 1 when nothing led there at all. Words the substrate has never met are
+    skipped — an unknown word is NOVELTY, which already has its own channel; this measures a KNOWN word
+    turning up where it does not belong, which is the other thing entirely (and the interesting one).
+
+    Returns the worst stumble — {word, after, surprise, z} — or None (nothing read, or nothing known)."""
+    toks = _tokens(text)
+    nxt = getattr(rt, "_word_next", None) or {}
+    co = getattr(rt, "_word_cooc", None) or {}
+    if len(toks) < 2 or not nxt:
+        return None
+    worst = None
+    for i in range(1, len(toks)):
+        w = toks[i]
+        if w not in co and w not in (getattr(rt, "_word_cooc_in", None) or {}):
+            continue                                   # never met it — that is novelty, not violation
+        expect: dict = {}
+        for c in toks[max(0, i - window):i]:           # the word(s) just read — what follows THEM
+            for b, n in (nxt.get(c) or {}).items():
+                expect[b] = expect.get(b, 0.0) + float(n)
+        if not expect:
+            continue
+        best = max(expect.values())
+        if best <= 0:
+            continue
+        s = 1.0 - min(1.0, expect.get(w, 0.0) / best)  # 0 = exactly expected · 1 = nothing led here
+        if worst is None or s > worst["surprise"]:
+            worst = {"word": w, "after": toks[i - 1], "surprise": float(s)}
+    if worst is None:
+        return None
+    # Substrate-relative, as everywhere else: a stumble counts when it stands out from the substrate's
+    # OWN reading — most words are unsurprising, so an absolute bar would either shout constantly or
+    # never at all. Judge BEFORE absorbing this sample (judge-then-absorb, the form-gate order).
+    n = int(getattr(rt, "_read_pe_n", 0))
+    mean = float(getattr(rt, "_read_pe_mean", 0.0))
+    m2 = float(getattr(rt, "_read_pe_m2", 0.0))
+    z = 0.0
+    if n >= 8:
+        sd = max(1e-6, max(0.0, m2 - mean ** 2) ** 0.5)   # clamp: rounding can push the variance below 0
+        z = (worst["surprise"] - mean) / sd
+    rt._read_pe_n = n + 1
+    rt._read_pe_mean = mean + (worst["surprise"] - mean) / (n + 1)
+    rt._read_pe_m2 = m2 + (worst["surprise"] ** 2 - m2) / (n + 1)
+    worst["z"] = float(z)
+    return worst
+
+
+def load_cooc(rt, co: dict, nxt: "dict | None" = None) -> None:
     """Restore the directed co-occ store from a bundle and rebuild the in-edge mirror
     as its transpose. Only `_word_cooc` (out-edges, `co[a][b]` = a-before-b count) is
     persisted — `_word_cooc_in` is DERIVED, never written to disk, so there's one
     source of truth and the mirror can't drift from it (this is why the bundle holds
-    half the data). A reset / missing-key load passes `{}` → an empty store."""
+    half the data). A reset / missing-key load passes `{}` → an empty store.
+
+    `nxt` = the ADJACENCY model (`_word_next`), a separate store with a separate job: what word
+    actually FOLLOWS what. Reading forward needs it, and it must survive a restart like everything
+    else the substrate learns — otherwise the reader is illiterate every boot."""
+    rt._word_next = {a: dict(nbrs) for a, nbrs in (nxt or {}).items()}
     rt._word_cooc = {a: dict(nbrs) for a, nbrs in (co or {}).items()}
     inc: dict = {}
     for a, nbrs in rt._word_cooc.items():

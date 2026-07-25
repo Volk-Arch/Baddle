@@ -1,0 +1,408 @@
+"""Learned hearing — the substrate recognises WORDS top-down; vosk is a teacher that atrophies.
+
+⊙ WHY THE WORD IS HEARD ONLY ONCE IT IS KNOWN (Igor 2026-07-16). Hearing an unfamiliar language, you
+cannot make out a word until you KNOW it — then it snaps into focus. Perception is TOP-DOWN: knowing
+the word clarifies its sound, not the other way round. Two earlier attempts to build it bottom-up
+failed exactly here — a static average of the clip has no order («кот»=«ток», measured 1.000), and a
+codebook of phonemes-first (VQ / novelty-grown sub-attractors) either drifts or is the very
+«learn the letters first» the ear does NOT do. What works is the opposite:
+
+- A word is stored WHOLE, as its continuous cochlear TRAJECTORY (natural-length 10 ms frames). The
+  word lives in the FLOW, not in 7 averaged snapshots — measured on a real mouth, 85% vs 60%.
+- Recognition ALIGNS the heard flow to the KNOWN words (DTW — a slow saying and a quick one match
+  because the warp lets a held sound dwell). The nearest known word is «heard clearly»; a sound that
+  aligns with NOTHING known lands far from every word and is honestly «не разобрал» → the teacher.
+  This is «слышу, раз знаю»: measured 61% right / 2.6% wrong on a real mouth (the static prototype was
+  38% / 17%) — more right AND far more honest, because it defers what it cannot match to something known.
+- What follows what still primes it: the Hebbian succession (`_assoc`, no graph) pulls an ambiguous
+  sound toward the word context expects. Double top-down — knowing the word, and knowing the context.
+
+The teacher atrophies by construction: `hear()`/`listen()` align FIRST and call vosk only for what
+they cannot yet match to a known word. `maturity()` reports the falling teacher share — «вес к S1».
+"""
+from __future__ import annotations
+
+from typing import Any, Optional
+
+import numpy as np
+
+from adapters.phase_cochlear import CochlearPhaseAdapter
+
+
+def _unit(v) -> np.ndarray:
+    v = np.asarray(v, dtype=float)
+    n = float(np.linalg.norm(v))
+    return v / n if n > 1e-9 else v
+
+
+class LearnedHearing:
+    """Heard sound → word, by aligning the heard trajectory to the known ones. vosk teaches; it atrophies."""
+
+    _MIN_CONTRAST = 3      # below this many words the honest answer is «не знаю» (no distribution to speak against)
+    _Z_BAR = 2.0           # outlier-close / familiar-distance margin, the convention the substrate already uses
+    _MAX_EX = 5            # exemplar trajectories kept per word — a ring; recognition is nearest over them
+    _MATURE_EXPOSURES = 3  # a word isn't trusted on its own until heard this many times (a child, not one hearing)
+
+    def __init__(self, rt: Any, seed: int = 23):
+        self.rt = rt
+        self._adapter = CochlearPhaseAdapter()
+        self._last_word: Optional[str] = None
+        self._trajectories: dict = {}                # word → list[ (T,ch) trajectory exemplars ] — stored WHOLE
+        self._n: dict = {}                           # word → exposures (the maturity gate)
+        self._assoc: dict = {}                       # {prev: {cur: weight}} — Hebbian succession, graph-free
+        self._voice_sigs: dict = {}                  # speaker → [accumulated LTAS, n] — talker-norm; WHO is an
+        #                                              id supplied by voice_identity, not decided here (WHO ⊥ WHAT)
+        # «How close a word usually is to ITSELF» — the familiar-distance distribution (Welford over DTW),
+        # the bar that turns an unknown away instead of naming it. Ground truth from the teacher's label.
+        self._match_n = 0
+        self._match_mean = 0.0
+        self._match_m2 = 0.0
+        self.teacher_calls = 0
+        self.own_calls = 0
+
+    # ── the continuous trajectory, TALKER-NORMALISED, and the alignment that reads it ─
+    def _fine_seq(self, wav, speaker: Optional[Any] = None) -> np.ndarray:
+        """The word as its continuous cochlear TRAJECTORY — 10 ms log-envelope frames, lightly smoothed,
+        each unit-normed — TALKER-NORMALISED first so the flow carries the WORD, not the voice.
+
+        WHO (voice identity) and WHAT (the word) are SEPARATE (Igor): the recogniser must not be
+        voice-invariant itself, and it must not DECIDE who is speaking — that is voice_identity's organ.
+        So `speaker` is handed IN (the runtime knows it — it read the voice a breath before the words);
+        this keeps a per-speaker running LTAS and subtracts THAT person's accumulated colour. A speaker's
+        FIRST utterance has no signature yet, so it self-normalises (per-utterance floor); once their
+        colour firms (word means cancel over many words), subtracting it removes the mouth and keeps the
+        word (measured 87% held vs 81% for a per-utterance mean that strips a single voice's colour). A
+        different mouth firms under its OWN id, so a word survives across voices — cross-voice recognition
+        being voice_identity's job upstream, never this recogniser guessing «my person» by a threshold."""
+        F = self._adapter.encode_complex_frames(np.asarray(wav, dtype=float), hop_ms=10.0)
+        E = np.log1p(np.abs(np.asarray(F, dtype=complex)) * 1000.0)
+        if len(E) >= 3:                              # ~30 ms smoothing — a frame is noisy alone
+            E = np.array([E[max(0, i - 2):i + 1].mean(axis=0) for i in range(len(E))])
+        E = np.asarray([e for e in E if np.any(e)])
+        if E.shape[0] == 0:
+            return np.zeros((0, self._adapter.n_channels))
+        ltas = E.mean(axis=0)                         # this utterance's voice colour
+        key = "me" if speaker is None else str(speaker)
+        cur = self._voice_sigs.get(key)
+        if cur is None:
+            sig = ltas                               # cold: no signature yet → self-normalise this once
+            self._voice_sigs[key] = [ltas.copy(), 1.0]
+        else:
+            sig = cur[0]                             # subtract the FIRMED colour (read before the update)
+            g = 1.0 / (cur[1] + 1.0)                 # a running-mean lifetime signature (no decay)
+            self._voice_sigs[key] = [(1.0 - g) * cur[0] + g * ltas, cur[1] + 1.0]
+        seq = [_unit(e) for e in (E - sig) if np.any(e)]
+        return np.asarray(seq) if seq else np.zeros((0, self._adapter.n_channels))
+
+    @staticmethod
+    def _dtw(a: np.ndarray, b: np.ndarray) -> float:
+        """Dwelling-aligned distance between two trajectories: cost = 1 − cos per frame-pair, the best
+        warping path, normalised by its length. A slow saying and a quick one match because the warp
+        lets a held sound dwell — alignment is what carries the word (a fixed recurrence without it
+        scored no better than the static average)."""
+        n, m = len(a), len(b)
+        if n == 0 or m == 0:
+            return 9.9
+        cost = 1.0 - (a @ b.T)                        # (n, m) cosine distance
+        prev = np.full(m + 1, 1e9)
+        prev[0] = 0.0
+        for i in range(1, n + 1):
+            cur = np.full(m + 1, 1e9)
+            ci = cost[i - 1]
+            for j in range(1, m + 1):
+                cur[j] = ci[j - 1] + min(prev[j], cur[j - 1], prev[j - 1])
+            prev = cur
+        return float(prev[m]) / (n + m)
+
+    @staticmethod
+    def _conf(d: float) -> float:
+        return round(float(max(0.0, 1.0 - d)), 3)     # DTW distance → a [0,1]-ish confidence
+
+    # ── learning ─────────────────────────────────────────────────────────────────────
+    def learn(self, wav, word: str, speaker: Optional[Any] = None) -> None:
+        """Store THIS saying's whole trajectory under the word — the teacher's label grounds it. A ring
+        of the last few exemplars; repetition gives the word more ways it can be said. `speaker` (from
+        voice_identity) talker-normalises the stored trajectory to the right person, as recognition does."""
+        w = str(word or "").strip().lower()
+        if not w:
+            return
+        seq = self._fine_seq(wav, speaker)
+        if seq.shape[0] == 0:
+            return
+        # how close this saying lands to the word's OWN existing exemplars — the running «how close a
+        # word is to itself», the bar that later turns an unknown away. Ground truth is the teacher's
+        # label, so it cannot self-confirm.
+        if self._trajectories.get(w):
+            d = min(self._dtw(seq, e) for e in self._trajectories[w])
+            self._match_n += 1
+            self._match_mean += (d - self._match_mean) / self._match_n
+            self._match_m2 += (d - self._match_mean) ** 2
+        self._trajectories.setdefault(w, [])
+        self._trajectories[w].append(seq)
+        if len(self._trajectories[w]) > self._MAX_EX:
+            self._trajectories[w].pop(0)
+        self._n[w] = self._n.get(w, 0) + 1
+
+    def knows(self, word: str) -> bool:
+        return str(word or "").strip().lower() in self._trajectories
+
+    @property
+    def vocabulary(self) -> list:
+        return sorted(self._trajectories)
+
+    # ── recognition, top-down ─────────────────────────────────────────────────────────
+    def _match_word(self, seq, expect: Optional[str] = None, mu: float = 0.0) -> tuple:
+        """Align the heard trajectory to each KNOWN word (nearest over its exemplars) and keep the
+        closest ONLY if it is an OUTLIER-CLOSE among the words AND as close as a word usually is to
+        itself — else «не разобрал» (defer, → the teacher). This is «слышу, раз знаю»: a sound that
+        aligns with nothing known lands far from every word and is honestly left unheard.
+
+        The prior tips WHICH word by pulling the EXPECTED word's distance in, by up to the honesty
+        margin (Z·σ) — a confident context can rescue an ambiguous sound. It never conjures a word the
+        ear did not hear: the familiar-distance guard reads the RAW distance, so context moves which,
+        the ear says whether. Returns (word|None, confidence)."""
+        words = list(self._trajectories)
+        if len(words) < self._MIN_CONTRAST or seq.shape[0] == 0:
+            return (None, 0.0)
+        dist = np.array([min(self._dtw(seq, e) for e in self._trajectories[w]) for w in words])
+        decide = dist
+        if expect in self._trajectories and mu > 0.0:
+            decide = dist.copy()
+            decide[words.index(expect)] -= self._Z_BAR * float(mu) * float(dist.std())
+        best = int(np.argmin(decide))
+        rest = np.delete(decide, best)
+        sd = float(rest.std())
+        z = (float(rest.mean()) - float(decide[best])) / sd if sd > 1e-9 else 0.0
+        if z < self._Z_BAR:                           # not clearly closer to one word than the rest
+            return (None, self._conf(dist[best]))
+        if self._match_n >= 4:                         # farther than a word ever is from itself → unknown
+            sd_m = (self._match_m2 / self._match_n) ** 0.5
+            if float(dist[best]) > self._match_mean + self._Z_BAR * sd_m:
+                return (None, self._conf(dist[best]))
+        return (words[best], self._conf(dist[best]))
+
+    # ── the prior, WITHOUT a graph ────────────────────────────────────────────────────
+    # «What follows what» was a followed_by edge in belief_core; the ear doesn't need one. The context
+    # is the last word; the succession is a Hebbian weight over the words themselves. Measured on real
+    # connected speech (record4) this graph-free prior matched the edge graph AND predicted cleaner.
+    def _associate(self, prev: str, cur: str) -> None:
+        """cur followed prev → strengthen their succession (Hebbian, no edge planted)."""
+        p, c = str(prev or "").strip(), str(cur or "").strip()
+        if not p or not c or p == c:
+            return
+        self._assoc.setdefault(p, {})
+        self._assoc[p][c] = self._assoc[p].get(c, 0.0) + 1.0
+
+    def _predict_next(self, word: str) -> tuple:
+        """What usually follows `word` — its most frequent successor, weighted by how consistently it
+        followed (count / total). (word|None, conf). No graph, no feature blend: a Hebbian count."""
+        succ = self._assoc.get(str(word or "").strip())
+        if not succ:
+            return (None, 0.0)
+        total = sum(succ.values()) or 1.0
+        best = max(succ, key=succ.get)
+        return (best, float(succ[best]) / total)
+
+    def recognise(self, wav, speaker: Optional[Any] = None) -> tuple:
+        """Name the heard sound by aligning it to the KNOWN words, PRIMED by what usually follows the
+        last word. Bottom-up aligns first; the expectation only tips a read that had no clear winner —
+        a crisp word overrides what was expected, an ambiguous one is rescued by it. (word|None, score).
+        `speaker` (from voice_identity) is whose voice this is, so it is talker-normalised to them."""
+        seq = self._fine_seq(wav, speaker)
+        if seq.shape[0] == 0:
+            return (None, 0.0)
+        word, score = self._match_word(seq)                   # bottom-up first
+        if word is None and self._last_word:                  # ambiguous → what usually follows?
+            expect, conf = self._predict_next(self._last_word)
+            if expect:
+                word, score = self._match_word(seq, expect=expect, mu=max(0.0, float(conf)))
+        return (word, float(score))
+
+    def hear(self, wav, teacher=None, speaker: Optional[Any] = None) -> dict:
+        """ONE word, spoken alone — the dictation path, and NOT a duplicate of `listen`.
+
+        The two are different modes of hearing speech: a word offered on its own is taken WHOLE (this),
+        while running speech must first be cut at its silences (`listen`). Collapsing this into a shim
+        over `listen` was a real regression once — the segmenter trims a lone word's edges so it no
+        longer matches what was learned. Learning and hearing must see the same thing.
+
+        Not called in production (`listen` owns the microphone) — it is how the substrate is TAUGHT a
+        word directly, and how the learning probes speak to it. `speaker` (from voice_identity) is
+        whose voice this is; without one, a single default speaker («me»)."""
+        word, score = self.recognise(wav, speaker)
+        if word is not None and self._n.get(word, 0) < self._MATURE_EXPOSURES:
+            word = None                       # heard it, but not yet often enough to trust myself
+        source = "self"
+        if word is None:
+            if teacher is None:
+                from process import listen_words
+                teacher = (lambda w: listen_words.transcribe(w)) if listen_words.available() else None
+            heard = (teacher(wav) or "").strip().lower() if teacher else ""
+            heard = heard.split()[0] if heard else ""        # one utterance → its first word
+            if not heard:
+                return {"word": None, "source": "none", "score": 0.0}
+            self.learn(wav, heard, speaker)
+            self.teacher_calls += 1
+            word, source, score = heard, "teacher", 0.0
+        else:
+            self.own_calls += 1
+        if self._last_word and word and self._last_word != word:
+            self._associate(self._last_word, word)              # what follows what — the prior grows
+        self._last_word = word
+        return {"word": word, "source": source, "score": round(float(score), 3)}
+
+    # ── listening to a real utterance (a PHRASE, not a single word) ──────────────────
+    # A spoken turn is a stream; the substrate hears WORDS. Splitting the stream is the ear's half of
+    # the problem reading has with proportional text — and it is honest to say where it ends: words
+    # spoken with no gap between them stay one segment, and the teacher keeps carrying those.
+    _SIL_MS = 60           # a gap shorter than this is inside a word, not between two
+    _MIN_WORD_MS = 90      # anything briefer is a click, not a word
+
+    def _segments(self, wav, sr: int) -> list:
+        """Cut an utterance at its silences. The bar is the sound's OWN quiet — a fraction of how
+        loud it gets WHEN sounding — not a fixed dB floor, so a whisper and a shout segment alike."""
+        x = np.asarray(wav, dtype=float).reshape(-1)
+        win = max(1, int(sr * 0.01))                            # 10 ms frames
+        n = x.size // win
+        if n < 3:
+            return [x] if x.size else []
+        e = np.array([float(np.sqrt((x[i * win:(i + 1) * win] ** 2).mean() + 1e-12))
+                      for i in range(n)])
+        # Silence is quiet relative to the SPEECH, not to the whole clip. A fraction of the MEDIAN frame
+        # inverts when the utterance is mostly pause (isolated words with gaps): the median sits DOWN in
+        # the silence, the bar falls below the room floor, and the turn never splits (measured: 65 s of
+        # clear words collapsed to ONE segment). Anchor to the sound's own LOUD level instead.
+        med = float(np.median(e[e > 0])) if np.any(e > 0) else 0.0
+        loud_level = float(np.median(e[e > med])) if np.any(e > med) else med
+        bar = 0.15 * loud_level
+        loud = e > bar
+        segs, run = [], None
+        gap = 0
+        min_gap = max(1, int(self._SIL_MS / 10))
+        for i, is_loud in enumerate(loud):
+            if is_loud:
+                if run is None:
+                    run = i
+                gap = 0
+            elif run is not None:
+                gap += 1
+                if gap >= min_gap:
+                    if (i - gap - run) * 10 >= self._MIN_WORD_MS:
+                        segs.append(x[run * win:(i - gap) * win])
+                    run, gap = None, 0
+        if run is not None and (n - run) * 10 >= self._MIN_WORD_MS:
+            segs.append(x[run * win:])
+        return segs or ([x] if x.size else [])
+
+    def listen(self, wav, sr: int = 22050, teacher=None, speaker: Optional[Any] = None) -> dict:
+        """A whole spoken turn → text, hearing as much of it as it can ITSELF.
+
+        Each segment is aligned to the known words first. If the substrate recognises them all, the
+        teacher is never called — that is the entire point, and what makes the atrophy curve real.
+        Otherwise the teacher transcribes the turn, and its words are bound to the segments — but ONLY
+        when the counts line up. A mismatch means the split disagrees with the teacher (running speech,
+        an elided gap), and binding sound to the wrong label would poison the vocabulary for good; so
+        nothing is learned from that turn, and it is simply carried.
+
+        `speaker` (from voice_identity, read a breath before these words) talker-normalises the whole
+        turn to that person — WHO is decided upstream, this only hears WHAT.
+
+        Returns {text, source: 'self'|'teacher'|'mixed'|'none', words, maturity}."""
+        segs = self._segments(wav, sr)
+        if not segs:
+            return {"text": "", "source": "none", "words": [], "maturity": self.maturity()}
+
+        heard = [self.recognise(s, speaker) for s in segs]
+        for i, (w, _s) in enumerate(heard):                    # green words aren't trusted alone
+            if w is not None and self._n.get(w, 0) < self._MATURE_EXPOSURES:
+                heard[i] = (None, 0.0)
+        words = [w for w, _ in heard]
+
+        if all(w is not None for w in words):                  # heard the whole turn by myself
+            self.own_calls += len(words)
+            self._plant_sequence(words)
+            return {"text": " ".join(words), "source": "self", "words": words,
+                    "maturity": self.maturity()}
+
+        # A gapless turn (the split under-segments running speech) honestly goes to the teacher — an ear
+        # that confabulates is worse than an ear that defers, and nothing is learned from a turn whose
+        # word count disagrees with the split.
+        if teacher is None:
+            from process import listen_words
+            teacher = ((lambda w: listen_words.transcribe(w, sr))
+                       if listen_words.available() else None)
+        told = (teacher(np.asarray(wav, dtype=float)) or "").strip().lower() if teacher else ""
+        if not told:
+            return {"text": "", "source": "none", "words": [],
+                    "maturity": self.maturity()}
+        self.teacher_calls += 1
+        t_words = told.split()
+        if len(t_words) == len(segs):                          # the split agrees → safe to bind
+            for seg, w in zip(segs, t_words):
+                self.learn(seg, w, speaker)
+            self._plant_sequence(t_words)
+        self.own_calls += sum(1 for w in words if w is not None)
+        source = "mixed" if any(w is not None for w in words) else "teacher"
+        return {"text": told, "source": source, "words": t_words,
+                "maturity": self.maturity()}
+
+    def _plant_sequence(self, words: list) -> None:
+        """What follows what — the sequence prior grows out of ordinary listening (Hebbian, no graph)."""
+        prev = self._last_word
+        for w in words:
+            if prev and w and prev != w:
+                self._associate(prev, w)
+            prev = w
+        self._last_word = prev
+
+    # ── persistence — hearing must not start from zero every boot ─────────────────────
+    def to_dict(self) -> dict:
+        """The learned ear, so it survives a restart. Without it the atrophy curve resets every boot
+        and vosk could never actually fall silent. Stored: the word TRAJECTORIES themselves, their
+        exposures, the succession (`_assoc`), the per-speaker voice signatures (`_voice_sigs` — the
+        talker-norm that firms with a person), and the sense of how close a word is to itself (`_match_*`
+        — the guard that keeps it from confabulating). The recent-sound history is NOT stored."""
+        return {
+            "trajectories": {w: [[[round(float(v), 4) for v in f] for f in ex] for ex in exs]
+                             for w, exs in self._trajectories.items()},
+            "n": {w: int(c) for w, c in self._n.items()},
+            "assoc": {p: dict(c) for p, c in self._assoc.items()},
+            "voice_sigs": {k: [[round(float(v), 5) for v in sig], float(n)]
+                           for k, (sig, n) in self._voice_sigs.items()},
+            "match": {"n": int(self._match_n), "mean": float(self._match_mean),
+                      "m2": float(self._match_m2)},
+            "teacher_calls": int(self.teacher_calls),
+            "own_calls": int(self.own_calls),
+        }
+
+    def load_dict(self, d: dict) -> None:
+        """Wake up remembering. Not wrapped in a silent except, on purpose: a swallowed error here is
+        indistinguishable from «it never learned anything», and losing a life quietly is the one
+        failure mode that must be loud."""
+        if not d:
+            return
+        self._trajectories = {w: [np.asarray(ex, dtype=float) for ex in exs]
+                              for w, exs in (d.get("trajectories") or {}).items()}
+        self._n = {w: int(c) for w, c in (d.get("n") or {}).items()}
+        self._assoc = {p: dict(c) for p, c in (d.get("assoc") or {}).items()}
+        self._voice_sigs = {k: [np.asarray(sig, dtype=float), float(n)]
+                            for k, (sig, n) in (d.get("voice_sigs") or {}).items()}
+        m = d.get("match") or {}
+        self._match_n = int(m.get("n", 0))
+        self._match_mean = float(m.get("mean", 0.0))
+        self._match_m2 = float(m.get("m2", 0.0))
+        self.teacher_calls = int(d.get("teacher_calls", 0))
+        self.own_calls = int(d.get("own_calls", 0))
+
+    # ── the «weight shifts to S1» curve, for hearing ─────────────────────────────────
+    def maturity(self) -> dict:
+        """The falling share of teacher calls — the falsifiable sign that hearing is being learned
+        («доля обращений к STT на ЗНАКОМОЙ речи ПАДАЕТ»). Without it, it is far too easy to believe
+        the substrate hears when the teacher is quietly doing the work."""
+        total = self.teacher_calls + self.own_calls
+        return {
+            "vocabulary": len(self._trajectories),
+            "teacher_calls": self.teacher_calls,
+            "own_calls": self.own_calls,
+            "teacher_share": round(self.teacher_calls / total, 3) if total else 1.0,
+        }

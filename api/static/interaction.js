@@ -431,6 +431,303 @@ function renderReading(rd) {
   });
 })();
 
+// НАПИШИ СЛОВО — write with the mouse, the substrate reads the WORD WHOLE (its own address, not its
+// letters) and sounds it in its own voice. When the wave does not settle it says so and ASKS — the
+// same «рождение вопроса» the object organ does, on the reading floor; the answer teaches the word.
+(() => {
+  const cv = document.getElementById('wordread-canvas');
+  if (!cv) return;
+  const ctx = cv.getContext('2d');
+  const said = document.getElementById('wordread-said');
+  const status = document.getElementById('wordread-status');
+  const teachIn = document.getElementById('wordread-teach');
+  let lastImage = null;                    // what was last shown (drawing or file) — teaching re-uses it
+
+  const clear = () => {
+    ctx.fillStyle = '#f4f4f0'; ctx.fillRect(0, 0, cv.width, cv.height);
+    ctx.lineWidth = 7; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#141414';
+  };
+  clear();
+  let drawing = false;
+  const pos = (e) => {
+    const r = cv.getBoundingClientRect();
+    return [(e.clientX - r.left) * cv.width / r.width, (e.clientY - r.top) * cv.height / r.height];
+  };
+  cv.addEventListener('pointerdown', (e) => {
+    drawing = true; cv.setPointerCapture(e.pointerId);
+    const [x, y] = pos(e); ctx.beginPath(); ctx.moveTo(x, y);
+  });
+  cv.addEventListener('pointermove', (e) => {
+    if (!drawing) return;
+    const [x, y] = pos(e); ctx.lineTo(x, y); ctx.stroke();
+  });
+  cv.addEventListener('pointerup', () => { drawing = false; });
+  cv.addEventListener('pointerleave', () => { drawing = false; });
+  const clr = document.getElementById('wordread-clear');
+  if (clr) clr.addEventListener('click', () => { clear(); if (said) said.textContent = ''; lastImage = null; });
+
+  const sound = async (text) => {                       // sight → the substrate's own formant voice
+    try {
+      const r = await fetch('/api/vision/read_aloud', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text })
+      });
+      if (!r.ok) return;
+      const url = URL.createObjectURL(await r.blob());
+      const a = new Audio(url); a.onended = () => URL.revokeObjectURL(url); a.play().catch(() => {});
+    } catch (e) { /* offline */ }
+  };
+
+  const show = async (image_b64) => {
+    lastImage = image_b64;
+    if (status) status.textContent = 'смотрю…';
+    try {
+      const r = await (await fetch('/api/vision/read_word', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image_b64 })
+      })).json();
+      if (!r.ok) { if (status) status.textContent = '⚠ ' + (r.error || 'не вышло'); return; }
+      if (said) said.textContent = r.reply || '';
+      if (status) status.textContent = (r.n_words ? r.n_words + ' слов' : '')
+        + (r.n_unknown ? ' · не узнал ' + r.n_unknown : '')
+        + (r.sentences && r.sentences.length ? ' · предложений ' + r.sentences.length : '');
+      if (r.known && r.text) { sound(r.text); if (teachIn) teachIn.value = ''; }
+      else if (r.asking && teachIn) teachIn.focus();     // it asked — the answer goes right here
+    } catch (e) { if (status) status.textContent = '⚠ офлайн'; }
+  };
+
+  const btn = document.getElementById('wordread-btn');
+  if (btn) btn.addEventListener('click', () => show(cv.toDataURL('image/png')));
+
+  const fbtn = document.getElementById('wordread-file-btn');
+  const finp = document.getElementById('wordread-file');
+  if (fbtn && finp) {
+    fbtn.addEventListener('click', () => finp.click());
+    finp.addEventListener('change', () => {
+      const f = finp.files && finp.files[0];
+      if (!f) return;
+      const rd = new FileReader();
+      rd.onload = () => {                                // draw it onto the canvas too, so it is visible
+        const im = new Image();
+        im.onload = () => {
+          clear();
+          const s = Math.min(cv.width / im.width, cv.height / im.height);
+          ctx.drawImage(im, (cv.width - im.width * s) / 2, (cv.height - im.height * s) / 2,
+                        im.width * s, im.height * s);
+          show(cv.toDataURL('image/png'));
+        };
+        im.src = String(rd.result);
+      };
+      rd.readAsDataURL(f);
+      finp.value = '';
+    });
+  }
+
+  const teach = async () => {
+    const name = (teachIn && teachIn.value || '').trim();
+    if (!name) return;
+    if (status) status.textContent = 'запоминаю…';
+    try {
+      const body = lastImage ? { name, image_b64: lastImage } : { name };
+      const r = await (await fetch('/api/vision/teach_word', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+      })).json();
+      if (said) said.textContent = r.ok ? (r.reply || '') : ('⚠ ' + (r.error || 'не вышло'));
+      if (status) status.textContent = r.ok && r.reads_back ? ('читает назад: ' + r.reads_back) : '';
+      if (r.ok) { if (teachIn) teachIn.value = ''; if (r.reads_back) sound(r.reads_back); }
+    } catch (e) { if (status) status.textContent = '⚠ офлайн'; }
+  };
+  // 💭 ПОДУМАТЬ — what was read goes in through the same door a book does, so it stops being a
+  // string and becomes something lived. Only what it actually recognised: «?» is not a thought.
+  const think = document.getElementById('wordread-think-btn');
+  if (think) think.addEventListener('click', async () => {
+    if (status) status.textContent = 'обдумываю…';
+    try {
+      const r = await (await fetch('/api/vision/think_read', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}'
+      })).json();
+      if (said) said.textContent = r.ok ? (r.reply || '') : ('⚠ ' + (r.error || 'не вышло'));
+      if (status) status.textContent = '';
+    } catch (e) { if (status) status.textContent = '⚠ офлайн'; }
+  });
+  // 👆 ВЕСТИ ПАЛЬЦЕМ — the teacher points at each word in order and names it. The path itself teaches
+  // WHICH WAY the text runs, which is why the clicks must be in reading order and not sorted here.
+  let pointing = false, pts = [];
+  const pbtn = document.getElementById('wordread-point-btn');
+  if (pbtn) pbtn.addEventListener('click', async () => {
+    if (!pointing) {
+      pointing = true; pts = [];
+      pbtn.textContent = '👆 веду… (клик по слову)';
+      if (said) said.textContent = 'Показывай: кликай по словам ПО ПОРЯДКУ и называй каждое.';
+      return;
+    }
+    pointing = false; pbtn.textContent = '👆 вести пальцем';
+    if (!pts.length || !lastImage) { if (said) said.textContent = 'Ничего не показал.'; return; }
+    if (status) status.textContent = 'учусь у тебя…';
+    try {
+      const r = await (await fetch('/api/vision/teach_pointing', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ image_b64: lastImage, points: pts })
+      })).json();
+      if (said) said.textContent = r.ok ? (r.reply || '') : ('⚠ ' + (r.error || 'не вышло'));
+      if (status && r.ok) status.textContent = 'направление ' + (r.direction || []).map(v => v.toFixed(2)).join(', ');
+    } catch (e) { if (status) status.textContent = '⚠ офлайн'; }
+    pts = [];
+  });
+  cv.addEventListener('click', (e) => {                 // a touch on a word, while leading
+    if (!pointing) return;
+    const r = cv.getBoundingClientRect();
+    const x = (e.clientX - r.left) * cv.width / r.width;
+    const y = (e.clientY - r.top) * cv.height / r.height;
+    const name = (prompt('Что здесь написано?') || '').trim();
+    if (!name) return;
+    pts.push({ x, y, name });
+    if (status) status.textContent = 'показано слов: ' + pts.length + ' (нажми «веду…», когда закончишь)';
+  });
+
+  const tbtn = document.getElementById('wordread-teach-btn');
+  if (tbtn) tbtn.addEventListener('click', teach);
+  if (teachIn) teachIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') teach(); });
+})();
+
+// РИСОВАНИЕ — the hand reproduces a held wave as a pen trajectory (the motor twin of reading aloud).
+// POST /api/vision/draw returns the trajectory (page coords, pen-up breaks) + what the eye reads its own
+// ink back as; here we WATCH the pen lay it stroke by stroke, then show the sight→hand→sight closure.
+(() => {
+  const btn = document.getElementById('draw-btn');
+  const seen = document.getElementById('draw-seen-btn');
+  const inp = document.getElementById('draw-letter');
+  const cv = document.getElementById('draw-canvas');
+  if (!btn || !cv) return;
+  const status = document.getElementById('draw-status');
+  const lineEl = document.getElementById('draw-line');
+  let anim = null;
+
+  function animate(traj, fhw, done, colors, lineW) {
+    if (anim) { cancelAnimationFrame(anim); anim = null; }
+    const ctx = cv.getContext('2d');
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    if (!traj || !traj.length) { if (done) done(); return; }
+    const fw = (fhw && fhw[1]) || 256, fh = (fhw && fhw[0]) || 144;
+    const sx = cv.width / fw, sy = cv.height / fh;
+    // paint mode sends a frame-space band width (line_w) so the shading rows fill; else a thin pen line
+    ctx.lineWidth = lineW ? Math.max(2.4, lineW * sx * 1.5) : 2.4;
+    ctx.lineCap = lineW ? 'butt' : 'round'; ctx.lineJoin = 'round';
+    const defColor = '#e6e9f2';
+    let i = 0;
+    const speed = Math.max(1, Math.round(traj.length / 150));   // ~2.5s to draw, whatever the point count
+    function step() {
+      for (let k = 0; k < speed && i < traj.length; k++, i++) {
+        const p = traj[i];
+        if (p[2] && i > 0 && traj[i - 1][2]) {                  // pen-down segment (skip across a lift)
+          ctx.strokeStyle = (colors && colors[i]) ? ('rgb(' + colors[i][0] + ',' + colors[i][1] + ',' + colors[i][2] + ')') : defColor;
+          ctx.beginPath(); ctx.moveTo(traj[i - 1][0] * sx, traj[i - 1][1] * sy); ctx.lineTo(p[0] * sx, p[1] * sy); ctx.stroke();
+        }
+      }
+      if (i < traj.length) { anim = requestAnimationFrame(step); }
+      else { anim = null; if (done) done(); }
+    }
+    step();
+  }
+
+  function runDraw(body) {
+    if (status) status.textContent = 'рисую…';
+    if (lineEl) lineEl.textContent = '';
+    fetch('/api/vision/draw', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then(r => r.json()).then(d => {
+        if (!d.ok) { if (status) status.textContent = '⚠ ' + (d.error || 'не вышло'); return; }
+        if (status) status.textContent = d.strokes + ' штрих.' + (d.from_memory ? ' · из памяти' : (d.is_image ? (d.paint ? ' · рисую красками' : (d.colors ? ' · перерисовка в цвете' : ' · перерисовка')) : (d.saw ? (' · держит «' + d.saw + '»') : '')));
+        animate(d.traj, d.frame_hw, () => {
+          if (!lineEl) return;
+          if (d.is_image) { lineEl.textContent = d.paint ? 'рука закрасила поля цвета — солнце, гора, земля, а фон оставила бумагой' : (d.colors ? 'перерисовал по контурам, в цвете — тон каждого штриха взят там, где вёл' : 'перерисовал по контурам — перо ведёт по краям, буквы ни при чём'); return; }
+          const src = d.from_memory ? ('из памяти «' + (d.saw || '') + '» → ') : (d.saw ? ('увидел «' + d.saw + '» → ') : '');
+          lineEl.textContent = src + 'глаз читает свою руку как «' + (d.read_back || '□') + '»';
+        }, d.colors, d.line_w);
+      }).catch(() => { if (status) status.textContent = '⚠ офлайн'; });
+  }
+
+  btn.addEventListener('click', () => {
+    const t = (inp && inp.value.trim()) || '';
+    if (!t) { if (status) status.textContent = 'впиши букву или слово'; if (inp) inp.focus(); return; }
+    runDraw({ text: t });
+  });
+  if (seen) seen.addEventListener('click', () => runDraw({}));
+  // pick any image file → downscale to the substrate's coarse view → redraw it in colour
+  const fileBtn = document.getElementById('draw-file-btn');
+  const fileInp = document.getElementById('draw-file-input');
+  if (fileBtn && fileInp) {
+    fileBtn.addEventListener('click', () => fileInp.click());
+    fileInp.addEventListener('change', () => {
+      const f = fileInp.files && fileInp.files[0];
+      if (!f) return;
+      if (status) status.textContent = 'смотрю картинку…';
+      const img = new Image();
+      img.onload = () => {
+        const max = 480, s = Math.min(1, max / Math.max(img.width, img.height));
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(img.width * s)); c.height = Math.max(1, Math.round(img.height * s));
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        runDraw({ image_b64: c.toDataURL('image/jpeg', 0.9) });
+        fileInp.value = '';
+      };
+      img.onerror = () => { if (status) status.textContent = '⚠ не смог прочитать файл'; };
+      img.src = URL.createObjectURL(f);
+    });
+  }
+  // teach a NAMED shape/object from a file — the substrate learns how it looks (draw-from-memory + naming)
+  const teachName = document.getElementById('draw-teach-name');
+  const teachBtn = document.getElementById('draw-teach-btn');
+  const teachFile = document.getElementById('draw-teach-file');
+  if (teachBtn && teachFile) {
+    teachBtn.addEventListener('click', () => {
+      const nm = (teachName && teachName.value.trim()) || '';
+      if (!nm) { if (status) status.textContent = 'впиши имя фигуры, потом покажи картинку'; if (teachName) teachName.focus(); return; }
+      teachFile.click();
+    });
+    teachFile.addEventListener('change', () => {
+      const f = teachFile.files && teachFile.files[0];
+      const nm = (teachName && teachName.value.trim()) || '';
+      if (!f || !nm) return;
+      const img = new Image();
+      img.onload = () => {
+        const max = 300, s = Math.min(1, max / Math.max(img.width, img.height));
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(img.width * s)); c.height = Math.max(1, Math.round(img.height * s));
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        fetch('/api/vision/teach_form', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: nm, image_b64: c.toDataURL('image/jpeg', 0.9) }) })
+          .then(r => r.json()).then(d => { if (status) status.textContent = d.ok ? ('запомнил, как выглядит «' + nm + '» — теперь скажи «нарисуй ' + nm + '»') : ('⚠ ' + (d.error || 'не вышло')); })
+          .catch(() => { if (status) status.textContent = '⚠ офлайн'; });
+        teachFile.value = '';
+      };
+      img.src = URL.createObjectURL(f);
+    });
+  }
+  const alpha = document.getElementById('draw-alphabet-btn');
+  if (alpha) alpha.addEventListener('click', async () => {
+    if (status) status.textContent = 'учу алфавит с карточек (~45с)…';
+    alpha.disabled = true;
+    try {
+      const r = await (await fetch('/api/vision/learn_alphabet', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).json();
+      if (status) status.textContent = r.ok ? ('выучил ' + r.learned + ' форм — теперь можно писать из памяти')
+                                            : ('⚠ ' + (r.error || 'нет колоды'));
+    } catch (e) { if (status) status.textContent = '⚠ не вышло'; }
+    alpha.disabled = false;
+  });
+  if (inp) inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') btn.click(); });
+
+  // Render a drawing the substrate produced on its OWN (a chat command «напиши X», or the autonomous
+  // «хочу записать, что на уме» self-goal) — the same hand, arriving via an SSE 'drawing' event instead
+  // of the button. On a chat trigger we bring the drawing panel forward (the user asked to see it); an
+  // autonomous doodle renders quietly where it can be found.
+  window.renderIncomingDrawing = function (d) {
+    if (!d || !d.traj) return;
+    if (d.trigger === 'chat') { try { if (window.selectTab) selectTab('drive'); } catch (e) {} try { if (window.selectAct) selectAct('draw'); } catch (e) {} }
+    const label = d.label ? ('«' + d.label + '»') : '';
+    if (status) status.textContent = (d.act === 'write' ? '✍ пишу ' : '✎ рисую ') + label + (d.from_memory ? ' · из памяти' : '');
+    animate(d.traj, d.frame_hw, () => {
+      if (lineEl) lineEl.textContent = (d.act === 'write' ? 'рука написала ' : 'рука нарисовала ') + label + (d.read_back ? (' → читает назад «' + d.read_back + '»') : '');
+    }, d.colors);
+  };
+})();
+
 function drawPreview() {
   const prev = document.getElementById('cam-preview');
   const video = camState.video;
@@ -1199,6 +1496,46 @@ const eventBus = {
   },
 };
 eventBus.connect();
+// the substrate's hand, arriving on its own — a chat «напиши X» or an autonomous «хочу записать» self-goal
+eventBus.on('drawing', (e) => { if (window.renderIncomingDrawing) window.renderIncomingDrawing(e); });
+
+// ⚡ prediction errors — WHERE the substrate was surprised (речь / зрение / моторика), how big, by what.
+// The oddball P300-analog, live: a rare/unexpected input spikes; a predicted stream stays quiet.
+const _peIcon = { 'речь': '💬', 'зрение': '👁', 'моторика': '🏎', 'причинность': '🔗' };
+const _peColor = { 'речь': '#7db3ff', 'зрение': '#8ad6a0', 'моторика': '#e6a15c', 'причинность': '#c79be6' };
+function _peRow(e, count) {
+  const mag = Math.max(0, Math.min(1, +e.magnitude || 0));
+  const col = _peColor[e.source] || '#9aa';
+  const barW = Math.round(6 + mag * 90);
+  return '<span style="width:18px;text-align:center;">' + (_peIcon[e.source] || '⚡') + '</span>'
+    + '<span style="width:74px;color:' + col + ';font-size:11px;">' + escapeHtml(e.source || '?') + '</span>'
+    + '<span style="flex:0 0 100px;height:8px;background:#17181c;border-radius:4px;overflow:hidden;">'
+    + '<span style="display:block;height:100%;width:' + barW + 'px;background:' + col + ';"></span></span>'
+    + '<span style="width:40px;color:#9aa;font-size:11px;">' + mag.toFixed(2) + '</span>'
+    + '<span style="flex:1;color:#cfd2da;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">'
+    + escapeHtml(e.trigger || '') + (e.verdict ? ' <span style="color:#e0863a;">· ' + escapeHtml(e.verdict) + '</span>' : '')
+    + (count > 1 ? ' <span style="color:#6b6f7a;">×' + count + '</span>' : '') + '</span>';
+}
+eventBus.on('prediction_error', (e) => {
+  const ul = document.getElementById('pred-error-stream');
+  if (!ul) return;
+  const empty = document.getElementById('pred-error-empty');
+  if (empty) empty.style.display = 'none';
+  const key = (e.source || '') + '|' + (e.trigger || '');
+  const top = ul.firstChild;
+  if (top && top._peKey === key) {                       // collapse a repeated jolt (a crashing ride, …) into one row
+    top._peCount = (top._peCount || 1) + 1;
+    top._peMax = Math.max(top._peMax || 0, +e.magnitude || 0);
+    top.innerHTML = _peRow({ ...e, magnitude: top._peMax }, top._peCount);
+    return;
+  }
+  const li = document.createElement('li');
+  li.style.cssText = 'display:flex;align-items:center;gap:8px;padding:3px 0;border-bottom:1px solid #1c1d22;';
+  li._peKey = key; li._peCount = 1; li._peMax = +e.magnitude || 0;
+  li.innerHTML = _peRow(e, 1);
+  ul.insertBefore(li, ul.firstChild);
+  while (ul.children.length > 30) ul.removeChild(ul.lastChild);
+});
 
 const memoryClearBtn = document.getElementById('memory-clear');
 if (memoryClearBtn) {

@@ -1,9 +1,9 @@
 """CARLA world HOST — the SAME shared-ring contract as process/drive_host, the world is CARLA's
-UE4 engine. The decoupling bought exactly this: the world is a process behind a seqlock ring; the
+UE5 engine. The decoupling bought exactly this: the world is a process behind a seqlock ring; the
 substrate samples frames and writes motor and cannot tell the numpy sandbox from a AAA simulator.
 
-Runs on its OWN interpreter (.venv-carla, Python 3.12 — the carla wheel's ABI), spawned by FreeRun:
-    <.venv-carla python> -m process.carla_host <shm_name> <cfg-json>
+Runs on its OWN interpreter (.venv-carla10, Python 3.12 — the carla wheel's ABI), spawned by FreeRun:
+    <.venv-carla10 python> -m process.carla_host <shm_name> <cfg-json>
 process.drive_host imports cleanly there (numpy-only) and provides the ring protocol AND the
 viewer painter — the waves overlay works over Town10 exactly as over the sandbox.
 
@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import queue
 import sys
 import time
@@ -58,6 +59,9 @@ def host_main(shm_name: str, cfg: dict) -> None:
     original = world.get_settings()
     actors = []
     stop_evt = None
+    # optional GT-pose log for own-pose validation — env-gated, OFF in production (no file → no-op)
+    _pose_log = (open(os.environ["BADDLE_POSE_LOG"], "w", buffering=1)
+                 if os.environ.get("BADDLE_POSE_LOG") else None)
     try:
         fps = float(cfg.get("fps", 30.0))
         s = world.get_settings()
@@ -120,6 +124,17 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 ego.set_transform(tf)
         except Exception:
             pass
+        # AUTOPILOT — env-gated: the CARLA Traffic Manager drives (reliable road-following that CLOSES
+        # loops through the block) while the substrate still SEES every frame (held field) and the IMU
+        # logs the real turns. For CAPTURING a loop-closing drive when the newborn policy won't gas —
+        # a data-capture aid, never the product path (the substrate drives itself in the real run).
+        _autopilot = bool(os.environ.get("BADDLE_AUTOPILOT"))
+        if _autopilot:
+            try:
+                ego.set_autopilot(True)
+                print("[carla_host] AUTOPILOT on — TM drives, substrate observes + IMU logs", flush=True)
+            except Exception as _e:
+                print(f"[carla_host] autopilot failed: {_e}", flush=True)
         S = max(1, int(cfg.get("render_scale", 2)))
         W, H = int(cfg["w"]) * S, int(cfg["h"]) * S
         spectator = world.get_spectator()          # the UE4 window follows the ego — «в открытом
@@ -166,10 +181,16 @@ def host_main(shm_name: str, cfg: dict) -> None:
         # ENTRY event and the sustained «не моя поверхность». Subsumes the map-waypoint
         # offroad oracle AND the lane-invasion Curb clause: the body feels it, the map needn't
         # whisper it.
-        imu_latest = {"az": 9.81}
+        imu_latest = {"az": 9.81, "ay": 0.0, "gz": 0.0}
         imu = world.spawn_actor(bp.find("sensor.other.imu"), carla.Transform(), attach_to=ego)
         actors.append(imu)
-        imu.listen(lambda m: imu_latest.update(az=float(m.accelerometer.z)))
+        # az = surface rumble (offroad feel, below). ay = LATERAL specific force (otoliths) → the
+        # vestibular heading on curves: yaw-rate = G_lat / v (centripetal) — the turn sense vision
+        # lacks (steer catches the wheel, not the road's curvature). gz = gyroscope yaw-rate direct
+        # (semicircular canals), logged alongside as a cross-check. Taken from the IMU DIRECTLY —
+        # otoliths sense acceleration, not (speed−prev)/dt (which would be circular).
+        imu.listen(lambda m: imu_latest.update(
+            az=float(m.accelerometer.z), ay=float(m.accelerometer.y), gz=float(m.gyroscope.z)))
         from collections import deque
         jolt_hist: "deque" = deque(maxlen=200)   # ~10s of MOVING samples — the surface's own baseline
         last_jolt_t = -9.0
@@ -334,7 +355,9 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 reverse_until = now_s + 0.9
                 stuck_since = None
             rev_active = bool(reverse or now_s < reverse_until)
-            if rev_active:                                  # the substrate's decision, or the spinal net
+            if _autopilot:
+                pass                                        # TM drives — skip substrate control (it still sees + IMU logs)
+            elif rev_active:                                # the substrate's decision, or the spinal net
                 ego.apply_control(carla.VehicleControl(
                     throttle=0.55, reverse=True,            # Chaos launches lazier than PhysX (0.4 took
                     #                                         3.3s to 2 m/s — the runner's stall budget
@@ -477,6 +500,17 @@ def host_main(shm_name: str, cfg: dict) -> None:
                     last_jolt_t = sim_time
                 wt.offroad = bool(float(np.median(jh[-10:])) > med_j + 8.0 * mad_j)
             v = ego.get_velocity()
+            if _pose_log is not None:
+                try:
+                    _tp = ego.get_transform()
+                    # x,y,yaw = GT (oracle — scoring only). ay,gz = the body's OWN vestibular sense
+                    # (lateral G + gyro yaw-rate), logged here for sync; the map reads THEM as the
+                    # heading sensor, never the GT pose.
+                    _pose_log.write(f"{ctr},{sim_time:.3f},{_tp.location.x:.3f},"
+                                    f"{_tp.location.y:.3f},{_tp.rotation.yaw:.3f},"
+                                    f"{imu_latest['ay']:.4f},{imu_latest['gz']:.4f}\n")
+                except Exception:
+                    pass
             speed_u = math.sqrt(v.x ** 2 + v.y ** 2) * U_PER_M
             wt.speed = speed_u / 2.6                         # telemetry family: world speed = u/s / s-gain
             wt.wheel = float(steer); wt.s += speed_u / 2.6 * (1.0 / fps)

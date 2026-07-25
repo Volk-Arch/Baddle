@@ -14,10 +14,12 @@ trajectory). The signal is a TREND that's COORDINATED across several axes, never
 single threshold (one axis twitching = noise; 3-4 axes slowing together = a real
 precursor).
 
-**Observe-only** — emits a `fragility` signal, takes no action. Probabilistic, not
-deterministic: «похоже, копится хрупкость», never «срыв через N тиков». Critical
-slowing down catches gradually-creeping crises (burnout/overload), not sharp
-shocks. See the resist.txt handoff.
+No longer observe-only (the docstring said so long after it stopped being true). The signal ACTS,
+gently, in two places: a «хрупко» band raises `converge_K`'s severity (api/runtime — phase coupling
+firms up before the cone collapses), and a rising `hyst` (5HT) axis pulls the mood-recovery urge UP
+BEFORE the dip lands (process/autonomic._urge_mood_recovery) — allostasis, not homeostasis. Still
+probabilistic, never deterministic: «похоже, копится хрупкость», never «срыв через N тиков».
+Critical slowing down catches gradually-creeping crises (burnout/overload), not sharp shocks.
 """
 from __future__ import annotations
 

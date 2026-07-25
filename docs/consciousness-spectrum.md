@@ -141,7 +141,7 @@ self-prediction (mean-reversion → self-RPE); delayed `self_distance` — от�
   парво (цвет + вентральный признак) → узнавание фазовым резонансом `belief_core`; саккады (активная
   фовеация) · непрерывный предиктивный ПОТОК (active inference) · окна интеграции (магно/парво темп) ·
   фокус = громкая волна · врождённые паттерны (looming, лица). И **пространство** — та же волна в 2D,
-  ОДНО целое со зрением (grid-cells = позиция-фаза, навигация = `followed_by`, path integration). Всё
+  ОДНО целое со зрением (grid-cells = позиция-фаза, навигация = `next_after` хеббов счёт, path integration). Всё
   прочее (binding, прожитое, грёзы, причинность, мир концепта из текста) — **REUSE**; новое только «глаз».
   Парадигма умеет binding — целая способность без нового движка ([vision-channel.md](vision-channel.md) ·
   [spatial-cognition.md](spatial-cognition.md)).

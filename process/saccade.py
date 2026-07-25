@@ -77,18 +77,31 @@ def priority_map(frame: np.ndarray, prev: "np.ndarray | None" = None, win: int =
 
 def saccade(frame: np.ndarray, foveate, n_fixations: int = 3,
             prev: "np.ndarray | None" = None,
-            fovea_frac: "tuple[float, float]" = (0.55, 0.40)):
+            fovea_frac: "tuple[float, float]" = (0.55, 0.40),
+            bias: "tuple[float, float, float] | None" = None):
     """Jump the fovea across the priority map; foveate (recognise) each fixation; inhibit-of-return.
 
     `foveate(crop) -> (concept|None, score)` is the existing vision recognition — saccades only
-    choose WHERE it looks. Returns the fixation sequence, each: {pos, concept, score, foveal}. The
-    TOP-DOWN re-rank is implicit: a fixation that recognises a concept (score high) is a real
-    object; unrecognised fixations are background the gaze passed over. Sequence order = scan order,
-    so consecutive recognised concepts are a co-occurrence / followed_by pair (scene topology)."""
+    choose WHERE it looks. Returns the fixation sequence, each: {pos, concept, score, foveal}.
+    Sequence order = scan order, so consecutive recognised concepts are a co-occurrence /
+    followed_by pair (scene topology).
+
+    `bias=(x, y, strength)` — the TOP-DOWN re-rank, now explicit (it used to be claimed «implicit»,
+    which meant it did not exist): the caller's STANDING expectation of what comes next, aimed at
+    where that thing has been seen (SpatialMap.where). It MULTIPLIES the bottom-up field rather than
+    replacing it — salience still wins on a loud surprise — and `strength` is the prediction's own
+    confidence, so a sure expectation pulls the gaze and a vague one barely tilts it. This is what
+    makes the eye SAMPLE its prediction (active inference) instead of only judging it afterwards."""
     a = np.asarray(frame)
     H, W = a.shape[:2]
     fh, fw = max(1, int(H * fovea_frac[0])), max(1, int(W * fovea_frac[1]))
     prio = priority_map(a, prev)
+    if bias is not None:
+        bx, by, bstr = float(bias[0]), float(bias[1]), max(0.0, float(bias[2]))
+        if bstr > 0.0:
+            yy, xx = np.mgrid[0:H, 0:W]
+            pull = np.exp(-(((yy - by * H) / (H * 0.3)) ** 2 + ((xx - bx * W) / (W * 0.3)) ** 2))
+            prio = prio * (1.0 + bstr * pull)
     fixations = []
     for _ in range(max(1, n_fixations)):
         if not np.any(prio > 0):
@@ -110,7 +123,7 @@ def saccade(frame: np.ndarray, foveate, n_fixations: int = 3,
     return fixations
 
 
-def reading_scan(read_map, thr_k: float = 0.5, min_row: int = 5):
+def reading_scan(read_map, thr_k: float = 0.5, min_row: int = 5, coarse: float = 3.0):
     """The saccadic READING path over a reading-map (motion-defined letters bright, `_read_coherence`).
 
     Reading is not object-saccades: the letters don't SEGMENT (they're one motion field, no gaps between
@@ -143,20 +156,59 @@ def reading_scan(read_map, thr_k: float = 0.5, min_row: int = 5):
         bands.append((s, H))
     bands = [(a, b) for a, b in bands if b - a >= min_row]
     fix = []
+    prev_band_end = None
     for ri, (y0, y1) in enumerate(bands):
         rh = y1 - y0
         cy = (y0 + y1) // 2
-        colp = gaussian_filter(text[y0:y1].sum(0).astype(float), 1.5)
+        # ⊙ the LEADING before this line, in line-heights — a paragraph break shows up here as the
+        # same kind of outlier a sentence break is between words. One quantity, three floors.
+        lead = 0.0 if prev_band_end is None else (y0 - prev_band_end) / max(1.0, rh)
+        prev_band_end = y1
+        raw = text[y0:y1].sum(0).astype(float)
+        colp = gaussian_filter(raw, 1.5)
         on = colp > colp.max() * 0.15
         xs = np.where(on)[0]
         if xs.size == 0:
             continue
-        # Split the row into COMPONENTS at any gap (a run of «off» columns). A clean page separates letters
-        # by small gaps → each glyph is its own component → the eye lands ONE fixation on its CENTRE (whole
-        # glyph, as a human fixates), which recognises far better than an off-centre sweep slice (probe: 67%
-        # swept → ~100% centred). A WIDE gap (≥0.55·row-height) is a word SPACE (a blank fixation). A wide
-        # COMPONENT (a motion-defined blob where letters don't separate) is SWEPT left-to-right as before —
-        # motion text genuinely reads coarser than a clean page, one honest mechanism for both.
+        # ⊙⊙ WHERE A WORD ENDS IS READ BY THE COARSE CHANNEL, NOT BY A GAP THRESHOLD (Igor 07-25:
+        # «у человека нет чернильных разделений — есть волны и органы, которые дают границы»). A
+        # reader does not measure spaces. The parafovea sees the line THROUGH A COARSER FILTER: at
+        # that scale the letters of a word FUSE into one blob and only the space between words
+        # survives — as a MINIMUM of the blurred ink profile. So the boundary is a property of the
+        # filter, not a bar on a measured quantity, and nothing has to be tuned: the coarse scale is
+        # the fovea's own (r ≈ half the row) times the parafoveal acuity fall-off (~3×).
+        # ⊙ Measured on the photographed page, 17 lines, 108 printed words: the ink bar cut 135
+        # «words» (and glued the whole bold TITLE into ONE), these minima cut 109 — mean error per
+        # line 1.59 → 1.00. Two constants leave with it (the 0.12·rh component split no longer
+        # decides what a WORD is, and the 0.55·rh «this is a space» rule is gone entirely).
+        # ⊙ TWO PROPERTIES OF ONE EYE, and neither is a tuned fraction:
+        #   · the parafoveal FUSION scale — how coarse the outer field is (fovea radius × the ~3×
+        #     acuity fall-off); at it the letters of a word melt together and only the between-word
+        #     space is left standing, as a MINIMUM of the blurred profile;
+        #   · the foveal APERTURE itself — a gap wider than one fixation covers cannot be bridged by
+        #     looking; the eye HAS to saccade across it, and that is a word break by construction.
+        # The page needs the first (its letters leave no gaps at all to threshold), coarse motion-text
+        # needs the second (few, wide blobs, where a blur that fuses letters would swallow the line).
+        # ⊙ `coarse` IS THE ACUITY FALL-OFF, and it is not a constant of the page — it is where the
+        # thing is being looked AT. Text passing through the outer field is blurred ~3× (that is the
+        # parafovea, and it is what gives the word boundary on a first pass); text the eye has gone
+        # BACK to sits in the fovea, where that fall-off is 1 and the same organ sees finer.
+        _r = max(3, rh // 2)
+        _cs = gaussian_filter(raw, max(1.0, float(coarse) * _r))
+        _lo = (_cs[1:-1] <= _cs[:-2]) & (_cs[1:-1] <= _cs[2:])
+        _mn = np.where(_lo)[0] + 1
+        _mn = _mn[(_mn > xs.min()) & (_mn < xs.max())]
+        cuts = ([int(np.mean(g)) for g in np.split(_mn, np.where(np.diff(_mn) > 1)[0] + 1) if len(g)]
+                if _mn.size else [])
+        _br = np.where(np.diff(xs) > _r)[0]                  # …and every gap wider than one fixation
+        cuts = sorted(set(cuts) | {int((xs[i] + xs[i + 1]) // 2) for i in _br})
+        # The FINE channel then says WHERE TO LOOK inside the word — a clean page separates letters by
+        # small gaps, so each glyph is its own blob and the eye lands ONE fixation on its CENTRE (whole
+        # glyph, as a human fixates), which recognises far better than an off-centre sweep slice (probe:
+        # 67% swept → ~100% centred). A wide blob (motion-defined text where letters don't separate) is
+        # SWEPT left-to-right — motion text genuinely reads coarser, one honest mechanism for both.
+        # ⊙ The two channels do DIFFERENT jobs and neither is a bar on the other: coarse = «which word»,
+        # fine = «where to land». That is the eye's own division of labour, not a segmentation engine.
         r = max(3, rh // 2)
         splits = np.where(np.diff(xs) > max(2, int(rh * 0.12)))[0]
         comps = np.split(xs, splits + 1)
@@ -165,15 +217,32 @@ def reading_scan(read_map, thr_k: float = 0.5, min_row: int = 5):
             if comp.size == 0:
                 continue
             c0, c1 = int(comp[0]), int(comp[-1])
-            if prev_end is not None and (c0 - prev_end) >= max(4, int(rh * 0.55)):
+            ci = int(np.searchsorted(cuts, (c0 + c1) // 2))   # WHICH WORD — read off the coarse channel
+            if prev_end is not None and any(prev_end <= c <= c0 for c in cuts):
                 fix.append({"x": (prev_end + c0) // 2, "y": int(cy), "r": r, "row": ri, "space": True})
             width = c1 - c0
+            _ = lead                                     # (carried on the row via see_page_words)
             if width <= int(rh * 1.4):                   # one glyph → a single centred fixation (whole letter)
-                fix.append({"x": (c0 + c1) // 2, "y": int(cy), "r": r, "row": ri})
+                # ⊘ Sizing the crop to the GLYPH's own width instead of the row was tried (07-25) and
+                # is WRONG: it reads plausible for proportional type, but the hand's own strokes are
+                # not laid out like print, and drawing recall fell to 19% while word reading did not
+                # improve. The row-height crop is shared by print and handwriting; that is why it wins.
+                fix.append({"x": (c0 + c1) // 2, "y": int(cy), "r": r, "row": ri, "comp": ci,
+                            "lead": lead,
+                            "gap": (0.0 if prev_end is None else (c0 - prev_end) / max(1.0, rh))})
             else:                                        # merged / motion blob → sweep it letter by letter
+                # ⊙ The sweep keeps saying WHICH component it is walking. A printed word is one
+                # component (its letter gaps fall under the split), so «which component» IS «which
+                # word» — the boundary the reader needs to know where one word ends, and the only
+                # place it is still known. Nothing is segmented here that was not already computed.
                 x = c0
+                first = True
                 while x <= c1:
-                    fix.append({"x": int(x), "y": int(cy), "r": r, "row": ri})
+                    fix.append({"x": int(x), "y": int(cy), "r": r, "row": ri, "comp": ci,
+                                "lead": lead,
+                                "gap": ((0.0 if prev_end is None else (c0 - prev_end) / max(1.0, rh))
+                                        if first else 0.0)})
+                    first = False
                     x += max(4, int(rh * 0.8))
             prev_end = c1
     return fix

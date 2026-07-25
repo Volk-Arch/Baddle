@@ -65,6 +65,10 @@ class PersistenceMixin:
             # so a node's role keeps maturing across sessions. Only out-edges persist; the
             # in-edge mirror is rebuilt as the transpose on load (one source of truth).
             "word_cooc": getattr(self, "_word_cooc", {}),
+            # …and the ADJACENCY model beside it — what word FOLLOWS what. Different question, different
+            # store: co-occ answers «who are a word's neighbours» (its topological role), this answers
+            # «what comes next» (reading forward). Without it the reader starts every life illiterate.
+            "word_next": getattr(self, "_word_next", {}),
             # Identity profiles — the known people (hand ⊕ voice) survive a restart so
             # recognition isn't relearned from scratch each boot. Centroids → plain
             # lists; both modalities optional (a voice-only person has no text «sig»).
@@ -78,6 +82,49 @@ class PersistenceMixin:
                 "active": self._active_profile,
                 "unfamiliarity": float(self._identity_unfamiliarity),
                 "voice_unfamiliarity": float(getattr(self, "_voice_unfamiliarity", 0.0)),
+            },
+            # ⊙ WHAT WAS LEARNED THROUGH THE SENSES — the alphabet, the shapes it can draw, the words
+            # it can hear. None of it used to be saved, and that quietly hollowed out the central
+            # claim: the «teacher atrophies» curve reset on every boot, so the substrate re-learned
+            # «привет» from zero each start and vosk could never really fall silent — only within a
+            # session. Maturity that doesn't accumulate across a life isn't maturity.
+            # Read through the LAZY organs: if the eye or the ear was never opened this run, the
+            # previously-saved dict is passed through untouched rather than lost.
+            "vision": (self._video_stream.learned_to_dict()
+                       if getattr(self, "_video_stream", None) is not None
+                       else getattr(self, "_vision_saved", None)),
+            "hearing": (self._hearing.to_dict()
+                        if getattr(self, "_hearing", None) is not None
+                        else getattr(self, "_hearing_saved", None)),
+            "vision_concepts": self.vision_concepts.to_dict(),   # objects seen in a scene
+            # ROUTE MEMORY — the lap as a sequence of turn landmarks (ideothetic). Same VisionConcepts
+            # serializer as every other concept organ; None until the substrate has driven. Its followed_by
+            # edges ARE the route, so a lived lap outlives the restart the way the ear's words do.
+            "route_places": (self._route_places.to_dict()
+                             if getattr(self, "_route_places", None) is not None else None),
+            # …and the CONSTELLATION normaliser (the cues' running mean/spread) — the places were LEARNT
+            # z-scored by it, so a revisit only scores the same if it survives too (like the body's gain/lag).
+            "route_cue": ({"n": int(getattr(self, "_route_cue_n", 0)),
+                           "mean": [float(x) for x in self._route_cue_mean],
+                           "m2": [float(x) for x in self._route_cue_m2]}
+                          if getattr(self, "_route_cue_mean", None) is not None else None),
+            "route_meta": dict(getattr(self, "_route_place_meta", {}) or {}),   # deictic marks — refer to a place wordlessly
+            "route_risk": dict(getattr(self, "_route_place_risk", {}) or {}),   # the world beyond the turn — risk lived at each place
+            # THE DRIVEN MAP — the place/scene organ («где я», «что за поворотом», «я был там когда X»).
+            # Built itself every frame and was thrown away on every restart; now it outlives the boundary
+            # like the ear's words and the route's landmarks (Igor 07-23). None until a place is seen.
+            "scene_map": self._scene_map_to_dict(),
+            # The BODY it has felt out — how much the world slides per unit of steer (`gain`) and how
+            # long it takes to answer (`lag`). Learned from lived command/drift pairs, and until now
+            # thrown away on every restart: the substrate woke up unable to predict its own body and
+            # had to re-identify it before it could be surprised by a skid again. The ear keeps its
+            # words across lives; the body must keep itself.
+            "body_model": {
+                "gain_n": int(getattr(self, "_gain_n", 0)),
+                "gain_mean": float(getattr(self, "_gain_mean", 0.0)),
+                "lag_n": int(getattr(self, "_lag_n", 0)),
+                "lag_mean": float(getattr(self, "_lag_mean", 0.0)),
+                "tau_act": float(getattr(self, "_tau_act", 0.0)),
             },
             "loop": {
                 "ts": float(self.loop.ts),
@@ -191,7 +238,7 @@ class PersistenceMixin:
         # Directed word co-occ — rebuild the role carrier + its in-edge mirror. Old
         # bundles without the key → empty store (forward-compatible, like above).
         from process.role_topology import load_cooc
-        load_cooc(self, data.get("word_cooc", {}))
+        load_cooc(self, data.get("word_cooc", {}), data.get("word_next", {}))
         # Identity profiles — known «hands» (forward-compatible: old bundles → empty,
         # recognition re-learns from use). Centroids back to arrays.
         import numpy as _np_id
@@ -219,6 +266,47 @@ class PersistenceMixin:
         except (TypeError, ValueError):
             self._identity_unfamiliarity = 0.0
         self._last_hrv_snapshot_ts = -float("inf")
+        # What the senses LEARNED. Stashed, not hydrated: the eye and the ear are built lazily, and a
+        # runtime that never looks or listens shouldn't pay to reconstruct them. Each organ picks its
+        # dict up when it is first opened (VideoStream.__init__ / the `hearing` property), and `_bundle`
+        # passes the stash straight back through if it never was. Old bundles → None → learn from zero.
+        self._vision_saved = data.get("vision")
+        self._hearing_saved = data.get("hearing")
+        # The felt-out body — restored directly (no lazy organ owns it). A body that answers
+        # DIFFERENTLY after the restart (sim → CARLA) re-seeds itself anyway: `_sense_body_lag` resets
+        # its estimate on a residual burst, which is exactly «a different body answered».
+        bm = data.get("body_model") or {}
+        if bm:
+            self._gain_n = int(bm.get("gain_n", 0))
+            self._gain_mean = float(bm.get("gain_mean", 0.0))
+            self._lag_n = int(bm.get("lag_n", 0))
+            self._lag_mean = float(bm.get("lag_mean", 0.0))
+            if bm.get("tau_act"):
+                self._tau_act = float(bm["tau_act"])
+        vc = data.get("vision_concepts")
+        if vc:
+            from core.vision_concepts import VisionConcepts as _VC
+            self.vision_concepts = _VC.from_dict(vc)
+        rp = data.get("route_places")            # the driven lap — rebuilt from its prototypes + route edges
+        if rp:
+            from core.vision_concepts import VisionConcepts as _VC
+            self._route_places = _VC.from_dict(rp)
+        rc = data.get("route_cue")               # …with the constellation normaliser the places were learnt by
+        if rc and rc.get("mean") is not None:
+            import numpy as _np_rc
+            self._route_cue_n = int(rc.get("n", 0))
+            self._route_cue_mean = _np_rc.asarray(rc.get("mean"), dtype=float)
+            self._route_cue_m2 = _np_rc.asarray(rc.get("m2"), dtype=float)
+        rm = data.get("route_meta")              # …and the deictic marks, so a revived place can still be described
+        if rm:
+            self._route_place_meta = dict(rm)
+        rk = data.get("route_risk")              # …and the risk lived at each place (the world beyond the turn)
+        if rk:
+            self._route_place_risk = {k: float(v) for k, v in rk.items()}
+        try:
+            self._scene_map_from_dict(data.get("scene_map"))   # the driven map — «где я» survives the reload
+        except Exception:
+            pass
         # Loop continuity. last_seen_ts may be None (serialized sentinel) →
         # restore -inf so first sensor reading «from epoch» counts as new.
         self.loop.ts = float(loop_data.get("ts", 0.0))
@@ -392,6 +480,8 @@ class PersistenceMixin:
                 "model": getattr(self.text_encoder, "model_name", ""),
             },
             "learning_mode": bool(self.learning_mode),
+            "s2_teaches": bool(getattr(self, "s2_teaches", False)),
+            "chat_push_mode": bool(getattr(self, "chat_push_mode", False)),
             "use_ventral": bool(getattr(self, "use_ventral", False)),
             "associativity": float(getattr(self, "associativity", 0.5)),
             "proactive_cadence": float(getattr(self, "proactive_cadence", 0.5)),
@@ -460,6 +550,12 @@ class PersistenceMixin:
 
         if "learning_mode" in cfg:
             self.learning_mode = bool(cfg.get("learning_mode"))
+
+        if "s2_teaches" in cfg:
+            self.s2_teaches = bool(cfg.get("s2_teaches"))
+
+        if "chat_push_mode" in cfg:
+            self.chat_push_mode = bool(cfg.get("chat_push_mode"))
 
         if "use_ventral" in cfg:
             self.use_ventral = bool(cfg.get("use_ventral"))

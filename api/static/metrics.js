@@ -603,27 +603,6 @@ function _drawSpectrum() {
   }
 }
 
-// Live-typing tone — the cortical field's response to your in-progress text
-// pre-tunes the felt cone (engagement = converge, openness = diverge). Fades a
-// few seconds after you stop typing (server stamps ts; goes quiet on send).
-function renderInputTone(s) {
-  const el = document.getElementById('input-tone');
-  if (!el) return;
-  const t = s && s.cortical_tone;
-  const fresh = t && t.ts && (Date.now() / 1000 - t.ts) < 4.0;
-  if (!fresh) { el.hidden = true; el.textContent = ''; return; }
-  if (t.effect === 'engagement') {
-    el.textContent = 'тема складывается · вовлечённость ▲';
-    el.style.color = '#34d399';
-  } else if (t.effect === 'openness') {
-    el.textContent = 'новое · открытость ▲';
-    el.style.color = '#60a5fa';
-  } else {
-    el.hidden = true; el.textContent = ''; return;
-  }
-  el.hidden = false;
-}
-
 // Focus + thinking-form — the object of attention now (drive winner / interlocutor) and
 // a SIGNIFICANT thinking-form (по кругу / расфокус), made visible on the band, not only
 // the heart-popover. Quiet on a diffuse focus + neutral form.
@@ -637,6 +616,14 @@ function renderFocus(s) {
   const parts = [];
   if (att) parts.push('внимание: ' + att);
   if (sigForm) parts.push(sigForm);
+  // Sensory relay — what the input gate is doing now. Shown only when it's actively DIMMING
+  // (drowsing in the circadian night, or the eye riding its own predictable flow while driving /
+  // on a static scene) — «на чём внимание» at the INPUT, beside the concept-level focus above.
+  const r = s && s.relay;
+  if (r) {
+    if (r.wake < 0.5) parts.push('сенсорика дремлет');
+    else if (r.visual <= 0.6) parts.push('глаз на потоке');
+  }
   if (!parts.length) { el.hidden = true; el.textContent = ''; return; }
   el.textContent = parts.join(' · ');
   el.style.color = sigForm ? '#f59e0b' : '#a78bfa';   // amber when the form is off, violet otherwise
@@ -651,7 +638,20 @@ function renderInnerVoice(s) {
   const iv = s && s.inner_voice;
   const ft = document.getElementById('iv-focus');
   const tx = document.getElementById('iv-text');
-  if (!iv || !iv.text) { el.style.opacity = '0'; return; }  // fade out, keep the space
+  // ХОД МЫСЛЕЙ (Igor 2026-07-17) — the trail of recently settled thoughts («придумал» ИТОГ), newest last.
+  const stream = document.getElementById('iv-stream');
+  const thoughts = (s && s.cortical && s.cortical.thoughts) || [];
+  if (stream) {
+    stream.innerHTML = thoughts.slice(-4).map(t => {
+      const c = (t.itog || []).slice(0, 3).map(x => String(x).slice(0, 34)).join(' · ');
+      return c ? `<div class="iv-thought">→ придумал: ${c}</div>` : '';
+    }).filter(Boolean).join('');
+  }
+  const hasStream = !!(stream && thoughts.length);
+  if (!iv || !iv.text) {                                    // no current voice — but show the trail if any
+    if (hasStream) { el.style.opacity = '1'; if (tx) tx.textContent = ''; if (ft) ft.textContent = '‹ ход мыслей ›'; return; }
+    el.style.opacity = '0'; return;                          // fade out, keep the space
+  }
   if (ft) ft.textContent = iv.focus ? '‹ ' + iv.focus + ' ›' : '‹ внутри ›';
   if (tx) tx.textContent = iv.text;
   el.style.opacity = '1';
@@ -712,6 +712,51 @@ function renderInputSurprise(s) {
   el.hidden = false;
   if (_surpriseHideTimer) clearTimeout(_surpriseHideTimer);
   _surpriseHideTimer = setTimeout(() => { el.hidden = true; el.textContent = ''; }, 6000);
+}
+
+// Maturation — «вес смещается к S1», read across every sense that has a teacher.
+// The project's central claim, in one place: the substrate taking over from the
+// instruments that carried it. Each curve is produced by the organ that owns it.
+function renderMaturation(s) {
+  const el = document.getElementById('maturation-content');
+  if (!el) return;
+  const m = s && s.maturation;
+  if (!m || (!m.hearing && !m.vision && !m.dialogue)) {
+    el.innerHTML = '<div class="muted" style="font-size:12px">' +
+      'ещё не с чего взрослеть — поговори, покажи буквы, скажи что-нибудь в микрофон</div>';
+    return;
+  }
+  const tiles = [];
+  const h = m.hearing;
+  if (h) {
+    // teacher_share falls as words ground — so the SUBSTRATE's share is its complement.
+    const own = Math.round((1 - (h.teacher_share ?? 1)) * 100);
+    const col = own > 60 ? '#34d399' : own > 25 ? '#f59e0b' : '#71717a';
+    tiles.push(
+      `<div class="metric-tile"><div class="metric-label">Слух — слышу сам</div>
+         <div class="metric-value" style="color:${col}">${own}%</div>
+         <div class="metric-sub muted">${h.vocabulary || 0} слов · vosk нёс ${h.teacher_calls || 0}, сам ${h.own_calls || 0}</div></div>`);
+  }
+  const v = m.vision;
+  if (v) {
+    // teacher_w: 1 = still leaning on being told, → 0 as it recognises on its own.
+    const own = Math.round((1 - (v.read_teacher_w ?? 1)) * 100);
+    const col = own > 60 ? '#34d399' : own > 25 ? '#f59e0b' : '#71717a';
+    tiles.push(
+      `<div class="metric-tile"><div class="metric-label">Зрение — читаю сам</div>
+         <div class="metric-value" style="color:${col}">${own}%</div>
+         <div class="metric-sub muted">${v.letters || 0} букв · ${v.forms || 0} форм</div></div>`);
+  }
+  const d = m.dialogue;
+  if (d) {
+    const pct = Math.round((d.mean ?? 0) * 100);
+    const col = pct > 50 ? '#34d399' : pct > 20 ? '#f59e0b' : '#71717a';
+    tiles.push(
+      `<div class="metric-tile"><div class="metric-label">Диалог — своё содержание</div>
+         <div class="metric-value" style="color:${col}">${pct}%</div>
+         <div class="metric-sub muted">этот ход ${Math.round((d.weight ?? 0) * 100)}% · ${d.turns || 0} реплик</div></div>`);
+  }
+  el.innerHTML = `<div class="metric-row">${tiles.join('')}</div>`;
 }
 
 // Fragility index — critical-slowing-down readout (observe-only). The «how

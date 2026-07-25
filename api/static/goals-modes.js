@@ -555,6 +555,9 @@ function _renderGoalRow(g, withActions) {
 const SELF_GOAL_KIND_RU = {
   recovery: { emoji: '🩹', label: 'восстановление' },
   arc: { emoji: '🌿', label: 'рост' },
+  ride: { emoji: '🏎', label: 'покататься' },
+  radio: { emoji: '📻', label: 'послушать' },
+  write: { emoji: '✍', label: 'записать мысль' },
 };
 const SELF_GOAL_ATTRIB_RU = {
   neglect: 'давно не общались',

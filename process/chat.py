@@ -51,8 +51,23 @@ def is_text_polluted(text: str) -> bool:
 
 
 def ingest_response_to_wave(rt: "Runtime", response_text: str) -> None:
-    """LLM response → sentence-level text-bound snapshots."""
-    ingest_text_to_wave(rt, response_text, source="baddle_response")
+    """LLM response → sentence-level text-bound snapshots, provenance «от языка» (TEACHER, not lived-own).
+    The reply came THROUGH the language organ (LLM), which voices the wave's own settled thought but also
+    fills in knowledge of its own — so what re-surfaces must read as «озвучил язык», like a teacher's words,
+    not «я это сам прожил/подумал» (Igor 2026-07-17: разделить своё от подсказанного). The WAVE-only path
+    (`wave_response`, no LLM) stays «сам говорил» — that IS the substrate's own. felt-stamp is softened at
+    ingest (heard ≠ lived all through the body).
+
+    GATED by `rt.s2_teaches`, and OFF by default since 2026-07-23: S2 is a pure VERBALIZER — it voices,
+    the wave does not learn from the spoken REPLY. Measured cost of the old default: over half of new
+    snapshots were the model's own words, and on recall the wave put its own confabulation ABOVE what
+    the interlocutor actually said.
+    ⊙ This gate is about REPLIES ONLY. The substrate's own settled thought («придумал») writes to the
+    wave unconditionally and as «сам додумался» — its content is the wave's own ИТОГ, and it was never
+    what «обратное эхо» meant. It used to share this function, so the switch-off silenced it too."""
+    if not getattr(rt, "s2_teaches", False):
+        return                                   # verbalizer-only — the wave doesn't learn from its voiced reply
+    ingest_text_to_wave(rt, response_text, source="language_voiced")
 
 
 def ingest_text_to_wave(rt: "Runtime", text: str, source: str) -> None:
@@ -97,6 +112,14 @@ def ingest_text_to_wave(rt: "Runtime", text: str, source: str) -> None:
     # «когда я это пережил» (V1 episodic). Same stamp the book ingest uses (one helper:
     # chem + valence + state_phases; display fields derive on read via projections.py).
     _felt = rt._felt_context()
+    if source == "language_voiced" and "valence" in _felt:
+        # heard ≠ lived all through the body — soften the affective stamp so a re-surfacing teacher-line
+        # colours the mood LESS than a genuinely lived moment (the «echo, not event» gain the daydream uses).
+        try:
+            from api.runtime_affect import _DAYDREAM_AFFECT_GAIN as _voiced_gain
+        except Exception:
+            _voiced_gain = 0.33
+        _felt = {**_felt, "valence": float(_felt.get("valence", 0.0)) * _voiced_gain}
     # ONE embedder call for all sentences — not one round-trip each (profiled blocker 2026-06-25).
     try:
         all_phases = _np.asarray(adapter.encode_batch(sentences, rt.text_encoder), dtype=float) % (2 * _np.pi)
@@ -400,6 +423,29 @@ def _input_settled(retrieved) -> bool:
         return False
 
 
+def _parse_hand_command(text: str):
+    """A direct command to the HAND, or None. Returns ("write"|"draw"|"redraw", arg):
+      «напиши / напечатай X»      → write the text X by hand,
+      «нарисуй / изобрази X»      → draw X (a word → written; «что видишь» → redraw live),
+      «перерисуй…» / «…что видишь» → redraw whatever the eye sees now.
+    Not a question for the LLM — the body acts. Case preserved for the written word."""
+    import re
+    raw = (text or "").strip()
+    m = re.match(r"^\s*(напиши|напечатай|нарисуй|изобрази|перерису\w+)\b(.*)$", raw, re.IGNORECASE)
+    if not m:
+        return None
+    verb_raw = m.group(1).lower()
+    arg = m.group(2).strip()
+    arg = re.sub(r"^((мне|нам|пожалуйста|слово|букву|цифру|это|вот\s+это)\s+)+", "", arg, flags=re.IGNORECASE).strip()
+    arg = arg.strip(" \"'«».,!?:;—-").strip()
+    if verb_raw.startswith("перерису") or re.search(r"что\s+(видишь|вижу|перед)", arg, re.IGNORECASE):
+        return ("redraw", "")
+    verb = "write" if verb_raw in ("напиши", "напечатай") else "draw"
+    if not arg:
+        return ("redraw", "") if verb == "draw" else None
+    return (verb, arg)
+
+
 def execute(
     rt: "Runtime",
     text: str,
@@ -484,33 +530,23 @@ def execute(
     except Exception:
         pass
 
-    # RAG cortical input — top-K graph retrievals as stable per-node phases.
-    # Lights up alongside the phonemic pattern so CorticalResonator's STDP can
-    # tie phonemic form к the activation cluster of «which past nodes resonate
-    # with this message». «Кот» and «кошка» retrieve overlapping nodes → over
-    # time both phonemic patterns bind к the same units (form↔concept).
-    # Exclude baddle's own outputs (same as LLM gateway) to avoid self-mimicry.
-    # RAG retrieval — drives BOTH cortex slot (here) AND LLM context (in
-    # llm_gateway). Over-fetch к max(RAG_DIM, LLM rag default) and stash на
-    # runtime для llm_gateway re-use. F11 audit close: one graph walk per
-    # chat turn instead of two.
+    # RAG retrieval for the LLM's context. It no longer drives a cortical slot: that channel carried
+    # `node_id_to_phase`, a stable HASH of the retrieved node's id at a rank-dependent position, and a
+    # hash has no metric — two semantically close nodes get unrelated angles, so STDP could only bind
+    # exact repeats. Measured with the unrelated-pair baseline the old probe lacked: training on a
+    # shared retrieval pushed «кот»/«кошка» APART while an unrelated pair drifted together, binding
+    # specificity −0.102. The field's memory channel is now belief's held portrait (written every tick
+    # in the runtime tick, adapters/phase_belief) — the organ that recognises, on a code that carries
+    # distance. The graph keeps its own four roles, RAG for the LLM among them (docs/graph-roles.ru.md).
     try:
-        from adapters.phase_rag import RAG_DIM, encode_retrieved
         if rt.graph is not None and rt.text_encoder is not None:
             query_emb = rt.text_encoder.encode(text)
-            # Over-fetch: enough для cortex (RAG_DIM) + LLM (~3-5 typical)
-            # с buffer для dedup trim downstream.
-            overfetch = max(RAG_DIM, 8)
             retrieved = rt.graph.retrieve_similar(
                 query_emb,
-                top_k=overfetch,
+                top_k=8,                       # what the LLM context wants, with dedup headroom
                 min_similarity=0.4,
                 scope="graph",
                 exclude_types={"baddle_response", "wave_response"},
-            )
-            rag_phases = encode_retrieved(retrieved[:RAG_DIM], n_channels=RAG_DIM)
-            rt._set_cortical_input_slot(
-                *rt.CORTICAL_RAG_SLOTS, phases=rag_phases,
             )
             # Stash for llm_gateway — avoids second graph walk per turn.
             rt._last_rag_cache = {
@@ -610,6 +646,70 @@ def execute(
     except Exception:
         wave_resonance_lines = []
         wave_resonance_items = []
+
+    # ──── Hand: «напиши / нарисуй X» → the substrate WRITES / DRAWS it with its own hand ──
+    # The intent is RECOGNISED by resonance (process.hand_intent), not a regex intercept — «изобрази
+    # собаку» / «можешь начертить круг» fire the same as «нарисуй X», and the substrate learns the phrasing
+    # from use (regex is only the bootstrap seed + offline fallback). «напиши X» writes text from its learned
+    # glyph forms; «нарисуй X» draws X's FORM if it has seen it, else honestly says it doesn't know how X
+    # looks; «нарисуй что видишь» redraws the live view. It emits a 'drawing' event the client renders.
+    from process.hand_intent import recognise_hand_intent, learn_hand_phrasing
+    _hand = recognise_hand_intent(rt, text)
+    if _hand is not None:
+        from process.hand import hand_write, hand_draw, hand_draw_form
+        verb, arg = _hand
+        res = None                                           # did the hand actually ACT? (learn only then)
+        vs = getattr(rt, "_video_stream", None)
+        if verb == "redraw":
+            res = hand_draw(rt, trigger="chat")
+            response_text = ("✎ Перерисовываю, что вижу — рука повторяет контуры. Смотри «Действия» → «рисование»."
+                             if res else "Сейчас мне нечего перерисовать — глаз ничего не держит (включи камеру или видео в «зрении»).")
+        elif verb == "draw":
+            # draw X's form FROM MEMORY — only if the substrate has seen it (honest «не знаю» otherwise)
+            if vs is not None and vs.knows_form(arg):
+                res = hand_draw_form(rt, arg, trigger="chat")
+                response_text = (f"✎ Рисую «{arg}» по памяти — смотри «Действия» → «рисование»." if res
+                                 else f"Знаю «{arg}», но нарисовать сейчас не вышло.")
+            else:
+                response_text = (f"Я не знаю, как выглядит «{arg}» — я рисую по памяти только то, что видел глазами. "
+                                 f"Покажи мне (наведи камеру в «зрении» или научи «это {arg}»), и я запомню, как это выглядит. "
+                                 f"А ещё могу НАПИСАТЬ это слово — скажи «напиши {arg}».")
+        elif not (vs is not None and getattr(vs, "_letter_forms", None)):
+            response_text = "Я ещё не выучил формы букв — нажми «📖 выучить алфавит» в «рисовании», и я напишу это своей рукой."
+        else:
+            res = hand_write(rt, arg, trigger="chat")
+            if res:
+                rb = (res.get("read_back") or "").strip()
+                response_text = f"✍ Пишу «{arg}» своей рукой — смотри «Действия» → «рисование»."
+                if rb:
+                    response_text += f" Читаю свою руку назад: «{rb}»."
+            else:
+                response_text = f"«{arg}» написать не вышло — таких букв я ещё не знаю."
+        # The intent is confirmed by its CONSEQUENCE, not by its own echo: an exemplar is kept only when
+        # the hand actually acted. Learning it before the attempt (as this did) let a misfire entrench
+        # itself — a classifier that can only dig in. Now a failed act teaches nothing.
+        if res:
+            learn_hand_phrasing(rt, text, verb)
+        try:
+            user_nid = rt.text_encoder.to_graph_node(
+                rt.graph, text, node_type="user_message", topic="hand_command", confidence=1.0)
+            rt.graph.link_chat_continuation(user_nid)
+        except Exception:
+            user_nid = -1
+        response_nid = -1
+        try:
+            response_nid = rt.text_encoder.to_graph_node(
+                rt.graph, response_text, node_type="baddle_response", topic="hand_command",
+                confidence=0.8, extras={"via": "hand", "act": _hand[0]})
+        except Exception:
+            pass
+        try:
+            record_session_turn(rt, session_id, user_nid, response_nid)
+            rt._track_response_for_dialog_rpe(response_text, getattr(rt, "_last_chain_snap_refs", []))
+        except Exception:
+            pass
+        return (response_text, rt.state_snapshot(), response_nid,
+                wave_resonance_lines, wave_resonance_items)
 
     # ──── Tool-routed: substrate enters research mode (cognitive engine) ──
     # Igor's «подумать» chip / explicit trigger keyword → hybrid_think
@@ -760,15 +860,16 @@ def execute(
     except Exception:
         pass  # fall through к normal chat if intent routing fails
 
-    # ──── Substrate self-recall (pre-cognition) — decides what to say ──────
-    # The substrate walks its own text-bound phase space FIRST and forms an
-    # answer from memory BEFORE deciding whether to consult System 2 (the LLM).
-    # If this recall is outlier-strong FOR the substrate (substrate-relative
-    # confidence, _recall_is_confident — no magic floor) it answers from itself
-    # and skips the LLM: «substrate decides what to say», a Libet-style content
-    # commitment formed before the verbal layer. Otherwise it escalates to the
-    # LLM. Recall runs BEFORE ingesting this turn → genuine past, not an echo of
-    # the just-said message. The explicit wave_only flag forces the wave answer.
+    # ──── Substrate self-recall (pre-cognition) — decides what to SAY ──────
+    # The substrate walks its own text-bound phase space FIRST and forms the CONTENT from memory
+    # before the verbal layer speaks: «substrate decides what to say», a Libet-style commitment
+    # formed before the words. Recall runs BEFORE ingesting this turn → genuine past, not an echo
+    # of the just-said message.
+    # HONEST BOUNDARY (audit 2026-07-14): this shapes WHAT is said, it does NOT gate WHETHER the LLM
+    # speaks. There is no `_recall_is_confident` — that function never existed, the comment claiming
+    # it did was aspiration. In the AUTO path the LLM always verbalises (core/wave_bridge: «сигнал
+    # есть; авто-гейтинг по нему — нет»); only the explicit wave_only flag answers from the wave
+    # alone. An automatic S1-confidence gate is an OPEN roadmap item, not current behaviour.
     try:
         _self_chain = wave_walk(rt, text, n_steps=3)
     except Exception:
@@ -890,6 +991,14 @@ def execute(
         except Exception:
             pass
     if response:
+        # «Вес к S1», measured: how much of what was just said came out of the substrate's own recall,
+        # and how much the language organ filled in. Not a gate — the organ always speaks — but the
+        # honest curve the phrase always meant (process/s1_weight).
+        try:
+            from process.s1_weight import s1_content_weight
+            s1_content_weight(rt, response)
+        except Exception:
+            pass
         try:
             rt.streaming_adapter.push_text(response)
         except Exception:

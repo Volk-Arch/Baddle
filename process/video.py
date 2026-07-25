@@ -104,6 +104,28 @@ def _warp_scale(img, s: float, cy: float, cx: float):
     return affine_transform(img, M, offset=off, order=1, mode="nearest")
 
 
+def _ground_flow(prev, cur) -> float:
+    """Forward SPEED from near-GROUND optic flow — the road under the bumper streams DOWNWARD as the
+    body moves forward, and the vertical shift (px/frame) rises with pace. Bottom-centre strip so a
+    turn's horizontal flow doesn't dominate. THIS is what carries speed (corr 0.75 smoothed) where the
+    global zoom is parallax-blind (r~0.12; scripts/forward_speed_probe.py). Returns the downward shift px."""
+    if prev is None or getattr(prev, "shape", None) != getattr(cur, "shape", None):
+        return 0.0
+    a = prev.mean(2) if np.asarray(prev).ndim == 3 else np.asarray(prev, dtype=float)
+    b = cur.mean(2) if np.asarray(cur).ndim == 3 else np.asarray(cur, dtype=float)
+    h, w = a.shape
+    a = a[int(h * 0.82):, int(w * 0.30):int(w * 0.70)]
+    b = b[int(h * 0.82):, int(w * 0.30):int(w * 0.70)]
+    best, bs = -2.0, 0
+    for sh in range(0, 24):                              # downward shift maximising the strip's match
+        aa, bb = a[:a.shape[0] - sh], b[sh:]
+        if aa.std() > 1e-3 and bb.std() > 1e-3:
+            c = float(np.corrcoef(aa.ravel(), bb.ravel())[0, 1])
+            if c > best:
+                best, bs = c, sh
+    return float(bs)
+
+
 def _global_scale(prev, cur, foe=None, lo: float = 0.96, hi: float = 1.04, steps: int = 17) -> float:
     """Forward-motion egomotion — the global ZOOM between frames. Walking forward, the background
     EXPANDS from a focus-of-expansion (FOE); `_egomotion`'s (dx,dy) phase-correlation can't see an
@@ -781,8 +803,76 @@ class VideoStream:
         self._letter_concepts = VisionConcepts(n_units=256, seed=29)
         self._letter_hist = _deque(maxlen=60)   # recent letter features → their mean is the decorrelation baseline
         self._read_teacher_w = 1.0              # teacher-decay: 1 = leans on naming, →0 as glyphs are learned
+        self._drawing = None                    # last hand-drawing: {traj, ink, …} — the motor echo of reading
+        self._letter_forms = {}                 # imprinted DRAWABLE form per glyph — the hand draws from memory
+        self._object_forms = {}                 # imprinted DRAWABLE form per NAMED thing (shape/object) it has SEEN
+        self._form_concepts = VisionConcepts(n_units=256, seed=31)   # SHAPE/object recognition (separate from letters)
+        self._form_hist = _deque(maxlen=60)     # decorrelation baseline for shape features (own, not letters')
+        self._last_form_name = None             # last named shape — context for the next recognition's prior
+        self._word_memory = set()               # KNOWN words — the top-down prior that corrects noisy letters
         self._last_object_id = None
         self._last_chroma = None          # current foveal opponent chroma — the COLOUR half of recall (a/b)
+        # What was learned in an earlier life — hydrated here rather than at load, so a runtime that
+        # never opens an eye still never pays for building one.
+        self.learned_from_dict(getattr(runtime, "_vision_saved", None))
+
+    # ── persistence — the alphabet and the shapes must outlive the process ────────────
+    def learned_to_dict(self) -> dict:
+        """Everything the eye LEARNED: what it recognises (letters, shapes) and what it can DRAW.
+
+        The two are separate traces on purpose — the key you recognise by is not the shape you can
+        draw — so both are kept. Without this, «📖 выучить алфавит» had to be re-pressed every boot,
+        and the substrate could not draw a letter it had known yesterday."""
+        def _forms(d):
+            return {k: [[round(float(v), 4) for v in row] for row in np.asarray(f)]
+                    for k, f in (d or {}).items()}
+        return {
+            "letter_concepts": self._letter_concepts.to_dict(),
+            "form_concepts": self._form_concepts.to_dict(),
+            # OBJECT recognition by show-and-tell («это человек») and its named FACETS («цвет серый»,
+            # «поверхность пушистая») — these learn persistently via name_object /
+            # learn_object_properties, but were dropped on every reload: the eye woke up unable to
+            # recognise an object it had been taught, and re-teaching was the only way. Same shape as
+            # the scene map's gap (Igor 07-24 audit). VisionConcepts serialises fine — it just was
+            # never in the bundle.
+            "shape_concepts": self._shape_concepts.to_dict(),
+            "colour_concepts": self._colour_concepts.to_dict(),
+            "texture_concepts": self._texture_concepts.to_dict(),
+            "letter_forms": _forms(self._letter_forms),
+            "object_forms": _forms(self._object_forms),
+            "word_memory": sorted(self._word_memory),
+            # the teacher-decay curves — «вес к S1» is a lifetime measure, not a per-session one
+            "read_teacher_w": float(getattr(self, "_read_teacher_w", 1.0)),
+            "sem_teacher_w": float(getattr(self, "_sem_teacher_w", 1.0)),
+            "shape_teacher_w": float(getattr(self, "_shape_teacher_w", 1.0)),
+        }
+
+    def learned_from_dict(self, d: "dict | None") -> None:
+        """Wake up remembering. Deliberately NOT wrapped in a silent except: a swallowed error here
+        looks exactly like «nothing was ever learned», and that is the one failure that must never be
+        quiet — it hid this very bug (the ctor's parameter is `runtime`, not `rt`, so the lookup threw
+        NameError and the whole learned life was dropped without a word)."""
+        if not d:
+            return
+        from core.vision_concepts import VisionConcepts
+        self._letter_concepts = VisionConcepts.from_dict(d.get("letter_concepts") or {})
+        self._form_concepts = VisionConcepts.from_dict(d.get("form_concepts") or {})
+        # taught objects + their facets — restore only when the bundle carries them (old bundles
+        # keep the fresh __init__ organs, so a pre-fix save doesn't wipe a running session)
+        if d.get("shape_concepts"):
+            self._shape_concepts = VisionConcepts.from_dict(d["shape_concepts"])
+        if d.get("colour_concepts"):
+            self._colour_concepts = VisionConcepts.from_dict(d["colour_concepts"])
+        if d.get("texture_concepts"):
+            self._texture_concepts = VisionConcepts.from_dict(d["texture_concepts"])
+        self._letter_forms = {k: np.asarray(f, dtype=float)
+                              for k, f in (d.get("letter_forms") or {}).items()}
+        self._object_forms = {k: np.asarray(f, dtype=float)
+                              for k, f in (d.get("object_forms") or {}).items()}
+        self._word_memory = set(d.get("word_memory") or [])
+        self._read_teacher_w = float(d.get("read_teacher_w", 1.0))
+        self._sem_teacher_w = float(d.get("sem_teacher_w", 1.0))
+        self._shape_teacher_w = float(d.get("shape_teacher_w", 1.0))
 
     def _focus(self, fixations: list, expected: Optional[str] = None) -> Optional[str]:
         """FOCUS = the loudest WAVE — what occupies the «inner space of thought». Amplitude = the
@@ -979,11 +1069,11 @@ class VideoStream:
             # magic disparity number tied to the sim's parallax — so it works on ANY camera (real stereo has a
             # different disparity scale). Jolt ∝ how many spreads it stands out (like looming). (audit M5)
             spread = float(np.std(depth)) + 1e-6
-            if near > 2.0 * spread:
-                try:
-                    self.rt._appraise_and_apply(min(0.8, 0.3 + near / (6.0 * spread)))   # «близко впереди» → NE
-                except Exception:
-                    pass
+            # «близко впереди» → the tonic discomfort organ: the fovea standing nearer than the
+            # scene's own depth spread is a bodily load (how many spreads it stands out is the raw,
+            # substrate-relative — works on any camera). `_feel` scales it against nearness's own
+            # rest-scale. Subsumes the old outlier-jolt appraisal (one organ, not per-grain triggers).
+            self.rt._feel("near", max(0.0, near) / spread)
         # (The corridor/severity/drift path-block primitive lived here one day — 2026-07-02/03. The
         # AFFORDANCE FIELD subsumed it (probe 8/8): built on the thick tick in feed_frame, read by
         # the motor as its held «чувство степеней свободы» — see process/affordance_field.py.)
@@ -1332,7 +1422,14 @@ class VideoStream:
                 try:
                     looming = _looming(prev_any, arr) / rel     # expansion accrues with the interval → per-tick RATE,
                     if looming >= self.looming_threshold:       # so the startle threshold means the same speed of
-                        self.rt._appraise_and_apply(0.7)        # approach at any cadence (looming startle, угроза)
+                        # An innate reflex, honestly — NOT a prediction error, and it never claimed to be
+                        # (a thing flying at you startles you before you can name it, let alone expect it).
+                        # But its size is not a constant: `looming` IS the rate of approach, computed right
+                        # here and then thrown away for a flat 0.7. A thing drifting toward you and a thing
+                        # hurled at you are not the same startle. Scaled by its own rate, relative to the
+                        # threshold at which the reflex fires at all — no new number.
+                        self.rt._appraise_and_apply(
+                            min(1.0, 0.5 * looming / max(1e-6, self.looming_threshold)))
                 except Exception:
                     pass
                 if depth_law is None:                           # bare mono frame = a real webcam, not a
@@ -1380,9 +1477,15 @@ class VideoStream:
                 scale = _global_scale(prev, arr, lo=0.96 ** rel_thick, hi=1.04 ** rel_thick)
             except Exception:
                 pass
-        # forward zoom = own speed, for the motor forward model — normalised to the 180ms design tick
-        # (scale is the zoom over the thick interval; the rel_thick-th root is the per-tick rate).
-        self._last_speed = float(scale) ** (1.0 / rel_thick)
+        # forward SPEED = own pace, for the motor forward model. The zoom (scale, kept above for the
+        # warp) is parallax-blind for PACE (r~0.12) — so speed now reads the near-GROUND optic flow
+        # instead: the road under the bumper streams down ∝ v (corr 0.75; forward_speed_probe).
+        # Smoothed (texture noise) + normalised to the body's own running-peak flow, onto the same
+        # [1.0..1.04] pace-scale downstream already reads.
+        gf = _ground_flow(prev, arr)
+        self._gflow_sm = 0.6 * float(getattr(self, "_gflow_sm", 0.0)) + 0.4 * gf
+        self._gflow_peak = max(0.98 * float(getattr(self, "_gflow_peak", 1.0)), self._gflow_sm, 1.0)
+        self._last_speed = 1.0 + float(np.clip(self._gflow_sm / self._gflow_peak, 0.0, 1.0)) * 0.04
         # I HEAR MY OWN ENGINE — the same forward-zoom pace drives a faint engine note into the
         # phonemic slot (auditory speed proprioception). runtime.hear_self_motion keeps it quiet,
         # presence-free and yielding to any real voice; decoupled from depth so it hums even where
@@ -1534,22 +1637,14 @@ class VideoStream:
                     self._look_target = (float(np.clip(0.5 + 0.42 * _lat, 0.05, 0.95)), 0.42)
                 except Exception:
                     pass
-                # PRESSURE → CHEM (Igor: «машина смещается — я чувствую, как ДАВИТ; стена рядом
-                # давит») — the medium's resistance against its own free pace is FELT, peripersonal
-                # space. An outlier squeeze over the field's OWN recent history jolts NE/ACh (the
-                # same appraisal nearness and looming use) — the ENTRY into tightness startles;
-                # sustained pressure habituates as the history adapts (длящееся уныние не событие).
-                # тесно и когда поток сжат, и когда стена ДАВИТ сбоку (peripersonal squeeze)
+                # PRESSURE → the tonic DISCOMFORT organ (Igor: «машина смещается — я чувствую, как
+                # ДАВИТ; стена рядом давит») — the medium's resistance against its own free pace, and
+                # a side squeeze, are peripersonal space FELT: a bodily load like the vestibular one.
+                # `_feel` judges it against pressure's OWN slow rest-scale and holds the felt tone DOWN
+                # while it presses — sustained pressure stays felt («держится пока давит»), not faded
+                # in seconds. Subsumes the old per-grain outlier-jolt block (one organ, not triggers).
                 pr = float(max(self._last_field.pressure, self._last_field.squeeze))
-                hist = getattr(self, "_press_hist", None)
-                if hist is None:
-                    from collections import deque as _dq
-                    hist = self._press_hist = _dq(maxlen=120)
-                if len(hist) > 8:
-                    mu = float(np.mean(hist)); sd = float(np.std(hist)) + 1e-6
-                    if pr > mu + 2.0 * sd and pr > 0.05:
-                        self.rt._appraise_and_apply(min(0.8, 0.3 + (pr - mu) / (6.0 * sd)))
-                hist.append(pr)
+                self.rt._feel("pressure", pr)
             except Exception as e:
                 # a repeating build exception SILENTLY freezes the held field (the wheel then
                 # steers a fossil — the probe watched six bit-identical samples). Keep the
@@ -1571,13 +1666,47 @@ class VideoStream:
             gaze = getattr(self, "_gaze", None) if parvo else None
             object_id, object_new = self._track_object(arr, gaze=gaze)
             if object_new and object_id is not None and object_id > 0:   # a new object (not the first seen)
-                self.rt._appraise_and_apply(0.4)        # something new entered the scene → orienting NE jolt
+                # A newcomer is NOVELTY, not a violated prediction — nothing had been predicted about it,
+                # so nothing was broken. The startle it deserves ALREADY arrives through the frame-
+                # difference surprise (a new thing changes the picture); a flat 0.4 on top of that
+                # double-counted it, and dressed a constant up as an error. What the frame-difference
+                # does NOT carry is that this thing is UNFAMILIAR — and that is the DA / Wundt channel,
+                # where a newcomer belongs (interest, not alarm).
+                self.rt._appraise_and_apply(0.0, novelty=1.0)
         except Exception:
             pass
-        res = self.rt.feed_visual_field(frame, n_fixations=self.n_fixations, depth=depth_now)
+        # THE EXPECTATION STANDS BEFORE THE DATA. `next_after` reads the PREVIOUS tick's awareness, so it
+        # was computable all along — it used to be evaluated one line BELOW the frame it should have
+        # anticipated, which made it a judge of the percept instead of its cause. Hoisted above the eye, the
+        # same generative pass (belief_core's followed_by edges) now PRIMES perception: it rides into every
+        # fixation as a top-down prior whose strength IS the prediction's own confidence (substrate-relative
+        # — a sure expectation pulls hard, a vague one barely at all; no magic mu). Precision-weighted inside
+        # feed_visual_field: a sharp percept overrides it, only an ambiguous one is tipped. Perception is now
+        # predict → look → correct, not look → be surprised.
+        expected, expected_conf = (self.rt.vision_concepts.next_after(self._prev_parvo)
+                                   if self._prev_parvo else (None, 0.0))   # what I expect to see next
+        # …but object→object succession does not know WHERE IT IS, and on a road where nothing has
+        # been named it has nothing to work with at all. The PLACE does: `what_is_ahead` walks the
+        # view succession to the place the road is about to become, and §4's episode says what stands
+        # there. So the expectation prefers «что там за поворотом» over «что обычно следует за этим»
+        # whenever the hippocampus holds a named episode for the predicted place — the same top-down
+        # prior, sourced from the branch that actually knows. Object succession stays the fallback:
+        # it is what a placeless scene (a room, a video, a still) has.
+        # ⚠ Confidence still comes from the PREDICTION's own certainty — a place seen once pulls
+        # weakly. Knowledge SERVES the action here, it does not steer: a sharp percept still wins.
+        try:
+            ahead = self.rt.what_is_ahead(steps=1)
+            if ahead.get("expect"):
+                expected, expected_conf = ahead["expect"], float(ahead.get("confidence") or 0.0)
+            # …and the SAME prediction is left where the ACT can read it. The eye already paid for
+            # this scan (a place's episodes are an O(store) walk — it is not run twice), so the act
+            # inherits «что там впереди» for free instead of asking the hippocampus on its own tick.
+            self.rt._ahead_expect = (ahead.get("expect"), float(ahead.get("confidence") or 0.0))
+        except Exception:
+            pass
+        res = self.rt.feed_visual_field(frame, n_fixations=self.n_fixations, depth=depth_now,
+                                        expect=expected, mu=float(expected_conf))
         scene = res.get("scene", [])
-        expected, _ = (self.rt.vision_concepts.next_after(self._prev_parvo)
-                       if self._prev_parvo else (None, 0.0))      # what I expect to see next
         focus = self._focus(res.get("fixations", []), expected)   # MAGNO — loudest wave (recognition + PE boost)
         # PARVO integration window — узнавание накапливается за окно (~200ms), осознание устойчиво и
         # ОТСТАЁТ от магно (startle до осознания). Short window = fast/jittery, long = stable/deep.
@@ -1590,22 +1719,49 @@ class VideoStream:
         magno_startle = 1.0 if (focus and parvo and focus != parvo) else 0.0
         # TEMPORAL followed_by + generative prediction error on the STABLE parvo awareness (not the
         # jittery per-frame focus) — a deliberate transition surprises, a one-frame slip doesn't.
-        prediction_error = 0.0
+        # The world model LEARNS from what actually followed what…
         if self._prev_parvo and parvo and self._prev_parvo != parvo:
             self.rt.vision_concepts.learn_transition(self._prev_parvo, parvo)
-            if expected and expected != parvo:      # `expected` already computed once above (line 587)
-                prediction_error = 1.0
-                try:
-                    self.rt._appraise_and_apply(0.6)        # generative prediction error → NE jolt
-                except Exception:
-                    pass
+        # …and the ERROR is judged against the EXPECTATION, independently of whether the view changed.
+        #
+        # It used to live INSIDE the «the view changed» branch, which made the canonical case of
+        # predictive coding structurally unreachable: expect a cat to turn into a dog, keep seeing the
+        # cat — the expectation is violated, and the old code recorded nothing, because nothing moved.
+        # A prediction is broken by what FAILS to happen just as much as by what does.
+        #
+        # And it is PRECISION-WEIGHTED now: the magnitude is the expectation's own confidence (which was
+        # computed above and thrown away, while a hard 1.0 / 0.6 was used instead). A vague hunch that
+        # misses is a shrug; a sure prediction that misses is a jolt. Everything else in the substrate is
+        # weighted this way — this was the exception.
+        prediction_error = 0.0
+        if expected and parvo and parvo != expected:
+            prediction_error = float(expected_conf)
+            try:
+                self.rt._appraise_and_apply(min(1.0, float(expected_conf)))
+            except Exception:
+                pass
         self._prev_parvo = parvo or self._prev_parvo
+        # VISUAL EFFERENCE (relay) — the optical flow from my OWN driving is efference-known, the twin of
+        # the engine note (hear_self_motion) and the saccade (_saccading): one corollary-discharge principle
+        # across ear, eye and body. So on a driven POV the relay's visual attention is set from the EGO-
+        # COMPENSATED residual — the temporal prediction error (what the motion-model did NOT foresee) plus
+        # looming — NOT the raw self-flow that feed_visual_field just wrote. My own predictable flow adapts
+        # out (attention → half), a mover / a looming thing (a lamppost, oncoming) breaks through on its own
+        # residual. This is the honest input-gate the exclude_sources={'visual'} patch was standing in for.
+        if depth_law is not None:                    # a driven POV declares its sensor contract — I am moving
+            try:
+                _resid = max(float(prediction_error),
+                             min(1.0, float(looming) / max(1e-6, float(self.looming_threshold))))
+                self.rt._relay_attend("visual", _resid)
+            except Exception:
+                pass
         # ACTIVE INFERENCE made visible — what the wave IMAGINES seeing next: a generative pass along
         # the learned followed_by edges from the CURRENT awareness (belief_core.predict on the concept
         # node, the same edges that flag an unexpected transition above). Empty until view-transitions
         # are learned (cold → None); surfaces «воображаю дальше: X» in the UI as the stream teaches it.
         predicted_next, predicted_conf = (
             self.rt.vision_concepts.next_after(parvo) if parvo else (None, 0.0))
+        self.rt._relay_expected_visual = float(predicted_conf or 0.0)   # top-down: is the next view confidently expected?
         return {"scene": scene, "focus": focus, "parvo": parvo,
                 "spatial": res.get("spatial", []),   # «что где» — objects' layout, read from the grid field
                 "magno_startle": magno_startle, "prediction_error": prediction_error,
@@ -1675,7 +1831,16 @@ class VideoStream:
         if n < 1e-9:
             return None
         f = v / n
-        self._letter_hist.append(f)
+        # ⊙⊙ THE BASELINE IS LEARNED, NOT RUNNING — and `learn` finally does what this docstring always
+        # said it did. It was appended UNCONDITIONALLY, so reading a WORD refilled the baseline with
+        # that word's own letters (4-8 fixations, read over and over, against maxlen 60): the mean
+        # stopped being «ink is centred here» and became «this word», so subtracting it removed
+        # exactly what those letters share. Measured: 6/6 letters on shuffled cards, then 0/3 of the
+        # same letters inside a word — wrong, but STABLY wrong, because the contaminating context was
+        # itself stable. A decorrelator has to be the baseline of the ALPHABET, held still while
+        # reading, or it cancels the signal it exists to expose.
+        if learn:
+            self._letter_hist.append(f)
         if len(self._letter_hist) < 4:
             return f
         d = f - np.mean(self._letter_hist, axis=0)       # decorrelate: strip the common «a glyph is here» axis
@@ -1733,7 +1898,133 @@ class VideoStream:
             from process.saccade import reading_scan
             self._read_scan = reading_scan(self._read_map)
             self.teach_reading(str(label))
+            self._imprint_form(str(label))               # …and imprint its DRAWABLE form (shape-memory)
         return len(self._letter_concepts.concepts())
+
+    def _imprint_form(self, label: str, store=None, src=None) -> None:
+        """Seal a canonical DRAWABLE form — the dense edge-energy field of what's attended, kept compact per
+        label so the hand can reproduce it with NO copy present (a human draws «А», or a triangle, from
+        memory). A SEPARATE trace from the belief recognition key (grid-6 decorrelated — a blob if
+        reconstructed): the shape you can DRAW ≠ the key you RECOGNISE by, as in a brain. `store` is the dict
+        it lands in (glyphs → `_letter_forms`; named shapes/objects → `_object_forms`); `src` overrides the
+        source image (else the attended field)."""
+        label = (label or "").strip()
+        if not label:
+            return
+        held = self._held_ink_field(src=src)
+        if held is None:
+            return
+        from scipy.ndimage import zoom
+        field = held[0]
+        h, w = field.shape                               # downsample to a max side of ~48 — a few hundred
+        s = 48.0 / max(h, w)                             # floats/glyph, plenty for the pen (probe-checked)
+        if s < 1.0:
+            field = zoom(field, (s, s), order=1)
+        (self._letter_forms if store is None else store)[label] = field.astype(np.float32)
+
+    def _whole_shape_feature(self, gray):
+        """One feature for the WHOLE attended shape — a shape/object is ONE thing, not a text line. Crop to
+        the ink bbox, encode retinotopically (WHERE the strokes sit), decorrelate against recent SHAPES (its
+        own baseline, so «a form is centred here» doesn't collapse belief — the same cure letters use)."""
+        g = np.asarray(gray, dtype=float)
+        if g.ndim == 3:
+            g = g.mean(2)
+        mx = float(g.max())
+        if mx < 5:
+            return None
+        ys, xs = np.where(g < 0.6 * mx)                  # the ink
+        if len(xs) < 8:
+            return None
+        crop = (mx - g)[ys.min():ys.max() + 1, xs.min():xs.max() + 1]   # dark ink → bright
+        v = np.abs(np.asarray(self._retina.encode_local(crop.astype(float), grid=6)))
+        n = float(np.linalg.norm(v))
+        if n < 1e-9:
+            return None
+        f = v / n
+        self._form_hist.append(f)
+        if len(self._form_hist) < 3:
+            return f
+        d = f - np.mean(self._form_hist, axis=0)
+        nd = float(np.linalg.norm(d))
+        return d / nd if nd > 1e-9 else d
+
+    def teach_form(self, name: str, frame) -> bool:
+        """Learn how a NAMED thing looks — «это треугольник» while showing it (ONE shape/object per frame).
+        Two traces, as for letters: RECOGNISE it (whole-shape feature → name, in its own concept store) AND
+        imprint its DRAWABLE form (`_object_forms`, so the hand draws it FROM MEMORY). What it has NOT been
+        shown, it honestly can't draw/name. Returns True if a form was captured."""
+        name = str(name or "").strip()
+        if not name:
+            return False
+        feat = self._whole_shape_feature(frame)          # RECOGNISE: the whole shape's signature → its name
+        if feat is not None:
+            self._form_concepts.learn(feat, name.lower())
+        self._imprint_form(name.lower(), store=self._object_forms, src=np.asarray(frame))   # DRAW: its form
+        self.teach_words([name])
+        return name.lower() in self._object_forms
+
+    def recognise_form(self, frame, thr: float = 0.30, expect: Optional[str] = None,
+                       mu: float = 0.6, context: bool = False):
+        """Name a shape/object the eye is shown — settle its whole-shape feature to the nearest LEARNED form
+        concept. Returns (name, score), or (None, score) when nothing is learned/resonates («не знаю»).
+
+        Active inference, PRECISION-WEIGHTED: first read bottom-up. A CLEAR percept (a definite winner) is
+        returned as-is — the EXPECTATION never overrides a sharp signal. Only when the read is AMBIGUOUS (no
+        clear winner) does an `expect`-ation tip the settle toward it (`belief_core._settle`'s top-down pull)
+        — the brain corrects the uncertain, not the obvious. A real triangle stays a triangle even if you
+        expected a square; a genuinely ambiguous shape becomes the expected one.
+
+        `expect` is the honest expectation channel — a caller/context that KNOWS what's likely. `context=True`
+        additionally lets the substrate's OWN prediction (`next_after` of the last shape) prime perception and
+        learns the transition — but it is OPT-IN, not the default: with a heavily-ambiguous input there is no
+        reliable bottom-up guard, so an over-eager auto-prior would name an UNKNOWN thing as the expectation
+        (probe 2026-07-14) — breaking «честно не знаю». So autonomy stays behind a confident, real sequence."""
+        feat = self._whole_shape_feature(frame)
+        if feat is None:
+            return (None, 0.0)
+        exp = (expect or "").strip().lower() or None
+        if exp is None and context:                              # the substrate's OWN expectation from context
+            prev = getattr(self, "_last_form_name", None)
+            if prev:
+                nxt, _ = self._form_concepts.next_after(prev)
+                exp = nxt
+        name0, s0 = self._form_concepts.recognize(feat)          # bottom-up (no prior)
+        result, score = (name0, s0)
+        if not (name0 is not None and s0 >= thr) and exp is not None:   # ambiguous → let the expectation decide
+            name1, s1 = self._form_concepts.recognize(feat, expect=exp, mu=mu)
+            if name1 is not None and s1 >= thr:
+                result, score = name1, s1
+        result = result if (result is not None and score >= thr) else None
+        if result is not None and context:                       # grow the world-model + remember for next time
+            prev = getattr(self, "_last_form_name", None)
+            if prev and prev != result:
+                self._form_concepts.learn_transition(prev, result)
+            self._last_form_name = result
+        return (result, float(score))
+
+    def _recall_form(self, name: str):
+        """The drawable field recalled from memory for a name — a glyph (case-tolerant) OR a learned
+        shape/object. Upsampled to a drawable resolution. None if it was never imprinted — i.e. the
+        substrate has NOT seen this and honestly can't draw it."""
+        small = None
+        for forms in (getattr(self, "_letter_forms", {}), getattr(self, "_object_forms", {})):
+            for k in (name, name.upper(), name.lower()):
+                if k in forms:
+                    small = forms[k]
+                    break
+            if small is not None:
+                break
+        if small is None:
+            return None
+        from scipy.ndimage import zoom
+        h, w = small.shape
+        s = 96.0 / max(h, w)                             # up to a smooth drawing size; the pen is size-agnostic
+        return zoom(small.astype(float), (s, s), order=1) if s > 1.0 else small.astype(float)
+
+    def knows_form(self, name: str) -> bool:
+        """Has the substrate learned how `name` looks (a glyph or a shown shape/object)? The honest gate for
+        «нарисуй X» — draw it if known, else say it doesn't know."""
+        return self._recall_form(name) is not None
 
     def read_line(self) -> str:
         """The recognised text of the current scan, in reading order — «□» where belief is unsure. The
@@ -1752,6 +2043,396 @@ class VideoStream:
             if w and (not out or out[-1] != w):     # drop «□», collapse consecutive duplicates (incl. spaces)
                 out.append(w)
         return "".join(out).strip()                 # no leading/trailing space from an edge word-gap
+
+    # ── predictive reading (the brain is a PREDICTOR — a word prior corrects noisy letters) ────────
+    def teach_words(self, words) -> int:
+        """Add KNOWN words to the reading prior. A read word with letter-noise settles to the nearest known
+        word — «прЯвет»→«привет» — the top-down correction the audit flagged missing (recognition was purely
+        bottom-up, per-letter). The substrate also knows the words IT writes and the words in its own
+        vocabulary; this is the explicit-teaching channel."""
+        n0 = len(self._word_memory)
+        for w in words or []:
+            w = str(w).strip().lower()
+            if len(w) >= 2 and w.isalpha():
+                self._word_memory.add(w)
+        return len(self._word_memory) - n0
+
+    def _known_words(self) -> list:
+        """The reading prior's vocabulary: words explicitly taught / written PLUS the substrate's own
+        vocabulary (frequent word-nodes in the graph — it corrects toward words it has actually met)."""
+        words = set(self._word_memory)
+        try:
+            for n in getattr(self.rt.graph, "nodes", [])[-400:]:
+                for tok in str(getattr(n, "text", "") or "").split():
+                    tok = "".join(ch for ch in tok.lower() if ch.isalpha())
+                    if len(tok) >= 3:
+                        words.add(tok)
+        except Exception:
+            pass
+        return list(words)
+
+    @staticmethod
+    def _resemble(a: str, b: str) -> float:
+        """Letter resemblance ∈ [0,1] — case-blind, length-aware (a same-length word with one swapped letter
+        scores above a longer near-match). The metric the word prior settles by."""
+        import difflib
+        a, b = a.lower(), b.lower()
+        r = difflib.SequenceMatcher(None, a, b).ratio()
+        if len(a) == len(b) and a:
+            r = 0.5 * r + 0.5 * (sum(x == y for x, y in zip(a, b)) / len(a))
+        return r
+
+    def _correct_word(self, w: str, thr: float = 0.62) -> str:
+        """Settle a noisy read word to the nearest KNOWN word (top-down prior), or keep it if nothing
+        resonates enough — a non-word must NOT be forced onto a real word (the brain corrects «прЯвет», not
+        gibberish). A word of the SAME length gets a small bonus (a 6-letter noisy read prefers a 6-letter
+        known word — the length is strong evidence), which rescues even 3-letters-wrong reads without pulling
+        gibberish onto a word. Case of the original is kept."""
+        raw = (w or "").strip()
+        core = raw.replace("□", "")
+        if len(core) < 2:
+            return raw
+        best, bs = None, 0.0
+        for kw in self._known_words():
+            s = self._resemble(core, kw)
+            if len(kw) == len(core):
+                s = min(1.0, s + 0.12)                    # same length = strong evidence it's this word
+            if s > bs:
+                bs, best = s, kw
+        if best is None or bs < thr or best.lower() == core.lower():
+            return raw
+        return best.upper() if core.isupper() else best   # preserve ALL-CAPS shout, else the known spelling
+
+    def see_page(self, image) -> list:
+        """LOOK AT A STILL PAGE and return the units the eye holds, in reading order — the one entry
+        both the probe and the UI use, so «как субстрат читает» is a single tract rather than two
+        similar ones. A shown word / picture becomes: ink contrast (`_read_coherence`) → a fixation
+        per component (`reading_scan`) → the letter organ's read of each.
+
+        ⊙ These units are NOT guaranteed to be letters, and that is measured, not a caveat: a printed
+        word's gaps fall under the scan's split threshold, so the word is ONE component and gets swept
+        at a fixed step (кот → 4 fixations, молоко → 8). The units are stable and word-specific, which
+        is all the floor above needs — a word is recognised by its own address, not by its letters."""
+        import numpy as _np
+        from process.saccade import reading_scan
+        arr = _np.asarray(image, dtype=float)
+        self._read_map = _read_coherence([arr])
+        self._read_frame_gray = arr.mean(2) if arr.ndim == 3 else arr
+        self._read_from_frame = True
+        self._read_scan = reading_scan(self._read_map) if self._read_map is not None else []
+        out = []
+        for f in self._read_scan:
+            if f.get("space"):
+                continue
+            w = self._recognise_letter(f)
+            if w and w != " ":
+                out.append(w)
+        return out
+
+    def see_page_words(self, image, coarse: float = 3.0) -> list:
+        """A page → its WORDS, in reading order: rows top→bottom, words left→right.
+
+        The scan already lays the order down (`reading_scan`: rows are Y-bands, components run
+        left→right inside a row) and it already knows where one word ends — a printed word's letter
+        gaps fall under the split threshold, so ONE component IS one word. That component index is
+        all this needs; nothing is re-segmented. Returns [{row, word, units}] where `units` are what
+        the letter organ holds at each fixation — stable and word-specific, not necessarily letters."""
+        import numpy as _np
+        from process.saccade import reading_scan
+        arr = _np.asarray(image, dtype=float)
+        self._read_map = _read_coherence([arr])
+        self._read_frame_gray = arr.mean(2) if arr.ndim == 3 else arr
+        self._read_from_frame = True
+        self._read_scan = (reading_scan(self._read_map, coarse=float(coarse))
+                           if self._read_map is not None else [])
+        groups: dict = {}
+        meta: dict = {}
+        order: list = []
+        for f in self._read_scan:
+            if f.get("space"):
+                continue
+            key = (int(f.get("row", 0)), int(f.get("comp", 0)))
+            u = self._recognise_letter(f)
+            if key not in groups:
+                groups[key] = []
+                meta[key] = {"gap": float(f.get("gap", 0.0)), "lead": float(f.get("lead", 0.0)),
+                             "x": float(f.get("x", 0.0)), "y": float(f.get("y", 0.0)),
+                             "r": float(f.get("r", 8.0)),
+                             "box": [float(f.get("x", 0.0))] * 2}
+                order.append(key)
+            meta[key]["box"] = [min(meta[key]["box"][0], float(f.get("x", 0.0))),
+                                max(meta[key]["box"][1], float(f.get("x", 0.0)))]
+            if u and u != " ":
+                groups[key].append(u)
+        out = [{"row": k[0], "word": k[1], "units": groups[k], "gap": meta[k]["gap"],
+                "lead": meta[k]["lead"], "x": meta[k]["x"], "y": meta[k]["y"],
+                # …and WHERE ON THE PAGE it stands, so the reader can go back and look at it again
+                "box": meta[k]["box"], "r": meta[k]["r"]}
+               for k in order if groups[k]]
+        # ⊙⊙ THE ORDER IS LEARNED, NOT DECLARED (Igor 07-25: «мозг выучивает, что слово пишется слева
+        # направо… а у арабов наоборот»). Where the substrate has learned a reading direction
+        # (`rt._read_dir`, laid down whenever a teacher names a line), the page is walked along IT.
+        # With no experience the scan's own left→right, top→bottom fallback stands — that is the
+        # cold start, not the law.
+        d = getattr(self.rt, "_read_dir", None)
+        if d is not None:
+            dx, dy = float(d[0]), float(d[1])
+            n = (dx * dx + dy * dy) ** 0.5
+            if n > 1e-6:
+                dx, dy = dx / n, dy / n
+                # project each word onto the learned direction; the line step is what breaks ties
+                # along the learned direction, grouped by the PERPENDICULAR (the line): for a
+                # direction d=(dx,dy) the across-axis is (-dy, dx) — a line is a band of equal
+                # across-value, and within it words are ordered by how far along d they sit
+                out.sort(key=lambda w: (round((-w["x"] * dy + w["y"] * dx) / 40.0),
+                                        w["x"] * dx + w["y"] * dy))
+        return out
+
+    def read_corrected(self) -> str:
+        """The read line PASSED THROUGH the word prior — each word settled to the nearest known word. This is
+        predictive reading: bottom-up letters give a noisy guess, the top-down lexicon corrects it. Falls back
+        to the raw line word-for-word when nothing is known / resonates."""
+        line = self.read_aloud_text()
+        if not line:
+            return ""
+        return " ".join(self._correct_word(w) for w in line.split())
+
+    # ── drawing (the hand reproduces the held wave — the motor echo of sight) ──────────────────
+    def _held_ink_field(self, src=None):
+        """The wave the eye HOLDS of what it sees, as an edge-energy field for the pen to follow: the
+        retina's OWN dense Gabor energy (`phase_visual._bank`), cropped to where the contours are. This is
+        the VIVID imprint (the form seen now), not the dim grid-6 recall a belief concept stores — you draw
+        crisply only what you see clearly. It is LETTER-AGNOSTIC — edge energy is edge energy — so a shown
+        SHAPE or picture is redrawn as a line-drawing, not only text. `src` overrides the source image; else
+        the attended page, else the last frame the eye saw. Returns (field, (y0, x0)) or None."""
+        gray = src
+        if gray is None:
+            gray = getattr(self, "_read_frame_gray", None)          # attended text
+        if gray is None:
+            gray = getattr(self, "_last_frame_arr", None)           # else the last picture the eye saw — redraw it
+        if gray is None:
+            return None
+        g = np.asarray(gray, dtype=float)
+        if g.ndim == 3:
+            g = g.mean(2)
+        import torch
+        ink = 255.0 - g                                  # |Gabor| is polarity-blind, so this is identity for an
+        img = self._retina._prep(ink)                    # image; for text it keeps dark ink bright (read polarity)
+        if img is None:
+            return None
+        r = self._retina._bank(img)                      # [2C, H, W] real ⊕ imag
+        C = self._retina.n_channels
+        E = torch.sqrt(r[:C] ** 2 + r[C:] ** 2).sum(0).cpu().numpy()   # edge energy — bright along strokes/contours
+        ys, xs = np.where(E > 0.25 * float(E.max()))
+        if len(xs) < 8:
+            return None
+        pad = 4
+        y0, y1 = max(0, ys.min() - pad), min(E.shape[0], ys.max() + pad)
+        x0, x1 = max(0, xs.min() - pad), min(E.shape[1], xs.max() + pad)
+        return E[y0:y1, x0:x1], (int(y0), int(x0))
+
+    def draw(self, letter: Optional[str] = None, image=None) -> dict:
+        """The hand reproduces a held wave as a pen trajectory — the motor twin of reading aloud, its ink
+        legible to the eye that held it (sight→hand→sight). Sources of the held wave:
+          • `letter` → recall its IMPRINTED form from memory (a human draws «А» without a copy); {} if
+            that glyph was never learned.
+          • `image` → REDRAW a shown picture (any form — the pen follows edge energy, letter-agnostic).
+          • else → the VIVID field of whatever the eye sees now (attended text, or the last frame).
+        Field → `pen_trajectory` (the inverse projector) → `render_ink`. Stores + returns the stroke path
+        (with pen-up breaks), the ink, and the coord space (`frame_hw`) the trajectory lives in."""
+        letter = str(letter or "").strip()
+        is_scene = False
+        if letter:
+            field = self._recall_form(letter)
+            if field is None:
+                self._drawing = None
+                return {}
+            oy = ox = 0
+            frame_hw = [int(field.shape[0]), int(field.shape[1])]
+        else:
+            # a shown picture (or the last frame). A COLOUR painting is PAINTED — its colour fields laid
+            # down (a filled scene is not a contour: the sun/sky have no edges to trace); thin line-art and
+            # text are TRACED by the contour pen. Split by whether the picture actually carries colour.
+            rgb_src = None
+            if image is not None and np.asarray(image).ndim == 3:
+                rgb_src = np.asarray(image, dtype=float)
+            else:
+                lf = getattr(self, "_last_frame_arr", None)
+                if lf is not None and np.asarray(lf).ndim == 3:
+                    rgb_src = np.asarray(lf, dtype=float)
+            if rgb_src is not None and self._is_colourful(rgb_src):
+                return self._paint_image(rgb_src)
+            held = self._held_ink_field(src=image)
+            if held is None:
+                self._drawing = None
+                return {}
+            field, (oy, ox) = held
+            is_scene = True
+            base = image if image is not None else getattr(self, "_read_frame_gray", None)
+            if base is None:
+                base = getattr(self, "_last_frame_arr", None)
+            base = np.asarray(base) if base is not None else None
+            frame_hw = [int(base.shape[0]), int(base.shape[1])] if base is not None else [int(field.shape[0]), int(field.shape[1])]
+        from process.drawing import pen_trajectory, render_ink
+        local = pen_trajectory(field, max_points=8000 if is_scene else 4000)   # a scene has many contours
+        ink = render_ink(local, field.shape, brush=float(getattr(self, "_pen_brush", 2.2)))
+        traj = [(float(x + ox), float(y + oy), bool(d)) for (x, y, d) in local]   # → page / field coords
+        strokes = 1 + sum(1 for (_, _, d) in local if not d) if local else 0
+        self._drawing = {"traj": traj, "ink": ink, "origin": (oy, ox), "frame_hw": frame_hw,
+                         "hw": [int(field.shape[0]), int(field.shape[1])], "strokes": int(strokes),
+                         "from_memory": bool(letter)}
+        # COLOUR — the pen draws contours (V1 edges are achromatic), but tints each stroke by the PERCEIVED
+        # colour there: a coarse (blurred) read of the source, since the substrate's colour sense is low-res,
+        # not pixel-exact. Only for a colour scene — letters/mono redraws stay the default ink colour.
+        if is_scene:
+            src_rgb = image if (image is not None and np.asarray(image).ndim == 3) else None
+            if src_rgb is None:
+                lf = getattr(self, "_last_frame_arr", None)
+                src_rgb = lf if (lf is not None and np.asarray(lf).ndim == 3) else None
+            if src_rgb is not None:
+                self._drawing["colors"] = self._perceived_colors(traj, np.asarray(src_rgb, dtype=float))
+        return self._drawing
+
+    def _perceived_colors(self, traj, rgb):
+        """One coarse perceived colour per trajectory point — a blurred read of the source (the substrate
+        sees colour at low spatial resolution). Returns [[r,g,b]…] uint8 parallel to `traj`, for the UI to
+        tint each stroke the colour the eye held there."""
+        from scipy.ndimage import gaussian_filter
+        perc = np.stack([gaussian_filter(rgb[:, :, c], 6) for c in range(3)], -1)
+        H, W = perc.shape[:2]
+        out = []
+        for (x, y, _d) in traj:
+            c = perc[min(H - 1, max(0, int(y))), min(W - 1, max(0, int(x)))]
+            out.append([int(c[0]), int(c[1]), int(c[2])])
+        return out
+
+    @staticmethod
+    def _is_colourful(rgb) -> bool:
+        """Does the picture carry real COLOUR (a painting/photo) vs be near-grey line-art? Mean saturation
+        over the non-near-white pixels. High → paint the colour fields; low → trace contours."""
+        rgb = np.asarray(rgb, dtype=float)
+        if rgb.ndim != 3:
+            return False
+        mx = rgb.max(2); mn = rgb.min(2)
+        sat = (mx - mn) / (mx + 1e-6)
+        ink = mx < 245                                   # ignore the paper
+        # 0.03 cleanly splits a pastel painting (measured 0.09) from grey line-art (exactly 0 — R=G=B)
+        return bool(ink.any()) and float(sat[ink].mean()) > 0.03
+
+    def _paint_image(self, rgb) -> dict:
+        """PAINT a colour picture — the hand shades its perceived colour FIELDS. A filled painting is not a
+        contour: a boustrophedon sweep lays colour where the picture differs from its paper (the corners'
+        background), leaving paper for the background. Reproduces sun/sky/ground as colour where a contour
+        pen would catch only sharp edges. Colour is the coarse perceived hue (low-res colour sense); the
+        rows are a plausible shading motion, wide-brushed (`line_w`) so they fill."""
+        from scipy.ndimage import gaussian_filter
+        rgb = np.asarray(rgb, dtype=float)
+        H, W, _ = rgb.shape
+        perc = np.stack([gaussian_filter(rgb[:, :, c], 3) for c in range(3)], -1)
+        bg = np.mean([perc[0, 0], perc[0, -1], perc[-1, 0], perc[-1, -1]], 0)
+        brush, step, tol = 4, 6, 30.0
+        traj, colors = [], []
+        down = False
+        for gy in range(brush, H - brush, step):
+            xs = list(range(brush, W - brush, step))
+            if (gy // step) % 2:
+                xs = xs[::-1]
+            for gx in xs:
+                col = perc[gy, gx]
+                if float(np.linalg.norm(col - bg)) < tol:
+                    down = False                         # background → lift, leave the paper bare
+                    continue
+                traj.append((float(gx), float(gy), bool(down)))
+                colors.append([int(col[0]), int(col[1]), int(col[2])])
+                down = True
+            down = False                                 # lift at each row's end
+        ink = perc.mean(2) / 255.0                        # luminance placeholder (a painting isn't read back)
+        strokes = 1 + sum(1 for (_, _, d) in traj if not d) if traj else 0
+        self._drawing = {"traj": traj, "ink": ink, "origin": (0, 0), "frame_hw": [H, W],
+                         "hw": [H, W], "strokes": int(strokes), "from_memory": False,
+                         "colors": colors, "paint": True, "line_w": step}
+        return self._drawing
+
+    def write(self, text: str, height: int = 72, gap: int = 22, space: int = 44) -> dict:
+        """WRITE a word — the hand spells a held thought, glyph by glyph from memory, laid left-to-right.
+        The motor twin of reading a LINE aloud: `read_aloud_text` sounds the recognised line, `write`
+        draws one. Each letter is recalled (`_recall_form`) and its pen trajectory offset by a running
+        cursor, with a lift between glyphs; the ink is rendered from the combined path (one source of
+        truth). Unknown / unlearned glyphs advance the cursor as a blank. {} if nothing could be written."""
+        from process.drawing import pen_trajectory, render_ink
+        from scipy.ndimage import zoom
+        text = str(text or "")
+        cursor = float(gap)
+        pad = 8
+        traj: list = []
+        for ch in text:
+            if ch.isspace():
+                cursor += space
+                continue
+            fld = self._recall_form(ch)
+            if fld is None:
+                cursor += space                          # unlearned glyph → a gap, not a guess
+                continue
+            f = zoom(fld, (height / fld.shape[0], height / fld.shape[0]), order=1)
+            local = pen_trajectory(f)
+            if not local:
+                cursor += space
+                continue
+            for (x, y, d) in local:
+                traj.append((float(x + cursor), float(y + pad), bool(d)))
+            traj.append((traj[-1][0], traj[-1][1], False))   # lift the pen between glyphs
+            cursor += f.shape[1] + gap
+        if not traj:
+            self._drawing = None
+            return {}
+        hw = [height + 2 * pad, int(cursor + gap)]
+        ink = render_ink(traj, (hw[0], hw[1]), brush=float(getattr(self, "_pen_brush", 2.2)))
+        strokes = 1 + sum(1 for (_, _, d) in traj if not d)
+        self.teach_words(text.split())               # the substrate KNOWS the words it writes — a reading prior
+        self._drawing = {"traj": traj, "ink": ink, "origin": (0, 0), "frame_hw": hw, "hw": hw,
+                         "strokes": int(strokes), "from_memory": True, "text": text}
+        return self._drawing
+
+    def drawing_ink(self):
+        """The pen's ink as a uint8 raster (0 = paper, 255 = ink) — for preview + for feeding the drawing
+        back through the reading eye. None until `draw()` / `write()` has run."""
+        d = getattr(self, "_drawing", None)
+        if not d:
+            return None
+        return (np.clip(d["ink"], 0.0, 1.0) * 255).astype(np.uint8)
+
+    def attend_page(self, frame) -> list:
+        """Attend a still page — set the read-state (static contrast map + a centred fixation on each glyph)
+        so the eye HOLDS the glyph's wave, ready to recognise OR draw. The single-frame form of the live
+        static-reading path: hand a card / snapshot, the eye reads it at a glance. Returns the scan."""
+        from process.saccade import reading_scan
+        g = np.asarray(frame, dtype=float)
+        rm = _read_coherence([g])
+        self._read_map = rm
+        self._read_frame_gray = g.mean(2) if g.ndim == 3 else g
+        self._read_from_frame = True
+        self._read_scan = reading_scan(rm) if rm is not None else []
+        self._read_labels = [self._recognise_letter(f) for f in self._read_scan]
+        return self._read_scan
+
+    def read_drawing(self) -> str:
+        """Read the pen's OWN ink back — the eye attends its drawing as a page and recognises it. This is
+        the closure of sight→hand→sight (the twin of hearing back what the voice said). Returns the read
+        line, «» if nothing is drawn. The page ADAPTS to the ink width, so a single glyph or a whole
+        written word both land at reading size. Note: this re-attends the ink (the held wave is now it)."""
+        ink = self.drawing_ink()
+        if ink is None:
+            return ""
+        from PIL import Image
+        ih, iw = ink.shape
+        gh = 72; gw = max(1, int(iw * gh / ih))          # fixed reading height, width by aspect (words go wide)
+        g = np.asarray(Image.fromarray(ink).resize((gw, gh)), float)
+        H, W = gh + 60, gw + 60                          # margins so fixations sit inside the field
+        page = np.full((H, W), 245.0)
+        y0 = (H - gh) // 2; x0 = 30
+        page[y0:y0 + gh, x0:x0 + gw] = 245.0 - g          # ink dark on light
+        self.attend_page(np.stack([page] * 3, -1))
+        return self.read_corrected()                      # predictive read-back: the word prior fixes letter noise
 
     def feed(self, frames: Iterable) -> list:
         """Run the whole stream; returns the per-frame trace (focus, prediction_error). The

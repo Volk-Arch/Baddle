@@ -18,9 +18,18 @@ from __future__ import annotations
 import numpy as np
 
 from core.belief_core import BeliefCore
+from core.dentate import DentateGyrus
 from core.phase_memory import adaptive_resonance_threshold
 
 TWO_PI = 2 * np.pi
+
+# A separator needs a POPULATION to keep apart. Below this the set is not one yet, and
+# orthogonalising a lone trace only throws its detail away — measured: blanket separation from the
+# first prototype halves drawing recall and word reading, the guard restores both.
+_SEPARATION_MIN_CONCEPTS = 3
+# …and the comparison is answered on at most this many prototypes: it is a mean over pairs, which a
+# sample estimates, while comparing all of them is O(V²) on every single grounded word.
+_SEPARATION_SAMPLE = 24
 
 
 def _unit(feature) -> np.ndarray:
@@ -39,7 +48,17 @@ class VisionConcepts:
         self._n_units = int(n_units)
         self._seed = int(seed)
         self._bc = BeliefCore(n_units=self._n_units, seed=self._seed)   # the visual wave neocortex
+        # PATTERN SEPARATION before the attractor store (core/dentate). Recognition here is a SETTLE,
+        # and a settle only finds the right basin while the stored patterns are near-orthogonal —
+        # raw sensory features are not (every frame of a room resonates with every other), so the
+        # field was landing in mixtures: 20% correct and 80% WRONG NAME on held-out frames, against
+        # 60%/40% with the separator. Kept OUT of `_proto`, which stays in feature space so
+        # persistence does not blow up by two orders; separation is applied at plant and at settle,
+        # both sides, so they match. Seed-deterministic — rebuilt on load like the field itself.
+        self._dg = DentateGyrus(seed=self._seed)
+        self._separate = False    # decided per concept set by `_separation_helps`
         self._proto: dict[str, np.ndarray] = {}   # word → running-mean feature (prototype, for re-plant)
+        self._planted: dict[str, tuple] = {}      # word → (phases, depth) currently dug into W — so one can be re-dug
         self._n: dict[str, int] = {}              # times grounded (confidence)
         self._edges: dict[tuple, float] = {}      # (from, to) → weight — causal followed_by between concepts
         self.lr = float(learn_rate)
@@ -57,45 +76,122 @@ class VisionConcepts:
         else:
             self._proto[w] = _unit((1.0 - self.lr) * self._proto[w] + self.lr * f)
             self._n[w] += 1
-        self._replant()
+        # ⊙⊙ ONE CONCEPT MOVED, SO ONE WELL IS RE-DUG — not the whole field. Learning re-planted every
+        # prototype it had ever known, so grounding a word cost O(everything grounded): measured on
+        # the live organ, 1 ms at one concept against 1284 ms at three hundred, while RECOGNISING
+        # stayed flat (10 → 13 ms). Seven of these organs run (letters, shapes, colour, texture…), so
+        # that was the ceiling on how much a substrate could be taught to see. W is a sum of rank-1
+        # wells: the one that changed is subtracted and put back at its new depth, and the rest are
+        # untouched. Same field, exactly — only the separator's ANSWER can move every well at once,
+        # and that is the one case that still rebuilds.
+        sep = self._separation_helps()
+        if sep != self._separate:          # the separator changed its mind → every well moves
+            self._replant(separate=sep)
+        else:
+            self._plant_one(w)             # …otherwise only this one did, new or not
 
-    def _replant(self) -> None:
+    def _plant_one(self, w: str) -> None:
+        """Re-dig ONE concept's basin at its current shape and depth (subtract the old, add the new)."""
+        old = self._planted.get(w)
+        if old is not None:
+            z = np.exp(1j * old[0])
+            self._bc.W_sym -= old[1] * np.outer(z, z.conj()) / self._bc.n
+        proto = self._proto[w]
+        xi = self._bc._project(self._dg(proto) if self._separate else proto)
+        weight = 1.0 + float(np.log(max(1, self._n.get(w, 1))))
+        z = np.exp(1j * xi)
+        self._bc.W_sym += weight * np.outer(z, z.conj()) / self._bc.n
+        np.fill_diagonal(self._bc.W_sym, 0)
+        self._bc._nodes[w] = xi.copy()
+        self._planted[w] = (xi.copy(), weight)
+
+    def _replant(self, separate: "bool | None" = None) -> None:
         """Rebuild the wave neocortex from the current prototypes — plant each concept as a phase
-        attractor (feature → projection → Hopfield outer-product), then re-lay the causal edges so
-        followed_by survives a prototype update. Cheap (few concepts); keeps the planted field in
-        sync with the prototypes instead of accumulating stale outer-products."""
+        attractor (feature → projection → Hopfield outer-product). Runs on a LOAD and whenever the
+        separator's answer flips (which re-projects everything); a single concept's learning takes
+        `_plant_one`. Succession is NOT re-laid into the wave — it lives in `_edges` as a Hebbian
+        COUNT, the same graph-free prior hearing uses; the wave holds recognition, not what-follows."""
         self._bc = BeliefCore(n_units=self._n_units, seed=self._seed)
+        self._separate = self._separation_helps() if separate is None else bool(separate)
+        self._planted = {}
         for w, proto in self._proto.items():
-            self._bc.plant_belief(w, proto)       # project feature → phases, plant attractor (node)
-        for (a, b), wgt in self._edges.items():   # re-lay followed_by edges among the concept nodes
-            if a in self._bc._nodes and b in self._bc._nodes:
-                self._bc.plant_edge(self._bc._nodes[a], self._bc._nodes[b], weight=wgt)
+            # weight ~ how OFTEN this concept was grounded → a deeper basin for a frequently-lived one
+            # (idea 4: the wave carries frequency in DEPTH, as the store did in node multiplicity). A gentle
+            # log so a 100×-seen concept doesn't swamp a fresh one; ×1 for a once-seen. Plant ONCE (not N
+            # times) — no stale outer-products, the depth is clean.
+            self._plant_one(w)
+
+    def _separation_helps(self) -> bool:
+        """Does the separator actually spread THIS set apart, right now? Two things, both earned.
+
+        A YOUNG organ must not separate. With one or two prototypes there is no population to be
+        orthogonal to, and orthogonalising a lone trace only throws its detail away — the field's
+        first attractors are laid in the wrong space and everything after is anchored to them.
+        Blanket separation reads 'S2UP2HCH' for 'SHUP2UCH', drops drawing recall to 6/16 from 12/16
+        and end-to-end word reading to 1/3 from 3/3; the guard restores all three.
+
+        And past the guard it still has to ASK, per replant, because the answer keeps changing as a
+        set fills: on the live letter organ the comparison says no on 70 of 260 replants, and taking
+        it out — separating unconditionally once mature — breaks reading and drawing again. The
+        criterion is a COMPARISON, never a bar: project the prototypes both ways, keep whichever
+        leaves the concepts further apart.
+
+        ⚠ I claimed once that a mature letter organ is simply indifferent and cut this back to the
+        guard alone. Two probes went red. The A/B that suggested it compared «rule» against «forced
+        off» and found them equal — which says the rule's ANSWER was often no, not that the question
+        was idle. Equal outcomes do not mean an idle mechanism.
+        """
+        if len(self._proto) < _SEPARATION_MIN_CONCEPTS:
+            return False
+        # ⊙ ASKED OF A SAMPLE, because the question is a POPULATION one. «Does the separator spread
+        # this set apart» is a mean over pairs, and a mean does not need every pair — comparing all
+        # of them is O(V²) projections on EVERY grounded word, which is most of what made learning
+        # cost the size of what was already learned. A few dozen prototypes answer the same question
+        # at constant cost. Deterministic (seeded, sorted keys), so the answer does not flicker.
+        keys = sorted(self._proto)
+        if len(keys) > _SEPARATION_SAMPLE:      # an EVEN stride, not a draw: a sample that re-rolls
+            step = len(keys) / float(_SEPARATION_SAMPLE)   # every time would make the answer flicker,
+            keys = [keys[int(i * step)] for i in range(_SEPARATION_SAMPLE)]   # and each flip rebuilds
+        protos = [self._proto[k] for k in keys]
+
+        def spread(fn) -> float:
+            ph = [self._bc._project(fn(p)) for p in protos]
+            r = [float(np.cos(ph[i] - ph[j]).mean())
+                 for i in range(len(ph)) for j in range(i + 1, len(ph))]
+            return float(np.mean(r))          # lower = concepts further apart = easier to tell apart
+
+        return spread(self._dg) < spread(lambda p: p)
 
     def learn_transition(self, prev_word: str, cur_word: str) -> None:
-        """Plant a causal followed_by edge between two successive recognised concepts — active
-        inference on the WAVE (belief_core asymmetric phase edge), not in the graph. The field
-        learns what view follows what, so `predict_next` can generate the EXPECTED next, and an
-        unexpected transition (cat → suddenly dog) reads as causal surprise."""
+        """Strengthen the succession prev→cur — a Hebbian COUNT (`_edges`), not a planted wave edge.
+        The count is what the route lap already trusts over the belief-settle («the settle drifts to a
+        neighbour among similar attractors, but the edge COUNTS are exact»), so views learn what follows
+        what the same graph-free way hearing does; `next_after` reads the count, an unexpected transition
+        (cat → suddenly dog) is the surprise."""
         a, b = str(prev_word or "").strip(), str(cur_word or "").strip()
         if not a or not b or a == b or a not in self._proto or b not in self._proto:
             return
         self._edges[(a, b)] = self._edges.get((a, b), 0.0) + 1.0
-        if a in self._bc._nodes and b in self._bc._nodes:
-            self._bc.plant_edge(self._bc._nodes[a], self._bc._nodes[b], weight=1.0)
 
-    def _settle(self, feature) -> "np.ndarray | None":
-        """Project a feature into phases and let the field settle into an attractor (the denoise)."""
+    def _settle(self, feature, expect: "str | None" = None, mu: float = 0.0) -> "np.ndarray | None":
+        """Project a feature into phases and let the field settle into an attractor (the denoise).
+        `expect` + `mu` add a top-down expectation pull toward that learned concept (active-inference prior)."""
         if not self._proto:
             return None
         f = _unit(feature)
         if f.size == 0 or not np.any(f):
             return None
-        return self._bc._settle(self._bc._project(f) % TWO_PI, 80)
+        target = self._bc._nodes.get(expect) if expect else None
+        return self._bc._settle(
+            self._bc._project(self._dg(f) if self._separate else f) % TWO_PI, 80,
+            target=target, mu=mu)
 
-    def recognize(self, feature) -> "tuple[str | None, float]":
+    def recognize(self, feature, expect: "str | None" = None, mu: float = 0.0) -> "tuple[str | None, float]":
         """Pattern-complete the input onto the nearest visual attractor — phase resonance, not cos.
-        Substrate-relative (mean+kσ over the other concepts); None if no clear winner (→ novelty)."""
-        settled = self._settle(feature)
+        Substrate-relative (mean+kσ over the other concepts); None if no clear winner (→ novelty).
+        `expect` + `mu` bias the settle toward an EXPECTED concept (top-down prior): an ambiguous view
+        tips to the expectation, a clear one overrides it."""
+        settled = self._settle(feature, expect=expect, mu=mu)
         if settled is None:
             return None, 0.0
         words = list(self._bc._nodes)
@@ -123,40 +219,47 @@ class VisionConcepts:
             return 2.0
         return float(1.0 - np.cos(settled - node).mean())
 
-    def predict_next(self, feature) -> "tuple[str | None, float]":
-        """The next VIEW the learned causal edges lead to from here (active inference — генеративное
-        предсказание следующего вида, не прошлый кадр). Empty until followed_by edges are planted;
-        reuses belief_core.predict directly because the concept is already a wave node."""
-        if not self._proto:
-            return None, 0.0
-        return self._bc.predict(self._bc._project(_unit(feature)) % TWO_PI)
-
     def next_after(self, word: str) -> "tuple[str | None, float]":
-        """What the causal edges predict AFTER this concept — генеративный проход по волне от the
-        concept node itself. Lets feed_image ask «что я жду увидеть дальше» and flag an unexpected
-        transition (cat → suddenly dog) as causal surprise."""
-        node = self._bc._nodes.get(str(word or "").strip())
-        if node is None:
+        """What usually follows `word` — the strongest Hebbian succession COUNT (argmax over `_edges`),
+        weighted by how consistently it followed (count / total). Graph-free: NO wave-settle pass, which
+        drifts to a neighbour among similar attractors (the route lap found the counts exact instead —
+        this unifies views onto the same read). Lets the eye ask «что я жду увидеть дальше» and flag an
+        unexpected transition as surprise. (word|None, conf)."""
+        a = str(word or "").strip()
+        outs = {b: w for (p, b), w in self._edges.items() if p == a}
+        if not outs:
             return None, 0.0
-        return self._bc.predict(node)
-
-    def route(self, start: str, goal: str, max_steps: int = 8) -> list:
-        """Mental NAVIGATION — a route from start to goal by spreading activation along the
-        followed_by edges (the wave «прокладывает маршрут», диван→дверь→кухня). Greedy walk along
-        the strongest learned transitions; returns the place sequence, or [] if it doesn't reach the
-        goal. Pure belief_core (concepts/route layer); the grid gives the metric beside it."""
-        cur, path, seen = str(start or "").strip(), [], set()
-        cur and path.append(cur)
-        seen.add(cur)
-        for _ in range(max_steps):
-            if cur == goal:
-                return path
-            nxt, _ = self.next_after(cur)
-            if not nxt or nxt in seen:
-                break
-            path.append(nxt); seen.add(nxt); cur = nxt
-        return path if path and path[-1] == goal else []
+        total = sum(outs.values())
+        nxt = max(outs, key=outs.get)
+        return nxt, float(outs[nxt]) / total if total else 0.0
 
     def concepts(self) -> dict[str, int]:
         """Grounded concepts → times reinforced (confidence)."""
         return dict(self._n)
+
+    # ── persistence (what was LEARNED must outlive the process) ──────────────────────
+    # This organ is not «vision»: letters, object shapes and now heard WORDS are all concepts in it.
+    # So one serializer covers every one of them — and the alternative was three. Only the prototypes,
+    # their exposure counts and the succession COUNTS (`_edges`, the graph-free Hebbian prior) are
+    # stored: the wave field is REBUILT from the prototypes on load (`_replant`), exactly as it is
+    # rebuilt after every act of learning. Nothing that can be re-derived is persisted.
+    def to_dict(self) -> dict:
+        return {
+            "n_units": int(self._n_units),
+            "seed": int(self._seed),
+            "lr": float(self.lr),
+            "proto": {w: [round(float(v), 5) for v in p] for w, p in self._proto.items()},
+            "n": {w: int(c) for w, c in self._n.items()},
+            "edges": [[a, b, float(wt)] for (a, b), wt in self._edges.items()],
+        }
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "VisionConcepts":
+        obj = cls(n_units=int(d.get("n_units", 256)),
+                  learn_rate=float(d.get("lr", 0.15)),
+                  seed=int(d.get("seed", 11)))
+        obj._proto = {w: np.asarray(p, dtype=float) for w, p in (d.get("proto") or {}).items()}
+        obj._n = {w: int(c) for w, c in (d.get("n") or {}).items()}
+        obj._edges = {(a, b): float(wt) for a, b, wt in (d.get("edges") or [])}
+        obj._replant()                      # the field is grown back from the prototypes, not stored
+        return obj

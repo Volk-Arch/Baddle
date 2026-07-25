@@ -213,17 +213,33 @@ class AffectMixin:
                         # neighbourhood is INCOMPLETE (one side missing) → the substrate
                         # found its OWN gap, no user needed. The window is already loaded;
                         # the existing surface→scout→ingest→REM chain closes it from here.
-                        self._maybe_self_gap(emb, text)
-                        # SYNTHESIS: the held portrait may also be RIPE to bind — two distant concepts
-                        # held at once fuse into a new one (a metaphor), the wave loop's «create new».
-                        self._maybe_bind_insight()
-                        # ROLE-BRIDGE: a spontaneous STRUCTURAL analogy — the drift word's role-mate in
-                        # another domain surfaces (папа → солнце), drift by FORM not meaning/phase.
-                        self._maybe_role_bridge(text)
+                        # These three are LLM-bearing (scout-gap / metaphor / structural analogy) —
+                        # the daydream DRIFT above is wave-only and keeps running, but the heavy
+                        # tail YIELDS while the senses own the loop, or it stalls the drive mid-
+                        # corner (`_senses_live`). It resumes the moment the stream quiets.
+                        if not self._senses_live():
+                            self._maybe_self_gap(emb, text)
+                            # SYNTHESIS: the held portrait may be RIPE to bind — two distant concepts
+                            # held at once fuse into a new one (a metaphor), the wave's «create new».
+                            self._maybe_bind_insight()
+                            # ROLE-BRIDGE: a spontaneous STRUCTURAL analogy — the drift word's role-
+                            # mate in another domain surfaces (папа → солнце), drift by FORM.
+                            self._maybe_role_bridge(text)
             except Exception:
                 pass
             ph = self._cortical_text_adapter.encode(drift_text)
             self._set_cortical_input_slot(*self.CORTICAL_PHONEMIC_SLOTS, ph)
+            # …and the MEANING slot beside it, the way a heard message does (process/chat: «units carry
+            # sense, so cross-time STDP learns causal MEANING from lived experience, not just form-
+            # transitions»). Only the chat half of that two-pathway design was ever wired: the drift wrote
+            # FORM alone, so the substrate's OWN thinking taught its cortex nothing but sound-shape — and
+            # form is the degenerate channel (different words sit at 0.81–0.92 phase-proximity, a cochlea
+            # erases order by design). Its own thought deserves the same two pathways an outside voice gets.
+            try:
+                _sem = self._cortical_semantic_adapter.encode(drift_text, self.text_encoder)
+                self._set_cortical_input_slot(*self.CORTICAL_SEMANTIC_SLOTS, _sem)
+            except Exception:
+                pass
 
     def _maybe_self_gap(self, emb, text: str) -> None:
         """Self-learning-at-rest (docs how-baddle-works § «Сны наяву»). The daydream drift

@@ -1,0 +1,212 @@
+"""carla_drive_route_capture — the same route, but DRIVEN. The one capture that has speed in it.
+
+Every attention hypothesis on the roadmap is about driving: «когда едешь — больше внимания на
+ближние объекты; медленнее едешь — больше деталей». The existing route capture teleports the ego
+along waypoints at a fixed 1.5 m step, so there is no speed in the data AT ALL — a distance probe
+run on it tested the shadow of the hypothesis, not the hypothesis (it came back flat, 0.54σ against
+0.60σ, and that null means nothing). The same gap blocks the felt third of an episode: constant-step
+teleport never produces the state variation the «состояние» of (место ⊕ объект ⊕ состояние) needs.
+
+Autopilot is not the answer either — it wandered, and produced 230 «revisits» not one of which
+shared a heading, which is unpassable by construction for a directional view.
+
+So: the fixed waypoint ROUTE is kept (same streets, same headings, a revisit is a real revisit) and
+the ego DRIVES it under physics — pure-pursuit steering toward a speed-scaled lookahead, and a target
+speed set by the curvature AHEAD, so the car brakes into corners and opens up on straights the way
+the hypotheses assume. Frames are taken on a fixed TIME interval rather than a fixed distance, which
+is the whole point: at constant time, speed becomes the spacing between frames.
+
+Laps differ the way laps really differ — a small lateral/heading jitter at the start and a different
+cruise speed each lap (nobody drives a road at the same speed twice), so the same place is met again
+from a slightly different approach at a different pace. Never the same frame.
+
+Records per frame: rgb · depth (metres) · x, y, yaw, lap, SPEED (m/s).
+
+⚠ Runs on .venv-carla10:  .venv-carla10/Scripts/python.exe scripts/carla_drive_route_capture.py
+"""
+from __future__ import annotations
+
+import os
+import sys
+import math
+
+import numpy as np
+
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "media", "carla_drive_route")
+W, H, FOV = 256, 144, 90.0
+STEP_M, ROUTE_M, LAPS = 1.5, 340.0, 4
+DT = 0.05                      # 20 Hz physics
+CAPTURE_EVERY = 4              # → 5 Hz frames; at 9 m/s that is 1.8 m apart, at 3 m/s 0.6 m
+CRUISE, SLOW = 9.0, 3.0        # m/s — open road vs tight corner
+CURV_GAIN = 0.22               # how hard curvature ahead pulls the target speed down
+LOOKAHEAD_MIN, LOOKAHEAD_K = 4.0, 0.9      # metres, and metres per m/s of speed
+MAX_TICKS_PER_LAP = 4000
+JITTER_LAT, JITTER_YAW = 0.7, 4.0
+
+
+def _clamp(v, lo, hi):
+    return lo if v < lo else (hi if v > hi else v)
+
+
+def _curvature_ahead(route, ri, span=12):
+    """Degrees of heading change over the next ~span·STEP_M metres of ROUTE — known before the corner
+    is reached, which is what lets the car brake INTO it rather than discover it."""
+    a = route[min(ri, len(route) - 1)].transform.rotation.yaw
+    b = route[min(ri + span, len(route) - 1)].transform.rotation.yaw
+    return abs((b - a + 180.0) % 360.0 - 180.0)
+
+
+def _advance(route, loc, ri):
+    """Nearest route index at or ahead of `ri` — progress along the route, never backwards."""
+    best, bd = ri, route[ri].transform.location.distance(loc)
+    for j in range(ri + 1, min(ri + 40, len(route))):
+        d = route[j].transform.location.distance(loc)
+        if d < bd:
+            best, bd = j, d
+    return best
+
+
+def main() -> int:
+    import carla
+    import queue
+
+    os.makedirs(OUT, exist_ok=True)
+    client = carla.Client("127.0.0.1", 2000)
+    client.set_timeout(60.0)
+    world = client.get_world()
+    original = world.get_settings()
+    actors = []
+    try:
+        s = world.get_settings()
+        s.synchronous_mode = True
+        s.fixed_delta_seconds = DT
+        world.apply_settings(s)
+        bp = world.get_blueprint_library()
+        for a in world.get_actors().filter("*"):
+            if getattr(a, "attributes", {}).get("role_name", "").startswith("baddle_"):
+                try:
+                    a.destroy()
+                except Exception:
+                    pass
+        cmap = world.get_map()
+
+        wp = cmap.get_waypoint(cmap.get_spawn_points()[0].location, project_to_road=True)
+        route, travelled = [wp], 0.0
+        while travelled < ROUTE_M:
+            nxt = route[-1].next(STEP_M)
+            if not nxt:
+                break
+            pick = nxt[0]
+            if len(nxt) > 1:                       # at a fork keep the straightest continuation
+                cur = route[-1].transform.rotation.yaw
+                pick = min(nxt, key=lambda w: abs((w.transform.rotation.yaw - cur + 180) % 360 - 180))
+            travelled += route[-1].transform.location.distance(pick.transform.location)
+            route.append(pick)
+        print(f"[drive] {len(route)} waypoints, {travelled:.0f} m", flush=True)
+
+        cam_bp = bp.find("sensor.camera.rgb")
+        dep_bp = bp.find("sensor.camera.depth")
+        for b in (cam_bp, dep_bp):
+            b.set_attribute("image_size_x", str(W))
+            b.set_attribute("image_size_y", str(H))
+            b.set_attribute("fov", str(FOV))
+        vbp = (bp.filter("vehicle.dodge.charger") or bp.filter("vehicle.*"))[0]
+        vbp.set_attribute("role_name", "baddle_drive_probe")
+        veh = world.try_spawn_actor(vbp, route[0].transform)
+        if veh is None:
+            print("[drive] spawn blocked")
+            return 1
+        actors.append(veh)
+        eye = carla.Transform(carla.Location(x=1.4, z=1.5))
+        cam = world.spawn_actor(cam_bp, eye, attach_to=veh)
+        dep = world.spawn_actor(dep_bp, eye, attach_to=veh)
+        actors += [cam, dep]
+        q, qd = queue.Queue(), queue.Queue()
+        cam.listen(q.put)
+        dep.listen(qd.put)
+
+        rng = np.random.default_rng(11)
+        cap = len(route) * LAPS * 3
+        frames = np.zeros((cap, H, W, 3), dtype=np.uint8)
+        depths = np.zeros((cap, H, W), dtype=np.float32)
+        poses = np.zeros((cap, 5), dtype=np.float64)      # x, y, yaw, lap, speed (m/s)
+        k = 0
+        for lap in range(LAPS):
+            tr = route[0].transform
+            yaw0 = tr.rotation.yaw
+            loc0 = carla.Location(x=tr.location.x, y=tr.location.y, z=tr.location.z + 0.3)
+            rot0 = carla.Rotation(pitch=0.0, yaw=yaw0, roll=0.0)
+            if lap > 0:                                   # a different approach, not a replay
+                lat = float(rng.uniform(-JITTER_LAT, JITTER_LAT))
+                loc0.x += lat * math.cos(math.radians(yaw0 + 90.0))
+                loc0.y += lat * math.sin(math.radians(yaw0 + 90.0))
+                rot0.yaw += float(rng.uniform(-JITTER_YAW, JITTER_YAW))
+            veh.set_transform(carla.Transform(loc0, rot0))
+            veh.set_target_velocity(carla.Vector3D(0, 0, 0))
+            veh.set_target_angular_velocity(carla.Vector3D(0, 0, 0))
+            cruise = CRUISE * (0.85 + 0.10 * lap)         # nobody drives a road at the same speed twice
+            ri, ticks, lap0 = 0, 0, k
+            for _ in range(4):                            # let the drop settle before driving
+                world.tick()
+                q.get(timeout=20.0), qd.get(timeout=20.0)
+            while ri < len(route) - 2 and ticks < MAX_TICKS_PER_LAP:
+                t = veh.get_transform()
+                loc = t.location
+                v = veh.get_velocity()
+                speed = math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
+                ri = _advance(route, loc, ri)
+
+                # STEER — pure pursuit toward a point that recedes as the car speeds up
+                look = LOOKAHEAD_MIN + LOOKAHEAD_K * speed
+                tgt_i, acc = ri, 0.0
+                while tgt_i < len(route) - 1 and acc < look:
+                    acc += route[tgt_i].transform.location.distance(route[tgt_i + 1].transform.location)
+                    tgt_i += 1
+                tp = route[tgt_i].transform.location
+                desired = math.atan2(tp.y - loc.y, tp.x - loc.x)
+                err = (desired - math.radians(t.rotation.yaw) + math.pi) % (2 * math.pi) - math.pi
+                steer = _clamp(err / (math.pi / 4.0), -1.0, 1.0)
+
+                # SPEED — the corner is known before it arrives, so the car brakes INTO it
+                want = max(SLOW, cruise - CURV_GAIN * _curvature_ahead(route, ri))
+                dv = want - speed
+                ctrl = carla.VehicleControl(
+                    throttle=float(_clamp(0.45 * dv, 0.0, 0.75)),
+                    steer=float(steer),
+                    brake=float(_clamp(-0.35 * dv, 0.0, 1.0)))
+                veh.apply_control(ctrl)
+                world.tick()
+                img, idp = q.get(timeout=20.0), qd.get(timeout=20.0)
+                if ticks % CAPTURE_EVERY == 0 and k < cap:
+                    frames[k] = np.frombuffer(img.raw_data, dtype=np.uint8).reshape(H, W, 4)[..., :3][..., ::-1]
+                    raw = np.frombuffer(idp.raw_data, dtype=np.uint8).reshape(H, W, 4).astype(np.float64)
+                    depths[k] = ((raw[..., 2] + raw[..., 1] * 256.0 + raw[..., 0] * 65536.0)
+                                 / 16777215.0 * 1000.0).astype(np.float32)
+                    poses[k] = (loc.x, loc.y, t.rotation.yaw, lap, speed)
+                    k += 1
+                ticks += 1
+            sp = poses[lap0:k, 4]
+            print(f"[drive] lap {lap}: {k - lap0} frames, {ticks} ticks, "
+                  f"speed {sp.min():.1f}–{sp.max():.1f} m/s (mean {sp.mean():.1f})", flush=True)
+        np.save(os.path.join(OUT, "frames.npy"), frames[:k])
+        np.save(os.path.join(OUT, "depths.npy"), depths[:k])
+        np.save(os.path.join(OUT, "poses.npy"), poses[:k])
+        allsp = poses[:k, 4]
+        print(f"[drive] {k} frames over {LAPS} driven laps → media/carla_drive_route/", flush=True)
+        print(f"[drive] speed across the capture: {allsp.min():.1f}–{allsp.max():.1f} m/s, "
+              f"sd {allsp.std():.2f} — THIS is what the teleport had none of", flush=True)
+        return 0
+    finally:
+        for a in reversed(actors):
+            try:
+                a.destroy()
+            except Exception:
+                pass
+        try:
+            world.apply_settings(original)
+        except Exception:
+            pass
+
+
+if __name__ == "__main__":
+    sys.exit(main())

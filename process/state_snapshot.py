@@ -198,6 +198,30 @@ def _subsystem_counts(rt: "Runtime", ctx: dict) -> dict:
     }
 
 
+def _channel_speeds(rt: "Runtime") -> dict:
+    """Wave SPEED per cortical channel (movement over baseline in each oscillator slot) — Igor 2026-07-17:
+    split the «о чём думает» panel by СЛУХ / МЫШЛЕНИЕ / ВИЗУАЛ so you SEE what moves and WHERE. Slot = a
+    range of the resonator's units (phonemic = hearing, semantic = thinking, visual = seeing)."""
+    import numpy as _np
+    cr = getattr(rt.substrate, "cortical_resonator", None)
+    if cr is None or getattr(cr, "last_velocity", None) is None:
+        return {}
+    vel = _np.abs(_np.asarray(cr.last_velocity, dtype=float) - _np.asarray(cr.intrinsic_velocity, dtype=float))
+    n = len(vel)
+
+    def _ch(slots) -> float:
+        try:
+            s, e = int(slots[0]), min(int(slots[1]), n)
+            return round(float(_np.mean(vel[s:e])), 3) if e > s else 0.0
+        except Exception:
+            return 0.0
+    return {
+        "слух": _ch(getattr(rt, "CORTICAL_PHONEMIC_SLOTS", (0, 0))),
+        "мышление": _ch(getattr(rt, "CORTICAL_SEMANTIC_SLOTS", (0, 0))),
+        "визуал": _ch(getattr(rt, "CORTICAL_VISUAL_SLOTS", (0, 0))),
+    }
+
+
 def _cortical(rt: "Runtime", ctx: dict) -> dict:
     """N=64 cortical resonator coherence / active count / subtractive flag, plus the wave-neocortex
     (belief_core) size — how many beliefs have crystallised from lived experience (self-beliefs first)."""
@@ -209,8 +233,18 @@ def _cortical(rt: "Runtime", ctx: dict) -> dict:
             "coherence": rt.substrate.cortical_resonator.coherence(),
             "active_coherence": rt.substrate.cortical_resonator.active_coherence(),
             "active_units": rt.substrate.cortical_resonator.active_unit_count(),
+            # wave SPEED (movement over the resting baseline) — «осело» (settled, slow) vs «движется» (thinking).
+            # Igor 2026-07-17: осело = скорость упала, NOT coherence; this is what the «о чём думает» panel shows —
+            # the mind moving (a thought in progress) vs a thought that dozrela.
+            "speed": round(float(getattr(rt, "_coupling_smooth", 0.0)), 3),
+            "moving": bool(getattr(rt, "_coupling_armed", False)),   # armed = a thought is MOVING (not yet settled)
+            "channels": _channel_speeds(rt),                         # per-channel speed — слух/мышление/визуал (что движется куда)
         },
         "belief_core": {"nodes": int(bc.n_nodes) if bc is not None else 0},
+        # ХОД МЫСЛЕЙ (Igor 2026-07-17) — the trail of recently SETTLED thoughts (each «придумал» ИТОГ =
+        # the concepts that dozreli), newest last. The «мысли baddle» panel shows the flow, not just the
+        # current one — сами мысли, их ход.
+        "thoughts": list(getattr(rt, "_thought_trail", []) or [])[-6:],
     }
 
 
@@ -523,14 +557,13 @@ def _prediction_loop(rt: "Runtime", ctx: dict) -> dict:
 
 def _latest_observers(rt: "Runtime", ctx: dict) -> dict:
     """Latest values stashed by per-tick observers (capacity_forecast,
-    fragility EWS, cortical_tone, input_surprise, identity). Each runs
+    fragility EWS, input_surprise, identity). Each runs
     elsewhere и stashes its latest на Runtime; this domain just surfaces
     them so the snapshot stays a single source rather than relying on
     bolt-on appends in Runtime.state_snapshot."""
     return {
         "capacity_forecast": getattr(rt, "_capacity_forecast_latest", None),
         "fragility": getattr(rt, "_fragility_latest", None),
-        "cortical_tone": getattr(rt, "_last_cortical_tone", None),
         "input_surprise": getattr(rt, "_last_input_surprise", None),
         "identity": getattr(rt, "_last_identity", None),
     }
@@ -617,7 +650,66 @@ def _inner_voice(rt: "Runtime", ctx: dict) -> dict:
 # ── Registry ───────────────────────────────────────────────────────────
 
 
+def _maturation(rt: "Runtime", ctx: dict) -> dict:
+    """«Вес смещается к S1» — the one curve, read across every modality that has a teacher.
+
+    Each sense started out carried by an external instrument and is supposed to outgrow it. Those
+    curves existed separately and nowhere together, so nobody could see the actual claim of this
+    project happening (or failing to): the substrate taking over from its teachers.
+
+      · hearing — the share of turns still handed to vosk, and the vocabulary it hears by itself.
+      · reading / semantics / shapes — the eye's teacher-decay weights (1 = leaning on being told,
+        → 0 as it recognises on its own).
+      · dialogue — how much of what gets SAID traces back to the substrate's own recall rather than
+        being filled in by the language organ (process/s1_weight). Not a gate — the organ always
+        speaks — but the honest reading of «weight to S1».
+
+    Read-only: every number here is produced by the organ that owns it. Nothing is computed twice."""
+    vs = getattr(rt, "_video_stream", None)
+    hearing = getattr(rt, "_hearing", None)
+    out: dict = {}
+    if hearing is not None:
+        try:
+            m = hearing.maturity()
+            out["hearing"] = {
+                "vocabulary": m["vocabulary"],
+                "teacher_share": m["teacher_share"],   # vosk's share — falls as words ground
+                "own_calls": m["own_calls"],
+                "teacher_calls": m["teacher_calls"],
+            }
+        except Exception:
+            pass
+    if vs is not None:
+        out["vision"] = {
+            "read_teacher_w": round(float(getattr(vs, "_read_teacher_w", 1.0)), 3),
+            "sem_teacher_w": round(float(getattr(vs, "_sem_teacher_w", 1.0)), 3),
+            "shape_teacher_w": round(float(getattr(vs, "_shape_teacher_w", 1.0)), 3),
+            "letters": len(getattr(vs, "_letter_concepts", None).concepts())
+            if getattr(vs, "_letter_concepts", None) else 0,
+            "forms": len(getattr(vs, "_object_forms", {}) or {}),
+        }
+    s1 = getattr(rt, "_last_s1_weight", None)
+    if s1:
+        out["dialogue"] = s1
+    return {"maturation": out} if out else {"maturation": None}
+
+
+def _relay(rt: "Runtime", ctx: dict) -> dict:
+    """The sensory relay — what the thalamic gate passes to the cortex right now: the arousal TONE
+    (wake — circadian ∨ arousal; low = drowsing toward burst) and per-channel ATTENTION (a routine
+    channel dims toward half, a surprising one stays sharp). This is «на чём внимание» at the INPUT,
+    beside consciousness's «на чём внимание» at the concept level (current_focus)."""
+    att = getattr(rt, "_relay_attention", {}) or {}
+    return {"relay": {
+        "wake": round(float(getattr(rt, "_relay_wake", 1.0)), 3),
+        "visual": round(float(att.get("visual", 1.0)), 3),
+        "phonemic": round(float(att.get("phonemic", 1.0)), 3),
+        "saccading": bool(getattr(rt, "_saccading", False)),
+    }}
+
+
 DOMAINS: list[Callable[["Runtime", dict], dict]] = [
+    _relay,
     _kinematic,
     _named,
     _attribution,
@@ -644,6 +736,7 @@ DOMAINS: list[Callable[["Runtime", dict], dict]] = [
     _latest_observers,
     _consciousness_stream,
     _inner_voice,
+    _maturation,
 ]
 
 

@@ -29,7 +29,10 @@ FEEDBACK_STRENGTH = 3.0
 @bp.route("/api/node/feedback", methods=["POST"])
 def api_node_feedback():
     """Like/dislike a graph node → Beta belief update. Body: {node_id, vote}
-    where vote = +1 (like) / −1 (dislike). Returns {ok, confidence}."""
+    where vote = +1 (like) / −1 (dislike). Returns {ok, confidence, ci} — the
+    updated belief AND its credible interval, so the vote shows not just where
+    the belief moved but how SURE it is (a lone vote = wide band, accumulated
+    evidence = tight). `ci` reads the Beta posterior directly (confidence_ci)."""
     data = request.get_json(silent=True) or {}
     try:
         node_id = int(data.get("node_id"))
@@ -45,7 +48,8 @@ def api_node_feedback():
     if not ok:
         return jsonify({"ok": False, "error": "node not found"}), 404
     node = rt.graph.get_node(node_id)
-    return jsonify({"ok": True, "confidence": node.confidence})
+    return jsonify({"ok": True, "confidence": node.confidence,
+                    "ci": rt.graph.confidence_ci(node_id)})
 
 
 @bp.route("/api/wave/thinking")

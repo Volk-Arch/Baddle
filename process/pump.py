@@ -102,15 +102,22 @@ def pump_node(
         if not response:
             break
 
-        # Redundancy gate — stop immediately if LLM repeats себя.
+        # Redundancy gate — stop immediately if the substrate ALREADY holds this. «Held» is a trace in
+        # ANY memory organ: the store's nearest row OR belief_core recognising the elaboration as a known
+        # concept — recognised if EITHER (max), so the wave can only make the gate MORE sensitive as it
+        # crystallises (вес к S1). `familiarity`, not `related` (which fires on strangers).
         new_emb = encoder.encode(response)
         similar = graph.retrieve_similar(new_emb, top_k=1, min_similarity=0.0)
-        if similar and similar[0][1] > redundancy_threshold:
+        recognised = similar[0][1] if similar else 0.0
+        _bc = getattr(substrate, "belief_core", None)
+        if _bc is not None:
+            recognised = max(recognised, float(_bc.familiarity(new_emb)))
+        if recognised > redundancy_threshold:
             break
 
         # Adaptive plateau — stop early if novelty stopped changing
         # (LLM producing predictable variation, не genuine elaboration).
-        novelty = 1.0 - (similar[0][1] if similar else 0.0)
+        novelty = 1.0 - recognised
         novelty_plateau.observe(novelty)
         if novelty_plateau.plateau():
             break

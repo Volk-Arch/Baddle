@@ -202,9 +202,22 @@ def _urge_reflect(rt: "Runtime") -> float:
 def _urge_mood_recovery(rt: "Runtime") -> float:
     """Low-5HT distress — substrate's anti-depression behaviour. Urge ramps
     linearly от 0 at 5HT=0.4 (doubt/certain band split, V2 paradigm) к 1 at
-    5HT=0.0. Above the doubt band → no urge."""
+    5HT=0.0. Above the doubt band → no urge.
+
+    ALLOSTATIC, not merely homeostatic: the urge no longer waits for the fall. `process/fragility`
+    already measures critical slowing down PER AXIS, and a 5HT (`hyst`) axis whose autocorrelation
+    and variance are both climbing is a well going flat — the dip is coming. Self-soothing then
+    starts BEFORE it lands, exactly as `converge_K` fires on «approaching» instead of «stuck»
+    (feedback_self_recovery_anticipatory), but on the chemistry. The predictor was already written;
+    it just wasn't wired to the behaviour it predicts. Strength is the signal's own (substrate-
+    relative), so a faint drift barely pulls and a clear slide pulls hard."""
     try:
-        return max(0.0, (0.4 - float(rt.loop.state.chem[1])) / 0.4)
+        urge = max(0.0, (0.4 - float(rt.loop.state.chem[1])) / 0.4)     # already fallen — react
+        frag = getattr(rt, "_fragility_latest", None) or {}
+        ax = (frag.get("per_axis") or {}).get("hyst") or {}
+        if ax.get("rising"):                                            # about to fall — anticipate
+            urge = max(urge, float(ax.get("strength", 0.0)))
+        return min(1.0, urge)
     except Exception:
         return 0.0
 
@@ -296,7 +309,15 @@ def run_autonomic(rt: "Runtime") -> None:
     for d in _drives():
         if d.pause_when_present and present:
             continue
-        if d.needs_llm and not llm_ok:
+        # HEAVY DEEP-THINK YIELDS TO THE SENSES. A scout/pump converge cycle is a MULTI-SECOND
+        # synchronous LLM chain; fired mid-corner it stalls the drive loop exactly as the cochlear
+        # synth did — the very lesson learned one function up (streaming ≠ rest). The senses own the
+        # loop while a stream is live; deep-think resumes the moment they quiet (2 s window). This is
+        # NOT emergent-ifying S2's depth (roadmap keeps its tooling rich): its machinery is
+        # untouched, only WHEN it fires — you don't work a puzzle mid-corner. The settled thought and
+        # inner voice are NOT autonomic drives — they dispatch OFF the tick (`_voice_async`), so the
+        # substrate still speaks its mind while driving; only the heavy converge cycles wait.
+        if d.needs_llm and (not llm_ok or streaming):
             continue
         try:
             score = float(d.urge(rt))
