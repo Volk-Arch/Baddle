@@ -541,6 +541,8 @@ class SensorsMixin:
         deepened = [k for k, v in bc._durable_chunks.items() if k in before and v[1] > before[k] + 1e-9]
         fresh = [k for k in bc._durable_chunks if k not in before]
         key = (deepened or fresh or [None])[0]
+        if key:
+            self._word_last_key = key                     # what teach_word() would name
         if key and not bc.chunk_name(key):
             # THE NAME IS THE MEMBERS, IN ORDER — «к@0|о@1|т@2» → «кот». Unfolded RECURSIVELY, because
             # a word arrives as a chunk-of-chunks («ко» ⊕ «т»); one level would name it «т». The gate
@@ -553,6 +555,26 @@ class SensorsMixin:
                 pass
         return {"word": bc.chunk_name(key) if key else None, "key": key,
                 "known": bool(deepened), "n_words": len(bc._durable_chunks)}
+
+    def teach_word(self, name: str) -> "str | None":
+        """Name the word that just settled — the teacher on the WORD floor.
+
+        ⊙⊙ A mature reader sees the WORD, not its letters (Igor 07-25), and the reading scan agrees:
+        it over-samples, so its fixation count rarely equals the letter count (`teach_reading` has
+        always mapped fixations to letters proportionally rather than one-to-one). So the members of
+        a word are what the eye actually holds — stable visual units, not necessarily correct
+        letters. «кот» reads as т,л,м,н and «ток» as м,о,м,т: wrong as letters, but STABLE and
+        DIFFERENT, which is all an address needs. The word is recognised whole by that address; the
+        WORD it spells is a name laid on top, exactly as an object's name sits on its self-learned
+        identity. Where the members happen to be real letters, the name is read off them instead and no
+        teacher is needed at all (`see_word`)."""
+        bc = getattr(self, "_word_views", None)
+        key = getattr(self, "_word_last_key", None)
+        nm = str(name or "").strip()
+        if bc is None or not key or not nm:
+            return None
+        bc._chunk_names[str(key)] = nm
+        return key
 
     def expect_letter(self, after: str) -> "tuple[str | None, float]":
         """What letter usually FOLLOWS this one — the reader running ahead of the text («что за чем»,

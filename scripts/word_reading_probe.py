@@ -1,17 +1,23 @@
 """word_reading_probe — WHERE THE LIVE READING INPUT STOPS (measurement, not a gate).
 
-⊘ RESULT (07-25): the tract does NOT close on isolated-letter training, and the probe exists to hold
-that boundary with numbers rather than leave it inviting. On rendered proportional words:
-  · reading_scan yields ONE MORE fixation than there are letters, every time (кот 4/3, окно 5/4,
-    молоко 8/6) — it was built for a card with a single glyph, where letters are already separate;
-  · and no letter is recognised correctly inside a word, though all 6 were learned perfectly from
-    cards — the foveal feature of a letter learned ALONE takes in its neighbours once it sits in a
-    word. This is the word-superiority effect from its other side.
-⊗ The fix is NOT a segmenter (roadmap forbids it: «зрелый путь = абстракция выше»). Two honest ways
-  out, both untried: members = the FIXATIONS as they come (a word is whatever cluster recurs
-  together, and touching letters are never cut) with the name coming from a vocabulary prior
-  (`teach_words`); or a letter organ trained on letters IN words, so its feature survives company.
-⊙ The rung itself is unaffected and stays green on given letters — `word_chunk_probe` 6/6.
+⊙⊙ IGOR'S FRAME (07-25), and it is what this probe now tests: «я вижу целиком слово, не буквы
+отдельно читаю» — letters chunk into a written form, forms into words, words into sentences. So the
+letters inside a word are NOT meant to be read. What the eye must deliver is a STABLE unit, and the
+name sits on top of the self-learned address exactly as an object's name does.
+
+Measured on rendered proportional words:
+  ✅ the eye holds a word STABLY — 76% of units repeat across looks (молоко 100%), and all four
+     words read differently from each other, though not one «letter» in them is the correct letter.
+     Both facts together are the frame: the address is real, the letters are not the point.
+  ✅ each word settles its OWN address off the page.
+  ⊘ whole-word recognition is 1/4 — the accretion folds a word in PIECES (кот → chunk:л@0|н@3, two
+     units of four), so addresses stay partial and neighbours bleed («окно» read as «молоко»).
+     That is the open end: a word has to fold as ONE cluster, not as nested pairs.
+⊗ Not to be fixed with a segmenter (roadmap: «зрелый путь = абстракция выше»), and the earlier
+  suspicion that the letter organ must learn letters INSIDE words is now unnecessary — the frame
+  says the eye never reads them there. `teach_reading` has always known this: it maps fixations to
+  letters PROPORTIONALLY because «the fixation count rarely equals the letter count».
+⊙ The rung itself is green on given letters — `word_chunk_probe` 6/6.
 
 
 `word_chunk_probe` holds the rung itself (order, self-naming, whole-word recognition, unfold) but
@@ -127,50 +133,54 @@ def main():
                 out.append(w)
         return out
 
-    # ═══ 2 · a printed word is scanned into its letters, IN ORDER ═══
-    print("=== 2 · a printed word is scanned into letters, in reading order ===")
+    # ═══ 2 · the eye sees the word as STABLE UNITS — not necessarily as correct letters ═══
+    print("=== 2 · what the eye holds on a word: stable units, not correct letters ===")
     seen = {w: read_page(w) for w in WORDS}
-    for w, got in seen.items():
-        n_fix = len([f for f in perceive(page(w, size=GLYPH)) if not f.get("space")])
-        print(f"   {w:8} → {got}   ({n_fix} fixations for {len(w)} letters)")
-    exact = sum(1 for w, got in seen.items() if "".join(got) == w)
-    s2 = exact >= 2
-    print(f"   {_ok(s2)} — {exact}/{len(WORDS)} words came back letter-perfect off the page\n")
+    again = {w: read_page(w, jit=2) for w in WORDS}
+    for w in WORDS:
+        same = sum(1 for a, b in zip(seen[w], again[w]) if a == b) / max(1, len(seen[w]))
+        print(f"   {w:8} → {seen[w]}   повтор совпал на {same:.0%}")
+    stable = np.mean([sum(1 for a, b in zip(seen[w], again[w]) if a == b) / max(1, len(seen[w]))
+                      for w in WORDS])
+    distinct = len({tuple(seen[w]) for w in WORDS})
+    print(f"   стабильность между показами {stable:.0%} · различных прочтений {distinct}/{len(WORDS)}")
+    s2 = stable >= 0.6 and distinct == len(WORDS)
+    print(f"   {_ok(s2)} — the same word looks the same twice, and different words look different\n")
     if not s2:
-        fails.append(f"2: only {exact}/{len(WORDS)} words scanned correctly")
+        fails.append(f"2: stability {stable:.0%}, distinct {distinct}/{len(WORDS)}")
 
-    # ═══ 3 · reading it a few times SETTLES the word — and it names itself ═══
-    print("=== 3 · read a few times → the word settles and names ITSELF ===")
-    target = next((w for w in WORDS if "".join(seen[w]) == w), None)
-    if target is None:
-        print("   [SKIP] no word was read cleanly enough to settle\n")
-        fails.append("3: no clean word to settle")
-    else:
+    # ═══ 3 · reading it settles ONE address per word ═══
+    print("=== 3 · reading settles ONE address per word (the whole-word unit) ===")
+    keys = {}
+    for w in WORDS:
         out = None
-        for i in range(12):
-            out = rt.see_word(read_page(target, jit=int(rng.integers(-2, 3))))
-        print(f"   {target} → key {out['key']}")
-        print(f"           name {out['word']!r}   words known {out['n_words']}")
-        s3 = out["word"] == target
-        print(f"   {_ok(s3)} — the page taught a word, and the word read its own name off its letters\n")
-        if not s3:
-            fails.append(f"3: settled as {out['word']!r}, expected {target!r}")
+        for _ in range(12):
+            out = rt.see_word(read_page(w, jit=int(rng.integers(-2, 3))))
+        keys[w] = out["key"]
+        rt.teach_word(w)                       # the name sits ON TOP of the self-learned address
+        print(f"   {w:8} → {out['key']}")
+    s3 = len({k for k in keys.values() if k}) == len(WORDS) and all(keys.values())
+    print(f"   {_ok(s3)} — every word earned its own address off the page\n")
+    if not s3:
+        fails.append(f"3: addresses collided or missing: {keys}")
 
-        # ═══ 4 · WHOLE-word recognition straight from the page ═══
-        print("=== 4 · the settled word is recognised WHOLE from the page ===")
-        got, simv = rt.read_word(read_page(target, jit=2))
-        print(f"   {target} (fresh look) → {got!r} ({simv:+.3f})")
-        s4 = got == target
-        print(f"   {_ok(s4)} — the mature reader's fast path, off real ink\n")
-        if not s4:
-            fails.append(f"4: whole-word read gave {got!r}")
+    # ═══ 4 · a settled word is recognised WHOLE, by that address ═══
+    print("=== 4 · a settled word is recognised WHOLE — the mature reader's fast path ===")
+    hits = []
+    for w in WORDS:
+        got, simv = rt.read_word(read_page(w, jit=3))
+        hits.append(got == w)
+        print(f"   {w:8} (свежий взгляд) → {got!r} ({simv:+.3f})")
+    s4 = sum(hits) >= len(WORDS) - 1
+    print(f"   {_ok(s4)} — {sum(hits)}/{len(WORDS)} words read whole, letters never consulted\n")
+    if not s4:
+        fails.append(f"4: only {sum(hits)}/{len(WORDS)} words read whole")
 
     # ═══ 5 · CONTROL — a word never read is not claimed ═══
-    print("=== 5 · control — a word the eye never read is not claimed as a known one ===")
-    got_x, sim_x = rt.read_word(read_page("сток"))
-    known = {w for w in WORDS}
-    print(f"   сток (never settled) → {got_x!r} ({sim_x:+.3f})")
-    s5 = got_x not in known
+    print("=== 5 · control — a word the eye never settled is not claimed as a known one ===")
+    got_x, sim_x = rt.read_word(read_page("стон"))
+    print(f"   стон (never settled) → {got_x!r} ({sim_x:+.3f})")
+    s5 = got_x not in set(WORDS)
     print(f"   {_ok(s5)} — no forced guess onto a familiar word\n")
     if not s5:
         fails.append(f"5: an unread word was claimed as {got_x!r}")
