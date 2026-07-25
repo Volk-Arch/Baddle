@@ -61,6 +61,13 @@ def main():
 
     # ═══ 2 · the substrate FORMULATES a deictic question, live ═══
     print("=== 2 · the substrate asks «что это?» — deictic, live S2 ===")
+    # ⊙ The question is opened by my own ACT breaking against the thing (Igor 07-25) — «газую, а
+    # дерево держит» — not by dwelling on it. Give ONE durable object that lived break, the way the
+    # motor backfill delivers it; the rest of the drive stays clean, which is why they raise no
+    # question («не про каждое здание»). Where the break comes from: `consequence_grounding_probe`.
+    _, target = max(durable)
+    rt._object_held = {target}
+    rt._ground_consequence(0.3)
     events = []
     rt._emit_event = lambda k, v: events.append((k, v))       # capture the emitted question
     rt._curious_about_object()

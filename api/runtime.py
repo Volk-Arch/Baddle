@@ -2643,7 +2643,7 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             proj = getattr(self, "_object_proj", None)
             if not held or proj is None:
                 return None
-            cons = [c for c in (self.object_consequence(o) for o in held) if c]
+            cons = [(c, o) for c, o in ((self.object_consequence(o), o) for o in held) if c]
             if not cons:
                 return None
             import numpy as _np
@@ -2652,13 +2652,18 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                 return proj._project(_np.asarray(self.text_encoder.encode(w), dtype=float))
             stop_ph = ph("стоп остановиться опасность нельзя тормозить")
             go_ph = ph("ехать продолжать можно вперёд свободно")
-            biases = []
-            for c in cons:
+            biases, weights = [], []
+            for c, o in cons:
                 cph = ph(c)
                 s = float(_np.cos(cph - stop_ph).mean())
                 g = float(_np.cos(cph - go_ph).mean())
                 biases.append(g - s)                          # GO → positive outcome, STOP → negative
-            return float(_np.mean(biases))
+                # ⊙ A word LIVED pulls harder than a word merely TOLD (Igor 07-24: символ пуст без
+                # пережитого). Grounding never gates — hearsay still steers, as it did — it only wins
+                # the tie: an object whose «стоп» was paid for in a crash outweighs one that was
+                # described. `consequence_grounding` is substrate-relative, so this adds no scale.
+                weights.append(1.0 + self.consequence_grounding(o))
+            return float(_np.average(biases, weights=weights))
         except Exception:
             return None
 

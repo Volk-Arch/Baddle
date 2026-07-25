@@ -48,14 +48,17 @@ def main():
         print("  [SKIP] LLM not active.")
         return 1
 
-    # stand in for see_object: a NAMED, held, dwelt object with NO consequence yet
+    # stand in for see_object: a NAMED, held object with NO consequence yet, that my own act has
+    # already broken against — the gate is «мир перестал слушаться при нём», not dwell and not
+    # nearness (Igor 07-25). Where that break COMES FROM is measured on the real motor tract in
+    # `consequence_grounding_probe`; here it is state, so this probe stays about the QUESTION.
     rt._object_proj = BeliefCore(n_units=256, seed=101)
     rt._object_protos = {}
     oid = "obj1"
     rt._object_protos[oid] = rt._object_proj._project(np.asarray(rt.text_encoder.encode("красный светофор"), dtype=float))
     rt._object_named = {oid: "красный светофор"}
     rt._object_held = {oid}
-    rt._object_dwell = {oid: 5}
+    rt._object_grounded = {oid: 0.3}
     rt._object_weight = {oid: 5.0}
     rt._object_pos = {oid: {"cx": 0.5, "cy": 0.4, "bbox": [10, 10, 40, 40]}}
 

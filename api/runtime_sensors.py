@@ -388,13 +388,9 @@ class SensorsMixin:
             prev = self._object_gist
             if prev is not None and prev.shape == gist.shape and float(prev @ gist) > 0.985:
                 # scene unchanged — DON'T re-encode (no weight inflation from standing still), but the
-                # objects are still HELD: standing at a thing IS how you dwell on it (Igor). Bump their
-                # dwell so a stood-at object becomes askable, and keep them held.
+                # objects are still HELD, with the nearness they were last measured at.
                 lastseen = getattr(self, "_object_last_seen", [])
-                now = {s["id"] for s in lastseen}
-                pd = getattr(self, "_object_dwell", {})
-                self._object_dwell = {oid: pd.get(oid, 0) + 1 for oid in now}
-                self._object_held = now
+                self._object_held = {s["id"] for s in lastseen}
                 return {"objects": lastseen, "n_objects": len(protos), "static": True}
             self._object_gist = gist
         except Exception:
@@ -444,12 +440,11 @@ class SensorsMixin:
             except Exception:
                 pass
             seen.append({"id": oid, "known": known})
-        # DWELL — how long each object has been held (consecutive frames it stayed in the field). Slow /
-        # standing → dwell grows → askable; a drive-by melькает → dwell stays low → rarely asked, no timer.
+        # ⊘ DWELL is gone. It counted consecutive frames an object stayed in view, to stand in for «I am
+        # near enough to learn about this» — but a distant façade can hold the field for a whole street
+        # while the thing in the road passes in three frames. Nearness answers the question dwell was
+        # asked (`_within_reach`), so the counter has no reader left.
         now_held = {s["id"] for s in seen}
-        pd = getattr(self, "_object_dwell", {})
-        self._object_dwell = {oid: (pd.get(oid, 0) + 1 if oid in now_held else 0)
-                              for oid in set(pd) | now_held}
         self._object_held = now_held
         self._object_last_seen = seen
         # «не ответил — пропустили»: the question is tied to the SHARED view; if the object left the field,
@@ -488,6 +483,26 @@ class SensorsMixin:
             pass
         return f"вот это{where}{hint} — узнаю по виду, но не помню названия"
 
+    def _worth_asking(self, oid: str) -> bool:
+        """Did the world stop answering my act while THIS thing was in front of me?
+
+        Igor 2026-07-25, correcting the geometric answer: what earns a question is not what is NEAR
+        («а то станем бояться и столбов на парковке» — a bollard is close and costs nothing) and not
+        what is stared at longest. It is the thing that was there when my own command stopped predicting
+        the outcome: I give it gas and the tree holds me, I roll into the crossing and the traffic
+        that flows across it does not let me through. That break is the substrate's own motor
+        prediction error, and it already computes it («ждал +0.20, вышло −0.10»).
+
+        ⊙ So this is the SAME quantity as `consequence_grounding` — the lived break accumulated at an
+        object — read for a different purpose. Curiosity and grounding are one signal: the thing my
+        model of the world failed on is both what I want a NAME for and what makes its word mean
+        something. Nothing to keep in sync, because there is only one thing kept.
+
+        Rarity comes for free: breaks are rare on a drive that is going well, so questions are rare —
+        the property dwell was invented to provide and could not (a façade out-dwells the thing in the
+        road for a whole street)."""
+        return float((getattr(self, "_object_grounded", None) or {}).get(str(oid), 0.0)) > 0.0
+
     def _curious_about_object(self):
         """ACTIVE LEARNING — the substrate ASKS about an object it KNOWS but cannot NAME (Igor: «субстрат
         спрашивает человека»). see_object gives a durable self-learned identity (an address), but with no
@@ -504,26 +519,23 @@ class SensorsMixin:
         # off the tick, so the drive never stalls; the answer teaches the durable object whenever it comes)
         if getattr(self, "_object_asking", None) is not None:
             return
-        # ⊙ NO timer. The gate is BIOLOGICAL: you can only ask about a thing you are DWELLING on — one held
-        # in the field long enough to point at and hear an answer (Igor: «чтобы учиться надо стоять/ходить
-        # больше; при езде сложно»). A drive-by melькает — low dwell — so questions stay rare by themselves,
-        # no cooldown. Standing / slow → the object dwells → you ask. «Не ответил — пропустили»: the question
-        # is dropped the moment the object leaves the field (see_object clears `_object_asking`)."""
+        # ⊙ NO timer, and no geometry either. The gate is that my ACT stopped predicting the world while
+        # this thing was in front of me (`_worth_asking`) — «газую, дерево держит» / «поле через
+        # поперечный поток не течёт» (Igor 07-25). Neither dwell nor nearness: both let a harmless
+        # roadside thing collect a question, and both missed the one that actually intervened.
+        # «Не ответил — пропустили»: the question dies when the object leaves the field."""
         held = getattr(self, "_object_held", None) or {}
-        weights = getattr(self, "_object_weight", {})
+        broke = getattr(self, "_object_grounded", None) or {}
         named = getattr(self, "_object_named", None)
         if named is None:
             named = self._object_named = {}                   # oid → taught name (atrophy-tracked)
         asked = getattr(self, "_object_asked", None)
         if asked is None:
             asked = self._object_asked = set()
-        # HELD right now and stable in focus — a DURABLE (familiar, recurred) object OR one DWELT on long
-        # enough that it isn't a mere flicker. Both are the same gate seen two ways: you ask about a thing
-        # you are actually looking at. Longest-dwelt first — the steadiest referent. No timer anywhere.
-        dwell = getattr(self, "_object_dwell", {})
-        cands = [(dwell.get(oid, 0), oid) for oid in held
-                 if oid not in named and oid not in asked
-                 and (weights.get(oid, 0) >= 3.0 or dwell.get(oid, 0) >= 3)]
+        # HELD right now and the thing my act broke against. Biggest break first — the one that cost me
+        # most is the one I most need a word for. No timer, no dwell count, no distance anywhere.
+        cands = [(broke.get(oid, 0.0), oid) for oid in held
+                 if oid not in named and oid not in asked and self._worth_asking(oid)]
         if not cands:
             return
         _, oid = max(cands)
@@ -551,8 +563,10 @@ class SensorsMixin:
         """ACTIVE LEARNING of the CONSEQUENCE (Igor 07-24) — the substrate knows WHAT an object is but not
         what to DO about it, so it asks «что с этим делать?». The next rung of «рождение вопроса»: the object
         has a NAME (self-learned + taught) but no W_asym edge forward — the missing side is the CONSEQUENCE.
-        Same gates as the name question: one mouth, held + dwelt (you ask about a thing you are looking at),
-        ephemeral (object leaves → dropped). Answer teaches `learn_object_consequence`, which atrophies."""
+        Same gates as the name question: one mouth, held + WITHIN REACH (you ask about what you are about
+        to meet, not what you stare at), ephemeral (object leaves → dropped). The answer teaches
+        `learn_object_consequence`, and that word is hearsay until the outcome is LIVED
+        (`_ground_consequence`) — which is what finally settles it, no teacher decay needed."""
         protos = getattr(self, "_object_protos", None)
         if not protos or not (self._llm_active() and not self._llm_busy()):
             return
@@ -560,14 +574,15 @@ class SensorsMixin:
             return                                            # one question at a time (name OR consequence)
         held = getattr(self, "_object_held", None) or {}
         named = getattr(self, "_object_named", {})
-        dwell = getattr(self, "_object_dwell", {})
+        broke = getattr(self, "_object_grounded", None) or {}
         cons_asked = getattr(self, "_consequence_asked", None)
         if cons_asked is None:
             cons_asked = self._consequence_asked = set()
-        # a NAMED object, held + dwelt, that has NO consequence yet and wasn't already asked about
-        cands = [(dwell.get(oid, 0), oid) for oid in held
+        # a NAMED object my act broke against, with NO consequence yet, not already asked about — «что
+        # с этим делать» is asked about the thing that just showed me my model of it was wrong
+        cands = [(broke.get(oid, 0.0), oid) for oid in held
                  if oid in named and oid not in cons_asked
-                 and dwell.get(oid, 0) >= 3 and self.object_consequence(oid) is None]
+                 and self._worth_asking(oid) and self.object_consequence(oid) is None]
         if not cands:
             return
         _, oid = max(cands)
@@ -641,14 +656,11 @@ class SensorsMixin:
                     sn = self._object_selfnamed = set()
                 sn.add(oid)                                   # name now rests on the self-learned address
                 gone += 1
-        # …and the CONSEQUENCE teacher atrophies the same way — «красный → стоп» was told, but once the
-        # object recurs and the W_asym edge carries the action, the human's role fades (self-carried).
-        ct = getattr(self, "_object_cons_teacher", None)
-        for oid in list(ct or {}):
-            ct[oid] *= float(factor)
-            if ct[oid] < float(floor):
-                del ct[oid]
-                gone += 1
+        # ⊘ The CONSEQUENCE teacher used to decay here on the same sleep factor. It no longer exists:
+        # «что делать» is not settled by sleeping on it but by LIVING the outcome, so its scaffold is
+        # 1 − `consequence_grounding` and needs no decay of its own (Igor 07-24: атрофия от заземления,
+        # не от сна). A NAME is different and stays here — it is settled by the object recurring and
+        # being recognised, which is exactly what sleep consolidates.
         return gone
 
     def learn_object_consequence(self, oid: str, consequence: str) -> "str | None":
@@ -676,12 +688,49 @@ class SensorsMixin:
         if cn is None:
             cn = self._object_cons = {}
         cn.setdefault(str(oid), set()).add(cons)
-        ct = getattr(self, "_object_cons_teacher", None)
-        if ct is None:
-            ct = self._object_cons_teacher = {}
-        ct[str(oid)] = 1.0                                    # consequence teacher scaffold — atrophies like the name
+        # ⊙ NO teacher scaffold to decay here. A consequence-word is held up by the human's telling
+        # exactly until the outcome is LIVED, and that is not a second bookkeeping value — it is
+        # 1 − `consequence_grounding`. The scaffold and the grounding were the same quantity read
+        # from two ends, so only the one that means something is kept.
         self._emit_event("object_consequence_learned", {"object": oid, "consequence": cons})
         return cons
+
+    def _ground_consequence(self, excess: float) -> None:
+        """СИМВОЛ ПУСТ, ПОКА НЕ ПЕРЕЖИТ (Igor 07-24). «Стоп», told about a red light, is a label; the
+        same word, after driving through one and being stopped by the world, STANDS ON something.
+
+        ⊙⊙ What grounds it is the break between my OWN ACT and its outcome — «газую, а дерево держит»,
+        «еду на красный, и поток поперёк не пускает» (Igor 07-25) — not affect at large. That
+        distinction is the whole of it: a fright while looking at scenery would ground a bystander
+        object, and being close to something harmless (a bollard in a car park) would ground everything
+        in a car park. The motor prediction error is exactly «мир перестал слушаться», and the
+        substrate already computes it (feed_visual_field: ждал X, вышло Y).
+
+        ⊘ NOT resonance, and that is measured rather than assumed (`consequence_grounding_probe`): the
+        object ADDRESS lives in `_object_proj`, the felt episode in the visual/text spaces, so
+        `_evoked_affect` of an object address matches nothing and returns (0,0) in silence — «пережитое
+        при этом предмете» is not readable that way. What IS available is that the thing was held when
+        the act broke: co-activity, the physics everything else here binds by.
+
+        ⊙ No threshold of its own — `excess` is the substrate's own prediction error on its own act."""
+        held = getattr(self, "_object_held", None)
+        if not held or excess <= 0:
+            return
+        g = getattr(self, "_object_grounded", None)
+        if g is None:
+            g = self._object_grounded = {}                    # oid → lived charge its consequence rests on
+        for oid in held:
+            g[str(oid)] = g.get(str(oid), 0.0) + float(excess)
+
+    def consequence_grounding(self, oid: str) -> float:
+        """How far this object's consequence rests on a LIVED outcome ∈ [0,1] — 0 = pure hearsay (told,
+        never lived), 1 = the most grounded thing the substrate knows. Substrate-relative (against its
+        own most-grounded object), so there is no absolute scale of «сколько боли достаточно»."""
+        g = getattr(self, "_object_grounded", None)
+        if not g:
+            return 0.0
+        top = max(g.values())
+        return float(g.get(str(oid), 0.0) / top) if top > 0 else 0.0
 
     def object_consequence(self, oid: str) -> "str | None":
         """What FOLLOWS this object — «увидел красный → стоп». Read by RESONANCE with the objects that carry
@@ -1671,7 +1720,16 @@ class SensorsMixin:
                     _vs0 = getattr(self, "_video_stream", None)
                     _zoom = float(getattr(_vs0, "_last_speed", 1.0) or 1.0)       # own speed sense, ~[0.96..1.04]
                     _pace = float(min(1.2, max(0.0, (_zoom - 1.0) / 0.04)))       # 0 crawl → 1 full design pace
-                    prev_motor.outcome_rpe = 0.05 + 0.15 * _pace   # moved — worth MORE the faster it moved
+                    # ⊙⊙ THE WORLD ANSWERING THE COMMAND, not the achieved speed alone (Igor 2026-07-25:
+                    # «газую — дерево останавливает движение — ломается связь»). Asking for pace and NOT
+                    # getting it is a body HELD — a nose against a tree, a kerb under the camera — and the
+                    # old form scored exactly that at +0.05, mildly GOOD, because it only ever looked at
+                    # what was achieved and never at what was asked. The command is right here
+                    # (`prev_thr`), so the shortfall is charged on the SAME scale the pace is paid on:
+                    # efference vs afference, no new constant. Pace still pays — «скорость сама цель»
+                    # is untouched: full throttle answered by full pace reads +0.20 exactly as before.
+                    prev_motor.outcome_rpe = (0.05 + 0.15 * _pace
+                                              - 0.15 * max(0.0, prev_thr - _pace))
                 else:
                     prev_motor.outcome_rpe = -0.05         # stalled — no novelty gained
                 # PREDICTION ERROR — expected MINUS lived (the ERN analog). It used to emit |outcome_rpe|,
@@ -1688,6 +1746,12 @@ class SensorsMixin:
                             "моторика", _err,
                             f"ждал {float(_pred):+.2f}, вышло {float(prev_motor.outcome_rpe):+.2f}",
                             verdict="jolt" if crashed else None)
+                        # …and THIS is what makes a thing worth a word. What I was looking at when my
+                        # own act stopped predicting the world is the thing that matters — not what
+                        # stood nearest (a bollard in a car park is close and answers nothing). One
+                        # signal, both jobs: it grounds the consequence-word of what is held, and it
+                        # is what opens the question about it.
+                        self._ground_consequence(_err)
                 self._pending_motor_predicted = None
                 # STEERING is an ACT — feed felt-AGENCY the same way the verbal "respond" does (runtime.py:770),
                 # so driving is LIVED («я веду, и выходит так»): a clean move lifts «я причина», a crash drops it.
