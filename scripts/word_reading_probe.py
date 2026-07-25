@@ -164,6 +164,10 @@ def main():
     keys = {}
     for w in WORDS:
         out = None
+        # ⊘ MEASURED: teaching «across variants» (wider jitter, more readings) makes it WORSE, not
+        # better — 3/4 → 2/4. The scan over-samples, so a jittered page changes the NUMBER of
+        # fixations, and an absolute slot code cannot survive an insertion: «т@0» becomes «т@1» and
+        # the address stops matching itself. More variants only add more shifts.
         for _ in range(12):
             out = rt.see_word(read_page(w, jit=int(rng.integers(-2, 3))))
         keys[w] = out["key"]
