@@ -352,16 +352,25 @@ def main():
         return 1
     # Судить по СЫРОМУ проценту нельзя: он растёт, когда орган сваливает всё в одну личность
     # (тогда и перемешивание угадывает). Несёт утверждение ЗАЗОР над своим же случаем.
+    # ⚠ И зазора мало: ветка, которая ОТБРАСЫВАЕТ половину мест, отвечает на вопрос полегче
+    # («порог 2%» дал +38% на n=46 против 90 и был объявлен рычагом — это отбор лёгких, не выигрыш).
+    # Поэтому сравниваются только ветки сопоставимого ОХВАТА, а остальные печатаются отдельно.
     margin = lambda r: r[2] - r[3]
     prod = rows[0]
-    best = max(rows[1:], key=margin) if len(rows) > 1 else None
+    fair = [r for r in rows[1:] if r[5] >= 0.8 * prod[5]]
+    narrow = [r for r in rows[1:] if r[5] < 0.8 * prod[5]]
+    best = max(fair, key=margin) if fair else None
     print(f"  продакшен: {prod[1]} предметов, {prod[2]:.0%} против {prod[3]:.0%}±{prod[4]:.0%} "
           f"→ {margin(prod):+.0%} ({margin(prod) / max(prod[4], 1e-9):.1f}σ)")
+    for r in narrow:
+        print(f"  ⊘ {r[0].strip()}: {margin(r):+.0%} — но охват n={r[5]} против {prod[5]}, "
+              f"вопрос ЛЕГЧЕ, не сравнивается")
     if best is None:
+        print("  ⊘ ни одна ветка не удержала охват — сравнивать не с чем")
         return 0
     print(f"  лучшая ветка ({best[0].strip()}): {best[1]} предметов, {best[2]:.0%} против "
           f"{best[3]:.0%}±{best[4]:.0%} → {margin(best):+.0%} ({margin(best) / max(best[4], 1e-9):.1f}σ)")
-    worst = min(rows[1:], key=margin)
+    worst = min(fair, key=margin)
     print(f"  худшая ветка  ({worst[0].strip()}): {margin(worst):+.0%} "
           f"({margin(worst) / max(worst[4], 1e-9):.1f}σ)")
     if margin(best) - margin(prod) < 2 * max(best[4], prod[4]):
