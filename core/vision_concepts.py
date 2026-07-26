@@ -194,6 +194,8 @@ class VisionConcepts:
         settled = self._settle(feature, expect=expect, mu=mu)
         if settled is None:
             return None, 0.0
+        if getattr(self._bc, "_settled_won", True) is False:
+            return None, 0.0        # nothing won the field — seen, not perceived (belief_core §6-7)
         words = list(self._bc._nodes)
         sims = np.array([float(np.cos(settled - self._bc._nodes[w]).mean()) for w in words], dtype=float)
         best = int(np.argmax(sims))

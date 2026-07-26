@@ -1359,6 +1359,17 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                 ):
                     self._channel_precision[_s:_e] = _wake * max(
                         float(_att.get(_mod, 1.0)), float(_ready.get(_mod, 0.0)))
+                # ⊙⊙⊙ ONE FIELD — tell the settle how strongly THINKING is holding the mind right now,
+                # so a percept and a thought compete instead of living in separate organs (belief_core
+                # §6-7). The value is not invented: it is the strongest hold weight in the substrate's
+                # own belief working window («что сейчас в голове»), which already decays on its own —
+                # a thought that has let go stops blocking anything without a release rule.
+                try:
+                    from core.belief_core import BeliefCore as _BC
+                    _h = getattr(self.substrate.belief_core, "_hold", None) or {}
+                    _BC.MIND_HOLD = max(_h.values()) if _h else 0.0
+                except Exception:
+                    pass
                 # The relay's one gate: bottom-up envelope × top-down precision. A channel the
                 # cortex is not trusting right now (a saccade's own visual efference, a dimmed
                 # modality) drives the field weakly even when its raw envelope is loud.

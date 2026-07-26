@@ -215,7 +215,7 @@ class BeliefCore:
         # assembled base (residents ⊕ durable chunks) that `_nodes` does not list, and those basins
         # must keep pulling exactly as before.
         _M = self._node_matrix()
-        _last_a = None
+        _last_a, _won = None, True
         for _ in range(steps):
             z = np.exp(1j * theta)
             drive = np.imag(np.conj(z) * (self.W_sym @ z))
@@ -228,6 +228,17 @@ class BeliefCore:
                 # and a six-round hold changed nothing). Weighing presences by awakeness first is what
                 # lets a rested rival actually TAKE the field.
                 a = a_raw * self._node_adapt(len(a_raw))
+                # ⊙⊙⊙ ONE FIELD FOR THOUGHT AND PERCEPTION (Igor 07-26). Until now a thought and a
+                # percept could not displace each other: what thinking HOLDS lives as hold-weights in
+                # the substrate's own belief core, while perception settles in the seven separate
+                # recognisers — different fields, so no competition was possible and «смотрю в книгу,
+                # вижу фигу» had nothing to be made of. What is held enters here as ANOTHER RIVAL, in
+                # the same comparison, not as a gate above it: if the mind is holding something more
+                # strongly than this view is present, the view does not win the field and nothing
+                # crystallises — the frame is still SEEN (the fast half never asked this field), it
+                # simply does not become a percept.
+                # ⊘ Zero unless the runtime sets it, so a bare organ competes exactly as before.
+                mind = float(getattr(BeliefCore, "MIND_HOLD", 0.0) or 0.0)
                 # …against its STRONGEST RIVAL, not against the average: two co-active nodes both
                 # stand above the mean, so a mean-bar silences only the uninvolved and leaves the
                 # blend exactly as it was (measured: +0.622/+0.635 unchanged). Lateral inhibition is
@@ -238,6 +249,8 @@ class BeliefCore:
                     rival = np.where(a >= top2[1], top2[0], top2[1])
                 else:
                     rival = np.zeros_like(a)
+                if mind > 0.0:
+                    rival = np.maximum(rival, mind)     # …the held thought is one of the rivals
                 s = np.clip(a - rival, 0.0, None) / (a + 1e-12)
                 # …and FATIGUE, which is not a new mechanism either: it is the relay's own repetition
                 # suppression (`_relay_attend`) asked of a node instead of a modality. There, a channel
@@ -250,6 +263,7 @@ class BeliefCore:
                 # the integration steps of one percept).
                 s = s * self._node_adapt(len(a))
                 _last_a = a_raw                           # RAW presence tires a node, not its weighted rank
+                _won = bool(np.any(s > 0.0))              # did ANYTHING win this field, or was it all rivals
                 losers = _M.T @ (o * (1.0 - s))           # the pull of everything that did NOT win
                 # ⚠ БЕЗ повторного деления на n: `o` уже нормировано, и W_sym·z = Σ z_k·o_k —
                 # первая версия делила поправку ещё раз и была в n раз слабее самой тяги (числа
@@ -262,6 +276,11 @@ class BeliefCore:
             theta = (theta + self.gain * drive * scale * gate) % TWO_PI
         if _M is not None and _last_a is not None:
             self._adapt_nodes(_last_a)
+        # …and whether the field CRYSTALLISED at all. A settle where every node lost — to each other or
+        # to what the mind was holding — leaves theta where it came in, and the readout would still name
+        # the nearest node and call it a percept. «Смотрю в книгу, вижу фигу» is exactly that difference:
+        # the letters arrive, nothing wins the field, and the honest answer is that nothing was seen.
+        self._settled_won = _won
         return theta
 
     def _node_matrix(self):
