@@ -215,12 +215,19 @@ class BeliefCore:
         # assembled base (residents ⊕ durable chunks) that `_nodes` does not list, and those basins
         # must keep pulling exactly as before.
         _M = self._node_matrix()
+        _last_a = None
         for _ in range(steps):
             z = np.exp(1j * theta)
             drive = np.imag(np.conj(z) * (self.W_sym @ z))
             if _M is not None:
                 o = (_M.conj() @ z) / self.n              # each node's presence in the field
-                a = np.abs(o)
+                a_raw = np.abs(o)
+                # ⚠ Fatigue enters the COMPARISON, not the winner's strength afterwards: this rank is
+                # all-or-nothing, so a tired leader that is still ranked first keeps the field and the
+                # runner-up stays fully subtracted (measured — the stream sat on A for all nine rounds
+                # and a six-round hold changed nothing). Weighing presences by awakeness first is what
+                # lets a rested rival actually TAKE the field.
+                a = a_raw * self._node_adapt(len(a_raw))
                 # …against its STRONGEST RIVAL, not against the average: two co-active nodes both
                 # stand above the mean, so a mean-bar silences only the uninvolved and leaves the
                 # blend exactly as it was (measured: +0.622/+0.635 unchanged). Lateral inhibition is
@@ -232,6 +239,17 @@ class BeliefCore:
                 else:
                     rival = np.zeros_like(a)
                 s = np.clip(a - rival, 0.0, None) / (a + 1e-12)
+                # …and FATIGUE, which is not a new mechanism either: it is the relay's own repetition
+                # suppression (`_relay_attend`) asked of a node instead of a modality. There, a channel
+                # carrying only ROUTINE adapts toward HALF_SATURATED and a surprise restores it. Here the
+                # routine is HOLDING STILL: a node whose presence stops changing is no longer news, so its
+                # pull halves and whatever is rising can take the field — and the moment it is displaced
+                # its presence changes again and it recovers. Inhibition alone is a lock; this is what
+                # turns the lock into «идёшь, смотришь на предметы, они не резонируют, медленно
+                # перетекают». Adaptation is updated once per settle (it is a rate over TIME, not over
+                # the integration steps of one percept).
+                s = s * self._node_adapt(len(a))
+                _last_a = a_raw                           # RAW presence tires a node, not its weighted rank
                 losers = _M.T @ (o * (1.0 - s))           # the pull of everything that did NOT win
                 # ⚠ БЕЗ повторного деления на n: `o` уже нормировано, и W_sym·z = Σ z_k·o_k —
                 # первая версия делила поправку ещё раз и была в n раз слабее самой тяги (числа
@@ -242,6 +260,8 @@ class BeliefCore:
             if tgt is not None:
                 drive = drive + mu * np.sin(tgt - theta)      # top-down pull toward the expected pattern
             theta = (theta + self.gain * drive * scale * gate) % TWO_PI
+        if _M is not None and _last_a is not None:
+            self._adapt_nodes(_last_a)
         return theta
 
     def _node_matrix(self):
@@ -255,6 +275,33 @@ class BeliefCore:
             self._node_mat = np.exp(1j * np.stack([keys[k] for k in keys]))
             self._node_mat_n = len(keys)
         return self._node_mat
+
+    def _node_adapt(self, n_nodes: int):
+        """How much of each node's pull is still awake ∈ [HALF_SATURATED, 1] — the relay's repetition
+        suppression, per node. 1 = fresh (its presence is changing), 0.5 = adapted (it has been holding
+        still). Same constant as the modality version, because it is the same biology (~50%)."""
+        ad = getattr(self, "_adapt", None)
+        if ad is None or ad.shape[0] != n_nodes:
+            ad = self._adapt = np.ones(n_nodes, dtype=float)
+        return ad
+
+    def _adapt_nodes(self, a: np.ndarray) -> None:
+        """One settle happened — age the nodes by it. What tires a node is BEING PRESENT, so presence
+        accumulates and fades: `f ← 0.99·f + a`, the same decaying-scale idiom `_relay_attend` uses for
+        a modality's loudest surprise. Awakeness runs between HALF_SATURATED and 1 — the most-tired node
+        keeps half its pull, an untouched one keeps all of it.
+
+        ⚠ First version fatigued on how much a node's presence MOVED, and that cannot work: the node
+        holding the field and a node absent from it are both perfectly still, so every node adapted to
+        0.5 together — and a uniform factor cancels out of a competition (measured: handover unchanged,
+        the stream stayed on A for all nine rounds). Fatigue has to fall on the HOLDER specifically."""
+        from core.suppression_posterior import HALF_SATURATED
+        f = getattr(self, "_adapt_f", None)
+        if f is None or f.shape != a.shape:
+            f = np.zeros_like(a)
+        f = 0.99 * f + a
+        self._adapt_f = f
+        self._adapt = HALF_SATURATED + (1.0 - HALF_SATURATED) * (1.0 - f / (f.max() + 1e-12))
 
     # ── readout (this learns / answers) ─────────────────────────────────────
     def _nearest(self, theta: np.ndarray) -> tuple[str | None, float]:
