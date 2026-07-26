@@ -502,7 +502,28 @@ class SensorsMixin:
                 continue
             if fused is None:
                 continue
-            ph = proj._project(_np.asarray(fused, dtype=float))
+            fused = _np.asarray(fused, dtype=float)
+            # ⊙⊙⊙ A THING IS WHAT STANDS OUT, NOT WHAT IS THERE — the subtraction the PLACE half got on
+            # 07-25 (`see_place`: «оно в фокусе, остальное подавлено»), now on this half, because the
+            # symptom is the same one: superposing alike codes REINFORCES what they share and cancels
+            # what tells them apart, and everything standing out of a city street shares most of its
+            # facets — measured, TEXTURE alone reads 0.974 between DIFFERENT objects (0.986 for the
+            # same one a frame later), so the facet that should separate them is nearly constant.
+            # The surround here is the stream's own running mean of what has been encountered, at the
+            # place half's rate; the residual is what makes THIS thing itself. `_project` unit-norms,
+            # so subtracting changes the direction, not a scale.
+            # ⊘ The RAW feature stays raw in `_object_feat`: the eye's own recogniser and the teacher
+            # ground on what the thing LOOKS like — the residual is an ADDRESS, not an appearance.
+            fw = getattr(self, "_object_facet_weather", None)
+            if fw is None or fw.shape != fused.shape:
+                self._object_facet_weather = fused.copy()      # the first thing has no surround yet
+                addr = fused
+            else:
+                self._object_facet_weather = 0.98 * fw + 0.02 * fused
+                addr = fused - self._object_facet_weather
+                if float(_np.linalg.norm(addr)) < 1e-9:
+                    addr = fused                               # nothing here but the habitual itself
+            ph = proj._project(addr)
             oid, known = None, False
             if protos:
                 keys = list(protos)
