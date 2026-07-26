@@ -34,6 +34,7 @@ DATA = os.path.join(_ROOT, "media", "carla_route")
 class _Eye:
     """The live methods, on production adapters — the wiring is what is under test."""
     see_place = SensorsMixin.see_place
+    _lay_stretch = SensorsMixin._lay_stretch   # the rung above a place — stretches of road
     what_is_ahead = SensorsMixin.what_is_ahead
     _place_expects = SensorsMixin._place_expects   # no episodes on a bare eye → (None, 0.0), no store needed
     _place_concepts = SensorsMixin._place_concepts

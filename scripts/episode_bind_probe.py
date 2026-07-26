@@ -61,6 +61,7 @@ N_FIX = 3             # what `feed_visual_field` actually runs
 
 class _Eye:
     see_place = SensorsMixin.see_place
+    _lay_stretch = SensorsMixin._lay_stretch   # the rung above a place — stretches of road
     _scene_layout = SensorsMixin._scene_layout
     _visual_features = SensorsMixin._visual_features
 

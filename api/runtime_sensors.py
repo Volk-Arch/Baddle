@@ -349,6 +349,9 @@ class SensorsMixin:
         self._scene_change.append(d)
         if len(self._scene_change) > 200:
             self._scene_change.pop(0)
+        # …and the same change accrues toward the STRETCH boundary — every look, not only the ones
+        # that happened to change the place, or the road turns over four times slower than it does.
+        self._stretch_accum = float(getattr(self, "_stretch_accum", 0.0)) + d
         before = {k: v[1] for k, v in bc._durable_chunks.items()}
         self._scene_step += 1
         bc.accrete_window([(f"v{self._scene_step}", bc._project(f_focus))], fray=fray,
@@ -375,7 +378,63 @@ class SensorsMixin:
                 e = self._scene_edges.setdefault(self._scene_last, {})
                 e[view] = e.get(view, 0.0) + 1.0
             self._scene_last = view
-        return {"view": view, "known": bool(deepened), "n_views": len(bc._durable_chunks)}
+            self._lay_stretch(view, bc)          # …and one rung up: places fold into the STRETCH
+        return {"view": view, "known": bool(deepened), "n_views": len(bc._durable_chunks),
+                "stretch": getattr(self, "_stretch_last", None)}
+
+    def _lay_stretch(self, view: str, bc) -> None:
+        """A STRETCH — the road between one decision and the next, and the rung above a place.
+
+        Igor 07-25: «маршрут это едешь 10 минут, там светофор с заправкой, за ним направо — сукцессия
+        остаётся, но это член, растянутый во времени. А всё, что ты увидел внутри чанка, можно
+        стереть». Measured before building, on the driven route and in the substrate's own terms (the
+        same stretch on another lap, no metres, no ground truth): a VIEW is recognised again 79% of
+        the time and is confused with its NEIGHBOUR at 0.45-0.86 — near-duplicates by construction. A
+        STRETCH is recognised 94-100% and is nearly ORTHOGONAL to the other stretches (+0.016 against
+        +0.849 for its own return). The chain the route needs is not made of views.
+
+        ⊙ Nothing new is built for it: this is the same ladder the text floor already climbs — letters
+        fold into a word, words into a sentence; views fold into a place, places into a stretch. Its
+        own core, like `_sentence_views`, because a rung is not its own floor's neighbour.
+
+        ⊙⊙ THE BOUNDARY IS HOW MUCH WORLD HAS CHANGED, not a turn angle and not a count. The substrate
+        already measures the change between looks (`_scene_change`); a stretch ends when what has
+        accumulated since the last boundary stands out against what accumulations usually are — its
+        own distribution, no declared angle. That is what makes it work for a walk, a corridor or a
+        passenger's window, and not only for a wheel the substrate is holding itself."""
+        import numpy as _np
+        from core.belief_core import BeliefCore
+        segs = getattr(self, "_stretch_views", None)
+        if segs is None:
+            segs = self._stretch_views = BeliefCore(n_units=_SCENE_UNITS, seed=_SCENE_SEED + 3)
+            self._stretch_edges: dict = {}
+            self._stretch_last = None
+            self._stretch_accum = 0.0
+            self._stretch_spans: list = []       # how much change each stretch took — its own extent
+        ph = bc._durable_chunks.get(view)
+        if ph is None:
+            return
+        spans = self._stretch_spans
+        # …substrate-relative: «enough has changed» is enough against MY OWN stretches, with a prior
+        # until a few have been lived (a first stretch cannot be judged against nothing).
+        bar = (float(_np.median(spans) + 1.4826 * _np.median(_np.abs(_np.asarray(spans)
+                                                                     - _np.median(spans))))
+               if len(spans) >= 4 else 0.5)
+        segs.accrete_window([(view, _np.asarray(ph[0], dtype=float))],
+                            fray=1.0, capacity=64, chunk_min=2)
+        if self._stretch_accum >= bar:           # the road turned over — this stretch is done
+            segs.accrete_window([], fray=1.0, capacity=0, chunk_min=2)
+            spans.append(self._stretch_accum)
+            if len(spans) > 64:
+                spans.pop(0)
+            self._stretch_accum = 0.0
+            fresh = [k for k in segs._durable_chunks if k != self._stretch_last]
+            cur = (fresh or [None])[-1]
+            if cur is not None and cur != self._stretch_last:
+                if self._stretch_last is not None:
+                    e = self._stretch_edges.setdefault(self._stretch_last, {})
+                    e[cur] = e.get(cur, 0.0) + 1.0
+                self._stretch_last = cur
 
     def see_object(self, image, depth=None) -> dict:
         """Objects as SELF-LEARNED identities — Igor's «объект = абстракция граней» made live. Each

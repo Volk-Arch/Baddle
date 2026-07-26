@@ -40,6 +40,7 @@ DATA = os.path.join(_ROOT, "media", "carla_route")
 
 class _Eye:
     see_place = SensorsMixin.see_place
+    _lay_stretch = SensorsMixin._lay_stretch   # the rung above a place — stretches of road
     _scene_layout = SensorsMixin._scene_layout
     what_is_ahead = SensorsMixin.what_is_ahead
     _place_expects = SensorsMixin._place_expects   # no episodes on a bare eye → (None, 0.0), no store needed
