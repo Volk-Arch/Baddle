@@ -23,6 +23,7 @@ if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
 import numpy as np  # noqa: E402
+from process.carla_host import nearness  # noqa: E402  — метры капчура → канал субстрата (небо = 0)
 
 from core.belief_core import BeliefCore  # noqa: E402
 from scripts.episode_bind_probe import _Eye  # noqa: E402
@@ -43,7 +44,7 @@ def scan_facets(frames, depths, lap):
     rows = []
     for i in range(len(frames)):
         im = np.asarray(frames[i], dtype=float)
-        d = np.asarray(depths[i], dtype=float)
+        d = nearness(depths[i])            # канал субстрата, не метры капчура
         v = eye.see_place(im).get("view")
         if v is None:
             continue

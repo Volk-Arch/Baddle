@@ -37,6 +37,7 @@ except Exception:
     pass
 
 import numpy as np  # noqa: E402
+from process.carla_host import nearness  # noqa: E402  — метры капчура → канал субстрата (небо = 0)
 
 N_FRAMES = 120
 
@@ -65,7 +66,7 @@ def main():
     print("=== 0 · durable objects form on the drive (see_object, real footage) ===")
     seen_at = {}
     for i in range(n):
-        got = rt.see_object(np.asarray(frames[i], dtype=float), np.asarray(depths[i], dtype=float))
+        got = rt.see_object(np.asarray(frames[i], dtype=float), nearness(depths[i]))
         for s in got.get("objects", []):
             seen_at.setdefault(s["id"], []).append(i)
     weights = getattr(rt, "_object_weight", {})
@@ -158,7 +159,7 @@ def main():
         rt.loop._pending_felt_valence = -0.9
         rt.loop.tick(dt=0.2, rng=rng)
     for i in [f for f in fa if f != idx_a][:5] or [idx_pain]:
-        rt.see_object(np.asarray(frames[i], dtype=float), np.asarray(depths[i], dtype=float))
+        rt.see_object(np.asarray(frames[i], dtype=float), nearness(depths[i]))
         rt.loop._pending_felt_valence = -0.9
         rt.loop.tick(dt=0.2, rng=rng)
         rt.feed_image(np.asarray(frames[i], dtype=np.uint8))

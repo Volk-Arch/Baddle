@@ -33,6 +33,17 @@ _HW_PROFILE = (0.012, 0.36)   # road half-width ruler vs nearness — city lane 
 _DEPTH_SCALE = 16.0           # bumper-row nearness family (drive_world parity)
 
 
+def nearness(d_m):
+    """Camera METRES → the substrate's depth channel: NEARNESS (bumper 16 … out of range 0).
+
+    The substrate has no metres in any organ — every depth reader here is written against nearness
+    (`ground_domain`: «sky rows sit at ~0»; `_select_gaze` reads a fovea NEARER than the scene).
+    This is the one law that turns a world's ruler into that channel; the recorded captures under
+    `media/*/depths.npy` keep raw metres, so anything replaying them must pass through here. Handed
+    to probes rather than re-derived per file — four copies of the same clip lived in scripts/."""
+    return np.clip(1.0 - np.asarray(d_m, dtype=float) / VIEW_M, 0.0, 1.0) * _DEPTH_SCALE
+
+
 def _to_retina(hi: np.ndarray, s: int) -> np.ndarray:
     """Area-mean downsample ×s — the camera's optics; the retina STAYS 256×144 (the field and the
     depth statistics are resolution-free — row medians and mass gates don't sharpen with pixels),
@@ -400,7 +411,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
                     rb = body_px[_r]
                     if rb.any():
                         d_m[_r, rb] = d_m[_r - 1, rb]
-            nearness = np.clip(1.0 - d_m / VIEW_M, 0.0, 1.0) * _DEPTH_SCALE
+            near = nearness(d_m)
             tags = np.frombuffer(sem.raw_data, np.uint8).reshape(cfg["h"], cfg["w"], 4)[:, :, 2]
             sem_out = np.zeros_like(tags)
             sem_out[(tags == 1) | (tags == 24)] = 1          # Road + RoadLine — the drivable teacher
@@ -519,7 +530,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 ring.push_hit(kinds, min(1.5, speed_u / max(V_DESIGN_U, 1e-6)))
             retina = _to_retina(hi, S)
             ring.publish(ctr, _meta_from(wt, sim_time, 0.0, 52.0),
-                         retina, nearness, sem_out, hi)
+                         retina, near, sem_out, hi)
             if ctr % 2 == 0:                       # chase-cam for the engine window — ~10Hz follow
                 #                                    (every 15 ticks JUMPED ~10m between updates)
                 try:

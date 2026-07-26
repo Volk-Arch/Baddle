@@ -68,7 +68,7 @@ def agreement(triples):
     for v, laps in by.items():
         if len(laps) < 2:
             continue
-        modal = {L: max(set(cs), key=cs.count) for L, cs in laps.items()}
+        modal = {L: max(sorted(set(cs)), key=cs.count) for L, cs in laps.items()}
         ls = sorted(modal)
         for a in range(len(ls)):
             for b in range(a + 1, len(ls)):
@@ -137,7 +137,7 @@ def main():
     by_place = {}
     for lp, v, cid in idv:
         by_place.setdefault(v, []).append(cid)
-    modal_of = {v: max(set(cs), key=cs.count) for v, cs in by_place.items() if len(cs) >= 2}
+    modal_of = {v: max(sorted(set(cs)), key=cs.count) for v, cs in by_place.items() if len(cs) >= 2}
     places = list(modal_of)
     distinct = len(set(modal_of.values()))
     # id-mass concentration: what fraction of all objects fall in the single biggest id
