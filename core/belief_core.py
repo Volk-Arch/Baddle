@@ -163,6 +163,7 @@ class BeliefCore:
         self.W_sym += weight * np.outer(z, z.conj()) / self.n
         np.fill_diagonal(self.W_sym, 0)
         self._nodes[key] = xi.copy()
+        self._node_mat = None                                     # node set changed → competition cache stale
 
     def plant_edge(self, from_phases: np.ndarray, to_phases: np.ndarray, weight: float = 1.0) -> None:
         """Plant a directed causal edge from→to (asymmetric: from→to ≠ to→from)."""
@@ -199,15 +200,61 @@ class BeliefCore:
             a = np.asarray(amp, dtype=float)
             gate = a / (a.max() + 1e-12)
         tgt = None if target is None or not mu else np.asarray(target, dtype=float)[: self.n]
+        # ⊙⊙⊙ INHIBITION — the field's missing NEGATIVE half (Igor 07-26: «это операция над полем, не
+        # фича — иначе бы у человека не родилось»). Both terms of this settle ATTRACT: every planted
+        # node digs its own basin and they all pull at once, so the field BLENDS instead of choosing.
+        # Measured on a bare core: driven with a mix of two nodes it settles holding BOTH (+0.622 and
+        # +0.635, while an uninvolved third sits at +0.061) — it can reject what is not driven and
+        # cannot choose between what is. Without that, exclusivity has no physics: one attractor
+        # cannot hold the field against another, so «смотрю в книгу, вижу фигу» is unreachable.
+        # The winner SILENCES the rest: each node's presence is its overlap with the field, and every
+        # node at or below the AVERAGE presence has its pull subtracted back out. No constant — the
+        # bar is the field's own mean, so a lone percept keeps its full pull (nothing to lose to) and
+        # a genuine tie stays a tie until one side grows.
+        # ⊘ Subtracted rather than replacing the matrix drive on purpose: `W_sym` also carries the
+        # assembled base (residents ⊕ durable chunks) that `_nodes` does not list, and those basins
+        # must keep pulling exactly as before.
+        _M = self._node_matrix()
         for _ in range(steps):
             z = np.exp(1j * theta)
             drive = np.imag(np.conj(z) * (self.W_sym @ z))
+            if _M is not None:
+                o = (_M.conj() @ z) / self.n              # each node's presence in the field
+                a = np.abs(o)
+                # …against its STRONGEST RIVAL, not against the average: two co-active nodes both
+                # stand above the mean, so a mean-bar silences only the uninvolved and leaves the
+                # blend exactly as it was (measured: +0.622/+0.635 unchanged). Lateral inhibition is
+                # each against the best of the others — the top one keeps a positive margin and
+                # everyone else goes to zero, which is what makes a small lead grow into a decision.
+                if a.size >= 2:
+                    top2 = np.partition(a, -2)[-2:]
+                    rival = np.where(a >= top2[1], top2[0], top2[1])
+                else:
+                    rival = np.zeros_like(a)
+                s = np.clip(a - rival, 0.0, None) / (a + 1e-12)
+                losers = _M.T @ (o * (1.0 - s))           # the pull of everything that did NOT win
+                # ⚠ БЕЗ повторного деления на n: `o` уже нормировано, и W_sym·z = Σ z_k·o_k —
+                # первая версия делила поправку ещё раз и была в n раз слабее самой тяги (числа
+                # не менялись вовсе: +0.622/+0.635 до и после).
+                drive = drive - np.imag(np.conj(z) * losers)
             if lam and w_asym.any():
                 drive = drive + lam * np.imag(np.conj(z) * (w_asym @ z))
             if tgt is not None:
                 drive = drive + mu * np.sin(tgt - theta)      # top-down pull toward the expected pattern
             theta = (theta + self.gain * drive * scale * gate) % TWO_PI
         return theta
+
+    def _node_matrix(self):
+        """Planted nodes as one (N × n) complex matrix, so competition costs one matmul per step
+        instead of a loop. Rebuilt only when the node set changes — the same lazy-cache shape
+        `phase_memory._shape_group` uses. None while nothing is planted (nothing to compete)."""
+        keys = self._nodes
+        if not keys:
+            return None
+        if getattr(self, "_node_mat_n", None) != len(keys) or getattr(self, "_node_mat", None) is None:
+            self._node_mat = np.exp(1j * np.stack([keys[k] for k in keys]))
+            self._node_mat_n = len(keys)
+        return self._node_mat
 
     # ── readout (this learns / answers) ─────────────────────────────────────
     def _nearest(self, theta: np.ndarray) -> tuple[str | None, float]:
