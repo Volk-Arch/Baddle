@@ -301,7 +301,6 @@ class SensorsMixin:
             self._scene_change: list = []
             self._scene_step = 0
             self._scene_last = None                    # the view being held — the walk starts here
-            self._scene_edges: dict = {}               # view → {next view: count}
             # The RAW layout each view was built from, kept beside the phases because they answer
             # different questions: phases recognise (which place is this), the layout AIMS (where in
             # the field is the thing that makes it that place). `_project` is a random projection —
@@ -365,20 +364,18 @@ class SensorsMixin:
         # «знакомо» is DEEPENED, never «is it in the store» — every view `_scene_last` can hold is in
         # the store by construction, so the second reading is a word that can never be wrong.
         self._scene_known = bool(deepened)
-        # WHAT FOLLOWS WHAT — a Hebbian COUNT between consecutive views, not a planted wave edge.
-        # The route lap already established which of the two to trust: «the settle drifts to a
-        # neighbour among similar attractors, but the edge COUNTS are exact». Immediate repeats are
-        # collapsed — a view still being held is not a step. This is the whole carrier for «what is
-        # around the corner»: the succession IS the prediction.
+        # ⊘ THE VIEW-TO-VIEW SUCCESSION IS GONE, one rung up instead. It was «the whole carrier for
+        # what is around the corner» and it was carrying the wrong grain: views are near-duplicates of
+        # their neighbours by construction (recognised again 79%, confused with the next at 0.86), so
+        # the prediction had to be right about something barely distinct. Stretches are recognised
+        # 94-100% and stand apart (+0.016 against +0.849), and the next STRETCH is named 100% against
+        # 17% by chance where the next view was 55%. Two maps collapse into one.
         if view is not None:
             prev = self._scene_look.get(view)
             self._scene_look[view] = f if prev is None else 0.9 * prev + 0.1 * f
         if view is not None and view != self._scene_last:
-            if self._scene_last is not None:
-                e = self._scene_edges.setdefault(self._scene_last, {})
-                e[view] = e.get(view, 0.0) + 1.0
             self._scene_last = view
-            self._lay_stretch(view, bc)          # …and one rung up: places fold into the STRETCH
+            self._lay_stretch(view, bc)          # …and the rung that carries it: places → STRETCH
         return {"view": view, "known": bool(deepened), "n_views": len(bc._durable_chunks),
                 "stretch": getattr(self, "_stretch_last", None)}
 
@@ -423,13 +420,19 @@ class SensorsMixin:
         segs.accrete_window([(view, _np.asarray(ph[0], dtype=float))],
                             fray=1.0, capacity=64, chunk_min=2)
         if self._stretch_accum >= bar:           # the road turned over — this stretch is done
+            before = {k: v[1] for k, v in segs._durable_chunks.items()}
             segs.accrete_window([], fray=1.0, capacity=0, chunk_min=2)
             spans.append(self._stretch_accum)
             if len(spans) > 64:
                 spans.pop(0)
             self._stretch_accum = 0.0
-            fresh = [k for k in segs._durable_chunks if k != self._stretch_last]
-            cur = (fresh or [None])[-1]
+            # WHICH stretch this was — deepened if the road came round to one it knows, fresh if it
+            # is new. Read the same way a place reads itself; anything else picks an arbitrary
+            # durable and the succession fills with edges that were never driven (7 → 17655).
+            deep = [k for k, v in segs._durable_chunks.items()
+                    if k in before and v[1] > before[k] + 1e-9]
+            new = [k for k in segs._durable_chunks if k not in before]
+            cur = (deep or new or [None])[0]
             if cur is not None and cur != self._stretch_last:
                 if self._stretch_last is not None:
                     e = self._stretch_edges.setdefault(self._stretch_last, {})
@@ -846,12 +849,19 @@ class SensorsMixin:
             except Exception:
                 continue
             if name == "_scene_views" and gone:
-                edges, dead = getattr(self, "_scene_edges", None) or {}, set(gone)
-                for d in dead:
-                    edges.pop(d, None)
-                for succ in edges.values():
-                    for d in dead & set(succ):
-                        succ.pop(d, None)
+                # …and the STRETCHES that named a forgotten place lose that member: an edge or a
+                # membership naming a well the organ no longer holds is a road to nowhere (measured
+                # 31% → 40% when the view level still carried the succession).
+                dead = set(gone)
+                se = getattr(self, "_stretch_views", None)
+                if se is not None:
+                    for ck, entry in list(se._durable_chunks.items()):
+                        if any(str(mk) in dead for mk, _ in (entry[2] or [])):
+                            del se._durable_chunks[ck]
+                            se._base_sym = None
+                            (getattr(self, "_stretch_edges", None) or {}).pop(ck, None)
+                            for succ in (getattr(self, "_stretch_edges", None) or {}).values():
+                                succ.pop(ck, None)
             out[name.strip("_")] = {"pruned": len(gone), "left": len(bc._durable_chunks)}
         return out
 
@@ -1674,9 +1684,10 @@ class SensorsMixin:
     def _scene_map_to_dict(self) -> "dict | None":
         """Serialise the place/scene organ so the driven MAP outlives a restart (Igor 07-23). The
         organ is a BeliefCore (its durable chunks now persist) PLUS the state that makes those
-        chunks a map: the succession counts `_scene_edges` (what follows what — «что за поворотом»),
-        the retinotopic layouts `_scene_look` (where to LOOK for a place), the fray history, and the
-        object weather the corner stands out against. Episodes (place⊗object) already ride in
+        chunks a map: the STRETCHES the places fold into with their succession (what follows what —
+        «что за поворотом», one rung above a view since 07-26), the retinotopic layouts `_scene_look`
+        (where to LOOK for a place), the fray history, and the object weather a corner stands out
+        against. Episodes (place⊗object) already ride in
         phase_memory (the soul), so «что стоит в месте» survives with the store — this carries the
         PLACE side that had no home. None until the substrate has actually seen a place."""
         import numpy as _np
@@ -1690,8 +1701,12 @@ class SensorsMixin:
             "step": int(getattr(self, "_scene_step", 0)),
             "last": getattr(self, "_scene_last", None),
             "known": bool(getattr(self, "_scene_known", False)),
-            "edges": {v: {k: float(c) for k, c in nx.items()}
-                      for v, nx in getattr(self, "_scene_edges", {}).items()},
+            "stretches": (self._stretch_views.to_dict()
+                          if getattr(self, "_stretch_views", None) is not None else None),
+            "stretch_edges": {v: {k: float(c) for k, c in nx.items()}
+                              for v, nx in (getattr(self, "_stretch_edges", None) or {}).items()},
+            "stretch_last": getattr(self, "_stretch_last", None),
+            "stretch_spans": [float(x) for x in (getattr(self, "_stretch_spans", None) or [])],
             "look": {v: _np.asarray(f, dtype=float).tolist()
                      for v, f in getattr(self, "_scene_look", {}).items()},
             "change": [float(x) for x in getattr(self, "_scene_change", [])],
@@ -1713,8 +1728,13 @@ class SensorsMixin:
         self._scene_step = int(d.get("step", 0))
         self._scene_last = d.get("last")
         self._scene_known = bool(d.get("known", False))
-        self._scene_edges = {v: {k: float(c) for k, c in nx.items()}
-                             for v, nx in d.get("edges", {}).items()}
+        st = d.get("stretches")
+        self._stretch_views = BeliefCore.from_dict(st) if st else None
+        self._stretch_edges = {v: {k: float(c) for k, c in nx.items()}
+                               for v, nx in (d.get("stretch_edges") or {}).items()}
+        self._stretch_last = d.get("stretch_last")
+        self._stretch_accum = 0.0
+        self._stretch_spans = [float(x) for x in (d.get("stretch_spans") or [])]
         self._scene_look = {v: _np.asarray(f, dtype=float) for v, f in d.get("look", {}).items()}
         es = d.get("episode_shape")
         if es is not None:
@@ -1946,7 +1966,9 @@ class SensorsMixin:
         except Exception:
             return None
         conf = float(ahead.get("confidence") or 0.0)
-        want = self._scene_look.get(ahead.get("view"))
+        # …the layouts exist only once a place has been seen — an eye that has not looked yet has
+        # nothing to aim at, which is an answer, not an error
+        want = (getattr(self, "_scene_look", None) or {}).get(ahead.get("view"))
         if want is None or conf <= 0.0:
             return None
         try:
@@ -1968,47 +1990,66 @@ class SensorsMixin:
         except Exception:
             return None
 
-    def what_is_ahead(self, steps: int = 2) -> dict:
-        """What the road holds `steps` views on — CONTENT, not a risk scalar.
+    def what_is_ahead(self, steps: int = 1) -> dict:
+        """What the road holds ahead — CONTENT, not a risk scalar, and a STRETCH ahead, not a view.
 
-        Walk the succession counts from the view being seen now and return where it lands, plus the
-        predicted view's MEMBERS: a chunk expands to the layout features it was built from, so «what
-        is there» comes back as the thing itself rather than a number about it. That expansion is
-        what makes this an answer and not a warning light, and it is the same chunk-of-chunks the
-        place memory is made of — nothing new had to be built to hold it.
+        Walk the succession from where the road is now and return where it lands, plus the predicted
+        thing's MEMBERS: a chunk expands to what it was built from, so «what is there» comes back as
+        the thing itself rather than a number about it. Nothing new had to be built to hold it — it
+        is the same chunk-of-chunks the map is made of.
 
-        Measured on a route driven twice (learn on lap 1, ask on lap 2): one step ≈ 13 m of road
-        ahead lands the right view 47% of the time against 0% for a shuffled successor, and the
-        predicted view's home sits a median 3.1 m from where the car actually got to. It degrades
-        with distance the way anything predictive does — 29% at 41 m, 20% at 61 m, gone by 88 m —
-        so the honest reach is «around the corner», not «down the road».
+        ⊙⊙⊙ THE STEP IS A STRETCH OF ROAD (Igor 07-25: «маршрут это едешь десять минут, там светофор
+        с заправкой, за ним направо»). It used to be a VIEW, and views are the wrong grain for a
+        succession: measured on the driven route in the substrate's own terms, a view is recognised
+        again 79% of the time and confuses with its NEIGHBOUR, while a stretch is recognised 94-100%
+        and is nearly orthogonal to the others (+0.016 against +0.849 for its own return). The next
+        STRETCH is predicted 80% where the next view was 55% — and one stretch-step covers the ten
+        minutes rather than the next thirteen metres.
+        ⊙ This is also why the horizon needs no walking rule: it was measured and it is ONE step
+        («не знаю, где я» → «не могу подумать, что дальше» — a fresh place has no edges at all, so
+        the organ is already honest). A horizon gets longer by the STEP getting bigger, not by
+        walking further, and that is exactly what this change is.
 
-        Returns {view, confidence, members, expect} — `members` are the expanded chunk's phase
-        patterns, and `expect` is the OBJECT the hippocampus has bound to that place (§4): the
-        prediction stops being a view id and becomes «за поворотом дом», ready to ride into
-        `feed_visual_field(expect=…)` as a top-down prior or to be compared against what actually
-        arrives as prediction error."""
-        bc = getattr(self, "_scene_views", None)
-        v = self._scene_last
-        _empty = {"view": None, "confidence": 0.0, "members": [], "expect": None}
-        if bc is None or v is None:
+        Returns {stretch, confidence, members, expect, place_name} — `members` are the stretch's own
+        places, `expect` is the OBJECT the hippocampus has bound inside it (§4), so the prediction is
+        «за поворотом дом» rather than an id, ready to ride into `feed_visual_field(expect=…)` as a
+        top-down prior. `view` is kept as the strongest place INSIDE the predicted stretch, because
+        the recogniser's prior and the act's foresight both want one place, not a span."""
+        import numpy as _np
+        segs = getattr(self, "_stretch_views", None)
+        cur = getattr(self, "_stretch_last", None)
+        _empty = {"stretch": None, "view": None, "confidence": 0.0, "span": None,
+                  "members": [], "expect": None, "place_name": None}
+        if segs is None or cur is None:
             return dict(_empty)
         conf = 1.0
+        edges = getattr(self, "_stretch_edges", None) or {}
         for _ in range(max(1, int(steps))):
-            nxt = self._scene_edges.get(v)
+            nxt = edges.get(cur)
             if not nxt:
                 return dict(_empty)
             total = sum(nxt.values())
             best = max(nxt, key=nxt.get)
             conf *= float(nxt[best]) / total if total else 0.0
-            v = best
-        return {"view": v, "confidence": round(conf, 3),
-                "members": [p for _, p in (bc._chunk_src.get(v) or [])],
-                "expect": self._place_expects(v)[0],
-                # …and the SAME prediction, in language: «что за поворотом» as the place's own name
-                # rather than as a view id. `expect` stays ONE concept because it drives the
-                # recogniser's prior; the name is for thought and speech, which want the whole place.
-                "place_name": self._place_name(v)}
+            cur = best
+        # …and WHAT IS IN IT — read off the stretch's own places, which is where the episodes hang.
+        mem_views = [str(mk) for mk, _ in (segs._chunk_src.get(cur) or [])]
+        expect, best_w, place, name = None, 0.0, None, None
+        for mv in mem_views:
+            got = self._place_concepts(mv)
+            if got and got[0][1] > best_w:
+                expect, best_w, place = got[0][0], float(got[0][1]), mv
+                name = self._place_name(mv)
+        # …and HOW LONG it is. «Едешь десять минут, потом направо» needs the member to have an
+        # EXTENT, and the substrate's currency for that is its own change, not metres it cannot
+        # measure: a stretch is how much world went by before the road turned over. Typical span,
+        # because this stretch is the one that has not happened yet.
+        spans = getattr(self, "_stretch_spans", None) or []
+        return {"stretch": cur, "view": place or (mem_views[-1] if mem_views else None),
+                "confidence": round(conf, 3),
+                "span": round(float(_np.median(spans)), 3) if spans else None,
+                "members": [p for _, p in (segs._chunk_src.get(cur) or [])],
+                "expect": expect, "place_name": name}
 
     def where_am_i(self) -> dict:
         """«Где я» — the READ side of the map, which the conversation never had.

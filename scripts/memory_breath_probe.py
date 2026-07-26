@@ -50,7 +50,7 @@ def _predict(eye, frames, poses, lap, ask_lap, home):
             asked.append((int(i), r["view"], {n: eye.what_is_ahead(steps=n) for n in (1, 2)}))
     chain = [(i, v) for k, (i, v, _) in enumerate(asked) if k == 0 or v != asked[k - 1][1]]
     idx = {i: k for k, (i, _) in enumerate(chain)}
-    keys = list(eye._scene_edges) or [None]
+    keys = list(eye._stretch_edges) or [None]
     out = {}
     for n in (1, 2):
         hit = rnd = tot = 0
@@ -112,7 +112,7 @@ def main():
         rt, home, nights, returned = drive(mode)
         got = _predict(rt, frames, poses, lap, laps[-1], home)
         rows[mode] = (len(rt._scene_views._durable_chunks),
-                      sum(len(v) for v in rt._scene_edges.values()), got, nights, returned)
+                      sum(len(v) for v in rt._stretch_edges.values()), got, nights, returned)
         print(f"   {mode:<7} places={rows[mode][0]:<4} edges={rows[mode][1]:<4} "
               + " · ".join(f"{n}: {100*g[0]:>3.0f}% (null {100*g[1]:.0f}%) at {g[2]:.1f} m"
                            for n, g in got.items()))

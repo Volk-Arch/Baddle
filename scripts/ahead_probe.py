@@ -1,17 +1,23 @@
-"""ahead_probe — what the road holds around the corner, as CONTENT rather than a risk scalar.
+"""ahead_probe — what the road holds around the corner, as CONTENT and at a STRETCH's grain.
 
-The roadmap asks for the world behind the bend to come back as OBJECTS — an expanded chunk — and
-not as a number about danger, on the grounds that knowledge serves an action and an action needs to
-know WHAT, not HOW BAD. The carrier turns out to need nothing new: views are already laid along a
-route by `see_place`, so what follows what is a Hebbian COUNT between them, and «what is there» is
-that view's chunk expanded to the layout it was built from.
+The roadmap asks for the world behind the bend to come back as OBJECTS — an expanded chunk — and not
+as a number about danger, on the grounds that knowledge serves an action and an action needs to know
+WHAT, not HOW BAD. That part needed nothing new: places are laid along a route by `see_place`, what
+follows what is a Hebbian COUNT between them, and «what is there» is that chunk expanded to what it
+was built from.
 
-Which of the two carriers to trust was settled earlier by the route lap and is not re-derived here:
-«the settle drifts to a neighbour among similar attractors, but the edge COUNTS are exact».
+⊙⊙ THE GRAIN CHANGED, and that is what this now measures. A succession over VIEWS was the wrong
+step: views are near-duplicates of their neighbours by construction — recognised again 79% of the
+time and confused with the next one at 0.86 — so the prediction had to be right about a thing that is
+barely distinct from its neighbour. A STRETCH of road (the rung above a place, folded when enough
+world has changed) is recognised 94-100% and sits nearly orthogonal to the other stretches. One step
+is then «едешь десять минут, потом направо» instead of the next thirteen metres.
 
-Learn on lap one, ask on lap two, score against what actually arrived — and against a control that
-matters more than it looks, because a route that only runs one way rewards any forward guess: the
-same walk with a RANDOM successor.
+⊘ NO METRES, in the gate or the report — the substrate has none (Igor). A stretch's extent is given
+in its own TICKS, the currency it actually keeps.
+
+Learn on the earlier laps, ask on the last, and score against a control that matters more than it
+looks, because a route driven one way rewards any forward guess: the same walk with a RANDOM stretch.
 
 Needs: .venv-carla10/Scripts/python.exe scripts/carla_route_capture.py
 Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/ahead_probe.py
@@ -56,96 +62,82 @@ def main():
         return 1
     frames, poses = np.load(fp, mmap_mode="r"), np.load(pp)
     lap = poses[:, 3].astype(int)
+    laps = sorted(set(lap.tolist()))
     eye = _Eye()
 
-    # ── lap one teaches, and every question on lap two is asked of the LIVE method ──
-    asked = []          # (frame, current view, {steps: prediction}) collected while driving
-    home = {}           # where each view was FIRST laid — on lap ONE, never on the lap being scored
+    # ── the earlier laps teach, and every question on the last one is asked of the LIVE method ──
+    asked, walked = [], []
     for i in range(len(frames)):
         r = eye.see_place(np.asarray(frames[i], dtype=float))
-        if not r.get("view"):
+        s = r.get("stretch")
+        if not s:
             continue
-        if lap[i] == 0:
-            home.setdefault(r["view"], i)
-        if lap[i] == 1:
-            asked.append((i, r["view"], {n: eye.what_is_ahead(steps=n) for n in (1, 2, 3, 5)}))
-    n_views = len(eye._scene_views._durable_chunks)
-    n_edges = sum(len(v) for v in eye._scene_edges.values())
-    print(f"{n_views} views, {n_edges} succession counts learned while driving · "
-          f"{len(asked)} questions asked on lap two\n")
-    if len(asked) < 10:
-        print("  [SKIP] too few view events on the second lap to score")
+        walked.append((int(i), s))
+        if lap[i] == laps[-1]:
+            asked.append((int(i), s, {n: eye.what_is_ahead(steps=n) for n in (1, 2, 3)}))
+    segs = getattr(eye, "_stretch_views", None)
+    n_str = len(segs._durable_chunks) if segs is not None else 0
+    n_edges = sum(len(v) for v in (getattr(eye, "_stretch_edges", None) or {}).values())
+    spans = getattr(eye, "_stretch_spans", None) or []
+    print(f"{n_str} stretches, {n_edges} succession counts learned while driving · "
+          f"{len(asked)} questions asked on the last lap\n")
+    if len(asked) < 5 or n_str < 3:
+        print("  [SKIP] too few stretches on the asking lap to score")
         return 1
 
-    # what ACTUALLY came next, in view-steps (immediate repeats collapsed — a held view is not a step)
-    chain = [(i, v) for k, (i, v, _) in enumerate(asked)
-             if k == 0 or v != asked[k - 1][1]]
+    # what ACTUALLY came next, in stretch-steps (a stretch still being held is not a step)
+    chain = [(i, s) for k, (i, s) in enumerate(walked) if k == 0 or s != walked[k - 1][1]]
     idx = {i: k for k, (i, _) in enumerate(chain)}
-
+    step_ticks = float(np.median([chain[k + 1][0] - chain[k][0] for k in range(len(chain) - 1)])
+                       if len(chain) > 1 else 0.0)
     rng = np.random.default_rng(0)
-    keys = list(eye._scene_edges) or [None]
-    step = np.linalg.norm(np.diff(poses[:, :2], axis=0), axis=1)
+    keys = list(segs._durable_chunks) or [None]
 
-    print(f"{'steps':>6} {'road ahead':>11} {'right view':>11} {'random':>8} "
-          f"{'predicted place → actual':>25}")
+    print(f"{'steps':>6} {'looks ahead':>12} {'right stretch':>15} {'random':>8}")
     rows = []
-    for n in (1, 2, 3, 5):
+    for n in (1, 2, 3):
         hit = rnd = tot = 0
-        road, dist = [], []
-        for i, v, preds in asked:
+        for i, _s, preds in asked:
             k = idx.get(i)
             if k is None or k + n >= len(chain):
                 continue
-            a_i, a_v = chain[k + n]
-            p = preds[n].get("view")
+            a_s = chain[k + n][1]
+            p = preds[n].get("stretch")
             if p is None:
                 continue
             tot += 1
-            hit += int(p == a_v)
-            # the control has to be ESTIMATED, not sampled once: on ~17 trials a single random draw
-            # lands 12% by luck and turns into a «baseline» that eats the result
-            rnd += float(np.mean([rng.choice(keys) == a_v for _ in range(200)]))
-            road.append(float(step[chain[k][0]:a_i].sum()))
-            if p in home:
-                dist.append(float(np.linalg.norm(poses[home[p], :2] - poses[a_i, :2])))
-        if not tot:
-            continue
-        rows.append((n, tot, hit / tot, rnd / tot,
-                     float(np.median(dist)) if dist else float("nan")))
-        print(f"{n:>6} {np.median(road):>9.1f} m {100*hit/tot:>10.0f}% {100*rnd/tot:>7.0f}% "
-              f"{rows[-1][4]:>22.1f} m")
+            hit += int(p == a_s)
+            # the control has to be ESTIMATED, not sampled once — on a few dozen trials a single
+            # draw lands by luck and turns into a «baseline» that eats the result
+            rnd += float(np.mean([rng.choice(keys) == a_s for _ in range(200)]))
+        if tot:
+            rows.append((n, tot, hit / tot, rnd / tot))
+            print(f"{n:>6} {n * step_ticks:>11.0f} {100*hit/tot:>14.0f}% {100*rnd/tot:>7.0f}%")
 
-    spread = float(np.median([np.linalg.norm(poses[rng.integers(len(poses)), :2]
-                                             - poses[rng.integers(len(poses)), :2])
-                              for _ in range(2000)]))
-    print(f"\n   chance for the last column is the route's own spread: {spread:.0f} m")
-
-    # REACH IS MEASURED, NOT ASSERTED. An earlier version fixed «corner range» at three steps and
-    # then failed when a four-lap capture made the succession coarser (revisits merge, so there are
-    # fewer, broader views: 24 against 32, and 3 steps fell from 29% to 18%). How far the prediction
-    # carries is a property of what was driven, so the probe reports where it holds.
-    good = [r for r in rows if r[2] > max(0.15, 3 * r[3]) and r[4] < 0.25 * spread]
-    s1 = len(good) >= 2
+    good = [r for r in rows if r[2] > max(0.3, 3 * r[3])]
+    s1 = bool(good)
     if good:
-        print("\n   holds out to " + str(max(r[0] for r in good)) + " steps — "
-              + " · ".join(f"{r[0]}: {100*r[2]:.0f}% at {r[4]:.1f} m" for r in good))
-    print(f"   {'PASS' if s1 else 'FAIL'} — there is a range where the right view is named far above "
-          f"a random successor AND its home is where the car actually gets to")
+        print("\n   holds out to " + str(max(r[0] for r in good)) + " stretch-steps — "
+              + " · ".join(f"{r[0]}: {100*r[2]:.0f}%" for r in good))
+    print(f"   {'PASS' if s1 else 'FAIL'} — the right stretch is named far above a random one\n")
 
     # ── the content, which is the point of the exercise ──
-    sample = next((p[2].get("members") for _, _, p in asked if p[2].get("members")), [])
-    print(f"\n   what «around the corner» RETURNS: a view with {len(sample)} member layouts "
-          f"({np.asarray(sample[0]).size if sample else 0}-d each)")
+    sample = next((p[1].get("members") for _, _, p in asked if p[1].get("members")), [])
+    named = next((p[1].get("expect") for _, _, p in asked if p[1].get("expect")), None)
+    print(f"   what «around the corner» RETURNS: a stretch of {len(sample)} places "
+          f"({np.asarray(sample[0]).size if sample else 0}-d each)"
+          + (f", holding «{named}»" if named else ", nothing named in it yet"))
     print("   — the thing itself, ready to ride into feed_visual_field(expect=…) as a prior or to be")
     print("   compared against what arrives as prediction error. Not a scalar about danger.")
+    print(f"   a stretch spans {(np.median(spans) if spans else float('nan')):.2f} of the substrate's "
+          f"own change and about {step_ticks:.0f} looks — its extent, in its own currency.")
 
     print("\n=== verdict ===")
-    ok = s1
-    print(f"  {'PASS' if ok else 'FAIL'} — the road ahead comes back as content, and it is the road "
-          f"the car is actually on")
-    print("  ⊘ Reach is «around the corner», not «down the road»: it degrades with distance and is")
-    print("    gone by ~90 m. That is honest for a succession learned from one pass.")
-    return 0 if ok else 1
+    print(f"  {'PASS' if s1 else 'FAIL'} — the road ahead comes back as content, at the grain a route "
+          f"is actually made of")
+    print("  ⊙ The step is a STRETCH, not a view: a view is recognised again 79% of the time and")
+    print("    confuses with its neighbour; a stretch 94-100% and stands apart from the others.")
+    return 0 if s1 else 1
 
 
 if __name__ == "__main__":

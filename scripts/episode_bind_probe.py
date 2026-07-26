@@ -171,7 +171,7 @@ def forward(train, test, rng):
     Today the eye's top-down expectation comes from `vision_concepts.next_after(prev object)`
     (process/video.py) — object→object succession, which knows nothing about where it is and has
     nothing at all to work with on a road where nothing is named. The place knows. So: walk the
-    succession counts (learned on TRAIN laps only — the eye's own `_scene_edges` sees every lap,
+    succession counts (learned on TRAIN laps only — the eye's own `_stretch_edges` sees every lap,
     which would leak) from the view being seen now, take the predicted view's episode, and ask
     whether its object half matches what the eye actually attends WHEN THE CAR GETS THERE.
 

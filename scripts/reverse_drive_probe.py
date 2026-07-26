@@ -2,7 +2,7 @@
 
 The other-AI follow-up (Igor 07-24): a place is order-independent — the SAME layout is the same
 place whichever way you pass it, so it must be RECOGNISED on a reverse drive. But the succession
-(`_scene_edges`, «что за поворотом») is DIRECTIONAL — it learned A→B→C, so the reverse order C→B→A
+(`_stretch_edges`, «что за поворотом») is DIRECTIONAL — it learned A→B→C, so the reverse order C→B→A
 must SURPRISE it. If both hold, the place abstraction and the route are provably different organs:
 one recognises, the other predicts, and only the predictor breaks when the order reverses.
 
@@ -31,11 +31,15 @@ DATA = os.path.join(_ROOT, "media", "carla_drive_route")
 
 
 def drive(rt, frames, order):
-    """Feed frames in `order`, return the WALK — the sequence of distinct views visited."""
+    """Feed frames in `order`, return the WALK — the sequence of distinct STRETCHES driven through.
+
+    ⊙ The succession moved up a rung (07-26): it is carried by stretches of road, not by views, because
+    views are near-duplicates of their neighbours and a stretch is not. So the walk this scores is the
+    walk the route is actually made of."""
     walk = []
     for i in order:
         rt.see_place(np.asarray(frames[i], dtype=float))
-        v = rt._scene_last
+        v = getattr(rt, "_stretch_last", None)
         if v and (not walk or walk[-1] != v):
             walk.append(v)
     return walk
@@ -67,7 +71,7 @@ def main():
     rt = Runtime(auto_load=False)
     walk_fwd = drive(rt, frames, range(n))
     learned = len(rt._scene_views._durable_chunks)
-    edges = {k: dict(v) for k, v in rt._scene_edges.items()}       # the forward succession model
+    edges = {k: dict(v) for k, v in (getattr(rt, '_stretch_edges', None) or {}).items()}       # the forward succession model
     print(f"learned forward: {learned} places · walk of {len(walk_fwd)} distinct views · "
           f"{sum(len(v) for v in edges.values())} edges\n")
     if learned < 3 or len(walk_fwd) < 5:
@@ -83,7 +87,7 @@ def main():
     new_fwd = len(fwd._scene_views._durable_chunks) - learned
 
     rev = Runtime(auto_load=False); rev.load(bundle)
-    edges_frozen = {k: dict(v) for k, v in rev._scene_edges.items()}   # forward model, before reverse mutates it
+    edges_frozen = {k: dict(v) for k, v in (getattr(rev, '_stretch_edges', None) or {}).items()}   # forward model, before reverse mutates it
     walk_rev = drive(rev, frames, range(n - 1, -1, -1))
     new_rev = len(rev._scene_views._durable_chunks) - learned
 
