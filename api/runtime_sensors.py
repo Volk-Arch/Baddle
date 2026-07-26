@@ -1733,6 +1733,12 @@ class SensorsMixin:
             "change": [float(x) for x in getattr(self, "_scene_change", [])],
             "episode_shape": list(es) if es is not None else None,
             "obj_weather": _np.asarray(ow, dtype=float).tolist() if ow is not None else None,
+            # …and the surround the ADDRESSES themselves are read against. A place code is `f −
+            # weather` («what stands out», 07-25), so a map restored beside a weather starting from
+            # zero is a map read in a different frame: the first ~50 looks after a reload would be
+            # addressed against nothing, and the organ would lay new places for a road it knows.
+            "scene_weather": (_np.asarray(sw, dtype=float).tolist()
+                              if (sw := getattr(self, "_scene_weather", None)) is not None else None),
         }
 
     def _scene_map_from_dict(self, d: "dict | None") -> None:
@@ -1763,6 +1769,72 @@ class SensorsMixin:
         ow = d.get("obj_weather")
         if ow is not None:
             self._obj_weather = _np.asarray(ow, dtype=float)
+        sw = d.get("scene_weather")
+        if sw is not None:
+            self._scene_weather = _np.asarray(sw, dtype=float)
+
+    def _object_organ_to_dict(self) -> "dict | None":
+        """The object half — what it learned by itself, and everything a human taught ON it.
+
+        «Где я» has outlived a restart since 07-23 and the chunks since 07-24, but «что это» and «что
+        с этим делать» were still thrown away every launch: a substrate could be told «красный →
+        тормозить», drive on it all evening, and wake up unable to say what a red thing is for. Since
+        importance here is TAUGHT (`object_consequence` is the object half's only wire into the act),
+        a reset of this table is a reset of everything the world told it MATTERS.
+
+        ⚠ The facet WEATHER travels with the protos and that is not housekeeping. Since 07-26 an
+        address is a RESIDUAL against that running mean («a thing is what stands out»), so protos
+        restored beside a weather that starts from zero would be read in a different frame — the
+        addresses would be intact and no longer comparable to what the eye computes next. Same reason
+        the place half's own `_scene_weather` now rides in the map above.
+
+        ⊘ NOT carried: `_object_feat` / `_object_pos` / `_object_held` — the raw look and where it was
+        on the screen belong to the frame in view, and the next frame writes them anyway."""
+        import numpy as _np
+        protos = getattr(self, "_object_protos", None)
+        if not protos:
+            return None
+        fw = getattr(self, "_object_facet_weather", None)
+        return {
+            "protos": {k: _np.asarray(v, dtype=float).tolist() for k, v in protos.items()},
+            "weight": {k: float(v) for k, v in (getattr(self, "_object_weight", None) or {}).items()},
+            "named": dict(getattr(self, "_object_named", None) or {}),
+            "selfnamed": sorted(getattr(self, "_object_selfnamed", None) or []),
+            "cons": {k: sorted(v) for k, v in (getattr(self, "_object_cons", None) or {}).items()},
+            "grounded": {k: float(v) for k, v in (getattr(self, "_object_grounded", None) or {}).items()},
+            "teacher": {k: float(v) for k, v in (getattr(self, "_object_teacher", None) or {}).items()},
+            "step": int(getattr(self, "_object_step", 0)),
+            "facet_weather": _np.asarray(fw, dtype=float).tolist() if fw is not None else None,
+            # …and the FIELD itself, because a consequence is not a lookup: `learn_object_consequence`
+            # plants object → consequence as a directed edge in here (the same W_asym that carries
+            # causality on text), and the table above is only its bookkeeping.
+            "proj": (self._object_proj.to_dict()
+                     if getattr(self, "_object_proj", None) is not None else None),
+        }
+
+    def _object_organ_from_dict(self, d: "dict | None") -> None:
+        """Rebuild the object half from a bundle. Sets EVERY sibling `see_object` inits lazily — with
+        `_object_protos` restored it skips that block, so a missing one would fail on the next frame."""
+        import numpy as _np
+        from core.belief_core import BeliefCore
+        if not d:
+            return
+        pj = d.get("proj")
+        self._object_proj = (BeliefCore.from_dict(pj) if pj
+                             else BeliefCore(n_units=_SCENE_UNITS, seed=_SCENE_SEED + 1))
+        self._object_protos = {k: _np.asarray(v, dtype=float) for k, v in (d.get("protos") or {}).items()}
+        self._object_weight = {k: float(v) for k, v in (d.get("weight") or {}).items()}
+        self._object_feat = {}
+        self._object_pos = {}
+        self._object_named = dict(d.get("named") or {})
+        self._object_selfnamed = set(d.get("selfnamed") or [])
+        self._object_cons = {k: set(v) for k, v in (d.get("cons") or {}).items()}
+        self._object_grounded = {k: float(v) for k, v in (d.get("grounded") or {}).items()}
+        self._object_teacher = {k: float(v) for k, v in (d.get("teacher") or {}).items()}
+        self._object_step = int(d.get("step", 0))
+        self._object_gist = None
+        fw = d.get("facet_weather")
+        self._object_facet_weather = _np.asarray(fw, dtype=float) if fw is not None else None
 
     def _lay_episodes(self, place: "dict | None", attended: list) -> None:
         """BIND «where I am» to «what stands there» — the stage the two visual branches never had.

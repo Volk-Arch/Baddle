@@ -114,6 +114,11 @@ class PersistenceMixin:
             # Built itself every frame and was thrown away on every restart; now it outlives the boundary
             # like the ear's words and the route's landmarks (Igor 07-23). None until a place is seen.
             "scene_map": self._scene_map_to_dict(),
+            # THE OBJECT HALF — «что это» and «что с этим делать». The map above has outlived a restart
+            # since 07-23 and the chunks since 07-24, but the objects, their taught names and their
+            # CONSEQUENCES were dropped every launch. Importance is taught here (a consequence is this
+            # half's only wire into the act), so dropping it reset everything the world said matters.
+            "object_organ": self._object_organ_to_dict(),
             # The BODY it has felt out — how much the world slides per unit of steer (`gain`) and how
             # long it takes to answer (`lag`). Learned from lived command/drift pairs, and until now
             # thrown away on every restart: the substrate woke up unable to predict its own body and
@@ -305,6 +310,10 @@ class PersistenceMixin:
             self._route_place_risk = {k: float(v) for k, v in rk.items()}
         try:
             self._scene_map_from_dict(data.get("scene_map"))   # the driven map — «где я» survives the reload
+        except Exception:
+            pass
+        try:
+            self._object_organ_from_dict(data.get("object_organ"))   # …and «что это» / «что с этим делать»
         except Exception:
             pass
         # Loop continuity. last_seen_ts may be None (serialized sentinel) →
