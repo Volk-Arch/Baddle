@@ -1394,6 +1394,11 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                                             capacity=0, chunk_min=3)
                     _h = getattr(_bc_mind, "_hold", None) or {}
                     _BC.MIND_HOLD = max(_h.values()) if _h else 0.0
+                    # ЗНАЧИМОСТЬ МОМЕНТА — метка, по которой НОЧЬ потом решает, кого вытягивать у
+                    # порога. Не новая величина: тот же «из ряда вон», которым субстрат уже решает,
+                    # ляжет ли эпизод. Активное сейчас получает заряд; ночью заряженные ПОГРАНИЧНЫЕ
+                    # выживают, а незаряженный слабый след гибнет, как гиб.
+                    _BC.MOMENT_CHARGE = 1.0 if getattr(self, "_frame_memorable", False) else 0.0
                 except Exception:
                     pass
                 # The relay's one gate: bottom-up envelope × top-down precision. A channel the

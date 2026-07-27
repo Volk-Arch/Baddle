@@ -100,6 +100,13 @@ class BeliefCore:
         self._R: np.ndarray | None = None                         # embedding→N projection (lazy, by seed)
         self.phases = np.random.default_rng(seed).uniform(0, TWO_PI, self.n)
         self._hold: dict[str, float] = {}                         # working-memory hold weight per concept
+        # ⊙ ЧТО БЫЛО ПРОЖИТО, а не только повторено. Вес бассейна растёт от ПОВТОРА, и по нему одному
+        # «слабое, но настоящее» неотличимо от слабого шума — поэтому ночь и не могла тратиться у порога
+        # (мерено: из десяти следов гибнут все шесть ниже 0.7, а консолидация идёт вершине, которой она
+        # не нужна). Заряд копится, когда узел был активен в момент, который субстрат САМ пометил
+        # значимым («из ряда вон» на восприятии, разрыв собственного акта) — та же метка, которой
+        # `_ground_consequence` заземляет слово о предмете, на этаж выше.
+        self._charge: dict[str, float] = {}
         self._hold_phases: dict[str, np.ndarray] = {}             # held concept's phases (for re-planting)
         self._chunk_src: dict[str, list] = {}                     # chunk key → [(member key, phases)] (recursive «разворот»)
         self._durable_chunks: dict[str, list] = {}                # chunk key → [phases, weight, src] — CONSOLIDATED, survives reset
@@ -787,6 +794,9 @@ class BeliefCore:
             key = str(key)
             self._hold_phases[key] = np.asarray(phases, dtype=float) % TWO_PI
             self._hold[key] = 1.0                                 # …the resonant refresh to full hold
+            _mc = float(getattr(BeliefCore, "MOMENT_CHARGE", 0.0) or 0.0)
+            if _mc > 0.0:                                         # активен в значимый момент → заряжен
+                self._charge[key] = self._charge.get(key, 0.0) + _mc
             # WAVE RESIDENT (3a) — an ACTIVE concept crystallises: held-activity deepens its durable weight, so
             # the often-active concretes become the self-core (consolidate_wave_resident) instead of graph
             # replay_touches. concretes only (chunks consolidate via _durable_chunks); exact nid key — a
@@ -1045,6 +1055,23 @@ class BeliefCore:
         for store in (self._durable_chunks, self._durable_concepts):
             for k in list(store):
                 store[k][1] *= float(factor)
+                # ⊙⊙ НОЧЬ ТРАТИТСЯ ТАМ, ГДЕ РЕШАЕТ ИСХОД. Ослабление выше — глобальное и правильное
+                # (SHY), но поддержка шла ВЕРШИНЕ, которая выживет и так, а у порога не поддерживали
+                # никого. В биологии наоборот: шпиндели вытягивают промежуточное по силе, потому что
+                # сильное удержится само. Здесь добор идёт заряженным — тем, что было прожито в
+                # значимый момент, — и только пока они у порога: доля добора падает по мере того, как
+                # бассейн от порога уходит. Незаряженный слабый след гибнет, как гиб: ночь, спасающая
+                # всё подряд, сохранила бы шум.
+                q = float(self._charge.get(k, 0.0))
+                if q > 0.0:
+                    # ⚠ Добор ПИКОМ У ПОРОГА, а не «чем слабее, тем больше»: первая формула давала
+                    # тем больше, чем ниже след, и спасала шум, а пограничных не вытягивала (мерено:
+                    # 0.12 выжил, 0.25 умер). Ночь решает исход ровно у порога — глубоко внизу она
+                    # уже не спасёт, наверху не нужна.
+                    _f = max(float(floor), 1e-9)
+                    near = max(0.0, 1.0 - abs(store[k][1] - _f) / _f)
+                    store[k][1] += q * _f * near
+                    self._charge[k] = q * float(factor)           # заряд и сам тает за ночь
                 if store[k][1] < float(floor):
                     del store[k]
                     self._chunk_names.pop(k, None)               # a pruned chunk loses its name (use-it-or-lose-it)
