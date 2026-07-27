@@ -14,6 +14,12 @@
   · держится ли сцена ОДНОВРЕМЕННО: поле аффордансов · предметы · концепты в уме;
   · и то же самое, пока субстрат «разговаривает» (в уме удерживаются концепты).
 
+⚠⚠ ЧТО ЭТА ПРОБА НЕ ДОКАЗЫВАЕТ. Субстрат здесь ХОЛОДНЫЙ (`auto_load=False`): ни выученной моторики,
+ни знакомого маршрута. Мерено A/B со старым взглядом на 60 с: газ снят 80% времени у старого и 96% у
+нового, скорость около нуля в обоих — то есть машина почти СТОИТ, и «ноль аварий» на ней ничего не
+значит. Правку взгляда это сравнение оправдывает (удержание 22% → 67%, руль не сломан), но как гейт
+ВОЖДЕНИЯ заезд не состоится, пока не загружен прогретый снапшот — вождение закрывалось на нём.
+
 Нужен поднятый CARLA: Carla2/CarlaUnreal.exe -quality-level=Low -RenderOffScreen -world-port=2000
 Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/live_drive_talk_probe.py
 """
@@ -56,10 +62,12 @@ def main():
     print(f"[drive] пошёл · frames={getattr(run, 'frames', 0)} за {time.time() - t0:.0f}s", flush=True)
 
     bc = rt.substrate.belief_core
-    rows, prev_gaze, talking_from = [], None, SECONDS / 2
+    # разговор ЧЕРЕДУЕТСЯ окнами по 20 с — так одно и то же поведение попадает в оба режима, а не
+    # «первая половина заезда против второй» (там разные куски города, и сравнивать было бы нечего)
+    rows, prev_gaze = [], None
     t1 = time.time()
     while time.time() - t1 < SECONDS:
-        talking = (time.time() - t1) > talking_from
+        talking = int((time.time() - t1) // 20) % 2 == 1
         if talking:                                   # «жена говорит» — в уме держатся концепты
             for j in range(4):
                 k = f"разговор{j}"
@@ -68,13 +76,17 @@ def main():
                 bc._hold[k] = 1.0
         vs = getattr(rt, "_video_stream", None)
         g = getattr(vs, "_gaze", None)
+        mot = getattr(run, "motor", None) or {}
         rows.append({
             "talk": talking,
             "moved": int(prev_gaze is not None and g != prev_gaze),
             "field": int(getattr(vs, "_last_field", None) is not None),
             "objs": len(getattr(rt, "_object_held", None) or []),
             "mind": float(getattr(BeliefCore, "MIND_HOLD", 0.0) or 0.0),
-            "crash": int(getattr(run, "crashes", 0) or 0),
+            # …и САМ АКТ: газ и руль. Разговор не должен снимать торможение — это и есть вопрос
+            # «тормозит ли, пока говорит», ради которого заезд длиннее и режимы чередуются.
+            "throttle": float(mot.get("throttle", 0.0) or 0.0),
+            "steer": abs(float(mot.get("steer", 0.0) or 0.0)),
         })
         prev_gaze = g
         time.sleep(0.2)
@@ -92,15 +104,18 @@ def main():
             "поле": float(np.mean([x["field"] for x in r])),
             "предметов": float(np.mean([x["objs"] for x in r])),
             "ум": float(np.median([x["mind"] for x in r])),
+            "газ": float(np.mean([x["throttle"] for x in r])),
+            "стоял": float(np.mean([1.0 if x["throttle"] <= 0.02 else 0.0 for x in r])),
         }
 
     print(f"\n=== живой заезд {SECONDS:.0f}s · кадров {frames} · аварий {crashes} ===")
-    print(f"{'режим':>12} {'взгляд СТОИТ':>14} {'поле аффорд.':>14} {'предметов':>11} {'ум держит':>11}")
+    print(f"{'режим':>12} {'взгляд СТОИТ':>14} {'поле аффорд.':>14} {'предметов':>11} {'ум держит':>11}"
+          f" {'газ':>10} {'газ снят':>12}")
     for flag, label in ((False, "молча"), (True, "разговор")):
         p = part(flag)
         if p:
             print(f"{label:>12} {p['стоит']:>13.0%} {p['поле']:>13.0%} {p['предметов']:>11.2f} "
-                  f"{p['ум']:>11.2f}")
+                  f"{p['ум']:>11.2f} {p['газ']:>10.2f} {p['стоял']:>12.0%}")
     print("\n⊙ Сцена держится БЫСТРОЙ половиной: поле аффордансов строится независимо от взгляда и от")
     print("  разговора — машина спереди и сбоку живут там. Взгляд один, и это верно: фовеа одна.")
     return 0 if frames > 10 else 1
