@@ -794,9 +794,6 @@ class BeliefCore:
             key = str(key)
             self._hold_phases[key] = np.asarray(phases, dtype=float) % TWO_PI
             self._hold[key] = 1.0                                 # …the resonant refresh to full hold
-            _mc = float(getattr(BeliefCore, "MOMENT_CHARGE", 0.0) or 0.0)
-            if _mc > 0.0:                                         # активен в значимый момент → заряжен
-                self._charge[key] = self._charge.get(key, 0.0) + _mc
             # WAVE RESIDENT (3a) — an ACTIVE concept crystallises: held-activity deepens its durable weight, so
             # the often-active concretes become the self-core (consolidate_wave_resident) instead of graph
             # replay_touches. concretes only (chunks consolidate via _durable_chunks); exact nid key — a
@@ -815,6 +812,19 @@ class BeliefCore:
             self._hold.pop(k, None)                               # forgotten — out of the portrait
             self._hold_phases.pop(k, None)
             self._chunk_src.pop(k, None)                          # a forgotten chunk drops its expansion too
+        # ⊙⊙⊙ ЗАРЯД ЗНАЧИМОГО МОМЕНТА ИДЁТ ПО ВСЕМУ ПОРТРЕТУ, В МЕРУ УДЕРЖАНИЯ (Igor 07-27, волновая
+        # картинка: «текущее — гребень; прошлое — место, через которое гребень прошёл, но до нуля ещё не
+        # опустилось; при этом гребень поднимает и будущее постепенно»). Заряд получало только то, что
+        # обновилось В ЭТОТ момент, то есть один гребень, — и «помнишь всю минуту ДО того, как чуть не
+        # влетел» было невозможно. А эта минута физически ЗДЕСЬ: хвост держится в окне затухающим весом,
+        # и длина у него теперь правильная (релаксация читает состояние). Поэтому behavioral tagging —
+        # не отдельный механизм: сильный момент заряжает портрет в меру того, насколько что держится.
+        # Гребень полной мерой, хвост сколько от него осталось, осыпавшееся — ничего; поднятое впереди
+        # по `W_asym` входит в окно на общих правах и заряжается так же.
+        _mc = float(getattr(BeliefCore, "MOMENT_CHARGE", 0.0) or 0.0)
+        if _mc > 0.0:
+            for _k, _w in self._hold.items():
+                self._charge[_k] = self._charge.get(_k, 0.0) + _mc * float(_w)
         self._chunk_aged(capacity, chunk_min)                    # abstract the aged excess UP into chunk-slots
         self.reset()                                             # residents only…
         for key, phases in self._hold_phases.items():
