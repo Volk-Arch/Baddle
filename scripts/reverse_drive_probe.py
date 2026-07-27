@@ -14,6 +14,14 @@ clean reload so neither pass contaminates the other's model.
   B · SUCCESSION (directional) — the FORWARD-learned edges predict the forward walk well and the
       reverse walk poorly. The route knows its direction; reversing it breaks the prediction.
 
+⊙⊙ И ТРЕТИЙ ОРГАН РАЗВОРОТА ПОЧТИ НЕ ЗАМЕЧАЕТ (мерено 07-27, рамка Игоря: «если есть
+направление, его смена ломает сценарий; но на ненаправленной площади объекты запоминаются
+нормально»). На 120 кадрах: повторный проезд вперёд — +5 мест и +0 предметов; разворот — +9 мест
+и +4 предмета из 31. То есть места прирастают почти вдвое, а предметы на 13% — и это честно:
+у здания задняя сторона и правда другой вид. Причина в устройстве адресов: у предмета это
+остаток по ГРАНЯМ (направление не нужно), у места — остаток против НЕДАВНЕГО ПРОШЛОГО,
+и направление в нём неизбежно.
+
 Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/reverse_drive_probe.py
 """
 import os
