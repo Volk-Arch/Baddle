@@ -120,6 +120,47 @@ def main():
     print("\n   связь со сцепленностью (корреляция): " +
           " · ".join(f"{k} {v:+.3f}" for k, v in cs.items()))
 
+    print("\n=== 1bis · ЧЕМ ЖИВЁТ УДЕРЖАНИЕ МЫСЛИ в живом тике (риск от 07-26) ===")
+    # Соперничество мысли (belief_core §8) блокирует оседание тем сильнее, чем крепче `_hold`. Если в
+    # живой сессии он подолгу стоит у единицы, восприятие глохнет вместе с ним — гейты этого не ловят,
+    # ловит только прогон. Здесь: распределение самого удержания и доля кадров, где НИКТО не выиграл поле.
+    from core.belief_core import BeliefCore as _BC
+    holds, unsettled = [], 0
+    rt2 = Runtime(auto_load=False)
+    for i in range(min(n, 150)):
+        rt2.feed_video_frame(np.asarray(frames[i], dtype=float), depth=nearness(depths[i]))
+        rt2.tick()
+        holds.append(float(getattr(_BC, "MIND_HOLD", 0.0) or 0.0))
+        vc = getattr(rt2, "vision_concepts", None)
+        if vc is not None and getattr(getattr(vc, "_bc", None), "_settled_won", True) is False:
+            unsettled += 1
+    h = np.array(holds)
+    print(f"   удержание мысли: медиана {np.median(h):.3f} [{np.percentile(h,25):.3f}…{np.percentile(h,75):.3f}]"
+          f" · максимум {h.max():.3f}")
+    print(f"   доля кадров у ПОТОЛКА (>=0.9): {float((h >= 0.9).mean()):.0%}"
+          f" · кадров, где поле никто не выиграл: {unsettled}/{len(holds)}")
+    if h.max() <= 0.0:
+        print("   ⊙ На чистой езде рабочее окно мысли ПУСТО — соперничать нечем, механизм инертен.")
+        print("     Значит риск здесь не измерен, а ОТСУТСТВУЕТ по входным данным. Навожу состояние:")
+        rt3 = Runtime(auto_load=False)
+        rt3.tick()
+        bc3 = rt3.substrate.belief_core
+        bc3.plant_node("мысль", np.linspace(0.0, 6.0, bc3.n))     # что-то держится в уме…
+        bc3._hold["мысль"] = 1.0                                   # …во всю силу, как свежесхваченное
+        ids0 = len(getattr(rt3, "_object_protos", {}) or {})
+        quiet = 0
+        for i in range(min(n, 40)):
+            bc3._hold["мысль"] = 1.0                                # мысль держится всё это время
+            rt3.feed_video_frame(np.asarray(frames[i], dtype=float), depth=nearness(depths[i]))
+            rt3.tick()
+            vc3 = getattr(rt3, "vision_concepts", None)
+            if vc3 is not None and getattr(getattr(vc3, "_bc", None), "_settled_won", True) is False:
+                quiet += 1
+        ids1 = len(getattr(rt3, "_object_protos", {}) or {})
+        print(f"     мысль держит 1.0 · 40 кадров → поле не выиграно {quiet} раз · "
+              f"личностей заведено {ids1 - ids0}")
+        print(f"     (для сравнения без мысли: {unsettled}/{len(holds)} и то, что напечатано выше)")
+
     print("\n=== 2 · ДОСТИЖИМЫ ли три состояния поля ===")
     # Условия наводятся руками ровно теми двумя величинами, которыми их наводит сам субстрат:
     # удержание — сгоняя кортикальный резонатор в когерентность выровненным каналом (так его гонит

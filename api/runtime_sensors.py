@@ -532,11 +532,22 @@ class SensorsMixin:
                 rest = _np.delete(sims, bi)
                 # substrate-relative: this object stands out from the OTHER learned objects (not a constant)
                 bar = float(rest.mean() + rest.std()) if rest.size >= 3 else 0.45
+                # …and among the rivals is what the MIND is holding. This half does not SETTLE — it
+                # projects and compares (`vision-pipeline` §3: recognition settles, a place compares) —
+                # so the field's «did anything win» cannot reach it; the thought enters the same bar
+                # instead. Measured before this: with a thought held at full strength for 40 frames the
+                # object half went on crystallising exactly as if nothing were held (16 identities).
+                bar = max(bar, float(getattr(BeliefCore, "MIND_HOLD", 0.0) or 0.0))
                 if sims[bi] >= bar and sims[bi] > 0.3:
                     oid, known = keys[bi], True
                     protos[oid] = 0.75 * protos[oid] + 0.25 * ph      # RIDE toward the new view
                     self._object_weight[oid] = self._object_weight.get(oid, 0.0) + 1.0
             if oid is None:
+                # nothing matched — and under a held thought nothing is BORN either: the frame was
+                # seen, not perceived, so it must not leave a new identity behind it.
+                if float(getattr(BeliefCore, "MIND_HOLD", 0.0) or 0.0) > 0.0 and (
+                        not protos or float(sims.max()) < bar):
+                    continue
                 self._object_step += 1
                 oid = f"obj{self._object_step}"
                 protos[oid] = ph.copy()
