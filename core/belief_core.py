@@ -252,6 +252,15 @@ class BeliefCore:
                 if mind > 0.0:
                     rival = np.maximum(rival, mind)     # …the held thought is one of the rivals
                 s = np.clip(a - rival, 0.0, None) / (a + 1e-12)
+                # ⊗ ДИФФУЗИЯ ЭТУ РАБОТУ НЕ ЗАБИРАЕТ — построена, мерена, откачена (07-27). Гипотеза
+                # была, что усталость лишь подменяет отсутствующее расплывание поля, и что температура
+                # (та же `1 − Q`, которой субстрат уже правит язык) даст передачу сама. Не даёт: при
+                # T=0.3 и T=0.6 с выключенной усталостью поток залипает на первом аттракторе все 12
+                # раундов — ровно как при T=0 — а чистое узнавание уже начинает сыпаться (1.000 → 0.996).
+                # Причина физическая: шум СИММЕТРИЧЕН, бассейн возвращает фазы обратно, и выбить
+                # состояние можно лишь температурой порядка глубины ямы, которая уничтожает сам код
+                # (крамерсовский побег). Усталость работает потому, что АДРЕСНА: слабеет именно тот,
+                # кто держит. Не пере-пробовать в этой форме.
                 # …and FATIGUE, which is not a new mechanism either: it is the relay's own repetition
                 # suppression (`_relay_attend`) asked of a node instead of a modality. There, a channel
                 # carrying only ROUTINE adapts toward HALF_SATURATED and a surprise restores it. Here the
