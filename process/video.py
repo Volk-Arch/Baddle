@@ -1041,14 +1041,44 @@ class VideoStream:
                 if _xn is None or _xn.shape[1] != W:
                     _xn = self._tunnel_xn = (np.arange(W, dtype=float) / max(W - 1, 1))[None, :]
                 prio = prio * (0.25 + 0.75 * np.exp(-0.5 * ((_xn - lt_x) / _sig_t) ** 2))  # tunnel on the LOOK dir
-                pg = getattr(self, "_gaze", None)
-                if pg is not None:                       # smooth PURSUIT — bias toward the last gaze so the
-                    yy2, xx2 = np.mgrid[0:H, 0:W]        # eye FOLLOWS the object frame-to-frame (слежение),
-                    pursuit = np.exp(-(((yy2 - pg[1] * H) / (0.22 * H)) ** 2  # not re-saccading every tick; a
-                                       + ((xx2 - pg[0] * W) / (0.22 * W)) ** 2))  # strongly-salient FAR point
-                    prio = prio * (0.45 + 0.55 * pursuit)   # still wins (a saccade) past the pursuit floor
+                # ⊙⊙⊙ THE GAZE IS A HELD STATE, not an argmax over a stack (Igor 07-27: «поле у нас
+                # сохраняется и обновляется точечно, а не перестраивается каждый раз; картинка тоже
+                # меняется постепенно, значит взгляд не может скакать каждый кадр»). Everything above
+                # is DRIVE — bottom-up salience shaped by where the road leads and how fast we go; it
+                # stays. What was WRONG is below: the eye used to be re-chosen every frame and its
+                # continuity was manufactured by a pursuit gaussian around the previous pick. Measured:
+                # remove that multiplier and real jumps go 1% → 7%, because the eye had nowhere to
+                # STAND. Now it stands, and the same three operations the field already runs decide
+                # whether it keeps standing (`belief_core` §6-7, `wave-operations`):
+                #   · COMPETITION — the held point keeps the eye unless a rival's drive beats it;
+                #   · FATIGUE — holding tires (the relay's own repetition-suppression form, and the
+                #     same HALF_SATURATED), so a long hold yields to an ordinary rival: that IS the
+                #     saccade, and it is why the eye leaves a thing it has finished looking at;
+                #   · RELAXATION — when nothing is loud the tired hold loses to whatever is next, and
+                #     the gaze WANDERS: «в аттракторы не падает, смотришь то туда, то сюда».
                 py, px = np.unravel_index(int(np.argmax(prio)), prio.shape)
-                gx, gy = px / W, py / H                  # the most INTERESTING point (salient ⊕ centre ⊕ pursuit)
+                gx, gy = px / W, py / H                  # the strongest RIVAL this frame
+                pg = getattr(self, "_gaze", None)
+                if pg is not None:
+                    from core.suppression_posterior import HALF_SATURATED
+                    hy = int(np.clip(pg[1] * H, 0, H - 1))
+                    hx = int(np.clip(pg[0] * W, 0, W - 1))
+                    held_drive = float(prio[hy, hx])
+                    n_held = float(getattr(self, "_gaze_hold_n", 0.0)) + 1.0
+                    mx = max(n_held, 0.99 * float(getattr(self, "_gaze_hold_max", n_held)))
+                    self._gaze_hold_max = mx
+                    awake = HALF_SATURATED + (1.0 - HALF_SATURATED) * (1.0 - min(1.0, n_held / mx))
+                    # ⚠ Не МНОЖИТЕЛЬ на держащего: соперник — это argmax, его драйв по определению не
+                    # меньше, и условие «держащий·бодрость ≥ соперник» не выполняется никогда (мерено:
+                    # прыжки остались 7%, то есть состояние не держало вовсе). Занятость поля даёт
+                    # держащему ЗАПАС, который сопернику надо перекрыть, и запас этот в собственном
+                    # разбросе кадра — свежее удержание сдвинуть трудно, уставшее почти не сопротивляется.
+                    margin = awake * float(prio.std())
+                    if float(prio[py, px]) - held_drive < margin:
+                        gx, gy = pg                      # the eye stays where it stands
+                        self._gaze_hold_n = n_held
+                    else:
+                        self._gaze_hold_n = 0.0          # a saccade — the new thing takes the eye
             except Exception:
                 gx, gy = 0.5, 0.5
         self._gaze = (gx, gy)                            # remember the gaze for next frame's pursuit
