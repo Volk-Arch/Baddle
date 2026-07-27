@@ -1364,19 +1364,21 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                 # §6-7). The value is not invented: it is the strongest hold weight in the substrate's
                 # own belief working window («что сейчас в голове»), which already decays on its own —
                 # a thought that has let go stops blocking anything without a release rule.
-                # ⚠ И удержание САМО УСТАЁТ, пока держит. Первая версия публиковала сырой max(_hold), а
-                # он стекает только когда окно РАБОТАЕТ (пришла новая мысль) — не по времени. Мерено:
-                # освежил один раз, отпустил, и MIND_HOLD стоит 1.000 все 40 кадров, то есть одна мысль
-                # ослепляла восприятие НАВСЕГДА (личностей 16 → 3). Мысль — такой же держащий, как узел,
-                # и подчиняется той же физике (belief_core §7): чем дольше держит, тем слабее давит,
-                # поэтому разговор и езда чередуются, а не исключают друг друга.
+                # РЕЛАКСАЦИЯ, а не усталость (Igor 07-27): возмущение держится, пока его держит внешнее
+                # давление — слова, кадры; давление ослабло, и поле отпускает само. Удержание стекало
+                # только когда окно РАБОТАЕТ (пришёл вход), а не по времени, поэтому одна отпущенная
+                # мысль ослепляла восприятие НАВСЕГДА (мерено: MIND_HOLD 1.000 все 40 кадров, личностей
+                # 16 → 3). Ничего нового не пишется — пустая аккреция УЖЕ есть как «на этом такте входа
+                # не было» (см. `see_place`), просто её никто не звал по времени.
+                # ⊘ Счётчик усталости, стоявший здесь до этого, УДАЛЁН: он слабел и когда давление
+                # продолжалось (неверно — пока говорят, мысль держится), и не слабел от того, что
+                # давление кончилось. Настоящая усталость глобальна и уже есть — это хим и `_relay_wake`.
                 try:
                     from core.belief_core import BeliefCore as _BC
-                    _h = getattr(self.substrate.belief_core, "_hold", None) or {}
-                    _raw = max(_h.values()) if _h else 0.0
-                    _f = 0.99 * float(getattr(self, "_mind_fatigue", 0.0)) + _raw
-                    self._mind_fatigue = _f
-                    _BC.MIND_HOLD = _raw / (1.0 + _f)
+                    _bc_mind = self.substrate.belief_core
+                    _bc_mind.accrete_window([], fray=1.0, capacity=0, chunk_min=3)
+                    _h = getattr(_bc_mind, "_hold", None) or {}
+                    _BC.MIND_HOLD = max(_h.values()) if _h else 0.0
                 except Exception:
                     pass
                 # The relay's one gate: bottom-up envelope × top-down precision. A channel the
