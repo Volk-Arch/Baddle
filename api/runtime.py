@@ -1373,10 +1373,25 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                 # ⊘ Счётчик усталости, стоявший здесь до этого, УДАЛЁН: он слабел и когда давление
                 # продолжалось (неверно — пока говорят, мысль держится), и не слабел от того, что
                 # давление кончилось. Настоящая усталость глобальна и уже есть — это хим и `_relay_wake`.
+                # …и СКОРОСТЬ этой релаксации — не константа (Igor 07-27: «в потоке мысли держатся
+                # хорошо, часа 2, правда не больше»). Давление, держащее мысль, бывает ВНУТРЕННИМ: в
+                # потоке поле подпитывает себя само, и осыпаться портрету незачем. Величина уже есть и
+                # читается как определение — `flow = DA·ACh·near(NE,0.6)·near(5HT,0.6)`, — поэтому
+                # `fray = 1 − flow`: вне потока обычное стекание, в потоке оно останавливается.
+                # ⊙ И потолок «часа два» приходит сам, ничем не заводясь: хим со временем уводит
+                # drive/plasticity из окна потока, flow падает, релаксация возвращается.
                 try:
                     from core.belief_core import BeliefCore as _BC
+                    from core.projections import _named_state_memberships as _nsm
+                    _flow = float(_nsm(self.loop.state).get("flow", 0.0))
                     _bc_mind = self.substrate.belief_core
-                    _bc_mind.accrete_window([], fray=1.0, capacity=0, chunk_min=3)
+                    # ⚠ НЕ через fray: он зажат снизу единицей (`max(1.0, fray)` — он про «насколько
+                    # скакнула тема», ≥1), поэтому 1−flow туда просто не доезжает (мерено: кривые
+                    # стекания в потоке, в обычном и в апатии совпадали до третьего знака). Держит
+                    # портрет сам `decay`: базовые 0.85 тянутся к 1.0 по мере потока — в полном потоке
+                    # осыпания нет вовсе.
+                    _bc_mind.accrete_window([], fray=1.0, decay=0.85 + 0.15 * _flow,
+                                            capacity=0, chunk_min=3)
                     _h = getattr(_bc_mind, "_hold", None) or {}
                     _BC.MIND_HOLD = max(_h.values()) if _h else 0.0
                 except Exception:
