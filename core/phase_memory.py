@@ -206,14 +206,24 @@ class PhaseMemory:
 
     def __init__(
         self,
-        max_size: int = 400_000,   # days of living, not hours — RAM is cheap here (Igor 07-25):
+        # The store is bounded by what it COSTS, not by how many items it holds. «Days of living, not
+        # hours — RAM is cheap here» (Igor 07-25) was 400_000 snapshots, and at the time a snapshot
+        # was 8-d text: 3.2M phase values. That is the budget that was actually meant, so it is the
+        # one kept here. Counting ITEMS stopped meaning anything once one store began holding 6-d
+        # text, 24-d visual and 512-d place⊗object episodes side by side — an episode weighs 64 text
+        # snapshots, and half an hour of driving wrote 911 of them (9 MB of a 40 MB bundle) while the
+        # item counter read 2 274 of 400 000. In that currency the cap can never engage: the eviction
+        # priority below has never once run.
+        max_values: int = 3_200_000,
         merge_threshold: float = 0.85,
     ):
-        self.max_size = max_size
+        self.max_values = int(max_values)
         self.merge_threshold = float(merge_threshold)
         self._snapshots: list[PhaseSnapshot] = []
         self._groups: "dict | None" = None      # phase shape → snapshots of that shape (see _shape_group)
         self._groups_n = -1
+        self._n_values = 0                      # running Σ phases.size (see `_values`)
+        self._n_values_len = 0
 
     def _shape_group(self, shape) -> list:
         """The snapshots a merge could possibly land on — a merge NEVER crosses phase shapes, and
@@ -309,42 +319,61 @@ class PhaseMemory:
         snap = PhaseSnapshot(
             phases=phases, ts=ts_f, context=ctx, weight=1.0,
         )
-        if len(self._snapshots) < self.max_size:
-            self._snapshots.append(snap)
-            self._track(snap)
-            return
-
-        # At capacity — eviction priority:
-        #   (1) consolidated snaps first (replay_count ≥ threshold) —
-        #       content transferred к semantic graph already, hippocampus
-        #       releases по biology. Among consolidated → oldest first
-        #       (longest-released).
-        #   (2) else lowest-weight; ties → oldest. Same as pre-consolidation
-        #       behaviour for snaps that haven't reached the graph yet.
-        consolidated_idxs = [
-            i for i, s in enumerate(self._snapshots)
-            if int(s.context.get("replay_count", 0))
-            >= CONSOLIDATION_REPLAY_THRESHOLD
-        ]
-        if consolidated_idxs:
-            # Pick oldest consolidated (longest-released).
-            evict_idx = min(
-                consolidated_idxs, key=lambda i: self._snapshots[i].ts,
-            )
-        else:
-            evict_idx = 0
-            for i in range(1, len(self._snapshots)):
-                cur = self._snapshots[i]
-                cand = self._snapshots[evict_idx]
-                if cur.weight < cand.weight or (
-                    cur.weight == cand.weight and cur.ts < cand.ts
-                ):
-                    evict_idx = i
-        victim = self._snapshots[evict_idx]
-        del self._snapshots[evict_idx]
         self._snapshots.append(snap)
-        self._untrack(victim)     # length is unchanged by an eviction, so the self-heal cannot see it
         self._track(snap)
+        self._n_values += int(snap.phases.size)
+        self._n_values_len = len(self._snapshots)
+        self._evict_to_budget()
+
+    def _values(self) -> int:
+        """Σ phase values held. Self-healing exactly like `_shape_group`: `clear`, `from_dict` or any
+        direct mutation moves the list's length, and the sum is rebuilt then — no caller has to know
+        the running total exists."""
+        if self._n_values_len != len(self._snapshots):
+            self._n_values = sum(int(s.phases.size) for s in self._snapshots)
+            self._n_values_len = len(self._snapshots)
+        return self._n_values
+
+    def _evict_to_budget(self) -> None:
+        """Release until the store fits its VALUE budget.
+
+        Priority unchanged:
+          (1) consolidated snaps first (replay_count ≥ threshold) — content transferred к semantic
+              graph already, hippocampus releases по biology. Among consolidated → oldest first
+              (longest-released).
+          (2) else lowest-weight; ties → oldest. Same as pre-consolidation behaviour for snaps that
+              haven't reached the graph yet.
+        What changed is only the arithmetic: an arriving 512-d episode displaces as much as it
+        actually costs rather than exactly one neighbour, so a heavy modality can no longer quietly
+        outgrow a store that a light one is still being measured by.
+        ⊙ One O(len) victim scan per release, as before. A big item landing among small ones can
+        release several — the scan repeats then, which is the price of never dropping more than the
+        overflow.
+        """
+        while self._values() > self.max_values and len(self._snapshots) > 1:
+            consolidated_idxs = [
+                i for i, s in enumerate(self._snapshots)
+                if int(s.context.get("replay_count", 0))
+                >= CONSOLIDATION_REPLAY_THRESHOLD
+            ]
+            if consolidated_idxs:
+                evict_idx = min(
+                    consolidated_idxs, key=lambda i: self._snapshots[i].ts,
+                )
+            else:
+                evict_idx = 0
+                for i in range(1, len(self._snapshots)):
+                    cur = self._snapshots[i]
+                    cand = self._snapshots[evict_idx]
+                    if cur.weight < cand.weight or (
+                        cur.weight == cand.weight and cur.ts < cand.ts
+                    ):
+                        evict_idx = i
+            victim = self._snapshots[evict_idx]
+            del self._snapshots[evict_idx]
+            self._untrack(victim)
+            self._n_values -= int(victim.phases.size)
+            self._n_values_len = len(self._snapshots)
 
     def retrieve(
         self,
@@ -467,7 +496,7 @@ class PhaseMemory:
 
     def to_dict(self) -> dict:
         return {
-            "max_size": self.max_size,
+            "max_values": self.max_values,
             "merge_threshold": self.merge_threshold,
             "snapshots": [
                 {
@@ -482,14 +511,13 @@ class PhaseMemory:
 
     @classmethod
     def from_dict(cls, d: dict) -> "PhaseMemory":
-        # Migrate older bundles forward — never shrink cap below current
-        # default. Older saves stored smaller cap; raising default к 50000 (Big
-        # Move 4 — structural retention budget cap, не absurd hard limit) should
-        # apply ко всем loaded substrates тоже.
-        saved = int(d.get("max_size", 50000))
-        max_size = max(saved, 50000)
+        # A bundle written before the budget changed currency carries `max_size` (an item count) and
+        # simply gets the default — the default IS the intent that count was standing in for. An
+        # over-budget store isn't cut at load: the next `add` walks it down, so nothing disappears
+        # merely for being opened.
         threshold = float(d.get("merge_threshold", 0.85))
-        instance = cls(max_size=max_size, merge_threshold=threshold)
+        instance = cls(max_values=int(d.get("max_values", 3_200_000)),
+                       merge_threshold=threshold)
         for s_d in d.get("snapshots", []):
             instance._snapshots.append(PhaseSnapshot(
                 phases=np.asarray(s_d.get("phases", []), dtype=float),

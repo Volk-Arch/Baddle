@@ -281,7 +281,7 @@ def p8_episodic_time() -> None:
     from core.phase_memory import PhaseMemory
 
     def marks(decorrelating: bool, n: int = 200) -> int:
-        mem = PhaseMemory(max_size=5000)
+        mem = PhaseMemory(max_values=15_000)      # 5000 traces × the 3-d phases below
         obs = WaveObserver(memory=mem, record_to_memory=True)
         base = np.zeros(3)
         rng = np.random.default_rng(0)
