@@ -3454,9 +3454,19 @@ class SensorsMixin:
             self._gain_mean += (g_i - self._gain_mean) / self._gain_n   # converging mean, as the lag
 
     # ── route memory — the lap as a SEQUENCE of my own turns (ideothetic path memory) ──────────────
-    _ROUTE_TURN_PRIOR = 0.32     # |held steer| that counts as «a real turn» UNTIL I've turned enough to
-    #                              judge it against my own. Deficit is absolute (near-zero accum is «no
-    #                              turn» at any age); only «big enough» needs the prior, then goes relative.
+    # A landmark is a turn that STANDS OUT among my own turns — the same own-distribution outlier gate the
+    # field and the vision episodes already use, and with the same K. There is deliberately NO magnitude
+    # here any more: the old `_ROUTE_TURN_PRIOR = 0.32` was a |held steer| tuned to a wheel that the gaze
+    # drove at gain 4.2, and when the field took the wheel (07-27) the command's whole scale shrank — max
+    # |accum| over 1400 frames became 0.255, so the bar could not be crossed ONCE. Worse, it was a
+    # bootstrap that only relaxed after four fires, and it blocked the very fires that would have relaxed
+    # it: places went 467 → 0. A bar in the units of a signal whose scale can change is a latch waiting to
+    # happen; an outlier against the signal's own spread is not.
+    # ⚠ Known degenerate case, left honest rather than papered over: on a road with NO turns at all the
+    # spread collapses and the gate would mark the largest wobble. The window is ~2 minutes of driving, so
+    # in practice it still holds recent corners; a genuinely endless straight is where this would need a
+    # «the wheel is straight» floor, and that floor should come from the actuator, not from a magnitude.
+    _ROUTE_TURN_K = 2.0          # _GATE_K — «same shape the vision episodes use» (affordance_field)
     _ROUTE_SAME_BAR = 0.88       # «been here» = a NEAR-EXACT turn-context, not merely the closest one. The
     #                              organ's own recognise bar (_LONE_BAR 0.5 / MAD) is too loose for a place:
     #                              a context differing by ONE turn's SIDE still scores ~0.33 here (well below),
@@ -3477,12 +3487,16 @@ class SensorsMixin:
         a = 0.85 ** (float(dt) / 0.06) if dt else 0.85            # leak, time-honest (a slow frame forgets more)
         self._route_turn_accum = float(getattr(self, "_route_turn_accum", 0.0)) * a + float(steer) * (1.0 - a)
         mag = abs(self._route_turn_accum)
-        peaks = self._route_turn_peaks
-        bar = (float(_np.mean(peaks)) * 0.6 if len(peaks) >= 4 else self._ROUTE_TURN_PRIOR)
+        seen = self._route_turn_seen
+        seen.append(mag)                                         # every tick, straights included — the bar
+        #                                                          judges against how I turn, not against how
+        #                                                          I turned the last time I fired
+        if len(seen) < 64:
+            return                                               # no distribution yet — nothing to stand out from
+        _s = _np.fromiter(seen, dtype=float)
+        bar = float(_s.mean()) + self._ROUTE_TURN_K * float(_s.std())
         if not self._route_armed and mag >= bar:                 # entered a turn → begin a landmark
             self._route_armed = True
-            peaks.append(mag)                                    # the bar rides the ENTRY magnitude — same signal
-            #                                                      as it judges against, so a gentle kink still fires
             self._route_pending = {"side": 1.0 if self._route_turn_accum > 0 else -1.0,
                                    "peak": mag, "csum": _np.zeros(2), "cn": 0}
         if self._route_armed and self._route_pending is not None:

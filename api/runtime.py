@@ -642,7 +642,10 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         self._route_armed = False            # one landmark per turn (debounce until the wheel unwinds)
         self._route_ctx = deque(maxlen=3)    # the last 3 turn sides — the place's identity (probe: K=3)
         self._route_prev_place = None        # the landmark just left — the route edge's source
-        self._route_turn_peaks = deque(maxlen=64)   # |accum| at each fire — my OWN turn distribution (the bar)
+        self._route_turn_seen = deque(maxlen=2048)  # |accum| EVERY tick — my own turning as it is, straights
+        #                              included. The bar is an outlier against THIS (mean + 2σ), so it needs
+        #                              the whole distribution, not just the fires: a deque of fires only can
+        #                              never widen once nothing fires (see _route_turn_step).
         self._route_expect = None            # what the sequence predicts next — primes recognition + can lead
         # A place is not one object but a CONSTELLATION sensed together (Igor: «светофор с перекрёстком и
         # зданием слева» — комплексно, не по одному). Each cue (structure left, structure right, a lamp)
