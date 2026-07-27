@@ -1364,10 +1364,19 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                 # §6-7). The value is not invented: it is the strongest hold weight in the substrate's
                 # own belief working window («что сейчас в голове»), which already decays on its own —
                 # a thought that has let go stops blocking anything without a release rule.
+                # ⚠ И удержание САМО УСТАЁТ, пока держит. Первая версия публиковала сырой max(_hold), а
+                # он стекает только когда окно РАБОТАЕТ (пришла новая мысль) — не по времени. Мерено:
+                # освежил один раз, отпустил, и MIND_HOLD стоит 1.000 все 40 кадров, то есть одна мысль
+                # ослепляла восприятие НАВСЕГДА (личностей 16 → 3). Мысль — такой же держащий, как узел,
+                # и подчиняется той же физике (belief_core §7): чем дольше держит, тем слабее давит,
+                # поэтому разговор и езда чередуются, а не исключают друг друга.
                 try:
                     from core.belief_core import BeliefCore as _BC
                     _h = getattr(self.substrate.belief_core, "_hold", None) or {}
-                    _BC.MIND_HOLD = max(_h.values()) if _h else 0.0
+                    _raw = max(_h.values()) if _h else 0.0
+                    _f = 0.99 * float(getattr(self, "_mind_fatigue", 0.0)) + _raw
+                    self._mind_fatigue = _f
+                    _BC.MIND_HOLD = _raw / (1.0 + _f)
                 except Exception:
                     pass
                 # The relay's one gate: bottom-up envelope × top-down precision. A channel the
