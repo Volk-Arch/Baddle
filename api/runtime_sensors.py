@@ -3050,31 +3050,36 @@ class SensorsMixin:
             # outcome (steer more/less, brake). This is NOT chunk 1's steer=fovea formula — that WAS the whole
             # command with no learning; here the reflex is a prior the substrate forays around and experience
             # corrects (the policy pull below can override it entirely once crashes have taught a better move).
-            probe = None; gaze_bias = 0.0
-            pull_s, pull_t, wsum = 0.0, 0.0, 0.0
+            probe = None
+            pull_t, wsum = 0.0, 0.0
             _nb = []                                     # lived neighborhood; defined here so the
             #                                              selective-encoding gate is safe if perception throws
             try:
                 _vs = getattr(self, "_video_stream", None)
                 _fov = getattr(_vs, "_last_fovea", None) or {}
                 _gx = float(_fov.get("cx", 0.5)); _gy = float(_fov.get("cy", 0.5))
-                # DORSAL gate — the wheel follows the LOOK-AHEAD gaze, not every fixation (Igor: «вижу
-                # светофор, но не фокусируюсь — заметил, принял к сведению, посматриваю»). The eye stays
-                # free to visit hazards (that's how красный=урон binds), but the reflex couples through a
-                # HELD gaze whose update rate is weighted by the SAME forward-gaze band the saccades use
-                # top-down: trajectory gaze lives in the horizon band (fast follow, a corner-apex jump
-                # steers within ~2 frames); a hazard check — the CLOSING oncoming, near objects — drops
-                # below the band and barely moves the held gaze (no target-fixation steering). Probe
-                # 2026-07-02: lamp glances 13% (fine), oncoming CAPTURED the fovea 59% of its approach,
-                # wheel twitched ×1.8 after gaze jumps; mover-masks can't discriminate (the streaming
-                # road segments as movers too, 97%) — the band geometry can, and it already exists.
+                # WHERE THE EYE IS — a STATE the policy recalls by, and nothing more. It used to drive
+                # the wheel («взгляд ведёт руль», gain 4.2, the innate prior in motor-cortex.md), with a
+                # band-weighted hold to keep hazard glances from twitching the car. Ablation on 8 paired
+                # seeds killed that prior: taking the gaze OUT of the wheel and leaving the field to steer
+                # takes off-road events 22.6 → 5.0 at identical speed and identical throttle share, and
+                # the gaze UNDILUTED (with the policy removed) triples them to 77.4. What looked like the
+                # learned policy «carrying» the wheel was it DILUTING this — it took 60% of the weight
+                # away from a harmful signal.
+                # ⊙⊙ Igor's frame, and it is the two-stream split the brain map already draws: the DORSAL
+                # stream IS the affordance field — wide, peripheral, «куда можно» — and it already steers
+                # through escape_dir. The fovea is VENTRAL: «что это». A driving instructor's «смотри в
+                # поворот» is about where to send ATTENTION, not a reflex arc from eye angle to wheel
+                # angle — a human can look at a building and keep driving straight.
+                # ⊘ The eye's REAL say over driving is elsewhere and is not built: looking away should
+                # cost the field its CERTAINTY (mover tracking decays with eccentricity → fog → the
+                # field sheds pace by its own law). Not measurable in the sandbox, whose depth is
+                # whole-frame ground truth; a CARLA item.
                 _band_w = float(_np.exp(-(((_gy - 0.50) / 0.20) ** 2)))     # _horizon_band's own gaussian
                 _beta = 1.0 - (1.0 - 0.45 * _band_w) ** _rel                # in-band ≈0.45/design tick
                 _held = float(getattr(self, "_motor_gaze_held", _gx))
                 _held += (_gx - _held) * _beta
                 self._motor_gaze_held = _held
-                gaze_bias = float(_np.clip((_held - 0.5) * 4.2, -1.0, 1.0))   # eye leads the wheel (innate reflex);
-                #                          gain strong enough to actually turn in for a bend (small van offset = real curve)
                 _near = float(getattr(_vs, "_last_nearness", 0.0) or 0.0)
                 _loom = float(getattr(_vs, "_last_looming", 0.0) or 0.0)
                 _fld = getattr(_vs, "_last_field", None)      # the held affordance field
@@ -3114,7 +3119,7 @@ class SensorsMixin:
                     if e.outcome_rpe is None or len(e.command) < 2:
                         continue
                     w = float(sim) * float(e.outcome_rpe)   # good-outcome command pulls, bad pushes off
-                    pull_s += w * float(e.command[0]); pull_t += w * float(e.command[1]); wsum += abs(w)
+                    pull_t += w * float(e.command[1]); wsum += abs(w)
                     _nb.append((float(sim), float(e.command[0]), float(e.command[1]), float(e.outcome_rpe)))
                 # EXPECTED OUTCOME of acting from here — the sim-weighted mean of what these very
                 # felt-configs led to. This is the substrate's PREDICTION, and it stands BEFORE the act.
@@ -3127,17 +3132,16 @@ class SensorsMixin:
                 # over command — «чем медленнее входил, тем лучше выходило» — so step the pull PAST the
                 # tried range along that trend (weighted least-squares slope per DOF, step bounded ±0.25).
                 # Generalisation from lived data, not a fabricated rollout: the direction is earned.
-                self._pull_step_s = self._pull_step_t = 0.0
+                self._pull_step_t = 0.0
                 if len(_nb) >= 4:
                     _ws = _np.array([n[0] for n in _nb]); _rr = _np.array([n[3] for n in _nb])
                     _rm = float((_ws * _rr).sum() / _ws.sum())
-                    for _dof, _attr in ((1, "_pull_step_s"), (2, "_pull_step_t")):
-                        _cc = _np.array([n[_dof] for n in _nb])
-                        _cm = float((_ws * _cc).sum() / _ws.sum())
-                        _var = float((_ws * (_cc - _cm) ** 2).sum())
-                        if _var > 1e-4:                      # a flat neighborhood has no trend to follow
-                            _slope = float((_ws * (_cc - _cm) * (_rr - _rm)).sum()) / _var
-                            setattr(self, _attr, float(_np.clip(0.35 * _slope, -0.25, 0.25)))
+                    _cc = _np.array([n[2] for n in _nb])     # the PEDAL only — the wheel is the field's
+                    _cm = float((_ws * _cc).sum() / _ws.sum())
+                    _var = float((_ws * (_cc - _cm) ** 2).sum())
+                    if _var > 1e-4:                          # a flat neighborhood has no trend to follow
+                        _slope = float((_ws * (_cc - _cm) * (_rr - _rm)).sum()) / _var
+                        self._pull_step_t = float(_np.clip(0.35 * _slope, -0.25, 0.25))
             except Exception:
                 pass
             conf = min(0.6, wsum)                           # how much lived experience backs the pull
@@ -3152,13 +3156,18 @@ class SensorsMixin:
             # time-honest smoothing: the inertia coefficients are per-180ms-tick → exponentiate by the real
             # interval (a slow frame relaxes further), and the OU dither diffuses with √interval.
             _a, _b = 0.40 ** _rel, 0.85 ** _rel
-            self._motor_steer = getattr(self, "_motor_steer", 0.0) * _a + gaze_bias * (1.0 - _a) + _np.random.normal(0.0, 0.06 * (1.0 - conf) * _np.sqrt(_rel))
+            self._motor_steer = getattr(self, "_motor_steer", 0.0) * _a + _np.random.normal(0.0, 0.06 * (1.0 - conf) * _np.sqrt(_rel))
             self._motor_throttle = getattr(self, "_motor_throttle", 0.3) * _b + _np.random.normal(0.0, amp * _np.sqrt(_rel))
-            if wsum > 1e-6:                                  # exploit the learned policy per DOF: the tried
-                _tgt_s = pull_s / wsum + float(getattr(self, "_pull_step_s", 0.0))   # mean PLUS the earned
-                _tgt_t = pull_t / wsum + float(getattr(self, "_pull_step_t", 0.0))   # outcome-trend step
-                self._motor_steer = self._motor_steer * (1.0 - conf) + _tgt_s * conf
-                self._motor_throttle = self._motor_throttle * (1.0 - conf) + _tgt_t * conf
+            # THE LEARNED POLICY MOVES THE PEDAL, NOT THE WHEEL (Igor 07-27: «выученное не может вести
+            # в моменте — оно лишь подсказывает направление, в моменте это всё равно affordance»).
+            # Easing off BEFORE the corner from a lived outcome is anticipation and it EARNS its place:
+            # ablation, 8 paired seeds — dropping the policy from the wheel while keeping it on the
+            # pedal gives 5.0 off-road events against 22.6; dropping it from BOTH gives 10.0. So the
+            # pedal half is worth twice the wheel half's removal, and the wheel half was worth nothing
+            # once the gaze stopped poisoning it.
+            if wsum > 1e-6:
+                _tgt_t = pull_t / wsum + float(getattr(self, "_pull_step_t", 0.0))   # mean PLUS the earned
+                self._motor_throttle = self._motor_throttle * (1.0 - conf) + _tgt_t * conf   # outcome-trend step
             steer = self._motor_steer = float(_np.clip(self._motor_steer, -1.0, 1.0))
             # FULL brake range [−1, 1] — the old −0.3 floor meant the sim's target speed never dropped
             # below 0.415 (a human's ArrowDown reaches 0.1), so the substrate PHYSICALLY could not slow
