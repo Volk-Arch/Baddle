@@ -23,6 +23,7 @@ Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/drive_school.py [с
 import os
 import sys
 import time
+from collections import Counter
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _ROOT = os.path.dirname(_HERE)
@@ -36,6 +37,9 @@ LAPS = int(os.environ.get("SCHOOL_LAPS", 10))
 # круг ≈ 20 сим-с, а lockstep идёт ~0.35× реального времени — потолок держит ступень от зависания,
 # если субстрат встал колом и круги перестали замыкаться вовсе
 STAGE_CAP_S = float(os.environ.get("SCHOOL_CAP_S", 900))
+
+# биты латча мира (`DriveWorld.take_hits` → kinds); стена по умолчанию не поставлена
+_CRASH_KINDS = {1: "съезд", 2: "красный", 4: "встречка", 8: "поперечная", 16: "пешеход", 32: "стена"}
 
 STAGES = {
     "темп":       {"lights": [],   "city": False, "seed": 0},
@@ -75,6 +79,21 @@ def run_stage(rt, name: str, cfg: dict, laps: int) -> list:
     world = DriveWorld(w=256, h=144, lights=cfg["lights"], city=cfg["city"], seed=cfg["seed"])
     run = DriveRun(rt, world, frame_dt=0.18, thin_dt=0.06)
     rt._drive_run = run
+    # ЧЕМ именно авария была. `lap_crashes` складывает съезд с полотна, встречку и — в городе —
+    # поперечную машину с пешеходом, поэтому «в городе аварий вдвое» ничего не объясняет: там просто
+    # больше источников. Мир уже различает их битами, но маску вычитывает РАННЕР, а не проба, — так
+    # что подслушиваю его чтение, ничего не меняя в тракте.
+    kinds = Counter()
+    _take = world.take_hits
+
+    def take_hits():
+        out = _take()
+        m = int(out[2] or 0) if len(out) > 2 else 0
+        for bit, name in _CRASH_KINDS.items():
+            if m & bit:
+                kinds[name] += 1
+        return out
+    world.take_hits = take_hits
     print(f"\n=== ступень «{name}» · {laps} кругов ===", flush=True)
     print(f"{'круг':>5}{'время':>8}{'аварий':>8}{'красных':>9}"
           f"{'|x| полосы':>12}{'скорость':>10}{'газ':>7}", flush=True)
@@ -112,6 +131,10 @@ def run_stage(rt, name: str, cfg: dict, laps: int) -> list:
     if len(rows) < laps:
         print(f"  ⚠ ступень не добрала кругов ({len(rows)}/{laps}) за {time.time() - t0:.0f}s "
               f"стены — субстрат почти не едет", flush=True)
+    tot = sum(kinds.values())
+    if tot:
+        print("  чем была авария: " + " · ".join(
+            f"{k} {v} ({v / tot:.0%})" for k, v in kinds.most_common()), flush=True)
     _light_readout(light)
     return rows
 
