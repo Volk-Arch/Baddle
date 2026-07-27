@@ -2583,18 +2583,12 @@ class SensorsMixin:
         arr = _np.asarray(frame)
         exp = (expect or "").strip() or None
         mu = max(0.0, float(mu))
-        # CROSS-MODAL (chunk 6) — deep thought STEALS THE FOVEA. When awareness is locked on a thought
-        # (rumination «по кругу» / retrospection «прошлое»), the eye stops foveating: fewer high-res
-        # fixations, the field goes PERIPHERAL — «задумался, фовеа пропадает, всё размыто» (Igor's own
-        # phenomenology). This is NOT a drive-dim — vision still drives the cortex, so mood/chem don't leak
-        # (the lesson from the precision-dim attempt); it is a RESOLUTION shift on the SCAN. The whole-frame
-        # magno periphery still carries movement, so a looming thing breaks through (safety via VideoStream),
-        # and it never drops to zero — one foveal fixation remains, so «читать и думать» stays in balance.
-        try:
-            if self.current_focus() in ("по кругу", "прошлое"):
-                n_fixations = max(1, int(n_fixations) // 2)
-        except Exception:
-            pass
+        # ⊘ «Deep thought steals the fovea» стояло здесь РУЧНЫМ правилом: при фокусе «по кругу» /
+        # «прошлое» число фиксаций делилось пополам. Правило описывало верную феноменологию («задумался,
+        # фовеа пропадает»), но списком состояний и по своей шкале. С 07-26 то же делает ФИЗИКА: то, что
+        # держит мысль, соперничает с восприятием в одном поле (`belief_core` §8) — и не для двух
+        # названных состояний, а для любого удержания, ровно в меру его силы. Удалено; замена мерена
+        # ниже по тракту, а не заявлена.
 
         def foveate(crop):
             try:
