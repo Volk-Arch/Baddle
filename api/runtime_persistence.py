@@ -196,16 +196,16 @@ class PersistenceMixin:
         new_graph = ActionGraph.from_dict(data["graph"])
         loop_data = data.get("loop", {})
 
-        # Mutate in place — preserve wirings (MainLoop.substrate reference).
-        # Field-by-field replace.
-        self.substrate.posteriors = new_substrate.posteriors
-        self.substrate.couplings = new_substrate.couplings
-        self.substrate.phase_dynamics = new_substrate.phase_dynamics
-        self.substrate.wave_observer = new_substrate.wave_observer
-        self.substrate.timewaves = new_substrate.timewaves
-        self.substrate.phase_memory = new_substrate.phase_memory
-        self.substrate.cortical_resonator = new_substrate.cortical_resonator
-        self.substrate.locus_coeruleus = new_substrate.locus_coeruleus
+        # The loaded substrate replaces the fresh one WHOLE. This used to copy eight organs across
+        # by name «to preserve wirings», and everything that wasn't an organ object silently stayed
+        # at its birth value: `self_signature` + its count (documented in soul.py as the
+        # lifetime-cumulative invariant self, «я существую», NO decay — the shipped corpus carries
+        # 70 observations and every boot zeroed them), felt / felt_precision, energy,
+        # novelty_satiation, assertiveness, self_concept, name. `Substrate.from_dict` already
+        # rebuilds all of it; the only thing the copy really bought was MainLoop's reference, and
+        # reset() has always swapped that the honest way one line below.
+        self.substrate = new_substrate
+        self.loop.substrate = self.substrate
         # Restore graph nodes/edges into existing instance
         self.graph.nodes = new_graph.nodes
         self.graph.edges = new_graph.edges
