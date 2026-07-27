@@ -25,6 +25,7 @@ from memory.graph import ActionGraph
 from .persistence_io import (
     BUNDLE_VERSION,
     default_data_path,
+    dumps_bundle,
     _load_runtime_config_file,
     _save_runtime_config_file,
 )
@@ -151,7 +152,7 @@ class PersistenceMixin:
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
             data = self._bundle()
-            payload = json.dumps(data, ensure_ascii=False, indent=2)
+            payload = dumps_bundle(data)
             with tempfile.NamedTemporaryFile(
                 mode="w", encoding="utf-8",
                 dir=target.parent, delete=False, suffix=".tmp",
