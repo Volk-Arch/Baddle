@@ -63,13 +63,26 @@ def main():
     import inspect
 
     from api.runtime import Runtime
+    from core.vision_concepts import VisionConcepts
     from process.drive_world import DriveWorld
 
     rt = Runtime(auto_load=False)
+    # ⊙ НАСКОЛЬКО промахивается узнавание МЕСТА: «чуть-чуть не дотянуло до бара» и «мимо» — разные
+    # болезни. Перехватываю только вызовы маршрутного органа (у остальных свои).
+    rec_log = []
+    _orig_rec = VisionConcepts.recognize
+
+    def _rec(self, feature, expect=None, mu=0.0):
+        out = _orig_rec(self, feature, expect=expect, mu=mu)
+        if self is getattr(rt, "_route_places", None):
+            rec_log.append((float(out[1] or 0.0), expect is not None, float(mu)))
+        return out
+    VisionConcepts.recognize = _rec
     accepts = set(inspect.signature(rt.feed_video_frame).parameters)
     world = DriveWorld(w=256, h=144, lights=[], city=CITY, seed=SEED)
     steer = throttle = 0.0
     seq_stretch, seq_place = [], []
+    curve, curve_lap = [], -1
     for i in range(FRAMES):
         world.step(0.06, steer=steer, throttle=throttle, driven=True)
         frame = world.render()
@@ -88,6 +101,18 @@ def main():
         pl = getattr(rt, "_route_prev_place", None)
         if pl is not None and (not seq_place or seq_place[-1] != pl):
             seq_place.append(pl)
+        # КРИВАЯ ПО КРУГАМ — Igor 07-28: «маршрут запоминается далеко не с первого раза». Значит
+        # судить надо не «узнал ли за 7 кругов», а РАСТЁТ ли число узлов ЛИНЕЙНО (штамповка без
+        # конца) или выходит на ПЛАТО (карта сложилась), и подтягивается ли familiarity следом.
+        _lap = int(world.lap)
+        if _lap != curve_lap:
+            curve_lap = _lap
+            _stn = getattr(rt, "_stretch_views", None)
+            curve.append((_lap,
+                          len(getattr(rt, "_route_places", None).concepts())
+                          if getattr(rt, "_route_places", None) is not None else 0,
+                          len(_stn._durable_chunks) if _stn is not None else 0,
+                          float(getattr(rt, "_route_familiarity", 0.0) or 0.0)))
 
     print(f"кадров {FRAMES} · {'ГОРОД' if CITY else 'кольцо'} · сид {SEED} · "
           f"кругов {world.lap + 1:.0f}\n")
@@ -115,22 +140,51 @@ def main():
     print(f"    попадание «что дальше»: {h2}/{t2} = {r2:.0%}   против контроля {b2:.0%}"
           f"   → {'НЕСЁТ' if t2 >= 5 and r2 > b2 + 0.15 else 'не разрешается (мало данных или = контроль)'}")
 
-    # ⚠ ГРАНИЦА ПЕРЕГОНА — не ХРАПОВИК ли она. Бар = median(spans) + 1.4826·MAD, то есть 84-й
-    # перцентиль СОБСТВЕННЫХ прошлых длин, а сработавшая длина ложится в ту же выборку. Значит
-    # каждый следующий перегон обязан быть ДЛИННЕЕ предыдущих, чтобы граница вообще случилась —
-    # положительная обратная связь того же семейства, что зеркало на педали и интеграл вигора.
+    # ⚠ ГРАНИЦА ПЕРЕГОНА — ХРАПОВИК, и он в дереве СОЗНАТЕЛЬНО. Бар = median(spans) + 1.4826·MAD по
+    # собственным прошлым длинам, а сработавшая длина ложится в ту же выборку ⇒ каждый следующий
+    # перегон обязан быть длиннее. Дрейф печатается, чтобы его не забыли.
+    # ⊗ Лечение «граница = СОБЫТИЕ» построено и ОТКАЧЕНО 07-28: в песочнице выглядело победой
+    # (узлов 3-4 → 10-16), а `ahead_probe` на записи CARLA упал с PASS (100% против 16%) в FAIL —
+    # перегон 55 looks стал 32, и ни один не пережил повторный проезд. Карту нельзя судить по
+    # песочнице: там дробление читается как улучшение, потому что различать всё равно нечем.
     spans = list(getattr(rt, "_stretch_spans", None) or [])
     if spans:
         med = float(np.median(spans))
-        bar = med + 1.4826 * float(np.median(np.abs(np.asarray(spans) - med)))
-        print(f"\n  ДЛИНЫ ПЕРЕГОНОВ (сколько мира сменилось внутри): "
-              f"{' · '.join(f'{s:.2f}' for s in spans)}")
-        print(f"    первая {spans[0]:.2f} → последняя {spans[-1]:.2f} · медиана {med:.2f} · "
-              f"бар сейчас {bar:.2f}"
+        print(f"\n  ДЛИНЫ ПЕРЕГОНОВ: {' · '.join(f'{s:.2f}' for s in spans)}")
+        print(f"    первая {spans[0]:.2f} → последняя {spans[-1]:.2f} · медиана {med:.2f}"
               f"   → {'РАСТУТ (храповик)' if len(spans) >= 3 and spans[-1] > spans[0] * 1.3 else 'держатся'}")
-    print(f"\n  ⊙ места:      {' → '.join(str(s) for s in seq_place[:14])}"
+
+    # ⊙⊙ КРИВАЯ ПО КРУГАМ — Igor 07-28: «маршрут запоминается далеко не с первого раза, надо
+    # поездить немало». Значит вопрос не «узнал ли за 7 кругов», а: число узлов растёт ЛИНЕЙНО
+    # (штамповка без конца — узнавания не будет никогда) или выходит на ПЛАТО (карта складывается,
+    # просто медленно)? Это единственный способ отличить «медленно» от «никогда».
+    print("\n  КРИВАЯ ПО КРУГАМ:")
+    print(f"{'круг':>6}{'мест':>7}{'перегонов':>11}{'familiarity':>13}")
+    for L, npl, nst, fam in curve:
+        print(f"{L:>6}{npl:>7}{nst:>11}{fam:>13.3f}")
+    if len(curve) >= 4:
+        half = len(curve) // 2
+        d1, d2 = curve[half][1] - curve[0][1], curve[-1][1] - curve[half][1]
+        print(f"    мест за первую половину +{d1} · за вторую +{d2}"
+              f"   → {'ПЛАТО (складывается)' if d2 < d1 * 0.6 else 'ЛИНЕЙНО (штампует)'}")
+
+    # ⊙ И ЧЕМ именно промахивается узнавание: «чуть-чуть не дотянул до бара» лечится баром,
+    # «мимо» — значит признак места не тот, и бар тут ни при чём.
+    if rec_log:
+        sc = np.array([r[0] for r in rec_log])
+        bar = float(getattr(rt, "_ROUTE_SAME_BAR", 0.88))
+        near = float(((sc >= bar - 0.05) & (sc < bar)).mean())
+        with_exp = [r for r in rec_log if r[1]]
+        print(f"\n  УЗНАВАНИЕ МЕСТА: score медиана {np.median(sc):.3f} · "
+              f"90-й {np.percentile(sc, 90):.3f} · бар {bar:.2f} · "
+              f"выше бара {float((sc >= bar).mean()):.0%}")
+        print(f"    «чуть-чуть не дотянул» (0.05 под баром): {near:.0%}"
+              f"   → {'бар чуть высок' if near > 0.15 else 'промах НЕ у бара — признак не тот'}")
+        print(f"    с ожиданием спрошено {len(with_exp)}/{len(rec_log)} · средний вес гипотезы "
+              f"{float(np.mean([r[2] for r in with_exp])) if with_exp else 0.0:.3f}")
+
+    print(f"\n  ⊙ места: {' → '.join(str(s) for s in seq_place[:14])}"
           f"{' …' if len(seq_place) > 14 else ''}")
-    print(f"  ⊙ перегонов пройдено: {len(seq_stretch)} (имена — конкатенации видов, не печатаю)")
     return 0
 
 
