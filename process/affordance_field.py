@@ -243,7 +243,7 @@ class AffordanceField:
     # ── build ────────────────────────────────────────────────────────────────
     def build(self, depth, movers=(), speed_frac=1.0,
               semantic=None, nav=0.0, law=("recip", 1.0, 1.0), ego_dx_px=0.0, dt_s=0.18,
-              voxel=None):
+              voxel=None, fog_prior=0.0):
         """depth: retina-size nearness map. movers: [(col_px, t_own, rad_px, vx_px_s, vt_s)] —
         image-tracked blobs with their OWN nearness and its rate (the projection turns both into
         world velocities; my own approach is subtracted via the declared design pace, so a static
@@ -461,6 +461,7 @@ class AffordanceField:
         imp0 = np.where(state == 1, np.where(road, 0.0, 1.2),
                         np.where(state == 2, 300.0, 0.0))
         unk = (state == 0)
+        fog_mem = float(np.clip(fog_prior, 0.0, 1.0))         # memory's word on the unseen (see medium)
         # I HAVE A BODY (Igor: «у самого здания сильнее, чем дальше — тем меньше»): the grid held
         # my centre as a POINT, so the descent could graze a wall at one cell's width. The hard
         # core = my own half-width dilated onto every occupied cell (configuration space — pure
@@ -552,7 +553,14 @@ class AffordanceField:
                            X_MAX)
             reach = np.minimum(A_LAT * zz_cell / v_u, arc)
             cone = np.abs(xx_cell) > (reach + body_hw)
-            m = 1.0 + imp0 + zdyn + unk * (1.5 + 5.0 * vf * vf) + 300.0 * cone
+            # MEMORY prices the fog too. `fog_prior` ∈ [0, 1] is what the substrate remembers about
+            # the unseen ahead — an unfamiliar lap, a danger lived past this turn, a thing whose
+            # consequence says «объехать» — and it can at most DOUBLE what the unseen already costs.
+            # It cannot make the seen dearer and cannot make anything a wall: memory only ever speaks
+            # where sight does not reach, and that is structural here rather than gated. Replaces
+            # three multipliers that sat on the pedal downstream (runtime_sensors).
+            m = (1.0 + imp0 + zdyn
+                 + unk * (1.5 + 5.0 * vf * vf) * (1.0 + fog_mem) + 300.0 * cone)
             if self._halo is not None:
                 m = m + 6.0 * vf * self._halo                # берегись стены тем шире, чем быстрее
             cv = (_CZ / v_u) * m

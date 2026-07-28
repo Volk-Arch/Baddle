@@ -1644,7 +1644,10 @@ class VideoStream:
                                               nav=float(nav), law=law,
                                               ego_dx_px=float(dx),
                                               dt_s=float(rel_thick) * 0.18,
-                                              voxel=vd)
+                                              voxel=vd,
+                                              # what memory says about the unseen ahead — published by
+                                              # the act tract one frame back (runtime_sensors._fog_prior)
+                                              fog_prior=float(getattr(self.rt, "_fog_prior", 0.0) or 0.0))
                 # LOOK WHERE YOU WANT TO ARRIVE (Igor / racing rule): the fovea looks AHEAD, swung
                 # LATERALLY toward where the predicted path leads — into the corner, not straight. The
                 # swing = the descent's own lateral drift (far end vs the car); a fixed forward row keeps

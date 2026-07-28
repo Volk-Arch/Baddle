@@ -3174,43 +3174,42 @@ class SensorsMixin:
             # for the hairpin no matter what it learned (audit 2026-07-02). Same actuator as the human.
             throttle = self._motor_throttle = float(_np.clip(self._motor_throttle, -1.0, 1.0))
             # MEMORY ONLY GETS ITS SAY WHERE SIGHT CAN'T REACH (Igor: knowledge is raised by the
-            # decision, used only when relevant). The field already knows its blindness — unknown/fog
-            # cells beyond the turn; where it SEES (free/occ), perception leads and what is merely
-            # remembered is muted, where it's blind the memory speaks. This is the precision-switch
-            # «what to trust now» that the sensory relay is at large — read ONCE for both readings of
-            # the world past the bend: how BAD it was there, and WHAT STANDS there.
-            blind = 1.0
-            try:
-                _st = getattr(getattr(self, "_video_stream", None), "_last_field", None)
-                _st = getattr(_st, "state", None)
-                if _st is not None and getattr(_st, "size", 0) > 0:
-                    blind = float((_np.asarray(_st) == 0).mean())       # fraction of the field still unseen
-            except Exception:
-                blind = 1.0
-            # ROUTE CAUTION (chunk 3) — knowing the route lifts caution; NOT knowing keeps it (Igor: «не
-            # знаешь путь — едешь осторожнее»). Applies ONLY while a route is predicted (I'm on a remembered
-            # lap): as familiarity rises the throttle eases toward full; where the prediction is failing (a
-            # new / wrong junction) it stays careful. Off any route — a newborn with no map — it does NOT
-            # apply (не наказываем за отсутствие карты). It only ever SLOWS an unknown lap, never speeds one
-            # up: the field's v_open cap below still owns safety. Bounded ×[0.7,1.0]; forward pace only.
-            if self._route_expect is not None and throttle > 0.0:
-                fam = float(_np.clip(self._route_familiarity, 0.0, 1.0))
-                # THE WORLD BEYOND THE TURN — a danger REMEMBERED past this turn puts caution back that
-                # familiarity had lifted («встречная за скрытым поворотом → может быть там → аккуратнее»;
-                # confirmed clear → risk fades → faster). Knowledge serving the decision, not the wheel —
-                # the field's v_open cap still owns safety, this only ever slows the approach to a known risk.
-                risk_next = float(_np.clip(self._route_place_risk.get(self._route_expect, 0.0), 0.0, 1.0))
-                throttle *= (0.7 + 0.3 * fam) * (1.0 - 0.4 * risk_next * blind)
-            # …and WHAT STANDS THERE, which is the other half of the same knowledge and a different
-            # memory: risk is how badly it went HERE, content is the THING that will be met. A place
-            # that predicts «яма» eases the approach because the pit's own consequence says «объехать»
-            # — the object→consequence edge reaching the wheel one place BEFORE the object is visible.
-            # No constant of mine: the ease is the prediction's own confidence (inside the bias) times
-            # the field's blindness, so a sure foresight into fog brakes and a vague one barely stirs.
-            if throttle > 0.0:
-                _ahead_b = self._ahead_outcome_bias()
-                if _ahead_b is not None and _ahead_b < 0.0:
-                    throttle *= float(1.0 - min(1.0, -_ahead_b) * blind)
+            # decision, used only when relevant). That intent was written here long before it was kept:
+            # the fog's SHARE of the grid was measured into `blind` and multiplied onto the pedal, which
+            # let memory speak about cells sight had already resolved, just quieter. Now memory is priced
+            # into the fog CELLS themselves, so «only where blind» is the shape of the thing rather than
+            # a coefficient on it — and the measurement of the share is gone with the gain.
+            # ⊙⊙⊙ WHAT MEMORY SAYS ABOUT THE UNSEEN AHEAD — one quantity, handed to the FIELD, which
+            # prices its own fog by it. Three separate multipliers on the pedal used to live here:
+            #     throttle *= (0.7 + 0.3·familiarity)          «не знаешь путь — едешь осторожнее»
+            #     throttle *= (1 − 0.4·risk_next·blind)         a danger remembered past this turn
+            #     throttle *= (1 − |ahead_bias|·blind)          a thing whose consequence says «объехать»
+            # All three say the SAME thing — «то, чего я ещё не вижу, скорее плохо» — and all three were
+            # gains applied to the act, with `blind` (the fog's share of the grid) bolted on to keep them
+            # from speaking where sight already reaches. But the field ALREADY prices fog, and by pace:
+            # `unk · (1.5 + 5·vf²)`. So memory belongs INSIDE that term, not on top of the pedal: it makes
+            # the unseen dearer, the race sheds pace by its own law, and v_open reaches the pedal the way
+            # it always did. `blind` stops being a coefficient — memory can only speak in cells that ARE
+            # fog, which is structural. Three rules and five constants leave; one bounded [0, 1] enters.
+            # ⊙ Igor 07-27: «знания дают маршрут от корнера к корнеру… они не влияют на поворот сами по
+            # себе, они лишь позволяют предугадать что будет дальше».
+            # ⚠ Only what memory says is THERE — a hazard beyond the bend. Route FAMILIARITY was
+            # folded in here first («не знаешь путь — едешь осторожнее», the old ×(0.7 + 0.3·fam))
+            # and it is a different question: not «что за поворотом плохо» but «насколько я вообще
+            # это знаю». Priced as fog it doubled the unseen's cost everywhere on an unlearned lap
+            # and the city's throttle fell +0.655 → +0.394 — caution about MYSELF charged to the
+            # WORLD. It belongs to the weight of what is recalled (`conf`), which is a separate open
+            # item; until that exists the familiarity gain is retired rather than mis-homed.
+            _fog = 0.0
+            if self._route_expect is not None:
+                _fog = max(_fog, float(_np.clip(
+                    self._route_place_risk.get(self._route_expect, 0.0), 0.0, 1.0)))
+            _ahead_b = self._ahead_outcome_bias()
+            if _ahead_b is not None and _ahead_b < 0.0:
+                _fog = max(_fog, float(min(1.0, -_ahead_b)))
+            # published for the NEXT build (the field is raised before the act, memory after it — a
+            # frame of lag on a statement about the future costs nothing)
+            self._fog_prior = _fog
             # AFFORDANCE-FIELD reflex — innate, pre-categorical, and CONTINUOUS (Igor: «это же
             # волновой процесс… нажать можно от 0 до 100 плавно»). The field's race already
             # answers with a continuous quantity: v_open = the fastest pace fraction that still
