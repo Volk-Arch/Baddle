@@ -198,6 +198,17 @@ def main():
             deep = sum(1 for w in wts if w > 1.0)
             print(f"      УЗНАННЫХ ПОВТОРНО (вес > 1): {deep} из {len(wts)}"
                   f"   → {'КРЕПНУТ ПОВТОРАМИ' if deep >= 2 else 'каждое место встречено ОДИН раз'}")
+        # ⊙⊙ И МАРШРУТ НА НЁМ: преемственность между местами-по-вещам. Старый этаж давал familiarity
+        # ровно 0.000 (места не узнают себя), поэтому «что дальше» спрашивали у цепочки одноразовых
+        # узлов. Здесь узлы повторяются — значит счёт переходов есть что считать.
+        edges = getattr(rt, "_place_things_edges", None) or {}
+        n_edges = sum(len(v) for v in edges.values())
+        print(f"      МАРШРУТ по местам-вещам: узлов с переходами {len(edges)} · рёбер {n_edges}"
+              f" · familiarity {float(getattr(rt, '_place_things_fam', 0.0)):.3f}"
+              f" · ждёт дальше: {getattr(rt, '_place_things_expect', None) is not None}")
+        multi = sum(1 for v in edges.values() if len(v) > 1)
+        print(f"      узлов с НЕСКОЛЬКИМИ преемниками: {multi}"
+              f"   → {'предсказание не тривиально' if multi else 'у каждого узла один преемник — предсказание даром'}")
 
     sized = {o: np.array(v) for o, v in obj_size.items() if len(v) >= 4}
     if sized:

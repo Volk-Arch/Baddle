@@ -684,7 +684,36 @@ class SensorsMixin:
             _fresh = len(now_held - _prev_held) / float(len(now_held) or 1)
             _items = [(o, protos[o]) for o in sorted(now_held) if o in protos]
             if _items:
+                _before = {k: v[1] for k, v in _pbt._durable_chunks.items()}
                 _pbt.accrete_window(_items, fray=1.0 + float(_fresh))
+                # WHICH place this is — the chunk that DEEPENED if the road came back to one it knows,
+                # a fresh one otherwise. Same read `_lay_stretch` uses; anything else picks an arbitrary
+                # durable and the succession fills with transitions that were never driven.
+                _deep = [k for k, v in _pbt._durable_chunks.items()
+                         if k in _before and v[1] > _before[k] + 1e-9]
+                _new = [k for k in _pbt._durable_chunks if k not in _before]
+                _cur = (_deep or _new or [None])[0]
+                if _cur is not None and _cur != getattr(self, "_place_things_last", None):
+                    # …AND THE ROUTE RUNS ON IT. The succession used to be laid over places recognised
+                    # by «turn side ⊕ sharpness ⊕ two numbers», which recognise themselves 0% of the
+                    # time over 23 laps — so `_route_familiarity` was exactly 0.000 and every «what
+                    # comes next» was asked of a chain of one-off nodes. These places DO recognise
+                    # themselves (5 of 13 strengthen on a second pass), so the same Hebbian count is
+                    # laid here, where it has something to count.
+                    _prev = getattr(self, "_place_things_last", None)
+                    _edges = getattr(self, "_place_things_edges", None)
+                    if _edges is None:
+                        _edges = self._place_things_edges = {}
+                    _pred = getattr(self, "_place_things_expect", None)
+                    _hit = 1.0 if (_pred is not None and _cur == _pred and _cur in _deep) else 0.0
+                    self._place_things_fam = (0.9 * float(getattr(self, "_place_things_fam", 0.0))
+                                              + 0.1 * _hit)
+                    if _prev is not None:
+                        _e = _edges.setdefault(_prev, {})
+                        _e[_cur] = _e.get(_cur, 0.0) + 1.0
+                    self._place_things_last = _cur
+                    _nx = _edges.get(_cur) or {}
+                    self._place_things_expect = max(_nx, key=_nx.get) if _nx else None
         except Exception:
             pass
         self._object_held = now_held
