@@ -60,12 +60,32 @@ def main():
     view_objs = defaultdict(set)      # вид → какие предметы в нём видели
     obj_views = defaultdict(set)      # предмет → в каких видах встречался
     obj_hits = Counter()
+    obj_size = defaultdict(list)      # предмет → его ФИЗИЧЕСКИЕ размеры по встречам
     for i in range(n):
         fr = np.asarray(frames[i], dtype=float)
         dp = np.asarray(depths[i], dtype=float) if depths is not None else None
         try:
+            before = set(getattr(rt, "_object_held", None) or ())
             rt.see_object(fr, depth=dp)
             pl = rt.see_place(fr)
+            # ⊙⊙ РАЗМЕР — грань, которой у объекта НЕТ: силуэт scale-invariant НАМЕРЕННО (÷mean r),
+            # и это верно для вещи в руках, но при езде размер и ЕСТЬ категория (здание ≠ знак ≠
+            # столб). Считаю его из того, что уже есть: угловой размер маски × расстояние.
+            # ⚠ depth здесь — БЛИЗОСТЬ (не метры), поэтому d ~ 1/nearness, и физический размер
+            # ∝ √площадь / близость. Абсолютная шкала не нужна — важен РАЗБРОС внутри одного oid.
+            if dp is not None:
+                from process.video import _segment_objects
+                for m in (_segment_objects(None, dp) or [])[:5]:
+                    mm = np.asarray(m, dtype=bool)
+                    if mm.sum() < 16:
+                        continue
+                    near = float(np.median(dp[mm]))
+                    if near <= 1e-6:
+                        continue
+                    sz = float(np.sqrt(mm.sum())) / near
+                    for oid in (set(getattr(rt, "_object_held", None) or ()) - before) or \
+                               set(getattr(rt, "_object_held", None) or ()):
+                        obj_size[oid].append(sz)
         except Exception as e:
             print(f"  [SKIP] тракт не пошёл на кадре {i}: {e}")
             return 1
@@ -155,6 +175,26 @@ def main():
           f" · крупнейшее {max(comps.values())} видов")
     print(f"      совпадение НАБОРА (J≥0.5): {len(comps2)} мест · крупнейшее {max(comps2.values())} видов")
     print(f"      → {'ЕСТЬ СТРУКТУРА' if 2 <= len(comps2) <= len(views) * 0.6 else 'схлопывается или не склеивает'}")
+
+    # ⊙⊙⊙ ЧЕГО НЕ ХВАТАЕТ ГРАНЯМ: под одним адресом могут стоять вещи РАЗНОГО РАЗМЕРА. Чанк объекта
+    # = форма ⊕ цвет ⊕ текстура ⊕ структура, и силуэт scale-invariant НАМЕРЕННО — для стола верно,
+    # при езде губительно (Igor: «при езде объекты — это классификация того, что я хорошо различаю:
+    # строение, светофор, перекрёсток»). Биология держит реальный размер отдельной осью (Konkle &
+    # Oliva: крупные и мелкие различаются в вентральном потоке даже топографически).
+    # Мерю разброс размера ВНУТРИ одного oid: если он кратный — под адресом слиплись разные вещи,
+    # и размер добавит различимости. Если разброс мал — дело не в нём.
+    sized = {o: np.array(v) for o, v in obj_size.items() if len(v) >= 4}
+    if sized:
+        ratios = np.array([float(np.percentile(v, 90) / max(np.percentile(v, 10), 1e-9))
+                           for v in sized.values()])
+        print(f"\n  ⊙ РАЗБРОС ФИЗИЧЕСКОГО РАЗМЕРА ВНУТРИ ОДНОГО АДРЕСА ({len(sized)} предметов):")
+        print(f"      90-й/10-й перцентиль: медиана {np.median(ratios):.1f}× · "
+              f"максимум {ratios.max():.1f}×")
+        print(f"      → {'РАЗМЕР РАЗЛИЧАЕТ — под адресом слиплись разные вещи' if np.median(ratios) >= 2.0 else 'разброс мал — размер не спасёт'}")
+        allsz = np.concatenate(list(sized.values()))
+        print(f"      размеры между предметами: медиана {np.median(allsz):.2f} · "
+              f"10-й {np.percentile(allsz, 10):.2f} · 90-й {np.percentile(allsz, 90):.2f}"
+              f"  (различие между вещами {np.percentile(allsz, 90) / max(np.percentile(allsz, 10), 1e-9):.1f}×)")
     return 0
 
 
