@@ -372,11 +372,61 @@ class SensorsMixin:
         if view is not None:
             prev = self._scene_look.get(view)
             self._scene_look[view] = f if prev is None else 0.9 * prev + 0.1 * f
+            # ⊙ WHAT STANDS HERE — the view's furniture, as the set of object ADDRESSES seen while
+            # looking at it. ⚠ A MEASURING TRACT, not a working one: nothing in the act reads it, and
+            # `where_by_things` on top of it currently scores AT CHANCE (60% against a 62% control,
+            # `where_by_things_probe`). It is kept precisely because it is measurable — the object
+            # layer is the bottleneck, and when it improves this number moves first (Igor 07-28: a
+            # dead tract is dangerous when it LOOKS alive, not when it is labelled and metered).
+            _fur = getattr(self, "_view_furniture", None)
+            if _fur is None:
+                _fur = self._view_furniture = {}
+            _held = getattr(self, "_object_held", None)
+            if _held:
+                _fur.setdefault(view, set()).update(_held)
         if view is not None and view != self._scene_last:
             self._scene_last = view
             self._lay_stretch(view, bc)          # …and the rung that carries it: places → STRETCH
         return {"view": view, "known": bool(deepened), "n_views": len(bc._durable_chunks),
                 "stretch": getattr(self, "_stretch_last", None)}
+
+    def where_by_things(self, held=None, bar: float = 0.5) -> "tuple[str | None, float]":
+        """«УЗНАЛ ВЕЩИ — ЗНАЮ, ГДЕ Я» — the read the map never had, and a MEASURING one for now.
+
+        The map reads «место → что здесь стоит» (`_place_expects`, off the episode binding). This is
+        the other direction, which Igor's example needs: «увижу такой же стол — узнаю; как только
+        узнал объект, определяю место сразу, попадаю в граф и вижу, что дальше». Matching is DISCRETE
+        — the share of furniture that coincides — because the picture bar is the one that does not
+        work (a view scores 0.242 against a bar of 0.88 on a second pass, while a matching SET of
+        things separates 45 views into 21-29 places).
+
+        A thing counts for as much as it is RARE (1/views-it-stands-in): a few objects stand almost
+        everywhere (one in 24 views of 45), and unweighted overlap therefore matches anything — the
+        same «a landmark is what STANDS OUT» rule the route landmarks already run on.
+
+        ⚠ MEASURED AT CHANCE so far — 60% recognised against a 62% control with the furniture shuffled
+        between views, and 59% with rarity weighting. The cause is one floor below: 33 objects over
+        868 frames of city, several ubiquitous. Nothing in the act reads this; it is kept as the
+        gauge that will move first when the object layer stops being thin."""
+        cur = set(held if held is not None else (getattr(self, "_object_held", None) or ()))
+        fur = getattr(self, "_view_furniture", None) or {}
+        if not cur or not fur:
+            return None, 0.0
+        seen: dict = {}
+        for things in fur.values():
+            for o in things:
+                seen[o] = seen.get(o, 0) + 1
+
+        def _w(o):
+            return 1.0 / float(seen.get(o, 1))
+        best, score = None, 0.0
+        for v, things in fur.items():
+            if not things:
+                continue
+            j = sum(_w(o) for o in (cur & things)) / (sum(_w(o) for o in (cur | things)) or 1e-9)
+            if j > score:
+                best, score = v, j
+        return (best, score) if score >= bar else (None, float(score))
 
     def _lay_stretch(self, view: str, bc) -> None:
         """A STRETCH — the road between one decision and the next, and the rung above a place.
@@ -532,9 +582,42 @@ class SensorsMixin:
                 if float(_np.linalg.norm(addr)) < 1e-9:
                     addr = fused                               # nothing here but the habitual itself
             ph = proj._project(addr)
+            # ⊙⊙⊙ THE OLD PATHWAY, AND IT DOES NOT VOTE — IT DECIDES WHO IS COMPARABLE (Igor 07-28:
+            # «у простейших животных работает движение относительно себя и размер; остальное — удел
+            # более высших»). All four facets describe a thing's LOOK, and the silhouette is
+            # scale-invariant by design, so a building and a road sign can share an address. Size was
+            # tried AS A FIFTH FACET and did nothing — one channel among ~50 drowns in the cosine, and
+            # weighting it up would be fitting a number. Biology does not put it in the vector either:
+            # large and small objects sit in DIFFERENT cortex (Konkle & Oliva, topographic), i.e. size
+            # SEPARATES representations rather than joining them. So it rides its own coarse pathway —
+            # the same «two pathways from one input» the substrate already uses elsewhere — and its
+            # only job is to say whose looks are worth comparing at all.
+            # OCTAVES, not units: size is judged in ratios, and log2 makes «twice as big» one step, so
+            # nothing here is a threshold in metres the substrate does not have. A thing measured
+            # without depth gets no octave and stays comparable to everyone (silent channel).
+            _oct = None
+            try:
+                _mm = _np.asarray(m, dtype=bool)
+                if depth is not None and _mm.sum() >= 16:
+                    _dd = _np.asarray(depth, dtype=float)
+                    if _dd.shape == _mm.shape:
+                        _near = float(_np.median(_dd[_mm]))
+                        if _near > 1e-6:
+                            _oct = int(round(float(_np.log2(
+                                max(1e-6, float(_np.sqrt(_mm.sum())) / _near)))))
+            except Exception:
+                _oct = None
+            _octs = getattr(self, "_object_octave", None)
+            if _octs is None:
+                _octs = self._object_octave = {}
             oid, known = None, False
             if protos:
-                keys = list(protos)
+                # …and here the coarse pathway cuts the field: only things within an octave of this
+                # one are candidates. An order of magnitude apart IS a different thing, whatever the
+                # outline says, and no comparison of appearances is needed to know it.
+                keys = [k for k in protos
+                        if _oct is None or _octs.get(k) is None or abs(_octs[k] - _oct) <= 1]
+                keys = keys or list(protos)
                 sims = _np.array([float(_np.cos(ph - protos[k]).mean()) for k in keys])
                 bi = int(sims.argmax())
                 rest = _np.delete(sims, bi)
@@ -560,6 +643,9 @@ class SensorsMixin:
                 oid = f"obj{self._object_step}"
                 protos[oid] = ph.copy()
                 self._object_weight[oid] = 1.0
+            if _oct is not None:                              # the coarse pathway remembers its octave —
+                _prev_o = _octs.get(oid)                      # riding a known thing settles it, not jumps
+                _octs[oid] = _oct if _prev_o is None else int(round(0.75 * _prev_o + 0.25 * _oct))
             self._object_feat[oid] = _np.asarray(fused, dtype=float)   # keep the feature for teach-on-answer
             try:                                              # WHERE it is — the deictic pointer for «что это?»
                 mm = _np.asarray(m)
