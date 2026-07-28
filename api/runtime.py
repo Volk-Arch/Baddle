@@ -1353,8 +1353,14 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                     if _foc == "собеседник":
                         from core.suppression_posterior import MOSTLY_SATURATED
                         _ready["phonemic"] = MOSTLY_SATURATED          # waiting to hear the interlocutor
-                    if getattr(self, "_route_expect", None) is not None:
-                        _ready["visual"] = float(getattr(self, "_route_familiarity", 0.0))   # ready for the known place
+                    # ⊙ …off the STRETCH, not the place. This read was `_route_familiarity`, which is
+                    # exactly 0.000 — measured over 23 laps, a place recognises itself 0% of the time
+                    # (self-similarity 0.242 against a bar of 0.88), so visual readiness never once
+                    # lifted in the whole history of this code. The stretch is re-recognised 94-100%
+                    # and its successor is named right 100% of the time at one and two steps, so
+                    # «жду знакомое → канал готов» finally has something to be sure about.
+                    if getattr(self, "_stretch_expect", None) is not None:
+                        _ready["visual"] = float(getattr(self, "_stretch_expect_conf", 0.0))
                 except Exception:
                     pass
                 # precision = wake × max(bottom-up attention, top-down readiness). Chroma shares vision.

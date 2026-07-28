@@ -443,6 +443,9 @@ class SensorsMixin:
                 # recorded route against 16% random, where the place graph answers 0.000.
                 _nx = self._stretch_edges.get(cur) or {}
                 self._stretch_expect = max(_nx, key=_nx.get) if _nx else None
+                # …and HOW RELIABLY it followed — the same count/total the graph-free read uses. It is
+                # what top-down readiness runs on: «жду знакомое → канал не дремлет».
+                self._stretch_expect_conf = (max(_nx.values()) / sum(_nx.values())) if _nx else 0.0
 
     def see_object(self, image, depth=None) -> dict:
         """Objects as SELF-LEARNED identities — Igor's «объект = абстракция граней» made live. Each
