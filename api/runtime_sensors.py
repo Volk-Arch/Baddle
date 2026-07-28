@@ -19,6 +19,15 @@ _MOTOR_WRITE_JND = 0.999
 # measures its own and this prior retires.
 _TAU_ACT_PRIOR = 0.26
 
+# VIGOR — the window over which the substrate reads its own take. Not a tuning constant but the
+# organ's PLACE ON THE TEMPO LADDER (docs/principles.md): a regulator cannot judge «how it is
+# going» faster than outcomes accumulate, and a tone that follows every act is not a tone. WINDOW
+# ≈ 400 acts ≈ 35 s ≈ a lap and a half — «how it has been going for me here»; the sharp reaction
+# to a particular hazard is not its job (the field's licence does that, within one frame).
+# MIN is just enough acts to have an opinion at all — below it the pedal is left to the field.
+_VIGOR_MIN = 25
+_VIGOR_SLOW = 400
+
 # ENGINE-SOUND (auditory speed proprioception) — the car's own engine heard faintly into the
 # phonemic slot. The cochlear response to a STEADY tone is a fixed transfer of its frequency
 # content, so the whole speed→phases map is precomputed ONCE over these bins and looked up — no
@@ -2810,6 +2819,14 @@ class SensorsMixin:
                 # Then it surfaces on its OWN in «currently feel» — the substrate SENSES it's driving, no «you are
                 # driving» injected into the prompt (that would be role-play; this is proprioception of the act).
                 self.loop._pending_felt_agency = float(prev_motor.outcome_rpe)
+                # …and it joins the TAKE — the running record of what acting here has been paying,
+                # which is what the pedal's vigor reads (the dopamine tone, one floor below the
+                # per-act signal). Kept here, at the one moment an outcome becomes known.
+                _vh = getattr(self, "_vigor_hist", None)
+                if _vh is None:
+                    from collections import deque as _dq
+                    _vh = self._vigor_hist = _dq(maxlen=_VIGOR_SLOW)
+                _vh.append(float(prev_motor.outcome_rpe))
                 # …and this outcome colours the ROUTE — harm here (a crash, a bad scrape) raises a rolling
                 # «how badly it's going» that the next reper stamps onto the place, so the world beyond the
                 # turn is remembered as RISK, not geometry. A clean stretch lets it fade (max of decay, new).
@@ -3258,14 +3275,43 @@ class SensorsMixin:
                     # asymmetry is honest: UPWARD the medium's ceiling is UNMEASURED beyond the
                     # probe → only the ratchet climbs; DOWNWARD v_open IS the license and the cap
                     # is its continuous pedal position: cap = 2·v_open − 1.
-                    _pf = float(getattr(self, "_pace_floor", 0.0))
-                    if _vopen > _sf3 * 1.05:                     # flows above me → climb, no cap
-                        _pf = min(1.0, _pf + 0.08 * _rel)        # bound = the actuator
-                    else:                                        # give pace — down to the license
-                        _cap = 2.0 * _vopen - 1.0
-                        _pf = float(min(_pf, max(0.0, _cap)))
-                        throttle = float(min(throttle, _cap))
-                        if _cap <= -0.96:
+                    # ⊙⊙⊙ HOW HARD IT IS WORTH TRYING — VIGOR, and it is what used to be missing.
+                    # The pace used to be a RATCHET: +0.08 per tick whenever the field did not
+                    # object (`v_open > sf·1.05`), dropped to the licence otherwise. Three constants
+                    # and a gate standing in for a quantity the substrate did not have — and they
+                    # bound the pedal in 88-90% of frames in both worlds, which is why the floor
+                    # could never be removed: nothing else said HOW FAST.
+                    # In the animal that quantity is the tonic dopamine tone ≈ the average rate of
+                    # reward (Niv, Shadmehr: movements are vigorous where the environment pays and
+                    # sluggish where it does not; the basal ganglia set energy, not choice). The
+                    # stream is already here — every motor act gets its `outcome_rpe` stamped the
+                    # next tick — and it measures right (probe 07-28, 1400 frames): the city sits at
+                    # −0.022 against the ring's +0.045, ~1.5σ apart, and it DROPS before a crash
+                    # (−0.036 vs +0.009, ±0.017 at 2·SE) because a body held by a kerb is a command
+                    # the world stopped answering.
+                    # The tone is the SHARE OF ACTS THAT PAID OFF over that window — dimensionless in
+                    # [0, 1] by construction, so nothing has to be scaled into pedal units and no
+                    # constant survives the translation. ⊗ First form measured and rejected the same
+                    # hour: integrating the phasic term (fast window minus my own baseline, over σ)
+                    # has ZERO MEAN BY CONSTRUCTION — the integral is a random walk that cannot find
+                    # an equilibrium, because the drive does not depend on what the integral has
+                    # already done. It drifted the pace to +0.087 and cost the ring 3.4 → 4.75
+                    # crashes per lap at 0.913 → 0.719 speed. The share has no such defect: it is a
+                    # LEVEL, read off the world.
+                    # ⊙⊙ And the level is the one the ratchet had been groping toward: 1 − 0.69 =
+                    # 0.31 in the city against a ratchet that settled at 0.22-0.36, and 1 − 0.47 =
+                    # 0.53 on the ring against 0.53-0.61. Same number, now with a meaning — and the
+                    # accumulator disappears with the constant: pace stops being carried state.
+                    _pf = 0.0
+                    _vh = getattr(self, "_vigor_hist", None)
+                    if _vh is not None and len(_vh) >= _VIGOR_MIN:
+                        _pf = float((_np.fromiter(_vh, float) >= 0.0).mean())
+                    self._motor_vigor = _pf                      # surfaced: the tone behind the pedal
+                    if _vopen <= _sf3 * 1.05:                    # the medium is not letting me — licence
+                        _cap = 2.0 * _vopen - 1.0                #   DOWNWARD v_open IS the licence, and
+                        _pf = float(min(_pf, max(0.0, _cap)))    #   the cap is its pedal position;
+                        throttle = float(min(throttle, _cap))    #   UPWARD it is unmeasured (the probe
+                        if _cap <= -0.96:                        #   tops out at 1.3×sf), so vigor rules
                             # a DEAD stop froze the view and the field never re-decided (16 sim-s
                             # parked, debug 2026-07-03): perception needs the scene to keep
                             # shifting — a barely-perceptible creep is the eye's saccade
