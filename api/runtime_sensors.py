@@ -559,6 +559,7 @@ class SensorsMixin:
         if not masks:
             return {"objects": [], "n_objects": len(protos)}
         self._object_frame = arr             # the frame these objects stand on — the patch to teach the EYE with
+        self._cur_mask_cx = []               # позиции масок ЭТОГО кадра (для чтения собственного движения)
         seen = []
         for m in sorted(masks, key=lambda mm: -int(_np.asarray(mm).sum()))[:5]:
             try:
@@ -619,6 +620,37 @@ class SensorsMixin:
             _octs = getattr(self, "_object_octave", None)
             if _octs is None:
                 _octs = self._object_octave = {}
+            # …and this blob's OWN motion, read before it has an identity: match it to the nearest
+            # mask of the previous frame by position, subtract my own drift, and judge the residual
+            # against its own spread. No pixels threshold, no tracker — the eye already publishes the
+            # drift, and «nearest blob» is enough over one frame.
+            _mask_mv = None
+            try:
+                _mm0 = _np.asarray(m, dtype=bool)
+                _ys0, _xs0 = _np.where(_mm0)
+                _W0 = _mm0.shape[1]
+                _cx0 = float(_xs0.mean()) / max(1, _W0)
+                _prevc = getattr(self, "_prev_mask_cx", None) or []
+                if _prevc:
+                    _near_prev = min(_prevc, key=lambda c: abs(c - _cx0))
+                    _pub0 = getattr(getattr(self, "_video_stream", None), "_ego_pub", None)
+                    _ego0 = (float(_pub0[1]) / max(1, _W0)) if _pub0 else 0.0
+                    _res0 = abs((_cx0 - _near_prev) - _ego0)
+                    _rh0 = getattr(self, "_object_res_hist", None)
+                    if _rh0 is None:
+                        _rh0 = self._object_res_hist = []
+                    if len(_rh0) >= 12:
+                        _rm0 = float(_np.mean(_rh0)); _rs0 = float(_np.std(_rh0)) or 1e-9
+                        _mask_mv = 1.0 if (_res0 - _rm0) / _rs0 > 1.0 else 0.0
+                    _rh0.append(_res0)
+                    if len(_rh0) > 200:
+                        _rh0.pop(0)
+                _cur_cx = getattr(self, "_cur_mask_cx", None)
+                if _cur_cx is None:
+                    _cur_cx = self._cur_mask_cx = []
+                _cur_cx.append(_cx0)
+            except Exception:
+                _mask_mv = None
             oid, known = None, False
             if protos:
                 # …and here the coarse pathway cuts the field: only things within an octave of this
@@ -626,6 +658,16 @@ class SensorsMixin:
                 # outline says, and no comparison of appearances is needed to know it.
                 keys = [k for k in protos
                         if _oct is None or _octs.get(k) is None or abs(_octs[k] - _oct) <= 1]
+                # …and the SAME pathway's other primitive: a thing that moves by itself is not the
+                # thing that stands there, however alike they look (a passing car and a parked one
+                # share every facet). ⚠ It has to be judged BEFORE recognition — asking «does this
+                # object move» of an object not yet identified is circular — so it is read off the
+                # MASK: the nearest mask of the previous frame gives this blob's own drift, and what
+                # is left after subtracting my own is its motion. Both gates say WHO IS COMPARABLE.
+                _mvd = getattr(self, "_object_moving", None) or {}
+                if _mask_mv is not None:
+                    keys = [k for k in keys
+                            if _mvd.get(k) is None or abs(_mvd[k] - _mask_mv) <= 0.5] or keys
                 keys = keys or list(protos)
                 sims = _np.array([float(_np.cos(ph - protos[k]).mean()) for k in keys])
                 bi = int(sims.argmax())
@@ -660,7 +702,41 @@ class SensorsMixin:
                 mm = _np.asarray(m)
                 ys, xs = _np.where(mm)
                 H, W = mm.shape[:2]
-                self._object_pos[oid] = {"cx": float(xs.mean()) / max(1, W),
+                _cx = float(xs.mean()) / max(1, W)
+                # ⊙⊙ DOES IT MOVE BY ITSELF — the second primitive of the coarse pathway (Igor 07-28:
+                # «у простейших животных работает движение относительно себя и размер»). A frog strikes
+                # at small-and-moving and flees from large-and-looming without knowing what either is;
+                # form and colour are the later luxury. A thing that slides across the view exactly as
+                # my own motion carries it is STANDING; one that slides differently is MOVING, and the
+                # two are different kinds of thing whatever they look like — a parked car and a passing
+                # one share every facet.
+                # Own drift is already published by the eye (`_ego_pub`), so this costs nothing: the
+                # residual is |Δcx − own drift| against ITS OWN spread, no threshold in pixels.
+                _pcx = getattr(self, "_object_prev_cx", None)
+                if _pcx is None:
+                    _pcx = self._object_prev_cx = {}
+                _mv = getattr(self, "_object_moving", None)
+                if _mv is None:
+                    _mv = self._object_moving = {}
+                _prev_cx = _pcx.get(oid)
+                if _prev_cx is not None:
+                    _pub = getattr(getattr(self, "_video_stream", None), "_ego_pub", None)
+                    _ego = (float(_pub[1]) / max(1, W)) if _pub else 0.0
+                    _res = abs((_cx - _prev_cx) - _ego)
+                    _rh = getattr(self, "_object_res_hist", None)
+                    if _rh is None:
+                        _rh = self._object_res_hist = []
+                    if len(_rh) >= 12:
+                        _rm = float(_np.mean(_rh)); _rs = float(_np.std(_rh)) or 1e-9
+                        _now = 1.0 if (_res - _rm) / _rs > 1.0 else 0.0
+                        _mv[oid] = _now if oid not in _mv else 0.75 * _mv[oid] + 0.25 * _now
+                    _rh.append(_res)
+                    if len(_rh) > 200:
+                        _rh.pop(0)
+                if _mask_mv is not None:     # …и оседает на объекте, а не прыгает
+                    _mv[oid] = _mask_mv if oid not in _mv else 0.75 * _mv[oid] + 0.25 * _mask_mv
+                _pcx[oid] = _cx
+                self._object_pos[oid] = {"cx": _cx,
                                          "cy": float(ys.mean()) / max(1, H),
                                          "bbox": [int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())]}
             except Exception:
@@ -670,6 +746,7 @@ class SensorsMixin:
         # near enough to learn about this» — but a distant façade can hold the field for a whole street
         # while the thing in the road passes in three frames. Nearness answers the question dwell was
         # asked (`_within_reach`), so the counter has no reader left.
+        self._prev_mask_cx = list(getattr(self, "_cur_mask_cx", None) or [])   # кадр стал прошлым
         now_held = {s["id"] for s in seen}
         # ⊙⊙⊙ A PLACE IS THE COMPANY, AND IT IS A RELATIVE ADDRESS — «место по вещам это не координаты,
         # а относительный адрес относительно других объектов; если строить chunk of chunks объектов,
