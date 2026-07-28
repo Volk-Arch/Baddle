@@ -58,7 +58,8 @@ def main():
         dp = np.asarray(depths[i], dtype=float) if depths is not None else None
         rt.see_object(fr, depth=dp)
         if i >= split:                        # СПРАШИВАЕМ ДО того, как этот кадр пополнит обстановку
-            held = set(getattr(rt, "_object_held", None) or ())
+            _win = getattr(getattr(rt, "_place_by_things", None), "_hold", None) or {}
+            held = set(_win) or set(getattr(rt, "_object_held", None) or ())
             # ⚠ УЗНАВАНИЕ ПО ОДНОЙ ВЕЩИ — НЕ УЗНАВАНИЕ, и метрика на нём ВЫРОЖДЕНА: при наборе из
             # одного предмета доля совпадения равна 1.0, если он вообще есть в виде, поэтому и
             # контроль с перемешанной обстановкой проходит её так же легко (53%). Спрашиваю только

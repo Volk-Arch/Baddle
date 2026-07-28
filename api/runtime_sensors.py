@@ -408,7 +408,16 @@ class SensorsMixin:
         between views, and 59% with rarity weighting. The cause is one floor below: 33 objects over
         868 frames of city, several ubiquitous. Nothing in the act reads this; it is kept as the
         gauge that will move first when the object layer stops being thin."""
-        cur = set(held if held is not None else (getattr(self, "_object_held", None) or ()))
+        # ⊙⊙⊙ THE COMPANY IS THE WINDOW, NOT THE FRAME. Asked with what is in SIGHT this instant, this
+        # scored at chance three ways over — and no wonder: one or two things are visible at a time and
+        # they match anything. The relative address is what the window has ACCUMULATED over the
+        # passage (~7 things, aged and refreshed), which is the same quantity the place chunks are made
+        # of. Measured: objects survive a lap well (38 of 50 seen on more than one), so the window's
+        # contents are stable across passes even where the chunk BOUNDARY lands differently.
+        if held is None:
+            _win = getattr(getattr(self, "_place_by_things", None), "_hold", None) or {}
+            held = set(_win) or (getattr(self, "_object_held", None) or set())
+        cur = set(held)
         fur = getattr(self, "_view_furniture", None) or {}
         if not cur or not fur:
             return None, 0.0
