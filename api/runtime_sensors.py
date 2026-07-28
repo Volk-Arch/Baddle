@@ -698,10 +698,31 @@ class SensorsMixin:
                 # WHICH place this is — the chunk that DEEPENED if the road came back to one it knows,
                 # a fresh one otherwise. Same read `_lay_stretch` uses; anything else picks an arbitrary
                 # durable and the succession fills with transitions that were never driven.
+                # ⊙⊙⊙ WHERE AM I — BY RESONANCE, not by which chunk happened to deepen. Vision lives in
+                # the SAME wave field as thought (superposition · attractors · abstractions = chunk of
+                # chunks · the asym «what follows what»), so a place has to be recognised the way every
+                # other chunk is: superpose what the window holds and let it SETTLE onto an attractor.
+                # This is the answer to what the lap gate exposed — objects survive a pass well (38 of
+                # 50 seen on more than one lap) while places did not (3 of 13), because a chunk was
+                # identified by WHERE IT WAS CUT: the window overflows at a different point on the
+                # second pass, so the composition differs and a new place is born. A settle does not
+                # care where the cut fell — a similar company answers on the same attractor. The same
+                # disease killed five stretch-boundary rules today; this is the cure for both floors.
                 _deep = [k for k, v in _pbt._durable_chunks.items()
                          if k in _before and v[1] > _before[k] + 1e-9]
                 _new = [k for k in _pbt._durable_chunks if k not in _before]
-                _cur = (_deep or _new or [None])[0]
+                _cur = None
+                _hold_keys = [k for k, w in (_pbt._hold or {}).items() if w > 0.2]
+                if len(_hold_keys) >= 2:
+                    try:
+                        _sup, _ = _pbt.superpose(_hold_keys)
+                        _hit, _sc = _pbt.recognize(_sup)
+                        if _hit is not None and _hit in _pbt._durable_chunks:
+                            _cur = _hit                       # the company answered on a known place
+                    except Exception:
+                        _cur = None
+                if _cur is None:                              # nothing resonated — take what just formed
+                    _cur = (_deep or _new or [None])[0]
                 if _cur is not None and _cur != getattr(self, "_place_things_last", None):
                     # …AND THE ROUTE RUNS ON IT. The succession used to be laid over places recognised
                     # by «turn side ⊕ sharpness ⊕ two numbers», which recognise themselves 0% of the
