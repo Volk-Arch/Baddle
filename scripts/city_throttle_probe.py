@@ -113,6 +113,12 @@ def main():
           f"вигор {b_vig.mean():>6.0%}  ·  ничьё {1 - (b_habit | b_cap | b_vig).mean():>6.0%}")
     print(f"  средние: привычка {habit.mean():+.3f} · кап {cap.mean():+.3f} · "
           f"вигор {vig.mean():+.3f} · итог {thr.mean():+.3f}")
+    # ⊙ МОДЕЛЬ ТЕЛА — чем она себя нащупала и что из этого пошло в упреждение руля
+    print(f"\n  ТЕЛО (модель нащупана по ЗРИТЕЛЬНОМУ дрейфу): "
+          f"lag {float(getattr(rt, '_lag_mean', 0.0)):.3f} с "
+          f"(n={int(getattr(rt, '_lag_n', 0))}) · gain {float(getattr(rt, '_gain_mean', 0.0)):+.3f} "
+          f"(n={int(getattr(rt, '_gain_n', 0))}) · τ_act {float(getattr(rt, '_tau_act', 0.0)):.3f} с "
+          f"— это и есть, НА СКОЛЬКО вперёд руль читает поле")
     return 0
 
 
