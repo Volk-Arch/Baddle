@@ -188,12 +188,39 @@ def main():
     print("   ⊙ record: no phase read can carry «пережитое при ЭТОМ предмете» — hence co-activity below.\n")
 
     # ══════════ the carrier that DOES work: my own act breaking ══════════
-    def act(throttle, answered, held_objs, predicted=0.20, frame=None):
+    def _body_ready(steer=0.5, n=8):
+        """Тело НАЩУПАНО и мир до сих пор слушался: gain/lag стоят как прожитые, а «обычная ошибка»
+        тела мала — иначе разрыв не отличить от всегдашней неточности модели."""
+        from collections import deque as _dq
+        vs0 = getattr(rt, "_video_stream", None)
+        if vs0 is None:
+            from process.video import VideoStream
+            vs0 = rt._video_stream = VideoStream(rt)
+        rt._gain_n, rt._gain_mean = 8, 1.0
+        rt._lag_n, rt._lag_mean = 12, 0.12
+        rt._lag_clock, rt._lag_seq = 0.0, 0
+        rt._lag_cmd, rt._lag_obs, rt._lag_resid = _dq(maxlen=256), _dq(maxlen=64), _dq(maxlen=12)
+        rt._body_cmd_n = rt._body_err_n = 0
+        rt._body_cmd_mean = rt._body_err_mean = 0.0
+        for k in range(n):
+            vs0._ego_pub = (k + 1, steer)                # мир слушается: сдвиг ровно как заказан
+            rt._sense_body_lag(steer, 0.06)
+        return vs0
+
+    def act(throttle, answered, held_objs, frame=None, steer=0.5):
         """One motor act through the REAL backfill: record the command, set what the world answered
-        (own-speed sense), then let feed_video_frame stamp the outcome and its prediction error."""
+        (own-speed sense), then let feed_video_frame stamp the outcome.
+
+        ⊗ The break used to be declared here by hand (`_pending_motor_predicted`), off a predictor of
+        REWARD — removed 07-28 as inverted and non-predictive. The break now lives where it belongs:
+        the BODY's forward model. So the probe stages it honestly — the wheel is turned and the world
+        returns only `answered` of the slide it was told to make; at 0 that is «газую, а дерево
+        держит», and the dimensionless shortfall is what grounds the word."""
         rt._object_held = set(held_objs)
-        rt._pending_motor_entry = rt._record_action("drive", command=[0.0, float(throttle)], store=False)
-        rt._pending_motor_predicted = predicted
+        rt._pending_motor_entry = rt._record_action("drive", command=[steer, float(throttle)], store=False)
+        vs0 = _body_ready(steer)
+        vs0._ego_pub = (rt._lag_seq + 1, steer * float(answered))     # мир ответил на долю приказа
+        rt._sense_body_lag(steer, 0.06)
         vs = getattr(rt, "_video_stream", None)
         if vs is None:
             from process.video import VideoStream

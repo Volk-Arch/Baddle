@@ -2,16 +2,6 @@
 input-family methods extracted from the Runtime god-object (SensorsMixin)."""
 from __future__ import annotations
 
-# SELECTIVE-ENCODING JND — a drive tick is stored only if its nearest already-stored
-# experience is less similar than this. The 6-d motor probe maps its features (gaze,
-# gaze-trend, speed, looming, nearness, field-pressure) into a FIXED [0, π] scale, so
-# circular_similarity is world-independent and this is an honest perceptual just-noticeable-
-# difference, not a substrate-relative cutoff. Calibrated: a lived trace's CONSECUTIVE ticks
-# (the same moment 60ms apart) sit at median similarity 0.9998 — «the same driving situation».
-# At 0.999 the log keeps ~1 tick in 5 (the genuinely-distinct states) and drops the near-exact
-# cruise duplicates; the 8000 cap then fills in ~40 sim-min instead of 8 (probe 2026-07-05).
-_MOTOR_WRITE_JND = 0.999
-
 # BODY-LAG prior (s) — the actuator's command→turn dead time before the substrate has LIVED
 # enough to measure its own (see _sense_body_lag): read-advance = half the cascade's group
 # delay (a command re-issued every tick acts over its dead time, not its full settle). The
@@ -2793,27 +2783,16 @@ class SensorsMixin:
                                               - 0.15 * max(0.0, prev_thr - _pace))
                 else:
                     prev_motor.outcome_rpe = -0.05         # stalled — no novelty gained
-                # PREDICTION ERROR — expected MINUS lived (the ERN analog). It used to emit |outcome_rpe|,
-                # which has no predicted term at all: a crash was called «ошибка предсказания» purely for
-                # being bad. An outcome is only surprising RELATIVE to what the policy expected here — and
-                # when nothing was expected (no lived neighborhood) there is no prediction to err against,
-                # so nothing is emitted. A crash the substrate SAW COMING is now barely a surprise; a crash
-                # out of a felt-config that always went fine is a jolt.
-                _pred = getattr(self, "_pending_motor_predicted", None)
-                if _pred is not None:
-                    _err = abs(float(_pred) - float(prev_motor.outcome_rpe))
-                    if _err > 0.05:
-                        self._emit_prediction_error(
-                            "моторика", _err,
-                            f"ждал {float(_pred):+.2f}, вышло {float(prev_motor.outcome_rpe):+.2f}",
-                            verdict="jolt" if crashed else None)
-                        # …and THIS is what makes a thing worth a word. What I was looking at when my
-                        # own act stopped predicting the world is the thing that matters — not what
-                        # stood nearest (a bollard in a car park is close and answers nothing). One
-                        # signal, both jobs: it grounds the consequence-word of what is held, and it
-                        # is what opens the question about it.
-                        self._ground_consequence(_err)
-                self._pending_motor_predicted = None
+                # ⊗ A «motor prediction error» stood here — expected rpe minus lived — and it both
+                # emitted a jolt and GATED the grounding of words. Measured 07-28: the expectation is
+                # near-constant (−0.795) while the outcome is −1.0 on a crash and +0.1 otherwise, so
+                # the error came out INVERTED (0.335 on a crash against 0.726 when it went fine) and
+                # the gate stood open on ~90% of frames. It also did not predict anything (corr +0.05
+                # with the lived outcome, control +0.004). A predictor of a REWARD is the wrong organ
+                # for «мир перестал слушаться» anyway — that is a sensorimotor question, and the body
+                # already asks it properly: `_sense_body_lag` predicts the SENSATION its command should
+                # produce and measures how much of the order the world actually returned. The grounding
+                # of consequence-words now hangs there, one floor down, where the break really happens.
                 # STEERING is an ACT — feed felt-AGENCY the same way the verbal "respond" does (runtime.py:770),
                 # so driving is LIVED («я веду, и выходит так»): a clean move lifts «я причина», a crash drops it.
                 # Then it surfaces on its OWN in «currently feel» — the substrate SENSES it's driving, no «you are
@@ -3051,167 +3030,38 @@ class SensorsMixin:
             # noise and the smoothings below are per-interval processes; unscaled they'd speed up or slow
             # down with server load (the audit measured 1.5Hz against the 5.5Hz design).
             _rel = float(_np.clip((float(dt) if dt else 0.18) / 0.18, 0.25, 8.0))
-            # BOTH steer AND throttle are the substrate's to nascent — it drives from a GOAL (explore
-            # without crashing), NOT because energy is high (человек едет из цели, не от сил). For each DOF:
-            # recall acts from felt-states like now, pull toward what its outcome rewarded, blend with an OU
-            # foray. energy modulates the foray AMPLITUDE only (a depleted body probes cautiously, small moves).
-            # PERCEPTION-STATE policy — the signature is WHERE the active eye looks (saccades follow the
-            # road, so gaze-x tracks the bend: a left turn pulls the gaze left) ⊕ nearness ⊕ looming.
-            # This is STEADY (perception, not the drifting felt/body — a probe showed felt csim≈0.34 over
-            # seconds) and DISCRIMINATIVE for driving (gaze-x separates left|right by ~0.38), where the
-            # pooled visual slot was view-degenerate (last saccade fixation, ~identical across scenes).
-            # The policy learns «with the road pulling my gaze THIS way, THIS command survived» — a recall
-            # key the OUTCOME grounds. The eye also LEADS the wheel directly — an innate visuomotor reflex
-            # (gaze offset → steer, like an infant reaching for what it sees, kin to the looming reflex already
-            # here): the reflex gives a competent prior from frame one, and the policy REFINES it from lived
-            # outcome (steer more/less, brake). This is NOT chunk 1's steer=fovea formula — that WAS the whole
-            # command with no learning; here the reflex is a prior the substrate forays around and experience
-            # corrects (the policy pull below can override it entirely once crashes have taught a better move).
-            probe = None
-            self._pull_base_t = None                     # what the lived neighborhood says to DO here
-            _nb = []                                     # lived neighborhood; defined here so the
-            #                                              selective-encoding gate is safe if perception throws
-            try:
-                _vs = getattr(self, "_video_stream", None)
-                _fov = getattr(_vs, "_last_fovea", None) or {}
-                _gx = float(_fov.get("cx", 0.5)); _gy = float(_fov.get("cy", 0.5))
-                # WHERE THE EYE IS — a STATE the policy recalls by, and nothing more. It used to drive
-                # the wheel («взгляд ведёт руль», gain 4.2, the innate prior in motor-cortex.md), with a
-                # band-weighted hold to keep hazard glances from twitching the car. Ablation on 8 paired
-                # seeds killed that prior: taking the gaze OUT of the wheel and leaving the field to steer
-                # takes off-road events 22.6 → 5.0 at identical speed and identical throttle share, and
-                # the gaze UNDILUTED (with the policy removed) triples them to 77.4. What looked like the
-                # learned policy «carrying» the wheel was it DILUTING this — it took 60% of the weight
-                # away from a harmful signal.
-                # ⊙⊙ Igor's frame, and it is the two-stream split the brain map already draws: the DORSAL
-                # stream IS the affordance field — wide, peripheral, «куда можно» — and it already steers
-                # through escape_dir. The fovea is VENTRAL: «что это». A driving instructor's «смотри в
-                # поворот» is about where to send ATTENTION, not a reflex arc from eye angle to wheel
-                # angle — a human can look at a building and keep driving straight.
-                # ⊘ The eye's REAL say over driving is elsewhere and is not built: looking away should
-                # cost the field its CERTAINTY (mover tracking decays with eccentricity → fog → the
-                # field sheds pace by its own law). Not measurable in the sandbox, whose depth is
-                # whole-frame ground truth; a CARLA item.
-                _band_w = float(_np.exp(-(((_gy - 0.50) / 0.20) ** 2)))     # _horizon_band's own gaussian
-                _beta = 1.0 - (1.0 - 0.45 * _band_w) ** _rel                # in-band ≈0.45/design tick
-                _held = float(getattr(self, "_motor_gaze_held", _gx))
-                _held += (_gx - _held) * _beta
-                self._motor_gaze_held = _held
-                _near = float(getattr(_vs, "_last_nearness", 0.0) or 0.0)
-                _loom = float(getattr(_vs, "_last_looming", 0.0) or 0.0)
-                _fld = getattr(_vs, "_last_field", None)      # the held affordance field
-                _prs = float(getattr(_fld, "pressure", 0.0) or 0.0) if _fld is not None else 0.0
-                _speed = float(getattr(_vs, "_last_speed", 1.0) or 1.0)     # forward zoom = own speed («как быстро еду»)
-                _prev_gx = getattr(self, "_prev_motor_gaze", _held)
-                _gtrend = (_held - _prev_gx) / _rel                         # HELD gaze drifting = a bend NEARING
-                self._prev_motor_gaze = _held                               # (per design tick — drift RATE; glances
-                _gx = _held                                                 # don't spike it). Probe keys on the held
-                #                                                             gaze too — recall = trajectory-state.
-                # FORWARD probe — «мыслишь наперёд»: where I look ⊕ how my gaze is DRIFTING (a bend nearing) ⊕ my
-                # SPEED ⊕ looming ⊕ nearness. query_similar then recalls «how did I fare ENTERING a bend like this
-                # AT this speed» → the pull leans throttle/steer toward what SURVIVED (slow entries), so the
-                # substrate lifts off BEFORE the corner from lived outcome — a fast reactive loop, not a rule.
-                # HONEST probe space: these are FEATURES, not phases — circular_similarity wraps every
-                # dimension mod 2π, so the old gaze·2π made far-left ≈ far-right (similarity 0.97) and the
-                # ad-hoc scalings left loom/near near-constant dilution (audit 2026-07-02). Map each feature
-                # into the HALF circle [0, π]: extremes are maximally distant, nothing wraps, all five dims
-                # carry equal weight. action="drive" — the log also holds verbal acts whose FELT signature
-                # has the same 5-d shape; without the kind filter they matched by shape and a bad dialog
-                # outcome steered the wheel.
-                def _ph(v, lo, hi):
-                    return float(_np.clip((v - lo) / (hi - lo), 0.0, 1.0)) * _np.pi
-                probe = _np.array([_ph(_gx, 0.0, 1.0), _ph(_gtrend, -0.25, 0.25),
-                                   _ph(_speed, 0.96, 1.04),      # forward zoom — the _global_scale search range
-                                   _ph(_loom, -4.0, 4.0), _ph(_near, 0.0, 4.0),
-                                   # field PRESSURE as a STATE the policy can see: the field reflex
-                                   # below is the innate prior, but only with the constrained state IN
-                                   # the recall key can lived outcomes refine it (brake earlier, need
-                                   # the override less) — the gaze-in-probe pattern. Free driving
-                                   # holds the dim at 0 (no dilution); the scale matches the old
-                                   # path-block dim, so lived 6-d entries stay comparable.
-                                   _ph(_prs, 0.0, 1.0)], dtype=float)
-                _nb = []                                     # (sim, steer, throttle, rpe) — the lived neighborhood
-                for _i, sim, e in self.action_log.query_similar(probe, k=8, metric="circular",
-                                                                adaptive=False, action="drive"):
-                    if e.outcome_rpe is None or len(e.command) < 2:
-                        continue
-                    _nb.append((float(sim), float(e.command[0]), float(e.command[1]), float(e.outcome_rpe)))
-                # EXPECTED OUTCOME of acting from here — the sim-weighted mean of what these very
-                # felt-configs led to. This is the substrate's PREDICTION, and it stands BEFORE the act.
-                # Without it a «motor prediction error» is just |outcome| (which is exactly what it used
-                # to emit — a post-hoc fiction with no predicted term in the formula).
-                self._motor_expected_rpe = (
-                    float(sum(n[0] * n[3] for n in _nb) / sum(n[0] for n in _nb)) if _nb else None)
-                # WHAT THE NEIGHBORHOOD SAYS TO DO — the similarity-weighted mean of the commands
-                # LIVED here, which lies inside the tried range by construction.
-                # ⊗ It used to be Σ(sim·rpe·cmd) / Σ|sim·rpe| — a sum that carries the OUTCOME'S SIGN
-                # into the COMMAND, so an act that ended badly pulled toward MINUS what was done.
-                # That is not «bad pushes off», it is a MIRROR, and the probe caught it (07-28, 1400
-                # pinned frames): every lived command was positive — crashers +0.75 and survivors
-                # +0.52 alike — while the target sat at −0.74, outside the range of anything ever
-                # tried. An act the substrate had never performed. And because the log keeps what
-                # SURPRISED, the negative share climbs with the lap (33% → 94% on the ring), so the
-                # target sank with EXPERIENCE: habit+policy averaged −0.314 and the car was moved by
-                # the ratchet alone in 88-89% of frames, in BOTH worlds. That was the «городской
-                # клинч» — neither the city nor the field, but the sign of this sum. (It also
-                # explains why the floor could not be lifted: it was propping up this.)
-                # The outcome now enters as a DIRECTION instead — the weighted regression below,
-                # which was already computed and only ever added as a small correction. Bad
-                # experience still pushes back, through the slope («the harder I pressed, the worse
-                # it ended» → step down), not by reflecting the command through zero.
-                self._pull_step_t = 0.0
-                if _nb:
-                    _ws = _np.array([n[0] for n in _nb])
-                    _cc = _np.array([n[2] for n in _nb])     # the PEDAL only — the wheel is the field's
-                    _cm = float((_ws * _cc).sum() / _ws.sum())
-                    self._pull_base_t = _cm
-                    # COUNTERFACTUAL GRADIENT — the mean only INTERPOLATES the tried (probe: «policy
-                    # вспоминает только пробованное»); the same neighborhood also carries the TREND of
-                    # outcome over command — «чем медленнее входил, тем лучше выходило» — so step the
-                    # pull PAST the tried range along that trend (weighted least-squares slope, step
-                    # bounded ±0.25). Generalisation from lived data, not a fabricated rollout.
-                    if len(_nb) >= 4:
-                        _rr = _np.array([n[3] for n in _nb])
-                        _rm = float((_ws * _rr).sum() / _ws.sum())
-                        _var = float((_ws * (_cc - _cm) ** 2).sum())
-                        if _var > 1e-4:                      # a flat neighborhood has no trend to follow
-                            _slope = float((_ws * (_cc - _cm) * (_rr - _rm)).sum()) / _var
-                            self._pull_step_t = float(_np.clip(0.35 * _slope, -0.25, 0.25))
-            except Exception:
-                pass
-            # ⚠ AN HONEST CONSTANT, not a new one. This read `min(0.6, wsum)` — «how much lived
-            # experience backs the pull» — but wsum = Σ|sim·rpe| overran the 0.6 ceiling in 85% of
-            # queries (median 5.28; 1.09 → 7.18 between the first and last hundred), so the weight
-            # measured 0.600 at the median, at the 90th AND at the max: a formula standing over a
-            # constant. Worse, it grew with MISFORTUNE — |rpe| is largest exactly where it went
-            # badly — so «confidence» read 0.49 → 0.60 as the crash share went 33% → 94%. Written
-            # as the constant it always was. ⊘ The real quantity, «насколько я это знаю», is its own
-            # arc (roadmap) and cannot be hung on similarity either: the recalled neighborhood sits
-            # at cos 0.993 median, 0.970 at the 10th percentile — degenerate.
-            conf = 0.6                                      # weight of the learned pull on the pedal
+            # ⊗⊗⊗ THE PEDAL NO LONGER PREDICTS ITS OWN OUTCOME (Igor 07-28: «всё, что мы сейчас
+            # разбираем, делалось сильно ранее и наверчено — надо подчистую удалять эту кучу
+            # предсказаний; наш проект на волновой физике и биологии»).
+            # What stood here: a 6-d perception key (held gaze ⊕ its drift ⊕ speed ⊕ looming ⊕
+            # nearness ⊕ field pressure) → `query_similar(k=8)` over lived acts → a similarity-
+            # weighted target command, a least-squares slope of outcome over command, an expected
+            # rpe, and `conf` weighting all of it into the throttle. Every piece was measured this
+            # session and none survived: the target was a MIRROR of what was driven (it aimed at
+            # −0.74 while every lived command was positive), `conf` was a formula standing over a
+            # constant that grew with MISFORTUNE, the expected rpe does not predict (corr +0.05),
+            # and ablating the whole tract cost nothing but pace. A k-NN regressor bolted onto a
+            # wave substrate — no organ works this way.
+            # WHAT DRIVES INSTEAD, and each is one of the four legs that hold:
+            #   · the FIELD steers and caps the pedal — affordance, right now, no memory involved;
+            #   · VIGOR sets how hard it is worth trying — the share of acts that paid off here;
+            #   · the BODY's forward model says when the world stopped answering the command;
+            #   · and what lies ahead comes from VISION — place⊗object, stretches — not from a
+            #     nearest-neighbour vote over one's own past commands.
+            # The act is still LIVED: it is logged transiently so the next tick's outcome reaches
+            # felt-agency, vigor and the place's risk. It is simply no longer RECALLED.
             amp = 0.45 * max(0.3, energy)                   # foray wide enough to actually TRY the wheel (±0.6
             #                     corners), OU std ≈ amp·1.9; depleted → smaller forays (caution), not a газ formula
             # reflex-led steering, smoothed — a driver doesn't SAW the wheel (Igor: «маятником влево-вправо»);
             # the foray is a SMALL dither for exploration, not a swing. Speed/gas keep the wide foray.
-            # The filter used to be HEAVIER (0.55): it was doing double duty — noise smoothing AND masking
-            # the sensorimotor lag. The committed-path advance (escape_dir from_time_s below) carries the
-            # lag honestly now, so the filter sheds that duty: probe 2026-07-09, advance+lighter filter =
-            # offroad/contacts −20% at EQUAL saw (lighter alone: saw +9% — the advance pays for it).
             # time-honest smoothing: the inertia coefficients are per-180ms-tick → exponentiate by the real
             # interval (a slow frame relaxes further), and the OU dither diffuses with √interval.
+            # ⚠ The wheel's dither used to be annealed by `conf` (`0.06·(1−conf)`) and never annealed,
+            # because conf never moved. It is written flat at the value that was actually in force;
+            # annealing returns if a real «how much do I know this» ever exists.
             _a, _b = 0.40 ** _rel, 0.85 ** _rel
-            self._motor_steer = getattr(self, "_motor_steer", 0.0) * _a + _np.random.normal(0.0, 0.06 * (1.0 - conf) * _np.sqrt(_rel))
+            self._motor_steer = getattr(self, "_motor_steer", 0.0) * _a + _np.random.normal(0.0, 0.024 * _np.sqrt(_rel))
             self._motor_throttle = getattr(self, "_motor_throttle", 0.3) * _b + _np.random.normal(0.0, amp * _np.sqrt(_rel))
-            # THE LEARNED POLICY MOVES THE PEDAL, NOT THE WHEEL (Igor 07-27: «выученное не может вести
-            # в моменте — оно лишь подсказывает направление, в моменте это всё равно affordance»).
-            # Easing off BEFORE the corner from a lived outcome is anticipation and it EARNS its place:
-            # ablation, 8 paired seeds — dropping the policy from the wheel while keeping it on the
-            # pedal gives 5.0 off-road events against 22.6; dropping it from BOTH gives 10.0. So the
-            # pedal half is worth twice the wheel half's removal, and the wheel half was worth nothing
-            # once the gaze stopped poisoning it.
-            if self._pull_base_t is not None:
-                _tgt_t = self._pull_base_t + float(getattr(self, "_pull_step_t", 0.0))   # do PLUS the earned
-                self._motor_throttle = self._motor_throttle * (1.0 - conf) + _tgt_t * conf   # outcome-trend step
             steer = self._motor_steer = float(_np.clip(self._motor_steer, -1.0, 1.0))
             # FULL brake range [−1, 1] — the old −0.3 floor meant the sim's target speed never dropped
             # below 0.415 (a human's ArrowDown reaches 0.1), so the substrate PHYSICALLY could not slow
@@ -3342,24 +3192,16 @@ class SensorsMixin:
             except Exception:
                 pass
             trace["motor"] = {"steer": round(steer, 3), "throttle": round(throttle, 3)}
-            try:                             # log the act WITH its full command → future policy recall; next
-                #                            tick's outcome (goal met / crash) backfills it.
-                # SELECTIVE ENCODING — the substrate STORES what surprised it, not every 60ms tick on a
-                # clock. `_nb` (queried above, on the log as it stood BEFORE this act) is the lived
-                # neighborhood sorted by similarity; `_nb[0][0]` = the nearest stored experience. When
-                # that neighbour is all-but-identical (≥ the JND), this state is already densely in the
-                # log — one more copy teaches the policy nothing and only balloons the O(n) recall query.
-                # The 6-d probe already carries the danger dims (looming/nearness/pressure), so an
-                # off-nominal state is a DISTINCT signature = novel = always stored; only steady cruise
-                # is dropped. Biology's own gate: the hippocampus lays a trace on novelty, not on a clock.
-                # The entry is still BUILT (store=False) so the one-tick outcome backfill + felt-agency —
-                # proprioception of the act — run unchanged; it just doesn't enter the recalled log.
-                _novel = (not _nb) or _nb[0][0] < _MOTOR_WRITE_JND
+            try:                             # the act is LIVED, not recalled: next tick's outcome (goal met
+                #                              / crash) backfills this entry, and through it reaches
+                #                              felt-agency, vigor and the place's risk.
+                # ⊗ It is no longer STORED. Nothing reads driving out of the log any more — the two
+                # remaining readers (`_check_prospective_outcome_rpe`, `_ahead_outcome_bias`) both
+                # exclude "drive" explicitly, and the policy that did read it is gone. With it goes
+                # the selective-encoding JND over the nearest neighbour, and the 6-d signature: both
+                # existed only to keep that recall affordable and discriminating.
                 self._pending_motor_entry = self._record_action(
-                    "drive", command=[steer, throttle], signature=probe, store=_novel)
-                # hold the expectation ALONGSIDE the act, so next tick's outcome can be judged against
-                # what was actually predicted — the ERN analog (expected vs lived), not |outcome|
-                self._pending_motor_predicted = getattr(self, "_motor_expected_rpe", None)
+                    "drive", command=[steer, throttle], store=False)
             except Exception:
                 pass
             try:
@@ -3468,6 +3310,13 @@ class SensorsMixin:
                         f"повернул — ждал сдвиг {_pred:+.2f}, мир сдвинулся {float(pub[1]):+.2f}",
                         verdict="jolt")
                     self._appraise_and_apply(min(1.0, _rel))
+                    # …AND THIS IS WHAT MAKES A THING WORTH A WORD. What I was holding in view when
+                    # my own act stopped moving the world is the thing that matters — not what stood
+                    # nearest (a bollard in a car park is close and answers nothing). The signal used
+                    # to be taken from a REWARD predictor, which had it backwards; the break belongs
+                    # here, where the command met the world and lost. `_rel` is dimensionless — the
+                    # fraction of my order the world refused — so it carries no scale of mine.
+                    self._ground_consequence(float(_rel))
         except Exception:
             pass
         # identification only while the body ANSWERS the wheel — and answers in ONE regime:
