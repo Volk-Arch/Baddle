@@ -1569,11 +1569,13 @@ class VideoStream:
                     self._sem_teacher_w = round(1.0 - mat, 2)
                     if learned is not None and mat >= 0.5 and self._use_learned_sem:
                         sem_for_field = learned
-                        if semantic is not None:              # teacher still guards the rare hazards
-                            gt = np.asarray(semantic)
-                            if gt.shape == sem_for_field.shape:
-                                sem_for_field = sem_for_field.copy()
-                                sem_for_field[(gt == 2) | (gt == 3)] = gt[(gt == 2) | (gt == 3)]
+                        # ⊗ The teacher used to keep painting the rare hazards (red/ped) into the
+                        # mature layer FOREVER — «until they're learned», except they cannot be:
+                        # a patch label is the MODE of its 8×8 cell and a red light is ~1% of the
+                        # frame, so it is never the majority anywhere and no prototype is created
+                        # (probe 07-28: 2 of 4 categories learned, red recalled on 0% of its pixels).
+                        # A hazard the world DECLARES is not a hazard the substrate recognises, so
+                        # the guard is gone with the field's hazard layer (Igor 07-28).
                 except Exception:
                     sem_for_field = semantic
                 # VOXEL ON THE CAR — the held VOLUME: the third dimension the BEV projection

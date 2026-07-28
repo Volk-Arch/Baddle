@@ -29,9 +29,13 @@ the scene's own row-median, mass gate = the excess field's own mean+2σ, lateral
 road's own pixel half-width (per-row for ground, at the mass's OWN nearness for standing things —
 row-scaled, a near trunk smears past the grid edge and vanishes).
 
-Composable impedance layers: geometry (occupied cells) + dynamics (movers raced in time) +
-the sandbox TEACHER semantics (road pricing, красный = стена, пешеход = personal-space bubble
-that rides the race) — learned-vision will earn the same layer on real input and the teacher dies.
+Composable impedance layers: geometry (occupied cells) + dynamics (movers raced in time) + the
+ROAD layer, which the eye earns from the retina (the sandbox teacher for it really does die —
+maturity 0.635, the field reads the learned layer on 98% of frames).
+⊗ The teacher's HAZARD layer (красный = стена во всю ширину, пешеход = personal-space bubble) was
+removed 07-28: it was fed ground truth forever, and the learned layer could not have replaced it —
+a patch takes the MODE of its 8×8 cell and a red light is ~1% of the frame, so its prototype is
+never even created. A declared stop is not a recognised one.
 
 Solver: fast-sweeping eikonal (Godunov upwind, exact in-row prefix-min lateral propagation) —
 pure numpy. ~2-3ms per solve at 32×64; the whole build with the race ≈ 12ms (the image-space
@@ -198,9 +202,8 @@ class AffordanceField:
         self.lane_reads = []       # [(off_hw, tau_s|None, move_cost_s)] — «если перестроюсь» readings
         self.lane_gain = 0.0       # how much the best alternative beats staying put (÷ tau_free)
         self.pressure = 0.0        # how much the medium resists vs its own free pace (0 = масло)
-        self.block = "none"        # WHY forward is closed: "geometry" (a wall → reverse) · "semantic"
-        #                            (red/ped → wait) · "none" (open) — the reverse manoeuvre's gate
-        self._sem_occ = None       # cells occupied by the teacher (red/ped) vs geometric mass
+        self.block = "none"        # WHY forward is closed: "geometry" (a wall → reverse) · "none"
+        #                            (open) — the reverse manoeuvre's gate
         self.squeeze = 0.0         # peripersonal margin: near mass BESIDE the car (0 = просторно)
         self.shy = 0.0             # the direction AWAY from the heavier side ∈ [-1..1] (+ = right)
         self.movers = []           # BEV [(z_u, x_hw, rad_hw, vz_u_s, vx_hw_s)] — viewer draws futures
@@ -338,9 +341,19 @@ class AffordanceField:
         if wallpx.any():
             state[izg[np.where(wallpx)[0]], ix[wallpx]] = 2
         road = np.zeros((NZ, NX), bool)
-        ped_bev = np.zeros((NZ, NX), bool)
-        sem_occ = np.zeros((NZ, NX), bool)   # cells occupied BY THE TEACHER (red/ped), not by geometry —
-        #                                      so a closed forward can say WHY: a wall (mass) vs a red (wait)
+        # ⊗ THE TEACHER'S HAZARDS ARE GONE FROM THE FIELD (Igor 07-28: «семантический блок — это
+        # скорее хардкод на этапе разработки, а не настоящий механизм узнавания светофора»).
+        # A red used to paint `state = 2` ACROSS THE WHOLE ROW («стоп не объезжают по газону») and a
+        # pedestrian got a personal-space bubble, both keyed on the sim's ground-truth channel — and
+        # both were fed the GT FOREVER, bypassing the learned layer no matter how mature it got.
+        # ⊙⊙⊙ What the probe found is worse than «not learned yet»: the learned layer CANNOT learn
+        # them. A patch's label is the MODE of its 8×8 cell, and a red light covers ~1.1% of the
+        # frame — it is never the majority anywhere, so no prototype is ever created (2 categories
+        # learned out of 4, red recalled on 0% of its pixels, at maturity 0.635 with the gate open
+        # on 98% of frames). The stop was not the substrate's own machinery; it was the world
+        # telling the field where to stop. Now the only red that can reach behaviour is the one that
+        # is LIVED — a hit stamps the place with harm and memory prices the fog there.
+        # Road (class 1) stays: that one the eye DOES earn, and the teacher for it really dies.
         if semantic is not None:
             sm = np.asarray(semantic)[y0:, :]
             if sm.shape == (fh, fw):
@@ -350,18 +363,6 @@ class AffordanceField:
                 np.add.at(dr, (lo[pr_], cxp[pr_]), 1)
                 np.add.at(dr, (hi[pr_] + 1, cxp[pr_]), -1)
                 road = np.cumsum(dr, axis=0)[:NZ, :] > 0
-                red = (sm == 2)                              # красный = стена, ВО ВСЮ ширину ряда:
-                if red.any():                                # the world's claim spans the road AND
-                    rr = izg[np.where(red.any(axis=1))[0]]    # beyond the camera's cone —
-                    state[rr, :] = 2                          # стоп не объезжают по газону (an edge-
-                    sem_occ[rr, :] = True                     # clipped projection used to grant this
-                #                                              by accident; the drift fix ended it) —
-                #                                              a TEACHER block, not geometry (wait, don't reverse)
-                pd_ = (sm == 3) & inx
-                if pd_.any():
-                    ped_bev[izm[pd_], ix[pd_]] = True
-                    state[izm[pd_], ix[pd_]] = 2
-                    sem_occ[izm[pd_], ix[pd_]] = True         # a person is a teacher-block too (wait/yield)
         # ── THE HELD PICTURE — «мозг строит картинку, которая ПЛАВНО ДОПОЛНЯЕТСЯ» (Igor
         # 2026-07-09): the grid is a PERSISTENT world picture, warped by my own motion each
         # build and UPDATED where the eye sees. What the frame observes overwrites; what it
@@ -376,7 +377,6 @@ class AffordanceField:
         # jitter 0.79→1.01. The flat valley's ±1 cell indifference is honest; don't re-probe.)
         obs = state.astype(np.uint8).copy()
         obs[road & (state == 1)] = 3                         # 0 unk · 1 verge · 2 occ · 3 road
-        obs[sem_occ] = 0                                     # teacher paint is a NOW-overlay
         v_ego = max(0.05, float(speed_frac)) * (float(law[2]) if len(law) > 2 else 1.0)
         if self._held is not None and self._held[0].shape == (NZH, NX):
             h_s, h_a = self._held
@@ -403,9 +403,6 @@ class AffordanceField:
         self._held = (h_s, h_a)
         state = np.where(fwd_s == 3, 1, fwd_s).astype(np.uint8)
         road = fwd_s == 3
-        if sem_occ.any():
-            state = state.copy()
-            state[sem_occ] = 2                               # the frame's OWN teacher wall, per-build
         self.state = state
         self.road = road
         self._pix = (np.where(mass, izm, izg[:, None] * np.ones((1, fw), int)).astype(int), ix, inx)
@@ -488,13 +485,11 @@ class AffordanceField:
         if self._halo is not None:
             rel_eff = rel_eff * (self._halo < 0.05)
         imp0 = imp0 + _RELIEF_GAIN * rel_eff
-        if ped_bev.any():
-            from scipy.ndimage import gaussian_filter as _gf
-            bub = _gf(ped_bev.astype(float), 4.0)
-            # peak-normalised: a person is a person — two grid cells of figure must not dilute
-            # the bubble the way the filter's area-normalisation would (the image-space mask had
-            # hundreds of pixels; a BEV ped is 1-4 cells)
-            imp0 = imp0 + 20.0 * ped_bev + 60.0 * (bub / (float(bub.max()) + 1e-9))
+        # ⊘ A pedestrian's personal-space bubble lived here and went with the teacher channel: it was
+        # keyed on `sm == 3`, so on a real camera it never existed at all. A person still enters the
+        # field as MASS through depth — just without the extra room a person deserves. It comes back
+        # when a person is RECOGNISED rather than declared (the bubble is then built on the
+        # recognition, and works outside the sandbox).
         # CENTRE double-solid = a VISCOUS ridge at the road's own midline — crossing into the oncoming
         # lane costs (finite, yieldable), so the wave holds its lane instead of wandering across. No
         # teacher channel: the divider IS the midpoint of each row's asphalt span (the car rides offset
@@ -608,9 +603,6 @@ class AffordanceField:
                     rad0 = max(rad_hw / _CX, 2.0)
                     amp0 = 12.0
                     iz0 = int(np.clip(zc, 0, NZ - 1)); ix0 = int(np.clip(xc, 0, NX - 1))
-                    if ped_bev[iz0, ix0]:
-                        rad0 += 3.0; amp0 = 40.0             # a WALKING person: the personal-space
-                    #                                          bubble RIDES the race into the future
                     # ANISOTROPIC uncertainty: a tracked mover's future smears ALONG its own
                     # velocity (the speed's magnitude is the noisy read), barely ACROSS it (the
                     # heading holds — a car keeps its lane, a walker his line). The old isotropic
@@ -674,22 +666,16 @@ class AffordanceField:
         self.tau_free = tau_ref(max(1e-2, vf * v_design))
         self.flow = float(np.clip(flow, 0.0, 1.0))
         self.pressure = float(np.clip(1.0 - self.flow, 0.0, 1.0))
-        # WHY forward is closed — geometry (a wall → back OUT) vs the teacher's stop (red/ped → WAIT).
-        # When even a crawl won't flow (v_open collapsed), read what blocks the lane straight ahead and
-        # ask which DOMINATES: geometric mass, or the teacher's paint (red stop-line / ped). A wall is
-        # mostly mass (a light's pole paints only a couple of geometric cells, far fewer than the stop-
-        # line's semantic ones). Comparing the areas is robust as the wall recedes on the way out (a
-        # strict «fills the whole lane» flickered to semantic mid-manoeuvre). No new solve.
-        self._sem_occ = sem_occ
+        # WHY forward is closed. There used to be two answers — geometry (a wall → back OUT) against
+        # the teacher's stop (red/ped → WAIT), decided by comparing painted areas. The teacher's half
+        # is gone with its channel, and `"semantic"` was read by NOBODY anyway (both consumers ask
+        # for `geometry`, to reverse). What closes the lane now is mass, and there is nothing else it
+        # could be: a wall is a wall.
         corridor = np.abs(xx_hw) < body_hw * 2.0            # the car's own lane width
         near = zz_u < 1.8
         occ_ahead = (self.state == 2) & near[:, None] & corridor[None, :]
-        geom_n = int((occ_ahead & ~sem_occ).sum())
-        sem_n = int((occ_ahead & sem_occ).sum())
-        if self.v_open < 0.12 * sf and (geom_n + sem_n) > 0:
-            self.block = "geometry" if geom_n > sem_n else "semantic"
-        else:
-            self.block = "none"
+        self.block = ("geometry" if (self.v_open < 0.12 * sf and bool(occ_ahead.any()))
+                      else "none")
         # how far ahead the corridor's nearest mass sits (world-u; None = clear) — the reverse
         # manoeuvre's own ruler: «отступай, пока дуге тела не хватит разгона», not a stopwatch
         _occ_corr = (self.state == 2) & corridor[None, :]
