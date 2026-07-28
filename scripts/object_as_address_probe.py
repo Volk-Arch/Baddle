@@ -183,6 +183,22 @@ def main():
     # Oliva: крупные и мелкие различаются в вентральном потоке даже топографически).
     # Мерю разброс размера ВНУТРИ одного oid: если он кратный — под адресом слиплись разные вещи,
     # и размер добавит различимости. Если разброс мал — дело не в нём.
+    # ⊙⊙⊙ МЕСТО КАК ЧАНК ОКНА ВЕЩЕЙ — «относительный адрес», рождённый чанкером, а не моими
+    # пересечениями множеств. Смотрю, СКОЛЬКО их выпало и УЗНАЮТСЯ ли они (durable-вес растёт при
+    # повторной встрече — то же «крепнет повторами», что у видов).
+    pbt = getattr(rt, "_place_by_things", None)
+    if pbt is not None:
+        dur = getattr(pbt, "_durable_chunks", None) or {}
+        wts = [float(v[1]) for v in dur.values()]
+        members = [len(v or ()) for v in (getattr(pbt, "_chunk_src", None) or {}).values() if v]
+        print(f"\n  ⊙⊙ МЕСТО = ЧАНК ОКНА ВЕЩЕЙ: чанков {len(dur)}"
+              + (f" · вещей внутри: медиана {np.median(members):.1f}" if members else "")
+              + (f" · вес: медиана {np.median(wts):.2f} · макс {max(wts):.2f}" if wts else ""))
+        if wts:
+            deep = sum(1 for w in wts if w > 1.0)
+            print(f"      УЗНАННЫХ ПОВТОРНО (вес > 1): {deep} из {len(wts)}"
+                  f"   → {'КРЕПНУТ ПОВТОРАМИ' if deep >= 2 else 'каждое место встречено ОДИН раз'}")
+
     sized = {o: np.array(v) for o, v in obj_size.items() if len(v) >= 4}
     if sized:
         ratios = np.array([float(np.percentile(v, 90) / max(np.percentile(v, 10), 1e-9))

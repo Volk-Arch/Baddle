@@ -662,6 +662,31 @@ class SensorsMixin:
         # while the thing in the road passes in three frames. Nearness answers the question dwell was
         # asked (`_within_reach`), so the counter has no reader left.
         now_held = {s["id"] for s in seen}
+        # ⊙⊙⊙ A PLACE IS THE COMPANY, AND IT IS A RELATIVE ADDRESS — «место по вещам это не координаты,
+        # а относительный адрес относительно других объектов; если строить chunk of chunks объектов,
+        # при езде chunk постепенно меняется — часть объектов уходит, часть становится новой» (Igor
+        # 07-28). So a place is not the set of things in THIS frame — measured, that is one or two
+        # things and it addresses nothing (recognition at chance three ways over) — but the COMPOSITION
+        # OF THE WINDOW as it slides.
+        # Nothing is built for it: `accrete_window` IS that window, and it already chunks the way the
+        # frame describes — held things decay, and when they outgrow the sharp budget the AGED coherent
+        # part is compressed into ONE chunk. «Часть уходит, часть новая» is its decay-and-refresh, and
+        # the chunk that falls out is the place. The same ladder text and views already climb, on the
+        # rung below the one that failed: things → PLACE → stretch.
+        # fray carries how much the company CHANGED: a street that keeps its furniture barely frays the
+        # portrait, turning into a new one sheds it fast — which is the boundary, found by the chunker
+        # rather than declared by me (five declared boundaries failed today).
+        try:
+            _pbt = getattr(self, "_place_by_things", None)
+            if _pbt is None:
+                _pbt = self._place_by_things = BeliefCore(n_units=_SCENE_UNITS, seed=_SCENE_SEED + 5)
+            _prev_held = getattr(self, "_object_held", None) or set()
+            _fresh = len(now_held - _prev_held) / float(len(now_held) or 1)
+            _items = [(o, protos[o]) for o in sorted(now_held) if o in protos]
+            if _items:
+                _pbt.accrete_window(_items, fray=1.0 + float(_fresh))
+        except Exception:
+            pass
         self._object_held = now_held
         self._object_last_seen = seen
         # «не ответил — пропустили»: the question is tied to the SHARED view; if the object left the field,
