@@ -3051,7 +3051,7 @@ class SensorsMixin:
             # command with no learning; here the reflex is a prior the substrate forays around and experience
             # corrects (the policy pull below can override it entirely once crashes have taught a better move).
             probe = None
-            pull_t, wsum = 0.0, 0.0
+            self._pull_base_t = None                     # what the lived neighborhood says to DO here
             _nb = []                                     # lived neighborhood; defined here so the
             #                                              selective-encoding gate is safe if perception throws
             try:
@@ -3118,8 +3118,6 @@ class SensorsMixin:
                                                                 adaptive=False, action="drive"):
                     if e.outcome_rpe is None or len(e.command) < 2:
                         continue
-                    w = float(sim) * float(e.outcome_rpe)   # good-outcome command pulls, bad pushes off
-                    pull_t += w * float(e.command[1]); wsum += abs(w)
                     _nb.append((float(sim), float(e.command[0]), float(e.command[1]), float(e.outcome_rpe)))
                 # EXPECTED OUTCOME of acting from here — the sim-weighted mean of what these very
                 # felt-configs led to. This is the substrate's PREDICTION, and it stands BEFORE the act.
@@ -3127,24 +3125,53 @@ class SensorsMixin:
                 # to emit — a post-hoc fiction with no predicted term in the formula).
                 self._motor_expected_rpe = (
                     float(sum(n[0] * n[3] for n in _nb) / sum(n[0] for n in _nb)) if _nb else None)
-                # COUNTERFACTUAL GRADIENT — the weighted mean only INTERPOLATES the tried (probe: «policy
-                # вспоминает только пробованное»); the same neighborhood also carries the TREND of outcome
-                # over command — «чем медленнее входил, тем лучше выходило» — so step the pull PAST the
-                # tried range along that trend (weighted least-squares slope per DOF, step bounded ±0.25).
-                # Generalisation from lived data, not a fabricated rollout: the direction is earned.
+                # WHAT THE NEIGHBORHOOD SAYS TO DO — the similarity-weighted mean of the commands
+                # LIVED here, which lies inside the tried range by construction.
+                # ⊗ It used to be Σ(sim·rpe·cmd) / Σ|sim·rpe| — a sum that carries the OUTCOME'S SIGN
+                # into the COMMAND, so an act that ended badly pulled toward MINUS what was done.
+                # That is not «bad pushes off», it is a MIRROR, and the probe caught it (07-28, 1400
+                # pinned frames): every lived command was positive — crashers +0.75 and survivors
+                # +0.52 alike — while the target sat at −0.74, outside the range of anything ever
+                # tried. An act the substrate had never performed. And because the log keeps what
+                # SURPRISED, the negative share climbs with the lap (33% → 94% on the ring), so the
+                # target sank with EXPERIENCE: habit+policy averaged −0.314 and the car was moved by
+                # the ratchet alone in 88-89% of frames, in BOTH worlds. That was the «городской
+                # клинч» — neither the city nor the field, but the sign of this sum. (It also
+                # explains why the floor could not be lifted: it was propping up this.)
+                # The outcome now enters as a DIRECTION instead — the weighted regression below,
+                # which was already computed and only ever added as a small correction. Bad
+                # experience still pushes back, through the slope («the harder I pressed, the worse
+                # it ended» → step down), not by reflecting the command through zero.
                 self._pull_step_t = 0.0
-                if len(_nb) >= 4:
-                    _ws = _np.array([n[0] for n in _nb]); _rr = _np.array([n[3] for n in _nb])
-                    _rm = float((_ws * _rr).sum() / _ws.sum())
+                if _nb:
+                    _ws = _np.array([n[0] for n in _nb])
                     _cc = _np.array([n[2] for n in _nb])     # the PEDAL only — the wheel is the field's
                     _cm = float((_ws * _cc).sum() / _ws.sum())
-                    _var = float((_ws * (_cc - _cm) ** 2).sum())
-                    if _var > 1e-4:                          # a flat neighborhood has no trend to follow
-                        _slope = float((_ws * (_cc - _cm) * (_rr - _rm)).sum()) / _var
-                        self._pull_step_t = float(_np.clip(0.35 * _slope, -0.25, 0.25))
+                    self._pull_base_t = _cm
+                    # COUNTERFACTUAL GRADIENT — the mean only INTERPOLATES the tried (probe: «policy
+                    # вспоминает только пробованное»); the same neighborhood also carries the TREND of
+                    # outcome over command — «чем медленнее входил, тем лучше выходило» — so step the
+                    # pull PAST the tried range along that trend (weighted least-squares slope, step
+                    # bounded ±0.25). Generalisation from lived data, not a fabricated rollout.
+                    if len(_nb) >= 4:
+                        _rr = _np.array([n[3] for n in _nb])
+                        _rm = float((_ws * _rr).sum() / _ws.sum())
+                        _var = float((_ws * (_cc - _cm) ** 2).sum())
+                        if _var > 1e-4:                      # a flat neighborhood has no trend to follow
+                            _slope = float((_ws * (_cc - _cm) * (_rr - _rm)).sum()) / _var
+                            self._pull_step_t = float(_np.clip(0.35 * _slope, -0.25, 0.25))
             except Exception:
                 pass
-            conf = min(0.6, wsum)                           # how much lived experience backs the pull
+            # ⚠ AN HONEST CONSTANT, not a new one. This read `min(0.6, wsum)` — «how much lived
+            # experience backs the pull» — but wsum = Σ|sim·rpe| overran the 0.6 ceiling in 85% of
+            # queries (median 5.28; 1.09 → 7.18 between the first and last hundred), so the weight
+            # measured 0.600 at the median, at the 90th AND at the max: a formula standing over a
+            # constant. Worse, it grew with MISFORTUNE — |rpe| is largest exactly where it went
+            # badly — so «confidence» read 0.49 → 0.60 as the crash share went 33% → 94%. Written
+            # as the constant it always was. ⊘ The real quantity, «насколько я это знаю», is its own
+            # arc (roadmap) and cannot be hung on similarity either: the recalled neighborhood sits
+            # at cos 0.993 median, 0.970 at the 10th percentile — degenerate.
+            conf = 0.6                                      # weight of the learned pull on the pedal
             amp = 0.45 * max(0.3, energy)                   # foray wide enough to actually TRY the wheel (±0.6
             #                     corners), OU std ≈ amp·1.9; depleted → smaller forays (caution), not a газ formula
             # reflex-led steering, smoothed — a driver doesn't SAW the wheel (Igor: «маятником влево-вправо»);
@@ -3165,8 +3192,8 @@ class SensorsMixin:
             # pedal gives 5.0 off-road events against 22.6; dropping it from BOTH gives 10.0. So the
             # pedal half is worth twice the wheel half's removal, and the wheel half was worth nothing
             # once the gaze stopped poisoning it.
-            if wsum > 1e-6:
-                _tgt_t = pull_t / wsum + float(getattr(self, "_pull_step_t", 0.0))   # mean PLUS the earned
+            if self._pull_base_t is not None:
+                _tgt_t = self._pull_base_t + float(getattr(self, "_pull_step_t", 0.0))   # do PLUS the earned
                 self._motor_throttle = self._motor_throttle * (1.0 - conf) + _tgt_t * conf   # outcome-trend step
             steer = self._motor_steer = float(_np.clip(self._motor_steer, -1.0, 1.0))
             # FULL brake range [−1, 1] — the old −0.3 floor meant the sim's target speed never dropped
