@@ -28,6 +28,9 @@ import numpy as np  # noqa: E402
 
 FRAMES = int(sys.argv[1]) if len(sys.argv) > 1 else 2400
 SEED = int(os.environ.get("MP_SEED", 0))
+from utils.determinism import pin  # noqa: E402
+
+pin()                                # точный харнесс: см. utils/determinism.py
 
 
 def main():
@@ -90,6 +93,23 @@ def main():
         print(f"\n  РАЗЛИЧАЕТ ли беду: предсказание перед АВАРИЕЙ {a:+.3f} против {b:+.3f} перед "
               f"обошлось · разница {a - b:+.3f} ± {2 * sd:.3f} "
               f"{'ЗНАЧИМО' if abs(a - b) > 2 * sd else 'В ШУМЕ — предсказание слепо к своему вопросу'}")
+
+    # ⊙⊙⊙ И ЧТО ЭТОТ PE ДВИГАЕТ. `_err = |предсказано − прожито|` при `_err > 0.05` зовёт
+    # `_ground_consequence` — гейт «на что я смотрел, когда мой акт перестал предсказывать мир».
+    # Он ДОЛЖЕН срабатывать на сломанном акте. Но если предсказание — почти константа, то ошибка
+    # велика там, где всё прошло ХОРОШО, и мала на аварии: гейт перевёрнут.
+    err = np.abs(pred - lived)
+    print(f"\n  ЧТО ДВИГАЕТ ЭТОТ PE — гейт заземления предмета (_err > 0.05):")
+    print(f"    ошибка на АВАРИИ      {err[crash].mean():.3f}   (гейт открыт "
+          f"{(err[crash] > 0.05).mean():.0%} раз)")
+    print(f"    ошибка когда ОБОШЛОСЬ {err[~crash].mean():.3f}   (гейт открыт "
+          f"{(err[~crash] > 0.05).mean():.0%} раз)")
+    d = err[~crash].mean() - err[crash].mean()
+    sd2 = np.sqrt(err[crash].var(ddof=1) / max(1, crash.sum())
+                  + err[~crash].var(ddof=1) / max(1, (~crash).sum()))
+    verdict = ("ПЕРЕВЁРНУТ — тише на беде, громче на спокойном" if d > 2 * sd2
+               else "в нужную сторону" if d < -2 * sd2 else "не различает")
+    print(f"    разница {d:+.3f} ± {2 * sd2:.3f} → {verdict}")
     return 0
 
 
