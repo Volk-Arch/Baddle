@@ -32,6 +32,11 @@ import numpy as np  # noqa: E402
 FRAMES = int(sys.argv[1]) if len(sys.argv) > 1 else 2600
 SEED = int(os.environ.get("RL_SEED", 1))
 NEAR = float(os.environ.get("RL_NEAR", 2.5))
+# ⚠ Точный харнесс. Без него ЭТА проба дважды дала 0.252 и 0.040 газа у красного на одном сиде —
+# и я успел объявить по ней регресс, которого не было. См. utils/determinism.py.
+from utils.determinism import pin  # noqa: E402
+
+pin()
 
 
 def main():

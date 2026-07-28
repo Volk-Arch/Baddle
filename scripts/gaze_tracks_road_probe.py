@@ -29,6 +29,9 @@ import numpy as np  # noqa: E402
 FRAMES = int(os.environ.get("GTR_FRAMES", 700))
 SEEDS = [int(s) for s in os.environ.get("GTR_SEEDS", "0,1,2").split(",")]
 LEAD = 10                                    # кадров (~0.6 с) — на сколько глаз обгоняет дорогу
+from utils.determinism import pin  # noqa: E402
+
+pin()                                # точный харнесс: см. utils/determinism.py
 
 
 def run_one(seed: int):

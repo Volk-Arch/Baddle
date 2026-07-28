@@ -32,6 +32,10 @@ if _ROOT not in sys.path:
 
 import numpy as np  # noqa: E402
 
+from utils.determinism import pin  # noqa: E402
+
+pin()                                # точный харнесс: см. utils/determinism.py
+
 SNAPSHOT = os.path.join(_ROOT, "data", "v2", "warm_school.json")
 LAPS = int(os.environ.get("SCHOOL_LAPS", 10))
 # круг ≈ 20 сим-с, а lockstep идёт ~0.35× реального времени — потолок держит ступень от зависания,
