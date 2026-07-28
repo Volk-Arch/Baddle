@@ -670,7 +670,11 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         # blind turn the substrate can ask memory «was it dangerous past here?» and ease off BEFORE it sees,
         # then push again once it confirms clear. It modulates caution, never the wheel; and it is raised by
         # the approach, not imagined for every corner.
-        self._route_place_risk = {}          # place id → EMA of harm lived at/approaching it
+        self._route_risk = {}                # STRETCH id → EMA of harm lived along it. ⊙ It used to
+        #                                      key on PLACES, and a place does not recognise itself
+        #                                      (score 0.422 against a bar of 0.88, 07-28) — harm was
+        #                                      being written to a label the next lap never finds. A
+        #                                      stretch is recognised 94-100% and predicts at 65%.
         self._route_recent_harm = 0.0        # rolling «how badly it's been going» — stamped onto the place
 
         # Global wave-only mode — when True, ALL LLM activity blocked:

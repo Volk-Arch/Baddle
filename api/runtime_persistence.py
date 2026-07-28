@@ -110,7 +110,7 @@ class PersistenceMixin:
                            "m2": [float(x) for x in self._route_cue_m2]}
                           if getattr(self, "_route_cue_mean", None) is not None else None),
             "route_meta": dict(getattr(self, "_route_place_meta", {}) or {}),   # deictic marks — refer to a place wordlessly
-            "route_risk": dict(getattr(self, "_route_place_risk", {}) or {}),   # the world beyond the turn — risk lived at each place
+            "route_risk": dict(getattr(self, "_route_risk", {}) or {}),   # the world beyond the turn — harm lived along each STRETCH
             # THE DRIVEN MAP — the place/scene organ («где я», «что за поворотом», «я был там когда X»).
             # Built itself every frame and was thrown away on every restart; now it outlives the boundary
             # like the ear's words and the route's landmarks (Igor 07-23). None until a place is seen.
@@ -308,7 +308,7 @@ class PersistenceMixin:
             self._route_place_meta = dict(rm)
         rk = data.get("route_risk")              # …and the risk lived at each place (the world beyond the turn)
         if rk:
-            self._route_place_risk = {k: float(v) for k, v in rk.items()}
+            self._route_risk = {k: float(v) for k, v in rk.items()}
         try:
             self._scene_map_from_dict(data.get("scene_map"))   # the driven map — «где я» survives the reload
         except Exception:

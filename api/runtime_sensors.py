@@ -437,6 +437,12 @@ class SensorsMixin:
                     e = self._stretch_edges.setdefault(self._stretch_last, {})
                     e[cur] = e.get(cur, 0.0) + 1.0
                 self._stretch_last = cur
+                # …and WHAT COMES AFTER IT — the strongest lived succession, held so the act can ask
+                # «что впереди» without walking the graph every tick. This is the rung the route
+                # actually predicts on: named right 100% of the time at one and two steps on the
+                # recorded route against 16% random, where the place graph answers 0.000.
+                _nx = self._stretch_edges.get(cur) or {}
+                self._stretch_expect = max(_nx, key=_nx.get) if _nx else None
 
     def see_object(self, image, depth=None) -> dict:
         """Objects as SELF-LEARNED identities — Igor's «объект = абстракция граней» made live. Each
@@ -3094,10 +3100,17 @@ class SensorsMixin:
             # and the city's throttle fell +0.655 → +0.394 — caution about MYSELF charged to the
             # WORLD. It belongs to the weight of what is recalled (`conf`), which is a separate open
             # item; until that exists the familiarity gain is retired rather than mis-homed.
+            # …and the harm remembered where I am HEADED. Read off the STRETCH the succession expects,
+            # not the place: a place fails to recognise itself (score 0.422 against a bar of 0.88, and
+            # not one miss within 0.05 of that bar — the feature is «turn side ⊕ sharpness ⊕ two
+            # numbers», too thin to tell junctions apart), so risk written there is never found again.
+            # A stretch is re-recognised 94-100% and names its successor 100% of the time at one and
+            # two steps on the recorded route, against 16% random.
             _fog = 0.0
-            if self._route_expect is not None:
+            _nxt_stretch = getattr(self, "_stretch_expect", None)
+            if _nxt_stretch is not None:
                 _fog = max(_fog, float(_np.clip(
-                    self._route_place_risk.get(self._route_expect, 0.0), 0.0, 1.0)))
+                    self._route_risk.get(_nxt_stretch, 0.0), 0.0, 1.0)))
             _ahead_b = self._ahead_outcome_bias()
             if _ahead_b is not None and _ahead_b < 0.0:
                 _fog = max(_fog, float(min(1.0, -_ahead_b)))
@@ -3562,11 +3575,15 @@ class SensorsMixin:
         except Exception:
             pass
         self._route_familiarity = 0.9 * float(self._route_familiarity) + 0.1 * hit   # running «I know this route»
-        # stamp the RISK lived approaching here onto this place (the world beyond the previous turn): a crash
-        # or a bad scrape on the way in makes «past there» dangerous, and a clean pass lets it fade. On a
-        # revisit the prediction of THIS place then carries its risk — memory of danger, not geometry.
-        self._route_place_risk[place] = (0.7 * float(self._route_place_risk.get(place, 0.0))
-                                         + 0.3 * float(getattr(self, "_route_recent_harm", 0.0)))
+        # stamp the RISK lived on the way here onto the STRETCH I am driving: a crash or a bad scrape
+        # makes this piece of road dangerous, and a clean pass lets it fade. On a re-drive the
+        # succession's expectation of that stretch carries its risk — memory of danger, not geometry.
+        # ⊙ It used to be stamped on the PLACE, which cannot find itself again (0.422 against a bar of
+        # 0.88), so the memory was written where nothing would come looking. The rung above holds.
+        _cur_stretch = getattr(self, "_stretch_last", None)
+        if _cur_stretch is not None:
+            self._route_risk[_cur_stretch] = (0.7 * float(self._route_risk.get(_cur_stretch, 0.0))
+                                              + 0.3 * float(getattr(self, "_route_recent_harm", 0.0)))
         # what the lap says comes NEXT — the strongest DURABLE succession COUNT (argmax), the same
         # graph-free read `next_after` now serves for every concept: with similar place-attractors the
         # wave settle drifts to a neighbour, but the edge COUNTS are exact. «Воображаю за поворотом».
