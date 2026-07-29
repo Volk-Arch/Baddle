@@ -680,16 +680,46 @@ class ObjectTracker:
         self._last_seen: "dict[int, int]" = {}
         self._tick = 0                 # monotonic observe counter (len(_frames) is capped → useless for recency)
 
+    def _stands_out(self, feature):
+        """⊙⊙⊙ WHAT STANDS OUT OF THE HABITUAL — the fourth floor to need this and the same law each
+        time: the object address separates a thing from a stranger 0.277 raw and 1.022 as a residual,
+        the view layout 0.165 and 0.896, a place only became readable as a residual. The tracker was
+        the last one still comparing RAW features, and its symptom is the extreme case — on a driven
+        street it collapsed to ONE identity over 300 frames, because at a fixed bar of 0.6 everything
+        resonates with everything (two DIFFERENT city streets already sit at ~0.53).
+        ⚠ Its own running mean, at its own rate: there is NO universal average view — measured, the
+        mean of letters and the mean of a city are ANTI-correlated (−0.237), so each organ subtracts
+        what IT habitually sees. First look has nothing to stand out against and passes through."""
+        v = np.asarray(feature, dtype=float)
+        m = getattr(self, "_habit", None)
+        if m is None or m.shape != v.shape:
+            self._habit = v.copy()
+            return v
+        self._habit = 0.98 * self._habit + 0.02 * v
+        return v - self._habit
+
     def _resonance(self, feature):
-        """Settle the feature onto the tracked-object attractors → (best_id, overlap)."""
+        """Settle the feature onto the tracked-object attractors → (best_id, overlap, bar).
+
+        ⊙ The bar is SUBSTRATE-RELATIVE, the same shape `see_object` uses for the same question: this
+        proto stands out from the OTHER tracked ones (mean+σ over the rest), not a constant. A fixed
+        0.6 was already wrong on raw features and would be doubly wrong on residuals, whose similarity
+        distribution is different — leaving it would have swapped «one identity forever» for «a new
+        identity every frame». Falls back to the declared bar while there are too few rivals to judge."""
         if not self._protos:
-            return None, 0.0
+            return None, 0.0, self.bar
         from core.belief_core import BeliefCore
         bc = BeliefCore(n_units=self._n, seed=self._seed)
         for oid, proto in self._protos.items():
-            bc.plant_belief(str(oid), proto)
-        key, ov = bc._nearest(bc._settle(bc._project(np.asarray(feature, dtype=float)), 80))
-        return (int(key) if key is not None else None), float(ov)
+            bc.plant_belief(str(oid), self._stands_out(proto))
+        settled = bc._settle(bc._project(self._stands_out(feature)), 80)
+        sims = {k: float(np.cos(settled - xi).mean()) for k, xi in bc._nodes.items()}
+        if not sims:
+            return None, 0.0, self.bar
+        key = max(sims, key=sims.get)
+        rest = [v for k, v in sims.items() if k != key]
+        bar = (float(np.mean(rest) + np.std(rest)) if len(rest) >= 3 else self.bar)
+        return int(key), float(sims[key]), bar
 
     def observe(self, feature, thumb=None, chroma=None, t: int = 0, allow_new: bool = True):
         """Identify the object in this view — SAME tracked object (ride its prototype) or NEW (plant).
@@ -710,8 +740,8 @@ class ObjectTracker:
             for k in stale:
                 self._protos.pop(k, None); self._thumbs.pop(k, None)
                 self._chroma.pop(k, None); self._last_seen.pop(k, None)
-        oid, ov = self._resonance(feature)
-        if oid is not None and ov >= self.bar:
+        oid, ov, _bar = self._resonance(feature)
+        if oid is not None and ov >= _bar:
             self._protos[oid] = (1.0 - self.lr) * self._protos[oid] + self.lr * feature   # RIDE
             self._last_seen[oid] = self._tick
             if thumb is not None:
