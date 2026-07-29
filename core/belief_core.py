@@ -979,6 +979,19 @@ class BeliefCore:
             composite = np.zeros(self.n, dtype=complex)
             for ph in phs:
                 composite += np.exp(1j * ph)                     # the abstraction = superposition of members
+            # ⊗⊗ PLANTING THE ABSTRACTION AS A RESIDUAL TOO — built both ways, measured, NOT kept.
+            # The symmetry argument is sound (the READ is a residual, `stands_out`, so the two sides of
+            # the comparison live in different representations) and the route's order margin over its
+            # shuffle does not care: 1.19× asking-only → 1.08× subtracting the running mean outright
+            # (the city collapsed to SIX places, returns 25% → 47%; the bare percentage rose to 82%,
+            # which is what a permutation does with six nodes — the control is printed for exactly this)
+            # → 1.22× projecting the shared DIRECTION out (scale-free, so it survives the magnitude
+            # mismatch between a window of seven weighted members and a composite of ~3 unit ones).
+            # 1.19 → 1.22 is nothing, and the composition paid for it: places minted on the last lap
+            # 6% → 19%, surviving a lap 95% → 90%. A change that does not move the claim and destabilises
+            # what works does not stay.
+            # ⊘ What this does NOT close: the read being a residual is a clear gain (37% → 43% against
+            # a 36% shuffle). It is the PLANT side that has no honest form yet.
             chunk_key = "chunk:" + "|".join(sorted(str(k) for k in mkeys))
             chunk_w = max(self._hold.get(k, 0.0) for k in mkeys)
             member_phases = [ph.copy() for ph in phs]            # keep the specifics for «разворот»
