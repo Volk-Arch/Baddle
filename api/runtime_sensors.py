@@ -805,9 +805,14 @@ class SensorsMixin:
                 if len(_hold_keys) >= 2:
                     try:
                         _sup, _amp = _pbt.superpose(_hold_keys)
-                        _hit, _sc = _pbt.track(_sup, amp=_amp, change=float(_fresh))
-                        if _hit is not None and _hit in _pbt._durable_chunks:
-                            _cur = _hit                       # the company answered on a known place
+                        # …and the answer is read out over PLACES. The settle still runs on the whole
+                        # field — the held things pull, they are the evidence — but «where am I» is a
+                        # question to the place population, not to the furniture. Without that the rung
+                        # was unreadable where its own members sit beside it: a known place came back
+                        # 108 times out of 985 (11%), and the other 89% named a held object and were
+                        # dropped, which is why the read looked ten times weaker than it is.
+                        _cur, _sc = _pbt.track(_sup, amp=_amp, change=float(_fresh),
+                                               among=_pbt._durable_chunks)
                     except Exception:
                         _cur = None
                 if _cur is not None and _cur != getattr(self, "_place_things_last", None):

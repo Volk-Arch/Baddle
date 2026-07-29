@@ -340,9 +340,19 @@ class BeliefCore:
         self._adapt = HALF_SATURATED + (1.0 - HALF_SATURATED) * (1.0 - f / (f.max() + 1e-12))
 
     # ── readout (this learns / answers) ─────────────────────────────────────
-    def _nearest(self, theta: np.ndarray) -> tuple[str | None, float]:
+    def _nearest(self, theta: np.ndarray, among=None) -> tuple[str | None, float]:
+        """`among` — read the field out over ONE POPULATION instead of every planted node. The settle is
+        untouched: every basin still pulls, because the members ARE the evidence. Only the readout is
+        asked of the rung being questioned — the same shape as `_predicted_next`, which settles on the
+        blended field and then reads W_asym cleanly.
+        ⊙⊙⊙ Without it a rung cannot be read at all where its own members are planted beside it: the
+        place a car is in is a chunk over the things held in the window, and the superposition of those
+        things sits nearer THEM than the chunk built over them. Measured — asked 985 times, a known
+        place came back 108 (11%), and the other 89% named a held object and were thrown away."""
         best, score = None, -1.0
         for k, xi in self._nodes.items():
+            if among is not None and k not in among:
+                continue
             o = float(np.cos(theta - xi).mean())
             if o > score:
                 best, score = k, o
@@ -358,7 +368,7 @@ class BeliefCore:
         return self._nearest(settled)
 
     def track(self, phases: np.ndarray, amp: "np.ndarray | None" = None,
-              change: float = 1.0, steps: int = 80) -> tuple[str | None, float]:
+              change: float = 1.0, steps: int = 80, among=None) -> tuple[str | None, float]:
         """WHERE THE FIELD IS NOW — recognition as a STANDING state nudged by CHANGE, not recomputed.
 
         `recognize` answers «what is this percept» from scratch: it seeds the settle with the percept
@@ -378,13 +388,14 @@ class BeliefCore:
         no «don't switch unless», and `change` is a quantity the caller already computes (how much of the
         held set is new — the same number that frays the window).
 
-        Returns the nearest node + overlap, like `recognize`. `reset` drops the standing field."""
+        Returns the nearest node + overlap, like `recognize`; `among` reads the answer out over one
+        population (see `_nearest`). `reset` drops the standing field."""
         p = np.asarray(phases, dtype=float) % TWO_PI
         if self._track_theta is None or self._track_theta.shape != p.shape:
             self._track_theta = p.copy()                  # first look — the field starts at the percept
         self._track_theta = self._settle(self._track_theta, steps, amp=amp,
                                          target=p, mu=max(0.0, float(change)))
-        return self._nearest(self._track_theta)
+        return self._nearest(self._track_theta, among=among)
 
     def _predicted_next(self, from_phases: np.ndarray, backward: bool = False) -> tuple[np.ndarray, str | None, float]:
         """Predict the NEXT node (forward=effect, backward=cause) as a CLEAN read of the DIRECTED topology
