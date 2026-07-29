@@ -327,11 +327,35 @@ def _depth_segments(depth, min_frac: float = 0.006):
     if d.size == 0:
         return []
     from process.affordance_field import ground_domain
-    from scipy.ndimage import label, binary_closing, binary_fill_holes
+    from scipy.ndimage import label, binary_closing, binary_fill_holes, sobel
     y0, lower, excess, gate, med = ground_domain(d)
-    mass = np.zeros(d.shape, bool)
-    mass[y0:] = excess > gate                                        # what stands out of the floor = figure
-    mass = binary_fill_holes(binary_closing(mass, iterations=1))     # crisp, closed silhouettes
+    # ⊙⊙⊙ WHOSE ORGAN IS THIS (Igor 07-29: «в первую очередь дать каждому органу правильную работу»).
+    # `excess > gate` — «what protrudes above the drivable floor» — is the DRIVING question, and it is
+    # blind to exactly what a place is recognised by: a façade owns its rows' median, so its excess is
+    # ~0 and it reads as ground (`ground_domain` says so itself: «sky and city facades stay excluded —
+    # neither grows»). For a wheel that is correct. For «what stands here» it deletes the scene.
+    # Measured on `carla_drive_route`: 1 mask per frame, 21-28% of frames with NONE, while the address
+    # built on those masks separates a thing from a stranger 0.990 / −0.032 — an excellent recogniser
+    # starved of anything to recognise, and a map whose order sits at 38% against a 41% shuffle.
+    # The right split gives each organ its own question: `ground_domain` answers WHAT IS FLOOR (its job,
+    # and it does it well), depth COHERENCE answers WHAT SURFACES ARE THERE, and a thing is a surface
+    # that is not the floor. A façade is then found because it IS a surface — no protrusion test to be
+    # blind with. Measured this way the empty frames vanish (0%) and 29% of the silhouettes sit above
+    # the horizon row, where buildings, roofs and signs live and where nothing had ever been found.
+    floor = np.zeros(d.shape, bool)
+    floor[y0:] = ~(excess > gate)                                    # the drivable surface itself
+    gmag = np.hypot(sobel(d, axis=1), sobel(d, axis=0))
+    gmed = float(np.median(gmag))
+    gmad = float(np.median(np.abs(gmag - gmed))) or 1e-9
+    # a boundary is a depth DISCONTINUITY, judged against the frame's own spread — no metres, and the
+    # scale of the map itself may change between sensors
+    edge = gmag > (gmed + 6.0 * 1.4826 * gmad)
+    mass = binary_fill_holes(binary_closing(~edge, iterations=1))    # crisp, closed silhouettes
+    mass &= ~floor
+    # …and NOT the sky. Where the sensor returned nothing the nearness sits at its own noise floor (the
+    # `ground_domain` docstring: «sky rows sit at ~0 for GT and for far disparity alike»), and a region
+    # with no depth reading is not a surface at all — it is the absence of one.
+    mass &= d > 0.02 * (float(d.max()) + 1e-9)
     lbl, n = label(mass)
     if n == 0:
         return []
