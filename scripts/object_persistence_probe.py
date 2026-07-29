@@ -54,8 +54,19 @@ def main():
     ground_log: list = []
     _orig_seg = _pv._segment_objects
 
+    # ⚠⚠ КОНТРОЛЬ, без которого «стало лучше» = «масок меньше». `SEG_FRAC=x` выключает полукруг и
+    # ставит РАВНОМЕРНЫЙ порог x: с x = продакшенового значения это ветка «до закона», а с x,
+    # подобранным на ТО ЖЕ среднее число масок (его печатает `gaze_grain_probe`), — единственный
+    # честный соперник закона. Если оба дают одно и то же, закон не про ЛОКАЛЬНОСТЬ, а про объём.
+    _uni = os.environ.get("SEG_FRAC")
+    print(f"режим: {'РАВНОМЕРНЫЙ порог ' + _uni if _uni else 'ПОЛУКРУГ (порог локален ко взгляду)'}\n")
+
     def _seg(img, depth=None, *a, **k):
-        ms = _orig_seg(img, depth, *a, **k)
+        if _uni is not None and depth is not None:
+            k = dict(k); k.pop("gaze", None)
+            ms = _pv._depth_segments(depth, min_frac=float(_uni))
+        else:
+            ms = _orig_seg(img, depth, *a, **k)
         seg_log.append(len(ms) if ms else 0)
         # ⑤ ЗДОРОВ ЛИ ДЕТЕКТОР ПОЛА. `_depth_segments` больше не режет по горизонту (07-29: фигура =
         # поверхность, которая НЕ пол, по всему кадру), поэтому прежний вопрос «что отрезано выше
@@ -80,10 +91,16 @@ def main():
     per_frame: list = []          # (масок, static, узнано, рождено, |окно|, перекрытие с прошлым)
     weather: list = []            # снимки бегущего среднего — дрейфует ли адресная база
     prev_held: set = set()
+    held_ids: list = []
     for i in range(n):
+        # ⚠⚠ ЧЕРЕЗ ПРОДАКШЕНОВСКИЙ ТРАКТ, а не в обход. Прежде проба звала `see_object` напрямую —
+        # тогда ГЛАЗ НЕ ДВИГАЕТСЯ ВОВСЕ, а порог обнаружения теперь ЛОКАЛЕН КО ВЗГЛЯДУ (полукруг).
+        # На прямом вызове взгляда нет, закон молчит, и проба судила бы орган с выключенной
+        # половиной. `feed_visual_field` ведёт фовею и сам зовёт `see_object`; его результат он
+        # наружу не отдаёт, поэтому читаем то, что орган публикует (`_object_last_seen`).
         fr, dp = rec.frame(i), rec.depth(i)
         before_seg = len(seg_log)
-        res = rt.see_object(fr, depth=dp)
+        res = (rt.feed_visual_field(fr, depth=dp) or {}).get("objects") or {}
         masks = seg_log[-1] if len(seg_log) > before_seg else 0
         seen = res.get("objects") or []
         known = sum(1 for s in seen if s.get("known"))
@@ -91,6 +108,7 @@ def main():
         u = len(prev_held | held)
         per_frame.append((masks, bool(res.get("static")), known, len(seen) - known,
                           len(held), (len(prev_held & held) / u) if u else float("nan")))
+        held_ids.append(held)
         prev_held = held
         fw = getattr(rt, "_object_facet_weather", None)
         if fw is not None and i % 25 == 0:
@@ -119,6 +137,17 @@ def main():
     print(f"   всего идентичностей заведено: {len(getattr(rt, '_object_protos', None) or {})}")
     print(f"   перекрытие окна с прошлым кадром: медиана {np.median(ov):.2f} ·"
           f" кадров без единого общего предмета {int((ov == 0).sum())} ({(ov == 0).mean():.0%})")
+    # ⚠⚠ МЕДИАНА ПЕРЕКРЫТИЯ КВАНТОВАНА И РЕШАТЬ ЕЮ НЕЛЬЗЯ. Предметов в кадре 1-3, поэтому
+    # |пересечение| / |объединение| принимает считанные значения (0, 1/3, 2/5, 1/2, 1), и медиана
+    # прыгает по решётке: сравнение двух веток даёт «0.33 против 0.50» там, где разница может быть
+    # в один предмет на кадр. Величина с разрешением — ДОЛЯ ДОЖИВШИХ, пул по всем событиям:
+    # сколько предметов прошлого кадра всё ещё держатся сейчас, делённое на то, сколько их было.
+    _surv, _tot = 0, 0
+    for _p, _h in zip(held_ids, held_ids[1:]):
+        _surv += len(_p & _h)
+        _tot += len(_p)
+    print(f"   ⭐ ДОЖИЛО до следующего кадра: {_surv}/{_tot} = {_surv / max(1, _tot):.3f}"
+          f"  (не квантуется — пул по событиям, а не медиана долей)")
     # ⚠ Доля «узнано» вырождена, если масок мало: узнавать нечего. Печатаю рядом, сколько пятен
     # доехало до сравнения — без этого «узнаёт 90%» и «предъявили одно пятно» неразличимы.
     print(f"   пятен доехало до сравнения на кадр (из найденных): медиана"

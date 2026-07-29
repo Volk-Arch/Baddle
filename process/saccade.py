@@ -75,6 +75,20 @@ def priority_map(frame: np.ndarray, prev: "np.ndarray | None" = None, win: int =
     return _norm(sal) * (0.4 + 0.6 * _centre_bias(*L.shape))  # centre-weighted, never fully zero
 
 
+# ⊙⊙ ОДНО объявление фовеи на весь проект — её ПОЛУОСИ в долях кадра (высота, ширина). Отсюда же
+# берётся АНИЗОТРОПИЯ «острова зрения»: 0.40·W против 0.55·H даёт в пикселях 1.29:1 в пользу
+# горизонтали, то есть поле шире, чем выше, — ровно как у человека, и не выдумано, а уже стояло в
+# сигнатуре саккады. Всё, что спрашивает «далеко ли это от взгляда», обязано мерить ЭТИМ.
+FOVEA_FRAC = (0.55, 0.40)
+
+
+def fovea_axes(shape) -> "tuple[float, float]":
+    """Полуоси фовеи в ПИКСЕЛЯХ для кадра `shape` — (по x, по y). Эксцентриситет считается в них:
+    `e = hypot(dx/rx, dy/ry)`, и e = 1 есть граница фовеи. Анизотропия приходит сама."""
+    H, W = shape[0], shape[1]
+    return 0.5 * FOVEA_FRAC[1] * W, 0.5 * FOVEA_FRAC[0] * H
+
+
 def hold_gaze(prio: np.ndarray, state: dict) -> "tuple[float, float]":
     """ОДНА фовея, которая СТОИТ — соперничество ⊕ усталость ⊕ релаксация, три операции, которые поле
     и так крутит (`wave-operations` §6-7-9). `state` — словарь вызывающего, мутируется на месте:
@@ -112,7 +126,7 @@ def hold_gaze(prio: np.ndarray, state: dict) -> "tuple[float, float]":
 
 def saccade(frame: np.ndarray, foveate, n_fixations: int = 1,
             prev: "np.ndarray | None" = None,
-            fovea_frac: "tuple[float, float]" = (0.55, 0.40),
+            fovea_frac: "tuple[float, float]" = FOVEA_FRAC,
             bias: "tuple[float, float, float] | None" = None,
             hold: "dict | None" = None):
     """Jump the fovea across the priority map; foveate (recognise) each fixation; inhibit-of-return.

@@ -557,7 +557,14 @@ class SensorsMixin:
         except Exception:
             pass
         try:
-            masks = _segment_objects(None, _np.asarray(depth, dtype=float)) if depth is not None else None
+            # ⊙⊙⊙ ОБНАРУЖЕНИЕ ЗНАЕТ, КУДА СМОТРИТ ГЛАЗ (полукруг зрения, `_depth_segments`). Взгляд
+            # берётся у ТОГО ЖЕ удержания, которым саккада вела фовею на этом кадре — своего глаза
+            # здесь не заводится. Если никто не смотрел (проба зовёт `see_object` в обход
+            # `feed_visual_field`), взгляда нет и порог остаётся однородным — честно, а не «центр
+            # кадра по умолчанию»: иначе орган отвечал бы уверенно про глаз, которого не было.
+            _gz = (getattr(self, "_gaze_hold", None) or {}).get("gaze")
+            masks = (_segment_objects(None, _np.asarray(depth, dtype=float), gaze=_gz)
+                     if depth is not None else None)
         except Exception:
             masks = None
         if not masks:
@@ -3047,9 +3054,13 @@ class SensorsMixin:
             place = self.see_place(arr)
         except Exception:
             pass
+        objects = None
         if depth is not None:                        # objects self-learn their identity alongside the place map
             try:
-                self.see_object(arr, depth)          # the visual spiral's floor, wired into the live vision path
+                # …и его ответ идёт НАРУЖУ: объектный этаж стоит на локальном ко взгляду пороге
+                # (полукруг), поэтому судить его можно только отсюда — прямой вызов `see_object`
+                # глаза не двигает. Раньше пробам приходилось лезть за `_object_last_seen`.
+                objects = self.see_object(arr, depth)
             except Exception:
                 pass
         _sv0, _sc1 = self.CORTICAL_VISUAL_SLOTS[0], self.CORTICAL_CHROMATIC_SLOTS[1]
@@ -3101,6 +3112,7 @@ class SensorsMixin:
                                     "vert": rel["vert"], "depth": rel["depth"]})
         return {"scene": scene, "n_fixations": len(fixations),
                 "spatial": spatial,
+                "objects": objects,      # что сделал объектный этаж на ЭТОМ кадре (см. выше)
                 "place": place,          # WHICH place this frame is — «я это видел», or a view just laid
                 "fixations": [{"pos": f["pos"], "concept": f["concept"],
                                "score": round(f["score"], 3)} for f in fixations]}

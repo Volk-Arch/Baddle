@@ -312,7 +312,7 @@ def _read_coherence(frames):
     return static / hi if hi > 1e-9 else None
 
 
-def _depth_segments(depth, min_frac: float = 0.006):
+def _depth_segments(depth, min_frac: float = 0.006, gaze=None):
     """FIGURE-GROUND, not depth-level slicing: an object is a connected region that PROTRUDES above
     the GROUND plane; the floor is ONE surface, not a stack of «objects». Reuses the affordance
     field's `ground_domain` (`excess > gate` = mass) so segmentation and the field share ONE
@@ -362,11 +362,37 @@ def _depth_segments(depth, min_frac: float = 0.006):
     if n == 0:
         return []
     sizes = np.bincount(lbl.ravel()); sizes[0] = 0
-    min_px = max(4, int(min_frac * d.size))
-    return sorted([lbl == i for i in range(1, n + 1) if sizes[i] >= min_px], key=lambda m: -int(m.sum()))
+    if gaze is None:
+        # никто не смотрел — острота однородна, порог един (так же ведёт себя и монокулярный тракт)
+        keep = [i for i in range(1, n + 1) if sizes[i] >= max(4, int(min_frac * d.size))]
+        return sorted([lbl == i for i in keep], key=lambda m: -int(m.sum()))
+    # ⊙⊙⊙⊙ ПОЛУКРУГ ЗРЕНИЯ — порог ОБНАРУЖЕНИЯ локален ко взгляду, а не един по кадру.
+    # `R = угловой размер ÷ зерно(эксцентриситет)`: разрешающая способность падает от точки взгляда
+    # (корковое увеличение), поэтому вещь не «включается», пересекая общий бар, а ВХОДИТ — далёкое
+    # сбоку обязано быть крупным, у взгляда проходит мелкое.
+    # ⊙ НОВЫХ КОНСТАНТ НЕТ, и это проверка правильности масштаба: `зерно(e) = порог·((1+e)/2)²`
+    # даёт на e = 1 (граница фовеи) РОВНО сегодняшний порог, а в самой точке взгляда порог/4 =
+    # 0.15% кадра — независимо измеренный предел разрешимости, ниже которого грани не несут
+    # (`facet_resolution_probe`). Закон не вводит число, он РАССЕЛЯЕТ то, что уже стояло.
+    # ⊙ Анизотропия приходит из полуосей фовеи (`saccade.fovea_axes`): 0.40·W против 0.55·H = 1.29:1
+    # в пользу горизонтали — «остров зрения» вытянут вбок, как у человека.
+    # ⚠ Действовать этому закону стало НА ЧЁМ только после того, как у глаза осталась ОДНА фовея:
+    # при трёх островах за тик 41% кадра лежало внутри фовеи и дальше двух её радиусов — 11%.
+    from process.saccade import fovea_axes
+    from scipy.ndimage import center_of_mass
+    rx, ry = fovea_axes(d.shape)
+    gx, gy = float(gaze[0]) * d.shape[1], float(gaze[1]) * d.shape[0]
+    cs = center_of_mass(mass, lbl, list(range(1, n + 1)))
+    keep = []
+    for i, (cy, cx) in enumerate(cs, start=1):
+        e = float(np.hypot((cx - gx) / rx, (cy - gy) / ry))
+        grain = min_frac * ((1.0 + e) * 0.5) ** 2
+        if sizes[i] >= max(4, int(grain * d.size)):
+            keep.append(i)
+    return sorted([lbl == i for i in keep], key=lambda m: -int(m.sum()))
 
 
-def _segment_objects(frames, depth=None):
+def _segment_objects(frames, depth=None, gaze=None):
     """Objects from the scene — the ONE depth-first path, stereo-ready. `depth` (a disparity map) is the
     SEAM: given it (stereo, soon), segment by depth coherence (`_depth_segments`) — the clean general
     binder. Until stereo, depth is None → fall back to MOTION ⊕ GOOD-CONTINUATION (Igor #2): the moving
@@ -374,7 +400,7 @@ def _segment_objects(frames, depth=None):
     continuation), then connected components. The foveal RECOGNITION then names the bound object (Igor #1 —
     learned up close binds it as a whole). Callers don't change when stereo fills `depth` — one seam."""
     if depth is not None:
-        return _depth_segments(depth)
+        return _depth_segments(depth, gaze=gaze)
     masks = _temporal_activity(frames)               # motion ENERGY movers (fragmented by uneven variance)
     # motion COHERENCE movers — the figure that moves TOGETHER but has no static edge (a motion-defined
     # form: text-in-noise). Energy is blind to it (fires on the whole flickering field); coherence lifts it
@@ -1175,7 +1201,10 @@ class VideoStream:
             yy, xx = np.mgrid[0:H, 0:W]
             fov = ((xx - cx) ** 2 + (yy - cy) ** 2) <= rad ** 2
         depth = getattr(self, "_depth_map", None)       # stereo disparity (opt-in); None on the mono path
-        self._last_masks = _segment_objects(self._frames, depth)   # depth-first objects (else motion+continuation)
+        # взгляд вождения — тот же держащийся, что ведёт фовею (`_gaze_state`); порог обнаружения
+        # локален к нему, см. `_depth_segments`
+        self._last_masks = _segment_objects(self._frames, depth,
+                                            gaze=(getattr(self, "_gaze_state", None) or {}).get("gaze"))
         # MT motion-coherence layer — an available slice of vision (drive preview + the reading arc's input).
         # On a plain scene the map is faint/empty; on a motion-defined form (text from flicker) the figure
         # lifts out where energy sees only noise (probe 2026-07-13). Computed on the mono path only (stereo
