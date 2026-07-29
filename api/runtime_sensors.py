@@ -838,6 +838,26 @@ class SensorsMixin:
                         _got = _trace.retrieve(_prof, top_k=1, min_similarity=0.0, adaptive=False,
                                                min_age_seconds=_age, now=float(_step))
                         self._place_here = (float(_got[0][2].ts), float(_got[0][1])) if _got else None
+                        # ⊙⊙⊙ …И «ЧТО ДАЛЬШЕ» — СЛЕДУЮЩИЙ СНИМОК ВДОЛЬ СЛЕДА. Снимки несут метку
+                        # времени, значит ПОРЯДОК В НИХ УЖЕ ЕСТЬ: учить рёбра не нужно, их не
+                        # существует. Предсказание = «в прошлый раз, когда я был здесь, что было
+                        # следом», и шаг вперёд тоже не константа — он равен разрыву между вспомненным
+                        # снимком и его преемником («на столько же, на сколько тогда»).
+                        # ⊙ Igor 07-29: «время — несущая конструкция, что даёт И ПОРЯДОК, и
+                        # стабильность непрерывности». Прежнее «что дальше» читалось ребром графа над
+                        # именами мест, а тот этаж различает 0.000 — предсказывать было НЕЧЕМ.
+                        self._place_next = None
+                        if _got:
+                            _hts = float(_got[0][2].ts)
+                            _nxt = None
+                            for _s in (_trace._snapshots or ()):
+                                _t = float(getattr(_s, "ts", -1.0))
+                                if _t > _hts and (_nxt is None or _t < _nxt[0]):
+                                    _nxt = (_t, _s)
+                            if _nxt is not None:
+                                # наружу идёт СОДЕРЖИМОЕ, а не ярлык: волну можно сравнить с тем, что
+                                # придёт, и получить невязку — ярлык этого не умеет
+                                self._place_next = (_nxt[0], _hts, _nxt[1].phases)
                         _trace.add(_prof, ts=float(_step))
                     except Exception:
                         # ⚠ Этот `except` уже проглотил один NameError на 1355 кадров подряд: шаг
