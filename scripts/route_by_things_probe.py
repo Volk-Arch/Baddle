@@ -61,12 +61,34 @@ def main():
     from collections import defaultdict
     rt = Runtime(auto_load=False)
     walk = []                                  # (круг, место) по мере смены
+    dwell_at = []                              # кадр, на котором место сменилось
     obj_laps = defaultdict(set)                # предмет → на каких кругах виден
     place_laps = defaultdict(set)              # место → на каких кругах активно
+    # ⊙⊙⊙ ЧЕМ ИМЕННО ОТВЕТИЛ НОСИТЕЛЬ — резонансом или запасным путём. Место читается так:
+    #   узнать (superpose окна → settle → nearest); если попал в durable — это оно,
+    #   ИНАЧЕ взять то, что только что углубилось/родилось.
+    # Пока не знаешь, какая ветвь дала ответ, «место сменилось» ничего не значит: смена ветви выглядит
+    # точно так же, как смена места. Оборачиваю сам `recognize`, а не повторяю его в пробе — иначе
+    # мерил бы СВОЙ вариант органа (молчаливый стык).
+    rec_log: list = []
+
+    def _instrument(bc):
+        _orig = bc.recognize
+
+        def _rec(phases, *a, **k):
+            hit, sc = _orig(phases, *a, **k)
+            rec_log.append((hit, float(sc), bool(hit is not None and hit in bc._durable_chunks)))
+            return hit, sc
+        bc.recognize = _rec
+
     for i in range(n):
         fr = np.asarray(frames[i], dtype=float)
         dp = np.asarray(depths[i], dtype=float) if depths is not None else None
         rt.see_object(fr, depth=dp)
+        _pbt0 = getattr(rt, "_place_by_things", None)
+        if _pbt0 is not None and not getattr(_pbt0, "_instrumented", False):
+            _instrument(_pbt0)
+            _pbt0._instrumented = True
         rt.see_place(fr)
         for o in (getattr(rt, "_object_held", None) or ()):
             obj_laps[o].add(int(lap[i]))
@@ -75,6 +97,7 @@ def main():
             place_laps[cur].add(int(lap[i]))
         if cur is not None and (not walk or walk[-1][1] != cur):
             walk.append((int(lap[i]), cur))
+            dwell_at.append(i)
 
     pbt = getattr(rt, "_place_by_things", None)
     dur = getattr(pbt, "_durable_chunks", None) or {}
@@ -127,11 +150,96 @@ def main():
     for (la, a), (_lb, b) in zip(walk, walk[1:]):
         tr_laps.setdefault((a, b), set()).add(la)
     rep = sum(1 for v in tr_laps.values() if len(v) > 1)
+    rate = rep / max(1, len(tr_laps))
+    # ⚠ Бар ЗДЕСЬ БЫЛ АБСОЛЮТНЫМ СЧЁТОМ (`rep >= 3`) и переворачивался от объёма записи: 2 из 31 = 6%
+    # печатались как «не повторяется», 3 из 57 = 5% — как «повторяется». Доля ⊕ КОНТРОЛЬ: тот же состав
+    # мест на тех же кругах, порядок ПЕРЕМЕШАН. Он ловит то, что счёт не ловит вовсе — при малом числе
+    # мест на круг совпадения набегают сами.
+    by_lap: dict = {}
+    for l, p in walk:
+        by_lap.setdefault(l, []).append(p)
+    srng = np.random.default_rng(1)
+    ctl = []
+    for _ in range(200):
+        t: dict = {}
+        for l, seq in by_lap.items():
+            s = list(seq)
+            srng.shuffle(s)
+            for a, b in zip(s, s[1:]):
+                t.setdefault((a, b), set()).add(l)
+        ctl.append(sum(1 for v in t.values() if len(v) > 1) / max(1, len(t)))
+    cr = float(np.mean(ctl))
     print(f"\n  ⊙ ПОВТОРЯЕТСЯ ЛИ ПОРЯДОК: переходов всего {len(tr_laps)} · "
-          f"встречены более чем на ОДНОМ круге {rep} ({rep / max(1, len(tr_laps)):.0%})")
+          f"встречены более чем на ОДНОМ круге {rep} ({rate:.0%})"
+          f"   против ПЕРЕМЕШАННОГО порядка {cr:.0%}")
     per_lap = _C(l for l, _p in walk)
     print(f"      мест пройдено по кругам: {dict(sorted(per_lap.items()))}")
-    print(f"      → {'ПОРЯДОК ПОВТОРЯЕТСЯ — предсказывать есть что' if rep >= 3 else 'ПОРЯДОК НЕ ПОВТОРЯЕТСЯ — предсказание невозможно В ДАННЫХ, носитель ни при чём'}")
+    # ⚠⚠ И ЧЕЙ ЭТО ПРОВАЛ — вопрос, на который нельзя отвечать из головы. «Порядок не повторяется» может
+    # значить «запись такая» ИЛИ «носитель такой», и разница в том, ПОВТОРЯЕТСЯ ЛИ ПУТЬ ФИЗИЧЕСКИ. Это
+    # единственное место пробы, где ground truth уместен: он не судит узнавание, он судит ЗАПИСЬ.
+    # (07-28 вывод «причина в ДАННЫХ» был сделан БЕЗ этой проверки и оказался неверен: круги ложатся
+    # друг на друга с медианой 0.21 м.)
+    _a = poses[lap == laps[1]][:, :2]
+    _b = poses[lap == last][:, :2]
+    _d = np.sqrt(((_b[:, None, :] - _a[None, :, :]) ** 2).sum(-1)).min(1)
+    _same = float(np.median(_d))
+    print(f"      ⊙ путь ФИЗИЧЕСКИ: последний круг отстоит от второго на {_same:.2f} м (медиана),"
+          f" {float(np.percentile(_d, 90)):.2f} м (90-й)")
+    if rate > max(0.2, 2 * cr):
+        print("      → ПОРЯДОК ПОВТОРЯЕТСЯ — предсказывать есть что")
+    elif _same < 3.0:
+        print("      → ПОРЯДОК НЕ ПОВТОРЯЕТСЯ, А ПУТЬ — ПОВТОРЯЕТСЯ ⇒ это провал НОСИТЕЛЯ, не записи")
+    else:
+        print("      → ПОРЯДОК НЕ ПОВТОРЯЕТСЯ, и путь тоже — записью тут судить нельзя")
+
+    # ⊙⊙⊙ ГДЕ ИМЕННО РВЁТСЯ ЦЕПЬ — «порядок не повторяется» ещё не диагноз. Два разных заболевания:
+    # ① места узнаются, но идут в ДРУГОМ порядке (тогда виноват маршрут/вождение), ② между знакомыми
+    # вклиниваются НОВОРОЖДЁННЫЕ (состав ещё дробится — тогда виноват уровень мест). Лечатся врозь.
+    first_lap: dict = {}
+    for l, p in walk:
+        first_lap.setdefault(p, l)
+    kinds = _C()
+    for (la, a), (_lb, b) in zip(walk, walk[1:]):
+        if la != last:
+            continue
+        if first_lap[a] == last or first_lap[b] == last:
+            kinds["новорождённое звено"] += 1
+        elif b in (learned.get(a) or {}):
+            kinds["оба старые, переход ЗНАКОМ"] += 1
+        else:
+            kinds["оба старые, переход НОВЫЙ"] += 1
+    tt = sum(kinds.values())
+    print(f"\n  ⊙ ПОСЛЕДНИЙ КРУГ, из чего сложены его {tt} переходов:")
+    for k in ("оба старые, переход ЗНАКОМ", "оба старые, переход НОВЫЙ", "новорождённое звено"):
+        print(f"      {k:<28} {kinds[k]:3d}  ({kinds[k] / max(1, tt):.0%})")
+    fresh_n = sum(1 for p in set(pp for l, pp in walk if l == last) if first_lap[p] == last)
+    print(f"      мест, впервые рождённых на ПОСЛЕДНЕМ круге: {fresh_n}"
+          f" из {len(set(pp for l, pp in walk if l == last))}")
+
+    # ⊙⊙ СКОЛЬКО ЖИВЁТ МЕСТО. «Переход» засчитывается всякий раз, когда резонанс ответил ДРУГИМ
+    # аттрактором, — а если ответ мигает между соседями внутри одного куска дороги, последовательность
+    # это ДРЕБЕЗГ, и «оба старые, переход новый» объясняется без всякой карты. Дребезг и настоящая
+    # смена места различаются здесь и больше нигде.
+    if len(dwell_at) >= 2:
+        _dw = np.diff(np.asarray(dwell_at + [n]))
+        print(f"\n  ⊙ СКОЛЬКО ЖИВЁТ МЕСТО (кадров подряд): медиана {np.median(_dw):.0f} ·"
+              f" квартили {np.percentile(_dw, 25):.0f}/{np.percentile(_dw, 75):.0f} ·"
+              f" максимум {_dw.max():.0f}")
+        print(f"      мест, проживших ≤2 кадра: {int((_dw <= 2).sum())} из {len(_dw)}"
+              f" ({(_dw <= 2).mean():.0%})   ⇒ {'ДРЕБЕЗГ' if (_dw <= 2).mean() > 0.4 else 'смены разрежены'}")
+
+    # …и ПИНГ-ПОНГ: A → B → A за три шага. Возврат — подпись НЕРЕШЁННОГО ВЫБОРА между двумя близкими
+    # аттракторами (одно место, названное дважды), а не подпись пути; настоящая дорога так не ходит.
+    pong = sum(1 for (_, a), (_, _b), (_, c) in zip(walk, walk[1:], walk[2:]) if a == c)
+    print(f"      из них ВОЗВРАТОВ A→B→A: {pong} из {max(1, len(walk) - 2)}"
+          f" ({pong / max(1, len(walk) - 2):.0%})")
+    if rec_log:
+        _ans = sum(1 for _h, _s, _d in rec_log if _d)
+        _sc = np.asarray([s for _h, s, _d in rec_log])
+        print(f"  ⊙ РЕЗОНАНС: спрошен {len(rec_log)} раз · ответил ИЗВЕСТНЫМ МЕСТОМ {_ans}"
+              f" ({_ans / len(rec_log):.0%}) · остальное ушло в запасной путь «что углубилось»")
+        print(f"      overlap ответа: медиана {np.median(_sc):.3f} · квартили"
+              f" {np.percentile(_sc, 25):.3f}/{np.percentile(_sc, 75):.3f}")
 
     o_multi = sum(1 for v in obj_laps.values() if len(v) > 1)
     p_multi = sum(1 for v in place_laps.values() if len(v) > 1)
