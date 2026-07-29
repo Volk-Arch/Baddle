@@ -352,10 +352,12 @@ def _depth_segments(depth, min_frac: float = 0.006):
     edge = gmag > (gmed + 6.0 * 1.4826 * gmad)
     mass = binary_fill_holes(binary_closing(~edge, iterations=1))    # crisp, closed silhouettes
     mass &= ~floor
-    # …and NOT the sky. Where the sensor returned nothing the nearness sits at its own noise floor (the
-    # `ground_domain` docstring: «sky rows sit at ~0 for GT and for far disparity alike»), and a region
-    # with no depth reading is not a surface at all — it is the absence of one.
-    mass &= d > 0.02 * (float(d.max()) + 1e-9)
+    # ⊗ THE SKY IS NOT CUT OUT HERE, and the first version's `d > 2% of max` was exactly the kind of
+    # constant this project does not keep (Igor 07-29: «если есть намеренное избавление от неба как
+    # процента кадра — лучше сделать вычитание среднего, убрать»). It is also unnecessary: the sky is
+    # present in EVERY frame, so it IS the running mean the object address is measured against, and
+    # its residual goes to zero by construction. What is always there cannot distinguish anything, and
+    # the organ already knows that without being told where the sky is.
     lbl, n = label(mass)
     if n == 0:
         return []

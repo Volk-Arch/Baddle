@@ -289,6 +289,21 @@ class BeliefCore:
             if lam and w_asym.any():
                 drive = drive + lam * np.imag(np.conj(z) * (w_asym @ z))
             if tgt is not None:
+                # ⚠⚠ THE PRIOR HAS NO HONEST UNIT, and both ends of the argument are MEASURED (07-29).
+                # It is ONE term, while `scale` = 1/len(nodes) normalises the matrix drive, which IS a
+                # sum over nodes. Dividing the prior by the same factor makes it EVAPORATE WITH
+                # EXPERIENCE — on a bare core at a FULL pull (mu=1.0) the field moves 0.873 rad and
+                # reaches +0.613 overlap with the target at 5 nodes, and 0.026 rad / +0.044 at 200.
+                # Thirty-four times weaker, i.e. inert on anything real: two DIFFERENT `mu` rules in
+                # `track` produced BIT-IDENTICAL runs on the driven route, which is how this was caught.
+                # ⊗ But taking the division away swaps one wrong extreme for the other: the prior then
+                # OVERRIDES the bottom-up entirely (mu=0.5 → +0.978 overlap at every core size), and the
+                # docstring's contract is that a CLEAR percept overrides the prior, not the reverse.
+                # Measured on the map with the prior acting: order 37% against a 36% shuffle, overlap
+                # 0.485, chatter and returns unchanged — the same numbers as when it was inert, because
+                # both extremes reduce to «name the place nearest the current evidence».
+                # ⇒ Left as it was until the unit is DERIVED rather than picked. What the field is
+                # missing is not the strength of this pull.
                 drive = drive + mu * np.sin(tgt - theta)      # top-down pull toward the expected pattern
             theta = (theta + self.gain * drive * scale * gate) % TWO_PI
         if _M is not None and _last_a is not None:
@@ -393,12 +408,22 @@ class BeliefCore:
         p = np.asarray(phases, dtype=float) % TWO_PI
         if self._track_theta is None or self._track_theta.shape != p.shape:
             self._track_theta = p.copy()                  # first look — the field starts at the percept
-        # ⊗ PAYING FOR THE RELAXATION ITSELF BY `change` (steps = steps·change, so a frame bringing
-        # nothing new does not re-settle at all) was built and measured on the driven route: chatter
-        # 52% → 53%, A→B→A returns 34% → 33%, order against its shuffle unmoved. It buys nothing, so
-        # it is not kept — the name does not chatter because the field is dragged each frame.
-        self._track_theta = self._settle(self._track_theta, steps, amp=amp,
-                                         target=p, mu=max(0.0, float(change)))
+        # ⊙⊙⊙ WHAT PUSHES IS THE UNEXPLAINED, NOT THE INPUT (Igor 07-29: «поиск мест — это не нахождение
+        # аттрактора каждый раз, это гуляние по sym»). `change` — the share of the window that is new —
+        # pushed the state EVERY frame regardless of whether the place it is standing in already accounts
+        # for what is seen, so the field never fell into a basin at all: it named a place on 95% of asks
+        # at an overlap of 0.484, wandering the ridges between attractors and calling whichever slope was
+        # marginally nearer. Measured consequence — the A→B→A returns are between places laid a MEDIAN OF
+        # 46 m apart: not two halves of one place arguing, a state that is nowhere.
+        # Predictive coding says what the drive should be: not the percept but the RESIDUAL. A place that
+        # accounts for the window has nothing to correct, so the state stays; a window full of things this
+        # place does not contain pushes hard and carries it out. Standing then costs nothing and moving
+        # requires the world to stop being explained — a walk, not a re-derivation. No constant enters:
+        # the quantity is the field's own overlap with where it already is.
+        _cur, _ = self._nearest(self._track_theta, among=among)
+        _xi = self._nodes.get(_cur) if _cur is not None else None
+        mu = 1.0 if _xi is None else max(0.0, 1.0 - float(np.cos(p - _xi).mean()))
+        self._track_theta = self._settle(self._track_theta, steps, amp=amp, target=p, mu=mu)
         return self._nearest(self._track_theta, among=among)
 
     def _predicted_next(self, from_phases: np.ndarray, backward: bool = False) -> tuple[np.ndarray, str | None, float]:

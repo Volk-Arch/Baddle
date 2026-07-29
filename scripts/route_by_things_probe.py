@@ -270,6 +270,26 @@ def main():
     pong = sum(1 for (_, a), (_, _b), (_, c) in zip(walk, walk[1:], walk[2:]) if a == c)
     print(f"      из них ВОЗВРАТОВ A→B→A: {pong} из {max(1, len(walk) - 2)}"
           f" ({pong / max(1, len(walk) - 2):.0%})")
+    # ⊙⊙⊙ И ЧТО ЭТО ЗА ВОЗВРАТЫ — две ПРОТИВОПОЛОЖНЫЕ болезни, которые нельзя лечить наугад:
+    #   · A и B заложены в паре метров ⇒ ОДНО место расщепилось надвое, мигание неизбежно, лечится
+    #     слиянием почти-дублей;
+    #   · A и B заложены в разных концах маршрута ⇒ поле путает ДАЛЁКИЕ места, и виноват признак или
+    #     глубина бассейнов.
+    # Позы берутся как эталон ЗАПИСИ (где место было заложено), а не как судья узнавания.
+    born_at: dict = {}
+    for (_l, p), fi in zip(walk, dwell_at):
+        born_at.setdefault(p, fi)
+    d_pong = []
+    for (_la, a), (_lb, b), (_lc, c) in zip(walk, walk[1:], walk[2:]):
+        if a != c or a not in born_at or b not in born_at:
+            continue
+        pa, pb = poses[born_at[a], :2], poses[born_at[b], :2]
+        d_pong.append(float(np.hypot(*(pa - pb))))
+    if d_pong:
+        dp_ = np.asarray(d_pong)
+        print(f"      расстояние между МЕСТАМИ ЗАКЛАДКИ у возвратов: медиана {np.median(dp_):.1f} м ·"
+              f" квартили {np.percentile(dp_, 25):.1f}/{np.percentile(dp_, 75):.1f} м")
+        print(f"      → {'СОСЕДИ — одно место расщеплено надвое, лечить слиянием почти-дублей' if np.median(dp_) < 15.0 else 'ДАЛЁКИЕ — поле путает разные места, дело в признаке/глубине бассейнов'}")
     if rec_log:
         _ans = sum(1 for _h, _s, _d, _c in rec_log if _d)
         _sc = np.asarray([s for _h, s, _d, _c in rec_log])
