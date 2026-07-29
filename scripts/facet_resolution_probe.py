@@ -63,9 +63,14 @@ def main():
     if not (os.path.exists(fp) and os.path.exists(dpath)):
         print(f"  [SKIP] нужна запись с глубиной в {DATA}")
         return 1
+    # ⊙ Через загрузчик: он отдаёт глубину КАНАЛОМ СУБСТРАТА и несёт ручки загрубления
+    # (`RT_COARSE_FRAME`/`RT_COARSE_DEPTH`), которыми снимается производная по разрешению.
+    # Без него проба не увидела бы того самого эксперимента, ради которого её и зовут.
+    from utils.recording import open_set
+    _rec = open_set(n=int(os.environ.get("N_FRAMES", 500)))
     frames = np.load(fp, mmap_mode="r")
     depths = np.load(dpath, mmap_mode="r")
-    n = min(int(os.environ.get("N_FRAMES", 500)), len(frames))
+    n = _rec.n if _rec is not None else min(int(os.environ.get("N_FRAMES", 500)), len(frames))
     rt = Runtime(auto_load=False)
     adapter = getattr(rt, "_cortical_visual_adapter", None)
     print(f"кадров {n}\n")
@@ -73,8 +78,8 @@ def main():
     # ── собрать грани всех масок, вместе с числом отсчётов ──
     recs = []          # (кадр, cx, cy, площадь_px, {грань: вектор})
     for i in range(n):
-        arr = np.asarray(frames[i], dtype=float)
-        dp = nearness(np.asarray(depths[i], dtype=float))
+        arr = _rec.frame(i)
+        dp = _rec.depth(i)
         for m in (_segment_objects(None, dp) or [])[:5]:
             mm = np.asarray(m, dtype=bool)
             ys, xs = np.where(mm)
@@ -165,8 +170,8 @@ def main():
     rt2 = Runtime(auto_load=False)
     fused_recs = []
     for i in range(n):
-        arr = np.asarray(frames[i], dtype=float)
-        dp = nearness(np.asarray(depths[i], dtype=float))
+        arr = _rec.frame(i)
+        dp = _rec.depth(i)
         rt2.see_object(arr, depth=dp)
         w = getattr(rt2, "_object_facet_weather", None)
         for s in (getattr(rt2, "_object_last_seen", None) or ()):
