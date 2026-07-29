@@ -34,6 +34,7 @@ import numpy as np  # noqa: E402
 
 DATA = os.path.join(_ROOT, "media", os.environ.get("RT_SET", "carla_drive_route"))
 
+from process.carla_host import nearness  # noqa: E402
 from utils.determinism import pin  # noqa: E402
 
 pin()
@@ -70,7 +71,7 @@ def main():
     hold_v, seen_v, chunk_v = [], [], []
     for i in range(n):
         fr = np.asarray(frames[i], dtype=float)
-        dp = np.asarray(depths[i], dtype=float)
+        dp = nearness(np.asarray(depths[i], dtype=float))
         rt.see_object(fr, depth=dp)
         pbt = getattr(rt, "_place_by_things", None)
         # ① ПРОФИЛЬ УДЕРЖАНИЯ — след, который окно и так ведёт. Только КОНКРЕТЫ: чанки сюда не берём,

@@ -33,6 +33,7 @@ import numpy as np  # noqa: E402
 
 DATA = os.path.join(_ROOT, "media", os.environ.get("RT_SET", "carla_drive_route"))
 
+from process.carla_host import nearness  # noqa: E402
 from utils.determinism import pin  # noqa: E402
 
 pin()
@@ -70,7 +71,7 @@ def main():
     per_frame = {nm: [] for nm, _r in RATES}
     for i in range(n):
         rt.see_object(np.asarray(frames[i], dtype=float),
-                      depth=np.asarray(depths[i], dtype=float))
+                      depth=nearness(np.asarray(depths[i], dtype=float)))
         seen = {s["id"] for s in (getattr(rt, "_object_last_seen", None) or ())}
         for nm, r in RATES:
             t = traces[nm]

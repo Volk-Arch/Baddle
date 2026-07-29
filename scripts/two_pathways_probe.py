@@ -58,6 +58,10 @@ def _runs(ids):
 def main():
     from process.video import VideoStream, _segment_objects
 
+    # ⚠⚠ Глубина идёт КАНАЛОМ СУБСТРАТА (`utils/recording`), а не метрами капчура: на метрах
+    # `ground_domain` не находит пола вовсе и небо слипается в маску на четверть кадра.
+    from utils.recording import open_set
+    _rec = open_set(n=int(os.environ.get("N_FRAMES", 400)))
     fp = os.path.join(DATA, "frames.npy")
     if not os.path.exists(fp):
         print(f"  [SKIP] нет записи в {DATA}")
@@ -71,7 +75,7 @@ def main():
     # ── A · ВОДИТЕЛЬСКИЙ ТРАКТ: то, чем карта питается сегодня ──────────────────────────────
     drv_counts, drv_over, prev_sig = [], [], None
     for i in range(n):
-        dp = np.asarray(depths[i], dtype=float) if depths is not None else None
+        dp = _rec.depth(i) if _rec is not None and _rec.has_depth else None
         ms = _segment_objects(None, dp) if dp is not None else []
         drv_counts.append(len(ms) if ms else 0)
         # у пятен нет идентичности до узнавания, поэтому непрерывность меряю ПОЛОЖЕНИЕМ:
@@ -107,7 +111,7 @@ def main():
     prev_pos: dict = {}
     for i in range(n):
         fr = np.asarray(frames[i], dtype=float)
-        dp = np.asarray(depths[i], dtype=float) if depths is not None else None
+        dp = _rec.depth(i) if _rec is not None and _rec.has_depth else None
         rt.see_object(fr, depth=dp)
         pos = {}
         for s in (getattr(rt, "_object_last_seen", None) or ()):
@@ -136,7 +140,7 @@ def main():
     ids, news = [], 0
     for i in range(n):
         fr = np.asarray(frames[i], dtype=np.uint8)
-        dp = np.asarray(depths[i], dtype=float) if depths is not None else None
+        dp = _rec.depth(i) if _rec is not None and _rec.has_depth else None
         try:
             vs.feed_frame(fr, depth=dp)
         except Exception as e:

@@ -41,16 +41,13 @@ def main():
     from api.runtime import Runtime
     import process.video as _pv
 
-    fp = os.path.join(DATA, "frames.npy")
-    if not os.path.exists(fp):
+    from utils.recording import open_set
+    rec = open_set()
+    if rec is None:
         print(f"  [SKIP] нет записи в {DATA}")
         return 1
-    frames = np.load(fp, mmap_mode="r")
-    dpath = os.path.join(DATA, "depths.npy")
-    depths = np.load(dpath, mmap_mode="r") if os.path.exists(dpath) else None
-    n = int(os.environ.get("N_FRAMES", len(frames)))
-    n = min(n, len(frames))
-    print(f"кадров {n} · глубина {'есть' if depths is not None else 'НЕТ'}\n")
+    n = rec.n
+    print(f"кадров {n} · глубина {'есть' if rec.has_depth else 'НЕТ'} (канал субстрата, не метры)\n")
 
     # ── ① сколько пятен вообще находится: оборачиваю сегментатор, а не считаю свой ──
     seg_log: list = []
@@ -60,10 +57,10 @@ def main():
     def _seg(img, depth=None, *a, **k):
         ms = _orig_seg(img, depth, *a, **k)
         seg_log.append(len(ms) if ms else 0)
-        # ⑤ ГДЕ ИМЕННО ТЕРЯЕТСЯ ФИГУРА. `_depth_segments` берёт фигурой то, что торчит над полом,
-        # и только НИЖЕ строки горизонта `y0`: `mass[y0:] = excess > gate`. В городе выше этой
-        # строки лежат здания, крыши и вывески — то есть ровно то, чем место и опознаётся. Считаю
-        # ТЕМИ ЖЕ вызовами, что делает орган (`ground_domain`), а не своей копией.
+        # ⑤ ЗДОРОВ ЛИ ДЕТЕКТОР ПОЛА. `_depth_segments` больше не режет по горизонту (07-29: фигура =
+        # поверхность, которая НЕ пол, по всему кадру), поэтому прежний вопрос «что отрезано выше
+        # y0» отпал. Остался более важный: сам `ground_domain` находит ли пол — он же единственное
+        # место, где видно, что орган подан ВЫВЕРНУТЫМ. Считаю ТЕМИ ЖЕ вызовами, что делает орган.
         if depth is not None:
             try:
                 from process.affordance_field import ground_domain
@@ -84,8 +81,7 @@ def main():
     weather: list = []            # снимки бегущего среднего — дрейфует ли адресная база
     prev_held: set = set()
     for i in range(n):
-        fr = np.asarray(frames[i], dtype=float)
-        dp = np.asarray(depths[i], dtype=float) if depths is not None else None
+        fr, dp = rec.frame(i), rec.depth(i)
         before_seg = len(seg_log)
         res = rt.see_object(fr, depth=dp)
         masks = seg_log[-1] if len(seg_log) > before_seg else 0
@@ -144,17 +140,18 @@ def main():
 
     if ground_log:
         g = np.asarray(ground_log, dtype=float)
-        print("\n⑤ ЧТО ОТРЕЗАНО ГОРИЗОНТОМ (фигура берётся только НИЖЕ строки y0)")
-        # ⚠ `mass[y0:]` берёт строки ОТ y0 ВНИЗ ⇒ отброшены ВЕРХНИЕ y0 строк, а не нижние.
-        print(f"   горизонт y0 стоит на {np.median(g[:, 0]):.0%} высоты кадра"
-              f" ⇒ ВЕРХНИЕ {np.median(g[:, 0]):.0%} кадра в сегментацию не попадают")
-        print(f"   масса «торчит над полом»: ниже горизонта {np.median(g[:, 1]):.1%} кадра ·"
-              f" по ВСЕМУ кадру {np.median(g[:, 2]):.1%}")
-        _lost = np.median(g[:, 2]) - np.median(g[:, 1])
-        print(f"   → отброшено выше горизонта: {_lost:.1%} кадра"
-              f" ({_lost / max(1e-9, np.median(g[:, 2])):.0%} всей фигуры)")
+        print("\n⑤ ЗДОРОВ ЛИ ДЕТЕКТОР ПОЛА — и не подан ли орган вывернутым")
+        _y0 = np.median(g[:, 0])
+        print(f"   горизонт y0 стоит на {_y0:.0%} высоты кадра ·"
+              f" масса «торчит над полом» {np.median(g[:, 2]):.1%} кадра")
+        # ⚠⚠ ЧТО ЗДЕСЬ НЕЛЬЗЯ ПРОЧИТАТЬ. По `y0` и размеру масок вывернутый канал НЕ ВИДЕН: подай
+        # органу метры вместо близости — горизонт, счёт масок и их размеры останутся теми же
+        # (400 кадров: y0 29% против 30%, крупнейшая 18.4% против 18.5%). Меняется СОДЕРЖИМОЕ: небо
+        # становится ближайшей к бамперу поверхностью и забирает крупнейшую маску себе (91% её
+        # пикселей — небо, против 29% на верном канале). ⇒ канал сторожит `utils/recording`, а не
+        # этот счёт; здесь он печатается лишь как здоровье самого детектора пола.
         print(f"   крупнейшая маска занимает {np.median(g[:, 3]):.1%} кадра (90-й"
-              f" {np.percentile(g[:, 3], 90):.1%}) — {'СЛИПАНИЕ: город стал одним пятном' if np.percentile(g[:, 3], 90) > 0.25 else 'слипания нет'}")
+              f" {np.percentile(g[:, 3], 90):.1%}) — {'СЛИПАНИЕ: сцена стала одним пятном' if np.percentile(g[:, 3], 90) > 0.25 else 'слипания нет'}")
     return 0
 
 

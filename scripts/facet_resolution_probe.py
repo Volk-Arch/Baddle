@@ -36,6 +36,7 @@ import numpy as np  # noqa: E402
 
 DATA = os.path.join(_ROOT, "media", os.environ.get("RT_SET", "carla_drive_route"))
 
+from process.carla_host import nearness  # noqa: E402
 from utils.determinism import pin  # noqa: E402
 
 pin()
@@ -73,7 +74,7 @@ def main():
     recs = []          # (кадр, cx, cy, площадь_px, {грань: вектор})
     for i in range(n):
         arr = np.asarray(frames[i], dtype=float)
-        dp = np.asarray(depths[i], dtype=float)
+        dp = nearness(np.asarray(depths[i], dtype=float))
         for m in (_segment_objects(None, dp) or [])[:5]:
             mm = np.asarray(m, dtype=bool)
             ys, xs = np.where(mm)
@@ -165,7 +166,7 @@ def main():
     fused_recs = []
     for i in range(n):
         arr = np.asarray(frames[i], dtype=float)
-        dp = np.asarray(depths[i], dtype=float)
+        dp = nearness(np.asarray(depths[i], dtype=float))
         rt2.see_object(arr, depth=dp)
         w = getattr(rt2, "_object_facet_weather", None)
         for s in (getattr(rt2, "_object_last_seen", None) or ()):

@@ -29,6 +29,7 @@ import numpy as np  # noqa: E402
 
 DATA = os.path.join(_ROOT, "media", os.environ.get("RT_SET", "carla_drive_route"))
 
+from process.carla_host import nearness  # noqa: E402
 from utils.determinism import pin  # noqa: E402
 
 pin()
@@ -51,7 +52,7 @@ def main():
     step_frame, queries = {}, []
     for i in range(n):
         rt.see_object(np.asarray(frames[i], dtype=float),
-                      depth=np.asarray(depths[i], dtype=float))
+                      depth=nearness(np.asarray(depths[i], dtype=float)))
         st = int(getattr(rt, "_place_step", 0))
         if st and st not in step_frame:
             step_frame[st] = i

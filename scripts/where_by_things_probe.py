@@ -32,6 +32,7 @@ import numpy as np  # noqa: E402
 FRAMES = int(sys.argv[1]) if len(sys.argv) > 1 else 868
 BAR = float(os.environ.get("WT_BAR", 0.5))
 
+from process.carla_host import nearness  # noqa: E402
 from utils.determinism import pin  # noqa: E402
 
 pin()
@@ -55,7 +56,7 @@ def main():
     asked = []
     for i in range(n):
         fr = np.asarray(frames[i], dtype=float)
-        dp = np.asarray(depths[i], dtype=float) if depths is not None else None
+        dp = nearness(np.asarray(depths[i], dtype=float)) if depths is not None else None
         rt.see_object(fr, depth=dp)
         if i >= split:                        # СПРАШИВАЕМ ДО того, как этот кадр пополнит обстановку
             _win = getattr(getattr(rt, "_place_by_things", None), "_hold", None) or {}

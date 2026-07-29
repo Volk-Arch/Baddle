@@ -32,6 +32,7 @@ import numpy as np  # noqa: E402
 
 DATA = os.path.join(_ROOT, "media", os.environ.get("RT_SET", "carla_drive_route"))
 
+from process.carla_host import nearness  # noqa: E402
 from utils.determinism import pin  # noqa: E402
 
 pin()
@@ -75,7 +76,7 @@ def main():
     prev = None
     cont = []
     for i in range(n):
-        dp = np.asarray(depths[i], dtype=float)
+        dp = nearness(np.asarray(depths[i], dtype=float))
         cur = _segment_objects(None, dp) or []
         ms = coarse_segments(dp)
         cur_c.append(len(cur))

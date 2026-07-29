@@ -40,13 +40,12 @@ def main():
     from api.runtime import Runtime
     from core.phase_memory import PhaseMemory
 
-    fp, dpath, pp = (os.path.join(DATA, f) for f in ("frames.npy", "depths.npy", "poses.npy"))
-    if not all(os.path.exists(p) for p in (fp, dpath, pp)):
+    from utils.recording import open_set
+    rec = open_set()
+    if rec is None or not rec.has_depth or rec.poses is None:
         print(f"  [SKIP] нужны frames/depths/poses в {DATA}")
         return 1
-    frames, depths, poses = np.load(fp, mmap_mode="r"), np.load(dpath, mmap_mode="r"), np.load(pp)
-    n = min(int(os.environ.get("N_FRAMES", len(frames))), len(frames), len(poses))
-    lap, xy = poses[:n, 3].astype(int), poses[:n, :2]
+    n, lap, xy = rec.n, rec.lap, rec.xy
     laps = sorted(set(lap.tolist()))
     last = laps[-1]
     print(f"кадров {n} · кругов {len(laps)} · учим на {laps[:-1]}, спрашиваем на {last}\n")
@@ -69,9 +68,13 @@ def main():
     for i in range(n):
         # ⚠ СЦЕНУ ТОЖЕ КОРМИМ: носитель спрашивает и геометрию (`_scene_focus`), а прежняя версия
         # пробы звала только `see_object` — то есть мерила бы орган с отключённым третьим голосом.
-        _fr = np.asarray(frames[i], dtype=float)
+        # ⚠⚠ ГЛУБИНА ИДЁТ КАНАЛОМ СУБСТРАТА, а не метрами капчура: на метрах `ground_domain` не
+        # находит пола вовсе (горизонт падает в аварийный откат на половину высоты), небо
+        # становится ближайшей поверхностью и слипается в маску на четверть кадра. Мерено —
+        # `utils/recording.py`. Прежняя версия этой пробы кормила орган ВЫВЕРНУТЫМ.
+        _fr = rec.frame(i)
         rt.see_place(_fr)
-        rt.see_object(_fr, depth=np.asarray(depths[i], dtype=float))
+        rt.see_object(_fr, depth=rec.depth(i))
         st = int(getattr(rt, "_place_step", 0))
         here = getattr(rt, "_place_here", None)
         if st and st not in step_frame:
