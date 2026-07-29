@@ -51,48 +51,35 @@ def main():
     last = laps[-1]
     print(f"кадров {n} · кругов {len(laps)} · учим на {laps[:-1]}, спрашиваем на {last}\n")
 
+    # ⚠⚠ ЧИТАЕМ ПРОДАКШЕН, А НЕ СВОЮ КОПИЮ. Первая версия строила PhaseMemory сама и мерила СВОЙ
+    # вариант органа — молчаливый стык, на котором этот проект уже горел. Теперь носитель живёт в
+    # `see_object` (`_place_trace` ⊕ `_place_here`), и проба лишь сопоставляет его ответ с позами.
     rt = Runtime(auto_load=False)
-    mem = PhaseMemory()
-    stored_xy: dict = {}          # индекс снимка → поза, при которой он лёг
+    step_frame: dict = {}         # шаг носителя → кадр, на котором он лёг
     asked = err = 0
     errs, ctl = [], []
     rng = np.random.default_rng(0)
     for i in range(n):
         rt.see_object(np.asarray(frames[i], dtype=float),
                       depth=np.asarray(depths[i], dtype=float))
-        pbt = getattr(rt, "_place_by_things", None)
-        if pbt is None or not pbt._hold:
-            continue
-        keys = [k for k in pbt._hold if not str(k).startswith("chunk:")]
-        if len(keys) < 2:
-            continue
-        # ⊙ ПРОФИЛЬ КАК ВОЛНА: суперпозиция удерживаемых вещей, ВЗВЕШЕННАЯ давностью. Веса — это и есть
-        # время; невзвешенная суперпозиция даёт СОСТАВ и выбрасывает его (мерено: 0.353 против 0.295).
-        ph, _amp = pbt.superpose(keys, weights=[pbt._hold[k] for k in keys])
-        if lap[i] != last:
-            # ⊙ ts = НОМЕР КАДРА, и позу потом читаем по нему. По индексу в списке нельзя: слияние
-            # сдвигает индексы, и таблица «индекс → поза» молча начинает врать (первая версия пробы
-            # именно так не разобрала 274 ответа из 274).
-            mem.add(ph, ts=float(i))
-            stored_xy[i] = xy[i]
-            continue
-        # …и СПРАШИВАЕМ на последнем круге, ничего в память не добавляя.
-        # ⚠ adaptive=False: адаптивный порог поднимает планку над распределением кандидатов, а нам
-        # нужно СЫРОЕ ранжирование — вопрос пробы «куда указывает ближайший», а не «уверен ли он».
-        got = mem.retrieve(ph, top_k=1, min_similarity=0.0, adaptive=False)
-        if not got:
+        st = int(getattr(rt, "_place_step", 0))
+        here = getattr(rt, "_place_here", None)
+        if st and st not in step_frame:
+            step_frame[st] = i
+        if lap[i] != last or here is None:
             continue
         asked += 1
-        _idx, _sim, snap = got[0]
-        f = int(round(float(getattr(snap, "ts", -1))))
-        if f not in stored_xy:
+        f = step_frame.get(int(round(here[0])))
+        if f is None:
             err += 1
             continue
-        errs.append(float(np.hypot(*(stored_xy[f] - xy[i]))))
-        ks = list(stored_xy.values())
+        errs.append(float(np.hypot(*(xy[f] - xy[i]))))
+        ks = [xy[v] for v in step_frame.values()]
         ctl.append(float(np.hypot(*(ks[int(rng.integers(len(ks)))] - xy[i]))))
 
-    print(f"снимков в памяти: {len(mem._snapshots)} (за {len(laps) - 1} круга)")
+    _tr = getattr(rt, "_place_trace", None)
+    print(f"снимков в следе: {len(getattr(_tr, '_snapshots', []) or [])} за {n} кадров"
+          f" · шагов носителя {int(getattr(rt, '_place_step', 0))}")
     print(f"спрошено на последнем круге: {asked} · не разобрано: {err}")
     if len(errs) < 20:
         print("  [SKIP] мало ответов — конструкция не отвечает")

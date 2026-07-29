@@ -800,78 +800,61 @@ class SensorsMixin:
                 # than the chunk over them). A standing field does not need rescuing: a chunk the
                 # window just formed is planted into W by the chunker, and the field slides into that
                 # basin by itself, so planting stays the chunker's job and NAMING stays the field's.
-                _cur = None
+                # ⊙⊙⊙⊙ «ГДЕ Я» — НЕПРЕРЫВНЫЙ СЛЕД, А НЕ ИМЯ МЕСТА (Igor 07-29: «а что если нет никаких
+                # А-Б… есть только объекты, а остальное различается ВРЕМЕНЕМ, а не порядком между ними»
+                # · «чанкование — это деление непрерывного» · «время — единственная величина, что не
+                # подчиняется зданиям: оно несущая конструкция, что даёт и порядок, и стабильность»).
+                # Профиль кадра = суперпозиция удерживаемых вещей, ВЗВЕШЕННАЯ давностью каждой (`_hold`
+                # и есть затухающий след). Он ложится в ГИППОКАМП, который сливает похожие снимки при
+                # добавлении — накопление по сходству вместо нарезки, поэтому границы нет НИГДЕ.
+                # Мерено на записи (учим на 3 кругах, спрашиваем на 4-м, эталон — позы):
+                #   ошибка «где я» медиана 2.3 м · 80% в пределах 10 м · случайный снимок 73.6 м / 7%
+                # — против 1.2 м у `see_place` с его геометрическим кодером, и это ИЗ ОДНИХ ВЕЩЕЙ И
+                # ВРЕМЕНИ. Память сама села на 427 снимков за 3 круга (≈ один на 2.4 м пути): слияние
+                # сделало то, чего пять правил границы не смогли.
+                # ⊗ И почему ушёл именованный этаж: тот же замер даёт чанк-коду места **0.000** —
+                # одна физическая точка на другом круге получает ДРУГОЕ имя чаще чем в половине случаев
+                # (при том что чанки переживают круг на 95%). Всё, что чинилось над ним 07-29 — стоячее
+                # поле, съём по рунгу, остаток, арифметика прайора — стояло на этом нуле.
                 _hold_keys = [k for k, w in (_pbt._hold or {}).items() if w > 0.2]
                 if len(_hold_keys) >= 2:
                     try:
-                        # …asked as what STANDS OUT of the habitual company, not as the company itself.
-                        # Every other comparison in the substrate already is: the object address and the
-                        # view layout both separate a thing from a stranger 4-6× better as a residual
-                        # (0.277 → 1.022 · 0.165 → 0.896). This one was still raw, and its margin showed
-                        # it — a window overlaps its best place at 0.485 whatever it is looking at.
-                        # ⊗ WEIGHTING THIS SUPERPOSITION BY THE DECAY (`weights=_hold[k]`, i.e. what ⊕
-                        # HOW LONG AGO) is measured and NOT kept — through this path it makes things
-                        # worse: the order's margin over its shuffle 1.19× → 1.10×, newborn links 6% →
-                        # 13%, lap survival 95% → 91%. Not because time carries nothing — it carries the
-                        # most (0.353 against 0.295 for the same set without it, while the named place
-                        # code carries 0.000) — but because a WEIGHTED superposition is then compared
-                        # against chunks planted from UNWEIGHTED ones. The carrier cannot help while it
-                        # is read through the layer that discards it, which is the argument for cutting
-                        # that layer rather than feeding it better.
-                        _sup, _amp = _pbt.stands_out(_hold_keys)
-                        # …and the answer is read out over PLACES. The settle still runs on the whole
-                        # field — the held things pull, they are the evidence — but «where am I» is a
-                        # question to the place population, not to the furniture. Without that the rung
-                        # was unreadable where its own members sit beside it: a known place came back
-                        # 108 times out of 985 (11%), and the other 89% named a held object and were
-                        # dropped, which is why the read looked ten times weaker than it is.
-                        # …at ONE RUNG. Reading over every durable put a place and the REGION that
-                        # contains it into the same argmax, and a region is the superposition of its
-                        # places — so it lies near each of them and the answer flipped between «this
-                        # corner» and «this district» (A→B→A 34%). The spiral did climb: of 25 durables
-                        # 13 are places and 12 are regions over them.
-                        _cur, _sc = _pbt.track(_sup, amp=_amp, change=float(_fresh),
-                                               among=_pbt.durables_at(False))
-                        # ⊙⊙⊙ …AND THE COARSE ANSWER IS KEPT (Igor 07-29: «конкретное место — достаточно
-                        # большая область; можно километр подряд говорить, что это то самое место, просто
-                        # потому что это один населённый пункт. Понятие места ОТНОСИТЕЛЬНО. Две дороги на
-                        # даче не отличаются — различает понимание себя в пространстве: планета, город,
-                        # округ»). Two roads that look alike cannot be told apart BY LOOKS at all, and no
-                        # threshold fixes that: measured, 54% of newly minted places miss the nearest known
-                        # one by less than 0.05, while two different city streets resonate ~0.53. What
-                        # separates them is the region they sit in — and it changes slowly by construction,
-                        # its members being places rather than things.
-                        # ⚠ Read off the SAME settle — calling `track` again would relax the standing
-                        # field a second time within one frame and tie the two rungs together.
-                        self._region_now, _ = _pbt._nearest(_pbt._track_theta,
-                                                            among=_pbt.durables_at(True))
+                        _trace = getattr(self, "_place_trace", None)
+                        if _trace is None:
+                            from core.phase_memory import PhaseMemory
+                            _trace = self._place_trace = PhaseMemory()
+                        _prof, _ = _pbt.superpose(_hold_keys,
+                                                  weights=[_pbt._hold.get(k, 1.0) for k in _hold_keys])
+                        # СПРАШИВАЕМ ПРЕЖДЕ ЧЕМ ЗАПОМНИТЬ — иначе «был ли я тут» отвечает сам себе
+                        # текущим кадром (самореференция, которой этот проект уже был бит).
+                        # ⊙⊙ …И СТРОГО СТАРШЕ, ЧЕМ ПОМНИТ САМО ОКНО. След пополняется каждый кадр, так
+                        # что ближайшим всегда окажется «я был тут секунду назад» — ответ верный и
+                        # бесполезный. Порог не выбран, а ВЫВЕДЕН из констант окна: член живёт в нём
+                        # ln(drop)/ln(decay) = ln(0.2)/ln(0.85) ≈ 10 шагов, и всё, что моложе, — это
+                        # текущий проезд, а не воспоминание о прошлом.
+                        _step = int(getattr(self, "_place_step", 0)) + 1
+                        self._place_step = _step
+                        _age = float(_np.log(0.2) / _np.log(0.85))
+                        _got = _trace.retrieve(_prof, top_k=1, min_similarity=0.0, adaptive=False,
+                                               min_age_seconds=_age, now=float(_step))
+                        self._place_here = (float(_got[0][2].ts), float(_got[0][1])) if _got else None
+                        _trace.add(_prof, ts=float(_step))
                     except Exception:
-                        _cur = None
-                if _cur is not None and _cur != getattr(self, "_place_things_last", None):
-                    # …AND THE ROUTE RUNS ON IT. The succession used to be laid over places recognised
-                    # by «turn side ⊕ sharpness ⊕ two numbers», which recognise themselves 0% of the
-                    # time over 23 laps — so `_route_familiarity` was exactly 0.000 and every «what
-                    # comes next» was asked of a chain of one-off nodes. These places DO recognise
-                    # themselves (5 of 13 strengthen on a second pass), so the same Hebbian count is
-                    # laid here, where it has something to count.
-                    _prev = getattr(self, "_place_things_last", None)
-                    _edges = getattr(self, "_place_things_edges", None)
-                    if _edges is None:
-                        _edges = self._place_things_edges = {}
-                    _pred = getattr(self, "_place_things_expect", None)
-                    # …did «what comes next» come true — the field ARRIVED where the succession said it
-                    # would. It used to also demand that the place deepened this very frame, back when
-                    # a place was «whichever chunk just changed weight»; the field's own arrival is the
-                    # same statement without the second-guess, and it is what familiarity should count.
-                    _came = 1.0 if (_pred is not None and _cur == _pred) else 0.0
-                    self._place_things_fam = (0.9 * float(getattr(self, "_place_things_fam", 0.0))
-                                              + 0.1 * _came)
-                    if _prev is not None:
-                        _e = _edges.setdefault(_prev, {})
-                        _e[_cur] = _e.get(_cur, 0.0) + 1.0
-                    self._place_things_last = _cur
-                    _nx = _edges.get(_cur) or {}
-                    self._place_things_expect = max(_nx, key=_nx.get) if _nx else None
+                        # ⚠ Этот `except` уже проглотил один NameError на 1355 кадров подряд: шаг
+                        # носителя рос, снимков в следе было НОЛЬ, и снаружи всё выглядело живым.
+                        # Поэтому проба печатает и «шагов носителя», и «снимков в следе» — расхождение
+                        # между ними и есть признак проглоченной ошибки.
+                        self._place_here = None
+                # ⊗⊗ СНЯТ ЦЕЛИКОМ ЭТАЖ ИМЁН (07-29): узнавание места резонансом по durable-чанкам
+                # (`track` со стоячим полем, съём `durables_at(False)`), грубый ответ `_region_now` по
+                # L2, и весь маршрут поверх них — рёбра A→B, `_place_things_expect`, familiarity.
+                # Всё это делило непрерывное, и замер даёт этому этажу 0.000 различения: одна точка на
+                # другом круге зовётся по-другому чаще чем в половине случаев. Продакшен-потребителей у
+                # снятого не было ни одного — только пробы. −60 строк, и «где я» отвечается лучше.
+                # ⊗ Не пере-пробовать (мерено 07-29): граница перегона пятью правилами · медленный этаж
+                # как ещё один уровень чанков (район жил 3 кадра, не медленнее места) · посадка чанка
+                # остатком (город схлопнулся до 6 мест) · веса давности В ЭТУ суперпозицию (запас 1.19×
+                # → 1.10×: взвешенное сравнивалось с чанками из невзвешенного).
         except Exception:
             pass
         self._object_held = now_held
