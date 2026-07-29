@@ -108,6 +108,7 @@ class BeliefCore:
         # `_ground_consequence` заземляет слово о предмете, на этаж выше.
         self._charge: dict[str, float] = {}
         self._hold_phases: dict[str, np.ndarray] = {}             # held concept's phases (for re-planting)
+        self._track_theta: np.ndarray | None = None               # standing field of `track` — «где я сейчас»
         self._chunk_src: dict[str, list] = {}                     # chunk key → [(member key, phases)] (recursive «разворот»)
         self._durable_chunks: dict[str, list] = {}                # chunk key → [phases, weight, src] — CONSOLIDATED, survives reset
         self._durable_concepts: dict[str, list] = {}              # concept nid → [phases, weight] — held-activity → WAVE resident (3a)
@@ -355,6 +356,35 @@ class BeliefCore:
         target = self._nodes.get(expect) if expect else None
         settled = self._settle(np.asarray(phases, dtype=float) % TWO_PI, steps, target=target, mu=mu)
         return self._nearest(settled)
+
+    def track(self, phases: np.ndarray, amp: "np.ndarray | None" = None,
+              change: float = 1.0, steps: int = 80) -> tuple[str | None, float]:
+        """WHERE THE FIELD IS NOW — recognition as a STANDING state nudged by CHANGE, not recomputed.
+
+        `recognize` answers «what is this percept» from scratch: it seeds the settle with the percept
+        and relaxes, so two consecutive near-identical inputs are two independent draws and can land in
+        different basins. That is the right operation for a QUESTION asked once. It is the wrong one for
+        a stream, and the difference was measured on the driven route: the place a car is in was re-derived
+        every frame and lived a median of THREE frames, 47% of visits ≤2 — the succession built on it was
+        chatter, and its order carried no more information than a shuffle of the same places (5% vs 4%).
+
+        Igor 07-29: «оно каждый раз считается заново, а мы во многих местах начинали считать что
+        ИЗМЕНИЛОСЬ в волне, вместо обсчёта каждого. Зрение у человека тоже — достраивает картинку на
+        основе active inference и саккад, но мониторит только изменения в кадре.» So the field KEEPS its
+        phase between calls and the percept enters as a top-down-shaped pull whose strength is `change`:
+        nothing new in the window → no pull, the field simply relaxes deeper into the basin it is already
+        in («узнал место — и каждый тик НЕ спрашиваешь, новое это или нет»); the company turns over →
+        the pull grows and carries the field out. Hysteresis is then PHYSICS, not a rule: no bar to tune,
+        no «don't switch unless», and `change` is a quantity the caller already computes (how much of the
+        held set is new — the same number that frays the window).
+
+        Returns the nearest node + overlap, like `recognize`. `reset` drops the standing field."""
+        p = np.asarray(phases, dtype=float) % TWO_PI
+        if self._track_theta is None or self._track_theta.shape != p.shape:
+            self._track_theta = p.copy()                  # first look — the field starts at the percept
+        self._track_theta = self._settle(self._track_theta, steps, amp=amp,
+                                         target=p, mu=max(0.0, float(change)))
+        return self._nearest(self._track_theta)
 
     def _predicted_next(self, from_phases: np.ndarray, backward: bool = False) -> tuple[np.ndarray, str | None, float]:
         """Predict the NEXT node (forward=effect, backward=cause) as a CLEAN read of the DIRECTED topology
@@ -758,6 +788,7 @@ class BeliefCore:
         self.W_sym = self._base_sym.copy()
         self.W_asym = self._base_asym.copy()
         self._nodes = dict(self._base_nodes)
+        self._track_theta = None                             # the window swapped — «где я» is no longer here
         # A durable that is still HELD is re-planted by the caller — take it out of the copy rather
         # than doubling its basin (the old code skipped it while re-planting everything else).
         for ck in self._hold_phases:

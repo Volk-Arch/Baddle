@@ -770,7 +770,6 @@ class SensorsMixin:
             _fresh = len(now_held - _prev_held) / float(len(now_held) or 1)
             _items = [(o, protos[o]) for o in sorted(now_held) if o in protos]
             if _items:
-                _before = {k: v[1] for k, v in _pbt._durable_chunks.items()}
                 _pbt.accrete_window(_items, fray=1.0 + float(_fresh))
                 # WHICH place this is — the chunk that DEEPENED if the road came back to one it knows,
                 # a fresh one otherwise. Same read `_lay_stretch` uses; anything else picks an arbitrary
@@ -778,28 +777,39 @@ class SensorsMixin:
                 # ⊙⊙⊙ WHERE AM I — BY RESONANCE, not by which chunk happened to deepen. Vision lives in
                 # the SAME wave field as thought (superposition · attractors · abstractions = chunk of
                 # chunks · the asym «what follows what»), so a place has to be recognised the way every
-                # other chunk is: superpose what the window holds and let it SETTLE onto an attractor.
+                # other chunk is: superpose what the window holds and let the field SETTLE.
                 # This is the answer to what the lap gate exposed — objects survive a pass well (38 of
                 # 50 seen on more than one lap) while places did not (3 of 13), because a chunk was
                 # identified by WHERE IT WAS CUT: the window overflows at a different point on the
                 # second pass, so the composition differs and a new place is born. A settle does not
                 # care where the cut fell — a similar company answers on the same attractor. The same
                 # disease killed five stretch-boundary rules today; this is the cure for both floors.
-                _deep = [k for k, v in _pbt._durable_chunks.items()
-                         if k in _before and v[1] > _before[k] + 1e-9]
-                _new = [k for k in _pbt._durable_chunks if k not in _before]
+                # ⊙⊙⊙ …AND THE FIELD STANDS BETWEEN FRAMES (Igor 07-29: «оно каждый раз считается заново,
+                # а мы во многих местах начинали считать что ИЗМЕНИЛОСЬ в волне; зрение у человека тоже
+                # мониторит только изменения в кадре»). Re-deriving the place from scratch every frame
+                # made two near-identical windows two independent draws: the place lived a MEDIAN OF
+                # THREE FRAMES, 47% of visits ≤2, and the succession laid over that chatter carried no
+                # order at all (5% of transitions repeated across laps against 4% for a shuffle of the
+                # same places — while the recorded path repeats to 0.21 m). `track` keeps the field and
+                # lets the percept pull it only as hard as the company CHANGED, so staying put costs
+                # nothing and leaving requires the world to actually turn over.
+                # ⊘ And this is what let «take whatever chunk just deepened» go. That branch existed
+                # because a from-scratch settle answered with a known place only 10% of the time (985
+                # asks, 101 answers — `_nearest` scans every planted node and the place core holds the
+                # objects too, so a superposition of two or three held things sits nearer one of THEM
+                # than the chunk over them). A standing field does not need rescuing: a chunk the
+                # window just formed is planted into W by the chunker, and the field slides into that
+                # basin by itself, so planting stays the chunker's job and NAMING stays the field's.
                 _cur = None
                 _hold_keys = [k for k, w in (_pbt._hold or {}).items() if w > 0.2]
                 if len(_hold_keys) >= 2:
                     try:
-                        _sup, _ = _pbt.superpose(_hold_keys)
-                        _hit, _sc = _pbt.recognize(_sup)
+                        _sup, _amp = _pbt.superpose(_hold_keys)
+                        _hit, _sc = _pbt.track(_sup, amp=_amp, change=float(_fresh))
                         if _hit is not None and _hit in _pbt._durable_chunks:
                             _cur = _hit                       # the company answered on a known place
                     except Exception:
                         _cur = None
-                if _cur is None:                              # nothing resonated — take what just formed
-                    _cur = (_deep or _new or [None])[0]
                 if _cur is not None and _cur != getattr(self, "_place_things_last", None):
                     # …AND THE ROUTE RUNS ON IT. The succession used to be laid over places recognised
                     # by «turn side ⊕ sharpness ⊕ two numbers», which recognise themselves 0% of the
@@ -812,9 +822,13 @@ class SensorsMixin:
                     if _edges is None:
                         _edges = self._place_things_edges = {}
                     _pred = getattr(self, "_place_things_expect", None)
-                    _hit = 1.0 if (_pred is not None and _cur == _pred and _cur in _deep) else 0.0
+                    # …did «what comes next» come true — the field ARRIVED where the succession said it
+                    # would. It used to also demand that the place deepened this very frame, back when
+                    # a place was «whichever chunk just changed weight»; the field's own arrival is the
+                    # same statement without the second-guess, and it is what familiarity should count.
+                    _came = 1.0 if (_pred is not None and _cur == _pred) else 0.0
                     self._place_things_fam = (0.9 * float(getattr(self, "_place_things_fam", 0.0))
-                                              + 0.1 * _hit)
+                                              + 0.1 * _came)
                     if _prev is not None:
                         _e = _edges.setdefault(_prev, {})
                         _e[_cur] = _e.get(_cur, 0.0) + 1.0

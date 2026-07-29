@@ -73,18 +73,40 @@ def main():
     rec_log: list = []
 
     def _instrument(bc):
-        _orig = bc.recognize
+        _orig = bc.track
 
         def _rec(phases, *a, **k):
             hit, sc = _orig(phases, *a, **k)
             rec_log.append((hit, float(sc), bool(hit is not None and hit in bc._durable_chunks)))
             return hit, sc
-        bc.recognize = _rec
+        bc.track = _rec
+
+    # ⊙⊙⊙ ПОЧЕМУ РОЖДАЕТСЯ НОВОЕ МЕСТО ТАМ, ГДЕ УЖЕ БЫЛ. Чанкер, закрывая окно, сверяет сложившийся
+    # чанк с durable-набором по ВЫУЧЕННОЙ ширине бассейна и либо углубляет, либо минтит новый. Если
+    # промах ложится ВПЛОТНУЮ к бару — виновата ширина. Если далеко — состав окна не инвариантен к
+    # проезду, и бар крутить бессмысленно (ровно этим вчера закрылся старый этаж мест: 0.242 при
+    # баре 0.88, «чуть-чуть не дотянул» 0%).
+    minted: list = []
+
+    def _mint_watch(pbt, before_keys, before_ph):
+        for k, e in pbt._durable_chunks.items():
+            if k in before_keys or not before_ph:
+                continue
+            cph = np.asarray(e[0], dtype=float)
+            sims = {d: float(np.cos(cph - np.asarray(p)).mean()) for d, p in before_ph.items()}
+            bd = max(sims, key=sims.get)
+            minted.append((sims[bd], float(pbt._durable_chunks[bd][3])))   # (лучшее сходство, ЕГО бар)
 
     for i in range(n):
         fr = np.asarray(frames[i], dtype=float)
         dp = np.asarray(depths[i], dtype=float) if depths is not None else None
+        _p0 = getattr(rt, "_place_by_things", None)
+        _bk = set(_p0._durable_chunks) if _p0 is not None else set()
+        _bp = {k: np.asarray(v[0], dtype=float).copy()
+               for k, v in _p0._durable_chunks.items()} if _p0 is not None else {}
         rt.see_object(fr, depth=dp)
+        if _p0 is not None:
+            _mint_watch(_p0, _bk, _bp)
         _pbt0 = getattr(rt, "_place_by_things", None)
         if _pbt0 is not None and not getattr(_pbt0, "_instrumented", False):
             _instrument(_pbt0)
@@ -240,6 +262,17 @@ def main():
               f" ({_ans / len(rec_log):.0%}) · остальное ушло в запасной путь «что углубилось»")
         print(f"      overlap ответа: медиана {np.median(_sc):.3f} · квартили"
               f" {np.percentile(_sc, 25):.3f}/{np.percentile(_sc, 75):.3f}")
+
+    if minted:
+        _s = np.asarray([s for s, _b in minted])
+        _gap = np.asarray([b - s for s, b in minted])
+        print(f"\n  ⊙ РОЖДЕНИЕ НОВОГО МЕСТА: минтов {len(minted)} ·"
+              f" сходство с ближайшим известным медиана {np.median(_s):.3f}"
+              f" (90-й {np.percentile(_s, 90):.3f})")
+        print(f"      НЕДОБОР ДО ЕГО БАРА: медиана {np.median(_gap):.3f} ·"
+              f" минтов, промахнувшихся меньше чем на 0.05: {int((_gap < 0.05).sum())}"
+              f" ({(_gap < 0.05).mean():.0%})")
+        print(f"      → {'ПРОМАХ У БАРА — виновата ширина бассейна' if (_gap < 0.05).mean() > 0.3 else 'ПРОМАХ ДАЛЕКО ОТ БАРА — состав окна не инвариантен, бар крутить бессмысленно'}")
 
     o_multi = sum(1 for v in obj_laps.values() if len(v) > 1)
     p_multi = sum(1 for v in place_laps.values() if len(v) > 1)
