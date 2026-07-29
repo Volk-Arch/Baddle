@@ -393,6 +393,10 @@ class BeliefCore:
         p = np.asarray(phases, dtype=float) % TWO_PI
         if self._track_theta is None or self._track_theta.shape != p.shape:
             self._track_theta = p.copy()                  # first look — the field starts at the percept
+        # ⊗ PAYING FOR THE RELAXATION ITSELF BY `change` (steps = steps·change, so a frame bringing
+        # nothing new does not re-settle at all) was built and measured on the driven route: chatter
+        # 52% → 53%, A→B→A returns 34% → 33%, order against its shuffle unmoved. It buys nothing, so
+        # it is not kept — the name does not chatter because the field is dragged each frame.
         self._track_theta = self._settle(self._track_theta, steps, amp=amp,
                                          target=p, mu=max(0.0, float(change)))
         return self._nearest(self._track_theta, among=among)
@@ -1024,6 +1028,19 @@ class BeliefCore:
                 self._durable_chunks[chunk_key] = [cph.copy(), _DURABLE_CHUNK_INIT,
                                                    list(self._chunk_src[chunk_key]), own, [own]]
                 self._base_plant(chunk_key, self._durable_chunks[chunk_key])
+
+    def durables_at(self, of_chunks: bool = False) -> dict:
+        """The durable chunks of ONE RUNG. `of_chunks=False` — those whose members are concretes (a
+        PLACE over things); `True` — those whose members are themselves chunks (a REGION over places).
+
+        The same test `_chunk_aged` already matches by, given to the READER. A rung and the rung above
+        it are distinct and must be compared like with like — the chunker obeys that, the readout did
+        not, and mixing them is not harmless: a region IS the superposition of its places, so it sits
+        near every one of them and an argmax over the whole durable set flips between «I am at this
+        corner» and «I am in this district». Measured on the driven route — A→B→A returns 34%, and the
+        settled overlap 0.372, far too shallow for a field that has actually fallen into a basin."""
+        return {k: e for k, e in self._durable_chunks.items()
+                if any(str(mk).startswith("chunk:") for mk, _ in (e[2] or ())) == bool(of_chunks)}
 
     def chunk_members(self, key: str) -> list:
         """The member keys folded into a chunk-slot — ONE level of «разворот». Empty for a concrete. For a

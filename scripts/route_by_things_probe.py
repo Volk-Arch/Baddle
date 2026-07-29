@@ -77,7 +77,8 @@ def main():
 
         def _rec(phases, *a, **k):
             hit, sc = _orig(phases, *a, **k)
-            rec_log.append((hit, float(sc), bool(hit is not None and hit in bc._durable_chunks)))
+            rec_log.append((hit, float(sc), bool(hit is not None and hit in bc._durable_chunks),
+                            float(k.get("change", 1.0))))
             return hit, sc
         bc.track = _rec
 
@@ -87,6 +88,9 @@ def main():
     # проезду, и бар крутить бессмысленно (ровно этим вчера закрылся старый этаж мест: 0.242 при
     # баре 0.88, «чуть-чуть не дотянул» 0%).
     minted: list = []
+    win_log: list = []
+    reg_walk: list = []                        # РАЙОН по мере смены — грубый ответ «где я»
+    reg_at: list = []
 
     def _mint_watch(pbt, before_keys, before_ph):
         for k, e in pbt._durable_chunks.items():
@@ -104,9 +108,16 @@ def main():
         _bk = set(_p0._durable_chunks) if _p0 is not None else set()
         _bp = {k: np.asarray(v[0], dtype=float).copy()
                for k, v in _p0._durable_chunks.items()} if _p0 is not None else {}
+        _held_prev = set(getattr(rt, "_object_held", None) or ())
         rt.see_object(fr, depth=dp)
         if _p0 is not None:
             _mint_watch(_p0, _bk, _bp)
+        # ⊙⊙ СКОЛЬЗИТ ЛИ ОКНО ВООБЩЕ. `change` вырождена в обе стороны — ноль значит и «состав держится»,
+        # и «держать нечего», единица — и «сменилось всё», и «в кадре одна новая вещь». Размер множества
+        # ⊕ перекрытие соседних кадров разделяют эти случаи, а без них любой вывод про окно повиснет.
+        _held_now = set(getattr(rt, "_object_held", None) or ())
+        _u = len(_held_prev | _held_now)
+        win_log.append((len(_held_now), len(_held_prev & _held_now) / _u if _u else float("nan")))
         _pbt0 = getattr(rt, "_place_by_things", None)
         if _pbt0 is not None and not getattr(_pbt0, "_instrumented", False):
             _instrument(_pbt0)
@@ -114,6 +125,10 @@ def main():
         rt.see_place(fr)
         for o in (getattr(rt, "_object_held", None) or ()):
             obj_laps[o].add(int(lap[i]))
+        _rg = getattr(rt, "_region_now", None)
+        if _rg is not None and (not reg_walk or reg_walk[-1] != _rg):
+            reg_walk.append(_rg)
+            reg_at.append(i)
         cur = getattr(rt, "_place_things_last", None)
         if cur is not None:
             place_laps[cur].add(int(lap[i]))
@@ -256,12 +271,51 @@ def main():
     print(f"      из них ВОЗВРАТОВ A→B→A: {pong} из {max(1, len(walk) - 2)}"
           f" ({pong / max(1, len(walk) - 2):.0%})")
     if rec_log:
-        _ans = sum(1 for _h, _s, _d in rec_log if _d)
-        _sc = np.asarray([s for _h, s, _d in rec_log])
+        _ans = sum(1 for _h, _s, _d, _c in rec_log if _d)
+        _sc = np.asarray([s for _h, s, _d, _c in rec_log])
         print(f"  ⊙ РЕЗОНАНС: спрошен {len(rec_log)} раз · ответил ИЗВЕСТНЫМ МЕСТОМ {_ans}"
               f" ({_ans / len(rec_log):.0%}) · остальное ушло в запасной путь «что углубилось»")
         print(f"      overlap ответа: медиана {np.median(_sc):.3f} · квартили"
               f" {np.percentile(_sc, 25):.3f}/{np.percentile(_sc, 75):.3f}")
+        # …и САМА ВЕЛИЧИНА «сколько сменилось». Она правит тягу перцепта, а значит любой вывод про
+        # стояние поля держится на ней. Если она почти всегда 1.0, то «поле стоит между кадрами» —
+        # утверждение, которое ни разу не проверялось: тяга полная каждый кадр.
+        _ch = np.asarray([c for _h, _s, _d, c in rec_log])
+        print(f"  ⊙ СМЕНА СОСТАВА (`change`, она же тяга перцепта): медиана {np.median(_ch):.3f} ·"
+              f" квартили {np.percentile(_ch, 25):.3f}/{np.percentile(_ch, 75):.3f} ·"
+              f" кадров с ПОЛНОЙ сменой (≥0.99): {int((_ch >= 0.99).sum())} ({(_ch >= 0.99).mean():.0%})")
+
+    if win_log:
+        _sz = np.asarray([s for s, _o in win_log], dtype=float)
+        _ov = np.asarray([o for _s, o in win_log], dtype=float)
+        _ov = _ov[~np.isnan(_ov)]
+        print(f"\n  ⊙ ОКНО ВЕЩЕЙ: держится {np.median(_sz):.0f} вещей (квартили"
+              f" {np.percentile(_sz, 25):.0f}/{np.percentile(_sz, 75):.0f}) ·"
+              f" кадров с ПУСТЫМ окном {int((_sz == 0).sum())} ({(_sz == 0).mean():.0%})")
+        print(f"      перекрытие с прошлым кадром: медиана {np.median(_ov):.2f} ·"
+              f" кадров, где не совпало НИЧЕГО: {int((_ov == 0).sum())} ({(_ov == 0).mean():.0%})")
+        print(f"      → {'ОКНО СКОЛЬЗИТ' if np.median(_ov) > 0.5 else 'ОКНО НЕ СКОЛЬЗИТ, А ПОДМЕНЯЕТСЯ — место собирать не из чего'}")
+
+    # ⊙⊙⊙ ПОДНЯЛАСЬ ЛИ СПИРАЛЬ НАД МЕСТАМИ. Рамка Игоря 07-29: «километр подряд это то самое место,
+    # потому что это один населённый пункт — понятие места ОТНОСИТЕЛЬНО; две дороги на даче не
+    # отличаются, различает только понимание себя в пространстве: планета, город, округ». В терминах
+    # субстрата это ВЛОЖЕННОСТЬ, а не координата, и аппарат для неё уже есть — чанкер рекурсивен и
+    # матчит только внутри своего уровня. Вопрос, который надо задать ПЕРЕД стройкой: родился ли
+    # второй этаж сам? Если L2 ровно ноль — этаж района пуст, и «карта местности» отсутствует именно
+    # как рунг, а не как признак.
+    if dur:
+        _l2 = sum(1 for e in dur.values()
+                  if any(str(mk).startswith("chunk:") for mk, _ in (e[2] or ())))
+        print(f"\n  ⊙ ЭТАЖИ КАРТЫ: мест (L1) {len(dur) - _l2} · РАЙОНОВ (L2, члены — сами места) {_l2}")
+        print(f"      → {'спираль ПОДНЯЛАСЬ над местами' if _l2 else 'спираль НЕ поднялась — рунга «район» не существует, место решается только локальной внешностью'}")
+        if reg_walk:
+            _rd = np.diff(np.asarray(reg_at + [n]))
+            _uniq = len(set(reg_walk))
+            print(f"      РАЙОН как ответ «где я»: сменился {len(reg_walk) - 1} раз ·"
+                  f" различных {_uniq} · держится медиану {np.median(_rd):.0f} кадров"
+                  f" (максимум {_rd.max():.0f})")
+            _pl_med = float(np.median(np.diff(np.asarray(dwell_at + [n])))) if len(dwell_at) >= 2 else 1.0
+            print(f"      → {'район ДЕРЖИТСЯ дольше места' if np.median(_rd) > 2 * max(1.0, _pl_med) else 'район меняется НЕ медленнее места — рунг не даёт грубого ответа'}")
 
     if minted:
         _s = np.asarray([s for s, _b in minted])

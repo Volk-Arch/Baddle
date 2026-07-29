@@ -811,8 +811,26 @@ class SensorsMixin:
                         # was unreadable where its own members sit beside it: a known place came back
                         # 108 times out of 985 (11%), and the other 89% named a held object and were
                         # dropped, which is why the read looked ten times weaker than it is.
+                        # …at ONE RUNG. Reading over every durable put a place and the REGION that
+                        # contains it into the same argmax, and a region is the superposition of its
+                        # places — so it lies near each of them and the answer flipped between «this
+                        # corner» and «this district» (A→B→A 34%). The spiral did climb: of 25 durables
+                        # 13 are places and 12 are regions over them.
                         _cur, _sc = _pbt.track(_sup, amp=_amp, change=float(_fresh),
-                                               among=_pbt._durable_chunks)
+                                               among=_pbt.durables_at(False))
+                        # ⊙⊙⊙ …AND THE COARSE ANSWER IS KEPT (Igor 07-29: «конкретное место — достаточно
+                        # большая область; можно километр подряд говорить, что это то самое место, просто
+                        # потому что это один населённый пункт. Понятие места ОТНОСИТЕЛЬНО. Две дороги на
+                        # даче не отличаются — различает понимание себя в пространстве: планета, город,
+                        # округ»). Two roads that look alike cannot be told apart BY LOOKS at all, and no
+                        # threshold fixes that: measured, 54% of newly minted places miss the nearest known
+                        # one by less than 0.05, while two different city streets resonate ~0.53. What
+                        # separates them is the region they sit in — and it changes slowly by construction,
+                        # its members being places rather than things.
+                        # ⚠ Read off the SAME settle — calling `track` again would relax the standing
+                        # field a second time within one frame and tie the two rungs together.
+                        self._region_now, _ = _pbt._nearest(_pbt._track_theta,
+                                                            among=_pbt.durables_at(True))
                     except Exception:
                         _cur = None
                 if _cur is not None and _cur != getattr(self, "_place_things_last", None):
