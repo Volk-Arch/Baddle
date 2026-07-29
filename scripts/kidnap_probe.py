@@ -11,13 +11,18 @@
 (`_scene_focus`, PPA-природа) и временнóй контекст вещей («что ⊕ как давно»). Ни один не участвует в
 построении другого, значит согласие не циркулярно.
 
-⚠ И почему это НЕ проверить на знакомой записи: там носитель не ошибается ВООБЩЕ (0.4 м медианы, 0%
-хвоста, 100% в пределах 10 м), а величину нельзя валидировать против исхода, который не варьируется —
-на знакомом маршруте расхождение «предсказало» 0.4 против 0.3 м, то есть ничего. Проверять надо ТАМ,
-ГДЕ СУБСТРАТ ДОЛЖЕН ПОТЕРЯТЬСЯ.
+⚠⚠ И ДВА КАПКАНА, в оба из которых первая версия попала (Igor: «а ты уверен, что обе записи не в
+одном городе? и поэтому он частично узнал»):
+  ① «ЧУЖАЯ» ЗАПИСЬ ОКАЗАЛАСЬ ТЕМ ЖЕ МАРШРУТОМ. `carla_route` лежит в 0.6 м (медиана) от домашних поз,
+     100% кадров ближе 3 м — никакого похищения, субстрат узнавал то, что ВИДЕЛ, и правильно. Поэтому
+     «чужое» здесь берётся по ПОЗАМ (`carla_wander`: медиана 39.9 м, 45% кадров дальше 50 м), а кадры
+     делятся на РЕАЛЬНО далёкие и близкие — эталон судит запись, а не узнавание.
+  ② РАСХОЖДЕНИЕ В ШАГАХ МЕРИТ НЕ ТО. Одно место, посещённое на четырёх кругах, даёт снимки в сотнях
+     шагов друг от друга, так что «354 шага» могли означать «оба указали на ЭТО место, но на разные
+     проезды». Честная мерка — РАССТОЯНИЕ МЕЖДУ ОТВЕТАМИ В МЕТРАХ.
 
-Проба: наполняем след ОДНОЙ записью, затем подсовываем ДРУГУЮ (другой заезд — «похищение») и смотрим,
-падает ли уверенность. Контроль — те же величины на ЗНАКОМЫХ кадрах той же сессии.
+⊙ И почему это нельзя проверить дома: там носитель не ошибается ВООБЩЕ (0.4 м, 0% хвоста), а величину
+нельзя валидировать против исхода, который не варьируется.
 
 Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/kidnap_probe.py
 """
@@ -36,7 +41,7 @@ from utils.determinism import pin  # noqa: E402
 pin()
 
 HOME = os.path.join(_ROOT, "media", "carla_drive_route")
-AWAY = os.path.join(_ROOT, "media", "carla_route")
+AWAY = os.path.join(_ROOT, "media", "carla_wander")
 
 
 def main():
@@ -48,55 +53,60 @@ def main():
             return 1
     hf = np.load(os.path.join(HOME, "frames.npy"), mmap_mode="r")
     hd = np.load(os.path.join(HOME, "depths.npy"), mmap_mode="r")
+    hp = np.load(os.path.join(HOME, "poses.npy"))
     af = np.load(os.path.join(AWAY, "frames.npy"), mmap_mode="r")
     ad = np.load(os.path.join(AWAY, "depths.npy"), mmap_mode="r")
-    n_home = min(int(os.environ.get("N_HOME", 900)), len(hf))
-    n_away = min(int(os.environ.get("N_AWAY", 200)), len(af))
+    ap = np.load(os.path.join(AWAY, "poses.npy"))
+    n_home = min(int(os.environ.get("N_HOME", 900)), len(hf), len(hp))
+    n_away = min(int(os.environ.get("N_AWAY", 400)), len(af), len(ap))
 
     rt = Runtime(auto_load=False)
+    step_pose: dict = {}          # шаг носителя → поза, на которой он лёг (обе записи)
+    rows = []                     # (далеко ли ПО ПРАВДЕ, сходство, расхождение в МЕТРАХ)
 
-    def feed(fr, dp):
+    def feed(fr, dp, pose, truth_far):
         f = np.asarray(fr, dtype=float)
         rt.see_place(f)
         rt.see_object(f, depth=np.asarray(dp, dtype=float))
-        return (getattr(rt, "_place_here", None), getattr(rt, "_place_agree", None))
+        st = int(getattr(rt, "_place_step", 0))
+        if st and st not in step_pose:
+            step_pose[st] = pose
+        g, o = getattr(rt, "_place_here", None), getattr(rt, "_place_here_obj", None)
+        if g is None or o is None or truth_far is None:
+            return
+        pg, po = step_pose.get(int(round(g[0]))), step_pose.get(int(round(o[0])))
+        if pg is None or po is None:
+            return
+        rows.append((truth_far, float(g[1]), float(np.hypot(*(pg - po)))))
 
-    print(f"ДОМА: {n_home} кадров записи {os.path.basename(HOME)}")
-    home_sim, home_ag = [], []
+    print(f"ДОМА: {n_home} кадров {os.path.basename(HOME)}")
     for i in range(n_home):
-        here, ag = feed(hf[i], hd[i])
-        if i > n_home * 0.6:                      # вторая половина — уже знакомая местность
-            if here is not None:
-                home_sim.append(float(here[1]))
-            if ag is not None:
-                home_ag.append(float(ag))
+        feed(hf[i], hd[i], hp[i, :2], 0.0 if i > n_home * 0.6 else None)
 
-    print(f"ПОХИЩЕНИЕ: {n_away} кадров ДРУГОГО заезда ({os.path.basename(AWAY)})")
-    away_sim, away_ag = [], []
+    # …и «ПОХИЩЕНИЕ»: кадры делятся по ПРАВДЕ — как далеко эта поза от всего, что субстрат видел.
+    home_xy = hp[:n_home, :2]
+    far = np.sqrt(((ap[:n_away, None, :2] - home_xy[None, :, :]) ** 2).sum(-1)).min(1)
+    print(f"ЧУЖОЕ: {n_away} кадров {os.path.basename(AWAY)} · дальше 50 м от дома: {(far > 50).mean():.0%}")
     for i in range(n_away):
-        here, ag = feed(af[i], ad[i])
-        if here is not None:
-            away_sim.append(float(here[1]))
-        if ag is not None:
-            away_ag.append(float(ag))
+        feed(af[i], ad[i], ap[i, :2], float(far[i]))
 
-    print(f"\n{'':<26}{'дома':>10}{'похищен':>12}")
-    rows = []
-    for nm, h, a in (("сходство с вспомненным", home_sim, away_sim),
-                     ("расхождение кодов, шагов", home_ag, away_ag)):
-        if len(h) >= 20 and len(a) >= 20:
-            mh, ma = float(np.median(h)), float(np.median(a))
-            rows.append((nm, mh, ma))
-            print(f"{nm:<26}{mh:>10.3f}{ma:>12.3f}")
+    r = np.asarray(rows, dtype=float)
+    print("\n" + f"{'':<28}{'сходство':>10}{'расх., м':>11}{'n':>7}")
+    out = {}
+    for nm, sel in (("дома (знакомое)", r[:, 0] == 0.0),
+                    ("чужое, но БЛИЗКО (<50 м)", (r[:, 0] > 0) & (r[:, 0] <= 50)),
+                    ("чужое ДАЛЕКО (>50 м)", r[:, 0] > 50)):
+        g = r[sel]
+        if len(g) >= 20:
+            out[nm] = (float(np.median(g[:, 1])), float(np.median(g[:, 2])))
+            print(f"{nm:<28}{out[nm][0]:>10.3f}{out[nm][1]:>11.1f}{len(g):>7}")
     print()
-    # ⚠ Знает ли он, что не знает — это ДВА разных вопроса, и оба нужны:
-    #   · упало ли СХОДСТВО (узнавание честно говорит «не похоже ни на что»);
-    #   · выросло ли РАСХОЖДЕНИЕ (два кода перестали указывать на один момент).
-    for nm, mh, ma in rows:
-        if "сходство" in nm:
-            print(f"→ узнавание {'ЧЕСТНО падает на незнакомом' if ma < 0.85 * mh else 'НЕ падает — субстрат «узнаёт» то, чего не видел'}")
-        else:
-            print(f"→ расхождение {'РАСТЁТ на незнакомом — согласие годится как уверенность' if ma > 1.5 * mh else 'НЕ растёт — согласие уверенностью не работает'}")
+    h, fq = out.get("дома (знакомое)"), out.get("чужое ДАЛЕКО (>50 м)")
+    if h and fq:
+        print(f"→ узнавание {'ЧЕСТНО падает на незнакомом' if fq[0] < 0.85 * h[0] else 'НЕ падает — субстрат «узнаёт» то, чего не видел'}"
+              f"  ({h[0]:.3f} → {fq[0]:.3f})")
+        print(f"→ расхождение {'РАСТЁТ — согласие двух кодов годится как уверенность' if fq[1] > 2 * h[1] else 'НЕ растёт — согласие уверенностью не работает'}"
+              f"  ({h[1]:.1f} м → {fq[1]:.1f} м)")
     return 0
 
 

@@ -914,6 +914,12 @@ class SensorsMixin:
                         _got_o = _trace_obj.retrieve(_prof_obj, top_k=1, min_similarity=0.0,
                                                      adaptive=False, min_age_seconds=_age,
                                                      now=float(_step))
+                        # ⚠ Наружу идут ОБА ответа, а не только их разница в шагах: одно место,
+                        # посещённое на четырёх кругах, даёт снимки в сотнях шагов друг от друга, так что
+                        # разница в ШАГАХ может означать «оба указали сюда же, но на разные проезды».
+                        # Честно судить о согласии можно только переведя оба ответа в положение.
+                        self._place_here_obj = ((float(_got_o[0][2].ts), float(_got_o[0][1]))
+                                                if _got_o else None)
                         self._place_agree = (abs(float(_got_o[0][2].ts) - float(_got[0][2].ts))
                                              if (_got and _got_o) else None)
                         self._place_profile = _prof      # наружу для проб: тот же профиль, что лёг в след
