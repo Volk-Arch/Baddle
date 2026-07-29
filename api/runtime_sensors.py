@@ -809,6 +809,15 @@ class SensorsMixin:
                         # view layout both separate a thing from a stranger 4-6× better as a residual
                         # (0.277 → 1.022 · 0.165 → 0.896). This one was still raw, and its margin showed
                         # it — a window overlaps its best place at 0.485 whatever it is looking at.
+                        # ⊗ WEIGHTING THIS SUPERPOSITION BY THE DECAY (`weights=_hold[k]`, i.e. what ⊕
+                        # HOW LONG AGO) is measured and NOT kept — through this path it makes things
+                        # worse: the order's margin over its shuffle 1.19× → 1.10×, newborn links 6% →
+                        # 13%, lap survival 95% → 91%. Not because time carries nothing — it carries the
+                        # most (0.353 against 0.295 for the same set without it, while the named place
+                        # code carries 0.000) — but because a WEIGHTED superposition is then compared
+                        # against chunks planted from UNWEIGHTED ones. The carrier cannot help while it
+                        # is read through the layer that discards it, which is the argument for cutting
+                        # that layer rather than feeding it better.
                         _sup, _amp = _pbt.stands_out(_hold_keys)
                         # …and the answer is read out over PLACES. The settle still runs on the whole
                         # field — the held things pull, they are the evidence — but «where am I» is a
