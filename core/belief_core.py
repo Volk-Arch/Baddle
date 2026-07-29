@@ -224,7 +224,7 @@ class BeliefCore:
         # assembled base (residents ⊕ durable chunks) that `_nodes` does not list, and those basins
         # must keep pulling exactly as before.
         _M = self._node_matrix()
-        _last_a, _won = None, True
+        _last_a, _won, _ev = None, True, 0.0      # _ev — точность свидетельства (см. прайор ниже)
         for _ in range(steps):
             z = np.exp(1j * theta)
             drive = np.imag(np.conj(z) * (self.W_sym @ z))
@@ -282,6 +282,10 @@ class BeliefCore:
                 s = s * self._node_adapt(len(a))
                 _last_a = a_raw                           # RAW presence tires a node, not its weighted rank
                 _won = bool(np.any(s > 0.0))              # did ANYTHING win this field, or was it all rivals
+                # …и ТОЧНОСТЬ СВИДЕТЕЛЬСТВА — насколько РЕШИТЕЛЬНО поле выбирает. Запас победителя над
+                # сильнейшим соперником уже нормирован в [0,1], то есть это готовая π правдоподобия:
+                # 1 = один аттрактор держит поле безраздельно, 0 = никто не победил (см. прайор ниже).
+                _ev = float(s.max()) if s.size else 0.0
                 losers = _M.T @ (o * (1.0 - s))           # the pull of everything that did NOT win
                 # ⚠ БЕЗ повторного деления на n: `o` уже нормировано, и W_sym·z = Σ z_k·o_k —
                 # первая версия делила поправку ещё раз и была в n раз слабее самой тяги (числа
@@ -290,22 +294,26 @@ class BeliefCore:
             if lam and w_asym.any():
                 drive = drive + lam * np.imag(np.conj(z) * (w_asym @ z))
             if tgt is not None:
-                # ⚠⚠ THE PRIOR HAS NO HONEST UNIT, and both ends of the argument are MEASURED (07-29).
-                # It is ONE term, while `scale` = 1/len(nodes) normalises the matrix drive, which IS a
-                # sum over nodes. Dividing the prior by the same factor makes it EVAPORATE WITH
-                # EXPERIENCE — on a bare core at a FULL pull (mu=1.0) the field moves 0.873 rad and
-                # reaches +0.613 overlap with the target at 5 nodes, and 0.026 rad / +0.044 at 200.
-                # Thirty-four times weaker, i.e. inert on anything real: two DIFFERENT `mu` rules in
-                # `track` produced BIT-IDENTICAL runs on the driven route, which is how this was caught.
-                # ⊗ But taking the division away swaps one wrong extreme for the other: the prior then
-                # OVERRIDES the bottom-up entirely (mu=0.5 → +0.978 overlap at every core size), and the
-                # docstring's contract is that a CLEAR percept overrides the prior, not the reverse.
-                # Measured on the map with the prior acting: order 37% against a 36% shuffle, overlap
-                # 0.485, chatter and returns unchanged — the same numbers as when it was inert, because
-                # both extremes reduce to «name the place nearest the current evidence».
-                # ⇒ Left as it was until the unit is DERIVED rather than picked. What the field is
-                # missing is not the strength of this pull.
-                drive = drive + mu * np.sin(tgt - theta)      # top-down pull toward the expected pattern
+                # ⊙⊙⊙⊙ ТОЧНОСТНОЕ ВЗВЕШИВАНИЕ — у ожидания НЕТ и не должно быть абсолютной силы.
+                # Предиктивное кодирование (Фристон) даёт долю прогноза как π_прогноза /
+                # (π_прогноза + π_свидетельства): она ограничена единицей ПО ПОСТРОЕНИЮ и не зависит
+                # ни от размера ядра, ни от числа концептов. Нейробиология реализует это как ГЕЙН на
+                # клетках ошибки (ACh/NA крутят усиление, а не подмешивают вход) ⇒ операция —
+                # ПЕРЕРАСПРЕДЕЛИТЬ привод, а не долить энергии. И физика поля говорит то же: settle
+                # есть спуск по энергии, а член в целевой точке — яма, чья глубина имеет смысл только
+                # ОТНОСИТЕЛЬНО соседних; поэтому любое абсолютное число уезжает, когда ядро растёт.
+                # ⊗ Мерено, три опоры перепробованы и ни одна не годится: деление на len(nodes) (прайор
+                # испаряется с опытом — на зрелом ядре нужна сила 1.5, а вызывающие передают
+                # уверенность из [0,1] ⇒ сработать не может НИКОГДА) · масштаб по средней силе поля
+                # (окно то же самое, не покупает ничего) · масштаб по хватке победителя (хуже: гаснет
+                # уже при 32 концептах). Абсолютной шкалы здесь нет — есть только отношение.
+                # ⇒ `mu` читается как ТОЧНОСТЬ ПРОГНОЗА ∈ [0,1] (та самая уверенность, которую и
+                # передают), `_ev` — точность свидетельства, и обе половины контракта выходят САМИ:
+                # чёткий перцепт даёт _ev → 1, доля прогноза падает, восходящее побеждает; ничего не
+                # выиграло поле — _ev → 0, и решает ожидание.
+                _w = float(mu) / (float(mu) + _ev) if (mu or _ev) else 0.0
+                _ref = float(np.abs(drive).mean())
+                drive = (1.0 - _w) * drive + _w * _ref * np.sin(tgt - theta)
             theta = (theta + self.gain * drive * scale * gate) % TWO_PI
         if _M is not None and _last_a is not None:
             self._adapt_nodes(_last_a)
