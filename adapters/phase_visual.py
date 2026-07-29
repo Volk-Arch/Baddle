@@ -50,6 +50,32 @@ N_ORIENTATIONS = 8
 SPATIAL_FREQS = (0.05, 0.10, 0.25)
 VISUAL_DIM = N_ORIENTATIONS * len(SPATIAL_FREQS)   # 24
 
+# ⊙⊙⊙⊙ ШИРИНА СЕТЧАТКИ — НЕ СВОБОДНЫЙ ПАРАМЕТР, А ЕДИНИЦА (Igor 07-29: «поднимай разрешение»).
+# Фронт-энд зрения носит ЦЕЛОЕ СЕМЕЙСТВО констант, заданных В ПИКСЕЛЯХ и откалиброванных под кадр
+# шириной 256: ядро Gabor 21 px и его sigma=3 с частотой в циклах на ПИКСЕЛЬ · поиск диспаритета
+# `max_disp=24` и окно `win=9` · окно карты приоритета · итерации морфологии · порог части `min_px`.
+# Отрендерь крупнее, не тронув их, — и каждая из них станет означать ВДВОЕ МЕНЬШИЙ УГОЛ: банк
+# посмотрит на вдвое более мелкую структуру (ядро 21 px это 7.4° кадра при 256 и 3.7° при 512),
+# ближний диапазон стерео сократится вдвое (то же физическое смещение = вдвое больше пикселей),
+# замыкание контуров ослабнет. Три органа сломались бы молча, а числа выглядели бы осмысленно.
+# ⇒ Объявление ОДНО, всё пиксельное выводится из него. Доли кадра (`min_frac`, `fovea_frac`,
+# радиус фовеи) инвариантны по построению и в пересчёте НЕ нуждаются — их не трогать.
+RETINA_REF_W = 256                 # ширина, при которой откалиброван весь пиксельный фронт-энд
+RETINA_W = int(os.environ.get("BADDLE_RETINA_W", RETINA_REF_W))
+RETINA_SCALE = RETINA_W / float(RETINA_REF_W)
+
+
+def px(v: float, odd: bool = False) -> int:
+    """Пиксельная константа фронт-энда, пересчитанная под нынешнюю сетчатку. `odd` — для ядер и
+    окон, которым нужен центр (свёртка, uniform_filter)."""
+    k = max(1, int(round(float(v) * RETINA_SCALE)))
+    return k + 1 if (odd and k % 2 == 0) else k
+
+
+def area_px(v: float) -> int:
+    """То же для констант, выраженных В ПЛОЩАДИ (порог части объекта) — растёт как КВАДРАТ."""
+    return max(1, int(round(float(v) * RETINA_SCALE * RETINA_SCALE)))
+
 
 def _gabor(theta: float, freq: float, sigma: float = 3.0, size: int = 21) -> np.ndarray:
     """Complex Gabor kernel — a carrier (cos + i·sin) under a Gaussian envelope. The V1
@@ -92,13 +118,20 @@ class RetinalPhaseAdapter:
         device: "str | None" = None,
     ):
         self.n_orientations = int(n_orientations)
-        self.freqs = tuple(freqs)
+        # ⊙⊙ БАНК ДЕРЖИТ СВОЙ УГЛОВОЙ МАСШТАБ ПРИ ЛЮБОЙ СЕТЧАТКЕ. Частота задана в циклах на
+        # ПИКСЕЛЬ, поэтому на вдвое более широком кадре то же число означает вдвое более мелкую
+        # структуру: делим частоты и растягиваем огибающую с ядром — получается ТОТ ЖЕ фильтр в
+        # градусах. Число октав и `VISUAL_DIM` при этом НЕ меняются: добавление тонкой октавы —
+        # отдельная способность и отдельный замер, иначе сложатся два эффекта разом.
+        self.freqs = tuple(f / RETINA_SCALE for f in freqs)
+        kernel_size = px(kernel_size, odd=True)
+        sigma = 3.0 * RETINA_SCALE
         self.n_channels = self.n_orientations * len(self.freqs)
         self._half = kernel_size // 2
         self.device = device or _resolve_device()
         # freq-major, then orientation — periphery (low f) and fovea (high f) in contiguous blocks.
         self._kernels = [
-            _gabor(np.pi * i / self.n_orientations, f, size=kernel_size)
+            _gabor(np.pi * i / self.n_orientations, f, sigma=sigma, size=kernel_size)
             for f in self.freqs
             for i in range(self.n_orientations)
         ]

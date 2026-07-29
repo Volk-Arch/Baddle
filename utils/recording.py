@@ -85,9 +85,23 @@ class Recording:
         f = [a.shape[0] / small.shape[0], a.shape[1] / small.shape[1]] + [1.0] * (a.ndim - 2)
         return zoom(small, f, order=1)[:a.shape[0], :a.shape[1]]
 
+    # ⊙⊙⊙ РЕСАЙЗ — не то же, что загрубление. Загрубление теряет отсчёты, СОХРАНЯЯ форму массива
+    # (изолирует «сколько информации»); ресайз меняет САМ РАЗМЕР СЕТЧАТКИ, а значит и все пиксельные
+    # константы фронт-энда, которые из неё выводятся (`phase_visual.RETINA_W`). Ими проверяется
+    # УГЛОВАЯ ИНВАРИАНТНОСТЬ: одна сцена, поданная при 256 и при 512 с пересчитанными константами,
+    # обязана дать органам одинаковое поведение в градусах — тоньше, но не иначе.
+    @staticmethod
+    def _resize(a: np.ndarray, w: int) -> np.ndarray:
+        if w <= 0 or w == a.shape[1]:
+            return a
+        from scipy.ndimage import zoom
+        f = [w / a.shape[1], w / a.shape[1]] + [1.0] * (a.ndim - 2)
+        return zoom(a, f, order=1)
+
     def frame(self, i: int) -> np.ndarray:
         a = np.asarray(self.frames[i], dtype=float)
-        return self._coarsen(a, int(os.environ.get("RT_COARSE_FRAME", 1)))
+        a = self._coarsen(a, int(os.environ.get("RT_COARSE_FRAME", 1)))
+        return self._resize(a, int(os.environ.get("RT_RESIZE_W", 0)))
 
     def depth(self, i: int) -> "np.ndarray | None":
         """Глубина КАК ЕЁ ВИДИТ ОРГАН — близость, а не метры капчура."""
@@ -95,7 +109,8 @@ class Recording:
             return None
         from process.carla_host import nearness
         d = nearness(np.asarray(self._depths[i], dtype=float))
-        return self._coarsen(d, int(os.environ.get("RT_COARSE_DEPTH", 1)))
+        d = self._coarsen(d, int(os.environ.get("RT_COARSE_DEPTH", 1)))
+        return self._resize(d, int(os.environ.get("RT_RESIZE_W", 0)))
 
     def metres(self, i: int) -> "np.ndarray | None":
         """Сырые метры — только для того, кто судит саму ЗАПИСЬ (эталон), не для органа."""

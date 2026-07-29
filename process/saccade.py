@@ -57,10 +57,16 @@ def _centre_bias(H: int, W: int) -> np.ndarray:
     return c
 
 
-def priority_map(frame: np.ndarray, prev: "np.ndarray | None" = None, win: int = 9) -> np.ndarray:
+def priority_map(frame: np.ndarray, prev: "np.ndarray | None" = None, win: "int | None" = None) -> np.ndarray:
     """Bottom-up attention field: local contrast (edges) + colour saturation + motion (if a prev
     frame is given) + a central bias. Each normalised so none dominates by raw scale. This is the
-    cold-start map — WHERE the fovea is drawn before anything is recognised."""
+    cold-start map — WHERE the fovea is drawn before anything is recognised.
+
+    ⊙ Окно — в единицах СЕТЧАТКИ (`phase_visual.px`), а не в голых пикселях: на вдвое более широком
+    кадре неизменные 9 px считали бы контраст по вдвое меньшему УГЛУ, то есть салиентность стала бы
+    другой величиной при том же мире."""
+    from adapters.phase_visual import px as _px
+    win = _px(9, odd=True) if win is None else int(win)
     L = _luminance(frame)
     if L.max() > 1.0:
         L = L / 255.0

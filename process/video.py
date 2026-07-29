@@ -75,13 +75,19 @@ def _looming(prev, cur, nb: int = 40) -> int:
     return float(pk + off - (nb - 1))
 
 
-def _disparity(left, right, max_disp: int = 24, win: int = 9) -> "np.ndarray | None":
+def _disparity(left, right, max_disp: "int | None" = None, win: "int | None" = None) -> "np.ndarray | None":
     """Horizontal block-matching stereo (epipolar) — the two eyes differ by a horizontal shift that
     grows with closeness, so per-pixel disparity IS a depth proxy. For each candidate shift d, aggregate
     SSD over a window; the per-pixel winner is the disparity (larger = nearer). np.roll + uniform_filter,
     same toolkit as the saccade priority map — no cv2, no new engine. → float map (0..max_disp), monotone
     with closeness (probe: a near patch recovers its true shift; a receding gradient rises far→near)."""
     from scipy.ndimage import uniform_filter
+    # ⊙⊙ ПОИСК И ОКНО — В ЕДИНИЦАХ СЕТЧАТКИ, не в голых пикселях. То же физическое смещение даёт
+    # вдвое больше пикселей на вдвое более широкой сетчатке, поэтому неизменный `max_disp` обрезал
+    # бы БЛИЖНИЙ диапазон вдвое — то есть ровно то, ради чего стерео и нужно.
+    from adapters.phase_visual import px as _px
+    max_disp = _px(24) if max_disp is None else int(max_disp)
+    win = (_px(9, odd=True) if win is None else int(win))
     L = left.mean(2) if left.ndim == 3 else np.asarray(left, dtype=float)
     R = right.mean(2) if right.ndim == 3 else np.asarray(right, dtype=float)
     if L.shape != R.shape or L.size == 0:
@@ -178,7 +184,8 @@ def _mask_components(field, thr_k: float = 0.3, min_frac: float = 0.008, close_i
     m = field > field.mean() + thr_k * field.std()
     try:
         from scipy.ndimage import binary_closing, binary_fill_holes, label
-        m = binary_fill_holes(binary_closing(m, iterations=close_iter))
+        from adapters.phase_visual import px as _px
+        m = binary_fill_holes(binary_closing(m, iterations=_px(close_iter)))
         lbl, n = label(m)
         if n == 0:
             return []
@@ -350,7 +357,8 @@ def _depth_segments(depth, min_frac: float = 0.006, gaze=None):
     # a boundary is a depth DISCONTINUITY, judged against the frame's own spread — no metres, and the
     # scale of the map itself may change between sensors
     edge = gmag > (gmed + 6.0 * 1.4826 * gmad)
-    mass = binary_fill_holes(binary_closing(~edge, iterations=1))    # crisp, closed silhouettes
+    from adapters.phase_visual import px as _px
+    mass = binary_fill_holes(binary_closing(~edge, iterations=_px(1)))   # crisp, closed silhouettes
     mass &= ~floor
     # ⊗ THE SKY IS NOT CUT OUT HERE, and the first version's `d > 2% of max` was exactly the kind of
     # constant this project does not keep (Igor 07-29: «если есть намеренное избавление от неба как
@@ -416,7 +424,8 @@ def _segment_objects(frames, depth=None, gaze=None):
     for m in masks[1:]:
         union |= m
     from scipy.ndimage import binary_closing, binary_fill_holes, label
-    bound = binary_fill_holes(binary_closing(union, iterations=4))   # close gaps → continuation re-binds
+    from adapters.phase_visual import px as _px
+    bound = binary_fill_holes(binary_closing(union, iterations=_px(4)))  # close gaps → continuation re-binds
     lbl, n = label(bound)
     if n == 0:
         return []
@@ -425,7 +434,7 @@ def _segment_objects(frames, depth=None, gaze=None):
     return sorted([lbl == i for i in range(1, n + 1) if sizes[i] >= min_px], key=lambda m: -int(m.sum()))
 
 
-def _object_parts(frame, mask, min_px: int = 25, kmax: int = 4, sil_bar: float = 0.5):
+def _object_parts(frame, mask, min_px: "int | None" = None, kmax: int = 4, sil_bar: float = 0.5):
     """Split an object into PARTS — the DATA-DRIVEN number of appearance-coherent regions (cab+bed
     = 2, a uniform sign = 1), NOT a fixed k. Colour is the part cue (skin, shirt, cab, bed are each
     ~uniform); position is a WEAK tiebreaker (down-weighted) so a split follows appearance, not the
@@ -433,6 +442,8 @@ def _object_parts(frame, mask, min_px: int = 25, kmax: int = 4, sil_bar: float =
     1 when no split beats the bar (the object is one uniform thing). The old fixed k=5 carved EVERY
     object — even a plain sign — into 5 arbitrary clusters (probe 2026-07-06: foveal parts were
     ALWAYS ~5). Returns (label_map, part_ids) or (None, [])."""
+    from adapters.phase_visual import area_px as _area_px
+    min_px = _area_px(25) if min_px is None else int(min_px)   # ПЛОЩАДЬ ⇒ растёт как квадрат
     arr = np.asarray(frame, dtype=float)
     if arr.ndim != 3 or mask is None or getattr(mask, "shape", None) != arr.shape[:2]:
         return None, []
