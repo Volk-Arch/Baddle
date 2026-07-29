@@ -804,7 +804,12 @@ class SensorsMixin:
                 _hold_keys = [k for k, w in (_pbt._hold or {}).items() if w > 0.2]
                 if len(_hold_keys) >= 2:
                     try:
-                        _sup, _amp = _pbt.superpose(_hold_keys)
+                        # …asked as what STANDS OUT of the habitual company, not as the company itself.
+                        # Every other comparison in the substrate already is: the object address and the
+                        # view layout both separate a thing from a stranger 4-6× better as a residual
+                        # (0.277 → 1.022 · 0.165 → 0.896). This one was still raw, and its margin showed
+                        # it — a window overlaps its best place at 0.485 whatever it is looking at.
+                        _sup, _amp = _pbt.stands_out(_hold_keys)
                         # …and the answer is read out over PLACES. The settle still runs on the whole
                         # field — the held things pull, they are the evidence — but «where am I» is a
                         # question to the place population, not to the furniture. Without that the rung

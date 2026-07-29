@@ -109,6 +109,7 @@ class BeliefCore:
         self._charge: dict[str, float] = {}
         self._hold_phases: dict[str, np.ndarray] = {}             # held concept's phases (for re-planting)
         self._track_theta: np.ndarray | None = None               # standing field of `track` — «где я сейчас»
+        self._habit_z: np.ndarray | None = None                   # running mean of the superposed company
         self._chunk_src: dict[str, list] = {}                     # chunk key → [(member key, phases)] (recursive «разворот»)
         self._durable_chunks: dict[str, list] = {}                # chunk key → [phases, weight, src] — CONSOLIDATED, survives reset
         self._durable_concepts: dict[str, list] = {}              # concept nid → [phases, weight] — held-activity → WAVE resident (3a)
@@ -510,6 +511,32 @@ class BeliefCore:
             if xi is not None:
                 composite += float(w) * np.exp(1j * xi)
         return np.angle(composite) % TWO_PI, np.abs(composite)
+
+    def stands_out(self, keys, weights=None, rate: float = 0.02):
+        """WHAT STANDS OUT OF THE HABITUAL COMPANY — the superposition minus the stream's own running
+        mean of it, subtracted in the COMPLEX SUM, where the subtraction means something.
+
+        ⊙⊙⊙ This is the third place the same physics is applied, and by now it is the physics of this
+        scene rather than a trick: measured, the object address separates a thing from a stranger 0.277
+        RAW and 1.022 as a residual, the place layout 0.165 raw and 0.896 as a residual. In a city the
+        shared part overwhelms the distinguishing part, so anything compared before the habitual is
+        removed sits at 0.8-0.97 and decides nothing. The place read was the one comparison still made
+        raw — a window overlaps its best place chunk at 0.485, half-alike always, ranking correct
+        (95% recognised, 95% surviving a lap) and the MARGIN thin, so the answer flips between places
+        laid 35-46 m apart.
+        ⚠ It has to happen in the complex sum, NOT in the phases: subtracting a constant from phases
+        leaves cos(θi−θj) untouched — a no-op, measured when the place half first got its suppression.
+        Here the habitual cancels amplitude where it is present, which is also why the result carries a
+        REAL amplitude for `_settle`'s `amp` gate: the oscillators the habitual silenced are freed
+        rather than pinned, exactly what that gate is for.
+        `rate` is the same memory the object and view halves already keep (~50 looks); its length was
+        measured both ways there — slower stops the residual being about HERE."""
+        ph, amp = self.superpose(keys, weights)
+        z = np.asarray(amp, dtype=float) * np.exp(1j * np.asarray(ph, dtype=float))
+        w = self._habit_z
+        self._habit_z = z.copy() if (w is None or w.shape != z.shape) else (1.0 - rate) * w + rate * z
+        r = z - self._habit_z
+        return np.angle(r) % TWO_PI, np.abs(r)
 
     def bind(self, key_a, key_b):
         """FHRR binding (Fourier Holographic Reduced Representations, Plate) — for PHASE vectors, binding
