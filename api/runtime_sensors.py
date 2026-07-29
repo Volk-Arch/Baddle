@@ -842,6 +842,39 @@ class SensorsMixin:
                         if _geo is None or not _np.any(_geo):
                             raise ValueError("нет геометрии сцены — see_place не кормили")
                         _prof = _pbt._project(_np.asarray(_geo, dtype=float))
+                        # ⊙⊙⊙⊙ …И ВТОРОЕ МНЕНИЕ — не слагаемое, а СВЕРКА (Igor 07-29: «суммирование и не
+                        # должно работать, это операция не очень биологичная» · «если три дают близкое к
+                        # 100 и геометрия тоже 100, вместе они дают ту самую УВЕРЕННОСТЬ, которая есть у
+                        # человека»). Параллельные пространственные коды в мозге не склеиваются — они
+                        # сверяются, и расхождение между ними запускает переориентировку. Ценность
+                        # второго кода не в точности поверх 100%, а в том, что СОВПАДЕНИЕ двух источников,
+                        # построенных из РАЗНОГО (форма сцены · какие вещи и как давно), говорит «я точно
+                        # здесь», а расхождение — «я потерялся».
+                        # ⊙ И это попадает в давнюю дыру: `conf` — буквально константа 0.6, а «насколько
+                        # я знаю» как величина НЕ НАЙДЕНА (отвергнуты замером: разброс команд —
+                        # циркулярен · разброс исходов — одинаков в обоих мирах · сходство вспомненного —
+                        # вырождено 0.993 · знание маршрута — ровно 0.000). Согласие двух независимых
+                        # кодов не циркулярно: ни один не участвует в построении другого.
+                        _slow = getattr(self, "_place_slow", None)
+                        if _slow is None:
+                            _slow = self._place_slow = {}
+                        for _k in list(_slow):
+                            _slow[_k] *= 0.95
+                            if _slow[_k] < 1e-3:
+                                del _slow[_k]
+                        for _k in (k for k, w in (_pbt._hold or {}).items()
+                                   if w > 0.9 and not str(k).startswith("chunk:")):
+                            _slow[_k] = _slow.get(_k, 0.0) + 1.0
+                        _fast, _ = _pbt.superpose(_hold_keys,
+                                                  weights=[_pbt._hold.get(k, 1.0) for k in _hold_keys])
+                        _sk = list(_slow)
+                        _slw, _ = (_pbt.superpose(_sk, weights=[_slow[k] for k in _sk])
+                                   if _sk else (_fast, None))
+                        _prof_obj = _np.concatenate([_fast, _slw])
+                        _trace_obj = getattr(self, "_place_trace_obj", None)
+                        if _trace_obj is None:
+                            from core.phase_memory import PhaseMemory as _PM
+                            _trace_obj = self._place_trace_obj = _PM()
                         # СПРАШИВАЕМ ПРЕЖДЕ ЧЕМ ЗАПОМНИТЬ — иначе «был ли я тут» отвечает сам себе
                         # текущим кадром (самореференция, которой этот проект уже был бит).
                         # ⊙⊙ …И СТРОГО СТАРШЕ, ЧЕМ ПОМНИТ САМО ОКНО. След пополняется каждый кадр, так
@@ -875,8 +908,17 @@ class SensorsMixin:
                                 # наружу идёт СОДЕРЖИМОЕ, а не ярлык: волну можно сравнить с тем, что
                                 # придёт, и получить невязку — ярлык этого не умеет
                                 self._place_next = (_nxt[0], _hts, _nxt[1].phases)
+                        # …и ВТОРОЕ МНЕНИЕ спрашивается ТЕМ ЖЕ вопросом у своего следа. Согласие = как
+                        # далеко в ШАГАХ разошлись два ответа: оба указывают на момент прошлого, и если
+                        # указывают на ОДИН — субстрат в этом месте уверен.
+                        _got_o = _trace_obj.retrieve(_prof_obj, top_k=1, min_similarity=0.0,
+                                                     adaptive=False, min_age_seconds=_age,
+                                                     now=float(_step))
+                        self._place_agree = (abs(float(_got_o[0][2].ts) - float(_got[0][2].ts))
+                                             if (_got and _got_o) else None)
                         self._place_profile = _prof      # наружу для проб: тот же профиль, что лёг в след
                         _trace.add(_prof, ts=float(_step))
+                        _trace_obj.add(_prof_obj, ts=float(_step))
                     except Exception:
                         # ⚠ Этот `except` уже проглотил один NameError на 1355 кадров подряд: шаг
                         # носителя рос, снимков в следе было НОЛЬ, и снаружи всё выглядело живым.
