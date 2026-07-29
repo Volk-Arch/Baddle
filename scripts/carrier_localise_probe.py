@@ -57,7 +57,14 @@ def main():
     rt = Runtime(auto_load=False)
     step_frame: dict = {}         # шаг носителя → кадр, на котором он лёг
     asked = err = 0
-    errs, ctl, fore = [], [], []
+    errs, ctl, fore, tail = [], [], [], []
+    # ⊙⊙ МЕДЛЕННЫЙ СЛЕД — тот же приём, другая постоянная (0.95 против 0.85 у окна). Мерено ранее:
+    # крутизна у постоянных РАЗНЕСЕНА по дальностям, и на 40-80 м медленная даёт спад 0.073 против
+    # 0.031 у оконной — то есть именно там, где живут двойники. ⚠ Склейка масштабов уже мерена и НЕ
+    # работает (усреднение гасит); здесь другое применение — спросить медленный ТАМ, ГДЕ БЫСТРЫЙ СПУТАЛ.
+    slow: dict = {}
+    slow_hist: dict = {}      # шаг → снимок медленного следа
+    slow_q: list = []
     rng = np.random.default_rng(0)
     for i in range(n):
         rt.see_object(np.asarray(frames[i], dtype=float),
@@ -66,6 +73,16 @@ def main():
         here = getattr(rt, "_place_here", None)
         if st and st not in step_frame:
             step_frame[st] = i
+            _p = getattr(rt, "_place_by_things", None)
+            seen_now = {k for k, w in (getattr(_p, "_hold", None) or {}).items()
+                        if w > 0.9 and not str(k).startswith("chunk:")}   # то, что ТОЛЬКО что видели
+            for k in list(slow):
+                slow[k] *= 0.95
+                if slow[k] < 1e-3:
+                    del slow[k]
+            for k in seen_now:
+                slow[k] = slow.get(k, 0.0) + 1.0
+            slow_hist[st] = dict(slow)
         if lap[i] != last or here is None:
             continue
         asked += 1
@@ -76,6 +93,18 @@ def main():
         errs.append(float(np.hypot(*(xy[f] - xy[i]))))
         ks = [xy[v] for v in step_frame.values()]
         ctl.append(float(np.hypot(*(ks[int(rng.integers(len(ks)))] - xy[i]))))
+        # ⊙⊙⊙ ЧТО ЗА ПРОМАХИ В ХВОСТЕ — две болезни, лечатся ПРОТИВОПОЛОЖНО:
+        #   · ДВОЙНИКИ (одна компания вещей в разных концах маршрута) ⇒ промах с ВЫСОКИМ сходством,
+        #     «уверенно неверно» — чинить различимость;
+        #   · ГОЛОДНЫЙ УЧАСТОК (вещей мало, профиль вырожден) ⇒ промах с НИЗКИМ сходством и малым
+        #     окном — чинить вход.
+        _pbt = getattr(rt, "_place_by_things", None)
+        _held = len([k for k in (getattr(_pbt, "_hold", None) or {})
+                     if not str(k).startswith("chunk:")]) if _pbt else 0
+        tail.append((errs[-1], float(here[1]), _held))
+        # ⊙ …и МЕДЛЕННЫЙ след для тех же вопросов: двойники делят текущее окно, но отличаются
+        # ПРЕДЫДУЩИМ. Разводит ли он то, что быстрый спутал, — вопрос к этим же кадрам.
+        slow_q.append((st, dict(slow), f, i))
         # ⊙⊙⊙ …И ПРЕДСКАЗАНИЕ: «что дальше» = следующий снимок вдоль следа. Записываем (шаг сейчас,
         # шаг вспомненного, шаг его преемника) и разбираем ПОСЛЕ прогона — будущего в момент вопроса
         # ещё нет, и подглядывать в него нельзя.
@@ -104,6 +133,48 @@ def main():
     # снимка. ⚠ Два контроля, и оба нужны: СЛУЧАЙНЫЙ снимок (несёт ли предсказание хоть что-то) и
     # «ОСТАТЬСЯ НА МЕСТЕ» (не выигрывает ли оно просто потому, что за 10 шагов уезжаешь недалеко —
     # предсказание, которое не может провалиться, у нас в чек-листе с самого начала).
+    if len(tail) >= 40:
+        t = np.asarray(tail, dtype=float)          # [ошибка, сходство, вещей в окне]
+        ok, bad = t[t[:, 0] < 10.0], t[t[:, 0] >= 10.0]
+        print(f"\n⊙ ХВОСТ: {len(bad)} промахов ≥10 м из {len(t)} ({len(bad) / len(t):.0%})")
+        print(f"{'':<18}{'сходство':>10}{'вещей в окне':>14}")
+        for nm, g in (("попал  (<10 м)", ok), ("ПРОМАХ (≥10 м)", bad)):
+            if len(g):
+                print(f"{nm:<18}{np.median(g[:, 1]):>10.3f}{np.median(g[:, 2]):>14.1f}")
+        if len(bad) >= 10 and len(ok) >= 10:
+            hi = np.median(bad[:, 1]) >= 0.9 * np.median(ok[:, 1])
+            thin = np.median(bad[:, 2]) < 0.75 * np.median(ok[:, 2])
+            print(f"   → {'ДВОЙНИКИ — промах идёт с тем же сходством, что попадание: уверенно неверно' if hi and not thin else ('ГОЛОДНЫЙ УЧАСТОК — в промахах окно беднее' if thin else 'ни то ни другое — смотреть дальше')}")
+
+        # …РАЗВЁЛ БЫ ЛИ МЕДЛЕННЫЙ СЛЕД то, что быстрый спутал: у промаха берём ВЕРНЫЙ снимок (ближайший
+        # по позе среди старших) и НЕВЕРНЫЙ (тот, что вернул носитель) и спрашиваем, кого медленный
+        # ставит выше. ⚠ Это не «сделает ли лучше», а «есть ли ТАМ информация» — построения ещё нет.
+    if slow_q and tail:
+        def _c(a, b):
+            if not a or not b:
+                return -1.0
+            na = np.sqrt(sum(v * v for v in a.values())) or 1.0
+            nb = np.sqrt(sum(v * v for v in b.values())) or 1.0
+            return float(sum(v * b[k] for k, v in a.items() if k in b) / (na * nb))
+        fixed = total = 0
+        for (st, sp, f_wrong, i), (e, _s, _h) in zip(slow_q, tail):
+            if e < 10.0:
+                continue
+            older = [s for s in slow_hist if s <= st - 10]
+            if len(older) < 5:
+                continue
+            true_s = min(older, key=lambda s: float(np.hypot(*(xy[step_frame[s]] - xy[i]))))
+            if float(np.hypot(*(xy[step_frame[true_s]] - xy[i]))) > 10.0:
+                continue                      # верного соседа в памяти нет — не в чем винить читателя
+            wrong_s = next((s for s in older if step_frame.get(s) == f_wrong), None)
+            if wrong_s is None:
+                continue
+            total += 1
+            fixed += int(_c(sp, slow_hist[true_s]) > _c(sp, slow_hist[wrong_s]))
+        if total >= 10:
+            print(f"\n⊙ РАЗВЁЛ БЫ МЕДЛЕННЫЙ СЛЕД: {fixed} из {total} промахов ({fixed / total:.0%})")
+            print(f"   → {'ДА — информация о том, КАК СЮДА ПОПАЛ, различает двойников' if fixed / total > 0.6 else 'НЕТ — медленный след двойников не разводит, дело не в горизонте памяти'}")
+
     # ⚠⚠ ОДНО ЧИСЛО ЗДЕСЬ ВРЁТ. Соседние снимки отстоят на ~2.6 шага (525 снимков на 1355), то есть
     # «следующий» — это два с половиной метра вперёд, где «буду примерно там же» верно почти всегда:
     # предсказание, которое НЕ МОЖЕТ ПРОВАЛИТЬСЯ. Поэтому меряется КРИВАЯ ПО ГОРИЗОНТУ (k снимков
