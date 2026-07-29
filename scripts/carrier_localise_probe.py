@@ -67,8 +67,11 @@ def main():
     slow_q: list = []
     rng = np.random.default_rng(0)
     for i in range(n):
-        rt.see_object(np.asarray(frames[i], dtype=float),
-                      depth=np.asarray(depths[i], dtype=float))
+        # ⚠ СЦЕНУ ТОЖЕ КОРМИМ: носитель спрашивает и геометрию (`_scene_focus`), а прежняя версия
+        # пробы звала только `see_object` — то есть мерила бы орган с отключённым третьим голосом.
+        _fr = np.asarray(frames[i], dtype=float)
+        rt.see_place(_fr)
+        rt.see_object(_fr, depth=np.asarray(depths[i], dtype=float))
         st = int(getattr(rt, "_place_step", 0))
         here = getattr(rt, "_place_here", None)
         if st and st not in step_frame:
