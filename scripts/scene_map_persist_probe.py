@@ -37,7 +37,7 @@ def main():
     # ── drive a runtime so the map builds itself ──
     rt = Runtime(auto_load=False)
     for i in range(n):
-        rt.feed_visual_field(np.asarray(frames[i], dtype=float), n_fixations=3)
+        rt.feed_visual_field(np.asarray(frames[i], dtype=float))
     before = rt.where_am_i()
     n_views = len(rt._scene_views._durable_chunks)
     n_edges = sum(len(v) for v in rt._stretch_edges.values())

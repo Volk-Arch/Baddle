@@ -54,7 +54,7 @@ def scan_envelopes(frames, lap):
                 pass
             return None, 0.0, None
         try:
-            saccade(im, foveate, n_fixations=3, prev=None, bias=None)
+            saccade(im, foveate, prev=None, bias=None)
         except Exception:
             pass
         if not envs:

@@ -56,7 +56,12 @@ DATA = os.path.join(_ROOT, "media",
 # memory's own headline swung 2.4–6.7 m across projection seeds, so a single draw of a random
 # projection is one roll of a die and reporting it alone is how a marginal result gets believed.
 OBJ_SEEDS = (7, 11, 23, 42, 101)
-N_FIX = 3             # what `feed_visual_field` actually runs
+# ⚠ НЕ КОНСТАНТА, А ЧТЕНИЕ ПРОДАКШЕНА. Раньше здесь стояло 3 с комментарием «столько и делает
+# `feed_visual_field`» — а когда глазу вернули ОДНУ фовею (07-29), проба продолжила бы мерить
+# трёхглазый вариант и отчитываться за орган, которого нет.
+import inspect as _insp
+from api.runtime_sensors import SensorsMixin as _RS
+N_FIX = int(_insp.signature(_RS.feed_visual_field).parameters["n_fixations"].default)
 
 
 class _Eye:

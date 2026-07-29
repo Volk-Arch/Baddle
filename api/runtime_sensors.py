@@ -2961,7 +2961,7 @@ class SensorsMixin:
         return _np.concatenate([gabor, _u(_np.concatenate([chroma.real, chroma.imag]))])
 
     def feed_visual_field(self, frame: "np.ndarray", label: "str | None" = None,
-                          n_fixations: int = 3, depth: "np.ndarray | None" = None,
+                          n_fixations: int = 1, depth: "np.ndarray | None" = None,
                           expect: "str | None" = None, mu: float = 0.0) -> dict:
         """The eye SCANS a scene — saccades the fovea across it and feeds each fixation through
         feed_image (perceive + recognise + close the loop). A whole frame drowns the object in
@@ -3014,8 +3014,21 @@ class SensorsMixin:
                 bias = None
         if bias is None:
             bias = self._ahead_gaze(arr)     # nothing named to look for → let the PLACE aim the eye
+        # ⊙⊙⊙⊙ ОДНА ФОВЕЯ, И ОНА СТОИТ (Игорь 07-29: «почему у нас 3 фовеа, когда нужна одна» ·
+        # «почему фовеа такая большая, у человека не так»). Глаз ставил ТРИ (в тракте вождения
+        # ЧЕТЫРЕ) острова высокой остроты за ОДИН тик — это не глаз, а три глаза: у человека фовеа
+        # одна, а саккад ~3-4 в СЕКУНДУ, то есть меньше одной за тик 180 мс. Цена измерена и она
+        # не косметическая: три фиксации накрывают кадр (41% внутри фовеи, дальше двух её радиусов
+        # 11%), одна — оставляет периферию (16% и 44%). ⊙ Именно это, а не физика, закрывало
+        # полукруг зрения: градиенту остроты негде было действовать.
+        # ⊙⊙ И держит её теперь та же физика, что держала взгляд вождения: соперничество ⊕
+        # усталость ⊕ релаксация (`saccade.hold_gaze`). Здесь удержания не было ВОВСЕ — argmax
+        # заново каждый кадр, — и карту кормил именно этот, бесстанционный глаз.
+        _hold = getattr(self, "_gaze_hold", None)
+        if _hold is None:
+            _hold = self._gaze_hold = {}
         fixations = saccade(arr, foveate, n_fixations=n_fixations,
-                            prev=getattr(self, "_visual_field_prev", None), bias=bias)
+                            prev=getattr(self, "_visual_field_prev", None), bias=bias, hold=_hold)
         self._visual_field_prev = arr
         aH, aW = arr.shape[:2]                       # hold the scan's fixations (norm pos + foveal crop) so the
         self._last_fixations = [((f["pos"][0] / aW, f["pos"][1] / aH), f["foveal"])   # recall can MOSAIC them —

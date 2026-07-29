@@ -102,7 +102,7 @@ def main():
                     eps_frozen.append((c["view"], np.asarray(s.phases[_SCENE_UNITS:], dtype=float)))
             print(f"   … froze {len(addr_frozen)} place addresses and {len(eps_frozen)} members "
                   f"before lap {held}\n")
-        res = rt.feed_visual_field(np.asarray(frames[i], dtype=float), n_fixations=3)
+        res = rt.feed_visual_field(np.asarray(frames[i], dtype=float))
         pl = res.get("place") or {}
         v = pl.get("view")
         read.append((v, bool(pl.get("known")), visits.get(v, 0)))

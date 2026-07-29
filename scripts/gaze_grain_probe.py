@@ -67,6 +67,13 @@ pin()
 
 MIN_FRAC = 0.006          # порог продакшена, читается из сигнатуры ниже — здесь только для печати
 FOVEA_FRAC = 0.30         # радиус фовеи в долях min(H,W) — `_select_gaze`
+# ⊙⊙ N_FIX — СКОЛЬКО ФОВЕЙ У ГЛАЗА ЗА ОДИН ТИК. Продакшен ставит три (`feed_visual_field`
+# n_fixations=3), у человека фовеа ОДНА, а саккад ~3-4 в СЕКУНДУ, то есть меньше одной за тик
+# 180 мс. Три острова высокой остроты в один миг — не глаз, а три глаза. Ручка здесь, чтобы
+# «есть ли периферия» можно было спросить КОНТРФАКТИЧЕСКИ, а не рассуждением.
+# ⚠ По умолчанию проба НЕ НАЗНАЧАЕТ это число, а читает его у продакшена (`feed_visual_field`) —
+# иначе она мерила бы свою копию глаза и не заметила бы, если продакшен разойдётся с ней.
+N_FIX = os.environ.get("N_FIX")
 
 
 def main():
@@ -108,7 +115,10 @@ def main():
     fix_log: list = []          # кадр → [(x,y) фиксаций, нормированные]
     try:
         for i in range(n):
-            rt.feed_visual_field(rec.frame(i), n_fixations=3, depth=rec.depth(i))
+            if N_FIX is None:
+                rt.feed_visual_field(rec.frame(i), depth=rec.depth(i))
+            else:
+                rt.feed_visual_field(rec.frame(i), n_fixations=int(N_FIX), depth=rec.depth(i))
             fix_log.append([tuple(p) for p, _c in (getattr(rt, "_last_fixations", None) or [])])
             seen_frames.append(i)
     finally:

@@ -780,7 +780,7 @@ _CAM_GONE_FRAMES = 30       # frames of stillness before presence drops (~3-6 s 
 class VideoStream:
     """Drive the predictive vision loop over a frame sequence; report focus + prediction error."""
 
-    def __init__(self, runtime, n_fixations: int = 4, parvo_window: int = 5,
+    def __init__(self, runtime, n_fixations: int = 1, parvo_window: int = 5,
                  looming_threshold: float = 0.5, activity_window: int = 8):
         self.rt = runtime
         self.n_fixations = int(n_fixations)
@@ -1112,29 +1112,17 @@ class VideoStream:
                 #     saccade, and it is why the eye leaves a thing it has finished looking at;
                 #   · RELAXATION — when nothing is loud the tired hold loses to whatever is next, and
                 #     the gaze WANDERS: «в аттракторы не падает, смотришь то туда, то сюда».
-                py, px = np.unravel_index(int(np.argmax(prio)), prio.shape)
-                gx, gy = px / W, py / H                  # the strongest RIVAL this frame
-                pg = getattr(self, "_gaze", None)
-                if pg is not None:
-                    from core.suppression_posterior import HALF_SATURATED
-                    hy = int(np.clip(pg[1] * H, 0, H - 1))
-                    hx = int(np.clip(pg[0] * W, 0, W - 1))
-                    held_drive = float(prio[hy, hx])
-                    n_held = float(getattr(self, "_gaze_hold_n", 0.0)) + 1.0
-                    mx = max(n_held, 0.99 * float(getattr(self, "_gaze_hold_max", n_held)))
-                    self._gaze_hold_max = mx
-                    awake = HALF_SATURATED + (1.0 - HALF_SATURATED) * (1.0 - min(1.0, n_held / mx))
-                    # ⚠ Не МНОЖИТЕЛЬ на держащего: соперник — это argmax, его драйв по определению не
-                    # меньше, и условие «держащий·бодрость ≥ соперник» не выполняется никогда (мерено:
-                    # прыжки остались 7%, то есть состояние не держало вовсе). Занятость поля даёт
-                    # держащему ЗАПАС, который сопернику надо перекрыть, и запас этот в собственном
-                    # разбросе кадра — свежее удержание сдвинуть трудно, уставшее почти не сопротивляется.
-                    margin = awake * float(prio.std())
-                    if float(prio[py, px]) - held_drive < margin:
-                        gx, gy = pg                      # the eye stays where it stands
-                        self._gaze_hold_n = n_held
-                    else:
-                        self._gaze_hold_n = 0.0          # a saccade — the new thing takes the eye
+                # ⊙⊙⊙⊙ …и физика удержания живёт ТЕПЕРЬ В ОДНОМ МЕСТЕ (`saccade.hold_gaze`). Она
+                # была написана здесь, а глаз восприятия (`feed_visual_field` → `saccade`) её не
+                # имел вовсе — брал argmax заново каждый кадр. Два глаза на один вопрос, и карту
+                # кормил тот, у которого состояния не было. Строки не переехали «для красоты»:
+                # пока копия была одна на два тракта, «взгляд стоит» было верно про руль и ложно
+                # про карту, а прочесть это по коду было нельзя.
+                from process.saccade import hold_gaze
+                st = getattr(self, "_gaze_state", None)
+                if st is None:
+                    st = self._gaze_state = {}
+                gx, gy = hold_gaze(prio, st)
             except Exception:
                 gx, gy = 0.5, 0.5
         self._gaze = (gx, gy)                            # remember the gaze for next frame's pursuit

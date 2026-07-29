@@ -75,10 +75,46 @@ def priority_map(frame: np.ndarray, prev: "np.ndarray | None" = None, win: int =
     return _norm(sal) * (0.4 + 0.6 * _centre_bias(*L.shape))  # centre-weighted, never fully zero
 
 
-def saccade(frame: np.ndarray, foveate, n_fixations: int = 3,
+def hold_gaze(prio: np.ndarray, state: dict) -> "tuple[float, float]":
+    """ОДНА фовея, которая СТОИТ — соперничество ⊕ усталость ⊕ релаксация, три операции, которые поле
+    и так крутит (`wave-operations` §6-7-9). `state` — словарь вызывающего, мутируется на месте:
+    `{'gaze': (x,y)|None, 'n': держится тактов, 'max': свой же максимум}`. Координаты НОРМИРОВАНЫ.
+
+    ⊙⊙⊙ Зачем это отдельная функция, а не строки внутри одного из глаз: глаз БЫЛ ДВА. `_select_gaze`
+    держал взгляд состоянием (эта самая физика), а `saccade` брал argmax ЗАНОВО каждый кадр и
+    склеивал непрерывность гауссианой вокруг прошлого выбора — приём, который сам же и был признан
+    подделкой («remove that multiplier and real jumps go 1% → 7%, because the eye had nowhere to
+    STAND»). Карту кормил именно второй, бесстанционный. Теперь физика одна и живёт в одном месте."""
+    H, W = prio.shape
+    py, px = np.unravel_index(int(np.argmax(prio)), prio.shape)
+    gx, gy = px / W, py / H                              # сильнейший СОПЕРНИК этого кадра
+    pg = state.get("gaze")
+    if pg is not None:
+        from core.suppression_posterior import HALF_SATURATED
+        hy = int(np.clip(pg[1] * H, 0, H - 1))
+        hx = int(np.clip(pg[0] * W, 0, W - 1))
+        held_drive = float(prio[hy, hx])
+        n_held = float(state.get("n", 0.0)) + 1.0
+        mx = max(n_held, 0.99 * float(state.get("max", n_held)))
+        state["max"] = mx
+        awake = HALF_SATURATED + (1.0 - HALF_SATURATED) * (1.0 - min(1.0, n_held / mx))
+        # ⚠ Не МНОЖИТЕЛЬ на держащего: соперник — это argmax, его драйв по определению не меньше.
+        # Занятость поля даёт держащему ЗАПАС в собственном разбросе кадра: свежее удержание
+        # сдвинуть трудно, уставшее почти не сопротивляется — это и есть саккада.
+        if float(prio[py, px]) - held_drive < awake * float(prio.std()):
+            gx, gy = pg
+            state["n"] = n_held
+        else:
+            state["n"] = 0.0
+    state["gaze"] = (gx, gy)
+    return gx, gy
+
+
+def saccade(frame: np.ndarray, foveate, n_fixations: int = 1,
             prev: "np.ndarray | None" = None,
             fovea_frac: "tuple[float, float]" = (0.55, 0.40),
-            bias: "tuple[float, float, float] | None" = None):
+            bias: "tuple[float, float, float] | None" = None,
+            hold: "dict | None" = None):
     """Jump the fovea across the priority map; foveate (recognise) each fixation; inhibit-of-return.
 
     `foveate(crop) -> (concept|None, score)` is the existing vision recognition — saccades only
@@ -106,7 +142,14 @@ def saccade(frame: np.ndarray, foveate, n_fixations: int = 3,
     for _ in range(max(1, n_fixations)):
         if not np.any(prio > 0):
             break
-        py, px = np.unravel_index(int(np.argmax(prio)), prio.shape)
+        if hold is not None and not fixations:
+            # ⊙⊙⊙ ПЕРВАЯ фиксация — это НЕ выбор, это СОСТОЯНИЕ: глаз стоит там, где стоял, пока
+            # соперник не перекроет его запас. Всё, что дальше в цикле, — старый режим сканирования
+            # (n_fixations > 1), и по умолчанию его больше нет: у глаза одна фовея.
+            gx, gy = hold_gaze(prio, hold)
+            px, py = int(gx * W), int(gy * H)
+        else:
+            py, px = np.unravel_index(int(np.argmax(prio)), prio.shape)
         y = int(np.clip(py - fh // 2, 0, max(0, H - fh)))
         x = int(np.clip(px - fw // 2, 0, max(0, W - fw)))
         crop = a[y:y + fh, x:x + fw]

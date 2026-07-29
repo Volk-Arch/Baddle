@@ -54,7 +54,7 @@ def main():
     asked = 0
     for i in range(len(frames)):
         lb = WORDS[(i // 29) % len(WORDS)] if (i % 29) == 0 else None
-        res = rt.feed_visual_field(np.asarray(frames[i], dtype=float), n_fixations=3, label=lb)
+        res = rt.feed_visual_field(np.asarray(frames[i], dtype=float), label=lb)
         seen.extend(res.get("scene") or [])
         pl = res.get("place") or {}
         v, name = pl.get("view"), pl.get("name")
