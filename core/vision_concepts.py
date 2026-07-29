@@ -160,7 +160,34 @@ class VisionConcepts:
                  for i in range(len(ph)) for j in range(i + 1, len(ph))]
             return float(np.mean(r))          # lower = concepts further apart = easier to tell apart
 
-        return spread(self._dg) < spread(lambda p: p)
+        # ⊙⊙⊙ …И ЧЕГО РАЗДЕЛЕНИЕ СТОИТ ТОМУ, ЧТО ЛЕЖИТ МЕЖДУ. The comparison above asks ONE question —
+        # «are the KNOWN concepts further apart» — and separation always wins it once a set fills,
+        # because that is what a separator does. What it never asked is what happens to an input
+        # BETWEEN two knowns, and that is exactly the case the top-down prior exists to rescue.
+        # Measured on this organ: a blend sitting at 0.709/0.705 from its two parents and 0.245 from
+        # the nearest stranger projects, once the separator is on, to 0.102/0.102 against 0.102 — the
+        # margin is GONE, the settle names an unrelated concept, and priming has nothing left to tip
+        # (`priming_reach_probe`: works to 32 concepts, silent at 102).
+        # So the trade is scored on BOTH sides, in the same currency (cosine) and still as a pure
+        # comparison — no bar: separation is kept when what it buys among the knowns exceeds what it
+        # costs the in-betweens.
+        def blend_margin(fn) -> float:
+            ph = {k: self._bc._project(fn(self._proto[k])) for k in keys}
+            out = []
+            for i in range(0, len(keys) - 1, 2):          # непересекающиеся пары — каждый прототип раз
+                a_k, b_k = keys[i], keys[i + 1]
+                mid = _unit(self._proto[a_k] + self._proto[b_k])
+                mp = self._bc._project(fn(mid))
+                sims = {k: float(np.cos(mp - v).mean()) for k, v in ph.items()}
+                parents = min(sims[a_k], sims[b_k])
+                others = [s for k, s in sims.items() if k not in (a_k, b_k)]
+                out.append(parents - (max(others) if others else -1.0))
+            return float(np.mean(out)) if out else 0.0
+
+        _plain, _sep = spread(lambda p: p), spread(self._dg)
+        _gain = _plain - _sep                              # + = разделитель развёл знакомых лучше
+        _cost = blend_margin(lambda p: p) - blend_margin(self._dg)   # + = смесь потеряла своих родителей
+        return _gain > _cost
 
     def learn_transition(self, prev_word: str, cur_word: str) -> None:
         """Strengthen the succession prev→cur — a Hebbian COUNT (`_edges`), not a planted wave edge.
