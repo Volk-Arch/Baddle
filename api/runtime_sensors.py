@@ -858,6 +858,7 @@ class SensorsMixin:
                                 # наружу идёт СОДЕРЖИМОЕ, а не ярлык: волну можно сравнить с тем, что
                                 # придёт, и получить невязку — ярлык этого не умеет
                                 self._place_next = (_nxt[0], _hts, _nxt[1].phases)
+                        self._place_profile = _prof      # наружу для проб: тот же профиль, что лёг в след
                         _trace.add(_prof, ts=float(_step))
                     except Exception:
                         # ⚠ Этот `except` уже проглотил один NameError на 1355 кадров подряд: шаг
@@ -1181,6 +1182,18 @@ class SensorsMixin:
 
         Returns {organ: {pruned, left}} — what the night took from each."""
         out: dict = {}
+        # …и СЛЕД МЕСТА ночует вместе со всеми. Он не BeliefCore, а снимковый store, но утверждение
+        # то же: переживает ПЕРЕ-ВСТРЕЧЕННОЕ. Без этой строки след рос линейно во времени — вытеснение
+        # по весу в нём есть с самого начала и не срабатывало НИ РАЗУ (бюджет 3.2M значений против
+        # 134k у следа). Мерено: половина следа — снимки, встреченные единожды, и их уход стоит 2
+        # пунктов локализации.
+        _tr = getattr(self, "_place_trace", None)
+        if _tr is not None:
+            try:
+                out["_place_trace"] = {"pruned": _tr.rem_downscale(),
+                                       "left": len(getattr(_tr, "_snapshots", []) or [])}
+            except Exception:
+                pass
         for name in ("_scene_views", "_object_proj", "_word_views", "_sentence_views"):
             bc = getattr(self, name, None)
             if bc is None:

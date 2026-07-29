@@ -461,6 +461,37 @@ class PhaseMemory:
 
         return hits
 
+    def rem_downscale(self, factor: float = 0.7, floor: float = 0.6) -> int:
+        """REM synaptic homeostasis for the snapshot store — the same night `belief_core.rem_downscale`
+        gives its basins (Tononi SHY; Igor «ночью связи ослабевают при сне»), with the same constants
+        because it is the same statement: what was RE-MET survives, what was met once sinks.
+
+        ⊙⊙⊙ Why this had to exist (Igor 07-29): «память каждые пару метров кажется излишней — если за
+        это время ничего не происходит, зачем это помнить; оно должно умирать, не подкреплённое
+        выбросами ощущений или событий». The store already accumulates weight on merge and evicts by
+        LOWEST WEIGHT — the mechanism was right and had never once run, because the budget is counted
+        in phase VALUES (3.2M) and the place trace holds 134k. Measured on the driven route: HALF the
+        trace is snapshots met exactly once and never again, and dropping them costs 2 points of
+        localisation (79% → 77% within 10 m at 525 → 271 snapshots). So the honest bound is not a
+        budget number at all — it is letting the unreinforced die, and the trace then settles at
+        whatever density re-encounter sustains.
+
+        Returns how many snapshots atrophied."""
+        if not self._snapshots:
+            return 0
+        keep, gone = [], 0
+        for s in self._snapshots:
+            s.weight = float(getattr(s, "weight", 1.0)) * float(factor)
+            if s.weight < float(floor):
+                self._untrack(s)
+                self._n_values -= int(s.phases.size)
+                gone += 1
+            else:
+                keep.append(s)
+        self._snapshots = keep
+        self._groups, self._groups_n = None, -1      # индекс пересобрать лениво — длина изменилась
+        return gone
+
     def clear(self) -> None:
         self._snapshots.clear()
         self._groups, self._groups_n = None, -1
