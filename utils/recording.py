@@ -56,15 +56,46 @@ class Recording:
     def has_depth(self) -> bool:
         return self._depths is not None
 
+    # ⊙⊙⊙ ЗАГРУБЛЕНИЕ — производная по разрешению, которую можно снять БЕЗ нового захвата.
+    # Поднять разрешение нельзя (запись 256×144 и живой мир не запущен), а опустить — можно, и это
+    # настоящая потеря отсчётов, а не выдуманная. Из наклона следует направление вверх.
+    # ⊙⊙ И два фактора РАЗДЕЛЕНЫ САМОЙ КОНСТРУКЦИЕЙ, поэтому ручки две: `see_place(image)` глубины не
+    # касается вовсе, `_depth_segments(depth)` не касается кадра ⇒ разрешение ГЛУБИНЫ правит только
+    # границами предметов, разрешение КАДРА — только местом и узнаванием. Их можно крутить порознь.
+    # ⚠ Усреднение по площади, как `carla_host._to_retina` («оптика камеры»), а не выброс пикселей.
+    # ⚠ Кадр возвращается ПРЕЖНЕГО размера (загрубление, потом обратно): иначе поехал бы Gabor-банк,
+    # чьи ядра заданы В ПИКСЕЛЯХ (21 px, sigma 3) — сжатие кадра молча подкрутило бы сетчатке зум, и
+    # «место просело от разрешения» читалось бы там, где просел масштаб фильтров.
+    @staticmethod
+    def _coarsen(a: np.ndarray, k: int) -> np.ndarray:
+        """Усреднить по площади ×k и вернуть ПЛАВНО обратно к исходной форме.
+        ⚠⚠ Обратная развёртка обязана быть ГЛАДКОЙ. Первая версия делала `np.repeat` — блочный
+        повтор, — и это давало ступеньку на каждой границе блока 2×2. Сегментатор режет ровно по
+        разрывам глубины, поэтому «масок стало больше при худшем разрешении» (3 против 2) было
+        МОИМ АРТЕФАКТОМ, а не свойством разрешения: настоящая грубая оптика даёт гладкое поле,
+        а не решётку из ступенек. Форма сохраняется, потому что фасеты берут цвет и фактуру по
+        маске с КАДРА — разные формы двух массивов уронили бы орган по другой причине."""
+        if k <= 1:
+            return a
+        from scipy.ndimage import zoom
+        h, w = a.shape[0] // k * k, a.shape[1] // k * k
+        b = a[:h, :w]
+        sh = (h // k, k, w // k, k) + a.shape[2:]
+        small = b.reshape(sh).mean(axis=(1, 3))
+        f = [a.shape[0] / small.shape[0], a.shape[1] / small.shape[1]] + [1.0] * (a.ndim - 2)
+        return zoom(small, f, order=1)[:a.shape[0], :a.shape[1]]
+
     def frame(self, i: int) -> np.ndarray:
-        return np.asarray(self.frames[i], dtype=float)
+        a = np.asarray(self.frames[i], dtype=float)
+        return self._coarsen(a, int(os.environ.get("RT_COARSE_FRAME", 1)))
 
     def depth(self, i: int) -> "np.ndarray | None":
         """Глубина КАК ЕЁ ВИДИТ ОРГАН — близость, а не метры капчура."""
         if self._depths is None:
             return None
         from process.carla_host import nearness
-        return nearness(np.asarray(self._depths[i], dtype=float))
+        d = nearness(np.asarray(self._depths[i], dtype=float))
+        return self._coarsen(d, int(os.environ.get("RT_COARSE_DEPTH", 1)))
 
     def metres(self, i: int) -> "np.ndarray | None":
         """Сырые метры — только для того, кто судит саму ЗАПИСЬ (эталон), не для органа."""

@@ -32,9 +32,13 @@ import math
 
 import numpy as np
 
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "media", "carla_drive_route")
-W, H, FOV = 256, 144, 90.0
-STEP_M, ROUTE_M, LAPS = 1.5, 340.0, 4
+# ⊙ Выход и разрешение параметризованы (`CAP_SET`, `CAP_W`/`CAP_H`, `CAP_LAPS`), чтобы снять ТУ ЖЕ
+# трассу при другом размере сетчатки и сравнить органы на одной сцене. ⚠ По умолчанию — прежние
+# значения, чтобы эталонная запись не затиралась случайным запуском.
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "media",
+                   os.environ.get("CAP_SET", "carla_drive_route"))
+W, H, FOV = int(os.environ.get("CAP_W", 256)), int(os.environ.get("CAP_H", 144)), 90.0
+STEP_M, ROUTE_M, LAPS = 1.5, 340.0, int(os.environ.get("CAP_LAPS", 4))
 DT = 0.05                      # 20 Hz physics
 CAPTURE_EVERY = 4              # → 5 Hz frames; at 9 m/s that is 1.8 m apart, at 3 m/s 0.6 m
 CRUISE, SLOW = 9.0, 3.0        # m/s — open road vs tight corner
@@ -192,7 +196,7 @@ def main() -> int:
         np.save(os.path.join(OUT, "depths.npy"), depths[:k])
         np.save(os.path.join(OUT, "poses.npy"), poses[:k])
         allsp = poses[:k, 4]
-        print(f"[drive] {k} frames over {LAPS} driven laps → media/carla_drive_route/", flush=True)
+        print(f"[drive] {k} frames over {LAPS} driven laps → {OUT}", flush=True)
         print(f"[drive] speed across the capture: {allsp.min():.1f}–{allsp.max():.1f} m/s, "
               f"sd {allsp.std():.2f} — THIS is what the teleport had none of", flush=True)
         return 0
