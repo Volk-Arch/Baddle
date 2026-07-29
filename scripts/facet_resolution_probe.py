@@ -1,0 +1,217 @@
+"""facet_resolution_probe — РАЗРЕШАЕТСЯ ЛИ ГРАНЬ, или считается из шума.
+
+Модель (Igor 07-29, «построить модель от грубого к детальному и по ней подключить»): всё решает одна
+величина — сколько ОТСЧЁТОВ вещи доехало до субстрата. R = угловой размер ÷ зерно(эксцентриситет).
+Зерно растёт от точки взгляда (корковое увеличение) и АНИЗОТРОПНО — поле зрения горизонтально
+вытянуто (~180-200° против ~130°), поэтому «остров зрения»: гора в центре, пологие края.
+Следствия модели совпадают с наблюдением: вдаль по центру чётко · близко сбоку грубо, но различимо ·
+далеко сбоку не видно вовсе (R < 1) · материал ЗДАНИЯ различим издалека, потому что здание велико
+ПО УГЛУ. Значит грани не равноправны: присутствие и движение требуют R≈1, силуэт и цвет — единиц,
+а текстура/материал и структура частей — десятков отсчётов.
+
+⊙⊙⊙ ЦЕНТРАЛЬНОЕ УТВЕРЖДЕНИЕ, которое здесь и проверяется: **грань, посчитанная ниже своего порога
+отсчётов, не различает — она шум.** Сейчас каждому предмету считается ОДИН вектор из четырёх граней
+независимо от того, сколько отсчётов было, и шумовые каналы входят в косинус с полным весом. Если
+утверждение верно, у мелких масок различающая сила текстуры и структуры лежит около нуля и растёт с
+размером — и тогда сравнивать надо по граням, которые РАЗРЕШИЛИСЬ у обеих вещей, а не по всем.
+
+Мерка честная и с контролем ВНУТРИ:
+  · ТА ЖЕ вещь = маска кадра t и ближайшая по положению маска кадра t+1 (пространственная
+    преемственность мерена: предшественник рядом почти всегда);
+  · РАЗНЫЕ вещи = маски, разнесённые по записи на ≥100 кадров (другое место — почти наверняка другая
+    вещь). ⚠ Обе выборки строятся ОДНОЙ функцией граней, чтобы не мерить свой вариант органа.
+Различающая сила грани = медиана(та же) − медиана(разные). Печатается ПО КОРЗИНАМ РАЗМЕРА.
+
+Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/facet_resolution_probe.py
+"""
+import os
+import sys
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_ROOT = os.path.dirname(_HERE)
+if _ROOT not in sys.path:
+    sys.path.insert(0, _ROOT)
+
+import numpy as np  # noqa: E402
+
+DATA = os.path.join(_ROOT, "media", os.environ.get("RT_SET", "carla_drive_route"))
+
+from utils.determinism import pin  # noqa: E402
+
+pin()
+
+
+def _cos(a, b):
+    a = np.asarray(a, dtype=float).ravel()
+    b = np.asarray(b, dtype=float).ravel()
+    if a.size != b.size or not a.size:
+        return None
+    na, nb = np.linalg.norm(a), np.linalg.norm(b)
+    if na < 1e-9 or nb < 1e-9:
+        return None
+    return float(a @ b / (na * nb))
+
+
+def main():
+    from process.video import (_segment_objects, _shape_signature, _mask_chroma,
+                               _object_texture, _object_structure)
+    from api.runtime import Runtime
+
+    fp = os.path.join(DATA, "frames.npy")
+    dpath = os.path.join(DATA, "depths.npy")
+    if not (os.path.exists(fp) and os.path.exists(dpath)):
+        print(f"  [SKIP] нужна запись с глубиной в {DATA}")
+        return 1
+    frames = np.load(fp, mmap_mode="r")
+    depths = np.load(dpath, mmap_mode="r")
+    n = min(int(os.environ.get("N_FRAMES", 500)), len(frames))
+    rt = Runtime(auto_load=False)
+    adapter = getattr(rt, "_cortical_visual_adapter", None)
+    print(f"кадров {n}\n")
+
+    # ── собрать грани всех масок, вместе с числом отсчётов ──
+    recs = []          # (кадр, cx, cy, площадь_px, {грань: вектор})
+    for i in range(n):
+        arr = np.asarray(frames[i], dtype=float)
+        dp = np.asarray(depths[i], dtype=float)
+        for m in (_segment_objects(None, dp) or [])[:5]:
+            mm = np.asarray(m, dtype=bool)
+            ys, xs = np.where(mm)
+            if len(xs) < 4:
+                continue
+            f = {}
+            for nm, fn in (("силуэт", lambda: _shape_signature(mm)),
+                           ("цвет", lambda: _mask_chroma(arr, mm)),
+                           ("структура", lambda: _object_structure(arr, mm)),
+                           ("текстура", lambda: _object_texture(arr, mm, adapter))):
+                try:
+                    v = fn()
+                except Exception:
+                    v = None
+                if v is not None:
+                    f[nm] = np.asarray(v, dtype=float).ravel()
+            if f:
+                recs.append((i, float(xs.mean()) / mm.shape[1], float(ys.mean()) / mm.shape[0],
+                             int(mm.sum()), f))
+    print(f"масок собрано: {len(recs)}")
+    if len(recs) < 40:
+        print("  [SKIP] слишком мало масок")
+        return 1
+
+    areas = np.asarray([r[3] for r in recs], dtype=float)
+    q1, q2 = np.percentile(areas, [33, 66])
+    print(f"площадь маски (px): медиана {np.median(areas):.0f} ·"
+          f" корзины <{q1:.0f} / {q1:.0f}-{q2:.0f} / >{q2:.0f}"
+          f" · сторона √площади: {np.sqrt(np.median(areas)):.0f} px\n")
+
+    def bucket(a):
+        return "мелкие" if a < q1 else ("средние" if a < q2 else "крупные")
+
+    # ── ТА ЖЕ вещь: соседние кадры, ближайшая по положению маска ──
+    same = {}
+    by_frame = {}
+    for r in recs:
+        by_frame.setdefault(r[0], []).append(r)
+    for i, rs in by_frame.items():
+        nxt = by_frame.get(i + 1)
+        if not nxt:
+            continue
+        for r in rs:
+            c = min(nxt, key=lambda q: abs(q[1] - r[1]) + abs(q[2] - r[2]))
+            if abs(c[1] - r[1]) + abs(c[2] - r[2]) > 0.05:
+                continue
+            b = bucket(0.5 * (r[3] + c[3]))
+            for nm in r[4]:
+                if nm in c[4]:
+                    v = _cos(r[4][nm], c[4][nm])
+                    if v is not None:
+                        same.setdefault((b, nm), []).append(v)
+
+    # ── РАЗНЫЕ вещи: разнесены по записи ≥100 кадров ──
+    diff = {}
+    rng = np.random.default_rng(0)
+    for _ in range(6000):
+        a, b_ = recs[rng.integers(len(recs))], recs[rng.integers(len(recs))]
+        if abs(a[0] - b_[0]) < 100:
+            continue
+        bk = bucket(0.5 * (a[3] + b_[3]))
+        for nm in a[4]:
+            if nm in b_[4]:
+                v = _cos(a[4][nm], b_[4][nm])
+                if v is not None:
+                    diff.setdefault((bk, nm), []).append(v)
+
+    print(f"{'грань':<11}{'корзина':<10}{'та же':>9}{'разные':>9}{'РАЗЛИЧАЕТ':>12}{'пар':>10}")
+    for nm in ("силуэт", "цвет", "структура", "текстура"):
+        for b in ("мелкие", "средние", "крупные"):
+            s, d = same.get((b, nm)), diff.get((b, nm))
+            if not s or not d or len(s) < 5:
+                continue
+            ms, md = float(np.median(s)), float(np.median(d))
+            print(f"{nm:<11}{b:<10}{ms:>9.3f}{md:>9.3f}{ms - md:>12.3f}{len(s):>10}")
+        print()
+
+    print("⊙ ЧТЕНИЕ: «РАЗЛИЧАЕТ» = насколько та же вещь ближе к себе, чем к чужой. Около нуля —")
+    print("  грань не несёт ничего и входит в косинус шумом. Модель предсказывает: у мелких масок")
+    print("  текстура и структура ≈ 0 и растут с размером; силуэт и цвет держатся всюду.")
+
+    # ⚠⚠ И ТЕПЕРЬ ТО, ЧТО ОРГАН СРАВНИВАЕТ НА САМОМ ДЕЛЕ. Выше мерены СЫРЫЕ грани, а `see_object`
+    # сплавляет их (`_fuse_recognition`) и вычитает бегущее среднее (`_object_facet_weather`) —
+    # вычитание введено ровно против того, что «общее усиливается». Если константные грани снимаются
+    # им, вывод про них к продакшену не относится. Беру ПРОДАКШЕННЫЕ величины из самого рантайма:
+    # `_object_feat[oid]` — это и есть сплав, а среднее читаю у него же в тот же момент.
+    print("\n══ ТО ЖЕ, НО НА ПРОДАКШЕННОМ АДРЕСЕ (сплав и сплав-минус-среднее) ══")
+    rt2 = Runtime(auto_load=False)
+    fused_recs = []
+    for i in range(n):
+        arr = np.asarray(frames[i], dtype=float)
+        dp = np.asarray(depths[i], dtype=float)
+        rt2.see_object(arr, depth=dp)
+        w = getattr(rt2, "_object_facet_weather", None)
+        for s in (getattr(rt2, "_object_last_seen", None) or ()):
+            f = (getattr(rt2, "_object_feat", None) or {}).get(s["id"])
+            p = (getattr(rt2, "_object_pos", None) or {}).get(s["id"])
+            if f is None or p is None:
+                continue
+            f = np.asarray(f, dtype=float)
+            fused_recs.append((i, float(p["cx"]), float(p["cy"]), s["id"], f,
+                               (f - np.asarray(w, dtype=float)) if w is not None and
+                               np.shape(w) == np.shape(f) else None))
+    bf = {}
+    for r in fused_recs:
+        bf.setdefault(r[0], []).append(r)
+    ssame, sdiff = {}, {}
+    for i, rs in bf.items():
+        nxt = bf.get(i + 1)
+        if not nxt:
+            continue
+        for r in rs:
+            c = min(nxt, key=lambda q: abs(q[1] - r[1]) + abs(q[2] - r[2]))
+            if abs(c[1] - r[1]) + abs(c[2] - r[2]) > 0.05:
+                continue
+            for j, nm in ((4, "сплав"), (5, "сплав−среднее")):
+                if r[j] is not None and c[j] is not None:
+                    v = _cos(r[j], c[j])
+                    if v is not None:
+                        ssame.setdefault(nm, []).append(v)
+    for _ in range(6000):
+        a, b_ = fused_recs[rng.integers(len(fused_recs))], fused_recs[rng.integers(len(fused_recs))]
+        if abs(a[0] - b_[0]) < 100:
+            continue
+        for j, nm in ((4, "сплав"), (5, "сплав−среднее")):
+            if a[j] is not None and b_[j] is not None:
+                v = _cos(a[j], b_[j])
+                if v is not None:
+                    sdiff.setdefault(nm, []).append(v)
+    print(f"{'величина':<16}{'та же':>9}{'разные':>9}{'РАЗЛИЧАЕТ':>12}{'пар':>10}")
+    for nm in ("сплав", "сплав−среднее"):
+        s, d = ssame.get(nm), sdiff.get(nm)
+        if not s or not d:
+            continue
+        ms, md = float(np.median(s)), float(np.median(d))
+        print(f"{nm:<16}{ms:>9.3f}{md:>9.3f}{ms - md:>12.3f}{len(s):>10}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
