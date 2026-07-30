@@ -1164,7 +1164,11 @@ class VideoStream:
             except Exception:
                 gx, gy = 0.5, 0.5
         self._gaze = (gx, gy)                            # remember the gaze for next frame's pursuit
-        rad = max(6, int(0.30 * min(H, W)))             # round fovea — central high-acuity zone (circular)
+        # ⊙ ОДНО объявление фовеи на проект (`saccade.FOVEA_PX`): круг вождения и кроп восприятия —
+        # одна и та же фовея, и её радиус задан в ПИКСЕЛЯХ, поэтому угловой размер сжимается вместе с
+        # плотностью источника. Прежние `0.30·min(H,W)` были ТРЕТЬИМ объявлением того же понятия.
+        from process.saccade import fovea_radius as _fov_r
+        rad = max(6, int(_fov_r((H, W))))               # round fovea — central high-acuity zone
         cx, cy = int(gx * W), int(gy * H)
         yy, xx = np.mgrid[0:H, 0:W]
         fov = ((xx - cx) ** 2 + (yy - cy) ** 2) <= rad ** 2
@@ -1208,7 +1212,8 @@ class VideoStream:
             g = arr.mean(2) if arr.ndim == 3 else arr
             H, W = g.shape
             gx, gy = float(gaze[0]), float(gaze[1])
-            rad = max(6, int(0.30 * min(H, W)))         # same round fovea _select_gaze builds
+            from process.saccade import fovea_radius as _fov_r
+            rad = max(6, int(_fov_r((H, W))))           # same round fovea _select_gaze builds
             cx, cy = int(gx * W), int(gy * H)
             yy, xx = np.mgrid[0:H, 0:W]
             fov = ((xx - cx) ** 2 + (yy - cy) ** 2) <= rad ** 2

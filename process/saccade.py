@@ -81,8 +81,24 @@ def priority_map(frame: np.ndarray, prev: "np.ndarray | None" = None, win: "int 
     return _norm(sal) * (0.4 + 0.6 * _centre_bias(*L.shape))  # centre-weighted, never fully zero
 
 
-# ⊙⊙ ОДНО объявление фовеи на весь проект — размер КРОПА, который глаз вырезает (высота, ширина).
-FOVEA_FRAC = (0.55, 0.40)
+# ⊙⊙⊙⊙ ФОВЕЯ ОБЪЯВЛЕНА В ПИКСЕЛЯХ, А НЕ В ДОЛЕ КАДРА — и это делает её угловой размер СВОЙСТВОМ
+# СЕНСОРА, а не нашего вкуса (Igor 07-30: «угловые размеры не соответствуют человеку» · «человек не
+# смотрит на буквы с 10 см, он отдаляет на 30-40»).
+#
+# Считанное: аппетит органа букв — 16 px на глиф (при 12 слова слипаются, при 8-10 читает, но
+# навязывает знакомое слово). Человеческая фовея 5° вмещает ~10 букв. ⇒ фовея должна быть
+# ~100-160 px ПОПЕРЁК, и ровно столько кроп и есть уже сегодня (79×102).
+# Неверен был не РАЗМЕР, а то, что он задан ДОЛЕЙ: на плотном источнике доля оставляет фовею в 30°,
+# тогда как в пикселях она сжимается в угле САМА:
+#     источник  256 → 79×102 px = 30°×36°   (всё, что позволяет грубый шаг 21 угл.мин/px)
+#     источник 1024 → 79×102 px = 7.4°×9.0°  (уже почти человеческая макула)
+#     источник 2048 → 79×102 px = 3.7°×4.5°  (человеческая фовея)
+# ⊙ И цена узнавания при этом ПОСТОЯННА — через банк всегда идут те же ~8 тысяч пикселей. Именно
+# так фовея и дёшева у человека: густо, но МАЛО, а не густо ВЕЗДЕ.
+# ⚠ Смена плотности источника меняет СОДЕРЖИМОЕ фовеального признака ⇒ выученные прототипы (буквы,
+# формы) относятся к той плотности, на которой посажены. Менять источник = пере-учивать, не «просто
+# число». Проба учит алфавит заново каждый прогон, поэтому её гейт это переживает; тёплый снапшот — нет.
+FOVEA_PX = (79, 102)               # высота × ширина кропа в пикселях ИСТОЧНИКА
 
 
 def fovea_radius(shape) -> float:
@@ -98,7 +114,7 @@ def fovea_radius(shape) -> float:
     в углах. Вытянутость поля уже выражена тем, что кадр шире, чем выше (90° против 59°), — её не надо
     подмешивать в закон спада. Поправка УБИРАЕТ константу, а не добавляет."""
     H, W = shape[0], shape[1]
-    return 0.5 * min(FOVEA_FRAC[0] * H, FOVEA_FRAC[1] * W)
+    return 0.5 * min(FOVEA_PX[0], FOVEA_PX[1], H, W)
 
 
 def hold_gaze(prio: np.ndarray, state: dict) -> "tuple[float, float]":
@@ -138,7 +154,7 @@ def hold_gaze(prio: np.ndarray, state: dict) -> "tuple[float, float]":
 
 def saccade(frame: np.ndarray, foveate, n_fixations: int = 1,
             prev: "np.ndarray | None" = None,
-            fovea_frac: "tuple[float, float]" = FOVEA_FRAC,
+            fovea_px: "tuple[int, int]" = FOVEA_PX,
             bias: "tuple[float, float, float] | None" = None,
             hold: "dict | None" = None):
     """Jump the fovea across the priority map; foveate (recognise) each fixation; inhibit-of-return.
@@ -156,7 +172,7 @@ def saccade(frame: np.ndarray, foveate, n_fixations: int = 1,
     makes the eye SAMPLE its prediction (active inference) instead of only judging it afterwards."""
     a = np.asarray(frame)
     H, W = a.shape[:2]
-    fh, fw = max(1, int(H * fovea_frac[0])), max(1, int(W * fovea_frac[1]))
+    fh, fw = max(1, min(int(fovea_px[0]), H)), max(1, min(int(fovea_px[1]), W))
     prio = priority_map(a, prev)
     if bias is not None:
         bx, by, bstr = float(bias[0]), float(bias[1]), max(0.0, float(bias[2]))

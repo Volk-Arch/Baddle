@@ -37,7 +37,8 @@ from scripts.place_address_probe import overlap, superpose  # noqa: E402
 from scripts.place_corner_probe import corner_address, weather  # noqa: E402
 
 DATA = os.path.join(_ROOT, "media", "carla_scenes")
-N_FIX, FOVEA_FRAC, SEED = 3, (0.55, 0.40), 7
+from process.saccade import FOVEA_PX          # НЕ копия: кроп — тот, что режет сам глаз
+N_FIX, SEED = 3, 7
 
 
 class _Eye:
@@ -55,7 +56,7 @@ def attend(eye, frame, proj):
     a = np.asarray(frame, dtype=float)
     H, W = a.shape[:2]
     prio = np.asarray(priority_map(a), dtype=float)
-    fh, fw = max(1, int(H * FOVEA_FRAC[0])), max(1, int(W * FOVEA_FRAC[1]))
+    fh, fw = max(1, min(FOVEA_PX[0], H)), max(1, min(FOVEA_PX[1], W))
     out = []
     for _ in range(N_FIX):
         if not np.any(prio > 0):

@@ -83,7 +83,7 @@ def main() -> None:
     # full saccade — top-down foveation recognises the object
     def foveate(crop):
         return vc.recognize(envelope(crop.mean(2)))
-    fix = saccade(frame, foveate, n_fixations=3, fovea_frac=(0.45, 0.30))
+    fix = saccade(frame, foveate, n_fixations=3)   # кроп продакшеновский, своего не назначаем
     hit = next((f for f in fix if f["concept"] and on_obj(*f["pos"])), None)
     print(f"[2] saccade fixations: {[(f['pos'], f['concept']) for f in fix]}")
     print(f"    → a fixation lands on the object AND recognises it: {'YES' if hit else 'NO'}")

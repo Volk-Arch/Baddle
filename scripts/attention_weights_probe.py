@@ -60,7 +60,7 @@ from scripts.episode_bind_probe import _Eye, OBJ_SEEDS  # noqa: E402
 
 DATA = os.path.join(_ROOT, "media", "carla_drive_route")
 N_FIX = 3
-FOVEA_FRAC = (0.55, 0.40)      # `saccade`'s own, so the crop is the crop the eye really takes
+from process.saccade import FOVEA_PX          # НЕ копия: кроп — тот, что режет сам глаз
 MODES = ("flat", "near", "far")
 SKY_M = 150.0                  # beyond this CARLA's depth camera reports «no geometry» (1000 m = sky)
 SCALE_M = 20.0                 # the distance over which «near» stops meaning near
@@ -94,7 +94,7 @@ def attend(eye, frame, depth, mode, projs):
         near_w = np.exp(-d / SCALE_M)
         w = near_w if mode == "near" else (1.0 - near_w)
         prio = prio * (1.0 + TILT * np.where(valid, w, 0.0))
-    fh, fw = max(1, int(H * FOVEA_FRAC[0])), max(1, int(W * FOVEA_FRAC[1]))
+    fh, fw = max(1, min(FOVEA_PX[0], H)), max(1, min(FOVEA_PX[1], W))
     out = {s: [] for s in OBJ_SEEDS}
     out["_depth"] = []
     for _ in range(N_FIX):
