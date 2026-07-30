@@ -116,11 +116,10 @@ def main():
     fails = []
 
     def perceive(frame):
-        vs._read_map = _read_coherence([frame])
-        vs._read_frame_gray = frame.mean(2) if frame.ndim == 3 else frame
-        vs._read_from_frame = True
-        vs._read_scan = reading_scan(vs._read_map) if vs._read_map is not None else []
-        return vs._read_scan
+        # ⚠⚠ ЗОВЁМ ПРОДАКШЕН, А НЕ ВОСПРОИЗВОДИМ ЕГО. Прежде здесь стояла своя копия тракта
+        # (карта чернил → скан), и когда во фронт-энд добавили стадию ДИСТАНЦИИ ЧТЕНИЯ, проба её
+        # просто не увидела: гейт остался слеп к правке по построению. Один вызов — один тракт.
+        return vs.look_page(frame)
 
     # ═══ 1 · the eye learns its letters from rendered cards ═══
     print("=== 1 · the eye learns its letters (rendered cards, the static reading tract) ===")

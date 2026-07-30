@@ -1927,6 +1927,54 @@ class VideoStream:
             return None
         return (np.clip(coh, 0.0, 1.0) * 255).astype(np.uint8)
 
+    def look_page(self, image, coarse: "float | None" = None) -> list:
+        """ОДИН фронт-энд чтения: дистанция → карта чернил → скан фиксаций. Возвращает скан.
+
+        ⊙⊙ Он был в ТРЁХ КОПИЯХ — `see_page`, `see_page_words` и `perceive` внутри пробы, каждая
+        строила `_read_map`/`_read_scan` сама. Пока копии совпадали, это выглядело безобидно; стоило
+        добавить стадию (дистанцию чтения) в одну — и гейт стал СЛЕП к ней по построению, потому что
+        гнал свою. Тракт, питающийся нулём, поймано вопросом «а сработал ли он».
+        ⇒ Стадия теперь одна, и проба обязана звать ЕЁ, а не воспроизводить."""
+        import numpy as _np
+        from process.saccade import reading_scan
+        arr = _np.asarray(image, dtype=float)
+        self._read_map = _read_coherence([arr])
+        self._read_frame_gray = arr.mean(2) if arr.ndim == 3 else arr
+        self._read_from_frame = True
+        self._read_scan = ([] if self._read_map is None else
+                           (reading_scan(self._read_map, coarse=float(coarse)) if coarse is not None
+                            else reading_scan(self._read_map)))
+        return self._read_scan
+
+    # ── ⊗ АВТО-ДИСТАНЦИЯ ЧТЕНИЯ — ПОСТРОЕНА, ИЗМЕРЕНА И СНЯТА (07-30) ────────────────────────
+    # Рамка Игоря: «человек не смотрит на буквы с 10 см, он отдаляет на 30-40 · сделать
+    # авто-приближение/отдаление?». Затея верная по духу и снята ЗАМЕРОМ, а не по вкусу.
+    #
+    # Что было построено: высота строки из `reading_scan` → нужный масштаб, чтобы глиф лёг в аппетит
+    # остроты. Цель выводилась, а не назначалась: буква кодируется `encode_local(grid=6)`, ячейке нужно
+    # ≥2 px (мерено: высота строки 12 px роняет чтение, 14 проходит), комфорт 3 px ⇒ цель 6·3 = 18 px.
+    #
+    # ⊗ Почему снято — ДВА замера подряд:
+    #   1. пересчёт НА КАЖДЫЙ вход даёт разный масштаб (0.47 у одиночной буквы, 0.50 у «молоко» —
+    #      высота строки чуть разная), и 6% расхождения между обучением и чтением рвут совпадение по
+    #      сетке 6×6: слово перестаёт читаться целиком («молоко» → 'лмоломо'). Сделал масштаб
+    #      УДЕРЖИВАЕМЫМ состоянием (как стоящий взгляд) — и это не помогло, потому что
+    #   2. РЕСЕМПЛИНГ НЕ ЕСТЬ ДИСТАНЦИЯ. Настоящее отдаление сохраняет резкость штриха (объектив
+    #      перефокусируется), интерполяция её теряет: нативный глиф 32 px читается 5/5, тот же 64-й,
+    #      ужатый до 18, — 4/5. А апскейл вовсе не добавляет информации (мелкий шрифт 10-12 px не
+    #      ожил ни на сколько). Подделка в ОБЕ стороны.
+    #
+    # ⊙⊙⊙ И под этим лежит настоящая причина, ради которой стоит помнить весь эпизод: буква, выученная
+    # с КАРТОЧКИ (глиф на 62% страницы, ~31°), должна узнаваться в СТРАНИЦЕ (мелкая) — а орган букв НЕ
+    # ИНВАРИАНТЕН К МАСШТАБУ, и его собственный докстринг это признаёт. Именно поэтому всё и подавалось
+    # крупно: не фовея такая, а инвариантности нет. Авто-дистанция была попыткой заклеить её
+    # нормировкой входа — законный ход, но только ТАМ, ГДЕ ДЕТАЛЬ ЕЩЁ НЕ ПОТЕРЯНА:
+    #   · для документа — выбирать размер РЕНДЕРА (деталь не терялась ни разу);
+    #   · для камеры — вырезать и пере-выбрать из ПЛОТНОГО источника (каскад это уже умеет);
+    #   · для готового мелкого битмапа — нельзя ничего, и это честно.
+    # ⇒ Открыто в roadmap двумя пунктами: масштабная инвариантность органа букв ⊕ размер рендера на
+    # загрузке документа. Ресемплинг готовой страницы не пере-пробовать.
+
     # ── letter recognition (the reading eye names each fixation) ──────────────────────────────
     def _letter_feature(self, fix, learn: bool = False):
         """A fixation's DECORRELATED retinotopic foveal feature — the letter's signature. encode_local keeps
@@ -2244,13 +2292,7 @@ class VideoStream:
         word's gaps fall under the scan's split threshold, so the word is ONE component and gets swept
         at a fixed step (кот → 4 fixations, молоко → 8). The units are stable and word-specific, which
         is all the floor above needs — a word is recognised by its own address, not by its letters."""
-        import numpy as _np
-        from process.saccade import reading_scan
-        arr = _np.asarray(image, dtype=float)
-        self._read_map = _read_coherence([arr])
-        self._read_frame_gray = arr.mean(2) if arr.ndim == 3 else arr
-        self._read_from_frame = True
-        self._read_scan = reading_scan(self._read_map) if self._read_map is not None else []
+        self.look_page(image)
         out = []
         for f in self._read_scan:
             if f.get("space"):
@@ -2269,13 +2311,7 @@ class VideoStream:
         all this needs; nothing is re-segmented. Returns [{row, word, units}] where `units` are what
         the letter organ holds at each fixation — stable and word-specific, not necessarily letters."""
         import numpy as _np
-        from process.saccade import reading_scan
-        arr = _np.asarray(image, dtype=float)
-        self._read_map = _read_coherence([arr])
-        self._read_frame_gray = arr.mean(2) if arr.ndim == 3 else arr
-        self._read_from_frame = True
-        self._read_scan = (reading_scan(self._read_map, coarse=float(coarse))
-                           if self._read_map is not None else [])
+        self.look_page(image, coarse=float(coarse))
         groups: dict = {}
         meta: dict = {}
         order: list = []
