@@ -122,12 +122,33 @@ def main():
               f" (квартили {np.percentile(dens, 25):.0%}/{np.percentile(dens, 75):.0%})")
 
     # ── ③ объектный этаж на ЗАРАБОТАННОЙ против ИСТИННОЙ ────────────────────────────────────────
+    # ⊙⊙ ОПЕРАТОРОВ ЗАРАБОТАННОЙ ГЛУБИНЫ ТЕПЕРЬ ТРИ, и они отвечают на РАЗНЫЕ вопросы: блок-матчинг ·
+    # фаза с вергенцией от плоскости (ДАЛЬНОСТЬ) · ОСТАТОК фаза−плоскость (что стоит НАД дорогой).
+    # Мерено 07-30: сшитое поле для границ непригодно, а остаток идёт вровень с блоком ⇒ дальность и
+    # фигура-фон читаются с РАЗНЫХ полей, и эта таблица показывает, с каких.
+    # ⚠ Совпадение масок считается с масками ТОГО ЖЕ оператора на истине: сверять с фигурой-фоном
+    # `ground_domain` нельзя — это другое определение предмета, расходящееся вдвое даже на идеале.
+    from process.video import _phase_disparity as _ph
+    from adapters.phase_visual import eye_h as _eh, baseline as _bl
+    _dy = np.clip(np.arange(H, dtype=float)[:, None] - 0.5 * H, 0.0, None) * np.ones((1, W))
+    _dpl = _bl() * _dy / max(_eh(), 1e-6)
+
+    def _verged(i):
+        return _ph(np.asarray(L[i], dtype=float), np.asarray(R[i], dtype=float), prior=_dpl)
+
+    def _resid(i):
+        v = _verged(i)
+        return None if v is None else np.clip(v - _dpl, 0.0, None)
+
+    ref_masks = {}
     print("\n③ ОБЪЕКТНЫЙ ЭТАЖ — выстоит ли вход на РЕАЛЬНОМ сенсоре")
-    print(f"{'канал':<22}{'масок/кадр':>12}{'пустых':>9}{'крупнейшая':>13}")
+    print(f"{'канал':<26}{'масок/кадр':>12}{'пустых':>9}{'крупнейшая':>13}{'IoU с даровой':>15}")
     for tag, mk in (("истинная (даровая)", lambda i: nearness(np.asarray(D[i], dtype=float))),
-                    ("ЗАРАБОТАННАЯ", lambda i: _disparity(np.asarray(L[i], dtype=float),
-                                                          np.asarray(R[i], dtype=float)))):
-        cnt, big = [], []
+                    ("блок-матчинг", lambda i: _disparity(np.asarray(L[i], dtype=float),
+                                                          np.asarray(R[i], dtype=float))),
+                    ("фаза с вергенцией", _verged),
+                    ("ОСТАТОК фаза−плоскость", _resid)):
+        cnt, big, iou = [], [], []
         for i in range(n):
             d = mk(i)
             if d is None:
@@ -135,10 +156,19 @@ def main():
             ms = _depth_segments(np.asarray(d, dtype=float)) or []
             cnt.append(len(ms))
             big.append(max((int(np.asarray(m).sum()) for m in ms), default=0) / float(d.size))
+            u = np.zeros((H, W), dtype=bool)
+            for m in ms:
+                u |= np.asarray(m, dtype=bool)
+            if tag.startswith("истинная"):
+                ref_masks[i] = u
+            elif i in ref_masks:
+                t = ref_masks[i]
+                iou.append(float((u & t).sum() / max((u | t).sum(), 1)))
         if not cnt:
             continue
         c = np.asarray(cnt, dtype=float)
-        print(f"{tag:<22}{np.median(c):>12.0f}{(c == 0).mean():>9.0%}{np.median(big):>13.1%}")
+        print(f"{tag:<26}{np.median(c):>12.0f}{(c == 0).mean():>9.0%}{np.median(big):>13.1%}"
+              f"{(f'{np.median(iou):.3f}' if iou else '—'):>15}")
     print("\n⚠ Читать вместе с §10septies ⑦: это ПЕРВЫЙ замер на заработанной глубине, и он про")
     print("   ДИАПАЗОН, а не про «годится/нет». Объектные числа 07-29 относятся к даровому каналу.")
     return 0
