@@ -113,17 +113,25 @@ def _earned_disparity(left, right, with_conf: bool = False):
     → карта диспаритета в пикселях сетчатки (больше = ближе), либо (карта, уверенность)."""
     from adapters.phase_visual import eye_h, baseline
     from process.affordance_field import ground_domain
-    got = _phase_disparity(left, right, with_conf=True)
+    # ⊙⊙ ПЛОСКОСТЬ ВХОДИТ ДВАЖДЫ, И ЭТО РАЗНЫЕ РОЛИ. Сперва как ВЕРГЕНЦИЯ — предсказанное поле, от
+    # которого фаза меряет ОСТАТОК (и потому ей хватает тонкой октавы); потом как ВТОРОЙ ГОЛОС в
+    # сшивке — там, где остаток сам ненадёжен. Первое снимает диапазон, второе — неуверенность.
+    _pre = _phase_disparity(left, right)
+    if _pre is None:
+        return None
+    H, W = _pre.shape
+    y0_ = 0.5 * H
+    dy_ = np.clip(np.arange(H, dtype=float)[:, None] - y0_, 0.0, None) * np.ones((1, W))
+    got = _phase_disparity(left, right, with_conf=True,
+                           prior=baseline() * dy_ / max(eye_h(), 1e-6))
     if got is None:
         return None
     d_st, coh = got
-    H, W = d_st.shape
     # ⊙⊙ ПЛОСКОСТЬ В ДИСПАРИТЕТЕ — это НОМЕР СТРОКИ. `Z = h·f/(y−y₀)` и `d = f·b/Z` дают
     # `d = b·(y−y₀)/h`: ФОКУС СОКРАЩАЕТСЯ. Ни метров, ни поля зрения, ни фокусного — база, высота
     # глаза и строка. Самая дешёвая глубина, какая бывает, и стоит она ровно там, где дороже всего
     # ошибиться: под колёсами.
-    y0 = 0.5 * H                                  # горизонт — геометрия, камера смотрит горизонтально
-    dy = np.clip(np.arange(H, dtype=float)[:, None] - y0, 0.0, None) * np.ones((1, W))
+    y0, dy = y0_, dy_             # горизонт — геометрия, камера смотрит горизонтально
     d_pl = baseline() * dy / max(eye_h(), 1e-6)
     y0s, _lo, exs, gas, _m = ground_domain(d_st)
     floor = np.zeros((H, W), dtype=bool)
@@ -143,7 +151,7 @@ def _earned_disparity(left, right, with_conf: bool = False):
     return d, np.where(p_pl > 0, agree, coh / max(float(coh.max()), 1e-9))
 
 
-def _phase_disparity(left, right, with_conf: bool = False):
+def _phase_disparity(left, right, with_conf: bool = False, prior=None):
     """СТЕРЕО КАК РАЗНОСТЬ ФАЗ — то, чем меряет глубину V1, а не перебор сдвигов.
 
     Бинокулярные простые клетки — это габоры с фазовым сдвигом между глазами: глубина читается из
@@ -210,10 +218,35 @@ def _phase_disparity(left, right, with_conf: bool = False):
     n_or = ad.n_orientations
     th = np.pi * np.arange(n_or) / n_or
     ct = np.cos(th)
-    d = np.zeros(Ln.shape)
+    # ⊙⊙⊙ ВЕРГЕНЦИЯ: каскад стартует не с НУЛЯ, а с ПРЕДСКАЗАННОГО поля. Глаз сводится на предмет,
+    # ставя его в ноль диспаритета, и меряет ОСТАТОК — а остаток мал, значит грубая октава с её
+    # широкой огибающей не нужна, и вместе с ней уходит проблема градиента: губит фазу именно
+    # размах диспаритета ВНУТРИ огибающей, а у тонкой она мала. Грубая нужна была только ради
+    # диапазона, а с приором диапазона не требуется.
+    if prior is not None:
+        pr = np.asarray(prior, dtype=float)
+        if s > 1.0:
+            _k = int(round(s)); _h, _w = pr.shape[0] // _k * _k, pr.shape[1] // _k * _k
+            pr = pr[:_h, :_w].reshape(_h // _k, _k, _w // _k, _k).mean((1, 3)) / s
+        d = pr[:Ln.shape[0], :Ln.shape[1]].copy()
+    else:
+        d = np.zeros(Ln.shape)
     conf = np.zeros(Ln.shape)
     prec = np.zeros(Ln.shape)   # накопленная точность — ею октавы и складываются
-    for fi, f in enumerate(ad.freqs):                    # ГРУБОЕ → ТОНКОЕ: каждая уточняет невязку
+    # ⊙⊙⊙ С ПРИОРОМ РАБОТАЕТ ОДНА ТОНКАЯ ОКТАВА. Грубые нужны были ТОЛЬКО ради диапазона: их
+    # широкая огибающая тянет ±40 px, но она же и губит оценку — фазу ломает размах диспаритета
+    # ВНУТРИ огибающей, а наклонная дорога уходит из-под колёс быстрее, чем габор её усредняет.
+    # Приор диапазон снимает, и тогда достаточно тонкой, у которой огибающая мала. Мерено на
+    # `carla_traffic_1024` (размах диспаритета в окне / ошибка px):
+    #                        каскад из трёх   тонкая с нуля   ТОНКАЯ ОТ ПЛОСКОСТИ
+    #   0-0.5                     0.45            0.40              0.40
+    #   1.5-4                     1.21            6.87 (развал)     0.99
+    #   >4                        1.58            2.26              1.06
+    #   ранговое согласие         0.858           0.243             0.912
+    # ⇒ одна октава с приором обгоняет весь каскад, и две трети свёрток для стерео не считаются.
+    _octs = [len(ad.freqs) - 1] if prior is not None else range(len(ad.freqs))
+    for fi in _octs:
+        f = ad.freqs[fi]
         a, b = zl[fi], zr[fi]
         if a is None or b is None:
             continue
