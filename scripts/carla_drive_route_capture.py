@@ -141,6 +141,29 @@ def main() -> int:
             print("[drive] spawn blocked")
             return 1
         actors.append(veh)
+        # ⊙⊙ ТРАФИК (`CAP_TRAFFIC=N`) — без него в ближней зоне НЕТ ПРЕДМЕТОВ, одна дорога. Мерено
+        # 07-30 на `carla_stereo_1024`: пиксели «не пол и ближе 10 м» это 0.7% кадра и восемь кадров
+        # из пятнадцати, а по составу — не машины, а высокое близкое (медианная строка 44 из 576,
+        # то есть крона и фасады). На такой выборке точность стерео вблизи судить нельзя: судишь
+        # то, чего в кадре нет. Машины ставятся на ближайшие к маршруту точки спавна и едут сами.
+        n_traf = int(os.environ.get("CAP_TRAFFIC", 0))
+        if n_traf > 0:
+            tm = client.get_trafficmanager()
+            tm.set_synchronous_mode(True)     # ⚠ мир синхронный — без этого автопилот не идёт в такт
+            r_locs = [w.transform.location for w in route]
+            pts = sorted(world.get_map().get_spawn_points(),
+                         key=lambda p: min(p.location.distance(l) for l in r_locs))
+            tbps = bp.filter("vehicle.*")
+            put = 0
+            for p in pts[1:]:
+                if put >= n_traf:
+                    break
+                a = world.try_spawn_actor(tbps[put % len(tbps)], p)
+                if a is not None:
+                    a.set_autopilot(True, tm.get_port())
+                    actors.append(a)
+                    put += 1
+            print(f"[drive] трафик: поставлено {put} из {n_traf}", flush=True)
         eye = carla.Transform(carla.Location(x=1.4, z=1.5))
         cam = world.spawn_actor(cam_bp, eye, attach_to=veh)
         dep = world.spawn_actor(dep_bp, eye, attach_to=veh)
