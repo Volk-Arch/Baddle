@@ -373,8 +373,10 @@ def _phase_disparity(left, right, with_conf: bool = False, prior=None):
     # `k_окт × 4σ`. Мерено (ошибка px на ровном): без объединения 0.40 · окно 9 → 0.35 · 17 → 0.30 ·
     # 40 → 0.23 при блоковых 0.17. Со сшивкой ранг 0.933 против 0.944 у блока — вровень.
     _pool = max(3, int(round(ad._oct_k[0] * 4.0 * 2.0)))
+    if os.environ.get("BADDLE_PHASE_POOL", "1") == "0":
+        _pool = 1                                   # ручка для замера: объединение выкл
     _w = conf ** 2 + 1e-9
-    d = _uf(d * _w, _pool) / np.maximum(_uf(_w, _pool), 1e-12)
+    d = d if _pool <= 1 else _uf(d * _w, _pool) / np.maximum(_uf(_w, _pool), 1e-12)
     d = np.clip(d, 0.0, None) * s                        # обратно в пиксели СЕТЧАТКИ
     if s > 1.0:
         from scipy.ndimage import zoom as _zoom

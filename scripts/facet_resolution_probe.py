@@ -73,13 +73,35 @@ def main():
     n = _rec.n if _rec is not None else min(int(os.environ.get("N_FRAMES", 500)), len(frames))
     rt = Runtime(auto_load=False)
     adapter = getattr(rt, "_cortical_visual_adapter", None)
-    print(f"кадров {n}\n")
+    # ⊙⊙ ГЛУБИНА МОЖЕТ БЫТЬ ЗАРАБОТАННОЙ (`DEPTH_OP=block|organ`). Вопрос «выстоит ли объектный этаж
+    # на РЕАЛЬНОМ сенсоре» решается не числом масок и не их площадью, а РАЗЛИЧИМОСТЬЮ АДРЕСА: объект
+    # здесь — суперпозиция граней (силуэт ⊕ цвет ⊕ структура ⊕ фактура), а не пятно единой глубины.
+    # Дерево это крона и ствол, машина — колёса и кузов; совпадение масок по площади про это не судит.
+    _op = os.environ.get("DEPTH_OP", "").strip().lower()
+    _rp = os.path.join(DATA, "frames_right.npy")
+    _rgt = np.load(_rp, mmap_mode="r") if (_op and os.path.exists(_rp)) else None
+    if _op and _rgt is None:
+        print(f"  [SKIP] для DEPTH_OP={_op} нужен frames_right.npy в {DATA}")
+        return 1
+
+    def _dep(i):
+        if _rgt is None:
+            return _rec.depth(i)
+        from process.video import _disparity, _earned_disparity
+        from adapters.phase_visual import set_retina, set_optics
+        l = np.asarray(frames[i], dtype=float)
+        r = np.asarray(_rgt[i], dtype=float)
+        set_retina(l.shape[1])
+        set_optics(fov_deg=90.0, eye_h=1.5, baseline=0.12)
+        return _earned_disparity(l, r) if _op == "organ" else _disparity(l, r)
+
+    print(f"кадров {n} · глубина: {_op or 'ДАРОВАЯ (канал записи)'}\n")
 
     # ── собрать грани всех масок, вместе с числом отсчётов ──
     recs = []          # (кадр, cx, cy, площадь_px, {грань: вектор})
     for i in range(n):
         arr = _rec.frame(i)
-        dp = _rec.depth(i)
+        dp = _dep(i)
         for m in (_segment_objects(None, dp) or [])[:5]:
             mm = np.asarray(m, dtype=bool)
             ys, xs = np.where(mm)
@@ -171,7 +193,7 @@ def main():
     fused_recs = []
     for i in range(n):
         arr = _rec.frame(i)
-        dp = _rec.depth(i)
+        dp = _dep(i)
         rt2.see_object(arr, depth=dp)
         w = getattr(rt2, "_object_facet_weather", None)
         for s in (getattr(rt2, "_object_last_seen", None) or ()):
