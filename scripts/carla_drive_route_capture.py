@@ -39,6 +39,17 @@ OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "media",
                    os.environ.get("CAP_SET", "carla_drive_route"))
 W, H, FOV = int(os.environ.get("CAP_W", 256)), int(os.environ.get("CAP_H", 144)), 90.0
 STEP_M, ROUTE_M, LAPS = 1.5, 340.0, int(os.environ.get("CAP_LAPS", 4))
+# ⊙⊙ ВТОРОЙ ГЛАЗ (`CAP_STEREO=1`). У субстрата есть тракт, который ЗАРАБАТЫВАЕТ глубину из пары
+# (`_disparity`, блок-матчинг — та же цепь, что у физической стереокамеры), но записи с двумя
+# глазами не было НИ ОДНОЙ: и CARLA, и песочница по умолчанию отдают глубину даром. Захват с
+# парой даёт то, чего у настоящей камеры не будет никогда — ЭТАЛОН кадр в кадр: заработанную
+# глубину можно сверить с истинной на тех же пикселях.
+# ⚠ База — не вкус, а диапазон: f = W/(2·tan(FOV/2)) px, диспаритет d = f·b/Z. При b = 0.065 м
+# (человеческий IPD) и W = 256 вся дорожная сцена ложится МЕНЬШЕ ЧЕМ В ПИКСЕЛЬ, то есть такая
+# пара — орган ДОТЯГИВАНИЯ, а не дороги. Ставится параметром, чтобы прогон отвечал «на каком
+# удалении работает», а не «работает ли».
+STEREO = os.environ.get("CAP_STEREO", "0") == "1"
+BASELINE = float(os.environ.get("CAP_BASELINE", 0.12))     # метры между глазами
 DT = 0.05                      # 20 Hz physics
 CAPTURE_EVERY = 4              # → 5 Hz frames; at 9 m/s that is 1.8 m apart, at 3 m/s 0.6 m
 CRUISE, SLOW = 9.0, 3.0        # m/s — open road vs tight corner
@@ -128,12 +139,28 @@ def main() -> int:
         q, qd = queue.Queue(), queue.Queue()
         cam.listen(q.put)
         dep.listen(qd.put)
+        cam_r = qr = None
+        if STEREO:
+            # ⚠ ПРАВЫЙ глаз смещён по +y (вправо в осях машины) — именно этого ждёт `_disparity`:
+            # он катит правый кадр ВПРАВО и ищет совпадение, а у пары «левый в начале координат,
+            # правый правее» близкая точка в правом кадре стоит ЛЕВЕЕ на d = f·b/Z.
+            eye_r = carla.Transform(carla.Location(x=1.4, y=BASELINE, z=1.5))
+            cam_r = world.spawn_actor(cam_bp, eye_r, attach_to=veh)
+            actors.append(cam_r)
+            qr = queue.Queue()
+            cam_r.listen(qr.put)
+            print(f"[drive] СТЕРЕО: база {BASELINE:.3f} м · f = {W / (2 * math.tan(math.radians(FOV) / 2)):.0f} px"
+                  f" ⇒ диспаритет 1 px на {W / (2 * math.tan(math.radians(FOV) / 2)) * BASELINE:.1f} м,"
+                  f" {int(os.environ.get('CAP_MAXD', 24))} px на"
+                  f" {W / (2 * math.tan(math.radians(FOV) / 2)) * BASELINE / int(os.environ.get('CAP_MAXD', 24)):.2f} м",
+                  flush=True)
 
         rng = np.random.default_rng(11)
         cap = len(route) * LAPS * 3
         frames = np.zeros((cap, H, W, 3), dtype=np.uint8)
         depths = np.zeros((cap, H, W), dtype=np.float32)
         poses = np.zeros((cap, 5), dtype=np.float64)      # x, y, yaw, lap, speed (m/s)
+        rights = np.zeros((cap, H, W, 3), dtype=np.uint8) if STEREO else None
         k = 0
         for lap in range(LAPS):
             tr = route[0].transform
@@ -153,6 +180,11 @@ def main() -> int:
             for _ in range(4):                            # let the drop settle before driving
                 world.tick()
                 q.get(timeout=20.0), qd.get(timeout=20.0)
+                # ⚠ ПРАВУЮ ОЧЕРЕДЬ ДРЕНИРОВАТЬ ТОЖЕ, иначе за четыре такта на круг она уходит вперёд
+                # и пара РАЗЪЕЗЖАЕТСЯ: левый кадр от одного мгновения, правый от другого. Блок-матчинг
+                # на такой паре даёт правдоподобную карту неверной глубины — тракт, питающийся мусором.
+                if STEREO:
+                    qr.get(timeout=20.0)
             while ri < len(route) - 2 and ticks < MAX_TICKS_PER_LAP:
                 t = veh.get_transform()
                 loc = t.location
@@ -181,11 +213,15 @@ def main() -> int:
                 veh.apply_control(ctrl)
                 world.tick()
                 img, idp = q.get(timeout=20.0), qd.get(timeout=20.0)
+                imr = qr.get(timeout=20.0) if STEREO else None
                 if ticks % CAPTURE_EVERY == 0 and k < cap:
                     frames[k] = np.frombuffer(img.raw_data, dtype=np.uint8).reshape(H, W, 4)[..., :3][..., ::-1]
                     raw = np.frombuffer(idp.raw_data, dtype=np.uint8).reshape(H, W, 4).astype(np.float64)
                     depths[k] = ((raw[..., 2] + raw[..., 1] * 256.0 + raw[..., 0] * 65536.0)
                                  / 16777215.0 * 1000.0).astype(np.float32)
+                    if STEREO:
+                        rights[k] = np.frombuffer(imr.raw_data, dtype=np.uint8
+                                                  ).reshape(H, W, 4)[..., :3][..., ::-1]
                     poses[k] = (loc.x, loc.y, t.rotation.yaw, lap, speed)
                     k += 1
                 ticks += 1
@@ -195,6 +231,8 @@ def main() -> int:
         np.save(os.path.join(OUT, "frames.npy"), frames[:k])
         np.save(os.path.join(OUT, "depths.npy"), depths[:k])
         np.save(os.path.join(OUT, "poses.npy"), poses[:k])
+        if STEREO:
+            np.save(os.path.join(OUT, "frames_right.npy"), rights[:k])
         allsp = poses[:k, 4]
         print(f"[drive] {k} frames over {LAPS} driven laps → {OUT}", flush=True)
         print(f"[drive] speed across the capture: {allsp.min():.1f}–{allsp.max():.1f} m/s, "
