@@ -49,7 +49,7 @@ pin()
 def main():
     from process.video import _disparity, _depth_segments
     from process.carla_host import nearness
-    from adapters.phase_visual import px
+    from adapters.phase_visual import px, set_retina
 
     fl = os.path.join(DATA, "frames.npy")
     fr = os.path.join(DATA, "frames_right.npy")
@@ -62,6 +62,11 @@ def main():
     L, R, D = (np.load(p, mmap_mode="r") for p in (fl, fr, fd))
     n = min(int(os.environ.get("N_FRAMES", 200)), len(L), len(R), len(D))
     H, W = L.shape[1], L.shape[2]
+    # ⚠⚠ ОБЪЯВИТЬ ШИРИНУ ИСТОЧНИКА, иначе поиск диспаритета останется калиброванным под 256 и
+    # ОБРЕЖЕТ ближний диапазон на плотной сетчатке (при 1024 всё ближе 2.56 м вместо 0.64 м).
+    # Первая версия этой пробы грузила массивы напрямую и не объявляла ничего — та же ошибка, от
+    # которой каскад и защищает продакшен, поймала пробу.
+    set_retina(W)
     f_px = W / (2.0 * np.tan(np.radians(FOV) / 2.0))
     fb = f_px * BASELINE
     maxd = px(24)

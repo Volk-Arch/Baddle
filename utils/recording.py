@@ -51,6 +51,16 @@ class Recording:
         if n:
             lim.append(int(n))
         self.n = min(lim)
+        # ⊙⊙ КАСКАД: запись — тоже ИСТОЧНИК, и она объявляет свою ширину, как это делают
+        # `feed_visual_field` / `feed_frame` / `see_place` для живого кадра. Без этого проба, грузящая
+        # массивы напрямую, считала бы пиксельные константы для сетчатки 256 при кадре 1024: поиск
+        # диспаритета обрезал бы ближний диапазон, окна съёжились бы по углу. Ровно тот молчаливый
+        # стык, ради которого масштаб и перестал объявляться руками — и он поймал МЕНЯ на моей же пробе.
+        try:
+            from adapters.phase_visual import set_retina
+            set_retina(int(self.frames.shape[2]))
+        except Exception:
+            pass
 
     @property
     def has_depth(self) -> bool:

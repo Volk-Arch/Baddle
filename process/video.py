@@ -382,18 +382,19 @@ def _depth_segments(depth, min_frac: float = 0.006, gaze=None):
     # даёт на e = 1 (граница фовеи) РОВНО сегодняшний порог, а в самой точке взгляда порог/4 =
     # 0.15% кадра — независимо измеренный предел разрешимости, ниже которого грани не несут
     # (`facet_resolution_probe`). Закон не вводит число, он РАССЕЛЯЕТ то, что уже стояло.
-    # ⊙ Анизотропия приходит из полуосей фовеи (`saccade.fovea_axes`): 0.40·W против 0.55·H = 1.29:1
-    # в пользу горизонтали — «остров зрения» вытянут вбок, как у человека.
+    # ⊙ Эксцентриситет ИЗОТРОПЕН (`saccade.fovea_radius`): спад остроты у человека радиально
+    # симметричен, а вытянут ПОЛЕ — то есть где оно кончается, и это уже выражено формой кадра
+    # (90° против 59°). Смешивать протяжённость с законом спада было ошибкой, снято 07-30.
     # ⚠ Действовать этому закону стало НА ЧЁМ только после того, как у глаза осталась ОДНА фовея:
     # при трёх островах за тик 41% кадра лежало внутри фовеи и дальше двух её радиусов — 11%.
-    from process.saccade import fovea_axes
+    from process.saccade import fovea_radius
     from scipy.ndimage import center_of_mass
-    rx, ry = fovea_axes(d.shape)
+    r_fov = fovea_radius(d.shape)
     gx, gy = float(gaze[0]) * d.shape[1], float(gaze[1]) * d.shape[0]
     cs = center_of_mass(mass, lbl, list(range(1, n + 1)))
     keep = []
     for i, (cy, cx) in enumerate(cs, start=1):
-        e = float(np.hypot((cx - gx) / rx, (cy - gy) / ry))
+        e = float(np.hypot(cx - gx, cy - gy)) / r_fov
         grain = min_frac * ((1.0 + e) * 0.5) ** 2
         if sizes[i] >= max(4, int(grain * d.size)):
             keep.append(i)
