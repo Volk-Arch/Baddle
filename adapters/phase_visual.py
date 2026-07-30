@@ -100,8 +100,9 @@ _PINNED = os.environ.get("BADDLE_RETINA_W")      # проба может ЗАК�
 # `carla_drive_route_capture` ставит `Location(x=1.4, z=1.5)` и `fov 90`.
 FOV_REF_DEG = 90.0                 # угол, которым снята вся существующая media/
 EYE_H_REF_M = 1.5                  # высота глаза там же (capture: Location(x=1.4, z=1.5))
+BASELINE_REF_M = 0.12              # разнос глаз там же (`CAP_BASELINE`)
 _STATE = {"w": int(_PINNED) if _PINNED else RETINA_REF_W,
-          "fov": FOV_REF_DEG, "eye_h": EYE_H_REF_M}
+          "fov": FOV_REF_DEG, "eye_h": EYE_H_REF_M, "baseline": BASELINE_REF_M}
 
 
 def set_retina(width: "int | float") -> float:
@@ -138,13 +139,22 @@ def area_px(v: float) -> int:
     return max(1, int(round(float(v) * s * s)))
 
 
-def set_optics(fov_deg: "float | None" = None, eye_h: "float | None" = None) -> None:
+def set_optics(fov_deg: "float | None" = None, eye_h: "float | None" = None,
+               baseline: "float | None" = None) -> None:
     """Объявить УГЛОВУЮ геометрию источника — зовётся тем, кто камеру ставил (живой хост при
     спавне, запись при открытии). Из кадра это не выводится, поэтому объявляется, а не угадывается."""
     if fov_deg and float(fov_deg) > 0:
         _STATE["fov"] = float(fov_deg)
     if eye_h and float(eye_h) > 0:
         _STATE["eye_h"] = float(eye_h)
+    if baseline and float(baseline) > 0:
+        _STATE["baseline"] = float(baseline)
+
+
+def baseline() -> float:
+    """Разнос глаз, м — третья величина геометрии источника. Предел стерео это `f·b`, а диспаритет
+    ПЛОСКОСТИ ПОЛА — `b·(y−y₀)/h`, где фокус сокращается вовсе."""
+    return float(_STATE["baseline"])
 
 
 def fov_deg() -> float:
