@@ -2425,14 +2425,10 @@ class VideoStream:
         g = np.asarray(gray, dtype=float)
         if g.ndim == 3:
             g = g.mean(2)
-        import torch
         ink = 255.0 - g                                  # |Gabor| is polarity-blind, so this is identity for an
-        img = self._retina._prep(ink)                    # image; for text it keeps dark ink bright (read polarity)
-        if img is None:
+        E = self._retina.edge_energy(ink)                # image; for text it keeps dark ink bright (read polarity)
+        if E is None:                                    # STROKE scale — the pen follows detail, not gist
             return None
-        r = self._retina._bank(img)                      # [2C, H, W] real ⊕ imag
-        C = self._retina.n_channels
-        E = torch.sqrt(r[:C] ** 2 + r[C:] ** 2).sum(0).cpu().numpy()   # edge energy — bright along strokes/contours
         ys, xs = np.where(E > 0.25 * float(E.max()))
         if len(xs) < 8:
             return None

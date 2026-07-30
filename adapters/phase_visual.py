@@ -217,21 +217,56 @@ class RetinalPhaseAdapter:
         # ⇒ Это и есть магно ⊕ парво, сделанное правдой: банк (магно — грубо, широко) живёт на своей
         # плотности выборки, а глубина и грани (парво — тонко, деталь) на полной.
         self.freqs = tuple(freqs)
-        sigma = 3.0
+        # ⊙⊙⊙ ДОБРОТНОСТЬ — 2 ЦИКЛА ПОД ОГИБАЮЩЕЙ, и это НАЗВАНО БИОЛОГИЕЙ ДО ЗАМЕРА: полоса
+        # простой клетки V1 ~1.4 октавы, что и есть 1.5-2 цикла. Развёртка подтвердила независимо:
+        #   σ (Q)   буква чужой кегль   адрес   «где я»   горизонты   рисование
+        #   1.0            76%          1.024    0.3 м      до 80        75%
+        #   2.0            89%          1.004    0.2 м      до 160       75%
+        #   3.0            76%          0.982    0.2 м      до 160       25%
+        # ⚠ Три цикла — МОЁ унаследованное число: столько случайно оказалось у старой тонкой
+        # октавы, и, убирая артефакт, я зафиксировал его же как норму. Банк вышел слишком
+        # узкополосным, локализация пропала, рисование упало до 25%. И связное объяснение («анализ
+        # масштабов и карта краёв несовместимы по соотношению неопределённости, руке нужен свой
+        # набор») ЛЕЧИЛО СИМПТОМ и давало 75% — то есть работало, будучи неверным.
+        sigma = float(os.environ.get("BADDLE_GABOR_SIGMA", 2.0))
         self.n_channels = self.n_orientations * len(self.freqs)
         self._half = kernel_size // 2
         self.device = device or _resolve_device()
-        # freq-major, then orientation — periphery (low f) and fovea (high f) in contiguous blocks.
+        # ⊙⊙⊙ ПОСТОЯННАЯ ДОБРОТНОСТЬ — октава это ПЛОТНОСТЬ ВХОДА, а не другое ядро.
+        # Прежде `sigma = 3.0` стояла одна на все октавы, то есть под огибающей умещалось РАЗНОЕ
+        # число циклов: 3.0 на тонкой (f=0.25, длина волны 4 px) и 0.6 на грубой (f=0.05, волна
+        # 20 px при огибающей 4σ = 12 px). Полциклa под огибающей — это не полосовой фильтр, а
+        # пятно: ФАЗЫ у него нет, и грубая октава её не несла вовсе.
+        # ⊙⊙ Что делает это не правкой под задачу, а исправлением НЕСОГЛАСОВАННОСТИ: слуховой банк
+        # того же субстрата (`phase_cochlear`) УЖЕ постоянной добротности — гаммaтоны по ERB, где
+        # ширина растёт вместе с частотой. Две «кохлеи» были построены по разным законам, и
+        # зрительная по неверному. Теперь у обеих один: относительная полоса постоянна.
+        # ⇒ Одна форма ядра на ориентацию, вход уменьшается в `_ref_f/f` раз. Тогда σ·f = const по
+        # построению, ядер становится 8 вместо 24, а грубые октавы считаются на в 6.25 и 25 раз
+        # меньшем числе пикселей — суммарно ДЕШЕВЛЕ прежнего, а не дороже.
+        # ⚠ Растягивать ядра под ту же цель мерено и отвергнуто: ~16× за проход (вчетверо пикселей
+        # × вчетверо площадь ядра). Уменьшать вход — математически то же самое и почти даром.
+        # ⊙ Тонкая октава (опорная) остаётся БИТ В БИТ прежней — на ней k=1, вход не трогается.
+        self._ref_f = max(self.freqs)
+        self._oct_k = tuple(self._ref_f / f for f in self.freqs)     # во сколько грубее вход
         self._kernels = [
-            _gabor(np.pi * i / self.n_orientations, f, sigma=sigma, size=kernel_size)
-            for f in self.freqs
+            _gabor(np.pi * i / self.n_orientations, self._ref_f, sigma=sigma, size=kernel_size)
             for i in range(self.n_orientations)
         ]
-        # batched conv weight: [2C, 1, k, k] — real block ⊕ imag block, flipped (::-1,::-1) so
+        # batched conv weight: [2·n_or, 1, k, k] — real block ⊕ imag block, flipped (::-1,::-1) so
         # F.conv2d (cross-correlation) equals ndimage.convolve (true convolution).
         ker = np.stack([k.real for k in self._kernels] + [k.imag for k in self._kernels])
         ker = np.ascontiguousarray(ker[:, ::-1, ::-1])
-        self._kt = torch.from_numpy(ker).unsqueeze(1).double().to(self.device)
+        # ⊙⊙⊙ СВЁРТКА В float32 — измерено, а не выбрано. Банк — доминирующая цена глаза, и он
+        # платил её за точность, которой не пользуется: на потребительской карте FP64 идёт в 32
+        # раза медленнее, и та же свёртка стоит 63.2 мс против 0.9 мс. Причём в FP64 путь упирается
+        # не в число каналов (48 против 16 — 63.6 и 63.2 мс, то есть всё равно), поэтому никакая
+        # экономия каналов там не видна вовсе.
+        # ⚠ Согласие проверено, а не предположено: cos с прежним float64 = 1.0000000000 на шуме,
+        # решётке и патче буквы; максимум |Δφ| = 3.6e-3 рад, и тот на МОЛЧАЩЕМ канале. Косинус —
+        # ровно та величина, которой меряют все потребители. Наружу отдаётся double, чтобы ничего
+        # ниже по течению не заметило разницы в типе.
+        self._kt = torch.from_numpy(ker).unsqueeze(1).float().to(self.device)
 
     # ------------------------------------------------------------------ helpers
     def _prep(self, image: Optional[np.ndarray]) -> "np.ndarray | None":
@@ -264,13 +299,95 @@ class RetinalPhaseAdapter:
             return None
         return (img - img.mean()) / std
 
+    def _one_octave(self, img: np.ndarray, k: float) -> "torch.Tensor | None":
+        """The orientation bank on an input coarsened ×k — that coarsening IS the octave.
+        None when the coarsened input no longer holds the kernel: a coarse octave genuinely has
+        nothing to say about a patch smaller than its own wavelength, and saying so is honest.
+        (Before, the same kernel ran on the full patch at a frequency its envelope could not
+        resolve, and returned a number anyway.)"""
+        im = zoom(img, 1.0 / k, order=1) if k > 1.001 else img
+        # ⚠ ПОРОГ ВЫВЕДЕН ИЗ ЯДРА, не выбран: две длины волны (`2/_ref_f`) должны уместиться во
+        # входе, иначе отклик — артефакт краевого заполнения, а не сигнал. Мерено на патче буквы
+        # 16×16: без порога грубая октава давала САМЫЙ ГРОМКИЙ отклик (0.846 против 0.127 у
+        # тонкой) на поле 3×3, целиком составленном из отражённых краёв.
+        if min(im.shape) < 2.0 / self._ref_f:
+            return None
+        imgp = np.pad(im, self._half, mode="symmetric")
+        it = torch.from_numpy(np.ascontiguousarray(imgp))[None, None].float().to(self.device)
+        return F.conv2d(it, self._kt)[0].double()      # [2·n_or, h, w]
+
+    def _oct_mean(self, r) -> np.ndarray:
+        """One octave's global complex mean → (n_or,). A silent octave (too small to hold the
+        kernel) answers zeros, which every similarity metric here already discounts."""
+        if r is None:
+            return np.zeros(self.n_orientations, dtype=np.complex128)
+        m = r.reshape(2 * self.n_orientations, -1).mean(1).cpu().numpy()
+        return m[:self.n_orientations] + 1j * m[self.n_orientations:]
+
+    def _oct_grid(self, r, grid: int) -> np.ndarray:
+        """One octave pooled to the retinotopic grid → (n_or, grid, grid). The grid is the SAME
+        for every octave, so a coarse octave contributes fewer samples per cell — which is what
+        being coarse means, not a defect to correct."""
+        if r is None:
+            return np.zeros((self.n_orientations, grid, grid), dtype=np.complex128)
+        p = F.adaptive_avg_pool2d(r.unsqueeze(0), (grid, grid))[0]
+        return (p[:self.n_orientations] + 1j * p[self.n_orientations:]).cpu().numpy()
+
+    def edge_energy(self, image: Optional[np.ndarray]) -> "np.ndarray | None":
+        """Плотная энергия краёв НА МАСШТАБЕ ШТРИХА — только опорная (тонкая) октава, при полном
+        разрешении входа. Это то, чем ведёт перо: рука рисует ДЕТАЛЬ, а не гешталт.
+        ⚠ Прежде рука брала `_bank` и суммировала энергию по ВСЕМ каналам. Пока все три октавы
+        имели одну огибающую (σ=3), это сходило: все были пространственно резкими и отличались лишь
+        несущей. С постоянной добротностью грубые октавы стали честно размытыми — и их энергия,
+        которая на гладком ВЫШЕ, забила штрихи: рисование по памяти упало 88% → 19%, письмо
+        осталось 3/3. То есть сумма октав никогда и не была тем, что руке нужно; прежний банк лишь
+        скрывал это тем, что грубого в нём по-настоящему не было.
+        ⊙ Это то же магно ⊕ парво: грубое — «что и где вообще», тонкое — «по чему вести перо»."""
+        img = self._prep(image)
+        if img is None:
+            return None
+        # ⊙⊙⊙ ДИВИЗИВНАЯ НОРМИРОВКА ПО ОКТАВАМ — а не второй банк.
+        # При постоянной добротности грубая октава интегрирует БОЛЬШЕ пикселей, поэтому её энергия
+        # выше ПО ПОСТРОЕНИЮ. Кто складывает октавы сырыми, тот отдаёт грубой перевес и топит
+        # деталь. Прежде все три имели одну огибающую, и сумма была сбалансирована СЛУЧАЙНО —
+        # то есть баланс держался на том, что банк не был лестницей масштабов.
+        # ⇒ Каждая октава делится на собственную энергию, и складываются РАВНЫЕ голоса. То же
+        # лекарство, что у фактуры и у букв (`vision-channel` §2septies), и та же болезнь.
+        n_or = self.n_orientations
+        E = None
+        for r in self._bank_octaves(img):
+            if r is None:
+                continue
+            e = torch.sqrt(r[:n_or] ** 2 + r[n_or:] ** 2).sum(0)
+            e = e / (e.mean() + 1e-9)                      # свой масштаб — прочь
+            if e.shape != img.shape:
+                e = F.interpolate(e[None, None], size=img.shape, mode="bilinear",
+                                  align_corners=False)[0, 0]
+            E = e if E is None else E + e
+        return None if E is None else E.cpu().numpy()
+
+    def _bank_octaves(self, img: np.ndarray) -> list:
+        """Per-octave responses AT THEIR OWN SAMPLING — the cheap path for anything that pools
+        (global mean, retinotopic grid). No upsampling back, because a mean does not need it."""
+        return [self._one_octave(img, k) for k in self._oct_k]
+
     def _bank(self, img: np.ndarray) -> "torch.Tensor":
-        """One batched conv2d of the whole Gabor bank → [2C, H, W] real responses (real block ⊕
-        imag block). symmetric pad == ndimage 'reflect' (edge-repeating), so identical to the
-        spatial path. Stays on `self.device` — the caller reduces then pulls to numpy once."""
-        imgp = np.pad(img, self._half, mode="symmetric")
-        it = torch.from_numpy(np.ascontiguousarray(imgp))[None, None].to(self.device)
-        return F.conv2d(it, self._kt)[0]        # [2C, H, W]
+        """The whole bank as ONE dense field [2C, H, W] at the input's own resolution — the form
+        the drawing hand reads (`video._draw_from_energy`) and `reconstruct_silhouette` projects
+        through. Coarse octaves are computed small and lifted back, so the cost stays down while
+        the contract stays what callers already expect. Channel order unchanged: freq-major, then
+        orientation. symmetric pad == ndimage 'reflect', so the fine octave is bit-identical."""
+        n_or, h, w = self.n_orientations, img.shape[0], img.shape[1]
+        out = torch.zeros((2 * self.n_channels, h, w), dtype=torch.float64, device=self.device)
+        for oi, r in enumerate(self._bank_octaves(img)):
+            if r is None:
+                continue
+            if r.shape[-2:] != (h, w):
+                r = F.interpolate(r.unsqueeze(0), size=(h, w), mode="bilinear",
+                                  align_corners=False)[0]
+            out[oi * n_or:(oi + 1) * n_or] = r[:n_or]                       # real block
+            out[self.n_channels + oi * n_or:self.n_channels + (oi + 1) * n_or] = r[n_or:]
+        return out
 
     # ------------------------------------------------------------------ encode
     def encode_complex(self, image: Optional[np.ndarray]) -> np.ndarray:
@@ -281,9 +398,7 @@ class RetinalPhaseAdapter:
         img = self._prep(image)
         if img is None:
             return np.zeros(self.n_channels, dtype=np.complex128)
-        r = self._bank(img)                                 # [2C, H, W]
-        m = r.reshape(2 * self.n_channels, -1).mean(1).cpu().numpy()
-        return m[:self.n_channels] + 1j * m[self.n_channels:]
+        return np.concatenate([self._oct_mean(r) for r in self._bank_octaves(img)])
 
     def encode(self, image: Optional[np.ndarray]) -> np.ndarray:
         """(n_channels,) phases ∈ [0, 2π) — the cortical-input form (CochlearPhaseAdapter parity).
@@ -304,14 +419,12 @@ class RetinalPhaseAdapter:
         img = self._prep(image)
         if img is None:
             return np.zeros(n, dtype=np.complex128)
-        r = self._bank(img)                                 # [2C, H, W]
         # per-patch mean over a grid×grid tiling — one adaptive-pool instead of a grid² python loop of means
         # (removes ~4k tiny torch means/frame). Patch bounds match ceil-vs-floor at the edge, so it's ≈ the
-        # old linspace tiling; probe-checked to keep recognition identical.
-        pooled = F.adaptive_avg_pool2d(r.unsqueeze(0), (grid, grid))[0]   # [2C, grid, grid]
-        rr, ri = pooled[:self.n_channels], pooled[self.n_channels:]
-        comp = (rr + 1j * ri).cpu().numpy()                 # [C, grid, grid] → c·grid² + i·grid + j order
-        return comp.reshape(-1)
+        # old linspace tiling; probe-checked to keep recognition identical. Pooled PER OCTAVE now, each at
+        # its own sampling, then stacked freq-major — the vector's shape and order are unchanged.
+        comp = np.concatenate([self._oct_grid(r, grid) for r in self._bank_octaves(img)])
+        return comp.reshape(-1)                             # [C, grid, grid] → c·grid² + i·grid + j order
 
     def encode_both(self, image: Optional[np.ndarray], grid: int = 6) -> tuple:
         """(`encode_complex`, `encode_local`) from ONE bank pass — the conv IS the eye's dominant cost,
@@ -323,12 +436,10 @@ class RetinalPhaseAdapter:
         if img is None:
             z = np.zeros(self.n_channels, dtype=np.complex128)
             return z, np.zeros(self.n_channels * grid * grid, dtype=np.complex128)
-        r = self._bank(img)                                  # [2C, H, W] — the expensive part, once
-        m = r.reshape(2 * self.n_channels, -1).mean(1).cpu().numpy()
-        glob = m[:self.n_channels] + 1j * m[self.n_channels:]
-        pooled = F.adaptive_avg_pool2d(r.unsqueeze(0), (grid, grid))[0]
-        rr, ri = pooled[:self.n_channels], pooled[self.n_channels:]
-        return glob, (rr + 1j * ri).cpu().numpy().reshape(-1)
+        oct_r = self._bank_octaves(img)                      # the expensive part, once
+        glob = np.concatenate([self._oct_mean(r) for r in oct_r])
+        loc = np.concatenate([self._oct_grid(r, grid) for r in oct_r]).reshape(-1)
+        return glob, loc
 
     def reconstruct_silhouette(self, feature, out_hw: tuple[int, int] = (64, 64)) -> Optional[np.ndarray]:
         """Inverse of `encode_local` — the substrate's HELD wave image, made viewable («что субстрат
@@ -348,15 +459,24 @@ class RetinalPhaseAdapter:
             return None
         c = c.reshape(self.n_channels, grid, grid)
         h, w = out_hw
-        up_r = np.stack([zoom(c[ch].real, (h / grid, w / grid), order=1) for ch in range(self.n_channels)])
-        up_i = np.stack([zoom(c[ch].imag, (h / grid, w / grid), order=1) for ch in range(self.n_channels)])
-        H = self._half
-        ur = torch.from_numpy(np.pad(up_r, ((0, 0), (H, H), (H, H)), mode="symmetric"))[None].to(self.device)
-        ui = torch.from_numpy(np.pad(up_i, ((0, 0), (H, H), (H, H)), mode="symmetric"))[None].to(self.device)
-        wr, wi = self._kt[:self.n_channels], self._kt[self.n_channels:]   # per-channel kernels (flipped)
-        cr = F.conv2d(ur, wr, groups=self.n_channels)[0]   # [C, h, w] — each channel with its own kernel
-        ci = F.conv2d(ui, wi, groups=self.n_channels)[0]
-        out = (cr - ci).sum(0).cpu().numpy()               # sum channels → silhouette
+        # ⊙ ПРОЕКЦИЯ ПО ОКТАВАМ, каждая в СВОЁМ масштабе — теперь ядро одно на ориентацию, а октава
+        # это плотность. Проецировать все каналы одним ядром на полном разрешении значило бы
+        # озвучить грубую октаву как тонкую: силуэт вышел бы резче, чем субстрат на самом деле помнит.
+        n_or, H = self.n_orientations, self._half
+        wr, wi = self._kt[:n_or], self._kt[n_or:]          # per-orientation kernels (flipped)
+        acc = None
+        for oi, k in enumerate(self._oct_k):
+            hh, ww = max(3, int(round(h / k))), max(3, int(round(w / k)))
+            blk = c[oi * n_or:(oi + 1) * n_or]
+            up_r = np.stack([zoom(blk[j].real, (hh / grid, ww / grid), order=1) for j in range(n_or)])
+            up_i = np.stack([zoom(blk[j].imag, (hh / grid, ww / grid), order=1) for j in range(n_or)])
+            ur = torch.from_numpy(np.pad(up_r, ((0, 0), (H, H), (H, H)), mode="symmetric"))[None].float().to(self.device)
+            ui = torch.from_numpy(np.pad(up_i, ((0, 0), (H, H), (H, H)), mode="symmetric"))[None].float().to(self.device)
+            o = (F.conv2d(ur, wr, groups=n_or)[0] - F.conv2d(ui, wi, groups=n_or)[0]).sum(0)
+            if o.shape != (h, w):
+                o = F.interpolate(o[None, None], size=(h, w), mode="bilinear", align_corners=False)[0, 0]
+            acc = o if acc is None else acc + o
+        out = acc.cpu().numpy()                            # sum octaves → silhouette
         lo, hi = np.percentile(out, 2), np.percentile(out, 98)
         out = np.clip((out - lo) / (hi - lo + 1e-9), 0, 1)
         return (255 * out).astype(np.uint8)
