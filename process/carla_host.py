@@ -44,6 +44,15 @@ def nearness(d_m):
     return np.clip(1.0 - np.asarray(d_m, dtype=float) / VIEW_M, 0.0, 1.0) * _DEPTH_SCALE
 
 
+def _m_per_px(depth_m: float, width_px: int) -> float:
+    """Метров на пиксель на дальности `depth_m`: кадр покрывает `2·d·tan(FOV/2)` метров по ширине.
+    ⚠ Ширина берётся У ТОГО МАССИВА, который меряется, а не из глобального объявления сетчатки —
+    этот хост её не объявляет, и опора на неё стала бы новым молчаливым стыком вместо убранного.
+    Угол — объявленный (`phase_visual`), потому что из кадра он не выводится."""
+    from adapters.phase_visual import fov_deg
+    return 2.0 * float(depth_m) * math.tan(math.radians(fov_deg()) / 2.0) / float(width_px)
+
+
 def _to_retina(hi: np.ndarray, s: int) -> np.ndarray:
     """Area-mean downsample ×s — the camera's optics; the retina STAYS 256×144 (the field and the
     depth statistics are resolution-free — row medians and mass gates don't sharpen with pixels),
@@ -151,11 +160,19 @@ def host_main(shm_name: str, cfg: dict) -> None:
         spectator = world.get_spectator()          # the UE4 window follows the ego — «в открытом
         #                                            движке общий вид, субстрата не видно» (Igor)
 
-        def cam(kind, w, h, x=1.3, z=1.6, yaw=0.0):
+        # ⊙⊙ ГЕОМЕТРИЯ ОБЪЯВЛЯЕТСЯ ТЕМ, КТО КАМЕРУ СТАВИТ. Угол и высота глаза из кадра не выводятся
+        # (см. `phase_visual`), а входят в дальность из плоскости пола `Z = h·f/(y − y₀)` — поэтому
+        # ставятся и объявляются ОДНОЙ строкой, чтобы не разъехались. Прежде «fov 90°» лежало здесь
+        # литералом и ещё дважды комментарием, а высота глаза 1.6 молча спорила с 1.5 у захвата.
+        from adapters.phase_visual import set_optics
+        _CAM_FOV, _CAM_Z = 90.0, 1.6
+        set_optics(fov_deg=_CAM_FOV, eye_h=_CAM_Z)
+
+        def cam(kind, w, h, x=1.3, z=_CAM_Z, yaw=0.0):
             cb = bp.find(kind)
             cb.set_attribute("image_size_x", str(w))
             cb.set_attribute("image_size_y", str(h))
-            cb.set_attribute("fov", "90")
+            cb.set_attribute("fov", str(_CAM_FOV))
             # RIGID explicitly: a springy attachment lets the camera nod against the body on
             # every manoeuvre — the own hood then WANDERS across the depth frame (rows 95..143)
             # and no standing-start body mask can pin it
@@ -240,9 +257,12 @@ def host_main(shm_name: str, cfg: dict) -> None:
                     while hi2 < cfg["w"] - 1 and roadm[r, hi2 + 1]:
                         hi2 += 1
                     hw_meas.append(0.5 * (hi2 - lo))
-                    # px → meters at this row's own road depth (fov 90°: W px span 2·d meters)
+                    # px → meters at this row's own road depth. The frame spans 2·d·tan(FOV/2)
+                    # metres at depth d — the «2·d» that stood here was that formula with a silent
+                    # tan(45°)=1 baked in, and it would have lied by 73% the day the field widened
+                    # to 120°. The angle is now declared by whoever placed the camera.
                     d_r = float(np.median(dm_r[r, lo:hi2 + 1]))
-                    hw_meas_m.append(0.5 * (hi2 - lo) * 2.0 * d_r / cfg["w"])
+                    hw_meas_m.append(0.5 * (hi2 - lo) * _m_per_px(d_r, cfg["w"]))
             except Exception:
                 pass
         hw_profile = _HW_PROFILE

@@ -38,7 +38,6 @@ if _ROOT not in sys.path:
 import numpy as np  # noqa: E402
 
 DATA = os.path.join(_ROOT, "media", os.environ.get("RT_SET", "carla_stereo"))
-FOV = 90.0
 BASELINE = float(os.environ.get("CAP_BASELINE", 0.12))
 
 from utils.determinism import pin  # noqa: E402
@@ -49,7 +48,7 @@ pin()
 def main():
     from process.video import _disparity, _depth_segments
     from process.carla_host import nearness
-    from adapters.phase_visual import px, set_retina
+    from adapters.phase_visual import px, set_retina, focal_px, fov_deg
 
     fl = os.path.join(DATA, "frames.npy")
     fr = os.path.join(DATA, "frames_right.npy")
@@ -67,11 +66,13 @@ def main():
     # Первая версия этой пробы грузила массивы напрямую и не объявляла ничего — та же ошибка, от
     # которой каскад и защищает продакшен, поймала пробу.
     set_retina(W)
-    f_px = W / (2.0 * np.tan(np.radians(FOV) / 2.0))
+    # ⊙ Фокус НЕ пересчитывается здесь: угол — объявленная геометрия источника, и `focal_px()`
+    # выводит его из неё же (была четвёртая копия «FOV = 90.0», теперь одна на всех).
+    f_px = focal_px()
     fb = f_px * BASELINE
     maxd = px(24)
-    print(f"кадров {n} · {W}×{H} · база {BASELINE:.3f} м · f {f_px:.0f} px · f·b {fb:.1f} м·px"
-          f" · поиск {maxd} px")
+    print(f"кадров {n} · {W}×{H} · поле {fov_deg():.0f}° · база {BASELINE:.3f} м · f {f_px:.0f} px"
+          f" · f·b {fb:.1f} м·px · поиск {maxd} px")
     print(f"⇒ 1 px ↔ {fb:.1f} м · {maxd} px ↔ {fb / maxd:.2f} м — вне этого стерео слепо ПО ПОСТРОЕНИЮ\n")
 
     # ── ① согласие заработанного с предсказанным из истинной глубины ────────────────────────────

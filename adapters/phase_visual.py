@@ -30,6 +30,7 @@ API parity with `CochlearPhaseAdapter`:
 """
 from __future__ import annotations
 
+import math
 import os
 from typing import Optional
 
@@ -86,7 +87,21 @@ VISUAL_DIM = N_ORIENTATIONS * len(SPATIAL_FREQS)   # 24 при трёх окта
 # ⚠ КРОПЫ ширину НЕ объявляют (фовеальный патч, буква): у них тот же шаг пикселя, что у кадра.
 RETINA_REF_W = 256                 # ширина, при которой откалиброван весь пиксельный фронт-энд
 _PINNED = os.environ.get("BADDLE_RETINA_W")      # проба может ЗАКРЕПИТЬ масштаб для A/B
-_STATE = {"w": int(_PINNED) if _PINNED else RETINA_REF_W}
+# ⊙⊙⊙ И ВТОРАЯ ПОЛОВИНА ГЕОМЕТРИИ ИСТОЧНИКА — та, которую из кадра ВЫВЕСТИ НЕЛЬЗЯ.
+# Ширину видно в самом массиве, а УГОЛ и ВЫСОТУ ГЛАЗА — нет: один и тот же кадр 256 px может быть
+# снят на 90° и на 120°, и никакая статистика пикселей их не различит. Значит их ОБЪЯВЛЯЕТ тот, кто
+# камеру ставил, — ровно как ширину объявляет тот, кто получил целый кадр.
+# ⚠⚠ Зачем вообще: обе входят в дальность из плоскости пола `Z = h·f/(y − y₀)`, где
+# `f = W/(2·tan(FOV/2))`. Пока они молчаливы, каждый потребитель вписывает своё число, и они
+# РАСХОДЯТСЯ — что и случилось: `carla_host` держит камеру на z=1.6, захват на z=1.5, а «fov 90°»
+# лежит комментарием в трёх местах (`carla_host` ×2, `stereo_earned_probe`). Расхождение 1.5/1.6 —
+# это 6.7% систематической ошибки дальности, то есть ровно тот сорт вранья, который потом читается
+# как «метод не работает». ⊙ Значения по умолчанию — не выдумка, а то, чем снята ВСЯ media/:
+# `carla_drive_route_capture` ставит `Location(x=1.4, z=1.5)` и `fov 90`.
+FOV_REF_DEG = 90.0                 # угол, которым снята вся существующая media/
+EYE_H_REF_M = 1.5                  # высота глаза там же (capture: Location(x=1.4, z=1.5))
+_STATE = {"w": int(_PINNED) if _PINNED else RETINA_REF_W,
+          "fov": FOV_REF_DEG, "eye_h": EYE_H_REF_M}
 
 
 def set_retina(width: "int | float") -> float:
@@ -121,6 +136,31 @@ def area_px(v: float) -> int:
     """То же для констант, выраженных В ПЛОЩАДИ (порог части объекта) — растёт как КВАДРАТ."""
     s = scale()
     return max(1, int(round(float(v) * s * s)))
+
+
+def set_optics(fov_deg: "float | None" = None, eye_h: "float | None" = None) -> None:
+    """Объявить УГЛОВУЮ геометрию источника — зовётся тем, кто камеру ставил (живой хост при
+    спавне, запись при открытии). Из кадра это не выводится, поэтому объявляется, а не угадывается."""
+    if fov_deg and float(fov_deg) > 0:
+        _STATE["fov"] = float(fov_deg)
+    if eye_h and float(eye_h) > 0:
+        _STATE["eye_h"] = float(eye_h)
+
+
+def fov_deg() -> float:
+    return float(_STATE["fov"])
+
+
+def eye_h() -> float:
+    """Высота глаза над плоскостью опоры, м — вторая величина в `Z = h·f/(y − y₀)`."""
+    return float(_STATE["eye_h"])
+
+
+def focal_px() -> float:
+    """Фокус в ПИКСЕЛЯХ нынешней сетчатки: `f = W/(2·tan(FOV/2))`. Отсюда и предел стерео (`f·b`),
+    и дальность из строки. ⊙ Растёт с шириной и падает с углом — потому размах поля покупается
+    ценой остроты, и мерить их надо ПАРОЙ."""
+    return retina_w() / (2.0 * math.tan(math.radians(fov_deg()) / 2.0))
 
 
 def _gabor(theta: float, freq: float, sigma: float = 3.0, size: int = 21) -> np.ndarray:
