@@ -76,7 +76,7 @@ def _looming(prev, cur, nb: int = 40) -> int:
     return float(pk + off - (nb - 1))
 
 
-def _earned_disparity(left, right, with_conf: bool = False):
+def _earned_disparity(left, right, with_conf: bool = False, gaze=None):
     """ЗАРАБОТАННАЯ ГЛУБИНА — два источника, построенные из РАЗНОГО, сложенные точностью.
 
     Ни один канал не годится один. Мерено на `carla_traffic_1024`, всё в ДИСПАРИТЕТЕ (px) — в той
@@ -140,7 +140,7 @@ def _earned_disparity(left, right, with_conf: bool = False):
     H, W = _pre.shape
     y0_ = 0.5 * H
     dy_ = np.clip(np.arange(H, dtype=float)[:, None] - y0_, 0.0, None) * np.ones((1, W))
-    got = _phase_disparity(left, right, with_conf=True,
+    got = _phase_disparity(left, right, with_conf=True, gaze=gaze,
                            prior=baseline() * dy_ / max(eye_h(), 1e-6))
     if got is None:
         return None
@@ -169,7 +169,7 @@ def _earned_disparity(left, right, with_conf: bool = False):
     return d, np.where(p_pl > 0, agree, coh / max(float(coh.max()), 1e-9))
 
 
-def _phase_disparity(left, right, with_conf: bool = False, prior=None):
+def _phase_disparity(left, right, with_conf: bool = False, prior=None, gaze=None):
     """СТЕРЕО КАК РАЗНОСТЬ ФАЗ — то, чем меряет глубину V1, а не перебор сдвигов.
 
     Бинокулярные простые клетки — это габоры с фазовым сдвигом между глазами: глубина читается из
@@ -376,7 +376,26 @@ def _phase_disparity(left, right, with_conf: bool = False, prior=None):
     if os.environ.get("BADDLE_PHASE_POOL", "1") == "0":
         _pool = 1                                   # ручка для замера: объединение выкл
     _w = conf ** 2 + 1e-9
-    d = d if _pool <= 1 else _uf(d * _w, _pool) / np.maximum(_uf(_w, _pool), 1e-12)
+    # ⊙⊙⊙ ПРОТЯЖЁННОСТЬ ОБЪЕДИНЕНИЯ ПОДЧИНЯЕТСЯ ЗАКОНУ ЭКСЦЕНТРИСИТЕТА — узко в фовее, широко на
+    # периферии. Единое окно было ошибкой той же породы, что вся сессия: оно ~160 px сетчатки, а
+    # машина в 20 м занимает 50×30, то есть ОКНО БОЛЬШЕ ПРЕДМЕТА, который должно сохранить. Вес по
+    # когерентности там не спасает: у предмета мельче окна вся площадь — граница. Мерено: у органа
+    # мелкие маски различают 0.045-0.125 по всем граням при 0.629 у крупных.
+    # ⊙ Закон не новый — `зерно(e) = bar·((1+e)/2)²` уже режет им обнаружение, радиус фовеи объявлен
+    # в `saccade.fovea_radius`. Непрерывность на периферии, деталь в фовее.
+    if _pool > 1:
+        from process.saccade import fovea_radius
+        _hh, _ww = d.shape
+        _r = max(float(fovea_radius((_hh, _ww))), 1.0)
+        _gx = (0.5 if gaze is None else float(gaze[0])) * _ww
+        _gy = (0.5 if gaze is None else float(gaze[1])) * _hh
+        _e = np.hypot(np.arange(_ww, dtype=float)[None, :] - _gx,
+                      np.arange(_hh, dtype=float)[:, None] - _gy) / _r
+        _fine = max(3, int(round(4.0 * 2.0)))            # огибающая тонкой октавы, 4σ
+        _pf = _uf(d * _w, _fine) / np.maximum(_uf(_w, _fine), 1e-12)
+        _pp = _uf(d * _w, _pool) / np.maximum(_uf(_w, _pool), 1e-12)
+        _a = np.clip((((1.0 + _e) * 0.5) ** 2 - 0.25) / 0.75, 0.0, 1.0)   # 0 у взгляда, 1 при e=1
+        d = (1.0 - _a) * _pf + _a * _pp
     d = np.clip(d, 0.0, None) * s                        # обратно в пиксели СЕТЧАТКИ
     if s > 1.0:
         from scipy.ndimage import zoom as _zoom
