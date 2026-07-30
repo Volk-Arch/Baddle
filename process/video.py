@@ -1505,6 +1505,12 @@ class VideoStream:
         plain assignment. thin=False, parvo=False = the synchronous lockstep tick, byte-for-byte the
         probe harness's behaviour."""
         arr = np.asarray(frame)
+        # ⊙ КАСКАД: тракт вождения тоже объявляет ширину источника из самого кадра (`phase_visual`).
+        # Он же кормит `_disparity`, чей поиск задан в пикселях — на плотной сетчатке неизменный
+        # `max_disp` обрезал бы ближний диапазон, ради которого стерео и существует.
+        if arr.ndim >= 2:
+            from adapters.phase_visual import set_retina
+            set_retina(arr.shape[1])
         # REAL inter-frame time (the browser stamps each sent frame) — per-interval diffs (forward zoom,
         # looming, click-hold) are otherwise CADENCE-dependent: the design assumed ~5.5Hz, but under load
         # the effective rate sank to ~1.5Hz and every rate-feature silently changed units (audit

@@ -293,6 +293,10 @@ class SensorsMixin:
         Returns {view, known, n_views} — `known` is True when this frame deepened a view already laid."""
         import numpy as _np
         from core.belief_core import BeliefCore
+        from adapters.phase_visual import set_retina
+        _a0 = _np.asarray(image)
+        if _a0.ndim >= 2:
+            set_retina(_a0.shape[1])          # каскад: источник объявляет себя сам (см. phase_visual)
         bc = getattr(self, "_scene_views", None)
         if bc is None:
             bc = self._scene_views = BeliefCore(n_units=_SCENE_UNITS, seed=_SCENE_SEED)   # its own organ, its own place on the ladder
@@ -525,6 +529,7 @@ class SensorsMixin:
         import numpy as _np
         from process.video import (_segment_objects, _shape_signature, _mask_chroma,
                                     _object_texture, _object_structure, _fuse_recognition)
+        from adapters.phase_visual import set_retina
         from core.belief_core import BeliefCore
         protos = getattr(self, "_object_protos", None)
         if protos is None:
@@ -538,6 +543,8 @@ class SensorsMixin:
             self._object_proj = BeliefCore(n_units=_SCENE_UNITS, seed=_SCENE_SEED + 1)
         proj = self._object_proj
         arr = _np.asarray(image, dtype=float)
+        if arr.ndim >= 2:
+            set_retina(arr.shape[1])          # каскад: источник объявляет себя сам (см. phase_visual)
         # CHANGE-GATE — the picture is continuous; a near-identical frame teaches nothing and only inflates
         # weight by STANDING, not by re-ENCOUNTER (Igor: «не каждый кадр»). Process only when the coarse gist
         # moved. Cheap: an 8×8 luminance thumbnail, cosine against the last processed one.
@@ -2987,7 +2994,13 @@ class SensorsMixin:
         stays unknown, it does not become the expectation)."""
         import numpy as _np
         from process.saccade import saccade
+        from adapters.phase_visual import set_retina
         arr = _np.asarray(frame)
+        # ⊙ КАСКАД: ширина ИСТОЧНИКА объявляется здесь, из самого кадра — дальше каждый орган берёт
+        # свою плотность (банк на опорном шаге пикселя, глубина и грани на полной). Руками масштаб не
+        # задаётся: объявление, разъехавшееся с данными, и есть молчаливый стык.
+        if arr.ndim >= 2:
+            set_retina(arr.shape[1])
         exp = (expect or "").strip() or None
         mu = max(0.0, float(mu))
         # ⊘ «Deep thought steals the fovea» стояло здесь РУЧНЫМ правилом: при фокусе «по кругу» /

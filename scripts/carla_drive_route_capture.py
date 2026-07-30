@@ -38,7 +38,11 @@ import numpy as np
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "media",
                    os.environ.get("CAP_SET", "carla_drive_route"))
 W, H, FOV = int(os.environ.get("CAP_W", 256)), int(os.environ.get("CAP_H", 144)), 90.0
-STEP_M, ROUTE_M, LAPS = 1.5, 340.0, int(os.environ.get("CAP_LAPS", 4))
+STEP_M, LAPS = 1.5, int(os.environ.get("CAP_LAPS", 4))
+# ⚠ Длина маршрута параметризована, потому что буфер ПРЕДВЫДЕЛЯЕТСЯ на всю трассу: при
+# 576×1024 со вторым глазом полный круг просит ~3.8 ГБ ОЗУ. Для замера по корзинам
+# дальности хватает короткого перегона.
+ROUTE_M = float(os.environ.get("CAP_ROUTE_M", 340.0))
 # ⊙⊙ ВТОРОЙ ГЛАЗ (`CAP_STEREO=1`). У субстрата есть тракт, который ЗАРАБАТЫВАЕТ глубину из пары
 # (`_disparity`, блок-матчинг — та же цепь, что у физической стереокамеры), но записи с двумя
 # глазами не было НИ ОДНОЙ: и CARLA, и песочница по умолчанию отдают глубину даром. Захват с
