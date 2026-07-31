@@ -172,7 +172,9 @@ class MetaDriveWorld:
         # стена на полосе, так что встречный поток ему подчиняется, а глаз его видит.
         self._light = None
         self._light_lane = None
+        self._light_s = 0.0
         self._light_prev_dist = None
+        self._light_phase = 0.0
         self._light_t = 0.0
         self._light_dur = float(light_period)
         self._wall = None
@@ -429,12 +431,15 @@ class MetaDriveWorld:
             return
         self._light = self.env.engine.spawn_object(BaseTrafficLight, lane=lane)
         self._light_lane = lane
-        # ⊗ ЦВЕТ ПРИНАДЛЕЖИТ ЦИКЛУ МИРА, А НЕ ОБЪЕКТУ. Первая версия зажигала каждому новому
-        # светофору зелёный, а машина доезжает до следующего быстрее периода — и подъезд выходил
-        # зелёным ПО ПОСТРОЕНИЮ: 65 зелёных против НУЛЯ красных за пять встреч. Прогноз-храповик в
-        # чистом виде, и «субстрат не тормозит у красного» по нему было бы непроверяемо.
-        # Часы идут дальше, новый фонарь просто показывает то, что сейчас горит.
-        (self._light.set_red if self.light_color == "red" else self._light.set_green)()
+        # ⚠ Координату берём У ПОЛОСЫ, а не у объекта: `light.position` отдавал ОДНО И ТО ЖЕ для всех
+        # пяти светофоров (фаза выходила константой 0.5659 — «сдвиг от места», не зависящий от
+        # места). Полоса свою геометрию знает, и `PLACE_LONGITUDE` — объявление самого светофора.
+        _s = float(getattr(BaseTrafficLight, "PLACE_LONGITUDE", 5.0))
+        # ⊗ ЦВЕТ НЕ СБРАСЫВАЕТСЯ ПОСТАНОВКОЙ. Первая версия зажигала каждому новому светофору
+        # зелёный, а машина доезжает до следующего быстрее периода — подъезд выходил зелёным ПО
+        # ПОСТРОЕНИЮ: 65 зелёных против НУЛЯ красных за пять встреч. Фаза у места своя, а часы общие.
+        self._light_s = min(_s, float(lane.length))
+        self._light_phase = self._phase_of(lane.position(self._light_s, 0.0))
 
     def _place_wall(self, at_m: float) -> None:
         """Барьер ПОПЕРЁК дороги на `at_m` метрах пути — структурный тупик: геометрии вперёд нет,
@@ -459,10 +464,26 @@ class MetaDriveWorld:
             TrafficBarrier, position=pos, heading_theta=lane.heading_theta_at(s), static=True)
         self._wall_pos = np.asarray(pos, dtype=float)
 
+    @staticmethod
+    def _phase_of(pos) -> float:
+        """Сдвиг фазы светофора ∈ [0,1), ВЫВЕДЕННЫЙ ИЗ ЕГО МЕСТА. У настоящего светофора фаза
+        принадлежит перекрёстку, а не тому, кто к нему подъезжает: два перекрёстка не переключаются
+        в такт просто потому, что мимо них едет одна машина."""
+        x, y = float(pos[0]), float(pos[1])
+        return float((math.sin(x * 12.9898 + y * 78.233) * 43758.5453) % 1.0)
+
     def _tick_light(self, dt: float) -> None:
-        """Цвет живёт на ТАЙМЕРЕ. ⚠ Так же, как в песочнице, и по той же причине, которую там
-        записали кровью: свет, переключаемый ДИСТАНЦИЕЙ, замерзал красным навсегда, стоило полю
-        честно остановить машину перед ним — стоящий не приближается, значит и не переключит."""
+        """Цвет живёт на ЧАСАХ МИРА со сдвигом ОТ МЕСТА. ⚠ Таймер — так же, как в песочнице, и по
+        той же причине, которую там записали кровью: свет, переключаемый ДИСТАНЦИЕЙ, замерзал
+        красным навсегда, стоило полю честно остановить машину перед ним — стоящий не приближается,
+        значит и не переключит.
+
+        ⊗ А СДВИГ ОТ МЕСТА УБИРАЕТ ФАЗОВЫЙ ЗАХВАТ, и это не подгонка под пробу. Общий таймер на все
+        светофоры давал ровно 0 красных подъездов из 65 при периодах 5, 8 и 13 с — одинаково, то
+        есть не биение, а ЗАХВАТ: детерминированный маршрут встречает светофоры через фиксированные
+        ~8.4 с, и любой общий период кладёт каждый подъезд в одну точку цикла. Прибор физически не
+        мог отчитаться о красном. Своя фаза у каждого места — то, как устроены настоящие светофоры,
+        и захвата не остаётся по построению."""
         if self._light is None or self._light_dur <= 0.0:
             return
         # ⊗ СВЕТОФОР ДОЛЖЕН ПОВТОРЯТЬСЯ, иначе подъезд случается РОВНО ОДИН раз за прогон. Первая
@@ -480,14 +501,38 @@ class MetaDriveWorld:
             self._place_light()
             if self._light is None:
                 return
-        self._light_t += float(dt)
-        if self._light_t >= self._light_dur:
-            self._light_t = 0.0
-            if self.light_color == "green":
-                self._light.set_red(); self.light_color = "red"
-            else:
-                self._light.set_green(); self.light_color = "green"
-        self.light_dist = self._dist_to(getattr(self._light, "position", None))
+        self._light_t += float(dt)                      # часы МИРА, а не жизнь фонаря
+        # Цвет — чистая функция (часы, место): полупериод красный, полупериод зелёный.
+        ph = (self._light_t / max(2.0 * self._light_dur, 1e-6) + self._light_phase) % 1.0
+        want = "red" if ph >= 0.5 else "green"
+        if want != self.light_color:
+            (self._light.set_red if want == "red" else self._light.set_green)()
+            self.light_color = want
+        self.light_dist = self._light_ahead_m()
+
+    def _light_ahead_m(self) -> float:
+        """Дальность до светофора ПО МАРШРУТУ, м. 99 = «не впереди по моему пути».
+
+        ⊗ Прежде здесь работал `_dist_to` — полуплоскость по курсу (`fwd > 0`). Померено, к чему это
+        привело: один-единственный светофор в точке (15.0, 7.0) давал ПЯТЬ «встреч» за прогон, то
+        входя в конус курса на повороте, то выходя из него. Подъездов не было ни одного — были
+        повороты рядом с одним и тем же фонарём, и вся статистика «красных против зелёных» считалась
+        по геометрическому артефакту. Впереди — это впереди ПО ПУТИ, а не по направлению носа."""
+        if self._light_lane is None:
+            return 99.0
+        a = self.env.agent
+        try:
+            nav = a.navigation
+            lane = nav.current_lane
+            lon, _lat = lane.local_coordinates(a.position)
+            if lane is self._light_lane:
+                d = self._light_s - lon
+                return float(d) if d > 0.0 else 99.0
+            if self._light_lane in (nav.next_ref_lanes or []):
+                return float((lane.length - lon) + self._light_s)
+            return 99.0
+        except Exception:
+            return 99.0
 
     def _dist_to(self, pos) -> float:
         """Дальность до объекта ВПЕРЕДИ по курсу, м. Позади — «бесконечно далеко»: прибор отвечает
