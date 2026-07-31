@@ -51,6 +51,22 @@ class StereoCamera:
                                                         flags=cv2.CALIB_ZERO_DISPARITY, alpha=0.0)
             mLx, mLy = cv2.initUndistortRectifyMap(KL, DL, R1, P1, imsize, cv2.CV_32FC1)
             mRx, mRy = cv2.initUndistortRectifyMap(KR, DR, R2, P2, imsize, cv2.CV_32FC1)
+            # ⊙⊙⊙ ГЕОМЕТРИЯ ОБЪЯВЛЯЕТСЯ ИЗ СОБСТВЕННОЙ КАЛИБРОВКИ, а не задаётся числом. В `T` лежит
+            # вектор между камерами — та самая БАЗА, измеренная по шахматной доске (`calib_run`
+            # печатает её в мм), а в `KL` фокус в пикселях, откуда выводится УГОЛ ПОЛЯ:
+            # `fov = 2·atan(W/(2·fx))`. Обе входят в дальность из плоскости пола и в предел стерео
+            # `f·b`, и обе у физической пары СВОИ — задавать их умолчанием значило бы врать про
+            # железо. ⚠ Угол берётся от ПОЛНОГО сенсора: он свойство оптики и от уменьшения кадра
+            # не меняется. Высоту глаза калибровка не знает — она про установку, не про камеру.
+            try:
+                import math as _m
+                from adapters.phase_visual import set_optics
+                _b = float(np.linalg.norm(np.asarray(T, dtype=float))) / 1000.0     # мм → м
+                _fov = 2.0 * _m.degrees(_m.atan(imsize[0] / (2.0 * float(KL[0, 0]))))
+                set_optics(fov_deg=_fov if 20.0 < _fov < 160.0 else None,
+                           baseline=_b if 0.01 < _b < 1.0 else None)
+            except Exception:
+                pass
             return {"mLx": mLx, "mLy": mLy, "mRx": mRx, "mRy": mRy, "Q": Q,
                     "swap": bool(c["swap_eyes"]) if "swap_eyes" in c else True}
         except Exception:
