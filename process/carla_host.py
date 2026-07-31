@@ -44,13 +44,13 @@ def nearness(d_m):
     return np.clip(1.0 - np.asarray(d_m, dtype=float) / VIEW_M, 0.0, 1.0) * _DEPTH_SCALE
 
 
-def _m_per_px(depth_m: float, width_px: int) -> float:
+def _m_per_px(depth_m: float, width_px: int, fov_deg: float = 90.0) -> float:
     """Метров на пиксель на дальности `depth_m`: кадр покрывает `2·d·tan(FOV/2)` метров по ширине.
     ⚠ Ширина берётся У ТОГО МАССИВА, который меряется, а не из глобального объявления сетчатки —
     этот хост её не объявляет, и опора на неё стала бы новым молчаливым стыком вместо убранного.
-    Угол — объявленный (`phase_visual`), потому что из кадра он не выводится."""
-    from adapters.phase_visual import fov_deg
-    return 2.0 * float(depth_m) * math.tan(math.radians(fov_deg()) / 2.0) / float(width_px)
+    ⚠⚠ И угол приходит АРГУМЕНТОМ, а не из `phase_visual`: тот импортирует torch, которого на
+    интерпретаторе этого хоста нет. Объявление живёт у субстрата; сюда оно приезжает числом."""
+    return 2.0 * float(depth_m) * math.tan(math.radians(fov_deg) / 2.0) / float(width_px)
 
 
 def _to_retina(hi: np.ndarray, s: int) -> np.ndarray:
@@ -72,7 +72,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
 
     shm = shared_memory.SharedMemory(name=shm_name)
     ring = DriveRing(shm, w=cfg["w"], h=cfg["h"], S=cfg.get("render_scale", 2),
-                     K=cfg.get("ring_slots", 4), eyes=False)
+                     K=cfg.get("ring_slots", 4), eyes=bool(cfg.get("eyes", False)))
     client = carla.Client(cfg.get("carla_host", "127.0.0.1"), int(cfg.get("carla_port", 2000)))
     client.set_timeout(15.0)
     world = client.get_world()
@@ -164,11 +164,16 @@ def host_main(shm_name: str, cfg: dict) -> None:
         # (см. `phase_visual`), а входят в дальность из плоскости пола `Z = h·f/(y − y₀)` — поэтому
         # ставятся и объявляются ОДНОЙ строкой, чтобы не разъехались. Прежде «fov 90°» лежало здесь
         # литералом и ещё дважды комментарием, а высота глаза 1.6 молча спорила с 1.5 у захвата.
-        from adapters.phase_visual import set_optics
+        # ⚠⚠ ЗДЕСЬ НЕЛЬЗЯ ЗВАТЬ ЗРИТЕЛЬНЫЙ АДАПТЕР. Этот хост живёт на `.venv-carla10` (py3.12, ABI
+        # колеса carla), где TORCH НЕТ ВОВСЕ, а `phase_visual` его импортирует — импорт убивает хост
+        # на старте. Я внёс это утром вместе с объявлением геометрии и не заметил: CARLA с тех пор не
+        # запускалась, и ни одна проба такого не видит. Мир публикует КАДРЫ; геометрию объявляет
+        # СУБСТРАТ на своей стороне (`drive_runner`, где он и знает, чем смотрит).
         _CAM_FOV, _CAM_Z = 90.0, 1.6
-        set_optics(fov_deg=_CAM_FOV, eye_h=_CAM_Z)
+        _EYES = bool(cfg.get("eyes", False))
+        _BASE = float(cfg.get("baseline", 0.12))       # разнос глаз, м — геометрия источника
 
-        def cam(kind, w, h, x=1.3, z=_CAM_Z, yaw=0.0):
+        def cam(kind, w, h, x=1.3, z=_CAM_Z, yaw=0.0, y=0.0):
             cb = bp.find(kind)
             cb.set_attribute("image_size_x", str(w))
             cb.set_attribute("image_size_y", str(h))
@@ -176,7 +181,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
             # RIGID explicitly: a springy attachment lets the camera nod against the body on
             # every manoeuvre — the own hood then WANDERS across the depth frame (rows 95..143)
             # and no standing-start body mask can pin it
-            a = world.spawn_actor(cb, carla.Transform(carla.Location(x=x, z=z),
+            a = world.spawn_actor(cb, carla.Transform(carla.Location(x=x, y=y, z=z),
                                                       carla.Rotation(yaw=yaw)), attach_to=ego,
                                   attachment_type=carla.AttachmentType.Rigid)
             actors.append(a)
@@ -185,6 +190,15 @@ def host_main(shm_name: str, cfg: dict) -> None:
             return q
 
         q_rgb = cam("sensor.camera.rgb", W, H)
+        # ⊙⊙⊙ ВТОРОЙ ГЛАЗ (`eyes: true` в конфиге). Пока его не было, живой заезд ехал на ДАРОВОЙ
+        # глубине — геометрии мира, которой у настоящей машины нет. С парой глубина ЗАРАБАТЫВАЕТСЯ
+        # органом (`_earned_disparity`): фаза габоров ⊕ плоскость пола, сложенные точностью.
+        # ⚠ Прежнее условие «законно только вместе с подъёмом до 1024» относилось к БЛОК-МАТЧИНГУ:
+        # у него предел `f·b` = 15 м при 256, а рулю нужно 60. У органа половина — ПЛОСКОСТЬ, а она
+        # геометрическая (`d = b·(y−y₀)/h`), ей нужен номер строки, а не разрешимый диспаритет, и
+        # предела у неё нет. При 256 дорога придёт до 60 м плоскостью, предметы до 15 м фазой —
+        # против полной слепоты за 15 м у блока. Поэтому пара законна и на нынешней плотности.
+        q_rgb_r = cam("sensor.camera.rgb", cfg["w"], cfg["h"], y=_BASE) if _EYES else None
         q_dep = cam("sensor.camera.depth", cfg["w"], cfg["h"])
         q_sem = cam("sensor.camera.semantic_segmentation", cfg["w"], cfg["h"])
         # REAR eye — the reverse manoeuvre's «глаз повернулся» (the numpy leg renders back=True;
@@ -262,7 +276,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
                     # tan(45°)=1 baked in, and it would have lied by 73% the day the field widened
                     # to 120°. The angle is now declared by whoever placed the camera.
                     d_r = float(np.median(dm_r[r, lo:hi2 + 1]))
-                    hw_meas_m.append(0.5 * (hi2 - lo) * _m_per_px(d_r, cfg["w"]))
+                    hw_meas_m.append(0.5 * (hi2 - lo) * _m_per_px(d_r, cfg["w"], _CAM_FOV))
             except Exception:
                 pass
         hw_profile = _HW_PROFILE
@@ -551,6 +565,14 @@ def host_main(shm_name: str, cfg: dict) -> None:
             retina = _to_retina(hi, S)
             ring.publish(ctr, _meta_from(wt, sim_time, 0.0, 52.0),
                          retina, near, sem_out, hi)
+            if q_rgb_r is not None:                # ПАРА одного мгновения — субстрат заработает глубину
+                try:
+                    _rr = q_rgb_r.get(timeout=2.0)
+                    _rt = np.frombuffer(_rr.raw_data, np.uint8
+                                        ).reshape(cfg["h"], cfg["w"], 4)[:, :, [2, 1, 0]]
+                    ring.publish_right(retina, np.ascontiguousarray(_rt), sem_out, ctr, sim_time)
+                except Exception:
+                    pass
             if ctr % 2 == 0:                       # chase-cam for the engine window — ~10Hz follow
                 #                                    (every 15 ticks JUMPED ~10m between updates)
                 try:

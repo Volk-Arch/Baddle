@@ -329,8 +329,22 @@ class FreeRun(_RunBase):
             if not pyexe.exists():
                 raise RuntimeError(f"engine={self.engine} needs {venv} (py3.12 + the carla wheel)")
             module = "process.carla_host"
-            self.eyes = False                      # no stereo lane from CARLA yet
-            cfg["eyes"] = False
+            # ⊙⊙⊙ СТЕРЕО-ПОЛОСА ИЗ CARLA ЕСТЬ (07-30). Прежде здесь стояло жёсткое `eyes = False`
+            # с пометкой «no stereo lane from CARLA yet» — теперь хост спавнит второй rgb со
+            # смещением на базу и публикует пару, а потребитель ниже её уже читал и без правок.
+            # ⇒ живой заезд перестаёт ехать на ДАРОВОЙ глубине, то есть на геометрии мира, которой
+            # у настоящей машины нет. Умолчание оставляю прежним: включается конфигом, чтобы
+            # переход был решением, а не побочным эффектом апдейта.
+            self.eyes = bool((world_kw or {}).get("eyes", False))
+            cfg["eyes"] = self.eyes
+            # ⊙ ГЕОМЕТРИЮ ОБЪЯВЛЯЕТ СУБСТРАТ, а не мир: хост живёт на интерпретаторе без torch и
+            # зрительный адаптер импортировать не может. Здесь же он и знает, чем смотрит.
+            try:
+                from adapters.phase_visual import set_optics
+                set_optics(fov_deg=90.0, eye_h=1.6,
+                           baseline=float(cfg.get("baseline", 0.12)))
+            except Exception:
+                pass
             # UE4 at Low quality is CPU-BOUND (sync tick + sensor encode, GPU ~3%); our torch
             # conv defaults to EVERY core and the parvo tick starved the engine's tick loop —
             # client timeouts, the world died (Igor watched it in Task Manager, 2026-07-09).
