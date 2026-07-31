@@ -1,0 +1,323 @@
+"""MetaDriveWorld — мир для проб на движке MetaDrive, в том же контракте, что носила песочница.
+
+⊙ ЗАЧЕМ. Песочница (`drive_world`) была самописным numpy-растеризатором: 777 строк, из них 403 —
+рисование строк и дисков. Она не могла 1024 (481 мс на кадр против 33, которых просит 30 fps) и
+была БЕДНА — дорога, редкие столбики и «встречка», то есть объектному этажу и редкому классу
+учиться было не на чем. Мерено на этой машине:
+
+    окно        трафик   шаг    камеры   ВМЕСТЕ    песочница
+    256×144     0.05     21.3    2.6      23.9      35.2
+    1024×576    0.05     36.3   11.5      47.8     480.7
+
+Цену держит ТРАФИК, а не пиксели: с 256 до 1024 рост 1.5× (рендер идёт на GPU), у песочницы 13.7×.
+
+⊙⊙ ЧЕМ ЭТО НЕ CARLA. Роли разные, и это не вкус: CARLA живёт на своём интерпретаторе без torch за
+внешним `CarlaUnreal.exe` и обслуживает ЖИВОЙ заезд через кольцо. Роль же песочницы — быстрый
+seeded мир В ПРОЦЕССЕ, который 16 проб дёргают синхронно между тиками субстрата. MetaDrive занимает
+именно её. ⚠ Плата — старт мира 10-13 с против мгновенного у песочницы.
+
+⚠⚠ TORCH ИМПОРТИРУЕТСЯ ПЕРВЫМ, И ЭТО НЕ СТИЛЬ. `panda3d.core`, загруженный раньше torch, ломает
+загрузку `c10.dll` (`OSError: [WinError 1114]`). Проверено в обе стороны и сужено до panda3d — cv2,
+shapely, lxml, psutil, pygame, gymnasium с torch уживаются все. Обратный порядок работает.
+
+⊙⊙⊙ ГЛУБИНА НЕ ЗАВОДИТ ТРЕТЬЕГО ЗАКОНА. Буфер panda3d нелинеен, но near/far ОБЪЯВЛЕНЫ, значит он
+линеаризуется точно: `z = n·f/(f − buf·(f−n))` — метры. А метры в канал субстрата переводит уже
+написанный `carla_host.nearness`, потому что это ФИЗИЧЕСКИ ТОТ ЖЕ СЛУЧАЙ (метрический мир с камерой
+глубины), и memory прямо велит брать глубину только им. Отсюда и `depth_law` тот же, что у CARLA.
+⚠ Точность буфера меряна: `to_float=True` даёт 6406 уровней против 55 у uint8, и они сгущены вблизи —
+там, где езде и нужно.
+"""
+from __future__ import annotations
+
+# ⚠ ДО panda3d — см. шапку. Импорт стоит здесь намеренно и переставлять его нельзя.
+import torch  # noqa: F401
+
+import math
+
+import numpy as np
+
+from process.carla_host import VIEW_M, V_DESIGN_U, nearness
+
+# Семантика MetaDrive идёт цветом Cityscapes; учителю субстрата нужны его четыре метки
+# (0 прочее · 1 асфальт · 2 стоп-линия при КРАСНОМ · 3 пешеход). ⊙ Источник БОГАЧЕ цели — здесь
+# лежат ещё машина, грузовик, тротуар, небо, знак, разметка; они не выбрасываются из принципа, а
+# ждут потребителя (редкий класс, объектный этаж). Пока сводим к тому, что учитель умеет читать.
+_SEM_ROAD = (128, 64, 128)
+_SEM_CROSSWALK = (55, 176, 189)
+_SEM_PED = (220, 20, 60)
+
+_HW_PROFILE = (0.012, 0.36, 0.35)      # линейка ширины дороги — как у CARLA, город
+# ⊗ «Круг» здесь ОДИН и определён однозначно — пройденный маршрут (эпизод MetaDrive). Первая версия
+# держала два определения разом (счётчик эпизодов И метры пути), и второе молча затирало первое:
+# у одной величины не может быть двух источников, даже когда они «обычно согласны».
+
+
+class MetaDriveWorld:
+    """Контракт песочницы поверх `MetaDriveEnv`.
+
+    Единицы — МЕТРЫ и м/с, как у CARLA, а не аркадные единицы песочницы. Так и должно быть: мир
+    ОБЪЯВЛЯЕТ свою геометрию (`depth_law`), а субстрат её читает — метров он не знает ни в одном
+    органе, и нормирует всё объявленным темпом `v_design`. Безразмерное остаётся безразмерным:
+    `car_x` — по-прежнему смещение в долях полуширины дороги, где |x| > 0.92 значит «съехал».
+    """
+
+    #: Шаг физики MetaDrive — не наш выбор, а его собственная константа.
+    PHYS_S = 0.02
+
+    def __init__(self, w: int = 256, h: int = 144, seed: "int | None" = None,
+                 city: bool = True, render_scale: int = 1, traffic: float = 0.05,
+                 lights: "list[dict] | None" = None, map_: "int | str" = 3,
+                 step_s: float = 0.06):
+        self.w, self.h = int(w), int(h)
+        self.render_scale = max(1, int(render_scale))
+        self.seed = 0 if seed is None else int(seed)
+        # ⊙ `city` у песочницы означало «резкие 90° углы»; у MetaDrive это сложность карты, и это
+        # честный перенос смысла, а не подгонка имени: перекрёстки против плавной трассы.
+        self.city = bool(city)
+        self._traffic = float(traffic)
+        self._map = map_ if not self.city else 5
+        self._repeat = max(1, int(round(float(step_s) / self.PHYS_S)))
+        self.step_s = self._repeat * self.PHYS_S
+
+        from metadrive.envs.metadrive_env import MetaDriveEnv
+        from metadrive.component.sensors.rgb_camera import RGBCamera
+        from metadrive.component.sensors.depth_camera import DepthCamera
+        from metadrive.component.sensors.semantic_camera import SemanticCamera
+
+        hi_w, hi_h = self.w * self.render_scale, self.h * self.render_scale
+        self.env = MetaDriveEnv(dict(
+            use_render=False, image_observation=True, norm_pixel=False,
+            sensors=dict(rgb=(RGBCamera, hi_w, hi_h),
+                         depth=(DepthCamera, self.w, self.h),
+                         sem=(SemanticCamera, self.w, self.h)),
+            vehicle_config=dict(image_source="rgb"),
+            # ⚠⚠ ШАГ МИРА РАВЕН ШАГУ ПОТРЕБИТЕЛЯ, И ЭТО ВЫВЕДЕНО. По умолчанию `decision_repeat = 5`,
+            # то есть `env.step` крутит 0.1 с разом — запрос на 0.06 округлялся в ОДИН такой шаг, и
+            # мир шёл на 67% быстрее запрошенного. Единица чинит темп, но платит накладные `env.step`
+            # (наблюдение, info, менеджер агентов) трижды за кадр: 41 → 107 мс. Правильное число —
+            # `step_s / PHYS_S`: один вызов на один кадр пробы, темп точен, накладные разово.
+            # ⊙ Действие при этом держится все подшаги — то же удержание нулевого порядка, каким
+            # песочница держала руль в своих ~16 мс подшагах.
+            decision_repeat=self._repeat,
+            traffic_density=self._traffic,
+            num_scenarios=1, start_seed=self.seed, map=self._map,
+            horizon=10_000, log_level=50,
+        ))
+        self.env.reset(seed=self.seed)
+
+        # ── состояние в контракте песочницы ──
+        self.s = 0.0                 # пройденный путь, м
+        self.speed = 0.0             # м/с
+        self.car_x = 0.0             # смещение в долях полуширины дороги
+        self.heading = 0.0
+        self.wheel = 0.0
+        self.yaw_rate = 0.0
+        self.g_lat = 0.0
+        self.g_lon = 0.0
+        self.lap = 0
+        self.offroad = False
+        self.light_dist = 99.0
+        self.light_color = "green"
+        self.wall_dist = 99.0
+        self.hit_latch = 0
+        self.hit_latch_speed = 0.0
+        self.lap_clock = 0.0
+        self.last_lap_time = 0.0
+        self.best_lap_time = 0.0
+        self.depth: "np.ndarray | None" = None
+        self.semantic: "np.ndarray | None" = None
+        self.frame_hi: "np.ndarray | None" = None
+        self.depth_back: "np.ndarray | None" = None
+        self.semantic_back: "np.ndarray | None" = None
+        self.frame_hi_back: "np.ndarray | None" = None
+        self._prev_heading = float(self.env.agent.heading_theta)
+        self._lens_n, self._lens_f = self._lens()
+
+    # ── геометрия источника ──────────────────────────────────────────────────
+    def _lens(self) -> "tuple[float, float]":
+        lens = self.env.engine.get_sensor("depth").get_cam().node().getLens()
+        return float(lens.getNear()), float(lens.getFar())
+
+    def fov_deg(self) -> float:
+        lens = self.env.engine.get_sensor("depth").get_cam().node().getLens()
+        return float(lens.getFov()[0])
+
+    def depth_law(self) -> tuple:
+        """Сенсорный контракт для проекции поля — ТОТ ЖЕ, что у CARLA, потому что случай тот же:
+        метрический мир, чья глубина переведена в близость одним законом (`carla_host.nearness`).
+        Ни новой формы, ни новых чисел здесь не заводится."""
+        return ("linear", 8.0, V_DESIGN_U, _HW_PROFILE)
+
+    # ── восприятие ───────────────────────────────────────────────────────────
+    def _depth_m(self) -> np.ndarray:
+        """Буфер глубины → МЕТРЫ. Обратное преобразование проекции, а не подгонка: у panda3d
+        `buf = (f/(f−n))·(1 − n/z)`, значит `z = n·f/(f − buf·(f−n))`. Оба плана ОБЪЯВЛЕНЫ линзой."""
+        buf = np.asarray(self.env.engine.get_sensor("depth").perceive(to_float=True), dtype=float)
+        if buf.ndim == 3:
+            buf = buf[..., 0]
+        n, f = self._lens_n, self._lens_f
+        return (n * f) / np.maximum(f - buf * (f - n), 1e-9)
+
+    def _semantic(self, rgb: np.ndarray) -> np.ndarray:
+        """Цвет Cityscapes → четыре метки учителя. ⚠ Метка 2 («стоп-линия при КРАСНОМ») ставится
+        только когда красный ДЕЙСТВИТЕЛЬНО горит — иначе это был бы прогноз-храповик: канал,
+        который учит «здесь тормозят» независимо от того, тормозить ли."""
+        out = np.zeros(rgb.shape[:2], dtype=np.uint8)
+        r, g, b = rgb[..., 0].astype(int), rgb[..., 1].astype(int), rgb[..., 2].astype(int)
+
+        def _is(c):
+            return (r == c[0]) & (g == c[1]) & (b == c[2])
+
+        out[_is(_SEM_ROAD) | _is(_SEM_CROSSWALK)] = 1
+        if self.light_color == "red":
+            out[_is(_SEM_CROSSWALK)] = 2
+        out[_is(_SEM_PED)] = 3
+        return out
+
+    def render(self, eye_shift: float = 0.0, back: bool = False) -> np.ndarray:
+        """Снять кадр и покрасить каналы. `eye_shift` — сдвиг глаза в МЕТРАХ вбок (вторая камера
+        стереопары); `back` — взгляд назад. Оба идут «займом камеры» (`perceive(position=…, hpr=…)`),
+        то есть тем же механизмом, которым MetaDrive рендерит с чужой позиции."""
+        eng = self.env.engine
+        pos = None if not eye_shift else (0.0, float(eye_shift), 0.0)
+        hpr = (180.0, 0.0, 0.0) if back else None
+        kw = {}
+        if pos is not None:
+            kw["position"] = pos
+        if hpr is not None:
+            kw["hpr"] = hpr
+        hi = np.asarray(eng.get_sensor("rgb").perceive(to_float=False, **kw), dtype=np.uint8)
+        sem_rgb = np.asarray(eng.get_sensor("sem").perceive(to_float=False, **kw), dtype=np.uint8)
+        dep = nearness(self._depth_m())
+        sem = self._semantic(sem_rgb)
+        # ⊙ RENDER_SCALE ПО УМОЛЧАНИЮ ЕДИНИЦА, И ЭТО НЕ ЭКОНОМИЯ. Песочница рисовала вдвое крупнее и
+        # усредняла по площади, потому что её собственный растеризатор АЛИАСИЛ — усреднение было
+        # лекарством от своей же болезни, названным «оптикой камеры». Движок выбирает сам, так что
+        # надстройка лечит то, чего нет: при 1024 она стоила 129 мс рендера против 38 (кадр 2048×1152
+        # и семимиллионное усреднение в numpy). Кому нужен крупный кадр для зрителя — просит явно.
+        s = self.render_scale
+        if s > 1 and hi.shape[0] >= self.h * s:
+            frame = hi[:self.h * s, :self.w * s].reshape(self.h, s, self.w, s, 3).mean((1, 3)) \
+                      .astype(np.uint8)
+        else:
+            frame = hi
+        if back:
+            self.frame_hi_back, self.depth_back, self.semantic_back = hi, dep, sem
+        else:
+            self.frame_hi, self.depth, self.semantic = hi, dep, sem
+        return frame
+
+    # ── физика ───────────────────────────────────────────────────────────────
+    def step(self, dt: float, steer: float = 0.0, throttle: float = 0.0,
+             driven: bool = True, reverse: bool = False) -> float:
+        """Прокрутить мир на `dt` секунд. У MetaDrive шаг физики фиксирован, поэтому `dt`
+        набирается его шагами — то же, что песочница делала своими ~16 мс подшагами.
+        `steer` [-1..1] — руль, `throttle` [-1..1] — газ/тормоз. → кривизна впереди."""
+        env = self.env
+        n = max(1, int(round(float(dt) / self.step_s)))
+        thr = float(throttle)
+        if reverse:
+            thr = -abs(thr)
+        v0 = self.speed
+        h0 = self._prev_heading
+        for _ in range(n):
+            _o, _r, term, trunc, info = env.step([float(np.clip(steer, -1, 1)),
+                                                  float(np.clip(thr, -1, 1))])
+            self._read_hits(info)
+            if term or trunc:
+                env.reset(seed=self.seed)
+                self.lap += 1
+        a = env.agent
+        self.speed = float(a.speed)
+        self.heading = float(a.heading_theta)
+        self.wheel = float(a.steering)
+        self.s += self.speed * float(dt)
+        # ВЕСТИБУЛЯР — та же физика, что в песочнице: боковая = центростремительная (yaw·v),
+        # продольная = Δv/dt. Отсюда же берётся `yaw_rate`, которого MetaDrive прямо не отдаёт.
+        self.yaw_rate = (self.heading - h0) / max(float(dt), 1e-6)
+        self._prev_heading = self.heading
+        self.g_lat = self.yaw_rate * self.speed
+        self.g_lon = (self.speed - v0) / max(float(dt), 1e-6)
+        self.car_x = self._lateral()
+        self.offroad = abs(self.car_x) > 0.92
+        self.lap_clock += float(dt)
+        return self.nav_hint()
+
+    def _lateral(self) -> float:
+        """Смещение в долях полуширины полосы — величина БЕЗРАЗМЕРНАЯ, и такой она была всегда."""
+        a = self.env.agent
+        try:
+            lane = a.lane
+            _lon, lat = lane.local_coordinates(a.position)
+            return float(lat) / max(0.5 * float(lane.width), 1e-6)
+        except Exception:
+            return 0.0
+
+    def _read_hits(self, info: dict) -> None:
+        """Удары МИРА в его же семантике — те же биты, что были у песочницы: 1 съезд · 2 красный ·
+        4 встречка · 8 поперечная машина · 16 пешеход · 32 стена."""
+        bits = 0
+        if info.get("crash_vehicle"):
+            bits |= (1 << 2)
+        if info.get("crash_human"):
+            bits |= (1 << 4)
+        if info.get("crash_object") or info.get("crash_building"):
+            bits |= (1 << 5)
+        if info.get("out_of_road"):
+            bits |= (1 << 0)
+        if bits:
+            self.hit_latch |= bits
+            self.hit_latch_speed = max(self.hit_latch_speed, float(self.env.agent.speed))
+
+    def take_hits(self) -> "tuple[bool, float, int]":
+        kinds = int(self.hit_latch) | (1 if self.offroad else 0)
+        crashed = bool(kinds)
+        speed = max(self.hit_latch_speed, self.speed if crashed else 0.0)
+        self.hit_latch = 0
+        self.hit_latch_speed = 0.0
+        return crashed, (speed if crashed else 0.0), kinds
+
+    # ── маршрут ──────────────────────────────────────────────────────────────
+    def nav_hint(self, lookahead_m: float = VIEW_M) -> float:
+        """Продолжение дороги ЗА пределом видимого — знаки и навигатор, teacher-grade, как и было.
+
+        ⊗ Первая версия спрашивала курс у ТЕКУЩЕЙ полосы и вернула ровно ноль 60 раз из 60: на
+        прямой полосе кривизна ноль ПО ОПРЕДЕЛЕНИЮ, а весь смысл навигатора — заглянуть ЗА неё.
+        Тракт, питающийся нулём, пойманный на первом же прогоне. Теперь взгляд перешагивает в
+        `next_ref_lanes`, когда упирается в конец своей.
+
+        ⊙ Дальность НЕ выбрана: ровно `VIEW_M` — предел видимого, объявленный тем же законом, что
+        и глубина. Ближе навигатор не нужен, там дорога и так видна (MetaDrive гнёт её честно, в
+        отличие от аркадного рендера, где поворот был невиден до въезда).
+        ⊙ Масштаб выведен: `Δкурс / (π/2)` — «прямой угол внутри взгляда вперёд = полный крен».
+        Потребитель (`affordance_field`) клипует единицей, так что 90° и есть его насыщение.
+        """
+        a = self.env.agent
+        try:
+            nav = a.navigation
+            lane = nav.current_lane
+            lon, _lat = lane.local_coordinates(a.position)
+            h0 = float(lane.heading_theta_at(max(0.0, min(lon, lane.length))))
+            rest = float(lookahead_m) - (lane.length - lon)
+            if rest <= 0.0:
+                h1 = float(lane.heading_theta_at(lon + float(lookahead_m)))
+            else:
+                nxt = (nav.next_ref_lanes or [None])[0]
+                h1 = (float(nxt.heading_theta_at(min(rest, nxt.length))) if nxt is not None
+                      else float(lane.heading_theta_at(lane.length)))
+            d = (h1 - h0 + math.pi) % (2.0 * math.pi) - math.pi
+            return float(d / (0.5 * math.pi))
+        except Exception:
+            return 0.0
+
+    def telemetry(self) -> dict:
+        return {"speed": self.speed, "car_x": self.car_x, "lap": self.lap,
+                "s": self.s, "g_lat": self.g_lat, "g_lon": self.g_lon,
+                "offroad": self.offroad, "light_color": self.light_color,
+                "fov_deg": self.fov_deg(), "engine": "metadrive"}
+
+    def close(self) -> None:
+        try:
+            self.env.close()
+        except Exception:
+            pass
