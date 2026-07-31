@@ -340,9 +340,14 @@ class AffordanceField:
         lo = np.minimum(izg[1:], izg[:-1])[:, None] * np.ones((1, fw), int)
         hi = np.maximum(izg[1:], izg[:-1])[:, None] * np.ones((1, fw), int)
         cxp = ix[:-1, :]
-        diff = np.zeros((NZ + 1, NX), np.int32)
-        np.add.at(diff, (lo[pair], cxp[pair]), 1)
-        np.add.at(diff, (hi[pair] + 1, cxp[pair]), -1)
+        # ⊗ `np.add.at` — 17 мс на вызов при 1024 (86 мс тика на ПЯТЬ вызовов). Он медленный не по
+        # размеру, а по устройству: буферизованный scatter, идущий по индексам поштучно ради
+        # повторов. Но здесь складываются ЕДИНИЦЫ, а сумма единиц по индексу — это `bincount`,
+        # и порядок ей безразличен. Плоский индекс `строка·NX + столбец` даёт ту же сетку.
+        _n = (NZ + 1) * NX
+        diff = (np.bincount(lo[pair] * NX + cxp[pair], minlength=_n)
+                - np.bincount((hi[pair] + 1) * NX + cxp[pair], minlength=_n)
+                ).reshape(NZ + 1, NX).astype(np.int32)
         state = np.zeros((NZ, NX), np.uint8)
         state[np.cumsum(diff, axis=0)[:NZ, :] > 0] = 1
         mm = mass & inx
@@ -368,9 +373,10 @@ class AffordanceField:
             if sm.shape == (fh, fw):
                 rd = (sm == 1) & ground                      # asphalt, range-filled like the floor
                 pr_ = rd[:-1, :] & rd[1:, :]
-                dr = np.zeros((NZ + 1, NX), np.int32)
-                np.add.at(dr, (lo[pr_], cxp[pr_]), 1)
-                np.add.at(dr, (hi[pr_] + 1, cxp[pr_]), -1)
+                _n2 = (NZ + 1) * NX                       # тот же счёт единиц, что этажом выше
+                dr = (np.bincount(lo[pr_] * NX + cxp[pr_], minlength=_n2)
+                      - np.bincount((hi[pr_] + 1) * NX + cxp[pr_], minlength=_n2)
+                      ).reshape(NZ + 1, NX).astype(np.int32)
                 road = np.cumsum(dr, axis=0)[:NZ, :] > 0
         # ── THE HELD PICTURE — «мозг строит картинку, которая ПЛАВНО ДОПОЛНЯЕТСЯ» (Igor
         # 2026-07-09): the grid is a PERSISTENT world picture, warped by my own motion each
