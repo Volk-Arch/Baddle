@@ -77,7 +77,8 @@ class MetaDriveWorld:
                  city: bool = True, render_scale: int = 1, traffic: float = 0.05,
                  lights: "list[dict] | None" = None, map_: "int | str" = 3,
                  step_s: float = 0.06, lights_on: bool = True,
-                 light_period: float = 8.0, wall_at: "float | None" = None):
+                 light_period: float = 8.0, wall_at: "float | None" = None,
+                 fov_deg: float = 90.0):
         global _LIVE
         if _LIVE is not None and _LIVE is not self:
             _LIVE.close()                       # движок один на процесс — см. `_LIVE`
@@ -128,6 +129,7 @@ class MetaDriveWorld:
         ))
         self.env.reset(seed=self.seed)
         _LIVE = self
+        self._set_fov(fov_deg)
 
         # ── состояние в контракте песочницы ──
         self.s = 0.0                 # пройденный путь, м
@@ -193,6 +195,32 @@ class MetaDriveWorld:
     def _lens(self) -> "tuple[float, float]":
         lens = self.env.engine.get_sensor("depth").get_cam().node().getLens()
         return float(lens.getNear()), float(lens.getFar())
+
+    def _set_fov(self, deg: float) -> None:
+        """⊙⊙ 90° — ЭТО ВОССТАНОВЛЕНИЕ КАЛИБРОВКИ, А НЕ РАСШИРЕНИЕ. Субстрат откалиброван на опорном
+        шаге **21 угл.мин/px при 256** (`docs/vision-channel.md` §10septies ⑥, §⑨bis), а это ровно
+        `90°·60/256`. Камера MetaDrive по умолчанию даёт 65°×39.4° — у́же объявленного, и переезд
+        внёс это молча.
+
+        ⚠⚠ И ЭТОГО НЕ ХВАТАЕТ — мерено, вопреки моему же ожиданию. Субстрат правит руль по коридору,
+        краёв которого не видит, и калибровочный угол края НЕ ОТКРЫВАЕТ:
+            FOV    строк с обоими краями    |car_x| медиана
+            65°            0                     1.80
+            90°            0                     0.99      ← умолчание здесь
+           100°            1                     0.15
+           130°            7                     0.10
+        Скачок лежит между 90° и 100°, ровно там, где край дороги впервые входит в кадр. То есть
+        90° возвращают ПОЛОВИНУ (1.80 → 0.99, всё ещё полуширина от центра), а не всё, и стоят они
+        здесь по праву калибровки, а не потому что чинят езду.
+        ⊗ Дальше НЕ расширять молча: доки говорят, что прямолинейной камерой за ~120° нельзя (нужен
+        фишай или несколько камер), и угол с плотностью решаются ПАРОЙ — при той же ширине кадра
+        шире угол значит грубее шаг пикселя, а фовея объявлена в пикселях. Это открытый пункт
+        roadmap «РАЗМАХ ПОЛЯ ЗРЕНИЯ», и теперь у него есть цена в поведении."""
+        for nm in ("rgb", "depth", "sem"):
+            try:
+                self.env.engine.get_sensor(nm).get_cam().node().getLens().setFov(float(deg))
+            except Exception:
+                pass
 
     def fov_deg(self) -> float:
         lens = self.env.engine.get_sensor("depth").get_cam().node().getLens()
