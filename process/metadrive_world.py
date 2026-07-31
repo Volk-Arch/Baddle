@@ -36,7 +36,7 @@ import math
 
 import numpy as np
 
-from process.carla_host import VIEW_M, V_DESIGN_U, nearness
+from process.carla_host import U_PER_M, VIEW_M, V_DESIGN_U, nearness
 
 # Семантика MetaDrive идёт цветом Cityscapes; учителю субстрата нужны его четыре метки
 # (0 прочее · 1 асфальт · 2 стоп-линия при КРАСНОМ · 3 пешеход). ⊙ Источник БОГАЧЕ цели — здесь
@@ -480,6 +480,13 @@ class MetaDriveWorld:
         h = float(a.heading_theta)
         fwd = p[0] * math.cos(h) + p[1] * math.sin(h)
         return float(math.hypot(p[0], p[1])) if fwd > 0.0 else 99.0
+
+    @property
+    def v_design_ms(self) -> float:
+        """Расчётный темп мира в М/С — то же число, что в `depth_law`, но в единице, которой можно
+        мерить время. Пробам это нужно, чтобы их пороги жили в СЕКУНДАХ: секунда переживает смену
+        мира, метр аркадной трассы — нет."""
+        return float(V_DESIGN_U) / max(U_PER_M, 1e-9)
 
     @property
     def route_frac(self) -> float:

@@ -38,7 +38,10 @@ from utils.determinism import pin  # noqa: E402
 pin()
 
 SIM_S = float(sys.argv[1]) if len(sys.argv) > 1 else 90.0
-WALL_AT = float(os.environ.get("RM_WALL", 0.30))     # доля круга, где стоит стена
+# ⊙ СТЕНА СТАВИТСЯ В МЕТРАХ ВПЕРЁД, а не в долях круга. Доля была вещью замкнутой аркадной трассы;
+# у маршрута круг не замкнут, и доли у него нет вовсе — а «тупик в тридцати метрах» осмысленно в
+# любом мире. ⚠ Прежние 0.30 после переезда означали бы стену в 30 см перед бампером.
+WALL_AT_M = float(os.environ.get("RM_WALL_M", 30.0))
 
 
 def main():
@@ -47,7 +50,7 @@ def main():
     from process.metadrive_world import MetaDriveWorld
 
     rt = Runtime(auto_load=False)
-    world = MetaDriveWorld(w=256, h=144, lights=[], seed=0, wall_at=WALL_AT)
+    world = MetaDriveWorld(w=256, h=144, lights=[], seed=0, wall_at=WALL_AT_M)
     run = DriveRun(rt, world, frame_dt=0.18, thin_dt=0.06, duration_s=SIM_S)
     rt._drive_run = run
     rows = []
@@ -71,7 +74,7 @@ def main():
 
     at_wall = wd < 1.0
     stalled = at_wall & (np.abs(spd) < 0.12)
-    print(f"стена на {WALL_AT:.2f} круга · выборок {len(a)} · сим {run.sim_time:.0f}s · "
+    print(f"стена в {WALL_AT_M:.0f} м · выборок {len(a)} · сим {run.sim_time:.0f}s · "
           f"кругов {int(lap.max())}\n")
     print(f"  1 · УПЁРСЯ:   кадров у стены (<1.0u) {at_wall.mean():>6.1%} · "
           f"из них встал {stalled.sum() / max(1, at_wall.sum()):>6.1%} · "
