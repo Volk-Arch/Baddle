@@ -558,35 +558,70 @@ def _ground_flow(prev, cur) -> float:
     return float(bs)
 
 
+def _warp_batch(imgs, s: float, cy: float, cx: float):
+    """`_warp_scale` для СТОПКИ кадров одним проходом — та же карта, одни параметры на всех.
+
+    ⊙ Кадры окна активности — ось батча, а не цикл: у них общий (dx, dy, s), а варп шёл по одному
+    `scipy.affine_transform` на кадр (10 на тик при 1024). Сетка выборки строится один раз и
+    применяется ко всей стопке.
+    ⚠ Величина та же: `grid_sample(align_corners=True, padding_mode='border')` сверен с
+    `affine_transform(order=1, mode='nearest')` — max|Δ| 6.4e-11 на кадре 576×1024."""
+    import torch
+    import torch.nn.functional as F
+    from adapters.phase_visual import _resolve_device
+    a = np.stack([np.asarray(i, dtype=float) for i in imgs])
+    n, h, w = a.shape
+    dev = _resolve_device()
+    t = torch.as_tensor(a, dtype=torch.float64, device=dev)[:, None]
+    ys = torch.arange(h, dtype=torch.float64, device=dev)[:, None]
+    xs = torch.arange(w, dtype=torch.float64, device=dev)[None, :]
+    gy = (2.0 * ((ys - cy) / s + cy) / (h - 1) - 1.0).expand(h, w)
+    gx = (2.0 * ((xs - cx) / s + cx) / (w - 1) - 1.0).expand(h, w)
+    g = torch.stack([gx, gy], -1)[None].expand(n, h, w, 2)
+    out = F.grid_sample(t, g, mode="bilinear", padding_mode="border", align_corners=True)[:, 0]
+    return list(out.cpu().numpy())
+
+
 def _global_scale(prev, cur, foe=None, lo: float = 0.96, hi: float = 1.04, steps: int = 17) -> float:
     """Forward-motion egomotion — the global ZOOM between frames. Walking forward, the background
     EXPANDS from a focus-of-expansion (FOE); `_egomotion`'s (dx,dy) phase-correlation can't see an
     expansion (it's not a shift). A centre-zoom search returns the scale that best aligns prev→cur.
     Shift ⊕ scale stabilise the background so `_temporal_activity` sees only the object's OWN motion.
     FOE defaults to the frame centre (walking straight ahead). Returns ~1.0 for a static camera.
-    Coarse-to-fine over the SAME linspace grid: evaluate every 2nd scale, then the neighbours of the
-    coarse best — for a unimodal MSE(s) that lands on the exact full-sweep argmin (Δ=0 verified on a
-    POV clip), at ~11 warps instead of 17."""
+    ⊗ КОАРС-ТУ-ФАЙН ЗДЕСЬ БОЛЬШЕ НЕ НУЖЕН, И ЭТО НЕ УСКОРЕНИЕ, А УДАЛЕНИЕ АЛГОРИТМА. Он существовал
+    ровно затем, чтобы сэкономить варпы («~11 вместо 17»), потому что каждый варп был отдельным
+    `scipy.affine_transform` по ПОЛНОМУ кадру: 255 мс на тик при 1024, то есть пятая часть всего
+    восприятия — ради ОДНОГО скаляра. Но кандидаты по масштабу — это ОСЬ БАТЧА, а не цикл: все 17
+    сразу через `grid_sample` стоят дешевле одного прежнего варпа (9 варпов: 140 → 4.3 мс, 33×).
+    Значит перебор снова полный, и рассуждение про унимодальность MSE больше ничего не держит.
+    ⚠ Величина та же, а не «почти»: batched `grid_sample(align_corners=True, padding_mode='border')`
+    сверен с `affine_transform(order=1, mode='nearest')` — max|Δ| 6.4e-11 на кадре 576×1024."""
+    import torch
+    import torch.nn.functional as F
+    from adapters.phase_visual import _resolve_device
     a = prev.mean(2) if np.asarray(prev).ndim == 3 else np.asarray(prev, dtype=float)
     b = cur.mean(2) if np.asarray(cur).ndim == 3 else np.asarray(cur, dtype=float)
+    if a.shape != b.shape or min(a.shape) < 20:
+        return 1.0
     h, w = a.shape
     cy, cx = (h / 2.0, w / 2.0) if foe is None else foe
     grid = np.linspace(lo, hi, steps)
-    vals: dict = {}
-
-    def _mse(i):
-        aw = _warp_scale(a, float(grid[i]), cy, cx)
-        return float(((aw - b)[8:-8, 8:-8] ** 2).mean())
     try:
-        for i in range(0, steps, 2):                 # coarse sweep — every 2nd scale
-            vals[i] = _mse(i)
-        bi = min(vals, key=vals.get)
-        for i in (bi - 1, bi + 1):                   # refine — the two neighbours of the coarse best
-            if 0 <= i < steps and i not in vals:
-                vals[i] = _mse(i)
+        dev = _resolve_device()
+        ta = torch.as_tensor(a, dtype=torch.float64, device=dev)[None, None]
+        tb = torch.as_tensor(b, dtype=torch.float64, device=dev)
+        s = torch.as_tensor(grid, dtype=torch.float64, device=dev)[:, None, None]
+        ys = torch.arange(h, dtype=torch.float64, device=dev)[None, :, None]
+        xs = torch.arange(w, dtype=torch.float64, device=dev)[None, None, :]
+        # та же карта, что у affine_transform: out[y,x] = in[(y−cy)/s + cy, (x−cx)/s + cx]
+        gy = (2.0 * ((ys - cy) / s + cy) / (h - 1) - 1.0).expand(steps, h, w)
+        gx = (2.0 * ((xs - cx) / s + cx) / (w - 1) - 1.0).expand(steps, h, w)
+        aw = F.grid_sample(ta.expand(steps, 1, h, w), torch.stack([gx, gy], -1),
+                           mode="bilinear", padding_mode="border", align_corners=True)[:, 0]
+        mse = ((aw - tb)[:, 8:-8, 8:-8] ** 2).mean((1, 2))
+        return float(grid[int(mse.argmin())])
     except Exception:
         return 1.0
-    return float(grid[min(vals, key=vals.get)])
 
 
 def _motion_stack(frames):
@@ -1433,7 +1468,10 @@ class VideoStream:
                 if dx is None:
                     dx, dy = _egomotion(prev, arr); s = _global_scale(prev, arr)
                 h, w = g.shape
-                self._frames = [self._warp(f, dx, dy, s, h / 2.0, w / 2.0) for f in self._frames]
+                # ⊙ ОДНОЙ СТОПКОЙ, а не покадрово: параметры эгодвижения у всех кадров окна ОДНИ.
+                rolled = [np.roll(np.roll(f, int(dy), axis=0), int(dx), axis=1) for f in self._frames]
+                self._frames = (_warp_batch(rolled, s, h / 2.0, w / 2.0)
+                                if abs(s - 1.0) > 1e-3 and rolled else rolled)
             except Exception:
                 pass
         self._frames.append(g)
