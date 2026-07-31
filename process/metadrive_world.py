@@ -42,6 +42,8 @@ from process.carla_host import VIEW_M, V_DESIGN_U, nearness
 # (0 прочее · 1 асфальт · 2 стоп-линия при КРАСНОМ · 3 пешеход). ⊙ Источник БОГАЧЕ цели — здесь
 # лежат ещё машина, грузовик, тротуар, небо, знак, разметка; они не выбрасываются из принципа, а
 # ждут потребителя (редкий класс, объектный этаж). Пока сводим к тому, что учитель умеет читать.
+_SENSOR_OFFSET = (0.0, 0.8, 1.5)       # посадка камеры на машине — объявление MetaDrive, не наше
+_SENSOR_HPR = (0.0, -5.0, 0.0)
 _SEM_ROAD = (128, 64, 128)
 _SEM_CROSSWALK = (55, 176, 189)
 _SEM_PED = (220, 20, 60)
@@ -67,7 +69,8 @@ class MetaDriveWorld:
     def __init__(self, w: int = 256, h: int = 144, seed: "int | None" = None,
                  city: bool = True, render_scale: int = 1, traffic: float = 0.05,
                  lights: "list[dict] | None" = None, map_: "int | str" = 3,
-                 step_s: float = 0.06):
+                 step_s: float = 0.06, lights_on: bool = True,
+                 light_period: float = 8.0, wall_at: "float | None" = None):
         self.w, self.h = int(w), int(h)
         self.render_scale = max(1, int(render_scale))
         self.seed = 0 if seed is None else int(seed)
@@ -132,6 +135,30 @@ class MetaDriveWorld:
         self.frame_hi_back: "np.ndarray | None" = None
         self._prev_heading = float(self.env.agent.heading_theta)
         self._lens_n, self._lens_f = self._lens()
+        # ⊙⊙ СВЕТОФОР И СТЕНА — ПРИБОРЫ НАБЛЮДАТЕЛЯ, а не вход субстрата (Igor 07-31). Проверено по
+        # коду: `light_color`/`light_dist`/`wall_dist` читают только пробы (`red_light_chain`,
+        # `red_wall_field`, `drive_school`, `semantic_teacher`, `reverse_manoeuvre`) и телеметрия
+        # кольца — субстрат не читает их нигде. Он ЗАРАБАТЫВАЕТ глубину стерео-парой и видит
+        # светофор глазом; эти поля отвечают на вопрос «а правильно ли он себя повёл», и потому
+        # обязаны быть ЧЕСТНОЙ истиной мира, а не подсказкой ему.
+        # ⚠ Свет при этом настоящий, а не отметка: `BaseTrafficLight` — видимая модель И воздушная
+        # стена на полосе, так что встречный поток ему подчиняется, а глаз его видит.
+        self._light = None
+        self._light_lane = None
+        self._light_prev_dist = None
+        self._light_t = 0.0
+        self._light_dur = float(light_period)
+        self._wall = None
+        self._wall_pos = None
+        self._wall_at = None if wall_at is None else float(wall_at)
+        # lights=[] — «светофоров нет вовсе», как в песочнице: там это была чистая ступень школы
+        self._lights_on = bool(lights_on) and not (lights is not None and not lights)
+        if self._lights_on:
+            self._place_light()
+        else:
+            self._light_dur = 0.0
+        if self._wall_at is not None:
+            self._place_wall(self._wall_at)
 
     # ── геометрия источника ──────────────────────────────────────────────────
     def _lens(self) -> "tuple[float, float]":
@@ -149,10 +176,14 @@ class MetaDriveWorld:
         return ("linear", 8.0, V_DESIGN_U, _HW_PROFILE)
 
     # ── восприятие ───────────────────────────────────────────────────────────
-    def _depth_m(self) -> np.ndarray:
+    def _depth_m(self, **kw) -> np.ndarray:
         """Буфер глубины → МЕТРЫ. Обратное преобразование проекции, а не подгонка: у panda3d
-        `buf = (f/(f−n))·(1 − n/z)`, значит `z = n·f/(f − buf·(f−n))`. Оба плана ОБЪЯВЛЕНЫ линзой."""
-        buf = np.asarray(self.env.engine.get_sensor("depth").perceive(to_float=True), dtype=float)
+        `buf = (f/(f−n))·(1 − n/z)`, значит `z = n·f/(f − buf·(f−n))`. Оба плана ОБЪЯВЛЕНЫ линзой.
+        ⚠ `kw` — та же поза, что у цвета и семантики. Без неё глубина оставалась ПЕРЕДНЕЙ при
+        взгляде назад (`depth_back` совпадал с `depth` бит в бит) — третий случай одного и того же
+        в этом файле: канал выглядит подключённым и не срабатывает."""
+        buf = np.asarray(self.env.engine.get_sensor("depth").perceive(to_float=True, **kw),
+                         dtype=float)
         if buf.ndim == 3:
             buf = buf[..., 0]
         n, f = self._lens_n, self._lens_f
@@ -179,16 +210,20 @@ class MetaDriveWorld:
         стереопары); `back` — взгляд назад. Оба идут «займом камеры» (`perceive(position=…, hpr=…)`),
         то есть тем же механизмом, которым MetaDrive рендерит с чужой позиции."""
         eng = self.env.engine
-        pos = None if not eye_shift else (0.0, float(eye_shift), 0.0)
-        hpr = (180.0, 0.0, 0.0) if back else None
+        # ⚠⚠ МОЛЧАЛИВЫЙ СТЫК, ПОЙМАННЫЙ ЗАМЕРОМ. `perceive` применяет `position`/`hpr` ТОЛЬКО когда
+        # задан `new_parent_node` — без него они принимаются и игнорируются. Первая версия просила
+        # взгляд назад одним `hpr` и получала кадр БАЙТ В БАЙТ передний (средняя разница 0.0), то
+        # есть тракт был построен, подключён, описан — и не срабатывал ни разу. Мерить надо было не
+        # «зовётся ли», а «отличается ли картинка».
         kw = {}
-        if pos is not None:
-            kw["position"] = pos
-        if hpr is not None:
-            kw["hpr"] = hpr
+        if back or eye_shift:
+            ox, oy, oz = _SENSOR_OFFSET
+            kw = dict(new_parent_node=self.env.agent.origin,
+                      position=(ox, oy + float(eye_shift), oz),
+                      hpr=((180.0, _SENSOR_HPR[1], 0.0) if back else _SENSOR_HPR))
         hi = np.asarray(eng.get_sensor("rgb").perceive(to_float=False, **kw), dtype=np.uint8)
         sem_rgb = np.asarray(eng.get_sensor("sem").perceive(to_float=False, **kw), dtype=np.uint8)
-        dep = nearness(self._depth_m())
+        dep = nearness(self._depth_m(**kw))
         sem = self._semantic(sem_rgb)
         # ⊙ RENDER_SCALE ПО УМОЛЧАНИЮ ЕДИНИЦА, И ЭТО НЕ ЭКОНОМИЯ. Песочница рисовала вдвое крупнее и
         # усредняла по площади, потому что её собственный растеризатор АЛИАСИЛ — усреднение было
@@ -225,7 +260,7 @@ class MetaDriveWorld:
                                                   float(np.clip(thr, -1, 1))])
             self._read_hits(info)
             if term or trunc:
-                env.reset(seed=self.seed)
+                self._reset_episode()
                 self.lap += 1
         a = env.agent
         self.speed = float(a.speed)
@@ -240,6 +275,15 @@ class MetaDriveWorld:
         self.g_lon = (self.speed - v0) / max(float(dt), 1e-6)
         self.car_x = self._lateral()
         self.offroad = abs(self.car_x) > 0.92
+        self._tick_light(float(dt))
+        self.wall_dist = self._dist_to(self._wall_pos)
+        # ⊙ ПРОЕЗД НА КРАСНЫЙ — событие МИРА, и судится геометрией: линия светофора пройдена, пока
+        # он красный. Отдельного «нарушения» субстрату не сообщается; это прибор наблюдателя.
+        if self.light_color == "red" and self._light_prev_dist is not None \
+                and self._light_prev_dist < 90.0 and self.light_dist >= 99.0:
+            self.hit_latch |= (1 << 1)
+            self.hit_latch_speed = max(self.hit_latch_speed, self.speed)
+        self._light_prev_dist = self.light_dist
         self.lap_clock += float(dt)
         return self.nav_hint()
 
@@ -309,6 +353,87 @@ class MetaDriveWorld:
             return float(d / (0.5 * math.pi))
         except Exception:
             return 0.0
+
+    def _reset_episode(self) -> None:
+        """Сброс эпизода. ⚠ Свои объекты надо СНЯТЬ до него: движок проверяет, что физических тел
+        не осталось, и падает assert'ом — тот, кто поставил, тот и убирает. После сброса карта и
+        маршрут другие, значит светофор и стена ставятся заново, а не переносятся."""
+        eng = self.env.engine
+        drop = [o for o in (self._light, self._wall) if o is not None]
+        if drop:
+            eng.clear_objects([o.id for o in drop])
+        self._light = self._wall = self._wall_pos = None
+        self._light_prev_dist = None
+        self.light_dist = 99.0
+        self.wall_dist = 99.0
+        self.env.reset(seed=self.seed)
+        if self._light_dur > 0.0 and self._lights_on:
+            self._place_light()
+        if self._wall_at is not None:
+            self._place_wall(self._wall_at)
+
+    # ── приборы наблюдателя: светофор и стена ────────────────────────────────
+    def _place_light(self) -> None:
+        """Поставить светофор на полосу ВПЕРЕДИ по маршруту. ⊙ Не на текущую: свет, включённый под
+        носом, судить нечем — «подъезд к красному» и есть то, что пробы меряют."""
+        from metadrive.component.traffic_light.base_traffic_light import BaseTrafficLight
+        nav = self.env.agent.navigation
+        lane = (nav.next_ref_lanes or [None])[0] or nav.current_lane
+        if lane is None:
+            return
+        self._light = self.env.engine.spawn_object(BaseTrafficLight, lane=lane)
+        self._light_lane = lane
+        self._light.set_green()
+        self.light_color = "green"
+
+    def _place_wall(self, at_m: float) -> None:
+        """Барьер ПОПЕРЁК дороги на `at_m` метрах пути — структурный тупик: геометрии вперёд нет,
+        и выехать можно только задним ходом. ⚠ Это не красный свет: там геометрия открыта, надо
+        лишь подождать. Разницу этих двух и меряет `red_wall_field_probe`."""
+        from metadrive.component.static_object.traffic_object import TrafficBarrier
+        a = self.env.agent
+        lane = a.lane
+        lon, _lat = lane.local_coordinates(a.position)
+        # ⚠ Полоса может быть КОРОЧЕ запрошенного, и первая версия просто упирала стену в её конец:
+        # `wall_at=30` давала барьер на пятом метре. Остаток переносится в следующую полосу маршрута —
+        # тот же шаг, каким `nav_hint` заглядывает за поворот.
+        rest = lon + float(at_m) - lane.length
+        if rest > 0.0:
+            nxt = (a.navigation.next_ref_lanes or [None])[0]
+            if nxt is not None:
+                lane = nxt
+                lon, at_m = 0.0, min(rest, nxt.length)
+        s = min(lon + float(at_m), lane.length)
+        pos = lane.position(s, 0.0)
+        self._wall = self.env.engine.spawn_object(
+            TrafficBarrier, position=pos, heading_theta=lane.heading_theta_at(s), static=True)
+        self._wall_pos = np.asarray(pos, dtype=float)
+
+    def _tick_light(self, dt: float) -> None:
+        """Цвет живёт на ТАЙМЕРЕ. ⚠ Так же, как в песочнице, и по той же причине, которую там
+        записали кровью: свет, переключаемый ДИСТАНЦИЕЙ, замерзал красным навсегда, стоило полю
+        честно остановить машину перед ним — стоящий не приближается, значит и не переключит."""
+        if self._light is None or self._light_dur <= 0.0:
+            return
+        self._light_t += float(dt)
+        if self._light_t >= self._light_dur:
+            self._light_t = 0.0
+            if self.light_color == "green":
+                self._light.set_red(); self.light_color = "red"
+            else:
+                self._light.set_green(); self.light_color = "green"
+        self.light_dist = self._dist_to(getattr(self._light, "position", None))
+
+    def _dist_to(self, pos) -> float:
+        """Дальность до объекта ВПЕРЕДИ по курсу, м. Позади — «бесконечно далеко»: прибор отвечает
+        на «что меня ждёт», и уехавшее не ждёт."""
+        if pos is None:
+            return 99.0
+        a = self.env.agent
+        p = np.asarray(pos, dtype=float)[:2] - np.asarray(a.position, dtype=float)[:2]
+        h = float(a.heading_theta)
+        fwd = p[0] * math.cos(h) + p[1] * math.sin(h)
+        return float(math.hypot(p[0], p[1])) if fwd > 0.0 else 99.0
 
     def telemetry(self) -> dict:
         return {"speed": self.speed, "car_x": self.car_x, "lap": self.lap,
