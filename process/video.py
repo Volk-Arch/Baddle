@@ -141,14 +141,18 @@ def _earned_disparity(left, right, with_conf: bool = False, gaze=None):
     # ⊙⊙ ПЛОСКОСТЬ ВХОДИТ ДВАЖДЫ, И ЭТО РАЗНЫЕ РОЛИ. Сперва как ВЕРГЕНЦИЯ — предсказанное поле, от
     # которого фаза меряет ОСТАТОК (и потому ей хватает тонкой октавы); потом как ВТОРОЙ ГОЛОС в
     # сшивке — там, где остаток сам ненадёжен. Первое снимает диапазон, второе — неуверенность.
-    _pre = _phase_disparity(left, right)
-    if _pre is None:
-        return None
-    H, W = _pre.shape
-    y0_ = 0.5 * H
-    dy_ = np.clip(np.arange(H, dtype=float)[:, None] - y0_, 0.0, None) * np.ones((1, W))
+    # ⊗ А ТРЕТЬИМ ЗДЕСЬ СТОЯЛ ВЕСЬ КАСКАД БЕЗ ПРИОРА, и из него брались только `.shape` да проверка
+    # на None. Три октавы, оба глаза — ради величины, которую даёт сам кадр. Вестиж схемы «каскад,
+    # потом уточнение», пережившей переход на вергенцию: с приором грубые октавы не читаются вовсе,
+    # а этот вызов считал их полностью и выбрасывал. Снят вместе с холостыми октавами ниже:
+    # **164 → 64 мс, карта БИТ В БИТ** (10 кадров `carla_traffic_1024`, кадр 256×144, сетчатка 256,
+    # против b301e6f; повторить — `scratchpad/depth_gate.py`).
+    # ⊙ Горизонт — геометрия КАДРА (камера смотрит горизонтально), а не форма чужого выхода.
+    src = np.asarray(left)
+    H, W = src.shape[0], src.shape[1]
+    dy = np.clip(np.arange(H, dtype=float)[:, None] - 0.5 * H, 0.0, None) * np.ones((1, W))
     got = _phase_disparity(left, right, with_conf=True, gaze=gaze,
-                           prior=baseline() * dy_ / max(eye_h(), 1e-6))
+                           prior=baseline() * dy / max(eye_h(), 1e-6))
     if got is None:
         return None
     d_st, coh = got
@@ -156,10 +160,10 @@ def _earned_disparity(left, right, with_conf: bool = False, gaze=None):
     # `d = b·(y−y₀)/h`: ФОКУС СОКРАЩАЕТСЯ. Ни метров, ни поля зрения, ни фокусного — база, высота
     # глаза и строка. Самая дешёвая глубина, какая бывает, и стоит она ровно там, где дороже всего
     # ошибиться: под колёсами.
-    y0, dy = y0_, dy_             # горизонт — геометрия, камера смотрит горизонтально
+    dy = dy[:d_st.shape[0], :d_st.shape[1]]
     d_pl = baseline() * dy / max(eye_h(), 1e-6)
     y0s, _lo, exs, gas, _m = ground_domain(d_st)
-    floor = np.zeros((H, W), dtype=bool)
+    floor = np.zeros(d_st.shape, dtype=bool)
     floor[y0s:, :] = exs <= gas
     # ⚠ Пороги ниже — не выбраны, а ИЗМЕРЕНЫ: 0.48 px это ошибка фазы в верхней десятине по
     # когерентности, 3.6 строки — неточность горизонта из σ наклона 0.40° (обе цифры сняты сегодня).
@@ -239,7 +243,6 @@ def _phase_disparity(left, right, with_conf: bool = False, prior=None, gaze=None
     if sd < 1e-9:
         return None
     Ln, Rn = (L - m) / sd, (R - m) / sd
-    zl, zr = ad._bank_octaves(Ln), ad._bank_octaves(Rn)
     n_or = ad.n_orientations
     th = np.pi * np.arange(n_or) / n_or
     ct = np.cos(th)
@@ -269,7 +272,11 @@ def _phase_disparity(left, right, with_conf: bool = False, prior=None, gaze=None
     #   >4                        1.58            2.26              1.06
     #   ранговое согласие         0.858           0.243             0.912
     # ⇒ одна октава с приором обгоняет весь каскад, и две трети свёрток для стерео не считаются.
-    _octs = [len(ad.freqs) - 1] if prior is not None else range(len(ad.freqs))
+    # ⊙ И СЧИТАЮТСЯ ТОЛЬКО ТЕ, ЧТО БУДУТ ПРОЧИТАНЫ. `_bank_octaves` гонит банк по всем октавам —
+    # с приором две из трёх уходили в мусор сразу после свёртки (5.4 → 2.5 мс на глаз).
+    _octs = [len(ad.freqs) - 1] if prior is not None else list(range(len(ad.freqs)))
+    zl = {fi: ad._one_octave(Ln, ad._oct_k[fi]) for fi in _octs}
+    zr = {fi: ad._one_octave(Rn, ad._oct_k[fi]) for fi in _octs}
     for fi in _octs:
         f = ad.freqs[fi]
         a, b = zl[fi], zr[fi]
