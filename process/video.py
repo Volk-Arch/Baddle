@@ -148,11 +148,16 @@ def _earned_disparity(left, right, with_conf: bool = False, gaze=None):
     # **164 → 64 мс, карта БИТ В БИТ** (10 кадров `carla_traffic_1024`, кадр 256×144, сетчатка 256,
     # против b301e6f; повторить — `scratchpad/depth_gate.py`).
     # ⊙ Горизонт — геометрия КАДРА (камера смотрит горизонтально), а не форма чужого выхода.
+    # ⊙⊙ И СШИВКА ИДЁТ ТАМ ЖЕ, ГДЕ ПОСЧИТАНО ПОЛЕ. Всё ниже поэлементно на кадре источника: при
+    # 1024×576 это десяток проходов по 590 тыс. отсчётов, и на CPU они стоили больше самой оценки
+    # фазы. Информации в них не прибавляется ни на бит — только ширина шины.
+    import torch
+    _dev = _ph_adapter().device
     src = np.asarray(left)
     H, W = src.shape[0], src.shape[1]
-    dy = np.clip(np.arange(H, dtype=float)[:, None] - 0.5 * H, 0.0, None) * np.ones((1, W))
-    got = _phase_disparity(left, right, with_conf=True, gaze=gaze,
-                           prior=baseline() * dy / max(eye_h(), 1e-6))
+    dy = (torch.arange(H, dtype=torch.float64, device=_dev) - 0.5 * H).clamp_min(0.0)[:, None] \
+        * torch.ones((1, W), dtype=torch.float64, device=_dev)
+    got = _phase_field(left, right, gaze=gaze, prior=baseline() * dy / max(eye_h(), 1e-6))
     if got is None:
         return None
     d_st, coh = got
@@ -162,22 +167,26 @@ def _earned_disparity(left, right, with_conf: bool = False, gaze=None):
     # ошибиться: под колёсами.
     dy = dy[:d_st.shape[0], :d_st.shape[1]]
     d_pl = baseline() * dy / max(eye_h(), 1e-6)
-    y0s, _lo, exs, gas, _m = ground_domain(d_st)
-    floor = np.zeros(d_st.shape, dtype=bool)
-    floor[y0s:, :] = exs <= gas
+    # ⊙ Пол ищется на CPU: `ground_domain` — общий орган поля, и он обязан оставаться без torch,
+    # потому что тот же модуль читает хост CARLA на venv без него. Снимается одна карта, наверх
+    # уходит одна маска.
+    y0s, _lo, exs, gas, _m = ground_domain(d_st.cpu().numpy())
+    floor = torch.zeros(d_st.shape, dtype=torch.bool, device=_dev)
+    floor[y0s:, :] = torch.as_tensor(exs <= gas, device=_dev)
     # ⚠ Пороги ниже — не выбраны, а ИЗМЕРЕНЫ: 0.48 px это ошибка фазы в верхней десятине по
     # когерентности, 3.6 строки — неточность горизонта из σ наклона 0.40° (обе цифры сняты сегодня).
-    p_st = (coh / max(float(coh.max()), 1e-9)) ** 2 / (0.48 ** 2)
-    sig_pl = (baseline() * 3.6 / max(eye_h(), 1e-6)) * np.maximum(1.0, 3.6 / np.maximum(dy, 1e-6))
-    p_pl = np.where(floor, 1.0 / np.maximum(sig_pl, 1e-6) ** 2, 0.0)
-    d = (p_st * d_st + p_pl * d_pl) / np.maximum(p_st + p_pl, 1e-12)
+    p_st = (coh / coh.max().clamp_min(1e-9)) ** 2 / (0.48 ** 2)
+    sig_pl = (baseline() * 3.6 / max(eye_h(), 1e-6)) * (3.6 / dy.clamp_min(1e-6)).clamp_min(1.0)
+    p_pl = torch.where(floor, 1.0 / sig_pl.clamp_min(1e-6) ** 2, torch.zeros_like(sig_pl))
+    d = (p_st * d_st + p_pl * d_pl) / (p_st + p_pl).clamp_min(1e-12)
     if not with_conf:
-        return d
+        return d.cpu().numpy()
     # ⊙ УВЕРЕННОСТЬ СШИВКИ — не сумма голосов, а СОГЛАСИЕ: два источника, указывающие на одно,
     # подтверждают друг друга; расходящиеся сообщают, что здесь субстрат не знает. Принцип записан
     # в `docs/principles.md` ДО этой, третьей его реализации.
-    agree = 1.0 / (1.0 + np.abs(d_st - d_pl) * np.sqrt(np.minimum(p_st, p_pl)))
-    return d, np.where(p_pl > 0, agree, coh / max(float(coh.max()), 1e-9))
+    agree = 1.0 / (1.0 + (d_st - d_pl).abs() * torch.minimum(p_st, p_pl).sqrt())
+    conf = torch.where(p_pl > 0, agree, coh / coh.max().clamp_min(1e-9))
+    return d.cpu().numpy(), conf.cpu().numpy()
 
 
 def _box(x, size):
@@ -203,7 +212,38 @@ def _box(x, size):
     return _axis(_axis(x).transpose(-1, -2)).transpose(-1, -2)
 
 
+def _up(t, size):
+    """Билинейный подъём — то же, что делал `scipy.ndimage.zoom(order=1)`. У scipy при
+    `grid_mode=False` крайние отсчёты закреплены, а это в точности `align_corners=True`
+    (сверено на подъёме ×4: max|Δ| = 1.4e-14). ⚠ Поднимать так можно только ГЛАДКУЮ величину —
+    диспаритет, согласие, точность; комплексный отклик нельзя, и его здесь и не поднимают."""
+    import torch.nn.functional as F
+    return F.interpolate(t[None, None], size=(int(size[0]), int(size[1])),
+                         mode="bilinear", align_corners=True)[0, 0]
+
+
+def _ph_adapter():
+    """Банк на процесс один — глаз один. Заводится лениво и НЕ на импорте модуля: `process/video`
+    достижим с хоста CARLA, а тот живёт на venv без torch."""
+    global _PH_ADAPTER
+    if _PH_ADAPTER is None:
+        from adapters.phase_visual import RetinalPhaseAdapter
+        _PH_ADAPTER = RetinalPhaseAdapter()
+    return _PH_ADAPTER
+
+
 def _phase_disparity(left, right, with_conf: bool = False, prior=None, gaze=None):
+    """КРАЙ ОРГАНА для numpy-потребителей — проб и соперника в гейте. Поле снимается с устройства
+    ЗДЕСЬ и только здесь: внутри субстрата его снимать незачем, `_earned_disparity` сшивает поле с
+    плоскостью прямо там, где оно посчитано."""
+    got = _phase_field(left, right, prior=prior, gaze=gaze)
+    if got is None:
+        return None
+    d, conf = got[0].cpu().numpy(), got[1].cpu().numpy()
+    return (d, conf) if with_conf else d
+
+
+def _phase_field(left, right, prior=None, gaze=None):
     """СТЕРЕО КАК РАЗНОСТЬ ФАЗ — то, чем меряет глубину V1, а не перебор сдвигов.
 
     Бинокулярные простые клетки — это габоры с фазовым сдвигом между глазами: глубина читается из
@@ -229,14 +269,12 @@ def _phase_disparity(left, right, with_conf: bool = False, prior=None, gaze=None
     выдаёт его за глубину (мерено: +30% у границы, ореол в полокна). Фаза вместо этого говорит
     «не знаю». Это тот же принцип «согласие двух источников есть уверенность», но на уровне пикселя.
 
-    → карта диспаритета в пикселях СЕТЧАТКИ (больше = ближе), либо (карта, когерентность)."""
+    → (диспаритет, когерентность) ТЕНЗОРАМИ на устройстве банка, в пикселях СЕТЧАТКИ (больше =
+    ближе). Поле не снимается: следующий этаж читает его там же."""
     import torch
     import torch.nn.functional as F
-    from adapters.phase_visual import RetinalPhaseAdapter, scale
-    global _PH_ADAPTER
-    if _PH_ADAPTER is None:
-        _PH_ADAPTER = RetinalPhaseAdapter()
-    ad = _PH_ADAPTER
+    from adapters.phase_visual import scale
+    ad = _ph_adapter()
     L = left.mean(2) if np.asarray(left).ndim == 3 else np.asarray(left, dtype=float)
     R = right.mean(2) if np.asarray(right).ndim == 3 else np.asarray(right, dtype=float)
     if L.shape != R.shape or L.size == 0:
@@ -275,16 +313,17 @@ def _phase_disparity(left, right, with_conf: bool = False, prior=None, gaze=None
     # широкой огибающей не нужна, и вместе с ней уходит проблема градиента: губит фазу именно
     # размах диспаритета ВНУТРИ огибающей, а у тонкой она мала. Грубая нужна была только ради
     # диапазона, а с приором диапазона не требуется.
+    _dev = ad.device
     if prior is not None:
-        pr = np.asarray(prior, dtype=float)
+        pr = torch.as_tensor(prior, dtype=torch.float64, device=_dev)
         if s > 1.0:
             _k = int(round(s)); _h, _w = pr.shape[0] // _k * _k, pr.shape[1] // _k * _k
             pr = pr[:_h, :_w].reshape(_h // _k, _k, _w // _k, _k).mean((1, 3)) / s
-        d = pr[:Ln.shape[0], :Ln.shape[1]].copy()
+        d = pr[:Ln.shape[0], :Ln.shape[1]].clone()
     else:
-        d = np.zeros(Ln.shape)
-    conf = np.zeros(Ln.shape)
-    prec = np.zeros(Ln.shape)   # накопленная точность — ею октавы и складываются
+        d = torch.zeros(Ln.shape, dtype=torch.float64, device=_dev)
+    conf = torch.zeros_like(d)
+    prec = torch.zeros_like(d)  # накопленная точность — ею октавы и складываются
     # ⊙⊙⊙ С ПРИОРОМ РАБОТАЕТ ОДНА ТОНКАЯ ОКТАВА. Грубые нужны были ТОЛЬКО ради диапазона: их
     # широкая огибающая тянет ±40 px, но она же и губит оценку — фазу ломает размах диспаритета
     # ВНУТРИ огибающей, а наклонная дорога уходит из-под колёс быстрее, чем габор её усредняет.
@@ -318,13 +357,11 @@ def _phase_disparity(left, right, with_conf: bool = False, prior=None, gaze=None
         # 4 отсчёта, и линейная интерполяция такого сигнала — алиасинг, после которого фаза
         # бессмысленна. Мерено: так пол давал 39% против 1% у блок-матчинга. Диспаритет же —
         # величина ГЛАДКАЯ, и его перенос между сетками честен.
-        from scipy.ndimage import zoom as _zoom
+        # ⊙ Билинейный подъём — тот же, что делал `scipy.ndimage.zoom(order=1)`: у него при
+        # `grid_mode=False` крайние отсчёты закреплены, то есть ровно `align_corners=True`
+        # (сверено: max|Δ| 1.4e-14 на подъёме ×4). Только теперь он идёт на устройстве.
         hs, ws = A.shape[-2], A.shape[-1]
-        if (hs, ws) != d.shape:
-            dp = _zoom(d, (hs / d.shape[0], ws / d.shape[1]), order=1)[:hs, :ws]
-        else:
-            dp = d
-        dpt = torch.as_tensor(dp, dtype=torch.float64, device=A.device)
+        dpt = d if (hs, ws) == tuple(d.shape) else _up(d, (hs, ws))
         # ⊙⊙⊙ ЧАСТОТА БЕРЁТСЯ ИЗМЕРЕННАЯ, А НЕ ЗАЯВЛЕННАЯ. `d = Δφ/k` верно только если `k` —
         # тот наклон фазы, который на самом деле есть в этом месте; у габора это МГНОВЕННАЯ
         # частота `∂φ/∂x = Im(∂A/∂x · conj(A))/|A|²`, и она отличается от несущей, потому что
@@ -386,25 +423,19 @@ def _phase_disparity(left, right, with_conf: bool = False, prior=None, gaze=None
         den = w.sum(0)
         cnum = (env * coh * alive).sum(0)
         ok = den > 1e-12
-        d_oct = torch.where(ok, num / den.clamp_min(1e-12), dpt).cpu().numpy()
-        c_oct = np.where(ok.cpu().numpy(),
-                         (cnum / cnum.abs().max().clamp_min(1e-12)).cpu().numpy(), 0.0)
-        den = den.cpu().numpy()
-        if d_oct.shape != d.shape:                       # ГЛАДКУЮ величину поднимать можно
-            fz = (d.shape[0] / d_oct.shape[0], d.shape[1] / d_oct.shape[1])
-            d_oct = _zoom(d_oct, fz, order=1)[:d.shape[0], :d.shape[1]]
-            c_oct = _zoom(c_oct, fz, order=1)[:conf.shape[0], :conf.shape[1]]
-            p_oct = _zoom(den, fz, order=1)[:d.shape[0], :d.shape[1]]
-        else:
-            p_oct = den
+        d_oct = torch.where(ok, num / den.clamp_min(1e-12), dpt)
+        c_oct = torch.where(ok, cnum / cnum.abs().max().clamp_min(1e-12), torch.zeros_like(cnum))
+        p_oct = den
+        if tuple(d_oct.shape) != tuple(d.shape):         # ГЛАДКУЮ величину поднимать можно
+            d_oct, c_oct, p_oct = (_up(t, tuple(d.shape)) for t in (d_oct, c_oct, den))
         # ⊙⊙⊙ ОКТАВЫ СКЛАДЫВАЮТСЯ ОТНОСИТЕЛЬНОЙ ТОЧНОСТЬЮ, а не «кто последний, тот и прав».
         # Прежде ответ брала ПОСЛЕДНЯЯ (самая тонкая) октава, а грубые служили лишь априорным —
         # ничем не обоснованное правило, и вредное там, где тонкая шумит: на 20-40 м истинный сдвиг
         # это доли пикселя опорной выборки, и её согласие глаз низкое. Теперь вклад каждой октавы
         # входит своим весом `den` (энергия ⊗ согласие² ⊗ частота²), то есть ровно принципом
         # «согласие двух источников есть уверенность»: вес — относительная точность π/(π+π).
-        d = (prec * d + p_oct * d_oct) / np.maximum(prec + p_oct, 1e-12)
-        conf = np.maximum(conf, c_oct)
+        d = (prec * d + p_oct * d_oct) / (prec + p_oct).clamp_min(1e-12)
+        conf = torch.maximum(conf, c_oct)
         prec = prec + p_oct
     # ⊙⊙⊙ ОБЪЕДИНИТЬ ОЦЕНКУ ПО ТОЧНОСТИ — иначе сравниваем оценку по ОДНОМУ отсчёту с оценкой по
     # ТЫСЯЧЕ. Блок-матчинг агрегирует стоимость по окну 37 px и ещё раз сглаживает победителя: у него
@@ -428,27 +459,26 @@ def _phase_disparity(left, right, with_conf: bool = False, prior=None, gaze=None
     # в `saccade.fovea_radius`. Непрерывность на периферии, деталь в фовее.
     if _pool > 1:
         from process.saccade import fovea_radius
-        _hh, _ww = d.shape
+        _hh, _ww = int(d.shape[0]), int(d.shape[1])
         _r = max(float(fovea_radius((_hh, _ww))), 1.0)
         _gx = (0.5 if gaze is None else float(gaze[0])) * _ww
         _gy = (0.5 if gaze is None else float(gaze[1])) * _hh
-        _e = np.hypot(np.arange(_ww, dtype=float)[None, :] - _gx,
-                      np.arange(_hh, dtype=float)[:, None] - _gy) / _r
+        _ax = torch.arange(_ww, dtype=torch.float64, device=_dev)[None, :] - _gx
+        _ay = torch.arange(_hh, dtype=torch.float64, device=_dev)[:, None] - _gy
+        _e = torch.hypot(_ax, _ay) / _r
         _fine = max(3, int(round(4.0 * 2.0)))            # огибающая тонкой октавы, 4σ
-        _dt = torch.as_tensor(d, dtype=torch.float64, device=ad.device)
-        _wt = torch.as_tensor(_w, dtype=torch.float64, device=ad.device)
-        _dw = _dt * _wt
-        _pf = _box(_dw, _fine) / _box(_wt, _fine).clamp_min(1e-12)
-        _pp = _box(_dw, _pool) / _box(_wt, _pool).clamp_min(1e-12)
-        _a = np.clip((((1.0 + _e) * 0.5) ** 2 - 0.25) / 0.75, 0.0, 1.0)   # 0 у взгляда, 1 при e=1
-        _at = torch.as_tensor(_a, dtype=torch.float64, device=ad.device)
-        d = ((1.0 - _at) * _pf + _at * _pp).cpu().numpy()
-    d = np.clip(d, 0.0, None) * s                        # обратно в пиксели СЕТЧАТКИ
+        _dw = d * _w
+        _pf = _box(_dw, _fine) / _box(_w, _fine).clamp_min(1e-12)
+        _pp = _box(_dw, _pool) / _box(_w, _pool).clamp_min(1e-12)
+        _a = ((((1.0 + _e) * 0.5) ** 2 - 0.25) / 0.75).clamp(0.0, 1.0)   # 0 у взгляда, 1 при e=1
+        d = (1.0 - _a) * _pf + _a * _pp
+    d = d.clamp_min(0.0) * s                             # обратно в пиксели СЕТЧАТКИ
     if s > 1.0:
-        from scipy.ndimage import zoom as _zoom
-        d = _zoom(d, s, order=1)[:np.asarray(left).shape[0], :np.asarray(left).shape[1]]
-        conf = _zoom(conf, s, order=1)[:d.shape[0], :d.shape[1]]
-    return (d, conf) if with_conf else d
+        _src = np.asarray(left)
+        _out = (int(round(d.shape[0] * s)), int(round(d.shape[1] * s)))
+        d = _up(d, _out)[:_src.shape[0], :_src.shape[1]]
+        conf = _up(conf, _out)[:d.shape[0], :d.shape[1]]
+    return d, conf
 
 
 _PH_ADAPTER = None
