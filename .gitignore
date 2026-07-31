@@ -44,5 +44,13 @@ CARLA/
 Carla2/
 .venv-carla10/
 
+# MetaDrive checkout — a world engine too, installed editable from here.
+# ⚠ The folder is `metadrive-src`, NOT `metadrive`, and that matters: a folder named `metadrive`
+# in the repo root shadows the package itself. Probes run from the root, so `import metadrive`
+# resolved to the bare checkout directory as a namespace package (`__file__` None) and everything
+# inside was invisible. From any other cwd the same import worked — which is exactly the sort of
+# thing that reads as «metadrive is broken» for a day.
+metadrive-src/
+
 # uploaded radio stations (user audio — not source)
 radio/
