@@ -429,8 +429,12 @@ class MetaDriveWorld:
             return
         self._light = self.env.engine.spawn_object(BaseTrafficLight, lane=lane)
         self._light_lane = lane
-        self._light.set_green()
-        self.light_color = "green"
+        # ⊗ ЦВЕТ ПРИНАДЛЕЖИТ ЦИКЛУ МИРА, А НЕ ОБЪЕКТУ. Первая версия зажигала каждому новому
+        # светофору зелёный, а машина доезжает до следующего быстрее периода — и подъезд выходил
+        # зелёным ПО ПОСТРОЕНИЮ: 65 зелёных против НУЛЯ красных за пять встреч. Прогноз-храповик в
+        # чистом виде, и «субстрат не тормозит у красного» по нему было бы непроверяемо.
+        # Часы идут дальше, новый фонарь просто показывает то, что сейчас горит.
+        (self._light.set_red if self.light_color == "red" else self._light.set_green)()
 
     def _place_wall(self, at_m: float) -> None:
         """Барьер ПОПЕРЁК дороги на `at_m` метрах пути — структурный тупик: геометрии вперёд нет,
@@ -461,6 +465,21 @@ class MetaDriveWorld:
         честно остановить машину перед ним — стоящий не приближается, значит и не переключит."""
         if self._light is None or self._light_dur <= 0.0:
             return
+        # ⊗ СВЕТОФОР ДОЛЖЕН ПОВТОРЯТЬСЯ, иначе подъезд случается РОВНО ОДИН раз за прогон. Первая
+        # версия ставила один объект, и пройденный уходил за спину навсегда: `red_light_chain` дал
+        # 62 зелёных подъезда и НОЛЬ красных — не потому что субстрат не тормозит, а потому что
+        # второй встречи не было вовсе. У песочницы светофор был на кольце и возвращался каждый
+        # круг. Пройденный снимается и ставится следующий впереди.
+        if self.light_dist >= 99.0 and self._light_prev_dist is not None \
+                and self._light_prev_dist < 90.0:
+            try:
+                self.env.engine.clear_objects([self._light.id])
+            except Exception:
+                pass
+            self._light = None
+            self._place_light()
+            if self._light is None:
+                return
         self._light_t += float(dt)
         if self._light_t >= self._light_dur:
             self._light_t = 0.0
