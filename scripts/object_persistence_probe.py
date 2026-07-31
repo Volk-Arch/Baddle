@@ -47,7 +47,26 @@ def main():
         print(f"  [SKIP] нет записи в {DATA}")
         return 1
     n = rec.n
-    print(f"кадров {n} · глубина {'есть' if rec.has_depth else 'НЕТ'} (канал субстрата, не метры)\n")
+    _op = os.environ.get("DEPTH_OP", "").strip().lower()
+    _rp = os.path.join(DATA, "frames_right.npy")
+    _rgt = np.load(_rp, mmap_mode="r") if (_op and os.path.exists(_rp)) else None
+    _lft = np.load(os.path.join(DATA, "frames.npy"), mmap_mode="r") if _rgt is not None else None
+    if _op and _rgt is None:
+        print(f"  [SKIP] для DEPTH_OP={_op} нужен frames_right.npy в {DATA}")
+        return 1
+
+    def _dep(i):
+        if _rgt is None:
+            return rec.depth(i)
+        from process.video import _disparity, _earned_disparity
+        from adapters.phase_visual import set_retina, set_optics
+        l = np.asarray(_lft[i], dtype=float)
+        r = np.asarray(_rgt[i], dtype=float)
+        set_retina(l.shape[1])
+        set_optics(fov_deg=90.0, eye_h=1.5, baseline=0.12)
+        return _earned_disparity(l, r) if _op == "organ" else _disparity(l, r)
+
+    print(f"кадров {n} · глубина: {_op or 'ДАРОВАЯ (канал субстрата)'}\n")
 
     # ── ① сколько пятен вообще находится: оборачиваю сегментатор, а не считаю свой ──
     seg_log: list = []
@@ -98,7 +117,12 @@ def main():
         # На прямом вызове взгляда нет, закон молчит, и проба судила бы орган с выключенной
         # половиной. `feed_visual_field` ведёт фовею и сам зовёт `see_object`; его результат он
         # наружу не отдаёт, поэтому читаем то, что орган публикует (`_object_last_seen`).
-        fr, dp = rec.frame(i), rec.depth(i)
+        # ⊙⊙ `DEPTH_OP=block|organ` — та же ручка, что у `facet_resolution`: доживаемость и узнавание
+        # надо судить и на ЗАРАБОТАННОЙ глубине, потому что именно там маски менее устойчивы во
+        # времени (у органа преемника находят 34% масок против 57% у блок-матчинга), а это и есть
+        # вопрос доживаемости. ⚠ Здесь он законен: `feed_visual_field` ВЕДЁТ ФОВЕЮ, а прямой
+        # `see_object` глаз не двигает.
+        fr, dp = rec.frame(i), _dep(i)
         before_seg = len(seg_log)
         res = (rt.feed_visual_field(fr, depth=dp) or {}).get("objects") or {}
         masks = seg_log[-1] if len(seg_log) > before_seg else 0
