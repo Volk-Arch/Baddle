@@ -1931,9 +1931,12 @@ class VideoStream:
                 # И то, чего у блок-матчинга нет ВОВСЕ: субпиксель (0.5 px читается), когерентность —
                 # то есть знание, ГДЕ он не знает, — и ни одной подобранной константы его сорта
                 # (`max_disp`, `win`, тай-брейк ушли вместе с ним).
-                # ⚠ Взгляд сюда ещё не заведён: объединение центрируется на середине кадра. Как только
-                # фовея будет передаваться, деталь поедет за ней — закон уже читает `gaze`.
-                self._depth_map = _earned_disparity(arr, np.asarray(frame_right))
+                # ⊙⊙ ВЗГЛЯД ПРЕДЫДУЩЕГО ТИКА — и это не задержка, а физика: сводишься туда, куда уже
+                # смотришь, и лишь потом переводишь взгляд. Глубина считается ДО `_select_gaze`, так
+                # что свежей фиксации здесь нет и быть не может; вергенция и должна опираться на ту,
+                # что уже держится (`saccade.hold_gaze`). Нет её — объединение садится в центр кадра.
+                self._depth_map = _earned_disparity(arr, np.asarray(frame_right),
+                                                    gaze=getattr(self, "_gaze", None))
             elif not parvo:
                 self._depth_map = None
         # one SNAPSHOT of depth for the whole tick — a parallel thin tick may republish _depth_map
