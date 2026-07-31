@@ -10,7 +10,7 @@ runs stay deterministic there. This host is the live shape.
 
 Process contract: the server spawns `python -m process.drive_host <shm_name> <cfg-json>` via
 subprocess (NOT multiprocessing — a spawn child re-imports the parent's __main__, i.e. the whole
-Flask server). This module imports numpy only; DriveWorld loads inside host_main. The child exits
+Flask server). This module imports numpy only; the world loads inside host_main. The child exits
 on the ctrl STOP flag, or on its own when the server's heartbeat goes stale (orphan protection).
 
 Shared-memory layout (one block, all offsets 8-aligned, all scalars f64 — an aligned 8-byte store
@@ -422,7 +422,7 @@ class DriveRing:
         return data if float(s["hdr"][0]) == seq else None
 
     def telemetry(self, meta) -> dict:
-        """The /state telemetry dict, decoded from slot meta — same keys as DriveWorld.telemetry()."""
+        """The /state telemetry dict, decoded from slot meta — same keys as MetaDriveWorld.telemetry()."""
         return {
             "lap": int(meta[S_LAP]), "lapClock": round(float(meta[S_LAP_CLOCK]), 2),
             "lastLapTime": round(float(meta[S_LAST_LAP]), 2), "bestLapTime": round(float(meta[S_BEST_LAP]), 2),
@@ -488,12 +488,14 @@ def _viewer_loop(ring: DriveRing, shared: dict, stop_evt) -> None:
 
 # ── the host process ─────────────────────────────────────────────────────────
 
-def _meta_from(world, sim_time: float, nav: float, track_len: float) -> "np.ndarray":
+def _meta_from(world, sim_time: float, nav: float) -> "np.ndarray":
     m = np.zeros(_META_N)
     m[S_SIM_TIME] = sim_time; m[S_NAV] = nav
     m[S_OFFROAD] = 1.0 if world.offroad else 0.0
     m[S_SPEED] = world.speed; m[S_WHEEL] = world.wheel; m[S_CARX] = world.car_x
-    m[S_FRAC] = (world.s / track_len) % 1.0
+    # ⊙ Долю круга объявляет САМ МИР. Прежде она считалась `(s / TRACK_LEN) % 1` — от константы
+    # замкнутой аркадной трассы; у маршрута, своего в каждом эпизоде, длину знает его навигация.
+    m[S_FRAC] = float(world.route_frac)
     m[S_LAP] = world.lap; m[S_LAP_CLOCK] = world.lap_clock
     m[S_LAST_LAP] = world.last_lap_time; m[S_BEST_LAP] = world.best_lap_time
     m[S_LAP_CRASHES] = world.lap_crashes; m[S_LAP_REDS] = world.lap_reds
@@ -513,11 +515,16 @@ def host_main(shm_name: str, cfg: dict) -> None:
     ring = DriveRing(shm, w=cfg["w"], h=cfg["h"], S=cfg.get("render_scale", 2),
                      K=cfg.get("ring_slots", 4), eyes=cfg.get("eyes", False))
     try:
-        from process.drive_world import DriveWorld, TRACK_LEN
-        world = DriveWorld(w=cfg["w"], h=cfg["h"], track_curv=cfg.get("track"),
-                           lights=cfg.get("lights"), seed=cfg.get("seed"),
-                           city=cfg.get("city", False), render_scale=cfg.get("render_scale", 2),
-                           wall_at=cfg.get("wall_at"))
+        # ⊗ `track_curv` УШЁЛ ВМЕСТЕ С ПЕСОЧНИЦЕЙ. Нарисованная пользователем трасса была её
+        # собственной вещью — список кривизн по долям круга, который аркадный рендер и гнул.
+        # У MetaDrive карта своя, с полосами, перекрёстками и маршрутом; двойника у «нарисуй
+        # кривую» тут нет, и притворяться, что есть, было бы хуже честной потери.
+        from process.metadrive_world import MetaDriveWorld
+        world = MetaDriveWorld(w=cfg["w"], h=cfg["h"],
+                               lights=cfg.get("lights"), seed=cfg.get("seed"),
+                               city=cfg.get("city", False),
+                               render_scale=cfg.get("render_scale", 1),
+                               wall_at=cfg.get("wall_at"))
         fps = float(cfg.get("fps", 30.0)); rdt = 1.0 / fps
         right_every = max(1, int(cfg.get("right_every", 6)))
         ring.init_header(fps, right_every, world.depth_law())
@@ -563,7 +570,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
             crashed, spd, kinds = world.take_hits()
             if crashed:
                 ring.push_hit(kinds, spd)
-            ring.publish(ctr, _meta_from(world, sim_time, world.nav_hint(), TRACK_LEN),
+            ring.publish(ctr, _meta_from(world, sim_time, world.nav_hint()),
                          retina, dep_pub, sem_pub, hi_pub)
             shared["frame"] = hi_pub                        # render() allocates fresh arrays — the
             shared["ctr"] = ctr                            # viewer thread paints a stable object

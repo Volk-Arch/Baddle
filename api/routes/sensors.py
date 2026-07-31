@@ -973,7 +973,7 @@ def api_sim_drive_start():
         existing.stop()
     _thin = data.get("thin_dt", 0.06)          # fast-thin steering cadence; 0/null → single-cadence
     _eng = data.get("engine")
-    world_kw = {"track": data.get("track"), "lights": data.get("lights"),
+    world_kw = {"lights": data.get("lights"),
                 "seed": data.get("seed"), "city": bool(data.get("city", False)),
                 "engine": _eng,                 # "carla10" (UE5) / "carla" (UE4) за тем же кольцом
                 # spawn omitted → the host's CURRICULUM pick: the longest pre-junction runway
@@ -998,10 +998,9 @@ def api_sim_drive_start():
             render_scale=(3 if world_kw.get("engine") in ("carla", "carla10") else 2))
     else:
         from process.drive_runner import DriveRun
-        from process.drive_world import DriveWorld
-        world = DriveWorld(
-            w=256, h=144,
-            track_curv=world_kw["track"], lights=world_kw["lights"],
+        from process.metadrive_world import MetaDriveWorld
+        world = MetaDriveWorld(
+            w=256, h=144, lights=world_kw["lights"],
             seed=world_kw["seed"], city=world_kw["city"])
         run = DriveRun(
             rt, world,

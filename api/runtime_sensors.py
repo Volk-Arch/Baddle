@@ -5066,7 +5066,7 @@ class SensorsMixin:
         """VESTIBULAR grain (Igor 2026-07-21) — the specific force the eye can't see: lateral (a
         corner's sideways throw, centripetal yaw_rate·speed) + longitudinal (a brake's shove,
         Δspeed/dt). Its magnitude is one source of the tonic discomfort organ (`_feel`). The sandbox
-        feeds it from DriveWorld; CARLA will feed the same from the IMU — one organ, two sources."""
+        feeds it from MetaDriveWorld; CARLA feeds the same from the IMU — one organ, two sources."""
         import numpy as _np
         self._feel("vestibular", float(_np.hypot(float(g_lat), float(g_lon))))
 

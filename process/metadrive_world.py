@@ -307,7 +307,9 @@ class MetaDriveWorld:
         self.g_lat = self.yaw_rate * self.speed
         self.g_lon = (self.speed - v0) / max(float(dt), 1e-6)
         self.car_x = self._lateral()
-        self.offroad = abs(self.car_x) > 0.92
+        # ⊙ СЪЕЗД РЕШАЕТ МИР, а не порог по моей же величине. У MetaDrive есть собственный ответ
+        # (`out_of_road`: он знает и обочину, и тротуар, и сплошную), и брать порог поверх `car_x`
+        # значило бы заводить второе определение того же — ровно то, чем провинился `lap`.
         self._tick_light(float(dt))
         self.wall_dist = self._dist_to(self._wall_pos)
         # ⊙ ПРОЕЗД НА КРАСНЫЙ — событие МИРА, и судится геометрией: линия светофора пройдена, пока
@@ -322,12 +324,20 @@ class MetaDriveWorld:
         return self.nav_hint()
 
     def _lateral(self) -> float:
-        """Смещение в долях полуширины полосы — величина БЕЗРАЗМЕРНАЯ, и такой она была всегда."""
+        """Смещение в долях полуширины ДОРОГИ — величина безразмерная, и такой она была всегда.
+
+        ⚠⚠ ЗНАМЕНАТЕЛЬ ЗДЕСЬ РЕШАЕТ ВСЁ. Первая версия делила на полуширину ПОЛОСЫ, и машина,
+        честно едущая в соседнем ряду, читалась как съехавшая: 99 кадров из 200 давали `offroad`,
+        то есть `take_hits` отдавал аварию через кадр и все ездовые пробы тонули в ложных
+        происшествиях. У песочницы дорога была одна полоса шириной, и разница не проявлялась.
+        Дорога = все полосы своего направления, их и спрашиваем у навигации."""
         a = self.env.agent
         try:
             lane = a.lane
             _lon, lat = lane.local_coordinates(a.position)
-            return float(lat) / max(0.5 * float(lane.width), 1e-6)
+            lanes = a.navigation.current_ref_lanes or [lane]
+            road_w = sum(float(getattr(x, "width", lane.width)) for x in lanes)
+            return float(lat) / max(0.5 * road_w, 1e-6)
         except Exception:
             return 0.0
 
@@ -341,7 +351,8 @@ class MetaDriveWorld:
             bits |= (1 << 4)
         if info.get("crash_object") or info.get("crash_building"):
             bits |= (1 << 5)
-        if info.get("out_of_road"):
+        self.offroad = bool(info.get("out_of_road"))
+        if self.offroad:
             bits |= (1 << 0)
         if bits:
             self.hit_latch |= bits
@@ -469,6 +480,16 @@ class MetaDriveWorld:
         h = float(a.heading_theta)
         fwd = p[0] * math.cos(h) + p[1] * math.sin(h)
         return float(math.hypot(p[0], p[1])) if fwd > 0.0 else 99.0
+
+    @property
+    def route_frac(self) -> float:
+        """Доля пройденного маршрута ∈ [0,1] — спрашивается у КАРТЫ, а не считается из метража
+        против объявленной длины круга. У песочницы круг был замкнут и длина известна константой
+        (`TRACK_LEN`); здесь маршрут свой у каждого эпизода, и знает его навигация."""
+        try:
+            return float(np.clip(float(self.env.agent.navigation.route_completion), 0.0, 1.0))
+        except Exception:
+            return 0.0
 
     def telemetry(self) -> dict:
         return {"speed": self.speed, "car_x": self.car_x, "lap": self.lap,

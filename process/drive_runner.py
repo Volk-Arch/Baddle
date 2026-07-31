@@ -311,11 +311,13 @@ class FreeRun(_RunBase):
         self.shm = shared_memory.SharedMemory(name=name, create=True, size=layout.total_bytes)
         self.ring = DriveRing(self.shm, w=w, h=h, S=render_scale, K=4, eyes=self.eyes)
         cfg = {"w": w, "h": h, "render_scale": render_scale, "eyes": self.eyes, "fps": float(fps)}
-        for k in ("track", "lights", "seed", "city", "spawn", "carla_port", "wall_at"):
+        # ⊗ «track» больше не пробрасывается: нарисованная трасса была вещью песочницы
+        for k in ("lights", "seed", "city", "spawn", "carla_port", "wall_at"):
             if world_kw and world_kw.get(k) is not None:
                 cfg[k] = world_kw[k]
         # subprocess, NOT multiprocessing: a spawn child re-imports the parent's __main__ (the whole
-        # Flask server); `-m process.drive_host` is born clean — numpy + drive_world only.
+        # Flask server); `-m process.drive_host` is born clean of the server. ⚠ NOT of torch: the world
+        # is MetaDrive now, so the child pays panda3d + torch and ~10 s of engine start.
         # engine="carla10" — the SAME ring contract served by CARLA's UE5 (process/carla_host) on its
         # OWN interpreter (.venv-carla10, py3.12 — the carla wheel's ABI). The decoupling bought this:
         # the substrate cannot tell the sandbox from a AAA world.
