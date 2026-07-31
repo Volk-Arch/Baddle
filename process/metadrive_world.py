@@ -54,6 +54,13 @@ _HW_PROFILE = (0.012, 0.36, 0.35)      # линейка ширины дорог�
 # у одной величины не может быть двух источников, даже когда они «обычно согласны».
 
 
+#: Живой мир процесса. ⊙⊙ Движок MetaDrive — ГЛОБАЛЬНЫЙ СИНГЛТОН: второй `MetaDriveEnv` в том же
+#: процессе падает («Can not call this API after engine initialization»). Пробы же часто строят мир
+#: по разу на прогон (два сида, ступени школы), и это законно. Поэтому новый мир ВЫТЕСНЯЕТ старый —
+#: свойство движка несёт адаптер, а не каждая проба по отдельности.
+_LIVE: "MetaDriveWorld | None" = None
+
+
 class MetaDriveWorld:
     """Контракт песочницы поверх `MetaDriveEnv`.
 
@@ -71,6 +78,9 @@ class MetaDriveWorld:
                  lights: "list[dict] | None" = None, map_: "int | str" = 3,
                  step_s: float = 0.06, lights_on: bool = True,
                  light_period: float = 8.0, wall_at: "float | None" = None):
+        global _LIVE
+        if _LIVE is not None and _LIVE is not self:
+            _LIVE.close()                       # движок один на процесс — см. `_LIVE`
         self.w, self.h = int(w), int(h)
         self.render_scale = max(1, int(render_scale))
         self.seed = 0 if seed is None else int(seed)
@@ -102,11 +112,22 @@ class MetaDriveWorld:
             # ⊙ Действие при этом держится все подшаги — то же удержание нулевого порядка, каким
             # песочница держала руль в своих ~16 мс подшагах.
             decision_repeat=self._repeat,
+            # ⊙⊙⊙ МИР НЕПРЕРЫВЕН — АВАРИЯ ЭТО СОБЫТИЕ, А НЕ КОНЕЦ СВЕТА. MetaDrive по умолчанию
+            # завершает эпизод на съезде, ударе и пересечении сплошной, и после сброса машина стоит
+            # в начале маршрута. Для обучающей среды это верно, для НАШЕЙ — нет: у песочницы удар
+            # был защёлкнутым событием, мир ехал дальше, и все пробы написаны против этого.
+            # ⚠ Мерено, а не предположено: `vestibular_probe` держит руль 0.9 восемьдесят кадров,
+            # машина уезжала с дороги, эпизод сбрасывался — и «затяжной поворот» к концу оказывался
+            # ПРЯМОЙ (дискомфорт 0.000, два FAIL). Телепорт в начало на каждую царапину — это и не
+            # про езду: настоящий водитель после касания продолжает ехать.
+            out_of_road_done=False, on_continuous_line_done=False,
+            crash_vehicle_done=False, crash_object_done=False, crash_human_done=False,
             traffic_density=self._traffic,
             num_scenarios=1, start_seed=self.seed, map=self._map,
             horizon=10_000, log_level=50,
         ))
         self.env.reset(seed=self.seed)
+        _LIVE = self
 
         # ── состояние в контракте песочницы ──
         self.s = 0.0                 # пройденный путь, м
@@ -127,6 +148,12 @@ class MetaDriveWorld:
         self.lap_clock = 0.0
         self.last_lap_time = 0.0
         self.best_lap_time = 0.0
+        # Происшествия за круг — счёт ведёт МИР, потому что он же их и решает. Копятся в текущем
+        # круге, на его закрытии переезжают в `last_*` (та же семантика, что была у песочницы).
+        self.lap_crashes = 0
+        self.lap_reds = 0
+        self.last_lap_crashes = 0
+        self.last_lap_reds = 0
         self.depth: "np.ndarray | None" = None
         self.semantic: "np.ndarray | None" = None
         self.frame_hi: "np.ndarray | None" = None
@@ -262,6 +289,12 @@ class MetaDriveWorld:
             if term or trunc:
                 self._reset_episode()
                 self.lap += 1
+                self.last_lap_time = self.lap_clock
+                self.best_lap_time = (min(self.best_lap_time, self.lap_clock)
+                                      if self.best_lap_time else self.lap_clock)
+                self.last_lap_crashes, self.last_lap_reds = self.lap_crashes, self.lap_reds
+                self.lap_clock = 0.0
+                self.lap_crashes = self.lap_reds = 0
         a = env.agent
         self.speed = float(a.speed)
         self.heading = float(a.heading_theta)
@@ -283,6 +316,7 @@ class MetaDriveWorld:
                 and self._light_prev_dist < 90.0 and self.light_dist >= 99.0:
             self.hit_latch |= (1 << 1)
             self.hit_latch_speed = max(self.hit_latch_speed, self.speed)
+            self.lap_reds += 1
         self._light_prev_dist = self.light_dist
         self.lap_clock += float(dt)
         return self.nav_hint()
@@ -312,6 +346,7 @@ class MetaDriveWorld:
         if bits:
             self.hit_latch |= bits
             self.hit_latch_speed = max(self.hit_latch_speed, float(self.env.agent.speed))
+            self.lap_crashes += 1
 
     def take_hits(self) -> "tuple[bool, float, int]":
         kinds = int(self.hit_latch) | (1 if self.offroad else 0)
@@ -442,7 +477,10 @@ class MetaDriveWorld:
                 "fov_deg": self.fov_deg(), "engine": "metadrive"}
 
     def close(self) -> None:
+        global _LIVE
         try:
             self.env.close()
         except Exception:
             pass
+        if _LIVE is self:
+            _LIVE = None

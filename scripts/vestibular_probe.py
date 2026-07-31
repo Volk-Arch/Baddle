@@ -30,7 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import numpy as np  # noqa: E402
 
 from api.runtime import Runtime  # noqa: E402
-from process.drive_world import DriveWorld  # noqa: E402
+from process.metadrive_world import MetaDriveWorld  # noqa: E402
 
 DT = 0.06
 
@@ -69,7 +69,7 @@ def phase(rt, world, steer, throttle, n, label, rng):
 def main() -> None:
     print("=== VESTIBULAR felt-load → TONIC discomfort ===\n")
     rt = Runtime(auto_load=False)
-    world = DriveWorld(seed=0)
+    world = MetaDriveWorld(seed=0)
     rng = np.random.default_rng(0)
 
     # WARM-UP — ordinary road: the rest-scale learns the body's typical loaded force.

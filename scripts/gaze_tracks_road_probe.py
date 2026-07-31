@@ -38,12 +38,12 @@ def run_one(seed: int):
     import inspect
 
     from api.runtime import Runtime
-    from process.drive_world import DriveWorld
+    from process.metadrive_world import MetaDriveWorld
 
     rt = Runtime(auto_load=False)
     global _ACCEPTS
     _ACCEPTS = set(inspect.signature(rt.feed_video_frame).parameters)
-    world = DriveWorld(w=256, h=144, lights=[], seed=seed)
+    world = MetaDriveWorld(w=256, h=144, lights=[], seed=seed)
     rows = []
     steer = throttle = 0.0
     for i in range(FRAMES):

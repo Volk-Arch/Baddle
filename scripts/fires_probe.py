@@ -55,7 +55,7 @@ def main():
     import inspect
 
     from api.runtime import Runtime
-    from process.drive_world import DriveWorld
+    from process.metadrive_world import MetaDriveWorld
 
     rt = Runtime(auto_load=False)
     # ── тракты, каждый из которых МОЖЕТ оказаться мёртвым ──────────────────────────
@@ -75,7 +75,7 @@ def main():
     rt._emit_prediction_error = _pe
 
     accepts = set(inspect.signature(rt.feed_video_frame).parameters)
-    world = DriveWorld(w=256, h=144, lights=None, city=CITY, seed=SEED)
+    world = MetaDriveWorld(w=256, h=144, lights=None, city=CITY, seed=SEED)
     steer = throttle = 0.0
     field_states = Counter()
     for i in range(FRAMES):

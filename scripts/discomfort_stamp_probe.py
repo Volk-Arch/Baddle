@@ -25,7 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import numpy as np  # noqa: E402
 
 from api.runtime import Runtime  # noqa: E402
-from process.drive_world import DriveWorld  # noqa: E402
+from process.metadrive_world import MetaDriveWorld  # noqa: E402
 
 DT = 0.06
 RESULTS: list = []
@@ -41,7 +41,7 @@ def run_episode(hard_corner: bool, outcome: bool) -> float:
     outcome) → coast so the tonic load lifts → return the felt[0] change the episode left (the
     stamp; a tonic-only load returns ≈0, a gated one stays negative)."""
     rt = Runtime(auto_load=False)
-    world = DriveWorld(seed=0)
+    world = MetaDriveWorld(seed=0)
     rng = np.random.default_rng(0)
     for i in range(120):                              # warm-up: rest-scale learns the ordinary ride
         world.step(DT, steer=0.25 * math.sin(i / 8.0), throttle=0.4, driven=True)

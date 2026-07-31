@@ -54,11 +54,11 @@ def main():
 
     from api.runtime import Runtime
     from core.phase_memory import circular_similarity
-    from process.drive_world import DriveWorld
+    from process.metadrive_world import MetaDriveWorld
 
     rt = Runtime(auto_load=False)
     accepts = set(inspect.signature(rt.feed_video_frame).parameters)
-    world = DriveWorld(w=256, h=144, lights=[], seed=0)
+    world = MetaDriveWorld(w=256, h=144, lights=[], seed=0)
     steer = throttle = 0.0
     for i in range(FRAMES):
         world.step(0.06, steer=steer, throttle=throttle, driven=True)

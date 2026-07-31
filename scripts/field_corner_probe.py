@@ -36,11 +36,11 @@ def run(city: bool):
     import inspect
 
     from api.runtime import Runtime
-    from process.drive_world import DriveWorld
+    from process.metadrive_world import MetaDriveWorld
 
     rt = Runtime(auto_load=False)
     accepts = set(inspect.signature(rt.feed_video_frame).parameters)
-    world = DriveWorld(w=256, h=144, lights=[], city=city, seed=SEED)
+    world = MetaDriveWorld(w=256, h=144, lights=[], city=city, seed=SEED)
     rows, steer, throttle = [], 0.0, 0.0
     for i in range(FRAMES):
         world.step(0.06, steer=steer, throttle=throttle, driven=True)
@@ -58,7 +58,11 @@ def run(city: bool):
         if fld is None or getattr(fld, "state", None) is None:
             continue
         st = np.asarray(fld.state)
-        rows.append((abs(float(world.curvature_at(world.s + 2.0))),   # кривизна ВПЕРЕДИ
+        # ⊙ Кривизна ВПЕРЕДИ — тем же органом, что её объявляет миру (`nav_hint`). Прежде здесь
+        # стоял `curvature_at(s + 2.0)`, то есть «2 аркадных единицы вперёд» — в метрическом мире
+        # это два МЕТРА, и вопрос молча стал бы другим. Псевдоним не заводится: спрашиваем то, что
+        # мир и отвечает.
+        rows.append((abs(float(world.nav_hint())),
                      float(getattr(fld, "v_open", 1.0) or 1.0),
                      float((st == 0).mean()), float((st == 2).mean()),
                      throttle, float(world.speed),

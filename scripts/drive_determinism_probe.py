@@ -2,7 +2,7 @@
 
 Проблема методики (Игорь 07-28): «мы каждый раз получаем разные результаты, потому что тесты не
 детерминированы» — и потому каждый вопрос стоил 15-минутного прогона, чтобы усреднить дрожь. Мир
-seeded (`DriveWorld(seed=)`, светофор от его же rng), субстрат тоже (`phase_dynamics`, `couplings`,
+seeded (`MetaDriveWorld(seed=)`, светофор от его же rng), субстрат тоже (`phase_dynamics`, `couplings`,
 `belief_core` берут сид). А вот МОТОР берёт ГЛОБАЛЬНЫЙ генератор:
 
     _np.random.normal(0.0, 0.06·(1−conf)·√rel)     # шум руля
@@ -33,14 +33,14 @@ def run(seed_global: bool):
     import inspect
 
     from api.runtime import Runtime
-    from process.drive_world import DriveWorld
+    from process.metadrive_world import MetaDriveWorld
 
     if seed_global:
         from utils.determinism import pin
         pin()                                 # numpy + torch/cuDNN — см. utils/determinism.py
     rt = Runtime(auto_load=False)
     accepts = set(inspect.signature(rt.feed_video_frame).parameters)
-    world = DriveWorld(w=256, h=144, lights=None, seed=SEED)
+    world = MetaDriveWorld(w=256, h=144, lights=None, seed=SEED)
     out, steer, throttle = [], 0.0, 0.0
     for i in range(FRAMES):
         world.step(0.06, steer=steer, throttle=throttle, driven=True)

@@ -44,10 +44,10 @@ WALL_AT = float(os.environ.get("RM_WALL", 0.30))     # доля круга, гд
 def main():
     from api.runtime import Runtime
     from process.drive_runner import DriveRun
-    from process.drive_world import DriveWorld
+    from process.metadrive_world import MetaDriveWorld
 
     rt = Runtime(auto_load=False)
-    world = DriveWorld(w=256, h=144, lights=[], seed=0, wall_at=WALL_AT)
+    world = MetaDriveWorld(w=256, h=144, lights=[], seed=0, wall_at=WALL_AT)
     run = DriveRun(rt, world, frame_dt=0.18, thin_dt=0.06, duration_s=SIM_S)
     rt._drive_run = run
     rows = []

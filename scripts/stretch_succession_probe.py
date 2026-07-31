@@ -64,7 +64,7 @@ def main():
 
     from api.runtime import Runtime
     from core.vision_concepts import VisionConcepts
-    from process.drive_world import DriveWorld
+    from process.metadrive_world import MetaDriveWorld
 
     rt = Runtime(auto_load=False)
     # ⊙ НАСКОЛЬКО промахивается узнавание МЕСТА: «чуть-чуть не дотянуло до бара» и «мимо» — разные
@@ -79,7 +79,7 @@ def main():
         return out
     VisionConcepts.recognize = _rec
     accepts = set(inspect.signature(rt.feed_video_frame).parameters)
-    world = DriveWorld(w=256, h=144, lights=[], city=CITY, seed=SEED)
+    world = MetaDriveWorld(w=256, h=144, lights=[], city=CITY, seed=SEED)
     steer = throttle = 0.0
     seq_stretch, seq_place = [], []
     curve, curve_lap = [], -1

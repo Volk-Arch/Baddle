@@ -54,11 +54,11 @@ def main():
     import inspect
 
     from api.runtime import Runtime
-    from process.drive_world import DriveWorld
+    from process.metadrive_world import MetaDriveWorld
 
     rt = Runtime(auto_load=False)
     accepts = set(inspect.signature(rt.feed_video_frame).parameters)
-    world = DriveWorld(w=256, h=144, lights=[], city=CITY, seed=SEED)
+    world = MetaDriveWorld(w=256, h=144, lights=[], city=CITY, seed=SEED)
     rows, rpes = [], []
     steer = throttle = 0.0
     seen_ids = set()
