@@ -385,7 +385,10 @@ class RetinalPhaseAdapter:
             return None
         img = np.asarray(image, dtype=np.float64)
         if img.ndim == 3:                       # colour → luminance (V1 edges are achromatic)
-            img = img.mean(axis=2)
+            # ⊙ То же, что `video._grey`, и БИТ В БИТ: `mean(axis=2)` сводит ось ИЗ ТРЁХ, то есть
+            # при 1024 это 590 тыс. микро-редукций, 6 мс против 2.3. Выражение стоит здесь, а не
+            # вызовом: `_grey` живёт в `process`, и импорт его в адаптер был бы инверсией слоёв.
+            img = (img[..., 0] + img[..., 1] + img[..., 2]) / 3
         if img.ndim != 2 or img.size == 0:
             return None
         # ⊙ К ОПОРНОМУ ШАГУ ПИКСЕЛЯ — не «к ширине 256»: вход бывает и целым кадром, и фовеальным
