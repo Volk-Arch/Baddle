@@ -82,7 +82,11 @@ def _looming(prev, cur, nb: int = 40) -> int:
     innate looming detector of the magno path (a thing flying AT you → startle before you name it).
     The radial histogram is a cached bin-index ⊕ np.bincount, not a per-bin Python loop (Δ=0)."""
     def profile(f):
-        g = _grey(f)
+        # ⊙⊙⊙⊙ ВЕЛИЧИНА ОТСЮДА — СДВИГ В СОРОКА РАДИАЛЬНЫХ КОРЗИНАХ, и на полном кадре он считался
+        # с 590 тыс. отсчётов вместо 37 тыс. Сорок корзин не становятся точнее от шестнадцатикратной
+        # выборки — они становятся дороже: 21 мс тонкого тика (`vision_scaling_probe`, ×26).
+        from adapters.phase_visual import field as _field
+        g = _grey(_field(f))
         h, w = g.shape
         cache = _LOOM_BINS.get((h, w, nb))
         if cache is None:                            # rad/bins depend only on shape → build once per shape
@@ -1580,23 +1584,31 @@ class VideoStream:
         self._mover_tracks = new_tracks
         return movers
 
-    def _select_gaze(self, arr):
+    def _select_gaze(self, arr, full: bool = True):
         """GAZE SELECTION — the fast half of foveation (the fast-thin steering tick runs ONLY this):
         saccade priority (contrast ⊕ colour ⊕ motion ⊕ centre) × the forward-gaze horizon band ×
         smooth pursuit → the fovea; plus depth-nearness at the gaze («близко впереди» → NE). Updates
         `_last_fovea` / `_gaze` / `_last_nearness` and returns (gx, gy, fov_mask, g, H, W) for the
-        thick path to continue with (segmentation, foveal encode, tracking)."""
+        thick path to continue with (segmentation, foveal encode, tracking).
+
+        ⊙⊙⊙⊙ ВЫБОР ВЗГЛЯДА ЖИВЁТ НА ОПОРНОЙ СЕТКЕ. Выход отсюда — НОРМИРОВАННАЯ точка и два скаляра;
+        ни одна из этих величин не становится точнее от шестнадцатикратной выборки. Мерено
+        (`vision_scaling_probe`): при росте стороны вчетверо это место росло в 31 раз — больше всех.
+        ⊙ `full=False` (тонкий тик) — маска фовеи и полный серый НЕ строятся: тонкий вызов их
+        отбрасывал, а стоили они полнокадровых `mgrid` и `_grey`. Толстому они нужны, и он их берёт
+        на ПОЛНОЙ плотности — фовея и есть то единственное, что читает источник как он есть."""
+        from adapters.phase_visual import field as _field
         from process.saccade import priority_map
-        arr = np.asarray(arr, dtype=float)
-        g = _grey(arr)
-        H, W = g.shape
+        arr = np.asarray(arr)
+        fld = _field(arr)                               # ПОЛЕ — одна выборка на кадр, на всех
+        H, W = fld.shape[0], fld.shape[1]                # величины ниже — В ЕДИНИЦАХ ПОЛЯ
         click, age = getattr(self, "_focus_point", None), float(getattr(self, "_focus_age", 0))
         if click is not None and age > 0:               # a click saccade holds the gaze ~1.5s of REAL time
             gx, gy = click                              # (age counts 180ms design ticks; a slow cadence
             self._focus_age = age - getattr(self, "_dt_rel", 1.0)   # burns them faster, not longer)
         else:
             try:
-                prio = priority_map(arr, self._frames[-2] if len(self._frames) >= 2 else None)
+                prio = priority_map(fld, self._frames[-2] if len(self._frames) >= 2 else None)
                 # top-down DRIVING prior — the eye looks AHEAD along the road (the horizon band where the
                 # lane lines converge on the apex), not down at the bright markings under the bonnet nor out
                 # at the verge / oncoming car. A soft forward-gaze band lets the van-point win, so gaze tracks
@@ -1657,18 +1669,24 @@ class VideoStream:
         # одна и та же фовея, и её радиус задан в ПИКСЕЛЯХ, поэтому угловой размер сжимается вместе с
         # плотностью источника. Прежние `0.30·min(H,W)` были ТРЕТЬИМ объявлением того же понятия.
         from process.saccade import fovea_radius as _fov_r
-        rad = max(6, int(_fov_r((H, W))))               # round fovea — central high-acuity zone
-        cx, cy = int(gx * W), int(gy * H)
-        yy, xx = np.mgrid[0:H, 0:W]
-        fov = ((xx - cx) ** 2 + (yy - cy) ** 2) <= rad ** 2
-        self._last_fovea = {"cx": round(gx, 3), "cy": round(gy, 3), "r": round(rad / min(H, W), 3)}
+        sh, sw = arr.shape[0], arr.shape[1]             # ИСТОЧНИК: фовея объявлена в ЕГО пикселях
+        rad = max(6, int(_fov_r((sh, sw))))             # round fovea — central high-acuity zone
+        self._last_fovea = {"cx": round(gx, 3), "cy": round(gy, 3), "r": round(rad / min(sh, sw), 3)}
         depth = getattr(self, "_depth_map", None)       # stereo disparity (opt-in); None on the mono path
         # DEPTH as distance — the gaze's nearness RELATIVE to the scene: a focus markedly closer than its
         # surroundings = «что-то близко впереди» (a wall, a car), which jolts NE the same way looming does.
         # Substrate-relative (fovea vs scene median), not an absolute metre — the substrate feels «ближе», not «5 м».
         self._last_nearness = 0.0
         if depth is not None:
-            near = float(depth[fov].mean()) - float(np.median(depth))
+            # ⊙ БЛИЗОСТЬ СУБСТРАТ-ОТНОСИТЕЛЬНА (фовея против медианы сцены) — а такая величина от
+            # плотности не зависит: она и считается на поле, вместе со своей маской.
+            dfl = _field(depth)
+            fh, fw = dfl.shape[0], dfl.shape[1]
+            rf = max(2.0, rad * fh / max(1, sh))
+            _yo, _xo = np.ogrid[0:fh, 0:fw]
+            fov_f = ((_xo - gx * fw) ** 2 + (_yo - gy * fh) ** 2) <= rf * rf
+            depth = dfl
+            near = float(dfl[fov_f].mean()) - float(np.median(dfl))
             self._last_nearness = round(near, 2)
             # SUBSTRATE-RELATIVE «близко впереди»: the fovea is nearer than the scene's OWN depth spread, not a
             # magic disparity number tied to the sim's parallax — so it works on ANY camera (real stereo has a
@@ -1682,7 +1700,13 @@ class VideoStream:
         # (The corridor/severity/drift path-block primitive lived here one day — 2026-07-02/03. The
         # AFFORDANCE FIELD subsumed it (probe 8/8): built on the thick tick in feed_frame, read by
         # the motor as its held «чувство степеней свободы» — see process/affordance_field.py.)
-        return gx, gy, fov, g, H, W
+        if not full:
+            return gx, gy, None, None, sh, sw           # тонкий тик их и отбрасывал
+        # ФОВЕЯ — единственное, что читает источник как он есть: её радиус объявлен в его пикселях.
+        # ⊙ `ogrid` вместо `mgrid`: маске нужен БРОДКАСТ, а не две полнокадровые решётки (4 мс).
+        _yo, _xo = np.ogrid[0:sh, 0:sw]
+        fov = ((_xo - int(gx * sw)) ** 2 + (_yo - int(gy * sh)) ** 2) <= rad * rad
+        return gx, gy, fov, _grey(arr), sh, sw
 
     def _track_object(self, frame, gaze=None):
         """Active FOVEATION (biology) → (object_id, is_new). The gaze lands on the most INTERESTING point
@@ -1696,7 +1720,9 @@ class VideoStream:
         and none of the gaze/fovea/nearness state is touched."""
         arr = np.asarray(frame, dtype=float)
         if gaze is None:
-            gx, gy, fov, g, H, W = self._select_gaze(arr)
+            # ⊙ СЫРОЙ кадр, а не его float64-копия: выборка поля памятлива по ТОЖДЕСТВУ, и с копией
+            # тонкий тик и толстый считали бы одно и то же поле дважды за кадр.
+            gx, gy, fov, g, H, W = self._select_gaze(frame)
         else:
             g = _grey(arr)
             H, W = g.shape
@@ -2056,7 +2082,7 @@ class VideoStream:
             self._last_looming = float(looming)   # radial approach — a driving-relevant perception cue (motor probe)
         if thin:
             try:
-                self._select_gaze(arr)                      # fovea + pursuit + nearness (held depth) → the wheel
+                self._select_gaze(arr, full=False)          # fovea + pursuit + nearness (held depth) → the wheel
             except Exception:
                 pass
             return {"thin": True, "looming": round(float(looming), 2),

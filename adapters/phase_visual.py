@@ -139,6 +139,58 @@ def area_px(v: float) -> int:
     return max(1, int(round(float(v) * s * s)))
 
 
+_FIELD_MEMO: list = []                             # последние выборки: [(кадр, поле), …], до четырёх
+
+
+def field(frame):
+    """ПОЛЕ — кадр, выбранный в ОПОРНУЮ сетку. ОДНА выборка на кадр, на всех угловых потребителей.
+
+    ⊙⊙⊙⊙ ЗАЧЕМ. Закон опорного шага был объявлен (`RETINA_REF_W`), но конвейер его не принял:
+    до него каждый орган сам ходил за ПОЛНЫМ кадром. Мерено (`scripts/vision_scaling_probe.py`)
+    при росте стороны вчетверо: толстый тик 147 → 682 мс, и 81% прироста — в местах с отношением
+    ≥8, то есть читающих плотность ИСТОЧНИКА вместо своей. Показательна пара: `_object_parts`,
+    который читает ФОВЕЮ, вырос в 2.1 раза, а всё, что читает КАДР, — в 12-30.
+    ⇒ Плотность выбирается ОДИН раз, здесь. Дальше угловое живёт в этой сетке, а на полную
+    плотность возвращается только фовеальный кроп — то самое правило, что уже сформулировано в
+    `_prep_raw`: «чем МЕНЬШЕ окно, тем плотнее выборка».
+
+    ⊙ Способ — AREA-MEAN, и он не выбран, а взят у того, кто уже его объявил: `carla_host._to_retina`
+    («the camera's optics; the retina STAYS 256×144»). Живой хост так и отдаёт кадр; в процессе
+    этого не делалось. Билинейное здесь врало бы по контрасту (аргумент снятого `_area_mean`).
+    ⚠ Прежняя форма (`reshape.mean((1,3))`) — редукция по ДВУМ несмежным осям, 10.9 мс при 1024.
+    Та же величина на GPU из uint8 — 0.68 мс, и ТОЧНО ТА ЖЕ: среднее шестнадцати целых ≤ 4080
+    представимо во float32 без потери (мерено max|Δ| = 0 против float64-эталона).
+
+    ⚠ Порог входа тот же, что у `_prep_raw`: понижается только ЦЕЛЫЙ КАДР. Фовеальный кроп, патч
+    буквы, маленькое окно проходят как есть — форма входа лжёт не может, а флаг однажды забыли бы.
+    ⊙ Память по ТОЖДЕСТВУ кадра (не по адресу и не по хешу) и на ЧЕТЫРЕ — потому что спрашивают
+    парами: `_looming` про прошлый и текущий, стерео про левый и правый."""
+    if frame is None:
+        return None
+    for f, out in _FIELD_MEMO:
+        if f is frame:
+            return out
+    a = np.asarray(frame)
+    s = int(round(scale()))
+    out = a
+    if (s > 1 and a.ndim >= 2 and a.shape[1] >= 0.75 * retina_w()
+            and min(a.shape[0], a.shape[1]) > 4 * s):
+        h, w = a.shape[0] // s * s, a.shape[1] // s * s
+        b = np.ascontiguousarray(a[:h, :w])
+        try:
+            t = torch.as_tensor(b, device=_resolve_device())
+            t = t.permute(2, 0, 1)[None].float() if b.ndim == 3 else t[None, None].float()
+            p = F.avg_pool2d(t, s)
+            out = (p[0].permute(1, 2, 0) if b.ndim == 3 else p[0, 0]).cpu().numpy()
+        except Exception:                            # без GPU — та же величина двумя редукциями
+            bb = b if b.dtype.kind == "f" else b.astype(np.float64)
+            shp = (h // s, s, w // s, s) + bb.shape[2:]
+            out = bb.reshape(shp).sum(1).sum(2) / float(s * s)
+    _FIELD_MEMO.append((frame, out))
+    del _FIELD_MEMO[:-4]
+    return out
+
+
 def set_optics(fov_deg: "float | None" = None, eye_h: "float | None" = None,
                baseline: "float | None" = None) -> None:
     """Объявить УГЛОВУЮ геометрию источника — зовётся тем, кто камеру ставил (живой хост при
