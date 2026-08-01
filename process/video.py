@@ -81,9 +81,17 @@ def _egomotion(a, b) -> "tuple[int, int]":
     """Global frame shift of b relative to a (dx, dy) via phase correlation — the viewpoint's own
     motion between frames (optical flow's global component), no cv2. Drives path integration: as I
     move, the world slides opposite, and the grid shifts to keep static objects world-stable."""
-    a = _grey(a)
-    b = _grey(b)
+    # ⊙⊙⊙⊙ ОЦЕНКА ЭГОДВИЖЕНИЯ — НА ОПОРНОЙ СЕТКЕ, и точность при этом НЕ ТЕРЯЕТСЯ: все её
+    # потребители живут либо в единицах окна (оно теперь на этой же сетке), либо в НОРМИРОВАННЫХ
+    # долях (`_spatial.shift(dx/w)`, вергенция вокселя `2·dx/w`). Найти пик с точностью до пикселя
+    # ИСТОЧНИКА значило бы купить разрешение, которое некому получить, — и заплатить за него тремя
+    # преобразованиями Фурье по полному кадру плюс двумя полнокадровыми переводами в серый.
+    from adapters.phase_visual import field as _fielde
+    _w0 = np.shape(a)[1]
+    a = _grey(_fielde(a))
+    b = _grey(_fielde(b))
     h, w = a.shape
+    _back = _w0 / max(w, 1)                          # ответ возвращается в пикселях ИСТОЧНИКА
     # ⊙ ТРИ ПРЕОБРАЗОВАНИЯ ФУРЬЕ ПО ПОЛНОМУ КАДРУ РАДИ ДВУХ ЦЕЛЫХ ЧИСЕЛ. Величина на выходе —
     # положение пика, то есть (dx, dy) в пикселях; numpy считал это 54 мс при 1024×576.
     # ⚠ Точность не приносится в жертву: то же float64, тот же закон, пик СОВПАДАЕТ.
@@ -99,7 +107,7 @@ def _egomotion(a, b) -> "tuple[int, int]":
     pk = (_i // w, _i % w)
     dy = pk[0] - (h if pk[0] > h // 2 else 0)
     dx = pk[1] - (w if pk[1] > w // 2 else 0)
-    return int(dx), int(dy)
+    return int(round(dx * _back)), int(round(dy * _back))
 
 
 _LOOM_BINS: dict = {}                                # radial bin membership per frame shape (frame-independent)
@@ -641,8 +649,11 @@ def _global_scale(prev, cur, foe=None, lo: float = 0.96, hi: float = 1.04, steps
     import torch
     import torch.nn.functional as F
     from adapters.phase_visual import _resolve_device
-    a = _grey(prev) if np.ndim(prev) == 3 else np.asarray(prev, dtype=float)
-    b = _grey(cur) if np.ndim(cur) == 3 else np.asarray(cur, dtype=float)
+    # ⊙ Зум БЕЗРАЗМЕРЕН, поэтому опорная сетка не требует и обратного хода: перебор семнадцати
+    # масштабов идёт по кадру в шестнадцать раз меньшему, и отвечает тем же числом.
+    from adapters.phase_visual import field as _fields
+    a = _grey(_fields(prev)) if np.ndim(prev) == 3 else np.asarray(_fields(prev), dtype=float)
+    b = _grey(_fields(cur)) if np.ndim(cur) == 3 else np.asarray(_fields(cur), dtype=float)
     if a.shape != b.shape or min(a.shape) < 20:
         return 1.0
     h, w = a.shape
