@@ -243,7 +243,11 @@ class SensorsMixin:
         dominant cost; sharing these features cuts it to 1×. Ventral (opt-in): envelope from DINOv2, phases
         still from the magno Gabor. Identical results, no behaviour change — pure de-duplication."""
         import numpy as _np
-        arr = _np.asarray(image)
+        # ⊙⊙ ВЫХОД ЗДЕСЬ ФИКСИРОВАН ПО РАЗМЕРУ (огибающая ⊕ фазы слота), значит плотность источника
+        # в него не входит: кадр читается ПОЛЕМ. ⚠ Кропы `field` пропускает как есть — фовеальный
+        # патч и буква сохраняют свой шаг пикселя, и именно этим форма входа и решает.
+        from adapters.phase_visual import field as _fld
+        arr = _np.asarray(_fld(image))
         gc = _np.asarray(self._cortical_visual_adapter.encode_complex(arr))
         mag = _np.abs(gc)
         phases = (_np.angle(gc) % (2 * _np.pi)) if _np.any(mag > 1e-9) else _np.zeros(gc.size)
@@ -267,7 +271,9 @@ class SensorsMixin:
         §2quinquies: global 1.30σ → retinotopic 3.79σ on 16 city places; on a two-lap route the same
         view met again reads 5.14 pooled sd above a different one)."""
         import numpy as _np
-        arr = _np.asarray(image)
+        # ⊙ Место есть ГЕОМЕТРИЯ сцены на сетке 6×6 — величина, которая от плотности не выигрывает.
+        from adapters.phase_visual import field as _fld
+        arr = _np.asarray(_fld(image))
         _, loc = self._cortical_visual_adapter.encode_both(arr, grid=6)
         chroma = _np.asarray(self._cortical_chromatic_adapter.encode_complex(arr))
 

@@ -1056,15 +1056,24 @@ def _mask_chroma(frame, mask):
     opponent is what tells them apart. Coarse on purpose (parvo colour IS coarse — a colour, not a
     texture map). Greyscale frame / empty mask → zeros: a silent channel, no colour pull, like a flat
     retinal field. Reuses the parvo opponency (`_opponent`), the same «what is it» axis as recall."""
-    arr = np.asarray(frame, dtype=float)
+    raw = np.asarray(frame)
     m = np.asarray(mask, dtype=bool)
-    if arr.ndim != 3 or arr.shape[2] < 3 or not m.any():
+    if raw.ndim != 3 or raw.shape[2] < 3 or not m.any():
         return np.zeros(2)
-    if arr.max() > 1.0:
-        arr = arr / 255.0
+    # ⊙ Цвет предмета берётся с ЕГО СОБСТВЕННЫХ пикселей, значит и считать оппонентность надо на
+    # них: она ПОЭЛЕМЕНТНА, поэтому среднее по маске от кропа совпадает БИТ В БИТ со средним по
+    # маске от кадра. Полнокадровый проход ради силуэта в несколько процентов кадра — чистая трата.
+    # ⚠ И КРОП ИДЁТ ПЕРВЫМ, до промоушена во float: иначе экономия съедается тем, что весь кадр
+    # всё равно переписан в 8 байт на отсчёт ради нескольких процентов своих пикселей.
+    _ys, _xs = np.where(m)
+    _y0, _y1, _x0, _x1 = _ys.min(), _ys.max() + 1, _xs.min(), _xs.max() + 1
+    arr = np.asarray(raw[_y0:_y1, _x0:_x1, :3], dtype=float)
+    if float(raw[..., :3].max()) > 1.0:              # диапазон объявляет ВЕСЬ кадр (одна редукция),
+        arr = arr / 255.0                            # а оппонентность считается локально
     from adapters.phase_chromatic import _opponent
-    a, yb = _opponent(arr[..., :3])
-    return np.array([float(a[m].mean()), float(yb[m].mean())])
+    a, yb = _opponent(arr)
+    mc = m[_y0:_y1, _x0:_x1]
+    return np.array([float(a[mc].mean()), float(yb[mc].mean())])
 
 
 _STRUCT_N = 16   # oscillators of the part-graph FHRR signature (small — colour+role, not a texture map)
@@ -1864,8 +1873,15 @@ class VideoStream:
                 self._last_texture = _object_texture(arr, best, self._retina)   # V1→V2 surface texture (мех vs клубок)
                 if self._last_texture is not None:
                     self._texture_hist.append(self._last_texture)   # feed the decorrelation baseline
-        ys, xs = np.where(fov)
-        y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
+        # ⊙ Рамка фовеи ИЗВЕСТНА арифметически: она круг радиуса `rad` вокруг (cx, cy), и сканировать
+        # ради неё весь кадр (`np.where` по 590 тыс. булевых) незачем — результат тот же до пикселя.
+        _rr = int(max(1, round(_fov_r((H, W)))))
+        _cx2, _cy2 = int(round(gx * W)), int(round(gy * H))
+        y0, y1 = max(0, _cy2 - _rr), min(H, _cy2 + _rr + 1)
+        x0, x1 = max(0, _cx2 - _rr), min(W, _cx2 + _rr + 1)
+        if y1 <= y0 or x1 <= x0:
+            ys, xs = np.where(fov)
+            y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
         # ⊙ Серый ПОЭЛЕМЕНТЕН, поэтому `grey(кроп)` и `grey(кадр)[кроп]` совпадают БИТ В БИТ —
         # и полнокадровый проход ради патча 79×102 не нужен вовсе.
         _gc = _grey(np.asarray(arr)[y0:y1, x0:x1])
