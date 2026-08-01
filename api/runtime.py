@@ -582,14 +582,14 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         from adapters.phase_cochlear import CochlearPhaseAdapter
         from adapters.phase_belief import BELIEF_DIM
         from adapters.phase_text import PhaseTextAdapter, TEXT_PHASE_DIM
-        from adapters.phase_visual import RetinalPhaseAdapter, VISUAL_DIM
+        from adapters.phase_visual import default_adapter, VISUAL_DIM
         from adapters.phase_chromatic import ChromaticPhaseAdapter, CHROMATIC_DIM
         from adapters.phase_motor import MotorPhaseAdapter, MOTOR_DIM
         self._cortical_text_adapter = PhoneticTextAdapter(n_channels=PHONEMIC_DIM)   # FORM «как звучит»
         self._cortical_semantic_adapter = PhaseTextAdapter(                          # MEANING «что значит»
             n_phases=TEXT_PHASE_DIM, projection_seed=42)
         self._cortical_audio_adapter = CochlearPhaseAdapter(n_channels=PHONEMIC_DIM)
-        self._cortical_visual_adapter = RetinalPhaseAdapter()                        # VISION magno (Gabor edges)
+        self._cortical_visual_adapter = default_adapter()                            # VISION magno (Gabor edges) — ОДИН глаз на процесс
         self._cortical_chromatic_adapter = ChromaticPhaseAdapter()                   # VISION parvo (colour)
         self._cortical_motor_adapter = MotorPhaseAdapter()                           # MOTOR — the substrate's own acts
         # Slot allocation — multi-modal input (each modality on its own slot; form + meaning ride

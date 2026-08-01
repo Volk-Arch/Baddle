@@ -232,8 +232,8 @@ def _ph_adapter():
     достижим с хоста CARLA, а тот живёт на venv без torch."""
     global _PH_ADAPTER
     if _PH_ADAPTER is None:
-        from adapters.phase_visual import RetinalPhaseAdapter
-        _PH_ADAPTER = RetinalPhaseAdapter()
+        from adapters.phase_visual import default_adapter
+        _PH_ADAPTER = default_adapter()
     return _PH_ADAPTER
 
 
@@ -1298,9 +1298,9 @@ class VideoStream:
         # from the body_rotate / face.mp4 probes (DINOv2-free; replaces the disproven innate _face_score).
         self.activity_window = int(activity_window)
         self._frames: list = []                  # recent frames, warped into the latest frame's coords
-        from adapters.phase_visual import RetinalPhaseAdapter
+        from adapters.phase_visual import default_adapter
         from adapters.phase_chromatic import ChromaticPhaseAdapter
-        self._retina = RetinalPhaseAdapter()
+        self._retina = default_adapter()
         self._chroma = ChromaticPhaseAdapter(grid=6)   # foveal colour for RECALL — finer than parvo-recognition
         #                                                grid 2 (which upsamples to ~monochrome) yet coarser than form 16
         self._tracker = ObjectTracker()

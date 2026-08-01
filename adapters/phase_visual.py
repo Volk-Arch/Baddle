@@ -280,6 +280,26 @@ class RetinalPhaseAdapter:
 
     # ------------------------------------------------------------------ helpers
     def _prep(self, image: Optional[np.ndarray]) -> "np.ndarray | None":
+        """КАСКАД: один кадр — одна подготовка. Тонкая обёртка над `_prep_raw` (вся физика там).
+
+        ⊙⊙ Зачем. Полный кадр входил во фронт-энд ТРИЖДЫ за толстый тик — `learned_semantic` дважды
+        (снято отдельно) и `runtime_sensors` — и все три несли ИДЕНТИЧНУЮ яркость (max|Δ| 0.000e+00
+        попарно) через экземпляры адаптера с полностью совпадающей настройкой. Потребители не
+        читают общий выход, а заходят с сырого кадра каждый свой раз.
+        ⊙ Ключ — ТОЖДЕСТВО объекта. Не адрес буфера (переиспользуется после сборки мусора) и не хеш
+        содержимого (эвристика, которая однажды молча отдаст чужое). Ссылка на кадр держится здесь,
+        поэтому подменить его под тем же тождеством нельзя.
+        ⚠ И это БЕЗОПАСНО ПРИ ДВУХ ПОТОКАХ (`FreeRun` крутит тонкий сэмплер и парво-воркер): ключ
+        по тождеству не может совпасть у разных кадров, а запись — одно присваивание кортежа. Гонка
+        стоит промаха по кешу, а не неверного ответа."""
+        m = self.__dict__.get("_memo_prep")
+        if m is not None and m[0] is image:
+            return m[1]
+        out = self._prep_raw(image)
+        self._memo_prep = (image, out)
+        return out
+
+    def _prep_raw(self, image: Optional[np.ndarray]) -> "np.ndarray | None":
         """Luminance + z-norm (like the cochlear path). None for flat / empty (a silent channel)."""
         if image is None:
             return None
@@ -365,7 +385,7 @@ class RetinalPhaseAdapter:
         # лекарство, что у фактуры и у букв (`vision-channel` §2septies), и та же болезнь.
         n_or = self.n_orientations
         E = None
-        for r in self._bank_octaves(img):
+        for r in self._bank_octaves_memo(img):
             if r is None:
                 continue
             e = torch.sqrt(r[:n_or] ** 2 + r[n_or:] ** 2).sum(0)
@@ -375,6 +395,18 @@ class RetinalPhaseAdapter:
                                   align_corners=False)[0, 0]
             E = e if E is None else E + e
         return None if E is None else E.cpu().numpy()
+
+    def _bank_octaves_memo(self, img: np.ndarray) -> list:
+        """Тот же каскад этажом ниже: за одной подготовкой — одна свёртка. `_prep` отдаёт ТОТ ЖЕ
+        объект на тот же кадр, поэтому мемо здесь срабатывает следом за ним.
+        ⚠ Выход отдаётся ПО ССЫЛКЕ и потребители его не меняют (читают `.cpu()`, `reshape`, срезы) —
+        так было и раньше, когда список строился заново на каждый вызов."""
+        m = self.__dict__.get("_memo_bank")
+        if m is not None and m[0] is img:
+            return m[1]
+        out = self._bank_octaves(img)
+        self._memo_bank = (img, out)
+        return out
 
     def _bank_octaves(self, img: np.ndarray) -> list:
         """Per-octave responses AT THEIR OWN SAMPLING — the cheap path for anything that pools
@@ -389,7 +421,7 @@ class RetinalPhaseAdapter:
         orientation. symmetric pad == ndimage 'reflect', so the fine octave is bit-identical."""
         n_or, h, w = self.n_orientations, img.shape[0], img.shape[1]
         out = torch.zeros((2 * self.n_channels, h, w), dtype=torch.float64, device=self.device)
-        for oi, r in enumerate(self._bank_octaves(img)):
+        for oi, r in enumerate(self._bank_octaves_memo(img)):
             if r is None:
                 continue
             if r.shape[-2:] != (h, w):
@@ -408,7 +440,7 @@ class RetinalPhaseAdapter:
         img = self._prep(image)
         if img is None:
             return np.zeros(self.n_channels, dtype=np.complex128)
-        return np.concatenate([self._oct_mean(r) for r in self._bank_octaves(img)])
+        return np.concatenate([self._oct_mean(r) for r in self._bank_octaves_memo(img)])
 
     def encode(self, image: Optional[np.ndarray]) -> np.ndarray:
         """(n_channels,) phases ∈ [0, 2π) — the cortical-input form (CochlearPhaseAdapter parity).
@@ -433,7 +465,7 @@ class RetinalPhaseAdapter:
         # (removes ~4k tiny torch means/frame). Patch bounds match ceil-vs-floor at the edge, so it's ≈ the
         # old linspace tiling; probe-checked to keep recognition identical. Pooled PER OCTAVE now, each at
         # its own sampling, then stacked freq-major — the vector's shape and order are unchanged.
-        comp = np.concatenate([self._oct_grid(r, grid) for r in self._bank_octaves(img)])
+        comp = np.concatenate([self._oct_grid(r, grid) for r in self._bank_octaves_memo(img)])
         return comp.reshape(-1)                             # [C, grid, grid] → c·grid² + i·grid + j order
 
     def encode_both(self, image: Optional[np.ndarray], grid: int = 6) -> tuple:
@@ -446,7 +478,7 @@ class RetinalPhaseAdapter:
         if img is None:
             z = np.zeros(self.n_channels, dtype=np.complex128)
             return z, np.zeros(self.n_channels * grid * grid, dtype=np.complex128)
-        oct_r = self._bank_octaves(img)                      # the expensive part, once
+        oct_r = self._bank_octaves_memo(img)                      # the expensive part, once
         glob = np.concatenate([self._oct_mean(r) for r in oct_r])
         loc = np.concatenate([self._oct_grid(r, grid) for r in oct_r]).reshape(-1)
         return glob, loc
@@ -490,3 +522,28 @@ class RetinalPhaseAdapter:
         lo, hi = np.percentile(out, 2), np.percentile(out, 98)
         out = np.clip((out - lo) / (hi - lo + 1e-9), 0, 1)
         return (255 * out).astype(np.uint8)
+
+
+_DEFAULT: "RetinalPhaseAdapter | None" = None
+
+
+def default_adapter() -> "RetinalPhaseAdapter":
+    """ГЛАЗ ОДИН НА ПРОЦЕСС. Он у нас заводился ЧЕТЫРЕЖДЫ — `runtime` (кортикальный зрительный),
+    `learned_semantic`, и дважды в `video` (глубина и объектные грани), — и все четыре без
+    аргументов, то есть с ТОЖДЕСТВЕННОЙ настройкой (8 ориентаций, freqs 0.05/0.10/0.25, ядро 21×21,
+    та же карта; сверено на живом тике).
+
+    ⊙⊙ Это ровно «фрагментированный store» из наших же принципов: дубликат зовётся дубликатом,
+    пока не назван — а названный, он становится ОДНИМ хранилищем, и потребители делаются видами
+    поверх него. Пока экземпляры были разные, кадр не мог быть узнан как тот же самый, и фронт-энд
+    честно считался заново на каждого.
+    ⚠ Делить безопасно, и это проверено, а не предположено: адаптер НЕИЗМЕНЯЕМ после конструирования —
+    все присваивания `self.*` лежат в `__init__`, дальше только чтение. Единственное состояние,
+    которое появилось, — мемо по ТОЖДЕСТВУ кадра, и оно не может отдать чужой ответ даже из двух
+    потоков (`FreeRun` крутит тонкий сэмплер и парво-воркер): промах по кешу, но не подмена.
+    ⊗ У кого настройка СВОЯ (проба со снятой октавой, другой размер ядра) — конструирует сам;
+    singleton только для умолчания."""
+    global _DEFAULT
+    if _DEFAULT is None:
+        _DEFAULT = RetinalPhaseAdapter()
+    return _DEFAULT
