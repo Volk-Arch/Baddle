@@ -54,7 +54,7 @@ def main():
 
     rt = Runtime(auto_load=False)
     accepts = set(inspect.signature(rt.feed_video_frame).parameters)
-    world = MetaDriveWorld(w=256, h=144, lights=None, seed=SEED)   # None → таймерный светофор
+    world = MetaDriveWorld(lights=None, seed=SEED)   # None → таймерный светофор
     rows = []
     steer = throttle = 0.0
     for i in range(FRAMES):

@@ -58,7 +58,7 @@ def main():
 
     rt = Runtime(auto_load=False)
     accepts = set(inspect.signature(rt.feed_video_frame).parameters)
-    world = MetaDriveWorld(w=256, h=144, lights=[], city=CITY, seed=SEED)
+    world = MetaDriveWorld(lights=[], city=CITY, seed=SEED)
     rows, rpes = [], []
     steer = throttle = 0.0
     seen_ids = set()

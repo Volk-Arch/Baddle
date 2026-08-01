@@ -149,7 +149,8 @@ def run_size(W: int, H: int) -> dict:
     from process.metadrive_world import MetaDriveWorld
 
     rt = Runtime(auto_load=False)
-    world = MetaDriveWorld(w=W, h=H, lights=[], city=True, seed=2)
+    world = MetaDriveWorld(w=W, h=H, lights=[], city=True, seed=2)   # ⚠ ЭТА проба сравнивает
+    #   ДВЕ плотности, поэтому называет их сама — общее объявление отняло бы у неё предмет
     steer = throttle = 0.0
     prof = {"thin": cProfile.Profile(), "thick": cProfile.Profile()}
     wall = {"thin": [], "thick": []}

@@ -75,7 +75,7 @@ def main():
     rt._emit_prediction_error = _pe
 
     accepts = set(inspect.signature(rt.feed_video_frame).parameters)
-    world = MetaDriveWorld(w=256, h=144, lights=None, city=CITY, seed=SEED)
+    world = MetaDriveWorld(lights=None, city=CITY, seed=SEED)
     steer = throttle = 0.0
     field_states = Counter()
     for i in range(FRAMES):

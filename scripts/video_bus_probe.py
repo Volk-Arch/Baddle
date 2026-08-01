@@ -116,7 +116,7 @@ def main() -> int:
     print(f"окно {W}×{H} · прогрев {TICKS} тиков\n")
 
     rt = Runtime(auto_load=False)
-    world = MetaDriveWorld(w=W, h=H, lights=[], city=True, seed=2)
+    world = MetaDriveWorld(w=W, h=H, lights=[], city=True, seed=2)   # ⚠ то же: VB_W/VB_H
     steer = throttle = 0.0
     t_thin: list[float] = []
     t_thick: list[float] = []

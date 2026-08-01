@@ -79,7 +79,7 @@ def main():
         return out
     VisionConcepts.recognize = _rec
     accepts = set(inspect.signature(rt.feed_video_frame).parameters)
-    world = MetaDriveWorld(w=256, h=144, lights=[], city=CITY, seed=SEED)
+    world = MetaDriveWorld(lights=[], city=CITY, seed=SEED)
     steer = throttle = 0.0
     seq_stretch, seq_place = [], []
     curve, curve_lap = [], -1

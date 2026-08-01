@@ -40,7 +40,7 @@ def run(seed_global: bool):
         pin()                                 # numpy + torch/cuDNN — см. utils/determinism.py
     rt = Runtime(auto_load=False)
     accepts = set(inspect.signature(rt.feed_video_frame).parameters)
-    world = MetaDriveWorld(w=256, h=144, lights=None, seed=SEED)
+    world = MetaDriveWorld(lights=None, seed=SEED)
     out, steer, throttle = [], 0.0, 0.0
     for i in range(FRAMES):
         world.step(0.06, steer=steer, throttle=throttle, driven=True)

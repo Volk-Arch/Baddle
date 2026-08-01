@@ -43,7 +43,7 @@ def run_one(seed: int):
     rt = Runtime(auto_load=False)
     global _ACCEPTS
     _ACCEPTS = set(inspect.signature(rt.feed_video_frame).parameters)
-    world = MetaDriveWorld(w=256, h=144, lights=[], seed=seed)
+    world = MetaDriveWorld(lights=[], seed=seed)
     rows = []
     steer = throttle = 0.0
     for i in range(FRAMES):

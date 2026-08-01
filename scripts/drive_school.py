@@ -80,7 +80,7 @@ def run_stage(rt, name: str, cfg: dict, laps: int) -> list:
     from process.drive_runner import DriveRun
     from process.metadrive_world import MetaDriveWorld
 
-    world = MetaDriveWorld(w=256, h=144, lights=cfg["lights"], city=cfg["city"], seed=cfg["seed"])
+    world = MetaDriveWorld(lights=cfg["lights"], city=cfg["city"], seed=cfg["seed"])
     run = DriveRun(rt, world, frame_dt=0.18, thin_dt=0.06)
     rt._drive_run = run
     # ЧЕМ именно авария была. `lap_crashes` складывает съезд с полотна, встречку и — в городе —

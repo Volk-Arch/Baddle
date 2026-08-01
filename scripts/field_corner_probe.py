@@ -40,7 +40,7 @@ def run(city: bool):
 
     rt = Runtime(auto_load=False)
     accepts = set(inspect.signature(rt.feed_video_frame).parameters)
-    world = MetaDriveWorld(w=256, h=144, lights=[], city=city, seed=SEED)
+    world = MetaDriveWorld(lights=[], city=city, seed=SEED)
     rows, steer, throttle = [], 0.0, 0.0
     for i in range(FRAMES):
         world.step(0.06, steer=steer, throttle=throttle, driven=True)

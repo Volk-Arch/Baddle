@@ -37,7 +37,7 @@ def main():
 
     rt = Runtime(auto_load=False)
     accepts = set(inspect.signature(rt.feed_video_frame).parameters)
-    world = MetaDriveWorld(w=256, h=144, lights=None, seed=SEED)
+    world = MetaDriveWorld(lights=None, seed=SEED)
     f_paint, f_blind = AffordanceField(), AffordanceField()   # с краской · без краски
     rows = []
     steer = throttle = 0.0

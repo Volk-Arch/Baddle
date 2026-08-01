@@ -122,7 +122,8 @@ def main() -> int:
     import process.video as vid
 
     rt = Runtime(auto_load=False)
-    world = MetaDriveWorld(w=W, h=H, lights=[], city=True, seed=2)
+    world = MetaDriveWorld(w=W, h=H, lights=[], city=True, seed=2)   # ⚠ перепись мерит
+    #   КОНКРЕТНУЮ плотность (RC_W/RC_H) — она и есть её предмет
 
     # ── обёртки: фронт-энд ⊕ производные слои ────────────────────────────────
     for nm, lb in (("_grey", "серый"), ("_egomotion", "эгодвижение"),

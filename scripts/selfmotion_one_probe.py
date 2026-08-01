@@ -86,7 +86,7 @@ def main() -> int:
     wrap(vid, "_ground_flow", None, lambda o: _TICK.update(gflow=float(o)))
 
     rt = Runtime(auto_load=False)
-    world = MetaDriveWorld(w=W, h=H, lights=[], city=True, seed=2)
+    world = MetaDriveWorld(lights=[], city=True, seed=2)
     steer = throttle = 0.0
     rows = []
     for i in range(FRAMES):
