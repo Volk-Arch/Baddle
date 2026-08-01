@@ -954,7 +954,31 @@ def _segment_objects(frames, depth=None, gaze=None, out_hw=None):
     return sorted([lbl == i for i in range(1, n + 1) if sizes[i] >= min_px], key=lambda m: -int(m.sum()))
 
 
+_PARTS_MEMO: list = []                # [(кадр, маска, результат), …] — двоих хватает
+
+
 def _object_parts(frame, mask, min_px: "int | None" = None, kmax: int = 4, sil_bar: float = 0.5):
+    """РАЗБОР НА ЧАСТИ ДЕРЖИТСЯ, А НЕ СЧИТАЕТСЯ ДВАЖДЫ (физика — в `_object_parts_raw` ниже).
+
+    ⊗⊗ Потребителя два — грань «структура» (`_object_structure`) и дерево контейнеров для UI
+    (`hierarchy`), — и каждый звал разбор ЗАНОВО на полном кадре, за один и тот же толстый тик.
+    Это не только двойная цена: у чистой функции, вызванной дважды с РАЗОШЕДШИМИСЯ входами (кадр
+    или маска успели обновиться между вызовами), два потребителя получили бы РАЗНЫЕ части одного
+    предмета — и свели бы их в один адрес, не заметив.
+    ⊙ Ключ — ТОЖДЕСТВО кадра И маски (не хеш содержимого, не адрес буфера): подменить их под тем
+    же тождеством нельзя, ссылки держатся здесь же.
+    ⚠ Найдено СТРЕСС-ПРОГОНОМ 1024→2048, а не парой 256→1024: там `hierarchy` вылез ×8.8, то есть
+    СВЕРХЛИНЕЙНО — быстрее самих пикселей. Пара, на которой всё зелено, не доказывает инвариант."""
+    for _f, _m, _out in _PARTS_MEMO:
+        if _f is frame and _m is mask:
+            return _out
+    _res = _object_parts_raw(frame, mask, min_px=min_px, kmax=kmax, sil_bar=sil_bar)
+    _PARTS_MEMO.append((frame, mask, _res))
+    del _PARTS_MEMO[:-2]
+    return _res
+
+
+def _object_parts_raw(frame, mask, min_px: "int | None" = None, kmax: int = 4, sil_bar: float = 0.5):
     """Split an object into PARTS — the DATA-DRIVEN number of appearance-coherent regions (cab+bed
     = 2, a uniform sign = 1), NOT a fixed k. Colour is the part cue (skin, shirt, cab, bed are each
     ~uniform); position is a WEAK tiebreaker (down-weighted) so a split follows appearance, not the
