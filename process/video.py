@@ -587,13 +587,18 @@ def _ground_flow(prev, cur) -> float:
     body moves forward, and the vertical shift (px/frame) rises with pace. Bottom-centre strip so a
     turn's horizontal flow doesn't dominate. THIS is what carries speed (corr 0.75 smoothed) where the
     global zoom is parallax-blind (r~0.12; scripts/forward_speed_probe.py). Returns the downward shift px."""
-    if prev is None or getattr(prev, "shape", None) != getattr(cur, "shape", None):
+    prev, cur = _lk(prev) if prev is not None else None, _lk(cur)
+    if prev is None or prev.shape != cur.shape:
         return 0.0
     # ⊙ ПОЛОСА БЕРЁТСЯ ПЕРВОЙ, серый — потом: он поэлементен, поэтому результат тот же БИТ В БИТ,
     # а считался он по ДВУМ ПОЛНЫМ КАДРАМ ради полосы в 7% кадра (18% высоты × 40% ширины).
-    h, w = np.shape(prev)[0], np.shape(prev)[1]
+    h, w = prev.shape[0], prev.shape[1]
     _y, _x0, _x1 = int(h * 0.82), int(w * 0.30), int(w * 0.70)
-    _pa, _pb = np.asarray(prev)[_y:, _x0:_x1], np.asarray(cur)[_y:, _x0:_x1]
+    # ⊙ ДВЕРЬ, и объявленная: полоса под бампером живёт в пикселях ИСТОЧНИКА — сдвиг, который она
+    # возвращает, измеряется в них же и кормит выученные шкалы темпа (`_gflow_peak`). Перевести её
+    # на поле = поделить величину на четыре и потянуть за собой эти шкалы; это правка ТЕМПА, а не
+    # плотности, и делать её надо со своим гейтом.
+    _pa, _pb = prev.src[_y:, _x0:_x1], cur.src[_y:, _x0:_x1]
     a = _grey(_pa) if _pa.ndim == 3 else np.asarray(_pa, dtype=float)
     b = _grey(_pb) if _pb.ndim == 3 else np.asarray(_pb, dtype=float)
     best, bs = -2.0, 0
@@ -2098,7 +2103,9 @@ class VideoStream:
         — greet-first if they'd been missed). Held through stillness (rarely gone the instant they
         stop moving). Only called on a bare monocular frame — a driven POV declares a depth_law and
         is filtered at the call site."""
-        a = np.asarray(cur, dtype=float); p = np.asarray(prev, dtype=float)
+        # ⊙ Выход отсюда — ДОЛЯ движущегося в кадре, то есть величина, которой плотность не нужна:
+        # читается ПОЛЕ. (Прежде брался источник, и это был последний орган тика, ходивший мимо двери.)
+        a = np.asarray(_lk(cur).field, dtype=float); p = np.asarray(_lk(prev).field, dtype=float)
         if a.shape != p.shape or a.size == 0:
             return
         if a.ndim == 3:                                      # RGB camera → luminance
@@ -2146,13 +2153,18 @@ class VideoStream:
         — the parvo tick computes and then PUBLISHES held state (field, tracker, concepts, windows) by
         plain assignment. thin=False, parvo=False = the synchronous lockstep tick, byte-for-byte the
         probe harness's behaviour."""
-        arr = np.asarray(frame)
+        # ⊙⊙⊙⊙ ВХОД ТРАКТА СТРОИТ ВЗГЛЯД ОДИН РАЗ, И ДАЛЬШЕ ХОДИТ ОН. Пока по тику циркулировал
+        # сырой массив, список читателей источника был «те, кого ВИДНО», а не «те, кто есть»:
+        # орган, которому массив передали напрямую, дверь не открывал и в список не попадал.
+        # Теперь массива в обороте нет — есть взгляд, и всякий, кому нужна полная плотность,
+        # объявляет себя дверью (`source_readers_probe` читает СПИСОК, а не выводит его).
+        lk = _lk(frame)
         # ⊙ КАСКАД: тракт вождения тоже объявляет ширину источника из самого кадра (`phase_visual`).
         # Он же кормит `_disparity`, чей поиск задан в пикселях — на плотной сетчатке неизменный
         # `max_disp` обрезал бы ближний диапазон, ради которого стерео и существует.
-        if arr.ndim >= 2:
+        if lk.ndim >= 2:
             from adapters.phase_visual import set_retina
-            set_retina(arr.shape[1])
+            set_retina(lk.shape[1])
         # REAL inter-frame time (the browser stamps each sent frame) — per-interval diffs (forward zoom,
         # looming, click-hold) are otherwise CADENCE-dependent: the design assumed ~5.5Hz, but under load
         # the effective rate sank to ~1.5Hz and every rate-feature silently changed units (audit
@@ -2183,9 +2195,9 @@ class VideoStream:
         if not parvo:
             prev_any = getattr(self, "_prev_any_frame", None)
             looming = 0.0
-            if prev_any is not None and getattr(prev_any, "shape", None) == arr.shape:
+            if prev_any is not None and prev_any.shape == lk.shape:
                 try:
-                    looming = _looming(prev_any, arr) / rel     # expansion accrues with the interval → per-tick RATE,
+                    looming = _looming(prev_any, lk) / rel     # expansion accrues with the interval → per-tick RATE,
                     if looming >= self.looming_threshold:       # so the startle threshold means the same speed of
                         # An innate reflex, honestly — NOT a prediction error, and it never claimed to be
                         # (a thing flying at you startles you before you can name it, let alone expect it).
@@ -2199,14 +2211,14 @@ class VideoStream:
                     pass
                 if depth_law is None:                           # bare mono frame = a real webcam, not a
                     try:                                        # car POV (drive declares its sensor contract);
-                        self._sense_camera_presence(prev_any, arr)  # → «someone is here» (3rd presence channel)
+                        self._sense_camera_presence(prev_any, lk)  # → «someone is here» (3rd presence channel)
                     except Exception:
                         pass
-            self._prev_any_frame = arr
+            self._prev_any_frame = lk
             self._last_looming = float(looming)   # radial approach — a driving-relevant perception cue (motor probe)
         if thin:
             try:
-                self._select_gaze(arr, full=False)          # fovea + pursuit + nearness (held depth) → the wheel
+                self._select_gaze(lk, full=False)          # fovea + pursuit + nearness (held depth) → the wheel
             except Exception:
                 pass
             return {"thin": True, "looming": round(float(looming), 2),
@@ -2235,7 +2247,7 @@ class VideoStream:
                 # смотришь, и лишь потом переводишь взгляд. Глубина считается ДО `_select_gaze`, так
                 # что свежей фиксации здесь нет и быть не может; вергенция и должна опираться на ту,
                 # что уже держится (`saccade.hold_gaze`). Нет её — объединение садится в центр кадра.
-                self._depth_map = _earned_disparity(arr, np.asarray(frame_right),
+                self._depth_map = _earned_disparity(lk.src, np.asarray(frame_right),
                                                     gaze=getattr(self, "_gaze", None))
             elif not parvo:
                 self._depth_map = None
@@ -2248,12 +2260,12 @@ class VideoStream:
         # proprioceptive SPEED: moving forward expands the scene from the focus of expansion.
         prev = getattr(self, "_prev_frame", None)
         dx = dy = 0; scale = 1.0
-        if prev is not None and getattr(prev, "shape", None) == arr.shape:
+        if prev is not None and prev.shape == lk.shape:
             try:
                 # search window widened by rel_thick — over a longer interval the true zoom accrues as a
                 # POWER of the per-tick rate, so the fixed ±4% grid would saturate and under-read speed.
-                dx, dy = _egomotion(prev, arr)
-                scale = _global_scale(prev, arr, lo=0.96 ** rel_thick, hi=1.04 ** rel_thick)
+                dx, dy = _egomotion(prev, lk)
+                scale = _global_scale(prev, lk, lo=0.96 ** rel_thick, hi=1.04 ** rel_thick)
             except Exception:
                 pass
         # forward SPEED = own pace, for the motor forward model. The zoom (scale, kept above for the
@@ -2261,7 +2273,7 @@ class VideoStream:
         # instead: the road under the bumper streams down ∝ v (corr 0.75; forward_speed_probe).
         # Smoothed (texture noise) + normalised to the body's own running-peak flow, onto the same
         # [1.0..1.04] pace-scale downstream already reads.
-        gf = _ground_flow(prev, arr)
+        gf = _ground_flow(prev, lk)
         self._gflow_sm = 0.6 * float(getattr(self, "_gflow_sm", 0.0)) + 0.4 * gf
         self._gflow_peak = max(0.98 * float(getattr(self, "_gflow_peak", 1.0)), self._gflow_sm, 1.0)
         self._last_speed = 1.0 + float(np.clip(self._gflow_sm / self._gflow_peak, 0.0, 1.0)) * 0.04
@@ -2276,17 +2288,17 @@ class VideoStream:
         # my own image drift — the turn the world shows back; ONE tuple assignment (seq, value):
         # the motor's body-lag sense (thin thread) consumes each publication exactly once
         self._ego_pub = (int(getattr(self, "_ego_pub", (0, 0.0))[0]) + 1, float(dx))
-        self._push_frame(arr, dx, dy, scale)               # accrue the compensated window (RAW inter-frame
+        self._push_frame(lk, dx, dy, scale)               # accrue the compensated window (RAW inter-frame
         #                                                    transform — the warp aligns actual frames)
         # path integration — egomotion between thick frames shifts the grid, so a static object keeps its
         # WORLD position as I move (the world slides opposite my motion). Phase-correlation flow.
-        if prev is not None and getattr(prev, "shape", None) == arr.shape:
+        if prev is not None and prev.shape == lk.shape:
             try:
-                h, w = arr.shape[:2]
+                h, w = lk.shape[:2]
                 self.rt._spatial.shift(np.array([dx / w, dy / h]))
             except Exception:
                 pass
-        self._prev_frame = arr
+        self._prev_frame = lk
         # AFFORDANCE FIELD — the drivable world as a medium (Igor 2026-07-03; probe 8/8). Built on
         # the THICK tick: the race already carries time (movers sit where they WILL be at my arrival,
         # widening with uncertainty), so the held field stays honest between ticks; the motor reads
@@ -2305,7 +2317,7 @@ class VideoStream:
                 # поэтому на поле они самосогласованы сами. Наружу торчат ровно два входа в
                 # ПИКСЕЛЯХ — сдвиг эгодвижения и семантика; их и надо перевести вместе с
                 # глубиной, иначе получится молчаливое расхождение единиц (оно не падает).
-                _fs = np.shape(_fieldz(arr).field)[:2]  # опорная сетка ЭТОГО кадра
+                _fs = np.shape(lk.field)[:2]            # опорная сетка ЭТОГО кадра
                 depth_f = _block_max(depth_now, _fs)    # ⚠ близость — МАКСИМУМОМ, не средним
                 _k = depth_f.shape[1] / max(np.shape(depth_now)[1], 1)
                 dxf, dyf = float(dx) * _k, float(dy) * _k
@@ -2463,7 +2475,7 @@ class VideoStream:
             # parvo consumes the thin-owned gaze as a snapshot (never moves the fovea from the worker);
             # the synchronous lockstep tick keeps selecting its own gaze, exactly as before.
             gaze = getattr(self, "_gaze", None) if parvo else None
-            object_id, object_new = self._track_object(arr, gaze=gaze)
+            object_id, object_new = self._track_object(lk, gaze=gaze)
             if object_new and object_id is not None and object_id > 0:   # a new object (not the first seen)
                 # A newcomer is NOVELTY, not a violated prediction — nothing had been predicted about it,
                 # so nothing was broken. The startle it deserves ALREADY arrives through the frame-
