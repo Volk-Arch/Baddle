@@ -578,11 +578,13 @@ def _ground_flow(prev, cur) -> float:
     global zoom is parallax-blind (r~0.12; scripts/forward_speed_probe.py). Returns the downward shift px."""
     if prev is None or getattr(prev, "shape", None) != getattr(cur, "shape", None):
         return 0.0
-    a = _grey(prev) if np.ndim(prev) == 3 else np.asarray(prev, dtype=float)
-    b = _grey(cur) if np.ndim(cur) == 3 else np.asarray(cur, dtype=float)
-    h, w = a.shape
-    a = a[int(h * 0.82):, int(w * 0.30):int(w * 0.70)]
-    b = b[int(h * 0.82):, int(w * 0.30):int(w * 0.70)]
+    # ⊙ ПОЛОСА БЕРЁТСЯ ПЕРВОЙ, серый — потом: он поэлементен, поэтому результат тот же БИТ В БИТ,
+    # а считался он по ДВУМ ПОЛНЫМ КАДРАМ ради полосы в 7% кадра (18% высоты × 40% ширины).
+    h, w = np.shape(prev)[0], np.shape(prev)[1]
+    _y, _x0, _x1 = int(h * 0.82), int(w * 0.30), int(w * 0.70)
+    _pa, _pb = np.asarray(prev)[_y:, _x0:_x1], np.asarray(cur)[_y:, _x0:_x1]
+    a = _grey(_pa) if _pa.ndim == 3 else np.asarray(_pa, dtype=float)
+    b = _grey(_pb) if _pb.ndim == 3 else np.asarray(_pb, dtype=float)
     best, bs = -2.0, 0
     for sh in range(0, 24):                              # downward shift maximising the strip's match
         aa, bb = a[:a.shape[0] - sh], b[sh:]
