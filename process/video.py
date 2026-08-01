@@ -1786,7 +1786,17 @@ class VideoStream:
         `gaze=(gx, gy)` — a parallel parvo tick CONSUMES the thin-owned gaze instead of moving it
         (the _select_gaze double-writer mine): the fovea mask is rebuilt on THIS frame at that spot,
         and none of the gaze/fovea/nearness state is touched."""
-        arr = np.asarray(frame, dtype=float)
+        # ⊙⊙⊙⊙ FLOAT32 — И ЭТО ПРО ТО, ЧЕМ СУБСТРАТ ЖИВЁТ (Игорь 08-01: «у нас волновой субстрат
+        # не сильно пиксельный»). Пиксель несёт ВОСЕМЬ бит; у float32 мантисса 24 — в 65 тысяч раз
+        # больше, чем в данных вообще есть. Всё, что субстрат из кадра добывает, — фазы, разбросы,
+        # средние по маскам, — живёт далеко выше уровня, где float32 отличается от float64. Банк
+        # переведён 07-30, и там cos с прежним совпал до 1.0000000000.
+        # ⚠ Плата названа честно: бит-в-бит теряется НИЖЕ ПО ТЕЧЕНИЮ ВЕЗДЕ, поэтому гейты после
+        # такой правки СУДЯТ, а не сверяются. ⊗ Прежний отказ был от uint8 и по другой причине —
+        # тихое ПЕРЕПОЛНЕНИЕ на вычитаниях у семи читателей `_last_frame_arr`; у float32 арифметика
+        # та же, и это возражение к нему не относится.
+        arr = np.asarray(frame, dtype=np.float32)
+        from process.saccade import fovea_radius as _fov_r   # нужен ОБЕИМ ветвям ниже
         if gaze is None:
             # ⊙ СЫРОЙ кадр, а не его float64-копия: выборка поля памятлива по ТОЖДЕСТВУ, и с копией
             # тонкий тик и толстый считали бы одно и то же поле дважды за кадр.
@@ -1796,7 +1806,6 @@ class VideoStream:
             _lk = _lookt(frame)
             H, W = np.shape(arr)[0], np.shape(arr)[1]
             gx, gy = float(gaze[0]), float(gaze[1])
-            from process.saccade import fovea_radius as _fov_r
             rad = max(6, int(_fov_r((H, W))))           # same round fovea _select_gaze builds
             cx, cy = int(gx * W), int(gy * H)
             yy, xx = np.mgrid[0:H, 0:W]
@@ -2129,7 +2138,10 @@ class VideoStream:
         # Block-matching `_disparity` (below, thick-only) remains the real STEREO-camera path — the
         # sim's rendered pair was noise to it (flat fills, nothing to match; probe 2026-07-02).
         if depth is not None:
-            self._depth_map = np.asarray(depth, dtype=float)
+            # float32 по той же причине: близость — величина 0..16 с субстрат-относительными
+            # порогами, и её потребители (медианы строк, массовые гейты, сегменты) живут в
+            # разбросах, а не в последнем бите.
+            self._depth_map = np.asarray(depth, dtype=np.float32)
             if depth_law is not None:                        # the source's sensor contract
                 self._depth_law = depth_law
         # looming — radial expansion (something flying AT me) → innate magno startle BEFORE I name it.
