@@ -22,12 +22,37 @@ import os
 import numpy as np
 
 
+def _grey(a):
+    """RGB → серый. Это `a.mean(2)`, БИТ В БИТ — но не редукцией по оси.
+
+    ⊙⊙⊙⊙ Величина, которой живёт этот перевод, — не «сколько байт», а СКОЛЬКО РЕДУКЦИЙ. `mean(2)`
+    сводит ось ИЗ ТРЁХ элементов, то есть при 1024×576 это не один проход по 1.7 млн отсчётов, а
+    590 тысяч микро-редукций по три. Мерено (`scripts/video_bus_probe.py`): 6.0 мс против 2.3 у той
+    же суммы, написанной проходами, — а dtype не меняет тут НИЧЕГО (float32 5.9 против float64 6.3).
+    Это и был ответ на «тормозит шина»: шина ни при чём, форма выражения — втрое.
+    ⊙ Совпадение ТОЧНОЕ, а не «в пределах эпсилон»: у mean по трём элементам редукция
+    последовательна, поэтому (a+b+c)/3 воспроизводит её дословно. Проверено на uint8 · int32 ·
+    float32 · float64 — на всех четырёх `np.array_equal` истинно.
+    ⚠ Целые нельзя складывать в своём типе: три канала uint8 его переполнят. uint16 хватает с
+    запасом (765 из 65535) и он вдвое дешевле промоушена во float64.
+    ⚠ 2D возвращается КАК ЕСТЬ — у вызывающих свои else-ветки, и они не всегда одинаковы (часть
+    промотирует во float, часть нет); объединять их здесь значило бы менять поведение молча."""
+    a = np.asarray(a)
+    if a.ndim != 3:
+        return a
+    if a.dtype == np.uint8:                          # единственный целый вход, что тут бывает
+        a = a.astype(np.uint16)
+    elif a.dtype.kind != "f":
+        a = a.astype(float)                          # как это делает и сам `mean` внутри
+    return (a[..., 0] + a[..., 1] + a[..., 2]) / 3
+
+
 def _egomotion(a, b) -> "tuple[int, int]":
     """Global frame shift of b relative to a (dx, dy) via phase correlation — the viewpoint's own
     motion between frames (optical flow's global component), no cv2. Drives path integration: as I
     move, the world slides opposite, and the grid shifts to keep static objects world-stable."""
-    a = a.mean(2) if a.ndim == 3 else a
-    b = b.mean(2) if b.ndim == 3 else b
+    a = _grey(a)
+    b = _grey(b)
     h, w = a.shape
     # ⊙ ТРИ ПРЕОБРАЗОВАНИЯ ФУРЬЕ ПО ПОЛНОМУ КАДРУ РАДИ ДВУХ ЦЕЛЫХ ЧИСЕЛ. Величина на выходе —
     # положение пика, то есть (dx, dy) в пикселях; numpy считал это 54 мс при 1024×576.
@@ -57,7 +82,7 @@ def _looming(prev, cur, nb: int = 40) -> int:
     innate looming detector of the magno path (a thing flying AT you → startle before you name it).
     The radial histogram is a cached bin-index ⊕ np.bincount, not a per-bin Python loop (Δ=0)."""
     def profile(f):
-        g = f if f.ndim == 2 else f.mean(2)
+        g = _grey(f)
         h, w = g.shape
         cache = _LOOM_BINS.get((h, w, nb))
         if cache is None:                            # rad/bins depend only on shape → build once per shape
@@ -289,7 +314,7 @@ def _phase_field(left, right, prior=None, gaze=None):
             _h, _w = a.shape[0] // _k * _k, a.shape[1] // _k * _k
             b = a[:_h, :_w].reshape((_h // _k, _k, _w // _k, _k) + a.shape[2:])
             return b.mean((1, 3, 4)) if b.ndim == 5 else b.mean((1, 3))
-        return a.mean(2) if a.ndim == 3 else a
+        return _grey(a)
 
     L, R = _lum(_L), _lum(_R)
     if _k > 1:
@@ -497,8 +522,8 @@ def _disparity(left, right, max_disp: "int | None" = None, win: "int | None" = N
     from adapters.phase_visual import px as _px
     max_disp = _px(24) if max_disp is None else int(max_disp)
     win = (_px(9, odd=True) if win is None else int(win))
-    L = left.mean(2) if left.ndim == 3 else np.asarray(left, dtype=float)
-    R = right.mean(2) if right.ndim == 3 else np.asarray(right, dtype=float)
+    L = _grey(left) if np.ndim(left) == 3 else np.asarray(left, dtype=float)
+    R = _grey(right) if np.ndim(right) == 3 else np.asarray(right, dtype=float)
     if L.shape != R.shape or L.size == 0:
         return None
     if L.max() > 1.0:
@@ -526,8 +551,8 @@ def _ground_flow(prev, cur) -> float:
     global zoom is parallax-blind (r~0.12; scripts/forward_speed_probe.py). Returns the downward shift px."""
     if prev is None or getattr(prev, "shape", None) != getattr(cur, "shape", None):
         return 0.0
-    a = prev.mean(2) if np.asarray(prev).ndim == 3 else np.asarray(prev, dtype=float)
-    b = cur.mean(2) if np.asarray(cur).ndim == 3 else np.asarray(cur, dtype=float)
+    a = _grey(prev) if np.ndim(prev) == 3 else np.asarray(prev, dtype=float)
+    b = _grey(cur) if np.ndim(cur) == 3 else np.asarray(cur, dtype=float)
     h, w = a.shape
     a = a[int(h * 0.82):, int(w * 0.30):int(w * 0.70)]
     b = b[int(h * 0.82):, int(w * 0.30):int(w * 0.70)]
@@ -582,8 +607,8 @@ def _global_scale(prev, cur, foe=None, lo: float = 0.96, hi: float = 1.04, steps
     import torch
     import torch.nn.functional as F
     from adapters.phase_visual import _resolve_device
-    a = prev.mean(2) if np.asarray(prev).ndim == 3 else np.asarray(prev, dtype=float)
-    b = cur.mean(2) if np.asarray(cur).ndim == 3 else np.asarray(cur, dtype=float)
+    a = _grey(prev) if np.ndim(prev) == 3 else np.asarray(prev, dtype=float)
+    b = _grey(cur) if np.ndim(cur) == 3 else np.asarray(cur, dtype=float)
     if a.shape != b.shape or min(a.shape) < 20:
         return 1.0
     h, w = a.shape
@@ -613,7 +638,7 @@ def _motion_stack(frames):
     its spatially-pooled std ratio — one window, one exposure-normalisation, two readouts."""
     if frames is None or len(frames) < 3:
         return None
-    stack = np.array([np.asarray(f).mean(2) if np.asarray(f).ndim == 3 else np.asarray(f, dtype=float)
+    stack = np.array([_grey(f) if np.ndim(f) == 3 else np.asarray(f, dtype=float)
                       for f in frames], dtype=float)
     return stack - stack.reshape(len(stack), -1).mean(1)[:, None, None]
 
@@ -750,7 +775,7 @@ def _read_coherence(frames):
     from scipy.ndimage import gaussian_filter
     if frames is None or len(frames) == 0:
         return None
-    full = np.array([(np.asarray(f).mean(2) if np.asarray(f).ndim == 3 else np.asarray(f, dtype=float))
+    full = np.array([(_grey(f) if np.ndim(f) == 3 else np.asarray(f, dtype=float))
                      for f in frames], dtype=float)
     T = full.shape[0]
     moved = (float((full - full.mean((1, 2), keepdims=True)).std(0).mean()) if T > 1 else 0.0)
@@ -1461,7 +1486,7 @@ class VideoStream:
         (shift from `_egomotion` ⊕ scale from `_global_scale`) so the BACKGROUND is stable across the
         window and `_temporal_activity` sees only the object's OWN motion. Bounded to activity_window.
         The caller passes the already-computed self-motion (dx,dy,s) so it isn't recomputed per frame."""
-        g = arr.mean(2) if arr.ndim == 3 else np.asarray(arr, dtype=float)
+        g = _grey(arr) if arr.ndim == 3 else np.asarray(arr, dtype=float)
         prev = getattr(self, "_prev_frame", None)
         if self._frames and prev is not None and getattr(prev, "shape", None) == arr.shape:
             try:
@@ -1563,7 +1588,7 @@ class VideoStream:
         thick path to continue with (segmentation, foveal encode, tracking)."""
         from process.saccade import priority_map
         arr = np.asarray(arr, dtype=float)
-        g = arr.mean(2) if arr.ndim == 3 else arr
+        g = _grey(arr)
         H, W = g.shape
         click, age = getattr(self, "_focus_point", None), float(getattr(self, "_focus_age", 0))
         if click is not None and age > 0:               # a click saccade holds the gaze ~1.5s of REAL time
@@ -1673,7 +1698,7 @@ class VideoStream:
         if gaze is None:
             gx, gy, fov, g, H, W = self._select_gaze(arr)
         else:
-            g = arr.mean(2) if arr.ndim == 3 else arr
+            g = _grey(arr)
             H, W = g.shape
             gx, gy = float(gaze[0]), float(gaze[1])
             from process.saccade import fovea_radius as _fov_r
@@ -1930,7 +1955,7 @@ class VideoStream:
         if a.shape != p.shape or a.size == 0:
             return
         if a.ndim == 3:                                      # RGB camera → luminance
-            a = a.mean(axis=2); p = p.mean(axis=2)
+            a = _grey(a); p = _grey(p)
         rng = float(a.max() - a.min()) + 1e-6
         moving = float(np.mean(np.abs(a - p) > 0.15 * rng))  # fraction of the frame in motion
         if moving > _CAM_PRESENT_ENTER:
@@ -2417,7 +2442,7 @@ class VideoStream:
         from process.saccade import reading_scan
         arr = _np.asarray(image, dtype=float)
         self._read_map = _read_coherence([arr])
-        self._read_frame_gray = arr.mean(2) if arr.ndim == 3 else arr
+        self._read_frame_gray = _grey(arr)
         self._read_from_frame = True
         self._read_scan = ([] if self._read_map is None else
                            (reading_scan(self._read_map, coarse=float(coarse)) if coarse is not None
@@ -2592,7 +2617,7 @@ class VideoStream:
             if self._read_map is None:
                 continue
             g = np.asarray(frame)
-            self._read_frame_gray = g.mean(2) if g.ndim == 3 else g.astype(float)
+            self._read_frame_gray = _grey(g) if g.ndim == 3 else g.astype(float)
             self._read_from_frame = True                 # a still card → recognise the crisp glyph itself
             from process.saccade import reading_scan
             self._read_scan = reading_scan(self._read_map)
@@ -2627,7 +2652,7 @@ class VideoStream:
         own baseline, so «a form is centred here» doesn't collapse belief — the same cure letters use)."""
         g = np.asarray(gray, dtype=float)
         if g.ndim == 3:
-            g = g.mean(2)
+            g = _grey(g)
         mx = float(g.max())
         if mx < 5:
             return None
@@ -2901,7 +2926,7 @@ class VideoStream:
             return None
         g = np.asarray(gray, dtype=float)
         if g.ndim == 3:
-            g = g.mean(2)
+            g = _grey(g)
         ink = 255.0 - g                                  # |Gabor| is polarity-blind, so this is identity for an
         E = self._retina.edge_energy(ink)                # image; for text it keeps dark ink bright (read polarity)
         if E is None:                                    # STROKE scale — the pen follows detail, not gist
@@ -3029,7 +3054,7 @@ class VideoStream:
                 colors.append([int(col[0]), int(col[1]), int(col[2])])
                 down = True
             down = False                                 # lift at each row's end
-        ink = perc.mean(2) / 255.0                        # luminance placeholder (a painting isn't read back)
+        ink = _grey(perc) / 255.0                        # luminance placeholder (a painting isn't read back)
         strokes = 1 + sum(1 for (_, _, d) in traj if not d) if traj else 0
         self._drawing = {"traj": traj, "ink": ink, "origin": (0, 0), "frame_hw": [H, W],
                          "hw": [H, W], "strokes": int(strokes), "from_memory": False,
@@ -3092,7 +3117,7 @@ class VideoStream:
         g = np.asarray(frame, dtype=float)
         rm = _read_coherence([g])
         self._read_map = rm
-        self._read_frame_gray = g.mean(2) if g.ndim == 3 else g
+        self._read_frame_gray = _grey(g)
         self._read_from_frame = True
         self._read_scan = reading_scan(rm) if rm is not None else []
         self._read_labels = [self._recognise_letter(f) for f in self._read_scan]
