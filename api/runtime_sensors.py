@@ -555,9 +555,12 @@ class SensorsMixin:
         # weight by STANDING, not by re-ENCOUNTER (Igor: «не каждый кадр»). Process only when the coarse gist
         # moved. Cheap: an 8×8 luminance thumbnail, cosine against the last processed one.
         try:
-            g = arr.mean(axis=2) if arr.ndim == 3 else arr
-            step = max(1, g.shape[0] // 8), max(1, g.shape[1] // 8)
-            gist = g[::step[0], ::step[1]].reshape(-1)[:64]
+            # ⊙⊙ ВЕЛИЧИНА ЗДЕСЬ — ЭСКИЗ 8×8, то есть 64 отсчёта, и она от плотности источника не
+            # выигрывает ничем. Серый ПОЭЛЕМЕНТЕН, поэтому прорежённый-и-посеревший совпадает с
+            # посеревшим-и-прорежённым БИТ В БИТ — а полнокадровый проход ради 64 чисел не нужен.
+            from process.video import _grey as _gr
+            step = max(1, arr.shape[0] // 8), max(1, arr.shape[1] // 8)
+            gist = _gr(arr[::step[0], ::step[1]]).reshape(-1)[:64]
             gist = gist / (_np.linalg.norm(gist) + 1e-9)
             prev = self._object_gist
             if prev is not None and prev.shape == gist.shape and float(prev @ gist) > 0.985:
@@ -3924,12 +3927,18 @@ class SensorsMixin:
         arr = getattr(getattr(self, "_video_stream", None), "_last_frame_arr", None)
         if arr is None:
             return None
-        f = _np.asarray(arr, dtype=float)
+        # ⊙⊙ ВЫХОД ЗДЕСЬ — ДВА σ, по трети кадра каждое. Разброс яркости в трети верхней половины
+        # не становится вернее от шестнадцатикратной выборки: величина сводит СОТНИ ТЫСЯЧ отсчётов
+        # к одному числу. ⇒ читается ПОЛЕ. (Плотность источника сюда доходила только ценой.)
+        from adapters.phase_visual import look as _lookp
+        from process.video import _grey as _gr2
+        _lk = _lookp(arr)
+        f = _np.asarray(_lk.field, dtype=float)
         if f.ndim != 3 or f.shape[2] < 3:
             return None
         f = f / 255.0 if float(f.max()) > 1.5 else f
         H, W = f.shape[:2]
-        top = f[: max(1, H // 2)].mean(2)                        # sky + buildings live up here
+        top = _gr2(f[: max(1, H // 2)])                          # sky + buildings live up here
         w3 = max(1, W // 3)
         left = float(top[:, :w3].std())                          # built mass beside the road vs plain sky
         right = float(top[:, -w3:].std())
