@@ -3366,12 +3366,17 @@ class SensorsMixin:
         # ⊗ `hierarchy` СНЯТА совсем, а не загейчена: дерево контейнеров ничего не показывало и
         # ради этого гоняло разбор предмета на части ВТОРОЙ раз за тик (см. `_object_parts`).
         if not ui:
+            # ⚠⚠ МОТОР — НЕ ПОКАЗ, И ОН ИДЁТ ВСЕГДА. Первая редакция этого гейта возвращалась ОТСЮДА,
+            # перепрыгивая `_motor_emit` внизу, — субстрат переставал выдавать команду на ТОЛСТЫХ
+            # тиках, и вождение уехало с 0.0 на 29.0 съездов. Поймал ездовой гейт; ни один счётчик
+            # не помог бы — работа не падала, она просто не доходила до руля.
+            self._motor_emit(trace, dt)
             return trace
         try:
             trace["describe"] = vs.describe_object()   # «какое оно» — the foveal object's spoken facets (что·цвет·поверхность)
             # ⊙ МЕТКА остаётся, ДЕРЕВО ушло: подпись на фовее — это единственное, что UI брал из
             # `hierarchy`, и берётся она у того же узнавателя напрямую, без разбора на части.
-            trace["object_label"] = vs._object_label(getattr(vs, "_last_object_id", None))
+            trace["object_label"] = getattr(vs, "_last_label", None)   # ЧИТАЕТ, не считает
         except Exception:
             pass
         try:                              # FOVEA (round, the focus) ⊕ peripheral movers (SEEN, drawn dim)

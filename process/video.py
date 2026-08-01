@@ -1453,6 +1453,7 @@ class VideoStream:
         self._sem_teacher_w = 1.0         # exposed maturation read: 1 = pure teacher, →0 as the eye earns it
         self._use_learned_sem = True      # toggle: field reads the LEARNED layer once mature (else pure teacher)
         self._last_mask = None            # last object mask + frame + id — for the facet path
+        self._last_label = None           # что субстрат узнал в предмете ЭТОГО тика (показ читает)
         self._last_frame_arr = None
         self._coherence_map = None        # MT motion-coherence layer — bright on a motion-defined form (reading)
         # READING — a LONG raw-frame window (the flicker averages out over ~1s) + the throttled directional
@@ -1953,6 +1954,13 @@ class VideoStream:
                                               t=len(self._frames),
                                               allow_new=(abs(gx - 0.5) <= 2.0 * sig_t))
         self._last_object_id = oid
+        # ⊗⊗⊗ УЗНАВАНИЕ ФОРМЫ — ШАГ ТИКА, А НЕ СЛЕДСТВИЕ ЗАПРОСА ПОДПИСИ. Внутри `_object_label`
+        # живёт РАСПАД УЧИТЕЛЯ (`_shape_teacher_w`, кривая «вес к S1»), а звался он из `hierarchy()`,
+        # то есть ИЗ ПОКАЗА: созревание узнавания продвигалось ровно постольку, поскольку UI просил
+        # подпись. Показ кормил субстрат обратно — и это вскрылось, когда показ убрали: вождение
+        # ушло с 0.0 на 29.0 съездов (250 кадров × 2 сида, при 1024).
+        # ⇒ субстрат узнаёт САМ, каждый толстый тик; показ ЧИТАЕТ удержанное (`_last_label`).
+        self._last_label = self._object_label(oid)
         return oid, new
 
     def name_object(self, word: str) -> bool:
