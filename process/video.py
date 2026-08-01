@@ -23,28 +23,13 @@ import numpy as np
 
 
 def _grey(a):
-    """RGB → серый. Это `a.mean(2)`, БИТ В БИТ — но не редукцией по оси.
+    """RGB → серый. ОДНО определение живёт в сетчатке (`phase_visual.grey`) — яркость есть её
+    канал наравне с полем и цветооппонентностью. Имя оставлено: им зовут из двух десятков мест.
 
-    ⊙⊙⊙⊙ Величина, которой живёт этот перевод, — не «сколько байт», а СКОЛЬКО РЕДУКЦИЙ. `mean(2)`
-    сводит ось ИЗ ТРЁХ элементов, то есть при 1024×576 это не один проход по 1.7 млн отсчётов, а
-    590 тысяч микро-редукций по три. Мерено (`scripts/video_bus_probe.py`): 6.0 мс против 2.3 у той
-    же суммы, написанной проходами, — а dtype не меняет тут НИЧЕГО (float32 5.9 против float64 6.3).
-    Это и был ответ на «тормозит шина»: шина ни при чём, форма выражения — втрое.
-    ⊙ Совпадение ТОЧНОЕ, а не «в пределах эпсилон»: у mean по трём элементам редукция
-    последовательна, поэтому (a+b+c)/3 воспроизводит её дословно. Проверено на uint8 · int32 ·
-    float32 · float64 — на всех четырёх `np.array_equal` истинно.
-    ⚠ Целые нельзя складывать в своём типе: три канала uint8 его переполнят. uint16 хватает с
-    запасом (765 из 65535) и он вдвое дешевле промоушена во float64.
-    ⚠ 2D возвращается КАК ЕСТЬ — у вызывающих свои else-ветки, и они не всегда одинаковы (часть
-    промотирует во float, часть нет); объединять их здесь значило бы менять поведение молча."""
-    a = np.asarray(a)
-    if a.ndim != 3:
-        return a
-    if a.dtype == np.uint8:                          # единственный целый вход, что тут бывает
-        a = a.astype(np.uint16)
-    elif a.dtype.kind != "f":
-        a = a.astype(float)                          # как это делает и сам `mean` внутри
-    return (a[..., 0] + a[..., 1] + a[..., 2]) / 3
+    ⚠ Импорт ЛЕНИВЫЙ намеренно: `phase_visual` тянет torch, а хост CARLA живёт на окружении БЕЗ
+    него, и модульный импорт убил бы его на старте (регресс 07-30, полдня незамеченным)."""
+    from adapters.phase_visual import grey as _g
+    return _g(a)
 
 
 def _block_max(sem, hw):
@@ -86,10 +71,10 @@ def _egomotion(a, b) -> "tuple[int, int]":
     # долях (`_spatial.shift(dx/w)`, вергенция вокселя `2·dx/w`). Найти пик с точностью до пикселя
     # ИСТОЧНИКА значило бы купить разрешение, которое некому получить, — и заплатить за него тремя
     # преобразованиями Фурье по полному кадру плюс двумя полнокадровыми переводами в серый.
-    from adapters.phase_visual import field as _fielde
+    from adapters.phase_visual import look as _looke
     _w0 = np.shape(a)[1]
-    a = _grey(_fielde(a))
-    b = _grey(_fielde(b))
+    a = _looke(a).grey
+    b = _looke(b).grey
     h, w = a.shape
     _back = _w0 / max(w, 1)                          # ответ возвращается в пикселях ИСТОЧНИКА
     # ⊙ ТРИ ПРЕОБРАЗОВАНИЯ ФУРЬЕ ПО ПОЛНОМУ КАДРУ РАДИ ДВУХ ЦЕЛЫХ ЧИСЕЛ. Величина на выходе —
@@ -123,8 +108,8 @@ def _looming(prev, cur, nb: int = 40) -> int:
         # ⊙⊙⊙⊙ ВЕЛИЧИНА ОТСЮДА — СДВИГ В СОРОКА РАДИАЛЬНЫХ КОРЗИНАХ, и на полном кадре он считался
         # с 590 тыс. отсчётов вместо 37 тыс. Сорок корзин не становятся точнее от шестнадцатикратной
         # выборки — они становятся дороже: 21 мс тонкого тика (`vision_scaling_probe`, ×26).
-        from adapters.phase_visual import field as _field
-        g = _grey(_field(f))
+        from adapters.phase_visual import look as _look
+        g = _look(f).grey
         h, w = g.shape
         cache = _LOOM_BINS.get((h, w, nb))
         if cache is None:                            # rad/bins depend only on shape → build once per shape
@@ -651,9 +636,9 @@ def _global_scale(prev, cur, foe=None, lo: float = 0.96, hi: float = 1.04, steps
     from adapters.phase_visual import _resolve_device
     # ⊙ Зум БЕЗРАЗМЕРЕН, поэтому опорная сетка не требует и обратного хода: перебор семнадцати
     # масштабов идёт по кадру в шестнадцать раз меньшему, и отвечает тем же числом.
-    from adapters.phase_visual import field as _fields
-    a = _grey(_fields(prev)) if np.ndim(prev) == 3 else np.asarray(_fields(prev), dtype=float)
-    b = _grey(_fields(cur)) if np.ndim(cur) == 3 else np.asarray(_fields(cur), dtype=float)
+    from adapters.phase_visual import look as _looks
+    a = _looks(prev).grey if np.ndim(prev) == 3 else np.asarray(_looks(prev).field, dtype=float)
+    b = _looks(cur).grey if np.ndim(cur) == 3 else np.asarray(_looks(cur).field, dtype=float)
     if a.shape != b.shape or min(a.shape) < 20:
         return 1.0
     h, w = a.shape
@@ -1557,10 +1542,10 @@ class VideoStream:
         # ⊙ И это ещё физиология, а не только цена: движение — величина МАГНО, а магно по
         # определению НИЗКОЧАСТОТЕН по пространству (шапка `phase_visual`: «coarse 0.05 — что
         # магно actually wants»). Считать его на самой плотной сетке — противоречие в терминах.
-        from adapters.phase_visual import field as _fieldw
-        arr_f = _fieldw(arr)
-        _kw = np.shape(arr_f)[1] / max(np.shape(arr)[1], 1)     # пиксельные сдвиги — в единицы окна
-        g = _grey(arr_f) if np.ndim(arr_f) == 3 else np.asarray(arr_f, dtype=float)
+        from adapters.phase_visual import look as _lookw
+        _lk = _lookw(arr)
+        _kw = np.shape(_lk.field)[1] / max(np.shape(arr)[1], 1)  # пиксельные сдвиги — в единицы окна
+        g = _lk.grey if np.ndim(_lk.field) == 3 else np.asarray(_lk.field, dtype=float)
         prev = getattr(self, "_prev_frame", None)
         if self._frames and prev is not None and getattr(prev, "shape", None) == arr.shape:
             try:
@@ -1668,10 +1653,10 @@ class VideoStream:
         ⊙ `full=False` (тонкий тик) — маска фовеи и полный серый НЕ строятся: тонкий вызов их
         отбрасывал, а стоили они полнокадровых `mgrid` и `_grey`. Толстому они нужны, и он их берёт
         на ПОЛНОЙ плотности — фовея и есть то единственное, что читает источник как он есть."""
-        from adapters.phase_visual import field as _field
+        from adapters.phase_visual import look as _look
         from process.saccade import priority_map
         arr = np.asarray(arr)
-        fld = _field(arr)                               # ПОЛЕ — одна выборка на кадр, на всех
+        fld = _look(arr).field                          # ПОЛЕ — одна выборка на кадр, на всех
         H, W = fld.shape[0], fld.shape[1]                # величины ниже — В ЕДИНИЦАХ ПОЛЯ
         click, age = getattr(self, "_focus_point", None), float(getattr(self, "_focus_age", 0))
         if click is not None and age > 0:               # a click saccade holds the gaze ~1.5s of REAL time
@@ -1751,7 +1736,7 @@ class VideoStream:
         if depth is not None:
             # ⊙ БЛИЗОСТЬ СУБСТРАТ-ОТНОСИТЕЛЬНА (фовея против медианы сцены) — а такая величина от
             # плотности не зависит: она и считается на поле, вместе со своей маской.
-            dfl = _field(depth)
+            dfl = _look(depth).field
             fh, fw = dfl.shape[0], dfl.shape[1]
             rf = max(2.0, rad * fh / max(1, sh))
             _yo, _xo = np.ogrid[0:fh, 0:fw]
@@ -2242,7 +2227,7 @@ class VideoStream:
         # sense (forward zoom), which also prices lateral steps (перегрузка).
         if depth_now is not None:
             try:
-                from adapters.phase_visual import field as _fieldz
+                from adapters.phase_visual import look as _fieldz
                 from process.affordance_field import AffordanceField
                 # ⊙⊙⊙⊙ ВСЯ ЭТА СЕМЬЯ ЖИВЁТ НА ПОЛЕ, и это не оптимизация, а её собственное
                 # объявление: у `build` в докстроке стоит «depth: **retina-size** nearness map»,
@@ -2253,7 +2238,7 @@ class VideoStream:
                 # поэтому на поле они самосогласованы сами. Наружу торчат ровно два входа в
                 # ПИКСЕЛЯХ — сдвиг эгодвижения и семантика; их и надо перевести вместе с
                 # глубиной, иначе получится молчаливое расхождение единиц (оно не падает).
-                _fs = np.shape(_fieldz(arr))[:2]        # опорная сетка ЭТОГО кадра
+                _fs = np.shape(_fieldz(arr).field)[:2]  # опорная сетка ЭТОГО кадра
                 depth_f = _block_max(depth_now, _fs)    # ⚠ близость — МАКСИМУМОМ, не средним
                 _k = depth_f.shape[1] / max(np.shape(depth_now)[1], 1)
                 dxf, dyf = float(dx) * _k, float(dy) * _k
