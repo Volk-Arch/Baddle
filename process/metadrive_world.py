@@ -33,6 +33,7 @@ from __future__ import annotations
 import torch  # noqa: F401
 
 import math
+import os
 
 import numpy as np
 
@@ -82,6 +83,20 @@ class MetaDriveWorld:
         global _LIVE
         if _LIVE is not None and _LIVE is not self:
             _LIVE.close()                       # движок один на процесс — см. `_LIVE`
+        # ⊙⊙⊙⊙ ПЛОТНОСТЬ МИРА — ОДНО ОБЪЯВЛЕНИЕ НА ВСЕ ПРОБЫ. Семнадцать проб вписывают 256×144
+        # каждая у себя, а переход, ради которого всё и делается, — на 1024. Значит КАЖДЫЙ гейт
+        # судит плотность, которую продакшен уходит покидать, и правку, живущую только при 1024,
+        # он показывает ЗЕЛЁНОЙ, ничего о ней не сказав. Поймано 08-01: `field()` при 256 есть
+        # тождество, и VITALS с ездовыми пробами сошлись бит в бит на правке, которой не касались.
+        # ⇒ Перекрытие живёт ЗДЕСЬ, а не в семнадцати местах: `BADDLE_WORLD_W=1024
+        # BADDLE_WORLD_H=576 <любая проба>` — и тот же гейт судит ту плотность, о которой спор.
+        # ⚠ Мир при 1024 идёт вчетверо дольше (79 мс на кадр против 10) — это плата за то, чтобы
+        # мерка совпадала с предметом.
+        _ew, _eh = os.environ.get("BADDLE_WORLD_W"), os.environ.get("BADDLE_WORLD_H")
+        if _ew:
+            w = int(_ew)
+        if _eh:
+            h = int(_eh)
         self.w, self.h = int(w), int(h)
         self.render_scale = max(1, int(render_scale))
         self.seed = 0 if seed is None else int(seed)
