@@ -1762,7 +1762,10 @@ class VideoStream:
         # ⊙ `ogrid` вместо `mgrid`: маске нужен БРОДКАСТ, а не две полнокадровые решётки (4 мс).
         _yo, _xo = np.ogrid[0:sh, 0:sw]
         fov = ((_xo - int(gx * sw)) ** 2 + (_yo - int(gy * sh)) ** 2) <= rad * rad
-        return gx, gy, fov, _grey(arr), sh, sw
+        # ⊙ ЯРКОСТЬ ИСТОЧНИКА — ЛЕНИВЫЙ канал взгляда, а не проход на каждый толстый тик:
+        # её тянут только фовеальный кроп (там хватит кропа) и чтение (там нужен весь кадр,
+        # но оно и включается лишь на текстовой сцене). Отдаётся сам ВЗГЛЯД — спросит, кому надо.
+        return gx, gy, fov, _look(arr), sh, sw
 
     def _track_object(self, frame, gaze=None):
         """Active FOVEATION (biology) → (object_id, is_new). The gaze lands on the most INTERESTING point
@@ -1778,10 +1781,11 @@ class VideoStream:
         if gaze is None:
             # ⊙ СЫРОЙ кадр, а не его float64-копия: выборка поля памятлива по ТОЖДЕСТВУ, и с копией
             # тонкий тик и толстый считали бы одно и то же поле дважды за кадр.
-            gx, gy, fov, g, H, W = self._select_gaze(frame)
+            gx, gy, fov, _lk, H, W = self._select_gaze(frame)
         else:
-            g = _grey(arr)
-            H, W = g.shape
+            from adapters.phase_visual import look as _lookt
+            _lk = _lookt(frame)
+            H, W = np.shape(arr)[0], np.shape(arr)[1]
             gx, gy = float(gaze[0]), float(gaze[1])
             from process.saccade import fovea_radius as _fov_r
             rad = max(6, int(_fov_r((H, W))))           # same round fovea _select_gaze builds
@@ -1793,7 +1797,7 @@ class VideoStream:
         # локален к нему, см. `_depth_segments`
         self._last_masks = _segment_objects(
             self._frames, depth, gaze=(getattr(self, "_gaze_state", None) or {}).get("gaze"),
-            out_hw=g.shape)
+            out_hw=(H, W))
         # MT motion-coherence layer — an available slice of vision (drive preview + the reading arc's input).
         # On a plain scene the map is faint/empty; on a motion-defined form (text from flicker) the figure
         # lifts out where energy sees only noise (probe 2026-07-13). Computed on the mono path only (stereo
@@ -1812,6 +1816,7 @@ class VideoStream:
         # car). Static is primary; motion is the overlay for text a still frame can't carry (probe 07-13).
         text_here = False
         if depth is None and not e_compact:
+            g = _lk.grey_src                             # ЧТЕНИЕ — единственный, кому нужен весь кадр
             mx = float(g.max())                          # dark ink is a MINORITY on a light page, so measure
             ink = float((g < 0.6 * mx).mean()) if mx > 5 else 0.0   # the fraction notably darker than the paper
             static_text = (0.01 < ink < 0.5) and (mx - float(g.min()) > 40)   # dark structure on a light field
@@ -1861,7 +1866,10 @@ class VideoStream:
                     self._texture_hist.append(self._last_texture)   # feed the decorrelation baseline
         ys, xs = np.where(fov)
         y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
-        c = self._retina.encode_local((g * fov)[y0:y1, x0:x1], grid=16)   # round foveal patch → wave (periphery
+        # ⊙ Серый ПОЭЛЕМЕНТЕН, поэтому `grey(кроп)` и `grey(кадр)[кроп]` совпадают БИТ В БИТ —
+        # и полнокадровый проход ради патча 79×102 не нужен вовсе.
+        _gc = _grey(np.asarray(arr)[y0:y1, x0:x1])
+        c = self._retina.encode_local(_gc * fov[y0:y1, x0:x1], grid=16)   # round foveal patch → wave (periphery
         #                                          off); grid 16 (not 6) — a sharper recall («о чём думает» was too blurry)
         feat = np.concatenate([c.real, c.imag]) if np.any(np.abs(c) > 1e-9) else None
         self._last_feat = feat                          # the CURRENT foveal wave — the recall reconstructs THIS
