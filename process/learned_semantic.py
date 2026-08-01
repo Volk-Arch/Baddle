@@ -49,12 +49,20 @@ class LearnedSemantic:
             from adapters.phase_chromatic import ChromaticPhaseAdapter
             self._retina = default_adapter()
             self._chroma = ChromaticPhaseAdapter(grid=self.grid)
-        arr = np.asarray(frame, dtype=float)
+        # ⊙⊙⊙⊙ ВЕЛИЧИНА ЭТОГО ОРГАНА — СЕТКА grid×grid, то есть 64 голоса, и она не становится
+        # вернее от плотности источника: при 1024 патч это 128×72 px вместо 32×18 ради тех же
+        # 64 чисел. Мерено (`vision_scaling_probe`): `phase_chromatic._opponent` ×35.8 — самый
+        # крутой показатель во всём тике, и всплыл он только когда громкие места замолчали.
+        # ⇒ фронт-энду отдаётся ПОЛЕ (`phase_visual.field`) — та самая одна выборка на кадр.
+        # ⊙ ТОЖДЕСТВО при этом не теряется, а УКРЕПЛЯЕТСЯ: `field` памятлив по тождеству кадра,
+        # значит все потребители получают ОДИН И ТОТ ЖЕ объект поля, и мемо `_prep` попадает.
+        # ⚠ Банк габоров уменьшал вход и сам (`_prep_raw` → `zoom`), но БИЛИНЕЙНО, а поле берёт
+        # среднее по площади — величина слегка иная, и потому правка идёт под `semantic_teacher`.
+        from adapters.phase_visual import field as _field
+        fld = _field(frame)
+        arr = np.asarray(fld, dtype=float)
         C = self._retina.n_channels
-        # ⊙ ГЛАЗУ ОТДАЁТСЯ САМ КАДР, а не своя производная яркость. `_prep` делает ровно тот же
-        # `mean(2)` внутри (значения совпадают до бита), зато ТОЖДЕСТВО объекта сохраняется — и
-        # каскад узнаёт, что этот кадр уже прошёл фронт-энд у другого потребителя.
-        gab = self._retina.encode_local(frame, grid=self.grid).reshape(C, self.grid, self.grid)
+        gab = self._retina.encode_local(fld, grid=self.grid).reshape(C, self.grid, self.grid)
         chr_ = self._chroma.encode_complex(arr).reshape(self.grid, self.grid)
         out = np.concatenate([gab.real.reshape(C, -1), gab.imag.reshape(C, -1),
                               chr_.real.reshape(1, -1), chr_.imag.reshape(1, -1)], axis=0).T  # (grid², 2C+2)
