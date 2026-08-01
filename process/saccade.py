@@ -205,12 +205,21 @@ def saccade(frame: np.ndarray, foveate, n_fixations: int = 1,
     a = np.asarray(frame)
     H, W = a.shape[:2]
     fh, fw = max(1, min(int(fovea_px[0]), H)), max(1, min(int(fovea_px[1]), W))
+    # ⊙⊙⊙⊙ ДВЕ СИСТЕМЫ КООРДИНАТ, И ТОЧКА ПУТЕШЕСТВУЕТ МЕЖДУ НИМИ НОРМИРОВАННОЙ. Карта живёт на
+    # ОПОРНОЙ сетке (её величина угловая), кроп — в пикселях ИСТОЧНИКА (там фовея и есть фовея).
+    # Прежде обе считались одним и тем же: `pull` строился по кадру, argmax по карте читался как
+    # пиксель кадра, подавление возврата резало карту фовеей в единицах кадра. Пока карта
+    # возвращалась разогнанной до кадра, это совпадало; как только она стала отдавать свою
+    # плотность — сломалось ЯВНО (broadcast (144,256) против (576,1024)), и это удача: молчаливое
+    # расхождение единиц выглядело бы как «глаз стал хуже смотреть».
     prio = priority_map(a, prev)
+    ph, pw = prio.shape[0], prio.shape[1]
     if bias is not None:
         bx, by, bstr = float(bias[0]), float(bias[1]), max(0.0, float(bias[2]))
         if bstr > 0.0:
-            yy, xx = np.mgrid[0:H, 0:W]
-            pull = np.exp(-(((yy - by * H) / (H * 0.3)) ** 2 + ((xx - bx * W) / (W * 0.3)) ** 2))
+            yy, xx = np.ogrid[0:ph, 0:pw]        # ogrid: тяге нужен БРОДКАСТ, не две решётки
+            pull = np.exp(-(((yy - by * ph) / (ph * 0.3)) ** 2
+                            + ((xx - bx * pw) / (pw * 0.3)) ** 2))
             prio = prio * (1.0 + bstr * pull)
     fixations = []
     for _ in range(max(1, n_fixations)):
@@ -221,9 +230,10 @@ def saccade(frame: np.ndarray, foveate, n_fixations: int = 1,
             # соперник не перекроет его запас. Всё, что дальше в цикле, — старый режим сканирования
             # (n_fixations > 1), и по умолчанию его больше нет: у глаза одна фовея.
             gx, gy = hold_gaze(prio, hold)
-            px, py = int(gx * W), int(gy * H)
         else:
-            py, px = np.unravel_index(int(np.argmax(prio)), prio.shape)
+            _py, _px = np.unravel_index(int(np.argmax(prio)), prio.shape)
+            gx, gy = _px / max(pw, 1), _py / max(ph, 1)
+        px, py = int(gx * W), int(gy * H)        # в пиксели ИСТОЧНИКА — через нормированную точку
         y = int(np.clip(py - fh // 2, 0, max(0, H - fh)))
         x = int(np.clip(px - fw // 2, 0, max(0, W - fw)))
         crop = a[y:y + fh, x:x + fw]
@@ -235,8 +245,12 @@ def saccade(frame: np.ndarray, foveate, n_fixations: int = 1,
             concept, score, feats = None, 0.0, None
         fixations.append({"pos": (int(px), int(py)), "concept": concept,
                           "score": float(score), "foveal": crop, "features": feats})
-        # inhibition of return — suppress the foveated region so the next saccade lands elsewhere
-        prio[max(0, py - fh // 2):py + fh // 2, max(0, px - fw // 2):px + fw // 2] = 0.0
+        # inhibition of return — suppress the foveated region so the next saccade lands elsewhere.
+        # ⊙ Фовея объявлена в пикселях ИСТОЧНИКА, поэтому в единицы карты она переводится долей.
+        _ry = max(1, int(0.5 * fh * ph / max(H, 1)))
+        _rx = max(1, int(0.5 * fw * pw / max(W, 1)))
+        _cy, _cx = int(gy * ph), int(gx * pw)
+        prio[max(0, _cy - _ry):_cy + _ry, max(0, _cx - _rx):_cx + _rx] = 0.0
     return fixations
 
 
