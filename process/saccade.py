@@ -233,7 +233,10 @@ def saccade(frame: np.ndarray, foveate, n_fixations: int = 1,
         else:
             _py, _px = np.unravel_index(int(np.argmax(prio)), prio.shape)
             gx, gy = _px / max(pw, 1), _py / max(ph, 1)
-        px, py = int(gx * W), int(gy * H)        # в пиксели ИСТОЧНИКА — через нормированную точку
+        # в пиксели ИСТОЧНИКА — через нормированную точку. ⚠ ОКРУГЛЕНИЕ, не отсечение: при масштабе
+        # 1 обратный ход `_px/pw·W` даёт ровно `_px` лишь в точной арифметике, а `int()` от
+        # `_px − ε` вернул бы `_px − 1` — тихая единица смещения фовеи там, где её быть не должно.
+        px, py = int(round(gx * W)), int(round(gy * H))
         y = int(np.clip(py - fh // 2, 0, max(0, H - fh)))
         x = int(np.clip(px - fw // 2, 0, max(0, W - fw)))
         crop = a[y:y + fh, x:x + fw]
@@ -249,7 +252,7 @@ def saccade(frame: np.ndarray, foveate, n_fixations: int = 1,
         # ⊙ Фовея объявлена в пикселях ИСТОЧНИКА, поэтому в единицы карты она переводится долей.
         _ry = max(1, int(0.5 * fh * ph / max(H, 1)))
         _rx = max(1, int(0.5 * fw * pw / max(W, 1)))
-        _cy, _cx = int(gy * ph), int(gx * pw)
+        _cy, _cx = int(round(gy * ph)), int(round(gx * pw))
         prio[max(0, _cy - _ry):_cy + _ry, max(0, _cx - _rx):_cx + _rx] = 0.0
     return fixations
 
