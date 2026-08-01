@@ -503,6 +503,18 @@ surprise/charge (дословно Игорь: «я не помню все све
 `IndexError`. ⊙⊙ И он ПРОВЕРЯЕТ САМ СЕБЯ заведомым проглоченным — его ответ есть НОЛЬ, а ноль
 ничего не значит, пока не показано, что прибор работает.
 
+```
+PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/substrate_vitals.py        # тезис
+PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/swallowed_probe.py         # ⭐ ПЕРВЫМ
+PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/retina_census_probe.py     # живость
+PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/source_readers_probe.py    # двери
+PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/coherence_split_probe.py   # расхождения
+VS_TICKS=5 ... scripts/vision_scaling_probe.py        # плотность · VS_LO/VS_HI — стресс-пара
+```
+⊙ **`swallowed_probe` гонять ПЕРВЫМ после любой правки тика**: он дешевле всех (четыре тика) и
+ловит класс, который делает тик БЫСТРЕЕ, то есть неотличим от удачной оптимизации. Пять его типов
+объявлены ДО прогона и не подбираются под результат.
+
 ⚠⚠ **ПАРА, НА КОТОРОЙ ВСЁ ЗЕЛЕНО, ИНВАРИАНТА НЕ ДОКАЗЫВАЕТ.** Стресс 1024→2048 нашёл нарушителя
 (`hierarchy` ×8.8, СВЕРХЛИНЕЙНО), которого 256→1024 не показывала. Пара задаётся средой
 (`VS_LO`/`VS_HI`), а БАР выводится из пары — половина пиксельного роста (8 при 16×, 2 при 4×), а не
