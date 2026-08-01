@@ -28,12 +28,20 @@ def _egomotion(a, b) -> "tuple[int, int]":
     move, the world slides opposite, and the grid shifts to keep static objects world-stable."""
     a = a.mean(2) if a.ndim == 3 else a
     b = b.mean(2) if b.ndim == 3 else b
-    A, B = np.fft.fft2(a), np.fft.fft2(b)
-    R = A * np.conj(B)
-    R /= np.abs(R) + 1e-9
-    r = np.fft.ifft2(R).real
-    pk = np.unravel_index(int(np.argmax(r)), r.shape)
     h, w = a.shape
+    # ⊙ ТРИ ПРЕОБРАЗОВАНИЯ ФУРЬЕ ПО ПОЛНОМУ КАДРУ РАДИ ДВУХ ЦЕЛЫХ ЧИСЕЛ. Величина на выходе —
+    # положение пика, то есть (dx, dy) в пикселях; numpy считал это 54 мс при 1024×576.
+    # ⚠ Точность не приносится в жертву: то же float64, тот же закон, пик СОВПАДАЕТ.
+    import torch
+    from adapters.phase_visual import _resolve_device
+    dev = _resolve_device()
+    A = torch.fft.fft2(torch.as_tensor(a, dtype=torch.float64, device=dev))
+    B = torch.fft.fft2(torch.as_tensor(b, dtype=torch.float64, device=dev))
+    R = A * B.conj()
+    R = R / (R.abs() + 1e-9)
+    r = torch.fft.ifft2(R).real
+    _i = int(r.argmax())
+    pk = (_i // w, _i % w)
     dy = pk[0] - (h if pk[0] > h // 2 else 0)
     dx = pk[1] - (w if pk[1] > w // 2 else 0)
     return int(dx), int(dy)
