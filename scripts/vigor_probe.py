@@ -74,13 +74,19 @@ def main():
         tr = rt.feed_video_frame(frame, **{k: v for k, v in kw.items() if k in accepts})
         m = tr.get("motor") or {}
         steer = float(m.get("steer", 0.0)); throttle = float(m.get("throttle", 0.0))
-        # свежие ОЦЕНЁННЫЕ исходы: backfill дописывает rpe предыдущему акту, поэтому смотрю хвост
-        for e in list(getattr(rt.action_log, "_entries", []))[-4:]:
-            if getattr(e, "outcome_rpe", None) is None:
-                continue
-            if id(e) in seen_ids:
-                continue
-            seen_ids.add(id(e)); rpes.append(float(e.outcome_rpe))
+        # ⊗⊗ ИСХОДЫ БЕРУТСЯ ИЗ `_vigor_hist`, А НЕ ИЗ ЖУРНАЛА АКТОВ — и это не удобство, а
+        # исправление РАЗЪЕХАВШЕГОСЯ ОБЪЯВЛЕНИЯ. Акт вождения пишется с `store=False`
+        # («It is no longer STORED. Nothing reads driving out of the log any more»), значит журнал
+        # вождения не содержит ВООБЩЕ. Проба же читала его — и потому давала «оценённых актов 0»
+        # и падала на `np.percentile` по пустому. ⚠ Найдено 08-01; ошибка была НЕ в субстрате:
+        # поток исходов течёт (119 оценок за 120 кадров, σ 1.71, 68 различных значений), просто
+        # не там, куда смотрели. ⇒ «проба, питающаяся нулём» бывает и со стороны прибора.
+        _vh = list(getattr(rt, "_vigor_hist", []) or [])
+        if len(_vh) > len(seen_ids):          # дек ещё не полон — новое видно приростом длины
+            rpes.extend(float(x) for x in _vh[len(seen_ids):])
+            seen_ids.update(range(len(_vh)))
+        elif _vh:                             # дек полон: за тик добавляется РОВНО один исход
+            rpes.append(float(_vh[-1]))
         _vs = getattr(rt, "_video_stream", None)
         _fld = getattr(_vs, "_last_field", None)
         rows.append((float(world.lap), len(rpes),
