@@ -905,12 +905,19 @@ def _object_parts(frame, mask, min_px: "int | None" = None, kmax: int = 4, sil_b
         fz = (feat - feat.mean(0)) / (feat.std(0) + 1e-9)
         # emergent k via silhouette on a subsample (O(n²)); final kmeans uses all pixels
         idx = np.random.default_rng(2).choice(len(fz), min(len(fz), 300), replace=False)
+        # ⊙ РАССТОЯНИЯ НЕ ЗАВИСЯТ ОТ k — от него зависят только МЕТКИ. `silhouette_score` строил
+        # полную матрицу 300×300 заново на каждое k: 64 мс тика на шесть перемножений ради выбора
+        # ОДНОГО целого числа в [1,5]. Матрица считается один раз, дальше `metric="precomputed"`.
+        # ⚠ Величина та же по построению: силуэт и определён через попарные расстояния.
+        from sklearn.metrics import pairwise_distances
+        _sub = fz[idx]
+        _D = pairwise_distances(_sub)
         best_k, best_s = 1, -1.0
         for k in range(2, min(kmax, len(fz) // 15) + 1):
-            _c, lab = kmeans2(fz[idx], k, minit="++", seed=2, iter=25)
+            _c, lab = kmeans2(_sub, k, minit="++", seed=2, iter=25)
             if len(set(lab.tolist())) < k:
                 continue
-            s = float(silhouette_score(fz[idx], lab))
+            s = float(silhouette_score(_D, lab, metric="precomputed"))
             if s > best_s:
                 best_s, best_k = s, k
         k_star = best_k if best_s >= sil_bar else 1
