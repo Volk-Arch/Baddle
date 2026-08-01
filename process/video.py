@@ -84,7 +84,7 @@ def _egomotion(a, b) -> "tuple[int, int]":
     # долях (`_spatial.shift(dx/w)`, вергенция вокселя `2·dx/w`). Найти пик с точностью до пикселя
     # ИСТОЧНИКА значило бы купить разрешение, которое некому получить, — и заплатить за него тремя
     # преобразованиями Фурье по полному кадру плюс двумя полнокадровыми переводами в серый.
-    _w0 = np.shape(_lk(a).src)[1]
+    _w0 = _lk(a).shape[1]
     a = _lk(a).grey
     b = _lk(b).grey
     h, w = a.shape
@@ -657,8 +657,8 @@ def _global_scale(prev, cur, foe=None, lo: float = 0.96, hi: float = 1.04, steps
     from adapters.phase_visual import _resolve_device
     # ⊙ Зум БЕЗРАЗМЕРЕН, поэтому опорная сетка не требует и обратного хода: перебор семнадцати
     # масштабов идёт по кадру в шестнадцать раз меньшему, и отвечает тем же числом.
-    a = _lk(prev).grey if np.ndim(_lk(prev).src) == 3 else np.asarray(_lk(prev).field, dtype=float)
-    b = _lk(cur).grey if np.ndim(_lk(cur).src) == 3 else np.asarray(_lk(cur).field, dtype=float)
+    a = _lk(prev).grey if _lk(prev).ndim == 3 else np.asarray(_lk(prev).field, dtype=float)
+    b = _lk(cur).grey if _lk(cur).ndim == 3 else np.asarray(_lk(cur).field, dtype=float)
     if a.shape != b.shape or min(a.shape) < 20:
         return 1.0
     h, w = a.shape
@@ -1597,7 +1597,7 @@ class VideoStream:
         # определению НИЗКОЧАСТОТЕН по пространству (шапка `phase_visual`: «coarse 0.05 — что
         # магно actually wants»). Считать его на самой плотной сетке — противоречие в терминах.
         _l = _lk(arr)
-        _kw = np.shape(_l.field)[1] / max(np.shape(_l.src)[1], 1)  # пиксельные сдвиги — в единицы окна
+        _kw = np.shape(_l.field)[1] / max(_l.shape[1], 1)       # пиксельные сдвиги — в единицы окна
         g = _l.grey if np.ndim(_l.field) == 3 else np.asarray(_l.field, dtype=float)
         prev = getattr(self, "_prev_frame", None)
         if self._frames and prev is not None and getattr(prev, "shape", None) == arr.shape:

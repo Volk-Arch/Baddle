@@ -46,9 +46,6 @@ pin()
 DECLARED = {
     "process/video.py:_select_gaze",     # фовея: её радиус объявлен в пикселях ИСТОЧНИКА
     "process/video.py:_track_object",    # грани предмета + фовеальный кроп + чтение
-    "process/video.py:_egomotion",       # только ширину источника, чтобы вернуть сдвиг в его единицах
-    "process/video.py:_push_frame",      # только ширину источника (перевод сдвига в единицы окна)
-    "process/video.py:_global_scale",    # ndim источника — выбор ветви
 }
 
 HITS: dict = defaultdict(lambda: defaultdict(int))     # место → дверь → сколько раз
