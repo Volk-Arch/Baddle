@@ -35,6 +35,15 @@ class LearnedSemantic:
 
     # ── retinal features per patch (Gabor Re⊕Im ⊕ opponent chroma), z-scored ──
     def _raw_feats(self, frame) -> np.ndarray:
+        # ⊗ ОДИН КАДР — ОДИН ПРОХОД ФРОНТ-ЭНДА. `observe` и `predict` зовутся ДВУМЯ СОСЕДНИМИ
+        # СТРОКАМИ с одним и тем же кадром (`video.py`), и каждый гнал по нему заново И банк
+        # габоров, И хроматический банк: 47.7 мс тика на два вызова по 23.9. Мерено — буфер кадра
+        # повторяется ровно дважды за тик, всегда.
+        # ⊙ Ключ — ТОЖДЕСТВО объекта, а не адрес буфера и не хеш содержимого: адрес переиспользуется
+        # после сборки мусора, а хеш — эвристика, которая молча вернёт чужой ответ. Ссылка на кадр
+        # держится здесь же, поэтому подменить его под тем же `id` нельзя.
+        if frame is getattr(self, "_memo_in", None) and getattr(self, "_memo_out", None) is not None:
+            return self._memo_out
         if self._retina is None:
             from adapters.phase_visual import RetinalPhaseAdapter
             from adapters.phase_chromatic import ChromaticPhaseAdapter
@@ -45,8 +54,10 @@ class LearnedSemantic:
         C = self._retina.n_channels
         gab = self._retina.encode_local(gg, grid=self.grid).reshape(C, self.grid, self.grid)
         chr_ = self._chroma.encode_complex(arr).reshape(self.grid, self.grid)
-        return np.concatenate([gab.real.reshape(C, -1), gab.imag.reshape(C, -1),
-                               chr_.real.reshape(1, -1), chr_.imag.reshape(1, -1)], axis=0).T  # (grid², 2C+2)
+        out = np.concatenate([gab.real.reshape(C, -1), gab.imag.reshape(C, -1),
+                              chr_.real.reshape(1, -1), chr_.imag.reshape(1, -1)], axis=0).T  # (grid², 2C+2)
+        self._memo_in, self._memo_out = frame, out
+        return out
 
     def _feats(self, frame, update_stats: bool = False) -> np.ndarray:
         raw = self._raw_feats(frame)
