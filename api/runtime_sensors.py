@@ -3185,12 +3185,13 @@ class SensorsMixin:
     def feed_video_frame(self, frame, focus=None, frame_right=None, depth=None, semantic=None,
                          nav=0.0, depth_law=None, crashed=False, crash_speed=0.0, crash_kinds=0,
                          g_lat=0.0, g_lon=0.0,
-                         skip_recall=False, dt=0.18, thin=False, parvo=False) -> dict:
+                         skip_recall=False, dt=0.18, thin=False, parvo=False,
+                         ui: bool = False) -> dict:
         """Streaming vision — one frame of a continuous video (webcam / clip) through the STATEFUL
         VideoStream: segment the moving object by temporal-activity (egomotion-compensated), track it
-        as a riding attractor through view-changes, build the scene>object>parts container hierarchy.
+        as a riding attractor through view-changes.
         Holds the frame window + tracker + scene map ACROSS calls (unlike one-shot feed_image). Returns
-        the per-frame trace + the live hierarchy() tree the UI renders («вот контейнер, вот что внутри»)."""
+        the per-frame trace. ⊙ ВИДЫ для UI идут только при `ui=True` — см. ниже."""
         vs = getattr(self, "_video_stream", None)
         if vs is None:
             from process.video import VideoStream
@@ -3356,11 +3357,23 @@ class SensorsMixin:
         if parvo:                         # parvo publishes HELD perception state and leaves: no UI
             return trace                  # payload (that feeds the browser-camera HTTP path; FreeRun
             #                               drops the trace) and no motor — the wheel is thin's organ
+        # ⊙⊙⊙⊙ ПОКАЗ ОБЪЯВЛЯЕТ ВЫЗЫВАЮЩИЙ, И ПО УМОЛЧАНИЮ ЕГО НЕТ (Igor 08-01: «вырезать из UI всё,
+        # что считается только для UI, и показывать только то, что и так считалось»). Ниже — ВИДЫ:
+        # уменьшенные копии удержанного состояния, картинки в PNG, распознанная строка. Ни один из
+        # них тику не нужен; пока никто не смотрит, они чистая трата, и платили её ВСЕ пробы.
+        # ⊙ Образец был рядом: `memory_thumbs` уже гейтились, потому что аудит нашёл, что они жгут
+        # бюджет даже при выключенном отзыве. Здесь то же правило, распространённое на остальное.
+        # ⊗ `hierarchy` СНЯТА совсем, а не загейчена: дерево контейнеров ничего не показывало и
+        # ради этого гоняло разбор предмета на части ВТОРОЙ раз за тик (см. `_object_parts`).
+        if not ui:
+            return trace
         try:
-            trace["hierarchy"] = vs.hierarchy()
             trace["describe"] = vs.describe_object()   # «какое оно» — the foveal object's spoken facets (что·цвет·поверхность)
+            # ⊙ МЕТКА остаётся, ДЕРЕВО ушло: подпись на фовее — это единственное, что UI брал из
+            # `hierarchy`, и берётся она у того же узнавателя напрямую, без разбора на части.
+            trace["object_label"] = vs._object_label(getattr(vs, "_last_object_id", None))
         except Exception:
-            trace["hierarchy"] = {"kind": "scene", "role": "container", "children": []}
+            pass
         try:                              # FOVEA (round, the focus) ⊕ peripheral movers (SEEN, drawn dim)
             import numpy as _np
             from PIL import Image as _PImg2

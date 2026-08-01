@@ -969,7 +969,7 @@ def _object_parts(frame, mask, min_px: "int | None" = None, kmax: int = 4, sil_b
     """РАЗБОР НА ЧАСТИ ДЕРЖИТСЯ, А НЕ СЧИТАЕТСЯ ДВАЖДЫ (физика — в `_object_parts_raw` ниже).
 
     ⊗⊗ Потребителя два — грань «структура» (`_object_structure`) и дерево контейнеров для UI
-    (`hierarchy`), — и каждый звал разбор ЗАНОВО на полном кадре, за один и тот же толстый тик.
+    (СНЯТОЕ дерево `hierarchy`), — и каждый звал разбор ЗАНОВО на полном кадре, за один тик.
     Это не только двойная цена: у чистой функции, вызванной дважды с РАЗОШЕДШИМИСЯ входами (кадр
     или маска успели обновиться между вызовами), два потребителя получили бы РАЗНЫЕ части одного
     предмета — и свели бы их в один адрес, не заметив.
@@ -1452,7 +1452,7 @@ class VideoStream:
         self._learned_sem = LearnedSemantic(grid=8)
         self._sem_teacher_w = 1.0         # exposed maturation read: 1 = pure teacher, →0 as the eye earns it
         self._use_learned_sem = True      # toggle: field reads the LEARNED layer once mature (else pure teacher)
-        self._last_mask = None            # last object mask + frame + id — for hierarchy()
+        self._last_mask = None            # last object mask + frame + id — for the facet path
         self._last_frame_arr = None
         self._coherence_map = None        # MT motion-coherence layer — bright on a motion-defined form (reading)
         # READING — a LONG raw-frame window (the flicker averages out over ~1s) + the throttled directional
@@ -2071,25 +2071,6 @@ class VideoStream:
             except Exception:
                 continue
         return out
-
-    def hierarchy(self):
-        """The perceptual CONTAINER tree the substrate holds now (Igor's «вот контейнер, вот что
-        внутри»): scene (container) > tracked objects (centre/periphery of the scene) > parts
-        (centre-core / periphery-detail by role_topology). Recursive nesting; `role_class` reused per
-        level — no new mechanism, just a visual co-occ fed in. {kind, role, children} — the shape a UI
-        renders directly (the live form of the perception-hierarchy widget)."""
-        objects = []
-        mask, frame, oid = self._last_mask, self._last_frame_arr, self._last_object_id
-        if mask is not None and frame is not None and oid is not None:
-            parts, pids = _object_parts(frame, mask)
-            roles = _part_roles(parts, pids)
-            part_nodes = [{"kind": "part", "id": int(p), "role": roles[p][0],
-                           "star": round(roles[p][1], 2)} for p in pids]
-            objects.append({"kind": "object", "id": int(oid), "role": "centre", "tracked": True,
-                            "label": self._object_label(oid),   # the recognised class, or None
-                            "n_parts": len(part_nodes), "children": part_nodes})
-        return {"kind": "scene", "role": "container",
-                "n_objects": self._tracker.n_objects, "children": objects}
 
     def _sense_camera_presence(self, prev, cur) -> None:
         """A close moving body in a REAL camera = the user is here — the third presence channel

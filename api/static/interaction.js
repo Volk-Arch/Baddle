@@ -182,7 +182,7 @@ async function toggleMic() {
 const micBtn = document.getElementById('mic-toggle');
 if (micBtn) micBtn.addEventListener('click', toggleMic);
 
-// ── «Глаз субстрата» popup — streaming vision: object outline + hierarchy ──
+// ── «Глаз субстрата» popup — streaming vision: object outline + label ──
 //
 // 👁 opens a floating window: live camera with the SEGMENTED object outlined
 // (the substrate draws what it separated by motion), the scene>object>parts
@@ -194,66 +194,6 @@ const CAM_ROLE_COL = {
   container: ['#163a30', '#5DCAA5'], centre: ['#15314f', '#85B7EB'], periphery: ['#2a2a30', '#b4b2a9'],
 };
 
-function renderHierarchy(tree, spatial, describe) {
-  const host = document.getElementById('cam-hierarchy');
-  if (!host) return;
-  host.innerHTML = '';
-  function node(d, lvl) {
-    const wrap = document.createElement('div');
-    wrap.style.cssText = 'margin-left:' + (lvl ? 14 : 0) + 'px;' +
-      (lvl ? 'border-left:1px solid #33343c;padding-left:10px;' : '');
-    const row = document.createElement('div');
-    row.style.cssText = 'display:flex;align-items:center;gap:7px;padding:3px 0;';
-    const col = CAM_ROLE_COL[d.role] || CAM_ROLE_COL.periphery;
-    const label = d.kind === 'scene' ? 'сцена'
-      : d.kind === 'object' ? ((d.label || ('объект #' + d.id)) + (d.tracked ? ' · трекается' : ''))
-      : ('часть #' + d.id);
-    const star = (d.star != null) ? ('star ' + d.star) : '';
-    row.innerHTML = '<span style="color:#e6e6ea;">' + label + '</span>' +
-      '<span style="font-size:11px;padding:1px 7px;border-radius:9px;background:' + col[0] +
-      ';color:' + col[1] + ';">' + d.role + '</span>' +
-      '<span style="font-size:11px;color:#74747c;">' + star + '</span>';
-    wrap.appendChild(row);
-    (d.children || []).forEach((k) => wrap.appendChild(node(k, lvl + 1)));
-    return wrap;
-  }
-  host.appendChild(node(tree, 0));
-  // «что где» — the scene's spatial layout, read from the grid field (SpatialMap.relation): shown when
-  // ≥2 recognised objects share the scene, so the panel carries the LAYOUT, not just the parts tree.
-  if (spatial && spatial.length) {
-    const sp = document.createElement('div');
-    sp.style.cssText = 'margin-top:8px;padding-top:7px;border-top:1px solid #33343c;font-size:12px;color:#9a9aa2;line-height:1.5;';
-    sp.innerHTML = '<span style="color:#74747c;">где что:</span> ' + spatial.map(function (r) {
-      const p = [r.horiz, r.vert, r.depth].filter(function (x) { return x && x !== '—'; }).join(' ');
-      return '<span style="color:#c8c8d0;">' + r.b + '</span> ' + p + ' <span style="color:#74747c;">от</span> <span style="color:#c8c8d0;">' + r.a + '</span>';
-    }).join('; ');
-    host.appendChild(sp);
-  }
-  // «какое оно» — the foveal object's SPOKEN facets (colour/surface), + click-to-teach. The camera
-  // click already focuses the object (POST /api/sensor/video `focus`); «научить» grounds the words.
-  const dHost = document.createElement('div');
-  dHost.style.cssText = 'margin-top:8px;padding-top:7px;border-top:1px solid #33343c;font-size:12px;line-height:1.6;';
-  const dParts = (describe && Object.keys(describe).length)
-    ? Object.entries(describe).map(function (e) { return '<span style="color:#74747c;">' + e[0] + ':</span> <span style="color:#c8c8d0;">' + e[1] + '</span>'; }).join(', ')
-    : '<span style="color:#5a5a62;">свойства пока не выучены</span>';
-  dHost.innerHTML = '<span style="color:#74747c;">какое оно:</span> ' + dParts + ' ';
-  const tb = document.createElement('button');
-  tb.textContent = 'научить';
-  tb.style.cssText = 'margin-left:6px;font-size:11px;padding:1px 8px;border-radius:8px;border:1px solid #33343c;background:#15314f;color:#85B7EB;cursor:pointer;';
-  tb.onclick = function () {
-    const category = (prompt('что это? (Enter — пропустить)') || '').trim();
-    const colour = (prompt('какого цвета?') || '').trim();
-    const texture = (prompt('какая поверхность? (пушистое / гладкое …)') || '').trim();
-    if (!category && !colour && !texture) return;
-    fetch('/api/vision/teach', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ category: category, colour: colour, texture: texture }) })
-      .then(function (r) { return r.json(); })
-      .then(function (j) { if (j && j.ok) { tb.textContent = 'запомнил ✓'; setTimeout(function () { tb.textContent = 'научить'; }, 1500); } })
-      .catch(function () {});
-  };
-  dHost.appendChild(tb);
-  host.appendChild(dHost);
-}
 
 function _pluralObraz(n) {
   const a = n % 10, b = n % 100;
@@ -853,12 +793,9 @@ function _runStreamLoop() {
           const s = (camState.sim && typeof camState.sim.state.wheel === 'number') ? camState.sim.state.wheel : res.motor.steer;
           _updateMotorGauges(s, res.motor.throttle, camState.sim ? (camState.sim.state.speed || 0) : null);
         }
-        camState.label = (res.hierarchy && res.hierarchy.children && res.hierarchy.children[0]
-          && res.hierarchy.children[0].label) || null;
-        camState._hierTick = (camState._hierTick || 0) + 1;   // throttle → the tree doesn't jump every frame
-        const _hierEl = document.getElementById('cam-hierarchy');
-        if (res.hierarchy && camState._hierTick % 5 === 0 && _hierEl && _hierEl.offsetParent !== null)
-          renderHierarchy(res.hierarchy, res.spatial, res.describe);
+        // ⊗ Дерево контейнеров снято (Igor 08-01: «иерархия как будто вообще не работает и лишний
+        // функционал»). Подпись на фовее — единственное, что отсюда бралось, — приходит своим полем.
+        camState.label = res.object_label || null;
         if (camState.showRecall === false) { /* «строить образ» off — leave the «выключено» placeholder, no swap */ }
         else if (res.scene_recall) renderSceneRecall(res.scene_recall);   // «о чём думает» = whole scene (mosaic
         else if (res.memory_thumbs) renderThumbs(res.memory_thumbs);      // from saccades) ▸ fallback: one object
