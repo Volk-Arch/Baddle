@@ -904,7 +904,19 @@ def _depth_segments(depth, min_frac: float = 0.006, gaze=None):
     return sorted([lbl == i for i in keep], key=lambda m: -int(m.sum()))
 
 
-def _segment_objects(frames, depth=None, gaze=None):
+def _up_mask(m, hw):
+    """Маска из единиц окна обратно в пиксели кадра — повтором, без интерполяции.
+
+    ⊙ Маска БУЛЕВА: интерполировать её нельзя (получились бы доли принадлежности), а повтор —
+    это ровно обратное к блочной выборке, которой окно и получено."""
+    a = np.asarray(m)
+    th, tw = int(hw[0]), int(hw[1])
+    ky = max(1, -(-th // a.shape[0]))
+    kx = max(1, -(-tw // a.shape[1]))
+    return np.repeat(np.repeat(a, ky, axis=0), kx, axis=1)[:th, :tw]
+
+
+def _segment_objects(frames, depth=None, gaze=None, out_hw=None):
     """Objects from the scene — the ONE depth-first path, stereo-ready. `depth` (a disparity map) is the
     SEAM: given it (stereo, soon), segment by depth coherence (`_depth_segments`) — the clean general
     binder. Until stereo, depth is None → fall back to MOTION ⊕ GOOD-CONTINUATION (Igor #2): the moving
@@ -924,6 +936,12 @@ def _segment_objects(frames, depth=None, gaze=None):
         masks = masks + _mask_components(coh, thr_k=0.5)   # stricter cut: only a clean coherent figure
     if not masks:
         return []
+    # ⚠⚠ ОКНО ЖИВЁТ НА ОПОРНОЙ СЕТКЕ, а маски читаются НА КАДРЕ. Без обратного хода формы
+    # разъехались бы МОЛЧА: у `_track_object` стоит guard `m.shape == fov.shape`, то есть предмет
+    # просто перестал бы находиться — «объектов нет» вместо ошибки. Ровно тот сорт стыка, что
+    # сегодня уже дважды ловился в этом файле.
+    if out_hw is not None and tuple(np.shape(masks[0])) != tuple(out_hw):
+        masks = [_up_mask(m, out_hw) for m in masks]
     union = masks[0].copy()
     for m in masks[1:]:
         union |= m
@@ -1520,12 +1538,24 @@ class VideoStream:
         (shift from `_egomotion` ⊕ scale from `_global_scale`) so the BACKGROUND is stable across the
         window and `_temporal_activity` sees only the object's OWN motion. Bounded to activity_window.
         The caller passes the already-computed self-motion (dx,dy,s) so it isn't recomputed per frame."""
-        g = _grey(arr) if arr.ndim == 3 else np.asarray(arr, dtype=float)
+        # ⊙⊙⊙⊙ ОКНО ЖИВЁТ НА ОПОРНОЙ СЕТКЕ, и это следует из того, КТО его читает. На ездовом
+        # тракте — никто, кому нужна плотность: `_segment_objects` при живой глубине выходит
+        # ПЕРВОЙ СТРОКОЙ (`_depth_segments`), `_motion_coherence` считается только когда глубины
+        # нет, а `_temporal_activity` даёт БУЛЕВО из средних. То есть полнокадровое окно
+        # варпилось каждый тик почти ни для кого: 104 мс на шесть мест (`vision_scaling_probe`).
+        # ⊙ И это ещё физиология, а не только цена: движение — величина МАГНО, а магно по
+        # определению НИЗКОЧАСТОТЕН по пространству (шапка `phase_visual`: «coarse 0.05 — что
+        # магно actually wants»). Считать его на самой плотной сетке — противоречие в терминах.
+        from adapters.phase_visual import field as _fieldw
+        arr_f = _fieldw(arr)
+        _kw = np.shape(arr_f)[1] / max(np.shape(arr)[1], 1)     # пиксельные сдвиги — в единицы окна
+        g = _grey(arr_f) if np.ndim(arr_f) == 3 else np.asarray(arr_f, dtype=float)
         prev = getattr(self, "_prev_frame", None)
         if self._frames and prev is not None and getattr(prev, "shape", None) == arr.shape:
             try:
                 if dx is None:
                     dx, dy = _egomotion(prev, arr); s = _global_scale(prev, arr)
+                dx, dy = float(dx) * _kw, float(dy) * _kw
                 h, w = g.shape
                 # ⊙ ОДНОЙ СТОПКОЙ, а не покадрово: параметры эгодвижения у всех кадров окна ОДНИ.
                 rolled = [np.roll(np.roll(f, int(dy), axis=0), int(dx), axis=1) for f in self._frames]
@@ -1765,8 +1795,9 @@ class VideoStream:
         depth = getattr(self, "_depth_map", None)       # stereo disparity (opt-in); None on the mono path
         # взгляд вождения — тот же держащийся, что ведёт фовею (`_gaze_state`); порог обнаружения
         # локален к нему, см. `_depth_segments`
-        self._last_masks = _segment_objects(self._frames, depth,
-                                            gaze=(getattr(self, "_gaze_state", None) or {}).get("gaze"))
+        self._last_masks = _segment_objects(
+            self._frames, depth, gaze=(getattr(self, "_gaze_state", None) or {}).get("gaze"),
+            out_hw=g.shape)
         # MT motion-coherence layer — an available slice of vision (drive preview + the reading arc's input).
         # On a plain scene the map is faint/empty; on a motion-defined form (text from flicker) the figure
         # lifts out where energy sees only noise (probe 2026-07-13). Computed on the mono path only (stereo
