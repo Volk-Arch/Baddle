@@ -65,18 +65,31 @@ def priority_map(frame: np.ndarray, prev: "np.ndarray | None" = None, win: "int 
     ⊙ Окно — в единицах СЕТЧАТКИ (`phase_visual.px`), а не в голых пикселях: на вдвое более широком
     кадре неизменные 9 px считали бы контраст по вдвое меньшему УГЛУ, то есть салиентность стала бы
     другой величиной при том же мире."""
-    from adapters.phase_visual import px as _px
+    from adapters.phase_visual import px as _px, box_filter as _box, _resolve_device
+    import torch
     win = _px(9, odd=True) if win is None else int(win)
     L = _luminance(frame)
     if L.max() > 1.0:
         L = L / 255.0
-    contrast = np.sqrt(np.maximum(uniform_filter(L * L, win) - uniform_filter(L, win) ** 2, 0.0))
-    colour = uniform_filter(_saturation(frame / 255.0 if np.asarray(frame).max() > 1.0 else frame), win)
-    sal = _norm(contrast) + _norm(colour)
+    # ⊙⊙ ЧЕТЫРЕ ФИЛЬТРА С ОДНИМ ОКНОМ — ЭТО СТОПКА, А НЕ ЧЕТЫРЕ ПРОХОДА. Контраст просит два
+    # (⟨L²⟩ и ⟨L⟩), цвет один, движение один, и окно у всех одно и то же. По отдельности на CPU при
+    # 1024×576 это 54 мс тика на восемь вызовов — больше, чем весь фронт-энд глаза.
+    # ⚠ Величина та же: `box_filter` воспроизводит `uniform_filter(mode='reflect')` дословно, включая
+    # несимметричное окно при чётном размере (сверено при переносе банка: 9.2e-08 на float32).
+    sat = _saturation(frame / 255.0 if np.asarray(frame).max() > 1.0 else frame)
+    mot = None
     if prev is not None:
         pL = _luminance(prev)
         if pL.shape == L.shape:
-            sal = sal + _norm(uniform_filter(np.abs(L - (pL / 255.0 if pL.max() > 1.0 else pL)), win))
+            mot = np.abs(L - (pL / 255.0 if pL.max() > 1.0 else pL))
+    layers = [L * L, L, sat] + ([mot] if mot is not None else [])
+    _t = torch.as_tensor(np.stack(layers), dtype=torch.float64, device=_resolve_device())
+    _f = _box(_t, win).cpu().numpy()
+    contrast = np.sqrt(np.maximum(_f[0] - _f[1] ** 2, 0.0))
+    colour = _f[2]
+    sal = _norm(contrast) + _norm(colour)
+    if mot is not None:
+        sal = sal + _norm(_f[3])
     # central bias — the object of interest tends toward the centre of gaze (a soft Gaussian, cached per shape)
     return _norm(sal) * (0.4 + 0.6 * _centre_bias(*L.shape))  # centre-weighted, never fully zero
 
