@@ -57,6 +57,15 @@ def _centre_bias(H: int, W: int) -> np.ndarray:
     return c
 
 
+def _area_mean(a, s: int):
+    """Уменьшение УСРЕДНЕНИЕМ ПО ПЛОЩАДИ — честный низкочастотный фильтр, та же оптика, что
+    объявляет `carla_host._to_retina`; билинейное здесь врало бы по контрасту."""
+    a = np.asarray(a, dtype=float)
+    h, w = a.shape[0] // s * s, a.shape[1] // s * s
+    b = a[:h, :w]
+    return b.reshape((h // s, s, w // s, s) + a.shape[2:]).mean((1, 3))
+
+
 def priority_map(frame: np.ndarray, prev: "np.ndarray | None" = None, win: "int | None" = None) -> np.ndarray:
     """Bottom-up attention field: local contrast (edges) + colour saturation + motion (if a prev
     frame is given) + a central bias. Each normalised so none dominates by raw scale. This is the
@@ -65,8 +74,24 @@ def priority_map(frame: np.ndarray, prev: "np.ndarray | None" = None, win: "int 
     ⊙ Окно — в единицах СЕТЧАТКИ (`phase_visual.px`), а не в голых пикселях: на вдвое более широком
     кадре неизменные 9 px считали бы контраст по вдвое меньшему УГЛУ, то есть салиентность стала бы
     другой величиной при том же мире."""
-    from adapters.phase_visual import px as _px, box_filter as _box, _resolve_device
+    from adapters.phase_visual import px as _px, box_filter as _box, _resolve_device, scale as _sc
     import torch
+    # ⊙⊙⊙⊙ ВНИМАНИЕ СЧИТАЕТСЯ НА ОПОРНОМ ШАГЕ, А НЕ НА ПЛОТНОСТИ ИСТОЧНИКА — тот же закон, что у
+    # банка Gabor, и карта внимания просто выпала из его формулировки. Окно здесь УЖЕ угловое
+    # (`px(9)` растёт вместе с кадром), значит на плотном источнике те же 16× отсчётов дают ТОТ ЖЕ
+    # ответ дороже: салиентность — это где КОНТРАСТНО в углу, а не в пикселях.
+    # ⚠ Мерено при 1024 (scale=4): карта 57.5 → 2.5 мс (23×), а ТОЧКА ВЗГЛЯДА уезжает на медиану
+    # 3 px, максимум 7 — при радиусе фовеи ~80-100 px, то есть взгляд садится на то же самое.
+    # ⊙ Почему это важнее своей цены: взгляд стоит В НАЧАЛЕ тика и тянет за собой фовеальный кроп и
+    # всё, что на нём. Ошибка плотности здесь не остаётся здесь.
+    _s = int(round(_sc())) if _sc() > 1.0 else 1
+    if _s > 1 and min(np.shape(frame)[:2]) > 4 * _s:
+        _o_hw = np.shape(frame)[:2]
+        frame = _area_mean(frame, _s)
+        prev = _area_mean(prev, _s) if prev is not None else None
+        win = 9 if win is None else max(3, int(win) // _s)
+    else:
+        _o_hw = None
     win = _px(9, odd=True) if win is None else int(win)
     L = _luminance(frame)
     if L.max() > 1.0:
@@ -91,7 +116,12 @@ def priority_map(frame: np.ndarray, prev: "np.ndarray | None" = None, win: "int 
     if mot is not None:
         sal = sal + _norm(_f[3])
     # central bias — the object of interest tends toward the centre of gaze (a soft Gaussian, cached per shape)
-    return _norm(sal) * (0.4 + 0.6 * _centre_bias(*L.shape))  # centre-weighted, never fully zero
+    out = _norm(sal) * (0.4 + 0.6 * _centre_bias(*L.shape))  # centre-weighted, never fully zero
+    if _o_hw is not None:                       # обратно в координаты кадра — контракт не меняется
+        from process.video import _up as _upz
+        out = _upz(torch.as_tensor(out, dtype=torch.float64,
+                                   device=_resolve_device()), _o_hw).cpu().numpy()
+    return out
 
 
 # ⊙⊙⊙⊙ ФОВЕЯ ОБЪЯВЛЕНА В ПИКСЕЛЯХ, А НЕ В ДОЛЕ КАДРА — и это делает её угловой размер СВОЙСТВОМ
