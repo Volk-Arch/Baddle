@@ -47,6 +47,36 @@ def _grey(a):
     return (a[..., 0] + a[..., 1] + a[..., 2]) / 3
 
 
+def _block_max(sem, hw):
+    """В опорную сетку МАКСИМУМОМ по блоку — для МЕТОК и для БЛИЗОСТИ. Не средним.
+
+    ⊙⊙⊙⊙ ДЛЯ ГЛУБИНЫ ЭТО ФИЗИКА, А НЕ ОСТОРОЖНОСТЬ, и она меряна. Area-mean — правильная оптика
+    для ЯРКОСТИ (камера и правда усредняет свет по площади сенсельки), но для ДАЛЬНОСТИ он врёт
+    на границе окклюзии: усреднив столб и дорогу за ним, он выдумывает поверхность на
+    промежуточной дальности — которой нет ни там, ни там. Проверено исходом: поле, собранное на
+    усреднённой глубине, дало 2 → 106 съездов на сиде 1. Максимум близости = БЛИЖАЙШАЯ
+    поверхность блока, то есть «сенселька, увидевшая препятствие, докладывает препятствие».
+
+    ⊙ Для МЕТОК то же правило и по той же форме. Усреднять их нельзя тем более: между «дорогой»
+    (1) и «пешеходом» (3) нет середины, area-mean выдал бы 2 — «красную стену» — там, где её нет.
+    Ближайший сосед тоже не годится: редкие классы (красный ~1% кадра, пешеход) он выбивает
+    децимацией, а это ровно та дыра, из-за которой редкий класс и не выучивается.
+    Метки упорядочены по возрастанию критичности (0 прочее · 1 асфальт · 2 стоп-линия при
+    красном · 3 пешеход), поэтому максимум = «худшее, что тут есть».
+    ⇒ Обе величины сводит ОДНО правило: **блок, в котором есть опасность, ЕСТЬ опасный блок**,
+    и ошибается оно в безопасную сторону — расширяет редкое и близкое, а не стирает.
+
+    ⚠ Форма входа решает: совпали — вернуть как есть (при 256 это тождество)."""
+    a = np.asarray(sem)
+    H, W = a.shape[0], a.shape[1]
+    th, tw = int(hw[0]), int(hw[1])
+    if (H, W) == (th, tw):
+        return a
+    sy, sx = max(1, H // th), max(1, W // tw)
+    h, w = th * sy, tw * sx
+    return a[:h, :w].reshape(th, sy, tw, sx).max(1).max(2).astype(a.dtype)
+
+
 def _egomotion(a, b) -> "tuple[int, int]":
     """Global frame shift of b relative to a (dx, dy) via phase correlation — the viewpoint's own
     motion between frames (optical flow's global component), no cv2. Drives path integration: as I
@@ -2170,8 +2200,22 @@ class VideoStream:
         # sense (forward zoom), which also prices lateral steps (перегрузка).
         if depth_now is not None:
             try:
+                from adapters.phase_visual import field as _fieldz
                 from process.affordance_field import AffordanceField
-                movers = self._field_movers(dx, dy, scale, rel_thick, depth=depth_now)
+                # ⊙⊙⊙⊙ ВСЯ ЭТА СЕМЬЯ ЖИВЁТ НА ПОЛЕ, и это не оптимизация, а её собственное
+                # объявление: у `build` в докстроке стоит «depth: **retina-size** nearness map»,
+                # а подавалась полнокадровая. `carla_host._to_retina` говорит то же словами —
+                # «поле и статистики глубины разрешения не требуют: медианы строк и массовые
+                # гейты от пикселей не резче». Живой хост так и отдавал; в процессе — нет.
+                # ⚠⚠ ЕДИНИЦЫ. `_field_movers` и `ground_domain` выводят ВСЁ из `depth.shape`,
+                # поэтому на поле они самосогласованы сами. Наружу торчат ровно два входа в
+                # ПИКСЕЛЯХ — сдвиг эгодвижения и семантика; их и надо перевести вместе с
+                # глубиной, иначе получится молчаливое расхождение единиц (оно не падает).
+                _fs = np.shape(_fieldz(arr))[:2]        # опорная сетка ЭТОГО кадра
+                depth_f = _block_max(depth_now, _fs)    # ⚠ близость — МАКСИМУМОМ, не средним
+                _k = depth_f.shape[1] / max(np.shape(depth_now)[1], 1)
+                dxf, dyf = float(dx) * _k, float(dy) * _k
+                movers = self._field_movers(dxf, dyf, scale, rel_thick, depth=depth_f)
                 spd = float(np.clip((float(self._last_speed) - 1.0) / 0.04, 0.05, 1.0))
                 # the sensor's declared nearness law (rectification-grade): the sim world hands its
                 # own; the disparity path is the pinhole family with an uncalibrated scale for now
@@ -2185,11 +2229,12 @@ class VideoStream:
                 # the GT when present, then the field reads the LEARNED layer once mature (the teacher only
                 # still supplies the rare safety-critical hazards red/ped). Real camera (semantic=None) →
                 # learned alone. Falsifiable: _sem_teacher_w falls as the eye earns road/verge.
-                sem_for_field = semantic
+                sem_for_field = (_block_max(semantic, depth_f.shape)
+                                 if semantic is not None else None)
                 try:
                     if semantic is not None:
                         self._learned_sem.observe(frame, semantic)
-                    learned = self._learned_sem.predict(frame, np.asarray(depth_now).shape)
+                    learned = self._learned_sem.predict(frame, depth_f.shape)
                     mat = self._learned_sem.maturity
                     self._sem_teacher_w = round(1.0 - mat, 2)
                     if learned is not None and mat >= 0.5 and self._use_learned_sem:
@@ -2202,7 +2247,7 @@ class VideoStream:
                         # A hazard the world DECLARES is not a hazard the substrate recognises, so
                         # the guard is gone with the field's hazard layer (Igor 07-28).
                 except Exception:
-                    sem_for_field = semantic
+                    pass
                 # VOXEL ON THE CAR — the held VOLUME: the third dimension the BEV projection
                 # drops (height). Same held rule (observation overwrites, the unseen lives),
                 # same egomotion (warp = the BEV re-warp one floor up), fed by the SAME depth
@@ -2222,13 +2267,13 @@ class VideoStream:
                     if vd is None:
                         vd = self._voxel_drive = _VF(
                             ((-_XMv, _XMv), (-0.9, 0.45), (0.125, _ZMv), 0.125))
-                    h_d, w_d = np.asarray(depth_now).shape
+                    h_d, w_d = depth_f.shape[0], depth_f.shape[1]
                     v_design = float(law[2]) if len(law) > 2 else 1.0
                     self._vox_warp = (spd * v_design * float(rel_thick) * 0.18,
-                                      2.0 * float(dx) / max(w_d, 1))  # yaw = dx/f (fov-90 pinhole)
+                                      2.0 * float(dxf) / max(w_d, 1))  # yaw = dx/f (fov-90 pinhole)
                     vd.warp(*self._vox_warp)
-                    t_map = np.clip(np.asarray(depth_now, float)
-                                    / (float(np.max(depth_now)) + 1e-9), 1e-3, 1.0)
+                    t_map = np.clip(np.asarray(depth_f, float)
+                                    / (float(np.max(depth_f)) + 1e-9), 1e-3, 1.0)
                     # t at the ceiling means «zero distance from the lens» — unphysical for any
                     # OUTWARD sensor (UE5's depth target leaks such texels along its bottom
                     # row); a hole, not a claim — ingest leaves holes alone
@@ -2266,10 +2311,10 @@ class VideoStream:
                             pass
                 except Exception:
                     pass
-                self._last_field = fobj.build(depth_now, movers=movers,
+                self._last_field = fobj.build(depth_f, movers=movers,
                                               speed_frac=spd, semantic=sem_for_field,
                                               nav=float(nav), law=law,
-                                              ego_dx_px=float(dx),
+                                              ego_dx_px=float(dxf),
                                               dt_s=float(rel_thick) * 0.18,
                                               voxel=vd,
                                               # what memory says about the unseen ahead — published by
