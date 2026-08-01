@@ -32,6 +32,19 @@ def _grey(a):
     return _g(a)
 
 
+def _lk(x):
+    """ВЗГЛЯД из чего угодно: если пришёл взгляд — он же, если массив — взгляд на него.
+
+    ⊙⊙ ВТОРОЙ СЛОЙ. Гейт плотности ловит нарушителя по отношению времён — это вывод. Чтобы стало
+    ФАКТОМ, органы принимают не массив, а ВЗГЛЯД (`phase_visual.Look`), у которого две именованные
+    двери на полную плотность (`.src`, `.grey_src`) и одна на опорную (`.field`). Тогда «кто читает
+    источник» читается ПРЯМО (`scripts/source_readers_probe.py`), а не выводится из профиля.
+    ⚠ Массив принимается по-прежнему — иначе пришлось бы переписать полтора десятка проб разом, и
+    правка перестала бы быть проверяемой чанком. Внутренний тракт передаёт ВЗГЛЯД."""
+    from adapters.phase_visual import Look, look as _look
+    return x if isinstance(x, Look) else _look(x)
+
+
 def _block_max(sem, hw):
     """В опорную сетку МАКСИМУМОМ по блоку — для МЕТОК и для БЛИЗОСТИ. Не средним.
 
@@ -71,10 +84,9 @@ def _egomotion(a, b) -> "tuple[int, int]":
     # долях (`_spatial.shift(dx/w)`, вергенция вокселя `2·dx/w`). Найти пик с точностью до пикселя
     # ИСТОЧНИКА значило бы купить разрешение, которое некому получить, — и заплатить за него тремя
     # преобразованиями Фурье по полному кадру плюс двумя полнокадровыми переводами в серый.
-    from adapters.phase_visual import look as _looke
-    _w0 = np.shape(a)[1]
-    a = _looke(a).grey
-    b = _looke(b).grey
+    _w0 = np.shape(_lk(a).src)[1]
+    a = _lk(a).grey
+    b = _lk(b).grey
     h, w = a.shape
     _back = _w0 / max(w, 1)                          # ответ возвращается в пикселях ИСТОЧНИКА
     # ⊙ ТРИ ПРЕОБРАЗОВАНИЯ ФУРЬЕ ПО ПОЛНОМУ КАДРУ РАДИ ДВУХ ЦЕЛЫХ ЧИСЕЛ. Величина на выходе —
@@ -108,8 +120,7 @@ def _looming(prev, cur, nb: int = 40) -> int:
         # ⊙⊙⊙⊙ ВЕЛИЧИНА ОТСЮДА — СДВИГ В СОРОКА РАДИАЛЬНЫХ КОРЗИНАХ, и на полном кадре он считался
         # с 590 тыс. отсчётов вместо 37 тыс. Сорок корзин не становятся точнее от шестнадцатикратной
         # выборки — они становятся дороже: 21 мс тонкого тика (`vision_scaling_probe`, ×26).
-        from adapters.phase_visual import look as _look
-        g = _look(f).grey
+        g = _lk(f).grey
         h, w = g.shape
         cache = _LOOM_BINS.get((h, w, nb))
         if cache is None:                            # rad/bins depend only on shape → build once per shape
@@ -646,9 +657,8 @@ def _global_scale(prev, cur, foe=None, lo: float = 0.96, hi: float = 1.04, steps
     from adapters.phase_visual import _resolve_device
     # ⊙ Зум БЕЗРАЗМЕРЕН, поэтому опорная сетка не требует и обратного хода: перебор семнадцати
     # масштабов идёт по кадру в шестнадцать раз меньшему, и отвечает тем же числом.
-    from adapters.phase_visual import look as _looks
-    a = _looks(prev).grey if np.ndim(prev) == 3 else np.asarray(_looks(prev).field, dtype=float)
-    b = _looks(cur).grey if np.ndim(cur) == 3 else np.asarray(_looks(cur).field, dtype=float)
+    a = _lk(prev).grey if np.ndim(_lk(prev).src) == 3 else np.asarray(_lk(prev).field, dtype=float)
+    b = _lk(cur).grey if np.ndim(_lk(cur).src) == 3 else np.asarray(_lk(cur).field, dtype=float)
     if a.shape != b.shape or min(a.shape) < 20:
         return 1.0
     h, w = a.shape
@@ -1586,10 +1596,9 @@ class VideoStream:
         # ⊙ И это ещё физиология, а не только цена: движение — величина МАГНО, а магно по
         # определению НИЗКОЧАСТОТЕН по пространству (шапка `phase_visual`: «coarse 0.05 — что
         # магно actually wants»). Считать его на самой плотной сетке — противоречие в терминах.
-        from adapters.phase_visual import look as _lookw
-        _lk = _lookw(arr)
-        _kw = np.shape(_lk.field)[1] / max(np.shape(arr)[1], 1)  # пиксельные сдвиги — в единицы окна
-        g = _lk.grey if np.ndim(_lk.field) == 3 else np.asarray(_lk.field, dtype=float)
+        _l = _lk(arr)
+        _kw = np.shape(_l.field)[1] / max(np.shape(_l.src)[1], 1)  # пиксельные сдвиги — в единицы окна
+        g = _l.grey if np.ndim(_l.field) == 3 else np.asarray(_l.field, dtype=float)
         prev = getattr(self, "_prev_frame", None)
         if self._frames and prev is not None and getattr(prev, "shape", None) == arr.shape:
             try:
@@ -1697,10 +1706,10 @@ class VideoStream:
         ⊙ `full=False` (тонкий тик) — маска фовеи и полный серый НЕ строятся: тонкий вызов их
         отбрасывал, а стоили они полнокадровых `mgrid` и `_grey`. Толстому они нужны, и он их берёт
         на ПОЛНОЙ плотности — фовея и есть то единственное, что читает источник как он есть."""
-        from adapters.phase_visual import look as _look
         from process.saccade import priority_map
-        arr = np.asarray(arr)
-        fld = _look(arr).field                          # ПОЛЕ — одна выборка на кадр, на всех
+        _l = _lk(arr)
+        arr = _l.src                                    # ⊙ ДВЕРЬ: фовея живёт в пикселях источника
+        fld = _l.field                                  # ПОЛЕ — одна выборка на кадр, на всех
         H, W = fld.shape[0], fld.shape[1]                # величины ниже — В ЕДИНИЦАХ ПОЛЯ
         click, age = getattr(self, "_focus_point", None), float(getattr(self, "_focus_age", 0))
         if click is not None and age > 0:               # a click saccade holds the gaze ~1.5s of REAL time
@@ -1780,7 +1789,7 @@ class VideoStream:
         if depth is not None:
             # ⊙ БЛИЗОСТЬ СУБСТРАТ-ОТНОСИТЕЛЬНА (фовея против медианы сцены) — а такая величина от
             # плотности не зависит: она и считается на поле, вместе со своей маской.
-            dfl = _look(depth).field
+            dfl = _lk(depth).field
             fh, fw = dfl.shape[0], dfl.shape[1]
             rf = max(2.0, rad * fh / max(1, sh))
             _yo, _xo = np.ogrid[0:fh, 0:fw]
@@ -1809,7 +1818,7 @@ class VideoStream:
         # ⊙ ЯРКОСТЬ ИСТОЧНИКА — ЛЕНИВЫЙ канал взгляда, а не проход на каждый толстый тик:
         # её тянут только фовеальный кроп (там хватит кропа) и чтение (там нужен весь кадр,
         # но оно и включается лишь на текстовой сцене). Отдаётся сам ВЗГЛЯД — спросит, кому надо.
-        return gx, gy, fov, _look(arr), sh, sw
+        return gx, gy, fov, _l, sh, sw
 
     def _track_object(self, frame, gaze=None):
         """Active FOVEATION (biology) → (object_id, is_new). The gaze lands on the most INTERESTING point
@@ -1830,15 +1839,14 @@ class VideoStream:
         # такой правки СУДЯТ, а не сверяются. ⊗ Прежний отказ был от uint8 и по другой причине —
         # тихое ПЕРЕПОЛНЕНИЕ на вычитаниях у семи читателей `_last_frame_arr`; у float32 арифметика
         # та же, и это возражение к нему не относится.
-        arr = np.asarray(frame, dtype=np.float32)
+        _l = _lk(frame)
+        arr = np.asarray(_l.src, dtype=np.float32)      # ⊙ ДВЕРЬ: грани объявлены полными
         from process.saccade import fovea_radius as _fov_r   # нужен ОБЕИМ ветвям ниже
         if gaze is None:
             # ⊙ СЫРОЙ кадр, а не его float64-копия: выборка поля памятлива по ТОЖДЕСТВУ, и с копией
             # тонкий тик и толстый считали бы одно и то же поле дважды за кадр.
-            gx, gy, fov, _lk, H, W = self._select_gaze(frame)
+            gx, gy, fov, _l, H, W = self._select_gaze(_l)
         else:
-            from adapters.phase_visual import look as _lookt
-            _lk = _lookt(frame)
             H, W = np.shape(arr)[0], np.shape(arr)[1]
             gx, gy = float(gaze[0]), float(gaze[1])
             rad = max(6, int(_fov_r((H, W))))           # same round fovea _select_gaze builds
@@ -1869,7 +1877,7 @@ class VideoStream:
         # car). Static is primary; motion is the overlay for text a still frame can't carry (probe 07-13).
         text_here = False
         if depth is None and not e_compact:
-            g = _lk.grey_src                             # ЧТЕНИЕ — единственный, кому нужен весь кадр
+            g = _l.grey_src                              # ⊙ ДВЕРЬ: чтению нужен весь кадр
             mx = float(g.max())                          # dark ink is a MINORITY on a light page, so measure
             ink = float((g < 0.6 * mx).mean()) if mx > 5 else 0.0   # the fraction notably darker than the paper
             static_text = (0.01 < ink < 0.5) and (mx - float(g.min()) > 40)   # dark structure on a light field

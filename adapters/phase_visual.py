@@ -182,18 +182,32 @@ class Look:
       `field`    — выборка в ОПОРНУЮ сетку: всё, чья величина угловая;
       `grey`     — яркость ПОЛЯ (магно: движение, надвигание, эгодвижение, внимание);
       `grey_src` — яркость ИСТОЧНИКА (фовеальный кроп и чтение — там нужна деталь).
-    ⊙ Ленивы намеренно: тонкий тик не платит за то, чего не спросил."""
+    ⊙ Ленивы намеренно: тонкий тик не платит за то, чего не спросил.
 
-    __slots__ = ("src", "_field", "_grey", "_grey_src")
+    ⊙⊙⊙⊙ ВТОРОЙ СЛОЙ: ДВЕРЬ К ИСТОЧНИКУ ОДНА И ИМЕНОВАННАЯ. Гейт `vision_scaling_probe` ловит
+    нарушителя по ОТНОШЕНИЮ ВРЕМЁН — а это вывод, не факт: он шумит на границе и молчит про орган,
+    который читает источник ДЁШЕВО. Здесь же читатель объявляет себя САМИМ ДОСТУПОМ: `.src` и
+    `.grey_src` — единственные двери на полную плотность, и обе умеют сказать, кто вошёл
+    (`watch_source`). Цена, когда никто не смотрит, — одна проверка `is None` на обращение.
+    ⇒ «кто читает источник» перестаёт быть догадкой по профилю и становится СПИСКОМ ИМЁН."""
+
+    __slots__ = ("_src", "_field", "_grey", "_grey_src")
 
     def __init__(self, src):
-        self.src = src
+        self._src = src
         self._field = self._grey = self._grey_src = None
+
+    @property
+    def src(self):
+        """ДВЕРЬ К ИСТОЧНИКУ — полная плотность. Кто сюда вошёл, тот и объявил себя."""
+        if _SRC_WATCH is not None:
+            _SRC_WATCH("src")
+        return self._src
 
     @property
     def field(self):
         if self._field is None:
-            self._field = _sample_field(self.src)
+            self._field = _sample_field(self._src)     # ⊙ мимо двери: выборка ЕСТЬ разрешённый читатель
         return self._field
 
     @property
@@ -204,9 +218,24 @@ class Look:
 
     @property
     def grey_src(self):
+        """Яркость ИСТОЧНИКА — вторая и последняя дверь на полную плотность."""
+        if _SRC_WATCH is not None:
+            _SRC_WATCH("grey_src")
         if self._grey_src is None:
-            self._grey_src = grey(self.src)
+            self._grey_src = grey(self._src)
         return self._grey_src
+
+
+#: Наблюдатель за дверями к источнику. `None` в продакшене — тогда обращение стоит одну проверку.
+#: Ставится ПРОБОЙ (`watch_source`), чтобы «кто читает источник» был списком имён, а не догадкой.
+_SRC_WATCH = None
+
+
+def watch_source(fn):
+    """Поставить (или снять, передав None) наблюдателя за `.src` / `.grey_src`. Возвращает прежнего."""
+    global _SRC_WATCH
+    prev, _SRC_WATCH = _SRC_WATCH, fn
+    return prev
 
 
 _LOOKS: list = []                                  # последние взгляды: [(кадр, Look), …], до четырёх
