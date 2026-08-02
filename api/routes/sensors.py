@@ -444,7 +444,10 @@ def api_sensor_video():
                                  crash_kinds=int(data.get("crash_kinds", 0) or 0),   # bitmask: 1 off-road · 2 red · 4 oncoming
                                  skip_recall=bool(data.get("skip_recall", False)),
                                  dt=float(data.get("dt", 0.18) or 0.18),   # real seconds since the previous frame
-                                 ui=True)   # ⊙ на этом конце ЕСТЬ зритель — виды нужны
+                                 ui=True,   # ⊙ на этом конце ЕСТЬ зритель — виды нужны
+                                 # ⊙ а ЧТО он хочет видеть — его галочка, и она доходит СЮДА, а не
+                                 # гаснет в браузере: смысл выключателя в том, чтобы НЕ СЧИТАТЬ.
+                                 objects=bool(data.get("show_objects", True)))
 
     return jsonify({"ok": True, **result})
 

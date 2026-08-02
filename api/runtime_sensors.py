@@ -3186,12 +3186,13 @@ class SensorsMixin:
                          nav=0.0, depth_law=None, crashed=False, crash_speed=0.0, crash_kinds=0,
                          g_lat=0.0, g_lon=0.0,
                          skip_recall=False, dt=0.18, thin=False, parvo=False,
-                         ui: bool = False) -> dict:
+                         ui: bool = False, objects: bool = True) -> dict:
         """Streaming vision — one frame of a continuous video (webcam / clip) through the STATEFUL
         VideoStream: segment the moving object by temporal-activity (egomotion-compensated), track it
         as a riding attractor through view-changes.
         Holds the frame window + tracker + scene map ACROSS calls (unlike one-shot feed_image). Returns
-        the per-frame trace. ⊙ ВИДЫ для UI идут только при `ui=True` — см. ниже."""
+        the per-frame trace. ⊙ ВИДЫ для UI идут только при `ui=True`, а РАЗБОР внутри них — только при
+        `objects=True` (галочка зрителя): первое про вызывающего, второе про его выбор — см. ниже."""
         vs = getattr(self, "_video_stream", None)
         if vs is None:
             from process.video import VideoStream
@@ -3372,58 +3373,63 @@ class SensorsMixin:
             # не помог бы — работа не падала, она просто не доходила до руля.
             self._motor_emit(trace, dt)
             return trace
-        try:
-            trace["describe"] = vs.describe_object()   # «какое оно» — the foveal object's spoken facets (что·цвет·поверхность)
-            # ⊙ МЕТКА остаётся, ДЕРЕВО ушло: подпись на фовее — это единственное, что UI брал из
-            # `hierarchy`, и берётся она у того же узнавателя напрямую, без разбора на части.
-            trace["object_label"] = getattr(vs, "_last_label", None)   # ЧИТАЕТ, не считает
-        except Exception:
-            pass
-        try:                              # FOVEA (round, the focus) ⊕ peripheral movers (SEEN, drawn dim)
-            import numpy as _np
-            from PIL import Image as _PImg2
-            fov = getattr(vs, "_last_fovea", None)
-            if fov is not None:
-                trace["object_fovea"] = fov              # {cx, cy, r} norm — the bright round high-acuity focus
-                trace["object_bbox"] = [round(fov["cx"] - fov["r"], 3), round(fov["cy"] - fov["r"], 3),
-                                        round(2 * fov["r"], 3), round(2 * fov["r"], 3)]   # label sits on the fovea
-            masks = getattr(vs, "_last_masks", None) or []
-            if masks:                                    # peripheral movement — a labeled map, all drawn dim
-                mw, mh = 48, 27
-                lblmap = _np.zeros((mh, mw), int)
-                for i, m in enumerate(masks):
-                    small = _np.asarray(_PImg2.fromarray((m * 255).astype("uint8")).resize((mw, mh), _PImg2.NEAREST)) > 127
-                    lblmap[small] = i + 1
-                trace["object_mask"] = {"w": mw, "h": mh, "cells": lblmap.flatten().tolist(), "n": len(masks)}
-            dm = getattr(vs, "_depth_map", None)          # DEPTH heatmap for the UI (stereo): near = hot, far = cool
-            if dm is not None:
-                dw, dh = 48, 27
-                mx = float(dm.max()) or 1.0
-                dsmall = _np.asarray(_PImg2.fromarray((_np.clip(dm / mx, 0, 1) * 255).astype("uint8")).resize((dw, dh), _PImg2.BILINEAR))
-                trace["depth"] = {"w": dw, "h": dh, "cells": dsmall.flatten().tolist()}
-            cohmap = vs.coherence_preview()               # MT motion-COHERENCE layer — bright on a motion-defined
-            if cohmap is not None:                        # form (text-in-flicker) energy can't see; the reading view
-                cw, ch = 80, 45
-                csmall = _np.asarray(_PImg2.fromarray(cohmap).resize((cw, ch), _PImg2.BILINEAR))
-                summ = vs._coherence_summary()
-                trace["motion_coherence"] = {"w": cw, "h": ch, "cells": csmall.flatten().tolist(),
-                                             "present": bool(summ.get("present", False))}
-            # READING — the directional read-map (letters bright) + the left-to-right saccade path over it.
-            # Only present while a motion-defined TEXT is being read; the UI paints the letters and the fovea
-            # sweeping them in reading order (rows top→bottom, columns left→right).
-            rmap = getattr(vs, "_read_map", None)
-            scan = getattr(vs, "_read_scan", None)
-            if rmap is not None and scan:
-                rh0, rw0 = rmap.shape
-                rw, rh = 128, 72
-                rsmall = _np.asarray(_PImg2.fromarray((_np.clip(rmap, 0, 1) * 255).astype("uint8")).resize((rw, rh), _PImg2.BILINEAR))
-                path = [{"x": round(f["x"] / rw0, 3), "y": round(f["y"] / rh0, 3),
-                         "r": round(f["r"] / rw0, 3), "row": int(f["row"])} for f in scan]
-                trace["reading"] = {"w": rw, "h": rh, "cells": rsmall.flatten().tolist(), "scan": path,
-                                    "line": vs.read_line(),                    # recognised glyphs, «□» where unsure
-                                    "teacher_w": round(float(getattr(vs, "_read_teacher_w", 1.0)), 2)}
-        except Exception:
-            pass
+        # ⊙ РАЗБОР — ВЫБОР ЗРИТЕЛЯ, а не свойство вызывающего. `ui` отвечает «есть ли кому
+        # смотреть» (проба — нет, браузер — да); эта галочка отвечает «какие виды он хочет».
+        # Слить их в один флаг нельзя: гейт `ui` стоит ВЫШЕ отзыва, и объектная галочка молча
+        # выключала бы чужую («строить образ»).
+        if objects:
+            try:
+                trace["describe"] = vs.describe_object()   # «какое оно» — the foveal object's spoken facets (что·цвет·поверхность)
+                # ⊙ МЕТКА остаётся, ДЕРЕВО ушло: подпись на фовее — это единственное, что UI брал из
+                # `hierarchy`, и берётся она у того же узнавателя напрямую, без разбора на части.
+                trace["object_label"] = getattr(vs, "_last_label", None)   # ЧИТАЕТ, не считает
+            except Exception:
+                pass
+            try:                              # FOVEA (round, the focus) ⊕ peripheral movers (SEEN, drawn dim)
+                import numpy as _np
+                from PIL import Image as _PImg2
+                fov = getattr(vs, "_last_fovea", None)
+                if fov is not None:
+                    trace["object_fovea"] = fov              # {cx, cy, r} norm — the bright round high-acuity focus
+                    trace["object_bbox"] = [round(fov["cx"] - fov["r"], 3), round(fov["cy"] - fov["r"], 3),
+                                            round(2 * fov["r"], 3), round(2 * fov["r"], 3)]   # label sits on the fovea
+                masks = getattr(vs, "_last_masks", None) or []
+                if masks:                                    # peripheral movement — a labeled map, all drawn dim
+                    mw, mh = 48, 27
+                    lblmap = _np.zeros((mh, mw), int)
+                    for i, m in enumerate(masks):
+                        small = _np.asarray(_PImg2.fromarray((m * 255).astype("uint8")).resize((mw, mh), _PImg2.NEAREST)) > 127
+                        lblmap[small] = i + 1
+                    trace["object_mask"] = {"w": mw, "h": mh, "cells": lblmap.flatten().tolist(), "n": len(masks)}
+                dm = getattr(vs, "_depth_map", None)          # DEPTH heatmap for the UI (stereo): near = hot, far = cool
+                if dm is not None:
+                    dw, dh = 48, 27
+                    mx = float(dm.max()) or 1.0
+                    dsmall = _np.asarray(_PImg2.fromarray((_np.clip(dm / mx, 0, 1) * 255).astype("uint8")).resize((dw, dh), _PImg2.BILINEAR))
+                    trace["depth"] = {"w": dw, "h": dh, "cells": dsmall.flatten().tolist()}
+                cohmap = vs.coherence_preview()               # MT motion-COHERENCE layer — bright on a motion-defined
+                if cohmap is not None:                        # form (text-in-flicker) energy can't see; the reading view
+                    cw, ch = 80, 45
+                    csmall = _np.asarray(_PImg2.fromarray(cohmap).resize((cw, ch), _PImg2.BILINEAR))
+                    summ = vs._coherence_summary()
+                    trace["motion_coherence"] = {"w": cw, "h": ch, "cells": csmall.flatten().tolist(),
+                                                 "present": bool(summ.get("present", False))}
+                # READING — the directional read-map (letters bright) + the left-to-right saccade path over it.
+                # Only present while a motion-defined TEXT is being read; the UI paints the letters and the fovea
+                # sweeping them in reading order (rows top→bottom, columns left→right).
+                rmap = getattr(vs, "_read_map", None)
+                scan = getattr(vs, "_read_scan", None)
+                if rmap is not None and scan:
+                    rh0, rw0 = rmap.shape
+                    rw, rh = 128, 72
+                    rsmall = _np.asarray(_PImg2.fromarray((_np.clip(rmap, 0, 1) * 255).astype("uint8")).resize((rw, rh), _PImg2.BILINEAR))
+                    path = [{"x": round(f["x"] / rw0, 3), "y": round(f["y"] / rh0, 3),
+                             "r": round(f["r"] / rw0, 3), "row": int(f["row"])} for f in scan]
+                    trace["reading"] = {"w": rw, "h": rh, "cells": rsmall.flatten().tolist(), "scan": path,
+                                        "line": vs.read_line(),                    # recognised glyphs, «□» where unsure
+                                        "teacher_w": round(float(getattr(vs, "_read_teacher_w", 1.0)), 2)}
+            except Exception:
+                pass
         if skip_recall:                       # «строить образ» off — the thumbs/recon are a UI view too (a
             trace["memory_thumbs"] = []       # PNG + a reconstruct EVERY frame); the audit found they kept
         else:                                 # burning per-frame budget even with recall switched off.

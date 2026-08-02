@@ -770,7 +770,7 @@ function _runStreamLoop() {
     try {
       const r = await fetch('/api/sensor/video', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pixels, width: W, height: H, channels: 3, dt: +frameDt.toFixed(3), focus: focus || undefined, crashed: simCrashed || undefined, crash_speed: simCrashed ? simCrashSpeed : undefined, crash_kinds: simCrashed ? crashKinds : undefined, skip_recall: (camState.showRecall === false) || undefined }),
+        body: JSON.stringify({ pixels, width: W, height: H, channels: 3, dt: +frameDt.toFixed(3), focus: focus || undefined, crashed: simCrashed || undefined, crash_speed: simCrashed ? simCrashSpeed : undefined, crash_kinds: simCrashed ? crashKinds : undefined, skip_recall: (camState.showRecall === false) || undefined, show_objects: (camState.showObjects === false) ? false : undefined }),
       });
       const res = await r.json();
       if (res.ok) {
@@ -1215,7 +1215,13 @@ if (simRecallCb) simRecallCb.addEventListener('change', () => {
   const box = document.getElementById('cam-recall');
   if (box && !simRecallCb.checked) box.innerHTML = '<span style="font-size:12px;color:#5a5a62;">выключено — быстрее</span>';
 });
-// иерархия и «о чём думает» — виды data-bar (selectDriveView); рендер иерархии гейтится видимостью
+// РАЗБОР — второй выключатель того же вида, и он ДОХОДИТ ДО СЕРВЕРА (`show_objects` → `objects`):
+// прятать оверлей в браузере смысла нет, виды всё равно считались бы. Оверлей гаснет сам — ответ
+// просто перестаёт их нести, и `res.object_* || null` обнуляет состояние.
+const simObjectsCb = document.getElementById('sim-objects');
+if (simObjectsCb) camState.showObjects = simObjectsCb.checked;   // как у recall: change не стреляет на LOAD
+if (simObjectsCb) simObjectsCb.addEventListener('change', () => { camState.showObjects = simObjectsCb.checked; });
+// «о чём думает» — вид data-bar (selectDriveView)
 const videoFileBtn = document.getElementById('video-file-btn');
 const videoFileInput = document.getElementById('video-file-input');
 if (videoFileBtn && videoFileInput) {

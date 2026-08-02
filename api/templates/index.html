@@ -611,18 +611,20 @@
         </div>
 
         <!-- ═══ ЗРЕНИЕ — живой глаз: веб-камера или видео-файл. Что видит + как понимает движение +
-             чтение (motion-defined текст) + иерархия + волновой recall. ═══ -->
+             чтение (motion-defined текст) + волновой recall. ⊗ Вкладка «иерархия» снята вместе с
+             самим органом (0ce091b5): дерево контейнеров ничего не показывало, а панель пережила
+             его и держала вечную заглушку про разбор на части, которого больше нет. ═══ -->
         <div class="act-panel" data-act="vision" hidden>
           <div class="drive-controls">
             <button id="cam-toggle" type="button" class="drive-btn primary">включить камеру</button>
             <button id="video-file-btn" type="button" class="drive-btn">показать видео</button>
             <input id="video-file-input" type="file" accept="video/*" hidden>
+            <label class="drive-chk" title="разбор увиденного: фовея, рамка, движители, глубина, согласованность, чтение. Выключенная галочка НЕ СЧИТАЕТ их на сервере (не просто прячет) — кадр идёт быстрее"><input type="checkbox" id="sim-objects" checked> показывать объекты</label>
           </div>
           <nav class="data-bar" data-bar="vision">
             <button type="button" class="data-chip" data-view="reading" title="чтение: глаз обводит буквы motion-defined текста слева-направо, сверху-вниз (фовеа под букву)">чтение</button>
             <button type="button" class="data-chip" data-view="coher" title="согласованность движения (MT) — форма, что живёт только в непрерывном движении: текст из мерцания, невидимый на кадре">согласованность</button>
             <button type="button" class="data-chip" data-view="recall" title="волновой recall — что субстрат запомнил из увиденного">о чём думает</button>
-            <button type="button" class="data-chip" data-view="hier" title="иерархия восприятия: объект → части">иерархия</button>
           </nav>
           <div class="data-view" data-view="reading" hidden>
             <div class="drive-view drive-view-main" style="margin-bottom:0;">
@@ -673,9 +675,6 @@
             <div id="cam-recall" class="drive-canvas-box drive-recall"><span class="muted">пока пусто</span></div>
             <div id="cam-recall-meta" style="margin-top:7px;"><span class="muted">субстрат запомнит, что увидит</span></div>
             <label class="drive-chk" style="margin-top:9px;" title="строить волновой образ recall (дорого — снижает fps)"><input type="checkbox" id="sim-recall"> строить образ (дорого)</label>
-          </div>
-          <div class="data-view" data-view="hier" hidden>
-            <div id="cam-hierarchy" style="font-size:13px;color:#d8d8dc;line-height:1.55;min-height:60px;">наведи на движущийся объект — субстрат отделит его и разложит на части</div>
           </div>
         </div>
 
