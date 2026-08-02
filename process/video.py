@@ -1229,7 +1229,10 @@ def _object_parts_raw(frame, mask, min_px: "int | None" = None, kmax: int = 4, s
     return parts, pids
 
 
-def _shape_signature(mask, n_bins: int = 64, n_harm: int = 10, with_conf: bool = False):
+_SHAPE_N = 10    # гармоник у контурной подписи — ОДНО объявление, из него выводятся границы блоков
+
+
+def _shape_signature(mask, n_bins: int = 64, n_harm: int = _SHAPE_N, with_conf: bool = False):
     """The silhouette's SHAPE as a frequency signature — the contour organ the retina lacked (V4).
     r(θ) = centroid→boundary distance per angle → FFT magnitudes, normalised: translation-invariant
     (centroid-relative), scale-invariant (÷mean r), rotation-invariant (magnitudes). «Shape as
@@ -1423,6 +1426,19 @@ def _object_texture(frame, mask, retina, with_conf: bool = False):
     # статистика второго порядка по четырём клеткам и по двумстам — это разная статистика.
     # Доля поверхности в сетке и есть точность грани; новых констант не появляется.
     return (v, float(int(sel.sum())) / float(grid * grid)) if with_conf else v
+
+
+def _facet_spans():
+    """ГРАНИЦЫ БЛОКОВ В СПЛАВЕ — форма · цвет · структура · фактура, ОДНИМ объявлением.
+
+    ⊙ Зачем отдельно: сплав склеивает четыре грани, и всякий, кто хочет сравнить их ПОРОЗНЬ (согласие
+    органов), обязан знать, где чья. Держать это знание вторым списком значит завести две правды об
+    одном — они разъезжаются молча, и код при этом не падает."""
+    n_tx = _tex_dim()
+    a = _SHAPE_N
+    b = a + 2
+    c = b + 2 * _STRUCT_N
+    return (("форма", 0, a), ("цвет", a, b), ("структура", b, c), ("фактура", c, c + n_tx))
 
 
 def _fuse_recognition(shape, colour, structure, texture=None, beta_s: float = 0.6, beta_t: float = 0.6):

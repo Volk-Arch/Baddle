@@ -534,7 +534,8 @@ class SensorsMixin:
         of resonance with the OTHER protos), no magic constant. Returns the recognised/fresh object ids."""
         import numpy as _np
         from process.video import (_segment_objects, _shape_signature, _mask_chroma,
-                                    _object_texture, _object_structure, _fuse_recognition)
+                                    _object_texture, _object_structure, _fuse_recognition,
+                                    _facet_spans)
         from adapters.phase_visual import set_retina
         from core.belief_core import BeliefCore
         protos = getattr(self, "_object_protos", None)
@@ -703,6 +704,12 @@ class SensorsMixin:
                 # …and here the coarse pathway cuts the field: only things within an octave of this
                 # one are candidates. An order of magnitude apart IS a different thing, whatever the
                 # outline says, and no comparison of appearances is needed to know it.
+                # ⊗⊗ «ОДНА ВЕЩЬ НЕ БЫВАЕТ В ДВУХ МЕСТАХ РАЗОМ» — ПОСТРОЕНО И ОТВЕРГНУТО ЗАМЕРОМ
+                # (08-02). Запрет отдавать одну личность двум маскам кадра убирает совпадения
+                # НАЧИСТО (6.5% → 0.0%), но удержание падает 0.533 → 0.433, различимость 0.817 →
+                # 0.797. ⇒ совпадение id у двух масок — НЕ ОДИН случай, а ДВА под одним симптомом:
+                # «слили разные вещи» и «узнали ФРАГМЕНТЫ одной». Здесь оно в основном второе, и
+                # запрет заставлял рождать личность на каждый осколок.
                 keys = [k for k in protos
                         if _oct is None or _octs.get(k) is None or abs(_octs[k] - _oct) <= 1]
                 # …and the SAME pathway's other primitive: a thing that moves by itself is not the
@@ -716,7 +723,40 @@ class SensorsMixin:
                     keys = [k for k in keys
                             if _mvd.get(k) is None or abs(_mvd[k] - _mask_mv) <= 0.5] or keys
                 keys = keys or list(protos)
-                sims = _np.array([float(_np.cos(ph - protos[k]).mean()) for k in keys])
+                # ⊙⊙⊙⊙ СОГЛАСИЕ ОРГАНОВ, А НЕ РОВНОЕ СРЕДНЕЕ ПО ОСЦИЛЛЯТОРАМ (Igor 08-02: «голосуют
+                # все… считается именно СОГЛАСИЕ»). Прежде похожесть была `mean(cos(ph − proto))` —
+                # одно число по всему спроецированному адресу, где вклад грани, которой сейчас нечего
+                # сказать, ровно такой же, как у уверенной. Здесь грани сравниваются ПОРОЗНЬ и
+                # складываются своими точностями, формой органа глубины: вес пары есть `√min(p₁,p₂)` —
+                # решает СЛАБЕЙШИЙ из двух, потому что согласие не бывает крепче худшего свидетеля.
+                # ⚠ Сравнение идёт ДО проекции: `_project` перемешивает грани, и после него их вклады
+                # неразделимы. Поэтому сопоставляются хранимые АДРЕСА, а фаза остаётся запасным путём
+                # (старый предмет без записанного адреса судится как раньше — бит в бит).
+                _ap = getattr(self, "_object_addr_proto", None)
+                _cp = getattr(self, "_object_conf_proto", None)
+                _spans = _facet_spans()
+
+                def _agree(k):
+                    pa = (_ap or {}).get(k)
+                    pc = (_cp or {}).get(k)
+                    if pa is None or pc is None or _np.shape(pa) != _np.shape(addr):
+                        return None
+                    num = den = 0.0
+                    for j, (_nm, i0, i1) in enumerate(_spans):
+                        u, v = addr[i0:i1], pa[i0:i1]
+                        nu, nv = float(_np.linalg.norm(u)), float(_np.linalg.norm(v))
+                        if nu < 1e-9 or nv < 1e-9:
+                            continue
+                        w = float(min(_fconf[j], pc[j])) ** 0.5
+                        if w <= 0.0:
+                            continue
+                        num += w * float(u @ v / (nu * nv))
+                        den += w
+                    return (num / den) if den > 0.0 else None
+
+                _ag = [_agree(k) for k in keys]
+                sims = _np.array([(a if a is not None else float(_np.cos(ph - protos[k]).mean()))
+                                  for a, k in zip(_ag, keys)])
                 bi = int(sims.argmax())
                 rest = _np.delete(sims, bi)
                 # substrate-relative: this object stands out from the OTHER learned objects (not a constant)
@@ -760,6 +800,20 @@ class SensorsMixin:
             if _fc is None:
                 _fc = self._object_facet_conf = {}
             _fc[oid] = _fconf
+            # ⊙ И ЕЗДЯЩИЙ СЛЕПОК ДЛЯ СРАВНЕНИЯ — тем же шагом 0.75/0.25, что у фазового прототипа.
+            # Иначе согласие судило бы ПОСЛЕДНИЙ вид против ездящего, и разница замера читалась бы
+            # как «согласие лучше/хуже», хотя менялось бы правило накопления, а не правило сравнения.
+            _apr = getattr(self, "_object_addr_proto", None)
+            if _apr is None:
+                _apr = self._object_addr_proto = {}
+            _cpr = getattr(self, "_object_conf_proto", None)
+            if _cpr is None:
+                _cpr = self._object_conf_proto = {}
+            _pa, _pc = _apr.get(oid), _cpr.get(oid)
+            _an = _np.asarray(addr, dtype=float)
+            _cn = _np.asarray(_fconf, dtype=float)
+            _apr[oid] = _an if (_pa is None or _np.shape(_pa) != _np.shape(_an)) else 0.75 * _pa + 0.25 * _an
+            _cpr[oid] = _cn if (_pc is None or _np.shape(_pc) != _np.shape(_cn)) else 0.75 * _pc + 0.25 * _cn
             try:                                              # WHERE it is — the deictic pointer for «что это?»
                 mm = _np.asarray(m)
                 ys, xs = _np.where(mm)
