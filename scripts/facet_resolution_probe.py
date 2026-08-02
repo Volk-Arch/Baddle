@@ -202,9 +202,15 @@ def main():
             if f is None or p is None:
                 continue
             f = np.asarray(f, dtype=float)
+            # ⚠⚠ АДРЕС БЕРЁТСЯ У ПРОДАКШЕНА, А НЕ СЧИТАЕТСЯ ЗДЕСЬ. Прежде тут стояло `f − w`, то есть
+            # СВОЯ КОПИЯ вычитания, и она слепа к любой правке в самом тракте адреса по построению —
+            # включая воздержание промолчавшей грани. Проба, воспроизводящая тракт вместо вызова,
+            # отчитывается «изменений нет» и этим хоронит работающий механизм.
+            _a = (getattr(rt2, "_object_addr", None) or {}).get(s["id"])
+            if _a is None and w is not None and np.shape(w) == np.shape(f):
+                _a = f - np.asarray(w, dtype=float)      # запасной путь: старый рантайм без адреса
             fused_recs.append((i, float(p["cx"]), float(p["cy"]), s["id"], f,
-                               (f - np.asarray(w, dtype=float)) if w is not None and
-                               np.shape(w) == np.shape(f) else None))
+                               np.asarray(_a, dtype=float) if _a is not None else None))
     bf = {}
     for r in fused_recs:
         bf.setdefault(r[0], []).append(r)

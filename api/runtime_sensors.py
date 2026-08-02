@@ -616,6 +616,13 @@ class SensorsMixin:
             else:
                 self._object_facet_weather = 0.98 * fw + 0.02 * fused
                 addr = fused - self._object_facet_weather
+                # ⊗ ПРОБОВАЛ ЗАНУЛИТЬ АДРЕС ТАМ, ГДЕ ГРАНЬ ПРОМОЛЧАЛА («воздержавшийся не голосует»),
+                # и это ИЗМЕРЕНО ХУЖЕ: адрес 0.972 → 0.945, причём разные вещи стали ПОХОЖЕ
+                # (−0.032 → −0.003). Довод был: у молчащей грани блок — нули, вычитание среднего
+                # делает из молчания `−среднее`, один и тот же вектор у всех промолчавших.
+                # ⇒ Но это не паразит, а СВЕДЕНИЕ «у этой вещи такого свойства НЕТ», и оно РАЗЛИЧАЕТ:
+                # вещь без частей и вещь с частями расходятся именно здесь. Молчание информативно.
+                # ⊗ Не пере-пробовать; принцип согласия, если строить, живёт НЕ в занулении.
                 if float(_np.linalg.norm(addr)) < 1e-9:
                     addr = fused                               # nothing here but the habitual itself
             ph = proj._project(addr)
@@ -725,6 +732,14 @@ class SensorsMixin:
                 _prev_o = _octs.get(oid)                      # riding a known thing settles it, not jumps
                 _octs[oid] = _oct if _prev_o is None else int(round(0.75 * _prev_o + 0.25 * _oct))
             self._object_feat[oid] = _np.asarray(fused, dtype=float)   # keep the feature for teach-on-answer
+            # ⊙⊙ АДРЕС ТОЖЕ ХРАНИТСЯ — иначе его не может прочесть НИКТО, кроме этой строки, и гейт
+            # вынужден считать свою копию (`facet_resolution_probe` так и делал: `сплав − среднее`).
+            # Копия слепа к правкам в тракте по построению: воздержание молчащей грани живёт ЗДЕСЬ,
+            # и проба его не увидела бы, отчитавшись «изменений нет».
+            _ad = getattr(self, "_object_addr", None)
+            if _ad is None:
+                _ad = self._object_addr = {}
+            _ad[oid] = _np.asarray(addr, dtype=float)
             try:                                              # WHERE it is — the deictic pointer for «что это?»
                 mm = _np.asarray(m)
                 ys, xs = _np.where(mm)
