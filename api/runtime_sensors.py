@@ -579,7 +579,10 @@ class SensorsMixin:
             # `feed_visual_field`), взгляда нет и порог остаётся однородным — честно, а не «центр
             # кадра по умолчанию»: иначе орган отвечал бы уверенно про глаз, которого не было.
             _gz = (getattr(self, "_gaze_hold", None) or {}).get("gaze")
-            masks = (_segment_objects(None, _np.asarray(depth, dtype=float), gaze=_gz)
+            # ⊙⊙ КАДР ОТДАЁТСЯ ГРАНИЦЕ, а прежде здесь стоял `None` — то есть объектный адрес строился
+            # на границе, которая кадра НЕ ВИДЕЛА никогда: ни яркости, ни цвета, ни фактуры, одна
+            # глубина. Кадр всё это время лежал рядом (`arr`).
+            masks = (_segment_objects(arr, _np.asarray(depth, dtype=float), gaze=_gz)
                      if depth is not None else None)
         except Exception:
             masks = None

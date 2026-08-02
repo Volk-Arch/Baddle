@@ -854,7 +854,105 @@ def _read_coherence(frames):
     return static / hi if hi > 1e-9 else None
 
 
-def _depth_segments(depth, min_frac: float = 0.006, gaze=None):
+def _contour_border(d, frame):
+    """V2: ГРАНИЦА, ИНВАРИАНТНАЯ К ПРИЗНАКУ, СОБРАННАЯ В КОНТУР. Возвращает булеву карту в сетке `d`.
+
+    ⊙⊙⊙⊙ Почему это один орган, а не голосование. У человека в V2 есть клетки, отвечающие на границу
+    НЕЗАВИСИМО от того, чем она задана — яркостью, цветом, фактурой или диспаратностью. То есть
+    отдельных «карт краёв по каждому признаку», которые потом спорят, у мозга нет: граница ОДНА, и
+    любой признак может её выявить. Отсюда и устройство: отклики банка по ОРИЕНТАЦИЯМ снимаются с
+    каждого источника, каждый в своих единицах (делится на свою медиану — иначе громкий источник
+    заглушит тихий), и сводятся ПООРИЕНТАЦИОННО максимумом.
+    ⊙⊙ А выживает граница НЕПРЕРЫВНОСТЬЮ, а не силой: длинные горизонтальные связи V1 (association
+    field) усиливают со-ориентированные и со-линейные отклики. Здесь это `integrate` — проход вдоль
+    СВОЕЙ ориентации по уже посчитанному полю. Новых ядер не добавляется; ⊗ «растянутые ядра»,
+    отвергнутые 07-30, — это про сами габоры и про их цену (21→43, ~16× за проход), другое.
+    ⇒ Оба отказа скалярного градиента расходятся сами: шум глубины в листве — россыпь коротких
+    несогласованных откликов, она гаснет; стык дерева со стеной по ФАКТУРЕ — длинный со-линейный
+    контур, он выживает, хотя глубины на нём нет (стерео слепо дальше ~15 м).
+    ⚠ Мерено ДО стройки при РАВНОЙ массе края (`carla_traffic_1024`): кусков 113 → 43, длина куска
+    47.3 → 125.7. Сравнивать ветки при равном ПОРОГЕ нельзя — бар субстрат-относителен, а
+    распределения у веток разной формы, и «тот же порог» означает у них разное.
+    """
+    from adapters.phase_visual import look as _look
+    lk = _look(frame)
+    if lk is None:
+        return None
+    hw = lk.field.shape[:2]
+    ad = _ph_adapter()
+    nor = ad.n_orientations
+
+    def _or(x):
+        """Энергия по ориентациям на тонкой октаве, в собственных единицах источника."""
+        x = np.asarray(x, dtype=float)
+        s = float(np.std(x)) or 1e-9
+        r = ad._one_octave((x - float(x.mean())) / s, ad._oct_k[-1])
+        if r is None:
+            return None
+        r = r.detach().cpu().numpy() if hasattr(r, "detach") else np.asarray(r)
+        e = r[:nor] ** 2 + r[nor:] ** 2
+        return e / (float(np.median(e)) + 1e-9)
+
+    g = np.asarray(lk.grey, dtype=float)
+    a, b = _opponent_field(lk.field)
+    cues = [_or(_block_max(d, hw)),            # ⚠ БЛИЗОСТЬ — максимумом по блоку, не средним
+            _or(g), _or(a + b)]
+    eg = _or(g)
+    if eg is not None:
+        cues.append(_or(np.sqrt(eg.sum(0))))   # ФАКТУРА: граница там, где меняется сама энергия V1
+    cues = [c for c in cues if c is not None]
+    if not cues:
+        return None
+    inv = np.max(np.stack(cues), 0)            # ← граница инвариантна к признаку
+    acc = np.empty_like(inv)
+    for o in range(inv.shape[0]):
+        th = np.pi * o / inv.shape[0]
+        dy, dx = -np.sin(th), np.cos(th)       # направление САМОЙ линии
+        s = inv[o].copy()
+        for step in (1, 2, 3):
+            sy, sx = int(round(dy * step)), int(round(dx * step))
+            s = s + np.roll(np.roll(inv[o], sy, 0), sx, 1) + np.roll(np.roll(inv[o], -sy, 0), -sx, 1)
+        acc[o] = s / 7.0
+    # ⊙⊙⊙ КОНТУР ОБЯЗАН БЫТЬ ТОНКИМ — подавление немаксимумов ПОПЕРЁК своей линии. Интеграция вдоль
+    # ориентации усиливает линию, но она же её и УТОЛЩАЕТ, а утолщённая граница смещает маску: в
+    # коре тонкость держится тем же подавлением. Сравнение идёт с соседями по НОРМАЛИ к ориентации,
+    # победившей в этой точке, — то есть каждый пиксель судится своей линией, а не общей.
+    best = acc.argmax(0)
+    con = acc.max(0)
+    keep = np.ones_like(con, dtype=bool)
+    for o in range(acc.shape[0]):
+        th = np.pi * o / acc.shape[0]
+        ny, nx = int(round(np.cos(th))), int(round(np.sin(th)))   # нормаль к линии
+        if ny == 0 and nx == 0:
+            continue
+        here = best == o
+        up = np.roll(np.roll(con, ny, 0), nx, 1)
+        dn = np.roll(np.roll(con, -ny, 0), -nx, 1)
+        keep &= ~here | ((con >= up) & (con >= dn))
+    con = np.where(keep, con, 0.0)
+    med = float(np.median(con))
+    mad = float(np.median(np.abs(con - med))) or 1e-9
+    e = con > (med + 6.0 * 1.4826 * mad)       # тот же закон разрыва, что и у скалярной ветки
+    if e.shape != d.shape:                     # обратно в сетку глубины — ближайшим, край дискретен
+        yi = np.linspace(0, e.shape[0] - 1, d.shape[0]).astype(int)
+        xi = np.linspace(0, e.shape[1] - 1, d.shape[1]).astype(int)
+        e = e[np.ix_(yi, xi)]
+    return e
+
+
+def _opponent_field(rgb):
+    """Оппонентные каналы поля — тот же `_opponent`, что несёт грань «цвет»."""
+    arr = np.asarray(rgb, dtype=float)
+    if arr.ndim != 3 or arr.shape[2] < 3:
+        z = np.zeros(arr.shape[:2])
+        return z, z
+    if float(arr[..., :3].max()) > 1.0:
+        arr = arr / 255.0
+    from adapters.phase_chromatic import _opponent
+    return _opponent(arr[..., :3])
+
+
+def _depth_segments(depth, min_frac: float = 0.006, gaze=None, frame=None):
     """FIGURE-GROUND, not depth-level slicing: an object is a connected region that PROTRUDES above
     the GROUND plane; the floor is ONE surface, not a stack of «objects». Reuses the affordance
     field's `ground_domain` (`excess > gate` = mass) so segmentation and the field share ONE
@@ -886,12 +984,18 @@ def _depth_segments(depth, min_frac: float = 0.006, gaze=None):
     # the horizon row, where buildings, roofs and signs live and where nothing had ever been found.
     floor = np.zeros(d.shape, bool)
     floor[y0:] = ~(excess > gate)                                    # the drivable surface itself
-    gmag = np.hypot(sobel(d, axis=1), sobel(d, axis=0))
-    gmed = float(np.median(gmag))
-    gmad = float(np.median(np.abs(gmag - gmed))) or 1e-9
-    # a boundary is a depth DISCONTINUITY, judged against the frame's own spread — no metres, and the
-    # scale of the map itself may change between sensors
-    edge = gmag > (gmed + 6.0 * 1.4826 * gmad)
+    # ⊙⊙ ГРАНИЦА СОБИРАЕТСЯ В КОНТУР, КОГДА ЕСТЬ ЧЕМ (`_contour_border`): кадр даёт яркость, цвет и
+    # фактуру, и тогда граница перестаёт быть свойством ОДНОЙ величины. Без кадра — прежний
+    # скалярный разрыв глубины, бит в бит: у пробы или пути, который кадра не несёт, поведение
+    # не меняется ни на пиксель.
+    edge = _contour_border(d, frame) if frame is not None else None
+    if edge is None:
+        gmag = np.hypot(sobel(d, axis=1), sobel(d, axis=0))
+        gmed = float(np.median(gmag))
+        gmad = float(np.median(np.abs(gmag - gmed))) or 1e-9
+        # a boundary is a depth DISCONTINUITY, judged against the frame's own spread — no metres, and
+        # the scale of the map itself may change between sensors
+        edge = gmag > (gmed + 6.0 * 1.4826 * gmad)
     from adapters.phase_visual import px as _px
     mass = binary_fill_holes(binary_closing(~edge, iterations=_px(1)))   # crisp, closed silhouettes
     mass &= ~floor
@@ -956,7 +1060,10 @@ def _segment_objects(frames, depth=None, gaze=None, out_hw=None):
     continuation), then connected components. The foveal RECOGNITION then names the bound object (Igor #1 —
     learned up close binds it as a whole). Callers don't change when stereo fills `depth` — one seam."""
     if depth is not None:
-        return _depth_segments(depth, gaze=gaze)
+        # ⊙ Кадр проносится ДО границы: без него она свойство одной величины (глубины), с ним —
+        # инвариантна к признаку. `frames` тут либо окно кадров, либо один кадр, либо None.
+        _fr = frames[-1] if isinstance(frames, (list, tuple)) and frames else frames
+        return _depth_segments(depth, gaze=gaze, frame=_fr)
     masks = _temporal_activity(frames)               # motion ENERGY movers (fragmented by uneven variance)
     # motion COHERENCE movers — the figure that moves TOGETHER but has no static edge (a motion-defined
     # form: text-in-noise). Energy is blind to it (fires on the whole flickering field); coherence lifts it
