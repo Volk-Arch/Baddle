@@ -41,6 +41,7 @@ if _ROOT not in sys.path:
 
 import numpy as np  # noqa: E402
 
+import process.video as video  # noqa: E402
 from process.video import _object_structure  # noqa: E402
 
 H, W = 120, 160
@@ -62,6 +63,10 @@ def scene(top_rgb, bot_rgb, flip: bool = False, jitter: int = 0):
 
 
 def sig(s):
+    # ⚠ УДЕРЖАНИЕ СБРАСЫВАЕТСЯ ПЕРЕД КАЖДОЙ СЦЕНОЙ. Сцены здесь делят одну маску, поэтому едущий
+    # разбор (`video._RIDE`) переносил бы центроиды из предыдущего случая — и гейт мерил бы езду
+    # вместо грани, а сломанный поиск k прошёл бы незамеченным.
+    video._RIDE.clear()
     v = _object_structure(*s)
     return None if v is None else np.asarray(v, dtype=float)
 

@@ -989,6 +989,25 @@ def _segment_objects(frames, depth=None, gaze=None, out_hw=None):
 
 
 _PARTS_MEMO: list = []                # [(кадр, маска, результат), …] — двоих хватает
+# ⊙ УДЕРЖАННЫЕ разбиения — [(маска, центроиды), …]. Живут МЕЖДУ тиками (в отличие от
+# `_PARTS_MEMO`, который ключуется тождеством кадра и умирает вместе с ним): это и есть та
+# непрерывность, которой разбору не хватало.
+# ⚠ ИХ НЕСКОЛЬКО, И ЭТО НЕ ЗАПАС: `see_object` зовёт разбор для КАЖДОЙ маски кадра (до пяти), и
+# один слот затирался бы чужим предметом — а на редком совпадении ещё и отдал бы ему чужие части.
+# Первая редакция была именно такой, и замер это поймал: личностей 125 → 128 вместо меньшего.
+_RIDE: list = []
+_RIDE_MAX = 6
+
+
+def _keep(i: int, mask, cent) -> None:
+    """Положить разбиение на место `i` (или новым, если −1), не давая списку расти."""
+    import numpy as _np
+    ent = (_np.asarray(mask, dtype=bool).copy(), cent)
+    if 0 <= i < len(_RIDE):
+        _RIDE[i] = ent
+    else:
+        _RIDE.append(ent)
+        del _RIDE[:-_RIDE_MAX]
 
 
 def _object_parts(frame, mask, min_px: "int | None" = None, kmax: int = 4, sil_bar: float = 0.5):
@@ -1036,6 +1055,34 @@ def _object_parts_raw(frame, mask, min_px: "int | None" = None, kmax: int = 4, s
         feat = np.stack([arr[ys, xs, 0], arr[ys, xs, 1], arr[ys, xs, 2],
                          xs * 0.25 * 255.0 / w, ys * 0.25 * 255.0 / h], axis=-1).astype(float)
         fz = (feat - feat.mean(0)) / (feat.std(0) + 1e-9)
+        # ⊙⊙⊙⊙ РАЗБОР ЕДЕТ НА ПРЕДМЕТЕ, А НЕ ИЩЕТСЯ ЗАНОВО КАЖДЫЙ ТИК. Прежде каждый толстый тик
+        # заново решал, на сколько частей делится ТА ЖЕ вещь, и решал по случайной подвыборке —
+        # ответ выходил детерминированным ПОКАДРОВО и НЕПРЕРЫВНЫМ НЕ БЫЛ. Пока цвет части был
+        # константой, дрожание не было видно; как только расположение вошло в подпись (08-02),
+        # оно вылезло сразу: доживаемость 0.501 → 0.494.
+        # ⊙ Непрерывность берётся ДО личности и не может брать её оттуда: `_object_structure`
+        # считается на строке ~1965, а `_last_object_id` присваивается на ~2005 — структура КОРМИТ
+        # личность, круг. Поэтому опора — перекрытие с удержанной маской: БОЛЬШИНСТВО общих пикселей
+        # (IoU ≥ 0.5) значит «это та же вещь», и это определение большинства, а не подобранный порог.
+        # ⊙ Тогда k не ищется вовсе: пиксели раскладываются по УДЕРЖАННЫМ центроидам, а те
+        # подтягиваются к новым данным — та же езда, что у прототипа трекера. Заодно уходят все три
+        # вызова sklearn/scipy, которые в процессе с torch платят 25-30 мс стойла на первый.
+        _best_i, _best_iou, _ride = -1, 0.5, None      # 0.5 = БОЛЬШИНСТВО общих пикселей
+        for _i, (_hm, _hc) in enumerate(_RIDE):
+            if _hm.shape != mask.shape:
+                continue
+            _u = int(np.count_nonzero(mask | _hm))
+            _iou = (int(np.count_nonzero(mask & _hm)) / _u) if _u else 0.0
+            if _iou >= _best_iou:
+                _best_i, _best_iou, _ride = _i, _iou, _hc
+        if _ride is not None and _ride.shape[1] == fz.shape[1]:
+            k_star = int(_ride.shape[0])
+            lab = np.stack([((fz - c) ** 2).sum(1) for c in _ride], 1).argmin(1)
+            _keep(_best_i, mask, np.stack([fz[lab == j].mean(0) if np.any(lab == j) else _ride[j]
+                                           for j in range(k_star)]))
+            parts = np.full(mask.shape, -1, dtype=int)
+            parts[ys, xs] = lab
+            return parts, [p for p in range(k_star) if int((parts == p).sum()) >= min_px]
         # emergent k via silhouette on a subsample (O(n²)); final kmeans uses all pixels
         idx = np.random.default_rng(2).choice(len(fz), min(len(fz), 300), replace=False)
         # ⊙ РАССТОЯНИЯ НЕ ЗАВИСЯТ ОТ k — от него зависят только МЕТКИ. `silhouette_score` строил
@@ -1062,9 +1109,11 @@ def _object_parts_raw(frame, mask, min_px: "int | None" = None, kmax: int = 4, s
         # ⚠ Это не приближение: при одном центроиде `vq` не может вернуть ничего, кроме нуля
         # (проверено на 500/5000/50000 точках).
         if k_star <= 1:
-            lab = np.zeros(len(fz), dtype=int)
+            lab = np.zeros(len(fz), dtype=int)     # однородная вещь: ехать не на чем
         else:
             _c, lab = kmeans2(fz, k_star, minit="++", seed=2, iter=25)
+            _keep(-1, mask, np.stack([fz[lab == j].mean(0) if np.any(lab == j) else _c[j]
+                                      for j in range(k_star)]))
     except Exception:
         return None, []
     parts = np.full(mask.shape, -1, dtype=int)
