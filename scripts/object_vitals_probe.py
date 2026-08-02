@@ -74,6 +74,7 @@ def main() -> int:
 
     _pv._segment_objects = _spy
     recs: list = []            # (кадр, cx, cy, адрес)
+    confs: list = []           # уверенность граней — форма · цвет · фактура
     prev: set = set()
     surv = tot = 0
     empty = 0
@@ -89,10 +90,14 @@ def main() -> int:
             prev = held
             addrs = getattr(rt, "_object_addr", None) or {}
             pos = getattr(rt, "_object_pos", None) or {}
+            fcs = getattr(rt, "_object_facet_conf", None) or {}
             for s in seen:
                 a, p = addrs.get(s["id"]), pos.get(s["id"])
                 if a is not None and p is not None:
                     recs.append((i, float(p["cx"]), float(p["cy"]), np.asarray(a, dtype=float)))
+                fc = fcs.get(s["id"])
+                if fc is not None:
+                    confs.append(fc)
     finally:
         _pv._segment_objects = _orig
 
@@ -132,6 +137,14 @@ def main() -> int:
               f"   (пар {len(same)}/{len(diff)})")
     else:
         print("   — пар не набралось: предметов слишком мало, читать нечего")
+    if confs:
+        c = np.asarray(confs, dtype=float)
+        print()
+        print("③bis УВЕРЕННОСТЬ ГРАНЕЙ (медиана · доля почти-немых <0.2)")
+        for j, nm in ((0, "форма (доля измеренных углов)"), (1, "цвет (насыщенность)"),
+                      (2, "фактура (доля клеток в силуэте)")):
+            print(f"   {nm:<34} {np.median(c[:, j]):.3f}   немых {float((c[:, j] < 0.2).mean()):.0%}")
+        print("   ⊘ структура пока НЕМА: её уверенность — длина суперпозиции, а форма [cos,sin] её теряет")
     print()
     print("④ СПОСОБНОСТЬ СТРУКТУРЫ (синтетика)")
     # ⊙ Берётся ИЗ СОСЕДНЕЙ ПРОБЫ, а не переписывается: у сцен и у чтения косинуса не должно быть

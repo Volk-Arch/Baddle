@@ -593,9 +593,18 @@ class SensorsMixin:
         seen = []
         for m in sorted(masks, key=lambda mm: -int(_np.asarray(mm).sum()))[:5]:
             try:
-                fused = _fuse_recognition(_shape_signature(m), _mask_chroma(arr, m),
-                                          _object_structure(arr, m),
-                                          _object_texture(arr, m, self._cortical_visual_adapter))
+                # ⊙⊙ ГРАНИ ОТДАЮТ И СВОЮ УВЕРЕННОСТЬ. У формы это доля углов, где контур РЕАЛЬНО
+                # найден (прочее додумано интерполяцией); у фактуры — доля клеток сетки V2 внутри
+                # силуэта (статистика по четырём клеткам и по двумстам — разная статистика); у цвета
+                # уверенность и есть его длина, насыщенность. ⊘ Структура пока нема: её уверенность —
+                # длина суперпозиции |acc|, и она отбрасывается формой `[cos, sin]`.
+                _sh, _c_sh = _shape_signature(m, with_conf=True)
+                _col = _mask_chroma(arr, m)
+                _tx, _c_tx = _object_texture(arr, m, self._cortical_visual_adapter, with_conf=True)
+                _fconf = (round(float(_c_sh), 4),
+                          round(float(_np.linalg.norm(_col)) if _col is not None else 0.0, 4),
+                          round(float(_c_tx), 4))
+                fused = _fuse_recognition(_sh, _col, _object_structure(arr, m), _tx)
             except Exception:
                 continue
             if fused is None:
@@ -743,6 +752,13 @@ class SensorsMixin:
             if _ad is None:
                 _ad = self._object_addr = {}
             _ad[oid] = _np.asarray(addr, dtype=float)
+            # ⊙ И уверенность граней — рядом с адресом, по той же причине: пока величину нельзя
+            # ПРОЧЕСТЬ, её нельзя ни судить, ни на неё опереться. Согласие органов строится следующим,
+            # и строить его вслепую значит взвешивать точностями, которых никто не видел.
+            _fc = getattr(self, "_object_facet_conf", None)
+            if _fc is None:
+                _fc = self._object_facet_conf = {}
+            _fc[oid] = _fconf
             try:                                              # WHERE it is — the deictic pointer for «что это?»
                 mm = _np.asarray(m)
                 ys, xs = _np.where(mm)

@@ -1229,7 +1229,7 @@ def _object_parts_raw(frame, mask, min_px: "int | None" = None, kmax: int = 4, s
     return parts, pids
 
 
-def _shape_signature(mask, n_bins: int = 64, n_harm: int = 10):
+def _shape_signature(mask, n_bins: int = 64, n_harm: int = 10, with_conf: bool = False):
     """The silhouette's SHAPE as a frequency signature — the contour organ the retina lacked (V4).
     r(θ) = centroid→boundary distance per angle → FFT magnitudes, normalised: translation-invariant
     (centroid-relative), scale-invariant (÷mean r), rotation-invariant (magnitudes). «Shape as
@@ -1241,12 +1241,12 @@ def _shape_signature(mask, n_bins: int = 64, n_harm: int = 10):
     m = np.asarray(mask, dtype=bool)
     ys, xs = np.where(m)
     if len(xs) < 16:
-        return None
+        return (None, 0.0) if with_conf else None
     from scipy.ndimage import binary_erosion
     cy, cx = ys.mean(), xs.mean()
     by, bx = np.where(m & ~binary_erosion(m))
     if len(bx) < 12:
-        return None
+        return (None, 0.0) if with_conf else None
     ang = np.arctan2(by - cy, bx - cx)
     rad = np.hypot(by - cy, bx - cx)
     bins = ((ang + np.pi) / (2 * np.pi) * n_bins).astype(int) % n_bins
@@ -1257,12 +1257,19 @@ def _shape_signature(mask, n_bins: int = 64, n_harm: int = 10):
             r[b] = sel.max()                              # outer boundary per angle (the silhouette)
     good = ~np.isnan(r)
     if good.sum() < n_bins // 2:
-        return None
+        return (None, 0.0) if with_conf else None
     idx = np.arange(n_bins)
     r = np.interp(idx, idx[good], r[good], period=n_bins)  # close the contour over unseen angles
     r = r / (r.mean() + 1e-9)                             # scale-invariant
     fd = np.abs(np.fft.rfft(r))[1:1 + n_harm]             # rotation/translation-invariant magnitudes
-    return fd / (np.linalg.norm(fd) + 1e-9)
+    v = fd / (np.linalg.norm(fd) + 1e-9)
+    # ⊙⊙⊙ И ФОРМА ГОВОРИТ, НАСКОЛЬКО ОНА УВЕРЕНА. Вектор нормирован, то есть его длина не несёт
+    # ничего, и до 08-02 грань не могла сообщить сплаву ничего, кроме направления — соглашаться с
+    # ней было не о чем. Уверенность здесь УЖЕ ПОСЧИТАНА и выбрасывалась: `good` — те углы, где
+    # граница реально нашлась, остальные ДОДУМЫВАЮТСЯ интерполяцией. Доля измеренного и есть
+    # точность этой грани, и она без единой новой константы.
+    # ⊙ Образец — `_earned_disparity(with_conf=True)`: у глубины уверенность выходит наружу с 07-30.
+    return (v, float(good.sum()) / float(n_bins)) if with_conf else v
 
 
 def _mask_chroma(frame, mask):
@@ -1359,7 +1366,7 @@ def _tex_dim() -> int:
     return VISUAL_DIM + S * (O // 2) + (S - 1) * (O // 2 + 1)
 
 
-def _object_texture(frame, mask, retina):
+def _object_texture(frame, mask, retina, with_conf: bool = False):
     """The object's SURFACE as a V1→V2 texture signature — «мех или гладкий клубок» INSIDE one outline,
     the facet form/colour/structure are all blind to (a cat and a ball of yarn can share the silhouette,
     the mean colour AND the part-graph; the WEAVE is what separates them). V1 = the Gabor bank already
@@ -1373,10 +1380,10 @@ def _object_texture(frame, mask, retina):
     m = np.asarray(mask, dtype=bool)
     ys, xs = np.where(m)
     if len(xs) < 64:
-        return None
+        return (None, 0.0) if with_conf else None
     y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
     if min(y1 - y0, x1 - x0) < 24:
-        return None
+        return (None, 0.0) if with_conf else None
     grid = int(np.clip(min(y1 - y0, x1 - x0) // 10, 6, 16))   # V2 RF scales with the object; cell ~10px
     loc = np.asarray(retina.encode_local(np.asarray(frame)[y0:y1, x0:x1], grid=grid))
     C = retina.n_channels
@@ -1385,7 +1392,7 @@ def _object_texture(frame, mask, retina):
     mc = m[y0:y1, x0:x1].astype(float)
     sel = (zoom(mc, (grid / mc.shape[0], grid / mc.shape[1]), order=1) > 0.5).ravel()
     if int(sel.sum()) < 4:                                    # too little surface inside the grid → silent
-        return None
+        return (None, 0.0) if with_conf else None
     S, O = len(retina.freqs), retina.n_orientations
     Ef = E.reshape(C, -1)[:, sel]                             # [C, surface cells only]
     marg = Ef.mean(1); marg = marg / (np.linalg.norm(marg) + 1e-9)       # V1 energy per channel
@@ -1401,7 +1408,13 @@ def _object_texture(frame, mask, retina):
             corr.append(float(np.mean([En[s, o] @ En[s + 1, (o + d) % O] for o in range(O)])))
     corr = np.asarray(corr); corr = corr / (np.linalg.norm(corr) + 1e-9)
     v = np.concatenate([marg, corr])
-    return v / (np.linalg.norm(v) + 1e-9)                     # (_tex_dim(),) unit — like the other facets
+    v = v / (np.linalg.norm(v) + 1e-9)                        # (_tex_dim(),) unit — like the other facets
+    # ⊙⊙⊙ И ФАКТУРА ГОВОРИТ, НАСКОЛЬКО ОНА УВЕРЕНА — по той же причине, что и форма: вектор
+    # нормирован, длина не несёт ничего, и сплаву не с чем было соглашаться. Уверенность здесь тоже
+    # УЖЕ ПОСЧИТАНА и выбрасывалась: `sel` — клетки сетки V2, реально попавшие ВНУТРЬ силуэта, а
+    # статистика второго порядка по четырём клеткам и по двумстам — это разная статистика.
+    # Доля поверхности в сетке и есть точность грани; новых констант не появляется.
+    return (v, float(int(sel.sum())) / float(grid * grid)) if with_conf else v
 
 
 def _fuse_recognition(shape, colour, structure, texture=None, beta_s: float = 0.6, beta_t: float = 0.6):
