@@ -1,0 +1,154 @@
+"""object_vitals — БЫСТРЫЙ ГЕЙТ ВСЕГО ОБЪЕКТНОГО ЭТАЖА, один прогон, одна печать.
+
+⊙ Зачем ещё одна проба, когда есть `object_persistence` и `facet_resolution`. Затем, что вопрос
+«стало лучше или хуже» требует ОБОИХ, а они гоняются порознь по 1441 и 500 кадров и отвечают минуты.
+Судить правку двумя медленными прогонами — значит судить её редко. Здесь всё, что нужно решению,
+снимается ЗА ОДИН проход по короткому куску: сегментация, удержание и различимость адреса плюс
+синтетическая способность структуры. Это НЕ замена тем двум — их полные числа остаются приговором;
+это то, чем правку смотрят, пока её делают.
+
+⚠⚠ ЧЕРЕЗ ПРОДАКШЕН И ТОЛЬКО. Кадры идут в `feed_visual_field` (он ВЕДЁТ фовею; прямой `see_object`
+глаз не двигает, а порог обнаружения локален ко взгляду), адрес читается у продакшена
+(`_object_addr`), а не пересчитывается здесь. Проба, воспроизводящая тракт вместо вызова, слепа к
+правкам в нём по построению — этим уже был испорчен один гейт (см. `facet_resolution_probe`).
+
+⚠ «ТА ЖЕ ВЕЩЬ» ОПРЕДЕЛЯЕТСЯ НЕ ЛИЧНОСТЬЮ СУБСТРАТА — это был бы круг, личность и назначается
+адресом. Берётся НЕПРЕРЫВНОСТЬ ПОЛОЖЕНИЯ (ближайшая по позиции маска следующего кадра), а «разные» —
+маски, разнесённые по записи, то есть почти наверняка другая вещь. Та же посылка, что у
+`facet_resolution_probe`.
+
+## ЧТО ЧИТАТЬ (пары обязательны — поодиночке каждая геймится)
+
+  ① СЕГМЕНТАЦИЯ  — масок на кадр ⊕ доля кадров БЕЗ единой маски. Меньше масок при РОСТЕ пустых
+                   кадров = вещи потеряны; меньше масок при ПАДЕНИИ пустых = перестали дробить.
+  ② УДЕРЖАНИЕ    — доля предметов, доживших до следующего кадра (пулом по событиям, не медианой
+                   долей: у долей при 1-3 предметах решётка).
+  ③ РАЗЛИЧИМОСТЬ — адрес той же вещи против чужой. ⚠ Читать ВМЕСТЕ с ②: рост удержания при падении
+                   различимости — это слипание, а не непрерывность.
+  ④ СПОСОБНОСТЬ  — зеркало и порядок частей (синтетика, `structure_capability_probe` дословно).
+
+Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/object_vitals_probe.py
+     OV_N=…  кадров (умолчание 200) · RT_SET=… запись · DEPTH_OP=block|organ
+"""
+import os
+import sys
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_ROOT = os.path.dirname(_HERE)
+if _ROOT not in sys.path:
+    sys.path.insert(0, _ROOT)
+
+import numpy as np  # noqa: E402
+
+from utils.determinism import pin  # noqa: E402
+
+pin()
+
+import process.video as _pv  # noqa: E402
+from api.runtime import Runtime  # noqa: E402
+from utils.recording import open_set  # noqa: E402
+
+N = int(os.environ.get("OV_N", 200))
+FAR = 60          # кадров врозь = почти наверняка другая вещь
+
+
+def _cos(a, b):
+    return float(a @ b / ((np.linalg.norm(a) + 1e-12) * (np.linalg.norm(b) + 1e-12)))
+
+
+def main() -> int:
+    rec = open_set(n=N)
+    if rec is None:
+        print(f"  [SKIP] нужна запись с глубиной (RT_SET={os.environ.get('RT_SET', 'carla_drive_route')})")
+        return 1
+    n = min(N, rec.n)
+    rt = Runtime(auto_load=False)
+
+    seg_n: list = []
+    _orig = _pv._segment_objects
+
+    def _spy(frames, depth=None, **kw):
+        ms = _orig(frames, depth, **kw)
+        seg_n.append(len(ms or []))
+        return ms
+
+    _pv._segment_objects = _spy
+    recs: list = []            # (кадр, cx, cy, адрес)
+    prev: set = set()
+    surv = tot = 0
+    empty = 0
+    try:
+        for i in range(n):
+            res = (rt.feed_visual_field(rec.frame(i), depth=rec.depth(i)) or {}).get("objects") or {}
+            seen = res.get("objects") or []
+            held = {s["id"] for s in seen}
+            if not seen:
+                empty += 1
+            surv += len(prev & held)
+            tot += len(prev)
+            prev = held
+            addrs = getattr(rt, "_object_addr", None) or {}
+            pos = getattr(rt, "_object_pos", None) or {}
+            for s in seen:
+                a, p = addrs.get(s["id"]), pos.get(s["id"])
+                if a is not None and p is not None:
+                    recs.append((i, float(p["cx"]), float(p["cy"]), np.asarray(a, dtype=float)))
+    finally:
+        _pv._segment_objects = _orig
+
+    same, diff = [], []
+    by_frame: dict = {}
+    for r in recs:
+        by_frame.setdefault(r[0], []).append(r)
+    for i, rs in by_frame.items():
+        for r in rs:                                    # ТА ЖЕ — ближайшая по положению в СЛЕДУЮЩЕМ
+            nxt = by_frame.get(i + 1) or []
+            if nxt:
+                q = min(nxt, key=lambda t: (t[1] - r[1]) ** 2 + (t[2] - r[2]) ** 2)
+                if (q[1] - r[1]) ** 2 + (q[2] - r[2]) ** 2 < 0.04 and q[3].shape == r[3].shape:
+                    same.append(_cos(r[3], q[3]))
+            far = by_frame.get(i + FAR) or []           # РАЗНЫЕ — разнесённые по записи
+            for q in far:
+                if q[3].shape == r[3].shape:
+                    diff.append(_cos(r[3], q[3]))
+
+    sm = np.asarray(seg_n, dtype=float)
+    print()
+    print(f"запись {os.environ.get('RT_SET', 'carla_drive_route')} · кадров {n} · "
+          f"глубина {os.environ.get('DEPTH_OP') or 'ДАРОВАЯ'}")
+    print()
+    print("① СЕГМЕНТАЦИЯ")
+    print(f"   масок на кадр: медиана {np.median(sm):.0f} · квартили "
+          f"{np.percentile(sm,25):.0f}/{np.percentile(sm,75):.0f} · максимум {sm.max():.0f}")
+    print(f"   кадров без единого ПРЕДМЕТА: {empty} ({empty/max(n,1):.0%})")
+    print()
+    print("② УДЕРЖАНИЕ")
+    print(f"   дожило до следующего кадра: {surv}/{tot} = {surv/max(tot,1):.3f}")
+    print()
+    print("③ РАЗЛИЧИМОСТЬ АДРЕСА (продакшенный `_object_addr`)")
+    if same and diff:
+        ms_, md = float(np.median(same)), float(np.median(diff))
+        print(f"   та же {ms_:+.3f} · разные {md:+.3f} · РАЗЛИЧАЕТ {ms_-md:.3f}"
+              f"   (пар {len(same)}/{len(diff)})")
+    else:
+        print("   — пар не набралось: предметов слишком мало, читать нечего")
+    print()
+    print("④ СПОСОБНОСТЬ СТРУКТУРЫ (синтетика)")
+    # ⊙ Берётся ИЗ СОСЕДНЕЙ ПРОБЫ, а не переписывается: у сцен и у чтения косинуса не должно быть
+    # двух определений — разъехавшись, они молча начнут мерить разное.
+    if _HERE not in sys.path:
+        sys.path.insert(0, _HERE)
+    from structure_capability_probe import BLUE, GREEN, RED, cos, scene, sig
+    mirror = cos(sig(scene(RED, BLUE)), sig(scene(RED, BLUE, flip=True)))
+    colour = cos(sig(scene(RED, BLUE)), sig(scene(GREEN, BLUE)))
+    order = cos(sig(scene(RED, BLUE)), sig(scene(BLUE, GREEN)))
+    print(f"   зеркало {mirror:+.4f} · цвет {colour:+.4f} · порядок {order:+.4f}"
+          f"   ({'PASS' if mirror < 0.9 and colour < 0.9 and abs(colour-order) > 1e-6 else 'FAIL'})")
+    print()
+    print("⊙ Пары обязательны: масок меньше при РОСТЕ пустых = потеряли; при падении = не дробим.")
+    print("⊙ Удержание вверх при различимости вниз = слипание, а не непрерывность.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
