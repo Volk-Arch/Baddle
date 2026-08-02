@@ -1294,15 +1294,25 @@ def _part_roles(parts, pids):
     rt = type("_RT", (), {})()
     rt._word_cooc = co
     rt._word_cooc_in = inc
-    from process.role_topology import role_class, node_role
+    from process.role_topology import asym_over, node_role, role_class
     out = {}
     for p in pids:
-        try:
-            cls = role_class(rt, f"p{p}")
-            r = node_role(rt, f"p{p}")
-            out[p] = (cls or "periphery", float(r[0]) if r else 0.0, float(r[3]) if r else 0.0)
+        key = f"p{p}"
+        # ⊙⊙⊙⊙ РАСПОЛОЖЕНИЕ СПРАШИВАЕТСЯ ОТДЕЛЬНО ОТ ФОРМЫ, и это чинит грань «структура» целиком.
+        # Мерено 08-02: `node_role` возвращал None у КАЖДОЙ части, потому что порог `_MIN_NEIGHBOURS`
+        # = 2, а у предмета из двух частей сосед ровно один. Роли выходили одинаковыми (star 0.0000,
+        # asym 0.0000) ⇒ фаза роли общая ⇒ выносилась за скобку суперпозиции ⇒ расположение
+        # ИСЧЕЗАЛО, и зеркало давало косинус 1.0000 при том, что зеркало и есть смысл этой грани.
+        # ⚠ Порог верен для графа СЛОВ (там роль читается по парам соседей) и неверен для графа
+        # ЧАСТЕЙ — верный факт о верном органе, вкрученный в чужую ветвь.
+        nb = set(co.get(key, {})) | set(inc.get(key, {}))
+        asym = asym_over(co, inc, key, nb) if nb else 0.0
+        try:                                          # ⊙ формы может и не быть — направленность есть
+            cls = role_class(rt, key)
+            r = node_role(rt, key)
         except Exception:
-            out[p] = ("periphery", 0.0, 0.0)
+            cls, r = None, None
+        out[p] = (cls or "periphery", float(r[0]) if r else 0.0, asym)
     return out
 
 
