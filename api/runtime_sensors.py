@@ -596,15 +596,16 @@ class SensorsMixin:
                 # ⊙⊙ ГРАНИ ОТДАЮТ И СВОЮ УВЕРЕННОСТЬ. У формы это доля углов, где контур РЕАЛЬНО
                 # найден (прочее додумано интерполяцией); у фактуры — доля клеток сетки V2 внутри
                 # силуэта (статистика по четырём клеткам и по двумстам — разная статистика); у цвета
-                # уверенность и есть его длина, насыщенность. ⊘ Структура пока нема: её уверенность —
-                # длина суперпозиции |acc|, и она отбрасывается формой `[cos, sin]`.
+                # уверенность и есть его длина, насыщенность; у структуры — ДЛИНА СУПЕРПОЗИЦИИ,
+                # то есть насколько части сошлись на одной фазе. Все четыре голоса открыты.
                 _sh, _c_sh = _shape_signature(m, with_conf=True)
                 _col = _mask_chroma(arr, m)
                 _tx, _c_tx = _object_texture(arr, m, self._cortical_visual_adapter, with_conf=True)
+                _st, _c_st = _object_structure(arr, m, with_conf=True)
                 _fconf = (round(float(_c_sh), 4),
                           round(float(_np.linalg.norm(_col)) if _col is not None else 0.0, 4),
-                          round(float(_c_tx), 4))
-                fused = _fuse_recognition(_sh, _col, _object_structure(arr, m), _tx)
+                          round(float(_c_st), 4), round(float(_c_tx), 4))
+                fused = _fuse_recognition(_sh, _col, _st, _tx)
             except Exception:
                 continue
             if fused is None:

@@ -1302,7 +1302,7 @@ def _mask_chroma(frame, mask):
 _STRUCT_N = 16   # oscillators of the part-graph FHRR signature (small — colour+role, not a texture map)
 
 
-def _object_structure(frame, mask):
+def _object_structure(frame, mask, with_conf: bool = False):
     """The object's STRUCTURE as a wave signature — «часть→целое», the piece the holistic contour is
     blind to (a mirror flips its parts but not its outline). Each part is bound (FHRR: phase addition,
     belief_core's binding primitive) to its ROLE (star ⊕ gravity-asym from _part_roles), and the parts
@@ -1313,7 +1313,7 @@ def _object_structure(frame, mask):
     (no internal structure → the channel is silent, the object rides on form⊕colour)."""
     parts, pids = _object_parts(frame, mask)
     if parts is None or len(pids) < 2:
-        return None
+        return (None, 0.0) if with_conf else None
     roles = _part_roles(parts, pids)
     arr = np.asarray(frame, dtype=float)
     _g = np.asarray(_grey(arr), dtype=float)             # ЯРКОСТЬ — канал сетчатки, считается ОДИН раз
@@ -1353,7 +1353,15 @@ def _object_structure(frame, mask):
         bound = (_proj(Rp, col, unit=False) + _proj(Rr, [role[1], role[2]])) % (2 * np.pi)
         acc += np.exp(1j * bound)                        # superpose the bound parts
     ph = np.angle(acc) % (2 * np.pi)
-    return np.concatenate([np.cos(ph), np.sin(ph)])
+    v = np.concatenate([np.cos(ph), np.sin(ph)])
+    # ⊙⊙⊙ И СТРУКТУРА ГОВОРИТ, НАСКОЛЬКО ОНА УВЕРЕНА — последняя из четырёх, что молчала. Её
+    # уверенность есть ДЛИНА суперпозиции: части сошлись на одной фазе — |acc| близка к их числу,
+    # разошлись — к нулю. Форма `[cos, sin]` нормирует каждый осциллятор в единицу и эту длину
+    # ТЕРЯЕТ, поэтому она отдаётся отдельно, а не вместо вектора.
+    # ⊗ Отдавать вместо вектора `Re/Im` ПРОБОВАНО И ОТВЕРГНУТО (08-02): различимость грани падает
+    # 0.501/0.599/0.270 → 0.321/0.378/0.145, потому что осцилляторы перестают быть равновесными.
+    # ⚠ Делится на число частей, чтобы величина была В СЕБЕ (0…1), а не росла с дроблением.
+    return (v, float(np.abs(acc).mean()) / max(len(pids), 1)) if with_conf else v
 
 
 def _tex_dim() -> int:
