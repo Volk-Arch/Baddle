@@ -87,7 +87,8 @@ class VoxelField:
         import torch
         from adapters.phase_visual import _resolve_device
         H, W = x.shape
-        t = torch.as_tensor(x, dtype=torch.float64, device=_resolve_device())
+        t = torch.as_tensor(x, dtype=torch.float32, device=_resolve_device())   # ⊙ порядковые
+        # статистики (мин/медиана) — арифметики нет вовсе, прецизия здесь ни при чём
         t2 = torch.cat([t[:1], t, t[-1:]], 0)
         p = torch.cat([t2[:, :1], t2, t2[:, -1:]], 1)
         s = torch.stack([p[i:i + H, j:j + W] for i in range(3) for j in range(3)])

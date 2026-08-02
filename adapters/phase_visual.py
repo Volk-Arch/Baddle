@@ -633,7 +633,9 @@ class RetinalPhaseAdapter:
         the contract stays what callers already expect. Channel order unchanged: freq-major, then
         orientation. symmetric pad == ndimage 'reflect', so the fine octave is bit-identical."""
         n_or, h, w = self.n_orientations, img.shape[0], img.shape[1]
-        out = torch.zeros((2 * self.n_channels, h, w), dtype=torch.float64, device=self.device)
+        # ⊙ float32, потому что ОКТАВЫ float32 (свёртка банка переведена 07-30, 63 → 12 мс):
+        # аккумулятор во float64 был чистым апкастом — заявлял точность, которой во входе нет.
+        out = torch.zeros((2 * self.n_channels, h, w), dtype=torch.float32, device=self.device)
         for oi, r in enumerate(self._bank_octaves_memo(img)):
             if r is None:
                 continue

@@ -91,12 +91,15 @@ def _egomotion(a, b) -> "tuple[int, int]":
     _back = _w0 / max(w, 1)                          # ответ возвращается в пикселях ИСТОЧНИКА
     # ⊙ ТРИ ПРЕОБРАЗОВАНИЯ ФУРЬЕ ПО ПОЛНОМУ КАДРУ РАДИ ДВУХ ЦЕЛЫХ ЧИСЕЛ. Величина на выходе —
     # положение пика, то есть (dx, dy) в пикселях; numpy считал это 54 мс при 1024×576.
-    # ⚠ Точность не приносится в жертву: то же float64, тот же закон, пик СОВПАДАЕТ.
+    # ⚠ Величина на выходе ЦЕЛОЧИСЛЕННАЯ (положение пика), поэтому float32 её либо не двигает
+    # вовсе, либо двигает на целый отсчёт — промежуточного нет. Судится ИСХОДОМ вождения, а не
+    # близостью корреляционных поверхностей: сдвиг фона стабилизирует окно активности, и ошибка
+    # в один пиксель дошла бы до сегментации предмета.
     import torch
     from adapters.phase_visual import _resolve_device
     dev = _resolve_device()
-    A = torch.fft.fft2(torch.as_tensor(a, dtype=torch.float64, device=dev))
-    B = torch.fft.fft2(torch.as_tensor(b, dtype=torch.float64, device=dev))
+    A = torch.fft.fft2(torch.as_tensor(a, dtype=torch.float32, device=dev))
+    B = torch.fft.fft2(torch.as_tensor(b, dtype=torch.float32, device=dev))
     R = A * B.conj()
     R = R / (R.abs() + 1e-9)
     r = torch.fft.ifft2(R).real
@@ -226,8 +229,8 @@ def _earned_disparity(left, right, with_conf: bool = False, gaze=None):
     _dev = _ph_adapter().device
     src = np.asarray(left)
     H, W = src.shape[0], src.shape[1]
-    dy = (torch.arange(H, dtype=torch.float64, device=_dev) - 0.5 * H).clamp_min(0.0)[:, None] \
-        * torch.ones((1, W), dtype=torch.float64, device=_dev)
+    dy = (torch.arange(H, dtype=torch.float32, device=_dev) - 0.5 * H).clamp_min(0.0)[:, None] \
+        * torch.ones((1, W), dtype=torch.float32, device=_dev)
     got = _phase_field(left, right, gaze=gaze, prior=baseline() * dy / max(eye_h(), 1e-6))
     if got is None:
         return None
@@ -375,13 +378,17 @@ def _phase_field(left, right, prior=None, gaze=None):
     # диапазона, а с приором диапазона не требуется.
     _dev = ad.device
     if prior is not None:
-        pr = torch.as_tensor(prior, dtype=torch.float64, device=_dev)
+        pr = torch.as_tensor(prior, dtype=torch.float32, device=_dev)
         if s > 1.0:
             _k = int(round(s)); _h, _w = pr.shape[0] // _k * _k, pr.shape[1] // _k * _k
             pr = pr[:_h, :_w].reshape(_h // _k, _k, _w // _k, _k).mean((1, 3)) / s
         d = pr[:Ln.shape[0], :Ln.shape[1]].clone()
     else:
-        d = torch.zeros(Ln.shape, dtype=torch.float64, device=_dev)
+        # ⊙⊙ float32 по ВСЕМУ каскаду — не «тоже переведём», а согласование с носителем: отклики
+        # банка float32, значит диспаритет во float64 нёс точность, которой во входе НЕТ, и при
+        # этом промотировал complex64 → complex128 на каждом умножении. ⚠ Судья здесь свой —
+        # `stereo_earned_probe`: фаза единственное место, где прецизия правда нагружена.
+        d = torch.zeros(Ln.shape, dtype=torch.float32, device=_dev)
     conf = torch.zeros_like(d)
     prec = torch.zeros_like(d)  # накопленная точность — ею октавы и складываются
     # ⊙⊙⊙ С ПРИОРОМ РАБОТАЕТ ОДНА ТОНКАЯ ОКТАВА. Грубые нужны были ТОЛЬКО ради диапазона: их
@@ -448,9 +455,9 @@ def _phase_field(left, right, prior=None, gaze=None):
         kloc = kloc / float(ad._oct_k[fi])
         # ⊙ Канал молчит, когда у него НЕТ горизонтальной несущей ни номинально, ни на деле —
         # ровно прежнее `continue`, но как множитель: у оси тензора не бывает «пропустить шаг».
-        _kn = torch.as_tensor(2.0 * np.pi * f * ct, dtype=torch.float64, device=A.device)
+        _kn = torch.as_tensor(2.0 * np.pi * f * ct, dtype=torch.float32, device=A.device)
         alive = ~((_kn.abs() < 1e-6) & (kloc.abs().amax(-1).amax(-1) <= 1e-3))
-        alive = alive.to(torch.float64)[:, None, None]
+        alive = alive.to(torch.float32)[:, None, None]
         # ⚠⚠ ЗНАК ВЫВОДИТСЯ ИЗ ГЕОМЕТРИИ ЗАХВАТА, А НЕ ИЗ ЭКСПЕРИМЕНТА. Правый глаз смещён на
         # `+y`, значит точка в правом кадре уезжает ВЛЕВО: `L[x] = R[x−d]` (та же посылка, на
         # которой стоит `_disparity`). Отсюда `отклик_L = отклик_R·e^{−ikd}`, то есть
@@ -526,8 +533,8 @@ def _phase_field(left, right, prior=None, gaze=None):
         _r = max(float(fovea_radius((_hh, _ww))), 1.0)
         _gx = (0.5 if gaze is None else float(gaze[0])) * _ww
         _gy = (0.5 if gaze is None else float(gaze[1])) * _hh
-        _ax = torch.arange(_ww, dtype=torch.float64, device=_dev)[None, :] - _gx
-        _ay = torch.arange(_hh, dtype=torch.float64, device=_dev)[:, None] - _gy
+        _ax = torch.arange(_ww, dtype=torch.float32, device=_dev)[None, :] - _gx
+        _ay = torch.arange(_hh, dtype=torch.float32, device=_dev)[:, None] - _gy
         _e = torch.hypot(_ax, _ay) / _r
         _fine = max(3, int(round(4.0 * 2.0)))            # огибающая тонкой октавы, 4σ
         _dw = d * _w
@@ -625,9 +632,9 @@ def _warp_batch(imgs, s: float, cy: float, cx: float):
     a = np.stack([np.asarray(i, dtype=float) for i in imgs])
     n, h, w = a.shape
     dev = _resolve_device()
-    t = torch.as_tensor(a, dtype=torch.float64, device=dev)[:, None]
-    ys = torch.arange(h, dtype=torch.float64, device=dev)[:, None]
-    xs = torch.arange(w, dtype=torch.float64, device=dev)[None, :]
+    t = torch.as_tensor(a, dtype=torch.float32, device=dev)[:, None]
+    ys = torch.arange(h, dtype=torch.float32, device=dev)[:, None]
+    xs = torch.arange(w, dtype=torch.float32, device=dev)[None, :]
     gy = (2.0 * ((ys - cy) / s + cy) / (h - 1) - 1.0).expand(h, w)
     gx = (2.0 * ((xs - cx) / s + cx) / (w - 1) - 1.0).expand(h, w)
     g = torch.stack([gx, gy], -1)[None].expand(n, h, w, 2)
@@ -671,11 +678,15 @@ def _global_scale(prev, cur, foe=None, lo: float = 0.96, hi: float = 1.04, steps
     grid = np.linspace(lo, hi, steps)
     try:
         dev = _resolve_device()
-        ta = torch.as_tensor(a, dtype=torch.float64, device=dev)[None, None]
-        tb = torch.as_tensor(b, dtype=torch.float64, device=dev)
-        s = torch.as_tensor(grid, dtype=torch.float64, device=dev)[:, None, None]
-        ys = torch.arange(h, dtype=torch.float64, device=dev)[None, :, None]
-        xs = torch.arange(w, dtype=torch.float64, device=dev)[None, None, :]
+        # ⚠⚠ ЗДЕСЬ ПРЕЦИЗИЯ НАГРУЖЕНА, и по-особому: ответ — `argmin` по семнадцати кандидатам,
+        # то есть либо тот же шаг, либо соседний (0.005 зума). А ниже стоит `except → 1.0`, и
+        # зажатый в единицу зум даёт 0.0 → 85.5 съездов ⇒ тихий сбой здесь неотличим от работы.
+        # Поэтому судьи два и оба обязательны: `swallowed_probe` (возбудилось ли) и ездовой ИСХОД.
+        ta = torch.as_tensor(a, dtype=torch.float32, device=dev)[None, None]
+        tb = torch.as_tensor(b, dtype=torch.float32, device=dev)
+        s = torch.as_tensor(grid, dtype=torch.float32, device=dev)[:, None, None]
+        ys = torch.arange(h, dtype=torch.float32, device=dev)[None, :, None]
+        xs = torch.arange(w, dtype=torch.float32, device=dev)[None, None, :]
         # та же карта, что у affine_transform: out[y,x] = in[(y−cy)/s + cy, (x−cx)/s + cx]
         gy = (2.0 * ((ys - cy) / s + cy) / (h - 1) - 1.0).expand(steps, h, w)
         gx = (2.0 * ((xs - cx) / s + cx) / (w - 1) - 1.0).expand(steps, h, w)

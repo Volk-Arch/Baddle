@@ -102,7 +102,12 @@ def priority_map(frame: np.ndarray, prev: "np.ndarray | None" = None, win: "int 
         if pL.shape == L.shape:
             mot = np.abs(L - (pL / 255.0 if pL.max() > 1.0 else pL))
     layers = [L * L, L, sat] + ([mot] if mot is not None else [])
-    _t = torch.as_tensor(np.stack(layers), dtype=torch.float64, device=_resolve_device())
+    # ⊙ float32, и это ЕДИНСТВЕННОЕ место, где смена dtype в тике вообще платится: карта приоритета
+    # зовётся раз на тонкий тик и стоила 2.42 мс из 8.17 (~30%), тогда как орган глубины и плотный
+    # банк — носители девяти из двадцати одного float64 — в тике не зовутся НИ РАЗУ.
+    # ⚠ Точность здесь уже сверена соседним замером: `box_filter` воспроизводит
+    # `uniform_filter(mode='reflect')` с 9.2e-08 ИМЕННО на float32 (см. комментарий выше).
+    _t = torch.as_tensor(np.stack(layers), dtype=torch.float32, device=_resolve_device())
     _f = _box(_t, win).cpu().numpy()
     contrast = np.sqrt(np.maximum(_f[0] - _f[1] ** 2, 0.0))
     colour = _f[2]
