@@ -44,13 +44,18 @@
      ⚠ Адрес есть остаток против бегущего среднего (0.98/0.02, как в `see_object`) — у каждой ветви
      свой поток, иначе сравнивались бы вещи с разной историей.
 
-⚠ Глубина подаётся КАНАЛОМ СУБСТРАТА (`carla_host.nearness`), не метрами. Сегментация зовётся
-продакшеном (`_segment_objects` С КАДРОМ — иначе граница не инвариантна к признаку).
+⚠⚠ ГЛУБИНА — ЧЬЯ (`DEPTH_OP=organ`, та же ручка, что у `object_persistence` / `facet_resolution`).
+Умолчание — ДАРОВАЯ глубина рендера, и на ней вывод о том, какой источник несёт границу, читать
+НЕЛЬЗЯ: у настоящей камеры её не бывает. Заработанная берётся у ОРГАНА (`_earned_disparity`: фаза
+габоров ⊕ плоскость пола, сложенные точностями) из той же стереопары, что писал захват.
+⚠ Сегментация зовётся продакшеном (`_segment_objects` С КАДРОМ — иначе граница не инвариантна к
+признаку).
 ⊘ Эталонная вещь = связная область одного КЛАССА (экземплярная камера роняет CARLA 0.10), поэтому
 две соседние машины одного класса тут ОДНА вещь. Ограничение названо, а не спрятано.
 
 Run: PYTHONIOENCODING=utf-8 RT_SET=carla_truth .venv/Scripts/python.exe scripts/object_carrier_probe.py
      CR_N=…  кадров (умолчание 60) · CR_TOP=…  вещей на кадр для ③ (умолчание 3)
+     DEPTH_OP=organ  глубина ОТ СТЕРЕОПАРЫ (нужен `frames_right.npy` в записи)
 """
 import os
 import sys
@@ -140,6 +145,23 @@ def main() -> int:
     deps = np.load(dp, mmap_mode="r")
     n = min(N, len(frames))
     retina = default_adapter()
+    # ⊙ ЧЬЯ ГЛУБИНА — то же переключение и тем же именем, что в `object_persistence_probe`: своя
+    # ручка на ту же величину развела бы две правды об одном.
+    _op = os.environ.get("DEPTH_OP", "").strip().lower()
+    _rp = os.path.join(DATA, "frames_right.npy")
+    _rgt = np.load(_rp, mmap_mode="r") if (_op and os.path.exists(_rp)) else None
+    if _op and _rgt is None:
+        print(f"  [SKIP] для DEPTH_OP={_op} нужен frames_right.npy в {DATA}")
+        return 1
+
+    def _dep(i, left):
+        if _rgt is None:
+            return nearness(np.asarray(deps[i], dtype=float))
+        from process.video import _disparity, _earned_disparity
+        from adapters.phase_visual import set_optics
+        r = np.asarray(_rgt[i], dtype=float)
+        set_optics(fov_deg=90.0, eye_h=1.5, baseline=0.12)
+        return _earned_disparity(left, r) if _op == "organ" else _disparity(left, r)
 
     cov, cov_shift, edge_dens = [], [], []       # ①
     hole_n, hole_len = [], []
@@ -153,7 +175,7 @@ def main() -> int:
     for i in range(n):
         fr = np.asarray(frames[i], dtype=float)
         set_retina(fr.shape[1])
-        d = nearness(np.asarray(deps[i], dtype=float))
+        d = _dep(i, fr)
         sem = np.asarray(sems[i])
         ms = [np.asarray(m, dtype=bool) for m in (_segment_objects(fr, d) or [])]
         edge = _contour_border(d, fr)
@@ -263,7 +285,8 @@ def main() -> int:
 
     print()
     print(f"{os.path.basename(DATA)} · кадров {n} · {frames.shape[2]}×{frames.shape[1]} · "
-          f"вещей на кадр для ③ до {TOP}")
+          f"вещей на кадр для ③ до {TOP} · "
+          f"глубина {'ЗАРАБОТАННАЯ ' + _op if _rgt is not None else 'ДАРОВАЯ (рендер)'}")
     print()
     print("① ПОКРЫТИЕ ИСТИННОЙ ГРАНИЦЫ КОНТУРОМ (допуск 1 px)")
     if cov:
