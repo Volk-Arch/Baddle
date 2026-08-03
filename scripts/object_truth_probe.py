@@ -40,6 +40,7 @@ from utils.determinism import pin  # noqa: E402
 pin()
 
 from adapters.phase_visual import set_retina  # noqa: E402
+from process.affordance_field import ground_domain  # noqa: E402
 from process.carla_host import nearness  # noqa: E402
 from process.video import _segment_objects  # noqa: E402
 
@@ -63,15 +64,23 @@ def main() -> int:
     n = min(N, len(frames))
 
     found = gt_total = 0
+    by: list = []            # (найдено, размер px, близость)
     frag: list = []
     pure_hit = pure_tot = 0
     masks_per = []
+    miss_floor = miss_n = 0
     for i in range(n):
         fr = np.asarray(frames[i], dtype=float)
         set_retina(fr.shape[1])
         d = nearness(np.asarray(deps[i], dtype=float))
         sem = np.asarray(sems[i])
         ms = [np.asarray(m, dtype=bool) for m in (_segment_objects(fr, d) or [])]
+        # ⊙ ПОЛ, КАКИМ ЕГО ВИДИТ ОРГАН — тем же вызовом, что и сегментатор внутри себя. Нужен, чтобы
+        # спросить: не вычёркивает ли ЧИСТО ГЛУБИННАЯ проверка «фигура или пол» то, что граница,
+        # инвариантная к признаку, нашла. Машина впереди стоит на дальности дороги под собой.
+        _y0, _lo, _exc, _gate, _md = ground_domain(d)
+        _floor = np.zeros(d.shape, bool)
+        _floor[_y0:] = ~(_exc > _gate)
         masks_per.append(len(ms))
         lo, hi = MIN_FRAC * sem.size, MAX_FRAC * sem.size
         for cl in np.unique(sem):
@@ -88,6 +97,11 @@ def main() -> int:
                 if touch:
                     found += 1
                 frag.append(len(touch))
+                by.append((1 if touch else 0, int(sz[j]), float(np.median(d[reg]))))
+                if not touch:
+                    miss_n += 1
+                    if float(_floor[reg].mean()) > 0.5:
+                        miss_floor += 1
         for m in ms:
             if not m.any():
                 continue
@@ -108,6 +122,25 @@ def main() -> int:
         if seen_f.size:
             print(f"   из НАЙДЕННЫХ цело {int((seen_f == 1).sum())}/{seen_f.size} = "
                   f"{(seen_f == 1).mean():.1%}")
+    if by:
+        b = np.asarray(by, dtype=float)
+        # ⊙ Корзины по КВАРТИЛЯМ самой выборки, а не по назначенным числам: у размера и близости
+        # тут своя шкала, и порог с потолка сделал бы вывод свойством порога.
+        for col, nm, unit in ((1, "РАЗМЕР", "px"), (2, "БЛИЗОСТЬ", "")):
+            q1, q2, q3 = (float(np.percentile(b[:, col], p_)) for p_ in (25, 50, 75))
+            print()
+            print(f"   найдено по корзинам {nm}:")
+            edges = [(-np.inf, q1), (q1, q2), (q2, q3), (q3, np.inf)]
+            names = [f"< {q1:.0f}{unit}", f"{q1:.0f}–{q2:.0f}", f"{q2:.0f}–{q3:.0f}", f"> {q3:.0f}"]
+            for (lo_, hi_), nmb in zip(edges, names):
+                sel = (b[:, col] > lo_) & (b[:, col] <= hi_)
+                if sel.sum():
+                    print(f"      {nmb:>14}  {b[sel, 0].mean():5.1%}   (n={int(sel.sum())})")
+    if miss_n:
+        print()
+        print(f"   ⊙ из НЕ найденных {miss_n}: лежат под ПОЛОМ (вычеркнуты глубинной проверкой) "
+              f"{miss_floor} = {miss_floor/miss_n:.0%}")
+    print()
     print(f"③ ЧИСТОТА МАСКИ (пулом по пикселям): {pure_hit}/{pure_tot} = "
           f"{pure_hit/max(pure_tot,1):.3f}   ⇐ 1.000 = маски не слипают классы")
     print()
