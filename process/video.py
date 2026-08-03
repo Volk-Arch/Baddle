@@ -961,8 +961,25 @@ def _depth_segments(depth, min_frac: float = 0.006, gaze=None, frame=None):
     # that is not the floor. A façade is then found because it IS a surface — no protrusion test to be
     # blind with. Measured this way the empty frames vanish (0%) and 29% of the silhouettes sit above
     # the horizon row, where buildings, roofs and signs live and where nothing had ever been found.
+    # ⊙⊙⊙⊙ СЦЕНА ЧИТАЕТСЯ СЛОЙ ЗА СЛОЕМ, А НЕ ОДНИМ БЛИЖНИМ (рамка Игоря 08-03: «вот столб, он
+    # един и впереди; вот лавочка за ним; и так вглубь»). Порог «торчит над полом» —
+    # `mean(excess) + K·std(excess)` — ОДИН НА ВЕСЬ КАДР, поэтому самое торчащее САМО ПОДНИМАЕТ
+    # ПЛАНКУ для всех, кто за ним: мерено `occlusion_probe` ④ — предмет, перечёркнутый столбом, не
+    # находился ВОВСЕ, единственной маской выходил столб.
+    # ⇒ Слой снимается и тот же вопрос задаётся ОСТАТКУ. Нового механизма нет — тот же закон,
+    # применённый повторно; проходов столько, сколько находится, и ни одной новой константы.
+    from process.affordance_field import _GATE_K
+    _rem = np.asarray(excess, dtype=float).copy()
+    _fig = np.zeros(_rem.shape, bool)
+    while True:
+        _g = max(float(_rem.mean()) + _GATE_K * float(_rem.std()), 1e-6)
+        _new = _rem > _g
+        if not _new.any():
+            break
+        _fig |= _new
+        _rem = np.where(_new, 0.0, _rem)      # слой снят — спрашиваем, что торчит из оставшегося
     floor = np.zeros(d.shape, bool)
-    floor[y0:] = ~(excess > gate)                                    # the drivable surface itself
+    floor[y0:] = ~_fig                                               # the drivable surface itself
     # ⊙⊙ ГРАНИЦА СОБИРАЕТСЯ В КОНТУР, КОГДА ЕСТЬ ЧЕМ (`_contour_border`): кадр даёт яркость, цвет и
     # фактуру, и тогда граница перестаёт быть свойством ОДНОЙ величины. Без кадра — прежний
     # скалярный разрыв глубины, бит в бит: у пробы или пути, который кадра не несёт, поведение
