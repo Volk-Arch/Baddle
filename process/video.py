@@ -976,6 +976,15 @@ def _depth_segments(depth, min_frac: float = 0.006, gaze=None, frame=None):
         # the scale of the map itself may change between sensors
         edge = gmag > (gmed + 6.0 * 1.4826 * gmad)
     from adapters.phase_visual import px as _px
+    # ⊗⊗ «ЗАЛИВКА ОБЯЗАНА СПРАШИВАТЬ, ЧЬЯ ГРАНИЦА» — ПОСТРОЕНО И СНЯТО КАК ИНЕРТНОЕ (08-03).
+    # Довод был: дыра, которая БЛИЖЕ окружения, — не дыра, а вещь впереди (знак на стене, чашка на
+    # столе), и `binary_fill_holes` съедает её вместе с дырами. Правка написана, и зажатие показало,
+    # что она не двигает НИЧЕГО — ни синтетический случай `occlusion_probe` ⑤, ни 200 кадров записи
+    # (все числа `object_vitals` совпали до единицы). Причина: на годном входе рамка предмета
+    # ЗАМЫКАЕТСЯ, и он уже отдельная связная область — заливать там нечего.
+    # ⚠ Первый прогон говорил обратное только потому, что сцены были ПЛОСКИМИ: у порога
+    # `медиана + 6·MAD` на заливке без зерна MAD ≈ 0, краем объявляется шум (32% кадра), рамка не
+    # замыкается. Проба мерила вырожденность порога, а не предмет.
     mass = binary_fill_holes(binary_closing(~edge, iterations=_px(1)))   # crisp, closed silhouettes
     mass &= ~floor
     # ⊗ THE SKY IS NOT CUT OUT HERE, and the first version's `d > 2% of max` was exactly the kind of
