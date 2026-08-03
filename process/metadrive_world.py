@@ -253,7 +253,13 @@ class MetaDriveWorld:
         """Сенсорный контракт для проекции поля — ТОТ ЖЕ, что у CARLA, потому что случай тот же:
         метрический мир, чья глубина переведена в близость одним законом (`carla_host.nearness`).
         Ни новой формы, ни новых чисел здесь не заводится."""
-        return ("linear", 8.0, V_DESIGN_U, _HW_PROFILE)
+        # ⊙ Канал стал ДИСПАРАТНОСТЬЮ (`carla_host.nearness` = f·b/Z, 08-03): закон объявляется тем,
+        # чем он есть, а масштаб — произведением `f·b` в м·px. Прежнее «linear, 8.0» описывало
+        # обрезанный линейный закон, которого больше нет.
+        from process.carla_host import BASELINE_M, FOV_DEG, RETINA_REF_W
+        import math as _m
+        _fb = (0.5 * RETINA_REF_W / _m.tan(_m.radians(FOV_DEG) / 2.0)) * BASELINE_M
+        return ("disp_px", _fb, V_DESIGN_U, _HW_PROFILE)
 
     # ── восприятие ───────────────────────────────────────────────────────────
     def _depth_m(self, **kw) -> np.ndarray:

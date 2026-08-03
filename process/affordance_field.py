@@ -84,6 +84,9 @@ _RELIEF_GAIN = 4.0     # GROUND RELIEF as viscosity (Igor: «бордюр ВЫС
 #                        carries none (parity).
 
 
+LANE_W_M = 3.5                # ширина полосы, метры — физическая величина города, не калибровка
+
+
 def ground_domain(depth):
     """The drivable field of view. Rows where the depth map actually sees FLOOR: row-median nearness
     above the map's own noise floor (sky rows sit at ~0 for GT and for far disparity alike).
@@ -235,6 +238,11 @@ class AffordanceField:
         kind, scale = law[0], float(law[1])
         if kind == "linear":
             return (1.0 - t) * scale
+        if kind == "disp_px":
+            # ⊙⊙⊙ ДИСПАРАТНОСТЬ В ПИКСЕЛЯХ — то, что реально меряет глаз: `t = f·b/Z` ⇒ `Z = f·b/t`,
+            # где `scale` и есть произведение `f·b` (м·px). Ни нормировки, ни предела видимости:
+            # закон гиперболический до бесконечности, как и сама диспаратность.
+            return scale / np.maximum(t, 1e-6)
         return scale * (1.0 / np.maximum(t, 1e-3) - 1.0)
 
     @staticmethod
@@ -242,6 +250,8 @@ class AffordanceField:
         kind, scale = law[0], float(law[1])
         if kind == "linear":
             return 1.0 - z / scale
+        if kind == "disp_px":
+            return scale / np.maximum(z, 1e-6)
         return scale / (scale + np.maximum(z, 0.0))
 
     def _hw_px(self, t):
@@ -249,6 +259,15 @@ class AffordanceField:
         part of the source's declared contract (the sim world hands its own road law, exactly as
         it hands the depth law; a real camera earns it from the learned road edge later) — the
         field must not hard-know any renderer's internals."""
+        # ⊙⊙⊙ ПРИ ДИСПАРАТНОСТНОМ КАНАЛЕ ЛИНЕЙКА ВЫВОДИТСЯ, А НЕ КАЛИБРУЕТСЯ. Полуширина полосы в
+        # пикселях есть `(L/2)·f/Z`, а `t = f·b/Z`, значит `hw = (L/2)·t/b` — ЛИНЕЙНО по близости и
+        # без единого подобранного коэффициента: в нём только ширина полосы (физическая, ~3.5 м) и
+        # база пары. Прежний профиль `(0.012, 0.36)` был снят под линейную шкалу и вместе с нею
+        # потерял смысл — на диспаратности он делал дорогу шире кадра, и машина ВСТАЛА (скорость
+        # 0.004, «стоит 100%»).
+        if self._law and self._law[0] == "disp_px":
+            from process.carla_host import BASELINE_M
+            return np.maximum(6.0, (LANE_W_M * 0.5 / BASELINE_M) * np.asarray(t, dtype=float))
         a, b = (self._law[3][:2] if len(self._law) > 3 else (0.012, 0.448))
         return np.maximum(6.0, self._fw * (a + b * t))
 

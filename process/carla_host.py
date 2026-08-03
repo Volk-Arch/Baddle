@@ -30,7 +30,10 @@ VIEW_M = 60.0                 # visible range in metres ↔ the field's Z_MAX sp
 U_PER_M = 8.0 / VIEW_M
 V_DESIGN_U = 8.3 * U_PER_M    # design pace ≈ 30 km/h city cruise, in field units/s
 _HW_PROFILE = (0.012, 0.36)   # road half-width ruler vs nearness — city lane geometry, fov 90°
-_DEPTH_SCALE = 16.0           # bumper-row nearness family (drive_world parity)
+_DEPTH_SCALE = 16.0           # ⊗ ВЕСТИГИЙ прежней линейной семьи; канал теперь диспаратность
+FOV_DEG = 90.0                # угол камеры — тот же, что объявляет сетчатка субстрата
+BASELINE_M = 0.12             # база стереопары, метры (человеческая — 0.065; здесь дорожная)
+RETINA_REF_W = 1024           # ширина по умолчанию, когда пришёл не кадр, а одно число
 
 
 def nearness(d_m):
@@ -40,8 +43,31 @@ def nearness(d_m):
     (`ground_domain`: «sky rows sit at ~0»; `_select_gaze` reads a fovea NEARER than the scene).
     This is the one law that turns a world's ruler into that channel; the recorded captures under
     `media/*/depths.npy` keep raw metres, so anything replaying them must pass through here. Handed
-    to probes rather than re-derived per file — four copies of the same clip lived in scripts/."""
-    return np.clip(1.0 - np.asarray(d_m, dtype=float) / VIEW_M, 0.0, 1.0) * _DEPTH_SCALE
+    to probes rather than re-derived per file — four copies of the same clip lived in scripts/.
+
+    ⊗⊗⊗⊗ ЗАКОН БЫЛ ЛИНЕЙНЫМ С ОБРЕЗКОЙ И ЭТО ОКАЗАЛОСЬ ДЕФЕКТОМ ВХОДА (08-03, вечер, по картинке).
+    `1 − d/60` обращает В РОВНЫЙ НОЛЬ всё, что дальше шестидесяти метров — 11% кадра, — и оттуда
+    росло сразу четыре наблюдаемых беды: земля обрывалась, не дойдя до горизонта; поперёк кадра шла
+    ГОРИЗОНТАЛЬНАЯ ЛИНИЯ ровно на этой дальности; всё за нею читалось как «небо», хотя там фасады;
+    здания за деревьями не находились вовсе. ⊙ И глубже: метровый порог в канале, у организма,
+    который метров не знает НИГДЕ и живёт только «ближе-дальше» (рамка Игоря).
+    ⊙⊙⊙ Физика даёт закон без порога: глаз меряет не остаток до предела, а ДИСПАРАТНОСТЬ, и она
+    `f·b/Z` — плавно убывает к нулю и никогда не обрывается. Здесь ровно она, в пикселях сетчатки:
+    даровая глубина приходит В ТЕХ ЖЕ ЕДИНИЦАХ, что и заработанная органом (`_earned_disparity`),
+    и это снимает второй молчаливый стык — прежде два канала одной величины жили в разных шкалах.
+    ⊙ `VIEW_M` остаётся, но уже не как обрезка, а как то, чем задан масштаб канала: диспаратность на
+    пределе видимости и есть единица, относительно которой прочее «ближе».
+    ⊙⊙ И НИКАКОЙ ПОДГОНКИ ПОД ПРЕЖНЮЮ ШКАЛУ (Игорь: «никаких компромиссов — лучше поменять везде
+    правильно и сломать, чем бояться и оставить»). Первая редакция сохраняла семью «бампер ≈ 16»
+    множителем, то есть держала старую условность внутри нового закона. Здесь канал есть ровно
+    `f·b/Z` в пикселях сетчатки: фокус выводится из ШИРИНЫ пришедшего кадра и поля зрения
+    (`f = W/2` при 90°), база — человеческая. Что откалибровано под прежнюю семью, сломается
+    видимо, и это честнее, чем работать на числе, которого физика не давала.
+    """
+    z = np.maximum(np.asarray(d_m, dtype=float), 1e-3)
+    w = float(z.shape[1]) if z.ndim >= 2 else float(RETINA_REF_W)
+    f_px = 0.5 * w / math.tan(math.radians(FOV_DEG) / 2.0)
+    return f_px * BASELINE_M / z
 
 
 def _m_per_px(depth_m: float, width_px: int, fov_deg: float = 90.0) -> float:
