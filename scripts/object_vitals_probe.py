@@ -78,6 +78,8 @@ def main() -> int:
     prev: set = set()
     surv = tot = 0
     collide = n_seen = 0
+    born_edge = born_reborn = born_n = 0
+    prev_pos: dict = {}
     empty = 0
     try:
         for i in range(n):
@@ -97,6 +99,27 @@ def main() -> int:
             surv += len(prev & held)
             tot += len(prev)
             prev = held
+            # ⊘ РОЖДЕНИЕ ЧЕСТНОЕ ИЛИ ПЕРЕ-РОЖДЕНИЕ. Новая личность на КРАЮ кадра — вещь вошла в
+            # поле зрения. Новая личность ТАМ ЖЕ, где кадр назад исчезла другая, — вещь потеряли и
+            # завели заново, и это дефект. Без этого различения «рождений стало больше/меньше» не
+            # значит ни «хуже», ни «лучше».
+            _pos_now = getattr(rt, "_object_pos", None) or {}
+            _gone = {k: v for k, v in prev_pos.items() if k not in held}
+            for s0 in seen:
+                if s0.get("known"):
+                    continue
+                pnew = _pos_now.get(s0["id"])
+                if pnew is None:
+                    continue
+                born_n += 1
+                cx, cy = float(pnew["cx"]), float(pnew["cy"])
+                near = min((abs(cx - float(q["cx"])) + abs(cy - float(q["cy"])))
+                           for q in _gone.values()) if _gone else 9.0
+                if near < 0.12:
+                    born_reborn += 1
+                elif min(cx, 1.0 - cx, cy, 1.0 - cy) < 0.15:
+                    born_edge += 1
+            prev_pos = {k: dict(v) for k, v in _pos_now.items() if k in held}
             addrs = getattr(rt, "_object_addr", None) or {}
             pos = getattr(rt, "_object_pos", None) or {}
             fcs = getattr(rt, "_object_facet_conf", None) or {}
@@ -140,6 +163,11 @@ def main() -> int:
     print(f"   ⚠ ДВЕ МАСКИ С ОДНИМ id (двусмысленно: слипание ИЛИ фрагменты) — {collide} из {n_seen} "
           f"предъявлений ({collide/max(n_seen,1):.1%})")
     print(f"   дожило до следующего кадра: {surv}/{tot} = {surv/max(tot,1):.3f}")
+    print()
+    if born_n:
+        print(f"   рождений {born_n}: НА КРАЮ (честный вход) {born_edge} · "
+              f"ТАМ, ГДЕ ИСЧЕЗЛА ДРУГАЯ (пере-рождение) {born_reborn} · прочих "
+              f"{born_n - born_edge - born_reborn}")
     print()
     print("③ РАЗЛИЧИМОСТЬ АДРЕСА (продакшенный `_object_addr`)")
     if same and diff:
