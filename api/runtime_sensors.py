@@ -754,11 +754,15 @@ class SensorsMixin:
                         den += w
                     return (num / den) if den > 0.0 else None
 
-                _ag = [_agree(k) for k in keys]
-                sims = _np.array([(a if a is not None else float(_np.cos(ph - protos[k]).mean()))
-                                  for a, k in zip(_ag, keys)])
-                bi = int(sims.argmax())
-                rest = _np.delete(sims, bi)
+                # ⊗ ЗАПАСНОГО ПУТИ НЕТ, И ЭТО НЕ УПУЩЕНИЕ. Сравнение требует адреса С ОБЕИХ сторон;
+                # личность, у которой его нет, сравнить НЕЧЕМ — она просто не кандидат и вымирает
+                # сама. Держать рядом вторую похожесть (фазовую) значило бы держать вторую ЛОГИКУ
+                # узнавания: два правила, расходящиеся молча, и оба надо чинить каждый раз.
+                _pairs = [(a, k) for a, k in ((_agree(k), k) for k in keys) if a is not None]
+                keys = [k for _a, k in _pairs]
+                sims = _np.array([a for a, _k in _pairs]) if _pairs else _np.zeros(0)
+                bi = int(sims.argmax()) if sims.size else -1
+                rest = _np.delete(sims, bi) if sims.size else sims
                 # substrate-relative: this object stands out from the OTHER learned objects (not a constant)
                 bar = float(rest.mean() + rest.std()) if rest.size >= 3 else 0.45
                 # …and among the rivals is what the MIND is holding. This half does not SETTLE — it
@@ -767,7 +771,7 @@ class SensorsMixin:
                 # instead. Measured before this: with a thought held at full strength for 40 frames the
                 # object half went on crystallising exactly as if nothing were held (16 identities).
                 bar = max(bar, float(getattr(BeliefCore, "MIND_HOLD", 0.0) or 0.0))
-                if sims[bi] >= bar and sims[bi] > 0.3:
+                if sims.size and sims[bi] >= bar and sims[bi] > 0.3:
                     oid, known = keys[bi], True
                     protos[oid] = 0.75 * protos[oid] + 0.25 * ph      # RIDE toward the new view
                     self._object_weight[oid] = self._object_weight.get(oid, 0.0) + 1.0
@@ -775,7 +779,7 @@ class SensorsMixin:
                 # nothing matched — and under a held thought nothing is BORN either: the frame was
                 # seen, not perceived, so it must not leave a new identity behind it.
                 if float(getattr(BeliefCore, "MIND_HOLD", 0.0) or 0.0) > 0.0 and (
-                        not protos or float(sims.max()) < bar):
+                        not sims.size or float(sims.max()) < bar):
                     continue
                 self._object_step += 1
                 oid = f"obj{self._object_step}"
@@ -2320,6 +2324,14 @@ class SensorsMixin:
         fw = getattr(self, "_object_facet_weather", None)
         return {
             "protos": {k: _np.asarray(v, dtype=float).tolist() for k, v in protos.items()},
+            # ⊙ АДРЕС И ЕГО УВЕРЕННОСТЬ ПЕРЕНОСЯТСЯ ВМЕСТЕ С ЛИЧНОСТЬЮ. Узнавание решается
+            # согласием граней по АДРЕСАМ, и личность без адреса сравнить нечем — она бы
+            # молча выпала из кандидатов после тёплого старта. Носить одно и забывать другое
+            # — это и есть молчаливый стык: код не падает, поведение меняется.
+            "addr_proto": {k: [float(x) for x in _np.asarray(v).ravel()]
+                           for k, v in (getattr(self, "_object_addr_proto", None) or {}).items()},
+            "conf_proto": {k: [float(x) for x in _np.asarray(v).ravel()]
+                           for k, v in (getattr(self, "_object_conf_proto", None) or {}).items()},
             "weight": {k: float(v) for k, v in (getattr(self, "_object_weight", None) or {}).items()},
             "named": dict(getattr(self, "_object_named", None) or {}),
             "selfnamed": sorted(getattr(self, "_object_selfnamed", None) or []),
@@ -2346,6 +2358,10 @@ class SensorsMixin:
         self._object_proj = (BeliefCore.from_dict(pj) if pj
                              else BeliefCore(n_units=_SCENE_UNITS, seed=_SCENE_SEED + 1))
         self._object_protos = {k: _np.asarray(v, dtype=float) for k, v in (d.get("protos") or {}).items()}
+        self._object_addr_proto = {k: _np.asarray(v, dtype=float)
+                                   for k, v in (d.get("addr_proto") or {}).items()}
+        self._object_conf_proto = {k: _np.asarray(v, dtype=float)
+                                   for k, v in (d.get("conf_proto") or {}).items()}
         self._object_weight = {k: float(v) for k, v in (d.get("weight") or {}).items()}
         self._object_feat = {}
         self._object_pos = {}
