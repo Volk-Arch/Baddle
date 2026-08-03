@@ -130,7 +130,15 @@ def main() -> int:
 
         cam_bp = bp.find("sensor.camera.rgb")
         dep_bp = bp.find("sensor.camera.depth")
-        for b in (cam_bp, dep_bp):
+        # ⊙⊙ СЕМАНТИКА (`CAP_SEMANTIC=1`) — ЭТАЛОН ПО ПИКСЕЛЯМ, которого нет ни в одной записи.
+        # Без неё вопросы «дробится ли вещь» и «слиплись ли две» решаются косвенно: своей метрики у
+        # них нет, а синтетические сцены для этого негодны (порог границы субстрат-относителен, у
+        # синтетики статистика произвольна — проба ошиблась пять раз, `occlusion_probe`).
+        # ⚠ Камера ставится НА ТОТ ЖЕ ГЛАЗ, что RGB и глубина: иное положение сделало бы разметку
+        # несопоставимой попиксельно, а это ровно тот молчаливый стык, на котором проект горел.
+        SEM = os.environ.get("CAP_SEMANTIC", "").strip() not in ("", "0")
+        sem_bp = bp.find("sensor.camera.semantic_segmentation") if SEM else None
+        for b in (cam_bp, dep_bp) + ((sem_bp,) if sem_bp is not None else ()):
             b.set_attribute("image_size_x", str(W))
             b.set_attribute("image_size_y", str(H))
             b.set_attribute("fov", str(FOV))
@@ -171,6 +179,12 @@ def main() -> int:
         q, qd = queue.Queue(), queue.Queue()
         cam.listen(q.put)
         dep.listen(qd.put)
+        sem = qs = None
+        if sem_bp is not None:
+            sem = world.spawn_actor(sem_bp, eye, attach_to=veh)
+            actors.append(sem)
+            qs = queue.Queue()
+            sem.listen(qs.put)
         cam_r = qr = None
         if STEREO:
             # ⚠ ПРАВЫЙ глаз смещён по +y (вправо в осях машины) — именно этого ждёт `_disparity`:
@@ -191,6 +205,7 @@ def main() -> int:
         cap = len(route) * LAPS * 3
         frames = np.zeros((cap, H, W, 3), dtype=np.uint8)
         depths = np.zeros((cap, H, W), dtype=np.float32)
+        sems = np.zeros((cap, H, W), dtype=np.uint8) if sem is not None else None
         poses = np.zeros((cap, 5), dtype=np.float64)      # x, y, yaw, lap, speed (m/s)
         rights = np.zeros((cap, H, W, 3), dtype=np.uint8) if STEREO else None
         k = 0
@@ -212,6 +227,8 @@ def main() -> int:
             for _ in range(4):                            # let the drop settle before driving
                 world.tick()
                 q.get(timeout=20.0), qd.get(timeout=20.0)
+                if qs is not None:
+                    qs.get(timeout=20.0)
                 # ⚠ ПРАВУЮ ОЧЕРЕДЬ ДРЕНИРОВАТЬ ТОЖЕ, иначе за четыре такта на круг она уходит вперёд
                 # и пара РАЗЪЕЗЖАЕТСЯ: левый кадр от одного мгновения, правый от другого. Блок-матчинг
                 # на такой паре даёт правдоподобную карту неверной глубины — тракт, питающийся мусором.
@@ -245,12 +262,16 @@ def main() -> int:
                 veh.apply_control(ctrl)
                 world.tick()
                 img, idp = q.get(timeout=20.0), qd.get(timeout=20.0)
+                ism = qs.get(timeout=20.0) if qs is not None else None
                 imr = qr.get(timeout=20.0) if STEREO else None
                 if ticks % CAPTURE_EVERY == 0 and k < cap:
                     frames[k] = np.frombuffer(img.raw_data, dtype=np.uint8).reshape(H, W, 4)[..., :3][..., ::-1]
                     raw = np.frombuffer(idp.raw_data, dtype=np.uint8).reshape(H, W, 4).astype(np.float64)
                     depths[k] = ((raw[..., 2] + raw[..., 1] * 256.0 + raw[..., 0] * 65536.0)
                                  / 16777215.0 * 1000.0).astype(np.float32)
+                    if sems is not None and ism is not None:
+                        # класс лежит в КРАСНОМ канале (BGRA → индекс 2), остальное — палитра
+                        sems[k] = np.frombuffer(ism.raw_data, dtype=np.uint8).reshape(H, W, 4)[..., 2]
                     if STEREO:
                         rights[k] = np.frombuffer(imr.raw_data, dtype=np.uint8
                                                   ).reshape(H, W, 4)[..., :3][..., ::-1]
@@ -263,6 +284,8 @@ def main() -> int:
         np.save(os.path.join(OUT, "frames.npy"), frames[:k])
         np.save(os.path.join(OUT, "depths.npy"), depths[:k])
         np.save(os.path.join(OUT, "poses.npy"), poses[:k])
+        if sems is not None:
+            np.save(os.path.join(OUT, "semantic.npy"), sems[:k])
         if STEREO:
             np.save(os.path.join(OUT, "frames_right.npy"), rights[:k])
         allsp = poses[:k, 4]
