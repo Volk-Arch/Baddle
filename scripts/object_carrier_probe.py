@@ -32,9 +32,16 @@
      · в маске >1 эталонной вещи ⇒ слипание ВЕЩЕЙ, лечится границей;
      · в маске одна вещь и остаток ⇒ это не слипание, а провал вето пола / фона.
 
-  ③ ЦЕНА ДЛЯ ГРАНЕЙ — главный вопрос. Четыре грани считаются ДВАЖДЫ: на маске субстрата и на ИСТИННОЙ
-     маске вещи, тем же продакшенным кодом. Дальше — та же величина, которой живёт `object_vitals`:
-     адрес той же вещи в соседнем кадре против адреса чужой. Разность двух ветвей и есть цена.
+  ③ ЦЕНА ДЛЯ ГРАНЕЙ — главный вопрос. Четыре грани считаются на РАЗНЫХ НОСИТЕЛЯХ одним и тем же
+     продакшенным кодом: попиксельная маска субстрата · её ПРЯМОУГОЛЬНИК · истинная маска вещи ·
+     её ПРЯМОУГОЛЬНИК. Дальше — та же величина, которой живёт `object_vitals`:
+     адрес той же вещи в соседнем кадре против адреса чужой. Разность ветвей и есть цена.
+     ⊙⊙ Зачем прямоугольник. У человека попиксельной сегментации НЕТ — есть фигура-фон и внимание
+     к области; а грани и так наполовину живут на кропе (`_mask_chroma`, `_object_texture` берут
+     bbox). Если прямоугольник истинной вещи держится близко к её точной маске, то попиксельная
+     точность объектному этажу не нужна ВОВСЕ — нужна правильная ОБЛАСТЬ, и чинить надо не контур.
+     Если же он проваливается к уровню кляксы, то носитель обязан быть попиксельным, и вопрос
+     возвращается к границе.
      · различимость на истине заметно ВЫШЕ ⇒ соответствие вещи покупает узнавание, и развилка
        «удерживать или соответствовать» решается замером, а не вкусом;
      · равна или ниже ⇒ носитель объектному этажу не мешает, и чинить надо не его.
@@ -77,7 +84,7 @@ from process.affordance_field import ground_domain  # noqa: E402
 from process.carla_host import nearness  # noqa: E402
 from process.video import (_segment_objects, _contour_border, _shape_signature,  # noqa: E402
                            _mask_chroma, _object_texture, _object_structure,
-                           _fuse_recognition)
+                           _fuse_recognition, _facet_spans)
 
 DATA = os.path.join(_ROOT, "media", os.environ.get("RT_SET", "carla_truth"))
 N = int(os.environ.get("CR_N", 60))
@@ -132,6 +139,66 @@ def _cos(u, v):
     return float(u @ v / (nu * nv)) if nu > 1e-9 and nv > 1e-9 else None
 
 
+def _bbox(m):
+    """Прямоугольник вокруг маски — ОБЛАСТЬ вместо пикселей (фигура-фон ⊕ внимание, без вырезания)."""
+    ys, xs = np.where(m)
+    if not len(ys):
+        return None
+    out = np.zeros(m.shape, bool)
+    out[ys.min():ys.max() + 1, xs.min():xs.max() + 1] = True
+    return out
+
+
+def _square(m):
+    """Квадрат вокруг центра со стороной √площади — ОКРЕСТНОСТЬ ВЗГЛЯДА в масштабе вещи.
+    ⊙ Самый слабый носитель, какой бывает: он не знает НИ границ, ни формы — только куда смотреть
+    и насколько крупное. Ровно то, что даёт фовея с законом зерна, без всякой сегментации."""
+    ys, xs = np.where(m)
+    if not len(ys):
+        return None
+    cy, cx = int(ys.mean()), int(xs.mean())
+    h = max(4, int(round(np.sqrt(len(ys)) / 2)))
+    out = np.zeros(m.shape, bool)
+    out[max(0, cy - h):cy + h + 1, max(0, cx - h):cx + h + 1] = True
+    return out
+
+
+def _off(m):
+    """⚠⚠⚠ КОНТРОЛЬ ПРИБОРА, СВОЙ У КАЖДОГО НОСИТЕЛЯ: ТА ЖЕ форма и площадь, ЧУЖОЕ место.
+
+    Мерено 08-03 и это перевернуло чтение: квадрат МИМО вещи различал +0.859 против +0.983 у
+    квадрата НА вещи. Причина — круг в самой постановке: «та же вещь» опознаётся здесь перекрытием
+    областей СОСЕДНИХ кадров, то есть близостью места, а «разные» стоят в разных местах кадра.
+    Поэтому ЛЮБАЯ область в правильном месте различает почти идеально, и абсолютное число носителя
+    не значит ничего. Значит величина — не различимость, а ЗАПАС над своим сдвинутым двойником:
+    сколько добавляет то, что область накрывает ИМЕННО ВЕЩЬ."""
+    ys, xs = np.where(m)
+    if not len(ys):
+        return None
+    H, W = m.shape
+    # ⚠ Сдвиг ограничен четвертью кадра: у крупной маски (клякса в четверть кадра) «мимо» просто
+    # некуда, и тогда контроля у неё нет — честнее выпасть, чем сдвинуть на пиксель и назвать это
+    # чужим местом.
+    d = max(8, min(int(round(1.5 * np.sqrt(len(ys)))), H // 4, W // 4))
+    need = int(m.sum())
+    for sy, sx in ((0, d), (0, -d), (d, 0), (-d, 0)):
+        if abs(sy) >= H or abs(sx) >= W:
+            continue
+        out = np.zeros(m.shape, bool)
+        y0, y1 = max(0, sy), min(H, H + sy)
+        x0, x1 = max(0, sx), min(W, W + sx)
+        out[y0:y1, x0:x1] = m[y0 - sy:y1 - sy, x0 - sx:x1 - sx]
+        if int(out.sum()) == need:            # ⚠ площадь обязана совпасть, иначе это другой носитель
+            return out
+    return None
+
+
+# ⊙ КВАДРАТ СНЯТ ИЗ СОСТАВА: он и был тем, на чём контроль поймал круг (запас над мимо всего +0.124),
+# и держать его дальше значило бы платить двумя вызовами граней за уже полученный ответ.
+BASE = ("истина.пиксели", "истина.bbox", "субстрат.пиксели", "субстрат.bbox")
+CARRIERS = BASE + tuple(b + ".МИМО" for b in BASE)
+
+
 def main() -> int:
     fp = os.path.join(DATA, "frames.npy")
     sp = os.path.join(DATA, "semantic.npy")
@@ -167,9 +234,14 @@ def main() -> int:
     hole_n, hole_len = [], []
     comp_self, comp_things, comp_rest, comp_sky = [], [], [], []   # ②
     rest_cls = {}
-    same_t, same_s, diff_t, diff_s = [], [], [], []                # ③
+    same = {nm: [] for nm in CARRIERS}                             # ③
+    diff = {nm: [] for nm in CARRIERS}
+    # ③bis — та же величина ПО ГРАНЯМ порознь: чей голос носитель ломает, а чей нет
+    spans = _facet_spans()
+    same_f = {nm: {f[0]: [] for f in spans} for nm in CARRIERS}
+    diff_f = {nm: {f[0]: [] for f in spans} for nm in CARRIERS}
     weather = {}
-    no_mask = facets_fail = 0
+    no_mask = facets_fail = no_room = 0
     prev = None                                   # (кадр, {ключ вещи: (класс, reg, addr_t, addr_s)})
 
     for i in range(n):
@@ -244,40 +316,57 @@ def main() -> int:
                 rest_cls[top] = rest_cls.get(top, 0.0) + float(vals.max()) / area
             ys_m = np.where(bi)[0]
             comp_sky.append(float((ys_m < y0).mean()))
-            # ③ грани дважды — на истине и на маске субстрата
-            f_t = _facets(fr, reg, retina)
-            f_s = _facets(fr, bi, retina)
-            if f_t is None or f_s is None:
+            # ③ грани на ЧЕТЫРЁХ носителях — пиксели и область, у истины и у субстрата
+            carriers = {"истина.пиксели": reg, "истина.bbox": _bbox(reg),
+                        "субстрат.пиксели": bi, "субстрат.bbox": _bbox(bi)}
+            for b in BASE:                      # у каждого — свой сдвинутый двойник
+                carriers[b + ".МИМО"] = _off(carriers[b]) if carriers[b] is not None else None
+            if any(carriers[nm] is None for nm in CARRIERS):
+                no_room += 1                    # крупной маске сдвигать «мимо» некуда — контроля нет
+                continue
+            addrs = {}
+            for nm in CARRIERS:
+                f = _facets(fr, carriers[nm], retina)
+                if f is None:
+                    break
+                addrs[nm] = _addr(f, nm, weather)
+            if len(addrs) != len(CARRIERS):
                 facets_fail += 1
                 continue
-            cur[gi] = (cl, reg, _addr(f_t, "true", weather), _addr(f_s, "sub", weather))
+            cur[gi] = (cl, reg, addrs)
 
         # ③ пары «та же вещь» — сопоставление у ЭТАЛОНА, по классу и максимуму перекрытия
         if prev is not None:
-            for _gi, (cl, reg, at, asb) in cur.items():
+            for _gi, (cl, reg, addrs) in cur.items():
                 bestj, bestv = None, 0.0
-                for _pj, (pcl, preg, pat, pas) in prev.items():
+                for _pj, (pcl, preg, paddrs) in prev.items():
                     if pcl != cl or preg.shape != reg.shape:
                         continue
                     v = int((preg & reg).sum()) / max(int(reg.sum()), 1)
                     if v > bestv:
-                        bestj, bestv = (pat, pas), v
+                        bestj, bestv = paddrs, v
                 if bestj is not None and bestv > 0.3:
-                    c1, c2 = _cos(at, bestj[0]), _cos(asb, bestj[1])
-                    if c1 is not None:
-                        same_t.append(c1)
-                    if c2 is not None:
-                        same_s.append(c2)
+                    for nm in CARRIERS:
+                        c = _cos(addrs[nm], bestj[nm])
+                        if c is not None:
+                            same[nm].append(c)
+                        for fn, i0, i1 in spans:
+                            cf = _cos(addrs[nm][i0:i1], bestj[nm][i0:i1])
+                            if cf is not None:
+                                same_f[nm][fn].append(cf)
         # ③ пары «разные вещи» — внутри кадра
         ks = list(cur)
         for a in range(len(ks)):
             for b2 in range(a + 1, len(ks)):
-                c1 = _cos(cur[ks[a]][2], cur[ks[b2]][2])
-                c2 = _cos(cur[ks[a]][3], cur[ks[b2]][3])
-                if c1 is not None:
-                    diff_t.append(c1)
-                if c2 is not None:
-                    diff_s.append(c2)
+                for nm in CARRIERS:
+                    ua, ub = cur[ks[a]][2][nm], cur[ks[b2]][2][nm]
+                    c = _cos(ua, ub)
+                    if c is not None:
+                        diff[nm].append(c)
+                    for fn, i0, i1 in spans:
+                        cf = _cos(ua[i0:i1], ub[i0:i1])
+                        if cf is not None:
+                            diff_f[nm][fn].append(cf)
         prev = cur
 
     def _m(x):
@@ -313,19 +402,42 @@ def main() -> int:
     else:
         print("   [нет данных]")
     print()
-    print("③ ЦЕНА ДЛЯ ГРАНЕЙ — различимость адреса на СВОЁМ носителе против ИСТИННОГО")
-    if same_t and same_s:
-        rt_ = _m(same_t) - _m(diff_t)
-        rs_ = _m(same_s) - _m(diff_s)
-        print(f"   ИСТИННАЯ маска: та же {_m(same_t):+.3f} · разные {_m(diff_t):+.3f} · "
-              f"РАЗЛИЧАЕТ {rt_:+.3f}")
-        print(f"   маска СУБСТРАТА: та же {_m(same_s):+.3f} · разные {_m(diff_s):+.3f} · "
-              f"РАЗЛИЧАЕТ {rs_:+.3f}")
-        print(f"   ⇒ ЦЕНА НОСИТЕЛЯ: {rs_ - rt_:+.3f}  "
-              f"(пар «та же» {len(same_t)}/{len(same_s)} · «разные» {len(diff_t)}/{len(diff_s)})")
+    print("③ ЦЕНА ДЛЯ ГРАНЕЙ — различимость адреса по НОСИТЕЛЯМ (пиксели против области)")
+    if same[CARRIERS[0]]:
+        print(f"   {'носитель':<18} {'та же':>7} {'разные':>8} {'РАЗЛИЧАЕТ':>11}   пар")
+        rel = {}
+        for nm in CARRIERS:
+            r = _m(same[nm]) - _m(diff[nm])
+            rel[nm] = r
+            print(f"   {nm:<18} {_m(same[nm]):>+7.3f} {_m(diff[nm]):>+8.3f} {r:>+11.3f}   "
+                  f"{len(same[nm])}/{len(diff[nm])}")
+        print()
+        print("   ⚠⚠ ЧИТАТЬ ТОЛЬКО ЗАПАС: абсолютная различимость есть в основном МЕСТО "
+              "(«та же вещь» опознана близостью области), поэтому у каждого носителя свой "
+              "сдвинутый двойник той же формы.")
+        print(f"   {'носитель':<18} {'на вещи':>9} {'МИМО':>9} {'ЗАПАС':>9}")
+        for b in BASE:
+            print(f"   {b:<18} {rel[b]:>+9.3f} {rel[b + '.МИМО']:>+9.3f} "
+                  f"{rel[b] - rel[b + '.МИМО']:>+9.3f}")
+        _zt = rel["истина.пиксели"] - rel["истина.пиксели.МИМО"]
+        _zs = rel["субстрат.пиксели"] - rel["субстрат.пиксели.МИМО"]
+        print(f"   ⇒ ЦЕНА НОСИТЕЛЯ ПО ЗАПАСУ (субстрат − истина): {_zs - _zt:+.3f}")
+        print(f"   ⇒ ОБЛАСТЬ ВМЕСТО ПИКСЕЛЕЙ, тоже по запасу: у истины "
+              f"{(rel['истина.bbox'] - rel['истина.bbox.МИМО']) - _zt:+.3f} · у субстрата "
+              f"{(rel['субстрат.bbox'] - rel['субстрат.bbox.МИМО']) - _zs:+.3f}")
+        print()
+        print("③bis ПО ГРАНЯМ — чей голос ломает носитель (различимость каждой порознь)")
+        print(f"   {'носитель':<18} " + " ".join(f"{f[0]:>10}" for f in spans))
+        for nm in CARRIERS:
+            cells = []
+            for fn, _i0, _i1 in spans:
+                r = _m(same_f[nm][fn]) - _m(diff_f[nm][fn])
+                cells.append(f"{r:>+10.3f}" if len(same_f[nm][fn]) else f"{'—':>10}")
+            print(f"   {nm:<18} " + " ".join(cells))
     else:
         print("   [нет данных] — пар не набралось")
     print(f"   ⚠ отброшено: вещей без единой маски {no_mask} · грани не собрались {facets_fail}"
+          f" · КРУПНЫМ негде взять контроль {no_room}"
           + (f" (последняя причина: {getattr(_facets, 'last_err', '')})" if facets_fail else ""))
     print()
     print("⊙ ① и ③ читать ВМЕСТЕ: контур можно чинить только там, где он ЕСТЬ, а стоит его чинить "
