@@ -256,10 +256,14 @@ class MetaDriveWorld:
         # ⊙ Канал стал ДИСПАРАТНОСТЬЮ (`carla_host.nearness` = f·b/Z, 08-03): закон объявляется тем,
         # чем он есть, а масштаб — произведением `f·b` в м·px. Прежнее «linear, 8.0» описывало
         # обрезанный линейный закон, которого больше нет.
-        from process.carla_host import BASELINE_M, FOV_DEG, RETINA_REF_W
+        from process.carla_host import BASELINE_M, FOV_DEG, RETINA_REF_W, U_PER_M
         import math as _m
+        # ⚠⚠ И МАСШТАБ ОБЪЯВЛЯЕТСЯ В ЕДИНИЦАХ ПОЛЯ, А НЕ В МЕТРАХ. Прежний «linear, 8.0» отдавал
+        # `(1−t)·8`, то есть сразу единицы поля (Z_MAX = 8); первая редакция диспаратностного закона
+        # вернула МЕТРЫ — и всё уехало за сетку поля, `v_open` стал ровно 0, машина ВСТАЛА при
+        # пустой дороге. Единицы — часть закона, а не подробность его записи.
         _fb = (0.5 * RETINA_REF_W / _m.tan(_m.radians(FOV_DEG) / 2.0)) * BASELINE_M
-        return ("disp_px", _fb, V_DESIGN_U, _HW_PROFILE)
+        return ("disp_px", _fb * U_PER_M, V_DESIGN_U, _HW_PROFILE)
 
     # ── восприятие ───────────────────────────────────────────────────────────
     def _depth_m(self, **kw) -> np.ndarray:
