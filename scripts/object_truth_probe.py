@@ -75,6 +75,7 @@ def main() -> int:
     pure_hit = pure_tot = 0
     per_mask: list = []
     ious: list = []
+    ratio: list = []      # площадь лучшей маски ÷ площадь вещи
     masks_per = []
     miss_floor = miss_n = 0
     for i in range(n):
@@ -106,8 +107,17 @@ def main() -> int:
                     found += 1
                 # ⊙ IoU берётся у ЛУЧШЕЙ маски: вопрос «есть ли у этой вещи своя маска», а не
                 # «насколько хороши все». Не найдено ⇒ 0, и это честный ноль, а не пропуск.
-                ious.append(max((int((m & reg).sum()) / max(int((m | reg).sum()), 1)
-                                 for m in ms), default=0.0))
+                _best, _bi = 0.0, None
+                for m in ms:
+                    _v = int((m & reg).sum()) / max(int((m | reg).sum()), 1)
+                    if _v > _best:
+                        _best, _bi = _v, m
+                ious.append(_best)
+                # ⊙ И ЧЕМ ИМЕННО промахивается лучшая маска: она БОЛЬШЕ вещи или МЕНЬШЕ? Без этого
+                # «IoU 0.03» одинаково читается как «накрыли полсцены» и как «нашли осколок», а это
+                # противоположные болезни с противоположным лечением.
+                if _bi is not None:
+                    ratio.append(int(_bi.sum()) / max(int(sz[j]), 1))
                 frag.append(len(touch))
                 by.append((1 if touch else 0, int(sz[j]), float(np.median(d[reg]))))
                 if not touch:
@@ -168,6 +178,10 @@ def main() -> int:
         print()
         print(f"③ IoU С ВЕЩЬЮ: медиана {np.median(iv):.3f} · среднее {iv.mean():.3f} · "
               f"вещей с IoU>0.5 {float((iv > 0.5).mean()):.1%}")
+        if ratio:
+            rt_ = np.asarray(ratio)
+            print(f"   лучшая маска ÷ вещь: медиана {np.median(rt_):.2f} · "
+                  f"мельче вещи {float((rt_ < 0.7).mean()):.0%} · крупнее втрое {float((rt_ > 3).mean()):.0%}")
         print("   ⊙ Осколок и раздутая маска штрафуются ОДИНАКОВО — в этом и смысл против чистоты.")
     print()
     print("⊙ ① и ③ читать ВМЕСТЕ: найти всё можно одной маской во весь кадр, и чистота это поймает.")
