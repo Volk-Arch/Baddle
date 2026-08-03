@@ -79,6 +79,8 @@ def main() -> int:
     surv = tot = 0
     collide = n_seen = 0
     born_edge = born_reborn = born_n = 0
+    died_gone = died_renamed = 0
+    held_sz: list = []
     prev_pos: dict = {}
     empty = 0
     try:
@@ -98,6 +100,24 @@ def main() -> int:
             n_seen += len(seen)
             surv += len(prev & held)
             tot += len(prev)
+            # ⚠⚠ ПОЧЕМУ ПРЕДМЕТ «НЕ ДОЖИЛ» — ДВА СОВСЕМ РАЗНЫХ СОБЫТИЯ ПОД ОДНИМ ЧИСЛОМ.
+            # · МАСКИ ТАМ БОЛЬШЕ НЕТ — сегментатор её не нашёл, или взгляд ушёл: это про
+            #   обнаружение и про подвижность глаза, а не про узнавание;
+            # · МАСКА ЕСТЬ, НО ПОД ДРУГИМ ИМЕНЕМ — вот это и есть провал узнавания.
+            # Между соседними кадрами (0.06 с) вещь физически не исчезает, поэтому доля первого рода
+            # и объясняет, почему «дожило» далеко от единицы.
+            _pn = getattr(rt, "_object_pos", None) or {}
+            for k, q in prev_pos.items():
+                if k in held:
+                    continue
+                qx, qy = float(q["cx"]), float(q["cy"])
+                near_now = min((abs(qx - float(_pn[j]["cx"])) + abs(qy - float(_pn[j]["cy"])))
+                               for j in held if j in _pn) if any(j in _pn for j in held) else 9.0
+                if near_now < 0.12:
+                    died_renamed += 1
+                else:
+                    died_gone += 1
+            held_sz.append(len(held))
             prev = held
             # ⊘ РОЖДЕНИЕ ЧЕСТНОЕ ИЛИ ПЕРЕ-РОЖДЕНИЕ. Новая личность на КРАЮ кадра — вещь вошла в
             # поле зрения. Новая личность ТАМ ЖЕ, где кадр назад исчезла другая, — вещь потеряли и
@@ -164,6 +184,16 @@ def main() -> int:
           f"предъявлений ({collide/max(n_seen,1):.1%})")
     print(f"   дожило до следующего кадра: {surv}/{tot} = {surv/max(tot,1):.3f}")
     print()
+    _dd = died_gone + died_renamed
+    if _dd:
+        print(f"   из НЕ доживших {_dd}: маски там БОЛЬШЕ НЕТ {died_gone} ({died_gone/_dd:.0%}) · "
+              f"маска ЕСТЬ, имя другое {died_renamed} ({died_renamed/_dd:.0%})")
+    if died_renamed:
+        print("   ⊗ причина переименования — НЕ отбор кандидатов: октавный гейт зажимали целиком,")
+        print("     числа не сдвинулись ни на единицу (за ним стоит `keys or list(protos)`).")
+    if held_sz:
+        print(f"   предметов В КАДРЕ одновременно: медиана {int(np.median(held_sz))} · "
+              f"макс {int(max(held_sz))}")
     if born_n:
         print(f"   рождений {born_n}: НА КРАЮ (честный вход) {born_edge} · "
               f"ТАМ, ГДЕ ИСЧЕЗЛА ДРУГАЯ (пере-рождение) {born_reborn} · прочих "
