@@ -874,7 +874,7 @@ def _contour_border(d, frame):
     47.3 → 125.7. Сравнивать ветки при равном ПОРОГЕ нельзя — бар субстрат-относителен, а
     распределения у веток разной формы, и «тот же порог» означает у них разное.
     """
-    from adapters.phase_visual import look as _look
+    from adapters.phase_visual import contour, look as _look
     lk = _look(frame)
     if lk is None:
         return None
@@ -904,32 +904,11 @@ def _contour_border(d, frame):
     if not cues:
         return None
     inv = np.max(np.stack(cues), 0)            # ← граница инвариантна к признаку
-    acc = np.empty_like(inv)
-    for o in range(inv.shape[0]):
-        th = np.pi * o / inv.shape[0]
-        dy, dx = -np.sin(th), np.cos(th)       # направление САМОЙ линии
-        s = inv[o].copy()
-        for step in (1, 2, 3):
-            sy, sx = int(round(dy * step)), int(round(dx * step))
-            s = s + np.roll(np.roll(inv[o], sy, 0), sx, 1) + np.roll(np.roll(inv[o], -sy, 0), -sx, 1)
-        acc[o] = s / 7.0
-    # ⊙⊙⊙ КОНТУР ОБЯЗАН БЫТЬ ТОНКИМ — подавление немаксимумов ПОПЕРЁК своей линии. Интеграция вдоль
-    # ориентации усиливает линию, но она же её и УТОЛЩАЕТ, а утолщённая граница смещает маску: в
-    # коре тонкость держится тем же подавлением. Сравнение идёт с соседями по НОРМАЛИ к ориентации,
-    # победившей в этой точке, — то есть каждый пиксель судится своей линией, а не общей.
-    best = acc.argmax(0)
-    con = acc.max(0)
-    keep = np.ones_like(con, dtype=bool)
-    for o in range(acc.shape[0]):
-        th = np.pi * o / acc.shape[0]
-        ny, nx = int(round(np.cos(th))), int(round(np.sin(th)))   # нормаль к линии
-        if ny == 0 and nx == 0:
-            continue
-        here = best == o
-        up = np.roll(np.roll(con, ny, 0), nx, 1)
-        dn = np.roll(np.roll(con, -ny, 0), -nx, 1)
-        keep &= ~here | ((con >= up) & (con >= dn))
-    con = np.where(keep, con, 0.0)
+    # ⊙ Интеграция вдоль ориентации ⊕ утоньшение поперёк живут ОДНИМ определением в сетчатке
+    # (`phase_visual.contour`): это операция V1/V2, и у неё не должно быть здесь второй копии —
+    # разъехавшись, они молча начали бы давать разные границы одному и тому же входу.
+    import torch as _t
+    con = contour(_t.as_tensor(inv, dtype=_t.float32)).cpu().numpy()
     med = float(np.median(con))
     mad = float(np.median(np.abs(con - med))) or 1e-9
     e = con > (med + 6.0 * 1.4826 * mad)       # тот же закон разрыва, что и у скалярной ветки
