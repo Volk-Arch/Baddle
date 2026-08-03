@@ -47,7 +47,8 @@ from utils.determinism import pin  # noqa: E402
 
 pin()
 
-from api.runtime_sensors import Runtime  # noqa: E402
+from api.runtime import Runtime  # noqa: E402
+from process.affordance_field import ground_domain  # noqa: E402
 from process.carla_host import nearness  # noqa: E402
 
 DATA = os.path.join(_ROOT, "media", os.environ.get("RT_SET", "carla_truth_stereo"))
@@ -81,6 +82,7 @@ def main() -> int:
     n = min(N, len(frames))
     rt = Runtime(auto_load=False)
 
+    unseen_floor = unseen_tot = 0
     tracks: dict = {}          # tid → {"frames": [...], "areas": [...], "ids": [...]}
     prev: list = []            # [(tid, класс, reg)]
     nxt_tid = 0
@@ -93,6 +95,9 @@ def main() -> int:
         except Exception as e:
             print(f"  [СТОП] кадр {i}: {e!r}")
             return 1
+        _y0g, _lo, _exc, _gate, _md = ground_domain(d)
+        _floor = np.zeros(d.shape, bool)
+        _floor[_y0g:] = ~(_exc > _gate)
         pos = dict(getattr(rt, "_object_pos", {}) or {})
         held = {s["id"] for s in (getattr(rt, "_object_last_seen", None) or [])}
         cur = []
@@ -126,6 +131,10 @@ def main() -> int:
             tracks[tid]["frames"].append(i)
             tracks[tid]["areas"].append(sz)
             tracks[tid]["ids"].append(oid if cov >= COVER else None)
+            if cov < COVER:                       # ⊙ ГДЕ ОНА, КОГДА НЕ ВИДНА: под полом органа?
+                unseen_tot += 1
+                if float(_floor[reg].mean()) > 0.5:
+                    unseen_floor += 1
         prev = cur
 
     arcs = [t for t in tracks.values() if len(t["frames"]) >= 3]
@@ -179,6 +188,10 @@ def main() -> int:
               f"(дуг с удержанием ≥2 кадров {len(sv)}/{len(arcs)})")
     else:
         print("   [нет] — ни одна личность не продержалась двух кадров подряд")
+    print()
+    print("④bis ГДЕ ВЕЩЬ, КОГДА ЕЁ НЕ ВИДНО")
+    print(f"   предъявлений без личности: {unseen_tot} · из них ПОД ПОЛОМ органа: "
+          f"{unseen_floor} = {unseen_floor/max(unseen_tot,1):.0%}")
     print()
     print("④ ГДЕ РВЁТСЯ")
     if switch_at:

@@ -536,7 +536,7 @@ class SensorsMixin:
         from process.video import (_segment_objects, _shape_signature, _mask_chroma,
                                     _object_texture, _object_structure, _fuse_recognition,
                                     _facet_spans)
-        from adapters.phase_visual import set_retina
+        from adapters.phase_visual import set_retina, scale as _ph_scale
         from core.belief_core import BeliefCore
         protos = getattr(self, "_object_protos", None)
         if protos is None:
@@ -682,7 +682,12 @@ class SensorsMixin:
                 if _prevc:
                     _near_prev = min(_prevc, key=lambda c: abs(c - _cx0))
                     _pub0 = getattr(getattr(self, "_video_stream", None), "_ego_pub", None)
-                    _ego0 = (float(_pub0[1]) / max(1, _W0)) if _pub0 else 0.0
+                    # ⚠⚠ МОЛЧАЛИВЫЙ СТЫК, НАЙДЕННЫЙ 08-03: дрейф публикуется в пикселях ОПОРНОЙ
+                    # сетки (`_egomotion` считается на поле), а делился на ширину МАСКИ, то есть
+                    # кадра. При 1024 поле вчетверо у́же, и собственное движение занижалось ВЧЕТВЕРО
+                    # — гейт «эта клякса движется сама» получал почти нескомпенсированный сдвиг.
+                    # Множитель `scale()` и есть отношение двух сеток, объявленное самой сетчаткой.
+                    _ego0 = ((float(_pub0[1]) * float(_ph_scale())) / max(1, _W0)) if _pub0 else 0.0
                     _res0 = abs((_cx0 - _near_prev) - _ego0)
                     _rh0 = getattr(self, "_object_res_hist", None)
                     if _rh0 is None:
