@@ -1312,8 +1312,22 @@ def _object_structure(frame, mask, with_conf: bool = False):
             e = e / (np.linalg.norm(e) + 1e-9)
         return (np.tanh(R @ e) + 1.0) * np.pi
 
-    acc = np.zeros(_STRUCT_N, dtype=complex)
+    # ⊙⊙⊙⊙ ЦВЕТ ЧАСТИ БЕРЁТСЯ ОТНОСИТЕЛЬНО ОСТАЛЬНЫХ ЧАСТЕЙ ЭТОГО ЖЕ ПРЕДМЕТА. Абсолютные [L,a,b]
+    # лежат в пределах единицы, `tanh` на них работает почти линейно, и разница двух серых (0.47
+    # против 0.35) тонула: гейт ④ давал 0.9661 при баре 0.9. Усиливать константой нельзя — это был
+    # бы подобранный коэффициент. Шкала берётся у самого предмета: сколько его части РАЗЛИЧАЮТСЯ
+    # между собой. Тогда код части относителен («эта светлее той»), что и есть смысл «часть→целое»,
+    # и он инвариантен к освещению — тот же предмет в тени даёт ту же подпись.
+    _cols = []
     for p in pids:
+        _pm = parts == p
+        _cols.append(np.concatenate([[float(_g[_pm].mean())],
+                                     np.asarray(_mask_chroma(arr, _pm), float)]))
+    _C = np.asarray(_cols, dtype=float)
+    _sd = _C.std(0)
+    _rel = (_C - _C.mean(0)) / np.where(_sd > 1e-6, _sd, 1.0)
+    acc = np.zeros(_STRUCT_N, dtype=complex)
+    for _i, p in enumerate(pids):
         # ⊙⊙⊙⊙ ЦВЕТ ЧАСТИ — ОБА КАНАЛА СЕТЧАТКИ, ЯРКОСТЬ ⊕ ОППОНЕНТНОСТЬ, И БЕЗ НОРМИРОВКИ.
         # Прежде сюда шёл сырой RGB, а `_proj` делил его на длину — то есть выбрасывал яркость и
         # оставлял НАПРАВЛЕНИЕ цвета, у серого одно на всех. Мерено (1016 частей, 499 предметов с
@@ -1329,8 +1343,7 @@ def _object_structure(frame, mask, with_conf: bool = False):
         # растёт до 0.393-0.536, но адрес ПАДАЕТ 0.993 → 0.972 — нормировка раздувает направление
         # почти-нулевого вектора в шум. Это тот же принцип точности, что в органе глубины,
         # встроенный в само представление.
-        _pm = parts == p
-        col = np.concatenate([[float(_g[_pm].mean())], np.asarray(_mask_chroma(arr, _pm), float)])
+        col = _rel[_i]
         role = roles[p]                                  # (class, star, asym)
         bound = (_proj(Rp, col, unit=False) + _proj(Rr, [role[1], role[2]])) % (2 * np.pi)
         acc += np.exp(1j * bound)                        # superpose the bound parts
