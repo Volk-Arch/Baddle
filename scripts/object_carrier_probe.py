@@ -13,7 +13,7 @@
 
 ## ПРЕ-РЕГИСТРАЦИЯ (как читать, решено ДО прогона)
 
-  ① ПОКРЫТИЕ ГРАНИЦЫ — доля пикселей ИСТИННОГО контура вещи, где субстратный `_contour_border` даёт
+  ① ПОКРЫТИЕ ГРАНИЦЫ — доля пикселей ИСТИННОГО контура вещи, где субстратная `_feature_edge` даёт
      край (допуск 1 px: край тонкий, утоньшение сдвигает его на пиксель).
      ⚠ Само по себе число не значит НИЧЕГО без прибора о приборе, поэтому рядом считаются два
      контроля: плотность края по кадру (сколько покрыл бы ЛЮБОЙ контур) и покрытие той же вещи,
@@ -82,7 +82,7 @@ pin()
 from adapters.phase_visual import set_retina, default_adapter  # noqa: E402
 from process.affordance_field import ground_domain  # noqa: E402
 from process.carla_host import nearness  # noqa: E402
-from process.video import (_segment_objects, _contour_border, _shape_signature,  # noqa: E402
+from process.video import (_segment_objects, _feature_edge, _shape_signature,  # noqa: E402
                            _mask_chroma, _object_texture, _object_structure,
                            _fuse_recognition, _facet_spans)
 
@@ -250,7 +250,7 @@ def main() -> int:
         d = _dep(i, fr)
         sem = np.asarray(sems[i])
         ms = [np.asarray(m, dtype=bool) for m in (_segment_objects(fr, d) or [])]
-        edge = _contour_border(d, fr)
+        edge = _feature_edge(d, fr)
         y0, _lo, _exc, _gate, _md = ground_domain(d)
         gts = _gt_regions(sem)
         gts.sort(key=lambda g: -g[2])
