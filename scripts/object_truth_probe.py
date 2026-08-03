@@ -67,6 +67,7 @@ def main() -> int:
     by: list = []            # (найдено, размер px, близость)
     frag: list = []
     pure_hit = pure_tot = 0
+    per_mask: list = []
     masks_per = []
     miss_floor = miss_n = 0
     for i in range(n):
@@ -108,6 +109,7 @@ def main() -> int:
             v = sem[m].ravel()
             pure_hit += int(np.bincount(v).max())
             pure_tot += int(v.size)
+            per_mask.append(float(np.bincount(v).max()) / float(v.size))
 
     print()
     print(f"{os.path.basename(DATA)} · кадров {n} · {frames.shape[2]}×{frames.shape[1]} · "
@@ -143,6 +145,13 @@ def main() -> int:
     print()
     print(f"③ ЧИСТОТА МАСКИ (пулом по пикселям): {pure_hit}/{pure_tot} = "
           f"{pure_hit/max(pure_tot,1):.3f}   ⇐ 1.000 = маски не слипают классы")
+    if per_mask:
+        pm = np.asarray(per_mask)
+        # ⚠ ПУЛОВАЯ ЧИСТОТА СМЕШИВАЕТ ДВА СОБЫТИЯ: «масок стало больше» и «маски стали грязнее».
+        # По маскам они расходятся: медиана говорит о качестве ОДНОЙ маски, доля чистых — сколько
+        # их вообще годится в вещь.
+        print(f"   по МАСКАМ: медиана {np.median(pm):.3f} · чистых (>0.8) {float((pm>0.8).mean()):.0%}"
+              f" · масок всего {len(pm)}")
     print()
     print("⊙ ① и ③ читать ВМЕСТЕ: найти всё можно одной маской во весь кадр, и чистота это поймает.")
     return 0
