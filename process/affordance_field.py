@@ -53,6 +53,7 @@ NB = 8                 # the HELD picture's TAIL behind the bumper (2u): the wor
 #                        достраивается» (Igor). Memory/viewer rows; decisions run on the forward NZ.
 NZH = NZ + NB
 Z_MAX, X_MAX = 8.0, 3.2
+VIEW_M_FIELD = 60.0           # метров на всю глубину сетки — тот же горизонт, что у канала
 _CZ, _CX = Z_MAX / NZ, 2.0 * X_MAX / NX
 A_LAT = 1.0            # my lateral authority, hw/s — CONSTANT in speed (the sim's own steering
 #                        physics: heading decays ∝ speed, so equilibrium lateral rate is speed-
@@ -287,8 +288,35 @@ class AffordanceField:
         hw_row = self._hw_px(t_row)[:, None]
         hw_own = self._hw_px(t_px)
         xs = cols / np.where(mass, hw_own, hw_row * np.ones_like(t_px))
-        z_g = np.clip(self._z_of(t_row, law), 0.0, Z_MAX - 1e-6)
-        z_m = np.clip(self._z_of(t_px, law), 0.0, Z_MAX - 1e-6)
+        # ⊙⊙⊙⊙ ДАЛЬНОСТЬ ЧИТАЕТСЯ ПО СТРОКЕ, А НЕ ПО ПИКСЕЛЮ ГЛУБИНЫ (рамка Игоря 08-03, вечер:
+        # «высота неба и высота земли не меняются… смотришь на землю в ста метрах — и именно ОТТУДА
+        # начинается ноль высоты от земли»). Это угловое понижение, а не параллакс: высота глаза
+        # постоянна, поэтому строка кадра ОДНОЗНАЧНО задаёт дальность до земли `Z = h·f/(y − y_гор)`.
+        # ⊙ Что это чинит разом:
+        #   · дальность перестаёт зависеть от попиксельной глубины — а та у стерео вырождается вдали;
+        #   · НЕБО НЕДОСТИЖИМО ПО ПОСТРОЕНИЮ: выше горизонта `y − y_гор → 0` и дальность уходит в
+        #     бесконечность, поэтому небо не может лечь стеной на краю сетки;
+        #   · вещь получает дальность СВОЕЙ ТОЧКИ КОНТАКТА с землёй, как её и получает человек, а не
+        #     дальность своей поверхности.
+        # ⚠ Геометрия приходит объявлением источника (`law[5] = (eye_h_м, f_px)`), а не угадывается
+        # здесь: поле не должно знать внутренностей ни одного рендера. Нет объявления ⇒ прежний путь.
+        _geo = law[5] if len(law) > 5 else None
+        if _geo:
+            _eh, _fpx = float(_geo[0]), float(_geo[1])
+            _yhor = 0.5 * float(depth.shape[0])                  # камера смотрит горизонтально
+            _rows = (np.arange(fh, dtype=float) + y0)[:, None] * np.ones((1, fw))
+            _dy = np.maximum(_rows - _yhor, 1e-3)
+            _z_row_m = _eh * _fpx / _dy                          # метры до земли этой строки
+            _z_row = _z_row_m * (Z_MAX / VIEW_M_FIELD)           # в единицах поля
+            z_g = np.clip(np.median(_z_row, axis=1), 0.0, Z_MAX - 1e-6)
+            # вещь стоит на земле: её дальность = дальность её НИЖНЕЙ точки в этой колонке
+            _mass = excess > gate
+            _idx = np.where(_mass.any(axis=0), (fh - 1) - np.argmax(_mass[::-1], axis=0), fh - 1)
+            z_m = np.clip(_z_row[_idx, np.arange(fw)][None, :] * np.ones((fh, 1)),
+                          0.0, Z_MAX - 1e-6)
+        else:
+            z_g = np.clip(self._z_of(t_row, law), 0.0, Z_MAX - 1e-6)
+            z_m = np.clip(self._z_of(t_px, law), 0.0, Z_MAX - 1e-6)
         inx = np.abs(xs) < X_MAX
         ix = np.clip(((xs + X_MAX) / (2 * X_MAX) * NX).astype(int), 0, NX - 1)
         izg = np.clip((z_g / Z_MAX * NZ).astype(int), 0, NZ - 1)
@@ -298,7 +326,13 @@ class AffordanceField:
         # z STOPS ADVANCING between rows (the image-space metric read the same Δrow_med; here it
         # is geometry, not a cost hack). Vertical rows become OCCUPIED at their z and never
         # pair-fill — the far side stays fog until actually seen.
-        dzr = z_g[:-1] - z_g[1:]                             # advance row r (far) over r+1 (near)
+        # ⚠⚠ ЗАСТОЙ ИЩЕТСЯ В ИЗМЕРЕННОЙ ГЛУБИНЕ, А НЕ В ГЕОМЕТРИИ ЗЕМЛИ. Дальность по строке монотонна
+        # ПО ПОСТРОЕНИЮ, поэтому «строка перестала приближаться» на ней не случается никогда — и
+        # вертикальные поверхности, которые ловятся именно застоем, перестали ловиться вовсе:
+        # мерено, машина погнала (скорость 4.26 → 10.25, съездов 0 → 111). Геометрия отвечает «как
+        # далеко эта строка ЗЕМЛИ», а «стоит ли тут стена» — вопрос к тому, что реально измерено.
+        z_g_meas = np.clip(self._z_of(t_row, law), 0.0, Z_MAX - 1e-6)
+        dzr = z_g_meas[:-1] - z_g_meas[1:]                   # advance row r (far) over r+1 (near)
         pos = dzr[dzr > 1e-9]
         dz_med = float(np.median(pos)) if pos.size else 1e-9
         vert = np.zeros(fh, bool)
