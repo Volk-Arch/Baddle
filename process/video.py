@@ -460,7 +460,7 @@ def _phase_field(left, right, prior=None, gaze=None):
         alive = alive.to(torch.float32)[:, None, None]
         # ⚠⚠ ЗНАК ВЫВОДИТСЯ ИЗ ГЕОМЕТРИИ ЗАХВАТА, А НЕ ИЗ ЭКСПЕРИМЕНТА. Правый глаз смещён на
         # `+y`, значит точка в правом кадре уезжает ВЛЕВО: `L[x] = R[x−d]` (та же посылка, на
-        # которой стоит `_disparity`). Отсюда `отклик_L = отклик_R·e^{−ikd}`, то есть
+        # которой стоял снесённый блок-матчинг). Отсюда `отклик_L = отклик_R·e^{−ikd}`, то есть
         # `d = angle(R·conj(L))/k`.
         # ⊗ Я один раз перевернул это по своему же синтетическому тесту, где пара была собрана
         # сдвигом в другую сторону: тест «подтвердил» обратный знак, сцена сразу дала 813%.
@@ -552,33 +552,6 @@ def _phase_field(left, right, prior=None, gaze=None):
 
 
 _PH_ADAPTER = None
-
-
-def _disparity(left, right, max_disp: "int | None" = None, win: "int | None" = None) -> "np.ndarray | None":
-    """Horizontal block-matching stereo (epipolar) — the two eyes differ by a horizontal shift that
-    grows with closeness, so per-pixel disparity IS a depth proxy. For each candidate shift d, aggregate
-    SSD over a window; the per-pixel winner is the disparity (larger = nearer). np.roll + uniform_filter,
-    same toolkit as the saccade priority map — no cv2, no new engine. → float map (0..max_disp), monotone
-    with closeness (probe: a near patch recovers its true shift; a receding gradient rises far→near)."""
-    from scipy.ndimage import uniform_filter
-    # ⊙⊙ ПОИСК И ОКНО — В ЕДИНИЦАХ СЕТЧАТКИ, не в голых пикселях. То же физическое смещение даёт
-    # вдвое больше пикселей на вдвое более широкой сетчатке, поэтому неизменный `max_disp` обрезал
-    # бы БЛИЖНИЙ диапазон вдвое — то есть ровно то, ради чего стерео и нужно.
-    from adapters.phase_visual import px as _px
-    max_disp = _px(24) if max_disp is None else int(max_disp)
-    win = (_px(9, odd=True) if win is None else int(win))
-    L = _grey(left) if np.ndim(left) == 3 else np.asarray(left, dtype=float)
-    R = _grey(right) if np.ndim(right) == 3 else np.asarray(right, dtype=float)
-    if L.shape != R.shape or L.size == 0:
-        return None
-    if L.max() > 1.0:
-        L = L / 255.0
-    if R.max() > 1.0:
-        R = R / 255.0
-    cost = np.empty((max_disp,) + L.shape)
-    for d in range(max_disp):
-        cost[d] = uniform_filter((L - np.roll(R, d, axis=1)) ** 2, win)
-    return uniform_filter(np.argmin(cost, axis=0).astype(float), win)
 
 
 def _warp_scale(img, s: float, cy: float, cx: float):
@@ -2662,7 +2635,7 @@ class VideoStream:
         # объявляет себя дверью (`source_readers_probe` читает СПИСОК, а не выводит его).
         lk = _lk(frame)
         # ⊙ КАСКАД: тракт вождения тоже объявляет ширину источника из самого кадра (`phase_visual`).
-        # Он же кормит `_disparity`, чей поиск задан в пикселях — на плотной сетчатке неизменный
+        # Он же кормил снесённый блок-матчинг, чей поиск был задан в пикселях — на плотной сетчатке неизменный
         # `max_disp` обрезал бы ближний диапазон, ради которого стерео и существует.
         if lk.ndim >= 2:
             from adapters.phase_visual import set_retina
@@ -2680,7 +2653,7 @@ class VideoStream:
         # GROUND-TRUTH depth (the sim's own geometry; a real depth camera would land here too) — fresh
         # EVERY tick, thin included: it rides the source's render for free, and the collision reflex
         # needs CURRENT depth while an obstacle closes, not a value held from the last thick tick.
-        # Block-matching `_disparity` (below, thick-only) remains the real STEREO-camera path — the
+        # ⊗ Block matching was REMOVED 08-03: the organ (`_earned_disparity`) beats it and beats free
         # sim's rendered pair was noise to it (flat fills, nothing to match; probe 2026-07-02).
         if depth is not None:
             # float32 по той же причине: близость — величина 0..16 с субстрат-относительными

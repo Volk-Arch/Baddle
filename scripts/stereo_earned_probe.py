@@ -2,7 +2,7 @@
 
 Вся зрительная дуга 07-29 измерена на ДАРОВОЙ глубине: и CARLA (`self.eyes = False` — «no stereo lane
 from CARLA yet»), и песочница по умолчанию отдают геометрию мира бесплатно. У физической стереопары
-глубина ЗАРАБАТЫВАЕТСЯ блок-матчингом (`_disparity`), и это ДРУГОЙ ОРГАН: он ошибается там, где ground
+глубина ЗАРАБАТЫВАЕТСЯ органом (`_earned_disparity`: фаза ⊕ плоскость), и это ДРУГОЙ ОРГАН: он ошибается там, где ground
 truth точен, и его ошибка зависит от ДАЛЬНОСТИ. Пока это не измерено, все объектные числа относятся к
 сенсору, которого у субстрата не будет.
 
@@ -46,7 +46,7 @@ pin()
 
 
 def main():
-    from process.video import _disparity, _depth_segments
+    from process.video import _depth_segments
     from process.carla_host import nearness
     from adapters.phase_visual import px, set_retina, focal_px, fov_deg
 
@@ -83,7 +83,7 @@ def main():
         l = np.asarray(L[i], dtype=float)
         r = np.asarray(R[i], dtype=float)
         z = np.asarray(D[i], dtype=float)
-        earned = _disparity(l, r)
+        earned = _earned_disparity(l, r)
         if earned is None:
             continue
         pred = np.where(z > 1e-6, fb / np.maximum(z, 1e-6), 0.0)      # d = f·b/Z, тот же закон
@@ -144,7 +144,7 @@ def main():
     print("\n③ ОБЪЕКТНЫЙ ЭТАЖ — выстоит ли вход на РЕАЛЬНОМ сенсоре")
     print(f"{'канал':<26}{'масок/кадр':>12}{'пустых':>9}{'крупнейшая':>13}{'IoU с даровой':>15}")
     for tag, mk in (("истинная (даровая)", lambda i: nearness(np.asarray(D[i], dtype=float))),
-                    ("блок-матчинг", lambda i: _disparity(np.asarray(L[i], dtype=float),
+                    ("орган глубины", lambda i: _earned_disparity(np.asarray(L[i], dtype=float),
                                                           np.asarray(R[i], dtype=float))),
                     ("фаза с вергенцией", _verged),
                     ("ОСТАТОК фаза−плоскость", _resid)):

@@ -87,13 +87,13 @@ def main():
     def _dep(i):
         if _rgt is None:
             return _rec.depth(i)
-        from process.video import _disparity, _earned_disparity
+        from process.video import _earned_disparity
         from adapters.phase_visual import set_retina, set_optics
         l = np.asarray(frames[i], dtype=float)
         r = np.asarray(_rgt[i], dtype=float)
         set_retina(l.shape[1])
         set_optics(fov_deg=90.0, eye_h=1.5, baseline=0.12)
-        return _earned_disparity(l, r) if _op == "organ" else _disparity(l, r)
+        return _earned_disparity(l, r)   # ⊗ блок-матчинг снесён 08-03: орган его обыгрывает
 
     print(f"кадров {n} · глубина: {_op or 'ДАРОВАЯ (канал записи)'}\n")
 

@@ -142,7 +142,7 @@ class DriveRun(_RunBase):
                  thin_dt: "float | None" = 0.06, eyes: bool = False):
         # Depth source. Default: the world's own geometry rides every render for free (ground-truth
         # sandbox channel). eyes=True — «глубина с двух глаз»: render the RIGHT eye too and let
-        # block-matching (_disparity) earn the depth from the textured pair, exactly the real
+        # the depth ORGAN earns depth from the textured pair, exactly the real
         # stereo-camera chain (thick-tick cadence, held between — the sensor-honest mode; Igor).
         self._init_readout(rt)
         self.eyes = bool(eyes)
@@ -226,7 +226,7 @@ class DriveRun(_RunBase):
                     steer = float(m.get("steer", 0.0)); throttle = 0.0   # the rear field steers the retreat
                 else:
                     # eyes mode: right eye first, so frame_hi/self.depth end up as the LEFT eye's after
-                    # the second render; depth is then EARNED by _disparity on the thick tick (held
+                    # the second render; depth is then EARNED by the organ on the thick tick (held
                     # between — the real camera's cadence). Default: ground-truth depth EVERY tick (thin
                     # included) — it rides the render for free, and the collision reflex is a thin-tick
                     # citizen: it must see CURRENT depth while an obstacle closes.

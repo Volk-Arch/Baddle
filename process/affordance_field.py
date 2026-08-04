@@ -295,10 +295,6 @@ class AffordanceField:
         self._t_row = t_row
         mass = excess > gate
         cols = np.arange(fw)[None, :] - (fw - 1) / 2.0
-        _has_geo = len(law) > 5 and law[5]
-        hw_row = self._hw_px(z_g if _has_geo else t_row)[:, None]
-        hw_own = self._hw_px(z_m if _has_geo else t_px)
-        xs = cols / np.where(mass, hw_own, hw_row * np.ones_like(t_px))
         # ⊙⊙⊙⊙ ДАЛЬНОСТЬ ЧИТАЕТСЯ ПО СТРОКЕ, А НЕ ПО ПИКСЕЛЮ ГЛУБИНЫ (рамка Игоря 08-03, вечер:
         # «высота неба и высота земли не меняются… смотришь на землю в ста метрах — и именно ОТТУДА
         # начинается ноль высоты от земли»). Это угловое понижение, а не параллакс: высота глаза
@@ -328,6 +324,10 @@ class AffordanceField:
         else:
             z_g = np.clip(self._z_of(t_row, law), 0.0, Z_MAX - 1e-6)
             z_m = np.clip(self._z_of(t_px, law), 0.0, Z_MAX - 1e-6)
+        _has_geo = len(law) > 5 and law[5]
+        hw_row = self._hw_px(z_g if _has_geo else t_row)[:, None]
+        hw_own = self._hw_px(z_m if _has_geo else t_px)
+        xs = cols / np.where(mass, hw_own, hw_row * np.ones_like(t_px))
         inx = np.abs(xs) < X_MAX
         ix = np.clip(((xs + X_MAX) / (2 * X_MAX) * NX).astype(int), 0, NX - 1)
         izg = np.clip((z_g / Z_MAX * NZ).astype(int), 0, NZ - 1)

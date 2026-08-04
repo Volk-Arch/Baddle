@@ -2,11 +2,11 @@
 
 A wide side-by-side USB stereo camera puts BOTH eyes in one frame; this splits them into
 (left_eye, right_eye) so the caller does `feed_video_frame(left_eye, frame_right=right_eye)`
-→ `_disparity` → `_last_nearness`. NO new substrate code — the depth chain (process/video
-`_disparity`, numpy, no cv2) is already wired; this only feeds it a real pair.
+→ `_earned_disparity` → `_last_nearness`. NO new substrate code — the depth chain (process/video
+`_earned_disparity`) is already wired; this only feeds it a real pair.
 
 ⚠ THIS camera is **RIGHT|LEFT** — the physical LEFT eye is the RIGHT half of the frame. The
-`_disparity` sign convention needs that split; a probe pinned it (keyboard reads near, wall far
+the disparity sign convention needs that split; a probe pinned it (keyboard reads near, wall far
 ONLY this way; the naïve L|R split read the blank wall as «near»). `right_left=True` bakes it in.
 
 Capture is opencv-python-headless (requirements.txt) via DirectShow + MJPEG (per-frame JPEG keeps

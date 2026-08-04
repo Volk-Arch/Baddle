@@ -224,11 +224,11 @@ def main() -> int:
     def _dep(i, left):
         if _rgt is None:
             return nearness(np.asarray(deps[i], dtype=float))
-        from process.video import _disparity, _earned_disparity
+        from process.video import _earned_disparity
         from adapters.phase_visual import set_optics
         r = np.asarray(_rgt[i], dtype=float)
         set_optics(fov_deg=90.0, eye_h=1.5, baseline=0.12)
-        return _earned_disparity(left, r) if _op == "organ" else _disparity(left, r)
+        return _earned_disparity(left, r)   # ⊗ блок-матчинг снесён 08-03
 
     cov, cov_shift, edge_dens = [], [], []       # ①
     hole_n, hole_len = [], []
