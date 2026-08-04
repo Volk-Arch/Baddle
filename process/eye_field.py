@@ -38,6 +38,8 @@
 """
 from __future__ import annotations
 
+import os
+
 import numpy as np
 
 from process.affordance_field import _GATE_K, BIG, ground_domain, solve_field
@@ -47,6 +49,8 @@ DY_MIN = 2.0           # ближе к горизонту строка пере�
 MU_LOW = 0.5           # сцепление ЧУЖОЙ поверхности к своей — физический факт (асфальт ~0.8 против
 #                        травы ~0.4). ⚠ ДОЛГ: должно ЧУВСТВОВАТЬСЯ, а не объявляться
 A_BRAKE = 3.0          # тормозная способность тела при μ=1, высот глаза/с² (≈4.5 м/с²)
+A_LAT_H = 1.17        # боковая власть тела, высот глаза/с (≈1.75 м/с) — ею же меряется,
+#                        насколько спуск может уйти вбок, пока поднимается на строку
 BODY_HALF = 0.60       # полуширина тела, высот глаза (≈0.9 м)
 MASS_COST = 1e6        # непроходимо — МАСКА, выраженная числом лишь потому, что решатель берёт числа
 
@@ -296,32 +300,67 @@ class EyeField:
         self.squeeze = float(msq / (1.0 + msq))
         self.shy = float(-(pr - pl) / (pl + pr + 1e-9)) * min(1.0, msq)
 
+        # ⊙⊙ НАМЕРЕНИЕ ДЕРЖИТСЯ (рамка Игоря: «поле было сглажено по времени — как будто едешь по
+        # стабильной карте, предметы не сильно двигаются же, а не пересчёт каждый тик»). Держимая
+        # картина МИРА у нас есть, а держимая ЛИНИЯ при переписывании потерялась: я писал
+        # `intent = fresh`. Линия — прошлая, снесённая моим движением и подтянутая к свежей.
         fresh = self.trajectory(max_steps=96)
-        self.intent = [(float(r), float(c)) for r, c in fresh]
+        old = self.intent
+        if (old is not None and len(old) > 3 and len(fresh) > 3
+                and not os.environ.get('EF_NO_HOLD')):
+            ti = np.linspace(0.0, 1.0, 48)
+
+            def _rs(p):
+                p = np.asarray(p, dtype=float)
+                t = np.linspace(0.0, 1.0, len(p))
+                return np.stack([np.interp(ti, t, p[:, 0]), np.interp(ti, t, p[:, 1])], 1)
+
+            mix = 0.65 * _rs(old) + 0.35 * _rs(fresh)
+            self.intent = [(float(r), float(c)) for r, c in mix]
+        else:
+            self.intent = [(float(r), float(c)) for r, c in fresh]
         self.movers = []
         return self
 
     # ── чтение ───────────────────────────────────────────────────────────────
     def trajectory(self, max_steps=64, start=None, max_time_s=None):
-        """Спуск по τ от машины. Клетки — это (строка, столбец) КАДРА, потому что сетка и есть кадр."""
+        """Спуск по τ от машины. Клетки — (строка, столбец) КАДРА, потому что сетка и есть кадр.
+
+        ⊙⊙⊙⊙ БОКОВОЙ ШАГ — СТОЛЬКО, СКОЛЬКО ТЕЛО УСПЕВАЕТ, ПОКА ПОДНИМАЕТСЯ НА СТРОКУ. Не «один
+        столбец», а `A_LAT·Δt` в мире, переведённое в столбцы той же проекцией (`·dy`). ⊗ Прежний
+        перебор шести соседей был неверен ДВАЖДЫ, и обе стороны видны на картинке:
+          · ОГИБАТЬ НЕЧЕМ. Столбец на строку в координатах глаза — ничтожное смещение: за все 70
+            строк набирается ~1 высота глаза вбок. Поле не могло обойти ничего ПО ПОСТРОЕНИЮ
+            (рамка Игоря: «поле зачастую это огибающая препятствий, оно скатывается не по прямой»);
+          · НА РОВНОМ МЕСТЕ ДРЕЙФУЕТ. Без препятствий φ выходит горизонтальными полосами, столбцы
+            равноценны, и ничья разрешалась СДВИГОМ ВБОК — 110 столбцов за 69 строк на пустой прямой.
+            А `escape_dir` читает ровно этот снос, то есть поле командовало постоянный увод.
+        ⇒ Ничья решается ПРЯМО ВПЕРЁД: вбок уходим, только если там СТРОГО лучше на величину, а не
+        на разряд числа. Иначе «уехала и не вернулась» рождается в самом спуске, без всякой среды."""
         if self.phi is None:
             return []
         nr, nc = self.phi.shape
         r, c = (nr - 1, nc // 2) if start is None else start
         out, seen = [(r, c)], set()
+        v = max(float(getattr(self, "_limits", {}).get("v_plan", 1.0)), 1e-3)
         for _ in range(max_steps):
             if r <= 0 or (r, c) in seen:
                 break
             seen.add((r, c))
-            best, br, bc = self.phi[r, c], r, c
-            for dr in (-1, 0):
-                for dc in (-1, 0, 1):
-                    r2, c2 = r + dr, c + dc
-                    if 0 <= r2 < nr and 0 <= c2 < nc and self.phi[r2, c2] < best:
-                        best, br, bc = self.phi[r2, c2], r2, c2
-            if (br, bc) == (r, c):
+            dy_r = float(self._dy[r, 0])
+            dt_row = (self._fpx / (dy_r * dy_r)) / v          # время подъёма на строку
+            span = max(1, int(A_LAT_H * dt_row * dy_r))       # достижимо вбок, в столбцах
+            r2 = r - 1
+            lo, hi = max(0, c - span), min(nc, c + span + 1)
+            seg = self.phi[r2, lo:hi]
+            j = int(np.argmin(seg))
+            here = self.phi[r, c]
+            if not np.isfinite(seg[j]) or seg[j] >= here:
                 break
-            r, c = br, bc
+            # ничья по столбцам — держим курс: вбок только за СТРОГО меньшее время
+            straight = self.phi[r2, c] if lo <= c < hi else np.inf
+            c2 = c if (np.isfinite(straight) and straight <= seg[j] * (1.0 + 1e-6)) else lo + j
+            r, c = r2, int(c2)
             out.append((r, c))
         return out
 
