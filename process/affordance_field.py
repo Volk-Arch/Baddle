@@ -53,6 +53,7 @@ NB = 8                 # the HELD picture's TAIL behind the bumper (2u): the wor
 #                        достраивается» (Igor). Memory/viewer rows; decisions run on the forward NZ.
 NZH = NZ + NB
 Z_MAX, X_MAX = 8.0, 3.2
+LANE_W_M = 3.5                # ширина полосы, метры — физика города, не калибровка
 VIEW_M_FIELD = 60.0           # метров на всю глубину сетки — тот же горизонт, что у канала
 _CZ, _CX = Z_MAX / NZ, 2.0 * X_MAX / NX
 A_LAT = 1.0            # my lateral authority, hw/s — CONSTANT in speed (the sim's own steering
@@ -250,6 +251,15 @@ class AffordanceField:
         part of the source's declared contract (the sim world hands its own road law, exactly as
         it hands the depth law; a real camera earns it from the learned road edge later) — the
         field must not hard-know any renderer's internals."""
+        # ⊙⊙⊙⊙ ПРИ ОБЪЯВЛЕННОЙ ГЕОМЕТРИИ ЛИНЕЙКА ВЫВОДИТСЯ, А НЕ КАЛИБРУЕТСЯ. Полуширина полосы в
+        # пикселях есть `(L/2)·f/Z` — только физическая ширина полосы и фокус; никакого профиля,
+        # снятого под конкретный рендер. Дальность берётся ТУ ЖЕ, что поле теперь читает по строке,
+        # поэтому линейка и дальность больше не могут разъехаться.
+        _geo = self._law[5] if len(self._law) > 5 else None
+        if _geo:
+            _z_u = np.maximum(np.asarray(t, dtype=float), 1e-6)      # здесь t уже ДАЛЬНОСТЬ поля
+            _z_m = _z_u * (VIEW_M_FIELD / Z_MAX)
+            return np.maximum(6.0, (LANE_W_M * 0.5) * float(_geo[1]) / _z_m)
         a, b = (self._law[3][:2] if len(self._law) > 3 else (0.012, 0.448))
         return np.maximum(6.0, self._fw * (a + b * t))
 
@@ -285,8 +295,9 @@ class AffordanceField:
         self._t_row = t_row
         mass = excess > gate
         cols = np.arange(fw)[None, :] - (fw - 1) / 2.0
-        hw_row = self._hw_px(t_row)[:, None]
-        hw_own = self._hw_px(t_px)
+        _has_geo = len(law) > 5 and law[5]
+        hw_row = self._hw_px(z_g if _has_geo else t_row)[:, None]
+        hw_own = self._hw_px(z_m if _has_geo else t_px)
         xs = cols / np.where(mass, hw_own, hw_row * np.ones_like(t_px))
         # ⊙⊙⊙⊙ ДАЛЬНОСТЬ ЧИТАЕТСЯ ПО СТРОКЕ, А НЕ ПО ПИКСЕЛЮ ГЛУБИНЫ (рамка Игоря 08-03, вечер:
         # «высота неба и высота земли не меняются… смотришь на землю в ста метрах — и именно ОТТУДА
