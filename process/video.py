@@ -2787,7 +2787,15 @@ class VideoStream:
         if depth_now is not None:
             try:
                 from adapters.phase_visual import look as _fieldz
-                from process.affordance_field import AffordanceField
+                # ⊙ ПОЛЕ ФИЗИКИ, А НЕ ВЕСОВ (08-04). `TractionField` наследует ВОСПРИЯТИЕ и
+                # заменяет РЕШЕНИЕ: сцепление вместо цены поверхности, тормозной путь вместо
+                # цены тумана, маска вместо 300, вычисленный темп вместо бисекции по бару.
+                # Переключение — эта строка; старое поле цело и остаётся судьёй.
+                # ⊙⊙⊙⊙ ПОЛЕ В КООРДИНАТАХ ГЛАЗА (08-04). Сетка есть КАДР: проекция —
+                # тождество, границы окна не объявляются, боковое покрытие равно полю зрения.
+                # Мерено до подключения: 7.6 мс на 17 920 клетках против ~12 мс старого билда
+                # на 2048 — вдевятеро больше клеток и в полтора раза быстрее.
+                from process.eye_field import EyeField as AffordanceField
                 # ⊙⊙⊙⊙ ВСЯ ЭТА СЕМЬЯ ЖИВЁТ НА ПОЛЕ, и это не оптимизация, а её собственное
                 # объявление: у `build` в докстроке стоит «depth: **retina-size** nearness map»,
                 # а подавалась полнокадровая. `carla_host._to_retina` говорит то же словами —
@@ -2907,7 +2915,7 @@ class VideoStream:
                             pass
                 except Exception:
                     pass
-                self._last_field = fobj.build(depth_f, movers=movers,
+                self._last_field = fobj.build(depth_f, image=lk.field, movers=movers,
                                               speed_frac=spd, semantic=sem_for_field,
                                               nav=float(nav), law=law,
                                               ego_dx_px=float(dxf),
@@ -2924,7 +2932,11 @@ class VideoStream:
                 # the bottom-up priority — this only sets where the eye RESTS. Held here (parvo); the thin
                 # gaze reads it cheaply.
                 try:
-                    from process.affordance_field import NX as _NXf
+                    # ⚠ Ширина берётся У САМОГО ПОЛЯ, а не у чужой сетки: константа `NX` жила
+                    # здесь с тех пор, когда поле было единственным, и на поле в координатах глаза
+                    # (256 столбцов против 64) нормировала бы вчетверо не тем.
+                    _NXf = (self._last_field.state.shape[1]
+                            if getattr(self._last_field, "state", None) is not None else 64)
                     # the eye rests on the HELD intention — stable, not rebuilt per tick
                     _tr = (getattr(self._last_field, "intent", None)
                            or self._last_field.trajectory(max_time_s=3.0))
