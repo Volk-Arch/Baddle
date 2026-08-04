@@ -26,12 +26,12 @@ from matplotlib.colors import ListedColormap  # noqa: E402
 
 from process.affordance_field import AffordanceField, NZ, NX, NB  # noqa: E402
 from process.video import _egomotion  # noqa: E402
-from process.carla_host import (V_DESIGN_U, _HW_PROFILE,  # noqa: E402
+from process.carla_host import (V_DESIGN_H,  # noqa: E402
                                 nearness)   # метры мира → канал субстрата, один закон
 
 DATA = os.path.join(_ROOT, "media", "carla_drive_route")
 NZH = NZ + NB
-LAW = ("linear", 8.0, V_DESIGN_U, _HW_PROFILE)
+LAW = {"fov_deg": 90.0, "v_design": V_DESIGN_H}
 DT = 0.2                       # carla_drive_route: 4 ticks @ 20 Hz = 0.2 s between captured frames
 DESIGN_MS = 8.3
 

@@ -28,12 +28,12 @@ import matplotlib.pyplot as plt  # noqa: E402
 
 from process.affordance_field import AffordanceField, NZ, NX, NB, X_MAX, _CZ, _CX  # noqa: E402
 from process.video import _egomotion  # noqa: E402
-from process.carla_host import (VIEW_M, V_DESIGN_U, _HW_PROFILE,  # noqa: E402
+from process.carla_host import (VIEW_M, V_DESIGN_H,  # noqa: E402
                                 nearness)   # метры мира → канал субстрата, один закон
 
 DATA = os.path.join(_ROOT, "media", "carla_drive_route")
 W, H, FOV = 256, 144, 90.0
-LAW = ("linear", 8.0, V_DESIGN_U, _HW_PROFILE)
+LAW = {"fov_deg": 90.0, "v_design": V_DESIGN_H}
 DT, DESIGN_MS, U_M = 0.2, 8.3, VIEW_M / 8.0
 KYAW = FOV / W                 # deg per px (the r=0.98 law)
 

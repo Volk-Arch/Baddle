@@ -2100,14 +2100,17 @@ class VideoStream:
         matched thick-to-thick with the PREVIOUS frame's centroids warped by the SAME egomotion
         (dx,dy,scale) the window warp uses — otherwise my own motion reads as «everything moves»
         (probe v1: an uncompensated diff gave the crosser +200px/s sideways). Top-3 blobs.
-        Returns the BEV field's mover contract: (col_px, own_nearness, rad_px, vx_px_s, vt_s) —
-        the blob's own depth and its RATE, which the projection turns into world velocities.
+        Returns the BEV field's mover contract: (col_px, foot_row_px, rad_px, vcol_px_s, vrow_px_s) —
+        ⊙⊙ ВСЁ В ПИКСЕЛЯХ КАДРА, и это не форма ради формы (08-04). Прежде пятно отдавало полю СВОЮ
+        БЛИЗОСТЬ и её скорость, а поле переводило их своим законом — то есть у одной величины было
+        два владельца, и мерено, что близость t ∈ [0,1] попадала в геометрическую ветку как
+        дальность. Теперь пятно отдаёт то, что реально измерено В ИЗОБРАЖЕНИИ (столбец и строка
+        ОПОРЫ — точка касания пола), а мир из этого выводит ОДНА проекция поля.
         `depth` — the caller's tick-consistent snapshot (a parallel thin tick republishes _depth_map)."""
         from process.affordance_field import ground_domain
         depth = self._depth_map if depth is None else depth
         y0, lower, excess, gate, _med = ground_domain(depth)
         h, w = depth.shape
-        dmax = float(np.max(depth)) + 1e-9
         blobs = []
         m = excess > gate
         if m.any():
@@ -2120,7 +2123,7 @@ class VideoStream:
                 ys, xs = np.where(lbl == i)
                 blobs.append((float(ys.mean()) + y0, float(xs.mean()),
                               float(np.sqrt(sizes[i] / np.pi)),
-                              float(np.median(lower[ys, xs])) / dmax))    # retina coords + own t
+                              float(ys.max()) + y0))     # центроид для СЛЕЖЕНИЯ + ОПОРА для проекции
         dt = max(float(rel_thick) * 0.18, 1e-3)
         # A mass has INERTIA — its velocity cannot jump tick to tick (Igor: «мир не меняется
         # мгновенно; расчёт от кадра к кадру не должен скакать»). The raw two-tick centroid diff
@@ -2133,7 +2136,7 @@ class VideoStream:
         tracks = getattr(self, "_mover_tracks", [])
         new_tracks = []
         movers = []
-        for (ry, rx, rad, t_m) in blobs:
+        for (ry, rx, rad, foot) in blobs:
             best = None
             for tr in tracks:
                 wy2 = (tr["y"] - h / 2.0) * scale + h / 2.0 + dy
@@ -2142,13 +2145,11 @@ class VideoStream:
                 if d2 < 25 ** 2 and (best is None or d2 < best[0]):
                     best = (d2, wy2, wx2, tr)
             if best is None:
-                new_tracks.append({"y": ry, "x": rx, "t": t_m, "vy": 0.0, "vx": 0.0,
-                                   "vt": 0.0, "n": 0, "r2": 0.0})
+                new_tracks.append({"y": ry, "x": rx, "vy": 0.0, "vx": 0.0, "n": 0, "r2": 0.0})
                 continue
             _d2, wy2, wx2, tr = best
             tracks.remove(tr)                              # one blob per track
             vy_m, vx_m = (ry - wy2) / dt, (rx - wx2) / dt
-            vt_m = (t_m - tr["t"]) / dt
             n = tr["n"]
             if n >= 1:
                 res = float(np.hypot(vy_m - tr["vy"], vx_m - tr["vx"]))
@@ -2160,16 +2161,15 @@ class VideoStream:
             k = 1.0 / (n + 1.0)
             tr["vy"] += (vy_m - tr["vy"]) * k
             tr["vx"] += (vx_m - tr["vx"]) * k
-            tr["vt"] += (vt_m - tr["vt"]) * k
             tr["n"] = n + 1
-            tr["y"], tr["x"], tr["t"] = ry, rx, t_m
+            tr["y"], tr["x"] = ry, rx
             new_tracks.append(tr)
             # a MOVER is a mass that would displace by more than its own size within the field's
             # horizon (~2s) — its own radius sets the scale. Static masses (buildings, poles) stay
             # geometry (the occupied cells already carry them); listing them as movers double-counted
             # and, with the uncertainty cone, inflated them into road-blockers (deadlock 2026-07-03).
             if float(np.hypot(tr["vy"], tr["vx"])) * 2.0 > rad:
-                movers.append((rx, t_m, rad, tr["vx"], tr["vt"]))   # the projection's mover contract
+                movers.append((rx, foot, rad, tr["vx"], tr["vy"]))  # the projection's mover contract
         self._mover_tracks = new_tracks
         return movers
 
@@ -2805,7 +2805,7 @@ class VideoStream:
                 spd = float(np.clip((float(self._last_speed) - 1.0) / 0.04, 0.05, 1.0))
                 # the sensor's declared nearness law (rectification-grade): the sim world hands its
                 # own; the disparity path is the pinhole family with an uncalibrated scale for now
-                law = getattr(self, "_depth_law", None) or ("recip", 1.0, 1.0)
+                law = getattr(self, "_depth_law", None) or {"fov_deg": 90.0, "v_design": 1.0}
                 # ONE field instance across ticks — it carries the short-term spatial memory
                 # (пере-варпится моим же движением; свежий stream = свежая память)
                 fobj = getattr(self, "_field_obj", None)
@@ -2851,10 +2851,14 @@ class VideoStream:
                     from process.voxel_field import VoxelField as _VF
                     vd = getattr(self, "_voxel_drive", None)
                     if vd is None:
+                        # ⊙ Коробка в ВЫСОТАХ ГЛАЗА, как и всё поле. Прежняя высота (−0.9…0.45)
+                        # объявлялась в «единицах поля», где земля выходила на 2.25 м ниже камеры,
+                        # стоящей на 1.5, — четвёртое расхождение того же дня. Здесь земля лежит на
+                        # +1.0 ПО ПОСТРОЕНИЮ, и записать её неверно нельзя.
                         vd = self._voxel_drive = _VF(
-                            ((-_XMv, _XMv), (-0.9, 0.45), (0.125, _ZMv), 0.125))
+                            ((-_XMv, _XMv), (-1.5, 1.5), (0.5, _ZMv), 0.5))
                     h_d, w_d = depth_f.shape[0], depth_f.shape[1]
-                    v_design = float(law[2]) if len(law) > 2 else 1.0
+                    v_design = float(law["v_design"])
                     self._vox_warp = (spd * v_design * float(rel_thick) * 0.18,
                                       2.0 * float(dxf) / max(w_d, 1))  # yaw = dx/f (fov-90 pinhole)
                     vd.warp(*self._vox_warp)
@@ -2863,7 +2867,13 @@ class VideoStream:
                     # t at the ceiling means «zero distance from the lens» — unphysical for any
                     # OUTWARD sensor (UE5's depth target leaks such texels along its bottom
                     # row); a hole, not a claim — ingest leaves holes alone
-                    z_map = np.where(t_map >= 0.995, np.nan, AffordanceField._z_of(t_map, law))
+                    # ⊙ Перевод канала в дальность живёт ЗДЕСЬ, у единственного, кому он нужен.
+                    # Воксель — про ВЫСОТУ, а высота требует попиксельной глубины; поле же дальность
+                    # у канала больше не спрашивает вовсе. Близость линейна по дальности
+                    # (`carla_host.nearness`), поэтому `Z = (1−t)·горизонт`, в тех же высотах глаза,
+                    # что и коробка вокселя. ⊗ Снят `AffordanceField._z_of` — закон канала перестал
+                    # быть методом поля, потому что поле по нему больше не меряет.
+                    z_map = np.where(t_map >= 0.995, np.nan, (1.0 - t_map) * _ZMv)
                     # MY OWN BODY, learned from the stream itself: the hood BREATHES on the
                     # suspension (pitch), so no standing-start mask can pin it — but its pixels
                     # sit in the frame's lower half and read NEAR most of the time, which no

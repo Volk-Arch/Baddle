@@ -42,23 +42,8 @@ def _al(n: int) -> int:
 H_MAGIC = 0; H_W = 1; H_H = 2; H_S = 3; H_K = 4; H_EYES = 5; H_RIGHT_EVERY = 6
 H_FPS_TARGET = 7; H_WRITE_IDX = 8; H_FRAME_CTR = 9; H_FPS_EMA = 10
 H_READY = 11; H_ERROR = 12
-H_DL_SCALE = 13; H_DL_V = 14; H_DL_HWA = 15; H_DL_HWB = 16
+H_DL_FOV = 13; H_DL_V = 14
 H_JPEG_FPS = 17
-H_DL_BODY = 18     # the BODY's half-width in road-halfwidth units — part of the sensor contract:
-#                    the sandbox car honestly fills 0.7 of its lane (0.35), a real car on a wide
-#                    city road is much slimmer; a fixed constant FATTENED the config space and
-#                    the gap past parked cars read impassable (Igor: «нужно считать что оно
-#                    проходит по полю, а не точка» — и наоборот: не толще себя)
-_HEADER_N = 24
-_MAGIC = 47821.0  # 0xBADD
-
-# ── ctrl cells ───────────────────────────────────────────────────────────────
-C_SEQ = 0; C_STEER = 1; C_THROTTLE = 2; C_STOP = 3; C_HEARTBEAT = 4
-C_FOVEA_CX = 5; C_FOVEA_CY = 6; C_FOVEA_R = 7      # thin-owned gaze, ~16Hz (3 plain f64 — a torn
-C_VIEW_WANTED = 8                                   # read is half a pixel, invisible)
-C_REVERSE = 9                                       # 1.0 = the substrate is backing out of a dead-end
-#                                                     (block=geometry manoeuvre) — host steps + renders REAR
-_CTRL_N = 16
 
 _HITS_CAP = 64
 
@@ -207,9 +192,11 @@ class DriveRing:
         hd[H_K] = self.K; hd[H_EYES] = 1.0 if self.eyes else 0.0
         hd[H_RIGHT_EVERY] = right_every; hd[H_FPS_TARGET] = fps
         hd[H_WRITE_IDX] = -1.0; hd[H_FRAME_CTR] = 0.0
-        _kind, scale, v, hw = depth_law
-        hd[H_DL_SCALE] = scale; hd[H_DL_V] = v; hd[H_DL_HWA] = hw[0]; hd[H_DL_HWB] = hw[1]
-        hd[H_DL_BODY] = hw[2] if len(hw) > 2 else 0.35
+        # ⊙ Контракт источника — две величины и обе именованные (08-04). Прежде кольцо несло
+        # пять: масштаб закона канала, темп и три числа подогнанной линейки дороги, из них
+        # одно — ширина МОЕГО тела. Поле дальность у канала больше не спрашивает, линейка
+        # выводится из угла, тело знает себя само.
+        hd[H_DL_FOV] = float(depth_law["fov_deg"]); hd[H_DL_V] = float(depth_law["v_design"])
         hd[H_READY] = 1.0
 
     def publish(self, ctr: int, meta: "np.ndarray", retina, depth, semantic, frame_hi) -> None:
@@ -250,8 +237,7 @@ class DriveRing:
 
     def depth_law(self) -> tuple:
         hd = self.header
-        return ("linear", float(hd[H_DL_SCALE]), float(hd[H_DL_V]),
-                (float(hd[H_DL_HWA]), float(hd[H_DL_HWB]), float(hd[H_DL_BODY]) or 0.35))
+        return {"fov_deg": float(hd[H_DL_FOV]), "v_design": float(hd[H_DL_V])}
 
     def latest(self) -> "dict | None":
         """Copy the last COMPLETE slot out (seqlock-checked). ~0.7MB memcpy — ≈0.1ms."""

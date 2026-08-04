@@ -52,20 +52,40 @@ NB = 8                 # the HELD picture's TAIL behind the bumper (2u): the wor
 #                        through the grid as I advance — «часть уходит назад, настолько
 #                        достраивается» (Igor). Memory/viewer rows; decisions run on the forward NZ.
 NZH = NZ + NB
-Z_MAX, X_MAX = 8.0, 3.2
-LANE_W_M = 3.5                # ширина полосы, метры — физика города, не калибровка
-VIEW_M_FIELD = 60.0           # метров на всю глубину сетки — тот же горизонт, что у канала
+
+# ⊙⊙⊙⊙ ЕДИНИЦА ОБЕИХ ОСЕЙ — ВЫСОТА ГЛАЗА, И ОНА НЕ ВЫБРАНА, А ВЫВЕДЕНА (08-04, указание Игоря
+# «избавиться от множества переопределений»). Для пикселя земли `(x, y)` при горизонте `y₀`:
+#
+#       Z/h = f / (y − y₀)              X/h = (x − x₀) / (y − y₀)
+#
+# То есть ОБЕ координаты суть чистая геометрия изображения: высота глаза сокращается, метров нет,
+# ширины полосы нет, канала глубины нет. И знаменатель у них ОДИН — поэтому дальность и поперечная
+# линейка физически не могут разъехаться. Ровно этим был весь класс ошибок, найденный за 08-04:
+# фокус, объявленный в пикселях источника и применённый к карте поля (вчетверо) · `_hw_px`,
+# получавший от одного вызывающего дальность, а от трёх других близость · `_z_of`, объявленный для
+# t ∈ [0,1] и кормленный 0…16. Ни одна из трёх не могла упасть — величина без объявленной системы
+# отсчёта проходит границу и на той стороне читается как другая.
+# ⊙ И у единицы есть следствие, которого нет ни у метра, ни у «полуширины дороги»: **земля стоит
+# на 1.0 ПО ПОСТРОЕНИЮ**. Её положение больше не константа, которую можно записать неверно (у
+# вокселя оно было объявлено как 0.3 u = 2.25 м при камере на 1.5 м — третье расхождение того же дня).
+# ⚠ Метров в поле больше нет НИ ОДНОГО. Числа ниже переведены из своего ФИЗИЧЕСКОГО смысла, а не из
+# прежнего численного значения: прежнее считалось линейкой, которая, как теперь мерено, врала.
+Z_MAX = 40.0           # горизонт сетки, высот глаза (≈60 м при камере 1.5 м — тот же, что у канала)
+X_MAX = 5.5            # боковое окно: проезжая часть (три полосы ≈ 10.5 м) ⊕ обочина по 3 м с каждой
+#                        стороны. ⚠ Прежние ±3.2 «полуширины» = ±5.6 м вычислялись ПОДОГНАННОЙ
+#                        линейкой и обочины не вмещали вовсе — поле не могло возразить против съезда,
+#                        потому что всё, что оно видело, было проезжим. Величина ждёт замера.
 _CZ, _CX = Z_MAX / NZ, 2.0 * X_MAX / NX
-A_LAT = 1.0            # my lateral authority, hw/s — CONSTANT in speed (the sim's own steering
-#                        physics: heading decays ∝ speed, so equilibrium lateral rate is speed-
-#                        free; a real car's ~2-3 m/s is the same order in half-widths). It prices
-#                        the lateral step in TIME and draws the per-pace REACHABILITY CONE —
-#                        перегрузка is geometry, not a multiplier: at pace v a side exit beyond
-#                        |x| = A_LAT·z/v is not dearer, it is UNREACHABLE.
-BODY_HW = 0.35         # my half-width in road half-widths (a car fills ~0.7 of its lane). ONE
-#                        body constant, two duties: occupied dilates by it (configuration space)
-#                        and the reachability cone carries it as near-slack.
-R_MIN_U = 1.2          # the body's minimum turning radius in world u — the NONHOLONOMIC bound: a
+A_LAT = 1.17           # my lateral authority, EYE-HEIGHTS/s (≈1.75 m/s) — CONSTANT in speed (the
+#                        sim's own steering physics: heading decays ∝ speed, so equilibrium lateral
+#                        rate is speed-free). It prices the lateral step in TIME and draws the
+#                        per-pace REACHABILITY CONE — перегрузка is geometry, not a multiplier: at
+#                        pace v a side exit beyond |x| = A_LAT·z/v is not dearer, it is UNREACHABLE.
+BODY_HALF = 0.60       # my half-width in eye-heights (≈0.9 м — половина легковой). ONE body
+#                        constant, two duties: occupied dilates by it (configuration space) and the
+#                        reachability cone carries it as near-slack. ⚠ Прежние 0.35 «полуширины
+#                        дороги» = 0.61 м, то есть машина шириной 1.22 м — линейка занижала тело.
+R_MIN = 6.0            # the body's minimum turning radius in EYE-HEIGHTS (≈9 м) — the NONHOLONOMIC bound: a
 #                        car cannot move sideways, its lateral reach over a short path is the arc
 #                        x = R − √(R²−z²) (quadratic near the nose, free past a quarter turn). The
 #                        time-only cone (A_LAT·z/v) opened to the WHOLE world at a crawl («вбок
@@ -210,18 +230,22 @@ class AffordanceField:
         self.v_open = 1.0          # fastest candidate fraction that still flows (the brake law)
         self.shed = 0.0            # 1 − chosen candidate: how much of MY pace the medium says to shed
         self.side = 0.0            # best lateral START ∈ [-1..1] hw (+ = right) — the decision axis
-        self.lane_reads = []       # [(off_hw, tau_s|None, move_cost_s)] — «если перестроюсь» readings
+        self.lane_reads = []       # [(off_h, tau_s|None, move_cost_s)] — «если перестроюсь» readings
         self.lane_gain = 0.0       # how much the best alternative beats staying put (÷ tau_free)
         self.pressure = 0.0        # how much the medium resists vs its own free pace (0 = масло)
         self.block = "none"        # WHY forward is closed: "geometry" (a wall → reverse) · "none"
         #                            (open) — the reverse manoeuvre's gate
         self.squeeze = 0.0         # peripersonal margin: near mass BESIDE the car (0 = просторно)
         self.shy = 0.0             # the direction AWAY from the heavier side ∈ [-1..1] (+ = right)
-        self.movers = []           # BEV [(z_u, x_hw, rad_hw, vz_u_s, vx_hw_s)] — viewer draws futures
+        self.movers = []           # BEV [(z_u, x_hw, rad_h, vz_u_s, vx_hw_s)] — viewer draws futures
         self._pix = None           # (iz, ix, ok) per-pixel maps → phi_image() for the POV overlay
-        self._t_row = None         # row nearness profile — inverse projection for to_image()
         self._law = ("recip", 1.0, 1.0)
         self._fw = 0
+        # ⊙ ВСЯ система отсчёта — эти два числа, и оба выводятся в build из объявленного УГЛА и
+        # формы пришедшей карты. Прежде здесь лежал ещё профиль близости по строкам (`_t_row`),
+        # которым обратная проекция искала строку поиском; он снят вместе с законом канала.
+        self._fpx = 1.0            # фокус в пикселях СВОЕЙ карты
+        self._yhor = 0.0           # строка горизонта той же карты
         self._held = None          # THE HELD PICTURE: (cells 0/1 verge/2 occ/3 road, age), NZH×NX —
         #                            the persistent ego-frame world the eye keeps extending; rows
         #                            [0:NB) trail BEHIND the bumper
@@ -229,59 +253,56 @@ class AffordanceField:
         #                            own motion, corrected toward the fresh descent — not rebuilt
         #                            from zero. Display + gaze; the wheel reads the fresh descent.
 
-    # ── sensor adapter ───────────────────────────────────────────────────────
-    @staticmethod
-    def _z_of(t, law):
-        """Nearness → world-forward distance, per the SOURCE's declared law. Sim GT: t linear in
-        distance (arcade render) → z = (1−t)·view. Disparity: t ~ 1/d → z = c·(1/t − 1)."""
-        kind, scale = law[0], float(law[1])
-        if kind == "linear":
-            return (1.0 - t) * scale
-        return scale * (1.0 / np.maximum(t, 1e-3) - 1.0)
+    # ── sensor adapter — ОДНА проекция, и она вся здесь ──────────────────────
+    def _zx(self, rows, cols_c):
+        """Строка карты и столбец ОТ ЦЕНТРА → (Z, X) в ВЫСОТАХ ГЛАЗА. ЕДИНСТВЕННЫЙ перевод в органе.
 
-    @staticmethod
-    def _t_of(z, law):
-        kind, scale = law[0], float(law[1])
-        if kind == "linear":
-            return 1.0 - z / scale
-        return scale / (scale + np.maximum(z, 0.0))
+            Z = f/(y−y₀)        X = (x−x₀)/(y−y₀)
 
-    def _hw_px(self, t):
-        """The road half-width in px at nearness t — the scene's LATERAL RULER. Its profile is
-        part of the source's declared contract (the sim world hands its own road law, exactly as
-        it hands the depth law; a real camera earns it from the learned road edge later) — the
-        field must not hard-know any renderer's internals."""
-        # ⊙⊙⊙⊙ ПРИ ОБЪЯВЛЕННОЙ ГЕОМЕТРИИ ЛИНЕЙКА ВЫВОДИТСЯ, А НЕ КАЛИБРУЕТСЯ. Полуширина полосы в
-        # пикселях есть `(L/2)·f/Z` — только физическая ширина полосы и фокус; никакого профиля,
-        # снятого под конкретный рендер. Дальность берётся ТУ ЖЕ, что поле теперь читает по строке,
-        # поэтому линейка и дальность больше не могут разъехаться.
-        _geo = self._law[5] if len(self._law) > 5 else None
-        if _geo:
-            _z_u = np.maximum(np.asarray(t, dtype=float), 1e-6)      # здесь t уже ДАЛЬНОСТЬ поля
-            _z_m = _z_u * (VIEW_M_FIELD / Z_MAX)
-            return np.maximum(6.0, (LANE_W_M * 0.5) * float(_geo[1]) / _z_m)
-        a, b = (self._law[3][:2] if len(self._law) > 3 else (0.012, 0.448))
-        return np.maximum(6.0, self._fw * (a + b * t))
+        Высота глаза сокращается в обеих, а знаменатель у них ОДИН — поэтому дальность и поперечная
+        линейка перестают быть двумя числами, которые надо согласовывать, и становятся одним.
+        ⊗ Здесь стояли ТРИ переводчика: `_z_of` (близость → дальность по объявленному закону),
+        `_t_of` (обратно) и `_hw_px` (полуширина дороги в пикселях по ПОДОГНАННОМУ профилю). Все три
+        сняты. Канал глубины больше не отвечает «как далеко» — он отвечает только «что торчит над
+        полом», а это ОТНОШЕНИЕ, у которого единиц нет вовсе. Мерено 08-04, почему так: подогнанный
+        профиль линеен по близости, а перспектива есть 1/Z, и они совпадали только у бампера —
+        на 30 м профиль давал полуширину 49 px против геометрических 7.5."""
+        dy = np.maximum(np.asarray(rows, dtype=float) - self._yhor, 1e-3)
+        return self._fpx / dy, np.asarray(cols_c, dtype=float) / dy
+
+    def _rowcol(self, z, x):
+        """Обратно: (Z, X) → (строка, столбец) карты. ЗАМКНУТАЯ формула — прежде обратной проекции
+        приходилось искать строку двоичным поиском по профилю близости (`searchsorted` в `_t_row`),
+        потому что прямая шла через канал. Профиль вместе с поиском снят."""
+        dy = self._fpx / max(float(z), 1e-6)
+        return self._yhor + dy, (self._fw - 1) / 2.0 + float(x) * dy
 
     # ── build ────────────────────────────────────────────────────────────────
     def build(self, depth, movers=(), speed_frac=1.0,
-              semantic=None, nav=0.0, law=("recip", 1.0, 1.0), ego_dx_px=0.0, dt_s=0.18,
+              semantic=None, nav=0.0, law=None, ego_dx_px=0.0, dt_s=0.18,
               voxel=None, fog_prior=0.0):
-        """depth: retina-size nearness map. movers: [(col_px, t_own, rad_px, vx_px_s, vt_s)] —
-        image-tracked blobs with their OWN nearness and its rate (the projection turns both into
-        world velocities; my own approach is subtracted via the declared design pace, so a static
-        mass comes out ~still). speed_frac: my pace sense ∈ (0..1] of design. law: the sensor's
-        (kind, scale, v_design_u_s) contract. ego_dx_px/dt_s: my own image shift and the interval —
-        they re-warp the held short-term memory (reuse ONE instance across ticks to keep it)."""
+        """depth: retina-size nearness map — он отвечает ТОЛЬКО «что торчит над полом».
+        movers: [(col_px, foot_row_px, rad_px, vcol_px_s, vrow_px_s)] — прослеженные пятна В
+        ИЗОБРАЖЕНИИ: столбец, строка ОПОРЫ и их скорости. Проекция сама переводит их в мир, потому
+        что она одна на орган. speed_frac: my pace sense ∈ (0..1] of design.
+        law: контракт источника — оптика ⊕ объявленный темп. ego_dx_px/dt_s: my own image shift and
+        the interval — they re-warp the held short-term memory (reuse ONE instance across ticks)."""
+        # ⊙⊙⊙⊙ КОНТРАКТ ИСТОЧНИКА СТАЛ ИМЕНОВАННЫМ И СЖАЛСЯ ДО ДВУХ ВЕЛИЧИН. Здесь лежал
+        # ПОЗИЦИОННЫЙ кортеж из шести разнородных членов: `law[1]` масштаб закона, `law[3]`
+        # подогнанный профиль линейки (и третьим членом в нём — ширина МОЕГО тела), `law[5]` оптика.
+        # Ни у одного не было имени в точке потребления, и читались они через `len(law) > N` — то
+        # есть отсутствие члена было неотличимо от его значения по умолчанию. Осталось ровно то,
+        # чего поле не может знать само: УГОЛ камеры и ОБЪЯВЛЕННЫЙ ТЕМП мира.
+        # ⚠ Умолчания нет намеренно: источник, не объявивший оптику, падает громко. Прежний
+        # `("recip", 1.0, 1.0)` молча строил поле по закону, которого никто не объявлял.
         self._law = law
         self._sf = float(speed_frac)
-        v_design = float(law[2]) if len(law) > 2 else 1.0
-        # the BODY's half-width is part of the sensor contract now (law[3][2]): the sandbox car
-        # fills 0.7 of its lane (0.35), a real car on a wide city road is much slimmer — the
-        # fixed constant fattened config space and the pass between the stop line and parked
-        # cars read impassable (Igor, 2026-07-09)
-        body_hw = (float(law[3][2]) if len(law) > 3 and len(law[3]) > 2 else BODY_HW)
-        self._body_hw = body_hw
+        v_design = float(law["v_design"])
+        # ⊗ ТЕЛО БОЛЬШЕ НЕ ПРИЕЗЖАЕТ В ЗАКОНЕ ГЛУБИНЫ. Его половина ширины лежала в `law[3][2]` —
+        # третьим членом «профиля линейки дороги», то есть размер МОЕГО тела объявлял тот, кто
+        # описывает дорогу. Это и есть переопределение: у величины был чужой владелец. Тело своё
+        # знает само, и знает в той же единице, что и всё поле.
+        self._body_hw = body_hw = BODY_HALF
         y0, lower, excess, gate, med = ground_domain(depth)
         self.y0 = y0
         fh, fw = lower.shape
@@ -289,12 +310,12 @@ class AffordanceField:
         if fh < 6:
             self.phi = None
             return self
-        dmax = float(np.max(depth)) + 1e-9
-        t_px = np.clip(lower / dmax, 1e-3, 1.0)
-        t_row = np.clip(med / dmax, 1e-3, 1.0)
-        self._t_row = t_row
         mass = excess > gate
         cols = np.arange(fw)[None, :] - (fw - 1) / 2.0
+        # ⊗ СНЯТА ПЛАВАЮЩАЯ НОРМИРОВКА `t = lower/max(depth)`. Она делила канал на МАКСИМУМ КАДРА,
+        # то есть шкала ездила вместе со сценой, и объявленный закон применялся к плавучей доле
+        # (узел ① в roadmap). Дальность её больше не спрашивает, а сегментация — отношение внутри
+        # строки, ей нормировка не нужна.
         # ⊙⊙⊙⊙ ДАЛЬНОСТЬ ЧИТАЕТСЯ ПО СТРОКЕ, А НЕ ПО ПИКСЕЛЮ ГЛУБИНЫ (рамка Игоря 08-03, вечер:
         # «высота неба и высота земли не меняются… смотришь на землю в ста метрах — и именно ОТТУДА
         # начинается ноль высоты от земли»). Это угловое понижение, а не параллакс: высота глаза
@@ -305,29 +326,26 @@ class AffordanceField:
         #     бесконечность, поэтому небо не может лечь стеной на краю сетки;
         #   · вещь получает дальность СВОЕЙ ТОЧКИ КОНТАКТА с землёй, как её и получает человек, а не
         #     дальность своей поверхности.
-        # ⚠ Геометрия приходит объявлением источника (`law[5] = (eye_h_м, f_px)`), а не угадывается
-        # здесь: поле не должно знать внутренностей ни одного рендера. Нет объявления ⇒ прежний путь.
-        _geo = law[5] if len(law) > 5 else None
-        if _geo:
-            _eh, _fpx = float(_geo[0]), float(_geo[1])
-            _yhor = 0.5 * float(depth.shape[0])                  # камера смотрит горизонтально
-            _rows = (np.arange(fh, dtype=float) + y0)[:, None] * np.ones((1, fw))
-            _dy = np.maximum(_rows - _yhor, 1e-3)
-            _z_row_m = _eh * _fpx / _dy                          # метры до земли этой строки
-            _z_row = _z_row_m * (Z_MAX / VIEW_M_FIELD)           # в единицах поля
-            z_g = np.clip(np.median(_z_row, axis=1), 0.0, Z_MAX - 1e-6)
-            # вещь стоит на земле: её дальность = дальность её НИЖНЕЙ точки в этой колонке
-            _mass = excess > gate
-            _idx = np.where(_mass.any(axis=0), (fh - 1) - np.argmax(_mass[::-1], axis=0), fh - 1)
-            z_m = np.clip(_z_row[_idx, np.arange(fw)][None, :] * np.ones((fh, 1)),
-                          0.0, Z_MAX - 1e-6)
-        else:
-            z_g = np.clip(self._z_of(t_row, law), 0.0, Z_MAX - 1e-6)
-            z_m = np.clip(self._z_of(t_px, law), 0.0, Z_MAX - 1e-6)
-        _has_geo = len(law) > 5 and law[5]
-        hw_row = self._hw_px(z_g if _has_geo else t_row)[:, None]
-        hw_own = self._hw_px(z_m if _has_geo else t_px)
-        xs = cols / np.where(mass, hw_own, hw_row * np.ones_like(t_px))
+        # ⚠ Оптику ОБЪЯВЛЯЕТ ИСТОЧНИК (`law[5] = (угол°,)`), и объявляет УГОЛ, а не длину: угол
+        # безразмерен и переживает передискретизацию, длина — нет. Фокус выводится из ширины ЭТОЙ
+        # карты (`_sample_field` понижает кадр до опорной сетчатки, и источник не знает, в какой
+        # плотности карта до поля дойдёт). Мерено 08-04: принятый готовым `f` был 512 против 128,
+        # которые подразумевала сама карта, — дальность вчетверо, и ничего не падало.
+        # ⊗ Ветки «нет объявления ⇒ прежний путь» больше НЕТ. Два закона на одну величину — это и
+        # есть та болезнь, от которой лечим; источник, не объявивший оптику, поле не строит.
+        self._fpx = _fpx = 0.5 * fw / np.tan(np.radians(float(law["fov_deg"])) / 2.0)
+        self._yhor = 0.5 * float(depth.shape[0])             # камера смотрит горизонтально
+        _dy = np.maximum((np.arange(fh, dtype=float) + y0) - self._yhor, 1e-3)[:, None]
+        z_g = np.clip((_fpx / _dy)[:, 0], 0.0, Z_MAX - 1e-6)     # дальность СТРОКИ земли
+        # вещь стоит на земле: её дальность и поперечная берутся у НИЖНЕЙ точки её колонки — той,
+        # которой она касается пола. Так её берёт и человек: не дальность поверхности, а место опоры.
+        _idx = np.where(mass.any(axis=0), (fh - 1) - np.argmax(mass[::-1], axis=0), fh - 1)
+        _dy_foot = _dy[_idx, 0][None, :]
+        z_m = np.clip((_fpx / _dy_foot) * np.ones((fh, 1)), 0.0, Z_MAX - 1e-6)
+        # ⊙ И ПОПЕРЕЧНАЯ — ТОТ ЖЕ ЗНАМЕНАТЕЛЬ, что у дальности. Прежде здесь стояли две линейки
+        # (`hw_row`/`hw_own`), считавшиеся отдельно и способные разъехаться с дальностью; теперь
+        # разъехаться нечему.
+        xs = cols / np.where(mass, _dy_foot, _dy)
         inx = np.abs(xs) < X_MAX
         ix = np.clip(((xs + X_MAX) / (2 * X_MAX) * NX).astype(int), 0, NX - 1)
         izg = np.clip((z_g / Z_MAX * NZ).astype(int), 0, NZ - 1)
@@ -342,12 +360,14 @@ class AffordanceField:
         # вертикальные поверхности, которые ловятся именно застоем, перестали ловиться вовсе:
         # мерено, машина погнала (скорость 4.26 → 10.25, съездов 0 → 111). Геометрия отвечает «как
         # далеко эта строка ЗЕМЛИ», а «стоит ли тут стена» — вопрос к тому, что реально измерено.
-        z_g_meas = np.clip(self._z_of(t_row, law), 0.0, Z_MAX - 1e-6)
-        dzr = z_g_meas[:-1] - z_g_meas[1:]                   # advance row r (far) over r+1 (near)
-        pos = dzr[dzr > 1e-9]
-        dz_med = float(np.median(pos)) if pos.size else 1e-9
+        # ⊙ И ТЕСТ ЗАСТОЯ СТАЛ БЕЗРАЗМЕРНЫМ. Прежде он переводил близость в дальность объявленным
+        # законом только чтобы спросить, растёт ли она; но «растёт ли» — вопрос к ОТНОШЕНИЮ хода
+        # строки к типичному ходу, и единиц у него нет. Перевод снят вместе с законом.
+        adv = med[1:] - med[:-1]                             # близость РАСТЁТ к бамперу
+        pos = adv[adv > 1e-9]
+        adv_med = float(np.median(pos)) if pos.size else 1e-9
         vert = np.zeros(fh, bool)
-        vert[:-1] = dzr < 0.05 * dz_med
+        vert[:-1] = adv < 0.05 * adv_med
         # CANOPY, not wall — the VOLUME's read (Town10 probe 2026-07-09: an overpass spanning
         # the street read as a full-width wall and the car parked at a phantom). Height is
         # gone from this 2.5D projection, so the old code GUESSED overhead by the occlusion
@@ -482,12 +502,15 @@ class AffordanceField:
         # occupied cells BESIDE the car, weighted by closeness. In world units at last — the image
         # version needed the mass's own nearness as a proxy weight; here beside-ness IS the grid.
         zz_u = (np.arange(NZ, dtype=float) + 0.5) * _CZ
-        xx_hw = (np.arange(NX, dtype=float) + 0.5) * _CX - X_MAX
-        win = (state == 2) & (zz_u[:, None] < 1.5) & (np.abs(xx_hw)[None, :] < 1.6)
-        wcl = np.clip(1.0 - zz_u[:, None] / 1.5, 0.0, 1.0) * np.ones((1, NX))
-        nrm = 1.25 * float((zz_u < 1.5).sum())               # a solid wall LINE alongside ≈ 0.3
-        pl = float((wcl * win * (xx_hw[None, :] < 0)).sum()) / nrm
-        pr2 = float((wcl * win * (xx_hw[None, :] >= 0)).sum()) / nrm
+        xx_h = (np.arange(NX, dtype=float) + 0.5) * _CX - X_MAX
+        # ⚠ Пороги переведены в высоты глаза из своего ФИЗИЧЕСКОГО смысла: околотелесное — это
+        # «рядом со мной», а рядом = порядка десятка метров вперёд и пары метров вбок.
+        _SQ_Z, _SQ_X = 7.5, 1.9                              # ≈11 м вперёд · ≈3 м вбок
+        win = (state == 2) & (zz_u[:, None] < _SQ_Z) & (np.abs(xx_h)[None, :] < _SQ_X)
+        wcl = np.clip(1.0 - zz_u[:, None] / _SQ_Z, 0.0, 1.0) * np.ones((1, NX))
+        nrm = 1.25 * float((zz_u < _SQ_Z).sum())             # a solid wall LINE alongside ≈ 0.3
+        pl = float((wcl * win * (xx_h[None, :] < 0)).sum()) / nrm
+        pr2 = float((wcl * win * (xx_h[None, :] >= 0)).sum()) / nrm
         m_sq = 0.5 * (pl + pr2)
         self.squeeze = float(m_sq / (1.0 + m_sq))
         self.shy = float(-(pr2 - pl) / (pl + pr2 + 1e-9)) * min(1.0, m_sq)
@@ -495,19 +518,22 @@ class AffordanceField:
         # approach shows as vz ≈ −v_ego on EVERYTHING; add v_ego back to get the mover's own motion
         # in the frozen now-frame the race runs in (a static mass comes out ~0 and was gated
         # upstream anyway).
+        # ⊙⊙ ДВИЖИТЕЛЬ ПРОЕЦИРУЕТСЯ ТОЙ ЖЕ ПАРОЙ, ЧТО И ЗЕМЛЯ, а скорости суть её ПРОИЗВОДНЫЕ —
+        # не второй перевод. Прежде он приезжал со своей БЛИЗОСТЬЮ и её скоростью, и они шли через
+        # `_z_of`/`_hw_px`, каждый со своим законом: мерено 08-04, что близость t ∈ [0,1] попадала
+        # в геометрическую ветку как ДАЛЬНОСТЬ, отчего всякий дальний движитель садился к центру
+        # полосы с крошечным радиусом. Теперь он приезжает тем, что реально измерено в кадре, —
+        # столбцом и строкой ОПОРЫ, — а мир из них выводит проекция.
+        #     Z = f/dy   ⇒  dZ/dt = −f·v_row/dy²        X = c/dy  ⇒  dX/dt = v_col/dy − c·v_row/dy²
         v_ego = max(0.05, float(speed_frac)) * v_design
         self.movers = []
-        for (col, t_m, rad_px, vx_px, vt) in movers:
-            t_m = float(np.clip(t_m, 1e-3, 1.0))
-            hw_m = float(self._hw_px(t_m))
-            z0 = float(self._z_of(t_m, law))
-            x0 = (float(col) - (fw - 1) / 2.0) / hw_m
-            if law[0] == "linear":
-                vz = -float(law[1]) * float(vt) + v_ego
-            else:
-                vz = float(law[1]) * float(vt) / (t_m * t_m) * (-1.0) + v_ego
-            vx_hw = float(vx_px) / hw_m
-            self.movers.append((z0, x0, max(float(rad_px) / hw_m, 0.15), vz, vx_hw))
+        for (col, row, rad_px, vcol, vrow) in movers:
+            dy = max(float(row) - self._yhor, 1e-3)
+            c = float(col) - (fw - 1) / 2.0
+            vz = -self._fpx * float(vrow) / (dy * dy) + v_ego
+            vx = float(vcol) / dy - c * float(vrow) / (dy * dy)
+            self.movers.append((self._fpx / dy, c / dy,
+                                max(float(rad_px) / dy, 0.15), vz, vx))
         # ── the medium: impedance per cell. Teacher gains are the TEACHER's, not the substrate's:
         # verge passable but pricier (road preference — the pace lever); occupied = wall; a
         # person's personal-space bubble is wide and strong (пешехода не объезжают впритирку) and
@@ -515,6 +541,29 @@ class AffordanceField:
         # at a crawl it is the clinch-breaker's validated ~2.5 — exploration; at design pace it is
         # dear — you don't dive into the unseen at speed), so a wall can't be «skirted» through
         # the fog beyond the camera's cone except by slowing into it.
+        # ⊙⊙⊙⊙ СМЕНА СРЕДЫ ЕСТЬ НЕОПРЕДЕЛЁННОСТЬ, а не отдельная цена (рамка Игоря 08-04). Здесь
+        # стояло `np.where(road, 0.0, 1.2)` — обочина как «чуть дороже дороги», и собственный
+        # комментарий называл 1.2 «рычагом ТЕМПА». Границы проезжей части в поле не было вовсе:
+        # трава стоила ВПЯТЕРО дешевле пересечения двойной сплошной (6.0) и в 250 раз дешевле
+        # стены. Мерено, к чему это ведёт: цель-дорога есть в 79% съехавших кадров, и машина всё
+        # равно уходит МОНОТОННО — возвращающей силы нет, потому что по траве ехать не дороже.
+        # ⇒ Незнакомая поверхность не заводит своей стоимости: она поднимает то самое НЕЗНАНИЕ,
+        # которое поле уже ценит и уже умеет умножать на темп. Одна величина вместо двух, и
+        # константа 1.2 удалена, а не заменена другой.
+        # ⊙ Отсчёт от СЕБЯ: `surface` — расстояние по цвету до поверхности ПОДО МНОЙ, не класс.
+        # Мерено до стройки (`surface_look`): цвет 0.881 против 0.653 у чистой геометрии, эталон
+        # с обочины переворачивает величину в 0.417. ⊗ Фактура разбавляет (0.837) — не мешать.
+        # ⊗⊗ И ЗДЕСЬ ЖЕ ОТВЕРГНУТО ЗАМЕРОМ, ТРИЖДЫ (08-04). Смена среды подавалась в ЭТОТ САМЫЙ
+        # член — `unk` переставал быть флагом «не видел» и становился степенью «поверхность не моя».
+        # Носитель у величины ЕСТЬ и он мерен (цвет отделяет дорогу от обочины в 0.881 пар против
+        # 0.653 у геометрии, эталон с обочины переворачивает её в 0.417), и на клетках она тоже
+        # различает (+0.130). Но темп душится в КАЖДОЙ редакции шкалы, и причина структурная, а не
+        # в подгонке: `flow = tau_ref/tau_car` сравнивает со СВОБОДНОЙ средой, поэтому цена, лежащая
+        # на большинстве клеток, неотличима от перегороженного. Арифметика: при среднем незнании
+        # 0.25 и цене `1.5+5·vf²` среда дорожает в 2.6 раза, flow ≈ 0.38 при баре 0.55.
+        # ⇒ Правка не в шкале, а в ТОМ, КУДА член входит: либо `tau_ref` обязан нести ту же
+        # поверхностную цену (тогда течение мерит только перегороженное), либо поверхность правит
+        # ЦЕЛЬЮ, а не средой. Мерено: v_open 0.223…0.234 и скорость 0.08…0.24 против 3.44.
         imp0 = np.where(state == 1, np.where(road, 0.0, 1.2),
                         np.where(state == 2, 300.0, 0.0))
         unk = (state == 0)
@@ -603,8 +652,8 @@ class AffordanceField:
             # bounded by the path's own geometry as well as by time — at a crawl the time cone
             # alone opened everywhere, licensing lateral walks a car cannot make; past a quarter
             # turn (z ≥ R) the arc frees everything, so honest 90° corners stay reachable.
-            arc = np.where(zz_cell < R_MIN_U,
-                           R_MIN_U - np.sqrt(np.maximum(R_MIN_U ** 2 - zz_cell ** 2, 0.0)),
+            arc = np.where(zz_cell < R_MIN,
+                           R_MIN - np.sqrt(np.maximum(R_MIN ** 2 - zz_cell ** 2, 0.0)),
                            X_MAX)
             reach = np.minimum(A_LAT * zz_cell / v_u, arc)
             cone = np.abs(xx_cell) > (reach + body_hw)
@@ -648,7 +697,7 @@ class AffordanceField:
             if self.movers:
                 t = tau1_capped * (vf_full / max(vf, 1e-2))  # my arrival time at each cell
                 zdyn = np.zeros((NZ, NX))
-                for (z0, x0, rad_hw, vz, vx_hw) in self.movers:  # the mover at MY arrival time; its
+                for (z0, x0, rad_h, vz, vx_hw) in self.movers:  # the mover at MY arrival time; its
                     zc = z0 / _CZ; xc = (x0 + X_MAX) / _CX   # future spreads with time — a cone of
                     vzc = vz / _CZ; vxc = vx_hw / _CX        # uncertainty scaled by ITS OWN speed,
                     dy = yy - (zc + vzc * t)                 # MASS-CONSERVING: the probability of
@@ -660,7 +709,7 @@ class AffordanceField:
                     # mid-scene ruler): uncapped, a brisk crosser's cone dilutes a CERTAIN
                     # co-arrival into fog and the race prices a collision at nothing
                     spd_c = min(float(np.hypot(vzc, vxc)), 3.5)
-                    rad0 = max(rad_hw / _CX, 2.0)
+                    rad0 = max(rad_h / _CX, 2.0)
                     amp0 = 12.0
                     iz0 = int(np.clip(zc, 0, NZ - 1)); ix0 = int(np.clip(xc, 0, NX - 1))
                     # ANISOTROPIC uncertainty: a tracked mover's future smears ALONG its own
@@ -731,8 +780,8 @@ class AffordanceField:
         # is gone with its channel, and `"semantic"` was read by NOBODY anyway (both consumers ask
         # for `geometry`, to reverse). What closes the lane now is mass, and there is nothing else it
         # could be: a wall is a wall.
-        corridor = np.abs(xx_hw) < body_hw * 2.0            # the car's own lane width
-        near = zz_u < 1.8
+        corridor = np.abs(xx_h) < body_hw * 2.0            # the car's own lane width
+        near = zz_u < 9.0                                  # «прямо передо мной» ≈ 13 м, высот глаза
         occ_ahead = (self.state == 2) & near[:, None] & corridor[None, :]
         self.block = ("geometry" if (self.v_open < 0.12 * sf and bool(occ_ahead.any()))
                       else "none")
@@ -862,7 +911,7 @@ class AffordanceField:
 
     def lane_paths(self, max_steps=24, max_time_s=None):
         """Ghost descents from the counterfactual lane-change COMPLETION cells — «если перестроюсь,
-        модель станет такой» made visible. [(off_hw, [(z_bin, x_bin), ...])] for readable offsets."""
+        модель станет такой» made visible. [(off_h, [(z_bin, x_bin), ...])] for readable offsets."""
         out = []
         v_u = float(getattr(self, "_v_u", 1.0))
         for off, tk, mc in self.lane_reads:
@@ -908,34 +957,31 @@ class AffordanceField:
         if self.phi is None:
             return []
         out = []
-        for (z0, x0, rad_hw, vz, vx) in self.movers:
+        for (z0, x0, rad_h, vz, vx) in self.movers:
             zb = int(np.clip(z0 / _CZ, 0, NZ - 1)); xb = int(np.clip((x0 + X_MAX) / _CX, 0, NX - 1))
             tloc = float(np.clip(self.phi[zb, xb], 0.0, 6.0))
             zg, xg = z0 + vz * tloc, x0 + vx * tloc
             if not (0.0 <= zg < Z_MAX and -X_MAX < xg < X_MAX):
                 continue
-            pt = self.to_image([(zg / _CZ - 0.5, (xg + X_MAX) / _CX - 0.5)])
-            if not pt:
-                continue
-            t_g = float(np.clip(self._t_of(zg, self._law), 1e-3, 1.0))
-            r_px = max(3.0, rad_hw * float(self._hw_px(t_g)) * (1.0 + 0.4 * tloc))
-            out.append((pt[0][0], pt[0][1], r_px))
+            row, col = self._rowcol(zg, xg)
+            # радиус в пикселях — тот же знаменатель: протяжённость rad_h на дальности zg занимает
+            # `rad_h·dy` пикселей, где dy = f/zg. Отдельной линейки для него больше нет.
+            r_px = max(3.0, rad_h * (self._fpx / max(zg, 1e-6)) * (1.0 + 0.4 * tloc))
+            out.append((row, float(np.clip(col, 0, self._fw - 1)), r_px))
         return out
 
     def to_image(self, pts):
         """Inverse projection: BEV points [(z_bin, x_bin)] → retina [(row, col)] for the POV
-        overlay (the viewer draws ON what the eye sees; the substrate never sees the overlay)."""
-        if self._t_row is None:
+        overlay (the viewer draws ON what the eye sees; the substrate never sees the overlay).
+        ⊙ Замкнутая формула `_rowcol`. Прежде здесь стоял двоичный поиск по профилю близости плюс
+        отдельная линейка ширины — два перевода на одну точку, и оба могли разъехаться с прямой
+        проекцией. Теперь обратная есть буквально обратная к той же паре."""
+        if self._fw <= 0:
             return []
         out = []
-        fh = len(self._t_row)                                # t_row ASCENDS with the row (nearness
-        for (zb, xb) in pts:                                 # grows toward the bumper)
-            z = (zb + 0.5) * _CZ
-            t = float(np.clip(self._t_of(z, self._law), 1e-3, 1.0))
-            r = int(np.clip(np.searchsorted(self._t_row, t), 0, fh - 1))
-            hw = float(self._hw_px(t))
-            c = (self._fw - 1) / 2.0 + ((xb + 0.5) * _CX - X_MAX) * hw
-            out.append((r + self.y0, float(np.clip(c, 0, self._fw - 1))))
+        for (zb, xb) in pts:
+            row, col = self._rowcol((zb + 0.5) * _CZ, (xb + 0.5) * _CX - X_MAX)
+            out.append((row, float(np.clip(col, 0, self._fw - 1))))
         return out
 
     def phi_image(self):

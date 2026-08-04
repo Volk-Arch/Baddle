@@ -33,11 +33,11 @@ import numpy as np  # noqa: E402
 
 from process.affordance_field import AffordanceField, NX  # noqa: E402
 from process.video import _egomotion  # noqa: E402
-from process.carla_host import (V_DESIGN_U, _HW_PROFILE,  # noqa: E402
+from process.carla_host import (V_DESIGN_H,  # noqa: E402
                                 nearness)   # метры мира → канал субстрата, один закон
 
 DATA = os.path.join(_ROOT, "media", "carla_drive_route")
-LAW = ("linear", 8.0, V_DESIGN_U, _HW_PROFILE)
+LAW = {"fov_deg": 90.0, "v_design": V_DESIGN_H}
 DT = 0.2
 DESIGN_MS = 8.3
 AHEAD = 5                      # frames ≈ 1 s — «куда пускает» is about the next second, not the next metre

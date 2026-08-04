@@ -26,10 +26,13 @@ import time
 
 import numpy as np
 
-VIEW_M = 60.0                 # visible range in metres ↔ the field's Z_MAX span (1 u = 7.5 m)
-U_PER_M = 8.0 / VIEW_M
-V_DESIGN_U = 8.3 * U_PER_M    # design pace ≈ 30 km/h city cruise, in field units/s
-_HW_PROFILE = (0.012, 0.36)   # road half-width ruler vs nearness — city lane geometry, fov 90°
+VIEW_M = 60.0                 # visible range in metres ↔ the field's Z_MAX span
+# ⊙⊙ ЕДИНИЦА ПОЛЯ — ВЫСОТА ГЛАЗА (см. `affordance_field`), поэтому и объявленный темп в ней же.
+# Прежде здесь жила «единица поля» (1 u = 7.5 м) — третья шкала дальности на тракте, существовавшая
+# только затем, чтобы её переводили. Снята вместе с переводом.
+EYE_H_M = 1.5                 # высота глаза — та же, которой снята вся media (`phase_visual`)
+H_PER_M = 1.0 / EYE_H_M
+V_DESIGN_H = 8.3 * H_PER_M    # design pace ≈ 30 km/h city cruise, in EYE-HEIGHTS/s
 _DEPTH_SCALE = 16.0           # bumper-row nearness family (drive_world parity)
 
 
@@ -237,13 +240,8 @@ def host_main(shm_name: str, cfg: dict) -> None:
         jolt_hist: "deque" = deque(maxlen=200)   # ~10s of MOVING samples — the surface's own baseline
         last_jolt_t = -9.0
 
-        # AUTO lateral ruler: the world declares its own road half-width, measured, not assumed —
-        # stand for a beat, read the semantic road run around the centre on the bumper rows over
-        # ~45 frames, take the median. (The sandbox hands its ruler analytically; a real rig earns
-        # it from the learned road edge later — this adapter earns it from the teacher channel.)
-        hw_meas = []
-        hw_meas_m = []                            # the same half-width in METERS (via the row's own
-        #                                           depth) — the ruler that sizes the BODY fraction
+        # Прогрев на месте: ~45 кадров с зажатым тормозом. Раньше он служил ДВУМ хозяевам — маске
+        # своего кузова и калибровке линейки дороги; вторая снята (см. ниже), остался один.
         body_stack = []                           # standing-start depth frames → own-body mask
         for _ in range(45):
             ego.apply_control(carla.VehicleControl(brake=1.0))
@@ -259,41 +257,13 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 dm_r = (a_d[:, :, 2].astype(np.float64) + a_d[:, :, 1] * 256.0
                         + a_d[:, :, 0] * 65536.0) / (2 ** 24 - 1) * 1000.0
                 body_stack.append(dm_r)
-                roadm = (tg == 1) | (tg == 24)
-                cxm = cfg["w"] // 2
-                for r in range(cfg["h"] - 1, cfg["h"] - 25, -1):
-                    if not roadm[r, cxm]:
-                        continue
-                    lo = cxm
-                    while lo > 0 and roadm[r, lo - 1]:
-                        lo -= 1
-                    hi2 = cxm
-                    while hi2 < cfg["w"] - 1 and roadm[r, hi2 + 1]:
-                        hi2 += 1
-                    hw_meas.append(0.5 * (hi2 - lo))
-                    # px → meters at this row's own road depth. The frame spans 2·d·tan(FOV/2)
-                    # metres at depth d — the «2·d» that stood here was that formula with a silent
-                    # tan(45°)=1 baked in, and it would have lied by 73% the day the field widened
-                    # to 120°. The angle is now declared by whoever placed the camera.
-                    d_r = float(np.median(dm_r[r, lo:hi2 + 1]))
-                    hw_meas_m.append(0.5 * (hi2 - lo) * _m_per_px(d_r, cfg["w"], _CAM_FOV))
             except Exception:
                 pass
-        hw_profile = _HW_PROFILE
-        if len(hw_meas) > 30:
-            b_est = float(np.clip(float(np.median(hw_meas)) / cfg["w"] - 0.012, 0.15, 0.48))
-            # BODY contract: my half-width over the road's own — a real car on a wide city road
-            # is far slimmer than the sandbox's 0.35 lane-filler; the fixed constant fattened
-            # config space and the pass between the stop line and parked cars read impassable
-            body_frac = 0.35
-            try:
-                bb_y = float(ego.bounding_box.extent.y)
-                road_hw_m = float(np.median(hw_meas_m))
-                if road_hw_m > 0.5:
-                    body_frac = float(np.clip(bb_y / road_hw_m, 0.08, 0.45))
-            except Exception:
-                pass
-            hw_profile = (0.012, b_est, body_frac)
+        # ⊗ ЗДЕСЬ СТОЯЛА КАЛИБРОВКА ЛИНЕЙКИ ДОРОГИ — двадцать пять строк, меривших полуширину
+        # асфальта по строкам прогрева, чтобы подогнать профиль `(a, b)` и долю тела. Снята целиком
+        # (08-04): поле выводит поперечную линейку из ОБЪЯВЛЕННОГО УГЛА тем же знаменателем, что и
+        # дальность, — калибровать нечего. Мерено, почему подгонка была не просто лишней, а вредной:
+        # профиль линеен по близости, перспектива есть 1/Z, и на 30 м он давал 49 px против 7.5.
         # OWN BODY IN THE DEPTH EYE — measured, not thresholded. UE5 hides the owner mesh from
         # the primary render (the RGB never shows the hood) but NOT from the depth SceneCapture:
         # the body sits as a permanent near surface across the lower frame (probe 2026-07-10:
@@ -313,7 +283,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
             body_px[0] = False
             if body_px.any():
                 print(f"[carla_host] own-body depth mask: {int(body_px.sum())} px", flush=True)
-        ring.init_header(fps, 6, ("linear", 8.0, V_DESIGN_U, hw_profile))
+        ring.init_header(fps, 6, {"fov_deg": _CAM_FOV, "v_design": V_DESIGN_H})
         import threading
         shared: dict = {}
         stop_evt = threading.Event()
@@ -512,7 +482,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 fwd_r = ego.get_transform().get_forward_vector()
                 dxr, dyr = red_stop[0] - egol_r.x, red_stop[1] - egol_r.y
                 d_stop = math.hypot(dxr, dyr)
-                wt.light_dist = d_stop * U_PER_M
+                wt.light_dist = d_stop * H_PER_M
                 if (dxr * fwd_r.x + dyr * fwd_r.y) > 0.0:
                     # paint the stop line where the DEPTH says that distance lies on the road —
                     # the field turns semantic 2 into the full-width WAIT wall (sandbox parity)
@@ -556,12 +526,12 @@ def host_main(shm_name: str, cfg: dict) -> None:
                                     f"{imu_latest['ay']:.4f},{imu_latest['gz']:.4f}\n")
                 except Exception:
                     pass
-            speed_u = math.sqrt(v.x ** 2 + v.y ** 2) * U_PER_M
+            speed_u = math.sqrt(v.x ** 2 + v.y ** 2) * H_PER_M
             wt.speed = speed_u / 2.6                         # telemetry family: world speed = u/s / s-gain
             wt.wheel = float(steer); wt.s += speed_u / 2.6 * (1.0 / fps)
             if kinds:
                 wt.lap_crashes += 1
-                ring.push_hit(kinds, min(1.5, speed_u / max(V_DESIGN_U, 1e-6)))
+                ring.push_hit(kinds, min(1.5, speed_u / max(V_DESIGN_H, 1e-6)))
             retina = _to_retina(hi, S)
             ring.publish(ctr, _meta_from(wt, sim_time, 0.0, 52.0),
                          retina, near, sem_out, hi)
