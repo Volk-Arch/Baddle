@@ -92,18 +92,12 @@ R_MIN = 6.0            # the body's minimum turning radius in EYE-HEIGHTS (≈9 
 #                        можно сразу») — exactly how the CARLA ego walked itself into arcades. A
 #                        linear wedge was probed and rejected on paper: it walls the honest 90°
 #                        arc (x=z=R) and the city gate would collapse again.
-_LINE_COST = 6.0       # the CENTRE double-solid as a VISCOUS ridge (Igor: «двойная сплошная = вязкий
-#                        объект»): ~5× the verge's price, far below the wall's 300 — crossing into the
-#                        oncoming lane COSTS, so the wave holds its lane, yet in extremis (a wall on my
-#                        own side) it still yields. Geometric: the midline of the road's own asphalt span.
-_RELIEF_GAIN = 4.0     # GROUND RELIEF as viscosity (Igor: «бордюр ВЫСТУПАЕТ от дороги — он должен быть
-#                        возмущением в поле; машина чувствительна к любому изменению поверхности»): the
-#                        sub-mass residual of the excess gate (a kerb ≈ 7% local nearness at 1.6m camera,
-#                        far below the standing-mass bar) prices the cell ∝ excess/gate ∈ (0..1]. A kerb
-#                        line = a soft ridge along the carriageway, a raised plaza = a viscous plateau, a
-#                        speed bump prices ITSELF on the road. Substrate-relative by construction: a noisy
-#                        stereo source has a bigger own gate → weaker relief; the sandbox's flat world
-#                        carries none (parity).
+G_CLIMB = 6.0          # цена ПОДЪЁМА на единицу высоты — одна на все три высоты карты (плато
+#                        обочины · гребень разметки · рельеф). ⊙ Якорь выведен: съезд с проезжей
+#                        части обязан стоить столько же, сколько выезд на встречную; прежде это были
+#                        три независимых усиления (обочина 1.2 · разметка 6.0 · рельеф 4.0), и трава
+#                        выходила ВПЯТЕРО дешевле двойной сплошной. Число — бывший `_LINE_COST`,
+#                        ставший общим, потому что он единственный из трёх был назван из физики.
 
 
 def ground_domain(depth):
@@ -564,8 +558,18 @@ class AffordanceField:
         # ⇒ Правка не в шкале, а в ТОМ, КУДА член входит: либо `tau_ref` обязан нести ту же
         # поверхностную цену (тогда течение мерит только перегороженное), либо поверхность правит
         # ЦЕЛЬЮ, а не средой. Мерено: v_open 0.223…0.234 и скорость 0.08…0.24 против 3.44.
-        imp0 = np.where(state == 1, np.where(road, 0.0, 1.2),
-                        np.where(state == 2, 300.0, 0.0))
+        # ⊙⊙⊙⊙ СРЕДА РАСПАЛАСЬ НА ВЫСОТУ И ВЯЗКОСТЬ (рамка Игоря 08-04: «есть области, которые
+        # ПРИПОДНИМАЮТ поле; приподнятость требует ЭНЕРГИИ, чтобы её преодолеть»). Прежде всё было
+        # одним скаляром медленности, и это была не мелочь имени: **у медленности нет градиента в
+        # покое**. Стоять на траве бесплатно, поэтому машину с неё ничто не тянуло — мерено, уход
+        # монотонный, 0.06 полуширины за кадр, при том что дорога есть целью в 79% таких кадров.
+        # Высота градиент в покое имеет; ею и должно держаться «дорога — моя среда».
+        # ⊗ Здесь стояло `np.where(road, 0.0, 1.2)` — обочина как ПЛОСКАЯ надбавка, и собственный
+        # комментарий звал 1.2 «рычагом ТЕМПА». Трава выходила ВПЯТЕРО дешевле пересечения двойной
+        # сплошной (6.0) и в 250 раз дешевле стены: границы проезжей части в поле не было вовсе.
+        # ⚠ Уровнем остаётся только НЕПРЕОДОЛИМОЕ (масса): стену нельзя перелезть, и её цена не
+        # может жить на кромке — иначе волна прошла бы сквозь толстую стену по бесплатной середине.
+        imp0 = np.where(state == 2, 300.0, 0.0)
         unk = (state == 0)
         fog_mem = float(np.clip(fog_prior, 0.0, 1.0))         # memory's word on the unseen (see medium)
         # I HAVE A BODY (Igor: «у самого здания сильнее, чем дальше — тем меньше»): the grid held
@@ -593,7 +597,6 @@ class AffordanceField:
         rel_eff = relief * (state == 1)
         if self._halo is not None:
             rel_eff = rel_eff * (self._halo < 0.05)
-        imp0 = imp0 + _RELIEF_GAIN * rel_eff
         # ⊘ A pedestrian's personal-space bubble lived here and went with the teacher channel: it was
         # keyed on `sm == 3`, so on a real camera it never existed at all. A person still enters the
         # field as MASS through depth — just without the extra room a person deserves. It comes back
@@ -604,15 +607,36 @@ class AffordanceField:
         # teacher channel: the divider IS the midpoint of each row's asphalt span (the car rides offset
         # in its lane, so the ridge sits to its side and pins the descent to the right of it).
         self._line_bev = None
+        ridge = np.zeros((NZ, NX), float)
         if road.any():
             _xs = np.arange(NX, dtype=float)
-            ridge = np.zeros((NZ, NX), float)
             for _z in range(NZ):
                 _cols = np.where(road[_z])[0]
                 if len(_cols) >= 6:                          # a genuine two-lane span, not a sliver
                     ridge[_z] = np.exp(-0.5 * ((_xs - float(_cols.mean())) / 1.6) ** 2)
-            imp0 = imp0 + _LINE_COST * ridge
             self._line_bev = ridge > 0.35                    # for the viewer to draw the divider
+        # ── КАРТА ВЫСОТ: одна величина там, где было три отдельных стоимости ──────────────────
+        # Обочина — ПЛАТО (единица высоты), разметка — ГРЕБЕНЬ, рельеф — буквально высота, он и
+        # назван так с самого начала («бордюр ВЫСТУПАЕТ от дороги»). Все трое теперь в одной шкале
+        # и сравнимы между собой, а не три независимых усиления (1.2 · 6.0 · 4.0), про которые
+        # нельзя было сказать, что из них выше.
+        height = (1.0 * ((state == 1) & ~road).astype(float) + rel_eff + ridge)
+        self._height = height
+        # ⊙⊙ ПЛАТИТ ПОДЪЁМ, А НЕ ПРЕБЫВАНИЕ. Ровно этим высота отличается от вязкости, и ровно это
+        # чинит два дефекта разом: (а) появляется барьер на кромке, которого не было; (б) `flow` не
+        # ломается — склон живёт на МЕНЬШИНСТВЕ клеток по построению, а равномерная цена, как
+        # мерено сегодня трижды, неотличима от перегороженного (течение есть отношение к СВОБОДНОЙ
+        # среде, и добавка на всех клетках роняет его, ничего не закрыв: v_open 0.22, скорость 0.08).
+        # ⚠ Склон СИММЕТРИЧЕН — решатель берёт цену на клетку, направления в нём нет. Значит это
+        # барьер, а не потенциал: он мешает УЙТИ, но не возвращает. Для нашей болезни этого хватает
+        # (уходов 1.3 за прогон — предотвращать, а не спасать); полный потенциал требует
+        # направленной цены в `_sweep` и стоит своей арки.
+        slope = np.maximum(np.abs(np.diff(height, axis=0, prepend=height[:1])),
+                           np.abs(np.diff(height, axis=1, prepend=height[:, :1])))
+        # ⊙ Якорь для G_CLIMB выведен, а не подобран: съезд с проезжей части должен стоить столько
+        # же, сколько выезд на встречную, — прежде он стоил ВПЯТЕРО меньше. Отсюда и число: это
+        # бывший `_LINE_COST`, ставший общей ценой подъёма для всех трёх высот.
+        imp0 = imp0 + G_CLIMB * slope
         # GOAL = the FRONTIER: where the ROAD leaves the observed grid — the far edge OR the sides
         # (at a 90° corner the road exits the cone SIDEWAYS; a far-z-only goal left the corner
         # roadless, every bend read as a clinch and the city gate collapsed to blocked=75%). The
