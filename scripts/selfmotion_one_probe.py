@@ -81,7 +81,10 @@ def main() -> int:
     import process.video as vid
 
     wrap(vid, "_egomotion", None, lambda o: _TICK.update(ego_dx=float(o[0]), ego_dy=float(o[1])))
-    wrap(vid, "_global_scale", None, lambda o: _TICK.update(zoom=float(o)))
+    # ⊗⊗ `_global_scale` СНЯТ 08-05 — зум больше не ищется перебором, а читается РАДИАЛЬНОЙ
+    # КОМПОНЕНТОЙ локального поля движения (`process/motion_field`). Обёртка по ИМЕНИ на исчезнувшую
+    # функцию не упала бы, а тихо ничего не делала — то есть проба питалась бы нулём и молчала.
+    # ⇒ зум берётся у самого потока: `_video_stream._last_scale`, куда его кладёт толстый тик.
     wrap(vid, "_looming", None, lambda o: _TICK.update(loom=float(o)))
     wrap(vid, "_ground_flow", None, lambda o: _TICK.update(gflow=float(o)))
 
@@ -95,6 +98,9 @@ def main() -> int:
         tr = rt.feed_video_frame(world.render(), depth=world.depth, semantic=world.semantic,
                                  nav=float(world.nav_hint()), depth_law=world.depth_law(),
                                  skip_recall=True, dt=0.06, thin=False)
+        _zs = getattr(getattr(rt, "_video_stream", None), "_last_scale", None)
+        if _zs is not None:                       # зум — у потока, а не у снятой функции
+            _TICK.update(zoom=float(_zs))
         m = tr.get("motor") or {}
         steer = float(m.get("steer", 0.0)); throttle = float(m.get("throttle", 0.0))
         if len(_TICK) >= 5:                      # тик, где посчитались ВСЕ четыре — только такие
