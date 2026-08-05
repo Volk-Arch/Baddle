@@ -57,6 +57,23 @@ def shift_xy(ref, p):
     return np.roll(np.roll(ref, int(dy), axis=0), int(dx), axis=1)
 
 
+def window(shape):
+    """Семейство «ОКНО задержанной копии» — трансляция БЕЗ ЗАВОРАЧИВАНИЯ.
+
+    ⊗⊗ `np.roll` заворачивает край на край, и на синтетике это незаметно: там за краем пусто. На
+    реальном кадре в сравнение подмешивается противоположная кромка — у полосы земли нижние строки
+    (близкие, быстрые) наезжают на верхние (дальние, медленные), то есть согласие считается по
+    данным, которых в этом месте нет. Здесь `ref` подаётся ЗАВЕДОМО БОЛЬШЕ, чем `cur`, ровно на
+    глубину поиска, и каждый параметр берёт НАСТОЯЩИЕ строки.
+    ⊙ Это не другое семейство, а честная трансляция: сдвиг и есть выбор окна."""
+    h, w = shape[0], shape[1]
+
+    def _t(ref, p):
+        i, j = (int(p), 0) if np.isscalar(p) else (int(p[0]), int(p[1]))
+        return ref[i:i + h, j:j + w]
+    return _t
+
+
 def scale_about_centre(ref, s):
     """Зум вокруг центра — то, чем растёт мир при движении вперёд."""
     from scipy.ndimage import affine_transform
@@ -70,34 +87,66 @@ def scale_about_centre(ref, s):
 IDENTITY = (lambda ref, p: ref, [None])
 
 
-def best_fit(cur, ref, transform, params, mask=None):
-    """ЯДРО. Перебрать семейство, вернуть параметр наилучшего совпадения и само согласие.
+def best_fit(cur, ref, transform, params, mask=None, identity=None, refine=True):
+    """ЯДРО. Перебрать семейство, вернуть параметр наилучшего совпадения, согласие и ЗАПАС.
 
     ⊙ Это и есть «задержать и сравнить»: `ref` — задержанная копия входа, `transform` — чем ей
-    позволено отличаться, `params` — насколько. Всё остальное в этом файле — тонкие обёртки."""
-    best_p, best_a = None, -2.0
-    for p in params:
+    позволено отличаться, `params` — насколько. Всё остальное в этом файле — тонкие обёртки.
+
+    Возвращает **(параметр, согласие, запас над тождеством)**.
+
+    ⊗⊗⊗⊗ ЗАПАС — НЕ УКРАШЕНИЕ, А ЕДИНСТВЕННАЯ ЗАЩИТА ОТ ТОГО, ЧТО СЕМЕЙСТВО СОДЕРЖИТ ТОЖДЕСТВО.
+    «Не преобразовывать» лежит внутри КАЖДОГО семейства — сдвиг 0, масштаб 1.0, диспаратность 0,
+    дальность Z → ∞ — и выигрывает всякий раз, когда сигнал слаб: два кадра похожи сами по себе.
+    Мерено дважды, в двух разных органах: у параллакса ошибка 620%, ОДИНАКОВАЯ в двух прогонах, с
+    посадкой на дальний край семейства (08-04); у потока земли — систематическое АНТИ-согласие темпа
+    с истинной скоростью (−0.15…−0.40) именно на быстром ходу, где кадры разошлись сильнее всего
+    (08-05). Один подвох, два органа, и оба раза он выглядел как дефект мира.
+    ⇒ Спрашивать надо не «какой параметр лучший», а **насколько лучший лучше ТОЖДЕСТВА**. `identity`
+    — то значение параметра, которое означает «ничего не делать»; при `None` запас не считается.
+
+    ⊙⊙ ПОДПИКСЕЛЬНО, и тоже здесь, а не у потребителей. Пик согласия лежит МЕЖДУ отсчётами, а целый
+    argmax его округляет: там, где весь сдвиг 2-4 отсчёта, это до 25% ошибки в величине. Ничего
+    нового не считается — парабола проводится по трём УЖЕ вычисленным согласиям вокруг лучшего.
+    ⚠ Только для числового параметра и только внутри диапазона; на плоской вершине уточнять нечем."""
+    ps = list(params)
+    best_p, best_a, best_i = None, -2.0, -1
+    accs = []
+    for i, p in enumerate(ps):
         a = agree(cur, transform(ref, p), mask)
+        accs.append(a)
         if a > best_a:
-            best_p, best_a = p, a
-    return best_p, float(best_a)
+            best_p, best_a, best_i = p, a, i
+    margin = float("nan")
+    if identity is not None:
+        for p, a in zip(ps, accs):
+            if p == identity or (np.isscalar(p) and np.isclose(p, identity)):
+                margin = float(best_a - a)
+                break
+    if refine and 0 < best_i < len(ps) - 1 and np.isscalar(best_p):
+        l, r = accs[best_i - 1], accs[best_i + 1]
+        den = l - 2.0 * best_a + r
+        if abs(den) > 1e-9:
+            step = float(ps[best_i + 1]) - float(ps[best_i - 1])
+            best_p = float(best_p) + 0.5 * step * float(np.clip(0.5 * (l - r) / den, -0.5, 0.5))
+    return best_p, float(best_a), margin
 
 
 # ── ЧЕТЫРЕ СЧИТЫВАНИЯ ────────────────────────────────────────────────────────
 def depth_disparity(left, right, max_px=24, patch=None):
     """① ДРУГОЙ ГЛАЗ, сдвиг вбок. Сдвиг наилучшего совпадения И ЕСТЬ диспаратность."""
-    return best_fit(left, right, shift_x, range(0, int(max_px) + 1), patch)
+    return best_fit(left, right, shift_x, range(0, int(max_px) + 1), patch, identity=0)
 
 
 def flow_ego(cur, prev, max_px=8):
     """② ПРОШЛЫЙ КАДР, сдвиг. Своё движение в пикселях."""
     ps = [(dx, dy) for dx in range(-max_px, max_px + 1) for dy in range(-max_px, max_px + 1)]
-    return best_fit(cur, prev, shift_xy, ps)
+    return best_fit(cur, prev, shift_xy, ps, identity=(0, 0))
 
 
 def looming_scale(cur, prev, lo=0.96, hi=1.08, n=13):
     """③ ПРОШЛЫЙ КАДР, масштаб. Во сколько мир вырос — надвигание."""
-    return best_fit(cur, prev, scale_about_centre, np.linspace(lo, hi, n))
+    return best_fit(cur, prev, scale_about_centre, np.linspace(lo, hi, n), identity=1.0)
 
 
 def foreign_motion(cur, held_warped, bar=0.6):
