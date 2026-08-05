@@ -649,7 +649,15 @@ def _warp_batch(imgs, s: float, cy: float, cx: float):
 
 
 def _global_scale(prev, cur, foe=None, lo: float = 0.96, hi: float = 1.04, steps: int = 17) -> float:
-    """Forward-motion egomotion — the global ZOOM between frames. Walking forward, the background
+    """Forward-motion egomotion — the global ZOOM between frames.
+
+    ⊗⊗⊗⊗ **В ПРОДАКШЕНЕ БОЛЬШЕ НЕ ВЫЗЫВАЕТСЯ (08-05).** Зум читается с локального поля движения как
+    РАДИАЛЬНАЯ КОМПОНЕНТА (`motion_field`) — линейное считывание вместо перебора 17 кандидатов.
+    Замена подтверждена на живых кадрах (согласие +0.607, наклон +1.077) и ездовым эталоном (вне
+    дороги 2.3% → 2.3%, |car_x| 0.473 → 0.468, сиды 1-2 бит в бит).
+    ⊙ Орган ОСТАВЛЕН НАМЕРЕННО и ровно в том же качестве, что `_disparity`: он единственная
+    НЕЗАВИСИМАЯ опора, против которой гейт (`motion_readout_gate`) судит поле. Инструмент, а не
+    рабочий путь; удалить его — значит остаться без того, чем проверяют замену. Walking forward, the background
     EXPANDS from a focus-of-expansion (FOE); `_egomotion`'s (dx,dy) phase-correlation can't see an
     expansion (it's not a shift). A centre-zoom search returns the scale that best aligns prev→cur.
     Shift ⊕ scale stabilise the background so `_temporal_activity` sees only the object's OWN motion.
@@ -2127,7 +2135,15 @@ class VideoStream:
         if self._frames and prev is not None and getattr(prev, "shape", None) == arr.shape:
             try:
                 if dx is None:
-                    dx, dy = _egomotion(prev, arr); s = _global_scale(prev, arr)
+                    # ⊗⊗⊗⊗ ЗДЕСЬ СТОЯЛ ВТОРОЙ ВЫЗОВ ПЕРЕБОРА МАСШТАБОВ — и это был ВТОРОЙ ИСТОЧНИК
+                    # одной величины: толстый тик уже посчитал зум, а окно активности считало его
+                    # заново, своим перебором, по той же паре кадров. У одной величины не может быть
+                    # двух источников, даже когда они «обычно согласны» — тем более что теперь один
+                    # из них читается с локального поля, а другой искал бы перебором.
+                    # ⇒ берётся ПОСЛЕДНЯЯ известная, а её отсутствие честно означает «своего
+                    # движения не сообщали» ⇒ варпить нечем и не надо.
+                    dx, dy = _egomotion(prev, arr)
+                    s = float(getattr(self, "_last_scale", 1.0) or 1.0)
                 dx, dy = float(dx) * _kw, float(dy) * _kw
                 h, w = g.shape
                 # ⊙ ОДНОЙ СТОПКОЙ, а не покадрово: параметры эгодвижения у всех кадров окна ОДНИ.
@@ -2781,10 +2797,32 @@ class VideoStream:
         dx = dy = 0; scale = 1.0
         if prev is not None and prev.shape == lk.shape:
             try:
-                # search window widened by rel_thick — over a longer interval the true zoom accrues as a
-                # POWER of the per-tick rate, so the fixed ±4% grid would saturate and under-read speed.
                 dx, dy = _egomotion(prev, lk)
-                scale = _global_scale(prev, lk, lo=0.96 ** rel_thick, hi=1.04 ** rel_thick)
+                # ⊙⊙⊙⊙ ЗУМ БОЛЬШЕ НЕ ИЩЕТСЯ ПЕРЕБОРОМ — он ЧИТАЕТСЯ С ЛОКАЛЬНОГО ПОЛЯ ДВИЖЕНИЯ
+                # (08-05, рамка Игоря: «организм умеет наверно только свёртку делать»). Расширение
+                # есть РАДИАЛЬНАЯ КОМПОНЕНТА поля вокруг фокуса — линейное считывание, а не поиск по
+                # 17 кандидатам. ⊗ Снят `_global_scale`: перебор масштабов, мера MSE, батч
+                # `grid_sample` — весь орган целиком.
+                # ⚠ Право на замену дано ЗАМЕРОМ на живых кадрах (`motion_readout_gate`): согласие с
+                # прежним органом **+0.607**, наклон **+1.077**, размахи совпали. Это перевод, а не
+                # новая величина. ⊙ Ступенька канала (÷4) выведена из ±43 px источника за толстый
+                # тик; предел заворачивания `1/(2f)·scale` обязан их накрывать, иначе поле мерит за
+                # своим пределом — так первый прогон гейта и провалился (corr +0.18).
+                mfd = getattr(self, "_motion_field", None)
+                if mfd is None:
+                    from process.motion_field import MotionField
+                    mfd = self._motion_field = MotionField(scale=4)
+                    mfd.feed(np.asarray(prev.grey, dtype=np.float32))
+                _mo = mfd.feed(np.asarray(lk.grey, dtype=np.float32))
+                if _mo is not None:
+                    _vx, _vy, _cf = _mo
+                    self._motion_vxy = _mo            # поле публикуется: с него же пойдут остальные
+                    _b = max(4, min(_vx.shape) // 8)  # без краёв: свёртка там врёт по построению
+                    from process.motion_field import MotionField as _MF
+                    scale = 1.0 + _MF.expansion(_vx[_b:-_b, _b:-_b], _vy[_b:-_b, _b:-_b],
+                                                _cf[_b:-_b, _b:-_b])
+                    scale = float(np.clip(scale, 0.96 ** rel_thick, 1.04 ** rel_thick))
+                    self._last_scale = scale          # ⊙ окну активности — та же величина, не своя
             except Exception:
                 pass
         # forward SPEED = own pace, for the motor forward model. The zoom (scale, kept above for the
