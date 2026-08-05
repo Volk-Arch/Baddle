@@ -252,6 +252,7 @@ def drive_phase(frames=240, seed=0):
         _dc = ((np.arange(_vy.shape[0]) + 0.5) * bk * SCALE - _yh)[:, None]
         _m = (_dc > 8.0) & np.ones_like(_vy, dtype=bool)      # ниже горизонта — там земля возможна
         _w, _v, _d2 = _cf * _m, _vy, _dc ** 2
+        _v = _v * bk                                   # опорные px → исходные, как и всюду выше
         _q = float((_w * _v * _d2).sum() / ((_w * _d2 * _d2).sum() + 1e-12))
         _r = np.abs(_v - _q * _d2)
         _sc = float((_w * _r).sum() / (_w.sum() + 1e-12))
@@ -266,10 +267,38 @@ def drive_phase(frames=240, seed=0):
         # десяток честных при любом весе. Ровно это и мерено: ближняя строка занижает в 15 раз.
         # ⇒ Не взвешивать, а ВЫБИРАТЬ, где полю есть что сказать. Порог субстрат-относительный —
         # «торчит над собственным фоном», та же идиома, что режет фигуру от фона в `_mask_components`.
+        # ⭐⭐⭐⭐ ПЕРЕСЕЧЕНИЕ С ЗЕМЛЁЙ — недостающая половина рамки. «Самое громкое» в кадре стоит на
+        # кромках зданий, машинах и столбах: это далёкие почти неподвижные вертикали, их `vy` мал, и
+        # модель земли к ним неприменима ⇒ шесть вариантов отбора по громкости дали уровень ×0.00.
+        # Человек хватает дефект ДОРОГИ не потому, что тот громче всех, а потому что СМОТРИТ НА
+        # ДОРОГУ. ⇒ отбор по ПОВЕРХНОСТИ, и она в субстрате уже есть: `EyeField.state` = 0 неизвестно
+        # · 1 земля · 2 вещь. Не новый орган, а стык двух стоящих.
+        _fld = getattr(vs, "_last_field", None)
+        _st, _y0 = getattr(_fld, "state", None), getattr(_fld, "y0", None)
+        if not rows:      # один раз: на какой сетке живёт слой земли — спрашиваем, а не полагаем
+            print(f"   ⊙ слой земли: {type(_fld).__name__} · state "
+                  f"{None if _st is None else np.shape(_st)} · y0 {_y0} · "
+                  f"поле {np.shape(_vy)} · bk {bk} · доли меток "
+                  f"{None if _st is None else np.bincount(np.asarray(_st).ravel(), minlength=3) / np.size(_st)}")
+        # ⚠ СЕТКА СЛОЯ ЗЕМЛИ — ОПОРНАЯ, А НЕ ИСХОДНАЯ (мерено: state 76×256, y0=68 при кадре 576×1024).
+        # Первый заход отображал в неё ИСХОДНЫЕ строки и промахивался вчетверо, отчего земля вышла
+        # пустой на 100%. Поле движения пулит ту же опорную сетку в `SCALE` раз ⇒ клетка поля `i`
+        # смотрит в опорную строку `(i+0.5)·SCALE`.
+        _gnd = None
+        if _st is not None and _y0 is not None and np.ndim(_st) == 2:
+            _ys = ((np.arange(_vy.shape[0]) + 0.5) * SCALE).astype(int) - int(_y0)
+            _xs = np.clip(((np.arange(_vy.shape[1]) + 0.5) * SCALE).astype(int),
+                          0, _st.shape[1] - 1)
+            _ok = (_ys >= 0) & (_ys < _st.shape[0])
+            _gnd = np.zeros(_vy.shape, dtype=bool)
+            if _ok.any():
+                _gnd[_ok] = (_st[np.clip(_ys[_ok], 0, _st.shape[0] - 1)][:, _xs] == 1)
         _cb = _cf[_m[:, 0], :] if _m.ndim > 1 else _cf
         _vb = _vy[_m[:, 0], :]
         _db = (_dc[_m[:, 0], :] if _dc.shape[1] > 1 else _dc[_m[:, 0]])
-        _qc = _vb / (_db ** 2 + 1e-12)
+        # ⚠ И ВЕЛИЧИНА: поле отдаёт `vy` в ОПОРНЫХ пикселях, а `d` считано в ИСХОДНЫХ ⇒ множитель
+        # `bk`, тот же, что уже стоит в `field_shift`. Без него `q` выходил вчетверо меньше.
+        _qc = _vb * bk / (_db ** 2 + 1e-12)
         _mu, _sd = float(_cb.mean()), float(_cb.std())
         _sp = []
         for _kk in (1.0, 2.0, 3.0):
@@ -282,6 +311,19 @@ def drive_phase(frames=240, seed=0):
                 _sp.append(max(0.0, float(np.median(_qc.ravel()[_idx])) * _k))
             else:
                 _sp.append(0.0)
+        # ── и то же самое, но ТОЛЬКО ПО ЗЕМЛЕ ────────────────────────────────
+        _qa = _vy * bk / (_dc ** 2 + 1e-12)
+        for _sel in ((_gnd if _gnd is not None else np.zeros_like(_m)),):
+            _g = _sel & _m
+            if _g.sum() >= 8:
+                _cg = _cf[_g]
+                _sp.append(max(0.0, float((_qa[_g] * _cg).sum() / (_cg.sum() + 1e-12)) * _k))
+                _sp.append(max(0.0, float(np.median(_qa[_g])) * _k))
+                _hi = _cg > _cg.mean() + _cg.std()          # громкое ВНУТРИ земли — «за что зацепился»
+                _sp.append(max(0.0, float(np.median(_qa[_g][_hi])) * _k) if _hi.sum() >= 4 else 0.0)
+                _sp.append(float(_g.mean()))                # какую долю кадра земля вообще заняла
+            else:
+                _sp += [0.0, 0.0, 0.0, 0.0]
         rec = [float(getattr(vs, "_pace_raw", 0.0)),
                float(world.speed) / max(world.v_design_ms, 1e-9),
                float(getattr(world, "offroad", False)),
@@ -438,10 +480,12 @@ def main():
         po, pt, off = da[:, 0], da[:, 1], da[:, 2]
         p_cell, p_cell2 = da[:, 3], da[:, 4]
         sparse = {nm: da[:, 5 + i] for i, nm in enumerate(
-            ("σ>1", "σ>2", "σ>3", "top-16", "top-64", "top-256"))}
-        pf_r = np.stack([da[:, 11 + 3 * j] for j in range(len(dgeo))], 1)
-        wf_r = np.stack([da[:, 12 + 3 * j] for j in range(len(dgeo))], 1)
-        st_r = np.stack([da[:, 13 + 3 * j] for j in range(len(dgeo))], 1)
+            ("σ>1", "σ>2", "σ>3", "top-16", "top-64", "top-256",
+             "ЗЕМЛЯ вся, вес conf", "ЗЕМЛЯ вся, медиана", "ЗЕМЛЯ ∩ громкое"))}
+        gshare = da[:, 14]
+        pf_r = np.stack([da[:, 15 + 3 * j] for j in range(len(dgeo))], 1)
+        wf_r = np.stack([da[:, 16 + 3 * j] for j in range(len(dgeo))], 1)
+        st_r = np.stack([da[:, 17 + 3 * j] for j in range(len(dgeo))], 1)
         # ⊗⊗⊗⊗ ВЕС ОБЯЗАН ЖИТЬ В ЕДИНИЦЕ ПОТРЕБИТЕЛЯ. `conf` есть уверенность в ПИКСЕЛЯХ, а
         # складываем мы СКОРОСТИ — и множитель между ними у каждой строки свой:
         # `dV/ds = f/(d−s)²/dt`. У дальней строки он в 16 раз больше, то есть та же ошибка сдвига
@@ -485,7 +529,8 @@ def main():
                           * fpx0 / 0.06 / vd0)
         print("   ⭐⭐ ЗА ЧТО ГЛАЗ ЗАЦЕПИЛСЯ — читать ТАМ, ГДЕ ЕСТЬ СИГНАЛ, а не усреднять полосу:")
         for nm, val in sparse.items():
-            print(f"     {nm:>7}: {corr(val, pt):+.3f}   уровень ×{val.mean() / max(pt.mean(), 1e-9):.2f}")
+            print(f"     {nm:>20}: {corr(val, pt):+.3f}   уровень ×{val.mean() / max(pt.mean(), 1e-9):.2f}")
+        print(f"     (земля заняла {gshare.mean():.1%} клеток поля ниже горизонта)")
         print(f"   ⊗ ПОКЛЕТОЧНАЯ ПОДГОНКА (усреднение всего): {corr(p_cell, pt):+.3f} · "
               f"после снятия невязки {corr(p_cell2, pt):+.3f}")
         print(f"   СМЕСЬ ЧЕРЕЗ СОГЛАСИЕ: медиана `s/d²` = {corr(p_med, pt):+.3f} · "
