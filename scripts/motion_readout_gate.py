@@ -213,13 +213,10 @@ def drive_phase(frames=240, seed=0):
     world = MetaDriveWorld(lights=[], city=True, seed=seed)
     steer = throttle = 0.0
     rows, geo, law, bk = [], None, None, None
-    # ⊙⊙⊙⊙ ВТОРОЕ ПОЛЕ НА ТОНКОЙ ЗАДЕРЖКЕ — прямая проверка рамки Игоря («быстрые обсчёты считать в
-    # тонком»), и она стоит ДЕСЯТИ строк вместо перестройки тика. Оба поля видят ОДИН прогон и одну
-    # дорогу; различие ровно одно — задержка 0.06 с против 0.18 с. Физика говорит, что измеримая
-    # скорость ∝ 1/Δt (фаза заворачивается за ±π), значит короткая задержка обязана взять то, на чём
-    # длинная заворачивается. Если не возьмёт — гипотеза неверна, и это тоже ответ.
-    mf_thin = MotionField(scale=SCALE)
-    thin_out = None
+    # ⊗ ВТОРОЕ ПОЛЕ ОТСЮДА СНЕСЕНО. Оно стояло здесь один прогон и сделало свою работу: показало на
+    # одной дороге, что короткая задержка бьёт длинную на КАЖДОЙ строке (d=227 +0.232 → +0.417,
+    # d=113 +0.399 → +0.592). После этого поле переехало в тонкий тик, и держать второе значило бы
+    # держать двойника продакшена — ровно то, чего проект не держит.
     for i in range(frames):
         world.step(0.06, steer=steer, throttle=throttle, driven=True)
         frame = world.render()
@@ -232,9 +229,6 @@ def drive_phase(frames=240, seed=0):
             thin=(i % 3 != 0))
         m = tr.get("motor") or {}
         steer = float(m.get("steer", 0.0)); throttle = float(m.get("throttle", 0.0))
-        _o = mf_thin.feed(np.asarray(_lk(frame).grey, dtype=np.float32))   # КАЖДЫЙ тик
-        if _o is not None:
-            thin_out = _o
         if i % 3 != 0:
             continue
         vs = getattr(rt, "_video_stream", None)
@@ -249,15 +243,12 @@ def drive_phase(frames=240, seed=0):
         rec = [float(getattr(vs, "_pace_raw", 0.0)),
                float(world.speed) / max(world.v_design_ms, 1e-9),
                float(getattr(world, "offroad", False))]
+        # ⚠ ЗАДЕРЖКА ТЕПЕРЬ ТОНКАЯ (0.06 с): поле кормится КАЖДЫЙ тик, а не толстой парой. Взять
+        # здесь 0.18 значило бы поделить сдвиг на втрое больший интервал и получить втрое меньший
+        # темп — величина, снятая на одном интервале, в другом не цитируется.
         for gg in geo:
             s_f, w_f = field_shift(mo[1], mo[2], gg["yb"], gg["bd"], bk, SCALE)
-            rec += [pace_of(s_f, gg["d"], gg["fpx"], 0.18, float(law["v_design"])), w_f]
-        for gg in geo:                       # то же считывание, но с ТОНКОЙ задержки (0.06 с)
-            if thin_out is None:
-                rec += [0.0, 0.0, 0.0]
-                continue
-            s_t, w_t = field_shift(thin_out[1], thin_out[2], gg["yb"], gg["bd"], bk, SCALE)
-            rec += [pace_of(s_t, gg["d"], gg["fpx"], 0.06, float(law["v_design"])), w_t, s_t]
+            rec += [pace_of(s_f, gg["d"], gg["fpx"], 0.06, float(law["v_design"])), w_f, s_f]
         rows.append(rec)
     return np.array(rows, dtype=float), geo
 
@@ -402,8 +393,9 @@ def main():
         d_org = d_fld = float("nan")
     else:
         po, pt, off = da[:, 0], da[:, 1], da[:, 2]
-        pf_r = np.stack([da[:, 3 + 2 * j] for j in range(len(dgeo))], 1)
-        wf_r = np.stack([da[:, 4 + 2 * j] for j in range(len(dgeo))], 1)
+        pf_r = np.stack([da[:, 3 + 3 * j] for j in range(len(dgeo))], 1)
+        wf_r = np.stack([da[:, 4 + 3 * j] for j in range(len(dgeo))], 1)
+        st_r = np.stack([da[:, 5 + 3 * j] for j in range(len(dgeo))], 1)
         # ⊗⊗⊗⊗ ВЕС ОБЯЗАН ЖИТЬ В ЕДИНИЦЕ ПОТРЕБИТЕЛЯ. `conf` есть уверенность в ПИКСЕЛЯХ, а
         # складываем мы СКОРОСТИ — и множитель между ними у каждой строки свой:
         # `dV/ds = f/(d−s)²/dt`. У дальней строки он в 16 раз больше, то есть та же ошибка сдвига
@@ -421,28 +413,17 @@ def main():
         print(f"   corr(темп ОРГАНА `_pace_raw`, истина) = {d_org:+.3f}   ← что стоит сейчас")
         print(f"   corr(темп ПОЛЯ, вес в ПИКСЕЛЯХ)       = {corr(pf, pt):+.3f}")
         print(f"   corr(темп ПОЛЯ, вес в СКОРОСТИ)       = {corr(pv, pt):+.3f}   ← перевод Якобианом")
-        ng = len(dgeo)
-        pt_r = np.stack([da[:, 3 + 2 * ng + 3 * j] for j in range(ng)], 1)
-        wt_r = np.stack([da[:, 4 + 2 * ng + 3 * j] for j in range(ng)], 1)
-        st_r = np.stack([da[:, 5 + 2 * ng + 3 * j] for j in range(ng)], 1)
-        print(f"   {'строка':>12} {'ТОЛСТАЯ 0.18с':>14} {'ТОНКАЯ 0.06с':>14} {'доля веса':>11}")
+        print(f"   {'строка':>12} {'поле ↔ истина':>14} {'доля веса':>11} {'s/d² ×1e6':>12}")
         for j, g in enumerate(dgeo):
             print(f"   {'d=' + format(g['d'], '.1f'):>12} {corr(pf_r[:, j], pt):+14.3f} "
-                  f"{corr(pt_r[:, j], pt):+14.3f} "
-                  f"{wf_r[:, j].mean() / wf_r.mean(0).sum():>10.0%}")
-        p_thin = (pt_r * wt_r).sum(1) / (wt_r.sum(1) + 1e-9)
-        print(f"   смесь на ТОНКОЙ задержке = {corr(p_thin, pt):+.3f}   "
-              f"(на толстой {corr(pf, pt):+.3f})")
-        # ⊙⊙⊙⊙ ЧЕМ ВЗВЕШИВАТЬ СТРОКИ — ВЫВОДИТСЯ, А НЕ ПОДБИРАЕТСЯ. Все строки меряют ОДНУ скорость,
-        # и относительная точность скорости равна относительной точности сдвига: `σ_V/V = σ_s/s`.
-        # Значит вклад строки растёт с САМИМ СДВИГОМ (сигнал против того же шумового пола) — пока он
-        # не завернулся. Обратная дисперсия даёт `w ∝ conf·s²`. ⚠ Три варианта печатаются ВМЕСТЕ, и
-        # выбирает замер, а не вкус; если победит не выведенный — значит вывод неверен.
-        for nm, ww in (("conf (как есть)", wt_r),
-                       ("conf · s", wt_r * np.abs(st_r)),
-                       ("conf · s²  ← обратная дисперсия", wt_r * st_r ** 2)):
-            pm = (pt_r * ww).sum(1) / (ww.sum(1) + 1e-9)
-            print(f"     вес {nm:32s} → {corr(pm, pt):+.3f}")
+                  f"{wf_r[:, j].mean() / wf_r.mean(0).sum():>10.0%} "
+                  f"{1e6 * np.abs(st_r[:, j]).mean() / g['d'] ** 2:>12.1f}")
+        # ⊙⊙⊙⊙ `s/d²` ПЕЧАТАЕТСЯ РЯДОМ, ПОТОМУ ЧТО ОНО ОБЯЗАНО БЫТЬ ОДНИМ ЧИСЛОМ НА ВСЕХ СТРОКАХ.
+        # Из перспективы `d = f·h/Z` следует `s ≈ d²·ΔS/(f·h)`, значит `s/d² = (v/h)/f` — величина
+        # тела, а не строки. ⇒ смесь есть задача СОГЛАСИЯ, а не взвешивания: строка, которая
+        # завернулась или ушла под шумовой пол, выдаёт себя РАСХОЖДЕНИЕМ с остальными, и никакой вес
+        # этого не заменяет. ⊗ Три веса пробованы и проиграли (conf · Якобиан `dV/ds` · обратная
+        # дисперсия `conf·s²`, выведенная и проигравшая сильнее всех) — см. roadmap ④.
         print(f"   слепота органа (`_pace_raw` = 0): {float((po == 0).mean()):.1%}")
 
     print("\n" + "=" * 84)
