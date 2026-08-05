@@ -108,6 +108,18 @@ class EyeField:
     def build(self, depth, image=None, movers=(), speed_frac=1.0, semantic=None, nav=0.0,
               law=None, ego_dx_px=0.0, dt_s=0.18, voxel=None, fog_prior=0.0):
         h, w = np.shape(depth)[:2]
+        # ⊙⊙⊙⊙ ПРОТИВ КАКОГО ТЕМПА посчитана лицензия — публикуется ПЕРВЫМ делом, до всякого раннего
+        # выхода. Величина не поля, а потребителя: `v_open` есть доля ПРОЕКТНОЙ скорости, и одна она
+        # не говорит, разгоняться или тормозить, — это говорит РАЗНОСТЬ с тем, чем я иду сейчас.
+        # ⚠⚠ Здесь стоял МОЛЧАЛИВЫЙ СТЫК, и он держал машину: `_sf` ставило только старое поле
+        # (`affordance_field:293`), новое — нет, а потребитель читает `getattr(fld, "_sf", 1.0) or 1.0`
+        # ⇒ получал 1.0 ВСЕГДА, гейт «поле разрешает больше, чем я иду» становился тождественно
+        # истинным, и кап `2·v_open − 1` накладывался безусловно. При v_open ≈ 0.49 это ≈ −0.02:
+        # педаль зажата в ноль, акт не совершается, вигору не на чем подняться. Мерено 08-05:
+        # два сида из трёх стояли (скорость 0.030 и 0.004), и решала одна величина — v_open ≷ 0.5.
+        # ⊙ `getattr` с правдоподобным умолчанием есть проглоченный `except`: он не молчит, он
+        # ВОЗВРАЩАЕТ ЧИСЛО, и потому неотличим от исправной работы ни по одному счётчику.
+        self._sf = max(1e-2, float(speed_frac))
         r0, nr = self._grid(h, w, float(law["fov_deg"]))
         v_design = float(law["v_design"])
         if nr < 8:
@@ -273,7 +285,7 @@ class EyeField:
                     if dz > 1e-3 and dx > 1e-3:
                         v_plan = min(v_plan, float(np.sqrt(mu_here * A_BRAKE * dz * dz / (2.0 * dx))))
         self.v_open = float(np.clip(v_plan / max(v_design, 1e-9), 0.0, 1.3)) if reachable else 0.0
-        sf = max(1e-2, float(speed_frac))
+        sf = self._sf                                # ⊙ одна величина, объявленная в начале сборки
         self.shed = float(np.clip(1.0 - self.v_open / sf, 0.0, 1.0)) if reachable else 1.0
         self.tau_free = float(z_row[0]) / max(v_now, 1e-2)
         self.flow = float(np.clip(self.tau_free / max(tau, 1e-9), 0.0, 1.0)) if reachable else 0.0
