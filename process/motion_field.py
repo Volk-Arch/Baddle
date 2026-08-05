@@ -96,30 +96,51 @@ class MotionField:
         ОБЪЯВЛЕНА, потому что потребитель обязан знать, где орган перестаёт видеть."""
         return 1.0 / (2.0 * self.freq) * max(self.scales)
 
+    def _dev(self):
+        """Устройство ⊕ ядра ⊕ синусы ориентаций — ОДИН раз, а не на каждый кадр.
+
+        ⊗ Прежде `torch.as_tensor(self._kr, device=dev)` стояло внутри `_respond`, то есть ядра
+        ехали на устройство при каждом вызове и на каждой октаве. Мелочь на фоне арифметики, но
+        теперь арифметики нет, и мелочи стало видно."""
+        t = self.__dict__.get("_dev_cache")
+        if t is None:
+            import torch
+            from adapters.phase_visual import _resolve_device
+            dev = _resolve_device()
+            th = torch.as_tensor(self._th, dtype=torch.float32, device=dev)[:, None, None]
+            t = self._dev_cache = (
+                dev,
+                torch.as_tensor(self._kr, device=dev)[:, None],
+                torch.as_tensor(self._ki, device=dev)[:, None],
+                torch.cos(th), torch.sin(th))
+        return t
+
     def _respond(self, g, sc: int):
-        """Комплексный отклик банка на кадр при огрублении входа ×`sc` — один батчевый conv2d."""
-        import torch
+        """Комплексный отклик банка на кадр при огрублении входа ×`sc` — один батчевый conv2d.
+
+        ⊗⊗⊗⊗ ОТКЛИК ОСТАЁТСЯ НА УСТРОЙСТВЕ. Прежде здесь стояло `.cpu().numpy()`, и вся фазовая
+        арифметика считалась в numpy — **30.3 мс из 34.5** (88% цены органа), при том что сами
+        свёртки стоят 4.2. Величина уже лежала посчитанной там, где её дёшево обработать, и мы
+        снимали её оттуда ради `arctan2`."""
         import torch.nn.functional as F
-        from adapters.phase_visual import _resolve_device
-        dev = _resolve_device()
+        import torch
+        dev, kr, ki, _, _ = self._dev()
         t = torch.as_tensor(np.asarray(g, dtype=np.float32), device=dev)[None, None]
         if sc > 1:                                       # ступенька вниз = «канал ниже», см. __init__
             t = F.avg_pool2d(t, sc)
-        kr = torch.as_tensor(self._kr, device=dev)[:, None]
-        ki = torch.as_tensor(self._ki, device=dev)[:, None]
         pad = self._kr.shape[-1] // 2
-        re = F.conv2d(t, kr, padding=pad)[0]
-        im = F.conv2d(t, ki, padding=pad)[0]
-        return re.cpu().numpy(), im.cpu().numpy()
+        return F.conv2d(t, kr, padding=pad)[0], F.conv2d(t, ki, padding=pad)[0]
 
     @staticmethod
     def _up(a, shape):
         """Скорость с грубой сетки на вдвое более тонкую — повтором. Прикидке этого довольно: она
         должна лишь указать, ВОКРУГ КАКОГО периода разворачивать, а не уточнить величину."""
-        b = np.repeat(np.repeat(a, 2, axis=0), 2, axis=1)
+        import torch.nn.functional as F
+        b = a.repeat_interleave(2, dim=0).repeat_interleave(2, dim=1)
         h, w = shape
         if b.shape[0] < h or b.shape[1] < w:
-            b = np.pad(b, ((0, max(0, h - b.shape[0])), (0, max(0, w - b.shape[1]))), mode="edge")
+            b = F.pad(b[None, None], (0, max(0, w - b.shape[1]), 0, max(0, h - b.shape[0])),
+                      mode="replicate")[0, 0]
         return b[:h, :w]
 
     def feed(self, grey, dt_frames: float = 1.0):
@@ -153,19 +174,30 @@ class MotionField:
                 # ПОЛПЕРИОДА этой октавы: ровно за ним разворачивание выбрало бы другую кратность,
                 # то есть это граница, за которой две октавы указывают на разные ответы. Ни порога,
                 # ни константы: и период, и расхождение — величины самого органа.
+                import torch
                 per = 1.0 / (self.freq * max(dt_frames, 1e-6))
-                dv = np.hypot(vx - prior[0], vy - prior[1])
-                conf = conf * np.clip(1.0 - dv / (0.5 * per), 0.0, 1.0)
+                dv = torch.hypot(vx - prior[0], vy - prior[1])
+                conf = conf * torch.clamp(1.0 - dv / (0.5 * per), 0.0, 1.0)
             out = (vx * sc, vy * sc, conf)
-        return out
+        # ⊙ НАРУЖУ — numpy, и это ДВЕРЬ, а не забывчивость: считывания (`translation`, `expansion`,
+        # `row_flow`) и все их потребители живут в numpy, и переводить их вслед за ядром значило бы
+        # тащить torch в тик ради трёх взвешенных сумм. Снимается ОДИН раз, в конце, тремя массивами.
+        return tuple(t.detach().cpu().numpy() for t in out)
 
     def _solve(self, re, im, pr, pi, dt_frames, prior):
-        """Одна октава: фазовое приращение → скорость на ЕЁ сетке (px за кадр)."""
+        """Одна октава: фазовое приращение → скорость на ЕЁ сетке (px за кадр).
+
+        ⊗⊗⊗⊗ ВСЯ АРИФМЕТИКА ЗДЕСЬ — НА УСТРОЙСТВЕ, И ЭТО НЕ ОПТИМИЗАЦИЯ, А ИСПРАВЛЕНИЕ МЕСТА.
+        Мерено 08-05: свёртки трёх октав стоят **4.2 мс**, а эта функция в numpy стоила **30.3** —
+        88% цены органа, живущего в БЫСТРОМ слое. Величина уже лежала посчитанной на устройстве, и
+        мы снимали её оттуда ради трёх `arctan2`. ⊙ Ни одна формула ниже не менялась: те же
+        операции, тот же float32, другое место исполнения."""
+        import torch
         # d = z(t) · conj(z(t−1)) — ОДНО умножение, и это вся операция
         dr = re * pr + im * pi
         di = im * pr - re * pi
-        ph = np.arctan2(di, dr)                          # ∈ (−π, π] — сдвиг вдоль несущей
-        w = np.sqrt((re * re + im * im) * (pr * pr + pi * pi))       # вес = сила отклика, не порог
+        ph = torch.atan2(di, dr)                         # ∈ (−π, π] — сдвиг вдоль несущей
+        w = torch.sqrt((re * re + im * im) * (pr * pr + pi * pi))    # вес = сила отклика, не порог
         # ⊗⊗⊗⊗ ЧАСТОТА НЕСУЩЕЙ СПРАШИВАЕТСЯ У ОТКЛИКА, А НЕ БЕРЁТСЯ ИЗ ОБЪЯВЛЕНИЯ. Делить временнýю
         # фазу на НОМИНАЛЬНУЮ `freq` — значит считать, что отклик несёт ровно ту частоту, на которую
         # настроен фильтр. Он несёт СВОЮ: широкополосный вход тянет мгновенную частоту внутри полосы
@@ -177,18 +209,18 @@ class MotionField:
         # Никакого нового понятия: одна операция, две оси.
         # ⚠ Срез идёт по ПРОСТРАНСТВЕННЫМ осям (1 = строки, 2 = столбцы); ось 0 — ориентации, и
         # резать её здесь значит сравнивать соседние ОРИЕНТАЦИИ вместо соседних пикселей.
-        gx = np.arctan2(im[:, :, 1:] * re[:, :, :-1] - re[:, :, 1:] * im[:, :, :-1],
-                        re[:, :, 1:] * re[:, :, :-1] + im[:, :, 1:] * im[:, :, :-1])
-        gy = np.arctan2(im[:, 1:, :] * re[:, :-1, :] - re[:, 1:, :] * im[:, :-1, :],
-                        re[:, 1:, :] * re[:, :-1, :] + im[:, 1:, :] * im[:, :-1, :])
+        gx = torch.atan2(im[:, :, 1:] * re[:, :, :-1] - re[:, :, 1:] * im[:, :, :-1],
+                         re[:, :, 1:] * re[:, :, :-1] + im[:, :, 1:] * im[:, :, :-1])
+        gy = torch.atan2(im[:, 1:, :] * re[:, :-1, :] - re[:, 1:, :] * im[:, :-1, :],
+                         re[:, 1:, :] * re[:, :-1, :] + im[:, 1:, :] * im[:, :-1, :])
         wx, wy = w[:, :, 1:], w[:, 1:, :]
         gxm = (gx * wx).sum((1, 2)) / (wx.sum((1, 2)) + 1e-9)
         gym = (gy * wy).sum((1, 2)) / (wy.sum((1, 2)) + 1e-9)
-        c1, s1 = np.cos(self._th), np.sin(self._th)
-        f_eff = np.abs(gxm * c1 + gym * s1) / (2.0 * np.pi)           # цикл/px, по ориентациям
-        f_eff = np.where(f_eff > 0.2 * self.freq, f_eff, self.freq)   # отклика нет — держим номинал
+        _, _, _, c, s = self._dev()                      # cos/sin ориентаций — посчитаны единожды
+        f_eff = torch.abs(gxm * c[:, 0, 0] + gym * s[:, 0, 0]) / (2.0 * np.pi)   # цикл/px
+        f_eff = torch.where(f_eff > 0.2 * self.freq, f_eff,
+                            torch.full_like(f_eff, self.freq))   # отклика нет — держим номинал
         n = ph / (2.0 * np.pi * f_eff[:, None, None] * max(dt_frames, 1e-6))
-        c, s = np.cos(self._th)[:, None, None], np.sin(self._th)[:, None, None]
         # ⊙⊙⊙⊙ РАЗВОРАЧИВАНИЕ ВОКРУГ ГРУБОЙ ОКТАВЫ — здесь лестница и работает. Фаза известна с
         # точностью до периода; какой именно период — знает октава НИЖЕ, у которой предел вдвое
         # больше. Берётся ближайший к её ответу, и это не выбор из кандидатов, а снятие кратности:
@@ -196,7 +228,7 @@ class MotionField:
         # ⊙ Период в тех же единицах, что `n`: `1/(f_eff·dt)` пикселей ЭТОЙ сетки за кадр.
         if prior is not None:
             period = 1.0 / (f_eff[:, None, None] * max(dt_frames, 1e-6))
-            n = n + period * np.round((prior[0][None] * c + prior[1][None] * s - n) / period)
+            n = n + period * torch.round((prior[0][None] * c + prior[1][None] * s - n) / period)
         # взвешенный МНК по ориентациям: 2×2 система на клетку, векторно
         a11 = (w * c * c).sum(0); a12 = (w * c * s).sum(0); a22 = (w * s * s).sum(0)
         b1 = (w * n * c).sum(0); b2 = (w * n * s).sum(0)
@@ -204,9 +236,10 @@ class MotionField:
         # ⊙ Вырождение здесь ФИЗИЧНО, а не численно: одна ориентация в клетке = апертурная задача,
         # и полный вектор из неё не извлекается ПО СУЩЕСТВУ. Уверенность и обязана быть нулевой.
         good = det > 1e-12 * (a11 + a22 + 1e-9) ** 2
-        det_s = np.where(good, det, 1.0)
-        vx = np.where(good, (a22 * b1 - a12 * b2) / det_s, 0.0)
-        vy = np.where(good, (a11 * b2 - a12 * b1) / det_s, 0.0)
+        det_s = torch.where(good, det, torch.ones_like(det))
+        zero = torch.zeros_like(det)
+        vx = torch.where(good, (a22 * b1 - a12 * b2) / det_s, zero)
+        vy = torch.where(good, (a11 * b2 - a12 * b1) / det_s, zero)
         # ⊗⊗ УВЕРЕННОСТЬ НЕСЁТ ДВЕ ВЕЩИ РАЗОМ — силу отклика И обусловленность. Первая версия делила
         # `√det` на сумму весов и тем самым СОКРАЩАЛА силу: на однородном поле, где смотреть не на
         # что, она держалась 0.50 против 0.46 на текстуре — то есть «уверен одинаково» там, где
@@ -229,8 +262,8 @@ class MotionField:
         pred = vx[None] * c + vy[None] * s
         rss = (w * (n - pred) ** 2).sum(0)
         tss = (w * n * n).sum(0)
-        fit = np.clip(1.0 - rss / (tss + 1e-9), 0.0, 1.0)
-        conf = np.where(good, np.sqrt(np.maximum(det, 0.0)) * fit, 0.0)
+        fit = torch.clamp(1.0 - rss / (tss + 1e-9), 0.0, 1.0)
+        conf = torch.where(good, torch.sqrt(torch.clamp(det, min=0.0)) * fit, zero)
         # ⊙ Ответ — в пикселях ЭТОЙ сетки; обратно в пиксели входа переводит `feed`, потому что там
         # же живёт лестница. Ступенька есть устройство органа, а не единица его ответа.
         return vx, vy, conf
