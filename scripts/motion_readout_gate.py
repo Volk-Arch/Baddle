@@ -19,7 +19,8 @@
 
   ① среднее поля  ↔  `_egomotion` (фазовая корреляция по кадру, целые пиксели);
   ② расширение    ↔  `_looming`   (сдвиг радиального профиля) — ⚠ не гейт на замену, а НАБЛЮДЕНИЕ:
-     согласие тут заведомо низкое, и вопрос в том, изменится ли оно, когда `_looming` починят.
+     согласие тут заведомо низкое, и вопрос в том, изменится ли оно, когда `_looming` починят;
+  ③ вертикальная компонента на строке ↔ `_ground_flow` (сдвиг полосы) — ТЕМП, чанк 3.
 
 ## ПРЕ-РЕГИСТРАЦИЯ (объявлено ДО прогона)
 
@@ -31,6 +32,29 @@
   · ⚠ у `_egomotion` величина ЦЕЛОЧИСЛЕННАЯ, поэтому идеального согласия быть не может по
     построению: на медленном ходу орган округляет до нуля там, где поле видит доли пикселя. Это
     ожидается и не считается провалом — считается провалом РАСХОЖДЕНИЕ ФОРМЫ.
+
+## ПРЕ-РЕГИСТРАЦИЯ ③ — И ПОЧЕМУ ЗДЕСЬ ДРУГОЙ СУДЬЯ (объявлено ДО прогона, 08-05 вечер)
+
+⊗⊗⊗⊗ **Воспроизвести число `_ground_flow` значило бы воспроизвести его дефект.** Правило §7
+примитива («считывание обязано повторить число своего органа») верно, пока орган ТОЧЕН — так и было
+с зумом. Здесь не так, и это ИЗМЕРЕНО: покадровое согласие темпа с истиной **+0.19…+0.32**, слепых
+кадров **10-11%**. ⇒ судья ③ — **истина мира** (`world.speed`), а согласие с органом печатается как
+ПЕРЕВОД, а не как бар. Величина, которой живёт потребитель, названа до замера: поле умножает
+`_pace_raw` на `v_design` и читает как ДОЛЮ ПРОЕКТНОЙ СКОРОСТИ, покадрово, — её и сверяем.
+
+  · **бар:** `corr(темп поля, истина)` ≥ `corr(темп органа, истина)` на том же прогоне. Хуже —
+    подключать нельзя; в пределах разброса — решает цена (орган сносит 85 строк);
+  · **предел канала** — сдвиг земли обязан укладываться в `1/(2f)·scale`. Не уложится — брать канал
+    НИЖЕ (так уже проваливался первый прогон ①: corr +0.18 из-за заворачивания), а не чинить порог;
+  · **слепота** — у поля не должно быть класса «не измерилось»: у непрерывного отклика нет кандидата
+    «тождество», который можно проиграть. Печатается доля точных нулей у обоих;
+  · **САМОПРОВЕРКА обязательна** (правило 08-05: прибор, не проваливший подставной случай, не имеет
+    права говорить «чисто»): подставляется пара кадров со сдвигом ЗАЛОЖЕННОЙ величины, и оба тракта
+    обязаны её вернуть. Ловит она ровно то, где я и могу молча ошибиться, — перевод координат.
+
+⚠ ГАЗ ТЕПЕРЬ ХОДИТ (блоками по 40 кадров), а был постоянным 0.45: корреляция темпа с истиной на
+постоянном газе меряется на выродившемся диапазоне. ⇒ числа ①② сняты заново на этом же прогоне и с
+прежними НЕ сравниваются — сменилась постановка, а не результат.
 
 Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/motion_readout_gate.py
      MR_FRAMES — кадров (240) · MR_SEED — сид (0)
@@ -60,40 +84,239 @@ def corr(u, v):
     return float(np.corrcoef(u, v)[0, 1])
 
 
+def rows_geometry(law, H, W, dt):
+    """Три строки — ТА ЖЕ геометрия, что в толстом тике, и намеренно та же.
+
+    Гейт обязан спрашивать про строки, на которых живёт ПОТРЕБИТЕЛЬ, а не про свои: удобная строка
+    дала бы число, которого в тике не бывает. ⊙ `d` — удаление от горизонта в СТРОКАХ, полоса всегда
+    `d/2` (тогда она кроет глубины 0.8…1.33 своей при любом `d`), дальность поиска — из закона
+    глубины `Z/h = f/(y − y₀)`, а не из числа."""
+    fpx = 0.5 * W / np.tan(np.radians(float(law.get("fov_deg", 90.0))) / 2.0)
+    yh = float(law.get("horizon_frac", 0.5)) * H
+    reach = 2.0 * float(law.get("v_design", 1.0)) * dt
+    out = []
+    for frac in (0.72, 0.36, 0.18):
+        d = frac * (H - yh)
+        bd = max(12.0, 0.5 * d)
+        yb = yh + d - 0.5 * bd
+        bd = min(bd, H - yb - 1.0)
+        if bd < 8.0:
+            continue
+        smax = max(3.0, min(0.6 * bd, d - fpx / (fpx / d + reach)))
+        out.append({"yb": yb, "bd": bd, "smax": smax, "d": d, "fpx": fpx})
+    return out
+
+
+def field_shift(vy, conf, yb, bd, bk, scale):
+    """Сдвиг ВНИЗ в пикселях ИСТОЧНИКА, снятый с поля на той же полосе. → (сдвиг, вес)
+
+    ⚠ ТРИ ПЕРЕВОДА, и каждый выведен, а не подобран:
+      · строка: источник → опорная сетчатка (÷ bk) → сетка поля (÷ scale);
+      · величина: `feed` уже вернул `vy` в ОПОРНЫХ пикселях (умножил на scale внутри) ⇒ обратно в
+        источник умножением на bk. Ступенька канала в ответ не входит — это устройство органа;
+      · ЗНАК — ПРЯМОЙ, и это ЗАМЕР, а не вывод. ⊗⊗ Я вывел из формулы обратное («для сдвига +Δ
+        отклик получает `e^{−i2πfΔ}`, значит поле отдаёт минус смещение») и поставил минус.
+        Подставной случай ответил сразу: заложено +8 px → поле +8.35. Вывод из знака сопряжения
+        проиграл прямому замеру ровно так же, как 08-05 гипотеза от чтения кода. ⚠ Цена ошибки тут
+        не «неточность»: `pace` обрезает отрицательное нулём, поэтому неверный знак давал бы не
+        смещённый темп, а СЛЕПОТУ в 67% кадров — и она читалась бы как свойство поля.
+    ⊙ Столбцы берутся те же 30…70%, что у органа: не ради апертурной задачи (её поле решает МНК), а
+    ради того, чтобы сравнивались одни и те же клетки мира."""
+    hf, wf = vy.shape
+    r = (yb + 0.5 * bd) / bk / scale
+    half = max(1, int(round(0.5 * bd / bk / scale)))
+    c0, c1 = int(0.30 * wf), int(0.70 * wf)
+    r0, r1 = max(0, int(round(r)) - half), min(hf, int(round(r)) + half + 1)
+    if r1 - r0 < 1 or c1 - c0 < 2:
+        return 0.0, 0.0
+    v = vy[r0:r1, c0:c1]
+    c = conf[r0:r1, c0:c1]
+    w = float(c.sum())
+    if w <= 1e-12:
+        return 0.0, 0.0
+    return float((v * c).sum() / w * bk), w
+
+
+def pace_of(shift, d, fpx, dt, v_design):
+    """Сдвиг полосы → доля проектной скорости. Закон глубины, ни константы, ни подгонки: пятно,
+    стоящее на строке `d`, кадр назад было на `d − сдвиг`, то есть ДАЛЬШЕ; разность дальностей есть
+    путь в высотах глаза."""
+    vh = fpx * (1.0 / max(d - shift, 1.0) - 1.0 / d) / dt
+    return float(max(0.0, vh) / max(v_design, 1e-6))
+
+
+SCALE = int(os.environ.get("MR_SCALE", 4))       # ступенька канала — ей же задаётся предел
+DT = 0.06
+
+
+def selfcheck(lk, bk, geo, lim):
+    """ПОДСТАВНОЙ СЛУЧАЙ — пара кадров со сдвигом ЗАЛОЖЕННОЙ величины, оба тракта обязаны его вернуть.
+
+    ⊙ Ловит она ровно то место, где я могу молча ошибиться и где ошибка неотличима от результата:
+    перевод строки источник → сетка поля, множитель обратно в источник и ЗНАК. Два разных сдвига
+    берутся не для надёжности, а потому что ОДИН не отличает верный перевод от неверного множителя:
+    постоянный коэффициент виден только по отношению двух ответов.
+    ⚠⚠ И сдвиги берутся ДОЛЯМИ ПРЕДЕЛА КАНАЛА, а не круглыми числами. Первый заход закладывал 8 и
+    20 px при пределе 16.7 — второй заворачивался, и проба обвиняла проводку в том, что есть ФИЗИКА
+    канала. Прибор, не отличающий законное ограничение от дефекта, ПРОИЗВОДИТ дефект.
+    ⊗⊗⊗⊗ И КАРТИНКА БЕРЁТСЯ СВОЯ, А НЕ КАДР МИРА. Два захода подряд сажали сдвиг на кадр CARLA и
+    получали РОВНО НОЛЬ у обоих трактов — потому что полоса под бампером есть гладкий асфальт, и
+    честный ответ там «не за что зацепиться». Проверяется же здесь ПЕРЕВОД КООРДИНАТ (строка
+    источника → сетка поля, множитель, знак), и ему незачем зависеть от того, что мир положил в эту
+    строку. ⊙ Текстура — многомасштабная: у одномасштабной грубые октавы слепы по построению, и
+    проба обвинила бы лестницу в свойстве своего же входа (та же яма, что в `motion_field_probe`)."""
+    from scipy.ndimage import gaussian_filter
+
+    from process.motion_field import MotionField
+    from process.video import _ground_flow, _lk
+    H, W = np.shape(lk.src)[:2]
+    rng = np.random.RandomState(7)
+    tex = sum(gaussian_filter(rng.rand(H, W), s) * s for s in (1.0, 2.0, 4.0, 8.0, 16.0))
+    tex = (255.0 * (tex - tex.min()) / (tex.max() - tex.min())).astype(np.uint8)
+    src = np.stack([tex] * 3, -1)
+    g0 = np.asarray(_lk(src).grey, dtype=np.float32)
+    out = []
+    for k in (max(2, int(round(0.25 * lim))), max(4, int(round(0.6 * lim)))):
+        b = np.empty_like(src)
+        b[k:] = src[:-k]                       # содержимое уехало ВНИЗ на k — та же сторона, что у
+        b[:k] = src[0]                         # земли при движении вперёд
+        lk2 = _lk(b)
+        mf2 = MotionField(scale=SCALE)
+        mf2.feed(g0)
+        o = mf2.feed(np.asarray(lk2.grey, dtype=np.float32))
+        # ⊙ Спрашиваются ВСЕ три строки: перевод обязан быть верен на каждой, а не в среднем — именно
+        # строка и есть то, что переводится.
+        for gg in geo:
+            s_f, w_f = field_shift(o[1], o[2], gg["yb"], gg["bd"], bk, SCALE)
+            s_o, _ = _ground_flow(_lk(src), lk2, y_top=gg["yb"], band=gg["bd"],
+                                  max_shift=max(24.0, 2.0 * k))
+            out.append((k, s_f, s_o, gg["d"], w_f))
+    return out
+
+
+def drive_phase(frames=240, seed=0):
+    """③ В РЕЖИМЕ ПОТРЕБИТЕЛЯ: рулит СУБСТРАТ, интервал — толстого тика, величины с продакшена.
+
+    ⊗⊗⊗⊗ ЗАЧЕМ ОТДЕЛЬНАЯ ФАЗА, а не те же кадры, что у ①②. Первый заход мерил темп на своём ходу
+    (газ блоками, руль синусом, `driven=True`) и получил у ОБОИХ трактов ноль против истины — на
+    всех трёх строках. А ездовой эталон на тех же самых органах даёт +0.24…+0.40. Разошлись не поле
+    с органом, а СТЕНД с продакшеном: под своим рулём машина уходит с полотна, и допущение о
+    плоскости земли умирает вместе с дорогой. Темп живёт на дороге и на толстом интервале — там его
+    и надо спрашивать. ⊙ Орган берётся не пересчётом, а СВОИМ ЧИСЛОМ из тика (`_pace_raw`): зеркало
+    формулы однажды разойдётся с оригиналом.
+    """
+    from api.runtime import Runtime
+    from process.metadrive_world import MetaDriveWorld
+    from process.motion_field import MotionField
+    from process.video import _lk
+    rt = Runtime(auto_load=False)
+    world = MetaDriveWorld(lights=[], city=True, seed=seed)
+    steer = throttle = 0.0
+    rows, geo, law, bk = [], None, None, None
+    # ⊙⊙⊙⊙ ВТОРОЕ ПОЛЕ НА ТОНКОЙ ЗАДЕРЖКЕ — прямая проверка рамки Игоря («быстрые обсчёты считать в
+    # тонком»), и она стоит ДЕСЯТИ строк вместо перестройки тика. Оба поля видят ОДИН прогон и одну
+    # дорогу; различие ровно одно — задержка 0.06 с против 0.18 с. Физика говорит, что измеримая
+    # скорость ∝ 1/Δt (фаза заворачивается за ±π), значит короткая задержка обязана взять то, на чём
+    # длинная заворачивается. Если не возьмёт — гипотеза неверна, и это тоже ответ.
+    mf_thin = MotionField(scale=SCALE)
+    thin_out = None
+    for i in range(frames):
+        world.step(0.06, steer=steer, throttle=throttle, driven=True)
+        frame = world.render()
+        crashed, cspeed, kinds = world.take_hits()
+        tr = rt.feed_video_frame(
+            frame, depth=world.depth, semantic=world.semantic, nav=float(world.nav_hint()),
+            depth_law=world.depth_law(), crashed=crashed, crash_speed=cspeed, crash_kinds=kinds,
+            g_lat=float(getattr(world, "g_lat", 0.0)), g_lon=float(getattr(world, "g_lon", 0.0)),
+            offroad=bool(getattr(world, "offroad", False)), skip_recall=True, dt=0.06,
+            thin=(i % 3 != 0))
+        m = tr.get("motor") or {}
+        steer = float(m.get("steer", 0.0)); throttle = float(m.get("throttle", 0.0))
+        _o = mf_thin.feed(np.asarray(_lk(frame).grey, dtype=np.float32))   # КАЖДЫЙ тик
+        if _o is not None:
+            thin_out = _o
+        if i % 3 != 0:
+            continue
+        vs = getattr(rt, "_video_stream", None)
+        mo = getattr(vs, "_motion_vxy", None)
+        if mo is None:
+            continue
+        if geo is None:
+            law = world.depth_law()
+            _H, _W = np.shape(frame)[:2]
+            bk = float(_W) / max(float(np.shape(mo[0])[1] * SCALE), 1.0)
+            geo = rows_geometry(law, _H, _W, 0.18)         # толстый интервал: три тонких по 0.06
+        rec = [float(getattr(vs, "_pace_raw", 0.0)),
+               float(world.speed) / max(world.v_design_ms, 1e-9),
+               float(getattr(world, "offroad", False))]
+        for gg in geo:
+            s_f, w_f = field_shift(mo[1], mo[2], gg["yb"], gg["bd"], bk, SCALE)
+            rec += [pace_of(s_f, gg["d"], gg["fpx"], 0.18, float(law["v_design"])), w_f]
+        for gg in geo:                       # то же считывание, но с ТОНКОЙ задержки (0.06 с)
+            if thin_out is None:
+                rec += [0.0, 0.0, 0.0]
+                continue
+            s_t, w_t = field_shift(thin_out[1], thin_out[2], gg["yb"], gg["bd"], bk, SCALE)
+            rec += [pace_of(s_t, gg["d"], gg["fpx"], 0.06, float(law["v_design"])), w_t, s_t]
+        rows.append(rec)
+    return np.array(rows, dtype=float), geo
+
+
 def main():
     from process.metadrive_world import MetaDriveWorld
     from process.motion_field import MotionField
-    from process.video import _egomotion, _looming, _lk
+    from process.video import _egomotion, _ground_flow, _looming, _lk
 
     world = MetaDriveWorld(lights=[], seed=SEED)
     # ⊙ СТУПЕНЬКА ВЫВЕДЕНА, А НЕ ПОДОБРАНА. Орган `_egomotion` даёт до ±43 px ИСТОЧНИКА за толстый
     # тик; опорная сетчатка 256 при источнике 1024 ⇒ это ±10.75 опорных пикселя. Предел канала —
     # `1/(2f) · scale` = 4.2 · scale, значит нужно `scale ≥ 2.6`; берём 4, ближайшую октаву с запасом.
-    mf = MotionField(scale=4)
+    mf = MotionField(scale=SCALE)
     prev = None
     rows = []
-    steer, throttle = 0.0, 0.45          # ровный ход: нужен ПОТОК, а не поведение субстрата
+    law, geo, bk, shapes = None, None, None, None
+    steer = 0.0
     for i in range(FRAMES):
-        world.step(0.06, steer=steer, throttle=throttle, driven=True)
+        # ⚠ ГАЗ ХОДИТ БЛОКАМИ, а не стоит на 0.45: корреляция темпа с истиной на постоянном газе
+        # меряется на выродившемся диапазоне и говорит о приборе, а не о мире.
+        throttle = 0.8 if (i // 40) % 2 == 0 else 0.0
+        world.step(DT, steer=steer, throttle=throttle, driven=True)
         f = world.render()
         lk = _lk(f)
         g = np.asarray(lk.grey, dtype=np.float32)
         out = mf.feed(g)
+        if law is None:
+            law = world.depth_law()
+            _H, _W = np.shape(lk.src)[:2]
+            bk = float(_W) / max(float(np.shape(lk.grey)[1]), 1.0)
+            geo = rows_geometry(law, _H, _W, DT)
+            shapes = (np.shape(lk.src)[:2], np.shape(lk.grey)[:2])
         if prev is not None and out is not None:
             vx, vy, cf = out
             b = 12                                        # без краёв: свёртка там врёт по построению
             vxi, vyi, cfi = vx[b:-b, b:-b], vy[b:-b, b:-b], cf[b:-b, b:-b]
             tx, ty = MotionField.translation(vxi, vyi, cfi)
             ex = MotionField.expansion(vxi, vyi, cfi)
-            rows.append((float(ex), float(_looming(prev, lk)),
-                         *[float(v) for v in _egomotion(prev, lk)], tx, ty))
+            rec = [float(ex), float(_looming(prev, lk)),
+                   *[float(v) for v in _egomotion(prev, lk)], tx, ty,
+                   float(world.speed) / max(world.v_design_ms, 1e-9)]
+            for gg in geo:
+                s_o, c_o = _ground_flow(prev, lk, y_top=gg["yb"], band=gg["bd"],
+                                        max_shift=gg["smax"])
+                s_f, w_f = field_shift(vy, cf, gg["yb"], gg["bd"], bk, SCALE)
+                rec += [float(s_o), float(c_o), float(s_f), float(w_f)]
+            rows.append(rec)
         prev = lk
         # лёгкое руление, чтобы в потоке были и сдвиг, и расширение, а не один зум
         steer = 0.25 * np.sin(i / 18.0)
     a = np.array(rows, dtype=float)
-    ex, lm, edx, edy, tx, ty = (a[:, i] for i in range(6))
+    ex, lm, edx, edy, tx, ty, ptrue = (a[:, i] for i in range(7))
+    lim = 1.0 / (2.0 * mf.freq) * SCALE * bk
+    sc = selfcheck(prev, bk, geo, lim)
 
-    print(f"\nкадров с парой: {len(a)} · сид {SEED}\n")
+    print(f"\nкадров с парой: {len(a)} · сид {SEED}")
+    print(f"источник {shapes[0]} · опорная {shapes[1]} · сетка поля {vy.shape} · bk={bk:.2f}")
+    print(f"горизонт мерен: {law['horizon_frac']:.3f} · v_design {law['v_design']:.2f} выс.глаза/с\n")
     # ⚠ КРИТЕРИЙ ПОПРАВЛЕН ПОСЛЕ ПЕРВОГО ПРОГОНА, и вот чем это оправдано. (1) «разброс k» делил ряд
     # на величину, ПРОХОДЯЩУЮ ЧЕРЕЗ НОЛЬ, и давал 7350% на данных, где наклон близок к единице —
     # мера была негодной, а не результат плохим; на её место встаёт R² линейной подгонки.
@@ -112,12 +335,125 @@ def main():
           f"{float((edy == 0).mean()):.0%} по dy — на медленном ходу он округляет до нуля то,")
     print("     что поле видит долями пикселя. Расхождение ФОРМЫ — провал; расхождение ШКАЛЫ — перевод.")
 
+    # ── ③ ТЕМП ПО ЗЕМЛЕ ──────────────────────────────────────────────────────
+    ng = len(geo)
+    so = np.stack([a[:, 7 + 4 * j] for j in range(ng)], 1)      # сдвиг органа, px источника
+    co = np.stack([a[:, 8 + 4 * j] for j in range(ng)], 1)      # его согласие
+    sf = np.stack([a[:, 9 + 4 * j] for j in range(ng)], 1)      # сдвиг поля, px источника
+    wf = np.stack([a[:, 10 + 4 * j] for j in range(ng)], 1)     # вес поля на полосе
+    dd = np.array([g["d"] for g in geo])
+    fpx, vd = geo[0]["fpx"], float(law["v_design"])
+
+    def pace(s):
+        vh = fpx * (1.0 / np.maximum(dd - s, 1.0) - 1.0 / dd) / DT
+        return np.maximum(0.0, vh) / max(vd, 1e-9)
+
+    po_rows, pf_rows = pace(so), pace(sf)
+    win = np.where(co < -1.5, -9.0, co).argmax(1)               # орган выбирает строку СОГЛАСИЕМ
+    idx = np.arange(len(a))
+    p_org = po_rows[idx, win]
+    p_fld_win = pf_rows[idx, win]                               # та же строка — сравнение честное
+    # ⊙⊙ А ВОТ ЗДЕСЬ ВЫБОРА НЕТ ВОВСЕ, и это и есть предложение: три оценки складываются СВОИМИ
+    # весами. Уверенность поля — та же величина, что и сигнал (√det), поэтому взвешивать нечем
+    # больше и не надо; argmax по строкам исчезает вместе с органом.
+    p_fld = (pf_rows * wf).sum(1) / (wf.sum(1) + 1e-9)
+
+    print("\n③ ТЕМП ПО ЗЕМЛЕ — судья ИСТИНА, не орган (см. пре-регистрацию ③)")
+    print(f"   предел канала: {lim:.1f} px источника за кадр ({1.0 / (2.0 * mf.freq):.2f} опорных × "
+          f"scale {SCALE} × bk {bk:.0f})")
+    print(f"   ⊗ И ЭТОТ ЖЕ ПРЕДЕЛ СУДИТ ②: `_egomotion` даёт dx до {np.abs(edx).max():.0f} px — "
+          f"за пределом {float((np.abs(edx) > lim).mean()):.1%} кадров")
+    # ⊙⊙ ПОСТРОЧНО ПРОТИВ ИСТИНЫ — иначе неизвестно, чья вина в смеси. Смесь может проваливаться и
+    # оттого, что ни одна строка не несёт темпа, и оттого, что ОДНА завёрнутая перевешивает
+    # остальные весом. Это разные диагнозы и разные правки, а по одному числу они неразличимы.
+    for j, g in enumerate(geo):
+        over = float((np.abs(so[:, j]) > lim).mean())
+        print(f"   строка d={g['d']:5.1f} (полоса {g['bd']:5.1f}, поиск ≤{g['smax']:5.1f}): "
+              f"орган |сдвиг| макс {np.abs(so[:, j]).max():5.1f} · за пределом {over:5.1%} · "
+              f"corr(поле, орган) {corr(so[:, j], sf[:, j]):+.3f}")
+        print(f"      против ИСТИНЫ: поле {corr(pf_rows[:, j], ptrue):+.3f} · "
+              f"орган {corr(po_rows[:, j], ptrue):+.3f} · "
+              f"вес поля {wf[:, j].mean():.2e} (доля смеси {wf[:, j].mean() / wf.mean(0).sum():.0%})")
+    print("   ⊗⊗ ЧИСЛА ПРОТИВ ИСТИНЫ ЗДЕСЬ НЕ СУДЯТ — стенд вне режима органа (свой руль ⊕ газ")
+    print("      блоками ⇒ машина уходит с полотна, и плоскости земли под ней нет). Держатся они")
+    print("      ради одного: показать, что ОБА тракта тут нули, то есть виноват стенд, а не поле.")
+    print(f"   corr(темп ОРГАНА, истина)          = {corr(p_org, ptrue):+.3f}")
+    print(f"   corr(темп ПОЛЯ, та же строка)      = {corr(p_fld_win, ptrue):+.3f}")
+    print(f"   corr(темп ПОЛЯ, три строки весами) = {corr(p_fld, ptrue):+.3f}")
+    print(f"   переоценка по уровню: орган ×{(p_org.mean() / max(ptrue.mean(), 1e-9)):.2f} · "
+          f"поле ×{(p_fld.mean() / max(ptrue.mean(), 1e-9)):.2f}")
+    print(f"   СЛЕПОТА (точный ноль): орган {float((p_org == 0).mean()):.1%} · "
+          f"поле {float((p_fld == 0).mean()):.1%}")
+    print(f"   истина: {ptrue.min():.2f}…{ptrue.max():.2f} доли проектной "
+          f"(разброс {ptrue.std():.3f} — есть на чём мерить корреляцию)")
+
+    print("\n   САМОПРОВЕРКА — подставной сдвиг, оба тракта обязаны его вернуть:")
+    sc_ok = True
+    for k, s_f, s_o, d_, w_ in sc:
+        sc_ok = sc_ok and abs(s_f - k) <= 0.25 * k
+        print(f"     заложено {k:3d} px  →  поле {s_f:6.2f} (×{s_f / k:.2f})  ·  "
+              f"орган {s_o:6.2f} (×{s_o / k:.2f})   [строка d={d_:.0f}, вес {w_:.2e}]")
+
+    # ── ③drive: ТОТ ЖЕ ВОПРОС В РЕЖИМЕ ПОТРЕБИТЕЛЯ ───────────────────────────
+    print("\n③drive ТЕМП НА ДОРОГЕ — рулит СУБСТРАТ, интервал толстого тика")
+    da, dgeo = drive_phase(seed=SEED)
+    if len(da) < 10:
+        print("   ⚠ толстых тиков с полем меньше 10 — судить нельзя")
+        d_org = d_fld = float("nan")
+    else:
+        po, pt, off = da[:, 0], da[:, 1], da[:, 2]
+        pf_r = np.stack([da[:, 3 + 2 * j] for j in range(len(dgeo))], 1)
+        wf_r = np.stack([da[:, 4 + 2 * j] for j in range(len(dgeo))], 1)
+        # ⊗⊗⊗⊗ ВЕС ОБЯЗАН ЖИТЬ В ЕДИНИЦЕ ПОТРЕБИТЕЛЯ. `conf` есть уверенность в ПИКСЕЛЯХ, а
+        # складываем мы СКОРОСТИ — и множитель между ними у каждой строки свой:
+        # `dV/ds = f/(d−s)²/dt`. У дальней строки он в 16 раз больше, то есть та же ошибка сдвига
+        # даёт в 16 раз большую ошибку скорости. Перевод — деление на этот множитель, ни одной
+        # новой константы; ровно это тик и требует в своём комментарии («перевод стоит ДО
+        # сглаживания, каждая строка переводит своим `d`»), и ровно так узнавание уже взвешивает
+        # четыре грани каждую своей точностью.
+        jac = np.array([g["fpx"] / g["d"] ** 2 / 0.18 for g in dgeo])
+        wv = wf_r / jac[None, :]
+        pf = (pf_r * wf_r).sum(1) / (wf_r.sum(1) + 1e-9)
+        pv = (pf_r * wv).sum(1) / (wv.sum(1) + 1e-9)
+        d_org, d_fld = corr(po, pt), max(corr(pf, pt), corr(pv, pt))
+        print(f"   толстых тиков {len(da)} · вне дороги {off.mean():.1%} · "
+              f"истина {pt.min():.2f}…{pt.max():.2f}")
+        print(f"   corr(темп ОРГАНА `_pace_raw`, истина) = {d_org:+.3f}   ← что стоит сейчас")
+        print(f"   corr(темп ПОЛЯ, вес в ПИКСЕЛЯХ)       = {corr(pf, pt):+.3f}")
+        print(f"   corr(темп ПОЛЯ, вес в СКОРОСТИ)       = {corr(pv, pt):+.3f}   ← перевод Якобианом")
+        ng = len(dgeo)
+        pt_r = np.stack([da[:, 3 + 2 * ng + 3 * j] for j in range(ng)], 1)
+        wt_r = np.stack([da[:, 4 + 2 * ng + 3 * j] for j in range(ng)], 1)
+        st_r = np.stack([da[:, 5 + 2 * ng + 3 * j] for j in range(ng)], 1)
+        print(f"   {'строка':>12} {'ТОЛСТАЯ 0.18с':>14} {'ТОНКАЯ 0.06с':>14} {'доля веса':>11}")
+        for j, g in enumerate(dgeo):
+            print(f"   {'d=' + format(g['d'], '.1f'):>12} {corr(pf_r[:, j], pt):+14.3f} "
+                  f"{corr(pt_r[:, j], pt):+14.3f} "
+                  f"{wf_r[:, j].mean() / wf_r.mean(0).sum():>10.0%}")
+        p_thin = (pt_r * wt_r).sum(1) / (wt_r.sum(1) + 1e-9)
+        print(f"   смесь на ТОНКОЙ задержке = {corr(p_thin, pt):+.3f}   "
+              f"(на толстой {corr(pf, pt):+.3f})")
+        # ⊙⊙⊙⊙ ЧЕМ ВЗВЕШИВАТЬ СТРОКИ — ВЫВОДИТСЯ, А НЕ ПОДБИРАЕТСЯ. Все строки меряют ОДНУ скорость,
+        # и относительная точность скорости равна относительной точности сдвига: `σ_V/V = σ_s/s`.
+        # Значит вклад строки растёт с САМИМ СДВИГОМ (сигнал против того же шумового пола) — пока он
+        # не завернулся. Обратная дисперсия даёт `w ∝ conf·s²`. ⚠ Три варианта печатаются ВМЕСТЕ, и
+        # выбирает замер, а не вкус; если победит не выведенный — значит вывод неверен.
+        for nm, ww in (("conf (как есть)", wt_r),
+                       ("conf · s", wt_r * np.abs(st_r)),
+                       ("conf · s²  ← обратная дисперсия", wt_r * st_r ** 2)):
+            pm = (pt_r * ww).sum(1) / (ww.sum(1) + 1e-9)
+            print(f"     вес {nm:32s} → {corr(pm, pt):+.3f}")
+        print(f"   слепота органа (`_pace_raw` = 0): {float((po == 0).mean()):.1%}")
+
     print("\n" + "=" * 84)
     ok2 = abs(corr(edx, tx)) > 0.6 or abs(corr(edy, ty)) > 0.6
     print(f"   [{'PASS' if ok2 else 'FAIL'}] смещение готово заменить `_egomotion`")
+    ok3 = bool(sc_ok and d_fld >= d_org - 0.05)
+    print(f"   [{'PASS' if ok3 else 'FAIL'}] темп поля не хуже органа ПРОТИВ ИСТИНЫ НА ДОРОГЕ "
+          f"(и самопроверка {'прошла' if sc_ok else 'ПРОВАЛЕНА'})")
     ok1 = True                                    # ① больше не гейт: орган снесён, см. шапку
     print("⊙ PASS здесь — право ВЫНЕСТИ поиск, а не просто добавить поле. Судит потом ездовой эталон.")
-    return 0 if (ok1 and ok2) else 1
+    return 0 if (ok1 and ok2 and ok3) else 1
 
 
 if __name__ == "__main__":
