@@ -562,7 +562,7 @@ def _warp_scale(img, s: float, cy: float, cx: float):
     return affine_transform(img, M, offset=off, order=1, mode="nearest")
 
 
-def _ground_flow(prev, cur) -> float:
+def _ground_flow(prev, cur, max_shift: float = 24.0) -> float:
     """Forward SPEED from near-GROUND optic flow — the road under the bumper streams DOWNWARD as the
     body moves forward, and the vertical shift (px/frame) rises with pace. Bottom-centre strip so a
     turn's horizontal flow doesn't dominate. THIS is what carries speed (corr 0.75 smoothed) where the
@@ -582,7 +582,12 @@ def _ground_flow(prev, cur) -> float:
     a = _grey(_pa) if _pa.ndim == 3 else np.asarray(_pa, dtype=float)
     b = _grey(_pb) if _pb.ndim == 3 else np.asarray(_pb, dtype=float)
     best, bs = -2.0, 0
-    for sh in range(0, 24):                              # downward shift maximising the strip's match
+    # ⊙⊙ ДАЛЬНОСТЬ ПОИСКА — НЕ ЧИСЛО, А СЛЕДСТВИЕ ЗАКОНА. Она равна сдвигу, который даёт темп в
+    # `max_shift`-раз выше проектного, и считается вызывающим по той же геометрии (Z/h = f/(y−y₀)).
+    # ⊗ Стояло `range(0, 24)`, и это ограничивало ИЗМЕРИМЫЙ темп 0.34 проектного — мерено 08-05:
+    # «темп макс 0.352 при настоящей скорости 19.2». Пока величина нормировалась на свой пик,
+    # потолок был невиден: относительная шкала насыщается, и насыщение выглядит как «полный ход».
+    for sh in range(0, max(4, int(max_shift)) + 1):      # downward shift maximising the strip's match
         aa, bb = a[:a.shape[0] - sh], b[sh:]
         if aa.std() > 1e-3 and bb.std() > 1e-3:
             c = float(np.corrcoef(aa.ravel(), bb.ravel())[0, 1])
@@ -2744,14 +2749,42 @@ class VideoStream:
             except Exception:
                 pass
         # forward SPEED = own pace, for the motor forward model. The zoom (scale, kept above for the
-        # warp) is parallax-blind for PACE (r~0.12) — so speed now reads the near-GROUND optic flow
+        # warp) is parallax-blind for PACE (r~0.12) — so speed reads the near-GROUND optic flow
         # instead: the road under the bumper streams down ∝ v (corr 0.75; forward_speed_probe).
-        # Smoothed (texture noise) + normalised to the body's own running-peak flow, onto the same
-        # [1.0..1.04] pace-scale downstream already reads.
-        gf = _ground_flow(prev, lk)
+        # ⊗⊗⊗⊗ И ОНО НОРМИРОВАЛОСЬ НА СВОЙ СОБСТВЕННЫЙ БЕГУЩИЙ ПИК, который затухал 0.98 за тик к
+        # полу 1.0. Величина получалась «доля от моего недавнего максимума», а потребитель — поле —
+        # умножает её на `v_design` и читает как ДОЛЮ ПРОЕКТНОЙ СКОРОСТИ. Разные величины под одним
+        # именем: отношение к своему пику насыщается в 1.0 всегда, стоит пику осесть. Мерено 08-05
+        # на трёх сидах: **темп макс = 1.000 при настоящей скорости 0.2**, corr с истинной скоростью
+        # +0.25 / −0.01 / +0.24 — то есть сигнал не нёс скорость ВООБЩЕ. Пока педаль была потолком
+        # от `v_open`, это не проявлялось: `v_now` не читал никто. Новая педаль (потребное ускорение)
+        # читает — и мгновенно затормозила машину в ноль, потому что тело «считало», что уже идёт
+        # на проектной. Костыль прятал дефект, снятие костыля его обнажило.
+        # ⊙⊙⊙ ПЕРЕВОД АБСОЛЮТНЫЙ И БЕЗ КАЛИБРОВКИ — тем же законом глубины, что един для всего поля
+        # (08-04, «девять представлений дальности → одно»): Z/h = f/(y − y₀). Пятно, стоящее сейчас
+        # на строке `y`, кадр назад было на `y − сдвиг`, то есть ДАЛЬШЕ; разность дальностей и есть
+        # пройденный путь в высотах глаза, а делённая на время — скорость в тех же единицах, в
+        # которых объявлена проектная. Ни константы, ни подгонки: та же `f`, тот же горизонт.
+        # ⊙ И бегущий пик исчезает вместе с нормировкой — состояние, которого больше нет.
+        _law = getattr(self, "_depth_law", None) or {}
+        _H, _W = np.shape(lk.src)[:2]
+        _fpx = 0.5 * _W / np.tan(np.radians(float(_law.get("fov_deg", 90.0))) / 2.0)
+        _yh = 0.5 * _H                                   # горизонт при нулевом тангаже — как в `_grid`
+        _yb = float(int(_H * 0.82))                      # верхняя строка полосы под бампером
+        _dt = max(1e-3, float(rel_thick) * 0.18)
+        _d1 = max(_yb - _yh, 1.0)
+        # сдвиг, отвечающий темпу вдвое выше проектного, — им и ограничен поиск: дальше искать
+        # незачем, ближе — значит не мочь измерить собственный ход (обратная задача того же закона)
+        _reach = 2.0 * float(_law.get("v_design", 1.0)) * _dt
+        _smax = min(0.45 * (_H - _yb), _d1 - _fpx / (_fpx / _d1 + _reach))
+        gf = _ground_flow(prev, lk, max_shift=_smax)
         self._gflow_sm = 0.6 * float(getattr(self, "_gflow_sm", 0.0)) + 0.4 * gf
-        self._gflow_peak = max(0.98 * float(getattr(self, "_gflow_peak", 1.0)), self._gflow_sm, 1.0)
-        self._last_speed = 1.0 + float(np.clip(self._gflow_sm / self._gflow_peak, 0.0, 1.0)) * 0.04
+        _d2 = max(_d1 - float(self._gflow_sm), 1.0)      # где то же пятно было кадром раньше — выше
+        _vh = _fpx * (1.0 / _d2 - 1.0 / _d1) / _dt       # высот глаза в секунду
+        self._pace_abs = float(max(0.0, _vh) / max(float(_law.get("v_design", 1.0)), 1e-6))
+        # ⚠ Прежняя шкала [1.0..1.04] остаётся ФОРМОЙ, в которой её читают потребители, но её
+        # содержимое теперь абсолютно: 1.04 = проектный темп, и выше 1.04 она законно уходит.
+        self._last_speed = 1.0 + 0.04 * self._pace_abs
         # I HEAR MY OWN ENGINE — the same forward-zoom pace drives a faint engine note into the
         # phonemic slot (auditory speed proprioception). runtime.hear_self_motion keeps it quiet,
         # presence-free and yielding to any real voice; decoupled from depth so it hums even where
@@ -2809,7 +2842,13 @@ class VideoStream:
                 _k = depth_f.shape[1] / max(np.shape(depth_now)[1], 1)
                 dxf, dyf = float(dx) * _k, float(dy) * _k
                 movers = self._field_movers(dxf, dyf, scale, rel_thick, depth=depth_f)
-                spd = float(np.clip((float(self._last_speed) - 1.0) / 0.04, 0.05, 1.0))
+                # ⊗ ВЕРХНИЙ ЗАЖИМ СНЯТ (08-05): он и был «`speed_frac` зажат единицей» из roadmap.
+                # Пока величина означала долю своего пика, зажим ничего не портил — она и так не
+                # выходила за 1. Теперь она абсолютна, и потолок означал бы «поле не знает, что я
+                # иду быстрее проектного» — ровно то, из-за чего не срабатывал предел по кривизне.
+                # Нижний остаётся: 0.05 — не подгонка, а «я всё-таки двигаюсь», иначе тормозной путь
+                # обращается в ноль и обязательный участок исчезает.
+                spd = float(max(0.05, (float(self._last_speed) - 1.0) / 0.04))
                 # the sensor's declared nearness law (rectification-grade): the sim world hands its
                 # own; the disparity path is the pinhole family with an uncalibrated scale for now
                 law = getattr(self, "_depth_law", None) or {"fov_deg": 90.0, "v_design": 1.0}

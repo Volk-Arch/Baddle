@@ -100,6 +100,7 @@ def run_one(seed: int):
                   depth_law=world.depth_law(), crashed=crashed, crash_speed=cspeed,
                   crash_kinds=kinds, g_lat=float(getattr(world, "g_lat", 0.0)),
                   g_lon=float(getattr(world, "g_lon", 0.0)),
+                  offroad=bool(getattr(world, "offroad", False)),
                   skip_recall=True, dt=0.06, thin=(i % 3 != 0))
         tr = rt.feed_video_frame(frame, **{k: v for k, v in kw.items() if k in accepts})
         m = tr.get("motor") or {}
@@ -119,17 +120,72 @@ def run_one(seed: int):
         if gate_frame < 0 and n_vh >= _VIGOR_MIN:
             gate_frame = i
         rows.append((float(world.speed), float(world.car_x),
-                     1.0 if (int(kinds or 0) & 1) else 0.0,          # УРОВЕНЬ «вне дороги»
+                     # ⊙ УРОВЕНЬ «вне дороги» берётся у САМОГО МИРА (`world.offroad`), а не из бита
+                     # удара: бит 0 — про боль, и он перестанет нести уровень, а величина «сколько
+                     # времени я вне полотна» от этого не должна ни исчезнуть, ни поехать.
+                     float(bool(getattr(world, "offroad", False))),
                      1.0 if crashed else 0.0, float(cspeed or 0.0),
-                     float(getattr(rt, "_motor_throttle", 0.0)),     # привычка
-                     2.0 * vo - 1.0,                                 # кап поля
+                     float(getattr(rt, "_motor_throttle", 0.0)),     # разведка (OU-блуждание тела)
+                     # ⊙ НАМЕРЕНИЕ ПОЛЯ — потребное ускорение до достижимого темпа. Здесь стоял
+                     # `2·v_open − 1`, кап песочницы; он снят 08-05 вместе со своим гейтом.
+                     float(getattr(fld, "pedal", 0.0) or 0.0) if fld is not None else 0.0,
                      float(getattr(rt, "_pace_floor", 0.0)),         # ВИГОР
                      throttle, thr_prev, vo,
                      float(getattr(_vs, "_last_speed", 1.0) or 1.0), # своё чувство темпа (зум)
-                     float(n_vh), float(world.lap)))
+                     float(n_vh), float(world.lap),
+                     # ⊙⊙ ОТВЕТ МИРА НА КОМАНДУ, прожитый ТЕЛОМ: продольная перегрузка есть прямое
+                     # следствие педали, и она у мира уже посчитана. Сейчас субстрат выводит «мир
+                     # ответил» из зрительного ЗУМА, а тело знает это напрямую — и `g_lon` доходит
+                     # ровно до одного потребителя, где схлопнут с `g_lat` в `hypot` (:5229).
+                     float(getattr(world, "g_lon", 0.0)), float(getattr(world, "g_lat", 0.0)),
+                     # шкала покоя продольной грани — ею орган нормирует ответ мира (см. сверку)
+                     float((getattr(rt, "_disc_scales", None) or {}).get("vest_lon", 0.0))))
     stamps = list(getattr(rt, "_vigor_hist", []) or [])
     acts = [(list(e.command), e.outcome_rpe) for e in pend if getattr(e, "command", None)]
     return np.array(rows, dtype=float), hits, stamps, gate_frame, acts
+
+
+def corr(u, v):
+    if len(u) < 3 or np.std(u) < 1e-12 or np.std(v) < 1e-12:
+        return float("nan")
+    return float(np.corrcoef(u, v)[0, 1])
+
+
+def _selfcheck(a: np.ndarray, acts: list) -> tuple:
+    """САМОПРОВЕРКА: воспроизводит ли проба ФОРМУЛУ исхода из величин самого органа.
+
+    ⚠ Прежняя сверка сравнивала окно вигора с исходами держимых актов; после того как окно стало
+    хранить САМИ АКТЫ, такое сравнение выродилось бы в тождество — прибор проверял бы, что объект
+    равен себе. Поэтому здесь пересчитывается САМА ФОРМУЛА:
+
+        rpe = 0.15·((темп, если я на полотне, иначе 0) + команда · ответ_мира)
+        ответ_мира = clip(g_lon / шкала_покоя_продольной_грани, −1, 1)
+
+    Акт кадра k судится на кадре k+1: его команда — своя, а `g_lon`, «вне дороги» и авария —
+    СЛЕДУЮЩЕГО кадра (мир уже шагнул этой командой); чувство темпа читается ПРОШЛЫМ (`_last_speed`
+    обновляется в тике позже места штампа — установлено замером, а не предположено).
+    ⊗ Акты, чей исход переписан следом пригодности (авария задним числом), из сверки исключаются:
+    их значение по построению НЕ равно исходной формуле — в этом и смысл следа.
+    """
+    crash, zoom, glon, gscale = a[:, 3], a[:, 11], a[:, 14], a[:, 16]
+    off = a[:, 2]
+    bad = ok = 0
+    for k, (cmd, rpe) in enumerate(acts):
+        if rpe is None or len(cmd) < 2 or k + 1 >= len(a):
+            continue
+        if crash[k + 1] > 0.5 or float(rpe) < -0.2:      # удар и переписанные следом — не сюда
+            continue
+        pace = min(1.2, max(0.0, (zoom[k] - 1.0) / 0.04))
+        # ⚠ шкала берётся ПРОШЛАЯ: штамп стоит в начале тика, а грань `vest_lon` обновляется ниже
+        # по тому же тику (`_feel_load`) — то есть на момент штампа в ней лежит значение с кадра k
+        gs = gscale[k] or 1e-3
+        ans = min(1.0, max(-1.0, glon[k + 1] / gs))
+        exp = 0.15 * ((0.0 if off[k + 1] > 0.5 else pace) + float(cmd[1]) * ans)
+        if abs(exp - float(rpe)) < 1e-6:
+            ok += 1
+        else:
+            bad += 1
+    return (float(ok) / max(ok + bad, 1)), ok + bad
 
 
 def _branches(acts: list, stamps: list) -> dict:
@@ -150,21 +206,18 @@ def _branches(acts: list, stamps: list) -> dict:
         return {"n": 0, "agree": float("nan")}
     cmd = np.array([c for c, _r in ok_acts], dtype=float)
     rpe = np.array([r for _c, r in ok_acts], dtype=float)
-    kind = np.where(rpe < -0.11, 0, np.where(cmd > 0.1, 1, 2))       # 0 авария · 1 газ · 2 глохнет
-    # ⊙ САМОПРОВЕРКА: окно вигора наполняется ИЗ ЭТИХ ЖЕ штампов ⇒ хвосты обязаны совпасть точно
-    real = np.array(stamps, dtype=float)
-    k = min(len(real), len(rpe))
-    agree = float(np.mean(np.abs(real[-k:] - rpe[-k:]) < 1e-9)) if k > 0 else float("nan")
-    # ТЕМП, восстановленный из штампа газовой ветви: rpe = 0.05 + 0.15·pace − 0.15·max(0, thr−pace)
-    g = kind == 1
-    pace = np.full(len(rpe), np.nan)
-    if g.any():
-        p_short = (rpe[g] - 0.05 + 0.15 * cmd[g]) / 0.3      # случай thr > pace (есть недобор)
-        p_full = (rpe[g] - 0.05) / 0.15                      # случай thr ≤ pace (недобора нет)
-        pace[g] = np.where(p_short < cmd[g], p_short, p_full)
-    short = np.where(g, 0.15 * np.maximum(0.0, cmd - pace), 0.0)     # СКОЛЬКО отнял недобор
-    return {"n": len(rpe), "cmd": cmd, "rpe": rpe, "kind": kind, "pace": pace, "short": short,
-            "agree": agree, "k": k}
+    # ⊙ Ветвей теперь ДВЕ, а не три: удар и всё остальное. «Глохнет = −0.05» снята 08-05 — не-акт
+    # перестал штамповаться как проваленный акт, и при нулевой команде исход равен нулю САМ.
+    # Некрашевая ветвь ограничена 0.15·(темп + thr·ответ) ∈ [−0.15, +0.33], удар ≤ −0.65 ⇒ порог
+    # −0.2 разделяет их с большим запасом и не зависит от подбора.
+    kind = np.where(rpe < -0.2, 0, np.where(cmd > 0.1, 1, 2))        # 0 удар · 1 акт · 2 не жал
+    # ⊙ окно вигора теперь хранит САМИ АКТЫ и только те, где я действительно жал ⇒ сверяется его
+    # СОСТАВ (сколько актов туда попало), а формула проверяется отдельно, в `_selfcheck`
+    real = np.array([float(e.outcome_rpe) for e in stamps
+                     if getattr(e, "outcome_rpe", None) is not None], dtype=float)
+    k = int(len(real))
+    agree = float("nan")
+    return {"n": len(rpe), "cmd": cmd, "rpe": rpe, "kind": kind, "agree": agree, "k": k}
 
 
 def main():
@@ -177,8 +230,8 @@ def main():
     tot = Counter()
     for s in SEEDS:
         a, hits, stamps, gate, acts = run_one(s)
-        spd, carx, off, crash, cspd, habit, cap, vig, thr, thr_prev, vo, zoom, nvh, lap = (
-            a[:, i] for i in range(14))
+        spd, carx, off, crash, cspd, habit, cap, vig, thr, thr_prev, vo, zoom, nvh, lap, glon, glat = (
+            a[:, i] for i in range(16))
         enters = float(off[0] + np.sum((off[1:] > 0.5) & (off[:-1] < 0.5)))
         row = (float(spd.mean()), float((spd > 0.05).mean()), float(off.sum()), enters,
                float(np.abs(carx).mean()), float(hits["ударов"]), float(lap.max() + 1),
@@ -202,45 +255,84 @@ def main():
           f"   ⚠ «съезд» здесь — КАДРЫ (уровень), прочие — события")
     print("  ⚠ пара «кадров вне ⊕ входов» обязательна: один вход при огромной доле = уехал насовсем")
 
+    # ── ЧЕМ СЪЕЗД СТÓИТ САМ ПО СЕБЕ ────────────────────────────────────────────────────────
+    # ⊙⊙⊙⊙ ВОПРОС, ОТ КОТОРОГО ЗАВИСИТ, ЧЕМ ЛЕЧИТЬ. Если вне полотна медленнее — среда сама несёт
+    # цену, и возврат окупается БЕЗ награды за него. Если одинаково — в этом мире съезд не стоит
+    # ничего, и держать на дороге может только ЦЕЛЬ (маршрут лежит на полотне), а никак не кнут.
+    print("\n" + "=" * 88)
+    print("ЦЕНА СЪЕЗДА — что мир отвечает сам, без наказания\n")
+    print(f"{'сид':>4}{'скорость НА':>13}{'скорость ВНЕ':>14}{'отношение':>11}"
+          f"{'v_open НА':>11}{'v_open ВНЕ':>12}{'газ НА':>9}{'газ ВНЕ':>10}")
+    for s, a, _st, _g, _ac in diag:
+        spd, off, vo, thr = a[:, 0], a[:, 2], a[:, 10], a[:, 8]
+        on, out = off < 0.5, off > 0.5
+        f = lambda v, m: (float(v[m].mean()) if m.any() else float("nan"))  # noqa: E731
+        r = (f(spd, out) / f(spd, on)) if (on.any() and f(spd, on) > 1e-9) else float("nan")
+        print(f"{s:>4}{f(spd, on):>13.3f}{f(spd, out):>14.3f}{r:>11.2f}"
+              f"{f(vo, on):>11.3f}{f(vo, out):>12.3f}{f(thr, on):>9.3f}{f(thr, out):>10.3f}")
+    print("  ⚠ отношение ≈ 1 ⇒ трава едет как асфальт: цена съезда в этом мире НЕ СУЩЕСТВУЕТ,")
+    print("    и «поощрять возврат» придётся целью, а не средой")
+
+    # ── ОТВЕЧАЕТ ЛИ МИР НА ПЕДАЛЬ ──────────────────────────────────────────────────────────
+    print("\n" + "=" * 88)
+    print("ОТВЕТ МИРА НА КОМАНДУ — телом (g_lon), а не зрительным зумом\n")
+    print(f"{'сид':>4}{'g_lon при газе':>16}{'g_lon при нуле':>16}{'corr(газ,g_lon)':>17}"
+          f"{'corr(зум,g_lon)':>17}{'|g_lat|':>9}{'corr(темп,V)':>14}{'темп макс':>11}{'V макс':>9}")
+    for s, a, _st, _g, _ac in diag:
+        spd, thr, zoom, glon, glat = a[:, 0], a[:, 8], a[:, 11], a[:, 14], a[:, 15]
+        gas = thr > 0.1
+        c1 = corr(thr[1:], glon[1:]); c2 = corr(zoom[1:], glon[1:])
+        # ⊙⊙ ЗНАЕТ ЛИ ТЕЛО, КАК БЫСТРО ОНО ИДЁТ. `speed_frac` = (зум−1)/0.04, зажат сверху единицей,
+        # и именно он даёт полю `v_now`. Если связь с настоящей скоростью слаба или упирается в
+        # потолок — поле СЧИТАЕТ, что машина уже на проектном темпе, и тормозит на разгоне.
+        pace = np.clip((zoom - 1.0) / 0.04, 0.05, None)
+        print(f"{s:>4}{(glon[gas].mean() if gas.any() else np.nan):>16.4f}"
+              f"{(glon[~gas].mean() if (~gas).any() else np.nan):>16.4f}"
+              f"{c1:>+17.3f}{c2:>+17.3f}{np.abs(glat).mean():>9.3f}"
+              f"{corr(pace, spd):>+14.3f}{pace.max():>11.3f}{spd.max():>9.2f}")
+    print("  ⊙ если corr(газ, g_lon) заметно выше corr(зум, g_lon) — тело знает ответ мира ЛУЧШЕ,")
+    print("    чем зрение, и исход акта надо читать им (сейчас читается зумом)")
+
     # ── ЗАМОК ──────────────────────────────────────────────────────────────────────────────
     print("\n" + "=" * 88)
     print("ЗАМОК ВИГОРА — ветви штампов (пересчёт из своей команды ⊕ своего чувства темпа)\n")
-    print(f"{'сид':>4}{'штампов':>9}{'авария':>9}{'ГАЗ':>7}{'глохнет':>9}"
-          f"{'из газа <0':>12}{'доля ≥0':>9}{'сверка':>9}{'ср.газ':>8}{'ср.темп':>9}"
-          f"{'НЕДОБОР':>9}{'мёртвая':>9}")
+    print(f"{'сид':>4}{'штампов':>9}{'удар':>7}{'АКТ':>7}{'не жал':>9}"
+          f"{'акт наказан':>13}{'доля ≥0':>9}{'сверка':>9}{'ср.команда':>12}{'ср.исход':>10}"
+          f"{'мёртвая':>9}")
     for s, a, stamps, gate, acts in diag:
         b = _branches(acts, stamps)
         if not b.get("n"):
             print(f"{s:>4}{'актов со штампом нет':>50}")
             continue
-        kind, rpe, cmd, pace, short = b["kind"], b["rpe"], b["cmd"], b["pace"], b["short"]
+        kind, rpe, cmd = b["kind"], b["rpe"], b["cmd"]
         g = kind == 1
         neg_gas = float((rpe[g] < 0).mean()) if g.any() else float("nan")
-        print(f"{s:>4}{b['n']:>9}{(kind == 0).mean():>9.0%}{g.mean():>7.0%}"
-              f"{(kind == 2).mean():>9.0%}{neg_gas:>12.0%}{(rpe >= 0).mean():>9.0%}"
-              f"{b['agree']:>9.0%}{(cmd[g].mean() if g.any() else np.nan):>8.3f}"
-              f"{(np.nanmean(pace[g]) if g.any() else np.nan):>9.3f}"
-              f"{(short[g].mean() if g.any() else np.nan):>9.3f}"
-              f"{(gate if gate >= 0 else -1):>9}")
+        sc, sc_n = _selfcheck(a, acts)
+        print(f"{s:>4}{b['n']:>9}{(kind == 0).mean():>7.0%}{g.mean():>7.0%}"
+              f"{(kind == 2).mean():>9.0%}{neg_gas:>13.0%}{(rpe[g] >= 0).mean() if g.any() else np.nan:>9.0%}"
+              f"{sc:>9.0%}{(cmd[g].mean() if g.any() else np.nan):>12.3f}"
+              f"{rpe.mean():>10.4f}{(gate if gate >= 0 else -1):>9}")
+        print(f"      ⊙ окно вигора: {b['k']} актов · формула воспроизведена на {sc_n} актах")
     print("\n  ⚠ сверка < 100% ⇒ журнал и окно разошлись, и ВЕТВИ ЧИТАТЬ НЕЛЬЗЯ")
-    print("  · «из газа <0» = акт совершён (thr > 0.1) и НАКАЗАН ⇒ инерция тела записана миру;")
-    print("  · «глохнет» = педаль не жалась вовсе ⇒ поднять её нечему, недобор ни при чём;")
-    print("  · «НЕДОБОР» = сколько штрафа отнял член 0.15·max(0, thr − pace) в среднем по газу;")
-    print(f"  · «мёртвая» = кадр, где окно набрало {_VIGOR_MIN}; до него pace_floor = 0 ПО ПОСТРОЕНИЮ")
+    print("  · «акт наказан» = жал (thr > 0.1) и получил минус ⇒ мир не ответил на команду;")
+    print("  · «не жал» больше НЕ штрафуется: при нулевой команде исход равен нулю сам собой;")
+    print(f"  · «мёртвая» = кадр, где окно набрало {_VIGOR_MIN}; до него вигор 0 ПО ПОСТРОЕНИЮ")
 
     # ── КТО СВЯЗЫВАЕТ ПЕДАЛЬ ───────────────────────────────────────────────────────────────
     print("\n" + "=" * 88)
-    print("КТО СВЯЗЫВАЕТ ПЕДАЛЬ (итог совпал с этим звеном, ±0.02)\n")
-    print(f"{'сид':>4}{'привычка':>10}{'кап поля':>10}{'ВИГОР':>8}{'ничьё':>8}"
-          f"{'ср.привычка':>13}{'ср.кап':>9}{'ср.вигор':>10}{'ср.итог':>9}")
+    print("ЧТО СТОИТ ЗА ПЕДАЛЬЮ (итог совпал с этим звеном, ±0.02)\n")
+    print(f"{'сид':>4}{'разведка':>10}{'НАМЕРЕНИЕ':>11}{'вигор':>8}{'ничьё':>8}"
+          f"{'ср.разведка':>13}{'ср.намер.':>11}{'ср.вигор':>10}{'ср.итог':>9}")
     for s, a, _stamps, _gate, _acts in diag:
-        habit, cap, vig, thr = a[:, 5], a[:, 6], a[:, 7], a[:, 8]
+        habit, want, vig, thr = a[:, 5], a[:, 6], a[:, 7], a[:, 8]
         b_h = np.abs(thr - habit) <= 0.02
-        b_c = (np.abs(thr - cap) <= 0.02) & ~b_h
+        b_c = (np.abs(thr - want) <= 0.02) & ~b_h
         b_v = (np.abs(thr - vig) <= 0.02) & ~b_h & ~b_c
-        print(f"{s:>4}{b_h.mean():>10.0%}{b_c.mean():>10.0%}{b_v.mean():>8.0%}"
-              f"{1 - (b_h | b_c | b_v).mean():>8.0%}{habit.mean():>+13.3f}{cap.mean():>+9.3f}"
+        print(f"{s:>4}{b_h.mean():>10.0%}{b_c.mean():>11.0%}{b_v.mean():>8.0%}"
+              f"{1 - (b_h | b_c | b_v).mean():>8.0%}{habit.mean():>+13.3f}{want.mean():>+11.3f}"
               f"{vig.mean():>+10.3f}{thr.mean():>+9.3f}")
+    print("  ⊙ «ничьё» теперь НОРМА, а не дефект: итог = намерение ⊕ разведка, взвешенная открытостью,")
+    print("    и совпадать с ОДНИМ звеном ему больше незачем — вигор с педали снят вовсе")
     return 0
 
 

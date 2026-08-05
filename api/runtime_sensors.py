@@ -2738,8 +2738,11 @@ class SensorsMixin:
     # How each grain of the discomfort organ SOUNDS when the body reports it. Not emotion words —
     # a load is not a feeling about anything, and naming it «тревога» would be the categorical
     # mislabel the project avoids. Each says what the BODY is doing.
+    # ⊙ Вестибулярная грань РАЗДЕЛЕНА на две (08-05): у них разные причины — одна отвечает рулю,
+    # другая педали, — и разные слова. Прежде обе приходили одним `hypot` и звучали как «мотает».
     _BODY_WORDS = {
-        "vestibular": "меня мотает и ведёт вбок сильнее обычного",
+        "vest_lat": "меня ведёт вбок сильнее обычного",
+        "vest_lon": "меня вдавливает в сиденье и бросает вперёд сильнее обычного",
         "pressure": "вокруг теснее обычного, среда давит",
         "near": "что-то подошло ко мне слишком близко",
     }
@@ -3303,7 +3306,7 @@ class SensorsMixin:
 
     def feed_video_frame(self, frame, focus=None, frame_right=None, depth=None, semantic=None,
                          nav=0.0, depth_law=None, crashed=False, crash_speed=0.0, crash_kinds=0,
-                         g_lat=0.0, g_lon=0.0,
+                         g_lat=0.0, g_lon=0.0, offroad=False,
                          skip_recall=False, dt=0.18, thin=False, parvo=False,
                          ui: bool = False, objects: bool = True) -> dict:
         """Streaming vision — one frame of a continuous video (webcam / clip) through the STATEFUL
@@ -3336,22 +3339,42 @@ class SensorsMixin:
                 prev_thr = float(prev_motor.command[1]) if len(prev_motor.command) > 1 else 0.0
                 if crashed:
                     prev_motor.outcome_rpe = -(0.65 + 0.5 * float(crash_speed))   # faster crash → worse lesson
-                elif prev_thr > 0.1:
-                    _vs0 = getattr(self, "_video_stream", None)
-                    _zoom = float(getattr(_vs0, "_last_speed", 1.0) or 1.0)       # own speed sense, ~[0.96..1.04]
-                    _pace = float(min(1.2, max(0.0, (_zoom - 1.0) / 0.04)))       # 0 crawl → 1 full design pace
-                    # ⊙⊙ THE WORLD ANSWERING THE COMMAND, not the achieved speed alone (Igor 2026-07-25:
-                    # «газую — дерево останавливает движение — ломается связь»). Asking for pace and NOT
-                    # getting it is a body HELD — a nose against a tree, a kerb under the camera — and the
-                    # old form scored exactly that at +0.05, mildly GOOD, because it only ever looked at
-                    # what was achieved and never at what was asked. The command is right here
-                    # (`prev_thr`), so the shortfall is charged on the SAME scale the pace is paid on:
-                    # efference vs afference, no new constant. Pace still pays — «скорость сама цель»
-                    # is untouched: full throttle answered by full pace reads +0.20 exactly as before.
-                    prev_motor.outcome_rpe = (0.05 + 0.15 * _pace
-                                              - 0.15 * max(0.0, prev_thr - _pace))
                 else:
-                    prev_motor.outcome_rpe = -0.05         # stalled — no novelty gained
+                    # ⊙⊙⊙⊙ ИСХОД АКТА = ПРОДВИНУЛСЯ ЛИ Я ПО СВОЕМУ ПУТИ ⊕ ОТВЕТИЛ ЛИ МИР НА КОМАНДУ.
+                    # Две безразмерные величины, обе ПРОЖИТЫЕ, одна общая шкала — и ни одного гейта.
+                    #
+                    # ① ОТВЕТ МИРА читается ТЕЛОМ. Прежняя форма выводила его из зрительного ЗУМА и
+                    #   считала «недобор» как `thr − pace`, то есть сравнивала команду с УРОВНЕМ
+                    #   скорости; но команда на этой педали — УСКОРЕНИЕ, и её прямое следствие есть
+                    #   продольная перегрузка. Мерено 08-05, три сида: corr(газ, g_lon) = +0.75…+0.85,
+                    #   а corr(зум, g_lon) = −0.51…−0.56 — зрение отвечает на этот вопрос ХУЖЕ, чем
+                    #   тело, и с обратным знаком. Согласие команды и последствия — это произведение:
+                    #   попросил разгон и получил его (или попросил тормоз и получил) → плюс; попросил
+                    #   и не получил (нос в дерево, бордюр) → минус. Ноль команды даёт ноль исхода —
+                    #   и этим САМ СОБОЙ снимается ветвь «глохнет = −0.05».
+                    # ⊗⊗ Та ветвь была вторым замком педали: НЕ-АКТ штамповался как ПРОВАЛЕННЫЙ АКТ,
+                    #   а вигор (доля исходов ≥ 0) на этом падал и переставал поднимать педаль, из-за
+                    #   которой акт бы и случился. Мерено: «глохнет» 49-60% всех штампов.
+                    # ⊙ Шкала не заводится: `vest_lon` — собственная медленная шкала покоя той самой
+                    #   грани, которую тело уже держит для продольной нагрузки. Разделение вестибуляра
+                    #   (08-05) окупилось здесь же — до него величина была схлопнута с боковой.
+                    #
+                    # ② ПРОДВИНУЛСЯ — темп, и он платит ТОЛЬКО НА СВОЁМ ПУТИ (Igor 08-05: «не
+                    #   наказывать каждый кадр за выезд, а поощрять за возврат»). Это не награда за
+                    #   возврат и не штраф за съезд: цель — продвижение ПО МАРШРУТУ, а маршрут лежит
+                    #   на полотне, поэтому скорость по траве просто не засчитывается. Возврат
+                    #   возвращает оплату — то есть поощряется ровно то, что просил Игорь, но
+                    #   СЛЕДСТВИЕМ цели, а не отдельным членом.
+                    # ⚠ И это ещё не полноценная цель: маршрут как таковой (`_stretch_expect`) ждёт
+                    #   кругов, а эпистемический драйв до педали не доходит. Здесь стоит минимальная
+                    #   честная форма — «моё продвижение там, где я намерен ехать».
+                    _vs0 = getattr(self, "_video_stream", None)
+                    _zoom = float(getattr(_vs0, "_last_speed", 1.0) or 1.0)       # own speed sense
+                    _pace = float(min(1.2, max(0.0, (_zoom - 1.0) / 0.04)))       # 0 crawl → 1 design pace
+                    _gs = float((getattr(self, "_disc_scales", None) or {}).get("vest_lon", 0.0)) or 1e-3
+                    _answered = float(min(1.0, max(-1.0, float(g_lon) / _gs)))
+                    prev_motor.outcome_rpe = 0.15 * (
+                        (0.0 if bool(offroad) else _pace) + prev_thr * _answered)
                 # ⊗ A «motor prediction error» stood here — expected rpe minus lived — and it both
                 # emitted a jolt and GATED the grounding of words. Measured 07-28: the expectation is
                 # near-constant (−0.795) while the outcome is −1.0 on a crash and +0.1 otherwise, so
@@ -3370,11 +3393,23 @@ class SensorsMixin:
                 # …and it joins the TAKE — the running record of what acting here has been paying,
                 # which is what the pedal's vigor reads (the dopamine tone, one floor below the
                 # per-act signal). Kept here, at the one moment an outcome becomes known.
-                _vh = getattr(self, "_vigor_hist", None)
-                if _vh is None:
-                    from collections import deque as _dq
-                    _vh = self._vigor_hist = _dq(maxlen=_VIGOR_SLOW)
-                _vh.append(float(prev_motor.outcome_rpe))
+                # ⊗⊗ …И В ОКНО ПОПАДАЮТ ТОЛЬКО АКТЫ. Вигор есть «насколько тут окупается ДЕЙСТВИЕ»,
+                # поэтому кадр, в котором я не действовал, не свидетельствует о действии ВООБЩЕ —
+                # ни за, ни против. Прежде он свидетельствовал ПРОТИВ (−0.05), и это была половина
+                # замка педали; стоило снять штраф, как обнажилась вторая половина той же ошибки:
+                # ноль-исход попадал в окно и считался окупившимся (доля ≥0 взлетела до 96%, мерено).
+                # Обе беды — одна: НЕ-АКТ СУДИЛСЯ КАК АКТ. Порог тот же, что стоял в снятой ветви.
+                if abs(prev_thr) > 0.1:
+                    _vh = getattr(self, "_vigor_hist", None)
+                    if _vh is None:
+                        from collections import deque as _dq
+                        _vh = self._vigor_hist = _dq(maxlen=_VIGOR_SLOW)
+                    # ⊙⊙ В окне лежит САМ АКТ, а не копия его исхода. Копия была молчаливо
+                    # УСТАРЕВАЮЩЕЙ: след пригодности переписывает `outcome_rpe` подъезда задним
+                    # числом, когда авария всё-таки случилась (за тем он и нужен), — и вигор этого
+                    # пересмотра не видел ВООБЩЕ, продолжая считать те акты окупившимися. Ссылка
+                    # делает пересмотр видимым сама, и копия исчезает вместе с расхождением.
+                    _vh.append(prev_motor)
                 # …and this outcome colours the ROUTE — harm here (a crash, a bad scrape) raises a rolling
                 # «how badly it's going» that the next reper stamps onto the place, so the world beyond the
                 # turn is remembered as RISK, not geometry. A clean stretch lets it fade (max of decay, new).
@@ -3411,11 +3446,18 @@ class SensorsMixin:
                 # leaves gaps in the log (steady cruise isn't stored), so a hop-count age would
                 # over-reach the ~0.6s decay window. The true elapsed time is honest under any
                 # storage density (near a crash the danger ticks ARE all stored — distinct signatures).
+                # ⊗⊗⊗⊗ ЭТОТ СЛЕД НЕ ИСПОЛНЯЛСЯ НИ РАЗУ (найдено 08-05). Он ходил по `action_log`
+                # в поисках записей `action == "drive"`, а ездовой акт пишется с `store=False`
+                # («It is no longer STORED») и в журнал НЕ ПОПАДАЕТ ВОВСЕ — единственная запись
+                # «drive» во всём проекте именно такая. То есть механизм, чей комментарий выше
+                # обещает чинить «actively wrong credit, hence statistics-slow learning», молча
+                # обходил пустоту: цикл проходил чужие записи и выходил ни с чем. Классический
+                # тракт, питающийся нулём, и поймал его не счётчик, а вопрос «а где эти записи».
+                # ⇒ Акты держатся СВОИМ коротким следом: ссылки живы ровно столько, сколько нужно
+                # окну кредита (~1.5 с), и `outcome_rpe` проставляется тем же объектам, что уходят
+                # в окно вигора. Хранилище тут ни при чём — нужна ДОСЯГАЕМОСТЬ, а не персистентность.
                 _now = float(self.loop.ts)
-                for _idx in range(len(self.action_log._entries) - 1, -1, -1):
-                    _e = self.action_log._entries[_idx]
-                    if _e.action != "drive":
-                        continue
+                for _e in reversed(getattr(self, "_motor_recent", ()) or ()):
                     _age = _now - float(_e.ts)
                     if _age > 1.5:
                         break
@@ -3440,8 +3482,9 @@ class SensorsMixin:
                     parts.append("врезался в машину на перекрёстке")
                 if _k & 16:
                     parts.append("сбил пешехода")
-                if _k & 1:
-                    parts.append("вылетел с дороги")
+                # ⊗ «Вылетел с дороги» ЖИЛ ЗДЕСЬ и ушёл отсюда (08-05): съезд перестал быть ударом,
+                # а этот блок стоит внутри `if crashed:` — то есть рассказ о съезде выходил только
+                # тогда, когда рядом случался НАСТОЯЩИЙ удар. Переход живёт ниже, у уровня.
                 if parts:
                     if float(crash_speed) > 0.8:
                         parts.append("на скорости")
@@ -3460,6 +3503,22 @@ class SensorsMixin:
         if not parvo:                        # crash channel (pain + episodes + edge state) is thin-owned
             self._prev_crash_kinds = int(crash_kinds) if crashed else 0
             self._feel_load(g_lat, g_lon)    # vestibular: the body's own felt load (G the eye can't see)
+            # ⊙⊙ ПОЛОТНО ПОД КОЛЁСАМИ — УРОВЕНЬ, и живёт он тут, а не в маске ударов. Съезд и возврат
+            # суть ДВА ПЕРЕХОДА одного уровня; наказание за состояние их не различает вовсе — оно
+            # бьёт одинаково и на первом кадре в траве, и на трёхсотом, и потому не говорит, какое
+            # действие помогает. Переход же есть следствие АКТА, и его можно прожить.
+            _off = bool(offroad)
+            self._offroad_entered = _off and not bool(getattr(self, "_offroad", False))
+            self._offroad_returned = bool(getattr(self, "_offroad", False)) and not _off
+            self._offroad = _off
+            if self._offroad_entered:
+                try:                         # тот же примитив эпизода, что у ударов — но по переходу
+                    from process.chat import ingest_text_to_wave
+                    import threading as _th
+                    _th.Thread(target=ingest_text_to_wave, args=(self, "за рулём: вылетел с дороги"),
+                               kwargs={"source": "drive_incident"}, daemon=True).start()
+                except Exception:
+                    pass
         if focus is not None:                # a click = a SACCADE: hold the gaze there ~8 frames, then the
             try:                             # saliency map resumes choosing the most interesting point
                 vs._focus_point = (float(focus[0]), float(focus[1])) if focus else None
@@ -3729,70 +3788,53 @@ class SensorsMixin:
             # published for the NEXT build (the field is raised before the act, memory after it — a
             # frame of lag on a statement about the future costs nothing)
             self._fog_prior = _fog
-            # AFFORDANCE-FIELD reflex — innate, pre-categorical, and CONTINUOUS (Igor: «это же
-            # волновой процесс… нажать можно от 0 до 100 плавно»). The field's race already
-            # answers with a continuous quantity: v_open = the fastest pace fraction that still
-            # FLOWS (0 = nothing does, up to 1.3× current). The sandbox pedal is the same axis —
-            # target speed = v_max·(1+t)/2, so the medium's license IS a pedal position:
-            # cap = 2·v_open − 1. The old three-branch switch (free / squeezed / blocked, with
-            # fixed −0.82/−0.92 brake steps and an argmax-of-5-lanes side) discretised exactly
-            # what the wave computes smoothly — the branches, both brake constants and the lane
-            # quantisation collapse into the cap plus the streamline's own continuous lean.
+            # ПЕДАЛЬ ЕСТЬ АКТ, СВОДЯЩИЙ ПРОЖИТОЕ С НАМЕРЕННЫМ — и считает её ПОЛЕ, где лежит физика
+            # (`EyeField.pedal`: потребное ускорение до достижимого темпа на обязательном участке,
+            # в долях собственной власти тела). Здесь остаётся только применить и разведать вокруг.
+            #
+            # ⊗⊗⊗⊗ ЧТО ОТСЮДА СНЕСЕНО 08-05 И ПОЧЕМУ (Игорь: «прямые формулы „если поле открыто —
+            # ехать“ не валидны с точки зрения человека»):
+            #  · `cap = 2·v_open − 1` — закон педали ПЕСОЧНИЦЫ (`v_target = v_max·(1+t)/2`), а мир
+            #    сменился 07-31 на MetaDrive, где педаль — УСКОРЕНИЕ. Отображение пережило свой мир;
+            #  · гейт `_vopen <= _sf3·1.05` — заплата на этот закон, и та же заплата, что молча
+            #    умерла на несуществующем `_sf` и держала машину неподвижной трое суток;
+            #  · ветка `_cap <= −0.96` — заплата НА ЗАПЛАТУ (ползком, чтобы взгляд не замер);
+            #  · `_pf` как ПОЛ ПЕДАЛИ — вигор подпирал газ снизу, потому что «насколько быстро» не
+            #    говорил больше никто. Теперь говорит поле, и подпорка не нужна.
+            # ⊙⊙ ГЛАВНОЕ, ЧТО ЗДЕСЬ ИСПРАВЛЕНО, — НЕ ФОРМУЛА, А ВЛАДЕЛЕЦ: аффорданс есть ВОЗМОЖНОСТЬ
+            # действия (Гибсон), и разрешение по своей природе умеет только НЕ ЗАПРЕЩАТЬ. Побуждать
+            # им — категориальная ошибка, и она измерена: 699 актов подряд без единого нажатия.
+            # Побуждение приходит от намерения (спуск поля ⇒ куда я еду), мера — от физики прибытия,
+            # а `v_open` уходит туда, где ему место: в ОТКРЫТОСТЬ акта (насколько волен разброс).
             try:
                 _vs3 = getattr(self, "_video_stream", None)
                 _fld3 = getattr(_vs3, "_last_field", None)
                 if _fld3 is not None and getattr(_fld3, "phi", None) is not None:
-                    _sf3 = float(getattr(_fld3, "_sf", 1.0) or 1.0)
                     _vopen = float(getattr(_fld3, "v_open", 0.0) or 0.0)
-                    # v_open is a probe AROUND my current pace (bisection tops out at 1.3×sf), not
-                    # an absolute license — capping the pedal by it while STANDING self-locks the
-                    # car at zero (2·0.065−1 = −0.87 forever; the 2-min smoke sat at lap 0). The
-                    # asymmetry is honest: UPWARD the medium's ceiling is UNMEASURED beyond the
-                    # probe → only the ratchet climbs; DOWNWARD v_open IS the license and the cap
-                    # is its continuous pedal position: cap = 2·v_open − 1.
-                    # ⊙⊙⊙ HOW HARD IT IS WORTH TRYING — VIGOR, and it is what used to be missing.
-                    # The pace used to be a RATCHET: +0.08 per tick whenever the field did not
-                    # object (`v_open > sf·1.05`), dropped to the licence otherwise. Three constants
-                    # and a gate standing in for a quantity the substrate did not have — and they
-                    # bound the pedal in 88-90% of frames in both worlds, which is why the floor
-                    # could never be removed: nothing else said HOW FAST.
-                    # In the animal that quantity is the tonic dopamine tone ≈ the average rate of
-                    # reward (Niv, Shadmehr: movements are vigorous where the environment pays and
-                    # sluggish where it does not; the basal ganglia set energy, not choice). The
-                    # stream is already here — every motor act gets its `outcome_rpe` stamped the
-                    # next tick — and it measures right (probe 07-28, 1400 frames): the city sits at
-                    # −0.022 against the ring's +0.045, ~1.5σ apart, and it DROPS before a crash
-                    # (−0.036 vs +0.009, ±0.017 at 2·SE) because a body held by a kerb is a command
-                    # the world stopped answering.
-                    # The tone is the SHARE OF ACTS THAT PAID OFF over that window — dimensionless in
-                    # [0, 1] by construction, so nothing has to be scaled into pedal units and no
-                    # constant survives the translation. ⊗ First form measured and rejected the same
-                    # hour: integrating the phasic term (fast window minus my own baseline, over σ)
-                    # has ZERO MEAN BY CONSTRUCTION — the integral is a random walk that cannot find
-                    # an equilibrium, because the drive does not depend on what the integral has
-                    # already done. It drifted the pace to +0.087 and cost the ring 3.4 → 4.75
-                    # crashes per lap at 0.913 → 0.719 speed. The share has no such defect: it is a
-                    # LEVEL, read off the world.
-                    # ⊙⊙ And the level is the one the ratchet had been groping toward: 1 − 0.69 =
-                    # 0.31 in the city against a ratchet that settled at 0.22-0.36, and 1 − 0.47 =
-                    # 0.53 on the ring against 0.53-0.61. Same number, now with a meaning — and the
-                    # accumulator disappears with the constant: pace stops being carried state.
+                    # ⊙⊙⊙ ВИГОР ОСТАЁТСЯ ТОНУСОМ, НО ПЕРЕСТАЁТ БЫТЬ ПОДПОРКОЙ. Доля окупившихся актов
+                    # (Niv, Shadmehr: движения энергичны там, где среда платит) — величина честная и
+                    # мерена (07-28: город −0.022 против кольца +0.045, падает ПЕРЕД аварией). Но
+                    # полом педали она стояла лишь потому, что «насколько быстро» не говорил больше
+                    # никто; теперь говорит физика прибытия, и вигор снят с газа. Публикуется как
+                    # тонус — его читают приборы и он ждёт своего настоящего потребителя.
                     _pf = 0.0
                     _vh = getattr(self, "_vigor_hist", None)
                     if _vh is not None and len(_vh) >= _VIGOR_MIN:
-                        _pf = float((_np.fromiter(_vh, float) >= 0.0).mean())
-                    self._motor_vigor = _pf                      # surfaced: the tone behind the pedal
-                    if _vopen <= _sf3 * 1.05:                    # the medium is not letting me — licence
-                        _cap = 2.0 * _vopen - 1.0                #   DOWNWARD v_open IS the licence, and
-                        _pf = float(min(_pf, max(0.0, _cap)))    #   the cap is its pedal position;
-                        throttle = float(min(throttle, _cap))    #   UPWARD it is unmeasured (the probe
-                        if _cap <= -0.96:                        #   tops out at 1.3×sf), so vigor rules
-                            # a DEAD stop froze the view and the field never re-decided (16 sim-s
-                            # parked, debug 2026-07-03): perception needs the scene to keep
-                            # shifting — a barely-perceptible creep is the eye's saccade
-                            throttle = float(max(throttle, -0.96))
-                    self._pace_floor = _pf
-                    throttle = float(_np.clip(max(throttle, _pf), -1.0, 1.0))
+                        _rp = [e.outcome_rpe for e in _vh if e.outcome_rpe is not None]
+                        _pf = float(_np.mean(_np.fromiter(_rp, float) >= 0.0)) if _rp else 0.0
+                    self._motor_vigor = self._pace_floor = _pf
+                    # ⊙⊙ АКТ = НАМЕРЕНИЕ ⊕ РАЗВЕДКА ВОКРУГ НЕГО, и открытость разведки — это `v_open`
+                    # (Игорь 08-05: «v_open может управлять тем, насколько открыто действие в моторном
+                    # слоте»). Гибсоновски это и есть аффорданс: среда не диктует команду, она задаёт,
+                    # НАСКОЛЬКО ВОЛЕН акт. Тесно — щупать нечем и незачем; просторно — форай широкий.
+                    # Разведка остаётся собственным блужданием тела (`_motor_throttle`), но теперь она
+                    # ходит ВОКРУГ намерения, а не вместо него.
+                    # ⚠ Форма ровно та же, что у РУЛЯ строкой ниже (`steer + 0.55·escape_dir`):
+                    # собственное блуждание тела ⊕ то, что говорит поле. Прежде педаль была
+                    # исключением — у неё поле стояло не слагаемым, а ПОТОЛКОМ.
+                    _want = float(getattr(_fld3, "pedal", 0.0) or 0.0)
+                    _open = float(_np.clip(_vopen, 0.0, 1.0))
+                    throttle = float(_np.clip(_want + _open * throttle, -1.0, 1.0))
                     # the lean is the STREAMLINE's own — the continuous direction of the descent
                     # IS the wheel's command, applied ALWAYS: on a free straight it vanishes by
                     # itself (the descent runs straight). It used to be gated by «how much pace
@@ -3827,6 +3869,14 @@ class SensorsMixin:
                 # existed only to keep that recall affordable and discriminating.
                 self._pending_motor_entry = self._record_action(
                     "drive", command=[steer, throttle], store=False)
+                # …и он же ложится в КОРОТКИЙ СЛЕД — окно кредита аварии (см. выше). Не хранилище:
+                # ссылки нужны ровно на время, за которое подъезд успевает стать причиной удара.
+                _mr = getattr(self, "_motor_recent", None)
+                if _mr is None:
+                    from collections import deque as _dq2
+                    _mr = self._motor_recent = _dq2(maxlen=40)
+                if self._pending_motor_entry is not None:
+                    _mr.append(self._pending_motor_entry)
             except Exception:
                 pass
             try:
@@ -5221,10 +5271,24 @@ class SensorsMixin:
         srcs[source] = float(min(1.0, max(0.0, (raw - scale) / scale)))   # excess over the typical ride ∈ [0,1]
 
     def _feel_load(self, g_lat: float, g_lon: float) -> None:
-        """VESTIBULAR grain (Igor 2026-07-21) — the specific force the eye can't see: lateral (a
-        corner's sideways throw, centripetal yaw_rate·speed) + longitudinal (a brake's shove,
-        Δspeed/dt). Its magnitude is one source of the tonic discomfort organ (`_feel`). The sandbox
-        feeds it from MetaDriveWorld; CARLA feeds the same from the IMU — one organ, two sources."""
-        import numpy as _np
-        self._feel("vestibular", float(_np.hypot(float(g_lat), float(g_lon))))
+        """VESTIBULAR grains (Igor 2026-07-21) — the specific force the eye can't see, and there are
+        TWO of them because they are consequences of DIFFERENT acts: lateral (a corner's sideways
+        throw, yaw_rate·speed) answers the WHEEL, longitudinal (Δspeed/dt) answers the PEDAL.
+        The sandbox feeds them from MetaDriveWorld; CARLA feeds the same from the IMU.
+
+        ⊗⊗⊗⊗ THEY USED TO ARRIVE AS ONE NUMBER — `hypot(g_lat, g_lon)` — so «thrown sideways in a
+        bend» and «pressed into the seat under power» were literally indistinguishable to the
+        substrate, and every consequence of steering was summed with every consequence of the pedal
+        before anything could read either. Igor 08-05: «моторный слот нажатия на педаль и руление —
+        это непрямое действие с обратной связью». The feedback was arriving and was destroyed in the
+        first line that touched it. Nothing needed building: the discomfort organ is grain-wise BY
+        DESIGN — each source carries its own slow rest-scale precisely because units and typical
+        loads differ — so splitting is using the organ as written, not adding a mechanism.
+        ⊙ Measured the same day: `corr(throttle, g_lon) = +0.708` while the visual zoom the outcome
+        is currently inferred from gives −0.301. The body knows the world's answer to the pedal, and
+        knows it better than sight.
+        ⊙ The magnitude is NOT lost: the organ takes the MAX across grains, so a load on either axis
+        raises the tone exactly as before — what changes is that they can now be told apart."""
+        self._feel("vest_lat", abs(float(g_lat)))    # the WHEEL's answer — cornering load
+        self._feel("vest_lon", abs(float(g_lon)))    # the PEDAL's answer — surge and shove
 

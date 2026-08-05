@@ -117,9 +117,11 @@ def main() -> None:
     rt._feel("pressure", 0.6)                          # a hard squeeze — high over pressure's own scale
     p_high = rt.loop._disc_sources.get("pressure", 0.0)
     # co-active grains: a loud vestibular load + a quiet pressure → the vector is the MAX
-    rt._feel("vestibular", 5.0 * float(getattr(rt, "_disc_scales", {}).get("vestibular", 0.3)))
+    # ⊙ Грань РАЗДЕЛЕНА 08-05 на `vest_lat` (ответ рулю) и `vest_lon` (ответ педали) — прежде обе
+    # приходили одним `hypot` и были неразличимы. Здесь берётся боковая: смысл проверки тот же.
+    rt._feel("vest_lat", 5.0 * float(getattr(rt, "_disc_scales", {}).get("vest_lat", 0.3)))
     rt._feel("pressure", 0.15)
-    v_only = rt.loop._disc_sources.get("vestibular", 0.0)
+    v_only = rt.loop._disc_sources.get("vest_lat", 0.0)
     combined = max(rt.loop._disc_sources.values())
     print(f"   pressure: ordinary={p_ord:.3f}  hard={p_high:.3f}   |   "
           f"co-active max: vestibular={v_only:.3f} → vector={combined:.3f}")

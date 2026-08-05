@@ -414,16 +414,24 @@ class MetaDriveWorld:
             bits |= (1 << 4)
         if info.get("crash_object") or info.get("crash_building"):
             bits |= (1 << 5)
+        # ⊗⊗⊗⊗ СЪЕЗД — УРОВЕНЬ, А НЕ УДАР, и в биты он больше не идёт (08-05, Игорь: «не наказывать
+        # каждый кадр за выезд, а поощрять за возврат»). Прежде `out_of_road` подмешивался в маску
+        # ударов КАЖДЫЙ кадр, и субстрату сообщалась авария непрерывно: **~50% всех штампов вигора**
+        # были −0.65…−1.0 просто потому, что машина ехала по траве. Это наказание ЗА СОСТОЯНИЕ, у
+        # него нет градиента — оно не говорит, какое действие помогает, — и возврат на полотно,
+        # настоящий АКТ, не получал ничего. Уровень публикуется как `self.offroad`; цена съезда
+        # должна прийти от среды (трава хуже несёт) и от цели (маршрут лежит на дороге), не от кнута.
         self.offroad = bool(info.get("out_of_road"))
-        if self.offroad:
-            bits |= (1 << 0)
         if bits:
             self.hit_latch |= bits
             self.hit_latch_speed = max(self.hit_latch_speed, float(self.env.agent.speed))
             self.lap_crashes += 1
 
     def take_hits(self) -> "tuple[bool, float, int]":
-        kinds = int(self.hit_latch) | (1 if self.offroad else 0)
+        # ⊙ Латч отдаёт СОБЫТИЯ и только их. Уровень «вне полотна» жил здесь вторым слагаемым и
+        # переживал сброс латча, поэтому «съездов» считалось столько, сколько кадров: 329 кадров
+        # при ОДНОМ выезде читались как 329 аварий. Уровень спрашивать у `world.offroad`.
+        kinds = int(self.hit_latch)
         crashed = bool(kinds)
         speed = max(self.hit_latch_speed, self.speed if crashed else 0.0)
         self.hit_latch = 0

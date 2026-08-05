@@ -71,6 +71,7 @@ def run_one(seed: int):
                   depth_law=world.depth_law(), crashed=crashed, crash_speed=cspeed,
                   crash_kinds=kinds, g_lat=float(getattr(world, "g_lat", 0.0)),
                   g_lon=float(getattr(world, "g_lon", 0.0)),
+                  offroad=bool(getattr(world, "offroad", False)),
                   skip_recall=True, dt=0.06, thin=(i % 3 != 0))
         tr = rt.feed_video_frame(frame, **{k: v for k, v in kw.items() if k in _ACCEPTS})
         m = tr.get("motor") or {}
@@ -79,7 +80,9 @@ def run_one(seed: int):
         fov = getattr(vs, "_last_fovea", None) or {}
         rows.append((float(fov.get("cx", 0.5)), float(fov.get("cy", 0.5)), curv, steer,
                      float(world.car_x), float(world.speed),
-                     1.0 if (int(kinds or 0) & 1) else 0.0))
+                     # ⊙ уровень «вне полотна» спрашивается У МИРА: бит 0 нёс его до 08-05 и больше
+                     # не несёт — съезд перестал быть ударом, оставшись уровнем ⊕ двумя переходами
+                     float(bool(getattr(world, "offroad", False)))))
     return np.array(rows, dtype=float)
 
 
