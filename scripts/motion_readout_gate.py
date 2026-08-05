@@ -212,7 +212,7 @@ def drive_phase(frames=240, seed=0):
     rt = Runtime(auto_load=False)
     world = MetaDriveWorld(lights=[], city=True, seed=seed)
     steer = throttle = 0.0
-    rows, geo, law, bk = [], None, None, None
+    rows, geo, law, bk, loom = [], None, None, None, []
     # ⊗ ВТОРОЕ ПОЛЕ ОТСЮДА СНЕСЕНО. Оно стояло здесь один прогон и сделало свою работу: показало на
     # одной дороге, что короткая задержка бьёт длинную на КАЖДОЙ строке (d=227 +0.232 → +0.417,
     # d=113 +0.399 → +0.592). После этого поле переехало в тонкий тик, и держать второе значило бы
@@ -229,6 +229,8 @@ def drive_phase(frames=240, seed=0):
             thin=(i % 3 != 0))
         m = tr.get("motor") or {}
         steer = float(m.get("steer", 0.0)); throttle = float(m.get("throttle", 0.0))
+        # ⊙ РЕФЛЕКС ЖИВЁТ В ТОНКОМ, и частоту его надо мерить ТАМ ЖЕ, а не по толстым тикам.
+        loom.append(float(getattr(getattr(rt, "_video_stream", None), "_last_looming", 0.0)))
         if i % 3 != 0:
             continue
         vs = getattr(rt, "_video_stream", None)
@@ -335,13 +337,23 @@ def drive_phase(frames=240, seed=0):
             s_f, w_f = field_shift(mo[1], mo[2], gg["yb"], gg["bd"], bk, SCALE)
             rec += [pace_of(s_f, gg["d"], gg["fpx"], 0.06, float(law["v_design"])), w_f, s_f]
         rows.append(rec)
+    # ⊗⊗⊗⊗ НАДВИГАНИЕ ПОСЛЕ СНОСА `_looming`: величина сменилась вместе с органом (сдвиг в сорока
+    # корзинах → доля расширения), поэтому переводилось не число, а ЧАСТОТА срабатывания — она и
+    # калибровалась «на живом POV-видео». Прежний порог давал 1.7% тонких тиков; проверяем, что
+    # новый даёт столько же. ⚠ Первый заход поставил порог, снятый на расширении ЗА ТИК, против
+    # величины ЗА ПРОЕКТНЫЙ тик (÷rel) и дал 20.9% — единицы решают, и ловится это только здесь.
+    lm = np.array(loom, dtype=float) if loom else np.zeros(0)
+    if len(lm) > 8:
+        print(f"\n④ НАДВИГАНИЕ — рефлекс на радиальной компоненте поля ({len(lm)} тонких тиков)")
+        print(f"   размах {lm.min():+.5f}…{lm.max():+.5f} · СРАБАТЫВАЕТ в "
+              f"{float((lm >= 0.0441).mean()):.1%} тиков (эталон — 1.7%, как у снесённого органа)")
     return np.array(rows, dtype=float), geo
 
 
 def main():
     from process.metadrive_world import MetaDriveWorld
     from process.motion_field import MotionField
-    from process.video import _egomotion, _ground_flow, _looming, _lk
+    from process.video import _egomotion, _ground_flow, _lk
 
     world = MetaDriveWorld(lights=[], seed=SEED)
     # ⊙ СТУПЕНЬКА ВЫВЕДЕНА, А НЕ ПОДОБРАНА. Орган `_egomotion` даёт до ±43 px ИСТОЧНИКА за толстый
@@ -373,7 +385,7 @@ def main():
             vxi, vyi, cfi = vx[b:-b, b:-b], vy[b:-b, b:-b], cf[b:-b, b:-b]
             tx, ty = MotionField.translation(vxi, vyi, cfi)
             ex = MotionField.expansion(vxi, vyi, cfi)
-            rec = [float(ex), float(_looming(prev, lk)),
+            rec = [float(ex), 0.0,      # ⊗ орган `_looming` СНЕСЁН — сверять не с чем
                    *[float(v) for v in _egomotion(prev, lk)], tx, ty,
                    float(world.speed) / max(world.v_design_ms, 1e-9)]
             for gg in geo:
@@ -399,8 +411,10 @@ def main():
     # (2) ЗНАК — это соглашение, а не согласие: `_egomotion` меряет сдвиг ВТОРОГО кадра относительно
     # первого, поле — наоборот, отсюда −0.76 там, где форма совпадает. Судим по |corr|, знак печатаем
     # отдельно как перевод. Само утверждение («считывание меряет ту же величину») не менялось.
-    print("① РАСШИРЕНИЕ ⊕ `_looming` — НАБЛЮДЕНИЕ, не гейт (см. шапку)")
-    print(f"   corr(поле, `_looming`) = {corr(lm, ex):+.3f}   ⊗ было +0.081 при снятии `_global_scale`")
+    print("① РАСШИРЕНИЕ — ⊗ ОРГАН `_looming` СНЕСЁН, сверять больше не с чем")
+    print("   Согласие СО ЗНАКОМ на ДОРОГЕ было +0.842 (239 тонких тиков) — это и был гейт на снос.")
+    print("   ⚠ Прежнее «+0.038, замена меняет ВЕЛИЧИНУ» снято ВНЕ дороги и против старого")
+    print("   `_global_scale`; на дороге и против поля это оказался ПЕРЕВОД, а не смена величины.")
     print(f"   размах поля: {ex.min():+.4f}…{ex.max():+.4f}")
 
     print("\n② СВОЁ СМЕЩЕНИЕ — среднее поля против фазовой корреляции")

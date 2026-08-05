@@ -110,49 +110,6 @@ def _egomotion(a, b) -> "tuple[int, int]":
     return int(round(dx * _back)), int(round(dy * _back))
 
 
-_LOOM_BINS: dict = {}                                # radial bin membership per frame shape (frame-independent)
-
-
-def _looming(prev, cur, nb: int = 40) -> int:
-    """Radial expansion between frames — an object growing from the centre (приближение = угроза).
-    The radial intensity profile is cross-correlated: an OUTWARD shift = the object's border moved
-    out = it's getting closer. Returns the shift in bins (>0 approach, <0 recede), no cv2 — the
-    innate looming detector of the magno path (a thing flying AT you → startle before you name it).
-    The radial histogram is a cached bin-index ⊕ np.bincount, not a per-bin Python loop (Δ=0)."""
-    def profile(f):
-        # ⊙⊙⊙⊙ ВЕЛИЧИНА ОТСЮДА — СДВИГ В СОРОКА РАДИАЛЬНЫХ КОРЗИНАХ, и на полном кадре он считался
-        # с 590 тыс. отсчётов вместо 37 тыс. Сорок корзин не становятся точнее от шестнадцатикратной
-        # выборки — они становятся дороже: 21 мс тонкого тика (`vision_scaling_probe`, ×26).
-        g = _lk(f).grey
-        h, w = g.shape
-        cache = _LOOM_BINS.get((h, w, nb))
-        if cache is None:                            # rad/bins depend only on shape → build once per shape
-            y, x = np.mgrid[0:h, 0:w]
-            rad = np.sqrt((x - w / 2.0) ** 2 + (y - h / 2.0) ** 2)
-            bins = np.linspace(0, rad.max(), nb + 1)
-            idx = np.searchsorted(bins, rad.ravel(), side="right") - 1   # bins[i]<=r<bins[i+1]; r==max excluded
-            valid = (idx >= 0) & (idx < nb)
-            iv = idx[valid]
-            cnt = np.bincount(iv, minlength=nb).astype(float)
-            cache = (iv, valid, np.where(cnt > 0, cnt, 1.0), cnt > 0)
-            _LOOM_BINS[(h, w, nb)] = cache
-        iv, valid, cnt_safe, nz = cache
-        s = np.bincount(iv, weights=np.abs(g).ravel()[valid], minlength=nb)
-        pr = np.where(nz, s / cnt_safe, 0.0)         # per-bin mean = Σ/count (identical to g[m].mean())
-        return pr - pr.mean()
-    pp, pc = profile(prev), profile(cur)
-    xc = np.correlate(pc, pp, mode="full")
-    # ⊙⊙⊙⊙ ЧАНК 2 ПЕРЕНОСА НА ЯДРО (08-05). Здесь стояла ПЯТАЯ копия одного и того же суждения:
-    # `argmax` ⊕ парабола по трём точкам вокруг пика — формула до знака та же, что в примитиве, и
-    # писалась независимо. Это и есть ответ на «почему ушли в множество решений»: суждение
-    # переоткрывалось в каждом органе, а с ним переоткрывались и его ловушки.
-    # ⊙ Физика остаётся здесь: радиальный профиль, сорок корзин, кросс-корреляция — свойство ЭТОГО
-    # органа. Забирается только выбор. ⊙ И зажим ±0.5, которого у местной копии не было: на плоской
-    # вершине парабола уводит вершину дальше соседнего отсчёта, то есть за пределы своей же тройки.
-    _shifts = [float(i - (nb - 1)) for i in range(len(xc))]
-    from process.delay_compare import select as _select
-    _sh, _, _ = _select(_shifts, xc.tolist(), identity=0.0)
-    return float(_sh)
 
 
 def _earned_disparity(left, right, with_conf: bool = False, gaze=None):
@@ -1863,7 +1820,7 @@ class VideoStream:
     """Drive the predictive vision loop over a frame sequence; report focus + prediction error."""
 
     def __init__(self, runtime, n_fixations: int = 1, parvo_window: int = 5,
-                 looming_threshold: float = 0.5, activity_window: int = 8):
+                 looming_threshold: float = 0.0441, activity_window: int = 8):
         self.rt = runtime
         self.n_fixations = int(n_fixations)
         # integration windows: magno = THIS frame (~50ms, fast reaction to motion), parvo узнавание
@@ -1872,8 +1829,20 @@ class VideoStream:
         self.parvo_window = int(parvo_window)
         self._window: list = []                  # recent foci — the parvo integration window
         self._prev_parvo: Optional[str] = None
-        # looming startle fires above this radial-expansion rate; calibrate on a real POV video
-        # (a fast approach = угроза, a slow one = friend walking — only the fast one should jolt).
+        # looming startle fires above this radial-expansion rate (a fast approach = угроза, a slow one
+        # = friend walking — only the fast one should jolt).
+        # ⊗⊗⊗⊗ ВЕЛИЧИНА СМЕНИЛАСЬ ВМЕСТЕ С ОРГАНОМ, и переведена она ПО ЧАСТОТЕ, а не по числу.
+        # Было 0.5 — сдвиг радиального профиля в СОРОКА КОРЗИНАХ за проектный тик (орган `_looming`
+        # снесён). Стало 0.0147 — доля расширения `s−1` за тот же тик, которую отдаёт радиальная
+        # компонента поля. Переводить число было НЕЧЕГО: единицы разные. Переведено СОБЫТИЕ —
+        # мерено на дороге (`motion_readout_gate` ④, 239 тонких тиков): прежний порог давал
+        # срабатывание в **1.7%** тиков, и ту же долю поле даёт порогом **0.0147** (квантиль
+        # знаковой величины). ⊙ Именно частота и калибровалась «на живом POV-видео», а не число.
+        # ⚠⚠ И ЕДИНИЦА ЗДЕСЬ РЕШАЕТ: квантиль снят на расширении ЗА ТИК, а сравнивается величина ЗА
+        # ПРОЕКТНЫЙ ТИК (делённая на `rel` ≈ 1/3) ⇒ порог втрое больше, 0.0441. Первый заход поставил
+        # 0.0147 против нормированной величины и дал срабатывание в **20.9%** тиков вместо 1.7% —
+        # поймано собственным гейтом ④, и это ровно тот род ошибки, что ловился весь день: число,
+        # снятое в одних единицах, применено в других.
         self.looming_threshold = float(looming_threshold)
         # OBJECT segmentation + tracking — a window of egomotion-compensated frames → temporal-activity
         # mask (the object stands out by its own motion) → silhouette wave-feature → RIDING attractor.
@@ -2648,34 +2617,20 @@ class VideoStream:
             if depth_law is not None:                        # the source's sensor contract
                 self._depth_law = depth_law
         # looming — radial expansion (something flying AT me) → innate magno startle BEFORE I name it.
-        # Runs EVERY tick (thin included — the threat reflex is the fast layer's whole point) against the
-        # previous SEEN frame of any kind, rate-normalised by the call interval. MAGNO-owned: a parallel
-        # parvo tick must not advance the frame pair under the reflex.
+        # Runs EVERY tick (thin included — the threat reflex is the fast layer's whole point).
+        # ⊙ Считается НИЖЕ, вместе с полем движения: надвигание есть его радиальная компонента, и
+        # отдельного органа под него больше нет. MAGNO-владение сохранено: параллельный парво-тик
+        # пары не двигает.
         looming = float(getattr(self, "_last_looming", 0.0))
         if not parvo:
             prev_any = getattr(self, "_prev_any_frame", None)
-            looming = 0.0
             if prev_any is not None and prev_any.shape == lk.shape:
-                try:
-                    looming = _looming(prev_any, lk) / rel     # expansion accrues with the interval → per-tick RATE,
-                    if looming >= self.looming_threshold:       # so the startle threshold means the same speed of
-                        # An innate reflex, honestly — NOT a prediction error, and it never claimed to be
-                        # (a thing flying at you startles you before you can name it, let alone expect it).
-                        # But its size is not a constant: `looming` IS the rate of approach, computed right
-                        # here and then thrown away for a flat 0.7. A thing drifting toward you and a thing
-                        # hurled at you are not the same startle. Scaled by its own rate, relative to the
-                        # threshold at which the reflex fires at all — no new number.
-                        self.rt._appraise_and_apply(
-                            min(1.0, 0.5 * looming / max(1e-6, self.looming_threshold)))
-                except Exception:
-                    pass
                 if depth_law is None:                           # bare mono frame = a real webcam, not a
                     try:                                        # car POV (drive declares its sensor contract);
                         self._sense_camera_presence(prev_any, lk)  # → «someone is here» (3rd presence channel)
                     except Exception:
                         pass
             self._prev_any_frame = lk
-            self._last_looming = float(looming)   # radial approach — a driving-relevant perception cue (motor probe)
             # ⊙⊙⊙⊙ ПОЛЕ ДВИЖЕНИЯ ЖИВЁТ ЗДЕСЬ, В ТОНКОМ ТИКЕ, И ЭТО НЕ РАСПИСАНИЕ, А ФИЗИКА.
             # Фаза заворачивается за ±π за ЗАДЕРЖКУ ⇒ измеримая скорость ∝ `1/Δt`. Короткая задержка
             # покупает диапазон ЛИНЕЙНО и, в отличие от более грубой несущей, НЕ ТЕРЯЕТ ЛОКАЛИЗАЦИИ:
@@ -2723,6 +2678,22 @@ class VideoStream:
                     # масштабы перемножаются — потому что первое аддитивно, второе мультипликативно.
                     _a = getattr(self, "_mo_acc", None) or (0.0, 0.0, 1.0)
                     self._mo_acc = (_a[0] - _tx * _bk, _a[1] - _ty * _bk, _a[2] * _sc)
+                    # ⊗⊗⊗⊗ НАДВИГАНИЕ — ТА ЖЕ РАДИАЛЬНАЯ КОМПОНЕНТА, и `_looming` СНЕСЁН целиком.
+                    # Орган строил радиальные профили по полному кадру и искал их сдвиг перебором —
+                    # пятый самодельный поиск. Величина же есть коэффициент при `r`, который поле
+                    # считает линейным считыванием и уже посчитало ради зума ⇒ надвигание бесплатно.
+                    # ⚠ ПРАВО ДАНО ЗАМЕРОМ НА ДОРОГЕ (`motion_readout_gate` ④): согласие со знаком
+                    # **+0.842** на 239 тонких тиках. ⊗ Записанное «corr +0.038, замена меняет
+                    # ВЕЛИЧИНУ» снято ВНЕ ДОРОГИ и против старого `_global_scale` — на дороге и
+                    # против поля это ПЕРЕВОД, а не смена величины.
+                    # ⊙ Рефлекс — врождённый и НЕ ошибка предсказания: вещь, летящая в тебя, пугает
+                    # раньше, чем ты её назовёшь. Размер толчка — доля от собственного порога, а не
+                    # плоская константа: дрейфующее и брошенное пугают по-разному.
+                    looming = (_sc - 1.0) / rel      # расширение за интервал → темп за проектный тик
+                    if looming >= self.looming_threshold:
+                        self.rt._appraise_and_apply(
+                            min(1.0, 0.5 * looming / max(1e-6, self.looming_threshold)))
+                    self._last_looming = float(looming)
             except Exception:
                 pass
         if thin:
