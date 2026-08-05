@@ -87,6 +87,40 @@ def scale_about_centre(ref, s):
 IDENTITY = (lambda ref, p: ref, [None])
 
 
+def select(params, scores, identity=None, refine=True):
+    """СУЖДЕНИЕ, отделённое от преобразования: по готовым оценкам вернуть параметр, оценку и ЗАПАС.
+
+    ⊙⊙⊙⊙ ЭТО И ЕСТЬ ТО, ЧТО ЗАБИРАЕТСЯ У ОРГАНОВ — и только это. Элементарная операция здесь —
+    `argmax` ⊕ **запас над тождеством** ⊕ подпиксель, а НЕ конкретный способ подвинуть картинку.
+    Семейство вправе оставаться быстрым и своим: `video._global_scale` гоняет 17 кандидатов одним
+    батчем `grid_sample` за 4.3 мс, тогда как `scale_about_centre` делает то же по одному через
+    scipy за 140 мс. Перенести преобразование значило бы замедлить тик втридцатеро и получить ПЯТОГО,
+    медленного двойника вместо вычитания четырёх (Игорь 08-05: «почему ушли в множество решений»).
+    ⇒ орган отдаёт суждение и оставляет себе физику.
+
+    `scores` — «чем больше, тем лучше» (у кого мера обратная, подаёт со знаком минус).
+    """
+    ps = list(params)
+    ss = [float(x) for x in scores]
+    if not ps or len(ps) != len(ss):
+        return None, float("-inf"), float("nan")
+    best_i = int(np.argmax(ss))
+    best_p, best_s = ps[best_i], ss[best_i]
+    margin = float("nan")
+    if identity is not None:
+        for p, s in zip(ps, ss):
+            if p == identity or (np.isscalar(p) and np.isclose(p, identity)):
+                margin = float(best_s - s)
+                break
+    if refine and 0 < best_i < len(ps) - 1 and np.isscalar(best_p):
+        l, r = ss[best_i - 1], ss[best_i + 1]
+        den = l - 2.0 * best_s + r
+        if abs(den) > 1e-9:
+            step = float(ps[best_i + 1]) - float(ps[best_i - 1])
+            best_p = float(best_p) + 0.5 * step * float(np.clip(0.5 * (l - r) / den, -0.5, 0.5))
+    return best_p, float(best_s), margin
+
+
 def best_fit(cur, ref, transform, params, mask=None, identity=None, refine=True):
     """ЯДРО. Перебрать семейство, вернуть параметр наилучшего совпадения, согласие и ЗАПАС.
 
@@ -110,26 +144,8 @@ def best_fit(cur, ref, transform, params, mask=None, identity=None, refine=True)
     нового не считается — парабола проводится по трём УЖЕ вычисленным согласиям вокруг лучшего.
     ⚠ Только для числового параметра и только внутри диапазона; на плоской вершине уточнять нечем."""
     ps = list(params)
-    best_p, best_a, best_i = None, -2.0, -1
-    accs = []
-    for i, p in enumerate(ps):
-        a = agree(cur, transform(ref, p), mask)
-        accs.append(a)
-        if a > best_a:
-            best_p, best_a, best_i = p, a, i
-    margin = float("nan")
-    if identity is not None:
-        for p, a in zip(ps, accs):
-            if p == identity or (np.isscalar(p) and np.isclose(p, identity)):
-                margin = float(best_a - a)
-                break
-    if refine and 0 < best_i < len(ps) - 1 and np.isscalar(best_p):
-        l, r = accs[best_i - 1], accs[best_i + 1]
-        den = l - 2.0 * best_a + r
-        if abs(den) > 1e-9:
-            step = float(ps[best_i + 1]) - float(ps[best_i - 1])
-            best_p = float(best_p) + 0.5 * step * float(np.clip(0.5 * (l - r) / den, -0.5, 0.5))
-    return best_p, float(best_a), margin
+    accs = [agree(cur, transform(ref, p), mask) for p in ps]
+    return select(ps, accs, identity=identity, refine=refine)
 
 
 # ── ЧЕТЫРЕ СЧИТЫВАНИЯ ────────────────────────────────────────────────────────
