@@ -139,7 +139,11 @@ def run_one(seed: int):
                      # ровно до одного потребителя, где схлопнут с `g_lat` в `hypot` (:5229).
                      float(getattr(world, "g_lon", 0.0)), float(getattr(world, "g_lat", 0.0)),
                      # шкала покоя продольной грани — ею орган нормирует ответ мира (см. сверку)
-                     float((getattr(rt, "_disc_scales", None) or {}).get("vest_lon", 0.0))))
+                     float((getattr(rt, "_disc_scales", None) or {}).get("vest_lon", 0.0)),
+                     # СЫРОЙ темп (до сглаживания) ⊕ строка, с которой он снят ⊕ согласие там
+                     float(getattr(_vs, "_pace_raw", 0.0) or 0.0),
+                     float(getattr(_vs, "_flow_row", 0.0) or 0.0),
+                     float(getattr(_vs, "_flow_agree", 0.0) or 0.0)))
     stamps = list(getattr(rt, "_vigor_hist", []) or [])
     acts = [(list(e.command), e.outcome_rpe) for e in pend if getattr(e, "command", None)]
     return np.array(rows, dtype=float), hits, stamps, gate_frame, acts
@@ -231,7 +235,7 @@ def main():
     for s in SEEDS:
         a, hits, stamps, gate, acts = run_one(s)
         spd, carx, off, crash, cspd, habit, cap, vig, thr, thr_prev, vo, zoom, nvh, lap, glon, glat = (
-            a[:, i] for i in range(16))
+            a[:, i] for i in range(16))                  # 16 — шкала vest_lon · 17-19 — темп-диагностика
         enters = float(off[0] + np.sum((off[1:] > 0.5) & (off[:-1] < 0.5)))
         row = (float(spd.mean()), float((spd > 0.05).mean()), float(off.sum()), enters,
                float(np.abs(carx).mean()), float(hits["ударов"]), float(lap.max() + 1),
@@ -301,6 +305,25 @@ def main():
               f"{corr(pace, spd):>+14.3f}{pace.max():>11.3f}{spd.max():>9.2f}{_ov:>12.2f}")
     print("  ⊙ если corr(газ, g_lon) заметно выше corr(зум, g_lon) — тело знает ответ мира ЛУЧШЕ,")
     print("    чем зрение, и исход акта надо читать им (сейчас читается зумом)")
+
+    # ── ЧЬЯ ВИНА В ПОКАДРОВОЙ СЛАБОСТИ ТЕМПА ───────────────────────────────────────────────
+    # ⊙⊙ Три кандидата названы и здесь РАЗДЕЛЯЮТСЯ: сглаживание (сырое против фильтрованного) ·
+    # слепые кадры (ни одна строка не дала кандидата) · выбор строки (гуляет ли она и с каким
+    # согласием). Величина, которой живёт поле, — сглаженная; сырая тут только как контроль.
+    print("\n" + "=" * 88)
+    print("ЧУВСТВО ТЕМПА — ЧЬЯ ВИНА В ПОКАДРОВОЙ СЛАБОСТИ\n")
+    print(f"{'сид':>4}{'corr сглаж.':>13}{'corr СЫРОЙ':>13}{'слепых':>9}"
+          f"{'согласие':>11}{'строк':>8}{'строка мед':>12}{'сырой макс':>12}")
+    for s, a, _st, _g, _ac in diag:
+        spd, zoom, raw, row, agr = a[:, 0], a[:, 11], a[:, 17], a[:, 18], a[:, 19]
+        pace = np.clip((zoom - 1.0) / 0.04, 0.05, None)
+        blind = float((raw <= 1e-9).mean())
+        print(f"{s:>4}{corr(pace, spd):>+13.3f}{corr(raw, spd):>+13.3f}{blind:>9.0%}"
+              f"{agr.mean():>11.3f}{len(np.unique(np.round(row))):>8}"
+              f"{np.median(row):>12.1f}{raw.max():>12.3f}")
+    print("  ⊙ сырой заметно выше сглаженного ⇒ виновата ЗАДЕРЖКА ФИЛЬТРА;")
+    print("    оба низки при большой доле слепых ⇒ виновато САМО ИЗМЕРЕНИЕ;")
+    print("    строк мало (1-2) ⇒ выбор строки не работает и Land & Lee не задействован")
 
     # ── ЗАМОК ──────────────────────────────────────────────────────────────────────────────
     print("\n" + "=" * 88)
