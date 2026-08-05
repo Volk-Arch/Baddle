@@ -54,10 +54,22 @@ import numpy as np
 class MotionField:
     """Комплексный банк на ОДНОЙ низкой частоте ⊕ задержанный отклик. `feed` → (vx, vy, conf)."""
 
-    def __init__(self, n_orient: int = 8, freq: float = 0.12, cycles: float = 2.0):
+    def __init__(self, n_orient: int = 8, freq: float = 0.12, cycles: float = 2.0, scale: int = 1):
+        """`scale` — во сколько раз УМЕНЬШАЕТСЯ вход перед свёрткой.
+
+        ⊙⊙⊙⊙ ЭТО И ЕСТЬ «КАНАЛ НИЖЕ», и он делается уменьшением ВХОДА, а не растягиванием ядра —
+        так же, как построен константный-Q банк глаза («уменьшать вход — математически то же самое и
+        почти даром; растягивать ядра мерено и отвергнуто, ~16× за проход»).
+        ⚠ ЗАЧЕМ: предел заворачивания равен `1/(2f)` пикселей ВХОДА за кадр, то есть на грубом входе
+        он во столько же раз больше в пикселях исходной сетки. Мерено на живых кадрах 08-05: орган
+        `_egomotion` видит сдвиги до 43 px источника за толстый тик, а канал `f = 0.12` берёт 4.2 —
+        поле мерило далеко за своим пределом, и согласие с органом было +0.18 (мусор).
+        ⊙ Скорость возвращается в пикселях ВХОДА (умножается обратно), поэтому потребитель о
+        существовании ступеньки не знает — как и не знает о ней зрительный банк."""
         from adapters.phase_visual import _gabor
         self.n_orient = int(n_orient)
         self.freq = float(freq)
+        self.scale = max(1, int(scale))
         # ⊙ ДОБРОТНОСТЬ ТА ЖЕ, ЧТО У ЗРИТЕЛЬНОГО БАНКА: ~2 цикла под огибающей (полоса простой
         # клетки V1 ≈ 1.4 октавы). Не свободный параметр — согласование с уже стоящим органом.
         sigma = float(cycles) / (2.0 * self.freq) / 2.0
@@ -75,6 +87,8 @@ class MotionField:
         from adapters.phase_visual import _resolve_device
         dev = _resolve_device()
         t = torch.as_tensor(np.asarray(g, dtype=np.float32), device=dev)[None, None]
+        if self.scale > 1:                               # ступенька вниз = «канал ниже», см. __init__
+            t = F.avg_pool2d(t, self.scale)
         kr = torch.as_tensor(self._kr, device=dev)[:, None]
         ki = torch.as_tensor(self._ki, device=dev)[:, None]
         pad = self._kr.shape[-1] // 2
@@ -136,7 +150,8 @@ class MotionField:
         # (det ∝ w²), и с разнесённостью ориентаций, а падает при апертурной задаче — ровно три
         # причины не верить, одной величиной и без единого порога.
         conf = np.where(good, np.sqrt(np.maximum(det, 0.0)), 0.0)
-        return vx, vy, conf
+        # обратно в пиксели ВХОДА: ступенька — устройство органа, а не единица его ответа
+        return vx * self.scale, vy * self.scale, conf
 
     # ── СЧИТЫВАНИЯ: линейные, с одного поля ──────────────────────────────────
     @staticmethod
