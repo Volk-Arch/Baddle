@@ -208,11 +208,11 @@ def drive_phase(frames=240, seed=0):
     from api.runtime import Runtime
     from process.metadrive_world import MetaDriveWorld
     from process.motion_field import MotionField
-    from process.video import _lk
+    from process.video import _ground_flow, _lk
     rt = Runtime(auto_load=False)
     world = MetaDriveWorld(lights=[], city=True, seed=seed)
     steer = throttle = 0.0
-    rows, geo, law, bk, loom, prof = [], None, None, None, [], []
+    rows, geo, law, bk, loom, prof, prev_lk = [], None, None, None, [], [], []
     # ⊗ ВТОРОЕ ПОЛЕ ОТСЮДА СНЕСЕНО. Оно стояло здесь один прогон и сделало свою работу: показало на
     # одной дороге, что короткая задержка бьёт длинную на КАЖДОЙ строке (d=227 +0.232 → +0.417,
     # d=113 +0.399 → +0.592). После этого поле переехало в тонкий тик, и держать второе значило бы
@@ -338,10 +338,17 @@ def drive_phase(frames=240, seed=0):
         # ⚠ ЗАДЕРЖКА ТЕПЕРЬ ТОНКАЯ (0.06 с): поле кормится КАЖДЫЙ тик, а не толстой парой. Взять
         # здесь 0.18 значило бы поделить сдвиг на втрое больший интервал и получить втрое меньший
         # темп — величина, снятая на одном интервале, в другом не цитируется.
+        # ⊙ Орган на ТОЙ ЖЕ паре толстого тика — иначе сравнивались бы разные интервалы.
+        _plk = prev_lk[0] if prev_lk else None
         for gg in geo:
+            s_o = 0.0
+            if _plk is not None:
+                s_o, _c_o = _ground_flow(_plk, _lk(frame), y_top=gg["yb"], band=gg["bd"],
+                                         max_shift=gg["smax"])
             s_f, w_f = field_shift(mo[1], mo[2], gg["yb"], gg["bd"], bk, SCALE)
-            rec += [pace_of(s_f, gg["d"], gg["fpx"], 0.06, float(law["v_design"])), w_f, s_f]
+            rec += [pace_of(s_f, gg["d"], gg["fpx"], 0.06, float(law["v_design"])), w_f, s_f, s_o]
         rows.append(rec)
+        prev_lk[:] = [_lk(frame)]
     # ⊗⊗⊗⊗ НАДВИГАНИЕ ПОСЛЕ СНОСА `_looming`: величина сменилась вместе с органом (сдвиг в сорока
     # корзинах → доля расширения), поэтому переводилось не число, а ЧАСТОТА срабатывания — она и
     # калибровалась «на живом POV-видео». Прежний порог давал 1.7% тонких тиков; проверяем, что
@@ -511,9 +518,10 @@ def main():
             ("σ>1", "σ>2", "σ>3", "top-16", "top-64", "top-256",
              "ЗЕМЛЯ вся, вес conf", "ЗЕМЛЯ вся, медиана", "ЗЕМЛЯ ∩ громкое"))}
         gshare = da[:, 14]
-        pf_r = np.stack([da[:, 15 + 3 * j] for j in range(len(dgeo))], 1)
-        wf_r = np.stack([da[:, 16 + 3 * j] for j in range(len(dgeo))], 1)
-        st_r = np.stack([da[:, 17 + 3 * j] for j in range(len(dgeo))], 1)
+        pf_r = np.stack([da[:, 15 + 4 * j] for j in range(len(dgeo))], 1)
+        wf_r = np.stack([da[:, 16 + 4 * j] for j in range(len(dgeo))], 1)
+        st_r = np.stack([da[:, 17 + 4 * j] for j in range(len(dgeo))], 1)
+        so_d = np.stack([da[:, 18 + 4 * j] for j in range(len(dgeo))], 1)
         # ⊗⊗⊗⊗ ВЕС ОБЯЗАН ЖИТЬ В ЕДИНИЦЕ ПОТРЕБИТЕЛЯ. `conf` есть уверенность в ПИКСЕЛЯХ, а
         # складываем мы СКОРОСТИ — и множитель между ними у каждой строки свой:
         # `dV/ds = f/(d−s)²/dt`. У дальней строки он в 16 раз больше, то есть та же ошибка сдвига
@@ -563,6 +571,20 @@ def main():
         # место ему найдётся; если оно РАЗНОЕ ПО СТРОКАМ — виноват градиент внутри полосы, и читать
         # надо не полосой. Догадка не годится: обе причины дают одно и то же заниженное число.
         q_true = pt * float(law["v_design"]) * 0.06 / dgeo[0]["fpx"]
+        # ⊗⊗⊗⊗ И ТРЕТИЙ ПОДОЗРЕВАЕМЫЙ, КОТОРОГО РАЗЛИЧАЕТ ТОЛЬКО ЭТА ПАРА. Если занижает СЧИТЫВАНИЕ
+        # (усреднение по клеткам, которым нечего сказать), то поле и орган разойдутся на полосе, но
+        # ПОКЛЕТОЧНАЯ величина будет верна. Если же занижает САМА ВЕЛИЧИНА поля — `n = ph/(2π·f_eff·dt)`
+        # делится на локальную частоту, и завышенная `f_eff` занижает скорость ПРОПОРЦИОНАЛЬНО, —
+        # то поле будет ровно во столько же раз меньше органа на ЛЮБОЙ строке. ⊙ Второе объясняет
+        # то, чего не объясняет первое: постоянство занижения при `corr(отношение, истина) ≈ 0`.
+        print("   ⑥bis ПОЛЕ ПРОТИВ ОРГАНА на той же полосе (одинаково по строкам ⇒ виновата ВЕЛИЧИНА,")
+        print("        а не считывание; орган держит уровень ×0.79 против истины)")
+        for j, g in enumerate(dgeo):
+            _m2 = np.abs(so_d[:, j]) > 0.5 if so_d is not None else np.zeros(len(st_r), bool)
+            if _m2.sum() >= 8:
+                _rt = st_r[_m2, j] / so_d[_m2, j]
+                print(f"     d={g['d']:5.1f}: медиана поле/орган {np.median(_rt):6.3f} · "
+                      f"кадров {int(_m2.sum())}")
         print("   ⑥ УРОВЕНЬ: `q поля / q истины` по строкам (постоянно ⇒ перевод; разное ⇒ градиент)")
         for j, g in enumerate(dgeo):
             _ok = q_true > 1e-9
