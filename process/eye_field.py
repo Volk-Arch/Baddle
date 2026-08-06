@@ -73,8 +73,6 @@ class EyeField:
         self.tau_car = None
         self.tau_free = None
         self.side = 0.0
-        self.lane_reads = []
-        self.lane_gain = 0.0
         self.block = "none"
         self.block_z = None
         self.squeeze = 0.0
@@ -466,8 +464,38 @@ class EyeField:
     def phi_image(self):
         return (self.phi, None if self.phi is None else (self.phi < BIG / 2))
 
-    def mover_ghosts(self):
-        return []
-
     def lane_paths(self, max_steps=24, max_time_s=None):
-        return []
+        """СПУСКИ ИЗ ВЕРОЯТНЫХ БУДУЩИХ МЕСТ — «если бы я был там, куда бы повело». → [(смещение, путь)]
+
+        ⊙⊙⊙⊙ ЭТО ЧТЕНИЕ, А НЕ СТРОЙКА, и в этом вся суть. Поле решено ОТ ЦЕЛИ, значит каждая клетка
+        уже несёт «если бы я был здесь — сколько до цели». Поэтому «поле от вероятных мест будущего»
+        не требует второго решения: довольно запустить спуск не из-под бампера, а оттуда. Цена — один
+        проход по градиенту, который и так есть.
+        ⊙ Биология того же: гиппокамп в тета-ритме ПРОМЕТАЕТ ВПЕРЁД по будущему пути
+        (`vision-primitive` §9). Спуск из гипотетического места и есть такой промёт.
+        ⚠⚠ И ЭТО ПРИБОР ДЛЯ ПОЛЯ, А НЕ ВЫБИРАТЕЛЬ. Сравнивать пути и брать лучший значит приколотить
+        сбоку явный выбор — ровно то, что литмус запрещает. Утверждение обратное: **если перестроение
+        окупается, спуск обязан пойти туда САМ**; не идёт — цена в поле не представляет перестроения,
+        и чинить надо цену, а не заводить компаратор. Отсюда назначение: увидеть, ВИДИТ ЛИ поле
+        альтернативу вообще.
+        ⊗ Прежняя версия (в снесённом `AffordanceField`) брала места из `lane_reads` — понятия
+        «полоса». Здесь его нет и не нужно: проходимые клетки на той же дальности поле называет само
+        (`state`), а «полоса» была лишним посредником между вопросом и ответом."""
+        if self.phi is None or self.state is None:
+            return []
+        tr0 = self.trajectory(max_steps=max_steps, max_time_s=max_time_s)
+        if len(tr0) < 3:
+            return []
+        r_at, c_at = tr0[min(len(tr0) - 1, max_steps // 2)]   # докуда я и так еду
+        row = int(np.clip(round(r_at), 0, self.state.shape[0] - 1))
+        free = np.flatnonzero(self.state[row] == 1)
+        if free.size < 3:
+            return []
+        out = []
+        for col in (int(free[0]), int(free[-1])):     # края проходимого — крайние альтернативы
+            if abs(col - c_at) < max(2, self.state.shape[1] // 16):
+                continue                              # это мой же путь, а не альтернатива
+            off = float((col - c_at) / max(float(self._dy[row, 0]), 1e-6))   # вбок, в высотах глаза
+            out.append((off, self.trajectory(max_steps=max_steps, start=(row, col),
+                                             max_time_s=max_time_s)))
+        return out
