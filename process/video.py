@@ -1820,7 +1820,7 @@ class VideoStream:
     """Drive the predictive vision loop over a frame sequence; report focus + prediction error."""
 
     def __init__(self, runtime, n_fixations: int = 1, parvo_window: int = 5,
-                 looming_threshold: float = 0.0441, activity_window: int = 8):
+                 looming_threshold: float = 0.1205, activity_window: int = 8):
         self.rt = runtime
         self.n_fixations = int(n_fixations)
         # integration windows: magno = THIS frame (~50ms, fast reaction to motion), parvo узнавание
@@ -1843,6 +1843,10 @@ class VideoStream:
         # 0.0147 против нормированной величины и дал срабатывание в **20.9%** тиков вместо 1.7% —
         # поймано собственным гейтом ④, и это ровно тот род ошибки, что ловился весь день: число,
         # снятое в одних единицах, применено в других.
+        # ⚠⚠ И ПЕРЕСНЯТО ЕЩЁ РАЗ (0.0441 → 0.1205) после снятия краевого артефакта свёртки: у поля
+        # выросла сама величина расширения (край перестал тянуть её к нулю), и порог, снятый ДО
+        # правки, дал бы срабатывание в 22.9% тиков. ⊙ Это и есть цена калибровки по частоте: она
+        # честна ровно до следующей правки органа, поэтому и живёт под гейтом ④, а не в докстринге.
         self.looming_threshold = float(looming_threshold)
         # OBJECT segmentation + tracking — a window of egomotion-compensated frames → temporal-activity
         # mask (the object stands out by its own motion) → silhouette wave-feature → RIDING attractor.
