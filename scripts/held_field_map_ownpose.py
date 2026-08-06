@@ -26,7 +26,7 @@ import matplotlib  # noqa: E402
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
-from process.affordance_field import AffordanceField, NZ, NX, NB, X_MAX, _CZ, _CX  # noqa: E402
+from process.eye_field import EyeField  # noqa: E402
 from process.video import _egomotion  # noqa: E402
 from process.carla_host import (VIEW_M, V_DESIGN_H,  # noqa: E402
                                 nearness)   # метры мира → канал субстрата, один закон
@@ -61,16 +61,20 @@ def main():
     poses = np.asarray(np.load(os.path.join(DATA, "poses.npy")))
     laps = sorted(set(poses[:, 3].astype(int).tolist()))
 
-    iz, ix = np.mgrid[0:NZ, 0:NX]
-    z_m = ((iz + 0.5) * _CZ * U_M).ravel()
-    x_m = (((ix + 0.5) * _CX - X_MAX) * U_M).ravel()
+    # ⊗⊗⊗⊗ СЕТКА БЕРЁТСЯ У ПОЛЯ, А НЕ ОБЪЯВЛЯЕТСЯ. Здесь стояли константы СТАРОЙ сетки
+    # (`NZ`, `NX`, `_CZ`, `_CX`, `X_MAX`) — их пережил переезд поля в координаты глаза 08-04, и
+    # проба продолжала считать мир по геометрии органа, которого в тике уже нет. Новое поле само
+    # говорит, где лежит клетка (`world_zx()` — дальность и поперечное смещение в ВЫСОТАХ ГЛАЗА),
+    # а `U_M` переводит их в метры, потому что позы записи в метрах. ⊙ Строится ПОСЛЕ первой сборки:
+    # форма сетки зависит от кадра, и объявить её заранее значит снова объявить чужую геометрию.
+    z_m = x_m = None
 
     fe_all, ft_all = [], []
     occ_own, ego_own, ego_true = [], [], []
     drifts = []
     for lap in laps:
         sel = np.where(poses[:, 3].astype(int) == lap)[0]
-        fld = AffordanceField()
+        fld = EyeField()
         prev = None
         prevD = None
         # own pose seeded at the lap's true start (a real drive knows its start / sets an origin)
@@ -112,7 +116,11 @@ def main():
                 continue
             if fld._held is None:
                 continue
-            fwd = fld._held[0][NB:].ravel()
+            if z_m is None:
+                _Z, _X = fld.world_zx()
+                _Zb, _Xb = np.broadcast_arrays(_Z, _X)
+                z_m, x_m = (_Zb * U_M).ravel(), (_Xb * U_M).ravel()
+            fwd = fld._held[0].ravel()      # ⊙ у поля глаза «вперёд» — вся сетка, смещения NB нет
             mass = fwd == 2
             if mass.any():
                 c, s = math.cos(head), math.sin(head)

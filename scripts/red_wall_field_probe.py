@@ -32,13 +32,13 @@ def main():
     import inspect
 
     from api.runtime import Runtime
-    from process.affordance_field import AffordanceField
+    from process.eye_field import EyeField
     from process.metadrive_world import MetaDriveWorld
 
     rt = Runtime(auto_load=False)
     accepts = set(inspect.signature(rt.feed_video_frame).parameters)
     world = MetaDriveWorld(lights=None, seed=SEED)
-    f_paint, f_blind = AffordanceField(), AffordanceField()   # с краской · без краски
+    f_paint, f_blind = EyeField(), EyeField()   # с краской · без краски
     rows = []
     steer = throttle = 0.0
     for i in range(FRAMES):

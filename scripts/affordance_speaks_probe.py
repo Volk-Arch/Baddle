@@ -31,7 +31,7 @@ if _ROOT not in sys.path:
 
 import numpy as np  # noqa: E402
 
-from process.affordance_field import AffordanceField, NX  # noqa: E402
+from process.eye_field import EyeField  # noqa: E402
 from process.video import _egomotion  # noqa: E402
 from process.carla_host import (V_DESIGN_H,  # noqa: E402
                                 nearness)   # метры мира → канал субстрата, один закон
@@ -53,7 +53,7 @@ def main():
     poses = np.asarray(np.load(pp))
     sel = np.where(poses[:, 3].astype(int) == 0)[0]
 
-    fld = AffordanceField()
+    fld = EyeField()
     prev = None
     rows = []                  # (lean, pressure, squeeze, reached, yaw)
     for i in sel:
@@ -73,7 +73,7 @@ def main():
             lean = 0.0
             if len(tr) >= 4:
                 i0 = fld.time_index(tr, 0.0)
-                lean = float(np.clip((tr[-1][1] - tr[i0][1]) / (NX * 0.25), -1.0, 1.0))
+                lean = float(np.clip((tr[-1][1] - tr[i0][1]) / (fld.state.shape[1] * 0.25), -1.0, 1.0))
             rows.append((lean, float(fld.pressure), float(fld.squeeze), len(tr) >= 4,
                          float(poses[i, 2])))
         except Exception:

@@ -48,7 +48,7 @@ def _cos(a, b):
 
 
 def main():
-    from process.affordance_field import AffordanceField
+    from process.eye_field import EyeField
 
     fp = os.path.join(DATA, "frames.npy")
     dpath = os.path.join(DATA, "depths.npy")
@@ -71,7 +71,7 @@ def main():
     # насколько по внешности город вообще неразличим.
     from api.runtime import Runtime
     rt = Runtime(auto_load=False)
-    fld = AffordanceField()
+    fld = EyeField()
     port, pic, lay, lay_r = [], [], [], []
     _lay_w = [None]                      # то же бегущее среднее, что держит `see_place`
     for i in range(n):
