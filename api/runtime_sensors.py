@@ -3845,9 +3845,15 @@ class SensorsMixin:
                     # when the command bites (field age + the body's lived lag) — the committed
                     # segment is spent.
                     try:
+                        # ⊙ ВРЕМЯ ПРИЦЕЛА — СВОЁ, а не назначенное: три собственных задержки тела
+                        # (`_tau_act`, нащупана мозжечком на ЗРИТЕЛЬНОМ дрейфе). Медленнее
+                        # отвечаешь — дальше смотришь; Land & Lee про то же. Выражение ровно то,
+                        # что уже стоит у ВЗГЛЯДА (`video.py`) — одна величина, два потребителя,
+                        # и ни одной новой константы.
+                        _ta3 = float(getattr(self, "_tau_act", _TAU_ACT_PRIOR) or _TAU_ACT_PRIOR)
                         _esc = float(_fld3.escape_dir(
-                            from_time_s=float(getattr(_vs3, "_dt_thick_acc", 0.0) or 0.0)
-                            + float(getattr(self, "_tau_act", _TAU_ACT_PRIOR))))
+                            from_time_s=float(getattr(_vs3, "_dt_thick_acc", 0.0) or 0.0) + _ta3,
+                            aim_s=max(3.0 * _ta3, 0.6)))
                         steer = float(_np.clip(steer + 0.55 * _esc, -1.0, 1.0))
                     except Exception:
                         pass

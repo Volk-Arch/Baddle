@@ -1,0 +1,368 @@
+"""ПРОВОДКА: что ОБЪЯВЛЕНО и что ПОДКЛЮЧЕНО. Один прибор на весь класс «мёртвого провода».
+
+⊗⊗⊗⊗ ПОВОД (08-06, вечер). За один день на ОДНОМ органе нашлись ТРИ мёртвых провода, и все три —
+случайно, по дороге к другой задаче:
+  · `EyeField.escape_dir(from_time_s=…)` — параметр в сигнатуре, вызывающий его ПЕРЕДАЁТ,
+    тело не читает НИ РАЗУ. Руль полтора месяца мерил снос от места, где машины уже нет;
+  · `EyeField.trajectory(max_time_s=…)` — то же самое, и докстринг строкой ниже утверждает
+    «`max_time_s` режет его точно». Передаётся из двух мест;
+  · `EyeField.road` — выученный слой дороги ПИШЕТСЯ И НЕ ЧИТАЕТСЯ НИКЕМ. Цена поля про дорогу
+    не знает вовсе.
+⊙⊙ Один орган, один день, три штуки — значит это не невезение, а СТАВКА. Ловить их поштучно
+глазами нельзя: ни один не возбуждает исключения, не замедляет тик и не портит счётчик. Каждый
+возвращает правдоподобное значение и потому неотличим от исправности НИ ОДНИМ прежним прибором
+(`swallowed` слеп — ничего не падает; перепись слепа — орган зовётся; таймер слеп — не медленнее).
+
+⇒ Прибор статический: ищет НЕСОЕДИНЁННОСТЬ в самом тексте, до всякого прогона. Он не судит
+качество кода — он отвечает на один вопрос: **объявлено ли то, чего никто не читает.**
+
+## ШЕСТЬ ФОРМ (каждая — реально пойманный случай, не выдуманная категория)
+
+  A. **ПЕРЕДАВАЕМЫЙ МЁРТВЫЙ ПАРАМЕТР** — в сигнатуре есть, вызывающий передаёт ЯВНО, тело не
+     читает. Гарантированный дефект: кто-то верит, что управляет, и не управляет. (`from_time_s`)
+  B. **мёртвый параметр** — в сигнатуре есть, тело не читает, но и никто не передаёт. Мусор.
+  C. **МЁРТВАЯ ПУБЛИКАЦИЯ** — `self.X = …` есть, а `.X` не читает НИКТО во всём дереве. (`road`)
+  D. **ПУСТОЙ СОСУД** — тело возвращает только пустое (`[]`, `{}`, `None`, `0.0`) на всех путях.
+     ⊗ Заглушка ХУЖЕ отсутствия: отсутствие упало бы.
+  E. **`getattr` С ЧИСЛОВЫМ УМОЛЧАНИЕМ** — стык, который вместо поломки отдаёт число. (`_sf`)
+  F. **ПРОГЛОЧЕННЫЙ `except`** — `except …: pass` и голый `except:`.
+
+## ЧЕСТНЫЕ ГРАНИЦЫ ПРИБОРА (объявлены ДО прогона)
+
+  · чтения атрибутов собираются ПО ИМЕНИ по всему дереву: `.road` где угодно засчитывает
+    `self.road` живым. ⇒ прибор даёт ЛОЖНЫЕ ОТРИЦАНИЯ и НЕ даёт ложных срабатываний в C.
+    Найденное им — нижняя граница, а не оценка;
+  · динамика невидима: `getattr(o, name)`, `setattr`, `**kwargs`, `eval`. Помечается отдельно;
+  · A требует, чтобы имя функции было уникально в дереве — иначе вызов может метить в тёзку.
+    Неуникальные имена в A НЕ попадают (перечисляются отдельной строкой как непросматриваемые).
+
+Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/wiring_probe.py
+     WP_ROOTS — корни через запятую (api,core,process,memory,utils,sensors,adapters,radio)
+     WP_FULL=1 — печатать все находки, а не первые 12 в классе
+"""
+import ast
+import os
+import sys
+from collections import defaultdict
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_ROOT = os.path.dirname(_HERE)
+if _ROOT not in sys.path:
+    sys.path.insert(0, _ROOT)
+
+ROOTS = os.environ.get("WP_ROOTS", "api,core,process,memory,utils,sensors,adapters,radio").split(",")
+FULL = os.environ.get("WP_FULL", "") == "1"
+LIMIT = 10 ** 9 if FULL else 12
+
+#: параметры, которые не обязаны читаться — они часть протокола, а не провод
+EXEMPT_PARAMS = {"self", "cls", "args", "kwargs", "_"}
+#: имена методов протокола: их «не читает никто» ничего не значит
+DUNDER = lambda n: n.startswith("__") and n.endswith("__")   # noqa: E731
+
+
+def _walk(base):
+    for dirpath, dirnames, names in os.walk(base):
+        dirnames[:] = [d for d in dirnames if d != "__pycache__"]
+        for n in names:
+            if n.endswith(".py"):
+                yield os.path.join(dirpath, n)
+
+
+def files():
+    for root in ROOTS:
+        base = os.path.join(_ROOT, root.strip())
+        if os.path.isdir(base):
+            yield from _walk(base)
+
+
+def probe_reads():
+    """Имена, которые читают ТОЛЬКО ПРИБОРЫ (`scripts/`). Отдельный диагноз, а не то же самое.
+
+    ⊙⊙ Орган, чью величину читает лишь проба, СИНТАКСИЧЕСКИ жив и БИОЛОГИЧЕСКИ мёртв: в организме
+    у неё потребителя нет. Смешивать это с «не читает вообще никто» нельзя — лечится разное.
+    Мерено 08-06: `_motion_vxy`, `wall_dist`, `_flow_agree`, `_motor_vigor` — все четыре так."""
+    out = set()
+    for p in _walk(os.path.join(_ROOT, "scripts")):
+        try:
+            tree = ast.parse(open(p, encoding="utf-8").read())
+        except (SyntaxError, UnicodeDecodeError):
+            continue
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Attribute) and isinstance(n.ctx, ast.Load):
+                out.add(n.attr)
+            elif isinstance(n, ast.Call) and isinstance(n.func, ast.Name) \
+                    and n.func.id in ("getattr", "hasattr") and len(n.args) >= 2 \
+                    and isinstance(n.args[1], ast.Constant) and isinstance(n.args[1].value, str):
+                out.add(n.args[1].value)
+    return out
+
+
+def rel(p):
+    return os.path.relpath(p, _ROOT).replace(os.sep, "/")
+
+
+class Collect(ast.NodeVisitor):
+    """Один проход: всё, что нужно всем шести формам."""
+
+    def __init__(self, path):
+        self.path = path
+        self.attr_reads = set()          # имена, прочитанные как `.X`
+        self.attr_writes = []            # (имя, файл, строка, класс)
+        self.calls_kw = defaultdict(set)  # имя функции → переданные ключевые слова
+        self.called = set()              # имена, встреченные как вызов/ссылка
+        self.funcs = []                  # (имя, узел, файл, класс)
+        self.getattr_num = []            # (файл, строка, атрибут, умолчание)
+        self.swallowed = []              # (файл, строка, тип)
+        self.dynamic = 0                 # setattr/getattr(имя-переменная)/**kwargs
+        self._cls = []
+
+    # ── классы и функции ────────────────────────────────────────────────
+    def visit_ClassDef(self, node):
+        self._cls.append(node.name)
+        self.generic_visit(node)
+        self._cls.pop()
+
+    def _func(self, node):
+        self.funcs.append((node.name, node, self.path, self._cls[-1] if self._cls else None))
+        self.generic_visit(node)
+
+    visit_FunctionDef = _func
+    visit_AsyncFunctionDef = _func
+
+    # ── атрибуты ────────────────────────────────────────────────────────
+    def visit_Attribute(self, node):
+        if isinstance(node.ctx, ast.Load):
+            self.attr_reads.add(node.attr)
+        elif isinstance(node.ctx, ast.Store) and isinstance(node.value, ast.Name) \
+                and node.value.id in ("self", "cls"):
+            self.attr_writes.append((node.attr, self.path, node.lineno,
+                                     self._cls[-1] if self._cls else None))
+        else:                            # del / store не на self — читаем как чтение
+            self.attr_reads.add(node.attr)
+        self.generic_visit(node)
+
+    # ── вызовы ──────────────────────────────────────────────────────────
+    def visit_Call(self, node):
+        fn = node.func
+        name = fn.id if isinstance(fn, ast.Name) else (fn.attr if isinstance(fn, ast.Attribute) else None)
+        if name:
+            self.called.add(name)
+            for kw in node.keywords:
+                if kw.arg is None:
+                    self.dynamic += 1    # **kwargs — состав неизвестен
+                else:
+                    self.calls_kw[name].add(kw.arg)
+        if name in ("setattr", "delattr"):
+            self.dynamic += 1
+        if name in ("getattr", "hasattr", "setattr", "delattr") and len(node.args) >= 2:
+            a = node.args[1]
+            # ⚠ ЧТЕНИЕ ЧЕРЕЗ ИМЯ-СТРОКУ ЕСТЬ ЧТЕНИЕ. Без этой строки прибор объявил бы мёртвым
+            # всё, что читается только через `getattr(o, "_sf", …)`, — то есть ровно тот класс,
+            # ради которого он и написан. Ложное срабатывание тут дороже пропуска.
+            if isinstance(a, ast.Constant) and isinstance(a.value, str):
+                self.attr_reads.add(a.value)
+        if name == "getattr" and len(node.args) >= 2:
+            a = node.args[1]
+            if not isinstance(a, ast.Constant) or not isinstance(a.value, str):
+                self.dynamic += 1        # имя атрибута вычисляется — прибор слеп
+            elif len(node.args) == 3 and isinstance(node.args[2], ast.Constant) \
+                    and isinstance(node.args[2].value, (int, float)) \
+                    and not isinstance(node.args[2].value, bool):
+                self.getattr_num.append((self.path, node.lineno, a.value, node.args[2].value))
+        self.generic_visit(node)
+
+    def visit_Name(self, node):
+        if isinstance(node.ctx, ast.Load):
+            self.called.add(node.id)
+        self.generic_visit(node)
+
+    # ── проглоченные except ─────────────────────────────────────────────
+    def visit_ExceptHandler(self, node):
+        body = node.body
+        if len(body) == 1 and isinstance(body[0], ast.Pass):
+            t = "голый except" if node.type is None else ast.unparse(node.type)
+            self.swallowed.append((self.path, node.lineno, t))
+        self.generic_visit(node)
+
+
+def body_names(fn_node):
+    """Все имена, упомянутые в ТЕЛЕ функции (сигнатура исключена)."""
+    out = set()
+    for st in fn_node.body:
+        for n in ast.walk(st):
+            if isinstance(n, ast.Name):
+                out.add(n.id)
+            elif isinstance(n, ast.Attribute):
+                out.add(n.attr)
+            elif isinstance(n, ast.arg):
+                out.add(n.arg)
+            elif isinstance(n, ast.Constant) and isinstance(n.value, str):
+                out.add(n.value)          # имя в строке (getattr/локали) — считаем чтением
+    return out
+
+
+def params_of(fn_node):
+    a = fn_node.args
+    return [p.arg for p in (a.posonlyargs + a.args + a.kwonlyargs)]
+
+
+def empty_vessel(fn_node):
+    """Тело возвращает ТОЛЬКО пустое на всех путях (и не пустая заглушка `...`/docstring)."""
+    rets = [n for n in ast.walk(fn_node) if isinstance(n, ast.Return)]
+    if not rets:
+        return None
+    kinds = set()
+    for r in rets:
+        v = r.value
+        if v is None:
+            kinds.add("None")
+        elif isinstance(v, ast.List) and not v.elts:
+            kinds.add("[]")
+        elif isinstance(v, ast.Dict) and not v.keys:
+            kinds.add("{}")
+        elif isinstance(v, ast.Tuple) and not v.elts:
+            kinds.add("()")
+        elif isinstance(v, ast.Constant) and (v.value == 0 or v.value == 0.0 or v.value == ""
+                                              or v.value is False or v.value is None):
+            kinds.add(repr(v.value))
+        else:
+            return None
+    # тело длиннее пары строк — значит что-то делает и просто НИЧЕГО не возвращает; не сосуд
+    stmts = [s for s in fn_node.body if not (isinstance(s, ast.Expr)
+                                             and isinstance(s.value, ast.Constant))]
+    if len(stmts) > 2:
+        return None
+    return "/".join(sorted(kinds))
+
+
+def main():
+    per_file = {}
+    for p in files():
+        try:
+            tree = ast.parse(open(p, encoding="utf-8").read())
+        except (SyntaxError, UnicodeDecodeError) as e:
+            print(f"  ⚠ не разобран: {rel(p)} — {type(e).__name__}")
+            continue
+        c = Collect(p)
+        c.visit(tree)
+        per_file[p] = c
+
+    # ── сводим дерево целиком ───────────────────────────────────────────
+    all_reads, all_called, dynamic = set(), set(), 0
+    kw_by_func = defaultdict(set)
+    for c in per_file.values():
+        all_reads |= c.attr_reads
+        all_called |= c.called
+        dynamic += c.dynamic
+        for k, v in c.calls_kw.items():
+            kw_by_func[k] |= v
+
+    # имена функций, встречающиеся больше одного раза — по ним A судить нельзя
+    fname_count = defaultdict(int)
+    for c in per_file.values():
+        for name, _n, _p, _cl in c.funcs:
+            fname_count[name] += 1
+
+    seen_by_probes = probe_reads()
+    A, Aq, B, C, Cp, D, E, F = [], [], [], [], [], [], [], []
+    n_funcs = n_params = 0
+    for c in per_file.values():
+        for name, node, path, cls in c.funcs:
+            n_funcs += 1
+            names = body_names(node)
+            for prm in params_of(node):
+                if prm in EXEMPT_PARAMS or prm.startswith("_"):
+                    continue
+                n_params += 1
+                if prm in names:
+                    continue
+                passed = prm in kw_by_func.get(name, ())
+                where = f"{rel(path)}:{node.lineno}"
+                if passed and fname_count[name] == 1:
+                    A.append((where, f"{cls + '.' if cls else ''}{name}", prm))
+                elif passed:
+                    # ⊗ ТЁЗКА: имя функции в дереве не одно, значит вызов мог метить в другую.
+                    # Молча выбрасывать нельзя — ровно сюда провалился `trajectory(max_time_s=…)`,
+                    # мёртвый параметр, который сегодня искали руками.
+                    Aq.append((where, f"{cls + '.' if cls else ''}{name}", prm, fname_count[name]))
+                else:
+                    B.append((where, f"{cls + '.' if cls else ''}{name}", prm))
+            ev = empty_vessel(node)
+            if ev and not DUNDER(name):
+                D.append((f"{rel(path)}:{node.lineno}", f"{cls + '.' if cls else ''}{name}", ev))
+        for attr, path, line, cls in c.attr_writes:
+            if attr in all_reads or DUNDER(attr):
+                continue
+            (Cp if attr in seen_by_probes else C).append(
+                (f"{rel(path)}:{line}", f"{cls or '?'}.{attr}"))
+        for path, line, attr, dflt in c.getattr_num:
+            E.append((f"{rel(path)}:{line}", attr, dflt))
+        for path, line, t in c.swallowed:
+            F.append((f"{rel(path)}:{line}", t))
+
+    def head(title, rows, fmt):
+        print(f"\n{'=' * 92}\n{title}  —  {len(rows)}")
+        for r in sorted(set(rows))[:LIMIT]:
+            print("   " + fmt(r))
+        if len(set(rows)) > LIMIT:
+            print(f"   … ещё {len(set(rows)) - LIMIT} (WP_FULL=1)")
+
+    print(f"корни: {', '.join(ROOTS)} · файлов {len(per_file)} · функций {n_funcs} · "
+          f"параметров {n_params}")
+    print(f"⚠ динамических обращений (setattr / вычисляемый getattr / **kwargs): {dynamic} — "
+          f"на столько прибор слеп по построению")
+
+    head("A. ПЕРЕДАВАЕМЫЙ МЁРТВЫЙ ПАРАМЕТР — вызывающий передаёт, тело не читает",
+         A, lambda r: f"{r[0]:<44} {r[1]}({r[2]}=…)")
+    head("A′. то же, но имя функции в дереве НЕ ОДНО — вызов мог метить в тёзку. Смотреть глазами",
+         Aq, lambda r: f"{r[0]:<44} {r[1]}({r[2]}=…)   тёзок: {r[3]}")
+    head("B. мёртвый параметр — не читается и никем не передаётся",
+         B, lambda r: f"{r[0]:<44} {r[1]}({r[2]})")
+    head("C. МЁРТВАЯ ПУБЛИКАЦИЯ — пишется, не читает НИКТО: ни субстрат, ни прибор",
+         C, lambda r: f"{r[0]:<44} {r[1]}")
+    head("C′. ПУБЛИКАЦИЯ ДЛЯ ПРИБОРА — в организме потребителя нет, читает только `scripts/`",
+         Cp, lambda r: f"{r[0]:<44} {r[1]}")
+    head("D. ПУСТОЙ СОСУД — возвращает только пустое на всех путях",
+         D, lambda r: f"{r[0]:<44} {r[1]} → {r[2]}")
+    head("E. `getattr` С ЧИСЛОВЫМ УМОЛЧАНИЕМ — стык, отдающий число вместо поломки",
+         E, lambda r: f"{r[0]:<44} getattr(…, {r[1]!r}, {r[2]})")
+    head("F. ПРОГЛОЧЕННЫЙ `except` — молчит по построению",
+         F, lambda r: f"{r[0]:<44} except {r[1]}: pass")
+
+    # ── ПООРГАННО: где болезнь гуще. Не сумма, а ПЛОТНОСТЬ — орган из 30 строк с одним
+    #    мёртвым проводом болен сильнее, чем `runtime` из 6000 с пятью.
+    pub_total = defaultdict(int)
+    for c in per_file.values():
+        for attr, path, _l, _cl in c.attr_writes:
+            if not DUNDER(attr):
+                pub_total[rel(path)] += 1
+    dead_by = defaultdict(lambda: [0, 0, 0, 0, 0])       # C, E, F, A+A′, B
+    for r in set(C):
+        dead_by[r[0].rsplit(":", 1)[0]][0] += 1
+    for r in set(E):
+        dead_by[r[0].rsplit(":", 1)[0]][1] += 1
+    for r in set(F):
+        dead_by[r[0].rsplit(":", 1)[0]][2] += 1
+    for r in set(A) | {(x[0], x[1], x[2]) for x in set(Aq)}:
+        dead_by[r[0].rsplit(":", 1)[0]][3] += 1
+    for r in set(B):
+        dead_by[r[0].rsplit(":", 1)[0]][4] += 1
+
+    print(f"\n{'=' * 92}\nПООРГАННО — где провода мертвы гуще всего")
+    print(f"{'файл':<38} {'публикаций':>11} {'из них МЁРТВЫХ':>15} {'getattr#':>9} "
+          f"{'except:pass':>12} {'парам.':>7}")
+    rows = sorted(dead_by.items(), key=lambda kv: -(kv[1][0] + kv[1][3]))[:LIMIT]
+    for f_, (dc, de, df, da, db) in rows:
+        tot = pub_total.get(f_, 0)
+        share = f"{dc}/{tot} ({dc / tot:.0%})" if tot else f"{dc}/0"
+        print(f"{f_:<38} {tot:>11} {share:>15} {de:>9} {df:>12} {da + db:>7}")
+
+    print(f"\n{'=' * 92}\nИТОГ: A {len(set(A))} · A′ {len(set(Aq))} · B {len(set(B))} · "
+          f"C {len(set(C))} · D {len(set(D))} · E {len(set(E))} · F {len(set(F))}")
+    print("⊙ A и C — гарантированные дефекты: кто-то верит, что соединён, и не соединён.")
+    print("⊙ Числа — НИЖНЯЯ ГРАНИЦА: чтения считаются по имени по всему дереву.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -62,6 +62,7 @@ class EyeField:
         self.phi = None
         self.state = None
         self.road = None
+        self._ch = None        # цена бокового ребра — ею спуск платит за уход вбок
         self.intent = None
         self.movers = []
         self.v_open = 1.0
@@ -165,6 +166,7 @@ class EyeField:
                 d = np.linalg.norm(im - np.median(pat, axis=0)[None, None, :], axis=2)
                 mg = float(np.median(d)); sg = float(np.median(np.abs(d - mg))) + 1e-6
                 mu = 1.0 - (1.0 - MU_LOW) * np.clip((d - mg) / (_GATE_K * sg), 0.0, 1.0)
+        self.mu = mu           # сцепление клетки — ЦЕНА поля наружу, чтобы её было чем судить
         # ── ДОРОГА: слой учителя/выученного, если он есть. Сетка та же, перевода нет.
         self.road = np.zeros((nr, w), bool)
         if semantic is not None:
@@ -262,7 +264,7 @@ class EyeField:
         # ── СРЕДА = 1/ДОСТИЖИМАЯ СКОРОСТЬ. Занятое — маска.
         v_cell = np.maximum(np.minimum(mu * v_design, v_sight), 1e-3)
         cv = np.where(occ, MASS_COST, ds_row / v_cell)
-        ch = np.where(occ, MASS_COST, ds_col / v_cell)
+        self._ch = ch = np.where(occ, MASS_COST, ds_col / v_cell)
         goal = (~occ)[:2, :].copy()
         gm = np.zeros((nr, w), bool)
         gm[:2, :] = goal
@@ -443,9 +445,28 @@ class EyeField:
             here = self.phi[r, c]
             if not np.isfinite(seg[j]) or seg[j] >= here:
                 break
-            # ничья по столбцам — держим курс: вбок только за СТРОГО меньшее время
+            # ⊗⊗⊗⊗ БОКОВОЙ УХОД ОБЯЗАН ОКУПИТЬСЯ — И ЭТО НЕ ПОРОГ, А НЕДОСЧИТАННОЕ СЛАГАЕМОЕ.
+            # Здесь стояло `straight <= seg[j]·(1 + 1e-6)`, и докстринг обещал «вбок только за
+            # СТРОГО лучшее НА ВЕЛИЧИНУ, а не на разряд числа» — а `1e-6` относительной и есть
+            # разряд числа. Но дефект глубже порога: спуск брал `argmin φ` по всему размаху, НЕ
+            # ПЛАТЯ ЗА САМ УХОД. φ есть время от клетки ДО ЦЕЛИ; время, которое я потрачу, чтобы
+            # ДОБРАТЬСЯ до неё вбок, не считал никто. На ровном поле боковой ход выходил бесплатным,
+            # и ничью решал последний бит мантиссы.
+            # ⇒ Полное время = боковой проезд ⊕ остаток φ, и пошлина берётся ЦЕНОЙ САМОГО ПОЛЯ
+            # (`_ch` — время на столбец в этой строке), а не назначенным числом.
+            # Мерено 08-06 (`plan_on_road_probe`): у длинного плана |escape_dir| 0.0813 при разбросе
+            # тик-к-тику 0.1145 — дрожь БОЛЬШЕ уровня, знак скачет в 41% тиков. Руль получал не
+            # сигнал с шумом, а шум, и прибавлял его к команде с весом 0.55.
+            # ⊙ Это же первый кусок долга «гибкость обязана войти в ЦЕНУ» (рамка Игоря ③): цена
+            # бокового ребра перестаёт быть нулём.
             straight = self.phi[r2, c] if lo <= c < hi else np.inf
-            c2 = c if (np.isfinite(straight) and straight <= seg[j] * (1.0 + 1e-6)) else lo + j
+            c2 = c
+            if not np.isfinite(straight):
+                c2 = lo + j
+            else:
+                toll = abs((lo + j) - c) * float(self._ch[r2, c]) if self._ch is not None else 0.0
+                if (straight - seg[j]) > toll:
+                    c2 = lo + j
             r, c = r2, int(c2)
             out.append((r, c))
         return out
@@ -461,16 +482,38 @@ class EyeField:
                 return min(j, len(tr) - 3)
         return len(tr) - 3
 
-    def escape_dir(self, steps=12, from_time_s=0.0):
-        """Боковой снос спуска в ВЫСОТАХ ГЛАЗА ∈ [−1..1] (+ вправо) — та же величина, что читает руль."""
-        tr = self.trajectory(max_steps=steps + 4)
-        if len(tr) < 4 or self._dy is None:
+    def escape_dir(self, from_time_s=0.0, aim_s=0.6):
+        """Боковой снос спуска в ВЫСОТАХ ГЛАЗА ∈ [−1..1] (+ вправо) — та же величина, что читает руль.
+
+        ⊗⊗⊗⊗ ПРИЦЕЛ БЕРЁТСЯ ВРЕМЕНЕМ, А НЕ СЧЁТОМ ШАГОВ. Здесь стояло `steps=12`, то есть точка
+        прицела была двенадцатым УЗЛОМ спуска — единицей ПРИБОРА, а не величиной тела. Пока шаг
+        равнялся строке сетки, двенадцать шагов лежали под бампером; как только шаг стал тактом
+        пути (08-06), тот же индекс уехал на ~2.2 с вперёд, и руль стал целиться К ГОРИЗОНТУ, где
+        конец плана задаётся дальней кривизной дороги, — известный способ раскачать слежение.
+        ⚠ Никакой прибор этого бы не показал: параметр цел, вызов цел, число правдоподобно.
+        ⊗ И `from_time_s` СТОЯЛ В СИГНАТУРЕ, НЕ ИСПОЛЬЗУЯСЬ НИ РАЗУ. Вызывающий честно передавал
+        возраст поля ⊕ прожитую задержку тела, а отсчёт всё равно шёл от бампера: руль мерил снос
+        от места, где меня УЖЕ НЕ БУДЕТ, когда команда укусит. Мёртвый параметр на стыке — тот же
+        род, что `getattr` с правдоподобным умолчанием: возвращает число, и потому неотличим от
+        исправной работы ни одним счётчиком.
+        ⇒ обе точки берутся `time_index`, то есть тем же φ, которым живёт весь план: «где я буду,
+        когда команда укусит» и «куда ведёт оттуда за своё время прицела». Ровно та форма, что уже
+        стоит у ВЗГЛЯДА (`video.py`) — один вопрос, один ответ, два потребителя."""
+        if self.phi is None or self._dy is None:
             return 0.0
-        r0_, c0_ = tr[0]
-        rk, ck = tr[min(steps, len(tr) - 1)]
-        x0 = (c0_ - self.phi.shape[1] / 2.0) / float(self._dy[int(r0_), 0])
-        xk = (ck - self.phi.shape[1] / 2.0) / float(self._dy[int(rk), 0])
-        return float(np.clip(xk - x0, -1.0, 1.0))
+        tr = self.trajectory(max_steps=64)
+        if len(tr) < 4:
+            return 0.0
+        i0 = self.time_index(tr, float(from_time_s))
+        i1 = self.time_index(tr, float(from_time_s) + max(float(aim_s), 1e-3))
+        i1 = max(i1, min(i0 + 1, len(tr) - 1))
+        half = self.phi.shape[1] / 2.0
+
+        def _xw(pt):
+            r_ = int(np.clip(pt[0], 0, self._dy.shape[0] - 1))
+            return (float(pt[1]) - half) / max(float(self._dy[r_, 0]), 1e-6)
+
+        return float(np.clip(_xw(tr[i1]) - _xw(tr[i0]), -1.0, 1.0))
 
     def to_image(self, pts):
         """Обратная проекция — ТОЖДЕСТВО (плюс смещение первой строки). Ради него держались профиль
