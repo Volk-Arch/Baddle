@@ -161,11 +161,16 @@ class DriveRun(_RunBase):
         at once, so the manoeuvre builds a point to reach, then backs to it (no forward/rear flip each
         tick). Rear open → back a bounded distance, then re-check forward; rear also blocked → 0 (truly
         stuck, don't reverse into a wall). The world already painted depth_back on the look behind."""
-        from process.affordance_field import AffordanceField
+        # ⊗⊗⊗⊗ СЗАДИ СУДИТ ТО ЖЕ ПОЛЕ, ЧТО И СПЕРЕДИ. Здесь стоял СТАРЫЙ орган
+        # (`AffordanceField`), переживший переезд поля в координаты глаза 08-04: вперёд решал
+        # `EyeField` с мерянным горизонтом, назад — прежняя геометрия со своей сеткой. Два закона
+        # на ОДИН вопрос «свободно ли», и расходились бы они молча — оба отвечают строкой `block`.
+        # ⊙ Правило проекта: запасных путей не держим; орган, который нельзя звать, однажды позовут.
+        from process.eye_field import EyeField
         db, sb = self.world.depth_back, self.world.semantic_back
         if db is None:
             return 0.0
-        f = AffordanceField()
+        f = EyeField()
         f.build(db, speed_frac=0.1, semantic=sb, law=self.world.depth_law())
         return cap if f.block == "none" else 0.0
 

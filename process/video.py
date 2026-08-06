@@ -2890,7 +2890,9 @@ class VideoStream:
                 # тождество, границы окна не объявляются, боковое покрытие равно полю зрения.
                 # Мерено до подключения: 7.6 мс на 17 920 клетках против ~12 мс старого билда
                 # на 2048 — вдевятеро больше клеток и в полтора раза быстрее.
-                from process.eye_field import EyeField as AffordanceField
+                # ⊗ Псевдоним `EyeField as AffordanceField` снят: имя врало о том, что стоит в
+                # тике. Поле переехало в координаты глаза 08-04, и звать его надо своим именем.
+                from process.eye_field import EyeField
                 # ⊙⊙⊙⊙ ВСЯ ЭТА СЕМЬЯ ЖИВЁТ НА ПОЛЕ, и это не оптимизация, а её собственное
                 # объявление: у `build` в докстроке стоит «depth: **retina-size** nearness map»,
                 # а подавалась полнокадровая. `carla_host._to_retina` говорит то же словами —
@@ -2919,7 +2921,7 @@ class VideoStream:
                 # (пере-варпится моим же движением; свежий stream = свежая память)
                 fobj = getattr(self, "_field_obj", None)
                 if fobj is None:
-                    fobj = self._field_obj = AffordanceField()
+                    fobj = self._field_obj = EyeField()
                 # LEARNED SEMANTIC — earn the layer from the retina; teacher dies as it matures. Train on
                 # the GT when present, then the field reads the LEARNED layer once mature (the teacher only
                 # still supplies the rare safety-critical hazards red/ped). Real camera (semantic=None) →
