@@ -963,7 +963,7 @@ def _ground_by_slope(d, brk=None):
     return np.isin(lb, list(touch))
 
 
-def _sky_by_flatness(d, floor=None):
+def _sky_by_flatness(d):
     """НЕБО — ВТОРАЯ МОНОТОННОСТЬ: близости нет, и она НИКУДА не растёт. Связно с верхом кадра.
 
     ⊙⊙ Симметрично полу и выведено из той же физики. У пола вертикальный ход близости постоянен и
@@ -1101,7 +1101,7 @@ def _depth_segments(depth, min_frac: float = 0.006, gaze=None, frame=None):
             edge = edge | _fe
     # ПОЛ СЧИТАЕТСЯ ПОСЛЕ ГРАНИЦЫ: связность земли обязана останавливаться на обрыве дальности.
     _gnd = _ground_by_slope(d, brk=edge)
-    floor = _gnd | _sky_by_flatness(d, floor=_gnd)
+    floor = _gnd | _sky_by_flatness(d)
     from adapters.phase_visual import px as _px
     # ⊗⊗⊗ «ЗАЛИВКА ОБЯЗАНА СПРАШИВАТЬ, ЧЬЯ ГРАНИЦА» — ПОСТРОЕНО ДВАЖДЫ, СЛЕДСТВИЙ НЕТ НИ РАЗУ.
     # Довод: дыра БЛИЖЕ окружения — не дыра, а вещь впереди (знак на стене, чашка на столе). Первый
@@ -1892,7 +1892,6 @@ class VideoStream:
         self._learned_sem = LearnedSemantic(grid=8)
         self._sem_teacher_w = 1.0         # exposed maturation read: 1 = pure teacher, →0 as the eye earns it
         self._use_learned_sem = True      # toggle: field reads the LEARNED layer once mature (else pure teacher)
-        self._last_mask = None            # last object mask + frame + id — for the facet path
         self._last_label = None           # что субстрат узнал в предмете ЭТОГО тика (показ читает)
         self._last_frame_arr = None
         self._coherence_map = None        # MT motion-coherence layer — bright on a motion-defined form (reading)
@@ -2345,7 +2344,6 @@ class VideoStream:
             self._read_scan = []
             self._read_labels = []
             self._read_from_frame = False
-        self._last_mask = fov                           # the foveal region (parts cluster within it)
         # the SHAPE the eye is on — the silhouette of the figure-ground object under the fovea, read as
         # its frequency signature (the V4 contour organ) PLUS its mean opponent colour. Feeds category
         # by FORM⊕COLOUR; both None on open road (no figure under the fovea).
@@ -3022,11 +3020,7 @@ class VideoStream:
                                               speed_frac=spd, semantic=sem_for_field,
                                               nav=float(nav), law=law,
                                               ego_dx_px=float(dxf),
-                                              dt_s=float(rel_thick) * 0.18,
-                                              voxel=vd,
-                                              # what memory says about the unseen ahead — published by
-                                              # the act tract one frame back (runtime_sensors._fog_prior)
-                                              fog_prior=float(getattr(self.rt, "_fog_prior", 0.0) or 0.0))
+                                              dt_s=float(rel_thick) * 0.18)
                 # LOOK WHERE YOU WANT TO ARRIVE (Igor / racing rule): the fovea looks AHEAD, swung
                 # LATERALLY toward where the predicted path leads — into the corner, not straight. The
                 # swing = the descent's own lateral drift (far end vs the car); a fixed forward row keeps
@@ -3209,6 +3203,12 @@ class VideoStream:
             self.rt.vision_concepts.next_after(parvo) if parvo else (None, 0.0))
         self.rt._relay_expected_visual = float(predicted_conf or 0.0)   # top-down: is the next view confidently expected?
         return {"scene": scene, "focus": focus, "parvo": parvo,
+                # ⊗⊗ ПРИЧИНА ПОЛОМКИ ПОЛЯ ВЫХОДИТ НАРУЖУ. `_field_err` ставится в стороже, чей
+                # собственный комментарий обещает «surface the cause», — и не читал его НИКТО
+                # (`wiring_probe`, класс C). Механизм честности, сам оказавшийся мёртвым: поле
+                # молча замерзало, руль правил по ископаемому, а объяснение лежало в атрибуте,
+                # куда никто не смотрит. Теперь оно едет в том же трейсе, что и всё прочее.
+                "field_err": getattr(self, "_field_err", None),
                 "spatial": res.get("spatial", []),   # «что где» — objects' layout, read from the grid field
                 "magno_startle": magno_startle, "prediction_error": prediction_error,
                 "looming": round(float(looming), 2),

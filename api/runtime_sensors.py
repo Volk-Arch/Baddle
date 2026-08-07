@@ -1501,7 +1501,7 @@ class SensorsMixin:
         # what it FEELS about what it read — before ingesting, so the reading is lived, not narrated
         ev_v, ev_i = 0.0, 0.0
         try:
-            ph = self._expectation_phases(text, absorb=False)
+            ph = self._expectation_phases(text)
             ev_v, ev_i = self._evoked_affect(_np.asarray(ph, dtype=float))
         except Exception:
             pass
@@ -3509,7 +3509,6 @@ class SensorsMixin:
             # действие помогает. Переход же есть следствие АКТА, и его можно прожить.
             _off = bool(offroad)
             self._offroad_entered = _off and not bool(getattr(self, "_offroad", False))
-            self._offroad_returned = bool(getattr(self, "_offroad", False)) and not _off
             self._offroad = _off
             if self._offroad_entered:
                 try:                         # тот же примитив эпизода, что у ударов — но по переходу
@@ -3822,7 +3821,9 @@ class SensorsMixin:
                     if _vh is not None and len(_vh) >= _VIGOR_MIN:
                         _rp = [e.outcome_rpe for e in _vh if e.outcome_rpe is not None]
                         _pf = float(_np.mean(_np.fromiter(_rp, float) >= 0.0)) if _rp else 0.0
-                    self._motor_vigor = self._pace_floor = _pf
+                    # ⊗ ТА ЖЕ величина публиковалась ДВАЖДЫ: `_motor_vigor` не читал никто,
+                    # `_pace_floor` читают пробы. Два имени одного числа — способ разойтись молча.
+                    self._pace_floor = _pf
                     # ⊙⊙ АКТ = НАМЕРЕНИЕ ⊕ РАЗВЕДКА ВОКРУГ НЕГО, и открытость разведки — это `v_open`
                     # (Игорь 08-05: «v_open может управлять тем, насколько открыто действие в моторном
                     # слоте»). Гибсоновски это и есть аффорданс: среда не диктует команду, она задаёт,
@@ -3981,8 +3982,7 @@ class SensorsMixin:
                 _em = float(getattr(self, "_body_err_mean", 0.0))
                 self._body_err_n = _en
                 self._body_err_mean = _em + (_err - _em) / _en
-                _rel = _err / (abs(_pred) + 1e-3)
-                self._last_body_rel = _rel
+                _rel = _err / (abs(_pred) + 1e-3)   # ⊗ публиковался как `_last_body_rel` и не читался
                 # I ordered plainly · the world moved less than half of it · and this miss is nothing
                 # like how wrong I usually am.
                 if abs(_pred) >= _pm and _rel >= 0.5 and _err > 3.0 * _em:
@@ -4848,7 +4848,7 @@ class SensorsMixin:
         text = (text or "").strip()
         if not text:
             return
-        phases = self._expectation_phases(text, absorb=True)   # MEANING, not sound; perception absorbs
+        phases = self._expectation_phases(text)   # MEANING, not sound
         if phases is None or phases.size == 0:
             return
         # State-conditional surprise (active inference): predict the input from TWO
@@ -5101,11 +5101,12 @@ class SensorsMixin:
         except Exception:
             pass
 
-    def _expectation_phases(self, text: str, absorb: bool = False):
+    def _expectation_phases(self, text: str):
         """The space the dialogue's expectation lives in — MEANING, not sound.
 
-        (`absorb` is vestigial — kept so callers read symmetrically with perception. Nothing is
-        absorbed: see the NEG note on decorrelation below.)
+        (⊗ Здесь стоял параметр `absorb`, и докстринг сам называл его vestigial — «kept so callers
+        read symmetrically with perception. Nothing is absorbed». Параметр держали РАДИ ВИДА
+        ВЫЗОВА; три места передавали его в никуда. Снят: у проекта правило no-backward-compat.)
 
         It used to be the PHONEMIC code («как звучит»), and that quietly made the whole promise
         undeliverable: built on the whole-clip cochlea, that code is blind to content — «привет как
@@ -5162,7 +5163,7 @@ class SensorsMixin:
         text = (text or "").strip()
         if not text:
             return
-        phases = self._expectation_phases(text, absorb=True)   # the SAME space the incoming turn is judged in
+        phases = self._expectation_phases(text)   # the SAME space the incoming turn is judged in
         if phases is None or phases.size == 0:
             return
         cx = self._context_expectation

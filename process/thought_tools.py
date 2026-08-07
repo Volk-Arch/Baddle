@@ -211,13 +211,13 @@ def elaborate(
     substrate: Substrate,
     state: StateVector,
     node_id: int,
-    n: int | None = None,
     origin: "str | None" = None,
 ) -> list[int]:
     """Deepen the node — one development (nuance / consequence / example) at a time,
     until the substrate runs out of NEW ones (a repeat = near-dup → merge + stop). Depth
-    EMERGES; `n` is kept for call-compatibility but ignored (was the fixed
-    `substrate_n_variants` count). Each kept development is an `elaboration` node
+    EMERGES; ⊗ ЗДЕСЬ СТОЯЛ `n` — «kept for call-compatibility but ignored» (был фиксированный
+    `substrate_n_variants`). Снят: у проекта правило no-backward-compat,
+    и параметр, который передают и не читают, — ложь о том, чем управляешь. Each kept development is an `elaboration` node
     `branched_from` the seed."""
     return _generate_until_dup(
         graph, encoder, llm_gateway, substrate, state, node_id, "elaboration",
@@ -234,14 +234,14 @@ def think(
     substrate: Substrate,
     state: StateVector,
     node_id: int,
-    n: int | None = None,
     origin: "str | None" = None,
 ) -> list[int]:
     """Lateral sibling thoughts «in the spirit of» the seed — generated ONE at a time
     until the substrate runs out of distinct angles (a repeat = near-dup → merge + stop).
     Unlike scout («related but DIFFERENT») and elaborate («deeper»), think stays lateral.
-    Depth EMERGES; `n` is kept for call-compatibility but ignored (was the fixed
-    `substrate_n_variants` count). Each kept sibling is a `thought` node `branched_from`
+    Depth EMERGES; ⊗ ЗДЕСЬ СТОЯЛ `n` — «kept for call-compatibility but ignored» (был фиксированный
+    `substrate_n_variants`). Снят: у проекта правило no-backward-compat,
+    и параметр, который передают и не читают, — ложь о том, чем управляешь. Each kept sibling is a `thought` node `branched_from`
     the seed."""
     return _generate_until_dup(
         graph, encoder, llm_gateway, substrate, state, node_id, "thought",

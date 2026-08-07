@@ -269,12 +269,12 @@ def execute(
         # rephrase mutates the node in place — no new nodes
     elif action == "think":
         new_ids = think(
-            graph, encoder, gateway, substrate, state, target_id, n=3,
+            graph, encoder, gateway, substrate, state, target_id,
             origin=origin,
         )
     elif action == "deepen":
         new_ids += elaborate(
-            graph, encoder, gateway, substrate, state, target_id, n=2,
+            graph, encoder, gateway, substrate, state, target_id,
             origin=origin,
         )
         dc = smartdc(graph, encoder, gateway, substrate, state, target_id,

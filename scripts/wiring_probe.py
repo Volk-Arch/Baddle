@@ -114,6 +114,7 @@ class Collect(ast.NodeVisitor):
         self.getattr_num = []            # (файл, строка, атрибут, умолчание)
         self.swallowed = []              # (файл, строка, тип)
         self.dynamic = 0                 # setattr/getattr(имя-переменная)/**kwargs
+        self.str_lits = set()            # ЛЮБАЯ строка-константа: имя могли прочесть по ней
         self._cls = []
 
     # ── классы и функции ────────────────────────────────────────────────
@@ -130,6 +131,24 @@ class Collect(ast.NodeVisitor):
     visit_AsyncFunctionDef = _func
 
     # ── атрибуты ────────────────────────────────────────────────────────
+    def visit_AugAssign(self, node):
+        # ⚠ `self._nz += 1` есть И ЧТЕНИЕ, И ЗАПИСЬ: у цели ctx = Store, и без этой ветви прибор
+        # объявлял мёртвыми все счётчики. Пойман на `LearnedSemantic._nz`.
+        if isinstance(node.target, ast.Attribute):
+            self.attr_reads.add(node.target.attr)
+        self.generic_visit(node)
+
+    def visit_Constant(self, node):
+        # ⚠⚠ ИМЯ, ЛЕЖАЩЕЕ В СТРОКЕ, — ТОЖЕ ИМЯ. `self.__dict__.get("_memo_prep")` читает атрибут,
+        # не касаясь его точкой; так же читают `getattr`, `hasattr`, конфиги и сериализация.
+        # Прибор пойман на `RetinalPhaseAdapter._memo_prep` — он ЧИТАЕТСЯ строкой двумя строками
+        # выше собственной записи. ⇒ любое имя, встреченное строкой где угодно в дереве, считается
+        # прочитанным. Это даёт ложные ОТРИЦАНИЯ и не даёт ложных срабатываний — ровно тот перекос,
+        # который здесь нужен: сказать «мёртв» о живом дороже, чем промолчать о мёртвом.
+        if isinstance(node.value, str) and node.value:
+            self.str_lits.add(node.value)
+        self.generic_visit(node)
+
     def visit_Attribute(self, node):
         if isinstance(node.ctx, ast.Load):
             self.attr_reads.add(node.attr)
@@ -248,10 +267,11 @@ def main():
         per_file[p] = c
 
     # ── сводим дерево целиком ───────────────────────────────────────────
-    all_reads, all_called, dynamic = set(), set(), 0
+    all_reads, all_called, dynamic, all_strs = set(), set(), 0, set()
     kw_by_func = defaultdict(set)
     for c in per_file.values():
         all_reads |= c.attr_reads
+        all_strs |= c.str_lits
         all_called |= c.called
         dynamic += c.dynamic
         for k, v in c.calls_kw.items():
@@ -291,7 +311,7 @@ def main():
             if ev and not DUNDER(name):
                 D.append((f"{rel(path)}:{node.lineno}", f"{cls + '.' if cls else ''}{name}", ev))
         for attr, path, line, cls in c.attr_writes:
-            if attr in all_reads or DUNDER(attr):
+            if attr in all_reads or attr in all_strs or DUNDER(attr):
                 continue
             (Cp if attr in seen_by_probes else C).append(
                 (f"{rel(path)}:{line}", f"{cls or '?'}.{attr}"))
@@ -361,7 +381,25 @@ def main():
           f"C {len(set(C))} · D {len(set(D))} · E {len(set(E))} · F {len(set(F))}")
     print("⊙ A и C — гарантированные дефекты: кто-то верит, что соединён, и не соединён.")
     print("⊙ Числа — НИЖНЯЯ ГРАНИЦА: чтения считаются по имени по всему дереву.")
-    return 0
+
+    # ── ГЕЙТ-ХРАПОВИК ────────────────────────────────────────────────────────
+    # ⊙⊙ Прибор, который только печатает, ничего не держит: список читают один раз и забывают.
+    # Здесь он ПАДАЕТ, и потому мёртвый провод перестаёт быть невидимым ПО ПОСТРОЕНИЮ — ровно
+    # то, чего не хватало (за один день 08-06 три штуки нашлись случайно, ни одна прибором).
+    # ⊙ A держится НУЛЁМ: «передают и не читаю» — дефект без оговорок, оправдания ему нет.
+    # ⊙ У C планка, а не ноль: семь оставшихся живут в органах со своими открытыми пунктами, и
+    #   сносить их вслепую значит терять намерение. Храповик разрешает УМЕНЬШАТЬ и запрещает
+    #   РАСТИТЬ. ⚠ Опустил число — опусти и планку, тем же коммитом.
+    C_BAR = 7
+    print(f"\n{'=' * 92}\nГЕЙТ")
+    ok_a, ok_c = len(set(A)) == 0, len(set(C)) <= C_BAR
+    print(f"   [{'PASS' if ok_a else 'FAIL'}] A = 0 — никто не передаёт того, чего не читают "
+          f"(сейчас {len(set(A))})")
+    print(f"   [{'PASS' if ok_c else 'FAIL'}] C ≤ {C_BAR} — мёртвых публикаций не прибавилось "
+          f"(сейчас {len(set(C))})")
+    if ok_c and len(set(C)) < C_BAR:
+        print(f"   ⊙ C опустился ниже планки ({len(set(C))} < {C_BAR}) — ОПУСТИ `C_BAR` тем же коммитом")
+    return 0 if (ok_a and ok_c) else 1
 
 
 if __name__ == "__main__":

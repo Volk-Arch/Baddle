@@ -215,7 +215,6 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         self._visual_weather = None         # SLOW: circular-EMA of all seen frames — «how the world looks»
         self._visual_weather_alpha = 0.95   # habituation rate (slow, like the dialogue's weather)
         self._last_input_surprise: dict | None = None
-        self._input_surprise_coupling: float = 0.08  # (legacy v1 anneal scale)
         self._input_expectation_alpha: float = 0.9   # habituation rate (slow «weather»)
         # The substrate's OWN typical input novelty (slow EMA, same «weather» rate) —
         # the operating point the information-gain curve peaks at. Starts high so a
