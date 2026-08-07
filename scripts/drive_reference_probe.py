@@ -59,7 +59,6 @@ import numpy as np  # noqa: E402
 FRAMES = int(os.environ.get("DR_FRAMES", 700))
 SEEDS = [int(s) for s in os.environ.get("DR_SEEDS", "0,1,2").split(",")]
 CITY = os.environ.get("DR_CITY", "1") == "1"
-STEREO = os.environ.get("DR_STEREO", "0") == "1"   # глубина ЗАРАБОТАННАЯ, а не даровая
 _CRASH_KINDS = {1: "съезд", 2: "красный", 4: "встречка", 8: "поперечная", 16: "пешеход", 32: "стена"}
 _VIGOR_MIN = 25                     # зеркало `runtime_sensors._VIGOR_MIN` — если разойдётся, мёртвая зона соврёт
 
@@ -101,22 +100,23 @@ def run_one(seed: int):
         for _bit, _nm in _CRASH_KINDS.items():
             if int(kinds or 0) & _bit:
                 hits[_nm] += 1
-        # ⊙⊙ ГЛУБИНА: ДАРОВАЯ ИЛИ ЗАРАБОТАННАЯ. `DR_STEREO=1` — не давать миру подсказывать, а
-        # снять ВТОРОЙ ГЛАЗ и заставить субстрат заработать диспаритет самому (`_earned_disparity`).
-        # ⚠ Рамка Игоря 08-07: «даровую глубину мы выпиливали везде и не раз, оно работает хуже» —
-        # то есть даровая в гейте есть РЕГРЕСС, а не «просто не судится». База — человеческая,
-        # 64 мм (та же, что у физической пары: `stereo_camera` вывела 63.9 мм из |T|).
-        if STEREO:
-            kw = dict(frame_right=world.render(eye_shift=0.064), depth=None,
-                      semantic=world.semantic, nav=float(world.nav_hint()),)
-        else:
-            kw = dict(depth=world.depth, semantic=world.semantic, nav=float(world.nav_hint()),
-                      )
+        # ⊗⊗⊗⊗ ДАРОВОЙ ГЛУБИНЫ ЗДЕСЬ БОЛЬШЕ НЕТ. Эталон судит субстрат на глубине, которую тот
+        # ЗАРАБАТЫВАЕТ САМ: снимается второй глаз, диспаритет считает `_earned_disparity`.
+        # ⊙ Мир подсказывал 384 м зрения, которых тело заработать не может, и весь закон темпа
+        # (`v_sight` по Ли) читал эту подсказку как настоящую. Честное зрение стереопары — ~19 м.
+        # ⊙ База человеческая, 64 мм — та же, что физическая пара (`stereo_camera` вывела 63.9 мм
+        # из |T|), и она же снята со всей `media`.
+        # ⚠ Правый глаз нужен ТОЛЬКО толстому тику: диспаритет считается там. На тонких это был бы
+        # лишний рендер на две трети кадров.
+        _thin = (i % 3 != 0)
+        kw = dict(depth=None, semantic=world.semantic, nav=float(world.nav_hint()))
+        if not _thin:
+            kw["frame_right"] = world.render(eye_shift=0.064)
         kw.update(depth_law=world.depth_law(), crashed=crashed, crash_speed=cspeed,
                   crash_kinds=kinds, g_lat=float(getattr(world, "g_lat", 0.0)),
                   g_lon=float(getattr(world, "g_lon", 0.0)),
                   offroad=bool(getattr(world, "offroad", False)),
-                  skip_recall=True, dt=0.06, thin=(i % 3 != 0))
+                  skip_recall=True, dt=0.06, thin=_thin)
         tr = rt.feed_video_frame(frame, **{k: v for k, v in kw.items() if k in accepts})
         m = tr.get("motor") or {}
         thr_prev = throttle
