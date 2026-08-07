@@ -82,34 +82,25 @@ def _block_max(sem, hw):
     return a[:h, :w].reshape(th, sy, tw, sx).max(1).max(2).astype(a.dtype)
 
 
-def _vouched(depth, conf, hw):
-    """(близость, ПРИТЯЗАНИЕ) на опорной сетке: за что канал ручается, а где он молчит.
+def _on_grid(depth, conf, hw):
+    """(близость, УВЕРЕННОСТЬ) на опорной сетке — обе величины одной и той же клетки.
 
     ⊗⊗⊗⊗ ЗАЧЕМ ЭТО ВООБЩЕ. Блок-максимум берёт БЛИЖАЙШУЮ под-клетку блока — и она же
     систематически САМАЯ НЕУВЕРЕННАЯ: из шестнадцати клеток дороги побеждает единственный выброс,
-    у которого фаза села на чужой период. Мерено 08-08 (`false_mass_probe`, сиды 0,1,2 × 700,
-    702 толстых тика, поле субстрата против поля на истине мира — клетка к клетке):
-      массы субстрата, которой у истины НЕТ                        97.9%
-      уверенность: у выдуманной / у подтверждённой        0.005 / 0.101   AUC 0.925
-      где живёт выдумка                    92.5% ближе ШЕСТИ высот глаза, прямо под бампером
-      близость как различитель                                 AUC 0.097  ⊗
-      относительный избыток как различитель                    AUC 0.769  — слабее, но НЕ ноль
-    ⇒ Уверенность обязана ехать ВМЕСТЕ с картой и браться У ПОБЕДИВШЕЙ клетки, а не максимумом по
-    блоку: дальность клетки поля есть дальность ИМЕННО ТОЙ под-клетки, значит и притязание — её.
+    у которого фаза села на чужой период. Уверенность поэтому обязана ехать ВМЕСТЕ с картой и
+    браться У ПОБЕДИВШЕЙ клетки, а не максимумом по блоку: дальность клетки поля есть дальность
+    ИМЕННО ТОЙ под-клетки, значит и притязание — её.
+    ⊙ `conf is None` (даровая карта, моно-путь) ⇒ уверенности нет вовсе; выдумывать её за такую
+    карту нельзя, и потребитель обязан ручаться за всё.
 
-    ⊙⊙ ПРИТЯЗАНИЕ ВЫВОДИТСЯ, А НЕ ВЫБИРАЕТСЯ. Канал, заявляя диспаритет `d` при уверенности `c`,
-    заявляет и свою ошибку `PHASE_NOISE_PX / c`. Клетка, чья заявленная ОШИБКА больше заявленной
-    ВЕЛИЧИНЫ, не говорит ничего — отношение сигнала к шуму ниже единицы. Ни порога, ни подгонки:
-    бар тождественен («ошибка меньше того, о чём она»), а число в нём — уже измеренная 0.48 px.
-    ⊙ `conf is None` (даровая карта, моно-путь) ⇒ ручается за всё: своей неуверенности такая
-    карта не знает, и выдумывать её за неё нельзя.
-
-    ⚠ ЦЕНА НАЗВАНА, А НЕ СПРЯТАНА: выдумки снимается **87.5%** (в коридоре тела **91.9%**), а
-    подтверждённой сохраняется **60.6%**, и вся потеря сидит в полосе 6-10 высот глаза — там
-    уходит половина. ⊙ Голый порог по одной уверенности (0.018) на этих же данных снимает 80%
-    выдумки, теряя 0.6%, то есть по КЛЕТКАМ он дешевле; но это подобранное число, а бар выше
-    выведен, и судья у правки — езда, а не счёт клеток (клетки одной вещи считаются десятками,
-    вещь от потери половины из них не исчезает). Пере-мерить, когда появится, чем судить ВЕЩЬ."""
+    ⚠⚠ САМ БАР ЖИВЁТ НЕ ЗДЕСЬ, И ЭТО ИСПРАВЛЕНО ЗАМЕРОМ 08-08 (вторая редакция). Он стоял тут и
+    сравнивал заявленную ошибку `σ₀/c` с АБСОЛЮТНЫМ диспаритетом — то есть не с тем, о чём
+    заявление: потребитель (гейт массы) живёт ИЗБЫТКОМ над медианой строки. На честной паре 64 мм
+    разница стала решающей (`false_mass_probe`, 3 сида × 700, в коридоре тела):
+        `c·|d| ≥ σ₀`      снято выдумки 62.7%   в коридоре 76.2%
+        `c·ИЗБЫТОК ≥ σ₀`  снято выдумки 89.0%   в коридоре 99.6%
+    ⇒ бар переехал туда, где избыток и считается (`eye_field.build`, `_field_movers`), а сюда
+    осталось только СНЯТИЕ ОБЕИХ ВЕЛИЧИН НА ОДНУ СЕТКУ."""
     a = np.asarray(depth)
     th, tw = int(hw[0]), int(hw[1])
     if conf is None:
@@ -117,16 +108,14 @@ def _vouched(depth, conf, hw):
     c = np.asarray(conf, dtype=np.float32)
     H, W = a.shape[0], a.shape[1]
     if (H, W) == (th, tw):
-        d_f, c_f = a, c
-    else:
-        sy, sx = max(1, H // th), max(1, W // tw)
-        h, w = th * sy, tw * sx
-        ab = a[:h, :w].reshape(th, sy, tw, sx).transpose(0, 2, 1, 3).reshape(th, tw, sy * sx)
-        cb = c[:h, :w].reshape(th, sy, tw, sx).transpose(0, 2, 1, 3).reshape(th, tw, sy * sx)
-        i = np.argmax(ab, axis=2)[..., None]
-        d_f = np.take_along_axis(ab, i, 2)[..., 0].astype(a.dtype)
-        c_f = np.take_along_axis(cb, i, 2)[..., 0]
-    return d_f, (c_f * np.abs(d_f) >= PHASE_NOISE_PX)
+        return a, c
+    sy, sx = max(1, H // th), max(1, W // tw)
+    h, w = th * sy, tw * sx
+    ab = a[:h, :w].reshape(th, sy, tw, sx).transpose(0, 2, 1, 3).reshape(th, tw, sy * sx)
+    cb = c[:h, :w].reshape(th, sy, tw, sx).transpose(0, 2, 1, 3).reshape(th, tw, sy * sx)
+    i = np.argmax(ab, axis=2)[..., None]
+    return (np.take_along_axis(ab, i, 2)[..., 0].astype(a.dtype),
+            np.take_along_axis(cb, i, 2)[..., 0])
 
 
 def _egomotion(a, b) -> "tuple[int, int]":
@@ -2111,7 +2100,7 @@ class VideoStream:
         self._frames.append(g)
         self._frames = self._frames[-self.activity_window:]
 
-    def _field_movers(self, dx, dy, scale, rel_thick, depth=None, vouch=None):
+    def _field_movers(self, dx, dy, scale, rel_thick, depth=None, conf=None):
         """Standing-mass blobs + their velocities for the affordance field's time race. Centroids are
         matched thick-to-thick with the PREVIOUS frame's centroids warped by the SAME egomotion
         (dx,dy,scale) the window warp uses — otherwise my own motion reads as «everything moves»
@@ -2124,17 +2113,18 @@ class VideoStream:
         ОПОРЫ — точка касания пола), а мир из этого выводит ОДНА проекция поля.
         `depth` — the caller's tick-consistent snapshot (a parallel thin tick republishes _depth_map)."""
         from process.affordance_field import ground_domain
+        from process.delay_compare import looming_at
         depth = self._depth_map if depth is None else depth
         y0, lower, excess, gate, _med = ground_domain(depth)
         h, w = depth.shape
         blobs = []
         m = excess > gate
-        # ⊙ ТО ЖЕ ПРИТЯЗАНИЕ, ЧТО У ПОЛЯ (`_vouched`): движитель есть масса, а массой считается
-        # только то, за что канал ручается. Без этой строки поле перестало бы верить выдумке, а
-        # гонка темпа продолжала бы рождать из неё пятна и укорачивать видимую даль — правка
-        # осталась бы подключённой ровно наполовину.
-        if vouch is not None and np.shape(vouch) == depth.shape:
-            m = m & np.asarray(vouch, bool)[y0:]
+        # ⊙ ТО ЖЕ ПРИТЯЗАНИЕ, ЧТО У ПОЛЯ: движитель есть масса, а массой считается только то, за
+        # что канал ручается — заявленная ошибка `σ₀/c` меньше заявленного ИЗБЫТКА. Без этой
+        # строки поле перестало бы верить выдумке, а гонка темпа продолжала бы рождать из неё
+        # пятна и укорачивать видимую даль — правка осталась бы подключённой ровно наполовину.
+        if conf is not None and np.shape(conf) == depth.shape:
+            m = m & (np.asarray(conf, float)[y0:] * excess >= PHASE_NOISE_PX)
         if m.any():
             from scipy.ndimage import label as _label
             lbl, n = _label(m)
@@ -2167,8 +2157,7 @@ class VideoStream:
                 if d2 < 25 ** 2 and (best is None or d2 < best[0]):
                     best = (d2, wy2, wx2, tr)
             if best is None:
-                new_tracks.append({"y": ry, "x": rx, "vy": 0.0, "vx": 0.0, "n": 0, "r2": 0.0,
-                                   "rad": rad, "vrad": 0.0})
+                new_tracks.append({"y": ry, "x": rx, "vy": 0.0, "vx": 0.0, "n": 0, "r2": 0.0})
                 continue
             _d2, wy2, wx2, tr = best
             tracks.remove(tr)                              # one blob per track
@@ -2192,10 +2181,6 @@ class VideoStream:
             # расширения и только РАСТЁТ. Мерено 08-07: у найденных движителей медианная |v| по
             # строке 0.42 px/с против 7.64 по столбцу (все поперечные), лежат они на ~35 высот
             # глаза ВБОК, и гонка поля не срабатывала НИ РАЗУ при 16 ударах «встречка» за прогон.
-            _rad_prev = float(tr.get("rad", rad))
-            _vrad_m = (rad - _rad_prev) / dt
-            tr["vrad"] = float(tr.get("vrad", 0.0)) + (_vrad_m - float(tr.get("vrad", 0.0))) * k
-            tr["rad"] = rad
             new_tracks.append(tr)
             # a MOVER is a mass that would displace by more than its own size within the field's
             # horizon (~2s) — its own radius sets the scale. Static masses (buildings, poles) stay
@@ -2204,9 +2189,32 @@ class VideoStream:
             _crossing = float(np.hypot(tr["vy"], tr["vx"])) * 2.0 > rad
             # ⊙⊙ ТОТ ЖЕ ГОРИЗОНТ, ТА ЖЕ ФОРМА, И ФИЗИКА ДАРОМ. Угловой размер приближающегося
             # растёт как `dθ/dt = θ/τ`, где τ — время до контакта. Значит «вырастет больше своего
-            # размера за те же ~2 с» ЕСТЬ `τ < 2 с` — оптическая τ Ли, снятая БЕЗ ВСЯКОЙ ГЛУБИНЫ,
-            # одним отношением размера к скорости его роста. Ни новой константы, ни нового органа.
-            _approaching = float(tr["vrad"]) * 2.0 > rad
+            # размера за те же ~2 с» ЕСТЬ `τ < 2 с` — оптическая τ Ли, снятая БЕЗ ВСЯКОЙ ГЛУБИНЫ.
+            # ⊗⊗⊗⊗ И МЕРИТСЯ ОНА ТЕПЕРЬ ПРИМИТИВОМ, А НЕ ПРОИЗВОДНОЙ ПЛОЩАДИ СЕГМЕНТА. Здесь стояло
+            # `vrad = d(rad)/dt` с накопительным средним: радиус брался из площади пятна, то есть
+            # ДЫШАЛ вместе с гейтом массы, а сказать «я не знаю» этой величине было НЕЧЕМ (подпорку
+            # приходилось ставить сглаживанием). Это же и есть считывание ③ «задержать ⊕ сравнить»
+            # на семействе МАСШТАБА, написанное заново вместо взятого — ровно то, что запрещает
+            # литмус. Теперь зовётся `delay_compare.looming_at`: окно кратно радиусу вещи, ответ —
+            # масштаб наилучшего совпадения СОДЕРЖИМОГО. Мерено против истинной τ мира
+            # (`looming_readout_probe`): ложных тревог вдвое меньше при том же числе пропусков.
+            # ⊙ `_frames[-2]` уже снесён моим движением (варп окна сдвигом ⊕ зумом) ⇒ остаточный
+            # масштаб есть приближение ВЕЩИ, а не мой ход вперёд. `s = 1 + dt/τ` ⇒ `τ < 2 с` это
+            # `s − 1 > dt/2`. Ни новой константы: горизонт тот же, что у смещения.
+            # ⚠ ЦЕНА НАЗВАНА, А НЕ ЗАПЛАЧЕНА МОЛЧА: перебор идёт scipy по одному кандидату —
+            # 1.5 мс на мелком пятне и 4.5 на крупном, то есть до ~13 мс на три пятна в толстом
+            # тике (мерено). Дешевле было бы батчем на устройстве, но это ровно тот компромисс
+            # «орган оставляет себе физику», из-за которого и появился `select`. Пока цена ниже
+            # порога заметности на эталоне, платим её и держим ОДНО считывание.
+            # ⊙⊙ И СЧИТЫВАНИЕ РУЧАЕТСЯ ЗА СЕБЯ СОГЛАСИЕМ, а не запасом над тождеством. Мерено
+            # 08-08 на 1162 парах: у ВЕРНЫХ вердиктов согласие 0.794 против 0.453 у ошибочных, а
+            # запас ведёт себя ОБРАТНО (0.014 против 0.052) — он мерит силу преобразования, а не
+            # надёжность чтения. Бар здесь тождественный, не подобранный: отрицательное согласие
+            # значит, что лучшее в семействе АНТИ-коррелировано, то есть притязания нет вовсе.
+            _look = (looming_at(self._frames[-1], self._frames[-2], ry, rx, rad)
+                     if len(getattr(self, "_frames", ())) >= 2 else None)
+            _approaching = (_look is not None and float(_look[1]) > 0.0
+                            and (float(_look[0]) - 1.0) > dt / 2.0)
             if _crossing or _approaching:
                 movers.append((rx, foot, rad, tr["vx"], tr["vy"]))  # the projection's mover contract
         self._mover_tracks = new_tracks
@@ -3022,12 +3030,12 @@ class VideoStream:
                 # ПИКСЕЛЯХ — сдвиг эгодвижения и семантика; их и надо перевести вместе с
                 # глубиной, иначе получится молчаливое расхождение единиц (оно не падает).
                 _fs = np.shape(lk.field)[:2]            # опорная сетка ЭТОГО кадра
-                # ⚠ близость — МАКСИМУМОМ, не средним; ⊕ ПРИТЯЗАНИЕ канала той же клетки
-                depth_f, vouch_f = _vouched(depth_now, conf_now, _fs)
+                # ⚠ близость — МАКСИМУМОМ, не средним; ⊕ УВЕРЕННОСТЬ той же победившей клетки
+                depth_f, conf_f = _on_grid(depth_now, conf_now, _fs)
                 _k = depth_f.shape[1] / max(np.shape(depth_now)[1], 1)
                 dxf, dyf = float(dx) * _k, float(dy) * _k
                 movers = self._field_movers(dxf, dyf, scale, rel_thick, depth=depth_f,
-                                            vouch=vouch_f)
+                                            conf=conf_f)
                 # ⊗ ВЕРХНИЙ ЗАЖИМ СНЯТ (08-05): он и был «`speed_frac` зажат единицей» из roadmap.
                 # Пока величина означала долю своего пика, зажим ничего не портил — она и так не
                 # выходила за 1. Теперь она абсолютна, и потолок означал бы «поле не знает, что я
@@ -3141,7 +3149,8 @@ class VideoStream:
                     swallowed()
                 self._last_field = fobj.build(depth_f, image=lk.field, movers=movers,
                                               speed_frac=spd, semantic=sem_for_field,
-                                              nav=float(nav), law=law, vouch=vouch_f,
+                                              nav=float(nav), law=law, conf=conf_f,
+                                              conf_floor=PHASE_NOISE_PX,
                                               ego_dx_px=float(dxf),
                                               dt_s=float(rel_thick) * 0.18)
                 # LOOK WHERE YOU WANT TO ARRIVE (Igor / racing rule): the fovea looks AHEAD, swung

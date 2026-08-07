@@ -112,7 +112,7 @@ def run_one(seed, cells):
     from api.runtime import Runtime
     from process.affordance_field import ground_domain as _gd
     from process.metadrive_world import MetaDriveWorld
-    from process.video import _block_max, _vouched
+    from process.video import PHASE_NOISE_PX, _block_max, _on_grid
 
     rt = Runtime(auto_load=False)
     accepts = set(inspect.signature(rt.feed_video_frame).parameters)
@@ -157,10 +157,19 @@ def run_one(seed, cells):
             law, sf, dt = world.depth_law(), float(f_sub._sf), float(f_sub._dt_s)
             # ⊙ ПРИТЯЗАНИЕ БЕРЁТСЯ У ПРОДАКШЕНА, а не переписывается здесь: иначе проба и тик
             # разойдутся, и разницу спишут на предмет (правило дня 08-07).
-            _dv, vouch = _vouched(dm, dc, fs)
-            assert np.array_equal(np.asarray(_dv, dtype=float), d_s), "`_vouched` ≠ `block_pick`"
+            _dv, _dc = _on_grid(dm, dc, fs)
+            assert np.array_equal(np.asarray(_dv, dtype=float), d_s), "`_on_grid` ≠ `block_pick`"
+            # ⊗⊗⊗⊗ БАР СРАВНИВАЕТСЯ С ВЕЛИЧИНОЙ ПОТРЕБИТЕЛЯ. Первая редакция сравнивала заявленную
+            # ошибку `σ₀/c` с АБСОЛЮТНЫМ диспаритетом, а гейт массы живёт ИЗБЫТКОМ над медианой
+            # строки. Заявление должно сопоставляться с тем, О ЧЁМ ОНО ⇒ `c·excess ≥ σ₀`, и на
+            # честной паре 64 мм это решает: у стереопары `|d|` падает как `1/Z`, поэтому бар на
+            # нём есть ЗАЯВЛЕНИЕ ПРЕДЕЛА ДАЛЬНОСТИ (снято выдумки в коридоре 76.2% против 99.6%).
+            exc_f = np.zeros(fs)
+            _y0f, _lw, _exc, _gt, _md = _gd(d_s)
+            exc_f[_y0f:] = _exc
             a = EF.EyeField().build(d_s, speed_frac=sf, law=law, dt_s=dt)   # свежий: без держимой
-            a1 = EF.EyeField().build(d_s, speed_frac=sf, law=law, dt_s=dt, vouch=vouch)
+            a1 = EF.EyeField().build(d_s, speed_frac=sf, law=law, dt_s=dt,  # ПРОДАКШЕН
+                                     conf=c_s, conf_floor=PHASE_NOISE_PX)
             b = EF.EyeField().build(d_t, speed_frac=sf, law=law, dt_s=dt)
             if a.state is None or b.state is None or a.state.shape != b.state.shape:
                 continue
@@ -179,21 +188,25 @@ def run_one(seed, cells):
             _lo, _hi = max(r0, y0g), fs[0]
             if _hi > _lo:
                 rel[_lo - r0:_hi - r0] = (excess / np.maximum(med[:, None], 1e-6))[_lo - y0g:_hi - y0g]
+            aex = exc_f[r0:r0 + nr, :]                    # избыток АБСОЛЮТНЫЙ, в px диспаритета
             sub2, tru2, tru1 = a.state == 2, b.state == 2, b.state == 1
-            cells["fake"].append(np.stack([conf[sub2 & tru1], z[sub2 & tru1], X[sub2 & tru1],
-                                           rel[sub2 & tru1]]))
-            cells["real"].append(np.stack([conf[sub2 & tru2], z[sub2 & tru2], X[sub2 & tru2],
-                                           rel[sub2 & tru2]]))
+            for key, sel in (("fake", sub2 & tru1), ("real", sub2 & tru2)):
+                cells[key].append(np.stack([conf[sel], z[sel], X[sel], rel[sel],
+                                            conf[sel] * np.abs(d_s[r0:r0 + nr, :][sel]),
+                                            conf[sel] * aex[sel]]))
             cells["miss"].append(int((~sub2 & tru2).sum()))
             cells["unjudged"].append(int((sub2 & (b.state == 0)).sum()))
             cells["z_span"].append((float(z.min()), float(z.max())))
-            # ⊕ ИСХОД ПРАВКИ, тем же судьёй и в том же прогоне: что осталось ПОСЛЕ притязания
-            s1, corr = a1.state == 2, X < EF.BODY_HALF
-            cells["after"].append((int((s1 & tru1).sum()), int((s1 & tru2).sum()),
+            # ⊕ ИСХОД ОБОИХ ПРАВИЛ, тем же судьёй и в том же прогоне
+            corr = X < EF.BODY_HALF
+            for key, fld in (("after", a1),):
+                s1 = fld.state == 2
+                cells[key].append((int((s1 & tru1).sum()), int((s1 & tru2).sum()),
                                    int((~s1 & tru2).sum()), int((s1 & tru1 & corr).sum()),
                                    int((s1 & tru2 & corr).sum()),
                                    int((sub2 & tru1 & corr).sum()), int((sub2 & tru2 & corr).sum()),
-                                   float((a1.state == 0).mean()), float((a.state == 0).mean())))
+                                   float((fld.state == 0).mean()), float((a.state == 0).mean())))
+            s1 = a1.state == 2
             # ⊙ КОГО ИМЕННО СНЯЛО ПРИТЯЗАНИЕ — по дальности: правка обязана оказаться ЗАЯВЛЕНИЕМ
             # ПРЕДЕЛА, а не общим ослаблением. Снятое вдали законно (база 6.4 см там слепа),
             # снятое вблизи было бы потерей зрения.
@@ -254,7 +267,9 @@ def main():
     print(f"\n   ТРИ СОПЕРНИКА — кто отделяет выдуманную массу от подтверждённой (AUC, 0.50 = никак)")
     contest = (("① уверенность канала", real[0], fake[0], +1),
                ("② близость (−z)     ", -real[1], -fake[1], -1),
-               ("③ ОТНОСИТЕЛЬНЫЙ избыток", real[3], fake[3], +1))
+               ("③ ОТНОСИТЕЛЬНЫЙ избыток", real[3], fake[3], +1),
+               ("④ бар c·|d| (нынешний)", real[4], fake[4], +1),
+               ("⑤ бар c·ИЗБЫТОК", real[5], fake[5], +1))
     aucs = {}
     for name, rv, fv, _s in contest:
         aucs[name] = auc(rv, fv)
@@ -291,17 +306,19 @@ def main():
               f"{int((fv[cf] > thr).sum()):>7} · подтверждённой {int((rv[cr] > thr).sum()):>7}")
 
     if cells["after"]:
-        A = np.array(cells["after"], float)
-        f1, r1, m1, cf1, cr1, cf0, cr0, u1, u0 = A.sum(0)
-        print("\n⑥ ИСХОД ПРАВКИ — притязание канала (`_vouched` → `build(vouch=)`), тот же судья")
-        print(f"   {'':<22}{'выдуманной':>12}{'подтв':>9}{'пропусков':>11}{'«не знаю» кадра':>18}")
-        print(f"   {'БЕЗ притязания':<22}{n_f:>12}{n_r:>9}{sum(cells['miss']):>11}"
-              f"{u0 / len(A):>17.1%}")
-        print(f"   {'С притязанием':<22}{int(f1):>12}{int(r1):>9}{int(m1):>11}{u1 / len(A):>17.1%}")
-        print(f"   ⇒ выдумки снято {1 - f1 / max(n_f, 1):>6.1%} · подтверждённой сохранено "
-              f"{r1 / max(n_r, 1):>6.1%}")
-        print(f"   в КОРИДОРЕ: выдуманной {int(cf0)} → {int(cf1)} "
-              f"({1 - cf1 / max(cf0, 1):.1%} снято) · подтверждённой {int(cr0)} → {int(cr1)}")
+        print("\n⑥ ИСХОД ДВУХ ПРАВИЛ — тот же судья, тот же прогон")
+        print(f"   {'':<26}{'выдуманной':>12}{'подтв':>9}{'пропусков':>11}{'«не знаю»':>12}")
+        A0 = np.array(cells["after"], float)
+        print(f"   {'БЕЗ притязания':<26}{n_f:>12}{n_r:>9}{sum(cells['miss']):>11}"
+              f"{A0[:, 8].mean():>11.1%}")
+        for key, lbl in (("after", "c·ИЗБЫТОК ≥ σ₀ (в тике)"),):
+            A = np.array(cells[key], float)
+            f1, r1, m1, cf1, cr1, cf0, cr0, u1, _u0 = A.sum(0)
+            print(f"   {lbl:<26}{int(f1):>12}{int(r1):>9}{int(m1):>11}"
+                  f"{A[:, 7].mean():>11.1%}")
+            print(f"   {'':<26}⇒ выдумки снято {1 - f1 / max(n_f, 1):>6.1%} · подтверждённой "
+                  f"сохранено {r1 / max(n_r, 1):>6.1%} · в КОРИДОРЕ снято "
+                  f"{1 - cf1 / max(cf0, 1):>6.1%} (подтв {int(cr0)} → {int(cr1)})")
         if cells["lost_z"]:
             L = np.concatenate(cells["lost_z"], axis=1)
             print(f"\n   ЧТО СНЯТО — по дальности (правка обязана быть ЗАЯВЛЕНИЕМ ПРЕДЕЛА):")
