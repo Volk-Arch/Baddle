@@ -237,7 +237,7 @@ class DriveRun(_RunBase):
                     # included) — it rides the render for free, and the collision reflex is a thin-tick
                     # citizen: it must see CURRENT depth while an obstacle closes.
                     self.world.step(step_dt, steer=steer, throttle=throttle)
-                    right = self.world.render(eye_shift=9.0) if (self.eyes and thick) else None
+                    right = self.world.render_right() if (self.eyes and thick) else None
                     frame = self.world.render()
                     crashed, crash_speed, crash_kinds = self.world.take_hits()
                     trace = self.rt.feed_video_frame(

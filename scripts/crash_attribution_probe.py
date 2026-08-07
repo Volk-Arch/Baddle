@@ -92,7 +92,7 @@ def run_one(seed):
                       offroad=bool(getattr(world, "offroad", False)),
                       skip_recall=True, dt=0.06, thin=thin)
             if not thin:
-                kw["frame_right"] = world.render(eye_shift=0.064)
+                kw["frame_right"] = world.render_right()   # база объявлена миром, не здесь
             tr = rt.feed_video_frame(frame, **{k: v for k, v in kw.items() if k in accepts})
             m = tr.get("motor") or {}
             steer = float(m.get("steer", 0.0)); throttle = float(m.get("throttle", 0.0))

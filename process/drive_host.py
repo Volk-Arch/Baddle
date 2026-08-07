@@ -43,7 +43,7 @@ def _al(n: int) -> int:
 H_MAGIC = 0; H_W = 1; H_H = 2; H_S = 3; H_K = 4; H_EYES = 5; H_RIGHT_EVERY = 6
 H_FPS_TARGET = 7; H_WRITE_IDX = 8; H_FRAME_CTR = 9; H_FPS_EMA = 10
 H_READY = 11; H_ERROR = 12
-H_DL_FOV = 13; H_DL_V = 14
+H_DL_FOV = 13; H_DL_V = 14; H_DL_EYE_H = 15; H_DL_BASE = 16
 H_JPEG_FPS = 17
 
 _HITS_CAP = 64
@@ -197,7 +197,15 @@ class DriveRing:
         # пять: масштаб закона канала, темп и три числа подогнанной линейки дороги, из них
         # одно — ширина МОЕГО тела. Поле дальность у канала больше не спрашивает, линейка
         # выводится из угла, тело знает себя само.
+        # ⊙ ВЫСОТА ГЛАЗА И РАЗНОС ГЛАЗ ЕДУТ ТЕМ ЖЕ КОНТРАКТОМ (08-07): орган глубины строит ими
+        # вергенцию и плоскость пола, а живой хост — единственный путь, где мир и субстрат сидят в
+        # РАЗНЫХ процессах, то есть разъехаться им проще всего. Обе величины про ПОСАДКУ камеры, она
+        # за прогон не меняется — потому и в заголовке, а не в кадре.
+        # ⊗ `horizon_frac` сюда НЕ кладётся: мир меряет его по первому кадру, а заголовок пишется до
+        # прогона — вышло бы объявление «0.5», то есть ровно та ложь, от которой всё это лечит.
         hd[H_DL_FOV] = float(depth_law["fov_deg"]); hd[H_DL_V] = float(depth_law["v_design"])
+        hd[H_DL_EYE_H] = float(depth_law.get("eye_h", 0.0))
+        hd[H_DL_BASE] = float(depth_law.get("baseline", 0.0))
         hd[H_READY] = 1.0
 
     def publish(self, ctr: int, meta: "np.ndarray", retina, depth, semantic, frame_hi) -> None:
@@ -238,7 +246,8 @@ class DriveRing:
 
     def depth_law(self) -> tuple:
         hd = self.header
-        return {"fov_deg": float(hd[H_DL_FOV]), "v_design": float(hd[H_DL_V])}
+        return {"fov_deg": float(hd[H_DL_FOV]), "v_design": float(hd[H_DL_V]),
+                "eye_h": float(hd[H_DL_EYE_H]), "baseline": float(hd[H_DL_BASE])}
 
     def latest(self) -> "dict | None":
         """Copy the last COMPLETE slot out (seqlock-checked). ~0.7MB memcpy — ≈0.1ms."""
@@ -547,7 +556,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 retina = world.render(back=True)
                 dep_pub, sem_pub, hi_pub = world.depth_back, world.semantic_back, world.frame_hi_back
             elif ring.eyes and (ctr % right_every == 0):    # right eye FIRST — the second render
-                right = world.render(eye_shift=9.0)         # leaves frame_hi/depth/sem as the LEFT's
+                right = world.render_right()               # leaves frame_hi/depth/sem as the LEFT's
                 retina = world.render()
                 ring.publish_right(retina, right, world.semantic, ctr, sim_time)
                 dep_pub, sem_pub, hi_pub = world.depth, world.semantic, world.frame_hi

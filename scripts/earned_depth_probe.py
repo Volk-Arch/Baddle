@@ -29,7 +29,8 @@
   ③ **ГДЕ РАСХОДИТСЯ**: доля клеток, где два канала не согласны о занятости, по зонам дальности.
 
 Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/earned_depth_probe.py
-     ED_FRAMES — кадров (24) · ED_SEED — сид (0) · ED_BASE — база стереопары, м (0.064)
+     ED_FRAMES — кадров (24) · ED_SEED — сид (0) · ED_BASE — база стереопары, м
+     (по умолчанию — та, что объявил САМ МИР; число здесь есть развёртка, а не второе объявление)
 """
 import os
 import sys
@@ -43,7 +44,8 @@ import numpy as np  # noqa: E402
 
 FRAMES = int(os.environ.get("ED_FRAMES", 24))
 SEED = int(os.environ.get("ED_SEED", 0))
-BASE = float(os.environ.get("ED_BASE", 0.064))
+_ENV_BASE = os.environ.get("ED_BASE")       # None ⇒ база МИРА; число ⇒ развёртка по базе
+BASE = float(_ENV_BASE) if _ENV_BASE else None
 
 from utils.determinism import pin  # noqa: E402
 
@@ -59,7 +61,7 @@ def check(name, cond, detail=""):
 def main():
     import process.eye_field as EF
     from process.affordance_field import ground_domain
-    from process.metadrive_world import MetaDriveWorld
+    from process.metadrive_world import EYE_BASELINE_M, MetaDriveWorld
     from process.video import _earned_disparity
 
     world = MetaDriveWorld(lights=[], city=True, seed=SEED)
@@ -68,7 +70,7 @@ def main():
         for _ in range(FRAMES):
             world.step(0.06, steer=0.0, throttle=0.35)
             left = world.render()
-            right = world.render(eye_shift=BASE)
+            right = world.render_right(BASE)
             gift = np.asarray(world.depth, dtype=float)
             earn = _earned_disparity(np.asarray(left, dtype=float), np.asarray(right, dtype=float))
             if earn is None or np.shape(earn)[:2] != gift.shape[:2]:
@@ -115,7 +117,7 @@ def main():
     dy0 = float(np.mean([abs(r[1] - r[2]) for r in rows]))
     H = rows[0][4]
 
-    print(f"кадров {len(rows)} · сид {SEED} · база {BASE*1000:.0f} мм")
+    print(f"кадров {len(rows)} · сид {SEED} · база {(BASE or EYE_BASELINE_M)*1000:.0f} мм")
     print("⊙ исключено из постановки: дальняя половина строк · крайние 15% столбцов\n")
     print(f"{'величина':<16}{'ДАРОВАЯ':>12}{'ЗАРАБОТАННАЯ':>15}{'отношение':>12}")
     for k, lbl in (("occ", "занято клеток"), ("d_vis", "видимая даль"),
