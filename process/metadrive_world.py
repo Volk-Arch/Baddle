@@ -180,7 +180,7 @@ class MetaDriveWorld:
         self.offroad = False
         self.light_dist = 99.0
         self.light_color = "green"
-        self.wall_dist = 99.0
+        self.wall_dist = 99.0                   # ⊙окно: МИР — не орган, истину читают пробы
         self.hit_latch = 0
         self.hit_latch_speed = 0.0
         self.lap_clock = 0.0
@@ -441,7 +441,7 @@ class MetaDriveWorld:
         # (`out_of_road`: он знает и обочину, и тротуар, и сплошную), и брать порог поверх `car_x`
         # значило бы заводить второе определение того же — ровно то, чем провинился `lap`.
         self._tick_light(float(dt))
-        self.wall_dist = self._dist_to(self._wall_pos)
+        self.wall_dist = self._dist_to(self._wall_pos)   # ⊙окно: истина мира для проб
         # ⊙ ПРОЕЗД НА КРАСНЫЙ — событие МИРА, и судится геометрией: линия светофора пройдена, пока
         # он красный. Отдельного «нарушения» субстрату не сообщается; это прибор наблюдателя.
         if self.light_color == "red" and self._light_prev_dist is not None \
@@ -549,7 +549,7 @@ class MetaDriveWorld:
         self._light = self._wall = self._wall_pos = None
         self._light_prev_dist = None
         self.light_dist = 99.0
-        self.wall_dist = 99.0
+        self.wall_dist = 99.0                   # ⊙окно: МИР — не орган, истину читают пробы
         self.env.reset(seed=self.seed)
         if self._light_dur > 0.0 and self._lights_on:
             self._place_light()

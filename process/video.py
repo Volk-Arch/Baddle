@@ -3092,7 +3092,6 @@ class VideoStream:
                 self._field_err = f"{type(e).__name__}: {e}"
         else:
             self._last_field = None
-            self._prev_field_blobs = []
             self._field_obj = None
         # OBJECT — segment the moving thing (temporal-activity over the compensated window) and TRACK
         # it as a riding attractor: a tracked object continues as ITSELF through any turn (continuity,

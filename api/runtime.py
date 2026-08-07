@@ -701,7 +701,6 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         # discrete substrate events.
         import queue as _queue
         self._event_subscribers: list[_queue.Queue] = []
-        self._spontaneous_last_emit_ts: float = -1.0
         self._spontaneous_check_interval_ticks: int = 10  # check каждые ~2s at 5Hz
         # Time-keyed rhythmic «déjà vu» recall — parallel к spontaneous но
         # probes via TimeWaves circadian/weekly carriers, surfaces graph

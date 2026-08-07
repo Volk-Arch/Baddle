@@ -1065,7 +1065,7 @@ class SensorsMixin:
                                 self._place_agree = float(
                                     _np.cos(_np.asarray(_sn.phases, dtype=float)
                                             - _np.asarray(_got[0][2].phases, dtype=float)).mean())
-                        self._place_profile = _prof      # наружу для проб: тот же профиль, что лёг в след
+                        self._place_profile = _prof      # ⊙окно: тот же профиль, что лёг в след — читают пробы места
                         _trace.add(_prof, ts=float(_step))
                         _trace_obj.add(_prof_obj, ts=float(_step))
                     except Exception:
@@ -3952,7 +3952,7 @@ class SensorsMixin:
             _pred = self._predicted_ego_dx()
             if _pred is not None:
                 _err = abs(float(pub[1]) - _pred)
-                self._last_body_pe = _err
+                self._last_body_pe = _err   # ⊙окно: сама невязка возвращается ниже через `_appraise`
                 # …and the error must COME BACK. A prediction error that only lights the UI is not a
                 # prediction error, it is a readout — the substrate would feel NOTHING at the moment
                 # the world stopped obeying it. So it appraises: NE (orient — my grip just broke), ACh

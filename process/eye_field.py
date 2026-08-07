@@ -173,7 +173,7 @@ class EyeField:
                 d = np.linalg.norm(im - np.median(pat, axis=0)[None, None, :], axis=2)
                 mg = float(np.median(d)); sg = float(np.median(np.abs(d - mg))) + 1e-6
                 mu = 1.0 - (1.0 - MU_LOW) * np.clip((d - mg) / (_GATE_K * sg), 0.0, 1.0)
-        self.mu = mu           # сцепление клетки — ЦЕНА поля наружу, чтобы её было чем судить
+        self.mu = mu           # ⊙окно: цена клетки наружу — читает `plan_on_road_probe`, судить ЦЕНУ
         # ── ДОРОГА: слой учителя/выученного, если он есть. Сетка та же, перевода нет.
         self.road = np.zeros((nr, w), bool)
         if semantic is not None:

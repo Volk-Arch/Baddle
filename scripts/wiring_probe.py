@@ -101,11 +101,19 @@ def rel(p):
     return os.path.relpath(p, _ROOT).replace(os.sep, "/")
 
 
+#: ⊙⊙ ОБЪЯВЛЕННОЕ ОКНО. Не всякая публикация без потребителя есть дефект: МИР законно печатает
+#: истину для проб (он не орган), и у органа бывает окно для интроспекции. Но «законно» должно
+#: быть СКАЗАНО в коде и НАЗВАТЬ читателя — иначе прибор не отличит окно от забытого провода, а
+#: список из двадцати вопросов, где половина не вопросы, читают один раз и бросают.
+WINDOW_MARK = "⊙окно"
+
+
 class Collect(ast.NodeVisitor):
     """Один проход: всё, что нужно всем шести формам."""
 
     def __init__(self, path):
         self.path = path
+        self.src_lines = open(path, encoding="utf-8").read().splitlines()
         self.attr_reads = set()          # имена, прочитанные как `.X`
         self.attr_writes = []            # (имя, файл, строка, класс)
         self.calls_kw = defaultdict(set)  # имя функции → переданные ключевые слова
@@ -154,8 +162,11 @@ class Collect(ast.NodeVisitor):
             self.attr_reads.add(node.attr)
         elif isinstance(node.ctx, ast.Store) and isinstance(node.value, ast.Name) \
                 and node.value.id in ("self", "cls"):
+            _ln = (self.src_lines[node.lineno - 1]
+                   if 0 < node.lineno <= len(self.src_lines) else "")
             self.attr_writes.append((node.attr, self.path, node.lineno,
-                                     self._cls[-1] if self._cls else None))
+                                     self._cls[-1] if self._cls else None,
+                                     WINDOW_MARK in _ln))
         else:                            # del / store не на self — читаем как чтение
             self.attr_reads.add(node.attr)
         self.generic_visit(node)
@@ -284,7 +295,7 @@ def main():
             fname_count[name] += 1
 
     seen_by_probes = probe_reads()
-    A, Aq, B, C, Cp, D, E, F = [], [], [], [], [], [], [], []
+    A, Aq, B, C, Cp, Cw, D, E, F = [], [], [], [], [], [], [], [], []
     n_funcs = n_params = 0
     for c in per_file.values():
         for name, node, path, cls in c.funcs:
@@ -310,11 +321,11 @@ def main():
             ev = empty_vessel(node)
             if ev and not DUNDER(name):
                 D.append((f"{rel(path)}:{node.lineno}", f"{cls + '.' if cls else ''}{name}", ev))
-        for attr, path, line, cls in c.attr_writes:
+        for attr, path, line, cls, is_win in c.attr_writes:
             if attr in all_reads or attr in all_strs or DUNDER(attr):
                 continue
-            (Cp if attr in seen_by_probes else C).append(
-                (f"{rel(path)}:{line}", f"{cls or '?'}.{attr}"))
+            row = (f"{rel(path)}:{line}", f"{cls or '?'}.{attr}")
+            (Cw if is_win else (Cp if attr in seen_by_probes else C)).append(row)
         for path, line, attr, dflt in c.getattr_num:
             E.append((f"{rel(path)}:{line}", attr, dflt))
         for path, line, t in c.swallowed:
@@ -340,8 +351,10 @@ def main():
          B, lambda r: f"{r[0]:<44} {r[1]}({r[2]})")
     head("C. МЁРТВАЯ ПУБЛИКАЦИЯ — пишется, не читает НИКТО: ни субстрат, ни прибор",
          C, lambda r: f"{r[0]:<44} {r[1]}")
-    head("C′. ПУБЛИКАЦИЯ ДЛЯ ПРИБОРА — в организме потребителя нет, читает только `scripts/`",
+    head("C′. ПУБЛИКАЦИЯ ДЛЯ ПРИБОРА, НЕ ОБЪЯВЛЕННАЯ ОКНОМ — вопрос: чей это орган и кто его читает",
          Cp, lambda r: f"{r[0]:<44} {r[1]}")
+    head(f"C″. объявленное ОКНО (`{WINDOW_MARK}` в строке) — сказано вслух, вопросом не считается",
+         Cw, lambda r: f"{r[0]:<44} {r[1]}")
     head("D. ПУСТОЙ СОСУД — возвращает только пустое на всех путях",
          D, lambda r: f"{r[0]:<44} {r[1]} → {r[2]}")
     head("E. `getattr` С ЧИСЛОВЫМ УМОЛЧАНИЕМ — стык, отдающий число вместо поломки",
@@ -379,7 +392,7 @@ def main():
     #    мёртвым проводом болен сильнее, чем `runtime` из 6000 с пятью.
     pub_total = defaultdict(int)
     for c in per_file.values():
-        for attr, path, _l, _cl in c.attr_writes:
+        for attr, path, _l, _cl, _w in c.attr_writes:
             if not DUNDER(attr):
                 pub_total[rel(path)] += 1
     dead_by = defaultdict(lambda: [0, 0, 0, 0, 0])       # C, E, F, A+A′, B
@@ -404,7 +417,8 @@ def main():
         print(f"{f_:<38} {tot:>11} {share:>15} {de:>9} {df:>12} {da + db:>7}")
 
     print(f"\n{'=' * 92}\nИТОГ: A {len(set(A))} · A′ {len(set(Aq))} · B {len(set(B))} · "
-          f"C {len(set(C))} · D {len(set(D))} · E {len(set(E))} · F {len(set(F))}")
+          f"C {len(set(C))} · C′ {len(set(Cp))} · C″ {len(set(Cw))} · "
+          f"D {len(set(D))} · E {len(set(E))} · F {len(set(F))}")
     print("⊙ A и C — гарантированные дефекты: кто-то верит, что соединён, и не соединён.")
     print("⊙ Числа — НИЖНЯЯ ГРАНИЦА: чтения считаются по имени по всему дереву.")
 
@@ -416,16 +430,28 @@ def main():
     # ⊙ У C планка, а не ноль: семь оставшихся живут в органах со своими открытыми пунктами, и
     #   сносить их вслепую значит терять намерение. Храповик разрешает УМЕНЬШАТЬ и запрещает
     #   РАСТИТЬ. ⚠ Опустил число — опусти и планку, тем же коммитом.
-    C_BAR = 7
+    # ⊙ И у C′ своя планка: новая публикация «только для прибора» проходит гейт ТОЛЬКО помеченной
+    #   `⊙окно` с именем читателя. Промолчать больше нельзя — можно лишь сказать вслух.
+    # ⊙ C = 1 — это `SensorsMixin._fog_prior`, и он оставлен НАМЕРЕННО: он хвост цепочки
+    #   `_place_agree → _place_conf → _fog → _fog_prior`, единственного (и оборванного) выхода
+    #   органа места в поведение. Сносить его значит закрывать вопрос, который решать не мне.
+    C_BAR, CP_BAR = 1, 10
     print(f"\n{'=' * 92}\nГЕЙТ")
     ok_a, ok_c = len(set(A)) == 0, len(set(C)) <= C_BAR
+    ok_p = len(set(Cp)) <= CP_BAR
     print(f"   [{'PASS' if ok_a else 'FAIL'}] A = 0 — никто не передаёт того, чего не читают "
           f"(сейчас {len(set(A))})")
     print(f"   [{'PASS' if ok_c else 'FAIL'}] C ≤ {C_BAR} — мёртвых публикаций не прибавилось "
           f"(сейчас {len(set(C))})")
+    print(f"   [{'PASS' if ok_p else 'FAIL'}] C′ ≤ {CP_BAR} — публикаций без объявленного читателя "
+          f"не прибавилось (сейчас {len(set(Cp))})")
     if ok_c and len(set(C)) < C_BAR:
         print(f"   ⊙ C опустился ниже планки ({len(set(C))} < {C_BAR}) — ОПУСТИ `C_BAR` тем же коммитом")
-    return 0 if (ok_a and ok_c) else 1
+    if ok_p and len(set(Cp)) < CP_BAR:
+        print(f"   ⊙ C′ опустился ниже планки ({len(set(Cp))} < {CP_BAR}) — ОПУСТИ `CP_BAR`")
+    print("   ⊙ Новая публикация без потребителя проходит гейт ТОЛЬКО помеченной `⊙окно` с именем\n"
+          "     того, кто её читает. Промолчать больше нельзя — можно только сказать вслух.")
+    return 0 if (ok_a and ok_c and ok_p) else 1
 
 
 if __name__ == "__main__":

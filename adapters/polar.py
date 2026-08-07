@@ -59,7 +59,6 @@ class PolarH10Adapter:
         self._heart_rate_obj = None
         self._battery_obj = None
         self._pmd_obj = None
-        self._device_address: Optional[str] = None
         self.is_connected: bool = False
         self.battery_level: Optional[int] = None
         self._stop_evt: Optional[asyncio.Event] = None
@@ -106,7 +105,6 @@ class PolarH10Adapter:
                 address = await self.scan()
                 if address is None:
                     return False
-            self._device_address = address
             log.info(f"[polar] connecting to {address}")
             self._client = BleakClient(address)
             await self._client.connect()
