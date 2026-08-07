@@ -59,6 +59,7 @@ import numpy as np  # noqa: E402
 FRAMES = int(os.environ.get("DR_FRAMES", 700))
 SEEDS = [int(s) for s in os.environ.get("DR_SEEDS", "0,1,2").split(",")]
 CITY = os.environ.get("DR_CITY", "1") == "1"
+STEREO = os.environ.get("DR_STEREO", "0") == "1"   # глубина ЗАРАБОТАННАЯ, а не даровая
 _CRASH_KINDS = {1: "съезд", 2: "красный", 4: "встречка", 8: "поперечная", 16: "пешеход", 32: "стена"}
 _VIGOR_MIN = 25                     # зеркало `runtime_sensors._VIGOR_MIN` — если разойдётся, мёртвая зона соврёт
 
@@ -100,8 +101,18 @@ def run_one(seed: int):
         for _bit, _nm in _CRASH_KINDS.items():
             if int(kinds or 0) & _bit:
                 hits[_nm] += 1
-        kw = dict(depth=world.depth, semantic=world.semantic, nav=float(world.nav_hint()),
-                  depth_law=world.depth_law(), crashed=crashed, crash_speed=cspeed,
+        # ⊙⊙ ГЛУБИНА: ДАРОВАЯ ИЛИ ЗАРАБОТАННАЯ. `DR_STEREO=1` — не давать миру подсказывать, а
+        # снять ВТОРОЙ ГЛАЗ и заставить субстрат заработать диспаритет самому (`_earned_disparity`).
+        # ⚠ Рамка Игоря 08-07: «даровую глубину мы выпиливали везде и не раз, оно работает хуже» —
+        # то есть даровая в гейте есть РЕГРЕСС, а не «просто не судится». База — человеческая,
+        # 64 мм (та же, что у физической пары: `stereo_camera` вывела 63.9 мм из |T|).
+        if STEREO:
+            kw = dict(frame_right=world.render(eye_shift=0.064), depth=None,
+                      semantic=world.semantic, nav=float(world.nav_hint()),)
+        else:
+            kw = dict(depth=world.depth, semantic=world.semantic, nav=float(world.nav_hint()),
+                      )
+        kw.update(depth_law=world.depth_law(), crashed=crashed, crash_speed=cspeed,
                   crash_kinds=kinds, g_lat=float(getattr(world, "g_lat", 0.0)),
                   g_lon=float(getattr(world, "g_lon", 0.0)),
                   offroad=bool(getattr(world, "offroad", False)),
