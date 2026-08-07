@@ -271,11 +271,18 @@ def empty_vessel(fn_node):
             kinds.add(repr(v.value))
         else:
             return None
-    # тело длиннее пары строк — значит что-то делает и просто НИЧЕГО не возвращает; не сосуд
-    stmts = [s for s in fn_node.body if not (isinstance(s, ast.Expr)
-                                             and isinstance(s.value, ast.Constant))]
-    if len(stmts) > 2:
-        return None
+    # ⊗⊗⊗⊗ СОСУД — ТОТ, ЧЬЁ ТЕЛО НЕ ДЕЛАЕТ НИЧЕГО, а не тот, кто ничего не ВОЗВРАЩАЕТ. Здесь
+    # стояло «тело короче трёх операторов» — и прибор объявил сосудами шестнадцать обычных
+    # процедур с ранним `return` (`_note_own_voice`, `maybe_run`, `_loop`…). Все шестнадцать —
+    # ложные: они работают, просто не возвращают значения. ⇒ проверять надо ДЕЙСТВИЯ: в теле не
+    # должно быть ничего, кроме возвратов, `pass` и докстринга. Четвёртый раз, когда прибор
+    # поймал себя, и снова в сторону ложного СРАБАТЫВАНИЯ — самого дорогого здесь направления.
+    for st in fn_node.body:
+        if isinstance(st, (ast.Return, ast.Pass)):
+            continue
+        if isinstance(st, ast.Expr) and isinstance(st.value, ast.Constant):
+            continue                                   # докстринг или `...`
+        return None                                    # что-то делает — не сосуд
     return "/".join(sorted(kinds))
 
 
@@ -458,6 +465,7 @@ def main():
     print(f"\n{'=' * 92}\nГЕЙТ")
     ok_a, ok_c = len(set(A)) == 0, len(set(C)) <= C_BAR
     ok_p = len(set(Cp)) <= CP_BAR
+    ok_d = len(set(D)) == 0
     print(f"   [{'PASS' if ok_a else 'FAIL'}] A = 0 — никто не передаёт того, чего не читают "
           f"(сейчас {len(set(A))})")
     print(f"   [{'PASS' if ok_c else 'FAIL'}] C ≤ {C_BAR} — мёртвых публикаций не прибавилось "
@@ -466,13 +474,15 @@ def main():
           f"не прибавилось (сейчас {len(set(Cp))})")
     print(f"   [{'PASS' if ok_f else 'FAIL'}] F = 0 — ни одного МОЛЧАЛИВОГО `except: pass` "
           f"(сейчас {len(set(F))}; считаемых {n_counted})")
+    print(f"   [{'PASS' if ok_d else 'FAIL'}] D = 0 — ни одного пустого сосуда "
+          f"(сейчас {len(set(D))})")
     if ok_c and len(set(C)) < C_BAR:
         print(f"   ⊙ C опустился ниже планки ({len(set(C))} < {C_BAR}) — ОПУСТИ `C_BAR` тем же коммитом")
     if ok_p and len(set(Cp)) < CP_BAR:
         print(f"   ⊙ C′ опустился ниже планки ({len(set(Cp))} < {CP_BAR}) — ОПУСТИ `CP_BAR`")
     print("   ⊙ Новая публикация без потребителя проходит гейт ТОЛЬКО помеченной `⊙окно` с именем\n"
           "     того, кто её читает. Промолчать больше нельзя — можно только сказать вслух.")
-    return 0 if (ok_a and ok_c and ok_p and ok_f) else 1
+    return 0 if (ok_a and ok_c and ok_p and ok_f and ok_d) else 1
 
 
 if __name__ == "__main__":
