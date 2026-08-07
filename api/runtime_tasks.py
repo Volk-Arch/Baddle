@@ -13,6 +13,7 @@ from typing import Any
 from core.projections import (
     capacity_pressure, named_state, named_state_proximities,
 )
+from utils.swallow import swallowed
 
 
 class TasksMixin:
@@ -42,7 +43,7 @@ class TasksMixin:
             try:
                 self.daily_chem_log.record_completion()
             except Exception:
-                pass
+                swallowed()
             self._emit_event("intervention", {
                 "intervention_kind": "outcome_complete",
                 "urgency": 0.5,
@@ -295,7 +296,7 @@ class TasksMixin:
             try:
                 self.daily_chem_log.record_completion()
             except Exception:
-                pass
+                swallowed()
             self._emit_event("intervention", {
                 "intervention_kind": "outcome_complete",
                 "urgency": 0.4,
@@ -406,7 +407,7 @@ class TasksMixin:
                     source="task", ts=self.loop.ts,
                 )
             except Exception:
-                pass
+                swallowed()
 
         if rpe <= -0.05:
             from core.state_vector import CHEM_AXES
@@ -418,7 +419,7 @@ class TasksMixin:
                 try:
                     p.absorb(float(state.chem[i]))
                 except Exception:
-                    pass
+                    swallowed()
             if hasattr(self.substrate, "negative_rpe_streak"):
                 self.substrate.negative_rpe_streak += 1
             streak = getattr(self.substrate, "negative_rpe_streak", 0)
@@ -435,7 +436,7 @@ class TasksMixin:
                         ),
                     })
                 except Exception:
-                    pass
+                    swallowed()
                 # F4 (audit 2026-05-28): substrate notices its own meta-error
                 # — 3+ negative RPE outcomes in a row — through the SAME hub
                 # mechanism as per-event RPE. Closes meta-loop: substrate's
@@ -449,7 +450,7 @@ class TasksMixin:
                         source="frustration_streak", ts=self.loop.ts,
                     )
                 except Exception:
-                    pass
+                    swallowed()
             try:
                 from process.introspection import maybe_reflect_on_outcome
                 maybe_reflect_on_outcome(
@@ -460,7 +461,7 @@ class TasksMixin:
                     final_confidence=actual,
                 )
             except Exception:
-                pass
+                swallowed()
         elif rpe > 0.05 and hasattr(self.substrate, "negative_rpe_streak"):
             self.substrate.negative_rpe_streak = 0
 
@@ -477,7 +478,7 @@ class TasksMixin:
                 "actual": actual,
             })
         except Exception:
-            pass
+            swallowed()
         return rpe
 
     def _4f_under_stress(self) -> tuple[bool, float, str | None]:
@@ -546,7 +547,7 @@ class TasksMixin:
                 ),
             )
         except Exception:
-            pass
+            swallowed()
 
         # Outcome-recognition absorb on flight/freeze — a kernel at the low
         # end (0.3) NOTES «this config preceded retreat». Recognition only:
@@ -559,7 +560,7 @@ class TasksMixin:
                 if valence_p is not None:
                     valence_p.absorb(0.3)
             except Exception:
-                pass
+                swallowed()
 
         # SSE event for UI — companion notes the pattern, doesn't ping user.
         try:
@@ -574,7 +575,7 @@ class TasksMixin:
                 "dominant": dominant,
             })
         except Exception:
-            pass
+            swallowed()
         return label
 
     def _absorb_task_calibration(self, node: "Any") -> None:
@@ -635,7 +636,7 @@ class TasksMixin:
             try:
                 readiness.absorb(cat, self.loop.state.chem)
             except Exception:
-                pass
+                swallowed()
 
     def task_capacity_check_for_task(self, task_id: int) -> dict[str, Any]:
         """Capacity verdict для a task node — same shape as
@@ -758,7 +759,7 @@ class TasksMixin:
                     "text": g.text,
                 })
         except Exception:
-            pass
+            swallowed()
 
         llm = classify_power_inputs(
             self, text, category=category,

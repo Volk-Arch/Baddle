@@ -469,6 +469,7 @@ def q_factor(
 # threshold is shared with `precision_map.precision_scales` — one source
 # of truth (§ Constants audit: was duplicated, now imported).
 from core.precision_map import RADAR_BALANCED_THRESHOLD
+from utils.swallow import swallowed
 
 
 def _scale_dict(
@@ -666,7 +667,7 @@ def substrate_llm_params(q_factor_value: float, state=None,
                 _LLM_FREQ_PENALTY_MAX, freq_penalty + ach_excess * 0.4,
             )
         except Exception:
-            pass  # malformed state → fall back к Q-only
+            swallowed()  # malformed state → fall back к Q-only
 
     # Layer 3 — cycle-completion confidence (962424), SEPARATE from Q and chem.
     # A portrait that SETTLED onto its attractor (собралась мысль) speaks with
@@ -718,7 +719,7 @@ def substrate_voice_params(state) -> dict:
         f0 = F0_BASE * (1.0 + v * _VOICE_F0_SPAN
                         + max(0.0, a_dev) * _VOICE_F0_AROUSAL)
     except Exception:
-        pass
+        swallowed()
     return {"f0": round(f0, 2), "rate": round(rate, 3)}
 
 

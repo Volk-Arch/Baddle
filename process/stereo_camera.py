@@ -15,6 +15,7 @@ hi-freq far better than an H.264 stream). The sim provides synthetic stereo with
 from __future__ import annotations
 
 import numpy as np
+from utils.swallow import swallowed
 
 RETINA_W, RETINA_H = 256, 144        # the substrate's retina — the pair is fed at this size
 
@@ -66,7 +67,7 @@ class StereoCamera:
                 set_optics(fov_deg=_fov if 20.0 < _fov < 160.0 else None,
                            baseline=_b if 0.01 < _b < 1.0 else None)
             except Exception:
-                pass
+                swallowed()
             return {"mLx": mLx, "mLy": mLy, "mRx": mRx, "mRy": mRy, "Q": Q,
                     "swap": bool(c["swap_eyes"]) if "swap_eyes" in c else True}
         except Exception:
@@ -135,7 +136,7 @@ class StereoCamera:
         try:
             self.cap.release()
         except Exception:
-            pass
+            swallowed()
 
     def __enter__(self):
         return self

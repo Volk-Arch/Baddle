@@ -4,6 +4,7 @@ from __future__ import annotations
 from flask import Blueprint, Response, jsonify, render_template, request
 
 from .._core import get_runtime
+from utils.swallow import swallowed
 
 bp = Blueprint("chat", __name__)
 
@@ -178,7 +179,7 @@ def api_chat():
     try:
         rt.save()
     except Exception:
-        pass
+        swallowed()
     result = {
         "response": response,
         "state": state,
@@ -203,7 +204,7 @@ def api_chat():
     try:
         rt._mark_user_activity()
     except Exception:
-        pass
+        swallowed()
     return jsonify(result)
 
 

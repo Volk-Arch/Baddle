@@ -31,6 +31,7 @@ import time as _time
 from typing import TYPE_CHECKING
 
 import numpy as np
+from utils.swallow import swallowed
 
 if TYPE_CHECKING:  # pragma: no cover
     from api.runtime import Runtime
@@ -392,7 +393,7 @@ def _voice_gate(rt: "Runtime", last_ts_attr: str, cooldown_marks: float) -> bool
                 < cooldown_marks * rt._proactive_cooldown_factor()):
             return False
     except Exception:
-        pass
+        swallowed()
     try:
         if not rt._llm_active() or rt._llm_busy():
             return False
@@ -441,14 +442,14 @@ def maybe_probe(
                         < _PROBE_COOLDOWN_MARKS * rt._proactive_cooldown_factor()):
                     return None
             except Exception:
-                pass
+                swallowed()
         # Assertiveness — silent → substrate doesn't reach out unprompted.
         try:
             from process.self_goals import VOICE_SILENT, voice_level
             if voice_level(getattr(rt.substrate, "assertiveness", 0.5)) == VOICE_SILENT:
                 return None
         except Exception:
-            pass
+            swallowed()
         if rt._llm_busy():
             return None
     if not rt._llm_active():
@@ -490,7 +491,7 @@ def maybe_probe(
         if nid is not None and (fork or {}).get("node_id") is not None:
             rt.graph.add_edge(int(fork["node_id"]), int(nid), "branched_from")
     except Exception:
-        pass
+        swallowed()
     try:
         rt._emit_event("analogy_probe", {
             "node_id": nid,
@@ -502,7 +503,7 @@ def maybe_probe(
             "resonance": (fork or {}).get("resonance"),
         })
     except Exception:
-        pass
+        swallowed()
     return text.strip()
 
 
@@ -537,7 +538,7 @@ def maybe_voice_stuck(rt: "Runtime", lang: str = "ru") -> "str | None":
     try:
         rt._emit_event("stuck_voice", {"node_id": nid, "text": text[:600]})
     except Exception:
-        pass
+        swallowed()
     return text
 
 
@@ -612,7 +613,7 @@ def maybe_voice_finding(rt: "Runtime", lang: str = "ru") -> "str | None":
             "node_id": nid, "text": text[:600], "goal_id": best_goal.id,
             "resonance": round(best_sim, 3)})
     except Exception:
-        pass
+        swallowed()
     return text
 
 
@@ -736,7 +737,7 @@ def maybe_bridge(rt: "Runtime", lang: str = "ru", force: bool = False) -> int | 
         for fid in fork_ids:
             rt.graph.add_edge(int(fid), nid, "branched_from")
     except Exception:
-        pass
+        swallowed()
 
     rt._last_bridge_ts = now
     # No _record_s2 — autonomic bridge is NOT user deliberation (cogload =
@@ -751,5 +752,5 @@ def maybe_bridge(rt: "Runtime", lang: str = "ru", force: bool = False) -> int | 
             "loop_ts": float(getattr(getattr(rt, "loop", None), "ts", 0.0) or 0.0),
         })
     except Exception:
-        pass
+        swallowed()
     return nid

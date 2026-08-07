@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import threading
 import time
+from utils.swallow import swallowed
 
 
 # ── the POV JPEG path, shared by both runners ────────────────────────────────
@@ -60,7 +61,7 @@ def _pov_sidecar(run) -> None:
                 if j:
                     run._last_jpeg = j
             except Exception:
-                pass
+                swallowed()
         time.sleep(run._sidecar_dt)
 
 
@@ -118,7 +119,7 @@ class _RunBase:
                     _to_m = 1.0
                 out["voxel"] = vd.describe(to_m=_to_m)
             except Exception:
-                pass
+                swallowed()
         if with_pov and self.last_frame is not None:
             try:
                 import base64 as _b64
@@ -128,7 +129,7 @@ class _RunBase:
                 _PImg.fromarray(self.last_frame).save(buf, "PNG")
                 out["pov"] = "data:image/png;base64," + _b64.b64encode(buf.getvalue()).decode()
             except Exception:
-                pass
+                swallowed()
         return out
 
 
@@ -191,7 +192,7 @@ class DriveRun(_RunBase):
         try:
             self.rt.release_self_motion()      # engine hum off — hand the ear back at full gain
         except Exception:
-            pass
+            swallowed()
 
     # ── the loop ─────────────────────────────────────────────────────────────
     def _loop(self) -> None:
@@ -352,7 +353,7 @@ class FreeRun(_RunBase):
                 set_optics(fov_deg=90.0, eye_h=1.6,
                            baseline=float(cfg.get("baseline", 0.12)))
             except Exception:
-                pass
+                swallowed()
             # UE4 at Low quality is CPU-BOUND (sync tick + sensor encode, GPU ~3%); our torch
             # conv defaults to EVERY core and the parvo tick starved the engine's tick loop —
             # client timeouts, the world died (Igor watched it in Task Manager, 2026-07-09).
@@ -391,7 +392,7 @@ class FreeRun(_RunBase):
         try:
             self.rt.release_self_motion()      # engine hum off — hand the ear back at full gain
         except Exception:
-            pass
+            swallowed()
 
     def _await_world(self) -> bool:
         """Both loops park here until the host publishes (numpy import ~1s). False → don't run."""
@@ -569,13 +570,13 @@ class FreeRun(_RunBase):
         try:
             self.ring.request_stop()
         except Exception:
-            pass
+            swallowed()
         if getattr(self, "_torch_threads_prev", None):
             try:
                 import torch
                 torch.set_num_threads(self._torch_threads_prev)
             except Exception:
-                pass
+                swallowed()
         try:
             # CARLA needs the longer grace: its host must restore async settings over RPC before
             # dying — a kill mid-cleanup leaves the whole simulator frozen in sync mode
@@ -585,7 +586,7 @@ class FreeRun(_RunBase):
             try:
                 self.proc.kill()
             except Exception:
-                pass
+                swallowed()
         try:
             self.ring.close()
             import gc
@@ -594,9 +595,9 @@ class FreeRun(_RunBase):
             try:
                 self.shm.unlink()
             except Exception:
-                pass
+                swallowed()
         except BufferError:
-            pass                                   # a straggler view — the block dies with the process
+            swallowed()                                   # a straggler view — the block dies with the process
 
     # ── readout ──────────────────────────────────────────────────────────────
     def state(self, with_pov: bool = True) -> dict:

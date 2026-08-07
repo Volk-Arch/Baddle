@@ -29,6 +29,7 @@ from .persistence_io import (
     _load_runtime_config_file,
     _save_runtime_config_file,
 )
+from utils.swallow import swallowed
 
 
 class PersistenceMixin:
@@ -312,11 +313,11 @@ class PersistenceMixin:
         try:
             self._scene_map_from_dict(data.get("scene_map"))   # the driven map — «где я» survives the reload
         except Exception:
-            pass
+            swallowed()
         try:
             self._object_organ_from_dict(data.get("object_organ"))   # …and «что это» / «что с этим делать»
         except Exception:
-            pass
+            swallowed()
         # Loop continuity. last_seen_ts may be None (serialized sentinel) →
         # restore -inf so first sensor reading «from epoch» counts as new.
         self.loop.ts = float(loop_data.get("ts", 0.0))
@@ -533,7 +534,7 @@ class PersistenceMixin:
                         256, min(32000, int(llm["max_tokens"])),
                     )
                 except (TypeError, ValueError):
-                    pass
+                    swallowed()
 
         emb = cfg.get("embedder") or {}
         if isinstance(emb, dict):
@@ -556,7 +557,7 @@ class PersistenceMixin:
                 # backend == "st" без model → env-default ST уже стоит
             except Exception:
                 # Config-file назвал недоступный embedder — env-default stays.
-                pass
+                swallowed()
 
         if "learning_mode" in cfg:
             self.learning_mode = bool(cfg.get("learning_mode"))
@@ -574,13 +575,13 @@ class PersistenceMixin:
             try:
                 self.associativity = max(0.0, min(1.0, float(cfg["associativity"])))
             except (TypeError, ValueError):
-                pass
+                swallowed()
 
         if "proactive_cadence" in cfg:
             try:
                 self.proactive_cadence = max(0.0, min(1.0, float(cfg["proactive_cadence"])))
             except (TypeError, ValueError):
-                pass
+                swallowed()
 
         if "voice" in cfg:
             _v = str(cfg["voice"]).strip()

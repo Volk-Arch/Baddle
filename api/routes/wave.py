@@ -4,6 +4,7 @@ from __future__ import annotations
 from flask import Blueprint, Response, jsonify, render_template, request
 
 from .._core import get_runtime
+from utils.swallow import swallowed
 
 bp = Blueprint("wave", __name__)
 
@@ -102,7 +103,7 @@ def api_card_branch():
     try:
         rt.save()
     except Exception:
-        pass
+        swallowed()
     return jsonify({"ok": True, **result})
 
 

@@ -58,6 +58,7 @@ from process.task_power import (
     estimate_task_cost,
     normalize_contours,
 )
+from utils.swallow import swallowed
 
 
 # ── Statuses ──────────────────────────────────────────────────────────────
@@ -390,7 +391,7 @@ def _close_segment(n: Node, now_ts: float | None = None) -> None:
             clarify = frac * (1.0 - prog_before)
             n.extras["U"] = round(max(0.05, float(u) * (1.0 - 1.4 * clarify)), 3)
         except (TypeError, ValueError, ZeroDivisionError):
-            pass
+            swallowed()
 
 
 def stop_task(
@@ -579,7 +580,7 @@ def update_task_estimates(
             n.extras["base_minutes"] = int(base_minutes)
             touched = True
         except (TypeError, ValueError):
-            pass
+            swallowed()
     return touched
 
 
@@ -629,7 +630,7 @@ def _priority_score(node: Node, now_ts: float) -> int:
             if float(deadline) - now_ts < _DEADLINE_URGENT_SEC:
                 return _PRIO_DEADLINE_URGENT
         except (TypeError, ValueError):
-            pass
+            swallowed()
     if extras.get("touched_today"):
         return _PRIO_TOUCHED_TODAY
     status = extras.get("status")

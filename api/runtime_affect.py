@@ -11,6 +11,7 @@ Composed back via `class Runtime(AffectMixin, ...)`. Only self.* + in-method
 imports — no module-level deps beyond the gain constant below.
 """
 from __future__ import annotations
+from utils.swallow import swallowed
 
 # Daydream re-evocation gain — a RECALLED feeling is fainter than a LIVED one.
 # The wave-only daydream (_daydream_drift) re-evokes a surfaced memory's mood at
@@ -187,7 +188,7 @@ class AffectMixin:
                     #                                not shaped by a stale live frame's r
 
                 except Exception:
-                    pass
+                    swallowed()
         # ── semantic / causal channel ──
         text = emission.get("text") or ""
         if text:
@@ -226,7 +227,7 @@ class AffectMixin:
                             # mate in another domain surfaces (папа → солнце), drift by FORM.
                             self._maybe_role_bridge(text)
             except Exception:
-                pass
+                swallowed()
             ph = self._cortical_text_adapter.encode(drift_text)
             self._set_cortical_input_slot(*self.CORTICAL_PHONEMIC_SLOTS, ph)
             # …and the MEANING slot beside it, the way a heard message does (process/chat: «units carry
@@ -239,7 +240,7 @@ class AffectMixin:
                 _sem = self._cortical_semantic_adapter.encode(drift_text, self.text_encoder)
                 self._set_cortical_input_slot(*self.CORTICAL_SEMANTIC_SLOTS, _sem)
             except Exception:
-                pass
+                swallowed()
 
     def _maybe_self_gap(self, emb, text: str) -> None:
         """Self-learning-at-rest (docs how-baddle-works § «Сны наяву»). The daydream drift
@@ -312,7 +313,7 @@ class AffectMixin:
             if float(self._form_learnability(text)) < 0.5:
                 return
         except Exception:
-            pass
+            swallowed()
         # pay the energy — a loop the substrate will later spend a scout to close
         self.substrate.energy = max(0.0, float(self.substrate.energy) - _SELF_GAP_ENERGY_COST)
         from process.open_question import note_gap
@@ -331,7 +332,7 @@ class AffectMixin:
             try:
                 self._emit_event("self_gap", {"node_id": int(qid), "gap_kind": gap_kind})
             except Exception:
-                pass
+                swallowed()
 
     def _maybe_bind_insight(self) -> None:
         """Wave-algebra SYNTHESIS in the drift («волновой алхимик»). The held portrait carries several
@@ -367,7 +368,7 @@ class AffectMixin:
         try:
             self._emit_event("bind_insight", {"a": str(a), "b": str(b), "metaphor": key})
         except Exception:
-            pass
+            swallowed()
         # VERBALIZE — the LLM speaks the bound concept into words (the parents → a fresh image), the way
         # scout voices a surfaced gap: the synthesis came from the WAVE, the LLM only puts it into language.
         # Best-effort, gated on the oracle being free + the shared voice cooldown so metaphors punctuate.
@@ -391,11 +392,11 @@ class AffectMixin:
                         try:
                             self._ingest_autonomic_to_wave([mid], source="scout_seed")
                         except Exception:
-                            pass
+                            swallowed()
                         self._last_question_ts = _t.time()
                         self._emit_event("metaphor", {"text": text[:400], "node_id": int(mid)})
         except Exception:
-            pass
+            swallowed()
 
     def _maybe_role_bridge(self, text: str) -> None:
         """Structural analogy in the drift (docs/relational-topology.md) — the FORM counterpart of
@@ -445,11 +446,11 @@ class AffectMixin:
         try:
             self._ingest_autonomic_to_wave([cnid], source="scout_seed")
         except Exception:
-            pass
+            swallowed()
         try:
             self._emit_event("role_bridge", {"src": src, "mate": mate, "node_id": int(cnid)})
         except Exception:
-            pass
+            swallowed()
         # RICHNESS TRANSFER (Gentner structure-mapping) — папа inherits солнце's RELATIONS, not its bodies.
         # transfer_relations carries the analogue's relation-neighbours (греет/освещает; drops земля/марс); each
         # is planted as a belief_core EDGE папа→relation, so the FORM «X греет» surfaces from папа via
@@ -467,7 +468,7 @@ class AffectMixin:
                     bc.plant_relation(emb_src, emb_rel)        # папа → relation (the analogical edge)
                 self._emit_event("richness_transfer", {"concept": src, "from": mate, "relations": rels[:3]})
         except Exception:
-            pass
+            swallowed()
         # VOICE the structural analogy — the «взрыв мозга»: baddle says «X in one world plays the same role as
         # Y in another», reaching a role-mate from MEMORY the held portrait didn't contain. Like the metaphor in
         # `_maybe_bind_insight`, but the bridge is by ROLE/form (topology), not phase-distance — a deliberate
@@ -491,12 +492,12 @@ class AffectMixin:
                     try:
                         self._ingest_autonomic_to_wave([mid], source="scout_seed")
                     except Exception:
-                        pass
+                        swallowed()
                     self._last_question_ts = _t.time()
                     self._emit_event("role_analogy",
                                      {"src": src, "mate": mate, "text": text[:400], "node_id": int(mid)})
         except Exception:
-            pass
+            swallowed()
         return
 
     def _edge_sharpness_outlier(self, sharp: float) -> bool:

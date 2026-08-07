@@ -26,6 +26,7 @@
 from __future__ import annotations
 
 import os
+from utils.swallow import swallowed
 
 
 def pin(seed: int | None = None) -> int:
@@ -41,5 +42,5 @@ def pin(seed: int | None = None) -> int:
         torch.backends.cudnn.benchmark = False          # иначе алгоритм выбирается по таймингам
         torch.use_deterministic_algorithms(True, warn_only=True)
     except Exception:
-        pass                                            # CPU-сборка или torch нет — numpy уже пришпилен
+        swallowed()                                            # CPU-сборка или torch нет — numpy уже пришпилен
     return s

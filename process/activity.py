@@ -38,6 +38,7 @@ from process.tasks import (
     list_tasks,
     start_task as _start_task,
 )
+from utils.swallow import swallowed
 
 
 # Intent keywords — Russian first (target audience), English as fallback.
@@ -228,7 +229,7 @@ def route_activity(
                             "matched": False, "created": False, "task_text": raw,
                         }
         except Exception:
-            pass
+            swallowed()
 
     task_text = extract_task_text(raw)
 

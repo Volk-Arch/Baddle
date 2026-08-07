@@ -24,6 +24,7 @@ from core.state_vector import StateVector
 from memory.graph import Node
 from process.capacity_policy import get_policy
 from process.task_power import can_take_task, estimate_task_cost
+from utils.swallow import swallowed
 
 
 # UI opener — keyed by `sync_regime()` projection (UI label). Display only.
@@ -135,7 +136,7 @@ def maybe_morning_briefing(rt: Any, now=None) -> str | None:
         if voice_level(getattr(rt.substrate, "assertiveness", 0.5)) == VOICE_SILENT:
             return None
     except Exception:
-        pass
+        swallowed()
     try:
         b = rt.morning_briefing()
     except Exception:
@@ -151,5 +152,5 @@ def maybe_morning_briefing(rt: Any, now=None) -> str | None:
             "when": "morning", "text": text[:600], "regime": b.get("regime"),
         })
     except Exception:
-        pass
+        swallowed()
     return text

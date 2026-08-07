@@ -9,6 +9,7 @@ writes the word «кот», it doesn't conjure a cat picture (that needs object-
 from __future__ import annotations
 
 from typing import Any, Optional
+from utils.swallow import swallowed
 
 
 def _video(rt: Any):
@@ -27,7 +28,7 @@ def _emit(rt: Any, d: dict, act: str, label: str, trigger: str, read_back: str) 
             "trigger": trigger, "read_back": read_back,
         })
     except Exception:
-        pass
+        swallowed()
 
 
 def _close_write_loop(rt: Any, intended: str, read_back: str) -> float:
@@ -45,14 +46,14 @@ def _close_write_loop(rt: Any, intended: str, read_back: str) -> float:
         rt._emit_prediction_error(
             "рука", 1.0 - match, f"написал «{intended}», прочитал «{read_back or '—'}»")
     except Exception:
-        pass
+        swallowed()
     try:
         entry = rt._record_action("write", subject=intended)
         if entry is not None:
             entry.outcome_rpe = float(match - 0.5)     # read back what I meant → good; a scrawl → bad
         rt.loop._pending_felt_agency = float(match - 0.5)
     except Exception:
-        pass
+        swallowed()
     return float(match)
 
 
@@ -70,7 +71,7 @@ def hand_write(rt: Any, text: str, trigger: str = "chat") -> Optional[dict]:
     try:
         read_back = vs.read_drawing().strip()
     except Exception:
-        pass
+        swallowed()
     match = _close_write_loop(rt, text, read_back)     # eye → own ink → back into the substrate
     _emit(rt, d, act="write", label=text, trigger=trigger, read_back=read_back)
     return {"act": "write", "text": text, "strokes": d.get("strokes"),

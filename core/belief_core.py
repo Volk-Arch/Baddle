@@ -28,6 +28,7 @@ from __future__ import annotations
 import numpy as np
 
 from core.phase_memory import _ADAPTIVE_MIN_SAMPLES, adaptive_resonance_threshold
+from utils.swallow import swallowed
 
 TWO_PI = 2 * np.pi
 
@@ -1324,5 +1325,5 @@ class BeliefCore:
                                    if str(k) in inst._durable_chunks}
             inst.reset()                                  # rebuild W from resident + durable chunks
         except Exception:
-            pass                                          # corrupt/old bundle → empty core, relearns
+            swallowed()                                          # corrupt/old bundle → empty core, relearns
         return inst

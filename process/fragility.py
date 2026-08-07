@@ -26,6 +26,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import numpy as np
+from utils.swallow import swallowed
 
 if TYPE_CHECKING:  # pragma: no cover
     from api.runtime import Runtime
@@ -224,5 +225,5 @@ def maybe_assess_fragility(rt: "Runtime", force: bool = False) -> dict | None:
             "n_rising": result["n_rising"],
         })
     except Exception:
-        pass
+        swallowed()
     return result

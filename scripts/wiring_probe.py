@@ -106,6 +106,9 @@ def rel(p):
 #: быть СКАЗАНО в коде и НАЗВАТЬ читателя — иначе прибор не отличит окно от забытого провода, а
 #: список из двадцати вопросов, где половина не вопросы, читают один раз и бросают.
 WINDOW_MARK = "⊙окно"
+#: ⊙ И то же для МОЛЧАНИЯ: `pass` законен ровно там, где сторож защищает ПРЕДМЕТ от ПРИБОРА.
+#: Промолчать нельзя — можно только сказать вслух, назвав причину.
+SILENT_MARK = "⊙молчит"
 
 
 class Collect(ast.NodeVisitor):
@@ -120,7 +123,8 @@ class Collect(ast.NodeVisitor):
         self.called = set()              # имена, встреченные как вызов/ссылка
         self.funcs = []                  # (имя, узел, файл, класс)
         self.getattr_num = []            # (файл, строка, атрибут, умолчание)
-        self.swallowed = []              # (файл, строка, тип)
+        self.swallowed = []              # (файл, строка, тип) — МОЛЧА
+        self.counted = 0                 # `except …: swallowed()` — глотает, но СЧИТАЕТСЯ
         self.dynamic = 0                 # setattr/getattr(имя-переменная)/**kwargs
         self.str_lits = set()            # ЛЮБАЯ строка-константа: имя могли прочесть по ней
         self._cls = []
@@ -208,10 +212,20 @@ class Collect(ast.NodeVisitor):
 
     # ── проглоченные except ─────────────────────────────────────────────
     def visit_ExceptHandler(self, node):
+        # ⊙⊙ ДВА РАЗНЫХ ГЛОТАНИЯ, И ТОЛЬКО ОДНО ДЕФЕКТНО. `pass` молчит по построению; `swallowed()`
+        # глотает ровно так же, но ЗАПИСЫВАЕТ (файл, строку, тип), и его читают после ЛЮБОГО
+        # прогона — включая чат и ночь, куда `settrace`-проба не достаёт. ⇒ гейт держит НОЛЬ
+        # молчаливых, а считаемые лишь пересчитываются: они ждут шага ③ (снести те, что не
+        # сработали ни разу, вместе со сторожем).
         body = node.body
         if len(body) == 1 and isinstance(body[0], ast.Pass):
-            t = "голый except" if node.type is None else ast.unparse(node.type)
-            self.swallowed.append((self.path, node.lineno, t))
+            _pl = (self.src_lines[body[0].lineno - 1]
+                   if 0 < body[0].lineno <= len(self.src_lines) else "")
+            if SILENT_MARK not in _pl:
+                t = "голый except" if node.type is None else ast.unparse(node.type)
+                self.swallowed.append((self.path, node.lineno, t))
+        elif len(body) == 1 and isinstance(body[0], ast.Expr)                 and isinstance(body[0].value, ast.Call)                 and isinstance(body[0].value.func, ast.Name)                 and body[0].value.func.id == "swallowed":
+            self.counted += 1
         self.generic_visit(node)
 
 
@@ -278,13 +292,14 @@ def main():
         per_file[p] = c
 
     # ── сводим дерево целиком ───────────────────────────────────────────
-    all_reads, all_called, dynamic, all_strs = set(), set(), 0, set()
+    all_reads, all_called, dynamic, all_strs, n_counted = set(), set(), 0, set(), 0
     kw_by_func = defaultdict(set)
     for c in per_file.values():
         all_reads |= c.attr_reads
         all_strs |= c.str_lits
         all_called |= c.called
         dynamic += c.dynamic
+        n_counted += c.counted
         for k, v in c.calls_kw.items():
             kw_by_func[k] |= v
 
@@ -359,8 +374,11 @@ def main():
          D, lambda r: f"{r[0]:<44} {r[1]} → {r[2]}")
     head("E. `getattr` С ЧИСЛОВЫМ УМОЛЧАНИЕМ — стык, отдающий число вместо поломки",
          E, lambda r: f"{r[0]:<44} getattr(…, {r[1]!r}, {r[2]})")
-    head("F. ПРОГЛОЧЕННЫЙ `except` — молчит по построению",
+    head("F. ПРОГЛОЧЕННЫЙ МОЛЧА `except … : pass` — дефект по построению",
          F, lambda r: f"{r[0]:<44} except {r[1]}: pass")
+    print(f"\n{'=' * 92}\nF′. СЧИТАЕМОЕ глотание (`except … : swallowed()`) — {n_counted}")
+    print("   ⊙ Не дефект и не решение: шаг ① цепочки. Считать → прогнать всё → снести тех, кто\n"
+          "     не сработал НИ РАЗУ, вместе со сторожем. Счётчик — `utils.swallow.report()`.")
 
     # ── F, РАЗОБРАННЫЙ ПО ТИПАМ ──────────────────────────────────────────────
     # ⊙⊙ 398 — число, с которым нечего делать: расставлять логи в 398 мест роадмап прямо
@@ -436,6 +454,7 @@ def main():
     #   `_place_agree → _place_conf → _fog → _fog_prior`, единственного (и оборванного) выхода
     #   органа места в поведение. Сносить его значит закрывать вопрос, который решать не мне.
     C_BAR, CP_BAR = 1, 10
+    ok_f = len(set(F)) == 0
     print(f"\n{'=' * 92}\nГЕЙТ")
     ok_a, ok_c = len(set(A)) == 0, len(set(C)) <= C_BAR
     ok_p = len(set(Cp)) <= CP_BAR
@@ -445,13 +464,15 @@ def main():
           f"(сейчас {len(set(C))})")
     print(f"   [{'PASS' if ok_p else 'FAIL'}] C′ ≤ {CP_BAR} — публикаций без объявленного читателя "
           f"не прибавилось (сейчас {len(set(Cp))})")
+    print(f"   [{'PASS' if ok_f else 'FAIL'}] F = 0 — ни одного МОЛЧАЛИВОГО `except: pass` "
+          f"(сейчас {len(set(F))}; считаемых {n_counted})")
     if ok_c and len(set(C)) < C_BAR:
         print(f"   ⊙ C опустился ниже планки ({len(set(C))} < {C_BAR}) — ОПУСТИ `C_BAR` тем же коммитом")
     if ok_p and len(set(Cp)) < CP_BAR:
         print(f"   ⊙ C′ опустился ниже планки ({len(set(Cp))} < {CP_BAR}) — ОПУСТИ `CP_BAR`")
     print("   ⊙ Новая публикация без потребителя проходит гейт ТОЛЬКО помеченной `⊙окно` с именем\n"
           "     того, кто её читает. Промолчать больше нельзя — можно только сказать вслух.")
-    return 0 if (ok_a and ok_c and ok_p) else 1
+    return 0 if (ok_a and ok_c and ok_p and ok_f) else 1
 
 
 if __name__ == "__main__":

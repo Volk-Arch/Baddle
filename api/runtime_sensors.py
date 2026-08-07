@@ -1,6 +1,7 @@
 """Sensor input adapters (live text, heard audio, HRV) + book ingestion -
 input-family methods extracted from the Runtime god-object (SensorsMixin)."""
 from __future__ import annotations
+from utils.swallow import swallowed
 
 # BODY-LAG prior (s) — the actuator's command→turn dead time before the substrate has LIVED
 # enough to measure its own (see _sense_body_lag): read-advance = half the cascade's group
@@ -111,13 +112,13 @@ class SensorsMixin:
                 self._last_audio_ts = float(self.loop.ts)
                 self._mark_user_activity()
             except Exception:
-                pass
+                swallowed()
             try:
                 from process.listen_reply import VOICED_RMS, mark_voiced
                 if wf.size and float(_np.sqrt(_np.mean(wf.astype(float) ** 2))) > VOICED_RMS:
                     mark_voiced(self, wf)        # accumulate turn audio for word decode
             except Exception:
-                pass
+                swallowed()
         # Cochlea ALWAYS perceives — hears itself AND others. But remembering the sound
         # as an episode + reading the speaker identity is only for a real OTHER
         # (`react=not is_self`): you don't store your own voice as an external sound or
@@ -145,7 +146,7 @@ class SensorsMixin:
                     stA.chem[3] = float(_np.clip(stA.chem[3] + ach, 0.05, 1.45))
                     self.loop._pending_felt_thaw = float(ach)
             except Exception:
-                pass
+                swallowed()
         start, end = self.CORTICAL_PHONEMIC_SLOTS
         return {"slot_start": start, "slot_end": end, "stored_memory": stored,
                 "is_self": bool(is_self)}
@@ -179,7 +180,7 @@ class SensorsMixin:
             try:
                 feed.stop()
             except Exception:
-                pass
+                swallowed()
             self._radio_feed = None
 
     # ── auditory speed proprioception — the engine the car hears itself make ──
@@ -572,7 +573,7 @@ class SensorsMixin:
                 return {"objects": lastseen, "n_objects": len(protos), "static": True}
             self._object_gist = gist
         except Exception:
-            pass
+            swallowed()
         try:
             # ⊙⊙⊙ ОБНАРУЖЕНИЕ ЗНАЕТ, КУДА СМОТРИТ ГЛАЗ (полукруг зрения, `_depth_segments`). Взгляд
             # берётся у ТОГО ЖЕ удержания, которым саккада вела фовею на этом кадре — своего глаза
@@ -874,7 +875,7 @@ class SensorsMixin:
                                          "cy": float(ys.mean()) / max(1, H),
                                          "bbox": [int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())]}
             except Exception:
-                pass
+                swallowed()
             seen.append({"id": oid, "known": known})
         # ⊘ DWELL is gone. It counted consecutive frames an object stayed in view, to stand in for «I am
         # near enough to learn about this» — but a distant façade can hold the field for a whole street
@@ -1085,7 +1086,7 @@ class SensorsMixin:
                 # остатком (город схлопнулся до 6 мест) · веса давности В ЭТУ суперпозицию (запас 1.19×
                 # → 1.10×: взвешенное сравнивалось с чанками из невзвешенного).
         except Exception:
-            pass
+            swallowed()
         self._object_held = now_held
         self._object_last_seen = seen
         # «не ответил — пропустили»: the question is tied to the SHARED view; if the object left the field,
@@ -1209,7 +1210,7 @@ class SensorsMixin:
                 if word:
                     bc._chunk_names[str(key)] = word
             except Exception:
-                pass
+                swallowed()
         return {"word": bc.chunk_name(key) if key else None, "key": key,
                 "known": bool(deepened), "n_words": len(bc._durable_chunks)}
 
@@ -1401,7 +1402,7 @@ class SensorsMixin:
                 out["_place_trace"] = {"pruned": _tr.rem_downscale(),
                                        "left": len(getattr(_tr, "_snapshots", []) or [])}
             except Exception:
-                pass
+                swallowed()
         for name in ("_scene_views", "_object_proj", "_word_views", "_sentence_views"):
             bc = getattr(self, name, None)
             if bc is None:
@@ -1504,12 +1505,12 @@ class SensorsMixin:
             ph = self._expectation_phases(text)
             ev_v, ev_i = self._evoked_affect(_np.asarray(ph, dtype=float))
         except Exception:
-            pass
+            swallowed()
         n = 0
         try:
             n = len(self.ingest_book(text, source="read_page", node_type="book_text") or [])
         except Exception:
-            pass
+            swallowed()
         resonance = None
         try:                                              # …and what it now brings to mind
             bc = getattr(self.substrate, "belief_core", None)
@@ -1517,7 +1518,7 @@ class SensorsMixin:
                 got = bc.related(words[0], top=3) if hasattr(bc, "related") else None
                 resonance = [g[0] if isinstance(g, (list, tuple)) else g for g in (got or [])][:3]
         except Exception:
-            pass
+            swallowed()
         return {"ingested": n, "evoked_valence": round(float(ev_v), 3),
                 "evoked_intensity": round(float(ev_i), 3), "resonance": resonance}
 
@@ -1619,7 +1620,7 @@ class SensorsMixin:
         try:
             vs.teach_words(names)                          # …and they join the reading prior
         except Exception:
-            pass
+            swallowed()
         return {"taught": taught, "n_words": len(got), "n_names": M}
 
     def teach_word(self, name: str) -> "str | None":
@@ -1712,7 +1713,7 @@ class SensorsMixin:
             try:
                 vs.teach_words([str(p["name"])])
             except Exception:
-                pass
+                swallowed()
         # …and the FINGER'S OWN PATH is the direction — evidence the page could not give
         prev = None
         for p in pts:
@@ -1947,7 +1948,7 @@ class SensorsMixin:
                 if w and 0.3 < float(s) < 0.6:                # a weak resemblance — a hedge, not a name
                     hint = f", похоже на {w}"
         except Exception:
-            pass
+            swallowed()
         return f"вот это{where}{hint} — узнаю по виду, но не помню названия"
 
     def _worth_asking(self, oid: str) -> bool:
@@ -2118,7 +2119,7 @@ class SensorsMixin:
             self.vision_concepts.learn(
                 self._visual_features(crop)["envelope"] if crop is not None and crop.size else feat, nm)
         except Exception:
-            pass
+            swallowed()
         self._object_asking = None
         self._emit_event("object_taught", {"object": oid, "name": nm})
         return oid
@@ -2732,7 +2733,7 @@ class SensorsMixin:
                 out["ahead_name"] = a.get("place_name")
                 out["ahead_confidence"] = a.get("confidence")
         except Exception:
-            pass
+            swallowed()
         return out
 
     # How each grain of the discomfort organ SOUNDS when the body reports it. Not emotion words —
@@ -2920,7 +2921,7 @@ class SensorsMixin:
             chroma_gain = cmag / (cmag.max() + 1e-12)
             self._set_cortical_input_slot(*self.CORTICAL_CHROMATIC_SLOTS, chroma_phases, gain=chroma_gain)
         except Exception:
-            pass
+            swallowed()
         try:
             if _awake_to_frame:                      # a SEEN frame = user present, but ONLY a real
                 self._mark_user_activity()           # external one: a saccade scan-fixation is the eye
@@ -2928,7 +2929,7 @@ class SensorsMixin:
             #                                          empty-room webcam are not either. Streaming
             #                                          presence is PERSON-gated in _sense_camera_presence.
         except Exception:
-            pass
+            swallowed()
         # Movement = surprise: the frame-to-frame phase change, read under the substrate's
         # precision, drives NE/ACh via the existing appraisal (active inference — the
         # DIFFERENCE between frames is the signal). No FramePredictor: the previous frame IS
@@ -2967,7 +2968,7 @@ class SensorsMixin:
                     self._relay_attend("visual", surprise)   # feed the relay: routine vision adapts, a jolt keeps it sharp
                 #                                          mid-saccade. Real visual surprise is cross-FRAME.
             except Exception:
-                pass
+                swallowed()
         # Lived-vs-seen (§11), READ before WRITE (no self-match, like sound recognition):
         # the frame resonates with felt-bound VISUAL memories and re-awakens THEIR affect —
         # a sight echoing a charged moment colours the mood; one resonant with nothing
@@ -2980,7 +2981,7 @@ class SensorsMixin:
                 self.loop._pending_felt_valence = (
                     float(self.loop._pending_felt_valence or 0.0) + ev_val)
         except Exception:
-            pass
+            swallowed()
         # Remember — a SEEN frame is a hippocampal episode (a visual signature bound to «how
         # I felt when I saw it»), but only when it's worth a memory: visually NEW (motion /
         # scene-change surprise) OR a CHARGED moment, else a neutral static frame isn't
@@ -2996,7 +2997,7 @@ class SensorsMixin:
                 self.vision_concepts.learn(_env, label)
             seen_concept, _ = self.vision_concepts.recognize(_env)
         except Exception:
-            pass
+            swallowed()
         try:
             felt = self._felt_context()
             # «стоит ли памяти» — SUBSTRATE-RELATIVE on a stream: the fixed bars (surprise 0.1,
@@ -3037,7 +3038,7 @@ class SensorsMixin:
                              "text": (seen_concept or ("\U0001F441 что-то движется" if surprise > 0.35
                                                        else "\U0001F441 в поле зрения")), **felt})
         except Exception:
-            pass
+            swallowed()
         # Concept grounding (no VLM) — recognise the SHAPE by its orientation envelope (the
         # pose-invariant carrier the grounding probe found; raw phase drifts with pose). A
         # `label` from a teacher («это кошка») grounds the word to the shape attractor; with
@@ -3059,7 +3060,7 @@ class SensorsMixin:
                 if sem.size and _np.any(sem):
                     self._set_cortical_input_slot(*self.CORTICAL_SEMANTIC_SLOTS, sem)
             except Exception:
-                pass
+                swallowed()
         # Causal followed_by between views is TEMPORAL (between FRAMES in a stream), NOT the saccade
         # order WITHIN one frame — that order is spatial co-occ (feeds the grid), not time-causality.
         # So feed_image does NOT plant followed_by here; the stream driver (process/video.VideoStream)
@@ -3197,7 +3198,7 @@ class SensorsMixin:
         try:
             place = self.see_place(arr)
         except Exception:
-            pass
+            swallowed()
         objects = None
         if depth is not None:                        # objects self-learn their identity alongside the place map
             try:
@@ -3206,7 +3207,7 @@ class SensorsMixin:
                 # глаза не двигает. Раньше пробам приходилось лезть за `_object_last_seen`.
                 objects = self.see_object(arr, depth)
             except Exception:
-                pass
+                swallowed()
         _sv0, _sc1 = self.CORTICAL_VISUAL_SLOTS[0], self.CORTICAL_CHROMATIC_SLOTS[1]
         _pi_saved = self._channel_precision[_sv0:_sc1].copy()
         self._channel_precision[_sv0:_sc1] = 0.0
@@ -3232,7 +3233,7 @@ class SensorsMixin:
                             d_at = float(depth[fy, fx]) / 24.0   # normalise disparity (0..max_disp) → [0,1]
                     self._spatial.place(concept, f["pos"], arr.shape, depth=d_at)
                 except Exception:
-                    pass
+                    swallowed()
         self._channel_precision[_sv0:_sc1] = _pi_saved   # scan over — the eyes are trusted again
         self._saccading = False
         # …and the two branches finally MEET: where I am ⊗ what stands here, laid as one episode —
@@ -3243,7 +3244,7 @@ class SensorsMixin:
             if place is not None:
                 place["name"] = self._place_name(place.get("view"))
         except Exception:
-            pass
+            swallowed()
         # READ the spatial map back — «X справа/ниже/ближе Y» from the phase field (the map was only
         # WRITTEN before; relation() had no caller). So a scene of ≥2 recognised objects carries their
         # layout, not just their names — «что где», the read side of position-as-phase.
@@ -3416,7 +3417,7 @@ class SensorsMixin:
                 _harm = max(0.0, -float(prev_motor.outcome_rpe))
                 self._route_recent_harm = max(0.9 * float(getattr(self, "_route_recent_harm", 0.0)), _harm)
             except Exception:
-                pass
+                swallowed()
             self._pending_motor_entry = None
         if crashed:                          # the world bit back — a crash is PAIN, not hunger: the startle
             try:                             # (NE/ACh кас­кад, как looming) + the backfilled outcome_rpe carry
@@ -3427,7 +3428,7 @@ class SensorsMixin:
                 # by effort, recovered by rest. (Igor + audit, решение «(а)».)
                 self._appraise_and_apply(min(1.0, 0.6 + float(crash_speed)))   # harder hit → bigger startle
             except Exception:
-                pass
+                swallowed()
             # INCIDENT → EPISODE, told in words — the same ingest primitive chat turns use (text-phases +
             # felt with state_phases inside), so (а) chat recall can retell the trip and (б) the EXISTING
             # spontaneous channel surfaces it by state-resonance later — «сам вспомнил-сказал», never an
@@ -3465,7 +3466,7 @@ class SensorsMixin:
                     if _e.outcome_rpe is None or _stamp < float(_e.outcome_rpe):
                         _e.outcome_rpe = _stamp
             except Exception:
-                pass
+                swallowed()
             try:
                 # RISING EDGE for EVERY kind, not just off-road: an incident is told once per
                 # episode — scraping the same wall (or the same duel replayed across consecutive
@@ -3499,7 +3500,7 @@ class SensorsMixin:
                                args=(self, "за рулём: " + ", ".join(parts)),
                                kwargs={"source": "drive_incident"}, daemon=True).start()
             except Exception:
-                pass
+                swallowed()
         if not parvo:                        # crash channel (pain + episodes + edge state) is thin-owned
             self._prev_crash_kinds = int(crash_kinds) if crashed else 0
             self._feel_load(g_lat, g_lon)    # vestibular: the body's own felt load (G the eye can't see)
@@ -3517,13 +3518,13 @@ class SensorsMixin:
                     _th.Thread(target=ingest_text_to_wave, args=(self, "за рулём: вылетел с дороги"),
                                kwargs={"source": "drive_incident"}, daemon=True).start()
                 except Exception:
-                    pass
+                    swallowed()
         if focus is not None:                # a click = a SACCADE: hold the gaze there ~8 frames, then the
             try:                             # saliency map resumes choosing the most interesting point
                 vs._focus_point = (float(focus[0]), float(focus[1])) if focus else None
                 vs._focus_age = 8 if focus else 0
             except Exception:
-                pass
+                swallowed()
         trace = vs.feed_frame(frame, frame_right=frame_right, depth=depth, semantic=semantic,
                               nav=nav, depth_law=depth_law, dt=dt, thin=thin, parvo=parvo)
         trace["stereo"] = getattr(vs, "_depth_map", None) is not None   # depth is live (ground-truth channel
@@ -3561,7 +3562,7 @@ class SensorsMixin:
                 # `hierarchy`, и берётся она у того же узнавателя напрямую, без разбора на части.
                 trace["object_label"] = getattr(vs, "_last_label", None)   # ЧИТАЕТ, не считает
             except Exception:
-                pass
+                swallowed()
             try:                              # FOVEA (round, the focus) ⊕ peripheral movers (SEEN, drawn dim)
                 import numpy as _np
                 from PIL import Image as _PImg2
@@ -3606,7 +3607,7 @@ class SensorsMixin:
                                         "line": vs.read_line(),                    # recognised glyphs, «□» where unsure
                                         "teacher_w": round(float(getattr(vs, "_read_teacher_w", 1.0)), 2)}
             except Exception:
-                pass
+                swallowed()
         if skip_recall:                       # «строить образ» off — the thumbs/recon are a UI view too (a
             trace["memory_thumbs"] = []       # PNG + a reconstruct EVERY frame); the audit found they kept
         else:                                 # burning per-frame budget even with recall switched off.
@@ -3654,7 +3655,7 @@ class SensorsMixin:
                         thumbs.append(entry)
                 trace["memory_thumbs"] = thumbs
             except Exception:
-                pass
+                swallowed()
         if not skip_recall:               # «о чём думает» — the whole SCENE built from saccades (a mosaic of
             try:                          # fixation recons). Costly (grid-16 encode_local + reconstruct); a UI
                 self._scene_mosaic_i = getattr(self, "_scene_mosaic_i", 0) + 1   # view, not perception — the user
@@ -3662,7 +3663,7 @@ class SensorsMixin:
                     self._scene_mosaic_cache = self._scene_mosaic()              # it off entirely for speed.
                 trace["scene_recall"] = self._scene_mosaic_cache
             except Exception:
-                pass
+                swallowed()
         self._motor_emit(trace, dt)
         return trace
 
@@ -3857,14 +3858,14 @@ class SensorsMixin:
                             aim_s=max(3.0 * _ta3, 0.6)))
                         steer = float(_np.clip(steer + 0.55 * _esc, -1.0, 1.0))
                     except Exception:
-                        pass
+                        swallowed()
             except Exception:
-                pass
+                swallowed()
             try:                             # command → its cortical slot: the act sits IN the field, so the
                 mph = self._cortical_motor_adapter.encode([steer, throttle])   # SAME cross-time STDP that binds
                 self._set_cortical_input_slot(*self.CORTICAL_MOTOR_SLOTS, mph)  # view⊕sound⊕sense now binds command⊕view⊕outcome
             except Exception:
-                pass
+                swallowed()
             trace["motor"] = {"steer": round(steer, 3), "throttle": round(throttle, 3)}
             try:                             # the act is LIVED, not recalled: next tick's outcome (goal met
                 #                              / crash) backfills this entry, and through it reaches
@@ -3885,17 +3886,17 @@ class SensorsMixin:
                 if self._pending_motor_entry is not None:
                     _mr.append(self._pending_motor_entry)
             except Exception:
-                pass
+                swallowed()
             try:
                 self._sense_body_lag(steer, float(dt) if dt else 0.06)
             except Exception:
-                pass
+                swallowed()
             try:                             # remember the ROUTE — this turn is a landmark in the lap
                 self._detect_route_reper(steer, float(dt) if dt else 0.06)
             except Exception:
-                pass
+                swallowed()
         except Exception:
-            pass
+            swallowed()
 
     def _predicted_ego_dx(self) -> "float | None":
         """What the world SHOULD slide, given what I told the wheel — the body's forward model.
@@ -3999,7 +4000,7 @@ class SensorsMixin:
                     # fraction of my order the world refused — so it carries no scale of mine.
                     self._ground_consequence(float(_rel))
         except Exception:
-            pass
+            swallowed()
         # identification only while the body ANSWERS the wheel — and answers in ONE regime:
         # parked, steering turns nothing (UE4 flicker fed the mean garbage); braking/launching,
         # the cascade's dynamics differ from cruise and every regime change fired the
@@ -4247,7 +4248,7 @@ class SensorsMixin:
             elif predicted is not None and place != predicted:
                 self._appraise_and_apply(min(1.0, float(self._route_familiarity)))
         except Exception:
-            pass
+            swallowed()
         self._route_familiarity = 0.9 * float(self._route_familiarity) + 0.1 * hit   # running «I know this route»
         # stamp the RISK lived on the way here onto the STRETCH I am driving: a crash or a bad scrape
         # makes this piece of road dangerous, and a clean pass lets it fade. On a re-drive the
@@ -4273,7 +4274,7 @@ class SensorsMixin:
                     "conf": round(float(conf), 3), "fam": round(float(self._route_familiarity), 3),
                     "known": len(self._route_places.concepts())})
             except Exception:
-                pass
+                swallowed()
 
     def daydream_image(self) -> dict:
         """Idle visual daydream (#1) — the held образы surface and DRIFT, fading with recency. Wave-only:
@@ -4343,7 +4344,7 @@ class SensorsMixin:
                         own, voice_features(self._cortical_audio_adapter, w)) > 0.94:
                     return True                  # near-identical to my own voice = echo
             except Exception:
-                pass
+                swallowed()
         return False
 
     def _note_own_voice(self, wf) -> None:
@@ -4362,7 +4363,7 @@ class SensorsMixin:
                 float(getattr(self, "_own_voice_n", 0.0)), feat)
             self._own_voice_sig, self._own_voice_n = sig, n
         except Exception:
-            pass
+            swallowed()
 
     @property
     def hearing(self):
@@ -4450,7 +4451,7 @@ class SensorsMixin:
             if familiar or stranger:
                 self._emit_event("voice_identity", dict(self._last_voice_identity))
         except Exception:
-            pass
+            swallowed()
 
     def _latest_hrv(self) -> dict:
         """Most recent HRV snapshot metrics (coherence / rmssd / stress).
@@ -4493,7 +4494,7 @@ class SensorsMixin:
                     float(coherence), self._current_hour(),
                 )
         except Exception:
-            pass
+            swallowed()
 
     def ingest_book(
         self, text: str, source: str = "book", max_sentences: int = 500,
@@ -4555,7 +4556,7 @@ class SensorsMixin:
             from process.role_topology import accumulate_cooc
             accumulate_cooc(self, sentences)
         except Exception:
-            pass
+            swallowed()
 
         # 8-d text encoding — wider semantic resolution than 3-d (raised от
         # body shape). 384-d → 8 phases via QR-orthonormal — Russian-Russian
@@ -4593,7 +4594,7 @@ class SensorsMixin:
                 try:
                     self.graph.add_edge(new_ids[-2], nid, "followed_by")
                 except Exception:
-                    pass
+                    swallowed()
 
             # 2. Text → 8-d phase signature (semantic content, direct storage) — from the
             # SAME batch embedding, no second encode.
@@ -4630,7 +4631,7 @@ class SensorsMixin:
                     self._form_learnability(sentence))
                 self.loop._pending_felt_valence = float(ev_val)
             except Exception:
-                pass
+                swallowed()
 
             # 3. Substrate advances time (Hebbian, posteriors), NO body hijack —
             # also CONSUMES the pending felt (valence/thaw) the appraisal just set,
@@ -4639,7 +4640,7 @@ class SensorsMixin:
                 try:
                     self.tick(ticks_per_fragment)
                 except Exception:
-                    pass
+                    swallowed()
 
             # 4. Store text encoding directly как snapshot signature.
             # No body+timewaves mix — body остаётся physiology (breath/hr/typing),
@@ -4659,7 +4660,7 @@ class SensorsMixin:
                     },
                 )
             except Exception:
-                pass
+                swallowed()
 
             # 6. Boosted Hebbian — ingest event = stronger learning signal
             if hebbian_boost_lr > 0:
@@ -4683,7 +4684,7 @@ class SensorsMixin:
             try:
                 self.streaming_adapter.push_text(sentence)
             except Exception:
-                pass
+                swallowed()
 
         # Record the lived PROCESS — «I read «source»» — as one episodic action with
         # the felt-moment it happened in. Self-recognition is emergent: «что ты читал /
@@ -4701,7 +4702,7 @@ class SensorsMixin:
                 self._record_action(
                     f"{_verb}: «{_src}» ({len(new_ids)} фрагментов)", subject=_src)
             except Exception:
-                pass
+                swallowed()
         # Ingest is autonomous overall; subsequent tick() calls may have shifted
         # origin — re-mark.
         self._mark_origin("autonomous")
@@ -4762,11 +4763,11 @@ class SensorsMixin:
                     self.tick(1)
                     laid += 1
                 except Exception:
-                    pass
+                    swallowed()
         try:
             self._record_action(f"осознал себя: «{name}»", subject=name)
         except Exception:
-            pass
+            swallowed()
         self._mark_origin("autonomous")
         return laid
 
@@ -4959,7 +4960,7 @@ class SensorsMixin:
                 "switched": switched,
             }
         except Exception:
-            pass
+            swallowed()
         # Directional appraisal (V3): TOTAL surprise = semantic + identity·weight
         # → NE/ACh arousal + signed valence (own ΔF + Yerkes-Dodson).
         total_surprise = max(0.0, min(
@@ -5009,7 +5010,7 @@ class SensorsMixin:
                 self._form_typ_m2 = _fa * self._form_typ_m2 + (1.0 - _fa) * _typ * _typ
             self._form_typ_n += 1
         except Exception:
-            pass
+            swallowed()
         # ⊙ CAUSAL prediction error — the honest signal that has been sitting unused. `belief_core.
         # surprise` walks the substrate's LEARNED cause→effect edges forward from the previous thought
         # and compares where they LED to where the input actually landed: 0 = the transition followed a
@@ -5042,14 +5043,14 @@ class SensorsMixin:
                         total_surprise = min(1.0, total_surprise + causal_pe * 0.5)
                 self._last_causal_emb = cur_emb
         except Exception:
-            pass
+            swallowed()
         appraisal: dict = {}
         try:
             appraisal = self._appraise_and_apply(
                 total_surprise, novelty, self._novelty_mean, form_learn)
             self._relay_attend("phonemic", total_surprise)   # relay: routine speech/sound adapts, a surprise stays sharp
         except Exception:
-            pass
+            swallowed()
         # Habituate BOTH predictors toward this input (circular-EMA = mean of unit
         # vectors): the slow «weather» baseline + the fast «current thread» the
         # precision blend leans on. Seeded together on the first input.
@@ -5084,7 +5085,7 @@ class SensorsMixin:
             self._emit_prediction_error(                 # …and onto the unified «where surprised» timeline
                 "речь", total_surprise, text, verdict=verdict, ne=appraisal.get("arousal"))
         except Exception:
-            pass
+            swallowed()
         # …and READ it, word by word. The turn above is judged whole — one number for the message —
         # but a sentence is met by a reader running ahead of it, and an odd word planted mid-sentence
         # should jolt EXACTLY THERE, even when the message is otherwise on a familiar subject. This
@@ -5099,7 +5100,7 @@ class SensorsMixin:
                     f"не ждал «{stumble['word']}» после «{stumble['after']}»", verdict="jolt")
                 self._appraise_and_apply(float(stumble["surprise"]) * 0.5)
         except Exception:
-            pass
+            swallowed()
 
     def _expectation_phases(self, text: str):
         """The space the dialogue's expectation lives in — MEANING, not sound.

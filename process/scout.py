@@ -21,6 +21,7 @@ from core.suppression_posterior import HALF_SATURATED, PlateauDetector
 from memory.graph import ActionGraph, cosine_similarity
 
 from .llm_gateway import LLMGateway
+from utils.swallow import swallowed
 
 
 def _node_uncertainty(n) -> float:
@@ -56,7 +57,7 @@ def _pick_seed(pool, bias_embedding, rng: random.Random):
                     if r <= acc:
                         return n
         except Exception:
-            pass
+            swallowed()
         return rng.choice(pool)
     try:
         ranked = sorted(
@@ -214,7 +215,7 @@ def scout(
             try:
                 graph.add_edge(seed.id, nid, "followed_by")
             except Exception:
-                pass
+                swallowed()
             # Prompt inspector — the scout card's «промпт» button.
             llm_gateway.map_prompt_to_node(nid)
             return nid

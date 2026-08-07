@@ -141,6 +141,19 @@ def main() -> int:
     print(f"   возбуждений: на езде {n_drive} · на памяти {n_recall}")
     print("   ⚠ НЕ покрыто и потому не судится: чат · LLM · задачи · ночь/консолидация\n")
 
+    # ── СВЕРКА ДВУХ НЕЗАВИСИМЫХ ПРИБОРОВ на одном классе. `settrace` видит ВОЗБУЖДЕНИЕ и слеп за
+    # пределами прогоняемых путей; счётчик `utils.swallow` пишется в самом `except` и потому не
+    # знает покрытия вовсе — зато не видит того, что возбудилось и НЕ было проглочено.
+    # ⊙⊙ Расхождение между ними есть находка САМО ПО СЕБЕ: settrace без счётчика значит, что
+    # исключение поймал НЕ инструментированный `except`; счётчик без settrace — что глотание
+    # случилось вне трассируемого окна.
+    from utils.swallow import report as _sw_report, total as _sw_total
+    print(f"   счётчик `utils.swallow`: проглочено {_sw_total()} "
+          f"(мест {len(_sw_report())}), из них дефектных {len(_sw_report(True))}")
+    for _f, _ln, _t, _n in _sw_report()[:8]:
+        print(f"      {_t:<20} ×{_n:<4} {os.path.relpath(_f, _ROOT)}:{_ln}")
+    print()
+
     fatal = {k: v for k, v in SEEN.items() if k[0] in FATAL}
     other = defaultdict(int)
     for (exc, _pl, _fn), v in SEEN.items():

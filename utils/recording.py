@@ -28,6 +28,7 @@
 import os
 
 import numpy as np
+from utils.swallow import swallowed
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -60,7 +61,7 @@ class Recording:
             from adapters.phase_visual import set_retina
             set_retina(int(self.frames.shape[2]))
         except Exception:
-            pass
+            swallowed()
 
     @property
     def has_depth(self) -> bool:

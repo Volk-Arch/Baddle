@@ -39,6 +39,7 @@ from __future__ import annotations
 import datetime as _dt
 from dataclasses import dataclass, field
 from typing import Any
+from utils.swallow import swallowed
 
 
 DEFAULT_MAX_DAYS = 60
@@ -151,7 +152,7 @@ class EventCompressor:
                     bucket["_coh_sum"] += float(coh)
                     bucket["_coh_n"] += 1
                 except (TypeError, ValueError):
-                    pass
+                    swallowed()
             sal = self._event_salience(e)
             if sal > 0:
                 self._consider_notable(bucket, {

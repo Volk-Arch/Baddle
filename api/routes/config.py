@@ -5,6 +5,7 @@ from flask import Blueprint, Response, jsonify, render_template, request
 from adapters.text import CHAR_ENCODER_LABEL, CharTextEncoder, APIEmbedder
 
 from .._core import get_runtime
+from utils.swallow import swallowed
 
 bp = Blueprint("config", __name__)
 
@@ -89,7 +90,7 @@ def api_embedding_models():
             if "embed" in m.lower() and m not in models:
                 models.append(m)
     except Exception:
-        pass
+        swallowed()
     return jsonify({"ok": True, "models": models})
 
 
@@ -116,7 +117,7 @@ def api_config():
                 rt.llm_gateway.config.max_tokens = max(
                     256, min(32000, int(data["max_tokens"])))
             except (TypeError, ValueError):
-                pass
+                swallowed()
         if "embedding_model" in data:
             new_model = str(data["embedding_model"]).strip()
             if new_model and new_model != rt.text_encoder.model_name:
@@ -138,20 +139,20 @@ def api_config():
                 a = max(0.0, min(1.0, float(data["assertiveness"])))
                 rt.substrate.assertiveness = a
             except (TypeError, ValueError):
-                pass
+                swallowed()
         if "surface_state_to_llm" in data:
             try:
                 rt.substrate.surface_state_to_llm = bool(
                     data["surface_state_to_llm"]
                 )
             except (TypeError, ValueError):
-                pass
+                swallowed()
         if "state_channels" in data:
             try:
                 from core.soul import _clean_state_channels
                 rt.substrate.state_channels = _clean_state_channels(data["state_channels"])
             except Exception:
-                pass
+                swallowed()
         if "learning_mode" in data:
             rt.learning_mode = bool(data["learning_mode"])
         if "s2_teaches" in data:
@@ -174,12 +175,12 @@ def api_config():
             try:
                 rt.associativity = max(0.0, min(1.0, float(data["associativity"])))
             except (TypeError, ValueError):
-                pass
+                swallowed()
         if "proactive_cadence" in data:
             try:
                 rt.proactive_cadence = max(0.0, min(1.0, float(data["proactive_cadence"])))
             except (TypeError, ValueError):
-                pass
+                swallowed()
         if "voice" in data:
             _v = str(data.get("voice") or "").strip()
             if _v in ("ruslan", "irina", "formant"):
@@ -192,7 +193,7 @@ def api_config():
         try:
             rt.persist_runtime_config()
         except Exception:
-            pass
+            swallowed()
     # Resolved voice verdict — the server owns the assertiveness ladder
     # (process/self_goals.voice_level); JS reads the verdict instead of
     # mirroring the numeric floor (it used to drift in two static files).
@@ -258,7 +259,7 @@ def api_imprint_identity():
     try:
         rt.save()
     except Exception:
-        pass
+        swallowed()
     return jsonify({"ok": True, "laid": int(laid),
                     "name": str(getattr(rt.substrate, "name", "baddle"))})
 
@@ -279,7 +280,7 @@ def api_seed_persona():
     try:
         rt.save()
     except Exception:
-        pass
+        swallowed()
     return jsonify({"ok": True, "persona": persona_id, "was_cold": was_cold})
 
 

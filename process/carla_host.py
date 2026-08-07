@@ -25,6 +25,7 @@ import sys
 import time
 
 import numpy as np
+from utils.swallow import swallowed
 
 VIEW_M = 60.0                 # visible range in metres ↔ the field's Z_MAX span
 # ⊙⊙ ЕДИНИЦА ПОЛЯ — ВЫСОТА ГЛАЗА (см. `affordance_field`), поэтому и объявленный темп в ней же.
@@ -99,7 +100,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 try:
                     a.destroy()
                 except Exception:
-                    pass
+                    swallowed()
         # the charger is the body the longitudinal hold-map was MEASURED on (step probe
         # 2026-07-09: ff ≈ 0.28+0.045·v_t); an arbitrary garage pick handed us a Sprinter van
         vbp = (bp.filter("vehicle.dodge.charger") or bp.filter("vehicle.*model3*")
@@ -146,7 +147,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 tf.location.z += 0.3
                 ego.set_transform(tf)
         except Exception:
-            pass
+            swallowed()
         # AUTOPILOT — env-gated: the CARLA Traffic Manager drives (reliable road-following that CLOSES
         # loops through the block) while the substrate still SEES every frame (held field) and the IMU
         # logs the real turns. For CAPTURING a loop-closing drive when the newborn policy won't gas —
@@ -258,7 +259,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
                         + a_d[:, :, 0] * 65536.0) / (2 ** 24 - 1) * 1000.0
                 body_stack.append(dm_r)
             except Exception:
-                pass
+                swallowed()
         # ⊗ ЗДЕСЬ СТОЯЛА КАЛИБРОВКА ЛИНЕЙКИ ДОРОГИ — двадцать пять строк, меривших полуширину
         # асфальта по строкам прогрева, чтобы подогнать профиль `(a, b)` и долю тела. Снята целиком
         # (08-04): поле выводит поперечную линейку из ОБЪЯВЛЕННОГО УГЛА тем же знаменателем, что и
@@ -324,7 +325,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 _tl.set_red_time(6.0)
                 _tl.set_yellow_time(1.5)
         except Exception:
-            pass
+            swallowed()
         red_stop = None            # (x, y) of MY lane's stop line while its light is red
         red_crossed = False
         while True:
@@ -525,7 +526,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
                                     f"{_tp.location.y:.3f},{_tp.rotation.yaw:.3f},"
                                     f"{imu_latest['ay']:.4f},{imu_latest['gz']:.4f}\n")
                 except Exception:
-                    pass
+                    swallowed()
             speed_u = math.sqrt(v.x ** 2 + v.y ** 2) * H_PER_M
             wt.speed = speed_u / 2.6                         # telemetry family: world speed = u/s / s-gain
             wt.wheel = float(steer); wt.s += speed_u / 2.6 * (1.0 / fps)
@@ -542,7 +543,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
                                         ).reshape(cfg["h"], cfg["w"], 4)[:, :, [2, 1, 0]]
                     ring.publish_right(retina, np.ascontiguousarray(_rt), sem_out, ctr, sim_time)
                 except Exception:
-                    pass
+                    swallowed()
             if ctr % 2 == 0:                       # chase-cam for the engine window — ~10Hz follow
                 #                                    (every 15 ticks JUMPED ~10m between updates)
                 try:
@@ -554,7 +555,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
                                        z=tf.location.z + 5.0),
                         carla.Rotation(pitch=-18.0, yaw=tf.rotation.yaw)))
                 except Exception:
-                    pass
+                    swallowed()
             shared["frame"] = hi
             shared["ctr"] = ctr
             shared["sim"] = sim_time
@@ -569,7 +570,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
             from process.drive_host import H_ERROR
             ring.header[H_ERROR] = 1.0
         except Exception:
-            pass
+            swallowed()
         traceback.print_exc()
     finally:
         try:
@@ -577,14 +578,14 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 stop_evt.set()
                 time.sleep(0.15)
         except Exception:
-            pass
+            swallowed()
         # ASYNC FIRST: if this process gets killed mid-cleanup, a world left in synchronous_mode
         # with no ticker freezes the whole simulator (the next client times out on connect — hit
         # exactly that after a 2s-wait kill). Actor sweep can fail later; the settings must not.
         try:
             world.apply_settings(original)
         except Exception:
-            pass
+            swallowed()
         for a in actors:
             try:
                 # a LISTENING sensor destroyed mid-stream is the classic UE4 crash-on-cleanup
@@ -593,12 +594,12 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 if getattr(a, "is_listening", False):
                     a.stop()
             except Exception:
-                pass
+                swallowed()
         for a in actors:
             try:
                 a.destroy()
             except Exception:
-                pass
+                swallowed()
         ring.close()
         shm.close()
 

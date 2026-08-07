@@ -4,6 +4,7 @@ from __future__ import annotations
 from flask import Blueprint, Response, jsonify, render_template, request
 
 from .._core import get_runtime
+from utils.swallow import swallowed
 
 bp = Blueprint("think", __name__)
 
@@ -145,11 +146,11 @@ def api_think():
             try:
                 rt.graph.add_edge(user_nid, response_nid, "followed_by")
             except Exception:
-                pass
+                swallowed()
             result["chat_user_node_id"] = user_nid
             result["chat_response_node_id"] = response_nid
         except Exception:
-            pass  # best-effort persistence — never break /api/think
+            swallowed()  # best-effort persistence — never break /api/think
     return jsonify(result)
 
 

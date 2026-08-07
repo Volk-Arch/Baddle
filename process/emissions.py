@@ -21,6 +21,7 @@ import datetime as _dt
 import math
 import time
 from typing import TYPE_CHECKING, Any
+from utils.swallow import swallowed
 
 if TYPE_CHECKING:  # pragma: no cover
     from api.runtime import Runtime
@@ -177,7 +178,7 @@ def collect(
                 "ref_id": None,
             })
     except Exception:
-        pass
+        swallowed()
 
     # 2. Spontaneous recall — z-score outlier surfaced phase memory
     for evt in rt._recent_events:
@@ -204,7 +205,7 @@ def collect(
             if txt:
                 out.append({"kind": "rem", "ts": float(rem_ts), "text": txt, "ref_id": None})
     except Exception:
-        pass
+        swallowed()
 
     # 3. Graph nodes — autonomic outputs (scout / pump / collapse /
     # REM / idea). Walk active graph; skip deleted / archived.
@@ -262,7 +263,7 @@ def collect(
                     "ref_id": evt.get("node_id"),
                 })
     except Exception:
-        pass
+        swallowed()
 
     # 6. Daily briefings — morning posture / evening recap, posted proactively
     # (already gated at emission by window + once/day + voice). Surface here so

@@ -29,6 +29,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from memory.graph import cosine_similarity
+from utils.swallow import swallowed
 
 if TYPE_CHECKING:  # pragma: no cover
     from api.runtime import Runtime
@@ -165,4 +166,4 @@ def maybe_wave_search(rt: "Runtime") -> None:
                 "loop_ts": float(now),
             })
         except Exception:
-            pass
+            swallowed()

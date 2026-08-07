@@ -4,6 +4,7 @@ from __future__ import annotations
 from flask import Blueprint, Response, jsonify, render_template, request
 
 from .._core import get_runtime
+from utils.swallow import swallowed
 
 bp = Blueprint("persist", __name__)
 
@@ -140,7 +141,7 @@ def api_workspace_commit():
     try:
         rt.save()
     except Exception:
-        pass
+        swallowed()
     return jsonify({"ok": True, "node_id": node_id})
 
 
@@ -158,7 +159,7 @@ def api_workspace_discard():
     try:
         rt.save()
     except Exception:
-        pass
+        swallowed()
     return jsonify({"ok": True})
 
 

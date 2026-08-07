@@ -14,6 +14,7 @@ Three entry points:
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
+from utils.swallow import swallowed
 
 if TYPE_CHECKING:  # pragma: no cover
     from api.runtime import Runtime
@@ -157,7 +158,7 @@ def maybe_cultivate_autonomous(rt: "Runtime") -> None:
         # NO _record_s2 — autonomic idea cultivation is substrate's
         # internal effort, not user cognitive load.
     except Exception:
-        pass
+        swallowed()
 
 
 def pick_seed(rt: "Runtime") -> int | None:

@@ -34,6 +34,7 @@ from core.suppression_posterior import _SATURATION_ALPHA
 from memory.graph import ActionGraph, cosine_similarity
 
 from .llm_gateway import LLMGateway
+from utils.swallow import swallowed
 
 
 # `smartdc` Bayes-update calibration (paradigm-clean от saturation math).
@@ -128,7 +129,7 @@ def rephrase(
     try:
         node.embedding = list(encoder.encode(response))
     except Exception:
-        pass  # text updated even if re-embedding fails — caller can re-encode
+        swallowed()  # text updated even if re-embedding fails — caller can re-encode
     return node_id
 
 

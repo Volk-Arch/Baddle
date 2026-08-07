@@ -38,6 +38,7 @@ import os
 import numpy as np
 
 from process.carla_host import H_PER_M, VIEW_M, V_DESIGN_H, nearness
+from utils.swallow import swallowed
 
 # Семантика MetaDrive идёт цветом Cityscapes; учителю субстрата нужны его четыре метки
 # (0 прочее · 1 асфальт · 2 стоп-линия при КРАСНОМ · 3 пешеход). ⊙ Источник БОГАЧЕ цели — здесь
@@ -256,7 +257,7 @@ class MetaDriveWorld:
             try:
                 self.env.engine.get_sensor(nm).get_cam().node().getLens().setFov(float(deg))
             except Exception:
-                pass
+                swallowed()
 
     def fov_deg(self) -> float:
         lens = self.env.engine.get_sensor("depth").get_cam().node().getLens()
@@ -632,7 +633,7 @@ class MetaDriveWorld:
             try:
                 self.env.engine.clear_objects([self._light.id])
             except Exception:
-                pass
+                swallowed()
             self._light = None
             self._place_light()
             if self._light is None:
@@ -709,6 +710,6 @@ class MetaDriveWorld:
         try:
             self.env.close()
         except Exception:
-            pass
+            swallowed()
         if _LIVE is self:
             _LIVE = None

@@ -226,6 +226,7 @@ def _earned_disparity(left, right, with_conf: bool = False, gaze=None):
 
 
 from adapters.phase_visual import box_filter as _box  # noqa: E402  — общий, см. там
+from utils.swallow import swallowed
 
 
 def _up(t, size):
@@ -2009,7 +2010,7 @@ class VideoStream:
             try:
                 out = _warp_scale(out, s, cy, cx)
             except Exception:
-                pass
+                swallowed()
         return out
 
     def _push_frame(self, arr, dx=None, dy=None, s=None):
@@ -2048,7 +2049,7 @@ class VideoStream:
                 self._frames = (_warp_batch(rolled, s, h / 2.0, w / 2.0)
                                 if abs(s - 1.0) > 1e-3 and rolled else rolled)
             except Exception:
-                pass
+                swallowed()
         self._frames.append(g)
         self._frames = self._frames[-self.activity_window:]
 
@@ -2488,7 +2489,7 @@ class VideoStream:
                 if w:
                     out["поверхность"] = w
         except Exception:
-            pass
+            swallowed()
         return out
 
     def describe_scene(self, max_objects: int = 5) -> list:
@@ -2549,7 +2550,7 @@ class VideoStream:
                 try:
                     self.rt.mark_user_arrived()              # the meeting edge — greet-first if missed
                 except Exception:
-                    pass
+                    swallowed()
             self._cam_quiet = 0
         elif getattr(self, "_cam_present", False):
             if moving < _CAM_PRESENT_STILL:
@@ -2562,7 +2563,7 @@ class VideoStream:
             try:
                 self.rt._mark_user_activity()                # a body is here → the user is present
             except Exception:
-                pass
+                swallowed()
 
     def feed_frame(self, frame, frame_right=None, depth=None, semantic=None, nav: float = 0.0,
                    depth_law=None, dt: float = 0.18, thin: bool = False, parvo: bool = False) -> dict:
@@ -2631,7 +2632,7 @@ class VideoStream:
                     try:                                        # car POV (drive declares its sensor contract);
                         self._sense_camera_presence(prev_any, lk)  # → «someone is here» (3rd presence channel)
                     except Exception:
-                        pass
+                        swallowed()
             self._prev_any_frame = lk
             # ⊙⊙⊙⊙ ПОЛЕ ДВИЖЕНИЯ ЖИВЁТ ЗДЕСЬ, В ТОНКОМ ТИКЕ, И ЭТО НЕ РАСПИСАНИЕ, А ФИЗИКА.
             # Фаза заворачивается за ±π за ЗАДЕРЖКУ ⇒ измеримая скорость ∝ `1/Δt`. Короткая задержка
@@ -2697,12 +2698,12 @@ class VideoStream:
                             min(1.0, 0.5 * looming / max(1e-6, self.looming_threshold)))
                     self._last_looming = float(looming)
             except Exception:
-                pass
+                swallowed()
         if thin:
             try:
                 self._select_gaze(lk, full=False)          # fovea + pursuit + nearness (held depth) → the wheel
             except Exception:
-                pass
+                swallowed()
             return {"thin": True, "looming": round(float(looming), 2),
                     "n_objects": self._tracker.n_objects}
         # ── THICK tick — full perception ─────────────────────────────────────────────────────────────
@@ -2853,7 +2854,7 @@ class VideoStream:
         try:
             self.rt.hear_self_motion(float(np.clip((float(self._last_speed) - 1.0) / 0.04, 0.05, 1.0)))
         except Exception:
-            pass
+            swallowed()
         # my own image drift — the turn the world shows back; ONE tuple assignment (seq, value):
         # the motor's body-lag sense (thin thread) consumes each publication exactly once
         # ⊙⊙ ПУБЛИКУЕТСЯ ВСЁ СОБСТВЕННОЕ ДВИЖЕНИЕ, а не одна его горизонталь: сдвиг ⊕ ЗУМ. Обе
@@ -2871,7 +2872,7 @@ class VideoStream:
                 h, w = lk.shape[:2]
                 self.rt._spatial.shift(np.array([dx / w, dy / h]))
             except Exception:
-                pass
+                swallowed()
         self._prev_frame = lk
         # AFFORDANCE FIELD — the drivable world as a medium (Igor 2026-07-03; probe 8/8). Built on
         # the THICK tick: the race already carries time (movers sit where they WILL be at my arrival,
@@ -2942,7 +2943,7 @@ class VideoStream:
                         # A hazard the world DECLARES is not a hazard the substrate recognises, so
                         # the guard is gone with the field's hazard layer (Igor 07-28).
                 except Exception:
-                    pass
+                    swallowed()
                 # VOXEL ON THE CAR — the held VOLUME: the third dimension the BEV projection
                 # drops (height). Same held rule (observation overwrites, the unseen lives),
                 # same egomotion (warp = the BEV re-warp one floor up), fed by the SAME depth
@@ -3013,9 +3014,9 @@ class VideoStream:
                             if _ok:
                                 self._depth_jpg = _buf.tobytes()
                         except Exception:
-                            pass
+                            swallowed()
                 except Exception:
-                    pass
+                    swallowed()
                 self._last_field = fobj.build(depth_f, image=lk.field, movers=movers,
                                               speed_frac=spd, semantic=sem_for_field,
                                               nav=float(nav), law=law,
@@ -3076,7 +3077,7 @@ class VideoStream:
                             _lat = float(np.clip((_xw(_tr[_i1]) - _xw(_tr[_i0])) / 0.60, -1.0, 1.0))
                     self._look_target = (float(np.clip(0.5 + 0.42 * _lat, 0.05, 0.95)), 0.42)
                 except Exception:
-                    pass
+                    swallowed()
                 # PRESSURE → the tonic DISCOMFORT organ (Igor: «машина смещается — я чувствую, как
                 # ДАВИТ; стена рядом давит») — the medium's resistance against its own free pace, and
                 # a side squeeze, are peripersonal space FELT: a bodily load like the vestibular one.
@@ -3113,7 +3114,7 @@ class VideoStream:
                 # where a newcomer belongs (interest, not alarm).
                 self.rt._appraise_and_apply(0.0, novelty=1.0)
         except Exception:
-            pass
+            swallowed()
         # THE EXPECTATION STANDS BEFORE THE DATA. `next_after` reads the PREVIOUS tick's awareness, so it
         # was computable all along — it used to be evaluated one line BELOW the frame it should have
         # anticipated, which made it a judge of the percept instead of its cause. Hoisted above the eye, the
@@ -3142,7 +3143,7 @@ class VideoStream:
             # inherits «что там впереди» for free instead of asking the hippocampus on its own tick.
             self.rt._ahead_expect = (ahead.get("expect"), float(ahead.get("confidence") or 0.0))
         except Exception:
-            pass
+            swallowed()
         res = self.rt.feed_visual_field(frame, n_fixations=self.n_fixations, depth=depth_now,
                                         expect=expected, mu=float(expected_conf))
         scene = res.get("scene", [])
@@ -3178,7 +3179,7 @@ class VideoStream:
             try:
                 self.rt._appraise_and_apply(min(1.0, float(expected_conf)))
             except Exception:
-                pass
+                swallowed()
         self._prev_parvo = parvo or self._prev_parvo
         # VISUAL EFFERENCE (relay) — the optical flow from my OWN driving is efference-known, the twin of
         # the engine note (hear_self_motion) and the saccade (_saccading): one corollary-discharge principle
@@ -3193,7 +3194,7 @@ class VideoStream:
                              min(1.0, float(looming) / max(1e-6, float(self.looming_threshold))))
                 self.rt._relay_attend("visual", _resid)
             except Exception:
-                pass
+                swallowed()
         # ACTIVE INFERENCE made visible — what the wave IMAGINES seeing next: a generative pass along
         # the learned followed_by edges from the CURRENT awareness (belief_core.predict on the concept
         # node, the same edges that flag an unexpected transition above). Empty until view-transitions
@@ -3603,7 +3604,7 @@ class VideoStream:
                     if len(tok) >= 3:
                         words.add(tok)
         except Exception:
-            pass
+            swallowed()
         return list(words)
 
     @staticmethod

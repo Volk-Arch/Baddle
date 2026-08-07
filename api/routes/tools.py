@@ -4,6 +4,7 @@ from __future__ import annotations
 from flask import Blueprint, Response, jsonify, render_template, request
 
 from .._core import get_runtime
+from utils.swallow import swallowed
 
 bp = Blueprint("tools", __name__)
 
@@ -177,7 +178,7 @@ def api_debug_fire_bridge():
                 confidence=0.5,
             )
         except Exception:
-            pass
+            swallowed()
     target_text, _tid = _recent_stuck_target(rt)
     try:
         nid = maybe_bridge(rt, force=True)
@@ -220,7 +221,7 @@ def api_debug_fire_capacity_forecast():
                 **warns[0], "horizon": 30, "all": warns, "debug": True,
             })
         except Exception:
-            pass
+            swallowed()
     return jsonify({"ok": True, "fired": bool(warns), "warnings": warns})
 
 

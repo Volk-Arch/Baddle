@@ -47,6 +47,7 @@ from process.spectral import (
     phase_locking_value,
     resonance,
 )
+from utils.swallow import swallowed
 
 if TYPE_CHECKING:  # pragma: no cover
     from api.runtime import Runtime
@@ -678,7 +679,7 @@ def _maturation(rt: "Runtime", ctx: dict) -> dict:
                 "teacher_calls": m["teacher_calls"],
             }
         except Exception:
-            pass
+            swallowed()
     if vs is not None:
         out["vision"] = {
             "read_teacher_w": round(float(getattr(vs, "_read_teacher_w", 1.0)), 3),

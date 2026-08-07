@@ -22,6 +22,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import numpy as np
+from utils.swallow import swallowed
 
 if TYPE_CHECKING:  # pragma: no cover
     from api.runtime import Runtime
@@ -188,7 +189,7 @@ def maybe_forecast_capacity(rt: "Runtime", force: bool = False):
     try:
         forecast_energy(rt)          # …and project the substrate's OWN reserve on the same beat
     except Exception:
-        pass
+        swallowed()
     try:
         cap = rt._smoothed_capacity_pressure()
     except Exception:
@@ -224,5 +225,5 @@ def maybe_forecast_capacity(rt: "Runtime", force: bool = False):
             "all": warns,
         })
     except Exception:
-        pass
+        swallowed()
     return top

@@ -30,6 +30,7 @@ is atomic on x86-64, and every slot is seqlock-guarded anyway):
 from __future__ import annotations
 
 import numpy as np
+from utils.swallow import swallowed
 
 _ALIGN = 8
 
@@ -573,14 +574,14 @@ def host_main(shm_name: str, cfg: dict) -> None:
         try:
             ring.header[H_ERROR] = 1.0
         except Exception:
-            pass
+            swallowed()
         traceback.print_exc()
     finally:
         try:
             stop_evt.set()                                  # the viewer thread drops its views first
             time.sleep(0.05)
         except Exception:
-            pass
+            swallowed()
         ring.close()
         shm.close()
 

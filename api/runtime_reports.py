@@ -11,6 +11,7 @@ from typing import Any
 
 from core.diffusion_dynamics import total_inhibition
 from core.projections import balance
+from utils.swallow import swallowed
 
 
 class ReportsMixin:
@@ -52,7 +53,7 @@ class ReportsMixin:
                         "context": dict(snap.context or {}),
                     })
             except Exception:
-                pass
+                swallowed()
 
         # Separate text-bound matches — V1-style «к чему substrate сейчас
         # тянется». Sparse text-bound entries lost in dense auto-snapshot
@@ -84,7 +85,7 @@ class ReportsMixin:
                         "fragment_idx": ctx.get("fragment_idx"),
                     })
             except Exception:
-                pass
+                swallowed()
 
         return {
             "memory_size": memory_size,

@@ -33,6 +33,7 @@ from process.task_power import (
     normalize_contours,
 )
 from process.tasks import ORIGIN_SUBSTRATE, ORIGIN_USER
+from utils.swallow import swallowed
 
 
 GOAL_STATUSES = ("active", "done", "missed")
@@ -557,7 +558,7 @@ def goal_pressure(
                     # 0 → 1 extra as the deadline nears; past-deadline = full +1.
                     weight += 1.0 - max(0.0, gap) / urgent_window_sec
             except (TypeError, ValueError):
-                pass
+                swallowed()
         load += weight
 
     return min(1.0, load / max(1, backlog_full_count))
@@ -622,7 +623,7 @@ def maybe_end_of_day_satisfaction(
             "date": today_iso,
         })
     except Exception:
-        pass
+        swallowed()
     return True
 
 
@@ -926,5 +927,5 @@ def maybe_check_deadlines(rt: "Any") -> None:  # noqa: F821
             if rpe is not None:
                 rt.loop._pending_felt_agency = float(rpe)
     except Exception:
-        pass
+        swallowed()
     rt._last_goal_deadline_check_ts = rt.loop.ts

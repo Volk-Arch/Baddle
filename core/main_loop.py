@@ -29,6 +29,7 @@ from .phase_dynamics import evolve_body_phases
 from .soul import Substrate
 from .state_vector import StateVector
 from .wave_observer import WaveEvent
+from utils.swallow import swallowed
 
 
 class MainLoop:
@@ -178,7 +179,7 @@ class MainLoop:
                 self.substrate.locus_coeruleus.trigger(
                     self.state.chem, _rise, source="discomfort")
             except Exception:
-                pass
+                swallowed()
         bias_force = None
         if disc > 1e-4:
             from core.diffusion_dynamics import _N_CHEM
@@ -288,7 +289,7 @@ class MainLoop:
                 _om[0] = 2.0 * np.pi * float(_bio["breath_hz"])
                 _om[1] = 2.0 * np.pi * float(_bio["hr_hz"])
         except Exception:
-            pass
+            swallowed()
 
         adaptive_sigma = self._adaptive_sigma_phase()
         self.state = evolve_body_phases(

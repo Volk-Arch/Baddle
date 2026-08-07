@@ -266,7 +266,7 @@ def _recent_process_lines(
                 if len(out) >= limit:
                     return out
         except Exception:
-            pass
+            swallowed()
     # 2. Autonomous acts from the emissions feed (scout / pump / dream / idea / reach-out).
     try:
         for em in runtime.emissions(limit=20 if win else 12) or []:
@@ -284,7 +284,7 @@ def _recent_process_lines(
             if len(out) >= limit:
                 break
     except Exception:
-        pass
+        swallowed()
     return out
 
 
@@ -293,6 +293,7 @@ from core.soul import Substrate
 from process.chat import is_text_polluted
 from core.state_vector import StateVector
 from memory.graph import ActionGraph
+from utils.swallow import swallowed
 
 
 @dataclass
@@ -560,7 +561,7 @@ def _wave_resonance_lines(
                     mood = "приятно" if v > 0.1 else "тяжело" if v < -0.1 else "ровно"
                     suffix = f"  ⟨тогда: {ns}, {mood}⟩"
                 except Exception:
-                    pass
+                    swallowed()
         # …AND WHERE IT HAPPENED. «Я был там, когда случилось X» needed no new binding: the
         # episode and the memory are both moments, and the moment is addressable (`where_was_i`
         # — timewave phase proximity, not a join on numbers). Silent unless the map was actually
@@ -583,7 +584,7 @@ def _wave_resonance_lines(
     try:
         runtime._last_chain_snap_refs = list(chosen_refs)
     except Exception:
-        pass
+        swallowed()
     return lines
 
 
@@ -704,7 +705,7 @@ def state_resonance_lines(
                     mood = "приятно" if v > 0.1 else "тяжело" if v < -0.1 else "ровно"
                     suffix = f"  ⟨когда было: {ns}, {mood}⟩"
                 except Exception:
-                    pass
+                    swallowed()
         # first person like every other line — a leftover bracket here was enough to put one
         # back into the prompt, and the format is what teaches the model to emit brackets
         _prefix = f"{_prov} — " if _prov else ""
@@ -782,7 +783,7 @@ class LLMGateway:
             while len(self._prompt_by_node) > 60:
                 self._prompt_by_node.popitem(last=False)
         except Exception:
-            pass
+            swallowed()
 
     def chat(
         self,
@@ -891,7 +892,7 @@ class LLMGateway:
                             "politeness.")
                     wave_context = f"\n\n{header}\n" + "\n".join(wave_lines)
             except Exception:
-                pass
+                swallowed()
 
         # State-resonance — past felt-similar moments. Emergent answer к
         # state-curious queries без surface_state_to_llm: substrate's current
@@ -928,7 +929,7 @@ class LLMGateway:
                         f"\n\n{s_header}\n" + "\n".join(state_lines)
                     )
             except Exception:
-                pass
+                swallowed()
 
         # Metacognitive form-tag — the substrate NOTICING its own thinking-form,
         # surfaced as a provenance-style note. SILENT on the neutral form
@@ -1128,7 +1129,7 @@ class LLMGateway:
                             causal_context = (
                                 "\n\nПо моей картине мира это связано так:\n" + "\n".join(parts))
             except Exception:
-                pass
+                swallowed()
 
         # «О ЧЁМ МЫСЛЬ КАК ЦЕЛОЕ» — the ABSTRACTION the settled portrait holds: the held concepts + any
         # theme-CHUNK (expanded to its members so the name is concrete). This is the ИТОГ «на каком уровне
@@ -1306,7 +1307,7 @@ class LLMGateway:
                                        "Looking back at it, I feel much the same.")
                                 process_context += f"\n{_dn}"
                     except Exception:
-                        pass
+                        swallowed()
                 elif _time_window(user_message) is not None:
                     # A time-scoped «что ты делал…» found NOTHING in that window —
                     # say so instead of silently vanishing (an absent channel leaves
@@ -1551,7 +1552,7 @@ class LLMGateway:
                     len(rag_context.split('\n')) - 2 if rag_context else 0
                 )
         except Exception:
-            pass
+            swallowed()
         # Prompt-inspector ring — at the ONE funnel, на самом gateway (без
         # runtime-гейта: scout/pump не передают runtime, а их карточкам тоже
         # нужна кнопка «промпт»). map_prompt_to_node() связывает узел с
@@ -1563,7 +1564,7 @@ class LLMGateway:
                 "user": (user_message or "")[:2000],
             })
         except Exception:
-            pass
+            swallowed()
 
         messages: list[dict] = [{"role": "system", "content": system}]
         if history:
@@ -1609,7 +1610,7 @@ class LLMGateway:
             if runtime is not None:
                 runtime._state_channel_obs = _state_obs
         except Exception:
-            pass
+            swallowed()
 
         # Expose params на runtime для debug visibility (substrate-modulation
         # effect — Igor's «работает ли top_k / temperature?» check).
@@ -1628,7 +1629,7 @@ class LLMGateway:
                     "modulated": params_override is not None,
                 }
         except Exception:
-            pass
+            swallowed()
         return self._call_api(
             messages, max_tokens=max_tokens_override,
             params_override=params_override,
@@ -1742,4 +1743,4 @@ class LLMGateway:
                 try:
                     self.on_llm_span(time.monotonic() - _t0)
                 except Exception:
-                    pass
+                    swallowed()
