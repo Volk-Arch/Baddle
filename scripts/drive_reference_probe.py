@@ -80,7 +80,7 @@ def run_one(seed: int):
     # `traffic=0.05` в мире ВОСЕМЬ чужих машин, при 0.8 — СТО СОРОК ШЕСТЬ, и субстрат их видит
     # (видимая даль 254 → 30 высот глаза). «Мир беден» было свойством нашей настройки, не мира.
     world = MetaDriveWorld(lights=[], city=CITY, seed=seed,
-                           traffic=float(os.environ.get("DR_TRAFFIC", 0.05)))
+                           traffic=float(os.environ.get("DR_TRAFFIC", 0.4)))
     rows, hits = [], Counter()
     steer = throttle = 0.0
     gate_frame = -1                                              # когда окно набрало _VIGOR_MIN
