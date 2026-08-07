@@ -1,0 +1,329 @@
+"""ДОКУДА КАНАЛ ВПРАВЕ ГОВОРИТЬ — чем отделяется ВЫДУМАННАЯ масса от ПОДТВЕРЖДЁННОЙ.
+
+⊗⊗⊗⊗ ПОВОД (замер 08-07). Цепочка удара обратна опасению: канал ВЫДУМЫВАЕТ массу (6.79% в
+коридоре при 0.00% у истины) → поле честно тормозит → машина ВСТАЁТ посреди дороги → трафик её
+бьёт. Ложная масса локализована: рождена на 100% гейтом `mass = excess > gate`, лежит в ВЕРХНЕЙ
+ТРЕТИ области земли (ниже середины — 0.0% вообще), 94.4% её — связные пробеги ДЛИННЕЕ ВОСЬМИ
+строк. Это СТРУКТУРА, а не рябь; две гипотезы («шум ниже разрешения», «изолированные выбросы»)
+отброшены замером.
+
+⊙⊙ И РАЗЛИЧИТЕЛЬ, ПОХОЖЕ, НЕ НАДО СТРОИТЬ — ОН УЖЕ ПОСЧИТАН И НЕ ПРОЧИТАН. `_earned_disparity`
+умеет `with_conf=True` с 07-30, и продакшен не звал его НИ РАЗУ: поле получало голую карту.
+Комментарий у самого вызова называл ровно то, что выбрасывалось, — «знание, ГДЕ он не знает».
+Уверенность там не выдумана: у стерео это КОГЕРЕНТНОСТЬ², у плоскости `(y−y₀)²`, у сшивки —
+СОГЛАСИЕ двух источников. Это та же форма, что «запас над тождеством» у примитива зрения: где
+согласия нет, притязания нет.
+
+⚠⚠ ПРЕ-РЕГИСТРАЦИЯ ИЗ МЕХАНИЗМА, до прогона — иначе любой исход объяснится задним числом.
+Читается ⓪ ПЕРЕД ①-⑤; если ⓪ красный, прибор сломан и остальное не читается вовсе.
+
+  ⓪ САМОПРОВЕРКА. (а) Истина в ОБА плеча ⇒ выдумки РОВНО 0.00%: иначе дефект производит сам
+    прибор. (б) Истина обязана видеть хоть какую-то массу — иначе «выдумка 100%» тривиальна.
+    (в) Воспроизведение вчерашнего: выдумка обязана лечь в ДАЛЬНЮЮ половину области земли.
+    Не легла ⇒ харнесс НЕ ТОТ, и с прошлым замером эти числа не сравнимы.
+  ① РАЗДЕЛЯЕТ ЛИ УВЕРЕННОСТЬ. AUC = доля пар (подтверждённая, выдуманная), где у подтверждённой
+    уверенность ВЫШЕ. 0.50 = не разделяет вовсе (гипотеза мертва) · ≥0.70 = разделяет.
+  ② РАЗДЕЛЯЕТ ЛИ ДАЛЬНОСТЬ. Тот же AUC, но по `z` строки (ближе = подтверждённая). Вчера сказано
+    резать ПО ДАЛЬНОСТИ СТРОКИ ⇒ здесь она соперник уверенности, а не союзник: побеждает та, у
+    кого AUC выше. ⚠ Величины СВЯЗАНЫ (у плоскости точность и есть `(y−y₀)²`), поэтому третьим
+    печатается AUC уверенности ВНУТРИ полосы дальности — что она добавляет СВЕРХ строки.
+  ③ ЦЕНА РЕЗА. Порог, снимающий 80% выдумки, — сколько подтверждённой он забирает. Дороже 20%
+    ⇒ различитель есть, но платить за него нечем.
+  ④ ЧЕМ ЖИВЁТ ПОТРЕБИТЕЛЬ. Доля выдуманной массы В КОРИДОРЕ (|X| < BODY_HALF) до и после реза —
+    тормозит машину именно она, а не средняя по кадру.
+  ⑤ ФИЗИЧЕСКИЙ ПРЕДЕЛ. У плоскости `d = b·(y−y₀)/h`; собственный шум фазы измерен (0.48 px в
+    верхней десятине по когерентности). Строка, где плановый диспаритет падает НИЖЕ шума, и есть
+    «докуда вправе» ИЗ ФИЗИКИ. Совпала с эмпирической границей ⇒ резать можно без подгонки.
+
+⚠ Ни одна из величин ниже НЕ ПОДКЛЮЧЕНА: поле обоих плеч строится СВЕЖИМ экземпляром каждый тик
+(держимой картины нет ни у кого ⇒ асимметрии памяти нет), субстрат едет ровно как в ездовом гейте.
+Харнесс — ДОСЛОВНО `crash_attribution_probe`/`drive_reference_probe`, иначе политика разойдётся.
+
+Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/false_mass_probe.py
+     FM_FRAMES — кадров на сид (700) · FM_SEEDS — сиды (0,1,2) · FM_TRAFFIC — плотность (0.4)
+"""
+import os
+import sys
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_ROOT = os.path.dirname(_HERE)
+if _ROOT not in sys.path:
+    sys.path.insert(0, _ROOT)
+
+import numpy as np  # noqa: E402
+
+FRAMES = int(os.environ.get("FM_FRAMES", 700))
+SEEDS = [int(s) for s in os.environ.get("FM_SEEDS", "0,1,2").split(",")]
+TRAFFIC = float(os.environ.get("FM_TRAFFIC", 0.4))
+PHASE_NOISE_PX = 0.48        # собственный шум фазы, мерено 07-30 (верхняя десятина когерентности)
+
+from utils.determinism import pin  # noqa: E402
+
+pin()
+
+
+def block_pick(depth, conf, hw):
+    """Блок-максимум поля (`video._block_max`), но уверенность берётся У ПОБЕДИВШЕЙ клетки.
+
+    ⊙ Дальность клетки поля — это БЛИЖАЙШАЯ под-клетка блока, значит и уверенность клетки есть
+    уверенность ИМЕННО ЕЁ, а не максимум по блоку (тот был бы оптимистичен ровно там, где блок
+    и врёт). Самопроверка на месте: карта обязана совпасть с `_block_max` БИТ В БИТ."""
+    a = np.asarray(depth, dtype=float)
+    c = np.asarray(conf, dtype=float)
+    H, W = a.shape[:2]
+    th, tw = int(hw[0]), int(hw[1])
+    if (H, W) == (th, tw):
+        return a, c
+    sy, sx = max(1, H // th), max(1, W // tw)
+    h, w = th * sy, tw * sx
+    ab = a[:h, :w].reshape(th, sy, tw, sx).transpose(0, 2, 1, 3).reshape(th, tw, sy * sx)
+    cb = c[:h, :w].reshape(th, sy, tw, sx).transpose(0, 2, 1, 3).reshape(th, tw, sy * sx)
+    i = np.argmax(ab, axis=2)[..., None]
+    return np.take_along_axis(ab, i, 2)[..., 0], np.take_along_axis(cb, i, 2)[..., 0]
+
+
+def auc(pos, neg):
+    """Доля пар, где `pos` больше `neg` (связи — половиной). Ранговая, шкалы не требует."""
+    pos, neg = np.asarray(pos, float), np.asarray(neg, float)
+    if pos.size == 0 or neg.size == 0:
+        return float("nan")
+    if pos.size > 20000:
+        pos = np.random.default_rng(0).choice(pos, 20000, replace=False)
+    if neg.size > 20000:
+        neg = np.random.default_rng(1).choice(neg, 20000, replace=False)
+    al = np.concatenate([pos, neg])
+    r = np.empty(al.size, float)
+    o = np.argsort(al, kind="stable")
+    s = al[o]
+    i = 0
+    while i < s.size:                                   # средний ранг связям
+        j = i
+        while j + 1 < s.size and s[j + 1] == s[i]:
+            j += 1
+        r[o[i:j + 1]] = 0.5 * (i + j) + 1.0
+        i = j + 1
+    return float((r[:pos.size].sum() - pos.size * (pos.size + 1) / 2.0) / (pos.size * neg.size))
+
+
+def run_one(seed, cells):
+    import inspect
+
+    import process.eye_field as EF
+    from api.runtime import Runtime
+    from process.affordance_field import ground_domain as _gd
+    from process.metadrive_world import MetaDriveWorld
+    from process.video import _block_max, _vouched
+
+    rt = Runtime(auto_load=False)
+    accepts = set(inspect.signature(rt.feed_video_frame).parameters)
+    world = MetaDriveWorld(lights=[], city=True, seed=seed, traffic=TRAFFIC)
+    steer = throttle = 0.0
+    selfchk = {"same": 0, "tru_mass": 0, "ticks": 0}
+    try:
+        for i in range(FRAMES):
+            world.step(0.06, steer=steer, throttle=throttle)
+            frame = world.render()
+            # ⚠⚠ ИСТИНУ СНИМАТЬ ДО ПРАВОГО ГЛАЗА. `render(eye_shift=…)` перезаписывает `world.depth`
+            # глубиной ПРАВОГО глаза, и судья начинал сверять левую карту с правой истиной.
+            # (тот же дефект живёт в `crash_attribution_probe`, там он даёт сдвиг 0.064 м).
+            depth_true = np.asarray(world.depth, dtype=float).copy()
+            crashed, cspeed, kinds = world.take_hits()
+            thin = (i % 3 != 0)
+            # ⚠ ДОСЛОВНО контракт ездового гейта
+            kw = dict(depth=None, semantic=world.semantic, nav=float(world.nav_hint()),
+                      depth_law=world.depth_law(), crashed=crashed, crash_speed=cspeed,
+                      crash_kinds=kinds, g_lat=float(getattr(world, "g_lat", 0.0)),
+                      g_lon=float(getattr(world, "g_lon", 0.0)),
+                      offroad=bool(getattr(world, "offroad", False)),
+                      skip_recall=True, dt=0.06, thin=thin)
+            if not thin:
+                kw["frame_right"] = world.render(eye_shift=0.064)
+            tr = rt.feed_video_frame(frame, **{k: v for k, v in kw.items() if k in accepts})
+            m = tr.get("motor") or {}
+            steer = float(m.get("steer", 0.0)); throttle = float(m.get("throttle", 0.0))
+            if thin:
+                continue
+            vs = getattr(rt, "_video_stream", None)
+            f_sub = getattr(vs, "_last_field", None)
+            dm = getattr(vs, "_depth_map", None)
+            dc = getattr(vs, "_depth_conf", None)
+            if f_sub is None or f_sub.state is None or dm is None or dc is None:
+                continue
+            fs = (int(f_sub.y0) + int(f_sub.state.shape[0]), int(f_sub.state.shape[1]))
+            d_s, c_s = block_pick(dm, dc, fs)
+            assert np.array_equal(d_s, _block_max(np.asarray(dm, dtype=float), fs)), \
+                "block_pick разошёлся с `_block_max` — прибор не воспроизводит поле"
+            d_t = _block_max(depth_true, fs)
+            law, sf, dt = world.depth_law(), float(f_sub._sf), float(f_sub._dt_s)
+            # ⊙ ПРИТЯЗАНИЕ БЕРЁТСЯ У ПРОДАКШЕНА, а не переписывается здесь: иначе проба и тик
+            # разойдутся, и разницу спишут на предмет (правило дня 08-07).
+            _dv, vouch = _vouched(dm, dc, fs)
+            assert np.array_equal(np.asarray(_dv, dtype=float), d_s), "`_vouched` ≠ `block_pick`"
+            a = EF.EyeField().build(d_s, speed_frac=sf, law=law, dt_s=dt)   # свежий: без держимой
+            a1 = EF.EyeField().build(d_s, speed_frac=sf, law=law, dt_s=dt, vouch=vouch)
+            b = EF.EyeField().build(d_t, speed_frac=sf, law=law, dt_s=dt)
+            if a.state is None or b.state is None or a.state.shape != b.state.shape:
+                continue
+            r0, (nr, w) = int(a.y0), a.state.shape
+            conf = c_s[r0:r0 + nr, :]
+            z = (a._fpx / a._dy[:, 0])[:, None] * np.ones((1, w))
+            X = np.abs((np.arange(w, dtype=float) - (w - 1) / 2.0)[None, :] / a._dy)
+            # ⊙⊙ ОТНОСИТЕЛЬНЫЙ ИЗБЫТОК — четвёртая величина, и она из механизма. Гейт массы
+            # АБСОЛЮТЕН (`excess.mean() + K·std` в пикселях диспаритета), а ошибка канала
+            # ОТНОСИТЕЛЬНА: у близкой строки диспаритет 20 px, и 8% ошибки уже перешагивают гейт,
+            # тогда как у дальней те же 8% — сотые доли. Если выдумка живёт в БЛИЖНЕЙ зоне,
+            # различитель обязан быть отношением, а не порогом (08-06: «всё, что отношение,
+            # работало; всё, что абсолютная шкала, — нет»).
+            y0g, lower, excess, gate, med = _gd(d_s)
+            rel = np.zeros((nr, w))
+            _lo, _hi = max(r0, y0g), fs[0]
+            if _hi > _lo:
+                rel[_lo - r0:_hi - r0] = (excess / np.maximum(med[:, None], 1e-6))[_lo - y0g:_hi - y0g]
+            sub2, tru2, tru1 = a.state == 2, b.state == 2, b.state == 1
+            cells["fake"].append(np.stack([conf[sub2 & tru1], z[sub2 & tru1], X[sub2 & tru1],
+                                           rel[sub2 & tru1]]))
+            cells["real"].append(np.stack([conf[sub2 & tru2], z[sub2 & tru2], X[sub2 & tru2],
+                                           rel[sub2 & tru2]]))
+            cells["miss"].append(int((~sub2 & tru2).sum()))
+            cells["unjudged"].append(int((sub2 & (b.state == 0)).sum()))
+            cells["z_span"].append((float(z.min()), float(z.max())))
+            # ⊕ ИСХОД ПРАВКИ, тем же судьёй и в том же прогоне: что осталось ПОСЛЕ притязания
+            s1, corr = a1.state == 2, X < EF.BODY_HALF
+            cells["after"].append((int((s1 & tru1).sum()), int((s1 & tru2).sum()),
+                                   int((~s1 & tru2).sum()), int((s1 & tru1 & corr).sum()),
+                                   int((s1 & tru2 & corr).sum()),
+                                   int((sub2 & tru1 & corr).sum()), int((sub2 & tru2 & corr).sum()),
+                                   float((a1.state == 0).mean()), float((a.state == 0).mean())))
+            # ⊙ КОГО ИМЕННО СНЯЛО ПРИТЯЗАНИЕ — по дальности: правка обязана оказаться ЗАЯВЛЕНИЕМ
+            # ПРЕДЕЛА, а не общим ослаблением. Снятое вдали законно (база 6.4 см там слепа),
+            # снятое вблизи было бы потерей зрения.
+            lost = (sub2 & ~s1)
+            cells["lost_z"].append(np.stack([z[lost], tru2[lost].astype(float)]))
+            if selfchk["ticks"] == 0:            # ⓪(а) истина в ОБА плеча — раз на сид, больше незачем
+                c2 = EF.EyeField().build(d_t, speed_frac=sf, law=law, dt_s=dt)
+                selfchk["same"] += int(((c2.state == 2) & (b.state == 1)).sum())
+            selfchk["tru_mass"] += int(tru2.sum())
+            selfchk["ticks"] += 1
+    finally:
+        world.close()
+    return selfchk
+
+
+def main():
+    print(f"кадров {FRAMES} · сиды {SEEDS} · трафик {TRAFFIC} · глубина ЗАРАБОТАННАЯ\n")
+    cells = {k: [] for k in ("fake", "real", "miss", "unjudged", "z_span", "after", "lost_z")}
+    tot = {"same": 0, "tru_mass": 0, "ticks": 0}
+    for s in SEEDS:
+        sc = run_one(s, cells)
+        for k in tot:
+            tot[k] += sc[k]
+        print(f"  сид {s}: тиков {sc['ticks']}")
+    if not cells["fake"] or not cells["real"]:
+        print("\n  ⊗ одна из корзин пуста — судить нечем.")
+        return 1
+    fake = np.concatenate(cells["fake"], axis=1)
+    real = np.concatenate(cells["real"], axis=1)
+    n_f, n_r = fake.shape[1], real.shape[1]
+    zlo = min(a for a, _ in cells["z_span"]); zhi = max(b for _, b in cells["z_span"])
+
+    print("\n⓪ САМОПРОВЕРКА")
+    print(f"   (а) истина в оба плеча — выдумки {tot['same']}   "
+          f"{'✅ 0' if tot['same'] == 0 else '⊗ ПРИБОР ПРОИЗВОДИТ ДЕФЕКТ'}")
+    print(f"   (б) истина видит массы, клеток          {tot['tru_mass']:>9}   "
+          f"{'✅' if tot['tru_mass'] > 1000 else '⊗ мир пуст — выдумка тривиальна'}")
+    zmid = 0.5 * (zlo + zhi)
+    far = float((fake[1] > zmid).mean())
+    print(f"   (в) выдумка в ДАЛЬНЕЙ половине области  {far:>9.1%}   "
+          f"{'✅ вчерашнее воспроизведено' if far > 0.6 else '⊗ ВЫДУМКА НЕ ТАМ, ГДЕ ЗАПИСАНО'}")
+
+    print(f"\n   масса субстрата: выдуманная {n_f} · подтверждённая {n_r} "
+          f"({n_f / max(n_f + n_r, 1):.1%} выдумки) · пропусков {sum(cells['miss'])} "
+          f"· истина не судит {sum(cells['unjudged'])}")
+
+    print(f"\n   ПРОФИЛЬ ПО ДАЛЬНОСТИ\n   {'полоса, высот':>16}{'выдуманных':>12}"
+          f"{'подтв':>8}{'доля выдумки':>14}{'мед conf':>10}{'мед отн.изб':>12}")
+    for k, (a_, b_) in enumerate([(0, 3), (3, 6), (6, 10), (10, 20), (20, 1e9)]):
+        mf = (fake[1] >= a_) & (fake[1] < b_)
+        mr = (real[1] >= a_) & (real[1] < b_)
+        nf, nr_ = int(mf.sum()), int(mr.sum())
+        hi = "∞" if b_ > 1e8 else f"{b_:g}"
+        print(f"   {a_:>7g}…{hi:<8}{nf:>12}{nr_:>8}{nf / max(nf + nr_, 1):>13.1%}"
+              f"{np.median(fake[0][mf]) if nf else float('nan'):>10.3f}"
+              f"{np.median(fake[3][mf]) if nf else float('nan'):>12.3f}")
+
+    print(f"\n   ТРИ СОПЕРНИКА — кто отделяет выдуманную массу от подтверждённой (AUC, 0.50 = никак)")
+    contest = (("① уверенность канала", real[0], fake[0], +1),
+               ("② близость (−z)     ", -real[1], -fake[1], -1),
+               ("③ ОТНОСИТЕЛЬНЫЙ избыток", real[3], fake[3], +1))
+    aucs = {}
+    for name, rv, fv, _s in contest:
+        aucs[name] = auc(rv, fv)
+        print(f"   {name:<24} AUC {aucs[name]:>6.3f}   "
+              f"мед подтв {np.median(rv):>8.3f} против выдум {np.median(fv):>8.3f}")
+    # что уверенность добавляет СВЕРХ строки — внутри узких полос дальности
+    edges = np.quantile(np.concatenate([real[1], fake[1]]), np.linspace(0, 1, 6))
+    wc, wr = [], []
+    for k in range(5):
+        mr = (real[1] >= edges[k]) & (real[1] <= edges[k + 1])
+        mf = (fake[1] >= edges[k]) & (fake[1] <= edges[k + 1])
+        if mr.sum() > 50 and mf.sum() > 50:
+            wc.append(auc(real[0][mr], fake[0][mf]))
+            wr.append(auc(real[3][mr], fake[3][mf]))
+    if wc:
+        print(f"   ⊙ ВНУТРИ полосы дальности: уверенность {np.mean(wc):.3f} · "
+              f"отн.избыток {np.mean(wr):.3f}  — что добавляется СВЕРХ строки")
+
+    print("\n④ ЦЕНА РЕЗА (снять 80% выдумки)")
+    for name, rv, fv, sgn in contest:
+        thr = np.quantile(fv, 0.80)
+        lost = float((rv <= thr).mean())
+        print(f"   по {name:<24} порог {sgn * thr:>8.3f}   теряется подтверждённой {lost:>6.1%}   "
+              f"{'✅' if lost < 0.20 else '⊗ дорого'}")
+
+    print("\n⑤ КОРИДОР (|X| < BODY_HALF) — им и тормозит")
+    import process.eye_field as EF
+    cf, cr = fake[2] < EF.BODY_HALF, real[2] < EF.BODY_HALF
+    print(f"   выдуманной массы в коридоре {int(cf.sum())} против подтверждённой {int(cr.sum())}"
+          f"   ⇒ выдумка {cf.sum() / max(cf.sum() + cr.sum(), 1):.1%} того, что видит поле")
+    for name, rv, fv, _s in contest:
+        thr = np.quantile(fv, 0.80)
+        print(f"   после реза по {name:<24} в коридоре остаётся выдумки "
+              f"{int((fv[cf] > thr).sum()):>7} · подтверждённой {int((rv[cr] > thr).sum()):>7}")
+
+    if cells["after"]:
+        A = np.array(cells["after"], float)
+        f1, r1, m1, cf1, cr1, cf0, cr0, u1, u0 = A.sum(0)
+        print("\n⑥ ИСХОД ПРАВКИ — притязание канала (`_vouched` → `build(vouch=)`), тот же судья")
+        print(f"   {'':<22}{'выдуманной':>12}{'подтв':>9}{'пропусков':>11}{'«не знаю» кадра':>18}")
+        print(f"   {'БЕЗ притязания':<22}{n_f:>12}{n_r:>9}{sum(cells['miss']):>11}"
+              f"{u0 / len(A):>17.1%}")
+        print(f"   {'С притязанием':<22}{int(f1):>12}{int(r1):>9}{int(m1):>11}{u1 / len(A):>17.1%}")
+        print(f"   ⇒ выдумки снято {1 - f1 / max(n_f, 1):>6.1%} · подтверждённой сохранено "
+              f"{r1 / max(n_r, 1):>6.1%}")
+        print(f"   в КОРИДОРЕ: выдуманной {int(cf0)} → {int(cf1)} "
+              f"({1 - cf1 / max(cf0, 1):.1%} снято) · подтверждённой {int(cr0)} → {int(cr1)}")
+        if cells["lost_z"]:
+            L = np.concatenate(cells["lost_z"], axis=1)
+            print(f"\n   ЧТО СНЯТО — по дальности (правка обязана быть ЗАЯВЛЕНИЕМ ПРЕДЕЛА):")
+            print(f"   {'полоса, высот':>16}{'снято клеток':>14}{'из них подтв':>14}")
+            for a_, b_ in [(0, 3), (3, 6), (6, 10), (10, 20), (20, 1e9)]:
+                mk = (L[0] >= a_) & (L[0] < b_)
+                hi = "∞" if b_ > 1e8 else f"{b_:g}"
+                print(f"   {a_:>7g}…{hi:<8}{int(mk.sum()):>14}{int(L[1][mk].sum()):>14}")
+
+    print("\n⑦ ФИЗИЧЕСКИЙ ПРЕДЕЛ канала — «докуда вправе» ИЗ ГЕОМЕТРИИ, без единой подгонки")
+    from adapters.phase_visual import baseline, eye_h, focal_px
+    # плоскость: d = b·dy/h, а дальность z = f/dy ⇒ d = b·f/(h·z). Предел там, где d = шум фазы.
+    z_lim = float(baseline()) * float(focal_px()) / (max(float(eye_h()), 1e-6) * PHASE_NOISE_PX)
+    print(f"   область земли {zlo:.1f}…{zhi:.1f} высот глаза · база {baseline():.3f} м · "
+          f"высота глаза {eye_h():.3f} м · фокус {focal_px():.1f} px")
+    print(f"   предел из физики   {z_lim:>6.1f} высот  (диспаритет плоскости падает до {PHASE_NOISE_PX} px)")
+    print(f"   медиана выдумки    {np.median(fake[1]):>6.1f} высот   "
+          f"· медиана подтверждённой {np.median(real[1]):>6.1f}")
+    print(f"   доля выдумки ДАЛЬШЕ предела {float((fake[1] > z_lim).mean()):>6.1%}   "
+          f"· доля подтверждённой дальше {float((real[1] > z_lim).mean()):>6.1%}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
