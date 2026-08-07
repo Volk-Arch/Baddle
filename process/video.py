@@ -2628,13 +2628,30 @@ class VideoStream:
         # needs CURRENT depth while an obstacle closes, not a value held from the last thick tick.
         # ⊗ Block matching was REMOVED 08-03: the organ (`_earned_disparity`) beats it and beats free
         # sim's rendered pair was noise to it (flat fills, nothing to match; probe 2026-07-02).
+        # ⊗⊗⊗⊗ ЗАКОН ИСТОЧНИКА СОХРАНЯЕТСЯ ВСЕГДА, А НЕ ТОЛЬКО КОГДА ГЛУБИНУ ПОДАЛИ ГОТОВОЙ.
+        # Он стоял ВНУТРИ `if depth is not None`, и на стерео-пути (`depth=None`, есть правый
+        # кадр) не доезжал НИКОГДА: поле брало заглушку `{"fov_deg": 90.0, "v_design": 1.0}`.
+        # ⊙⊙ Ломалось сразу трое, и все — молча:
+        #   · `v_design` 5.53 → 1.00, то есть проектный темп ВПЯТЕРО меньше. От него зависят ОБЕ
+        #     стороны педали: `v_plan` падает, а чувство темпа `_pace_abs = _gflow_sm/v_design`
+        #     наоборот раздувается (мерено: 0.243 → 0.719). Педаль садится между двумя
+        #     испорченными числами в ноль — газ на выходе 0.006 против 0.430;
+        #   · `horizon_frac` теряется вовсе ⇒ горизонт возвращается на середину кадра, а камера
+        #     смотрит вниз на 5° и он лежит на 45 строк выше. Ошибка горизонта есть ошибка в
+        #     КАЖДОЙ дальности и квадратична по скорости (записано там же, где `_SENSOR_HPR`);
+        #   · и `fov_deg` объявляется 90 вместо измеренного.
+        # ⊗ Признак был измерен ДО находки и выглядел свойством СТЕРЕО: «на заработанной глубине
+        # субстрат ползёт» (скорость 1.648 → 0.274). Канал был ни при чём — при ЯВНО переданном
+        # законе `v_plan` заработанной против даровой расходится на 7% (1.239 против 1.328).
+        # ⊙ Закон — контракт ИСТОЧНИКА, а не свойство того, кто посчитал глубину. Его владелец —
+        # мир, и он объявляет его одинаково обоим путям.
+        if depth_law is not None:                            # the source's sensor contract
+            self._depth_law = depth_law
         if depth is not None:
             # float32 по той же причине: близость — величина 0..16 с субстрат-относительными
             # порогами, и её потребители (медианы строк, массовые гейты, сегменты) живут в
             # разбросах, а не в последнем бите.
             self._depth_map = np.asarray(depth, dtype=np.float32)
-            if depth_law is not None:                        # the source's sensor contract
-                self._depth_law = depth_law
         # looming — radial expansion (something flying AT me) → innate magno startle BEFORE I name it.
         # Runs EVERY tick (thin included — the threat reflex is the fast layer's whole point).
         # ⊙ Считается НИЖЕ, вместе с полем движения: надвигание есть его радиальная компонента, и
