@@ -118,6 +118,29 @@ def main() -> int:
         m = tr.get("motor") or {}
         steer = float(m.get("steer", 0.0)); throttle = float(m.get("throttle", 0.0))
 
+    # ── ВТОРОЙ ЭТАП: ПУТЬ ПАМЯТИ. Езда всегда идёт со `skip_recall=True` (все четыре вызова в
+    # `drive_runner`), поэтому первый этап НЕ КАСАЕТСЯ узнавания, мозаики саккад и вспоминания —
+    # а это большой кусок поверхности. ⊙⊙ Мерено 08-06 статически: из 398 проглоченных `except`
+    # **378 суть `except Exception: pass`**, то есть по тексту не отличимые друг от друга; типом
+    # их не разделить, и остаётся один вопрос — КАКИЕ СРАБАТЫВАЮТ. Значит покрытие прибора и есть
+    # предмет работы: «ноль» стоит ровно столько, сколько путей он прошёл.
+    n_drive = sum(SEEN.values())
+    for i in range(max(2, TICKS // 2)):
+        world.step(0.06, steer=steer, throttle=throttle, driven=True)
+        fr, dep, sem = world.render(), world.depth, world.semantic
+        sys.settrace(_tracer)
+        try:
+            rt.feed_video_frame(fr, depth=dep, semantic=sem, nav=float(world.nav_hint()),
+                                depth_law=world.depth_law(), skip_recall=False, dt=0.18,
+                                thin=False)
+        finally:
+            sys.settrace(None)
+    n_recall = sum(SEEN.values()) - n_drive
+    world.close()
+    print(f"   покрыто: тик езды (skip_recall=True) · тик ПАМЯТИ (skip_recall=False)")
+    print(f"   возбуждений: на езде {n_drive} · на памяти {n_recall}")
+    print("   ⚠ НЕ покрыто и потому не судится: чат · LLM · задачи · ночь/консолидация\n")
+
     fatal = {k: v for k, v in SEEN.items() if k[0] in FATAL}
     other = defaultdict(int)
     for (exc, _pl, _fn), v in SEEN.items():

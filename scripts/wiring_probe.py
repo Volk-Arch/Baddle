@@ -349,6 +349,32 @@ def main():
     head("F. ПРОГЛОЧЕННЫЙ `except` — молчит по построению",
          F, lambda r: f"{r[0]:<44} except {r[1]}: pass")
 
+    # ── F, РАЗОБРАННЫЙ ПО ТИПАМ ──────────────────────────────────────────────
+    # ⊙⊙ 398 — число, с которым нечего делать: расставлять логи в 398 мест роадмап прямо
+    # запрещает («шум, и он утонет в себе же»). А вот ТИП ловится статически и делит их на два
+    # разных вопроса. ПЯТЬ типов объявлены дефектными ДО прогона (`swallowed_probe`): они
+    # никогда не бывают потоком управления, они значат «код не сошёлся сам с собой». Такой
+    # `except` дефектен НЕ потому, что сработал, а потому, что ОБЪЯВЛЕН ловить поломку молча.
+    FATAL = ("NameError", "UnboundLocalError", "AttributeError", "TypeError", "IndexError")
+    by_type = defaultdict(int)
+    fatal_sites = []
+    for where, t in set(F):
+        by_type[t] += 1
+        if any(f in t for f in FATAL):
+            fatal_sites.append((where, t))
+    print(f"\n{'=' * 92}\nF ПО ТИПАМ — что именно объявлено проглатывать")
+    for t, n in sorted(by_type.items(), key=lambda kv: -kv[1])[:14]:
+        mark = "  ⊗ ловит поломку" if any(f in t for f in FATAL) else ""
+        print(f"   {n:>4}  except {t}{mark}")
+    if len(by_type) > 14:
+        print(f"   … ещё {len(by_type) - 14} различных типов")
+    print(f"\n   ⊗ ловящих ОБЪЯВЛЕННО-ДЕФЕКТНЫЕ типы: {len(fatal_sites)}")
+    for where, t in sorted(fatal_sites)[:LIMIT]:
+        print(f"      {where:<41} except {t}: pass")
+    print(f"   ⊙ голых `except Exception` / `except:` — {by_type.get('Exception', 0)}"
+          f" + {by_type.get('голый except', 0)}: они ловят и то и другое, и потому "
+          f"неразличимы по тексту")
+
     # ── ПООРГАННО: где болезнь гуще. Не сумма, а ПЛОТНОСТЬ — орган из 30 строк с одним
     #    мёртвым проводом болен сильнее, чем `runtime` из 6000 с пятью.
     pub_total = defaultdict(int)
