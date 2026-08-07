@@ -64,6 +64,7 @@ class EyeField:
         self.state = None
         self.road = None
         self._ch = None        # цена бокового ребра — ею спуск платит за уход вбок
+        self._race_cut = 0     # ⊙окно: срабатываний гонки движителей — читают пробы
         self.intent = None
         self.movers = []
         self.v_open = 1.0
@@ -279,6 +280,7 @@ class EyeField:
         # не иди быстрее, чем успеешь встать перед тем местом, ГДЕ ОНО ОКАЖЕТСЯ.
         # ⚠ Контракт движителя — В ПИКСЕЛЯХ КАДРА (`video._field_movers`, 08-04), а сетка поля и
         # есть кадр ⇒ перевода нет, только проекция строки в дальность.
+        self._race_cut = 0
         v_now_est = max(float(speed_frac), 0.05) * v_design
         for _mv in (movers or ()):
             try:
@@ -299,7 +301,10 @@ class EyeField:
                     continue                     # к этой строке он не подойдёт
                 _x_t = ((_c0 + _vc * _t) - w / 2.0) / _dy_t
                 if abs(_x_t) < BODY_HALF + _rad / max(_dy_t, 1e-6):
-                    d_vis = min(d_vis, max(_z - float(z_row[-1]), 0.5))
+                    _cut = max(_z - float(z_row[-1]), 0.5)
+                    if _cut < d_vis:
+                        d_vis = _cut
+                        self._race_cut += 1   # ⊙окно: сколько раз гонка укоротила даль — `world_richness_probe`
                     break
         self.movers = list(movers or ())
         d_vis = max(float(abs(d_vis)), 0.5)

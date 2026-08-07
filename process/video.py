@@ -2103,7 +2103,8 @@ class VideoStream:
                 if d2 < 25 ** 2 and (best is None or d2 < best[0]):
                     best = (d2, wy2, wx2, tr)
             if best is None:
-                new_tracks.append({"y": ry, "x": rx, "vy": 0.0, "vx": 0.0, "n": 0, "r2": 0.0})
+                new_tracks.append({"y": ry, "x": rx, "vy": 0.0, "vx": 0.0, "n": 0, "r2": 0.0,
+                                   "rad": rad, "vrad": 0.0})
                 continue
             _d2, wy2, wx2, tr = best
             tracks.remove(tr)                              # one blob per track
@@ -2121,12 +2122,28 @@ class VideoStream:
             tr["vx"] += (vx_m - tr["vx"]) * k
             tr["n"] = n + 1
             tr["y"], tr["x"] = ry, rx
+            # ⊗⊗⊗⊗ И РАСШИРЕНИЕ — ВТОРАЯ ПОЛОВИНА ТОГО ЖЕ ВОПРОСА. Ниже стоял ОДИН гейт, по
+            # СМЕЩЕНИЮ, и он систематически выбрасывал ровно то, что опасно: масса на курсе
+            # столкновения ПО ОПРЕДЕЛЕНИЮ почти не смещается в изображении — она стоит в фокусе
+            # расширения и только РАСТЁТ. Мерено 08-07: у найденных движителей медианная |v| по
+            # строке 0.42 px/с против 7.64 по столбцу (все поперечные), лежат они на ~35 высот
+            # глаза ВБОК, и гонка поля не срабатывала НИ РАЗУ при 16 ударах «встречка» за прогон.
+            _rad_prev = float(tr.get("rad", rad))
+            _vrad_m = (rad - _rad_prev) / dt
+            tr["vrad"] = float(tr.get("vrad", 0.0)) + (_vrad_m - float(tr.get("vrad", 0.0))) * k
+            tr["rad"] = rad
             new_tracks.append(tr)
             # a MOVER is a mass that would displace by more than its own size within the field's
             # horizon (~2s) — its own radius sets the scale. Static masses (buildings, poles) stay
             # geometry (the occupied cells already carry them); listing them as movers double-counted
             # and, with the uncertainty cone, inflated them into road-blockers (deadlock 2026-07-03).
-            if float(np.hypot(tr["vy"], tr["vx"])) * 2.0 > rad:
+            _crossing = float(np.hypot(tr["vy"], tr["vx"])) * 2.0 > rad
+            # ⊙⊙ ТОТ ЖЕ ГОРИЗОНТ, ТА ЖЕ ФОРМА, И ФИЗИКА ДАРОМ. Угловой размер приближающегося
+            # растёт как `dθ/dt = θ/τ`, где τ — время до контакта. Значит «вырастет больше своего
+            # размера за те же ~2 с» ЕСТЬ `τ < 2 с` — оптическая τ Ли, снятая БЕЗ ВСЯКОЙ ГЛУБИНЫ,
+            # одним отношением размера к скорости его роста. Ни новой константы, ни нового органа.
+            _approaching = float(tr["vrad"]) * 2.0 > rad
+            if _crossing or _approaching:
                 movers.append((rx, foot, rad, tr["vx"], tr["vy"]))  # the projection's mover contract
         self._mover_tracks = new_tracks
         return movers
