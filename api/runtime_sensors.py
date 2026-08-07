@@ -3837,28 +3837,26 @@ class SensorsMixin:
                     _want = float(getattr(_fld3, "pedal", 0.0) or 0.0)
                     _open = float(_np.clip(_vopen, 0.0, 1.0))
                     throttle = float(_np.clip(_want + _open * throttle, -1.0, 1.0))
-                    # the lean is the STREAMLINE's own — the continuous direction of the descent
-                    # IS the wheel's command, applied ALWAYS: on a free straight it vanishes by
-                    # itself (the descent runs straight). It used to be gated by «how much pace
-                    # the medium says to shed» — the ring's minimal form, where every turn was a
-                    # constraint. The CITY broke that coupling: a wide junction FLOWS at full
-                    # pace while the streamline bends 90° — the blue line turned, the wheel never
-                    # followed (Igor watched exactly this, 2026-07-09). Read from where I'll BE
-                    # when the command bites (field age + the body's lived lag) — the committed
-                    # segment is spent.
-                    try:
-                        # ⊙ ВРЕМЯ ПРИЦЕЛА — СВОЁ, а не назначенное: три собственных задержки тела
-                        # (`_tau_act`, нащупана мозжечком на ЗРИТЕЛЬНОМ дрейфе). Медленнее
-                        # отвечаешь — дальше смотришь; Land & Lee про то же. Выражение ровно то,
-                        # что уже стоит у ВЗГЛЯДА (`video.py`) — одна величина, два потребителя,
-                        # и ни одной новой константы.
-                        _ta3 = float(getattr(self, "_tau_act", _TAU_ACT_PRIOR) or _TAU_ACT_PRIOR)
-                        _esc = float(_fld3.escape_dir(
-                            from_time_s=float(getattr(_vs3, "_dt_thick_acc", 0.0) or 0.0) + _ta3,
-                            aim_s=max(3.0 * _ta3, 0.6)))
-                        steer = float(_np.clip(steer + 0.55 * _esc, -1.0, 1.0))
-                    except Exception:
-                        swallowed()
+                    # ⊗⊗⊗⊗ ПОЛЕ БОЛЬШЕ НЕ ВЫДАЁТ КОМАНДУ РУЛЮ. Здесь стояло
+                    # `steer += 0.55·escape_dir` — боковой снос спуска, поданный прямо в руль.
+                    # ⊙⊙ РАМКА ИГОРЯ 08-07: «поле напрямую не рулит. Оно строится и даёт КАРТУ
+                    # МЕСТНОСТИ. А вот что течёт по нему — это отдельное». Карта не обязана
+                    # выдавать команду; тем, что по ней течёт, занимается другой орган. Здесь
+                    # смешивались две работы, и владелец был назван неверно.
+                    # ⊗⊗ И ЭТО НЕ ВКУС, А ЗАМЕР — зажим канала при трафике 0.4, сиды 0,1,2 × 700:
+                    #      руль слышит поле:  ударов 5.3 · скорость 0.833 · |car_x| 0.125
+                    #      escape_dir ≡ 0:    ударов 0.0 · скорость 1.648 · |car_x| 0.208
+                    # ⇒ вход поля в руль и БЫЛ причиной ударов: оборвать его — они исчезают
+                    # полностью, а скорость удваивается. Механизм: движители делают клетки
+                    # непроходимыми, спуск шарахается в объезд, и его боковой снос дрожит СИЛЬНЕЕ
+                    # своего уровня (0.0813 при разбросе тик-к-тику 0.1145) — руль получал этот
+                    # шум с весом 0.55 и въезжал в то, что объезжал.
+                    # ⚠ Размен записан честно: |car_x| 0.125 → 0.208. Поле держало полосу ЛУЧШЕ.
+                    # Значит долг назван, а не закрыт: **чем течь по карте — отдельный орган**, и
+                    # он должен читать КАРТУ (точку прицела на ней), а не принимать готовый снос.
+                    # ⊙ Прежнее обоснование («широкий перекрёсток течёт на полном темпе, а линия
+                    # гнётся на 90°, и руль за ней не шёл») остаётся ВЕРНЫМ вопросом — просто
+                    # отвечать на него должен тот орган, а не поле своим выходом.
             except Exception:
                 swallowed()
             try:                             # command → its cortical slot: the act sits IN the field, so the
