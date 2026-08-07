@@ -101,12 +101,12 @@ def main() -> int:
     world = MetaDriveWorld(lights=[], city=True, seed=2)
     steer = throttle = 0.0
     for i in range(2):                                    # прогрев — БЕЗ трассировки
-        world.step(0.06, steer=steer, throttle=throttle, driven=True)
+        world.step(0.06, steer=steer, throttle=throttle)
         rt.feed_video_frame(world.render(), depth=world.depth, semantic=world.semantic,
                             nav=float(world.nav_hint()), depth_law=world.depth_law(),
                             skip_recall=True, dt=0.06, thin=False)
     for i in range(TICKS):
-        world.step(0.06, steer=steer, throttle=throttle, driven=True)
+        world.step(0.06, steer=steer, throttle=throttle)
         fr, dep, sem = world.render(), world.depth, world.semantic
         nav, law = float(world.nav_hint()), world.depth_law()
         sys.settrace(_tracer)
@@ -126,7 +126,7 @@ def main() -> int:
     # предмет работы: «ноль» стоит ровно столько, сколько путей он прошёл.
     n_drive = sum(SEEN.values())
     for i in range(max(2, TICKS // 2)):
-        world.step(0.06, steer=steer, throttle=throttle, driven=True)
+        world.step(0.06, steer=steer, throttle=throttle)
         fr, dep, sem = world.render(), world.depth, world.semantic
         sys.settrace(_tracer)
         try:

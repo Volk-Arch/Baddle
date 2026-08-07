@@ -171,7 +171,7 @@ def run_size(W: int, H: int) -> dict:
 
     def one(thin: bool, profiled: bool) -> None:
         nonlocal steer, throttle
-        world.step(0.06, steer=steer, throttle=throttle, driven=True)
+        world.step(0.06, steer=steer, throttle=throttle)
         frame = world.render()
         crashed, cspeed, kinds = world.take_hits()
         key = "thin" if thin else "thick"

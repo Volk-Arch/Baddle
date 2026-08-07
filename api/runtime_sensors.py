@@ -1439,7 +1439,7 @@ class SensorsMixin:
                 return len(bc._chunk_concrete_keys(k) or bc._chunk_src.get(k) or [])
         return 10 ** 6
 
-    def _look_again(self, image, item, after: "str | None" = None) -> list:
+    def _look_again(self, image, item) -> list:
         """A REGRESSIVE FIXATION — go back to the place that would not settle and look at it alone.
 
         Human reading does this constantly (a regression on ~15% of words) and it is not a repair

@@ -30,7 +30,7 @@ def update_posteriors_from_reading(
         tracker.update(reading.metrics)
     results: dict[str, bool] = {}
     for axis_name, posterior in posteriors.items():
-        applied = posterior.update(reading.metrics, ts=reading.ts, tracker=tracker)
+        applied = posterior.update(reading.metrics, tracker=tracker)
         results[axis_name] = applied
     return results
 

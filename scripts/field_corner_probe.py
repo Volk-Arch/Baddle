@@ -43,7 +43,7 @@ def run(city: bool):
     world = MetaDriveWorld(lights=[], city=city, seed=SEED)
     rows, steer, throttle = [], 0.0, 0.0
     for i in range(FRAMES):
-        world.step(0.06, steer=steer, throttle=throttle, driven=True)
+        world.step(0.06, steer=steer, throttle=throttle)
         frame = world.render()
         crashed, cspeed, kinds = world.take_hits()
         kw = dict(depth=world.depth, semantic=world.semantic, nav=float(world.nav_hint()),

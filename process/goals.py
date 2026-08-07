@@ -630,9 +630,7 @@ def maybe_end_of_day_satisfaction(
 def format_goals_summary_for_prompt(
     graph: ActionGraph,
     now_ts: float | None = None,
-    lang: str = "ru",
-    max_active: int = 3,
-) -> str | None:
+    lang: str = "ru") -> str | None:
     """Compact prompt-friendly summary of substrate's «work context».
 
     For state_prefix injection — substrate sees its own goal/task arc as

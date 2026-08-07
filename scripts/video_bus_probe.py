@@ -121,7 +121,7 @@ def main() -> int:
     t_thin: list[float] = []
     t_thick: list[float] = []
     for i in range(TICKS):
-        world.step(0.06, steer=steer, throttle=throttle, driven=True)
+        world.step(0.06, steer=steer, throttle=throttle)
         frame = world.render()
         crashed, cspeed, kinds = world.take_hits()
         thin = (i % 3 != 0)
@@ -274,7 +274,7 @@ def main() -> int:
     N_PROF = 6
     prof = cProfile.Profile()
     for _ in range(N_PROF):
-        world.step(0.06, steer=steer, throttle=throttle, driven=True)
+        world.step(0.06, steer=steer, throttle=throttle)
         frame = world.render()                      # мир НЕ профилируется — вопрос про тик
         prof.enable()
         tr = rt.feed_video_frame(

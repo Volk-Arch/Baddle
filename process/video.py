@@ -1761,7 +1761,7 @@ class ObjectTracker:
         bar = (float(np.mean(rest) + np.std(rest)) if len(rest) >= 3 else self.bar)
         return int(key), float(sims[key]), bar
 
-    def observe(self, feature, thumb=None, chroma=None, t: int = 0, allow_new: bool = True):
+    def observe(self, feature, thumb=None, chroma=None, allow_new: bool = True):
         """Identify the object in this view — SAME tracked object (ride its prototype) or NEW (plant).
         Returns (object_id, is_new, overlap). Identity persists across views by the riding chain.
         `thumb` (a small crop) + `chroma` (the opponent a/b feature) are the VISUAL MEMORY — the held
@@ -2396,7 +2396,6 @@ class VideoStream:
         # identity only inside the speed-narrowed tunnel (σ written by the thin gaze tick)
         sig_t = float(getattr(self, "_tunnel_sigma", 0.45))
         oid, new, _ov = self._tracker.observe(feat, thumb=thumb, chroma=self._last_chroma,
-                                              t=len(self._frames),
                                               allow_new=(abs(gx - 0.5) <= 2.0 * sig_t))
         self._last_object_id = oid
         # ⊗⊗⊗ УЗНАВАНИЕ ФОРМЫ — ШАГ ТИКА, А НЕ СЛЕДСТВИЕ ЗАПРОСА ПОДПИСИ. Внутри `_object_label`

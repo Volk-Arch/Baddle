@@ -538,7 +538,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
             now = time.perf_counter()
             el = now - t_prev; t_prev = now
             dt = min(max(el, 0.25 * rdt), 3.0 * rdt)        # honest wall dt; clamp survives stalls
-            world.step(dt, steer=steer, throttle=throttle, driven=True, reverse=reverse)
+            world.step(dt, steer=steer, throttle=throttle, reverse=reverse)
             sim_time += dt
             ctr += 1
             # REVERSE — the substrate is backing out of a dead-end: the eye turns around, so the ring

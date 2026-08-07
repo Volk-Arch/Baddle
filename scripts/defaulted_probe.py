@@ -110,7 +110,7 @@ def main():
     accepts = set(inspect.signature(rt.feed_video_frame).parameters)
     steer = throttle = 0.0
     for i in range(TICKS):
-        world.step(0.06, steer=steer, throttle=throttle, driven=True)
+        world.step(0.06, steer=steer, throttle=throttle)
         frame = world.render()
         crashed, cspeed, kinds = world.take_hits()
         kw = dict(depth=world.depth, semantic=world.semantic, nav=float(world.nav_hint()),

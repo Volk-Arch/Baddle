@@ -93,7 +93,7 @@ def main() -> int:
     steer = throttle = 0.0
     rows = []
     for i in range(FRAMES):
-        world.step(0.06, steer=steer, throttle=throttle, driven=True)
+        world.step(0.06, steer=steer, throttle=throttle)
         _TICK.clear()
         tr = rt.feed_video_frame(world.render(), depth=world.depth, semantic=world.semantic,
                                  nav=float(world.nav_hint()), depth_law=world.depth_law(),

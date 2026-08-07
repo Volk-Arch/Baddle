@@ -439,7 +439,6 @@ def complete_task(
     graph: ActionGraph,
     task_id: int,
     substrate: Any = None,
-    state: Any = None,
     now_ts: float | None = None,
 ) -> bool:
     """Mark task done. Records realized_cost (per-contour Power vector
@@ -491,7 +490,6 @@ def abandon_task(
     graph: ActionGraph,
     task_id: int,
     reason: str | None = None,
-    substrate: Any = None,
     now_ts: float | None = None,
 ) -> bool:
     """Mark task abandoned (terminal). Closes segment if in_progress.

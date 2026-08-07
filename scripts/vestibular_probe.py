@@ -46,7 +46,7 @@ def drive_frame(rt, world, steer: float, throttle: float, rng):
     """One controlled step: world → vestibular read → tick (applies the tonic bias to aux).
     Returns (g, discomfort THIS frame, aux[0] after the bias). `_feel_load` is called directly —
     vision is a separate tract whose novelty would write the same tone."""
-    world.step(DT, steer=steer, throttle=throttle, driven=True)
+    world.step(DT, steer=steer, throttle=throttle)
     rt._feel_load(world.g_lat, world.g_lon)
     srcs = rt.loop._disc_sources
     disc = max(srcs.values()) if srcs else 0.0        # loudest grain — what the organ feels this frame

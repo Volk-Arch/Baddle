@@ -85,7 +85,7 @@ def run_one(seed: int):
     # достаточно держать ссылку: команда придёт неокруглённой, штамп — настоящим, без моделирования.
     pend, seen = [], set()
     for i in range(FRAMES):
-        world.step(0.06, steer=steer, throttle=throttle, driven=True)
+        world.step(0.06, steer=steer, throttle=throttle)
         frame = world.render()
         crashed, cspeed, kinds = world.take_hits()
         # ⚠⚠ БИТ 0 — НЕ СОБЫТИЕ, А УРОВЕНЬ: `take_hits` подмешивает `info["out_of_road"]` каждый шаг,

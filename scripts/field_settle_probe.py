@@ -91,7 +91,7 @@ def run(cycles):
     try:
         steer = thr = 0.0
         for i in range(FRAMES):
-            world.step(0.06, steer=steer, throttle=0.4, driven=True)
+            world.step(0.06, steer=steer, throttle=0.4)
             world.render()
             f = EF.EyeField()
             f.build(world.depth, speed_frac=0.4, semantic=world.semantic,
@@ -116,7 +116,7 @@ def phi_delta(c_a, c_b):
     w = MetaDriveWorld(lights=[], city=True, seed=SEED)
     try:
         for _ in range(6):
-            w.step(0.06, throttle=0.4, driven=True)
+            w.step(0.06, throttle=0.4)
             w.render()
         d, sem, law = w.depth, w.semantic, w.depth_law()
         out = []

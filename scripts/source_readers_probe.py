@@ -78,13 +78,13 @@ def main() -> int:
     world = MetaDriveWorld(lights=[], city=True, seed=2)
     steer = throttle = 0.0
     for i in range(2):                              # прогрев без наблюдателя
-        world.step(0.06, steer=steer, throttle=throttle, driven=True)
+        world.step(0.06, steer=steer, throttle=throttle)
         rt.feed_video_frame(world.render(), depth=world.depth, semantic=world.semantic,
                             nav=float(world.nav_hint()), depth_law=world.depth_law(),
                             skip_recall=True, dt=0.06, thin=False)
     pv.watch_source(watcher)
     for i in range(TICKS):
-        world.step(0.06, steer=steer, throttle=throttle, driven=True)
+        world.step(0.06, steer=steer, throttle=throttle)
         tr = rt.feed_video_frame(world.render(), depth=world.depth, semantic=world.semantic,
                                  nav=float(world.nav_hint()), depth_law=world.depth_law(),
                                  skip_recall=True, dt=0.06, thin=(i % 3 != 0))

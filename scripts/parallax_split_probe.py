@@ -84,7 +84,7 @@ def main():
     err, tru_all = [], []
 
     for i in range(FRAMES):
-        world.step(0.06, steer=0.0, throttle=1.0, driven=True)
+        world.step(0.06, steer=0.0, throttle=1.0)
         fr = world.render()
         set_retina(np.shape(fr)[1])
         img = np.asarray(pv_field(fr), dtype=np.float32).mean(-1)

@@ -79,7 +79,7 @@ def main():
     steer = throttle = 0.0
     field_states = Counter()
     for i in range(FRAMES):
-        world.step(0.06, steer=steer, throttle=throttle, driven=True)
+        world.step(0.06, steer=steer, throttle=throttle)
         frame = world.render()
         crashed, cspeed, kinds = world.take_hits()
         kw = dict(depth=world.depth, semantic=world.semantic, nav=float(world.nav_hint()),

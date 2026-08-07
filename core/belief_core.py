@@ -393,7 +393,7 @@ class BeliefCore:
         return self._nearest(settled)
 
     def track(self, phases: np.ndarray, amp: "np.ndarray | None" = None,
-              change: float = 1.0, steps: int = 80, among=None) -> tuple[str | None, float]:
+               steps: int = 80, among=None) -> tuple[str | None, float]:
         """WHERE THE FIELD IS NOW — recognition as a STANDING state nudged by CHANGE, not recomputed.
 
         `recognize` answers «what is this percept» from scratch: it seeds the settle with the percept

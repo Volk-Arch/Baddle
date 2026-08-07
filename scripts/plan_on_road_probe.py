@@ -83,7 +83,7 @@ def main():
     z_long, z_short = [], []
     try:
         for _ in range(FRAMES):
-            world.step(0.06, steer=0.0, throttle=0.4, driven=True)
+            world.step(0.06, steer=0.0, throttle=0.4)
             world.render()
             f = EF.EyeField()
             f.build(world.depth, image=world.frame_hi, speed_frac=0.4,

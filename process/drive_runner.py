@@ -236,7 +236,7 @@ class DriveRun(_RunBase):
                     # between — the real camera's cadence). Default: ground-truth depth EVERY tick (thin
                     # included) — it rides the render for free, and the collision reflex is a thin-tick
                     # citizen: it must see CURRENT depth while an obstacle closes.
-                    self.world.step(step_dt, steer=steer, throttle=throttle, driven=True)
+                    self.world.step(step_dt, steer=steer, throttle=throttle)
                     right = self.world.render(eye_shift=9.0) if (self.eyes and thick) else None
                     frame = self.world.render()
                     crashed, crash_speed, crash_kinds = self.world.take_hits()

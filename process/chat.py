@@ -190,9 +190,7 @@ def wave_walk(
     rt: "Runtime",
     user_text: str,
     n_steps: int = 3,
-    min_similarity: float = 0.20,
-    body_blend: float = 0.5,
-) -> list[dict]:
+    min_similarity: float = 0.20) -> list[dict]:
     """FIELD recall — memory as a MEDIUM the wave relaxes through (2026-07-04; probe 2/2 vs the
     old greedy walk's 1/2, and the chain carries provenance).
 

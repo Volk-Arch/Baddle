@@ -132,7 +132,7 @@ def main() -> int:
     steer = throttle = 0.0
     per_tick = []
     for i in range(TICKS):
-        world.step(0.06, steer=steer, throttle=throttle, driven=True)
+        world.step(0.06, steer=steer, throttle=throttle)
         WIDTHS.clear(); FRAMES.clear(); KEEP.clear(); PURE.clear()
         tr = rt.feed_video_frame(world.render(), depth=world.depth, semantic=world.semantic,
                                  nav=float(world.nav_hint()), depth_law=world.depth_law(),
