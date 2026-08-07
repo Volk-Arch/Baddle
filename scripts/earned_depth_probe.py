@@ -68,8 +68,11 @@ def main():
         for _ in range(FRAMES):
             world.step(0.06, steer=0.0, throttle=0.35)
             left = world.render()
-            right = world.render(eye_shift=BASE)
+            # ⚠⚠ ИСТИНУ СНИМАТЬ ДО ПРАВОГО ГЛАЗА (найдено 08-08): `render(eye_shift=…)`
+            # перезаписывает `world.depth` глубиной ПРАВОГО глаза, и заработанная карта ЛЕВОГО
+            # сверялась бы с даровой картой ПРАВОГО — сдвиг 6.4 см, молча.
             gift = np.asarray(world.depth, dtype=float)
+            right = world.render(eye_shift=BASE)
             earn = _earned_disparity(np.asarray(left, dtype=float), np.asarray(right, dtype=float))
             if earn is None or np.shape(earn)[:2] != gift.shape[:2]:
                 continue

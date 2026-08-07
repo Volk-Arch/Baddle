@@ -82,6 +82,10 @@ def run_one(seed):
         for i in range(FRAMES):
             world.step(0.06, steer=steer, throttle=throttle)
             frame = world.render()
+            # ⚠⚠ ИСТИНУ СНИМАТЬ ДО ПРАВОГО ГЛАЗА (найдено 08-08). `render(eye_shift=…)`
+            # перезаписывает `world.depth` глубиной ПРАВОГО глаза, и второе поле строилось на
+            # истине ЧУЖОГО глаза — сдвиг 6.4 см, молча и без единого признака в выводе.
+            depth_true = np.asarray(world.depth, dtype=float).copy()
             crashed, cspeed, kinds = world.take_hits()
             thin = (i % 3 != 0)
             # ⚠ ДОСЛОВНО тот же контракт, что у `drive_reference_probe` — иначе политика разойдётся
@@ -101,7 +105,7 @@ def run_one(seed):
                 f_sub = getattr(vs, "_last_field", None)
                 if f_sub is not None and getattr(f_sub, "phi", None) is not None:
                     f_tru = EF.EyeField()
-                    f_tru.build(np.asarray(world.depth, dtype=float), image=world.frame_hi,
+                    f_tru.build(depth_true, image=world.frame_hi,
                                 speed_frac=max(0.05, float(getattr(vs, "_pace_abs", 0.35))),
                                 semantic=world.semantic, law=world.depth_law(), dt_s=0.06)
                     ring.append((corridor(f_sub), corridor(f_tru),

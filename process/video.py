@@ -45,6 +45,13 @@ def _lk(x):
     return x if isinstance(x, Look) else _look(x)
 
 
+PHASE_NOISE_PX = 0.48
+"""Собственная ошибка фазы в пикселях диспаритета — МЕРЕНО (07-30), не выбрано: в верхней десятине
+по когерентности ошибка идёт 1.45 → 0.48 px. Это единица измерения ПРИТЯЗАНИЯ канала: заявляя
+диспаритет `d` при когерентности `coh`, он заявляет и свою ошибку `0.48/coh` — и там, где ошибка
+больше самого `d`, он не свидетельствует ни о чём."""
+
+
 def _block_max(sem, hw):
     """В опорную сетку МАКСИМУМОМ по блоку — для МЕТОК и для БЛИЗОСТИ. Не средним.
 
@@ -73,6 +80,53 @@ def _block_max(sem, hw):
     sy, sx = max(1, H // th), max(1, W // tw)
     h, w = th * sy, tw * sx
     return a[:h, :w].reshape(th, sy, tw, sx).max(1).max(2).astype(a.dtype)
+
+
+def _vouched(depth, conf, hw):
+    """(близость, ПРИТЯЗАНИЕ) на опорной сетке: за что канал ручается, а где он молчит.
+
+    ⊗⊗⊗⊗ ЗАЧЕМ ЭТО ВООБЩЕ. Блок-максимум берёт БЛИЖАЙШУЮ под-клетку блока — и она же
+    систематически САМАЯ НЕУВЕРЕННАЯ: из шестнадцати клеток дороги побеждает единственный выброс,
+    у которого фаза села на чужой период. Мерено 08-08 (`false_mass_probe`, сиды 0,1,2 × 700,
+    702 толстых тика, поле субстрата против поля на истине мира — клетка к клетке):
+      массы субстрата, которой у истины НЕТ                        97.9%
+      уверенность: у выдуманной / у подтверждённой        0.005 / 0.101   AUC 0.925
+      где живёт выдумка                    92.5% ближе ШЕСТИ высот глаза, прямо под бампером
+      близость как различитель                                 AUC 0.097  ⊗
+      относительный избыток как различитель                    AUC 0.769  — слабее, но НЕ ноль
+    ⇒ Уверенность обязана ехать ВМЕСТЕ с картой и браться У ПОБЕДИВШЕЙ клетки, а не максимумом по
+    блоку: дальность клетки поля есть дальность ИМЕННО ТОЙ под-клетки, значит и притязание — её.
+
+    ⊙⊙ ПРИТЯЗАНИЕ ВЫВОДИТСЯ, А НЕ ВЫБИРАЕТСЯ. Канал, заявляя диспаритет `d` при уверенности `c`,
+    заявляет и свою ошибку `PHASE_NOISE_PX / c`. Клетка, чья заявленная ОШИБКА больше заявленной
+    ВЕЛИЧИНЫ, не говорит ничего — отношение сигнала к шуму ниже единицы. Ни порога, ни подгонки:
+    бар тождественен («ошибка меньше того, о чём она»), а число в нём — уже измеренная 0.48 px.
+    ⊙ `conf is None` (даровая карта, моно-путь) ⇒ ручается за всё: своей неуверенности такая
+    карта не знает, и выдумывать её за неё нельзя.
+
+    ⚠ ЦЕНА НАЗВАНА, А НЕ СПРЯТАНА: выдумки снимается **87.5%** (в коридоре тела **91.9%**), а
+    подтверждённой сохраняется **60.6%**, и вся потеря сидит в полосе 6-10 высот глаза — там
+    уходит половина. ⊙ Голый порог по одной уверенности (0.018) на этих же данных снимает 80%
+    выдумки, теряя 0.6%, то есть по КЛЕТКАМ он дешевле; но это подобранное число, а бар выше
+    выведен, и судья у правки — езда, а не счёт клеток (клетки одной вещи считаются десятками,
+    вещь от потери половины из них не исчезает). Пере-мерить, когда появится, чем судить ВЕЩЬ."""
+    a = np.asarray(depth)
+    th, tw = int(hw[0]), int(hw[1])
+    if conf is None:
+        return _block_max(a, hw), None
+    c = np.asarray(conf, dtype=np.float32)
+    H, W = a.shape[0], a.shape[1]
+    if (H, W) == (th, tw):
+        d_f, c_f = a, c
+    else:
+        sy, sx = max(1, H // th), max(1, W // tw)
+        h, w = th * sy, tw * sx
+        ab = a[:h, :w].reshape(th, sy, tw, sx).transpose(0, 2, 1, 3).reshape(th, tw, sy * sx)
+        cb = c[:h, :w].reshape(th, sy, tw, sx).transpose(0, 2, 1, 3).reshape(th, tw, sy * sx)
+        i = np.argmax(ab, axis=2)[..., None]
+        d_f = np.take_along_axis(ab, i, 2)[..., 0].astype(a.dtype)
+        c_f = np.take_along_axis(cb, i, 2)[..., 0]
+    return d_f, (c_f * np.abs(d_f) >= PHASE_NOISE_PX)
 
 
 def _egomotion(a, b) -> "tuple[int, int]":
@@ -211,9 +265,13 @@ def _earned_disparity(left, right, with_conf: bool = False, gaze=None):
     floor[y0s:, :] = torch.as_tensor(exs <= gas, device=_dev)
     # ⚠ Пороги ниже — не выбраны, а ИЗМЕРЕНЫ: 0.48 px это ошибка фазы в верхней десятине по
     # когерентности, 3.6 строки — неточность горизонта из σ наклона 0.40° (обе цифры сняты сегодня).
-    p_st = (coh / coh.max().clamp_min(1e-9)) ** 2 / (0.48 ** 2)
+    p_st = (coh / coh.max().clamp_min(1e-9)) ** 2 / (PHASE_NOISE_PX ** 2)
     sig_pl = (baseline() * 3.6 / max(eye_h(), 1e-6)) * (3.6 / dy.clamp_min(1e-6)).clamp_min(1.0)
     p_pl = torch.where(floor, 1.0 / sig_pl.clamp_min(1e-6) ** 2, torch.zeros_like(sig_pl))
+    # ⊗ РОБАСТНАЯ СКИДКА ВЕСА (`p_st *= agree`) ПРОБОВАНА И ХОЛОСТА — числа бит в бит на 67 тиках.
+    # Причина названа замером: выдуманная масса лежит ВНЕ пола (`p_pl = 0`), а без второго голоса
+    # смесь возвращает стерео как есть, какова бы ни была его точность. Неуверенность в СМЕСИ
+    # выразить нечем — её надо отдавать НАРУЖУ (`with_conf`), и там она и читается (`_vouched`).
     d = (p_st * d_st + p_pl * d_pl) / (p_st + p_pl).clamp_min(1e-12)
     if not with_conf:
         return d.cpu().numpy()
@@ -2053,7 +2111,7 @@ class VideoStream:
         self._frames.append(g)
         self._frames = self._frames[-self.activity_window:]
 
-    def _field_movers(self, dx, dy, scale, rel_thick, depth=None):
+    def _field_movers(self, dx, dy, scale, rel_thick, depth=None, vouch=None):
         """Standing-mass blobs + their velocities for the affordance field's time race. Centroids are
         matched thick-to-thick with the PREVIOUS frame's centroids warped by the SAME egomotion
         (dx,dy,scale) the window warp uses — otherwise my own motion reads as «everything moves»
@@ -2071,6 +2129,12 @@ class VideoStream:
         h, w = depth.shape
         blobs = []
         m = excess > gate
+        # ⊙ ТО ЖЕ ПРИТЯЗАНИЕ, ЧТО У ПОЛЯ (`_vouched`): движитель есть масса, а массой считается
+        # только то, за что канал ручается. Без этой строки поле перестало бы верить выдумке, а
+        # гонка темпа продолжала бы рождать из неё пятна и укорачивать видимую даль — правка
+        # осталась бы подключённой ровно наполовину.
+        if vouch is not None and np.shape(vouch) == depth.shape:
+            m = m & np.asarray(vouch, bool)[y0:]
         if m.any():
             from scipy.ndimage import label as _label
             lbl, n = _label(m)
@@ -2652,6 +2716,7 @@ class VideoStream:
             # порогами, и её потребители (медианы строк, массовые гейты, сегменты) живут в
             # разбросах, а не в последнем бите.
             self._depth_map = np.asarray(depth, dtype=np.float32)
+            self._depth_conf = None                    # даровая карта своей неуверенности не знает
         # looming — radial expansion (something flying AT me) → innate magno startle BEFORE I name it.
         # Runs EVERY tick (thin included — the threat reflex is the fast layer's whole point).
         # ⊙ Считается НИЖЕ, вместе с полем движения: надвигание есть его радиальная компонента, и
@@ -2763,14 +2828,21 @@ class VideoStream:
                 # смотришь, и лишь потом переводишь взгляд. Глубина считается ДО `_select_gaze`, так
                 # что свежей фиксации здесь нет и быть не может; вергенция и должна опираться на ту,
                 # что уже держится (`saccade.hold_gaze`). Нет её — объединение садится в центр кадра.
-                self._depth_map = _earned_disparity(lk.src, np.asarray(frame_right),
-                                                    gaze=getattr(self, "_gaze", None))
+                # ⊗⊗⊗⊗ И УВЕРЕННОСТЬ ВЫХОДИТ ВМЕСТЕ С КАРТОЙ. Она считалась и ВЫБРАСЫВАЛАСЬ:
+                # `with_conf=True` не звал НИКТО, а комментарий выше называл ровно её — «знание,
+                # ГДЕ он не знает». Поле получало голую карту и объявляло шум занятостью
+                # (08-07: 6.79% массы в коридоре при 0.00% у истины).
+                _got = _earned_disparity(lk.src, np.asarray(frame_right), with_conf=True,
+                                         gaze=getattr(self, "_gaze", None))
+                self._depth_map, self._depth_conf = _got if _got is not None else (None, None)
             elif not parvo:
-                self._depth_map = None
+                self._depth_map = self._depth_conf = None
         # one SNAPSHOT of depth for the whole tick — a parallel thin tick may republish _depth_map
         # mid-pass (and on the very first parvo tick it may not exist yet); the field and the
         # fixations must see one consistent map
-        depth_now = getattr(self, "_depth_map", None)
+        # ⊙ ПРИТЯЗАНИЕ СНИМАЕТСЯ ТЕМ ЖЕ СНИМКОМ: карта и то, за что канал по ней ручается, суть одна
+        # публикация в двух массивах, и разъехаться они не вправе ни на тик.
+        depth_now, conf_now = getattr(self, "_depth_map", None), getattr(self, "_depth_conf", None)
         # SELF-MOTION perceived ONCE per thick frame — egomotion shift ⊕ forward zoom (scale) — then REUSED
         # for the window warp, the grid path-integration, and the motor forward model. The forward ZOOM is
         # proprioceptive SPEED: moving forward expands the scene from the focus of expansion.
@@ -2935,10 +3007,12 @@ class VideoStream:
                 # ПИКСЕЛЯХ — сдвиг эгодвижения и семантика; их и надо перевести вместе с
                 # глубиной, иначе получится молчаливое расхождение единиц (оно не падает).
                 _fs = np.shape(lk.field)[:2]            # опорная сетка ЭТОГО кадра
-                depth_f = _block_max(depth_now, _fs)    # ⚠ близость — МАКСИМУМОМ, не средним
+                # ⚠ близость — МАКСИМУМОМ, не средним; ⊕ ПРИТЯЗАНИЕ канала той же клетки
+                depth_f, vouch_f = _vouched(depth_now, conf_now, _fs)
                 _k = depth_f.shape[1] / max(np.shape(depth_now)[1], 1)
                 dxf, dyf = float(dx) * _k, float(dy) * _k
-                movers = self._field_movers(dxf, dyf, scale, rel_thick, depth=depth_f)
+                movers = self._field_movers(dxf, dyf, scale, rel_thick, depth=depth_f,
+                                            vouch=vouch_f)
                 # ⊗ ВЕРХНИЙ ЗАЖИМ СНЯТ (08-05): он и был «`speed_frac` зажат единицей» из roadmap.
                 # Пока величина означала долю своего пика, зажим ничего не портил — она и так не
                 # выходила за 1. Теперь она абсолютна, и потолок означал бы «поле не знает, что я
@@ -3052,7 +3126,7 @@ class VideoStream:
                     swallowed()
                 self._last_field = fobj.build(depth_f, image=lk.field, movers=movers,
                                               speed_frac=spd, semantic=sem_for_field,
-                                              nav=float(nav), law=law,
+                                              nav=float(nav), law=law, vouch=vouch_f,
                                               ego_dx_px=float(dxf),
                                               dt_s=float(rel_thick) * 0.18)
                 # LOOK WHERE YOU WANT TO ARRIVE (Igor / racing rule): the fovea looks AHEAD, swung
