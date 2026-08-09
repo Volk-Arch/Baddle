@@ -3695,12 +3695,18 @@ class SensorsMixin:
             # constant that grew with MISFORTUNE, the expected rpe does not predict (corr +0.05),
             # and ablating the whole tract cost nothing but pace. A k-NN regressor bolted onto a
             # wave substrate — no organ works this way.
-            # WHAT DRIVES INSTEAD, and each is one of the four legs that hold:
-            #   · the FIELD steers and caps the pedal — affordance, right now, no memory involved;
-            #   · VIGOR sets how hard it is worth trying — the share of acts that paid off here;
-            #   · the BODY's forward model says when the world stopped answering the command;
-            #   · and what lies ahead comes from VISION — place⊗object, stretches — not from a
-            #     nearest-neighbour vote over one's own past commands.
+            # ⊗⊗⊗⊗ ЧЕТЫРЕ НОГИ ОБЪЯВЛЕНЫ, НО ДО АКТА ДОХОДИТ ОДНА — сверено по коду 08-09, и здесь
+            # стояло утверждение, которого код НЕ ИСПОЛНЯЛ («vigor sets how hard it is worth trying»
+            # — а ширину форая задаёт `energy`, метаболизм, и вигора не читает никто).
+            # Что доходит КУДА на самом деле:
+            #   · ПОЛЕ (аффорданс) → `pedal` ⊕ `v_open` → ПЕДАЛЬ ✔ — единственный вход в акт;
+            #                        руль поля НЕ читает (снято замером; долг — точка прицела);
+            #   · ВИГОР → ⊘ НИКУДА. Был полом педали, снят замером (темп говорит физика прибытия);
+            #   · ТЕЛО → `_feel_load` (ЧУВСТВО) и `τ_act` → точка прицела → ВЗГЛЯД. В команду — нет;
+            #   · ЗРЕНИЕ «что дальше» → `_ready["visual"]` → точность зрительного КАНАЛА. В акт — нет.
+            # ⇒ три ноги не мертвы, они доходят до ВОСПРИЯТИЯ, ЧУВСТВА и ВЗГЛЯДА, а не до КОМАНДЫ.
+            # Мотор читает из субстрата РОВНО ДВА числа, и оба от поля. Это и есть «органа течения
+            # по карте нет» с другой стороны (`docs/action-loop.ru.md` §3, §9bis).
             # The act is still LIVED: it is logged transiently so the next tick's outcome reaches
             # felt-agency, vigor and the place's risk. It is simply no longer RECALLED.
             amp = 0.45 * max(0.3, energy)                   # foray wide enough to actually TRY the wheel (±0.6
