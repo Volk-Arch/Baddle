@@ -1,6 +1,6 @@
 """CochlearPhaseAdapter — gammatone ERB filter bank → per-channel phase + envelope.
 
-Where AudioPhaseAdapter (adapters/phase_audio.py) summarises a waveform by 6
+Where the V1 audio adapter (снесён 08-09) summarised a waveform by 6
 global spectral statistics (mean energy, centroid, zcr, …) and squashes them
 into 8 phase channels, this adapter keeps the COCHLEAR identity: 24 bandpass
 filters spaced on the ERB scale (the same rate the inner ear uses), each one
@@ -9,7 +9,7 @@ The output is a 24-dim phase vector whose channels mean «which frequency band
 just heard energy, and at what phase», not «average centroid».
 
 Why we need it:
-- AudioPhaseAdapter's global means make «дом» and «кот» look almost identical
+- его глобальные средние делали «дом» и «кот» почти неразличимыми
   (similar duration + similar formant span → similar averages). At phoneme-
   level discrimination this is too coarse.
 - Real cochleas don't average — each hair cell rides its own channel, and the
@@ -18,7 +18,7 @@ Why we need it:
   CochlearPhaseAdapter → 24 phases. Microphone → SAME adapter → 24 phases.
   One function, two inputs — the substrate doesn't distinguish.
 
-API parity with AudioPhaseAdapter: `encode(audio)` returns (n_channels,)
+API: `encode(audio)` returns (n_channels,)
 real phase array ∈ [0, 2π). Plus `encode_complex(audio)` returns the same
 in complex form (envelope · e^iφ) so callers can do envelope-weighted
 similarity (a quiet channel shouldn't dominate distance).
@@ -127,7 +127,7 @@ class CochlearPhaseAdapter:
         return out
 
     def encode(self, audio: Optional[np.ndarray]) -> np.ndarray:
-        """Returns (n_channels,) phases ∈ [0, 2π). AudioPhaseAdapter parity.
+        """Returns (n_channels,) phases ∈ [0, 2π).
 
         Maps per-channel envelope ENERGY (not Hilbert circular-mean phase) to
         phase via log-envelope + per-signal z-score + tanh. Equivalent to

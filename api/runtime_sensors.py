@@ -1019,6 +1019,7 @@ class SensorsMixin:
                         _got = _trace.retrieve(_prof, top_k=1, min_similarity=0.0, adaptive=False,
                                                min_age_seconds=_age, now=float(_step))
                         self._place_here = (float(_got[0][2].ts), float(_got[0][1])) if _got else None
+                        # ⊙окно: адрес места наружу — читает `carrier_localise_probe`
                         # ⊙⊙⊙ …И «ЧТО ДАЛЬШЕ» — СЛЕДУЮЩИЙ СНИМОК ВДОЛЬ СЛЕДА. Снимки несут метку
                         # времени, значит ПОРЯДОК В НИХ УЖЕ ЕСТЬ: учить рёбра не нужно, их не
                         # существует. Предсказание = «в прошлый раз, когда я был здесь, что было
@@ -1039,6 +1040,7 @@ class SensorsMixin:
                                 # наружу идёт СОДЕРЖИМОЕ, а не ярлык: волну можно сравнить с тем, что
                                 # придёт, и получить невязку — ярлык этого не умеет
                                 self._place_next = (_nxt[0], _hts, _nxt[1].phases)
+                                # ⊙окно: «что дальше» наружу — читает `ahead_probe`
                         # …и ВТОРОЕ МНЕНИЕ спрашивается ТЕМ ЖЕ вопросом у своего следа. Согласие = как
                         # далеко в ШАГАХ разошлись два ответа: оба указывают на момент прошлого, и если
                         # указывают на ОДИН — субстрат в этом месте уверен.
@@ -1049,6 +1051,7 @@ class SensorsMixin:
                         # посещённое на четырёх кругах, даёт снимки в сотнях шагов друг от друга, так что
                         # разница в ШАГАХ может означать «оба указали сюда же, но на разные проезды».
                         # Честно судить о согласии можно только переведя оба ответа в положение.
+                        # ⊙окно: второе мнение о месте — читает `carrier_localise_probe`
                         self._place_here_obj = ((float(_got_o[0][2].ts), float(_got_o[0][1]))
                                                 if _got_o else None)
                         # ⊙⊙⊙ СОГЛАСИЕ МЕРЯЕТСЯ СХОДСТВОМ ДВУХ ВСПОМНЕННЫХ МЕСТ, А НЕ РАЗНИЦЕЙ ШАГОВ.
@@ -3717,77 +3720,18 @@ class SensorsMixin:
             # below 0.415 (a human's ArrowDown reaches 0.1), so the substrate PHYSICALLY could not slow
             # for the hairpin no matter what it learned (audit 2026-07-02). Same actuator as the human.
             throttle = self._motor_throttle = float(_np.clip(self._motor_throttle, -1.0, 1.0))
-            # MEMORY ONLY GETS ITS SAY WHERE SIGHT CAN'T REACH (Igor: knowledge is raised by the
-            # decision, used only when relevant). That intent was written here long before it was kept:
-            # the fog's SHARE of the grid was measured into `blind` and multiplied onto the pedal, which
-            # let memory speak about cells sight had already resolved, just quieter. Now memory is priced
-            # into the fog CELLS themselves, so «only where blind» is the shape of the thing rather than
-            # a coefficient on it — and the measurement of the share is gone with the gain.
-            # ⊙⊙⊙ WHAT MEMORY SAYS ABOUT THE UNSEEN AHEAD — one quantity, handed to the FIELD, which
-            # prices its own fog by it. Three separate multipliers on the pedal used to live here:
-            #     throttle *= (0.7 + 0.3·familiarity)          «не знаешь путь — едешь осторожнее»
-            #     throttle *= (1 − 0.4·risk_next·blind)         a danger remembered past this turn
-            #     throttle *= (1 − |ahead_bias|·blind)          a thing whose consequence says «объехать»
-            # All three say the SAME thing — «то, чего я ещё не вижу, скорее плохо» — and all three were
-            # gains applied to the act, with `blind` (the fog's share of the grid) bolted on to keep them
-            # from speaking where sight already reaches. But the field ALREADY prices fog, and by pace:
-            # `unk · (1.5 + 5·vf²)`. So memory belongs INSIDE that term, not on top of the pedal: it makes
-            # the unseen dearer, the race sheds pace by its own law, and v_open reaches the pedal the way
-            # it always did. `blind` stops being a coefficient — memory can only speak in cells that ARE
-            # fog, which is structural. Three rules and five constants leave; one bounded [0, 1] enters.
-            # ⊙ Igor 07-27: «знания дают маршрут от корнера к корнеру… они не влияют на поворот сами по
-            # себе, они лишь позволяют предугадать что будет дальше».
-            # ⚠ Only what memory says is THERE — a hazard beyond the bend. Route FAMILIARITY was
-            # folded in here first («не знаешь путь — едешь осторожнее», the old ×(0.7 + 0.3·fam))
-            # and it is a different question: not «что за поворотом плохо» but «насколько я вообще
-            # это знаю». Priced as fog it doubled the unseen's cost everywhere on an unlearned lap
-            # and the city's throttle fell +0.655 → +0.394 — caution about MYSELF charged to the
-            # WORLD. It belongs to the weight of what is recalled (`conf`), which is a separate open
-            # item; until that exists the familiarity gain is retired rather than mis-homed.
-            # …and the harm remembered where I am HEADED. Read off the STRETCH the succession expects,
-            # not the place: a place fails to recognise itself (score 0.422 against a bar of 0.88, and
-            # not one miss within 0.05 of that bar — the feature is «turn side ⊕ sharpness ⊕ two
-            # numbers», too thin to tell junctions apart), so risk written there is never found again.
-            # A stretch is re-recognised 94-100% and names its successor 100% of the time at one and
-            # two steps on the recorded route, against 16% random.
-            _fog = 0.0
-            _nxt_stretch = getattr(self, "_stretch_expect", None)
-            if _nxt_stretch is not None:
-                _fog = max(_fog, float(_np.clip(
-                    self._route_risk.get(_nxt_stretch, 0.0), 0.0, 1.0)))
-            _ahead_b = self._ahead_outcome_bias()
-            if _ahead_b is not None and _ahead_b < 0.0:
-                _fog = max(_fog, float(min(1.0, -_ahead_b)))
-            # ⊙⊙⊙⊙ …И ВСЁ ЭТО ВЕСИТ РОВНО СТОЛЬКО, НАСКОЛЬКО СУБСТРАТ ЗНАЕТ, ГДЕ ОН. Оба слагаемых выше
-            # — слова ПАМЯТИ о дороге впереди, и комментарий двумя абзацами выше называет их настоящую
-            # цену: «насколько я вообще это знаю» НЕЛЬЗЯ класть туманом (пробовали — цена неизвестного
-            # удвоилась повсюду, газ в городе +0.655 → +0.394: осторожность о СЕБЕ записали в счёт МИРУ).
-            # Место этому — в ВЕСЕ ТОГО, ЧТО ВСПОМНЕНО, и он ждал величины, которой не было.
-            # ⊙ Теперь она есть: согласие двух независимых кодов места (геометрия сцены ⊕ временнóй
-            # контекст вещей). Мерено на настоящем незнакомом участке — расхождение растёт градуированно
-            # (дома 2.9 м · чужое рядом 16.9 · чужое далеко 61.5), и ни один код не участвует в
-            # построении другого, так что величина не циркулярна.
-            # ⚠ Шкала СУБСТРАТ-ОТНОСИТЕЛЬНАЯ: согласие сравнивается со своим же бегущим средним, поэтому
-            # ни порога, ни константы — «сегодня согласие лучше обычного» или хуже.
-            # ⚠⚠ НА ВОЖДЕНИИ НЕ ВЕРИФИЦИРОВАНО, и гейт этого не может: `city_throttle_probe` не зовёт
-            # ни `see_place`, ни `see_object`, поэтому в песочнице зрительные органы места не работают
-            # вовсе — `_place_agree` пуст, `_stretch_expect` не ставится, и САМ ТУМАН ОТ ПАМЯТИ там тоже
-            # мёртв. Прогон «до» и «после» совпал БИТ В БИТ (28 аварий 18/5/3/2, скорость 0.762, газ 73%)
-            # — это не «безвредно», это «не сработало ни разу». Проверять — только живой CARLA, где
-            # зрение действительно идёт; там же была измерена и цена прежней ошибки (+0.655 → +0.394).
-            _ag = getattr(self, "_place_agree", None)
-            if _ag is not None:
-                _scale = getattr(self, "_agree_scale", None)
-                self._agree_scale = float(_ag) if _scale is None else 0.99 * _scale + 0.01 * float(_ag)
-                _s = float(self._agree_scale)
-                # доля «насколько сегодня согласнее обычного» ∈ [0,1]; при согласии на уровне своей
-                # нормы вес ровно половинный, лучше нормы — больше, хуже — меньше
-                self._place_conf = float(_np.clip(
-                    (float(_ag) + 1.0) / ((float(_ag) + 1.0) + (_s + 1.0)) * 2.0, 0.0, 1.0))
-                _fog *= self._place_conf
-            # published for the NEXT build (the field is raised before the act, memory after it — a
-            # frame of lag on a statement about the future costs nothing)
-            self._fog_prior = _fog
+            # ⊗⊗⊗⊗ ЗДЕСЬ СЧИТАЛСЯ ТУМАН ОТ ПАМЯТИ, И ОН СНЕСЕН 08-09 ЦЕЛИКОМ — вместе с `_fog_prior`,
+            # `_place_conf` и семьюдесятью строками, которые их обосновывали. Причина не в том, что он
+            # не работал: **его МЕХАНИЗМ ЗАПРЕЩЁН ЗАМЕРОМ**. Знание о дороге впереди, поданное туманом,
+            # удваивало цену неизвестного и роняло газ в городе +0.655 → +0.394 — «осторожность о СЕБЕ
+            # записали в счёт МИРУ». Потребителя (`EyeField.build(fog_prior=)`) убрали ещё 08-07, а
+            # производитель прожил тут двое суток и считался КАЖДЫЙ ТИК ни для кого.
+            # ⊙⊙ И тумана в поле больше НЕТ ВООБЩЕ: цену невидимого несёт ТОРМОЗНОЙ ПУТЬ (`d_vis` по
+            # доверенным клеткам), а не отдельная цена клетки. Значит и восстанавливать здесь нечего —
+            # место памяти в ВЕСЕ ВСПОМНЕННОГО, и это отдельный пункт роадмапа.
+            # ⊙ Что ПЕРЕЖИЛО снос и почему: `_route_risk` (вред, прожитый на перегоне — накапливается и
+            # ПЕРСИСТИТСЯ, это память, а не промежуточное) · `_place_agree` (читает
+            # `carrier_localise_probe`) · `_ahead_outcome_bias` (у него свой потребитель в `runtime`).
             # ПЕДАЛЬ ЕСТЬ АКТ, СВОДЯЩИЙ ПРОЖИТОЕ С НАМЕРЕННЫМ — и считает её ПОЛЕ, где лежит физика
             # (`EyeField.pedal`: потребное ускорение до достижимого темпа на обязательном участке,
             # в долях собственной власти тела). Здесь остаётся только применить и разведать вокруг.

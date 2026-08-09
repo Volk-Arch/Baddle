@@ -2788,7 +2788,8 @@ class VideoStream:
                     mfd = self._motion_field = MotionField(scale=4)
                 _mo = mfd.feed(np.asarray(lk.grey, dtype=np.float32))
                 if _mo is not None:
-                    self._motion_vxy = _mo          # считывания берут СВЕЖУЮ, короткую задержку
+                    self._motion_vxy = _mo          # ⊙окно: считывания берут СВЕЖУЮ, короткую задержку;
+                    #             наружу читает `motion_readout_gate`
                     _vx, _vy, _cf = _mo
                     _b = max(4, min(_vx.shape) // 8)   # без краёв: свёртка там врёт по построению
                     from process.motion_field import MotionField as _MF
@@ -2943,8 +2944,8 @@ class VideoStream:
         _s_win = 0.0
         if _cands:
             _c_best, _vh, _d_best, _s_win = max(_cands, key=lambda t: t[0])
-            self._flow_row = float(_yh + _d_best)        # откуда сейчас снимается темп
-            self._flow_agree = float(_c_best)            # и насколько там сошлось
+            self._flow_row = float(_yh + _d_best)   # ⊙окно: откуда снимается темп — `ground_flow_physics_probe`
+            self._flow_agree = float(_c_best)       # ⊙окно: насколько там сошлось — тот же прибор
         else:
             _vh = 0.0
         # ⊙⊙ ПОБЕДА ТОЖДЕСТВА — ЭТО «НЕ ИЗМЕРИЛОСЬ», А НЕ «НЕ ДВИГАЮСЬ». Мерено 08-05: нулевой
@@ -2957,6 +2958,7 @@ class VideoStream:
         # ⊙ СЫРАЯ оценка до сглаживания — чтобы можно было спросить, ЧЬЯ вина в покадровой слабости:
         # самого измерения или задержки фильтра. Без этой величины вопрос неразрешим.
         self._pace_raw = float(max(0.0, _vh) / max(float(_law.get("v_design", 1.0)), 1e-6))
+        # ⊙окно: сырой темп до сглаживания — читает `drive_reference_probe` (чья вина в слабости)
         # ⊙ Сглаживание теперь идёт по САМОЙ СКОРОСТИ (высоты глаза/с), а не по пикселям сдвига:
         # пиксель у ближней строки и у дальней — разные величины, и усреднять их вместе значило бы
         # складывать несравнимое. Перевод стоит ДО сглаживания, каждая строка переводит своим `d`.
