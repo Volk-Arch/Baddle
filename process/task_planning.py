@@ -22,6 +22,7 @@ import numpy as np
 
 from core.diffusion_dynamics import autonomous_baseline
 from core.timewaves import TimeWaves
+from utils.swallow import swallowed
 
 
 # Minutes of focused work a peak-drive day can hold. The ONE absolute knob —
@@ -162,7 +163,7 @@ def plan_task_across_days(
             dl_date = _dt.datetime.fromtimestamp(float(deadline_ts)).date()
             horizon = min(max_days, (dl_date - start).days + 1)
         except (OverflowError, OSError, ValueError):
-            pass
+            swallowed()
     horizon = max(1, horizon)
 
     # Per-day forecast drive + ratio к the window's best day.

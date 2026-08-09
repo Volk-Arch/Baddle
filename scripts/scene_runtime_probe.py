@@ -30,6 +30,7 @@ NEAR_M = 10.0
 class _Eye:
     """Just the organs `see_place` reaches for — the production method, bound to production adapters."""
     see_place = SensorsMixin.see_place
+    _lay_stretch = SensorsMixin._lay_stretch   # the rung above a place — stretches of road
     _scene_layout = SensorsMixin._scene_layout
 
     def __init__(self):

@@ -5,6 +5,7 @@ from flask import Blueprint, Response, jsonify, render_template, request
 from typing import Any
 
 from .._core import get_runtime
+from utils.swallow import swallowed
 
 bp = Blueprint("tasks", __name__)
 
@@ -46,7 +47,7 @@ def _task_to_dict(t, rt: Any | None = None) -> dict:
                             round(float(base_min) * ratio)
                         )
                     except (TypeError, ValueError):
-                        pass
+                        swallowed()
         # Per-category readiness chip (decision #4) — substrate's «am I
         # в right chem state для this cat?». Canonical-cats only.
         readiness_obj = getattr(rt, "category_readiness", None)
@@ -58,7 +59,7 @@ def _task_to_dict(t, rt: Any | None = None) -> dict:
                         cat, rt.loop.state.chem,
                     )
             except Exception:
-                pass
+                swallowed()
         # Historical 4F tag (Chunk 8e) — if а 4f_* action_log entry has
         # similar phase signature к this task's phases_at_creation, surface
         # «substrate помнит freeze в похожем состоянии». Circular similarity
@@ -142,7 +143,7 @@ def _maybe_plan_task(rt, tid: int) -> dict | None:
                 "text": f"{head} — раскидал на {plan['days']} дн ({today_part}).",
             })
         except Exception:
-            pass
+            swallowed()
     return plan
 
 
@@ -483,7 +484,7 @@ def api_tasks_edit(task_id: int):
                 if emb:
                     t.embedding = emb
             except Exception:
-                pass
+                swallowed()
     if "category" in data:
         t.extras["category"] = data.get("category") or None
     if "deadline_ts" in data:

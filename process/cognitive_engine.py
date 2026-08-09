@@ -46,6 +46,7 @@ from core.suppression_posterior import (
 )
 
 from .thought_tools import elaborate, rephrase, smartdc, think
+from utils.swallow import swallowed
 
 # Node types the engine treats as refinable «open ideas» — pick_weakest and
 # the convergence average operate over these. elaboration / thesis /
@@ -269,12 +270,12 @@ def execute(
         # rephrase mutates the node in place — no new nodes
     elif action == "think":
         new_ids = think(
-            graph, encoder, gateway, substrate, state, target_id, n=3,
+            graph, encoder, gateway, substrate, state, target_id,
             origin=origin,
         )
     elif action == "deepen":
         new_ids += elaborate(
-            graph, encoder, gateway, substrate, state, target_id, n=2,
+            graph, encoder, gateway, substrate, state, target_id,
             origin=origin,
         )
         dc = smartdc(graph, encoder, gateway, substrate, state, target_id,
@@ -711,7 +712,7 @@ def hybrid_think(
                 try:
                     on_iteration(entry)
                 except Exception:
-                    pass
+                    swallowed()
 
     for i in range(max(1, max_iter)):
         metrics = substrate_observe(runtime)
@@ -737,7 +738,7 @@ def hybrid_think(
             try:
                 on_iteration(entry)
             except Exception:
-                pass  # a callback failure must not break the loop
+                swallowed()  # a callback failure must not break the loop
         converged, reason = is_converged(thought, graph)
         if action in ("think", "deepen"):
             # generative action: reset on real growth, else count a looped-back (corroborating) iter
@@ -824,7 +825,7 @@ def hybrid_think(
                 try:
                     post.absorb(float(state.chem[i]))
                 except Exception:
-                    pass
+                    swallowed()
     # Behavioral-correction signal — sustained negative RPE counted.
     # Igor's anchor: «если не решил, это даёт обратную связь что нужно
     # что-то поменять». N consecutive frustrated tasks → substrate
@@ -847,7 +848,7 @@ def hybrid_think(
                 ),
             })
         except Exception:
-            pass
+            swallowed()
     # Self-improvement loop — на negative RPE substrate fires one
     # introspection call asking «что бы я сделал иначе?». Reflection
     # text becomes а meta_reflection graph node; future similar queries
@@ -864,7 +865,7 @@ def hybrid_think(
             final_confidence=final_confidence,
         )
     except Exception:
-        pass
+        swallowed()
     return {
         "query": query,
         "mode": mode.id if mode is not None else None,
@@ -898,7 +899,7 @@ def _snapshot_coherence(runtime: Any) -> float:
         if hist:
             return float(hist[-1])
     except Exception:
-        pass
+        swallowed()
     return 0.0
 
 

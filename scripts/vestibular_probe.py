@@ -30,7 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import numpy as np  # noqa: E402
 
 from api.runtime import Runtime  # noqa: E402
-from process.drive_world import DriveWorld  # noqa: E402
+from process.metadrive_world import MetaDriveWorld  # noqa: E402
 
 DT = 0.06
 
@@ -46,7 +46,7 @@ def drive_frame(rt, world, steer: float, throttle: float, rng):
     """One controlled step: world → vestibular read → tick (applies the tonic bias to aux).
     Returns (g, discomfort THIS frame, aux[0] after the bias). `_feel_load` is called directly —
     vision is a separate tract whose novelty would write the same tone."""
-    world.step(DT, steer=steer, throttle=throttle, driven=True)
+    world.step(DT, steer=steer, throttle=throttle)
     rt._feel_load(world.g_lat, world.g_lon)
     srcs = rt.loop._disc_sources
     disc = max(srcs.values()) if srcs else 0.0        # loudest grain — what the organ feels this frame
@@ -69,7 +69,7 @@ def phase(rt, world, steer, throttle, n, label, rng):
 def main() -> None:
     print("=== VESTIBULAR felt-load → TONIC discomfort ===\n")
     rt = Runtime(auto_load=False)
-    world = DriveWorld(seed=0)
+    world = MetaDriveWorld(seed=0)
     rng = np.random.default_rng(0)
 
     # WARM-UP — ordinary road: the rest-scale learns the body's typical loaded force.
@@ -117,9 +117,11 @@ def main() -> None:
     rt._feel("pressure", 0.6)                          # a hard squeeze — high over pressure's own scale
     p_high = rt.loop._disc_sources.get("pressure", 0.0)
     # co-active grains: a loud vestibular load + a quiet pressure → the vector is the MAX
-    rt._feel("vestibular", 5.0 * float(getattr(rt, "_disc_scales", {}).get("vestibular", 0.3)))
+    # ⊙ Грань РАЗДЕЛЕНА 08-05 на `vest_lat` (ответ рулю) и `vest_lon` (ответ педали) — прежде обе
+    # приходили одним `hypot` и были неразличимы. Здесь берётся боковая: смысл проверки тот же.
+    rt._feel("vest_lat", 5.0 * float(getattr(rt, "_disc_scales", {}).get("vest_lat", 0.3)))
     rt._feel("pressure", 0.15)
-    v_only = rt.loop._disc_sources.get("vestibular", 0.0)
+    v_only = rt.loop._disc_sources.get("vest_lat", 0.0)
     combined = max(rt.loop._disc_sources.values())
     print(f"   pressure: ordinary={p_ord:.3f}  hard={p_high:.3f}   |   "
           f"co-active max: vestibular={v_only:.3f} → vector={combined:.3f}")

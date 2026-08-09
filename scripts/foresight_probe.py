@@ -35,6 +35,7 @@ if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
 import numpy as np  # noqa: E402
+from process.carla_host import nearness  # noqa: E402  — метры капчура → канал субстрата (небо = 0)
 
 DATA = os.path.join(_ROOT, "media", "carla_route")
 # Igor's own example for this remainder: «знак под намерение обгона, встречная машина»
@@ -73,7 +74,7 @@ def main():
         # the FULL tick, not `thin`: the thin cadence skips the visual field, and with it the object
         # organ and the episodes this whole chain is made of
         return rt.feed_video_frame(np.asarray(frames[i], dtype=float),
-                                   depth=np.asarray(depths[i], dtype=float))
+                                   depth=nearness(depths[i]))
 
     # ── lap ONE: drive, and teach the two things the substrate itself picked out ──
     taught: dict = {}                       # word → oid

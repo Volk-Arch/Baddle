@@ -16,6 +16,7 @@ import re
 from typing import Any, Optional, Tuple
 
 import numpy as np
+from utils.swallow import swallowed
 
 # Seed exemplars — the bootstrap «meaning» of each intent (grows with experience). CHAT pulls the other
 # way so an ordinary message doesn't fire a hand action. NB: keep everyday greetings/chat words OUT of the
@@ -142,4 +143,4 @@ def learn_hand_phrasing(rt: Any, text: str, verb: str) -> None:
             if len(ex[verb]) > 40:                        # bounded — keep the most recent
                 ex[verb] = ex[verb][-40:]
     except Exception:
-        pass
+        swallowed()

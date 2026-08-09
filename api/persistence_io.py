@@ -27,6 +27,31 @@ _RUNTIME_CONFIG_PATH = _REPO_ROOT / "data" / "v2" / "runtime_config.json"
 BUNDLE_VERSION = "baddle-v2.0"
 
 
+def dumps_bundle(data: dict) -> str:
+    """Serialise a bundle the way a MACHINE reads it — compact, and without float64's tail.
+
+    A warmed-up school snapshot measured 40.6 MB, and 27 of those were formatting rather than
+    substrate: `indent=2` printed every phase on its own padded line (15.2 MB of whitespace), and
+    full float repr spent another 12 MB on digits below 1e-6. Phases are ANGLES and weights live in
+    [0, 1] — a millionth of a radian is far under anything the substrate resolves, and of the
+    1 273 613 numbers in that file exactly 135 (0.011%) are small enough to round to zero.
+
+    DECIMALS, not significant digits: `round(x, 6)` leaves a Unix timestamp's whole integer part
+    intact, while `%.6g` would have silently thrown away minutes. Rounds in place — the bundle is
+    built fresh per save and thrown away after.
+    """
+    def _round(obj):
+        items = obj.items() if isinstance(obj, dict) else enumerate(obj)
+        for k, v in items:
+            if isinstance(v, float):
+                obj[k] = round(float(v), 6)
+            elif isinstance(v, (dict, list)):
+                _round(v)
+        return obj
+
+    return json.dumps(_round(data), ensure_ascii=False, separators=(",", ":"))
+
+
 def _load_runtime_config_file() -> dict | None:
     """Read persisted runtime config от _RUNTIME_CONFIG_PATH.
 

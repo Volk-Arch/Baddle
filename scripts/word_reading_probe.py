@@ -70,7 +70,13 @@ from process.video import VideoStream, _read_coherence  # noqa: E402
 WORDS = ["кот", "ток", "молоко", "окно"]
 # ONE glyph size for teaching and for reading: the tract warns that a feature/size mismatch
 # mis-recognises, and a letter learned big is not the same feature as the same letter in a word.
-GLYPH = 64
+# ⊙⊙ РАЗМЕР ГЛИФА — БЮДЖЕТ ФОВЕИ, а не украшение (Igor 07-30: «человек не смотрит на буквы с 10 см,
+# он отдаляет на 30-40»). При 64 px из кадра 256 буква занимает 22.5° поля, тогда как у человека при
+# чтении с 35 см она 0.5° — мы подаём текст В 45 РАЗ КРУПНЕЕ по углу, то есть носом в страницу. Именно
+# это и вынудило фовею в 30°: энкодеру нужен глиф в пикселях, а шаг пикселя грубый.
+# ⇒ Ручка нужна, чтобы спросить БЮДЖЕТ: сколько пикселей на глиф органу букв реально хватает. Ответ
+# задаёт разрешение фовеальной камеры (5° при 1 угл.мин/px = 300 px, и это дёшево).
+GLYPH = int(os.environ.get("GLYPH_PX", 64))
 ALPHA = sorted({c for w in WORDS for c in w})
 
 
@@ -110,11 +116,10 @@ def main():
     fails = []
 
     def perceive(frame):
-        vs._read_map = _read_coherence([frame])
-        vs._read_frame_gray = frame.mean(2) if frame.ndim == 3 else frame
-        vs._read_from_frame = True
-        vs._read_scan = reading_scan(vs._read_map) if vs._read_map is not None else []
-        return vs._read_scan
+        # ⚠⚠ ЗОВЁМ ПРОДАКШЕН, А НЕ ВОСПРОИЗВОДИМ ЕГО. Прежде здесь стояла своя копия тракта
+        # (карта чернил → скан), и когда во фронт-энд добавили стадию ДИСТАНЦИИ ЧТЕНИЯ, проба её
+        # просто не увидела: гейт остался слеп к правке по построению. Один вызов — один тракт.
+        return vs.look_page(frame)
 
     # ═══ 1 · the eye learns its letters from rendered cards ═══
     print("=== 1 · the eye learns its letters (rendered cards, the static reading tract) ===")

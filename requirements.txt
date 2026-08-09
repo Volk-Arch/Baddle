@@ -12,8 +12,19 @@ requests>=2.28       # HTTP client for the OpenAI-compatible LLM/embedding endpo
 
 # ── Vision cortex — the Gabor retina + streaming vision (camera / driving sim) ─
 # torch runs the Gabor bank (adapters/phase_visual) as a batched conv2d; without
-# it the visual path is dark (text/audio substrate still runs). Install the CUDA
-# build matching your GPU for speed; the CPU wheel works too.
+# it the visual path is dark (text/audio substrate still runs). The CPU wheel works,
+# but the GPU one is worth having: measured on a 140-frame drive, moving the bank to
+# a 5060 Ti took the frame 178 → 105 ms (−41%).
+#
+# ⚠ THIS LINE INSTALLS THE CPU WHEEL. PyPI's default torch for Windows is CPU-only, so
+# a plain `pip install -r requirements.txt` SILENTLY REPLACES a CUDA build you already
+# had — which is exactly how this repo ended up profiling its vision on the CPU with an
+# idle GPU in the box. After any dependency reinstall, re-run (match the index to your
+# card — Blackwell/50-series needs cu128 or newer):
+#     pip install --force-reinstall --index-url https://download.pytorch.org/whl/cu132 torch torchvision
+# Check with: python -c "import torch; print(torch.version.cuda, torch.cuda.is_available())"
+# No code change is needed either way — adapters/phase_visual._resolve_device() picks
+# cuda whenever torch reports it (BADDLE_VISION_DEVICE overrides).
 torch>=2.0
 torchvision>=0.15
 # Optional — DINOv2 ventral stream (opt-in `use_ventral`, adapters/visual_ventral):

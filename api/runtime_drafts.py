@@ -1,5 +1,6 @@
 """Workspace drafts + emission feed - extracted from Runtime (DraftsMixin)."""
 from __future__ import annotations
+from utils.swallow import swallowed
 
 
 class DraftsMixin:
@@ -45,7 +46,7 @@ class DraftsMixin:
             try:
                 node.embedding = self.text_encoder.encode(node.text).tolist()
             except Exception:
-                pass
+                swallowed()
         return nid
 
     # `discard_draft` / `pending_drafts` wrappers dropped 2026-05-15

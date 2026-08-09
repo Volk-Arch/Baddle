@@ -39,6 +39,7 @@ log = logging.getLogger(__name__)
 # ── Tunable constants ─────────────────────────────────────────────────────
 
 from core.suppression_posterior import HALF_SATURATED, MOSTLY_SATURATED
+from utils.swallow import swallowed
 
 REM_COOLDOWN_HOURS = 24.0
 REM_TARGET_HOUR = 3.0  # 3am — middle of typical sleep window
@@ -433,7 +434,7 @@ def maybe_run(rt: "Any") -> None:  # noqa: F821 — Runtime-typed at runtime
         try:
             rt._atrophy_object_teachers()            # taught object names atrophy — recognition rests on the self-learned address
         except Exception:
-            pass
+            swallowed()
         import time as _t
         rt._last_rem_wall_ts = _t.time()             # wall-clock stamp so the dream surfaces + age-decays in the feed
         # Phase-tag automatic via graph.phase_stamper — REM-pumped nodes
@@ -443,4 +444,4 @@ def maybe_run(rt: "Any") -> None:  # noqa: F821 — Runtime-typed at runtime
         # capacity_pressure tracks user state, substrate-internal
         # activity stays internal (energy depletes via Layer 2).
     except Exception:
-        pass
+        swallowed()

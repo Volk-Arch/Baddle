@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import time
 from typing import TYPE_CHECKING
+from utils.swallow import swallowed
 
 if TYPE_CHECKING:  # pragma: no cover
     from api.runtime import Runtime
@@ -149,7 +150,7 @@ def maybe_listen_reply(rt: "Runtime") -> None:
     try:
         rt._record_s2("chat:listen")            # user-initiated: the user spoke
     except Exception:
-        pass
+        swallowed()
     rt._emit_event("listen_reply", {"text": response, "node_id": nid})
 
 
@@ -212,5 +213,5 @@ def _reply_to_resonance(rt: "Runtime", lines: list):
         from process.chat import ingest_response_to_wave
         ingest_response_to_wave(rt, response)
     except Exception:
-        pass
+        swallowed()
     return (response, nid)

@@ -23,6 +23,7 @@ import numpy as np
 
 from core.phase_memory import phase_proximity
 from core.suppression_posterior import NEAR_SATURATED
+from utils.swallow import swallowed
 
 
 # Conventions
@@ -220,4 +221,4 @@ def maybe_fire_time_recall(runtime) -> None:
             runtime._emit_event("spontaneous", tr)
             runtime._record_s1("time_recall")
     except Exception:
-        pass
+        swallowed()

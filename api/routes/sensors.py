@@ -4,6 +4,7 @@ from __future__ import annotations
 from flask import Blueprint, Response, jsonify, render_template, request
 
 from .._core import get_runtime
+from utils.swallow import swallowed
 
 bp = Blueprint("sensors", __name__)
 
@@ -83,7 +84,7 @@ def api_polar_connect():
             else:
                 existing.request_stop()
         except Exception:
-            pass
+            swallowed()
     try:
         from adapters.polar import PolarH10Adapter
     except Exception as e:
@@ -104,12 +105,12 @@ def api_polar_connect():
             if loop.run_until_complete(adapter.connect()):
                 loop.run_until_complete(adapter.run())
         except Exception:
-            pass
+            swallowed()
         finally:
             try:
                 loop.run_until_complete(adapter.disconnect())
             except Exception:
-                pass
+                swallowed()
             loop.close()
             rt._polar_loop = None
 
@@ -179,7 +180,7 @@ def api_stream_events():
             try:
                 rt._event_subscribers.remove(q)
             except ValueError:
-                pass
+                swallowed()
 
     return Response(
         stream(),
@@ -255,7 +256,7 @@ def api_voice_say():
         rt._mark_speaking(wave.size / float(sr_out))
         rt._note_own_voice(wave)            # build the self-voice portrait from Piper output
     except Exception:
-        pass
+        swallowed()
     peak = float(_np.max(_np.abs(wave))) or 1.0
     pcm = (wave / peak * 0.85 * 32767).astype(_np.int16)
     buf = _io.BytesIO()
@@ -304,7 +305,7 @@ def api_voice_listen():
                 hearing_info = {"source": res.get("source"),
                                 "maturity": res.get("maturity")}
         except Exception:
-            pass
+            swallowed()
     if not heard:
         # Heard a voice but not the words — honest (the timbre/resonance path still ran).
         return jsonify({"ok": True, "heard": "", "reply": None,
@@ -319,7 +320,7 @@ def api_voice_listen():
     try:
         rt.save()
     except Exception:
-        pass
+        swallowed()
     return jsonify({"ok": True, "heard": heard, "reply": response,
                     "response_id": response_id, "voice_identity": voice_identity,
                     "hearing": hearing_info,          # who heard it — the substrate or its teacher
@@ -443,7 +444,11 @@ def api_sensor_video():
                                  crash_speed=float(data.get("crash_speed", 0.0) or 0.0),
                                  crash_kinds=int(data.get("crash_kinds", 0) or 0),   # bitmask: 1 off-road · 2 red · 4 oncoming
                                  skip_recall=bool(data.get("skip_recall", False)),
-                                 dt=float(data.get("dt", 0.18) or 0.18))   # real seconds since the previous frame
+                                 dt=float(data.get("dt", 0.18) or 0.18),   # real seconds since the previous frame
+                                 ui=True,   # ⊙ на этом конце ЕСТЬ зритель — виды нужны
+                                 # ⊙ а ЧТО он хочет видеть — его галочка, и она доходит СЮДА, а не
+                                 # гаснет в браузере: смысл выключателя в том, чтобы НЕ СЧИТАТЬ.
+                                 objects=bool(data.get("show_objects", True)))
 
     return jsonify({"ok": True, **result})
 
@@ -671,7 +676,7 @@ def api_vision_read_aloud():
     try:
         rt._mark_speaking(wave.size / float(SR))         # gate the mic during playback (echo guard)
     except Exception:
-        pass
+        swallowed()
     peak = float(_np.max(_np.abs(wave))) or 1.0
     buf = _io.BytesIO()
     _wavfile.write(buf, SR, (wave / peak * 0.85 * 32767).astype(_np.int16))
@@ -855,7 +860,7 @@ def api_vision_teach_word():
         try:
             vs.teach_words([name])
         except Exception:
-            pass
+            swallowed()
     rt._word_asking = None
     got, score = rt.read_word(units)
     return jsonify({"ok": True, "taught": name, "key": key, "reads_back": got,
@@ -973,7 +978,7 @@ def api_sim_drive_start():
         existing.stop()
     _thin = data.get("thin_dt", 0.06)          # fast-thin steering cadence; 0/null → single-cadence
     _eng = data.get("engine")
-    world_kw = {"track": data.get("track"), "lights": data.get("lights"),
+    world_kw = {"lights": data.get("lights"),
                 "seed": data.get("seed"), "city": bool(data.get("city", False)),
                 "engine": _eng,                 # "carla10" (UE5) / "carla" (UE4) за тем же кольцом
                 # spawn omitted → the host's CURRICULUM pick: the longest pre-junction runway
@@ -998,10 +1003,9 @@ def api_sim_drive_start():
             render_scale=(3 if world_kw.get("engine") in ("carla", "carla10") else 2))
     else:
         from process.drive_runner import DriveRun
-        from process.drive_world import DriveWorld
-        world = DriveWorld(
-            w=256, h=144,
-            track_curv=world_kw["track"], lights=world_kw["lights"],
+        from process.metadrive_world import MetaDriveWorld
+        world = MetaDriveWorld(
+            w=256, h=144, lights=world_kw["lights"],
             seed=world_kw["seed"], city=world_kw["city"])
         run = DriveRun(
             rt, world,
@@ -1125,7 +1129,7 @@ def api_sim_drive_state():
             "expected_visual": round(float(getattr(rt, "_relay_expected_visual", 0.0)), 3),
         }
     except Exception:
-        pass
+        swallowed()
     return jsonify({"ok": True, **st})
 
 
@@ -1156,11 +1160,11 @@ def api_book_feed():
     try:
         rt.char_encoder.absorb(text)
     except Exception:
-        pass
+        swallowed()
     try:
         rt.save()
     except Exception:
-        pass
+        swallowed()
     return jsonify({
         "ok": True,
         "count": len(new_ids),

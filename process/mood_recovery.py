@@ -29,6 +29,7 @@ from __future__ import annotations
 from typing import Any
 
 from process.spontaneous import SPONTANEOUS_MIN_MEMORY
+from utils.swallow import swallowed
 
 
 def _recall_positive(runtime: Any) -> dict | None:
@@ -84,4 +85,4 @@ def maybe_fire_mood_recovery(runtime: Any) -> None:
         })
         runtime._record_s1("mood_recovery")
     except Exception:
-        pass
+        swallowed()

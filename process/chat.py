@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import re
 from typing import TYPE_CHECKING, Optional
+from utils.swallow import swallowed
 
 if TYPE_CHECKING:  # pragma: no cover
     from api.runtime import Runtime
@@ -105,7 +106,7 @@ def ingest_text_to_wave(rt: "Runtime", text: str, source: str) -> None:
         from process.role_topology import accumulate_cooc
         accumulate_cooc(rt, sentences)
     except Exception:
-        pass
+        swallowed()
     # Higher-d text phases (TEXT_PHASE_DIM) — pure semantic signature, no body hijack.
     adapter = PhaseTextAdapter(n_phases=TEXT_PHASE_DIM)
     # Felt MOMENT of this message — bound к each snapshot so a later recall carries
@@ -137,7 +138,7 @@ def ingest_text_to_wave(rt: "Runtime", text: str, source: str) -> None:
         try:
             rt.tick(1)
         except Exception:
-            pass
+            swallowed()
         try:
             rt.substrate.phase_memory.add(
                 text_phases, ts=float(rt.loop.ts),
@@ -150,7 +151,7 @@ def ingest_text_to_wave(rt: "Runtime", text: str, source: str) -> None:
                 },
             )
         except Exception:
-            pass
+            swallowed()
 
 
 def _consolidate_pending_cochlear(rt, limit: int = 3) -> int:
@@ -189,9 +190,7 @@ def wave_walk(
     rt: "Runtime",
     user_text: str,
     n_steps: int = 3,
-    min_similarity: float = 0.20,
-    body_blend: float = 0.5,
-) -> list[dict]:
+    min_similarity: float = 0.20) -> list[dict]:
     """FIELD recall — memory as a MEDIUM the wave relaxes through (2026-07-04; probe 2/2 vs the
     old greedy walk's 1/2, and the chain carries provenance).
 
@@ -280,7 +279,7 @@ def wave_walk(
                 if phon_arr.shape == query_cochlear.shape:
                     sim = sim * (0.5 + 0.5 * float(circular_similarity(query_cochlear, phon_arr)))
             except Exception:
-                pass
+                swallowed()
         if sim >= min_similarity:
             cands.append((sim, snap, snap_phases))
     if cands:
@@ -371,7 +370,7 @@ def wave_walk(
                                 "source": "causal",
                             })
     except Exception:
-        pass
+        swallowed()
 
     # Side-effect: expose chain snap refs за dialog RPE LTP/LTD next turn.
     rt._last_chain_snap_refs = chain_snap_refs
@@ -485,7 +484,7 @@ def execute(
         _dialog_rpe = rt._compute_dialog_rpe(text)
         rt._apply_dialog_feedback(_dialog_rpe)
     except Exception:
-        pass
+        swallowed()
 
     # An open_question baddle voiced may be ANSWERED by this turn — if it resonates with
     # the question's topic, discharge that loop (#2). Off-topic → the gap stays open and
@@ -494,7 +493,7 @@ def execute(
         from process.open_question import maybe_close_question
         maybe_close_question(rt, text)
     except Exception:
-        pass
+        swallowed()
 
     # Resolve multi-turn LLM history. `history_override` (a thread reply passes
     # the auto-collapsed thread lineage) wins; else the session history seeded
@@ -506,7 +505,7 @@ def execute(
     try:
         rt.streaming_adapter.push_text(text)
     except Exception:
-        pass
+        swallowed()
     # Phonemic cortical input — text → IPA → pseudo-audio → cochlear → phases
     # → slot [0, PHONEMIC_DIM). Substrate hears the message as audio, the same
     # way microphone audio enters (feed_audio uses the SAME adapter slot).
@@ -516,7 +515,7 @@ def execute(
             *rt.CORTICAL_PHONEMIC_SLOTS, phases=text_cortical,
         )
     except Exception:
-        pass
+        swallowed()
 
     # Semantic cortical input — text → embedder → PhaseTextAdapter(64) → slot [21, 85). The MEANING
     # path riding alongside phonemic FORM (two-pathway, todo-32): units carry sense, so cross-time
@@ -528,7 +527,7 @@ def execute(
             *rt.CORTICAL_SEMANTIC_SLOTS, phases=sem_phases,
         )
     except Exception:
-        pass
+        swallowed()
 
     # RAG retrieval for the LLM's context. It no longer drives a cortical slot: that channel carried
     # `node_id_to_phase`, a stable HASH of the retrieved node's id at a rank-dependent position, and a
@@ -572,7 +571,7 @@ def execute(
                     seen = {nid for nid, _ in retrieved}
                     retrieved.extend((n.id, 0.4) for n in kin if n.id not in seen)
             except Exception:
-                pass
+                swallowed()
             # Slice 2 — TOPOLOGICAL role-match (docs/relational-topology.md), the analogy channel ORTHOGONAL
             # to the embedder. A role-bearing word of the input (папа) → same-role words in OTHER domains
             # (солнце/столица — role_match's star/degree gap-cut) → their carrier nodes, mixed in as a
@@ -621,9 +620,9 @@ def execute(
                             k_added += 1
                             break
             except Exception:
-                pass
+                swallowed()
     except Exception:
-        pass
+        swallowed()
 
     # Compute wave resonance — phase_memory snapshots что отозвались.
     # Same retrieval как LLM context gets. Surface к user explicitly.
@@ -702,12 +701,12 @@ def execute(
                 rt.graph, response_text, node_type="baddle_response", topic="hand_command",
                 confidence=0.8, extras={"via": "hand", "act": _hand[0]})
         except Exception:
-            pass
+            swallowed()
         try:
             record_session_turn(rt, session_id, user_nid, response_nid)
             rt._track_response_for_dialog_rpe(response_text, getattr(rt, "_last_chain_snap_refs", []))
         except Exception:
-            pass
+            swallowed()
         return (response_text, rt.state_snapshot(), response_nid,
                 wave_resonance_lines, wave_resonance_items)
 
@@ -752,7 +751,7 @@ def execute(
                     },
                 )
             except Exception:
-                pass
+                swallowed()
             # A memory-search reply is still a reply — feed the clean answer
             # (sans «◊ Поиск …» header) into the wave so it's re-resonable later,
             # not graph-only. But ONLY a real recall is a memory: when nothing
@@ -763,7 +762,7 @@ def execute(
                 try:
                     ingest_response_to_wave(rt, result.get("response") or "")
                 except Exception:
-                    pass
+                    swallowed()
             record_session_turn(rt, session_id, user_nid, response_nid)
             # F1 (audit 2026-05-28): tool-routed responses also predict the
             # user's next reply — bring under dialog-RPE umbrella. Without
@@ -846,7 +845,7 @@ def execute(
                     },
                 )
             except Exception:
-                pass
+                swallowed()
             # NOTE: the research final_text is fed to the wave inside rt.think
             # (ingest_as_reply) — one place covers every user-facing think path.
             record_session_turn(rt, session_id, user_nid, response_nid)
@@ -858,7 +857,7 @@ def execute(
             return (response_text, rt.state_snapshot(), response_nid,
                     wave_resonance_lines, wave_resonance_items)
     except Exception:
-        pass  # fall through к normal chat if intent routing fails
+        swallowed()  # fall through к normal chat if intent routing fails
 
     # ──── Substrate self-recall (pre-cognition) — decides what to SAY ──────
     # The substrate walks its own text-bound phase space FIRST and forms the CONTENT from memory
@@ -888,14 +887,14 @@ def execute(
             # Chain this turn к the previous turn's last chat node
             rt.graph.link_chat_continuation(user_nid)
         except Exception:
-            pass
+            swallowed()
         # Substrate учится без LLM — ingest user message как text-bound
         # phase_memory snapshot. Future chats могут retrieve этот input
         # back. Substrate's memory растёт от dialog alone.
         try:
             ingest_text_to_wave(rt, text, source="user_message")
         except Exception:
-            pass
+            swallowed()
         chain = _self_chain  # recall already ran above (pre-ingest)
 
         if chain:
@@ -964,7 +963,7 @@ def execute(
     try:
         _noise = rt._form_learnability(text) < 0.5
     except Exception:
-        pass
+        swallowed()
     _u, response_nid, response = rt.llm_gateway.chat_and_record(
         text, rt.substrate, rt.loop.state,
         graph=rt.graph, text_encoder=rt.text_encoder, **_llm_kwargs,
@@ -976,7 +975,7 @@ def execute(
                 if _n is not None:
                     _n.extras["noise"] = True
             except Exception:
-                pass
+                swallowed()
     # Phase signature universal — auto-stamp at add_node tagged user_nid +
     # response_nid с substrate context (per § Unifying principle move 2).
     # Chain this turn к the previous turn's last chat node
@@ -989,7 +988,7 @@ def execute(
         try:
             ingest_text_to_wave(rt, text, source="user_message")
         except Exception:
-            pass
+            swallowed()
     if response:
         # «Вес к S1», measured: how much of what was just said came out of the substrate's own recall,
         # and how much the language organ filled in. Not a gate — the organ always speaks — but the
@@ -998,11 +997,11 @@ def execute(
             from process.s1_weight import s1_content_weight
             s1_content_weight(rt, response)
         except Exception:
-            pass
+            swallowed()
         try:
             rt.streaming_adapter.push_text(response)
         except Exception:
-            pass
+            swallowed()
         # Substrate hears its own response: sentence-level snapshots →
         # phase_memory с source="baddle_response". Future chats может
         # surface bоlее ранние свои фразы через resonance — continuity
@@ -1012,7 +1011,7 @@ def execute(
             try:
                 ingest_response_to_wave(rt, response)
             except Exception:
-                pass
+                swallowed()
     # Dialog RPE tracking: LLM path used _wave_resonance_lines (inside
     # llm_gateway.chat) which set _last_chain_snap_refs к the snaps that
     # entered the LLM's prompt context — LTP/LTD applies к those when the
@@ -1293,7 +1292,7 @@ def _summarize_turns(rt: "Runtime", turns: list) -> str:
             if s and s.strip():
                 return s.strip()
         except Exception:
-            pass
+            swallowed()
     return (" · ".join((m.get("content") or "")[:80] for m in turns))[:600]
 
 

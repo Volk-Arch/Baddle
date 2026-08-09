@@ -20,6 +20,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from core.projections import capacity_pressure, named_state_proximities
+from utils.swallow import swallowed
 
 if TYPE_CHECKING:  # pragma: no cover
     from api.runtime import Runtime
@@ -90,4 +91,4 @@ def maybe_smooth_projections(rt: "Runtime") -> None:
             rt._capacity_pressure_ema, cp, DEFAULT_EMA_ALPHA,
         )
     except Exception:
-        pass
+        swallowed()

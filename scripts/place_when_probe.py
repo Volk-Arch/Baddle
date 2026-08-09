@@ -60,7 +60,7 @@ def main():
     events: list = []                      # (text, ts, state_phases)
     every = max(1, n // (len(EVENTS) + 1))
     for i in range(n):
-        rt.feed_visual_field(np.asarray(frames[i], dtype=float), n_fixations=3)
+        rt.feed_visual_field(np.asarray(frames[i], dtype=float))
         rt.tick(1)                         # the frame is not the clock — the tick is
         if i and i % every == 0 and len(events) < len(EVENTS):
             txt = EVENTS[len(events)]

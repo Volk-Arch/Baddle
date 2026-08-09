@@ -82,7 +82,7 @@ def main():
                 a = rt._place_address(v)
                 if a is not None:
                     gallery[v] = a
-        rt.feed_visual_field(np.asarray(frames[i], dtype=float), n_fixations=3)
+        rt.feed_visual_field(np.asarray(frames[i], dtype=float))
 
     by_view: dict = {}
     for lp, v, p in seen:

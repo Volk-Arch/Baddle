@@ -24,6 +24,7 @@ if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
 import numpy as np  # noqa: E402
+from process.carla_host import nearness  # noqa: E402  — метры капчура → канал субстрата (небо = 0)
 
 
 def _ok(c):
@@ -48,7 +49,7 @@ def main():
     # ═══ 1 · a DURABLE object forms on the drive ═══
     print("=== 1 · a durable self-learned object forms (recurs on the drive) ===")
     for i in range(len(frames)):
-        rt.see_object(np.asarray(frames[i], dtype=float), np.asarray(depths[i], dtype=float))
+        rt.see_object(np.asarray(frames[i], dtype=float), nearness(depths[i]))
     weights = getattr(rt, "_object_weight", {})
     durable = [(w, oid) for oid, w in weights.items() if w >= 3.0]
     print(f"   {len(weights)} objects · {len(durable)} durable (recurred ≥3×)")

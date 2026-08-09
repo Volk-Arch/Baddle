@@ -29,6 +29,7 @@ from .phase_dynamics import evolve_body_phases
 from .soul import Substrate
 from .state_vector import StateVector
 from .wave_observer import WaveEvent
+from utils.swallow import swallowed
 
 
 class MainLoop:
@@ -90,7 +91,6 @@ class MainLoop:
         # while it acts; drift relaxes it back when it lifts — «держится пока сила, потом норма»).
         # Each source fades here so a grain that goes quiet lifts off. `_discomfort` = the read scalar.
         self._disc_sources: dict = {}
-        self._discomfort: float = 0.0
         # ACh-thaw — a surprising input's phasic-ACh injection (AROUSAL_ACH ·
         # surprise) lifts the felt-sense decay for one tick, so a real jolt
         # re-opens the feeling faster (mood timescale state-dependent: idle
@@ -163,7 +163,9 @@ class MainLoop:
         # it decays so it fades when no force feeds it (a stopped drive doesn't leave the tone pinned).
         srcs = getattr(self, "_disc_sources", None)
         disc = max(srcs.values()) if srcs else 0.0             # loudest grain = how the body feels now
-        self._discomfort = float(disc)
+        # ⊗ Здесь публиковался `self._discomfort`, и комментарий выше звал его «the read scalar» —
+        # а не читал его НИКТО. Всю работу делает локальная `disc` строками ниже (подъём → NE,
+        # bias_force → тон). Публикация была ИМЕНЕМ без потребителя.
         # STARTLE — a sharp RISE in the load (any grain suddenly loud) fires phasic NE: orient to the
         # sudden BEFORE any outcome (pressure/nearness lost this when they went tonic in chunk 2;
         # looming keeps its own innate reflex). A clean locus burst, sized by the rise — NOT via
@@ -177,7 +179,7 @@ class MainLoop:
                 self.substrate.locus_coeruleus.trigger(
                     self.state.chem, _rise, source="discomfort")
             except Exception:
-                pass
+                swallowed()
         bias_force = None
         if disc > 1e-4:
             from core.diffusion_dynamics import _N_CHEM
@@ -287,7 +289,7 @@ class MainLoop:
                 _om[0] = 2.0 * np.pi * float(_bio["breath_hz"])
                 _om[1] = 2.0 * np.pi * float(_bio["hr_hz"])
         except Exception:
-            pass
+            swallowed()
 
         adaptive_sigma = self._adaptive_sigma_phase()
         self.state = evolve_body_phases(

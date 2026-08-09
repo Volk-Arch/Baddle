@@ -32,6 +32,7 @@ import numpy as np
 
 from adapters.phase_cochlear import sound_resemblance, sound_signature
 from core.phase_memory import adaptive_resonance_threshold
+from utils.swallow import swallowed
 
 # Honest perceptual calibrations — the measured resemblance gap is wide and stable:
 # an identical sound scores ≈1.0, a similar timbre ≈0.5–0.7, an unrelated one <0.4.
@@ -138,7 +139,7 @@ class SoundMemory:
         try:
             self.rt._hear_voice(wf)
         except Exception:
-            pass
+            swallowed()
         match = self._top_resembling(sig)
         if match is not None:
             sim, snap = match

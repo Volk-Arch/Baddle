@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import threading
 import time
+from utils.swallow import swallowed
 
 
 # ── the POV JPEG path, shared by both runners ────────────────────────────────
@@ -60,7 +61,7 @@ def _pov_sidecar(run) -> None:
                 if j:
                     run._last_jpeg = j
             except Exception:
-                pass
+                swallowed()
         time.sleep(run._sidecar_dt)
 
 
@@ -118,7 +119,7 @@ class _RunBase:
                     _to_m = 1.0
                 out["voxel"] = vd.describe(to_m=_to_m)
             except Exception:
-                pass
+                swallowed()
         if with_pov and self.last_frame is not None:
             try:
                 import base64 as _b64
@@ -128,7 +129,7 @@ class _RunBase:
                 _PImg.fromarray(self.last_frame).save(buf, "PNG")
                 out["pov"] = "data:image/png;base64," + _b64.b64encode(buf.getvalue()).decode()
             except Exception:
-                pass
+                swallowed()
         return out
 
 
@@ -142,7 +143,7 @@ class DriveRun(_RunBase):
                  thin_dt: "float | None" = 0.06, eyes: bool = False):
         # Depth source. Default: the world's own geometry rides every render for free (ground-truth
         # sandbox channel). eyes=True — «глубина с двух глаз»: render the RIGHT eye too and let
-        # block-matching (_disparity) earn the depth from the textured pair, exactly the real
+        # the depth ORGAN earns depth from the textured pair, exactly the real
         # stereo-camera chain (thick-tick cadence, held between — the sensor-honest mode; Igor).
         self._init_readout(rt)
         self.eyes = bool(eyes)
@@ -161,11 +162,16 @@ class DriveRun(_RunBase):
         at once, so the manoeuvre builds a point to reach, then backs to it (no forward/rear flip each
         tick). Rear open → back a bounded distance, then re-check forward; rear also blocked → 0 (truly
         stuck, don't reverse into a wall). The world already painted depth_back on the look behind."""
-        from process.affordance_field import AffordanceField
+        # ⊗⊗⊗⊗ СЗАДИ СУДИТ ТО ЖЕ ПОЛЕ, ЧТО И СПЕРЕДИ. Здесь стоял СТАРЫЙ орган
+        # (`AffordanceField`), переживший переезд поля в координаты глаза 08-04: вперёд решал
+        # `EyeField` с мерянным горизонтом, назад — прежняя геометрия со своей сеткой. Два закона
+        # на ОДИН вопрос «свободно ли», и расходились бы они молча — оба отвечают строкой `block`.
+        # ⊙ Правило проекта: запасных путей не держим; орган, который нельзя звать, однажды позовут.
+        from process.eye_field import EyeField
         db, sb = self.world.depth_back, self.world.semantic_back
         if db is None:
             return 0.0
-        f = AffordanceField()
+        f = EyeField()
         f.build(db, speed_frac=0.1, semantic=sb, law=self.world.depth_law())
         return cap if f.block == "none" else 0.0
 
@@ -186,7 +192,7 @@ class DriveRun(_RunBase):
         try:
             self.rt.release_self_motion()      # engine hum off — hand the ear back at full gain
         except Exception:
-            pass
+            swallowed()
 
     # ── the loop ─────────────────────────────────────────────────────────────
     def _loop(self) -> None:
@@ -226,12 +232,12 @@ class DriveRun(_RunBase):
                     steer = float(m.get("steer", 0.0)); throttle = 0.0   # the rear field steers the retreat
                 else:
                     # eyes mode: right eye first, so frame_hi/self.depth end up as the LEFT eye's after
-                    # the second render; depth is then EARNED by _disparity on the thick tick (held
+                    # the second render; depth is then EARNED by the organ on the thick tick (held
                     # between — the real camera's cadence). Default: ground-truth depth EVERY tick (thin
                     # included) — it rides the render for free, and the collision reflex is a thin-tick
                     # citizen: it must see CURRENT depth while an obstacle closes.
-                    self.world.step(step_dt, steer=steer, throttle=throttle, driven=True)
-                    right = self.world.render(eye_shift=9.0) if (self.eyes and thick) else None
+                    self.world.step(step_dt, steer=steer, throttle=throttle)
+                    right = self.world.render_right() if (self.eyes and thick) else None
                     frame = self.world.render()
                     crashed, crash_speed, crash_kinds = self.world.take_hits()
                     trace = self.rt.feed_video_frame(
@@ -241,6 +247,7 @@ class DriveRun(_RunBase):
                         depth_law=self.world.depth_law(),  # sensor contract (nearness law + design pace)
                         crashed=crashed, crash_speed=crash_speed,
                         crash_kinds=crash_kinds, g_lat=self.world.g_lat, g_lon=self.world.g_lon,
+                        offroad=bool(getattr(self.world, "offroad", False)),  # УРОВЕНЬ, не удар
                         skip_recall=True, dt=step_dt, thin=not thick)
                     m = trace.get("motor") or {}
                     steer = float(m.get("steer", 0.0))
@@ -311,11 +318,13 @@ class FreeRun(_RunBase):
         self.shm = shared_memory.SharedMemory(name=name, create=True, size=layout.total_bytes)
         self.ring = DriveRing(self.shm, w=w, h=h, S=render_scale, K=4, eyes=self.eyes)
         cfg = {"w": w, "h": h, "render_scale": render_scale, "eyes": self.eyes, "fps": float(fps)}
-        for k in ("track", "lights", "seed", "city", "spawn", "carla_port", "wall_at"):
+        # ⊗ «track» больше не пробрасывается: нарисованная трасса была вещью песочницы
+        for k in ("lights", "seed", "city", "spawn", "carla_port", "wall_at"):
             if world_kw and world_kw.get(k) is not None:
                 cfg[k] = world_kw[k]
         # subprocess, NOT multiprocessing: a spawn child re-imports the parent's __main__ (the whole
-        # Flask server); `-m process.drive_host` is born clean — numpy + drive_world only.
+        # Flask server); `-m process.drive_host` is born clean of the server. ⚠ NOT of torch: the world
+        # is MetaDrive now, so the child pays panda3d + torch and ~10 s of engine start.
         # engine="carla10" — the SAME ring contract served by CARLA's UE5 (process/carla_host) on its
         # OWN interpreter (.venv-carla10, py3.12 — the carla wheel's ABI). The decoupling bought this:
         # the substrate cannot tell the sandbox from a AAA world.
@@ -329,8 +338,22 @@ class FreeRun(_RunBase):
             if not pyexe.exists():
                 raise RuntimeError(f"engine={self.engine} needs {venv} (py3.12 + the carla wheel)")
             module = "process.carla_host"
-            self.eyes = False                      # no stereo lane from CARLA yet
-            cfg["eyes"] = False
+            # ⊙⊙⊙ СТЕРЕО-ПОЛОСА ИЗ CARLA ЕСТЬ (07-30). Прежде здесь стояло жёсткое `eyes = False`
+            # с пометкой «no stereo lane from CARLA yet» — теперь хост спавнит второй rgb со
+            # смещением на базу и публикует пару, а потребитель ниже её уже читал и без правок.
+            # ⇒ живой заезд перестаёт ехать на ДАРОВОЙ глубине, то есть на геометрии мира, которой
+            # у настоящей машины нет. Умолчание оставляю прежним: включается конфигом, чтобы
+            # переход был решением, а не побочным эффектом апдейта.
+            self.eyes = bool((world_kw or {}).get("eyes", False))
+            cfg["eyes"] = self.eyes
+            # ⊙ ГЕОМЕТРИЮ ОБЪЯВЛЯЕТ СУБСТРАТ, а не мир: хост живёт на интерпретаторе без torch и
+            # зрительный адаптер импортировать не может. Здесь же он и знает, чем смотрит.
+            try:
+                from adapters.phase_visual import set_optics
+                set_optics(fov_deg=90.0, eye_h=1.6,
+                           baseline=float(cfg.get("baseline", 0.12)))
+            except Exception:
+                swallowed()
             # UE4 at Low quality is CPU-BOUND (sync tick + sensor encode, GPU ~3%); our torch
             # conv defaults to EVERY core and the parvo tick starved the engine's tick loop —
             # client timeouts, the world died (Igor watched it in Task Manager, 2026-07-09).
@@ -369,7 +392,7 @@ class FreeRun(_RunBase):
         try:
             self.rt.release_self_motion()      # engine hum off — hand the ear back at full gain
         except Exception:
-            pass
+            swallowed()
 
     def _await_world(self) -> bool:
         """Both loops park here until the host publishes (numpy import ~1s). False → don't run."""
@@ -547,13 +570,13 @@ class FreeRun(_RunBase):
         try:
             self.ring.request_stop()
         except Exception:
-            pass
+            swallowed()
         if getattr(self, "_torch_threads_prev", None):
             try:
                 import torch
                 torch.set_num_threads(self._torch_threads_prev)
             except Exception:
-                pass
+                swallowed()
         try:
             # CARLA needs the longer grace: its host must restore async settings over RPC before
             # dying — a kill mid-cleanup leaves the whole simulator frozen in sync mode
@@ -563,7 +586,7 @@ class FreeRun(_RunBase):
             try:
                 self.proc.kill()
             except Exception:
-                pass
+                swallowed()
         try:
             self.ring.close()
             import gc
@@ -572,9 +595,9 @@ class FreeRun(_RunBase):
             try:
                 self.shm.unlink()
             except Exception:
-                pass
+                swallowed()
         except BufferError:
-            pass                                   # a straggler view — the block dies with the process
+            swallowed()                                   # a straggler view — the block dies with the process
 
     # ── readout ──────────────────────────────────────────────────────────────
     def state(self, with_pov: bool = True) -> dict:

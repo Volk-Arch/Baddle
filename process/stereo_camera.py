@@ -2,11 +2,11 @@
 
 A wide side-by-side USB stereo camera puts BOTH eyes in one frame; this splits them into
 (left_eye, right_eye) so the caller does `feed_video_frame(left_eye, frame_right=right_eye)`
-→ `_disparity` → `_last_nearness`. NO new substrate code — the depth chain (process/video
-`_disparity`, numpy, no cv2) is already wired; this only feeds it a real pair.
+→ `_earned_disparity` → `_last_nearness`. NO new substrate code — the depth chain (process/video
+`_earned_disparity`) is already wired; this only feeds it a real pair.
 
 ⚠ THIS camera is **RIGHT|LEFT** — the physical LEFT eye is the RIGHT half of the frame. The
-`_disparity` sign convention needs that split; a probe pinned it (keyboard reads near, wall far
+the disparity sign convention needs that split; a probe pinned it (keyboard reads near, wall far
 ONLY this way; the naïve L|R split read the blank wall as «near»). `right_left=True` bakes it in.
 
 Capture is opencv-python-headless (requirements.txt) via DirectShow + MJPEG (per-frame JPEG keeps
@@ -15,6 +15,7 @@ hi-freq far better than an H.264 stream). The sim provides synthetic stereo with
 from __future__ import annotations
 
 import numpy as np
+from utils.swallow import swallowed
 
 RETINA_W, RETINA_H = 256, 144        # the substrate's retina — the pair is fed at this size
 
@@ -51,6 +52,22 @@ class StereoCamera:
                                                         flags=cv2.CALIB_ZERO_DISPARITY, alpha=0.0)
             mLx, mLy = cv2.initUndistortRectifyMap(KL, DL, R1, P1, imsize, cv2.CV_32FC1)
             mRx, mRy = cv2.initUndistortRectifyMap(KR, DR, R2, P2, imsize, cv2.CV_32FC1)
+            # ⊙⊙⊙ ГЕОМЕТРИЯ ОБЪЯВЛЯЕТСЯ ИЗ СОБСТВЕННОЙ КАЛИБРОВКИ, а не задаётся числом. В `T` лежит
+            # вектор между камерами — та самая БАЗА, измеренная по шахматной доске (`calib_run`
+            # печатает её в мм), а в `KL` фокус в пикселях, откуда выводится УГОЛ ПОЛЯ:
+            # `fov = 2·atan(W/(2·fx))`. Обе входят в дальность из плоскости пола и в предел стерео
+            # `f·b`, и обе у физической пары СВОИ — задавать их умолчанием значило бы врать про
+            # железо. ⚠ Угол берётся от ПОЛНОГО сенсора: он свойство оптики и от уменьшения кадра
+            # не меняется. Высоту глаза калибровка не знает — она про установку, не про камеру.
+            try:
+                import math as _m
+                from adapters.phase_visual import set_optics
+                _b = float(np.linalg.norm(np.asarray(T, dtype=float))) / 1000.0     # мм → м
+                _fov = 2.0 * _m.degrees(_m.atan(imsize[0] / (2.0 * float(KL[0, 0]))))
+                set_optics(fov_deg=_fov if 20.0 < _fov < 160.0 else None,
+                           baseline=_b if 0.01 < _b < 1.0 else None)
+            except Exception:
+                swallowed()
             return {"mLx": mLx, "mLy": mLy, "mRx": mRx, "mRy": mRy, "Q": Q,
                     "swap": bool(c["swap_eyes"]) if "swap_eyes" in c else True}
         except Exception:
@@ -119,7 +136,7 @@ class StereoCamera:
         try:
             self.cap.release()
         except Exception:
-            pass
+            swallowed()
 
     def __enter__(self):
         return self

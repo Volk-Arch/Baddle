@@ -60,10 +60,10 @@ def ws_audio(ws):
                         # mic now remembers. See process/sound_memory (SoundMemory).
                         rt.feed_audio(samples, streaming=True)
                 except Exception:
-                    pass
+                    swallowed()
             # Text messages ignored (could carry control commands later)
     except Exception:
-        pass
+        swallowed()
 
 
 # Mount every domain blueprint. Imported after `app` exists; route handlers
@@ -72,6 +72,7 @@ from .routes import (  # noqa: E402
     chat, config, think, wave, sensors, memory, persist,
     goals, tasks, history, planning, insights, tools, voxel,
 )
+from utils.swallow import swallowed
 
 for _bp_mod in (chat, config, think, wave, sensors, memory, persist,
                 goals, tasks, history, planning, insights, tools, voxel):

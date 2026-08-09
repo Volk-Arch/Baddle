@@ -28,6 +28,7 @@ from typing import Any
 from core.diffusion_dynamics import VALENCE_BIAS
 from process.goals import add_goal, complete_goal, list_goals, miss_goal
 from process.tasks import ORIGIN_SUBSTRATE
+from utils.swallow import swallowed
 
 
 def _clamp01(x: float) -> float:
@@ -83,7 +84,7 @@ def character_weights(rt: Any) -> dict:
             self_pres = _clamp01(_SELFPRES_BASE - _SELFPRES_SPAN * pos)
             source = "radar"
     except Exception:
-        pass
+        swallowed()
     return {
         "self_preservation": round(self_pres, 3),
         "growth": round(growth, 3),
@@ -486,7 +487,7 @@ def maybe_set_own_goal(rt: Any) -> int | None:
             0.0, float(rt.substrate.energy) - _ENERGY_COST_SET,
         )
     except Exception:
-        pass
+        swallowed()
     rt._last_self_goal_ts = now
     try:
         rt._emit_event("self_goal_set", {
@@ -498,7 +499,7 @@ def maybe_set_own_goal(rt: Any) -> int | None:
             "pressure": round(pressure, 3),
         })
     except Exception:
-        pass
+        swallowed()
     return gid
 
 
@@ -512,7 +513,7 @@ def _emit_resolved(rt: Any, goal: Any, outcome: str, reason: str) -> None:
             "reason": reason,
         })
     except Exception:
-        pass
+        swallowed()
 
 
 def maybe_resolve_own_goals(rt: Any) -> list[int]:
@@ -573,7 +574,7 @@ def maybe_resolve_own_goals(rt: Any) -> list[int]:
                     try:
                         _run.stop()
                     except Exception:
-                        pass
+                        swallowed()
                     running = False
                     reason = "устал" if tired else "накатался"
             if not running:
@@ -596,7 +597,7 @@ def maybe_resolve_own_goals(rt: Any) -> list[int]:
                     try:
                         _rad.stop()
                     except Exception:
-                        pass
+                        swallowed()
                     running = False
                     reason = "устал" if tired else "наслушался"
             if not running:
@@ -627,7 +628,7 @@ def _felt_outcome(rt: Any, g: Any) -> None:
         if rpe is not None:
             rt.loop._pending_felt_agency = float(rpe)
     except Exception:
-        pass
+        swallowed()
 
 
 # ── Active goals → behaviour bias (the BEHAVIOUR step of the loop) ──────────
@@ -755,7 +756,7 @@ def maybe_act_for_user(rt: Any) -> str | None:
             "pressure": round(peak, 3), "text": text,
         })
     except Exception:
-        pass
+        swallowed()
     return action
 
 

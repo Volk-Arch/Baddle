@@ -20,6 +20,7 @@ import threading
 import time
 
 import numpy as np
+from utils.swallow import swallowed
 
 # Cochlear sample rate (adapters/phase_cochlear.CochlearPhaseAdapter default). The stream must arrive
 # at this rate — same as the mic WS contract — so resample on load, not in the hot feed loop.
@@ -44,13 +45,13 @@ def stream_into_ear(rt, samples, chunk: int = STREAM_CHUNK, on_event=None) -> in
         try:
             rt.feed_audio(c, streaming=True)
         except Exception:
-            pass
+            swallowed()
         fed += 1
         if on_event is not None:
             try:
                 on_event(fed)
             except Exception:
-                pass
+                swallowed()
     return fed
 
 
@@ -136,7 +137,7 @@ class RadioFeed:
             #                                           read this; keeps ride↔radio mutually exclusive)
             self.chunks_fed += 1
         except Exception:
-            pass
+            swallowed()
 
 
 def _resample(x: np.ndarray, sr_in: int, sr_out: int) -> np.ndarray:

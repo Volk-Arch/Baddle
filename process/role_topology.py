@@ -244,6 +244,21 @@ def _context_neighbours(rt, word, context):
     return [n for n in nb if n in sense]
 
 
+def asym_over(co, inc, node, nb) -> float:
+    """ОСЬ НАПРАВЛЕННОСТИ, отдельно от осей ФОРМЫ — источник +1 … сток −1.
+
+    ⊙⊙⊙⊙ Зачем отдельно. `star` и `clustering` читаются по ПАРАМ соседей, поэтому им нужна
+    окрестность, и `_MIN_NEIGHBOURS` для них верен. Направленность же определена уже при ОДНОМ
+    ребре: кто источник, а кто сток, видно из одного отношения. Держать их под общим порогом —
+    значит отказывать в величине, которой порог не нужен, и отказ этот МОЛЧАЛИВЫЙ (None → нули).
+    ⚠ Это не послабление порога: `_role_over` ниже возвращает None ровно как раньше, слово в слово.
+    Новое только то, что оси направленности можно спросить ОТДЕЛЬНО — и первым спросил граф ЧАСТЕЙ
+    предмета, где у части из двух ровно один сосед и роль поэтому не читалась НИКОГДА."""
+    out_w = sum(co.get(node, {}).get(n, 0.0) for n in nb)
+    in_w = sum(inc.get(node, {}).get(n, 0.0) for n in nb)
+    return float((out_w - in_w) / (out_w + in_w + 1e-9))
+
+
 def _role_over(co, inc, word, nb):
     """Role vector (star, degree, clustering, asym) over a GIVEN neighbour set — all neighbours = the aggregate
     role, one ego-component = a single sense. Factored out of node_role so a context can pick the sense; the
@@ -255,10 +270,7 @@ def _role_over(co, inc, word, nb):
     among = (sum(_sym(co, a, b) for a, b in pairs) / len(pairs)) if pairs else 0.0
     star = to_v / (among + _AMONG_FLOOR)
     clustering = (sum(1.0 for a, b in pairs if _sym(co, a, b) > 0) / len(pairs)) if pairs else 0.0
-    out_w = sum(co.get(word, {}).get(n, 0.0) for n in nb)
-    in_w = sum(inc.get(word, {}).get(n, 0.0) for n in nb)
-    asym = (out_w - in_w) / (out_w + in_w + 1e-9)                       # source +1 … sink −1 (directionality)
-    return float(star), len(nb), float(clustering), float(asym)
+    return float(star), len(nb), float(clustering), asym_over(co, inc, word, nb)
 
 
 def node_role(rt, word: str, context=None):

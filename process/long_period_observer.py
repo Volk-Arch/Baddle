@@ -38,6 +38,7 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from core.suppression_posterior import CLT_MIN_EVIDENCE
+from utils.swallow import swallowed
 
 
 # Statistics convention — 2σ outlier (≈ 5% rare). Universal, не magic.
@@ -415,4 +416,4 @@ def maybe_tick(rt: "Any") -> None:  # noqa: F821
                 "loop_ts": float(obs.ts),
             })
     except Exception:
-        pass  # observer failure isolated — never breaks tick
+        swallowed()  # observer failure isolated — never breaks tick

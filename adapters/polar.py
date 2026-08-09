@@ -27,6 +27,7 @@ from typing import Optional
 from sensors.stream import SensorReading, SensorStream
 
 from .hrv_metrics import hrv_stream_metrics
+from utils.swallow import swallowed
 
 
 log = logging.getLogger(__name__)
@@ -59,7 +60,6 @@ class PolarH10Adapter:
         self._heart_rate_obj = None
         self._battery_obj = None
         self._pmd_obj = None
-        self._device_address: Optional[str] = None
         self.is_connected: bool = False
         self.battery_level: Optional[int] = None
         self._stop_evt: Optional[asyncio.Event] = None
@@ -106,7 +106,6 @@ class PolarH10Adapter:
                 address = await self.scan()
                 if address is None:
                     return False
-            self._device_address = address
             log.info(f"[polar] connecting to {address}")
             self._client = BleakClient(address)
             await self._client.connect()
@@ -236,7 +235,7 @@ class PolarH10Adapter:
                     self._stop_evt.wait(), timeout=SNAPSHOT_INTERVAL_S,
                 )
             except asyncio.TimeoutError:
-                pass
+                swallowed()
             if self._stop_evt is None or self._stop_evt.is_set():
                 break
             try:
@@ -258,7 +257,7 @@ class PolarH10Adapter:
                 try:
                     await self._snapshot_task
                 except (asyncio.CancelledError, Exception):
-                    pass
+                    swallowed()
                 self._snapshot_task = None
             await self.disconnect()
 

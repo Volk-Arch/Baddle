@@ -648,14 +648,19 @@ def ipa_to_audio(
 # ── G2P entry point ─────────────────────────────────────────────────────────
 
 # Lazy globals — phonemizer can be slow to import + espeak-ng init isn't free.
-_PHONEMIZE = None
+# ⊙ The BACKEND is what's kept, not just the module. `phonemizer.phonemize()` builds a fresh
+# EspeakBackend on EVERY call — each one dlopen'ing libespeak-ng and enumerating its voice table.
+# A profile of a talking substrate caught it: 40 × LoadLibrary and 10 × list_voices across 30 ticks,
+# ~20 ms/tick of pure setup for a voice that never changes. espeak-ng init isn't free, said the
+# comment above — and we were paying it per word.
+_BACKENDS: dict = {}
 
 
 def _phonemize_one(text: str, language: str = "ru") -> str:
     """Cyrillic → IPA. Lazy-imports phonemizer; raises RuntimeError if
     espeak-ng isn't reachable on this machine."""
-    global _PHONEMIZE
-    if _PHONEMIZE is None:
+    backend = _BACKENDS.get(language)
+    if backend is None:
         # On Windows espeak-ng installs under "Program Files" — the phonemizer
         # backend won't find libespeak-ng.dll without explicit env vars.
         if os.name == "nt":
@@ -668,16 +673,15 @@ def _phonemize_one(text: str, language: str = "ru") -> str:
                 r"C:\Program Files\eSpeak NG\espeak-ng.exe",
             )
         try:
-            from phonemizer import phonemize as _ph  # type: ignore
+            from phonemizer.backend import EspeakBackend  # type: ignore
         except ImportError as exc:  # pragma: no cover — bootstrap-time check
             raise RuntimeError(
                 "phonemizer not installed (pip install phonemizer + system espeak-ng)"
             ) from exc
-        _PHONEMIZE = _ph
-    out = _PHONEMIZE(
-        [text], language=language, backend="espeak",
-        with_stress=True, preserve_punctuation=True,
-    )
+        # same settings the top-level phonemize() was passing through, held per language
+        backend = EspeakBackend(language, with_stress=True, preserve_punctuation=True)
+        _BACKENDS[language] = backend
+    out = backend.phonemize([text], strip=False)
     return out[0].strip()
 
 

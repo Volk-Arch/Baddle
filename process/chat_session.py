@@ -10,6 +10,7 @@ on cold start).
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
+from utils.swallow import swallowed
 
 if TYPE_CHECKING:  # pragma: no cover
     from api.runtime import Runtime
@@ -56,7 +57,7 @@ def session_history(
         try:
             sess.extend(int(i) for i in prev_session_indices)
         except (TypeError, ValueError):
-            pass
+            swallowed()
     return build_chat_history(rt, sess)
 
 

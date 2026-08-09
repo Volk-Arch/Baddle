@@ -82,7 +82,7 @@ def main():
         rt._drive_run = None
     rt._video_stream = None
     rt.tick(2)
-    vs = VideoStream(rt, n_fixations=3)
+    vs = VideoStream(rt)
     rows = []
     for i in range(len(frames)):
         try:

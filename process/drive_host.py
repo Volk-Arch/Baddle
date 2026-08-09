@@ -10,7 +10,7 @@ runs stay deterministic there. This host is the live shape.
 
 Process contract: the server spawns `python -m process.drive_host <shm_name> <cfg-json>` via
 subprocess (NOT multiprocessing — a spawn child re-imports the parent's __main__, i.e. the whole
-Flask server). This module imports numpy only; DriveWorld loads inside host_main. The child exits
+Flask server). This module imports numpy only; the world loads inside host_main. The child exits
 on the ctrl STOP flag, or on its own when the server's heartbeat goes stale (orphan protection).
 
 Shared-memory layout (one block, all offsets 8-aligned, all scalars f64 — an aligned 8-byte store
@@ -30,6 +30,7 @@ is atomic on x86-64, and every slot is seqlock-guarded anyway):
 from __future__ import annotations
 
 import numpy as np
+from utils.swallow import swallowed
 
 _ALIGN = 8
 
@@ -42,23 +43,8 @@ def _al(n: int) -> int:
 H_MAGIC = 0; H_W = 1; H_H = 2; H_S = 3; H_K = 4; H_EYES = 5; H_RIGHT_EVERY = 6
 H_FPS_TARGET = 7; H_WRITE_IDX = 8; H_FRAME_CTR = 9; H_FPS_EMA = 10
 H_READY = 11; H_ERROR = 12
-H_DL_SCALE = 13; H_DL_V = 14; H_DL_HWA = 15; H_DL_HWB = 16
+H_DL_FOV = 13; H_DL_V = 14; H_DL_EYE_H = 15; H_DL_BASE = 16
 H_JPEG_FPS = 17
-H_DL_BODY = 18     # the BODY's half-width in road-halfwidth units — part of the sensor contract:
-#                    the sandbox car honestly fills 0.7 of its lane (0.35), a real car on a wide
-#                    city road is much slimmer; a fixed constant FATTENED the config space and
-#                    the gap past parked cars read impassable (Igor: «нужно считать что оно
-#                    проходит по полю, а не точка» — и наоборот: не толще себя)
-_HEADER_N = 24
-_MAGIC = 47821.0  # 0xBADD
-
-# ── ctrl cells ───────────────────────────────────────────────────────────────
-C_SEQ = 0; C_STEER = 1; C_THROTTLE = 2; C_STOP = 3; C_HEARTBEAT = 4
-C_FOVEA_CX = 5; C_FOVEA_CY = 6; C_FOVEA_R = 7      # thin-owned gaze, ~16Hz (3 plain f64 — a torn
-C_VIEW_WANTED = 8                                   # read is half a pixel, invisible)
-C_REVERSE = 9                                       # 1.0 = the substrate is backing out of a dead-end
-#                                                     (block=geometry manoeuvre) — host steps + renders REAR
-_CTRL_N = 16
 
 _HITS_CAP = 64
 
@@ -207,9 +193,19 @@ class DriveRing:
         hd[H_K] = self.K; hd[H_EYES] = 1.0 if self.eyes else 0.0
         hd[H_RIGHT_EVERY] = right_every; hd[H_FPS_TARGET] = fps
         hd[H_WRITE_IDX] = -1.0; hd[H_FRAME_CTR] = 0.0
-        _kind, scale, v, hw = depth_law
-        hd[H_DL_SCALE] = scale; hd[H_DL_V] = v; hd[H_DL_HWA] = hw[0]; hd[H_DL_HWB] = hw[1]
-        hd[H_DL_BODY] = hw[2] if len(hw) > 2 else 0.35
+        # ⊙ Контракт источника — две величины и обе именованные (08-04). Прежде кольцо несло
+        # пять: масштаб закона канала, темп и три числа подогнанной линейки дороги, из них
+        # одно — ширина МОЕГО тела. Поле дальность у канала больше не спрашивает, линейка
+        # выводится из угла, тело знает себя само.
+        # ⊙ ВЫСОТА ГЛАЗА И РАЗНОС ГЛАЗ ЕДУТ ТЕМ ЖЕ КОНТРАКТОМ (08-07): орган глубины строит ими
+        # вергенцию и плоскость пола, а живой хост — единственный путь, где мир и субстрат сидят в
+        # РАЗНЫХ процессах, то есть разъехаться им проще всего. Обе величины про ПОСАДКУ камеры, она
+        # за прогон не меняется — потому и в заголовке, а не в кадре.
+        # ⊗ `horizon_frac` сюда НЕ кладётся: мир меряет его по первому кадру, а заголовок пишется до
+        # прогона — вышло бы объявление «0.5», то есть ровно та ложь, от которой всё это лечит.
+        hd[H_DL_FOV] = float(depth_law["fov_deg"]); hd[H_DL_V] = float(depth_law["v_design"])
+        hd[H_DL_EYE_H] = float(depth_law.get("eye_h", 0.0))
+        hd[H_DL_BASE] = float(depth_law.get("baseline", 0.0))
         hd[H_READY] = 1.0
 
     def publish(self, ctr: int, meta: "np.ndarray", retina, depth, semantic, frame_hi) -> None:
@@ -250,8 +246,8 @@ class DriveRing:
 
     def depth_law(self) -> tuple:
         hd = self.header
-        return ("linear", float(hd[H_DL_SCALE]), float(hd[H_DL_V]),
-                (float(hd[H_DL_HWA]), float(hd[H_DL_HWB]), float(hd[H_DL_BODY]) or 0.35))
+        return {"fov_deg": float(hd[H_DL_FOV]), "v_design": float(hd[H_DL_V]),
+                "eye_h": float(hd[H_DL_EYE_H]), "baseline": float(hd[H_DL_BASE])}
 
     def latest(self) -> "dict | None":
         """Copy the last COMPLETE slot out (seqlock-checked). ~0.7MB memcpy — ≈0.1ms."""
@@ -422,7 +418,7 @@ class DriveRing:
         return data if float(s["hdr"][0]) == seq else None
 
     def telemetry(self, meta) -> dict:
-        """The /state telemetry dict, decoded from slot meta — same keys as DriveWorld.telemetry()."""
+        """The /state telemetry dict, decoded from slot meta — same keys as MetaDriveWorld.telemetry()."""
         return {
             "lap": int(meta[S_LAP]), "lapClock": round(float(meta[S_LAP_CLOCK]), 2),
             "lastLapTime": round(float(meta[S_LAST_LAP]), 2), "bestLapTime": round(float(meta[S_BEST_LAP]), 2),
@@ -488,12 +484,14 @@ def _viewer_loop(ring: DriveRing, shared: dict, stop_evt) -> None:
 
 # ── the host process ─────────────────────────────────────────────────────────
 
-def _meta_from(world, sim_time: float, nav: float, track_len: float) -> "np.ndarray":
+def _meta_from(world, sim_time: float, nav: float) -> "np.ndarray":
     m = np.zeros(_META_N)
     m[S_SIM_TIME] = sim_time; m[S_NAV] = nav
     m[S_OFFROAD] = 1.0 if world.offroad else 0.0
     m[S_SPEED] = world.speed; m[S_WHEEL] = world.wheel; m[S_CARX] = world.car_x
-    m[S_FRAC] = (world.s / track_len) % 1.0
+    # ⊙ Долю круга объявляет САМ МИР. Прежде она считалась `(s / TRACK_LEN) % 1` — от константы
+    # замкнутой аркадной трассы; у маршрута, своего в каждом эпизоде, длину знает его навигация.
+    m[S_FRAC] = float(world.route_frac)
     m[S_LAP] = world.lap; m[S_LAP_CLOCK] = world.lap_clock
     m[S_LAST_LAP] = world.last_lap_time; m[S_BEST_LAP] = world.best_lap_time
     m[S_LAP_CRASHES] = world.lap_crashes; m[S_LAP_REDS] = world.lap_reds
@@ -513,11 +511,16 @@ def host_main(shm_name: str, cfg: dict) -> None:
     ring = DriveRing(shm, w=cfg["w"], h=cfg["h"], S=cfg.get("render_scale", 2),
                      K=cfg.get("ring_slots", 4), eyes=cfg.get("eyes", False))
     try:
-        from process.drive_world import DriveWorld, TRACK_LEN
-        world = DriveWorld(w=cfg["w"], h=cfg["h"], track_curv=cfg.get("track"),
-                           lights=cfg.get("lights"), seed=cfg.get("seed"),
-                           city=cfg.get("city", False), render_scale=cfg.get("render_scale", 2),
-                           wall_at=cfg.get("wall_at"))
+        # ⊗ `track_curv` УШЁЛ ВМЕСТЕ С ПЕСОЧНИЦЕЙ. Нарисованная пользователем трасса была её
+        # собственной вещью — список кривизн по долям круга, который аркадный рендер и гнул.
+        # У MetaDrive карта своя, с полосами, перекрёстками и маршрутом; двойника у «нарисуй
+        # кривую» тут нет, и притворяться, что есть, было бы хуже честной потери.
+        from process.metadrive_world import MetaDriveWorld
+        world = MetaDriveWorld(w=cfg["w"], h=cfg["h"],
+                               lights=cfg.get("lights"), seed=cfg.get("seed"),
+                               city=cfg.get("city", False),
+                               render_scale=cfg.get("render_scale", 1),
+                               wall_at=cfg.get("wall_at"))
         fps = float(cfg.get("fps", 30.0)); rdt = 1.0 / fps
         right_every = max(1, int(cfg.get("right_every", 6)))
         ring.init_header(fps, right_every, world.depth_law())
@@ -544,7 +547,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
             now = time.perf_counter()
             el = now - t_prev; t_prev = now
             dt = min(max(el, 0.25 * rdt), 3.0 * rdt)        # honest wall dt; clamp survives stalls
-            world.step(dt, steer=steer, throttle=throttle, driven=True, reverse=reverse)
+            world.step(dt, steer=steer, throttle=throttle, reverse=reverse)
             sim_time += dt
             ctr += 1
             # REVERSE — the substrate is backing out of a dead-end: the eye turns around, so the ring
@@ -553,7 +556,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 retina = world.render(back=True)
                 dep_pub, sem_pub, hi_pub = world.depth_back, world.semantic_back, world.frame_hi_back
             elif ring.eyes and (ctr % right_every == 0):    # right eye FIRST — the second render
-                right = world.render(eye_shift=9.0)         # leaves frame_hi/depth/sem as the LEFT's
+                right = world.render_right()               # leaves frame_hi/depth/sem as the LEFT's
                 retina = world.render()
                 ring.publish_right(retina, right, world.semantic, ctr, sim_time)
                 dep_pub, sem_pub, hi_pub = world.depth, world.semantic, world.frame_hi
@@ -563,7 +566,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
             crashed, spd, kinds = world.take_hits()
             if crashed:
                 ring.push_hit(kinds, spd)
-            ring.publish(ctr, _meta_from(world, sim_time, world.nav_hint(), TRACK_LEN),
+            ring.publish(ctr, _meta_from(world, sim_time, world.nav_hint()),
                          retina, dep_pub, sem_pub, hi_pub)
             shared["frame"] = hi_pub                        # render() allocates fresh arrays — the
             shared["ctr"] = ctr                            # viewer thread paints a stable object
@@ -580,14 +583,14 @@ def host_main(shm_name: str, cfg: dict) -> None:
         try:
             ring.header[H_ERROR] = 1.0
         except Exception:
-            pass
+            swallowed()
         traceback.print_exc()
     finally:
         try:
             stop_evt.set()                                  # the viewer thread drops its views first
             time.sleep(0.05)
         except Exception:
-            pass
+            swallowed()
         ring.close()
         shm.close()
 

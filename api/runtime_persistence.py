@@ -25,9 +25,11 @@ from memory.graph import ActionGraph
 from .persistence_io import (
     BUNDLE_VERSION,
     default_data_path,
+    dumps_bundle,
     _load_runtime_config_file,
     _save_runtime_config_file,
 )
+from utils.swallow import swallowed
 
 
 class PersistenceMixin:
@@ -109,11 +111,16 @@ class PersistenceMixin:
                            "m2": [float(x) for x in self._route_cue_m2]}
                           if getattr(self, "_route_cue_mean", None) is not None else None),
             "route_meta": dict(getattr(self, "_route_place_meta", {}) or {}),   # deictic marks — refer to a place wordlessly
-            "route_risk": dict(getattr(self, "_route_place_risk", {}) or {}),   # the world beyond the turn — risk lived at each place
+            "route_risk": dict(getattr(self, "_route_risk", {}) or {}),   # the world beyond the turn — harm lived along each STRETCH
             # THE DRIVEN MAP — the place/scene organ («где я», «что за поворотом», «я был там когда X»).
             # Built itself every frame and was thrown away on every restart; now it outlives the boundary
             # like the ear's words and the route's landmarks (Igor 07-23). None until a place is seen.
             "scene_map": self._scene_map_to_dict(),
+            # THE OBJECT HALF — «что это» and «что с этим делать». The map above has outlived a restart
+            # since 07-23 and the chunks since 07-24, but the objects, their taught names and their
+            # CONSEQUENCES were dropped every launch. Importance is taught here (a consequence is this
+            # half's only wire into the act), so dropping it reset everything the world said matters.
+            "object_organ": self._object_organ_to_dict(),
             # The BODY it has felt out — how much the world slides per unit of steer (`gain`) and how
             # long it takes to answer (`lag`). Learned from lived command/drift pairs, and until now
             # thrown away on every restart: the substrate woke up unable to predict its own body and
@@ -146,7 +153,7 @@ class PersistenceMixin:
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
             data = self._bundle()
-            payload = json.dumps(data, ensure_ascii=False, indent=2)
+            payload = dumps_bundle(data)
             with tempfile.NamedTemporaryFile(
                 mode="w", encoding="utf-8",
                 dir=target.parent, delete=False, suffix=".tmp",
@@ -191,16 +198,16 @@ class PersistenceMixin:
         new_graph = ActionGraph.from_dict(data["graph"])
         loop_data = data.get("loop", {})
 
-        # Mutate in place — preserve wirings (MainLoop.substrate reference).
-        # Field-by-field replace.
-        self.substrate.posteriors = new_substrate.posteriors
-        self.substrate.couplings = new_substrate.couplings
-        self.substrate.phase_dynamics = new_substrate.phase_dynamics
-        self.substrate.wave_observer = new_substrate.wave_observer
-        self.substrate.timewaves = new_substrate.timewaves
-        self.substrate.phase_memory = new_substrate.phase_memory
-        self.substrate.cortical_resonator = new_substrate.cortical_resonator
-        self.substrate.locus_coeruleus = new_substrate.locus_coeruleus
+        # The loaded substrate replaces the fresh one WHOLE. This used to copy eight organs across
+        # by name «to preserve wirings», and everything that wasn't an organ object silently stayed
+        # at its birth value: `self_signature` + its count (documented in soul.py as the
+        # lifetime-cumulative invariant self, «я существую», NO decay — the shipped corpus carries
+        # 70 observations and every boot zeroed them), felt / felt_precision, energy,
+        # novelty_satiation, assertiveness, self_concept, name. `Substrate.from_dict` already
+        # rebuilds all of it; the only thing the copy really bought was MainLoop's reference, and
+        # reset() has always swapped that the honest way one line below.
+        self.substrate = new_substrate
+        self.loop.substrate = self.substrate
         # Restore graph nodes/edges into existing instance
         self.graph.nodes = new_graph.nodes
         self.graph.edges = new_graph.edges
@@ -302,11 +309,15 @@ class PersistenceMixin:
             self._route_place_meta = dict(rm)
         rk = data.get("route_risk")              # …and the risk lived at each place (the world beyond the turn)
         if rk:
-            self._route_place_risk = {k: float(v) for k, v in rk.items()}
+            self._route_risk = {k: float(v) for k, v in rk.items()}
         try:
             self._scene_map_from_dict(data.get("scene_map"))   # the driven map — «где я» survives the reload
         except Exception:
-            pass
+            swallowed()
+        try:
+            self._object_organ_from_dict(data.get("object_organ"))   # …and «что это» / «что с этим делать»
+        except Exception:
+            swallowed()
         # Loop continuity. last_seen_ts may be None (serialized sentinel) →
         # restore -inf so first sensor reading «from epoch» counts as new.
         self.loop.ts = float(loop_data.get("ts", 0.0))
@@ -523,7 +534,7 @@ class PersistenceMixin:
                         256, min(32000, int(llm["max_tokens"])),
                     )
                 except (TypeError, ValueError):
-                    pass
+                    swallowed()
 
         emb = cfg.get("embedder") or {}
         if isinstance(emb, dict):
@@ -546,7 +557,7 @@ class PersistenceMixin:
                 # backend == "st" без model → env-default ST уже стоит
             except Exception:
                 # Config-file назвал недоступный embedder — env-default stays.
-                pass
+                swallowed()
 
         if "learning_mode" in cfg:
             self.learning_mode = bool(cfg.get("learning_mode"))
@@ -564,13 +575,13 @@ class PersistenceMixin:
             try:
                 self.associativity = max(0.0, min(1.0, float(cfg["associativity"])))
             except (TypeError, ValueError):
-                pass
+                swallowed()
 
         if "proactive_cadence" in cfg:
             try:
                 self.proactive_cadence = max(0.0, min(1.0, float(cfg["proactive_cadence"])))
             except (TypeError, ValueError):
-                pass
+                swallowed()
 
         if "voice" in cfg:
             _v = str(cfg["voice"]).strip()

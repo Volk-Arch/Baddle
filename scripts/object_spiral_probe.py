@@ -21,6 +21,7 @@ if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
 import numpy as np  # noqa: E402
+from process.carla_host import nearness  # noqa: E402  — метры капчура → канал субстрата (небо = 0)
 
 
 def agreement(triples):
@@ -33,7 +34,7 @@ def agreement(triples):
     for v, laps in by.items():
         if len(laps) < 2:
             continue
-        modal = {L: max(set(cs), key=cs.count) for L, cs in laps.items()}
+        modal = {L: max(sorted(set(cs)), key=cs.count) for L, cs in laps.items()}
         ls = sorted(modal)
         for a in range(len(ls)):
             for b in range(a + 1, len(ls)):
@@ -59,7 +60,7 @@ def main():
     triples = []
     for i in range(len(frames)):
         im = np.asarray(frames[i], dtype=float)
-        d = np.asarray(depths[i], dtype=float)
+        d = nearness(depths[i])            # канал субстрата, не метры капчура
         v = rt.see_place(im).get("view")
         if v is None:
             continue
@@ -95,12 +96,16 @@ def main():
         return 0
     if beats_null:
         print(f"  ⊘ Above the null but not clearly above the surrogate ({real:.0%} vs 32%). The identity")
-        print("    is real but weak on this footage — depth-segmentation gives few, coarse object masks on")
-        print("    a road (a handful of corners, not a rich object field). The organ works; the world is thin.")
+        print("    is real but weak on this footage — depth-segmentation gives ~1 mask a frame, 2% of the")
+        print("    view. ⚠ Not because the world is thin (measured, object_attention_probe 07-26): the same")
+        print("    footage separates at 4.7-5.5σ once the identities stop collapsing onto one id.")
         return 0
-    print(f"  ⊘ Not above the null ({real:.0%} vs {nm:.0%}±{ns:.0%}) — on this drive the segmented objects")
-    print("    are too few / too coarse to self-identify. The mechanism is sound (facet_conjunction +0.479")
-    print("    offline); the live path needs a denser object world than a driven road gives.")
+    print(f"  ⊘ Not above the null ({real:.0%} vs {nm:.0%}±{ns:.0%}). ⚠ «The world is thin» is the WRONG")
+    print("    reading — it was measured (object_attention_probe, 07-26) and it is not the world: the")
+    print("    identities COLLAPSE onto one dominant id at this gate, so the shuffle guesses just as well")
+    print("    (null 34% → 47%). Sweeping the «what counts as a thing» threshold over 60× leaves the")
+    print("    separation flat at 4.7-5.5σ everywhere EXCEPT the production point (3.2σ). So the gate is")
+    print("    not the lever either — nor depth banding, nor facet accent by subtraction (all ⊗ there).")
     return 1
 
 

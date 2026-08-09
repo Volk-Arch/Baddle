@@ -57,28 +57,143 @@ def _centre_bias(H: int, W: int) -> np.ndarray:
     return c
 
 
-def priority_map(frame: np.ndarray, prev: "np.ndarray | None" = None, win: int = 9) -> np.ndarray:
+def priority_map(frame: np.ndarray, prev: "np.ndarray | None" = None, win: "int | None" = None) -> np.ndarray:
     """Bottom-up attention field: local contrast (edges) + colour saturation + motion (if a prev
     frame is given) + a central bias. Each normalised so none dominates by raw scale. This is the
-    cold-start map — WHERE the fovea is drawn before anything is recognised."""
+    cold-start map — WHERE the fovea is drawn before anything is recognised.
+
+    ⊙ Окно — в единицах СЕТЧАТКИ (`phase_visual.px`), а не в голых пикселях: на вдвое более широком
+    кадре неизменные 9 px считали бы контраст по вдвое меньшему УГЛУ, то есть салиентность стала бы
+    другой величиной при том же мире."""
+    from adapters.phase_visual import (px as _px, box_filter as _box, _resolve_device,
+                                       field as _field, retina_w as _rw)
+    import torch
+    # ⊙⊙⊙⊙ ВНИМАНИЕ СЧИТАЕТСЯ НА ОПОРНОМ ШАГЕ, А НЕ НА ПЛОТНОСТИ ИСТОЧНИКА — тот же закон, что у
+    # банка Gabor, и карта внимания просто выпала из его формулировки. Окно здесь УЖЕ угловое
+    # (`px(9)` растёт вместе с кадром), значит на плотном источнике те же 16× отсчётов дают ТОТ ЖЕ
+    # ответ дороже: салиентность — это где КОНТРАСТНО в углу, а не в пикселях.
+    # ⚠ Мерено при 1024 (scale=4): карта 57.5 → 2.5 мс (23×), а ТОЧКА ВЗГЛЯДА уезжает на медиану
+    # 3 px, максимум 7 — при радиусе фовеи ~80-100 px, то есть взгляд садится на то же самое.
+    # ⊙ Почему это важнее своей цены: взгляд стоит В НАЧАЛЕ тика и тянет за собой фовеальный кроп и
+    # всё, что на нём. Ошибка плотности здесь не остаётся здесь.
+    # ⊙⊙⊙⊙ ВЫБОРКА В ОПОРНУЮ СЕТКУ ТЕПЕРЬ ОДНА НА ВЕСЬ КОНВЕЙЕР (`phase_visual.field`), и карта
+    # берёт её, а не понижает кадр СВОИМ понижателем. Своих было три (здесь, в `_prep_raw` и в
+    # `video._lum`), каждый ходил за полным кадром, и здешний стоил 12-36 мс за тик один.
+    # ⊙ И `_up` обратно в координаты кадра БОЛЬШЕ НЕТ: карта отдаёт свою величину на своей
+    # плотности. Разгоняли её ровно затем, чтобы вызывающий взял argmax точки — а точка нормирована.
+    _pre = np.ndim(frame) >= 2 and np.shape(frame)[1] < 0.75 * _rw()   # кроп/патч — поле не трогает
+    frame = _field(frame)
+    prev = _field(prev) if prev is not None else None
+    if win is None and not _pre:
+        win = 9                                      # опорная сетка: окно в её собственных пикселях
+    win = _px(9, odd=True) if win is None else int(win)
     L = _luminance(frame)
     if L.max() > 1.0:
         L = L / 255.0
-    contrast = np.sqrt(np.maximum(uniform_filter(L * L, win) - uniform_filter(L, win) ** 2, 0.0))
-    colour = uniform_filter(_saturation(frame / 255.0 if np.asarray(frame).max() > 1.0 else frame), win)
-    sal = _norm(contrast) + _norm(colour)
+    # ⊙⊙ ЧЕТЫРЕ ФИЛЬТРА С ОДНИМ ОКНОМ — ЭТО СТОПКА, А НЕ ЧЕТЫРЕ ПРОХОДА. Контраст просит два
+    # (⟨L²⟩ и ⟨L⟩), цвет один, движение один, и окно у всех одно и то же. По отдельности на CPU при
+    # 1024×576 это 54 мс тика на восемь вызовов — больше, чем весь фронт-энд глаза.
+    # ⚠ Величина та же: `box_filter` воспроизводит `uniform_filter(mode='reflect')` дословно, включая
+    # несимметричное окно при чётном размере (сверено при переносе банка: 9.2e-08 на float32).
+    sat = _saturation(frame / 255.0 if np.asarray(frame).max() > 1.0 else frame)
+    mot = None
     if prev is not None:
         pL = _luminance(prev)
         if pL.shape == L.shape:
-            sal = sal + _norm(uniform_filter(np.abs(L - (pL / 255.0 if pL.max() > 1.0 else pL)), win))
+            mot = np.abs(L - (pL / 255.0 if pL.max() > 1.0 else pL))
+    layers = [L * L, L, sat] + ([mot] if mot is not None else [])
+    # ⊙ float32, и это ЕДИНСТВЕННОЕ место, где смена dtype в тике вообще платится: карта приоритета
+    # зовётся раз на тонкий тик и стоила 2.42 мс из 8.17 (~30%), тогда как орган глубины и плотный
+    # банк — носители девяти из двадцати одного float64 — в тике не зовутся НИ РАЗУ.
+    # ⚠ Точность здесь уже сверена соседним замером: `box_filter` воспроизводит
+    # `uniform_filter(mode='reflect')` с 9.2e-08 ИМЕННО на float32 (см. комментарий выше).
+    _t = torch.as_tensor(np.stack(layers), dtype=torch.float32, device=_resolve_device())
+    _f = _box(_t, win).cpu().numpy()
+    contrast = np.sqrt(np.maximum(_f[0] - _f[1] ** 2, 0.0))
+    colour = _f[2]
+    sal = _norm(contrast) + _norm(colour)
+    if mot is not None:
+        sal = sal + _norm(_f[3])
     # central bias — the object of interest tends toward the centre of gaze (a soft Gaussian, cached per shape)
     return _norm(sal) * (0.4 + 0.6 * _centre_bias(*L.shape))  # centre-weighted, never fully zero
 
 
-def saccade(frame: np.ndarray, foveate, n_fixations: int = 3,
+# ⊙⊙⊙⊙ ФОВЕЯ ОБЪЯВЛЕНА В ПИКСЕЛЯХ, А НЕ В ДОЛЕ КАДРА — и это делает её угловой размер СВОЙСТВОМ
+# СЕНСОРА, а не нашего вкуса (Igor 07-30: «угловые размеры не соответствуют человеку» · «человек не
+# смотрит на буквы с 10 см, он отдаляет на 30-40»).
+#
+# Считанное: аппетит органа букв — 16 px на глиф (при 12 слова слипаются, при 8-10 читает, но
+# навязывает знакомое слово). Человеческая фовея 5° вмещает ~10 букв. ⇒ фовея должна быть
+# ~100-160 px ПОПЕРЁК, и ровно столько кроп и есть уже сегодня (79×102).
+# Неверен был не РАЗМЕР, а то, что он задан ДОЛЕЙ: на плотном источнике доля оставляет фовею в 30°,
+# тогда как в пикселях она сжимается в угле САМА:
+#     источник  256 → 79×102 px = 30°×36°   (всё, что позволяет грубый шаг 21 угл.мин/px)
+#     источник 1024 → 79×102 px = 7.4°×9.0°  (уже почти человеческая макула)
+#     источник 2048 → 79×102 px = 3.7°×4.5°  (человеческая фовея)
+# ⊙ И цена узнавания при этом ПОСТОЯННА — через банк всегда идут те же ~8 тысяч пикселей. Именно
+# так фовея и дёшева у человека: густо, но МАЛО, а не густо ВЕЗДЕ.
+# ⚠ Смена плотности источника меняет СОДЕРЖИМОЕ фовеального признака ⇒ выученные прототипы (буквы,
+# формы) относятся к той плотности, на которой посажены. Менять источник = пере-учивать, не «просто
+# число». Проба учит алфавит заново каждый прогон, поэтому её гейт это переживает; тёплый снапшот — нет.
+FOVEA_PX = (79, 102)               # высота × ширина кропа в пикселях ИСТОЧНИКА
+
+
+def fovea_radius(shape) -> float:
+    """Радиус фовеи в ПИКСЕЛЯХ — вписанный круг фовеального кропа. Эксцентриситет считается ИМ:
+    `e = hypot(dx, dy) / r`, и e = 1 есть граница фовеи.
+
+    ⚠⚠ ИЗОТРОПНО, И ЭТО ПОПРАВКА (Igor 07-30: «угловые размеры не соответствуют человеку»).
+    Сперва здесь стояли ПОЛУОСИ, а анизотропия 1.29:1 бралась из аспекта кропа (0.40·W против 0.55·H)
+    со ссылкой на «остров зрения». Это смешение двух РАЗНЫХ вещей: у человека анизотропно ПОЛЕ — где
+    оно КОНЧАЕТСЯ (~200° по горизонтали против ~130° по вертикали), — а спад остроты от эксцентриситета
+    радиально симметричен, и фовея КРУГЛАЯ. Аспект кропа к «острову» отношения не имеет вовсе.
+    ⊙ Пиксели квадратные, значит равные углы = равные пиксели у центра ⇒ один радиус И ЕСТЬ изотропия
+    в углах. Вытянутость поля уже выражена тем, что кадр шире, чем выше (90° против 59°), — её не надо
+    подмешивать в закон спада. Поправка УБИРАЕТ константу, а не добавляет."""
+    H, W = shape[0], shape[1]
+    return 0.5 * min(FOVEA_PX[0], FOVEA_PX[1], H, W)
+
+
+def hold_gaze(prio: np.ndarray, state: dict) -> "tuple[float, float]":
+    """ОДНА фовея, которая СТОИТ — соперничество ⊕ усталость ⊕ релаксация, три операции, которые поле
+    и так крутит (`wave-operations` §6-7-9). `state` — словарь вызывающего, мутируется на месте:
+    `{'gaze': (x,y)|None, 'n': держится тактов, 'max': свой же максимум}`. Координаты НОРМИРОВАНЫ.
+
+    ⊙⊙⊙ Зачем это отдельная функция, а не строки внутри одного из глаз: глаз БЫЛ ДВА. `_select_gaze`
+    держал взгляд состоянием (эта самая физика), а `saccade` брал argmax ЗАНОВО каждый кадр и
+    склеивал непрерывность гауссианой вокруг прошлого выбора — приём, который сам же и был признан
+    подделкой («remove that multiplier and real jumps go 1% → 7%, because the eye had nowhere to
+    STAND»). Карту кормил именно второй, бесстанционный. Теперь физика одна и живёт в одном месте."""
+    H, W = prio.shape
+    py, px = np.unravel_index(int(np.argmax(prio)), prio.shape)
+    gx, gy = px / W, py / H                              # сильнейший СОПЕРНИК этого кадра
+    pg = state.get("gaze")
+    if pg is not None:
+        from core.suppression_posterior import HALF_SATURATED
+        hy = int(np.clip(pg[1] * H, 0, H - 1))
+        hx = int(np.clip(pg[0] * W, 0, W - 1))
+        held_drive = float(prio[hy, hx])
+        n_held = float(state.get("n", 0.0)) + 1.0
+        mx = max(n_held, 0.99 * float(state.get("max", n_held)))
+        state["max"] = mx
+        awake = HALF_SATURATED + (1.0 - HALF_SATURATED) * (1.0 - min(1.0, n_held / mx))
+        # ⚠ Не МНОЖИТЕЛЬ на держащего: соперник — это argmax, его драйв по определению не меньше.
+        # Занятость поля даёт держащему ЗАПАС в собственном разбросе кадра: свежее удержание
+        # сдвинуть трудно, уставшее почти не сопротивляется — это и есть саккада.
+        if float(prio[py, px]) - held_drive < awake * float(prio.std()):
+            gx, gy = pg
+            state["n"] = n_held
+        else:
+            state["n"] = 0.0
+    state["gaze"] = (gx, gy)
+    return gx, gy
+
+
+def saccade(frame: np.ndarray, foveate, n_fixations: int = 1,
             prev: "np.ndarray | None" = None,
-            fovea_frac: "tuple[float, float]" = (0.55, 0.40),
-            bias: "tuple[float, float, float] | None" = None):
+            fovea_px: "tuple[int, int]" = FOVEA_PX,
+            bias: "tuple[float, float, float] | None" = None,
+            hold: "dict | None" = None):
     """Jump the fovea across the priority map; foveate (recognise) each fixation; inhibit-of-return.
 
     `foveate(crop) -> (concept|None, score)` is the existing vision recognition — saccades only
@@ -94,19 +209,39 @@ def saccade(frame: np.ndarray, foveate, n_fixations: int = 3,
     makes the eye SAMPLE its prediction (active inference) instead of only judging it afterwards."""
     a = np.asarray(frame)
     H, W = a.shape[:2]
-    fh, fw = max(1, int(H * fovea_frac[0])), max(1, int(W * fovea_frac[1]))
+    fh, fw = max(1, min(int(fovea_px[0]), H)), max(1, min(int(fovea_px[1]), W))
+    # ⊙⊙⊙⊙ ДВЕ СИСТЕМЫ КООРДИНАТ, И ТОЧКА ПУТЕШЕСТВУЕТ МЕЖДУ НИМИ НОРМИРОВАННОЙ. Карта живёт на
+    # ОПОРНОЙ сетке (её величина угловая), кроп — в пикселях ИСТОЧНИКА (там фовея и есть фовея).
+    # Прежде обе считались одним и тем же: `pull` строился по кадру, argmax по карте читался как
+    # пиксель кадра, подавление возврата резало карту фовеей в единицах кадра. Пока карта
+    # возвращалась разогнанной до кадра, это совпадало; как только она стала отдавать свою
+    # плотность — сломалось ЯВНО (broadcast (144,256) против (576,1024)), и это удача: молчаливое
+    # расхождение единиц выглядело бы как «глаз стал хуже смотреть».
     prio = priority_map(a, prev)
+    ph, pw = prio.shape[0], prio.shape[1]
     if bias is not None:
         bx, by, bstr = float(bias[0]), float(bias[1]), max(0.0, float(bias[2]))
         if bstr > 0.0:
-            yy, xx = np.mgrid[0:H, 0:W]
-            pull = np.exp(-(((yy - by * H) / (H * 0.3)) ** 2 + ((xx - bx * W) / (W * 0.3)) ** 2))
+            yy, xx = np.ogrid[0:ph, 0:pw]        # ogrid: тяге нужен БРОДКАСТ, не две решётки
+            pull = np.exp(-(((yy - by * ph) / (ph * 0.3)) ** 2
+                            + ((xx - bx * pw) / (pw * 0.3)) ** 2))
             prio = prio * (1.0 + bstr * pull)
     fixations = []
     for _ in range(max(1, n_fixations)):
         if not np.any(prio > 0):
             break
-        py, px = np.unravel_index(int(np.argmax(prio)), prio.shape)
+        if hold is not None and not fixations:
+            # ⊙⊙⊙ ПЕРВАЯ фиксация — это НЕ выбор, это СОСТОЯНИЕ: глаз стоит там, где стоял, пока
+            # соперник не перекроет его запас. Всё, что дальше в цикле, — старый режим сканирования
+            # (n_fixations > 1), и по умолчанию его больше нет: у глаза одна фовея.
+            gx, gy = hold_gaze(prio, hold)
+        else:
+            _py, _px = np.unravel_index(int(np.argmax(prio)), prio.shape)
+            gx, gy = _px / max(pw, 1), _py / max(ph, 1)
+        # в пиксели ИСТОЧНИКА — через нормированную точку. ⚠ ОКРУГЛЕНИЕ, не отсечение: при масштабе
+        # 1 обратный ход `_px/pw·W` даёт ровно `_px` лишь в точной арифметике, а `int()` от
+        # `_px − ε` вернул бы `_px − 1` — тихая единица смещения фовеи там, где её быть не должно.
+        px, py = int(round(gx * W)), int(round(gy * H))
         y = int(np.clip(py - fh // 2, 0, max(0, H - fh)))
         x = int(np.clip(px - fw // 2, 0, max(0, W - fw)))
         crop = a[y:y + fh, x:x + fw]
@@ -118,8 +253,12 @@ def saccade(frame: np.ndarray, foveate, n_fixations: int = 3,
             concept, score, feats = None, 0.0, None
         fixations.append({"pos": (int(px), int(py)), "concept": concept,
                           "score": float(score), "foveal": crop, "features": feats})
-        # inhibition of return — suppress the foveated region so the next saccade lands elsewhere
-        prio[max(0, py - fh // 2):py + fh // 2, max(0, px - fw // 2):px + fw // 2] = 0.0
+        # inhibition of return — suppress the foveated region so the next saccade lands elsewhere.
+        # ⊙ Фовея объявлена в пикселях ИСТОЧНИКА, поэтому в единицы карты она переводится долей.
+        _ry = max(1, int(0.5 * fh * ph / max(H, 1)))
+        _rx = max(1, int(0.5 * fw * pw / max(W, 1)))
+        _cy, _cx = int(round(gy * ph)), int(round(gx * pw))
+        prio[max(0, _cy - _ry):_cy + _ry, max(0, _cx - _rx):_cx + _rx] = 0.0
     return fixations
 
 

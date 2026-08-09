@@ -56,11 +56,17 @@ DATA = os.path.join(_ROOT, "media",
 # memory's own headline swung 2.4–6.7 m across projection seeds, so a single draw of a random
 # projection is one roll of a die and reporting it alone is how a marginal result gets believed.
 OBJ_SEEDS = (7, 11, 23, 42, 101)
-N_FIX = 3             # what `feed_visual_field` actually runs
+# ⚠ НЕ КОНСТАНТА, А ЧТЕНИЕ ПРОДАКШЕНА. Раньше здесь стояло 3 с комментарием «столько и делает
+# `feed_visual_field`» — а когда глазу вернули ОДНУ фовею (07-29), проба продолжила бы мерить
+# трёхглазый вариант и отчитываться за орган, которого нет.
+import inspect as _insp
+from api.runtime_sensors import SensorsMixin as _RS
+N_FIX = int(_insp.signature(_RS.feed_visual_field).parameters["n_fixations"].default)
 
 
 class _Eye:
     see_place = SensorsMixin.see_place
+    _lay_stretch = SensorsMixin._lay_stretch   # the rung above a place — stretches of road
     _scene_layout = SensorsMixin._scene_layout
     _visual_features = SensorsMixin._visual_features
 
@@ -170,7 +176,7 @@ def forward(train, test, rng):
     Today the eye's top-down expectation comes from `vision_concepts.next_after(prev object)`
     (process/video.py) — object→object succession, which knows nothing about where it is and has
     nothing at all to work with on a road where nothing is named. The place knows. So: walk the
-    succession counts (learned on TRAIN laps only — the eye's own `_scene_edges` sees every lap,
+    succession counts (learned on TRAIN laps only — the eye's own `_stretch_edges` sees every lap,
     which would leak) from the view being seen now, take the predicted view's episode, and ask
     whether its object half matches what the eye actually attends WHEN THE CAR GETS THERE.
 

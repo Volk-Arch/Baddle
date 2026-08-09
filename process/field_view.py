@@ -12,6 +12,7 @@ One renderer, shared by the host painter and the server route (the flat BEV inse
 from __future__ import annotations
 
 import numpy as np
+from utils.swallow import swallowed
 
 # palette (dark theme, matches the viewer)
 _BG      = (16, 18, 26)
@@ -122,7 +123,7 @@ def render_field_iso(field, w: int = 560, h: int = 420) -> "np.ndarray | None":
                 if len(pth) > 2:
                     d.line([iso(z, x) for z, x in pth], fill=_LANE + (150,), width=2)
         except Exception:
-            pass
+            swallowed()
         try:
             # the HELD intention to the goal, dim and STABLE — «траектория длиннее и не с
             # нуля»; the committed ~3s stays bright on top (what the wheel is buying now)
@@ -133,7 +134,7 @@ def render_field_iso(field, w: int = 560, h: int = 420) -> "np.ndarray | None":
             if len(traj) > 1:
                 d.line([iso(z, x) for z, x in traj], fill=_PATH + (255,), width=4, joint="curve")
         except Exception:
-            pass
+            swallowed()
 
         # ── blocked runs as raised red walls, far -> near ──
         def block(zc, xc, wc_cells, topcol, sidecol, lift):

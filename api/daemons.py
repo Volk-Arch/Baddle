@@ -17,6 +17,7 @@ from __future__ import annotations
 import threading
 import time as _time
 from typing import TYPE_CHECKING
+from utils.swallow import swallowed
 
 if TYPE_CHECKING:  # pragma: no cover
     from api.runtime import Runtime
@@ -43,7 +44,7 @@ def start_auto_save(rt: "Runtime", interval_seconds: float = 300.0) -> None:
             try:
                 rt.save()
             except Exception:
-                pass  # don't kill the thread on single failure
+                swallowed()  # don't kill the thread on single failure
             rt._save_stop_event.wait(
                 timeout=rt.auto_save_interval_seconds,
             )
@@ -83,7 +84,7 @@ def start_auto_tick(rt: "Runtime", interval_seconds: float = 0.2) -> None:
                 try:
                     rt.tick(1)
                 except Exception:
-                    pass  # never break thread на single tick failure
+                    swallowed()  # never break thread на single tick failure
             _time.sleep(rt.tick_interval_seconds)
 
     rt._tick_thread = threading.Thread(

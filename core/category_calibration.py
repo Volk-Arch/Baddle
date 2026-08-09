@@ -179,9 +179,7 @@ class CategoryCalibration:
         }
 
     def contour_distribution(
-        self, category: str | None, prior: dict | None = None,
-        min_samples_for_lean: int = 5,
-    ) -> dict[str, float]:
+        self, category: str | None, prior: dict | None = None) -> dict[str, float]:
         """Return per-cat contour distribution. Falls back к `prior` if
         no observations yet. `min_samples_for_lean` is а readability
         hint, не hard threshold — even first observation seeds the EMA.

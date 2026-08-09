@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Callable
+from utils.swallow import swallowed
 
 if TYPE_CHECKING:  # pragma: no cover
     from api.runtime import Runtime
@@ -299,7 +300,7 @@ def run_autonomic(rt: "Runtime") -> None:
             from process.chat import _consolidate_pending_cochlear
             _consolidate_pending_cochlear(rt, limit=3)
         except Exception:
-            pass
+            swallowed()
     try:
         llm_ok = rt._llm_active() and not rt._llm_busy()
     except Exception:
@@ -349,4 +350,4 @@ def run_autonomic(rt: "Runtime") -> None:
         rt._focus_drive = top_drive.name
         rt._focus_drive_ts = _t.time()
     except Exception:
-        pass
+        swallowed()

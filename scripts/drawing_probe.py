@@ -117,7 +117,9 @@ def main():
     # the written line back. Exact word read-back COMPOUNDS the per-letter tolerance (~0.69^len), so it's
     # reported, not gated hard; the gate is just that the pipe writes AND at least one word reads back — the
     # segmentation of connected hand-writing is the reading frontier, not the hand's.
-    words = ["КОТ", "ДОМ", "МАМА"]
+    # ⊙ Список СЛОВ — ручкой, а не зашитым: чтение буквы и чтение слова могут расходиться (рамка
+    # Игоря 08-03), и на трёх словах такое расхождение неотличимо от одного случайного попадания.
+    words = [w for w in os.environ.get("DRAW_WORDS", "КОТ,ДОМ,МАМА").split(",") if w]
     wh = 0
     wr = []
     for w in words:

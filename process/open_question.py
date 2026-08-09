@@ -18,6 +18,7 @@ that already exists. No new question engine — an open_question is an open loop
 special kind; closing it (an answer) discharges the loop just like a goal outcome.
 """
 from __future__ import annotations
+from utils.swallow import swallowed
 
 OPEN_Q_ALPHA = 1.0   # Zeigarnik frontier — same as a fresh goal: max variance = pull
 OPEN_Q_BETA = 1.0
@@ -172,7 +173,7 @@ class _FlowFelt:
         self.thread = None
         self.n = 0
         self.sx = self.sxx = 0.0               # running Σs / Σs² of THREAD-level surprise (outlier-rejected)
-        self.last_s = self.last_bar = None     # introspection (probe / telemetry)
+        self.last_s = self.last_bar = None     # ⊙окно: интроспекция, читают пробы и телеметрия
 
     def breaks(self, emb) -> bool:
         import numpy as _np
@@ -188,7 +189,7 @@ class _FlowFelt:
             mean = self.sx / self.n
             var = max(0.0, (self.sxx - self.sx * self.sx / self.n) / (self.n - 1))   # unbiased (Bessel n−1)
             bar = mean + self._K * var ** 0.5 * (1.0 + 1.0 / self.n) ** 0.5          # + prediction-interval widen
-        self.last_s, self.last_bar = s, bar
+        self.last_s, self.last_bar = s, bar     # ⊙окно: интроспекция, читают пробы
         jump = bool(bar is not None and s > bar)
         if not jump:                                            # OUTLIER REJECTION — only the thread feeds the bg
             self.n += 1
@@ -284,7 +285,7 @@ def _load_belief_window(rt, query_emb, k: int = 16) -> None:
                 if a in loaded and b in loaded:
                     bc.plant_edge(loaded[a], loaded[b])
     except Exception:
-        pass
+        swallowed()
 
 
 def _centre_word(rt, text):
@@ -348,7 +349,7 @@ def _clean_causal_completion(rt, query_emb, query_text: str = "", seed_k: int = 
                     if len(loaded) >= seed_k:
                         break
             except Exception:
-                pass
+                swallowed()
         if not loaded:                              # no centre word / not in graph → RAG seed
             hits = g.retrieve_similar(query_emb, top_k=seed_k, min_similarity=0.3, scope="graph",
                                       exclude_types={"baddle_response", "wave_response", "open_question"})
@@ -476,7 +477,7 @@ def maybe_note_gap(rt, text: str) -> int:
             if float(rt._form_learnability(text)) < 0.5:
                 return -1                      # alien form → #5 оторванность, not a question
         except Exception:
-            pass
+            swallowed()
         # A topic jump DOMINATES the kind (a flow break is the more salient thing to voice); otherwise
         # it's the causal gap, TYPED by which side couldn't complete — «почему» (no cause) / «к чему»
         # (no effect), set by _input_breaks_consistency. So the question asks the missing direction.
@@ -495,7 +496,7 @@ def maybe_note_gap(rt, text: str) -> int:
                 st.chem[3] = float(_np.clip(st.chem[3] + ach, 0.05, 1.45))
                 rt.loop._pending_felt_thaw = float(ach)
             except Exception:
-                pass
+                swallowed()
         val = getattr(rt.loop, "_pending_felt_valence", None)
         try:
             sp = [float(p) for p in rt._state_phase_signature()]
@@ -536,11 +537,11 @@ def _scout_on_gap(rt, node, lang: str = "ru"):
         try:
             rt._ingest_autonomic_to_wave([nid], source="scout_seed")
         except Exception:
-            pass
+            swallowed()
         try:
             rt._emit_event("question_scout", {"gap_node_id": int(node.id), "node_id": int(nid)})
         except Exception:
-            pass
+            swallowed()
         # Did the oracle GROW the missing causal side? scout linked its seed by `followed_by`
         # (process/scout), so re-completing the gap now tells whether the chain closed.
         _resolve_or_retire_gap(rt, node)
@@ -584,7 +585,7 @@ def _resolve_or_retire_gap(rt, node) -> None:
         if tries >= MAX_ASKS:
             retire_dormant(rt, node.id)
     except Exception:
-        pass
+        swallowed()
 
 
 def retire_dormant(rt, qid: int) -> None:
@@ -607,12 +608,12 @@ def retire_dormant(rt, qid: int) -> None:
         node.beta = float(getattr(node, "beta", 1.0)) + LOOP_CLOSE_STRENGTH
         node.confidence = round(node.alpha / (node.alpha + node.beta), 3)
     except Exception:
-        pass
+        swallowed()
     node.extras = ex
     try:
         rt._emit_event("gap_dormant", {"node_id": int(qid)})
     except Exception:
-        pass
+        swallowed()
 
 
 def maybe_voice_question(rt, lang: str = "ru"):
@@ -738,12 +739,12 @@ def _verbalize_open_question(rt, node, lang: str = "ru"):
     try:
         rt._track_response_for_dialog_rpe(text, [])
     except Exception:
-        pass
+        swallowed()
     try:
         rt._emit_event("question", {"text": text[:400], "node_id": int(node.id),
                                     "ask_count": ex["ask_count"]})
     except Exception:
-        pass
+        swallowed()
     return text
 
 
@@ -801,7 +802,7 @@ def maybe_close_question(rt, user_text: str) -> bool:
             rt._last_voiced_question = None
             return True
     except Exception:
-        pass
+        swallowed()
     return False
 
 
@@ -857,7 +858,7 @@ def _reward_curiosity(rt, charge: float, resolution: float = 1.0,
             float(getattr(rt.substrate, "novelty_satiation", 0.0)), float(charge))   # surprised» but «how
         #                                                 much did I learn» — uncertainty cleared. Charge is right HERE.
     except Exception:
-        pass
+        swallowed()
 
 
 def _curiosity_unmet(rt, charge: float, expected: float = 0.5) -> None:
@@ -881,7 +882,7 @@ def _curiosity_unmet(rt, charge: float, expected: float = 0.5) -> None:
         dip = -0.15 * sting
         rt.loop._pending_felt_valence = dip if cur is None else float(cur) + dip
     except Exception:
-        pass
+        swallowed()
 
 
 def close_question(rt, qid: int, resolved: bool = True, resolution: float = 1.0) -> None:
@@ -917,5 +918,5 @@ def close_question(rt, qid: int, resolved: bool = True, resolution: float = 1.0)
             _curiosity_unmet(rt, charge, expected=expected)
         node.confidence = round(node.alpha / (node.alpha + node.beta), 3)
     except Exception:
-        pass
+        swallowed()
     node.extras = ex

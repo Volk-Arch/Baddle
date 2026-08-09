@@ -29,9 +29,13 @@ the scene's own row-median, mass gate = the excess field's own mean+2σ, lateral
 road's own pixel half-width (per-row for ground, at the mass's OWN nearness for standing things —
 row-scaled, a near trunk smears past the grid edge and vanishes).
 
-Composable impedance layers: geometry (occupied cells) + dynamics (movers raced in time) +
-the sandbox TEACHER semantics (road pricing, красный = стена, пешеход = personal-space bubble
-that rides the race) — learned-vision will earn the same layer on real input and the teacher dies.
+Composable impedance layers: geometry (occupied cells) + dynamics (movers raced in time) + the
+ROAD layer, which the eye earns from the retina (the sandbox teacher for it really does die —
+maturity 0.635, the field reads the learned layer on 98% of frames).
+⊗ The teacher's HAZARD layer (красный = стена во всю ширину, пешеход = personal-space bubble) was
+removed 07-28: it was fed ground truth forever, and the learned layer could not have replaced it —
+a patch takes the MODE of its 8×8 cell and a red light is ~1% of the frame, so its prototype is
+never even created. A declared stop is not a recognised one.
 
 Solver: fast-sweeping eikonal (Godunov upwind, exact in-row prefix-min lateral propagation) —
 pure numpy. ~2-3ms per solve at 32×64; the whole build with the race ≈ 12ms (the image-space
@@ -48,36 +52,52 @@ NB = 8                 # the HELD picture's TAIL behind the bumper (2u): the wor
 #                        through the grid as I advance — «часть уходит назад, настолько
 #                        достраивается» (Igor). Memory/viewer rows; decisions run on the forward NZ.
 NZH = NZ + NB
-Z_MAX, X_MAX = 8.0, 3.2
+
+# ⊙⊙⊙⊙ ЕДИНИЦА ОБЕИХ ОСЕЙ — ВЫСОТА ГЛАЗА, И ОНА НЕ ВЫБРАНА, А ВЫВЕДЕНА (08-04, указание Игоря
+# «избавиться от множества переопределений»). Для пикселя земли `(x, y)` при горизонте `y₀`:
+#
+#       Z/h = f / (y − y₀)              X/h = (x − x₀) / (y − y₀)
+#
+# То есть ОБЕ координаты суть чистая геометрия изображения: высота глаза сокращается, метров нет,
+# ширины полосы нет, канала глубины нет. И знаменатель у них ОДИН — поэтому дальность и поперечная
+# линейка физически не могут разъехаться. Ровно этим был весь класс ошибок, найденный за 08-04:
+# фокус, объявленный в пикселях источника и применённый к карте поля (вчетверо) · `_hw_px`,
+# получавший от одного вызывающего дальность, а от трёх других близость · `_z_of`, объявленный для
+# t ∈ [0,1] и кормленный 0…16. Ни одна из трёх не могла упасть — величина без объявленной системы
+# отсчёта проходит границу и на той стороне читается как другая.
+# ⊙ И у единицы есть следствие, которого нет ни у метра, ни у «полуширины дороги»: **земля стоит
+# на 1.0 ПО ПОСТРОЕНИЮ**. Её положение больше не константа, которую можно записать неверно (у
+# вокселя оно было объявлено как 0.3 u = 2.25 м при камере на 1.5 м — третье расхождение того же дня).
+# ⚠ Метров в поле больше нет НИ ОДНОГО. Числа ниже переведены из своего ФИЗИЧЕСКОГО смысла, а не из
+# прежнего численного значения: прежнее считалось линейкой, которая, как теперь мерено, врала.
+Z_MAX = 40.0           # горизонт сетки, высот глаза (≈60 м при камере 1.5 м — тот же, что у канала)
+X_MAX = 5.5            # боковое окно: проезжая часть (три полосы ≈ 10.5 м) ⊕ обочина по 3 м с каждой
+#                        стороны. ⚠ Прежние ±3.2 «полуширины» = ±5.6 м вычислялись ПОДОГНАННОЙ
+#                        линейкой и обочины не вмещали вовсе — поле не могло возразить против съезда,
+#                        потому что всё, что оно видело, было проезжим. Величина ждёт замера.
 _CZ, _CX = Z_MAX / NZ, 2.0 * X_MAX / NX
-A_LAT = 1.0            # my lateral authority, hw/s — CONSTANT in speed (the sim's own steering
-#                        physics: heading decays ∝ speed, so equilibrium lateral rate is speed-
-#                        free; a real car's ~2-3 m/s is the same order in half-widths). It prices
-#                        the lateral step in TIME and draws the per-pace REACHABILITY CONE —
-#                        перегрузка is geometry, not a multiplier: at pace v a side exit beyond
-#                        |x| = A_LAT·z/v is not dearer, it is UNREACHABLE.
-BODY_HW = 0.35         # my half-width in road half-widths (a car fills ~0.7 of its lane). ONE
-#                        body constant, two duties: occupied dilates by it (configuration space)
-#                        and the reachability cone carries it as near-slack.
-R_MIN_U = 1.2          # the body's minimum turning radius in world u — the NONHOLONOMIC bound: a
+A_LAT = 1.17           # my lateral authority, EYE-HEIGHTS/s (≈1.75 m/s) — CONSTANT in speed (the
+#                        sim's own steering physics: heading decays ∝ speed, so equilibrium lateral
+#                        rate is speed-free). It prices the lateral step in TIME and draws the
+#                        per-pace REACHABILITY CONE — перегрузка is geometry, not a multiplier: at
+#                        pace v a side exit beyond |x| = A_LAT·z/v is not dearer, it is UNREACHABLE.
+BODY_HALF = 0.60       # my half-width in eye-heights (≈0.9 м — половина легковой). ONE body
+#                        constant, two duties: occupied dilates by it (configuration space) and the
+#                        reachability cone carries it as near-slack. ⚠ Прежние 0.35 «полуширины
+#                        дороги» = 0.61 м, то есть машина шириной 1.22 м — линейка занижала тело.
+R_MIN = 6.0            # the body's minimum turning radius in EYE-HEIGHTS (≈9 м) — the NONHOLONOMIC bound: a
 #                        car cannot move sideways, its lateral reach over a short path is the arc
 #                        x = R − √(R²−z²) (quadratic near the nose, free past a quarter turn). The
 #                        time-only cone (A_LAT·z/v) opened to the WHOLE world at a crawl («вбок
 #                        можно сразу») — exactly how the CARLA ego walked itself into arcades. A
 #                        linear wedge was probed and rejected on paper: it walls the honest 90°
 #                        arc (x=z=R) and the city gate would collapse again.
-_LINE_COST = 6.0       # the CENTRE double-solid as a VISCOUS ridge (Igor: «двойная сплошная = вязкий
-#                        объект»): ~5× the verge's price, far below the wall's 300 — crossing into the
-#                        oncoming lane COSTS, so the wave holds its lane, yet in extremis (a wall on my
-#                        own side) it still yields. Geometric: the midline of the road's own asphalt span.
-_RELIEF_GAIN = 4.0     # GROUND RELIEF as viscosity (Igor: «бордюр ВЫСТУПАЕТ от дороги — он должен быть
-#                        возмущением в поле; машина чувствительна к любому изменению поверхности»): the
-#                        sub-mass residual of the excess gate (a kerb ≈ 7% local nearness at 1.6m camera,
-#                        far below the standing-mass bar) prices the cell ∝ excess/gate ∈ (0..1]. A kerb
-#                        line = a soft ridge along the carriageway, a raised plaza = a viscous plateau, a
-#                        speed bump prices ITSELF on the road. Substrate-relative by construction: a noisy
-#                        stereo source has a bigger own gate → weaker relief; the sandbox's flat world
-#                        carries none (parity).
+G_CLIMB = 6.0          # цена ПОДЪЁМА на единицу высоты — одна на все три высоты карты (плато
+#                        обочины · гребень разметки · рельеф). ⊙ Якорь выведен: съезд с проезжей
+#                        части обязан стоить столько же, сколько выезд на встречную; прежде это были
+#                        три независимых усиления (обочина 1.2 · разметка 6.0 · рельеф 4.0), и трава
+#                        выходила ВПЯТЕРО дешевле двойной сплошной. Число — бывший `_LINE_COST`,
+#                        ставший общим, потому что он единственный из трёх был назван из физики.
 
 
 def ground_domain(depth):
@@ -134,8 +154,17 @@ def ground_domain(depth):
     gate1 = max(float(exc1.mean()) + _GATE_K * float(exc1.std()), 1e-6)
     ground = exc1 <= gate1
     n_g = ground.sum(axis=1)
+    # ⚠ MEDIAN OVER A MASK WITHOUT NaN. `np.nanmedian(..., axis=1)` looks vectorised and is not:
+    # numpy walks the rows one Python call at a time (558 of them at 1024×576) to strip the NaNs,
+    # and that single line was the depth organ's largest single cost — 24 ms of a 181 ms frame.
+    # Sorting with the masked-out cells pushed to +inf puts the valid values first, and then the
+    # median is two index lookups. Same value bit for bit (max|Δ| = 0.000e+00), 24 → 4.6 ms.
+    xs = np.sort(np.where(ground, lower, np.inf), axis=1)
+    _lo = np.maximum((n_g - 1) // 2, 0)[:, None]
+    _hi = np.maximum(n_g // 2, 0)[:, None]
     med = np.where(n_g >= lower.shape[1] // 4,
-                   np.nanmedian(np.where(ground, lower, np.nan), axis=1),
+                   0.5 * (np.take_along_axis(xs, _lo, 1)[:, 0]
+                          + np.take_along_axis(xs, _hi, 1)[:, 0]),
                    med1)                                   # too little ground in the row → pass-1 (wall)
     excess = np.clip(lower - med[:, None], 0.0, None)
     gate = float(excess.mean()) + _GATE_K * float(excess.std())
@@ -180,714 +209,10 @@ def solve_field(cost_v, cost_h, goal_mask, cycles=3, goal_phi=None):
     return phi
 
 
-class AffordanceField:
-    """The held BEV field + its car-side readouts. Build on the thick tick (the race already
-    carries time, so the held field stays honest between ticks); read on every thin tick.
-    The car sits at cell (1, NX//2); z grows AWAY from the bumper; x in road half-widths."""
-
-    def __init__(self):
-        self.phi = None            # arrival time to the far edge (s), BEV (NZ, NX)
-        self.state = None          # 0 unknown · 1 free · 2 occupied — the space axis itself
-        self.y0 = 0                # field's first image row in retina coords
-        self.tau_car = None        # time-to-far at the car, chosen candidate
-        self.tau_free = None       # same on an EMPTY medium (the scene's own pace baseline)
-        self.flow = 1.0            # tau_free/tau_car ∈ (0..1] — 1 = flows freely, →0 = blocked
-        self.v_open = 1.0          # fastest candidate fraction that still flows (the brake law)
-        self.shed = 0.0            # 1 − chosen candidate: how much of MY pace the medium says to shed
-        self.side = 0.0            # best lateral START ∈ [-1..1] hw (+ = right) — the decision axis
-        self.lane_reads = []       # [(off_hw, tau_s|None, move_cost_s)] — «если перестроюсь» readings
-        self.lane_gain = 0.0       # how much the best alternative beats staying put (÷ tau_free)
-        self.pressure = 0.0        # how much the medium resists vs its own free pace (0 = масло)
-        self.block = "none"        # WHY forward is closed: "geometry" (a wall → reverse) · "semantic"
-        #                            (red/ped → wait) · "none" (open) — the reverse manoeuvre's gate
-        self._sem_occ = None       # cells occupied by the teacher (red/ped) vs geometric mass
-        self.squeeze = 0.0         # peripersonal margin: near mass BESIDE the car (0 = просторно)
-        self.shy = 0.0             # the direction AWAY from the heavier side ∈ [-1..1] (+ = right)
-        self.movers = []           # BEV [(z_u, x_hw, rad_hw, vz_u_s, vx_hw_s)] — viewer draws futures
-        self._pix = None           # (iz, ix, ok) per-pixel maps → phi_image() for the POV overlay
-        self._t_row = None         # row nearness profile — inverse projection for to_image()
-        self._law = ("recip", 1.0, 1.0)
-        self._fw = 0
-        self._held = None          # THE HELD PICTURE: (cells 0/1 verge/2 occ/3 road, age), NZH×NX —
-        #                            the persistent ego-frame world the eye keeps extending; rows
-        #                            [0:NB) trail BEHIND the bumper
-        self.intent = None         # THE HELD INTENTION [(z,x)…]: the previous line carried by my
-        #                            own motion, corrected toward the fresh descent — not rebuilt
-        #                            from zero. Display + gaze; the wheel reads the fresh descent.
-
-    # ── sensor adapter ───────────────────────────────────────────────────────
-    @staticmethod
-    def _z_of(t, law):
-        """Nearness → world-forward distance, per the SOURCE's declared law. Sim GT: t linear in
-        distance (arcade render) → z = (1−t)·view. Disparity: t ~ 1/d → z = c·(1/t − 1)."""
-        kind, scale = law[0], float(law[1])
-        if kind == "linear":
-            return (1.0 - t) * scale
-        return scale * (1.0 / np.maximum(t, 1e-3) - 1.0)
-
-    @staticmethod
-    def _t_of(z, law):
-        kind, scale = law[0], float(law[1])
-        if kind == "linear":
-            return 1.0 - z / scale
-        return scale / (scale + np.maximum(z, 0.0))
-
-    def _hw_px(self, t):
-        """The road half-width in px at nearness t — the scene's LATERAL RULER. Its profile is
-        part of the source's declared contract (the sim world hands its own road law, exactly as
-        it hands the depth law; a real camera earns it from the learned road edge later) — the
-        field must not hard-know any renderer's internals."""
-        a, b = (self._law[3][:2] if len(self._law) > 3 else (0.012, 0.448))
-        return np.maximum(6.0, self._fw * (a + b * t))
-
-    # ── build ────────────────────────────────────────────────────────────────
-    def build(self, depth, movers=(), speed_frac=1.0,
-              semantic=None, nav=0.0, law=("recip", 1.0, 1.0), ego_dx_px=0.0, dt_s=0.18,
-              voxel=None):
-        """depth: retina-size nearness map. movers: [(col_px, t_own, rad_px, vx_px_s, vt_s)] —
-        image-tracked blobs with their OWN nearness and its rate (the projection turns both into
-        world velocities; my own approach is subtracted via the declared design pace, so a static
-        mass comes out ~still). speed_frac: my pace sense ∈ (0..1] of design. law: the sensor's
-        (kind, scale, v_design_u_s) contract. ego_dx_px/dt_s: my own image shift and the interval —
-        they re-warp the held short-term memory (reuse ONE instance across ticks to keep it)."""
-        self._law = law
-        self._sf = float(speed_frac)
-        v_design = float(law[2]) if len(law) > 2 else 1.0
-        # the BODY's half-width is part of the sensor contract now (law[3][2]): the sandbox car
-        # fills 0.7 of its lane (0.35), a real car on a wide city road is much slimmer — the
-        # fixed constant fattened config space and the pass between the stop line and parked
-        # cars read impassable (Igor, 2026-07-09)
-        body_hw = (float(law[3][2]) if len(law) > 3 and len(law[3]) > 2 else BODY_HW)
-        self._body_hw = body_hw
-        y0, lower, excess, gate, med = ground_domain(depth)
-        self.y0 = y0
-        fh, fw = lower.shape
-        self._fw = fw
-        if fh < 6:
-            self.phi = None
-            return self
-        dmax = float(np.max(depth)) + 1e-9
-        t_px = np.clip(lower / dmax, 1e-3, 1.0)
-        t_row = np.clip(med / dmax, 1e-3, 1.0)
-        self._t_row = t_row
-        mass = excess > gate
-        cols = np.arange(fw)[None, :] - (fw - 1) / 2.0
-        hw_row = self._hw_px(t_row)[:, None]
-        hw_own = self._hw_px(t_px)
-        xs = cols / np.where(mass, hw_own, hw_row * np.ones_like(t_px))
-        z_g = np.clip(self._z_of(t_row, law), 0.0, Z_MAX - 1e-6)
-        z_m = np.clip(self._z_of(t_px, law), 0.0, Z_MAX - 1e-6)
-        inx = np.abs(xs) < X_MAX
-        ix = np.clip(((xs + X_MAX) / (2 * X_MAX) * NX).astype(int), 0, NX - 1)
-        izg = np.clip((z_g / Z_MAX * NZ).astype(int), 0, NZ - 1)
-        izm = np.clip((z_m / Z_MAX * NZ).astype(int), 0, NZ - 1)
-        # VERTICAL SURFACES the excess gate is BLIND to: a full-width wall OWNS its rows' median,
-        # so excess≈0 and it reads as «ground». Its signature is the projection's own: the ground
-        # z STOPS ADVANCING between rows (the image-space metric read the same Δrow_med; here it
-        # is geometry, not a cost hack). Vertical rows become OCCUPIED at their z and never
-        # pair-fill — the far side stays fog until actually seen.
-        dzr = z_g[:-1] - z_g[1:]                             # advance row r (far) over r+1 (near)
-        pos = dzr[dzr > 1e-9]
-        dz_med = float(np.median(pos)) if pos.size else 1e-9
-        vert = np.zeros(fh, bool)
-        vert[:-1] = dzr < 0.05 * dz_med
-        # CANOPY, not wall — the VOLUME's read (Town10 probe 2026-07-09: an overpass spanning
-        # the street read as a full-width wall and the car parked at a phantom). Height is
-        # gone from this 2.5D projection, so the old code GUESSED overhead by the occlusion
-        # gap (the far side resuming contiguously past the band); the voxel volume simply
-        # KNOWS height — a stalled band whose mass hangs with clear passage under it (per
-        # column, so a pole at the verge stays a pole) is overhead. That heuristic dissolved
-        # into voxel.passage_under. No voxel riding along (bare probes, a mono eye) → a
-        # stalled band honestly stays a wall: 2.5D alone cannot tell.
-        if voxel is not None:
-            r0 = 0
-            while r0 < fh - 1:
-                if not vert[r0]:
-                    r0 += 1
-                    continue
-                r1 = r0
-                while r1 + 1 < fh - 1 and vert[r1 + 1]:
-                    r1 += 1
-                z_lo = float(min(z_g[r0], z_g[r1])); z_hi = float(max(z_g[r0], z_g[r1]))
-                try:
-                    ok_p, _ = voxel.passage_under(z_lo - _CZ, z_hi + _CZ, -2.0, 2.0)
-                except Exception:
-                    ok_p = False
-                if ok_p:
-                    vert[r0:r1 + 1] = False
-                r0 = r1 + 1
-        # the wall itself = the median-owning pixels of a vertical row; a road visible BESIDE the
-        # median-owner must keep filling (per-PIXEL break, not per-row — a building owning a run of
-        # row medians otherwise severed the whole row's floor and fogged the open road next to it)
-        ground = ~mass & inx
-        wallpx = (vert[:, None] & ground & (lower >= (med[:, None] - gate)))
-        # GROUND: range-fill. A ground pixel covers the z-interval down to its nearer row-neighbour
-        # (adjacent visible floor). A mass BREAKS the column's adjacency → the bins behind it are
-        # never filled: occlusion IS the projection's honesty, not a shadow pass.
-        pair = ground[:-1, :] & ground[1:, :] & ~(wallpx[:-1, :] | wallpx[1:, :])
-        lo = np.minimum(izg[1:], izg[:-1])[:, None] * np.ones((1, fw), int)
-        hi = np.maximum(izg[1:], izg[:-1])[:, None] * np.ones((1, fw), int)
-        cxp = ix[:-1, :]
-        diff = np.zeros((NZ + 1, NX), np.int32)
-        np.add.at(diff, (lo[pair], cxp[pair]), 1)
-        np.add.at(diff, (hi[pair] + 1, cxp[pair]), -1)
-        state = np.zeros((NZ, NX), np.uint8)
-        state[np.cumsum(diff, axis=0)[:NZ, :] > 0] = 1
-        mm = mass & inx
-        state[izm[mm], ix[mm]] = 2                           # mass at its OWN nearness, footprint-true
-        if wallpx.any():
-            state[izg[np.where(wallpx)[0]], ix[wallpx]] = 2
-        road = np.zeros((NZ, NX), bool)
-        ped_bev = np.zeros((NZ, NX), bool)
-        sem_occ = np.zeros((NZ, NX), bool)   # cells occupied BY THE TEACHER (red/ped), not by geometry —
-        #                                      so a closed forward can say WHY: a wall (mass) vs a red (wait)
-        if semantic is not None:
-            sm = np.asarray(semantic)[y0:, :]
-            if sm.shape == (fh, fw):
-                rd = (sm == 1) & ground                      # asphalt, range-filled like the floor
-                pr_ = rd[:-1, :] & rd[1:, :]
-                dr = np.zeros((NZ + 1, NX), np.int32)
-                np.add.at(dr, (lo[pr_], cxp[pr_]), 1)
-                np.add.at(dr, (hi[pr_] + 1, cxp[pr_]), -1)
-                road = np.cumsum(dr, axis=0)[:NZ, :] > 0
-                red = (sm == 2)                              # красный = стена, ВО ВСЮ ширину ряда:
-                if red.any():                                # the world's claim spans the road AND
-                    rr = izg[np.where(red.any(axis=1))[0]]    # beyond the camera's cone —
-                    state[rr, :] = 2                          # стоп не объезжают по газону (an edge-
-                    sem_occ[rr, :] = True                     # clipped projection used to grant this
-                #                                              by accident; the drift fix ended it) —
-                #                                              a TEACHER block, not geometry (wait, don't reverse)
-                pd_ = (sm == 3) & inx
-                if pd_.any():
-                    ped_bev[izm[pd_], ix[pd_]] = True
-                    state[izm[pd_], ix[pd_]] = 2
-                    sem_occ[izm[pd_], ix[pd_]] = True         # a person is a teacher-block too (wait/yield)
-        # ── THE HELD PICTURE — «мозг строит картинку, которая ПЛАВНО ДОПОЛНЯЕТСЯ» (Igor
-        # 2026-07-09): the grid is a PERSISTENT world picture, warped by my own motion each
-        # build and UPDATED where the eye sees. What the frame observes overwrites; what it
-        # can't see LIVES — static ground until contradicted or carried off the grid,
-        # standing masses ~2.5s (they may move), the teacher's paint (red/ped) not at all
-        # (the light changes NOW, a memory of red would haunt the green). The grid carries a
-        # TAIL behind the bumper: the world slides backward through it as I advance —
-        # «часть уходит назад, настолько достраивается». Subsumes the old _mem patch (its
-        # unknown-fill + 2.5s decay was this picture's special case). Not a map — the
-        # lap-scale allocentric organ still waits for loop closure.
-        # (A two-look hold on VANISHING masses was probed and rejected — 2026-07-05: traj
-        # jitter 0.79→1.01. The flat valley's ±1 cell indifference is honest; don't re-probe.)
-        obs = state.astype(np.uint8).copy()
-        obs[road & (state == 1)] = 3                         # 0 unk · 1 verge · 2 occ · 3 road
-        obs[sem_occ] = 0                                     # teacher paint is a NOW-overlay
-        v_ego = max(0.05, float(speed_frac)) * (float(law[2]) if len(law) > 2 else 1.0)
-        if self._held is not None and self._held[0].shape == (NZH, NX):
-            h_s, h_a = self._held
-            zz_i, xx_i = np.mgrid[0:NZH, 0:NX]
-            ds_c = v_ego * float(dt_s) / _CZ                 # cells I advanced since the last build
-            yaw = -float(ego_dx_px) / max(fw, 1)             # my own turn, small-angle per tick
-            src_z = zz_i + ds_c
-            src_x = xx_i + yaw * (zz_i - NB + 0.5) * (_CZ / _CX)
-            from scipy.ndimage import map_coordinates as _mco
-            h_s = _mco(h_s, [src_z, src_x], order=0, mode="constant", cval=0)
-            h_a = (_mco(h_a, [src_z, src_x], order=1, mode="constant", cval=1e6)
-                   + float(dt_s)).astype(np.float32)
-            self._warp = (float(ds_c), float(yaw))
-        else:
-            h_s = np.zeros((NZH, NX), np.uint8)
-            h_a = np.full((NZH, NX), 1e6, np.float32)
-            self._warp = (0.0, 0.0)
-        seen = obs > 0
-        fwd_s = h_s[NB:]; fwd_a = h_a[NB:]
-        fwd_s[seen] = obs[seen]                              # the eye overwrites where it sees
-        fwd_a[seen] = 0.0
-        stale = (h_s == 2) & (h_a > 2.5)                     # a standing mass may have moved on
-        h_s[stale] = 0
-        self._held = (h_s, h_a)
-        state = np.where(fwd_s == 3, 1, fwd_s).astype(np.uint8)
-        road = fwd_s == 3
-        if sem_occ.any():
-            state = state.copy()
-            state[sem_occ] = 2                               # the frame's OWN teacher wall, per-build
-        self.state = state
-        self.road = road
-        self._pix = (np.where(mass, izm, izg[:, None] * np.ones((1, fw), int)).astype(int), ix, inx)
-        # GROUND RELIEF — the sub-mass residual of the excess gate, per BEV cell (max of its
-        # pixels: a kerb LINE must not dilute in the cell's road pixels). The mass gate is for
-        # standing things; a step is not a mass, but the depth CARRIES it — the wave should
-        # feel it as viscosity, not read it as free (город: плитка была бесплатной — и волна
-        # резала диагонали через площадь).
-        rel_px = np.clip(excess / gate, 0.0, 1.0)
-        gsel = ground & ~wallpx
-        relief = np.zeros((NZ, NX))
-        if gsel.any():
-            izg_full = izg[:, None] * np.ones((1, fw), int)
-            np.maximum.at(relief, (izg_full[gsel], ix[gsel]), rel_px[gsel])
-        self._relief = relief
-        # ── peripersonal clearance — «стена, рядом с которой иду, буквально давит» (Igor): near
-        # occupied cells BESIDE the car, weighted by closeness. In world units at last — the image
-        # version needed the mass's own nearness as a proxy weight; here beside-ness IS the grid.
-        zz_u = (np.arange(NZ, dtype=float) + 0.5) * _CZ
-        xx_hw = (np.arange(NX, dtype=float) + 0.5) * _CX - X_MAX
-        win = (state == 2) & (zz_u[:, None] < 1.5) & (np.abs(xx_hw)[None, :] < 1.6)
-        wcl = np.clip(1.0 - zz_u[:, None] / 1.5, 0.0, 1.0) * np.ones((1, NX))
-        nrm = 1.25 * float((zz_u < 1.5).sum())               # a solid wall LINE alongside ≈ 0.3
-        pl = float((wcl * win * (xx_hw[None, :] < 0)).sum()) / nrm
-        pr2 = float((wcl * win * (xx_hw[None, :] >= 0)).sum()) / nrm
-        m_sq = 0.5 * (pl + pr2)
-        self.squeeze = float(m_sq / (1.0 + m_sq))
-        self.shy = float(-(pr2 - pl) / (pl + pr2 + 1e-9)) * min(1.0, m_sq)
-        # ── movers → world velocities. Apparent d(z)/dt minus nothing: z is ego-relative, so my own
-        # approach shows as vz ≈ −v_ego on EVERYTHING; add v_ego back to get the mover's own motion
-        # in the frozen now-frame the race runs in (a static mass comes out ~0 and was gated
-        # upstream anyway).
-        v_ego = max(0.05, float(speed_frac)) * v_design
-        self.movers = []
-        for (col, t_m, rad_px, vx_px, vt) in movers:
-            t_m = float(np.clip(t_m, 1e-3, 1.0))
-            hw_m = float(self._hw_px(t_m))
-            z0 = float(self._z_of(t_m, law))
-            x0 = (float(col) - (fw - 1) / 2.0) / hw_m
-            if law[0] == "linear":
-                vz = -float(law[1]) * float(vt) + v_ego
-            else:
-                vz = float(law[1]) * float(vt) / (t_m * t_m) * (-1.0) + v_ego
-            vx_hw = float(vx_px) / hw_m
-            self.movers.append((z0, x0, max(float(rad_px) / hw_m, 0.15), vz, vx_hw))
-        # ── the medium: impedance per cell. Teacher gains are the TEACHER's, not the substrate's:
-        # verge passable but pricier (road preference — the pace lever); occupied = wall; a
-        # person's personal-space bubble is wide and strong (пешехода не объезжают впритирку) and
-        # RIDES the race below. UNKNOWN = fog whose price grows with PACE (braking-distance-like:
-        # at a crawl it is the clinch-breaker's validated ~2.5 — exploration; at design pace it is
-        # dear — you don't dive into the unseen at speed), so a wall can't be «skirted» through
-        # the fog beyond the camera's cone except by slowing into it.
-        imp0 = np.where(state == 1, np.where(road, 0.0, 1.2),
-                        np.where(state == 2, 300.0, 0.0))
-        unk = (state == 0)
-        # I HAVE A BODY (Igor: «у самого здания сильнее, чем дальше — тем меньше»): the grid held
-        # my centre as a POINT, so the descent could graze a wall at one cell's width. The hard
-        # core = my own half-width dilated onto every occupied cell (configuration space — pure
-        # geometry); the soft tail = control uncertainty that GROWS WITH PACE (fast past a wall →
-        # a wider berth, the same physics as the speed-priced fog). The pedestrian's bubble is
-        # this same primitive with a SOCIAL core — persons stay wider than bodies.
-        occ_m = (state == 2)
-        if occ_m.any():
-            from scipy.ndimage import binary_dilation as _bd, gaussian_filter as _gf2
-            body_x = max(1, int(round(body_hw / _CX / 2 + 0.5)))
-            core = _bd(occ_m, structure=np.ones((1, 2 * body_x + 1), bool)) & ~occ_m
-            imp0 = imp0 + 300.0 * core
-            halo = _gf2((occ_m | core).astype(float), 1.2)
-            halo = halo / (float(halo.max()) + 1e-9)
-            self._halo = halo                                # pace-scaled in medium() below
-        else:
-            self._halo = None
-        # GROUND RELIEF joins the medium OUTSIDE the halo's support: the sub-gate depth skirt
-        # around a standing mass is the mass's own transition — the halo already prices it, and
-        # double-charging made the sandbox wave shy off the racing line (smoke: best +1.2s).
-        # Relief owns the ground's OWN steps — kerb lines, raised plazas, speed bumps — which
-        # live away from masses.
-        rel_eff = relief * (state == 1)
-        if self._halo is not None:
-            rel_eff = rel_eff * (self._halo < 0.05)
-        imp0 = imp0 + _RELIEF_GAIN * rel_eff
-        if ped_bev.any():
-            from scipy.ndimage import gaussian_filter as _gf
-            bub = _gf(ped_bev.astype(float), 4.0)
-            # peak-normalised: a person is a person — two grid cells of figure must not dilute
-            # the bubble the way the filter's area-normalisation would (the image-space mask had
-            # hundreds of pixels; a BEV ped is 1-4 cells)
-            imp0 = imp0 + 20.0 * ped_bev + 60.0 * (bub / (float(bub.max()) + 1e-9))
-        # CENTRE double-solid = a VISCOUS ridge at the road's own midline — crossing into the oncoming
-        # lane costs (finite, yieldable), so the wave holds its lane instead of wandering across. No
-        # teacher channel: the divider IS the midpoint of each row's asphalt span (the car rides offset
-        # in its lane, so the ridge sits to its side and pins the descent to the right of it).
-        self._line_bev = None
-        if road.any():
-            _xs = np.arange(NX, dtype=float)
-            ridge = np.zeros((NZ, NX), float)
-            for _z in range(NZ):
-                _cols = np.where(road[_z])[0]
-                if len(_cols) >= 6:                          # a genuine two-lane span, not a sliver
-                    ridge[_z] = np.exp(-0.5 * ((_xs - float(_cols.mean())) / 1.6) ** 2)
-            imp0 = imp0 + _LINE_COST * ridge
-            self._line_bev = ridge > 0.35                    # for the viewer to draw the divider
-        # GOAL = the FRONTIER: where the ROAD leaves the observed grid — the far edge OR the sides
-        # (at a 90° corner the road exits the cone SIDEWAYS; a far-z-only goal left the corner
-        # roadless, every bend read as a clinch and the city gate collapsed to blocked=75%). The
-        # side exit doubles as the corner-speed law: reaching it prices the lateral work, and the
-        # fastest candidate whose lateral work still flows IS the corner pace. Road running into
-        # occlusion mid-grid is NOT a goal — the fog stays passable at its speed-priced cost, so
-        # easing toward an occluded continuation emerges from pricing, not from a myopic target.
-        zmin = NZ // 5
-        goal = np.zeros((NZ, NX), bool)
-        goal[-3:, :] = road[-3:, :]
-        goal[zmin:, 0:2] |= road[zmin:, 0:2]
-        goal[zmin:, -2:] |= road[zmin:, -2:]
-        if not goal.any():
-            goal[-3:, :] = state[-3:, :] != 2                # no road in sight: far band, fog included
-        if not goal.any():
-            goal[-3:, :] = True
-        cz, cx = 1, NX // 2
-        # НАВИГАТОР/знаки: the road continues where the eye can't see — the goal band leans toward
-        # the known continuation so the trajectory PRE-POSITIONS. A bias scaled by the scene's own
-        # free pace, never a wall.
-        self._goal_phi = None
-        tau_free_full = Z_MAX / max(1e-2, float(speed_frac) * v_design)
-        if abs(float(nav)) > 1e-3:
-            xg = np.arange(NX, dtype=float) / (NX - 1)
-            lean = xg if float(nav) > 0 else (1.0 - xg)
-            self._goal_phi = np.tile((1.0 - lean) * min(1.0, abs(float(nav))) * 0.35 * tau_free_full,
-                                     (NZ, 1))
-        yy, xx2 = np.mgrid[0:NZ, 0:NX]
-        zz_cell = (yy + 0.5) * _CZ
-        xx_cell = (xx2 + 0.5) * _CX - X_MAX
-
-        def medium(zdyn, v_u, vf):
-            # the reachability CONE at this pace: lateral rate is A_LAT regardless of speed, so
-            # cells beyond |x| = A_LAT·z/v cannot be reached without shedding — walls FOR THIS
-            # CANDIDATE (corner speed emerges here: braking widens the cone until the road's side
-            # exit falls inside it). AND the nonholonomic ARC |x| ≤ R−√(R²−z²): sideways reach is
-            # bounded by the path's own geometry as well as by time — at a crawl the time cone
-            # alone opened everywhere, licensing lateral walks a car cannot make; past a quarter
-            # turn (z ≥ R) the arc frees everything, so honest 90° corners stay reachable.
-            arc = np.where(zz_cell < R_MIN_U,
-                           R_MIN_U - np.sqrt(np.maximum(R_MIN_U ** 2 - zz_cell ** 2, 0.0)),
-                           X_MAX)
-            reach = np.minimum(A_LAT * zz_cell / v_u, arc)
-            cone = np.abs(xx_cell) > (reach + body_hw)
-            m = 1.0 + imp0 + zdyn + unk * (1.5 + 5.0 * vf * vf) + 300.0 * cone
-            if self._halo is not None:
-                m = m + 6.0 * vf * self._halo                # берегись стены тем шире, чем быстрее
-            cv = (_CZ / v_u) * m
-            chh = (_CX / A_LAT) * m
-            return cv, chh
-
-        # a full-pace pass gives the arrival-time ESTIMATE the race places movers with (the exact
-        # per-candidate field is solved below; the estimate only positions the bumps — the image
-        # version used the same approximation)
-        vf_full = max(1e-2, float(speed_frac))
-        cv1, ch1 = medium(0.0, vf_full * v_design, vf_full)
-        tau1_full = solve_field(cv1, ch1, goal, goal_phi=self._goal_phi)
-        tau1_capped = np.where(tau1_full >= BIG / 2, 3.0 * tau_free_full, tau1_full)
-        # the flow REFERENCE carries the goal's own geometry: the free Manhattan time to the
-        # nearest goal cell — straight road → the old Z_MAX/v; a corner's side exit → its honest
-        # forward+lateral work. Without this every bend read as blocked: the lateral trek is real
-        # WORK the straight ideal never contained.
-        _gz, _gx = np.where(goal)
-        _gz_u = _gz * _CZ + _CZ
-        _glat_t = np.abs((_gx + 0.5) * _CX - X_MAX) / A_LAT
-
-        def tau_ref(v_u):
-            if not _gz_u.size:
-                return Z_MAX / v_u
-            return float(np.min(_gz_u / v_u + _glat_t))
-
-        def race(vf):
-            v_u = max(1e-2, vf) * v_design
-            zdyn = 0.0
-            if self.movers:
-                t = tau1_capped * (vf_full / max(vf, 1e-2))  # my arrival time at each cell
-                zdyn = np.zeros((NZ, NX))
-                for (z0, x0, rad_hw, vz, vx_hw) in self.movers:  # the mover at MY arrival time; its
-                    zc = z0 / _CZ; xc = (x0 + X_MAX) / _CX   # future spreads with time — a cone of
-                    vzc = vz / _CZ; vxc = vx_hw / _CX        # uncertainty scaled by ITS OWN speed,
-                    dy = yy - (zc + vzc * t)                 # MASS-CONSERVING: the probability of
-                    dx = xx2 - (xc + vxc * t)                # the mover spreads over the cone, so
-                    #                                          its density FALLS — far fog is fog,
-                    #                                          not a wall (the blanket deadlocked
-                    #                                          the car at near-zero own speed).
-                    # cone growth capped in WORLD units (the image cap 24 px/s ≈ 0.35 hw/s at the
-                    # mid-scene ruler): uncapped, a brisk crosser's cone dilutes a CERTAIN
-                    # co-arrival into fog and the race prices a collision at nothing
-                    spd_c = min(float(np.hypot(vzc, vxc)), 3.5)
-                    rad0 = max(rad_hw / _CX, 2.0)
-                    amp0 = 12.0
-                    iz0 = int(np.clip(zc, 0, NZ - 1)); ix0 = int(np.clip(xc, 0, NX - 1))
-                    if ped_bev[iz0, ix0]:
-                        rad0 += 3.0; amp0 = 40.0             # a WALKING person: the personal-space
-                    #                                          bubble RIDES the race into the future
-                    # ANISOTROPIC uncertainty: a tracked mover's future smears ALONG its own
-                    # velocity (the speed's magnitude is the noisy read), barely ACROSS it (the
-                    # heading holds — a car keeps its lane, a walker his line). The old isotropic
-                    # cone bled the oncoming car's probability sideways and its own-lane density
-                    # thinned to fog — the field only reacted when nearly touching (Igor: «на
-                    # встречку реагирует очень поздно»). Mass-conserving in 2D: amp ∝ rad0²/(σa·σb).
-                    s_a = rad0 + 0.5 * spd_c * t             # along the path — as before
-                    s_b = rad0 + 0.1 * spd_c * t             # across — direction is the stable read
-                    if spd_c > 1e-6:
-                        uz, ux = vzc / spd_c, vxc / spd_c
-                        a_ = dy * uz + dx * ux
-                        b_ = -dy * ux + dx * uz
-                    else:
-                        a_, b_ = dy, dx                      # static-ish: isotropic, as before
-                    amp = amp0 * (rad0 * rad0) / (s_a * s_b)
-                    zdyn = zdyn + amp * np.exp(-(a_ ** 2 / (2 * s_a ** 2)
-                                                 + b_ ** 2 / (2 * s_b ** 2)))
-            cv, chh = medium(zdyn, v_u, vf)
-            return solve_field(cv, chh, goal, goal_phi=self._goal_phi)
-
-        # THE PACE IS CONTINUOUS: «самый быстрый темп, при котором поле ещё течёт» is by
-        # definition a continuous quantity — the old candidate LADDER (1.3/1.0/0.55/0.2) was its
-        # discretisation and the wheel felt it as QUANTUM jumps of throttle (Igor). Bisect the
-        # pace instead: the top probe is the UP license (1.3× of current — «русло само задаёт темп
-        # воды», the race honestly re-verifies: narrower cone, dearer fog, movers at the earlier
-        # arrival); flowing there = one solve, same budget as the ladder's happy path.
-        def probe_pace(vf):
-            phi = race(vf)
-            tau = float(phi[cz, cx])
-            flow = tau_ref(vf * v_design) / max(tau, 1e-9)
-            return phi, tau, flow, (flow > 0.55 and tau < BIG / 2)
-
-        sf = max(1e-2, float(speed_frac))
-        hi = 1.3 * sf
-        lo = max(1e-2, 0.15 * sf)
-        best = probe_pace(hi)
-        if best[3]:                                          # the UP pace flows — license it
-            vf = hi
-        else:
-            fastest = best                                   # keep the fastest solve for readouts
-            low = probe_pace(lo)
-            if not low[3]:                                   # not even a crawl flows: blocked
-                vf = lo
-                best = fastest
-            else:
-                vf_lo, vf_hi = lo, hi
-                best = low
-                for _ in range(3):                           # ~0.14·sf resolution — под шаг физики
-                    mid = 0.5 * (vf_lo + vf_hi)
-                    pm = probe_pace(mid)
-                    if pm[3]:
-                        vf_lo, best = mid, pm
-                    else:
-                        vf_hi = mid
-                vf = vf_lo
-        phi, tau, flow, ok = best
-        self.v_open = vf if ok else 0.0
-        self.shed = float(np.clip(1.0 - vf / sf, 0.0, 1.0)) if ok else 1.0
-        self.phi = phi
-        self.tau_car = tau
-        self.tau_free = tau_ref(max(1e-2, vf * v_design))
-        self.flow = float(np.clip(flow, 0.0, 1.0))
-        self.pressure = float(np.clip(1.0 - self.flow, 0.0, 1.0))
-        # WHY forward is closed — geometry (a wall → back OUT) vs the teacher's stop (red/ped → WAIT).
-        # When even a crawl won't flow (v_open collapsed), read what blocks the lane straight ahead and
-        # ask which DOMINATES: geometric mass, or the teacher's paint (red stop-line / ped). A wall is
-        # mostly mass (a light's pole paints only a couple of geometric cells, far fewer than the stop-
-        # line's semantic ones). Comparing the areas is robust as the wall recedes on the way out (a
-        # strict «fills the whole lane» flickered to semantic mid-manoeuvre). No new solve.
-        self._sem_occ = sem_occ
-        corridor = np.abs(xx_hw) < body_hw * 2.0            # the car's own lane width
-        near = zz_u < 1.8
-        occ_ahead = (self.state == 2) & near[:, None] & corridor[None, :]
-        geom_n = int((occ_ahead & ~sem_occ).sum())
-        sem_n = int((occ_ahead & sem_occ).sum())
-        if self.v_open < 0.12 * sf and (geom_n + sem_n) > 0:
-            self.block = "geometry" if geom_n > sem_n else "semantic"
-        else:
-            self.block = "none"
-        # how far ahead the corridor's nearest mass sits (world-u; None = clear) — the reverse
-        # manoeuvre's own ruler: «отступай, пока дуге тела не хватит разгона», not a stopwatch
-        _occ_corr = (self.state == 2) & corridor[None, :]
-        _rows = np.where(_occ_corr.any(axis=1))[0]
-        self.block_z = (float((_rows.min() + 0.5) * _CZ) if _rows.size else None)
-        # ── DECISIONS: the solved φ is a value surface over every position — read the neighbour
-        # lanes as counterfactual STARTS, priced by the lane-change itself (same lateral authority
-        # the solver uses). «Если я сейчас перестроюсь, модель станет такой — и это лучший вариант».
-        v_u = vf * v_design
-        self._v_u = v_u
-        self.lane_reads = []
-        best_off, best_val = 0.0, None
-        tau_here = tau if tau < BIG / 2 else None
-        for off in (-1.0, -0.5, 0.0, 0.5, 1.0):
-            mc = abs(off) / A_LAT                            # the same lateral authority, in time
-            # read the counterfactual where the lane change COMPLETES (z = v·mc) — at the cone's
-            # apex every lateral cell is honestly walled (you can't BE one lane over instantly),
-            # the offset start only exists downstream
-            zbk = int(np.clip(cz + (v_u * mc) / _CZ, 0, NZ - 1))
-            cxk = int(np.clip(cx + round(off / _CX), 0, NX - 1))
-            tk = float(phi[zbk, cxk])
-            tk = tk if tk < BIG / 2 else None
-            self.lane_reads.append((off, tk, mc))
-            if tk is not None and (best_val is None or tk + mc < best_val):
-                best_off, best_val = off, tk + mc
-        self.side = float(np.clip(best_off, -1.0, 1.0))
-        self.lane_gain = (float(np.clip((tau_here - best_val) / max(self.tau_free, 1e-9), 0.0, 1.0))
-                          if (tau_here is not None and best_val is not None) else
-                          (0.5 if best_val is not None else 0.0))
-        # THE INTENTION HOLDS (Igor: «траектория стабильная, не перестраивается с нуля»): the
-        # line is the PREVIOUS one carried by my own motion, pulled toward the fresh descent —
-        # it settles in a few builds yet still follows a genuine re-route. Display + gaze read
-        # it; the wheel's escape lean keeps reading the fresh descent (no added control lag).
-        fresh = self.trajectory(max_steps=96)
-        blended = False
-        if self.intent is not None and len(self.intent) > 3 and len(fresh) > 3:
-            ds_c, yaw = getattr(self, "_warp", (0.0, 0.0))
-            old = np.asarray(self.intent, dtype=float)
-            old[:, 0] -= ds_c                                  # the world slid back past me
-            old[:, 1] -= yaw * (old[:, 0] + 0.5) * (_CZ / _CX)
-            old = old[old[:, 0] >= 0.5]                        # the passed part left the line
-            if len(old) > 3:
-                ti = np.linspace(0.0, 1.0, 48)
-
-                def _rs(p):
-                    t = np.linspace(0.0, 1.0, len(p))
-                    return np.stack([np.interp(ti, t, p[:, 0]), np.interp(ti, t, p[:, 1])], 1)
-
-                mix = 0.65 * _rs(old) + 0.35 * _rs(np.asarray(fresh, dtype=float))
-                self.intent = [(float(z), float(x)) for z, x in mix]
-                blended = True
-        if not blended:
-            self.intent = [(float(z), float(x)) for z, x in fresh]
-        return self
-
-    # ── readouts ─────────────────────────────────────────────────────────────
-    def _phi_at(self, fy: float, fx: float) -> float:
-        """Bilinear φ at float BEV coords (blocked cells capped so the surface stays finite)."""
-        p = self._phi_capped
-        iy = int(np.clip(fy, 0, NZ - 2)); ix2 = int(np.clip(fx, 0, NX - 2))
-        ty, tx = fy - iy, fx - ix2
-        return float((p[iy, ix2] * (1 - tx) + p[iy, ix2 + 1] * tx) * (1 - ty)
-                     + (p[iy + 1, ix2] * (1 - tx) + p[iy + 1, ix2 + 1] * tx) * ty)
-
-    def trajectory(self, max_steps=64, start=None, max_time_s=None):
-        """The wave's own STREAMLINE — descend the bilinear ∇φ in float BEV coords, half-cell
-        steps, from the car (or any counterfactual START). A wave has a continuous gradient: the
-        old integer neighbour-argmin sawtoothed across the flat valley (dx sign-flipping tick to
-        tick) and could exit through a pure 90° side-step — a discretisation artifact the physics
-        never had (Igor: «это же волна, она не может резко так скатываться»). [(z, x)] floats;
-        max_steps keeps its old meaning — path length in CELLS.
-
-        max_time_s — the INTENTION HORIZON: stop where the path's own elapsed time (φ_start −
-        φ_here) exceeds it. The viewer draws «куда доеду за ~3с», not the descent's full run to
-        the goal — the full line ended at the horizon rows where perspective flattens any lateral
-        move into a fake 90° shelf, and its length flickered with goal distance (Igor's пп. 1, 4)."""
-        if self.phi is None:
-            return []
-        # cap blocked cells to a finite ceiling: the gradient then points smoothly AWAY from
-        # walls instead of exploding across the BIG boundary
-        self._phi_capped = np.minimum(self.phi, 3.0 * float(np.max(np.where(self.phi < BIG / 2,
-                                                                            self.phi, 0.0))) + 1.0)
-        y0s, x0s = start if start is not None else (1, NX // 2)
-        fy, fx = float(y0s), float(x0s)
-        path = [(fy, fx)]
-        step = 0.5
-        cur = self._phi_at(fy, fx)
-        phi0 = cur
-        for _ in range(int(max_steps / step)):
-            if max_time_s is not None and (phi0 - cur) >= max_time_s:
-                break
-            iy = int(np.clip(fy, 0, NZ - 2)); ix2 = int(np.clip(fx, 0, NX - 2))
-            ty, tx = fy - iy, fx - ix2
-            p = self._phi_capped
-            gz = ((p[iy + 1, ix2] - p[iy, ix2]) * (1 - tx)
-                  + (p[iy + 1, ix2 + 1] - p[iy, ix2 + 1]) * tx)
-            gx = ((p[iy, ix2 + 1] - p[iy, ix2]) * (1 - ty)
-                  + (p[iy + 1, ix2 + 1] - p[iy + 1, ix2]) * ty)
-            n = float(np.hypot(gz, gx))
-            if n < 1e-9:
-                break
-            ny2 = float(np.clip(fy - step * gz / n, 0.0, NZ - 1.0))
-            nx3 = float(np.clip(fx - step * gx / n, 0.0, NX - 1.0))
-            nxt = self._phi_at(ny2, nx3)
-            if nxt >= cur - 1e-9:                 # reached the goal plateau / a basin floor
-                break
-            fy, fx, cur = ny2, nx3, nxt
-            path.append((fy, fx))
-        # SMOOTH the descent into a gentle least-action CURVE (Igor: «слегка изогнутая кривая, не ёлочка;
-        # волновая система — это система кривых»). The per-cell descent zig-zags on the Manhattan-anisotropic
-        # φ — a discretisation herringbone the wave never had. Fit a low-order parametric curve (z(t), x(t)):
-        # degree 2 = one gentle bend (one anchor point on the line), degree 3 = an S (two anchors — его
-        # «синусоида»). Least-squares averages the zig-zag into the curve the field means; escape_dir (the
-        # steer) then reads a clean lateral drift instead of sawing. The endpoints (car, horizon) are honoured
-        # by the fit, so it can't wander off the descent — it just stops threading the grid's teeth.
-        if len(path) >= 6:
-            pa = np.asarray(path, dtype=float)
-            t = np.linspace(0.0, 1.0, len(pa))
-            deg = 3 if len(pa) >= 9 else 2
-            cz = np.polyfit(t, pa[:, 0], deg); cx = np.polyfit(t, pa[:, 1], deg)
-            path = [(float(z), float(x))
-                    for z, x in zip(np.polyval(cz, t), np.polyval(cx, t))]
-        return path
-
-    def lane_paths(self, max_steps=24, max_time_s=None):
-        """Ghost descents from the counterfactual lane-change COMPLETION cells — «если перестроюсь,
-        модель станет такой» made visible. [(off_hw, [(z_bin, x_bin), ...])] for readable offsets."""
-        out = []
-        v_u = float(getattr(self, "_v_u", 1.0))
-        for off, tk, mc in self.lane_reads:
-            if tk is None or abs(off) < 1e-9:
-                continue
-            sz = int(np.clip(1 + (v_u * mc) / _CZ, 0, NZ - 1))
-            sx = int(np.clip(NX // 2 + round(off / _CX), 0, NX - 1))
-            out.append((off, self.trajectory(max_steps=max_steps, start=(sz, sx),
-                                             max_time_s=max_time_s)))
-        return out
-
-    def time_index(self, tr, t_s: float) -> int:
-        """First streamline point whose elapsed φ-time reaches t_s — «где буду через t_s, если
-        следовать полю». φ IS arrival time, so the descent is its own forward model: no body
-        simulator, the prediction was already solved. Reads that steer the body start THERE —
-        the segment before it is committed (field age + actuation lag), no command issued now
-        can change it."""
-        if t_s <= 1e-6 or len(tr) < 4:
-            return 0
-        phi0 = self._phi_at(tr[0][0], tr[0][1])
-        for j, (fy, fx) in enumerate(tr):
-            if (phi0 - self._phi_at(fy, fx)) >= t_s:
-                return min(j, len(tr) - 3)
-        return len(tr) - 3
-
-    def escape_dir(self, steps=12, from_time_s=0.0):
-        """Lateral lean of the field's own way out ∈ [−1..1] (+ = right), read at clinches. The
-        medium is top-down: the shadow BEHIND a mass is UNKNOWN — fog at a cost, not a wall — so
-        the plain descent already threads «за зданием» (the separate BEV rescue pass dissolved
-        into the medium, 2026-07-04). from_time_s starts the read at the streamline point that
-        far ahead in the field's OWN time — the committed-path subtraction (probe 2026-07-09:
-        the advance buys the wheel a lighter filter; offroad/contacts −20% at equal saw)."""
-        tr = self.trajectory(max_steps=steps + 2 + (8 if from_time_s > 1e-6 else 0))
-        if len(tr) < 4:
-            return 0.0
-        i0 = self.time_index(tr, from_time_s)
-        k = min(i0 + steps, len(tr) - 1)
-        return float(np.clip((tr[k][1] - tr[i0][1]) * _CX, -1.0, 1.0))
-
-    def mover_ghosts(self):
-        """Each mover's raced FUTURE for the viewer overlay: [(row, col, r_px)] retina coords —
-        «где он будет, когда я туда доеду» (the ghost ring the viewer draws)."""
-        if self.phi is None:
-            return []
-        out = []
-        for (z0, x0, rad_hw, vz, vx) in self.movers:
-            zb = int(np.clip(z0 / _CZ, 0, NZ - 1)); xb = int(np.clip((x0 + X_MAX) / _CX, 0, NX - 1))
-            tloc = float(np.clip(self.phi[zb, xb], 0.0, 6.0))
-            zg, xg = z0 + vz * tloc, x0 + vx * tloc
-            if not (0.0 <= zg < Z_MAX and -X_MAX < xg < X_MAX):
-                continue
-            pt = self.to_image([(zg / _CZ - 0.5, (xg + X_MAX) / _CX - 0.5)])
-            if not pt:
-                continue
-            t_g = float(np.clip(self._t_of(zg, self._law), 1e-3, 1.0))
-            r_px = max(3.0, rad_hw * float(self._hw_px(t_g)) * (1.0 + 0.4 * tloc))
-            out.append((pt[0][0], pt[0][1], r_px))
-        return out
-
-    def to_image(self, pts):
-        """Inverse projection: BEV points [(z_bin, x_bin)] → retina [(row, col)] for the POV
-        overlay (the viewer draws ON what the eye sees; the substrate never sees the overlay)."""
-        if self._t_row is None:
-            return []
-        out = []
-        fh = len(self._t_row)                                # t_row ASCENDS with the row (nearness
-        for (zb, xb) in pts:                                 # grows toward the bumper)
-            z = (zb + 0.5) * _CZ
-            t = float(np.clip(self._t_of(z, self._law), 1e-3, 1.0))
-            r = int(np.clip(np.searchsorted(self._t_row, t), 0, fh - 1))
-            hw = float(self._hw_px(t))
-            c = (self._fw - 1) / 2.0 + ((xb + 0.5) * _CX - X_MAX) * hw
-            out.append((r + self.y0, float(np.clip(c, 0, self._fw - 1))))
-        return out
-
-    def phi_image(self):
-        """The BEV field painted back onto the pixels that fed it — isochrones/veil on the POV.
-        Returns (phi_px with BIG where unreached, ok_mask), field coords (add y0 for retina)."""
-        if self.phi is None or self._pix is None:
-            return None, None
-        iz, ix, ok = self._pix
-        return self.phi[iz, ix], ok
+# ⊗⊗⊗⊗ КЛАСС `AffordanceField` УДАЛЁН 08-06. Поле переехало в координаты глаза 08-04
+# (`process/eye_field.py`), но старый орган пережил переезд и продолжал жить: им судил
+# задний ход (`drive_runner._look_behind`) и пять проб, а в тике стоял псевдоним
+# `EyeField as AffordanceField`, из-за которого имя снесённого органа ходило по коду.
+# Два поля отвечали на ОДИН вопрос разной геометрией и разошлись бы молча — оба говорят
+# строкой `block`. ⊙ Модуль остаётся: из него живут `BIG`, `_GATE_K`, `ground_domain`,
+# `solve_field`, `_sweep` и константы старой сетки (их читают вьюер, воксель и тик).

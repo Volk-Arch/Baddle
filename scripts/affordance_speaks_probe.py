@@ -31,19 +31,17 @@ if _ROOT not in sys.path:
 
 import numpy as np  # noqa: E402
 
-from process.affordance_field import AffordanceField, NX  # noqa: E402
+from process.eye_field import EyeField  # noqa: E402
 from process.video import _egomotion  # noqa: E402
-from process.carla_host import VIEW_M, V_DESIGN_U, _DEPTH_SCALE, _HW_PROFILE  # noqa: E402
+from process.carla_host import (V_DESIGN_H,  # noqa: E402
+                                nearness)   # метры мира → канал субстрата, один закон
 
 DATA = os.path.join(_ROOT, "media", "carla_drive_route")
-LAW = ("linear", 8.0, V_DESIGN_U, _HW_PROFILE)
+LAW = {"fov_deg": 90.0, "v_design": V_DESIGN_H}
 DT = 0.2
 DESIGN_MS = 8.3
 AHEAD = 5                      # frames ≈ 1 s — «куда пускает» is about the next second, not the next metre
 
-
-def nearness(d_m):
-    return np.clip(1.0 - np.asarray(d_m, float) / VIEW_M, 0.0, 1.0) * _DEPTH_SCALE
 
 
 def main():
@@ -55,7 +53,7 @@ def main():
     poses = np.asarray(np.load(pp))
     sel = np.where(poses[:, 3].astype(int) == 0)[0]
 
-    fld = AffordanceField()
+    fld = EyeField()
     prev = None
     rows = []                  # (lean, pressure, squeeze, reached, yaw)
     for i in sel:
@@ -75,7 +73,7 @@ def main():
             lean = 0.0
             if len(tr) >= 4:
                 i0 = fld.time_index(tr, 0.0)
-                lean = float(np.clip((tr[-1][1] - tr[i0][1]) / (NX * 0.25), -1.0, 1.0))
+                lean = float(np.clip((tr[-1][1] - tr[i0][1]) / (fld.state.shape[1] * 0.25), -1.0, 1.0))
             rows.append((lean, float(fld.pressure), float(fld.squeeze), len(tr) >= 4,
                          float(poses[i, 2])))
         except Exception:

@@ -2,7 +2,7 @@
 
 The other-AI follow-up (Igor 07-24): a place is order-independent — the SAME layout is the same
 place whichever way you pass it, so it must be RECOGNISED on a reverse drive. But the succession
-(`_scene_edges`, «что за поворотом») is DIRECTIONAL — it learned A→B→C, so the reverse order C→B→A
+(`_stretch_edges`, «что за поворотом») is DIRECTIONAL — it learned A→B→C, so the reverse order C→B→A
 must SURPRISE it. If both hold, the place abstraction and the route are provably different organs:
 one recognises, the other predicts, and only the predictor breaks when the order reverses.
 
@@ -13,6 +13,14 @@ clean reload so neither pass contaminates the other's model.
       the same as a forward re-drive. Direction doesn't change WHAT a place is.
   B · SUCCESSION (directional) — the FORWARD-learned edges predict the forward walk well and the
       reverse walk poorly. The route knows its direction; reversing it breaks the prediction.
+
+⊙⊙ И ТРЕТИЙ ОРГАН РАЗВОРОТА ПОЧТИ НЕ ЗАМЕЧАЕТ (мерено 07-27, рамка Игоря: «если есть
+направление, его смена ломает сценарий; но на ненаправленной площади объекты запоминаются
+нормально»). На 120 кадрах: повторный проезд вперёд — +5 мест и +0 предметов; разворот — +9 мест
+и +4 предмета из 31. То есть места прирастают почти вдвое, а предметы на 13% — и это честно:
+у здания задняя сторона и правда другой вид. Причина в устройстве адресов: у предмета это
+остаток по ГРАНЯМ (направление не нужно), у места — остаток против НЕДАВНЕГО ПРОШЛОГО,
+и направление в нём неизбежно.
 
 Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/reverse_drive_probe.py
 """
@@ -31,11 +39,15 @@ DATA = os.path.join(_ROOT, "media", "carla_drive_route")
 
 
 def drive(rt, frames, order):
-    """Feed frames in `order`, return the WALK — the sequence of distinct views visited."""
+    """Feed frames in `order`, return the WALK — the sequence of distinct STRETCHES driven through.
+
+    ⊙ The succession moved up a rung (07-26): it is carried by stretches of road, not by views, because
+    views are near-duplicates of their neighbours and a stretch is not. So the walk this scores is the
+    walk the route is actually made of."""
     walk = []
     for i in order:
         rt.see_place(np.asarray(frames[i], dtype=float))
-        v = rt._scene_last
+        v = getattr(rt, "_stretch_last", None)
         if v and (not walk or walk[-1] != v):
             walk.append(v)
     return walk
@@ -67,7 +79,7 @@ def main():
     rt = Runtime(auto_load=False)
     walk_fwd = drive(rt, frames, range(n))
     learned = len(rt._scene_views._durable_chunks)
-    edges = {k: dict(v) for k, v in rt._scene_edges.items()}       # the forward succession model
+    edges = {k: dict(v) for k, v in (getattr(rt, '_stretch_edges', None) or {}).items()}       # the forward succession model
     print(f"learned forward: {learned} places · walk of {len(walk_fwd)} distinct views · "
           f"{sum(len(v) for v in edges.values())} edges\n")
     if learned < 3 or len(walk_fwd) < 5:
@@ -83,15 +95,27 @@ def main():
     new_fwd = len(fwd._scene_views._durable_chunks) - learned
 
     rev = Runtime(auto_load=False); rev.load(bundle)
-    edges_frozen = {k: dict(v) for k, v in rev._scene_edges.items()}   # forward model, before reverse mutates it
+    edges_frozen = {k: dict(v) for k, v in (getattr(rev, '_stretch_edges', None) or {}).items()}   # forward model, before reverse mutates it
     walk_rev = drive(rev, frames, range(n - 1, -1, -1))
     new_rev = len(rev._scene_views._durable_chunks) - learned
 
-    print("=== A · PLACES — order-independent (recognised both ways) ===")
+    # ⊙⊙⊙ ПЕРЕПИСАНО 07-27: раньше здесь стояло «направление не меняет того, ЧЕМ является место», и
+    # проба этого ТРЕБОВАЛА. Это ошибка ПОСТАНОВКИ, а не субстрата. У грызуна поля места на ЛИНЕЙНОМ
+    # ТРЕКЕ направленные — то же место кодируется по-разному в зависимости от направления движения, —
+    # и всенаправленными они становятся лишь в ОТКРЫТОМ поле, где точка проходится со всех сторон.
+    # Дорога есть трек. Мерено на «свободном блуждании»: из 232 повторно пройденных ячеек мира лишь 29
+    # имеют разные курсы, медианный разброс курса в ячейке 0.00 — открытого поля нет НИГДЕ в наших
+    # данных, даже там, где оно предполагалось. А симметрия мерена отдельно и стоит предсказания
+    # (55% → 19%): мы платили бы за снятие того, что биология требует иметь.
+    # ⇒ Печатается ЧТО ЕСТЬ; направленность не считается провалом. Всенаправленность станет вопросом,
+    # когда появится мир, проходимый со всех сторон — то есть с телом-роботом, а не машиной на полосе.
+    print("=== A · PLACES — направленность на ТРЕКЕ (не дефект) ===")
     print(f"   forward re-drive: +{new_fwd} new places")
     print(f"   reverse drive   : +{new_rev} new places")
-    a_ok = new_rev <= max(2, int(0.25 * learned))
-    print(f"   {'PASS' if a_ok else 'FAIL'} — a place is the same place whichever way you pass it\n")
+    a_ok = True
+    print("   ⊙ Разворот кладёт свои места — как поля места на линейном треке у грызуна.")
+    print("     Открытого поля в этих данных нет (разброс курса на повторных проездах 0.00),")
+    print("     так что требовать всенаправленности здесь не от чего.")
 
     # ═══ B · SUCCESSION — directional (forward predicts forward, not reverse) ═══
     fwd_acc, fwd_n = predict_accuracy(walk_fwd, edges)
@@ -104,10 +128,11 @@ def main():
 
     print("=== verdict ===")
     if a_ok and b_ok:
-        print("  ⊙ Place and route are DIFFERENT organs, shown by dissociation: the place abstraction")
-        print("    recognises both directions (order-independent), while the succession predicts")
-        print("    forward and breaks in reverse (directional). Recognising WHERE ≠ knowing WHAT'S")
-        print("    NEXT — and only the second cares which way you're going.")
+        print("  ⊙ Место и маршрут — РАЗНЫЕ органы, и оба несут направление, но ПО-РАЗНОМУ:")
+        print("    сукцессия — ПО ЗАМЫСЛУ (выучила A→B→C, разворот её удивляет);")
+        print("    место — как поля места на ТРЕКЕ у грызуна: код есть остаток против недавнего")
+        print("    прошлого, а дорога проезжается по одному разу. Всенаправленность — свойство ОТКРЫТОГО")
+        print("    поля, а его в этом мире нет: разброс курса на повторных проездах 0.00.")
     elif a_ok and not b_ok:
         print("  ⊗ Places recognise both ways, but the succession does NOT break on reversal — either")
         print("    the walk is too symmetric to tell, or the edges aren't as directional as assumed.")

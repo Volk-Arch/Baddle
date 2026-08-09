@@ -34,6 +34,7 @@ Cost: 1 extra LLM call per negative-RPE task. Energy depletes the same
 from __future__ import annotations
 
 from typing import Any
+from utils.swallow import swallowed
 
 
 # Trigger threshold — only reflect on meaningfully-negative RPE.
@@ -145,7 +146,7 @@ def maybe_reflect_on_outcome(
             "reflection": response[:400],
         })
     except Exception:
-        pass
+        swallowed()
     return nid
 
 
@@ -293,7 +294,7 @@ def maybe_reflect_on_habits(runtime: Any) -> int | None:
             "reflection": response[:400],
         })
     except Exception:
-        pass
+        swallowed()
     return nid
 
 
@@ -376,7 +377,7 @@ def maybe_retrospect(runtime: Any) -> int | None:
             "moments": len(moments), "drift": drift,
         })
     except Exception:
-        pass
+        swallowed()
     return nid
 
 
@@ -474,7 +475,7 @@ def maybe_reflect_on_4f_patterns(runtime: Any) -> int | None:
             "reflection": response[:400],
         })
     except Exception:
-        pass
+        swallowed()
     return nid
 
 
@@ -552,7 +553,7 @@ def _evening_recap(runtime: Any, today: dict) -> tuple[str, dict] | None:
             if bits:
                 event_ctx = "Что было по ходу: " + "; ".join(bits) + ".\n"
     except Exception:
-        pass
+        swallowed()
 
     low = valence_mean < _EVENING_VALENCE_LOW
     done_str = ("ничего так и не закрыл" if completed == 0
@@ -656,7 +657,7 @@ def maybe_evening_briefing(runtime: Any, now: Any = None) -> int | None:
                 "node_id": nid, "low": meta["low"],
             })
     except Exception:
-        pass
+        swallowed()
     return nid
 
 
@@ -743,5 +744,5 @@ def maybe_rephrase_stale(runtime: Any) -> int | None:
             "node_id": nid, "text": (node.text if node else "")[:200],
         })
     except Exception:
-        pass
+        swallowed()
     return nid

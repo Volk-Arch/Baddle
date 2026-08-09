@@ -45,7 +45,8 @@ from scripts.episode_bind_probe import _Eye  # noqa: E402
 _WHICH = (sys.argv[1] if len(sys.argv) > 1 else "drive").strip().lower()
 DATA = os.path.join(_ROOT, "media",
                     "carla_route" if _WHICH.startswith("r") else "carla_drive_route")
-N_FIX, FOVEA_FRAC, SEED = 3, (0.55, 0.40), 7
+from process.saccade import FOVEA_PX          # НЕ копия: кроп — тот, что режет сам глаз
+N_FIX, SEED = 3, 7
 
 
 def attend(eye, frame, depth, proj):
@@ -58,7 +59,7 @@ def attend(eye, frame, depth, proj):
         yi = np.linspace(0, d.shape[0] - 1, prio.shape[0]).astype(int)
         xi = np.linspace(0, d.shape[1] - 1, prio.shape[1]).astype(int)
         d = d[np.ix_(yi, xi)]
-    fh, fw = max(1, int(H * FOVEA_FRAC[0])), max(1, int(W * FOVEA_FRAC[1]))
+    fh, fw = max(1, min(FOVEA_PX[0], H)), max(1, min(FOVEA_PX[1], W))
     out = []
     for _ in range(N_FIX):
         if not np.any(prio > 0):

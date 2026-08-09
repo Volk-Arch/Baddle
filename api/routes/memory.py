@@ -4,6 +4,7 @@ from __future__ import annotations
 from flask import Blueprint, Response, jsonify, render_template, request
 
 from .._core import get_runtime
+from utils.swallow import swallowed
 
 bp = Blueprint("memory", __name__)
 
@@ -296,7 +297,7 @@ def api_thinking_stream():
                 "icon": "💭",
             })
     except Exception:
-        pass
+        swallowed()
 
     # 3. Autonomous scout/pump graph nodes (last 30 nodes scanned).
     # ⚠ LIVE node types are scout_seed / pump_thought (graph-core rebuild) —
@@ -393,7 +394,7 @@ def api_thinking_stream():
             if len(book_seen) >= 6:
                 break
     except Exception:
-        pass
+        swallowed()
 
     # 7. Biological antenna — week-scale companion observations
     try:
@@ -410,7 +411,7 @@ def api_thinking_stream():
             })
 
     except Exception:
-        pass
+        swallowed()
 
     # Sort by wall_ts (epoch seconds) — uniform comparison. Items mix loop-ts
     # vs epoch in raw form, so sorting by "ts" would always float epoch к top.

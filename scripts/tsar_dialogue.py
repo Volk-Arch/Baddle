@@ -92,7 +92,9 @@ def _causal_lines(sp):
                 break
             if ln.strip().startswith("-"):
                 out.append(ln.strip().lstrip("- ").strip())
-        elif "Причинно — из твоей" in ln:
+        elif "По моей картине мира это связано так" in ln:   # ⚠ блок ПЕРЕИМЕНОВАН («the prompt stops
+            #   being NOTES ABOUT the substrate and becomes the substrate»); проба искала старую метку и
+            #   печатала пустоту — причинность при этом работала, 10 срабатываний за прогон
             grab = True
     return out
 

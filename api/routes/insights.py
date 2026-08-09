@@ -5,6 +5,7 @@ from flask import Blueprint, Response, jsonify, render_template, request
 from typing import Any
 
 from .._core import get_runtime
+from utils.swallow import swallowed
 
 bp = Blueprint("insights", __name__)
 
@@ -61,7 +62,7 @@ def api_calibration_insights():
                 entry["readiness"] = readiness.readiness(cat, current_chem)
                 entry["readiness_obs_count"] = readiness.observation_count(cat)
             except Exception:
-                pass
+                swallowed()
         categories[cat] = entry
 
     # 4F counts + timeline. Returns up к 50 most recent 4F entries с phase
@@ -143,7 +144,7 @@ def api_calibration_insights():
             tw_phases = rt.substrate.timewaves.phases()
             current_phases = list(tw_phases) if tw_phases is not None else []
     except Exception:
-        pass
+        swallowed()
 
     return jsonify({
         "categories": list(categories.values()),

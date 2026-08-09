@@ -25,12 +25,36 @@ import sys
 import time
 
 import numpy as np
+from utils.swallow import swallowed
 
-VIEW_M = 60.0                 # visible range in metres ↔ the field's Z_MAX span (1 u = 7.5 m)
-U_PER_M = 8.0 / VIEW_M
-V_DESIGN_U = 8.3 * U_PER_M    # design pace ≈ 30 km/h city cruise, in field units/s
-_HW_PROFILE = (0.012, 0.36)   # road half-width ruler vs nearness — city lane geometry, fov 90°
+VIEW_M = 60.0                 # visible range in metres ↔ the field's Z_MAX span
+# ⊙⊙ ЕДИНИЦА ПОЛЯ — ВЫСОТА ГЛАЗА (см. `affordance_field`), поэтому и объявленный темп в ней же.
+# Прежде здесь жила «единица поля» (1 u = 7.5 м) — третья шкала дальности на тракте, существовавшая
+# только затем, чтобы её переводили. Снята вместе с переводом.
+EYE_H_M = 1.5                 # высота глаза — та же, которой снята вся media (`phase_visual`)
+H_PER_M = 1.0 / EYE_H_M
+V_DESIGN_H = 8.3 * H_PER_M    # design pace ≈ 30 km/h city cruise, in EYE-HEIGHTS/s
 _DEPTH_SCALE = 16.0           # bumper-row nearness family (drive_world parity)
+
+
+def nearness(d_m):
+    """Camera METRES → the substrate's depth channel: NEARNESS (bumper 16 … out of range 0).
+
+    The substrate has no metres in any organ — every depth reader here is written against nearness
+    (`ground_domain`: «sky rows sit at ~0»; `_select_gaze` reads a fovea NEARER than the scene).
+    This is the one law that turns a world's ruler into that channel; the recorded captures under
+    `media/*/depths.npy` keep raw metres, so anything replaying them must pass through here. Handed
+    to probes rather than re-derived per file — four copies of the same clip lived in scripts/."""
+    return np.clip(1.0 - np.asarray(d_m, dtype=float) / VIEW_M, 0.0, 1.0) * _DEPTH_SCALE
+
+
+def _m_per_px(depth_m: float, width_px: int, fov_deg: float = 90.0) -> float:
+    """Метров на пиксель на дальности `depth_m`: кадр покрывает `2·d·tan(FOV/2)` метров по ширине.
+    ⚠ Ширина берётся У ТОГО МАССИВА, который меряется, а не из глобального объявления сетчатки —
+    этот хост её не объявляет, и опора на неё стала бы новым молчаливым стыком вместо убранного.
+    ⚠⚠ И угол приходит АРГУМЕНТОМ, а не из `phase_visual`: тот импортирует torch, которого на
+    интерпретаторе этого хоста нет. Объявление живёт у субстрата; сюда оно приезжает числом."""
+    return 2.0 * float(depth_m) * math.tan(math.radians(fov_deg) / 2.0) / float(width_px)
 
 
 def _to_retina(hi: np.ndarray, s: int) -> np.ndarray:
@@ -52,7 +76,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
 
     shm = shared_memory.SharedMemory(name=shm_name)
     ring = DriveRing(shm, w=cfg["w"], h=cfg["h"], S=cfg.get("render_scale", 2),
-                     K=cfg.get("ring_slots", 4), eyes=False)
+                     K=cfg.get("ring_slots", 4), eyes=bool(cfg.get("eyes", False)))
     client = carla.Client(cfg.get("carla_host", "127.0.0.1"), int(cfg.get("carla_port", 2000)))
     client.set_timeout(15.0)
     world = client.get_world()
@@ -76,7 +100,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 try:
                     a.destroy()
                 except Exception:
-                    pass
+                    swallowed()
         # the charger is the body the longitudinal hold-map was MEASURED on (step probe
         # 2026-07-09: ff ≈ 0.28+0.045·v_t); an arbitrary garage pick handed us a Sprinter van
         vbp = (bp.filter("vehicle.dodge.charger") or bp.filter("vehicle.*model3*")
@@ -123,7 +147,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 tf.location.z += 0.3
                 ego.set_transform(tf)
         except Exception:
-            pass
+            swallowed()
         # AUTOPILOT — env-gated: the CARLA Traffic Manager drives (reliable road-following that CLOSES
         # loops through the block) while the substrate still SEES every frame (held field) and the IMU
         # logs the real turns. For CAPTURING a loop-closing drive when the newborn policy won't gas —
@@ -140,15 +164,28 @@ def host_main(shm_name: str, cfg: dict) -> None:
         spectator = world.get_spectator()          # the UE4 window follows the ego — «в открытом
         #                                            движке общий вид, субстрата не видно» (Igor)
 
-        def cam(kind, w, h, x=1.3, z=1.6, yaw=0.0):
+        # ⊙⊙ ГЕОМЕТРИЯ ОБЪЯВЛЯЕТСЯ ТЕМ, КТО КАМЕРУ СТАВИТ. Угол и высота глаза из кадра не выводятся
+        # (см. `phase_visual`), а входят в дальность из плоскости пола `Z = h·f/(y − y₀)` — поэтому
+        # ставятся и объявляются ОДНОЙ строкой, чтобы не разъехались. Прежде «fov 90°» лежало здесь
+        # литералом и ещё дважды комментарием, а высота глаза 1.6 молча спорила с 1.5 у захвата.
+        # ⚠⚠ ЗДЕСЬ НЕЛЬЗЯ ЗВАТЬ ЗРИТЕЛЬНЫЙ АДАПТЕР. Этот хост живёт на `.venv-carla10` (py3.12, ABI
+        # колеса carla), где TORCH НЕТ ВОВСЕ, а `phase_visual` его импортирует — импорт убивает хост
+        # на старте. Я внёс это утром вместе с объявлением геометрии и не заметил: CARLA с тех пор не
+        # запускалась, и ни одна проба такого не видит. Мир публикует КАДРЫ; геометрию объявляет
+        # СУБСТРАТ на своей стороне (`drive_runner`, где он и знает, чем смотрит).
+        _CAM_FOV, _CAM_Z = 90.0, 1.6
+        _EYES = bool(cfg.get("eyes", False))
+        _BASE = float(cfg.get("baseline", 0.12))       # разнос глаз, м — геометрия источника
+
+        def cam(kind, w, h, x=1.3, z=_CAM_Z, yaw=0.0, y=0.0):
             cb = bp.find(kind)
             cb.set_attribute("image_size_x", str(w))
             cb.set_attribute("image_size_y", str(h))
-            cb.set_attribute("fov", "90")
+            cb.set_attribute("fov", str(_CAM_FOV))
             # RIGID explicitly: a springy attachment lets the camera nod against the body on
             # every manoeuvre — the own hood then WANDERS across the depth frame (rows 95..143)
             # and no standing-start body mask can pin it
-            a = world.spawn_actor(cb, carla.Transform(carla.Location(x=x, z=z),
+            a = world.spawn_actor(cb, carla.Transform(carla.Location(x=x, y=y, z=z),
                                                       carla.Rotation(yaw=yaw)), attach_to=ego,
                                   attachment_type=carla.AttachmentType.Rigid)
             actors.append(a)
@@ -157,6 +194,15 @@ def host_main(shm_name: str, cfg: dict) -> None:
             return q
 
         q_rgb = cam("sensor.camera.rgb", W, H)
+        # ⊙⊙⊙ ВТОРОЙ ГЛАЗ (`eyes: true` в конфиге). Пока его не было, живой заезд ехал на ДАРОВОЙ
+        # глубине — геометрии мира, которой у настоящей машины нет. С парой глубина ЗАРАБАТЫВАЕТСЯ
+        # органом (`_earned_disparity`): фаза габоров ⊕ плоскость пола, сложенные точностью.
+        # ⚠ Прежнее условие «законно только вместе с подъёмом до 1024» относилось к БЛОК-МАТЧИНГУ:
+        # у него предел `f·b` = 15 м при 256, а рулю нужно 60. У органа половина — ПЛОСКОСТЬ, а она
+        # геометрическая (`d = b·(y−y₀)/h`), ей нужен номер строки, а не разрешимый диспаритет, и
+        # предела у неё нет. При 256 дорога придёт до 60 м плоскостью, предметы до 15 м фазой —
+        # против полной слепоты за 15 м у блока. Поэтому пара законна и на нынешней плотности.
+        q_rgb_r = cam("sensor.camera.rgb", cfg["w"], cfg["h"], y=_BASE) if _EYES else None
         q_dep = cam("sensor.camera.depth", cfg["w"], cfg["h"])
         q_sem = cam("sensor.camera.semantic_segmentation", cfg["w"], cfg["h"])
         # REAR eye — the reverse manoeuvre's «глаз повернулся» (the numpy leg renders back=True;
@@ -195,13 +241,8 @@ def host_main(shm_name: str, cfg: dict) -> None:
         jolt_hist: "deque" = deque(maxlen=200)   # ~10s of MOVING samples — the surface's own baseline
         last_jolt_t = -9.0
 
-        # AUTO lateral ruler: the world declares its own road half-width, measured, not assumed —
-        # stand for a beat, read the semantic road run around the centre on the bumper rows over
-        # ~45 frames, take the median. (The sandbox hands its ruler analytically; a real rig earns
-        # it from the learned road edge later — this adapter earns it from the teacher channel.)
-        hw_meas = []
-        hw_meas_m = []                            # the same half-width in METERS (via the row's own
-        #                                           depth) — the ruler that sizes the BODY fraction
+        # Прогрев на месте: ~45 кадров с зажатым тормозом. Раньше он служил ДВУМ хозяевам — маске
+        # своего кузова и калибровке линейки дороги; вторая снята (см. ниже), остался один.
         body_stack = []                           # standing-start depth frames → own-body mask
         for _ in range(45):
             ego.apply_control(carla.VehicleControl(brake=1.0))
@@ -217,38 +258,13 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 dm_r = (a_d[:, :, 2].astype(np.float64) + a_d[:, :, 1] * 256.0
                         + a_d[:, :, 0] * 65536.0) / (2 ** 24 - 1) * 1000.0
                 body_stack.append(dm_r)
-                roadm = (tg == 1) | (tg == 24)
-                cxm = cfg["w"] // 2
-                for r in range(cfg["h"] - 1, cfg["h"] - 25, -1):
-                    if not roadm[r, cxm]:
-                        continue
-                    lo = cxm
-                    while lo > 0 and roadm[r, lo - 1]:
-                        lo -= 1
-                    hi2 = cxm
-                    while hi2 < cfg["w"] - 1 and roadm[r, hi2 + 1]:
-                        hi2 += 1
-                    hw_meas.append(0.5 * (hi2 - lo))
-                    # px → meters at this row's own road depth (fov 90°: W px span 2·d meters)
-                    d_r = float(np.median(dm_r[r, lo:hi2 + 1]))
-                    hw_meas_m.append(0.5 * (hi2 - lo) * 2.0 * d_r / cfg["w"])
             except Exception:
-                pass
-        hw_profile = _HW_PROFILE
-        if len(hw_meas) > 30:
-            b_est = float(np.clip(float(np.median(hw_meas)) / cfg["w"] - 0.012, 0.15, 0.48))
-            # BODY contract: my half-width over the road's own — a real car on a wide city road
-            # is far slimmer than the sandbox's 0.35 lane-filler; the fixed constant fattened
-            # config space and the pass between the stop line and parked cars read impassable
-            body_frac = 0.35
-            try:
-                bb_y = float(ego.bounding_box.extent.y)
-                road_hw_m = float(np.median(hw_meas_m))
-                if road_hw_m > 0.5:
-                    body_frac = float(np.clip(bb_y / road_hw_m, 0.08, 0.45))
-            except Exception:
-                pass
-            hw_profile = (0.012, b_est, body_frac)
+                swallowed()
+        # ⊗ ЗДЕСЬ СТОЯЛА КАЛИБРОВКА ЛИНЕЙКИ ДОРОГИ — двадцать пять строк, меривших полуширину
+        # асфальта по строкам прогрева, чтобы подогнать профиль `(a, b)` и долю тела. Снята целиком
+        # (08-04): поле выводит поперечную линейку из ОБЪЯВЛЕННОГО УГЛА тем же знаменателем, что и
+        # дальность, — калибровать нечего. Мерено, почему подгонка была не просто лишней, а вредной:
+        # профиль линеен по близости, перспектива есть 1/Z, и на 30 м он давал 49 px против 7.5.
         # OWN BODY IN THE DEPTH EYE — measured, not thresholded. UE5 hides the owner mesh from
         # the primary render (the RGB never shows the hood) but NOT from the depth SceneCapture:
         # the body sits as a permanent near surface across the lower frame (probe 2026-07-10:
@@ -268,7 +284,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
             body_px[0] = False
             if body_px.any():
                 print(f"[carla_host] own-body depth mask: {int(body_px.sum())} px", flush=True)
-        ring.init_header(fps, 6, ("linear", 8.0, V_DESIGN_U, hw_profile))
+        ring.init_header(fps, 6, {"fov_deg": _CAM_FOV, "v_design": V_DESIGN_H})
         import threading
         shared: dict = {}
         stop_evt = threading.Event()
@@ -309,7 +325,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 _tl.set_red_time(6.0)
                 _tl.set_yellow_time(1.5)
         except Exception:
-            pass
+            swallowed()
         red_stop = None            # (x, y) of MY lane's stop line while its light is red
         red_crossed = False
         while True:
@@ -400,7 +416,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
                     rb = body_px[_r]
                     if rb.any():
                         d_m[_r, rb] = d_m[_r - 1, rb]
-            nearness = np.clip(1.0 - d_m / VIEW_M, 0.0, 1.0) * _DEPTH_SCALE
+            near = nearness(d_m)
             tags = np.frombuffer(sem.raw_data, np.uint8).reshape(cfg["h"], cfg["w"], 4)[:, :, 2]
             sem_out = np.zeros_like(tags)
             sem_out[(tags == 1) | (tags == 24)] = 1          # Road + RoadLine — the drivable teacher
@@ -467,7 +483,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 fwd_r = ego.get_transform().get_forward_vector()
                 dxr, dyr = red_stop[0] - egol_r.x, red_stop[1] - egol_r.y
                 d_stop = math.hypot(dxr, dyr)
-                wt.light_dist = d_stop * U_PER_M
+                wt.light_dist = d_stop * H_PER_M
                 if (dxr * fwd_r.x + dyr * fwd_r.y) > 0.0:
                     # paint the stop line where the DEPTH says that distance lies on the road —
                     # the field turns semantic 2 into the full-width WAIT wall (sandbox parity)
@@ -510,16 +526,24 @@ def host_main(shm_name: str, cfg: dict) -> None:
                                     f"{_tp.location.y:.3f},{_tp.rotation.yaw:.3f},"
                                     f"{imu_latest['ay']:.4f},{imu_latest['gz']:.4f}\n")
                 except Exception:
-                    pass
-            speed_u = math.sqrt(v.x ** 2 + v.y ** 2) * U_PER_M
+                    swallowed()
+            speed_u = math.sqrt(v.x ** 2 + v.y ** 2) * H_PER_M
             wt.speed = speed_u / 2.6                         # telemetry family: world speed = u/s / s-gain
             wt.wheel = float(steer); wt.s += speed_u / 2.6 * (1.0 / fps)
             if kinds:
                 wt.lap_crashes += 1
-                ring.push_hit(kinds, min(1.5, speed_u / max(V_DESIGN_U, 1e-6)))
+                ring.push_hit(kinds, min(1.5, speed_u / max(V_DESIGN_H, 1e-6)))
             retina = _to_retina(hi, S)
             ring.publish(ctr, _meta_from(wt, sim_time, 0.0, 52.0),
-                         retina, nearness, sem_out, hi)
+                         retina, near, sem_out, hi)
+            if q_rgb_r is not None:                # ПАРА одного мгновения — субстрат заработает глубину
+                try:
+                    _rr = q_rgb_r.get(timeout=2.0)
+                    _rt = np.frombuffer(_rr.raw_data, np.uint8
+                                        ).reshape(cfg["h"], cfg["w"], 4)[:, :, [2, 1, 0]]
+                    ring.publish_right(retina, np.ascontiguousarray(_rt), sem_out, ctr, sim_time)
+                except Exception:
+                    swallowed()
             if ctr % 2 == 0:                       # chase-cam for the engine window — ~10Hz follow
                 #                                    (every 15 ticks JUMPED ~10m between updates)
                 try:
@@ -531,7 +555,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
                                        z=tf.location.z + 5.0),
                         carla.Rotation(pitch=-18.0, yaw=tf.rotation.yaw)))
                 except Exception:
-                    pass
+                    swallowed()
             shared["frame"] = hi
             shared["ctr"] = ctr
             shared["sim"] = sim_time
@@ -546,7 +570,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
             from process.drive_host import H_ERROR
             ring.header[H_ERROR] = 1.0
         except Exception:
-            pass
+            swallowed()
         traceback.print_exc()
     finally:
         try:
@@ -554,14 +578,14 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 stop_evt.set()
                 time.sleep(0.15)
         except Exception:
-            pass
+            swallowed()
         # ASYNC FIRST: if this process gets killed mid-cleanup, a world left in synchronous_mode
         # with no ticker freezes the whole simulator (the next client times out on connect — hit
         # exactly that after a 2s-wait kill). Actor sweep can fail later; the settings must not.
         try:
             world.apply_settings(original)
         except Exception:
-            pass
+            swallowed()
         for a in actors:
             try:
                 # a LISTENING sensor destroyed mid-stream is the classic UE4 crash-on-cleanup
@@ -570,12 +594,12 @@ def host_main(shm_name: str, cfg: dict) -> None:
                 if getattr(a, "is_listening", False):
                     a.stop()
             except Exception:
-                pass
+                swallowed()
         for a in actors:
             try:
                 a.destroy()
             except Exception:
-                pass
+                swallowed()
         ring.close()
         shm.close()
 

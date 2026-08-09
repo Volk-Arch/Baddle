@@ -2,7 +2,7 @@
 through a turn (the continuity that sidesteps the heading-fork). The foundation the lap-scale place-identity
 layer will ride on (docs/affordance-field.md: «Not a map — the lap-scale allocentric organ still waits»).
 
-Feeds carla_drive_route (driven, continuous, metric depth) through process.affordance_field.AffordanceField
+Feeds carla_drive_route (driven, continuous, metric depth) through process.eye_field.EyeField (AffordanceField
 with the CARLA sensor contract from process.carla_host (nearness = clip(1−d/60,0,1)·16; law linear,8,V_DESIGN).
 ego_dx from _egomotion (the same signal that tracked yaw at r=0.98). ONE field instance across the lap so
 `_held` persists and warps. Renders `_held` at frames spanning a corner → does the BEV structure ROTATE
@@ -24,24 +24,23 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.colors import ListedColormap  # noqa: E402
 
-from process.affordance_field import AffordanceField, NZ, NX, NB  # noqa: E402
+from process.eye_field import EyeField  # noqa: E402
 from process.video import _egomotion  # noqa: E402
-from process.carla_host import VIEW_M, V_DESIGN_U, _DEPTH_SCALE, _HW_PROFILE  # noqa: E402
+from process.carla_host import (V_DESIGN_H,  # noqa: E402
+                                nearness)   # метры мира → канал субстрата, один закон
 
 DATA = os.path.join(_ROOT, "media", "carla_drive_route")
-NZH = NZ + NB
-LAW = ("linear", 8.0, V_DESIGN_U, _HW_PROFILE)
+# ⊗ `NZH = NZ + NB` снято вместе со старой сеткой: у поля в координатах глаза нет
+# хвоста за бампером — вся сетка есть строки НИЖЕ ГОРИЗОНТА, то есть уже «вперёд».
+LAW = {"fov_deg": 90.0, "v_design": V_DESIGN_H}
 DT = 0.2                       # carla_drive_route: 4 ticks @ 20 Hz = 0.2 s between captured frames
 DESIGN_MS = 8.3
 
 
-def nearness(d_m):
-    return np.clip(1.0 - np.asarray(d_m, float) / VIEW_M, 0.0, 1.0) * _DEPTH_SCALE
-
 
 def run_lap(frames, depths, poses, lap_idx):
     sel = np.where(poses[:, 3].astype(int) == lap_idx)[0]
-    fld = AffordanceField()
+    fld = EyeField()
     prev = None
     held = []
     for i in sel:
@@ -93,11 +92,10 @@ def main():
         ax[0, col].imshow(np.asarray(frames[i], dtype=np.uint8))
         ax[0, col].set_title(f"f{i}\nyaw {y:.0f}°", fontsize=8)
         ax[0, col].axis("off")
-        # held BEV (bottom) — forward = UP, so flip rows; tail (NB) is behind the bumper
+        # held BEV (bottom) — forward = UP, so flip rows
         if hs is not None:
             ax[1, col].imshow(hs[::-1], cmap=cmap, vmin=0, vmax=3, aspect="auto",
                               interpolation="nearest")
-            ax[1, col].axhline(NZ - 0.5, color="w", lw=0.6, ls=":")   # bumper line (tail below)
         ax[1, col].axis("off")
     fig.suptitle("held affordance field through a corner — does the BEV structure track (rotate) through "
                  "the turn?  top: POV · bottom: _held BEV (up=forward, gray=unknown/fog, red=mass, green=road)",

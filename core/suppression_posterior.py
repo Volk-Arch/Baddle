@@ -228,7 +228,6 @@ class SuppressionPosterior:
     def update(
         self,
         observations: dict,
-        ts: Optional[float] = None,
         tracker=None,
     ) -> bool:
         """Apply observation к kernel bank.

@@ -106,7 +106,7 @@ def main():
         for v, laps in by.items():
             if len(laps) < 2:
                 continue
-            modal = {L: max(set(cs), key=cs.count) for L, cs in laps.items()}
+            modal = {L: max(sorted(set(cs)), key=cs.count) for L, cs in laps.items()}
             ls = sorted(modal)
             for a in range(len(ls)):
                 for b in range(a + 1, len(ls)):

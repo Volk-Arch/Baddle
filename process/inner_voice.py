@@ -11,6 +11,7 @@ inner voice).
 from __future__ import annotations
 
 from typing import Any
+from utils.swallow import swallowed
 
 # Each focus object frames WHAT the inner voice is about (the «о чём я сейчас»).
 _FOCUS_FRAME = {
@@ -40,7 +41,7 @@ def _focus_surface(rt: Any, focus: str) -> str:
                 if getattr(n, "type", "") in ("scout_seed", "pump_thought", "wave_response"):
                     return (getattr(n, "text", "") or "")[:120]
     except Exception:
-        pass
+        swallowed()
     return ""
 
 
@@ -86,5 +87,5 @@ def maybe_inner_voice(rt: Any, lang: str = "ru") -> "str | None":
     try:
         rt._emit_event("inner_voice", {"focus": focus, "text": text[:400]})
     except Exception:
-        pass
+        swallowed()
     return text
