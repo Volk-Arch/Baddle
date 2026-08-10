@@ -71,9 +71,7 @@ class EyeField:
         self.pedal = 0.0           # доля продольной власти тела, потребная чтобы прийти к v_plan
         self._sf = 1.0             # ПРОТИВ КАКОГО ТЕМПА посчитана лицензия (стык, молчавший до 08-05)
         self.shed = 0.0
-        self.flow = 1.0
         self.pressure = 0.0
-        self.tau_free = None
         self.block = "none"
         self.block_z = None
         self.squeeze = 0.0
@@ -463,9 +461,17 @@ class EyeField:
         _vn = max(float(v_now), 1e-2)
         self.pedal = (float(np.clip((v_plan * v_plan) / (_vn * _vn) - 1.0, -1.0, 1.0))
                       if reachable else -1.0)
-        self.tau_free = float(z_row[0]) / max(v_now, 1e-2)
-        self.flow = float(np.clip(self.tau_free / max(tau, 1e-9), 0.0, 1.0)) if reachable else 0.0
-        self.pressure = float(np.clip(1.0 - self.flow, 0.0, 1.0))
+        # ⊙⊙ ДАВЛЕНИЕ СЧИТАЕТСЯ ПРЯМО, БЕЗ ДВУХ ХРАНИМЫХ СТУПЕНЕЙ. `tau_free` (время свободного
+        # пробега до горизонта) и `flow` (его доля от времени прибытия) публиковались как ПОЛЯ и не
+        # читались НИКЕМ — ни продакшеном, ни пробами, ни вьюером; из них собиралось единственное
+        # живое число `pressure`, которое берёт чувство (`video`: `max(pressure, squeeze)` →
+        # `_feel("pressure")`). Две ступени одной формулы, разложенные по состоянию органа.
+        # ⊙ Это первый из ряда: поле хранит ДВАДЦАТЬ считываний, потому что решение дорого и его
+        # разбирают на числа один раз за тик. Величина, которую можно вывести из уже
+        # опубликованной, — не величина (правило уже стояло рядом, у `_pace_raw`).
+        _free = float(z_row[0]) / max(v_now, 1e-2)          # свободный пробег в СВОЁ время
+        self.pressure = float(np.clip(1.0 - (np.clip(_free / max(tau, 1e-9), 0.0, 1.0)
+                                             if reachable else 0.0), 0.0, 1.0))
         self._limits = {"d_vis": d_vis, "v_sight": v_sight, "mu_here": mu_here,
                         "v_plan": v_plan, "v_design": v_design,
                         "blocked_share": float(occ.mean()), "cells": int(nr * w),
