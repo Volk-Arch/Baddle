@@ -27,12 +27,18 @@ import time
 import numpy as np
 from utils.swallow import swallowed
 
-VIEW_M = 60.0                 # visible range in metres ↔ the field's Z_MAX span
 # ⊙⊙ ЕДИНИЦА ПОЛЯ — ВЫСОТА ГЛАЗА (см. `affordance_field`), поэтому и объявленный темп в ней же.
 # Прежде здесь жила «единица поля» (1 u = 7.5 м) — третья шкала дальности на тракте, существовавшая
 # только затем, чтобы её переводили. Снята вместе с переводом.
 EYE_H_M = 1.5                 # высота глаза — та же, которой снята вся media (`phase_visual`)
 H_PER_M = 1.0 / EYE_H_M
+# ⊗ БЫЛО `VIEW_M = 60.0` ГОЛЫМ ЧИСЛОМ, а рядом комментарий «↔ the field's Z_MAX span». Это ОДНА
+# граница в двух единицах, связанная только СЛОВАМИ: сдвинь `Z_MAX` или высоту глаза — и они
+# молча разъедутся, а разъехались бы они в законе близости, то есть во всей глубине CARLA.
+# ⊙ Теперь ВЫВЕДЕНА (`principles.md` §«ВЫБРАНО против ВЫВЕДЕНО ИЗ»): 40 высот × 1.5 м = те же 60.0,
+# число не меняется — меняется то, что оно больше не своё.
+from process.affordance_field import Z_MAX as _Z_MAX_H     # noqa: E402
+VIEW_M = float(_Z_MAX_H) * EYE_H_M      # предел видимости в МЕТРАХ — сторона МИРА, у субстрата их нет
 V_DESIGN_H = 8.3 * H_PER_M    # design pace ≈ 30 km/h city cruise, in EYE-HEIGHTS/s
 _DEPTH_SCALE = 16.0           # bumper-row nearness family (drive_world parity)
 
