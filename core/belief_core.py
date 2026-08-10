@@ -323,6 +323,13 @@ class BeliefCore:
         # the nearest node and call it a percept. «Смотрю в книгу, вижу фигу» is exactly that difference:
         # the letters arrive, nothing wins the field, and the honest answer is that nothing was seen.
         self._settled_won = _won
+        # ⊙⊙⊙ …и НАСКОЛЬКО решительно, а не только «хоть кто-нибудь». `_ev` уже считается каждый
+        # шаг как точность свидетельства для прайора (запас победителя над сильнейшим соперником,
+        # нормирован в [0,1] ПО ПОСТРОЕНИЮ) — и до сих пор наружу отдавался только его ЗНАК.
+        # ⊗ Мерено (`split_pressure_probe`): знак ВЫРОЖДЕН — на 12-24 посаженных узлах поле выигрывает
+        # в 100.0% оседаний при разбросе 0.0000, то есть как различитель он не существует. Величина
+        # без распределения ничего не сообщает; градация — сообщает.
+        self._settled_ev = _ev
         return theta
 
     def _node_matrix(self):
