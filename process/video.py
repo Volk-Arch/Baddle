@@ -2944,7 +2944,10 @@ class VideoStream:
         _s_win = 0.0
         if _cands:
             _c_best, _vh, _d_best, _s_win = max(_cands, key=lambda t: t[0])
-            self._flow_row = float(_yh + _d_best)   # ⊙окно: откуда снимается темп — `ground_flow_physics_probe`
+            # ⊗ ОКНО НАЗЫВАЛО НЕ ТУ ПРОБУ: стояло `ground_flow_physics_probe`, а он синтетический и
+            # этих величин не касается вовсе; читает их `drive_reference_probe` (чья вина в слабости
+            # темпа). Объявление, не исполненное кодом, — теперь свой класс в `wiring_probe` (W).
+            self._flow_row = float(_yh + _d_best)   # ⊙окно: откуда снимается темп — `drive_reference_probe`
             self._flow_agree = float(_c_best)       # ⊙окно: насколько там сошлось — тот же прибор
         else:
             _vh = 0.0
