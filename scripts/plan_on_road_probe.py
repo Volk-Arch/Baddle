@@ -92,7 +92,11 @@ def main():
                 continue
             if f.road is not None:
                 road_share.append(float(f.road.mean()))
-                goal_road.append(float(f.road[:2, :].mean()))
+                # ⊙ ЦЕЛЬ ЧИТАЕТСЯ У ОРГАНА, а не приближается первым из пяти правил. Стояло
+                # `f.road[:2, :]` — стенд вместо величины: он не знал ни бокового выхода на
+                # повороте, ни отсечки занятого, ни двух откатов. Цель опубликована 08-10.
+                if f.goal is not None:
+                    goal_road.append(float(f.road[f.goal].mean()) if f.goal.any() else 0.0)
                 mu = getattr(f, "mu", None)
                 if mu is not None and mu.shape == f.road.shape:
                     on, offm = mu[f.road], mu[~f.road]
