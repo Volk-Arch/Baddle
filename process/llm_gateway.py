@@ -866,27 +866,27 @@ class LLMGateway:
                     # the explanation. The anti-confab tail here is unconditional and
                     # stays worded HARD (the soft version measurably let qwen agree
                     # «да, помню»).
-                    # FAITHFULNESS lever (EXPERIMENT, Igor 2026-06-18) — `runtime._ground_firm`.
-                    # The IN-domain drift: recall IS present and relevant, yet the LLM embellishes /
-                    # contradicts it («сонная вода» = warm current that kills the light-weed → reinvented
-                    # as «стирает память»). Faithfulness is a CONTENT lever (the recall-→-sampling-sharpness
-                    # experiment was disproven — temperature isn't it). So firm the instruction: hold to the
-                    # FACTS that surfaced, don't add detail beyond them — while keeping the living voice
-                    # (not a dry quoter). Default off = the soft baseline.
-                    _firm = bool(getattr(runtime, "_ground_firm", False))
+                    # ⊗⊗ РЫЧАГ ВЕРНОСТИ СНЯТ 08-10 — ЧИТАТЕЛЬ БЕЗ ПРОИЗВОДИТЕЛЯ.
+                    # Здесь стояло `_firm = bool(getattr(runtime, "_ground_firm", False))` и две
+                    # ветки промпта под него (эксперимент 06-18 про IN-domain drift). Ставил его
+                    # РОВНО ОДИН файл — `scripts/_ground_firm_exp.py`, чей собственный докстринг
+                    # говорит «throwaway … Delete after». Два месяца спустя не снесён ни он, ни
+                    # рычаг, и в проде значение было False ВСЕГДА: ветка `_firm` не исполнялась
+                    # никогда, а `getattr` молча решал за неё.
+                    # ⊙ Найдено покрытием ЧАТА прибором `defaulted_probe` (08-10): на этом тракте
+                    # 30 чужих умолчаний против 5 на езде, и из 22 имён 21 оказалось законным
+                    # ленивым рождением — а это одно не заводит НИКТО. Класс зеркальный к
+                    # «производитель, переживший потребителя»: **потребитель без производителя**,
+                    # и умолчание у него не подстраховка, а единственный источник.
                     if lang == "ru":
-                        _lean = ("Держусь фактов из этого и не дописываю того, чего тут нет. "
-                                 if _firm else "")
                         header = (
-                            "Мне на это вспомнилось вот что. " + _lean +
+                            "Мне на это вспомнилось вот что. "
                             "Если того, о чём спрашивают, среди этого НЕТ (особенно на «помнишь, как "
                             "мы…?») — я так прямо и скажу, что не припоминаю, а не поддакну из "
                             "вежливости.")
                     else:
-                        _lean = ("I hold to the facts in it and add nothing that isn't here. "
-                                 if _firm else "")
                         header = (
-                            "Here is what surfaced for me on this. " + _lean +
+                            "Here is what surfaced for me on this. "
                             "If what is being asked is NOT among it (especially «remember when we…?») "
                             "I say plainly that I don't recall it, rather than agreeing out of "
                             "politeness.")
