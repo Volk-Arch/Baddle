@@ -1896,6 +1896,18 @@ class VideoStream:
         # правки, дал бы срабатывание в 22.9% тиков. ⊙ Это и есть цена калибровки по частоте: она
         # честна ровно до следующей правки органа, поэтому и живёт под гейтом ④, а не в докстринге.
         self.looming_threshold = float(looming_threshold)
+        # ⊙⊙⊙⊙ ТЕМП — ОДНА ВЕЛИЧИНА, ОДНА ЕДИНИЦА, ОДНО ИМЯ (перепись 08-10, рамка Игоря: «пять
+        # оставшихся имён темпа — это ведь не примитивные операции»). Он прав: примитив здесь ОДИН —
+        # «задержать ⊕ сравнить» со сдвигом по строкам земли (`_ground_flow`), а остальные имена были
+        # точками, где эта же величина пересекала границу и её переодевали в другие единицы. Хуже
+        # всех был `_last_speed = 1 + 0.04·_pace_abs`: ПЯТЬ потребителей тут же раскодировали его
+        # обратно `(x − 1)/0.04`, каждый со своим клипом, — аффинный перевод туда и назад, ноль
+        # содержания. Снят 08-10; единица объявлена здесь и одна на всех: ДОЛЯ ПРОЕКТНОГО ТЕМПА.
+        # ⚠ И инициализация ЯВНАЯ, чтобы читатели брали атрибут, а не `getattr` с числом: стык,
+        # отдающий 0.0 вместо поломки, невидим всем приборам (класс E).
+        self._gflow_sm = 0.0          # состояние фильтра, в высотах глаза/с
+        self._pace_abs = 0.0          # ТЕМП: доля проектного, сглаженная — единственное имя наружу
+        self._pace_raw = 0.0          # ⊙окно: он же до сглаживания — читает `drive_reference_probe`
         # OBJECT segmentation + tracking — a window of egomotion-compensated frames → temporal-activity
         # mask (the object stands out by its own motion) → silhouette wave-feature → RIDING attractor.
         # The object is held by CONTINUITY through view-changes, NOT recognised by class — assembled
@@ -2264,8 +2276,7 @@ class VideoStream:
                 # crosser stepping out) — the magno reflexes (looming, field) see the whole frame
                 # regardless. Recognition follows the eye, so this is what stops the tracker from
                 # birthing a proto per roadside glance at speed (objs 119→195/6min soak).
-                _spd_t = float(np.clip((float(getattr(self, "_last_speed", 1.0)) - 1.0) / 0.04,
-                                       0.0, 1.0))
+                _spd_t = float(np.clip(self._pace_abs, 0.0, 1.0))
                 _sig_t = 0.45 / (1.0 + 2.2 * _spd_t)
                 self._tunnel_sigma = _sig_t
                 _xn = getattr(self, "_tunnel_xn", None)
@@ -2960,8 +2971,9 @@ class VideoStream:
         # считает её оттуда. Величина, которую можно вывести из уже публикуемой, — не величина.
         # ⊙ СЫРАЯ оценка до сглаживания — чтобы можно было спросить, ЧЬЯ вина в покадровой слабости:
         # самого измерения или задержки фильтра. Без этой величины вопрос неразрешим.
+        # ⊙окно: сырой темп до сглаживания — читает `drive_reference_probe` (чья вина в слабости);
+        # `== 0` есть СЛЕПОТА канала, а не «стою» — величина, выводимая из публикуемой, не заводится
         self._pace_raw = float(max(0.0, _vh) / max(float(_law.get("v_design", 1.0)), 1e-6))
-        # ⊙окно: сырой темп до сглаживания — читает `drive_reference_probe` (чья вина в слабости)
         # ⊙ Сглаживание теперь идёт по САМОЙ СКОРОСТИ (высоты глаза/с), а не по пикселям сдвига:
         # пиксель у ближней строки и у дальней — разные величины, и усреднять их вместе значило бы
         # складывать несравнимое. Перевод стоит ДО сглаживания, каждая строка переводит своим `d`.
@@ -2975,17 +2987,14 @@ class VideoStream:
         # органа коррелирует: сдвига нет именно потому, что тело почти не двигалось, — значит ноль
         # тут свидетельство, а не умолчание, и фильтр обязан его принять. Затухание на 0.6 за слепой
         # кадр и есть правильный ответ: уверенность слабеет, но убеждение не костенеет.
-        self._gflow_sm = 0.6 * float(getattr(self, "_gflow_sm", 0.0)) + 0.4 * float(max(0.0, _vh))
+        self._gflow_sm = 0.6 * self._gflow_sm + 0.4 * float(max(0.0, _vh))
         self._pace_abs = float(self._gflow_sm / max(float(_law.get("v_design", 1.0)), 1e-6))
-        # ⚠ Прежняя шкала [1.0..1.04] остаётся ФОРМОЙ, в которой её читают потребители, но её
-        # содержимое теперь абсолютно: 1.04 = проектный темп, и выше 1.04 она законно уходит.
-        self._last_speed = 1.0 + 0.04 * self._pace_abs
         # I HEAR MY OWN ENGINE — the same forward-zoom pace drives a faint engine note into the
         # phonemic slot (auditory speed proprioception). runtime.hear_self_motion keeps it quiet,
         # presence-free and yielding to any real voice; decoupled from depth so it hums even where
         # the field can't build. Same pace normalisation the field uses below.
         try:
-            self.rt.hear_self_motion(float(np.clip((float(self._last_speed) - 1.0) / 0.04, 0.05, 1.0)))
+            self.rt.hear_self_motion(float(np.clip(self._pace_abs, 0.05, 1.0)))
         except Exception:
             swallowed()
         # my own image drift — the turn the world shows back; ONE tuple assignment (seq, value):
@@ -3047,7 +3056,7 @@ class VideoStream:
                 # иду быстрее проектного» — ровно то, из-за чего не срабатывал предел по кривизне.
                 # Нижний остаётся: 0.05 — не подгонка, а «я всё-таки двигаюсь», иначе тормозной путь
                 # обращается в ноль и обязательный участок исчезает.
-                spd = float(max(0.05, (float(self._last_speed) - 1.0) / 0.04))
+                spd = float(max(0.05, self._pace_abs))
                 # the sensor's declared nearness law (rectification-grade): the sim world hands its
                 # own; the disparity path is the pinhole family with an uncalibrated scale for now
                 law = getattr(self, "_depth_law", None) or {"fov_deg": 90.0, "v_design": 1.0}

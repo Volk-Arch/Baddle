@@ -56,7 +56,10 @@ def main():
         # …и ТЕМИ ЖЕ аргументами, что взял живой тракт, кормим два своих поля — тик в тик,
         # чтобы у обоих накапливалась своя удержанная картина
         vs = getattr(rt, "_video_stream", None)
-        spd = float(getattr(vs, "_last_speed", 1.0) or 1.0)
+        # ⊗⊗ И ЗДЕСЬ БЫЛ ДЕФЕКТ, вскрытый снятием `_last_speed` (08-10): в `speed_frac` шла ЗАКОДИРОВАННАЯ
+        # шкала [1.0..1.04], то есть поле строилось при «проектном темпе» ВСЕГДА, какой бы ни была
+        # настоящая скорость. Величина, считанная в одних единицах, применялась в других.
+        spd = float(getattr(vs, "_pace_abs", 0.0) or 0.0)
         args = dict(speed_frac=spd, nav=float(world.nav_hint()), law=world.depth_law(), dt_s=0.06)
         try:
             f_paint.build(world.depth, semantic=world.semantic, **args)

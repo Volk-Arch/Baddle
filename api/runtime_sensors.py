@@ -3373,8 +3373,9 @@ class SensorsMixin:
                     #   кругов, а эпистемический драйв до педали не доходит. Здесь стоит минимальная
                     #   честная форма — «моё продвижение там, где я намерен ехать».
                     _vs0 = getattr(self, "_video_stream", None)
-                    _zoom = float(getattr(_vs0, "_last_speed", 1.0) or 1.0)       # own speed sense
-                    _pace = float(min(1.2, max(0.0, (_zoom - 1.0) / 0.04)))       # 0 crawl → 1 design pace
+                    # ⊙ ТЕМП одной единицей: доля проектного (`video._pace_abs`). Умолчание 0.0 честно —
+                    # оно означает «глаза нет», а не «стою»: без потока темп не измеряется вовсе.
+                    _pace = float(min(1.2, max(0.0, float(getattr(_vs0, "_pace_abs", 0.0) or 0.0))))
                     _gs = float((getattr(self, "_disc_scales", None) or {}).get("vest_lon", 0.0)) or 1e-3
                     _answered = float(min(1.0, max(-1.0, float(g_lon) / _gs)))
                     prev_motor.outcome_rpe = 0.15 * (
@@ -3956,8 +3957,7 @@ class SensorsMixin:
         # CRUISE-GATE: moving AND steady — the reset goes back to meaning «a different body».
         # Speed sense = the same forward-zoom normalisation the field's pace and tunnel use;
         # the seq is consumed either way (a stale drift value must not re-enter later).
-        _spd = (float(getattr(getattr(self, "_video_stream", None), "_last_speed", 1.0) or 1.0)
-                - 1.0) / 0.04
+        _spd = float(getattr(getattr(self, "_video_stream", None), "_pace_abs", 0.0) or 0.0)
         _steady = abs(_spd - float(getattr(self, "_lag_prev_spd", _spd))) < 0.15
         self._lag_prev_spd = _spd
         if _spd < 0.1 or not _steady:

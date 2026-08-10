@@ -225,7 +225,7 @@ def main():
         if vs is None:
             from process.video import VideoStream
             vs = rt._video_stream = VideoStream(rt)
-        vs._last_speed = 1.0 + 0.04 * float(answered)        # own zoom sense: 0 = held, 1 = full pace
+        vs._pace_abs = float(answered)                       # own pace sense: 0 = held, 1 = full pace
         entry = rt._pending_motor_entry
         rt.feed_video_frame(np.asarray(frames[frame if frame is not None else idx_pain], dtype=np.uint8),
                             dt=0.18, thin=True)

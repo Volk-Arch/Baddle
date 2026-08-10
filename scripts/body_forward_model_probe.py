@@ -47,7 +47,7 @@ class _Eye:
 
     def __init__(self):
         self._ego_pub = None
-        self._last_speed = 1.02        # moving, steadily (the cruise gate the lag fit requires)
+        self._pace_abs = 0.5           # moving, steadily (the cruise gate the lag fit requires)
         self._seq = 0
 
     def publish(self, drift: float):

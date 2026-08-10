@@ -126,7 +126,7 @@ def main():
             rows.append((
                 float((getattr(fld, "_limits", {}) or {}).get("d_vis", np.nan)) if fld else np.nan,
                 float(getattr(rt, "_place_agree", np.nan) or np.nan),
-                float(getattr(vs, "_last_speed", 1.0) or 1.0),
+                float(getattr(vs, "_pace_abs", 0.0) or 0.0),
                 float((getattr(vs, "_gaze", None) or (0.5, 0.5))[0]),
                 float((getattr(vs, "_gaze", None) or (0.5, 0.5))[1])))
     finally:
