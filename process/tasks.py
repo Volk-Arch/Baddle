@@ -444,9 +444,12 @@ def complete_task(
     """Mark task done. Records realized_cost (per-contour Power vector
     actually emitted) + accumulates final segment if in_progress.
 
-    substrate/state passed для future substrate hooks (Chunk 5) — currently
-    accepted but only realized_cost capture happens here. Returns False if
-    task missing / already terminal.
+    ⊗ Здесь стояло «substrate/state passed для future substrate hooks» — и это враньё стоило
+    ВСЕГО завершения задач: `state` из сигнатуры ушёл, докстринг обещал его дальше, а вызывающий
+    (`runtime_tasks.complete_task`) продолжал передавать и падал TypeError'ом ДО первой строки тела.
+    Поймано покрытием тракта задач 08-10. ⇒ принимается РОВНО `substrate`, и только для будущих
+    хуков; сейчас здесь происходит только захват realized_cost. Returns False if task missing /
+    already terminal.
     """
     n = _get_task(graph, task_id)
     if n is None or n.extras.get("status") in TERMINAL_STATUSES:

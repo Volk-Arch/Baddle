@@ -55,7 +55,11 @@ TICKS = int(os.environ.get("DF_TICKS", 6))
 # этим прибором, ни счётчиком глотаний. У ОБЕИХ цепочек честности (`except: pass` и класс E)
 # остаток один и тот же — этот прогон, — поэтому тракт выбирается здесь, а второго прибора не
 # заводится. ⊗ Я успел построить такой второй (`fallback_probe`) и снёс: литмус прямо запрещает.
-TRACT = os.environ.get("DF_TRACT", "drive")     # drive | chat | night
+TRACT = os.environ.get("DF_TRACT", "drive")     # drive | chat | night | tasks
+# ⊙⊙ ПРОГРЕТЫЙ СНАПШОТ — не удобство, а условие ЧТЕНИЯ ночи. На холодном рантайме REM даёт пять
+# умолчаний всего, и «чужих ноль» там значит «консолидировать было нечего», а не «чисто». Это тот
+# же класс, что «не мокай часть петли»: тракт исполнился, а содержания в нём не было.
+WARM = os.environ.get("DF_WARM", "")            # путь к бандлу; пусто — холодный рантайм
 
 from utils.determinism import pin  # noqa: E402
 
@@ -92,7 +96,22 @@ def _run_other_tract(rt):
     тракт АМПУТИРОВАН, и «чисто» будет значить «не исполнялось» — та самая ловушка «не мокай часть
     петли». Прибор говорит об этом вслух и отказывается печатать таблицу."""
     alive = bool(rt._llm_active())
-    print(f"⊙ тракт: {TRACT} · живой рот: {alive}")
+    print(f"⊙ тракт: {TRACT} · живой рот: {alive} · узлов графа: {len(getattr(rt.graph, 'nodes', ()) or ())}")
+    if TRACT == "tasks":
+        # ⊙ ЗАДАЧАМ РОТ НЕ НУЖЕН: тракт живёт графом и оценкой ёмкости, а не языком. Гейт на рот
+        # здесь был бы ложным препятствием — он стоит только там, где без языка петля ампутирована.
+        _ARMED[0] = True
+        try:
+            from process.tasks import add_task
+            tid = add_task(rt.graph, "проверить проводку задач", category="work",
+                           complexity=0.4, base_minutes=30)
+            rt.task_capacity_check_for_task(tid)
+            rt.touch_task(tid)
+            rt.suggest_task_power(tid) if hasattr(rt, "suggest_task_power") else None
+            rt.complete_task(tid)
+        finally:
+            _ARMED[0] = False
+        return True
     if not alive:
         print("⚠⚠ РТА НЕТ — тракт не исполнится целиком, и результат читать НЕЛЬЗЯ.")
         print("   Поднять: `lms load qwen/qwen3-8b` (пустой сервер отдаёт HTTP 400).")
@@ -165,7 +184,7 @@ def main():
         return 1
     _HITS.clear()
 
-    rt = Runtime(auto_load=False)
+    rt = Runtime(data_path=WARM, auto_load=True) if WARM else Runtime(auto_load=False)
     if TRACT != "drive":
         ok = _run_other_tract(rt)
         if not ok:

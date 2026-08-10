@@ -284,10 +284,16 @@ class TasksMixin:
           - SSE intervention event emitted
         """
         from process.tasks import complete_task as _complete, get_task
-        ok = _complete(
-            self.graph, task_id,
-            substrate=self.substrate, state=self.loop.state,
-        )
+        # ⊗⊗⊗⊗ ЗДЕСЬ СТОЯЛО `state=self.loop.state`, И ЗАВЕРШЕНИЕ ЗАДАЧИ ПАДАЛО ВСЕГДА.
+        # `process.tasks.complete_task` берёт `(graph, task_id, substrate, now_ts)` — `state` из его
+        # сигнатуры ушёл, а вызывающий не поправили. TypeError летел ДО первой строки тела, то есть
+        # не записывался ни realized_cost, ни калибровка, ни 4F, ни RPE. Наружу это выходило
+        # пятисоткой в `routes/tasks.py:407` и обрывом языкового «готово» (`activity.py:248`).
+        # ⊙ Найдено ПОКРЫТИЕМ: тракт задач не прогонялся ни одной пробой — он падает на первом же
+        # вызове, и ни один гейт этого не видел, потому что никто туда не ходил.
+        # ⚠ И докстринг у callee до сих пор обещал «substrate/state passed» — доки врут чаще кода,
+        # включая ту самую функцию, чья сигнатура и разошлась. Поправлен вместе с вызовом.
+        ok = _complete(self.graph, task_id, substrate=self.substrate)
         if ok:
             node = get_task(self.graph, task_id)
             self._absorb_task_calibration(node)
