@@ -616,16 +616,23 @@ def _ground_flow(prev, cur, y_top: float = 0.0, band: float = 0.0,
     # примитива ПО ПОСТРОЕНИЮ — первый шаг к тому, ради чего перенос и затеян.
     # ⚠ И величина ЗДЕСЬ СМЕНИТСЯ: сдвиг станет дробным. Это единственный из трёх чанков, который
     # меняет поведение, поэтому мерится он ОТДЕЛЬНО от первых двух.
-    ps, ss = [], []
-    for sh in range(0, max(4, int(max_shift)) + 1):      # downward shift maximising the strip's match
-        aa, bb = a[:a.shape[0] - sh], b[sh:]             # ОКНО, а не `roll`: край не заворачивается
-        if aa.std() > 1e-3 and bb.std() > 1e-3:
-            ps.append(float(sh))
-            ss.append(float(np.corrcoef(aa.ravel(), bb.ravel())[0, 1]))
-    if not ps:
+    # ⊙⊙⊙⊙ И ЗДЕСЬ ПЕРЕБОР УШЁЛ В ПРИМИТИВ ЦЕЛИКОМ (08-10). Орган оставляет себе ФИЗИКУ — какую
+    # полосу взять, докуда искать, как перевести сдвиг в высоты глаза, — и отдаёт СУЖДЕНИЕ. До этого
+    # он держал свой цикл и звал `select` напрямую: последний внешний клиент, из-за которого
+    # «переходная форма» жила месяц. Семейство здесь — окно без заворачивания края, то есть пара
+    # `(cur_p, ref_p)`; вырожденная строка возвращает None и выбывает СОВСЕМ, как и было.
+    # ⊙ Мера та же: `agree` есть нормированная корреляция, ровно то, что считал `np.corrcoef`.
+    def _win(_ref, sh):
+        sh = int(sh)
+        aa, bb = (_ref[:_ref.shape[0] - sh], b[sh:]) if sh else (_ref, b)
+        if aa.std() <= 1e-3 or bb.std() <= 1e-3:
+            return None                                  # «здесь мерить нечем» — не ноль
+        return (bb, aa)                                  # ОКНО, а не `roll`: край не заворачивается
+    from process.delay_compare import best_fit as _best_fit
+    _sh, _, _m = _best_fit(b, a, _win, [float(s) for s in range(0, max(4, int(max_shift)) + 1)],
+                           identity=0.0)
+    if _sh is None:
         return 0.0, -2.0
-    from process.delay_compare import select as _select
-    _sh, _, _m = _select(ps, ss, identity=0.0)
     return float(_sh), float(_m)
 
 
