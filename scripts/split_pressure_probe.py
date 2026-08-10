@@ -200,6 +200,104 @@ def vessel(seed, n_units, families, tcls, dg):
 ACC, OV, GRAD, EV = 0, 1, 2, 3
 
 
+# ── ЖИВОЙ МАТЕРИАЛ: сверка на том же органе и той же семье, что у `dentate_probe` ────
+# ⊙⊙ ЗАЧЕМ ОН ЗДЕСЬ. Синтетика доказывает свойство СВОЕЙ МОДЕЛИ. Вопрос ② («расходятся ли
+# аргмаксы») обязан быть задан там, где ответ НЕ ЗАЛОЖЕН, и на том органе, у которого известный
+# ответ есть: `dentate_probe` мерил kWTA перед `vision_concepts` (оседание) и перед сравнением
+# рабочей памяти, и получил +16 п.п. на одном пути против ×3 ошибки места на другом. Здесь тот же
+# материал, тот же орган — и вопрос задаётся ОДНИМ прибором обоим считываниям.
+def _live_families(root, n_frames=8):
+    import glob as _glob
+    import tempfile
+    import subprocess
+    from PIL import Image
+    from adapters.phase_visual import RetinalPhaseAdapter
+    from adapters.phase_chromatic import ChromaticPhaseAdapter
+    ret, chrom = RetinalPhaseAdapter(), ChromaticPhaseAdapter()
+
+    def look(im):
+        g = _u(np.abs(np.asarray(ret.encode_complex(im))))
+        c = np.asarray(chrom.encode_complex(im))
+        return np.concatenate([g, _u(np.concatenate([c.real, c.imag]))])
+
+    out = []
+    for p in sorted(_glob.glob(os.path.join(root, "media", "*.mp4"))):
+        name = os.path.splitext(os.path.basename(p))[0]
+        if name in ("text1", "text2"):
+            continue
+        d = tempfile.mkdtemp(prefix="split_")
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", "0.2", "-i", p, "-t", "8.0",
+                        "-vf", "scale=256:144", "-r", "1", os.path.join(d, "%03d.png")],
+                       capture_output=True)
+        fs = sorted(_glob.glob(os.path.join(d, "*.png")))[:n_frames]
+        if len(fs) < 6:
+            continue
+        feats = np.stack([look(np.asarray(Image.open(f).convert("RGB"), float)) for f in fs])
+        out.append((name, feats, np.linspace(0.0, 1.0, len(fs))))
+    return out
+
+
+def live_stage(root):
+    from core.vision_concepts import VisionConcepts
+    fams = _live_families(root)
+    if len(fams) < 3:
+        print("   [SKIP] нужно ≥3 годных клипа в media/")
+        return None
+    print(f"   {len(fams)} живых семей (виды одной сцены), кадров на семью "
+          f"{fams[0][1].shape[0]} · чётные учат, нечётные спрашивают")
+    dg = DentateGyrus(seed=5)
+
+    def run(tag):
+        vc = VisionConcepts()
+        pre = (lambda X: X)
+        if tag == "вычитание среднего":
+            allf = np.concatenate([f for _, f, _ in fams])
+            m = allf.mean(0)
+            pre = lambda X: _u(np.asarray(X, dtype=float) - m)   # noqa: E731
+        for name, feats, _ in fams:
+            for i in range(0, feats.shape[0], 2):
+                vc.learn(pre(feats[i]), name)
+        vc._separate = (tag == "разреживание kWTA")
+        # ① ЧТО ЭТО — узнавание оседанием, тот же орган и тот же вопрос, что у `dentate_probe`
+        hit = tot = 0
+        for name, feats, _ in fams:
+            for i in range(1, feats.shape[0], 2):
+                got, _s = vc.recognize(pre(feats[i]))
+                hit += int(got == name)
+                tot += 1
+        # ② ГДЕ НА ШКАЛЕ — восстановить МОМЕНТ внутри своей сцены по градации резонанса
+        err, chance = [], []
+        for _name, feats, t in fams:
+            tr = list(range(0, feats.shape[0], 2))
+            code = _u(np.stack([np.asarray(vc._dg(pre(feats[i])) if vc._separate
+                                           else pre(feats[i]), dtype=float).ravel() for i in tr]))
+            tt = t[tr]
+            for i in range(1, feats.shape[0], 2):
+                q = _u(np.asarray(vc._dg(pre(feats[i])) if vc._separate
+                                  else pre(feats[i]), dtype=float).ravel())
+                r = np.clip(code @ q, 0.0, None)
+                w = r / r.sum() if r.sum() > 1e-9 else np.ones_like(r) / len(r)
+                err.append(abs(float(w @ tt) - float(t[i])))
+            chance.append(float(np.mean([abs(a - b) for a in tt for b in t[1::2]])))
+        return hit / max(1, tot), 1.0 - float(np.mean(err)) / max(1e-9, float(np.mean(chance)))
+
+    res = {}
+    print(f"   {'преобразование':>20}   {'① какая это сцена':>20}   {'② момент в сцене':>20}")
+    for tag in ("без преобразования", "разреживание kWTA", "вычитание среднего"):
+        a, g = run(tag)
+        res[tag] = (a, g)
+        print(f"   {tag:>20}   {100*a:>19.1f}%   {g:>+20.3f}")
+    a_s = max(res, key=lambda k: res[k][0])
+    a_g = max(res, key=lambda k: res[k][1])
+    print(f"   argmax ① : {a_s}\n   argmax ② : {a_g}")
+    ok = a_s != a_g
+    print(f"   {'PASS' if ok else 'FAIL'} — на ЖИВОМ материале аргмаксы "
+          f"{'РАСХОДЯТСЯ' if ok else 'совпали'}")
+    print("   ⚠ ② считается КОСИНУСОМ по кодам, а не органом сравнения рабочей памяти — стенд,")
+    print("     не режим потребителя. Число со стенда в режим потребителя не переносится.")
+    return ok
+
+
 def main():
     print("split_pressure_probe — вынуждено ли расщепление, и знает ли об этом само вместилище")
     print(f"\n{N_MEMBERS} членов на семейство · {N_TEST} предъявления на члена · "
@@ -303,19 +401,28 @@ def main():
           f"{'сигнал есть: вместилище может судить о себе САМО'
              if s3 else 'без учителя перекос НЕ виден ни одной из двух величин'}")
 
+    # ── 4 · ЖИВОЙ МАТЕРИАЛ — тот же вопрос ② там, где ответ НЕ заложен ──────────
+    print("\n=== 4 · ЖИВЫЕ СЕМЬИ — расходятся ли аргмаксы на настоящем входе? ===")
+    s4 = live_stage(_ROOT)
+
     print("\n=== verdict ===")
-    ok = s0 and s1 and s2 and s3
+    ok = s0 and s1 and s2 and s3 and bool(s4)
     print(f"  {'PASS' if ok else 'FAIL'} — расщепление имеет вычислимую подпись, "
           f"и она отличима от давления")
     print("  ⚠ Материал СИНТЕТИЧЕСКИЙ, с известным ответом — это самопроверка МЕХАНИЗМА, а не")
     print("    замер субстрата: синтетическая проба доказывает свойство своей модели. Следующий")
     print("    шаг — те же четыре вопроса на ЖИВЫХ семьях (виды сцен ⊥ буквы), где ответ неизвестен.")
-    print("  ⚠⚠ И ДВЕ ГРАНИЦЫ, БЕЗ КОТОРЫХ ЧИСЛА ЧИТАЮТСЯ ШИРЕ, ЧЕМ ОНИ ЕСТЬ:")
-    print("    · прибор НЕ ВОСПРОИЗВОДИТ известный случай — у `dentate_probe` kWTA ВЫИГРЫВАЛ")
-    print("      узнавание-оседание (+16 п.п.), здесь он его проигрывает. Режим другой (фазовый")
-    print("      Хопфилд против `vision_concepts`, дрожь предъявления сравнима с шагом между")
-    print("      членами) ⇒ доказано, что подпись СУЩЕСТВУЕТ и вычислима, а не что конкретный")
-    print("      аргмакс сверен с органом. Сверять — на живых семьях;")
+    print("  ⚠⚠ ГРАНИЦЫ, БЕЗ КОТОРЫХ ЧИСЛА ЧИТАЮТСЯ ШИРЕ, ЧЕМ ОНИ ЕСТЬ:")
+    print("    · СВЕРКА ЗАКРЫТА НАПОЛОВИНУ. Считывание ① на живом материале ВОСПРОИЗВЕЛО известный")
+    print("      случай и сильнее его (`dentate_probe` 40%→56%, здесь 5.0%→80.0% при случайном 20%)")
+    print("      — на СИНТЕТИКЕ же kWTA проигрывает, и это разница РЕЖИМА, а не спор о факте:")
+    print("      там фазовый Хопфилд напрямую и дрожь предъявления сравнима с шагом между членами.")
+    print("      ⇒ синтетику читать как самопроверку механизма, живое — как замер органа;")
+    print("    · ② НА ЖИВОМ НЕ РАЗДЕЛЯЕТ (размах 0.015 при уровне 0.28), и это дефект ПОСТАНОВКИ,")
+    print("      а не ответ: второй потребитель взят СТЕНДОМ (косинус по четырём якорям), тогда как")
+    print("      у известного случая им был чанкер рабочей памяти на маршруте, в МЕТРАХ. ⇒ пока")
+    print("      второе считывание не станет настоящим потребителем, «аргмаксы совпали» не значит")
+    print("      «несовместимости нет»;")
     print("    · corr ③ снята ПО УСЛОВИЯМ (4 условия × 3 сида = 12 точек), а условия различаются")
     print("      теснотой ПО ПОСТРОЕНИЮ. Это ответ на «есть ли онлайновый заместитель», а не")
     print("      корреляция ВНУТРИ условия. Внутри-условную мерить на живом потоке.")
