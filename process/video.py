@@ -3164,7 +3164,7 @@ class VideoStream:
                 self._last_field = fobj.build(depth_f, image=lk.field, movers=movers,
                                               speed_frac=spd, semantic=sem_for_field,
                                               nav=float(nav), law=law, conf=conf_f,
-                                              conf_floor=PHASE_NOISE_PX,
+                                              noise_px=PHASE_NOISE_PX,
                                               ego_dx_px=float(dxf),
                                               dt_s=float(rel_thick) * 0.18)
                 # LOOK WHERE YOU WANT TO ARRIVE (Igor / racing rule): the fovea looks AHEAD, swung

@@ -169,7 +169,7 @@ def run_one(seed, cells):
             exc_f[_y0f:] = _exc
             a = EF.EyeField().build(d_s, speed_frac=sf, law=law, dt_s=dt)   # свежий: без держимой
             a1 = EF.EyeField().build(d_s, speed_frac=sf, law=law, dt_s=dt,  # ПРОДАКШЕН
-                                     conf=c_s, conf_floor=PHASE_NOISE_PX)
+                                     conf=c_s, noise_px=PHASE_NOISE_PX)
             b = EF.EyeField().build(d_t, speed_frac=sf, law=law, dt_s=dt)
             if a.state is None or b.state is None or a.state.shape != b.state.shape:
                 continue
