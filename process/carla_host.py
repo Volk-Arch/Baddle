@@ -530,11 +530,16 @@ def host_main(shm_name: str, cfg: dict) -> None:
             speed_u = math.sqrt(v.x ** 2 + v.y ** 2) * H_PER_M
             wt.speed = speed_u / 2.6                         # telemetry family: world speed = u/s / s-gain
             wt.wheel = float(steer); wt.s += speed_u / 2.6 * (1.0 / fps)
+            # ⊗⊗ ДОЛЮ МАРШРУТА ОБЪЯВЛЯЕТ САМ МИР — так решено переездом дальности (`3bd1a616`), и
+            # `_meta_from` с тех пор читает `world.route_frac`. Хост CARLA не обновили: он всё ещё
+            # передавал длину ЧЕТВЁРТЫМ аргументом, которого у функции больше нет, и падал
+            # `TypeError` на первой же публикации. ⇒ длина остаётся здесь, у того, кто ей владеет.
+            wt.route_frac = (wt.s / 52.0) % 1.0
             if kinds:
                 wt.lap_crashes += 1
                 ring.push_hit(kinds, min(1.5, speed_u / max(V_DESIGN_H, 1e-6)))
             retina = _to_retina(hi, S)
-            ring.publish(ctr, _meta_from(wt, sim_time, 0.0, 52.0),
+            ring.publish(ctr, _meta_from(wt, sim_time, 0.0),
                          retina, near, sem_out, hi)
             if q_rgb_r is not None:                # ПАРА одного мгновения — субстрат заработает глубину
                 try:
