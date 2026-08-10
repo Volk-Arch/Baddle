@@ -76,6 +76,7 @@ def main():
                             "eyes": True})
     rows = []
     ring_conf = [[], [], [], []]      # уверенность по кольцам эксцентриситета
+    said = {}                         # что субстрат смог сказать НА ЖИВОМ тике
     t0 = time.time()
     run.start()
     try:
@@ -105,6 +106,22 @@ def main():
                     _m = (_e >= _lo) & (_e < _hi) & np.isfinite(dc)
                     if _m.any():
                         ring_conf[_b].append(float(np.mean(dc[_m])))
+            # ⚠ РЕЧЬ СПРАШИВАЕТСЯ НА ЖИВОМ ТИКЕ, А НЕ ПОСЛЕ ОСТАНОВКИ: первый заход спросил после
+            # `run.stop()` и получил `None` там, где контракт обещает список — поток уже разобран.
+            # Это тот же класс, что «проба меряет не то, чем живёт продакшен», только по ВРЕМЕНИ.
+            if seen["ticks"] % 8 == 1:
+                try:
+                    _d = vs.describe_scene()
+                    if _d:
+                        said["что вижу"] = _d
+                except Exception:
+                    pass
+                try:
+                    _n = rt._place_name(getattr(rt, "_place_here", None))
+                    if _n:
+                        said["где я"] = _n
+                except Exception:
+                    pass
             fld = getattr(vs, "_last_field", None)
             rows.append((
                 float((getattr(fld, "_limits", {}) or {}).get("d_vis", np.nan)) if fld else np.nan,
@@ -166,6 +183,35 @@ def main():
             print("   ⇒ " + ("ОТРИЦАТЕЛЬНАЯ связь: увёл взгляд — даль КОРОЧЕ, провод УЖЕ ЖИВ"
                              if _c < -0.2 else
                              "связи нет: сигнал в `conf` есть, но до `d_vis` не доезжает"))
+    # ⊙⊙⊙⊙ ⑤ МОЖЕТ ЛИ ОН СКАЗАТЬ, ГДЕ ЕДЕТ И ЧТО ВИДИТ. Цель всей линии — не |car_x|, а субстрат,
+    # который РУЛИТ САМ и при этом ГОВОРИТ. Тракт речи построен целиком (`describe_scene` — что
+    # вижу по граням · `_place_name` — где я, по тому что стои́т · `what_is_ahead` — что дальше),
+    # но ни разу не спрошен В ЖИВОМ ЗАЕЗДЕ. Спрашиваем — и отдельно считаем, СКОЛЬКО из сказанного
+    # непусто: `describe_scene` возвращает только то, что резонирует с ВЫУЧЕННЫМ («honest silence»),
+    # а в CARLA субстрату никто ничего не называл.
+    vs = getattr(rt, "_video_stream", None)
+    print("\n⑤ МОЖЕТ ЛИ ОН СКАЗАТЬ — тракт речи в живом заезде")
+    _say = {}
+    try:
+        _say["что вижу (describe_scene)"] = said.get("что вижу")
+    except Exception as e:
+        _say["что вижу (describe_scene)"] = f"⊗ {type(e).__name__}"
+    try:
+        _say["что дальше (what_is_ahead)"] = rt.what_is_ahead()
+    except Exception as e:
+        _say["что дальше (what_is_ahead)"] = f"⊗ {type(e).__name__}"
+    try:
+        _say["где я (_place_name)"] = said.get("где я")
+    except Exception as e:
+        _say["где я (_place_name)"] = f"⊗ {type(e).__name__}"
+    for _k, _v in _say.items():
+        _txt = repr(_v)
+        print(f"   {_k:<28} {_txt[:96]}")
+    _quiet = [k for k, v in _say.items() if v in (None, [], {}, "")]
+    print(f"   ⇒ молчит про: {', '.join(_quiet) if _quiet else '— ничего, говорит про всё'}")
+    print("   ⊙ Молчание тут НЕ дефект тракта: `describe_scene` отдаёт только то, что резонирует с\n"
+          "     ВЫУЧЕННЫМ, а в CARLA субстрату никто ничего не называл. Вопрос не «почему молчит»,\n"
+          "     а «спрашивает ли он САМ» — активное обучение уже построено (`object_deixis`).")
     print("\n⊙ Порядок вопросов не украшение: мерить деградацию у органа, который не зовётся,\n"
           "  значит мерить собственный шум. ① отвечает утвердительно ⇒ ② читается.")
     return 0
