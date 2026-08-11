@@ -126,11 +126,16 @@ def main() -> int:
         own = text.get(owner, "")
         inner = [ln for ln in own.splitlines()
                  if pat.search(ln) and not re.match(r"\s*(async\s+)?(def|class)\s+" + re.escape(name) + r"\b", ln)]
-        if not users and not inner:
+        #: ⊗⊗ ПРИБОР ОСЛЕП ОТ СОБСТВЕННОГО ОТЧЁТА (08-11). Записав семь имён класса C′ в
+        #: `planning/roadmap.md`, я сделал их «использованными»: `.md` считался потребителем, и
+        #: класс C′ обнулился на следующем же прогоне. **Упоминание в доке — не вызов.** Код и
+        #: текст разделены: `.md` даёт отдельный диагноз, а не право считаться живым.
+        code = [u for u in users if u.endswith((".py", ".js", ".html"))]
+        if not code and not inner:
             dead.append((name, owner, loc))
-        elif not users and inner:
+        elif not code and inner:
             continue                      # живёт внутри своего модуля — законно
-        elif users and all(u.startswith("scripts/") for u in users) and not inner:
+        elif code and all(u.startswith("scripts/") for u in code) and not inner:
             probe_only.append((name, owner, loc))
 
     bad = CANARY & ({d[0] for d in dead} | {d[0] for d in probe_only})
