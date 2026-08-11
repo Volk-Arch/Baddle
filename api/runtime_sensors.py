@@ -4573,14 +4573,6 @@ class SensorsMixin:
                     self.loop.state.body, lr=hebbian_boost_lr,
                 )
 
-            # V1-style streaming: push words к streaming adapter — substrate
-            # will hear them one-by-one over subsequent consume_streaming() steps
-            # (driven by background poll или explicit drain below).
-            try:
-                self.streaming_adapter.push_text(sentence)
-            except Exception:
-                swallowed()
-
         # Record the lived PROCESS — «I read «source»» — as one episodic action with
         # the felt-moment it happened in. Self-recognition is emergent: «что ты читал /
         # что ты делал» recalls the ACTION LOG (what I DID), not only graph RAG (what I

@@ -11,8 +11,8 @@ Pipeline:
      keyword-regex first-responders (wave_proxy: «помнишь…», «вчера»,
      «обычно по утрам») are all dissolved into that grounding — recall by
      recognition, verbalized, never a raw card as the reply.
-  3. User text + response pushed к streaming adapter для substrate to
-     «hear» word-by-word.
+  3. User text + response ЗВУЧАТ: `PhoneticTextAdapter` кодирует их в псевдо-аудио и кладёт
+     в фонемический слот коры — тем же путём, что живой микрофон.
 """
 
 from __future__ import annotations
@@ -485,7 +485,6 @@ def execute(
         history_override if history_override is not None
         else session_history(rt, session_id, prev_session_indices)
     )
-    rt.streaming_adapter.push_text(text)
     # Phonemic cortical input — text → IPA → pseudo-audio → cochlear → phases
     # → slot [0, PHONEMIC_DIM). Substrate hears the message as audio, the same
     # way microphone audio enters (feed_audio uses the SAME adapter slot).
@@ -963,7 +962,6 @@ def execute(
         # honest curve the phrase always meant (process/s1_weight).
         from process.s1_weight import s1_content_weight
         s1_content_weight(rt, response)
-        rt.streaming_adapter.push_text(response)
         # Substrate hears its own response: sentence-level snapshots →
         # phase_memory с source="baddle_response". Future chats может
         # surface bоlее ранние свои фразы через resonance — continuity

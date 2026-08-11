@@ -524,19 +524,6 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         # Circular mean of cortical_resonator.phases per tick; PLV пары
         # breath↔cortical / hr↔cortical / breath↔hr computed в snapshot.
         self._cortical_mean_phase_buffer: deque = deque(maxlen=_BODY_BUF)
-        # V1-style streaming: words flow через adapter, advanced via
-        # consume_streaming() — lightweight (no Langevin/DMN/LLM). Background
-        # auto-tick polls consume_streaming periodically.
-        from adapters.phase_text_stream import StreamingPhaseAdapter
-        self.streaming_adapter = StreamingPhaseAdapter(
-            text_encoder=self.text_encoder,
-            words_per_tick=0.2,
-            n_phases=len(self.loop.state.body),
-        )
-        self.streaming_body_blend: float = 0.6
-        self.streaming_hebbian_lr: float = 0.001
-        self.streaming_dt: float = 0.05  # ts increment per streaming step
-
         # V1 N=64 cortical resonator integration (Phase C V1 closure).
         # Channel buffer: cortical_input_width() input slots + 3 time slots (sized from
         # n_channels). Adapters write к input slots via _set_cortical_input_slot helper.
@@ -1030,81 +1017,6 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         (×1.0), →1 shortens them (speaks more often), →0 lengthens (reserved). One knob
         over probe / stuck / finding / retrospection so the user tunes frequency."""
         return 1.5 - float(getattr(self, "proactive_cadence", 0.5))
-
-    def consume_streaming(self, n_steps: int = 1) -> int:
-        """V1-style streaming advance — lightweight (без Langevin/DMN/LLM).
-
-        Каждый step:
-          - StreamingPhaseAdapter.tick() → next phase vector
-          - Body phases blended towards stream (slerp на круге)
-          - loop.ts advances by streaming_dt → timewaves get distinct phases
-          - On at_peak(): snapshot к PhaseMemory (kind=word, text=word) +
-            Hebbian boost на couplings W + phase K
-
-        Returns count of word snapshots created. Background auto-tick polls
-        this every interval; UI/ingest_book может drain manually.
-        """
-        import numpy as _np
-        if n_steps <= 0:
-            return 0
-        snaps_created = 0
-        blend = float(self.streaming_body_blend)
-        lr = float(self.streaming_hebbian_lr)
-        n_body = self.loop.state.body.shape[0]
-        for _ in range(n_steps):
-            if not self.streaming_adapter.has_pending():
-                break
-            try:
-                text_phases = self.streaming_adapter.tick()
-            except Exception:
-                break
-            # Blend body towards text rhythm (slerp на (cos, sin) basis)
-            if text_phases.shape[0] >= n_body and 0 < blend <= 1:
-                body = self.loop.state.body
-                tx = (1 - blend) * _np.cos(body) + blend * _np.cos(text_phases[:n_body])
-                ty = (1 - blend) * _np.sin(body) + blend * _np.sin(text_phases[:n_body])
-                self.loop.state.body = _np.arctan2(ty, tx) % (2 * _np.pi)
-            # Advance time so timewaves + memory ts have distinct values
-            self.loop.ts += self.streaming_dt
-            self.substrate.timewaves.step(self.streaming_dt)
-            # At peak — snapshot + Hebbian boost (word's phase max-expressed)
-            if self.streaming_adapter.at_peak():
-                word = self.streaming_adapter.current_word or ""
-                tw_phases = self.substrate.timewaves.phases()
-                combined = _np.concatenate([self.loop.state.body, tw_phases])
-                try:
-                    self.substrate.phase_memory.add(
-                        combined, ts=float(self.loop.ts),
-                        context={
-                            "text": word,
-                            "source": "stream",
-                            "kind": "word",
-                        },
-                    )
-                    snaps_created += 1
-                except Exception:
-                    swallowed()
-                if lr > 0:
-                    # Asymmetric coupling — streaming-text Hebbian scaled by
-                    # substrate's pattern health (см. _current_pattern_health).
-                    _stream_health = self._current_pattern_health()
-                    _effective_lr = lr * _stream_health
-                    units = self.loop.state.units
-                    if _np.isfinite(_np.linalg.norm(units)):
-                        from core.state_vector import CHEM_AXES
-                        _baseline = _np.zeros(units.shape[0])
-                        _baseline[:len(CHEM_AXES)] = 0.5
-                        self.substrate.couplings.hebbian_update(
-                            units, lr=_effective_lr, baseline=_baseline,
-                        )
-                        _np.clip(
-                            self.substrate.couplings.w, -1.0, 1.0,
-                            out=self.substrate.couplings.w,
-                        )
-                    self.substrate.phase_dynamics.hebbian_update(
-                        self.loop.state.body, lr=_effective_lr,
-                    )
-        return snaps_created
 
     def tick(self, n: int = 1) -> None:
         """Run N integrated ticks (predict + step + Generator + DMN)."""
