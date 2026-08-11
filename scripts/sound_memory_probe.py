@@ -107,6 +107,32 @@ def main() -> None:
     print(f"   no audio stored → no-op:       {empty['phonemic_replays']}  "
           f"{_ok(empty['phonemic_replays'] == 0)}")
 
+    # ⊙ ГРАНИЦА ОРГАНА, ЗАКРЕПЛЁННАЯ ЗАМЕРОМ (08-11). Отбор идёт по `source == "audio"`, а НЕ по
+    # наличию `cochlear_phases` ⇒ прочитанное и сказанное сюда не попадают, даже когда у них есть
+    # «как это звучит» (у книги оно появилось 08-11). Это НЕ дефект: реплей закрепляет
+    # АКУСТИЧЕСКИЙ паттерн, у которого другого носителя нет, а у текста носитель — семантические
+    # фазы; переигрывать синтезированное из IPA псевдо-аудио значило бы закреплять синтетику.
+    # ⚠ Строка держит границу от размывания: расширить фильтр на `kind == "sentence"` — соблазн.
+    # ⚠ ПОДСУДИМОГО ЗАВОДИМ САМИ: без текстового снимка со звуком гейт напечатал бы «0 из 0» —
+    # пустой тракт читается как здоровье. Кладём ровно то, что делает `ingest_book` после 08-11.
+    _coch = rt._cortical_text_adapter.encode("проверочная фраза со звуком")
+    rt.substrate.phase_memory.add(
+        np.asarray(rt.substrate.phase_memory._snapshots[0].phases, dtype=float),
+        ts=float(rt.loop.ts) + 1.0, merge=False,
+        context={"text": "проверочная фраза со звуком", "source": "probe:text",
+                 "kind": "sentence",
+                 "cochlear_phases": [float(p) for p in np.asarray(_coch, dtype=float)]},
+    )
+    _txt = [s for s in rt.substrate.phase_memory._snapshots
+            if (s.context or {}).get("kind") == "sentence"
+            and (s.context or {}).get("cochlear_phases")]
+    _w = cort.W_in.copy()
+    _res = replay_phonemic(cort, rt.substrate.phase_memory, phonemic_slots=(0, 21),
+                           n_replays=8, replay_ticks=4, rng=np.random.default_rng(1))
+    _txt_replayed = sum(1 for s in _txt if (s.context or {}).get("replay_count"))
+    print(f"   текст со звуком НЕ реплеится:  {_txt_replayed} из {len(_txt)}  "
+          f"{_ok(_txt_replayed == 0)}   (реплей берёт source=audio, не kind=sentence)")
+
     print("\n=== 6. recognition — a near-repeat is recognised (strict gate) ===")
     def _n_fam():
         return sum(1 for e in rt._emitted_events
