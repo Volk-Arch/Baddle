@@ -65,12 +65,6 @@ def reset_prior_cache() -> None:
     _PRIOR_CACHE = None
 
 
-def set_prior_cache(data: dict) -> None:
-    """Test hook — override prior с custom dict (избегает file I/O в тестах)."""
-    global _PRIOR_CACHE
-    _PRIOR_CACHE = data
-
-
 def get_axis_prior(axis_name: str) -> tuple[float, float]:
     """Returns (mean, variance) cold-start prior для axis.
 

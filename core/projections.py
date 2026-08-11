@@ -937,17 +937,3 @@ def autonomic_tone(state: StateVector) -> dict:
     return {"value": round(value, 3), "tone": tone, "tone_ru": tone_ru}
 
 
-def truncate_at_sentence_boundary(text: str, max_chars: int) -> str:
-    """Graceful truncation — cut at last sentence boundary before max_chars.
-
-    Falls back to hard cut + ellipsis if no boundary within budget. Returns
-    text unchanged when short enough. См. v1/wave_engine/state_prefix.py:239.
-    """
-    if not text or len(text) <= max_chars:
-        return text
-    truncated = text[:max_chars]
-    for terminator in (". ", "! ", "? ", ".\n", "!\n", "?\n"):
-        idx = truncated.rfind(terminator)
-        if idx > max_chars * 0.5:
-            return truncated[: idx + len(terminator)].rstrip()
-    return truncated.rstrip() + "…"

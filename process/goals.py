@@ -258,10 +258,6 @@ def list_goals(
     return out
 
 
-def get_goal(graph: ActionGraph, goal_id: int) -> Node | None:
-    return _get_goal(graph, goal_id)
-
-
 # ── Outcomes (predict ↔ confirm/miss) ─────────────────────────────────────
 
 
@@ -742,72 +738,6 @@ def format_goals_summary_for_prompt(
                 else f"long-running «{text}» ({days}d)"
             )
 
-    return " · ".join(parts)
-
-
-def format_absence_delta_for_prompt(
-    graph: ActionGraph,
-    last_user_ts: float | None,
-    now_ts: float | None = None,
-    lang: str = "ru",
-    min_absence_seconds: float = 6 * 3600,
-) -> str | None:
-    """Welcome-back delta — что произошло since user's last activity.
-
-    Returns one-line summary («тебя не было 8ч · закрыто 2, ждут 3») when
-    absence ≥ threshold, else None. Substrate gets to see this в its own
-    state and responds naturally — не proactive ping.
-    """
-    import time as _time
-    if last_user_ts is None or last_user_ts <= 0:
-        return None
-    now = float(now_ts if now_ts is not None else _time.time())
-    delta_sec = now - float(last_user_ts)
-    if delta_sec < min_absence_seconds:
-        return None
-    ru = lang == "ru"
-
-    # Count completions / abandons / misses since last_user_ts.
-    completed_after = 0
-    abandoned_after = 0
-    pending_active = 0
-    for n in graph.committed_nodes():
-        if n.type not in ("goal", "task"):
-            continue
-        status = n.extras.get("status")
-        if status == "done":
-            done_iso = n.extras.get("done_ts")
-            done_ts = _parse_done_ts(done_iso)
-            if done_ts is not None and done_ts >= last_user_ts:
-                completed_after += 1
-        elif status in ("abandoned", "missed"):
-            ab_iso = n.extras.get("abandoned_ts") or n.extras.get("missed_ts")
-            ab_ts = _parse_done_ts(ab_iso)
-            if ab_ts is not None and ab_ts >= last_user_ts:
-                abandoned_after += 1
-        elif status in ("active", "backlog", "scheduled", "in_progress", "deferred"):
-            pending_active += 1
-
-    if delta_sec < 24 * 3600:
-        hrs = int(delta_sec / 3600)
-        absence_label = f"тебя не было {hrs}ч" if ru else f"away for {hrs}h"
-    else:
-        days = int(delta_sec / 86400)
-        absence_label = f"тебя не было {days}д" if ru else f"away for {days}d"
-
-    parts = [absence_label]
-    if completed_after:
-        parts.append(
-            f"закрыто {completed_after}" if ru else f"closed {completed_after}"
-        )
-    if abandoned_after:
-        parts.append(
-            f"отпало {abandoned_after}" if ru else f"dropped {abandoned_after}"
-        )
-    if pending_active:
-        parts.append(
-            f"ждут {pending_active}" if ru else f"pending {pending_active}"
-        )
     return " · ".join(parts)
 
 

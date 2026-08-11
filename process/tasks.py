@@ -269,16 +269,6 @@ def get_task(graph: ActionGraph, task_id: int) -> Node | None:
     return _get_task(graph, task_id)
 
 
-def get_touched_today(graph: ActionGraph) -> list[Node]:
-    """Tasks с флагом touched_today=True (evening retro / not-yet-finished
-    visualisation)."""
-    return [
-        n for n in graph.committed_nodes()
-        if n.type == "task"
-        and n.extras.get("touched_today")
-    ]
-
-
 def find_active_task_fuzzy(
     graph: ActionGraph,
     text: str,
