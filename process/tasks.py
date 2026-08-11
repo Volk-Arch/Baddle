@@ -438,18 +438,17 @@ def touch_task(
 def complete_task(
     graph: ActionGraph,
     task_id: int,
-    substrate: Any = None,
     now_ts: float | None = None,
 ) -> bool:
     """Mark task done. Records realized_cost (per-contour Power vector
     actually emitted) + accumulates final segment if in_progress.
 
-    ⊗ Здесь стояло «substrate/state passed для future substrate hooks» — и это враньё стоило
-    ВСЕГО завершения задач: `state` из сигнатуры ушёл, докстринг обещал его дальше, а вызывающий
-    (`runtime_tasks.complete_task`) продолжал передавать и падал TypeError'ом ДО первой строки тела.
-    Поймано покрытием тракта задач 08-10. ⇒ принимается РОВНО `substrate`, и только для будущих
-    хуков; сейчас здесь происходит только захват realized_cost. Returns False if task missing /
-    already terminal.
+    ⊗⊗ ЗДЕСЬ БЫЛО «substrate/state passed для future substrate hooks», И ОБА ПАРАМЕТРА СНЯТЫ 08-10.
+    `state` уже ушёл из сигнатуры, а докстринг обещал его дальше — вызывающий продолжал передавать
+    и падал TypeError'ом ДО первой строки тела, то есть ВСЁ завершение задачи не работало. Следом
+    переписью мёртвых параметров снят и `substrate`: он принимался «для будущих хуков», которые не
+    пришли, не читался ни разу и жил только обещанием. Придёт потребитель — придёт и параметр.
+    Здесь происходит РОВНО захват realized_cost. Returns False if task missing / already terminal.
     """
     n = _get_task(graph, task_id)
     if n is None or n.extras.get("status") in TERMINAL_STATUSES:

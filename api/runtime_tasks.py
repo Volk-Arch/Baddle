@@ -293,7 +293,7 @@ class TasksMixin:
         # вызове, и ни один гейт этого не видел, потому что никто туда не ходил.
         # ⚠ И докстринг у callee до сих пор обещал «substrate/state passed» — доки врут чаще кода,
         # включая ту самую функцию, чья сигнатура и разошлась. Поправлен вместе с вызовом.
-        ok = _complete(self.graph, task_id, substrate=self.substrate)
+        ok = _complete(self.graph, task_id)
         if ok:
             node = get_task(self.graph, task_id)
             self._absorb_task_calibration(node)

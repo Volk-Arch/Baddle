@@ -2508,7 +2508,7 @@ class VideoStream:
         # подпись. Показ кормил субстрат обратно — и это вскрылось, когда показ убрали: вождение
         # ушло с 0.0 на 29.0 съездов (250 кадров × 2 сида, при 1024).
         # ⇒ субстрат узнаёт САМ, каждый толстый тик; показ ЧИТАЕТ удержанное (`_last_label`).
-        self._last_label = self._object_label(oid)
+        self._last_label = self._object_label()
         return oid, new
 
     def name_object(self, word: str) -> bool:
@@ -2521,12 +2521,16 @@ class VideoStream:
         self._shape_concepts.learn(feat, str(word).strip())   # ground the WORD to FORM⊕COLOUR⊕STRUCTURE
         return True
 
-    def _object_label(self, oid):
+    def _object_label(self):
         """The class the wave recognises this object as («человек»), or None → UI shows «объект #N».
         Recognition is by the silhouette's SHAPE (V4) fused with its COLOUR and its part-graph STRUCTURE
         — a truck is known by its OUTLINE, a red sign by colour (a blue one shares the outline), «колесо
-        под корпусом» by structure (its mirror shares outline AND colour). `oid` is the tracked id; the
-        form⊕colour⊕structure is the current foveal object's."""
+        под корпусом» by structure (its mirror shares outline AND colour).
+
+        ⊗ Здесь был параметр `oid`, и докстринг САМ признавал, что он ни на что не влияет:
+        «form⊕colour⊕structure is the current foveal object's». Имя обещало АДРЕСНОСТЬ, которой у
+        функции нет — она всегда отвечает про ТЕКУЩИЙ фовеальный предмет. Оба вызывающих и так
+        передавали текущий, так что снятие ничего не меняет и делает контракт честным (08-10)."""
         feat = _fuse_recognition(self._last_shape, self._last_form_colour, self._last_structure, self._last_texture)
         if feat is None:
             return None
@@ -2579,7 +2583,7 @@ class VideoStream:
         recognises resonate; an untaught / unsure facet stays absent — honest «не знаю», not a guessed
         word. The read side of the property concepts: what the substrate can SAY about what it sees."""
         out = {}
-        lbl = self._object_label(self._last_object_id)
+        lbl = self._object_label()
         if lbl:
             out["что"] = lbl
         try:

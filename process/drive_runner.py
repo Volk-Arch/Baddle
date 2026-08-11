@@ -22,7 +22,10 @@ from utils.swallow import swallowed
 
 # ── the POV JPEG path, shared by both runners ────────────────────────────────
 
-def _pov_jpeg(rt, frame, retina_h: int, scale: int = 1, quality: int = 72) -> "bytes | None":
+# ⊗ `retina_h` СНЯТ 08-10: передавался (`self._retina_h()`) и не читался — картинка рисуется по
+# размеру самого кадра, а не по объявленной сетчатке. Класс «передают и роняют», только в
+# параметрах, а не в публикациях.
+def _pov_jpeg(rt, frame, scale: int = 1, quality: int = 72) -> "bytes | None":
     """A POV frame as JPEG with ONLY the fovea focus ring — the affordance-field waves (isochrones,
     trajectory, mover ghosts, blocked veil) moved to the «как понимает» isometric panel (Igor
     2026-07-05), so the picture shows just what the eye SEES plus WHERE it looks. Display-side only."""
@@ -92,7 +95,7 @@ class _RunBase:
         raise NotImplementedError
 
     def jpeg_frame(self, scale: int = 1, quality: int = 72) -> "bytes | None":
-        return _pov_jpeg(self.rt, self.last_frame, self._retina_h(), scale, quality)
+        return _pov_jpeg(self.rt, self.last_frame, scale, quality)
 
     def _state_common(self, with_pov: bool) -> dict:
         out = {

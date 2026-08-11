@@ -507,7 +507,7 @@ def maybe_note_gap(rt, text: str) -> int:
         return -1
 
 
-def _scout_on_gap(rt, node, lang: str = "ru"):
+def _scout_on_gap(rt, node):
     """Nobody's here to ask, but a charged open_question SURFACED — so the substrate goes to the
     external oracle (scout) POINTED at THIS gap, not at a random seed. ONE directed probe biased to
     the gap's own embedding (n_attempts=1, no convergence loop); its output re-enters the wave, and
@@ -649,7 +649,11 @@ def maybe_voice_question(rt, lang: str = "ru"):
             return _verbalize_open_question(rt, best, lang)   # someone here → ask it aloud (#2)
         # nobody to ask → go to the oracle, POINTED at the surfaced gap; share the cooldown
         rt._last_question_ts = _t.time()
-        return _scout_on_gap(rt, best, lang)
+        # ⊗ `lang` СЮДА БОЛЬШЕ НЕ ПЕРЕДАЁТСЯ: у `process.scout.scout()` параметра языка НЕТ
+        # ВОВСЕ, и он молча ронялся. Симметрия с `_verbalize_open_question(rt, best, lang)` была
+        # обманчивой — тот язык действительно читает. ⊘ «На каком языке субстрат идёт к ОРАКУЛУ»
+        # остаётся открытым вопросом, а не решённым молча (перепись мёртвых параметров 08-10).
+        return _scout_on_gap(rt, best)
     except Exception:
         return None
 
@@ -855,7 +859,7 @@ def _reward_curiosity(rt, charge: float, resolution: float = 1.0,
         swallowed()
 
 
-def _curiosity_unmet(rt, charge: float, expected: float = 0.5) -> None:
+def _curiosity_unmet(rt, expected: float = 0.5) -> None:
     """A question let go UNanswered = worse-than-expected → NEGATIVE reward-prediction-error → DA
     подавление (article: хуже ожидания → подавление) + a brief felt dip (Igor: «отсутствие ответа
     ухудшает состояние кратковременно»). The DA DROP is the «didn't get it» sting that pushes
@@ -864,7 +868,12 @@ def _curiosity_unmet(rt, charge: float, expected: float = 0.5) -> None:
     ⊙ The sting is the MIRROR of the reward: it scales with how much the substrate EXPECTED this one to
     close (`expected`). Letting go of a question it never believed it could answer barely stings; losing
     one it was sure of hurts. Scaling it by the Beta variance instead — as this did — made both identical,
-    because a variance cannot tell hope from resignation."""
+    because a variance cannot tell hope from resignation.
+
+    ⊗ И `charge` отсюда СНЯТ 08-10: он передавался и молча ронялся. У награды
+    (`_reward_curiosity`) он свою работу имеет — «сколько неопределённости реально снято», — а у
+    жала работы нет: жало есть ЗЕРКАЛО ожидания, и это уже сказано абзацем выше. Параметр жил
+    симметрией сигнатур, а не смыслом."""
     try:
         import numpy as _np
         from core.appraisal import NOVELTY_DA
@@ -909,7 +918,7 @@ def close_question(rt, qid: int, resolved: bool = True, resolution: float = 1.0)
             _reward_curiosity(rt, charge, resolution, expected=expected)
         else:
             node.beta = b + LOOP_CLOSE_STRENGTH
-            _curiosity_unmet(rt, charge, expected=expected)
+            _curiosity_unmet(rt, expected=expected)
         node.confidence = round(node.alpha / (node.alpha + node.beta), 3)
     except Exception:
         swallowed()

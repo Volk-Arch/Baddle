@@ -113,7 +113,7 @@ def _named(rt: "Runtime", ctx: dict) -> dict:
     }
 
 
-def _attribution(rt: "Runtime", ctx: dict) -> dict:
+def _attribution(rt: "Runtime", _ctx: dict) -> dict:
     """Contribution attribution — «кто вносит вклад». The dominant driver of
     `balance` (additive log decomposition → the «guilty» axis) + the binding
     constraint on the current named_state (its smallest fuzzy factor). All from
@@ -129,7 +129,7 @@ def _attribution(rt: "Runtime", ctx: dict) -> dict:
     }
 
 
-def _bio(rt: "Runtime", ctx: dict) -> dict:
+def _bio(rt: "Runtime", _ctx: dict) -> dict:
     """Biological time — the substrate's living heart + breath rate (chem-modulated,
     EXPRESSED) + the autonomic симпатика↔парасимпатика lean. The avatar beats /
     breathes at these rates; the SDE/body integration stays at the regular tick
@@ -138,7 +138,7 @@ def _bio(rt: "Runtime", ctx: dict) -> dict:
     return {"bio": {**bio_rhythm(st), "autonomic": autonomic_tone(st)}}
 
 
-def _capacity(rt: "Runtime", ctx: dict) -> dict:
+def _capacity(rt: "Runtime", _ctx: dict) -> dict:
     """Activity zone + per-contour capacity pressure. Smoothed
     `capacity_pressure` per pre-work § projection smoothing."""
     return {
@@ -147,7 +147,7 @@ def _capacity(rt: "Runtime", ctx: dict) -> dict:
     }
 
 
-def _posteriors(rt: "Runtime", ctx: dict) -> dict:
+def _posteriors(rt: "Runtime", _ctx: dict) -> dict:
     """Bayesian posterior axes — mean/variance/evidence."""
     return {
         "posteriors": {
@@ -161,7 +161,7 @@ def _posteriors(rt: "Runtime", ctx: dict) -> dict:
     }
 
 
-def _events(rt: "Runtime", ctx: dict) -> dict:
+def _events(rt: "Runtime", _ctx: dict) -> dict:
     """Recent wave events + interventions. Layer 3 stuck_observation retired
     в c.6 (subtractive paradigm makes attractor structurally hard)."""
     return {
@@ -170,7 +170,7 @@ def _events(rt: "Runtime", ctx: dict) -> dict:
     }
 
 
-def _quality(rt: "Runtime", ctx: dict) -> dict:
+def _quality(rt: "Runtime", _ctx: dict) -> dict:
     """Asymmetric coupling health score + Layer 4 outcome summary."""
     return {
         "pattern_health": rt._current_pattern_health(),
@@ -178,7 +178,7 @@ def _quality(rt: "Runtime", ctx: dict) -> dict:
     }
 
 
-def _regime(rt: "Runtime", ctx: dict) -> dict:
+def _regime(rt: "Runtime", _ctx: dict) -> dict:
     """R-C sync_regime + capacity policy + cognition load.
     sync_regime label стays for UI (computed live от smoothed named_state);
     policy continuous (от proximities)."""
@@ -189,7 +189,7 @@ def _regime(rt: "Runtime", ctx: dict) -> dict:
     }
 
 
-def _subsystem_counts(rt: "Runtime", ctx: dict) -> dict:
+def _subsystem_counts(rt: "Runtime", _ctx: dict) -> dict:
     """Graph / phase memory / HRV sim counts."""
     return {
         "graph_nodes": len(rt.graph.nodes),
@@ -223,7 +223,7 @@ def _channel_speeds(rt: "Runtime") -> dict:
     }
 
 
-def _cortical(rt: "Runtime", ctx: dict) -> dict:
+def _cortical(rt: "Runtime", _ctx: dict) -> dict:
     """N=64 cortical resonator coherence / active count / subtractive flag, plus the wave-neocortex
     (belief_core) size — how many beliefs have crystallised from lived experience (self-beliefs first)."""
     bc = getattr(rt.substrate, "belief_core", None)
@@ -249,7 +249,7 @@ def _cortical(rt: "Runtime", ctx: dict) -> dict:
     }
 
 
-def _clock(rt: "Runtime", ctx: dict) -> dict:
+def _clock(rt: "Runtime", _ctx: dict) -> dict:
     """Substrate's decoded sense of time — 3 timewaves → wall-clock string."""
     return {"clock": rt.substrate.timewaves.decoded_clock()}
 
@@ -264,7 +264,7 @@ def _clock(rt: "Runtime", ctx: dict) -> dict:
 # («пролетело»). The ratio is unit-free (rate / rate) → honest even though the
 # substrate's ts runs slower than wall-clock. Kept SEPARATE from `_clock` — two
 # brain clocks, not one (как три когерентности).
-def _felt_time(rt: "Runtime", ctx: dict) -> dict:
+def _felt_time(rt: "Runtime", _ctx: dict) -> dict:
     """Subjective duration of the recent stretch vs the substrate's own pace."""
     try:
         from core.phase_memory import _FELT_RECENT_WINDOW_TS
@@ -288,7 +288,7 @@ def _felt_time(rt: "Runtime", ctx: dict) -> dict:
         return {"felt_time": None}
 
 
-def _autonomous_life(rt: "Runtime", ctx: dict) -> dict:
+def _autonomous_life(rt: "Runtime", _ctx: dict) -> dict:
     """Layers 2 + 3 autonomous-life scalars (Layer 1 ships в baseline math,
     nothing к surface — it's derived от timewaves' circadian phase, already
     visible через `clock`). `energy` ∈ [0, 1] — homeostatic reservoir,
@@ -319,7 +319,7 @@ def _autonomous_life(rt: "Runtime", ctx: dict) -> dict:
 # ── Metrics audit B — UI-helpful projections (2026-05-20) ───────────────
 
 
-def _coupling_shifts(rt: "Runtime", ctx: dict) -> dict:
+def _coupling_shifts(rt: "Runtime", _ctx: dict) -> dict:
     """Top-5 most-shifted couplings от biology_init baseline — substrate's
     «learning footprint» одним списком. Walks the whole Hopfield w matrix
     (off-diagonal), diffs против а fresh biology_init, ranks by |delta|.
@@ -365,7 +365,7 @@ def _coupling_shifts(rt: "Runtime", ctx: dict) -> dict:
     return {"coupling_top_shifts": top}
 
 
-def _chem_motion(rt: "Runtime", ctx: dict) -> dict:
+def _chem_motion(rt: "Runtime", _ctx: dict) -> dict:
     """Chem-trajectory bbox — how much substrate moved recently in 5D chem
     space. Reads `_chem_trajectory` (wall-ts, chem[5]) over last window;
     reports per-axis span + total path length + net displacement.
@@ -395,7 +395,7 @@ def _chem_motion(rt: "Runtime", ctx: dict) -> dict:
     }
 
 
-def _recent_thoughts(rt: "Runtime", ctx: dict) -> dict:
+def _recent_thoughts(rt: "Runtime", _ctx: dict) -> dict:
     """Last 5 substrate-generated graph nodes (scout / pump / REM / idea /
     meta_reflection) — «what substrate generated unprompted». Per audit ADD.
 
@@ -424,7 +424,7 @@ def _recent_thoughts(rt: "Runtime", ctx: dict) -> dict:
     return {"recent_thoughts": out}
 
 
-def _spectral_body(rt: "Runtime", ctx: dict) -> dict:
+def _spectral_body(rt: "Runtime", _ctx: dict) -> dict:
     """Temporal FFT over body[3] rolling buffer — VLF / LF / HF band
     powers per axis (breath / hr / typing) + PLV cross-coupling pairs
     (b.3): breath↔cortical, hr↔cortical, breath↔hr. Empty buffer (cold
@@ -453,7 +453,7 @@ def _spectral_body(rt: "Runtime", ctx: dict) -> dict:
     return {"spectral_body": {**spectrum, "plv": plv}}
 
 
-def _spectral_coherence(rt: "Runtime", ctx: dict) -> dict:
+def _spectral_coherence(rt: "Runtime", _ctx: dict) -> dict:
     """Temporal FFT over the body-coherence series — the substrate's emergent «processing
     rhythm» (peak Hz + bands). Coherence = Kuramoto order parameter of the body oscillators
     per buffered tick; reuses `_body_buffer` (no new state). Cold / short buffer → zeros.
@@ -468,7 +468,7 @@ def _spectral_coherence(rt: "Runtime", ctx: dict) -> dict:
     return {"spectral_coherence": coherence_spectrum(coh)}
 
 
-def _spectral_cortical(rt: "Runtime", ctx: dict) -> dict:
+def _spectral_cortical(rt: "Runtime", _ctx: dict) -> dict:
     """Spatial FFT over N=64 cortical phase ring — peak spatial frequency
     + top-3 powers + uniformity. Captures «what's the wavelength of the
     current cortical pattern». Workstream b lens."""
@@ -476,7 +476,7 @@ def _spectral_cortical(rt: "Runtime", ctx: dict) -> dict:
     return {"spectral_cortical": cortical_spectrum(phases)}
 
 
-def _spectrum(rt: "Runtime", ctx: dict) -> dict:
+def _spectrum(rt: "Runtime", _ctx: dict) -> dict:
     """Resonance analyzer — human (RR) vs baddle (body + cortical) on ONE log-
     frequency axis 0.02-2.5 Hz. breath/heart = the bio band where human↔baddle
     resonance physically lives (read where the two traces overlap); cortical
@@ -509,7 +509,7 @@ def _spectrum(rt: "Runtime", ctx: dict) -> dict:
     }
 
 
-def _text_encoder(rt: "Runtime", ctx: dict) -> dict:
+def _text_encoder(rt: "Runtime", _ctx: dict) -> dict:
     """Char-level encoder learning state — total chars absorbed + basis status.
 
     Substrate-grown vocabulary signature. Cooccur matrix accumulates от chat +
@@ -533,7 +533,7 @@ def _text_encoder(rt: "Runtime", ctx: dict) -> dict:
     }}
 
 
-def _prediction_loop(rt: "Runtime", ctx: dict) -> dict:
+def _prediction_loop(rt: "Runtime", _ctx: dict) -> dict:
     """Substrate's prediction surface — hub amplitude (derived) + last hub trigger.
 
     Surface for the «Substrate predicts» UI panel — external prediction errors
@@ -556,7 +556,7 @@ def _prediction_loop(rt: "Runtime", ctx: dict) -> dict:
     }
 
 
-def _latest_observers(rt: "Runtime", ctx: dict) -> dict:
+def _latest_observers(rt: "Runtime", _ctx: dict) -> dict:
     """Latest values stashed by per-tick observers (capacity_forecast,
     fragility EWS, input_surprise, identity). Each runs
     elsewhere и stashes its latest на Runtime; this domain just surfaces
@@ -633,7 +633,7 @@ def _consciousness_stream(rt: "Runtime", ctx: dict) -> dict:
     }}
 
 
-def _inner_voice(rt: "Runtime", ctx: dict) -> dict:
+def _inner_voice(rt: "Runtime", _ctx: dict) -> dict:
     """The latest inner-monologue line (`process/inner_voice`) — the substrate's stream of
     self-talk про current_focus, for the окошко. Reads the last `inner_voice` event; the
     focus gates WHAT it's about. None when none has surfaced (cold / mid-dialogue)."""
@@ -651,7 +651,7 @@ def _inner_voice(rt: "Runtime", ctx: dict) -> dict:
 # ── Registry ───────────────────────────────────────────────────────────
 
 
-def _maturation(rt: "Runtime", ctx: dict) -> dict:
+def _maturation(rt: "Runtime", _ctx: dict) -> dict:
     """«Вес смещается к S1» — the one curve, read across every modality that has a teacher.
 
     Each sense started out carried by an external instrument and is supposed to outgrow it. Those
@@ -695,7 +695,7 @@ def _maturation(rt: "Runtime", ctx: dict) -> dict:
     return {"maturation": out} if out else {"maturation": None}
 
 
-def _relay(rt: "Runtime", ctx: dict) -> dict:
+def _relay(rt: "Runtime", _ctx: dict) -> dict:
     """The sensory relay — what the thalamic gate passes to the cortex right now: the arousal TONE
     (wake — circadian ∨ arousal; low = drowsing toward burst) and per-channel ATTENTION (a routine
     channel dims toward half, a surprising one stays sharp). This is «на чём внимание» at the INPUT,
