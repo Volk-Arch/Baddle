@@ -1710,10 +1710,17 @@ def _part_roles(parts, pids):
     cy = {p: float(np.where(parts == p)[0].mean()) for p in pids}    # row centroid — gravity order (y grows DOWN)
     co = {f"p{p}": {} for p in pids}
     inc = {f"p{p}": {} for p in pids}                                 # in-edge mirror (asym needs it)
+    #: ⊗ ЗДЕСЬ ПАДАЛ ТИК (08-11, найдено прогоном на 1400 кадрах — на 400 не выпадало).
+    #: `_object_parts_raw` отдаёт МАССИВ со всеми метками, а `pids` — только те, что крупнее
+    #: `min_px`; маска же пропускала любую метку ≥ 0 ⇒ `cy[pa]` ловил KeyError на мелком куске.
+    #: Мелкий кусок — НЕ ЧАСТЬ по решению самого органа, значит и ребром быть не может.
+    _keep = np.isin(parts, np.asarray(list(pids)))
     for dy, dx in ((1, 0), (0, 1)):
         a = parts[:-dy or None, :-dx or None]
         b = parts[dy:, dx:]
-        m = (a != b) & (a >= 0) & (b >= 0)
+        ka = _keep[:-dy or None, :-dx or None]
+        kb = _keep[dy:, dx:]
+        m = (a != b) & ka & kb
         for pa, pb in zip(a[m], b[m]):
             src, dst = (pa, pb) if cy[pa] < cy[pb] else (pb, pa)      # HIGHER part = source → lower = sink
             ks, kd = f"p{src}", f"p{dst}"
