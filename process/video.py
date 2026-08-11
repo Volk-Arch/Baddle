@@ -3375,13 +3375,22 @@ class VideoStream:
         return (np.clip(coh, 0.0, 1.0) * 255).astype(np.uint8)
 
     def look_page(self, image, coarse: "float | None" = None) -> list:
-        """ОДИН фронт-энд чтения: дистанция → карта чернил → скан фиксаций. Возвращает скан.
+        """ОДИН фронт-энд чтения: карта чернил → скан фиксаций → БУКВА В КАЖДОЙ. Возвращает скан.
 
         ⊙⊙ Он был в ТРЁХ КОПИЯХ — `see_page`, `see_page_words` и `perceive` внутри пробы, каждая
         строила `_read_map`/`_read_scan` сама. Пока копии совпадали, это выглядело безобидно; стоило
         добавить стадию (дистанцию чтения) в одну — и гейт стал СЛЕП к ней по построению, потому что
         гнал свою. Тракт, питающийся нулём, поймано вопросом «а сработал ли он».
-        ⇒ Стадия теперь одна, и проба обязана звать ЕЁ, а не воспроизводить."""
+        ⇒ Стадия теперь одна, и проба обязана звать ЕЁ, а не воспроизводить.
+
+        ⊗⊗ И КОПИЙ БЫЛО НЕ ТРИ, А ЧЕТЫРЕ (08-11): `attend_page` и `learn_cards` строили тот же
+        разбор своими руками, а разошлись копии не стадией, а СОСТАВОМ — здесь не ставились
+        `_read_labels`. Пять полей меняются ВМЕСТЕ (это один разбор одной страницы), но ставились
+        порознь, и потребитель ловил половину от новой страницы, половину от прошлой.
+        **Померено:** после `look_page(Б)` скан от Б (3 буквы), меток 10 — от А, и `read_line()`
+        отдавал строку ПРЕДЫДУЩЕЙ страницы. ⇒ разбор кладётся ЦЕЛИКОМ, одним местом.
+        ⊙ Метки тут не лишняя работа: `see_page`/`see_page_words` всё равно звали `_recognise_letter`
+        по каждой фиксации СРАЗУ ПОСЛЕ — теперь они читают готовое, и распознавание одно."""
         import numpy as _np
         from process.saccade import reading_scan
         arr = _np.asarray(image, dtype=float)
@@ -3391,6 +3400,7 @@ class VideoStream:
         self._read_scan = ([] if self._read_map is None else
                            (reading_scan(self._read_map, coarse=float(coarse)) if coarse is not None
                             else reading_scan(self._read_map)))
+        self._read_labels = [self._recognise_letter(f) for f in self._read_scan]
         return self._read_scan
 
     # ── ⊗ АВТО-ДИСТАНЦИЯ ЧТЕНИЯ — ПОСТРОЕНА, ИЗМЕРЕНА И СНЯТА (07-30) ────────────────────────
@@ -3557,14 +3567,10 @@ class VideoStream:
         order = items * max(1, int(passes))
         _rnd.Random(1).shuffle(order)
         for label, frame in order:
-            self._read_map = _read_coherence([frame])
-            if self._read_map is None:
+            # ⊙ Карточка — та же неподвижная страница: разбор берётся ОДНИМ фронт-эндом, а не
+            # собирается заново (четвёртая копия жила здесь и расходилась составом, 08-11).
+            if not self.look_page(frame):
                 continue
-            g = np.asarray(frame)
-            self._read_frame_gray = _grey(g) if g.ndim == 3 else g.astype(float)
-            self._read_from_frame = True                 # a still card → recognise the crisp glyph itself
-            from process.saccade import reading_scan
-            self._read_scan = reading_scan(self._read_map)
             self.teach_reading(str(label))
             self._imprint_form(str(label))               # …and imprint its DRAWABLE form (shape-memory)
         return len(self._letter_concepts.concepts())
@@ -3782,14 +3788,8 @@ class VideoStream:
         at a fixed step (кот → 4 fixations, молоко → 8). The units are stable and word-specific, which
         is all the floor above needs — a word is recognised by its own address, not by its letters."""
         self.look_page(image)
-        out = []
-        for f in self._read_scan:
-            if f.get("space"):
-                continue
-            w = self._recognise_letter(f)
-            if w and w != " ":
-                out.append(w)
-        return out
+        return [w for f, w in zip(self._read_scan, self._read_labels)
+                if not f.get("space") and w and w != " "]
 
     def see_page_words(self, image, coarse: float = 3.0) -> list:
         """A page → its WORDS, in reading order: rows top→bottom, words left→right.
@@ -3804,11 +3804,10 @@ class VideoStream:
         groups: dict = {}
         meta: dict = {}
         order: list = []
-        for f in self._read_scan:
+        for f, u in zip(self._read_scan, self._read_labels):
             if f.get("space"):
                 continue
             key = (int(f.get("row", 0)), int(f.get("comp", 0)))
-            u = self._recognise_letter(f)
             if key not in groups:
                 groups[key] = []
                 meta[key] = {"gap": float(f.get("gap", 0.0)), "lead": float(f.get("lead", 0.0)),
@@ -4053,20 +4052,6 @@ class VideoStream:
             return None
         return (np.clip(d["ink"], 0.0, 1.0) * 255).astype(np.uint8)
 
-    def attend_page(self, frame) -> list:
-        """Attend a still page — set the read-state (static contrast map + a centred fixation on each glyph)
-        so the eye HOLDS the glyph's wave, ready to recognise OR draw. The single-frame form of the live
-        static-reading path: hand a card / snapshot, the eye reads it at a glance. Returns the scan."""
-        from process.saccade import reading_scan
-        g = np.asarray(frame, dtype=float)
-        rm = _read_coherence([g])
-        self._read_map = rm
-        self._read_frame_gray = _grey(g)
-        self._read_from_frame = True
-        self._read_scan = reading_scan(rm) if rm is not None else []
-        self._read_labels = [self._recognise_letter(f) for f in self._read_scan]
-        return self._read_scan
-
     def read_drawing(self) -> str:
         """Read the pen's OWN ink back — the eye attends its drawing as a page and recognises it. This is
         the closure of sight→hand→sight (the twin of hearing back what the voice said). Returns the read
@@ -4083,7 +4068,7 @@ class VideoStream:
         page = np.full((H, W), 245.0)
         y0 = (H - gh) // 2; x0 = 30
         page[y0:y0 + gh, x0:x0 + gw] = 245.0 - g          # ink dark on light
-        self.attend_page(np.stack([page] * 3, -1))
+        self.look_page(np.stack([page] * 3, -1))
         return self.read_corrected()                      # predictive read-back: the word prior fixes letter noise
 
     def feed(self, frames: Iterable) -> list:
