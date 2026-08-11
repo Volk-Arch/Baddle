@@ -4590,6 +4590,19 @@ class SensorsMixin:
                     f"{_verb}: «{_src}» ({len(new_ids)} фрагментов)", subject=_src)
             except Exception:
                 swallowed()
+        # ⊗ КНИГА НЕ ЗВУЧАЛА (08-11). Фонетический путь не выключен, а ОТЛОЖЕН В ПОКОЙ
+        # (ae0e7386: синтез ~2 с/предложение, «efferent copy follows the motor act»), и
+        # `_consolidate_pending_cochlear` отбирает кандидатов РОВНО по `kind == "sentence"` ⊕
+        # `cochlear_phases is None`. Свой тракт книги их не ставил ⇒ ни одно книжное
+        # предложение не получало «как оно звучит» НИКОГДА (померено: заполнялось 0).
+        # ⊙⊙ И ПОМЕТКА СТОИТ ЗДЕСЬ, А НЕ В СНИМКЕ: `not present` — неверная мера покоя, ибо
+        # чтение тоже АКТ. Пометив в цикле, я получил консолидацию ПОСРЕДИ чтения — ingest 15
+        # предложений 2.2 с → 19.8 с (×9). Книга становится слышимой ПОСЛЕ того, как прочитана.
+        for _snap in self.substrate.phase_memory._snapshots:
+            _ctx = _snap.context or {}
+            if _ctx.get("source") == source and "cochlear_phases" not in _ctx:
+                _ctx["kind"] = "sentence"
+                _ctx["cochlear_phases"] = None
         # Ingest is autonomous overall; subsequent tick() calls may have shifted
         # origin — re-mark.
         self._mark_origin("autonomous")
@@ -4651,6 +4664,14 @@ class SensorsMixin:
                     laid += 1
                 except Exception:
                     swallowed()
+        # ⊗ ВТОРОЙ НАРУШИТЕЛЬ ТОГО ЖЕ КОНТРАКТА (08-11): фразы о себе — текст, а `kind`/
+        # `cochlear_phases` не ставились ⇒ «осознал себя» субстрат НИКОГДА не слышал.
+        # Пометка после цикла, как у книги: звук досчитается в покое, не посреди акта.
+        for _snap in self.substrate.phase_memory._snapshots:
+            _ctx = _snap.context or {}
+            if str(_ctx.get("source", "")).startswith("identity:") and "cochlear_phases" not in _ctx:
+                _ctx["kind"] = "sentence"
+                _ctx["cochlear_phases"] = None
         try:
             self._record_action(f"осознал себя: «{name}»", subject=name)
         except Exception:
