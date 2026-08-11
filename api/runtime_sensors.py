@@ -3783,8 +3783,16 @@ class SensorsMixin:
         # ⊗ СТОРОЖ СНЯТ 08-10: всё внутри НАШЕ, достигнут на езде, не сработал ни разу.
         self._sense_body_lag(steer, float(dt) if dt else 0.06)
         # ⊗ СТОРОЖ СНЯТ 08-10: всё внутри НАШЕ, достигнут на езде, не сработал ни разу.
-        # remember the ROUTE — this turn is a landmark in the lap
-        self._detect_route_reper(steer, float(dt) if dt else 0.06)
+        # remember the ROUTE — this turn is a landmark in the lap.
+        # ⊗⊗ ЗДЕСЬ СТОЯЛА КОМАНДА (`steer`), и карта отмечала повороты, КОТОРЫЕ Я ХОТЕЛ, а не те,
+        # что со мной случились. Померено на 1400 кадрах: из 11 реперов команды с фактом совпали
+        # ТРИ, восемь были ложными (руление в полосе), и СЕМЬ настоящих поворотов она не увидела;
+        # стороны у команды перекошены (4+/7−) против симметричных у факта (5+/5−).
+        # ⊙ Команда есть НАМЕРЕНИЕ, `g_lat` — свершившееся. Ориентир маршрута обязан стоять на
+        # втором: снесло на скользком — поворот был и без команды. Бар детектора substrate-relative
+        # (`mean + K·σ` своей истории), поэтому единица входа значения не имеет.
+        self._detect_route_reper(float(getattr(self, "_lived_turn", 0.0)),
+                                 float(dt) if dt else 0.06)
     def _predicted_ego_dx(self) -> "float | None":
         """What the world SHOULD slide, given what I told the wheel — the body's forward model.
 
@@ -5172,6 +5180,10 @@ class SensorsMixin:
         knows it better than sight.
         ⊙ The magnitude is NOT lost: the organ takes the MAX across grains, so a load on either axis
         raises the tone exactly as before — what changes is that they can now be told apart."""
+        # ⊙ ЗНАКОВЫЙ ПРОЖИТЫЙ ПОВОРОТ — грань чувства берёт МОДУЛЬ (ей важна нагрузка), а карте
+        # нужна СТОРОНА: репер маршрута есть «повернуло влево/вправо». Публикуется здесь, где тело
+        # эту величину и получает, а не выводится заново из команды (08-11, B9).
+        self._lived_turn = float(g_lat)
         self._feel("vest_lat", abs(float(g_lat)))    # the WHEEL's answer — cornering load
         self._feel("vest_lon", abs(float(g_lon)))    # the PEDAL's answer — surge and shove
 

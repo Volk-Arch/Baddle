@@ -638,6 +638,8 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         # «острее ли я СЕЙЧАС своего обычного» — вести конус должна вторая, как внимание сужается на
         # знакомом, а не у эрудита. Форма взята у соседа (`_route_turn_seen`): своя история и бар
         # `mean ± K·σ`, новой константы нет.
+        self._lived_turn = 0.0               # знаковый прожитый поворот (g_lat): карта берёт ЕГО,
+        #                                      а не команду руля — «повернуло», а не «хотел повернуть»
         self._cone_seen = deque(maxlen=2048)
         self._route_turn_seen = deque(maxlen=2048)  # |accum| EVERY tick — my own turning as it is, straights
         #                              included. The bar is an outlier against THIS (mean + 2σ), so it needs
