@@ -407,6 +407,43 @@ def step_two(facts: list[Facts], cls: str) -> None:
     report(f"③ ПРЕДЛОЖЕННЫЕ ГРАНИЦЫ ({len(best)} кластеров вместо одного {cls})", m)
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+#  ④ КАНДИДАТЫ В ДУБЛИ — методы, делающие ОДНО И ТО ЖЕ
+# ─────────────────────────────────────────────────────────────────────────────
+
+def twins(facts: list[Facts], cls: str, bar: float = 0.6) -> None:
+    """Пары методов с высоким пересечением по СОСТОЯНИЮ ⊕ ВЫЗОВАМ.
+
+    ⊙ Повод — `video.py` (08-11): четыре копии одного фронт-энда чтения жили порознь и разошлись
+    СОСТАВОМ (одна не ставила `_read_labels`), а нашлись бы сразу: копии трогают одни имена и зовут
+    одни функции. Мера — Жаккар по объединению (состояние ∪ вызовы); имена-хабы не исключаются,
+    потому что для КОПИИ важно именно совпадение всего набора.
+    ⚠ Это КАНДИДАТЫ: одинаковый набор бывает у двух честных стадий одного тракта. Судит чтение."""
+    fs = [f for f in facts if f.cls == cls and role_of(f) == "орган" and (f.state or f.calls)]
+    rows = []
+    for i in range(len(fs)):
+        for j in range(i + 1, len(fs)):
+            a, b = fs[i], fs[j]
+            sa, sb = a.state | a.calls, b.state | b.calls
+            if len(sa) < 3 or len(sb) < 3:
+                continue
+            inter = len(sa & sb)
+            jac = inter / len(sa | sb)
+            if jac >= bar:
+                rows.append((jac, inter, a, b))
+    rows.sort(key=lambda r: -r[0])
+    print("\n" + "=" * 78)
+    print(f"④ КАНДИДАТЫ В ДУБЛИ внутри {cls} (Жаккар ≥ {bar} по состоянию ⊕ вызовам)")
+    print("=" * 78)
+    if not rows:
+        print("  — ни одной пары")
+        return
+    for jac, inter, a, b in (rows if FULL else rows[:14]):
+        print(f"  {jac:.2f}  {a.name} ({a.lines}) ↔ {b.name} ({b.lines})   общих имён {inter}")
+    if len(rows) > 14 and not FULL:
+        print(f"  … ещё {len(rows) - 14} (CP_FULL=1)")
+
+
 def main() -> int:
     facts, methods, props = collect(SPACES[SPACE])
 
@@ -455,7 +492,9 @@ def main() -> int:
         if not true_orphans:
             print("      — ни одной")
 
-    step_two(facts, "SensorsMixin" if SPACE == "runtime" else "VideoStream")
+    cls = "SensorsMixin" if SPACE == "runtime" else "VideoStream"
+    step_two(facts, cls)
+    twins(facts, cls)
     return 0
 
 

@@ -2973,7 +2973,12 @@ class SensorsMixin:
         # Recognise FIRST — a named view («дорога») carries its WORD into the memory's text so recall can
         # SAY it; an unlabelled cold view records the honest PERCEPT (movement) instead — never a bare «увиденное».
         seen_concept = None
-        _env = features["envelope"] if features is not None else self._visual_envelope(image)
+        # ⊗ ЗАПАСНОЙ ПУТЬ БЫЛ ВТОРОЙ КОПИЕЙ ОГИБАЮЩЕЙ (08-11). `_visual_envelope` считал ту же
+        # величину той же формулой — померено cos РОВНО 1.0000 на пяти входах, и не дешевле
+        # (2.4 мс против 2.2). ⊙ Оба докстринга при этом заявляли себя ЕДИНОЙ точкой: один
+        # «pure de-duplication», другой «train ⊕ test use ONE feature» — два решения одной
+        # задачи, каждое считало себя единственным.
+        _env = (features or self._visual_features(image))["envelope"]
         if label:
             self.vision_concepts.learn(_env, label)
         seen_concept, _ = self.vision_concepts.recognize(_env)
@@ -3061,26 +3066,6 @@ class SensorsMixin:
                 "evoked_valence": round(evoked_v, 3),
                 "recognised": seen_concept,
                 "slot_start": s0, "slot_end": s1}
-
-    def _visual_envelope(self, image: "np.ndarray") -> "np.ndarray":
-        """The recognition feature — the VENTRAL «what is it». When the ventral encoder (DINOv2) is
-        available it carries fine CATEGORY, invariant to pose/light (ginger cat ≠ red yarn — which the
-        coarse feature slurs, cos 0.98). Else it falls back to the coarse magno SHAPE ⊕ parvo COLOUR
-        envelope — the eye still recognises, just coarsely. Shared by feed_image and saccade foveation
-        so train ⊕ test use ONE feature (a feature/size mismatch mis-recognises — probed)."""
-        import numpy as _np
-        if getattr(self, "use_ventral", False):              # opt-in (Settings): DINOv2 fine category at
-            ventral = self._ventral_encoder.encode(image)    # ~58ms/frame — OFF by default so live stays wave
-            if ventral is not None:
-                return _np.asarray(ventral, dtype=float)     # rich ventral signature (fine category)
-
-        def _u(v):
-            n = float(_np.linalg.norm(v))
-            return v / n if n > 1e-9 else v
-        arr = _np.asarray(image)
-        gabor = _u(_np.abs(_np.asarray(self._cortical_visual_adapter.encode_complex(arr))))
-        chroma = _np.asarray(self._cortical_chromatic_adapter.encode_complex(arr))
-        return _np.concatenate([gabor, _u(_np.concatenate([chroma.real, chroma.imag]))])
 
     def feed_visual_field(self, frame: "np.ndarray", label: "str | None" = None,
                           n_fixations: int = 1, depth: "np.ndarray | None" = None,
