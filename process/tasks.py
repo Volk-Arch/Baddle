@@ -273,22 +273,28 @@ def find_active_task_fuzzy(
     graph: ActionGraph,
     text: str,
     threshold: float = 0.6,
+    statuses: "tuple[str, ...] | None" = None,
 ) -> int | None:
     """Substring shortcut + SequenceMatcher.ratio fallback — V1 port.
 
-    Returns task node id of best live match (statuses in LIVE_STATUSES),
-    or None. Used by chat-side auto-link (если user пишет ту же активность
-    что и existing task — линкуем).
+    Returns task node id of best match among `statuses` (default LIVE_STATUSES), or None. Used by
+    chat-side auto-link (если user пишет ту же активность что и existing task — линкуем).
+
+    ⊗ КОПИЯ ЭТОГО ПОИСКА ЖИЛА В `activity._find_in_progress` (08-11, `twin_probe` 0.92) и РАСХОДИЛАСЬ:
+    в ней не было защиты `len ≥ 4` на substring-совпадении, то есть «ел» или «сон» попадали в любую
+    задачу с этими буквами. Сужение статусов было ЕДИНСТВЕННЫМ настоящим различием ⇒ оно стало
+    параметром, а поиск — один. Лестница «сперва среди идущих, потом среди всех живых» сохранена.
     """
     needle = (text or "").strip().lower()
     if not needle:
         return None
+    allowed = tuple(statuses) if statuses else LIVE_STATUSES
     best_id: int | None = None
     best_score = float(threshold)
     for n in graph.committed_nodes():
         if n.type != "task":
             continue
-        if n.extras.get("status") not in LIVE_STATUSES:
+        if n.extras.get("status") not in allowed:
             continue
         candidate = (n.text or "").strip().lower()
         if not candidate:

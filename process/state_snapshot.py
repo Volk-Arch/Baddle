@@ -25,6 +25,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, Callable
 
 from core.phase_dynamics import distinctness, kuramoto_order_parameter
+#: PLV и «circular similarity» — ОДНА величина |⟨exp(i·Δφ)⟩|; имя по месту применения
+from core.phase_memory import circular_similarity as phase_locking_value
 from core.projections import (
     activity_zone,
     aperture_radians,
@@ -44,7 +46,6 @@ from process.spectral import (
     cortical_spectrum,
     human_spectrum,
     log_freq_grid,
-    phase_locking_value,
     resonance,
 )
 from utils.swallow import swallowed
