@@ -1250,143 +1250,137 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             # substrate.timewaves; input slots already set by adapter callers
             # (chat→text slot via _cortical_text_adapter, audio→audio slot
             # by Phase D). Step() advances N=64 phase field + STDP plasticity.
-            try:
-                import numpy as _np_ck
-                n_input = self.substrate.cortical_resonator.n_input_channels
-                tw_phases = self.substrate.timewaves.phases()
-                self._cortical_channels[n_input:n_input + tw_phases.shape[0]] = (
-                    tw_phases % (2 * _np_ck.pi)
+            # ⊗⊗ СТОРОЖ НА 130 СТРОК СНЯТ 08-10. Он прятал ВЕСЬ такт коры — часы, тело,
+                # belief, сонный гейт, точность каналов — и пометка «resonator failure isolated» означала
+                # «кора могла молча не тикать всю сессию». Всё внутри — наше.
+            import numpy as _np_ck
+            n_input = self.substrate.cortical_resonator.n_input_channels
+            tw_phases = self.substrate.timewaves.phases()
+            self._cortical_channels[n_input:n_input + tw_phases.shape[0]] = (
+                tw_phases % (2 * _np_ck.pi)
+            )
+            # Body → cortex: the physiological rhythm (breath/hr/typing) drives
+            # the body channels so the cortex PERCEIVES the body — phonemic input
+            # + body + time meet in the one N=64 resonator. Reads the body as of
+            # TICK START (loop.tick runs below), which is what keeps the organ
+            # update parallel rather than order-dependent.
+            # The way BACK (cortex → body) is the divergence guard below:
+            # wave_observer measures coherence ON the cortical phases, and
+            # converge_reason turns a sustained low into a Kuramoto pull. That is
+            # a slow, substrate-relative link. The old per-tick `_apply_cortical_tone`
+            # (ΔK ∝ the field's coherence drift) was cut 2026-07-19 — measured, its
+            # dR was the 64-unit field's per-step JITTER (lag-1 autocorr −0.5,
+            # signed/|d| ≈ 0.01, unchanged by real input), so it random-walked body K
+            # while labelling the sign «engagement / openness». A continuous, HONEST
+            # cortex→body coupling is an open question, not a solved one.
+            _bs, _be = self.CORTICAL_BODY_SLOTS
+            _body = _np_ck.asarray(self.loop.state.body, dtype=float)
+            _n_body = min(_be - _bs, _body.shape[0])
+            if _n_body > 0:
+                self._cortical_channels[_bs:_bs + _n_body] = (
+                    _body[:_n_body] % (2 * _np_ck.pi)
                 )
-                # Body → cortex: the physiological rhythm (breath/hr/typing) drives
-                # the body channels so the cortex PERCEIVES the body — phonemic input
-                # + body + time meet in the one N=64 resonator. Reads the body as of
-                # TICK START (loop.tick runs below), which is what keeps the organ
-                # update parallel rather than order-dependent.
-                # The way BACK (cortex → body) is the divergence guard below:
-                # wave_observer measures coherence ON the cortical phases, and
-                # converge_reason turns a sustained low into a Kuramoto pull. That is
-                # a slow, substrate-relative link. The old per-tick `_apply_cortical_tone`
-                # (ΔK ∝ the field's coherence drift) was cut 2026-07-19 — measured, its
-                # dR was the 64-unit field's per-step JITTER (lag-1 autocorr −0.5,
-                # signed/|d| ≈ 0.01, unchanged by real input), so it random-walked body K
-                # while labelling the sign «engagement / openness». A continuous, HONEST
-                # cortex→body coupling is an open question, not a solved one.
-                _bs, _be = self.CORTICAL_BODY_SLOTS
-                _body = _np_ck.asarray(self.loop.state.body, dtype=float)
-                _n_body = min(_be - _bs, _body.shape[0])
-                if _n_body > 0:
-                    self._cortical_channels[_bs:_bs + _n_body] = (
-                        _body[:_n_body] % (2 * _np_ck.pi)
-                    )
-                # belief → cortex: the wave neocortex's HELD PORTRAIT stands in the field the way the
-                # body does — continuously, read at TICK START, not pushed on an event. What is being
-                # held IS a standing state, so it belongs beside breath and hr rather than arriving as
-                # a message. This is the slot the graph's RAG hash used to occupy; that code carried no
-                # distance (two близких nodes → unrelated phases) and measured as ANTI-binding, while
-                # belief's phases track meaning at +0.83. A SUBSET of its oscillators, not a projection
-                # — mixing phases linearly destroys the metric (adapters/phase_belief explains both).
-                try:
-                    from adapters.phase_belief import encode_portrait
-                    _bc = getattr(self.substrate, "belief_core", None)
-                    _hp = _bc.held_portrait() if _bc is not None else None
-                    _els, _ele = self.CORTICAL_BELIEF_SLOTS
-                    self._cortical_channels[_els:_ele] = encode_portrait(
-                        _hp[0] if _hp else None, _ele - _els)
-                except Exception:
-                    swallowed()
-                # SLEEP GATE (sensory relay, chunk 2) — thalamic relay cells pass input in TONIC mode
-                # while depolarised by the arousal tone, and fall to BURST (sensory input dimmed) as it
-                # withdraws in sleep. That tone is the circadian rhythm the substrate ALREADY runs (timewaves:
-                # NE-arousal peaks midday, GABA quiets ~11pm; REM itself fires on the night phase) OR a live
-                # arousal that keeps it awake (a real jolt / interaction). Deep night AND calm → burst, the
-                # eyes/ears dim, so REM stops being perceptually identical to waking; day OR arousal → tonic.
-                # Carried onto the SENSORY channels only (phonemic/visual/chroma) — body/time keep driving,
-                # which is exactly how dreams run on internal activity while the senses are gated. Not a new
-                # rhythm invented: the existing circadian tone reaching the gate where the thalamus applies it.
-                _circ = float((1.0 - _np_ck.cos(float(tw_phases[0]))) / 2.0)      # noon→1 tonic, midnight→0 burst
-                _ne_ar = min(1.0, abs(float(self.loop.state.chem[2]) - 0.5) * 2.0)  # arousal keeps it awake
-                self._relay_wake = _wake = max(_circ, _ne_ar)
-                # TOP-DOWN readiness (chunk 5, Feldman-Friston) — attention RAISES precision on the channel
-                # it EXPECTS input on, so the expected is not dimmed by the repetition-suppression floor
-                # («жду важное на этом канале → готов, не дремлю»). The expectation is not invented — it is
-                # what the substrate already predicts: current_focus (the one object of awareness) says a
-                # conversation → readiness on hearing; a KNOWN route (route_expect) → readiness on vision,
-                # by how well the route is known (_route_familiarity). This is the bottom-up-dim ⊕ top-down-
-                # lift pair the relay needed — suppression pulls the routine down, expectation lifts the awaited.
-                _ready: dict = {}
-                try:
-                    _foc = self.current_focus()
-                    if _foc == "собеседник":
-                        from core.suppression_posterior import MOSTLY_SATURATED
-                        _ready["phonemic"] = MOSTLY_SATURATED          # waiting to hear the interlocutor
-                    # ⊙ …off the STRETCH, not the place. This read was `_route_familiarity`, which is
-                    # exactly 0.000 — measured over 23 laps, a place recognises itself 0% of the time
-                    # (self-similarity 0.242 against a bar of 0.88), so visual readiness never once
-                    # lifted in the whole history of this code. The stretch is re-recognised 94-100%
-                    # and its successor is named right 100% of the time at one and two steps, so
-                    # «жду знакомое → канал готов» finally has something to be sure about.
-                    if getattr(self, "_stretch_expect", None) is not None:
-                        _ready["visual"] = float(getattr(self, "_stretch_expect_conf", 0.0))
-                except Exception:
-                    swallowed()
-                # precision = wake × max(bottom-up attention, top-down readiness). Chroma shares vision.
-                _att = self._relay_attention
-                for _s, _e, _mod in (
-                    (*self.CORTICAL_PHONEMIC_SLOTS, "phonemic"),
-                    (*self.CORTICAL_VISUAL_SLOTS, "visual"),
-                    (*self.CORTICAL_CHROMATIC_SLOTS, "visual"),
-                ):
-                    self._channel_precision[_s:_e] = _wake * max(
-                        float(_att.get(_mod, 1.0)), float(_ready.get(_mod, 0.0)))
-                # ⊙⊙⊙ ONE FIELD — tell the settle how strongly THINKING is holding the mind right now,
-                # so a percept and a thought compete instead of living in separate organs (belief_core
-                # §6-7). The value is not invented: it is the strongest hold weight in the substrate's
-                # own belief working window («что сейчас в голове»), which already decays on its own —
-                # a thought that has let go stops blocking anything without a release rule.
-                # РЕЛАКСАЦИЯ, а не усталость (Igor 07-27): возмущение держится, пока его держит внешнее
-                # давление — слова, кадры; давление ослабло, и поле отпускает само. Удержание стекало
-                # только когда окно РАБОТАЕТ (пришёл вход), а не по времени, поэтому одна отпущенная
-                # мысль ослепляла восприятие НАВСЕГДА (мерено: MIND_HOLD 1.000 все 40 кадров, личностей
-                # 16 → 3). Ничего нового не пишется — пустая аккреция УЖЕ есть как «на этом такте входа
-                # не было» (см. `see_place`), просто её никто не звал по времени.
-                # ⊘ Счётчик усталости, стоявший здесь до этого, УДАЛЁН: он слабел и когда давление
-                # продолжалось (неверно — пока говорят, мысль держится), и не слабел от того, что
-                # давление кончилось. Настоящая усталость глобальна и уже есть — это хим и `_relay_wake`.
-                # …и СКОРОСТЬ этой релаксации — не константа (Igor 07-27: «в потоке мысли держатся
-                # хорошо, часа 2, правда не больше»). Давление, держащее мысль, бывает ВНУТРЕННИМ: в
-                # потоке поле подпитывает себя само, и осыпаться портрету незачем. Величина уже есть и
-                # читается как определение — `flow = DA·ACh·near(NE,0.6)·near(5HT,0.6)`, — поэтому
-                # `fray = 1 − flow`: вне потока обычное стекание, в потоке оно останавливается.
-                # ⊙ И потолок «часа два» приходит сам, ничем не заводясь: хим со временем уводит
-                # drive/plasticity из окна потока, flow падает, релаксация возвращается.
-                try:
-                    from core.belief_core import BeliefCore as _BC
-                    from core.projections import _named_state_memberships as _nsm
-                    _flow = float(_nsm(self.loop.state).get("flow", 0.0))
-                    _bc_mind = self.substrate.belief_core
-                    # ⚠ НЕ через fray: он зажат снизу единицей (`max(1.0, fray)` — он про «насколько
-                    # скакнула тема», ≥1), поэтому 1−flow туда просто не доезжает (мерено: кривые
-                    # стекания в потоке, в обычном и в апатии совпадали до третьего знака). Держит
-                    # портрет сам `decay`: базовые 0.85 тянутся к 1.0 по мере потока — в полном потоке
-                    # осыпания нет вовсе.
-                    _bc_mind.accrete_window([], fray=1.0, decay=0.85 + 0.15 * _flow,
-                                            capacity=0, chunk_min=3)
-                    _h = getattr(_bc_mind, "_hold", None) or {}
-                    _BC.MIND_HOLD = max(_h.values()) if _h else 0.0
-                    # ЗНАЧИМОСТЬ МОМЕНТА — метка, по которой НОЧЬ потом решает, кого вытягивать у
-                    # порога. Не новая величина: тот же «из ряда вон», которым субстрат уже решает,
-                    # ляжет ли эпизод. Активное сейчас получает заряд; ночью заряженные ПОГРАНИЧНЫЕ
-                    # выживают, а незаряженный слабый след гибнет, как гиб.
-                    _BC.MOMENT_CHARGE = 1.0 if getattr(self, "_frame_memorable", False) else 0.0
-                except Exception:
-                    swallowed()
-                # The relay's one gate: bottom-up envelope × top-down precision. A channel the
-                # cortex is not trusting right now (a saccade's own visual efference, a dimmed
-                # modality) drives the field weakly even when its raw envelope is loud.
-                self.substrate.cortical_resonator.step(
-                    self._cortical_channels, self._cortical_gain * self._channel_precision)
-            except Exception:
-                swallowed()  # don't break tick chain — resonator failure isolated
+            # belief → cortex: the wave neocortex's HELD PORTRAIT stands in the field the way the
+            # body does — continuously, read at TICK START, not pushed on an event. What is being
+            # held IS a standing state, so it belongs beside breath and hr rather than arriving as
+            # a message. This is the slot the graph's RAG hash used to occupy; that code carried no
+            # distance (two близких nodes → unrelated phases) and measured as ANTI-binding, while
+            # belief's phases track meaning at +0.83. A SUBSET of its oscillators, not a projection
+            # — mixing phases linearly destroys the metric (adapters/phase_belief explains both).
+            # ⊗ СТОРОЖ СНЯТ 08-10: belief → кора — своё к своему, через свой адаптер.
+            from adapters.phase_belief import encode_portrait
+            _bc = getattr(self.substrate, "belief_core", None)
+            _hp = _bc.held_portrait() if _bc is not None else None
+            _els, _ele = self.CORTICAL_BELIEF_SLOTS
+            self._cortical_channels[_els:_ele] = encode_portrait(
+                _hp[0] if _hp else None, _ele - _els)
+            # SLEEP GATE (sensory relay, chunk 2) — thalamic relay cells pass input in TONIC mode
+            # while depolarised by the arousal tone, and fall to BURST (sensory input dimmed) as it
+            # withdraws in sleep. That tone is the circadian rhythm the substrate ALREADY runs (timewaves:
+            # NE-arousal peaks midday, GABA quiets ~11pm; REM itself fires on the night phase) OR a live
+            # arousal that keeps it awake (a real jolt / interaction). Deep night AND calm → burst, the
+            # eyes/ears dim, so REM stops being perceptually identical to waking; day OR arousal → tonic.
+            # Carried onto the SENSORY channels only (phonemic/visual/chroma) — body/time keep driving,
+            # which is exactly how dreams run on internal activity while the senses are gated. Not a new
+            # rhythm invented: the existing circadian tone reaching the gate where the thalamus applies it.
+            _circ = float((1.0 - _np_ck.cos(float(tw_phases[0]))) / 2.0)      # noon→1 tonic, midnight→0 burst
+            _ne_ar = min(1.0, abs(float(self.loop.state.chem[2]) - 0.5) * 2.0)  # arousal keeps it awake
+            self._relay_wake = _wake = max(_circ, _ne_ar)
+            # TOP-DOWN readiness (chunk 5, Feldman-Friston) — attention RAISES precision on the channel
+            # it EXPECTS input on, so the expected is not dimmed by the repetition-suppression floor
+            # («жду важное на этом канале → готов, не дремлю»). The expectation is not invented — it is
+            # what the substrate already predicts: current_focus (the one object of awareness) says a
+            # conversation → readiness on hearing; a KNOWN route (route_expect) → readiness on vision,
+            # by how well the route is known (_route_familiarity). This is the bottom-up-dim ⊕ top-down-
+            # lift pair the relay needed — suppression pulls the routine down, expectation lifts the awaited.
+            _ready: dict = {}
+            # ⊗ СТОРОЖ СНЯТ 08-10: готовность канала считается из своего же фокуса и перегона.
+            _foc = self.current_focus()
+            if _foc == "собеседник":
+                from core.suppression_posterior import MOSTLY_SATURATED
+                _ready["phonemic"] = MOSTLY_SATURATED          # waiting to hear the interlocutor
+            # ⊙ …off the STRETCH, not the place. This read was `_route_familiarity`, which is
+            # exactly 0.000 — measured over 23 laps, a place recognises itself 0% of the time
+            # (self-similarity 0.242 against a bar of 0.88), so visual readiness never once
+            # lifted in the whole history of this code. The stretch is re-recognised 94-100%
+            # and its successor is named right 100% of the time at one and two steps, so
+            # «жду знакомое → канал готов» finally has something to be sure about.
+            if getattr(self, "_stretch_expect", None) is not None:
+                _ready["visual"] = float(getattr(self, "_stretch_expect_conf", 0.0))
+            # precision = wake × max(bottom-up attention, top-down readiness). Chroma shares vision.
+            _att = self._relay_attention
+            for _s, _e, _mod in (
+                (*self.CORTICAL_PHONEMIC_SLOTS, "phonemic"),
+                (*self.CORTICAL_VISUAL_SLOTS, "visual"),
+                (*self.CORTICAL_CHROMATIC_SLOTS, "visual"),
+            ):
+                self._channel_precision[_s:_e] = _wake * max(
+                    float(_att.get(_mod, 1.0)), float(_ready.get(_mod, 0.0)))
+            # ⊙⊙⊙ ONE FIELD — tell the settle how strongly THINKING is holding the mind right now,
+            # so a percept and a thought compete instead of living in separate organs (belief_core
+            # §6-7). The value is not invented: it is the strongest hold weight in the substrate's
+            # own belief working window («что сейчас в голове»), which already decays on its own —
+            # a thought that has let go stops blocking anything without a release rule.
+            # РЕЛАКСАЦИЯ, а не усталость (Igor 07-27): возмущение держится, пока его держит внешнее
+            # давление — слова, кадры; давление ослабло, и поле отпускает само. Удержание стекало
+            # только когда окно РАБОТАЕТ (пришёл вход), а не по времени, поэтому одна отпущенная
+            # мысль ослепляла восприятие НАВСЕГДА (мерено: MIND_HOLD 1.000 все 40 кадров, личностей
+            # 16 → 3). Ничего нового не пишется — пустая аккреция УЖЕ есть как «на этом такте входа
+            # не было» (см. `see_place`), просто её никто не звал по времени.
+            # ⊘ Счётчик усталости, стоявший здесь до этого, УДАЛЁН: он слабел и когда давление
+            # продолжалось (неверно — пока говорят, мысль держится), и не слабел от того, что
+            # давление кончилось. Настоящая усталость глобальна и уже есть — это хим и `_relay_wake`.
+            # …и СКОРОСТЬ этой релаксации — не константа (Igor 07-27: «в потоке мысли держатся
+            # хорошо, часа 2, правда не больше»). Давление, держащее мысль, бывает ВНУТРЕННИМ: в
+            # потоке поле подпитывает себя само, и осыпаться портрету незачем. Величина уже есть и
+            # читается как определение — `flow = DA·ACh·near(NE,0.6)·near(5HT,0.6)`, — поэтому
+            # `fray = 1 − flow`: вне потока обычное стекание, в потоке оно останавливается.
+            # ⊙ И потолок «часа два» приходит сам, ничем не заводясь: хим со временем уводит
+            # drive/plasticity из окна потока, flow падает, релаксация возвращается.
+            # ⊗ СТОРОЖ СНЯТ 08-10: всё здесь НАШЕ (belief ⊕ проекции). Достигнут, не сработал.
+            from core.belief_core import BeliefCore as _BC
+            from core.projections import _named_state_memberships as _nsm
+            _flow = float(_nsm(self.loop.state).get("flow", 0.0))
+            _bc_mind = self.substrate.belief_core
+            # ⚠ НЕ через fray: он зажат снизу единицей (`max(1.0, fray)` — он про «насколько
+            # скакнула тема», ≥1), поэтому 1−flow туда просто не доезжает (мерено: кривые
+            # стекания в потоке, в обычном и в апатии совпадали до третьего знака). Держит
+            # портрет сам `decay`: базовые 0.85 тянутся к 1.0 по мере потока — в полном потоке
+            # осыпания нет вовсе.
+            _bc_mind.accrete_window([], fray=1.0, decay=0.85 + 0.15 * _flow,
+                                    capacity=0, chunk_min=3)
+            _h = getattr(_bc_mind, "_hold", None) or {}
+            _BC.MIND_HOLD = max(_h.values()) if _h else 0.0
+            # ЗНАЧИМОСТЬ МОМЕНТА — метка, по которой НОЧЬ потом решает, кого вытягивать у
+            # порога. Не новая величина: тот же «из ряда вон», которым субстрат уже решает,
+            # ляжет ли эпизод. Активное сейчас получает заряд; ночью заряженные ПОГРАНИЧНЫЕ
+            # выживают, а незаряженный слабый след гибнет, как гиб.
+            _BC.MOMENT_CHARGE = 1.0 if getattr(self, "_frame_memorable", False) else 0.0
+            # The relay's one gate: bottom-up envelope × top-down precision. A channel the
+            # cortex is not trusting right now (a saccade's own visual efference, a dimmed
+            # modality) drives the field weakly even when its raw envelope is loud.
+            self.substrate.cortical_resonator.step(
+                self._cortical_channels, self._cortical_gain * self._channel_precision)
             # dt = the REAL tick interval so model time = wall-clock time (one clock
             # with the timewaves, which already resync to the wall). gamma/sigma are
             # calibrated for this in MainLoop.__init__ (per-real-second invariants).

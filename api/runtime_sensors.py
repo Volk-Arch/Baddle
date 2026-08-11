@@ -3638,176 +3638,168 @@ class SensorsMixin:
         the wheel, not a jerk) around the reflex prior, refined by the outcome-weighted policy pull; a
         crash is PAIN (startle + rpe), energy modulates only the foray amplitude. Runs on EVERY tick —
         thin (the fast steering layer) and thick — off the freshest HELD perception features."""
-        try:
-            import numpy as _np
-            energy = float(getattr(self.substrate, "energy", 0.5))
-            # REAL inter-frame interval in 180ms design ticks (the browser stamps dt) — the trend, the OU
-            # noise and the smoothings below are per-interval processes; unscaled they'd speed up or slow
-            # down with server load (the audit measured 1.5Hz against the 5.5Hz design).
-            _rel = float(_np.clip((float(dt) if dt else 0.18) / 0.18, 0.25, 8.0))
-            # ⊗⊗⊗ THE PEDAL NO LONGER PREDICTS ITS OWN OUTCOME (Igor 07-28: «всё, что мы сейчас
-            # разбираем, делалось сильно ранее и наверчено — надо подчистую удалять эту кучу
-            # предсказаний; наш проект на волновой физике и биологии»).
-            # What stood here: a 6-d perception key (held gaze ⊕ its drift ⊕ speed ⊕ looming ⊕
-            # nearness ⊕ field pressure) → `query_similar(k=8)` over lived acts → a similarity-
-            # weighted target command, a least-squares slope of outcome over command, an expected
-            # rpe, and `conf` weighting all of it into the throttle. Every piece was measured this
-            # session and none survived: the target was a MIRROR of what was driven (it aimed at
-            # −0.74 while every lived command was positive), `conf` was a formula standing over a
-            # constant that grew with MISFORTUNE, the expected rpe does not predict (corr +0.05),
-            # and ablating the whole tract cost nothing but pace. A k-NN regressor bolted onto a
-            # wave substrate — no organ works this way.
-            # ⊗⊗⊗⊗ ЧЕТЫРЕ НОГИ ОБЪЯВЛЕНЫ, НО ДО АКТА ДОХОДИТ ОДНА — сверено по коду 08-09, и здесь
-            # стояло утверждение, которого код НЕ ИСПОЛНЯЛ («vigor sets how hard it is worth trying»
-            # — а ширину форая задаёт `energy`, метаболизм, и вигора не читает никто).
-            # Что доходит КУДА на самом деле:
-            #   · ПОЛЕ (аффорданс) → `pedal` ⊕ `v_open` → ПЕДАЛЬ ✔ — единственный вход в акт;
-            #                        руль поля НЕ читает (снято замером; долг — точка прицела);
-            #   · ВИГОР → ⊘ НИКУДА. Был полом педали, снят замером (темп говорит физика прибытия);
-            #   · ТЕЛО → `_feel_load` (ЧУВСТВО) и `τ_act` → точка прицела → ВЗГЛЯД. В команду — нет;
-            #   · ЗРЕНИЕ «что дальше» → `_ready["visual"]` → точность зрительного КАНАЛА. В акт — нет.
-            # ⇒ три ноги не мертвы, они доходят до ВОСПРИЯТИЯ, ЧУВСТВА и ВЗГЛЯДА, а не до КОМАНДЫ.
-            # Мотор читает из субстрата РОВНО ДВА числа, и оба от поля. Это и есть «органа течения
-            # по карте нет» с другой стороны (`docs/action-loop.ru.md` §3, §9bis).
-            # The act is still LIVED: it is logged transiently so the next tick's outcome reaches
-            # felt-agency, vigor and the place's risk. It is simply no longer RECALLED.
-            amp = 0.45 * max(0.3, energy)                   # foray wide enough to actually TRY the wheel (±0.6
-            #                     corners), OU std ≈ amp·1.9; depleted → smaller forays (caution), not a газ formula
-            # reflex-led steering, smoothed — a driver doesn't SAW the wheel (Igor: «маятником влево-вправо»);
-            # the foray is a SMALL dither for exploration, not a swing. Speed/gas keep the wide foray.
-            # time-honest smoothing: the inertia coefficients are per-180ms-tick → exponentiate by the real
-            # interval (a slow frame relaxes further), and the OU dither diffuses with √interval.
-            # ⚠ The wheel's dither used to be annealed by `conf` (`0.06·(1−conf)`) and never annealed,
-            # because conf never moved. It is written flat at the value that was actually in force;
-            # annealing returns if a real «how much do I know this» ever exists.
-            _a, _b = 0.40 ** _rel, 0.85 ** _rel
-            self._motor_steer = getattr(self, "_motor_steer", 0.0) * _a + _np.random.normal(0.0, 0.024 * _np.sqrt(_rel))
-            self._motor_throttle = getattr(self, "_motor_throttle", 0.3) * _b + _np.random.normal(0.0, amp * _np.sqrt(_rel))
-            steer = self._motor_steer = float(_np.clip(self._motor_steer, -1.0, 1.0))
-            # FULL brake range [−1, 1] — the old −0.3 floor meant the sim's target speed never dropped
-            # below 0.415 (a human's ArrowDown reaches 0.1), so the substrate PHYSICALLY could not slow
-            # for the hairpin no matter what it learned (audit 2026-07-02). Same actuator as the human.
-            throttle = self._motor_throttle = float(_np.clip(self._motor_throttle, -1.0, 1.0))
-            # ⊗⊗⊗⊗ ЗДЕСЬ СЧИТАЛСЯ ТУМАН ОТ ПАМЯТИ, И ОН СНЕСЕН 08-09 ЦЕЛИКОМ — вместе с `_fog_prior`,
-            # `_place_conf` и семьюдесятью строками, которые их обосновывали. Причина не в том, что он
-            # не работал: **его МЕХАНИЗМ ЗАПРЕЩЁН ЗАМЕРОМ**. Знание о дороге впереди, поданное туманом,
-            # удваивало цену неизвестного и роняло газ в городе +0.655 → +0.394 — «осторожность о СЕБЕ
-            # записали в счёт МИРУ». Потребителя (`EyeField.build(fog_prior=)`) убрали ещё 08-07, а
-            # производитель прожил тут двое суток и считался КАЖДЫЙ ТИК ни для кого.
-            # ⊙⊙ И тумана в поле больше НЕТ ВООБЩЕ: цену невидимого несёт ТОРМОЗНОЙ ПУТЬ (`d_vis` по
-            # доверенным клеткам), а не отдельная цена клетки. Значит и восстанавливать здесь нечего —
-            # место памяти в ВЕСЕ ВСПОМНЕННОГО, и это отдельный пункт роадмапа.
-            # ⊙ Что ПЕРЕЖИЛО снос и почему: `_route_risk` (вред, прожитый на перегоне — накапливается и
-            # ПЕРСИСТИТСЯ, это память, а не промежуточное) · `_place_agree` (читает
-            # `carrier_localise_probe`) · `_ahead_outcome_bias` (у него свой потребитель в `runtime`).
-            # ПЕДАЛЬ ЕСТЬ АКТ, СВОДЯЩИЙ ПРОЖИТОЕ С НАМЕРЕННЫМ — и считает её ПОЛЕ, где лежит физика
-            # (`EyeField.pedal`: потребное ускорение до достижимого темпа на обязательном участке,
-            # в долях собственной власти тела). Здесь остаётся только применить и разведать вокруг.
-            #
-            # ⊗⊗⊗⊗ ЧТО ОТСЮДА СНЕСЕНО 08-05 И ПОЧЕМУ (Игорь: «прямые формулы „если поле открыто —
-            # ехать“ не валидны с точки зрения человека»):
-            #  · `cap = 2·v_open − 1` — закон педали ПЕСОЧНИЦЫ (`v_target = v_max·(1+t)/2`), а мир
-            #    сменился 07-31 на MetaDrive, где педаль — УСКОРЕНИЕ. Отображение пережило свой мир;
-            #  · гейт `_vopen <= _sf3·1.05` — заплата на этот закон, и та же заплата, что молча
-            #    умерла на несуществующем `_sf` и держала машину неподвижной трое суток;
-            #  · ветка `_cap <= −0.96` — заплата НА ЗАПЛАТУ (ползком, чтобы взгляд не замер);
-            #  · `_pf` как ПОЛ ПЕДАЛИ — вигор подпирал газ снизу, потому что «насколько быстро» не
-            #    говорил больше никто. Теперь говорит поле, и подпорка не нужна.
-            # ⊙⊙ ГЛАВНОЕ, ЧТО ЗДЕСЬ ИСПРАВЛЕНО, — НЕ ФОРМУЛА, А ВЛАДЕЛЕЦ: аффорданс есть ВОЗМОЖНОСТЬ
-            # действия (Гибсон), и разрешение по своей природе умеет только НЕ ЗАПРЕЩАТЬ. Побуждать
-            # им — категориальная ошибка, и она измерена: 699 актов подряд без единого нажатия.
-            # Побуждение приходит от намерения (спуск поля ⇒ куда я еду), мера — от физики прибытия,
-            # а `v_open` уходит туда, где ему место: в ОТКРЫТОСТЬ акта (насколько волен разброс).
-            try:
-                _vs3 = getattr(self, "_video_stream", None)
-                _fld3 = getattr(_vs3, "_last_field", None)
-                if _fld3 is not None and getattr(_fld3, "phi", None) is not None:
-                    _vopen = float(getattr(_fld3, "v_open", 0.0) or 0.0)
-                    # ⊙⊙⊙ ВИГОР ОСТАЁТСЯ ТОНУСОМ, НО ПЕРЕСТАЁТ БЫТЬ ПОДПОРКОЙ. Доля окупившихся актов
-                    # (Niv, Shadmehr: движения энергичны там, где среда платит) — величина честная и
-                    # мерена (07-28: город −0.022 против кольца +0.045, падает ПЕРЕД аварией). Но
-                    # полом педали она стояла лишь потому, что «насколько быстро» не говорил больше
-                    # никто; теперь говорит физика прибытия, и вигор снят с газа. Публикуется как
-                    # тонус — его читают приборы и он ждёт своего настоящего потребителя.
-                    _pf = 0.0
-                    _vh = getattr(self, "_vigor_hist", None)
-                    if _vh is not None and len(_vh) >= _VIGOR_MIN:
-                        _rp = [e.outcome_rpe for e in _vh if e.outcome_rpe is not None]
-                        _pf = float(_np.mean(_np.fromiter(_rp, float) >= 0.0)) if _rp else 0.0
-                    # ⊗ ТА ЖЕ величина публиковалась ДВАЖДЫ: `_motor_vigor` не читал никто,
-                    # `_pace_floor` читают пробы. Два имени одного числа — способ разойтись молча.
-                    self._pace_floor = _pf
-                    # ⊙⊙ АКТ = НАМЕРЕНИЕ ⊕ РАЗВЕДКА ВОКРУГ НЕГО, и открытость разведки — это `v_open`
-                    # (Игорь 08-05: «v_open может управлять тем, насколько открыто действие в моторном
-                    # слоте»). Гибсоновски это и есть аффорданс: среда не диктует команду, она задаёт,
-                    # НАСКОЛЬКО ВОЛЕН акт. Тесно — щупать нечем и незачем; просторно — форай широкий.
-                    # Разведка остаётся собственным блужданием тела (`_motor_throttle`), но теперь она
-                    # ходит ВОКРУГ намерения, а не вместо него.
-                    # ⚠ Форма ровно та же, что у РУЛЯ строкой ниже (`steer + 0.55·escape_dir`):
-                    # собственное блуждание тела ⊕ то, что говорит поле. Прежде педаль была
-                    # исключением — у неё поле стояло не слагаемым, а ПОТОЛКОМ.
-                    _want = float(getattr(_fld3, "pedal", 0.0) or 0.0)
-                    _open = float(_np.clip(_vopen, 0.0, 1.0))
-                    throttle = float(_np.clip(_want + _open * throttle, -1.0, 1.0))
-                    # ⊗⊗⊗⊗ ПОЛЕ БОЛЬШЕ НЕ ВЫДАЁТ КОМАНДУ РУЛЮ. Здесь стояло
-                    # `steer += 0.55·escape_dir` — боковой снос спуска, поданный прямо в руль.
-                    # ⊙⊙ РАМКА ИГОРЯ 08-07: «поле напрямую не рулит. Оно строится и даёт КАРТУ
-                    # МЕСТНОСТИ. А вот что течёт по нему — это отдельное». Карта не обязана
-                    # выдавать команду; тем, что по ней течёт, занимается другой орган. Здесь
-                    # смешивались две работы, и владелец был назван неверно.
-                    # ⊗⊗ И ЭТО НЕ ВКУС, А ЗАМЕР — зажим канала при трафике 0.4, сиды 0,1,2 × 700:
-                    #      руль слышит поле:  ударов 5.3 · скорость 0.833 · |car_x| 0.125
-                    #      escape_dir ≡ 0:    ударов 0.0 · скорость 1.648 · |car_x| 0.208
-                    # ⇒ вход поля в руль и БЫЛ причиной ударов: оборвать его — они исчезают
-                    # полностью, а скорость удваивается. Механизм: движители делают клетки
-                    # непроходимыми, спуск шарахается в объезд, и его боковой снос дрожит СИЛЬНЕЕ
-                    # своего уровня (0.0813 при разбросе тик-к-тику 0.1145) — руль получал этот
-                    # шум с весом 0.55 и въезжал в то, что объезжал.
-                    # ⚠ Размен записан честно: |car_x| 0.125 → 0.208. Поле держало полосу ЛУЧШЕ.
-                    # Значит долг назван, а не закрыт: **чем течь по карте — отдельный орган**, и
-                    # он должен читать КАРТУ (точку прицела на ней), а не принимать готовый снос.
-                    # ⊙ Прежнее обоснование («широкий перекрёсток течёт на полном темпе, а линия
-                    # гнётся на 90°, и руль за ней не шёл») остаётся ВЕРНЫМ вопросом — просто
-                    # отвечать на него должен тот орган, а не поле своим выходом.
-            except Exception:
-                swallowed()
-            try:                             # command → its cortical slot: the act sits IN the field, so the
-                mph = self._cortical_motor_adapter.encode([steer, throttle])   # SAME cross-time STDP that binds
-                self._set_cortical_input_slot(*self.CORTICAL_MOTOR_SLOTS, mph)  # view⊕sound⊕sense now binds command⊕view⊕outcome
-            except Exception:
-                swallowed()
-            trace["motor"] = {"steer": round(steer, 3), "throttle": round(throttle, 3)}
-            try:                             # the act is LIVED, not recalled: next tick's outcome (goal met
-                #                              / crash) backfills this entry, and through it reaches
-                #                              felt-agency, vigor and the place's risk.
-                # ⊗ It is no longer STORED. Nothing reads driving out of the log any more — the two
-                # remaining readers (`_check_prospective_outcome_rpe`, `_ahead_outcome_bias`) both
-                # exclude "drive" explicitly, and the policy that did read it is gone. With it goes
-                # the selective-encoding JND over the nearest neighbour, and the 6-d signature: both
-                # existed only to keep that recall affordable and discriminating.
-                self._pending_motor_entry = self._record_action(
-                    "drive", command=[steer, throttle], store=False)
-                # …и он же ложится в КОРОТКИЙ СЛЕД — окно кредита аварии (см. выше). Не хранилище:
-                # ссылки нужны ровно на время, за которое подъезд успевает стать причиной удара.
-                _mr = getattr(self, "_motor_recent", None)
-                if _mr is None:
-                    from collections import deque as _dq2
-                    _mr = self._motor_recent = _dq2(maxlen=40)
-                if self._pending_motor_entry is not None:
-                    _mr.append(self._pending_motor_entry)
-            except Exception:
-                swallowed()
-            try:
-                self._sense_body_lag(steer, float(dt) if dt else 0.06)
-            except Exception:
-                swallowed()
-            try:                             # remember the ROUTE — this turn is a landmark in the lap
-                self._detect_route_reper(steer, float(dt) if dt else 0.06)
-            except Exception:
-                swallowed()
-        except Exception:
-            swallowed()
-
+        # ⊗⊗ СТОРОЖ НА 167 СТРОК СНЯТ 08-10 — самый крупный в проекте. Он прятал ВЕСЬ моторный
+        # блок: руль, педаль, акт, задержку тела и реперы маршрута. Любая его поломка означала бы
+        # «машина молча перестала рулить» — то есть ровно тот класс дефекта, ради которого цепочка и затеяна.
+        import numpy as _np
+        energy = float(getattr(self.substrate, "energy", 0.5))
+        # REAL inter-frame interval in 180ms design ticks (the browser stamps dt) — the trend, the OU
+        # noise and the smoothings below are per-interval processes; unscaled they'd speed up or slow
+        # down with server load (the audit measured 1.5Hz against the 5.5Hz design).
+        _rel = float(_np.clip((float(dt) if dt else 0.18) / 0.18, 0.25, 8.0))
+        # ⊗⊗⊗ THE PEDAL NO LONGER PREDICTS ITS OWN OUTCOME (Igor 07-28: «всё, что мы сейчас
+        # разбираем, делалось сильно ранее и наверчено — надо подчистую удалять эту кучу
+        # предсказаний; наш проект на волновой физике и биологии»).
+        # What stood here: a 6-d perception key (held gaze ⊕ its drift ⊕ speed ⊕ looming ⊕
+        # nearness ⊕ field pressure) → `query_similar(k=8)` over lived acts → a similarity-
+        # weighted target command, a least-squares slope of outcome over command, an expected
+        # rpe, and `conf` weighting all of it into the throttle. Every piece was measured this
+        # session and none survived: the target was a MIRROR of what was driven (it aimed at
+        # −0.74 while every lived command was positive), `conf` was a formula standing over a
+        # constant that grew with MISFORTUNE, the expected rpe does not predict (corr +0.05),
+        # and ablating the whole tract cost nothing but pace. A k-NN regressor bolted onto a
+        # wave substrate — no organ works this way.
+        # ⊗⊗⊗⊗ ЧЕТЫРЕ НОГИ ОБЪЯВЛЕНЫ, НО ДО АКТА ДОХОДИТ ОДНА — сверено по коду 08-09, и здесь
+        # стояло утверждение, которого код НЕ ИСПОЛНЯЛ («vigor sets how hard it is worth trying»
+        # — а ширину форая задаёт `energy`, метаболизм, и вигора не читает никто).
+        # Что доходит КУДА на самом деле:
+        #   · ПОЛЕ (аффорданс) → `pedal` ⊕ `v_open` → ПЕДАЛЬ ✔ — единственный вход в акт;
+        #                        руль поля НЕ читает (снято замером; долг — точка прицела);
+        #   · ВИГОР → ⊘ НИКУДА. Был полом педали, снят замером (темп говорит физика прибытия);
+        #   · ТЕЛО → `_feel_load` (ЧУВСТВО) и `τ_act` → точка прицела → ВЗГЛЯД. В команду — нет;
+        #   · ЗРЕНИЕ «что дальше» → `_ready["visual"]` → точность зрительного КАНАЛА. В акт — нет.
+        # ⇒ три ноги не мертвы, они доходят до ВОСПРИЯТИЯ, ЧУВСТВА и ВЗГЛЯДА, а не до КОМАНДЫ.
+        # Мотор читает из субстрата РОВНО ДВА числа, и оба от поля. Это и есть «органа течения
+        # по карте нет» с другой стороны (`docs/action-loop.ru.md` §3, §9bis).
+        # The act is still LIVED: it is logged transiently so the next tick's outcome reaches
+        # felt-agency, vigor and the place's risk. It is simply no longer RECALLED.
+        amp = 0.45 * max(0.3, energy)                   # foray wide enough to actually TRY the wheel (±0.6
+        #                     corners), OU std ≈ amp·1.9; depleted → smaller forays (caution), not a газ formula
+        # reflex-led steering, smoothed — a driver doesn't SAW the wheel (Igor: «маятником влево-вправо»);
+        # the foray is a SMALL dither for exploration, not a swing. Speed/gas keep the wide foray.
+        # time-honest smoothing: the inertia coefficients are per-180ms-tick → exponentiate by the real
+        # interval (a slow frame relaxes further), and the OU dither diffuses with √interval.
+        # ⚠ The wheel's dither used to be annealed by `conf` (`0.06·(1−conf)`) and never annealed,
+        # because conf never moved. It is written flat at the value that was actually in force;
+        # annealing returns if a real «how much do I know this» ever exists.
+        _a, _b = 0.40 ** _rel, 0.85 ** _rel
+        self._motor_steer = getattr(self, "_motor_steer", 0.0) * _a + _np.random.normal(0.0, 0.024 * _np.sqrt(_rel))
+        self._motor_throttle = getattr(self, "_motor_throttle", 0.3) * _b + _np.random.normal(0.0, amp * _np.sqrt(_rel))
+        steer = self._motor_steer = float(_np.clip(self._motor_steer, -1.0, 1.0))
+        # FULL brake range [−1, 1] — the old −0.3 floor meant the sim's target speed never dropped
+        # below 0.415 (a human's ArrowDown reaches 0.1), so the substrate PHYSICALLY could not slow
+        # for the hairpin no matter what it learned (audit 2026-07-02). Same actuator as the human.
+        throttle = self._motor_throttle = float(_np.clip(self._motor_throttle, -1.0, 1.0))
+        # ⊗⊗⊗⊗ ЗДЕСЬ СЧИТАЛСЯ ТУМАН ОТ ПАМЯТИ, И ОН СНЕСЕН 08-09 ЦЕЛИКОМ — вместе с `_fog_prior`,
+        # `_place_conf` и семьюдесятью строками, которые их обосновывали. Причина не в том, что он
+        # не работал: **его МЕХАНИЗМ ЗАПРЕЩЁН ЗАМЕРОМ**. Знание о дороге впереди, поданное туманом,
+        # удваивало цену неизвестного и роняло газ в городе +0.655 → +0.394 — «осторожность о СЕБЕ
+        # записали в счёт МИРУ». Потребителя (`EyeField.build(fog_prior=)`) убрали ещё 08-07, а
+        # производитель прожил тут двое суток и считался КАЖДЫЙ ТИК ни для кого.
+        # ⊙⊙ И тумана в поле больше НЕТ ВООБЩЕ: цену невидимого несёт ТОРМОЗНОЙ ПУТЬ (`d_vis` по
+        # доверенным клеткам), а не отдельная цена клетки. Значит и восстанавливать здесь нечего —
+        # место памяти в ВЕСЕ ВСПОМНЕННОГО, и это отдельный пункт роадмапа.
+        # ⊙ Что ПЕРЕЖИЛО снос и почему: `_route_risk` (вред, прожитый на перегоне — накапливается и
+        # ПЕРСИСТИТСЯ, это память, а не промежуточное) · `_place_agree` (читает
+        # `carrier_localise_probe`) · `_ahead_outcome_bias` (у него свой потребитель в `runtime`).
+        # ПЕДАЛЬ ЕСТЬ АКТ, СВОДЯЩИЙ ПРОЖИТОЕ С НАМЕРЕННЫМ — и считает её ПОЛЕ, где лежит физика
+        # (`EyeField.pedal`: потребное ускорение до достижимого темпа на обязательном участке,
+        # в долях собственной власти тела). Здесь остаётся только применить и разведать вокруг.
+        #
+        # ⊗⊗⊗⊗ ЧТО ОТСЮДА СНЕСЕНО 08-05 И ПОЧЕМУ (Игорь: «прямые формулы „если поле открыто —
+        # ехать“ не валидны с точки зрения человека»):
+        #  · `cap = 2·v_open − 1` — закон педали ПЕСОЧНИЦЫ (`v_target = v_max·(1+t)/2`), а мир
+        #    сменился 07-31 на MetaDrive, где педаль — УСКОРЕНИЕ. Отображение пережило свой мир;
+        #  · гейт `_vopen <= _sf3·1.05` — заплата на этот закон, и та же заплата, что молча
+        #    умерла на несуществующем `_sf` и держала машину неподвижной трое суток;
+        #  · ветка `_cap <= −0.96` — заплата НА ЗАПЛАТУ (ползком, чтобы взгляд не замер);
+        #  · `_pf` как ПОЛ ПЕДАЛИ — вигор подпирал газ снизу, потому что «насколько быстро» не
+        #    говорил больше никто. Теперь говорит поле, и подпорка не нужна.
+        # ⊙⊙ ГЛАВНОЕ, ЧТО ЗДЕСЬ ИСПРАВЛЕНО, — НЕ ФОРМУЛА, А ВЛАДЕЛЕЦ: аффорданс есть ВОЗМОЖНОСТЬ
+        # действия (Гибсон), и разрешение по своей природе умеет только НЕ ЗАПРЕЩАТЬ. Побуждать
+        # им — категориальная ошибка, и она измерена: 699 актов подряд без единого нажатия.
+        # Побуждение приходит от намерения (спуск поля ⇒ куда я еду), мера — от физики прибытия,
+        # а `v_open` уходит туда, где ему место: в ОТКРЫТОСТЬ акта (насколько волен разброс).
+        # ⊗ СТОРОЖ СНЯТ 08-10: всё внутри НАШЕ, достигнут на езде, не сработал ни разу.
+        _vs3 = getattr(self, "_video_stream", None)
+        _fld3 = getattr(_vs3, "_last_field", None)
+        if _fld3 is not None and getattr(_fld3, "phi", None) is not None:
+            _vopen = float(getattr(_fld3, "v_open", 0.0) or 0.0)
+            # ⊙⊙⊙ ВИГОР ОСТАЁТСЯ ТОНУСОМ, НО ПЕРЕСТАЁТ БЫТЬ ПОДПОРКОЙ. Доля окупившихся актов
+            # (Niv, Shadmehr: движения энергичны там, где среда платит) — величина честная и
+            # мерена (07-28: город −0.022 против кольца +0.045, падает ПЕРЕД аварией). Но
+            # полом педали она стояла лишь потому, что «насколько быстро» не говорил больше
+            # никто; теперь говорит физика прибытия, и вигор снят с газа. Публикуется как
+            # тонус — его читают приборы и он ждёт своего настоящего потребителя.
+            _pf = 0.0
+            _vh = getattr(self, "_vigor_hist", None)
+            if _vh is not None and len(_vh) >= _VIGOR_MIN:
+                _rp = [e.outcome_rpe for e in _vh if e.outcome_rpe is not None]
+                _pf = float(_np.mean(_np.fromiter(_rp, float) >= 0.0)) if _rp else 0.0
+            # ⊗ ТА ЖЕ величина публиковалась ДВАЖДЫ: `_motor_vigor` не читал никто,
+            # `_pace_floor` читают пробы. Два имени одного числа — способ разойтись молча.
+            self._pace_floor = _pf
+            # ⊙⊙ АКТ = НАМЕРЕНИЕ ⊕ РАЗВЕДКА ВОКРУГ НЕГО, и открытость разведки — это `v_open`
+            # (Игорь 08-05: «v_open может управлять тем, насколько открыто действие в моторном
+            # слоте»). Гибсоновски это и есть аффорданс: среда не диктует команду, она задаёт,
+            # НАСКОЛЬКО ВОЛЕН акт. Тесно — щупать нечем и незачем; просторно — форай широкий.
+            # Разведка остаётся собственным блужданием тела (`_motor_throttle`), но теперь она
+            # ходит ВОКРУГ намерения, а не вместо него.
+            # ⚠ Форма ровно та же, что у РУЛЯ строкой ниже (`steer + 0.55·escape_dir`):
+            # собственное блуждание тела ⊕ то, что говорит поле. Прежде педаль была
+            # исключением — у неё поле стояло не слагаемым, а ПОТОЛКОМ.
+            _want = float(getattr(_fld3, "pedal", 0.0) or 0.0)
+            _open = float(_np.clip(_vopen, 0.0, 1.0))
+            throttle = float(_np.clip(_want + _open * throttle, -1.0, 1.0))
+            # ⊗⊗⊗⊗ ПОЛЕ БОЛЬШЕ НЕ ВЫДАЁТ КОМАНДУ РУЛЮ. Здесь стояло
+            # `steer += 0.55·escape_dir` — боковой снос спуска, поданный прямо в руль.
+            # ⊙⊙ РАМКА ИГОРЯ 08-07: «поле напрямую не рулит. Оно строится и даёт КАРТУ
+            # МЕСТНОСТИ. А вот что течёт по нему — это отдельное». Карта не обязана
+            # выдавать команду; тем, что по ней течёт, занимается другой орган. Здесь
+            # смешивались две работы, и владелец был назван неверно.
+            # ⊗⊗ И ЭТО НЕ ВКУС, А ЗАМЕР — зажим канала при трафике 0.4, сиды 0,1,2 × 700:
+            #      руль слышит поле:  ударов 5.3 · скорость 0.833 · |car_x| 0.125
+            #      escape_dir ≡ 0:    ударов 0.0 · скорость 1.648 · |car_x| 0.208
+            # ⇒ вход поля в руль и БЫЛ причиной ударов: оборвать его — они исчезают
+            # полностью, а скорость удваивается. Механизм: движители делают клетки
+            # непроходимыми, спуск шарахается в объезд, и его боковой снос дрожит СИЛЬНЕЕ
+            # своего уровня (0.0813 при разбросе тик-к-тику 0.1145) — руль получал этот
+            # шум с весом 0.55 и въезжал в то, что объезжал.
+            # ⚠ Размен записан честно: |car_x| 0.125 → 0.208. Поле держало полосу ЛУЧШЕ.
+            # Значит долг назван, а не закрыт: **чем течь по карте — отдельный орган**, и
+            # он должен читать КАРТУ (точку прицела на ней), а не принимать готовый снос.
+            # ⊙ Прежнее обоснование («широкий перекрёсток течёт на полном темпе, а линия
+            # гнётся на 90°, и руль за ней не шёл») остаётся ВЕРНЫМ вопросом — просто
+            # отвечать на него должен тот орган, а не поле своим выходом.
+        # ⊗ СТОРОЖ СНЯТ 08-10: всё внутри НАШЕ, достигнут на езде, не сработал ни разу.
+        # command → its cortical slot: the act sits IN the field, so the
+        mph = self._cortical_motor_adapter.encode([steer, throttle])   # SAME cross-time STDP that binds
+        self._set_cortical_input_slot(*self.CORTICAL_MOTOR_SLOTS, mph)  # view⊕sound⊕sense now binds command⊕view⊕outcome
+        trace["motor"] = {"steer": round(steer, 3), "throttle": round(throttle, 3)}
+        # ⊗ СТОРОЖ СНЯТ 08-10: всё внутри НАШЕ, достигнут на езде, не сработал ни разу.
+        # the act is LIVED, not recalled: next tick's outcome (goal met
+        #                              / crash) backfills this entry, and through it reaches
+        #                              felt-agency, vigor and the place's risk.
+        # ⊗ It is no longer STORED. Nothing reads driving out of the log any more — the two
+        # remaining readers (`_check_prospective_outcome_rpe`, `_ahead_outcome_bias`) both
+        # exclude "drive" explicitly, and the policy that did read it is gone. With it goes
+        # the selective-encoding JND over the nearest neighbour, and the 6-d signature: both
+        # existed only to keep that recall affordable and discriminating.
+        self._pending_motor_entry = self._record_action(
+            "drive", command=[steer, throttle], store=False)
+        # …и он же ложится в КОРОТКИЙ СЛЕД — окно кредита аварии (см. выше). Не хранилище:
+        # ссылки нужны ровно на время, за которое подъезд успевает стать причиной удара.
+        _mr = getattr(self, "_motor_recent", None)
+        if _mr is None:
+            from collections import deque as _dq2
+            _mr = self._motor_recent = _dq2(maxlen=40)
+        if self._pending_motor_entry is not None:
+            _mr.append(self._pending_motor_entry)
+        # ⊗ СТОРОЖ СНЯТ 08-10: всё внутри НАШЕ, достигнут на езде, не сработал ни разу.
+        self._sense_body_lag(steer, float(dt) if dt else 0.06)
+        # ⊗ СТОРОЖ СНЯТ 08-10: всё внутри НАШЕ, достигнут на езде, не сработал ни разу.
+        # remember the ROUTE — this turn is a landmark in the lap
+        self._detect_route_reper(steer, float(dt) if dt else 0.06)
     def _predicted_ego_dx(self) -> "float | None":
         """What the world SHOULD slide, given what I told the wheel — the body's forward model.
 

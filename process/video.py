@@ -3086,67 +3086,69 @@ class VideoStream:
                 # height and bends upward at the bumper — the volume is mechanics-true there
                 # (fill/warp/shadows), height-true only on a real pinhole (CARLA).
                 vd = None
-                try:
-                    from process.affordance_field import BIG as _BIGv, X_MAX as _XMv, Z_MAX as _ZMv
-                    from process.voxel_field import VoxelField as _VF
-                    vd = getattr(self, "_voxel_drive", None)
-                    if vd is None:
-                        # ⊙ Коробка в ВЫСОТАХ ГЛАЗА, как и всё поле. Прежняя высота (−0.9…0.45)
-                        # объявлялась в «единицах поля», где земля выходила на 2.25 м ниже камеры,
-                        # стоящей на 1.5, — четвёртое расхождение того же дня. Здесь земля лежит на
-                        # +1.0 ПО ПОСТРОЕНИЮ, и записать её неверно нельзя.
-                        vd = self._voxel_drive = _VF(
-                            ((-_XMv, _XMv), (-1.5, 1.5), (0.5, _ZMv), 0.5))
-                    h_d, w_d = depth_f.shape[0], depth_f.shape[1]
-                    v_design = float(law["v_design"])
-                    self._vox_warp = (spd * v_design * float(rel_thick) * 0.18,
-                                      2.0 * float(dxf) / max(w_d, 1))  # yaw = dx/f (fov-90 pinhole)
-                    vd.warp(*self._vox_warp)
-                    t_map = np.clip(np.asarray(depth_f, float)
-                                    / (float(np.max(depth_f)) + 1e-9), 1e-3, 1.0)
-                    # t at the ceiling means «zero distance from the lens» — unphysical for any
-                    # OUTWARD sensor (UE5's depth target leaks such texels along its bottom
-                    # row); a hole, not a claim — ingest leaves holes alone
-                    # ⊙ Перевод канала в дальность живёт ЗДЕСЬ, у единственного, кому он нужен.
-                    # Воксель — про ВЫСОТУ, а высота требует попиксельной глубины; поле же дальность
-                    # у канала больше не спрашивает вовсе. Близость линейна по дальности
-                    # (`carla_host.nearness`), поэтому `Z = (1−t)·горизонт`, в тех же высотах глаза,
-                    # что и коробка вокселя. ⊗ Снят `AffordanceField._z_of` — закон канала перестал
-                    # быть методом поля, потому что поле по нему больше не меряет.
-                    z_map = np.where(t_map >= 0.995, np.nan, (1.0 - t_map) * _ZMv)
-                    # MY OWN BODY, learned from the stream itself: the hood BREATHES on the
-                    # suspension (pitch), so no standing-start mask can pin it — but its pixels
-                    # sit in the frame's lower half and read NEAR most of the time, which no
-                    # honest scene does while driving. A running share does the recognition;
-                    # body pixels become holes (not claims). A long clinch against a wall will
-                    # slowly eat into this too — acceptable: the near-bumper clinch is the
-                    # BEV's territory, and the share releases within seconds after.
-                    near_thr = vd.z0 + 0.04 * (vd.z1 - vd.z0)
-                    bf = getattr(self, "_vox_body_freq", None)
-                    if bf is None or bf.shape != z_map.shape:
-                        bf = self._vox_body_freq = np.zeros_like(z_map)
-                    lower = np.zeros_like(z_map, bool)
-                    lower[z_map.shape[0] // 2:, :] = True
-                    bf += 0.02 * (((np.nan_to_num(z_map, nan=0.0) < near_thr) & lower)
-                                  .astype(float) - bf)
-                    z_map = np.where(bf > 0.3, np.nan, z_map)
-                    vd.ingest(z_map, f=w_d / 2.0, cx=w_d / 2.0, cy=h_d / 2.0, baseline=_BIGv)
-                    # the drive depth VIEWER (/api/sim/drive/depth.jpg): what the depth eye
-                    # actually carries, near=warm — the tool that caught the UE5 own-body leak
-                    import time as _t
-                    if _t.time() - getattr(self, "_depth_jpg_t", 0.0) > 0.5:
-                        self._depth_jpg_t = _t.time()
-                        try:
-                            import cv2 as _cv2
-                            _d8 = np.clip(t_map * 255, 0, 255).astype(np.uint8)
-                            _ok, _buf = _cv2.imencode(".jpg", _cv2.applyColorMap(
-                                np.kron(_d8, np.ones((2, 2), np.uint8)), _cv2.COLORMAP_TURBO))
-                            if _ok:
-                                self._depth_jpg = _buf.tobytes()
-                        except Exception:
-                            swallowed()
-                except Exception:
-                    swallowed()
+                from process.affordance_field import BIG as _BIGv, X_MAX as _XMv, Z_MAX as _ZMv
+                from process.voxel_field import VoxelField as _VF
+                vd = getattr(self, "_voxel_drive", None)
+                if vd is None:
+                    # ⊙ Коробка в ВЫСОТАХ ГЛАЗА, как и всё поле. Прежняя высота (−0.9…0.45)
+                    # объявлялась в «единицах поля», где земля выходила на 2.25 м ниже камеры,
+                    # стоящей на 1.5, — четвёртое расхождение того же дня. Здесь земля лежит на
+                    # +1.0 ПО ПОСТРОЕНИЮ, и записать её неверно нельзя.
+                    vd = self._voxel_drive = _VF(
+                        ((-_XMv, _XMv), (-1.5, 1.5), (0.5, _ZMv), 0.5))
+                h_d, w_d = depth_f.shape[0], depth_f.shape[1]
+                v_design = float(law["v_design"])
+                self._vox_warp = (spd * v_design * float(rel_thick) * 0.18,
+                                  2.0 * float(dxf) / max(w_d, 1))  # yaw = dx/f (fov-90 pinhole)
+                vd.warp(*self._vox_warp)
+                t_map = np.clip(np.asarray(depth_f, float)
+                                / (float(np.max(depth_f)) + 1e-9), 1e-3, 1.0)
+                # t at the ceiling means «zero distance from the lens» — unphysical for any
+                # OUTWARD sensor (UE5's depth target leaks such texels along its bottom
+                # row); a hole, not a claim — ingest leaves holes alone
+                # ⊙ Перевод канала в дальность живёт ЗДЕСЬ, у единственного, кому он нужен.
+                # Воксель — про ВЫСОТУ, а высота требует попиксельной глубины; поле же дальность
+                # у канала больше не спрашивает вовсе. Близость линейна по дальности
+                # (`carla_host.nearness`), поэтому `Z = (1−t)·горизонт`, в тех же высотах глаза,
+                # что и коробка вокселя. ⊗ Снят `AffordanceField._z_of` — закон канала перестал
+                # быть методом поля, потому что поле по нему больше не меряет.
+                z_map = np.where(t_map >= 0.995, np.nan, (1.0 - t_map) * _ZMv)
+                # MY OWN BODY, learned from the stream itself: the hood BREATHES on the
+                # suspension (pitch), so no standing-start mask can pin it — but its pixels
+                # sit in the frame's lower half and read NEAR most of the time, which no
+                # honest scene does while driving. A running share does the recognition;
+                # body pixels become holes (not claims). A long clinch against a wall will
+                # slowly eat into this too — acceptable: the near-bumper clinch is the
+                # BEV's territory, and the share releases within seconds after.
+                near_thr = vd.z0 + 0.04 * (vd.z1 - vd.z0)
+                bf = getattr(self, "_vox_body_freq", None)
+                if bf is None or bf.shape != z_map.shape:
+                    bf = self._vox_body_freq = np.zeros_like(z_map)
+                lower = np.zeros_like(z_map, bool)
+                lower[z_map.shape[0] // 2:, :] = True
+                bf += 0.02 * (((np.nan_to_num(z_map, nan=0.0) < near_thr) & lower)
+                              .astype(float) - bf)
+                z_map = np.where(bf > 0.3, np.nan, z_map)
+                vd.ingest(z_map, f=w_d / 2.0, cx=w_d / 2.0, cy=h_d / 2.0, baseline=_BIGv)
+                # the drive depth VIEWER (/api/sim/drive/depth.jpg): what the depth eye
+                # actually carries, near=warm — the tool that caught the UE5 own-body leak
+                import time as _t
+                if _t.time() - getattr(self, "_depth_jpg_t", 0.0) > 0.5:
+                    self._depth_jpg_t = _t.time()
+                    # ⊙ СТОРОЖ СУЖЕН до `ImportError` 08-10: cv2 — единственное здесь, чего
+                    # МОЖЕТ не быть (вьюер глубины — удобство, не орган). Всё прочее в этих
+                    # шести строках наше, и его поломка обязана падать: `imencode` про неудачу
+                    # сообщает флагом `_ok`, а не исключением.
+                    try:
+                        import cv2 as _cv2
+                    except ImportError:
+                        _cv2 = None          # ⊙молчит: вьюера нет — рисовать не на чем
+                    if _cv2 is not None:
+                        _d8 = np.clip(t_map * 255, 0, 255).astype(np.uint8)
+                        _ok, _buf = _cv2.imencode(".jpg", _cv2.applyColorMap(
+                            np.kron(_d8, np.ones((2, 2), np.uint8)), _cv2.COLORMAP_TURBO))
+                        if _ok:
+                            self._depth_jpg = _buf.tobytes()
                 self._last_field = fobj.build(depth_f, image=lk.field, movers=movers,
                                               speed_frac=spd, semantic=sem_for_field,
                                               nav=float(nav), law=law, conf=conf_f,

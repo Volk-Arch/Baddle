@@ -310,11 +310,11 @@ class EyeField:
         # прикрывало мёртвую публикацию — теперь такой класс ловит `wiring_probe` (W).
         v_now_est = max(float(speed_frac), 0.05) * v_design
         for _mv in (movers or ()):
-            try:
-                _c0, _fr0, _rad, _vc, _vr = (float(x) for x in _mv[:5])
-            except (TypeError, ValueError):
-                swallowed()                      # чужой контракт — не наш предмет
-                continue
+            # ⊗ СТОРОЖ СНЯТ 08-10. Стояло `except (TypeError, ValueError): swallowed(); continue` с
+            # пометкой «чужой контракт — не наш предмет». Контракт НЕ чужой: движителей делает наш
+            # же орган (`video._field_movers`), и кривой кортеж от него есть ДЕФЕКТ, а не вход.
+            # Достигнут на езде, не сработал ни разу ⇒ пусть следующая поломка упадёт громко.
+            _c0, _fr0, _rad, _vc, _vr = (float(x) for x in _mv[:5])
             for _r in range(nr - 1, -1, -1):     # от машины ВДАЛЬ, первая встреча и есть предел
                 _z = float(z_row[_r])
                 _t = (_z - float(z_row[-1])) / v_now_est

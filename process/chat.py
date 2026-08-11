@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import re
 from typing import TYPE_CHECKING, Optional
+from adapters.text import EmbedderUnavailable
 from utils.swallow import swallowed
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -537,64 +538,67 @@ def execute(
             # AND the background resonance beats the substrate's own typical — else None (settled / truly
             # orphan → question, step 5). Appended AFTER the cortex slice (line above) so the analogue reaches
             # only deliberate S2 reasoning, not the cortical form channel. Probe: ladder_wire_probe.
-            try:
-                from process.open_question import _engages_via_role
-                kin = _engages_via_role(rt, text, emb=query_emb)   # re-use the turn's embedding, no 2nd encode
-                if kin:
-                    seen = {nid for nid, _ in retrieved}
-                    retrieved.extend((n.id, 0.4) for n in kin if n.id not in seen)
-            except Exception:
-                swallowed()
+            # ⊗ СТОРОЖ СНЯТ 08-10: и `_engages_via_role`, и всё, что он трогает, — НАШЕ. Достигнут
+            # на чате, не сработал ни разу; поломка ступени лестницы обязана падать, а не исчезать.
+            from process.open_question import _engages_via_role
+            kin = _engages_via_role(rt, text, emb=query_emb)   # re-use the turn's embedding, no 2nd encode
+            if kin:
+                seen = {nid for nid, _ in retrieved}
+                retrieved.extend((n.id, 0.4) for n in kin if n.id not in seen)
             # Slice 2 — TOPOLOGICAL role-match (docs/relational-topology.md), the analogy channel ORTHOGONAL
             # to the embedder. A role-bearing word of the input (папа) → same-role words in OTHER domains
             # (солнце/столица — role_match's star/degree gap-cut) → their carrier nodes, mixed in as a
             # structural analogue the embedder CAN'T reach: it carries DOMAIN (папа~мама), topology carries
             # ROLE (папа~солнце, embedding-far). topology_match_probe: role-mates are embedding-far AND
             # disjoint from the embedder's picks. Capped at 3 so it punctuates, not floods.
-            try:
-                from process.role_topology import role_match, _tokens
-                # Analogy is a FALLBACK rung (the engagement ladder) — fire slice-2 ONLY when the input did NOT
-                # settle directly (no standout retrieval hit). «Связи ищут когда неочевидно, не каждый шаг»
-                # (Igor 2026-06-25). role_match self-gates (returns [] without a role-mate), so a thin retrieval
-                # is safe; this keeps the channel from analogising every turn over already-grounded input.
-                if not _input_settled(retrieved):
-                    toks = _tokens(text)
-                    mates = set()
-                    for w in toks:
-                        ctx = [t for t in toks if t != w]   # co-present words pick w's active SENSE (polysemy)
-                        mates.update(m for m, _ in role_match(rt, w, k=3, context=ctx))
-                    if mates:
-                        seen = {nid for nid, _ in retrieved}
-                        added = 0
-                        # Inverted-index lookup, not an O(all nodes) scan — F11 «one walk», big-graph ready.
-                        for nid in rt.graph.nodes_with_words(
-                            mates, types=("user_message", "baddle_response", "wave_response"),
-                        ):
-                            if added >= 3:
-                                break
-                            if nid not in seen:
-                                retrieved.append((nid, 0.4))
-                                seen.add(nid)
-                                added += 1
-                # role_kin USE — persisted analogies the drift already found and KEPT as edges (papa↔столица
-                # by role). If a carrier of an input word has a role_kin edge, pull the linked node DIRECTLY —
-                # recall the connection без re-deriving it. Closes the persist→use loop (runtime_affect drift).
-                seen2 = {nid for nid, _ in retrieved}
-                in_words = set(_tokens(text))
-                k_added = 0
-                for a, b in rt.graph.get_edges("role_kin"):
-                    if k_added >= 3:
-                        break
-                    for src, dst in ((a, b), (b, a)):
-                        ns = rt.graph.get_node(src)
-                        if ns and dst not in seen2 and in_words & set(_tokens(getattr(ns, "text", ""))):
-                            retrieved.append((dst, 0.4))
-                            seen2.add(dst)
-                            k_added += 1
+            # ⊗ СТОРОЖ СНЯТ 08-10: слайс-2 целиком наш (роль-топология, свой граф, свои рёбра).
+            # Достигнут на чате, не сработал ни разу ⇒ пусть падает громко.
+            from process.role_topology import role_match, _tokens
+            # Analogy is a FALLBACK rung (the engagement ladder) — fire slice-2 ONLY when the input did NOT
+            # settle directly (no standout retrieval hit). «Связи ищут когда неочевидно, не каждый шаг»
+            # (Igor 2026-06-25). role_match self-gates (returns [] without a role-mate), so a thin retrieval
+            # is safe; this keeps the channel from analogising every turn over already-grounded input.
+            if not _input_settled(retrieved):
+                toks = _tokens(text)
+                mates = set()
+                for w in toks:
+                    ctx = [t for t in toks if t != w]   # co-present words pick w's active SENSE (polysemy)
+                    mates.update(m for m, _ in role_match(rt, w, k=3, context=ctx))
+                if mates:
+                    seen = {nid for nid, _ in retrieved}
+                    added = 0
+                    # Inverted-index lookup, not an O(all nodes) scan — F11 «one walk», big-graph ready.
+                    for nid in rt.graph.nodes_with_words(
+                        mates, types=("user_message", "baddle_response", "wave_response"),
+                    ):
+                        if added >= 3:
                             break
-            except Exception:
-                swallowed()
-    except Exception:
+                        if nid not in seen:
+                            retrieved.append((nid, 0.4))
+                            seen.add(nid)
+                            added += 1
+            # role_kin USE — persisted analogies the drift already found and KEPT as edges (papa↔столица
+            # by role). If a carrier of an input word has a role_kin edge, pull the linked node DIRECTLY —
+            # recall the connection без re-deriving it. Closes the persist→use loop (runtime_affect drift).
+            seen2 = {nid for nid, _ in retrieved}
+            in_words = set(_tokens(text))
+            k_added = 0
+            for a, b in rt.graph.get_edges("role_kin"):
+                if k_added >= 3:
+                    break
+                for src, dst in ((a, b), (b, a)):
+                    ns = rt.graph.get_node(src)
+                    if ns and dst not in seen2 and in_words & set(_tokens(getattr(ns, "text", ""))):
+                        retrieved.append((dst, 0.4))
+                        seen2.add(dst)
+                        k_added += 1
+                        break
+    except EmbedderUnavailable:
+        # ⊙молчит: ЭМБЕДДЕР — единственное здесь, чего законно может не быть (внешний сервер).
+        # Без него RAG не строится, и это не поломка, а отсутствие органа: субстрат отвечает своим
+        # резонансом. ⊗ Прежде здесь стоял голый `except Exception` на ВОСЕМЬДЕСЯТ ЧЕТЫРЕ строки —
+        # он прятал и обход графа, и обе ступени лестницы. Сужен 08-10 по прогону холодной
+        # конфигурации: при мёртвом `BADDLE_LLM_URL` срабатывает ровно он и ровно на этом.
         swallowed()
 
     # Compute wave resonance — phase_memory snapshots что отозвались.
