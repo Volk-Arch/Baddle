@@ -1874,6 +1874,13 @@ _CAM_GONE_FRAMES = 30       # frames of stillness before presence drops (~3-6 s 
 class VideoStream:
     """Drive the predictive vision loop over a frame sequence; report focus + prediction error."""
 
+    #: ⊗ ПОТРЕБИТЕЛЬ БЕЗ ПРОИЗВОДИТЕЛЯ (`cohesion_probe`, 08-11). Оба места читали толщину пера как
+    #: `getattr(self, "_pen_brush", 2.2)` — поля не заводил НИКТО, то есть рычаг обещал настройку и
+    #: не давал её. Число намеренное (у `render_ink` умолчание 1.3), поэтому не снято, а ОБЪЯВЛЕНО:
+    #: теперь у имени есть производитель, и задать его экземпляру можно честно.
+    #: ⊙ Нажим пера как ВЕЛИЧИНА СУБСТРАТА не существует — это стройка, а не правка.
+    _PEN_BRUSH = 2.2
+
     def __init__(self, runtime, n_fixations: int = 1, parvo_window: int = 5,
                  looming_threshold: float = 0.1205, activity_window: int = 8):
         self.rt = runtime
@@ -3920,7 +3927,7 @@ class VideoStream:
             frame_hw = [int(base.shape[0]), int(base.shape[1])] if base is not None else [int(field.shape[0]), int(field.shape[1])]
         from process.drawing import pen_trajectory, render_ink
         local = pen_trajectory(field, max_points=8000 if is_scene else 4000)   # a scene has many contours
-        ink = render_ink(local, field.shape, brush=float(getattr(self, "_pen_brush", 2.2)))
+        ink = render_ink(local, field.shape, brush=self._PEN_BRUSH)
         traj = [(float(x + ox), float(y + oy), bool(d)) for (x, y, d) in local]   # → page / field coords
         strokes = 1 + sum(1 for (_, _, d) in local if not d) if local else 0
         self._drawing = {"traj": traj, "ink": ink, "origin": (oy, ox), "frame_hw": frame_hw,
@@ -4031,7 +4038,7 @@ class VideoStream:
             self._drawing = None
             return {}
         hw = [height + 2 * pad, int(cursor + gap)]
-        ink = render_ink(traj, (hw[0], hw[1]), brush=float(getattr(self, "_pen_brush", 2.2)))
+        ink = render_ink(traj, (hw[0], hw[1]), brush=self._PEN_BRUSH)
         strokes = 1 + sum(1 for (_, _, d) in traj if not d)
         self.teach_words(text.split())               # the substrate KNOWS the words it writes — a reading prior
         self._drawing = {"traj": traj, "ink": ink, "origin": (0, 0), "frame_hw": hw, "hw": hw,

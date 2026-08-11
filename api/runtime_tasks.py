@@ -539,9 +539,7 @@ class TasksMixin:
                 action=f"4f_{label}",
                 phase_signature=phases,
                 sync_regime=self._current_sync_regime(),
-                pattern_health=float(
-                    getattr(self, "_last_pattern_health", 1.0)
-                ),
+                pattern_health=self._current_pattern_health(),
             )
         except Exception:
             swallowed()
