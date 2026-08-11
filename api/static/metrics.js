@@ -37,20 +37,22 @@ function renderCompanionMetrics(s) {
   _txt('s2-kinds', kindRow(cog.system2_kinds));
 
   // Resonator quality (Q + aperture + health)
-  const q = typeof s.q_factor === 'number' ? s.q_factor : 0;
+  const q = typeof s.q_factor === 'number' ? s.q_factor : 0;          // МЕТРИКА — абсолютная
+  const qCone = typeof s.q_cone === 'number' ? s.q_cone : q;          // РИСОВАНИЕ — своя шкала
   const ap = typeof s.aperture_radians === 'number' ? s.aperture_radians : Math.PI / 4;
   const ph = typeof s.pattern_health === 'number' ? s.pattern_health : 1;
   _txt('metric-q-factor', q.toFixed(3));
   _txt('metric-aperture', `${(ap * 180 / Math.PI).toFixed(0)}°`);
   _txt('metric-pattern-health', `${Math.round(ph * 100)}%`);
-  // Aperture cone — V1-style (Igor): раствор от aperture, свечение от
-  // q_factor, длина от pattern_health, цвет от named_state.
+  // Aperture cone — V1-style (Igor): раствор от aperture, свечение от остроты
+  // (q_cone — ОТНОСИТЕЛЬНО своей: абсолютный q живёт в нижних 4% и не дышал),
+  // длина от pattern_health, цвет от named_state. ЧИСЛО метрики выше — абсолютное.
   _drawResonatorCone(document.getElementById('aperture-cone'), {
     aperture: Math.max(0, Math.min(1, ap / (Math.PI / 2))),
     length: 0.45 + ph * 0.5,
     valence: 0,
     state: s.named_state,
-    gamma: Math.max(0.4, Math.min(2, 0.5 + q * 1.5)),
+    gamma: Math.max(0.4, Math.min(2, 0.5 + qCone * 1.5)),
   });
 
   // Prediction-loop panel — 3 RPE sources → NE → hub-волна

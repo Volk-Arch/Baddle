@@ -414,7 +414,3 @@ function renderBar(name, val, posterior, klass) {
     </div>`;
 }
 
-// V1-style resonator cone (ported from v1/static/js/cone_live.js, Igor) —
-// gradient fill + state color + glow apex. Общий для Wave «Resonator field»
-// и Metrics «Resonator quality». БЕЗ CSS filter (screenshot-rasterizer-safe):
-// glow = translucent halo circles, не drop-shadow.

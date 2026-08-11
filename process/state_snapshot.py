@@ -79,6 +79,10 @@ def _build_context(rt: "Runtime") -> dict[str, Any]:
         "hrv": hrv,
         "hrv_coh": hrv_coh,
         "q_factor": qf,
+        # ⊙ ДВЕ ВЕЛИЧИНЫ, И ОБЕ ВИДНЫ (08-11): `q_factor` — «сколько субстрат вообще знает»
+        # (метрика, честно низкая), `q_cone` — «острее ли он СЕЙЧАС своего обычного». Рисовать
+        # конус надо вторым: первый живёт в нижних 4% шкалы и не дышал ни у жука, ни у резонатора.
+        "q_cone": float(rt._cone_q()) if hasattr(rt, "_cone_q") else qf,
     }
 
 
@@ -111,6 +115,7 @@ def _named(rt: "Runtime", ctx: dict) -> dict:
         "named_state_proximities": rt._smoothed_named_state_proximities(),
         "aperture_radians": aperture_radians(rt.loop.state),
         "q_factor": ctx["q_factor"],
+        "q_cone": ctx["q_cone"],
     }
 
 

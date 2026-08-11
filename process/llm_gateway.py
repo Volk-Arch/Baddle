@@ -1557,10 +1557,11 @@ class LLMGateway:
         _mmode = _chans.get("substrate_modulation", "request") if not suppress_state_prefix else "request"
         if self.config.substrate_modulation and _mmode != "off":
             try:
-                q = q_factor(
-                    substrate.posteriors,
-                    body_phases=state.body,
-                )
+                # ⊙ ОСТРОТА, А НЕ ЭРУДИЦИЯ: конус ведёт `q` ОТНОСИТЕЛЬНО своего обычного
+                # (`Runtime._cone_q`, 08-11) — абсолютный живёт в нижних 4% шкалы и держал речь
+                # на одной температуре. Без рантайма (голый вызов) остаётся прежний абсолют.
+                q = (runtime._cone_q() if runtime is not None and hasattr(runtime, "_cone_q")
+                     else q_factor(substrate.posteriors, body_phases=state.body))
                 # Cycle-completion (Habr 962424) — the held portrait's collectedness as a SEPARATE
                 # confidence factor (a closed cortical cycle → success → confident tone). Read only from a
                 # rich-enough portrait: with < _CYCLE_MIN_NODES nodes completion is trivially 1.0 (near-

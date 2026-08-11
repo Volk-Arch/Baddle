@@ -629,6 +629,16 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         self._route_armed = False            # one landmark per turn (debounce until the wheel unwinds)
         self._route_ctx = deque(maxlen=3)    # the last 3 turn sides — the place's identity (probe: K=3)
         self._route_prev_place = None        # the landmark just left — the route edge's source
+        # ⊗ КОНУС СТОЯЛ НА ШИРОКОМ (08-11). `q_factor` живёт в НИЖНИХ 4% своей шкалы — на прогретом
+        # бандле 0.009-0.041 из [0,1] (σ 0.009), потому что `posterior_confidence` = вес выученного
+        # ядра, и он честно мал: субстрат мало прожил. Формула `1 − q` брала это как АБСОЛЮТ ⇒ речь
+        # всегда на temp 0.96-0.99 и top_k 97-99, и оба конуса UI не дышали (у жука это уже ловили и
+        # сменили `coherence_R` на `q_factor` — то есть одну константу на другую).
+        # ⊙⊙ ДВЕ РАЗНЫЕ ВЕЛИЧИНЫ: «сколько знаю вообще» (низко и ЧЕСТНО — её и показывает метрика) и
+        # «острее ли я СЕЙЧАС своего обычного» — вести конус должна вторая, как внимание сужается на
+        # знакомом, а не у эрудита. Форма взята у соседа (`_route_turn_seen`): своя история и бар
+        # `mean ± K·σ`, новой константы нет.
+        self._cone_seen = deque(maxlen=2048)
         self._route_turn_seen = deque(maxlen=2048)  # |accum| EVERY tick — my own turning as it is, straights
         #                              included. The bar is an outlier against THIS (mean + 2σ), so it needs
         #                              the whole distribution, not just the fires: a deque of fires only can
@@ -1029,6 +1039,16 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             # keeps the carriers phase-true. No-op when sync_to_now is off (tests
             # advance time via step()).
             self.substrate.timewaves.resync_to_wall_clock()
+
+            # ⊙ ШКАЛА КОНУСА НАБИРАЕТСЯ В СВОЁМ ТАКТЕ. Считалась она при ВЫЗОВЕ (`_cone_q`), а
+            # зовут её снапшот UI и речь — то есть шкала отражала бы частоту ОПРОСА, а не жизнь
+            # субстрата (принцип окна: процесс не воспринимает колебание короче своей выборки).
+            try:
+                from core.projections import q_factor as _qf_tick
+                self._cone_seen.append(float(_qf_tick(
+                    self.substrate.posteriors, body_phases=self.loop.state.body)))
+            except Exception:
+                swallowed()
 
             # Autonomous background cognition — scout / idea-pool / wave-search /
             # analogy bridge / reflections. LLM-firing drives pause while the user
@@ -2339,6 +2359,25 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                 self.loop.ts, energy=min(e, proj))
         except Exception:
             return False
+
+    def _cone_q(self) -> float:
+        """ОСТРОТА КОНУСА — где `q_factor` стоит ОТНОСИТЕЛЬНО своего обычного, ∈ [0, 1].
+
+        Абсолютный q остаётся публиковаться как метрика («сколько субстрат вообще знает»);
+        сюда же смотрят речь (`substrate_llm_params`) и оба конуса UI, которым нужна не эрудиция,
+        а СОБРАННОСТЬ момента. Пока история короче окна прогрева — отдаётся сырой q, чтобы холодный
+        субстрат не изображал уверенность."""
+        from core.projections import q_factor as _qf
+        q = float(_qf(self.substrate.posteriors, body_phases=self.loop.state.body))
+        seen = self._cone_seen                 # НАБИРАЕТ её тик, а не этот вызов
+        if len(seen) < 64:
+            return q
+        import numpy as _np
+        a = _np.fromiter(seen, dtype=float)
+        m, sd = float(a.mean()), float(a.std())
+        if sd < 1e-9:
+            return 0.5                       # величина не движется — конус посередине, не с краю
+        return float(min(1.0, max(0.0, 0.5 + (q - m) / (2.0 * 2.0 * sd))))
 
     def _current_pattern_health(self) -> float:
         """Asymmetric coupling helper — Hebbian lr × pattern_health_score.

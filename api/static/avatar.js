@@ -57,9 +57,13 @@ function updateAvatarTargets(s) {
   avatarAnim.targetNamedState = s.named_state || avatarAnim.targetNamedState;
   avatarAnim.targetBalance = typeof s.balance === 'number' ? s.balance : avatarAnim.targetBalance;
   if (typeof s.coherence_R === 'number') avatarAnim.curCoherence = s.coherence_R;
-  // Оптика конуса — q_factor (глубина) + aperture_radians (ширина, NE).
+  // Оптика конуса — q_cone (острота ОТНОСИТЕЛЬНО своей) + aperture_radians (ширина, NE).
+  // ⊗ 08-11: тут стоял АБСОЛЮТНЫЙ q_factor, а он живёт в нижних 4% шкалы (0.009-0.041) —
+  // конус не дышал. Это второй заход: до него длину вели coherence_R (прибит к ~1), то есть
+  // меняли одну константу на другую. Метрика по-прежнему показывает АБСОЛЮТНЫЙ q_factor.
   // Снапшот их уже считает (state_snapshot._named) — жук теперь дышит ими.
-  if (typeof s.q_factor === 'number') avatarAnim.targetQ = s.q_factor;
+  if (typeof s.q_cone === 'number') avatarAnim.targetQ = s.q_cone;
+  else if (typeof s.q_factor === 'number') avatarAnim.targetQ = s.q_factor;
   if (typeof s.aperture_radians === 'number') avatarAnim.targetAperture = s.aperture_radians;
   // Поток сознания — DMN-блуждание (spontaneous rate × focus). Жук пульсирует им.
   if (s.consciousness) avatarAnim.consciousness = s.consciousness;
