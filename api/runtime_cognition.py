@@ -333,14 +333,3 @@ class CognitionMixin:
         return pool(self, pending_only=pending_only)
 
 
-
-    def _pick_pool_seed(self) -> int | None:
-
-        """Oldest pending pool seed — delegates к `process.idea_pool.pick_seed`."""
-
-        from process.idea_pool import pick_seed
-
-        return pick_seed(self)
-
-
-

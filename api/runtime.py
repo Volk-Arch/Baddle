@@ -22,7 +22,7 @@ from core.char_encoder import CharEncoder
 from core.diffusion_dynamics import total_inhibition
 from core.main_loop import MainLoop
 from core.phase_dynamics import distinctness
-from core.projections import balance, named_state, posterior_confidence
+from core.projections import balance, named_state
 from core.soul import Substrate
 from core.state_metrics import HrvSurpriseTracker
 from core.wave_bridge import (
@@ -2725,15 +2725,6 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         """Wall-clock hour [0, 24) — time-of-day key for HRV-surprise baseline."""
         import datetime as _dt
         return _dt.datetime.now().hour
-
-    def _precision_dict(self) -> dict:
-        """Per-axis precision ∈ [0, 1] (narrow posterior CI = high) — the
-        input the precision_map anchors weight against (Phase 3c).
-        """
-        return {
-            name: posterior_confidence(p)
-            for name, p in self.substrate.posteriors.items()
-        }
 
     def _current_sync_regime(self) -> str:
         """sync_regime UI label derived live от smoothed named_state — no

@@ -463,12 +463,13 @@ def q_factor(
     return float(max(0.0, min(1.0, precision * coherence)))
 
 
-# Personality-radar scale shape, matching precision_map._SCALE_DEFS items so
-# UI renders them uniformly. Bipolar position ∈ [−1, +1]; left pole negative,
-# right positive; |position| < `RADAR_BALANCED_THRESHOLD` = balanced. The
-# threshold is shared with `precision_map.precision_scales` — one source
-# of truth (§ Constants audit: was duplicated, now imported).
-from core.precision_map import RADAR_BALANCED_THRESHOLD
+# Personality-radar scale shape. Bipolar position ∈ [−1, +1]; left pole negative,
+# right positive; |position| below the threshold = «balanced» — a UI rendering
+# choice (the radar's balanced zone), paradigm-orthogonal.
+# ⊗ Жил в `core/precision_map.py` (V1-порт, 453 строки): из всего модуля наружу шла ОДНА эта
+# константа, а его публичные функции не звал никто — модуль снят 08-11 (`cohesion_probe`).
+RADAR_BALANCED_THRESHOLD = 0.3
+
 from utils.swallow import swallowed
 
 
