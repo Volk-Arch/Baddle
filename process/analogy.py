@@ -387,13 +387,10 @@ def _voice_gate(rt: "Runtime", last_ts_attr: str, cooldown_marks: float) -> bool
             return False
     except Exception:
         return False
-    try:
-        _last = float(getattr(rt, last_ts_attr, 0.0))
-        if (rt.substrate.phase_memory.marks_between(_last, float(rt.loop.ts), exclude_sources=_PACE_EXCLUDE)
-                < cooldown_marks * rt._proactive_cooldown_factor()):
-            return False
-    except Exception:
-        swallowed()
+    _last = float(getattr(rt, last_ts_attr, 0.0))
+    if (rt.substrate.phase_memory.marks_between(_last, float(rt.loop.ts), exclude_sources=_PACE_EXCLUDE)
+            < cooldown_marks * rt._proactive_cooldown_factor()):
+        return False
     try:
         if not rt._llm_active() or rt._llm_busy():
             return False

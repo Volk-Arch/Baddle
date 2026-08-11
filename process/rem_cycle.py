@@ -406,42 +406,39 @@ def maybe_run(rt: "Any") -> None:  # noqa: F821 — Runtime-typed at runtime
     Silent on failure — tick chain must not break.
     """
     from process.pump import pump_node as pump_fn
+    # Cheap cooldown pre-gate so self-goals are read at most once a day.
+    if rt.loop.ts - rt._last_rem_run_ts < REM_COOLDOWN_HOURS * 3600.0:
+        return
+    # An active recovery goal widens the REM window — when run-down the
+    # substrate naps a little more readily (still 24h-gated, still circadian
+    # nighttime, just a wider band). Favours the restful consolidation cycle.
+    from process.self_goals import behaviour_bias
+    rest = bool(behaviour_bias(rt).get("rest", False))
+    window = REM_TRIGGER_HOUR_WINDOW * (REST_REM_WINDOW_GAIN if rest else 1.0)
+    if not should_run_rem(
+        rt.substrate.timewaves, rt._last_rem_run_ts, rt.loop.ts,
+        window_hours=window,
+    ):
+        return
+    rt._last_rem_summary = run_rem_cycle(
+        rt.graph, pump_fn,
+        rt.text_encoder, rt.llm_gateway,
+        rt.substrate, rt.loop.state,
+        runtime=rt,
+        skip_emotional=not rt._llm_active(),
+        skip_nrem=not rt._llm_active(),
+        health_score=rt._current_pattern_health(),
+    )
+    rt._last_rem_run_ts = rt.loop.ts
     try:
-        # Cheap cooldown pre-gate so self-goals are read at most once a day.
-        if rt.loop.ts - rt._last_rem_run_ts < REM_COOLDOWN_HOURS * 3600.0:
-            return
-        # An active recovery goal widens the REM window — when run-down the
-        # substrate naps a little more readily (still 24h-gated, still circadian
-        # nighttime, just a wider band). Favours the restful consolidation cycle.
-        from process.self_goals import behaviour_bias
-        rest = bool(behaviour_bias(rt).get("rest", False))
-        window = REM_TRIGGER_HOUR_WINDOW * (REST_REM_WINDOW_GAIN if rest else 1.0)
-        if not should_run_rem(
-            rt.substrate.timewaves, rt._last_rem_run_ts, rt.loop.ts,
-            window_hours=window,
-        ):
-            return
-        rt._last_rem_summary = run_rem_cycle(
-            rt.graph, pump_fn,
-            rt.text_encoder, rt.llm_gateway,
-            rt.substrate, rt.loop.state,
-            runtime=rt,
-            skip_emotional=not rt._llm_active(),
-            skip_nrem=not rt._llm_active(),
-            health_score=rt._current_pattern_health(),
-        )
-        rt._last_rem_run_ts = rt.loop.ts
-        try:
-            rt._atrophy_object_teachers()            # taught object names atrophy — recognition rests on the self-learned address
-        except Exception:
-            swallowed()
-        import time as _t
-        rt._last_rem_wall_ts = _t.time()             # wall-clock stamp so the dream surfaces + age-decays in the feed
-        # Phase-tag automatic via graph.phase_stamper — REM-pumped nodes
-        # auto-tagged at creation per § Unifying principle move 2.
-        # NO _record_s2 — REM is substrate's autonomic consolidation
-        # cycle, not user cognitive load. См. Igor's catch 2026-05-18:
-        # capacity_pressure tracks user state, substrate-internal
-        # activity stays internal (energy depletes via Layer 2).
+        rt._atrophy_object_teachers()            # taught object names atrophy — recognition rests on the self-learned address
     except Exception:
         swallowed()
+    import time as _t
+    rt._last_rem_wall_ts = _t.time()             # wall-clock stamp so the dream surfaces + age-decays in the feed
+    # Phase-tag automatic via graph.phase_stamper — REM-pumped nodes
+    # auto-tagged at creation per § Unifying principle move 2.
+    # NO _record_s2 — REM is substrate's autonomic consolidation
+    # cycle, not user cognitive load. См. Igor's catch 2026-05-18:
+    # capacity_pressure tracks user state, substrate-internal
+    # activity stays internal (energy depletes via Layer 2).

@@ -102,11 +102,8 @@ def ingest_text_to_wave(rt: "Runtime", text: str, source: str) -> None:
     # (centre/container/periphery) can be read from the SHAPE of its neighbourhood. This is the analogy
     # channel ORTHOGONAL to the embedder (which carries domain): папа~солнце isomorphic by topology though
     # embedding-distant. Birth only here; the recall-side role-match is a later slice. Best-effort.
-    try:
-        from process.role_topology import accumulate_cooc
-        accumulate_cooc(rt, sentences)
-    except Exception:
-        swallowed()
+    from process.role_topology import accumulate_cooc
+    accumulate_cooc(rt, sentences)
     # Higher-d text phases (TEXT_PHASE_DIM) — pure semantic signature, no body hijack.
     adapter = PhaseTextAdapter(n_phases=TEXT_PHASE_DIM)
     # Felt MOMENT of this message — bound к each snapshot so a later recall carries
@@ -135,23 +132,17 @@ def ingest_text_to_wave(rt: "Runtime", text: str, source: str) -> None:
         # `if cochlear_phases` guards. The substrate «hears its own answer» AFTER speaking it, not before —
         # efferent copy follows the motor act. Stored None; filled AT REST by _consolidate_pending_cochlear
         # (autonomic tick), so two-pathway recall + REM still get it, consolidated in quiet. feedback_two_pathway_encoding.
-        try:
-            rt.tick(1)
-        except Exception:
-            swallowed()
-        try:
-            rt.substrate.phase_memory.add(
-                text_phases, ts=float(rt.loop.ts),
-                context={
-                    "text": sentence[:300],
-                    "source": source,
-                    "kind": "sentence",
-                    "cochlear_phases": None,             # deferred → consolidated at rest
-                    **_felt,                             # chem + valence + state_phases
-                },
-            )
-        except Exception:
-            swallowed()
+        rt.tick(1)
+        rt.substrate.phase_memory.add(
+            text_phases, ts=float(rt.loop.ts),
+            context={
+                "text": sentence[:300],
+                "source": source,
+                "kind": "sentence",
+                "cochlear_phases": None,             # deferred → consolidated at rest
+                **_felt,                             # chem + valence + state_phases
+            },
+        )
 
 
 def _consolidate_pending_cochlear(rt, limit: int = 3) -> int:
@@ -348,29 +339,26 @@ def wave_walk(
     # (phase_memory); now let belief_core carry it ONE causal step — predict the EFFECT of the last
     # fragment and append it («…и из этого следует…»), so the directed walk crosses into the causal space
     # too. Silent when the wave has no learned effect. The walk now spans felt + causal, not one space.
-    try:
-        if chain:
-            bc = getattr(rt.substrate, "belief_core", None)
-            last_text = chain[-1].get("text", "")
-            if bc is not None and last_text:
-                _cemb = _np.asarray(rt.text_encoder.encode(last_text), dtype=float)
-                from process.open_question import _load_belief_window
-                _load_belief_window(rt, _cemb)
-                if bc.n_nodes >= 2:
-                    _nxt, _ov = bc.predict(bc._project(_cemb))
-                    if _nxt is not None and float(_ov) > 0.5:
-                        _eff = rt.graph.get_node(int(_nxt))
-                        if (_eff and _eff.text
-                                and not any(c.get("text", "")[:60] == _eff.text[:60] for c in chain)):
-                            chain.append({
-                                "text": _eff.text[:200],
-                                "phases": [],
-                                "similarity": round(float(_ov), 3),
-                                "age_seconds": 0.0,
-                                "source": "causal",
-                            })
-    except Exception:
-        swallowed()
+    if chain:
+        bc = getattr(rt.substrate, "belief_core", None)
+        last_text = chain[-1].get("text", "")
+        if bc is not None and last_text:
+            _cemb = _np.asarray(rt.text_encoder.encode(last_text), dtype=float)
+            from process.open_question import _load_belief_window
+            _load_belief_window(rt, _cemb)
+            if bc.n_nodes >= 2:
+                _nxt, _ov = bc.predict(bc._project(_cemb))
+                if _nxt is not None and float(_ov) > 0.5:
+                    _eff = rt.graph.get_node(int(_nxt))
+                    if (_eff and _eff.text
+                            and not any(c.get("text", "")[:60] == _eff.text[:60] for c in chain)):
+                        chain.append({
+                            "text": _eff.text[:200],
+                            "phases": [],
+                            "similarity": round(float(_ov), 3),
+                            "age_seconds": 0.0,
+                            "source": "causal",
+                        })
 
     # Side-effect: expose chain snap refs за dialog RPE LTP/LTD next turn.
     rt._last_chain_snap_refs = chain_snap_refs
@@ -480,20 +468,14 @@ def execute(
     # follows; this user message is ground truth. Compute RPE BEFORE the new
     # response generates — perturbs 5HT axis and LTP/LTD's last chain snaps.
     # No-op on the first turn (last_response_phases is None).
-    try:
-        _dialog_rpe = rt._compute_dialog_rpe(text)
-        rt._apply_dialog_feedback(_dialog_rpe)
-    except Exception:
-        swallowed()
+    _dialog_rpe = rt._compute_dialog_rpe(text)
+    rt._apply_dialog_feedback(_dialog_rpe)
 
     # An open_question baddle voiced may be ANSWERED by this turn — if it resonates with
     # the question's topic, discharge that loop (#2). Off-topic → the gap stays open and
     # will resurface to re-ask (process/open_question).
-    try:
-        from process.open_question import maybe_close_question
-        maybe_close_question(rt, text)
-    except Exception:
-        swallowed()
+    from process.open_question import maybe_close_question
+    maybe_close_question(rt, text)
 
     # Resolve multi-turn LLM history. `history_override` (a thread reply passes
     # the auto-collapsed thread lineage) wins; else the session history seeded
@@ -502,32 +484,23 @@ def execute(
         history_override if history_override is not None
         else session_history(rt, session_id, prev_session_indices)
     )
-    try:
-        rt.streaming_adapter.push_text(text)
-    except Exception:
-        swallowed()
+    rt.streaming_adapter.push_text(text)
     # Phonemic cortical input — text → IPA → pseudo-audio → cochlear → phases
     # → slot [0, PHONEMIC_DIM). Substrate hears the message as audio, the same
     # way microphone audio enters (feed_audio uses the SAME adapter slot).
-    try:
-        text_cortical = rt._cortical_text_adapter.encode(text)
-        rt._set_cortical_input_slot(
-            *rt.CORTICAL_PHONEMIC_SLOTS, phases=text_cortical,
-        )
-    except Exception:
-        swallowed()
+    text_cortical = rt._cortical_text_adapter.encode(text)
+    rt._set_cortical_input_slot(
+        *rt.CORTICAL_PHONEMIC_SLOTS, phases=text_cortical,
+    )
 
     # Semantic cortical input — text → embedder → PhaseTextAdapter(64) → slot [21, 85). The MEANING
     # path riding alongside phonemic FORM (two-pathway, todo-32): units carry sense, so cross-time
     # STDP learns causal MEANING from lived experience, not just form-transitions. Audio has no
     # semantic feed (a sound isn't text) — it stays form-only, as ears do.
-    try:
-        sem_phases = rt._cortical_semantic_adapter.encode(text, rt.text_encoder)
-        rt._set_cortical_input_slot(
-            *rt.CORTICAL_SEMANTIC_SLOTS, phases=sem_phases,
-        )
-    except Exception:
-        swallowed()
+    sem_phases = rt._cortical_semantic_adapter.encode(text, rt.text_encoder)
+    rt._set_cortical_input_slot(
+        *rt.CORTICAL_SEMANTIC_SLOTS, phases=sem_phases,
+    )
 
     # RAG retrieval for the LLM's context. It no longer drives a cortical slot: that channel carried
     # `node_id_to_phase`, a stable HASH of the retrieved node's id at a rank-dependent position, and a
@@ -714,150 +687,147 @@ def execute(
     # Igor's «подумать» chip / explicit trigger keyword → hybrid_think
     # convergence loop (V1 mode_research parity). Returns collapsed text +
     # iteration count instead of regular single-shot chat reply.
-    try:
-        intent_meta = rt.route_chat_intent(text)
-        picked = intent_meta.get("picked_tool")
+    intent_meta = rt.route_chat_intent(text)
+    picked = intent_meta.get("picked_tool")
 
-        # search_memory handler — wave-first retrieval + LLM compile
-        # (Igor 2026-05-18: «должны данные из wave передаться»). Substrate's
-        # phase_memory does the actual recall through circular_similarity;
-        # LLM only stitches the retrieved memories.
-        if (
-            picked and picked.get("handler") == "search_memory"
-            and not prefer_chat
-        ):
-            from process.search_memory import search_memory as _search_memory
+    # search_memory handler — wave-first retrieval + LLM compile
+    # (Igor 2026-05-18: «должны данные из wave передаться»). Substrate's
+    # phase_memory does the actual recall through circular_similarity;
+    # LLM only stitches the retrieved memories.
+    if (
+        picked and picked.get("handler") == "search_memory"
+        and not prefer_chat
+    ):
+        from process.search_memory import search_memory as _search_memory
+        try:
+            user_nid = rt.text_encoder.to_graph_node(
+                rt.graph, text, node_type="user_message",
+                topic="search_memory", confidence=1.0,
+            )
+            rt.graph.link_chat_continuation(user_nid)
+        except Exception:
+            user_nid = -1
+        result = _search_memory(rt, text)
+        response_text = result.get("response") or "…тишина…"
+        retrieved = result.get("retrieved", [])
+        header = f"◊ Поиск в памяти · {len(retrieved)} резонансов\n\n"
+        response_text = header + response_text
+        response_nid = -1
+        try:
+            response_nid = rt.text_encoder.to_graph_node(
+                rt.graph, response_text, node_type="baddle_response",
+                topic="search_memory", confidence=0.8,
+                extras={
+                    "via": "search_memory",
+                    "retrieved_count": len(retrieved),
+                },
+            )
+        except Exception:
+            swallowed()
+        # A memory-search reply is still a reply — feed the clean answer
+        # (sans «◊ Поиск …» header) into the wave so it's re-resonable later,
+        # not graph-only. But ONLY a real recall is a memory: when nothing
+        # resonated (retrieved empty) the «…память не звучит на эту тему»
+        # non-answer must NOT enter the wave — it would pollute future
+        # resonance, the same reason «…тишина…» is filtered.
+        if retrieved:
             try:
-                user_nid = rt.text_encoder.to_graph_node(
-                    rt.graph, text, node_type="user_message",
-                    topic="search_memory", confidence=1.0,
-                )
-                rt.graph.link_chat_continuation(user_nid)
-            except Exception:
-                user_nid = -1
-            result = _search_memory(rt, text)
-            response_text = result.get("response") or "…тишина…"
-            retrieved = result.get("retrieved", [])
-            header = f"◊ Поиск в памяти · {len(retrieved)} резонансов\n\n"
-            response_text = header + response_text
-            response_nid = -1
-            try:
-                response_nid = rt.text_encoder.to_graph_node(
-                    rt.graph, response_text, node_type="baddle_response",
-                    topic="search_memory", confidence=0.8,
-                    extras={
-                        "via": "search_memory",
-                        "retrieved_count": len(retrieved),
-                    },
-                )
+                ingest_response_to_wave(rt, result.get("response") or "")
             except Exception:
                 swallowed()
-            # A memory-search reply is still a reply — feed the clean answer
-            # (sans «◊ Поиск …» header) into the wave so it's re-resonable later,
-            # not graph-only. But ONLY a real recall is a memory: when nothing
-            # resonated (retrieved empty) the «…память не звучит на эту тему»
-            # non-answer must NOT enter the wave — it would pollute future
-            # resonance, the same reason «…тишина…» is filtered.
-            if retrieved:
-                try:
-                    ingest_response_to_wave(rt, result.get("response") or "")
-                except Exception:
-                    swallowed()
-            record_session_turn(rt, session_id, user_nid, response_nid)
-            # F1 (audit 2026-05-28): tool-routed responses also predict the
-            # user's next reply — bring under dialog-RPE umbrella. Without
-            # this, the next turn's RPE compares к stale `_last_response_phases`
-            # from a different prior path, skewing 5HT/NE updates.
-            rt._track_response_for_dialog_rpe(
-                response_text, getattr(rt, "_last_chain_snap_refs", []),
-            )
-            return (response_text, rt.state_snapshot(), response_nid,
-                    wave_resonance_lines, wave_resonance_items)
+        record_session_turn(rt, session_id, user_nid, response_nid)
+        # F1 (audit 2026-05-28): tool-routed responses also predict the
+        # user's next reply — bring under dialog-RPE umbrella. Without
+        # this, the next turn's RPE compares к stale `_last_response_phases`
+        # from a different prior path, skewing 5HT/NE updates.
+        rt._track_response_for_dialog_rpe(
+            response_text, getattr(rt, "_last_chain_snap_refs", []),
+        )
+        return (response_text, rt.state_snapshot(), response_nid,
+                wave_resonance_lines, wave_resonance_items)
 
-        # `think_mode` = V1-port mode-tool handler (process/modes.py, port
-        # done 2026-05-18). `think` is the legacy handler — kept compatible
-        # для any older tool descriptors floating around.
-        if (
-            picked and picked.get("handler") in ("think", "think_mode")
-            and not prefer_chat
-        ):
-            mode_id = picked.get("mode_id")
-            # Strip trigger keyword from query — «подумай свобода» → «свобода»
+    # `think_mode` = V1-port mode-tool handler (process/modes.py, port
+    # done 2026-05-18). `think` is the legacy handler — kept compatible
+    # для any older tool descriptors floating around.
+    if (
+        picked and picked.get("handler") in ("think", "think_mode")
+        and not prefer_chat
+    ):
+        mode_id = picked.get("mode_id")
+        # Strip trigger keyword from query — «подумай свобода» → «свобода»
+        query = text
+        for kw in picked.get("keywords") or ():
+            low = query.lower()
+            if low.startswith(kw.lower()):
+                query = query[len(kw):].strip(' ,:;-').strip()
+                break
+        if not query:
             query = text
-            for kw in picked.get("keywords") or ():
-                low = query.lower()
-                if low.startswith(kw.lower()):
-                    query = query[len(kw):].strip(' ,:;-').strip()
-                    break
-            if not query:
-                query = text
-            # Prefill mode args от raw chat text (V1 prefill_args port).
-            args: dict = {}
-            if mode_id:
-                from process.intent_router import prefill_args
-                from process.tools import get_tool
-                tool_obj = get_tool(picked.get("name") or mode_id)
-                if tool_obj is not None:
-                    args = prefill_args(tool_obj, query)
-            # Persist user message в graph
-            try:
-                user_nid = rt.text_encoder.to_graph_node(
-                    rt.graph, text, node_type="user_message",
-                    topic=mode_id or "think", confidence=1.0,
-                )
-                rt.graph.link_chat_continuation(user_nid)
-            except Exception:
-                user_nid = -1
-            # Run cognitive engine — multi-iter convergence + mode-aware
-            # seed shape / finalize strategy when mode_id set.
-            try:
-                think_result = rt.think(
-                    query, max_iter=50, mode_id=mode_id, args=args,
-                )
-            except Exception as e:
-                think_result = {
-                    "final_text": f"⚠ cognitive engine failed: {e}",
-                    "iterations": 0,
-                    "stop_reason": "error",
-                }
-            final_text = think_result.get("final_text") or "…тишина… (cognitive engine не сошёлся)"
-            iters = think_result.get("iterations", 0)
-            stop = think_result.get("stop_reason", "?")
-            avg_conf = think_result.get("avg_confidence", 0.0)
-            mode_label = picked.get("label") or "research mode"
-            # Surface metadata into response — mode label visible
-            response_text = (
-                f"◊ {mode_label} · {iters} iter · stop:{stop} · conf:{avg_conf}\n\n"
-                f"{final_text}"
+        # Prefill mode args от raw chat text (V1 prefill_args port).
+        args: dict = {}
+        if mode_id:
+            from process.intent_router import prefill_args
+            from process.tools import get_tool
+            tool_obj = get_tool(picked.get("name") or mode_id)
+            if tool_obj is not None:
+                args = prefill_args(tool_obj, query)
+        # Persist user message в graph
+        try:
+            user_nid = rt.text_encoder.to_graph_node(
+                rt.graph, text, node_type="user_message",
+                topic=mode_id or "think", confidence=1.0,
             )
-            response_nid = -1
-            try:
-                response_nid = rt.text_encoder.to_graph_node(
-                    rt.graph, response_text, node_type="baddle_response",
-                    topic=mode_id or "think", confidence=float(avg_conf or 0.5),
-                    extras={
-                        "via": "cognitive_engine",
-                        "mode_id": mode_id,
-                        "iterations": iters,
-                        "stop_reason": stop,
-                        "root_node_id": think_result.get("root_node_id"),
-                        "final_node_id": think_result.get("final_node_id"),
-                    },
-                )
-            except Exception:
-                swallowed()
-            # NOTE: the research final_text is fed to the wave inside rt.think
-            # (ingest_as_reply) — one place covers every user-facing think path.
-            record_session_turn(rt, session_id, user_nid, response_nid)
-            rt._record_s2("chat:cognitive_engine")
-            # F1: dialog-RPE tracking — same closure as search_memory branch.
-            rt._track_response_for_dialog_rpe(
-                response_text, getattr(rt, "_last_chain_snap_refs", []),
+            rt.graph.link_chat_continuation(user_nid)
+        except Exception:
+            user_nid = -1
+        # Run cognitive engine — multi-iter convergence + mode-aware
+        # seed shape / finalize strategy when mode_id set.
+        try:
+            think_result = rt.think(
+                query, max_iter=50, mode_id=mode_id, args=args,
             )
-            return (response_text, rt.state_snapshot(), response_nid,
-                    wave_resonance_lines, wave_resonance_items)
-    except Exception:
-        swallowed()  # fall through к normal chat if intent routing fails
+        except Exception as e:
+            think_result = {
+                "final_text": f"⚠ cognitive engine failed: {e}",
+                "iterations": 0,
+                "stop_reason": "error",
+            }
+        final_text = think_result.get("final_text") or "…тишина… (cognitive engine не сошёлся)"
+        iters = think_result.get("iterations", 0)
+        stop = think_result.get("stop_reason", "?")
+        avg_conf = think_result.get("avg_confidence", 0.0)
+        mode_label = picked.get("label") or "research mode"
+        # Surface metadata into response — mode label visible
+        response_text = (
+            f"◊ {mode_label} · {iters} iter · stop:{stop} · conf:{avg_conf}\n\n"
+            f"{final_text}"
+        )
+        response_nid = -1
+        try:
+            response_nid = rt.text_encoder.to_graph_node(
+                rt.graph, response_text, node_type="baddle_response",
+                topic=mode_id or "think", confidence=float(avg_conf or 0.5),
+                extras={
+                    "via": "cognitive_engine",
+                    "mode_id": mode_id,
+                    "iterations": iters,
+                    "stop_reason": stop,
+                    "root_node_id": think_result.get("root_node_id"),
+                    "final_node_id": think_result.get("final_node_id"),
+                },
+            )
+        except Exception:
+            swallowed()
+        # NOTE: the research final_text is fed to the wave inside rt.think
+        # (ingest_as_reply) — one place covers every user-facing think path.
+        record_session_turn(rt, session_id, user_nid, response_nid)
+        rt._record_s2("chat:cognitive_engine")
+        # F1: dialog-RPE tracking — same closure as search_memory branch.
+        rt._track_response_for_dialog_rpe(
+            response_text, getattr(rt, "_last_chain_snap_refs", []),
+        )
+        return (response_text, rt.state_snapshot(), response_nid,
+                wave_resonance_lines, wave_resonance_items)
 
     # ──── Substrate self-recall (pre-cognition) — decides what to SAY ──────
     # The substrate walks its own text-bound phase space FIRST and forms the CONTENT from memory
@@ -960,10 +930,7 @@ def execute(
     # `noise` → excluded from recall (retrieve_similar), and neither side enters
     # the wave. Same form-learnability signal that already gates DA + S2 escalation.
     _noise = False
-    try:
-        _noise = rt._form_learnability(text) < 0.5
-    except Exception:
-        swallowed()
+    _noise = rt._form_learnability(text) < 0.5
     _u, response_nid, response = rt.llm_gateway.chat_and_record(
         text, rt.substrate, rt.loop.state,
         graph=rt.graph, text_encoder=rt.text_encoder, **_llm_kwargs,
@@ -985,33 +952,21 @@ def execute(
     # previously only on the wave-only path). Ingested AFTER the LLM's recall ran
     # above, so it can't echo into its own answer.
     if not _noise:
-        try:
-            ingest_text_to_wave(rt, text, source="user_message")
-        except Exception:
-            swallowed()
+        ingest_text_to_wave(rt, text, source="user_message")
     if response:
         # «Вес к S1», measured: how much of what was just said came out of the substrate's own recall,
         # and how much the language organ filled in. Not a gate — the organ always speaks — but the
         # honest curve the phrase always meant (process/s1_weight).
-        try:
-            from process.s1_weight import s1_content_weight
-            s1_content_weight(rt, response)
-        except Exception:
-            swallowed()
-        try:
-            rt.streaming_adapter.push_text(response)
-        except Exception:
-            swallowed()
+        from process.s1_weight import s1_content_weight
+        s1_content_weight(rt, response)
+        rt.streaming_adapter.push_text(response)
         # Substrate hears its own response: sentence-level snapshots →
         # phase_memory с source="baddle_response". Future chats может
         # surface bоlее ранние свои фразы через resonance — continuity
         # самостоятельная, не привязанная к user input alone. Skipped on noise:
         # the reply to gibberish isn't a memory worth recalling.
         if not _noise:
-            try:
-                ingest_response_to_wave(rt, response)
-            except Exception:
-                swallowed()
+            ingest_response_to_wave(rt, response)
     # Dialog RPE tracking: LLM path used _wave_resonance_lines (inside
     # llm_gateway.chat) which set _last_chain_snap_refs к the snaps that
     # entered the LLM's prompt context — LTP/LTD applies к those when the

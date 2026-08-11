@@ -24,7 +24,6 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from utils.swallow import swallowed
 
 
 # ── Beta prior helpers ────────────────────────────────────────────────────
@@ -265,12 +264,9 @@ class ActionGraph:
         # construction.
         merged_extras: dict[str, Any] = {}
         if self.phase_stamper is not None:
-            try:
-                stamp = self.phase_stamper()
-                if stamp:
-                    merged_extras.update(stamp)
-            except Exception:
-                swallowed()
+            stamp = self.phase_stamper()
+            if stamp:
+                merged_extras.update(stamp)
         if extras:
             merged_extras.update(extras)
         if phases is not None:

@@ -251,40 +251,34 @@ def _recent_process_lines(
     # itself is bounded (max_size) and we break at `limit`.
     log = getattr(runtime, "action_log", None)
     if log is not None:
-        try:
-            for e in log.recent(len(log)):
-                act = (getattr(e, "action", "") or "").strip()
-                # Subject-naming acts only — the explicit `subject` field; entries
-                # recorded before the field carried the subject as «…» in the text.
-                subj = (getattr(e, "subject", "") or "").strip()
-                if not (subj or "«" in act) or act in seen:
-                    continue
-                if win is not None and not win(float(getattr(e, "wall_ts", 0.0) or 0.0)):
-                    continue
-                seen.add(act)
-                out.append(act)
-                if len(out) >= limit:
-                    return out
-        except Exception:
-            swallowed()
-    # 2. Autonomous acts from the emissions feed (scout / pump / dream / idea / reach-out).
-    try:
-        for em in runtime.emissions(limit=20 if win else 12) or []:
-            verb = _EMISSION_VERB.get(str(em.get("kind", "")))
-            txt = (em.get("text") or "").strip()
-            if not verb or not txt:
+        for e in log.recent(len(log)):
+            act = (getattr(e, "action", "") or "").strip()
+            # Subject-naming acts only — the explicit `subject` field; entries
+            # recorded before the field carried the subject as «…» in the text.
+            subj = (getattr(e, "subject", "") or "").strip()
+            if not (subj or "«" in act) or act in seen:
                 continue
-            if win is not None and not win(float(em.get("ts", 0.0) or 0.0)):
+            if win is not None and not win(float(getattr(e, "wall_ts", 0.0) or 0.0)):
                 continue
-            line = f"{verb}: «{txt[:90]}»"
-            if line in seen:
-                continue
-            seen.add(line)
-            out.append(line)
+            seen.add(act)
+            out.append(act)
             if len(out) >= limit:
-                break
-    except Exception:
-        swallowed()
+                return out
+    # 2. Autonomous acts from the emissions feed (scout / pump / dream / idea / reach-out).
+    for em in runtime.emissions(limit=20 if win else 12) or []:
+        verb = _EMISSION_VERB.get(str(em.get("kind", "")))
+        txt = (em.get("text") or "").strip()
+        if not verb or not txt:
+            continue
+        if win is not None and not win(float(em.get("ts", 0.0) or 0.0)):
+            continue
+        line = f"{verb}: «{txt[:90]}»"
+        if line in seen:
+            continue
+        seen.add(line)
+        out.append(line)
+        if len(out) >= limit:
+            break
     return out
 
 
@@ -581,10 +575,7 @@ def _wave_resonance_lines(
     # Expose chosen snaps as the «what influenced this response» refs для
     # dialog-level RPE LTP/LTD on the next turn. wave_walk overrides this в
     # the wave_only path; в the LLM path these stay as the influence.
-    try:
-        runtime._last_chain_snap_refs = list(chosen_refs)
-    except Exception:
-        swallowed()
+    runtime._last_chain_snap_refs = list(chosen_refs)
     return lines
 
 
@@ -774,16 +765,13 @@ class LLMGateway:
         «промпт» button serves them. Call right after creating the node the
         LLM response became (chat reply / scout seed / pump thought / think
         final). Bounded (60 nodes), transient."""
-        try:
-            if not self._prompt_ring or node_id is None or int(node_id) < 0:
-                return
-            n = max(1, int(count))
-            entries = list(self._prompt_ring)[-n:]
-            self._prompt_by_node[int(node_id)] = [dict(e) for e in entries]
-            while len(self._prompt_by_node) > 60:
-                self._prompt_by_node.popitem(last=False)
-        except Exception:
-            swallowed()
+        if not self._prompt_ring or node_id is None or int(node_id) < 0:
+            return
+        n = max(1, int(count))
+        entries = list(self._prompt_ring)[-n:]
+        self._prompt_by_node[int(node_id)] = [dict(e) for e in entries]
+        while len(self._prompt_by_node) > 60:
+            self._prompt_by_node.popitem(last=False)
 
     def chat(
         self,
@@ -843,56 +831,53 @@ class LLMGateway:
                 and getattr(substrate, "phase_memory", None) is not None
                 and len(substrate.phase_memory) > 0
                 and not getattr(runtime, "_last_self_estranged", False)):
-            try:
-                # The substrate's recall LEADS: surface the phase_memory snaps that
-                # stand out substrate-relatively — _wave_resonance_lines keeps only
-                # adaptive_resonance_threshold outliers (mean+2σ over THIS query's
-                # candidate distribution; per-query → works on a freshly-loaded
-                # corpus, no session warmup). HOW MUCH surfaces IS the confidence:
-                # strong resonance clears the bar with several snaps, weak with none
-                # → nothing surfaces and the LLM answers from its own knowledge. No
-                # verbal hedge, no stashed scalar — the outlier filter is the gate;
-                # state shapes the reply by WHAT surfaces, not by an instruction
-                # (prompt-hygiene, a779952). Estrangement («не я сейчас») vetoes the
-                # whole block (guard above).
-                wave_lines = _wave_resonance_lines(
-                    user_message, runtime, substrate, text_encoder, top_k=3,
-                )
-                if wave_lines:
-                    # PROVENANCE framing — each line says IN THE SUBSTRATE'S OWN
-                    # WORDS how it is known. This is what closes the «помнишь, я…?»
-                    # confabulation (book content stays «я про это читал», never «я
-                    # это пережил»). No legend explains it any more: the phrasing IS
-                    # the explanation. The anti-confab tail here is unconditional and
-                    # stays worded HARD (the soft version measurably let qwen agree
-                    # «да, помню»).
-                    # ⊗⊗ РЫЧАГ ВЕРНОСТИ СНЯТ 08-10 — ЧИТАТЕЛЬ БЕЗ ПРОИЗВОДИТЕЛЯ.
-                    # Здесь стояло `_firm = bool(getattr(runtime, "_ground_firm", False))` и две
-                    # ветки промпта под него (эксперимент 06-18 про IN-domain drift). Ставил его
-                    # РОВНО ОДИН файл — `scripts/_ground_firm_exp.py`, чей собственный докстринг
-                    # говорит «throwaway … Delete after». Два месяца спустя не снесён ни он, ни
-                    # рычаг, и в проде значение было False ВСЕГДА: ветка `_firm` не исполнялась
-                    # никогда, а `getattr` молча решал за неё.
-                    # ⊙ Найдено покрытием ЧАТА прибором `defaulted_probe` (08-10): на этом тракте
-                    # 30 чужих умолчаний против 5 на езде, и из 22 имён 21 оказалось законным
-                    # ленивым рождением — а это одно не заводит НИКТО. Класс зеркальный к
-                    # «производитель, переживший потребителя»: **потребитель без производителя**,
-                    # и умолчание у него не подстраховка, а единственный источник.
-                    if lang == "ru":
-                        header = (
-                            "Мне на это вспомнилось вот что. "
-                            "Если того, о чём спрашивают, среди этого НЕТ (особенно на «помнишь, как "
-                            "мы…?») — я так прямо и скажу, что не припоминаю, а не поддакну из "
-                            "вежливости.")
-                    else:
-                        header = (
-                            "Here is what surfaced for me on this. "
-                            "If what is being asked is NOT among it (especially «remember when we…?») "
-                            "I say plainly that I don't recall it, rather than agreeing out of "
-                            "politeness.")
-                    wave_context = f"\n\n{header}\n" + "\n".join(wave_lines)
-            except Exception:
-                swallowed()
+            # The substrate's recall LEADS: surface the phase_memory snaps that
+            # stand out substrate-relatively — _wave_resonance_lines keeps only
+            # adaptive_resonance_threshold outliers (mean+2σ over THIS query's
+            # candidate distribution; per-query → works on a freshly-loaded
+            # corpus, no session warmup). HOW MUCH surfaces IS the confidence:
+            # strong resonance clears the bar with several snaps, weak with none
+            # → nothing surfaces and the LLM answers from its own knowledge. No
+            # verbal hedge, no stashed scalar — the outlier filter is the gate;
+            # state shapes the reply by WHAT surfaces, not by an instruction
+            # (prompt-hygiene, a779952). Estrangement («не я сейчас») vetoes the
+            # whole block (guard above).
+            wave_lines = _wave_resonance_lines(
+                user_message, runtime, substrate, text_encoder, top_k=3,
+            )
+            if wave_lines:
+                # PROVENANCE framing — each line says IN THE SUBSTRATE'S OWN
+                # WORDS how it is known. This is what closes the «помнишь, я…?»
+                # confabulation (book content stays «я про это читал», never «я
+                # это пережил»). No legend explains it any more: the phrasing IS
+                # the explanation. The anti-confab tail here is unconditional and
+                # stays worded HARD (the soft version measurably let qwen agree
+                # «да, помню»).
+                # ⊗⊗ РЫЧАГ ВЕРНОСТИ СНЯТ 08-10 — ЧИТАТЕЛЬ БЕЗ ПРОИЗВОДИТЕЛЯ.
+                # Здесь стояло `_firm = bool(getattr(runtime, "_ground_firm", False))` и две
+                # ветки промпта под него (эксперимент 06-18 про IN-domain drift). Ставил его
+                # РОВНО ОДИН файл — `scripts/_ground_firm_exp.py`, чей собственный докстринг
+                # говорит «throwaway … Delete after». Два месяца спустя не снесён ни он, ни
+                # рычаг, и в проде значение было False ВСЕГДА: ветка `_firm` не исполнялась
+                # никогда, а `getattr` молча решал за неё.
+                # ⊙ Найдено покрытием ЧАТА прибором `defaulted_probe` (08-10): на этом тракте
+                # 30 чужих умолчаний против 5 на езде, и из 22 имён 21 оказалось законным
+                # ленивым рождением — а это одно не заводит НИКТО. Класс зеркальный к
+                # «производитель, переживший потребителя»: **потребитель без производителя**,
+                # и умолчание у него не подстраховка, а единственный источник.
+                if lang == "ru":
+                    header = (
+                        "Мне на это вспомнилось вот что. "
+                        "Если того, о чём спрашивают, среди этого НЕТ (особенно на «помнишь, как "
+                        "мы…?») — я так прямо и скажу, что не припоминаю, а не поддакну из "
+                        "вежливости.")
+                else:
+                    header = (
+                        "Here is what surfaced for me on this. "
+                        "If what is being asked is NOT among it (especially «remember when we…?») "
+                        "I say plainly that I don't recall it, rather than agreeing out of "
+                        "politeness.")
+                wave_context = f"\n\n{header}\n" + "\n".join(wave_lines)
 
         # State-resonance — past felt-similar moments. Emergent answer к
         # state-curious queries без surface_state_to_llm: substrate's current
@@ -1104,32 +1089,29 @@ class LLMGateway:
         # known causal chain (nothing to complete). Reuses _load_belief_window (RAM window from the graph).
         causal_context = ""
         if runtime is not None and lang == "ru":
-            try:
-                g_ce = graph if graph is not None else getattr(runtime, "graph", None)
-                enc = text_encoder if text_encoder is not None else getattr(runtime, "text_encoder", None)
-                # CLEAN causal window — NOT the accreted held portrait. The chat held-window is chunked for
-                # bounded WM, which blurs causal direction (cause==effect==aggregate → block went silent,
-                # causal_chat_probe). Causal reasoning runs on the question's OWN chain (a throwaway BeliefCore,
-                # held portrait untouched); the wave still carries the causality, the graph only sources nodes.
-                from process.open_question import _clean_causal_completion
-                if enc is not None and g_ce is not None:
-                    q_emb = enc.encode(user_message)
-                    comp = _clean_causal_completion(runtime, q_emb, query_text=user_message)
-                    if comp:
-                        parts = []
-                        if comp.get("cause"):
-                            cn = g_ce.get_node(int(comp["cause"][0]))
-                            if cn and cn.text:
-                                parts.append(f"- следует из: «{cn.text[:90]}»")
-                        if comp.get("effect"):
-                            en = g_ce.get_node(int(comp["effect"][0]))
-                            if en and en.text:
-                                parts.append(f"- ведёт к: «{en.text[:90]}»")
-                        if parts:
-                            causal_context = (
-                                "\n\nПо моей картине мира это связано так:\n" + "\n".join(parts))
-            except Exception:
-                swallowed()
+            g_ce = graph if graph is not None else getattr(runtime, "graph", None)
+            enc = text_encoder if text_encoder is not None else getattr(runtime, "text_encoder", None)
+            # CLEAN causal window — NOT the accreted held portrait. The chat held-window is chunked for
+            # bounded WM, which blurs causal direction (cause==effect==aggregate → block went silent,
+            # causal_chat_probe). Causal reasoning runs on the question's OWN chain (a throwaway BeliefCore,
+            # held portrait untouched); the wave still carries the causality, the graph only sources nodes.
+            from process.open_question import _clean_causal_completion
+            if enc is not None and g_ce is not None:
+                q_emb = enc.encode(user_message)
+                comp = _clean_causal_completion(runtime, q_emb, query_text=user_message)
+                if comp:
+                    parts = []
+                    if comp.get("cause"):
+                        cn = g_ce.get_node(int(comp["cause"][0]))
+                        if cn and cn.text:
+                            parts.append(f"- следует из: «{cn.text[:90]}»")
+                    if comp.get("effect"):
+                        en = g_ce.get_node(int(comp["effect"][0]))
+                        if en and en.text:
+                            parts.append(f"- ведёт к: «{en.text[:90]}»")
+                    if parts:
+                        causal_context = (
+                            "\n\nПо моей картине мира это связано так:\n" + "\n".join(parts))
 
         # «О ЧЁМ МЫСЛЬ КАК ЦЕЛОЕ» — the ABSTRACTION the settled portrait holds: the held concepts + any
         # theme-CHUNK (expanded to its members so the name is concrete). This is the ИТОГ «на каком уровне
@@ -1542,29 +1524,23 @@ class LLMGateway:
             system = f"{directive}{identity_anchor}{frame}{blocks}".strip()
         # Expose last system prompt + diagnostic counts через runtime
         # (helps debugging RAG-injection efficacy). Trimmed к 4kB.
-        try:
-            if runtime is not None:
-                runtime._last_llm_system_prompt = system[:4096]
-                runtime._last_llm_wave_lines_count = (
-                    len(wave_context.split('\n')) - 2 if wave_context else 0
-                )
-                runtime._last_llm_rag_lines_count = (
-                    len(rag_context.split('\n')) - 2 if rag_context else 0
-                )
-        except Exception:
-            swallowed()
+        if runtime is not None:
+            runtime._last_llm_system_prompt = system[:4096]
+            runtime._last_llm_wave_lines_count = (
+                len(wave_context.split('\n')) - 2 if wave_context else 0
+            )
+            runtime._last_llm_rag_lines_count = (
+                len(rag_context.split('\n')) - 2 if rag_context else 0
+            )
         # Prompt-inspector ring — at the ONE funnel, на самом gateway (без
         # runtime-гейта: scout/pump не передают runtime, а их карточкам тоже
         # нужна кнопка «промпт»). map_prompt_to_node() связывает узел с
         # последними записями; роут /api/chat/prompt/<nid> отдаёт.
-        try:
-            import time as _t
-            self._prompt_ring.append({
-                "ts": _t.time(), "system": system,
-                "user": (user_message or "")[:2000],
-            })
-        except Exception:
-            swallowed()
+        import time as _t
+        self._prompt_ring.append({
+            "ts": _t.time(), "system": system,
+            "user": (user_message or "")[:2000],
+        })
 
         messages: list[dict] = [{"role": "system", "content": system}]
         if history:
@@ -1606,30 +1582,24 @@ class LLMGateway:
                     params_override = _p
             except Exception:
                 params_override = None  # any failure → fall back к static
-        try:
-            if runtime is not None:
-                runtime._state_channel_obs = _state_obs
-        except Exception:
-            swallowed()
+        if runtime is not None:
+            runtime._state_channel_obs = _state_obs
 
         # Expose params на runtime для debug visibility (substrate-modulation
         # effect — Igor's «работает ли top_k / temperature?» check).
         # top_p has no static fallback в LLMConfig — only set когда substrate
         # modulation explicitly provides it.
-        try:
-            if runtime is not None:
-                _po = params_override or {}
-                runtime._last_llm_params = {
-                    "temperature": _po.get(
-                        "temperature", self.config.temperature),
-                    "top_p": _po.get("top_p"),
-                    "top_k": _po.get("top_k"),
-                    "frequency_penalty": _po.get("frequency_penalty"),
-                    "presence_penalty": _po.get("presence_penalty"),
-                    "modulated": params_override is not None,
-                }
-        except Exception:
-            swallowed()
+        if runtime is not None:
+            _po = params_override or {}
+            runtime._last_llm_params = {
+                "temperature": _po.get(
+                    "temperature", self.config.temperature),
+                "top_p": _po.get("top_p"),
+                "top_k": _po.get("top_k"),
+                "frequency_penalty": _po.get("frequency_penalty"),
+                "presence_penalty": _po.get("presence_penalty"),
+                "modulated": params_override is not None,
+            }
         return self._call_api(
             messages, max_tokens=max_tokens_override,
             params_override=params_override,
@@ -1740,7 +1710,4 @@ class LLMGateway:
             # (включая timeout/ошибку). Воронка ловит ВСЕХ callers: chat,
             # autonomic scout/pump/bridge/introspection, hybrid_think шаги.
             if self.on_llm_span is not None:
-                try:
-                    self.on_llm_span(time.monotonic() - _t0)
-                except Exception:
-                    swallowed()
+                self.on_llm_span(time.monotonic() - _t0)

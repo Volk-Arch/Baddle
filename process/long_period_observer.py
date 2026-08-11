@@ -38,7 +38,6 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from core.suppression_posterior import CLT_MIN_EVIDENCE
-from utils.swallow import swallowed
 
 
 # Statistics convention — 2σ outlier (≈ 5% rare). Universal, не magic.
@@ -373,47 +372,44 @@ def maybe_tick(rt: "Any") -> None:  # noqa: F821
     chain must not break.
     """
     from core.projections import balance
-    try:
-        rt.long_period_observer.maybe_sample(
-            ts=rt.loop.ts,
-            posteriors=rt.substrate.posteriors,
-            balance=balance(rt.loop.state),
-        )
-        obs = rt.long_period_observer.maybe_analyze(ts=rt.loop.ts)
-        if obs is None:
-            return
-        rt._emit_event("biological_antenna", {
-            "observation_kind": obs.kind,
+    rt.long_period_observer.maybe_sample(
+        ts=rt.loop.ts,
+        posteriors=rt.substrate.posteriors,
+        balance=balance(rt.loop.state),
+    )
+    obs = rt.long_period_observer.maybe_analyze(ts=rt.loop.ts)
+    if obs is None:
+        return
+    rt._emit_event("biological_antenna", {
+        "observation_kind": obs.kind,
+        "text": obs.text,
+        "loop_ts": float(obs.ts),
+        "details": dict(obs.details),
+    })
+    # variance_shrink = the substrate's OWN week-scale rigidity — posteriors
+    # over-tightening on one axis. The slow sibling of fragility→converge_K:
+    # a gentle perturb_K shakes the coupling just enough to stay foolish at
+    # week scale (counter over-confidence), fired ONCE on detection (the
+    # observer's emit-cooldown sets the cadence). Magnitude ∝ the measured
+    # shrink fraction, reusing the structural converge_K_gain — no new
+    # constant. Influence-side of the antenna observable (gap B).
+    # Probe: scripts/variance_perturb_probe.py.
+    if obs.kind == "variance_shrink":
+        v0 = float(obs.details.get("from_var", 0.0))
+        v1 = float(obs.details.get("to_var", 0.0))
+        shrink = (v0 - v1) / v0 if v0 > 0.0 else 0.0  # ∈ (0.5, 1] when fired
+        if shrink > 0.0:
+            rt.substrate.phase_dynamics.perturb_K(
+                magnitude=rt.converge_K_gain * shrink)
+    # Outside-view observation → user-approvable workspace draft
+    # (Phase 3d). User confirms it into the graph as a memory, or
+    # discards.
+    draft_id = rt._stage_observation_draft(obs)
+    if draft_id is not None:
+        rt._emit_event("workspace_draft", {
+            "draft_id": draft_id,
             "text": obs.text,
+            "draft_kind": "observation_suggestion",
+            "reason": f"biological_antenna:{obs.kind}",
             "loop_ts": float(obs.ts),
-            "details": dict(obs.details),
         })
-        # variance_shrink = the substrate's OWN week-scale rigidity — posteriors
-        # over-tightening on one axis. The slow sibling of fragility→converge_K:
-        # a gentle perturb_K shakes the coupling just enough to stay foolish at
-        # week scale (counter over-confidence), fired ONCE on detection (the
-        # observer's emit-cooldown sets the cadence). Magnitude ∝ the measured
-        # shrink fraction, reusing the structural converge_K_gain — no new
-        # constant. Influence-side of the antenna observable (gap B).
-        # Probe: scripts/variance_perturb_probe.py.
-        if obs.kind == "variance_shrink":
-            v0 = float(obs.details.get("from_var", 0.0))
-            v1 = float(obs.details.get("to_var", 0.0))
-            shrink = (v0 - v1) / v0 if v0 > 0.0 else 0.0  # ∈ (0.5, 1] when fired
-            if shrink > 0.0:
-                rt.substrate.phase_dynamics.perturb_K(
-                    magnitude=rt.converge_K_gain * shrink)
-        # Outside-view observation → user-approvable workspace draft
-        # (Phase 3d). User confirms it into the graph as a memory, or
-        # discards.
-        draft_id = rt._stage_observation_draft(obs)
-        if draft_id is not None:
-            rt._emit_event("workspace_draft", {
-                "draft_id": draft_id,
-                "text": obs.text,
-                "draft_kind": "observation_suggestion",
-                "reason": f"biological_antenna:{obs.kind}",
-                "loop_ts": float(obs.ts),
-            })
-    except Exception:
-        swallowed()  # observer failure isolated — never breaks tick

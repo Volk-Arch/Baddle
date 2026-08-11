@@ -279,10 +279,7 @@ class MetaDriveWorld:
         шире угол значит грубее шаг пикселя, а фовея объявлена в пикселях. Это открытый пункт
         roadmap «РАЗМАХ ПОЛЯ ЗРЕНИЯ», и теперь у него есть цена в поведении."""
         for nm in ("rgb", "depth", "sem"):
-            try:
-                self.env.engine.get_sensor(nm).get_cam().node().getLens().setFov(float(deg))
-            except Exception:
-                swallowed()
+            self.env.engine.get_sensor(nm).get_cam().node().getLens().setFov(float(deg))
 
     def fov_deg(self) -> float:
         lens = self.env.engine.get_sensor("depth").get_cam().node().getLens()

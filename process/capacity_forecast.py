@@ -186,10 +186,7 @@ def maybe_forecast_capacity(rt: "Runtime", force: bool = False):
                 return None
         except Exception:
             return None
-    try:
-        forecast_energy(rt)          # …and project the substrate's OWN reserve on the same beat
-    except Exception:
-        swallowed()
+    forecast_energy(rt)          # …and project the substrate's OWN reserve on the same beat
     try:
         cap = rt._smoothed_capacity_pressure()
     except Exception:

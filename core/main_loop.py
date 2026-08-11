@@ -281,15 +281,12 @@ class MainLoop:
         # instead of running on a random omega. Path A (sensor RR, below) still
         # overwrites body[0,1] when real data arrives — sensor wins; this is the
         # no-sensor endogenous rhythm. omega[2]=typing untouched.
-        try:
-            from core.projections import bio_rhythm
-            _bio = bio_rhythm(self.state)
-            _om = self.substrate.phase_dynamics.omega
-            if _om.shape[0] >= 2:
-                _om[0] = 2.0 * np.pi * float(_bio["breath_hz"])
-                _om[1] = 2.0 * np.pi * float(_bio["hr_hz"])
-        except Exception:
-            swallowed()
+        from core.projections import bio_rhythm
+        _bio = bio_rhythm(self.state)
+        _om = self.substrate.phase_dynamics.omega
+        if _om.shape[0] >= 2:
+            _om[0] = 2.0 * np.pi * float(_bio["breath_hz"])
+            _om[1] = 2.0 * np.pi * float(_bio["hr_hz"])
 
         adaptive_sigma = self._adaptive_sigma_phase()
         self.state = evolve_body_phases(

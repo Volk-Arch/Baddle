@@ -828,11 +828,8 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         delta = float(rpe) - 0.5    # center к 0; range ≈ [-0.5, +0.5]
         chem = self.loop.state.chem
         # (a) 5HT axis nudge — clipped к chem corridor.
-        try:
-            new_5ht = float(chem[1]) + self.dialog_rpe_5ht_gain * delta
-            chem[1] = max(0.05, min(1.45, new_5ht))
-        except Exception:
-            swallowed()
+        new_5ht = float(chem[1]) + self.dialog_rpe_5ht_gain * delta
+        chem[1] = max(0.05, min(1.45, new_5ht))
         # (b) LTP/LTD on tracked chain snaps. Weight floor at 0; eviction
         # naturally picks lowest-weight first, so persistently-missed snaps
         # fade out completely without explicit deletion.
@@ -845,13 +842,10 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         # (c) NE bump → hub-волна activates. Magnitude (not sign) drives
         # arousal: both positive surprise and disappointment are «something
         # I didn't predict». LocusCoeruleus.trigger handles clamping.
-        try:
-            self.substrate.locus_coeruleus.trigger(
-                chem, abs(delta), gain=self.dialog_rpe_ne_gain,
-                source="dialog", ts=self.loop.ts,
-            )
-        except Exception:
-            swallowed()
+        self.substrate.locus_coeruleus.trigger(
+            chem, abs(delta), gain=self.dialog_rpe_ne_gain,
+            source="dialog", ts=self.loop.ts,
+        )
         # (d) Agency — was the user's move PREDICTED? Refined from echo-of-reply
         # only: a move is anticipated either by the substrate's last reply (the
         # user picked it up) OR by the thread's own drift (a new-but-IN-STREAM
@@ -1122,10 +1116,7 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             # interval), so this resync no longer corrects a 0.25× drift — it just
             # keeps the carriers phase-true. No-op when sync_to_now is off (tests
             # advance time via step()).
-            try:
-                self.substrate.timewaves.resync_to_wall_clock()
-            except Exception:
-                swallowed()
+            self.substrate.timewaves.resync_to_wall_clock()
 
             # Autonomous background cognition — scout / idea-pool / wave-search /
             # analogy bridge / reflections. LLM-firing drives pause while the user
@@ -1144,28 +1135,19 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             # at midnight automatic.
             if (self.loop.tick_count
                     % self._daily_chem_sample_every_n_ticks == 0):
-                try:
-                    self._sample_daily_chem()
-                except Exception:
-                    swallowed()
+                self._sample_daily_chem()
             # Capacity forecast (observe-only) — anticipatory overload warning
             # over the user's capacity contours. Self-gated to a coarse interval;
             # emits a capacity_forecast event, takes no action (reactive path
             # stays). См. process/capacity_forecast.py.
-            try:
-                from process.capacity_forecast import maybe_forecast_capacity
-                maybe_forecast_capacity(self)
-            except Exception:
-                swallowed()
+            from process.capacity_forecast import maybe_forecast_capacity
+            maybe_forecast_capacity(self)
             # Fragility index (observe-only) — critical-slowing-down early warning
             # (rising autocorrelation + variance, coordinated across chem axes).
             # The «how brittle right now» third observable beside balance +
             # trajectory. Self-gated, emits a `fragility` signal, no action.
-            try:
-                from process.fragility import maybe_assess_fragility
-                maybe_assess_fragility(self)
-            except Exception:
-                swallowed()
+            from process.fragility import maybe_assess_fragility
+            maybe_assess_fragility(self)
             # Layer 3 valence bias modulation от goals state (paradigm
             # decision #3 V1 goal/task port — substrate's autonomous mood
             # drifts с backlog pressure / deadline urgency / recent lifts).
@@ -1173,18 +1155,12 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             # walking N tasks every tick wasteful.
             if (self.loop.tick_count
                     % self._goal_mood_recompute_every_n_ticks == 0):
-                try:
-                    self._update_goal_mood_modulation()
-                except Exception:
-                    swallowed()
+                self._update_goal_mood_modulation()
             # End-of-day satisfaction check — fires once per local day in
             # evening hours if enough goals resolved AND substrate не
             # frustrated. Direct positive valence absorb.
-            try:
-                from process.goals import maybe_end_of_day_satisfaction
-                maybe_end_of_day_satisfaction(self)
-            except Exception:
-                swallowed()
+            from process.goals import maybe_end_of_day_satisfaction
+            maybe_end_of_day_satisfaction(self)
             # User just arrived (a presence sign, before they typed) — after a real
             # absence the substrate may GREET first, like looking up when someone walks
             # in. One-shot; neglect is still high here, so maybe_probe's reach-out
@@ -1201,30 +1177,21 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             # Proactive FIND — while the user is here, if an autonomous thought resonates
             # with one of their goals, the substrate shares it (the positive mirror of the
             # stuck-voice; presence + cooldown + assertiveness gated inside, bails fast).
-            try:
-                from process.analogy import maybe_voice_finding
-                maybe_voice_finding(self)
-            except Exception:
-                swallowed()
+            from process.analogy import maybe_voice_finding
+            maybe_voice_finding(self)
             # Voice an open QUESTION — a charged gap the substrate couldn't close, now
             # surfaced by state-resonance, asked aloud (process/open_question, #1). The
             # gap came from the wave; the LLM only verbalizes the surfaced one. Gated
             # inside on presence + surfacing + cooldown; tracks dialog-RPE (#2).
-            try:
-                from process.open_question import maybe_voice_question
-                maybe_voice_question(self)
-            except Exception:
-                swallowed()
+            from process.open_question import maybe_voice_question
+            maybe_voice_question(self)
             # Inner voice — the DMN monologue про current_focus (idle; cooldown-gated;
             # silent on the interlocutor / diffuse focus). The focus gates WHAT it's about
             # — closes focus→awareness: you can't think about everything at once.
-            try:
-                from process.inner_voice import maybe_inner_voice
-                # OFF the tick, like the settled thought — the inner voice fires while idle/driving
-                # (silent on the interlocutor), so its blocking LLM call must not stall the loop.
-                self._voice_async(lambda: maybe_inner_voice(self))
-            except Exception:
-                swallowed()
+            from process.inner_voice import maybe_inner_voice
+            # OFF the tick, like the settled thought — the inner voice fires while idle/driving
+            # (silent on the interlocutor), so its blocking LLM call must not stall the loop.
+            self._voice_async(lambda: maybe_inner_voice(self))
             # Self-goal loop (process/self_goals) — substrate sets + resolves
             # its OWN goals from character-weighted drives. Resolve first
             # (close yesterday's), then maybe set a new one. Internal
@@ -1436,52 +1403,49 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             # `is_divergence_stuck` (reactive — already low all window) AND
             # `is_divergence_approaching` (anticipatory — coherence trending toward
             # the floor, fire the SAME escape earlier so it doesn't slide there).
-            try:
-                from core.phase_dynamics import converge_reason
-                # Fragility graduates from observe-only → gentle ACTION: when the
-                # critical-slowing-down EWS reads «хрупко» (strong, coordinated),
-                # the substrate's OWN self-recovery fires earlier (not a quieter
-                # voice — feedback_self_recovery_anticipatory). Conservative: only
-                # the strongest band, gentler magnitude.
-                _fr = getattr(self, "_fragility_latest", None)
-                _fragile = bool(_fr and _fr.get("band") == "хрупко")
-                reason = converge_reason(
-                    self.substrate.wave_observer._coh_history,
-                    self.loop.ts, self._last_converge_ts,
-                    self.converge_cooldown_seconds,
-                    fragile=_fragile,
-                )
-                if reason:
-                    # Magnitude ∝ MEASURED severity, not a two-value switch: fragility
-                    # → the EWS index; stuck/approaching → the coherence deficit (how far
-                    # below where the cone should hold). Deeper trouble → stronger pull.
-                    if reason == "fragility":
-                        severity = float((_fr or {}).get("index", 0.0))
-                    else:
-                        _coh = self.substrate.wave_observer._coh_history
-                        severity = (max(0.0, min(1.0, 1.0 - float(_coh[-1])))
-                                    if _coh else 0.5)
-                    self.substrate.phase_dynamics.converge_K(
-                        self.converge_K_gain * severity)
-                    self._last_converge_ts = self.loop.ts
-                    # Record as a substrate self-intervention (sibling of G8
-                    # novelty) so it surfaces in the thinking-stream feed.
-                    # reason = "stuck" (reactive) | "approaching" (anticipatory).
-                    self._record_action("intervention:converge")
-                    self._emit_event("converge", {
-                        "loop_ts": float(self.loop.ts), "reason": reason,
-                        "urgency": 0.0, "source": "substrate",
-                    })
-                    # Stuck WHILE the user is here → the substrate may say «мы застряли»
-                    # (proactive voice during presence; cooldown + assertiveness gated).
-                    if reason == "stuck":
-                        try:
-                            from process.analogy import maybe_voice_stuck
-                            maybe_voice_stuck(self)
-                        except Exception:
-                            swallowed()
-            except Exception:
-                swallowed()
+            from core.phase_dynamics import converge_reason
+            # Fragility graduates from observe-only → gentle ACTION: when the
+            # critical-slowing-down EWS reads «хрупко» (strong, coordinated),
+            # the substrate's OWN self-recovery fires earlier (not a quieter
+            # voice — feedback_self_recovery_anticipatory). Conservative: only
+            # the strongest band, gentler magnitude.
+            _fr = getattr(self, "_fragility_latest", None)
+            _fragile = bool(_fr and _fr.get("band") == "хрупко")
+            reason = converge_reason(
+                self.substrate.wave_observer._coh_history,
+                self.loop.ts, self._last_converge_ts,
+                self.converge_cooldown_seconds,
+                fragile=_fragile,
+            )
+            if reason:
+                # Magnitude ∝ MEASURED severity, not a two-value switch: fragility
+                # → the EWS index; stuck/approaching → the coherence deficit (how far
+                # below where the cone should hold). Deeper trouble → stronger pull.
+                if reason == "fragility":
+                    severity = float((_fr or {}).get("index", 0.0))
+                else:
+                    _coh = self.substrate.wave_observer._coh_history
+                    severity = (max(0.0, min(1.0, 1.0 - float(_coh[-1])))
+                                if _coh else 0.5)
+                self.substrate.phase_dynamics.converge_K(
+                    self.converge_K_gain * severity)
+                self._last_converge_ts = self.loop.ts
+                # Record as a substrate self-intervention (sibling of G8
+                # novelty) so it surfaces in the thinking-stream feed.
+                # reason = "stuck" (reactive) | "approaching" (anticipatory).
+                self._record_action("intervention:converge")
+                self._emit_event("converge", {
+                    "loop_ts": float(self.loop.ts), "reason": reason,
+                    "urgency": 0.0, "source": "substrate",
+                })
+                # Stuck WHILE the user is here → the substrate may say «мы застряли»
+                # (proactive voice during presence; cooldown + assertiveness gated).
+                if reason == "stuck":
+                    try:
+                        from process.analogy import maybe_voice_stuck
+                        maybe_voice_stuck(self)
+                    except Exception:
+                        swallowed()
 
             # Meta → CONTROL — biologically honest closing of the monitor→regulate loop.
             # «по кругу» already routes through converge_K above (it IS is_divergence_stuck);
@@ -1491,15 +1455,12 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             # monitors, not just reading it. Soft (0.3×) + the SAME converge cooldown, so it
             # never narrates or thrashes — honest-by-construction holds (it's chem/coupling,
             # not a prompt instruction).
-            try:
-                if (self._thinking_form().get("label") == "расфокус"
-                        and (self.loop.ts - self._last_converge_ts)
-                        > self.converge_cooldown_seconds):
-                    self.substrate.phase_dynamics.converge_K(self.converge_K_gain * 0.3)
-                    self._last_converge_ts = self.loop.ts
-                    self._record_action("intervention:refocus")
-            except Exception:
-                swallowed()
+            if (self._thinking_form().get("label") == "расфокус"
+                    and (self.loop.ts - self._last_converge_ts)
+                    > self.converge_cooldown_seconds):
+                self.substrate.phase_dynamics.converge_K(self.converge_K_gain * 0.3)
+                self._last_converge_ts = self.loop.ts
+                self._record_action("intervention:refocus")
 
             # Layer 3 active disruption retired в c.6 — subtractive paradigm
             # makes attractor structurally hard к form (state denoises к
@@ -1697,15 +1658,12 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
                 [float(v) for v in self.loop.state.chem],
             ))
             # Cortical-ring circular-mean phase для PLV pairs (b.3).
-            try:
-                _cph = self.substrate.cortical_resonator.phases
-                if _cph.size:
-                    _mean_ph = float(
-                        _np.angle(_np.mean(_np.exp(1j * _cph)))
-                    )
-                    self._cortical_mean_phase_buffer.append(_mean_ph)
-            except Exception:
-                swallowed()
+            _cph = self.substrate.cortical_resonator.phases
+            if _cph.size:
+                _mean_ph = float(
+                    _np.angle(_np.mean(_np.exp(1j * _cph)))
+                )
+                self._cortical_mean_phase_buffer.append(_mean_ph)
 
             # Event history cold tier — `_emitted_events` is the single store, so
             # on eviction fold each category into per-day cold summaries (own-week
@@ -1742,10 +1700,7 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             # negative outlier, LC fires preemptively. Substrate recognizes
             # recurring bad patterns BEFORE acting (Igor 2026-05-28 close к
             # «event → consequence vector → future feedback» loop).
-            try:
-                self._check_prospective_outcome_rpe()
-            except Exception:
-                swallowed()
+            self._check_prospective_outcome_rpe()
 
             # Periodic spontaneous recall check — emit event if fires.
             # Avoids frontend 2s polling. Cadence ~2s at 5Hz tick rate
@@ -1791,20 +1746,17 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             # question: the substrate's own thought dozrela (Igor 2026-07-17 — сообщение только ТОЛКАЕТ; осело
             # = скорость упала). The SAME settle edge drives dialogue (pushed → settled) and rest (drift →
             # settled). Emit the ИТОГ (what the settled portrait carries) — the mind's «закончил мысль».
-            try:
-                _settled = self._detect_settling()
-                if _settled:                            # the settle EDGE is the event; ИТОГ is its content (may be empty on a cold core)
-                    self._emit_event("settled", _settled)
-                    self._record_s1("settled")
-                    if _settled.get("itog"):            # keep a short TRAIL of settled thoughts — the «ход мыслей» for the panel
-                        _tr = getattr(self, "_thought_trail", None) or []
-                        _tr.append({"itog": list(_settled["itog"])[:5], "t": int(self.loop.tick_count)})
-                        self._thought_trail = _tr[-6:]
-                    # OFF the tick — the LLM round-trip must not stall driving (`_voice_async`).
-                    # One mouth: name a fresh metawell (rare) THEN voice the thought, in one thread.
-                    self._voice_async(lambda: self._on_settle_voice(_settled))
-            except Exception:
-                swallowed()
+            _settled = self._detect_settling()
+            if _settled:                            # the settle EDGE is the event; ИТОГ is its content (may be empty on a cold core)
+                self._emit_event("settled", _settled)
+                self._record_s1("settled")
+                if _settled.get("itog"):            # keep a short TRAIL of settled thoughts — the «ход мыслей» for the panel
+                    _tr = getattr(self, "_thought_trail", None) or []
+                    _tr.append({"itog": list(_settled["itog"])[:5], "t": int(self.loop.tick_count)})
+                    self._thought_trail = _tr[-6:]
+                # OFF the tick — the LLM round-trip must not stall driving (`_voice_async`).
+                # One mouth: name a fresh metawell (rare) THEN voice the thought, in one thread.
+                self._voice_async(lambda: self._on_settle_voice(_settled))
 
             # Mood-recovery + time-keyed recall теперь ride на autonomic
             # urge dispatch (process.autonomic) — chem state decides when
@@ -2021,23 +1973,20 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             # resonates with (valence = the re-fired emotion, intensity → arousal).
             # «мне страшно» re-fires fear, not just a surprise-reaction. Overrides the
             # appraisal's ΔF-valence when something charged resonates; else leaves it.
-            try:
-                import numpy as _np
-                adapter = getattr(self, "_resonance_text_adapter", None)
-                if adapter is None:
-                    from adapters.phase_text import PhaseTextAdapter, TEXT_PHASE_DIM
-                    adapter = PhaseTextAdapter(n_phases=TEXT_PHASE_DIM, projection_seed=42)
-                    self._resonance_text_adapter = adapter
-                tp = _np.asarray(adapter.encode(text, self.text_encoder), dtype=float) % (2 * _np.pi)
-                ev_val, ev_int = self._evoked_affect(tp)
-                if ev_int > 0.0:
-                    self.loop._pending_felt_valence = float(ev_val)
-                    from core.appraisal import arousal_offsets
-                    ne, ach = arousal_offsets(ev_int)
-                    self.loop.state.chem[2] = float(_np.clip(self.loop.state.chem[2] + ne, 0.05, 1.45))
-                    self.loop.state.chem[3] = float(_np.clip(self.loop.state.chem[3] + ach, 0.05, 1.45))
-            except Exception:
-                swallowed()
+            import numpy as _np
+            adapter = getattr(self, "_resonance_text_adapter", None)
+            if adapter is None:
+                from adapters.phase_text import PhaseTextAdapter, TEXT_PHASE_DIM
+                adapter = PhaseTextAdapter(n_phases=TEXT_PHASE_DIM, projection_seed=42)
+                self._resonance_text_adapter = adapter
+            tp = _np.asarray(adapter.encode(text, self.text_encoder), dtype=float) % (2 * _np.pi)
+            ev_val, ev_int = self._evoked_affect(tp)
+            if ev_int > 0.0:
+                self.loop._pending_felt_valence = float(ev_val)
+                from core.appraisal import arousal_offsets
+                ne, ach = arousal_offsets(ev_int)
+                self.loop.state.chem[2] = float(_np.clip(self.loop.state.chem[2] + ne, 0.05, 1.45))
+                self.loop.state.chem[3] = float(_np.clip(self.loop.state.chem[3] + ach, 0.05, 1.45))
         if getattr(self, "chat_push_mode", False) and text and not wave_only:
             # PUSH-mode (Igor 2026-07-17 «чат толчок») — the message PERTURBS the wave (the surprise + evoked
             # affect above already pushed it); we do NOT synthesise a reply here. Tick a few so the
@@ -2063,27 +2012,21 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         # THIS turn, voice it in the SAME reply as a [возник вопрос] block — the question arose in
         # the wave and passes straight to the LLM (Igor 2026-06-16). Young substrate → more open
         # gaps → more questions; mature → rarely. Cooldown keeps it punctuating, not peppering.
-        try:
-            from process.open_question import maybe_note_gap, voice_fresh_question
-            _qid = maybe_note_gap(self, text)
-            if _qid is not None and _qid >= 0:
-                _q = voice_fresh_question(self, _qid)
-                if _q and result and isinstance(result[0], str):
-                    result = (result[0] + f"\n\n[возник вопрос] {_q}",) + tuple(result[1:])
-        except Exception:
-            swallowed()
+        from process.open_question import maybe_note_gap, voice_fresh_question
+        _qid = maybe_note_gap(self, text)
+        if _qid is not None and _qid >= 0:
+            _q = voice_fresh_question(self, _qid)
+            if _q and result and isinstance(result[0], str):
+                result = (result[0] + f"\n\n[возник вопрос] {_q}",) + tuple(result[1:])
         # Also absorb substrate's own response — both sides of dialogue feed
         # the basis. response = result[0].
-        try:
-            response_text = result[0]
-            if isinstance(response_text, str) and response_text:
-                self.char_encoder.absorb(response_text)
-                # …and the substrate HEARS ITSELF: its own turn moves the thread's expectation, so the
-                # user's next reply is judged against a conversation the substrate actually took part in
-                # (it used to be surprised by an answer to its own question). Closes the dialogue loop.
-                self._absorb_own_utterance(response_text)
-        except Exception:
-            swallowed()
+        response_text = result[0]
+        if isinstance(response_text, str) and response_text:
+            self.char_encoder.absorb(response_text)
+            # …and the substrate HEARS ITSELF: its own turn moves the thread's expectation, so the
+            # user's next reply is judged against a conversation the substrate actually took part in
+            # (it used to be surprised by an answer to its own question). Closes the dialogue loop.
+            self._absorb_own_utterance(response_text)
         return result
 
     def _expand_keys(self, key, _depth: int = 0) -> list:
@@ -2225,10 +2168,7 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             return                                   # the mouth is busy — one voice at a time
 
         def _run():
-            try:
-                fn()
-            except Exception:
-                swallowed()
+            fn()
         th = _th.Thread(target=_run, daemon=True)
         self._voice_thread = th
         th.start()
@@ -2404,20 +2344,14 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         # Listening-turn tap — while the user SPEAKS, recall-class events
         # accumulate into the turn buffer (the reply verbalizes them at the
         # silence boundary). One tap at the one event funnel.
-        try:
-            from process.listen_reply import maybe_buffer_event
-            maybe_buffer_event(self, kind, evt)
-        except Exception:
-            swallowed()
+        from process.listen_reply import maybe_buffer_event
+        maybe_buffer_event(self, kind, evt)
         # Buffer real events for history — the change-log + emission feed query
         # this. Telemetry (см. _TELEMETRY_KINDS) is live-SSE-only: persisting its
         # 5 Hz churn would evict the rare real voice from the 100-event cap. SSE
         # delivery below is transient (live subscribers only). Bounded; oldest drop.
         if kind not in _TELEMETRY_KINDS:
-            try:
-                self._emitted_events.append(evt)
-            except Exception:
-                swallowed()
+            self._emitted_events.append(evt)
         for q in list(self._event_subscribers):
             try:
                 q.put_nowait(evt)
@@ -2474,18 +2408,12 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
         scout/pump/think). НЕ зови из autonomic drives: их occupancy уже
         считает _record_llm_span на gateway; этот счётчик кормит
         capacity_pressure cogload — метрику нагрузки ПОЛЬЗОВАТЕЛЯ."""
-        try:
-            self.cognition_load.record_system2(self.loop.ts, kind)
-        except Exception:
-            swallowed()
+        self.cognition_load.record_system2(self.loop.ts, kind)
 
     def _record_llm_span(self, seconds: float) -> None:
         """Gateway sink — wall-duration одного LLM-вызова (любого: chat,
         autonomic probe, think-итерация) → busy-fraction system2_pressure."""
-        try:
-            self.cognition_load.record_llm_span(self.loop.ts, seconds)
-        except Exception:
-            swallowed()
+        self.cognition_load.record_llm_span(self.loop.ts, seconds)
 
     def _llm_busy(self) -> bool:
         """Live LLM-budget check для converge-циклов (scout/pump) — тот же
@@ -2851,15 +2779,12 @@ class Runtime(ReportsMixin, PersistenceMixin, CognitionMixin, TasksMixin, Sensor
             "sync_regime": str(self._current_sync_regime()),
             "pattern_health": float(self._current_pattern_health()),
         }
-        try:
-            import numpy as _np
-            arr = _np.asarray(
-                self._current_phase_signature(), dtype=float,
-            )
-            if arr.size > 0:
-                out["phases_at_creation"] = [float(v) for v in arr]
-        except Exception:
-            swallowed()
+        import numpy as _np
+        arr = _np.asarray(
+            self._current_phase_signature(), dtype=float,
+        )
+        if arr.size > 0:
+            out["phases_at_creation"] = [float(v) for v in arr]
         return out
 
     def route_chat_intent(self, text: str) -> dict[str, Any]:

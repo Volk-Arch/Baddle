@@ -652,22 +652,19 @@ def substrate_llm_params(q_factor_value: float, state=None,
     pres_penalty = wide * _LLM_PRES_PENALTY_MAX
 
     if state is not None:
-        try:
-            chem = state.chem
-            # NE excess — surprise / arousal directly spreads distribution.
-            ne_excess = max(0.0, float(chem[2]) - 0.5)
-            temperature = min(_LLM_TEMP_MAX, temperature + ne_excess * 0.4)
-            top_p = max(_LLM_TOP_P_MIN, top_p - ne_excess * 0.08)
-            # 5HT deficit — low confidence widens cone.
-            sht_deficit = max(0.0, 0.5 - float(chem[1]))
-            temperature = min(_LLM_TEMP_MAX, temperature + sht_deficit * 0.3)
-            # ACh excess — encoding mode suppresses repetition (fresh content).
-            ach_excess = max(0.0, float(chem[3]) - 0.5)
-            freq_penalty = min(
-                _LLM_FREQ_PENALTY_MAX, freq_penalty + ach_excess * 0.4,
-            )
-        except Exception:
-            swallowed()  # malformed state → fall back к Q-only
+        chem = state.chem
+        # NE excess — surprise / arousal directly spreads distribution.
+        ne_excess = max(0.0, float(chem[2]) - 0.5)
+        temperature = min(_LLM_TEMP_MAX, temperature + ne_excess * 0.4)
+        top_p = max(_LLM_TOP_P_MIN, top_p - ne_excess * 0.08)
+        # 5HT deficit — low confidence widens cone.
+        sht_deficit = max(0.0, 0.5 - float(chem[1]))
+        temperature = min(_LLM_TEMP_MAX, temperature + sht_deficit * 0.3)
+        # ACh excess — encoding mode suppresses repetition (fresh content).
+        ach_excess = max(0.0, float(chem[3]) - 0.5)
+        freq_penalty = min(
+            _LLM_FREQ_PENALTY_MAX, freq_penalty + ach_excess * 0.4,
+        )
 
     # Layer 3 — cycle-completion confidence (962424), SEPARATE from Q and chem.
     # A portrait that SETTLED onto its attractor (собралась мысль) speaks with

@@ -913,17 +913,14 @@ def maybe_check_deadlines(rt: "Any") -> None:  # noqa: F821
     if (rt.loop.ts - rt._last_goal_deadline_check_ts
             < rt.goal_deadline_check_interval_sec):
         return
-    try:
-        missed_ids = check_deadlines(rt.graph, substrate=rt.substrate)
-        for mid in missed_ids:
-            rt._fire_outcome_miss_disruption(mid)
-            # Auto-miss is an outcome too — feed the felt agency channel
-            # (same evidence path as wrapper-resolved outcomes; was felt-
-            # silent). `outcome_rpe` = the fact miss_goal recorded.
-            node = rt.graph.get_node(mid)
-            rpe = node.extras.get("outcome_rpe") if node is not None else None
-            if rpe is not None:
-                rt.loop._pending_felt_agency = float(rpe)
-    except Exception:
-        swallowed()
+    missed_ids = check_deadlines(rt.graph, substrate=rt.substrate)
+    for mid in missed_ids:
+        rt._fire_outcome_miss_disruption(mid)
+        # Auto-miss is an outcome too — feed the felt agency channel
+        # (same evidence path as wrapper-resolved outcomes; was felt-
+        # silent). `outcome_rpe` = the fact miss_goal recorded.
+        node = rt.graph.get_node(mid)
+        rpe = node.extras.get("outcome_rpe") if node is not None else None
+        if rpe is not None:
+            rt.loop._pending_felt_agency = float(rpe)
     rt._last_goal_deadline_check_ts = rt.loop.ts

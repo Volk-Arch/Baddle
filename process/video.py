@@ -2097,25 +2097,22 @@ class VideoStream:
         g = _l.grey if np.ndim(_l.field) == 3 else np.asarray(_l.field, dtype=float)
         prev = getattr(self, "_prev_frame", None)
         if self._frames and prev is not None and getattr(prev, "shape", None) == arr.shape:
-            try:
-                if dx is None:
-                    # ⊗⊗⊗⊗ ЗДЕСЬ СТОЯЛ ВТОРОЙ ВЫЗОВ ПЕРЕБОРА МАСШТАБОВ — и это был ВТОРОЙ ИСТОЧНИК
-                    # одной величины: толстый тик уже посчитал зум, а окно активности считало его
-                    # заново, своим перебором, по той же паре кадров. У одной величины не может быть
-                    # двух источников, даже когда они «обычно согласны» — тем более что теперь один
-                    # из них читается с локального поля, а другой искал бы перебором.
-                    # ⇒ берётся ПОСЛЕДНЯЯ известная, а её отсутствие честно означает «своего
-                    # движения не сообщали» ⇒ варпить нечем и не надо.
-                    dx, dy = getattr(self, "_last_ego", (0, 0))
-                    s = float(getattr(self, "_last_scale", 1.0) or 1.0)
-                dx, dy = float(dx) * _kw, float(dy) * _kw
-                h, w = g.shape
-                # ⊙ ОДНОЙ СТОПКОЙ, а не покадрово: параметры эгодвижения у всех кадров окна ОДНИ.
-                rolled = [np.roll(np.roll(f, int(dy), axis=0), int(dx), axis=1) for f in self._frames]
-                self._frames = (_warp_batch(rolled, s, h / 2.0, w / 2.0)
-                                if abs(s - 1.0) > 1e-3 and rolled else rolled)
-            except Exception:
-                swallowed()
+            if dx is None:
+                # ⊗⊗⊗⊗ ЗДЕСЬ СТОЯЛ ВТОРОЙ ВЫЗОВ ПЕРЕБОРА МАСШТАБОВ — и это был ВТОРОЙ ИСТОЧНИК
+                # одной величины: толстый тик уже посчитал зум, а окно активности считало его
+                # заново, своим перебором, по той же паре кадров. У одной величины не может быть
+                # двух источников, даже когда они «обычно согласны» — тем более что теперь один
+                # из них читается с локального поля, а другой искал бы перебором.
+                # ⇒ берётся ПОСЛЕДНЯЯ известная, а её отсутствие честно означает «своего
+                # движения не сообщали» ⇒ варпить нечем и не надо.
+                dx, dy = getattr(self, "_last_ego", (0, 0))
+                s = float(getattr(self, "_last_scale", 1.0) or 1.0)
+            dx, dy = float(dx) * _kw, float(dy) * _kw
+            h, w = g.shape
+            # ⊙ ОДНОЙ СТОПКОЙ, а не покадрово: параметры эгодвижения у всех кадров окна ОДНИ.
+            rolled = [np.roll(np.roll(f, int(dy), axis=0), int(dx), axis=1) for f in self._frames]
+            self._frames = (_warp_batch(rolled, s, h / 2.0, w / 2.0)
+                            if abs(s - 1.0) > 1e-3 and rolled else rolled)
         self._frames.append(g)
         self._frames = self._frames[-self.activity_window:]
 
@@ -2746,12 +2743,9 @@ class VideoStream:
             # 4.16 px при истине 5.19, при согласии — 0.75 при той же истине.
             # ⊙ Чего источник не прислал, того и не трогаем: `set_optics` пропускает None, поэтому
             # кольцо CARLA (у него в законе только угол и темп) остаётся при своём объявлении.
-            try:
-                from adapters.phase_visual import set_optics
-                set_optics(fov_deg=depth_law.get("fov_deg"), eye_h=depth_law.get("eye_h"),
-                           baseline=depth_law.get("baseline"))
-            except Exception:
-                swallowed()
+            from adapters.phase_visual import set_optics
+            set_optics(fov_deg=depth_law.get("fov_deg"), eye_h=depth_law.get("eye_h"),
+                       baseline=depth_law.get("baseline"))
         if depth is not None:
             # float32 по той же причине: близость — величина 0..16 с субстрат-относительными
             # порогами, и её потребители (медианы строк, массовые гейты, сегменты) живут в
@@ -2787,63 +2781,57 @@ class VideoStream:
             # толстом — мир не меняет тождества за 20 мс. Дешевизна ни при чём.
             # ⊙⊙ ЗАДЕРЖКУ ДЕРЖИТ САМО ПОЛЕ (`_prev` внутри), поэтому пара здесь не нужна: орган и
             # есть «задержать ⊕ сравнить», и держать его задержку снаружи значило бы завести вторую.
-            try:
-                mfd = getattr(self, "_motion_field", None)
-                if mfd is None:
-                    from process.motion_field import MotionField
-                    # ⊗⊗⊗⊗ ПЛОТНОСТЬ ВЫБИРАЕТСЯ ТОЧНОСТЬЮ, А НЕ ЦЕНОЙ — но узнать это удалось только
-                    # после того, как цена была УБРАНА ИЗ НЕ ТОГО МЕСТА. Замер отменил догадку дважды.
-                    # (1) Роадмап обещал, что свёртка дёшева, — она и дёшева: три октавы стоят 4.2 мс,
-                    # а платили мы 30.3 за фазовую арифметику в numpy, то есть 88% цены органа,
-                    # живущего в БЫСТРОМ слое. (2) Тогда казалось, что рычаг — плотность: при
-                    # ступеньке 8 `feed` падал с 33.7 до 8.1 мс, и за это платилось точностью
-                    # (средняя строка +0.384 против +0.592, смесь +0.377 против +0.447).
-                    # ⇒ После переноса арифметики на устройство цена стала ПОСТОЯННОЙ: 7.12 · 6.61 ·
-                    # 6.47 мс при ступеньках 4 · 8 · 16. Плотность больше ничего не покупает, значит
-                    # берётся та, что ТОЧНЕЕ. ⊙ Ступенька 4 при трёх октавах кроет 67 px входа за
-                    # тонкий тик — ближняя земля на скорости остаётся за пределом, и это честная
-                    # слепота: у человека она там же (Land & Lee: на скорости смотреть надо ДАЛЬШЕ).
-                    mfd = self._motion_field = MotionField(scale=4)
-                _mo = mfd.feed(np.asarray(lk.grey, dtype=np.float32))
-                if _mo is not None:
-                    self._motion_vxy = _mo          # ⊙окно: считывания берут СВЕЖУЮ, короткую задержку;
-                    #             наружу читает `motion_readout_gate`
-                    _vx, _vy, _cf = _mo
-                    _b = max(4, min(_vx.shape) // 8)   # без краёв: свёртка там врёт по построению
-                    from process.motion_field import MotionField as _MF
-                    _sl = (slice(_b, -_b), slice(_b, -_b))
-                    _sc = 1.0 + _MF.expansion(_vx[_sl], _vy[_sl], _cf[_sl])
-                    _tx, _ty = _MF.translation(_vx[_sl], _vy[_sl], _cf[_sl])
-                    _bk = float(np.shape(lk.src)[1]) / max(float(np.shape(lk.grey)[1]), 1.0)
-                    # ⊙⊙⊙ ТОЛСТОМУ ПОТРЕБИТЕЛЮ — ИНТЕГРАЛ ТОНКИХ ШАГОВ, а не свежее сравнение через
-                    # 0.18 с, и он ТОЧНЕЕ: каждый шаг остаётся внутри однозначного диапазона, тогда
-                    # как одно длинное сравнение заворачивается целиком. Сдвиги складываются,
-                    # масштабы перемножаются — потому что первое аддитивно, второе мультипликативно.
-                    _a = getattr(self, "_mo_acc", None) or (0.0, 0.0, 1.0)
-                    self._mo_acc = (_a[0] - _tx * _bk, _a[1] - _ty * _bk, _a[2] * _sc)
-                    # ⊗⊗⊗⊗ НАДВИГАНИЕ — ТА ЖЕ РАДИАЛЬНАЯ КОМПОНЕНТА, и `_looming` СНЕСЁН целиком.
-                    # Орган строил радиальные профили по полному кадру и искал их сдвиг перебором —
-                    # пятый самодельный поиск. Величина же есть коэффициент при `r`, который поле
-                    # считает линейным считыванием и уже посчитало ради зума ⇒ надвигание бесплатно.
-                    # ⚠ ПРАВО ДАНО ЗАМЕРОМ НА ДОРОГЕ (`motion_readout_gate` ④): согласие со знаком
-                    # **+0.842** на 239 тонких тиках. ⊗ Записанное «corr +0.038, замена меняет
-                    # ВЕЛИЧИНУ» снято ВНЕ ДОРОГИ и против старого `_global_scale` — на дороге и
-                    # против поля это ПЕРЕВОД, а не смена величины.
-                    # ⊙ Рефлекс — врождённый и НЕ ошибка предсказания: вещь, летящая в тебя, пугает
-                    # раньше, чем ты её назовёшь. Размер толчка — доля от собственного порога, а не
-                    # плоская константа: дрейфующее и брошенное пугают по-разному.
-                    looming = (_sc - 1.0) / rel      # расширение за интервал → темп за проектный тик
-                    if looming >= self.looming_threshold:
-                        self.rt._appraise_and_apply(
-                            min(1.0, 0.5 * looming / max(1e-6, self.looming_threshold)))
-                    self._last_looming = float(looming)
-            except Exception:
-                swallowed()
+            mfd = getattr(self, "_motion_field", None)
+            if mfd is None:
+                from process.motion_field import MotionField
+                # ⊗⊗⊗⊗ ПЛОТНОСТЬ ВЫБИРАЕТСЯ ТОЧНОСТЬЮ, А НЕ ЦЕНОЙ — но узнать это удалось только
+                # после того, как цена была УБРАНА ИЗ НЕ ТОГО МЕСТА. Замер отменил догадку дважды.
+                # (1) Роадмап обещал, что свёртка дёшева, — она и дёшева: три октавы стоят 4.2 мс,
+                # а платили мы 30.3 за фазовую арифметику в numpy, то есть 88% цены органа,
+                # живущего в БЫСТРОМ слое. (2) Тогда казалось, что рычаг — плотность: при
+                # ступеньке 8 `feed` падал с 33.7 до 8.1 мс, и за это платилось точностью
+                # (средняя строка +0.384 против +0.592, смесь +0.377 против +0.447).
+                # ⇒ После переноса арифметики на устройство цена стала ПОСТОЯННОЙ: 7.12 · 6.61 ·
+                # 6.47 мс при ступеньках 4 · 8 · 16. Плотность больше ничего не покупает, значит
+                # берётся та, что ТОЧНЕЕ. ⊙ Ступенька 4 при трёх октавах кроет 67 px входа за
+                # тонкий тик — ближняя земля на скорости остаётся за пределом, и это честная
+                # слепота: у человека она там же (Land & Lee: на скорости смотреть надо ДАЛЬШЕ).
+                mfd = self._motion_field = MotionField(scale=4)
+            _mo = mfd.feed(np.asarray(lk.grey, dtype=np.float32))
+            if _mo is not None:
+                self._motion_vxy = _mo          # ⊙окно: считывания берут СВЕЖУЮ, короткую задержку;
+                #             наружу читает `motion_readout_gate`
+                _vx, _vy, _cf = _mo
+                _b = max(4, min(_vx.shape) // 8)   # без краёв: свёртка там врёт по построению
+                from process.motion_field import MotionField as _MF
+                _sl = (slice(_b, -_b), slice(_b, -_b))
+                _sc = 1.0 + _MF.expansion(_vx[_sl], _vy[_sl], _cf[_sl])
+                _tx, _ty = _MF.translation(_vx[_sl], _vy[_sl], _cf[_sl])
+                _bk = float(np.shape(lk.src)[1]) / max(float(np.shape(lk.grey)[1]), 1.0)
+                # ⊙⊙⊙ ТОЛСТОМУ ПОТРЕБИТЕЛЮ — ИНТЕГРАЛ ТОНКИХ ШАГОВ, а не свежее сравнение через
+                # 0.18 с, и он ТОЧНЕЕ: каждый шаг остаётся внутри однозначного диапазона, тогда
+                # как одно длинное сравнение заворачивается целиком. Сдвиги складываются,
+                # масштабы перемножаются — потому что первое аддитивно, второе мультипликативно.
+                _a = getattr(self, "_mo_acc", None) or (0.0, 0.0, 1.0)
+                self._mo_acc = (_a[0] - _tx * _bk, _a[1] - _ty * _bk, _a[2] * _sc)
+                # ⊗⊗⊗⊗ НАДВИГАНИЕ — ТА ЖЕ РАДИАЛЬНАЯ КОМПОНЕНТА, и `_looming` СНЕСЁН целиком.
+                # Орган строил радиальные профили по полному кадру и искал их сдвиг перебором —
+                # пятый самодельный поиск. Величина же есть коэффициент при `r`, который поле
+                # считает линейным считыванием и уже посчитало ради зума ⇒ надвигание бесплатно.
+                # ⚠ ПРАВО ДАНО ЗАМЕРОМ НА ДОРОГЕ (`motion_readout_gate` ④): согласие со знаком
+                # **+0.842** на 239 тонких тиках. ⊗ Записанное «corr +0.038, замена меняет
+                # ВЕЛИЧИНУ» снято ВНЕ ДОРОГИ и против старого `_global_scale` — на дороге и
+                # против поля это ПЕРЕВОД, а не смена величины.
+                # ⊙ Рефлекс — врождённый и НЕ ошибка предсказания: вещь, летящая в тебя, пугает
+                # раньше, чем ты её назовёшь. Размер толчка — доля от собственного порога, а не
+                # плоская константа: дрейфующее и брошенное пугают по-разному.
+                looming = (_sc - 1.0) / rel      # расширение за интервал → темп за проектный тик
+                if looming >= self.looming_threshold:
+                    self.rt._appraise_and_apply(
+                        min(1.0, 0.5 * looming / max(1e-6, self.looming_threshold)))
+                self._last_looming = float(looming)
         if thin:
-            try:
-                self._select_gaze(lk, full=False)          # fovea + pursuit + nearness (held depth) → the wheel
-            except Exception:
-                swallowed()
+            self._select_gaze(lk, full=False)          # fovea + pursuit + nearness (held depth) → the wheel
             return {"thin": True, "looming": round(float(looming), 2),
                     "n_objects": self._tracker.n_objects}
         # ── THICK tick — full perception ─────────────────────────────────────────────────────────────
@@ -3000,10 +2988,7 @@ class VideoStream:
         # phonemic slot (auditory speed proprioception). runtime.hear_self_motion keeps it quiet,
         # presence-free and yielding to any real voice; decoupled from depth so it hums even where
         # the field can't build. Same pace normalisation the field uses below.
-        try:
-            self.rt.hear_self_motion(float(np.clip(self._pace_abs, 0.05, 1.0)))
-        except Exception:
-            swallowed()
+        self.rt.hear_self_motion(float(np.clip(self._pace_abs, 0.05, 1.0)))
         # my own image drift — the turn the world shows back; ONE tuple assignment (seq, value):
         # the motor's body-lag sense (thin thread) consumes each publication exactly once
         # ⊙⊙ ПУБЛИКУЕТСЯ ВСЁ СОБСТВЕННОЕ ДВИЖЕНИЕ, а не одна его горизонталь: сдвиг ⊕ ЗУМ. Обе
@@ -3017,11 +3002,8 @@ class VideoStream:
         # path integration — egomotion between thick frames shifts the grid, so a static object keeps its
         # WORLD position as I move (the world slides opposite my motion). Phase-correlation flow.
         if prev is not None and prev.shape == lk.shape:
-            try:
-                h, w = lk.shape[:2]
-                self.rt._spatial.shift(np.array([dx / w, dy / h]))
-            except Exception:
-                swallowed()
+            h, w = lk.shape[:2]
+            self.rt._spatial.shift(np.array([dx / w, dy / h]))
         self._prev_frame = lk
         # AFFORDANCE FIELD — the drivable world as a medium (Igor 2026-07-03; probe 8/8). Built on
         # the THICK tick: the race already carries time (movers sit where they WILL be at my arrival,
@@ -3078,23 +3060,20 @@ class VideoStream:
                 # learned alone. Falsifiable: _sem_teacher_w falls as the eye earns road/verge.
                 sem_for_field = (_block_max(semantic, depth_f.shape)
                                  if semantic is not None else None)
-                try:
-                    if semantic is not None:
-                        self._learned_sem.observe(frame, semantic)
-                    learned = self._learned_sem.predict(frame, depth_f.shape)
-                    mat = self._learned_sem.maturity
-                    self._sem_teacher_w = round(1.0 - mat, 2)
-                    if learned is not None and mat >= 0.5 and self._use_learned_sem:
-                        sem_for_field = learned
-                        # ⊗ The teacher used to keep painting the rare hazards (red/ped) into the
-                        # mature layer FOREVER — «until they're learned», except they cannot be:
-                        # a patch label is the MODE of its 8×8 cell and a red light is ~1% of the
-                        # frame, so it is never the majority anywhere and no prototype is created
-                        # (probe 07-28: 2 of 4 categories learned, red recalled on 0% of its pixels).
-                        # A hazard the world DECLARES is not a hazard the substrate recognises, so
-                        # the guard is gone with the field's hazard layer (Igor 07-28).
-                except Exception:
-                    swallowed()
+                if semantic is not None:
+                    self._learned_sem.observe(frame, semantic)
+                learned = self._learned_sem.predict(frame, depth_f.shape)
+                mat = self._learned_sem.maturity
+                self._sem_teacher_w = round(1.0 - mat, 2)
+                if learned is not None and mat >= 0.5 and self._use_learned_sem:
+                    sem_for_field = learned
+                    # ⊗ The teacher used to keep painting the rare hazards (red/ped) into the
+                    # mature layer FOREVER — «until they're learned», except they cannot be:
+                    # a patch label is the MODE of its 8×8 cell and a red light is ~1% of the
+                    # frame, so it is never the majority anywhere and no prototype is created
+                    # (probe 07-28: 2 of 4 categories learned, red recalled on 0% of its pixels).
+                    # A hazard the world DECLARES is not a hazard the substrate recognises, so
+                    # the guard is gone with the field's hazard layer (Igor 07-28).
                 # VOXEL ON THE CAR — the held VOLUME: the third dimension the BEV projection
                 # drops (height). Same held rule (observation overwrites, the unseen lives),
                 # same egomotion (warp = the BEV re-warp one floor up), fed by the SAME depth
@@ -3181,55 +3160,52 @@ class VideoStream:
                 # near when the path is constrained). A demanding hazard still steals a saccade through
                 # the bottom-up priority — this only sets where the eye RESTS. Held here (parvo); the thin
                 # gaze reads it cheaply.
-                try:
-                    # ⚠ Ширина берётся У САМОГО ПОЛЯ, а не у чужой сетки: константа `NX` жила
-                    # здесь с тех пор, когда поле было единственным, и на поле в координатах глаза
-                    # (256 столбцов против 64) нормировала бы вчетверо не тем.
-                    _NXf = (self._last_field.state.shape[1]
-                            if getattr(self._last_field, "state", None) is not None else 64)
-                    # the eye rests on the HELD intention — stable, not rebuilt per tick
-                    _tr = (getattr(self._last_field, "intent", None)
-                           or self._last_field.trajectory(max_time_s=3.0))
-                    _lat = 0.0
-                    if len(_tr) >= 4:
-                        # aim past the COMMITTED segment (actuation lag; the field is fresh here,
-                        # so no age term) — the eye rests where the path leads from where I'll BE
-                        _i0 = self._last_field.time_index(
-                            _tr, float(getattr(self.rt, "_tau_act", 0.0)))
-                        # ⊗⊗⊗⊗ БОКОВОЕ СМЕЩЕНИЕ БЕРЁТСЯ В МИРЕ, А НЕ В СТОЛБЦАХ. Здесь стояла
-                        # разность СТОЛБЦОВ, делённая на ширину сетки, — и это верно ровно пока
-                        # план короткий: в координатах глаза столбец есть УГОЛ, и та же разность
-                        # столбцов у горизонта означает во много раз большее смещение в мире
-                        # (`X = c/dy`). Мерено 08-06: как только шаг спуска стал тактом пути и
-                        # план дотянулся с 2 до 51 высоты глаза, руль поехал — вне дороги
-                        # 0.0% → 30.6%, |car_x| 0.53 → 1.73. Не план сломался, а его ЧТЕНИЕ.
-                        # ⊙ Перевод тот же, что уже стоит в `EyeField.escape_dir`: смещение в
-                        # ВЫСОТАХ ГЛАЗА, а не в долях сетки. Единица телесная — своя полуширина.
-                        _dyf = getattr(self._last_field, "_dy", None)
-                        if _dyf is None:
-                            _lat = float(np.clip((_tr[-1][1] - _tr[_i0][1]) / (_NXf * 0.25),
-                                                 -1.0, 1.0))
-                        else:
-                            def _xw(_pt):
-                                _r = int(np.clip(_pt[0], 0, _dyf.shape[0] - 1))
-                                return (float(_pt[1]) - _NXf / 2.0) / max(float(_dyf[_r, 0]), 1e-6)
-                            # ⊗⊗⊗⊗ ТОЧКА ПРИЦЕЛА — НЕ КОНЕЦ ПЛАНА. Это разные вещи, и путать их
-                            # нельзя: план обязан тянуться на весь горизонт (иначе поворот и
-                            # объезд нечем обслужить), а руль целится туда, куда приедет ЧЕРЕЗ
-                            # СВОЁ ВРЕМЯ. Мерено 08-06: как только план дотянулся с 2 до 51 высоты
-                            # глаза, прицел в его конец дал 30.6% вне дороги — конец у горизонта
-                            # задаётся кривизной дороги вдали, а не ближней поправкой, и целиться
-                            # туда есть известный способ раскачать слежение.
-                            # ⊙ Время прицела — СВОЁ, а не назначенное: три собственных задержки
-                            # тела (`_tau_act`, нащупана мозжечком). Оно и растёт вместе с телом:
-                            # медленнее отвечаешь — дальше смотришь. Land & Lee про то же.
-                            _ta = float(getattr(self.rt, "_tau_act", 0.0) or 0.0)
-                            _i1 = self._last_field.time_index(_tr, max(3.0 * _ta, 0.6))
-                            _i1 = max(_i1, min(_i0 + 1, len(_tr) - 1))
-                            _lat = float(np.clip((_xw(_tr[_i1]) - _xw(_tr[_i0])) / 0.60, -1.0, 1.0))
-                    self._look_target = (float(np.clip(0.5 + 0.42 * _lat, 0.05, 0.95)), 0.42)
-                except Exception:
-                    swallowed()
+                # ⚠ Ширина берётся У САМОГО ПОЛЯ, а не у чужой сетки: константа `NX` жила
+                # здесь с тех пор, когда поле было единственным, и на поле в координатах глаза
+                # (256 столбцов против 64) нормировала бы вчетверо не тем.
+                _NXf = (self._last_field.state.shape[1]
+                        if getattr(self._last_field, "state", None) is not None else 64)
+                # the eye rests on the HELD intention — stable, not rebuilt per tick
+                _tr = (getattr(self._last_field, "intent", None)
+                       or self._last_field.trajectory(max_time_s=3.0))
+                _lat = 0.0
+                if len(_tr) >= 4:
+                    # aim past the COMMITTED segment (actuation lag; the field is fresh here,
+                    # so no age term) — the eye rests where the path leads from where I'll BE
+                    _i0 = self._last_field.time_index(
+                        _tr, float(getattr(self.rt, "_tau_act", 0.0)))
+                    # ⊗⊗⊗⊗ БОКОВОЕ СМЕЩЕНИЕ БЕРЁТСЯ В МИРЕ, А НЕ В СТОЛБЦАХ. Здесь стояла
+                    # разность СТОЛБЦОВ, делённая на ширину сетки, — и это верно ровно пока
+                    # план короткий: в координатах глаза столбец есть УГОЛ, и та же разность
+                    # столбцов у горизонта означает во много раз большее смещение в мире
+                    # (`X = c/dy`). Мерено 08-06: как только шаг спуска стал тактом пути и
+                    # план дотянулся с 2 до 51 высоты глаза, руль поехал — вне дороги
+                    # 0.0% → 30.6%, |car_x| 0.53 → 1.73. Не план сломался, а его ЧТЕНИЕ.
+                    # ⊙ Перевод тот же, что уже стоит в `EyeField.escape_dir`: смещение в
+                    # ВЫСОТАХ ГЛАЗА, а не в долях сетки. Единица телесная — своя полуширина.
+                    _dyf = getattr(self._last_field, "_dy", None)
+                    if _dyf is None:
+                        _lat = float(np.clip((_tr[-1][1] - _tr[_i0][1]) / (_NXf * 0.25),
+                                             -1.0, 1.0))
+                    else:
+                        def _xw(_pt):
+                            _r = int(np.clip(_pt[0], 0, _dyf.shape[0] - 1))
+                            return (float(_pt[1]) - _NXf / 2.0) / max(float(_dyf[_r, 0]), 1e-6)
+                        # ⊗⊗⊗⊗ ТОЧКА ПРИЦЕЛА — НЕ КОНЕЦ ПЛАНА. Это разные вещи, и путать их
+                        # нельзя: план обязан тянуться на весь горизонт (иначе поворот и
+                        # объезд нечем обслужить), а руль целится туда, куда приедет ЧЕРЕЗ
+                        # СВОЁ ВРЕМЯ. Мерено 08-06: как только план дотянулся с 2 до 51 высоты
+                        # глаза, прицел в его конец дал 30.6% вне дороги — конец у горизонта
+                        # задаётся кривизной дороги вдали, а не ближней поправкой, и целиться
+                        # туда есть известный способ раскачать слежение.
+                        # ⊙ Время прицела — СВОЁ, а не назначенное: три собственных задержки
+                        # тела (`_tau_act`, нащупана мозжечком). Оно и растёт вместе с телом:
+                        # медленнее отвечаешь — дальше смотришь. Land & Lee про то же.
+                        _ta = float(getattr(self.rt, "_tau_act", 0.0) or 0.0)
+                        _i1 = self._last_field.time_index(_tr, max(3.0 * _ta, 0.6))
+                        _i1 = max(_i1, min(_i0 + 1, len(_tr) - 1))
+                        _lat = float(np.clip((_xw(_tr[_i1]) - _xw(_tr[_i0])) / 0.60, -1.0, 1.0))
+                self._look_target = (float(np.clip(0.5 + 0.42 * _lat, 0.05, 0.95)), 0.42)
                 # PRESSURE → the tonic DISCOMFORT organ (Igor: «машина смещается — я чувствую, как
                 # ДАВИТ; стена рядом давит») — the medium's resistance against its own free pace, and
                 # a side squeeze, are peripersonal space FELT: a bodily load like the vestibular one.
@@ -3252,21 +3228,18 @@ class VideoStream:
         # Replaces the disproven innate _face_score (11-probe negative — low-level face detection is
         # pareidolia on a real background; identity is carried by tracking, not invariant recognition).
         object_id, object_new = None, False
-        try:
-            # parvo consumes the thin-owned gaze as a snapshot (never moves the fovea from the worker);
-            # the synchronous lockstep tick keeps selecting its own gaze, exactly as before.
-            gaze = getattr(self, "_gaze", None) if parvo else None
-            object_id, object_new = self._track_object(lk, gaze=gaze)
-            if object_new and object_id is not None and object_id > 0:   # a new object (not the first seen)
-                # A newcomer is NOVELTY, not a violated prediction — nothing had been predicted about it,
-                # so nothing was broken. The startle it deserves ALREADY arrives through the frame-
-                # difference surprise (a new thing changes the picture); a flat 0.4 on top of that
-                # double-counted it, and dressed a constant up as an error. What the frame-difference
-                # does NOT carry is that this thing is UNFAMILIAR — and that is the DA / Wundt channel,
-                # where a newcomer belongs (interest, not alarm).
-                self.rt._appraise_and_apply(0.0, novelty=1.0)
-        except Exception:
-            swallowed()
+        # parvo consumes the thin-owned gaze as a snapshot (never moves the fovea from the worker);
+        # the synchronous lockstep tick keeps selecting its own gaze, exactly as before.
+        gaze = getattr(self, "_gaze", None) if parvo else None
+        object_id, object_new = self._track_object(lk, gaze=gaze)
+        if object_new and object_id is not None and object_id > 0:   # a new object (not the first seen)
+            # A newcomer is NOVELTY, not a violated prediction — nothing had been predicted about it,
+            # so nothing was broken. The startle it deserves ALREADY arrives through the frame-
+            # difference surprise (a new thing changes the picture); a flat 0.4 on top of that
+            # double-counted it, and dressed a constant up as an error. What the frame-difference
+            # does NOT carry is that this thing is UNFAMILIAR — and that is the DA / Wundt channel,
+            # where a newcomer belongs (interest, not alarm).
+            self.rt._appraise_and_apply(0.0, novelty=1.0)
         # THE EXPECTATION STANDS BEFORE THE DATA. `next_after` reads the PREVIOUS tick's awareness, so it
         # was computable all along — it used to be evaluated one line BELOW the frame it should have
         # anticipated, which made it a judge of the percept instead of its cause. Hoisted above the eye, the
@@ -3286,16 +3259,13 @@ class VideoStream:
         # it is what a placeless scene (a room, a video, a still) has.
         # ⚠ Confidence still comes from the PREDICTION's own certainty — a place seen once pulls
         # weakly. Knowledge SERVES the action here, it does not steer: a sharp percept still wins.
-        try:
-            ahead = self.rt.what_is_ahead(steps=1)
-            if ahead.get("expect"):
-                expected, expected_conf = ahead["expect"], float(ahead.get("confidence") or 0.0)
-            # …and the SAME prediction is left where the ACT can read it. The eye already paid for
-            # this scan (a place's episodes are an O(store) walk — it is not run twice), so the act
-            # inherits «что там впереди» for free instead of asking the hippocampus on its own tick.
-            self.rt._ahead_expect = (ahead.get("expect"), float(ahead.get("confidence") or 0.0))
-        except Exception:
-            swallowed()
+        ahead = self.rt.what_is_ahead(steps=1)
+        if ahead.get("expect"):
+            expected, expected_conf = ahead["expect"], float(ahead.get("confidence") or 0.0)
+        # …and the SAME prediction is left where the ACT can read it. The eye already paid for
+        # this scan (a place's episodes are an O(store) walk — it is not run twice), so the act
+        # inherits «что там впереди» for free instead of asking the hippocampus on its own tick.
+        self.rt._ahead_expect = (ahead.get("expect"), float(ahead.get("confidence") or 0.0))
         res = self.rt.feed_visual_field(frame, n_fixations=self.n_fixations, depth=depth_now,
                                         expect=expected, mu=float(expected_conf))
         scene = res.get("scene", [])
@@ -3341,12 +3311,9 @@ class VideoStream:
         # out (attention → half), a mover / a looming thing (a lamppost, oncoming) breaks through on its own
         # residual. This is the honest input-gate the exclude_sources={'visual'} patch was standing in for.
         if depth_law is not None:                    # a driven POV declares its sensor contract — I am moving
-            try:
-                _resid = max(float(prediction_error),
-                             min(1.0, float(looming) / max(1e-6, float(self.looming_threshold))))
-                self.rt._relay_attend("visual", _resid)
-            except Exception:
-                swallowed()
+            _resid = max(float(prediction_error),
+                         min(1.0, float(looming) / max(1e-6, float(self.looming_threshold))))
+            self.rt._relay_attend("visual", _resid)
         # ACTIVE INFERENCE made visible — what the wave IMAGINES seeing next: a generative pass along
         # the learned followed_by edges from the CURRENT awareness (belief_core.predict on the concept
         # node, the same edges that flag an unexpected transition above). Empty until view-transitions

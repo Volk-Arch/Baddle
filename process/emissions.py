@@ -21,7 +21,6 @@ import datetime as _dt
 import math
 import time
 from typing import TYPE_CHECKING, Any
-from utils.swallow import swallowed
 
 if TYPE_CHECKING:  # pragma: no cover
     from api.runtime import Runtime
@@ -168,17 +167,14 @@ def collect(
     out: list[dict[str, Any]] = []
 
     # 1. Biological antenna — outside view
-    try:
-        for obs in rt.long_period_observer.observations():
-            out.append({
-                "kind": "antenna",
-                "ts": float(obs.ts),
-                "text": str(obs.text),
-                "obs_kind": str(obs.kind),
-                "ref_id": None,
-            })
-    except Exception:
-        swallowed()
+    for obs in rt.long_period_observer.observations():
+        out.append({
+            "kind": "antenna",
+            "ts": float(obs.ts),
+            "text": str(obs.text),
+            "obs_kind": str(obs.kind),
+            "ref_id": None,
+        })
 
     # 2. Spontaneous recall — z-score outlier surfaced phase memory
     for evt in rt._recent_events:
@@ -197,15 +193,12 @@ def collect(
     # 2bis. REM dream — the nightly consolidation cycle surfaced as ITS OWN 💤, not hidden as generic
     # pump/collapse. One per night; a 24h half-life carries it to the morning look. «Откуда»: run_rem_cycle
     # (creative merges of distant memories + emotional consolidation); «что»: how much it wove/consolidated.
-    try:
-        rem = getattr(rt, "_last_rem_summary", None)
-        rem_ts = getattr(rt, "_last_rem_wall_ts", None)
-        if rem and rem_ts:
-            txt = _rem_dream_text(rem)
-            if txt:
-                out.append({"kind": "rem", "ts": float(rem_ts), "text": txt, "ref_id": None})
-    except Exception:
-        swallowed()
+    rem = getattr(rt, "_last_rem_summary", None)
+    rem_ts = getattr(rt, "_last_rem_wall_ts", None)
+    if rem and rem_ts:
+        txt = _rem_dream_text(rem)
+        if txt:
+            out.append({"kind": "rem", "ts": float(rem_ts), "text": txt, "ref_id": None})
 
     # 3. Graph nodes — autonomic outputs (scout / pump / collapse /
     # REM / idea). Walk active graph; skip deleted / archived.
@@ -244,26 +237,23 @@ def collect(
     # silent → stays in the Goals change-log only; louder → speaks here. Reuses
     # voice_level (the one knob). The quiet full record lives in lifecycle_log;
     # this is the salient, voiced view (DRY: one event stream, two views).
-    try:
-        from process.self_goals import (
-            _LIFECYCLE_KINDS, VOICE_SILENT, voice_level,
-        )
-        lvl = voice_level(getattr(rt.substrate, "assertiveness", 0.5))
-        if lvl != VOICE_SILENT:
-            for evt in rt._emitted_events:
-                if evt.get("kind") not in _LIFECYCLE_KINDS:
-                    continue
-                vtext = _lifecycle_voice_text(evt)
-                if not vtext:
-                    continue
-                out.append({
-                    "kind": "life",
-                    "ts": float(evt.get("ts") or 0.0),
-                    "text": vtext,
-                    "ref_id": evt.get("node_id"),
-                })
-    except Exception:
-        swallowed()
+    from process.self_goals import (
+        _LIFECYCLE_KINDS, VOICE_SILENT, voice_level,
+    )
+    lvl = voice_level(getattr(rt.substrate, "assertiveness", 0.5))
+    if lvl != VOICE_SILENT:
+        for evt in rt._emitted_events:
+            if evt.get("kind") not in _LIFECYCLE_KINDS:
+                continue
+            vtext = _lifecycle_voice_text(evt)
+            if not vtext:
+                continue
+            out.append({
+                "kind": "life",
+                "ts": float(evt.get("ts") or 0.0),
+                "text": vtext,
+                "ref_id": evt.get("node_id"),
+            })
 
     # 6. Daily briefings — morning posture / evening recap, posted proactively
     # (already gated at emission by window + once/day + voice). Surface here so

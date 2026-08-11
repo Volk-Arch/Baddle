@@ -556,24 +556,21 @@ class SensorsMixin:
         # CHANGE-GATE — the picture is continuous; a near-identical frame teaches nothing and only inflates
         # weight by STANDING, not by re-ENCOUNTER (Igor: «не каждый кадр»). Process only when the coarse gist
         # moved. Cheap: an 8×8 luminance thumbnail, cosine against the last processed one.
-        try:
-            # ⊙⊙ ВЕЛИЧИНА ЗДЕСЬ — ЭСКИЗ 8×8, то есть 64 отсчёта, и она от плотности источника не
-            # выигрывает ничем. Серый ПОЭЛЕМЕНТЕН, поэтому прорежённый-и-посеревший совпадает с
-            # посеревшим-и-прорежённым БИТ В БИТ — а полнокадровый проход ради 64 чисел не нужен.
-            from process.video import _grey as _gr
-            step = max(1, arr.shape[0] // 8), max(1, arr.shape[1] // 8)
-            gist = _gr(arr[::step[0], ::step[1]]).reshape(-1)[:64]
-            gist = gist / (_np.linalg.norm(gist) + 1e-9)
-            prev = self._object_gist
-            if prev is not None and prev.shape == gist.shape and float(prev @ gist) > 0.985:
-                # scene unchanged — DON'T re-encode (no weight inflation from standing still), but the
-                # objects are still HELD, with the nearness they were last measured at.
-                lastseen = getattr(self, "_object_last_seen", [])
-                self._object_held = {s["id"] for s in lastseen}
-                return {"objects": lastseen, "n_objects": len(protos), "static": True}
-            self._object_gist = gist
-        except Exception:
-            swallowed()
+        # ⊙⊙ ВЕЛИЧИНА ЗДЕСЬ — ЭСКИЗ 8×8, то есть 64 отсчёта, и она от плотности источника не
+        # выигрывает ничем. Серый ПОЭЛЕМЕНТЕН, поэтому прорежённый-и-посеревший совпадает с
+        # посеревшим-и-прорежённым БИТ В БИТ — а полнокадровый проход ради 64 чисел не нужен.
+        from process.video import _grey as _gr
+        step = max(1, arr.shape[0] // 8), max(1, arr.shape[1] // 8)
+        gist = _gr(arr[::step[0], ::step[1]]).reshape(-1)[:64]
+        gist = gist / (_np.linalg.norm(gist) + 1e-9)
+        prev = self._object_gist
+        if prev is not None and prev.shape == gist.shape and float(prev @ gist) > 0.985:
+            # scene unchanged — DON'T re-encode (no weight inflation from standing still), but the
+            # objects are still HELD, with the nearness they were last measured at.
+            lastseen = getattr(self, "_object_last_seen", [])
+            self._object_held = {s["id"] for s in lastseen}
+            return {"objects": lastseen, "n_objects": len(protos), "static": True}
+        self._object_gist = gist
         try:
             # ⊙⊙⊙ ОБНАРУЖЕНИЕ ЗНАЕТ, КУДА СМОТРИТ ГЛАЗ (полукруг зрения, `_depth_segments`). Взгляд
             # берётся у ТОГО ЖЕ удержания, которым саккада вела фовею на этом кадре — своего глаза
@@ -833,49 +830,46 @@ class SensorsMixin:
             _cn = _np.asarray(_fconf, dtype=float)
             _apr[oid] = _an if (_pa is None or _np.shape(_pa) != _np.shape(_an)) else 0.75 * _pa + 0.25 * _an
             _cpr[oid] = _cn if (_pc is None or _np.shape(_pc) != _np.shape(_cn)) else 0.75 * _pc + 0.25 * _cn
-            try:                                              # WHERE it is — the deictic pointer for «что это?»
-                mm = _np.asarray(m)
-                ys, xs = _np.where(mm)
-                H, W = mm.shape[:2]
-                _cx = float(xs.mean()) / max(1, W)
-                # ⊙⊙ DOES IT MOVE BY ITSELF — the second primitive of the coarse pathway (Igor 07-28:
-                # «у простейших животных работает движение относительно себя и размер»). A frog strikes
-                # at small-and-moving and flees from large-and-looming without knowing what either is;
-                # form and colour are the later luxury. A thing that slides across the view exactly as
-                # my own motion carries it is STANDING; one that slides differently is MOVING, and the
-                # two are different kinds of thing whatever they look like — a parked car and a passing
-                # one share every facet.
-                # Own drift is already published by the eye (`_ego_pub`), so this costs nothing: the
-                # residual is |Δcx − own drift| against ITS OWN spread, no threshold in pixels.
-                _pcx = getattr(self, "_object_prev_cx", None)
-                if _pcx is None:
-                    _pcx = self._object_prev_cx = {}
-                _mv = getattr(self, "_object_moving", None)
-                if _mv is None:
-                    _mv = self._object_moving = {}
-                _prev_cx = _pcx.get(oid)
-                if _prev_cx is not None:
-                    _pub = getattr(getattr(self, "_video_stream", None), "_ego_pub", None)
-                    _ego = (float(_pub[1]) / max(1, W)) if _pub else 0.0
-                    _res = abs((_cx - _prev_cx) - _ego)
-                    _rh = getattr(self, "_object_res_hist", None)
-                    if _rh is None:
-                        _rh = self._object_res_hist = []
-                    if len(_rh) >= 12:
-                        _rm = float(_np.mean(_rh)); _rs = float(_np.std(_rh)) or 1e-9
-                        _now = 1.0 if (_res - _rm) / _rs > 1.0 else 0.0
-                        _mv[oid] = _now if oid not in _mv else 0.75 * _mv[oid] + 0.25 * _now
-                    _rh.append(_res)
-                    if len(_rh) > 200:
-                        _rh.pop(0)
-                if _mask_mv is not None:     # …и оседает на объекте, а не прыгает
-                    _mv[oid] = _mask_mv if oid not in _mv else 0.75 * _mv[oid] + 0.25 * _mask_mv
-                _pcx[oid] = _cx
-                self._object_pos[oid] = {"cx": _cx,
-                                         "cy": float(ys.mean()) / max(1, H),
-                                         "bbox": [int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())]}
-            except Exception:
-                swallowed()
+            mm = _np.asarray(m)
+            ys, xs = _np.where(mm)
+            H, W = mm.shape[:2]
+            _cx = float(xs.mean()) / max(1, W)
+            # ⊙⊙ DOES IT MOVE BY ITSELF — the second primitive of the coarse pathway (Igor 07-28:
+            # «у простейших животных работает движение относительно себя и размер»). A frog strikes
+            # at small-and-moving and flees from large-and-looming without knowing what either is;
+            # form and colour are the later luxury. A thing that slides across the view exactly as
+            # my own motion carries it is STANDING; one that slides differently is MOVING, and the
+            # two are different kinds of thing whatever they look like — a parked car and a passing
+            # one share every facet.
+            # Own drift is already published by the eye (`_ego_pub`), so this costs nothing: the
+            # residual is |Δcx − own drift| against ITS OWN spread, no threshold in pixels.
+            _pcx = getattr(self, "_object_prev_cx", None)
+            if _pcx is None:
+                _pcx = self._object_prev_cx = {}
+            _mv = getattr(self, "_object_moving", None)
+            if _mv is None:
+                _mv = self._object_moving = {}
+            _prev_cx = _pcx.get(oid)
+            if _prev_cx is not None:
+                _pub = getattr(getattr(self, "_video_stream", None), "_ego_pub", None)
+                _ego = (float(_pub[1]) / max(1, W)) if _pub else 0.0
+                _res = abs((_cx - _prev_cx) - _ego)
+                _rh = getattr(self, "_object_res_hist", None)
+                if _rh is None:
+                    _rh = self._object_res_hist = []
+                if len(_rh) >= 12:
+                    _rm = float(_np.mean(_rh)); _rs = float(_np.std(_rh)) or 1e-9
+                    _now = 1.0 if (_res - _rm) / _rs > 1.0 else 0.0
+                    _mv[oid] = _now if oid not in _mv else 0.75 * _mv[oid] + 0.25 * _now
+                _rh.append(_res)
+                if len(_rh) > 200:
+                    _rh.pop(0)
+            if _mask_mv is not None:     # …и оседает на объекте, а не прыгает
+                _mv[oid] = _mask_mv if oid not in _mv else 0.75 * _mv[oid] + 0.25 * _mask_mv
+            _pcx[oid] = _cx
+            self._object_pos[oid] = {"cx": _cx,
+                                     "cy": float(ys.mean()) / max(1, H),
+                                     "bbox": [int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())]}
             seen.append({"id": oid, "known": known})
         # ⊘ DWELL is gone. It counted consecutive frames an object stayed in view, to stand in for «I am
         # near enough to learn about this» — but a distant façade can hold the field for a whole street
@@ -897,199 +891,196 @@ class SensorsMixin:
         # fray carries how much the company CHANGED: a street that keeps its furniture barely frays the
         # portrait, turning into a new one sheds it fast — which is the boundary, found by the chunker
         # rather than declared by me (five declared boundaries failed today).
-        try:
-            _pbt = getattr(self, "_place_by_things", None)
-            if _pbt is None:
-                _pbt = self._place_by_things = BeliefCore(n_units=_SCENE_UNITS, seed=_SCENE_SEED + 5)
-            _prev_held = getattr(self, "_object_held", None) or set()
-            _fresh = len(now_held - _prev_held) / float(len(now_held) or 1)
-            _items = [(o, protos[o]) for o in sorted(now_held) if o in protos]
-            if _items:
-                _pbt.accrete_window(_items, fray=1.0 + float(_fresh))
-                # WHICH place this is — the chunk that DEEPENED if the road came back to one it knows,
-                # a fresh one otherwise. Same read `_lay_stretch` uses; anything else picks an arbitrary
-                # durable and the succession fills with transitions that were never driven.
-                # ⊙⊙⊙ WHERE AM I — BY RESONANCE, not by which chunk happened to deepen. Vision lives in
-                # the SAME wave field as thought (superposition · attractors · abstractions = chunk of
-                # chunks · the asym «what follows what»), so a place has to be recognised the way every
-                # other chunk is: superpose what the window holds and let the field SETTLE.
-                # This is the answer to what the lap gate exposed — objects survive a pass well (38 of
-                # 50 seen on more than one lap) while places did not (3 of 13), because a chunk was
-                # identified by WHERE IT WAS CUT: the window overflows at a different point on the
-                # second pass, so the composition differs and a new place is born. A settle does not
-                # care where the cut fell — a similar company answers on the same attractor. The same
-                # disease killed five stretch-boundary rules today; this is the cure for both floors.
-                # ⊙⊙⊙ …AND THE FIELD STANDS BETWEEN FRAMES (Igor 07-29: «оно каждый раз считается заново,
-                # а мы во многих местах начинали считать что ИЗМЕНИЛОСЬ в волне; зрение у человека тоже
-                # мониторит только изменения в кадре»). Re-deriving the place from scratch every frame
-                # made two near-identical windows two independent draws: the place lived a MEDIAN OF
-                # THREE FRAMES, 47% of visits ≤2, and the succession laid over that chatter carried no
-                # order at all (5% of transitions repeated across laps against 4% for a shuffle of the
-                # same places — while the recorded path repeats to 0.21 m). `track` keeps the field and
-                # lets the percept pull it only as hard as the company CHANGED, so staying put costs
-                # nothing and leaving requires the world to actually turn over.
-                # ⊘ And this is what let «take whatever chunk just deepened» go. That branch existed
-                # because a from-scratch settle answered with a known place only 10% of the time (985
-                # asks, 101 answers — `_nearest` scans every planted node and the place core holds the
-                # objects too, so a superposition of two or three held things sits nearer one of THEM
-                # than the chunk over them). A standing field does not need rescuing: a chunk the
-                # window just formed is planted into W by the chunker, and the field slides into that
-                # basin by itself, so planting stays the chunker's job and NAMING stays the field's.
-                # ⊙⊙⊙⊙ «ГДЕ Я» — НЕПРЕРЫВНЫЙ СЛЕД, А НЕ ИМЯ МЕСТА (Igor 07-29: «а что если нет никаких
-                # А-Б… есть только объекты, а остальное различается ВРЕМЕНЕМ, а не порядком между ними»
-                # · «чанкование — это деление непрерывного» · «время — единственная величина, что не
-                # подчиняется зданиям: оно несущая конструкция, что даёт и порядок, и стабильность»).
-                # Профиль кадра = суперпозиция удерживаемых вещей, ВЗВЕШЕННАЯ давностью каждой (`_hold`
-                # и есть затухающий след). Он ложится в ГИППОКАМП, который сливает похожие снимки при
-                # добавлении — накопление по сходству вместо нарезки, поэтому границы нет НИГДЕ.
-                # Мерено на записи (учим на 3 кругах, спрашиваем на 4-м, эталон — позы):
-                #   ошибка «где я» медиана 2.3 м · 80% в пределах 10 м · случайный снимок 73.6 м / 7%
-                # — против 1.2 м у `see_place` с его геометрическим кодером, и это ИЗ ОДНИХ ВЕЩЕЙ И
-                # ВРЕМЕНИ. Память сама села на 427 снимков за 3 круга (≈ один на 2.4 м пути): слияние
-                # сделало то, чего пять правил границы не смогли.
-                # ⊗ И почему ушёл именованный этаж: тот же замер даёт чанк-коду места **0.000** —
-                # одна физическая точка на другом круге получает ДРУГОЕ имя чаще чем в половине случаев
-                # (при том что чанки переживают круг на 95%). Всё, что чинилось над ним 07-29 — стоячее
-                # поле, съём по рунгу, остаток, арифметика прайора — стояло на этом нуле.
-                _hold_keys = [k for k, w in (_pbt._hold or {}).items() if w > 0.2]
-                if len(_hold_keys) >= 2:
-                    try:
-                        _trace = getattr(self, "_place_trace", None)
-                        if _trace is None:
-                            from core.phase_memory import PhaseMemory
-                            _trace = self._place_trace = PhaseMemory()
-                        # ⊙⊙⊙⊙ НОСИТЕЛЬ — ГЕОМЕТРИЯ СЦЕНЫ, А НЕ ВЕЩИ (Igor 07-29: «а что нам мешает
-                        # сделать PPA или близкое? вдруг мы опять пропустили важный орган»). Орган НЕ
-                        # пропущен — пропущена СВЯЗЬ: `_scene_views` и есть код сцены-картинки той же
-                        # природы, что PPA («место есть его геометрия»), он держит гейт карты на 100% и
-                        # различает своё от чужого 0.828/−0.067 = 0.896 — вчетверо сильнее профиля вещей
-                        # (0.353). Носитель его не спрашивал ВОВСЕ: два ответа на «где я» жили рядом.
-                        # ⊗⊗ И АТРИБУЦИЯ ПЕРЕВЕРНУЛА ВЫВОД. Сумма трёх голосов (быстрый след вещей ⊕
-                        # медленный ⊕ геометрия) даёт 0.8 м и хвост 1%; ГЕОМЕТРИЯ ОДНА — **0.4 м, хвост
-                        # 0%, 100% в пределах 10 м**, и предсказание на 40 м 89% против 84%. Следы вещей
-                        # не добавляют ничего, они слегка мешают ⇒ весь объектный носитель СУБСУМИРОВАН
-                        # кодом, который уже стоял. Поэтому здесь ровно один вход, а не три.
-                        _geo = getattr(self, "_scene_focus", None)
-                        if _geo is None or not _np.any(_geo):
-                            raise ValueError("нет геометрии сцены — see_place не кормили")
-                        _prof = _pbt._project(_np.asarray(_geo, dtype=float))
-                        # ⊙⊙⊙⊙ …И ВТОРОЕ МНЕНИЕ — не слагаемое, а СВЕРКА (Igor 07-29: «суммирование и не
-                        # должно работать, это операция не очень биологичная» · «если три дают близкое к
-                        # 100 и геометрия тоже 100, вместе они дают ту самую УВЕРЕННОСТЬ, которая есть у
-                        # человека»). Параллельные пространственные коды в мозге не склеиваются — они
-                        # сверяются, и расхождение между ними запускает переориентировку. Ценность
-                        # второго кода не в точности поверх 100%, а в том, что СОВПАДЕНИЕ двух источников,
-                        # построенных из РАЗНОГО (форма сцены · какие вещи и как давно), говорит «я точно
-                        # здесь», а расхождение — «я потерялся».
-                        # ⊙ И это попадает в давнюю дыру: `conf` — буквально константа 0.6, а «насколько
-                        # я знаю» как величина НЕ НАЙДЕНА (отвергнуты замером: разброс команд —
-                        # циркулярен · разброс исходов — одинаков в обоих мирах · сходство вспомненного —
-                        # вырождено 0.993 · знание маршрута — ровно 0.000). Согласие двух независимых
-                        # кодов не циркулярно: ни один не участвует в построении другого.
-                        _slow = getattr(self, "_place_slow", None)
-                        if _slow is None:
-                            _slow = self._place_slow = {}
-                        for _k in list(_slow):
-                            _slow[_k] *= 0.95
-                            if _slow[_k] < 1e-3:
-                                del _slow[_k]
-                        for _k in (k for k, w in (_pbt._hold or {}).items()
-                                   if w > 0.9 and not str(k).startswith("chunk:")):
-                            _slow[_k] = _slow.get(_k, 0.0) + 1.0
-                        _fast, _ = _pbt.superpose(_hold_keys,
-                                                  weights=[_pbt._hold.get(k, 1.0) for k in _hold_keys])
-                        _sk = list(_slow)
-                        _slw, _ = (_pbt.superpose(_sk, weights=[_slow[k] for k in _sk])
-                                   if _sk else (_fast, None))
-                        _prof_obj = _np.concatenate([_fast, _slw])
-                        _trace_obj = getattr(self, "_place_trace_obj", None)
-                        if _trace_obj is None:
-                            from core.phase_memory import PhaseMemory as _PM
-                            _trace_obj = self._place_trace_obj = _PM()
-                        # СПРАШИВАЕМ ПРЕЖДЕ ЧЕМ ЗАПОМНИТЬ — иначе «был ли я тут» отвечает сам себе
-                        # текущим кадром (самореференция, которой этот проект уже был бит).
-                        # ⊙⊙ …И СТРОГО СТАРШЕ, ЧЕМ ПОМНИТ САМО ОКНО. След пополняется каждый кадр, так
-                        # что ближайшим всегда окажется «я был тут секунду назад» — ответ верный и
-                        # бесполезный. Порог не выбран, а ВЫВЕДЕН из констант окна: член живёт в нём
-                        # ln(drop)/ln(decay) = ln(0.2)/ln(0.85) ≈ 10 шагов, и всё, что моложе, — это
-                        # текущий проезд, а не воспоминание о прошлом.
-                        _step = int(getattr(self, "_place_step", 0)) + 1
-                        self._place_step = _step
-                        _age = float(_np.log(0.2) / _np.log(0.85))
-                        _got = _trace.retrieve(_prof, top_k=1, min_similarity=0.0, adaptive=False,
-                                               min_age_seconds=_age, now=float(_step))
-                        self._place_here = (float(_got[0][2].ts), float(_got[0][1])) if _got else None
-                        # ⊙окно: адрес места наружу — читает `carrier_localise_probe`
-                        # ⊙⊙⊙ …И «ЧТО ДАЛЬШЕ» — СЛЕДУЮЩИЙ СНИМОК ВДОЛЬ СЛЕДА. Снимки несут метку
-                        # времени, значит ПОРЯДОК В НИХ УЖЕ ЕСТЬ: учить рёбра не нужно, их не
-                        # существует. Предсказание = «в прошлый раз, когда я был здесь, что было
-                        # следом», и шаг вперёд тоже не константа — он равен разрыву между вспомненным
-                        # снимком и его преемником («на столько же, на сколько тогда»).
-                        # ⊙ Igor 07-29: «время — несущая конструкция, что даёт И ПОРЯДОК, и
-                        # стабильность непрерывности». Прежнее «что дальше» читалось ребром графа над
-                        # именами мест, а тот этаж различает 0.000 — предсказывать было НЕЧЕМ.
-                        self._place_next = None
-                        if _got:
-                            _hts = float(_got[0][2].ts)
-                            _nxt = None
-                            for _s in (_trace._snapshots or ()):
-                                _t = float(getattr(_s, "ts", -1.0))
-                                if _t > _hts and (_nxt is None or _t < _nxt[0]):
-                                    _nxt = (_t, _s)
-                            if _nxt is not None:
-                                # наружу идёт СОДЕРЖИМОЕ, а не ярлык: волну можно сравнить с тем, что
-                                # придёт, и получить невязку — ярлык этого не умеет
-                                self._place_next = (_nxt[0], _hts, _nxt[1].phases)
-                                # ⊙окно: «что дальше» наружу — читает `ahead_probe`
-                        # …и ВТОРОЕ МНЕНИЕ спрашивается ТЕМ ЖЕ вопросом у своего следа. Согласие = как
-                        # далеко в ШАГАХ разошлись два ответа: оба указывают на момент прошлого, и если
-                        # указывают на ОДИН — субстрат в этом месте уверен.
-                        _got_o = _trace_obj.retrieve(_prof_obj, top_k=1, min_similarity=0.0,
-                                                     adaptive=False, min_age_seconds=_age,
-                                                     now=float(_step))
-                        # ⚠ Наружу идут ОБА ответа, а не только их разница в шагах: одно место,
-                        # посещённое на четырёх кругах, даёт снимки в сотнях шагов друг от друга, так что
-                        # разница в ШАГАХ может означать «оба указали сюда же, но на разные проезды».
-                        # Честно судить о согласии можно только переведя оба ответа в положение.
-                        # ⊙окно: второе мнение о месте — читает `kidnap_probe`
-                        self._place_here_obj = ((float(_got_o[0][2].ts), float(_got_o[0][1]))
-                                                if _got_o else None)
-                        # ⊙⊙⊙ СОГЛАСИЕ МЕРЯЕТСЯ СХОДСТВОМ ДВУХ ВСПОМНЕННЫХ МЕСТ, А НЕ РАЗНИЦЕЙ ШАГОВ.
-                        # Шаги путают круги: одно место, посещённое четырежды, даёт снимки в сотнях шагов
-                        # друг от друга, так что «разошлись на 354» может значить «оба указали СЮДА ЖЕ, на
-                        # разные проезды» — на этом первая версия и попалась. Геометрия того же места на
-                        # другом круге похожа, поэтому сравнение самих профилей отвечает на нужный вопрос
-                        # и не требует ни поз, ни метров, которых у субстрата нет.
-                        self._place_agree = None
-                        if _got and _got_o:
-                            _t_obj = float(_got_o[0][2].ts)
-                            _sn = next((s for s in (_trace._snapshots or ())
-                                        if abs(float(getattr(s, "ts", -1.0)) - _t_obj) < 0.5), None)
-                            if _sn is not None:
-                                self._place_agree = float(
-                                    _np.cos(_np.asarray(_sn.phases, dtype=float)
-                                            - _np.asarray(_got[0][2].phases, dtype=float)).mean())
-                        self._place_profile = _prof      # ⊙окно: тот же профиль, что лёг в след — читают пробы места
-                        _trace.add(_prof, ts=float(_step))
-                        _trace_obj.add(_prof_obj, ts=float(_step))
-                    except Exception:
-                        # ⚠ Этот `except` уже проглотил один NameError на 1355 кадров подряд: шаг
-                        # носителя рос, снимков в следе было НОЛЬ, и снаружи всё выглядело живым.
-                        # Поэтому проба печатает и «шагов носителя», и «снимков в следе» — расхождение
-                        # между ними и есть признак проглоченной ошибки.
-                        self._place_here = None
-                # ⊗⊗ СНЯТ ЦЕЛИКОМ ЭТАЖ ИМЁН (07-29): узнавание места резонансом по durable-чанкам
-                # (`track` со стоячим полем, съём `durables_at(False)`), грубый ответ `_region_now` по
-                # L2, и весь маршрут поверх них — рёбра A→B, `_place_things_expect`, familiarity.
-                # Всё это делило непрерывное, и замер даёт этому этажу 0.000 различения: одна точка на
-                # другом круге зовётся по-другому чаще чем в половине случаев. Продакшен-потребителей у
-                # снятого не было ни одного — только пробы. −60 строк, и «где я» отвечается лучше.
-                # ⊗ Не пере-пробовать (мерено 07-29): граница перегона пятью правилами · медленный этаж
-                # как ещё один уровень чанков (район жил 3 кадра, не медленнее места) · посадка чанка
-                # остатком (город схлопнулся до 6 мест) · веса давности В ЭТУ суперпозицию (запас 1.19×
-                # → 1.10×: взвешенное сравнивалось с чанками из невзвешенного).
-        except Exception:
-            swallowed()
+        _pbt = getattr(self, "_place_by_things", None)
+        if _pbt is None:
+            _pbt = self._place_by_things = BeliefCore(n_units=_SCENE_UNITS, seed=_SCENE_SEED + 5)
+        _prev_held = getattr(self, "_object_held", None) or set()
+        _fresh = len(now_held - _prev_held) / float(len(now_held) or 1)
+        _items = [(o, protos[o]) for o in sorted(now_held) if o in protos]
+        if _items:
+            _pbt.accrete_window(_items, fray=1.0 + float(_fresh))
+            # WHICH place this is — the chunk that DEEPENED if the road came back to one it knows,
+            # a fresh one otherwise. Same read `_lay_stretch` uses; anything else picks an arbitrary
+            # durable and the succession fills with transitions that were never driven.
+            # ⊙⊙⊙ WHERE AM I — BY RESONANCE, not by which chunk happened to deepen. Vision lives in
+            # the SAME wave field as thought (superposition · attractors · abstractions = chunk of
+            # chunks · the asym «what follows what»), so a place has to be recognised the way every
+            # other chunk is: superpose what the window holds and let the field SETTLE.
+            # This is the answer to what the lap gate exposed — objects survive a pass well (38 of
+            # 50 seen on more than one lap) while places did not (3 of 13), because a chunk was
+            # identified by WHERE IT WAS CUT: the window overflows at a different point on the
+            # second pass, so the composition differs and a new place is born. A settle does not
+            # care where the cut fell — a similar company answers on the same attractor. The same
+            # disease killed five stretch-boundary rules today; this is the cure for both floors.
+            # ⊙⊙⊙ …AND THE FIELD STANDS BETWEEN FRAMES (Igor 07-29: «оно каждый раз считается заново,
+            # а мы во многих местах начинали считать что ИЗМЕНИЛОСЬ в волне; зрение у человека тоже
+            # мониторит только изменения в кадре»). Re-deriving the place from scratch every frame
+            # made two near-identical windows two independent draws: the place lived a MEDIAN OF
+            # THREE FRAMES, 47% of visits ≤2, and the succession laid over that chatter carried no
+            # order at all (5% of transitions repeated across laps against 4% for a shuffle of the
+            # same places — while the recorded path repeats to 0.21 m). `track` keeps the field and
+            # lets the percept pull it only as hard as the company CHANGED, so staying put costs
+            # nothing and leaving requires the world to actually turn over.
+            # ⊘ And this is what let «take whatever chunk just deepened» go. That branch existed
+            # because a from-scratch settle answered with a known place only 10% of the time (985
+            # asks, 101 answers — `_nearest` scans every planted node and the place core holds the
+            # objects too, so a superposition of two or three held things sits nearer one of THEM
+            # than the chunk over them). A standing field does not need rescuing: a chunk the
+            # window just formed is planted into W by the chunker, and the field slides into that
+            # basin by itself, so planting stays the chunker's job and NAMING stays the field's.
+            # ⊙⊙⊙⊙ «ГДЕ Я» — НЕПРЕРЫВНЫЙ СЛЕД, А НЕ ИМЯ МЕСТА (Igor 07-29: «а что если нет никаких
+            # А-Б… есть только объекты, а остальное различается ВРЕМЕНЕМ, а не порядком между ними»
+            # · «чанкование — это деление непрерывного» · «время — единственная величина, что не
+            # подчиняется зданиям: оно несущая конструкция, что даёт и порядок, и стабильность»).
+            # Профиль кадра = суперпозиция удерживаемых вещей, ВЗВЕШЕННАЯ давностью каждой (`_hold`
+            # и есть затухающий след). Он ложится в ГИППОКАМП, который сливает похожие снимки при
+            # добавлении — накопление по сходству вместо нарезки, поэтому границы нет НИГДЕ.
+            # Мерено на записи (учим на 3 кругах, спрашиваем на 4-м, эталон — позы):
+            #   ошибка «где я» медиана 2.3 м · 80% в пределах 10 м · случайный снимок 73.6 м / 7%
+            # — против 1.2 м у `see_place` с его геометрическим кодером, и это ИЗ ОДНИХ ВЕЩЕЙ И
+            # ВРЕМЕНИ. Память сама села на 427 снимков за 3 круга (≈ один на 2.4 м пути): слияние
+            # сделало то, чего пять правил границы не смогли.
+            # ⊗ И почему ушёл именованный этаж: тот же замер даёт чанк-коду места **0.000** —
+            # одна физическая точка на другом круге получает ДРУГОЕ имя чаще чем в половине случаев
+            # (при том что чанки переживают круг на 95%). Всё, что чинилось над ним 07-29 — стоячее
+            # поле, съём по рунгу, остаток, арифметика прайора — стояло на этом нуле.
+            _hold_keys = [k for k, w in (_pbt._hold or {}).items() if w > 0.2]
+            if len(_hold_keys) >= 2:
+                try:
+                    _trace = getattr(self, "_place_trace", None)
+                    if _trace is None:
+                        from core.phase_memory import PhaseMemory
+                        _trace = self._place_trace = PhaseMemory()
+                    # ⊙⊙⊙⊙ НОСИТЕЛЬ — ГЕОМЕТРИЯ СЦЕНЫ, А НЕ ВЕЩИ (Igor 07-29: «а что нам мешает
+                    # сделать PPA или близкое? вдруг мы опять пропустили важный орган»). Орган НЕ
+                    # пропущен — пропущена СВЯЗЬ: `_scene_views` и есть код сцены-картинки той же
+                    # природы, что PPA («место есть его геометрия»), он держит гейт карты на 100% и
+                    # различает своё от чужого 0.828/−0.067 = 0.896 — вчетверо сильнее профиля вещей
+                    # (0.353). Носитель его не спрашивал ВОВСЕ: два ответа на «где я» жили рядом.
+                    # ⊗⊗ И АТРИБУЦИЯ ПЕРЕВЕРНУЛА ВЫВОД. Сумма трёх голосов (быстрый след вещей ⊕
+                    # медленный ⊕ геометрия) даёт 0.8 м и хвост 1%; ГЕОМЕТРИЯ ОДНА — **0.4 м, хвост
+                    # 0%, 100% в пределах 10 м**, и предсказание на 40 м 89% против 84%. Следы вещей
+                    # не добавляют ничего, они слегка мешают ⇒ весь объектный носитель СУБСУМИРОВАН
+                    # кодом, который уже стоял. Поэтому здесь ровно один вход, а не три.
+                    _geo = getattr(self, "_scene_focus", None)
+                    if _geo is None or not _np.any(_geo):
+                        raise ValueError("нет геометрии сцены — see_place не кормили")
+                    _prof = _pbt._project(_np.asarray(_geo, dtype=float))
+                    # ⊙⊙⊙⊙ …И ВТОРОЕ МНЕНИЕ — не слагаемое, а СВЕРКА (Igor 07-29: «суммирование и не
+                    # должно работать, это операция не очень биологичная» · «если три дают близкое к
+                    # 100 и геометрия тоже 100, вместе они дают ту самую УВЕРЕННОСТЬ, которая есть у
+                    # человека»). Параллельные пространственные коды в мозге не склеиваются — они
+                    # сверяются, и расхождение между ними запускает переориентировку. Ценность
+                    # второго кода не в точности поверх 100%, а в том, что СОВПАДЕНИЕ двух источников,
+                    # построенных из РАЗНОГО (форма сцены · какие вещи и как давно), говорит «я точно
+                    # здесь», а расхождение — «я потерялся».
+                    # ⊙ И это попадает в давнюю дыру: `conf` — буквально константа 0.6, а «насколько
+                    # я знаю» как величина НЕ НАЙДЕНА (отвергнуты замером: разброс команд —
+                    # циркулярен · разброс исходов — одинаков в обоих мирах · сходство вспомненного —
+                    # вырождено 0.993 · знание маршрута — ровно 0.000). Согласие двух независимых
+                    # кодов не циркулярно: ни один не участвует в построении другого.
+                    _slow = getattr(self, "_place_slow", None)
+                    if _slow is None:
+                        _slow = self._place_slow = {}
+                    for _k in list(_slow):
+                        _slow[_k] *= 0.95
+                        if _slow[_k] < 1e-3:
+                            del _slow[_k]
+                    for _k in (k for k, w in (_pbt._hold or {}).items()
+                               if w > 0.9 and not str(k).startswith("chunk:")):
+                        _slow[_k] = _slow.get(_k, 0.0) + 1.0
+                    _fast, _ = _pbt.superpose(_hold_keys,
+                                              weights=[_pbt._hold.get(k, 1.0) for k in _hold_keys])
+                    _sk = list(_slow)
+                    _slw, _ = (_pbt.superpose(_sk, weights=[_slow[k] for k in _sk])
+                               if _sk else (_fast, None))
+                    _prof_obj = _np.concatenate([_fast, _slw])
+                    _trace_obj = getattr(self, "_place_trace_obj", None)
+                    if _trace_obj is None:
+                        from core.phase_memory import PhaseMemory as _PM
+                        _trace_obj = self._place_trace_obj = _PM()
+                    # СПРАШИВАЕМ ПРЕЖДЕ ЧЕМ ЗАПОМНИТЬ — иначе «был ли я тут» отвечает сам себе
+                    # текущим кадром (самореференция, которой этот проект уже был бит).
+                    # ⊙⊙ …И СТРОГО СТАРШЕ, ЧЕМ ПОМНИТ САМО ОКНО. След пополняется каждый кадр, так
+                    # что ближайшим всегда окажется «я был тут секунду назад» — ответ верный и
+                    # бесполезный. Порог не выбран, а ВЫВЕДЕН из констант окна: член живёт в нём
+                    # ln(drop)/ln(decay) = ln(0.2)/ln(0.85) ≈ 10 шагов, и всё, что моложе, — это
+                    # текущий проезд, а не воспоминание о прошлом.
+                    _step = int(getattr(self, "_place_step", 0)) + 1
+                    self._place_step = _step
+                    _age = float(_np.log(0.2) / _np.log(0.85))
+                    _got = _trace.retrieve(_prof, top_k=1, min_similarity=0.0, adaptive=False,
+                                           min_age_seconds=_age, now=float(_step))
+                    self._place_here = (float(_got[0][2].ts), float(_got[0][1])) if _got else None
+                    # ⊙окно: адрес места наружу — читает `carrier_localise_probe`
+                    # ⊙⊙⊙ …И «ЧТО ДАЛЬШЕ» — СЛЕДУЮЩИЙ СНИМОК ВДОЛЬ СЛЕДА. Снимки несут метку
+                    # времени, значит ПОРЯДОК В НИХ УЖЕ ЕСТЬ: учить рёбра не нужно, их не
+                    # существует. Предсказание = «в прошлый раз, когда я был здесь, что было
+                    # следом», и шаг вперёд тоже не константа — он равен разрыву между вспомненным
+                    # снимком и его преемником («на столько же, на сколько тогда»).
+                    # ⊙ Igor 07-29: «время — несущая конструкция, что даёт И ПОРЯДОК, и
+                    # стабильность непрерывности». Прежнее «что дальше» читалось ребром графа над
+                    # именами мест, а тот этаж различает 0.000 — предсказывать было НЕЧЕМ.
+                    self._place_next = None
+                    if _got:
+                        _hts = float(_got[0][2].ts)
+                        _nxt = None
+                        for _s in (_trace._snapshots or ()):
+                            _t = float(getattr(_s, "ts", -1.0))
+                            if _t > _hts and (_nxt is None or _t < _nxt[0]):
+                                _nxt = (_t, _s)
+                        if _nxt is not None:
+                            # наружу идёт СОДЕРЖИМОЕ, а не ярлык: волну можно сравнить с тем, что
+                            # придёт, и получить невязку — ярлык этого не умеет
+                            self._place_next = (_nxt[0], _hts, _nxt[1].phases)
+                            # ⊙окно: «что дальше» наружу — читает `ahead_probe`
+                    # …и ВТОРОЕ МНЕНИЕ спрашивается ТЕМ ЖЕ вопросом у своего следа. Согласие = как
+                    # далеко в ШАГАХ разошлись два ответа: оба указывают на момент прошлого, и если
+                    # указывают на ОДИН — субстрат в этом месте уверен.
+                    _got_o = _trace_obj.retrieve(_prof_obj, top_k=1, min_similarity=0.0,
+                                                 adaptive=False, min_age_seconds=_age,
+                                                 now=float(_step))
+                    # ⚠ Наружу идут ОБА ответа, а не только их разница в шагах: одно место,
+                    # посещённое на четырёх кругах, даёт снимки в сотнях шагов друг от друга, так что
+                    # разница в ШАГАХ может означать «оба указали сюда же, но на разные проезды».
+                    # Честно судить о согласии можно только переведя оба ответа в положение.
+                    # ⊙окно: второе мнение о месте — читает `kidnap_probe`
+                    self._place_here_obj = ((float(_got_o[0][2].ts), float(_got_o[0][1]))
+                                            if _got_o else None)
+                    # ⊙⊙⊙ СОГЛАСИЕ МЕРЯЕТСЯ СХОДСТВОМ ДВУХ ВСПОМНЕННЫХ МЕСТ, А НЕ РАЗНИЦЕЙ ШАГОВ.
+                    # Шаги путают круги: одно место, посещённое четырежды, даёт снимки в сотнях шагов
+                    # друг от друга, так что «разошлись на 354» может значить «оба указали СЮДА ЖЕ, на
+                    # разные проезды» — на этом первая версия и попалась. Геометрия того же места на
+                    # другом круге похожа, поэтому сравнение самих профилей отвечает на нужный вопрос
+                    # и не требует ни поз, ни метров, которых у субстрата нет.
+                    self._place_agree = None
+                    if _got and _got_o:
+                        _t_obj = float(_got_o[0][2].ts)
+                        _sn = next((s for s in (_trace._snapshots or ())
+                                    if abs(float(getattr(s, "ts", -1.0)) - _t_obj) < 0.5), None)
+                        if _sn is not None:
+                            self._place_agree = float(
+                                _np.cos(_np.asarray(_sn.phases, dtype=float)
+                                        - _np.asarray(_got[0][2].phases, dtype=float)).mean())
+                    self._place_profile = _prof      # ⊙окно: тот же профиль, что лёг в след — читают пробы места
+                    _trace.add(_prof, ts=float(_step))
+                    _trace_obj.add(_prof_obj, ts=float(_step))
+                except Exception:
+                    # ⚠ Этот `except` уже проглотил один NameError на 1355 кадров подряд: шаг
+                    # носителя рос, снимков в следе было НОЛЬ, и снаружи всё выглядело живым.
+                    # Поэтому проба печатает и «шагов носителя», и «снимков в следе» — расхождение
+                    # между ними и есть признак проглоченной ошибки.
+                    self._place_here = None
+            # ⊗⊗ СНЯТ ЦЕЛИКОМ ЭТАЖ ИМЁН (07-29): узнавание места резонансом по durable-чанкам
+            # (`track` со стоячим полем, съём `durables_at(False)`), грубый ответ `_region_now` по
+            # L2, и весь маршрут поверх них — рёбра A→B, `_place_things_expect`, familiarity.
+            # Всё это делило непрерывное, и замер даёт этому этажу 0.000 различения: одна точка на
+            # другом круге зовётся по-другому чаще чем в половине случаев. Продакшен-потребителей у
+            # снятого не было ни одного — только пробы. −60 строк, и «где я» отвечается лучше.
+            # ⊗ Не пере-пробовать (мерено 07-29): граница перегона пятью правилами · медленный этаж
+            # как ещё один уровень чанков (район жил 3 кадра, не медленнее места) · посадка чанка
+            # остатком (город схлопнулся до 6 мест) · веса давности В ЭТУ суперпозицию (запас 1.19×
+            # → 1.10×: взвешенное сравнивалось с чанками из невзвешенного).
         self._object_held = now_held
         self._object_last_seen = seen
         # «не ответил — пропустили»: the question is tied to the SHARED view; if the object left the field,
@@ -2917,22 +2908,16 @@ class SensorsMixin:
         # Parvo colour stream → its own slot; cross-time STDP binds colour with meaning + felt
         # exactly like the magno edges (silent on a greyscale frame). The «what is it» pathway —
         # real video shows category (cat vs dog) lives in colour, not in the achromatic edges.
-        try:                                          # one chroma pass gives both hue (θ) and saturation (r)
-            cc = _np.asarray(self._cortical_chromatic_adapter.encode_complex(_np.asarray(image)))
-            cmag = _np.abs(cc)
-            chroma_phases = (_np.angle(cc) % (2 * _np.pi)) if _np.any(cmag > 1e-9) else _np.zeros(cc.size)
-            chroma_gain = cmag / (cmag.max() + 1e-12)
-            self._set_cortical_input_slot(*self.CORTICAL_CHROMATIC_SLOTS, chroma_phases, gain=chroma_gain)
-        except Exception:
-            swallowed()
-        try:
-            if _awake_to_frame:                      # a SEEN frame = user present, but ONLY a real
-                self._mark_user_activity()           # external one: a saccade scan-fixation is the eye
-            #                                          moving (not the user), and a driven car POV /
-            #                                          empty-room webcam are not either. Streaming
-            #                                          presence is PERSON-gated in _sense_camera_presence.
-        except Exception:
-            swallowed()
+        cc = _np.asarray(self._cortical_chromatic_adapter.encode_complex(_np.asarray(image)))
+        cmag = _np.abs(cc)
+        chroma_phases = (_np.angle(cc) % (2 * _np.pi)) if _np.any(cmag > 1e-9) else _np.zeros(cc.size)
+        chroma_gain = cmag / (cmag.max() + 1e-12)
+        self._set_cortical_input_slot(*self.CORTICAL_CHROMATIC_SLOTS, chroma_phases, gain=chroma_gain)
+        if _awake_to_frame:                      # a SEEN frame = user present, but ONLY a real
+            self._mark_user_activity()           # external one: a saccade scan-fixation is the eye
+        #                                          moving (not the user), and a driven car POV /
+        #                                          empty-room webcam are not either. Streaming
+        #                                          presence is PERSON-gated in _sense_camera_presence.
         # Movement = surprise: the frame-to-frame phase change, read under the substrate's
         # precision, drives NE/ACh via the existing appraisal (active inference — the
         # DIFFERENCE between frames is the signal). No FramePredictor: the previous frame IS
@@ -2964,27 +2949,21 @@ class SensorsMixin:
             except Exception:
                 focus = 0.0
             surprise = precision_weighted_surprise(prox_slow, prox_fast, focus)
-            try:                                     # saccadic suppression: a fixation JUMP within a scan
-                if _awake_to_frame:                  # is the EYE moving, not the WORLD, so the scan's own
-                    self._appraise_and_apply(surprise)   # efference mutes the cross-fixation jolt — the brain
-                    self._emit_prediction_error("зрение", surprise, "резкая смена вида")   # blanks the cortex
-                    self._relay_attend("visual", surprise)   # feed the relay: routine vision adapts, a jolt keeps it sharp
-                #                                          mid-saccade. Real visual surprise is cross-FRAME.
-            except Exception:
-                swallowed()
+            if _awake_to_frame:                  # is the EYE moving, not the WORLD, so the scan's own
+                self._appraise_and_apply(surprise)   # efference mutes the cross-fixation jolt — the brain
+                self._emit_prediction_error("зрение", surprise, "резкая смена вида")   # blanks the cortex
+                self._relay_attend("visual", surprise)   # feed the relay: routine vision adapts, a jolt keeps it sharp
+            #                                          mid-saccade. Real visual surprise is cross-FRAME.
         # Lived-vs-seen (§11), READ before WRITE (no self-match, like sound recognition):
         # the frame resonates with felt-bound VISUAL memories and re-awakens THEIR affect —
         # a sight echoing a charged moment colours the mood; one resonant with nothing
         # charged stays flat. Same _evoked_affect as text (shape-filtered → visual only).
         evoked_v = 0.0
-        try:
-            ev_val, ev_int = self._evoked_affect(phases)
-            if ev_int > 0.0:
-                evoked_v = float(ev_val)
-                self.loop._pending_felt_valence = (
-                    float(self.loop._pending_felt_valence or 0.0) + ev_val)
-        except Exception:
-            swallowed()
+        ev_val, ev_int = self._evoked_affect(phases)
+        if ev_int > 0.0:
+            evoked_v = float(ev_val)
+            self.loop._pending_felt_valence = (
+                float(self.loop._pending_felt_valence or 0.0) + ev_val)
         # Remember — a SEEN frame is a hippocampal episode (a visual signature bound to «how
         # I felt when I saw it»), but only when it's worth a memory: visually NEW (motion /
         # scene-change surprise) OR a CHARGED moment, else a neutral static frame isn't
@@ -2994,54 +2973,48 @@ class SensorsMixin:
         # Recognise FIRST — a named view («дорога») carries its WORD into the memory's text so recall can
         # SAY it; an unlabelled cold view records the honest PERCEPT (movement) instead — never a bare «увиденное».
         seen_concept = None
-        try:
-            _env = features["envelope"] if features is not None else self._visual_envelope(image)
-            if label:
-                self.vision_concepts.learn(_env, label)
-            seen_concept, _ = self.vision_concepts.recognize(_env)
-        except Exception:
-            swallowed()
-        try:
-            felt = self._felt_context()
-            # «стоит ли памяти» — SUBSTRATE-RELATIVE on a stream: the fixed bars (surprise 0.1,
-            # |valence| 0.15) were tuned for occasional stills, but a live road keeps motion-surprise
-            # above the one AND a post-crash mood above the other on EVERY saccade — 600 sim-s of
-            # driving planted 13.3k «seen» episodes, «помнил каждый взгляд» (Igor: я не помню все
-            # светофоры — только из ряда вон). Both bars now ride their OWN recent distributions
-            # (mean+2σ, the house primitive): an episode takes an OUTLIER — a surprise beyond the
-            # flow's norm or a charge SPIKE beyond the current mood (sustained gloom is a baseline,
-            # not a per-glance memory). Sparse stills (few samples) keep the old fixed bars.
-            from collections import deque
-            s_hist = getattr(self, "_seen_surprise_hist", None)
-            if s_hist is None:
-                s_hist = self._seen_surprise_hist = deque(maxlen=120)
-                self._seen_charge_hist = deque(maxlen=120)
-            c_hist = self._seen_charge_hist
-            val = abs(float(felt.get("valence") or 0.0))
-            s_bar, c_bar = 0.1, 0.15
-            if len(s_hist) >= 30:
-                from core.phase_memory import adaptive_resonance_threshold
-                s_bar = max(0.1, adaptive_resonance_threshold(list(s_hist), sigma_k=2.0))
-                c_bar = max(0.15, adaptive_resonance_threshold(list(c_hist), sigma_k=2.0))
-            s_hist.append(float(surprise)); c_hist.append(val)
-            charged = val > c_bar
-            memorable = surprise > s_bar or charged        # «из ряда вон» — the same gate, exposed
-            if memorable:
-                # a place-anchor is laid only on a memorable frame — «смотришь ≠ запоминаешь» (Igor
-                # 07-21): novelty draws the eye, a consequence encodes. This is the SAME outlier gate
-                # that keeps «seen» rare, so places ride the substrate's own significance signal
-                # rather than a second one; the cold-start clause below is NOT memorable (a first
-                # frame is not a landmark). Measured: gating drops place-anchors ~25× and the
-                # survivors recur and separate far better than a random same-count set.
-                self._frame_memorable = True
-            if memorable or self._visual_expectation is None:
-                self.substrate.phase_memory.add(
-                    phases, ts=float(self.loop.ts), merge=False,
-                    context={"source": "visual", "kind": "seen",
-                             "text": (seen_concept or ("\U0001F441 что-то движется" if surprise > 0.35
-                                                       else "\U0001F441 в поле зрения")), **felt})
-        except Exception:
-            swallowed()
+        _env = features["envelope"] if features is not None else self._visual_envelope(image)
+        if label:
+            self.vision_concepts.learn(_env, label)
+        seen_concept, _ = self.vision_concepts.recognize(_env)
+        felt = self._felt_context()
+        # «стоит ли памяти» — SUBSTRATE-RELATIVE on a stream: the fixed bars (surprise 0.1,
+        # |valence| 0.15) were tuned for occasional stills, but a live road keeps motion-surprise
+        # above the one AND a post-crash mood above the other on EVERY saccade — 600 sim-s of
+        # driving planted 13.3k «seen» episodes, «помнил каждый взгляд» (Igor: я не помню все
+        # светофоры — только из ряда вон). Both bars now ride their OWN recent distributions
+        # (mean+2σ, the house primitive): an episode takes an OUTLIER — a surprise beyond the
+        # flow's norm or a charge SPIKE beyond the current mood (sustained gloom is a baseline,
+        # not a per-glance memory). Sparse stills (few samples) keep the old fixed bars.
+        from collections import deque
+        s_hist = getattr(self, "_seen_surprise_hist", None)
+        if s_hist is None:
+            s_hist = self._seen_surprise_hist = deque(maxlen=120)
+            self._seen_charge_hist = deque(maxlen=120)
+        c_hist = self._seen_charge_hist
+        val = abs(float(felt.get("valence") or 0.0))
+        s_bar, c_bar = 0.1, 0.15
+        if len(s_hist) >= 30:
+            from core.phase_memory import adaptive_resonance_threshold
+            s_bar = max(0.1, adaptive_resonance_threshold(list(s_hist), sigma_k=2.0))
+            c_bar = max(0.15, adaptive_resonance_threshold(list(c_hist), sigma_k=2.0))
+        s_hist.append(float(surprise)); c_hist.append(val)
+        charged = val > c_bar
+        memorable = surprise > s_bar or charged        # «из ряда вон» — the same gate, exposed
+        if memorable:
+            # a place-anchor is laid only on a memorable frame — «смотришь ≠ запоминаешь» (Igor
+            # 07-21): novelty draws the eye, a consequence encodes. This is the SAME outlier gate
+            # that keeps «seen» rare, so places ride the substrate's own significance signal
+            # rather than a second one; the cold-start clause below is NOT memorable (a first
+            # frame is not a landmark). Measured: gating drops place-anchors ~25× and the
+            # survivors recur and separate far better than a random same-count set.
+            self._frame_memorable = True
+        if memorable or self._visual_expectation is None:
+            self.substrate.phase_memory.add(
+                phases, ts=float(self.loop.ts), merge=False,
+                context={"source": "visual", "kind": "seen",
+                         "text": (seen_concept or ("\U0001F441 что-то движется" if surprise > 0.35
+                                                   else "\U0001F441 в поле зрения")), **felt})
         # Concept grounding (no VLM) — recognise the SHAPE by its orientation envelope (the
         # pose-invariant carrier the grounding probe found; raw phase drifts with pose). A
         # `label` from a teacher («это кошка») grounds the word to the shape attractor; with
@@ -3198,19 +3171,13 @@ class SensorsMixin:
         # that», the spatial envelope answers «which place is this». Two reads of one frame, and they
         # want opposite things from the same Gabor bank (§2quinquies) — hence a separate organ.
         place = None
-        try:
-            place = self.see_place(arr)
-        except Exception:
-            swallowed()
+        place = self.see_place(arr)
         objects = None
         if depth is not None:                        # objects self-learn their identity alongside the place map
-            try:
-                # …и его ответ идёт НАРУЖУ: объектный этаж стоит на локальном ко взгляду пороге
-                # (полукруг), поэтому судить его можно только отсюда — прямой вызов `see_object`
-                # глаза не двигает. Раньше пробам приходилось лезть за `_object_last_seen`.
-                objects = self.see_object(arr, depth)
-            except Exception:
-                swallowed()
+            # …и его ответ идёт НАРУЖУ: объектный этаж стоит на локальном ко взгляду пороге
+            # (полукруг), поэтому судить его можно только отсюда — прямой вызов `see_object`
+            # глаза не двигает. Раньше пробам приходилось лезть за `_object_last_seen`.
+            objects = self.see_object(arr, depth)
         _sv0, _sc1 = self.CORTICAL_VISUAL_SLOTS[0], self.CORTICAL_CHROMATIC_SLOTS[1]
         _pi_saved = self._channel_precision[_sv0:_sc1].copy()
         self._channel_precision[_sv0:_sc1] = 0.0
@@ -3242,12 +3209,9 @@ class SensorsMixin:
         # …and the two branches finally MEET: where I am ⊗ what stands here, laid as one episode —
         # then the place is asked to SAY ITSELF, while the scene that makes the ordering readable is
         # still the one in front of the eye (the spatial map is egocentric and current, §_place_name).
-        try:
-            self._lay_episodes(place, attended)
-            if place is not None:
-                place["name"] = self._place_name(place.get("view"))
-        except Exception:
-            swallowed()
+        self._lay_episodes(place, attended)
+        if place is not None:
+            place["name"] = self._place_name(place.get("view"))
         # READ the spatial map back — «X справа/ниже/ближе Y» from the phase field (the map was only
         # WRITTEN before; relation() had no caller). So a scene of ≥2 recognised objects carries their
         # layout, not just their names — «что где», the read side of position-as-phase.
@@ -3339,89 +3303,86 @@ class SensorsMixin:
             # not world telemetry): surviving FAST out-rewards surviving slow, so the policy pulls toward
             # pace where pace survived — while the crash toll already scales with speed, so the racer's
             # trade (speed is worth it, a fast crash costs more) is built into the outcomes themselves.
-            try:
-                prev_thr = float(prev_motor.command[1]) if len(prev_motor.command) > 1 else 0.0
-                if crashed:
-                    prev_motor.outcome_rpe = -(0.65 + 0.5 * float(crash_speed))   # faster crash → worse lesson
-                else:
-                    # ⊙⊙⊙⊙ ИСХОД АКТА = ПРОДВИНУЛСЯ ЛИ Я ПО СВОЕМУ ПУТИ ⊕ ОТВЕТИЛ ЛИ МИР НА КОМАНДУ.
-                    # Две безразмерные величины, обе ПРОЖИТЫЕ, одна общая шкала — и ни одного гейта.
-                    #
-                    # ① ОТВЕТ МИРА читается ТЕЛОМ. Прежняя форма выводила его из зрительного ЗУМА и
-                    #   считала «недобор» как `thr − pace`, то есть сравнивала команду с УРОВНЕМ
-                    #   скорости; но команда на этой педали — УСКОРЕНИЕ, и её прямое следствие есть
-                    #   продольная перегрузка. Мерено 08-05, три сида: corr(газ, g_lon) = +0.75…+0.85,
-                    #   а corr(зум, g_lon) = −0.51…−0.56 — зрение отвечает на этот вопрос ХУЖЕ, чем
-                    #   тело, и с обратным знаком. Согласие команды и последствия — это произведение:
-                    #   попросил разгон и получил его (или попросил тормоз и получил) → плюс; попросил
-                    #   и не получил (нос в дерево, бордюр) → минус. Ноль команды даёт ноль исхода —
-                    #   и этим САМ СОБОЙ снимается ветвь «глохнет = −0.05».
-                    # ⊗⊗ Та ветвь была вторым замком педали: НЕ-АКТ штамповался как ПРОВАЛЕННЫЙ АКТ,
-                    #   а вигор (доля исходов ≥ 0) на этом падал и переставал поднимать педаль, из-за
-                    #   которой акт бы и случился. Мерено: «глохнет» 49-60% всех штампов.
-                    # ⊙ Шкала не заводится: `vest_lon` — собственная медленная шкала покоя той самой
-                    #   грани, которую тело уже держит для продольной нагрузки. Разделение вестибуляра
-                    #   (08-05) окупилось здесь же — до него величина была схлопнута с боковой.
-                    #
-                    # ② ПРОДВИНУЛСЯ — темп, и он платит ТОЛЬКО НА СВОЁМ ПУТИ (Igor 08-05: «не
-                    #   наказывать каждый кадр за выезд, а поощрять за возврат»). Это не награда за
-                    #   возврат и не штраф за съезд: цель — продвижение ПО МАРШРУТУ, а маршрут лежит
-                    #   на полотне, поэтому скорость по траве просто не засчитывается. Возврат
-                    #   возвращает оплату — то есть поощряется ровно то, что просил Игорь, но
-                    #   СЛЕДСТВИЕМ цели, а не отдельным членом.
-                    # ⚠ И это ещё не полноценная цель: маршрут как таковой (`_stretch_expect`) ждёт
-                    #   кругов, а эпистемический драйв до педали не доходит. Здесь стоит минимальная
-                    #   честная форма — «моё продвижение там, где я намерен ехать».
-                    _vs0 = getattr(self, "_video_stream", None)
-                    # ⊙ ТЕМП одной единицей: доля проектного (`video._pace_abs`). Умолчание 0.0 честно —
-                    # оно означает «глаза нет», а не «стою»: без потока темп не измеряется вовсе.
-                    _pace = float(min(1.2, max(0.0, float(getattr(_vs0, "_pace_abs", 0.0) or 0.0))))
-                    _gs = float((getattr(self, "_disc_scales", None) or {}).get("vest_lon", 0.0)) or 1e-3
-                    _answered = float(min(1.0, max(-1.0, float(g_lon) / _gs)))
-                    prev_motor.outcome_rpe = 0.15 * (
-                        (0.0 if bool(offroad) else _pace) + prev_thr * _answered)
-                # ⊗ A «motor prediction error» stood here — expected rpe minus lived — and it both
-                # emitted a jolt and GATED the grounding of words. Measured 07-28: the expectation is
-                # near-constant (−0.795) while the outcome is −1.0 on a crash and +0.1 otherwise, so
-                # the error came out INVERTED (0.335 on a crash against 0.726 when it went fine) and
-                # the gate stood open on ~90% of frames. It also did not predict anything (corr +0.05
-                # with the lived outcome, control +0.004). A predictor of a REWARD is the wrong organ
-                # for «мир перестал слушаться» anyway — that is a sensorimotor question, and the body
-                # already asks it properly: `_sense_body_lag` predicts the SENSATION its command should
-                # produce and measures how much of the order the world actually returned. The grounding
-                # of consequence-words now hangs there, one floor down, where the break really happens.
-                # STEERING is an ACT — feed felt-AGENCY the same way the verbal "respond" does (runtime.py:770),
-                # so driving is LIVED («я веду, и выходит так»): a clean move lifts «я причина», a crash drops it.
-                # Then it surfaces on its OWN in «currently feel» — the substrate SENSES it's driving, no «you are
-                # driving» injected into the prompt (that would be role-play; this is proprioception of the act).
-                self.loop._pending_felt_agency = float(prev_motor.outcome_rpe)
-                # …and it joins the TAKE — the running record of what acting here has been paying,
-                # which is what the pedal's vigor reads (the dopamine tone, one floor below the
-                # per-act signal). Kept here, at the one moment an outcome becomes known.
-                # ⊗⊗ …И В ОКНО ПОПАДАЮТ ТОЛЬКО АКТЫ. Вигор есть «насколько тут окупается ДЕЙСТВИЕ»,
-                # поэтому кадр, в котором я не действовал, не свидетельствует о действии ВООБЩЕ —
-                # ни за, ни против. Прежде он свидетельствовал ПРОТИВ (−0.05), и это была половина
-                # замка педали; стоило снять штраф, как обнажилась вторая половина той же ошибки:
-                # ноль-исход попадал в окно и считался окупившимся (доля ≥0 взлетела до 96%, мерено).
-                # Обе беды — одна: НЕ-АКТ СУДИЛСЯ КАК АКТ. Порог тот же, что стоял в снятой ветви.
-                if abs(prev_thr) > 0.1:
-                    _vh = getattr(self, "_vigor_hist", None)
-                    if _vh is None:
-                        from collections import deque as _dq
-                        _vh = self._vigor_hist = _dq(maxlen=_VIGOR_SLOW)
-                    # ⊙⊙ В окне лежит САМ АКТ, а не копия его исхода. Копия была молчаливо
-                    # УСТАРЕВАЮЩЕЙ: след пригодности переписывает `outcome_rpe` подъезда задним
-                    # числом, когда авария всё-таки случилась (за тем он и нужен), — и вигор этого
-                    # пересмотра не видел ВООБЩЕ, продолжая считать те акты окупившимися. Ссылка
-                    # делает пересмотр видимым сама, и копия исчезает вместе с расхождением.
-                    _vh.append(prev_motor)
-                # …and this outcome colours the ROUTE — harm here (a crash, a bad scrape) raises a rolling
-                # «how badly it's going» that the next reper stamps onto the place, so the world beyond the
-                # turn is remembered as RISK, not geometry. A clean stretch lets it fade (max of decay, new).
-                _harm = max(0.0, -float(prev_motor.outcome_rpe))
-                self._route_recent_harm = max(0.9 * float(getattr(self, "_route_recent_harm", 0.0)), _harm)
-            except Exception:
-                swallowed()
+            prev_thr = float(prev_motor.command[1]) if len(prev_motor.command) > 1 else 0.0
+            if crashed:
+                prev_motor.outcome_rpe = -(0.65 + 0.5 * float(crash_speed))   # faster crash → worse lesson
+            else:
+                # ⊙⊙⊙⊙ ИСХОД АКТА = ПРОДВИНУЛСЯ ЛИ Я ПО СВОЕМУ ПУТИ ⊕ ОТВЕТИЛ ЛИ МИР НА КОМАНДУ.
+                # Две безразмерные величины, обе ПРОЖИТЫЕ, одна общая шкала — и ни одного гейта.
+                #
+                # ① ОТВЕТ МИРА читается ТЕЛОМ. Прежняя форма выводила его из зрительного ЗУМА и
+                #   считала «недобор» как `thr − pace`, то есть сравнивала команду с УРОВНЕМ
+                #   скорости; но команда на этой педали — УСКОРЕНИЕ, и её прямое следствие есть
+                #   продольная перегрузка. Мерено 08-05, три сида: corr(газ, g_lon) = +0.75…+0.85,
+                #   а corr(зум, g_lon) = −0.51…−0.56 — зрение отвечает на этот вопрос ХУЖЕ, чем
+                #   тело, и с обратным знаком. Согласие команды и последствия — это произведение:
+                #   попросил разгон и получил его (или попросил тормоз и получил) → плюс; попросил
+                #   и не получил (нос в дерево, бордюр) → минус. Ноль команды даёт ноль исхода —
+                #   и этим САМ СОБОЙ снимается ветвь «глохнет = −0.05».
+                # ⊗⊗ Та ветвь была вторым замком педали: НЕ-АКТ штамповался как ПРОВАЛЕННЫЙ АКТ,
+                #   а вигор (доля исходов ≥ 0) на этом падал и переставал поднимать педаль, из-за
+                #   которой акт бы и случился. Мерено: «глохнет» 49-60% всех штампов.
+                # ⊙ Шкала не заводится: `vest_lon` — собственная медленная шкала покоя той самой
+                #   грани, которую тело уже держит для продольной нагрузки. Разделение вестибуляра
+                #   (08-05) окупилось здесь же — до него величина была схлопнута с боковой.
+                #
+                # ② ПРОДВИНУЛСЯ — темп, и он платит ТОЛЬКО НА СВОЁМ ПУТИ (Igor 08-05: «не
+                #   наказывать каждый кадр за выезд, а поощрять за возврат»). Это не награда за
+                #   возврат и не штраф за съезд: цель — продвижение ПО МАРШРУТУ, а маршрут лежит
+                #   на полотне, поэтому скорость по траве просто не засчитывается. Возврат
+                #   возвращает оплату — то есть поощряется ровно то, что просил Игорь, но
+                #   СЛЕДСТВИЕМ цели, а не отдельным членом.
+                # ⚠ И это ещё не полноценная цель: маршрут как таковой (`_stretch_expect`) ждёт
+                #   кругов, а эпистемический драйв до педали не доходит. Здесь стоит минимальная
+                #   честная форма — «моё продвижение там, где я намерен ехать».
+                _vs0 = getattr(self, "_video_stream", None)
+                # ⊙ ТЕМП одной единицей: доля проектного (`video._pace_abs`). Умолчание 0.0 честно —
+                # оно означает «глаза нет», а не «стою»: без потока темп не измеряется вовсе.
+                _pace = float(min(1.2, max(0.0, float(getattr(_vs0, "_pace_abs", 0.0) or 0.0))))
+                _gs = float((getattr(self, "_disc_scales", None) or {}).get("vest_lon", 0.0)) or 1e-3
+                _answered = float(min(1.0, max(-1.0, float(g_lon) / _gs)))
+                prev_motor.outcome_rpe = 0.15 * (
+                    (0.0 if bool(offroad) else _pace) + prev_thr * _answered)
+            # ⊗ A «motor prediction error» stood here — expected rpe minus lived — and it both
+            # emitted a jolt and GATED the grounding of words. Measured 07-28: the expectation is
+            # near-constant (−0.795) while the outcome is −1.0 on a crash and +0.1 otherwise, so
+            # the error came out INVERTED (0.335 on a crash against 0.726 when it went fine) and
+            # the gate stood open on ~90% of frames. It also did not predict anything (corr +0.05
+            # with the lived outcome, control +0.004). A predictor of a REWARD is the wrong organ
+            # for «мир перестал слушаться» anyway — that is a sensorimotor question, and the body
+            # already asks it properly: `_sense_body_lag` predicts the SENSATION its command should
+            # produce and measures how much of the order the world actually returned. The grounding
+            # of consequence-words now hangs there, one floor down, where the break really happens.
+            # STEERING is an ACT — feed felt-AGENCY the same way the verbal "respond" does (runtime.py:770),
+            # so driving is LIVED («я веду, и выходит так»): a clean move lifts «я причина», a crash drops it.
+            # Then it surfaces on its OWN in «currently feel» — the substrate SENSES it's driving, no «you are
+            # driving» injected into the prompt (that would be role-play; this is proprioception of the act).
+            self.loop._pending_felt_agency = float(prev_motor.outcome_rpe)
+            # …and it joins the TAKE — the running record of what acting here has been paying,
+            # which is what the pedal's vigor reads (the dopamine tone, one floor below the
+            # per-act signal). Kept here, at the one moment an outcome becomes known.
+            # ⊗⊗ …И В ОКНО ПОПАДАЮТ ТОЛЬКО АКТЫ. Вигор есть «насколько тут окупается ДЕЙСТВИЕ»,
+            # поэтому кадр, в котором я не действовал, не свидетельствует о действии ВООБЩЕ —
+            # ни за, ни против. Прежде он свидетельствовал ПРОТИВ (−0.05), и это была половина
+            # замка педали; стоило снять штраф, как обнажилась вторая половина той же ошибки:
+            # ноль-исход попадал в окно и считался окупившимся (доля ≥0 взлетела до 96%, мерено).
+            # Обе беды — одна: НЕ-АКТ СУДИЛСЯ КАК АКТ. Порог тот же, что стоял в снятой ветви.
+            if abs(prev_thr) > 0.1:
+                _vh = getattr(self, "_vigor_hist", None)
+                if _vh is None:
+                    from collections import deque as _dq
+                    _vh = self._vigor_hist = _dq(maxlen=_VIGOR_SLOW)
+                # ⊙⊙ В окне лежит САМ АКТ, а не копия его исхода. Копия была молчаливо
+                # УСТАРЕВАЮЩЕЙ: след пригодности переписывает `outcome_rpe` подъезда задним
+                # числом, когда авария всё-таки случилась (за тем он и нужен), — и вигор этого
+                # пересмотра не видел ВООБЩЕ, продолжая считать те акты окупившимися. Ссылка
+                # делает пересмотр видимым сама, и копия исчезает вместе с расхождением.
+                _vh.append(prev_motor)
+            # …and this outcome colours the ROUTE — harm here (a crash, a bad scrape) raises a rolling
+            # «how badly it's going» that the next reper stamps onto the place, so the world beyond the
+            # turn is remembered as RISK, not geometry. A clean stretch lets it fade (max of decay, new).
+            _harm = max(0.0, -float(prev_motor.outcome_rpe))
+            self._route_recent_harm = max(0.9 * float(getattr(self, "_route_recent_harm", 0.0)), _harm)
             self._pending_motor_entry = None
         if crashed:                          # the world bit back — a crash is PAIN, not hunger: the startle
             try:                             # (NE/ACh кас­кад, как looming) + the backfilled outcome_rpe carry
@@ -3898,58 +3859,55 @@ class SensorsMixin:
         # error — the world answered differently than my body was told to make it (a skid, ice, a
         # kerb, another hand on the wheel) — and it is a prediction of an OBSERVATION, which is what
         # the motor system never had. Silent until the model is lived (no model → no error to make).
-        try:
-            _pred = self._predicted_ego_dx()
-            if _pred is not None:
-                _err = abs(float(pub[1]) - _pred)
-                self._last_body_pe = _err   # ⊙окно: сама невязка возвращается ниже через `_appraise`
-                # …and the error must COME BACK. A prediction error that only lights the UI is not a
-                # prediction error, it is a readout — the substrate would feel NOTHING at the moment
-                # the world stopped obeying it. So it appraises: NE (orient — my grip just broke), ACh
-                # (learn — the body or the road is not what I thought).
-                #
-                # But «unobeyed» is NOT «a rare error». A z-bar on the residual fires on measurement
-                # noise, however high you set it: on an obedient body the residual is tiny and steady,
-                # so its own tail is tiny too, and a 3σ blip is still a blip (measured: 3 phantom jolts
-                # in 300 obedient ticks). The honest question is not «is this error unusual» but «is it
-                # the size of the ORDER I gave» — the world can only be said to have disobeyed when it
-                # moved by a fraction of what my command demanded. That ratio is dimensionless and needs
-                # no magic scale: a skid reads ~1.0 (I turned, nothing happened), an obedient body ~0.01.
-                # …and it can only be ASKED of a command worth disobeying. With the wheel near centre the
-                # predicted drift is ~0, so any speck of noise divides into a huge ratio — measured, that
-                # alone produced 16 phantom skids in 300 obedient ticks. Nothing was disobeyed there,
-                # because nothing much was ordered. So the question is put only when the order is at least
-                # as big as this body's ordinary order (its own running mean — no fixed scale).
-                _pn = int(getattr(self, "_body_cmd_n", 0)) + 1
-                _pm = float(getattr(self, "_body_cmd_mean", 0.0))
-                self._body_cmd_n = _pn
-                self._body_cmd_mean = _pm + (abs(_pred) - _pm) / _pn
-                # …and it must be unlike this body's ordinary miss. A forward model is never exact, so a
-                # residual always exists; without this the tail of ordinary noise still trickled through
-                # (measured: 4 phantom skids in 300 obedient ticks — small, but the chemistry would live
-                # in a permanent light tremor). Compared against the body's OWN mean error, no fixed scale.
-                _en = int(getattr(self, "_body_err_n", 0)) + 1
-                _em = float(getattr(self, "_body_err_mean", 0.0))
-                self._body_err_n = _en
-                self._body_err_mean = _em + (_err - _em) / _en
-                _rel = _err / (abs(_pred) + 1e-3)   # ⊗ публиковался как `_last_body_rel` и не читался
-                # I ordered plainly · the world moved less than half of it · and this miss is nothing
-                # like how wrong I usually am.
-                if abs(_pred) >= _pm and _rel >= 0.5 and _err > 3.0 * _em:
-                    self._emit_prediction_error(
-                        "тело", _err,
-                        f"повернул — ждал сдвиг {_pred:+.2f}, мир сдвинулся {float(pub[1]):+.2f}",
-                        verdict="jolt")
-                    self._appraise_and_apply(min(1.0, _rel))
-                    # …AND THIS IS WHAT MAKES A THING WORTH A WORD. What I was holding in view when
-                    # my own act stopped moving the world is the thing that matters — not what stood
-                    # nearest (a bollard in a car park is close and answers nothing). The signal used
-                    # to be taken from a REWARD predictor, which had it backwards; the break belongs
-                    # here, where the command met the world and lost. `_rel` is dimensionless — the
-                    # fraction of my order the world refused — so it carries no scale of mine.
-                    self._ground_consequence(float(_rel))
-        except Exception:
-            swallowed()
+        _pred = self._predicted_ego_dx()
+        if _pred is not None:
+            _err = abs(float(pub[1]) - _pred)
+            self._last_body_pe = _err   # ⊙окно: сама невязка возвращается ниже через `_appraise`
+            # …and the error must COME BACK. A prediction error that only lights the UI is not a
+            # prediction error, it is a readout — the substrate would feel NOTHING at the moment
+            # the world stopped obeying it. So it appraises: NE (orient — my grip just broke), ACh
+            # (learn — the body or the road is not what I thought).
+            #
+            # But «unobeyed» is NOT «a rare error». A z-bar on the residual fires on measurement
+            # noise, however high you set it: on an obedient body the residual is tiny and steady,
+            # so its own tail is tiny too, and a 3σ blip is still a blip (measured: 3 phantom jolts
+            # in 300 obedient ticks). The honest question is not «is this error unusual» but «is it
+            # the size of the ORDER I gave» — the world can only be said to have disobeyed when it
+            # moved by a fraction of what my command demanded. That ratio is dimensionless and needs
+            # no magic scale: a skid reads ~1.0 (I turned, nothing happened), an obedient body ~0.01.
+            # …and it can only be ASKED of a command worth disobeying. With the wheel near centre the
+            # predicted drift is ~0, so any speck of noise divides into a huge ratio — measured, that
+            # alone produced 16 phantom skids in 300 obedient ticks. Nothing was disobeyed there,
+            # because nothing much was ordered. So the question is put only when the order is at least
+            # as big as this body's ordinary order (its own running mean — no fixed scale).
+            _pn = int(getattr(self, "_body_cmd_n", 0)) + 1
+            _pm = float(getattr(self, "_body_cmd_mean", 0.0))
+            self._body_cmd_n = _pn
+            self._body_cmd_mean = _pm + (abs(_pred) - _pm) / _pn
+            # …and it must be unlike this body's ordinary miss. A forward model is never exact, so a
+            # residual always exists; without this the tail of ordinary noise still trickled through
+            # (measured: 4 phantom skids in 300 obedient ticks — small, but the chemistry would live
+            # in a permanent light tremor). Compared against the body's OWN mean error, no fixed scale.
+            _en = int(getattr(self, "_body_err_n", 0)) + 1
+            _em = float(getattr(self, "_body_err_mean", 0.0))
+            self._body_err_n = _en
+            self._body_err_mean = _em + (_err - _em) / _en
+            _rel = _err / (abs(_pred) + 1e-3)   # ⊗ публиковался как `_last_body_rel` и не читался
+            # I ordered plainly · the world moved less than half of it · and this miss is nothing
+            # like how wrong I usually am.
+            if abs(_pred) >= _pm and _rel >= 0.5 and _err > 3.0 * _em:
+                self._emit_prediction_error(
+                    "тело", _err,
+                    f"повернул — ждал сдвиг {_pred:+.2f}, мир сдвинулся {float(pub[1]):+.2f}",
+                    verdict="jolt")
+                self._appraise_and_apply(min(1.0, _rel))
+                # …AND THIS IS WHAT MAKES A THING WORTH A WORD. What I was holding in view when
+                # my own act stopped moving the world is the thing that matters — not what stood
+                # nearest (a bollard in a car park is close and answers nothing). The signal used
+                # to be taken from a REWARD predictor, which had it backwards; the break belongs
+                # here, where the command met the world and lost. `_rel` is dimensionless — the
+                # fraction of my order the world refused — so it carries no scale of mine.
+                self._ground_consequence(float(_rel))
         # identification only while the body ANSWERS the wheel — and answers in ONE regime:
         # parked, steering turns nothing (UE4 flicker fed the mean garbage); braking/launching,
         # the cascade's dynamics differ from cruise and every regime change fired the
@@ -4428,21 +4386,18 @@ class SensorsMixin:
         Fed once per snapshot (guarded by ts) — feeding every tick would
         over-weight the EMA. Failures isolated — never break the tick chain.
         """
-        try:
-            snapshots = self.sensor_stream.recent(kinds={"hrv_snapshot"})
-            if not snapshots:
-                return
-            latest = snapshots[-1]
-            if latest.ts <= self._last_hrv_snapshot_ts:
-                return
-            self._last_hrv_snapshot_ts = latest.ts
-            coherence = latest.metrics.get("hrv_coherence")
-            if coherence is not None:
-                self.hrv_surprise_tracker.feed(
-                    float(coherence), self._current_hour(),
-                )
-        except Exception:
-            swallowed()
+        snapshots = self.sensor_stream.recent(kinds={"hrv_snapshot"})
+        if not snapshots:
+            return
+        latest = snapshots[-1]
+        if latest.ts <= self._last_hrv_snapshot_ts:
+            return
+        self._last_hrv_snapshot_ts = latest.ts
+        coherence = latest.metrics.get("hrv_coherence")
+        if coherence is not None:
+            self.hrv_surprise_tracker.feed(
+                float(coherence), self._current_hour(),
+            )
 
     def ingest_book(
         self, text: str, source: str = "book", max_sentences: int = 500,
@@ -4863,52 +4818,49 @@ class SensorsMixin:
         cad = self._pending_cadence
         self._pending_cadence = None  # consume this message's typing rhythm
         form_surprise = 0.0
-        try:
-            from core.stylometry import form_distance, identity_vector
-            ivec = identity_vector(text, cad)
-            profs = self._identity_profiles
-            prev_active = self._active_profile
-            spawned = False
-            if not profs:
-                # first hand ever — seed it (nothing to be unfamiliar against yet)
+        from core.stylometry import form_distance, identity_vector
+        ivec = identity_vector(text, cad)
+        profs = self._identity_profiles
+        prev_active = self._active_profile
+        spawned = False
+        if not profs:
+            # first hand ever — seed it (nothing to be unfamiliar against yet)
+            profs.append({"sig": ivec.copy(), "n": 1})
+            self._active_profile = 0
+        else:
+            # nearest known hand by «hand» distance = form-surprise vs the closest
+            dists = [form_distance(ivec, p["sig"]) for p in profs]
+            nearest = min(range(len(profs)), key=lambda i: dists[i])
+            form_surprise = float(dists[nearest])
+            ua = self._identity_unfam_alpha
+            self._identity_unfamiliarity = (
+                ua * self._identity_unfamiliarity + (1.0 - ua) * form_surprise)
+            if form_surprise <= self._identity_known_threshold:
+                # recognised this known hand → habituate it, make it active
+                ia, p = self._identity_alpha, profs[nearest]
+                p["sig"] = ia * p["sig"] + (1.0 - ia) * ivec
+                p["n"] += 1
+                self._active_profile = nearest
+            elif (self._identity_unfamiliarity > self._identity_spawn_threshold
+                  and len(profs) < self._identity_max_profiles):
+                # a SUSTAINED stranger (far from all known) → a new hand is born
                 profs.append({"sig": ivec.copy(), "n": 1})
-                self._active_profile = 0
-            else:
-                # nearest known hand by «hand» distance = form-surprise vs the closest
-                dists = [form_distance(ivec, p["sig"]) for p in profs]
-                nearest = min(range(len(profs)), key=lambda i: dists[i])
-                form_surprise = float(dists[nearest])
-                ua = self._identity_unfam_alpha
-                self._identity_unfamiliarity = (
-                    ua * self._identity_unfamiliarity + (1.0 - ua) * form_surprise)
-                if form_surprise <= self._identity_known_threshold:
-                    # recognised this known hand → habituate it, make it active
-                    ia, p = self._identity_alpha, profs[nearest]
-                    p["sig"] = ia * p["sig"] + (1.0 - ia) * ivec
-                    p["n"] += 1
-                    self._active_profile = nearest
-                elif (self._identity_unfamiliarity > self._identity_spawn_threshold
-                      and len(profs) < self._identity_max_profiles):
-                    # a SUSTAINED stranger (far from all known) → a new hand is born
-                    profs.append({"sig": ivec.copy(), "n": 1})
-                    self._active_profile = len(profs) - 1
-                    spawned = True
-                # else: far but not yet sustained → stay unfamiliar, corrupt nothing
-            switched = bool(
-                prev_active is not None and not spawned
-                and self._active_profile != prev_active
-                and form_surprise <= self._identity_known_threshold)
-            self._last_identity = {
-                "form_surprise": round(float(form_surprise), 3),
-                "unfamiliarity": round(float(self._identity_unfamiliarity), 3),
-                "familiar": bool(
-                    self._identity_unfamiliarity < self._identity_familiar_threshold),
-                "active_profile": self._active_profile,
-                "n_profiles": len(profs),
-                "switched": switched,
-            }
-        except Exception:
-            swallowed()
+                self._active_profile = len(profs) - 1
+                spawned = True
+            # else: far but not yet sustained → stay unfamiliar, corrupt nothing
+        switched = bool(
+            prev_active is not None and not spawned
+            and self._active_profile != prev_active
+            and form_surprise <= self._identity_known_threshold)
+        self._last_identity = {
+            "form_surprise": round(float(form_surprise), 3),
+            "unfamiliarity": round(float(self._identity_unfamiliarity), 3),
+            "familiar": bool(
+                self._identity_unfamiliarity < self._identity_familiar_threshold),
+            "active_profile": self._active_profile,
+            "n_profiles": len(profs),
+            "switched": switched,
+        }
         # Directional appraisal (V3): TOTAL surprise = semantic + identity·weight
         # → NE/ACh arousal + signed valence (own ΔF + Yerkes-Dodson).
         total_surprise = max(0.0, min(
@@ -4948,17 +4900,14 @@ class SensorsMixin:
         # this meaning». Judge against the substrate's PRIOR form-distribution (the
         # shared helper), THEN habituate it toward this input (like surprise).
         form_learn = self._form_learnability(text)
-        try:
-            _typ = float(self.char_encoder.typicality(text))
-            _fa = self._input_expectation_alpha
-            if self._form_typ_mean is None:
-                self._form_typ_mean, self._form_typ_m2 = _typ, _typ * _typ
-            else:
-                self._form_typ_mean = _fa * self._form_typ_mean + (1.0 - _fa) * _typ
-                self._form_typ_m2 = _fa * self._form_typ_m2 + (1.0 - _fa) * _typ * _typ
-            self._form_typ_n += 1
-        except Exception:
-            swallowed()
+        _typ = float(self.char_encoder.typicality(text))
+        _fa = self._input_expectation_alpha
+        if self._form_typ_mean is None:
+            self._form_typ_mean, self._form_typ_m2 = _typ, _typ * _typ
+        else:
+            self._form_typ_mean = _fa * self._form_typ_mean + (1.0 - _fa) * _typ
+            self._form_typ_m2 = _fa * self._form_typ_m2 + (1.0 - _fa) * _typ * _typ
+        self._form_typ_n += 1
         # ⊙ CAUSAL prediction error — the honest signal that has been sitting unused. `belief_core.
         # surprise` walks the substrate's LEARNED cause→effect edges forward from the previous thought
         # and compares where they LED to where the input actually landed: 0 = the transition followed a
@@ -4969,36 +4918,30 @@ class SensorsMixin:
         # Substrate-relative, judged against its own causal-violation history, and folded into the same
         # appraisal (a jarring non-sequitur is arousing — the N400, not the P3a).
         causal_pe = 0.0
-        try:
-            bc = self.substrate.belief_core
-            if getattr(bc, "n_nodes", 0) >= 2:
-                cur_emb = _np.asarray(self.text_encoder.encode(text), dtype=float)
-                prev_emb = getattr(self, "_last_causal_emb", None)
-                if prev_emb is not None and prev_emb.shape == cur_emb.shape:
-                    causal_pe = float(bc.surprise_embed(prev_emb, cur_emb))
-                    cn = int(getattr(self, "_causal_pe_n", 0))
-                    cm = float(getattr(self, "_causal_pe_mean", 0.0))
-                    cm2 = float(getattr(self, "_causal_pe_m2", 0.0))
-                    csd = max(1e-6, max(0.0, cm2 - cm ** 2) ** 0.5)
-                    cz = (causal_pe - cm) / csd if cn >= 8 else 0.0
-                    self._causal_pe_n = cn + 1
-                    self._causal_pe_mean = cm + (causal_pe - cm) / (cn + 1)
-                    self._causal_pe_m2 = cm2 + (causal_pe ** 2 - cm2) / (cn + 1)
-                    if cz >= 2.0:                 # an outlier against its OWN causal history
-                        self._emit_prediction_error(
-                            "причинность", causal_pe,
-                            "это не следует из того, что было", verdict="jolt")
-                        total_surprise = min(1.0, total_surprise + causal_pe * 0.5)
-                self._last_causal_emb = cur_emb
-        except Exception:
-            swallowed()
+        bc = self.substrate.belief_core
+        if getattr(bc, "n_nodes", 0) >= 2:
+            cur_emb = _np.asarray(self.text_encoder.encode(text), dtype=float)
+            prev_emb = getattr(self, "_last_causal_emb", None)
+            if prev_emb is not None and prev_emb.shape == cur_emb.shape:
+                causal_pe = float(bc.surprise_embed(prev_emb, cur_emb))
+                cn = int(getattr(self, "_causal_pe_n", 0))
+                cm = float(getattr(self, "_causal_pe_mean", 0.0))
+                cm2 = float(getattr(self, "_causal_pe_m2", 0.0))
+                csd = max(1e-6, max(0.0, cm2 - cm ** 2) ** 0.5)
+                cz = (causal_pe - cm) / csd if cn >= 8 else 0.0
+                self._causal_pe_n = cn + 1
+                self._causal_pe_mean = cm + (causal_pe - cm) / (cn + 1)
+                self._causal_pe_m2 = cm2 + (causal_pe ** 2 - cm2) / (cn + 1)
+                if cz >= 2.0:                 # an outlier against its OWN causal history
+                    self._emit_prediction_error(
+                        "причинность", causal_pe,
+                        "это не следует из того, что было", verdict="jolt")
+                    total_surprise = min(1.0, total_surprise + causal_pe * 0.5)
+            self._last_causal_emb = cur_emb
         appraisal: dict = {}
-        try:
-            appraisal = self._appraise_and_apply(
-                total_surprise, novelty, self._novelty_mean, form_learn)
-            self._relay_attend("phonemic", total_surprise)   # relay: routine speech/sound adapts, a surprise stays sharp
-        except Exception:
-            swallowed()
+        appraisal = self._appraise_and_apply(
+            total_surprise, novelty, self._novelty_mean, form_learn)
+        self._relay_attend("phonemic", total_surprise)   # relay: routine speech/sound adapts, a surprise stays sharp
         # Habituate BOTH predictors toward this input (circular-EMA = mean of unit
         # vectors): the slow «weather» baseline + the fast «current thread» the
         # precision blend leans on. Seeded together on the first input.
@@ -5028,27 +4971,21 @@ class SensorsMixin:
             **appraisal,
             "ts": float(self.loop.ts),
         }
-        try:
-            self._emit_event("input_surprise", dict(self._last_input_surprise))
-            self._emit_prediction_error(                 # …and onto the unified «where surprised» timeline
-                "речь", total_surprise, text, verdict=verdict, ne=appraisal.get("arousal"))
-        except Exception:
-            swallowed()
+        self._emit_event("input_surprise", dict(self._last_input_surprise))
+        self._emit_prediction_error(                 # …and onto the unified «where surprised» timeline
+            "речь", total_surprise, text, verdict=verdict, ne=appraisal.get("arousal"))
         # …and READ it, word by word. The turn above is judged whole — one number for the message —
         # but a sentence is met by a reader running ahead of it, and an odd word planted mid-sentence
         # should jolt EXACTLY THERE, even when the message is otherwise on a familiar subject. This
         # reads the substrate's own word-order model forward (which nothing did) and reports the
         # stumble; the arousal is the substrate's own, so a familiar sentence costs it nothing.
-        try:
-            from process.role_topology import reading_surprise
-            stumble = reading_surprise(self, text)
-            if stumble and stumble["z"] >= 2.0:          # an outlier against its OWN reading
-                self._emit_prediction_error(
-                    "чтение", float(stumble["surprise"]),
-                    f"не ждал «{stumble['word']}» после «{stumble['after']}»", verdict="jolt")
-                self._appraise_and_apply(float(stumble["surprise"]) * 0.5)
-        except Exception:
-            swallowed()
+        from process.role_topology import reading_surprise
+        stumble = reading_surprise(self, text)
+        if stumble and stumble["z"] >= 2.0:          # an outlier against its OWN reading
+            self._emit_prediction_error(
+                "чтение", float(stumble["surprise"]),
+                f"не ждал «{stumble['word']}» после «{stumble['after']}»", verdict="jolt")
+            self._appraise_and_apply(float(stumble["surprise"]) * 0.5)
 
     def _expectation_phases(self, text: str):
         """The space the dialogue's expectation lives in — MEANING, not sound.
