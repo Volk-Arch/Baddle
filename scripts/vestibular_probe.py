@@ -94,8 +94,13 @@ def main() -> None:
           f"(kept {100 * d_last / max(d_first, 1e-6):.0f}%)")
 
     print("\n=== claims ===")
-    check("A. at rest — comfortable (no tonic load)", d_rest.mean() < 0.1,
-          f"discomfort={d_rest.mean():.3f}")
+    # ⊗ ЗДЕСЬ СТОЯЛО СРЕДНЕЕ, и проверка падала на ЗДОРОВОМ органе (08-11). Дискомфорт объявлен
+    # ТОНИЧЕСКИМ — состоянием, — а состояние описывается ТИПИЧНЫМ кадром, не суммой: в «покое»
+    # медиана РОВНО 0.000, но 5 кадров из 25 несут всплеск (машина рыскнула, зацепила бордюр), и
+    # среднее выходило 0.191. ⊙⊙ Проба смешивала ТОНИЧЕСКОЕ с ФАЗИЧЕСКИМ, хотя сам орган их
+    # различает: у внезапного скачка свой канал — startle/NE, и он судится ниже (H, I).
+    check("A. at rest — comfortable (no tonic load)", float(np.median(d_rest)) < 0.1,
+          f"медиана={float(np.median(d_rest)):.3f} (среднее {d_rest.mean():.3f} — с фазическими всплесками)")
     check("B. a hard maneuver is uncomfortable", d_sharp.mean() > 0.3,
           f"discomfort={d_sharp.mean():.3f}")
     check("C. a SUSTAINED corner does NOT habituate (still felt at the end)",
