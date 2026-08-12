@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from typing import Iterable, Optional
 
+import math
 import os
 import numpy as np
 
@@ -153,6 +154,41 @@ def _egomotion(a, b) -> "tuple[int, int]":
     return int(round(dx * _back)), int(round(dy * _back))
 
 
+
+
+def _disparity_to_nearness(d):
+    """ДИСПАРИТЕТ (px) → канал БЛИЗОСТИ, тот же, каким входит объявленная миром глубина.
+
+    ⊗⊗⊗⊗ ДВЕ РАЗНЫЕ ФУНКЦИИ ОТ Z ЖИЛИ В ОДНОМ КАНАЛЕ, и это мерено, а не вычитано из кода. В
+    `_depth_map` даровой путь кладёт `nearness(Z) = clip(1 − Z/VIEW_M)·16` — ЛИНЕЙНУЮ по Z, — а
+    заработанный клал сам диспаритет, то есть `f·b/Z`. Замер на 364 тысячах точек:
+    `corr(d, 1/Z) = +0.986` против `corr(d, 1 − Z/60) = +0.732`, и медиана `d·Z = 33.77` против
+    `f·b = 512·0.064 = 32.8` — сходится на 3%. Канал нёс то одно, то другое, смотря по ХАРНЕССУ.
+
+    ⊙⊙ ПОЧЕМУ ЭТО ПЕРЕЖИЛО СТОЛЬКО ВРЕМЕНИ: известные потребители написаны ОТНОСИТЕЛЬНЫМИ намеренно
+    и говорят это вслух — `ground_domain` («sky rows sit at ~0 for GT and for far disparity alike»),
+    `_last_nearness` («substrate-relative, not an absolute metre»), разрывы объектов. Порядок обе
+    функции держат одинаково, поэтому порядковые читатели не замечали подмены.
+    ⊗⊗ Но НЕ ВСЕ читают порядок. У проекта записано прямым текстом: «закон близости ЛИНЕЕН, не 1/Z ⇒
+    отношение приращения к величине даёт НЕ ту τ», а τ — это закон Ли, то есть ПЕДАЛЬ. Пока пара
+    была опцией, расхождение спало; умолчание `eyes=True` (08-12) разбудило его.
+
+    ⊙ Перевод стоит ЗДЕСЬ, на границе канала, а не в органе: диспаритет есть то, что орган
+    ПРОИЗВОДИТ, и пробы стерео меряют именно его в пикселях (`stereo_baseline_probe` — «ошибка px»).
+    Канал же несёт близость. Одна величина — одно место перевода.
+    ⊙ И предел пары выходит сам собой, без отдельного порога: `d → 0` даёт `Z → ∞`, а `nearness`
+    зажимает это в НОЛЬ. Прежде там рождались «512000000 высот глаза» — дальность, которой у
+    стереопары не может быть по построению.
+    """
+    from process.carla_host import nearness as _nearness
+    from adapters.phase_visual import baseline as _base, fov_deg as _fov
+    d = np.asarray(d, dtype=np.float32)
+    h, w = d.shape[:2]
+    f_px = (w * 0.5) / max(math.tan(math.radians(float(_fov())) * 0.5), 1e-6)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        z_m = (f_px * float(_base())) / d           # d ≤ 0 ⇒ inf ⇒ близость 0, как и должно быть
+    z_m = np.where(np.isfinite(z_m) & (d > 0), z_m, np.inf)
+    return np.asarray(_nearness(z_m), dtype=np.float32)
 
 
 def _earned_disparity(left, right, with_conf: bool = False, gaze=None):
@@ -2893,7 +2929,7 @@ class VideoStream:
                 # рендер (мерено `video_bus_probe`). Правка про ЕДИНСТВО ТИПА и резидент, не про скорость.
                 if _got is not None:
                     _dm, _dc = _got
-                    self._depth_map = None if _dm is None else np.asarray(_dm, dtype=np.float32)
+                    self._depth_map = None if _dm is None else _disparity_to_nearness(_dm)
                     self._depth_conf = None if _dc is None else np.asarray(_dc, dtype=np.float32)
                 else:
                     self._depth_map = self._depth_conf = None

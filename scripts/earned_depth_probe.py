@@ -62,7 +62,13 @@ def main():
     import process.eye_field as EF
     from process.affordance_field import ground_domain
     from process.metadrive_world import EYE_BASELINE_M, MetaDriveWorld
-    from process.video import _earned_disparity
+    # ⊗⊗ ПРОБА СРАВНИВАЛА РАЗНЫЕ ВЕЛИЧИНЫ. `_earned_disparity` отдаёт ДИСПАРИТЕТ (px), а `world.depth`
+    # — БЛИЗОСТЬ (`nearness`, линейную по Z). Сопоставлять их как «две глубины» нельзя: у одной
+    # `f·b/Z`, у другой `1 − Z/60`. Отсюда и «предел 10 → 512000000 высот глаза» в ①, и «даль
+    # 147.5 → 9.9» в ② — это не разрыв каналов, это разные единицы.
+    # ⊙ Величина, которой живёт потребитель, — та, что несёт КАНАЛ: перевод стоит на его границе
+    # (`_disparity_to_nearness`, `video.py`), и проба обязана мерить ЗА ним, а не до.
+    from process.video import _disparity_to_nearness, _earned_disparity
 
     world = MetaDriveWorld(lights=[], city=True, seed=SEED)
     rows = []
@@ -78,7 +84,7 @@ def main():
             earn = _earned_disparity(np.asarray(left, dtype=float), np.asarray(right, dtype=float))
             if earn is None or np.shape(earn)[:2] != gift.shape[:2]:
                 continue
-            earn = np.asarray(earn, dtype=float)
+            earn = np.asarray(_disparity_to_nearness(earn), dtype=float)
             h, w = gift.shape[:2]
             # ── ИСКЛЮЧЕНИЯ ИЗ ПОСТАНОВКИ: ближняя половина строк, без крайних 15% столбцов
             near = slice(h // 2, h)
