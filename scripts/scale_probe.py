@@ -116,6 +116,10 @@ _BAR_ROOTS = ("THRESH", "_K", "_MIN", "_MAX", "BAR", "PRIOR", "FLOOR", "CEIL", "
               "CUT", "LIMIT", "SIGMA", "TOL", "EPS_")
 
 
+def _finite(x):
+    return x == x and abs(x) != float("inf")
+
+
 def _const_kind(name, v):
     """⊗⊗ ТРИ РОДА ПОД ОДНИМ ИМЕНЕМ, И ТОЛЬКО ОДИН ЕСТЬ ШКАЛА.
 
@@ -289,7 +293,7 @@ def main():
     print("=" * 92)
     print("ВЕРДИКТ — бар против ПРОЖИТОГО размаха своей величины")
     print("=" * 92)
-    dead_hi, dead_lo, live_ok, unseen = [], [], [], 0
+    dead_hi, dead_lo, live_ok, frozen, unseen = [], [], [], [], 0
     for attr, sites in sorted(by_attr.items()):
         if attr not in rng:
             unseen += len(sites)
@@ -297,7 +301,13 @@ def main():
         lo, hi, n = rng[attr]
         for f, ln, c in sites:
             row = (attr, c, lo, hi, f, ln)
-            if c > hi:
+            # ⊗⊗⊗⊗ ВЕЛИЧИНА, НЕ СДВИНУВШАЯСЯ НА ЭТОМ ТРАКТЕ, НЕ СУДИТСЯ. Первая редакция объявила
+            # мёртвыми `_chip_n` и `_form_typ_n`, прожившие ровно `[0..0]`: они живут в ЧАТЕ, а
+            # гонялась ЕЗДА. Это «ноль — три диагноза» вывернутое наизнанку — НЕРАЗМЯТЫЙ ТРАКТ
+            # ЧИТАЛСЯ КАК ДЕФЕКТ. ⊕ и `_fpx` = 128 есть фокус в пикселях, устройство глаза, а не бар.
+            if not (lo < hi) or not all(map(_finite, (lo, hi))):
+                frozen.append(row)
+            elif c > hi:
                 dead_hi.append(row)
             elif c < lo:
                 dead_lo.append(row)
@@ -314,9 +324,11 @@ def main():
     _dump("⊗ БАР ВЫШЕ ВСЕГО ПРОЖИТОГО — не сработает НИКОГДА", dead_hi)
     _dump("⊗ БАР НИЖЕ ВСЕГО ПРОЖИТОГО — сработает ВСЕГДА", dead_lo)
     print(f"\n  ✔ бар ВНУТРИ размаха (решение живое): {len(live_ok)}")
-    print(f"  ⊙ не покрыто живым замером (величина не публикуется числом на этом тракте): {unseen}")
-    print(f"\n  ⚠ ОДИН ТРАКТ = ОДИН ВЕРДИКТ: «не сработает никогда» сказано про ЕЗДУ. Величина другого\n"
-          f"    тракта (чат · книга · ночь) может жить в другом размахе — гонять и там.")
+    print(f"  ⊙ величина НЕ СДВИНУЛАСЬ на этом тракте — вердикт НЕВОЗМОЖЕН, а не отрицателен: {len(frozen)}")
+    print(f"  ⊙ величина не публикуется числом на этом тракте: {unseen}")
+    print(f"\n  ⊙⊙ ПОКРЫТИЕ И ЕСТЬ ГЛАВНОЕ ЧИСЛО: судимо {len(dead_hi) + len(dead_lo) + len(live_ok)}"
+          f" из {len(dead_hi) + len(dead_lo) + len(live_ok) + len(frozen) + unseen}. Езда разминает малую\n"
+          f"     долю баров субстрата; остальные ждут СВОЕГО тракта (чат · книга · ночь · задачи).")
     print(f"\n  ГЕЙТ: мёртвых баров на езде {len(dead_hi) + len(dead_lo)}")
     return 0
 
