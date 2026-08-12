@@ -59,7 +59,10 @@ ACT_CALLS = {"_record_action", "say", "speak", "_say_text", "draw", "write",
              "push_command", "apply_control"}
 #: ⊙ Взгляд — тоже акт (саккада есть действие), но ОТДЕЛЬНЫЙ: орган, доходящий только до взгляда,
 #: участвует в восприятии, а не в поведении. Печатается отдельной строкой, а не смешивается.
-GAZE_WRITES = {"_look_target", "_gaze", "_fixation"}
+#: ⊗ ИМЕНА ВЫХОДА ПРОВЕРЯЮТСЯ ПО ДЕРЕВУ, А НЕ БЕРУТСЯ ИЗ ПАМЯТИ: первая редакция взяла
+#: `_look_target`/`_gaze`/`_fixation` из хэндоффа, и ни одного из них в коде НЕТ — секция «доходят
+#: до взгляда» печатала ноль не потому, что таких органов нет, а потому что список был выдуман.
+GAZE_WRITES = {"_last_fixations", "_focus_point", "_focus_age"}
 
 
 def walk_files():
@@ -77,6 +80,10 @@ def walk_files():
 def scan():
     """(рёбра X→Y) ⊕ (имена, читаемые действующими функциями) ⊕ (все публикуемые имена)."""
     edges: dict[str, set[str]] = defaultdict(set)
+    facts: dict[str, tuple] = {}
+    acting: list[str] = []
+    gazing: list[str] = []
+    telling: list[str] = []          # функции, чей выход уходит ЧЕЛОВЕКУ (роуты ⊕ снапшот)
     reach_seed: set[str] = set()
     gaze_seed: set[str] = set()
     written: dict[str, str] = {}
@@ -93,23 +100,72 @@ def scan():
             reads: set[str] = set()
             writes: set[str] = set()
             calls: set[str] = set()
+            published: set[str] = set()
             for sub in ast.walk(fn):
                 if isinstance(sub, ast.Attribute):
                     (writes if isinstance(sub.ctx, ast.Store) else reads).add(sub.attr)
+                    #: ⊗ СУДИМ ПУБЛИКАЦИИ ОРГАНОВ, А НЕ ВСЯКОЕ ИМЯ. Без этого в списке «не доходят»
+                    #: оказались `_PROSPECTIVE_MIN_SAMPLES`, `_R`, `_S` — константы модулей и
+                    #: локальные поля чужих объектов. Величина органа — это `self.X = …`.
+                    if isinstance(sub.ctx, ast.Store) and isinstance(sub.value, ast.Name)                             and sub.value.id == "self":
+                        published.add(sub.attr)
                 elif isinstance(sub, ast.Call):
                     f = sub.func
                     calls.add(f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", ""))
+                    #: ⊗ ИМЯ, ЗАДАННОЕ СТРОКОЙ, НЕВИДИМО ДЛЯ `ast.Attribute` — и первая редакция
+                    #: провалила собственную канарейку именно тут: `pedal` доходит до мотора как
+                    #: `getattr(_fld3, "pedal", 0.0)`, то есть ЕДИНСТВЕННЫМ живым путём, которого
+                    #: прибор не видел. Тот же урок был усвоен утром в `cohesion_probe` и НЕ
+                    #: перенесён сюда — правило переносится вместе с мерой, а не остаётся в файле.
+                    if isinstance(f, ast.Name) and f.id in ("getattr", "setattr", "hasattr") \
+                            and len(sub.args) >= 2 and isinstance(sub.args[1], ast.Constant) \
+                            and isinstance(sub.args[1].value, str):
+                        (writes if f.id == "setattr" else reads).add(sub.args[1].value)
             read_any |= reads
-            for w in writes:
+            for w in published:
                 written.setdefault(w, f"{rel}:{fn.lineno}")
-            #: функция как ЧЁРНЫЙ ЯЩИК — читаемое влияет на записываемое
-            for r in reads:
-                edges[r] |= writes
+            facts[fn.name] = (reads, writes, calls)
+            #: ⊗ В SEED ИДУТ ТОЛЬКО ЧТЕНИЯ. Первая редакция сыпала туда и `writes`, и вторая
+            #: канарейка сразу поймала: вигор (`_pace_floor`) ЗАПИСЫВАЕТСЯ внутри мотора, но
+            #: мотором не читается («его читают пробы» — сказано прямо в коде), а прибор объявил
+            #: его достигающим акта. Записанное функцией ей ПОБОЧНО; влияет на акт лишь то, ЧЕМ
+            #: она пользуется.
             if (writes & ACT_WRITES) or (calls & ACT_CALLS):
-                reach_seed |= reads | writes
+                acting.append(fn.name)
             if writes & GAZE_WRITES:
-                gaze_seed |= reads | writes
-    return edges, reach_seed, gaze_seed, written, read_any
+                gazing.append(fn.name)
+            #: ⊙ ТРЕТИЙ ВЫХОД — ЧЕЛОВЕК. Проверено на живом примере: `_axis_drift_stats`
+            #: (наблюдатель длинных периодов) доходит до `recent_observations` → UI-роутов и
+            #: НЕ доходит до команды. Это законная категория, а не потерянный провод: величина
+            #: для отчёта. Без неё список «не доходят» смешивал бы «показано человеку» с «никуда».
+            if rel.startswith("api/routes/") or rel.endswith("state_snapshot.py"):
+                telling.append(fn.name)
+
+    #: ⊗⊗⊗ ВЛИЯНИЕ ЧЕРЕЗ ВОЗВРАТ И ВЫЗОВ БЫЛО НЕВИДИМО — самый крупный дефект этой меры. Функция
+    #: читает величину и ВОЗВРАЩАЕТ результат, а вызывающий им действует; граф же связывал только
+    #: «прочёл ⊕ записал атрибут» ⇒ все пороги и гейты (`if len(...) < self._MIN_SAMPLES`) выходили
+    #: «не доходящими». ⇒ чтения ПОДНИМАЮТСЯ вверх по графу вызовов до неподвижной точки.
+    eff = {n: set(r) for n, (r, _w, _c) in facts.items()}
+    for _ in range(6):                       # глубина цепочки вызовов; сходится обычно за 3-4
+        grew = False
+        for n, (_r, _w, cs) in facts.items():
+            for c in cs:
+                if c in eff and not eff[c] <= eff[n]:
+                    eff[n] |= eff[c]
+                    grew = True
+        if not grew:
+            break
+    for n, (_r, w, _c) in facts.items():
+        for r in eff.get(n, ()):
+            edges[r] |= w
+    for n in acting:
+        reach_seed |= eff.get(n, set())
+    for n in gazing:
+        gaze_seed |= eff.get(n, set())
+    tell_seed: set[str] = set()
+    for n in telling:
+        tell_seed |= eff.get(n, set())
+    return edges, reach_seed, gaze_seed, tell_seed, written, read_any
 
 
 def closure(edges: dict[str, set[str]], seed: set[str]) -> set[str]:
@@ -129,13 +185,14 @@ def closure(edges: dict[str, set[str]], seed: set[str]) -> set[str]:
 
 
 def main() -> int:
-    edges, act_seed, gaze_seed, written, read_any = scan()
+    edges, act_seed, gaze_seed, tell_seed, written, read_any = scan()
     if len(written) < 200:
         print(f"⚠ ПРИБОР ПУСТ: публикуемых имён {len(written)} — отказ разбора")
         return 1
 
     reaches_act = closure(edges, act_seed)
     reaches_gaze = closure(edges, gaze_seed)
+    reaches_tell = closure(edges, tell_seed)
 
     #: ⊙ КАНАРЕЙКИ — известное из 08-09
     ok_pedal = "pedal" in reaches_act
@@ -150,10 +207,12 @@ def main() -> int:
     own = {n for n in written if n.startswith("_") and not n.startswith("__")}
     cut = sorted(n for n in own if n not in reaches_act)
     gaze_only = sorted(n for n in cut if n in reaches_gaze)
-    nowhere = sorted(n for n in cut if n not in reaches_gaze)
+    tell_only = sorted(n for n in cut if n not in reaches_gaze and n in reaches_tell)
+    nowhere = sorted(n for n in cut if n not in reaches_gaze and n not in reaches_tell)
 
     print(f"\n⊗ НЕ ДОХОДЯТ ДО АКТА — {len(cut)} из {len(own)} собственных величин")
-    print(f"   из них доходят ХОТЯ БЫ ДО ВЗГЛЯДА: {len(gaze_only)} · не доходят никуда: {len(nowhere)}")
+    print(f"   из них: до взгляда {len(gaze_only)} · ЧЕЛОВЕКУ (UI/отчёт) {len(tell_only)} · "
+          f"НИКУДА {len(nowhere)}")
 
     def show(tag, names):
         print(f"\n{tag}")
@@ -162,8 +221,13 @@ def main() -> int:
         if len(names) > 22 and not FULL:
             print(f"    … ещё {len(names) - 22} (RA_FULL=1)")
 
-    show("⊙ ДОХОДЯТ ДО ВЗГЛЯДА, НО НЕ ДО КОМАНДЫ (участвуют в восприятии, не в поведении)", gaze_only)
-    show("⊗⊗ НЕ ДОХОДЯТ НИКУДА — считаются и никуда не действуют", nowhere)
+    if gaze_only:
+        show("⊙ ДОХОДЯТ ДО ВЗГЛЯДА, НО НЕ ДО КОМАНДЫ (восприятие, не поведение)", gaze_only)
+    else:
+        print("\n⊙ Секция «только до взгляда» ПУСТА, и это не ошибка: взгляд и мотор живут в ОДНОМ"
+              "\n  тракте (`feed_video_frame`) ⇒ всё, что читает саккада, читает и команда.")
+    show("⊙ ДОХОДЯТ ДО ЧЕЛОВЕКА, НО НЕ ДО АКТА — величины отчёта, законная категория", tell_only)
+    show("⊗⊗ НЕ ДОХОДЯТ НИКУДА — ни в поведение, ни в отчёт", nowhere)
     print("\n⊙ Мера ЗАВЫШАЕТ связность (функция — чёрный ящик) ⇒ «не доходит» надёжно, «доходит» нет.")
     print("⊙ Вопрос по каждому имени: ЧЕЙ ПОТРЕБИТЕЛЬ УМЕР — или его не было никогда?")
     return 0
