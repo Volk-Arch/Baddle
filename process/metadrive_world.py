@@ -162,7 +162,17 @@ class MetaDriveWorld:
         hi_w, hi_h = self.w * self.render_scale, self.h * self.render_scale
         self.env = MetaDriveEnv(dict(
             use_render=False, image_observation=True, norm_pixel=False,
+            # ⊙⊙⊙⊙ ВТОРОЙ ГЛАЗ — ОТДЕЛЬНАЯ КАМЕРА, ПОСАЖЕННАЯ ПОСТОЯННО, а не «занятая» первая.
+            # До 08-12 правый вид снимался `perceive(new_parent_node=…)`, то есть камера
+            # ТЕЛЕПОРТИРОВАЛАСЬ вбок и обратно, а внутри этого пути MetaDrive делает ДВА полных
+            # `taskMgr.step()` — по целому кадру движка каждый, со всеми прикреплёнными буферами
+            # (сама библиотека пишет рядом: «not sure why need to step twice»). Отсюда 196 мс на
+            # правый глаз против 17.6 у левого при том, что САМ рендер стоит 2.1 мс.
+            # ⊙⊙ И это была неверная физика, а не только цена: у стереопары две камеры стоят
+            # ОДНОВРЕМЕННО, а не одна прыгает между позициями. Постоянная посадка даёт оба глаза из
+            # ОДНОГО кадра движка — одновременность по устройству, а не по договорённости.
             sensors=dict(rgb=(RGBCamera, hi_w, hi_h),
+                         rgb_r=(RGBCamera, hi_w, hi_h),
                          depth=(DepthCamera, self.w, self.h),
                          sem=(SemanticCamera, self.w, self.h)),
             vehicle_config=dict(image_source="rgb"),
@@ -189,6 +199,7 @@ class MetaDriveWorld:
             horizon=10_000, log_level=50,
         ))
         self.env.reset(seed=self.seed)
+        self._mount_right_eye()
         _LIVE = self
         self._set_fov(fov_deg)
 
@@ -278,8 +289,28 @@ class MetaDriveWorld:
         фишай или несколько камер), и угол с плотностью решаются ПАРОЙ — при той же ширине кадра
         шире угол значит грубее шаг пикселя, а фовея объявлена в пикселях. Это открытый пункт
         roadmap «РАЗМАХ ПОЛЯ ЗРЕНИЯ», и теперь у него есть цена в поведении."""
-        for nm in ("rgb", "depth", "sem"):
+        # ⊗⊗ `rgb_r` ОБЯЗАН БЫТЬ ЗДЕСЬ: у пары один угол, иначе диспаритет считается между кадрами
+        # РАЗНОЙ оптики. Поймано судьёй в тот же час, что камера заведена: ошибка 0.75 → 0.92 px при
+        # истине 5.19, ранг 0.979 → 0.890 (`stereo_baseline_probe`). Забыть глаз в списке настройки —
+        # это тот же класс, что «producer пережил потребителя», только наоборот: потребитель заведён,
+        # а настройка до него не доехала.
+        for nm in ("rgb", "rgb_r", "depth", "sem"):
             self.env.engine.get_sensor(nm).get_cam().node().getLens().setFov(float(deg))
+
+
+    def _mount_right_eye(self) -> None:
+        """Посадить ВТОРОЙ глаз на машину — один раз после каждого сброса.
+
+        ⊙ `track()` — постоянная посадка (reparent ⊕ поза), и она НЕ шагает движком; «занятие»
+        камеры (`perceive(new_parent_node=…)`) шагает ДВАЖДЫ. Отсюда и вся разница цены.
+        ⚠ Звать надо после КАЖДОГО `reset`: машина пересоздаётся, и родитель у камеры уходит.
+        """
+        try:
+            ox, oy, oz = _SENSOR_OFFSET
+            self.env.engine.get_sensor("rgb_r").track(
+                self.env.agent.origin, (ox + EYE_BASELINE_M, oy, oz), _SENSOR_HPR)
+        except Exception:
+            swallowed()
 
     def fov_deg(self) -> float:
         lens = self.env.engine.get_sensor("depth").get_cam().node().getLens()
@@ -373,8 +404,20 @@ class MetaDriveWorld:
         """Снять ВТОРЫМ ГЛАЗОМ. Величину не называет никто из зовущих — она объявлена один раз
         (`EYE_BASELINE_M`) там же, где посадка камеры. Аргумент — только для развёртки по базе
         (`earned_depth_probe`), и по умолчанию его нет."""
-        return self.render(eye_shift=EYE_BASELINE_M if baseline is None else float(baseline),
-                           rgb_only=True)
+        # ⊙⊙ ПРЯМОЕ ЧТЕНИЕ ПОСТОЯННОЙ ВТОРОЙ КАМЕРЫ. Оба глаза берутся из ОДНОГО кадра движка —
+        # одновременность по устройству. `perceive()` без `new_parent_node` не шагает движком вовсе,
+        # он читает уже отрендеренный буфер, и потому стоит миллисекунды, а не сотню.
+        # ⚠ Развёртка по базе (`earned_depth_probe`) просит ДРУГОЙ разнос — у постоянной камеры его
+        # нет, и для неё остаётся старый путь через занятую камеру: там цена оправдана вопросом.
+        if baseline is not None and abs(float(baseline) - EYE_BASELINE_M) > 1e-9:
+            return self.render(eye_shift=float(baseline), rgb_only=True)
+        eng = self.env.engine
+        hi = np.asarray(eng.get_sensor("rgb_r").perceive(to_float=False), dtype=np.uint8)
+        s = self.render_scale
+        if s > 1 and hi.shape[0] >= self.h * s:
+            return hi[:self.h * s, :self.w * s].reshape(self.h, s, self.w, s, 3).mean((1, 3)) \
+                     .astype(np.uint8)
+        return hi
 
     def render(self, eye_shift: float = 0.0, back: bool = False,
                rgb_only: bool = False) -> np.ndarray:
@@ -617,6 +660,7 @@ class MetaDriveWorld:
         self.light_dist = 99.0
         self.wall_dist = 99.0                   # ⊙окно: МИР — не орган, истину читают пробы
         self.env.reset(seed=self.seed)
+        self._mount_right_eye()
         if self._light_dur > 0.0 and self._lights_on:
             self._place_light()
         if self._wall_at is not None:
