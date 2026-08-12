@@ -87,7 +87,11 @@ def main():
     # 4. DRIVING — a driven POV declares depth_law; even big motion must not mark the user present
     away()
     vs = VideoStream(rt)
-    law = ("recip", 1.0, 1.0)
+    # ⊗ ЗДЕСЬ СТОЯЛ КОРТЕЖ `("recip", 1.0, 1.0)` — СТАРАЯ ФОРМА КОНТРАКТА. `depth_law` давно словарь
+    # (`world.depth_law()`: `fov_deg` · `eye_h` · `baseline` · …), и `feed_frame` читает его через
+    # `.get()` ⇒ проба роняла ОРГАНИЗМ своим же аргументом, не дойдя до собственного вопроса.
+    # ⊙ Вопрос пробы — «объявлен ли depth_law», а не какой он; значения берутся у мира по имени.
+    law = {"fov_deg": 90.0, "eye_h": 1.0, "baseline": 0.064}
     vs.feed_frame(BASE, depth_law=law)                   # prime prev
     vs.feed_frame(with_blob(0.20), depth_law=law)        # big motion, but it's the car POV
     driving = not rt._user_present() and not getattr(vs, "_cam_present", False)
