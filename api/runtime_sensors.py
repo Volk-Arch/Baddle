@@ -4583,23 +4583,42 @@ class SensorsMixin:
                     f"{_verb}: «{_src}» ({len(new_ids)} фрагментов)", subject=_src)
             except Exception:
                 swallowed()
-        # ⊗ КНИГА НЕ ЗВУЧАЛА (08-11). Фонетический путь не выключен, а ОТЛОЖЕН В ПОКОЙ
-        # (ae0e7386: синтез ~2 с/предложение, «efferent copy follows the motor act»), и
-        # `_consolidate_pending_cochlear` отбирает кандидатов РОВНО по `kind == "sentence"` ⊕
-        # `cochlear_phases is None`. Свой тракт книги их не ставил ⇒ ни одно книжное
-        # предложение не получало «как оно звучит» НИКОГДА (померено: заполнялось 0).
-        # ⊙⊙ И ПОМЕТКА СТОИТ ЗДЕСЬ, А НЕ В СНИМКЕ: `not present` — неверная мера покоя, ибо
-        # чтение тоже АКТ. Пометив в цикле, я получил консолидацию ПОСРЕДИ чтения — ingest 15
-        # предложений 2.2 с → 19.8 с (×9). Книга становится слышимой ПОСЛЕ того, как прочитана.
+        # ⊗ КНИГА НЕ ЗВУЧАЛА (08-11): фонетический путь не выключен, а ОТЛОЖЕН В ПОКОЙ
+        # (ae0e7386: синтез ~2 с/предложение, «efferent copy follows the motor act»), и свой
+        # тракт книги в очередь её не ставил. Сам контракт — в `_queue_for_hearing`.
+        self._queue_for_hearing(source)
+        # Ingest is autonomous overall; subsequent tick() calls may have shifted
+        # origin — re-mark.
+        self._mark_origin("autonomous")
+        return new_ids
+
+    def _queue_for_hearing(self, source: str) -> int:
+        """Уложенные фрагменты объявляются ЕЩЁ НЕ ЗВУЧАВШИМИ — контракт, по которому
+        `_consolidate_pending_cochlear` отбирает кандидатов: РОВНО `kind == "sentence"` ⊕
+        `cochlear_phases is None`. Возвращает, сколько фрагментов встало в очередь.
+
+        ⊗⊗ ЭТОТ КОНТРАКТ ЖИЛ В ДВУХ КОПИЯХ И СТОИЛ ОДНОГО ДЕФЕКТА ДВАЖДЫ (08-11): книга не
+        ставила пометку — «ни одно книжное предложение не получало «как оно звучит» НИКОГДА»; потом
+        ровно то же нашлось у наречения, и комментарий над второй правкой так и говорил — «ВТОРОЙ
+        НАРУШИТЕЛЬ ТОГО ЖЕ КОНТРАКТА». Два места — два раза найденный один дефект.
+        ⊙⊙ Слито ТОЛЬКО это. Сами тракты (`ingest_book` ⊕ `imprint_identity`) похожи и мерены как
+        кандидаты в дубли (Жаккар 0.67), но их слияние ЗАМЕРЕНО И ОТВЕРГНУТО 08-12: наречение
+        укладывает СТРОКУ, книга — ПРЕДЛОЖЕНИЕ, и общий тракт дробил бы «Меня зовут…» на три
+        фрагмента. Замер: заряженных снимков 30 → 54, а контраст «своё против нейтрального»
+        УПАЛ 16× → 2.9×. Цена слияния — три параметра и смена поведения, выигрыш — семь строк.
+
+        ⚠ Пометка ставится ПОСЛЕ укладки, а не в цикле: `not present` — неверная мера покоя, ибо
+        чтение тоже АКТ. В цикле она давала консолидацию ПОСРЕДИ чтения (15 предложений 2.2 с →
+        19.8 с, ×9). Материал становится слышимым ПОСЛЕ того, как прочитан.
+        """
+        n = 0
         for _snap in self.substrate.phase_memory._snapshots:
             _ctx = _snap.context or {}
             if _ctx.get("source") == source and "cochlear_phases" not in _ctx:
                 _ctx["kind"] = "sentence"
                 _ctx["cochlear_phases"] = None
-        # Ingest is autonomous overall; subsequent tick() calls may have shifted
-        # origin — re-mark.
-        self._mark_origin("autonomous")
-        return new_ids
+                n += 1
+        return n
 
     def imprint_identity(self, repetitions: int = 6) -> int:
         """Warm the identity INTO the wave — the substrate FEELS its name, not just reads
@@ -4658,13 +4677,9 @@ class SensorsMixin:
                 except Exception:
                     swallowed()
         # ⊗ ВТОРОЙ НАРУШИТЕЛЬ ТОГО ЖЕ КОНТРАКТА (08-11): фразы о себе — текст, а `kind`/
-        # `cochlear_phases` не ставились ⇒ «осознал себя» субстрат НИКОГДА не слышал.
-        # Пометка после цикла, как у книги: звук досчитается в покое, не посреди акта.
-        for _snap in self.substrate.phase_memory._snapshots:
-            _ctx = _snap.context or {}
-            if str(_ctx.get("source", "")).startswith("identity:") and "cochlear_phases" not in _ctx:
-                _ctx["kind"] = "sentence"
-                _ctx["cochlear_phases"] = None
+        # `cochlear_phases` не ставились ⇒ «осознал себя» субстрат НИКОГДА не слышал. Контракт
+        # теперь ОДИН на оба тракта (`_queue_for_hearing`) — иначе он найдётся третий раз.
+        self._queue_for_hearing(f"identity:{name}")
         try:
             self._record_action(f"осознал себя: «{name}»", subject=name)
         except Exception:
