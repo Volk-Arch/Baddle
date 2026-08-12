@@ -177,11 +177,18 @@ class EyeField:
             # физическая: `cv` дорога только для занятого, значит нуль не запирает дорогу; но в
             # `passable` он не входит ⇒ видимая даль честно КОРОЧЕ, и по закону Ли темп падает ровно
             # настолько, насколько канал не видит. Не запрет, а незнание — и оно уже имеет цену.
-            if conf is not None and float(noise_px) > 0.0:
+            # ⊙ ПОРОГ ПРИХОДИТ В ЕДИНИЦАХ КАНАЛА и потому бывает ПОКЛЕТОЧНЫМ: у пары ошибка растёт
+            # как `1/d²`, то есть с дальностью, и одним числом её не выразить. Скаляр по-прежнему
+            # допустим (даровой путь, пробы) — форма решается на месте, а не объявляется снаружи.
+            _np_ok = noise_px is not None and (np.ndim(noise_px) > 0 or float(noise_px) > 0.0)
+            if conf is not None and _np_ok:
                 cc = np.asarray(conf, dtype=float)
                 cc = cc[y0g:] if cc.shape == (h, w) else cc     # уверенность приходит в КАДРЕ
+                nz = np.asarray(noise_px, dtype=float)
+                if nz.ndim and nz.shape == (h, w):
+                    nz = nz[y0g:]
                 if cc.shape == excess.shape:
-                    vv = (cc * excess >= float(noise_px))[lo - y0g:hi - y0g]
+                    vv = (cc * excess >= nz)[lo - y0g:hi - y0g] if nz.ndim                         else (cc * excess >= float(nz))[lo - y0g:hi - y0g]
                     st[sl] = np.where((st[sl] == 2) & ~vv, 0, st[sl])
         # выше области земли — неизвестно (0): туда глаз не смотрит как на пол
         self.state = st

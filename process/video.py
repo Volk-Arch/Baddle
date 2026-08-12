@@ -191,6 +191,30 @@ def _disparity_to_nearness(d):
     return np.asarray(_nearness(z_m), dtype=np.float32)
 
 
+def _nearness_noise(d, sigma_px: float):
+    """Ошибка канала БЛИЗОСТИ, наведённая собственной ошибкой диспаритета `sigma_px`.
+
+    ⊗⊗⊗⊗ БЕЗ ЭТОГО ПЕРЕВОД КАРТЫ ЛОМАЕТ ГЕЙТ ПРИТЯЗАНИЯ. Поле сравнивает `уверенность · выступ` с
+    порогом (`eye_field`: «клетка, чья ошибка больше её же выступа, не свидетельствует ни о чём»), а
+    выступ считается В ЕДИНИЦАХ КАНАЛА. Пока канал нёс диспаритет, порог 0.48 px был размерно верен;
+    после перевода карты в близость сравнение стало «единицы близости против пикселей».
+
+    ⊙ Перенос — тем же законом, дифференциалом: `near = (1 − Z/VIEW)·SCALE`, `Z = f·b/d` ⇒
+    `|∂near/∂d| = SCALE·f·b / (VIEW·d²)`. Ошибка растёт как `1/d²`, то есть С ДАЛЬНОСТЬЮ — и это не
+    неудобство, а сама физика пары: у далёкой клетки притязание слабее любого выступа, и гейт её
+    честно снимает. Предел стерео входит в поле ЧЕРЕЗ ОШИБКУ, а не отдельным порогом дальности.
+    """
+    from process.carla_host import VIEW_M as _VIEW, _DEPTH_SCALE as _SC
+    from adapters.phase_visual import baseline as _base, fov_deg as _fov
+    d = np.asarray(d, dtype=np.float32)
+    w = d.shape[1]
+    f_px = (w * 0.5) / max(math.tan(math.radians(float(_fov())) * 0.5), 1e-6)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        g = (_SC * f_px * float(_base())) / (_VIEW * np.square(d))
+    return np.asarray(np.where(np.isfinite(g) & (d > 0), g, np.inf) * float(sigma_px),
+                      dtype=np.float32)
+
+
 def _earned_disparity(left, right, with_conf: bool = False, gaze=None):
     """ЗАРАБОТАННАЯ ГЛУБИНА — два источника, построенные из РАЗНОГО, сложенные точностью.
 
@@ -2806,6 +2830,7 @@ class VideoStream:
             # разбросах, а не в последнем бите.
             self._depth_map = np.asarray(depth, dtype=np.float32)
             self._depth_conf = None                    # даровая карта своей неуверенности не знает
+            self._depth_noise = None                   # ⊙ и ошибки своей тоже — гейт притязания молчит
         # looming — radial expansion (something flying AT me) → innate magno startle BEFORE I name it.
         # Runs EVERY tick (thin included — the threat reflex is the fast layer's whole point).
         # ⊙ Считается НИЖЕ, вместе с полем движения: надвигание есть его радиальная компонента, и
@@ -2931,6 +2956,10 @@ class VideoStream:
                     _dm, _dc = _got
                     self._depth_map = None if _dm is None else _disparity_to_nearness(_dm)
                     self._depth_conf = None if _dc is None else np.asarray(_dc, dtype=np.float32)
+                    # ⊙ ШУМ КАНАЛА СЧИТАЕТСЯ ЗДЕСЬ, ПОКА ДИСПАРИТЕТ ЕЩЁ В РУКАХ. Дальше он поедет
+                    # рядом с картой и уверенностью — гейт притязания сравнивает выступ с ошибкой,
+                    # и обе величины обязаны быть в ЕДИНИЦАХ КАНАЛА.
+                    self._depth_noise = None if _dm is None else _nearness_noise(_dm, PHASE_NOISE_PX)
                 else:
                     self._depth_map = self._depth_conf = None
             elif not parvo:
@@ -3103,6 +3132,13 @@ class VideoStream:
                 _fs = np.shape(lk.field)[:2]            # опорная сетка ЭТОГО кадра
                 # ⚠ близость — МАКСИМУМОМ, не средним; ⊕ УВЕРЕННОСТЬ той же победившей клетки
                 depth_f, conf_f = _on_grid(depth_now, conf_now, _fs)
+                # ⊙ Шум берётся у ТОЙ ЖЕ победившей клетки: отбор ведёт близость, значит вторая
+                # выборка тем же ключом даёт ошибку именно того притязания, которое поле и судит.
+                _noise_now = getattr(self, "_depth_noise", None)
+                if _noise_now is not None:
+                    _, noise_f = _on_grid(depth_now, _noise_now, _fs)
+                else:
+                    noise_f = PHASE_NOISE_PX
                 _k = depth_f.shape[1] / max(np.shape(depth_now)[1], 1)
                 dxf, dyf = float(dx) * _k, float(dy) * _k
                 movers = self._field_movers(dxf, dyf, scale, rel_thick, depth=depth_f,
@@ -3220,7 +3256,7 @@ class VideoStream:
                 self._last_field = fobj.build(depth_f, image=lk.field, movers=movers,
                                               speed_frac=spd, semantic=sem_for_field,
                                               nav=float(nav), law=law, conf=conf_f,
-                                              noise_px=PHASE_NOISE_PX,
+                                              noise_px=noise_f,
                                               ego_dx_px=float(dxf),
                                               dt_s=float(rel_thick) * 0.18)
                 # LOOK WHERE YOU WANT TO ARRIVE (Igor / racing rule): the fovea looks AHEAD, swung
