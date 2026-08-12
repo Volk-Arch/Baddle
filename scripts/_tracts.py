@@ -12,6 +12,13 @@
     графа, и ночь на нём — пустой тракт (проверено 08-10). ⊘ Самый УЗКИЙ из четырёх: 834 строки
     против 5976 у чата и 13588 у езды, и ни одного сторожа сверх чатовых;
   · **tasks** — граф ⊕ оценка ёмкости. Рот не нужен;
+  · **idle** — ЖИЗНЬ МЕЖДУ ВХОДАМИ (`rt.tick`): скаут · idea-pool · wave-search · мост аналогий ·
+    рефлексии · вечерний брифинг. До 08-12 его не звал НИ ОДИН тракт, а именно там живут
+    `analogy` · `self_goals` · `introspection` · `open_question` · `runtime_affect`. Требует рта:
+    почти всё содержание тика — LLM-зажигающие драйвы;
+  · **ui** — РОУТЫ Flask через тест-клиент, БЕЗ сервера и без сети. Рантайм подсовывается синглтону
+    (`api._core._runtime`), чтобы маршруты говорили с ТЕМ ЖЕ субстратом, который читает сэмплер.
+    ⚠ Только GET без параметров и мимо `_UI_FORBIDDEN`: прибор не вправе сносить данные ради покрытия;
   · **day** — ПРОЖИТЬ ДЕНЬ И КОНСОЛИДИРОВАТЬ ЕГО НОЧЬЮ. Не новый материал, а КОМПОЗИЦИЯ трёх выше
     на ОДНОМ рантайме, и следом ночь. Заведён потому, что ночь на статичном бандле выходит на полку
     с первого цикла (834 строки против 836 у четырёх): консолидации нечего переигрывать, когда
@@ -31,7 +38,13 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 #: в модуле только константы и `main()`.
 from dialogue_regression import DIALOGUE  # noqa: E402
 
-TRACTS = ("drive", "chat", "night", "tasks", "day")
+TRACTS = ("drive", "chat", "night", "tasks", "day", "idle", "ui")
+
+#: ⊗ РОУТЫ, КОТОРЫЕ ТРАКТ НЕ ТРОГАЕТ. Тракт ходит только по GET без параметров — читателям. Но и
+#: среди них бывает необратимое, а прибор не вправе сносить чужие данные ради покрытия: цена ошибки
+#: тут не «неверное число», а потерянный бандл.
+_UI_FORBIDDEN = ("reset", "delete", "clear", "wipe", "shutdown", "stop", "save", "export",
+                 "import", "restore", "purge", "forget")
 
 #: ⊙⊙⊙⊙ У КАЖДОГО ТРАКТА СВОЯ ЕДИНИЦА ДЛИНЫ, И ЭТО НЕ УДОБСТВО. Бар судится только прогоном, в
 #: котором величина успела ВЫЙТИ НА ПОЛКУ; тракт, исполненный одним куском, отдаёт сэмплеру одну
@@ -80,7 +93,7 @@ def ready(rt, tract: str) -> tuple[bool, str]:
     единого ответа. ⇒ этот гейт ловит НЕОБЪЯВЛЕННЫЙ рот и не ловит МЁРТВЫЙ; «живой рот: True» надо
     читать как «рот назван». Отличить можно только вызовом, а вызов и есть сам тракт."""
     nodes, _pm = content(rt)
-    if tract in ("chat", "night", "day") and not rt._llm_active():
+    if tract in ("chat", "night", "day", "idle") and not rt._llm_active():
         return False, "РОТ НЕ ОБЪЯВЛЕН — тракт ампутирован; поднять `lms load qwen/qwen3-8b`"
     if tract == "night" and nodes < 10:
         return False, f"ГРАФ ПУСТ ({nodes} узлов) — REM нечего консолидировать; подать DF_WARM с графом"
@@ -177,6 +190,28 @@ def run(rt, tract: str, frames: int = 90, seed: int = 0, arm=None, on_tick=None)
                               rt.substrate, rt.loop.state, runtime=rt,
                               skip_emotional=False, skip_nrem=False,
                               health_score=rt._current_pattern_health())
+                _tick(i)
+        elif tract == "idle":
+            for i in range(steps):
+                rt.tick(1)
+                _tick(i)
+        elif tract == "ui":
+            # ⊙⊙ РАНТАЙМ ПОДСОВЫВАЕТСЯ ДО ИМПОРТА ПРИЛОЖЕНИЯ. `get_runtime()` — ленивый синглтон;
+            # не займи его сейчас, и маршруты построят СВОЙ субстрат, а сэмплер будет читать чужой.
+            # Тогда «величина не сдвинулась» означало бы «мы смотрели не туда» — молчаливо.
+            import api._core as _core
+            _core._runtime = rt
+            from api.app import app
+            rules = sorted({r.rule for r in app.url_map.iter_rules()
+                            if "GET" in (r.methods or ()) and not r.arguments
+                            and not any(w in r.rule.lower() for w in _UI_FORBIDDEN)})
+            print(f"⊙ роутов под трактом: {len(rules)} (GET без параметров, мимо необратимых)")
+            client = app.test_client()
+            for i, rule in enumerate(rules[:steps]):
+                try:
+                    client.get(rule)
+                except Exception:
+                    pass            # ⊙ упавший роут — тоже пройденный путь; вердикт даёт прибор, не тракт
                 _tick(i)
         elif tract == "tasks":
             from process.tasks import add_task
