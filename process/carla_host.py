@@ -82,7 +82,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
 
     shm = shared_memory.SharedMemory(name=shm_name)
     ring = DriveRing(shm, w=cfg["w"], h=cfg["h"], S=cfg.get("render_scale", 2),
-                     K=cfg.get("ring_slots", 4), eyes=bool(cfg.get("eyes", False)))
+                     K=cfg.get("ring_slots", 4), eyes=bool(cfg.get("eyes", True)))
     client = carla.Client(cfg.get("carla_host", "127.0.0.1"), int(cfg.get("carla_port", 2000)))
     client.set_timeout(15.0)
     world = client.get_world()
@@ -180,7 +180,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
         # запускалась, и ни одна проба такого не видит. Мир публикует КАДРЫ; геометрию объявляет
         # СУБСТРАТ на своей стороне (`drive_runner`, где он и знает, чем смотрит).
         _CAM_FOV, _CAM_Z = 90.0, 1.6
-        _EYES = bool(cfg.get("eyes", False))
+        _EYES = bool(cfg.get("eyes", True))            # ⊙ даровая снята умолчанием 08-12
         _BASE = float(cfg.get("baseline", 0.12))       # разнос глаз, м — геометрия источника
 
         def cam(kind, w, h, x=1.3, z=_CAM_Z, yaw=0.0, y=0.0):

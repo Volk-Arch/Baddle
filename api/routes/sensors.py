@@ -964,9 +964,11 @@ def api_vision_draw():
 def api_sim_drive_start():
     """Start the drive session. Body (all optional): {realtime: bool=true, duration_s: float,
     seed: int, frame_dt: float=0.18, thin_dt: float=0.06, track: [curv…] (drawn track), lights:
-    [{frac,color}…], city: bool, eyes: bool=false, fps: float=30 (free-run world), restart: bool}.
-    Depth source: the world's own geometry on every frame (default), or eyes=true — «с двух глаз»:
-    the textured pair → block-matching earns the depth, the real stereo-camera chain. One session
+    [{frac,color}…], city: bool, eyes: bool=true, fps: float=30 (free-run world), restart: bool}.
+    Depth source (DEFAULT since 08-12): «с двух глаз» — the textured pair → block-matching EARNS the
+    depth, the real stereo-camera chain. eyes=false falls back to the world's own geometry riding
+    every render for free; that is the ground-truth sandbox channel, and the whole tempo law reads
+    depth, so on it the substrate lives in a world it has not earned. One session
     at a time; restart=true replaces a running one. NOTE: stop the browser's own video stream
     first — both feed the SAME VideoStream."""
     data = request.get_json(silent=True) or {}
@@ -992,7 +994,7 @@ def api_sim_drive_start():
             frame_dt=float(data.get("frame_dt", 0.18) or 0.18),
             thin_dt=float(_thin or 0.06),
             duration_s=data.get("duration_s"),
-            eyes=bool(data.get("eyes", False)),
+            eyes=bool(data.get("eyes", True)),
             # the CARLA world is CPU-bound in sync mode (tick + sensor encode) and the UE5
             # viewport adds its own load when the window is open — 20fps is the probed-solid
             # pace (the default 30 crawled to 7 world-fps with the window up, 2026-07-09)
@@ -1012,7 +1014,7 @@ def api_sim_drive_start():
             frame_dt=float(data.get("frame_dt", 0.18) or 0.18),
             duration_s=data.get("duration_s"),
             thin_dt=(float(_thin) if _thin else None),
-            eyes=bool(data.get("eyes", False)))
+            eyes=bool(data.get("eyes", True)))
     rt._drive_run = run
     vs = getattr(rt, "_video_stream", None)
     if vs is not None:

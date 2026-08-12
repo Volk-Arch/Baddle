@@ -528,7 +528,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
     from multiprocessing import shared_memory
     shm = shared_memory.SharedMemory(name=shm_name)
     ring = DriveRing(shm, w=cfg["w"], h=cfg["h"], S=cfg.get("render_scale", 2),
-                     K=cfg.get("ring_slots", 4), eyes=cfg.get("eyes", False))
+                     K=cfg.get("ring_slots", 4), eyes=cfg.get("eyes", True))
     try:
         # ⊗ `track_curv` УШЁЛ ВМЕСТЕ С ПЕСОЧНИЦЕЙ. Нарисованная пользователем трасса была её
         # собственной вещью — список кривизн по долям круга, который аркадный рендер и гнул.

@@ -143,11 +143,18 @@ class DriveRun(_RunBase):
 
     def __init__(self, rt, world, frame_dt: float = 0.18,
                  duration_s: "float | None" = None,
-                 thin_dt: "float | None" = 0.06, eyes: bool = False):
-        # Depth source. Default: the world's own geometry rides every render for free (ground-truth
-        # sandbox channel). eyes=True — «глубина с двух глаз»: render the RIGHT eye too and let
-        # the depth ORGAN earns depth from the textured pair, exactly the real
-        # stereo-camera chain (thick-tick cadence, held between — the sensor-honest mode; Igor).
+                 thin_dt: "float | None" = 0.06, eyes: bool = True):
+        # ⊗⊗⊗⊗ УМОЛЧАНИЕ ПЕРЕВЁРНУТО 08-12: раньше по умолчанию ехали на ДАРОВОЙ глубине —
+        # «геометрия мира едет с каждым рендером даром». Приборы за день перевели на заработанную
+        # (ездовых на даровой 0 из 26), а сам продакшен остался на подсказке мира: мы почистили
+        # инструменты и оставили на ней ТО, ЧТО ИМИ МЕРЯЕТСЯ.
+        # ⊙ Весь закон темпа читает глубину (`v_sight` → `v_plan` → `v_open` → педаль), а мир
+        # подсказывает 384 м зрения там, где честная стереопара даёт ~19 ⇒ на даровой субстрат
+        # живёт в мире, которого не заслужил.
+        # ⚠ ЦЕНА НАЗВАНА И ПРИНЯТА: второй рендер на ТОЛСТЫЙ тик, ~189 мс (мерено `video_bus_probe`,
+        # `panda3d.renderFrame`). Тонкий тик не платит — пара нужна только толстому.
+        # eyes=False остаётся ручкой для того, кому нужен даровой канал (и для заднего вида, где
+        # заработать не из чего вовсе: заднего стерео нет).
         self._init_readout(rt)
         self.eyes = bool(eyes)
         self.world = world
@@ -294,7 +301,7 @@ class FreeRun(_RunBase):
     our heartbeat goes stale (orphan protection)."""
 
     def __init__(self, rt, frame_dt: float = 0.18, thin_dt: float = 0.06,
-                 duration_s: "float | None" = None, eyes: bool = False,
+                 duration_s: "float | None" = None, eyes: bool = True,   # ⊙ см. выше: даровая снята
                  world_kw: "dict | None" = None, fps: float = 30.0,
                  w: int = 256, h: int = 144, render_scale: int = 2):
         self._init_readout(rt)
@@ -347,7 +354,7 @@ class FreeRun(_RunBase):
             # ⇒ живой заезд перестаёт ехать на ДАРОВОЙ глубине, то есть на геометрии мира, которой
             # у настоящей машины нет. Умолчание оставляю прежним: включается конфигом, чтобы
             # переход был решением, а не побочным эффектом апдейта.
-            self.eyes = bool((world_kw or {}).get("eyes", False))
+            self.eyes = bool((world_kw or {}).get("eyes", True))
             cfg["eyes"] = self.eyes
             # ⊙ ГЕОМЕТРИЮ ОБЪЯВЛЯЕТ СУБСТРАТ, а не мир: хост живёт на интерпретаторе без torch и
             # зрительный адаптер импортировать не может. Здесь же он и знает, чем смотрит.
