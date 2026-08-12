@@ -373,9 +373,11 @@ class MetaDriveWorld:
         """Снять ВТОРЫМ ГЛАЗОМ. Величину не называет никто из зовущих — она объявлена один раз
         (`EYE_BASELINE_M`) там же, где посадка камеры. Аргумент — только для развёртки по базе
         (`earned_depth_probe`), и по умолчанию его нет."""
-        return self.render(eye_shift=EYE_BASELINE_M if baseline is None else float(baseline))
+        return self.render(eye_shift=EYE_BASELINE_M if baseline is None else float(baseline),
+                           rgb_only=True)
 
-    def render(self, eye_shift: float = 0.0, back: bool = False) -> np.ndarray:
+    def render(self, eye_shift: float = 0.0, back: bool = False,
+               rgb_only: bool = False) -> np.ndarray:
         """Снять кадр и покрасить каналы. `eye_shift` — сдвиг глаза в МЕТРАХ ВБОК (вторая камера
         стереопары); `back` — взгляд назад. Оба идут «займом камеры» (`perceive(position=…, hpr=…)`),
         то есть тем же механизмом, которым MetaDrive рендерит с чужой позиции.
@@ -404,11 +406,21 @@ class MetaDriveWorld:
                       position=(ox + float(eye_shift), oy, oz),
                       hpr=((180.0, _SENSOR_HPR[1], 0.0) if back else _SENSOR_HPR))
         hi = np.asarray(eng.get_sensor("rgb").perceive(to_float=False, **kw), dtype=np.uint8)
-        sem_rgb = np.asarray(eng.get_sensor("sem").perceive(to_float=False, **kw), dtype=np.uint8)
-        dep = nearness(self._depth_m(**kw))
-        if not (back or eye_shift):        # горизонт мерится ТОЛЬКО по прямому взгляду
-            self._measure_horizon(dep)
-        sem = self._semantic(sem_rgb)
+        # ⊗⊗⊗⊗ ВТОРОМУ ГЛАЗУ НУЖЕН ТОЛЬКО RGB, и снятие двух лишних сенсоров есть ВСЯ цена стерео.
+        # Диспаритет считается по ТЕКСТУРНОЙ паре (`_earned_disparity(левый, правый)`); семантику и
+        # глубину ПРАВОГО глаза не читает никто, а глубина его вдобавок ПЕРЕЗАПИСЫВАЛА `self.depth` —
+        # тот самый капкан «истину снимать ДО правого глаза», на который уже попадались пробы.
+        # ⊙⊙ Мерено 08-12: у ЗАНЯТОЙ камеры (`new_parent_node`) каждый `perceive` несёт ~57 мс
+        # ФИКСИРОВАННОЙ настройки — rgb 2.1 → 59.7 · sem 5.0 → 63.2 · depth 3.9 → 61.0. Три сенсора
+        # по 57 и дают 196 мс правого глаза против 17.6 у левого (×11). Снимаем два из трёх.
+        # ⚠ Это не «оптимизация»: третий и второй сенсор ВЫЧИСЛЯЛИСЬ И ВЫБРАСЫВАЛИСЬ.
+        sem = dep = None
+        if not rgb_only:
+            sem_rgb = np.asarray(eng.get_sensor("sem").perceive(to_float=False, **kw), dtype=np.uint8)
+            dep = nearness(self._depth_m(**kw))
+            if not (back or eye_shift):    # горизонт мерится ТОЛЬКО по прямому взгляду
+                self._measure_horizon(dep)
+            sem = self._semantic(sem_rgb)
         # ⊙ RENDER_SCALE ПО УМОЛЧАНИЮ ЕДИНИЦА, И ЭТО НЕ ЭКОНОМИЯ. Песочница рисовала вдвое крупнее и
         # усредняла по площади, потому что её собственный растеризатор АЛИАСИЛ — усреднение было
         # лекарством от своей же болезни, названным «оптикой камеры». Движок выбирает сам, так что
@@ -420,6 +432,11 @@ class MetaDriveWorld:
                       .astype(np.uint8)
         else:
             frame = hi
+        # ⊙ ВТОРОЙ ГЛАЗ УХОДИТ ЧЕРЕЗ ТУ ЖЕ УСАДКУ, что и первый, и НИЧЕГО НЕ ЗАПИСЫВАЕТ. Обрезка
+        # вместо усреднения дала бы паре РАЗНОЕ семплирование при `render_scale > 1` — то есть
+        # диспаритет между кадрами, снятыми по-разному, и ошибку, растущую с масштабом.
+        if rgb_only:
+            return frame
         if back:
             self.frame_hi_back, self.depth_back, self.semantic_back = hi, dep, sem
         else:
