@@ -16,8 +16,40 @@
 нигде» ограничен этим списком, и приборы обязаны его повторять.
 """
 import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+#: ⊙ КОРПУС РЕПЛИК БЕРЁТСЯ ГОТОВЫЙ, а не сочиняется здесь: 26 разных сообщений (самопознание ⊕
+#: разговор о жизни) уже стоят в `dialogue_regression`. Сочинить свой значило бы (а) завести второй
+#: корпус, который разойдётся с первым, и (б) подогнать материал под ожидаемое число. Импорт чист —
+#: в модуле только константы и `main()`.
+from dialogue_regression import DIALOGUE  # noqa: E402
 
 TRACTS = ("drive", "chat", "night", "tasks")
+
+#: ⊙⊙⊙⊙ У КАЖДОГО ТРАКТА СВОЯ ЕДИНИЦА ДЛИНЫ, И ЭТО НЕ УДОБСТВО. Бар судится только прогоном, в
+#: котором величина успела ВЫЙТИ НА ПОЛКУ; тракт, исполненный одним куском, отдаёт сэмплеру одну
+#: точку, а одна точка есть `min == max`. Мерено 08-12: три тракта из четырёх были одноразовы, и
+#: потому из 25 сравнений судимо было ДВА.
+#:   · чат  — единица КОММИТНУТОЕ СООБЩЕНИЕ. Так сказано самим субстратом: `_chip_n >= 8` («первые
+#:     восемь сообщений загружаются молча») и `_form_typ_n < 8` («холодный — принимает любую форму»)
+#:     суть пороги ВЫБОРКИ, а не шкалы. Ниже девяти сообщений оба органа спят по построению;
+#:   · ночь — единица ЦИКЛ REM. `run_rem_cycle` есть полный цикл (волна → эмоции → творчество →
+#:     NREM → прополка) и висит на суточном триггере ⇒ несколько вызовов суть несколько НОЧЕЙ.
+#:     Человеческая ночь несёт 4-6 циклов; берём НИЖНЮЮ границу — прибор не должен платить за верхнюю.
+#:     ⚠ Ночи идут подряд, БЕЗ ДНЯ между ними: материал у второй беднее, чем у первой, и это не
+#:     дефект прогона, а сам вопрос — выходит ли консолидация на полку;
+#:   · езда — единица КАДР, и 900 их МАЛО: `_lag_n` (бар 8, счётчик подгонок лага тела) встаёт на 7
+#:     к 900 и берёт бар к 2700. Короче — счётчики тела не судятся.
+CAP = {"night": 4}          # сколько шагов тракт может дать ОСМЫСЛЕННО, сверх — повтор
+
+
+def length(tract: str, asked: int) -> int:
+    """Сколько шагов тракт даст на самом деле. Урезание ОБЪЯВЛЯЕТСЯ — молчаливый клип и есть способ
+    получить «величина не сдвинулась» про всё подряд и не узнать, что виноват харнесс."""
+    if tract == "chat":
+        return min(asked, len(DIALOGUE))
+    return min(asked, CAP.get(tract, asked))
 
 
 def make_runtime(warm: str = ""):
@@ -58,8 +90,8 @@ def run(rt, tract: str, frames: int = 90, seed: int = 0, arm=None, on_tick=None)
     кадром (`scale_probe`: прожитый размах). Без него сэмплер вынужден держать СВОЮ копию тракта,
     а копия расходится — ровно это и случилось с `defaulted_probe`, чей харнесс уехал на ДАРОВУЮ
     глубину, пока общий модуль давал заработанную.
-    ⚠ У нетиковых трактов (`chat`/`night`/`tasks`) шаг ОДИН — `on_tick` зовётся один раз в конце.
-    Величина, которую там надо видеть в динамике, требует своего дробления, а не молчаливого нуля.
+    ⚠ Шаг у каждого тракта СВОЙ (кадр · сообщение · цикл REM · операция над задачей), и `on_tick`
+    зовётся по нему. Неделима только ночь ВНУТРИ цикла: `run_rem_cycle` есть цельная фаза.
     """
     def _arm(on):
         if arm is not None:
@@ -68,13 +100,18 @@ def run(rt, tract: str, frames: int = 90, seed: int = 0, arm=None, on_tick=None)
     def _tick(i):
         if on_tick is not None:
             on_tick(rt, i)
+
+    steps = length(tract, frames)
+    if steps != frames:
+        print(f"⊙ тракт `{tract}`: {steps} шагов вместо запрошенных {frames} — "
+              f"{'корпус реплик кончился' if tract == 'chat' else 'дальше пошёл бы повтор'}")
     if tract == "drive":
         import inspect
         from process.metadrive_world import MetaDriveWorld
         accepts = set(inspect.signature(rt.feed_video_frame).parameters)
         world = MetaDriveWorld(lights=[], city=True, seed=seed, traffic=0.4)
         steer = throttle = 0.0
-        for i in range(frames):
+        for i in range(steps):
             world.step(0.06, steer=steer, throttle=throttle)
             frame = world.render()
             crashed, cspeed, kinds = world.take_hits()
@@ -100,17 +137,17 @@ def run(rt, tract: str, frames: int = 90, seed: int = 0, arm=None, on_tick=None)
         # вырожденный случай, что и «нет распределения → бар недостижим», только пришедший со
         # стороны харнесса. ⇒ где у тракта есть СВОЙ естественный шаг — дробить по нему.
         if tract == "chat":
-            for i, q in enumerate(("Привет, что ты сейчас чувствуешь?",
-                                   "А почему именно так?",
-                                   "Расскажи, что помнишь про дорогу.")):
+            for i, q in enumerate(DIALOGUE[:steps]):
                 rt.chat(q, prefer_chat=True, session_id="tracts")
                 _tick(i)
         elif tract == "night":
             from process.rem_cycle import run_rem_cycle
-            run_rem_cycle(rt.graph, None, rt.text_encoder, rt.llm_gateway,
-                          rt.substrate, rt.loop.state, runtime=rt,
-                          skip_emotional=False, skip_nrem=False,
-                          health_score=rt._current_pattern_health())
+            for i in range(steps):
+                run_rem_cycle(rt.graph, None, rt.text_encoder, rt.llm_gateway,
+                              rt.substrate, rt.loop.state, runtime=rt,
+                              skip_emotional=False, skip_nrem=False,
+                              health_score=rt._current_pattern_health())
+                _tick(i)
         elif tract == "tasks":
             from process.tasks import add_task
             tid = add_task(rt.graph, "проверить проводку задач", category="work",
