@@ -50,6 +50,23 @@ _BOOK = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 #: тут не «неверное число», а потерянный бандл.
 _UI_FORBIDDEN = ("reset", "delete", "clear", "wipe", "shutdown", "stop", "save", "export",
                  "import", "restore", "purge", "forget")
+#: ⊙⊙ POST ходит по РАЗРЕШИТЕЛЬНОМУ списку, а не по запретительному, и это не перестраховка: у
+#: запретительного ошибка молчалива — новый роут проходит по умолчанию. Здесь наоборот, новый роут
+#: по умолчанию НЕ трогается, и цена ошибки — недобранное покрытие, а не испорченные данные.
+#: ⊗ Осознанно ВНЕ списка: `/api/config` и `/api/persona` ПИШУТ настройки пользователя ·
+#: `polar/*` говорит с железом · `sim/drive/*` поднимает ПОТОК (харнесс детерминирован) ·
+#: `voice/*` берёт микрофон и динамик · `radio/upload` грузит файл · `read_aloud` может зазвучать.
+#: ⊗⊗ И `/api/book/feed` СНЯТ ОТДЕЛЬНО, хотя тело у него безобидное: внутри он зовёт `rt.save()`,
+#: то есть настоящий текст туда ПЕРЕЗАПИСАЛ БЫ бандл. Пустое тело спасает (400 до сохранения), но
+#: тракт не вправе оставаться заряженным: следующая сессия подаст настоящий текст ради покрытия и
+#: не узнает, что заплатила бандлом. ⊙ Проверено по всем роутам — на диск пишут ровно два POST
+#: (`book/feed`, `voice/listen`) и один GET (`sim/drive/field.jpg`, сайдкар в `media/`).
+_UI_POST_OK = ("/api/input/live", "/api/sensor/keystroke", "/api/sensor/audio",
+               "/api/sensor/image", "/api/sensor/video", "/api/chat",
+               "/api/vision/teach", "/api/vision/teach_reading", "/api/vision/learn_alphabet",
+               "/api/vision/teach_form", "/api/vision/recognise", "/api/vision/read_word",
+               "/api/vision/think_read", "/api/vision/teach_word", "/api/vision/teach_pointing",
+               "/api/vision/draw")
 
 #: ⊙⊙⊙⊙ У КАЖДОГО ТРАКТА СВОЯ ЕДИНИЦА ДЛИНЫ, И ЭТО НЕ УДОБСТВО. Бар судится только прогоном, в
 #: котором величина успела ВЫЙТИ НА ПОЛКУ; тракт, исполненный одним куском, отдаёт сэмплеру одну
@@ -225,6 +242,20 @@ def run(rt, tract: str, frames: int = 90, seed: int = 0, arm=None, on_tick=None)
                 except Exception:
                     pass            # ⊙ упавший роут — тоже пройденный путь; вердикт даёт прибор, не тракт
                 _tick(i)
+            # ⊙ POST — вход субстрата, и пустое тело тут не халтура: сторожа роутов в основном
+            # ПРОВЕРЯЮТ ВХОД, и 400 на пустом теле проходит ровно по ним. Чату даётся настоящая
+            # реплика — иначе обёртка роута отсечётся на валидации, не дойдя до `process/chat`.
+            posts = sorted({r.rule for r in app.url_map.iter_rules()
+                            if "POST" in (r.methods or ()) and not r.arguments
+                            and r.rule in _UI_POST_OK})
+            print(f"⊙ POST-роутов под трактом: {len(posts)} (разрешительный список)")
+            for j, rule in enumerate(posts):
+                body = {"message": "привет"} if "chat" in rule else {}
+                try:
+                    client.post(rule, json=body)
+                except Exception:
+                    pass
+                _tick(len(rules) + j)
         elif tract == "book":
             # ⊙ ДВА ЗВЕНА, И ВТОРОЕ ДО СИХ ПОР ИМЕЛО ОДНУ ДВЕРЬ — POST-роут. `ingest_book` кладёт
             # текст волной, `think_about_reading` превращает ПРОЧИТАННОЕ в мысль тем же входом, что
