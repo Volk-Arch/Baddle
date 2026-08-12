@@ -38,7 +38,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 #: в модуле только константы и `main()`.
 from dialogue_regression import DIALOGUE  # noqa: E402
 
-TRACTS = ("drive", "chat", "night", "tasks", "day", "idle", "ui")
+TRACTS = ("drive", "chat", "night", "tasks", "day", "idle", "ui", "book", "hearing")
+
+#: ⊙ КНИГА берётся ЭТАЛОННАЯ, а не сочинённая: `docs/etalon/world_meori.md` уже кормит шесть проб
+#: (`analogy_niche` · `causal_chat` · `causal_seed_debug` · …). Свой текст был бы вторым корпусом.
+_BOOK = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                     "docs", "etalon", "world_meori.md")
 
 #: ⊗ РОУТЫ, КОТОРЫЕ ТРАКТ НЕ ТРОГАЕТ. Тракт ходит только по GET без параметров — читателям. Но и
 #: среди них бывает необратимое, а прибор не вправе сносить чужие данные ради покрытия: цена ошибки
@@ -192,6 +197,13 @@ def run(rt, tract: str, frames: int = 90, seed: int = 0, arm=None, on_tick=None)
                               health_score=rt._current_pattern_health())
                 _tick(i)
         elif tract == "idle":
+            # ⊙⊙ У ТИКА ПОКРЫТИЕ ЖИВЁТ СОДЕРЖАНИЕМ, а не числом шагов: драйвам нужно, НАД ЧЕМ
+            # работать. Мерено 08-12 при равных 20 тиках — холодный рантайм 2315 строк, прогретый
+            # (149 узлов) 4452, и союз сторожей сдвинулся 249 → 228. ⚠ Отказывать, как ночь, тут
+            # нельзя: холодный тик исполняет настоящие пути, он просто БЕДНЕЕ.
+            if content(rt)[0] < 10:
+                print("⚠ ГРАФ ПУСТ — тик исполнится, но драйвам не над чем работать; "
+                      "покрытие будет вдвое беднее. Прогретый бандл: RP_WARM/SC_WARM/DF_WARM")
             for i in range(steps):
                 rt.tick(1)
                 _tick(i)
@@ -212,6 +224,33 @@ def run(rt, tract: str, frames: int = 90, seed: int = 0, arm=None, on_tick=None)
                     client.get(rule)
                 except Exception:
                     pass            # ⊙ упавший роут — тоже пройденный путь; вердикт даёт прибор, не тракт
+                _tick(i)
+        elif tract == "book":
+            # ⊙ ДВА ЗВЕНА, И ВТОРОЕ ДО СИХ ПОР ИМЕЛО ОДНУ ДВЕРЬ — POST-роут. `ingest_book` кладёт
+            # текст волной, `think_about_reading` превращает ПРОЧИТАННОЕ в мысль тем же входом, что
+            # книга. Ни один тракт не звал второе, поэтому «конец тракта чтения» числился недостижимым.
+            with open(_BOOK, encoding="utf-8") as fh:
+                text = fh.read()
+            sent = [s.strip() for s in text.replace("\n", " ").split(".") if len(s.strip()) > 20]
+            for i in range(steps):
+                chunk = ". ".join(sent[i * 20:(i + 1) * 20])
+                if not chunk:
+                    break
+                rt.ingest_book(chunk, source=f"tracts:meori:{i}", max_sentences=20)
+                rt.think_about_reading({"text": chunk, "source": f"tracts:meori:{i}"})
+                _tick(i)
+        elif tract == "hearing":
+            # ⊙ МАТЕРИАЛ — ТОТ ЖЕ, ЧТО У `sound_memory_probe`: чистые тоны ⊕ шум на 22050 Гц. Для
+            # ПОКРЫТИЯ содержание звука безразлично (тракт исполняет пути, а не судит величину), но
+            # тишина гасится гейтом молчания ⇒ ноль подан НАРОЧНО, отдельным шагом: это тоже путь.
+            import numpy as _np
+            t = _np.linspace(0, 0.3, int(22050 * 0.3), endpoint=False)
+            waves = [_np.sin(2 * _np.pi * f * t) for f in (2500.0, 150.0, 440.0)]
+            waves.append(_np.random.default_rng(1).normal(0, 1, t.size))
+            waves.append(_np.zeros(t.size))
+            for i in range(steps):
+                w = waves[i % len(waves)]
+                rt.feed_audio(w, store_memory=(i % 2 == 0), streaming=(i % 3 == 2))
                 _tick(i)
         elif tract == "tasks":
             from process.tasks import add_task
