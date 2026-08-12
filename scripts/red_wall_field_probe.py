@@ -45,11 +45,18 @@ def main():
         world.step(0.06, steer=steer, throttle=throttle)
         frame = world.render()
         crashed, cspeed, kinds = world.take_hits()
-        kw = dict(depth=world.depth, semantic=world.semantic, nav=float(world.nav_hint()),
+        # ⚠⚠ ИСТИНУ СНИМАТЬ ДО ПРАВОГО ГЛАЗА. `render_right()` ПЕРЕЗАПИСЫВАЕТ `world.depth`, а два
+        # своих поля ниже строятся именно из неё — без этой копии они получили бы карту ПРАВОГО
+        # глаза, сдвинутую на целую базу, и разошлись бы с живым трактом молча.
+        # ⊙ Субстрату глубина теперь ЗАРАБАТЫВАЕТСЯ (`depth=None` ⊕ пара), а сравнение двух полей
+        # «с семантикой / без» ведётся на ОДНОЙ карте — вопрос пробы про семантику, не про глубину.
+        depth_true = np.asarray(world.depth, dtype=float).copy()
+        kw = dict(depth=None, semantic=world.semantic, nav=float(world.nav_hint()),
                   depth_law=world.depth_law(), crashed=crashed, crash_speed=cspeed,
                   crash_kinds=kinds, g_lat=float(getattr(world, "g_lat", 0.0)),
                   g_lon=float(getattr(world, "g_lon", 0.0)),
-                  skip_recall=True, dt=0.06, thin=(i % 3 != 0))
+                  skip_recall=True, dt=0.06, thin=(i % 3 != 0),
+                  frame_right=(None if i % 3 else world.render_right()))
         tr = rt.feed_video_frame(frame, **{k: v for k, v in kw.items() if k in accepts})
         m = tr.get("motor") or {}
         steer = float(m.get("steer", 0.0)); throttle = float(m.get("throttle", 0.0))
@@ -62,8 +69,8 @@ def main():
         spd = float(getattr(vs, "_pace_abs", 0.0) or 0.0)
         args = dict(speed_frac=spd, nav=float(world.nav_hint()), law=world.depth_law(), dt_s=0.06)
         try:
-            f_paint.build(world.depth, semantic=world.semantic, **args)
-            f_blind.build(world.depth, semantic=None, **args)
+            f_paint.build(depth_true, semantic=world.semantic, **args)
+            f_blind.build(depth_true, semantic=None, **args)
         except Exception:
             continue
         rows.append((1.0 if str(world.light_color) == "red" else 0.0,

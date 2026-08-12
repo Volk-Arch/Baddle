@@ -101,11 +101,12 @@ def drive(frames, seed):
             frame = world.render()
             crashed, cspeed, kinds = world.take_hits()
             tr = rt.feed_video_frame(
-                frame, depth=world.depth, semantic=world.semantic, nav=float(world.nav_hint()),
+                frame, depth=None, semantic=world.semantic, nav=float(world.nav_hint()),
                 depth_law=world.depth_law(), crashed=crashed, crash_speed=cspeed, crash_kinds=kinds,
                 g_lat=float(getattr(world, "g_lat", 0.0)), g_lon=float(getattr(world, "g_lon", 0.0)),
                 offroad=bool(getattr(world, "offroad", False)), skip_recall=True, dt=0.06,
-                thin=(i % 3 != 0))
+                thin=(i % 3 != 0),
+                  frame_right=(None if i % 3 else world.render_right()))
             m = tr.get("motor") or {}
             steer = float(m.get("steer", 0.0)); throttle = float(m.get("throttle", 0.0))
             if i % 3 != 0:

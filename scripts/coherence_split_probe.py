@@ -134,9 +134,10 @@ def main() -> int:
     for i in range(TICKS):
         world.step(0.06, steer=steer, throttle=throttle)
         WIDTHS.clear(); FRAMES.clear(); KEEP.clear(); PURE.clear()
-        tr = rt.feed_video_frame(world.render(), depth=world.depth, semantic=world.semantic,
+        tr = rt.feed_video_frame(world.render(), depth=None, semantic=world.semantic,
                                  nav=float(world.nav_hint()), depth_law=world.depth_law(),
-                                 skip_recall=True, dt=0.06, thin=(i % 3 != 0))
+                                 skip_recall=True, dt=0.06, thin=(i % 3 != 0),
+                  frame_right=(None if i % 3 else world.render_right()))
         m = tr.get("motor") or {}
         steer = float(m.get("steer", 0.0)); throttle = float(m.get("throttle", 0.0))
         _PAIRED = ("надвигание", "эгодвижение", "поток пола", "зум")

@@ -102,7 +102,7 @@ def main() -> int:
     steer = throttle = 0.0
     for i in range(2):                                    # прогрев — БЕЗ трассировки
         world.step(0.06, steer=steer, throttle=throttle)
-        rt.feed_video_frame(world.render(), depth=world.depth, semantic=world.semantic,
+        rt.feed_video_frame(world.render(), depth=None, semantic=world.semantic,
                             nav=float(world.nav_hint()), depth_law=world.depth_law(),
                             skip_recall=True, dt=0.06, thin=False)
     for i in range(TICKS):
@@ -112,7 +112,8 @@ def main() -> int:
         sys.settrace(_tracer)
         try:
             tr = rt.feed_video_frame(fr, depth=dep, semantic=sem, nav=nav, depth_law=law,
-                                     skip_recall=True, dt=0.06, thin=(i % 3 != 0))
+                                     skip_recall=True, dt=0.06, thin=(i % 3 != 0),
+                  frame_right=(None if i % 3 else world.render_right()))
         finally:
             sys.settrace(None)
         m = tr.get("motor") or {}

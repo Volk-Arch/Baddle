@@ -215,8 +215,20 @@ def main():
         # строит мир и сверяет два канала глубины напрямую, субстрат в этом не участвует, и вопрос
         # «на чём он мерит» к ней не относится. Честный харнесс = `depth=None` ⊕ правый глаз.
         drives = "feed_video_frame" in src and ("MetaDriveWorld(" in src or "CarlaWorld(" in src)
-        earned = ("depth=None" in src and "render_right" in src)
-        free_depth = drives and not earned
+        # ⊗ ПРЯМОЙ ПРИЗНАК ВМЕСТО КОСВЕННОГО. Стояло «earned = есть `depth=None` И есть
+        # `render_right`», и `false_mass_probe` числился даровым, будучи ПЕРЕВЕДЁННЫМ: он подаёт
+        # `depth=None` и снимает истину до правого глаза, а самого `render_right` не зовёт — ему не
+        # нужен. Косвенный признак судил НАЛИЧИЕ ВЫЗОВА, а вопрос был про то, ЧЕМ КОРМЯТ.
+        # ⚠ и смотреть надо в КОД, а не в текст: `city_throttle_probe` объясняет — и в комментарии,
+        # и в ДОКСТРИНГЕ, — чего у него больше НЕТ, и по подстроке числился даровым. Прибор ловил
+        # собственную эпитафию, второй раз за день (первый — там, где эпитафия читалась строкой).
+        _doc = tree.body[0] if tree.body else None
+        _skip = set()
+        if isinstance(_doc, ast.Expr) and isinstance(getattr(_doc, "value", None), ast.Constant):
+            _skip = set(range(_doc.lineno, (_doc.end_lineno or _doc.lineno) + 1))
+        free_depth = drives and any(
+            "depth=world.depth" in ln and not ln.strip().startswith("#") and i not in _skip
+            for i, ln in enumerate(src.splitlines(), 1))
         rows.append((name[:-3], head, has_bar, drives, free_depth, dead))
 
     n = len(rows)

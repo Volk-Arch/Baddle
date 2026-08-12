@@ -127,9 +127,10 @@ def main() -> int:
         thin = (i % 3 != 0)
         t0 = time.perf_counter()
         tr = rt.feed_video_frame(
-            frame, depth=world.depth, semantic=world.semantic, nav=float(world.nav_hint()),
+            frame, depth=None, semantic=world.semantic, nav=float(world.nav_hint()),
             depth_law=world.depth_law(), crashed=crashed, crash_speed=cspeed, crash_kinds=kinds,
-            skip_recall=True, dt=0.06, thin=thin)
+            skip_recall=True, dt=0.06, thin=thin,
+            frame_right=(None if thin else world.render_right()))
         dt = time.perf_counter() - t0
         (t_thin if thin else t_thick).append(dt)
         m = tr.get("motor") or {}
@@ -278,8 +279,9 @@ def main() -> int:
         frame = world.render()                      # мир НЕ профилируется — вопрос про тик
         prof.enable()
         tr = rt.feed_video_frame(
-            frame, depth=world.depth, semantic=world.semantic, nav=float(world.nav_hint()),
-            depth_law=world.depth_law(), skip_recall=True, dt=0.06, thin=True)
+            frame, depth=None, semantic=world.semantic, nav=float(world.nav_hint()),
+            depth_law=world.depth_law(), skip_recall=True, dt=0.06, thin=True,
+            frame_right=world.render_right())
         prof.disable()
         m = tr.get("motor") or {}
         steer = float(m.get("steer", 0.0)); throttle = float(m.get("throttle", 0.0))

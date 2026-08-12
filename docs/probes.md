@@ -8,7 +8,7 @@
 > **мёртвые ссылки** — читает имя, которого в дереве нет.
 
 
-**327** скриптов · с баром **169** · ездовых **26**, из них на даровой глубине **20** · с мёртвой ссылкой **2**
+**327** скриптов · с баром **169** · ездовых **26**, из них на даровой глубине **0** · с мёртвой ссылкой **2**
 
 
 | прибор | вопрос | бар | глубина | мёртвые ссылки |
@@ -75,7 +75,7 @@
 | `code_census` | ЧЕМ ЗАНЯТ КОД: сколько в нём физики, а сколько всего остального. | — | — | — |
 | `code_map` | Generate a code map from module docstrings + top-level defs. | — | — | — |
 | `coherence_signal_probe` | which signal is a clean «does this input FIT» (coherence), independent | — | — | — |
-| `coherence_split_probe` | coherence_split — НЕ РАЗЪЕХАЛИСЬ ЛИ ДВА СЧЁТА ОДНОГО И ТОГО ЖЕ. | ✔ | ⊗ | — |
+| `coherence_split_probe` | coherence_split — НЕ РАЗЪЕХАЛИСЬ ЛИ ДВА СЧЁТА ОДНОГО И ТОГО ЖЕ. | ✔ | ✔ | — |
 | `cohesion_probe` | СЦЕПЛЕНИЕ ЧЕРЕЗ `self` — чем органы держатся друг за друга ВНУТРИ одного класса. | ✔ | — | — |
 | `confidence_scale_probe` | МОЖНО ЛИ ИМИ ВЗВЕШИВАТЬ. Четыре уверенности, три необходимых условия. | ✔ | ✔ | — |
 | `connections_probe` | The CONNECTIONS radial — does the wave read «what is RELATED», the star's third read? | ✔ | — | — |
@@ -107,7 +107,7 @@
 | `drawing_probe` | Drawing closes sight→hand→sight — the eye reads its own hand, FROM MEMORY. | ✔ | — | — |
 | `drift_role_bridge_probe` | does a structural analogy surface in the DRIFT? (slice: блуждание) | — | — | — |
 | `drive_capture_check` | is the driven capture actually what it claims to be? | ✔ | — | — |
-| `drive_determinism_probe` | можно ли сделать заезд ДЕТЕРМИНИРОВАННЫМ. | — | ⊗ | — |
+| `drive_determinism_probe` | можно ли сделать заезд ДЕТЕРМИНИРОВАННЫМ. | — | ✔ | — |
 | `drive_ownpose_capture` | the substrate DRIVES CARLA itself, and we log its OWN signals for path- | — | — | — |
 | `drive_reference_probe` | drive_reference — ЭТАЛОН ВОЖДЕНИЯ, ЗАВЕДЁННЫЙ ЗАНОВО, и диагноз ЗАМКА ВИГОРА одним прогоном. | — | ✔ | — |
 | `drive_school` | школа вождения в песочнице, и КРИВАЯ, по которой видно, учится ли она. | — | — | — |
@@ -122,14 +122,14 @@
 | `epistemic_probe` | Epistemic probe — DA tracks information GAIN (reducible uncertainty), and | ✔ | — | — |
 | `facet_conjunction_probe` | does the CONJUNCTION of facets separate objects where one facet drowns? | — | — | — |
 | `facet_resolution_probe` | РАЗРЕШАЕТСЯ ЛИ ГРАНЬ, или считается из шума. | — | — | — |
-| `false_mass_probe` | ДОКУДА КАНАЛ ВПРАВЕ ГОВОРИТЬ — чем отделяется ВЫДУМАННАЯ масса от ПОДТВЕРЖДЁННОЙ. | — | ⊗ | — |
+| `false_mass_probe` | ДОКУДА КАНАЛ ВПРАВЕ ГОВОРИТЬ — чем отделяется ВЫДУМАННАЯ масса от ПОДТВЕРЖДЁННОЙ. | — | ✔ | — |
 | `felt_sense_probe` | Felt-sense probe — verify the slow 3-D interoceptive self-model. | — | — | — |
 | `felt_third_probe` | the «состояние» of (место ⊕ объект ⊕ состояние). Is there anything in it? | ✔ | — | — |
-| `field_corner_probe` | давится ли поле именно на УГЛАХ, и хватает ли ему окна. | — | ⊗ | — |
+| `field_corner_probe` | давится ли поле именно на УГЛАХ, и хватает ли ему окна. | — | ✔ | — |
 | `field_occupancy_probe` | спрашивает ли узнавание, СВОБОДНО ЛИ ПОЛЕ, или считается всегда. | ✔ | — | — |
 | `field_portrait_probe` | различает ли МЕСТО портрет занятости поля, и лучше ли он картинки. | — | — | — |
 | `field_settle_probe` | СХОДИТСЯ ЛИ ПОЛЕ: самосогласованность φ, мереная спусками из вероятных будущих мест. | ✔ | — | — |
-| `fires_probe` | СКОЛЬКО РАЗ каждый тракт вождения сработал за заезд. | — | ⊗ | — |
+| `fires_probe` | СКОЛЬКО РАЗ каждый тракт вождения сработал за заезд. | — | ✔ | — |
 | `flow_line_probe` | does the FELT flow line fire on a topic JUMP, not within a thread? | — | — | — |
 | `focus_coherence_bug_probe` | focus/dissonance moved onto the CORTICAL field, substrate-relative. | ✔ | — | — |
 | `foresight_probe` | «за поворотом встречная»: the thing's consequence reaches the act BEFORE the thing. | ✔ | — | — |
@@ -137,7 +137,7 @@
 | `free_run_probe` | let the substrate live unattended, and look for DEGRADATION. | ✔ | — | — |
 | `gaze_grain_probe` | читалка ГЛАЗА: есть ли периферия, как вещь ВХОДИТ, чем отбор органа отличается | — | — | — |
 | `gaze_persistence_probe` | чем взгляд ДЕРЖИТСЯ сейчас, прежде чем делать его оседанием. | — | — | — |
-| `gaze_tracks_road_probe` | ВЕДЁТ ли взгляд за дорогой, и доходит ли это до руля. | — | ⊗ | — |
+| `gaze_tracks_road_probe` | ВЕДЁТ ли взгляд за дорогой, и доходит ли это до руля. | — | ✔ | — |
 | `goal_clamp_probe` | goal_clamp — ЗАЖИМ ЦЕЛИ. Видит ли судья подсудимого (правило ④), и чем цель платит. | ✔ | ✔ | — |
 | `graph_concurrency_probe` | Graph concurrency probe — add_node is thread-safe. | ✔ | — | — |
 | `graph_word_index_probe` | does the inverted word→ids index return EXACTLY what the old O(all nodes) scan did? | — | — | — |
@@ -176,7 +176,7 @@
 | `motion_coherence_probe` | Motion-coherence layer — verify it LIFTS a motion-defined form without phantoming a plain scene. | ✔ | — | — |
 | `motion_energy_probe` | Honest MT reading — ONE mechanism reads text BOTH ways (Igor: «у биологии нет выбора … и так и так»). | ✔ | — | — |
 | `motion_field_probe` | motion_field — ВОССТАНАВЛИВАЕТ ЛИ ОДНА СВЁРТКА ТО, ЧТО МЕРИЛИ ПЯТЬ ПЕРЕБОРОВ. | ✔ | — | — |
-| `motion_readout_gate` | motion_readout — ГЕЙТ ПОДКЛЮЧЕНИЯ: повторяет ли ОДНО поле числа органов на РЕАЛЬНЫХ кадрах. | ✔ | ⊗ | — |
+| `motion_readout_gate` | motion_readout — ГЕЙТ ПОДКЛЮЧЕНИЯ: повторяет ли ОДНО поле числа органов на РЕАЛЬНЫХ кадрах. | ✔ | ✔ | — |
 | `name_resonance_probe` | can a metawell RECOGNISE its own name by resonance, or must S2 unfold it? | — | — | — |
 | `newborn_drive_probe` | A newborn substrate must not be BORED. (Igor 2026-07-14: «он на чистом запуске сразу рвётся гонять») | ✔ | — | — |
 | `object_act_probe` | доходит ли объектная половина ДО РУЛЯ, и какая доля её работы уходит вхолостую. | — | — | — |
@@ -204,7 +204,7 @@
 | `parallax_split_probe` | НЕСЁТ ЛИ ПАРАЛЛАКС ДВИЖЕНИЯ ГЛУБИНУ, и разделяет ли слипшееся. | — | — | — |
 | `persistence_probe` | Does what the senses LEARNED survive a restart? (Igor 2026-07-14, «персистентность в первую очередь») | ✔ | — | — |
 | `persona_probe` | a starter persona gives a cold substrate an honest POSTURE. | ✔ | — | — |
-| `phi_flicker_probe` | МЕРЦАНИЕ РЕШЕНИЯ: дрожит ли φ между тиками СИЛЬНЕЕ СВОЕГО УРОВНЯ. | ✔ | ⊗ | — |
+| `phi_flicker_probe` | МЕРЦАНИЕ РЕШЕНИЯ: дрожит ли φ между тиками СИЛЬНЕЕ СВОЕГО УРОВНЯ. | ✔ | ✔ | — |
 | `phonemic_sequence_probe` | Phonemic-channel sequence probe — what can the shared word-form path tell apart? | ✔ | — | — |
 | `place_abstraction_probe` | is a place a DRIFTING ABSTRACTION of objects, identified by its accumulated | — | — | — |
 | `place_address_probe` | a place gets an ADDRESS in the shared field: superpose of what stands in it. | ✔ | — | — |
@@ -237,12 +237,12 @@
 | `reading_scan_probe` | Reading scan — verify the eye SWEEPS the letters of a motion-defined text in reading order. | ✔ | — | — |
 | `reading_stumble_probe` | Does the substrate stumble on an ODD WORD planted mid-sentence? (Igor 2026-07-14) | ✔ | — | — |
 | `recognition_prior_probe` | Active inference in RECOGNITION — a top-down expectation prior corrects an ambiguous percept without | ✔ | — | — |
-| `red_light_chain_probe` | где рвётся цепь «красный → стена в поле → v_open → педаль». | — | ⊗ | — |
-| `red_wall_field_probe` | чувствует ли ГОНКА поля семантическую стену, или только рисует её. | — | ⊗ | — |
+| `red_light_chain_probe` | где рвётся цепь «красный → стена в поле → v_open → педаль». | — | ✔ | — |
+| `red_wall_field_probe` | чувствует ли ГОНКА поля семантическую стену, или только рисует её. | — | ✔ | — |
 | `regime_convergence_probe` | do the named-state regimes CONVERGE, or flicker? | ✔ | — | — |
 | `relation_signature_probe` | is RELATION vs ELEMENT topological after all? (reopening sub_role) | — | — | — |
 | `rem_consolidation_probe` | Probe: can wave_replay → graph node confidence boost work via the existing | — | — | — |
-| `retina_census_probe` | retina_census — СКОЛЬКО РАЗ за тик исполняется преобразование, и над сколькими РАЗНЫМИ входами. | ✔ | ⊗ | — |
+| `retina_census_probe` | retina_census — СКОЛЬКО РАЗ за тик исполняется преобразование, и над сколькими РАЗНЫМИ входами. | ✔ | ✔ | — |
 | `reverse_drive_probe` | drive the same route the OTHER way: place ≠ route. | ✔ | — | — |
 | `reverse_manoeuvre_probe` | выбирается ли субстрат из ТУПИКА после того, как руль отдан полю. | — | — | — |
 | `richness_transfer_probe` | structure-mapping transfer, end-to-end on the WIRED carrier. | — | — | — |
@@ -268,25 +268,25 @@
 | `self_ingest` | скормить субстрату его СОБСТВЕННУЮ физику (docs/*.md) как | — | — | — |
 | `self_learning_probe` | самообучение в ПОКОЕ: дрейф находит СВОЙ causal-разрыв и закрывает его. | ✔ | — | — |
 | `self_recall_probe` | self_recall probe — self-recognition is EMERGENT: recall over ACTIONS, not a stored | ✔ | — | — |
-| `selfmotion_one_probe` | selfmotion_one — ЧЕТЫРЕ ОРГАНА ИЛИ ОДНА ВЕЛИЧИНА? Замер до всякой стройки. | ✔ | ⊗ | — |
-| `semantic_teacher_probe` | отмирает ли учитель семантики на самом деле, и что держит поле. | — | ⊗ | — |
+| `selfmotion_one_probe` | selfmotion_one — ЧЕТЫРЕ ОРГАНА ИЛИ ОДНА ВЕЛИЧИНА? Замер до всякой стройки. | ✔ | ✔ | — |
+| `semantic_teacher_probe` | отмирает ли учитель семантики на самом деле, и что держит поле. | — | ✔ | — |
 | `shared_member_probe` | can ONE member live in TWO chunks (Igor 07-24: «лес может входить в | ✔ | — | — |
 | `sound_memory_probe` | Sound memory probe — Q1 store + audio→audio recall (+ Q10 consolidation). | ✔ | — | — |
-| `source_readers_probe` | source_readers — КТО ОТКРЫЛ ДВЕРЬ К ИСТОЧНИКУ. Не вывод по профилю, а список имён. | ✔ | ⊗ | — |
+| `source_readers_probe` | source_readers — КТО ОТКРЫЛ ДВЕРЬ К ИСТОЧНИКУ. Не вывод по профилю, а список имён. | ✔ | ✔ | — |
 | `spatial_probe` | is spatial cognition the SAME wave, or does it need a separate geometry? | ✔ | — | — |
 | `spiral_recursion_probe` | does the naming spiral TURN more than once? (floor-1 names → floor-2 name) | ✔ | — | — |
 | `split_pressure_probe` | ВЫНУЖДЕНО ЛИ РАСЩЕПЛЕНИЕ, и знает ли об этом само вместилище. | ✔ | — | — |
 | `spont_burnout_probe` | two questions in one diverse-emotion session. | — | — | — |
-| `stereo_baseline_probe` | stereo_baseline — РАЗНОС ГЛАЗ: ЧЬЯ ЭТО ВЕЛИЧИНА И ПО КАКОЙ ОСИ ОНА ВООБЩЕ ЕДЕТ. | — | ⊗ | — |
+| `stereo_baseline_probe` | stereo_baseline — РАЗНОС ГЛАЗ: ЧЬЯ ЭТО ВЕЛИЧИНА И ПО КАКОЙ ОСИ ОНА ВООБЩЕ ЕДЕТ. | — | ✔ | — |
 | `stereo_earned_probe` | ЗАРАБОТАННАЯ глубина против ИСТИННОЙ: где стерео работает, а где слепо. | — | — | — |
-| `stretch_succession_probe` | на каком ЭТАЖЕ живёт «что будет дальше». | ✔ | ⊗ | — |
+| `stretch_succession_probe` | на каком ЭТАЖЕ живёт «что будет дальше». | ✔ | ✔ | — |
 | `structure_capability_probe` | structure_capability — ДЕЛАЕТ ЛИ ГРАНЬ «СТРУКТУРА» ТО, РАДИ ЧЕГО ОНА ЕСТЬ. | ✔ | — | — |
 | `sub_role_probe` | is RELATION vs ELEMENT a sub-role readable from topology? (the transfer filter) | — | — | — |
 | `substrate_live_check` | Comprehensive live-verify suite — exercises substrate's main behaviour | — | — | — |
 | `substrate_vitals` | the position-paper §7 falsifiability claims as ONE live panel. | ✔ | — | — |
 | `superpose_bridge_probe` | can interference FIND the third (the link) without LLM? (Igor's «найти третье») | — | — | — |
 | `superposition_probe` | the «last piece»: wave-algebra composition over phase concepts. | ✔ | — | — |
-| `swallowed_probe` | swallowed — ЧТО ПАДАЕТ ВНУТРИ ТИКА И БЫВАЕТ ПРОГЛОЧЕНО. Один прибор на весь класс. | ✔ | ⊗ | _swallow_selftest |
+| `swallowed_probe` | swallowed — ЧТО ПАДАЕТ ВНУТРИ ТИКА И БЫВАЕТ ПРОГЛОЧЕНО. Один прибор на весь класс. | ✔ | ✔ | _swallow_selftest |
 | `synthesis_test` | Final test: substrate synthesises a third sentence from two related ones. | — | — | — |
 | `tag_capture_probe` | держится ли то, что было живо РЯДОМ с сильным событием, а не только оно само. | ✔ | — | — |
 | `talk_and_see_probe` | Можно ли РАЗГОВАРИВАТЬ и всё-таки ВИДЕТЬ — или удержание мысли давит восприятие насмерть. | — | — | — |
@@ -315,8 +315,8 @@
 | `verify_agency` | does the thread-aware agency refinement hold DA on coherent | — | — | — |
 | `vestibular_heading_probe` | does the IMU give a cleaner heading than STEER on CURVES? | ✔ | — | — |
 | `vestibular_probe` | VESTIBULAR felt-load → TONIC discomfort (Igor 2026-07-21..22). | ✔ | — | — |
-| `video_bus_probe` | video_bus — ШИНА или ФУНКЦИЯ? Замер ДО правки, с правом убить гипотезу. | ✔ | ⊗ | — |
-| `vigor_probe` | есть ли у субстрата величина «насколько сейчас стоит стараться». | — | ⊗ | — |
+| `video_bus_probe` | video_bus — ШИНА или ФУНКЦИЯ? Замер ДО правки, с правом убить гипотезу. | ✔ | ✔ | — |
+| `vigor_probe` | есть ли у субстрата величина «насколько сейчас стоит стараться». | — | ✔ | — |
 | `vision_binding_probe` | does the cortex BIND a visual channel to a semantic one? | — | — | — |
 | `vision_grounding_probe` | does a cluster of VIEWS become ONE generative attractor that | ✔ | — | — |
 | `vision_language_e2e_probe` | the «прогон»: the substrate SPEAKS what it sees, taught by click, no VLM. | ✔ | — | — |
@@ -324,7 +324,7 @@
 | `vision_pose_probe` | is POSE an invertible, TRANSFERABLE phase transform the substrate | ✔ | — | — |
 | `vision_resonance_probe` | does a Gabor→phase visual signature resonate like audio/text? | ✔ | — | — |
 | `vision_saccade_probe` | does the fovea SACCADE to the object, not the loud background? | — | — | — |
-| `vision_scaling_probe` | vision_scaling — ПОЧЕМУ вчетверо больше пикселей стоит вчетверо дороже, когда не должно ВОВСЕ. | ✔ | ⊗ | — |
+| `vision_scaling_probe` | vision_scaling — ПОЧЕМУ вчетверо больше пикселей стоит вчетверо дороже, когда не должно ВОВСЕ. | ✔ | ✔ | — |
 | `voice_identity_probe` | Voice-identity probe — does the substrate tell WHO is speaking, by voice? | ✔ | — | — |
 | `voice_prosody_probe` | Voice-prosody probe — the substrate's voice carries its STATE. | ✔ | — | — |
 | `warmup_to_llm_probe` | does warming the WAVE change the LLM's grounding? | — | — | — |

@@ -46,11 +46,12 @@ def run(seed_global: bool):
         world.step(0.06, steer=steer, throttle=throttle)
         frame = world.render()
         crashed, cspeed, kinds = world.take_hits()
-        kw = dict(depth=world.depth, semantic=world.semantic, nav=float(world.nav_hint()),
+        kw = dict(depth=None, semantic=world.semantic, nav=float(world.nav_hint()),
                   depth_law=world.depth_law(), crashed=crashed, crash_speed=cspeed,
                   crash_kinds=kinds, g_lat=float(getattr(world, "g_lat", 0.0)),
                   g_lon=float(getattr(world, "g_lon", 0.0)),
-                  skip_recall=True, dt=0.06, thin=(i % 3 != 0))
+                  skip_recall=True, dt=0.06, thin=(i % 3 != 0),
+                  frame_right=(None if i % 3 else world.render_right()))
         tr = rt.feed_video_frame(frame, **{k: v for k, v in kw.items() if k in accepts})
         m = tr.get("motor") or {}
         steer = float(m.get("steer", 0.0)); throttle = float(m.get("throttle", 0.0))

@@ -95,9 +95,10 @@ def main() -> int:
     for i in range(FRAMES):
         world.step(0.06, steer=steer, throttle=throttle)
         _TICK.clear()
-        tr = rt.feed_video_frame(world.render(), depth=world.depth, semantic=world.semantic,
+        tr = rt.feed_video_frame(world.render(), depth=None, semantic=world.semantic,
                                  nav=float(world.nav_hint()), depth_law=world.depth_law(),
-                                 skip_recall=True, dt=0.06, thin=False)
+                                 skip_recall=True, dt=0.06, thin=False,
+                                 frame_right=world.render_right())
         _zs = getattr(getattr(rt, "_video_stream", None), "_last_scale", None)
         if _zs is not None:                       # зум — у потока, а не у снятой функции
             _TICK.update(zoom=float(_zs))

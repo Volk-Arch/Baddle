@@ -179,9 +179,10 @@ def run_size(W: int, H: int) -> dict:
         if profiled:
             prof[key].enable()
         tr = rt.feed_video_frame(
-            frame, depth=world.depth, semantic=world.semantic, nav=float(world.nav_hint()),
+            frame, depth=None, semantic=world.semantic, nav=float(world.nav_hint()),
             depth_law=world.depth_law(), crashed=crashed, crash_speed=cspeed, crash_kinds=kinds,
-            skip_recall=True, dt=0.06, thin=thin)
+            skip_recall=True, dt=0.06, thin=thin,
+            frame_right=(None if thin else world.render_right()))
         if profiled:
             prof[key].disable()
         else:
