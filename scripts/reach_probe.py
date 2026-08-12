@@ -53,6 +53,13 @@ _ROOTS = ("core", "process", "api", "adapters", "sensors", "utils", "memory")
 
 _SEEN: set = set()
 _TOOL = 3                      # свободный id инструмента (0-5); PROFILER_ID занят профилировщиком
+#: ⊙⊙ ОПЦИОНАЛЬНАЯ ИЗОЛЯЦИЯ ФАЗЫ. По умолчанию мера считает ВСЁ, включая постройку рантайма и мира —
+#: сторож, достигнутый на конструкторе, достигнут по-настоящему, и сужать это молча значит ПОТЕРЯТЬ
+#: покрытие. Но у составного тракта (`day` = прожить и консолидировать) подсудимый ОДИН — ночь, а
+#: день для неё есть подготовка. `RP_ARMED=1` включает запись только там, где тракт зовёт `arm`.
+#: ⚠ Числа двух режимов НЕСРАВНИМЫ между собой: в armed выпадает вся инициализация.
+ARMED_ONLY = os.environ.get("RP_ARMED", "") == "1"
+_REC = [not ARMED_ONLY]
 
 
 def _install():
@@ -60,6 +67,11 @@ def _install():
     m.use_tool_id(_TOOL, "reach")
 
     def _line(code, lineno):
+        if not _REC[0]:
+            # ⚠ Строку тут НЕ гасим: она обязана прийти снова, когда фаза встанет под прибор.
+            # Цена этого — в неармированной фазе событие платится КАЖДОЕ исполнение, как settrace.
+            # Потому режим и опционален: он для составного тракта, а не для обычного прогона.
+            return
         fn = code.co_filename
         if _ROOT in fn and ".venv" not in fn and "site-packages" not in fn:
             _SEEN.add((os.path.relpath(fn, _ROOT).replace("\\", "/"), lineno))
@@ -117,7 +129,8 @@ def main():
         return 1
     _install()
     try:
-        _tracts.run(rt, TRACT, frames=FRAMES, seed=SEED)
+        _tracts.run(rt, TRACT, frames=FRAMES, seed=SEED,
+                    arm=(lambda on: _REC.__setitem__(0, on)) if ARMED_ONLY else None)
     finally:
         _uninstall()
 
