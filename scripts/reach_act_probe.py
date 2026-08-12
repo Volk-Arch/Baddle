@@ -65,6 +65,30 @@ ACT_CALLS = {"_record_action", "say", "speak", "_say_text", "draw", "write",
 GAZE_WRITES = {"_last_fixations", "_focus_point", "_focus_age"}
 
 
+#: ⊙⊙ У ПРОЕКТА УЖЕ ЕСТЬ КОНВЕНЦИЯ ДЛЯ ЭТОГО СЛУЧАЯ: `⊙окно` в строке присваивания значит
+#: «публикация СДЕЛАНА ДЛЯ ПРИБОРА» — величина действует локальной переменной, а имя выставлено
+#: наружу, чтобы проба могла посмотреть. Проверено на `_last_body_pe`: невязка возвращается в
+#: `_appraise` (NE/ACh), то есть механизм ЖИВ, а публикация — окно. Прибор, не знающий конвенции,
+#: объявлял такие имена потерянными проводами.
+WINDOW_MARK = "⊙окно"
+
+
+def declared_windows() -> set[str]:
+    """Имена, чья публикация ПОМЕЧЕНА как окно для прибора."""
+    import re as _re
+    out: set[str] = set()
+    for p in walk_files():
+        try:
+            for ln in open(p, encoding="utf-8"):
+                if WINDOW_MARK in ln:
+                    m = _re.search(r"self\.([A-Za-z_][A-Za-z_0-9]*)\s*=", ln)
+                    if m:
+                        out.add(m.group(1))
+        except OSError:
+            continue
+    return out
+
+
 def walk_files():
     for root in ORGANISM:
         base = os.path.join(_ROOT, root)
@@ -205,6 +229,8 @@ def main() -> int:
 
     #: судим ТОЛЬКО собственные величины субстрата (`_`-имена): у чужих библиотек свои акты
     own = {n for n in written if n.startswith("_") and not n.startswith("__")}
+    windows = declared_windows()
+    own -= windows                       # объявленное окно — не потерянный провод
     cut = sorted(n for n in own if n not in reaches_act)
     gaze_only = sorted(n for n in cut if n in reaches_gaze)
     tell_only = sorted(n for n in cut if n not in reaches_gaze and n in reaches_tell)
