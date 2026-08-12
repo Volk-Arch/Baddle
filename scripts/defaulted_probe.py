@@ -116,8 +116,10 @@ def _run_tract(rt):
         print(f"⚠⚠ {why}")
         print("   Пустой тракт даёт ноль по любой величине, и этот ноль неотличим от здоровья.")
         return False
-    return _tracts.run(rt, TRACT, frames=TICKS, seed=SEED,
-                       arm=lambda on: _ARMED.__setitem__(0, on))
+    def _arm(on):
+        _ARMED[0] = on
+
+    return _tracts.run(rt, TRACT, frames=TICKS, seed=SEED, arm=_arm)
 
 
 def _swallow_tail():

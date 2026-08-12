@@ -8,7 +8,7 @@
 > **мёртвые ссылки** — читает имя, которого в дереве нет.
 
 
-**326** скриптов · с баром **169** · ездовых **28**, из них на даровой глубине **21** · с мёртвой ссылкой **6**
+**326** скриптов · с баром **169** · ездовых **26**, из них на даровой глубине **20** · с мёртвой ссылкой **6**
 
 
 | прибор | вопрос | бар | глубина | мёртвые ссылки |
@@ -93,7 +93,7 @@
 | `cycle_completion_probe` | does the held portrait CLOSE its cycle (Habr 962424)? | ✔ | — | — |
 | `daydream_probe` | Probe: wave-only daydream — the resonance-walk mechanism. | ✔ | — | — |
 | `dead_name_probe` | МЁРТВОЕ ПУБЛИЧНОЕ ИМЯ — функция/класс верхнего уровня, не упомянутые НИГДЕ вне своего файла. | — | — | — |
-| `defaulted_probe` | defaulted — ГДЕ В ТИКЕ ВОЗВРАЩАЕТСЯ УМОЛЧАНИЕ ВМЕСТО ВЕЛИЧИНЫ. Один прибор на весь класс. | ✔ | ⊗ | — |
+| `defaulted_probe` | defaulted — ГДЕ В ТИКЕ ВОЗВРАЩАЕТСЯ УМОЛЧАНИЕ ВМЕСТО ВЕЛИЧИНЫ. Один прибор на весь класс. | ✔ | — | — |
 | `dentate_probe` | pattern separation: does it earn its place, and does it know where it belongs? | ✔ | — | — |
 | `dialectic_strength_probe` | Dialectic pole-strength probe — the substrate weighs an argument by its OWN | ✔ | — | — |
 | `dialogue_meaning_probe` | Can the substrate be surprised by a change of SUBJECT? (Igor 2026-07-14) | ✔ | — | — |
@@ -256,7 +256,7 @@
 | `role_vector_probe` | does the role-vector extend by AXES, with directionality as one of them? (Igor's litmus) | — | — | — |
 | `s1_weight_probe` | «Вес к S1» — measured at last, and measured as the thing it actually means (Igor 2026-07-14) | ✔ | — | — |
 | `s2_mode_convergence_probe` | do the S2 thinking-modes CONVERGE? | ✔ | — | — |
-| `scale_probe` | ГДЕ БАР СТОИТ ВНЕ РАЗМАХА ТОГО, ЧТО С НИМ СРАВНИВАЮТ. | ✔ | ✔ | — |
+| `scale_probe` | ГДЕ БАР СТОИТ ВНЕ РАЗМАХА ТОГО, ЧТО С НИМ СРАВНИВАЮТ. | ✔ | — | — |
 | `scene_chunk_probe` | does a view-stream discretise into scene-VIEWS, and what does it take? | ✔ | — | — |
 | `scene_map_persist_probe` | the driven MAP survives a restart. | ✔ | — | — |
 | `scene_runtime_probe` | the place memory as the RUNTIME actually runs it. | ✔ | — | — |

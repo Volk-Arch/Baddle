@@ -110,7 +110,9 @@ def probe_refs(tree):
             if len(n.args) > 1 and isinstance(n.args[1], ast.Constant) and isinstance(n.args[1].value, str):
                 if n.args[1].value not in _FOREIGN:
                     refs.add((n.args[1].value, n.lineno))
-        elif isinstance(n, ast.Attribute) and n.attr.startswith("_") and n.attr not in _FOREIGN:
+        elif (isinstance(n, ast.Attribute) and n.attr.startswith("_")
+                and n.attr not in _FOREIGN and not n.attr.startswith("__")):
+            # ⊙ Дандер — протокол питона, а не имя субстрата, и ни один из них не может «умереть».
             if isinstance(n.ctx, ast.Store):
                 own.add(n.attr)              # проба сама это ЗАВОДИТ
             else:
