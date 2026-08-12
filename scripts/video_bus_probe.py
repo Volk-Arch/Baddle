@@ -280,8 +280,12 @@ def main() -> int:
         prof.enable()
         tr = rt.feed_video_frame(
             frame, depth=None, semantic=world.semantic, nav=float(world.nav_hint()),
-            depth_law=world.depth_law(), skip_recall=True, dt=0.06, thin=True,
-            frame_right=world.render_right())
+            depth_law=world.depth_law(), skip_recall=True, dt=0.06, thin=True)
+            # ⊗⊗ ПРАВОГО ГЛАЗА ЗДЕСЬ БЫТЬ НЕ ДОЛЖНО, и я его сюда поставил (08-12), нарушив правило,
+            # которое сам же цитировал: пара нужна ТОЛЬКО толстому тику, глубина зарабатывается там.
+            # Цена ошибки видна ровно этим прибором: профилируемый ТОНКИЙ тик 11 мс → 221 мс, из них
+            # 189 — `panda3d.renderFrame`, то есть ВТОРОЙ РЕНДЕР МИРА на каждом тонком кадре.
+            # ⊙ Глубину зарабатывает прогрев выше — он чередует тонкие и толстые как продакшен.
         prof.disable()
         m = tr.get("motor") or {}
         steer = float(m.get("steer", 0.0)); throttle = float(m.get("throttle", 0.0))

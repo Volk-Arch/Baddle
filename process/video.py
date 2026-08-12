@@ -2882,7 +2882,21 @@ class VideoStream:
                 # (08-07: 6.79% массы в коридоре при 0.00% у истины).
                 _got = _earned_disparity(lk.src, np.asarray(frame_right), with_conf=True,
                                          gaze=getattr(self, "_gaze", None))
-                self._depth_map, self._depth_conf = _got if _got is not None else (None, None)
+                # ⊗⊗ ОДНО ПОЛЕ — ОДИН DTYPE, ОТКУДА БЫ ГЛУБИНА НИ ПРИШЛА. Даровой путь давно
+                # приводит карту к `float32` (`np.asarray(depth, dtype=np.float32)` выше), а
+                # заработанная приходила `float64` ⇒ точность одного и того же `_depth_map` зависела
+                # от ХАРНЕССА, а не от органа. Это молчаливый стык: потребитель считает то в четырёх
+                # байтах, то в восьми, и ни один счётчик этого не показывает.
+                # ⊙ Заодно и байты: `_depth_map` ⊕ `_depth_conf` несли 9.44 МБ из 10.42 МБ всего
+                # float64 резидента шины (91%) — после привода доля float64 падает 54% → ~5%.
+                # ⚠ На ТИК это не влияет и не должно: поэлементные проходы там 2%, а стена — GPU и
+                # рендер (мерено `video_bus_probe`). Правка про ЕДИНСТВО ТИПА и резидент, не про скорость.
+                if _got is not None:
+                    _dm, _dc = _got
+                    self._depth_map = None if _dm is None else np.asarray(_dm, dtype=np.float32)
+                    self._depth_conf = None if _dc is None else np.asarray(_dc, dtype=np.float32)
+                else:
+                    self._depth_map = self._depth_conf = None
             elif not parvo:
                 self._depth_map = self._depth_conf = None
         # one SNAPSHOT of depth for the whole tick — a parallel thin tick may republish _depth_map
