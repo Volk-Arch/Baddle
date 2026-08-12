@@ -242,7 +242,11 @@ def live_ranges(tract, warm, frames, seed):
     # ⚠ У нетиковых трактов снимок ОДИН ⇒ порог истории там иной: величина, увиденная единожды,
     # размаха не имеет по построению, и это НЕ «не сдвинулась» — это «не наблюдалась в динамике».
     need = 30 if tract == "drive" else 1
-    return {k: (min(v), max(v), len(v)) for k, v in seen.items() if len(v) >= need}
+    steps = max((len(v) for v in seen.values()), default=0)
+    # ⊙⊙ ЧЕТВЁРТЫМ ЧИСЛОМ — «ВЕЛИЧИНА ЕЩЁ РОСЛА, КОГДА ПРОГОН КОНЧИЛСЯ». Без него бар выше
+    # максимума неотличим: то ли он недостижим, то ли прогон оборвался на подъёме.
+    return ({k: (min(v), max(v), len(v), v[-1] >= max(v)) for k, v in seen.items()
+             if len(v) >= need}, steps)
 
 
 def main():
@@ -283,18 +287,18 @@ def main():
         return 0
 
     print(f"\n  живой замер: тракт {TRACT}, {FRAMES} шагов, ось `_tracts` (глубина заработана)…", flush=True)
-    rng = live_ranges(TRACT, WARM, FRAMES, SEED)
+    rng, steps = live_ranges(TRACT, WARM, FRAMES, SEED)
     print(f"  публикуемых числовых величин с историей ≥30: {len(rng)}\n")
 
     print("=" * 92)
     print("ВЕРДИКТ — бар против ПРОЖИТОГО размаха своей величины")
     print("=" * 92)
-    dead_hi, dead_lo, live_ok, frozen, unseen = [], [], [], [], 0
+    dead_hi, dead_lo, live_ok, frozen, short, unseen = [], [], [], [], [], 0
     for attr, sites in sorted(by_attr.items()):
         if attr not in rng:
             unseen += len(sites)
             continue
-        lo, hi, n = rng[attr]
+        lo, hi, n, rising = rng[attr]
         for f, ln, c in sites:
             row = (attr, c, lo, hi, f, ln)
             # ⊗⊗⊗⊗ ВЕЛИЧИНА, НЕ СДВИНУВШАЯСЯ НА ЭТОМ ТРАКТЕ, НЕ СУДИТСЯ. Первая редакция объявила
@@ -303,6 +307,19 @@ def main():
             # ЧИТАЛСЯ КАК ДЕФЕКТ. ⊕ и `_fpx` = 128 есть фокус в пикселях, устройство глаза, а не бар.
             if not (lo < hi) or not all(map(_finite, (lo, hi))):
                 frozen.append(row)
+            elif c > lo + steps:
+                # ⊗⊗ ТРАКТ КОРОЧЕ БАРА — и это про ХАРНЕСС, а не про бар. Счётчик растёт не быстрее
+                # шага, значит за `steps` шагов выше `lo + steps` он не поднимется НИКАК. Чат из трёх
+                # реплик против бара 8 не говорит о баре ничего. Без этой развилки прибор объявил бы
+                # `_chip_n` и `_form_typ_n` мёртвыми на их СОБСТВЕННОМ тракте — то есть наказал бы
+                # величину за короткий прогон, а вывод бы выглядел как находка.
+                short.append(row)
+            elif c > hi and rising:
+                # ⊗⊗⊗⊗ ВЕЛИЧИНА КОНЧИЛА ПРОГОН НА СВОЁМ МАКСИМУМЕ — она ЕЩЁ РОСЛА, и «бар выше
+                # всего прожитого» тут значит «прогон оборвался на подъёме». Оплачено собой:
+                # на 900 кадрах `_lag_n` встал на 7 при баре 8, и я объявил кандидата в
+                # самоисполняющиеся бары; на 2700 он бар БЕРЁТ. Прогон был короток, а не бар мёртв.
+                short.append(row)
             elif c > hi:
                 dead_hi.append(row)
             elif c < lo:
@@ -319,13 +336,17 @@ def main():
 
     _dump("⊗ БАР ВЫШЕ ВСЕГО ПРОЖИТОГО — не сработает НИКОГДА", dead_hi)
     _dump("⊗ БАР НИЖЕ ВСЕГО ПРОЖИТОГО — сработает ВСЕГДА", dead_lo)
+    judged = len(dead_hi) + len(dead_lo) + len(live_ok)
     print(f"\n  ✔ бар ВНУТРИ размаха (решение живое): {len(live_ok)}")
     print(f"  ⊙ величина НЕ СДВИНУЛАСЬ на этом тракте — вердикт НЕВОЗМОЖЕН, а не отрицателен: {len(frozen)}")
+    print(f"  ⊙ ПРОГОН КОРОЧЕ БАРА ({steps} шагов) — судить нечем, вопрос к ХАРНЕССУ, не к бару: {len(short)}")
+    for attr, c, lo, hi, f, ln in short[:8]:
+        print(f"      {attr:<24} бар {c:>6.3g} · прожито до {hi:.3g}, и на нём прогон КОНЧИЛСЯ")
     print(f"  ⊙ величина не публикуется числом на этом тракте: {unseen}")
-    print(f"\n  ⊙⊙ ПОКРЫТИЕ И ЕСТЬ ГЛАВНОЕ ЧИСЛО: судимо {len(dead_hi) + len(dead_lo) + len(live_ok)}"
-          f" из {len(dead_hi) + len(dead_lo) + len(live_ok) + len(frozen) + unseen}. Езда разминает малую\n"
-          f"     долю баров субстрата; остальные ждут СВОЕГО тракта (чат · книга · ночь · задачи).")
-    print(f"\n  ГЕЙТ: мёртвых баров на езде {len(dead_hi) + len(dead_lo)}")
+    print(f"\n  ⊙⊙ ПОКРЫТИЕ И ЕСТЬ ГЛАВНОЕ ЧИСЛО: судимо {judged} из "
+          f"{judged + len(frozen) + len(short) + unseen} на тракте `{TRACT}`.\n"
+          f"     Каждый тракт разминает СВОИ бары; полный ответ — объединение прогонов по всем четырём.")
+    print(f"\n  ГЕЙТ ({TRACT}): мёртвых баров {len(dead_hi) + len(dead_lo)}")
     return 0
 
 

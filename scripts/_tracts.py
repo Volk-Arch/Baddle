@@ -94,11 +94,17 @@ def run(rt, tract: str, frames: int = 90, seed: int = 0, arm=None, on_tick=None)
         return True
     _arm(True)
     try:
+        # ⊙⊙ ШАГ ТРАКТА — ЕДИНИЦА, НА КОТОРОЙ У ВЕЛИЧИНЫ ПОЯВЛЯЕТСЯ РАЗМАХ. Тракт, исполненный
+        # ОДНИМ куском, отдаёт сэмплеру одну точку, а одна точка даёт `min == max` ⇒ прибор,
+        # меряющий размах, честно отчитается «величина не сдвинулась» про всё подряд. Это тот же
+        # вырожденный случай, что и «нет распределения → бар недостижим», только пришедший со
+        # стороны харнесса. ⇒ где у тракта есть СВОЙ естественный шаг — дробить по нему.
         if tract == "chat":
-            for q in ("Привет, что ты сейчас чувствуешь?",
-                      "А почему именно так?",
-                      "Расскажи, что помнишь про дорогу."):
+            for i, q in enumerate(("Привет, что ты сейчас чувствуешь?",
+                                   "А почему именно так?",
+                                   "Расскажи, что помнишь про дорогу.")):
                 rt.chat(q, prefer_chat=True, session_id="tracts")
+                _tick(i)
         elif tract == "night":
             from process.rem_cycle import run_rem_cycle
             run_rem_cycle(rt.graph, None, rt.text_encoder, rt.llm_gateway,
@@ -109,14 +115,16 @@ def run(rt, tract: str, frames: int = 90, seed: int = 0, arm=None, on_tick=None)
             from process.tasks import add_task
             tid = add_task(rt.graph, "проверить проводку задач", category="work",
                            complexity=0.4, base_minutes=30)
-            rt.task_capacity_check_for_task(tid)
-            rt.touch_task(tid)
-            rt.complete_task(tid)
-        else:
+            _tick(0)
+            rt.task_capacity_check_for_task(tid); _tick(1)
+            rt.touch_task(tid); _tick(2)
+            rt.complete_task(tid); _tick(3)
+        elif tract != "night":
             return False
     finally:
         _arm(False)
-    _tick(0)
+    if tract == "night":
+        _tick(0)          # ⊙ REM неделим: один цикл — один снимок, размаха тут нет по существу
     return True
 
 
