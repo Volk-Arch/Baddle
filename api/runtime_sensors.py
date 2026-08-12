@@ -1974,50 +1974,7 @@ class SensorsMixin:
         scaffolds. Rooted in «рождение вопроса» (wave-operations): a missing side of a relation IS a question;
         here the missing side is the NAME of a known object. Fires from the voice thread, gated on the object
         being DURABLE (asked-about only what recurs) and NEW (not already asked), through the one mouth."""
-        protos = getattr(self, "_object_protos", None)
-        if not protos or not (self._llm_active() and not self._llm_busy()):
-            return
-        # already waiting on an answer — one question at a time (asynchronous: it rides the voice thread
-        # off the tick, so the drive never stalls; the answer teaches the durable object whenever it comes)
-        if getattr(self, "_object_asking", None) is not None:
-            return
-        # ⊙ NO timer, and no geometry either. The gate is that my ACT stopped predicting the world while
-        # this thing was in front of me (`_worth_asking`) — «газую, дерево держит» / «поле через
-        # поперечный поток не течёт» (Igor 07-25). Neither dwell nor nearness: both let a harmless
-        # roadside thing collect a question, and both missed the one that actually intervened.
-        # «Не ответил — пропустили»: the question dies when the object leaves the field."""
-        held = getattr(self, "_object_held", None) or {}
-        broke = getattr(self, "_object_grounded", None) or {}
-        named = self._object_named
-        asked = getattr(self, "_object_asked", None)
-        if asked is None:
-            asked = self._object_asked = set()
-        # HELD right now and the thing my act broke against. Biggest break first — the one that cost me
-        # most is the one I most need a word for. No timer, no dwell count, no distance anywhere.
-        cands = [(broke.get(oid, 0.0), oid) for oid in held
-                 if oid not in named and oid not in asked and self._worth_asking(oid)]
-        if not cands:
-            return
-        _, oid = max(cands)
-        desc = self.object_deixis(oid)
-        prompt = (f"Ты ВИДИШЬ предмет ({desc}) — узнаёшь его по виду, но НЕ знаешь, как он называется. "
-                  "Спроси у человека ОДНОЙ короткой живой фразой от первого лица, что это за предмет. "
-                  "Только вопрос, без кавычек и пояснений.")
-        try:
-            text = self.llm_gateway.chat(prompt, self.substrate, self.loop.state,
-                                         graph=None, text_encoder=None, rag_top_k=0, runtime=self).strip()
-        except Exception:
-            return
-        if not text:
-            return
-        asked.add(oid)
-        self._object_asking = oid                             # the answer to the NEXT user turn teaches this object
-        pos = getattr(self, "_object_pos", {}).get(oid) or {}
-        # the bbox rides along so the UI can HIGHLIGHT the object on the shared frame — joint attention,
-        # the substrate points and the human sees WHICH thing, not just hears a description
-        self._emit_event("object_question", {"object": oid, "deixis": desc, "text": text[:300],
-                                             "bbox": pos.get("bbox"), "cx": pos.get("cx"), "cy": pos.get("cy")})
-        self._record_s1("object_question")
+        self._ask_missing_side("object")
 
     def _curious_about_consequence(self):
         """ACTIVE LEARNING of the CONSEQUENCE (Igor 07-24) — the substrate knows WHAT an object is but not
@@ -2027,29 +1984,67 @@ class SensorsMixin:
         to meet, not what you stare at), ephemeral (object leaves → dropped). The answer teaches
         `learn_object_consequence`, and that word is hearsay until the outcome is LIVED
         (`_ground_consequence`) — which is what finally settles it, no teacher decay needed."""
+        self._ask_missing_side("consequence")
+
+    #: ⊙⊙⊙⊙ ВОПРОС ЕСТЬ НЕДОСТАЮЩАЯ СТОРОНА ОТНОШЕНИЯ, и сторон РОВНО ДВЕ. Так сказано в самих
+    #: докстрингах выше («a missing side of a relation IS a question»), а в коде это стояло ДВУМЯ
+    #: телами, совпадавшими шаг в шаг: гейт рта → один вопрос за раз → кандидаты по цене поломки
+    #: среди удержанного → максимум → промпт → рот → пометить спрошенное → событие с bbox → S1.
+    #: Различались ТРИ вещи, и они здесь параметры: чего не хватает · как спросить · куда записать.
+    _MISSING_SIDE = {
+        # side: (имя множества спрошенных, имя ожидания ответа, вид события)
+        "object": ("_object_asked", "_object_asking", "object_question"),
+        "consequence": ("_consequence_asked", "_consequence_asking", "consequence_question"),
+    }
+
+    def _ask_missing_side(self, side: str) -> None:
+        """Спросить человека о недостающей стороне отношения — имя или следствие.
+
+        ⚠ ОДНА ПРАВКА ПОВЕДЕНИЯ, СКАЗАННАЯ ВСЛУХ: «один вопрос за раз» теперь считает ОБА
+        ожидания для ОБЕИХ сторон. Прежде вопрос об ИМЕНИ смотрел только на своё ожидание и мог
+        уйти, пока висел вопрос о СЛЕДСТВИИ — два рта на один акт. Версия следствия так и
+        объявляла намерение («one question at a time (name OR consequence)»), исполняла его одна.
+        """
+        asked_attr, asking_attr, event = self._MISSING_SIDE[side]
         protos = getattr(self, "_object_protos", None)
         if not protos or not (self._llm_active() and not self._llm_busy()):
             return
-        if getattr(self, "_object_asking", None) is not None or getattr(self, "_consequence_asking", None) is not None:
-            return                                            # one question at a time (name OR consequence)
+        if any(getattr(self, a, None) is not None
+               for _s, (_, a, _e) in self._MISSING_SIDE.items()):
+            return
         held = getattr(self, "_object_held", None) or {}
-        named = getattr(self, "_object_named", {})
         broke = getattr(self, "_object_grounded", None) or {}
-        cons_asked = getattr(self, "_consequence_asked", None)
-        if cons_asked is None:
-            cons_asked = self._consequence_asked = set()
-        # a NAMED object my act broke against, with NO consequence yet, not already asked about — «что
-        # с этим делать» is asked about the thing that just showed me my model of it was wrong
+        named = getattr(self, "_object_named", {}) or {}
+        asked = getattr(self, asked_attr, None)
+        if asked is None:
+            asked = set()
+            setattr(self, asked_attr, asked)
+        # ⊙ ГЕЙТ ОДИН НА ОБЕ СТОРОНЫ, и он не таймер и не геометрия: спрашивают о том, обо что
+        # СПОТКНУЛСЯ АКТ (`_worth_asking`). Различается только КАКОЙ стороны нет — имени или
+        # следствия, — и порядок один: дороже поломка, нужнее слово.
+        if side == "object":
+            def _missing(oid):
+                return oid not in named
+        else:
+            def _missing(oid):
+                return oid in named and self.object_consequence(oid) is None
         cands = [(broke.get(oid, 0.0), oid) for oid in held
-                 if oid in named and oid not in cons_asked
-                 and self._worth_asking(oid) and self.object_consequence(oid) is None]
+                 if oid not in asked and _missing(oid) and self._worth_asking(oid)]
         if not cands:
             return
         _, oid = max(cands)
-        nm = named[oid]
-        prompt = (f"Ты ВИДИШЬ знакомый предмет — «{nm}» — узнаёшь его, но не знаешь, ЧТО с ним ДЕЛАТЬ или что "
-                  "он предвещает. Спроси у человека ОДНОЙ короткой живой фразой от первого лица, что делать, "
-                  "когда видишь такое. Только вопрос, без кавычек и пояснений.")
+        if side == "object":
+            desc = self.object_deixis(oid)
+            extra = {"deixis": desc}
+            prompt = (f"Ты ВИДИШЬ предмет ({desc}) — узнаёшь его по виду, но НЕ знаешь, как он называется. "
+                      "Спроси у человека ОДНОЙ короткой живой фразой от первого лица, что это за предмет. "
+                      "Только вопрос, без кавычек и пояснений.")
+        else:
+            nm = named[oid]
+            extra = {"name": nm}
+            prompt = (f"Ты ВИДИШЬ знакомый предмет — «{nm}» — узнаёшь его, но не знаешь, ЧТО с ним ДЕЛАТЬ или что "
+                      "он предвещает. Спроси у человека ОДНОЙ короткой живой фразой от первого лица, что делать, "
+                      "когда видишь такое. Только вопрос, без кавычек и пояснений.")
         try:
             text = self.llm_gateway.chat(prompt, self.substrate, self.loop.state,
                                          graph=None, text_encoder=None, rag_top_k=0, runtime=self).strip()
@@ -2057,12 +2052,14 @@ class SensorsMixin:
             return
         if not text:
             return
-        cons_asked.add(oid)
-        self._consequence_asking = oid                        # the next user turn teaches this object's consequence
+        asked.add(oid)
+        setattr(self, asking_attr, oid)          # ответ на СЛЕДУЮЩУЮ реплику учит этот предмет
+        # bbox едет рядом, чтобы UI подсветил предмет на общем кадре — совместное внимание:
+        # субстрат показывает, а человек видит КАКУЮ вещь, а не только слышит описание
         pos = getattr(self, "_object_pos", {}).get(oid) or {}
-        self._emit_event("consequence_question", {"object": oid, "name": nm, "text": text[:300],
-                                                  "bbox": pos.get("bbox"), "cx": pos.get("cx"), "cy": pos.get("cy")})
-        self._record_s1("consequence_question")
+        self._emit_event(event, {"object": oid, "text": text[:300], **extra,
+                                 "bbox": pos.get("bbox"), "cx": pos.get("cx"), "cy": pos.get("cy")})
+        self._record_s1(event)
 
     def teach_object_consequence(self, consequence: str) -> "str | None":
         """The human ANSWERED «что с этим делать?» — bind the consequence to the object the substrate asked
