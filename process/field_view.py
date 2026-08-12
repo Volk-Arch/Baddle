@@ -181,8 +181,11 @@ def render_field_iso(field, w: int = 560, h: int = 420) -> "np.ndarray | None":
         ex, ey = iso(0.4, NX / 2.0)
         d.polygon([(ex, ey - 12), (ex - 8, ey + 6), (ex + 8, ey + 6)], fill=_EGO + (255,))
 
-        v_open = float(getattr(field, "v_open", 0.0)); shed = float(getattr(field, "shed", 0.0))
-        d.text((10, 8), f"AFFORDANCE FIELD   v_open={v_open:.2f}   shed={shed:.2f}   movers={len(movers)}",
+        # ⊗ Здесь печатался `shed`, и это была ТРЕТЬЯ запись одного отношения (см. `eye_field`):
+        # `shed = 1 − v_open/_sf` против `pedal = (v_open/_sf)² − 1`. Панель показывает то, ЧЕМ
+        # субстрат действует, а не производную от неё форму.
+        v_open = float(getattr(field, "v_open", 0.0)); pedal = float(getattr(field, "pedal", 0.0))
+        d.text((10, 8), f"AFFORDANCE FIELD   v_open={v_open:.2f}   pedal={pedal:+.2f}   movers={len(movers)}",
                fill=(200, 208, 224, 255))
         return np.asarray(img, dtype=np.uint8)
     except Exception:
