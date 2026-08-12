@@ -8,7 +8,7 @@
 > **мёртвые ссылки** — читает имя, которого в дереве нет.
 
 
-**327** скриптов · с баром **169** · ездовых **26**, из них на даровой глубине **20** · с мёртвой ссылкой **6**
+**327** скриптов · с баром **169** · ездовых **26**, из них на даровой глубине **20** · с мёртвой ссылкой **2**
 
 
 | прибор | вопрос | бар | глубина | мёртвые ссылки |
@@ -80,7 +80,7 @@
 | `confidence_scale_probe` | МОЖНО ЛИ ИМИ ВЗВЕШИВАТЬ. Четыре уверенности, три необходимых условия. | ✔ | ✔ | — |
 | `connections_probe` | The CONNECTIONS radial — does the wave read «what is RELATED», the star's third read? | ✔ | — | — |
 | `consciousness_probe` | the consciousness-spectrum components, checked LIVE. | — | — | — |
-| `consequence_grounding_probe` | a word means something once MY OWN ACT broke against the thing. | ✔ | — | _object_cons_teacher |
+| `consequence_grounding_probe` | a word means something once MY OWN ACT broke against the thing. | ✔ | — | — |
 | `consequence_steers_action_probe` | the CONSEQUENCE of what I see steers the act (Igor: следствие правит | ✔ | — | — |
 | `container_polysemy_probe` | does ego-net CONNECTIVITY tell a true container from a polysemy smear? | — | — | — |
 | `content_commitment_probe` | content_commitment probe — S1 commits the «what» by CONVICTION, not raw proximity. | ✔ | — | — |
@@ -184,7 +184,7 @@
 | `object_as_abstraction_probe` | is an OBJECT a chunk of facets, held by its STABLE facet? | ✔ | — | — |
 | `object_as_address_probe` | годится ли УЗНАННЫЙ ПРЕДМЕТ как ключ к месту. | — | — | — |
 | `object_attention_probe` | на что объектная половина тратит себя, и чем это МОЖНО двигать. | — | — | — |
-| `object_carrier_probe` | object_carrier — ЧЕГО СТОИТ КЛЯКСА: замкнут ли контур, из чего маска и что она делает с ГРАНЯМИ. | — | — | last_err |
+| `object_carrier_probe` | object_carrier — ЧЕГО СТОИТ КЛЯКСА: замкнут ли контур, из чего маска и что она делает с ГРАНЯМИ. | — | — | — |
 | `object_consequence_probe` | an object carries a CONSEQUENCE, not only a name (красный → стоп), and it | ✔ | — | — |
 | `object_forms_probe` | Object forms — the substrate learns how NAMED things look, draws them from memory, recognises them | ✔ | — | — |
 | `object_identity_drive_probe` | self-learned object identity, re-measured on a REAL DRIVE where | ✔ | — | — |
@@ -314,7 +314,7 @@
 | `variance_perturb_probe` | gap B: long-period variance_shrink → gentle perturb_K. | ✔ | — | — |
 | `verify_agency` | does the thread-aware agency refinement hold DA on coherent | — | — | — |
 | `vestibular_heading_probe` | does the IMU give a cleaner heading than STEER on CURVES? | ✔ | — | — |
-| `vestibular_probe` | VESTIBULAR felt-load → TONIC discomfort (Igor 2026-07-21..22). | ✔ | — | _g_scale |
+| `vestibular_probe` | VESTIBULAR felt-load → TONIC discomfort (Igor 2026-07-21..22). | ✔ | — | — |
 | `video_bus_probe` | video_bus — ШИНА или ФУНКЦИЯ? Замер ДО правки, с правом убить гипотезу. | ✔ | ⊗ | — |
 | `vigor_probe` | есть ли у субстрата величина «насколько сейчас стоит стараться». | — | ⊗ | — |
 | `vision_binding_probe` | does the cortex BIND a visual channel to a semantic one? | — | — | — |
@@ -330,7 +330,7 @@
 | `warmup_to_llm_probe` | does warming the WAVE change the LLM's grounding? | — | — | — |
 | `wave_coherence_loaded_probe` | is idle low-coherence a real root, or an artifact of an EMPTY | — | — | — |
 | `wave_graph_probe` | CAN a graph live on the waves? Phase (oscillatory) associative memory: nodes = | ✔ | — | — |
-| `wave_without_scout_probe` | does the wave keep THINKING on its own if scout stops being a | — | — | maybe_scout |
+| `wave_without_scout_probe` | does the wave keep THINKING on its own if scout stops being a | — | — | — |
 | `where_by_things_probe` | узнаётся ли МЕСТО по вещам на круге, которого субстрат не видел. | — | — | — |
 | `wiring_probe` | ПРОВОДКА: что ОБЪЯВЛЕНО и что ПОДКЛЮЧЕНО. Один прибор на весь класс «мёртвого провода». | ✔ | — | — |
 | `word_chunk_probe` | a WORD is a chunk over letters, and it names itself. | ✔ | — | — |

@@ -75,7 +75,15 @@ def main() -> None:
     # WARM-UP — ordinary road: the rest-scale learns the body's typical loaded force.
     for i in range(160):
         drive_frame(rt, world, 0.25 * math.sin(i / 8.0), 0.4, rng)
-    print(f"   rest-scale learned: {float(getattr(rt, '_g_scale', 0.0)):.3f}\n")
+    # ⊗ ЗДЕСЬ ЧИТАЛОСЬ `rt._g_scale` — ОДИН скаляр, которого нет с 07-22: орган неудобства вобрал
+    # свои зёрна, и покоевая шкала стала СЛОВАРЁМ ПО ИСТОЧНИКУ (`_disc_scales[source]`), а 08-05
+    # вестибулярное зерно ещё и расщепилось на два (руль ⊕ педаль). `getattr` с умолчанием печатал
+    # 0.000, и это читалось как «тело ничего не выучило» — при исправном органе.
+    # ⊙⊙ Проба была переведена на новый API ЧАСТИЧНО (ниже она читает `_disc_scales["vest_lat"]`
+    # верно) — отстала ровно одна ПЕЧАТНАЯ строка. Правка догоняет её.
+    _sc = getattr(rt, "_disc_scales", {}) or {}
+    print(f"   rest-scale learned: руль {float(_sc.get('vest_lat', 0.0)):.3f} · "
+          f"педаль {float(_sc.get('vest_lon', 0.0)):.3f}\n")
 
     _, d_rest, a_rest = phase(rt, world, 0.0, 0.3, 25, "at rest (straight)", rng)
     print(f"      felt[0] baseline={float(rt.substrate.felt[0]):+.3f}")

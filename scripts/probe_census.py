@@ -152,17 +152,29 @@ def probe_refs(tree):
     """
     refs, own = set(), set()
     for n in ast.walk(tree):
+        if isinstance(n, ast.UnaryOp) and isinstance(n.op, ast.Not):
+            # ⊗ `not getattr(rt, "X", None)` УТВЕРЖДАЕТ ОТСУТСТВИЕ — это канарейка, а не устаревание.
+            # `consequence_grounding_probe` так проверяет, что от учителя следствия не осталось
+            # таймерных лесов, и ПРОХОДИТ именно потому, что имени нет. Прибор, зовущий это
+            # дефектом, наказывает ровно ту дисциплину, ради которой построен (второй раз за день).
+            for w in ast.walk(n.operand):
+                if (isinstance(w, ast.Call) and isinstance(w.func, ast.Name)
+                        and w.func.id == "getattr" and len(w.args) > 1
+                        and isinstance(w.args[1], ast.Constant)):
+                    own.add(w.args[1].value)
         if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "getattr":
             if len(n.args) > 1 and isinstance(n.args[1], ast.Constant) and isinstance(n.args[1].value, str):
                 if n.args[1].value not in _FOREIGN:
                     refs.add((n.args[1].value, n.lineno))
+        elif isinstance(n, ast.Attribute) and isinstance(n.ctx, ast.Store):
+            # ⊗ ЗАВЕДЁННОЕ ПРОБОЙ СЧИТАЕТСЯ СВОИМ НЕЗАВИСИМО ОТ ПОДЧЁРКИВАНИЯ. Первая редакция
+            # смотрела только на `_`-имена, и `object_carrier_probe.last_err` — счётчик, который
+            # проба сама вешает на свою же функцию, — попал в «мёртвые ссылки».
+            own.add(n.attr)
         elif (isinstance(n, ast.Attribute) and n.attr.startswith("_")
                 and n.attr not in _FOREIGN and not n.attr.startswith("__")):
             # ⊙ Дандер — протокол питона, а не имя субстрата, и ни один из них не может «умереть».
-            if isinstance(n.ctx, ast.Store):
-                own.add(n.attr)              # проба сама это ЗАВОДИТ
-            else:
-                refs.add((n.attr, n.lineno))
+            refs.add((n.attr, n.lineno))
         elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             own.add(n.name)
         elif isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store):
