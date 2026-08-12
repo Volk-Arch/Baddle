@@ -58,7 +58,11 @@ TICKS = int(os.environ.get("DF_TICKS", 6))
 # ⊙⊙ САМИ ТРАКТЫ ЖИВУТ В `scripts/_tracts.py` — их спрашивают ДВА прибора (этот и `reach_probe`,
 # «была ли строка достигнута»), вопросы у них разные, а харнесс один. Вторая копия тракта была бы
 # ровно тем «вторым представлением», которое мы вычищаем в субстрате.
+sys.path.insert(0, _HERE)
+import _tracts  # noqa: E402
+
 TRACT = os.environ.get("DF_TRACT", "drive")     # drive | chat | night | tasks
+SEED = int(os.environ.get("DF_SEED", 0))
 # ⊙⊙ ПРОГРЕТЫЙ СНАПШОТ — не удобство, а условие ЧТЕНИЯ ночи. На холодном рантайме REM даёт пять
 # умолчаний всего, и «чужих ноль» там значит «консолидировать было нечего», а не «чисто». Это тот
 # же класс, что «не мокай часть петли»: тракт исполнился, а содержания в нём не было.
@@ -94,60 +98,26 @@ def _watch(obj, name, *default):
 builtins.getattr = _watch          # ⚠ без этой строки прибор молчит и выглядит здоровым
 
 
-def _run_other_tract(rt):
-    """ЧАТ и НОЧЬ под тем же прибором. ⚠ Оба требуют живого рта (`lms load qwen/qwen3-8b`): без него
-    тракт АМПУТИРОВАН, и «чисто» будет значить «не исполнялось» — та самая ловушка «не мокай часть
-    петли». Прибор говорит об этом вслух и отказывается печатать таблицу."""
-    alive = bool(rt._llm_active())
-    _nodes = len(getattr(rt.graph, "nodes", ()) or ())
-    _pm = len(getattr(getattr(rt, "substrate", None), "phase_memory", ()) or ())
-    print(f"⊙ тракт: {TRACT} · живой рот: {alive} · узлов графа: {_nodes} · снимков: {_pm}")
-    # ⊗⊗ ГЕЙТ НА СОДЕРЖАНИЕ, а не только на рот. Я сам чуть не прочитал «чужих 0» на ночи как
-    # покрытие: бандл грузился (снимков 578), а ГРАФА в нём не было — `warm_school` греет тело и
-    # гиппокамп, не семантику, — и REM консолидировать было НЕЧЕГО. Пустой тракт даёт ноль по любой
-    # величине, и этот ноль неотличим от здоровья ничем, кроме счётчика содержания.
-    if TRACT == "night" and _nodes < 10:
-        print(f"⚠⚠ ГРАФ ПУСТ ({_nodes} узлов) — REM нечего консолидировать, и «чужих 0» здесь")
-        print("   значит «не исполнялось», а не «чисто». Подать бандл С ГРАФОМ: DF_WARM=…")
+def _run_tract(rt):
+    """Прогнать выбранный тракт ОБЩЕЙ осью и сказать вслух, годен ли он.
+
+    ⊗⊗⊗⊗ ЗДЕСЬ ЛЕЖАЛА ВТОРАЯ КОПИЯ ВСЕХ ЧЕТЫРЁХ ТРАКТОВ — при том, что комментарий выше (строка 58)
+    ГОВОРИЛ «сами тракты живут в `_tracts.py`». Объявление было, исполнения не было, и копия
+    РАЗОШЛАСЬ ровно там, где это дороже всего: своя ездовая петля кормила `depth=world.depth`
+    (даровую глубину), пока общий модуль давал заработанную стереопару. Весь закон темпа читает
+    глубину ⇒ прибор честности мерил на материале, которого субстрат не зарабатывает.
+    ⊙ Тот же класс, что `_find_in_progress` ≡ `find_active_task_fuzzy` (копия потеряла `len ≥ 4`):
+    **копия — единственный способ разойтись молча.**
+    """
+    ok, why = _tracts.ready(rt, TRACT)
+    nodes, pm = _tracts.content(rt)
+    print(f"⊙ тракт: {TRACT} · живой рот: {bool(rt._llm_active())} · узлов графа: {nodes} · снимков: {pm}")
+    if not ok:
+        print(f"⚠⚠ {why}")
+        print("   Пустой тракт даёт ноль по любой величине, и этот ноль неотличим от здоровья.")
         return False
-    if TRACT == "tasks":
-        # ⊙ ЗАДАЧАМ РОТ НЕ НУЖЕН: тракт живёт графом и оценкой ёмкости, а не языком. Гейт на рот
-        # здесь был бы ложным препятствием — он стоит только там, где без языка петля ампутирована.
-        _ARMED[0] = True
-        try:
-            from process.tasks import add_task
-            tid = add_task(rt.graph, "проверить проводку задач", category="work",
-                           complexity=0.4, base_minutes=30)
-            rt.task_capacity_check_for_task(tid)
-            rt.touch_task(tid)
-            rt.suggest_task_power(tid) if hasattr(rt, "suggest_task_power") else None
-            rt.complete_task(tid)
-        finally:
-            _ARMED[0] = False
-        return True
-    if not alive:
-        print("⚠⚠ РТА НЕТ — тракт не исполнится целиком, и результат читать НЕЛЬЗЯ.")
-        print("   Поднять: `lms load qwen/qwen3-8b` (пустой сервер отдаёт HTTP 400).")
-        return False
-    _ARMED[0] = True
-    try:
-        if TRACT == "chat":
-            for q in ("Привет, что ты сейчас чувствуешь?",
-                      "А почему именно так?",
-                      "Расскажи, что помнишь про дорогу."):
-                rt.chat(q, prefer_chat=True, session_id="defaulted")
-        elif TRACT == "night":
-            from process.rem_cycle import run_rem_cycle
-            run_rem_cycle(rt.graph, None, rt.text_encoder, rt.llm_gateway,
-                          rt.substrate, rt.loop.state, runtime=rt,
-                          skip_emotional=False, skip_nrem=False,
-                          health_score=rt._current_pattern_health())
-        else:
-            print(f"⚠ неизвестный тракт {TRACT!r} — drive | chat | night")
-            return False
-    finally:
-        _ARMED[0] = False
-    return True
+    return _tracts.run(rt, TRACT, frames=TICKS, seed=SEED,
+                       arm=lambda on: _ARMED.__setitem__(0, on))
 
 
 def _swallow_tail():
@@ -173,9 +143,6 @@ def _swallow_tail():
 def main():
     import numpy as np
 
-    from api.runtime import Runtime
-    from process.metadrive_world import MetaDriveWorld
-
     print("=" * 88)
     # ⊙ САМОПРОВЕРКА: без неё ноль ничего не значит. Заведомо отсутствующий атрибут обязан попасть в
     # список; заведомо присутствующий — НЕ обязан. Прибор, не пойманный на подставном случае, не
@@ -197,39 +164,16 @@ def main():
         return 1
     _HITS.clear()
 
-    rt = Runtime(data_path=WARM, auto_load=True) if WARM else Runtime(auto_load=False)
-    if TRACT != "drive":
-        ok = _run_other_tract(rt)
-        if not ok:
-            return 1
-        print(f"\nтракт {TRACT} · умолчаний вернулось: {sum(_HITS.values())} "
-              f"· разных мест: {len(_HITS)}\n")
-        _print_table()
-        _swallow_tail()
-        return 0
-    world = MetaDriveWorld(lights=[], seed=0)
-    import inspect
-    accepts = set(inspect.signature(rt.feed_video_frame).parameters)
-    steer = throttle = 0.0
-    for i in range(TICKS):
-        world.step(0.06, steer=steer, throttle=throttle)
-        frame = world.render()
-        crashed, cspeed, kinds = world.take_hits()
-        kw = dict(depth=world.depth, semantic=world.semantic, nav=float(world.nav_hint()),
-                  depth_law=world.depth_law(), crashed=crashed, crash_speed=cspeed,
-                  crash_kinds=kinds, g_lat=float(world.g_lat), g_lon=float(world.g_lon),
-                  offroad=bool(world.offroad), skip_recall=True, dt=0.06, thin=(i % 3 != 0))
-        _ARMED[0] = True
-        tr = rt.feed_video_frame(frame, **{k: v for k, v in kw.items() if k in accepts})
-        _ARMED[0] = False
-        m = tr.get("motor") or {}
-        steer = float(m.get("steer", 0.0)); throttle = float(m.get("throttle", 0.0))
-
-    print(f"\nтиков: {TICKS} · умолчаний вернулось: {sum(_HITS.values())} "
+    rt = _tracts.make_runtime(WARM)
+    if not _run_tract(rt):
+        return 1
+    print(f"\nтракт {TRACT} · шагов: {TICKS} · умолчаний вернулось: {sum(_HITS.values())} "
           f"· разных мест: {len(_HITS)}\n")
     _print_table()
     _swallow_tail()
-    return _verdict()
+    # ⊙ ВЕРДИКТ ЖИВЁТ ТОЛЬКО У ЕЗДЫ: планка набрана на ней, и переносить её на тракт, который
+    # ходит другими путями, значило бы судить чат числом, снятым с дороги.
+    return _verdict() if TRACT == "drive" else 0
 
 
 def _print_table():

@@ -39,7 +39,8 @@
 «найдено» надёжно, «не найдено» — нет. Прибор честен в ту сторону, ради которой построен.
 
 Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/scale_probe.py
-     SC_LIVE=0 — только статика (без заезда) · SC_FRAMES — кадров живого замера
+     SC_LIVE=0 — только статика · **SC_TRACT=drive|chat|night|tasks** · SC_WARM — бандл ·
+     SC_FRAMES · SC_SEED. Ось трактов общая (`scripts/_tracts.py`), своей копии у прибора НЕТ.
 """
 from __future__ import annotations
 
@@ -56,8 +57,11 @@ try:
 except Exception:
     pass
 
+sys.path.insert(0, _HERE)
+import _tracts  # noqa: E402
+
 LIVE = os.environ.get("SC_LIVE", "1") == "1"
-FRAMES = int(os.environ.get("SC_FRAMES", "900"))
+TRACT, WARM, FRAMES, SEED = _tracts.env("SC")
 SKIP = {"__pycache__", "worktrees", ".venv", ".venv-carla10", ".git", "media", "data",
         "metadrive-src", "node_modules", ".claude", "Carla2", "tests", "scripts"}
 ORGANISM = ("api", "core", "process", "memory", "utils", "sensors", "adapters", "radio")
@@ -202,51 +206,43 @@ def scan():
     return bare, named, norm, healthy, consts
 
 
-def live_ranges(frames):
-    """Прожитый размах ПУБЛИКУЕМЫХ величин на честном харнессе эталона."""
-    import inspect
+def live_ranges(tract, warm, frames, seed):
+    """Прожитый размах ПУБЛИКУЕМЫХ величин — на ОБЩЕЙ оси трактов, а не на своей копии.
+
+    ⊗ Здесь стояла собственная ездовая петля на тридцать строк. Она была ВТОРОЙ копией того, что
+    уже лежит в `_tracts`, и копия — единственный способ разойтись молча: у `defaulted_probe` такая
+    же копия уехала на ДАРОВУЮ глубину, пока общий модуль давал заработанную.
+    ⊙ Заодно это и есть ответ на «судимо 2 из 25»: размах у величины появляется только на ТОМ тракте,
+    который её разминает, и осью он теперь выбирается.
+    """
     from collections import defaultdict
 
     from utils.determinism import pin
     pin()
-    from api.runtime import Runtime
-    from process.metadrive_world import MetaDriveWorld
-
-    rt = Runtime(auto_load=False)
-    accepts = set(inspect.signature(rt.feed_video_frame).parameters)
-    # ⚠⚠ ХАРНЕСС ЭТАЛОНА: глубину субстрат ЗАРАБАТЫВАЕТ (`depth=None` ⊕ правый глаз). На даровой
-    # глубине весь закон темпа читает подсказку мира, и размахи были бы не те (08-12, вердикт
-    # переворачивался). Имена проверяются вслух — сигнатура фильтрует kwargs МОЛЧА.
-    need = {"frame_right", "offroad", "depth_law", "thin"}
-    if not need <= accepts:
-        raise SystemExit(f"ХАРНЕСС РАЗОШЁЛСЯ С ЭТАЛОНОМ: нет {sorted(need - accepts)}")
-    world = MetaDriveWorld(lights=[], city=True, seed=2)
+    rt = _tracts.make_runtime(warm)
+    ok, why = _tracts.ready(rt, tract)
+    nodes, pm = _tracts.content(rt)
+    print(f"  ⊙ тракт: {tract} · узлов графа {nodes} · снимков {pm}", flush=True)
+    if not ok:
+        raise SystemExit(f"ТРАКТ НЕ ГОДЕН: {why}")
     seen = defaultdict(list)
-    steer = throttle = 0.0
-    for i in range(frames):
-        world.step(0.06, steer=steer, throttle=throttle)
-        frame = world.render()
-        crashed, cspeed, kinds = world.take_hits()
-        thin = (i % 3 != 0)
-        kw = dict(depth=None, semantic=world.semantic, nav=float(world.nav_hint()))
-        if not thin:
-            kw["frame_right"] = world.render_right()
-        kw.update(depth_law=world.depth_law(), crashed=crashed, crash_speed=cspeed,
-                  crash_kinds=kinds, g_lat=float(getattr(world, "g_lat", 0.0)),
-                  g_lon=float(getattr(world, "g_lon", 0.0)),
-                  offroad=bool(getattr(world, "offroad", False)),
-                  skip_recall=True, dt=0.06, thin=thin)
-        tr = rt.feed_video_frame(frame, **{k: v for k, v in kw.items() if k in accepts})
-        m = tr.get("motor") or {}
-        steer = float(m.get("steer", 0.0)); throttle = float(m.get("throttle", 0.0))
-        for host in (rt, getattr(rt, "_video_stream", None),
-                     getattr(getattr(rt, "_video_stream", None), "_last_field", None)):
+
+    def sample(r, _i):
+        for host in (r, getattr(r, "_video_stream", None),
+                     getattr(getattr(r, "_video_stream", None), "_last_field", None),
+                     getattr(r, "substrate", None), getattr(r, "loop", None)):
             if host is None:
                 continue
             for k, v in list(vars(host).items()):
                 if isinstance(v, (int, float)) and not isinstance(v, bool):
                     seen[k].append(float(v))
-    return {k: (min(v), max(v), len(v)) for k, v in seen.items() if len(v) >= 30}
+
+    if not _tracts.run(rt, tract, frames=frames, seed=seed, on_tick=sample):
+        raise SystemExit(f"тракт {tract!r} не исполнился")
+    # ⚠ У нетиковых трактов снимок ОДИН ⇒ порог истории там иной: величина, увиденная единожды,
+    # размаха не имеет по построению, и это НЕ «не сдвинулась» — это «не наблюдалась в динамике».
+    need = 30 if tract == "drive" else 1
+    return {k: (min(v), max(v), len(v)) for k, v in seen.items() if len(v) >= need}
 
 
 def main():
@@ -286,8 +282,8 @@ def main():
         print("\n  (SC_LIVE=0 — живого замера нет, вердиктов нет)")
         return 0
 
-    print(f"\n  живой замер: {FRAMES} кадров, харнесс ЭТАЛОНА (глубина заработана)…", flush=True)
-    rng = live_ranges(FRAMES)
+    print(f"\n  живой замер: тракт {TRACT}, {FRAMES} шагов, ось `_tracts` (глубина заработана)…", flush=True)
+    rng = live_ranges(TRACT, WARM, FRAMES, SEED)
     print(f"  публикуемых числовых величин с историей ≥30: {len(rng)}\n")
 
     print("=" * 92)

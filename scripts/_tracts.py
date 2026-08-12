@@ -48,12 +48,26 @@ def ready(rt, tract: str) -> tuple[bool, str]:
     return True, ""
 
 
-def run(rt, tract: str, frames: int = 90, seed: int = 0, arm=None):
+def run(rt, tract: str, frames: int = 90, seed: int = 0, arm=None, on_tick=None):
     """Прогнать тракт. `arm(True/False)` — включение прибора вокруг САМОГО тракта, чтобы в замер не
-    попали постройка мира и загрузка бандла."""
+    попали постройка мира и загрузка бандла. `on_tick(rt, i)` — СНЯТЬ СОСТОЯНИЕ после каждого шага.
+
+    ⊙⊙ ДВА РОДА ПРИБОРОВ, И МОДУЛЬ ОБЯЗАН НЕСТИ ОБА. `arm` служит тому, кто ставит ловушку ГЛОБАЛЬНО
+    и потом читает счётчик (`defaulted_probe`, `reach_probe`): ему важно лишь, чтобы в замер не
+    попала постройка мира. `on_tick` служит тому, кто СЭМПЛИРУЕТ — читает величины субстрата кадр за
+    кадром (`scale_probe`: прожитый размах). Без него сэмплер вынужден держать СВОЮ копию тракта,
+    а копия расходится — ровно это и случилось с `defaulted_probe`, чей харнесс уехал на ДАРОВУЮ
+    глубину, пока общий модуль давал заработанную.
+    ⚠ У нетиковых трактов (`chat`/`night`/`tasks`) шаг ОДИН — `on_tick` зовётся один раз в конце.
+    Величина, которую там надо видеть в динамике, требует своего дробления, а не молчаливого нуля.
+    """
     def _arm(on):
         if arm is not None:
             arm(on)
+
+    def _tick(i):
+        if on_tick is not None:
+            on_tick(rt, i)
     if tract == "drive":
         import inspect
         from process.metadrive_world import MetaDriveWorld
@@ -76,6 +90,7 @@ def run(rt, tract: str, frames: int = 90, seed: int = 0, arm=None):
             _arm(False)
             m = tr.get("motor") or {}
             steer = float(m.get("steer", 0.0)); throttle = float(m.get("throttle", 0.0))
+            _tick(i)
         return True
     _arm(True)
     try:
@@ -101,6 +116,7 @@ def run(rt, tract: str, frames: int = 90, seed: int = 0, arm=None):
             return False
     finally:
         _arm(False)
+    _tick(0)
     return True
 
 
