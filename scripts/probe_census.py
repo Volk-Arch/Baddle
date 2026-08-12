@@ -96,6 +96,52 @@ def organism_names():
     return out
 
 
+#: ⊙⊙ ПРОЗА ПРОБЫ СТАРЕЕТ РАНЬШЕ ЕЁ КОДА, и это класс, а не мелочь. `city_throttle_probe` описывал
+#: тракт `min(throttle, 2·v_open − 1)`, снесённый за неделю до того, — и мёртвых ИМЁН у него не было
+#: вовсе: снесённый механизм он считал сам, а называл только в докстринге. Тот же класс, что убил
+#: ложный пункт роадмапа B10 (комментарий пережил своего потребителя).
+#: ⚠ И ровно тут прибор легко производит дефект: проект НАМЕРЕННО называет снесённое, чтобы сказать
+#: «этого больше нет». Поэтому строка с признанием (⊗ · снесён · снят · удал · removed · был)
+#: ПРОПУСКАЕТСЯ — иначе честная эпитафия читалась бы как устаревание.
+_EPITAPH = re.compile(r"⊗|снес|снят|удал|removed|убра|был[оа]?\b|прежн|устар|больше нет")
+_IDENT = re.compile(r"`([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)`")
+
+
+def stale_prose(src: str, live: set) -> list:
+    """Имена, названные в ПРОЗЕ пробы и отсутствующие в дереве — без эпитафий.
+
+    ⊗⊗ ДВА КЛАССА ЛОЖНЫХ, ПОЙМАННЫЕ ПЕРВЫМ ЖЕ ПРОГОНОМ (100 из 327 — столько настоящих не бывает):
+      · **имена других ПРОБ** — `scripts/` в область скана организма не входит по построению, и
+        ссылка «см. `defaulted_probe`» читалась как мёртвая. Это НАВИГАЦИЯ, а не устаревание;
+      · **ручки окружения** (`DF_TRACT`, `RP_WARM`) — строки в `os.environ`, а не имена кода.
+        Настоящая константа организма в `live` и так лежит, значит ЗАГЛАВНОЕ имя вне `live` —
+        почти наверняка ручка.
+    ⇒ оба исключены, и это не подкрутка порога: прибор не должен звать дефектом то, чем сам живёт.
+    """
+    # ⊗⊗ И СМОТРЕТЬ НАДО ТОЛЬКО В ДОКСТРИНГ МОДУЛЯ — ЭТО РЕШИЛО ВЕСЬ ВОПРОС. Первая редакция брала
+    # всю прозу и находила 59 проб, но почти все призраки сидели в комментариях ТЕЛА, где проба
+    # записывает СВОИ НАХОДКИ: «нашли `_motor_vigor`, он мёртв, сняли». Это ИСТОРИЯ, и она обязана
+    # пережить свой предмет — иначе прибор наказывает за память. Устарел ВОПРОС только тогда, когда
+    # несуществующее названо там, где проба объявляет, ЧТО она спрашивает.
+    body = src.split('"""')
+    if len(body) < 3:
+        return []
+    out = set()
+    for ln in body[1].splitlines():
+        s = ln.strip()
+        if _EPITAPH.search(s):
+            continue
+        for m in _IDENT.finditer(s):
+            nm = m.group(1)
+            head, tail = nm.split(".")[0], nm.split(".")[-1]
+            if head in live or tail in live:
+                continue
+            if tail.upper() == tail and len(tail) > 2:
+                continue                      # ручка окружения, а не имя кода
+            out.add(nm)
+    return sorted(out)
+
+
 def probe_refs(tree):
     """Имена организма, которые проба ЧИТАЕТ: строки в `getattr` ⊕ приватные атрибуты.
 
@@ -126,6 +172,25 @@ def probe_refs(tree):
 
 def main():
     live = organism_names()
+    # ⊙ Имена ПРОБ — тоже живые имена, просто не организма: ссылка «см. `defaulted_probe`» есть
+    # навигация по приборам, и звать её устареванием значит наказывать за связность.
+    # ⊙ Пробы зовут друг друга и ПОЛНЫМ именем, и коротким («см. `object_vitals`» вместо
+    # `object_vitals_probe`) — оба суть навигация, а не устаревание.
+    _stems = {n[:-3] for n in os.listdir(_HERE) if n.endswith(".py")}
+    live |= _stems | {s[:-6] for s in _stems if s.endswith("_probe")} \
+        | {s.rsplit("_", 1)[0] for s in _stems if "_" in s}
+    # ⊙ И ещё три класса живых имён, которых нет в скане ПО ПОСТРОЕНИЮ. Прибор, не знающий их,
+    # объявляет устаревшим `except`, `IndexError` и `eye_field` — то есть язык, стандартную
+    # библиотеку и собственные МОДУЛИ проекта (скан собирает имена ВНУТРИ файлов, а не сами файлы).
+    import builtins
+    import keyword
+    live |= set(dir(builtins)) | set(keyword.kwlist) | {"Try", "npy", "md", "json", "py"}
+    for topd in ORGANISM:
+        d = os.path.join(_ROOT, topd)
+        if os.path.isdir(d):
+            live.add(topd)
+            for path in _walk(d):
+                live.add(os.path.basename(path)[:-3])
     rows = []
     for name in sorted(os.listdir(_HERE)):
         if not name.endswith(".py") or name.startswith("_") or name == os.path.basename(__file__):
@@ -163,13 +228,15 @@ def main():
         drives = "feed_video_frame" in src and ("MetaDriveWorld(" in src or "CarlaWorld(" in src)
         earned = ("depth=None" in src and "render_right" in src)
         free_depth = drives and not earned
-        rows.append((name[:-3], head, has_bar, drives, free_depth, dead))
+        ghosts = [] if name.startswith(_FOREIGN_SCRIPTS) else stale_prose(src, live)
+        rows.append((name[:-3], head, has_bar, drives, free_depth, dead, ghosts))
 
     n = len(rows)
     n_bar = sum(1 for r in rows if r[2])
     drive_rows = [r for r in rows if r[3]]
     n_free = sum(1 for r in drive_rows if r[4])
     with_dead = [r for r in rows if r[5]]
+    with_ghosts = [r for r in rows if r[6]]
 
     print("=" * 96)
     print(f"ПЕРЕПИСЬ ПРИБОРОВ — {n} скриптов в `scripts/`")
@@ -182,15 +249,24 @@ def main():
           f"       ЗАКОНА ТЕМПА (`v_sight` → `v_plan` → `v_open` → педаль). Кому она безразлична —\n"
           f"       безразлична; но сказать это может только автор вопроса, а не перепись.")
     print(f"  ⊗ с МЁРТВОЙ ССЫЛКОЙ (имени нет в дереве): {len(with_dead):>4} / {n}")
+    print(f"  ⊗ ПРОЗА НАЗЫВАЕТ НЕСУЩЕСТВУЮЩЕЕ         : {len(with_ghosts):>4} / {n}"
+          f"   ← вопрос пробы мог уехать вместе с трактом")
 
     print("\n  ⊗ МЁРТВЫЕ ССЫЛКИ — проба читает то, чего нет; `getattr` вернёт умолчание МОЛЧА:")
-    for nm, _h, _b, _d, _f, dead in sorted(with_dead, key=lambda r: -len(r[5]))[:30]:
+    for nm, _h, _b, _d, _f, dead, _g in sorted(with_dead, key=lambda r: -len(r[5]))[:30]:
         print(f"    {nm:<34} {', '.join(dead[:6])}{' …' if len(dead) > 6 else ''}")
     if len(with_dead) > 30:
         print(f"    … ещё {len(with_dead) - 30}")
 
+    print("\n  ⊗ ПРОЗА НАЗЫВАЕТ НЕСУЩЕСТВУЮЩЕЕ — КАНДИДАТЫ: вопрос мог уехать вместе с трактом,")
+    print("    а могло просто переехать имя. Вердикт даёт чтение, не счёт:")
+    for row in sorted(with_ghosts, key=lambda r: -len(r[6]))[:24]:
+        print(f"    {row[0]:<34} {', '.join(row[6][:5])}{' …' if len(row[6]) > 5 else ''}")
+    if len(with_ghosts) > 24:
+        print(f"    … ещё {len(with_ghosts) - 24}")
+
     print("\n  ⊗ ЕЗДОВЫЕ НА ДАРОВОЙ ГЛУБИНЕ (числа стоят на подсказке мира):")
-    for nm, _h, _b, _d, f, _dd in drive_rows:
+    for nm, _h, _b, _d, f, _dd, _g in drive_rows:
         if f:
             print(f"    {nm}")
 
@@ -205,7 +281,7 @@ def main():
                f"из них на даровой глубине **{n_free}** · с мёртвой ссылкой **{len(with_dead)}**\n",
                "\n| прибор | вопрос | бар | глубина | мёртвые ссылки |",
                "|---|---|---|---|---|"]
-        for nm, head, bar, drives, free, dead in rows:
+        for nm, head, bar, drives, free, dead, ghosts in rows:
             d = "⊗" if free else ("✔" if drives else "—")
             out.append(f"| `{nm}` | {head[:110].replace('|', '/')} | {'✔' if bar else '—'} | {d} "
                        f"| {', '.join(dead[:4]) if dead else '—'} |")

@@ -8,7 +8,7 @@
 > **мёртвые ссылки** — читает имя, которого в дереве нет.
 
 
-**326** скриптов · с баром **169** · ездовых **26**, из них на даровой глубине **20** · с мёртвой ссылкой **6**
+**327** скриптов · с баром **169** · ездовых **26**, из них на даровой глубине **20** · с мёртвой ссылкой **6**
 
 
 | прибор | вопрос | бар | глубина | мёртвые ссылки |
@@ -72,6 +72,7 @@
 | `coch_defer_probe` | VERIFY сдвиг coch: ингест ответа БЫСТРЫЙ (coch deferred), досчёт В ПОКОЕ заполняет two-pathway. | — | — | — |
 | `coch_profile` | Блокер #2: ЧЕМ дорог coch-encode (`_cortical_text_adapter.encode`)? Вчера: 2-17с/предложение по ДЛИНЕ | — | — | — |
 | `cochlear_meaning_probe` | Does the cochlear front carry MEANING — or only «higher/lower tone»? (Igor 2026-07-14) | — | — | — |
+| `code_census` | ЧЕМ ЗАНЯТ КОД: сколько в нём физики, а сколько всего остального. | — | — | — |
 | `code_map` | Generate a code map from module docstrings + top-level defs. | — | — | — |
 | `coherence_signal_probe` | which signal is a clean «does this input FIT» (coherence), independent | — | — | — |
 | `coherence_split_probe` | coherence_split — НЕ РАЗЪЕХАЛИСЬ ЛИ ДВА СЧЁТА ОДНОГО И ТОГО ЖЕ. | ✔ | ⊗ | — |
