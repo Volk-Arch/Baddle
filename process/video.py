@@ -1062,7 +1062,8 @@ def _opponent_field(rgb):
     return _opponent(arr[..., :3])
 
 
-def _depth_segments(depth, min_frac: float = 0.006, gaze=None, frame=None, law=None, fig=None):
+def _depth_segments(depth, min_frac: float = 0.006, gaze=None, frame=None, law=None,
+                    fig=None, still=None):
     """FIGURE-GROUND, not depth-level slicing: an object is a connected region that PROTRUDES above
     the GROUND plane; the floor is ONE surface, not a stack of «objects». Reuses the affordance
     field's `ground_domain` (`excess > gate` = mass) so segmentation and the field share ONE
@@ -1172,7 +1173,14 @@ def _depth_segments(depth, min_frac: float = 0.006, gaze=None, frame=None, law=N
     # ⊙⊙ И вето НЕ ИМЕЕТ ПРАВА СУДИТЬ ТАМ, ГДЕ КАНАЛ МОЛЧИТ. Где глубины нет, решает ГРАНИЦА —
     # признак из кадра, которому дальность безразлична. Человек видит предметы дальше 60 м не потому,
     # что у него точнее глубина, а потому что граница берётся не из неё.
+    # ⊙⊙⊙⊙ НЕДОСТИЖИМОЕ — ЭТО ТО, ЧТО НЕ ТЕЧЁТ ПРИ МОЁМ ХОДЕ (рамка Игоря: обратный градиент).
+    # Земля по мере движения течёт вниз по кадру, далёкое-высокое не течёт вовсе. Величина
+    # ВРЕМЕННÁЯ, и потому не обманывается пределом стереопары: фасад на 200 м ещё течёт, небо нет.
+    # ⊗ Это и заменяет снесённый `_sky_by_flatness`, судивший глубиной, — и заодно закрывает
+    # слипание, из-за которого верх кадра становился ОДНОЙ маской в треть кадра.
     floor = _gnd
+    if still is not None and np.shape(still) == d.shape:
+        floor = floor | np.asarray(still, bool)
     from adapters.phase_visual import px as _px
     # ⊗⊗⊗ «ЗАЛИВКА ОБЯЗАНА СПРАШИВАТЬ, ЧЬЯ ГРАНИЦА» — ПОСТРОЕНО ДВАЖДЫ, СЛЕДСТВИЙ НЕТ НИ РАЗУ.
     # Довод: дыра БЛИЖЕ окружения — не дыра, а вещь впереди (знак на стене, чашка на столе). Первый
@@ -1285,7 +1293,7 @@ def _up_mask(m, hw):
     return np.repeat(np.repeat(a, ky, axis=0), kx, axis=1)[:th, :tw]
 
 
-def _segment_objects(frames, depth=None, gaze=None, out_hw=None, law=None, fig=None):
+def _segment_objects(frames, depth=None, gaze=None, out_hw=None, law=None, fig=None, still=None):
     """Objects from the scene — the ONE depth-first path, stereo-ready. `depth` (a disparity map) is the
     SEAM: given it (stereo, soon), segment by depth coherence (`_depth_segments`) — the clean general
     binder. Until stereo, depth is None → fall back to MOTION ⊕ GOOD-CONTINUATION (Igor #2): the moving
@@ -1296,7 +1304,7 @@ def _segment_objects(frames, depth=None, gaze=None, out_hw=None, law=None, fig=N
         # ⊙ Кадр проносится ДО границы: без него она свойство одной величины (глубины), с ним —
         # инвариантна к признаку. `frames` тут либо окно кадров, либо один кадр, либо None.
         _fr = frames[-1] if isinstance(frames, (list, tuple)) and frames else frames
-        return _depth_segments(depth, gaze=gaze, frame=_fr, law=law, fig=fig)
+        return _depth_segments(depth, gaze=gaze, frame=_fr, law=law, fig=fig, still=still)
     masks = _temporal_activity(frames)               # motion ENERGY movers (fragmented by uneven variance)
     # motion COHERENCE movers — the figure that moves TOGETHER but has no static edge (a motion-defined
     # form: text-in-noise). Energy is blind to it (fires on the whole flickering field); coherence lifts it
@@ -2432,7 +2440,8 @@ class VideoStream:
         # его ФОРМУ и вынужден держать свой половинчатый орган. Провод, а не механизм.
         self._last_masks = _segment_objects(
             self._frames, depth, gaze=(getattr(self, "_gaze_state", None) or {}).get("gaze"),
-            out_hw=(H, W), law=getattr(self, "_depth_law", None))
+            out_hw=(H, W), law=getattr(self, "_depth_law", None),
+            still=getattr(self, "_still", None))
         # MT motion-coherence layer — an available slice of vision (drive preview + the reading arc's input).
         # On a plain scene the map is faint/empty; on a motion-defined form (text from flicker) the figure
         # lifts out where energy sees only noise (probe 2026-07-13). Computed on the mono path only (stereo
@@ -3231,6 +3240,56 @@ class VideoStream:
                 from process.affordance_field import Z_MAX as _ZMH
                 from process.carla_host import _DEPTH_SCALE as _SCN
                 _z_h = float(_ZMH) * (1.0 - np.clip(depth_f, 0.0, _SCN) / _SCN)
+                # ⊙⊙⊙⊙ ПАРАЛЛАКС ПО ОТНОШЕНИЮ MOTION/PURSUIT — ДОНОСИТ ДАЛЬНОСТЬ ЗА ПРЕДЕЛ ПАРЫ.
+                # Стерео точно ВБЛИЗИ (там же обычно и фиксация), а за 45.5 высот отдаёт ноль; у
+                # параллакса ошибка так не растёт, но он даёт дальность лишь ОТНОСИТЕЛЬНО фиксации.
+                # ⇒ пара даёт `Z_f` в точке взгляда, параллакс разносит её на весь кадр. Ни одной
+                # новой величины: обе стороны уже есть, соединяет их отношение.
+                # ⚠ И собственная скорость сюда НЕ ВХОДИТ — проезд сокращается (см. `depth_by_pursuit`).
+                self._z_par = self._still = None
+                # ⊗⊗⊗⊗ ЗАДЕРЖКА НАБИРАЕТСЯ ПРОЕЗДОМ, А НЕ ТИКОМ. Мерено: на толстом тике при ползании
+                # кадр почти не меняется — поток ~0, слежения нет, и параллакс честно отдаёт «не
+                # знаю» ЦЕЛИКОМ (0% конечных), а «не течёт» разливается на 77.7% кадра. Это не
+                # дефект считывания: у параллакса база И ЕСТЬ мой проезд, и запись 08-13 говорит
+                # прямо — **дальность покупается ВРЕМЕНЕМ**. ⇒ задержанная копия ДЕРЖИТСЯ, пока
+                # проезд не наберётся, и только тогда сменяется.
+                _pl = getattr(self, "_prev_look_full", None)
+                _g = np.asarray(lk.field, np.float32)
+                _g = _g.mean(-1) if _g.ndim == 3 else _g
+                if _pl is not None and _pl.shape == _g.shape:
+                    from process.delay_compare import (depth_by_pursuit, flow_local,
+                                                       still_by_flow)
+                    _fl = flow_local(_g, _pl, max_px=12, win=9)
+                    if _fl is not None:
+                        _fdy, _fdx, _fag = _fl
+                        # ⊗⊗⊗⊗ ФИКСАЦИЯ ДЛЯ ПАРАЛЛАКСА — НЕ ТАМ, КУДА Я ЕДУ. Первая редакция брала
+                        # точку ВЗГЛЯДА, а она у нас есть точка прицела, то есть впереди по курсу —
+                        # ровно ФОКУС РАСШИРЕНИЯ, где смещения нет ни у кого. Слежение выходило
+                        # нулём, делитель вырождался, и параллакс честно отдавал «не знаю» ЦЕЛИКОМ
+                        # (мерено в продакшене: 0% конечных при 5.00/10.00 на заложенном ответе).
+                        # ⊙⊙ Опора ВЫВОДИТСЯ, а не выбирается: мерить дальность можно там, где
+                        # смещение ЕСТЬ, значит фиксация — точка НАИБОЛЬШЕГО потока. Она же даёт
+                        # наилучше обусловленный делитель. Человек ровно так и делает: ведёт глазом
+                        # что-то СБОКУ, а не то, во что едет.
+                        _mag = np.hypot(np.nan_to_num(_fdy), np.nan_to_num(_fdx))
+                        _fr_ = np.unravel_index(int(np.argmax(_mag)), _mag.shape)
+                        _zf = float(np.nanmedian(_z_h)) if _z_h is not None else 1.0
+                        _zh_full = float(_ZMH) * (1.0 - np.clip(
+                            np.asarray(self._depth_map, float), 0.0, _SCN) / _SCN)                             if self._depth_map is not None else None
+                        if _zh_full is not None and _zh_full.shape == _g.shape:
+                            _zf = float(_zh_full[_fr_[0], _fr_[1]]) or _zf
+                        self._z_par = depth_by_pursuit(_fdy, _fdx, _fr_, z_fix=max(_zf, 1e-3))
+                        # ⊙ «НЕ ТЕЧЁТ ПРИ МОЁМ ХОДЕ» — обратный градиент: недостижимо далёкое.
+                        _mv = float(np.nanmedian(np.abs(_fdy[np.isfinite(_fdy)]))) +                               float(np.nanmedian(np.abs(_fdx[np.isfinite(_fdx)])))
+                        self._still = still_by_flow(_fdy, _fdx, max(_mv, 1e-6))
+                # ⊙ Порог задержки — не константа кадра, а МОЙ ХОД: сменяем опору, когда мир
+                # сдвинулся заметнее собственного шума измерения (один пиксель окна).
+                _acc = float(getattr(self, "_par_travel", 0.0)) +                     abs(float(spd)) * float(v_design) * float(rel_thick) * 0.18
+                if _pl is None or _acc >= 1.0:
+                    self._prev_look_full = _g
+                    self._par_travel = 0.0
+                else:
+                    self._par_travel = _acc
                 # ⊗ `semantic=` СНЯТА: поле больше не спрашивает семантику вовсе. Дорога есть
                 # ГРАДИЕНТ, а не класс, и её единственный потребитель (цель) переехал на дальний
                 # фронтир СУЩЕСТВУЮЩЕГО пола (`eye_field`, рамка Игоря 08-13).
