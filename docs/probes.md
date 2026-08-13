@@ -219,7 +219,6 @@
 | `place_reader_probe` | the map is built; can the substrate SAY where it is, and can a QUESTION | ✔ | — | — |
 | `place_says_itself_probe` | the place NAMES ITSELF, and says the same name next time. | ✔ | — | — |
 | `place_when_probe` | «я был там, когда случилось X»: ЧТО несёт «когда», и на каком масштабе. | ✔ | — | — |
-| `plan_on_road_probe` | ЧТО ЧИТАЕТ РУЛЬ — `escape_dir` при коротком плане и при длинном. | ✔ | — | — |
 | `portrait_fraying_probe` | the conversation held as a phase portrait that FRAYS on a topic-jump. | ✔ | — | — |
 | `predictive_vision_probe` | Is vision a PREDICTOR now, or still a post-hoc judge? (Igor 2026-07-14, «AI как двигатель») | ✔ | — | — |
 | `presence_greeting` | scenario regression for the PROACTIVE greet. | — | — | — |

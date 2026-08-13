@@ -250,7 +250,7 @@ def selfcheck(seed):
                   else np.roll(np.asarray(sem), shift, axis=1))
             # ⚠ темп НОЛЬ: держимая картина тогда почти не сносится, и всё, что останется в
             # мерцании, принадлежит решателю, а не моему ходу
-            f.build(dd, speed_frac=0.0, semantic=ss, law=law, dt_s=0.06)
+            f.build(dd, speed_frac=0.0, law=law, dt_s=0.06)
             if f.phi is None:
                 continue
             t = float(f.phi[f.phi.shape[0] - 1, f.phi.shape[1] // 2])

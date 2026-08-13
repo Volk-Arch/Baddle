@@ -94,7 +94,7 @@ def run(cycles):
             world.step(0.06, steer=steer, throttle=0.4)
             world.render()
             f = EF.EyeField()
-            f.build(world.depth, speed_frac=0.4, semantic=world.semantic,
+            f.build(world.depth, speed_frac=0.4,
                     law=world.depth_law(), dt_s=0.06)
             s = descend_stats(f, rng=rng)
             if s is not None:
@@ -123,7 +123,7 @@ def phi_delta(c_a, c_b):
         for c in (c_a, c_b):
             EF.solve_field = (lambda cv, ch, gm, _c=c, goal_phi=None: orig(cv, ch, gm, _c, goal_phi))
             f = EF.EyeField()
-            f.build(d, speed_frac=0.4, semantic=sem, law=law, dt_s=0.06)
+            f.build(d, speed_frac=0.4, law=law, dt_s=0.06)
             out.append(None if f.phi is None else f.phi.copy())
     finally:
         EF.solve_field = orig

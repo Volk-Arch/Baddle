@@ -182,7 +182,11 @@ class DriveRun(_RunBase):
         if db is None:
             return 0.0
         f = EyeField()
-        f.build(db, speed_frac=0.1, semantic=sb, law=self.world.depth_law())
+        # ⊗ `semantic=` снята: поле больше не спрашивает семантику (дорога есть градиент).
+        # ⚠ И `floor=` заднему полю НЕ ПОДАЁТСЯ — значит вопрос «пол или фигура» ему задать
+        # нечем, и оно честно вернёт пустое поле. Это ЛУЧШЕ прежнего: задний ход судился
+        # масс-гейтом на медиане строки, то есть опорой из того же шума.
+        f.build(db, speed_frac=0.1, law=self.world.depth_law())
         return cap if f.block == "none" else 0.0
 
     def _retina_h(self) -> int:

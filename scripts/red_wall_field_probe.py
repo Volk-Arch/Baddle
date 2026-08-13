@@ -69,8 +69,8 @@ def main():
         spd = float(getattr(vs, "_pace_abs", 0.0) or 0.0)
         args = dict(speed_frac=spd, nav=float(world.nav_hint()), law=world.depth_law(), dt_s=0.06)
         try:
-            f_paint.build(depth_true, semantic=world.semantic, **args)
-            f_blind.build(depth_true, semantic=None, **args)
+            f_paint.build(depth_true, **args)
+            f_blind.build(depth_true, **args)
         except Exception:
             continue
         rows.append((1.0 if str(world.light_color) == "red" else 0.0,
