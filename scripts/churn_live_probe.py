@@ -84,6 +84,9 @@ def run(traffic):
     steer = throttle = 0.0
     churn, dvis, blocked, moved = [], [], [], []
     unk, flr, vop = [], [], []
+    # ⊙⊙ ГДЕ ИМЕННО ЛЕЖИТ ФИГУРА — этим и различаются три чтения, и ничего строить не надо:
+    #   по БОКАМ ⇒ честная застройка · полосой ВПЕРЕДИ ⇒ перекос профиля · сыпью ⇒ шум.
+    side, mid, far, near_, fig_road = [], [], [], [], []
     try:
         for i in range(FRAMES):
             world.step(0.06, steer=steer, throttle=throttle)
@@ -115,11 +118,26 @@ def run(traffic):
                 _st = getattr(fld, "state", None)
                 if _st is not None:
                     unk.append(float((_st == 0).mean())); flr.append(float((_st == 1).mean()))
+                    _o = _st == 2
+                    _nr, _nw = _st.shape
+                    _c0, _c1 = _nw // 3, 2 * _nw // 3
+                    side.append(float(_o[:, :_c0].mean() + _o[:, _c1:].mean()) / 2.0)
+                    mid.append(float(_o[:, _c0:_c1].mean()))
+                    far.append(float(_o[:_nr // 2].mean()))
+                    near_.append(float(_o[_nr // 2:].mean()))
+                    # ⊙ ПОЛОТНО ПОД КОЛЁСАМИ — нижняя треть центральной трети. Там дорога почти
+                    # наверняка, и медиана `fig` обязана быть ≈ 0, если профиль пола не перекошен.
+                    _fg = getattr(fld, "figure", None)
+                    if _fg is not None and np.shape(_fg) == np.shape(_st):
+                        _pat = np.asarray(_fg)[int(0.66 * _nr):, _c0:_c1]
+                        if np.isfinite(_pat).any():
+                            fig_road.append(float(np.nanmedian(_pat)))
     finally:
         world.close()
     mn = lambda v: float(np.nanmean(v)) if v else float("nan")   # noqa: E731
     return (mn(churn), mn(dvis), mn(blocked), (float(np.mean(moved)) if moved else 0.0),
-            len(churn), mn(unk), mn(flr), mn(vop))
+            len(churn), mn(unk), mn(flr), mn(vop),
+            mn(side), mn(mid), mn(far), mn(near_), mn(fig_road))
 
 
 def main():
@@ -130,10 +148,13 @@ def main():
           f"{'v_open':>9}{'невязка':>10}{'ехала':>8}")
     got = {}
     for t in LEVELS:
-        c, dv, bl, mv, n, uk, fl, vo = run(t)
+        c, dv, bl, mv, n, uk, fl, vo, sd, md, fr, nr_, fgr = run(t)
         got[t] = (c, dv, bl, mv)
         print(f"{t:>9.2f}{100 * uk:>9.1f}%{100 * fl:>7.1f}%{100 * bl:>8.1f}%{dv:>15.2f}"
               f"{vo:>9.3f}{100 * c:>9.2f}%{100 * mv:>7.0f}%")
+        print(f"           ГДЕ ФИГУРА: бока {100 * sd:.1f}% · центр {100 * md:.1f}% ·"
+              f" даль {100 * fr:.1f}% · близь {100 * nr_:.1f}%"
+              f"   ·  `fig` НА ПОЛОТНЕ (обязана ≈0): {fgr:+.3f}")
         if mv < 0.5:
             print("   ⚠⚠ МАШИНА СТОЯЛА больше половины кадров — невязке нечего сносить, "
                   "числа НЕ ЧИТАТЬ")
