@@ -1050,65 +1050,6 @@ def _shift(a, dy, dx):
     return out
 
 
-def _ground_by_slope(d, brk=None):
-    """ЗЕМЛЯ — ТО, ГДЕ БЛИЗОСТЬ РАСТЁТ ВНИЗ С ПОСТОЯННОЙ СКОРОСТЬЮ. Локально, без горизонта и якоря.
-
-    ⊙⊙⊙⊙ Вопрос Игоря: «при отражении волн от пола — как они входят в сетчатку, а как от вещей?»
-    Разница физическая и она в ВЕРТИКАЛЬНОМ ХОДЕ ДАЛЬНОСТИ. У пола каждый следующий ряд рецепторов
-    смотрит ДАЛЬШЕ предыдущего; у вертикальной вещи соседние ряды смотрят на ОДНУ дальность — она
-    стоит. А глаз меряет не расстояние, а БЛИЗОСТЬ (1/Z, то, что даёт диспаратность), и для плоскости
-    `Z = h·f/(y−y₀)` даёт близость ∝ (y−y₀), то есть ЛИНЕЙНУЮ по строке:
-        у пола вертикальный градиент близости ПОСТОЯНЕН · у вертикальной вещи он НОЛЬ.
-    Величина локальная и инвариантная к дальности — ни горизонта, ни высоты глаза, ни якоря, ни
-    подгонки плоскости она не требует. Орган, чувствительный к ней, и есть «земля».
-
-    ⚠⚠ ЧТО ЭТО ЗАМЕНЯЕТ И ПОЧЕМУ. Прежний пол брал `ground_domain` — вычитание МЕДИАНЫ СТРОКИ, то
-    есть H независимых чисел вместо двух параметров одной физики. Отсюда дефект, увиденный Игорем
-    глазами и подтверждённый замером: медиана делит строку ПОПОЛАМ по построению, и на симметричной
-    сцене пол вышел 13% слева против 74% справа (асимметрия 61 п.п.), а в строках 400-550 сто
-    процентов левой половины оказались «выше медианы» и ноль правой.
-    ⊗ Подгонка плоскости с якорем по доле кадра пробована и отвергнута (найдено 65% → 30%): якорь
-    попадал не на дорогу. Здесь якоря нет вовсе — типичный наклон берётся у самого кадра.
-    """
-    from scipy.ndimage import uniform_filter, sobel
-    a = np.asarray(d, dtype=float)
-    if a.ndim != 2 or a.shape[0] < 8:
-        return np.zeros(a.shape, bool)
-    gy = sobel(a, axis=0) / 8.0                      # вертикальный ход близости, в её же единицах
-    gy = uniform_filter(gy, size=5)                  # рецептивное поле, а не одиночный отсчёт
-    # типичный наклон земли — медиана по ТЕМ, ГДЕ ОН ПОЛОЖИТЕЛЕН (близость растёт вниз): у вещей и
-    # неба он около нуля и в медиану не попадает, поэтому опорой служит сама земля, без её разметки
-    pos = gy[gy > 0]
-    if pos.size < 64:
-        return np.zeros(a.shape, bool)
-    # ⚠ ДОПУСК ИДЁТ ОТ РАЗБРОСА САМОГО НАКЛОНА, а не от разброса отклонений: первая редакция
-    # сравнивала `dev` с `median(dev) + 3·MAD(dev)` — порогом, который пропускает почти всё, и пол
-    # съел сцену (найдено 65.6% → 26.5%). Земля — то, чей наклон лежит в СВОЁМ собственном разбросе.
-    slope = float(np.median(pos))
-    spread = float(np.median(np.abs(pos - slope))) or 1e-9
-    like = np.abs(gy - slope) < 3.0 * 1.4826 * spread
-    # ⊙⊙⊙ И ВТОРОЕ УСЛОВИЕ ИЗ ТОЙ ЖЕ ФИЗИКИ: Я СТОЮ НА ЗЕМЛЕ, ЗНАЧИТ ОНА ПОДО МНОЙ. Верный наклон
-    # встречается и на фасадах, и в кроне — по одному пикселю их не отличить, и пол разросся до 72-76%
-    # кадра (найдено 65.6% → 26.2%). Но земля ещё и СВЯЗНА и доходит до нижнего края: то, что подо
-    # мной, я и попираю. Это не порог и не доля кадра — это отношение «подо мной», которое у
-    # движущегося тела есть всегда.
-    # -- ЗЕМЛЯ НЕ ТЕЧЁТ ЧЕРЕЗ ОБРЫВ. Увидено на картинке: у пожарной машины крупным планом низ
-    # примыкает к дороге, и связная компонента «подо мной» перетекла В НЕЁ — земля залила 72% кадра
-    # вместе с самой вещью. Разрыв дальности и есть то, где поверхность кончается: за него связность
-    # не идёт. Раньше это пробовали с контуром ЯРКОСТИ (08-03: найдено 74.4% при чистоте 0.473) —
-    # тогда контур был слепым; теперь границей служит обрыв глубины, то есть сама геометрия.
-    from scipy.ndimage import label as _lab
-    if brk is not None and np.shape(brk) == like.shape:
-        like = like & ~np.asarray(brk, bool)
-    lb, n = _lab(like)
-    if not n:
-        return like
-    touch = set(int(v) for v in np.unique(lb[-1, :]) if v)
-    if not touch:
-        return like
-    return np.isin(lb, list(touch))
-
-
 def _sky_by_flatness(d):
     """НЕБО — ВТОРАЯ МОНОТОННОСТЬ: близости нет, и она НИКУДА не растёт. Связно с верхом кадра.
 
@@ -1154,7 +1095,7 @@ def _opponent_field(rgb):
     return _opponent(arr[..., :3])
 
 
-def _depth_segments(depth, min_frac: float = 0.006, gaze=None, frame=None, law=None):
+def _depth_segments(depth, min_frac: float = 0.006, gaze=None, frame=None, law=None, fig=None):
     """FIGURE-GROUND, not depth-level slicing: an object is a connected region that PROTRUDES above
     the GROUND plane; the floor is ONE surface, not a stack of «objects». Reuses the affordance
     field's `ground_domain` (`excess > gate` = mass) so segmentation and the field share ONE
@@ -1240,14 +1181,18 @@ def _depth_segments(depth, min_frac: float = 0.006, gaze=None, frame=None, law=N
     # хода; `figure_ground.figure` знает форму из геометрии и берёт масштаб у кадра — то есть он и
     # есть тот же орган, договоривший вторую половину. Держать оба значило бы два ответа на один
     # вопрос у двух этажей, ровно то, из-за чего они и не разговаривали.
-    _gnd = None
-    if law:
+    # ⊗⊗⊗⊗ `_ground_by_slope` СНЕСЁН: он и `figure_ground.figure` — ОДИН орган, построенный дважды.
+    # Он брал типичный наклон У КАДРА и не знал ФОРМЫ хода; `figure` знает форму из геометрии и
+    # берёт масштаб у кадра, то есть он и есть тот же орган, договоривший вторую половину.
+    # ⊙ Ответ приходит ГОТОВЫМ от глаза — один на оба этажа, иначе «предмет» у них разные сущности.
+    _fg = np.asarray(fig) if fig is not None and np.shape(fig)[:2] == d.shape[:2] else None
+    if _fg is None and law:
         from process.figure_ground import figure as _figure
-        _flp = _floor_nearness(d.shape[0], d.shape[1], law)
-        _fg = _figure(d, _flp, float(np.median(np.abs(np.diff(d, axis=0)))) or 1e-3)
-        _gnd = np.isfinite(_fg) & (_fg <= 0.5)
-    if _gnd is None:
-        _gnd = _ground_by_slope(d, brk=edge)
+        _fg = _figure(d, _floor_nearness(d.shape[0], d.shape[1], law),
+                      float(np.median(np.abs(np.diff(d, axis=0)))) or 1e-3)
+    if _fg is None:
+        return []
+    _gnd = np.isfinite(_fg) & (_fg <= 0.5)
     floor = _gnd | _sky_by_flatness(d)
     from adapters.phase_visual import px as _px
     # ⊗⊗⊗ «ЗАЛИВКА ОБЯЗАНА СПРАШИВАТЬ, ЧЬЯ ГРАНИЦА» — ПОСТРОЕНО ДВАЖДЫ, СЛЕДСТВИЙ НЕТ НИ РАЗУ.
@@ -1361,7 +1306,7 @@ def _up_mask(m, hw):
     return np.repeat(np.repeat(a, ky, axis=0), kx, axis=1)[:th, :tw]
 
 
-def _segment_objects(frames, depth=None, gaze=None, out_hw=None, law=None):
+def _segment_objects(frames, depth=None, gaze=None, out_hw=None, law=None, fig=None):
     """Objects from the scene — the ONE depth-first path, stereo-ready. `depth` (a disparity map) is the
     SEAM: given it (stereo, soon), segment by depth coherence (`_depth_segments`) — the clean general
     binder. Until stereo, depth is None → fall back to MOTION ⊕ GOOD-CONTINUATION (Igor #2): the moving
@@ -1372,7 +1317,7 @@ def _segment_objects(frames, depth=None, gaze=None, out_hw=None, law=None):
         # ⊙ Кадр проносится ДО границы: без него она свойство одной величины (глубины), с ним —
         # инвариантна к признаку. `frames` тут либо окно кадров, либо один кадр, либо None.
         _fr = frames[-1] if isinstance(frames, (list, tuple)) and frames else frames
-        return _depth_segments(depth, gaze=gaze, frame=_fr, law=law)
+        return _depth_segments(depth, gaze=gaze, frame=_fr, law=law, fig=fig)
     masks = _temporal_activity(frames)               # motion ENERGY movers (fragmented by uneven variance)
     # motion COHERENCE movers — the figure that moves TOGETHER but has no static edge (a motion-defined
     # form: text-in-noise). Energy is blind to it (fires on the whole flickering field); coherence lifts it
@@ -3290,7 +3235,12 @@ class VideoStream:
                 # ⊙⊙ ПРОФИЛЬ ПОЛА ОБЪЯВЛЯЕТ КАНАЛ — он знает и оптику, и закон близости; поле их
                 # не знает и знать не должно. С ним «масса» становится физикой (ближе, чем пол в
                 # этом направлении) вместо выброса над медианой своей строки.
+                # ⊗⊗ «СЧИТАТЬ ФИГУРУ ОДИН РАЗ НА ОБА ЭТАЖА» ПРОБОВАНО И ОТКАЧЕНО: этажи работают на
+                # РАЗНЫХ ПЛОТНОСТЯХ по замыслу — поле на своей сетке (144×256), глубина и сегментация
+                # на ПОЛНОЙ (576×1024), см. `vision-pipeline` §«каскад плотностей». Два вызова тут не
+                # дубль, а две плотности одного ОРГАНА; общим обязан быть орган, а не вызов.
                 _floor = _floor_nearness(depth_f.shape[0], depth_f.shape[1], law)
+
                 # ⊗⊗⊗⊗ ДАЛЬНОСТЬ КЛЕТКИ — ОТ ИЗМЕРЕНИЯ, А НЕ ОТ СТРОКИ (рамка Игоря 08-13).
                 # Поле выводило из строки ВСЁ, включая `z = f/dy`, то есть считало, что всё видимое
                 # лежит НА ПОЛУ. Машина на 30 м попадала в строку, чей пол на 60, и ставилась полем
