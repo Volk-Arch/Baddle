@@ -59,7 +59,7 @@ def corridor(f, z_hi=15.0):
     z = f._fpx / dy
     cc = np.arange(n, dtype=float) - n / 2.0
     X = np.abs(cc[None, :] / dy[:, None])
-    sel = (X < EF.BODY_HALF) & ((z >= 0) & (z < z_hi))[:, None]
+    sel = (X < fld.body_half) & ((z >= 0) & (z < z_hi))[:, None]
     if int(sel.sum()) < 8:
         return float("nan")
     return float((f.state == 2)[sel].mean())

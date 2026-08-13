@@ -76,15 +76,12 @@ X_MAX = 5.5            # боковое окно: проезжая часть (�
 #                        линейкой и обочины не вмещали вовсе — поле не могло возразить против съезда,
 #                        потому что всё, что оно видело, было проезжим. Величина ждёт замера.
 _CZ, _CX = Z_MAX / NZ, 2.0 * X_MAX / NX
-A_LAT = 1.17           # my lateral authority, EYE-HEIGHTS/s (≈1.75 m/s) — CONSTANT in speed (the
-#                        sim's own steering physics: heading decays ∝ speed, so equilibrium lateral
-#                        rate is speed-free). It prices the lateral step in TIME and draws the
-#                        per-pace REACHABILITY CONE — перегрузка is geometry, not a multiplier: at
-#                        pace v a side exit beyond |x| = A_LAT·z/v is not dearer, it is UNREACHABLE.
-BODY_HALF = 0.60       # my half-width in eye-heights (≈0.9 м — половина легковой). ONE body
-#                        constant, two duties: occupied dilates by it (configuration space) and the
-#                        reachability cone carries it as near-slack. ⚠ Прежние 0.35 «полуширины
-#                        дороги» = 0.61 м, то есть машина шириной 1.22 м — линейка занижала тело.
+# ⊗⊗ ЗДЕСЬ ЖИЛИ `A_LAT = 1.17` И `BODY_HALF = 0.60` — ВТОРЫЕ ОБЪЯВЛЕНИЯ ТЕХ ЖЕ ДВУХ ВЕЛИЧИН, что
+# у `eye_field`, и обоих не звал НИКТО: они держались только собственными комментариями. Снято
+# 08-13 вместе с переводом тела в МЕТРЫ — величина в высотах глаза есть перевод, а не свойство, и
+# копия перевода расходится молча при первом же движении камеры (мерено: подъём до 3 м удвоил
+# тело). Боковая власть и полуширина живут в `eye_field` (`A_LAT_MS`, `BODY_HALF_M`) в метрах, и
+# переводятся объявленной высотой глаза одним местом.
 R_MIN = 6.0            # the body's minimum turning radius in EYE-HEIGHTS (≈9 м) — the NONHOLONOMIC bound: a
 #                        car cannot move sideways, its lateral reach over a short path is the arc
 #                        x = R − √(R²−z²) (quadratic near the nose, free past a quarter turn). The

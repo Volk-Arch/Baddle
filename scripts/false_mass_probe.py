@@ -255,7 +255,8 @@ def run_one(seed, cells):
             cells["unjudged"].append(int((sub2 & (b.state == 0)).sum()))
             cells["z_span"].append((float(z.min()), float(z.max())))
             # ⊕ ИСХОД ОБОИХ ПРАВИЛ, тем же судьёй и в том же прогоне
-            corr = X < EF.BODY_HALF
+            corr = X < a.body_half        # ⊙ у ПОЛЯ, не у модуля: тело переводится высотой глаза
+            cells["body_half"].append(float(a.body_half))
             for key, fld in (("after", a1),):
                 s1 = fld.state == 2
                 cells[key].append((int((s1 & tru1).sum()), int((s1 & tru2).sum()),
@@ -282,7 +283,7 @@ def run_one(seed, cells):
 def main():
     print(f"кадров {FRAMES} · сиды {SEEDS} · трафик {TRAFFIC} · глубина ЗАРАБОТАННАЯ\n")
     cells = {k: [] for k in ("fake", "real", "miss", "unjudged", "z_span", "after", "lost_z",
-                             "born")}
+                             "born", "body_half")}
     tot = {"same": 0, "tru_mass": 0, "ticks": 0}
     for s in SEEDS:
         sc = run_one(s, cells)
@@ -368,9 +369,12 @@ def main():
         print(f"   по {name:<24} порог {sgn * thr:>8.3f}   теряется подтверждённой {lost:>6.1%}   "
               f"{'✅' if lost < 0.20 else '⊗ дорого'}")
 
-    print("\n⑤ КОРИДОР (|X| < BODY_HALF) — им и тормозит")
-    import process.eye_field as EF
-    cf, cr = fake[2] < EF.BODY_HALF, real[2] < EF.BODY_HALF
+    # ⊙ ПОЛУШИРИНА ТЕЛА БЕРЁТСЯ У ПОЛЯ ТОГО ЖЕ ПРОГОНА, а не у модуля: тело объявлено в МЕТРАХ и
+    # переводится в единицу поля ОБЪЯВЛЕННОЙ высотой глаза (08-13). Модульная копия верна только
+    # при посадке 1.5 м и разошлась бы молча на любой другой.
+    _bh = float(np.median(cells["body_half"])) if cells["body_half"] else 0.6
+    print(f"\n⑤ КОРИДОР (|X| < {_bh:.3f} высот глаза) — им и тормозит")
+    cf, cr = fake[2] < _bh, real[2] < _bh
     print(f"   выдуманной массы в коридоре {int(cf.sum())} против подтверждённой {int(cr.sum())}"
           f"   ⇒ выдумка {cf.sum() / max(cf.sum() + cr.sum(), 1):.1%} того, что видит поле")
     for name, rv, fv, _s in contest:
