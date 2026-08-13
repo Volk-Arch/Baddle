@@ -1154,7 +1154,7 @@ def _opponent_field(rgb):
     return _opponent(arr[..., :3])
 
 
-def _depth_segments(depth, min_frac: float = 0.006, gaze=None, frame=None):
+def _depth_segments(depth, min_frac: float = 0.006, gaze=None, frame=None, law=None):
     """FIGURE-GROUND, not depth-level slicing: an object is a connected region that PROTRUDES above
     the GROUND plane; the floor is ONE surface, not a stack of «objects». Reuses the affordance
     field's `ground_domain` (`excess > gate` = mass) so segmentation and the field share ONE
@@ -1168,9 +1168,10 @@ def _depth_segments(depth, min_frac: float = 0.006, gaze=None, frame=None):
     d = np.asarray(depth, dtype=float)
     if d.size == 0:
         return []
-    from process.affordance_field import ground_domain
+    # ⊗⊗⊗⊗ `ground_domain` ЗДЕСЬ БЫЛ ВЕСТИГИЕМ: считался и тут же выбрасывался (`del _fig, y0`
+    # тридцатью строками ниже). Слоёное снятие `excess` на нём же — тоже, и оно снесено вместе с ним.
+    # Вопрос «пол или вещь» задаётся ОДНИМ органом на оба этажа (`figure_ground`), а не двумя.
     from scipy.ndimage import label, binary_closing, binary_fill_holes, sobel
-    y0, lower, excess, gate, med = ground_domain(d)
     # ⊙⊙⊙ WHOSE ORGAN IS THIS (Igor 07-29: «в первую очередь дать каждому органу правильную работу»).
     # `excess > gate` — «what protrudes above the drivable floor» — is the DRIVING question, and it is
     # blind to exactly what a place is recognised by: a façade owns its rows' median, so its excess is
@@ -1191,16 +1192,6 @@ def _depth_segments(depth, min_frac: float = 0.006, gaze=None, frame=None):
     # находился ВОВСЕ, единственной маской выходил столб.
     # ⇒ Слой снимается и тот же вопрос задаётся ОСТАТКУ. Нового механизма нет — тот же закон,
     # применённый повторно; проходов столько, сколько находится, и ни одной новой константы.
-    from process.affordance_field import _GATE_K
-    _rem = np.asarray(excess, dtype=float).copy()
-    _fig = np.zeros(_rem.shape, bool)
-    while True:
-        _g = max(float(_rem.mean()) + _GATE_K * float(_rem.std()), 1e-6)
-        _new = _rem > _g
-        if not _new.any():
-            break
-        _fig |= _new
-        _rem = np.where(_new, 0.0, _rem)      # слой снят — спрашиваем, что торчит из оставшегося
     # ⊗⊗⊗ ЗЕМЛЯ ЧЕРЕЗ УГЛОВОЕ ПОНИЖЕНИЕ — ПОСТРОЕНА И ОТВЕРГНУТА ЗАМЕРОМ (08-03, вечер).
     # Замысел был биологически верен (Gibson ground theory; Ooi, Wu & He 2001 — дальность из углового
     # понижения ниже горизонта; SSIP — земля интегрируется от ближнего к дальнему): горизонт из
@@ -1219,7 +1210,6 @@ def _depth_segments(depth, min_frac: float = 0.006, gaze=None, frame=None):
     #   · ВЕЩЬ — то, что осталось между ними, разделённое по СВОЕЙ дальности.
     # ⚠ Прежний пол вычитал МЕДИАНУ СТРОКИ — H независимых чисел вместо двух параметров одной
     # физики — и делил кадр пополам по построению (13% слева против 74% справа, асимметрия 61 п.п.).
-    del _fig, y0
     # ⊙⊙ ГРАНИЦА — РАЗРЫВ ЯРКОСТИ ⊕ ЦВЕТА В ПОЛНОЙ ПЛОТНОСТИ (`_feature_edge`): те самые величины,
     # что сетчатка считает и так, прочитанные там, где вещь крупнее рецептивного поля. Без кадра —
     # прежний скалярный разрыв глубины, бит в бит: у пути, который кадра не несёт, ничего не меняется.
@@ -1246,7 +1236,18 @@ def _depth_segments(depth, min_frac: float = 0.006, gaze=None, frame=None):
         if _fe is not None and _fe.shape == edge.shape:
             edge = edge | _fe
     # ПОЛ СЧИТАЕТСЯ ПОСЛЕ ГРАНИЦЫ: связность земли обязана останавливаться на обрыве дальности.
-    _gnd = _ground_by_slope(d, brk=edge)
+    # ⊙⊙⊙⊙ ОДИН ОРГАН НА ОБА ЭТАЖА. `_ground_by_slope` брал типичный наклон У КАДРА и не знал ФОРМЫ
+    # хода; `figure_ground.figure` знает форму из геометрии и берёт масштаб у кадра — то есть он и
+    # есть тот же орган, договоривший вторую половину. Держать оба значило бы два ответа на один
+    # вопрос у двух этажей, ровно то, из-за чего они и не разговаривали.
+    _gnd = None
+    if law:
+        from process.figure_ground import figure as _figure
+        _flp = _floor_nearness(d.shape[0], d.shape[1], law)
+        _fg = _figure(d, _flp, float(np.median(np.abs(np.diff(d, axis=0)))) or 1e-3)
+        _gnd = np.isfinite(_fg) & (_fg <= 0.5)
+    if _gnd is None:
+        _gnd = _ground_by_slope(d, brk=edge)
     floor = _gnd | _sky_by_flatness(d)
     from adapters.phase_visual import px as _px
     # ⊗⊗⊗ «ЗАЛИВКА ОБЯЗАНА СПРАШИВАТЬ, ЧЬЯ ГРАНИЦА» — ПОСТРОЕНО ДВАЖДЫ, СЛЕДСТВИЙ НЕТ НИ РАЗУ.
@@ -1360,7 +1361,7 @@ def _up_mask(m, hw):
     return np.repeat(np.repeat(a, ky, axis=0), kx, axis=1)[:th, :tw]
 
 
-def _segment_objects(frames, depth=None, gaze=None, out_hw=None):
+def _segment_objects(frames, depth=None, gaze=None, out_hw=None, law=None):
     """Objects from the scene — the ONE depth-first path, stereo-ready. `depth` (a disparity map) is the
     SEAM: given it (stereo, soon), segment by depth coherence (`_depth_segments`) — the clean general
     binder. Until stereo, depth is None → fall back to MOTION ⊕ GOOD-CONTINUATION (Igor #2): the moving
@@ -1371,7 +1372,7 @@ def _segment_objects(frames, depth=None, gaze=None, out_hw=None):
         # ⊙ Кадр проносится ДО границы: без него она свойство одной величины (глубины), с ним —
         # инвариантна к признаку. `frames` тут либо окно кадров, либо один кадр, либо None.
         _fr = frames[-1] if isinstance(frames, (list, tuple)) and frames else frames
-        return _depth_segments(depth, gaze=gaze, frame=_fr)
+        return _depth_segments(depth, gaze=gaze, frame=_fr, law=law)
     masks = _temporal_activity(frames)               # motion ENERGY movers (fragmented by uneven variance)
     # motion COHERENCE movers — the figure that moves TOGETHER but has no static edge (a motion-defined
     # form: text-in-noise). Energy is blind to it (fires on the whole flickering field); coherence lifts it
@@ -2503,9 +2504,11 @@ class VideoStream:
         depth = getattr(self, "_depth_map", None)       # stereo disparity (opt-in); None on the mono path
         # взгляд вождения — тот же держащийся, что ведёт фовею (`_gaze_state`); порог обнаружения
         # локален к нему, см. `_depth_segments`
+        # ⊙ ЗАКОН ИСТОЧНИКА ДОЕЗЖАЕТ ДО ОБЪЕКТНОГО ЭТАЖА — без него он не может спросить у пола
+        # его ФОРМУ и вынужден держать свой половинчатый орган. Провод, а не механизм.
         self._last_masks = _segment_objects(
             self._frames, depth, gaze=(getattr(self, "_gaze_state", None) or {}).get("gaze"),
-            out_hw=(H, W))
+            out_hw=(H, W), law=getattr(self, "_depth_law", None))
         # MT motion-coherence layer — an available slice of vision (drive preview + the reading arc's input).
         # On a plain scene the map is faint/empty; on a motion-defined form (text from flicker) the figure
         # lifts out where energy sees only noise (probe 2026-07-13). Computed on the mono path only (stereo

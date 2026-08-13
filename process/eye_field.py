@@ -114,6 +114,22 @@ class EyeField:
         self._dy = None
         self._z_floor = None
 
+    @staticmethod
+    def _look_unlike(image, r0, h, nr, w):
+        """НЕПОХОЖЕСТЬ НА ПОВЕРХНОСТЬ ПОД БАМПЕРОМ — одна величина на два чтения.
+
+        Из неё СЦЕПЛЕНИЕ (`mu`, цена клетки) и ДОСТРОЙКА НИЗА области (`extend_by_look`): у обеих
+        опора одна — то, по чему я сейчас еду, — и держать две копии значило бы не назвать примитив.
+        ⊙ Опора берётся у САМОГО НИЗА кадра по центру: это и есть поверхность под колёсами, и
+        никакого класса, учителя или порога в единицах мира она не требует."""
+        if image is None or np.ndim(image) != 3:
+            return None
+        im = np.asarray(image, dtype=np.float32)[r0:h]
+        if im.shape[:2] != (nr, w):
+            return None
+        pat = im[-4:, w // 2 - 8:w // 2 + 8].reshape(-1, im.shape[2])
+        return np.linalg.norm(im - np.median(pat, axis=0)[None, None, :], axis=2)
+
     # ── геометрия сетки: она же геометрия кадра ─────────────────────────────
     def _grid(self, h, w, fov_deg, horizon_frac=0.5):
         """Строки НИЖЕ горизонта с `dy ≥ DY_MIN` × все столбцы. Размер зависит только от кадра,
@@ -244,10 +260,11 @@ class EyeField:
         lab, _nreg = regions(fig, _dg)
         # ⊙⊙⊙⊙ НИЗ ОБЪЕКТА ГЛУБИНОЙ НЕВИДИМ ПО ПОСТРОЕНИЮ ⇒ достраивается ВИДОМ, которому дальность
         # безразлична. Дыры двух признаков не совпадают — в этом весь смысл второго голоса.
-        if image is not None and np.ndim(image) == 3:
-            _im = np.asarray(image, dtype=np.float32)[r0:h]
-            if _im.shape[:2] == (nr, w):
-                lab = extend_by_look(lab, _im)
+        # ⊙ Достройка низа берёт ТУ ЖЕ величину, из которой ниже считается сцепление, — непохожесть
+        # на поверхность под бампером. Одна опора, одно поле, два чтения (см. `extend_by_look`).
+        _unlike = self._look_unlike(image, r0, h, nr, w)
+        if _unlike is not None:
+            lab = extend_by_look(lab, _unlike)
         self.regions = lab   # ⊙окно: ОЧЕРТАНИЯ для объектного этажа — области одной дальности
         # ⊙ ТРИ СОСТОЯНИЯ ОДНОЙ СТРОКОЙ: область ⇒ занято · вопрос имел ответ ⇒ пол · иначе ⇒ не знаю.
         st = np.where(lab > 0, 2, np.where(np.isfinite(fig), 1, 0)).astype(np.uint8)
@@ -256,13 +273,9 @@ class EyeField:
 
         # ── СЦЕПЛЕНИЕ от вида: похожесть на поверхность ПОДО МНОЙ. Классов нет.
         mu = np.ones((nr, w))
-        if image is not None and np.ndim(image) == 3:
-            im = np.asarray(image, dtype=np.float32)[r0:h]
-            if im.shape[:2] == (nr, w):
-                pat = im[-4:, w // 2 - 8:w // 2 + 8].reshape(-1, im.shape[2])
-                d = np.linalg.norm(im - np.median(pat, axis=0)[None, None, :], axis=2)
-                mg = float(np.median(d)); sg = float(np.median(np.abs(d - mg))) + 1e-6
-                mu = 1.0 - (1.0 - MU_LOW) * np.clip((d - mg) / (_GATE_K * sg), 0.0, 1.0)
+        if _unlike is not None:
+            mg = float(np.median(_unlike)); sg = float(np.median(np.abs(_unlike - mg))) + 1e-6
+            mu = 1.0 - (1.0 - MU_LOW) * np.clip((_unlike - mg) / (_GATE_K * sg), 0.0, 1.0)
         self.mu = mu           # ⊙ сцепление от вида; входит в `v_cell` ниже. Читателя снаружи НЕТ
         # ⊗⊗⊗⊗ СЛОЙ ДОРОГИ СНЕСЁН ВМЕСТЕ С ЕДИНСТВЕННЫМ ПОТРЕБИТЕЛЕМ (целью). Он был учителем,
         # покрывал 86% кадра и в ЦЕНУ не входил ни разу — то есть дорога стоила ровно столько же,
