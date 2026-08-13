@@ -90,7 +90,7 @@ def scene():
 def main():
     cur, ref, truth = scene()
     t0 = time.perf_counter()
-    z, a, m = range_from_motion(cur, ref, TRAVEL, FOE, Z_MIN, Z_MAX, n=N, win=WIN)
+    z, a, m, _pk = range_from_motion(cur, ref, TRAVEL, FOE, Z_MIN, Z_MAX, n=N, win=WIN)
     ms = 1000.0 * (time.perf_counter() - t0)
 
     # ⚠ КРАЙ ОКНА ИСКЛЮЧАЕТСЯ ПО ОБЕИМ ОСЯМ. Первая редакция резала только строки, и однородная
@@ -171,7 +171,7 @@ def main():
     print(f"   Смещение падает к фокусу ⇒ там оно первым уходит под шум.\n")
     rng = np.random.default_rng(11)
     noise = 0.10                      # ⊙ доля размаха текстуры: канал шумит, и это его свойство
-    zn, an, _mn = range_from_motion(cur + noise * rng.standard_normal((H, W)).astype(np.float32),
+    zn, an, _mn, _pn = range_from_motion(cur + noise * rng.standard_normal((H, W)).astype(np.float32),
                                     ref + noise * rng.standard_normal((H, W)).astype(np.float32),
                                     TRAVEL, FOE, Z_MIN, Z_MAX, n=N, win=WIN)
     print(f"{'радиус, px':>12}{'смещение, px':>15}{'ошибка ЧИСТО':>15}{'ошибка С ШУМОМ':>17}"
