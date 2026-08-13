@@ -3299,8 +3299,11 @@ class VideoStream:
                 from process.affordance_field import Z_MAX as _ZMH
                 from process.carla_host import _DEPTH_SCALE as _SCN
                 _z_h = float(_ZMH) * (1.0 - np.clip(depth_f, 0.0, _SCN) / _SCN)
+                # ⊗ `semantic=` СНЯТА: поле больше не спрашивает семантику вовсе. Дорога есть
+                # ГРАДИЕНТ, а не класс, и её единственный потребитель (цель) переехал на дальний
+                # фронтир СУЩЕСТВУЮЩЕГО пола (`eye_field`, рамка Игоря 08-13).
                 self._last_field = fobj.build(depth_f, image=lk.field, movers=movers,
-                                              speed_frac=spd, semantic=sem_for_field,
+                                              speed_frac=spd,
                                               nav=float(nav), law=law, conf=conf_f,
                                               noise_px=noise_f, floor=_floor, z_meas=_z_h,
                                               ego_dx_px=float(dxf),
