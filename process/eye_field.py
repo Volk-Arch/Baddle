@@ -109,6 +109,7 @@ class EyeField:
         self._fpx = 1.0
         self._yhor = 0.0
         self._dy = None
+        self._z_floor = None
 
     # ── геометрия сетки: она же геометрия кадра ─────────────────────────────
     def _grid(self, h, w, fov_deg, horizon_frac=0.5):
@@ -126,13 +127,20 @@ class EyeField:
         r0 = int(np.ceil(self._yhor + DY_MIN))
         rows = np.arange(r0, h, dtype=float)
         self._dy = (rows - self._yhor)[:, None]
+        # ⊙⊙ ДАЛЬНОСТЬ ПОЛА В ЭТОМ НАПРАВЛЕНИИ — ОДНА ВЕЛИЧИНА, ОДНО МЕСТО. Прежде `f/dy` считалось
+        # в семи местах, и каждое молча предполагало `dy > 0`, то есть что строка ниже горизонта.
+        # Выше горизонта пол лежит на БЕСКОНЕЧНОСТИ, и это не край сетки, а физика: туда пол не
+        # доходит. Отдельная величина делает это выразимым и снимает деление на ноль у всех
+        # потребителей разом — без неё сетку нельзя расширить до кадра.
+        self._z_floor = np.where(self._dy[:, 0] >= DY_MIN,   # ⚠ НЕ строгое: у первой строки `dy`
+                                 self._fpx / np.maximum(self._dy[:, 0], 1e-6), np.inf)
         self.y0 = r0
         return r0, len(rows)
 
     def world_zx(self):
         """(Z, X) каждой клетки в высотах глаза — для тех, кому нужен мир, а не кадр."""
         c = (np.arange(self.state.shape[1], dtype=float) - (self.state.shape[1] - 1) / 2.0)[None, :]
-        return self._fpx / self._dy, c / self._dy
+        return self._z_floor[:, None] * np.ones((1, self.state.shape[1])), c / self._dy
 
     # ── build ────────────────────────────────────────────────────────────────
     def build(self, depth, image=None, movers=(), speed_frac=1.0, semantic=None, nav=0.0,
@@ -165,6 +173,15 @@ class EyeField:
         self._dt_s = max(1e-3, float(dt_s))   # такт: им же меряется шаг спуска
         r0, nr = self._grid(h, w, float(law["fov_deg"]),
                             float(law.get("horizon_frac", 0.5)))
+        # ⊗⊗⊗⊗ ИЗМЕРЕННАЯ ДАЛЬНОСТЬ КЛЕТКИ, если канал её объявил. Дальность СТРОКИ (`f/dy`) верна
+        # ровно для ПОЛА; всё, что из пола торчит, лежит БЛИЖЕ, а поле до 08-13 ставило его на
+        # дальность строки. Приходит в тех же ВЫСОТАХ ГЛАЗА, поэтому сравнимо напрямую, и закон
+        # близости полю по-прежнему не нужен — высота глаза в переводе сокращается.
+        _zc = None
+        if z_meas is not None:
+            _zm = np.asarray(z_meas, dtype=float)
+            if _zm.shape == (h, w):
+                _zc = _zm[r0:r0 + nr]
         v_design = float(law["v_design"])
         # ⊙⊙ ТЕЛО ПЕРЕВОДИТСЯ В СВОЮ ЕДИНИЦУ ЗДЕСЬ, ОДНИМ МЕСТОМ, объявленной высотой глаза.
         # Метры — свойство машины, высоты глаза — единица, в которой поле считает; связывает их
@@ -327,13 +344,24 @@ class EyeField:
         self.state = st = h_s
         seen, occ = st != 0, st == 2
 
+        # ⊗⊗⊗⊗ ВСЯ ГЕОМЕТРИЯ КЛЕТКИ — ОТ ЕЁ ИЗМЕРЕННОЙ ДАЛЬНОСТИ, А НЕ ОТ СТРОКИ. Здесь стояло
+        # `f/dy` и `1/dy`, то есть дальность ПОЛА в этом направлении, — и поле помещало ЛЮБУЮ клетку
+        # туда, где под ней лежал бы асфальт. Машина на 30 м, попавшая в строку с полом на 60,
+        # получала и шаг мира, и боковое положение от шестидесяти.
+        # ⊙ Тождество, из которого всё выводится: `z = f/dy` для ПОЛА, поэтому подстановка
+        # измеренной `z` оставляет ФОРМУ прежней и меняет лишь ИСТОЧНИК:
+        #     ds_row = f/dy² ≡ z²/f      ds_col = 1/dy ≡ z/f      x = c/dy ≡ c·z/f
+        # ⚠ Зажим снизу ВЫВЕДЕН, а не выбран: клетка ближе полуширины моего тела лежит ВНУТРИ меня,
+        # и делить на неё нечего. Без него `z → 0` у бампера обращает шаг мира в ноль.
+        _zg = (_zc if _zc is not None else self._z_floor[:, None] * np.ones((1, w)))
+        _zg = np.maximum(np.asarray(_zg, dtype=float), self.body_half)
         # ── ЯКОБИАН: длина шага в мире, разная у строк и столбцов и разная с дальностью
-        ds_row = self._fpx / (self._dy * self._dy) * np.ones((1, w))
-        ds_col = (1.0 / self._dy) * np.ones((1, w))
+        ds_row = _zg * _zg / self._fpx
+        ds_col = _zg / self._fpx
 
         # ── ВИДИМАЯ ДАЛЬ по коридору тела ⇒ предел скорости по Ли
         c_off = (np.arange(w, dtype=float) - (w - 1) / 2.0)[None, :]
-        x_h = c_off / self._dy
+        x_h = c_off * _zg / self._fpx      # ⊙ то же, что `c/dy`, но дальность СВОЯ у клетки
         corr = np.abs(x_h) < self.body_half * 2.0
         # ⊙ НЕПРЕДСКАЗУЕМОЕ СЧИТАЕТСЯ НАРАВНЕ С НЕВИДИМЫМ: на что нельзя положиться, за то нельзя
         # и заезжать быстрее, чем успеешь встать. Одна строка вместо органа движителей.
@@ -357,18 +385,7 @@ class EyeField:
             # самый длинный непрерывный пробег доверенных клеток в строке
             idx = np.flatnonzero(np.diff(np.r_[0, row.view(np.int8), 0]))
             ok_row[_r] = (idx[1::2] - idx[::2]).max() >= need[_r]
-        z_row = (self._fpx / self._dy)[:, 0]
-        # ⊗⊗⊗⊗ ИЗМЕРЕННАЯ ДАЛЬНОСТЬ КЛЕТКИ, если канал её объявил. `z_row` — дальность ПОЛА в этом
-        # направлении, и она верна ровно для пола; всё, что из пола торчит, лежит БЛИЖЕ, а поле до
-        # 08-13 ставило его на дальность СТРОКИ. Машина на 30 м попадает в строку, чей пол на 60, —
-        # и «видимая даль» кончалась на 60, то есть тормозить было уже поздно.
-        # ⊙ Величина приходит в тех же ВЫСОТАХ ГЛАЗА, что и `z_row`, поэтому сравнимы напрямую;
-        # закон близости поле по-прежнему не знает (высота глаза в переводе сокращается).
-        _zc = None
-        if z_meas is not None:
-            _zm = np.asarray(z_meas, dtype=float)
-            if _zm.shape == (h, w):
-                _zc = _zm[r0:r0 + nr]
+        z_row = self._z_floor
         # ⚠⚠ СЧИТАТЬ ОТ СЕБЯ ВДАЛЬ, А НЕ ОТ ГОРИЗОНТА К СЕБЕ. Строка 0 сетки — ГОРИЗОНТ, машина
         # стоит в ПОСЛЕДНЕЙ. Первая редакция искала первую надёжную строку сверху и мерила видимость
         # в обратную сторону: самопроверка показала, что стена в 190 столбцов из 256 не укорачивала
@@ -455,7 +472,7 @@ class EyeField:
         # верхних двух строках — 22.8%. У горизонта полотно и есть меньшинство.
         # ⊙ БОКОВОЙ ВЫХОД — не украшение: на повороте дорога уходит из поля зрения ВБОК, и цель,
         # объявленная только дальней полосой, оставляет поворот без цели вовсе.
-        z_row = (self._fpx / self._dy)[:, 0]
+        z_row = self._z_floor
         gm = np.zeros((nr, w), bool)
         gm[:2, :] = self.road[:2, :]                       # полотно уходит за горизонт
         ahead = z_row > (z_row[-1] + 1.0)                  # дальше одной СВОЕЙ высоты от бампера
@@ -516,7 +533,7 @@ class EyeField:
         _row_span = _col_span = 0
         _dy_end = 0.0
         if tr:
-            zc = self._fpx / self._dy[:, 0]
+            zc = self._z_floor
             keep = [(r, c) for (r, c) in tr if abs(zc[int(r)] - zc[cr]) <= d_commit]
             if keep:
                 _keep_n = len(keep)
@@ -660,14 +677,14 @@ class EyeField:
                         "row_span": int(_row_span), "col_span": int(_col_span),
                         "dy_end": float(_dy_end)}
 
-        near = (self._fpx / self._dy[:, 0]) < 9.0
+        near = self._z_floor < 9.0
         occ_ahead = occ & near[:, None] & corr
         self.block = "geometry" if (not reachable and bool(occ_ahead.any())) else "none"
         rws = np.where((occ & corr).any(axis=1))[0]
         self.block_z = float(z_row[rws.max()]) if rws.size else None
 
         # ── ОКОЛОТЕЛЕСНОЕ: масса рядом со мной, взвешенная близостью
-        z_all = self._fpx / self._dy
+        z_all = self._z_floor[:, None] * np.ones((1, self.state.shape[1]))
         win = occ & (z_all < 7.5) & (np.abs(x_h) < 1.9)
         wcl = np.clip(1.0 - z_all / 7.5, 0.0, 1.0)
         nrm = max(float((z_all[:, 0] < 7.5).sum()) * 1.25, 1.0)
