@@ -3288,10 +3288,21 @@ class VideoStream:
                 # не знает и знать не должно. С ним «масса» становится физикой (ближе, чем пол в
                 # этом направлении) вместо выброса над медианой своей строки.
                 _floor = _floor_nearness(depth_f.shape[0], depth_f.shape[1], law)
+                # ⊗⊗⊗⊗ ДАЛЬНОСТЬ КЛЕТКИ — ОТ ИЗМЕРЕНИЯ, А НЕ ОТ СТРОКИ (рамка Игоря 08-13).
+                # Поле выводило из строки ВСЁ, включая `z = f/dy`, то есть считало, что всё видимое
+                # лежит НА ПОЛУ. Машина на 30 м попадала в строку, чей пол на 60, и ставилась полем
+                # на 60 — тормозить перед ней уже поздно. Масса-тест это уже не портило (сравнение
+                # с полом одинаково в близости и в дальности), а РАЗМЕЩЕНИЕ портило.
+                # ⊙ Перевод бесплатен и не требует у поля знания закона: `Z_MAX` объявлен в ВЫСОТАХ
+                # ГЛАЗА, `SC` — потолок шкалы близости, и высота глаза сокращается:
+                #     z [высот глаза] = Z_MAX · (1 − близость/SC)
+                from process.affordance_field import Z_MAX as _ZMH
+                from process.carla_host import _DEPTH_SCALE as _SCN
+                _z_h = float(_ZMH) * (1.0 - np.clip(depth_f, 0.0, _SCN) / _SCN)
                 self._last_field = fobj.build(depth_f, image=lk.field, movers=movers,
                                               speed_frac=spd, semantic=sem_for_field,
                                               nav=float(nav), law=law, conf=conf_f,
-                                              noise_px=noise_f, floor=_floor,
+                                              noise_px=noise_f, floor=_floor, z_meas=_z_h,
                                               ego_dx_px=float(dxf),
                                               dt_s=float(rel_thick) * 0.18)
                 # LOOK WHERE YOU WANT TO ARRIVE (Igor / racing rule): the fovea looks AHEAD, swung
