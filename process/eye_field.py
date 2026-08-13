@@ -476,17 +476,58 @@ class EyeField:
         v_now = max(1e-2, float(speed_frac)) * v_design
         d_commit = max(v_now * v_now / (2.0 * mu_here * self.a_brake), 1.0)
         v_plan = float(v_cell[cr, cc0])
+        _tr_n, _keep_n, _dz, _dx, _v_curv = (len(tr) if tr else 0), 0, 0.0, 0.0, float("inf")
+        _row_span = _col_span = 0
+        _dy_end = 0.0
         if tr:
             zc = self._fpx / self._dy[:, 0]
             keep = [(r, c) for (r, c) in tr if abs(zc[int(r)] - zc[cr]) <= d_commit]
             if keep:
+                _keep_n = len(keep)
                 rr_ = np.array([int(r) for r, _ in keep]); cc_ = np.array([int(c) for _, c in keep])
                 v_plan = float(np.min(v_cell[rr_, cc_]))
-                if len(keep) >= 3:
-                    dz = abs(zc[rr_[-1]] - zc[cr])
-                    dx = abs((cc_[-1] - cc0) / float(self._dy[rr_[-1], 0]))
+                # ⊗⊗⊗⊗ ЭТОТ ЗАЖИМ — НЕ ОПИСАНИЕ ДОРОГИ, А ФАКТИЧЕСКИЙ ОГРАНИЧИТЕЛЬ СКОРОСТИ, и
+                # это ИЗМЕРЕНО 08-13, а не заподозрено. `dx` берётся у КОНЦА жадного дискретного
+                # спуска по φ. На чистой дороге боковая цена почти постоянна, φ по горизонтали
+                # почти плоская, и спуск выбирает соседа произвольно:
+                #   · на строке-конце свободен ВЕСЬ ряд (256 столбцов из 256), центр свободного
+                #     пролёта в 0.5 столбца от меня — поворачивать НЕКУДА и незачем;
+                #   · спуск при этом приходит за 43 столбца — в 86 раз дальше, чем обязывает
+                #     проходимость. Это не наклон цели: при `nav = 0` то же самое (45 столбцов).
+                #   ⇒ зажим срабатывает в 100% тиков и держит лицензию на 22% проектного темпа,
+                #     судя не дорогу, а разрешение собственного спуска. Соперники при этом дают
+                #     7.87 (даль) и 5.53 (поверхность) против 1.21 у зажима.
+                # ⊗⊗ И ПРАВКА ПРОБОВАНА: `dx` от ЦЕНТРА СВОБОДНОГО ПРОЛЁТА вместо конца спуска.
+                # Лицензия 22% → 96.6%, скорость 0.85 → 6.88 м/с. **Эталон упал:** |car_x|
+                # 0.068 → 10.253, вне дороги 0.0% → 54.7%, один выезд без возврата (ударов 0).
+                # ⇒ зажим делал НАСТОЯЩУЮ работу, но не ту, которую заявляет: за ним прятался
+                # РУЛЬ, не умеющий держать полосу быстрее ~1 м/с. Снимать ограничитель, не имея
+                # руля, значит менять 150× по |car_x| на 5× по скорости.
+                # ⇒ ПОВОРОТ ЕСТЬ ТО, КУДА ОБЯЗЫВАЕТ СВЕРНУТЬ СВОБОДНОЕ МЕСТО, и спрашивается он у
+                # проходимости, а не у разрешения спуска: центр самого широкого проезжего пролёта
+                # на строке, до которой я обязался. Свободен весь ряд ⇒ поворота нет ⇒ зажим
+                # молчит; пролёт сдвинут (припаркованный, изгиб) ⇒ он и есть манёвр.
+                # ⚠⚠ И ЭТА ПРАВКА СЛОМАЛА ЭТАЛОН НАМЕРЕННО (Игорь 08-13: «слом честен, если он
+                # правильнее»). |car_x| 0.068 → 10.253, вне дороги 0.0% → 54.7%, ударов по-прежнему
+                # 0. За снятым ограничителем оказался РУЛЬ, не умеющий держать полосу быстрее
+                # ~1 м/с, — и прежние 1.055 были куплены зажимом, который мерил собственный спуск.
+                # Держать лживое число ради зелёного бара значит никогда не дойти до руля.
+                _rows_in = np.flatnonzero(np.abs(zc - zc[cr]) <= d_commit)
+                _r_end = int(_rows_in.min()) if _rows_in.size else cr
+                _free_row = passable[_r_end]
+                if _r_end != cr and _free_row.any():
+                    _idx = np.flatnonzero(_free_row)
+                    _runs = np.split(_idx, np.flatnonzero(np.diff(_idx) > 1) + 1)
+                    _best = max(_runs, key=len)
+                    dz = abs(zc[_r_end] - zc[cr])
+                    dx = abs((0.5 * (_best[0] + _best[-1]) - cc0) / float(self._dy[_r_end, 0]))
+                    _dz, _dx = float(dz), float(dx)
+                    _row_span = int(cr - _r_end)
+                    _col_span = int(abs(0.5 * (_best[0] + _best[-1]) - cc0))
+                    _dy_end = float(self._dy[_r_end, 0])
                     if dz > 1e-3 and dx > 1e-3:
-                        v_plan = min(v_plan, float(np.sqrt(mu_here * self.a_brake * dz * dz / (2.0 * dx))))
+                        _v_curv = float(np.sqrt(mu_here * self.a_brake * dz * dz / (2.0 * dx)))
+                        v_plan = min(v_plan, _v_curv)
         self.v_open = float(np.clip(v_plan / max(v_design, 1e-9), 0.0, 1.3)) if reachable else 0.0
         # ⊗ ЗДЕСЬ ЖИЛ `shed = 1 − v_open/_sf`, И ЭТО БЫЛА ТРЕТЬЯ ЗАПИСЬ ОДНОГО ОТНОШЕНИЯ. Педаль
         # строкой ниже есть `(v_plan/v_now)² − 1`, а `v_plan/v_now ≡ v_open/_sf` тождественно ⇒ обе
@@ -559,7 +600,17 @@ class EyeField:
         self._limits = {"d_vis": d_vis, "v_sight": v_sight, "mu_here": mu_here,
                         "v_plan": v_plan, "v_design": v_design,
                         "blocked_share": float(occ.mean()), "cells": int(nr * w),
-                        "churn_share": float(getattr(self, "_churn", np.zeros(1)).mean())}
+                        "churn_share": float(getattr(self, "_churn", np.zeros(1)).mean()),
+                        # ⊙окно: ЧЕМ НАБИРАЕТСЯ ЗАЖИМ КРИВИЗНЫ. Без этих пяти он неразличим —
+                        # видно только, что лицензия вчетверо ниже обоих соперников, и непонятно,
+                        # виновата ли форма зажима, длина обязательного участка или сама трасса.
+                        "d_commit": float(d_commit), "trace_n": int(_tr_n), "keep_n": int(_keep_n),
+                        "dz": _dz, "dx": _dx, "v_curv": _v_curv,
+                        # ⊙окно: трасса в СЫРЫХ координатах сетки. `dx`/`dz` уже переведены, и по
+                        # ним не видно, набирается ли боковой уход СТОЛБЦАМИ или мелкостью строк
+                        # у бампера. Здесь — строки и столбцы как есть, плюс шаг строки.
+                        "row_span": int(_row_span), "col_span": int(_col_span),
+                        "dy_end": float(_dy_end)}
 
         near = (self._fpx / self._dy[:, 0]) < 9.0
         occ_ahead = occ & near[:, None] & corr
