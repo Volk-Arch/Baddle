@@ -37,7 +37,7 @@ import os
 
 import numpy as np
 
-from process.carla_host import H_PER_M, VIEW_M, V_DESIGN_H, nearness
+from process.carla_host import nearness, v_design_h, view_m
 from utils.swallow import swallowed
 
 # Семантика MetaDrive идёт цветом Cityscapes; учителю субстрата нужны его четыре метки
@@ -46,6 +46,12 @@ from utils.swallow import swallowed
 # ждут потребителя (редкий класс, объектный этаж). Пока сводим к тому, что учитель умеет читать.
 _SENSOR_OFFSET = (0.0, 0.8, 1.5)       # посадка камеры на машине — объявление MetaDrive, не наше
 _SENSOR_HPR = (0.0, -5.0, 0.0)
+# ⊙⊙ ВЫСОТА ГЛАЗА ЭТОГО МИРА — ОДНО ОБЪЯВЛЕНИЕ, И ВСЁ ОТ НЕЁ ЗАВИСЯЩЕЕ БЕРЁТСЯ ЗДЕСЬ. Прежде
+# закон близости, проектный темп и дальность навигатора импортировались готовыми числами у
+# `carla_host`, то есть считались по высоте ЧУЖОЙ камеры; совпадение 1.5 = 1.5 делало это невидимым.
+_EYE_H = float(_SENSOR_OFFSET[2])
+_VIEW_M = view_m(_EYE_H)               # предел видимости В МЕТРАХ для ЭТОГО глаза
+_V_DESIGN_H = v_design_h(_EYE_H)       # проектный темп в высотах ЭТОГО глаза в секунду
 
 #: ⊙⊙⊙⊙ РАЗНОС ГЛАЗ ЭТОГО МИРА — ОДНО ОБЪЯВЛЕНИЕ, И ОНО ЖИВЁТ У ТОГО, КТО СТАВИЛ КАМЕРУ.
 #: До 08-07 у него было ТРИ значения: орган глубины строил вергенцию по 0.12 (`phase_visual`), пробы
@@ -353,7 +359,7 @@ class MetaDriveWorld:
         # УМОЛЧАНИЕ `phase_visual` (1.5 и 0.12), а мир снимал пару своим числом — и они разъезжались
         # молча: величина есть у обоих, сверить её негде. Теперь объявляет тот, кто ставил камеру, и
         # обе цифры — та же посадка, которой он рендерит.
-        return {"fov_deg": self.fov_deg(), "v_design": V_DESIGN_H,
+        return {"fov_deg": self.fov_deg(), "v_design": _V_DESIGN_H,
                 "horizon_frac": float(self._horizon_frac if self._horizon_frac is not None else 0.5),
                 "eye_h": float(_SENSOR_OFFSET[2]), "baseline": EYE_BASELINE_M}
 
@@ -460,7 +466,7 @@ class MetaDriveWorld:
         sem = dep = None
         if not rgb_only:
             sem_rgb = np.asarray(eng.get_sensor("sem").perceive(to_float=False, **kw), dtype=np.uint8)
-            dep = nearness(self._depth_m(**kw))
+            dep = nearness(self._depth_m(**kw), _EYE_H)   # закон близости — по СВОЕЙ высоте глаза
             if not (back or eye_shift):    # горизонт мерится ТОЛЬКО по прямому взгляду
                 self._measure_horizon(dep)
             sem = self._semantic(sem_rgb)
@@ -615,7 +621,7 @@ class MetaDriveWorld:
         return crashed, (speed if crashed else 0.0), kinds
 
     # ── маршрут ──────────────────────────────────────────────────────────────
-    def nav_hint(self, lookahead_m: float = VIEW_M) -> float:
+    def nav_hint(self, lookahead_m: float = _VIEW_M) -> float:
         """Продолжение дороги ЗА пределом видимого — знаки и навигатор, teacher-grade, как и было.
 
         ⊗ Первая версия спрашивала курс у ТЕКУЩЕЙ полосы и вернула ровно ноль 60 раз из 60: на
@@ -795,8 +801,10 @@ class MetaDriveWorld:
     def v_design_ms(self) -> float:
         """Расчётный темп мира в М/С — то же число, что в `depth_law`, но в единице, которой можно
         мерить время. Пробам это нужно, чтобы их пороги жили в СЕКУНДАХ: секунда переживает смену
-        мира, метр аркадной трассы — нет."""
-        return float(V_DESIGN_H) / max(H_PER_M, 1e-9)
+        мира, метр аркадной трассы — нет.
+        ⊙ Перевод идёт СВОЕЙ высотой глаза. ⚠ Форма прежняя (деление на «высот в метре»), потому
+        что заезд чувствителен к последнему биту — см. `carla_host.v_design_h`."""
+        return float(_V_DESIGN_H) / max(1.0 / _EYE_H, 1e-9)
 
     @property
     def route_frac(self) -> float:

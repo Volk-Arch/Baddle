@@ -38,20 +38,53 @@ H_PER_M = 1.0 / EYE_H_M
 # ⊙ Теперь ВЫВЕДЕНА (`principles.md` §«ВЫБРАНО против ВЫВЕДЕНО ИЗ»): 40 высот × 1.5 м = те же 60.0,
 # число не меняется — меняется то, что оно больше не своё.
 from process.affordance_field import Z_MAX as _Z_MAX_H     # noqa: E402
-VIEW_M = float(_Z_MAX_H) * EYE_H_M      # предел видимости в МЕТРАХ — сторона МИРА, у субстрата их нет
-V_DESIGN_H = 8.3 * H_PER_M    # design pace ≈ 30 km/h city cruise, in EYE-HEIGHTS/s
+_V_DESIGN_MS = 8.3            # design pace ≈ 30 km/h city cruise, in METRES/s — сторона МИРА
 _DEPTH_SCALE = 16.0           # bumper-row nearness family (drive_world parity)
 
 
-def nearness(d_m):
+# ⊗⊗⊗⊗ ВЫСОТА ГЛАЗА БЫЛА ОБЪЯВЛЕНА ДВАЖДЫ, И ВТОРОЕ ОБЪЯВЛЕНИЕ ПРАВИЛО ЧУЖИМ МИРОМ. `EYE_H_M`
+# здесь — высота камеры CARLA; `metadrive_world._SENSOR_OFFSET[2]` — высота камеры MetaDrive, и
+# именно её MetaDrive отдаёт субстрату в `depth_law`. Но закон близости, проектный темп и дальность
+# навигатора MetaDrive ИМПОРТИРОВАЛ отсюда, то есть считал их по высоте ЧУЖОГО глаза. Сейчас оба
+# числа равны 1.5, поэтому расхождения не видно ВООБЩЕ; подними камеру — и субстрат получит новую
+# высоту контрактом, а канал останется на старой, молча.
+# ⇒ величины, зависящие от высоты, стали ФУНКЦИЯМИ высоты, и каждый мир подставляет СВОЮ. Ни одно
+# число не изменилось при 1.5 (40 высот × 1.5 = те же 60.0; 8.3/1.5 = тот же проектный темп) —
+# изменилось то, чьё оно.
+def view_m(eye_h: float = EYE_H_M) -> float:
+    """Предел видимости в МЕТРАХ. ⊙ Не выбран, а ВЫВЕДЕН: `Z_MAX` объявлен полем в ВЫСОТАХ ГЛАЗА,
+    метры получаются только вместе с высотой ТОГО глаза, который снимает. Прежде здесь стояло
+    `VIEW_M = 60.0` голым числом, а рядом комментарий «↔ the field's Z_MAX span» — одна граница в
+    двух единицах, связанная только СЛОВАМИ."""
+    return float(_Z_MAX_H) * float(eye_h)
+
+
+def v_design_h(eye_h: float = EYE_H_M) -> float:
+    """Проектный темп в ВЫСОТАХ ГЛАЗА в секунду. Та же скорость в м/с, пересчитанная своим глазом:
+    подними камеру — и те же 8.3 м/с станут МЕНЬШИМ числом высот в секунду.
+    ⚠⚠ ФОРМА АРИФМЕТИКИ СОХРАНЕНА ДОСЛОВНО (`× (1/h)`, а не `/ h`), И ЭТО НЕ ПЕДАНТИЗМ. Здесь
+    стояло `8.3 * H_PER_M`; `8.3/1.5` отличается от `8.3·(1/1.5)` НА ОДИН ПОСЛЕДНИЙ БИТ, и этого
+    хватило: величина доходит до `_pace_abs`, оттуда до педали, и эталон уехал 1.055 → 0.993 на
+    одном сиде из трёх. Заезд к последнему биту ЧУВСТВИТЕЛЕН, поэтому сведение объявлений обязано
+    быть побитовым — иначе своя же правка неотличима от находки."""
+    return _V_DESIGN_MS * (1.0 / max(float(eye_h), 1e-9))
+
+
+VIEW_M = view_m()             # ⊙ CARLA-сторона: её собственный глаз, для её же путей
+V_DESIGN_H = v_design_h()
+
+
+def nearness(d_m, eye_h: float = EYE_H_M):
     """Camera METRES → the substrate's depth channel: NEARNESS (bumper 16 … out of range 0).
 
     The substrate has no metres in any organ — every depth reader here is written against nearness
     (`ground_domain`: «sky rows sit at ~0»; `_select_gaze` reads a fovea NEARER than the scene).
     This is the one law that turns a world's ruler into that channel; the recorded captures under
     `media/*/depths.npy` keep raw metres, so anything replaying them must pass through here. Handed
-    to probes rather than re-derived per file — four copies of the same clip lived in scripts/."""
-    return np.clip(1.0 - np.asarray(d_m, dtype=float) / VIEW_M, 0.0, 1.0) * _DEPTH_SCALE
+    to probes rather than re-derived per file — four copies of the same clip lived in scripts/.
+    ⚠ `eye_h` — высота ТОГО глаза, что снял эти метры. Умолчание есть глаз CARLA, и оно верно
+    ровно для её путей; чужой мир обязан назвать свой, иначе канал поедет по чужой мерке."""
+    return np.clip(1.0 - np.asarray(d_m, dtype=float) / view_m(eye_h), 0.0, 1.0) * _DEPTH_SCALE
 
 
 def _m_per_px(depth_m: float, width_px: int, fov_deg: float = 90.0) -> float:

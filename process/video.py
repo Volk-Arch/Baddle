@@ -180,15 +180,18 @@ def _disparity_to_nearness(d):
     зажимает это в НОЛЬ. Прежде там рождались «512000000 высот глаза» — дальность, которой у
     стереопары не может быть по построению.
     """
+    # ⊗⊗ ВЫСОТА ГЛАЗА БЕРЁТСЯ У ОБЪЯВЛЕННОЙ ОПТИКИ, А НЕ ПО УМОЛЧАНИЮ ЧУЖОГО МИРА. `nearness`
+    # зажимает по `VIEW_M = Z_MAX·высота`, и умолчание там — глаз CARLA. Пока обе камеры стояли на
+    # 1.5 м, это совпадало; подъём камеры молча оставил бы канал на прежнем пределе.
     from process.carla_host import nearness as _nearness
-    from adapters.phase_visual import baseline as _base, fov_deg as _fov
+    from adapters.phase_visual import baseline as _base, eye_h as _eye_h, fov_deg as _fov
     d = np.asarray(d, dtype=np.float32)
     h, w = d.shape[:2]
     f_px = (w * 0.5) / max(math.tan(math.radians(float(_fov())) * 0.5), 1e-6)
     with np.errstate(divide="ignore", invalid="ignore"):
         z_m = (f_px * float(_base())) / d           # d ≤ 0 ⇒ inf ⇒ близость 0, как и должно быть
     z_m = np.where(np.isfinite(z_m) & (d > 0), z_m, np.inf)
-    return np.asarray(_nearness(z_m), dtype=np.float32)
+    return np.asarray(_nearness(z_m, float(_eye_h())), dtype=np.float32)
 
 
 def _nearness_noise(d, sigma_px: float):
@@ -204,10 +207,14 @@ def _nearness_noise(d, sigma_px: float):
     неудобство, а сама физика пары: у далёкой клетки притязание слабее любого выступа, и гейт её
     честно снимает. Предел стерео входит в поле ЧЕРЕЗ ОШИБКУ, а не отдельным порогом дальности.
     """
-    from process.carla_host import VIEW_M as _VIEW, _DEPTH_SCALE as _SC
-    from adapters.phase_visual import baseline as _base, fov_deg as _fov
+    # ⊙ `VIEW` — тот же предел, что зажимает карту, и он зависит от ВЫСОТЫ ОБЪЯВЛЕННОГО глаза:
+    # два перевода одной величины обязаны брать её из одного места, иначе гейт притязания и карта
+    # разъедутся на первом же подъёме камеры.
+    from process.carla_host import view_m as _view_m, _DEPTH_SCALE as _SC
+    from adapters.phase_visual import baseline as _base, eye_h as _eye_h, fov_deg as _fov
     d = np.asarray(d, dtype=np.float32)
     w = d.shape[1]
+    _VIEW = _view_m(float(_eye_h()))
     f_px = (w * 0.5) / max(math.tan(math.radians(float(_fov())) * 0.5), 1e-6)
     with np.errstate(divide="ignore", invalid="ignore"):
         g = (_SC * f_px * float(_base())) / (_VIEW * np.square(d))
