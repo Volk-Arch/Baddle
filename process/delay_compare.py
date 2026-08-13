@@ -32,7 +32,13 @@
 """
 from __future__ import annotations
 
+import os
+
 import numpy as np
+
+# ⊙ Ручка только для СЛИЧЕНИЯ двух реализаций: продакшен всегда идёт быстрым путём,
+# а проба обязана уметь спросить у медленного тот же вопрос и сверить ответы.
+_NO_TORCH = os.environ.get("DC_NO_TORCH", "0") == "1"
 
 
 def _grey(a):
@@ -277,6 +283,47 @@ def zoom_about(img, s, foe):
                            order=1, mode="nearest").astype(np.float32)
 
 
+def _sweep_torch(a, b, ss, foe, win):
+    """K зумов ⊕ K карт согласия ОДНИМ батчем. Возвращает (K,H,W) согласий либо None.
+
+    ⊙⊙ ЭТО ФИЗИКА ОРГАНА, А НЕ ДРУГОЙ ОТВЕТ. Разделение записано у `select`: примитив владеет
+    СУЖДЕНИЕМ (аргмакс ⊕ запас ⊕ подпиксель), а КАК подвинуть картинку — дело органа, и он вправе
+    быть быстрым. `_global_scale` гоняет 17 кандидатов одним `grid_sample`; здесь то же самое, плюс
+    согласие считается тем же батчем через `avg_pool2d` (равномерное окно и есть box-фильтр).
+    ⚠⚠ И ДВЕ РЕАЛИЗАЦИИ ОБЯЗАНЫ СЛИЧАТЬСЯ, а не «выглядеть похоже»: расхождение здесь неотличимо
+    от находки. Сличение — ⑦ в `range_from_motion_probe`, на внутренности кадра."""
+    try:
+        import torch
+        import torch.nn.functional as F
+    except ImportError:
+        return None
+    dev = "cuda" if torch.cuda.is_available() else "cpu"
+    h, w = a.shape[:2]
+    ta = torch.as_tensor(np.ascontiguousarray(a), dtype=torch.float32, device=dev)[None, None]
+    tb = torch.as_tensor(np.ascontiguousarray(b), dtype=torch.float32, device=dev)[None, None]
+    fy, fx = float(foe[0]), float(foe[1])
+    rr, cc = torch.meshgrid(torch.arange(h, device=dev, dtype=torch.float32),
+                            torch.arange(w, device=dev, dtype=torch.float32), indexing="ij")
+    s = torch.as_tensor(np.asarray(ss, dtype=np.float32), device=dev)[:, None, None]
+    src_r = (rr[None] - fy) / s + fy
+    src_c = (cc[None] - fx) / s + fx
+    grid = torch.stack((2.0 * src_c / max(w - 1, 1) - 1.0,
+                        2.0 * src_r / max(h - 1, 1) - 1.0), dim=-1)
+    warp = F.grid_sample(tb.expand(len(ss), -1, -1, -1), grid, mode="bilinear",
+                         padding_mode="border", align_corners=True)
+    cu = ta.expand(len(ss), -1, -1, -1)
+    box = lambda x: F.avg_pool2d(x, win, 1, win // 2, count_include_pad=False)   # noqa: E731
+    ma, mb = box(cu), box(warp)
+    va = box(cu * cu) - ma * ma
+    vb = box(warp * warp) - mb * mb
+    cab = box(cu * warp) - ma * mb
+    den = torch.sqrt(torch.clamp(va, min=0.0) * torch.clamp(vb, min=0.0))
+    flat = 1e-3 * torch.median(va[0])
+    out = torch.where((den > 1e-12) & (va > flat) & (vb > flat),
+                      cab / torch.clamp(den, min=1e-12), torch.full_like(den, float("nan")))
+    return out[:, 0].detach().cpu().numpy()
+
+
 def range_from_motion(cur, ref, travel, foe, z_min, z_max, n=16, win=9):
     """⑤ САМ ВХОД, ЗАДЕРЖАННЫЙ НА СВОЙ ПРОЕЗД. Параметр семейства — САМА ДАЛЬНОСТЬ.
 
@@ -305,9 +352,12 @@ def range_from_motion(cur, ref, travel, foe, z_min, z_max, n=16, win=9):
     a = _grey(cur)
     q_hi = float(travel) / max(float(z_min), 1e-6)
     qs = np.linspace(0.0, min(q_hi, 0.95), int(n))          # q = 0 ⇒ тождество, входит первым
-    acc = np.full((len(qs),) + a.shape[:2], np.nan, np.float32)
-    for i, q in enumerate(qs):
-        acc[i] = agree_local(a, zoom_about(ref, 1.0 / (1.0 - q), foe), win)
+    ss = 1.0 / (1.0 - qs)
+    acc = _sweep_torch(a, _grey(ref), ss, foe, int(win)) if not _NO_TORCH else None
+    if acc is None:
+        acc = np.full((len(qs),) + a.shape[:2], np.nan, np.float32)
+        for i, s in enumerate(ss):
+            acc[i] = agree_local(a, zoom_about(ref, s, foe), win)
     ok = np.isfinite(acc).any(axis=0)
     filled = np.where(np.isfinite(acc), acc, -2.0)
     k = np.argmax(filled, axis=0)
