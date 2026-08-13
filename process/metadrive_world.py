@@ -44,7 +44,13 @@ from utils.swallow import swallowed
 # (0 прочее · 1 асфальт · 2 стоп-линия при КРАСНОМ · 3 пешеход). ⊙ Источник БОГАЧЕ цели — здесь
 # лежат ещё машина, грузовик, тротуар, небо, знак, разметка; они не выбрасываются из принципа, а
 # ждут потребителя (редкий класс, объектный этаж). Пока сводим к тому, что учитель умеет читать.
-_SENSOR_OFFSET = (0.0, 0.8, 1.5)       # посадка камеры на машине — объявление MetaDrive, не наше
+# ⊙⊙ ПОСАДКА КАМЕРЫ — ТЕПЕРЬ НАШЕ ОБЪЯВЛЕНИЕ, А НЕ ЗЕРКАЛО. Значение по умолчанию совпадает с
+# `metadrive.constants.DEFAULT_SENSOR_OFFSET`, и это совпадение НАМЕРЕННОЕ (все прежние числа
+# сняты на нём), но садим камеры мы сами — см. `_mount_eyes`.
+# ⚠ Высота — РУЧКА МИРА на время замера, поэтому она env, а не аргумент конструктора: пока не
+# известно, что подъём вообще что-то даёт, заводить ей место в контракте рано (probe-first). Если
+# развёртка скажет «даёт» — переедет в аргумент рядом с `traffic` и `seed`.
+_SENSOR_OFFSET = (0.0, 0.8, float(os.environ.get("MD_EYE_H", 1.5)))
 _SENSOR_HPR = (0.0, -5.0, 0.0)
 # ⊙⊙ ВЫСОТА ГЛАЗА ЭТОГО МИРА — ОДНО ОБЪЯВЛЕНИЕ, И ВСЁ ОТ НЕЁ ЗАВИСЯЩЕЕ БЕРЁТСЯ ЗДЕСЬ. Прежде
 # закон близости, проектный темп и дальность навигатора импортировались готовыми числами у
@@ -205,7 +211,7 @@ class MetaDriveWorld:
             horizon=10_000, log_level=50,
         ))
         self.env.reset(seed=self.seed)
-        self._mount_right_eye()
+        self._mount_eyes()
         _LIVE = self
         self._set_fov(fov_deg)
 
@@ -304,17 +310,31 @@ class MetaDriveWorld:
             self.env.engine.get_sensor(nm).get_cam().node().getLens().setFov(float(deg))
 
 
-    def _mount_right_eye(self) -> None:
-        """Посадить ВТОРОЙ глаз на машину — один раз после каждого сброса.
+    def _mount_eyes(self) -> None:
+        """Посадить ВСЕ ЧЕТЫРЕ камеры на машину — один раз после каждого сброса.
 
         ⊙ `track()` — постоянная посадка (reparent ⊕ поза), и она НЕ шагает движком; «занятие»
         камеры (`perceive(new_parent_node=…)`) шагает ДВАЖДЫ. Отсюда и вся разница цены.
         ⚠ Звать надо после КАЖДОГО `reset`: машина пересоздаётся, и родитель у камеры уходит.
+
+        ⊗⊗⊗⊗ И ДО 08-13 ЗДЕСЬ САДИЛСЯ ТОЛЬКО ПРАВЫЙ ГЛАЗ, а `_SENSOR_OFFSET` был ЗЕРКАЛОМ
+        `metadrive.constants.DEFAULT_SENSOR_OFFSET` — библиотека сама трекает сенсоры на каждом
+        `reset` (`base_env:568,902`), и наша константа лишь ПОВТОРЯЛА её значение. Пока числа
+        совпадали, разницы не было; но высота глаза при этом была не объявлением, а совпадением, и
+        подвинуть её было НЕЧЕМ — правка константы поехала бы только во второй глаз и в контракт,
+        оставив три камеры на библиотечной высоте. Класс тот же, что «зеркало не обязано совпадать
+        с оригиналом» у горизонта.
+        ⇒ теперь наша посадка ОБЪЯВЛЯЕТ, а не повторяет: все четыре камеры садятся своим офсетом,
+        и высота глаза становится ручкой мира.
+        ⊙ Правый глаз отличается ровно разносом по X — тем же `EYE_BASELINE_M`, что объявлен
+        рядом с посадкой и уезжает в контракт.
         """
         try:
             ox, oy, oz = _SENSOR_OFFSET
-            self.env.engine.get_sensor("rgb_r").track(
-                self.env.agent.origin, (ox + EYE_BASELINE_M, oy, oz), _SENSOR_HPR)
+            eng, org = self.env.engine, self.env.agent.origin
+            for nm in ("rgb", "depth", "sem"):
+                eng.get_sensor(nm).track(org, (ox, oy, oz), _SENSOR_HPR)
+            eng.get_sensor("rgb_r").track(org, (ox + EYE_BASELINE_M, oy, oz), _SENSOR_HPR)
         except Exception:
             swallowed()
 
@@ -666,7 +686,7 @@ class MetaDriveWorld:
         self.light_dist = 99.0
         self.wall_dist = 99.0                   # ⊙окно: МИР — не орган, истину читают пробы
         self.env.reset(seed=self.seed)
-        self._mount_right_eye()
+        self._mount_eyes()
         if self._light_dur > 0.0 and self._lights_on:
             self._place_light()
         if self._wall_at is not None:
