@@ -97,7 +97,7 @@ G_CLIMB = 6.0          # цена ПОДЪЁМА на единицу высот�
 #                        ставший общим, потому что он единственный из трёх был назван из физики.
 
 
-def ground_domain(depth):
+def ground_domain(depth, floor=None):
     """The drivable field of view. Rows where the depth map actually sees FLOOR: row-median nearness
     above the map's own noise floor (sky rows sit at ~0 for GT and for far disparity alike).
 
@@ -105,8 +105,29 @@ def ground_domain(depth):
     median over GROUND cells only. A building filling half the view otherwise DRAGS the row median to
     its own constant depth and everything reads as wall — the debug caught the car SEALED off
     nose-to-a-house forever. A true full-width wall leaves no ground cells — the fallback keeps it
-    impassable. Returns (y0, lower, excess, gate, row_med_ground)."""
+    impassable. Returns (y0, lower, excess, gate, row_med_ground).
+
+    ⊗⊗⊗⊗ `floor` — ПРОФИЛЬ ПОЛА В ЕДИНИЦАХ КАНАЛА, и когда он подан, вся статистика ниже НЕ НУЖНА.
+    Пол в направлении строки обязан лежать на `Z = f·h/dy` — это ГЕОМЕТРИЯ, а не выборка, и знает
+    её тот, кто объявил оптику и закон близости. Тогда «масса» перестаёт быть выбросом над медианой
+    СВОЕЙ СТРОКИ (опора шумит, бар один на кадр) и становится физикой: **вещество БЛИЖЕ, ЧЕМ ПОЛ В
+    ЭТОМ НАПРАВЛЕНИИ**. Дорога даёт ноль САМА — на неё не надо обращать внимания (рамка Игоря 08-13).
+    ⊙ Медиана остаётся ЗАПАСНЫМ путём — для тех, кто профиля не имеет (пробы, синтетика, чужие
+    харнессы). Это не второе представление: это отсутствие источника, названное вслух.
+    """
     d = np.asarray(depth, dtype=float)
+    if floor is not None:
+        f = np.asarray(floor, dtype=float).reshape(-1)
+        if f.size == d.shape[0]:
+            gi = np.flatnonzero(f > 1e-6)
+            y0 = int(gi[0]) if gi.size else int(0.5 * d.shape[0])
+            if y0 >= d.shape[0] - 5:
+                y0 = int(0.5 * d.shape[0])
+            lower = d[y0:, :]
+            med = f[y0:]
+            excess = np.clip(lower - med[:, None], 0.0, None)
+            gate = float(excess.mean()) + _GATE_K * float(excess.std())
+            return y0, lower, excess, max(gate, 1e-6), med
     row_med = np.median(d, axis=1)
     # THE FLOOR IS WHAT KEEPS COMING CLOSER — the contiguous bumper-touching run of rows whose
     # median ADVANCES row to row. The old cutoff (row_med > 2% of max) assumed SKY above the

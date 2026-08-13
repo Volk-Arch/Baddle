@@ -194,6 +194,30 @@ def _disparity_to_nearness(d):
     return np.asarray(_nearness(z_m, float(_eye_h())), dtype=np.float32)
 
 
+def _floor_nearness(n_rows: int, n_cols: int, law):
+    """ПРОФИЛЬ ПОЛА В ЕДИНИЦАХ КАНАЛА — какую близость обязан показать ровный пол в каждой строке.
+
+    ⊙⊙⊙⊙ ЭТО ТО, ЧЕГО ПОЛЕ НЕ МОЖЕТ ЗНАТЬ САМО, и потому объявляет его канал: геометрия камеры
+    (угол · горизонт · высота глаза) ⊕ закон близости — обе величины здешние. Поле получает готовый
+    профиль и сравнивает с ним поклеточно; ему по-прежнему не нужно знать ни метров, ни `VIEW_M`.
+    ⊙ `Z = h·f/dy` — угловое понижение, та же формула, которой поле читает дальность строки.
+    Выше горизонта (`dy ≤ 0`) пол лежит на БЕСКОНЕЧНОСТИ ⇒ близость 0, и всё видимое там ближе
+    пола ПО ПОСТРОЕНИЮ. Это и снимает дыру «выше горизонта — не знаю».
+    ⊗ Что это заменяет: двухпроходную медиану строки ⊕ скан горизонта в `ground_domain`. Опора
+    перестаёт быть выборкой из того же шума, который по ней и судится.
+    """
+    from process.carla_host import nearness as _nearness
+    law = law or {}
+    fov = float(law.get("fov_deg", 90.0))
+    eh = float(law.get("eye_h", 1.5)) or 1.5
+    hf = float(law.get("horizon_frac", 0.5))
+    f_px = 0.5 * float(n_cols) / max(math.tan(math.radians(fov) * 0.5), 1e-6)
+    dy = np.arange(int(n_rows), dtype=float) - hf * float(n_rows)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        z_m = np.where(dy > 1e-6, eh * f_px / np.maximum(dy, 1e-6), np.inf)
+    return np.asarray(_nearness(z_m, eh), dtype=np.float32)
+
+
 def _nearness_noise(d, sigma_px: float):
     """Ошибка канала БЛИЗОСТИ, наведённая собственной ошибкой диспаритета `sigma_px`.
 
@@ -3260,10 +3284,14 @@ class VideoStream:
                             np.kron(_d8, np.ones((2, 2), np.uint8)), _cv2.COLORMAP_TURBO))
                         if _ok:
                             self._depth_jpg = _buf.tobytes()
+                # ⊙⊙ ПРОФИЛЬ ПОЛА ОБЪЯВЛЯЕТ КАНАЛ — он знает и оптику, и закон близости; поле их
+                # не знает и знать не должно. С ним «масса» становится физикой (ближе, чем пол в
+                # этом направлении) вместо выброса над медианой своей строки.
+                _floor = _floor_nearness(depth_f.shape[0], depth_f.shape[1], law)
                 self._last_field = fobj.build(depth_f, image=lk.field, movers=movers,
                                               speed_frac=spd, semantic=sem_for_field,
                                               nav=float(nav), law=law, conf=conf_f,
-                                              noise_px=noise_f,
+                                              noise_px=noise_f, floor=_floor,
                                               ego_dx_px=float(dxf),
                                               dt_s=float(rel_thick) * 0.18)
                 # LOOK WHERE YOU WANT TO ARRIVE (Igor / racing rule): the fovea looks AHEAD, swung

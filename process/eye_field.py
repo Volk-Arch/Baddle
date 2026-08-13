@@ -136,7 +136,7 @@ class EyeField:
 
     # ── build ────────────────────────────────────────────────────────────────
     def build(self, depth, image=None, movers=(), speed_frac=1.0, semantic=None, nav=0.0,
-              law=None, conf=None, noise_px=0.0, ego_dx_px=0.0, dt_s=0.18):
+              law=None, conf=None, noise_px=0.0, ego_dx_px=0.0, dt_s=0.18, floor=None):
         # ⊗⊗ ОТСЮДА УБРАНЫ ДВА ПРОВОДА, КОТОРЫЕ ПЕРЕДАВАЛИ И НЕ ЧИТАЛИ (`wiring_probe`, класс A).
         # Оба — остаток переезда поля в координаты глаза 08-04: сигнатуру нового органа списали со
         # старого, тело не перенесли, а вызывающий продолжал честно считать и передавать.
@@ -175,7 +175,8 @@ class EyeField:
         if nr < 8:
             self.phi = None
             return self
-        y0g, lower, excess, gate, med = ground_domain(depth)
+        # ⊙ ОПОРА — ГЕОМЕТРИЧЕСКИЙ ПОЛ, когда канал его объявил, и медиана строки, когда нет.
+        y0g, lower, excess, gate, med = ground_domain(depth, floor=floor)
         # ── СОДЕРЖИМОЕ КЛЕТКИ. Никакой проекции: строка кадра И ЕСТЬ строка сетки.
         st = np.zeros((nr, w), np.uint8)
         lo, hi = max(r0, y0g), h
