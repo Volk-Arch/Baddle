@@ -2653,7 +2653,8 @@ class VideoStream:
                 swallowed()
 
     def feed_frame(self, frame, frame_right=None, depth=None, semantic=None, nav: float = 0.0,
-                   depth_law=None, dt: float = 0.18, thin: bool = False, parvo: bool = False) -> dict:
+                   depth_law=None, dt: float = 0.18, thin: bool = False, parvo: bool = False,
+                   g_lon: float = 0.0) -> dict:
         """One stream tick — perceive a frame (saccade + recognise + loop), then judge it against the
         TEMPORAL prediction. The cross-frame followed_by lives HERE, not in feed_image: предсказали
         следующий фокус → увидели → ошибка. A focus the wave didn't expect (cut, cyclist) spikes
@@ -2694,6 +2695,24 @@ class VideoStream:
             self._dt_rel = rel          # the thin/lockstep cadence owns the live-rate state; a parallel
             #                             parvo tick measures thick-to-thick via the accumulator below
             self._dt_thick_acc = float(getattr(self, "_dt_thick_acc", 0.0)) + (float(dt) if dt else 0.18)
+        # ⭐⭐⭐⭐ СКОРОСТЬ ЗНАЕТ ТЕЛО, А НЕ ДОРОГА (рамка Игоря 08-14, водительская): «по дороге понять
+        # скорость нереально — полосочки только если считать, и то очень приблизительно». Это не
+        # ограничение реализации, а свойство задачи: угловая скорость земли зависит от ДАЛЬНОСТИ, а
+        # дальность у горизонта не разрешима. Человек берёт скорость вестибулярным аппаратом, звуком
+        # и сопротивлением руля; зрению остаётся `τ` и относительное сближение.
+        # ⊗⊗⊗⊗ И ЭТО ПОДТВЕРЖДЕНО ЗАМЕРОМ: темп по земле против истины мира даёт УРОВЕНЬ ×0.206 на
+        # СВОЕЙ езде (2.37 против 8.88 высот/с), а замена через семейство (`q·Z`) — ×0.396. Обa
+        # занижают в разы. ⊕ Рядом уже лежала запись того же класса: `corr(газ, g_lon) = +0.75…0.85`
+        # против `corr(зум, g_lon) = −0.51…−0.56` — «зрение отвечает на этот вопрос ХУЖЕ, чем тело».
+        # ⊙ Прожитое продольное ускорение приходит КАЖДЫЙ кадр и до сих пор шло только в вестибуляр.
+        # Его интеграл и есть скорость — величина СВОЯ, не выученная у мира: у настоящей машины её
+        # даёт IMU, и роадмап робота планирует ровно этот стык («IMU → вестибуляр»).
+        # ⚠⚠ ЧЕСТНАЯ ГРАНИЦА, НАЗВАННАЯ ДО ПРОГОНА: в этом мире `g_lon = (v − v₀)/dt`, поэтому
+        # интеграл возвращает скорость ТОЧНО, по построению. Судить его точностью НЕЛЬЗЯ — замер
+        # вышел бы циркулярным. Настоящий IMU дрейфует от смещения нуля, и там понадобится второй
+        # источник; здесь читается только ОДНО — что меняется в ЕЗДЕ, когда педаль читает тело.
+        self._v_body = max(0.0, float(getattr(self, "_v_body", 0.0))
+                           + float(g_lon) * (float(dt) if dt else 0.18))
         # GROUND-TRUTH depth (the sim's own geometry; a real depth camera would land here too) — fresh
         # EVERY tick, thin included: it rides the source's render for free, and the collision reflex
         # needs CURRENT depth while an obstacle closes, not a value held from the last thick tick.
@@ -3054,7 +3073,11 @@ class VideoStream:
                 # ⊗ ВЕРХНИЙ ЗАЖИМ СНЯТ (08-05): он и был «`speed_frac` зажат единицей» из roadmap.
                 # Нижний остаётся: 0.05 — не подгонка, а «я всё-таки двигаюсь», иначе тормозной путь
                 # обращается в ноль и обязательный участок исчезает.
-                spd = float(max(0.05, self._pace_abs))
+                # ⊙ ТА ЖЕ ВЕЛИЧИНА, ДРУГОЙ ИСТОЧНИК: доля проектного темпа, но прожитая телом, а не
+                # угаданная по асфальту. Единица не меняется — `v_design` объявлен в высотах глаза
+                # в секунду, тело даёт м/с, высота глаза объявлена тем же контрактом.
+                _vb_h = float(getattr(self, "_v_body", 0.0)) / max(float(law.get("eye_h", 1.5)), 1e-6)
+                spd = float(max(0.05, _vb_h / max(float(law.get("v_design", 1.0)), 1e-6)))
                 # ⊗⊗⊗⊗ ФИГУРА НА СЕТКЕ ПОЛЯ СЧИТАЕТСЯ ЗДЕСЬ, ОДИН РАЗ, И ЕЁ ЧИТАЮТ ОБА ПОТРЕБИТЕЛЯ.
                 # Прежде «что торчит» отвечалось на этой плотности ДВАЖДЫ и РАЗНЫМИ вопросами:
                 # поле — ходом (`figure`), а движители — снесённым `ground_domain` (медиана строки ⊕

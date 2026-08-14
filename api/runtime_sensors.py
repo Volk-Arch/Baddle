@@ -3482,7 +3482,8 @@ class SensorsMixin:
             except Exception:
                 swallowed()
         trace = vs.feed_frame(frame, frame_right=frame_right, depth=depth, semantic=semantic,
-                              nav=nav, depth_law=depth_law, dt=dt, thin=thin, parvo=parvo)
+                              nav=nav, depth_law=depth_law, dt=dt, thin=thin, parvo=parvo,
+                              g_lon=g_lon)
         trace["stereo"] = getattr(vs, "_depth_map", None) is not None   # depth is live (ground-truth channel
         #                                                                 or a right-eye frame's disparity)
         trace["nearness"] = getattr(vs, "_last_nearness", 0.0)           # gaze depth vs scene — «близко впереди»
