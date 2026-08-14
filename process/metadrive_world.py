@@ -143,7 +143,18 @@ class MetaDriveWorld:
                  lights: "list[dict] | None" = None, map_: "int | str" = 3,
                  step_s: float = 0.06, lights_on: bool = True,
                  light_period: float = 8.0, wall_at: "float | None" = None,
-                 fov_deg: float = 90.0):
+                 fov_deg: float = 90.0,
+                 # ⊙⊙⊙⊙ ПЕРИФЕРИЯ — ОТДЕЛЬНЫЙ СЕНСОР, И ЭТО ЕДИНСТВЕННЫЙ СПОСОБ ЕЁ ИМЕТЬ.
+                 # Прямолинейная линза расходится по тангенсу: `f = (W/2)/tan(fov/2)`, поэтому
+                 # ОДНОЙ камерой человеческие ~200° недостижимы не «дорого», а в принципе — при
+                 # той же ширине кадра шире угол значит грубее шаг пикселя, а фовея объявлена в
+                 # ПИКСЕЛЯХ. Угол и плотность связаны, пока сенсор один; разделение рвёт связку.
+                 # ⊙ Так это и устроено у человека: широкая тупая периферия ⊕ узкая острая фовея,
+                 # а не одна широкая резкая сетчатка. Наш «каскад плотностей» это уже объявлял
+                 # (поле на опорном шаге, фовея на полной), но выводил оба из ОДНОЙ камеры —
+                 # объявление противоречило устройству.
+                 # ⚠ Ноль = выключено: пятый рендер платится только тем, кто его просит.
+                 wide_deg: float = 0.0, wide_w: int = 512, wide_h: int = 288):
         global _LIVE
         if _LIVE is not None and _LIVE is not self:
             _LIVE.close()                       # движок один на процесс — см. `_LIVE`
@@ -179,6 +190,11 @@ class MetaDriveWorld:
         from metadrive.component.sensors.semantic_camera import SemanticCamera
 
         hi_w, hi_h = self.w * self.render_scale, self.h * self.render_scale
+        self.wide_deg = float(wide_deg)
+        self.wide_w, self.wide_h = int(wide_w), int(wide_h)
+        _wide = ({"wide": (RGBCamera, self.wide_w, self.wide_h),
+                  "wide_sem": (SemanticCamera, self.wide_w, self.wide_h)}
+                 if self.wide_deg > 0.0 else {})
         self.env = MetaDriveEnv(dict(
             use_render=False, image_observation=True, norm_pixel=False,
             # ⊙⊙⊙⊙ ВТОРОЙ ГЛАЗ — ОТДЕЛЬНАЯ КАМЕРА, ПОСАЖЕННАЯ ПОСТОЯННО, а не «занятая» первая.
@@ -193,7 +209,7 @@ class MetaDriveWorld:
             sensors=dict(rgb=(RGBCamera, hi_w, hi_h),
                          rgb_r=(RGBCamera, hi_w, hi_h),
                          depth=(DepthCamera, self.w, self.h),
-                         sem=(SemanticCamera, self.w, self.h)),
+                         sem=(SemanticCamera, self.w, self.h), **_wide),
             vehicle_config=dict(image_source="rgb"),
             # ⚠⚠ ШАГ МИРА РАВЕН ШАГУ ПОТРЕБИТЕЛЯ, И ЭТО ВЫВЕДЕНО. По умолчанию `decision_repeat = 5`,
             # то есть `env.step` крутит 0.1 с разом — запрос на 0.06 округлялся в ОДИН такой шаг, и
@@ -315,6 +331,11 @@ class MetaDriveWorld:
         # а настройка до него не доехала.
         for nm in ("rgb", "rgb_r", "depth", "sem"):
             self.env.engine.get_sensor(nm).get_cam().node().getLens().setFov(float(deg))
+        # ⊙ ПЕРИФЕРИЯ СВОЙ УГОЛ ОБЪЯВЛЯЕТ САМА, и в этот цикл она не входит ПО СУЩЕСТВУ: общий угол
+        # у неё и у острой камеры означал бы, что связка «угол ⊕ плотность» не разорвана.
+        if getattr(self, "wide_deg", 0.0) > 0.0:
+            for nm in ("wide", "wide_sem"):
+                self.env.engine.get_sensor(nm).get_cam().node().getLens().setFov(self.wide_deg)
 
 
     def _mount_eyes(self) -> None:
@@ -343,7 +364,10 @@ class MetaDriveWorld:
             ox, oy, oz = _SENSOR_OFFSET
             hpr = tuple(float(v) for v in self._eye_hpr)
             eng, org = self.env.engine, self.env.agent.origin
-            for nm in ("rgb", "depth", "sem"):
+            _own = ["rgb", "depth", "sem"]
+            if getattr(self, "wide_deg", 0.0) > 0.0:
+                _own += ["wide", "wide_sem"]
+            for nm in _own:
                 eng.get_sensor(nm).track(org, (ox, oy, oz), hpr)
             eng.get_sensor("rgb_r").track(org, (ox + EYE_BASELINE_M, oy, oz), hpr)
         except Exception:
@@ -496,6 +520,35 @@ class MetaDriveWorld:
             out[_is(_SEM_CROSSWALK)] = 2
         out[_is(_SEM_PED)] = 3
         return out
+
+    def render_wide(self) -> "tuple[np.ndarray, np.ndarray]":
+        """ПЕРИФЕРИЯ — широкий грубый кадр ⊕ его метки. Читает уже отрендеренный буфер, как и
+        второй глаз: `perceive()` без `new_parent_node` движком не шагает.
+        ⊙ Глубины у периферии НЕТ, и это не экономия, а анатомия: бинокулярная зона у́же поля
+        зрения, за её краем стерео не существует. Периферия отвечает на «что важно» и «где я»,
+        а «докуда» остаётся вопросом острого глаза."""
+        eng = self.env.engine
+        rgb = np.asarray(eng.get_sensor("wide").perceive(to_float=False), dtype=np.uint8)
+        sem = self._semantic(np.asarray(eng.get_sensor("wide_sem").perceive(to_float=False),
+                                        dtype=np.uint8))
+        self.frame_wide, self.semantic_wide = rgb, sem
+        return rgb, sem
+
+    def wide_law(self) -> dict:
+        """Контракт ПЕРИФЕРИИ. Отличается от `depth_law` ровно тем, чем отличается сенсор: своим
+        углом и своими долями кадра.
+
+        ⊙⊙ ГОРИЗОНТ ПЕРЕНОСИТСЯ УГЛОМ, А НЕ ДОЛЕЙ. Доля кадра есть свойство сенсора (зависит от
+        `fov` и высоты кадра), угол — свойство ПОСАДКИ и общий для всех камер на одной позе.
+        Поэтому мереный горизонт узкой камеры переводится в угол и обратно в долю широкой; копировать
+        долю значило бы объявить одно число свойством двух разных оптик."""
+        hf_n = float(self._horizon_frac if self._horizon_frac is not None else 0.5)
+        f_n = 0.5 * float(self.w) / max(math.tan(math.radians(self.fov_deg()) * 0.5), 1e-9)
+        tan_pitch = (0.5 - hf_n) * float(self.h) / f_n        # угол наклона, безразмерно
+        f_w = 0.5 * float(self.wide_w) / max(math.tan(math.radians(self.wide_deg) * 0.5), 1e-9)
+        return {"fov_deg": self.wide_deg, "v_design": _V_DESIGN_H,
+                "horizon_frac": 0.5 - f_w * tan_pitch / float(self.wide_h),
+                "heading_frac": 0.5, "eye_h": float(_SENSOR_OFFSET[2])}
 
     def render_right(self, baseline: "float | None" = None) -> np.ndarray:
         """Снять ВТОРЫМ ГЛАЗОМ. Величину не называет никто из зовущих — она объявлена один раз
