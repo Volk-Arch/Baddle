@@ -43,6 +43,12 @@
   ② ЦЕНА — миллисекунды на пару периферийных буферов против рендера острых. Цена идёт по ПИКСЕЛЯМ
     (мерено 08-14: 150° стоят столько же, сколько 90°), поэтому дешевизна обязана прийти от
     РАЗМЕРА, а не от угла; если не пришла — разделение не окупается.
+  ③ ЧТО ВИДНО ТОЛЬКО ПЕРИФЕРИЕЙ — доля кадров, где ПЕШЕХОД есть в широком поле и отсутствует в
+    остром. Это вторая работа периферии у человека (ориентировка: «слева что-то шевельнулось» ДО
+    узнавания), и она же — будущий вход поворота ГОЛОВЫ.
+    ⚠ ГРАНИЦА НАЗВАНА ЗАРАНЕЕ: в метках мира размечены дорога, переход и пешеход — ЧУЖИХ МАШИН
+    среди них НЕТ, поэтому счёт идёт по пешеходам и занижает истинную долю. Ноль пешеходов в
+    прогоне означает «мир не задал вопроса», а не «периферия не нужна» — это печатается отдельно.
 
 Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/wide_field_gate.py
      WF_FRAMES (60) · WF_SEED (0) · WF_DEG (150) · WF_W (512) · WF_H (288)
@@ -65,6 +71,7 @@ SEED = int(os.environ.get("WF_SEED", 0))
 DEG = float(os.environ.get("WF_DEG", 150.0))
 WW = int(os.environ.get("WF_W", 512))
 WH = int(os.environ.get("WF_H", 288))
+TRAFFIC = float(os.environ.get("WF_TRAFFIC", 0.4))
 
 from utils.determinism import pin  # noqa: E402
 
@@ -107,9 +114,10 @@ def _both_edges(sem: np.ndarray, law: dict, z_lo: float = Z_LO,
 def main():
     from process.metadrive_world import MetaDriveWorld
 
-    world = MetaDriveWorld(lights=[], city=True, seed=SEED, traffic=0.0,
+    world = MetaDriveWorld(lights=[], city=True, seed=SEED, traffic=TRAFFIC,
                            wide_deg=DEG, wide_w=WW, wide_h=WH)
     acc = {k: {"edges": [], "road": []} for k in ("узкая", "широкая")}
+    ped = {"обе": 0, "только периферия": 0, "только острая": 0, "нет": 0}
     t_narrow, t_wide = [], []
     law_n, law_w = None, None
     _lens = lambda nm: float(world.env.engine.get_sensor(nm).get_cam().node()   # noqa: E731
@@ -127,6 +135,10 @@ def main():
             if i < 4 or world.semantic is None:
                 continue                      # горизонт мерится по первым прямым кадрам
             law_n, law_w = world.depth_law(), world.wide_law()
+            _pn = bool((np.asarray(world.semantic) == 3).any())
+            _pw = bool((np.asarray(sem_w) == 3).any())
+            ped["обе" if (_pn and _pw) else ("только периферия" if _pw else
+                                             ("только острая" if _pn else "нет"))] += 1
             for nm, sem, law in (("узкая", world.semantic, law_n),
                                  ("широкая", sem_w, law_w)):
                 e, r = _both_edges(sem, law)
@@ -169,6 +181,19 @@ def main():
     print(f"   острые буферы (rgb ⊕ depth ⊕ sem)   {mn(t_narrow):6.1f} мс")
     print(f"   периферия (rgb ⊕ sem, {WW}×{WH})     {mn(t_wide):6.1f} мс"
           f"   ⇒ +{mn(t_wide) / max(mn(t_narrow), 1e-6) * 100:.0f}% к рендеру")
+
+    print()
+    _tot = max(sum(ped.values()), 1)
+    _seen = _tot - ped["нет"]
+    print(f"③ ЧТО ВИДНО ТОЛЬКО ПЕРИФЕРИЕЙ (пешеход в метках мира; трафик {TRAFFIC})")
+    if _seen == 0:
+        print("   ⊘ пешеходов в прогоне НЕ БЫЛО — мир не задал вопроса, читать нечего")
+    else:
+        for k in ("обе", "только периферия", "только острая"):
+            print(f"   {k:<18} {ped[k]:4d} кадров = {ped[k] / _tot * 100:5.1f}% всех · "
+                  f"{ped[k] / _seen * 100:5.1f}% от кадров с пешеходом")
+        print(f"   ⇒ периферия видит его в {(ped['обе'] + ped['только периферия']) / _seen * 100:.0f}% "
+              f"таких кадров против {(ped['обе'] + ped['только острая']) / _seen * 100:.0f}% у острой")
     print("=" * 92)
 
 
