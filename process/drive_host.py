@@ -63,6 +63,7 @@ C_SEQ = 0; C_STEER = 1; C_THROTTLE = 2; C_STOP = 3; C_HEARTBEAT = 4
 C_FOVEA_CX = 5; C_FOVEA_CY = 6; C_FOVEA_R = 7      # взгляд, которым владеет ТОНКИЙ тик (~16 Гц)
 C_VIEW_WANTED = 8
 C_REVERSE = 9                                       # 1.0 = субстрат выезжает из тупика задним ходом
+C_LOOK = 10                                         # ⊙ ТРЕТИЙ АКТ: куда повёрнут глаз, градусы
 _CTRL_N = 16
 
 _HITS_CAP = 64
@@ -88,6 +89,12 @@ S_SEQ = 0; S_SIM_TIME = 1; S_NAV = 2; S_OFFROAD = 3; S_SPEED = 4; S_WHEEL = 5
 S_CARX = 6; S_FRAC = 7; S_LAP = 8; S_LAP_CLOCK = 9; S_LAST_LAP = 10
 S_BEST_LAP = 11; S_LAP_CRASHES = 12; S_LAP_REDS = 13; S_LAST_LAP_CRASHES = 14
 S_LAST_LAP_REDS = 15; S_LIGHT_DIST = 16; S_LIGHT_COLOR = 17
+# ⊗⊗⊗⊗ ГОРИЗОНТ И КУРС ЕДУТ ПОКАДРОВО, А НЕ В ЗАГОЛОВКЕ, И ДО 08-15 НЕ ЕХАЛИ ВОВСЕ. Кольцевой
+# контракт объявлял ЧЕТЫРЕ величины (угол · проектный темп · высота глаза · база), и поле на этом
+# пути брало умолчания `0.5`: то есть живой вьюер до сих пор читал дальность от СЕРЕДИНЫ КАДРА —
+# ровно тот дефект, чья починка 08-14 дала эталону удары 3.7 → 0.0. Один путь чинён, второй молчал.
+# ⊙ В заголовок их класть нельзя: с подвижным глазом обе — величины КАДРА, а не посадки.
+S_HORIZON = 18; S_HEADING = 19
 _META_N = 32
 
 _LIGHT_ENUM = {"green": 0.0, "red": 1.0}
@@ -255,18 +262,26 @@ class DriveRing:
         self.hits[2 + i * 2] = float(kinds); self.hits[3 + i * 2] = float(speed)
         self.hits[0] = float(head + 1)                      # count last — reader sees complete rows
 
-    def read_ctrl(self) -> "tuple[float, float, bool, bool]":
+    def read_ctrl(self) -> "tuple[float, float, bool, bool, float]":
         c = self.ctrl
-        return float(c[C_STEER]), float(c[C_THROTTLE]), bool(c[C_STOP]), bool(c[C_REVERSE])
+        return (float(c[C_STEER]), float(c[C_THROTTLE]), bool(c[C_STOP]), bool(c[C_REVERSE]),
+                float(c[C_LOOK]))
 
     # ── server side ──────────────────────────────────────────────────────────
     def ready(self) -> bool:
         return self.header is not None and self.header[H_MAGIC] == _MAGIC and self.header[H_READY] == 1.0
 
-    def depth_law(self) -> tuple:
+    def depth_law(self, meta=None) -> dict:
+        """Контракт кольца. ⚠ ГОРИЗОНТ И КУРС ПРИХОДЯТ ИЗ МЕТЫ КАДРА, а не из заголовка: они
+        меняются вместе с позой глаза, и заголовок объявлен один раз за прогон. Без меты они не
+        подставляются умолчанием — величина, которой нет, не должна выглядеть как 0.5."""
         hd = self.header
-        return {"fov_deg": float(hd[H_DL_FOV]), "v_design": float(hd[H_DL_V]),
-                "eye_h": float(hd[H_DL_EYE_H]), "baseline": float(hd[H_DL_BASE])}
+        law = {"fov_deg": float(hd[H_DL_FOV]), "v_design": float(hd[H_DL_V]),
+               "eye_h": float(hd[H_DL_EYE_H]), "baseline": float(hd[H_DL_BASE])}
+        if meta is not None:
+            law["horizon_frac"] = float(meta[S_HORIZON])
+            law["heading_frac"] = float(meta[S_HEADING])
+        return law
 
     def latest(self) -> "dict | None":
         """Copy the last COMPLETE slot out (seqlock-checked). ~0.7MB memcpy — ≈0.1ms."""
@@ -316,10 +331,12 @@ class DriveRing:
             kinds |= int(self.hits[2 + i * 2]); speed = max(speed, float(self.hits[3 + i * 2]))
         return head, bool(kinds), speed, kinds
 
-    def write_motor(self, steer: float, throttle: float, reverse: bool = False) -> None:
+    def write_motor(self, steer: float, throttle: float, reverse: bool = False,
+                    look: float = 0.0) -> None:
         c = self.ctrl
         c[C_STEER] = float(steer); c[C_THROTTLE] = float(throttle)
         c[C_REVERSE] = 1.0 if reverse else 0.0
+        c[C_LOOK] = float(look)
         c[C_SEQ] = c[C_SEQ] + 1.0
 
     def heartbeat(self) -> None:
@@ -517,6 +534,10 @@ def _meta_from(world, sim_time: float, nav: float) -> "np.ndarray":
     m[S_LAST_LAP_CRASHES] = world.last_lap_crashes; m[S_LAST_LAP_REDS] = world.last_lap_reds
     m[S_LIGHT_DIST] = world.light_dist
     m[S_LIGHT_COLOR] = _LIGHT_ENUM.get(world.light_color, 0.0)
+    # ⊙ ПОЗА ГЛАЗА СНИМАЕТСЯ ВМЕСТЕ С КАДРОМ — тем же вызовом, что и у прямого пути (`depth_law`),
+    # и потому не может разъехаться с картинкой, которую этот же кадр несёт.
+    _hf, _xf = world.eye_pose()
+    m[S_HORIZON] = float(_hf); m[S_HEADING] = float(_xf)
     return m
 
 
@@ -555,7 +576,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
         sim_time = 0.0
         hb_grace = time.time() + 30.0                       # let the server boot its sampler
         while True:
-            steer, throttle, stop, reverse = ring.read_ctrl()
+            steer, throttle, stop, reverse, look = ring.read_ctrl()
             if stop:
                 break
             hb = float(ring.ctrl[C_HEARTBEAT])
@@ -566,6 +587,9 @@ def host_main(shm_name: str, cfg: dict) -> None:
             now = time.perf_counter()
             el = now - t_prev; t_prev = now
             dt = min(max(el, 0.25 * rdt), 3.0 * rdt)        # honest wall dt; clamp survives stalls
+            # ⊙ Взгляд — акт, и исполняется он ДО шага: поза применяется немедленно, а картинка
+            # приходит со следующим рендером (`eye_act_gate`). Порядок тот же, что у прямого пути.
+            world.look(look, 0.0)
             world.step(dt, steer=steer, throttle=throttle, reverse=reverse)
             sim_time += dt
             ctr += 1

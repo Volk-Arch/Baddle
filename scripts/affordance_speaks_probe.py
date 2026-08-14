@@ -11,8 +11,10 @@ softer: does the field's own intention lean the way the road actually turns? Gro
 POSE yaw, never the field itself.
 
   · reach     — how often the wave gets through at all (a blocked field has a different thing to say)
-  · lean      — the intention's lateral drift, the SAME quantity the eye already rests on
-                (`_look_target` in process/video), so no new number is invented
+  · lean      — the intention's lateral drift, computed HERE (the probe's own line below).
+                ⚠ It used to be the same quantity the eye rests on; since 08-15 `_look_target`
+                is the aim point's COLUMN (a direction), not a lateral drift, so the two are
+                different questions and this one is no longer borrowed
   · truth     — sign agreement between the lean and the yaw change over the next second, against
                 the same comparison on SHUFFLED frames. A field that leans at random would score
                 the null; one that leans into the corner beats it.

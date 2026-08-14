@@ -95,7 +95,18 @@ def run_one(seed: int):
     # `_pending_motor_entry`. Но исход субстрат проставляет ЭТОМУ ЖЕ объекту следующим тиком ⇒
     # достаточно держать ссылку: команда придёт неокруглённой, штамп — настоящим, без моделирования.
     pend, seen = [], set()
+    look = 0.0
+    # ⊙ ЗАЖИМ АКТА ВЗГЛЯДА (`DR_LOOK=0`) — чтобы «до» и «после» шли ОДНИМ кодом, и разница
+    # читалась как эффект акта, а не как разница двух деревьев. `look(0, 0)` тождественно посадке
+    # (мерено `eye_act_gate`: нулевой поворот бит в бит), поэтому зажатый прогон и есть прежний.
+    _look_on = os.environ.get("DR_LOOK", "1") != "0"
+    looks = []
     for i in range(FRAMES):
+        # ⊙ ВЗГЛЯД ИСПОЛНЯЕТСЯ ТАК ЖЕ, КАК РУЛЬ И ПЕДАЛЬ — командой субстрата, до шага мира.
+        # ⚠ Поза применяется немедленно, а КАРТИНКА приходит со следующим рендером (`perceive` без
+        # `new_parent_node` не шагает движок — мерено `eye_act_gate`), поэтому `look` обязан стоять
+        # ПЕРЕД `step`: иначе закон уехал бы вперёд своей картинки на кадр.
+        world.look(look, 0.0)
         world.step(0.06, steer=steer, throttle=throttle)
         frame = world.render()
         crashed, cspeed, kinds = world.take_hits()
@@ -130,7 +141,11 @@ def run_one(seed: int):
         m = tr.get("motor") or {}
         thr_prev = throttle
         steer = float(m.get("steer", 0.0)); throttle = float(m.get("throttle", 0.0))
+        look = float(m.get("look", 0.0)) if _look_on else 0.0
         _vs = getattr(rt, "_video_stream", None)
+        looks.append((look, float((getattr(_vs, "_look_target", None) or (0.5, 0.42))[0]),
+                      float((getattr(_vs, "_depth_law", None) or {}).get("heading_frac", 0.5)),
+                      steer))
         fld = getattr(_vs, "_last_field", None)
         # ⚠ `or 1.0` тут был БАГОМ (city_throttle_probe): закрытое поле читалось как открытое
         vo = float(getattr(fld, "v_open", None) or 0.0) if fld is not None else 1.0
@@ -178,6 +193,18 @@ def run_one(seed: int):
                      float(steer)))
     stamps = list(getattr(rt, "_vigor_hist", []) or [])
     acts = [(list(e.command), e.outcome_rpe) for e in pend if getattr(e, "command", None)]
+    # ⊙⊙ ОРГАН НАЗЫВАЕТ СЕБЯ САМ — иначе «зелёный эталон» не отличить от неисполненного акта.
+    # Печатается САМА команда взгляда, а не её следствие: без этого нулевая разница читалась бы
+    # как «акт не вредит», хотя означала бы «акта не было». Урок 08-14, пункт «трижды судил сводкой».
+    _lk = np.asarray(looks, dtype=float)
+    _ang, _tgt, _hf, _st = _lk[:, 0], _lk[:, 1], _lk[:, 2], _lk[:, 3]
+    # ⚠ ЗНАК ВЗГЛЯДА СУДИТСЯ РУЛЁМ, а не докой: смотреть полагается ТУДА, КУДА РУЛИШЬ, значит
+    # связь обязана быть ПОЛОЖИТЕЛЬНОЙ. Отрицательная = голова отворачивается от поворота.
+    print(f"      ⊙ ВЗГЛЯД{'' if _look_on else ' (ЗАЖАТ)'}: угол ср {_ang.mean():+.2f}° · "
+          f"|угол| макс {np.abs(_ang).max():.2f}° · крутится в "
+          f"{float((np.abs(_ang) > 1.0).mean()) * 100:.0f}% кадров · ЦЕЛЬ ср "
+          f"{_tgt.mean():.3f} (0.5 = ось) · КУРС ср {_hf.mean():.3f} · corr(взгляд, руль) "
+          f"{corr(_ang, _st):+.3f}")
     # ⊙⊙ ПРОЕКТНЫЙ ТЕМП В М/С ОБЪЯВЛЯЕТ МИР, А НЕ ПРОБА. Здесь стояло зашитое 8.3, и оно верно
     # ровно до первой правки посадки камеры: `v_design` объявлен в ВЫСОТАХ ГЛАЗА в секунду, и
     # метры получаются только вместе с высотой — обе величины у мира уже есть в одном контракте.

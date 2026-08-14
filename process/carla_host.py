@@ -368,7 +368,9 @@ def host_main(shm_name: str, cfg: dict) -> None:
         red_stop = None            # (x, y) of MY lane's stop line while its light is red
         red_crossed = False
         while True:
-            steer, throttle, stop, reverse = ring.read_ctrl()
+            # ⊙ Пятой приходит команда ВЗГЛЯДА; в этом мире глаз пока неподвижен, и она не читается
+            # здесь — но распаковка обязана быть полной, иначе смена контракта падает молча.
+            steer, throttle, stop, reverse, _look = ring.read_ctrl()
             if stop:
                 break
             hb = float(ring.ctrl[C_HEARTBEAT])

@@ -1,14 +1,5 @@
 # Приборы проекта
 
-> ⊗⊗ **08-14: ЧЕТЫРЕ ПРОБЫ СНЕСЕНЫ ВМЕСТЕ С ПРЕДМЕТОМ** (`false_mass` · `ground_range` ·
-> `field_portrait` · `looming_readout`) — судить им стало нечего. ⊕ Шесть переведены на
-> `figure_ground.floor_of`: `ground_domain` снесён, «что тут пол» отвечает `figure`.
-> ⚠⚠ И правило, которое стоило суток: **`_segment_objects` без `law` возвращает `[]` МОЛЧА** —
-> объектный этаж был мёртв, и семь проб судили немой орган (масок 0, найдено 0/1023). Пробе
-> нужны И ЗАКОН, И ВЗГЛЯД.
-> ⚠ `drive_reference_probe` читал снесённый орган через `getattr(…, 0.0)` и печатал вердикт по
-> нулям — раздел «чувство темпа» снят вместе с предметом.
-
 > ⚠ **ФАЙЛ ГЕНЕРИРУЕТСЯ** — `scripts/probe_census.py PC_WRITE=1`. Руками не править:
 > список имён стареет быстрее всего, а пере-считать его стоит секунду.
 
@@ -17,7 +8,7 @@
 > **мёртвые ссылки** — читает имя, которого в дереве нет.
 
 
-**327** скриптов · с баром **169** · ездовых **26**, из них на даровой глубине **0** · с мёртвой ссылкой **2**
+**332** скриптов · с баром **169** · ездовых **26**, из них на даровой глубине **0** · с мёртвой ссылкой **2**
 
 
 | прибор | вопрос | бар | глубина | мёртвые ссылки |
@@ -74,6 +65,7 @@
 | `chunk_hebb_probe` | should forming a chunk pull its MEMBERS together (Hebbian clustering)? | — | — | — |
 | `chunk_naming_probe` | a nameless metawell EARNS a name (S2 proposes, the wave gates), end-to-end. | ✔ | — | — |
 | `chunk_persistence_probe` | does a crystallised ABSTRACTION survive a save/reload? Just with | — | — | — |
+| `churn_live_probe` | НЕВЯЗКА ДЕРЖИМОЙ КАРТИНЫ В ЖИВОМ ГОРОДЕ, и сколько её ЛОЖНОЙ. | — | ✔ | — |
 | `city_throttle_probe` | ЧЕМ ЖИВЁТ ПЕДАЛЬ: абсолютом или разностью. | ✔ | ✔ | — |
 | `clinical_probe` | Clinical-perturbation probe — psychiatric regimes EMERGE from substrate dynamics. | ✔ | — | — |
 | `closed_loops_probe` | Are the loops CLOSED — does a consequence come back as a cause? (Igor 2026-07-14, п.4) | ✔ | — | — |
@@ -129,6 +121,7 @@
 | `engine_sound_probe` | Verify the engine-sound feedback loop is BIOLOGICALLY QUIET (Igor 2026-07-12: build it, but | ✔ | — | — |
 | `episode_bind_probe` | §4 of the vision pipeline: does (place ⊕ object) become an EPISODE that | ✔ | — | — |
 | `epistemic_probe` | Epistemic probe — DA tracks information GAIN (reducible uncertainty), and | ✔ | — | — |
+| `eye_act_gate` | ГЛАЗ ПОВЕРНУЛСЯ, А ДАЛЬНОСТИ НЕ ПОЕХАЛИ. Гейт провода ДО всякого потребителя. | — | — | — |
 | `facet_conjunction_probe` | does the CONJUNCTION of facets separate objects where one facet drowns? | — | — | — |
 | `facet_resolution_probe` | РАЗРЕШАЕТСЯ ЛИ ГРАНЬ, или считается из шума. | — | — | — |
 | `felt_sense_probe` | Felt-sense probe — verify the slow 3-D interoceptive self-model. | — | — | — |
@@ -136,6 +129,7 @@
 | `field_corner_probe` | давится ли поле именно на УГЛАХ, и хватает ли ему окна. | — | ✔ | — |
 | `field_occupancy_probe` | спрашивает ли узнавание, СВОБОДНО ЛИ ПОЛЕ, или считается всегда. | ✔ | — | — |
 | `field_settle_probe` | СХОДИТСЯ ЛИ ПОЛЕ: самосогласованность φ, мереная спусками из вероятных будущих мест. | ✔ | — | — |
+| `figure_ground_probe` | КАРТИНКА ИГОРЯ КАК ЗАЛОЖЕННЫЙ ОТВЕТ. | — | — | — |
 | `fires_probe` | СКОЛЬКО РАЗ каждый тракт вождения сработал за заезд. | — | ✔ | — |
 | `flow_line_probe` | does the FELT flow line fire on a topic JUMP, not within a thread? | — | — | — |
 | `focus_coherence_bug_probe` | focus/dissonance moved onto the CORTICAL field, substrate-relative. | ✔ | — | — |
@@ -183,6 +177,7 @@
 | `motion_field_probe` | motion_field — ВОССТАНАВЛИВАЕТ ЛИ ОДНА СВЁРТКА ТО, ЧТО МЕРИЛИ ПЯТЬ ПЕРЕБОРОВ. | ✔ | — | — |
 | `motion_readout_gate` | motion_readout — ГЕЙТ ПОДКЛЮЧЕНИЯ: повторяет ли ОДНО поле числа органов на РЕАЛЬНЫХ кадрах. | ✔ | ✔ | — |
 | `name_resonance_probe` | can a metawell RECOGNISE its own name by resonance, or must S2 unfold it? | — | — | — |
+| `near_mass_probe` | КАКАЯ МАССА СЧИТАЕТСЯ БЛИЗКОЙ: своя дальность или дальность ПОЛА под ней. | — | — | — |
 | `newborn_drive_probe` | A newborn substrate must not be BORED. (Igor 2026-07-14: «он на чистом запуске сразу рвётся гонять») | ✔ | — | — |
 | `object_act_probe` | доходит ли объектная половина ДО РУЛЯ, и какая доля её работы уходит вхолостую. | — | — | — |
 | `object_arc_probe` | object_arc — ДУГА ПРИБЛИЖЕНИЯ: держится ли вещь ОДНОЙ личностью, пока растёт и надвигается. | — | — | — |
@@ -206,6 +201,7 @@
 | `occlusion_probe` | ЗНАЕТ ЛИ ГРАНИЦА, ЧЬЯ ОНА (border ownership), и режет ли она то, что надо. | ✔ | — | — |
 | `oddball_probe` | Oddball — the substrate's prediction-error response, the P300/MMN analog (Igor 2026-07-14). | ✔ | — | — |
 | `open_question_probe` | Open-question probe — does a GAP surface from the WAVE (not the LLM)? | ✔ | — | — |
+| `parallax_range_probe` | parallax_range — ДАЁТ ЛИ СОБСТВЕННОЕ ДВИЖЕНИЕ ДАЛЬНОСТЬ, КОТОРОЙ НЕ ДАЁТ ПАРА ГЛАЗ. | — | ✔ | — |
 | `parallax_split_probe` | НЕСЁТ ЛИ ПАРАЛЛАКС ДВИЖЕНИЯ ГЛУБИНУ, и разделяет ли слипшееся. | — | — | — |
 | `persistence_probe` | Does what the senses LEARNED survive a restart? (Igor 2026-07-14, «персистентность в первую очередь») | ✔ | — | — |
 | `persona_probe` | a starter persona gives a cold substrate an honest POSTURE. | ✔ | — | — |
@@ -230,8 +226,12 @@
 | `priming_reach_probe` | доживает ли нисходящее ожидание до зрелого субстрата. | — | — | — |
 | `primitive_probe` | primitive — ВОСПРОИЗВОДИТ ЛИ ЯДРО «задержать ⊕ сравнить» заложенные величины. | ✔ | — | — |
 | `proactive_probe` | Proactive-initiation diagnostic — what makes baddle speak FIRST, and does it | ✔ | — | — |
+| `probe_runs` | А ЗАПУСКАЕТСЯ ЛИ ПРОБА ВООБЩЕ. | ✔ | — | — |
 | `radio_live_probe` | the NEW live-radio pieces (radio_probe.py already proved the ear eats a stream): | ✔ | — | — |
 | `radio_probe` | does the substrate EAT a real continuous sound stream (radio), or choke? | ✔ | — | — |
+| `range_from_motion_probe` | ПЯТОЕ СЕМЕЙСТВО НА ЗАЛОЖЕННОЙ ДАЛЬНОСТИ. | — | — | — |
+| `range_sweep_w1bis` | ПРИ КАКОМ ПРОЕЗДЕ И КАКОМ РАЗРЕШЕНИИ ТОЖДЕСТВО ПЕРЕСТАЁТ ВЫИГРЫВАТЬ. | — | — | — |
+| `range_world_gate` | ПЯТОЕ СЕМЕЙСТВО ПРОТИВ ИСТИНЫ МИРА, и рядом тот канал, что стои́т. | — | — | — |
 | `reach_act_probe` | ДОХОДИТ ЛИ ОРГАН ДО АКТА — какие величины субстрат считает, но НЕ действует ими. | ✔ | — | — |
 | `reach_probe` | reach — БЫЛА ЛИ СТРОКА ДОСТИГНУТА. Мера, которой не хватало, чтобы снести 398 сторожей. | — | — | — |
 | `reading_boundary_probe` | WHERE DOES A WORD END, and how much of the page comes back. | ✔ | — | — |
@@ -332,6 +332,7 @@
 | `voice_identity_probe` | Voice-identity probe — does the substrate tell WHO is speaking, by voice? | ✔ | — | — |
 | `voice_prosody_probe` | Voice-prosody probe — the substrate's voice carries its STATE. | ✔ | — | — |
 | `warmup_to_llm_probe` | does warming the WAVE change the LLM's grounding? | — | — | — |
+| `warp_floor_probe` | ДЕРЖИМАЯ КАРТИНА СНОСИТСЯ ПО ДАЛЬНОСТИ ПОЛА, А НЕ ПО СВОЕЙ. | — | — | — |
 | `wave_coherence_loaded_probe` | is idle low-coherence a real root, or an artifact of an EMPTY | — | — | — |
 | `wave_graph_probe` | CAN a graph live on the waves? Phase (oscillatory) associative memory: nodes = | ✔ | — | — |
 | `wave_without_scout_probe` | does the wave keep THINKING on its own if scout stops being a | — | — | — |
