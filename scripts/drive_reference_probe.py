@@ -86,8 +86,12 @@ def run_one(seed: int):
     # ⊙ Плотность трафика — РУЧКА, а не умолчание. Мерено 08-07 (`world_richness_probe`): при
     # `traffic=0.05` в мире ВОСЕМЬ чужих машин, при 0.8 — СТО СОРОК ШЕСТЬ, и субстрат их видит
     # (видимая даль 254 → 30 высот глаза). «Мир беден» было свойством нашей настройки, не мира.
+    # ⊙ ПЕРИФЕРИЯ — РУЧКА (`DR_WIDE`, градусы; 0 = выключена), чтобы «с ней» и «без неё» шли ОДНИМ
+    # кодом и разница читалась как её эффект, а не как разница двух деревьев.
+    _wide = float(os.environ.get("DR_WIDE", 0.0))
     world = MetaDriveWorld(lights=[], city=CITY, seed=seed,
-                           traffic=float(os.environ.get("DR_TRAFFIC", 0.4)))
+                           traffic=float(os.environ.get("DR_TRAFFIC", 0.4)),
+                           wide_deg=_wide)
     rows, hits = [], Counter()
     steer = throttle = 0.0
     gate_frame = -1                                              # когда окно набрало _VIGOR_MIN
@@ -132,6 +136,9 @@ def run_one(seed: int):
         kw = dict(depth=None, semantic=world.semantic, nav=float(world.nav_hint()))
         if not _thin:
             kw["frame_right"] = world.render_right()
+        if _wide > 0.0:
+            kw["frame_wide"], _ = world.render_wide()
+            kw["wide_law"] = world.wide_law()
         kw.update(depth_law=world.depth_law(), crashed=crashed, crash_speed=cspeed,
                   crash_kinds=kinds, g_lat=float(getattr(world, "g_lat", 0.0)),
                   g_lon=float(getattr(world, "g_lon", 0.0)),

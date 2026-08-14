@@ -2644,7 +2644,7 @@ class VideoStream:
 
     def feed_frame(self, frame, frame_right=None, depth=None, semantic=None, nav: float = 0.0,
                    depth_law=None, dt: float = 0.18, thin: bool = False, parvo: bool = False,
-                   g_lon: float = 0.0) -> dict:
+                   g_lon: float = 0.0, frame_wide=None, wide_law=None) -> dict:
         """One stream tick — perceive a frame (saccade + recognise + loop), then judge it against the
         TEMPORAL prediction. The cross-frame followed_by lives HERE, not in feed_image: предсказали
         следующий фокус → увидели → ошибка. A focus the wave didn't expect (cut, cyclist) spikes
@@ -2725,6 +2725,13 @@ class VideoStream:
         # законе `v_plan` заработанной против даровой расходится на 7% (1.239 против 1.328).
         # ⊙ Закон — контракт ИСТОЧНИКА, а не свойство того, кто посчитал глубину. Его владелец —
         # мир, и он объявляет его одинаково обоим путям.
+        # ⊙ ПЕРИФЕРИЯ ДЕРЖИТСЯ РЯДОМ С ОСТРЫМ КАДРОМ, а не вместо него: её читает поле, острый
+        # кадр — фовея и стереопара. Одно имя на два сенсора было бы тем же, чем была одна доля
+        # горизонта на две оптики.
+        if frame_wide is not None:
+            self._frame_wide = frame_wide
+        if wide_law is not None:
+            self._wide_law = wide_law
         if depth_law is not None:                            # the source's sensor contract
             self._depth_law = depth_law
             # ⊙⊙⊙⊙ И УГЛОВАЯ ГЕОМЕТРИЯ ОБЪЯВЛЯЕТСЯ ЗДЕСЬ ЖЕ, ОДНИМ КАСКАДОМ С ШИРИНОЙ. Ширину
@@ -3000,6 +3007,33 @@ class VideoStream:
                 # the sensor's declared nearness law (rectification-grade): the sim world hands its
                 # own; the disparity path is the pinhole family with an uncalibrated scale for now
                 law = getattr(self, "_depth_law", None) or {"fov_deg": 90.0, "v_design": 1.0}
+                # ⊙⊙⊙⊙ ПОЛЕ ЖИВЁТ НА ПЕРИФЕРИИ, КОГДА ОНА ЕСТЬ, — И ЭТО НЕ «ШИРЕ», А ДРУГАЯ РАБОТА.
+                # Руль правит КОРИДОРОМ, а оба его края входят в острый кадр лишь в 6.6-12.6% ближних
+                # строк против 100% широкого (`wide_field_gate`). Одной прямолинейной камерой это не
+                # чинится: угол и плотность связаны тангенсом, пока сенсор один.
+                # ⊙⊙ ЧТО ГДЕ ИЗВЕСТНО ПОСЛЕ ПЕРЕЕЗДА: в центре (7.2% площади, ±45°) — близость,
+                # фигура, очертания, измеренная дальность; на периферии — ТОЛЬКО ВИД и геометрия
+                # строки. Проходимость там решает `mu` (непохожесть на поверхность под бампером),
+                # то есть край дороги входит в поле ЦЕНОЙ, а не запретом.
+                # ⚠ ЕДИНИЦЫ ПЕРЕНОСЯТСЯ ВМЕСТЕ С КАРТАМИ. Сдвиг эгодвижения объявлен в пикселях
+                # сетки, а сетка сменила оптику: тот же луч даёт `f_ш/f_о` пикселей. Комментарий
+                # шестью строками выше предупреждает ровно об этом классе — «молчаливое расхождение
+                # единиц, оно не падает».
+                _wf, _lw = getattr(self, "_frame_wide", None), getattr(self, "_wide_law", None)
+                _img_field = lk.field
+                if _wf is not None and _lw:
+                    from scipy.ndimage import zoom as _zoom
+                    _a = np.asarray(_wf, dtype=np.float32)
+                    _img_field = _zoom(_a, (_fs[0] / _a.shape[0], _fs[1] / _a.shape[1], 1), order=1)
+                    depth_f = _onto_wide(depth_f, law, _lw, _fs)
+                    if conf_f is not None:
+                        conf_f = _onto_wide(conf_f, law, _lw, _fs)
+                    if np.ndim(noise_f):
+                        noise_f = _onto_wide(noise_f, law, _lw, _fs)
+                    _fw = 0.5 * _fs[1] / max(math.tan(math.radians(float(_lw["fov_deg"])) * 0.5), 1e-9)
+                    _fn = 0.5 * _fs[1] / max(math.tan(math.radians(float(law["fov_deg"])) * 0.5), 1e-9)
+                    dxf, dyf = dxf * (_fw / _fn), dyf * (_fw / _fn)
+                    law = dict(_lw)
                 # ⊗ ВЕРХНИЙ ЗАЖИМ СНЯТ (08-05): он и был «`speed_frac` зажат единицей» из roadmap.
                 # Нижний остаётся: 0.05 — не подгонка, а «я всё-таки двигаюсь», иначе тормозной путь
                 # обращается в ноль и обязательный участок исчезает.
@@ -3147,7 +3181,9 @@ class VideoStream:
                     except ImportError:
                         _cv2 = None          # ⊙молчит: вьюера нет — рисовать не на чем
                     if _cv2 is not None:
-                        _d8 = np.clip(t_map * 255, 0, 255).astype(np.uint8)
+                        # ⊙ «не знаю» рисуется ЧЁРНЫМ: с приходом периферии карта законно
+                        # неполна вне острого поля, и `astype` на NaN давал бы мусор в кадре.
+                        _d8 = np.clip(np.nan_to_num(t_map, nan=0.0) * 255, 0, 255).astype(np.uint8)
                         _ok, _buf = _cv2.imencode(".jpg", _cv2.applyColorMap(
                             np.kron(_d8, np.ones((2, 2), np.uint8)), _cv2.COLORMAP_TURBO))
                         if _ok:
@@ -3219,7 +3255,7 @@ class VideoStream:
                 else:
                     self._par_travel = _acc
                     self._par_dx = _acc_dx
-                self._last_field = fobj.build(depth_f, image=lk.field,
+                self._last_field = fobj.build(depth_f, image=_img_field,
                                               speed_frac=spd,
                                               nav=float(nav), law=law, conf=conf_f,
                                               noise_px=noise_f, floor=_floor_f, z_meas=_z_h,

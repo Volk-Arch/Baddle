@@ -3267,7 +3267,11 @@ class SensorsMixin:
                          nav=0.0, depth_law=None, crashed=False, crash_speed=0.0, crash_kinds=0,
                          g_lat=0.0, g_lon=0.0, offroad=False,
                          skip_recall=False, dt=0.18, thin=False, parvo=False,
-                         ui: bool = False, objects: bool = True) -> dict:
+                         ui: bool = False, objects: bool = True,
+                         # ⊙ ПЕРИФЕРИЯ приходит своей парой (кадр ⊕ свой закон) и НЕ подменяет
+                         # острый кадр: у неё другая оптика, и смешивать их одним именем значило бы
+                         # завести одно число свойством двух сенсоров.
+                         frame_wide=None, wide_law=None) -> dict:
         """Streaming vision — one frame of a continuous video (webcam / clip) through the STATEFUL
         VideoStream: segment the moving object by temporal-activity (egomotion-compensated), track it
         as a riding attractor through view-changes.
@@ -3483,7 +3487,7 @@ class SensorsMixin:
                 swallowed()
         trace = vs.feed_frame(frame, frame_right=frame_right, depth=depth, semantic=semantic,
                               nav=nav, depth_law=depth_law, dt=dt, thin=thin, parvo=parvo,
-                              g_lon=g_lon)
+                              g_lon=g_lon, frame_wide=frame_wide, wide_law=wide_law)
         trace["stereo"] = getattr(vs, "_depth_map", None) is not None   # depth is live (ground-truth channel
         #                                                                 or a right-eye frame's disparity)
         trace["nearness"] = getattr(vs, "_last_nearness", 0.0)           # gaze depth vs scene — «близко впереди»
