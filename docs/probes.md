@@ -1,5 +1,14 @@
 # Приборы проекта
 
+> ⊗⊗ **08-14: ЧЕТЫРЕ ПРОБЫ СНЕСЕНЫ ВМЕСТЕ С ПРЕДМЕТОМ** (`false_mass` · `ground_range` ·
+> `field_portrait` · `looming_readout`) — судить им стало нечего. ⊕ Шесть переведены на
+> `figure_ground.floor_of`: `ground_domain` снесён, «что тут пол» отвечает `figure`.
+> ⚠⚠ И правило, которое стоило суток: **`_segment_objects` без `law` возвращает `[]` МОЛЧА** —
+> объектный этаж был мёртв, и семь проб судили немой орган (масок 0, найдено 0/1023). Пробе
+> нужны И ЗАКОН, И ВЗГЛЯД.
+> ⚠ `drive_reference_probe` читал снесённый орган через `getattr(…, 0.0)` и печатал вердикт по
+> нулям — раздел «чувство темпа» снят вместе с предметом.
+
 > ⚠ **ФАЙЛ ГЕНЕРИРУЕТСЯ** — `scripts/probe_census.py PC_WRITE=1`. Руками не править:
 > список имён стареет быстрее всего, а пере-считать его стоит секунду.
 
@@ -122,12 +131,10 @@
 | `epistemic_probe` | Epistemic probe — DA tracks information GAIN (reducible uncertainty), and | ✔ | — | — |
 | `facet_conjunction_probe` | does the CONJUNCTION of facets separate objects where one facet drowns? | — | — | — |
 | `facet_resolution_probe` | РАЗРЕШАЕТСЯ ЛИ ГРАНЬ, или считается из шума. | — | — | — |
-| `false_mass_probe` | ДОКУДА КАНАЛ ВПРАВЕ ГОВОРИТЬ — чем отделяется ВЫДУМАННАЯ масса от ПОДТВЕРЖДЁННОЙ. | — | ✔ | — |
 | `felt_sense_probe` | Felt-sense probe — verify the slow 3-D interoceptive self-model. | — | — | — |
 | `felt_third_probe` | the «состояние» of (место ⊕ объект ⊕ состояние). Is there anything in it? | ✔ | — | — |
 | `field_corner_probe` | давится ли поле именно на УГЛАХ, и хватает ли ему окна. | — | ✔ | — |
 | `field_occupancy_probe` | спрашивает ли узнавание, СВОБОДНО ЛИ ПОЛЕ, или считается всегда. | ✔ | — | — |
-| `field_portrait_probe` | различает ли МЕСТО портрет занятости поля, и лучше ли он картинки. | — | — | — |
 | `field_settle_probe` | СХОДИТСЯ ЛИ ПОЛЕ: самосогласованность φ, мереная спусками из вероятных будущих мест. | ✔ | — | — |
 | `fires_probe` | СКОЛЬКО РАЗ каждый тракт вождения сработал за заезд. | — | ✔ | — |
 | `flow_line_probe` | does the FELT flow line fire on a topic JUMP, not within a thread? | — | — | — |
@@ -142,7 +149,6 @@
 | `graph_concurrency_probe` | Graph concurrency probe — add_node is thread-safe. | ✔ | — | — |
 | `graph_word_index_probe` | does the inverted word→ids index return EXACTLY what the old O(all nodes) scan did? | — | — | — |
 | `ground_flow_physics_probe` | ФИЗИКА ПОТОКА ЗЕМЛИ: почему поле занижает её вдевятеро и что это чинит. | ✔ | — | — |
-| `ground_range_probe` | ДАЛЬНОСТЬ ИЗ ПЛОСКОСТИ ПОЛА: сколько метров говорит НОМЕР СТРОКИ. | — | — | — |
 | `hearing_listen_probe` | The listening TRACT — does the substrate hear a spoken PHRASE, and does vosk go quiet there? | ✔ | — | — |
 | `hearing_resolution_probe` | Hearing-resolution probe — does the cochlear front discriminate WORDS? | — | — | — |
 | `held_field_map` | the WHOLENESS: stitch the continuous affordance held-field across the whole drive into | — | — | — |
@@ -169,7 +175,6 @@
 | `live_working_memory_probe` | the held portrait through the LIVE path (chat → accrete, WAVE-native fray). | ✔ | — | — |
 | `living_dialogue` | full live run: the substrate's VOICE + its INNER voice in the pauses. | — | — | — |
 | `longitudinal_burnout_probe` | long COHERENT session, watch WHAT drifts. | ✔ | — | — |
-| `looming_readout_probe` | НАДВИГАНИЕ: РАДИУС ПЯТНА ПРОТИВ МАСШТАБА ПО СОГЛАСИЮ — какой путь честнее, до переноса. | — | ✔ | — |
 | `market_probe` | Substrate-as-predictor probe — regime / anomaly detection on time-series. | ✔ | — | — |
 | `maturation_openness_probe` | young substrate asks a LOT, mature one rarely (Igor 2026-06-16). | ✔ | — | — |
 | `memory_breath_probe` | the store is bounded by a NIGHT, not by a quota. | ✔ | — | — |
