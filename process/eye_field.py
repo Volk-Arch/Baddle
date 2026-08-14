@@ -553,7 +553,20 @@ class EyeField:
             if keep:
                 _keep_n = len(keep)
                 rr_ = np.array([int(r) for r, _ in keep]); cc_ = np.array([int(c) for _, c in keep])
-                v_plan = float(np.min(v_cell[rr_, cc_]))
+                _vk = v_cell[rr_, cc_]
+                v_plan = float(np.min(_vk))
+                # ⊙⊙⊙⊙ ОРГАН ГОВОРИТ, ЧЕМ ОН СВЯЗАН — иначе судить его нечем, кроме СВОДОК, а на них
+                # я сегодня ошибся трижды подряд (темп вне режима органа · `v_sight` вне цепи ·
+                # `d_vis` у собственного зажима). Общее у трёх: бралось число, которое УДОБНО
+                # ДОСТАТЬ, вместо того, которым живёт потребитель. ⇒ потребитель называет себя сам.
+                # ⊙ Ничего не считается заново: обе стороны `min` уже посчитаны, берётся аргминимум.
+                _i = int(np.argmin(_vk))
+                _rb, _cb = int(rr_[_i]), int(cc_[_i])
+                self._bind = ("сцепление" if mu[_rb, _cb] * v_design <= v_cell[_rb, _cb] + 1e-9
+                              else "пробег")
+                self._bind_z = float(zc[_rb])
+                self._bind_free = float(free[_rb, _cb])
+                self._bind_frac = float(_i) / max(len(_vk) - 1, 1)
                 # ⊗⊗⊗⊗ ЭТОТ ЗАЖИМ — НЕ ОПИСАНИЕ ДОРОГИ, А ФАКТИЧЕСКИЙ ОГРАНИЧИТЕЛЬ СКОРОСТИ, и
                 # это ИЗМЕРЕНО 08-13, а не заподозрено. `dx` берётся у КОНЦА жадного дискретного
                 # спуска по φ. На чистой дороге боковая цена почти постоянна, φ по горизонтали
@@ -680,6 +693,12 @@ class EyeField:
         self.pressure = float(np.clip(1.0 - (np.clip(_free / max(tau, 1e-9), 0.0, 1.0)
                                              if reachable else 0.0), 0.0, 1.0))
         self._limits = {"free_ahead": free_ahead, "mu_here": mu_here,
+                        # ⊙окно: ЧЕМ СВЯЗАН ТЕМП — сам орган, а не сводка о нём
+                        "bind": getattr(self, "_bind", "—"),
+                        "bind_z": float(getattr(self, "_bind_z", 0.0)),
+                        "bind_free": float(getattr(self, "_bind_free", 0.0)),
+                        "bind_frac": float(getattr(self, "_bind_frac", 0.0)),
+                        "v_curv": float(_v_curv),
                         "v_plan": v_plan, "v_design": v_design,
                         "blocked_share": float(occ.mean()), "cells": int(nr * w),
                         "churn_share": float(getattr(self, "_churn", np.zeros(1)).mean()),
