@@ -3141,6 +3141,13 @@ class VideoStream:
                 _err_f = (np.asarray(noise_f, dtype=float)
                           / np.maximum(np.asarray(conf_f, dtype=float), 1e-6)
                           if conf_f is not None else noise_f)
+                # ⚠ ТА ЖЕ ДЫРА, ЧТО У ШУМА, ВОЗВРАЩАЕТСЯ ЧЕРЕЗ УВЕРЕННОСТЬ. `_err = шум/уверенность`,
+                # и уверенности нет там, где нет измерения — значит `_err` снова с NaN, `need`
+                # снова NaN, а сравнение с NaN ЛОЖНО, так что `figure` выходит из строки молча.
+                # Ошибка канала есть свойство КАНАЛА: где она не измерена, берётся его же медиана.
+                if np.ndim(_err_f) and not np.isfinite(_err_f).all():
+                    _em = float(np.nanmedian(_err_f)) if np.isfinite(_err_f).any() else 0.0
+                    _err_f = np.where(np.isfinite(_err_f), _err_f, _em)
                 _fig_f = _figure_fg(depth_f, _floor_f, _err_f)
                 # ⊗⊗⊗⊗ ДВИЖИТЕЛЬ ЕСТЬ ОСТАТОК, А НЕ МАССА. Здесь стояли подряд ДВА ответа на вопрос
                 # «что движется»: этот искал БЛОБЫ МАССЫ и трекал их, а поле объявляло чужое
