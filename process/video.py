@@ -2189,7 +2189,7 @@ class VideoStream:
         self._frames.append(g)
         self._frames = self._frames[-self.activity_window:]
 
-    def _field_movers(self, dx, dy, scale, rel_thick, depth=None, conf=None, fig=None):
+    def _field_movers(self, dx, dy, scale, rel_thick, depth=None, conf=None, churn=None):
         """Standing-mass blobs + their velocities for the affordance field's time race. Centroids are
         matched thick-to-thick with the PREVIOUS frame's centroids warped by the SAME egomotion
         (dx,dy,scale) the window warp uses — otherwise my own motion reads as «everything moves»
@@ -2214,17 +2214,12 @@ class VideoStream:
         # взять, чтобы ход пола поднялся над шумом канала, ВЫВОДИТСЯ из самого шума, а не хватило
         # кадра — ответ `NaN`, а не «объект». Прежний гейт `conf·excess ≥ σ₀` был тем же
         # утверждением, приделанным снаружи к величине, которая его не несла.
-        _fg = np.asarray(fig, dtype=float) if fig is not None else None
-        if _fg is None or _fg.shape != depth.shape:
-            return []
+        _ch = np.asarray(churn, dtype=bool) if churn is not None else None
+        if _ch is None or _ch.shape != depth.shape:
+            return []          # ⊙ первый тик: остатка ещё нет — сказать «не знаю», а не выдумать
         y0 = 0
         blobs = []
-        # ⊙ КАНДИДАТ — ОБЛАСТЬ, А НЕ КЛЕТКА. Отдельная клетка, прошедшая гейт, вещью не является:
-        # `regions` режет связное по СВОЕЙ глубине (две слипшиеся вещи стоят на разных дальностях)
-        # и требует минимального размера. Это и есть ответ органа на «что здесь предмет».
-        from process.figure_ground import regions as _regions_fg
-        _lab, _ = _regions_fg(_fg, np.asarray(depth, dtype=float))
-        m = _lab > 0
+        m = _ch
         if m.any():
             from scipy.ndimage import label as _label
             lbl, n = _label(m)
@@ -3157,6 +3152,10 @@ class VideoStream:
                 # the sensor's declared nearness law (rectification-grade): the sim world hands its
                 # own; the disparity path is the pinhole family with an uncalibrated scale for now
                 law = getattr(self, "_depth_law", None) or {"fov_deg": 90.0, "v_design": 1.0}
+                # ⊗ ВЕРХНИЙ ЗАЖИМ СНЯТ (08-05): он и был «`speed_frac` зажат единицей» из roadmap.
+                # Нижний остаётся: 0.05 — не подгонка, а «я всё-таки двигаюсь», иначе тормозной путь
+                # обращается в ноль и обязательный участок исчезает.
+                spd = float(max(0.05, self._pace_abs))
                 # ⊗⊗⊗⊗ ФИГУРА НА СЕТКЕ ПОЛЯ СЧИТАЕТСЯ ЗДЕСЬ, ОДИН РАЗ, И ЕЁ ЧИТАЮТ ОБА ПОТРЕБИТЕЛЯ.
                 # Прежде «что торчит» отвечалось на этой плотности ДВАЖДЫ и РАЗНЫМИ вопросами:
                 # поле — ходом (`figure`), а движители — снесённым `ground_domain` (медиана строки ⊕
@@ -3176,15 +3175,33 @@ class VideoStream:
                           / np.maximum(np.asarray(conf_f, dtype=float), 1e-6)
                           if conf_f is not None else noise_f)
                 _fig_f = _figure_fg(depth_f, _floor_f, _err_f)
+                # ⊗⊗⊗⊗ ДВИЖИТЕЛЬ ЕСТЬ ОСТАТОК, А НЕ МАССА. Здесь стояли подряд ДВА ответа на вопрос
+                # «что движется»: этот искал БЛОБЫ МАССЫ и трекал их, а поле объявляло чужое
+                # движение НЕВЯЗКОЙ («своё движение есть ПАРАМЕТР наилучшего совпадения, чужое —
+                # ОСТАТОК после его применения»). Два органа, построенные из разного, на один вопрос.
+                # ⊙⊙ И масса на этот вопрос отвечать НЕ МОЖЕТ ни в одной редакции, что и померено
+                # за один день: `ground_domain` (опровергнутое основание) давал сигнал +0.32,
+                # `figure > 0.5` перевернул знак, `regions` метил ФАСАДЫ — и удары эталона выросли
+                # 11.3 → 23.7 при съездах, впервые упавших в ноль. Фасад неподвижен, поэтому массой
+                # он движитель, а остатком — нет: его смещение ОБЪЯСНЯЕТСЯ моим же проездом.
+                # ⊙ Считается ОДИН раз на весь тик, здесь, и поле получает готовый — та же форма,
+                # что у фигуры строкой выше.
+                _res_f = None
+                _pl_f = getattr(self, "_prev_depth_f", None)
+                if _pl_f is not None and np.shape(_pl_f) == depth_f.shape:
+                    from process.affordance_field import Z_MAX as _ZMAX_H
+                    from process.delay_compare import range_from_motion as _rfm
+                    _ds_f = max(0.05, float(spd)) * float(law.get("v_design", 1.0)) \
+                        * float(rel_thick) * 0.18
+                    _, _agf, _, _ = _rfm(depth_f, _pl_f, max(_ds_f, 1e-3),
+                                         (float(law.get("horizon_frac", 0.5)) * depth_f.shape[0],
+                                          float(law.get("heading_frac", 0.5)) * depth_f.shape[1] - 0.5),
+                                         0.4, float(_ZMAX_H), n=12, win=9,
+                                         shift=(0.0, float(dxf)))
+                    _res_f = np.isfinite(_agf) & (_agf < 0.5)
+                self._prev_depth_f = np.asarray(depth_f, dtype=float).copy()
                 movers = self._field_movers(dxf, dyf, scale, rel_thick, depth=depth_f,
-                                            conf=conf_f, fig=_fig_f)
-                # ⊗ ВЕРХНИЙ ЗАЖИМ СНЯТ (08-05): он и был «`speed_frac` зажат единицей» из roadmap.
-                # Пока величина означала долю своего пика, зажим ничего не портил — она и так не
-                # выходила за 1. Теперь она абсолютна, и потолок означал бы «поле не знает, что я
-                # иду быстрее проектного» — ровно то, из-за чего не срабатывал предел по кривизне.
-                # Нижний остаётся: 0.05 — не подгонка, а «я всё-таки двигаюсь», иначе тормозной путь
-                # обращается в ноль и обязательный участок исчезает.
-                spd = float(max(0.05, self._pace_abs))
+                                            conf=conf_f, churn=_res_f)
                 # ONE field instance across ticks — it carries the short-term spatial memory
                 # (пере-варпится моим же движением; свежий stream = свежая память)
                 fobj = getattr(self, "_field_obj", None)
@@ -3356,7 +3373,7 @@ class VideoStream:
                                               speed_frac=spd,
                                               nav=float(nav), law=law, conf=conf_f,
                                               noise_px=noise_f, floor=_floor_f, z_meas=_z_h,
-                                              fig=_fig_f, ego_dx_px=float(dxf),
+                                              fig=_fig_f, churn=_res_f, ego_dx_px=float(dxf),
                                               dt_s=float(rel_thick) * 0.18)
                 # LOOK WHERE YOU WANT TO ARRIVE (Igor / racing rule): the fovea looks AHEAD, swung
                 # LATERALLY toward where the predicted path leads — into the corner, not straight. The

@@ -185,7 +185,7 @@ class EyeField:
     # ── build ────────────────────────────────────────────────────────────────
     def build(self, depth, image=None, movers=(), speed_frac=1.0, nav=0.0,
               law=None, conf=None, noise_px=0.0, ego_dx_px=0.0, dt_s=0.18, floor=None,
-              z_meas=None, fig=None):
+              z_meas=None, fig=None, churn=None):
         # ⊗⊗ ОТСЮДА УБРАНЫ ДВА ПРОВОДА, КОТОРЫЕ ПЕРЕДАВАЛИ И НЕ ЧИТАЛИ (`wiring_probe`, класс A).
         # Оба — остаток переезда поля в координаты глаза 08-04: сигнатуру нового органа списали со
         # старого, тело не перенесли, а вызывающий продолжал честно считать и передавать.
@@ -336,8 +336,16 @@ class EyeField:
         # уверенно, есть ответ «стои́т и далеко» — и это не остаток, а объяснение.
         # ⊗ Снесены вместе с варпом: `_held` · возраст клеток `h_a` · «стоящая масса могла уехать» ·
         # `map_coordinates` · весь перенос состояния через тик.
+        # ⊙⊙ ОСТАТОК ТОЖЕ МОЖЕТ ПРИЙТИ ГОТОВЫМ — и приходит, потому что его читает ещё и тот, кто
+        # ищет движителей. Одна операция, два потребителя; считать её дважды значило бы завести два
+        # ответа на «что здесь движется», ровно то, из-за чего этажи и разошлись.
         _res = None
-        if self._prev_look is not None and np.shape(self._prev_look) == (nr, w):
+        _pc = None if churn is None else np.asarray(churn, dtype=bool)
+        if _pc is not None and _pc.shape == (h, w):
+            _pc = _pc[r0:r0 + nr]
+        if _pc is not None and _pc.shape == (nr, w):
+            _res = _pc
+        elif self._prev_look is not None and np.shape(self._prev_look) == (nr, w):
             ds = max(0.05, float(speed_frac)) * v_design * float(dt_s)
             # ⊗⊗⊗⊗ ФОКУС РАСШИРЕНИЯ ЕСТЬ ТОЧКА, КУДА Я ЕДУ, И ОН ОБЪЯВЛЕН — это (горизонт, курс)
             # источника, а не угол сетки. Здесь стояло `(0.0, w/2)` с членом рыскания, положенным в
