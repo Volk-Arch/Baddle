@@ -3100,7 +3100,13 @@ class VideoStream:
                     if conf_f is not None:
                         conf_f = _sample_angles(conf_f, law, _thy, _thx)
                     if np.ndim(noise_f):
+                        # ⚠ ШУМ КАНАЛА — СВОЙСТВО КАНАЛА, А НЕ КЛЕТКИ, и «не измерен здесь» не есть
+                        # «неизвестен». NaN в нём тише всего: `need` становится NaN, любое сравнение
+                        # с ним ЛОЖНО, и `figure` молча выходила из каждой строки — фигура была
+                        # конечна в 0.0% клеток при глубине, покрывающей 62%.
                         noise_f = _sample_angles(noise_f, law, _thy, _thx)
+                        _nz_med = float(np.nanmedian(noise_f)) if np.isfinite(noise_f).any() else 0.0
+                        noise_f = np.where(np.isfinite(noise_f), noise_f, _nz_med)
                     # ⚠ Сдвиг эгодвижения объявлен в пикселях сетки: у угловой сетки его единица —
                     # шаг клетки в центре, где он и мерен острым глазом.
                     dxf, dyf = dxf * (_fn_step := 1.0), dyf * _fn_step
