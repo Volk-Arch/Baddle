@@ -786,7 +786,17 @@ class EyeField:
                     _runs = np.split(_idx, np.flatnonzero(np.diff(_idx) > 1) + 1)
                     _best = max(_runs, key=len)
                     dz = abs(zc[_r_end] - zc[cr])
-                    dx = abs((0.5 * (_best[0] + _best[-1]) - cc0) / float(self._dy[_r_end, 0]))
+                    # ⊙⊙⊙⊙ БОКОВОЕ СМЕЩЕНИЕ ЦЕНТРА ПРОЛЁТА — ЧЕРЕЗ УГОЛ, А НЕ ЧЕРЕЗ ПИКСЕЛИ.
+                    # `X = z·tan θ` тождественно прежнему `(c − c₀)/dy` на равномерной сетке (там
+                    # `tan θ = (c − c₀)/f` и `z = f/dy`), но переживает сетку с переменным шагом —
+                    # а ЭТИМ правят руль, и потому оно первое из оставшихся пиксельных мест.
+                    # ⊙ Отсчёт от КУРСА уходит внутрь угла: `_th_x` уже мерится от него, и `cc0`
+                    # здесь больше не нужен — минус величина, которую приходилось держать верной.
+                    _cmid = 0.5 * (_best[0] + _best[-1])
+                    _th_mid = float(np.interp(_cmid, np.arange(len(self._th_x), dtype=float),
+                                              self._th_x))
+                    _x_mid = float(zc[_r_end]) * math.tan(_th_mid)
+                    dx = abs(_x_mid)
                     _dz, _dx = float(dz), float(dx)
                     _row_span = int(cr - _r_end)
                     _col_span = int(abs(0.5 * (_best[0] + _best[-1]) - cc0))
@@ -800,9 +810,7 @@ class EyeField:
                     # он свойство ПРОХОДИМОСТИ, а не разрешения спуска.
                     # ⊙ Величина безразмерна и физична: тангенс потребного курса, `вбок / вперёд`.
                     # Знак снят у мира замером (`steer > 0` ⇒ `car_x` УМЕНЬШАЕТСЯ), а не объявлен.
-                    self.aim = float(np.clip(
-                        -((0.5 * (_best[0] + _best[-1]) - cc0) / float(self._dy[_r_end, 0]))
-                        / max(dz, 1e-3), -1.0, 1.0))
+                    self.aim = float(np.clip(-_x_mid / max(dz, 1e-3), -1.0, 1.0))
                     if dz > 1e-3 and dx > 1e-3:
                         _v_curv = float(np.sqrt(mu_here * self.a_brake * dz * dz / (2.0 * dx)))
                         v_plan = min(v_plan, _v_curv)
