@@ -35,6 +35,13 @@ from utils.determinism import pin  # noqa: E402
 
 pin()
 
+# ⊙ ЗАКОН ИСТОЧНИКА ОБЯЗАТЕЛЕН: с 08-13 «что тут пол» спрашивает `figure`, а ожидаемый ход есть
+# ГЕОМЕТРИЯ КАМЕРЫ. Без него у органа нет вопроса и он молчит — на этом сутки стоял мёртвым
+# объектный этаж. Записи `media/` сняты CARLA: 90°, камера ровная.
+from process.carla_host import EYE_H_M as _EYE_H_M, v_design_h as _vdh  # noqa: E402
+_LAW = {"fov_deg": 90.0, "v_design": _vdh(_EYE_H_M), "eye_h": float(_EYE_H_M),
+        "horizon_frac": 0.5, "heading_frac": 0.5}
+
 
 def main():
     from api.runtime import Runtime

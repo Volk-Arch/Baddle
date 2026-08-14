@@ -47,8 +47,15 @@ from utils.determinism import pin  # noqa: E402
 
 pin()
 
+# ⊙ ЗАКОН ИСТОЧНИКА ОБЯЗАТЕЛЕН: с 08-13 «что тут пол» спрашивает `figure`, а ожидаемый ход есть
+# ГЕОМЕТРИЯ КАМЕРЫ. Без него у органа нет вопроса и он молчит — на этом сутки стоял мёртвым
+# объектный этаж. Записи `media/` сняты CARLA: 90°, камера ровная.
+from process.carla_host import EYE_H_M as _EYE_H_M, v_design_h as _vdh  # noqa: E402
+_LAW = {"fov_deg": 90.0, "v_design": _vdh(_EYE_H_M), "eye_h": float(_EYE_H_M),
+        "horizon_frac": 0.5, "heading_frac": 0.5}
+
 from api.runtime import Runtime  # noqa: E402
-from process.affordance_field import ground_domain  # noqa: E402
+from process.figure_ground import floor_of  # noqa: E402
 from process.carla_host import nearness  # noqa: E402
 
 DATA = os.path.join(_ROOT, "media", os.environ.get("RT_SET", "carla_truth_stereo"))
@@ -95,9 +102,8 @@ def main() -> int:
         except Exception as e:
             print(f"  [СТОП] кадр {i}: {e!r}")
             return 1
-        _y0g, _lo, _exc, _gate, _md = ground_domain(d)
-        _floor = np.zeros(d.shape, bool)
-        _floor[_y0g:] = ~(_exc > _gate)
+        _y0g, _flm = floor_of(d, _LAW)
+        _floor = _flm
         pos = dict(getattr(rt, "_object_pos", {}) or {})
         held = {s["id"] for s in (getattr(rt, "_object_last_seen", None) or [])}
         cur = []

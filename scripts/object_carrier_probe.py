@@ -79,8 +79,15 @@ from utils.determinism import pin  # noqa: E402
 
 pin()
 
+# ⊙ ЗАКОН ИСТОЧНИКА ОБЯЗАТЕЛЕН: с 08-13 «что тут пол» спрашивает `figure`, а ожидаемый ход есть
+# ГЕОМЕТРИЯ КАМЕРЫ. Без него у органа нет вопроса и он молчит — на этом сутки стоял мёртвым
+# объектный этаж. Записи `media/` сняты CARLA: 90°, камера ровная.
+from process.carla_host import EYE_H_M as _EYE_H_M, v_design_h as _vdh  # noqa: E402
+_LAW = {"fov_deg": 90.0, "v_design": _vdh(_EYE_H_M), "eye_h": float(_EYE_H_M),
+        "horizon_frac": 0.5, "heading_frac": 0.5}
+
 from adapters.phase_visual import set_retina, default_adapter  # noqa: E402
-from process.affordance_field import ground_domain  # noqa: E402
+from process.figure_ground import floor_of  # noqa: E402
 from process.carla_host import nearness  # noqa: E402
 from process.video import (_segment_objects, _feature_edge, _shape_signature,  # noqa: E402
                            _mask_chroma, _object_texture, _object_structure,
@@ -251,7 +258,7 @@ def main() -> int:
         sem = np.asarray(sems[i])
         ms = [np.asarray(m, dtype=bool) for m in (_segment_objects(fr, d) or [])]
         edge = _feature_edge(d, fr)
-        y0, _lo, _exc, _gate, _md = ground_domain(d)
+        _y0g, _flm = floor_of(d, _LAW)
         gts = _gt_regions(sem)
         gts.sort(key=lambda g: -g[2])
 

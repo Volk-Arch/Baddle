@@ -37,6 +37,13 @@ from utils.determinism import pin  # noqa: E402
 
 pin()
 
+# ⊙ ЗАКОН ИСТОЧНИКА ОБЯЗАТЕЛЕН: с 08-13 «что тут пол» спрашивает `figure`, а ожидаемый ход есть
+# ГЕОМЕТРИЯ КАМЕРЫ. Без него у органа нет вопроса и он молчит — на этом сутки стоял мёртвым
+# объектный этаж. Записи `media/` сняты CARLA: 90°, камера ровная.
+from process.carla_host import EYE_H_M as _EYE_H_M, v_design_h as _vdh  # noqa: E402
+_LAW = {"fov_deg": 90.0, "v_design": _vdh(_EYE_H_M), "eye_h": float(_EYE_H_M),
+        "horizon_frac": 0.5, "heading_frac": 0.5}
+
 
 def coarse_segments(depth, min_frac=0.004):
     """Силуэты по СВЯЗНОСТИ ГЛУБИНЫ, по всему кадру. Граница — разрыв глубины; бар берётся из
@@ -62,7 +69,7 @@ def coarse_segments(depth, min_frac=0.004):
 
 def main():
     from process.video import _segment_objects
-    from process.affordance_field import ground_domain
+    from process.figure_ground import floor_of
 
     dpath = os.path.join(DATA, "depths.npy")
     if not os.path.exists(dpath):
@@ -81,7 +88,7 @@ def main():
         ms = coarse_segments(dp)
         cur_c.append(len(cur))
         new_c.append(len(ms))
-        y0, *_ = ground_domain(dp)
+        y0, _flm = floor_of(dp, _LAW)
         H = dp.shape[0]
         a = 0
         sig = []

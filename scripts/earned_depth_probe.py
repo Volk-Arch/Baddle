@@ -50,6 +50,13 @@ BASE = float(_ENV_BASE) if _ENV_BASE else None
 from utils.determinism import pin  # noqa: E402
 
 pin()
+
+# ⊙ ЗАКОН ИСТОЧНИКА ОБЯЗАТЕЛЕН: с 08-13 «что тут пол» спрашивает `figure`, а ожидаемый ход есть
+# ГЕОМЕТРИЯ КАМЕРЫ. Без него у органа нет вопроса и он молчит — на этом сутки стоял мёртвым
+# объектный этаж. Записи `media/` сняты CARLA: 90°, камера ровная.
+from process.carla_host import EYE_H_M as _EYE_H_M, v_design_h as _vdh  # noqa: E402
+_LAW = {"fov_deg": 90.0, "v_design": _vdh(_EYE_H_M), "eye_h": float(_EYE_H_M),
+        "horizon_frac": 0.5, "heading_frac": 0.5}
 OK = []
 
 
@@ -60,7 +67,7 @@ def check(name, cond, detail=""):
 
 def main():
     import process.eye_field as EF
-    from process.affordance_field import ground_domain
+    from process.figure_ground import floor_of
     from process.metadrive_world import EYE_BASELINE_M, MetaDriveWorld
     # ⊗⊗ ПРОБА СРАВНИВАЛА РАЗНЫЕ ВЕЛИЧИНЫ. `_earned_disparity` отдаёт ДИСПАРИТЕТ (px), а `world.depth`
     # — БЛИЗОСТЬ (`nearness`, линейную по Z). Сопоставлять их как «две глубины» нельзя: у одной
@@ -96,8 +103,8 @@ def main():
             ra = np.argsort(np.argsort(a[ok])).astype(float)
             rb = np.argsort(np.argsort(b[ok])).astype(float)
             rho = float(np.corrcoef(ra, rb)[0, 1])
-            y0g = ground_domain(gift)[0]
-            y0e = ground_domain(earn)[0]
+            y0g = floor_of(gift, _LAW)[0]
+            y0e = floor_of(earn, _LAW)[0]
             out = {}
             for nm, d in (("дар", gift), ("зар", earn)):
                 f = EF.EyeField()
