@@ -50,6 +50,15 @@
     среди них НЕТ, поэтому счёт идёт по пешеходам и занижает истинную долю. Ноль пешеходов в
     прогоне означает «мир не задал вопроса», а не «периферия не нужна» — это печатается отдельно.
 
+  ④ ПЕРЕНОС ОСТРОЙ КАРТЫ В СЕТКУ ПЕРИФЕРИИ (`video._onto_wide`) — без него поле на широкой сетке
+    не получит ни глубины, ни фигуры. Судится НЕ тождеством формулы, а сверкой ДВУХ РЕАЛЬНЫХ
+    картинок: перенесённый острый кадр против широкого в области перекрытия.
+    · согласие высокое ⇒ геометрия верна (обе камеры прямолинейны и на одной позе, соответствие
+      пикселей ЛИНЕЙНО — тангенсы сокращаются, остаётся масштаб `f_о/f_ш` вокруг точки схода);
+    · низкое ⇒ перенос врёт, и всё, что на нём стоит, читать нельзя.
+    ⊕ печатается ДОЛЯ ПЛОЩАДИ широкого кадра, покрытая острым — это и есть «зона досягаемости
+    глаза» внутри периферии, и она обязана быть небольшой (у человека тоже).
+
 Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/wide_field_gate.py
      WF_FRAMES (60) · WF_SEED (0) · WF_DEG (150) · WF_W (512) · WF_H (288)
 """
@@ -113,11 +122,13 @@ def _both_edges(sem: np.ndarray, law: dict, z_lo: float = Z_LO,
 
 def main():
     from process.metadrive_world import MetaDriveWorld
+    from process.video import _onto_wide
 
     world = MetaDriveWorld(lights=[], city=True, seed=SEED, traffic=TRAFFIC,
                            wide_deg=DEG, wide_w=WW, wide_h=WH)
     acc = {k: {"edges": [], "road": []} for k in ("узкая", "широкая")}
     ped = {"обе": 0, "только периферия": 0, "только острая": 0, "нет": 0}
+    warp = {"corr": [], "cover": [], "best": [], "dy": [], "dx": []}
     t_narrow, t_wide = [], []
     law_n, law_w = None, None
     _lens = lambda nm: float(world.env.engine.get_sensor(nm).get_cam().node()   # noqa: E731
@@ -135,6 +146,35 @@ def main():
             if i < 4 or world.semantic is None:
                 continue                      # горизонт мерится по первым прямым кадрам
             law_n, law_w = world.depth_law(), world.wide_law()
+            # ④ перенос острого кадра в сетку периферии, судимый ДВУМЯ КАРТИНКАМИ
+            _gn = np.asarray(world.frame_hi, dtype=np.float32).mean(-1)
+            _gw = np.asarray(world.frame_wide, dtype=np.float32).mean(-1)
+            _mp = _onto_wide(_gn, law_n, law_w, _gw.shape)
+            _ok = np.isfinite(_mp)
+            warp["cover"].append(float(_ok.mean()))
+            if _ok.sum() > 500:
+                _a, _b = _mp[_ok], _gw[_ok]
+                if np.std(_a) > 1e-6 and np.std(_b) > 1e-6:
+                    warp["corr"].append(float(np.corrcoef(_a, _b)[0, 1]))
+                # ⊙ РАЗДЕЛИТЬ «ГЕОМЕТРИЯ ВРЁТ» И «РАЗРЕШЕНИЕ МЕШАЕТ»: ищется сдвиг, при котором
+                # согласие максимально. Нулевой сдвиг ⇒ остаток есть цена интерполяции; ненулевой
+                # ⇒ точка схода перенесена неверно, и это ЧИНИТСЯ, а не терпится.
+                _best = (-2.0, 0, 0)
+                for _dy in range(-4, 5):
+                    for _dx in range(-4, 5):
+                        _s = np.roll(np.roll(_mp, _dy, axis=0), _dx, axis=1)
+                        _m2 = np.isfinite(_s)
+                        if _m2.sum() < 500:
+                            continue
+                        _u, _v = _s[_m2], _gw[_m2]
+                        if np.std(_u) < 1e-6 or np.std(_v) < 1e-6:
+                            continue
+                        _c = float(np.corrcoef(_u, _v)[0, 1])
+                        if _c > _best[0]:
+                            _best = (_c, _dy, _dx)
+                warp["best"].append(_best[0])
+                warp["dy"].append(_best[1])
+                warp["dx"].append(_best[2])
             _pn = bool((np.asarray(world.semantic) == 3).any())
             _pw = bool((np.asarray(sem_w) == 3).any())
             ped["обе" if (_pn and _pw) else ("только периферия" if _pw else
@@ -181,6 +221,15 @@ def main():
     print(f"   острые буферы (rgb ⊕ depth ⊕ sem)   {mn(t_narrow):6.1f} мс")
     print(f"   периферия (rgb ⊕ sem, {WW}×{WH})     {mn(t_wide):6.1f} мс"
           f"   ⇒ +{mn(t_wide) / max(mn(t_narrow), 1e-6) * 100:.0f}% к рендеру")
+
+    print()
+    print("④ ПЕРЕНОС ОСТРОЙ КАРТЫ В СЕТКУ ПЕРИФЕРИИ — сверка двух РЕАЛЬНЫХ картинок")
+    print(f"   согласие перенесённого острого с широким  {mn(warp['corr']):+.3f}")
+    print(f"   покрыто острым полем                      {mn(warp['cover']) * 100:.1f}% площади")
+    print(f"   лучшее согласие при сдвиге                {mn(warp['best']):+.3f} "
+          f"при (dy {mn(warp['dy']):+.1f}, dx {mn(warp['dx']):+.1f}) px")
+    _shifted = abs(mn(warp["dy"])) > 0.5 or abs(mn(warp["dx"])) > 0.5
+    print(f"   ⇒ {'⚠⚠ ТОЧКА СХОДА ПЕРЕНЕСЕНА НЕВЕРНО — сдвиг ненулевой, чинить перенос' if _shifted else 'ГЕОМЕТРИЯ ВЕРНА: лучший сдвиг НУЛЕВОЙ, остаток есть цена интерполяции'}")
 
     print()
     _tot = max(sum(ped.values()), 1)

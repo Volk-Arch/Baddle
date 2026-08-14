@@ -83,6 +83,37 @@ def _block_max(sem, hw):
     return a[:h, :w].reshape(th, sy, tw, sx).max(1).max(2).astype(a.dtype)
 
 
+def _onto_wide(arr, law_n, law_w, hw_w, order: int = 1):
+    """Карта, снятая ОСТРЫМ глазом, — в сетке ПЕРИФЕРИИ. Вне острого поля `nan`, и это не дыра,
+    а честный ответ: там этой величины НЕ СУЩЕСТВУЕТ.
+
+    ⊙⊙⊙⊙ СООТВЕТСТВИЕ ПИКСЕЛЕЙ ДВУХ КАМЕР ЛИНЕЙНО, И ЭТО НЕ ПРИБЛИЖЕНИЕ. Обе прямолинейные и
+    сидят на ОДНОЙ позе, а прямолинейная проекция и есть `x = f·tan θ`: у общего луча
+    `(c_ш − c₀_ш)/f_ш = tan θ = (c_о − c₀_о)/f_о`. Тангенсы сокращаются, остаётся масштаб `f_о/f_ш`
+    вокруг точки схода — той самой, которую обе камеры объявляют своим законом (`heading_frac` ·
+    `horizon_frac`). Ни одной подгонки, и перенос переживает поворот глаза: точка схода едет вместе
+    с ним у обеих.
+    ⚠ Сложить бы их «по центру кадра» — и совпадение было бы верным ровно при нулевом повороте и
+    равных аспектах, то есть молчащим ровно там, где мы уже горели четырежды."""
+    from scipy.ndimage import map_coordinates
+    a = np.asarray(arr, dtype=float)
+    hn, wn = a.shape[0], a.shape[1]
+    hw, ww = int(hw_w[0]), int(hw_w[1])
+    f_n = 0.5 * wn / max(math.tan(math.radians(float(law_n["fov_deg"])) * 0.5), 1e-9)
+    f_w = 0.5 * ww / max(math.tan(math.radians(float(law_w["fov_deg"])) * 0.5), 1e-9)
+    k = f_n / f_w
+    c0n = float(law_n.get("heading_frac", 0.5)) * wn - 0.5
+    r0n = float(law_n.get("horizon_frac", 0.5)) * hn
+    c0w = float(law_w.get("heading_frac", 0.5)) * ww - 0.5
+    r0w = float(law_w.get("horizon_frac", 0.5)) * hw
+    rr, cc = np.mgrid[0:hw, 0:ww].astype(np.float64)
+    cn = c0n + k * (cc - c0w)
+    rn = r0n + k * (rr - r0w)
+    out = map_coordinates(a, [rn, cn], order=order, mode="constant", cval=np.nan)
+    out[(cn < 0) | (cn > wn - 1) | (rn < 0) | (rn > hn - 1)] = np.nan
+    return out
+
+
 def _on_grid(depth, conf, hw):
     """(близость, УВЕРЕННОСТЬ) на опорной сетке — обе величины одной и той же клетки.
 
