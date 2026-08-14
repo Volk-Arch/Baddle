@@ -2189,132 +2189,6 @@ class VideoStream:
         self._frames.append(g)
         self._frames = self._frames[-self.activity_window:]
 
-    def _field_movers(self, dx, dy, scale, rel_thick, depth=None, conf=None, churn=None):
-        """Standing-mass blobs + their velocities for the affordance field's time race. Centroids are
-        matched thick-to-thick with the PREVIOUS frame's centroids warped by the SAME egomotion
-        (dx,dy,scale) the window warp uses — otherwise my own motion reads as «everything moves»
-        (probe v1: an uncompensated diff gave the crosser +200px/s sideways). Top-3 blobs.
-        Returns the BEV field's mover contract: (col_px, foot_row_px, rad_px, vcol_px_s, vrow_px_s) —
-        ⊙⊙ ВСЁ В ПИКСЕЛЯХ КАДРА, и это не форма ради формы (08-04). Прежде пятно отдавало полю СВОЮ
-        БЛИЗОСТЬ и её скорость, а поле переводило их своим законом — то есть у одной величины было
-        два владельца, и мерено, что близость t ∈ [0,1] попадала в геометрическую ветку как
-        дальность. Теперь пятно отдаёт то, что реально измерено В ИЗОБРАЖЕНИИ (столбец и строка
-        ОПОРЫ — точка касания пола), а мир из этого выводит ОДНА проекция поля.
-        `depth` — the caller's tick-consistent snapshot (a parallel thin tick republishes _depth_map)."""
-        from process.delay_compare import looming_at
-        depth = self._depth_map if depth is None else depth
-        h, w = depth.shape
-        # ⊗⊗⊗⊗ «ЧТО ТОРЧИТ» ПРИХОДИТ ГОТОВЫМ, И ЭТО ДРУГОЙ ВОПРОС, А НЕ ТА ЖЕ ВЕЛИЧИНА ДЕШЕВЛЕ.
-        # Здесь стоял `ground_domain`: `excess = близость − МЕДИАНА СВОЕЙ СТРОКИ > mean + 2σ`. Это
-        # основание отменено 08-13 целиком — у СЛЕДА объекта дальность вещи равна дальности пола,
-        # и разность там тождественно ноль, поэтому вопрос про ЗНАЧЕНИЕ не имел ответа ровно там,
-        # где стоя́т препятствия. Поле переехало на вопрос про ХОД (`figure`), а движители остались
-        # на снесённом — то есть машины искались тем, чем машину увидеть нельзя.
-        # ⊙ Притязание отдельной строкой больше не нужно: у `figure` оно ВНУТРИ — сколько строк
-        # взять, чтобы ход пола поднялся над шумом канала, ВЫВОДИТСЯ из самого шума, а не хватило
-        # кадра — ответ `NaN`, а не «объект». Прежний гейт `conf·excess ≥ σ₀` был тем же
-        # утверждением, приделанным снаружи к величине, которая его не несла.
-        _ch = np.asarray(churn, dtype=bool) if churn is not None else None
-        if _ch is None or _ch.shape != depth.shape:
-            return []          # ⊙ первый тик: остатка ещё нет — сказать «не знаю», а не выдумать
-        y0 = 0
-        blobs = []
-        m = _ch
-        if m.any():
-            from scipy.ndimage import label as _label
-            lbl, n = _label(m)
-            sizes = np.bincount(lbl.ravel()); sizes[0] = 0
-            for i in np.argsort(sizes)[::-1][:3]:
-                if sizes[i] < 8:
-                    break
-                ys, xs = np.where(lbl == i)
-                blobs.append((float(ys.mean()) + y0, float(xs.mean()),
-                              float(np.sqrt(sizes[i] / np.pi)),
-                              float(ys.max()) + y0))     # центроид для СЛЕЖЕНИЯ + ОПОРА для проекции
-        dt = max(float(rel_thick) * 0.18, 1e-3)
-        # A mass has INERTIA — its velocity cannot jump tick to tick (Igor: «мир не меняется
-        # мгновенно; расчёт от кадра к кадру не должен скакать»). The raw two-tick centroid diff
-        # divided by 0.18s turned every pixel of segmentation noise into a huge velocity spike:
-        # the mover's bump breathed, φ breathed, v_open jumped by 0.66 p90 on an EMPTY straight
-        # (jitter probe 2026-07-05). Tracks now carry the constant-velocity MLE — the cumulative
-        # mean v̂ += (v_meas − v̂)/n — with a self-relative residual reset: a residual above the
-        # track's own spread = a real manoeuvre, restart the estimate. Not an EMA primitive: n
-        # grows, the estimator converges; the reset is what keeps it honest under turns.
-        tracks = getattr(self, "_mover_tracks", [])
-        new_tracks = []
-        movers = []
-        for (ry, rx, rad, foot) in blobs:
-            best = None
-            for tr in tracks:
-                wy2 = (tr["y"] - h / 2.0) * scale + h / 2.0 + dy
-                wx2 = (tr["x"] - w / 2.0) * scale + w / 2.0 + dx
-                d2 = (wy2 - ry) ** 2 + (wx2 - rx) ** 2
-                if d2 < 25 ** 2 and (best is None or d2 < best[0]):
-                    best = (d2, wy2, wx2, tr)
-            if best is None:
-                new_tracks.append({"y": ry, "x": rx, "vy": 0.0, "vx": 0.0, "n": 0, "r2": 0.0})
-                continue
-            _d2, wy2, wx2, tr = best
-            tracks.remove(tr)                              # one blob per track
-            vy_m, vx_m = (ry - wy2) / dt, (rx - wx2) / dt
-            n = tr["n"]
-            if n >= 1:
-                res = float(np.hypot(vy_m - tr["vy"], vx_m - tr["vx"]))
-                sig = float(np.sqrt(tr["r2"] / max(n, 1))) + 1e-6
-                if n >= 3 and res > 2.5 * sig:
-                    n = 0                                  # manoeuvre — the constant-v model broke
-                else:
-                    tr["r2"] += res * res
-            k = 1.0 / (n + 1.0)
-            tr["vy"] += (vy_m - tr["vy"]) * k
-            tr["vx"] += (vx_m - tr["vx"]) * k
-            tr["n"] = n + 1
-            tr["y"], tr["x"] = ry, rx
-            # ⊗⊗⊗⊗ И РАСШИРЕНИЕ — ВТОРАЯ ПОЛОВИНА ТОГО ЖЕ ВОПРОСА. Ниже стоял ОДИН гейт, по
-            # СМЕЩЕНИЮ, и он систематически выбрасывал ровно то, что опасно: масса на курсе
-            # столкновения ПО ОПРЕДЕЛЕНИЮ почти не смещается в изображении — она стоит в фокусе
-            # расширения и только РАСТЁТ. Мерено 08-07: у найденных движителей медианная |v| по
-            # строке 0.42 px/с против 7.64 по столбцу (все поперечные), лежат они на ~35 высот
-            # глаза ВБОК, и гонка поля не срабатывала НИ РАЗУ при 16 ударах «встречка» за прогон.
-            new_tracks.append(tr)
-            # a MOVER is a mass that would displace by more than its own size within the field's
-            # horizon (~2s) — its own radius sets the scale. Static masses (buildings, poles) stay
-            # geometry (the occupied cells already carry them); listing them as movers double-counted
-            # and, with the uncertainty cone, inflated them into road-blockers (deadlock 2026-07-03).
-            _crossing = float(np.hypot(tr["vy"], tr["vx"])) * 2.0 > rad
-            # ⊙⊙ ТОТ ЖЕ ГОРИЗОНТ, ТА ЖЕ ФОРМА, И ФИЗИКА ДАРОМ. Угловой размер приближающегося
-            # растёт как `dθ/dt = θ/τ`, где τ — время до контакта. Значит «вырастет больше своего
-            # размера за те же ~2 с» ЕСТЬ `τ < 2 с` — оптическая τ Ли, снятая БЕЗ ВСЯКОЙ ГЛУБИНЫ.
-            # ⊗⊗⊗⊗ И МЕРИТСЯ ОНА ТЕПЕРЬ ПРИМИТИВОМ, А НЕ ПРОИЗВОДНОЙ ПЛОЩАДИ СЕГМЕНТА. Здесь стояло
-            # `vrad = d(rad)/dt` с накопительным средним: радиус брался из площади пятна, то есть
-            # ДЫШАЛ вместе с гейтом массы, а сказать «я не знаю» этой величине было НЕЧЕМ (подпорку
-            # приходилось ставить сглаживанием). Это же и есть считывание ③ «задержать ⊕ сравнить»
-            # на семействе МАСШТАБА, написанное заново вместо взятого — ровно то, что запрещает
-            # литмус. Теперь зовётся `delay_compare.looming_at`: окно кратно радиусу вещи, ответ —
-            # масштаб наилучшего совпадения СОДЕРЖИМОГО. Мерено против истинной τ мира
-            # (`looming_readout_probe`): ложных тревог вдвое меньше при том же числе пропусков.
-            # ⊙ `_frames[-2]` уже снесён моим движением (варп окна сдвигом ⊕ зумом) ⇒ остаточный
-            # масштаб есть приближение ВЕЩИ, а не мой ход вперёд. `s = 1 + dt/τ` ⇒ `τ < 2 с` это
-            # `s − 1 > dt/2`. Ни новой константы: горизонт тот же, что у смещения.
-            # ⚠ ЦЕНА НАЗВАНА, А НЕ ЗАПЛАЧЕНА МОЛЧА: перебор идёт scipy по одному кандидату —
-            # 1.5 мс на мелком пятне и 4.5 на крупном, то есть до ~13 мс на три пятна в толстом
-            # тике (мерено). Дешевле было бы батчем на устройстве, но это ровно тот компромисс
-            # «орган оставляет себе физику», из-за которого и появился `select`. Пока цена ниже
-            # порога заметности на эталоне, платим её и держим ОДНО считывание.
-            # ⊙⊙ И СЧИТЫВАНИЕ РУЧАЕТСЯ ЗА СЕБЯ СОГЛАСИЕМ, а не запасом над тождеством. Мерено
-            # 08-08 на 1162 парах: у ВЕРНЫХ вердиктов согласие 0.794 против 0.453 у ошибочных, а
-            # запас ведёт себя ОБРАТНО (0.014 против 0.052) — он мерит силу преобразования, а не
-            # надёжность чтения. Бар здесь тождественный, не подобранный: отрицательное согласие
-            # значит, что лучшее в семействе АНТИ-коррелировано, то есть притязания нет вовсе.
-            _look = (looming_at(self._frames[-1], self._frames[-2], ry, rx, rad)
-                     if len(getattr(self, "_frames", ())) >= 2 else None)
-            _approaching = (_look is not None and float(_look[1]) > 0.0
-                            and (float(_look[0]) - 1.0) > dt / 2.0)
-            if _crossing or _approaching:
-                movers.append((rx, foot, rad, tr["vx"], tr["vy"]))  # the projection's mover contract
-        self._mover_tracks = new_tracks
-        return movers
-
     def _select_gaze(self, arr, full: bool = True):
         """GAZE SELECTION — the fast half of foveation (the fast-thin steering tick runs ONLY this):
         saccade priority (contrast ⊕ colour ⊕ motion ⊕ centre) × the forward-gaze horizon band ×
@@ -3200,8 +3074,6 @@ class VideoStream:
                                          shift=(0.0, float(dxf)))
                     _res_f = np.isfinite(_agf) & (_agf < 0.5)
                 self._prev_depth_f = np.asarray(depth_f, dtype=float).copy()
-                movers = self._field_movers(dxf, dyf, scale, rel_thick, depth=depth_f,
-                                            conf=conf_f, churn=_res_f)
                 # ONE field instance across ticks — it carries the short-term spatial memory
                 # (пере-варпится моим же движением; свежий stream = свежая память)
                 fobj = getattr(self, "_field_obj", None)
@@ -3369,7 +3241,7 @@ class VideoStream:
                 else:
                     self._par_travel = _acc
                     self._par_dx = _acc_dx
-                self._last_field = fobj.build(depth_f, image=lk.field, movers=movers,
+                self._last_field = fobj.build(depth_f, image=lk.field,
                                               speed_frac=spd,
                                               nav=float(nav), law=law, conf=conf_f,
                                               noise_px=noise_f, floor=_floor_f, z_meas=_z_h,
