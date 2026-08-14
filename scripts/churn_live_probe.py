@@ -109,7 +109,7 @@ def run(traffic):
             lim = getattr(fld, "_limits", None) or {}
             if "churn_share" in lim:
                 churn.append(float(lim["churn_share"]))
-                dvis.append(float(lim.get("d_vis", float("nan"))))
+                dvis.append(float(lim.get("free_ahead", float("nan"))))
                 blocked.append(float(lim.get("blocked_share", float("nan"))))
                 vop.append(float(getattr(fld, "v_open", float("nan")) or 0.0))
                 # ⊙⊙ ТРЕТЬЯ ДОЛЯ — «НЕ ЗНАЮ», и без неё вопрос не решается. Свободный пробег

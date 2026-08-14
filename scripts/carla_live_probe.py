@@ -124,7 +124,7 @@ def main():
                     pass
             fld = getattr(vs, "_last_field", None)
             rows.append((
-                float((getattr(fld, "_limits", {}) or {}).get("d_vis", np.nan)) if fld else np.nan,
+                float((getattr(fld, "_limits", {}) or {}).get("free_ahead", np.nan)) if fld else np.nan,
                 float(getattr(rt, "_place_agree", np.nan) or np.nan),
                 float(getattr(vs, "_pace_abs", 0.0) or 0.0),
                 float((getattr(vs, "_gaze", None) or (0.5, 0.5))[0]),

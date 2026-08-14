@@ -109,7 +109,7 @@ def run_one(seed):
                                 speed_frac=max(0.05, float(getattr(vs, "_pace_abs", 0.35))),
                                 semantic=world.semantic, law=world.depth_law(), dt_s=0.06)
                     ring.append((corridor(f_sub), corridor(f_tru),
-                                 float((f_sub._limits or {}).get("d_vis", np.nan)),
+                                 float((f_sub._limits or {}).get("free_ahead", np.nan)),
                                  float(world.speed)))
             if int(kinds or 0) & ~1 and len(ring) >= BACK // 2:
                 events.append((int(kinds or 0), list(ring)))

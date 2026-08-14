@@ -93,7 +93,7 @@ def run(traffic):
             n += 1
             occ_cells.append(float((f.state == 2).mean()))
             lim = getattr(f, "_limits", {}) or {}
-            d_vis.append(float(lim.get("d_vis", float("nan"))))
+            d_vis.append(float(lim.get("free_ahead", float("nan"))))
             v_open.append(float(getattr(f, "v_open", float("nan"))))
             movers.append(len(getattr(f, "movers", ()) or ()))
             b = str(getattr(f, "block", "none"))

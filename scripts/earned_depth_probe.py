@@ -114,7 +114,7 @@ def main():
                     break
                 lim = f._limits or {}
                 out[nm] = dict(occ=float((f.state == 2).mean()),
-                               d_vis=float(lim.get("d_vis", np.nan)),
+                               d_vis=float(lim.get("free_ahead", np.nan)),
                                v_plan=float(lim.get("v_plan", np.nan)),
                                pedal=float(f.pedal), v_open=float(f.v_open),
                                st=f.state.copy(), dy=f._dy[:, 0].copy(), fpx=f._fpx)
@@ -135,7 +135,7 @@ def main():
     print(f"кадров {len(rows)} · сид {SEED} · база {(BASE or EYE_BASELINE_M)*1000:.0f} мм")
     print("⊙ исключено из постановки: дальняя половина строк · крайние 15% столбцов\n")
     print(f"{'величина':<16}{'ДАРОВАЯ':>12}{'ЗАРАБОТАННАЯ':>15}{'отношение':>12}")
-    for k, lbl in (("occ", "занято клеток"), ("d_vis", "видимая даль"),
+    for k, lbl in (("occ", "занято клеток"), ("d_vis", "пробег по коридору"),
                    ("v_plan", "v_plan"), ("pedal", "педаль"), ("v_open", "v_open")):
         g, r = m(k), e(k)
         rat = (r / g) if abs(g) > 1e-9 else float("nan")
