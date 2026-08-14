@@ -49,6 +49,11 @@ from adapters.phase_visual import set_retina  # noqa: E402
 from process.affordance_field import ground_domain  # noqa: E402
 from process.carla_host import nearness  # noqa: E402
 from process.video import _segment_objects  # noqa: E402
+from process.carla_host import EYE_H_M, v_design_h  # noqa: E402
+
+#: ⊙ 90° — угол, которым снята `media` (`carla_host._CAM_FOV` объявлен внутри захвата, не модулем).
+_LAW = {"fov_deg": 90.0, "v_design": v_design_h(EYE_H_M),
+        "eye_h": float(EYE_H_M), "horizon_frac": 0.5, "heading_frac": 0.5}
 
 DATA = os.path.join(_ROOT, "media", os.environ.get("RT_SET", "carla_truth"))
 N = int(os.environ.get("TR_N", 60))
@@ -83,7 +88,11 @@ def main() -> int:
         set_retina(fr.shape[1])
         d = nearness(np.asarray(deps[i], dtype=float))
         sem = np.asarray(sems[i])
-        ms = [np.asarray(m, dtype=bool) for m in (_segment_objects(fr, d) or [])]
+        # ⚠⚠ ЗАКОН ИСТОЧНИКА ОБЯЗАТЕЛЕН: с 08-13 `figure` спрашивает ХОД пола, а ожидаемый ход есть
+        # ГЕОМЕТРИЯ КАМЕРЫ. Без закона у органа нет вопроса и он честно отдаёт `[]` — а проба читала
+        # это как «этаж ничего не находит» (масок 0, найдено 0/1023). Судили мёртвый орган.
+        # ⊙ Запись снята CARLA своей оптикой, её и объявляем — камера там ровная, горизонт посередине.
+        ms = [np.asarray(m, dtype=bool) for m in (_segment_objects(fr, d, law=_LAW) or [])]
         # ⊙ ПОЛ, КАКИМ ЕГО ВИДИТ ОРГАН — тем же вызовом, что и сегментатор внутри себя. Нужен, чтобы
         # спросить: не вычёркивает ли ЧИСТО ГЛУБИННАЯ проверка «фигура или пол» то, что граница,
         # инвариантная к признаку, нашла. Машина впереди стоит на дальности дороги под собой.
