@@ -2154,7 +2154,7 @@ class VideoStream:
         self._frames.append(g)
         self._frames = self._frames[-self.activity_window:]
 
-    def _field_movers(self, dx, dy, scale, rel_thick, depth=None, conf=None):
+    def _field_movers(self, dx, dy, scale, rel_thick, depth=None, conf=None, fig=None):
         """Standing-mass blobs + their velocities for the affordance field's time race. Centroids are
         matched thick-to-thick with the PREVIOUS frame's centroids warped by the SAME egomotion
         (dx,dy,scale) the window warp uses — otherwise my own motion reads as «everything moves»
@@ -2166,19 +2166,30 @@ class VideoStream:
         дальность. Теперь пятно отдаёт то, что реально измерено В ИЗОБРАЖЕНИИ (столбец и строка
         ОПОРЫ — точка касания пола), а мир из этого выводит ОДНА проекция поля.
         `depth` — the caller's tick-consistent snapshot (a parallel thin tick republishes _depth_map)."""
-        from process.affordance_field import ground_domain
         from process.delay_compare import looming_at
         depth = self._depth_map if depth is None else depth
-        y0, lower, excess, gate, _med = ground_domain(depth)
         h, w = depth.shape
+        # ⊗⊗⊗⊗ «ЧТО ТОРЧИТ» ПРИХОДИТ ГОТОВЫМ, И ЭТО ДРУГОЙ ВОПРОС, А НЕ ТА ЖЕ ВЕЛИЧИНА ДЕШЕВЛЕ.
+        # Здесь стоял `ground_domain`: `excess = близость − МЕДИАНА СВОЕЙ СТРОКИ > mean + 2σ`. Это
+        # основание отменено 08-13 целиком — у СЛЕДА объекта дальность вещи равна дальности пола,
+        # и разность там тождественно ноль, поэтому вопрос про ЗНАЧЕНИЕ не имел ответа ровно там,
+        # где стоя́т препятствия. Поле переехало на вопрос про ХОД (`figure`), а движители остались
+        # на снесённом — то есть машины искались тем, чем машину увидеть нельзя.
+        # ⊙ Притязание отдельной строкой больше не нужно: у `figure` оно ВНУТРИ — сколько строк
+        # взять, чтобы ход пола поднялся над шумом канала, ВЫВОДИТСЯ из самого шума, а не хватило
+        # кадра — ответ `NaN`, а не «объект». Прежний гейт `conf·excess ≥ σ₀` был тем же
+        # утверждением, приделанным снаружи к величине, которая его не несла.
+        _fg = np.asarray(fig, dtype=float) if fig is not None else None
+        if _fg is None or _fg.shape != depth.shape:
+            return []
+        y0 = 0
         blobs = []
-        m = excess > gate
-        # ⊙ ТО ЖЕ ПРИТЯЗАНИЕ, ЧТО У ПОЛЯ: движитель есть масса, а массой считается только то, за
-        # что канал ручается — заявленная ошибка `σ₀/c` меньше заявленного ИЗБЫТКА. Без этой
-        # строки поле перестало бы верить выдумке, а гонка темпа продолжала бы рождать из неё
-        # пятна и укорачивать видимую даль — правка осталась бы подключённой ровно наполовину.
-        if conf is not None and np.shape(conf) == depth.shape:
-            m = m & (np.asarray(conf, float)[y0:] * excess >= PHASE_NOISE_PX)
+        # ⊙ КАНДИДАТ — ОБЛАСТЬ, А НЕ КЛЕТКА. Отдельная клетка, прошедшая гейт, вещью не является:
+        # `regions` режет связное по СВОЕЙ глубине (две слипшиеся вещи стоят на разных дальностях)
+        # и требует минимального размера. Это и есть ответ органа на «что здесь предмет».
+        from process.figure_ground import regions as _regions_fg
+        _lab, _ = _regions_fg(_fg, np.asarray(depth, dtype=float))
+        m = _lab > 0
         if m.any():
             from scipy.ndimage import label as _label
             lbl, n = _label(m)
@@ -3108,8 +3119,30 @@ class VideoStream:
                     noise_f = PHASE_NOISE_PX
                 _k = depth_f.shape[1] / max(np.shape(depth_now)[1], 1)
                 dxf, dyf = float(dx) * _k, float(dy) * _k
+                # the sensor's declared nearness law (rectification-grade): the sim world hands its
+                # own; the disparity path is the pinhole family with an uncalibrated scale for now
+                law = getattr(self, "_depth_law", None) or {"fov_deg": 90.0, "v_design": 1.0}
+                # ⊗⊗⊗⊗ ФИГУРА НА СЕТКЕ ПОЛЯ СЧИТАЕТСЯ ЗДЕСЬ, ОДИН РАЗ, И ЕЁ ЧИТАЮТ ОБА ПОТРЕБИТЕЛЯ.
+                # Прежде «что торчит» отвечалось на этой плотности ДВАЖДЫ и РАЗНЫМИ вопросами:
+                # поле — ходом (`figure`), а движители — снесённым `ground_domain` (медиана строки ⊕
+                # глобальный бар ⊕ `_GATE_K`). Второе основание отменено 08-13 по названной причине
+                # (у следа объекта разность дальностей тождественно ноль), но пережило свой снос в
+                # ДРУГОМ потребителе — класс «producer пережил потребителя», только наизнанку.
+                # ⊙ И параметр `fig` у `EyeField.build` был мёртв с ОБОИХ концов: зовущий не
+                # передавал, тело перезатирало его собственным вызовом строкой ниже комментария,
+                # который обещал «фигура приходит ГОТОВОЙ». Теперь обещание исполнено.
+                # ⊙⊙ Считать её ДО среза горизонтом ещё и точнее: партнёрская строка ищется в обе
+                # стороны, и у полной сетки соседи есть сверху, а у срезанной их нет.
+                # ⚠ Два вызова `figure` за тик ОСТАЮТСЯ — на этой сетке и на полной, — и это не
+                # дубль, а две ПЛОТНОСТИ одного органа (`vision-pipeline` §каскад). Снят третий.
+                from process.figure_ground import figure as _figure_fg
+                _floor_f = _floor_nearness(depth_f.shape[0], depth_f.shape[1], law)
+                _err_f = (np.asarray(noise_f, dtype=float)
+                          / np.maximum(np.asarray(conf_f, dtype=float), 1e-6)
+                          if conf_f is not None else noise_f)
+                _fig_f = _figure_fg(depth_f, _floor_f, _err_f)
                 movers = self._field_movers(dxf, dyf, scale, rel_thick, depth=depth_f,
-                                            conf=conf_f)
+                                            conf=conf_f, fig=_fig_f)
                 # ⊗ ВЕРХНИЙ ЗАЖИМ СНЯТ (08-05): он и был «`speed_frac` зажат единицей» из roadmap.
                 # Пока величина означала долю своего пика, зажим ничего не портил — она и так не
                 # выходила за 1. Теперь она абсолютна, и потолок означал бы «поле не знает, что я
@@ -3117,9 +3150,6 @@ class VideoStream:
                 # Нижний остаётся: 0.05 — не подгонка, а «я всё-таки двигаюсь», иначе тормозной путь
                 # обращается в ноль и обязательный участок исчезает.
                 spd = float(max(0.05, self._pace_abs))
-                # the sensor's declared nearness law (rectification-grade): the sim world hands its
-                # own; the disparity path is the pinhole family with an uncalibrated scale for now
-                law = getattr(self, "_depth_law", None) or {"fov_deg": 90.0, "v_design": 1.0}
                 # ONE field instance across ticks — it carries the short-term spatial memory
                 # (пере-варпится моим же движением; свежий stream = свежая память)
                 fobj = getattr(self, "_field_obj", None)
@@ -3227,7 +3257,8 @@ class VideoStream:
                 # РАЗНЫХ ПЛОТНОСТЯХ по замыслу — поле на своей сетке (144×256), глубина и сегментация
                 # на ПОЛНОЙ (576×1024), см. `vision-pipeline` §«каскад плотностей». Два вызова тут не
                 # дубль, а две плотности одного ОРГАНА; общим обязан быть орган, а не вызов.
-                _floor = _floor_nearness(depth_f.shape[0], depth_f.shape[1], law)
+                # ⊙ Профиль пола и фигура НА ЭТОЙ плотности посчитаны выше, до движителей — их
+                # читают оба здешних потребителя, и третьего счёта больше нет.
 
                 # ⊗⊗⊗⊗ ДАЛЬНОСТЬ КЛЕТКИ — ОТ ИЗМЕРЕНИЯ, А НЕ ОТ СТРОКИ (рамка Игоря 08-13).
                 # Поле выводило из строки ВСЁ, включая `z = f/dy`, то есть считало, что всё видимое
@@ -3289,8 +3320,8 @@ class VideoStream:
                 self._last_field = fobj.build(depth_f, image=lk.field, movers=movers,
                                               speed_frac=spd,
                                               nav=float(nav), law=law, conf=conf_f,
-                                              noise_px=noise_f, floor=_floor, z_meas=_z_h,
-                                              ego_dx_px=float(dxf),
+                                              noise_px=noise_f, floor=_floor_f, z_meas=_z_h,
+                                              fig=_fig_f, ego_dx_px=float(dxf),
                                               dt_s=float(rel_thick) * 0.18)
                 # LOOK WHERE YOU WANT TO ARRIVE (Igor / racing rule): the fovea looks AHEAD, swung
                 # LATERALLY toward where the predicted path leads — into the corner, not straight. The
