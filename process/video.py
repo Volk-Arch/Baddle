@@ -3247,6 +3247,11 @@ class VideoStream:
                 # ⊗ Опора НЕ в точке взгляда: та есть точка прицела, то есть сам фокус расширения,
                 # где смещения нет ни у кого (мерено: 0% конечных). Берётся клетка НАИБОЛЬШЕГО
                 # смещения — там же и наилучше обусловленный делитель.
+                # ⊗⊗⊗⊗ И ФОКУС БРАЛСЯ В ЦЕНТРЕ КАДРА — а он лежит на ГОРИЗОНТЕ. Камера смотрит вниз,
+                # горизонт мерен на 0.392 высоты, то есть промах составлял 62 строки из 576 (10.8%
+                # высоты кадра). Фокус расширения и точка схода горизонтальных направлений — ОДНА
+                # точка, её объявляет источник (`heading_frac`/`horizon_frac`), и поле её уже берёт;
+                # параллакс брал середину. Две величины на одно место — так они и разъехались.
                 self._z_par = self._still = None
                 _pl = getattr(self, "_prev_look_full", None)
                 _g = np.asarray(lk.field, np.float32)
@@ -3254,8 +3259,13 @@ class VideoStream:
                 if _pl is not None and _pl.shape == _g.shape:
                     from process.delay_compare import range_from_motion, range_relative
                     _tr = max(float(getattr(self, "_par_travel", 0.0)), 1e-3)
-                    _zp, _ap, _mp, _ = range_from_motion(_g, _pl, _tr, (_g.shape[0] * 0.5,
-                                                         _g.shape[1] * 0.5), 1.0, 200.0, n=16, win=9)
+                    _foe_p = (float(law.get("horizon_frac", 0.5)) * _g.shape[0],
+                              float(law.get("heading_frac", 0.5)) * _g.shape[1] - 0.5)
+                    # ⊙ Поворот НАКАПЛИВАЕТСЯ вместе с проездом: опорный кадр держится, пока проезд
+                    # не набран, значит и рыскание вычитается за тот же промежуток, а не за тик.
+                    _sh = (0.0, float(getattr(self, "_par_dx", 0.0)))
+                    _zp, _ap, _mp, _ = range_from_motion(_g, _pl, _tr, _foe_p,
+                                                         1.0, 200.0, n=16, win=9, shift=_sh)
                     # ⊙ «НЕ ТЕЧЁТ» — то же считывание: `q ≈ 0` есть предел `z → потолок` при
                     # уверенном согласии. Обратный градиент, а не отдельный орган.
                     self._still = np.isfinite(_ap) & (_ap > 0.5) & (_zp >= 0.98 * 200.0)
@@ -3268,11 +3278,14 @@ class VideoStream:
                         if _zf > 1e-3:
                             self._z_par = range_relative(_zp, _ap, _fr_, _zf)
                 _acc = float(getattr(self, "_par_travel", 0.0)) +                     abs(float(spd)) * float(v_design) * float(rel_thick) * 0.18
+                _acc_dx = float(getattr(self, "_par_dx", 0.0)) + float(dxf)
                 if _pl is None or _acc >= 1.0:
                     self._prev_look_full = _g
                     self._par_travel = 0.0
+                    self._par_dx = 0.0
                 else:
                     self._par_travel = _acc
+                    self._par_dx = _acc_dx
                 self._last_field = fobj.build(depth_f, image=lk.field, movers=movers,
                                               speed_frac=spd,
                                               nav=float(nav), law=law, conf=conf_f,

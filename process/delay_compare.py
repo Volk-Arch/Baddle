@@ -270,20 +270,22 @@ def agree_local(a, b, win):
     return out
 
 
-def zoom_about(img, s, foe):
+def zoom_about(img, s, foe, shift=(0.0, 0.0)):
     """Зум вокруг ПРОИЗВОЛЬНОЙ точки — вокруг фокуса расширения, а не вокруг центра кадра.
 
     ⊙ Фокус есть та точка, куда я еду: при движении вперёд мир расширяется ИЗ НЕЁ. `scale_about_centre`
-    (③) — её частный случай, верный ровно когда взгляд совпадает с курсом."""
+    (③) — её частный случай, верный ровно когда взгляд совпадает с курсом.
+    ⊙⊙ `shift` — ИЗВЕСТНЫЙ поворот (строка, столбец), см. `range_from_motion`."""
     from scipy.ndimage import map_coordinates
     a = _grey(img).astype(np.float32)
     fy, fx = float(foe[0]), float(foe[1])
+    dr, dc = float(shift[0]), float(shift[1])
     rr, cc = np.mgrid[0:a.shape[0], 0:a.shape[1]].astype(np.float32)
-    return map_coordinates(a, [(rr - fy) / s + fy, (cc - fx) / s + fx],
+    return map_coordinates(a, [(rr - dr - fy) / s + fy, (cc - dc - fx) / s + fx],
                            order=1, mode="nearest").astype(np.float32)
 
 
-def _sweep_torch(a, b, ss, foe, win):
+def _sweep_torch(a, b, ss, foe, win, shift=(0.0, 0.0)):
     """K зумов ⊕ K карт согласия ОДНИМ батчем. Возвращает (K,H,W) согласий либо None.
 
     ⊙⊙ ЭТО ФИЗИКА ОРГАНА, А НЕ ДРУГОЙ ОТВЕТ. Разделение записано у `select`: примитив владеет
@@ -305,8 +307,11 @@ def _sweep_torch(a, b, ss, foe, win):
     rr, cc = torch.meshgrid(torch.arange(h, device=dev, dtype=torch.float32),
                             torch.arange(w, device=dev, dtype=torch.float32), indexing="ij")
     s = torch.as_tensor(np.asarray(ss, dtype=np.float32), device=dev)[:, None, None]
-    src_r = (rr[None] - fy) / s + fy
-    src_c = (cc[None] - fx) / s + fx
+    # ⊙⊙ ПОРЯДОК ВЫВЕДЕН, А НЕ ВЫБРАН: у камеры `X' = R(X − T)` — сперва перенос, потом поворот, —
+    # значит в кадре сперва ЗУМ, потом СДВИГ, и снимать их надо в обратном порядке. Разница
+    # второго порядка (`Δ·q`) и потому выглядит мелочью, но именно она не давала остатку лечь ровно.
+    src_r = (rr[None] - float(shift[0]) - fy) / s + fy
+    src_c = (cc[None] - float(shift[1]) - fx) / s + fx
     grid = torch.stack((2.0 * src_c / max(w - 1, 1) - 1.0,
                         2.0 * src_r / max(h - 1, 1) - 1.0), dim=-1)
     warp = F.grid_sample(tb.expand(len(ss), -1, -1, -1), grid, mode="bilinear",
@@ -324,7 +329,7 @@ def _sweep_torch(a, b, ss, foe, win):
     return out[:, 0].detach().cpu().numpy()
 
 
-def range_from_motion(cur, ref, travel, foe, z_min, z_max, n=16, win=9):
+def range_from_motion(cur, ref, travel, foe, z_min, z_max, n=16, win=9, shift=(0.0, 0.0)):
     """⑤ САМ ВХОД, ЗАДЕРЖАННЫЙ НА СВОЙ ПРОЕЗД. Параметр семейства — САМА ДАЛЬНОСТЬ.
 
     ⊙⊙⊙⊙ Пятое семейство из `docs/vision-primitive.ru.md` §8bis, и оно закрывает набор: точка на `Z`
@@ -348,16 +353,36 @@ def range_from_motion(cur, ref, travel, foe, z_min, z_max, n=16, win=9):
     Поэтому возвращается и ЗАПАС над тождеством: он защищает ОЦЕНКУ, тогда как притязание несёт
     согласие (доктрина поправлена замером 08-08).
 
+    ⊗⊗⊗⊗ У СЕМЕЙСТВА ДВА ПАРАМЕТРА, А ПЕРЕБИРАЕТСЯ ОДИН — И ВТОРОЙ НЕ НАДО ПЕРЕБИРАТЬ.
+    Между задержанным кадром и текущим глаз претерпевает ДВА преобразования: ПОВОРОТ (рыскание тела
+    ⊕ команда взгляда) и ПРОЕЗД. `vision-primitive` §3 держит их разными строками таблицы — «сдвиг
+    (dx, dy)» и «масштаб», — и это верно: они независимы. Но природа у них РАЗНАЯ:
+
+        ПРОЕЗД  искомое ⇒ перебирается, и параметр победителя есть ДАЛЬНОСТЬ
+        ПОВОРОТ ИЗВЕСТНОЕ ⇒ ВЫЧИТАЕТСЯ, и перебирать в нём нечего
+
+    ⊗⊗ Прежде поворот пытались внести СМЕЩЕНИЕМ ФОКУСА зума, и это неверно НЕ ПО ЗНАКУ, А ПО ФОРМЕ:
+    зум вокруг точки двигает содержимое на `r·(s−1)`, то есть пропорционально удалению от фокуса, а
+    поворот двигает ВЕСЬ кадр одинаково. Выразить перенос сдвигом фокуса можно лишь при
+    `Δ = −D/(s−1)`, а это расходится при малом проезде — то есть ровно там, где мы и живём.
+    ⊙ Мерено на статике, где остаток обязан быть нулём (`foe_axis_check`, рыскание 0…20 px): все
+    способы ДВИГАТЬ ФОКУС деградируют одинаково (40% → 53% ложного остатка), и только ВЫЧИТАНИЕ
+    сдвига держит уровень ровно (44.3 → 44.2). Форма, а не подгонка знака.
+
+    ⊙⊙ И это же — предусловие подвижного глаза: повернуть глаз значит внести поворот НАМЕРЕННО, а
+    эфферентная копия команды и есть тот самый известный член. Пока его некуда положить, всякий
+    поворот взгляда читался бы как чужое движение и как ложная дальность.
+
     → (Z, согласие, запас над тождеством) — три КАРТЫ размера кадра. `NaN` там, где мерить нечем."""
     a = _grey(cur)
     q_hi = float(travel) / max(float(z_min), 1e-6)
     qs = np.linspace(0.0, min(q_hi, 0.95), int(n))          # q = 0 ⇒ тождество, входит первым
     ss = 1.0 / (1.0 - qs)
-    acc = _sweep_torch(a, _grey(ref), ss, foe, int(win)) if not _NO_TORCH else None
+    acc = _sweep_torch(a, _grey(ref), ss, foe, int(win), shift) if not _NO_TORCH else None
     if acc is None:
         acc = np.full((len(qs),) + a.shape[:2], np.nan, np.float32)
         for i, s in enumerate(ss):
-            acc[i] = agree_local(a, zoom_about(ref, s, foe), win)
+            acc[i] = agree_local(a, zoom_about(ref, s, foe, shift), win)
     ok = np.isfinite(acc).any(axis=0)
     filled = np.where(np.isfinite(acc), acc, -2.0)
     k = np.argmax(filled, axis=0)
