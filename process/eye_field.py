@@ -566,6 +566,17 @@ class EyeField:
                               else "пробег")
                 self._bind_z = float(zc[_rb])
                 self._bind_free = float(free[_rb, _cb])
+                # ⊙⊙ И ЧЕМ ИМЕННО ОБОРВАН ЕЁ ПРОБЕГ — три состояния различимы, и лечение у них
+                # РАЗНОЕ: «занято» есть предмет (вопрос к порогу области), «не знаю» есть молчание
+                # канала (вопрос к притязанию), «остаток» есть чужое движение (вопрос к перебору).
+                # Без этого «пробег короток» одинаково читается как три разные болезни.
+                _rs = _rb
+                while _rs > 0 and passable[_rs, _cb]:
+                    _rs -= 1
+                self._bind_stop = ("занято" if occ[_rs, _cb] else
+                                   "остаток" if bool(np.asarray(churn)[_rs, _cb]) else
+                                   "не знаю" if not seen[_rs, _cb] else "конец сетки")
+                self._bind_stop_z = float(zc[_rs])
                 self._bind_frac = float(_i) / max(len(_vk) - 1, 1)
                 # ⊗⊗⊗⊗ ЭТОТ ЗАЖИМ — НЕ ОПИСАНИЕ ДОРОГИ, А ФАКТИЧЕСКИЙ ОГРАНИЧИТЕЛЬ СКОРОСТИ, и
                 # это ИЗМЕРЕНО 08-13, а не заподозрено. `dx` берётся у КОНЦА жадного дискретного
@@ -698,6 +709,8 @@ class EyeField:
                         "bind_z": float(getattr(self, "_bind_z", 0.0)),
                         "bind_free": float(getattr(self, "_bind_free", 0.0)),
                         "bind_frac": float(getattr(self, "_bind_frac", 0.0)),
+                        "bind_stop": getattr(self, "_bind_stop", "—"),
+                        "bind_stop_z": float(getattr(self, "_bind_stop_z", 0.0)),
                         "v_curv": float(_v_curv),
                         "v_plan": v_plan, "v_design": v_design,
                         "blocked_share": float(occ.mean()), "cells": int(nr * w),
