@@ -51,6 +51,9 @@ from utils.swallow import swallowed
 # известно, что подъём вообще что-то даёт, заводить ей место в контракте рано (probe-first). Если
 # развёртка скажет «даёт» — переедет в аргумент рядом с `traffic` и `seed`.
 _SENSOR_OFFSET = (0.0, 0.8, float(os.environ.get("MD_EYE_H", 1.5)))
+#: ⊙⊙⊙⊙ ПОСАДОЧНАЯ ОРИЕНТАЦИЯ — НУЛЬ ОТСЧЁТА ГЛАЗА, А НЕ ЕГО ЕДИНСТВЕННАЯ ПОЗА. Глаз может
+#: повернуться (`look`), и тогда всё, что читается по строке и столбцу, обязано поехать вместе с
+#: ним. Здесь остаётся только НУЛЬ: относительно него объявляются и поворот, и горизонт.
 _SENSOR_HPR = (0.0, -5.0, 0.0)
 # ⊙⊙ ВЫСОТА ГЛАЗА ЭТОГО МИРА — ОДНО ОБЪЯВЛЕНИЕ, И ВСЁ ОТ НЕЁ ЗАВИСЯЩЕЕ БЕРЁТСЯ ЗДЕСЬ. Прежде
 # закон близости, проектный темп и дальность навигатора импортировались готовыми числами у
@@ -155,6 +158,10 @@ class MetaDriveWorld:
         w = WORLD_W if w is None else int(w)
         h = WORLD_H if h is None else int(h)
         self.w, self.h = int(w), int(h)
+        # ⚠ ОБЪЯВЛЯЕТСЯ ДО ПОСАДКИ КАМЕР, а не рядом с остальным состоянием: `_mount_eyes` читает
+        # позу, и зовут его из `__init__` РАНЬШЕ блока состояния. Поймано `swallowed_probe` —
+        # `AttributeError` уходил в `swallowed()`, камеры молча оставались на библиотечной посадке.
+        self._eye_hpr = tuple(_SENSOR_HPR)   # ⊙окно: куда смотрит глаз СЕЙЧАС (см. `look`)
         print(f"[мир] {self.w}×{self.h}", flush=True)   # на какой плотности снят результат
         self.render_scale = max(1, int(render_scale))
         self.seed = 0 if seed is None else int(seed)
@@ -221,7 +228,7 @@ class MetaDriveWorld:
         self.car_x = 0.0             # смещение в долях полуширины дороги
         self.heading = 0.0
         self.wheel = 0.0
-        self._horizon_frac = None      # мерится по первой же глубине, см. `_measure_horizon`
+        self._horizon_frac = None      # КАЛИБРОВКА посадки, см. `_measure_horizon`
         self.yaw_rate = 0.0
         self.g_lat = 0.0
         self.g_lon = 0.0
@@ -329,14 +336,32 @@ class MetaDriveWorld:
         ⊙ Правый глаз отличается ровно разносом по X — тем же `EYE_BASELINE_M`, что объявлен
         рядом с посадкой и уезжает в контракт.
         """
+        # ⊙⊙⊙⊙ И ОРИЕНТАЦИЯ ТЕПЕРЬ ТОЖЕ НАША ВЕЛИЧИНА, А НЕ КОНСТАНТА ПОСАДКИ. Все четыре камеры
+        # садятся ОДНОЙ позой (`_eye_hpr`), поэтому база стереопары поворачивается вместе с глазами
+        # и пара не ломается — это единственное место, где такое можно гарантировать по построению.
         try:
             ox, oy, oz = _SENSOR_OFFSET
+            hpr = tuple(float(v) for v in self._eye_hpr)
             eng, org = self.env.engine, self.env.agent.origin
             for nm in ("rgb", "depth", "sem"):
-                eng.get_sensor(nm).track(org, (ox, oy, oz), _SENSOR_HPR)
-            eng.get_sensor("rgb_r").track(org, (ox + EYE_BASELINE_M, oy, oz), _SENSOR_HPR)
+                eng.get_sensor(nm).track(org, (ox, oy, oz), hpr)
+            eng.get_sensor("rgb_r").track(org, (ox + EYE_BASELINE_M, oy, oz), hpr)
         except Exception:
             swallowed()
+
+    def look(self, yaw_deg: float = 0.0, pitch_deg: float = 0.0) -> None:
+        """ПОВЕРНУТЬ ГЛАЗ — относительно посадки, а не в мировых углах.
+
+        ⊙⊙⊙⊙ ЭТО АКТ, И ПОТОМУ ЕГО КОМАНДА ИЗВЕСТНА СУБСТРАТУ ЗАРАНЕЕ. Разница с «померить, куда
+        уехала картинка» принципиальная: поворот приходит ЭФФЕРЕНТНОЙ КОПИЕЙ, то есть без ошибки
+        измерения и до того, как кадр снят. Именно этим человек разрешает неоднозначность знака
+        глубины при движении (Nawrot 2003) — внеретинальным сигналом, а не вычислением по картинке.
+        ⚠ Углы малые по смыслу задачи: горизонт и курс переводятся в строку и столбец тангенсом
+        (`eye_pose`), а прямолинейная камера за ~±45° перестаёт быть тем, для чего эта формула верна.
+        """
+        h0, p0, r0 = _SENSOR_HPR
+        self._eye_hpr = (h0 + float(yaw_deg), p0 + float(pitch_deg), r0)
+        self._mount_eyes()
 
     def fov_deg(self) -> float:
         lens = self.env.engine.get_sensor("depth").get_cam().node().getLens()
@@ -379,13 +404,49 @@ class MetaDriveWorld:
         # УМОЛЧАНИЕ `phase_visual` (1.5 и 0.12), а мир снимал пару своим числом — и они разъезжались
         # молча: величина есть у обоих, сверить её негде. Теперь объявляет тот, кто ставил камеру, и
         # обе цифры — та же посадка, которой он рендерит.
+        hf, xf = self.eye_pose()
         return {"fov_deg": self.fov_deg(), "v_design": _V_DESIGN_H,
-                "horizon_frac": float(self._horizon_frac if self._horizon_frac is not None else 0.5),
+                "horizon_frac": hf, "heading_frac": xf,
                 "eye_h": float(_SENSOR_OFFSET[2]), "baseline": EYE_BASELINE_M}
 
+    def eye_pose(self) -> tuple:
+        """(горизонт, курс) в ДОЛЯХ кадра — куда для нынешней позы глаза проецируются
+        горизонтальное направление и направление ДВИЖЕНИЯ ТЕЛА.
+
+        ⊙⊙⊙⊙ ОДНА ПАРА СЛУЖИТ ДВУМ ПОТРЕБИТЕЛЯМ, И ЭТО НЕ ЭКОНОМИЯ, А ФИЗИКА. Точка схода
+        горизонтальных направлений (по ней поле читает дальность пола, `Z = h·f/dy`) и ФОКУС
+        РАСШИРЕНИЯ (вокруг него растёт мир при проезде) — это ОДНА И ТА ЖЕ точка, пока я еду туда,
+        куда еду. Держать их порознь значило бы завести две величины на одно место; ровно так они и
+        разъезжались: поле брало горизонт у источника, а параллакс — центр кадра.
+
+        ⊙⊙ КАЛИБРОВКА ОДНА, ПРЕДСКАЗАНИЕ ПОКАДРОВОЕ. Горизонт посадки МЕРЕН (`_measure_horizon`) —
+        объявленный наклон давал 243-ю строку против измеренной, зеркало не обязано совпадать с
+        оригиналом. Но ПОВОРОТ мерить незачем: он наш собственный акт, и смещение точки схода от
+        него — чистая геометрия, `Δy = f·(tan P − tan P₀)`. ⇒ величина = МЕРЕНЫЙ НУЛЬ ⊕ ЗНАНИЕ.
+        Это и есть разница между «следить за горизонтом» и «знать, куда повернул глаз», и она же
+        объясняет, почему покадровый замер горизонта был бы ХУЖЕ: он циркулярен (горизонт ищут в
+        той же глубине, которую по нему потом судят) и слеп ровно там, где пол не виден.
+        ⚠ ПРИ НУЛЕВОМ ПОВОРОТЕ ОБЕ ВЕЛИЧИНЫ ТОЖДЕСТВЕННЫ ПРЕЖНИМ (`hf₀` и ровно 0.5) — иначе провод
+        соврал бы молча, и гейт на это и поставлен.
+        """
+        hf0 = float(self._horizon_frac if self._horizon_frac is not None else 0.5)
+        h, p, _ = self._eye_hpr
+        h0, p0, _ = _SENSOR_HPR
+        dh, dp = math.radians(float(h) - h0), math.radians(float(p) - p0)
+        if abs(dh) < 1e-12 and abs(dp) < 1e-12:
+            return hf0, 0.5
+        # ⊙ Фокус в долях ширины: `f/W = 0.5/tan(fov/2)` — та же безразмерная форма, которой живут
+        # и поле, и канал. Длина в пикселях сюда не входит, поэтому пара переживает передискретизацию.
+        f_w = 0.5 / max(math.tan(math.radians(self.fov_deg()) * 0.5), 1e-9)
+        f_h = f_w * float(self.w) / max(float(self.h), 1.0)
+        return hf0 + f_h * math.tan(dp), 0.5 - f_w * math.tan(dh)
+
     def _measure_horizon(self, dep) -> None:
-        """Горизонт по СВОЕЙ глубине — верхняя строка, где близость перестала быть нулём."""
-        if self._horizon_frac is not None:
+        """Горизонт ПОСАДКИ по своей глубине — верхняя строка, где близость перестала быть нулём.
+
+        ⊙ Мерится ОДИН раз и только в посадочной позе: это КАЛИБРОВКА нуля, а не слежение. Поворот
+        глаза добавляется к ней геометрией (`eye_pose`), потому что он ИЗВЕСТЕН."""
+        if self._horizon_frac is not None or tuple(self._eye_hpr) != tuple(_SENSOR_HPR):
             return
         d = np.asarray(dep, dtype=float)
         if d.ndim != 2 or d.shape[0] < 8:
@@ -471,9 +532,12 @@ class MetaDriveWorld:
         kw = {}
         if back or eye_shift:
             ox, oy, oz = _SENSOR_OFFSET
+            # ⊙ Поза — ТЕКУЩАЯ, а не посадочная: заём камеры обязан смотреть туда же, куда смотрит
+            # постоянная, иначе развёртка по базе и взгляд назад считались бы при разной ориентации.
+            _hpr = tuple(float(v) for v in self._eye_hpr)
             kw = dict(new_parent_node=self.env.agent.origin,
                       position=(ox + float(eye_shift), oy, oz),
-                      hpr=((180.0, _SENSOR_HPR[1], 0.0) if back else _SENSOR_HPR))
+                      hpr=((_hpr[0] + 180.0, _hpr[1], _hpr[2]) if back else _hpr))
         hi = np.asarray(eng.get_sensor("rgb").perceive(to_float=False, **kw), dtype=np.uint8)
         # ⊗⊗⊗⊗ ВТОРОМУ ГЛАЗУ НУЖЕН ТОЛЬКО RGB, и снятие двух лишних сенсоров есть ВСЯ цена стерео.
         # Диспаритет считается по ТЕКСТУРНОЙ паре (`_earned_disparity(левый, правый)`); семантику и

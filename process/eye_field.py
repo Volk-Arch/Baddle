@@ -111,11 +111,12 @@ class EyeField:
         self._line_bev = None
         self._fpx = 1.0
         self._yhor = 0.0
+        self._xhead = 0.0        # столбец, куда проецируется КУРС ТЕЛА (см. `_grid`)
+        self._chead = 0          # он же индексом — «моя клетка» и отсчёт прицела
         self._dy = None
         self._z_floor = None
 
-    @staticmethod
-    def _look_unlike(image, r0, h, nr, w):
+    def _look_unlike(self, image, r0, h, nr, w):
         """НЕПОХОЖЕСТЬ НА ПОВЕРХНОСТЬ ПОД БАМПЕРОМ — одна величина на два чтения.
 
         Из неё СЦЕПЛЕНИЕ (`mu`, цена клетки) и ДОСТРОЙКА НИЗА области (`extend_by_look`): у обеих
@@ -127,11 +128,14 @@ class EyeField:
         im = np.asarray(image, dtype=np.float32)[r0:h]
         if im.shape[:2] != (nr, w):
             return None
-        pat = im[-4:, w // 2 - 8:w // 2 + 8].reshape(-1, im.shape[2])
+        # ⊙ «Под бампером» — это ПОД ТЕЛОМ, а не в середине кадра: при повёрнутом глазе середина
+        # смотрит вбок, и опорой стала бы обочина. Отсчёт тот же, что у коридора (`_chead`).
+        _cc = self._chead if self._chead else w // 2
+        pat = im[-4:, max(_cc - 8, 0):_cc + 8].reshape(-1, im.shape[2])
         return np.linalg.norm(im - np.median(pat, axis=0)[None, None, :], axis=2)
 
     # ── геометрия сетки: она же геометрия кадра ─────────────────────────────
-    def _grid(self, h, w, fov_deg, horizon_frac=0.5):
+    def _grid(self, h, w, fov_deg, horizon_frac=0.5, heading_frac=0.5):
         """Строки НИЖЕ горизонта с `dy ≥ DY_MIN` × все столбцы. Размер зависит только от кадра,
         поэтому держимая картина имеет постоянную форму — в отличие от области земли, чья верхняя
         граница ездит по кадру.
@@ -143,6 +147,15 @@ class EyeField:
         (`v ∝ 1/d²`). Мерено косвенно ДО находки: чувство темпа переоценивало истину в 1.55-1.74."""
         self._fpx = 0.5 * w / np.tan(np.radians(float(fov_deg)) / 2.0)
         self._yhor = float(horizon_frac) * h
+        # ⊗⊗⊗⊗ И КУРС ОБЪЯВЛЯЕТ ИСТОЧНИК ТОЧНО ТАК ЖЕ, КАК ГОРИЗОНТ. Здесь стояло `(w−1)/2` —
+        # предположение, что глаз смотрит ТУДА, КУДА Я ЕДУ. Оно верно ровно при неподвижной посадке,
+        # молчит при нулевом повороте и потому чтением кода не ловится: тот же класс, что горизонт
+        # посередине кадра, стоивший дня 08-13. Строка даёт дальность, СТОЛБЕЦ даёт направление, и
+        # ошибка в начале столбцов есть ошибка в КАЖДОМ боковом смещении (`X = (c − c₀)·z/f`).
+        # ⊙ Доля ширины → пиксель: `f·w − 0.5` (центр пикселя), поэтому при 0.5 выходит ровно
+        # прежнее `(w−1)/2`, а не `w/2`. Тождество при нулевом повороте — по построению.
+        self._xhead = float(heading_frac) * w - 0.5
+        self._chead = int(np.clip(round(self._xhead), 0, max(w - 1, 0)))
         # ⊗⊗⊗⊗ СЕТКА = КАДР ПРОБОВАНА И ОТКАЧЕНА (08-13). `r0 = 0` расширяет поле на весь кадр, и
         # это верно по существу: выше горизонта пол на бесконечности, значит всё видимое там масса
         # по построению. Но у допущения «верх сетки = горизонт» оказалось НЕ МЕНЕЕ ТРЁХ потребителей,
@@ -166,7 +179,7 @@ class EyeField:
 
     def world_zx(self):
         """(Z, X) каждой клетки в высотах глаза — для тех, кому нужен мир, а не кадр."""
-        c = (np.arange(self.state.shape[1], dtype=float) - (self.state.shape[1] - 1) / 2.0)[None, :]
+        c = (np.arange(self.state.shape[1], dtype=float) - self._xhead)[None, :]
         return self._z_floor[:, None] * np.ones((1, self.state.shape[1])), c / self._dy
 
     # ── build ────────────────────────────────────────────────────────────────
@@ -199,7 +212,8 @@ class EyeField:
         self._sf = max(1e-2, float(speed_frac))   # ⊙окно: читает `city_throttle_probe`
         self._dt_s = max(1e-3, float(dt_s))   # такт: им же меряется шаг спуска
         r0, nr = self._grid(h, w, float(law["fov_deg"]),
-                            float(law.get("horizon_frac", 0.5)))
+                            float(law.get("horizon_frac", 0.5)),
+                            float(law.get("heading_frac", 0.5)))
         # ⊗⊗⊗⊗ ИЗМЕРЕННАЯ ДАЛЬНОСТЬ КЛЕТКИ, если канал её объявил. Дальность СТРОКИ (`f/dy`) верна
         # ровно для ПОЛА; всё, что из пола торчит, лежит БЛИЖЕ, а поле до 08-13 ставило его на
         # дальность строки. Приходит в тех же ВЫСОТАХ ГЛАЗА, поэтому сравнимо напрямую, и закон
@@ -345,7 +359,7 @@ class EyeField:
         ds_col = _zg / self._fpx
 
         # ── ВИДИМАЯ ДАЛЬ по коридору тела ⇒ предел скорости по Ли
-        c_off = (np.arange(w, dtype=float) - (w - 1) / 2.0)[None, :]
+        c_off = (np.arange(w, dtype=float) - self._xhead)[None, :]
         x_h = c_off * _zg / self._fpx      # ⊙ то же, что `c/dy`, но дальность СВОЯ у клетки
         corr = np.abs(x_h) < self.body_half * 2.0
         # ⊙ НЕПРЕДСКАЗУЕМОЕ СЧИТАЕТСЯ НАРАВНЕ С НЕВИДИМЫМ: на что нельзя положиться, за то нельзя
@@ -432,7 +446,7 @@ class EyeField:
                     break
         self.movers = list(movers or ())
         d_vis = max(float(abs(d_vis)), 0.5)
-        mu_here = float(np.median(mu[-3:, w // 2 - 8:w // 2 + 8]))
+        mu_here = float(np.median(mu[-3:, max(self._chead - 8, 0):self._chead + 8]))
         v_sight = float(np.sqrt(max(2.0 * mu_here * self.a_brake * d_vis, 1e-6)))
 
         # ── СРЕДА = 1/ДОСТИЖИМАЯ СКОРОСТЬ. Занятое — маска.
@@ -510,7 +524,7 @@ class EyeField:
             goal_phi = np.tile((1.0 - lean) * min(1.0, abs(float(nav))) * 0.35 * tau_free, (nr, 1))
         phi = solve_field(cv, ch, gm, goal_phi=goal_phi)
         self.phi = phi
-        cr, cc0 = nr - 1, w // 2
+        cr, cc0 = nr - 1, self._chead      # ⊙ «моя клетка» — по КУРСУ ТЕЛА, а не по оси взгляда
         # ⊗ Здесь публиковался `tau_car`, и не читал его НИКТО (`wiring_probe`, класс C). Само
         # время прибытия остаётся ЛОКАЛЬНЫМ: его читают `reachable` и `flow` ниже.
         # ⚠⚠ И на этом месте я поймал СЕБЯ: снося публикацию, снёс заодно и локальную `tau`, а её
@@ -874,7 +888,10 @@ class EyeField:
         i0 = self.time_index(tr, float(from_time_s))
         i1 = self.time_index(tr, float(from_time_s) + max(float(aim_s), 1e-3))
         i1 = max(i1, min(i0 + 1, len(tr) - 1))
-        half = self.phi.shape[1] / 2.0
+        # ⊙⊙ Отсчёт — КУРС, а не середина кадра. При нулевом повороте это тождество (величина есть
+        # РАЗНОСТЬ двух смещений, и отсчёт в ней сокращается), а при повёрнутом глазе — единственная
+        # форма, в которой прицел остаётся «куда рулить», а не «куда сдвинулась картинка».
+        half = self._xhead
 
         def _xw(pt):
             r_ = int(np.clip(pt[0], 0, self._dy.shape[0] - 1))
