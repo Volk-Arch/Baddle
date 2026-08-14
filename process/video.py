@@ -83,6 +83,36 @@ def _block_max(sem, hw):
     return a[:h, :w].reshape(th, sy, tw, sx).max(1).max(2).astype(a.dtype)
 
 
+def _sample_angles(arr, law, th_y, th_x, order: int = 1):
+    """Карта источника → УГЛОВАЯ сетка сетчатки. Вне кадра `nan` — там этой величины нет.
+
+    ⊙⊙⊙⊙ ЭТО И ЕСТЬ ОТВЯЗКА ОТ РЕШЁТКИ. Клетка спрашивает не «какой у меня пиксель», а «под каким
+    я углом», и пиксель ВЫЧИСЛЯЕТСЯ: у прямолинейной камеры `x = f·tan θ` вокруг её собственной
+    точки схода (`heading_frac` · `horizon_frac`). Поэтому одна и та же клетка берёт данные у ЛЮБОГО
+    источника, чей закон объявлен, — у острого глаза, если она в его поле, у периферии иначе.
+    ⊙ Заменяет перенос одной решётки в другую: переносить больше нечего, обе выбираются в третью."""
+    from scipy.ndimage import map_coordinates
+    a = np.asarray(arr, dtype=float)
+    h, w = a.shape[0], a.shape[1]
+    f = 0.5 * w / max(math.tan(math.radians(float(law["fov_deg"])) * 0.5), 1e-9)
+    cc = (float(law.get("heading_frac", 0.5)) * w - 0.5) + f * np.tan(np.asarray(th_x))[None, :]
+    rr = float(law.get("horizon_frac", 0.5)) * h + f * np.tan(np.asarray(th_y))[:, None]
+    cc, rr = np.broadcast_arrays(cc, rr)
+    out = map_coordinates(a, [rr, cc], order=order, mode="constant", cval=np.nan)
+    out[(cc < 0) | (cc > w - 1) | (rr < 0) | (rr > h - 1)] = np.nan
+    return out
+
+
+def _floor_by_angle(th_y, eye_h: float):
+    """Профиль пола в единицах канала — по УГЛУ, а не по строке: `Z = h/tan θ`.
+
+    ⊙ Та же физика, что у `_floor_nearness`, записанная без `f` и без номера строки, поэтому
+    переживает сетку, чей шаг непостоянен."""
+    from process.carla_host import nearness as _nearness
+    z_m = float(eye_h) / np.maximum(np.tan(np.asarray(th_y, dtype=float)), 1e-9)
+    return np.asarray(_nearness(z_m, float(eye_h)), dtype=np.float32)
+
+
 def _onto_wide(arr, law_n, law_w, hw_w, order: int = 1):
     """Карта, снятая ОСТРЫМ глазом, — в сетке ПЕРИФЕРИИ. Вне острого поля `nan`, и это не дыра,
     а честный ответ: там этой величины НЕ СУЩЕСТВУЕТ.
@@ -3029,22 +3059,52 @@ class VideoStream:
                 _f_src = 0.5 * _shp[1] / max(math.tan(math.radians(float(law["fov_deg"])) * 0.5), 1e-9)
                 _fovea_deg = math.degrees(math.atan(_fov_r_law(_shp) / _f_src))
                 law = dict(law)
+                # ⊙ ОДНО поле на все тики — оно несёт краткую пространственную память; заводится
+                # ЗДЕСЬ, потому что сетчатку объявляет оно же, а данные выбираются уже по её углам.
+                fobj = getattr(self, "_field_obj", None)
+                if fobj is None:
+                    fobj = self._field_obj = EyeField()
                 _wf, _lw = getattr(self, "_frame_wide", None), getattr(self, "_wide_law", None)
-                _img_field = lk.field
+                _img_field, _floor_ang = lk.field, None
                 if _wf is not None and _lw:
-                    from scipy.ndimage import zoom as _zoom
-                    _a = np.asarray(_wf, dtype=np.float32)
-                    _img_field = _zoom(_a, (_fs[0] / _a.shape[0], _fs[1] / _a.shape[1], 1), order=1)
-                    depth_f = _onto_wide(depth_f, law, _lw, _fs)
+                    # ⊙⊙⊙⊙ СЕТЧАТКА ОБЪЯВЛЯЕТСЯ ПЕРВОЙ, И ДАННЫЕ ИДУТ К НЕЙ, А НЕ НАОБОРОТ. Клетки
+                    # заданы углами (`EyeField.retina`), их число ВЫВЕДЕНО из законов обеих камер, и
+                    # каждая берёт величину там, где та существует: острый глаз, пока он её видит,
+                    # периферия дальше. Ни одна пиксельная решётка в этом больше не участвует.
+                    # ⊙ Шаг в центре — угловой шаг ОСТРОГО глаза: мельче взять неоткуда, крупнее
+                    # значило бы выбросить то, что уже снято.
+                    # ⚠ ШАГ БЕРЁТСЯ У ТОЙ ПЛОТНОСТИ, НА КОТОРОЙ ДАННЫЕ И ЛЕЖАТ, — у опорной сетки,
+                    # где посчитана глубина, а не у полного источника: мельче неё брать НЕОТКУДА, и
+                    # первая редакция, взявшая шаг источника, развела сетчатку вчетверо гуще данных
+                    # (229 столбцов вместо 57) — то есть выдумала бы разрешение.
+                    _f_grid = 0.5 * _fs[1] / max(math.tan(math.radians(float(law["fov_deg"])) * 0.5), 1e-9)
+                    _step0 = math.degrees(math.atan(1.0 / _f_grid))
+                    # ⊙ Докуда камера смотрит ВНИЗ — её же геометрия: доля кадра ниже горизонта,
+                    # переведённая своим фокусом. Ни одного назначенного числа.
+                    _hw = np.shape(_wf)[:2]
+                    _fpw = 0.5 * _hw[1] / max(math.tan(math.radians(float(_lw["fov_deg"])) * 0.5), 1e-9)
+                    _down = math.degrees(math.atan(
+                        (1.0 - float(_lw.get("horizon_frac", 0.5))) * _hw[0] / _fpw))
+                    fobj.retina(_fovea_deg, float(_lw["fov_deg"]), _step0, _down)
+                    _thy, _thx = fobj.angles()
+                    _pick = lambda _n, _w: np.where(np.isfinite(_n), _n, _w)   # noqa: E731
+                    _img_field = np.stack(
+                        [_pick(_sample_angles(np.asarray(lk.src, np.float32)[..., _c], law, _thy, _thx),
+                               _sample_angles(np.asarray(_wf, np.float32)[..., _c], _lw, _thy, _thx))
+                         for _c in range(3)], axis=-1)
+                    # ⊙ КАДРОВАЯ КОПИЯ ОСТАЁТСЯ ДЛЯ ТЕХ, КТО ЖИВЁТ В КАДРЕ. Параллакс сравнивает
+                    # два КАДРА и опирается на их же решётку; подсунуть ему угловую карту значило бы
+                    # сложить две системы координат молча (падало как `index out of bounds`).
+                    _depth_frame = depth_f
+                    depth_f = _sample_angles(depth_f, law, _thy, _thx)
                     if conf_f is not None:
-                        conf_f = _onto_wide(conf_f, law, _lw, _fs)
+                        conf_f = _sample_angles(conf_f, law, _thy, _thx)
                     if np.ndim(noise_f):
-                        noise_f = _onto_wide(noise_f, law, _lw, _fs)
-                    _fw = 0.5 * _fs[1] / max(math.tan(math.radians(float(_lw["fov_deg"])) * 0.5), 1e-9)
-                    _fn = 0.5 * _fs[1] / max(math.tan(math.radians(float(law["fov_deg"])) * 0.5), 1e-9)
-                    dxf, dyf = dxf * (_fw / _fn), dyf * (_fw / _fn)
-                    # ⊙ ПЕРЕМЕННЫЙ ШАГ — ТОЛЬКО ТАМ, ГДЕ ДВЕ ПЛОТНОСТИ. На одной оптике он ничего не
-                    # разводит и только отдаёт разрешение центра (мерено: удары 0.0 → 11.7).
+                        noise_f = _sample_angles(noise_f, law, _thy, _thx)
+                    # ⚠ Сдвиг эгодвижения объявлен в пикселях сетки: у угловой сетки его единица —
+                    # шаг клетки в центре, где он и мерен острым глазом.
+                    dxf, dyf = dxf * (_fn_step := 1.0), dyf * _fn_step
+                    _floor_ang = _floor_by_angle(_thy, float(_lw.get("eye_h", 1.5)))
                     law = dict(_lw, fovea_deg=_fovea_deg)   # фовея — свойство ГЛАЗА, не сенсора
                 # ⊗ ВЕРХНИЙ ЗАЖИМ СНЯТ (08-05): он и был «`speed_frac` зажат единицей» из roadmap.
                 # Нижний остаётся: 0.05 — не подгонка, а «я всё-таки двигаюсь», иначе тормозной путь
@@ -3068,7 +3128,10 @@ class VideoStream:
                 # ⚠ Два вызова `figure` за тик ОСТАЮТСЯ — на этой сетке и на полной, — и это не
                 # дубль, а две ПЛОТНОСТИ одного органа (`vision-pipeline` §каскад). Снят третий.
                 from process.figure_ground import figure as _figure_fg
-                _floor_f = _floor_nearness(depth_f.shape[0], depth_f.shape[1], law)
+                # ⊙ На сетчатке профиль пола идёт по УГЛУ (`Z = h/tan θ`), а не по номеру строки:
+                # номер строки перестал что-либо значить, как только шаг стал непостоянным.
+                _floor_f = (_floor_ang if _floor_ang is not None
+                            else _floor_nearness(depth_f.shape[0], depth_f.shape[1], law))
                 _err_f = (np.asarray(noise_f, dtype=float)
                           / np.maximum(np.asarray(conf_f, dtype=float), 1e-6)
                           if conf_f is not None else noise_f)
@@ -3098,11 +3161,7 @@ class VideoStream:
                                          shift=(0.0, float(dxf)))
                     _res_f = np.isfinite(_agf) & (_agf < 0.5)
                 self._prev_depth_f = np.asarray(depth_f, dtype=float).copy()
-                # ONE field instance across ticks — it carries the short-term spatial memory
-                # (пере-варпится моим же движением; свежий stream = свежая память)
-                fobj = getattr(self, "_field_obj", None)
-                if fobj is None:
-                    fobj = self._field_obj = EyeField()
+                # ⊙ Экземпляр поля заведён выше, до объявления сетчатки — он же её и объявляет.
                 # LEARNED SEMANTIC — earn the layer from the retina; teacher dies as it matures. Train on
                 # the GT when present, then the field reads the LEARNED layer once mature (the teacher only
                 # still supplies the rare safety-critical hazards red/ped). Real camera (semantic=None) →
@@ -3254,7 +3313,9 @@ class VideoStream:
                     if _fin.any():
                         _fr_ = np.unravel_index(int(np.nanargmin(np.where(_fin, _zp, np.inf))),
                                                 _zp.shape)
-                        _zh = float(_ZMH) * (1.0 - np.clip(depth_f, 0.0, _SCN) / _SCN)
+                        # ⊙ КАДРОВАЯ глубина: опора параллакса — клетка ЕГО решётки
+                        _zh = float(_ZMH) * (1.0 - np.clip(
+                            locals().get("_depth_frame", depth_f), 0.0, _SCN) / _SCN)
                         _zf = float(_zh[_fr_]) if np.isfinite(_zh[_fr_]) else 0.0
                         if _zf > 1e-3:
                             self._z_par = range_relative(_zp, _ap, _fr_, _zf)
@@ -3338,7 +3399,11 @@ class VideoStream:
                 # a repeating build exception SILENTLY freezes the held field (the wheel then
                 # steers a fossil — the probe watched six bit-identical samples). Keep the
                 # guard, surface the cause.
-                self._field_err = f"{type(e).__name__}: {e}"
+                # ⊙ ИМЯ БЕЗ МЕСТА НЕ ЛЕЧИТ: «cannot convert float NaN to integer» одинаково у
+                # десятка строк, и на его поиск ушло два захода. Сторож обязан сообщать, ГДЕ.
+                import traceback as _tb
+                self._field_err = f"{type(e).__name__}: {e} | " + " ← ".join(
+                    f"{_f.name}:{_f.lineno}" for _f in reversed(_tb.extract_tb(e.__traceback__)[-3:]))
         else:
             self._last_field = None
             self._field_obj = None
