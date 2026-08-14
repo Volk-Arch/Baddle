@@ -328,7 +328,7 @@ def _sample_field(frame):
 
 
 def set_optics(fov_deg: "float | None" = None, eye_h: "float | None" = None,
-               baseline: "float | None" = None) -> None:
+               baseline: "float | None" = None, horizon_frac: "float | None" = None) -> None:
     """Объявить УГЛОВУЮ геометрию источника — зовётся тем, кто камеру ставил (живой хост при
     спавне, запись при открытии). Из кадра это не выводится, поэтому объявляется, а не угадывается."""
     if fov_deg and float(fov_deg) > 0:
@@ -337,6 +337,20 @@ def set_optics(fov_deg: "float | None" = None, eye_h: "float | None" = None,
         _STATE["eye_h"] = float(eye_h)
     if baseline and float(baseline) > 0:
         _STATE["baseline"] = float(baseline)
+    # ⊗⊗⊗⊗ ГОРИЗОНТ — ЧЕТВЁРТАЯ ВЕЛИЧИНА ТОЙ ЖЕ ГЕОМЕТРИИ, и её отсутствие здесь стоило тракту
+    # глубины кривой плоскости пола: `d = b·(y − y₀)/h` строилась с `y₀` посередине кадра, то есть
+    # с допущением «камера смотрит горизонтально». Верно для CARLA, ложно для MetaDrive (взгляд вниз
+    # на 5°, горизонт на 0.392 ⇒ промах 62 строки из 576). Из кадра это не выводится — объявляет тот,
+    # кто ставил камеру, ровно как угол, высоту и разнос.
+    if horizon_frac is not None and 0.0 < float(horizon_frac) < 1.0:
+        _STATE["horizon_frac"] = float(horizon_frac)
+
+
+def horizon_frac() -> float:
+    """Доля высоты кадра, на которой лежит горизонт. ⊙ Доля, а не строка: величина переживает
+    передискретизацию, как и угол. Умолчание 0.5 — «камера смотрит горизонтально», и оно честно
+    ровно для того источника, который своего горизонта не объявил."""
+    return float(_STATE.get("horizon_frac", 0.5))
 
 
 def baseline() -> float:

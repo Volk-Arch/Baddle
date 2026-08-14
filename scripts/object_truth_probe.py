@@ -46,7 +46,8 @@ from utils.determinism import pin  # noqa: E402
 pin()
 
 from adapters.phase_visual import set_retina  # noqa: E402
-from process.affordance_field import ground_domain  # noqa: E402
+from process.figure_ground import figure as _figure_fg  # noqa: E402
+from process.video import _floor_nearness  # noqa: E402
 from process.carla_host import nearness  # noqa: E402
 from process.video import _segment_objects  # noqa: E402
 from process.carla_host import EYE_H_M, v_design_h  # noqa: E402
@@ -100,9 +101,11 @@ def main() -> int:
         # ⊙ ПОЛ, КАКИМ ЕГО ВИДИТ ОРГАН — тем же вызовом, что и сегментатор внутри себя. Нужен, чтобы
         # спросить: не вычёркивает ли ЧИСТО ГЛУБИННАЯ проверка «фигура или пол» то, что граница,
         # инвариантная к признаку, нашла. Машина впереди стоит на дальности дороги под собой.
-        _y0, _lo, _exc, _gate, _md = ground_domain(d)
-        _floor = np.zeros(d.shape, bool)
-        _floor[_y0:] = ~(_exc > _gate)
+        # ⊗ `ground_domain` снесён 08-14: «что тут пол» отвечает `figure` — тем же органом, что
+        # внутри сегментатора, и тем же вопросом (ход, а не значение).
+        _fg = _figure_fg(d, _floor_nearness(d.shape[0], d.shape[1], _LAW),
+                         float(np.median(np.abs(np.diff(d, axis=0)))) or 1e-3)
+        _floor = np.isfinite(_fg) & (_fg <= 0.5)
         masks_per.append(len(ms))
         lo, hi = MIN_FRAC * sem.size, MAX_FRAC * sem.size
         for cl in np.unique(sem):

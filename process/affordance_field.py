@@ -97,104 +97,17 @@ G_CLIMB = 6.0          # цена ПОДЪЁМА на единицу высот�
 #                        ставший общим, потому что он единственный из трёх был назван из физики.
 
 
-def ground_domain(depth, floor=None):
-    """The drivable field of view. Rows where the depth map actually sees FLOOR: row-median nearness
-    above the map's own noise floor (sky rows sit at ~0 for GT and for far disparity alike).
-
-    TWO-PASS ground plane: pass 1 (plain row median) finds the standing masses; pass 2 re-takes the
-    median over GROUND cells only. A building filling half the view otherwise DRAGS the row median to
-    its own constant depth and everything reads as wall — the debug caught the car SEALED off
-    nose-to-a-house forever. A true full-width wall leaves no ground cells — the fallback keeps it
-    impassable. Returns (y0, lower, excess, gate, row_med_ground).
-
-    ⊗⊗⊗⊗ `floor` — ПРОФИЛЬ ПОЛА В ЕДИНИЦАХ КАНАЛА, и когда он подан, вся статистика ниже НЕ НУЖНА.
-    Пол в направлении строки обязан лежать на `Z = f·h/dy` — это ГЕОМЕТРИЯ, а не выборка, и знает
-    её тот, кто объявил оптику и закон близости. Тогда «масса» перестаёт быть выбросом над медианой
-    СВОЕЙ СТРОКИ (опора шумит, бар один на кадр) и становится физикой: **вещество БЛИЖЕ, ЧЕМ ПОЛ В
-    ЭТОМ НАПРАВЛЕНИИ**. Дорога даёт ноль САМА — на неё не надо обращать внимания (рамка Игоря 08-13).
-    ⊙ Медиана остаётся ЗАПАСНЫМ путём — для тех, кто профиля не имеет (пробы, синтетика, чужие
-    харнессы). Это не второе представление: это отсутствие источника, названное вслух.
-    """
-    d = np.asarray(depth, dtype=float)
-    if floor is not None:
-        f = np.asarray(floor, dtype=float).reshape(-1)
-        if f.size == d.shape[0]:
-            # ⊗⊗⊗⊗ ОБЛАСТЬ — ВЕСЬ КАДР, А НЕ ПОЛОСКА ПОД ГОРИЗОНТОМ. Прежде она начиналась с первой
-            # строки, где пол КОНЕЧЕН, и всё выше выпадало из поля вовсе — здание, борт машины, стена
-            # там просто не существовали. Но профиль пола выражает и это: выше горизонта пол лежит на
-            # БЕСКОНЕЧНОСТИ, то есть близость пола там РОВНО НОЛЬ, и любое видимое вещество ближе
-            # него ПО ПОСТРОЕНИЮ. Отдельного правила для «выше горизонта» не нужно — нужен ноль.
-            # ⊗ y0 = 0 (вся карта) пробовано и откачено вместе с сеткой-кадром: расширение области
-            # без найденного третьего потребителя «верх = горизонт» дало удары 0.0 → 21.0.
-            gi = np.flatnonzero(f > 1e-6)
-            y0 = int(gi[0]) if gi.size else int(0.5 * d.shape[0])
-            if y0 >= d.shape[0] - 5:
-                y0 = int(0.5 * d.shape[0])
-            lower = d[y0:, :]
-            med = f[y0:]
-            excess = np.clip(lower - med[:, None], 0.0, None)
-            gate = float(excess.mean()) + _GATE_K * float(excess.std())
-            return y0, lower, excess, max(gate, 1e-6), med
-    row_med = np.median(d, axis=1)
-    # THE FLOOR IS WHAT KEEPS COMING CLOSER — the contiguous bumper-touching run of rows whose
-    # median ADVANCES row to row. The old cutoff (row_med > 2% of max) assumed SKY above the
-    # horizon; a city fills the frame to the top with honestly-near facades, the domain swallowed
-    # them and their flat median block built a full-width phantom wall (CARLA probe 2026-07-05:
-    # y0=0, shed=1 on an open street). Growth is the floor's own signature — sky (flat ~0) and
-    # facades (flat at their distance) BOTH fail it; the sandbox horizon lands on the same row
-    # the old rule found. Single-row stalls pass (a marking band, a light's arm); two in a row =
-    # the horizon.
-    adv = row_med[1:] - row_med[:-1]                    # nearness rising toward the bumper
-    # WALL IN THE FACE — a structure filling the view point-blank leaves NO floor to find:
-    # the advance scan below then rides pure depth noise and y0 OSCILLATED (112↔0↔34 in the
-    # colonnade clinch, the field flapping between a midget domain and full-frame garbage).
-    # The floor's own signature is its depth SPAN (bumper-near … horizon-far); when the row
-    # medians span less than ~5% of the map's own scale there is no floor in view — pin the
-    # domain to the lower half (stable) and let the stall detector paint the wall: an honest,
-    # steady BLOCKED read instead of noise.
-    if float(row_med.max() - row_med.min()) < 0.05 * (float(d.max()) + 1e-9):
-        y0 = int(0.5 * d.shape[0])
-    else:
-        pos = adv[adv > 1e-9]
-        adv_med = float(np.median(pos)) if pos.size else 1e-9
-        grow = adv > 0.05 * adv_med
-        # THE HORIZON IS WHERE THE FLOOR STARTS COMING CLOSER — scan from the TOP for the
-        # first SUSTAINED growth (two rows in a row). The old bottom-up first-stall scan took
-        # a median-OWNING near structure (a colonnade band) for the horizon and cut the far
-        # road off — the clinch y0 flailed 86↔132 and the picture shrank to a midget. A
-        # mid-domain stall is the vert/canopy detector's business, not the horizon's: the
-        # pillar band now lives INSIDE the domain and paints as the wall it is. Sky and
-        # city facades stay excluded exactly as before — neither grows.
-        for r in range(len(adv) - 1):
-            if grow[r] and grow[r + 1]:
-                y0 = r
-                break
-        else:
-            y0 = int(0.5 * d.shape[0])             # nothing grows anywhere — wall-in-face kin
-        if y0 >= d.shape[0] - 5:
-            y0 = int(0.5 * d.shape[0])
-    lower = d[y0:, :]
-    med1 = row_med[y0:]
-    exc1 = np.clip(lower - med1[:, None], 0.0, None)
-    gate1 = max(float(exc1.mean()) + _GATE_K * float(exc1.std()), 1e-6)
-    ground = exc1 <= gate1
-    n_g = ground.sum(axis=1)
-    # ⚠ MEDIAN OVER A MASK WITHOUT NaN. `np.nanmedian(..., axis=1)` looks vectorised and is not:
-    # numpy walks the rows one Python call at a time (558 of them at 1024×576) to strip the NaNs,
-    # and that single line was the depth organ's largest single cost — 24 ms of a 181 ms frame.
-    # Sorting with the masked-out cells pushed to +inf puts the valid values first, and then the
-    # median is two index lookups. Same value bit for bit (max|Δ| = 0.000e+00), 24 → 4.6 ms.
-    xs = np.sort(np.where(ground, lower, np.inf), axis=1)
-    _lo = np.maximum((n_g - 1) // 2, 0)[:, None]
-    _hi = np.maximum(n_g // 2, 0)[:, None]
-    med = np.where(n_g >= lower.shape[1] // 4,
-                   0.5 * (np.take_along_axis(xs, _lo, 1)[:, 0]
-                          + np.take_along_axis(xs, _hi, 1)[:, 0]),
-                   med1)                                   # too little ground in the row → pass-1 (wall)
-    excess = np.clip(lower - med[:, None], 0.0, None)
-    gate = float(excess.mean()) + _GATE_K * float(excess.std())
-    return y0, lower, excess, max(gate, 1e-6), med
-
+# ⊗⊗⊗⊗ `ground_domain` СНЕСЁН 08-14 — ЗАВЕРШЕНИЕ ПЕРЕЕЗДА, НАЧАТОГО 08-13. Он отвечал на «что тут
+# ПОЛ» двухпроходной МЕДИАНОЙ СТРОКИ ⊕ глобальным баром `mean + k·σ`, то есть опорой из того же шума,
+# который по ней и судился. Ночью 08-13 вопрос сменился на «что не ХОДИТ так, как ходил бы пол»
+# (`figure_ground.figure`): ожидаемый ход есть ГЕОМЕТРИЯ ИСТОЧНИКА, а не выборка, и величина
+# безразмерна. Из поля старое основание вынесли тогда же, а жило оно ещё в ДВУХ местах:
+#   · `video._field_movers` — искал им движителей (снесён вместе с органом движителей, 08-14);
+#   · `video._earned_disparity` — брал маску «где пол», чтобы там считался голос плоскости.
+# Второе и было последним: замена лежала строкой выше вызова (`d_pl` — ожидаемый пол в каждой
+# строке, ровно профиль для `figure`), и переезд закончен без единой новой величины.
+# ⊙ Мораль, уже записанная и подтверждённая третий раз за день: **переезд не закончен, пока кто-то
+# зовёт старое**, и найти это можно только СПИСКОМ ПОТРЕБИТЕЛЕЙ, а не чтением органа.
 
 def _sweep(phi, cv, ch):
     """One full fast-sweeping cycle: down and up passes, sequential along the sweep axis (Gauss-
@@ -239,5 +152,5 @@ def solve_field(cost_v, cost_h, goal_mask, cycles=3, goal_phi=None):
 # задний ход (`drive_runner._look_behind`) и пять проб, а в тике стоял псевдоним
 # `EyeField as AffordanceField`, из-за которого имя снесённого органа ходило по коду.
 # Два поля отвечали на ОДИН вопрос разной геометрией и разошлись бы молча — оба говорят
-# строкой `block`. ⊙ Модуль остаётся: из него живут `BIG`, `_GATE_K`, `ground_domain`,
+# строкой `block`. ⊙ Модуль остаётся: из него живут `BIG`, `_GATE_K`,
 # `solve_field`, `_sweep` и константы старой сетки (их читают вьюер, воксель и тик).

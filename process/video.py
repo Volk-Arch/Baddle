@@ -306,8 +306,8 @@ def _earned_disparity(left, right, with_conf: bool = False, gaze=None):
     идеальных данных. С согласованным эталоном (те же маски на истине) блок даёт 0.169.
 
     → карта диспаритета в пикселях сетчатки (больше = ближе), либо (карта, уверенность)."""
-    from adapters.phase_visual import eye_h, baseline
-    from process.affordance_field import ground_domain
+    from adapters.phase_visual import RETINA_REF_W as _RETINA_REF_W
+    from adapters.phase_visual import baseline, eye_h, horizon_frac
     # ⊙⊙ ПЛОСКОСТЬ ВХОДИТ ДВАЖДЫ, И ЭТО РАЗНЫЕ РОЛИ. Сперва как ВЕРГЕНЦИЯ — предсказанное поле, от
     # которого фаза меряет ОСТАТОК (и потому ей хватает тонкой октавы); потом как ВТОРОЙ ГОЛОС в
     # сшивке — там, где остаток сам ненадёжен. Первое снимает диапазон, второе — неуверенность.
@@ -317,7 +317,12 @@ def _earned_disparity(left, right, with_conf: bool = False, gaze=None):
     # а этот вызов считал их полностью и выбрасывал. Снят вместе с холостыми октавами ниже:
     # **164 → 64 мс, карта БИТ В БИТ** (10 кадров `carla_traffic_1024`, кадр 256×144, сетчатка 256,
     # против b301e6f; повторить — `scratchpad/depth_gate.py`).
-    # ⊙ Горизонт — геометрия КАДРА (камера смотрит горизонтально), а не форма чужого выхода.
+    # ⊗⊗⊗⊗ ГОРИЗОНТ ОБЪЯВЛЯЕТ ИСТОЧНИК, А НЕ СЕРЕДИНА КАДРА. Здесь стояло `0.5·H` с пометкой
+    # «камера смотрит горизонтально» — верной для CARLA и ЛОЖНОЙ для MetaDrive, где взгляд опущен
+    # на 5° и горизонт лежит на 0.392 (промах 62 строки из 576). Плоскость пола есть `d = b·(y−y₀)/h`,
+    # значит ошибка в `y₀` едет ВО ВСЕ дальности этого канала и в вергенцию, которой он снимает
+    # диапазон. Четвёртое место одного класса за день: допущение, истинное по построению ТОГО
+    # источника, для которого писалось, и молчащее у нового.
     # ⊙⊙ И СШИВКА ИДЁТ ТАМ ЖЕ, ГДЕ ПОСЧИТАНО ПОЛЕ. Всё ниже поэлементно на кадре источника: при
     # 1024×576 это десяток проходов по 590 тыс. отсчётов, и на CPU они стоили больше самой оценки
     # фазы. Информации в них не прибавляется ни на бит — только ширина шины.
@@ -325,7 +330,8 @@ def _earned_disparity(left, right, with_conf: bool = False, gaze=None):
     _dev = _ph_adapter().device
     src = np.asarray(left)
     H, W = src.shape[0], src.shape[1]
-    dy = (torch.arange(H, dtype=torch.float32, device=_dev) - 0.5 * H).clamp_min(0.0)[:, None] \
+    _y0 = horizon_frac() * float(H)
+    dy = (torch.arange(H, dtype=torch.float32, device=_dev) - _y0).clamp_min(0.0)[:, None] \
         * torch.ones((1, W), dtype=torch.float32, device=_dev)
     got = _phase_field(left, right, gaze=gaze, prior=baseline() * dy / max(eye_h(), 1e-6))
     if got is None:
@@ -337,12 +343,30 @@ def _earned_disparity(left, right, with_conf: bool = False, gaze=None):
     # ошибиться: под колёсами.
     dy = dy[:d_st.shape[0], :d_st.shape[1]]
     d_pl = baseline() * dy / max(eye_h(), 1e-6)
-    # ⊙ Пол ищется на CPU: `ground_domain` — общий орган поля, и он обязан оставаться без torch,
-    # потому что тот же модуль читает хост CARLA на venv без него. Снимается одна карта, наверх
-    # уходит одна маска.
-    y0s, _lo, exs, gas, _m = ground_domain(d_st.cpu().numpy())
-    floor = torch.zeros(d_st.shape, dtype=torch.bool, device=_dev)
-    floor[y0s:, :] = torch.as_tensor(exs <= gas, device=_dev)
+    # ⊗⊗⊗⊗ «ЧТО ТУТ ПОЛ» ОТВЕЧАЕТ `figure`, И ЭТО ЗАВЕРШЕНИЕ ПЕРЕЕЗДА, А НЕ НОВЫЙ ОРГАН. Здесь
+    # стоял `ground_domain` — последний его живой потребитель. Ночью 08-13 вопрос сменился с «что
+    # ТОРЧИТ над медианой строки» на «что не ХОДИТ так, как ходил бы пол», и из поля старое основание
+    # вынесли; тракт глубины остался на нём. Переезд не закончен, пока кто-то зовёт старое.
+    # ⊙ Замена лежала строкой выше и ничего не заводит: `d_pl` ЕСТЬ ожидаемое значение пола в каждой
+    # строке — ровно тот профиль, которого `figure` и просит, — а притязание канала есть `σ₀/coh`,
+    # заявленная ошибка фазы. Ни одной новой величины, ни одного порога в единицах мира.
+    # ⊙⊙ И СЧИТАЕТСЯ ОНО НА ОПОРНОМ ШАГЕ, а не на плотности источника: маска «пол или нет» угловая,
+    # у `figure` внутри проход по строкам, и на 576 строках она стоила бы вдвое дороже снесённого.
+    # Тот же шаг, что каскад объявляет для всего углового (`RETINA_REF_W`), и та же выборка
+    # МАКСИМУМОМ по блоку — «блок, в котором есть ближайшая поверхность, ею и докладывает».
+    from process.figure_ground import figure as _figure_fg
+    _dn = d_st.detach().cpu().numpy()
+    _cn = coh.detach().cpu().numpy()
+    _hs, _ws = _dn.shape[0], _dn.shape[1]
+    _kf = max(1, int(round(_ws / float(_RETINA_REF_W))))
+    if _kf > 1:
+        _dn = _block_max(_dn, (max(_hs // _kf, 2), max(_ws // _kf, 2)))
+        _cn = _block_max(_cn, _dn.shape)
+    _rows = np.arange(_dn.shape[0], dtype=float) * (_hs / float(_dn.shape[0]))
+    _plr = float(baseline()) * np.maximum(_rows - _y0, 0.0) / max(float(eye_h()), 1e-6)
+    _fg_d = _figure_fg(_dn, _plr, PHASE_NOISE_PX / np.maximum(_cn, 1e-6))
+    _fl = np.isfinite(_fg_d) & (_fg_d <= 0.5)
+    floor = torch.as_tensor(_up_mask(_fl, (_hs, _ws)) if _kf > 1 else _fl, device=_dev)
     # ⚠ Пороги ниже — не выбраны, а ИЗМЕРЕНЫ: 0.48 px это ошибка фазы в верхней десятине по
     # когерентности, 3.6 строки — неточность горизонта из σ наклона 0.40° (обе цифры сняты сегодня).
     p_st = (coh / coh.max().clamp_min(1e-9)) ** 2 / (PHASE_NOISE_PX ** 2)
@@ -2705,7 +2729,8 @@ class VideoStream:
             # кольцо CARLA (у него в законе только угол и темп) остаётся при своём объявлении.
             from adapters.phase_visual import set_optics
             set_optics(fov_deg=depth_law.get("fov_deg"), eye_h=depth_law.get("eye_h"),
-                       baseline=depth_law.get("baseline"))
+                       baseline=depth_law.get("baseline"),
+                       horizon_frac=depth_law.get("horizon_frac"))
         if depth is not None:
             # float32 по той же причине: близость — величина 0..16 с субстрат-относительными
             # порогами, и её потребители (медианы строк, массовые гейты, сегменты) живут в
