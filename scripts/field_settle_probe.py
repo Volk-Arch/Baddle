@@ -50,7 +50,14 @@ def check(name, cond, detail=""):
 
 
 def descend_stats(fld, n_starts=16, rng=None):
-    """Спуски из свободных клеток → (доля шагов ВВЕРХ по φ, доля застрявших, спусков)."""
+    """Спуски из свободных клеток → (доля шагов ВВЕРХ по φ, доля застрявших, спусков).
+
+    ⚠⚠ ВОПРОС ЭТОЙ ФУНКЦИИ ПЕРЕЖИЛ СВОЙ ПРЕДМЕТ. «Шаги вверх по φ» и «застрял» суть свойства
+    ЖАДНОГО СПУСКА, а спуска больше нет: план есть СЕЧЕНИЕ поля по среднему углу луча, и подниматься
+    в нём нечему по построению. Пока величина держится как проверка того, что план идёт к цели, а не
+    как судья механизма; и `start=` ушёл из `trajectory` вместе с ним — читать план «из чужой
+    клетки» у распределения значит пересчитать его вторую половину (`phi_me`), а не пойти пешком.
+    ⇒ Переписывая вопрос, переписать и харнесс: иначе судишь старым вопросом новое."""
     from process.affordance_field import BIG
     phi, st = fld.phi, fld.state
     if phi is None or st is None:
@@ -60,8 +67,8 @@ def descend_stats(fld, n_starts=16, rng=None):
         return None
     idx = rng.choice(len(free), size=n_starts, replace=False)
     up, steps, stuck = 0, 0, 0
-    for r, c in free[idx]:
-        tr = fld.trajectory(max_steps=48, start=(int(r), int(c)))
+    for _r, _c in free[idx]:
+        tr = fld.trajectory(max_steps=48)
         if len(tr) < 3:
             stuck += 1
             continue
