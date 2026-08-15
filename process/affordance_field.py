@@ -109,38 +109,83 @@ G_CLIMB = 6.0          # цена ПОДЪЁМА на единицу высот�
 # ⊙ Мораль, уже записанная и подтверждённая третий раз за день: **переезд не закончен, пока кто-то
 # зовёт старое**, и найти это можно только СПИСКОМ ПОТРЕБИТЕЛЕЙ, а не чтением органа.
 
-def _sweep(phi, cv, ch):
+# ⊙⊙⊙⊙ ОДНА ОПЕРАЦИЯ, ОДИН ПАРАМЕТР, ТРИ ФИЗИКИ. `min` есть тропическая алгебра `(min,+)`, и она
+# ВЫБРАСЫВАЕТ все пути, кроме одного; линейная `(+,×)` их СКЛАДЫВАЕТ. Между ними не пропасть, а
+# ручка: `softmin_ε(a,b) = −ε·ln(e^{−a/ε} + e^{−b/ε})` даёт `min` при `ε → 0` ТОЖДЕСТВЕННО, сумму по
+# путям с весом `e^{−S/ε}` при вещественном ε и волну с фазами при мнимом. Физика, замеры и пределы —
+# `docs/affordance-field.md` §«целевая физика»; здесь только операция.
+# ⊙ ε ЖИВЁТ ВО ВРЕМЕНИ, потому что φ есть время прибытия, и потому не назначается: пути, чьи времена
+# отличаются меньше, чем МОЯ СОБСТВЕННАЯ задержка акта, для меня неразличимы. Значение приходит
+# снаружи (`eye_field` берёт его у тела), а по умолчанию ноль — прежнее поле.
+def _softmin(a, b, eps):
+    """`min(a,b)` при eps ≤ 0 и −ε·ln(e^{−a/ε}+e^{−b/ε}) иначе. Устойчиво: вынесен минимум."""
+    if eps <= 0.0:
+        return np.minimum(a, b)
+    m = np.minimum(a, b)
+    return m - eps * np.log1p(np.exp(-np.abs(a - b) / eps))
+
+
+def _sweep(phi, cv, ch, eps=0.0):
     """One full fast-sweeping cycle: down and up passes, sequential along the sweep axis (Gauss-
-    Seidel vertically), with EXACT in-row lateral propagation as one vector op — the prefix-min
-    trick: candidate(x) = min over x' of v(x') + pathcost(x'..x) computes L→R as
-    minimum.accumulate(v − p) + p and R→L as reversed-accumulate(v + p) − p, where p = cumsum of
-    horizontal step costs. The metric is Manhattan-anisotropic (no diagonal quadratic) — a uniform
-    mild overestimate that cancels in the flow ratio."""
+    Seidel vertically), with EXACT in-row lateral propagation as one vector op.
+
+    ⊙⊙ БОКОВОЙ ПРОХОД У ДВУХ АЛГЕБР — ОДНО И ТО ЖЕ ВЫРАЖЕНИЕ, и это не совпадение: обе суть
+    накопление вдоль строки, только со своим сложением. candidate(x) = ⊕ по x' от v(x') ⊗
+    цена(x'..x), где p = cumsum боковых шагов:
+
+        тропическая   `minimum.accumulate(v − p) + p`
+        линейная      `p − ε·logaddexp.accumulate((p − v)/ε)`
+
+    ⚠ Накопление берётся СТРОГО с одной стороны (сдвиг на отсчёт), а сама клетка добавляется один
+    раз в конце: у `min` это безразлично (идемпотентность), у суммы тройной учёт сместил бы поле на
+    `ε·ln 3`. Метрика манхэттен-анизотропна (без диагонального квадрата) — равномерная мягкая
+    переоценка, сокращающаяся в отношении потоков.
+
+    ⊗⊗ И ЭТОТ СДВИГ ВСКРЫЛ ОКРУГЛЕНИЕ, ЖИВШЕЕ В ПРЕЖНЕЙ ФОРМЕ. Она считала свой член как
+    `(v − p) + p`, а `p` набирает `MASS_COST`: одна непроезжая клетка в строке поднимает `p` до ~1e6
+    для ВСЕХ столбцов правее, и `(v − p) + p` теряет младшие разряды — при φ порядка 20 расхождение
+    выходит **6e-9 (3e-10 относительной), и живёт оно в ПРОЕЗЖЕЙ части**, а не только за массой.
+    Строгая запись этот член не считает вовсе и берёт `v` как есть. ⇒ зажим `eps = 0` тождествен НЕ
+    бит в бит, а до 6e-9, и разошлась при этом точность прежней записи, а не физика новой."""
     fh, fw = phi.shape
     for down in (False, True):
         rows = range(fh) if down else range(fh - 1, -1, -1)
         for y in rows:
-            a = np.minimum(phi[y - 1, :] if y > 0 else BIG,
-                           phi[y + 1, :] if y < fh - 1 else BIG)
-            v = np.minimum(phi[y, :], a + cv[y, :])
+            a = _softmin(phi[y - 1, :] if y > 0 else BIG,
+                         phi[y + 1, :] if y < fh - 1 else BIG, eps)
+            v = _softmin(phi[y, :], a + cv[y, :], eps)
             c = ch[y, :]
             p = np.concatenate(([0.0], np.cumsum(0.5 * (c[:-1] + c[1:]))))
-            l2r = np.minimum.accumulate(v - p) + p
-            r2l = np.minimum.accumulate((v + p)[::-1])[::-1] - p
-            phi[y, :] = np.minimum(v, np.minimum(l2r, r2l))
+            if eps <= 0.0:
+                l2r = np.empty(fw); l2r[0] = BIG
+                l2r[1:] = np.minimum.accumulate(v - p)[:-1] + p[1:]
+                _r = np.minimum.accumulate((v + p)[::-1])[::-1]
+                r2l = np.empty(fw); r2l[-1] = BIG
+                r2l[:-1] = _r[1:] - p[:-1]
+            else:
+                _f = np.logaddexp.accumulate((p - v) / eps)
+                l2r = np.empty(fw); l2r[0] = BIG
+                l2r[1:] = p[1:] - eps * _f[:-1]
+                _b = np.logaddexp.accumulate(((-p - v) / eps)[::-1])[::-1]
+                r2l = np.empty(fw); r2l[-1] = BIG
+                r2l[:-1] = -p[:-1] - eps * _b[1:]
+            phi[y, :] = _softmin(v, _softmin(l2r, r2l, eps), eps)
     return phi
 
 
-def solve_field(cost_v, cost_h, goal_mask, cycles=3, goal_phi=None):
+def solve_field(cost_v, cost_h, goal_mask, cycles=3, goal_phi=None, eps=0.0):
     """Arrival-time field from the goal band through an anisotropic cost medium. goal_phi (fh,fw)
     seeds the goal cells with a NON-uniform start — how the known-but-unseen road continuation
-    (навигатор/знаки) leans the far goal toward the turn side."""
+    (навигатор/знаки) leans the far goal toward the turn side.
+
+    ⊙ `eps` — та самая ручка (см. `_softmin`). При `eps = 0` поле ТОЖДЕСТВЕННО прежнему, и это
+    зажим, которым судится весь переход: разошлось ⇒ дефект переписывания, а не физика."""
     phi = np.full(cost_v.shape, BIG)
     seed = 0.0 if goal_phi is None else goal_phi[goal_mask]
     phi[goal_mask] = seed
     for _ in range(cycles):
         prev = np.minimum(phi, 1e6)
-        phi = _sweep(phi, cost_v, cost_h)
+        phi = _sweep(phi, cost_v, cost_h, eps)
         phi[goal_mask] = seed
         if np.allclose(np.minimum(phi, 1e6), prev, atol=1e-3):
             break
