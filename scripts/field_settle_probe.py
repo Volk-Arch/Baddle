@@ -7,7 +7,12 @@
 ничего сверх моего. Подключать альтернативы к рулю значило бы строить компаратор, компенсирующий
 несходимость решателя, и тем прятать настоящий дефект.
 
-⇒ ПОЭТОМУ ПОТРЕБИТЕЛЬ ЗДЕСЬ — ЧЕСТНОСТЬ САМОГО РЕШАТЕЛЯ. `solve_field` каждый толстый тик стартует
+⊗⊗⊗⊗ ВОПРОС ЭТОЙ ПРОБЫ ЗАКРЫТ ПО ПОСТРОЕНИЮ (08-15). Решатель — ОДНОСТОРОННИЙ МАРШ:
+каждая строка считается ОДИН раз, и «числа проходов» нет как параметра вовсе. Столбцы 1/3/10 ниже
+обязаны выйти ТОЖДЕСТВЕННЫМИ — это теперь КАНАРЕЙКА ПРОВОДА, а не замер сходимости: разошлись ⇒
+подмена снова мимо имени. Ниже сохранён старый текст как запись о закрытом.
+
+⊙ БЫЛО: `solve_field` каждый толстый тик стартует
 с `φ = BIG` и делает ТРИ прохода с нуля; три прохода ничего не гарантируют. Если φ не сошлось, оно
 перестаёт быть функцией расстояния: появляются гребни, спуск застревает, и расхождение альтернатив
 есть ПРЯМАЯ мера этой несходимости. Это же — первое число для долга «у поля нет `settle`».
@@ -20,7 +25,7 @@
   ③ **САМОПРОВЕРКА, без которой числа ① и ② не значат ничего**: тот же замер при ОДНОМ проходе
      обязан быть ХУЖЕ, а при десяти — ЛУЧШЕ. Не будет разницы — проба меряет не сходимость, и
      говорить ей нечего.
-⚠ Число проходов правится подменой `solve_field` в `eye_field` — сам решатель не трогается.
+⚠ Подменяется `march_field` в `eye_field` — сам решатель не трогается.
 
 Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/field_settle_probe.py
      FS_FRAMES — кадров (24) · FS_SEED — сид (0)
@@ -90,8 +95,10 @@ def run(cycles):
     """Прогон при заданном числе проходов решателя. → (доля вверх, доля застрявших)"""
     import process.eye_field as EF
     from process.metadrive_world import MetaDriveWorld
-    orig = EF.solve_field
-    EF.solve_field = lambda cv, ch, gm, cycles=cycles, goal_phi=None: orig(cv, ch, gm, cycles, goal_phi)
+    # ⚠ РЕШАТЕЛЬ — МАРШ, И У НЕГО НЕТ `cycles`: каждая строка считается ОДИН раз,
+    # и вопрос «сколько проходов» больше не задаётся (у суммы он был параметром ОТВЕТА).
+    orig = EF.march_field
+    EF.march_field = lambda cv, ch, gm, **kw: orig(cv, ch, gm, **kw)
     rng = np.random.RandomState(7)
     world = MetaDriveWorld(lights=[], city=True, seed=SEED)
     ups, stucks = [], []
@@ -107,7 +114,7 @@ def run(cycles):
             if s is not None:
                 ups.append(s[0]); stucks.append(s[1])
     finally:
-        EF.solve_field = orig
+        EF.march_field = orig
         world.close()
     return (float(np.mean(ups)) if ups else float("nan"),
             float(np.mean(stucks)) if stucks else float("nan"), len(ups))
@@ -119,7 +126,7 @@ def phi_delta(c_a, c_b):
     ⊙ Один кадр: вопрос о РЕШАТЕЛЕ, а не о мире, и усреднять по кадрам тут нечего."""
     import process.eye_field as EF
     from process.metadrive_world import MetaDriveWorld
-    orig = EF.solve_field
+    orig = EF.march_field
     w = MetaDriveWorld(lights=[], city=True, seed=SEED)
     try:
         for _ in range(6):
@@ -128,12 +135,12 @@ def phi_delta(c_a, c_b):
         d, sem, law = w.depth, w.semantic, w.depth_law()
         out = []
         for c in (c_a, c_b):
-            EF.solve_field = (lambda cv, ch, gm, _c=c, goal_phi=None: orig(cv, ch, gm, _c, goal_phi))
+            EF.march_field = (lambda cv, ch, gm, **kw: orig(cv, ch, gm, **kw))
             f = EF.EyeField()
             f.build(d, speed_frac=0.4, law=law, dt_s=0.06)
             out.append(None if f.phi is None else f.phi.copy())
     finally:
-        EF.solve_field = orig
+        EF.march_field = orig
         w.close()
     a, b = out
     if a is None or b is None:

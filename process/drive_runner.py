@@ -504,7 +504,13 @@ class FreeRun(_RunBase):
                     # the nose is missing — R_MIN_U minus the blocker's own distance, read from
                     # the forward field at entry. A fixed 3.0 was ~2s of sandbox backing but ~9s
                     # of the Chaos body's — half a block after the path had cleared.
-                    from process.affordance_field import R_MIN_U as _RMIN, _CZ as _CZu
+                    # ⊗⊗ ИМЯ БЫЛО НЕСУЩЕСТВУЮЩИМ: в модуле `R_MIN`, а здесь импортировался
+                    # `R_MIN_U` ⇒ задний ход упал бы `ImportError` в тот самый миг, когда он нужен.
+                    # ⊙⊙ Молчало потому, что второй дефект прячет первый: `block == "geometry"` требует
+                    # `tau ≥ BIG/2 = 5e8` при цене клетки сквозь массу 1e6 ⇒ нужно ~500 подряд,
+                    # и ветка не исполнялась НИ РАЗУ (мерено покадрово: `блок=none` во всех кадрах).
+                    # ⇒ мёртвый код не просто лежит — он ПРЯЧЕТ в себе следующий дефект.
+                    from process.affordance_field import R_MIN as _RMIN, _CZ as _CZu
                     _fldr = getattr(getattr(self.rt, "_video_stream", None), "_last_field", None)
                     _zblk = getattr(_fldr, "block_z", None)
                     self._reverse_left = (max(2.0 * _CZu, _RMIN + 2.0 * _CZu - _zblk)
