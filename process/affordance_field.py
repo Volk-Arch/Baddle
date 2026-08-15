@@ -125,13 +125,10 @@ def _softmin(a, b, eps):
     return m - eps * np.log1p(np.exp(-np.abs(a - b) / eps))
 
 
-def _sweep(phi, cv, ch, eps=0.0):
-    """One full fast-sweeping cycle: down and up passes, sequential along the sweep axis (Gauss-
-    Seidel vertically), with EXACT in-row lateral propagation as one vector op.
+def _lateral(v, c, eps=0.0):
+    """РАСПРОСТРАНЕНИЕ ВДОЛЬ СТРОКИ — одно выражение на обе алгебры, точное, одной векторной операцией.
 
-    ⊙⊙ БОКОВОЙ ПРОХОД У ДВУХ АЛГЕБР — ОДНО И ТО ЖЕ ВЫРАЖЕНИЕ, и это не совпадение: обе суть
-    накопление вдоль строки, только со своим сложением. candidate(x) = ⊕ по x' от v(x') ⊗
-    цена(x'..x), где p = cumsum боковых шагов:
+    candidate(x) = ⊕ по x' от v(x') ⊗ цена(x'..x), где `p` — cumsum боковых шагов:
 
         тропическая   `minimum.accumulate(v − p) + p`
         линейная      `p − ε·logaddexp.accumulate((p − v)/ε)`
@@ -145,31 +142,74 @@ def _sweep(phi, cv, ch, eps=0.0):
     `(v − p) + p`, а `p` набирает `MASS_COST`: одна непроезжая клетка в строке поднимает `p` до ~1e6
     для ВСЕХ столбцов правее, и `(v − p) + p` теряет младшие разряды — при φ порядка 20 расхождение
     выходит **6e-9 (3e-10 относительной), и живёт оно в ПРОЕЗЖЕЙ части**, а не только за массой.
-    Строгая запись этот член не считает вовсе и берёт `v` как есть. ⇒ зажим `eps = 0` тождествен НЕ
-    бит в бит, а до 6e-9, и разошлась при этом точность прежней записи, а не физика новой."""
-    fh, fw = phi.shape
+    Строгая запись этот член не считает вовсе и берёт `v` как есть."""
+    fw = v.shape[0]
+    p = np.concatenate(([0.0], np.cumsum(0.5 * (c[:-1] + c[1:]))))
+    l2r = np.empty(fw); l2r[0] = BIG
+    r2l = np.empty(fw); r2l[-1] = BIG
+    if eps <= 0.0:
+        l2r[1:] = np.minimum.accumulate(v - p)[:-1] + p[1:]
+        _r = np.minimum.accumulate((v + p)[::-1])[::-1]
+        r2l[:-1] = _r[1:] - p[:-1]
+    else:
+        _f = np.logaddexp.accumulate((p - v) / eps)
+        l2r[1:] = p[1:] - eps * _f[:-1]
+        _b = np.logaddexp.accumulate(((-p - v) / eps)[::-1])[::-1]
+        r2l[:-1] = -p[:-1] - eps * _b[1:]
+    return _softmin(v, _softmin(l2r, r2l, eps), eps)
+
+
+def _sweep(phi, cv, ch, eps=0.0):
+    """One full fast-sweeping cycle: down and up passes, sequential along the sweep axis (Gauss-
+    Seidel vertically), with EXACT in-row lateral propagation as one vector op.
+
+    ⊗⊗⊗⊗ ИДЕМПОТЕНТНА ТОЛЬКО У `min`, И ЭТО НЕ ДЕТАЛЬ, А ГРАНИЦА ПРИМЕНИМОСТИ. Развёртка есть
+    итерация до неподвижной точки оператора Беллмана: у `min` лишний проход ничего не меняет (три
+    против десяти — бит в бит). У суммы неподвижной точки в этом смысле нет — каждый проход ДОБАВЛЯЕТ
+    пути, и в их числе петли «вперёд-назад», маршрутом не являющиеся. Мерено, φ у бампера против числа
+    циклов при ε=0.5: **60.497 · 55.163 · 41.250 · 12.518** (1 · 3 · 10 · 30) и ползёт дальше; при
+    ε=0 — 69.241 четырежды. ⇒ при `eps > 0` этой функцией пользоваться НЕЛЬЗЯ, есть `march_field`."""
+    fh, _fw = phi.shape
     for down in (False, True):
         rows = range(fh) if down else range(fh - 1, -1, -1)
         for y in rows:
             a = _softmin(phi[y - 1, :] if y > 0 else BIG,
                          phi[y + 1, :] if y < fh - 1 else BIG, eps)
-            v = _softmin(phi[y, :], a + cv[y, :], eps)
-            c = ch[y, :]
-            p = np.concatenate(([0.0], np.cumsum(0.5 * (c[:-1] + c[1:]))))
-            if eps <= 0.0:
-                l2r = np.empty(fw); l2r[0] = BIG
-                l2r[1:] = np.minimum.accumulate(v - p)[:-1] + p[1:]
-                _r = np.minimum.accumulate((v + p)[::-1])[::-1]
-                r2l = np.empty(fw); r2l[-1] = BIG
-                r2l[:-1] = _r[1:] - p[:-1]
-            else:
-                _f = np.logaddexp.accumulate((p - v) / eps)
-                l2r = np.empty(fw); l2r[0] = BIG
-                l2r[1:] = p[1:] - eps * _f[:-1]
-                _b = np.logaddexp.accumulate(((-p - v) / eps)[::-1])[::-1]
-                r2l = np.empty(fw); r2l[-1] = BIG
-                r2l[:-1] = -p[:-1] - eps * _b[1:]
-            phi[y, :] = _softmin(v, _softmin(l2r, r2l, eps), eps)
+            phi[y, :] = _lateral(_softmin(phi[y, :], a + cv[y, :], eps), ch[y, :], eps)
+    return phi
+
+
+def march_field(cost_v, cost_h, src_mask, eps=0.0, src_phi=None, down=True):
+    """ОДНОСТОРОННИЙ МАРШ ФРОНТА — параболическая (лучевая) форма вместо развёртки.
+
+    ⊙⊙⊙⊙ ЗАЧЕМ ОН, ЕСЛИ РАЗВЁРТКА УЖЕ ЕСТЬ: у суммы множество путей обязано быть ОПРЕДЕЛЕНО, а
+    двунаправленная развёртка его не определяет — она накапливает пути с каждым проходом, и `cycles`
+    из параметра точности превращается в параметр ОТВЕТА (см. `_sweep`). Марш идёт по строкам в одну
+    сторону, каждая строка считается ОДИН раз:
+
+        φ[r] = боковое(φ[r−1] + cv[r])
+
+    и петель по строкам нет по построению. Число проходов из ответа исчезает вместе с произволом.
+    ⊙ Это ровно то, чем физика описывает бегущий ВПЕРЁД фронт: путь «назад, потом вперёд» не есть
+    маршрут. Цена — два прохода по строке вместо четырёх.
+    ⚠ Чего марш НЕ умеет и что названо заранее: обратного рассеяния. Сегодня это ничего не стоит —
+    задний ход не включается никогда (`block` требует `tau ≥ BIG/2`, а клетка сквозь массу стоит
+    `MASS_COST`, то есть нужно ~500 подряд).
+    ⊙ `down=True` — фронт идёт от малых строк к большим (от дальней цели к машине); `False` — обратно
+    (от машины вдаль), и этим считается вторая половина плотности путей."""
+    fh, fw = cost_v.shape
+    phi = np.full((fh, fw), BIG)
+    seed = np.zeros((fh, fw)) if src_phi is None else np.asarray(src_phi, dtype=float)
+    phi[src_mask] = seed[src_mask]
+    rows = range(fh) if down else range(fh - 1, -1, -1)
+    prev = None
+    for y in rows:
+        if prev is not None:
+            phi[y, :] = _softmin(phi[y, :], phi[prev, :] + cost_v[y, :], eps)
+        phi[y, :] = _lateral(phi[y, :], cost_h[y, :], eps)
+        if src_mask[y].any():                 # источник держит своё значение, а не растекается в себя
+            phi[y, src_mask[y]] = seed[y, src_mask[y]]
+        prev = y
     return phi
 
 
