@@ -3406,11 +3406,7 @@ class VideoStream:
                 # `_feel` judges it against pressure's OWN slow rest-scale and holds the felt tone DOWN
                 # while it presses — sustained pressure stays felt («держится пока давит»), not faded
                 # in seconds. Subsumes the old per-grain outlier-jolt block (one organ, not triggers).
-                # ⊗⊗ `pressure` СНЕСЕНО 08-15: оно было ТОЖДЕСТВЕННО НУЛЁМ по построению
-                # (время ПРЯМОГО столбца / время ОПТИМАЛЬНОГО пути ≥ 1 ⇒ клип ⇒ ноль; мерено:
-                # 90 тиков, мин = медиана = макс = 0.000). `max(0, squeeze) = squeeze` ⇒ чувство всё это
-                # время жило ОДНИМ слагаемым, а второе было тишиной с именем. Снос бит в бит.
-                pr = float(self._last_field.squeeze)
+                pr = float(max(self._last_field.pressure, self._last_field.squeeze))
                 self.rt._feel("pressure", pr)
             except Exception as e:
                 # a repeating build exception SILENTLY freezes the held field (the wheel then

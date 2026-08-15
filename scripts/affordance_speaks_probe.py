@@ -76,8 +76,7 @@ def main():
             if len(tr) >= 4:
                 i0 = fld.time_index(tr, 0.0)
                 lean = float(np.clip((tr[-1][1] - tr[i0][1]) / (fld.state.shape[1] * 0.25), -1.0, 1.0))
-            # ⊗ `pressure` снесён 08-15 — он был ТОЖДЕСТВЕННЫМ НУЛЁМ по построению
-            rows.append((lean, 0.0, float(fld.squeeze), len(tr) >= 4,
+            rows.append((lean, float(fld.pressure), float(fld.squeeze), len(tr) >= 4,
                          float(poses[i, 2])))
         except Exception:
             rows.append((0.0, 0.0, 0.0, False, float(poses[i, 2])))
