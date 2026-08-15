@@ -151,12 +151,22 @@ def _lateral(v, c, eps=0.0):
         l2r[1:] = np.minimum.accumulate(v - p)[:-1] + p[1:]
         _r = np.minimum.accumulate((v + p)[::-1])[::-1]
         r2l[:-1] = _r[1:] - p[:-1]
-    else:
-        _f = np.logaddexp.accumulate((p - v) / eps)
-        l2r[1:] = p[1:] - eps * _f[:-1]
-        _b = np.logaddexp.accumulate(((-p - v) / eps)[::-1])[::-1]
-        r2l[:-1] = -p[:-1] - eps * _b[1:]
-    return _softmin(v, _softmin(l2r, r2l, eps), eps)
+        return _softmin(v, _softmin(l2r, r2l, eps), eps)
+    _f = np.logaddexp.accumulate((p - v) / eps)
+    l2r[1:] = p[1:] - eps * _f[:-1]
+    _b = np.logaddexp.accumulate(((-p - v) / eps)[::-1])[::-1]
+    r2l[:-1] = -p[:-1] - eps * _b[1:]
+    out = _softmin(v, _softmin(l2r, r2l, eps), eps)
+    # ⊗⊗⊗⊗ РАСТЕКАНИЕ ПЕРЕРАСПРЕДЕЛЯЕТ ФРОНТ, А НЕ СОЗДАЁТ ЕГО. Без этой строки боковой проход
+    # ПРИБАВЛЯЛ амплитуду: у суммы по 256 столбцам набегает `ε·ln(число достижимых)` на строку, за 78
+    # строк это ~73 — и φ у бампера уходила в **−60**, то есть время становилось отрицательным. Ровно
+    # та же болезнь, что у развёртки с её петлями, только по другой оси.
+    # ⊙ Норма выведена, а не подобрана: полная амплитуда строки ПОСЛЕ растекания равна её же ДО.
+    # ⊙⊙ И в тропической алгебре поправка ТОЖДЕСТВЕННО НОЛЬ (`logsumexp → min`, а минимум строки
+    # растеканием не понижается) ⇒ зажим `eps = 0` она не трогает.
+    _t0 = -eps * np.log(np.sum(np.exp(-(v - v.min()) / eps)) + 1e-300) + v.min()
+    _t1 = -eps * np.log(np.sum(np.exp(-(out - out.min()) / eps)) + 1e-300) + out.min()
+    return out + (_t0 - _t1)
 
 
 def _sweep(phi, cv, ch, eps=0.0):
