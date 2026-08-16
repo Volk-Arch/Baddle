@@ -854,7 +854,7 @@ class EyeField:
         # ⊗⊗ Снял её как «мёртвую» и вернул через час, когда понадобилась судье — вместе с `a_lat`
         # это ВТОРОЙ случай за день. Прибор даёт КАНДИДАТОВ, а не вердикт: «не читает никто» значит
         # либо лишняя, либо потребитель ещё не построен. Объявляю вслух, а не молчу.
-        self.r_aim = -1
+        self.r_aim = -1   # ⊙окно: СТРОКА ПРИЦЕЛА — выбор органа; читают `aimchk`, `beamchk`
         if tr and _bm is not None:
             _mean_th, _wid_th, _s_row = _bm
             # ⭐⭐⭐⭐⭐ ПРИЦЕЛ ВЫБИРАЕТСЯ ИСПОЛНИМОСТЬЮ, А НЕ ДАЛЬНОСТЬЮ. Здесь стоял ТОРМОЗНОЙ ПУТЬ с
@@ -880,7 +880,7 @@ class EyeField:
                 if 2.0 * abs(_xr) / _d2r <= _kmax0:
                     _r_end = _r
                     break
-            self.r_aim = _r_end
+            self.r_aim = _r_end   # ⊙окно: та же величина, живая ветка
             if _r_end != cr and _s_row[_r_end] > 0.0:
                 _c_end = int(round(float(np.clip(np.interp(_mean_th[_r_end], self._th_x,
                                                            np.arange(len(self._th_x), dtype=float)),
