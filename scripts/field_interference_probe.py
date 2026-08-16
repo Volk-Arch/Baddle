@@ -143,6 +143,25 @@ def _by_body(amp):
     return np.apply_along_axis(lambda r: np.convolve(r, ker, mode="same"), 1, amp)
 
 
+def _wave_substrate(h, w, c, occ):
+    """ТА ЖЕ ВОЛНА РЕШАТЕЛЕМ СУБСТРАТА (`wave_field`), а не эталонным расщеплённым шагом.
+
+    ⚠⚠ ЭТО И ЕСТЬ ГЕЙТ СТРОЙКИ: расщеплённый шаг — ОБРАЗЕЦ (точное решение для плоских волн),
+    `wave_field` — то, что пойдёт в орган. Разойдутся по ТЕНИ — решатель неверен, и читать его
+    числа нельзя. Совпадут — физика перенесена, а не переписана словами."""
+    from process.affordance_field import wave_field
+    ph = 2.0j * np.pi / PPW                     # набег фазы за шаг: ds = λ/PPW ⇒ 2π/PPW
+    att = 6.0
+    cv = np.full((h, w), ph) + np.where(occ, att, 0.0)
+    ch = np.full((h, w), ph) + np.where(occ, att, 0.0)
+    me = np.zeros((h, w), bool)
+    half = max(1, PPW // 2)
+    me[h - 1, max(0, c - half):min(w, c + half + 1)] = True    # излучатель шириной в тело
+    amp = np.zeros((h, w), complex)
+    amp[h - 1, :] = 1.0
+    return np.abs(wave_field(cv, ch, me, src_amp=amp, down=False))
+
+
 def _minima(v):
     """Локальные минимумы поперёк — и ГЛУБИНА каждого против соседней пучности."""
     v = np.asarray(v, float)
@@ -196,6 +215,9 @@ def main():
     _read("ВОЛНА — тот же марш комплексным носителем (`superpose` с фазами)", wv, h, w, c, r_obs)
     _read("ВОЛНА, ПРОЧИТАННАЯ ТЕЛОМ — апертура λ = ширина тела, окно не подобрано",
           _by_body(wv), h, w, c, r_obs)
+    sub = _wave_substrate(h, w, c, occ)
+    _read("⚠ ГЕЙТ СТРОЙКИ: та же волна РЕШАТЕЛЕМ СУБСТРАТА (`wave_field`), прочитанная телом",
+          _by_body(sub), h, w, c, r_obs)
 
     print("\n  ⊙ Читать по пре-регистрации: у Больцмана минимумов обязан быть РОВНО НОЛЬ — вес пути")
     print("    положителен всюду. Больше нуля у него значит, что я не понимаю своего решателя.")
