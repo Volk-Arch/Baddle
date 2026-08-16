@@ -628,8 +628,9 @@ class SensorsMixin:
                     if _np.ndim(arr) == 3 else None)
                 _lab = getattr(_sc, "regions", None)
                 if _lab is not None and _np.nanmax(_lab) >= 1:
-                    from process.video import _up_mask as _um
-                    masks = [_um(_lab == _i, _hw) for _i in range(1, int(_np.nanmax(_lab)) + 1)]
+                    from process.video import _mask_to_pixels as _m2p
+                    masks = [_m2p(_lab == _i, _law, _ty, _tx, _hw)
+                             for _i in range(1, int(_np.nanmax(_lab)) + 1)]
                     masks = sorted(masks, key=lambda m: -int(_np.asarray(m).sum()))
         except Exception:
             masks = None

@@ -1114,6 +1114,28 @@ def _opponent_field(rgb):
 
 
 
+def _mask_to_pixels(m, law, th_y, th_x, hw):
+    """УГЛОВАЯ МАСКА → ПИКСЕЛИ, обратное к `_sample_angles`, а не блочный повтор.
+
+    ⊗⊗⊗⊗ ЗДЕСЬ ТЕРЯЛИСЬ ПРЕДМЕТЫ. Маску поднимал `_up_mask` — повтор блоками, честное обратное к
+    БЛОЧНОЙ выборке. Но сетчатка НЕ блочная: её углы логарифмичны (шаг растёт от фовеи к краю по
+    `(1+e)`), и равномерное растяжение сдвигает всякую маску тем сильнее, чем дальше она от центра.
+    Мерено: масок 179, а IoU с вещью медиана **0.000** — маски были, и все не там.
+    ⊙ Обратное преобразование то же самое, что прямое, только читаемое наоборот: у пикселя есть
+    угол (`θ = atan((x − x₀)/f)`), у угла — ближайшая клетка. Ни интерполяции, ни новых величин:
+    маска БУЛЕВА, и доли принадлежности ей противопоказаны."""
+    a = np.asarray(m, dtype=bool)
+    th, tw = int(hw[0]), int(hw[1])
+    f = 0.5 * tw / max(math.tan(math.radians(float(law.get("fov_deg", 60.0))) * 0.5), 1e-9)
+    cx = float(law.get("heading_frac", 0.5)) * tw - 0.5
+    cy = float(law.get("horizon_frac", 0.5)) * th
+    ax = np.arctan((np.arange(tw) - cx) / f)
+    ay = np.arctan((np.arange(th) - cy) / f)
+    jx = np.clip(np.searchsorted(np.asarray(th_x), ax), 0, len(th_x) - 1)
+    jy = np.clip(np.searchsorted(np.asarray(th_y), ay), 0, len(th_y) - 1)
+    return a[jy[:, None], jx[None, :]]
+
+
 def _up_mask(m, hw):
     """Маска из единиц окна обратно в пиксели кадра — повтором, без интерполяции.
 
@@ -1166,7 +1188,8 @@ def _segment_objects(frames, depth=None, out_hw=None, law=None):
     lab = getattr(sc, "regions", None)
     if lab is None or not np.isfinite(np.nanmax(lab)) or np.nanmax(lab) < 1:
         return []
-    out = [_up_mask(np.asarray(lab) == i, hw) for i in range(1, int(np.nanmax(lab)) + 1)]
+    out = [_mask_to_pixels(np.asarray(lab) == i, lw, ty, tx, hw)
+           for i in range(1, int(np.nanmax(lab)) + 1)]
     return sorted(out, key=lambda m: -int(np.asarray(m).sum()))
 
 
@@ -2166,7 +2189,9 @@ class VideoStream:
                 _sel = (_lab == _i)
                 if not _sel.any():
                     continue
-                _mk.append(_up_mask(_sel, (H, W)) if _sel.shape != (H, W) else _sel)
+                _mk.append(_sel if _sel.shape == (H, W) else
+                           _mask_to_pixels(_sel, (getattr(self, "_depth_law", None) or {}),
+                                           _scn.th_y, _scn.th_x, (H, W)))
             self._last_masks = sorted(_mk, key=lambda m: -int(np.asarray(m).sum()))
         else:
             self._last_masks = []
@@ -3133,7 +3158,10 @@ class VideoStream:
                 # высоты кадра). Фокус расширения и точка схода горизонтальных направлений — ОДНА
                 # точка, её объявляет источник (`heading_frac`/`horizon_frac`), и поле её уже берёт;
                 # параллакс брал середину. Две величины на одно место — так они и разъехались.
-                self._still = None
+                # ⊗⊗ `_still` СНЯТА КАК ДУБЛЬ, А НЕ КАК ПОТЕРЯ. «Не течёт» есть `|flow| ≈ 0`, а `flow`
+                # сцена считает тем же проходом, что и всё остальное; держать вторую запись одной
+                # величины — способ разойтись молча. Единственным её читателем был порог обнаружения
+                # в снесённом `_depth_segments`, и после сноса она осталась висеть публикацией.
                 _pl = getattr(self, "_prev_look_full", None)
                 _g = np.asarray(lk.field, np.float32)
                 _g = _g.mean(-1) if _g.ndim == 3 else _g
@@ -3149,7 +3177,6 @@ class VideoStream:
                                                          1.0, 200.0, n=16, win=9, shift=_sh)
                     # ⊙ «НЕ ТЕЧЁТ» — то же считывание: `q ≈ 0` есть предел `z → потолок` при
                     # уверенном согласии. Обратный градиент, а не отдельный орган.
-                    self._still = np.isfinite(_ap) & (_ap > 0.5) & (_zp >= 0.98 * 200.0)
                     _fin = np.isfinite(_zp) & np.isfinite(_ap)
                     if _fin.any():
                         _fr_ = np.unravel_index(int(np.nanargmin(np.where(_fin, _zp, np.inf))),
