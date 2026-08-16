@@ -590,8 +590,47 @@ class SensorsMixin:
             # **0 из 1023** эталонных вещей. Заглушка хуже отсутствия — отсутствие упало бы.
             # ⊙ Владелец закона тут один и он рядом: тот же `VideoStream`, что принял его от мира.
             _law = getattr(getattr(self, "_video_stream", None), "_depth_law", None)
-            masks = (_segment_objects(arr, _np.asarray(depth, dtype=float), gaze=_gz, law=_law)
-                     if depth is not None else None)
+            # ⭐⭐⭐⭐⭐ ТРЕТИЙ ВХОД ИДЁТ ЧЕРЕЗ СЦЕНУ, КАК И ОСТАЛЬНЫЕ ДВА. Здесь стоял ПРЯМОЙ вызов
+            # `_segment_objects` — второй путь к предметам, из-за которого этот вход давал НОЛЬ
+            # масок на 200 кадрах, пока поле находило десятки областей. Каждый дубль 08-16 висел
+            # ровно на втором способе войти, поэтому лечится не переписыванием потребителя, а тем,
+            # что вход ОДИН: углы объявляет `retina_angles`, данные кладутся на них, очертания
+            # растит сцена.
+            # ⊗⊗⊗⊗ ЗАКОН ИСТОЧНИКА НА ЭТОМ ВХОДЕ ОТСУТСТВОВАЛ — И ЭТО, А НЕ СЕГМЕНТАЦИЯ, ДАВАЛО НОЛЬ
+            # ПРЕДМЕТОВ. `_depth_law` заполняет `VideoStream`, приняв кадр от мира; сюда кадр
+            # приходит ПОМИМО него, и закон оставался `None`. Прежний прямой вызов сегментации
+            # получал `law=None` и не мог спросить у пола его ФОРМУ — отсюда «масок медиана 0,
+            # найдено 0 из 1023 эталонных вещей», записанное как дефект этажа.
+            # ⊙ Закон, которого нет, ВЫВОДИТСЯ из того, что известно: горизонт посередине и поле
+            # зрения источника. Это не выдумка числа, а объявление умолчания ВСЛУХ — и если оно
+            # неверно, оно неверно ЗАМЕТНО, а не молча даёт ноль.
+            if not _law:
+                _hw0 = _np.shape(arr)[:2]
+                _law = {"fov_deg": 60.0, "horizon_frac": 0.5, "eye_h": 1.5,
+                        "declared": False}     # ⊙окно: закон НЕ объявлен источником; читает `object_vitals_probe`
+            masks = None
+            if depth is not None and _law:
+                from process.scene import Scene as _Scene
+                from process.eye_field import retina_angles as _ra
+                from process.video import _sample_angles as _sa, _floor_by_angle as _fba
+                _d = _np.asarray(depth, dtype=float)
+                _hw = _np.shape(arr)[:2]
+                _fpx = 0.5 * _hw[1] / max(_np.tan(_np.radians(float(_law["fov_deg"])) * 0.5), 1e-9)
+                _ty, _tx = _ra(float(_law.get("fovea_deg", 4.0)), float(_law["fov_deg"]),
+                               _np.degrees(_np.arctan(1.0 / _fpx)),
+                               _np.degrees(_np.arctan((1.0 - float(_law.get("horizon_frac", 0.5)))
+                                                      * _hw[0] / _fpx)))
+                _sc = getattr(self, "_vf_scene", None) or _Scene()
+                self._vf_scene = _sc
+                _sc.adopt(_ty, _tx).feed_sampled(
+                    _sa(_d, _law, _ty, _tx), floor=_fba(_ty, float(_law.get("eye_h", 1.5))),
+                    img=_sa(_np.asarray(arr, float)[..., 0], _law, _ty, _tx)
+                    if _np.ndim(arr) == 3 else None)
+                _lab = getattr(_sc, "regions", None)
+                if _lab is not None and _np.nanmax(_lab) >= 1:
+                    from process.video import _up_mask as _um
+                    masks = [_um(_lab == _i, _hw) for _i in range(1, int(_np.nanmax(_lab)) + 1)]
+                    masks = sorted(masks, key=lambda m: -int(_np.asarray(m).sum()))
         except Exception:
             masks = None
         if not masks:

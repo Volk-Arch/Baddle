@@ -83,6 +83,39 @@ _EYE_H_REF = 1.5       # ⊗ ТОЛЬКО для тех, кто спрашива
 BODY_HALF = BODY_HALF_M / _EYE_H_REF
 
 
+def retina_angles(fovea_deg, fov_deg, step0_deg, down_deg, body_half=0.6, z_max=None):
+    """УГЛЫ СЕТЧАТКИ — ЕДИНСТВЕННОЕ МЕСТО, ГДЕ ОНИ ОБЪЯВЛЯЮТСЯ. → (углы строк, углы столбцов).
+
+    ⭐⭐⭐⭐⭐ ВЫНЕСЕНО ИЗ ПОЛЯ, ПОТОМУ ЧТО ВХОДОВ В ЗРЕНИЕ ОКАЗАЛОСЬ ТРИ, а сетчатку объявлял ОДИН —
+    ездовой. Остальные два строили свои координаты, и каждый найденный 08-16 дубль висел ровно на
+    втором способе войти: `figure × conf` тождеством, две длины у сетки, ноль предметов у этажа.
+    ⇒ Один вход достигается не переписыванием потребителей, а тем, что закон углов ОДИН и лежит
+    там, где его может позвать любой, не таща за собой орган решения.
+
+    ⊙ Число клеток ВЫВОДИТСЯ, а не назначается: шаг в центре равен угловому шагу острого глаза
+    (мельче взять неоткуда), дальше растёт по `(1 + e)` — тот же закон коркового увеличения, которым
+    живёт сегментация. Интеграл `∫dθ/шаг(θ)` и даёт размер.
+    ⊙ Строки логарифмичны по углу ⇒ РАВНОМЕРНЫ ПО `log Z`: соседние отличаются по дальности на
+    постоянную долю, вместо полусотни высот у горизонта и сантиметров у бампера.
+    ⚠ Вниз сетка идёт ровно дотуда, докуда смотрит кадр: за краем нет источника, и строки там были
+    бы сплошным `nan`, доходящим до всех потребителей разом."""
+    _zm = float(Z_MAX_H if z_max is None else z_max)
+    thf = math.radians(max(float(fovea_deg), 1e-3))
+    s0 = math.radians(max(float(step0_deg), 1e-4))
+    tx = math.radians(float(fov_deg) * 0.5)
+    ty0 = math.atan(1.0 / _zm)
+    ty1 = min(math.atan(1.0 / max(float(body_half), 1e-3)), math.radians(float(down_deg)))
+    nx = max(3, int(round(2.0 * (thf / s0) * math.log1p(tx / thf))))
+    ny = max(3, int(round((thf / s0) * math.log((1.0 + ty1 / thf) / (1.0 + ty0 / thf)))))
+    u = np.linspace(-1.0, 1.0, nx | 1)                      # нечётное: курс попадает в клетку
+    kx = math.log1p(tx / thf)
+    th_x = np.sign(u) * thf * (np.expm1(np.abs(u) * kx))
+    v = np.linspace(0.0, 1.0, ny)
+    ky = math.log((1.0 + ty1 / thf) / (1.0 + ty0 / thf))
+    th_y = thf * ((1.0 + ty0 / thf) * np.exp(v * ky) - 1.0)
+    return th_y, th_x
+
+
 class EyeField:
     """Поле, чья сетка есть кадр. Состояние: 0 неизвестно · 1 свободно · 2 занято."""
 
@@ -160,6 +193,17 @@ class EyeField:
         ⊙ Строки логарифмичны по углу ⇒ РАВНОМЕРНЫ ПО `log Z`: соседние строки отличаются по
         дальности на постоянную долю, вместо полусотни высот у горизонта и сантиметров у бампера.
         """
+        self._th_y, self._th_x = retina_angles(
+            fovea_deg, fov_deg, step0_deg, down_deg,
+            body_half=self.body_half, z_max=(Z_MAX_H if z_max is None else z_max))
+        self._z_floor = 1.0 / np.maximum(np.tan(self._th_y), 1e-9)
+        self._chead = int(np.argmin(np.abs(self._th_x)))        # «моя клетка» — по КУРСУ
+        self._xhead = float(self._chead)
+        self._angular = True
+        self.y0 = 0
+        return len(self._th_y), len(self._th_x)
+
+    def _retina_unused(self, fovea_deg, fov_deg, step0_deg, down_deg, z_max=None):
         _zm = float(Z_MAX_H if z_max is None else z_max)
         thf = math.radians(max(float(fovea_deg), 1e-3))
         s0 = math.radians(max(float(step0_deg), 1e-4))

@@ -64,22 +64,12 @@ def main() -> int:
     n = min(N, rec.n)
     rt = Runtime(auto_load=False)
 
-    # ⚠⚠ ШПИОН ОСТАЁТСЯ ЗА `_segment_objects`, И ЭТО ПРОВЕРЕНО, А НЕ ОСТАВЛЕНО ПО ИНЕРЦИИ. 08-16
-    # предметы в ЕЗДОВОМ тракте стали браться из очертаний сцены, и я перевёл счётчик на
-    # `_last_masks` — он дал те же нули, потому что ЭТА проба идёт ТРЕТЬИМ входом
-    # (`feed_visual_field` → `feed_image`), который зовёт `_segment_objects` НАПРЯМУЮ из
-    # `runtime_sensors:593` и `_last_masks` не заполняет вовсе.
-    # ⊙⊙⊙⊙ ⇒ ВХОДОВ В ЗРЕНИЕ ТРИ, а не два: ездовой (`feed_video_frame`), кадровый без широкого
-    # поля и этот. Ноль предметов здесь — состояние ТРЕТЬЕГО пути, существовавшее до правок.
+    # ⊗⊗⊗⊗ ШПИОН ЗА `_segment_objects` СНЯТ ВМЕСТЕ СО ВТОРЫМ ПУТЁМ. 08-16 все три входа в зрение
+    # сведены к одному: углы объявляет `retina_angles`, данные кладутся на них, очертания растит
+    # СЦЕНА — и прямого вызова сегментации в тракте больше нет ни на одном входе.
+    # ⚠ Считается то, что вход ВОЗВРАЩАЕТ, а не подменённая функция: подмена мерила бы путь,
+    # которого не существует, и печатала бы честные нули про несуществующее.
     seg_n: list = []
-    _orig = _pv._segment_objects
-
-    def _spy(frames, depth=None, **kw):
-        ms = _orig(frames, depth, **kw)
-        seg_n.append(len(ms or []))
-        return ms
-
-    _pv._segment_objects = _spy
     recs: list = []            # (кадр, cx, cy, адрес)
     confs: list = []           # уверенность граней — форма · цвет · структура · фактура
     prev: set = set()
@@ -93,7 +83,9 @@ def main() -> int:
     empty = 0
     try:
         for i in range(n):
-            res = (rt.feed_visual_field(rec.frame(i), depth=rec.depth(i)) or {}).get("objects") or {}
+            _r0 = rt.feed_visual_field(rec.frame(i), depth=rec.depth(i)) or {}
+            seg_n.append(int(_r0.get("n_objects", 0) or 0))
+            res = _r0.get("objects") or {}
             seen = res.get("objects") or []
             held = {s["id"] for s in seen}
             if not seen:
@@ -176,7 +168,7 @@ def main() -> int:
                 if fc is not None:
                     confs.append(fc)
     finally:
-        _pv._segment_objects = _orig
+        pass
 
     same, diff = [], []
     by_frame: dict = {}
