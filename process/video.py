@@ -2029,7 +2029,6 @@ class VideoStream:
         # содержания. Снят 08-10; единица объявлена здесь и одна на всех: ДОЛЯ ПРОЕКТНОГО ТЕМПА.
         # ⚠ И инициализация ЯВНАЯ, чтобы читатели брали атрибут, а не `getattr` с числом: стык,
         # отдающий 0.0 вместо поломки, невидим всем приборам (класс E).
-        self._gflow_sm = 0.0          # состояние фильтра, в высотах глаза/с
         self._pace_abs = 0.0          # ТЕМП: доля проектного, сглаженная — единственное имя наружу
         self._pace_raw = 0.0          # ⊙окно: он же до сглаживания — читает `drive_reference_probe`
         # OBJECT segmentation + tracking — a window of egomotion-compensated frames → temporal-activity
@@ -3305,7 +3304,7 @@ class VideoStream:
                 # высоты кадра). Фокус расширения и точка схода горизонтальных направлений — ОДНА
                 # точка, её объявляет источник (`heading_frac`/`horizon_frac`), и поле её уже берёт;
                 # параллакс брал середину. Две величины на одно место — так они и разъехались.
-                self._z_par = self._still = None
+                self._still = None
                 _pl = getattr(self, "_prev_look_full", None)
                 _g = np.asarray(lk.field, np.float32)
                 _g = _g.mean(-1) if _g.ndim == 3 else _g
@@ -3331,7 +3330,7 @@ class VideoStream:
                             locals().get("_depth_frame", depth_f), 0.0, _SCN) / _SCN)
                         _zf = float(_zh[_fr_]) if np.isfinite(_zh[_fr_]) else 0.0
                         if _zf > 1e-3:
-                            self._z_par = range_relative(_zp, _ap, _fr_, _zf)
+                            range_relative(_zp, _fr_, _zf)   # ⊗ публикация снята: не читал НИКТО
                 _acc = float(getattr(self, "_par_travel", 0.0)) +                     abs(float(spd)) * float(v_design) * float(rel_thick) * 0.18
                 _acc_dx = float(getattr(self, "_par_dx", 0.0)) + float(dxf)
                 if _pl is None or _acc >= 1.0:

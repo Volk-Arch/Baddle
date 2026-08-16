@@ -93,59 +93,6 @@ def window(shape):
     return _t
 
 
-def scale_about_centre(ref, s):
-    """Зум вокруг центра — то, чем растёт мир при движении вперёд."""
-    from scipy.ndimage import affine_transform
-    a = _grey(ref)
-    h, w = a.shape
-    m = np.array([[1.0 / s, 0.0], [0.0, 1.0 / s]])
-    off = np.array([h / 2.0 * (1 - 1 / s), w / 2.0 * (1 - 1 / s)])
-    return affine_transform(a, m, offset=off, order=1, mode="nearest")
-
-
-IDENTITY = (lambda ref, p: ref, [None])
-
-
-def select(params, scores, identity=None, refine=True):
-    """СУЖДЕНИЕ, отделённое от преобразования: по готовым оценкам вернуть параметр, оценку и ЗАПАС.
-
-    ⚠⚠ ЭТО ПЕРЕХОДНАЯ ФОРМА, И ОНА ОБЯЗАНА УЙТИ (рамка Игоря 08-08: «при переезде на примитивы
-    `select` должен уйти»). Он существует ровно потому, что орган держит СВОЮ свёртку и берёт у
-    примитива одно суждение; считывание, переехавшее на `best_fit` ЦЕЛИКОМ, зовёт не его. После
-    переезда надвигания (08-08) внешний клиент остался ОДИН — `video._ground_flow`, — и `select`
-    уходит вместе с ним, оставшись внутренностью `best_fit`.
-
-    ⊙⊙⊙⊙ ЭТО И ЕСТЬ ТО, ЧТО ЗАБИРАЕТСЯ У ОРГАНОВ — и только это. Элементарная операция здесь —
-    `argmax` ⊕ **запас над тождеством** ⊕ подпиксель, а НЕ конкретный способ подвинуть картинку.
-    Семейство вправе оставаться быстрым и своим: `video._global_scale` гоняет 17 кандидатов одним
-    батчем `grid_sample` за 4.3 мс, тогда как `scale_about_centre` делает то же по одному через
-    scipy за 140 мс. Перенести преобразование значило бы замедлить тик втридцатеро и получить ПЯТОГО,
-    медленного двойника вместо вычитания четырёх (Игорь 08-05: «почему ушли в множество решений»).
-    ⇒ орган отдаёт суждение и оставляет себе физику.
-
-    `scores` — «чем больше, тем лучше» (у кого мера обратная, подаёт со знаком минус).
-    """
-    ps = list(params)
-    ss = [float(x) for x in scores]
-    if not ps or len(ps) != len(ss):
-        return None, float("-inf"), float("nan")
-    best_i = int(np.argmax(ss))
-    best_p, best_s = ps[best_i], ss[best_i]
-    margin = float("nan")
-    if identity is not None:
-        for p, s in zip(ps, ss):
-            if p == identity or (np.isscalar(p) and np.isclose(p, identity)):
-                margin = float(best_s - s)
-                break
-    if refine and 0 < best_i < len(ps) - 1 and np.isscalar(best_p):
-        l, r = ss[best_i - 1], ss[best_i + 1]
-        den = l - 2.0 * best_s + r
-        if abs(den) > 1e-9:
-            step = float(ps[best_i + 1]) - float(ps[best_i - 1])
-            best_p = float(best_p) + 0.5 * step * float(np.clip(0.5 * (l - r) / den, -0.5, 0.5))
-    return best_p, float(best_s), margin
-
-
 def best_fit(cur, ref, transform, params, mask=None, identity=None, refine=True):
     """ЯДРО. Перебрать семейство, вернуть параметр наилучшего совпадения, согласие и ЗАПАС.
 
@@ -227,33 +174,6 @@ def looming_scale(cur, prev, lo=0.94, hi=1.20, n=14):
     ⚠ `prev` обязан быть УЖЕ СНЕСЁН моим движением (варп окна), иначе найденный масштаб есть мой
     ход вперёд, а не приближение вещи."""
     return best_fit(cur, prev, scale_about_centre, np.linspace(lo, hi, n), identity=1.0)
-
-
-def agree_local(a, b, win):
-    """Согласие ПОКЛЕТОЧНО: та же нормированная корреляция, но в скользящем окне.
-
-    ⊙⊙⊙⊙ ЭТО НЕ ВТОРАЯ МЕРА, А ТА ЖЕ, СПРОШЕННАЯ В ДРУГОМ МЕСТЕ. `agree` отвечает одним числом на
-    всё поле — этого хватает, пока преобразование ОДНО на кадр (своё движение, надвигание вещи).
-    Дальность у каждой клетки СВОЯ, поэтому и вопрос задаётся у каждой клетки.
-
-    ⚠⚠ ГДЕ МЕРИТЬ НЕЧЕМ — `NaN`, А НЕ НОЛЬ. Однородное окно не имеет дисперсии, и корреляция там не
-    «нулевая», а НЕОПРЕДЕЛЁННАЯ. Ноль с полным весом на слепом месте есть ровно та болезнь, что
-    записана у `best_fit` («не измерилось» ≠ «измерилось нулём») и у поля («уверенность не знает,
-    что канал ослеп»)."""
-    from scipy.ndimage import uniform_filter
-    a, b = _grey(a).astype(np.float32), _grey(b).astype(np.float32)
-    ma, mb = uniform_filter(a, win), uniform_filter(b, win)
-    va = uniform_filter(a * a, win) - ma * ma
-    vb = uniform_filter(b * b, win) - mb * mb
-    cab = uniform_filter(a * b, win) - ma * mb
-    den = np.sqrt(np.maximum(va, 0.0) * np.maximum(vb, 0.0))
-    # ⊙ Пол дисперсии берётся У САМОГО КАДРА (медиана его же дисперсий), а не назначается: «нет
-    # текстуры» есть утверждение ОТНОСИТЕЛЬНОЕ, и абсолютное число здесь было бы магической константой.
-    flat = 1e-3 * float(np.median(va[np.isfinite(va)])) if np.isfinite(va).any() else 0.0
-    out = np.full(a.shape, np.nan, np.float32)
-    ok = (den > 1e-12) & (va > flat) & (vb > flat)
-    out[ok] = (cab[ok] / den[ok]).astype(np.float32)
-    return out
 
 
 def zoom_about(img, s, foe, shift=(0.0, 0.0)):
@@ -423,7 +343,7 @@ def range_from_motion(cur, ref, travel, foe, z_min, z_max, n=16, win=9, shift=(0
 # поток РАДИАЛЕН — знаковая проекция давала отрицательные дальности (медиана −18.1 в продакшене).
 
 
-def range_relative(z_map, agree_map, fix_rc, z_fix):
+def range_relative(z_map, fix_rc, z_fix):
     """ДАЛЬНОСТЬ ОТНОСИТЕЛЬНО ФИКСАЦИИ — и собственный проезд в неё НЕ ВХОДИТ.
 
     `range_from_motion` возвращает `z = T/q`; проезд `T` там ПОДСТАВЛЯЕТСЯ, и ошибка в нём едет во

@@ -539,7 +539,7 @@ class MetaDriveWorld:
         rgb = np.asarray(eng.get_sensor("wide").perceive(to_float=False), dtype=np.uint8)
         sem = self._semantic(np.asarray(eng.get_sensor("wide_sem").perceive(to_float=False),
                                         dtype=np.uint8))
-        self.frame_wide, self.semantic_wide = rgb, sem
+        self.frame_wide = rgb      # ⊗ `semantic_wide` снята: не читал НИКТО
         return rgb, sem
 
     def wide_law(self) -> dict:
