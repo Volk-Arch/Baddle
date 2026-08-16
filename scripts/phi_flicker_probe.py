@@ -114,7 +114,7 @@ def drive(frames, seed):
                 continue
             vs = getattr(rt, "_video_stream", None)
             fld = getattr(vs, "_last_field", None)
-            if fld is None or getattr(fld, "phi", None) is None:
+            if fld is None or getattr(fld, "psi", None) is None:
                 continue
             # ⊙ ТОЧКА ПРИЦЕЛА — с публикации органа, не пересчётом.
             # ⊗ Обратного перевода здесь больше НЕТ: `_look_target` перестала быть `0.5 + 0.42·lat`

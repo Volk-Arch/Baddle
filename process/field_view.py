@@ -34,7 +34,7 @@ def render_field_iso(field, w: int = 560, h: int = 420) -> "np.ndarray | None":
     try:
         from PIL import Image, ImageDraw
         from process.affordance_field import NZ, NX, NB, Z_MAX, X_MAX
-        phi = getattr(field, "phi", None)
+        phi = getattr(field, "amp", None)   # ⊗ носитель стал комплексным: рисуем АМПЛИТУДУ
         state = getattr(field, "state", None)
         if phi is None or state is None:
             return None

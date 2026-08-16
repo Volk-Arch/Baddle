@@ -103,7 +103,7 @@ def run_one(seed):
             if not thin:
                 vs = getattr(rt, "_video_stream", None)
                 f_sub = getattr(vs, "_last_field", None)
-                if f_sub is not None and getattr(f_sub, "phi", None) is not None:
+                if f_sub is not None and getattr(f_sub, "psi", None) is not None:
                     f_tru = EF.EyeField()
                     f_tru.build(depth_true, image=world.frame_hi,
                                 speed_frac=max(0.05, float(getattr(vs, "_pace_abs", 0.35))),
