@@ -45,25 +45,45 @@ def _band(err, tru, lo, hi):
 
 
 def main():
+    """⚠⚠ СУДЬЯ ГОНЯЕТ ЖИВОЙ ТРАКТ, А НЕ СВОЮ КОПИЮ СЦЕНЫ. Первая редакция строила `Scene` рядом и
+    кормила её собственной выборкой — то есть судила ПУТЬ, КОТОРОГО В ПРОДАКШЕНЕ НЕТ. Сцена в тракте
+    принимает углы сетчатки и уже выбранные карты (`feed_sampled`), и мерить надо ровно её."""
+    import inspect as _insp
+    from api.runtime import Runtime
     from process.metadrive_world import MetaDriveWorld
     from process.carla_host import _DEPTH_SCALE as _SC
+    rt = Runtime(auto_load=False)
+    acc = set(_insp.signature(rt.feed_video_frame).parameters)
     w = MetaDriveWorld(lights=[], city=True, seed=SEED, traffic=0.4)
-    sc = Scene()
-    E, P, M, T = [], [], [], []
+    st = th = 0.0
+    E, T, P = [], [], []
     for i in range(FRAMES):
-        w.step(0.06, steer=0.0, throttle=0.4)
+        w.step(0.06, steer=st, throttle=th)
+        fr = w.render()
+        crashed, cspeed, kinds = w.take_hits()
+        thin = (i % 3 != 0)
+        kw = dict(depth=None, semantic=w.semantic, nav=float(w.nav_hint()),
+                  depth_law=w.depth_law(), crashed=crashed, crash_speed=cspeed,
+                  crash_kinds=kinds, g_lat=float(w.g_lat), g_lon=float(w.g_lon),
+                  offroad=bool(w.offroad), skip_recall=True, dt=0.06, thin=thin)
+        if not thin:
+            kw["frame_right"] = w.render_right()
+        tr = rt.feed_video_frame(fr, **{k: v for k, v in kw.items() if k in acc})
+        m = tr.get("motor") or {}
+        st, th = float(m.get("steer", 0.0)), float(m.get("throttle", 0.0))
+        vs = getattr(rt, "_video_stream", None)
+        sc = getattr(vs, "_scene", None)
+        if sc is None or sc.z is None or i < 8:
+            continue
         law = dict(w.depth_law())
         law.setdefault("fov_deg", 60.0)
-        sc.feed(w.render(), right=w.render_right(), law=law,
-                travel=abs(float(w.speed)) * 0.06 / 1.5, dt=0.06)
-        if sc.z is None or i < 8:
-            continue
-        tru = sc._sample(Z_MAX * (1.0 - np.clip(np.asarray(w.depth, float), 0.0, _SC) / _SC), law)
+        import process.video as _V
+        tru_frame = Z_MAX * (1.0 - np.clip(np.asarray(w.depth, float), 0.0, _SC) / _SC)
+        tru = _V._sample_angles(tru_frame, law, sc.th_y, sc.th_x)
         ok = np.isfinite(sc.z) & np.isfinite(tru) & (tru < 0.95 * Z_MAX) & (tru > Z_MIN)
-        if ok.sum() < 50:
+        if ok.sum() < 20:
             continue
-        e = np.abs(sc.z[ok] - tru[ok]) / np.maximum(tru[ok], 1e-6)
-        E.append(e)
+        E.append(np.abs(sc.z[ok] - tru[ok]) / np.maximum(tru[ok], 1e-6))
         T.append(tru[ok])
         P.append(float(np.mean(sc.conf[ok])))
     if not E:
