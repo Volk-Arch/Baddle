@@ -2402,10 +2402,25 @@ class VideoStream:
         # локален к нему, см. `_depth_segments`
         # ⊙ ЗАКОН ИСТОЧНИКА ДОЕЗЖАЕТ ДО ОБЪЕКТНОГО ЭТАЖА — без него он не может спросить у пола
         # его ФОРМУ и вынужден держать свой половинчатый орган. Провод, а не механизм.
-        self._last_masks = _segment_objects(
-            self._frames, depth, gaze=(getattr(self, "_gaze_state", None) or {}).get("gaze"),
-            out_hw=(H, W), law=getattr(self, "_depth_law", None),
-            still=getattr(self, "_still", None))
+        # ⭐⭐⭐⭐⭐ ПРЕДМЕТЫ БЕРУТСЯ ИЗ ОЧЕРТАНИЙ СЦЕНЫ, А НЕ СТРОЯТСЯ ВТОРЫМ ПУТЁМ. `_segment_objects`
+        # шёл своим ходом — от окна кадров и карты глубины, в пикселях, — тогда как поле и сцена
+        # уже держали связные области на углах сетчатки. Два пути к одной вещи и были причиной,
+        # по которой этаж давал 0 предметов на 200 кадрах при 60 областях у поля.
+        # ⊙ Перевод углы → пиксели остаётся ровно ОДИН и только НАРУЖУ, для показа и для граней:
+        # внутри всё живёт в направлениях, а маска в пикселях нужна лишь тому, кто рисует.
+        _scn = getattr(self, "_scene", None)
+        _lab = None if _scn is None else getattr(_scn, "regions", None)
+        if _lab is not None and np.nanmax(_lab) >= 1:
+            _mk = []
+            _lab = np.asarray(_lab)
+            for _i in range(1, int(np.nanmax(_lab)) + 1):
+                _sel = (_lab == _i)
+                if not _sel.any():
+                    continue
+                _mk.append(_up_mask(_sel, (H, W)) if _sel.shape != (H, W) else _sel)
+            self._last_masks = sorted(_mk, key=lambda m: -int(np.asarray(m).sum()))
+        else:
+            self._last_masks = []
         # MT motion-coherence layer — an available slice of vision (drive preview + the reading arc's input).
         # On a plain scene the map is faint/empty; on a motion-defined form (text from flicker) the figure
         # lifts out where energy sees only noise (probe 2026-07-13). Computed on the mono path only (stereo
