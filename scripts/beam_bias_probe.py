@@ -24,26 +24,36 @@
 
   L — живое:        `march(cv, ch, gm)` — то, чем субстрат правит;
   M — зеркало ВСЕГО (`cv`, `ch`, `gm`, `src_phi`, «моя клетка») — САМОПРОВЕРКА ПРИБОРА;
-  G — зеркало ТОЛЬКО ЦЕЛИ (`gm`, `src_phi`), среда как есть — АТТРИБУЦИЯ.
+  G — зеркало ТОЛЬКО ЦЕЛИ (`gm`, `src_phi`), среда и «моя клетка» как есть;
+  P — зеркало ТОЛЬКО «МОЕЙ КЛЕТКИ», цель и среда как есть.
 
-⊙ `phi_me` не зависит от цели вовсе (второй марш идёт ОТ МЕНЯ), поэтому арм G его переиспользует:
-цена арма — один марш, ~8 мс из ~320 мс тика.
+⊙ `phi_me` не зависит от цели вовсе (второй марш идёт ОТ МЕНЯ), поэтому арм G его переиспользует.
+⊙ Арм P нужен потому, что «моя клетка» сидит НА ПОЛСТОЛБЦА от оси симметрии сетки: `_xhead =
+heading_frac·w − 0.5` при чётном `w` полуцелое, и `round()` сажает её сбоку. Значит `phi_me`
+асимметрично ПО ПОСТРОЕНИЮ, а зеркало цели этой доли не видит вовсе.
 
-⭐ И разложение выходит ТОЧНЫМ, а не двоичным. Пусть `a = mean_L[r]`, `b = mean_G[r]`:
+⭐ Разложение выходит ТОЧНЫМ. Пусть `a = mean_L[r]`, `b = mean_G[r]`, `p = mean_P[r]`:
 
-    СРЕДА  (переживает зеркало цели)  sym  = (a + b) / 2
-    ЦЕЛЬ   (уходит вместе с целью)    anti = (a − b) / 2        a = sym + anti,  b = sym − anti
+    ЦЕЛЬ    (уходит с зеркалом цели)       goal = (a − b) / 2
+    ПОСАДКА (уходит с зеркалом моей клетки) seat = (a − p) / 2
+    СРЕДА   ОСТАТОК                        med  = a − goal − seat
+
+⚠ ЦЕЛЬ и ПОСАДКА — независимые ЗАМЕРЫ, каждая своим зеркалом. СРЕДА своего зеркала НЕ ИМЕЕТ и
+им быть не может: зеркалить среду значит подменить настоящую дорогу. Читать её как «всё прочее».
 
 ## ПРЕ-РЕГИСТРАЦИЯ — ЧТО КАКОЙ ИСХОД ЗНАЧИТ (объявлено ДО прогона)
 
-  · **|anti| ≫ |sym|** ⇒ сторона принадлежит ЦЕЛИ. ШАГ 1 верен, источник строить надо;
-  · **|sym| ≫ |anti|** ⇒ сторона принадлежит СРЕДЕ или СЕТКЕ и зеркало цели её не трогает.
-    ШАГ 1 целится не в тот орган, и производителя курса строить РАНО — искать в цене;
-  · **оба ≈ 0 на прямой** ⇒ крена в ДЕРЕВЕ нет вовсе. Числа «±0.3 со сменой знака» сняты на
-    ЧЕТВЁРТОМ варианте, который откачен, — то есть принадлежали не дереву. Тогда судить нечего,
-    и вопрос переезжает на поворот;
-  · **смена знака от кадра к кадру** — отдельная подпись, и она читается У ЖИВОГО арма: настоящее
-    требование курса на обычной дороге знака не меняет.
+  · **ЦЕЛЬ велика** ⇒ сторона принадлежит источнику. ШАГ 1 верен, производителя курса строить надо;
+  · **ПОСАДКА велика** ⇒ сторона есть АРТЕФАКТ РЕШЁТКИ, полстолбца посадки. Лечится посадкой, и ни
+    цель, ни среда тут ни при чём — самая дешёвая из трёх починок;
+  · **СРЕДА велика** ⇒ крен приходит из цены, и дальше его судит КОРРЕЛЯЦИЯ С ИСТИННОЙ КРИВИЗНОЙ:
+      – `corr` высока ⇒ крен есть ЧЕСТНОЕ ЧТЕНИЕ дороги, и «крен» — неверное имя ему;
+      – `corr ≈ 0` при смене знака ⇒ артефакт цены, и искать надо в `cv`/`ch`;
+  · **смена знака от кадра к кадру** — подпись, читается У ЖИВОГО арма: настоящее требование курса
+    на обычной дороге знака не меняет.
+  · **ПРОФИЛЬ ДОЛИ ЦЕЛИ ПО СТРОКАМ** отвечает на отдельный вопрос — ДОКУДА вообще достаёт источник.
+    Он же объясняет прошлый прогон: на дальней строке цель владела 0.54 крена, на строке прицела —
+    0.0000, и между ними влияние падает больше чем на три порядка.
 
 ⚠⚠ САМОПРОВЕРКА, БЕЗ КОТОРОЙ НОЛЬ НЕ ЗНАЧИТ НИЧЕГО. Три штуки, и все печатаются:
   ① `_th_x` антисимметрична (`max|θ + θ[::-1]|`) — иначе зеркало не есть зеркало;
@@ -147,6 +157,7 @@ def run_one(seed: int):
     world = MetaDriveWorld(lights=[], city=CITY, seed=seed, traffic=0.4)
     steer = throttle = 0.0
     out = []
+    prof = None
     chk = {"th": 0.0, "mirror": 0.0, "beam": 0.0, "n_chk": 0, "chead_off": 0.0}
     for i in range(FRAMES):
         _CAP.clear()
@@ -179,6 +190,8 @@ def run_one(seed: int):
             continue                       # снятое не есть то, чем правил орган — кадр не читаем
         th = np.asarray(fld._th_x, float)
         eps = float(fld.eps)
+        if prof is None:
+            prof = [np.zeros(phi_L.shape[0]) for _ in range(4)]
         r_aim = int(getattr(fld, "r_aim", phi_L.shape[0] - 1))
 
         # ① зеркало есть зеркало только при антисимметричной оси углов
@@ -213,10 +226,16 @@ def run_one(seed: int):
         # G — зеркало ТОЛЬКО цели: среда как есть, `phi_me` от цели не зависит
         phi_G = _solve(EF._orig_march, cv, ch, gm[:, ::-1], kw_gm)
         bG = _beam(phi_G + phi_me, th, eps)
-        if bM is None or bG is None:
+        # P — зеркало ТОЛЬКО «моей клетки»: цель и среда как есть. Тем же приёмом отделяет ПОСАДКУ
+        # источника «от меня» — она сидит на полстолбца от оси симметрии сетки, и зеркало цели
+        # этой доли не видит вовсе. Вместе три арма дают разложение на ЦЕЛЬ · ПОСАДКУ · СРЕДУ.
+        phi_me_P = _solve(EF._orig_march, cv, ch, me_mask[:, ::-1], kw_m)
+        bP = _beam(phi_L + phi_me_P, th, eps)
+        if bM is None or bG is None or bP is None:
             continue
         mean_M, _ = bM
         mean_G, _ = bG
+        mean_P, _ = bP
 
         _f = np.isfinite(mean_L) & np.isfinite(mean_M)
         if _f.any():
@@ -233,12 +252,24 @@ def run_one(seed: int):
         has_aim = float(r_aim != cr)
         _fin_rows = np.flatnonzero(np.isfinite(mean_L))
         r_far = int(_fin_rows.min()) if _fin_rows.size else cr
+        # ПРОФИЛЬ ПО СТРОКАМ — докуда вообще достаёт источник. Копится по всем кадрам, потому что
+        # вопрос «на какой строке цель перестаёт доходить» есть свойство ТРАКТА, а не кадра.
+        _pg = np.abs(0.5 * (mean_L - mean_G))
+        _pp = np.abs(0.5 * (mean_L - mean_P))
+        _ps = np.abs(mean_L) - np.nan_to_num(_pg) - np.nan_to_num(_pp)
+        _msk = np.isfinite(mean_L) & np.isfinite(mean_G) & np.isfinite(mean_P)
+        prof[0][_msk] += _pg[_msk]
+        prof[1][_msk] += _pp[_msk]
+        prof[2][_msk] += np.abs(_ps[_msk])
+        prof[3][_msk] += 1.0
+
         a, b = float(mean_L[r_aim]), float(mean_G[r_aim])
         out.append((nav, r_aim, a, b, float(mean_M[r_aim]),
                     float(mean_L[r_far]), float(mean_G[r_far]),
                     float(fld.aim), float(world.car_x),
-                    gm_asym, has_aim, float(world.speed), float(r_far)))
-    return np.asarray(out, float), chk
+                    gm_asym, has_aim, float(world.speed), float(r_far),
+                    float(mean_P[r_aim]), float(mean_P[r_far])))
+    return np.asarray(out, float), chk, prof
 
 
 def _flips(v):
@@ -249,22 +280,36 @@ def _flips(v):
     return float(np.mean(np.sign(v[:-1]) != np.sign(v[1:])))
 
 
-def _report(tag, arr, ia=2, ib=3):
+def _corr(u, v):
+    u, v = np.asarray(u, float), np.asarray(v, float)
+    ok = np.isfinite(u) & np.isfinite(v)
+    u, v = u[ok] - np.mean(u[ok]), v[ok] - np.mean(v[ok])
+    d = float(np.sqrt((u * u).sum() * (v * v).sum()))
+    return float((u * v).sum() / d) if d > 1e-30 else float("nan")
+
+
+def _report(tag, arr, ia=2, ib=3, ip=13):
+    """Три доли одного крена. ⚠ ЦЕЛЬ и ПОСАДКА мерены КАЖДАЯ СВОИМ ЗЕРКАЛОМ и потому независимы;
+    СРЕДА есть ОСТАТОК (`живое − цель − посадка`) и своего зеркала не имеет — зеркалить среду
+    нельзя, она несёт настоящую дорогу. Читать её как «всё прочее», а не как замер."""
     if not arr.size:
         print(f"  {tag:<14} кадров нет")
         return
-    a, b = arr[:, ia], arr[:, ib]
-    ok = np.isfinite(a) & np.isfinite(b)
-    a, b = a[ok], b[ok]
-    if not a.size:
+    a, b, p = arr[:, ia], arr[:, ib], arr[:, ip]
+    ok = np.isfinite(a) & np.isfinite(b) & np.isfinite(p)
+    if not ok.any():
         print(f"  {tag:<14} конечных кадров нет")
         return
-    sym, anti = 0.5 * (a + b), 0.5 * (a - b)
-    s_m, a_m = float(np.mean(np.abs(sym))), float(np.mean(np.abs(anti)))
+    a, b, p, sub = a[ok], b[ok], p[ok], arr[ok]
+    goal, seat = 0.5 * (a - b), 0.5 * (a - p)
+    med = a - goal - seat
+    g_m, s_m, m_m = (float(np.mean(np.abs(goal))), float(np.mean(np.abs(seat))),
+                     float(np.mean(np.abs(med))))
+    tot = max(g_m + s_m + m_m, 1e-12)
     print(f"  {tag:<14} кадров {len(a):4d} · |mean_th| живого {np.mean(np.abs(a)):.4f} "
-          f"· смен знака {_flips(a):.3f} · асимметрия цели {np.mean(arr[ok][:, 9]):.4f}")
-    print(f"  {'':<14} СРЕДА  |sym|  {s_m:.4f}   ЦЕЛЬ  |anti| {a_m:.4f}   "
-          f"доля цели {a_m / max(a_m + s_m, 1e-12):.2f}")
+          f"· смен знака {_flips(a):.3f} · corr с кривизной дороги {_corr(a, sub[:, 0]):+.3f}")
+    print(f"  {'':<14} ЦЕЛЬ {g_m:.4f} ({g_m / tot:.0%})   ПОСАДКА {s_m:.4f} ({s_m / tot:.0%})   "
+          f"остаток-СРЕДА {m_m:.4f} ({m_m / tot:.0%})")
 
 
 def main():
@@ -273,17 +318,19 @@ def main():
           f"поле решается ТРИЖДЫ в одном тике, траектория не расходится\n")
     _install()
     try:
-        allarr, chks = [], []
+        allarr, chks, profs = [], [], []
         for s in SEEDS:
-            arr, chk = run_one(s)
+            arr, chk, prof = run_one(s)
             allarr.append(arr)
             chks.append(chk)
+            if prof is not None:
+                profs.append(prof)
             print(f"сид {s}: кадров с полем {len(arr)}")
     finally:
         _uninstall()
 
     arr = np.concatenate([a for a in allarr if a.size], axis=0) if any(
-        a.size for a in allarr) else np.zeros((0, 13))
+        a.size for a in allarr) else np.zeros((0, 15))
 
     print("\n⚠ САМОПРОВЕРКА ПРИБОРА — без неё ноль не значит ничего")
     th_e = max(c["th"] for c in chks)
@@ -320,17 +367,40 @@ def main():
     _report("⊕ цель кривая", both)
 
     print(f"\n⊙ ТО ЖЕ НА САМОЙ ДАЛЬНЕЙ СТРОКЕ ЛУЧА — читается всегда, прицела не требует")
-    _report("ПРЯМАЯ", arr[np.abs(arr[:, 0]) <= STRAIGHT], 5, 6)
-    _report("поворот", arr[np.abs(arr[:, 0]) > STRAIGHT], 5, 6)
-    _report("⊕ цель кривая", asym, 5, 6)
+    _report("ПРЯМАЯ", arr[np.abs(arr[:, 0]) <= STRAIGHT], 5, 6, 14)
+    _report("поворот", arr[np.abs(arr[:, 0]) > STRAIGHT], 5, 6, 14)
+    _report("⊕ цель кривая", asym, 5, 6, 14)
+
+    if profs:
+        n = min(len(p[3]) for p in profs)
+        pg = sum(p[0][:n] for p in profs)
+        pp = sum(p[1][:n] for p in profs)
+        pm = sum(p[2][:n] for p in profs)
+        cnt = np.maximum(sum(p[3][:n] for p in profs), 1.0)
+        pg, pp, pm = pg / cnt, pp / cnt, pm / cnt
+        share = pg / np.maximum(pg + pp + pm, 1e-12)
+        print("\n⊙ ДОКУДА ДОСТАЁТ ИСТОЧНИК — доля ЦЕЛИ в крене по строкам "
+              "(строка 0 = даль, последняя = бампер)")
+        step = max(1, n // 12)
+        head = "    строка "
+        line = "  доля цели "
+        for r in range(0, n, step):
+            head += f"{r:>6d}"
+            line += f"{share[r]:>6.2f}"
+        print(head)
+        print(line)
+        _live = np.flatnonzero(share > 0.05)
+        print(f"  ⊙ доля цели падает ниже 5% начиная со строки "
+              f"{int(_live.max()) + 1 if _live.size else 0} из {n}")
 
     print(f"\n  ⊙ строка прицела: медиана {np.median(arr[:, 1]):.0f} · дальняя "
           f"{np.median(arr[:, 12]):.0f} · всего строк {int(arr[:, 1].max()) + 1}"
           f" · |aim| органа {np.mean(np.abs(arr[:, 7])):.4f} · |car_x| {np.mean(np.abs(arr[:, 8])):.3f}"
           f" · скорость {np.mean(arr[:, 11]):.2f}")
-    print("\n  ⊙ Читать по пре-регистрации в докстринге: |anti| ≫ |sym| — цель, ШАГ 1 верен;")
-    print("    |sym| ≫ |anti| — среда, производителя курса строить рано; оба ≈ 0 на прямой —")
-    print("    крена в дереве нет, и «±0.3» принадлежало откаченному четвёртому варианту.")
+    print("\n  ⊙ Читать по пре-регистрации в докстринге: ЦЕЛЬ велика — ШАГ 1 верен; ПОСАДКА велика —")
+    print("    артефакт решётки, полстолбца, самая дешёвая починка; СРЕДА велика — судить её")
+    print("    КОРРЕЛЯЦИЕЙ С КРИВИЗНОЙ: высока — крен честен и назван неверно, около нуля при")
+    print("    смене знака — артефакт цены.")
 
 
 if __name__ == "__main__":
