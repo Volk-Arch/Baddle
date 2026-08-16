@@ -1112,258 +1112,6 @@ def _opponent_field(rgb):
     return _opponent(arr[..., :3])
 
 
-def _depth_segments(depth, min_frac: float = 0.006, gaze=None, frame=None, law=None,
-                    fig=None, still=None):
-    """FIGURE-GROUND, not depth-level slicing: an object is a connected region that PROTRUDES above
-    the GROUND plane; the floor is ONE surface, not a stack of «objects». Reuses the affordance
-    field's `ground_domain` (`excess > gate` = mass) so segmentation and the field share ONE
-    ground/figure split — a human sees the road as one ground with things standing out of it, and
-    doesn't «see» boundaries where the smooth floor just recedes.
-
-    The old n_levels quantisation carved the continuous ground into ~6 horizontal depth bands, each a
-    phantom «object» — probe 2026-07-06: of ~8.5 masks/frame, ~8.4 were ground bands and ~0.2 real.
-    The over-segmentation was self-inflicted boundary computation (Igor: «человек делит физически
-    прекрасно»), not scene noise — task-irrelevance is a SEPARATE attention stage (the tunnel/fovea)."""
-    d = np.asarray(depth, dtype=float)
-    if d.size == 0:
-        return []
-    # ⊗⊗⊗⊗ ЗАКОН ЭКСЦЕНТРИСИТЕТА РЕЖЕТ ВЫЧИСЛЕНИЕ, А НЕ ТОЛЬКО РЕЗУЛЬТАТ (рамка Игоря 08-14:
-    # «полукруг зрения должен избавлять от деталей, а не считать весь кадр целиком»).
-    # ⊙⊙⊙ И ШАГ ВЫВЕДЕН ИЗ УЖЕ СТОЯЩЕГО ЗАКОНА, А НЕ ВЫБРАН. Тридцатью строками ниже орган сам
-    # объявляет: область на эксцентриситете `e` обязана быть в `((1+e)/2)²` раз КРУПНЕЕ, чтобы её
-    # оставили. Значит её ЛИНЕЙНЫЙ размер растёт как `(1+e)/2`, и выборка с тем же шагом не теряет
-    # ничего ПО СОБСТВЕННОМУ КРИТЕРИЮ ЭТОГО ЖЕ ОРГАНА. Закон уже называл разрешение — он просто
-    # применялся в конце вместо начала.
-    # ⊙ Шаг берётся по МЕДИАННОМУ эксцентриситету кадра (одна сетка не может иметь переменный шаг;
-    # полосы — следующий шаг, а не этот): при фовее 39.5 px в кадре 576×1024 угол лежит на e = 14.9.
-    # ⊕ Пороги переживают это ПО ПОСТРОЕНИЮ: `grain` и `min_frac` — ДОЛИ `d.size`, а не пиксели.
-    # ⚠ Близость и фигура ложатся в блок МАКСИМУМОМ, не средним: «блок, в котором есть опасность,
-    # ЕСТЬ опасный блок» — то же правило, которым живёт весь каскад.
-    # ⚠⚠ ЦЕНА ЗАЯВЛЕНА ЗАРАНЕЕ И НЕ НУЛЕВАЯ: замер доки говорит, что загрубление ГЛУБИНЫ вдвое
-    # роняет адрес предмета 1.033 → 0.928, и весь провал — на стороне ЧУЖОГО. Здесь грубеет НЕ
-    # глубина, а только сетка ГРАНИЦ (грани по-прежнему режутся из источника), но судить это
-    # обязан объектный этаж, а не рассуждение.
-    _k_ecc = 1
-    if gaze is not None:
-        from process.saccade import fovea_radius as _fr_ecc
-        _rf = max(float(_fr_ecc(d.shape)), 1.0)
-        _ey = (0.5 * d.shape[0]) / _rf                # медианный эксцентриситет по вертикали
-        _k_ecc = max(1, int((1.0 + _ey) * 0.5))
-        _k_ecc = min(_k_ecc, max(1, min(d.shape) // 32))     # не мельче, чем есть что резать
-    if _k_ecc > 1:
-        _full_hw = d.shape
-        d = _block_max(d, (d.shape[0] // _k_ecc, d.shape[1] // _k_ecc))
-        if fig is not None and np.shape(fig)[:2] == _full_hw:
-            fig = _block_max(np.asarray(fig, dtype=np.float32), d.shape)
-        if still is not None and np.shape(still) == _full_hw:
-            still = _block_max(np.asarray(still), d.shape)
-        if frame is not None and np.ndim(frame) >= 2 and np.shape(frame)[:2] == _full_hw:
-            frame = None                # ⊙ граница из кадра живёт на СВОЕЙ плотности, не на этой
-    # ⊗⊗⊗⊗ `ground_domain` ЗДЕСЬ БЫЛ ВЕСТИГИЕМ: считался и тут же выбрасывался (`del _fig, y0`
-    # тридцатью строками ниже). Слоёное снятие `excess` на нём же — тоже, и оно снесено вместе с ним.
-    # Вопрос «пол или вещь» задаётся ОДНИМ органом на оба этажа (`figure_ground`), а не двумя.
-    from scipy.ndimage import label, binary_closing, binary_fill_holes, sobel
-    # ⊙⊙⊙ WHOSE ORGAN IS THIS (Igor 07-29: «в первую очередь дать каждому органу правильную работу»).
-    # `excess > gate` — «what protrudes above the drivable floor» — is the DRIVING question, and it is
-    # blind to exactly what a place is recognised by: a façade owns its rows' median, so its excess is
-    # ~0 and it reads as ground (`ground_domain` says so itself: «sky and city facades stay excluded —
-    # neither grows»). For a wheel that is correct. For «what stands here» it deletes the scene.
-    # Measured on `carla_drive_route`: 1 mask per frame, 21-28% of frames with NONE, while the address
-    # built on those masks separates a thing from a stranger 0.990 / −0.032 — an excellent recogniser
-    # starved of anything to recognise, and a map whose order sits at 38% against a 41% shuffle.
-    # The right split gives each organ its own question: `ground_domain` answers WHAT IS FLOOR (its job,
-    # and it does it well), depth COHERENCE answers WHAT SURFACES ARE THERE, and a thing is a surface
-    # that is not the floor. A façade is then found because it IS a surface — no protrusion test to be
-    # blind with. Measured this way the empty frames vanish (0%) and 29% of the silhouettes sit above
-    # the horizon row, where buildings, roofs and signs live and where nothing had ever been found.
-    # ⊙⊙⊙⊙ СЦЕНА ЧИТАЕТСЯ СЛОЙ ЗА СЛОЕМ, А НЕ ОДНИМ БЛИЖНИМ (рамка Игоря 08-03: «вот столб, он
-    # един и впереди; вот лавочка за ним; и так вглубь»). Порог «торчит над полом» —
-    # `mean(excess) + K·std(excess)` — ОДИН НА ВЕСЬ КАДР, поэтому самое торчащее САМО ПОДНИМАЕТ
-    # ПЛАНКУ для всех, кто за ним: мерено `occlusion_probe` ④ — предмет, перечёркнутый столбом, не
-    # находился ВОВСЕ, единственной маской выходил столб.
-    # ⇒ Слой снимается и тот же вопрос задаётся ОСТАТКУ. Нового механизма нет — тот же закон,
-    # применённый повторно; проходов столько, сколько находится, и ни одной новой константы.
-    # ⊗⊗⊗ ЗЕМЛЯ ЧЕРЕЗ УГЛОВОЕ ПОНИЖЕНИЕ — ПОСТРОЕНА И ОТВЕРГНУТА ЗАМЕРОМ (08-03, вечер).
-    # Замысел был биологически верен (Gibson ground theory; Ooi, Wu & He 2001 — дальность из углового
-    # понижения ниже горизонта; SSIP — земля интегрируется от ближнего к дальнему): горизонт из
-    # геометрии, якорь — ближняя земля под бампером, дальше земля ПРЕДСКАЗАНА законом
-    # близость ∝ (y − горизонт), а вещь есть то, что БЛИЖЕ предсказанной земли своей строки.
-    # ⊗ Мерено на `carla_truth`: найдено 65% → **30.0%**, «под полом» среди ненайденных 80% → 99%,
-    # маска÷вещь 8.51 → 21.27, IoU 0.043 → 0.000, масок на кадр 2 → 1. Вычёркивает ЕЩЁ БОЛЬШЕ.
-    # ⊙ Подозрение (НЕ проверено): якорь на 88% высоты кадра попадает не на дорогу, а на капот и
-    # ближнюю разметку, и весь предсказанный профиль уезжает. Проверять — вместе с калибровкой
-    # камеры, а не подбором доли кадра.
-    # ⊙⊙⊙⊙ ТРИ СЛОЯ МИРА, И ДВА ИЗ НИХ МОНОТОННЫ (рамка Игоря 08-03, вечер): «пол это монотонный
-    # объект… осталось найти небо. А объект, отбросив цвета, — это ТРЁХМЕРНАЯ СТРУКТУРА, и её видно
-    # в карте глубины». Отсюда всё устройство ниже:
-    #   · ПОЛ — там, где близость растёт вниз с постоянной скоростью (`_ground_by_slope`);
-    #   · НЕБО — там, где её нет вовсе и она никуда не растёт, связно с верхом кадра;
-    #   · ВЕЩЬ — то, что осталось между ними, разделённое по СВОЕЙ дальности.
-    # ⚠ Прежний пол вычитал МЕДИАНУ СТРОКИ — H независимых чисел вместо двух параметров одной
-    # физики — и делил кадр пополам по построению (13% слева против 74% справа, асимметрия 61 п.п.).
-    # ⊙⊙ ГРАНИЦА — РАЗРЫВ ЯРКОСТИ ⊕ ЦВЕТА В ПОЛНОЙ ПЛОТНОСТИ (`_feature_edge`): те самые величины,
-    # что сетчатка считает и так, прочитанные там, где вещь крупнее рецептивного поля. Без кадра —
-    # прежний скалярный разрыв глубины, бит в бит: у пути, который кадра не несёт, ничего не меняется.
-    # ⊙⊙⊙⊙ ВЕЩЬ — ТРЁХМЕРНАЯ СТРУКТУРА, И ЕЁ ВИДНО В ГЛУБИНЕ (рамка Игоря): «объект, отбросив цвета
-    # и прочее, — это трёхмерная структура, а значит её видно, если построить карту глубины». Отсюда
-    # основа границы здесь — РАЗРЫВ ДАЛЬНОСТИ, а не контраст: цвет и яркость нужны потом, чтобы
-    # УЗНАТЬ вещь, а чтобы НАЙТИ её, довольно того, что она стоит отдельно в пространстве.
-    # ⊙⊙ И глубина СГЛАЖИВАЕТСЯ прежде, чем спрашивать о разрыве — «крона дерева не воспринимается по
-    # листочку» (Игорь). Окно сглаживания не выбрано, а выведено: восьмая часть стороны минимальной
-    # вещи, та же величина, что задаёт длину замыкаемого разрыва.
-    # ⊙ Мерено при равной массе края: разрыв ДАРОВОЙ глубины 2.77× случайного — лучший из всех
-    # источников, выше цвета (2.30×) и вида ⊕ глубины максимумом (2.17×).
-    from scipy.ndimage import uniform_filter as _uf
-    _w = max(2, int(round(np.sqrt(min_frac * float(d.size)) / 8.0)))
-    _ds = _uf(np.asarray(d, dtype=float), size=_w)
-    gmag = np.hypot(sobel(_ds, axis=1), sobel(_ds, axis=0))
-    gmed = float(np.median(gmag))
-    gmad = float(np.median(np.abs(gmag - gmed))) or 1e-9
-    edge = gmag > (gmed + 6.0 * 1.4826 * gmad)
-    # ⊙ Вид ДОБАВЛЯЕТ там, где глубина молчит (две вещи на одной дальности), но не решает сам:
-    # к разрыву дальности он присоединяется, а не заменяет его.
-    if frame is not None:
-        _fe = _feature_edge(d, frame)
-        if _fe is not None and _fe.shape == edge.shape:
-            edge = edge | _fe
-    # ПОЛ СЧИТАЕТСЯ ПОСЛЕ ГРАНИЦЫ: связность земли обязана останавливаться на обрыве дальности.
-    # ⊙⊙⊙⊙ ОДИН ОРГАН НА ОБА ЭТАЖА. `_ground_by_slope` брал типичный наклон У КАДРА и не знал ФОРМЫ
-    # хода; `figure_ground.figure` знает форму из геометрии и берёт масштаб у кадра — то есть он и
-    # есть тот же орган, договоривший вторую половину. Держать оба значило бы два ответа на один
-    # вопрос у двух этажей, ровно то, из-за чего они и не разговаривали.
-    # ⊗⊗⊗⊗ `_ground_by_slope` СНЕСЁН: он и `figure_ground.figure` — ОДИН орган, построенный дважды.
-    # Он брал типичный наклон У КАДРА и не знал ФОРМЫ хода; `figure` знает форму из геометрии и
-    # берёт масштаб у кадра, то есть он и есть тот же орган, договоривший вторую половину.
-    # ⊙ Ответ приходит ГОТОВЫМ от глаза — один на оба этажа, иначе «предмет» у них разные сущности.
-    _fg = np.asarray(fig) if fig is not None and np.shape(fig)[:2] == d.shape[:2] else None
-    if _fg is None and law:
-        from process.figure_ground import figure as _figure
-        _fg = _figure(d, _floor_nearness(d.shape[0], d.shape[1], law),
-                      float(np.median(np.abs(np.diff(d, axis=0)))) or 1e-3)
-    if _fg is None:
-        return []
-    _gnd = np.isfinite(_fg) & (_fg <= 0.5)
-    # ⊗⊗⊗⊗ НЕБО КАК КЛАСС СНЕСЕНО (рамка Игоря 08-13): «небо недостижимо, поэтому оно называется
-    # только СЕМАНТИЧЕСКИ, и ответ „не знаю" тут нормальный». Орган `_sky_by_flatness` судил его
-    # ГЛУБИНОЙ — «близости нет и она никуда не растёт», — и на ДАРОВОЙ глубине это различало. На
-    # заработанной паре предел 45.5 высот (68 м), и за ним КАЖДЫЙ дальний фасад удовлетворяет тому
-    # же определению: близости нет, ход нулевой. Признак не сломался — он стал НЕРАЗЛИЧАЮЩИМ, потому
-    # что сменилась область. Тот же класс, что `z = f/dy` и «верх сетки = горизонт».
-    # ⊗⊗ ЦЕНА ИЗМЕРЕНА: пол 50.5% ⊕ «небо» 44.5% = 94.8% кадра, вещи оставалось 5.2%, масок НОЛЬ —
-    # и 97.2% этого «неба» лежало выше горизонта с близостью РОВНО НОЛЬ у 91.7% клеток. Этаж
-    # вычёркивал ровно то, что обязан находить: фасады, крыши, знаки.
-    # ⊙⊙ И вето НЕ ИМЕЕТ ПРАВА СУДИТЬ ТАМ, ГДЕ КАНАЛ МОЛЧИТ. Где глубины нет, решает ГРАНИЦА —
-    # признак из кадра, которому дальность безразлична. Человек видит предметы дальше 60 м не потому,
-    # что у него точнее глубина, а потому что граница берётся не из неё.
-    # ⊙⊙⊙⊙ НЕДОСТИЖИМОЕ — ЭТО ТО, ЧТО НЕ ТЕЧЁТ ПРИ МОЁМ ХОДЕ (рамка Игоря: обратный градиент).
-    # Земля по мере движения течёт вниз по кадру, далёкое-высокое не течёт вовсе. Величина
-    # ВРЕМЕННÁЯ, и потому не обманывается пределом стереопары: фасад на 200 м ещё течёт, небо нет.
-    # ⊗ Это и заменяет снесённый `_sky_by_flatness`, судивший глубиной, — и заодно закрывает
-    # слипание, из-за которого верх кадра становился ОДНОЙ маской в треть кадра.
-    floor = _gnd
-    if still is not None and np.shape(still) == d.shape:
-        floor = floor | np.asarray(still, bool)
-    from adapters.phase_visual import px as _px
-    # ⊗⊗⊗ «ЗАЛИВКА ОБЯЗАНА СПРАШИВАТЬ, ЧЬЯ ГРАНИЦА» — ПОСТРОЕНО ДВАЖДЫ, СЛЕДСТВИЙ НЕТ НИ РАЗУ.
-    # Довод: дыра БЛИЖЕ окружения — не дыра, а вещь впереди (знак на стене, чашка на столе). Первый
-    # раз снято 08-03 как инертное; второй — после того, как послойное чтение создало ровно такие
-    # случаи, и всё равно инертно: `object_vitals` совпал до единицы (дожило 0.687, различает 0.922).
-    # ⊙ Почему: у мелкого предмета рамка НЕ ЗАМЫКАЕТСЯ, он и не становится дырой — метка его центра
-    # совпадает с меткой поверхности. Чинить надо замыкание, а не заливку.
-    # ⊗⊗⊗ МОРФОЛОГИЯ СТИРАЛА КОНТУР, А НЕ ЗАМЫКАЛА ЕГО. `binary_closing(~edge)` замыкает НЕ-край:
-    # раздувает области и сжимает обратно, а по отношению к самой линии это РАЗМЫКАНИЕ. Мерено на
-    # кадре CARLA: край 10.6% → 2.2% кадра, то есть **79% контура уничтожалось**, а областей в
-    # `~край` оставалось 1 вместо 3 (крупнейшая 89.4% → 97.8% кадра). Отсюда и «контур не
-    # замыкается»: он не размыкался — он СТИРАЛСЯ.
-    mass = binary_fill_holes(~edge)
-    # ⊘⊘⊘⊘ ЗДЕСЬ ЖИВЁТ ЕДИНСТВЕННАЯ ПРИЧИНА ПОТЕРИ ТРЕТИ СЦЕНЫ, и она названа числом.
-    # Мерено эталоном CARLA (`object_truth_probe`, семантика попиксельно, 60 кадров 1024×576):
-    # найдено 674 из 1023 вещей (65.9%), и из 349 НЕ найденных под полом лежат **ВСЕ 349 = 100%**.
-    # То есть теряет не сегментация и не граница, а вот это попиксельное вычёркивание: вещь,
-    # СТОЯЩАЯ на земле, теряет низ, а если её дальность близка к дороге под ней (машина впереди,
-    # столб у обочины) — исчезает целиком. Дробления при этом НЕТ: найденное цело в 99.6%.
-    # ⊗ ДВА ОСЛАБЛЕНИЯ ПРОБОВАНЫ И ОТВЕРГНУТЫ — оба торгуют чистотой за полноту:
-    #   · решать «вещь или пол» об ОБЛАСТИ, а не о пикселе → найдено 100%, но чистота 0.688 → 0.410
-    #     и масок на кадр 1: попиксельный пол не только вычёркивал, он и РЕЗАЛ сцену на области;
-    #   · пол = связное, дотягивающееся до низа кадра без пересечения контура → найдено 74.4%,
-    #     чистота 0.473. Лучше, но всё ещё обмен.
-    # ⇒ Ослаблять вето нельзя. Чинить надо САМ ТЕСТ «ПОЛ»: он судит ОДНОЙ ГЛУБИНОЙ (`excess` над
-    # медианой строки), тогда как граница давно инвариантна к признаку. Машина на дороге отличается
-    # от неё цветом и фактурой, а тест их не спрашивает.
-    # ⊙⊙⊙⊙ ПОЛ СУДИТСЯ НЕ ОДНОЙ ГЛУБИНОЙ. `ground_domain` отвечает на вопрос ВОЖДЕНИЯ — «что
-    # проезжаемо» — и отвечает верно; но «что есть ВЕЩЬ» это другой вопрос, и здесь он задаётся
-    # заново. Поверхность связна не только по дальности, но и по ВИДУ: у дороги свой цвет и своя
-    # фактура. Машина, стоящая на дороге, по глубине от неё неотличима (её `excess` над медианой
-    # строки ~0) и вычёркивалась целиком — мерено эталоном: ВСЕ 349 потерянных вещей лежали под полом.
-    # ⊗⊗⊗ ПОЛ ОБ ОБЛАСТИ — ПОСТРОЕНО ВТОРОЙ РАЗ И ОТВЕРГНУТО ВТОРОЙ РАЗ (08-03, вечер).
-    # ⚠⚠ И прежний комментарий на этом месте описывал механизм, которого в коде НЕ БЫЛО: он остался
-    # от правки, отвергнутой в том же коммите (`cdb51a7c`), и читался как действующий. Снесён.
-    # Повод перепробовать был законный: `object_arc_probe` показал, что вещь видна субстрату лишь в
-    # 45% кадров своей дуги и что в 86% случаев невидимости ОНА ЛЕЖИТ ПОД ПОЛОМ — попиксельное
-    # вычёркивание срезает низ вещи, а на дальности дороги стирает её целиком. И граница к тому
-    # времени была уже честной (покрытие 0.60 при запасе +0.457), то есть довод «тогда область была
-    # кляксой» снят.
-    # ⊗ Числа повторились почти дословно: вещь видна 45% → 100%, пережитый рост 1.05× → 1.28×,
-    # найдено 65% → 97.1%, жизнь личности 53 → 96 кадров, различимость 0.946 → 1.007 — И ПРИ ЭТОМ
-    # маска÷вещь 8.51 → 59.18, чистота 0.747 → 0.433, масок на кадр 2 → 1, личностей 30 → 9.
-    # ⊙ ПРИЧИНА НАЗВАНА, а не списана на неудачу: решать «пол или вещь» об ОБЛАСТИ можно только
-    # тогда, когда область есть вещь. У нас она — полкадра, и большинство её пикселей не пол просто
-    # потому, что в неё входят и здания, и небо. Честная граница ЛЕЖИТ на вещах, но не ЗАМЫКАЕТСЯ
-    # вокруг них, поэтому связная компонента по-прежнему сшивает дорогу с тем, что на ней стоит.
-    # ⇒ Вето пола не чинится раньше замыкания. Это следующий этаж, а не этот.
-    # ⊙⊙⊙⊙ ЗАЧЕМ ЗДЕСЬ ВООБЩЕ ЗЕМЛЯ (вопрос Игоря 08-03, отвечен ЗАМЕРОМ, а не замыслом). У пола два
-    # разных потребителя, и им нужно разное: полю аффорданса он отвечает «что проезжаемо» — его
-    # собственный вопрос, и отвечает верно; объектному этажу он нужен ровно в этой строке, чтобы
-    # дорога не предъявлялась предметом. Снял вето целиком и померил (`carla_truth`, 40 кадров):
-    #     с вето    найдено 64.1%   маска÷вещь  8.61   чистота 0.760   IoU 0.041
-    #     без вето  найдено 98.3%   маска÷вещь 59.91   чистота 0.446   IoU 0.016
-    # ⇒ ЗЕМЛЯ ЗДЕСЬ НЕ ПОНЯТИЕ, А ЕДИНСТВЕННЫЙ РАЗДЕЛИТЕЛЬ: без неё сцена сливается в одну маску в
-    # шестьдесят раз больше вещи. Она стоит НА МЕСТЕ ЗАМЫКАНИЯ КОНТУРА и работает вместо него,
-    # платя третью сцены (86% невидимости вещей — «под полом», мерено `object_arc_probe`).
-    # ⇒ Убирать вето можно только вместе с замыканием, и не раньше. Это не выбор, а порядок этажей.
-    mass &= ~floor
-    # ⊗ THE SKY IS NOT CUT OUT HERE, and the first version's `d > 2% of max` was exactly the kind of
-    # constant this project does not keep (Igor 07-29: «если есть намеренное избавление от неба как
-    # процента кадра — лучше сделать вычитание среднего, убрать»). It is also unnecessary: the sky is
-    # present in EVERY frame, so it IS the running mean the object address is measured against, and
-    # its residual goes to zero by construction. What is always there cannot distinguish anything, and
-    # the organ already knows that without being told where the sky is.
-    lbl, n = label(mass)
-    if n == 0:
-        return []
-    sizes = np.bincount(lbl.ravel()); sizes[0] = 0
-    if gaze is None:
-        # никто не смотрел — острота однородна, порог един (так же ведёт себя и монокулярный тракт)
-        keep = [i for i in range(1, n + 1) if sizes[i] >= max(4, int(min_frac * d.size))]
-        return sorted([lbl == i for i in keep], key=lambda m: -int(m.sum()))
-    # ⊙⊙⊙⊙ ПОЛУКРУГ ЗРЕНИЯ — порог ОБНАРУЖЕНИЯ локален ко взгляду, а не един по кадру.
-    # `R = угловой размер ÷ зерно(эксцентриситет)`: разрешающая способность падает от точки взгляда
-    # (корковое увеличение), поэтому вещь не «включается», пересекая общий бар, а ВХОДИТ — далёкое
-    # сбоку обязано быть крупным, у взгляда проходит мелкое.
-    # ⊙ НОВЫХ КОНСТАНТ НЕТ, и это проверка правильности масштаба: `зерно(e) = порог·((1+e)/2)²`
-    # даёт на e = 1 (граница фовеи) РОВНО сегодняшний порог, а в самой точке взгляда порог/4 =
-    # 0.15% кадра — независимо измеренный предел разрешимости, ниже которого грани не несут
-    # (`facet_resolution_probe`). Закон не вводит число, он РАССЕЛЯЕТ то, что уже стояло.
-    # ⊙ Эксцентриситет ИЗОТРОПЕН (`saccade.fovea_radius`): спад остроты у человека радиально
-    # симметричен, а вытянут ПОЛЕ — то есть где оно кончается, и это уже выражено формой кадра
-    # (90° против 59°). Смешивать протяжённость с законом спада было ошибкой, снято 07-30.
-    # ⚠ Действовать этому закону стало НА ЧЁМ только после того, как у глаза осталась ОДНА фовея:
-    # при трёх островах за тик 41% кадра лежало внутри фовеи и дальше двух её радиусов — 11%.
-    from process.saccade import fovea_radius
-    from scipy.ndimage import center_of_mass
-    r_fov = fovea_radius(d.shape)
-    gx, gy = float(gaze[0]) * d.shape[1], float(gaze[1]) * d.shape[0]
-    cs = center_of_mass(mass, lbl, list(range(1, n + 1)))
-    keep = []
-    for i, (cy, cx) in enumerate(cs, start=1):
-        e = float(np.hypot(cx - gx, cy - gy)) / r_fov
-        grain = min_frac * ((1.0 + e) * 0.5) ** 2
-        if sizes[i] >= max(4, int(grain * d.size)):
-            keep.append(i)
-    out = sorted([lbl == i for i in keep], key=lambda m: -int(m.sum()))
-    # ⊙ Обратно в пиксели кадра ПОВТОРОМ, как и всякая маска из блочной сетки: интерполяция дала бы
-    # доли принадлежности, которых у булевой маски не бывает (`_up_mask`, тот же путь у моно-ветки).
-    return out if _k_ecc <= 1 else [_up_mask(m, _full_hw) for m in out]
 
 
 def _up_mask(m, hw):
@@ -1379,46 +1127,44 @@ def _up_mask(m, hw):
 
 
 def _segment_objects(frames, depth=None, gaze=None, out_hw=None, law=None, fig=None, still=None):
-    """Objects from the scene — the ONE depth-first path, stereo-ready. `depth` (a disparity map) is the
-    SEAM: given it (stereo, soon), segment by depth coherence (`_depth_segments`) — the clean general
-    binder. Until stereo, depth is None → fall back to MOTION ⊕ GOOD-CONTINUATION (Igor #2): the moving
-    pixels, with gaps CLOSED so a body fragmented by uneven motion-variance re-connects into one (Gestalt
-    continuation), then connected components. The foveal RECOGNITION then names the bound object (Igor #1 —
-    learned up close binds it as a whole). Callers don't change when stereo fills `depth` — one seam."""
-    if depth is not None:
-        # ⊙ Кадр проносится ДО границы: без него она свойство одной величины (глубины), с ним —
-        # инвариантна к признаку. `frames` тут либо окно кадров, либо один кадр, либо None.
-        _fr = frames[-1] if isinstance(frames, (list, tuple)) and frames else frames
-        return _depth_segments(depth, gaze=gaze, frame=_fr, law=law, fig=fig, still=still)
-    masks = _temporal_activity(frames)               # motion ENERGY movers (fragmented by uneven variance)
-    # motion COHERENCE movers — the figure that moves TOGETHER but has no static edge (a motion-defined
-    # form: text-in-noise). Energy is blind to it (fires on the whole flickering field); coherence lifts it
-    # out with the SAME substrate-relative cut. On a plain scene where energy already found the mover this
-    # adds ~nothing (the object moves coherently → the two agree, overlapping masks fold into one below);
-    # a motion-defined shape appears ONLY here — the reading arc's входной слой (probe 2026-07-13).
-    coh = _motion_coherence(frames)
-    if coh is not None:
-        masks = masks + _mask_components(coh, thr_k=0.5)   # stricter cut: only a clean coherent figure
-    if not masks:
+    """ПРЕДМЕТЫ — ЧЕРЕЗ СЦЕНУ, И ЭТО ТЕПЕРЬ ЕДИНСТВЕННЫЙ ПУТЬ. Тонкая обёртка, а не второй орган.
+
+    ⊗⊗⊗⊗ ЗДЕСЬ ЖИЛ ВТОРОЙ ПУТЬ К ПРЕДМЕТАМ, И ОН СНЕСЁН ВМЕСТЕ С `_depth_segments` (252 строки).
+    Он строил связные области СВОИМ ходом — от окна кадров и карты диспаритета, в ПИКСЕЛЯХ, — тогда
+    как поле и сцена держали те же области на УГЛАХ сетчатки. Две дороги к одной вещи и были
+    причиной, по которой объектный этаж давал 0 предметов на 200 кадрах при десятках областей у
+    поля, и почему «маска слипается, причина НЕ НАЙДЕНА» не находилась годами: причина была в том,
+    что маски строил не тот, кто держал очертания.
+
+    ⊙ Имя оставлено, потому что его зовут ВОСЕМЬ проб. Они судят предметы — и обязаны судить те,
+    что живут, а не те, что считались вторым способом. Сама работа теперь одна: углы объявляет
+    `retina_angles`, данные кладутся на них, очертания растит сцена, а в пиксели маска поднимается
+    ТОЛЬКО наружу — тому, кто рисует.
+    ⚠ Без объявленного закона источника предметов не будет: сцене нужен горизонт и поле зрения,
+    чтобы спросить у пола его форму. Раньше это молчало нулём (`law=None`), теперь — видно."""
+    if depth is None:
         return []
-    # ⚠⚠ ОКНО ЖИВЁТ НА ОПОРНОЙ СЕТКЕ, а маски читаются НА КАДРЕ. Без обратного хода формы
-    # разъехались бы МОЛЧА: у `_track_object` стоит guard `m.shape == fov.shape`, то есть предмет
-    # просто перестал бы находиться — «объектов нет» вместо ошибки. Ровно тот сорт стыка, что
-    # сегодня уже дважды ловился в этом файле.
-    if out_hw is not None and tuple(np.shape(masks[0])) != tuple(out_hw):
-        masks = [_up_mask(m, out_hw) for m in masks]
-    union = masks[0].copy()
-    for m in masks[1:]:
-        union |= m
-    from scipy.ndimage import binary_closing, binary_fill_holes, label
-    from adapters.phase_visual import px as _px
-    bound = binary_fill_holes(binary_closing(union, iterations=_px(4)))  # close gaps → continuation re-binds
-    lbl, n = label(bound)
-    if n == 0:
+    from process.scene import Scene
+    from process.eye_field import retina_angles
+    d = np.asarray(depth, dtype=float)
+    hw = np.shape(frames)[-3:-1] if np.ndim(frames) >= 3 else d.shape[:2]
+    hw = tuple(out_hw) if out_hw else tuple(hw)
+    lw = dict(law or {})
+    lw.setdefault("fov_deg", 60.0)
+    lw.setdefault("horizon_frac", 0.5)
+    lw.setdefault("eye_h", 1.5)
+    fpx = 0.5 * d.shape[1] / max(math.tan(math.radians(float(lw["fov_deg"])) * 0.5), 1e-9)
+    ty, tx = retina_angles(float(lw.get("fovea_deg", 4.0)), float(lw["fov_deg"]),
+                           math.degrees(math.atan(1.0 / fpx)),
+                           math.degrees(math.atan((1.0 - float(lw["horizon_frac"])) * d.shape[0] / fpx)))
+    sc = Scene().adopt(ty, tx)
+    sc.feed_sampled(_sample_angles(d, lw, ty, tx),
+                    floor=_floor_by_angle(ty, float(lw["eye_h"])))
+    lab = getattr(sc, "regions", None)
+    if lab is None or not np.isfinite(np.nanmax(lab)) or np.nanmax(lab) < 1:
         return []
-    sizes = np.bincount(lbl.ravel()); sizes[0] = 0
-    min_px = max(4, int(0.008 * bound.size))
-    return sorted([lbl == i for i in range(1, n + 1) if sizes[i] >= min_px], key=lambda m: -int(m.sum()))
+    out = [_up_mask(np.asarray(lab) == i, hw) for i in range(1, int(np.nanmax(lab)) + 1)]
+    return sorted(out, key=lambda m: -int(np.asarray(m).sum()))
 
 
 _PARTS_MEMO: list = []                # [(кадр, маска, результат), …] — двоих хватает

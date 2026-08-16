@@ -203,31 +203,6 @@ class EyeField:
         self.y0 = 0
         return len(self._th_y), len(self._th_x)
 
-    def _retina_unused(self, fovea_deg, fov_deg, step0_deg, down_deg, z_max=None):
-        _zm = float(Z_MAX_H if z_max is None else z_max)
-        thf = math.radians(max(float(fovea_deg), 1e-3))
-        s0 = math.radians(max(float(step0_deg), 1e-4))
-        tx = math.radians(float(fov_deg) * 0.5)
-        # ⚠ ВНИЗ СЕТКА ИДЁТ РОВНО ДОТУДА, ДОКУДА СМОТРИТ КАДР. Геометрия разрешает `atan(1/body_half)`
-        # ≈ 75° (ближе — уже внутри меня), но камера столько не видит: у широкой вниз от горизонта
-        # остаётся ~65°, и строки за этим краем не покрыты НИ ОДНИМ источником — сплошной `nan`,
-        # который доходит до решателя и валит поле. Предел объявляет тот, кто знает кадр.
-        ty0 = math.atan(1.0 / _zm)
-        ty1 = min(math.atan(1.0 / max(self.body_half, 1e-3)), math.radians(float(down_deg)))
-        nx = max(3, int(round(2.0 * (thf / s0) * math.log1p(tx / thf))))
-        ny = max(3, int(round((thf / s0) * math.log((1.0 + ty1 / thf) / (1.0 + ty0 / thf)))))
-        u = np.linspace(-1.0, 1.0, nx | 1)                      # нечётное: курс попадает в клетку
-        kx = math.log1p(tx / thf)
-        self._th_x = np.sign(u) * thf * (np.expm1(np.abs(u) * kx))
-        v = np.linspace(0.0, 1.0, ny)
-        ky = math.log((1.0 + ty1 / thf) / (1.0 + ty0 / thf))
-        self._th_y = thf * ((1.0 + ty0 / thf) * np.exp(v * ky) - 1.0)
-        self._z_floor = 1.0 / np.maximum(np.tan(self._th_y), 1e-9)
-        self._chead = int(np.argmin(np.abs(self._th_x)))        # «моя клетка» — по КУРСУ
-        self._xhead = float(self._chead)
-        self._angular = True
-        self.y0 = 0
-        return len(self._th_y), len(self._th_x)
 
     @property
     def _lam(self) -> float:
