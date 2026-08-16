@@ -79,8 +79,8 @@ class Scene:
         self.flow = None        # ход направления между тиками (рад/с)
         self.figure = None      # «торчит ли» — отношение ходов
         self.regions = None     # очертания: метки связных областей
-        self.chroma = None      # оппонентные каналы (a = красный−зелёный, b = жёлтый−синий)
-        self.edge = None        # ГРАНИЦА: разрыв дальности ⊕ цвета, замкнутый со-линейно
+        self.chroma = None      # ⊙окно: оппонентные каналы; читает `scene_truth_probe`
+        self.edge = None        # ⊙окно: ГРАНИЦА — разрыв дальности ⊕ цвета; читает `scene_truth_probe`
         self.tau = None         # время до контакта, с
         self._prev = None       # ⊙ ПРОШЛОЕ — вторая половина «задержать-сравнить»
         self._prev_z = None
@@ -130,7 +130,7 @@ class Scene:
             self.flow = (n - self._prev) / max(float(dt), 1e-6)
         self.figure = self._figure()
         self.regions = self._regions()
-        self.chroma, self.edge = self._chroma_edge(getattr(self, "_img", None))
+        self.chroma, self.edge = self._chroma_edge(getattr(self, "_img", None))   # ⊙окно: читает `scene_truth_probe`
         if self._prev_z is not None and np.shape(self._prev_z) == np.shape(self.z):
             dz = (self._prev_z - self.z) / max(float(dt), 1e-6)
             self.tau = np.where(dz > 1e-6, self.z / np.maximum(dz, 1e-6), np.inf)
@@ -376,7 +376,7 @@ class Scene:
                             int(np.prod(self.z.shape)))
         return chroma, (None if e is None else np.asarray(e, bool))
 
-    def carry(self, travel, dt=0.06):
+    def carry(self, travel):
         """ПРОДОЛЖИТЬ СЦЕНУ СВОИМ ДВИЖЕНИЕМ — то, что делает ТОНКИЙ тик вместо пересчёта.
 
         ⭐⭐⭐⭐⭐ МОЗГ НЕ СТРОИТ МИР ЗАНОВО КАЖДЫЙ ТИК. Он ПРОДОЛЖАЕТ его и правит ОСТАТОК — правило
@@ -412,7 +412,7 @@ class Scene:
         return 2.0 * 0.6
 
     # ── что отдаётся наружу ──────────────────────────────────────────────────
-    def medium(self, v_design: float = 1.0, mu=None):
+    def medium(self, mu=None):
         """СРЕДА ДЛЯ ВОЛНЫ: показатель преломления ⊕ поглощение, обе из уже посчитанного.
 
         ⚠ Волна строится НАД сценой и своим тактом — сцена решений не принимает."""

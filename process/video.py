@@ -1126,7 +1126,7 @@ def _up_mask(m, hw):
     return np.repeat(np.repeat(a, ky, axis=0), kx, axis=1)[:th, :tw]
 
 
-def _segment_objects(frames, depth=None, gaze=None, out_hw=None, law=None, fig=None, still=None):
+def _segment_objects(frames, depth=None, out_hw=None, law=None):
     """ПРЕДМЕТЫ — ЧЕРЕЗ СЦЕНУ, И ЭТО ТЕПЕРЬ ЕДИНСТВЕННЫЙ ПУТЬ. Тонкая обёртка, а не второй орган.
 
     ⊗⊗⊗⊗ ЗДЕСЬ ЖИЛ ВТОРОЙ ПУТЬ К ПРЕДМЕТАМ, И ОН СНЕСЁН ВМЕСТЕ С `_depth_segments` (252 строки).
@@ -1141,7 +1141,10 @@ def _segment_objects(frames, depth=None, gaze=None, out_hw=None, law=None, fig=N
     `retina_angles`, данные кладутся на них, очертания растит сцена, а в пиксели маска поднимается
     ТОЛЬКО наружу — тому, кто рисует.
     ⚠ Без объявленного закона источника предметов не будет: сцене нужен горизонт и поле зрения,
-    чтобы спросить у пола его форму. Раньше это молчало нулём (`law=None`), теперь — видно."""
+    чтобы спросить у пола его форму. Раньше это молчало нулём (`law=None`), теперь — видно.
+    ⊗ `gaze`, `fig`, `still` сняты из сигнатуры вместе со старым телом: их читал ПОРОГ ОБНАРУЖЕНИЯ,
+    локальный ко взгляду, а он жил в снесённом `_depth_segments`. Держать параметр, которого тело
+    не читает, значит обещать вызывающему влияние, которого нет."""
     if depth is None:
         return []
     from process.scene import Scene
@@ -2642,7 +2645,7 @@ class VideoStream:
             if _sc_t is not None and getattr(_sc_t, "z", None) is not None:
                 _eh_t = float((depth_law or getattr(self, "_depth_law", None) or {}).get("eye_h", 1.5))
                 _v_h = float(getattr(self, "_v_body", 0.0)) / max(_eh_t, 1e-6)
-                _sc_t.carry(max(_v_h * float(dt or 0.06), 0.0), dt=float(dt or 0.06))
+                _sc_t.carry(max(_v_h * float(dt or 0.06), 0.0))
         if thin:
             self._select_gaze(lk, full=False)          # fovea + pursuit + nearness (held depth) → the wheel
             return {"thin": True, "looming": round(float(looming), 2),

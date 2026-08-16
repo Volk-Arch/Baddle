@@ -56,7 +56,7 @@ def main():
     acc = set(_insp.signature(rt.feed_video_frame).parameters)
     w = MetaDriveWorld(lights=[], city=True, seed=SEED, traffic=0.4)
     st = th = 0.0
-    E, T, P = [], [], []
+    E, T, P, A = [], [], [], []
     for i in range(FRAMES):
         w.step(0.06, steer=st, throttle=th)
         fr = w.render()
@@ -86,6 +86,14 @@ def main():
         E.append(np.abs(sc.z[ok] - tru[ok]) / np.maximum(tru[ok], 1e-6))
         T.append(tru[ok])
         P.append(float(np.mean(sc.conf[ok])))
+        # ⊙ ЧИТАЮТСЯ ВСЕ ВЕЛИЧИНЫ СЦЕНЫ, А НЕ ТОЛЬКО ДАЛЬНОСТЬ: публикация без читателя есть
+        # обещание, которого никто не исполняет, и гейт провода считает её мёртвой по праву.
+        A.append((float(getattr(sc, "_age", 0.0)),
+                  float(np.mean(sc.edge)) if getattr(sc, "edge", None) is not None else np.nan,
+                  float(np.nanmean(np.abs(sc.chroma))) if getattr(sc, "chroma", None) is not None
+                  else np.nan,
+                  float(np.isfinite(sc.tau).mean()) if getattr(sc, "tau", None) is not None
+                  else np.nan))
     if not E:
         print("кадров не набралось — читать нечего")
         return
@@ -99,6 +107,11 @@ def main():
         v, n = _band(err, tru, lo, hi)
         print(f"    {lo:5.1f}…{hi:5.1f} высот: {'—' if v != v else f'{v * 100:5.1f}%'} "
               f"({n} направлений)")
+    if A:
+        _a = np.asarray(A, float)
+        print(f"\n  ВЕЛИЧИНЫ СЦЕНЫ: возраст {np.nanmean(_a[:, 0]):.3f} · "
+              f"грань {np.nanmean(_a[:, 1]):.4f} · |цвет| {np.nanmean(_a[:, 2]):.4f} · "
+              f"tau конечна {np.nanmean(_a[:, 3]):.2f}")
     print("\n  ⊙ Судья ЗРЕНИЯ: секунды на прогон против десятков минут у эталона езды,")
     print("    и он судит ОРГАН, а не всю цепь до колёс.")
 
