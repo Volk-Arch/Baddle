@@ -819,7 +819,25 @@ class EyeField:
         # ⊙ Это примитив ④ `superpose` на пространственной связности — тот же носитель `z = e^{iξ}`,
         # что у `belief_core`, только «что рядом» дано геометрией, а не выучено.
         _kw = 2.0 * np.pi / max(self._lam, 1e-6)
-        _xph = self._z_floor[:, None] * np.tan(self._th_x)[None, :]
+        # ⭐⭐⭐⭐⭐ ВОЛНА ЧИТАЕТ СЕТЧАТКУ РЕЖЕ, А НЕ СЕТЧАТКА СТАНОВИТСЯ БЕДНЕЕ. Утром я резал МИР под
+        # ядро Гюйгенса и был остановлен по делу: разрешение у человека УГЛОВОЕ, и загрублять его
+        # значит терять уже измеренное. Но требования у потребителей разные, и это физика: волна не
+        # различает мельче λ = ширины тела, поэтому ЕЙ грубая выборка достаточна ПО ПОСТРОЕНИЮ,
+        # тогда как грань и предмет живут остротой ВИДА. Сетка одна как координата — апертура у
+        # каждого своя.
+        # ⊙ Шаг выборки выводится, а не назначается: восемь отсчётов на λ у САМОЙ ДАЛЬНЕЙ строки —
+        # Найквист для фазы (мельче волну не разрешить, крупнее — выбросить её структуру).
+        # ⊙ Цена, ради которой: шаг Гюйгенса квадратичен поперёк, и на полной остроте вида вышло бы
+        # ~13.8 млн операций на решение вместо десятков тысяч.
+        _zmax_w = float(np.max(self._z_floor[np.isfinite(self._z_floor)]))             if np.isfinite(self._z_floor).any() else 1.0
+        _dth_w = self._lam / max(_zmax_w, 1e-6) / 8.0
+        _step_w = max(1, int(round(_dth_w / max(float(np.median(np.abs(np.diff(self._th_x)))), 1e-9))))
+        _cols_w = np.arange(0, len(self._th_x), _step_w)
+        if self._chead not in _cols_w:      # «моя клетка» обязана уцелеть: от неё второе решение
+            _cols_w = np.unique(np.append(_cols_w, self._chead))
+        self._cols_w = _cols_w
+        self._th_x_w = self._th_x[_cols_w]
+        _xph = self._z_floor[:, None] * np.tan(self._th_x_w)[None, :]
         # ⊙ Наклон цели живёт ФАЗОЙ ИСТОЧНИКА, а не добавкой ко времени: задержка `goal_phi` есть
         # оптический путь `v_design·goal_phi`, то есть набег `k·v_design·goal_phi`.
         _samp = (None if goal_phi is None
@@ -839,11 +857,12 @@ class EyeField:
         self._roll = float(getattr(self, "_roll", 1e9)) + _adv
         _prev = getattr(self, "psi", None)
         _fresh = (self._roll >= self._lam or _prev is None
-                  or np.shape(_prev) != (nr, w)
-                  or np.shape(getattr(self, "psi_me", None)) != (nr, w))
+                  or np.shape(_prev) != (nr, len(_cols_w))
+                  or np.shape(getattr(self, "psi_me", None)) != (nr, len(_cols_w)))
         if _fresh:
             self._roll = 0.0
-            psi = wave_field(_xph, self._z_floor, absorb, gm, src_amp=_samp,
+            psi = wave_field(_xph, self._z_floor, absorb[:, _cols_w], gm[:, _cols_w],
+                             src_amp=(None if _samp is None else _samp[:, _cols_w]),
                              k=_kw, n=n_med, dz_min=self._lam, down=True)
             self.psi = psi
         else:
@@ -857,7 +876,7 @@ class EyeField:
         _me = np.zeros((nr, w), bool)
         _me[cr, cc0] = True
         if _fresh:
-            self.psi_me = wave_field(_xph, self._z_floor, absorb, _me,
+            self.psi_me = wave_field(_xph, self._z_floor, absorb[:, _cols_w], _me[:, _cols_w],
                                      k=_kw, n=n_med, dz_min=self._lam, down=False)
         # ⊗ Здесь публиковался `tau_car`, и не читал его НИКТО (`wiring_probe`, класс C). Само
         # время прибытия остаётся ЛОКАЛЬНЫМ: его читают `reachable` и `flow` ниже.
@@ -1262,9 +1281,10 @@ class EyeField:
         w = self._density()
         if w is None or getattr(self, "_th_x", None) is None:
             return None
+        _thx_b = getattr(self, "_th_x_w", self._th_x)
         s = w.sum(axis=1)
         den = np.maximum(s, 1e-300)
-        th = self._th_x[None, :]
+        th = _thx_b[None, :]
         mean = (w * th).sum(1) / den
         var = (w * (th - mean[:, None]) ** 2).sum(1) / den
         return mean, np.sqrt(np.maximum(var, 0.0)), s
