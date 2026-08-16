@@ -3386,7 +3386,7 @@ class VideoStream:
                 _ang = fobj.angles()
                 if _ang is not None and _ang[0] is not None:
                     _sc.adopt(_ang[0], _ang[1]).feed_sampled(
-                        depth_f, conf=conf_f,
+                        depth_f, conf=conf_f, floor=_floor_ang, noise=noise_f,
                         travel=max(float(spd) * float(law.get("v_design", 1.0))
                                    * float(rel_thick) * 0.18, 0.0),
                         dt=float(rel_thick) * 0.18)

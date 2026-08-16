@@ -98,7 +98,8 @@ class Scene:
         self.n_y, self.n_x = len(self.th_y), len(self.th_x)
         return self
 
-    def feed_sampled(self, near, conf=None, travel=0.0, dt=0.06):
+    def feed_sampled(self, near, conf=None, floor=None, noise=None, travel=0.0, dt=0.06,
+                     near_scale=16.0):
         """ОДИН ПРОХОД НА УЖЕ ВЫБРАННЫХ ПО УГЛАМ КАРТАХ — без второй выборки и без второй сетки.
 
         `near` — БЛИЗОСТЬ канала на углах сетчатки (то, что тракт зовёт `depth_f`), `conf` — её же
@@ -109,9 +110,16 @@ class Scene:
         self.conf = (np.clip(np.nan_to_num(np.asarray(conf, float), nan=0.0), 0.0, 1.0)
                      if conf is not None and np.shape(conf) == n.shape
                      else np.where(np.isfinite(n), 1.0, 0.0))
-        # ⊙ Канал даёт БЛИЗОСТЬ; дальность направления есть её обратная сторона, и перевод живёт
-        # здесь один раз, а не у каждого потребителя.
-        self.z = np.clip(Z_MAX * (1.0 - np.clip(n, 0.0, 1.0)), Z_MIN, Z_MAX)             if np.nanmax(np.abs(n)) <= 1.0 + 1e-6 else np.clip(n, Z_MIN, Z_MAX)
+        # ⊙⊙ КАНАЛ ДАЁТ БЛИЗОСТЬ, А НЕ ДАЛЬНОСТЬ, И ШКАЛА У НЕЁ СВОЯ. Перевод живёт здесь ОДИН раз:
+        # `z = Z_MAX·(1 − near/scale)`. ⊗ Первая редакция брала `near` ЗА дальность — величины
+        # 1.5…15.3 выглядели правдоподобно, и подмена молчала: `figure` уходила выше единицы (ход
+        # близости шёл ПРОТИВ ожидания), связная разметка сливалась в ОДНУ область на всё поле.
+        # Правдоподобный диапазон — худший вид ошибки единиц: он не падает.
+        self.near = n
+        self.z = np.clip(Z_MAX * (1.0 - np.clip(n, 0.0, near_scale) / max(near_scale, 1e-9)),
+                         Z_MIN, Z_MAX)
+        self._floor = None if floor is None else np.asarray(floor, float).reshape(-1)
+        self._noise = noise
         self._travel += max(float(travel), 0.0)
         if self._prev is not None and np.shape(self._prev) == n.shape:
             self.flow = (n - self._prev) / max(float(dt), 1e-6)
@@ -289,12 +297,18 @@ class Scene:
         if self.z is None:
             return None
         from process.figure_ground import figure as _fig
-        near = 1.0 - np.clip(self.z, Z_MIN, Z_MAX) / Z_MAX
-        z_fl = np.clip(1.0 / np.maximum(np.tan(self.th_y), 1e-9), Z_MIN, Z_MAX)
-        floor_near = 1.0 - z_fl / Z_MAX
-        # ⊙ Шум канала в единицах близости — это и есть «чему не верить»: `1 − conf`.
-        nz = (1.0 - np.clip(self.conf, 0.0, 1.0)) / Z_MAX if self.conf is not None else 1e-3
-        return _fig(near, floor_near, nz)
+        # ⭐ ФИГУРА СЧИТАЕТСЯ В ЕДИНИЦАХ КАНАЛА — В БЛИЗОСТИ, как её и мерил орган. Переводить в
+        # дальность и обратно значило бы дважды сменить единицу там, где вопрос про ХОД.
+        near = getattr(self, "near", None)
+        if near is None:
+            return None
+        fl = getattr(self, "_floor", None)
+        if fl is None or len(fl) != near.shape[0]:
+            return None          # профиль пола объявляет тракт: угадывать его здесь нечем
+        nz = getattr(self, "_noise", None)
+        if nz is None:
+            nz = 1e-3 if self.conf is None else np.maximum(1.0 - np.clip(self.conf, 0.0, 1.0), 1e-3)
+        return _fig(near, fl, nz)
 
     def _regions(self):
         """ОЧЕРТАНИЯ — связность по `figure · conf`, с порогом от РАЗРЕШИМОСТИ, а не от решётки.
