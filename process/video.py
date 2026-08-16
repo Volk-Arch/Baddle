@@ -2913,10 +2913,17 @@ class VideoStream:
                     _fs0 = np.shape(np.asarray(lk.src))[:2]
                     _fg0 = 0.5 * _fs0[1] / max(
                         math.tan(math.radians(float(law["fov_deg"])) * 0.5), 1e-9)
+                    # ⭐ ВВЕРХ СЕТЧАТКА ИДЁТ РОВНО ДОТУДА, ДОКУДА СМОТРИТ КАДР — как и вниз, тем же
+                    # законом. У человека поле ~60° вверх и ~70° вниз, и горизонт для него не край
+                    # органа: он лишь место, где пол уходит в бесконечность. Обрезка по горизонту
+                    # строила орган под ОДИН вопрос («где пол»), а вопросов к сетчатке много —
+                    # предмет виден целиком только когда виден его верх.
                     fobj.retina(_fovea_deg, float(law["fov_deg"]),
                                 math.degrees(math.atan(1.0 / _fg0)),
                                 math.degrees(math.atan((1.0 - float(law.get("horizon_frac", 0.5)))
-                                                       * _fs0[0] / _fg0)))
+                                                       * _fs0[0] / _fg0)),
+                                up_deg=math.degrees(math.atan(
+                                    float(law.get("horizon_frac", 0.5)) * _fs0[0] / _fg0)))
                     _thy, _thx = fobj.angles()
                     _img_field = _sample_angles(np.asarray(lk.field, np.float32), law, _thy, _thx)                         if np.ndim(lk.field) == 2 else np.stack(
                             [_sample_angles(np.asarray(lk.field, np.float32)[..., _c], law, _thy, _thx)

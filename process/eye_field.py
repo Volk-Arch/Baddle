@@ -83,7 +83,8 @@ _EYE_H_REF = 1.5       # ⊗ ТОЛЬКО для тех, кто спрашива
 BODY_HALF = BODY_HALF_M / _EYE_H_REF
 
 
-def retina_angles(fovea_deg, fov_deg, step0_deg, down_deg, body_half=0.6, z_max=None):
+def retina_angles(fovea_deg, fov_deg, step0_deg, down_deg, body_half=0.6, z_max=None,
+                  up_deg=0.0):
     """УГЛЫ СЕТЧАТКИ — ЕДИНСТВЕННОЕ МЕСТО, ГДЕ ОНИ ОБЪЯВЛЯЮТСЯ. → (углы строк, углы столбцов).
 
     ⭐⭐⭐⭐⭐ ВЫНЕСЕНО ИЗ ПОЛЯ, ПОТОМУ ЧТО ВХОДОВ В ЗРЕНИЕ ОКАЗАЛОСЬ ТРИ, а сетчатку объявлял ОДИН —
@@ -113,6 +114,22 @@ def retina_angles(fovea_deg, fov_deg, step0_deg, down_deg, body_half=0.6, z_max=
     v = np.linspace(0.0, 1.0, ny)
     ky = math.log((1.0 + ty1 / thf) / (1.0 + ty0 / thf))
     th_y = thf * ((1.0 + ty0 / thf) * np.exp(v * ky) - 1.0)
+    # ⭐⭐⭐⭐⭐ СЕТЧАТКА ИДЁТ И ВЫШЕ ГОРИЗОНТА, ИНАЧЕ ПРЕДМЕТ ВИДЕН ТОЛЬКО ПОДНОЖИЕМ. Камера стои́т на
+    # высоте глаза, значит всё, что выше неё, выходит за горизонт: у машины верх примерно на нём, у
+    # человека голова выше, у здания выше почти всё. Сетчатка, обрезанная горизонтом, отдаёт этажу
+    # НИЖНЮЮ ЧАСТЬ каждой вещи — и это, а не разрешение, давало IoU с эталоном медиану 0.000:
+    # маска покрывает след, эталон покрывает вещь.
+    # ⊙⊙ Вопрос там ДРУГОЙ И ПРОЩЕ, и орган его уже умеет: пол выше горизонта лежит на
+    # БЕСКОНЕЧНОСТИ, его близость ровно ноль ⇒ всё, что канал вообще измерил, ближе пола ПО
+    # ПОСТРОЕНИЮ и есть фигура. Умел орган — не доходила сетчатка.
+    # ⊙ Вверх идём ровно настолько, насколько смотрит кадр (`up_deg`), тем же законом эксцентриситета
+    # и тем же шагом: ни одного нового числа, только зеркальная половина той же формулы.
+    if up_deg and float(up_deg) > 1e-3:
+        tu = math.radians(float(up_deg))
+        nu = max(1, int(round((thf / s0) * math.log1p(tu / thf))))
+        vu = np.linspace(0.0, 1.0, nu + 1)[1:]
+        th_up = -thf * np.expm1(vu * math.log1p(tu / thf))
+        th_y = np.concatenate([th_up[::-1], th_y])
     return th_y, th_x
 
 
@@ -173,7 +190,7 @@ class EyeField:
 
     # ── геометрия сетки: ОНА УГЛОВАЯ, а не кадровая ─────────────────────────
     def retina(self, fovea_deg: float, fov_deg: float, step0_deg: float,
-               down_deg: float, z_max=None) -> "tuple[int, int]":
+               down_deg: float, z_max=None, up_deg: float = 0.0) -> "tuple[int, int]":
         """ОБЪЯВИТЬ СЕТЧАТКУ — углы клеток по закону эксцентриситета. → (строк, столбцов).
 
         ⊙⊙⊙⊙ СЕТКА ПЕРЕСТАЁТ БЫТЬ РЕШЁТКОЙ КАДРА, И ЭТО СНИМАЕТ ПОСЛЕДНЮЮ СВЯЗКУ «УГОЛ ⊕ ПЛОТНОСТЬ».
@@ -195,8 +212,12 @@ class EyeField:
         """
         self._th_y, self._th_x = retina_angles(
             fovea_deg, fov_deg, step0_deg, down_deg,
-            body_half=self.body_half, z_max=(Z_MAX_H if z_max is None else z_max))
-        self._z_floor = 1.0 / np.maximum(np.tan(self._th_y), 1e-9)
+            body_half=self.body_half, z_max=(Z_MAX_H if z_max is None else z_max),
+            up_deg=up_deg)
+        # ⊙ Выше горизонта пол лежит на БЕСКОНЕЧНОСТИ — это не край сетки, а физика: туда пол не
+        # доходит. Отдельная величина делает это выразимым и снимает деление на ноль у всех разом.
+        self._z_floor = np.where(self._th_y > 1e-6,
+                                 1.0 / np.maximum(np.tan(self._th_y), 1e-9), np.inf)
         self._chead = int(np.argmin(np.abs(self._th_x)))        # «моя клетка» — по КУРСУ
         self._xhead = float(self._chead)
         self._angular = True
@@ -772,7 +793,12 @@ class EyeField:
         # ней же (пятая часть), а не по номеру строки — тогда правило одно и переживает любую сетку.
         _zf_ok = np.where((st == 1).any(axis=1) & np.isfinite(z_row), z_row, -np.inf)
         _z_far = float(np.max(_zf_ok)) if np.isfinite(_zf_ok).any() else 0.0
-        gm = (st == 1) & (z_row[:, None] >= 0.8 * _z_far)
+        # ⚠⚠ ЦЕЛЬ ТОЛЬКО ТАМ, ГДЕ ПОЛ КОНЕЧЕН. Сетчатка теперь идёт и ВЫШЕ горизонта — ради
+        # предметов, у которых верх торчит над ним, — а пол там лежит на бесконечности. Без этого
+        # условия «самая дальняя строка с полом» оказывалась строкой НЕБА, и поле честно целилось
+        # туда, куда ехать нельзя: мерено, цель села в строку 0, волна не несла ничего, плотность
+        # путей вышла нулевой и руль замолчал целиком.
+        gm = (st == 1) & np.isfinite(z_row)[:, None] & (z_row[:, None] >= 0.8 * _z_far)
         gm &= ~occ                                         # занятое целью быть не может
         if not gm.any():
             gm[_top, :] = True
@@ -829,6 +855,24 @@ class EyeField:
         # Найквист для фазы (мельче волну не разрешить, крупнее — выбросить её структуру).
         # ⊙ Цена, ради которой: шаг Гюйгенса квадратичен поперёк, и на полной остроте вида вышло бы
         # ~13.8 млн операций на решение вместо десятков тысяч.
+        # ⊗⊗⊗⊗ АПЕРТУРА ВОЛНЫ ПО СТРОКАМ ПРОБОВАНА И СНЯТА — она заводила ВТОРУЮ СИСТЕМУ ИНДЕКСОВ.
+        # Довод был верен: выше горизонта пола нет и ехать туда некуда. Но всякое чтение волны
+        # (прицел, луч, план) после этого жило в СВОИХ строках, а потребители — в строках сетчатки,
+        # и каждая правка тянула следующую: `psi[cr]`, `_s_row[_r_end]`, `trajectory`… Это ровно тот
+        # класс «две длины ⇒ две правды», ради снятия которого всё и затевалось.
+        # ⇒ Волна решается на ПОЛНОЙ сетчатке. Выше горизонта она ничего не выдумывает: пол там на
+        # бесконечности, поглощение по построению нулевое, и решение получается пустым САМО.
+        # ⊙ Экономить строки можно только там, где это не создаёт второй координаты — по столбцам
+        # (`_cols_w`), где чтение переводится одним углом и обратно.
+        # ⇒ Волна решается ТОЛЬКО там, где пол конечен. Подстановка `Z_MAX` выше горизонта не
+        # спасает: она делает плато одинаковых дальностей, `dz` между строками обращается в ноль,
+        # и ядро перестаёт шагать вовсе (мерено: плотность путей 0.0, руль молчит).
+        # ⊙ Вторая координата при этом не заводится: наружу всё отдаётся в строках СЕТЧАТКИ через
+        # `_rows_w`, и перевод живёт в одном месте — здесь.
+        _rows_w = np.flatnonzero(np.isfinite(self._z_floor))
+        if _rows_w.size < 4:
+            _rows_w = np.arange(len(self._z_floor))
+        self._rows_w = _rows_w
         _zmax_w = float(np.max(self._z_floor[np.isfinite(self._z_floor)]))             if np.isfinite(self._z_floor).any() else 1.0
         _dth_w = self._lam / max(_zmax_w, 1e-6) / 8.0
         _step_w = max(1, int(round(_dth_w / max(float(np.median(np.abs(np.diff(self._th_x)))), 1e-9))))
@@ -837,7 +881,14 @@ class EyeField:
             _cols_w = np.unique(np.append(_cols_w, self._chead))
         self._cols_w = _cols_w
         self._th_x_w = self._th_x[_cols_w]
-        _xph = self._z_floor[:, None] * np.tan(self._th_x_w)[None, :]
+        # ⚠⚠ ГЕОМЕТРИИ ВОЛНЫ НУЖНА ТОЧКА, А НЕ БЕСКОНЕЧНОСТЬ. `z_floor = inf` выше горизонта
+        # осмыслен для `figure` («пол туда не доходит»), но у ядра `x = z·tanθ` обращается в `inf`,
+        # расстояние — в `nan`, и решение выходит НЕЧИСЛОМ целиком: мерено, `|ψ·ψ_я|` конечна в
+        # 0.0% клеток, `_density` возвращала `None`, и весь руль молчал.
+        # ⊙ Честная подстановка — предел ВИДИМОГО (`Z_MAX`): выше горизонта направление уходит
+        # дальше него, и держать там что-то большее нечем — источника за этим пределом нет.
+        _zf_w = self._z_floor[_rows_w]
+        _xph = _zf_w[:, None] * np.tan(self._th_x_w)[None, :]
         # ⊙ Наклон цели живёт ФАЗОЙ ИСТОЧНИКА, а не добавкой ко времени: задержка `goal_phi` есть
         # оптический путь `v_design·goal_phi`, то есть набег `k·v_design·goal_phi`.
         _samp = (None if goal_phi is None
@@ -857,12 +908,13 @@ class EyeField:
         self._roll = float(getattr(self, "_roll", 1e9)) + _adv
         _prev = getattr(self, "psi", None)
         _fresh = (self._roll >= self._lam or _prev is None
-                  or np.shape(_prev) != (nr, len(_cols_w))
-                  or np.shape(getattr(self, "psi_me", None)) != (nr, len(_cols_w)))
+                  or np.shape(_prev) != (len(_rows_w), len(_cols_w))
+                  or np.shape(getattr(self, "psi_me", None)) != (len(_rows_w), len(_cols_w)))
         if _fresh:
             self._roll = 0.0
-            psi = wave_field(_xph, self._z_floor, absorb[:, _cols_w], gm[:, _cols_w],
-                             src_amp=(None if _samp is None else _samp[:, _cols_w]),
+            psi = wave_field(_xph, _zf_w, absorb[np.ix_(_rows_w, _cols_w)],
+                             gm[np.ix_(_rows_w, _cols_w)],
+                             src_amp=(None if _samp is None else _samp[np.ix_(_rows_w, _cols_w)]),
                              k=_kw, n=n_med, dz_min=self._lam, down=True)
             self.psi = psi
         else:
@@ -874,9 +926,10 @@ class EyeField:
         # `e^{−(время − лучшее)/ε}` — ровно то, чего у `min` нет: у него один путь, у суммы
         # распределение. ⊙ Цена — второй такой же решатель (7.9 мс из ~320 мс тика).
         _me = np.zeros((nr, w), bool)
-        _me[cr, cc0] = True
+        _me[cr, cc0] = True     # ⊙ на сетчатке; в сетку волны попадёт через `np.ix_` ниже
         if _fresh:
-            self.psi_me = wave_field(_xph, self._z_floor, absorb[:, _cols_w], _me[:, _cols_w],
+            self.psi_me = wave_field(_xph, _zf_w, absorb[np.ix_(_rows_w, _cols_w)],
+                                     _me[np.ix_(_rows_w, _cols_w)],
                                      k=_kw, n=n_med, dz_min=self._lam, down=False)
         # ⊗ Здесь публиковался `tau_car`, и не читал его НИКТО (`wiring_probe`, класс C). Само
         # время прибытия остаётся ЛОКАЛЬНЫМ: его читают `reachable` и `flow` ниже.
@@ -886,7 +939,11 @@ class EyeField:
         # `wiring_probe`: тот про мёртвое, этот про упавшее. Два прибора, два класса, оба нужны.
         # ⭐ «ДОШЛА ЛИ ВОЛНА» ЧИТАЕТСЯ АМПЛИТУДОЙ, А НЕ ПОРОГОМ НА ВРЕМЯ. У эйконала это было
         # порогом на время — бинарно и с магическим числом; у волны величина градуирована сама.
-        reachable = bool(np.abs(psi[cr, cc0]) > 0.0)
+        # ⊙ «МОЯ КЛЕТКА» В СЕТКЕ ВОЛНЫ — не та же, что в сетчатке: волна читает её СВОЕЙ апертурой
+        # (строки с конечным полом, столбцы через λ), и координату надо переводить, а не подставлять.
+        _cr_w = int(np.searchsorted(_rows_w, cr).clip(0, len(_rows_w) - 1))
+        _cc_w = int(np.searchsorted(_cols_w, cc0).clip(0, len(_cols_w) - 1))
+        reachable = bool(np.abs(psi[_cr_w, _cc_w]) > 0.0)
         # ⊙ ВРЕМЯ ПРИБЫТИЯ БЕРЁТСЯ ТАМ, ГДЕ ЖИВЁТ, — вдоль ЛУЧА (`_ray_time` ниже), а не из φ:
         # у волны фаза заворачивается каждые λ и однозначного времени не несёт. Прежняя `tau`
         # кормила только `pressure`, а `pressure` роадмап числит тождественным нулём.
@@ -941,27 +998,32 @@ class EyeField:
             # `2|x| / d² ≤ k_max`. Дальше неё смотреть незачем, ближе — невозможно.
             # ⇒ ни секунд, ни `d_commit`, ни пола: дальность выводится из того, что тело умеет.
             _fl0 = self.flow_th()      # ⊙ строка прицела выбирается ТЕМ ЖЕ чтением, что и команда
+            # ⊙⊙ ПРИЦЕЛ ВЫБИРАЕТСЯ В СЕТКЕ ВОЛНЫ, потому что луч живёт там. Сетчатка шире (она видит
+            # и выше горизонта, чем живут ПРЕДМЕТЫ), но ехать можно только там, где есть пол, и
+            # смешивать два набора строк — тот же класс «две длины ⇒ две правды».
+            _zc_w = zc[_rows_w] if len(_rows_w) != len(zc) else zc
+            _cr_b = len(_zc_w) - 1
             _kmax0 = min(1.0 / R_MIN_H,
                          mu_here * self.a_lat / max(v_now * v_now, 1e-6))
             _r_end = 0
-            for _r in range(cr - 1, -1, -1):
-                if not np.isfinite(zc[_r]) or _s_row[_r] <= 0.0:
+            for _r in range(_cr_b - 1, -1, -1):
+                if not np.isfinite(_zc_w[_r]) or _s_row[_r] <= 0.0:
                     continue
                 _thr = (float(_fl0[_r]) if _fl0 is not None and np.isfinite(_fl0[_r])
                         else float(_mean_th[_r]))
-                _xr = float(zc[_r]) * math.tan(_thr)
-                _dzr = abs(float(zc[_r] - zc[cr]))
+                _xr = float(_zc_w[_r]) * math.tan(_thr)
+                _dzr = abs(float(_zc_w[_r] - _zc_w[_cr_b]))
                 _d2r = max(_dzr * _dzr + _xr * _xr, 1e-6)
                 if 2.0 * abs(_xr) / _d2r <= _kmax0:
                     _r_end = _r
                     break
             self.r_aim = _r_end   # ⊙окно: та же величина, живая ветка
-            if _r_end != cr and _s_row[_r_end] > 0.0:
+            if _r_end != _cr_b and _s_row[_r_end] > 0.0:
                 _c_end = int(round(float(np.clip(np.interp(_mean_th[_r_end], self._th_x,
                                                            np.arange(len(self._th_x), dtype=float)),
                                                  0, w - 1))))
-                _dz = float(abs(zc[_r_end] - zc[cr]))
-                _rows = np.arange(_r_end, cr + 1)
+                _dz = float(abs(_zc_w[_r_end] - _zc_w[_cr_b]))
+                _rows = _rows_w[np.arange(_r_end, _cr_b + 1)]
                 _cols = np.clip(np.round(np.interp(_mean_th[_rows], self._th_x,
                                                    np.arange(len(self._th_x), dtype=float))),
                                 0, w - 1).astype(int)
@@ -995,7 +1057,7 @@ class EyeField:
                 # если её там нет — падаем на момент амплитуды, чтобы орган не молчал.
                 _th_mid = (float(_fl0[_r_end]) if _fl0 is not None and np.isfinite(_fl0[_r_end])
                            else float(_mean_th[_r_end]))
-                _x_mid = float(zc[_r_end]) * math.tan(_th_mid)
+                _x_mid = float(_zc_w[_r_end]) * math.tan(_th_mid)
                 _dx = abs(_x_mid)
                 _wid = float(_wid_th[_r_end])
                 # ⭐⭐⭐⭐⭐ КОМАНДА ЕСТЬ ДОЛЯ СОБСТВЕННОЙ МАКСИМАЛЬНОЙ КРИВИЗНЫ, А НЕ ТАНГЕНС КУРСА.
@@ -1106,7 +1168,7 @@ class EyeField:
         # «насколько среда меня не пускает», причём сразу по обеим причинам: поглощение массы и
         # дифракционная потеря в тесном проходе. Прежняя пара `_free / tau` мерила только вторую
         # половину и требовала времени, которого у фазы нет однозначно.
-        self.pressure = float(np.clip(1.0 - abs(complex(psi[cr, cc0])), 0.0, 1.0))
+        self.pressure = float(np.clip(1.0 - abs(complex(psi[_cr_w, _cc_w])), 0.0, 1.0))
         # ⊗⊗⊗⊗ ОТСЮДА УШЛИ ОДИННАДЦАТЬ ⊙окон, И ВСЕ ОДНОГО РОДА: они описывали УСТРОЙСТВО ВЫБОРА —
         # чем связан минимум (`bind*`), сколько узлов у жадного спуска (`trace_n`, `keep_n`), какими
         # СТОЛБЦАМИ и строками он набрал свой боковой уход (`row_span`, `col_span`, `dy_end`).
@@ -1330,6 +1392,7 @@ class EyeField:
         cols, _wid, s = bc
         nr = self.psi.shape[0]
         r0 = nr - 1
+        _rw = getattr(self, "_rows_w", None)
         if s[r0] <= 0.0:
             return []
         # ⊙ КОНЕЦ ПЛАНА — САМА ЦЕЛЬ, а не исчерпание строк. У жадного спуска концом был обрыв
@@ -1357,7 +1420,7 @@ class EyeField:
                                if _vc is not None else 0.0)
                 if _acc >= float(max_time_s):
                     break
-            out.append((float(r), c))
+            out.append((float(r if _rw is None or len(_rw) != nr else _rw[r]), c))
             if gm_rows[r]:
                 break
         return out
