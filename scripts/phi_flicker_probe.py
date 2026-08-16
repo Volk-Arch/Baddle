@@ -123,7 +123,7 @@ def drive(frames, seed):
             lt = getattr(vs, "_look_target", None)
             if lt is not None:
                 aim.append(float(lt[0]) - 0.5)
-            ph = fld.phi
+            ph = fld.amp
             tau.append(float(ph[ph.shape[0] - 1, ph.shape[1] // 2]))
             offr.append(float(bool(getattr(world, "offroad", False))))
             # поклеточная — ВЕРХНЯЯ граница: сносим прошлое поле своим ходом, рыскание не вносим
@@ -254,9 +254,9 @@ def selfcheck(seed):
             # ⚠ темп НОЛЬ: держимая картина тогда почти не сносится, и всё, что останется в
             # мерцании, принадлежит решателю, а не моему ходу
             f.build(dd, speed_frac=0.0, law=law, dt_s=0.06)
-            if f.phi is None:
+            if f.amp is None:
                 continue
-            t = float(f.phi[f.phi.shape[0] - 1, f.phi.shape[1] // 2])
+            t = float(f.amp[f.amp.shape[0] - 1, f.amp.shape[1] // 2])
             # ⊗⊗⊗⊗ НЕДОСТИЖИМОСТЬ — НЕ ДРОЖЬ, И ПРИБОР ПОЙМАЛ СЕБЯ НА ЭТОМ ДВАЖДЫ ПОДРЯД. Шум в
             # глубине рождает ложную массу, коридор запирается, и τ уходит в цену прохода СКВОЗЬ
             # массу — 3e6 при `MASS_COST` 1e6. Первый заход фильтровал по `BIG/2` (5e8) и пропускал
@@ -275,7 +275,7 @@ def selfcheck(seed):
             # потока земли (судил согласие, потребитель жил уровнем).
             # ⊙ Бар здесь ТОЖДЕСТВЕНЕН, а не выбран: на замороженном входе решение обязано
             # повторяться, то есть `agree = 1.000`. Ниже — прибор врёт о самом своём предмете.
-            ph = f.phi
+            ph = f.amp
             if pphi is not None and pphi.shape == ph.shape:
                 _ok = (ph < MASS_COST / 2) & (pphi < MASS_COST / 2)
                 if _ok.sum() > 32 and float(ph[_ok].std()) > 1e-9:

@@ -109,7 +109,7 @@ def main():
             for nm, d in (("дар", gift), ("зар", earn)):
                 f = EF.EyeField()
                 f.build(d, image=world.frame_hi, speed_frac=0.35,                         law=world.depth_law(), dt_s=0.06)
-                if f.phi is None:
+                if f.amp is None:
                     out = {}
                     break
                 lim = f._limits or {}

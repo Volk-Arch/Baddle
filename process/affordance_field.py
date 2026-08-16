@@ -169,7 +169,7 @@ def _lateral(v, c, eps=0.0):
     return out + (_t0 - _t1)
 
 
-def wave_field(x, z, absorb, src_mask, src_amp=None, k=1.0, down=True):
+def wave_field(x, z, absorb, src_mask, src_amp=None, k=1.0, n=None, down=True):
     """ВОЛНА ШАГОМ ГЮЙГЕНСА — примитив ④ `superpose` на пространственной связности, без приближений.
 
     ⊙⊙⊙⊙ ОДНО ЯДРО ДЕЛАЕТ И «ВПЕРЁД», И «ВБОК», и потому здесь нет ни `cost_v`, ни `cost_h`, ни
@@ -209,9 +209,14 @@ def wave_field(x, z, absorb, src_mask, src_amp=None, k=1.0, down=True):
     ⚠ ЧЕГО НЕ УМЕЕТ, названо заранее: обратного рассеяния. Фронт идёт по строкам в одну сторону,
     и «волна возвращается ко мне всё быстрее» этим решателем не считается — нужен свой орган.
     ⚠ ЧИТАТЬ `|ψ|` ПОКЛЕТОЧНО НЕЛЬЗЯ: узлы стоя́т мельче λ, а λ есть ширина тела ⇒ тело их не
-    разрешает. Апертура приёма есть само тело, чтение — свёртка окном λ (мерено: 17 узлов → 1)."""
+    разрешает. Апертура приёма есть само тело, чтение — свёртка окном λ (мерено: 17 узлов → 1).
+    ⊙ СРЕДА ЕСТЬ ПОКАЗАТЕЛЬ ПРЕЛОМЛЕНИЯ, а не отдельная цена: `n = v_проектная / v_клетки`, и фаза
+    набирает `k·n·r`. Медленная клетка удлиняет ОПТИЧЕСКИЙ путь — то же самое, что делала цена
+    `ds/v` у эйконала, только теперь это одна величина, а не две (`cost_v` и `cost_h` исчезают).
+    """
     h, w = absorb.shape
     psi = np.zeros((h, w), dtype=complex)
+    nn = np.ones((h, w)) if n is None else np.asarray(n, dtype=float)
     seed = (np.ones((h, w), dtype=complex) if src_amp is None
             else np.asarray(src_amp, dtype=complex))
     psi[src_mask] = seed[src_mask]
@@ -230,13 +235,34 @@ def wave_field(x, z, absorb, src_mask, src_amp=None, k=1.0, down=True):
                 # ⊙ ШАГ СОСЕДА как элемент интеграла: сетка неравномерна, и брать «единицу» нельзя
                 xp = x[prev]
                 dxp = np.gradient(xp) if xp.size > 2 else np.full(xp.shape, 1.0)
-                g = norm * np.exp(1j * k * r) / np.sqrt(r) * (dz / r) * np.abs(dxp)[None, :]
+                kk = k * nn[y][:, None]                 # среда: оптический путь длиннее в n раз
+                g = norm * np.exp(1j * kk * r) / np.sqrt(r) * (dz / r) * np.abs(dxp)[None, :]
                 psi[y, :] = psi[y, :] + g @ psi[prev, :]
         psi[y, :] = psi[y, :] * trans[y, :]
         if src_mask[y].any():              # источник держит своё, а не растекается в себя
             psi[y, src_mask[y]] = seed[y, src_mask[y]]
         prev = y
     return psi
+
+
+def _sweep(phi, cv, ch, eps=0.0):
+    """One full fast-sweeping cycle: down and up passes, sequential along the sweep axis (Gauss-
+    Seidel vertically), with EXACT in-row lateral propagation as one vector op.
+
+    ⊗⊗⊗⊗ ИДЕМПОТЕНТНА ТОЛЬКО У `min`, И ЭТО НЕ ДЕТАЛЬ, А ГРАНИЦА ПРИМЕНИМОСТИ. Развёртка есть
+    итерация до неподвижной точки оператора Беллмана: у `min` лишний проход ничего не меняет (три
+    против десяти — бит в бит). У суммы неподвижной точки в этом смысле нет — каждый проход ДОБАВЛЯЕТ
+    пути, и в их числе петли «вперёд-назад», маршрутом не являющиеся. Мерено, φ у бампера против числа
+    циклов при ε=0.5: **60.497 · 55.163 · 41.250 · 12.518** (1 · 3 · 10 · 30) и ползёт дальше; при
+    ε=0 — 69.241 четырежды. ⇒ при `eps > 0` этой функцией пользоваться НЕЛЬЗЯ, есть `march_field`."""
+    fh, _fw = phi.shape
+    for down in (False, True):
+        rows = range(fh) if down else range(fh - 1, -1, -1)
+        for y in rows:
+            a = _softmin(phi[y - 1, :] if y > 0 else BIG,
+                         phi[y + 1, :] if y < fh - 1 else BIG, eps)
+            phi[y, :] = _lateral(_softmin(phi[y, :], a + cv[y, :], eps), ch[y, :], eps)
+    return phi
 
 
 def _sweep(phi, cv, ch, eps=0.0):
@@ -293,29 +319,3 @@ def march_field(cost_v, cost_h, src_mask, eps=0.0, src_phi=None, down=True):
     return phi
 
 
-def solve_field(cost_v, cost_h, goal_mask, cycles=3, goal_phi=None, eps=0.0):
-    """Arrival-time field from the goal band through an anisotropic cost medium. goal_phi (fh,fw)
-    seeds the goal cells with a NON-uniform start — how the known-but-unseen road continuation
-    (навигатор/знаки) leans the far goal toward the turn side.
-
-    ⊙ `eps` — та самая ручка (см. `_softmin`). При `eps = 0` поле ТОЖДЕСТВЕННО прежнему, и это
-    зажим, которым судится весь переход: разошлось ⇒ дефект переписывания, а не физика."""
-    phi = np.full(cost_v.shape, BIG)
-    seed = 0.0 if goal_phi is None else goal_phi[goal_mask]
-    phi[goal_mask] = seed
-    for _ in range(cycles):
-        prev = np.minimum(phi, 1e6)
-        phi = _sweep(phi, cost_v, cost_h, eps)
-        phi[goal_mask] = seed
-        if np.allclose(np.minimum(phi, 1e6), prev, atol=1e-3):
-            break
-    return phi
-
-
-# ⊗⊗⊗⊗ КЛАСС `AffordanceField` УДАЛЁН 08-06. Поле переехало в координаты глаза 08-04
-# (`process/eye_field.py`), но старый орган пережил переезд и продолжал жить: им судил
-# задний ход (`drive_runner._look_behind`) и пять проб, а в тике стоял псевдоним
-# `EyeField as AffordanceField`, из-за которого имя снесённого органа ходило по коду.
-# Два поля отвечали на ОДИН вопрос разной геометрией и разошлись бы молча — оба говорят
-# строкой `block`. ⊙ Модуль остаётся: из него живут `BIG`, `_GATE_K`,
-# `solve_field`, `_sweep` и константы старой сетки (их читают вьюер, воксель и тик).

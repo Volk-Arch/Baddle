@@ -61,10 +61,10 @@ def descend_stats(fld, n_starts=16, rng=None):
     ЖАДНОГО СПУСКА, а спуска больше нет: план есть СЕЧЕНИЕ поля по среднему углу луча, и подниматься
     в нём нечему по построению. Пока величина держится как проверка того, что план идёт к цели, а не
     как судья механизма; и `start=` ушёл из `trajectory` вместе с ним — читать план «из чужой
-    клетки» у распределения значит пересчитать его вторую половину (`phi_me`), а не пойти пешком.
+    клетки» у распределения значит пересчитать его вторую половину (`psi_me`), а не пойти пешком.
     ⇒ Переписывая вопрос, переписать и харнесс: иначе судишь старым вопросом новое."""
     from process.affordance_field import BIG
-    phi, st = fld.phi, fld.state
+    phi, st = fld.amp, fld.state
     if phi is None or st is None:
         return None
     free = np.argwhere((st == 1) & (phi < BIG / 2))
@@ -138,7 +138,7 @@ def phi_delta(c_a, c_b):
             EF.march_field = (lambda cv, ch, gm, **kw: orig(cv, ch, gm, **kw))
             f = EF.EyeField()
             f.build(d, speed_frac=0.4, law=law, dt_s=0.06)
-            out.append(None if f.phi is None else f.phi.copy())
+            out.append(None if f.amp is None else f.amp.copy())
     finally:
         EF.march_field = orig
         w.close()
