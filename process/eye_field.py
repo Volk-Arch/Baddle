@@ -792,10 +792,16 @@ class EyeField:
         # как свежее — тот же класс, что `getattr` с правдоподобным умолчанием: число есть, и никакой
         # счётчик не отличит его от исправной работы. Прежняя редакция этим болела ровно так же.
         self.aim = 0.0
+        # ⊙ СТРОКА ПРИЦЕЛА — ВЫБОР ОРГАНА, И ДО СИХ ПОР ОН БЫЛ НЕВИДИМ: `_r_end` локальна, а всё,
+        # чем живёт руль, читается ИМЕННО НА НЕЙ. Правило ④ требует, чтобы судья видел подсудимого;
+        # то же самое сделали для `goal` 08-10. Сбрасывается вместе с `aim` по той же причине (см.
+        # ⚠ выше): значение, записанное только внутри ветки, при незашедшей ветке читается свежим.
+        self.r_aim = cr
         if tr and _bm is not None:
             _mean_th, _wid_th, _s_row = _bm
             _rows_in = np.flatnonzero(np.abs(zc - zc[cr]) <= d_commit)
             _r_end = int(_rows_in.min()) if _rows_in.size else cr
+            self.r_aim = _r_end
             if _r_end != cr and _s_row[_r_end] > 0.0:
                 _c_end = int(round(float(np.clip(np.interp(_mean_th[_r_end], self._th_x,
                                                            np.arange(len(self._th_x), dtype=float)),
