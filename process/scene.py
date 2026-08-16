@@ -296,11 +296,21 @@ class Scene:
         nz = (1.0 - np.clip(self.conf, 0.0, 1.0)) / Z_MAX if self.conf is not None else 1e-3
         return _fig(near, floor_near, nz)
 
-    def _regions(self, min_cells: int = 24):
+    def _regions(self):
+        """ОЧЕРТАНИЯ — связность по `figure · conf`, с порогом от РАЗРЕШИМОСТИ, а не от решётки.
+
+        ⊗⊗ ПОРОГ БЫЛ ЧИСЛОМ КАДРОВОЙ СЕТКИ И ПЕРЕЖИЛ ЕЁ. `min_cells = 24` осмысленно на решётке в
+        десятки тысяч клеток; на угловой сетчатке (18×49 = 882) это 2.7% всего поля зрения, то есть
+        требование «предмет крупнее двух с половиной процентов» — и областей оставалась ОДНА.
+        ⊙ Величина, которой это меряется, уже измерена и не назначается: предел разрешимости
+        **0.15% кадра** (`facet_resolution_probe`), ниже него грани не несут. Он и есть порог, в
+        долях — тогда он переживает любую смену сетки, чего число не умеет.
+        ⚠ Пол в 4 клетки — не подгонка, а связность: из трёх клеток области не выходит."""
         if self.figure is None or self.conf is None:
             return None
         from process.figure_ground import regions
-        lab, _ = regions(self.figure * self.conf, self.z, min_cells=min_cells)
+        n = max(4, int(round(0.0015 * self.figure.size)))
+        lab, _ = regions(np.nan_to_num(self.figure, nan=0.0) * self.conf, self.z, min_cells=n)
         return lab
 
     # ── что отдаётся наружу ──────────────────────────────────────────────────

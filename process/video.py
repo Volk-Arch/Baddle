@@ -3065,6 +3065,36 @@ class VideoStream:
                     fobj = self._field_obj = EyeField()
                 _wf, _lw = getattr(self, "_frame_wide", None), getattr(self, "_wide_law", None)
                 _img_field, _floor_ang = lk.field, None
+                # ⭐⭐⭐⭐⭐ СЕТЧАТКА ОБЪЯВЛЯЕТСЯ ВСЕГДА, А НЕ ТОЛЬКО ПРИ ШИРОКОМ ПОЛЕ. Здесь был корень
+                # ДВУХ СЕТОК, из-за которого шесть дефектов 08-16 жили на стыках: при широком поле
+                # тракт объявлял углы и клал данные НА НИХ, а без него сетка строилась внутри
+                # `build`, и данные брались СРЕЗОМ СТРОК кадра. Один и тот же тракт имел две
+                # координаты, и чужие углы то пристыковывались, то падали
+                # (`'EyeField' object has no attribute '_th_y'`).
+                # ⊙ Закон второй камеры для объявления не нужен: острый глаз знает и своё поле, и
+                # свой угловой шаг, а периферия лишь РАСШИРЯЕТ его, когда есть. Ни одного нового
+                # числа — те же четыре величины, взятые у того источника, который в кадре есть.
+                if _wf is None or not _lw:
+                    _fs0 = np.shape(np.asarray(lk.field))[:2]
+                    _fg0 = 0.5 * _fs0[1] / max(math.tan(math.radians(float(law["fov_deg"])) * 0.5), 1e-9)
+                    fobj.retina(_fovea_deg, float(law["fov_deg"]),
+                                math.degrees(math.atan(1.0 / _fg0)),
+                                math.degrees(math.atan((1.0 - float(law.get("horizon_frac", 0.5)))
+                                                       * _fs0[0] / _fg0)))
+                    _thy, _thx = fobj.angles()
+                    _img_field = _sample_angles(np.asarray(lk.field, np.float32), law, _thy, _thx)                         if np.ndim(lk.field) == 2 else np.stack(
+                            [_sample_angles(np.asarray(lk.field, np.float32)[..., _c], law, _thy, _thx)
+                             for _c in range(np.shape(lk.field)[2])], axis=-1)
+                    _depth_frame = depth_f
+                    depth_f = _sample_angles(depth_f, law, _thy, _thx)
+                    if conf_f is not None:
+                        conf_f = _sample_angles(conf_f, law, _thy, _thx)
+                    if np.ndim(noise_f):
+                        noise_f = _sample_angles(noise_f, law, _thy, _thx)
+                        _nzm = float(np.nanmedian(noise_f)) if np.isfinite(noise_f).any() else 0.0
+                        noise_f = np.where(np.isfinite(noise_f), noise_f, _nzm)
+                    _floor_ang = _floor_by_angle(_thy, float(law.get("eye_h", 1.5)))
+                    law = dict(law, fovea_deg=_fovea_deg)
                 if _wf is not None and _lw:
                     # ⊙⊙⊙⊙ СЕТЧАТКА ОБЪЯВЛЯЕТСЯ ПЕРВОЙ, И ДАННЫЕ ИДУТ К НЕЙ, А НЕ НАОБОРОТ. Клетки
                     # заданы углами (`EyeField.retina`), их число ВЫВЕДЕНО из законов обеих камер, и
@@ -3349,21 +3379,17 @@ class VideoStream:
                 if _sc is None:
                     from process.scene import Scene as _Scene
                     _sc = self._scene = _Scene()
-                # ⊗⊗⊗⊗ СЦЕНА КОРМИТСЯ СВОЕЙ ВЫБОРКОЙ, И ЭТО ВРЕМЕННО — ПРИЧИНА НАЙДЕНА И НАЗВАНА.
-                # У входа ДВА РАЗНЫХ ПУТИ: когда есть широкое поле, тракт объявляет сетчатку
-                # (`retina` ⊕ `angles`) и кладёт `depth`/`conf`/`noise` НА УГЛЫ (`_sample_angles`);
-                # когда его нет — сетка строится внутри `build`, и данные берутся СРЕЗОМ СТРОК
-                # кадра. Поэтому чужие углы то пристыковываются, то нет, и попытка отдать сцене
-                # углы сетчатки падала `'EyeField' object has no attribute '_th_y'` — на этом пути
-                # их просто ещё не существует.
-                # ⇒ Сводить сетки надо НЕ здесь, а у ВХОДА: один путь выборки на оба случая. Пока
-                # его нет, сцена держит свою выборку — вторую, и это честный долг, а не решение.
-                _sc.feed(_img_field, right=(np.asarray(frame_right) if frame_right is not None
-                                            else None),
-                         law=law,
-                         travel=max(float(spd) * float(law.get("v_design", 1.0))
-                                    * float(rel_thick) * 0.18, 0.0),
-                         dt=float(rel_thick) * 0.18)
+                # ⭐⭐⭐⭐⭐ СЦЕНА НА ТЕХ ЖЕ УГЛАХ И ТЕХ ЖЕ УЖЕ ВЫБРАННЫХ КАРТАХ — ВТОРОЙ ВЫБОРКИ НЕТ.
+                # Сетчатка теперь объявляется ВСЕГДА (выше), поэтому углы существуют на обоих путях
+                # входа, и сцене довольно их принять. Это и закрывает корень шести дефектов 08-16:
+                # у тракта была одна координата на одном пути и другая на другом.
+                _ang = fobj.angles()
+                if _ang is not None and _ang[0] is not None:
+                    _sc.adopt(_ang[0], _ang[1]).feed_sampled(
+                        depth_f, conf=conf_f,
+                        travel=max(float(spd) * float(law.get("v_design", 1.0))
+                                   * float(rel_thick) * 0.18, 0.0),
+                        dt=float(rel_thick) * 0.18)
                 self._last_field = fobj.build(depth_f, image=_img_field,
                                               speed_frac=spd,
                                               nav=float(nav), law=law, conf=conf_f,
