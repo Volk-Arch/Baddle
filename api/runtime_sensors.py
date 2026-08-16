@@ -1020,7 +1020,7 @@ class SensorsMixin:
                     _age = float(_np.log(0.2) / _np.log(0.85))
                     _got = _trace.retrieve(_prof, top_k=1, min_similarity=0.0, adaptive=False,
                                            min_age_seconds=_age, now=float(_step))
-                    self._place_here = (float(_got[0][2].ts), float(_got[0][1])) if _got else None
+                    self._place_here = (float(_got[0][2].ts), float(_got[0][1])) if _got else None   # ⊙окно: читает `carla_live_probe`
                     # ⊙окно: адрес места наружу — читает `carrier_localise_probe`
                     # ⊙⊙⊙ …И «ЧТО ДАЛЬШЕ» — СЛЕДУЮЩИЙ СНИМОК ВДОЛЬ СЛЕДА. Снимки несут метку
                     # времени, значит ПОРЯДОК В НИХ УЖЕ ЕСТЬ: учить рёбра не нужно, их не
@@ -1030,7 +1030,7 @@ class SensorsMixin:
                     # ⊙ Igor 07-29: «время — несущая конструкция, что даёт И ПОРЯДОК, и
                     # стабильность непрерывности». Прежнее «что дальше» читалось ребром графа над
                     # именами мест, а тот этаж различает 0.000 — предсказывать было НЕЧЕМ.
-                    self._place_next = None
+                    self._place_next = None   # ⊙окно: читает `carrier_localise_probe`
                     if _got:
                         _hts = float(_got[0][2].ts)
                         _nxt = None
@@ -1041,7 +1041,7 @@ class SensorsMixin:
                         if _nxt is not None:
                             # наружу идёт СОДЕРЖИМОЕ, а не ярлык: волну можно сравнить с тем, что
                             # придёт, и получить невязку — ярлык этого не умеет
-                            self._place_next = (_nxt[0], _hts, _nxt[1].phases)
+                            self._place_next = (_nxt[0], _hts, _nxt[1].phases)   # ⊙окно: читает `carrier_localise_probe`
                             # ⊙окно: «что дальше» наружу — читает `ahead_probe`
                     # …и ВТОРОЕ МНЕНИЕ спрашивается ТЕМ ЖЕ вопросом у своего следа. Согласие = как
                     # далеко в ШАГАХ разошлись два ответа: оба указывают на момент прошлого, и если
@@ -1054,7 +1054,7 @@ class SensorsMixin:
                     # разница в ШАГАХ может означать «оба указали сюда же, но на разные проезды».
                     # Честно судить о согласии можно только переведя оба ответа в положение.
                     # ⊙окно: второе мнение о месте — читает `kidnap_probe`
-                    self._place_here_obj = ((float(_got_o[0][2].ts), float(_got_o[0][1]))
+                    self._place_here_obj = ((float(_got_o[0][2].ts), float(_got_o[0][1]))   # ⊙окно: читает `kidnap_probe`
                                             if _got_o else None)
                     # ⊙⊙⊙ СОГЛАСИЕ МЕРЯЕТСЯ СХОДСТВОМ ДВУХ ВСПОМНЕННЫХ МЕСТ, А НЕ РАЗНИЦЕЙ ШАГОВ.
                     # Шаги путают круги: одно место, посещённое четырежды, даёт снимки в сотнях шагов
@@ -1062,13 +1062,13 @@ class SensorsMixin:
                     # разные проезды» — на этом первая версия и попалась. Геометрия того же места на
                     # другом круге похожа, поэтому сравнение самих профилей отвечает на нужный вопрос
                     # и не требует ни поз, ни метров, которых у субстрата нет.
-                    self._place_agree = None
+                    self._place_agree = None   # ⊙окно: читает `carla_live_probe`
                     if _got and _got_o:
                         _t_obj = float(_got_o[0][2].ts)
                         _sn = next((s for s in (_trace._snapshots or ())
                                     if abs(float(getattr(s, "ts", -1.0)) - _t_obj) < 0.5), None)
                         if _sn is not None:
-                            self._place_agree = float(
+                            self._place_agree = float(   # ⊙окно: читает `carla_live_probe`
                                 _np.cos(_np.asarray(_sn.phases, dtype=float)
                                         - _np.asarray(_got[0][2].phases, dtype=float)).mean())
                     self._place_profile = _prof      # ⊙окно: тот же профиль, что лёг в след — читают пробы места
@@ -1079,7 +1079,7 @@ class SensorsMixin:
                     # носителя рос, снимков в следе было НОЛЬ, и снаружи всё выглядело живым.
                     # Поэтому проба печатает и «шагов носителя», и «снимков в следе» — расхождение
                     # между ними и есть признак проглоченной ошибки.
-                    self._place_here = None
+                    self._place_here = None   # ⊙окно: читает `carla_live_probe`
             # ⊗⊗ СНЯТ ЦЕЛИКОМ ЭТАЖ ИМЁН (07-29): узнавание места резонансом по durable-чанкам
             # (`track` со стоячим полем, съём `durables_at(False)`), грубый ответ `_region_now` по
             # L2, и весь маршрут поверх них — рёбра A→B, `_place_things_expect`, familiarity.
@@ -3740,7 +3740,7 @@ class SensorsMixin:
                 _pf = float(_np.mean(_np.fromiter(_rp, float) >= 0.0)) if _rp else 0.0
             # ⊗ ТА ЖЕ величина публиковалась ДВАЖДЫ: `_motor_vigor` не читал никто,
             # `_pace_floor` читают пробы. Два имени одного числа — способ разойтись молча.
-            self._pace_floor = _pf
+            self._pace_floor = _pf   # ⊙окно: пол темпа; читает `drive_reference_probe`
             # ⊙⊙ АКТ = НАМЕРЕНИЕ ⊕ РАЗВЕДКА ВОКРУГ НЕГО, и открытость разведки — это `v_open`
             # (Игорь 08-05: «v_open может управлять тем, насколько открыто действие в моторном
             # слоте»). Гибсоновски это и есть аффорданс: среда не диктует команду, она задаёт,

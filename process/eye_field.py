@@ -111,7 +111,7 @@ class EyeField:
         # через `getattr`: стык, отдающий правдоподобное число вместо поломки, невидим приборам.
         self.body_half = BODY_HALF_M / _EYE_H_REF
         self.a_brake = A_BRAKE_MS2 / _EYE_H_REF
-        self._limits = {}
+        self._limits = {}   # ⊙окно: пределы тела; читает `carla_live_probe`
         self._line_bev = None
         self._fpx = 1.0
         self._yhor = 0.0
@@ -1028,7 +1028,7 @@ class EyeField:
         # величиной — ШИРИНОЙ луча, и она не сводка о механизме, а сам ответ («насколько уверенно»).
         # ⊙ Ни одного потребителя вне органа у них не было (проверено списком) — это были окна,
         # которыми я разглядывал заплату, и они пережили её ровно на один коммит.
-        self._limits = {"free_ahead": free_ahead, "mu_here": mu_here,
+        self._limits = {"free_ahead": free_ahead, "mu_here": mu_here,   # ⊙окно: читает `carla_live_probe`
                         "v_plan": v_plan, "v_design": v_design, "v_curv": float(_v_curv),
                         "blocked_share": float(occ.mean()), "cells": int(nr * w),
                         "churn_share": float(getattr(self, "_churn", np.zeros(1)).mean()),
