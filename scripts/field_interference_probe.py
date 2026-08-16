@@ -143,23 +143,44 @@ def _by_body(amp):
     return np.apply_along_axis(lambda r: np.convolve(r, ker, mode="same"), 1, amp)
 
 
-def _wave_substrate(h, w, c, occ):
+def _geom(h, w, c):
+    """Физические координаты клеток, в λ. Синтетика равномерна; орган даст `x = z·tanθ`."""
+    x = np.tile((np.arange(w) - c) / float(PPW), (h, 1))
+    z = (h - 1 - np.arange(h)) / float(PPW)
+    return x, z
+
+
+def _wave_substrate(h, w, c, occ, absorb=6.0):
     """ТА ЖЕ ВОЛНА РЕШАТЕЛЕМ СУБСТРАТА (`wave_field`), а не эталонным расщеплённым шагом.
 
     ⚠⚠ ЭТО И ЕСТЬ ГЕЙТ СТРОЙКИ: расщеплённый шаг — ОБРАЗЕЦ (точное решение для плоских волн),
-    `wave_field` — то, что пойдёт в орган. Разойдутся по ТЕНИ — решатель неверен, и читать его
-    числа нельзя. Совпадут — физика перенесена, а не переписана словами."""
+    `wave_field` — то, что пойдёт в орган. Разойдутся по ТЕНИ — решатель неверен."""
     from process.affordance_field import wave_field
-    ph = 2.0j * np.pi / PPW                     # набег фазы за шаг: ds = λ/PPW ⇒ 2π/PPW
-    att = 6.0
-    cv = np.full((h, w), ph) + np.where(occ, att, 0.0)
-    ch = np.full((h, w), ph) + np.where(occ, att, 0.0)
+    x, z = _geom(h, w, c)
+    ab = np.where(occ, absorb, 0.0)
     me = np.zeros((h, w), bool)
     half = max(1, PPW // 2)
-    me[h - 1, max(0, c - half):min(w, c + half + 1)] = True    # излучатель шириной в тело
+    me[h - 1, max(0, c - half):min(w, c + half + 1)] = True
     amp = np.zeros((h, w), complex)
     amp[h - 1, :] = 1.0
-    return np.abs(wave_field(cv, ch, me, src_amp=amp, down=False))
+    return np.abs(wave_field(x, z, ab, me, src_amp=amp, k=2.0 * np.pi, down=False))
+
+
+def _wave_selfcheck(h, w, c):
+    """⚠ БЕЗ НЕЁ ЧИСЛА НЕ ЧИТАЮТСЯ: плоская волна В ПУСТОТЕ обязана идти с ПОСТОЯННЫМ модулем.
+
+    Ядро несёт нормировку `√(k/2πi)` и наклонный множитель; ошибись в любом — фронт поехал бы вверх
+    или вниз по амплитуде, и всякая «тень» оказалась бы этим дрейфом, а не препятствием. Источник
+    берётся во ВСЮ ширину, чтобы мерить именно перенос, а не расхождение точечного излучателя."""
+    from process.affordance_field import wave_field
+    x, z = _geom(h, w, c)
+    me = np.zeros((h, w), bool)
+    me[h - 1, :] = True
+    amp = np.ones((h, w), complex)
+    a = np.abs(wave_field(x, z, np.zeros((h, w)), me, src_amp=amp, k=2.0 * np.pi, down=False))
+    mid = slice(w // 4, 3 * w // 4)          # вдали от краёв, где интеграл обрезан сеткой
+    lv = [float(np.mean(a[h - 1 - int(round(d * PPW)), mid])) for d in (1, 2, 4, 8)]
+    return lv
 
 
 def _minima(v):
@@ -215,8 +236,13 @@ def main():
     _read("ВОЛНА — тот же марш комплексным носителем (`superpose` с фазами)", wv, h, w, c, r_obs)
     _read("ВОЛНА, ПРОЧИТАННАЯ ТЕЛОМ — апертура λ = ширина тела, окно не подобрано",
           _by_body(wv), h, w, c, r_obs)
+    lv = _wave_selfcheck(h, w, c)
+    print("\n  ⚠ САМОПРОВЕРКА ЯДРА: плоская волна В ПУСТОТЕ, модуль на 1·2·4·8 λ — "
+          + " · ".join(f"{v:.3f}" for v in lv))
+    print("    обязан быть ПОСТОЯНЕН: дрейф вверх или вниз значит ошибку в нормировке ядра,")
+    print("    и тогда всякая «тень» ниже есть этот дрейф, а не препятствие")
     sub = _wave_substrate(h, w, c, occ)
-    _read("⚠ ГЕЙТ СТРОЙКИ: та же волна РЕШАТЕЛЕМ СУБСТРАТА (`wave_field`), прочитанная телом",
+    _read("⚠ ГЕЙТ СТРОЙКИ: та же волна РЕШАТЕЛЕМ СУБСТРАТА (шаг Гюйгенса), прочитанная телом",
           _by_body(sub), h, w, c, r_obs)
 
     print("\n  ⊙ Читать по пре-регистрации: у Больцмана минимумов обязан быть РОВНО НОЛЬ — вес пути")
