@@ -879,7 +879,7 @@ class EyeField:
         _cols_w = np.arange(0, len(self._th_x), _step_w)
         if self._chead not in _cols_w:      # «моя клетка» обязана уцелеть: от неё второе решение
             _cols_w = np.unique(np.append(_cols_w, self._chead))
-        self._cols_w = _cols_w
+        self._cols_w = _cols_w   # ⊙окно: столбцы, которые читает волна; читает `beam`/`flow_th`
         self._th_x_w = self._th_x[_cols_w]
         # ⚠⚠ ГЕОМЕТРИИ ВОЛНЫ НУЖНА ТОЧКА, А НЕ БЕСКОНЕЧНОСТЬ. `z_floor = inf` выше горизонта
         # осмыслен для `figure` («пол туда не доходит»), но у ядра `x = z·tanθ` обращается в `inf`,
