@@ -3340,12 +3340,25 @@ class VideoStream:
                 else:
                     self._par_travel = _acc
                     self._par_dx = _acc_dx
+                # ⭐⭐⭐⭐⭐ СЦЕНА — ОДНО ПРЕДСТАВЛЕНИЕ, И ОНА КОРМИТСЯ ЗДЕСЬ, ОДИН РАЗ ЗА ТИК. Из пары
+                # глаз строится всё, что знает зрение (`z` · `conf` · `flow` · `figure` · `regions`
+                # · `tau`), а поле аффорданса читает её как СРЕДУ. До неё каждое звено держало свою
+                # сетку — кадр 144×256, поле 78×256, периферия свою, — и все пять дефектов 08-16
+                # жили НА СТЫКАХ между ними, ни один внутри органа.
+                _sc = getattr(self, "_scene", None)
+                if _sc is None:
+                    from process.scene import Scene as _Scene
+                    _sc = self._scene = _Scene()
+                _sc.feed(_img_field, right=(np.asarray(frame_right) if frame_right is not None
+                                            else None),
+                         law=law, travel=max(float(_ds_f) if "_ds_f" in dir() else 0.0, 0.0),
+                         dt=float(rel_thick) * 0.18)
                 self._last_field = fobj.build(depth_f, image=_img_field,
                                               speed_frac=spd,
                                               nav=float(nav), law=law, conf=conf_f,
                                               noise_px=noise_f, floor=_floor_f, z_meas=_z_h,
                                               fig=_fig_f, churn=_res_f, ego_dx_px=float(dxf),
-                                              dt_s=float(rel_thick) * 0.18)
+                                              dt_s=float(rel_thick) * 0.18, scene=_sc)
                 # LOOK WHERE YOU WANT TO ARRIVE (Igor / racing rule): the fovea looks AHEAD, swung
                 # LATERALLY toward where the predicted path leads — into the corner, not straight. The
                 # swing = the descent's own lateral drift (far end vs the car); a fixed forward row keeps
