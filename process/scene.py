@@ -62,6 +62,7 @@ import numpy as np
 # `Z/h = f/(y−y₀)` сокращает высоту, и любая величина мира выражается ею без линейки.
 Z_MAX = 40.0            # горизонт сцены, высот глаза
 Z_MIN = 0.5             # ближе этого направление внутри меня
+Z_MAX_NEAR = 16.0       # шкала канала БЛИЗОСТИ (`_DEPTH_SCALE`) — та же, в которой приходит вход
 
 
 class Scene:
@@ -84,6 +85,7 @@ class Scene:
         self._prev = None       # ⊙ ПРОШЛОЕ — вторая половина «задержать-сравнить»
         self._prev_z = None
         self._travel = 0.0      # накопленный проезд с прошлого сравнения, высот глаза
+        self._age = 0.0         # ⊙окно: сколько проехали с последнего ИЗМЕРЕНИЯ; читает `scene_truth_probe`
 
     # ── сетка ────────────────────────────────────────────────────────────────
     def adopt(self, th_y, th_x):
@@ -132,7 +134,7 @@ class Scene:
         if self._prev_z is not None and np.shape(self._prev_z) == np.shape(self.z):
             dz = (self._prev_z - self.z) / max(float(dt), 1e-6)
             self.tau = np.where(dz > 1e-6, self.z / np.maximum(dz, 1e-6), np.inf)
-        self._prev, self._prev_z = n, self.z
+        self._prev, self._prev_z, self._age = n, self.z, 0.0
         return self
 
 
@@ -373,6 +375,41 @@ class Scene:
             e = _close_gaps(np.asarray(e), np.asarray(_gr(a3), float),
                             int(np.prod(self.z.shape)))
         return chroma, (None if e is None else np.asarray(e, bool))
+
+    def carry(self, travel, dt=0.06):
+        """ПРОДОЛЖИТЬ СЦЕНУ СВОИМ ДВИЖЕНИЕМ — то, что делает ТОНКИЙ тик вместо пересчёта.
+
+        ⭐⭐⭐⭐⭐ МОЗГ НЕ СТРОИТ МИР ЗАНОВО КАЖДЫЙ ТИК. Он ПРОДОЛЖАЕТ его и правит ОСТАТОК — правило
+        дома с 08-13, и поле было последним органом, который ему не подчинялся. Между толстыми
+        тиками я проехал `travel`, и всякое направление стало ближе ровно на `travel·cos θ`:
+        это ГЕОМЕТРИЯ, а не модель, и она не требует ни одного нового числа.
+        ⊙ Точная форма — теорема косинусов (`z' = √(z² + d² − 2·z·d·cos θ)`), но при проезде много
+        меньше дальности она вырождается в `z − d·cos θ`, и держать лишний корень незачем.
+
+        ⚠⚠ УВЕРЕННОСТЬ ОБЯЗАНА СТАРЕТЬ, ИНАЧЕ ПРОДОЛЖЕНИЕ НЕОТЛИЧИМО ОТ ИЗМЕРЕНИЯ. Предсказание —
+        не наблюдение: чем дольше не смотрели, тем меньше веса у прошлого, и падать он должен по
+        собственной мерке органа — за время прохода СВОЕЙ ширины (`λ/v`) вес убывает вдвое. Так
+        сцена сама скажет, когда её пора мерить, а не когда наступил третий тик по счёту.
+        ⊙ `tau` и `flow` при этом НЕ переносятся: они читаются СРАВНЕНИЕМ двух мигов, а продолжение
+        второго мига не даёт — выдавать их за свежие значило бы выдумать наблюдение."""
+        if self.z is None or travel is None:
+            return self
+        d = float(travel)
+        if d <= 0.0:
+            return self
+        cs = np.cos(self.th_y)[:, None] * np.cos(self.th_x)[None, :]
+        self.z = np.clip(self.z - d * cs, Z_MIN, Z_MAX)
+        if getattr(self, "near", None) is not None:
+            self.near = np.clip(Z_MAX_NEAR * (1.0 - self.z / Z_MAX), 0.0, Z_MAX_NEAR)
+        if self.conf is not None:
+            self._age = float(getattr(self, "_age", 0.0)) + d
+            self.conf = np.clip(self.conf * float(np.exp(-d / max(self._lam_carry, 1e-6))), 0.0, 1.0)
+        return self
+
+    @property
+    def _lam_carry(self) -> float:
+        """Мерка старения — МОЯ СОБСТВЕННАЯ ШИРИНА: проехав её, я вижу другую сцену."""
+        return 2.0 * 0.6
 
     # ── что отдаётся наружу ──────────────────────────────────────────────────
     def medium(self, v_design: float = 1.0, mu=None):

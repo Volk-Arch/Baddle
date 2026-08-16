@@ -2882,6 +2882,21 @@ class VideoStream:
                     self.rt._appraise_and_apply(
                         min(1.0, 0.5 * looming / max(1e-6, self.looming_threshold)))
                 self._last_looming = float(looming)
+        # ⭐⭐⭐⭐⭐ ТОНКИЙ ТИК ПРОДОЛЖАЕТ СЦЕНУ, А НЕ ЖДЁТ ТОЛСТОГО. Мозг не строит мир заново каждый
+        # тик — он ПРОДОЛЖАЕТ его и правит остаток; сцена была последней, кто этого не делал, и
+        # между толстыми тиками ЗАСТЫВАЛА, отдавая потребителям вчерашний мир как сегодняшний.
+        # Продолжение есть чистая геометрия: проехав `d`, всякое направление стало ближе на `d·cos θ`.
+        # ⊙ Уверенность при этом СТАРЕЕТ по мерке органа (за проход своей ширины — вдвое), поэтому
+        # продолжение отличимо от измерения, и сцена сама говорит, когда её пора мерить, а не когда
+        # наступил третий тик по счёту.
+        # ⚠⚠ СТОИТ ДО РАННЕГО ВЫХОДА, И ЭТО КУПЛЕНО ПРОГОНОМ: первая редакция села ПОСЛЕ него, там
+        # же, где живёт `rel_thick`, и не исполнилась НИ РАЗУ — 0 вызовов из 14 тонких тиков, молча.
+        if thin:
+            _sc_t = getattr(self, "_scene", None)
+            if _sc_t is not None and getattr(_sc_t, "z", None) is not None:
+                _eh_t = float((depth_law or getattr(self, "_depth_law", None) or {}).get("eye_h", 1.5))
+                _v_h = float(getattr(self, "_v_body", 0.0)) / max(_eh_t, 1e-6)
+                _sc_t.carry(max(_v_h * float(dt or 0.06), 0.0), dt=float(dt or 0.06))
         if thin:
             self._select_gaze(lk, full=False)          # fovea + pursuit + nearness (held depth) → the wheel
             return {"thin": True, "looming": round(float(looming), 2),
@@ -2890,6 +2905,20 @@ class VideoStream:
         # zoom/egomotion compare THICK-to-THICK: the interval is the ACCUMULATED time since the last
         # thick frame (thin calls in between don't advance the thick clock's frame pair).
         rel_thick = float(np.clip(float(getattr(self, "_dt_thick_acc", 0.0)) / 0.18, 0.25, 8.0))
+        # ⭐⭐⭐⭐⭐ ТОНКИЙ ТИК ПРОДОЛЖАЕТ СЦЕНУ, А НЕ ЖДЁТ ТОЛСТОГО. Мозг не строит мир заново каждый
+        # тик — он продолжает его и правит остаток, и сцена была последним, кто этого не делал:
+        # между толстыми тиками она просто ЗАСТЫВАЛА, то есть отдавала потребителям вчерашний мир
+        # как сегодняшний. Продолжение — чистая геометрия: проехав `d`, всякое направление стало
+        # ближе на `d·cos θ`, и ни одного нового числа для этого не нужно.
+        # ⊙ Уверенность при этом СТАРЕЕТ по собственной мерке органа (за проход своей ширины —
+        # вдвое), поэтому продолжение отличимо от измерения, и сцена сама говорит, когда её пора
+        # мерить, а не когда наступил третий тик по счёту.
+        if thin:
+            _sc_t = getattr(self, "_scene", None)
+            if _sc_t is not None and getattr(_sc_t, "z", None) is not None:
+                _v_h = float(getattr(self, "_v_body", 0.0)) / max(
+                    float((depth_law or {}).get("eye_h", 1.5)), 1e-6)
+                _sc_t.carry(max(_v_h * float(dt), 0.0), dt=float(dt))
         self._dt_thick_acc = 0.0
         # STEREO (opt-in): a right-eye frame → horizontal disparity IS depth. It plugs into _depth_map,
         # which _track_object reads to segment objects BY DEPTH (a turn is ONE depth, not fragmented by
