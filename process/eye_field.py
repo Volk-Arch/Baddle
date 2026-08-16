@@ -1276,12 +1276,25 @@ class EyeField:
         gm_rows = (self.goal.any(axis=1) if getattr(self, "goal", None) is not None
                    else np.zeros(nr, bool))
         out = []
+        _acc = 0.0
         for r in range(r0, -1, -1):
             if s[r] <= 0.0 or len(out) >= int(max_steps):
                 break
             c = float(np.clip(cols[r], 0, self.psi.shape[1] - 1))
-            if max_time_s is not None and self.ray_time(out) >= float(max_time_s):
-                break
+            # ⊗ ЗДЕСЬ БЫЛО `ray_time(out)` ВНУТРИ ЦИКЛА — O(n²) на каждый план: карта этажа показала
+            # 47 вызовов за ОДИН толстый тик. Время копится ШАГ ЗА ШАГОМ, как и положено интегралу.
+            if max_time_s is not None and len(out) >= 2:
+                _p, _q = out[-2], out[-1]
+                _i0, _j0 = int(_p[0]), int(np.clip(round(_p[1]), 0, len(self._th_x) - 1))
+                _i1, _j1 = int(_q[0]), int(np.clip(round(_q[1]), 0, len(self._th_x) - 1))
+                _zf, _tx = self._z_floor, self._th_x
+                _dzs = float(_zf[_i1] - _zf[_i0])
+                _dxs = float(_zf[_i1] * np.tan(_tx[_j1]) - _zf[_i0] * np.tan(_tx[_j0]))
+                _vc = getattr(self, "_vc", None)
+                _acc = _acc + (math.hypot(_dzs, _dxs) / max(float(_vc[_i1, _j1]), 1e-6)
+                               if _vc is not None else 0.0)
+                if _acc >= float(max_time_s):
+                    break
             out.append((float(r), c))
             if gm_rows[r]:
                 break
@@ -1312,8 +1325,20 @@ class EyeField:
         берётся его собственным интегралом (`ray_time`), а не сводкой поля."""
         if t_s <= 1e-6 or len(tr) < 4:
             return 0
-        for j in range(len(tr)):
-            if self.ray_time(tr[:j + 1]) >= t_s:
+        # ⊗ ЗДЕСЬ БЫЛО `ray_time(tr[:j+1])` В ЦИКЛЕ — тот же O(n²), что и в `trajectory`, и карта
+        # этажа поймала их вместе: 47 вызовов за один толстый тик. Интеграл копится ОДНИМ проходом.
+        vc = getattr(self, "_vc", None)
+        if vc is None:
+            return len(tr) - 3
+        zf, tx = self._z_floor, self._th_x
+        acc = 0.0
+        for j in range(1, len(tr)):
+            (r0, c0), (r1, c1) = tr[j - 1], tr[j]
+            i0, j0 = int(r0), int(np.clip(round(c0), 0, len(tx) - 1))
+            i1, j1 = int(r1), int(np.clip(round(c1), 0, len(tx) - 1))
+            acc += math.hypot(float(zf[i1] - zf[i0]),
+                              float(zf[i1] * np.tan(tx[j1]) - zf[i0] * np.tan(tx[j0])))                 / max(float(vc[i1, j1]), 1e-6)
+            if acc >= t_s:
                 return min(j, len(tr) - 3)
         return len(tr) - 3
 
