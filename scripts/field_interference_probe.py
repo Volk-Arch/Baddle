@@ -161,7 +161,7 @@ def _wave_substrate_lam(h, w, c, occ, absorb=6.0):
     me[-1, max(0, c - half):min(w, c + half + 1)] = True
     amp = np.zeros((len(rows), w), complex)
     amp[-1, :] = 1.0
-    a = np.abs(wave_field(x, z, ab, me, src_amp=amp, k=2.0 * np.pi, down=False))
+    a = np.abs(wave_field(x, z, ab, me, src_amp=amp, k=2.0 * np.pi, dz_min=1.0, down=False))
     out = np.zeros((h, w))                            # разложить обратно для общего читателя
     for i, r in enumerate(rows):
         out[r] = a[i]
@@ -181,7 +181,7 @@ def _wave_substrate(h, w, c, occ, absorb=6.0):
     me[h - 1, max(0, c - half):min(w, c + half + 1)] = True
     amp = np.zeros((h, w), complex)
     amp[h - 1, :] = 1.0
-    return np.abs(wave_field(x, z, ab, me, src_amp=amp, k=2.0 * np.pi, down=False))
+    return np.abs(wave_field(x, z, ab, me, src_amp=amp, k=2.0 * np.pi, dz_min=1.0, down=False))
 
 
 def _wave_selfcheck(h, w, c):
@@ -195,7 +195,7 @@ def _wave_selfcheck(h, w, c):
     me = np.zeros((h, w), bool)
     me[h - 1, :] = True
     amp = np.ones((h, w), complex)
-    a = np.abs(wave_field(x, z, np.zeros((h, w)), me, src_amp=amp, k=2.0 * np.pi, down=False))
+    a = np.abs(wave_field(x, z, np.zeros((h, w)), me, src_amp=amp, k=2.0 * np.pi, dz_min=1.0, down=False))
     mid = slice(w // 4, 3 * w // 4)          # вдали от краёв, где интеграл обрезан сеткой
     lv = [float(np.mean(a[h - 1 - int(round(d * PPW)), mid])) for d in (1, 2, 4, 8)]
     return lv
@@ -257,6 +257,10 @@ def main():
           + " · ".join(f"{v:.3f}" for v in lv))
     print("    обязан быть ПОСТОЯНЕН: дрейф вверх или вниз значит ошибку в нормировке ядра,")
     print("    и тогда всякая «тень» ниже есть этот дрейф, а не препятствие")
+    # ⭐⭐ РЕШАЮЩИЙ АРМ: сетка ГУСТАЯ (шаг λ/PPW), а в область ядра входит ШАГ (`dz_min = λ`).
+    # Если он даёт ту же тень, что сетка шагом λ, — резать мир было не нужно ВОВСЕ.
+    _read("⚠ ГЕЙТ: густая сетка, шаг внутри ядра (`dz_min = λ`), прочитано телом",
+          _by_body(_wave_substrate(h, w, c, occ)), h, w, c, r_obs)
     sl, rows = _wave_substrate_lam(h, w, c, occ)
     print(f"\n  ⊙ СЕТКА ШАГОМ λ: строк {len(rows)} вместо {h} — область ядра соблюдена")
     _read("⚠ ГЕЙТ СТРОЙКИ: шаг Гюйгенса на сетке λ, прочитанный телом",

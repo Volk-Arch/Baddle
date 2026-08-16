@@ -169,7 +169,7 @@ def _lateral(v, c, eps=0.0):
     return out + (_t0 - _t1)
 
 
-def wave_field(x, z, absorb, src_mask, src_amp=None, k=1.0, n=None, down=True):
+def wave_field(x, z, absorb, src_mask, src_amp=None, k=1.0, n=None, dz_min=0.0, down=True):
     """ВОЛНА ШАГОМ ГЮЙГЕНСА — примитив ④ `superpose` на пространственной связности, без приближений.
 
     ⊙⊙⊙⊙ ОДНО ЯДРО ДЕЛАЕТ И «ВПЕРЁД», И «ВБОК», и потому здесь нет ни `cost_v`, ни `cost_h`, ни
@@ -220,28 +220,45 @@ def wave_field(x, z, absorb, src_mask, src_amp=None, k=1.0, n=None, down=True):
     seed = (np.ones((h, w), dtype=complex) if src_amp is None
             else np.asarray(src_amp, dtype=complex))
     psi[src_mask] = seed[src_mask]
-    trans = np.exp(-np.asarray(absorb, dtype=float))
     x = np.asarray(x, dtype=float)
     z = np.asarray(z, dtype=float)
-    rows = range(h) if down else range(h - 1, -1, -1)
+    ab = np.asarray(absorb, dtype=float)
+    rows = list(range(h)) if down else list(range(h - 1, -1, -1))
     norm = np.sqrt(k / (2.0 * np.pi * 1j))
-    prev = None
+    done = []                                  # уже посчитанные строки, в порядке распространения
     for y in rows:
-        if prev is not None:
-            dz = abs(float(z[y] - z[prev]))
+        if done:
+            # ⭐⭐⭐⭐ ДОНОР — НЕ СОСЕДНЯЯ СТРОКА, А БЛИЖАЙШАЯ, ОТСТОЯЩАЯ НА λ. Ядро точно лишь в
+            # дальней зоне СВОЕГО ШАГА (ошибка ~O(λ/dz); мерено 0.850 за шаг при λ/8 и 0.992 при λ),
+            # и первым заходом я подогнал под это СЕТКУ — прорядил мир до шага λ. Это была подмена:
+            # ограничение приближения выдано за физику. Биология говорит обратное — разрешение у
+            # человека УГЛОВОЕ, значит по дальности оно падает как z², то есть вблизи строки обязаны
+            # идти ГУЩЕ, а грубый шаг убивает именно ближнюю зону. Мерено: шаг 1.82 м против пола
+            # тормозного пути 1.5 м ⇒ ветка прицела не заходила ВОВСЕ, `|aim|` ровно 0.0000.
+            # ⇒ сетка остаётся густой, а в область ядра входит ШАГ: донор берётся через λ.
+            _p = done[-1]
+            for _q in reversed(done):
+                if abs(float(z[y] - z[_q])) >= dz_min:
+                    _p = _q
+                    break
+            dz = abs(float(z[y] - z[_p]))
             if dz > 1e-12:
-                dx = x[y][:, None] - x[prev][None, :]
+                dx = x[y][:, None] - x[_p][None, :]
                 r = np.sqrt(dz * dz + dx * dx)
-                # ⊙ ШАГ СОСЕДА как элемент интеграла: сетка неравномерна, и брать «единицу» нельзя
-                xp = x[prev]
+                xp = x[_p]
                 dxp = np.gradient(xp) if xp.size > 2 else np.full(xp.shape, 1.0)
-                kk = k * nn[y][:, None]                 # среда: оптический путь длиннее в n раз
+                kk = k * nn[y][:, None]
                 g = norm * np.exp(1j * kk * r) / np.sqrt(r) * (dz / r) * np.abs(dxp)[None, :]
-                psi[y, :] = psi[y, :] + g @ psi[prev, :]
-        psi[y, :] = psi[y, :] * trans[y, :]
+                # ⊙ СРЕДА МЕЖДУ ДОНОРОМ И ПРИЁМНИКОМ НЕ ПРОПАДАЕТ: поглощение строк, ПЕРЕПРЫГНУТЫХ
+                # шагом, копится вдоль столбца приёмника. Без этого длинный шаг проходил бы сквозь
+                # массу, стоящую между ними, — и чем длиннее шаг, тем слепее поле.
+                _lo, _hi = (min(_p, y) + 1), max(_p, y)
+                _mid = ab[_lo:_hi].sum(axis=0) if _hi > _lo else 0.0
+                psi[y, :] = psi[y, :] + (g @ psi[_p, :]) * np.exp(-_mid)
+        psi[y, :] = psi[y, :] * np.exp(-ab[y, :])
         if src_mask[y].any():              # источник держит своё, а не растекается в себя
             psi[y, src_mask[y]] = seed[y, src_mask[y]]
-        prev = y
+        done.append(y)
     return psi
 
 
