@@ -150,6 +150,33 @@ def _geom(h, w, c):
     return x, z
 
 
+def _wave_substrate_lam(h, w, c, occ, absorb=6.0):
+    """ТОТ ЖЕ РЕШАТЕЛЬ НА СЕТКЕ С ШАГОМ λ — область ядра соблюдена, а не нарушена.
+
+    ⊙ Строки берутся через λ, потому что мельче λ волна не несёт структуры, а тело её не
+    разрешает. Столбцы остаются густыми: поперёк читает не шаг фронта, а апертура тела.
+    ⚠ Поглощение переносится ПОЛНОСТЬЮ на ту строку, куда попало препятствие — иначе сравнение
+    было бы не с той средой."""
+    from process.affordance_field import wave_field
+    rows = np.arange(h - 1, -1, -PPW)[::-1]          # шаг λ, последняя строка — я
+    x = np.tile((np.arange(w) - c) / float(PPW), (len(rows), 1))
+    z = (h - 1 - rows) / float(PPW)
+    ab = np.zeros((len(rows), w))
+    for i, r in enumerate(rows):                     # всё поглощение окна λ на свою строку
+        lo = r if i == 0 else rows[i - 1] + 1
+        ab[i] = np.where(occ[lo:r + 1].any(axis=0), absorb, 0.0)
+    me = np.zeros((len(rows), w), bool)
+    half = max(1, PPW // 2)
+    me[-1, max(0, c - half):min(w, c + half + 1)] = True
+    amp = np.zeros((len(rows), w), complex)
+    amp[-1, :] = 1.0
+    a = np.abs(wave_field(x, z, ab, me, src_amp=amp, k=2.0 * np.pi, down=False))
+    out = np.zeros((h, w))                            # разложить обратно для общего читателя
+    for i, r in enumerate(rows):
+        out[r] = a[i]
+    return out, rows
+
+
 def _wave_substrate(h, w, c, occ, absorb=6.0):
     """ТА ЖЕ ВОЛНА РЕШАТЕЛЕМ СУБСТРАТА (`wave_field`), а не эталонным расщеплённым шагом.
 
@@ -241,9 +268,10 @@ def main():
           + " · ".join(f"{v:.3f}" for v in lv))
     print("    обязан быть ПОСТОЯНЕН: дрейф вверх или вниз значит ошибку в нормировке ядра,")
     print("    и тогда всякая «тень» ниже есть этот дрейф, а не препятствие")
-    sub = _wave_substrate(h, w, c, occ)
-    _read("⚠ ГЕЙТ СТРОЙКИ: та же волна РЕШАТЕЛЕМ СУБСТРАТА (шаг Гюйгенса), прочитанная телом",
-          _by_body(sub), h, w, c, r_obs)
+    sl, rows = _wave_substrate_lam(h, w, c, occ)
+    print(f"\n  ⊙ СЕТКА ШАГОМ λ: строк {len(rows)} вместо {h} — область ядра соблюдена")
+    _read("⚠ ГЕЙТ СТРОЙКИ: шаг Гюйгенса на сетке λ, прочитанный телом",
+          _by_body(sl), h, w, c, r_obs, rows_lam=(1.0, 2.0, 4.0, 8.0))
 
     print("\n  ⊙ Читать по пре-регистрации: у Больцмана минимумов обязан быть РОВНО НОЛЬ — вес пути")
     print("    положителен всюду. Больше нуля у него значит, что я не понимаю своего решателя.")
