@@ -52,13 +52,13 @@ def _install_clamp(on: bool):
     """Подменить цель, доходящую до решателя, на грубую форму — «вся верхняя полоса»."""
     import process.eye_field as EF
     if not on:
-        if hasattr(EF, "_orig_march_field"):
-            EF.march_field = EF._orig_march_field
-            del EF._orig_march_field
+        if hasattr(EF, "_orig_wave_field"):
+            EF.wave_field = EF._orig_wave_field
+            del EF._orig_wave_field
         return
-    if hasattr(EF, "_orig_march_field"):
+    if hasattr(EF, "_orig_wave_field"):
         return
-    EF._orig_march_field = EF.march_field
+    EF._orig_wave_field = EF.wave_field
 
     def _clamped(cost_v, cost_h, goal_mask, **kw):
         # ⚠ ПОДМЕНЯЕТСЯ ИМЯ, КОТОРОЕ ОРГАН ЗОВЁТ СЕГОДНЯ. 08-15 решатель стал маршем,
@@ -66,8 +66,8 @@ def _install_clamp(on: bool):
         # числа, как будто зажала. ⇒ переименование органа обязано вести СПИСКОМ ПОДМЕН.
         gm = np.zeros_like(goal_mask)
         gm[:2, :] = True                      # последний откат органа: полотна не видно
-        return EF._orig_march_field(cost_v, cost_h, gm, **kw)
-    EF.march_field = _clamped
+        return EF._orig_wave_field(cost_v, cost_h, gm, **kw)
+    EF.wave_field = _clamped
 
 
 def run_one(seed: int, clamped: bool):

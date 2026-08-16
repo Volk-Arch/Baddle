@@ -176,6 +176,34 @@ def looming_scale(cur, prev, lo=0.94, hi=1.20, n=14):
     return best_fit(cur, prev, scale_about_centre, np.linspace(lo, hi, n), identity=1.0)
 
 
+def agree_local(a, b, win):
+    """Согласие ПОКЛЕТОЧНО: та же нормированная корреляция, но в скользящем окне.
+
+    ⊙⊙⊙⊙ ЭТО НЕ ВТОРАЯ МЕРА, А ТА ЖЕ, СПРОШЕННАЯ В ДРУГОМ МЕСТЕ. `agree` отвечает одним числом на
+    всё поле — этого хватает, пока преобразование ОДНО на кадр (своё движение, надвигание вещи).
+    Дальность у каждой клетки СВОЯ, поэтому и вопрос задаётся у каждой клетки.
+
+    ⚠⚠ ГДЕ МЕРИТЬ НЕЧЕМ — `NaN`, А НЕ НОЛЬ. Однородное окно не имеет дисперсии, и корреляция там не
+    «нулевая», а НЕОПРЕДЕЛЁННАЯ. Ноль с полным весом на слепом месте есть ровно та болезнь, что
+    записана у `best_fit` («не измерилось» ≠ «измерилось нулём») и у поля («уверенность не знает,
+    что канал ослеп»)."""
+    from scipy.ndimage import uniform_filter
+    a, b = _grey(a).astype(np.float32), _grey(b).astype(np.float32)
+    ma, mb = uniform_filter(a, win), uniform_filter(b, win)
+    va = uniform_filter(a * a, win) - ma * ma
+    vb = uniform_filter(b * b, win) - mb * mb
+    cab = uniform_filter(a * b, win) - ma * mb
+    den = np.sqrt(np.maximum(va, 0.0) * np.maximum(vb, 0.0))
+    # ⊙ Пол дисперсии берётся У САМОГО КАДРА (медиана его же дисперсий), а не назначается: «нет
+    # текстуры» есть утверждение ОТНОСИТЕЛЬНОЕ, и абсолютное число здесь было бы магической константой.
+    flat = 1e-3 * float(np.median(va[np.isfinite(va)])) if np.isfinite(va).any() else 0.0
+    out = np.full(a.shape, np.nan, np.float32)
+    ok = (den > 1e-12) & (va > flat) & (vb > flat)
+    out[ok] = (cab[ok] / den[ok]).astype(np.float32)
+    return out
+
+
+
 def zoom_about(img, s, foe, shift=(0.0, 0.0)):
     """Зум вокруг ПРОИЗВОЛЬНОЙ точки — вокруг фокуса расширения, а не вокруг центра кадра.
 

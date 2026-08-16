@@ -25,7 +25,7 @@
   ③ **САМОПРОВЕРКА, без которой числа ① и ② не значат ничего**: тот же замер при ОДНОМ проходе
      обязан быть ХУЖЕ, а при десяти — ЛУЧШЕ. Не будет разницы — проба меряет не сходимость, и
      говорить ей нечего.
-⚠ Подменяется `march_field` в `eye_field` — сам решатель не трогается.
+⚠ Подменяется `wave_field` в `eye_field` — сам решатель не трогается.
 
 Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/field_settle_probe.py
      FS_FRAMES — кадров (24) · FS_SEED — сид (0)
@@ -97,8 +97,8 @@ def run(cycles):
     from process.metadrive_world import MetaDriveWorld
     # ⚠ РЕШАТЕЛЬ — МАРШ, И У НЕГО НЕТ `cycles`: каждая строка считается ОДИН раз,
     # и вопрос «сколько проходов» больше не задаётся (у суммы он был параметром ОТВЕТА).
-    orig = EF.march_field
-    EF.march_field = lambda cv, ch, gm, **kw: orig(cv, ch, gm, **kw)
+    orig = EF.wave_field
+    EF.wave_field = lambda cv, ch, gm, **kw: orig(cv, ch, gm, **kw)
     rng = np.random.RandomState(7)
     world = MetaDriveWorld(lights=[], city=True, seed=SEED)
     ups, stucks = [], []
@@ -114,7 +114,7 @@ def run(cycles):
             if s is not None:
                 ups.append(s[0]); stucks.append(s[1])
     finally:
-        EF.march_field = orig
+        EF.wave_field = orig
         world.close()
     return (float(np.mean(ups)) if ups else float("nan"),
             float(np.mean(stucks)) if stucks else float("nan"), len(ups))
@@ -126,7 +126,7 @@ def phi_delta(c_a, c_b):
     ⊙ Один кадр: вопрос о РЕШАТЕЛЕ, а не о мире, и усреднять по кадрам тут нечего."""
     import process.eye_field as EF
     from process.metadrive_world import MetaDriveWorld
-    orig = EF.march_field
+    orig = EF.wave_field
     w = MetaDriveWorld(lights=[], city=True, seed=SEED)
     try:
         for _ in range(6):
@@ -135,12 +135,12 @@ def phi_delta(c_a, c_b):
         d, sem, law = w.depth, w.semantic, w.depth_law()
         out = []
         for c in (c_a, c_b):
-            EF.march_field = (lambda cv, ch, gm, **kw: orig(cv, ch, gm, **kw))
+            EF.wave_field = (lambda cv, ch, gm, **kw: orig(cv, ch, gm, **kw))
             f = EF.EyeField()
             f.build(d, speed_frac=0.4, law=law, dt_s=0.06)
             out.append(None if f.amp is None else f.amp.copy())
     finally:
-        EF.march_field = orig
+        EF.wave_field = orig
         w.close()
     a, b = out
     if a is None or b is None:
