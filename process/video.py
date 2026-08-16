@@ -3349,9 +3349,20 @@ class VideoStream:
                 if _sc is None:
                     from process.scene import Scene as _Scene
                     _sc = self._scene = _Scene()
+                # ⊗⊗⊗⊗ СЦЕНА КОРМИТСЯ СВОЕЙ ВЫБОРКОЙ, И ЭТО ВРЕМЕННО — ПРИЧИНА НАЙДЕНА И НАЗВАНА.
+                # У входа ДВА РАЗНЫХ ПУТИ: когда есть широкое поле, тракт объявляет сетчатку
+                # (`retina` ⊕ `angles`) и кладёт `depth`/`conf`/`noise` НА УГЛЫ (`_sample_angles`);
+                # когда его нет — сетка строится внутри `build`, и данные берутся СРЕЗОМ СТРОК
+                # кадра. Поэтому чужие углы то пристыковываются, то нет, и попытка отдать сцене
+                # углы сетчатки падала `'EyeField' object has no attribute '_th_y'` — на этом пути
+                # их просто ещё не существует.
+                # ⇒ Сводить сетки надо НЕ здесь, а у ВХОДА: один путь выборки на оба случая. Пока
+                # его нет, сцена держит свою выборку — вторую, и это честный долг, а не решение.
                 _sc.feed(_img_field, right=(np.asarray(frame_right) if frame_right is not None
                                             else None),
-                         law=law, travel=max(float(_ds_f) if "_ds_f" in dir() else 0.0, 0.0),
+                         law=law,
+                         travel=max(float(spd) * float(law.get("v_design", 1.0))
+                                    * float(rel_thick) * 0.18, 0.0),
                          dt=float(rel_thick) * 0.18)
                 self._last_field = fobj.build(depth_f, image=_img_field,
                                               speed_frac=spd,

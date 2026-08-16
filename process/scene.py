@@ -84,6 +84,46 @@ class Scene:
         self._travel = 0.0      # накопленный проезд с прошлого сравнения, высот глаза
 
     # ── сетка ────────────────────────────────────────────────────────────────
+    def adopt(self, th_y, th_x):
+        """ПРИНЯТЬ УГЛЫ, ОБЪЯВЛЕННЫЕ СЕТЧАТКОЙ, вместо того чтобы объявлять свои.
+
+        ⭐⭐⭐⭐ ЭТО И ЕСТЬ «ОДНА СЕТКА». Углы объявляет сетчатка (`retina` ⊕ `angles`), и по ним тракт
+        УЖЕ выбирает данные — `depth`, `conf`, `noise` кладутся на них `_sample_angles` до всякого
+        поля. Значит второй выборки не нужно вовсе: сцене довольно принять те же углы и те же уже
+        выбранные карты. ⊗ Мерено, что бывает иначе: своя сетка сцены (96×193) против сетки поля
+        (78×256) не пристыковалась ни к одной величине — `(82,256)` против `(96,256)` на первом кадре.
+        ⇒ у кого две сетки, у того две правды; объявитель обязан быть ОДИН."""
+        self.th_y = np.asarray(th_y, float)
+        self.th_x = np.asarray(th_x, float)
+        self.n_y, self.n_x = len(self.th_y), len(self.th_x)
+        return self
+
+    def feed_sampled(self, near, conf=None, travel=0.0, dt=0.06):
+        """ОДИН ПРОХОД НА УЖЕ ВЫБРАННЫХ ПО УГЛАМ КАРТАХ — без второй выборки и без второй сетки.
+
+        `near` — БЛИЗОСТЬ канала на углах сетчатки (то, что тракт зовёт `depth_f`), `conf` — её же
+        уверенность. Всё остальное сцена добывает сама: ход, фигуру, очертания, время до контакта."""
+        if self.th_y is None:
+            return self
+        n = np.asarray(near, float)
+        self.conf = (np.clip(np.nan_to_num(np.asarray(conf, float), nan=0.0), 0.0, 1.0)
+                     if conf is not None and np.shape(conf) == n.shape
+                     else np.where(np.isfinite(n), 1.0, 0.0))
+        # ⊙ Канал даёт БЛИЗОСТЬ; дальность направления есть её обратная сторона, и перевод живёт
+        # здесь один раз, а не у каждого потребителя.
+        self.z = np.clip(Z_MAX * (1.0 - np.clip(n, 0.0, 1.0)), Z_MIN, Z_MAX)             if np.nanmax(np.abs(n)) <= 1.0 + 1e-6 else np.clip(n, Z_MIN, Z_MAX)
+        self._travel += max(float(travel), 0.0)
+        if self._prev is not None and np.shape(self._prev) == n.shape:
+            self.flow = (n - self._prev) / max(float(dt), 1e-6)
+        self.figure = self._figure()
+        self.regions = self._regions()
+        if self._prev_z is not None and np.shape(self._prev_z) == np.shape(self.z):
+            dz = (self._prev_z - self.z) / max(float(dt), 1e-6)
+            self.tau = np.where(dz > 1e-6, self.z / np.maximum(dz, 1e-6), np.inf)
+        self._prev, self._prev_z = n, self.z
+        return self
+
+
     def _make_grid(self, law):
         """Углы направлений. Строится ОДИН раз на закон камеры и держится, пока закон тот же.
 
