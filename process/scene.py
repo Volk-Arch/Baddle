@@ -78,6 +78,8 @@ class Scene:
         self.flow = None        # ход направления между тиками (рад/с)
         self.figure = None      # «торчит ли» — отношение ходов
         self.regions = None     # очертания: метки связных областей
+        self.chroma = None      # оппонентные каналы (a = красный−зелёный, b = жёлтый−синий)
+        self.edge = None        # ГРАНИЦА: разрыв дальности ⊕ цвета, замкнутый со-линейно
         self.tau = None         # время до контакта, с
         self._prev = None       # ⊙ ПРОШЛОЕ — вторая половина «задержать-сравнить»
         self._prev_z = None
@@ -98,8 +100,8 @@ class Scene:
         self.n_y, self.n_x = len(self.th_y), len(self.th_x)
         return self
 
-    def feed_sampled(self, near, conf=None, floor=None, noise=None, travel=0.0, dt=0.06,
-                     near_scale=16.0):
+    def feed_sampled(self, near, conf=None, floor=None, noise=None, img=None, travel=0.0,
+                     dt=0.06, near_scale=16.0):
         """ОДИН ПРОХОД НА УЖЕ ВЫБРАННЫХ ПО УГЛАМ КАРТАХ — без второй выборки и без второй сетки.
 
         `near` — БЛИЗОСТЬ канала на углах сетчатки (то, что тракт зовёт `depth_f`), `conf` — её же
@@ -107,6 +109,7 @@ class Scene:
         if self.th_y is None:
             return self
         n = np.asarray(near, float)
+        self._img = img
         self.conf = (np.clip(np.nan_to_num(np.asarray(conf, float), nan=0.0), 0.0, 1.0)
                      if conf is not None and np.shape(conf) == n.shape
                      else np.where(np.isfinite(n), 1.0, 0.0))
@@ -125,6 +128,7 @@ class Scene:
             self.flow = (n - self._prev) / max(float(dt), 1e-6)
         self.figure = self._figure()
         self.regions = self._regions()
+        self.chroma, self.edge = self._chroma_edge(getattr(self, "_img", None))
         if self._prev_z is not None and np.shape(self._prev_z) == np.shape(self.z):
             dz = (self._prev_z - self.z) / max(float(dt), 1e-6)
             self.tau = np.where(dz > 1e-6, self.z / np.maximum(dz, 1e-6), np.inf)
@@ -326,6 +330,49 @@ class Scene:
         n = max(4, int(round(0.0015 * self.figure.size)))
         lab, _ = regions(np.nan_to_num(self.figure, nan=0.0) * self.conf, self.z, min_cells=n)
         return lab
+
+    def _chroma_edge(self, img):
+        """ЦВЕТ И ГРАНИЦА — ДВА ПРОЯВЛЕНИЯ ОДНОГО ПОЛЯ, прочитанного разным вопросом.
+
+        ⊙⊙ Грань не орган, а ПРОЯВЛЕНИЕ: край предмета есть РАЗРЫВ — дальности и цвета сразу, — а
+        поверхность есть то, где обе идут плавно. Поэтому обе величины считаются здесь, над одним
+        представлением, а не двумя органами над двумя сетками.
+        ⊙ Оппонентные каналы (`a = красный−зелёный`, `b = жёлтый−синий`) — то же, чем несёт грань
+        «цвет» объектный этаж; сюда они приходят уже на углах сетчатки.
+        ⚠ Замыкание СО-ЛИНЕЙНОЕ (association field V1): пиксель достраивается не там, где рядом
+        что-то есть, а там, где линия ПРОДОЛЖАЕТСЯ с обеих сторон. Ориентация берётся у самого
+        градиента, новых величин не заводится."""
+        if img is None or self.z is None:
+            return None, None
+        from process.video import _opponent_field, _feature_edge, _close_gaps
+        a3 = np.asarray(img, float)
+        if a3.ndim != 3 or a3.shape[:2] != self.z.shape:
+            return None, None
+        # ⚠⚠ NaN ВНЕ ПОЛЯ ИСТОЧНИКА УБИВАЕТ ГРАНЬ ЦЕЛИКОМ, И ТИХО: медиана от NaN есть NaN, любое
+        # сравнение с ней ЛОЖНО, и разрыв выходит пустым ВЕЗДЕ, а не только там, где данных нет.
+        # Тот же класс, что уже ловили с шумом канала («не измерен здесь» ≠ «неизвестен»).
+        # ⊙ Честная замена — НЕ ноль (ноль есть чёрный, то есть выдуманный контраст), а медиана
+        # своего же канала: она не создаёт разрыва там, где его не наблюдали.
+        _fin = np.isfinite(a3)
+        if not _fin.all():
+            _mv = np.nanmedian(a3) if _fin.any() else 0.0
+            a3 = np.where(_fin, a3, _mv)
+        ca, cb = _opponent_field(a3)
+        chroma = np.stack([ca, cb], axis=-1)
+        # ⊙ Разрыв берётся у БЛИЗОСТИ (единицы канала) и у цвета — тем же органом, что у этажа.
+        near = getattr(self, "near", None)
+        _d = np.asarray(near if near is not None else self.z, float)
+        _df = np.isfinite(_d)
+        if not _df.all():
+            _d = np.where(_df, _d, np.nanmedian(_d) if _df.any() else 0.0)
+        e = _feature_edge(_d, a3)
+        if e is not None:
+            # ⊙ Замыкание ведёт ориентацию по СЕРОМУ (край ⊥ градиенту яркости), а не по цветному
+            # стеку: `_close_gaps` ждёт двумерную карту, и три канала ей не пара.
+            from process.video import _grey as _gr
+            e = _close_gaps(np.asarray(e), np.asarray(_gr(a3), float),
+                            int(np.prod(self.z.shape)))
+        return chroma, (None if e is None else np.asarray(e, bool))
 
     # ── что отдаётся наружу ──────────────────────────────────────────────────
     def medium(self, v_design: float = 1.0, mu=None):
