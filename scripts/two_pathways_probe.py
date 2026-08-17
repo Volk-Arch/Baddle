@@ -75,7 +75,9 @@ def main():
     # ── A · ВОДИТЕЛЬСКИЙ ТРАКТ: то, чем карта питается сегодня ──────────────────────────────
     drv_counts, drv_over, prev_sig = [], [], None
     for i in range(n):
-        dp = _rec.depth(i) if _rec is not None and _rec.has_depth else None
+        _fk = ({k: v for k, v in _rec.feed_kwargs(i).items() if k in ('depth', 'frame_right')}
+               if _rec is not None and _rec.has_depth else {})
+        dp = _fk.get('depth')
         ms = _segment_objects(None, dp) if dp is not None else []
         drv_counts.append(len(ms) if ms else 0)
         # у пятен нет идентичности до узнавания, поэтому непрерывность меряю ПОЛОЖЕНИЕМ:
@@ -111,8 +113,10 @@ def main():
     prev_pos: dict = {}
     for i in range(n):
         fr = np.asarray(frames[i], dtype=float)
-        dp = _rec.depth(i) if _rec is not None and _rec.has_depth else None
-        rt.see_object(fr, depth=dp)
+        _fk = ({k: v for k, v in _rec.feed_kwargs(i).items() if k in ('depth', 'frame_right')}
+               if _rec is not None and _rec.has_depth else {})
+        dp = _fk.get('depth')
+        rt.see_object(fr, **_fk)
         pos = {}
         for s in (getattr(rt, "_object_last_seen", None) or ()):
             p = (getattr(rt, "_object_pos", None) or {}).get(s["id"])
@@ -140,7 +144,9 @@ def main():
     ids, news = [], 0
     for i in range(n):
         fr = np.asarray(frames[i], dtype=np.uint8)
-        dp = _rec.depth(i) if _rec is not None and _rec.has_depth else None
+        _fk = ({k: v for k, v in _rec.feed_kwargs(i).items() if k in ('depth', 'frame_right')}
+               if _rec is not None and _rec.has_depth else {})
+        dp = _fk.get('depth')
         try:
             vs.feed_frame(fr, depth=dp)
         except Exception as e:

@@ -81,7 +81,8 @@ def main():
         # `utils/recording.py`. Прежняя версия этой пробы кормила орган ВЫВЕРНУТЫМ.
         _fr = rec.frame(i)
         rt.see_place(_fr)
-        rt.see_object(_fr, depth=rec.depth(i))
+        rt.see_object(_fr, **{k: v for k, v in rec.feed_kwargs(i).items()
+                                      if k in ('depth', 'frame_right')})
         st = int(getattr(rt, "_place_step", 0))
         here = getattr(rt, "_place_here", None)
         if st and st not in step_frame:

@@ -521,7 +521,32 @@ class SensorsMixin:
                 # what top-down readiness runs on: «жду знакомое → канал не дремлет».
                 self._stretch_expect_conf = (max(_nx.values()) / sum(_nx.values())) if _nx else 0.0
 
-    def see_object(self, image, depth=None, conf=None, noise=None, law=None) -> dict:
+
+    def _earn_depth(self, left, frame_right):
+        """ЗАРАБОТАТЬ ГЛУБИНУ ИЗ ПАРЫ — ОДНО МЕСТО НА ВСЕ ВХОДЫ. → (близость, уверенность, шум).
+
+        ⊗⊗⊗⊗ Иначе их стало бы два: `feed_visual_field` уже умел это, а `see_object` — нет, и
+        девятнадцать проб кормили его даровой не по небрежности, а потому что другого способа не
+        было. Два зарабатывающих места — это два набора допущений о шуме и уверенности, то есть
+        рано или поздно две правды об одном канале.
+        ⊙ Орган тот же, что у ездового входа (`_earned_disparity`), и тройка та же, что едет по
+        тракту: карта ⊕ уверенность ⊕ шум В ЕДИНИЦАХ КАНАЛА."""
+        import numpy as _np
+        if frame_right is None:
+            return None, None, None
+        from process.video import (_earned_disparity, _disparity_to_nearness,
+                                   _nearness_noise, PHASE_NOISE_PX)
+        got = _earned_disparity(_np.asarray(left), _np.asarray(frame_right), with_conf=True,
+                                gaze=getattr(self, "_vf_gaze", None))
+        if got is None or got[0] is None:
+            return None, None, None
+        dm, dc = got
+        return (_disparity_to_nearness(dm),
+                None if dc is None else _np.asarray(dc, dtype=_np.float32),
+                _nearness_noise(dm, PHASE_NOISE_PX))
+
+    def see_object(self, image, depth=None, conf=None, noise=None, law=None,
+                   frame_right=None) -> dict:
         """Objects as SELF-LEARNED identities — Igor's «объект = абстракция граней» made live. Each
         segmented object's FACETS (form ⊕ colour ⊕ texture ⊕ structure = `_fuse_recognition`) are the
         members; the object is the chunk-address over them, recognised by RESONANCE against a durable proto
@@ -534,6 +559,12 @@ class SensorsMixin:
         object is an abstraction, the same spiral on visual members. The bar is substrate-relative (mean+σ
         of resonance with the OTHER protos), no magic constant. Returns the recognised/fresh object ids."""
         import numpy as _np
+        # ⭐ ПАРА ГЛАЗ ПРИНИМАЕТСЯ И ЗДЕСЬ: у входа, которому глубину давали ГОТОВОЙ, появляется
+        # способ её ЗАРАБОТАТЬ, и уверенность перестаёт быть единицей по устройству.
+        if depth is None and frame_right is not None:
+            depth, _ec, _en = self._earn_depth(image, frame_right)
+            conf = conf if conf is not None else _ec
+            noise = noise if noise is not None else _en
         from process.video import (_segment_objects, _shape_signature, _mask_chroma,
                                     _object_texture, _object_structure, _fuse_recognition,
                                     _facet_spans)
@@ -3143,15 +3174,7 @@ class SensorsMixin:
         # рано или поздно две правды.
         _cf = None
         if depth is None and frame_right is not None:
-            from process.video import (_earned_disparity, _disparity_to_nearness,
-                                       _nearness_noise, PHASE_NOISE_PX)
-            _got = _earned_disparity(arr, _np.asarray(frame_right), with_conf=True,
-                                     gaze=getattr(self, "_vf_gaze", None))
-            if _got is not None and _got[0] is not None:
-                _dm, _dc = _got
-                depth = _disparity_to_nearness(_dm)
-                _cf = None if _dc is None else _np.asarray(_dc, dtype=_np.float32)
-                self._vf_noise = _nearness_noise(_dm, PHASE_NOISE_PX)
+            depth, _cf, self._vf_noise = self._earn_depth(arr, frame_right)
         # ⊙ КАСКАД: ширина ИСТОЧНИКА объявляется здесь, из самого кадра — дальше каждый орган берёт
         # свою плотность (банк на опорном шаге пикселя, глубина и грани на полной). Руками масштаб не
         # задаётся: объявление, разъехавшееся с данными, и есть молчаливый стык.

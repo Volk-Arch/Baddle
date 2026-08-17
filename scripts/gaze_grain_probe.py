@@ -100,9 +100,9 @@ def main():
     try:
         for i in range(n):
             if N_FIX is None:
-                rt.feed_visual_field(rec.frame(i), depth=rec.depth(i))
+                rt.feed_visual_field(rec.frame(i), **{k: v for k, v in rec.feed_kwargs(i).items() if k in ('depth', 'frame_right')})
             else:
-                rt.feed_visual_field(rec.frame(i), n_fixations=int(N_FIX), depth=rec.depth(i))
+                rt.feed_visual_field(rec.frame(i), n_fixations=int(N_FIX), **{k: v for k, v in rec.feed_kwargs(i).items() if k in ('depth', 'frame_right')})
             fix_log.append([tuple(p) for p, _c in (getattr(rt, "_last_fixations", None) or [])])
             seen_frames.append(i)
     finally:

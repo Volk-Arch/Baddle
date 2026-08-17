@@ -194,7 +194,7 @@ def main():
     for i in range(n):
         arr = _rec.frame(i)
         dp = _dep(i)
-        rt2.see_object(arr, depth=dp)
+        rt2.see_object(arr, **{k: v for k, v in rec.feed_kwargs(i).items() if k in ('depth', 'frame_right')})
         w = getattr(rt2, "_object_facet_weather", None)
         for s in (getattr(rt2, "_object_last_seen", None) or ()):
             f = (getattr(rt2, "_object_feat", None) or {}).get(s["id"])

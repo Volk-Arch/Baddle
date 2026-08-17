@@ -60,16 +60,12 @@ def main():
         print(f"  [SKIP] для DEPTH_OP={_op} нужен frames_right.npy в {DATA}")
         return 1
 
-    def _dep(i):
-        if _rgt is None:
-            return rec.depth(i)
-        from process.video import _earned_disparity
-        from adapters.phase_visual import set_retina, set_optics
-        l = np.asarray(_lft[i], dtype=float)
-        r = np.asarray(_rgt[i], dtype=float)
-        set_retina(l.shape[1])
-        set_optics(fov_deg=90.0, eye_h=1.5, baseline=0.12)
-        return _earned_disparity(l, r)   # ⊗ блок-матчинг снесён 08-03: орган его обыгрывает
+    # ⊗⊗⊗⊗ ЗДЕСЬ БЫЛА СВОЯ КОПИЯ ЗАРАБАТЫВАНИЯ ГЛУБИНЫ — вызов `_earned_disparity` со своим
+    # `set_optics(fov 90, eye_h 1.5, baseline 0.12)`, то есть со СВОИМИ допущениями об оптике и
+    # базе. Два зарабатывающих места есть два набора допущений об ОДНОМ канале ⇒ рано или
+    # поздно две правды. Теперь зарабатывает СУБСТРАТ (`_earn_depth`, одно место на весь дом),
+    # а проба лишь передаёт пару, если запись её несёт (`feed_kwargs`, гейт `gift_depth_probe`).
+    # ⊗ И ручка `DEPTH_OP` снята: выбор больше не за вызывающим — есть пара, значит зарабатываем.
 
     print(f"кадров {n} · глубина: {_op or 'ДАРОВАЯ (канал субстрата)'}\n")
 
@@ -127,7 +123,10 @@ def main():
         # времени (у органа преемника находят 34% масок против 57% у блок-матчинга), а это и есть
         # вопрос доживаемости. ⚠ Здесь он законен: `feed_visual_field` ВЕДЁТ ФОВЕЮ, а прямой
         # `see_object` глаз не двигает.
-        fr, dp = rec.frame(i), _dep(i)
+        fr = rec.frame(i)
+        _fk = {k: v for k, v in rec.feed_kwargs(i).items()
+               if k in ('depth', 'frame_right')}
+        dp = _fk.get('depth')
         before_seg = len(seg_log)
         res = (rt.feed_visual_field(fr, depth=dp) or {}).get("objects") or {}
         masks = seg_log[-1] if len(seg_log) > before_seg else 0
