@@ -79,6 +79,25 @@ def main() -> int:
     deps = np.load(dp, mmap_mode="r")
     n = min(N, len(frames))
 
+    # ⭐⭐⭐⭐⭐ СУДЬЯ ИДЁТ ЖИВЫМ ТРАКТОМ, А НЕ ТОНКОЙ ОБЁРТКОЙ. Мерено 08-17: у объектного этажа
+    # ДВА живых пути, и они кормятся РАЗНЫМ.
+    #   ездовой (`video`)      сцена получает `conf` · `noise` · `img` · проезд, и очертания ей
+    #                          перезаписывает поле — С ДОСТРОЕННЫМ НИЗОМ (`extend_by_look`);
+    #   восприятия (обёртка)   строит СВОЮ `Scene` всего из `near` ⊕ `floor`.
+    # На втором `conf` вырождается в ЕДИНИЦУ по построению, значит `figure × conf ≡ figure` — ровно
+    # то состояние, которое роадмап числит причиной сварки соседних вещей, — и достройки низа там
+    # нет вовсе. Судить предмет по нему значит судить путь, которым вождение не идёт.
+    # ⊙ Поэтому кадры прогоняются через `feed_video_frame`, а маски берутся у того, кто их и
+    # предъявляет вождению (`_last_masks`).
+    # ⚠⚠ ЕДИНИЦА СВИДЕТЕЛЬСТВА НАЗЫВАЕТСЯ ВСЛУХ: у записи нет второго глаза, глубина даровая, и
+    # уверенность канала печатается ниже. Если она вышла единицей — `figure × conf` на этих данных
+    # НЕ СУДИТСЯ вовсе, и это надо видеть, а не выводить из молчания.
+    import inspect as _insp
+    from api.runtime import Runtime
+    rt = Runtime(auto_load=False)
+    _acc = set(_insp.signature(rt.feed_video_frame).parameters)
+    _conf_seen: list = []
+
     found = gt_total = 0
     by: list = []            # (найдено, размер px, близость)
     frag: list = []
@@ -97,7 +116,14 @@ def main() -> int:
         # ГЕОМЕТРИЯ КАМЕРЫ. Без закона у органа нет вопроса и он честно отдаёт `[]` — а проба читала
         # это как «этаж ничего не находит» (масок 0, найдено 0/1023). Судили мёртвый орган.
         # ⊙ Запись снята CARLA своей оптикой, её и объявляем — камера там ровная, горизонт посередине.
-        ms = [np.asarray(m, dtype=bool) for m in (_segment_objects(fr, d, law=_LAW) or [])]
+        _kw = dict(depth=d, depth_law=_LAW, skip_recall=True, dt=0.06, thin=False)
+        rt.feed_video_frame(np.asarray(frames[i]),
+                            **{k: v for k, v in _kw.items() if k in _acc})
+        _vs = getattr(rt, "_video_stream", None)
+        ms = [np.asarray(m, dtype=bool) for m in (getattr(_vs, "_last_masks", None) or [])]
+        _scn = getattr(_vs, "_scene", None)
+        if _scn is not None and getattr(_scn, "conf", None) is not None:
+            _conf_seen.append(float(np.nanmean(_scn.conf)))
         # ⊙ ПОЛ, КАКИМ ЕГО ВИДИТ ОРГАН — тем же вызовом, что и сегментатор внутри себя. Нужен, чтобы
         # спросить: не вычёркивает ли ЧИСТО ГЛУБИННАЯ проверка «фигура или пол» то, что граница,
         # инвариантная к признаку, нашла. Машина впереди стоит на дальности дороги под собой.
@@ -149,8 +175,14 @@ def main() -> int:
             per_mask.append(float(np.bincount(v).max()) / float(v.size))
 
     print()
+    _cm = float(np.mean(_conf_seen)) if _conf_seen else float("nan")
     print(f"{os.path.basename(DATA)} · кадров {n} · {frames.shape[2]}×{frames.shape[1]} · "
           f"масок на кадр медиана {int(np.median(masks_per))}")
+    # ⚠ ЕДИНИЦА СВИДЕТЕЛЬСТВА — ЧАСТЬ РЕЗУЛЬТАТА. Уверенность канала печатается всегда: если она
+    # вышла единицей, `figure × conf` вырождается в `figure`, и правку про их произведение на этих
+    # данных судить НЕЛЬЗЯ — молчание об этом читалось бы как «правка не помогла».
+    print(f"путь ЖИВОЙ (`feed_video_frame` → `_last_masks`) · уверенность канала {_cm:.3f}"
+          + ("   ⚠ ЕДИНИЦА ⇒ `figure × conf` здесь НЕ СУДИТСЯ" if _cm > 0.999 else ""))
     print()
     print(f"① НАЙДЕНО: {found}/{gt_total} эталонных вещей = {found/max(gt_total,1):.1%}")
     if frag:
