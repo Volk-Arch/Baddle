@@ -550,7 +550,7 @@ class SensorsMixin:
                 _nearness_noise(dm, _sg))
 
     def see_object(self, image, depth=None, conf=None, noise=None, law=None,
-                   frame_right=None, scene=None) -> dict:
+                   frame_right=None, scene=None, masks=None) -> dict:
         """Objects as SELF-LEARNED identities — Igor's «объект = абстракция граней» made live. Each
         segmented object's FACETS (form ⊕ colour ⊕ texture ⊕ structure = `_fuse_recognition`) are the
         members; the object is the chunk-address over them, recognised by RESONANCE against a durable proto
@@ -656,7 +656,10 @@ class SensorsMixin:
                 _hw0 = _np.shape(arr)[:2]
                 _law = {"fov_deg": 60.0, "horizon_frac": 0.5, "eye_h": 1.5,
                         "declared": False}     # ⊙окно: закон НЕ объявлен источником; читает `object_vitals_probe`
-            masks = None
+            # ⚠⚠ ЗДЕСЬ СТОЯЛО `masks = None`, И ОНО ЗАТИРАЛО ОДНОИМЁННЫЙ ПАРАМЕТР. Готовые очертания
+            # приходили (шесть штук, мерено трассировкой), и тут же обнулялись, а подъём считался
+            # заново — правка выглядела рабочей и не делала НИЧЕГО. Тот же класс, что уже поймали
+            # часом раньше со `scene`: локальное имя, совпавшее с параметром, есть молчаливый стык.
             if depth is not None and _law:
                 # ⊗⊗⊗⊗ ЗДЕСЬ СТОЯЛА ТРЕТЬЯ КОПИЯ СТРОИТЕЛЯ СЦЕНЫ — своя `Scene`, свои углы, своя
                 # выборка, свой подъём масок в пиксели. Ровно то же делает `_segment_objects`, и
@@ -676,9 +679,18 @@ class SensorsMixin:
                 # ради снятия которого зрение сводили в одно представление.
                 # ⊙ Без сцены (проба, чат, одиночный кадр) обёртка построит её сама — путь один в
                 # обоих случаях, разница лишь в том, есть ли уже готовое.
-                from process.video import _segment_objects as _seg
-                masks = _seg(arr, depth, out_hw=_np.shape(arr)[:2], law=_law, image=arr,
-                             conf=conf, noise=noise, scene=scene) or None
+                # ⭐ ГОТОВЫЕ ОЧЕРТАНИЯ ПРИНИМАЮТСЯ, А НЕ ПОДНИМАЮТСЯ ВТОРОЙ РАЗ. Ездовой тик уже
+                # перевёл области сцены в пиксели для руля (`_last_masks`), и размер у обоих
+                # потребителей ОДИН (мерено: 576×1024 у обоих) — значит второй перевод есть чистый
+                # дубль работы. Сцену ни один из них не пересчитывал и раньше; дублировался ПОДЪЁМ.
+                # ⊙ Нет готовых (проба, чат, одиночный кадр) — поднимаем сами, путь один.
+                if masks is None:
+                    from process.video import _segment_objects as _seg
+                    masks = _seg(arr, depth, out_hw=_np.shape(arr)[:2], law=_law, image=arr,
+                                 conf=conf, noise=noise, scene=scene) or None
+                else:
+                    masks = [_np.asarray(m, dtype=bool) for m in masks
+                             if _np.shape(m) == _np.shape(arr)[:2]] or None
         except Exception:
             masks = None
         if not masks:
@@ -3174,7 +3186,7 @@ class SensorsMixin:
                           frame_right: "np.ndarray | None" = None,
                           law: "dict | None" = None,
                           gaze: "tuple[float, float] | None" = None,
-                          world_scene=None) -> dict:
+                          world_scene=None, masks=None) -> dict:
         """The eye SCANS a scene — saccades the fovea across it and feeds each fixation through
         feed_image (perceive + recognise + close the loop). A whole frame drowns the object in
         background (real video: cat/dog ~68%); the fovea ON the object resolves it (~85%). The
@@ -3290,7 +3302,7 @@ class SensorsMixin:
             # глаза не двигает. Раньше пробам приходилось лезть за `_object_last_seen`.
             objects = self.see_object(arr, depth, conf=_cf,
                                       noise=getattr(self, '_vf_noise', None), law=law,
-                                      scene=world_scene)
+                                      scene=world_scene, masks=masks)
         _sv0, _sc1 = self.CORTICAL_VISUAL_SLOTS[0], self.CORTICAL_CHROMATIC_SLOTS[1]
         _pi_saved = self._channel_precision[_sv0:_sc1].copy()
         self._channel_precision[_sv0:_sc1] = 0.0

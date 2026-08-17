@@ -3509,7 +3509,8 @@ class VideoStream:
         res = self.rt.feed_visual_field(frame, n_fixations=self.n_fixations, depth=depth_now,
                                         expect=expected, mu=float(expected_conf),
                                         gaze=getattr(self, "_gaze", None),
-                                        world_scene=getattr(self, "_scene", None))
+                                        world_scene=getattr(self, "_scene", None),
+                                        masks=getattr(self, "_last_masks", None))
         scene = res.get("scene", [])
         focus = self._focus(res.get("fixations", []), expected)   # MAGNO — loudest wave (recognition + PE boost)
         # PARVO integration window — узнавание накапливается за окно (~200ms), осознание устойчиво и
