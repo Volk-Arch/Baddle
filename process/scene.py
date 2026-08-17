@@ -113,7 +113,7 @@ class Scene:
         return self
 
     def feed_sampled(self, near, conf=None, floor=None, noise=None, img=None, travel=0.0,
-                     dt=0.06, near_scale=16.0, z_mo=None, sigma_mo=None):
+                     dt=0.06, near_scale=16.0):
         """ОДИН ПРОХОД НА УЖЕ ВЫБРАННЫХ ПО УГЛАМ КАРТАХ — без второй выборки и без второй сетки.
 
         `near` — БЛИЗОСТЬ канала на углах сетчатки (то, что тракт зовёт `depth_f`), `conf` — её же
@@ -144,27 +144,13 @@ class Scene:
         # ⚠ Никакого «где пол, где торчит» здесь не спрашивается и спрашиваться не должно: обе
         # ошибки честны, и разделение зон выходит САМО — на полу канал точен и побеждает, вдали на
         # торчащем он расходится с плоскостью, `conf` падает, и ход перевешивает.
-        if z_mo is not None and sigma_mo is not None and np.shape(z_mo) == n.shape:
-            _sm = np.asarray(sigma_mo, float)
-            _nz0 = (np.asarray(noise, float) if noise is not None and np.ndim(noise) else
-                    np.full(n.shape, 1e-3))
-            _sc_ch = (np.asarray(_nz0, float) * Z_MAX / max(near_scale, 1e-9)
-                      / np.maximum(self.conf, 1e-3))
-            _w_ch = 1.0 / np.maximum(_sc_ch, 1e-6) ** 2
-            _w_mo = np.where(np.isfinite(_sm) & np.isfinite(z_mo),
-                             1.0 / np.maximum(_sm, 1e-6) ** 2, 0.0)
-            _den = _w_ch + _w_mo
-            self.z = np.where(_den > 0.0,
-                              (self.z * _w_ch + np.nan_to_num(z_mo, nan=0.0) * _w_mo) / _den,
-                              self.z)
-            self.z = np.clip(self.z, Z_MIN, Z_MAX)
-            # ⊙ БЛИЗОСТЬ ИДЁТ ЗА ДАЛЬНОСТЬЮ, иначе `figure` будет судить ДОканальную величину, а
-            # поглощение — послеканальную: одна сцена, две правды. Перевод тот же, что и обратный.
-            self.near = n = np.clip(near_scale * (1.0 - self.z / Z_MAX), 0.0, near_scale)
-            # ⊙ И уверенность растёт от второго свидетельства ровно настолько, насколько упала
-            # общая ошибка: `σ` смеси есть `1/√Σw`, и сравнивается она со своей же прежней.
-            self.conf = np.clip(np.where(_den > 0.0, self.conf * np.sqrt(_den / np.maximum(_w_ch, 1e-12)),
-                                         self.conf), 0.0, 1.0)
+        # ⊗⊗⊗⊗ СМЕШИВАНИЕ ТРЕТЬЕГО СВИДЕТЕЛЬСТВА ОТСЮДА СНЕСЕНО — ОНО ПЕРЕЕХАЛО В КАНАЛ.
+        # Здесь параллакс складывался со сшивкой уже В ДАЛЬНОСТИ, тогда как канал складывает фазу с
+        # плоскостью В ДИСПАРИТЕТЕ ⇒ свидетельства жили на разных этажах и в разных величинах, и
+        # мерено, чем это кончилось: третье раздувало `figure` («торчащих» 119к → 212к), а ошибка на
+        # торчащем шла 13.1% → 35.9%. ⊙ Сложение по обратным дисперсиям осталось ТЕМ ЖЕ, только
+        # стои́т теперь там, где живут остальные два (`_earned_disparity`), и в их единице.
+        # ⇒ сцена снова отвечает ровно на «что там», а «сколько до этого» целиком зарабатывает канал.
         self._floor = None if floor is None else np.asarray(floor, float).reshape(-1)
         self._noise = noise
         self._travel += max(float(travel), 0.0)
