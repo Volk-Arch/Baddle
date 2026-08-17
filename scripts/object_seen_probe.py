@@ -54,6 +54,8 @@ def main() -> int:
         return 1
     F = np.load(fp, mmap_mode="r"); S = np.load(sp, mmap_mode="r"); D = np.load(dp, mmap_mode="r")
     R = None if FREE else np.load(rp, mmap_mode="r")
+    from utils.recording import open_set as _open_set
+    _REC = _open_set()          # ⊙ подачу решает запись; None ⇒ падаем на прямую пару
     n = min(N, len(F))
     rt = Runtime(auto_load=False)
 
@@ -62,15 +64,19 @@ def main() -> int:
     for i in range(n):
         fr = np.asarray(F[i], dtype=float)
         set_retina(fr.shape[1]); set_optics(fov_deg=90.0, eye_h=1.5, baseline=0.12)
-        if FREE:
-            d = nearness(np.asarray(D[i], dtype=float))
-        else:
-            from process.video import _earned_disparity
-            d = _earned_disparity(fr, np.asarray(R[i], dtype=float))
-            if d is None:
-                continue
         sem = np.asarray(S[i])
-        rt.feed_visual_field(fr, depth=np.asarray(d, dtype=float))
+        # ⭐⭐ ЧЕМ КОРМИТЬ — РЕШАЕТ ЗАПИСЬ, А НЕ ПРОБА (`Recording.feed_kwargs`). Здесь стоял СВОЙ
+        # вызов `_earned_disparity` — второе место зарабатывания, то есть второй набор допущений о
+        # шуме и уверенности. Теперь пара уходит входу, и он зовёт единственное место
+        # (`Runtime._earn_depth`); нет пары — даровая, и это ОБЪЯВЛЕНО в возврате, а не спрятано.
+        # ⊙ Ветка `FREE` остаётся КОНТРОЛЕМ: сравнить орган с даровой можно только подав ей даровую.
+        if FREE:
+            rt.feed_visual_field(fr, depth=nearness(np.asarray(D[i], dtype=float)))
+        else:
+            _kw = _REC.feed_kwargs(i) if _REC is not None else {
+                "frame_right": np.asarray(R[i], dtype=float), "depth": None}
+            rt.feed_visual_field(fr, **{k: v for k, v in _kw.items()
+                                        if k in ("frame_right", "depth", "law")})
         # маски субстрата ЭТОГО кадра — по опубликованным личностям
         pos = dict(getattr(rt, "_object_pos", {}) or {})
         held = {s["id"] for s in (getattr(rt, "_object_last_seen", None) or [])}

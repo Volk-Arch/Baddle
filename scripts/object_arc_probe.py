@@ -86,6 +86,14 @@ def main() -> int:
     frames = np.load(fp, mmap_mode="r")
     sems = np.load(sp, mmap_mode="r")
     deps = np.load(dp, mmap_mode="r")
+    # ⊙ ВТОРОЙ ГЛАЗ, ЕСЛИ ОН У ЗАПИСИ ЕСТЬ: тогда орган зарабатывает глубину сам, а даровая
+    # остаётся эталоном. Пару имеют не все записи — у кого её нет, тому и взять неоткуда, и это
+    # вопрос к ДАННЫМ, а не к пробе.
+    # ⊙⊙ ЧЕМ КОРМИТЬ СУБСТРАТ — РЕШАЕТ ЗАПИСЬ (`Recording.feed_kwargs`): есть второй глаз ⇒ пара и
+    # `depth=None`, нет ⇒ даровая, объявленная вслух. У пробы этого выбора быть не должно — он и
+    # был тем местом, где даровая просачивалась «потому что лежит рядом».
+    from utils.recording import open_set as _open_set
+    _REC = _open_set()
     n = min(N, len(frames))
     rt = Runtime(auto_load=False)
 
@@ -98,7 +106,15 @@ def main() -> int:
         d = nearness(np.asarray(deps[i], dtype=float))
         sem = np.asarray(sems[i])
         try:
-            rt.feed_visual_field(fr, depth=d)
+            # ⭐ ОРГАНУ — ПАРА, ПРОБЕ — ЭТАЛОН. Запись со вторым глазом, и подавать сюда даровую
+            # значило бы судить орган вдвое успешнее, чем он есть (мерено 08-17: уверенность 0.983
+            # против 0.757, найдено 51.0% против 21.8%). `d` ниже остаётся эталоном пола.
+            if _REC is not None:
+                _kw = _REC.feed_kwargs(i)
+                rt.feed_visual_field(fr, **{k: v for k, v in _kw.items()
+                                            if k in ("frame_right", "depth", "law")})
+            else:
+                rt.feed_visual_field(fr, depth=d)
         except Exception as e:
             print(f"  [СТОП] кадр {i}: {e!r}")
             return 1
