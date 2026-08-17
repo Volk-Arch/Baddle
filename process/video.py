@@ -2536,7 +2536,8 @@ class VideoStream:
 
     def feed_frame(self, frame, frame_right=None, depth=None, semantic=None, nav: float = 0.0,
                    depth_law=None, dt: float = 0.18, thin: bool = False, parvo: bool = False,
-                   g_lon: float = 0.0, frame_wide=None, wide_law=None) -> dict:
+                   g_lon: float = 0.0, g_lat: float = 0.0,
+                   frame_wide=None, wide_law=None) -> dict:
         """One stream tick — perceive a frame (saccade + recognise + loop), then judge it against the
         TEMPORAL prediction. The cross-frame followed_by lives HERE, not in feed_image: предсказали
         следующий фокус → увидели → ошибка. A focus the wave didn't expect (cut, cyclist) spikes
@@ -2595,6 +2596,24 @@ class VideoStream:
         # источник; здесь читается только ОДНО — что меняется в ЕЗДЕ, когда педаль читает тело.
         self._v_body = max(0.0, float(getattr(self, "_v_body", 0.0))
                            + float(g_lon) * (float(dt) if dt else 0.18))
+        # ⭐⭐⭐⭐⭐ И СВОЙ ПОВОРОТ ЗНАЕТ ТЕЛО ТОЖЕ — ТОЙ ЖЕ ФОРМУЛОЙ, ЧТО ВЕДЁТ ВЗГЛЯД.
+        # ⊗⊗⊗⊗ ПОВОД (Игорь 08-18): «если невозможно сейчас, значит неправильно архитектура или
+        # РАСПОЛОЖЕНИЕ РАСЧЁТОВ». Оно и было неправильным, и вот механизм: свой поворот тракт
+        # ВОССТАНАВЛИВАЛ ИЗ КАРТИНКИ (интеграл поля движения, `_mo_acc`), а измеренное не может быть
+        # известно ДО кадра. Значит предсказание строить не из чего, значит триангуляция вынуждена
+        # ПЕРЕБИРАТЬ — то есть перебор был не костылём, а СЛЕДСТВИЕМ порядка.
+        # ⊙⊙ Это ТРЕТИЙ случай одного класса: скорость (снята строкой выше, ×0.206 у зрения),
+        # взгляд (первая редакция вела голову ВИДИМЫМ и ушла в упор), теперь поворот. Правило дома
+        # одно: **величину, которую тело ЗНАЕТ О СЕБЕ, не добывают из картинки.**
+        # ⊙ `ω = g_lat/v` — ровно то выражение, которым уже ведётся акт глаза (`runtime_sensors`);
+        # второго имени у величины не заводится. Угол за тик даёт сдвиг кадра `f·tan(ω·dt)`.
+        # ⚠ У нуля скорости ω неопределено, и это НЕ край формулы, а её смысл: стоящее тело не
+        # поворачивает мир. Отдаём ноль, а не подстрахованное число.
+        _dt_b = float(dt) if dt else 0.18
+        self._yaw_body = (float(g_lat) / self._v_body * _dt_b) if self._v_body > 0.5 else 0.0
+        # ⊙ ТОЛСТОМУ ПОТРЕБИТЕЛЮ — ИНТЕГРАЛ, как и у измеренного: углы за тонкие тики складываются.
+        # ⊙окно: читает `_thick_ego` (ниже) — там эфферентный поворот встаёт на место измеренного.
+        self._yaw_acc = float(getattr(self, "_yaw_acc", 0.0)) + self._yaw_body
         # GROUND-TRUTH depth (the sim's own geometry; a real depth camera would land here too) — fresh
         # EVERY tick, thin included: it rides the source's render for free, and the collision reflex
         # needs CURRENT depth while an obstacle closes, not a value held from the last thick tick.
@@ -2702,14 +2721,13 @@ class VideoStream:
                 from process.motion_field import MotionField as _MF
                 _sl = (slice(_b, -_b), slice(_b, -_b))
                 _sc = 1.0 + _MF.expansion(_vx[_sl], _vy[_sl], _cf[_sl])
-                _tx, _ty = _MF.translation(_vx[_sl], _vy[_sl], _cf[_sl])
-                _bk = float(np.shape(lk.src)[1]) / max(float(np.shape(lk.grey)[1]), 1.0)
-                # ⊙⊙⊙ ТОЛСТОМУ ПОТРЕБИТЕЛЮ — ИНТЕГРАЛ ТОНКИХ ШАГОВ, а не свежее сравнение через
-                # 0.18 с, и он ТОЧНЕЕ: каждый шаг остаётся внутри однозначного диапазона, тогда
-                # как одно длинное сравнение заворачивается целиком. Сдвиги складываются,
-                # масштабы перемножаются — потому что первое аддитивно, второе мультипликативно.
-                _a = getattr(self, "_mo_acc", None) or (0.0, 0.0, 1.0)
-                self._mo_acc = (_a[0] - _tx * _bk, _a[1] - _ty * _bk, _a[2] * _sc)
+                # ⊗⊗⊗⊗ А ВОТ НАКОПЛЕНИЕ СВОЕГО ДВИЖЕНИЯ (`_mo_acc`) ОТСЮДА СНЯТО: перенос и
+                # расширение объявлялись СВОИМ сдвигом и СВОИМ зумом, то есть тело узнавало о себе
+                # ИЗ КАРТИНКИ. Мерено на живом мире (`ego_source_probe`): этот путь давал РОВНО
+                # НОЛЬ в 100% толстых тиков, а `ω = g_lat/v` — corr +0.839 с истиной при масштабе
+                # 1.000. Своё приходит эфферентной копией и ДО кадра (см. толстый тик ниже).
+                # ⊙ Само расширение ОСТАЁТСЯ и читается НАДВИГАНИЕМ — это законный зрительный
+                # вопрос («что сближается со мной»), в отличие от «с какой скоростью еду Я».
                 # ⊗⊗⊗⊗ НАДВИГАНИЕ — ТА ЖЕ РАДИАЛЬНАЯ КОМПОНЕНТА, и `_looming` СНЕСЁН целиком.
                 # Орган строил радиальные профили по полному кадру и искал их сдвиг перебором —
                 # пятый самодельный поиск. Величина же есть коэффициент при `r`, который поле
@@ -2840,11 +2858,40 @@ class VideoStream:
         # толстый интервал: зажимать надо то, чем пользуются, а не то, чем считали.
         _acc = getattr(self, "_mo_acc", None)
         self._mo_acc = None                       # интеграл принадлежит ОДНОМУ толстому интервалу
-        if _acc is not None:
-            scale = float(np.clip(_acc[2], 0.96 ** rel_thick, 1.04 ** rel_thick))
-            self._last_scale = scale              # ⊙ окну активности — та же величина, не своя
-            dx, dy = int(round(_acc[0])), int(round(_acc[1]))
-            self._last_ego = (dx, dy)             # ⊙ окну активности — та же величина, не своя
+        # ⭐⭐⭐⭐⭐ СВОЁ ДВИЖЕНИЕ ПРИХОДИТ ИЗ ТЕЛА, А НЕ ИЗ КАРТИНКИ — И ЭТО СНИМАЕТ ПОРЯДОК ЗАДОМ
+        # НАПЕРЁД. Здесь брался интеграл поля движения (`_mo_acc`): свой сдвиг И свой зум
+        # ВОССТАНАВЛИВАЛИСЬ из изображения, хотя `ω = g_lat/v` и `_v_body` лежат рядом. Цена
+        # измерена прибором на живом мире (`ego_source_probe`, 12 толстых тиков):
+        #     из ТЕЛА      corr с истиной мира **+0.839**, масштаб **+1.000**
+        #     из КАРТИНКИ  **РОВНО НОЛЬ в 100% тиков** — путь не давал НИЧЕГО
+        # ⊙ Совпало с тем, что уже было мерено раньше и лежало без вывода: рыскание из `_egomotion`
+        # приходит КВАНТОВАННЫМ (индекс пика) и равно нулю в 88.8% кадров.
+        # ⊗⊗⊗⊗ И ГЛАВНОЕ — НЕ ТОЧНОСТЬ, А ПОРЯДОК: измеренное не может быть известно ДО кадра,
+        # значит предсказание строить не из чего, значит триангуляция вынуждена ПЕРЕБИРАТЬ. Перебор
+        # был СЛЕДСТВИЕМ этого места. Теперь своё движение известно до кадра — как и положено акту.
+        # ⊙ ЗУМ — ТОЖЕ СВОЙ: `s = 1/(1 − T/Z)`, где `T = v_body·dt` (тело знает), а `Z` берётся
+        # медианой уже заработанной дальности. Ни одного нового числа; зрение больше не отвечает на
+        # вопрос, на который тело отвечает лучше (мерено: corr(газ, g_lon) +0.75…0.85 против
+        # corr(зум, g_lon) −0.51…−0.56).
+        _yw = float(getattr(self, "_yaw_acc", 0.0))
+        self._yaw_acc = 0.0                       # интеграл принадлежит ОДНОМУ толстому интервалу
+        _f_ego = 0.5 * float(np.shape(frame)[1]) / max(math.tan(math.radians(
+            float((depth_law or getattr(self, "_depth_law", None) or {}).get("fov_deg", 90.0))
+        ) * 0.5), 1e-9)
+        dx = int(round(_f_ego * math.tan(_yw))) if abs(_yw) < 1.2 else 0
+        dy = 0                                    # тангажа у жёстко посаженной камеры нет
+        _zmed = None
+        if depth_now is not None and np.ndim(depth_now) == 2:
+            _dv = np.asarray(depth_now, float)
+            _dv = _dv[np.isfinite(_dv) & (np.abs(_dv) > 1e-6)]
+            if _dv.size:
+                from adapters.phase_visual import baseline as _BLz
+                _zmed = _f_ego * float(_BLz()) / float(np.median(np.abs(_dv)))
+        _tr_b = float(self._v_body) * float(_dt_b) * float(rel_thick)
+        scale = 1.0 / max(1.0 - min(_tr_b / _zmed, 0.5), 1e-3) if _zmed and _zmed > 1e-3 else 1.0
+        scale = float(np.clip(scale, 0.96 ** rel_thick, 1.04 ** rel_thick))
+        self._last_scale = scale                  # ⊙ окну активности — та же величина, не своя
+        self._last_ego = (dx, dy)                 # ⊙ окну активности — та же величина, не своя
         # forward SPEED = own pace, for the motor forward model. The zoom (scale, kept above for the
         # warp) is parallax-blind for PACE (r~0.12) — so speed reads the near-GROUND optic flow
         # instead: the road under the bumper streams down ∝ v (corr 0.75; forward_speed_probe).

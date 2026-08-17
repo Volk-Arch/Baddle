@@ -3619,9 +3619,11 @@ class SensorsMixin:
                 vs._focus_age = 8 if focus else 0
             except Exception:
                 swallowed()
+        # ⊙ БОКОВОЕ УСКОРЕНИЕ ИДЁТ В ТРАКТ НАРАВНЕ С ПРОДОЛЬНЫМ: из него тело знает свой ПОВОРОТ
+        # (`ω = g_lat/v`), и знает ДО кадра — тем же выражением, каким ведётся акт глаза.
         trace = vs.feed_frame(frame, frame_right=frame_right, depth=depth, semantic=semantic,
                               nav=nav, depth_law=depth_law, dt=dt, thin=thin, parvo=parvo,
-                              g_lon=g_lon, frame_wide=frame_wide, wide_law=wide_law)
+                              g_lon=g_lon, g_lat=g_lat, frame_wide=frame_wide, wide_law=wide_law)
         trace["stereo"] = getattr(vs, "_depth_map", None) is not None   # depth is live (ground-truth channel
         #                                                                 or a right-eye frame's disparity)
         trace["nearness"] = getattr(vs, "_last_nearness", 0.0)           # gaze depth vs scene — «близко впереди»
