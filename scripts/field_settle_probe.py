@@ -63,22 +63,20 @@ def descend_stats(fld, n_starts=16, rng=None):
     как судья механизма; и `start=` ушёл из `trajectory` вместе с ним — читать план «из чужой
     клетки» у распределения значит пересчитать его вторую половину (`psi_me`), а не пойти пешком.
     ⇒ Переписывая вопрос, переписать и харнесс: иначе судишь старым вопросом новое."""
-    from process.affordance_field import BIG
-    phi, st = fld.amp, fld.state
-    if phi is None or st is None:
+    # ⊗⊗⊗⊗ ПРИБОР ИНДЕКСИРОВАЛ `psi` ТОЧКАМИ ПЛАНА И СРАВНИВАЛ ДВЕ РАЗНЫЕ СЕТКИ. `st` живёт на
+    # сетчатке (149 строк), `amp` — в координатах ВОЛНЫ (72), и `(st == 1) & (phi < BIG/2)` не
+    # складывается вовсе. Спрашивать амплитуду надо ВЕЛИЧИНОЙ, а не номером: `amp_along` берёт её
+    # вдоль физических точек плана. ⊙ И `n_starts` был вестигием: `start=` ушёл из `trajectory`
+    # ещё раньше, поэтому все итерации считали ОДИН И ТОТ ЖЕ план.
+    if fld.amp is None or fld.state is None:
         return None
-    free = np.argwhere((st == 1) & (phi < BIG / 2))
-    if len(free) < n_starts:
-        return None
-    idx = rng.choice(len(free), size=n_starts, replace=False)
     up, steps, stuck = 0, 0, 0
-    for _r, _c in free[idx]:
+    for _ in range(n_starts):
         tr = fld.trajectory(max_steps=48)
         if len(tr) < 3:
             stuck += 1
             continue
-        vals = [float(phi[int(np.clip(rr, 0, phi.shape[0] - 1)),
-                          int(np.clip(cc, 0, phi.shape[1] - 1))]) for rr, cc in tr]
+        vals = fld.amp_along(tr)
         d = np.diff(vals)
         up += int((d > 1e-9).sum())
         steps += len(d)

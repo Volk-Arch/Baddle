@@ -3286,7 +3286,11 @@ class VideoStream:
                     _i1 = self._last_field.time_index(_tr, max(3.0 * _ta, 0.6))
                     _i0 = self._last_field.time_index(
                         _tr, float(getattr(self.rt, "_tau_act", 0.0)))
-                    _aim_col = float(_tr[max(_i1, min(_i0 + 1, len(_tr) - 1))][1])
+                    # ⊙ План приходит в ФИЗИЧЕСКИХ `(z, x)`, а взгляду нужен СТОЛБЕЦ кадра —
+                    # перевод берётся у поля, а не делается здесь вторым способом.
+                    _pt = _tr[max(_i1, min(_i0 + 1, len(_tr) - 1))]
+                    _cl = self._last_field.cells([_pt])
+                    _aim_col = float(_cl[0][1]) if _cl else 0.5 * _NXf
                 # ⊗⊗⊗⊗ ЗДЕСЬ СТОЯЛА НЕ ЦЕЛЬ, А КРИВИЗНА ПЛАНА — и это вскрылось, как только у
                 # величины появился ВТОРОЙ потребитель. Считалась РАЗНОСТЬ мировых X двух точек
                 # плана (`(_xw(i1) − _xw(i0))/0.60`), уложенная в кадр как `0.5 + 0.42·lat`: то

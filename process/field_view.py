@@ -118,10 +118,14 @@ def render_field_iso(field, w: int = 560, h: int = 420) -> "np.ndarray | None":
                     d.line([iso(z, xm), iso(z + 1, xm)], fill=(228, 202, 74, 220), width=2)
 
         # ── lane-change counterfactual ghosts, then the chosen descent (bright) ──
+        # ⊙ Поле отдаёт план в ФИЗИЧЕСКИХ `(z, x)`, а рисуем мы по клеткам — перевод берётся у
+        # самого поля (`cells`), единственного места, которому он позволен. Прежде здесь пары
+        # читались как «строка, столбец» напрямую: пока план и приходил номерами, это работало, и
+        # ровно поэтому номер расползался по читателям.
         try:
             for _off, pth in field.lane_paths(max_time_s=3.0):
                 if len(pth) > 2:
-                    d.line([iso(z, x) for z, x in pth], fill=_LANE + (150,), width=2)
+                    d.line([iso(z, x) for z, x in field.cells(pth)], fill=_LANE + (150,), width=2)
         except Exception:
             swallowed()
         try:
@@ -129,10 +133,12 @@ def render_field_iso(field, w: int = 560, h: int = 420) -> "np.ndarray | None":
             # нуля»; the committed ~3s stays bright on top (what the wheel is buying now)
             traj_full = getattr(field, "intent", None) or field.trajectory(max_steps=96)
             if len(traj_full) > 1:
-                d.line([iso(z, x) for z, x in traj_full], fill=_PATH + (110,), width=2)
+                d.line([iso(z, x) for z, x in field.cells(traj_full)],
+                       fill=_PATH + (110,), width=2)
             traj = field.trajectory(max_time_s=3.0)
             if len(traj) > 1:
-                d.line([iso(z, x) for z, x in traj], fill=_PATH + (255,), width=4, joint="curve")
+                d.line([iso(z, x) for z, x in field.cells(traj)],
+                       fill=_PATH + (255,), width=4, joint="curve")
         except Exception:
             swallowed()
 

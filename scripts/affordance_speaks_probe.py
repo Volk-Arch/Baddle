@@ -75,7 +75,12 @@ def main():
             lean = 0.0
             if len(tr) >= 4:
                 i0 = fld.time_index(tr, 0.0)
-                lean = float(np.clip((tr[-1][1] - tr[i0][1]) / (fld.state.shape[1] * 0.25), -1.0, 1.0))
+                # ⊙ Вопрос пробы прежний — НАСКОЛЬКО план уходит вбок, — но поле отдаёт его теперь
+                # в высотах глаза, а не в столбцах. Перевод берётся у поля (`cells`), чтобы
+                # шкала осталась ТОЙ ЖЕ: доля четверти ширины кадра.
+                _c = fld.cells([tr[-1], tr[i0]])
+                lean = (float(np.clip((_c[0][1] - _c[1][1]) / (fld.state.shape[1] * 0.25), -1.0, 1.0))
+                        if len(_c) == 2 else 0.0)
             rows.append((lean, float(fld.pressure), float(fld.squeeze), len(tr) >= 4,
                          float(poses[i, 2])))
         except Exception:

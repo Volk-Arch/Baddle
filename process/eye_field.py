@@ -902,6 +902,16 @@ class EyeField:
         # дальше него, и держать там что-то большее нечем — источника за этим пределом нет.
         _zf_w = self._z_floor[_rows_w]
         _xph = _zf_w[:, None] * np.tan(self._th_x_w)[None, :]
+        # ⭐⭐⭐⭐⭐ У ВОЛНЫ ЕСТЬ СВОИ КООРДИНАТЫ, И ОНИ ФИЗИЧЕСКИЕ — `z` вдоль и `x` поперёк, обе в
+        # высотах глаза. Ядро их и спрашивает («сетка ему безразлична, нужны только `x[y]` и
+        # `z[y]`»), а наружу до сих пор уходили НОМЕРА СТРОК — и потому перевод можно было забыть
+        # в одном месте из пяти, что и случилось трижды за день (среда на сетчатке ⇒ `ψ` = NaN;
+        # луч по строкам сетчатки ⇒ проглоченный `IndexError`; апертура тела ⇒ окно в одну клетку).
+        # ⊙⊙ Номер — не величина: у него нет единицы, поэтому несовпадение двух номеров не выглядит
+        # ошибкой ни для одного счётчика. У `z` единица есть, и подставить в неё чужое нельзя.
+        # ⇒ отсюда и ниже волна публикует `z`/`x`, а строки и столбцы живут ВНУТРИ массивов.
+        self._zf_w = _zf_w   # ⊙окно: дальность строк ВОЛНЫ, высот глаза; читают `beam`, `trajectory`
+        self._x_w = _xph     # ⊙окно: поперечная координата клеток волны, высот глаза
         # ⊙ Наклон цели живёт ФАЗОЙ ИСТОЧНИКА, а не добавкой ко времени: задержка `goal_phi` есть
         # оптический путь `v_design·goal_phi`, то есть набег `k·v_design·goal_phi`.
         _samp = (None if goal_phi is None
@@ -935,6 +945,7 @@ class EyeField:
         # единица. Ядро это уже знает и строк не спрашивает (`wave_field`: «сетка ему безразлична,
         # нужны только `x[y]` и `z[y]`») — индексы живут ровно на СТЫКЕ, и там же их место снимать.
         _n_w = n_med[np.ix_(_rows_w, _cols_w)]
+        self._n_med_w = _n_w   # ⊙окно: среда В КООРДИНАТАХ ВОЛНЫ; читает `flow_th`
         if _fresh:
             self._roll = 0.0
             psi = wave_field(_xph, _zf_w, absorb[np.ix_(_rows_w, _cols_w)],
@@ -996,7 +1007,6 @@ class EyeField:
         v_now = max(1e-2, float(speed_frac)) * v_design
         d_commit = max(v_now * v_now / (2.0 * mu_here * self.a_brake), 1.0)
         v_plan = float(v_cell[cr, cc0])
-        zc = self._z_floor
         _bm = self.beam()
         _tr_n, _dz, _dx, _v_curv, _wid = (len(tr) if tr else 0), 0.0, 0.0, float("inf"), 0.0
         # ⚠ ПРИЦЕЛ СБРАСЫВАЕТСЯ, А НЕ ДОСТАЁТСЯ ИЗ ПРОШЛОГО ТИКА. Экземпляр поля ОДИН и живёт между
@@ -1008,9 +1018,14 @@ class EyeField:
         # ⊗⊗ Снял её как «мёртвую» и вернул через час, когда понадобилась судье — вместе с `a_lat`
         # это ВТОРОЙ случай за день. Прибор даёт КАНДИДАТОВ, а не вердикт: «не читает никто» значит
         # либо лишняя, либо потребитель ещё не построен. Объявляю вслух, а не молчу.
-        self.r_aim = -1   # ⊙окно: СТРОКА ПРИЦЕЛА — выбор органа; читают `aimchk`, `beamchk`
+        # ⊗⊗ ЗДЕСЬ БЫЛА `r_aim` — НОМЕР СТРОКИ, и притом строки ВОЛНЫ, тогда как имя обещало строку
+        # сетчатки. Читателей у неё не нашлось ни одного (`aimchk`/`beamchk`, названные в прежнем
+        # комментарии, в репозитории отсутствуют — комментарий пережил своего потребителя). Величина
+        # остаётся, но становится ФИЗИЧЕСКОЙ: докуда я целюсь, в высотах глаза. Такую можно и
+        # зажать, и сравнить между прогонами, и подставить в неё чужое нельзя.
+        self.z_aim = float("nan")   # ⊙окно: ДАЛЬНОСТЬ ПРИЦЕЛА, высот глаза — выбор органа
         if tr and _bm is not None:
-            _mean_th, _wid_th, _s_row = _bm
+            _zw, _xw_mean, _wid_x, _s_row = _bm
             # ⭐⭐⭐⭐⭐ ПРИЦЕЛ ВЫБИРАЕТСЯ ИСПОЛНИМОСТЬЮ, А НЕ ДАЛЬНОСТЬЮ. Здесь стоял ТОРМОЗНОЙ ПУТЬ с
             # полом 1.0 высоты (1.5 м), и хэндофф 08-15 уже назвал, чем это кончается: «настоящее
             # требование курса на такой дальности либо сажает руль в упор, либо сносит на встречную».
@@ -1026,40 +1041,33 @@ class EyeField:
             # ⊙⊙ ПРИЦЕЛ ВЫБИРАЕТСЯ В СЕТКЕ ВОЛНЫ, потому что луч живёт там. Сетчатка шире (она видит
             # и выше горизонта, чем живут ПРЕДМЕТЫ), но ехать можно только там, где есть пол, и
             # смешивать два набора строк — тот же класс «две длины ⇒ две правды».
-            _zc_w = zc[_rows_w] if len(_rows_w) != len(zc) else zc
-            _cr_b = len(_zc_w) - 1
+            _cr_b = len(_zw) - 1
             _kmax0 = min(1.0 / R_MIN_H,
                          mu_here * self.a_lat / max(v_now * v_now, 1e-6))
             _r_end = 0
             for _r in range(_cr_b - 1, -1, -1):
-                if not np.isfinite(_zc_w[_r]) or _s_row[_r] <= 0.0:
+                if not np.isfinite(_zw[_r]) or _s_row[_r] <= 0.0:
                     continue
-                _thr = (float(_fl0[_r]) if _fl0 is not None and np.isfinite(_fl0[_r])
-                        else float(_mean_th[_r]))
-                _xr = float(_zc_w[_r]) * math.tan(_thr)
-                _dzr = abs(float(_zc_w[_r] - _zc_w[_cr_b]))
+                # ⊙ Поток даёт НАПРАВЛЕНИЕ (угол), луч — ПОЛОЖЕНИЕ (`x`). Обе величины физические,
+                # и разворачивается угол в `x` ровно здесь, у того, кто им пользуется.
+                _xr = (float(_zw[_r]) * math.tan(float(_fl0[_r]))
+                       if _fl0 is not None and np.isfinite(_fl0[_r]) else float(_xw_mean[_r]))
+                _dzr = abs(float(_zw[_r] - _zw[_cr_b]))
                 _d2r = max(_dzr * _dzr + _xr * _xr, 1e-6)
                 if 2.0 * abs(_xr) / _d2r <= _kmax0:
                     _r_end = _r
                     break
-            self.r_aim = _r_end   # ⊙окно: та же величина, живая ветка
+            self.z_aim = float(_zw[_r_end])   # ⊙окно: та же величина, живая ветка
             if _r_end != _cr_b and _s_row[_r_end] > 0.0:
-                _c_end = int(round(float(np.clip(np.interp(_mean_th[_r_end], self._th_x,
-                                                           np.arange(len(self._th_x), dtype=float)),
-                                                 0, w - 1))))
-                _dz = float(abs(_zc_w[_r_end] - _zc_w[_cr_b]))
-                # ⊗⊗⊗⊗ ЛУЧ СПРАШИВАЛИ ПО СТРОКАМ СЕТЧАТКИ, А ОН ЖИВЁТ В СТРОКАХ ВОЛНЫ. `_mean_th`
-                # длиной 72, `_rows` доходят до 148 ⇒ `IndexError`, ПРОГЛОЧЕННЫЙ: темп и прицел
-                # молча не считались, а тик от этого становился быстрее. Поймал `swallowed_probe`
-                # ровно в тот час, когда волна впервые дала числа, — до того участок не заходил.
-                # ⊙ Индексы разведены явно: `_idx_w` спрашивает ВОЛНУ, `_rows` — СЕТЧАТКУ, и та же
-                # строка есть один и тот же УГОЛ. ⚠ Это заплата на носителе, а не лечение: пока
-                # величины ходят номерами, такой промах повторим и невидим.
-                _idx_w = np.arange(_r_end, _cr_b + 1)
-                _rows = _rows_w[_idx_w]
-                _cols = np.clip(np.round(np.interp(_mean_th[_idx_w], self._th_x,
-                                                   np.arange(len(self._th_x), dtype=float))),
-                                0, w - 1).astype(int)
+                _dz = float(abs(_zw[_r_end] - _zw[_cr_b]))
+                # ⊗⊗⊗⊗ ТЕМП ПО КЛЕТКАМ ЛУЧА БРАЛСЯ ДВУМЯ НАБОРАМИ НОМЕРОВ РАЗОМ, и это падало
+                # проглоченным `IndexError`: луч длиной 72 спрашивали строками сетчатки до 148.
+                # Теперь участок луча называется ВЕЛИЧИНАМИ (`z`, `x`), а в номера его переводит
+                # `cells` — единственное место, которому это позволено.
+                _seg = [(float(_zw[_i]), float(_xw_mean[_i])) for _i in range(_r_end, _cr_b + 1)]
+                _cl = self.cells(_seg)
+                _rows = np.array([int(_r0) for _r0, _ in _cl], dtype=int)
+                _cols = np.clip(np.round([_c0 for _, _c0 in _cl]), 0, w - 1).astype(int)
                 v_plan = float(np.min(v_cell[_rows, _cols]))
                 # ⊗⊗⊗⊗ ПРИЦЕЛ ОСТАЁТСЯ ЦЕНТРОМ САМОГО ШИРОКОГО ПРОЛЁТА, И ЭТО ОТКАТ, КУПЛЕННЫЙ
                 # ЗАМЕРОМ, А НЕ ОСТОРОЖНОСТЬЮ. Момент луча стоял здесь ровно один прогон, и эталон
@@ -1088,11 +1096,11 @@ class EyeField:
                 # `passable` у прицела, минус понятие «самый широкий пролёт».
                 # ⭐ ЧТЕНИЕ ПО ПОТОКУ, А НЕ ПО ЯРКОСТИ: направление даёт фаза (`flow_th`), и только
                 # если её там нет — падаем на момент амплитуды, чтобы орган не молчал.
-                _th_mid = (float(_fl0[_r_end]) if _fl0 is not None and np.isfinite(_fl0[_r_end])
-                           else float(_mean_th[_r_end]))
-                _x_mid = float(_zc_w[_r_end]) * math.tan(_th_mid)
+                _x_mid = (float(_zw[_r_end]) * math.tan(float(_fl0[_r_end]))
+                          if _fl0 is not None and np.isfinite(_fl0[_r_end])
+                          else float(_xw_mean[_r_end]))
                 _dx = abs(_x_mid)
-                _wid = float(_wid_th[_r_end])
+                _wid = float(_wid_x[_r_end])
                 # ⭐⭐⭐⭐⭐ КОМАНДА ЕСТЬ ДОЛЯ СОБСТВЕННОЙ МАКСИМАЛЬНОЙ КРИВИЗНЫ, А НЕ ТАНГЕНС КУРСА.
                 # Здесь стояло `−x/dz` — потребный УГОЛ, ничем не ограниченный: при близком прицеле
                 # `dz` мал, и команда упирается в предел на ровном месте. Тело так не поворачивает.
@@ -1218,7 +1226,11 @@ class EyeField:
                         # ⊙окно: ШИРИНА ЛУЧА на дальности прицела — уверенность плана в радианах.
                         # Ноль ⇒ распределение схлопнуто в один путь (ε = 0 либо коридор узок);
                         # велика ⇒ поле не различает, куда ехать, и момент читать НЕЛЬЗЯ.
-                        "beam_width": float(_wid), "lam": float(self._lam)}
+                        # ⚠ ЕДИНИЦА НАЗВАНА В ИМЕНИ: ширина луча стала мериться по `x` (высот глаза),
+                        # а была в РАДИАНАХ. Молча сменить шкалу под прежним именем значит подложить
+                        # всякому, кто цитирует это число, чужую величину — дом ловил этот класс
+                        # трижды («единица не названа»).
+                        "beam_width_x": float(_wid), "lam": float(self._lam)}
 
         # ⊗⊗⊗⊗ «БЛИЗКО» СУДИЛОСЬ ДАЛЬНОСТЬЮ ПОЛА ПОД МАССОЙ, А НЕ ЕЁ СОБСТВЕННОЙ — тот же каскад,
         # что варп, и уцелел он по той же причине: записано не как `f/dy`, а как имя переменной
@@ -1270,7 +1282,9 @@ class EyeField:
         # (ниже, `_lam/v`), а не переносом картинки.
         # ⇒ намерение = свежее сечение поля, без второй памяти поверх первой. Минус фильтр, минус
         # два веса, минус пересемплирование двух линий на общую сетку, минус ручка `EF_NO_HOLD`.
-        self.intent = [(float(r), float(c)) for r, c in self.trajectory(max_steps=96)]
+        # ⊙окно: НАМЕРЕНИЕ — тот же план, в тех же физических `(z, x)`. Копия делается ради того,
+        # чтобы читатель не пересчитывал сечение поля на каждый взгляд, а не ради другой формы.
+        self.intent = [(float(z), float(x)) for z, x in self.trajectory(max_steps=96)]
         # ⊗ Здесь стояло `self.movers = []` — БЕЗУСЛОВНО, в конце build. Это и был весь «слой
         # динамики»: параметр принимали и стирали. Теперь список публикуется гонкой выше.
         return self
@@ -1300,10 +1314,19 @@ class EyeField:
         w = np.abs(ps * pm)
         if not np.isfinite(w).any() or w.max() <= 0.0:
             return None
-        # апертура тела в СТОЛБЦАХ этой строки: λ по миру / поперечный шаг клетки
-        thx = self._th_x
-        zf = self._z_floor
-        step = np.abs(np.gradient(np.tan(thx))) * np.maximum(zf[:, None], 1e-6)
+        # ⊗⊗⊗⊗ АПЕРТУРА СЧИТАЛАСЬ ПО ЧУЖИМ СТРОКАМ, И ТЕЛО МОЛЧА ПЕРЕСТАВАЛО ЧИТАТЬ. Шаг брался как
+        # `|∇tan θ| · z_пола`, где `θ` и `z` — величины СЕТЧАТКИ, а строка `r` пробегала строки
+        # ВОЛНЫ. Первые строки сетчатки лежат выше горизонта, где пол бесконечен ⇒ шаг бесконечен ⇒
+        # `λ/∞ = 0` ⇒ окно сворачивалось в ОДНУ клетку на всех строках. То есть чтение телом — то
+        # самое, что превращает 17 узлов интерференции в 1, — не применялось вовсе, и притом молча:
+        # ни NaN, ни исключения, просто окно шириной в клетку.
+        # ⊙ Теперь шаг берётся у СВОЕЙ поперечной координаты (`_x_w`): λ по миру, делённая на то,
+        # сколько мира приходится на клетку ЗДЕСЬ. Ни углов, ни пола, ни чужой строки — окно
+        # выводится из того же `x`, на котором волна и посчитана.
+        x_w = getattr(self, "_x_w", None)
+        if x_w is None or np.shape(x_w) != w.shape:
+            return None
+        step = np.abs(np.gradient(x_w, axis=1))
         nb = np.maximum(1, np.round(self._lam / np.maximum(step, 1e-9)).astype(int))
         out = np.zeros_like(w)
         for r in range(w.shape[0]):
@@ -1331,21 +1354,32 @@ class EyeField:
         ⚠ БАЗА РАЗНОСТИ — λ, А НЕ СОСЕДНЯЯ КЛЕТКА, и это не сглаживание. Первый заход мерил градиент
         по соседям и получил разброс 67° — я списал на шум и ушёл. Шумел МАСШТАБ: поперечный шаг у
         ближних строк много мельче λ, а тело мельче λ не разрешает вовсе. Разность фаз берётся
-        `angle(P₂·conj(P₁))` — это снимает заворот сам, пока набег меньше π."""
+        `angle(P₂·conj(P₁))` — это снимает заворот сам, пока набег меньше π.
+
+        ⊗⊗⊗⊗ И ВСЁ ЭТО НЕ ИСПОЛНЯЛОСЬ: величина обходила строки ВОЛНЫ, а дальность и углы брала у
+        СЕТЧАТКИ (`_z_floor[r]`, `_th_x`). Строки сетчатки под номерами волны лежат ВЫШЕ ГОРИЗОНТА,
+        где пол бесконечен, значит `isfinite` отбрасывал КАЖДУЮ строку и поток возвращал сплошной
+        `NaN`. Прицел молча падал на запасную ветку — на МОМЕНТ амплитуды, то есть на то самое
+        чтение по яркости, против которого этот орган и заведён. Ни одного счётчика при этом не
+        дрогнуло: `NaN` тут выглядит как «здесь потока нет», а не как «орган не исполнился».
+        ⊙ Лечится не проверкой, а носителем: волна спрашивает СВОИ `z` и `x`."""
         ps = getattr(self, "psi", None)
-        if ps is None or getattr(self, "_th_x", None) is None:
+        zf = getattr(self, "_zf_w", None)
+        x_w = getattr(self, "_x_w", None)
+        if ps is None or zf is None or x_w is None or np.shape(x_w) != np.shape(ps):
             return None
-        nr, nw = ps.shape
-        thx = np.asarray(self._th_x, float)
-        zf = np.asarray(self._z_floor, float)
+        nr = ps.shape[0]
         lam = float(self._lam)
+        # ⊙ «Моя клетка» в поперечной координате волны — та, что ближе всего к курсу тела.
+        _cc = int(np.argmin(np.abs(np.asarray(self._th_x_w, float)
+                                   - float(self._th_x[self._chead]))))
         out = np.full(nr, np.nan)
         for r in range(nr):
             if not np.isfinite(zf[r]) or zf[r] <= 0.0:
                 continue
-            xr = zf[r] * np.tan(thx)
-            j1 = int(np.argmin(np.abs(xr - (xr[self._chead] - 0.5 * lam))))
-            j2 = int(np.argmin(np.abs(xr - (xr[self._chead] + 0.5 * lam))))
+            xr = np.asarray(x_w[r], float)
+            j1 = int(np.argmin(np.abs(xr - (xr[_cc] - 0.5 * lam))))
+            j2 = int(np.argmin(np.abs(xr - (xr[_cc] + 0.5 * lam))))
             if j2 <= j1:
                 continue
             p1, p2 = ps[r, j1], ps[r, j2]
@@ -1358,45 +1392,69 @@ class EyeField:
             # ⚠ ЗНАМЕНАТЕЛЬ — ПРОДОЛЬНЫЙ ВЕКТОР В СРЕДЕ, `k·n`, А НЕ `k`. Фаза в ядре набирается как
             # `k·n·r`, поэтому деление на голое `k` переоценивает угол ровно в `n` раз: мерено —
             # поток давал +18.6° там, где момент давал −0.1°, и это систематика, а не шум.
-            _nr = (float(np.nanmedian(self._n_med[r])) if getattr(self, "_n_med", None) is not None
-                   else 1.0)
+            _nm = getattr(self, "_n_med_w", None)
+            _nr = float(np.nanmedian(_nm[r])) if _nm is not None else 1.0
             _kz = (2.0 * math.pi / max(lam, 1e-9)) * max(_nr, 1e-6)
             out[r] = math.atan2(dphi / dx, _kz)
         return out
 
     def beam(self):
-        """ЛУЧ КАК РАСПРЕДЕЛЕНИЕ: (средний УГОЛ строки, его ширина, вес строки).
+        """ЛУЧ КАК РАСПРЕДЕЛЕНИЕ: `(z, x_среднее, x_ширина, вес)` — ВСЁ В ВЫСОТАХ ГЛАЗА.
 
         ⊙⊙⊙⊙ ШИРИНА — НЕ ДОБАВОЧНАЯ ВЕЛИЧИНА, А ТА ЖЕ САМАЯ. У выбора уверенности нет вовсе:
         `argmin` отдаёт клетку и молчит о том, насколько она лучше соседней. У момента она есть
         даром — это разброс того же распределения, и он безразмерен так же, как `agree` у зрения.
         ⚠ Момент двугорбого распределения есть ОТСРОЧКА, а не маршрут: за симметричной стеной он
         встаёт ровно на стену. Вблизи машины горб один, и «ехать прямо, решить позже» верно; читать
-        его там, где горбов два, нельзя — на это и смотрит ширина."""
+        его там, где горбов два, нельзя — на это и смотрит ширина.
+
+        ⭐⭐⭐⭐⭐ МОМЕНТ БЕРЁТСЯ ПО `x`, А НЕ ПО УГЛУ, И ЭТО НЕ ПЕРЕВОД ЕДИНИЦ. Клетки строки
+        неравномерны по `x` (сетчатка логарифмична), поэтому средний УГОЛ и средний `x` — разные
+        числа, и потребитель живёт вторым: команда есть `2x/d²`, апертура тела есть λ по `x`,
+        боковой уход меряется в ширинах тела. Угол был посредником, который каждый читатель
+        разворачивал обратно через `z·tan θ` — четыре раза в органе. Посредник снят.
+        ⊙ `z` отдаётся вместе с лучом, чтобы у потребителя не было повода спрашивать номер строки."""
         w = self._density()
-        if w is None or getattr(self, "_th_x", None) is None:
+        x_w = getattr(self, "_x_w", None)
+        zf = getattr(self, "_zf_w", None)
+        if w is None or x_w is None or zf is None or np.shape(x_w) != w.shape:
             return None
-        _thx_b = getattr(self, "_th_x_w", self._th_x)
         s = w.sum(axis=1)
         den = np.maximum(s, 1e-300)
-        th = _thx_b[None, :]
-        mean = (w * th).sum(1) / den
-        var = (w * (th - mean[:, None]) ** 2).sum(1) / den
-        return mean, np.sqrt(np.maximum(var, 0.0)), s
+        mean = (w * x_w).sum(1) / den
+        var = (w * (x_w - mean[:, None]) ** 2).sum(1) / den
+        return np.asarray(zf, float), mean, np.sqrt(np.maximum(var, 0.0)), s
 
-    def beam_col(self):
-        """Тот же луч, выраженный СТОЛБЦОМ — только для тех, кто рисует сетку (вьюер, `to_image`).
-        ⚠ Правящим величинам столбец не отдаётся: руль и взгляд берут УГОЛ, потому что угол и есть
-        то, чем они живут, а столбец у сетчатки не значит ничего."""
-        b = self.beam()
-        if b is None:
-            return None
-        mean, wid, s = b
-        idx = np.arange(len(self._th_x), dtype=float)
-        return np.interp(mean, self._th_x, idx), wid, s
+    def cells(self, pts):
+        """ЕДИНСТВЕННОЕ МЕСТО, ГДЕ ФИЗИЧЕСКОЕ СТАНОВИТСЯ НОМЕРОМ. `[(z, x)] → [(строка, столбец)]`.
+
+        ⭐⭐⭐⭐⭐ ЗАЧЕМ ОНО ОДНО. Пока величины ходили между органами НОМЕРОМ СТРОКИ, перевод жил в
+        пяти местах и в трёх из них был неверен — причём молча: у номера нет единицы, поэтому
+        подставленный чужой номер не выглядит ошибкой ни для одного счётчика. Мерено 08-17: среда
+        уходила в решатель на строках сетчатки (`ψ` вышла `NaN` целиком) · луч спрашивали строками
+        сетчатки (проглоченный `IndexError`) · апертура тела считалась по чужому полу (окно в одну
+        клетку вместо λ). Три разных дефекта, одна причина.
+        ⇒ Наружу волна отдаёт `z` и `x`, у которых единица ЕСТЬ, а номер появляется здесь и только
+        здесь — там, где он и осмыслен: чтобы взять значение из массива сетчатки.
+        ⊙ Строка ищется по дальности пола (она монотонна по строке), столбец — по углу `atan(x/z)`."""
+        zf = getattr(self, "_z_floor", None)
+        if zf is None or self._th_x is None:
+            return []
+        _zf = np.asarray(zf, float)
+        _fin = np.flatnonzero(np.isfinite(_zf))
+        if _fin.size == 0:
+            return []
+        _idx = np.arange(len(self._th_x), dtype=float)
+        out = []
+        for z, x in pts:
+            _r = int(_fin[int(np.argmin(np.abs(_zf[_fin] - float(z))))])
+            _th = math.atan2(float(x), max(float(z), 1e-6))
+            _c = float(np.clip(np.interp(_th, self._th_x, _idx), 0, len(self._th_x) - 1))
+            out.append((float(_r), _c))
+        return out
 
     def trajectory(self, max_steps=64, max_time_s=None):
-        """ПЛАН ЕСТЬ СЕЧЕНИЕ ПОЛЯ, А НЕ ХОДЬБА ПО НЕМУ. → [(строка, столбец)] по среднему углу луча.
+        """ПЛАН ЕСТЬ СЕЧЕНИЕ ПОЛЯ, А НЕ ХОДЬБА ПО НЕМУ. → `[(z, x)]` в высотах глаза.
 
         ⊗⊗⊗⊗ ЗДЕСЬ ЖИЛ ЖАДНЫЙ СПУСК, И ВМЕСТЕ С НИМ ЧЕТЫРЕ ЗАПЛАТЫ, КАЖДАЯ ИЗ КОТОРЫХ СТОЯЛА РОВНО
         ТАМ, ГДЕ `min` НЕ УМЕЕТ ТОГО, ЧТО УМЕЕТ СУММА. Все сняты не поодиночке, а вместе с
@@ -1419,13 +1477,12 @@ class EyeField:
 
         ⚠ Пошлина за боковой уход снята раньше (08-15) как ДВОЙНОЙ УЧЁТ: время бокового проезда уже
         оплачено ценой `_ch` внутри φ. Мерено: |car_x| 0.351 → 0.203 при вне 0.0 и ударах 0.0."""
-        bc = self.beam_col()
-        if bc is None or getattr(self, "psi", None) is None:
+        bm = self.beam()
+        if bm is None or getattr(self, "psi", None) is None:
             return []
-        cols, _wid, s = bc
+        zs, xs, _wid, s = bm
         nr = self.psi.shape[0]
         r0 = nr - 1
-        _rw = getattr(self, "_rows_w", None)
         if s[r0] <= 0.0:
             return []
         # ⊙ КОНЕЦ ПЛАНА — САМА ЦЕЛЬ, а не исчерпание строк. У жадного спуска концом был обрыв
@@ -1438,22 +1495,18 @@ class EyeField:
         for r in range(r0, -1, -1):
             if s[r] <= 0.0 or len(out) >= int(max_steps):
                 break
-            c = float(np.clip(cols[r], 0, self.psi.shape[1] - 1))
             # ⊗ ЗДЕСЬ БЫЛО `ray_time(out)` ВНУТРИ ЦИКЛА — O(n²) на каждый план: карта этажа показала
             # 47 вызовов за ОДИН толстый тик. Время копится ШАГ ЗА ШАГОМ, как и положено интегралу.
+            # ⊙ И считается оно прямо по `(z, x)`: прежде каждая точка сперва округлялась в номер
+            # строки и столбца, а потом номер разворачивался обратно в `z` и `z·tanθ` — три строки
+            # перевода там, где величина УЖЕ физическая. Округление при этом было не бесплатным:
+            # на дальних строках соседние клетки отстоят на высоты глаза.
             if max_time_s is not None and len(out) >= 2:
-                _p, _q = out[-2], out[-1]
-                _i0, _j0 = int(_p[0]), int(np.clip(round(_p[1]), 0, len(self._th_x) - 1))
-                _i1, _j1 = int(_q[0]), int(np.clip(round(_q[1]), 0, len(self._th_x) - 1))
-                _zf, _tx = self._z_floor, self._th_x
-                _dzs = float(_zf[_i1] - _zf[_i0])
-                _dxs = float(_zf[_i1] * np.tan(_tx[_j1]) - _zf[_i0] * np.tan(_tx[_j0]))
-                _vc = getattr(self, "_vc", None)
-                _acc = _acc + (math.hypot(_dzs, _dxs) / max(float(_vc[_i1, _j1]), 1e-6)
-                               if _vc is not None else 0.0)
+                (_z0, _x0), (_z1, _x1) = out[-2], out[-1]
+                _acc += math.hypot(_z1 - _z0, _x1 - _x0) / max(self._v_at(_z1, _x1), 1e-6)
                 if _acc >= float(max_time_s):
                     break
-            out.append((float(r if _rw is None or len(_rw) != nr else _rw[r]), c))
+            out.append((float(zs[r]), float(xs[r])))
             if gm_rows[r]:
                 break
         return out
@@ -1468,15 +1521,25 @@ class EyeField:
         vc = getattr(self, "_vc", None)
         if vc is None or len(tr) < 2:
             return 0.0
-        zf, thx = self._z_floor, self._th_x
+        # ⊙ Точки плана УЖЕ физические (`z`, `x`), поэтому интеграл берётся прямо по ним. Прежде
+        # каждая пара сперва округлялась в номер строки и столбца, а затем номер разворачивался
+        # обратно в `z` и `z·tanθ` — перевод туда и обратно ради величины, которая и так есть.
         t = 0.0
-        for (r0, c0), (r1, c1) in zip(tr[:-1], tr[1:]):
-            i0, j0 = int(r0), int(np.clip(round(c0), 0, len(thx) - 1))
-            i1, j1 = int(r1), int(np.clip(round(c1), 0, len(thx) - 1))
-            dz = float(zf[i1] - zf[i0])
-            dx = float(zf[i1] * np.tan(thx[j1]) - zf[i0] * np.tan(thx[j0]))
-            t += math.hypot(dz, dx) / max(float(vc[i1, j1]), 1e-6)
+        for (z0, x0), (z1, x1) in zip(tr[:-1], tr[1:]):
+            t += math.hypot(float(z1 - z0), float(x1 - x0)) / max(self._v_at(z1, x1), 1e-6)
         return t
+
+    def _v_at(self, z, x) -> float:
+        """Достижимая скорость в точке `(z, x)` — единственное место, где план спрашивает СЕТКУ."""
+        vc = getattr(self, "_vc", None)
+        if vc is None:
+            return 0.0
+        c = self.cells([(z, x)])
+        if not c:
+            return 0.0
+        _r, _c = c[0]
+        return float(vc[int(np.clip(_r, 0, vc.shape[0] - 1)),
+                        int(np.clip(round(_c), 0, vc.shape[1] - 1))])
 
     def time_index(self, tr, t_s: float) -> int:
         """Первая точка линии, куда я приеду через `t_s` — план сам себе прямая модель, и время
@@ -1485,17 +1548,12 @@ class EyeField:
             return 0
         # ⊗ ЗДЕСЬ БЫЛО `ray_time(tr[:j+1])` В ЦИКЛЕ — тот же O(n²), что и в `trajectory`, и карта
         # этажа поймала их вместе: 47 вызовов за один толстый тик. Интеграл копится ОДНИМ проходом.
-        vc = getattr(self, "_vc", None)
-        if vc is None:
+        if getattr(self, "_vc", None) is None:
             return len(tr) - 3
-        zf, tx = self._z_floor, self._th_x
         acc = 0.0
         for j in range(1, len(tr)):
-            (r0, c0), (r1, c1) = tr[j - 1], tr[j]
-            i0, j0 = int(r0), int(np.clip(round(c0), 0, len(tx) - 1))
-            i1, j1 = int(r1), int(np.clip(round(c1), 0, len(tx) - 1))
-            acc += math.hypot(float(zf[i1] - zf[i0]),
-                              float(zf[i1] * np.tan(tx[j1]) - zf[i0] * np.tan(tx[j0])))                 / max(float(vc[i1, j1]), 1e-6)
+            (z0, x0), (z1, x1) = tr[j - 1], tr[j]
+            acc += math.hypot(float(z1 - z0), float(x1 - x0)) / max(self._v_at(z1, x1), 1e-6)
             if acc >= t_s:
                 return min(j, len(tr) - 3)
         return len(tr) - 3
@@ -1512,9 +1570,12 @@ class EyeField:
     # переключает бассейн скачком. У момента производной такого рода нет — он движется непрерывно.
 
     def to_image(self, pts):
-        """Обратная проекция — ТОЖДЕСТВО (плюс смещение первой строки). Ради него держались профиль
-        близости и двоичный поиск по нему; здесь их нет, потому что проецировать некуда."""
-        return [(float(r) + self.y0, float(c)) for (r, c) in pts]
+        """`[(z, x)] → пиксели кадра.` Единственный перевод — через `cells`, плюс смещение строки.
+
+        ⊙ Прежде это было ТОЖДЕСТВО, потому что план и приходил в номерах клеток. Теперь план
+        физический, и обратная проекция снова стала тем, чем называется, — но живёт она в ОДНОМ
+        месте, а не у каждого читателя."""
+        return [(float(r) + self.y0, float(c)) for (r, c) in self.cells(pts)]
 
     @property
     def amp(self):
@@ -1525,13 +1586,29 @@ class EyeField:
         ps = getattr(self, "psi", None)
         return None if ps is None else np.abs(ps)
 
-    def phi_image(self):
-        """КАРТИНКА ПОЛЯ — теперь АМПЛИТУДА, а не время: `|ψ|` и «дошло ли вообще»."""
+    # ⊗ `phi_image` СНЕСЕНА: ноль читателей во всём репозитории (`wiring_probe`, класс C). Она
+    # отдавала ту же `np.abs(psi)`, что и `amp` строкой выше, вторым именем — а два имени одной
+    # величины есть способ разойтись молча. ⊙ И её остаточный смысл («дошло ли вообще») у волны
+    # выражается самой амплитудой: у неё нет «не дошёл», есть «дошло МАЛО».
+
+    def amp_along(self, pts):
+        """Амплитуда ВДОЛЬ плана — `[(z, x)] → [|ψ|]`, чтобы читатель не индексировал `psi` сам.
+
+        ⚠ `psi` лежит в координатах ВОЛНЫ, а не сетчатки, и всякий, кто брал её по номеру строки
+        плана, читал чужую клетку — молча и правдоподобно. Спрашивать надо величиной."""
         ps = getattr(self, "psi", None)
-        return (None, None) if ps is None else (np.abs(ps), np.abs(ps) > 0.0)
+        zf, x_w = getattr(self, "_zf_w", None), getattr(self, "_x_w", None)
+        if ps is None or zf is None or x_w is None:
+            return []
+        out = []
+        for z, x in pts:
+            r = int(np.argmin(np.abs(np.asarray(zf, float) - float(z))))
+            c = int(np.argmin(np.abs(np.asarray(x_w[r], float) - float(x))))
+            out.append(float(np.abs(ps[r, c])))
+        return out
 
     def lane_paths(self, max_steps=24, max_time_s=None):
-        """АЛЬТЕРНАТИВЫ ЕСТЬ САМА ПЛОТНОСТЬ. → [(смещение в РАДИАНАХ, путь)] для вьюера.
+        """АЛЬТЕРНАТИВЫ ЕСТЬ САМА ПЛОТНОСТЬ. → `[(смещение по x, [(z, x)])]`, высот глаза.
 
         ⊗⊗⊗⊗ ЗДЕСЬ ЗАПУСКАЛСЯ ВТОРОЙ СПУСК ИЗ ГИПОТЕТИЧЕСКОГО МЕСТА — «если бы я был там, куда бы
         повело». Вопрос верный, ответ был обходным: у `min` один путь, поэтому чтобы увидеть второй,
@@ -1547,25 +1624,28 @@ class EyeField:
         перестроения, и чинить надо цену."""
         w = self._density()
         b = self.beam()
-        if w is None or b is None:
+        x_w = getattr(self, "_x_w", None)
+        if w is None or b is None or x_w is None:
             return []
-        mean, _wid, s = b
+        zs, mean, _wid, s = b
         base = self.trajectory(max_steps=max_steps, max_time_s=max_time_s)
         if len(base) < 3:
             return []
-        rows = [int(r) for r, _ in base]
-        idx = np.arange(len(self._th_x), dtype=float)
+        # ⊗⊗ ЗДЕСЬ ПЛАН ПЕРЕВОДИЛСЯ ОБРАТНО В НОМЕРА СТРОК (`int(r)`) и ими индексировались массивы
+        # ВОЛНЫ — то есть строки сетчатки под видом строк волны. При 149 против 72 это `IndexError`
+        # либо чужая клетка; ловилось только тем, что участок стоял под `except`. Теперь квантиль
+        # берётся по строкам волны, а наружу уходит `x`, как и у самого луча.
+        rows = [int(np.argmin(np.abs(zs - float(z)))) for z, _ in base]
         out = []
         for q in (0.15, 0.85):
-            th_q = np.full(len(mean), np.nan)
+            x_q = np.full(len(mean), np.nan)
             for r in rows:
                 if s[r] <= 0.0:
                     continue
                 cw = np.cumsum(w[r]) / s[r]
-                th_q[r] = float(np.interp(q, cw, self._th_x))
-            pts = [(float(r), float(np.interp(th_q[r], self._th_x, idx)))
-                   for r in rows if np.isfinite(th_q[r])]
+                x_q[r] = float(np.interp(q, cw, np.asarray(x_w[r], float)))
+            pts = [(float(zs[r]), float(x_q[r])) for r in rows if np.isfinite(x_q[r])]
             if len(pts) >= 3:
-                off = float(th_q[rows[len(rows) // 2]] - mean[rows[len(rows) // 2]])
+                off = float(x_q[rows[len(rows) // 2]] - mean[rows[len(rows) // 2]])
                 out.append((off, pts))
         return out
