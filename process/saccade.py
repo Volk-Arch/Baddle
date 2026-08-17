@@ -193,7 +193,8 @@ def saccade(frame: np.ndarray, foveate, n_fixations: int = 1,
             prev: "np.ndarray | None" = None,
             fovea_px: "tuple[int, int]" = FOVEA_PX,
             bias: "tuple[float, float, float] | None" = None,
-            hold: "dict | None" = None):
+            hold: "dict | None" = None,
+            gaze: "tuple[float, float] | None" = None):
     """Jump the fovea across the priority map; foveate (recognise) each fixation; inhibit-of-return.
 
     `foveate(crop) -> (concept|None, score)` is the existing vision recognition — saccades only
@@ -230,7 +231,16 @@ def saccade(frame: np.ndarray, foveate, n_fixations: int = 1,
     for _ in range(max(1, n_fixations)):
         if not np.any(prio > 0):
             break
-        if hold is not None and not fixations:
+        if gaze is not None and not fixations:
+            # ⭐⭐⭐⭐⭐ ВЫБОР ДЕЛАЕТСЯ ОДИН РАЗ ЗА КАДР, И ЕСЛИ ОН УЖЕ СДЕЛАН — ЗДЕСЬ ЕГО ПРИНИМАЮТ.
+            # ⊗ Прежде выбирали дважды: ездовой тик ставил фовею своей картой приоритета, а затем
+            # САМ ЖЕ звал перцептивный вход, и тот выбирал заново своей. Две фиксации на одном кадре
+            # — это два глаза, даже когда физика удержания у них общая. У человека саккад 3-4 в
+            # СЕКУНДУ, то есть меньше одной за тик: два выбора за кадр невозможны анатомически.
+            # ⊙ Кто первый на кадре, тот и объявляет; второй принимает — ровно как сцена принимает
+            # углы сетчатки, а не объявляет свои.
+            gx, gy = float(gaze[0]), float(gaze[1])
+        elif hold is not None and not fixations:
             # ⊙⊙⊙ ПЕРВАЯ фиксация — это НЕ выбор, это СОСТОЯНИЕ: глаз стоит там, где стоял, пока
             # соперник не перекроет его запас. Всё, что дальше в цикле, — старый режим сканирования
             # (n_fixations > 1), и по умолчанию его больше нет: у глаза одна фовея.

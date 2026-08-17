@@ -2129,10 +2129,17 @@ class VideoStream:
                 # кормил тот, у которого состояния не было. Строки не переехали «для красоты»:
                 # пока копия была одна на два тракта, «взгляд стоит» было верно про руль и ложно
                 # про карту, а прочесть это по коду было нельзя.
+                # ⭐⭐⭐⭐⭐ ДЕРЖАТЕЛЬ ОДИН НА ВЕСЬ СУБСТРАТ, И ЖИВЁТ ОН У `Runtime`. Физику 08-16 свели
+                # в одно место (`hold_gaze`), а СОСТОЯНИЕ оставили врозь: здесь `_gaze_state`, у
+                # перцептивного входа `_gaze_hold`. Мерено 08-18 инвентаризацией: `hold_gaze` 4.2
+                # вызова за толстый тик при ДВУХ разных состояниях — то есть на одном кадре стояли
+                # две фовеи, каждая в своём месте, и обе называли себя «взглядом».
+                # ⊙ Одна физика на два состояния — это по-прежнему два глаза: у человека фовея одна,
+                # и она не может смотреть в две точки, сколько бы карт приоритета ни было.
                 from process.saccade import hold_gaze
-                st = getattr(self, "_gaze_state", None)
+                st = getattr(self.rt, "_gaze_hold", None)
                 if st is None:
-                    st = self._gaze_state = {}
+                    st = self.rt._gaze_hold = {}
                 gx, gy = hold_gaze(prio, st)
             except Exception:
                 gx, gy = 0.5, 0.5
@@ -3383,8 +3390,12 @@ class VideoStream:
         # this scan (a place's episodes are an O(store) walk — it is not run twice), so the act
         # inherits «что там впереди» for free instead of asking the hippocampus on its own tick.
         self.rt._ahead_expect = (ahead.get("expect"), float(ahead.get("confidence") or 0.0))
+        # ⭐ ГЛАЗ ОДИН: взгляд этого кадра уже выбран выше (`_select_gaze` ⊕ общий держатель), и
+        # перцептивный вход его ПРИНИМАЕТ. Без этого он выбирал бы заново — вторая фовея на том же
+        # кадре, с которой карту мест кормил один глаз, а руль вёл другой.
         res = self.rt.feed_visual_field(frame, n_fixations=self.n_fixations, depth=depth_now,
-                                        expect=expected, mu=float(expected_conf))
+                                        expect=expected, mu=float(expected_conf),
+                                        gaze=getattr(self, "_gaze", None))
         scene = res.get("scene", [])
         focus = self._focus(res.get("fixations", []), expected)   # MAGNO — loudest wave (recognition + PE boost)
         # PARVO integration window — узнавание накапливается за окно (~200ms), осознание устойчиво и

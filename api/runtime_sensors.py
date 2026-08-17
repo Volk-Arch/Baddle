@@ -3142,7 +3142,8 @@ class SensorsMixin:
                           n_fixations: int = 1, depth: "np.ndarray | None" = None,
                           expect: "str | None" = None, mu: float = 0.0,
                           frame_right: "np.ndarray | None" = None,
-                          law: "dict | None" = None) -> dict:
+                          law: "dict | None" = None,
+                          gaze: "tuple[float, float] | None" = None) -> dict:
         """The eye SCANS a scene — saccades the fovea across it and feeds each fixation through
         feed_image (perceive + recognise + close the loop). A whole frame drowns the object in
         background (real video: cat/dog ~68%); the fovea ON the object resolves it (~85%). The
@@ -3226,8 +3227,16 @@ class SensorsMixin:
         _hold = getattr(self, "_gaze_hold", None)
         if _hold is None:
             _hold = self._gaze_hold = {}
+        # ⭐ ВЗГЛЯД, УЖЕ ВЫБРАННЫЙ НА ЭТОМ КАДРЕ, ПРИНИМАЕТСЯ, А НЕ ВЫБИРАЕТСЯ ЗАНОВО. Ездовой тик
+        # ставит фовею до того, как позвать этот вход, и второй выбор дал бы ВТОРУЮ фовею на том же
+        # кадре (мерено: `hold_gaze` 4.2 вызова за тик при двух состояниях). Держатель теперь один
+        # и общий, поэтому принятый взгляд в него же и записывается — иначе `see_object` и мозаика
+        # прочитали бы прошлое положение глаза.
+        if gaze is not None:
+            _hold["gaze"] = (float(gaze[0]), float(gaze[1]))
         fixations = saccade(arr, foveate, n_fixations=n_fixations,
-                            prev=getattr(self, "_visual_field_prev", None), bias=bias, hold=_hold)
+                            prev=getattr(self, "_visual_field_prev", None), bias=bias, hold=_hold,
+                            gaze=gaze)
         self._visual_field_prev = arr
         aH, aW = arr.shape[:2]                       # hold the scan's fixations (norm pos + foveal crop) so the
         self._last_fixations = [((f["pos"][0] / aW, f["pos"][1] / aH), f["foveal"])   # recall can MOSAIC them —
