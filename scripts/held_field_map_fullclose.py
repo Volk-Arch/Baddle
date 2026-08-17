@@ -86,10 +86,17 @@ def main():
     # streams down ∝ v (corr 0.75; forward_speed_probe), where commanded throttle ANTI-correlates
     # (-0.61 — it's effort, not speed). frames are per-held-snapshot; smooth the flow, align to sample
     # times, calibrate to path with ONE body scalar (flow→metres, GT stand-in for the proprio gain).
-    from process.video import _ground_flow
-    gflow = np.array([_ground_flow(frames[k - 1], frames[k]) if k > 0 else 0.0 for k in range(len(frames))])
-    gflow = np.convolve(gflow, np.ones(5) / 5, mode="same")
-    v_raw = np.interp(t, hts, gflow)
+    # ⊗⊗⊗⊗ ТЕМП БОЛЬШЕ НЕ БЕРЁТСЯ У ЗЕМЛИ — `_ground_flow` СНЕСЁН 08-14, И НЕ ЗА НЕНАДОБНОСТЬЮ, А
+    # ЗАМЕРОМ: против истины мира земля давала **×0.206** от настоящего темпа во ВСЕХ трёх формах
+    # (`motion_readout_gate`, закрыт отрицательно 08-10) ⇒ **скорость знает ТЕЛО** (интеграл `g_lon`),
+    # а не картинка. Комментарий выше («corr 0.75, throttle анти-коррелирует») — запись о том, ПОЧЕМУ
+    # орган заводился; он остаётся как история, но величина взята у тела.
+    # ⊙ На ЗАПИСИ телом служит одометрия захвата (`poses`) — это тот же собственный сигнал, только
+    # снятый миром, а не проприоцепцией. Даровым он не является: замыкание петли и в живом виде
+    # питается ЭФФЕРЕНТНОЙ КОПИЕЙ, а не зрением.
+    v_raw = np.interp(t, hts, np.abs(np.asarray(poses[:len(frames), 4], dtype=float))
+                      if poses is not None and poses.shape[1] > 4
+                      else np.ones(len(frames)))
     s_v = gt_path / max(1e-6, float((v_raw * dts).sum()))
     v = v_raw * s_v
     # HEADING from the GYROSCOPE (semicircular canals) — direct yaw-rate, |corr| 0.93 with GT vs

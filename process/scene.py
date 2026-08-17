@@ -133,7 +133,7 @@ class Scene:
         # разрыв обязан быть посчитан РАНЬШЕ неё. Прежний порядок отдал бы ей `edge` ПРОШЛОГО тика
         # (а на первом — `None`), и правка выглядела бы работающей, будучи сдвинутой на такт: ровно
         # тот молчаливый стык, который не падает и не виден ни одному счётчику.
-        self.chroma, self.edge = self._chroma_edge(getattr(self, "_img", None))
+        self.chroma, self.edge = self._chroma_edge(getattr(self, "_img", None))   # ⊙окно: `chroma` читает `scene_truth_probe`
         self.regions = self._regions()
         if self._prev_z is not None and np.shape(self._prev_z) == np.shape(self.z):
             dz = (self._prev_z - self.z) / max(float(dt), 1e-6)
@@ -215,7 +215,7 @@ class Scene:
         # А сваривает соседей то, что рост не спрашивал ГРАНИЦУ: на шве разрыв встречается в 3.00
         # раза чаще, чем в маске вообще.
         # ⚠ Разрыв обязан быть посчитан РАНЬШЕ разметки — иначе она читает разрыв прошлого тика.
-        self.chroma, self.edge = self._chroma_edge(getattr(self, "_img", None))
+        self.chroma, self.edge = self._chroma_edge(getattr(self, "_img", None))   # ⊙окно: `chroma` читает `scene_truth_probe`
         self.regions = self._regions()
 
         # ⑥ ВРЕМЯ ДО КОНТАКТА — ход дальности, закон Ли. Тот же проход, ни одного нового прибора.

@@ -46,7 +46,9 @@ pin()
 
 
 def main():
-    from process.video import _depth_segments
+    # ⊗ `_depth_segments` снесён 08-16; здесь он звался ради ПОБОЧНОГО — счёта масок, —
+    # поэтому проба переводится на живой орган, а не сносится вместе с вопросом.
+    from process.video import _segment_objects as _seg_live
     from process.carla_host import nearness
     from adapters.phase_visual import px, set_retina, focal_px, fov_deg
 
@@ -153,7 +155,11 @@ def main():
             d = mk(i)
             if d is None:
                 continue
-            ms = _depth_segments(np.asarray(d, dtype=float)) or []
+            # ⚠ Живой орган требует ЗАКОН источника: `figure` спрашивает ход пола, а он
+            # есть геометрия камеры. Запись снята 90°, её и объявляем.
+            ms = _seg_live(None, np.asarray(d, dtype=float), out_hw=(H, W),
+                           law={'fov_deg': 90.0, 'horizon_frac': 0.5,
+                                'eye_h': 1.5}) or []
             cnt.append(len(ms))
             big.append(max((int(np.asarray(m).sum()) for m in ms), default=0) / float(d.size))
             u = np.zeros((H, W), dtype=bool)

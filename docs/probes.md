@@ -136,7 +136,6 @@
 | `foresight_probe` | «за поворотом встречная»: the thing's consequence reaches the act BEFORE the thing. | ✔ | — | — |
 | `forward_speed_probe` | the EYE carries forward speed, not the throttle. | ✔ | — | — |
 | `free_run_probe` | let the substrate live unattended, and look for DEGRADATION. | ✔ | — | — |
-| `gaze_grain_probe` | читалка ГЛАЗА: есть ли периферия, как вещь ВХОДИТ, чем отбор органа отличается | — | — | — |
 | `gaze_persistence_probe` | чем взгляд ДЕРЖИТСЯ сейчас, прежде чем делать его оседанием. | — | — | — |
 | `gaze_tracks_road_probe` | ВЕДЁТ ли взгляд за дорогой, и доходит ли это до руля. | — | ✔ | — |
 | `goal_clamp_probe` | goal_clamp — ЗАЖИМ ЦЕЛИ. Видит ли судья подсудимого (правило ④), и чем цель платит. | ✔ | ✔ | — |
@@ -175,7 +174,6 @@
 | `motion_coherence_probe` | Motion-coherence layer — verify it LIFTS a motion-defined form without phantoming a plain scene. | ✔ | — | — |
 | `motion_energy_probe` | Honest MT reading — ONE mechanism reads text BOTH ways (Igor: «у биологии нет выбора … и так и так»). | ✔ | — | — |
 | `motion_field_probe` | motion_field — ВОССТАНАВЛИВАЕТ ЛИ ОДНА СВЁРТКА ТО, ЧТО МЕРИЛИ ПЯТЬ ПЕРЕБОРОВ. | ✔ | — | — |
-| `motion_readout_gate` | motion_readout — ГЕЙТ ПОДКЛЮЧЕНИЯ: повторяет ли ОДНО поле числа органов на РЕАЛЬНЫХ кадрах. | ✔ | ✔ | — |
 | `name_resonance_probe` | can a metawell RECOGNISE its own name by resonance, or must S2 unfold it? | — | — | — |
 | `near_mass_probe` | КАКАЯ МАССА СЧИТАЕТСЯ БЛИЗКОЙ: своя дальность или дальность ПОЛА под ней. | — | — | — |
 | `newborn_drive_probe` | A newborn substrate must not be BORED. (Igor 2026-07-14: «он на чистом запуске сразу рвётся гонять») | ✔ | — | — |
@@ -183,7 +181,6 @@
 | `object_arc_probe` | object_arc — ДУГА ПРИБЛИЖЕНИЯ: держится ли вещь ОДНОЙ личностью, пока растёт и надвигается. | — | — | — |
 | `object_as_abstraction_probe` | is an OBJECT a chunk of facets, held by its STABLE facet? | ✔ | — | — |
 | `object_as_address_probe` | годится ли УЗНАННЫЙ ПРЕДМЕТ как ключ к месту. | — | — | — |
-| `object_attention_probe` | на что объектная половина тратит себя, и чем это МОЖНО двигать. | — | — | — |
 | `object_carrier_probe` | object_carrier — ЧЕГО СТОИТ КЛЯКСА: замкнут ли контур, из чего маска и что она делает с ГРАНЯМИ. | — | — | — |
 | `object_consequence_probe` | an object carries a CONSEQUENCE, not only a name (красный → стоп), and it | ✔ | — | — |
 | `object_forms_probe` | Object forms — the substrate learns how NAMED things look, draws them from memory, recognises them | ✔ | — | — |

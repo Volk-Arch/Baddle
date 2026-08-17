@@ -885,7 +885,10 @@ class EyeField:
         _rows_w = np.flatnonzero(np.isfinite(self._z_floor))
         if _rows_w.size < 4:
             _rows_w = np.arange(len(self._z_floor))
-        self._rows_w = _rows_w
+        # ⊗ ПУБЛИКАЦИЯ `_rows_w` СНЕСЕНА — ЕЁ ОСИРОТИЛА СВОЯ ЖЕ ПРАВКА. Она существовала ровно
+        # затем, чтобы потребитель мог перевести строку волны в строку сетчатки; после перехода на
+        # физические `z`/`x` переводит `cells()`, и номер наружу не выходит вовсе. Поймал
+        # `wiring_probe` (класс C) в тот же день ⇒ величина остаётся ЛОКАЛЬНОЙ, как ей и положено.
         _zmax_w = float(np.max(self._z_floor[np.isfinite(self._z_floor)]))             if np.isfinite(self._z_floor).any() else 1.0
         _dth_w = self._lam / max(_zmax_w, 1e-6) / 8.0
         _step_w = max(1, int(round(_dth_w / max(float(np.median(np.abs(np.diff(self._th_x)))), 1e-9))))
