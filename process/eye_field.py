@@ -367,7 +367,7 @@ class EyeField:
                 self._z_floor[:, None] * np.tan(self._th_x)[None, :])
 
     # ── build ────────────────────────────────────────────────────────────────
-    def _medium_step(self, mu, free, v_design, scene, st, seen, occ,
+    def _medium_step(self, mu, free, v_design, scene, st, occ,
                      ds_row, nav, nr, w):
         """ШАГ ПОЛЯ: СРЕДА — «с какой скоростью тут вообще можно ехать».
 
@@ -851,7 +851,7 @@ class EyeField:
         mu_here = float(np.median(mu[-3:, max(self._chead - 8, 0):self._chead + 8]))
 
         v_cell, n_med, absorb, gm, goal_phi = self._medium_step(
-            mu, free, v_design, scene, st, seen, occ, ds_row, nav, nr, w)
+            mu, free, v_design, scene, st, occ, ds_row, nav, nr, w)
         _kw = 2.0 * np.pi / max(self._lam, 1e-6)
         # ⭐⭐⭐⭐⭐ ВОЛНА ЧИТАЕТ СЕТЧАТКУ РЕЖЕ, А НЕ СЕТЧАТКА СТАНОВИТСЯ БЕДНЕЕ. Утром я резал МИР под
         # ядро Гюйгенса и был остановлен по делу: разрешение у человека УГЛОВОЕ, и загрублять его
