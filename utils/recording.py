@@ -42,6 +42,8 @@ class Recording:
         self.frames = np.load(os.path.join(self.dir, "frames.npy"), mmap_mode="r")
         dp = os.path.join(self.dir, "depths.npy")
         self._depths = np.load(dp, mmap_mode="r") if os.path.exists(dp) else None
+        rp = os.path.join(self.dir, "frames_right.npy")
+        self._rights = np.load(rp, mmap_mode="r") if os.path.exists(rp) else None
         pp = os.path.join(self.dir, "poses.npy")
         self.poses = np.load(pp) if os.path.exists(pp) else None
         lim = [len(self.frames)]
@@ -66,6 +68,37 @@ class Recording:
     @property
     def has_depth(self) -> bool:
         return self._depths is not None
+
+    # ── ВТОРОЙ ГЛАЗ ─────────────────────────────────────────────────────────────────────────────
+    # ⊗⊗⊗⊗ ДАРОВАЯ ГЛУБИНА ВЫЧИЩАЛАСЬ ДЕСЯТЬ РАЗ И КАЖДЫЙ РАЗ ОТРАСТАЛА, ПОТОМУ ЧТО ЕЁ ЛЕГЧЕ ВЗЯТЬ.
+    # `depths.npy` есть у каждой записи, `frames_right.npy` — не у каждой, и «взять то, что лежит»
+    # всегда короче, чем «спросить, есть ли пара». Отсюда и рецидив: правило было в голове, а не в
+    # коде. ⇒ здесь заводится ОДНО место, где выбор делается ПРАВИЛЬНО САМ, и одно, где неверный
+    # выбор ОБЪЯВЛЯЕТ СЕБЯ вслух (см. `depth`).
+    # ⊙ Мерено 08-17, чего стоит подмена: на той же записи даровая даёт уверенность канала 0.983
+    # против 0.757 у пары, и «найдено» 51.0% против 21.8% — то есть даровая делает орган ВДВОЕ
+    # успешнее, чем он есть. Это не оптимистичная погрешность, это ДРУГОЙ ОРГАН.
+    @property
+    def has_right(self) -> bool:
+        return self._rights is not None
+
+    def right(self, i: int) -> "np.ndarray | None":
+        """Кадр ВТОРОГО ГЛАЗА — то, из чего орган ЗАРАБАТЫВАЕТ глубину."""
+        if self._rights is None:
+            return None
+        a = np.asarray(self._rights[i], dtype=float)
+        a = self._coarsen(a, int(os.environ.get("RT_COARSE_FRAME", 1)))
+        return self._resize(a, int(os.environ.get("RT_RESIZE_W", 0)))
+
+    def feed_kwargs(self, i: int) -> dict:
+        """ЧЕМ КОРМИТЬ СУБСТРАТ НА КАДРЕ `i` — выбор делается ЗДЕСЬ, а не у каждого вызывающего.
+
+        Есть пара глаз ⇒ `frame_right` ⊕ `depth=None`: пусть орган зарабатывает.
+        Пары нет ⇒ `depth` даровая, и это ОБЪЯВЛЕНО в возвращаемом словаре (`gift_depth`), чтобы
+        проба могла напечатать единицу своего свидетельства, а не молчать о ней."""
+        if self._rights is not None:
+            return {"frame_right": self.right(i), "depth": None, "gift_depth": False}
+        return {"depth": self.depth(i), "gift_depth": True}
 
     # ⊙⊙⊙ ЗАГРУБЛЕНИЕ — производная по разрешению, которую можно снять БЕЗ нового захвата.
     # Поднять разрешение нельзя (запись 256×144 и живой мир не запущен), а опустить — можно, и это
@@ -115,9 +148,23 @@ class Recording:
         return self._resize(a, int(os.environ.get("RT_RESIZE_W", 0)))
 
     def depth(self, i: int) -> "np.ndarray | None":
-        """Глубина КАК ЕЁ ВИДИТ ОРГАН — близость, а не метры капчура."""
+        """Глубина КАК ЕЁ ВИДИТ ОРГАН — близость, а не метры капчура.
+
+        ⚠⚠ ЭТО ДАРОВАЯ ГЛУБИНА, И ЕСЛИ У ЗАПИСИ ЕСТЬ ПАРА ГЛАЗ — ЕЁ БРАТЬ НЕЛЬЗЯ. Молчать об этом
+        тоже нельзя: молчание и есть причина, по которой подмена отрастала десять раз. Поэтому здесь
+        она ОБЪЯВЛЯЕТ СЕБЯ ОДИН РАЗ на запись, с именем вызывающего."""
         if self._depths is None:
             return None
+        if self._rights is not None and not getattr(self, "_gift_said", False):
+            self._gift_said = True
+            import inspect as _i
+            _who = "?"
+            for _f in _i.stack()[1:6]:
+                if "utils" + os.sep + "recording.py" not in _f.filename:
+                    _who = f"{os.path.basename(_f.filename)}:{_f.lineno}"
+                    break
+            print(f"  ⚠ ДАРОВАЯ ГЛУБИНА У ЗАПИСИ СО ВТОРЫМ ГЛАЗОМ ({self.name}) — просит {_who}. "
+                  f"Орган на ней ВДВОЕ успешнее, чем есть (мерено 08-17). Правильно: `feed_kwargs(i)`.")
         from process.carla_host import nearness
         d = nearness(np.asarray(self._depths[i], dtype=float))
         d = self._coarsen(d, int(os.environ.get("RT_COARSE_DEPTH", 1)))
