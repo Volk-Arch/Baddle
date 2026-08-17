@@ -546,7 +546,7 @@ class SensorsMixin:
                 _nearness_noise(dm, PHASE_NOISE_PX))
 
     def see_object(self, image, depth=None, conf=None, noise=None, law=None,
-                   frame_right=None) -> dict:
+                   frame_right=None, scene=None) -> dict:
         """Objects as SELF-LEARNED identities — Igor's «объект = абстракция граней» made live. Each
         segmented object's FACETS (form ⊕ colour ⊕ texture ⊕ structure = `_fuse_recognition`) are the
         members; the object is the chunk-address over them, recognised by RESONANCE against a durable proto
@@ -654,9 +654,16 @@ class SensorsMixin:
                 # `_earned_disparity`, и сюда приезжает тройка: карта ⊕ уверенность ⊕ шум.
                 # ⚠ Кто по-прежнему даёт глубину ГОТОВОЙ, тот и получит `conf=None` — но теперь это
                 # его выбор, а не отсутствие возможности, и он виден `gift_depth_probe`.
+                # ⭐⭐⭐⭐ ЖИВАЯ СЦЕНА ПРИНИМАЕТСЯ, А НЕ СТРОИТСЯ ЗАНОВО. Когда этот вход зовут из
+                # ездового тика, сцена этого кадра УЖЕ построена — на тех же углах, с полным
+                # свидетельством (уверенность ⊕ шум ⊕ картинка ⊕ проезд). Строить вторую значило бы
+                # завести третью выборку и второй набор очертаний на одном кадре: ровно тот класс,
+                # ради снятия которого зрение сводили в одно представление.
+                # ⊙ Без сцены (проба, чат, одиночный кадр) обёртка построит её сама — путь один в
+                # обоих случаях, разница лишь в том, есть ли уже готовое.
                 from process.video import _segment_objects as _seg
                 masks = _seg(arr, depth, out_hw=_np.shape(arr)[:2], law=_law, image=arr,
-                             conf=conf, noise=noise) or None
+                             conf=conf, noise=noise, scene=scene) or None
         except Exception:
             masks = None
         if not masks:
@@ -3143,7 +3150,8 @@ class SensorsMixin:
                           expect: "str | None" = None, mu: float = 0.0,
                           frame_right: "np.ndarray | None" = None,
                           law: "dict | None" = None,
-                          gaze: "tuple[float, float] | None" = None) -> dict:
+                          gaze: "tuple[float, float] | None" = None,
+                          world_scene=None) -> dict:
         """The eye SCANS a scene — saccades the fovea across it and feeds each fixation through
         feed_image (perceive + recognise + close the loop). A whole frame drowns the object in
         background (real video: cat/dog ~68%); the fovea ON the object resolves it (~85%). The
@@ -3258,7 +3266,8 @@ class SensorsMixin:
             # (полукруг), поэтому судить его можно только отсюда — прямой вызов `see_object`
             # глаза не двигает. Раньше пробам приходилось лезть за `_object_last_seen`.
             objects = self.see_object(arr, depth, conf=_cf,
-                                      noise=getattr(self, '_vf_noise', None), law=law)
+                                      noise=getattr(self, '_vf_noise', None), law=law,
+                                      scene=world_scene)
         _sv0, _sc1 = self.CORTICAL_VISUAL_SLOTS[0], self.CORTICAL_CHROMATIC_SLOTS[1]
         _pi_saved = self._channel_precision[_sv0:_sc1].copy()
         self._channel_precision[_sv0:_sc1] = 0.0

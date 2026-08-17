@@ -267,16 +267,22 @@ def _floor_nearness(n_rows: int, n_cols: int, law):
     ⊗ Что это заменяет: двухпроходную медиану строки ⊕ скан горизонта в `ground_domain`. Опора
     перестаёт быть выборкой из того же шума, который по ней и судится.
     """
-    from process.carla_host import nearness as _nearness
+    # ⭐⭐⭐⭐ ОДНА ФИЗИКА — ОДНО ТЕЛО. Здесь стояло второе выражение того же профиля
+    # (`Z = h·f/dy` по номерам строк), и оно ТОЖДЕСТВЕННО угловому: `tan θ = dy/f`, значит
+    # `h·f/dy ≡ h/tan θ` — фокус сокращается. Строчная запись есть ЧАСТНЫЙ СЛУЧАЙ угловой для
+    # равномерной пиксельной сетки, и держать её отдельной значило бы иметь две правды об одном
+    # поле: угловая переживает непостоянный шаг, строчная — нет.
+    # ⊙ Сигнатура остаётся ради тех, кто живёт в СТРОКАХ (пробы на кадровых записях): им дают
+    # строки, углы выводятся здесь, а считает одно место.
     law = law or {}
     fov = float(law.get("fov_deg", 90.0))
     eh = float(law.get("eye_h", 1.5)) or 1.5
     hf = float(law.get("horizon_frac", 0.5))
     f_px = 0.5 * float(n_cols) / max(math.tan(math.radians(fov) * 0.5), 1e-6)
     dy = np.arange(int(n_rows), dtype=float) - hf * float(n_rows)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        z_m = np.where(dy > 1e-6, eh * f_px / np.maximum(dy, 1e-6), np.inf)
-    return np.asarray(_nearness(z_m, eh), dtype=np.float32)
+    # ⚠ Выше горизонта пол лежит на БЕСКОНЕЧНОСТИ, и угол там ≤ 0: `arctan` отдаёт неположительное,
+    # а угловая запись сама переводит это в близость 0 (`tan θ ≤ 0` ⇒ зажим `1e-9` ⇒ `Z → ∞`).
+    return _floor_by_angle(np.arctan(dy / max(f_px, 1e-9)), eh)
 
 
 def _nearness_noise(d, sigma_px: float):
@@ -3393,9 +3399,15 @@ class VideoStream:
         # ⭐ ГЛАЗ ОДИН: взгляд этого кадра уже выбран выше (`_select_gaze` ⊕ общий держатель), и
         # перцептивный вход его ПРИНИМАЕТ. Без этого он выбирал бы заново — вторая фовея на том же
         # кадре, с которой карту мест кормил один глаз, а руль вёл другой.
+        # ⭐ И ЖИВАЯ СЦЕНА ЭТОГО КАДРА ОТДАЁТСЯ ТУДА ЖЕ: она уже построена на углах сетчатки со всем
+        # свидетельством, и второй раз строить её значило бы завести третью выборку на одном кадре.
+        # ⚠ Имя параметра `world_scene`, а не `scene`: внутри того метода `scene` уже занято СПИСКОМ
+        # УЗНАННЫХ КОНЦЕПТОВ, и одноимённый параметр молча затёр бы его — ровно тот класс, что дом
+        # ловит у величин («два имени одной величины») и который у переменных ещё дешевле.
         res = self.rt.feed_visual_field(frame, n_fixations=self.n_fixations, depth=depth_now,
                                         expect=expected, mu=float(expected_conf),
-                                        gaze=getattr(self, "_gaze", None))
+                                        gaze=getattr(self, "_gaze", None),
+                                        world_scene=getattr(self, "_scene", None))
         scene = res.get("scene", [])
         focus = self._focus(res.get("fixations", []), expected)   # MAGNO — loudest wave (recognition + PE boost)
         # PARVO integration window — узнавание накапливается за окно (~200ms), осознание устойчиво и

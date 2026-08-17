@@ -132,7 +132,11 @@ def main():
 
     def so_counted(self, *a, **kw):
         _count("see_object")
-        return _som(self, *a, **kw)
+        _count("see_object(scene=%s)" % ("ЖИВАЯ" if kw.get("scene") is not None else "НЕТ"))
+        out = _som(self, *a, **kw)
+        if isinstance(out, dict) and out.get("static"):
+            _count("see_object → ВЫШЕЛ ПО change-gate (сегментации НЕ БЫЛО)")
+        return out
     type(rt).see_object = so_counted
 
     w = MetaDriveWorld(lights=[], city=True, seed=0, traffic=0.4)
