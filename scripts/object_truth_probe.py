@@ -106,7 +106,16 @@ def _live_frames(n):
 
 
 def _recorded_frames(n):
-    """ЗАПИСЬ — глубина ДАРОВАЯ (второго глаза у неё нет). Тот же выход, что у живого источника."""
+    """ЗАПИСЬ. ⭐ ЕСЛИ У НЕЁ ЕСТЬ ВТОРОЙ ГЛАЗ — ГЛУБИНУ ЗАРАБАТЫВАЕТ ОРГАН, а не берёт даровой.
+
+    ⊗⊗⊗⊗ СТЕРЕО-ЭТАЛОН УЖЕ БЫЛ ЗАПИСАН, А СУДЬЯ ИМ НЕ ПОЛЬЗОВАЛСЯ. Проверено по `media/`:
+    `carla_truth_stereo` и `carla_truth_epic` несут И правый глаз, И семантику, а проба брала
+    `carla_truth`, где правого глаза нет ⇒ кормила тракт ДАРОВОЙ глубиной, у которой уверенность
+    канала 0.983 — и `figure × conf` на ней не судится вовсе.
+    ⚠⚠ И ОДНА ВЕЛИЧИНА ДЕЛАЛА ЗДЕСЬ ДВЕ РАБОТЫ: даровая глубина шла И на вход органу, И судьёй для
+    полос дальности. Первое — ошибка (дом: «даровая ПЕРЕВОРАЧИВАЕТ вердикты»), второе — законно
+    («даровая есть ЭТАЛОН МИРА, а не восприятие»). Теперь врозь: на вход идёт пара глаз, судьёй
+    остаётся даровая."""
     import inspect as _insp
 
     from api.runtime import Runtime
@@ -122,11 +131,17 @@ def _recorded_frames(n):
     frames = np.load(fp, mmap_mode="r")
     sems = np.load(sp, mmap_mode="r")
     deps = np.load(dp, mmap_mode="r")
+    rp = os.path.join(DATA, "frames_right.npy")
+    rights = np.load(rp, mmap_mode="r") if os.path.exists(rp) else None
+    globals()["_DEPTH_KIND"] = "ЗАРАБОТАННАЯ парой" if rights is not None else "ДАРОВАЯ"
     rt = Runtime(auto_load=False)
     acc = set(_insp.signature(rt.feed_video_frame).parameters)
     for i in range(min(n, len(frames))):
-        d = _nr(np.asarray(deps[i], dtype=float))
-        kw = dict(depth=d, depth_law=_LAW, skip_recall=True, dt=0.06, thin=False)
+        d = _nr(np.asarray(deps[i], dtype=float))       # ⊙ ТОЛЬКО судья, не вход
+        kw = dict(depth=(None if rights is not None else d), depth_law=_LAW,
+                  skip_recall=True, dt=0.06, thin=False)
+        if rights is not None and i < len(rights):
+            kw["frame_right"] = np.asarray(rights[i])
         rt.feed_video_frame(np.asarray(frames[i]), **{k: v for k, v in kw.items() if k in acc})
         yield rt, np.asarray(frames[i]), d, np.asarray(sems[i]), _LAW
 
@@ -284,8 +299,11 @@ def main() -> int:
 
     print()
     _cm = float(np.mean(_conf_seen)) if _conf_seen else float("nan")
-    print(f"{'ЖИВОЙ МИР ⊕ СТЕРЕО' if _live else os.path.basename(DATA) + ' (даровая глубина)'} · "
-          f"кадров {n} · масок на кадр медиана {int(np.median(masks_per)) if masks_per else 0}")
+    # ⚠ ЧЬЯ ГЛУБИНА — ЧАСТЬ ВЕРДИКТА, И ЯРЛЫК ОБЯЗАН ЕЙ СООТВЕТСТВОВАТЬ. Шапка печатала «даровая»
+    # безусловно и соврала бы ровно там, где запись несёт второй глаз.
+    print(f"{'ЖИВОЙ МИР ⊕ СТЕРЕО' if _live else os.path.basename(DATA)} · кадров {n} · "
+          f"глубина {'ЗАРАБОТАННАЯ парой' if _live else globals().get('_DEPTH_KIND', '?')} · "
+          f"масок на кадр медиана {int(np.median(masks_per)) if masks_per else 0}")
     # ⚠ ЕДИНИЦА СВИДЕТЕЛЬСТВА — ЧАСТЬ РЕЗУЛЬТАТА. Уверенность канала печатается всегда: если она
     # вышла единицей, `figure × conf` вырождается в `figure`, и правку про их произведение на этих
     # данных судить НЕЛЬЗЯ — молчание об этом читалось бы как «правка не помогла».
