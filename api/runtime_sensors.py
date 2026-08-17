@@ -4001,10 +4001,8 @@ class SensorsMixin:
         from process.eye_field import BODY_HALF_M as _BH4
         _sway = _sway_frac = _look_frac = 0.0
         if _lw3 and _vms > 0.0:
-            from adapters.phase_visual import RETINA_REF_W as _RW4
             from process.eye_field import sway_amplitude as _swamp
-            _f4 = 0.5 * float(_RW4) / max(_np.tan(_np.radians(float(_fov3)) * 0.5), 1e-9)
-            _amp4 = _swamp(_vms, _f4)        # тормозной путь ⊕ разрешимость ⊕ габарит тела
+            _amp4 = _swamp(_vms)             # размах = база глаз, мерено развёрткой
             if self._head_flip:              # опора параллакса сменилась — голова идёт на другую сторону
                 self._head_side = -int(self._head_side or 1)
                 self._head_flip = False

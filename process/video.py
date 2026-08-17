@@ -318,8 +318,7 @@ def _nearness_noise(d, sigma_px: float):
     return np.asarray(np.where(np.isfinite(g) & (d > 0), g, np.inf) * _s, dtype=np.float32)
 
 
-def _earned_disparity(left, right, with_conf: bool = False, gaze=None,
-                      delayed=None, delayed_base=0.0):
+def _earned_disparity(left, right, with_conf: bool = False, gaze=None, witness=None):
     """ЗАРАБОТАННАЯ ГЛУБИНА — два источника, построенные из РАЗНОГО, сложенные точностью.
 
     Ни один канал не годится один. Мерено на `carla_traffic_1024`, всё в ДИСПАРИТЕТЕ (px) — в той
@@ -460,14 +459,27 @@ def _earned_disparity(left, right, with_conf: bool = False, gaze=None,
     # СОПОСТАВЛЕНИЕ. Обе половины уверенности в одном выражении и в одной шкале с соседями.
     _den = p_st + p_pl
     _num = p_st * d_st + p_pl * d_pl
-    if delayed is not None and abs(float(delayed_base)) > 1e-9:
-        _gp = triangulate(delayed, left, float(delayed_base), gaze=gaze)
-        if _gp is not None:
-            d_pr, coh_pr = _gp
-            _kp = float(baseline()) / abs(float(delayed_base))
-            p_pr = ((coh_pr / coh_pr.max().clamp_min(1e-9)) ** 2 / (PHASE_NOISE_PX * _kp) ** 2)
-            _num = _num + p_pr * d_pr
-            _den = _den + p_pr
+    # ⊙ СВИДЕТЕЛЬСТВО ПРИХОДИТ ГОТОВЫМ — `(диспаритет, когерентность, база)`. Орган зовёт тот, кто
+    # владеет кадрами и своим движением; сюда попадает уже измеренное. Так когерентность достаётся и
+    # второму потребителю (остатку), а сшивка остаётся тем, чем должна быть: «чему из этого верить».
+    if witness is not None:
+        d_pr, coh_pr, b_pr = witness
+        _kp = float(baseline()) / max(abs(float(b_pr)), 1e-9)
+        # ⭐⭐⭐⭐⭐ СВИДЕТЕЛЬСТВО НЕ МОЖЕТ БЫТЬ ТОЧНЕЕ ПРЕДСКАЗАНИЯ, НА КОТОРОМ СТОИ́Т ЕГО ВАРП.
+        # ⊗ Первая редакция дала ему только фазовую ошибку, приведённую к базе (`σ_ф·b/B`), — то
+        # есть точность, РАСТУЩУЮ С БАЗОЙ без предела. Мерено развёрткой (`ST_SWAY_M`): чем длиннее
+        # база, тем ХУЖЕ, монотонно — 20.8 → 21.1 → 21.7% при 0 → 0.08 → 0.20 м. Это не компромисс
+        # однозначности, а систематика: вес рос, а ошибка варпа — нет.
+        # ⊙ Второй член выводится и не заводит величин: задержанный вид приведён к текущей точке по
+        # ПРЕДСКАЗАННОЙ дальности, ошибка предсказания `δZ` даёт в диспаритете ровно `f·b·δZ/Z²`, то
+        # есть СОБСТВЕННУЮ σ канала — ту, что сшивка и так считает. И она НЕ убывает с базой,
+        # поэтому длинная база перестаёт покупать бесконечную точность.
+        #     σ_par² = (σ_ф·b/B)² + σ_канала²
+        _sig0 = (p_st + p_pl).clamp_min(1e-12).rsqrt()
+        p_pr = ((coh_pr / coh_pr.max().clamp_min(1e-9)) ** 2
+                / ((PHASE_NOISE_PX * _kp) ** 2 + _sig0 ** 2))
+        _num = _num + p_pr * d_pr
+        _den = _den + p_pr
     d = _num / _den.clamp_min(1e-12)
     if not with_conf:
         return d.cpu().numpy()
@@ -2909,20 +2921,44 @@ class VideoStream:
                        - float(getattr(self, "_prev_sway", 0.0)))
                 if (_pvs is not None and np.shape(_pvs) == np.shape(lk.src)[:2]
                         and abs(_hb) > 1e-9 and _dmp is not None):
-                    from adapters.phase_visual import baseline as _BLq
+                    # ⚠⚠⚠ `_depth_map` ЕСТЬ БЛИЗОСТЬ, А НЕ ДИСПАРИТЕТ (`_disparity_to_nearness` на
+                    # выходе сшивки), и перевод здесь ОДИН — тот же, которым живёт весь дом:
+                    # `z = Z_MAX·(1 − near/scale)`. Первая редакция читала близость как диспаритет и
+                    # получала правдоподобную, но ЛОЖНУЮ дальность ⇒ варп снимал не тот проезд, и
+                    # третье свидетельство врало тем сильнее, чем больше вес: развёртка по базе шла
+                    # МОНОТОННО ВНИЗ (20.9 → 21.1 → 21.4 → 21.8% при 0 → 0.03 → 0.08 → 0.20 м).
+                    # ⊙ Правдоподобный диапазон — худший вид ошибки единиц: он не падает. Тот же
+                    # класс уже стои́т записанным в `scene.feed_sampled`.
+                    from process.affordance_field import Z_MAX as _ZMH2
+                    from process.carla_host import _DEPTH_SCALE as _SCq
                     _lw2 = depth_law or getattr(self, "_depth_law", None) or {}
-                    _fq = 0.5 * float(np.shape(lk.src)[1]) / max(math.tan(math.radians(
-                        float(_lw2.get("fov_deg", 90.0))) * 0.5), 1e-9)
-                    _zpr = np.abs(np.asarray(_dmp, float))
-                    _zpr = np.where(_zpr > 1e-6, _fq * float(_BLq()) / np.maximum(_zpr, 1e-6), 1e4)
+                    _eh2 = float(_lw2.get("eye_h", 1.5)) or 1.5
+                    _zpr = float(_ZMH2) * _eh2 * (1.0 - np.clip(
+                        np.asarray(_dmp, float), 0.0, _SCq) / _SCq)          # МЕТРЫ, как и `travel`
+                    _zpr = np.maximum(_zpr, 0.5)
                     _dly = _undo_travel(_pvs, self._v_body * _dt_b * rel_thick, _zpr,
                                         (float(_lw2.get("horizon_frac", 0.5)) * np.shape(lk.src)[0],
                                          0.5 * np.shape(lk.src)[1]),
                                         shift=(0.0, float(self._ego_dx)))
                     _dly_b = _hb
+                # ⭐ ОРГАН ЗОВЁТСЯ СНАРУЖИ, СШИВКА ПРИНИМАЕТ ГОТОВОЕ СВИДЕТЕЛЬСТВО. Пока сшивка
+                # звала орган внутри себя, её побочный продукт — КОГЕРЕНТНОСТЬ задержанной пары —
+                # был недоступен снаружи, а он и есть ответ на «что движется само». Одна операция,
+                # два потребителя: дальность в смесь, когерентность в остаток.
+                # ⚠⚠ ОБА ВИДА В ОДНОЙ ФОРМЕ: `_phase_field` сравнивает формы первым делом и молча
+                # отдаёт `None`. Задержанный вид серый (H,W), `lk.src` цветной (H,W,3) — на этом
+                # свидетельство не входило НИ РАЗУ, и увидеть это можно только счётчиком ПОСЛЕ
+                # органа. Мой прежний счётчик мерил наличие БАЗЫ (59/60) — то есть ПРЕДУСЛОВИЕ, а
+                # не сам вход, и потому усыпил.
+                _wit = None
+                _gnow = np.asarray(lk.grey_src, dtype=np.float32)
+                if _dly is not None and np.shape(_dly) == np.shape(_gnow):
+                    _gp = triangulate(_dly, _gnow, float(_dly_b),
+                                      gaze=getattr(self, "_gaze", None))
+                    if _gp is not None:
+                        _wit = (_gp[0], _gp[1], float(_dly_b))
                 _got = _earned_disparity(lk.src, np.asarray(frame_right), with_conf=True,
-                                         gaze=getattr(self, "_gaze", None),
-                                         delayed=_dly, delayed_base=_dly_b)
+                                         gaze=getattr(self, "_gaze", None), witness=_wit)
                 # ⊙ ОПОРА И СТОЙКА ЗАПОМИНАЮТСЯ ВМЕСТЕ, и тут же голова идёт на другую сторону:
                 # между этим кадром и следующим разнос выйдет `2·B` ПО ПОСТРОЕНИЮ, а не через раз.
                 self._prev_src_grey = np.asarray(lk.grey_src if hasattr(lk, "grey_src")

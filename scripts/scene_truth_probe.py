@@ -58,6 +58,9 @@ FRAMES = int(os.environ.get("ST_FRAMES", 60))
 SEED = int(os.environ.get("ST_SEED", 0))
 #: кто ведёт: 0 — опорный водитель ПРОБЫ (один маршрут в обеих ветках), 1 — сам субстрат
 SELF_DRIVE = os.environ.get("ST_DRIVE", "0") == "1"
+
+#: развёртка по размаху боковой стойки, МЕТРЫ — ручка прибора (см. цикл ниже)
+SWAY_M = float(os.environ["ST_SWAY_M"]) if os.environ.get("ST_SWAY_M") else None
 THR = float(os.environ.get("ST_THR", 0.3))
 
 
@@ -75,6 +78,14 @@ def main():
     from process.metadrive_world import MetaDriveWorld
     from process.carla_host import _DEPTH_SCALE as _SC
     rt = Runtime(auto_load=False)
+    # ⊗⊗⊗⊗ РАЗВЁРТКА ПРАВИТ САМ АКТ, А НЕ МИР. Первая редакция подменяла команду В МИРЕ
+    # (`w.sway(B)`), оставив субстрату его собственный размах: мир двигал голову на 0.20 м, а орган
+    # считал базу 0.003 м — и «чем больше база, тем хуже» было артефактом ПРИБОРА, а не свойством
+    # органа (на синтетике он даёт 20.4 м против истинных 20.0 при том же B). ⇒ подменять надо
+    # ВЕЛИЧИНУ, КОТОРУЮ ЗНАЮТ ОБА, иначе судья кормит подсудимого ложью о его же акте.
+    if SWAY_M is not None:
+        import process.eye_field as _EF
+        _EF.sway_amplitude = lambda v_ms, f_px, _B=SWAY_M: (_B if float(v_ms) > 0.5 else 0.0)
     acc = set(_insp.signature(rt.feed_video_frame).parameters)
     w = MetaDriveWorld(lights=[], city=True, seed=SEED, traffic=0.4)
     st = th = 0.0
@@ -97,6 +108,10 @@ def main():
         # свидетельство не входит вовсе. ⚠ Признак этой болезни уже поймали числом: правка тракта
         # дала числа, идентичные до третьего знака, — «правка не в тракте», потому что база нулевая.
         # ⊙ Руль и газ судья по-прежнему держит СВОИ: акт головы не влияет на маршрут.
+        # ⊙⊙ РАЗВЁРТКА ПО РАЗМАХУ (`ST_SWAY_M`) — ручка ПРИБОРА, а не органа: размах стойки есть
+        # КОМПРОМИСС (длинная база точнее вдали, но у фазы конечный диапазон однозначности, и вблизи
+        # она заворачивается), а выбирать компромисс надо ЗАМЕРОМ. Без переменной идёт то, что
+        # вывело тело.
         _m0 = tr.get("motor") or {}
         w.sway(float(_m0.get("sway", 0.0)))
         if SELF_DRIVE:

@@ -227,7 +227,7 @@ def main():
                 if _s_h - float(flip_s) >= TRAVEL:
                     side = -side
                     flip_s = _s_h
-                sw_cmd = side * sway_amplitude(float(world.speed), f_px)
+                sw_cmd = side * sway_amplitude(float(world.speed))
                 world.sway(sw_cmd)
             world.step(0.06, steer=0.0, throttle=0.35)
             frame = world.render()
