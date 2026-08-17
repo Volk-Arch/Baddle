@@ -202,7 +202,6 @@
 | `parallax_split_probe` | НЕСЁТ ЛИ ПАРАЛЛАКС ДВИЖЕНИЯ ГЛУБИНУ, и разделяет ли слипшееся. | — | — | — |
 | `persistence_probe` | Does what the senses LEARNED survive a restart? (Igor 2026-07-14, «персистентность в первую очередь») | ✔ | — | — |
 | `persona_probe` | a starter persona gives a cold substrate an honest POSTURE. | ✔ | — | — |
-| `phi_flicker_probe` | МЕРЦАНИЕ РЕШЕНИЯ: дрожит ли φ между тиками СИЛЬНЕЕ СВОЕГО УРОВНЯ. | ✔ | ✔ | — |
 | `phonemic_sequence_probe` | Phonemic-channel sequence probe — what can the shared word-form path tell apart? | ✔ | — | — |
 | `place_abstraction_probe` | is a place a DRIFTING ABSTRACTION of objects, identified by its accumulated | — | — | — |
 | `place_address_probe` | a place gets an ADDRESS in the shared field: superpose of what stands in it. | ✔ | — | — |
