@@ -107,7 +107,7 @@ class Scene:
         return self
 
     def feed_sampled(self, near, conf=None, floor=None, noise=None, img=None, travel=0.0,
-                     dt=0.06, near_scale=16.0):
+                     dt=0.06, near_scale=16.0, z_mo=None, sigma_mo=None):
         """ОДИН ПРОХОД НА УЖЕ ВЫБРАННЫХ ПО УГЛАМ КАРТАХ — без второй выборки и без второй сетки.
 
         `near` — БЛИЗОСТЬ канала на углах сетчатки (то, что тракт зовёт `depth_f`), `conf` — её же
@@ -127,6 +127,38 @@ class Scene:
         self.near = n
         self.z = np.clip(Z_MAX * (1.0 - np.clip(n, 0.0, near_scale) / max(near_scale, 1e-9)),
                          Z_MIN, Z_MAX)
+        # ⭐⭐⭐⭐⭐ ТРЕТЬЕ СВИДЕТЕЛЬСТВО — ХОД, И ВХОДИТ ОНО ТОЧНОСТЬЮ, А НЕ ГОЛОСОМ. Пара слепнет с
+        # дальностью по своей базе (64 мм), плоскость ложна на всём, что торчит; у хода база есть
+        # ПРОЕЗД и она растёт ⇒ на торчащем 8-30 высот он мерен вдвое точнее канала (6.30 против
+        # 11.19 · 9.93 против 17.94, `range_world_gate` ⑩).
+        # ⊙⊙ Складывается ОБРАТНЫМИ ДИСПЕРСИЯМИ — тем же законом, каким канал сшивает фазу с
+        # плоскостью: у кого ошибка меньше, тот и весит больше, и арбитра не нужно. Ошибка канала
+        # берётся в тех же единицах, что у хода: шум близости переводится в дальность тем же
+        # множителем (`Z_MAX/scale`) и делится на уверенность — где канал не уверен, он и тяжелее.
+        # ⚠ Никакого «где пол, где торчит» здесь не спрашивается и спрашиваться не должно: обе
+        # ошибки честны, и разделение зон выходит САМО — на полу канал точен и побеждает, вдали на
+        # торчащем он расходится с плоскостью, `conf` падает, и ход перевешивает.
+        if z_mo is not None and sigma_mo is not None and np.shape(z_mo) == n.shape:
+            _sm = np.asarray(sigma_mo, float)
+            _nz0 = (np.asarray(noise, float) if noise is not None and np.ndim(noise) else
+                    np.full(n.shape, 1e-3))
+            _sc_ch = (np.asarray(_nz0, float) * Z_MAX / max(near_scale, 1e-9)
+                      / np.maximum(self.conf, 1e-3))
+            _w_ch = 1.0 / np.maximum(_sc_ch, 1e-6) ** 2
+            _w_mo = np.where(np.isfinite(_sm) & np.isfinite(z_mo),
+                             1.0 / np.maximum(_sm, 1e-6) ** 2, 0.0)
+            _den = _w_ch + _w_mo
+            self.z = np.where(_den > 0.0,
+                              (self.z * _w_ch + np.nan_to_num(z_mo, nan=0.0) * _w_mo) / _den,
+                              self.z)
+            self.z = np.clip(self.z, Z_MIN, Z_MAX)
+            # ⊙ БЛИЗОСТЬ ИДЁТ ЗА ДАЛЬНОСТЬЮ, иначе `figure` будет судить ДОканальную величину, а
+            # поглощение — послеканальную: одна сцена, две правды. Перевод тот же, что и обратный.
+            self.near = n = np.clip(near_scale * (1.0 - self.z / Z_MAX), 0.0, near_scale)
+            # ⊙ И уверенность растёт от второго свидетельства ровно настолько, насколько упала
+            # общая ошибка: `σ` смеси есть `1/√Σw`, и сравнивается она со своей же прежней.
+            self.conf = np.clip(np.where(_den > 0.0, self.conf * np.sqrt(_den / np.maximum(_w_ch, 1e-12)),
+                                         self.conf), 0.0, 1.0)
         self._floor = None if floor is None else np.asarray(floor, float).reshape(-1)
         self._noise = noise
         self._travel += max(float(travel), 0.0)

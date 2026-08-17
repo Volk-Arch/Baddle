@@ -540,10 +540,14 @@ class SensorsMixin:
                                 gaze=getattr(self, "_vf_gaze", None))
         if got is None or got[0] is None:
             return None, None, None
-        dm, dc = got
+        # ⊙ ТРОЙКА ИДЁТ ИЗ ОДНОГО МЕСТА: карта ⊕ уверенность ⊕ СВОЯ ошибка сшивки. Прежде третьей
+        # величиной была константа `PHASE_NOISE_PX` — ошибка ОДНОЙ ФАЗЫ, — и вес канала считался по
+        # чужой погрешности (см. `_earned_disparity`).
+        dm, dc = got[0], got[1]
+        _sg = got[2] if len(got) > 2 and got[2] is not None else PHASE_NOISE_PX
         return (_disparity_to_nearness(dm),
                 None if dc is None else _np.asarray(dc, dtype=_np.float32),
-                _nearness_noise(dm, PHASE_NOISE_PX))
+                _nearness_noise(dm, _sg))
 
     def see_object(self, image, depth=None, conf=None, noise=None, law=None,
                    frame_right=None, scene=None) -> dict:

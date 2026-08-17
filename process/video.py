@@ -309,8 +309,13 @@ def _nearness_noise(d, sigma_px: float):
     f_px = (w * 0.5) / max(math.tan(math.radians(float(_fov())) * 0.5), 1e-6)
     with np.errstate(divide="ignore", invalid="ignore"):
         g = (_SC * f_px * float(_base())) / (_VIEW * np.square(d))
-    return np.asarray(np.where(np.isfinite(g) & (d > 0), g, np.inf) * float(sigma_px),
-                      dtype=np.float32)
+    # ⊙ `sigma_px` бывает и КАРТОЙ: с 08-18 канал отдаёт СВОЮ ошибку сшивки поклеточно (у неё есть
+    # где быть меньше — там, где говорят обе половины). Скаляр остаётся законным входом для тех,
+    # кто спрашивает орган о его типичной ошибке, а не о клетке.
+    _s = np.asarray(sigma_px, dtype=np.float32)
+    if _s.ndim and _s.shape != d.shape:
+        _s = np.float32(np.nanmedian(_s)) if np.isfinite(_s).any() else np.float32(0.0)
+    return np.asarray(np.where(np.isfinite(g) & (d > 0), g, np.inf) * _s, dtype=np.float32)
 
 
 def _earned_disparity(left, right, with_conf: bool = False, gaze=None):
@@ -451,7 +456,17 @@ def _earned_disparity(left, right, with_conf: bool = False, gaze=None):
     # в `docs/principles.md` ДО этой, третьей его реализации.
     agree = 1.0 / (1.0 + (d_st - d_pl).abs() * torch.minimum(p_st, p_pl).sqrt())
     conf = torch.where(p_pl > 0, agree, coh / coh.max().clamp_min(1e-9))
-    return d.cpu().numpy(), conf.cpu().numpy()
+    # ⭐⭐⭐⭐⭐ КАНАЛ ОТДАЁТ СВОЮ ОШИБКУ, А НЕ ОШИБКУ СВОЕЙ ПОЛОВИНЫ. Сшивка складывает ТОЧНОСТЯМИ
+    # (`p_st + p_pl`), значит её `σ` есть `1/√(p_st + p_pl)` — и она МЕНЬШЕ обеих составляющих там,
+    # где обе говорят, и берёт лучшую там, где молчит одна. Наружу же уходила КОНСТАНТА
+    # `PHASE_NOISE_PX` — ошибка ОДНОЙ ФАЗЫ, — и потому вдали, где канал держит ПЛОСКОСТЬ, его
+    # ошибка выглядела огромной.
+    # ⊗ Что это стоило, мерено 08-18 при подключении хода третьим свидетельством: σ канала выходила
+    # 30.3 против 9.8 у хода, доля веса у хода **0.98** — он вытеснял канал даже на дальних, где
+    # сам хуже (20.87 против 6.82). Вес, посчитанный по чужой ошибке, есть тот же класс, что
+    # «величина без места рождения»: сравнивались две РАЗНЫЕ вещи.
+    sig = (p_st + p_pl).clamp_min(1e-12).rsqrt()
+    return d.cpu().numpy(), conf.cpu().numpy(), sig.cpu().numpy()
 
 
 from adapters.phase_visual import box_filter as _box  # noqa: E402  — общий, см. там
@@ -2784,13 +2799,22 @@ class VideoStream:
                 # ⚠ На ТИК это не влияет и не должно: поэлементные проходы там 2%, а стена — GPU и
                 # рендер (мерено `video_bus_probe`). Правка про ЕДИНСТВО ТИПА и резидент, не про скорость.
                 if _got is not None:
-                    _dm, _dc = _got
+                    _dm, _dc = _got[0], _got[1]
+                    # ⊙ ТРЕТЬЯ ВЕЛИЧИНА — СОБСТВЕННАЯ ОШИБКА СШИВКИ, а не константа фазы: канал
+                    # складывает фазу с плоскостью ТОЧНОСТЯМИ, и вдали его держит именно плоскость.
+                    # Пока наружу шла `PHASE_NOISE_PX`, всякий, кто взвешивал канал, брал ошибку
+                    # ОДНОЙ ЕГО ПОЛОВИНЫ (см. `_earned_disparity`).
+                    # ⊗ СШИВКА ОТДАВАЛА СЮДА СВОЮ σ (`1/√(p_st+p_pl)`) — верную по существу и
+                    # ОТВЕРГНУТУЮ ЗАМЕРОМ как вес: она вчетверо больше константы фазы там, где
+                    # когерентность мала, и ход в смеси начинал доминировать (торчащее 13.2% → 15.1%).
+                    # Обе величины честны порознь и НЕСРАВНИМЫ между собой, пока у хода нет своей.
+                    _sgm = PHASE_NOISE_PX
                     self._depth_map = None if _dm is None else _disparity_to_nearness(_dm)
                     self._depth_conf = None if _dc is None else np.asarray(_dc, dtype=np.float32)
                     # ⊙ ШУМ КАНАЛА СЧИТАЕТСЯ ЗДЕСЬ, ПОКА ДИСПАРИТЕТ ЕЩЁ В РУКАХ. Дальше он поедет
                     # рядом с картой и уверенностью — гейт притязания сравнивает выступ с ошибкой,
                     # и обе величины обязаны быть в ЕДИНИЦАХ КАНАЛА.
-                    self._depth_noise = None if _dm is None else _nearness_noise(_dm, PHASE_NOISE_PX)
+                    self._depth_noise = None if _dm is None else _nearness_noise(_dm, _sgm)
                 else:
                     self._depth_map = self._depth_conf = None
             elif not parvo:
@@ -3253,6 +3277,84 @@ class VideoStream:
                 # · `tau`), а поле аффорданса читает её как СРЕДУ. До неё каждое звено держало свою
                 # сетку — кадр 144×256, поле 78×256, периферия свою, — и все пять дефектов 08-16
                 # жили НА СТЫКАХ между ними, ни один внутри органа.
+                # ⭐⭐⭐⭐⭐ ДАЛЬНОСТЬ ИЗ ХОДА ВОЗВРАЩАЕТСЯ — В СВОЕЙ ЗОНЕ И СО СВОИМ ВЕСОМ.
+                # ⊗ Утром 08-18 этот расчёт был снесён по вердикту «проигрывает каналу везде», и
+                # вердикт оказался НЕВЕРЕН (поймал Игорь физикой: база пары 0.043 высоты против
+                # проезда 2.2 — в 51 раз короче, значит вдали слепнет ОНА, а не ход). Разбивка по
+                # ДАЛЬНОСТИ × СЛОЮ: на торчащем 8-16 высот ход даёт 6.30 против 11.19 у канала,
+                # 16-30 — 9.93 против 17.94. Прежние срезы шли по УДАЛЕНИЮ ОТ ФИКСАЦИИ, где пол
+                # (80% клеток, и там плоскость точна) топил зону.
+                # ⊙⊙ СЧИТАЕТСЯ НА ЛИНЕЙНОЙ СЕТКЕ И ПО ЯРКОСТИ — иначе неверно ПО ГЕОМЕТРИИ: семейство
+                # есть ЗУМ ВОКРУГ ФОКУСА, а зум линеен в пикселях и НЕ линеен в углах (сетчатка
+                # логарифмична). Судья мерил его тоже на сером кадре, и сопоставимость обязана
+                # держаться. На углы уходит уже ОТВЕТ.
+                _zmo_a = _smo_a = None
+                _gf = np.asarray(lk.field, np.float32)
+                _gf = _gf.mean(-1) if _gf.ndim == 3 else _gf
+                _plf = getattr(self, "_prev_look_full", None)
+                _tr = float(getattr(self, "_par_travel", 0.0)) + abs(float(spd)) \
+                    * float(law.get("v_design", 1.0)) * float(rel_thick) * 0.18
+                _par_dx = float(getattr(self, "_par_dx", 0.0)) + float(dxf)
+                # ⊙⊙⊙⊙ ПОРОГ ПРОЕЗДА ВЫВЕДЕН, А НЕ ВЫБРАН: самая дальняя клетка (`Z_MAX`) обязана
+                # сдвинуться хотя бы НА ОДНУ клетку сравнения, иначе мерить нечего вовсе —
+                # `q·e ≥ 1` при `q = T/Z_MAX` даёт `T ≥ Z_MAX/e` на характерном эксцентриситете.
+                _e_ch = 0.25 * float(np.hypot(np.shape(_gf)[0], np.shape(_gf)[1]))
+                _t_min = float(_ZMH) / max(_e_ch, 1.0)
+                if (_plf is not None and np.shape(_plf) == np.shape(_gf) and _tr >= _t_min
+                        and _thy is not None):
+                    from process.delay_compare import range_from_motion as _rfm2
+                    _hf, _wf2 = float(_gf.shape[0]), float(_gf.shape[1])
+                    _foe2 = (float(law.get("horizon_frac", 0.5)) * _hf,
+                             float(law.get("heading_frac", 0.5)) * _wf2 - 0.5)
+                    # ⊙ ВЕРГЕНЦИЯ — дальность точки, на которой стои́т взгляд: она снимает ходу
+                    # диапазон (см. `range_from_motion`), и без неё семейство садится на тождество.
+                    _zh_fr = float(_ZMH) * (1.0 - np.clip(
+                        locals().get("_depth_frame", depth_f), 0.0, _SCN) / _SCN)
+                    _gz2, _zfx = getattr(self, "_gaze", None), None
+                    if _gz2 is not None and np.ndim(_zh_fr) == 2:
+                        _fy2 = int(np.clip(float(_gz2[1]) * _zh_fr.shape[0], 0, _zh_fr.shape[0] - 1))
+                        _fx2 = int(np.clip(float(_gz2[0]) * _zh_fr.shape[1], 0, _zh_fr.shape[1] - 1))
+                        _zfx = float(_zh_fr[_fy2, _fx2])
+                        _zfx = _zfx if np.isfinite(_zfx) and _zfx > 1e-3 else None
+                    _zm, _agm, _, _ = _rfm2(_gf, _plf, _tr, _foe2, 1.0, float(_ZMH),
+                                            n=16, win=9, shift=(0.0, _par_dx), z_fix=_zfx)
+                    # ⭐⭐⭐⭐ ВЕС ВЫВОДИТСЯ, А НЕ ПОДБИРАЕТСЯ — ТА ЖЕ ФОРМА, ЧТО У ПАРЫ, С ДРУГОЙ БАЗОЙ.
+                    # У пары `σ ∝ z²·δd/(b·f)`; у хода параметр `q = T/Z`, ответ `z = T/q`, значит
+                    # `δz = (z²/T)·δq`, а шаг сетки взят РАЗРЕШЕНИЕМ СРАВНЕНИЯ — одна клетка
+                    # смещения, то есть `δq = 1/e` на эксцентриситете `e`. ⇒ `σ = z²/(T·e)`.
+                    # ⊙ Отсюда всё нужное следует само: вблизи и на малом проезде ход тяжёл и
+                    # проигрывает паре, с накоплением проезда дешевеет, а к краю поля (большой `e`)
+                    # становится точнее. Ни одной подобранной величины.
+                    _rr2, _cc2 = np.mgrid[0:_gf.shape[0], 0:_gf.shape[1]]
+                    _ecc2 = np.maximum(np.hypot(_rr2 - _foe2[0], _cc2 - _foe2[1]), 1.0)
+                    _sig = np.asarray(_zm, float) ** 2 / max(_tr, 1e-3) / _ecc2
+                    _zmo_a = _sample_angles(np.asarray(_zm, float), law, _thy, _thx)
+                    _smo_a = _sample_angles(_sig, law, _thy, _thx)
+                    # ⚠ Согласие органа входит в вес ТОЛЬКО как отказ: где кандидат не лёг ни один,
+                    # величины нет вовсе. Взвешивать им нельзя — мерено, что согласие АНТИ-
+                    # коррелировано с правотой (награждает гладкость).
+                    _agm_a = _sample_angles(np.asarray(_agm, float), law, _thy, _thx)
+                    _smo_a = np.where(np.isfinite(_agm_a) & (_agm_a >= 0.5), _smo_a, np.inf)
+                    # ⭐⭐⭐⭐⭐ ОПОРА ДЕРЖИТСЯ, ПОКА БАЗА РАСТЁТ, А НЕ СБРАСЫВАЕТСЯ ПОСЛЕ КАЖДОГО ОТВЕТА.
+                    # ⊗ Первая редакция обновляла опорный кадр сразу, и база НИКОГДА не превышала
+                    # порога разрешимости: в проде проезд выходил ~0.5 высоты против 2.2 у судьи —
+                    # вчетверо короче, а `σ ∝ 1/T`, то есть орган работал вчетверо хуже, чем мерен.
+                    # Мерено: ход попадал в 21% вызовов сцены и в 27% клеток ⇒ ~6% кадра.
+                    # ⊙⊙ База есть ВРЕМЯ НАКОПЛЕНИЯ, и держать её надо до предела САМОГО СЕМЕЙСТВА:
+                    # зум `s = 1/(1−q)` вырождается при `q → 1`, поэтому опора живёт, пока ближняя
+                    # разрешимая дальность ещё внутри диапазона (`T < Z_MIN`), и обновляется, когда
+                    # содержимое разошлось настолько, что кандидатов больше нет.
+                    # ⇒ ответ есть КАЖДЫЙ тик, а его точность растёт вместе с накопленным проездом.
+                    if _tr >= 1.0:              # `Z_MIN` семейства — ближе него зум не описывает
+                        self._prev_look_full, self._par_travel, self._par_dx = _gf, 0.0, 0.0
+                    else:
+                        self._par_travel, self._par_dx = _tr, _par_dx
+                else:
+                    if _plf is None or np.shape(_plf) != np.shape(_gf):
+                        self._prev_look_full = _gf
+                        self._par_travel, self._par_dx = 0.0, 0.0
+                    else:                       # проезд ещё не набран — копим базу, опору держим
+                        self._par_travel, self._par_dx = _tr, _par_dx
                 _sc = getattr(self, "_scene", None)
                 if _sc is None:
                     from process.scene import Scene as _Scene
@@ -3265,7 +3367,7 @@ class VideoStream:
                 if _ang is not None and _ang[0] is not None:
                     _sc.adopt(_ang[0], _ang[1]).feed_sampled(
                         depth_f, conf=conf_f, floor=_floor_ang, noise=noise_f,
-                        img=_img_field,
+                        img=_img_field, z_mo=_zmo_a, sigma_mo=_smo_a,
                         travel=max(float(spd) * float(law.get("v_design", 1.0))
                                    * float(rel_thick) * 0.18, 0.0),
                         dt=float(rel_thick) * 0.18)

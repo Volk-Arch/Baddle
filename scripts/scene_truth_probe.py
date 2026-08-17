@@ -78,7 +78,7 @@ def main():
     acc = set(_insp.signature(rt.feed_video_frame).parameters)
     w = MetaDriveWorld(lights=[], city=True, seed=SEED, traffic=0.4)
     st = th = 0.0
-    E, T, P, A = [], [], [], []
+    E, T, P, A, L = [], [], [], [], []
     for i in range(FRAMES):
         w.step(0.06, steer=st, throttle=th)
         fr = w.render()
@@ -115,6 +115,16 @@ def main():
             continue
         E.append(np.abs(sc.z[ok] - tru[ok]) / np.maximum(tru[ok], 1e-6))
         T.append(tru[ok])
+        # ⭐⭐⭐⭐ РАЗБИВКА ПО СЛОЮ — БЕЗ НЕЁ ВОПРОС ПРО ХОД НЕ СУДИТСЯ ВОВСЕ. Медиана по кадру есть
+        # медиана ПОЛА (он занимает почти все направления), а третье свидетельство дальности живёт
+        # на ТОРЧАЩЕМ: там пара слепнет по своей базе, а плоскость ложна по построению. Мерено
+        # 08-18 (`range_world_gate` ⑩): на торчащем 8-30 высот ход вдвое точнее канала.
+        # ⊙ «Торчит» спрашивается у самой сцены (`figure`), а не у истины: судить надо величиной,
+        # которую орган знает о себе, иначе срез сам изготовит себе ответ.
+        _fg = getattr(sc, "figure", None)
+        if _fg is not None and np.shape(_fg) == np.shape(sc.z):
+            _f = np.nan_to_num(_fg, nan=0.0)[ok]
+            L.append((np.abs(sc.z[ok] - tru[ok]) / np.maximum(tru[ok], 1e-6), _f, tru[ok]))
         P.append(float(np.mean(sc.conf[ok])))
         # ⊙ ЧИТАЮТСЯ ВСЕ ВЕЛИЧИНЫ СЦЕНЫ, А НЕ ТОЛЬКО ДАЛЬНОСТЬ: публикация без читателя есть
         # обещание, которого никто не исполняет, и гейт провода считает её мёртвой по праву.
@@ -138,6 +148,21 @@ def main():
         v, n = _band(err, tru, lo, hi)
         print(f"    {lo:5.1f}…{hi:5.1f} высот: {'—' if v != v else f'{v * 100:5.1f}%'} "
               f"({n} направлений)")
+    if L:
+        _e = np.concatenate([x[0] for x in L])
+        _f = np.concatenate([x[1] for x in L])
+        _t = np.concatenate([x[2] for x in L])
+        print("\n  ПО СЛОЮ — там и живёт третье свидетельство (ход точен на ТОРЧАЩЕМ):")
+        for nm, sel in (("пол   (figure<0.05)", _f < 0.05), ("торчит (figure>0.25)", _f > 0.25)):
+            if sel.sum() < 100:
+                print(f"    {nm}: — не набралось")
+                continue
+            print(f"    {nm}: {np.median(_e[sel]) * 100:5.1f}%  ({int(sel.sum())} направлений)")
+            for lo, hi in ((2.0, 5.0), (5.0, 10.0), (10.0, 20.0), (20.0, 38.0)):
+                _b = sel & (_t >= lo) & (_t < hi)
+                if _b.sum() > 100:
+                    print(f"        {lo:4.0f}…{hi:4.0f} высот: {np.median(_e[_b]) * 100:5.1f}%"
+                          f"  ({int(_b.sum())})")
     if A:
         _a = np.asarray(A, float)
         print(f"\n  ВЕЛИЧИНЫ СЦЕНЫ: возраст {np.nanmean(_a[:, 0]):.3f} · "
