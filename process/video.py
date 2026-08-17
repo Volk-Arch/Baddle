@@ -1208,10 +1208,20 @@ def _segment_objects(frames, depth=None, out_hw=None, law=None, image=None, conf
         # выборки, у того две правды — правило, ради которого сетчатку и объявили одним местом.
         _cf = None if conf is None else _sample_angles(np.asarray(conf, float), lw, ty, tx)
         _nz = None if noise is None else _sample_angles(np.asarray(noise, float), lw, ty, tx)
+        # ⊗⊗⊗⊗ КАДР ПОДАВАЛСЯ СЦЕНЕ СЕРЫМ, И ЭТИМ МОЛЧА ОТКЛЮЧАЛСЯ ВЕСЬ ЦВЕТНОЙ ГОЛОС.
+        # Здесь стояло `_a[..., 0]` — один канал, — а `Scene._chroma_edge` требует ТРИ (оппонентные
+        # каналы `красный−зелёный`, `жёлтый−синий`) и при двумерном входе честно отдаёт `(None, None)`.
+        # Значит `edge` у этого пути не существовало ВОВСЕ, и разметка не могла спросить границу даже
+        # после того, как научилась. Поймано тем, что второй судья дал числа СОВПАДАЮЩИЕ ДО ПОСЛЕДНЕЙ
+        # ЦИФРЫ после реальной правки — правило дома: значит правка не в его тракте.
+        # ⊙ Каналы выбираются ПО УГЛАМ каждый своим проходом и складываются обратно: у выборки один
+        # закон на все величины, и заводить для цвета второй способ войти нельзя.
         _im = None
         if image is not None and np.ndim(image) >= 2:
             _a = np.asarray(image, float)
-            _im = _sample_angles(_a if _a.ndim == 2 else _a[..., 0], lw, ty, tx)
+            _im = (_sample_angles(_a, lw, ty, tx) if _a.ndim == 2 else
+                   np.stack([_sample_angles(_a[..., _k], lw, ty, tx)
+                             for _k in range(min(3, _a.shape[2]))], axis=-1))
         sc = Scene().adopt(ty, tx)
         sc.feed_sampled(_sample_angles(d, lw, ty, tx),
                         conf=_cf, noise=_nz, img=_im,

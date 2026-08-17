@@ -178,6 +178,7 @@ def main() -> int:
     ratio: list = []      # площадь лучшей маски ÷ площадь вещи
     masks_per = []
     miss_floor = miss_n = 0
+    weld: list = []          # (доля РАЗРЫВА на шве, доля разрыва в маске вообще) — различитель сварки
     nores: list = []        # (выше горизонта?, близость измерена?) у «нет ответа»
     why: list = []           # диагноз промаха у ЖИВОЙ сцены: 0 нет ответа · 1 пол · 2 нет области · 3 область есть
     miss_cls: list = []      # (класс эталона, близость) у потерянной вещи — ЧЕМ она была
@@ -209,6 +210,16 @@ def main() -> int:
         #   `figure` велика, области нет — притязание есть, связность не собралась ⇒ порог/связность;
         #   область ЕСТЬ, но маска мимо — собралась и не покрыла ⇒ дело в границе, а не в поиске.
         # ⚠ Один ответ «84% под полом» склеивает первые два, а это РАЗНЫЕ починки.
+        # ⊙ РАЗРЫВ ПОДНИМАЕТСЯ В ПИКСЕЛИ ТЕМ ЖЕ ПЕРЕВОДОМ, ЧТО И МАСКИ — иначе сравнивались бы
+        # две разные сетки, и «шов совпал с разрывом» было бы про выборку, а не про мир.
+        _edge_px = None
+        if _scn is not None and getattr(_scn, "edge", None) is not None:
+            from process.video import _mask_to_pixels as _m2p
+            try:
+                _edge_px = np.asarray(_m2p(np.asarray(_scn.edge, bool), _lw,
+                                           _scn.th_y, _scn.th_x, sem.shape[:2]), bool)
+            except Exception:
+                _edge_px = None
         _sfig = None if _scn is None else getattr(_scn, "figure", None)
         _sreg = None if _scn is None else getattr(_scn, "regions", None)
         _sth_y = None if _scn is None else getattr(_scn, "th_y", None)
@@ -264,6 +275,20 @@ def main() -> int:
                 # противоположные болезни с противоположным лечением.
                 if _bi is not None:
                     ratio.append(int(_bi.sum()) / max(int(sz[j]), 1))
+                    # ⭐⭐⭐⭐⭐ РАЗЛИЧИТЕЛЬ ДВУХ ФИЗИК СВАРКИ, И ОН РЕШАЕТ, ЧТО ЧИНИТЬ.
+                    # Сварка есть маска, накрывшая ЧУЖОЕ сверх своей вещи. Вопрос ровно один:
+                    #   ЕСТЬ ли на шве РАЗРЫВ, который разметка проигнорировала ⇒ виноват не порог,
+                    #     а то, что второй голос (`edge`) не читается ростом области;
+                    #   НЕТ ⇒ границы нет в данных, и лечится это разрешением, а не связностью.
+                    # ⊙ Сравнивается с БАЗОВОЙ долей разрыва в той же маске — иначе «на шве есть
+                    # разрыв» ничего не значит: разрывов может быть много везде.
+                    if _edge_px is not None and int(_bi.sum()) >= 3 * int(sz[j]):
+                        from scipy.ndimage import binary_dilation as _bd
+                        _extra = _bi & ~reg
+                        _seam = _bd(reg, iterations=2) & _extra
+                        if _seam.sum() >= 20 and _extra.sum() >= 20:
+                            weld.append((float(_edge_px[_seam].mean()),
+                                         float(_edge_px[_bi].mean())))
                 frag.append(len(touch))
                 by.append((1 if touch else 0, int(sz[j]), float(np.median(d[reg]))))
                 if not touch:
@@ -362,7 +387,19 @@ def main() -> int:
                 print(f"        ⤷ из «НЕТ ОТВЕТА» ({len(nores)}): выше горизонта "
                       f"{_nr_[:, 0].mean():.0%} · близость ИЗМЕРЕНА в {_nr_[:, 1].mean():.0%} "
                       f"⇒ {'молчит ДАЛЬНОСТЬ' if _nr_[:, 1].mean() < 0.5 else 'дальность ЕСТЬ, молчит КРИТЕРИЙ'}")
-        if miss_cls:
+    if weld:
+        # ⭐ РАЗЛИЧИТЕЛЬ ДВУХ ФИЗИК СВАРКИ: сравнение доли разрыва НА ШВЕ с базовой долей
+        # разрыва в той же маске. Без базы «на шве есть разрыв» не значит ничего.
+        _w2 = np.asarray(weld, dtype=float)
+        print()
+        print(f"③bis РАЗЛИЧИТЕЛЬ СВАРКИ (маски крупнее вещи втрое, n={len(weld)}):")
+        print(f"     доля РАЗРЫВА на шве      {_w2[:, 0].mean():.3f}")
+        print(f"     доля разрыва в маске     {_w2[:, 1].mean():.3f}")
+        _r = _w2[:, 0].mean() / max(_w2[:, 1].mean(), 1e-9)
+        print(f"     отношение                {_r:.2f}  ⇒ "
+              + ("РАЗРЫВ НА ШВЕ ЕСТЬ и разметка его ИГНОРИРУЕТ"
+                 if _r > 1.3 else "границы на шве НЕТ — дело не в связности"))
+    if miss_cls:
             _mc = np.asarray(miss_cls, dtype=float)
             print(f"   ⊙⊙ ЧЕМ БЫЛА потерянная вещь — КЛАСС эталона (близость < 9 = ДАЛЬ, > 14 = БЛИЗЬ):")
             for _nmb, _sel in (("ДАЛЬ  ", _mc[:, 1] < 9.0), ("БЛИЗЬ ", _mc[:, 1] > 14.0)):
