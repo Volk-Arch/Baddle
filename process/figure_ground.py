@@ -281,7 +281,7 @@ def floor_of(near, law):
     случай» — на этом ровно сутки молча стоял мёртвым весь объектный этаж.
     """
     import numpy as _np
-    from process.video import _floor_nearness as _fn
+    from process.retina_ops import _floor_nearness as _fn
     n = _np.asarray(near, dtype=float)
     if n.ndim != 2 or not law:
         raise ValueError("floor_of: нужен закон источника — без него у органа нет вопроса")

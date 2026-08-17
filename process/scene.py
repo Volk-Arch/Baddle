@@ -303,7 +303,7 @@ class Scene:
         градиента, новых величин не заводится."""
         if img is None or self.z is None:
             return None, None
-        from process.video import _opponent_field, _feature_edge, _close_gaps
+        from process.retina_ops import _close_gaps, _feature_edge, _opponent_field
         a3 = np.asarray(img, float)
         if a3.ndim != 3 or a3.shape[:2] != self.z.shape:
             return None, None
@@ -328,7 +328,7 @@ class Scene:
         if e is not None:
             # ⊙ Замыкание ведёт ориентацию по СЕРОМУ (край ⊥ градиенту яркости), а не по цветному
             # стеку: `_close_gaps` ждёт двумерную карту, и три канала ей не пара.
-            from process.video import _grey as _gr
+            from process.retina_ops import _grey as _gr
             e = _close_gaps(np.asarray(e), np.asarray(_gr(a3), float),
                             int(np.prod(self.z.shape)))
         return chroma, (None if e is None else np.asarray(e, bool))
