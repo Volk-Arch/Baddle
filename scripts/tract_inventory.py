@@ -91,6 +91,21 @@ def main():
     import process.eye_field as EF
     EF.range_from_motion = rfm_counted
 
+    import process.figure_ground as _FG2
+    _ext0 = _FG2.extend_by_look
+
+    def ext_counted(lab, unlike, *a, **kw):
+        _count("extend_by_look")
+        import numpy as _np
+        out = _ext0(lab, unlike, *a, **kw)
+        _b, _a2 = int(_np.asarray(lab).max()), int(_np.asarray(out).max())
+        SNAP.setdefault("ext", []).append((_b, _a2,
+                                           float((_np.asarray(out) > 0).mean()
+                                                 - (_np.asarray(lab) > 0).mean())))
+        return out
+    _FG2.extend_by_look = ext_counted
+    SC.extend_by_look = ext_counted
+
     _sa0 = V._sample_angles
 
     def sa_counted(*a, **kw):
@@ -167,6 +182,14 @@ def main():
     ng = len(SNAP.get("gaze_states", ()))
     print(f"\n⊙ РАЗНЫХ ДЕРЖАТЕЛЕЙ ВЗГЛЯДА (id состояния): {ng}"
           + ("  ⚠⚠ ГЛАЗ НЕ ОДИН" if ng > 1 else "  ⭐ глаз один"))
+    ex = SNAP.get("ext", [])
+    if ex:
+        import numpy as _np
+        print(f"⊙ ДОСТРОЙКА НИЗА: вызовов {len(ex)} · областей до/после "
+              f"{_np.mean([e[0] for e in ex]):.1f}/{_np.mean([e[1] for e in ex]):.1f} · "
+              f"прирост покрытия {100 * _np.mean([e[2] for e in ex]):+.2f}% кадра")
+    else:
+        print("⚠⚠ ДОСТРОЙКА НИЗА НЕ ИСПОЛНЯЛАСЬ НИ РАЗУ")
     dup = SNAP.get("dupes", [])
     if not dup:
         print("⭐ ДУБЛЕЙ `figure` В ОДНОМ ТИКЕ НЕТ — каждая форма считается по разу")
