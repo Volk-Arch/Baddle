@@ -3060,22 +3060,18 @@ class VideoStream:
                 # стороны, и у полной сетки соседи есть сверху, а у срезанной их нет.
                 # ⚠ Два вызова `figure` за тик ОСТАЮТСЯ — на этой сетке и на полной, — и это не
                 # дубль, а две ПЛОТНОСТИ одного органа (`vision-pipeline` §каскад). Снят третий.
-                from process.figure_ground import figure as _figure_fg
                 # ⊙ На сетчатке профиль пола идёт по УГЛУ (`Z = h/tan θ`), а не по номеру строки:
                 # номер строки перестал что-либо значить, как только шаг стал непостоянным.
                 _floor_f = (_floor_ang if _floor_ang is not None
                             else _floor_nearness(depth_f.shape[0], depth_f.shape[1], law))
-                _err_f = (np.asarray(noise_f, dtype=float)
-                          / np.maximum(np.asarray(conf_f, dtype=float), 1e-6)
-                          if conf_f is not None else noise_f)
-                # ⚠ ТА ЖЕ ДЫРА, ЧТО У ШУМА, ВОЗВРАЩАЕТСЯ ЧЕРЕЗ УВЕРЕННОСТЬ. `_err = шум/уверенность`,
-                # и уверенности нет там, где нет измерения — значит `_err` снова с NaN, `need`
-                # снова NaN, а сравнение с NaN ЛОЖНО, так что `figure` выходит из строки молча.
-                # Ошибка канала есть свойство КАНАЛА: где она не измерена, берётся его же медиана.
-                if np.ndim(_err_f) and not np.isfinite(_err_f).all():
-                    _em = float(np.nanmedian(_err_f)) if np.isfinite(_err_f).any() else 0.0
-                    _err_f = np.where(np.isfinite(_err_f), _err_f, _em)
-                _fig_f = _figure_fg(depth_f, _floor_f, _err_f)
+                # ⊗⊗⊗⊗ ВТОРОЙ РАСЧЁТ `figure` СНЕСЁН 08-18 — ОН ВЫЧИСЛЯЛСЯ И ВЫБРАСЫВАЛСЯ. Здесь
+                # стояла `_fig_f` со СВОЕЙ ошибкой (`noise/conf`), она уходила в поле параметром
+                # `fig=` — и поле её ПЕРЕЗАПИСЫВАЛО сценовой (та считалась с ГОЛЫМ шумом). Мерено
+                # инвентаризацией живого тракта: три вызова `figure` за толстый тик, и две из них на
+                # ОДНОЙ угловой сетке расходятся в **43% клеток** (макс 3.58).
+                # ⊙ Двоился не расчёт (он один — `figure_ground.figure`), а ВХОД: у «эффективной
+                # ошибки канала» не было места рождения. Теперь оно есть, и это СЦЕНА — единственная,
+                # у кого сходятся все четыре величины (близость ⊕ пол ⊕ шум ⊕ уверенность).
                 # ⊗⊗⊗⊗ ДВИЖИТЕЛЬ ЕСТЬ ОСТАТОК, А НЕ МАССА. Здесь стояли подряд ДВА ответа на вопрос
                 # «что движется»: этот искал БЛОБЫ МАССЫ и трекал их, а поле объявляло чужое
                 # движение НЕВЯЗКОЙ («своё движение есть ПАРАМЕТР наилучшего совпадения, чужое —
@@ -3264,7 +3260,7 @@ class VideoStream:
                                               speed_frac=spd,
                                               nav=float(nav), law=law, conf=conf_f,
                                               noise_px=noise_f, floor=_floor_f, z_meas=_z_h,
-                                              fig=_fig_f, churn=_res_f, ego_dx_px=float(dxf),
+                                              churn=_res_f, ego_dx_px=float(dxf),
                                               dt_s=float(rel_thick) * 0.18, scene=_sc)
                 # LOOK WHERE YOU WANT TO ARRIVE (Igor / racing rule): the fovea looks AHEAD, swung
                 # LATERALLY toward where the predicted path leads — into the corner, not straight. The

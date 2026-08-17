@@ -39,7 +39,11 @@ def main():
     def fig_counted(near, floor, noise=0.0, *a, **kw):
         _count("figure_ground.figure")
         out = _fig0(near, floor, noise, *a, **kw)
-        SNAP.setdefault("figs", []).append(np.asarray(out, float))
+        # ⚠⚠ СРАВНИВАТЬ НАДО ВНУТРИ ОДНОГО ТИКА, А НЕ ПОСЛЕДНИЕ ДВЕ ОДНОЙ ФОРМЫ. Первая редакция
+        # копила все карты подряд, и после снятия дубля «две `figure` одной формы» стали двумя
+        # СОСЕДНИМИ КАДРАМИ — прибор показывал 41% расхождения там, где просто ехал мир. Тот же
+        # класс, что уже ловили в доме: срез, который сам себе изготавливает находку.
+        SNAP.setdefault("tick", []).append(np.asarray(out, float))
         return out
     FG.figure = fig_counted
     V._figure_fg = fig_counted
@@ -136,9 +140,20 @@ def main():
             if i == 8:                      # считаем с «прогретого» тика
                 CALLS.clear()
                 SNAP.pop("figs", None)
+            SNAP["tick"] = []
             rt.feed_video_frame(fr, **{k: v for k, v in kw.items() if k in acc})
             if i >= 8 and not thin:
                 ticks += 1
+                # ⊙ пары ОДНОЙ ФОРМЫ, посчитанные В ЭТОМ ЖЕ ТИКЕ, — только они и есть дубль
+                _t = [f for f in SNAP.get("tick", []) if np.ndim(f) == 2]
+                _by = {}
+                for f in _t:
+                    _by.setdefault(f.shape, []).append(f)
+                for s, lst in _by.items():
+                    if len(lst) >= 2:
+                        d = np.abs(np.nan_to_num(lst[0]) - np.nan_to_num(lst[1]))
+                        SNAP.setdefault("dupes", []).append(
+                            (s, float(np.median(d)), float(np.max(d)), float((d > 1e-9).mean())))
             st = float(np.clip(float(w.nav_hint()) + float(w.car_x), -1.0, 1.0))
     finally:
         w.close()
@@ -152,18 +167,15 @@ def main():
     ng = len(SNAP.get("gaze_states", ()))
     print(f"\n⊙ РАЗНЫХ ДЕРЖАТЕЛЕЙ ВЗГЛЯДА (id состояния): {ng}"
           + ("  ⚠⚠ ГЛАЗ НЕ ОДИН" if ng > 1 else "  ⭐ глаз один"))
-    figs = SNAP.get("figs", [])
-    same = [f for f in figs if f.ndim == 2]
-    if len(same) >= 2:
-        shp = {}
-        for f in same:
-            shp.setdefault(f.shape, []).append(f)
-        for s, lst in shp.items():
-            if len(lst) >= 2:
-                a, b = lst[-2], lst[-1]
-                d = np.abs(np.nan_to_num(a) - np.nan_to_num(b))
-                print(f"⊙ ДВЕ `figure` ОДНОЙ ФОРМЫ {s}: расхождение медиана {np.median(d):.4f} · "
-                      f"макс {np.max(d):.4f} · доля различающихся {float((d > 1e-9).mean()):.3f}")
+    dup = SNAP.get("dupes", [])
+    if not dup:
+        print("⭐ ДУБЛЕЙ `figure` В ОДНОМ ТИКЕ НЕТ — каждая форма считается по разу")
+    else:
+        for s in sorted({d[0] for d in dup}):
+            _r = [d for d in dup if d[0] == s]
+            print(f"⚠⚠ ДУБЛЬ `figure` В ОДНОМ ТИКЕ, форма {s}: расхождение медиана "
+                  f"{np.mean([d[1] for d in _r]):.4f} · макс {max(d[2] for d in _r):.4f} · "
+                  f"доля различающихся {np.mean([d[3] for d in _r]):.3f}")
     return 0
 
 
