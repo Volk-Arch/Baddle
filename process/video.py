@@ -318,7 +318,8 @@ def _nearness_noise(d, sigma_px: float):
     return np.asarray(np.where(np.isfinite(g) & (d > 0), g, np.inf) * _s, dtype=np.float32)
 
 
-def _earned_disparity(left, right, with_conf: bool = False, gaze=None):
+def _earned_disparity(left, right, with_conf: bool = False, gaze=None,
+                      delayed=None, delayed_base=0.0):
     """ЗАРАБОТАННАЯ ГЛУБИНА — два источника, построенные из РАЗНОГО, сложенные точностью.
 
     Ни один канал не годится один. Мерено на `carla_traffic_1024`, всё в ДИСПАРИТЕТЕ (px) — в той
@@ -405,7 +406,8 @@ def _earned_disparity(left, right, with_conf: bool = False, gaze=None):
     _y0 = horizon_frac() * float(H)
     dy = (torch.arange(H, dtype=torch.float32, device=_dev) - _y0).clamp_min(0.0)[:, None] \
         * torch.ones((1, W), dtype=torch.float32, device=_dev)
-    got = _phase_field(left, right, gaze=gaze, prior=baseline() * dy / max(eye_h(), 1e-6))
+    got = triangulate(left, right, baseline(), gaze=gaze,
+                      prior=baseline() * dy / max(eye_h(), 1e-6))
     if got is None:
         return None
     d_st, coh = got
@@ -448,7 +450,25 @@ def _earned_disparity(left, right, with_conf: bool = False, gaze=None):
     # Причина названа замером: выдуманная масса лежит ВНЕ пола (`p_pl = 0`), а без второго голоса
     # смесь возвращает стерео как есть, какова бы ни была его точность. Неуверенность в СМЕСИ
     # выразить нечем — её надо отдавать НАРУЖУ (`with_conf`), и там она и читается (`_vouched`).
-    d = (p_st * d_st + p_pl * d_pl) / (p_st + p_pl).clamp_min(1e-12)
+    # ⭐⭐⭐⭐⭐ ТРЕТЬЕ СВИДЕТЕЛЬСТВО — ТОТ ЖЕ ОРГАН С ДРУГОЙ БАЗОЙ, И ВХОДИТ ОНО ЗДЕСЬ, А НЕ ЭТАЖОМ
+    # ВЫШЕ. Прежде параллакс складывался со сшивкой уже В ДАЛЬНОСТИ, у сцены — то есть свидетельства
+    # жили в двух разных местах и в двух разных величинах. Мерено, чем это кончилось: он раздувал
+    # `figure` («торчащих» направлений 119к → 212к) и ошибка на торчащем шла 13.1% → 35.9%.
+    # ⇒ складывать надо ТАМ ЖЕ и В ТОМ ЖЕ, в чём канал живёт: в диспаритете, приведённом к базе глаз.
+    # ⊙ Вес — той же формы, что у фазы: когерентность² на квадрат своей ошибки. Ошибка приведённого
+    # диспаритета есть `σ_фазы·(b/B)` — ГЕОМЕТРИЯ, длинная база делит её линейно; когерентность —
+    # СОПОСТАВЛЕНИЕ. Обе половины уверенности в одном выражении и в одной шкале с соседями.
+    _den = p_st + p_pl
+    _num = p_st * d_st + p_pl * d_pl
+    if delayed is not None and abs(float(delayed_base)) > 1e-9:
+        _gp = triangulate(delayed, left, float(delayed_base), gaze=gaze)
+        if _gp is not None:
+            d_pr, coh_pr = _gp
+            _kp = float(baseline()) / abs(float(delayed_base))
+            p_pr = ((coh_pr / coh_pr.max().clamp_min(1e-9)) ** 2 / (PHASE_NOISE_PX * _kp) ** 2)
+            _num = _num + p_pr * d_pr
+            _den = _den + p_pr
+    d = _num / _den.clamp_min(1e-12)
     if not with_conf:
         return d.cpu().numpy()
     # ⊙ УВЕРЕННОСТЬ СШИВКИ — не сумма голосов, а СОГЛАСИЕ: два источника, указывающие на одно,
@@ -465,7 +485,7 @@ def _earned_disparity(left, right, with_conf: bool = False, gaze=None):
     # 30.3 против 9.8 у хода, доля веса у хода **0.98** — он вытеснял канал даже на дальних, где
     # сам хуже (20.87 против 6.82). Вес, посчитанный по чужой ошибке, есть тот же класс, что
     # «величина без места рождения»: сравнивались две РАЗНЫЕ вещи.
-    sig = (p_st + p_pl).clamp_min(1e-12).rsqrt()
+    sig = _den.clamp_min(1e-12).rsqrt()
     return d.cpu().numpy(), conf.cpu().numpy(), sig.cpu().numpy()
 
 
@@ -491,6 +511,66 @@ def _ph_adapter():
         from adapters.phase_visual import default_adapter
         _PH_ADAPTER = default_adapter()
     return _PH_ADAPTER
+
+
+def triangulate(a, b, base_m, prior=None, gaze=None):
+    """⭐⭐⭐⭐⭐ ЕДИНСТВЕННОЕ МЕСТО, ГДЕ ДАЛЬНОСТЬ РОЖДАЕТСЯ ИЗ РАЗНОСА ТОЧЕК СЪЁМКИ.
+
+    ⊙⊙⊙⊙ Стерео, сдвиг головы и орбита Земли различаются ТОЛЬКО базой ⇒ орган один, а «два глаза»
+    против «два мига» есть разница во ВХОДЕ, а не в механизме:
+        пара глаз      один миг, два места   `base_m` = 64 мм, объявлена посадкой
+        стойка головы  два мига, два места   `base_m` = разнос стоек, эфферентная копия акта
+    ⚠ ЗОВУЩИЙ ОБЯЗАН подать два вида, между которыми остался ТОЛЬКО ЛАТЕРАЛЬНЫЙ разнос: свой проезд
+    и свой поворот ИЗВЕСТНЫ телу и снимаются ДО органа (`_undo_travel`). Здесь меряется разность
+    фаз, и всё нелатеральное для неё шум.
+    ⊗ Отсюда снесён перебор: искать сдвиг, когда фаза даёт его непрерывно и с гиперакуитетом, значит
+    мерить ГРУБЕЕ собственного примитива — шаг перебора был ОДНА клетка, фаза читает ~0.45.
+    ⭐⭐ ВЫХОД ПРИВЕДЁН К БАЗЕ ГЛАЗ, и это условие складываемости: `d = f·B/Z`, то есть одна и та же
+    дальность при разных базах даёт РАЗНЫЕ числа. Мерено 08-18, чем кончается сложение как есть:
+    σ канала 30.3 против 9.8 у второго свидетельства, доля веса 0.98 — оно вытесняло канал даже там,
+    где само втрое хуже. ⇒ перекос был следствием РАЗНЫХ ШКАЛ, а не природы свидетельства.
+    → (диспаритет в шкале ПАРЫ, когерентность) тензорами, как `_phase_field`."""
+    from adapters.phase_visual import baseline
+    bm = float(base_m)
+    if abs(bm) < 1e-9:
+        return None                      # базы нет — триангулировать нечем, и молчать нельзя
+    got = _phase_field(a, b, prior=prior, gaze=gaze)
+    if got is None:
+        return None
+    d, coh = got
+    return d * (baseline() / bm), coh
+
+
+def _undo_travel(img, travel, z_prior, foe, shift=(0.0, 0.0)):
+    """СНЯТЬ С ЗАДЕРЖАННОГО КАДРА СВОЙ ПРОЕЗД И СВОЙ ПОВОРОТ — до того, как его увидит триангуляция.
+
+    ⊙⊙ Между двумя мигами глаз претерпевает три вещи, и лишь одна — искомое:
+        проезд ВПЕРЁД   радиальный зум `s = Z/(Z−T)`   ИЗВЕСТЕН (своя скорость) ⇒ снимается
+        поворот         общий сдвиг кадра              ИЗВЕСТЕН (`ω = g_lat/v`) ⇒ снимается
+        стойка ВБОК     латеральный `f·B/Z`            ИСКОМОЕ ⇒ остаётся органу
+    ⇒ то, что прежде перебиралось кандидатами дальности, теперь ВЫЧИТАЕТСЯ по своей же команде.
+    `z_prior` — предсказанная дальность в тех же единицах, что `travel` (отношение безразмерно)."""
+    import torch
+    import torch.nn.functional as F
+    a = np.asarray(img, dtype=np.float32)
+    if a.ndim == 3:
+        a = a.mean(-1)
+    h, w = a.shape[:2]
+    dev = _ph_adapter().device
+    ta = torch.as_tensor(np.ascontiguousarray(a), dtype=torch.float32, device=dev)[None, None]
+    zp = torch.as_tensor(np.ascontiguousarray(np.asarray(z_prior, dtype=np.float32)), device=dev)
+    if tuple(zp.shape) != (h, w):
+        zp = _up(zp, (h, w))
+    s = 1.0 / (1.0 - (float(travel) / zp.clamp_min(1e-3)).clamp(0.0, 0.95))
+    fy, fx = float(foe[0]), float(foe[1])
+    rr, cc = torch.meshgrid(torch.arange(h, device=dev, dtype=torch.float32),
+                            torch.arange(w, device=dev, dtype=torch.float32), indexing="ij")
+    src_r = (rr - float(shift[0]) - fy) / s + fy
+    src_c = (cc - float(shift[1]) - fx) / s + fx
+    grid = torch.stack((2.0 * src_c / max(w - 1, 1) - 1.0,
+                        2.0 * src_r / max(h - 1, 1) - 1.0), dim=-1)[None]
+    return F.grid_sample(ta, grid, mode="bilinear", padding_mode="border",
+                         align_corners=True)[0, 0].cpu().numpy()
 
 
 def _phase_disparity(left, right, with_conf: bool = False, prior=None, gaze=None):
@@ -2612,8 +2692,15 @@ class VideoStream:
         _dt_b = float(dt) if dt else 0.18
         self._yaw_body = (float(g_lat) / self._v_body * _dt_b) if self._v_body > 0.5 else 0.0
         # ⊙ ТОЛСТОМУ ПОТРЕБИТЕЛЮ — ИНТЕГРАЛ, как и у измеренного: углы за тонкие тики складываются.
-        # ⊙окно: читает `_thick_ego` (ниже) — там эфферентный поворот встаёт на место измеренного.
         self._yaw_acc = float(getattr(self, "_yaw_acc", 0.0)) + self._yaw_body
+        # ⭐⭐⭐⭐ И СВОЙ СДВИГ СЧИТАЕТСЯ ЗДЕСЬ — ДО ВСЯКОГО ЧТЕНИЯ КАДРА. В этом весь смысл правки:
+        # величина, известная из АКТА, обязана быть готова раньше, чем её спросит первый потребитель.
+        # Прежде она рождалась в середине тика (после глубины), и потому глубина не могла ею
+        # воспользоваться — отсюда и невозможность подать задержанный вид в сшивку.
+        # ⊙окно: читают стерео (`delayed`), поле (`ego_dx_px`) и остаток — все ОДНУ величину.
+        self._ego_dx = (0.5 * float(np.shape(frame)[1]) / max(math.tan(math.radians(
+            float((depth_law or getattr(self, "_depth_law", None) or {}).get("fov_deg", 90.0))
+        ) * 0.5), 1e-9)) * math.tan(self._yaw_acc) if abs(self._yaw_acc) < 1.2 else 0.0
         # GROUND-TRUTH depth (the sim's own geometry; a real depth camera would land here too) — fresh
         # EVERY tick, thin included: it rides the source's render for free, and the collision reflex
         # needs CURRENT depth while an obstacle closes, not a value held from the last thick tick.
@@ -2805,8 +2892,48 @@ class VideoStream:
                 # `with_conf=True` не звал НИКТО, а комментарий выше называл ровно её — «знание,
                 # ГДЕ он не знает». Поле получало голую карту и объявляло шум занятостью
                 # (08-07: 6.79% массы в коридоре при 0.00% у истины).
+                # ⭐ ЗАДЕРЖАННЫЙ ВИД ГОТОВИТСЯ ЗДЕСЬ, ПОТОМУ ЧТО ЗДЕСЬ УЖЕ ВСЁ СВОЁ ИЗВЕСТНО: проезд
+                # (`_v_body`), поворот (`dx`, из `ω = g_lat/v`) и стойка головы (эфферентная копия).
+                # До правки порядка это было невозможно — свой поворот считался ПОЗЖЕ глубины.
+                # ⊗⊗⊗⊗ БАЗА МЕРЯЕТСЯ МЕЖДУ ТЕМИ КАДРАМИ, ЧТО СРАВНИВАЮТСЯ — И ЭТО НЕ ПЕДАНТИЗМ.
+                # Прежде разнос стоек брался «за тик», а сторону качания взводил СТАРЫЙ орган
+                # перебора при смене своей опоры. Счётчик показал, чем это кончилось: третье
+                # свидетельство не входило НИ РАЗУ (база тождественно ноль), а числа судьи при этом
+                # совпадали до третьего знака — «правка не в тракте», неотличимая от «не помогло».
+                # ⇒ такт акта не вправе зависеть от органа, который сносится: стойка запоминается
+                # ВМЕСТЕ с опорным кадром, и база есть разность ровно этих двух положений.
+                _dly = _dly_b = None
+                _pvs = getattr(self, "_prev_src_grey", None)
+                _dmp = getattr(self, "_depth_map", None)
+                _hb = (float(getattr(self.rt, "_head_sway", 0.0) or 0.0)
+                       - float(getattr(self, "_prev_sway", 0.0)))
+                if (_pvs is not None and np.shape(_pvs) == np.shape(lk.src)[:2]
+                        and abs(_hb) > 1e-9 and _dmp is not None):
+                    from adapters.phase_visual import baseline as _BLq
+                    _lw2 = depth_law or getattr(self, "_depth_law", None) or {}
+                    _fq = 0.5 * float(np.shape(lk.src)[1]) / max(math.tan(math.radians(
+                        float(_lw2.get("fov_deg", 90.0))) * 0.5), 1e-9)
+                    _zpr = np.abs(np.asarray(_dmp, float))
+                    _zpr = np.where(_zpr > 1e-6, _fq * float(_BLq()) / np.maximum(_zpr, 1e-6), 1e4)
+                    _dly = _undo_travel(_pvs, self._v_body * _dt_b * rel_thick, _zpr,
+                                        (float(_lw2.get("horizon_frac", 0.5)) * np.shape(lk.src)[0],
+                                         0.5 * np.shape(lk.src)[1]),
+                                        shift=(0.0, float(self._ego_dx)))
+                    _dly_b = _hb
+                # ⊙окно: счётчик входов третьего свидетельства — читает `ego_source_probe`. Без него
+                # «правка не в тракте» неотличима от «правка не помогла»: числа одинаковы в обоих
+                # случаях, и это уже поймано сегодня дважды.
+                self._par_seen = int(getattr(self, "_par_seen", 0)) + 1
+                self._par_in = int(getattr(self, "_par_in", 0)) + (1 if _dly_b else 0)
                 _got = _earned_disparity(lk.src, np.asarray(frame_right), with_conf=True,
-                                         gaze=getattr(self, "_gaze", None))
+                                         gaze=getattr(self, "_gaze", None),
+                                         delayed=_dly, delayed_base=_dly_b)
+                # ⊙ ОПОРА И СТОЙКА ЗАПОМИНАЮТСЯ ВМЕСТЕ, и тут же голова идёт на другую сторону:
+                # между этим кадром и следующим разнос выйдет `2·B` ПО ПОСТРОЕНИЮ, а не через раз.
+                self._prev_src_grey = np.asarray(lk.grey_src if hasattr(lk, "grey_src")
+                                                 else np.asarray(lk.src).mean(-1), dtype=np.float32)
+                self._prev_sway = float(getattr(self.rt, "_head_sway", 0.0) or 0.0)
+                self.rt._head_flip = True
                 # ⊗⊗ ОДНО ПОЛЕ — ОДИН DTYPE, ОТКУДА БЫ ГЛУБИНА НИ ПРИШЛА. Даровой путь давно
                 # приводит карту к `float32` (`np.asarray(depth, dtype=np.float32)` выше), а
                 # заработанная приходила `float64` ⇒ точность одного и того же `_depth_map` зависела
@@ -2873,12 +3000,11 @@ class VideoStream:
         # медианой уже заработанной дальности. Ни одного нового числа; зрение больше не отвечает на
         # вопрос, на который тело отвечает лучше (мерено: corr(газ, g_lon) +0.75…0.85 против
         # corr(зум, g_lon) −0.51…−0.56).
-        _yw = float(getattr(self, "_yaw_acc", 0.0))
-        self._yaw_acc = 0.0                       # интеграл принадлежит ОДНОМУ толстому интервалу
         _f_ego = 0.5 * float(np.shape(frame)[1]) / max(math.tan(math.radians(
             float((depth_law or getattr(self, "_depth_law", None) or {}).get("fov_deg", 90.0))
         ) * 0.5), 1e-9)
-        dx = int(round(_f_ego * math.tan(_yw))) if abs(_yw) < 1.2 else 0
+        dx = int(round(float(self._ego_dx)))      # ⊙ ТА ЖЕ величина, что читало стерео выше
+        self._yaw_acc = 0.0                       # интеграл принадлежит ОДНОМУ толстому интервалу
         dy = 0                                    # тангажа у жёстко посаженной камеры нет
         _zmed = None
         if depth_now is not None and np.ndim(depth_now) == 2:
