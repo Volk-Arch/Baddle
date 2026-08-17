@@ -66,18 +66,77 @@ MIN_FRAC = 0.006          # тот же пол, что у сегментатор
 MAX_FRAC = 0.25           # выше — дорога и небо, они не вещи
 
 
-def main() -> int:
+def _live_frames(n):
+    """ЖИВОЙ МИР СО СТЕРЕО — глубина ЗАРАБАТЫВАЕТСЯ, а не даётся. → (кадр, близость, семантика, закон).
+
+    ⊗⊗⊗⊗ ЗАЧЕМ ОТДЕЛЬНЫЙ РЕЖИМ. Стерео в тракте **opt-in** (`if frame_right is not None`), и у записи
+    `carla_truth` второго глаза нет вовсе ⇒ судья кормил тракт ДАРОВОЙ глубиной, у которой
+    уверенность канала выходит 0.983 — почти единица. А `figure × conf` живёт РАЗБРОСОМ уверенности
+    (мерено: 0.223 у выдумки под бампером против 0.998 у зданий), и на даровой он не судится ВООБЩЕ.
+    ⇒ мир поднимается живьём, правый глаз подаётся на каждом толстом тике, `depth=None` — пусть
+    орган зарабатывает сам. Истина берётся у мира и ТОЛЬКО как судья.
+    ⊙ Ведёт ХАРНЕСС (как в `scene_truth_probe`): маршрут не должен выбирать подсудимое зрение.
+    """
+    import inspect as _insp
+
+    from api.runtime import Runtime
+    from process.metadrive_world import MetaDriveWorld
+
+    rt = Runtime(auto_load=False)
+    acc = set(_insp.signature(rt.feed_video_frame).parameters)
+    w = MetaDriveWorld(lights=[], city=True, seed=int(os.environ.get("OT_SEED", 0)), traffic=0.4)
+    st = th = 0.0
+    for i in range(n):
+        w.step(0.06, steer=st, throttle=th)
+        fr = w.render()
+        crashed, cspeed, kinds = w.take_hits()
+        thin = (i % 3 != 0)
+        kw = dict(depth=None, semantic=w.semantic, nav=float(w.nav_hint()),
+                  depth_law=w.depth_law(), crashed=crashed, crash_speed=cspeed,
+                  crash_kinds=kinds, g_lat=float(w.g_lat), g_lon=float(w.g_lon),
+                  offroad=bool(w.offroad), skip_recall=True, dt=0.06, thin=thin)
+        if not thin:
+            kw["frame_right"] = w.render_right()
+        rt.feed_video_frame(fr, **{k: v for k, v in kw.items() if k in acc})
+        st = float(np.clip(float(w.nav_hint()) + float(w.car_x), -1.0, 1.0))
+        th = float(os.environ.get("OT_THR", 0.3))
+        if thin or w.semantic is None or i < 8:
+            continue
+        yield rt, np.asarray(fr), np.asarray(w.depth, float), np.asarray(w.semantic), dict(w.depth_law())
+
+
+def _recorded_frames(n):
+    """ЗАПИСЬ — глубина ДАРОВАЯ (второго глаза у неё нет). Тот же выход, что у живого источника."""
+    import inspect as _insp
+
+    from api.runtime import Runtime
+    from process.carla_host import nearness as _nr
+
     fp = os.path.join(DATA, "frames.npy")
     sp = os.path.join(DATA, "semantic.npy")
     dp = os.path.join(DATA, "depths.npy")
     if not all(os.path.exists(x) for x in (fp, sp, dp)):
         print(f"  [SKIP] нужен захват с семантикой в {DATA} "
               f"(CAP_SEMANTIC=1 у `carla_drive_route_capture`)")
-        return 1
+        return
     frames = np.load(fp, mmap_mode="r")
     sems = np.load(sp, mmap_mode="r")
     deps = np.load(dp, mmap_mode="r")
-    n = min(N, len(frames))
+    rt = Runtime(auto_load=False)
+    acc = set(_insp.signature(rt.feed_video_frame).parameters)
+    for i in range(min(n, len(frames))):
+        d = _nr(np.asarray(deps[i], dtype=float))
+        kw = dict(depth=d, depth_law=_LAW, skip_recall=True, dt=0.06, thin=False)
+        rt.feed_video_frame(np.asarray(frames[i]), **{k: v for k, v in kw.items() if k in acc})
+        yield rt, np.asarray(frames[i]), d, np.asarray(sems[i]), _LAW
+
+
+def main() -> int:
+    # ⊙ ОДИН ЦИКЛ ПОДСЧЁТА НА ОБА ИСТОЧНИКА — вторая копия машинерии была бы тем самым дублем,
+    # который этот же прибор и ловит. Различаются источники только тем, ЧЕМ кормят тракт.
+    _live = os.environ.get("OT_LIVE", "0") == "1"
+    src = _live_frames(N) if _live else _recorded_frames(N)
+    n = 0
 
     # ⭐⭐⭐⭐⭐ СУДЬЯ ИДЁТ ЖИВЫМ ТРАКТОМ, А НЕ ТОНКОЙ ОБЁРТКОЙ. Мерено 08-17: у объектного этажа
     # ДВА живых пути, и они кормятся РАЗНЫМ.
@@ -89,13 +148,10 @@ def main() -> int:
     # нет вовсе. Судить предмет по нему значит судить путь, которым вождение не идёт.
     # ⊙ Поэтому кадры прогоняются через `feed_video_frame`, а маски берутся у того, кто их и
     # предъявляет вождению (`_last_masks`).
-    # ⚠⚠ ЕДИНИЦА СВИДЕТЕЛЬСТВА НАЗЫВАЕТСЯ ВСЛУХ: у записи нет второго глаза, глубина даровая, и
+    # ⚠⚠ ЕДИНИЦА СВИДЕТЕЛЬСТВА НАЗЫВАЕТСЯ ВСЛУХ: у записи второго глаза нет, глубина даровая, и
     # уверенность канала печатается ниже. Если она вышла единицей — `figure × conf` на этих данных
-    # НЕ СУДИТСЯ вовсе, и это надо видеть, а не выводить из молчания.
-    import inspect as _insp
-    from api.runtime import Runtime
-    rt = Runtime(auto_load=False)
-    _acc = set(_insp.signature(rt.feed_video_frame).parameters)
+    # НЕ СУДИТСЯ вовсе, и это надо видеть, а не выводить из молчания. Живой режим (`OT_LIVE=1`)
+    # заводится ровно ради этого: там пара глаз есть, и уверенность ЗАРАБАТЫВАЕТСЯ.
     _conf_seen: list = []
 
     found = gt_total = 0
@@ -110,29 +166,23 @@ def main() -> int:
     why: list = []           # диагноз промаха у ЖИВОЙ сцены: 0 нет ответа · 1 пол · 2 нет области · 3 область есть
     miss_cls: list = []      # (класс эталона, близость) у потерянной вещи — ЧЕМ она была
     drop_ground = drop_sky = 0   # ⊙ сколько «вещей» отброшено как ЗЕМЛЯ и как НЕБО — печатается
-    for i in range(n):
-        fr = np.asarray(frames[i], dtype=float)
+    for rt, fr_raw, d, sem, _lw in src:
+        n += 1
+        fr = np.asarray(fr_raw, dtype=float)
         set_retina(fr.shape[1])
-        d = nearness(np.asarray(deps[i], dtype=float))
-        sem = np.asarray(sems[i])
-        # ⚠⚠ ЗАКОН ИСТОЧНИКА ОБЯЗАТЕЛЕН: с 08-13 `figure` спрашивает ХОД пола, а ожидаемый ход есть
-        # ГЕОМЕТРИЯ КАМЕРЫ. Без закона у органа нет вопроса и он честно отдаёт `[]` — а проба читала
-        # это как «этаж ничего не находит» (масок 0, найдено 0/1023). Судили мёртвый орган.
-        # ⊙ Запись снята CARLA своей оптикой, её и объявляем — камера там ровная, горизонт посередине.
-        _kw = dict(depth=d, depth_law=_LAW, skip_recall=True, dt=0.06, thin=False)
-        rt.feed_video_frame(np.asarray(frames[i]),
-                            **{k: v for k, v in _kw.items() if k in _acc})
         _vs = getattr(rt, "_video_stream", None)
         ms = [np.asarray(m, dtype=bool) for m in (getattr(_vs, "_last_masks", None) or [])]
         _scn = getattr(_vs, "_scene", None)
         if _scn is not None and getattr(_scn, "conf", None) is not None:
             _conf_seen.append(float(np.nanmean(_scn.conf)))
+        if not len(ms) and _scn is None:
+            continue
         # ⊙ ПОЛ, КАКИМ ЕГО ВИДИТ ОРГАН — тем же вызовом, что и сегментатор внутри себя. Нужен, чтобы
         # спросить: не вычёркивает ли ЧИСТО ГЛУБИННАЯ проверка «фигура или пол» то, что граница,
         # инвариантная к признаку, нашла. Машина впереди стоит на дальности дороги под собой.
         # ⊗ `ground_domain` снесён 08-14: «что тут пол» отвечает `figure` — тем же органом, что
         # внутри сегментатора, и тем же вопросом (ход, а не значение).
-        _fg = _figure_fg(d, _floor_nearness(d.shape[0], d.shape[1], _LAW),
+        _fg = _figure_fg(d, _floor_nearness(d.shape[0], d.shape[1], _lw),
                          float(np.median(np.abs(np.diff(d, axis=0)))) or 1e-3)
         _floor = np.isfinite(_fg) & (_fg <= 0.5)
         # ⭐⭐⭐⭐ И ОТДЕЛЬНО — ЧТО ГОВОРИТ САМА ЖИВАЯ СЦЕНА НА МЕСТЕ ПОТЕРЯННОЙ ВЕЩИ. Строка выше
@@ -161,8 +211,10 @@ def main() -> int:
         #   · НЕБО — там, где мир объявил СВОЙ потолок дальности, то есть геометрии нет вовсе;
         #   · ПОВЕРХНОСТЬ ПОД КОЛЁСАМИ — класс пикселя у САМОГО НИЗА по центру. Та же опора, что у
         #     `_look_unlike` («под бампером — это под телом»), и она переживает смену мира.
-        _raw = np.asarray(deps[i], dtype=float)
-        _sky = 0.95 * float(np.nanmax(_raw))
+        # ⊙ НЕБО — ТАМ, ГДЕ БЛИЗОСТИ НЕТ ВОВСЕ (мир объявил свой дальний предел). Величина берётся
+        # в БЛИЗОСТИ, а не в метрах: тогда правило одно на запись и на живой мир, у которых шкалы
+        # исходно разные, — и не приходится знать, чем именно источник кодирует «геометрии нет».
+        _sky_lo = 0.05 * float(np.nanmax(d)) if np.isfinite(d).any() else 0.0
         _drive_cl = int(np.median(sem[-4:, sem.shape[1] // 2 - 8:sem.shape[1] // 2 + 8]))
         lo, hi = MIN_FRAC * sem.size, MAX_FRAC * sem.size
         for cl in np.unique(sem):
@@ -175,7 +227,7 @@ def main() -> int:
                     continue
                 reg = lb == j
                 # ⊙ Небо и поверхность под колёсами вещами не являются — они ОТСЧЁТ, а не предмет.
-                if int(cl) == _drive_cl or float(np.median(_raw[reg])) >= _sky:
+                if int(cl) == _drive_cl or float(np.median(d[reg])) <= _sky_lo:
                     drop_ground += int(cl) == _drive_cl
                     drop_sky += int(cl) != _drive_cl
                     continue
@@ -206,8 +258,8 @@ def main() -> int:
                     # данные (`x = f·tanθ` вокруг точки схода), и у сцены спрашивается её клетка.
                     if _sfig is not None and _sth_y is not None:
                         _ys, _xs = np.nonzero(reg)
-                        _f = 0.5 * reg.shape[1] / max(np.tan(np.radians(_LAW["fov_deg"]) * 0.5), 1e-9)
-                        _thy = np.arctan((_ys.mean() - _LAW["horizon_frac"] * reg.shape[0]) / _f)
+                        _f = 0.5 * reg.shape[1] / max(np.tan(np.radians(_lw["fov_deg"]) * 0.5), 1e-9)
+                        _thy = np.arctan((_ys.mean() - float(_lw.get("horizon_frac", 0.5)) * reg.shape[0]) / _f)
                         _thx = np.arctan((_xs.mean() - 0.5 * reg.shape[1]) / _f)
                         _r = int(np.argmin(np.abs(np.asarray(_sth_y) - _thy)))
                         _c = int(np.argmin(np.abs(np.asarray(_sth_x) - _thx)))
@@ -232,8 +284,8 @@ def main() -> int:
 
     print()
     _cm = float(np.mean(_conf_seen)) if _conf_seen else float("nan")
-    print(f"{os.path.basename(DATA)} · кадров {n} · {frames.shape[2]}×{frames.shape[1]} · "
-          f"масок на кадр медиана {int(np.median(masks_per))}")
+    print(f"{'ЖИВОЙ МИР ⊕ СТЕРЕО' if _live else os.path.basename(DATA) + ' (даровая глубина)'} · "
+          f"кадров {n} · масок на кадр медиана {int(np.median(masks_per)) if masks_per else 0}")
     # ⚠ ЕДИНИЦА СВИДЕТЕЛЬСТВА — ЧАСТЬ РЕЗУЛЬТАТА. Уверенность канала печатается всегда: если она
     # вышла единицей, `figure × conf` вырождается в `figure`, и правку про их произведение на этих
     # данных судить НЕЛЬЗЯ — молчание об этом читалось бы как «правка не помогла».

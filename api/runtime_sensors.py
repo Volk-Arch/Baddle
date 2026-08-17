@@ -610,28 +610,16 @@ class SensorsMixin:
                         "declared": False}     # ⊙окно: закон НЕ объявлен источником; читает `object_vitals_probe`
             masks = None
             if depth is not None and _law:
-                from process.scene import Scene as _Scene
-                from process.eye_field import retina_angles as _ra
-                from process.video import _sample_angles as _sa, _floor_by_angle as _fba
-                _d = _np.asarray(depth, dtype=float)
-                _hw = _np.shape(arr)[:2]
-                _fpx = 0.5 * _hw[1] / max(_np.tan(_np.radians(float(_law["fov_deg"])) * 0.5), 1e-9)
-                _ty, _tx = _ra(float(_law.get("fovea_deg", 4.0)), float(_law["fov_deg"]),
-                               _np.degrees(_np.arctan(1.0 / _fpx)),
-                               _np.degrees(_np.arctan((1.0 - float(_law.get("horizon_frac", 0.5)))
-                                                      * _hw[0] / _fpx)))
-                _sc = getattr(self, "_vf_scene", None) or _Scene()
-                self._vf_scene = _sc
-                _sc.adopt(_ty, _tx).feed_sampled(
-                    _sa(_d, _law, _ty, _tx), floor=_fba(_ty, float(_law.get("eye_h", 1.5))),
-                    img=_sa(_np.asarray(arr, float)[..., 0], _law, _ty, _tx)
-                    if _np.ndim(arr) == 3 else None)
-                _lab = getattr(_sc, "regions", None)
-                if _lab is not None and _np.nanmax(_lab) >= 1:
-                    from process.video import _mask_to_pixels as _m2p
-                    masks = [_m2p(_lab == _i, _law, _ty, _tx, _hw)
-                             for _i in range(1, int(_np.nanmax(_lab)) + 1)]
-                    masks = sorted(masks, key=lambda m: -int(_np.asarray(m).sum()))
+                # ⊗⊗⊗⊗ ЗДЕСЬ СТОЯЛА ТРЕТЬЯ КОПИЯ СТРОИТЕЛЯ СЦЕНЫ — своя `Scene`, свои углы, своя
+                # выборка, свой подъём масок в пиксели. Ровно то же делает `_segment_objects`, и
+                # копия отличалась лишь ТЕМ, ЧЕМ КОРМИЛА (серый кадр против ничего) — то есть
+                # третий путь к одной вещи с ТРЕТЬИМ набором свидетельств. 08-16 свели ОРГАН и
+                # оставили врозь СВИДЕТЕЛЬСТВО; здесь оно сводится.
+                # ⊙ Уверенности у этого входа нет по устройству: глубина приходит ГОТОВОЙ снаружи, а
+                # не зарабатывается парой. Это объявляется передачей `conf=None`, а не умолчанием
+                # внутри: единица, взятая молча, и есть то, что делало `figure × conf` тождеством.
+                from process.video import _segment_objects as _seg
+                masks = _seg(arr, depth, out_hw=_np.shape(arr)[:2], law=_law, image=arr) or None
         except Exception:
             masks = None
         if not masks:

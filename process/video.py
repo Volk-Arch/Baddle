@@ -1148,8 +1148,20 @@ def _up_mask(m, hw):
     return np.repeat(np.repeat(a, ky, axis=0), kx, axis=1)[:th, :tw]
 
 
-def _segment_objects(frames, depth=None, out_hw=None, law=None):
+def _segment_objects(frames, depth=None, out_hw=None, law=None, image=None, conf=None,
+                     noise=None, scene=None):
     """ПРЕДМЕТЫ — ЧЕРЕЗ СЦЕНУ, И ЭТО ТЕПЕРЬ ЕДИНСТВЕННЫЙ ПУТЬ. Тонкая обёртка, а не второй орган.
+
+    ⊗⊗⊗⊗ СТРОИТЕЛЕЙ СЦЕНЫ БЫЛО ТРИ, А НЕ ДВА (мерено 08-17), и кормились они РАЗНЫМ:
+        ездовой (`VideoStream`)   `near` ⊕ `conf` ⊕ `noise` ⊕ `img` ⊕ проезд, очертания ПОЛЕ
+                                  перезаписывает с достроенным низом (`extend_by_look`);
+        эта обёртка               `near` ⊕ `floor`;
+        инлайн в `see_object`     `near` ⊕ `floor` ⊕ серый `img` — третья копия того же.
+    08-16 свели ОРГАН и оставили врозь СВИДЕТЕЛЬСТВО: у второго и третьего `conf ≡ 1` по построению,
+    то есть `figure × conf ≡ figure` — ровно то состояние, которое числится причиной СВАРКИ масок.
+    ⇒ Третья копия снесена, а здесь появились те же входы, что у ездового: кто может дать
+    уверенность и шум — даёт, и тогда все пути судят ОДНУ величину.
+    ⊙ `scene=` — уже построенная ЖИВАЯ сцена: если она есть, второй раз ничего не считается.
 
     ⊗⊗⊗⊗ ЗДЕСЬ ЖИЛ ВТОРОЙ ПУТЬ К ПРЕДМЕТАМ, И ОН СНЕСЁН ВМЕСТЕ С `_depth_segments` (252 строки).
     Он строил связные области СВОИМ ходом — от окна кадров и карты диспаритета, в ПИКСЕЛЯХ, — тогда
@@ -1167,29 +1179,54 @@ def _segment_objects(frames, depth=None, out_hw=None, law=None):
     ⊗ `gaze`, `fig`, `still` сняты из сигнатуры вместе со старым телом: их читал ПОРОГ ОБНАРУЖЕНИЯ,
     локальный ко взгляду, а он жил в снесённом `_depth_segments`. Держать параметр, которого тело
     не читает, значит обещать вызывающему влияние, которого нет."""
-    if depth is None:
+    if depth is None and scene is None:
         return []
     from process.scene import Scene
     from process.eye_field import retina_angles
-    d = np.asarray(depth, dtype=float)
-    hw = np.shape(frames)[-3:-1] if np.ndim(frames) >= 3 else d.shape[:2]
-    hw = tuple(out_hw) if out_hw else tuple(hw)
+    d = np.asarray(depth, dtype=float) if depth is not None else None
+    if out_hw:
+        hw = tuple(out_hw)
+    elif np.ndim(frames) >= 3:
+        hw = tuple(np.shape(frames)[-3:-1])
+    elif d is not None:
+        hw = tuple(d.shape[:2])
+    else:
+        return []      # ⊙ без размера кадра переводить некуда, и молчать об этом нельзя
     lw = dict(law or {})
     lw.setdefault("fov_deg", 60.0)
     lw.setdefault("horizon_frac", 0.5)
     lw.setdefault("eye_h", 1.5)
-    fpx = 0.5 * d.shape[1] / max(math.tan(math.radians(float(lw["fov_deg"])) * 0.5), 1e-9)
-    ty, tx = retina_angles(float(lw.get("fovea_deg", 4.0)), float(lw["fov_deg"]),
-                           math.degrees(math.atan(1.0 / fpx)),
-                           math.degrees(math.atan((1.0 - float(lw["horizon_frac"])) * d.shape[0] / fpx)))
-    sc = Scene().adopt(ty, tx)
-    sc.feed_sampled(_sample_angles(d, lw, ty, tx),
-                    floor=_floor_by_angle(ty, float(lw["eye_h"])))
+    if scene is not None and getattr(scene, "th_y", None) is not None:
+        sc, ty, tx = scene, scene.th_y, scene.th_x      # ⊙ живая сцена — второй раз не считаем
+    else:
+        fpx = 0.5 * d.shape[1] / max(math.tan(math.radians(float(lw["fov_deg"])) * 0.5), 1e-9)
+        ty, tx = retina_angles(
+            float(lw.get("fovea_deg", 4.0)), float(lw["fov_deg"]),
+            math.degrees(math.atan(1.0 / fpx)),
+            math.degrees(math.atan((1.0 - float(lw["horizon_frac"])) * d.shape[0] / fpx)))
+        # ⊙ Уверенность и шум переносятся на углы ТОЙ ЖЕ выборкой, что и близость: у кого две
+        # выборки, у того две правды — правило, ради которого сетчатку и объявили одним местом.
+        _cf = None if conf is None else _sample_angles(np.asarray(conf, float), lw, ty, tx)
+        _nz = None if noise is None else _sample_angles(np.asarray(noise, float), lw, ty, tx)
+        _im = None
+        if image is not None and np.ndim(image) >= 2:
+            _a = np.asarray(image, float)
+            _im = _sample_angles(_a if _a.ndim == 2 else _a[..., 0], lw, ty, tx)
+        sc = Scene().adopt(ty, tx)
+        sc.feed_sampled(_sample_angles(d, lw, ty, tx),
+                        conf=_cf, noise=_nz, img=_im,
+                        floor=_floor_by_angle(ty, float(lw["eye_h"])))
     lab = getattr(sc, "regions", None)
     if lab is None or not np.isfinite(np.nanmax(lab)) or np.nanmax(lab) < 1:
         return []
-    out = [_mask_to_pixels(np.asarray(lab) == i, lw, ty, tx, hw)
-           for i in range(1, int(np.nanmax(lab)) + 1)]
+    lab = np.asarray(lab)
+    out = []
+    for i in range(1, int(np.nanmax(lab)) + 1):
+        sel = (lab == i)
+        if not sel.any():
+            continue
+        # ⊙ Если очертания УЖЕ в размере кадра, переводить нечего — тождество, а не выборка.
+        out.append(sel if sel.shape == hw else _mask_to_pixels(sel, lw, ty, tx, hw))
     return sorted(out, key=lambda m: -int(np.asarray(m).sum()))
 
 
@@ -2180,21 +2217,14 @@ class VideoStream:
         # по которой этаж давал 0 предметов на 200 кадрах при 60 областях у поля.
         # ⊙ Перевод углы → пиксели остаётся ровно ОДИН и только НАРУЖУ, для показа и для граней:
         # внутри всё живёт в направлениях, а маска в пикселях нужна лишь тому, кто рисует.
+        # ⊙ ПОДЪЁМ ОЧЕРТАНИЙ В ПИКСЕЛИ — ОДИН НА ВЕСЬ ДОМ. Здесь стояла четвёртая копия того же
+        # цикла (`_mask_to_pixels` по меткам ⊕ сортировка по площади); теперь она есть вызов с
+        # УЖЕ ПОСТРОЕННОЙ сценой, то есть ничего не пересчитывает, а только переводит наружу.
         _scn = getattr(self, "_scene", None)
-        _lab = None if _scn is None else getattr(_scn, "regions", None)
-        if _lab is not None and np.nanmax(_lab) >= 1:
-            _mk = []
-            _lab = np.asarray(_lab)
-            for _i in range(1, int(np.nanmax(_lab)) + 1):
-                _sel = (_lab == _i)
-                if not _sel.any():
-                    continue
-                _mk.append(_sel if _sel.shape == (H, W) else
-                           _mask_to_pixels(_sel, (getattr(self, "_depth_law", None) or {}),
-                                           _scn.th_y, _scn.th_x, (H, W)))
-            self._last_masks = sorted(_mk, key=lambda m: -int(np.asarray(m).sum()))
-        else:
-            self._last_masks = []
+        self._last_masks = (_segment_objects(None, None, out_hw=(H, W),
+                                             law=(getattr(self, "_depth_law", None) or {}),
+                                             scene=_scn)
+                            if _scn is not None else [])
         # MT motion-coherence layer — an available slice of vision (drive preview + the reading arc's input).
         # On a plain scene the map is faint/empty; on a motion-defined form (text from flicker) the figure
         # lifts out where energy sees only noise (probe 2026-07-13). Computed on the mono path only (stereo
