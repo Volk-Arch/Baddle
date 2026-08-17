@@ -2833,6 +2833,196 @@ class VideoStream:
             _res_f = _sample_angles(_odd.astype(np.float32), law, _thy, _thx) > 0.5
         return _res_f
 
+    def _declare_retina_step(self, lk, fobj, law, dxf, dyf, _fovea_deg, _fs,
+                             depth_f, conf_f, noise_f):
+        """ШАГ ТИКА: ОБЪЯВИТЬ СЕТЧАТКУ — «в каких НАПРАВЛЕНИЯХ я смотрю».
+
+        Вход: кадр взгляда ⊕ глаз ⊕ закон камеры. Выход: углы строк и столбцов, изображение
+        на них, профиль пола и закон, дополненный фовеей. Все остальные шаги кладут свои
+        величины НА ЭТИ УГЛЫ — потому шаг и идёт раньше них.
+
+        ⊗⊗⊗⊗ ЗДЕСЬ БЫЛ КОРЕНЬ ДВУХ СЕТОК, из-за которого шесть дефектов 08-16 жили на стыках:
+        сетчатка объявлялась только при широком поле, а на узком каждый орган брал свою
+        координату. Отдельное имя у шага делает это невозможным: координата рождается в
+        ОДНОМ месте и раздаётся, а не выводится каждым заново.
+        """
+        _wf, _lw = getattr(self, "_frame_wide", None), getattr(self, "_wide_law", None)
+        _img_field, _floor_ang = lk.field, None
+        # ⭐⭐⭐⭐⭐ СЕТЧАТКА ОБЪЯВЛЯЕТСЯ ВСЕГДА, А НЕ ТОЛЬКО ПРИ ШИРОКОМ ПОЛЕ. Здесь был корень
+        # ДВУХ СЕТОК, из-за которого шесть дефектов 08-16 жили на стыках: при широком поле
+        # тракт объявлял углы и клал данные НА НИХ, а без него сетка строилась внутри
+        # `build`, и данные брались СРЕЗОМ СТРОК кадра. Один и тот же тракт имел две
+        # координаты, и чужие углы то пристыковывались, то падали
+        # (`'EyeField' object has no attribute '_th_y'`).
+        # ⊙ Закон второй камеры для объявления не нужен: острый глаз знает и своё поле, и
+        # свой угловой шаг, а периферия лишь РАСШИРЯЕТ его, когда есть. Ни одного нового
+        # числа — те же четыре величины, взятые у того источника, который в кадре есть.
+        if _wf is None or not _lw:
+            # ⭐⭐ ШАГ — У САМОГО ОСТРОГО ИСТОЧНИКА В КАДРЕ, а не у того, что подвернулось.
+            # `lk.field` есть уже ВЫБРАННАЯ картина взгляда; острота же живёт у `lk.src` —
+            # у самого снимка. Равняясь на выбранную, сетчатка теряла то, что уже измерено:
+            # мерено, медиана IoU предметов 0.000, сетчатка грубее мелких вещей вдали.
+            # ⚠ Выдумки разрешения нет: где глубина реже отсчётов, она отдаёт `nan`, и её
+            # `conf` падает — незнание ОБЪЯВЛЕНО, а не заполнено интерполяцией.
+            # ⚠⚠ ФОКУС И РАЗМЕР БЕРУТСЯ У ОДНОГО И ТОГО ЖЕ ИСТОЧНИКА. Первая редакция взяла
+            # фокус у ПОЛНОГО снимка (`lk.src`), а высоту — у выбранной картины
+            # (`lk.field`), и угол «вниз» схлопнулся всемеро: сетчатка стала ЩЕЛЬЮ в 7.6°
+            # (строки 262…331 из 576, 12% высоты кадра), выше горизонта её не было вовсе.
+            # Обе величины — свойства ОДНОЙ решётки, и смешивать их нельзя ни в одном месте.
+            _fs0 = np.shape(np.asarray(lk.src))[:2]
+            _fg0 = 0.5 * _fs0[1] / max(
+                math.tan(math.radians(float(law["fov_deg"])) * 0.5), 1e-9)
+            # ⭐ ВВЕРХ СЕТЧАТКА ИДЁТ РОВНО ДОТУДА, ДОКУДА СМОТРИТ КАДР — как и вниз, тем же
+            # законом. У человека поле ~60° вверх и ~70° вниз, и горизонт для него не край
+            # органа: он лишь место, где пол уходит в бесконечность. Обрезка по горизонту
+            # строила орган под ОДИН вопрос («где пол»), а вопросов к сетчатке много —
+            # предмет виден целиком только когда виден его верх.
+            fobj.retina(_fovea_deg, float(law["fov_deg"]),
+                        math.degrees(math.atan(1.0 / _fg0)),
+                        math.degrees(math.atan((1.0 - float(law.get("horizon_frac", 0.5)))
+                                               * _fs0[0] / _fg0)),
+                        up_deg=math.degrees(math.atan(
+                            float(law.get("horizon_frac", 0.5)) * _fs0[0] / _fg0)))
+            _thy, _thx = fobj.angles()
+            _img_field = _sample_angles(np.asarray(lk.field, np.float32), law, _thy, _thx)                         if np.ndim(lk.field) == 2 else np.stack(
+                    [_sample_angles(np.asarray(lk.field, np.float32)[..., _c], law, _thy, _thx)
+                     for _c in range(np.shape(lk.field)[2])], axis=-1)
+            _depth_frame = depth_f
+            depth_f = _sample_angles(depth_f, law, _thy, _thx)
+            if conf_f is not None:
+                conf_f = _sample_angles(conf_f, law, _thy, _thx)
+            if np.ndim(noise_f):
+                noise_f = _sample_angles(noise_f, law, _thy, _thx)
+                _nzm = float(np.nanmedian(noise_f)) if np.isfinite(noise_f).any() else 0.0
+                noise_f = np.where(np.isfinite(noise_f), noise_f, _nzm)
+            _floor_ang = _floor_by_angle(_thy, float(law.get("eye_h", 1.5)))
+            law = dict(law, fovea_deg=_fovea_deg)
+        if _wf is not None and _lw:
+            # ⊙⊙⊙⊙ СЕТЧАТКА ОБЪЯВЛЯЕТСЯ ПЕРВОЙ, И ДАННЫЕ ИДУТ К НЕЙ, А НЕ НАОБОРОТ. Клетки
+            # заданы углами (`EyeField.retina`), их число ВЫВЕДЕНО из законов обеих камер, и
+            # каждая берёт величину там, где та существует: острый глаз, пока он её видит,
+            # периферия дальше. Ни одна пиксельная решётка в этом больше не участвует.
+            # ⊙ Шаг в центре — угловой шаг ОСТРОГО глаза: мельче взять неоткуда, крупнее
+            # значило бы выбросить то, что уже снято.
+            # ⭐⭐⭐⭐⭐ ШАГ БЕРЁТСЯ У САМОГО ОСТРОГО ИЗ ИСТОЧНИКОВ, А НЕ У САМОГО БЕДНОГО.
+            # ⊗ Прежняя запись брала его у опорной сетки ГЛУБИНЫ, и довод был верен ДЛЯ
+            # СВОЕГО ВРЕМЕНИ: на сетчатке жила одна глубина, а мельче данных брать неоткуда
+            # — взявшая шаг источника редакция развела бы сетчатку вчетверо гуще данных,
+            # то есть ВЫДУМАЛА бы разрешение.
+            # ⊙⊙ С тех пор на сетчатке живёт не только глубина: ГРАНЬ и ЦВЕТ берутся из
+            # ИЗОБРАЖЕНИЯ, чья острота всемеро выше (0.065° против 0.448°), и равнение на
+            # самый бедный источник выбрасывало уже измеренное. Мерено, чего это стоило:
+            # медиана IoU предметов **0.000** — сетчатка была грубее мелких вещей вдали.
+            # ⚠ Выдумки разрешения при этом НЕ ПРОИСХОДИТ, и это не обещание, а устройство:
+            # где глубина реже отсчётов, она честно отдаёт `nan`, а её `conf` падает — то
+            # есть незнание ОБЪЯВЛЕНО, а не заполнено интерполяцией.
+            # ⊙ Волна на такой сетке не дорожает: она читает её СВОЕЙ апертурой, каждую N-ю
+            # клетку по λ (см. `_cols_w` в `eye_field`), потому что мельче λ не различает.
+            _f_src = 0.5 * np.shape(lk.src)[1] / max(
+                math.tan(math.radians(float(law["fov_deg"])) * 0.5), 1e-9)
+            _f_grid = max(_f_src, 0.5 * _fs[1] / max(
+                math.tan(math.radians(float(law["fov_deg"])) * 0.5), 1e-9))
+            _step0 = math.degrees(math.atan(1.0 / _f_grid))
+            # ⊙ Докуда камера смотрит ВНИЗ — её же геометрия: доля кадра ниже горизонта,
+            # переведённая своим фокусом. Ни одного назначенного числа.
+            _hw = np.shape(_wf)[:2]
+            _fpw = 0.5 * _hw[1] / max(math.tan(math.radians(float(_lw["fov_deg"])) * 0.5), 1e-9)
+            _down = math.degrees(math.atan(
+                (1.0 - float(_lw.get("horizon_frac", 0.5))) * _hw[0] / _fpw))
+            fobj.retina(_fovea_deg, float(_lw["fov_deg"]), _step0, _down)
+            _thy, _thx = fobj.angles()
+            _pick = lambda _n, _w: np.where(np.isfinite(_n), _n, _w)   # noqa: E731
+            _img_field = np.stack(
+                [_pick(_sample_angles(np.asarray(lk.src, np.float32)[..., _c], law, _thy, _thx),
+                       _sample_angles(np.asarray(_wf, np.float32)[..., _c], _lw, _thy, _thx))
+                 for _c in range(3)], axis=-1)
+            # ⊙ КАДРОВАЯ КОПИЯ ОСТАЁТСЯ ДЛЯ ТЕХ, КТО ЖИВЁТ В КАДРЕ. Параллакс сравнивает
+            # два КАДРА и опирается на их же решётку; подсунуть ему угловую карту значило бы
+            # сложить две системы координат молча (падало как `index out of bounds`).
+            _depth_frame = depth_f
+            depth_f = _sample_angles(depth_f, law, _thy, _thx)
+            if conf_f is not None:
+                conf_f = _sample_angles(conf_f, law, _thy, _thx)
+            if np.ndim(noise_f):
+                # ⚠ ШУМ КАНАЛА — СВОЙСТВО КАНАЛА, А НЕ КЛЕТКИ, и «не измерен здесь» не есть
+                # «неизвестен». NaN в нём тише всего: `need` становится NaN, любое сравнение
+                # с ним ЛОЖНО, и `figure` молча выходила из каждой строки — фигура была
+                # конечна в 0.0% клеток при глубине, покрывающей 62%.
+                noise_f = _sample_angles(noise_f, law, _thy, _thx)
+                _nz_med = float(np.nanmedian(noise_f)) if np.isfinite(noise_f).any() else 0.0
+                noise_f = np.where(np.isfinite(noise_f), noise_f, _nz_med)
+            # ⚠ Сдвиг эгодвижения объявлен в пикселях сетки: у угловой сетки его единица —
+            # шаг клетки в центре, где он и мерен острым глазом.
+            dxf, dyf = dxf * (_fn_step := 1.0), dyf * _fn_step
+            _floor_ang = _floor_by_angle(_thy, float(_lw.get("eye_h", 1.5)))
+            law = dict(_lw, fovea_deg=_fovea_deg)   # фовея — свойство ГЛАЗА, не сенсора
+        return (_img_field, _floor_ang, _thy, _thx, law, dxf, dyf,
+                depth_f, conf_f, noise_f)
+
+    def _scene_and_field_step(self, fobj, law, depth_f, conf_f, noise_f, _floor_ang,
+                              _floor_f, _img_field, _thy, _thx, _res_f, _z_h, spd, nav,
+                              rel_thick):
+        """ШАГ ТИКА: СОБРАТЬ СЦЕНУ И ПОСТРОИТЬ ПОЛЕ — «что там» и следом «куда можно».
+
+        Порядок здесь ЧАСТЬ МЕХАНИЗМА, а не стиль: сцена отвечает на «что там» и ничего не
+        решает, поле строится НАД ней и читает её как среду. Поток между ними односторонний,
+        и один шаг с двумя строками делает это видимым: сцена собирается, потом её ПРИНИМАЕТ
+        поле (`scene=_sc`), а не наоборот.
+        """
+        _sc = getattr(self, "_scene", None)
+        if _sc is None:
+            from process.scene import Scene as _Scene
+            _sc = self._scene = _Scene()
+        # ⭐⭐⭐⭐⭐ СЦЕНА НА ТЕХ ЖЕ УГЛАХ И ТЕХ ЖЕ УЖЕ ВЫБРАННЫХ КАРТАХ — ВТОРОЙ ВЫБОРКИ НЕТ.
+        # Сетчатка теперь объявляется ВСЕГДА (выше), поэтому углы существуют на обоих путях
+        # входа, и сцене довольно их принять. Это и закрывает корень шести дефектов 08-16:
+        # у тракта была одна координата на одном пути и другая на другом.
+        _ang = fobj.angles()
+        if _ang is not None and _ang[0] is not None:
+            _sc.adopt(_ang[0], _ang[1]).feed_sampled(
+                depth_f, conf=conf_f, floor=_floor_ang, noise=noise_f,
+                img=_img_field,
+                travel=max(float(spd) * float(law.get("v_design", 1.0))
+                           * float(rel_thick) * 0.18, 0.0),
+                dt=float(rel_thick) * 0.18)
+        self._last_field = fobj.build(depth_f, image=_img_field,
+                                      speed_frac=spd,
+                                      nav=float(nav), law=law, conf=conf_f,
+                                      noise_px=noise_f, floor=_floor_f, z_meas=_z_h,
+                                      churn=_res_f,
+                                      dt_s=float(rel_thick) * 0.18, scene=_sc)
+        return _sc
+
+    def _recognise_step(self, frame, depth_now, expected, expected_conf):
+        """ШАГ ТИКА: УЗНАТЬ, ЧТО ЭТО — перцептивный вход, которому уже всё подано готовым.
+
+        Он НИЧЕГО не строит заново: взгляд этого кадра выбран раньше и ПРИНИМАЕТСЯ, живая
+        сцена отдаётся ему целиком, маски — тоже. Иначе на одном кадре завелась бы вторая
+        фовея и третья выборка, чем дом уже болел.
+        """
+        ahead = self.rt.what_is_ahead(steps=1)
+        if ahead.get("expect"):
+            expected, expected_conf = ahead["expect"], float(ahead.get("confidence") or 0.0)
+        # …and the SAME prediction is left where the ACT can read it. The eye already paid for
+        # this scan (a place's episodes are an O(store) walk — it is not run twice), so the act
+        # inherits «что там впереди» for free instead of asking the hippocampus on its own tick.
+        self.rt._ahead_expect = (ahead.get("expect"), float(ahead.get("confidence") or 0.0))
+        # ⭐ ГЛАЗ ОДИН: взгляд этого кадра уже выбран выше (`_select_gaze` ⊕ общий держатель), и
+        # перцептивный вход его ПРИНИМАЕТ. Без этого он выбирал бы заново — вторая фовея на том же
+        # кадре, с которой карту мест кормил один глаз, а руль вёл другой.
+        # ⭐ И ЖИВАЯ СЦЕНА ЭТОГО КАДРА ОТДАЁТСЯ ТУДА ЖЕ: она уже построена на углах сетчатки со всем
+        # свидетельством, и второй раз строить её значило бы завести третью выборку на одном кадре.
+        # ⚠ Имя параметра `world_scene`, а не `scene`: внутри того метода `scene` уже занято СПИСКОМ
+        # УЗНАННЫХ КОНЦЕПТОВ, и одноимённый параметр молча затёр бы его — ровно тот класс, что дом
+        # ловит у величин («два имени одной величины») и который у переменных ещё дешевле.
+        res = self.rt.feed_visual_field(frame, n_fixations=self.n_fixations, depth=depth_now,
+                                        expect=expected, mu=float(expected_conf),
+                                        gaze=getattr(self, "_gaze", None),
+                                        world_scene=getattr(self, "_scene", None),
+                                        masks=getattr(self, "_last_masks", None))
+        scene = res.get("scene", [])
+        return scene, res
+
     def feed_frame(self, frame, frame_right=None, depth=None, semantic=None, nav: float = 0.0,
                    depth_law=None, dt: float = 0.18, thin: bool = False, parvo: bool = False,
                    g_lon: float = 0.0, g_lat: float = 0.0,
@@ -3226,116 +3416,9 @@ class VideoStream:
                 fobj = getattr(self, "_field_obj", None)
                 if fobj is None:
                     fobj = self._field_obj = EyeField()
-                _wf, _lw = getattr(self, "_frame_wide", None), getattr(self, "_wide_law", None)
-                _img_field, _floor_ang = lk.field, None
-                # ⭐⭐⭐⭐⭐ СЕТЧАТКА ОБЪЯВЛЯЕТСЯ ВСЕГДА, А НЕ ТОЛЬКО ПРИ ШИРОКОМ ПОЛЕ. Здесь был корень
-                # ДВУХ СЕТОК, из-за которого шесть дефектов 08-16 жили на стыках: при широком поле
-                # тракт объявлял углы и клал данные НА НИХ, а без него сетка строилась внутри
-                # `build`, и данные брались СРЕЗОМ СТРОК кадра. Один и тот же тракт имел две
-                # координаты, и чужие углы то пристыковывались, то падали
-                # (`'EyeField' object has no attribute '_th_y'`).
-                # ⊙ Закон второй камеры для объявления не нужен: острый глаз знает и своё поле, и
-                # свой угловой шаг, а периферия лишь РАСШИРЯЕТ его, когда есть. Ни одного нового
-                # числа — те же четыре величины, взятые у того источника, который в кадре есть.
-                if _wf is None or not _lw:
-                    # ⭐⭐ ШАГ — У САМОГО ОСТРОГО ИСТОЧНИКА В КАДРЕ, а не у того, что подвернулось.
-                    # `lk.field` есть уже ВЫБРАННАЯ картина взгляда; острота же живёт у `lk.src` —
-                    # у самого снимка. Равняясь на выбранную, сетчатка теряла то, что уже измерено:
-                    # мерено, медиана IoU предметов 0.000, сетчатка грубее мелких вещей вдали.
-                    # ⚠ Выдумки разрешения нет: где глубина реже отсчётов, она отдаёт `nan`, и её
-                    # `conf` падает — незнание ОБЪЯВЛЕНО, а не заполнено интерполяцией.
-                    # ⚠⚠ ФОКУС И РАЗМЕР БЕРУТСЯ У ОДНОГО И ТОГО ЖЕ ИСТОЧНИКА. Первая редакция взяла
-                    # фокус у ПОЛНОГО снимка (`lk.src`), а высоту — у выбранной картины
-                    # (`lk.field`), и угол «вниз» схлопнулся всемеро: сетчатка стала ЩЕЛЬЮ в 7.6°
-                    # (строки 262…331 из 576, 12% высоты кадра), выше горизонта её не было вовсе.
-                    # Обе величины — свойства ОДНОЙ решётки, и смешивать их нельзя ни в одном месте.
-                    _fs0 = np.shape(np.asarray(lk.src))[:2]
-                    _fg0 = 0.5 * _fs0[1] / max(
-                        math.tan(math.radians(float(law["fov_deg"])) * 0.5), 1e-9)
-                    # ⭐ ВВЕРХ СЕТЧАТКА ИДЁТ РОВНО ДОТУДА, ДОКУДА СМОТРИТ КАДР — как и вниз, тем же
-                    # законом. У человека поле ~60° вверх и ~70° вниз, и горизонт для него не край
-                    # органа: он лишь место, где пол уходит в бесконечность. Обрезка по горизонту
-                    # строила орган под ОДИН вопрос («где пол»), а вопросов к сетчатке много —
-                    # предмет виден целиком только когда виден его верх.
-                    fobj.retina(_fovea_deg, float(law["fov_deg"]),
-                                math.degrees(math.atan(1.0 / _fg0)),
-                                math.degrees(math.atan((1.0 - float(law.get("horizon_frac", 0.5)))
-                                                       * _fs0[0] / _fg0)),
-                                up_deg=math.degrees(math.atan(
-                                    float(law.get("horizon_frac", 0.5)) * _fs0[0] / _fg0)))
-                    _thy, _thx = fobj.angles()
-                    _img_field = _sample_angles(np.asarray(lk.field, np.float32), law, _thy, _thx)                         if np.ndim(lk.field) == 2 else np.stack(
-                            [_sample_angles(np.asarray(lk.field, np.float32)[..., _c], law, _thy, _thx)
-                             for _c in range(np.shape(lk.field)[2])], axis=-1)
-                    _depth_frame = depth_f
-                    depth_f = _sample_angles(depth_f, law, _thy, _thx)
-                    if conf_f is not None:
-                        conf_f = _sample_angles(conf_f, law, _thy, _thx)
-                    if np.ndim(noise_f):
-                        noise_f = _sample_angles(noise_f, law, _thy, _thx)
-                        _nzm = float(np.nanmedian(noise_f)) if np.isfinite(noise_f).any() else 0.0
-                        noise_f = np.where(np.isfinite(noise_f), noise_f, _nzm)
-                    _floor_ang = _floor_by_angle(_thy, float(law.get("eye_h", 1.5)))
-                    law = dict(law, fovea_deg=_fovea_deg)
-                if _wf is not None and _lw:
-                    # ⊙⊙⊙⊙ СЕТЧАТКА ОБЪЯВЛЯЕТСЯ ПЕРВОЙ, И ДАННЫЕ ИДУТ К НЕЙ, А НЕ НАОБОРОТ. Клетки
-                    # заданы углами (`EyeField.retina`), их число ВЫВЕДЕНО из законов обеих камер, и
-                    # каждая берёт величину там, где та существует: острый глаз, пока он её видит,
-                    # периферия дальше. Ни одна пиксельная решётка в этом больше не участвует.
-                    # ⊙ Шаг в центре — угловой шаг ОСТРОГО глаза: мельче взять неоткуда, крупнее
-                    # значило бы выбросить то, что уже снято.
-                    # ⭐⭐⭐⭐⭐ ШАГ БЕРЁТСЯ У САМОГО ОСТРОГО ИЗ ИСТОЧНИКОВ, А НЕ У САМОГО БЕДНОГО.
-                    # ⊗ Прежняя запись брала его у опорной сетки ГЛУБИНЫ, и довод был верен ДЛЯ
-                    # СВОЕГО ВРЕМЕНИ: на сетчатке жила одна глубина, а мельче данных брать неоткуда
-                    # — взявшая шаг источника редакция развела бы сетчатку вчетверо гуще данных,
-                    # то есть ВЫДУМАЛА бы разрешение.
-                    # ⊙⊙ С тех пор на сетчатке живёт не только глубина: ГРАНЬ и ЦВЕТ берутся из
-                    # ИЗОБРАЖЕНИЯ, чья острота всемеро выше (0.065° против 0.448°), и равнение на
-                    # самый бедный источник выбрасывало уже измеренное. Мерено, чего это стоило:
-                    # медиана IoU предметов **0.000** — сетчатка была грубее мелких вещей вдали.
-                    # ⚠ Выдумки разрешения при этом НЕ ПРОИСХОДИТ, и это не обещание, а устройство:
-                    # где глубина реже отсчётов, она честно отдаёт `nan`, а её `conf` падает — то
-                    # есть незнание ОБЪЯВЛЕНО, а не заполнено интерполяцией.
-                    # ⊙ Волна на такой сетке не дорожает: она читает её СВОЕЙ апертурой, каждую N-ю
-                    # клетку по λ (см. `_cols_w` в `eye_field`), потому что мельче λ не различает.
-                    _f_src = 0.5 * np.shape(lk.src)[1] / max(
-                        math.tan(math.radians(float(law["fov_deg"])) * 0.5), 1e-9)
-                    _f_grid = max(_f_src, 0.5 * _fs[1] / max(
-                        math.tan(math.radians(float(law["fov_deg"])) * 0.5), 1e-9))
-                    _step0 = math.degrees(math.atan(1.0 / _f_grid))
-                    # ⊙ Докуда камера смотрит ВНИЗ — её же геометрия: доля кадра ниже горизонта,
-                    # переведённая своим фокусом. Ни одного назначенного числа.
-                    _hw = np.shape(_wf)[:2]
-                    _fpw = 0.5 * _hw[1] / max(math.tan(math.radians(float(_lw["fov_deg"])) * 0.5), 1e-9)
-                    _down = math.degrees(math.atan(
-                        (1.0 - float(_lw.get("horizon_frac", 0.5))) * _hw[0] / _fpw))
-                    fobj.retina(_fovea_deg, float(_lw["fov_deg"]), _step0, _down)
-                    _thy, _thx = fobj.angles()
-                    _pick = lambda _n, _w: np.where(np.isfinite(_n), _n, _w)   # noqa: E731
-                    _img_field = np.stack(
-                        [_pick(_sample_angles(np.asarray(lk.src, np.float32)[..., _c], law, _thy, _thx),
-                               _sample_angles(np.asarray(_wf, np.float32)[..., _c], _lw, _thy, _thx))
-                         for _c in range(3)], axis=-1)
-                    # ⊙ КАДРОВАЯ КОПИЯ ОСТАЁТСЯ ДЛЯ ТЕХ, КТО ЖИВЁТ В КАДРЕ. Параллакс сравнивает
-                    # два КАДРА и опирается на их же решётку; подсунуть ему угловую карту значило бы
-                    # сложить две системы координат молча (падало как `index out of bounds`).
-                    _depth_frame = depth_f
-                    depth_f = _sample_angles(depth_f, law, _thy, _thx)
-                    if conf_f is not None:
-                        conf_f = _sample_angles(conf_f, law, _thy, _thx)
-                    if np.ndim(noise_f):
-                        # ⚠ ШУМ КАНАЛА — СВОЙСТВО КАНАЛА, А НЕ КЛЕТКИ, и «не измерен здесь» не есть
-                        # «неизвестен». NaN в нём тише всего: `need` становится NaN, любое сравнение
-                        # с ним ЛОЖНО, и `figure` молча выходила из каждой строки — фигура была
-                        # конечна в 0.0% клеток при глубине, покрывающей 62%.
-                        noise_f = _sample_angles(noise_f, law, _thy, _thx)
-                        _nz_med = float(np.nanmedian(noise_f)) if np.isfinite(noise_f).any() else 0.0
-                        noise_f = np.where(np.isfinite(noise_f), noise_f, _nz_med)
-                    # ⚠ Сдвиг эгодвижения объявлен в пикселях сетки: у угловой сетки его единица —
-                    # шаг клетки в центре, где он и мерен острым глазом.
-                    dxf, dyf = dxf * (_fn_step := 1.0), dyf * _fn_step
-                    _floor_ang = _floor_by_angle(_thy, float(_lw.get("eye_h", 1.5)))
-                    law = dict(_lw, fovea_deg=_fovea_deg)   # фовея — свойство ГЛАЗА, не сенсора
+                (_img_field, _floor_ang, _thy, _thx, law, dxf, dyf,
+                 depth_f, conf_f, noise_f) = self._declare_retina_step(
+                    lk, fobj, law, dxf, dyf, _fovea_deg, _fs, depth_f, conf_f, noise_f)
                 # ⊗ ВЕРХНИЙ ЗАЖИМ СНЯТ (08-05): он и был «`speed_frac` зажат единицей» из roadmap.
                 # Нижний остаётся: 0.05 — не подгонка, а «я всё-таки двигаюсь», иначе тормозной путь
                 # обращается в ноль и обязательный участок исчезает.
@@ -3562,28 +3645,9 @@ class VideoStream:
                 # вергенция-как-окно, шаг сетки, `agree` как отказ и вес `z²/(T·e + f·B)` — всё это
                 # части ПЕРЕБОРА, а фазе они не нужны: диапазон ей задаёт каскад октав, а
                 # уверенность — когерентность.
-                _sc = getattr(self, "_scene", None)
-                if _sc is None:
-                    from process.scene import Scene as _Scene
-                    _sc = self._scene = _Scene()
-                # ⭐⭐⭐⭐⭐ СЦЕНА НА ТЕХ ЖЕ УГЛАХ И ТЕХ ЖЕ УЖЕ ВЫБРАННЫХ КАРТАХ — ВТОРОЙ ВЫБОРКИ НЕТ.
-                # Сетчатка теперь объявляется ВСЕГДА (выше), поэтому углы существуют на обоих путях
-                # входа, и сцене довольно их принять. Это и закрывает корень шести дефектов 08-16:
-                # у тракта была одна координата на одном пути и другая на другом.
-                _ang = fobj.angles()
-                if _ang is not None and _ang[0] is not None:
-                    _sc.adopt(_ang[0], _ang[1]).feed_sampled(
-                        depth_f, conf=conf_f, floor=_floor_ang, noise=noise_f,
-                        img=_img_field,
-                        travel=max(float(spd) * float(law.get("v_design", 1.0))
-                                   * float(rel_thick) * 0.18, 0.0),
-                        dt=float(rel_thick) * 0.18)
-                self._last_field = fobj.build(depth_f, image=_img_field,
-                                              speed_frac=spd,
-                                              nav=float(nav), law=law, conf=conf_f,
-                                              noise_px=noise_f, floor=_floor_f, z_meas=_z_h,
-                                              churn=_res_f,
-                                              dt_s=float(rel_thick) * 0.18, scene=_sc)
+                _sc = self._scene_and_field_step(
+                    fobj, law, depth_f, conf_f, noise_f, _floor_ang, _floor_f,
+                    _img_field, _thy, _thx, _res_f, _z_h, spd, nav, rel_thick)
                 # LOOK WHERE YOU WANT TO ARRIVE (Igor / racing rule): the fovea looks AHEAD, swung
                 # LATERALLY toward where the predicted path leads — into the corner, not straight. The
                 # swing = the descent's own lateral drift (far end vs the car); a fixed forward row keeps
@@ -3698,27 +3762,7 @@ class VideoStream:
         # it is what a placeless scene (a room, a video, a still) has.
         # ⚠ Confidence still comes from the PREDICTION's own certainty — a place seen once pulls
         # weakly. Knowledge SERVES the action here, it does not steer: a sharp percept still wins.
-        ahead = self.rt.what_is_ahead(steps=1)
-        if ahead.get("expect"):
-            expected, expected_conf = ahead["expect"], float(ahead.get("confidence") or 0.0)
-        # …and the SAME prediction is left where the ACT can read it. The eye already paid for
-        # this scan (a place's episodes are an O(store) walk — it is not run twice), so the act
-        # inherits «что там впереди» for free instead of asking the hippocampus on its own tick.
-        self.rt._ahead_expect = (ahead.get("expect"), float(ahead.get("confidence") or 0.0))
-        # ⭐ ГЛАЗ ОДИН: взгляд этого кадра уже выбран выше (`_select_gaze` ⊕ общий держатель), и
-        # перцептивный вход его ПРИНИМАЕТ. Без этого он выбирал бы заново — вторая фовея на том же
-        # кадре, с которой карту мест кормил один глаз, а руль вёл другой.
-        # ⭐ И ЖИВАЯ СЦЕНА ЭТОГО КАДРА ОТДАЁТСЯ ТУДА ЖЕ: она уже построена на углах сетчатки со всем
-        # свидетельством, и второй раз строить её значило бы завести третью выборку на одном кадре.
-        # ⚠ Имя параметра `world_scene`, а не `scene`: внутри того метода `scene` уже занято СПИСКОМ
-        # УЗНАННЫХ КОНЦЕПТОВ, и одноимённый параметр молча затёр бы его — ровно тот класс, что дом
-        # ловит у величин («два имени одной величины») и который у переменных ещё дешевле.
-        res = self.rt.feed_visual_field(frame, n_fixations=self.n_fixations, depth=depth_now,
-                                        expect=expected, mu=float(expected_conf),
-                                        gaze=getattr(self, "_gaze", None),
-                                        world_scene=getattr(self, "_scene", None),
-                                        masks=getattr(self, "_last_masks", None))
-        scene = res.get("scene", [])
+        scene, res = self._recognise_step(frame, depth_now, expected, expected_conf)
         focus = self._focus(res.get("fixations", []), expected)   # MAGNO — loudest wave (recognition + PE boost)
         # PARVO integration window — узнавание накапливается за окно (~200ms), осознание устойчиво и
         # ОТСТАЁТ от магно (startle до осознания). Short window = fast/jittery, long = stable/deep.
