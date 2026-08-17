@@ -84,7 +84,11 @@ def main() -> int:
     empty = 0
     try:
         for i in range(n):
-            _r0 = rt.feed_visual_field(rec.frame(i), depth=rec.depth(i)) or {}
+            # ⭐ ПАРА ГЛАЗ, ЕСЛИ ЗАПИСЬ ЕЁ НЕСЁТ — выбор делает `feed_kwargs`, а не эта строка.
+            # ⊗ Прежде здесь стояла даровая безусловно, и орган судился вдвое успешнее, чем есть
+            # (уверенность 0.983 против 0.757). Гейт — `gift_depth_probe`.
+            _fk = {k: v for k, v in rec.feed_kwargs(i).items() if k != "gift_depth"}
+            _r0 = rt.feed_visual_field(rec.frame(i), **_fk) or {}
             res = _r0.get("objects") or {}
             seen = res.get("objects") or []
             # ⊗⊗⊗⊗ ЗДЕСЬ СТОЯЛО `_r0.get("n_objects", 0)`, А ТАКОГО КЛЮЧА `feed_visual_field` НЕ
@@ -204,7 +208,7 @@ def main() -> int:
     # ⊙ Реализовать нельзя и по данным: у `carla_drive_route` нет `frames_right.npy`, а без второго
     # глаза зарабатывать нечем. ⇒ ручка снята, а единица названа честно и безусловно.
     print(f"запись {os.environ.get('RT_SET', 'carla_drive_route')} · кадров {n} · "
-          f"глубина ДАРОВАЯ (эталон МИРА, не восприятие — выводы про мир, а не про глаз)")
+          f"глубина {'ЗАРАБОТАННАЯ парой' if rec.has_right else 'ДАРОВАЯ (эталон МИРА, не восприятие)'}")
     print()
     print("① СЕГМЕНТАЦИЯ")
     print(f"   масок на кадр: медиана {np.median(sm):.0f} · квартили "

@@ -521,7 +521,7 @@ class SensorsMixin:
                 # what top-down readiness runs on: «жду знакомое → канал не дремлет».
                 self._stretch_expect_conf = (max(_nx.values()) / sum(_nx.values())) if _nx else 0.0
 
-    def see_object(self, image, depth=None) -> dict:
+    def see_object(self, image, depth=None, conf=None, noise=None, law=None) -> dict:
         """Objects as SELF-LEARNED identities — Igor's «объект = абстракция граней» made live. Each
         segmented object's FACETS (form ⊕ colour ⊕ texture ⊕ structure = `_fuse_recognition`) are the
         members; the object is the chunk-address over them, recognised by RESONANCE against a durable proto
@@ -589,7 +589,9 @@ class SensorsMixin:
             # «меня не спросили». Мерено `object_truth_probe`: масок на кадр медиана **0**, найдено
             # **0 из 1023** эталонных вещей. Заглушка хуже отсутствия — отсутствие упало бы.
             # ⊙ Владелец закона тут один и он рядом: тот же `VideoStream`, что принял его от мира.
-            _law = getattr(getattr(self, "_video_stream", None), "_depth_law", None)
+            # ⊙ Закон, ОБЪЯВЛЕННЫЙ вызывающим, старше выведенного умолчания: он знает,
+            # чем снят кадр, а умолчание — только то, что его не спросили.
+            _law = law or getattr(getattr(self, "_video_stream", None), "_depth_law", None)
             # ⭐⭐⭐⭐⭐ ТРЕТИЙ ВХОД ИДЁТ ЧЕРЕЗ СЦЕНУ, КАК И ОСТАЛЬНЫЕ ДВА. Здесь стоял ПРЯМОЙ вызов
             # `_segment_objects` — второй путь к предметам, из-за которого этот вход давал НОЛЬ
             # масок на 200 кадрах, пока поле находило десятки областей. Каждый дубль 08-16 висел
@@ -615,11 +617,15 @@ class SensorsMixin:
                 # копия отличалась лишь ТЕМ, ЧЕМ КОРМИЛА (серый кадр против ничего) — то есть
                 # третий путь к одной вещи с ТРЕТЬИМ набором свидетельств. 08-16 свели ОРГАН и
                 # оставили врозь СВИДЕТЕЛЬСТВО; здесь оно сводится.
-                # ⊙ Уверенности у этого входа нет по устройству: глубина приходит ГОТОВОЙ снаружи, а
-                # не зарабатывается парой. Это объявляется передачей `conf=None`, а не умолчанием
-                # внутри: единица, взятая молча, и есть то, что делало `figure × conf` тождеством.
+                # ⊙⊙ УВЕРЕННОСТЬ ТЕПЕРЬ ДОХОДИТ И СЮДА. Прежде у этого входа её не было ПО
+                # УСТРОЙСТВУ — глубина приходила готовой снаружи, — и `figure × conf` вырождался в
+                # тождество. Пара глаз подаётся в `feed_visual_field`, орган её зарабатывает тем же
+                # `_earned_disparity`, и сюда приезжает тройка: карта ⊕ уверенность ⊕ шум.
+                # ⚠ Кто по-прежнему даёт глубину ГОТОВОЙ, тот и получит `conf=None` — но теперь это
+                # его выбор, а не отсутствие возможности, и он виден `gift_depth_probe`.
                 from process.video import _segment_objects as _seg
-                masks = _seg(arr, depth, out_hw=_np.shape(arr)[:2], law=_law, image=arr) or None
+                masks = _seg(arr, depth, out_hw=_np.shape(arr)[:2], law=_law, image=arr,
+                             conf=conf, noise=noise) or None
         except Exception:
             masks = None
         if not masks:
@@ -3103,7 +3109,9 @@ class SensorsMixin:
 
     def feed_visual_field(self, frame: "np.ndarray", label: "str | None" = None,
                           n_fixations: int = 1, depth: "np.ndarray | None" = None,
-                          expect: "str | None" = None, mu: float = 0.0) -> dict:
+                          expect: "str | None" = None, mu: float = 0.0,
+                          frame_right: "np.ndarray | None" = None,
+                          law: "dict | None" = None) -> dict:
         """The eye SCANS a scene — saccades the fovea across it and feeds each fixation through
         feed_image (perceive + recognise + close the loop). A whole frame drowns the object in
         background (real video: cat/dog ~68%); the fovea ON the object resolves it (~85%). The
@@ -3123,6 +3131,27 @@ class SensorsMixin:
         from process.saccade import saccade
         from adapters.phase_visual import set_retina
         arr = _np.asarray(frame)
+        # ⭐⭐⭐⭐⭐ У ВТОРОГО ВХОДА ПОЯВЛЯЕТСЯ ПАРА ГЛАЗ, И ЭТО НЕ УДОБСТВО, А УСТРАНЕНИЕ ПОДМЕНЫ.
+        # ⊗⊗⊗⊗ Глаз ВОСПРИЯТИЯ не умел ЗАРАБАТЫВАТЬ глубину вовсе: она приходила ГОТОВОЙ снаружи,
+        # то есть даровой, и потому уверенность канала у него вырождалась в ЕДИНИЦУ, а
+        # `figure × conf` — в тождество. Мерено 08-17 на одной трассе: даровая даёт уверенность
+        # 0.983 против 0.757 у пары и «найдено» 51.0% против 21.8% — то есть делает орган ВДВОЕ
+        # успешнее, чем он есть. Девятнадцать проб кормили его так не по небрежности: у входа
+        # просто не было другого способа (`gift_depth_probe`).
+        # ⊙ Зарабатывает ТОТ ЖЕ орган, что и у ездового входа (`_earned_disparity`), и отдаёт ТУ ЖЕ
+        # тройку — карту, уверенность и шум. Второй реализации не заводится: у кого две, у того
+        # рано или поздно две правды.
+        _cf = None
+        if depth is None and frame_right is not None:
+            from process.video import (_earned_disparity, _disparity_to_nearness,
+                                       _nearness_noise, PHASE_NOISE_PX)
+            _got = _earned_disparity(arr, _np.asarray(frame_right), with_conf=True,
+                                     gaze=getattr(self, "_vf_gaze", None))
+            if _got is not None and _got[0] is not None:
+                _dm, _dc = _got
+                depth = _disparity_to_nearness(_dm)
+                _cf = None if _dc is None else _np.asarray(_dc, dtype=_np.float32)
+                self._vf_noise = _nearness_noise(_dm, PHASE_NOISE_PX)
         # ⊙ КАСКАД: ширина ИСТОЧНИКА объявляется здесь, из самого кадра — дальше каждый орган берёт
         # свою плотность (банк на опорном шаге пикселя, глубина и грани на полной). Руками масштаб не
         # задаётся: объявление, разъехавшееся с данными, и есть молчаливый стык.
@@ -3196,7 +3225,8 @@ class SensorsMixin:
             # …и его ответ идёт НАРУЖУ: объектный этаж стоит на локальном ко взгляду пороге
             # (полукруг), поэтому судить его можно только отсюда — прямой вызов `see_object`
             # глаза не двигает. Раньше пробам приходилось лезть за `_object_last_seen`.
-            objects = self.see_object(arr, depth)
+            objects = self.see_object(arr, depth, conf=_cf,
+                                      noise=getattr(self, '_vf_noise', None), law=law)
         _sv0, _sc1 = self.CORTICAL_VISUAL_SLOTS[0], self.CORTICAL_CHROMATIC_SLOTS[1]
         _pi_saved = self._channel_precision[_sv0:_sc1].copy()
         self._channel_precision[_sv0:_sc1] = 0.0

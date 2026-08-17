@@ -90,6 +90,21 @@ class Recording:
         a = self._coarsen(a, int(os.environ.get("RT_COARSE_FRAME", 1)))
         return self._resize(a, int(os.environ.get("RT_RESIZE_W", 0)))
 
+    @property
+    def law(self) -> dict:
+        """ЗАКОН ИСТОЧНИКА, КОТОРЫМ СНЯТА ЗАПИСЬ — оптика капчура, а не догадка потребителя.
+
+        ⊗⊗⊗⊗ БЕЗ ЗАКОНА ПАРА ГЛАЗ НИЧЕГО НЕ ДАЁТ. `figure` спрашивает ХОД пола, а ожидаемый ход есть
+        ГЕОМЕТРИЯ КАМЕРЫ; не зная поля зрения, потребитель подставляет умолчание (60°) на записи,
+        снятой в 90°, и профиль пола промахивается ВЕСЬ. Мерено 08-17: с честным шумом и чужим
+        законом объектный этаж отдаёт НОЛЬ масок на всех 200 кадрах — прежде это скрывалось тем, что
+        шум подставлялся `1e-3`, то есть орган делал вид, что у него нет ошибки измерения.
+        ⊙ Величина не выдумывается: вся `media` снята одним капчуром (`carla_host`), и его оптика
+        объявлена там же. У кого две декларации, у того две правды."""
+        from process.carla_host import EYE_H_M, v_design_h
+        return {"fov_deg": 90.0, "horizon_frac": 0.5, "heading_frac": 0.5,
+                "eye_h": float(EYE_H_M), "v_design": v_design_h(EYE_H_M), "declared": True}
+
     def feed_kwargs(self, i: int) -> dict:
         """ЧЕМ КОРМИТЬ СУБСТРАТ НА КАДРЕ `i` — выбор делается ЗДЕСЬ, а не у каждого вызывающего.
 
@@ -97,8 +112,9 @@ class Recording:
         Пары нет ⇒ `depth` даровая, и это ОБЪЯВЛЕНО в возвращаемом словаре (`gift_depth`), чтобы
         проба могла напечатать единицу своего свидетельства, а не молчать о ней."""
         if self._rights is not None:
-            return {"frame_right": self.right(i), "depth": None, "gift_depth": False}
-        return {"depth": self.depth(i), "gift_depth": True}
+            return {"frame_right": self.right(i), "depth": None,
+                    "law": self.law, "gift_depth": False}
+        return {"depth": self.depth(i), "law": self.law, "gift_depth": True}
 
     # ⊙⊙⊙ ЗАГРУБЛЕНИЕ — производная по разрешению, которую можно снять БЕЗ нового захвата.
     # Поднять разрешение нельзя (запись 256×144 и живой мир не запущен), а опустить — можно, и это
