@@ -180,6 +180,12 @@ def main():
     print("=" * 88)
     print(f"ИНВЕНТАРИЗАЦИЯ ТРАКТА — {ticks} ТОЛСТЫХ тиков (кадров {FRAMES}, считаем с 9-го)")
     print("=" * 88)
+    # ⊙ ЛИЧНОСТЬ ПРЕДМЕТА НА ЕЗДЕ — та величина, ради которой снимался change-gate. Вес обязан
+    # расти от ВСТРЕЧИ: если он равен числу обработанных кадров, вещь набирает его СТОЯНИЕМ.
+    _pr = getattr(rt, "_object_protos", None) or {}
+    _wt = getattr(rt, "_object_weight", None) or {}
+    print(f"\n⊙ ЛИЧНОСТИ на езде: {len(_pr)} · суммарный вес {sum(_wt.values()):.0f} · "
+          f"вес на личность {(sum(_wt.values()) / max(len(_pr), 1)):.2f} (кадров {FRAMES})")
     print(f"\n{'орган':<40}{'вызовов':>10}{'на толстый тик':>18}")
     for k in sorted(CALLS):
         print(f"{k:<40}{CALLS[k]:>10}{CALLS[k] / max(ticks, 1):>18.2f}")

@@ -595,7 +595,18 @@ class SensorsMixin:
         gist = _gr(arr[::step[0], ::step[1]]).reshape(-1)[:64]
         gist = gist / (_np.linalg.norm(gist) + 1e-9)
         prev = self._object_gist
-        if prev is not None and prev.shape == gist.shape and float(prev @ gist) > 0.985:
+        # ⊗⊗⊗⊗ НА ПУТИ С ЖИВОЙ СЦЕНОЙ ГЕЙТ НЕ СТОИТ — ОН ОХРАНЯЛ РАБОТУ, КОТОРАЯ УЖЕ СДЕЛАНА.
+        # Мерено 08-18 счётчиком на живом тракте: `see_object` выходил здесь в **5 случаях из 5**,
+        # то есть орган ЛИЧНОСТИ не исполнялся на езде НИ РАЗУ. Причина размерная: гейт сравнивает
+        # эскиз 8×8 с прошлым КАДРОМ, а при 0.06 с/кадр ездовая картинка столько не меняется
+        # никогда — то есть величина гейта есть СКОРОСТЬ СМЕНЫ КАДРА, а не смена сцены.
+        # ⊙ Он не был лишним: сегментация дорога, и на чате/видео кадр правда бывает тот же. Но
+        # когда сцена приходит ЖИВОЙ, разметка уже посчитана трактом, и экономить здесь нечего.
+        # ⊙⊙ А защита от раздувания веса («вес растёт от СТОЯНИЯ, а не от встречи») переехала туда,
+        # где ей и место, — на сам ВЕС: он прибавляется только тому, кого в прошлом кадре не
+        # держали. Пока вещь непрерывно видна — это ОДНА встреча, сколько бы кадров она ни длилась.
+        if scene is None and prev is not None and prev.shape == gist.shape \
+                and float(prev @ gist) > 0.985:
             # scene unchanged — DON'T re-encode (no weight inflation from standing still), but the
             # objects are still HELD, with the nearness they were last measured at.
             lastseen = getattr(self, "_object_last_seen", [])
@@ -867,7 +878,15 @@ class SensorsMixin:
                 if sims.size and sims[bi] >= bar and sims[bi] > 0.3:
                     oid, known = keys[bi], True
                     protos[oid] = 0.75 * protos[oid] + 0.25 * ph      # RIDE toward the new view
-                    self._object_weight[oid] = self._object_weight.get(oid, 0.0) + 1.0
+                    # ⭐⭐⭐⭐ ВЕС РАСТЁТ ОТ ВСТРЕЧИ, А НЕ ОТ КАДРА. Пока вещь непрерывно видна — это
+                    # ОДНА встреча, сколько бы кадров она ни длилась; ушла из виду и вернулась —
+                    # встреча новая. Прежде прибавка шла КАЖДЫЙ обработанный кадр, и от этого
+                    # защищались гейтом на картинку — то есть лечили следствие там, где причина
+                    # была в самой прибавке (та же болезнь, что «раздувание весом СТОЯНИЯ»).
+                    # ⊙ Кого держали в прошлом кадре, знает сам этаж (`_object_held`) — новой
+                    # величины не заводится.
+                    if oid not in (getattr(self, "_object_held", None) or set()):
+                        self._object_weight[oid] = self._object_weight.get(oid, 0.0) + 1.0
             if oid is None:
                 # nothing matched — and under a held thought nothing is BORN either: the frame was
                 # seen, not perceived, so it must not leave a new identity behind it.
