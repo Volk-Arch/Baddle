@@ -28,7 +28,7 @@ if _ROOT not in sys.path:
 
 import numpy as np  # noqa: E402
 
-from process.delay_compare import (agree, best_fit, depth_disparity,  # noqa: E402
+from measure_ops import (agree, best_fit, depth_disparity,  # noqa: E402
                                    flow_ego, looming_scale, shift_x, window)
 
 OK = []

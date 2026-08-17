@@ -70,7 +70,7 @@ DEPTHS = np.array([3., 5., 8., 12., 18., 26., 38., 55., 80.])   # высот г�
 
 
 def main():
-    from process.delay_compare import agree
+    from measure_ops import agree
     from process.metadrive_world import MetaDriveWorld
     from adapters.phase_visual import field as pv_field, set_retina, eye_h
     from scipy.ndimage import affine_transform

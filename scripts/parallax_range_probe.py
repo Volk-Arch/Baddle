@@ -76,7 +76,7 @@ def main():
     import inspect
 
     from process.carla_host import VIEW_M as _VIEW, _DEPTH_SCALE as _SC, EYE_H_M as _H
-    from process.delay_compare import best_fit, shift_xy
+    from measure_ops import best_fit, shift_xy
     from api.runtime import Runtime
     from process.metadrive_world import MetaDriveWorld
 

@@ -158,7 +158,7 @@ def _err_floor(r):
 def main():
     from process.metadrive_world import MetaDriveWorld
 
-    from process.delay_compare import best_fit, shift_x
+    from measure_ops import best_fit, shift_x
 
     world = MetaDriveWorld(lights=[], city=True, seed=SEED, traffic=0.0)
     acc = {k: {"err": [], "n": [], "xl": [], "xr": []} for k in "ABC"}

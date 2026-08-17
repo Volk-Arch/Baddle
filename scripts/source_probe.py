@@ -77,7 +77,7 @@ SELF_MOTION_CARRIERS = {
 }
 
 VISION_FILES = ("process/video.py", "process/eye_field.py", "process/scene.py",
-                "process/figure_ground.py", "process/delay_compare.py", "process/saccade.py",
+                "process/figure_ground.py", "process/retina_ops.py", "process/saccade.py",
                 "adapters/phase_visual.py", "api/runtime_sensors.py")
 
 
