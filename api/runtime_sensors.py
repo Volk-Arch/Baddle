@@ -4011,7 +4011,6 @@ class SensorsMixin:
             _look_frac = _look / max(0.5 * float(_fov3), 1e-6)      # …и половиной поля зрения
         # ⊙ БАЗА — ЭФФЕРЕНТНАЯ КОПИЯ, а не измерение по картинке: команда известна ДО кадра и без
         # ошибки измерения. Тем же сигналом у Nawrot 2003 разрешается и ЗНАК глубины.
-        self._head_base = _sway - float(self._head_sway)
         self._head_sway = _sway
         # command → its cortical slot: the act sits IN the field, so the SAME cross-time STDP that
         # binds view⊕sound⊕sense now binds command⊕view⊕outcome.

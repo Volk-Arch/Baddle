@@ -3349,7 +3349,6 @@ class VideoStream:
                 # объясняется ни при какой ошибке дальности. Поток для этого уже считается
                 # (`motion_field`), судья готов (`foreign_motion_gate`), орган — нет.
                 _res_f = None
-                self._prev_depth_f = np.asarray(depth_f, dtype=float).copy()
                 # ⊙ Экземпляр поля заведён выше, до объявления сетчатки — он же её и объявляет.
                 # LEARNED SEMANTIC — earn the layer from the retina; teacher dies as it matures. Train on
                 # the GT when present, then the field reads the LEARNED layer once mature (the teacher only
