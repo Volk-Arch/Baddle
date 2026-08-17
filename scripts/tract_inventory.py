@@ -80,16 +80,21 @@ def main():
     SA.hold_gaze = hold_counted
     V.hold_gaze = hold_counted
 
-    _rfm0 = V.range_from_motion if hasattr(V, "range_from_motion") else None
-    import process.delay_compare as DC
-    _rfm1 = DC.range_from_motion
+    # ⊙ ПЕРЕБОР СНЕСЁН 08-18 — на его месте два преемника, и считать надо ИХ. Прибор, оставшийся
+    # считать снесённый орган, падает на импорте: инвентарь обязан идти следом за трактом.
+    _tri0 = V.triangulate
 
-    def rfm_counted(*a, **kw):
-        _count("range_from_motion")
-        return _rfm1(*a, **kw)
-    DC.range_from_motion = rfm_counted
+    def tri_counted(*a, **kw):
+        _count("triangulate")
+        return _tri0(*a, **kw)
+    V.triangulate = tri_counted
     import process.eye_field as EF
-    EF.range_from_motion = rfm_counted
+    _und0 = V._undo_travel
+
+    def und_counted(*a, **kw):
+        _count("_undo_travel")
+        return _und0(*a, **kw)
+    V._undo_travel = und_counted
 
     import process.figure_ground as _FG2
     _ext0 = _FG2.extend_by_look
