@@ -186,7 +186,20 @@ class EyeField:
         # смотрит вбок, и опорой стала бы обочина. Отсчёт тот же, что у коридора (`_chead`).
         _cc = self._chead if self._chead else w // 2
         pat = im[-4:, max(_cc - 8, 0):_cc + 8].reshape(-1, im.shape[2])
-        return np.linalg.norm(im - np.median(pat, axis=0)[None, None, :], axis=2)
+        # ⊗⊗⊗⊗ ОПОРА БРАЛАСЬ ОБЫЧНОЙ МЕДИАНОЙ, И ОДИН `NaN` В НЕЙ ДЕЛАЛ `NaN` ВСЮ ВЕЛИЧИНУ. Сетчатка
+        # угловая, и у самого низа часть направлений уходит за край источника — там честный `nan`
+        # («здесь этой величины нет»). Мерено на живом тракте: кадр на углах конечен в 97.6% клеток,
+        # опорный патч — в 75.0%, а выход — в **0.0%**: медиана от `NaN` есть `NaN`, и вычитание её
+        # травит всё поле разом. Дальше строка `_no_src` объявляла «не знаю» ВЕЗДЕ ⇒ пола нет ⇒ цели
+        # нет ⇒ волне неоткуда излучать ⇒ `_density` None, `aim` 0, `v_open` 0, машина стои́т.
+        # ⊙ Это тот же класс, что уже вылечен в сцене (`_chroma_edge`): величина от 08-14 встретилась
+        # с угловой сеткой от 08-16. Канарейка печаталась каждым прогоном — `All-NaN slice` ниже.
+        # ⊙ Честный ответ, когда опоры нет ВОВСЕ: величины нет (None), а не выдуманный ноль — ноль
+        # есть чёрный, то есть придуманный контраст.
+        _pf = np.isfinite(pat).all(axis=1)
+        if not _pf.any():
+            return None
+        return np.linalg.norm(im - np.median(pat[_pf], axis=0)[None, None, :], axis=2)
 
     # ── геометрия сетки: ОНА УГЛОВАЯ, а не кадровая ─────────────────────────
     def retina(self, fovea_deg: float, fov_deg: float, step0_deg: float,
@@ -910,12 +923,24 @@ class EyeField:
         _fresh = (self._roll >= self._lam or _prev is None
                   or np.shape(_prev) != (len(_rows_w), len(_cols_w))
                   or np.shape(getattr(self, "psi_me", None)) != (len(_rows_w), len(_cols_w)))
+        # ⊗⊗⊗⊗ СРЕДА ШЛА В РЕШАТЕЛЬ НЕПЕРЕВЕДЁННОЙ, И ЭТО ГАСИЛО ВОЛНУ ЦЕЛИКОМ. Четыре аргумента из
+        # пяти режутся `np.ix_(_rows_w, _cols_w)`, а `n_med` уходил на СЕТЧАТКЕ (149 строк против 72
+        # у волны). Внутри ядра `nn[y]` берётся по номеру строки ВОЛНЫ, то есть попадал в строки
+        # сетчатки ВЫШЕ ГОРИЗОНТА, где пола нет, `v_cell` есть `NaN` ⇒ `k·n` есть `NaN` ⇒ вся `ψ`
+        # выходила НЕЧИСЛОМ. Мерено 08-17: цель жива (158 клеток, все в домене), «моя клетка» в
+        # домене, а `|ψ|.max` = `NaN` в 100% кадров ⇒ `_density` None, `aim` 0, `v_open` 0.
+        # ⊙⊙⊙⊙ И ЭТО НЕ ОПЕЧАТКА, А СЛЕДСТВИЕ НОСИТЕЛЯ: пока величины ходят между органами ПО НОМЕРУ
+        # СТРОКИ, перевод можно забыть в одном месте из пяти, и никакой счётчик этого не заметит.
+        # Физическую координату (`z` вдоль, `x` поперёк) забыть перевести НЕЛЬЗЯ — она сама себе
+        # единица. Ядро это уже знает и строк не спрашивает (`wave_field`: «сетка ему безразлична,
+        # нужны только `x[y]` и `z[y]`») — индексы живут ровно на СТЫКЕ, и там же их место снимать.
+        _n_w = n_med[np.ix_(_rows_w, _cols_w)]
         if _fresh:
             self._roll = 0.0
             psi = wave_field(_xph, _zf_w, absorb[np.ix_(_rows_w, _cols_w)],
                              gm[np.ix_(_rows_w, _cols_w)],
                              src_amp=(None if _samp is None else _samp[np.ix_(_rows_w, _cols_w)]),
-                             k=_kw, n=n_med, dz_min=self._lam, down=True)
+                             k=_kw, n=_n_w, dz_min=self._lam, down=True)
             self.psi = psi
         else:
             psi = _prev
@@ -930,7 +955,7 @@ class EyeField:
         if _fresh:
             self.psi_me = wave_field(_xph, _zf_w, absorb[np.ix_(_rows_w, _cols_w)],
                                      _me[np.ix_(_rows_w, _cols_w)],
-                                     k=_kw, n=n_med, dz_min=self._lam, down=False)
+                                     k=_kw, n=_n_w, dz_min=self._lam, down=False)
         # ⊗ Здесь публиковался `tau_car`, и не читал его НИКТО (`wiring_probe`, класс C). Само
         # время прибытия остаётся ЛОКАЛЬНЫМ: его читают `reachable` и `flow` ниже.
         # ⚠⚠ И на этом месте я поймал СЕБЯ: снося публикацию, снёс заодно и локальную `tau`, а её
@@ -1023,8 +1048,16 @@ class EyeField:
                                                            np.arange(len(self._th_x), dtype=float)),
                                                  0, w - 1))))
                 _dz = float(abs(_zc_w[_r_end] - _zc_w[_cr_b]))
-                _rows = _rows_w[np.arange(_r_end, _cr_b + 1)]
-                _cols = np.clip(np.round(np.interp(_mean_th[_rows], self._th_x,
+                # ⊗⊗⊗⊗ ЛУЧ СПРАШИВАЛИ ПО СТРОКАМ СЕТЧАТКИ, А ОН ЖИВЁТ В СТРОКАХ ВОЛНЫ. `_mean_th`
+                # длиной 72, `_rows` доходят до 148 ⇒ `IndexError`, ПРОГЛОЧЕННЫЙ: темп и прицел
+                # молча не считались, а тик от этого становился быстрее. Поймал `swallowed_probe`
+                # ровно в тот час, когда волна впервые дала числа, — до того участок не заходил.
+                # ⊙ Индексы разведены явно: `_idx_w` спрашивает ВОЛНУ, `_rows` — СЕТЧАТКУ, и та же
+                # строка есть один и тот же УГОЛ. ⚠ Это заплата на носителе, а не лечение: пока
+                # величины ходят номерами, такой промах повторим и невидим.
+                _idx_w = np.arange(_r_end, _cr_b + 1)
+                _rows = _rows_w[_idx_w]
+                _cols = np.clip(np.round(np.interp(_mean_th[_idx_w], self._th_x,
                                                    np.arange(len(self._th_x), dtype=float))),
                                 0, w - 1).astype(int)
                 v_plan = float(np.min(v_cell[_rows, _cols]))
