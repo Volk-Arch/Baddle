@@ -2631,33 +2631,96 @@ class VideoStream:
         scene = res.get("scene", [])
         return scene, res
 
-    def feed_frame(self, frame, frame_right=None, depth=None, semantic=None, nav: float = 0.0,
-                   depth_law=None, dt: float = 0.18, thin: bool = False, parvo: bool = False,
-                   g_lon: float = 0.0, g_lat: float = 0.0,
-                   frame_wide=None, wide_law=None) -> dict:
-        """One stream tick — perceive a frame (saccade + recognise + loop), then judge it against the
-        TEMPORAL prediction. The cross-frame followed_by lives HERE, not in feed_image: предсказали
-        следующий фокус → увидели → ошибка. A focus the wave didn't expect (cut, cyclist) spikes
-        prediction error and an NE jolt, so the loud new thing steals focus. Returns the per-frame
-        trace {scene, focus, prediction_error}.
+    def _motion_field_step(self, depth_law, lk, parvo, rel):
+        """ШАГ ТИКА: ПОЛЕ ДВИЖЕНИЯ — «как течёт картинка», из чего потом читается чужое движение.
 
-        thin=True — the FAST steering tick (мозжечок, «три волны» fast layer): only what the wheel
-        consumes runs — looming + gaze selection (priority×band×pursuit → fovea, nearness off the HELD
-        depth) — ~20-35ms instead of ~110-135. Everything else (zoom/speed, the compensated window,
-        segmentation, tracking, recognition, belief, parvo) is THICK-only and its latest values HOLD
-        between thick ticks; thick rates are measured thick-to-thick over the ACCUMULATED interval.
+        Считается КАЖДЫЙ тонкий тик, потому что за толстый интервал ближняя земля уезжает дальше,
+        чем однозначен канал. Надвигание — та же радиальная составляющая, отдельного органа ему не
+        нужно."""
+        # ⊙ Значение по умолчанию — ПРОШЛОЕ надвигание: тонкий тик может не считать поле,
+        # и тогда честно держится последнее, а не выдумывается ноль.
+        looming = float(getattr(self, "_last_looming", 0.0))
+        if not parvo:
+            prev_any = getattr(self, "_prev_any_frame", None)
+            if prev_any is not None and prev_any.shape == lk.shape:
+                if depth_law is None:                           # bare mono frame = a real webcam, not a
+                    try:                                        # car POV (drive declares its sensor contract);
+                        self._sense_camera_presence(prev_any, lk)  # → «someone is here» (3rd presence channel)
+                    except Exception:
+                        swallowed()
+            self._prev_any_frame = lk
+            # ⊙⊙⊙⊙ ПОЛЕ ДВИЖЕНИЯ ЖИВЁТ ЗДЕСЬ, В ТОНКОМ ТИКЕ, И ЭТО НЕ РАСПИСАНИЕ, А ФИЗИКА.
+            # Фаза заворачивается за ±π за ЗАДЕРЖКУ ⇒ измеримая скорость ∝ `1/Δt`. Короткая задержка
+            # покупает диапазон ЛИНЕЙНО и, в отличие от более грубой несущей, НЕ ТЕРЯЕТ ЛОКАЛИЗАЦИИ:
+            # грубый канал говорит «что-то движется», не говоря где. Это и есть магно — «низкий
+            # пространственный / ВЫСОКИЙ ВРЕМЕННО́Й»; половину мы построили (грубый канал), а вторую
+            # оставили самой медленной в системе: пара бралась ТОЛСТАЯ, 0.18 с.
+            # ⚠ Мерено 08-05 на одном прогоне (одна дорога, различие ровно в Δt) — согласие темпа с
+            # истинной скоростью: строка d=227 **+0.232 → +0.417**, строка d=113 **+0.399 → +0.592**
+            # при 0.18 с и 0.06 с. Орган `_ground_flow` на том же прогоне даёт +0.34.
+            # ⊙ Правило, которое отсюда следует: в тонком живёт то, чья величина есть СКОРОСТЬ (она
+            # алиасит при редкой выборке и уточняется короткой задержкой); тождество и карта живут в
+            # толстом — мир не меняет тождества за 20 мс. Дешевизна ни при чём.
+            # ⊙⊙ ЗАДЕРЖКУ ДЕРЖИТ САМО ПОЛЕ (`_prev` внутри), поэтому пара здесь не нужна: орган и
+            # есть «задержать ⊕ сравнить», и держать его задержку снаружи значило бы завести вторую.
+            mfd = getattr(self, "_motion_field", None)
+            if mfd is None:
+                from process.motion_field import MotionField
+                # ⊗⊗⊗⊗ ПЛОТНОСТЬ ВЫБИРАЕТСЯ ТОЧНОСТЬЮ, А НЕ ЦЕНОЙ — но узнать это удалось только
+                # после того, как цена была УБРАНА ИЗ НЕ ТОГО МЕСТА. Замер отменил догадку дважды.
+                # (1) Роадмап обещал, что свёртка дёшева, — она и дёшева: три октавы стоят 4.2 мс,
+                # а платили мы 30.3 за фазовую арифметику в numpy, то есть 88% цены органа,
+                # живущего в БЫСТРОМ слое. (2) Тогда казалось, что рычаг — плотность: при
+                # ступеньке 8 `feed` падал с 33.7 до 8.1 мс, и за это платилось точностью
+                # (средняя строка +0.384 против +0.592, смесь +0.377 против +0.447).
+                # ⇒ После переноса арифметики на устройство цена стала ПОСТОЯННОЙ: 7.12 · 6.61 ·
+                # 6.47 мс при ступеньках 4 · 8 · 16. Плотность больше ничего не покупает, значит
+                # берётся та, что ТОЧНЕЕ. ⊙ Ступенька 4 при трёх октавах кроет 67 px входа за
+                # тонкий тик — ближняя земля на скорости остаётся за пределом, и это честная
+                # слепота: у человека она там же (Land & Lee: на скорости смотреть надо ДАЛЬШЕ).
+                mfd = self._motion_field = MotionField(scale=4)
+            _mo = mfd.feed(np.asarray(lk.grey, dtype=np.float32))
+            if _mo is not None:
+                self._motion_vxy = _mo          # ⊙окно: считывания берут СВЕЖУЮ, короткую задержку;
+                #             ⊗ наружу читал `motion_readout_gate` — СНЕСЁН 08-17 вместе со своим
+#             закрытым вопросом (темп по земле отвергнут 08-10). Если читателя нет и
+#             в проде, публикация мертва — это ловит `wiring_probe`, не комментарий.
+                _vx, _vy, _cf = _mo
+                _b = max(4, min(_vx.shape) // 8)   # без краёв: свёртка там врёт по построению
+                from process.motion_field import MotionField as _MF
+                _sl = (slice(_b, -_b), slice(_b, -_b))
+                _sc = 1.0 + _MF.expansion(_vx[_sl], _vy[_sl], _cf[_sl])
+                # ⊗⊗⊗⊗ А ВОТ НАКОПЛЕНИЕ СВОЕГО ДВИЖЕНИЯ (`_mo_acc`) ОТСЮДА СНЯТО: перенос и
+                # расширение объявлялись СВОИМ сдвигом и СВОИМ зумом, то есть тело узнавало о себе
+                # ИЗ КАРТИНКИ. Мерено на живом мире (`ego_source_probe`): этот путь давал РОВНО
+                # НОЛЬ в 100% толстых тиков, а `ω = g_lat/v` — corr +0.839 с истиной при масштабе
+                # 1.000. Своё приходит эфферентной копией и ДО кадра (см. толстый тик ниже).
+                # ⊙ Само расширение ОСТАЁТСЯ и читается НАДВИГАНИЕМ — это законный зрительный
+                # вопрос («что сближается со мной»), в отличие от «с какой скоростью еду Я».
+                # ⊗⊗⊗⊗ НАДВИГАНИЕ — ТА ЖЕ РАДИАЛЬНАЯ КОМПОНЕНТА, и `_looming` СНЕСЁН целиком.
+                # Орган строил радиальные профили по полному кадру и искал их сдвиг перебором —
+                # пятый самодельный поиск. Величина же есть коэффициент при `r`, который поле
+                # считает линейным считыванием и уже посчитало ради зума ⇒ надвигание бесплатно.
+                # ⚠ ПРАВО ДАНО ЗАМЕРОМ НА ДОРОГЕ (`motion_readout_gate` ④, снесён 08-17): согласие со знаком
+                # **+0.842** на 239 тонких тиках. ⊗ Записанное «corr +0.038, замена меняет
+                # ВЕЛИЧИНУ» снято ВНЕ ДОРОГИ и против старого `_global_scale` — на дороге и
+                # против поля это ПЕРЕВОД, а не смена величины.
+                # ⊙ Рефлекс — врождённый и НЕ ошибка предсказания: вещь, летящая в тебя, пугает
+                # раньше, чем ты её назовёшь. Размер толчка — доля от собственного порога, а не
+                # плоская константа: дрейфующее и брошенное пугают по-разному.
+                looming = (_sc - 1.0) / rel      # расширение за интервал → темп за проектный тик
+                if looming >= self.looming_threshold:
+                    self.rt._appraise_and_apply(
+                        min(1.0, 0.5 * looming / max(1e-6, self.looming_threshold)))
+                self._last_looming = float(looming)
+        return looming
 
-        parvo=True — the same full perception running on a WORKER thread BESIDE the thin ticks (the
-        magno/parvo split is parallel in a brain too). The magno channel belongs to thin: no looming,
-        no gaze write (the tracker consumes a SNAPSHOT of the thin-owned gaze), no live-depth blanking
-        — the parvo tick computes and then PUBLISHES held state (field, tracker, concepts, windows) by
-        plain assignment. thin=False, parvo=False = the synchronous lockstep tick, byte-for-byte the
-        probe harness's behaviour."""
-        # ⊙⊙⊙⊙ ВХОД ТРАКТА СТРОИТ ВЗГЛЯД ОДИН РАЗ, И ДАЛЬШЕ ХОДИТ ОН. Пока по тику циркулировал
-        # сырой массив, список читателей источника был «те, кого ВИДНО», а не «те, кто есть»:
-        # орган, которому массив передали напрямую, дверь не открывал и в список не попадал.
-        # Теперь массива в обороте нет — есть взгляд, и всякий, кому нужна полная плотность,
-        # объявляет себя дверью (`source_readers_probe` читает СПИСОК, а не выводит его).
+    def _intake_frame_step(self, depth, depth_law, dt, frame, frame_wide, g_lat, g_lon, parvo, wide_law):
+        """ШАГ ТИКА: ПРИНЯТЬ КАДР — взгляд, закон источника и своё движение от ТЕЛА.
+
+        Здесь тик узнаёт всё, что знает БЕЗ картинки: скорость (интеграл продольного ускорения) и
+        поворот (`ω = g_lat/v`). Потому шаг и первый: дальше всё строится на предсказании, а
+        предсказывать нечем, пока своё движение не известно."""
         lk = _lk(frame)
         # ⊙ КАСКАД: тракт вождения тоже объявляет ширину источника из самого кадра (`phase_visual`).
         # Он же кормил снесённый блок-матчинг, чей поиск был задан в пикселях — на плотной сетчатке неизменный
@@ -2769,168 +2832,14 @@ class VideoStream:
             self._depth_map = np.asarray(depth, dtype=np.float32)
             self._depth_conf = None                    # даровая карта своей неуверенности не знает
             self._depth_noise = None                   # ⊙ и ошибки своей тоже — гейт притязания молчит
-        # looming — radial expansion (something flying AT me) → innate magno startle BEFORE I name it.
-        # Runs EVERY tick (thin included — the threat reflex is the fast layer's whole point).
-        # ⊙ Считается НИЖЕ, вместе с полем движения: надвигание есть его радиальная компонента, и
-        # отдельного органа под него больше нет. MAGNO-владение сохранено: параллельный парво-тик
-        # пары не двигает.
-        looming = float(getattr(self, "_last_looming", 0.0))
-        if not parvo:
-            prev_any = getattr(self, "_prev_any_frame", None)
-            if prev_any is not None and prev_any.shape == lk.shape:
-                if depth_law is None:                           # bare mono frame = a real webcam, not a
-                    try:                                        # car POV (drive declares its sensor contract);
-                        self._sense_camera_presence(prev_any, lk)  # → «someone is here» (3rd presence channel)
-                    except Exception:
-                        swallowed()
-            self._prev_any_frame = lk
-            # ⊙⊙⊙⊙ ПОЛЕ ДВИЖЕНИЯ ЖИВЁТ ЗДЕСЬ, В ТОНКОМ ТИКЕ, И ЭТО НЕ РАСПИСАНИЕ, А ФИЗИКА.
-            # Фаза заворачивается за ±π за ЗАДЕРЖКУ ⇒ измеримая скорость ∝ `1/Δt`. Короткая задержка
-            # покупает диапазон ЛИНЕЙНО и, в отличие от более грубой несущей, НЕ ТЕРЯЕТ ЛОКАЛИЗАЦИИ:
-            # грубый канал говорит «что-то движется», не говоря где. Это и есть магно — «низкий
-            # пространственный / ВЫСОКИЙ ВРЕМЕННО́Й»; половину мы построили (грубый канал), а вторую
-            # оставили самой медленной в системе: пара бралась ТОЛСТАЯ, 0.18 с.
-            # ⚠ Мерено 08-05 на одном прогоне (одна дорога, различие ровно в Δt) — согласие темпа с
-            # истинной скоростью: строка d=227 **+0.232 → +0.417**, строка d=113 **+0.399 → +0.592**
-            # при 0.18 с и 0.06 с. Орган `_ground_flow` на том же прогоне даёт +0.34.
-            # ⊙ Правило, которое отсюда следует: в тонком живёт то, чья величина есть СКОРОСТЬ (она
-            # алиасит при редкой выборке и уточняется короткой задержкой); тождество и карта живут в
-            # толстом — мир не меняет тождества за 20 мс. Дешевизна ни при чём.
-            # ⊙⊙ ЗАДЕРЖКУ ДЕРЖИТ САМО ПОЛЕ (`_prev` внутри), поэтому пара здесь не нужна: орган и
-            # есть «задержать ⊕ сравнить», и держать его задержку снаружи значило бы завести вторую.
-            mfd = getattr(self, "_motion_field", None)
-            if mfd is None:
-                from process.motion_field import MotionField
-                # ⊗⊗⊗⊗ ПЛОТНОСТЬ ВЫБИРАЕТСЯ ТОЧНОСТЬЮ, А НЕ ЦЕНОЙ — но узнать это удалось только
-                # после того, как цена была УБРАНА ИЗ НЕ ТОГО МЕСТА. Замер отменил догадку дважды.
-                # (1) Роадмап обещал, что свёртка дёшева, — она и дёшева: три октавы стоят 4.2 мс,
-                # а платили мы 30.3 за фазовую арифметику в numpy, то есть 88% цены органа,
-                # живущего в БЫСТРОМ слое. (2) Тогда казалось, что рычаг — плотность: при
-                # ступеньке 8 `feed` падал с 33.7 до 8.1 мс, и за это платилось точностью
-                # (средняя строка +0.384 против +0.592, смесь +0.377 против +0.447).
-                # ⇒ После переноса арифметики на устройство цена стала ПОСТОЯННОЙ: 7.12 · 6.61 ·
-                # 6.47 мс при ступеньках 4 · 8 · 16. Плотность больше ничего не покупает, значит
-                # берётся та, что ТОЧНЕЕ. ⊙ Ступенька 4 при трёх октавах кроет 67 px входа за
-                # тонкий тик — ближняя земля на скорости остаётся за пределом, и это честная
-                # слепота: у человека она там же (Land & Lee: на скорости смотреть надо ДАЛЬШЕ).
-                mfd = self._motion_field = MotionField(scale=4)
-            _mo = mfd.feed(np.asarray(lk.grey, dtype=np.float32))
-            if _mo is not None:
-                self._motion_vxy = _mo          # ⊙окно: считывания берут СВЕЖУЮ, короткую задержку;
-                #             ⊗ наружу читал `motion_readout_gate` — СНЕСЁН 08-17 вместе со своим
-#             закрытым вопросом (темп по земле отвергнут 08-10). Если читателя нет и
-#             в проде, публикация мертва — это ловит `wiring_probe`, не комментарий.
-                _vx, _vy, _cf = _mo
-                _b = max(4, min(_vx.shape) // 8)   # без краёв: свёртка там врёт по построению
-                from process.motion_field import MotionField as _MF
-                _sl = (slice(_b, -_b), slice(_b, -_b))
-                _sc = 1.0 + _MF.expansion(_vx[_sl], _vy[_sl], _cf[_sl])
-                # ⊗⊗⊗⊗ А ВОТ НАКОПЛЕНИЕ СВОЕГО ДВИЖЕНИЯ (`_mo_acc`) ОТСЮДА СНЯТО: перенос и
-                # расширение объявлялись СВОИМ сдвигом и СВОИМ зумом, то есть тело узнавало о себе
-                # ИЗ КАРТИНКИ. Мерено на живом мире (`ego_source_probe`): этот путь давал РОВНО
-                # НОЛЬ в 100% толстых тиков, а `ω = g_lat/v` — corr +0.839 с истиной при масштабе
-                # 1.000. Своё приходит эфферентной копией и ДО кадра (см. толстый тик ниже).
-                # ⊙ Само расширение ОСТАЁТСЯ и читается НАДВИГАНИЕМ — это законный зрительный
-                # вопрос («что сближается со мной»), в отличие от «с какой скоростью еду Я».
-                # ⊗⊗⊗⊗ НАДВИГАНИЕ — ТА ЖЕ РАДИАЛЬНАЯ КОМПОНЕНТА, и `_looming` СНЕСЁН целиком.
-                # Орган строил радиальные профили по полному кадру и искал их сдвиг перебором —
-                # пятый самодельный поиск. Величина же есть коэффициент при `r`, который поле
-                # считает линейным считыванием и уже посчитало ради зума ⇒ надвигание бесплатно.
-                # ⚠ ПРАВО ДАНО ЗАМЕРОМ НА ДОРОГЕ (`motion_readout_gate` ④, снесён 08-17): согласие со знаком
-                # **+0.842** на 239 тонких тиках. ⊗ Записанное «corr +0.038, замена меняет
-                # ВЕЛИЧИНУ» снято ВНЕ ДОРОГИ и против старого `_global_scale` — на дороге и
-                # против поля это ПЕРЕВОД, а не смена величины.
-                # ⊙ Рефлекс — врождённый и НЕ ошибка предсказания: вещь, летящая в тебя, пугает
-                # раньше, чем ты её назовёшь. Размер толчка — доля от собственного порога, а не
-                # плоская константа: дрейфующее и брошенное пугают по-разному.
-                looming = (_sc - 1.0) / rel      # расширение за интервал → темп за проектный тик
-                if looming >= self.looming_threshold:
-                    self.rt._appraise_and_apply(
-                        min(1.0, 0.5 * looming / max(1e-6, self.looming_threshold)))
-                self._last_looming = float(looming)
-        # ⭐⭐⭐⭐⭐ ТОНКИЙ ТИК ПРОДОЛЖАЕТ СЦЕНУ, А НЕ ЖДЁТ ТОЛСТОГО. Мозг не строит мир заново каждый
-        # тик — он ПРОДОЛЖАЕТ его и правит остаток; сцена была последней, кто этого не делал, и
-        # между толстыми тиками ЗАСТЫВАЛА, отдавая потребителям вчерашний мир как сегодняшний.
-        # Продолжение есть чистая геометрия: проехав `d`, всякое направление стало ближе на `d·cos θ`.
-        # ⊙ Уверенность при этом СТАРЕЕТ по мерке органа (за проход своей ширины — вдвое), поэтому
-        # продолжение отличимо от измерения, и сцена сама говорит, когда её пора мерить, а не когда
-        # наступил третий тик по счёту.
-        # ⚠⚠ СТОИТ ДО РАННЕГО ВЫХОДА, И ЭТО КУПЛЕНО ПРОГОНОМ: первая редакция села ПОСЛЕ него, там
-        # же, где живёт `rel_thick`, и не исполнилась НИ РАЗУ — 0 вызовов из 14 тонких тиков, молча.
-        if thin:
-            _sc_t = getattr(self, "_scene", None)
-            if _sc_t is not None and getattr(_sc_t, "z", None) is not None:
-                _eh_t = float((depth_law or getattr(self, "_depth_law", None) or {}).get("eye_h", 1.5))
-                _v_h = float(getattr(self, "_v_body", 0.0)) / max(_eh_t, 1e-6)
-                _sc_t.carry(max(_v_h * float(dt or 0.06), 0.0))
-        if thin:
-            self._select_gaze(lk, full=False)          # fovea + pursuit + nearness (held depth) → the wheel
-            return {"thin": True, "looming": round(float(looming), 2),
-                    "n_objects": self._tracker.n_objects}
-        # ── THICK tick — full perception ─────────────────────────────────────────────────────────────
-        # zoom/egomotion compare THICK-to-THICK: the interval is the ACCUMULATED time since the last
-        # thick frame (thin calls in between don't advance the thick clock's frame pair).
-        rel_thick = float(np.clip(float(getattr(self, "_dt_thick_acc", 0.0)) / 0.18, 0.25, 8.0))
-        # ⭐⭐⭐⭐⭐ ТОНКИЙ ТИК ПРОДОЛЖАЕТ СЦЕНУ, А НЕ ЖДЁТ ТОЛСТОГО. Мозг не строит мир заново каждый
-        # тик — он продолжает его и правит остаток, и сцена была последним, кто этого не делал:
-        # между толстыми тиками она просто ЗАСТЫВАЛА, то есть отдавала потребителям вчерашний мир
-        # как сегодняшний. Продолжение — чистая геометрия: проехав `d`, всякое направление стало
-        # ближе на `d·cos θ`, и ни одного нового числа для этого не нужно.
-        # ⊙ Уверенность при этом СТАРЕЕТ по собственной мерке органа (за проход своей ширины —
-        # вдвое), поэтому продолжение отличимо от измерения, и сцена сама говорит, когда её пора
-        # мерить, а не когда наступил третий тик по счёту.
-        if thin:
-            _sc_t = getattr(self, "_scene", None)
-            if _sc_t is not None and getattr(_sc_t, "z", None) is not None:
-                _v_h = float(getattr(self, "_v_body", 0.0)) / max(
-                    float((depth_law or {}).get("eye_h", 1.5)), 1e-6)
-                _sc_t.carry(max(_v_h * float(dt), 0.0), dt=float(dt))
-        self._dt_thick_acc = 0.0
-        # STEREO (opt-in): a right-eye frame → horizontal disparity IS depth. It plugs into _depth_map,
-        # which _track_object reads to segment objects BY DEPTH (a turn is ONE depth, not fragmented by
-        # motion). Mono (frame_right=None) → _depth_map None → the motion path, unchanged. A parvo tick
-        # may EARN depth (disparity) but never blanks it — mono-parvo rides the thin ticks' live depth.
-        self._earn_depth_step(lk, frame_right, depth_law, rel_thick, _dt_b, parvo)
-        # one SNAPSHOT of depth for the whole tick — a parallel thin tick may republish _depth_map
-        # mid-pass (and on the very first parvo tick it may not exist yet); the field and the
-        # fixations must see one consistent map
-        # ⊙ ПРИТЯЗАНИЕ СНИМАЕТСЯ ТЕМ ЖЕ СНИМКОМ: карта и то, за что канал по ней ручается, суть одна
-        # публикация в двух массивах, и разъехаться они не вправе ни на тик.
-        depth_now, conf_now = getattr(self, "_depth_map", None), getattr(self, "_depth_conf", None)
-        # SELF-MOTION perceived ONCE per thick frame — egomotion shift ⊕ forward zoom (scale) — then REUSED
-        # for the window warp, the grid path-integration, and the motor forward model. The forward ZOOM is
-        # proprioceptive SPEED: moving forward expands the scene from the focus of expansion.
-        prev = getattr(self, "_prev_frame", None)
-        dx, dy, scale = self._own_motion_step(frame, depth_law, rel_thick, depth_now,
-                                              _dt_b)
-        # ⊙ СВОЯ СКОРОСТЬ — ОТ ТЕЛА (`_v_body`, интеграл продольного ускорения), а не из картинки:
-        # зум к темпу почти слеп (r ~ 0.12), а «темп по земле» давал ×0.206 от истины.
-        _law = getattr(self, "_depth_law", None) or {}
-        _vb = float(getattr(self, "_v_body", 0.0)) / max(float(_law.get("eye_h", 1.5)), 1e-6)
-        self._pace_raw = self._pace_abs = float(
-            _vb / max(float(_law.get("v_design", 1.0)), 1e-6))
-        self.rt.hear_self_motion(float(np.clip(self._pace_abs, 0.05, 1.0)))
-        # my own image drift — the turn the world shows back; ONE tuple assignment (seq, value):
-        # the motor's body-lag sense (thin thread) consumes each publication exactly once
-        # ⊙⊙ ПУБЛИКУЕТСЯ ВСЁ СОБСТВЕННОЕ ДВИЖЕНИЕ, а не одна его горизонталь: сдвиг ⊕ ЗУМ. Обе
-        # величины уже посчитаны выше для варпа окна и для path integration, и обе нужны тому, кто
-        # держит предмет через приближение — вещь и СМЕЩАЕТСЯ, и РАСТЁТ. Кортеж расширен с хвоста,
-        # поэтому прежний потребитель (`[0]` и `[1]`) не замечает разницы.
-        self._ego_pub = (int(getattr(self, "_ego_pub", (0, 0.0))[0]) + 1,
-                         float(dx), float(dy), float(scale))
-        self._push_frame(lk, dx, dy, scale)               # accrue the compensated window (RAW inter-frame
-        #                                                    transform — the warp aligns actual frames)
-        # path integration — egomotion between thick frames shifts the grid, so a static object keeps its
-        # WORLD position as I move (the world slides opposite my motion). Phase-correlation flow.
-        if prev is not None and prev.shape == lk.shape:
-            h, w = lk.shape[:2]
-            self.rt._spatial.shift(np.array([dx / w, dy / h]))
-        self._prev_frame = lk
-        # AFFORDANCE FIELD — the drivable world as a medium (Igor 2026-07-03; probe 8/8). Built on
-        # the THICK tick: the race already carries time (movers sit where they WILL be at my arrival,
-        # widening with uncertainty), so the held field stays honest between ticks; the motor reads
-        # it every thin tick. Movers = excess blobs, egomotion-compensated. speed_frac = my OWN pace
-        # sense (forward zoom), which also prices lateral steps (перегрузка).
+        return _dt_b, lk, rel
+
+    def _world_step(self, conf_now, depth_now, dx, dy, frame, lk, nav, rel_thick, semantic):
+        """ШАГ ТИКА: ПОСТРОИТЬ МИР — сцена, поле и предметы на углах сетчатки.
+
+        Внутри идут уже названные шаги в своём порядке: объявить сетчатку → что движется само →
+        собрать сцену и построить над ней поле → найти предметы. Здесь только их СЦЕПЛЕНИЕ, и
+        оно одностороннее: сцена отвечает «что там», поле — «куда можно», обратно ничего не течёт."""
         if depth_now is not None:
             try:
                 from adapters.phase_visual import look as _fieldz
@@ -3228,6 +3137,124 @@ class VideoStream:
         else:
             self._last_field = None
             self._field_obj = None
+
+    def feed_frame(self, frame, frame_right=None, depth=None, semantic=None, nav: float = 0.0,
+                   depth_law=None, dt: float = 0.18, thin: bool = False, parvo: bool = False,
+                   g_lon: float = 0.0, g_lat: float = 0.0,
+                   frame_wide=None, wide_law=None) -> dict:
+        """One stream tick — perceive a frame (saccade + recognise + loop), then judge it against the
+        TEMPORAL prediction. The cross-frame followed_by lives HERE, not in feed_image: предсказали
+        следующий фокус → увидели → ошибка. A focus the wave didn't expect (cut, cyclist) spikes
+        prediction error and an NE jolt, so the loud new thing steals focus. Returns the per-frame
+        trace {scene, focus, prediction_error}.
+
+        thin=True — the FAST steering tick (мозжечок, «три волны» fast layer): only what the wheel
+        consumes runs — looming + gaze selection (priority×band×pursuit → fovea, nearness off the HELD
+        depth) — ~20-35ms instead of ~110-135. Everything else (zoom/speed, the compensated window,
+        segmentation, tracking, recognition, belief, parvo) is THICK-only and its latest values HOLD
+        between thick ticks; thick rates are measured thick-to-thick over the ACCUMULATED interval.
+
+        parvo=True — the same full perception running on a WORKER thread BESIDE the thin ticks (the
+        magno/parvo split is parallel in a brain too). The magno channel belongs to thin: no looming,
+        no gaze write (the tracker consumes a SNAPSHOT of the thin-owned gaze), no live-depth blanking
+        — the parvo tick computes and then PUBLISHES held state (field, tracker, concepts, windows) by
+        plain assignment. thin=False, parvo=False = the synchronous lockstep tick, byte-for-byte the
+        probe harness's behaviour."""
+        # ⊙⊙⊙⊙ ВХОД ТРАКТА СТРОИТ ВЗГЛЯД ОДИН РАЗ, И ДАЛЬШЕ ХОДИТ ОН. Пока по тику циркулировал
+        # сырой массив, список читателей источника был «те, кого ВИДНО», а не «те, кто есть»:
+        # орган, которому массив передали напрямую, дверь не открывал и в список не попадал.
+        # Теперь массива в обороте нет — есть взгляд, и всякий, кому нужна полная плотность,
+        # объявляет себя дверью (`source_readers_probe` читает СПИСОК, а не выводит его).
+        _dt_b, lk, rel = self._intake_frame_step(
+            depth, depth_law, dt, frame, frame_wide, g_lat, g_lon, parvo, wide_law)
+        # looming — radial expansion (something flying AT me) → innate magno startle BEFORE I name it.
+        # Runs EVERY tick (thin included — the threat reflex is the fast layer's whole point).
+        # ⊙ Считается НИЖЕ, вместе с полем движения: надвигание есть его радиальная компонента, и
+        looming = self._motion_field_step(depth_law, lk, parvo, rel)
+        # ⭐⭐⭐⭐⭐ ТОНКИЙ ТИК ПРОДОЛЖАЕТ СЦЕНУ, А НЕ ЖДЁТ ТОЛСТОГО. Мозг не строит мир заново каждый
+        # тик — он ПРОДОЛЖАЕТ его и правит остаток; сцена была последней, кто этого не делал, и
+        # между толстыми тиками ЗАСТЫВАЛА, отдавая потребителям вчерашний мир как сегодняшний.
+        # Продолжение есть чистая геометрия: проехав `d`, всякое направление стало ближе на `d·cos θ`.
+        # ⊙ Уверенность при этом СТАРЕЕТ по мерке органа (за проход своей ширины — вдвое), поэтому
+        # продолжение отличимо от измерения, и сцена сама говорит, когда её пора мерить, а не когда
+        # наступил третий тик по счёту.
+        # ⚠⚠ СТОИТ ДО РАННЕГО ВЫХОДА, И ЭТО КУПЛЕНО ПРОГОНОМ: первая редакция села ПОСЛЕ него, там
+        # же, где живёт `rel_thick`, и не исполнилась НИ РАЗУ — 0 вызовов из 14 тонких тиков, молча.
+        if thin:
+            _sc_t = getattr(self, "_scene", None)
+            if _sc_t is not None and getattr(_sc_t, "z", None) is not None:
+                _eh_t = float((depth_law or getattr(self, "_depth_law", None) or {}).get("eye_h", 1.5))
+                _v_h = float(getattr(self, "_v_body", 0.0)) / max(_eh_t, 1e-6)
+                _sc_t.carry(max(_v_h * float(dt or 0.06), 0.0))
+        if thin:
+            self._select_gaze(lk, full=False)          # fovea + pursuit + nearness (held depth) → the wheel
+            return {"thin": True, "looming": round(float(looming), 2),
+                    "n_objects": self._tracker.n_objects}
+        # ── THICK tick — full perception ─────────────────────────────────────────────────────────────
+        # zoom/egomotion compare THICK-to-THICK: the interval is the ACCUMULATED time since the last
+        # thick frame (thin calls in between don't advance the thick clock's frame pair).
+        rel_thick = float(np.clip(float(getattr(self, "_dt_thick_acc", 0.0)) / 0.18, 0.25, 8.0))
+        # ⭐⭐⭐⭐⭐ ТОНКИЙ ТИК ПРОДОЛЖАЕТ СЦЕНУ, А НЕ ЖДЁТ ТОЛСТОГО. Мозг не строит мир заново каждый
+        # тик — он продолжает его и правит остаток, и сцена была последним, кто этого не делал:
+        # между толстыми тиками она просто ЗАСТЫВАЛА, то есть отдавала потребителям вчерашний мир
+        # как сегодняшний. Продолжение — чистая геометрия: проехав `d`, всякое направление стало
+        # ближе на `d·cos θ`, и ни одного нового числа для этого не нужно.
+        # ⊙ Уверенность при этом СТАРЕЕТ по собственной мерке органа (за проход своей ширины —
+        # вдвое), поэтому продолжение отличимо от измерения, и сцена сама говорит, когда её пора
+        # мерить, а не когда наступил третий тик по счёту.
+        if thin:
+            _sc_t = getattr(self, "_scene", None)
+            if _sc_t is not None and getattr(_sc_t, "z", None) is not None:
+                _v_h = float(getattr(self, "_v_body", 0.0)) / max(
+                    float((depth_law or {}).get("eye_h", 1.5)), 1e-6)
+                _sc_t.carry(max(_v_h * float(dt), 0.0), dt=float(dt))
+        self._dt_thick_acc = 0.0
+        # STEREO (opt-in): a right-eye frame → horizontal disparity IS depth. It plugs into _depth_map,
+        # which _track_object reads to segment objects BY DEPTH (a turn is ONE depth, not fragmented by
+        # motion). Mono (frame_right=None) → _depth_map None → the motion path, unchanged. A parvo tick
+        # may EARN depth (disparity) but never blanks it — mono-parvo rides the thin ticks' live depth.
+        self._earn_depth_step(lk, frame_right, depth_law, rel_thick, _dt_b, parvo)
+        # one SNAPSHOT of depth for the whole tick — a parallel thin tick may republish _depth_map
+        # mid-pass (and on the very first parvo tick it may not exist yet); the field and the
+        # fixations must see one consistent map
+        # ⊙ ПРИТЯЗАНИЕ СНИМАЕТСЯ ТЕМ ЖЕ СНИМКОМ: карта и то, за что канал по ней ручается, суть одна
+        # публикация в двух массивах, и разъехаться они не вправе ни на тик.
+        depth_now, conf_now = getattr(self, "_depth_map", None), getattr(self, "_depth_conf", None)
+        # SELF-MOTION perceived ONCE per thick frame — egomotion shift ⊕ forward zoom (scale) — then REUSED
+        # for the window warp, the grid path-integration, and the motor forward model. The forward ZOOM is
+        # proprioceptive SPEED: moving forward expands the scene from the focus of expansion.
+        prev = getattr(self, "_prev_frame", None)
+        dx, dy, scale = self._own_motion_step(frame, depth_law, rel_thick, depth_now,
+                                              _dt_b)
+        # ⊙ СВОЯ СКОРОСТЬ — ОТ ТЕЛА (`_v_body`, интеграл продольного ускорения), а не из картинки:
+        # зум к темпу почти слеп (r ~ 0.12), а «темп по земле» давал ×0.206 от истины.
+        _law = getattr(self, "_depth_law", None) or {}
+        _vb = float(getattr(self, "_v_body", 0.0)) / max(float(_law.get("eye_h", 1.5)), 1e-6)
+        self._pace_raw = self._pace_abs = float(
+            _vb / max(float(_law.get("v_design", 1.0)), 1e-6))
+        self.rt.hear_self_motion(float(np.clip(self._pace_abs, 0.05, 1.0)))
+        # my own image drift — the turn the world shows back; ONE tuple assignment (seq, value):
+        # the motor's body-lag sense (thin thread) consumes each publication exactly once
+        # ⊙⊙ ПУБЛИКУЕТСЯ ВСЁ СОБСТВЕННОЕ ДВИЖЕНИЕ, а не одна его горизонталь: сдвиг ⊕ ЗУМ. Обе
+        # величины уже посчитаны выше для варпа окна и для path integration, и обе нужны тому, кто
+        # держит предмет через приближение — вещь и СМЕЩАЕТСЯ, и РАСТЁТ. Кортеж расширен с хвоста,
+        # поэтому прежний потребитель (`[0]` и `[1]`) не замечает разницы.
+        self._ego_pub = (int(getattr(self, "_ego_pub", (0, 0.0))[0]) + 1,
+                         float(dx), float(dy), float(scale))
+        self._push_frame(lk, dx, dy, scale)               # accrue the compensated window (RAW inter-frame
+        #                                                    transform — the warp aligns actual frames)
+        # path integration — egomotion between thick frames shifts the grid, so a static object keeps its
+        # WORLD position as I move (the world slides opposite my motion). Phase-correlation flow.
+        if prev is not None and prev.shape == lk.shape:
+            h, w = lk.shape[:2]
+            self.rt._spatial.shift(np.array([dx / w, dy / h]))
+        self._prev_frame = lk
+        # AFFORDANCE FIELD — the drivable world as a medium (Igor 2026-07-03; probe 8/8). Built on
+        # the THICK tick: the race already carries time (movers sit where they WILL be at my arrival,
+        # widening with uncertainty), so the held field stays honest between ticks; the motor reads
+        # it every thin tick. Movers = excess blobs, egomotion-compensated. speed_frac = my OWN pace
+        # sense (forward zoom), which also prices lateral steps (перегрузка).
+        self._world_step(conf_now, depth_now, dx, dy, frame, lk, nav, rel_thick, semantic)
         # OBJECT — segment the moving thing (temporal-activity over the compensated window) and TRACK
         # it as a riding attractor: a tracked object continues as ITSELF through any turn (continuity,
         # not class-recognition), a genuinely NEW object entering the scene is salient → orienting NE.
