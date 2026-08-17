@@ -107,6 +107,9 @@ def main() -> int:
     ratio: list = []      # площадь лучшей маски ÷ площадь вещи
     masks_per = []
     miss_floor = miss_n = 0
+    why: list = []           # диагноз промаха у ЖИВОЙ сцены: 0 нет ответа · 1 пол · 2 нет области · 3 область есть
+    miss_cls: list = []      # (класс эталона, близость) у потерянной вещи — ЧЕМ она была
+    drop_ground = drop_sky = 0   # ⊙ сколько «вещей» отброшено как ЗЕМЛЯ и как НЕБО — печатается
     for i in range(n):
         fr = np.asarray(frames[i], dtype=float)
         set_retina(fr.shape[1])
@@ -132,7 +135,35 @@ def main() -> int:
         _fg = _figure_fg(d, _floor_nearness(d.shape[0], d.shape[1], _LAW),
                          float(np.median(np.abs(np.diff(d, axis=0)))) or 1e-3)
         _floor = np.isfinite(_fg) & (_fg <= 0.5)
+        # ⭐⭐⭐⭐ И ОТДЕЛЬНО — ЧТО ГОВОРИТ САМА ЖИВАЯ СЦЕНА НА МЕСТЕ ПОТЕРЯННОЙ ВЕЩИ. Строка выше
+        # считает пол СВОЕЙ копией органа и потому отвечает на вопрос «мог ли он её вычеркнуть», а не
+        # «вычеркнул ли». А диагнозов у промаха ЧЕТЫРЕ, и лечатся они РАЗНЫМ:
+        #   `figure` = NaN            — вопрос не имел ответа (канал молчит) ⇒ лечится каналом;
+        #   `figure` мала            — орган РЕШИЛ, что это пол ⇒ лечится достройкой низа ВИДОМ;
+        #   `figure` велика, области нет — притязание есть, связность не собралась ⇒ порог/связность;
+        #   область ЕСТЬ, но маска мимо — собралась и не покрыла ⇒ дело в границе, а не в поиске.
+        # ⚠ Один ответ «84% под полом» склеивает первые два, а это РАЗНЫЕ починки.
+        _sfig = None if _scn is None else getattr(_scn, "figure", None)
+        _sreg = None if _scn is None else getattr(_scn, "regions", None)
+        _sth_y = None if _scn is None else getattr(_scn, "th_y", None)
+        _sth_x = None if _scn is None else getattr(_scn, "th_x", None)
         masks_per.append(len(ms))
+        # ⊗⊗⊗⊗ ЭТАЛОН СЧИТАЛ ВЕЩАМИ ЗЕМЛЮ И НЕБО, И ЭТО ПЕРЕВОРАЧИВАЛО ВЕСЬ ВЫВОД. Он брал связные
+        # области КАЖДОГО семантического класса, а мерено 08-17 на самих данных:
+        #     класс дороги  40.3% кадра · медиана строки 0.78 · близость 4.84
+        #     небо           6.8% кадра · медиана строки 0.09 · дальность 1000 («нет геометрии»)
+        # ⇒ в ближней полосе 87% «потерянных вещей» были САМОЙ ДОРОГОЙ, в дальней 65% — НЕБОМ, и
+        # «ближнее не находится ВОВСЕ (0.0%)» читалось как дефект глаза. Субстрат зовёт их полом и
+        # ПРАВ. Это тот же класс, что уже ловили: прибор штрафовал глаз за то, чего он видеть не
+        # должен («90% эталонных областей за пределом разрешимости», `vision-pipeline` §1quater).
+        # ⊙⊙ ИСКЛЮЧЕНИЕ ВЫВОДИТСЯ ИЗ МИРА, А НЕ ИЗ СПИСКА НОМЕРОВ. Номера классов принадлежат
+        # песочнице, и вписать их сюда значило бы завести магическую константу чужого мира:
+        #   · НЕБО — там, где мир объявил СВОЙ потолок дальности, то есть геометрии нет вовсе;
+        #   · ПОВЕРХНОСТЬ ПОД КОЛЁСАМИ — класс пикселя у САМОГО НИЗА по центру. Та же опора, что у
+        #     `_look_unlike` («под бампером — это под телом»), и она переживает смену мира.
+        _raw = np.asarray(deps[i], dtype=float)
+        _sky = 0.95 * float(np.nanmax(_raw))
+        _drive_cl = int(np.median(sem[-4:, sem.shape[1] // 2 - 8:sem.shape[1] // 2 + 8]))
         lo, hi = MIN_FRAC * sem.size, MAX_FRAC * sem.size
         for cl in np.unique(sem):
             lb, k = label(sem == cl)
@@ -143,6 +174,11 @@ def main() -> int:
                 if not (lo <= sz[j] <= hi):
                     continue
                 reg = lb == j
+                # ⊙ Небо и поверхность под колёсами вещами не являются — они ОТСЧЁТ, а не предмет.
+                if int(cl) == _drive_cl or float(np.median(_raw[reg])) >= _sky:
+                    drop_ground += int(cl) == _drive_cl
+                    drop_sky += int(cl) != _drive_cl
+                    continue
                 gt_total += 1
                 touch = [m for m in ms if int((m & reg).sum()) > 0.25 * sz[j]]
                 if touch:
@@ -166,6 +202,26 @@ def main() -> int:
                     miss_n += 1
                     if float(_floor[reg].mean()) > 0.5:
                         miss_floor += 1
+                    # ⊙ Центр вещи переводится в НАПРАВЛЕНИЕ той же формулой, которой сцена берёт
+                    # данные (`x = f·tanθ` вокруг точки схода), и у сцены спрашивается её клетка.
+                    if _sfig is not None and _sth_y is not None:
+                        _ys, _xs = np.nonzero(reg)
+                        _f = 0.5 * reg.shape[1] / max(np.tan(np.radians(_LAW["fov_deg"]) * 0.5), 1e-9)
+                        _thy = np.arctan((_ys.mean() - _LAW["horizon_frac"] * reg.shape[0]) / _f)
+                        _thx = np.arctan((_xs.mean() - 0.5 * reg.shape[1]) / _f)
+                        _r = int(np.argmin(np.abs(np.asarray(_sth_y) - _thy)))
+                        _c = int(np.argmin(np.abs(np.asarray(_sth_x) - _thx)))
+                        _v = float(np.asarray(_sfig)[_r, _c])
+                        _lb = (0 if _sreg is None else int(np.asarray(_sreg)[_r, _c]))
+                        why.append(0 if not np.isfinite(_v) else
+                                   (1 if _v <= 0.5 else (2 if _lb == 0 else 3)))
+                    # ⚠⚠ ЧЕМ ВЕЩЬ ЯВЛЯЕТСЯ ПО КЛАССУ — ОБЯЗАТЕЛЬНО, ИНАЧЕ СУДИМ ЧУЖИМ ОПРЕДЕЛЕНИЕМ
+                    # ПРЕДМЕТА. Эталон берёт связные области КАЖДОГО семантического класса, и в
+                    # ближней полосе ими вполне может оказаться САМА ЗЕМЛЯ — тогда «орган решил, что
+                    # это пол» есть его ПРАВОТА, а не промах, и 0.0% находимости вблизи означало бы
+                    # дефект ПРИБОРА. Дом ловил этот класс: «маски против фигуры-фона расходятся
+                    # вдвое даже на идеальных данных».
+                    miss_cls.append((int(cl), float(np.median(d[reg]))))
         for m in ms:
             if not m.any():
                 continue
@@ -184,6 +240,8 @@ def main() -> int:
     print(f"путь ЖИВОЙ (`feed_video_frame` → `_last_masks`) · уверенность канала {_cm:.3f}"
           + ("   ⚠ ЕДИНИЦА ⇒ `figure × conf` здесь НЕ СУДИТСЯ" if _cm > 0.999 else ""))
     print()
+    print(f"⊙ ЭТАЛОН ОЧИЩЕН: отброшено как ЗЕМЛЯ {drop_ground} · как НЕБО {drop_sky} "
+          f"(оба выведены из мира: класс под бампером · потолок дальности)")
     print(f"① НАЙДЕНО: {found}/{gt_total} эталонных вещей = {found/max(gt_total,1):.1%}")
     if frag:
         f = np.asarray(frag)
@@ -211,6 +269,24 @@ def main() -> int:
         print()
         print(f"   ⊙ из НЕ найденных {miss_n}: лежат под ПОЛОМ (вычеркнуты глубинной проверкой) "
               f"{miss_floor} = {miss_floor/miss_n:.0%}")
+        if why:
+            _w = np.asarray(why)
+            print(f"   ⊙⊙ ЧТО ГОВОРИТ ЖИВАЯ СЦЕНА в центре потерянной вещи ({_w.size}):")
+            for _k, _nm in ((0, "`figure` НЕТ ОТВЕТА (канал молчит)"),
+                            (1, "`figure` мала — орган РЕШИЛ «это пол»"),
+                            (2, "притязание есть, ОБЛАСТЬ не собралась"),
+                            (3, "область ЕСТЬ, а маска мимо")):
+                print(f"        {_nm:<42} {(_w == _k).mean():5.1%}")
+        if miss_cls:
+            _mc = np.asarray(miss_cls, dtype=float)
+            print(f"   ⊙⊙ ЧЕМ БЫЛА потерянная вещь — КЛАСС эталона (близость < 9 = ДАЛЬ, > 14 = БЛИЗЬ):")
+            for _nmb, _sel in (("ДАЛЬ  ", _mc[:, 1] < 9.0), ("БЛИЗЬ ", _mc[:, 1] > 14.0)):
+                if not _sel.sum():
+                    continue
+                _cl, _cn = np.unique(_mc[_sel, 0].astype(int), return_counts=True)
+                _top = sorted(zip(_cl.tolist(), _cn.tolist()), key=lambda t: -t[1])[:4]
+                _s = " · ".join(f"класс {c}: {k} ({k / _sel.sum():.0%})" for c, k in _top)
+                print(f"        {_nmb} n={int(_sel.sum()):4d}  {_s}")
     print()
     print(f"③ ЧИСТОТА МАСКИ (пулом по пикселям): {pure_hit}/{pure_tot} = "
           f"{pure_hit/max(pure_tot,1):.3f}   ⇐ 1.000 = маски не слипают классы")
