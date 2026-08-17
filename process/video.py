@@ -3127,11 +3127,22 @@ class VideoStream:
                     from process.delay_compare import range_from_motion as _rfm
                     _ds_f = max(0.05, float(spd)) * float(law.get("v_design", 1.0)) \
                         * float(rel_thick) * 0.18
+                    # ⚠⚠ ОСТАТОК ОБЯЗАН ЗНАТЬ ПРО СВОЮ БОКОВУЮ СТОЙКУ, ИНАЧЕ ОН ОБЪЯВИТ ЧУЖИМ
+                    # ДВИЖЕНИЕМ СОБСТВЕННЫЙ АКТ. «Чужое» здесь есть то, чего не объяснил НИ ОДИН
+                    # кандидат; качание головы двигает ВЕСЬ кадр (перенос `f·B/Z`), и без этого
+                    # члена необъяснённым стало бы всё, что не на бесконечности. Тот же класс, что
+                    # вычитание поворота строкой ниже: свой акт снимается ДО вопроса о чужом.
+                    # ⊙ База между СОСЕДНИМИ кадрами и есть `_head_base` — разность двух стоек за
+                    # тик; она посчитана в прошлом тике, а кадр этого тика снят при той же стойке.
+                    _bl_f = float(getattr(self.rt, "_head_base", 0.0) or 0.0) \
+                        / (float(law.get("eye_h", 1.5)) or 1.5)
+                    _fp_f = 0.5 * float(depth_f.shape[1]) / max(np.tan(np.radians(
+                        float(law.get("fov_deg", 90.0))) * 0.5), 1e-9)
                     _, _agf, _, _ = _rfm(depth_f, _pl_f, max(_ds_f, 1e-3),
                                          (float(law.get("horizon_frac", 0.5)) * depth_f.shape[0],
                                           float(law.get("heading_frac", 0.5)) * depth_f.shape[1] - 0.5),
                                          0.4, float(_ZMAX_H), n=12, win=9,
-                                         shift=(0.0, float(dxf)))
+                                         shift=(0.0, float(dxf)), b_lat=_bl_f, f_px=_fp_f)
                     _res_f = np.isfinite(_agf) & (_agf < 0.5)
                 self._prev_depth_f = np.asarray(depth_f, dtype=float).copy()
                 # ⊙ Экземпляр поля заведён выше, до объявления сетчатки — он же её и объявляет.
@@ -3297,13 +3308,20 @@ class VideoStream:
                 _tr = float(getattr(self, "_par_travel", 0.0)) + abs(float(spd)) \
                     * float(law.get("v_design", 1.0)) * float(rel_thick) * 0.18
                 _par_dx = float(getattr(self, "_par_dx", 0.0)) + float(dxf)
-                # ⊙⊙⊙⊙ ПОРОГ ПРОЕЗДА ВЫВЕДЕН, А НЕ ВЫБРАН: самая дальняя клетка (`Z_MAX`) обязана
-                # сдвинуться хотя бы НА ОДНУ клетку сравнения, иначе мерить нечего вовсе —
-                # `q·e ≥ 1` при `q = T/Z_MAX` даёт `T ≥ Z_MAX/e` на характерном эксцентриситете.
+                # ⊙⊙⊙⊙ ПОРОГ ВЫВЕДЕН, А НЕ ВЫБРАН: самая дальняя клетка (`Z_MAX`) обязана сдвинуться
+                # хотя бы НА ОДНУ клетку сравнения, иначе мерить нечего вовсе. Смещение кандидата
+                # есть `q·(e + f·B/T)`, значит условие `≥ 1` при `q = T/Z_MAX` читается как
+                # `T·e + f·B ≥ Z_MAX` — ОДНО неравенство на обе компоненты базы.
+                # ⊗ Прежняя форма (`T ≥ Z_MAX/e`) есть её частный случай при `B = 0`; оставить её
+                # значило бы заставлять орган копить проезд, который боковая база уже покрыла.
                 _e_ch = 0.25 * float(np.hypot(np.shape(_gf)[0], np.shape(_gf)[1]))
-                _t_min = float(_ZMH) / max(_e_ch, 1.0)
-                if (_plf is not None and np.shape(_plf) == np.shape(_gf) and _tr >= _t_min
-                        and _thy is not None):
+                _eh2 = float(law.get("eye_h", 1.5)) or 1.5
+                _sw_now = float(getattr(self.rt, "_head_sway", 0.0) or 0.0)
+                _blat = (_sw_now - float(getattr(self, "_par_sway0", _sw_now))) / _eh2
+                _fpx2 = 0.5 * float(np.shape(_gf)[1]) / max(np.tan(np.radians(
+                    float(law.get("fov_deg", 90.0))) * 0.5), 1e-9)
+                if (_plf is not None and np.shape(_plf) == np.shape(_gf) and _thy is not None
+                        and _tr * max(_e_ch, 1.0) + _fpx2 * abs(_blat) >= float(_ZMH)):
                     from process.delay_compare import range_from_motion as _rfm2
                     _hf, _wf2 = float(_gf.shape[0]), float(_gf.shape[1])
                     _foe2 = (float(law.get("horizon_frac", 0.5)) * _hf,
@@ -3318,8 +3336,17 @@ class VideoStream:
                         _fx2 = int(np.clip(float(_gz2[0]) * _zh_fr.shape[1], 0, _zh_fr.shape[1] - 1))
                         _zfx = float(_zh_fr[_fy2, _fx2])
                         _zfx = _zfx if np.isfinite(_zfx) and _zfx > 1e-3 else None
+                    # ⭐⭐⭐⭐⭐ ВТОРАЯ КОМПОНЕНТА БАЗЫ — БОКОВАЯ СТОЙКА ГОЛОВЫ (`_blat`, посчитана выше),
+                    # И ОНА ЕСТЬ РАЗНОСТЬ, А НЕ СУММА. Проезд копится (путь — величина
+                    # накопительная), а разнос точек съёмки задаётся ДВУМЯ положениями: где голова
+                    # стояла на опорном кадре и где стои́т сейчас. Копить |Δ| значило бы объявить
+                    # базой пройденный головой ПУТЬ — а вернувшаяся на место голова не даёт базы
+                    # вовсе, сколько бы ни качалась.
+                    # ⊙ Величина приходит эфферентной копией (`Runtime._head_sway`, команда `sway`),
+                    # в метрах ⇒ переводится в высоты глаза, единицу этого органа.
                     _zm, _agm, _, _ = _rfm2(_gf, _plf, _tr, _foe2, 1.0, float(_ZMH),
-                                            n=16, win=9, shift=(0.0, _par_dx), z_fix=_zfx)
+                                            n=16, win=9, shift=(0.0, _par_dx), z_fix=_zfx,
+                                            b_lat=_blat, f_px=_fpx2)
                     # ⭐⭐⭐⭐ ВЕС ВЫВОДИТСЯ, А НЕ ПОДБИРАЕТСЯ — ТА ЖЕ ФОРМА, ЧТО У ПАРЫ, С ДРУГОЙ БАЗОЙ.
                     # У пары `σ ∝ z²·δd/(b·f)`; у хода параметр `q = T/Z`, ответ `z = T/q`, значит
                     # `δz = (z²/T)·δq`, а шаг сетки взят РАЗРЕШЕНИЕМ СРАВНЕНИЯ — одна клетка
@@ -3327,9 +3354,21 @@ class VideoStream:
                     # ⊙ Отсюда всё нужное следует само: вблизи и на малом проезде ход тяжёл и
                     # проигрывает паре, с накоплением проезда дешевеет, а к краю поля (большой `e`)
                     # становится точнее. Ни одной подобранной величины.
+                    # ⭐⭐⭐⭐⭐ И БОКОВАЯ БАЗА ВХОДИТ В ВЕС ТОЙ ЖЕ АЛГЕБРОЙ, ПОТОМУ ЧТО ОБА СЛЕДА ЛИНЕЙНЫ
+                    # ПО КАНДИДАТУ. Смещение кандидата есть `q·(e + f·B/T)`: радиальный член растёт
+                    # от фокуса, латеральный одинаков по кадру. Значит различимость соседних
+                    # кандидатов — их СУММА, `δq = 1/(e + f·B/T)`, и вес выходит
+                    #     σ = z²·δq/T = z²/(T·e + f·B).
+                    # ⊙ Отсюда следует ровно то, ради чего заводилась боковая база: при `B = 0` это
+                    # прежняя `z²/(T·e)` — бит в бит, — а с живой базой эксцентриситет перестаёт быть
+                    # единственным источником различимости, и В ФОКУСЕ РАСШИРЕНИЯ (`e → 0`) орган
+                    # больше не слеп: там остаётся `σ = z²/(f·B)`.
+                    # ⊙⊙ Это и есть ГЕОМЕТРИЧЕСКАЯ половина двухчастной уверенности («хватает ли БАЗЫ
+                    # для этой дальности»); вторая половина — сопоставление — входит ниже отказом.
                     _rr2, _cc2 = np.mgrid[0:_gf.shape[0], 0:_gf.shape[1]]
                     _ecc2 = np.maximum(np.hypot(_rr2 - _foe2[0], _cc2 - _foe2[1]), 1.0)
-                    _sig = np.asarray(_zm, float) ** 2 / max(_tr, 1e-3) / _ecc2
+                    _res2 = _ecc2 * max(_tr, 1e-3) + _fpx2 * abs(_blat)
+                    _sig = np.asarray(_zm, float) ** 2 / _res2
                     _zmo_a = _sample_angles(np.asarray(_zm, float), law, _thy, _thx)
                     _smo_a = _sample_angles(_sig, law, _thy, _thx)
                     # ⚠ Согласие органа входит в вес ТОЛЬКО как отказ: где кандидат не лёг ни один,
@@ -3347,14 +3386,20 @@ class VideoStream:
                     # разрешимая дальность ещё внутри диапазона (`T < Z_MIN`), и обновляется, когда
                     # содержимое разошлось настолько, что кандидатов больше нет.
                     # ⇒ ответ есть КАЖДЫЙ тик, а его точность растёт вместе с накопленным проездом.
+                    # ⊙ Со сменой опоры запоминается и СТОЙКА ГОЛОВЫ на ней: боковая база меряется
+                    # от неё, и без этой отметки разность считалась бы от чужого положения.
                     if _tr >= 1.0:              # `Z_MIN` семейства — ближе него зум не описывает
                         self._prev_look_full, self._par_travel, self._par_dx = _gf, 0.0, 0.0
+                        self._par_sway0 = _sw_now
+                        self.rt._head_flip = True
                     else:
                         self._par_travel, self._par_dx = _tr, _par_dx
                 else:
                     if _plf is None or np.shape(_plf) != np.shape(_gf):
                         self._prev_look_full = _gf
                         self._par_travel, self._par_dx = 0.0, 0.0
+                        self._par_sway0 = _sw_now
+                        self.rt._head_flip = True
                     else:                       # проезд ещё не набран — копим базу, опору держим
                         self._par_travel, self._par_dx = _tr, _par_dx
                 _sc = getattr(self, "_scene", None)

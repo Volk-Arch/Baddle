@@ -21,7 +21,13 @@ import numpy as np
 
 # Degrees of freedom. Add a channel and the substrate feels + learns it on its own slot with no new
 # mapping (steer → throttle → head-turn → …). Single source of truth for width + slot layout.
-MOTOR_CHANNELS = ("steer", "throttle")
+# ⊙⊙⊙⊙ И ГОЛОВА ЗАНЯЛА СВОИ ДВА, РАДИ ЧЕГО СЛОТ И ПРОЕКТИРОВАЛСЯ (08-18). Она даёт ДВА разных
+# акта, и путать их нельзя: `gaze` — ПОВОРОТ (меняет, куда смотрю; базы не даёт вовсе, потому что
+# точка съёмки та же), `sway` — БОКОВАЯ СТОЙКА (меняет только РАЗНОС точек съёмки, то есть базу
+# триангуляции; куда смотрю — не меняет). Оба были построены и оба СОВЕРШАЛИСЬ, не будучи
+# почувствованными: акт без своего слота есть внешняя ручка, а не степень свободы субстрата.
+# ⊙ Каждый канал безразмерен СВОИМ пределом (половина поля зрения · габарит тела), а не масштабом.
+MOTOR_CHANNELS = ("steer", "throttle", "gaze", "sway")
 MOTOR_DIM = len(MOTOR_CHANNELS)
 
 

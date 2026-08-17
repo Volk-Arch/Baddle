@@ -210,7 +210,7 @@ class DriveRun(_RunBase):
 
     # ── the loop ─────────────────────────────────────────────────────────────
     def _loop(self) -> None:
-        steer, throttle, look = 0.0, 0.0, 0.0
+        steer, throttle, look, sway = 0.0, 0.0, 0.0, 0.0
         step_dt = self.thin_dt or self.frame_dt
         i = 0
         try:
@@ -252,7 +252,9 @@ class DriveRun(_RunBase):
                     # citizen: it must see CURRENT depth while an obstacle closes.
                     # ⊙ ВЗГЛЯД — ТРЕТИЙ АКТ, наравне с рулём и педалью, и исполняется ДО шага мира:
                     # поза применяется сразу, а картинка приходит со следующим рендером.
+                    # ⊙ Стойка головы — ЧЕТВЁРТЫЙ, тем же порядком: она даёт БАЗУ следующей паре мигов.
                     self.world.look(look, 0.0)
+                    self.world.sway(sway)
                     self.world.step(step_dt, steer=steer, throttle=throttle)
                     right = self.world.render_right() if (self.eyes and thick) else None
                     frame = self.world.render()
@@ -270,6 +272,7 @@ class DriveRun(_RunBase):
                     steer = float(m.get("steer", 0.0))
                     throttle = float(m.get("throttle", 0.0))
                     look = float(m.get("look", 0.0))
+                    sway = float(m.get("sway", 0.0))
                 self.motor = {"steer": steer, "throttle": throttle}
                 # the viewer streams the CRISP render (render_scale×) — the substrate's retina frame
                 # stays the small one; fovea coords are normalised, so the ring lands right anyway
@@ -471,7 +474,7 @@ class FreeRun(_RunBase):
                     skip_recall=True, dt=dt, thin=True)
                 m = trace.get("motor") or {}
                 steer = float(m.get("steer", 0.0)); throttle = float(m.get("throttle", 0.0))
-                look = float(m.get("look", 0.0))
+                look = float(m.get("look", 0.0)); sway = float(m.get("sway", 0.0))
                 # REVERSE RÉGIME (ring path) — the same phased manoeuvre as in-process: enter when the
                 # field says geometry AND the car is pinned (speed died); back a bounded target reading
                 # the REAR frames the host now publishes; forward is only re-checked once done. speed
@@ -519,7 +522,7 @@ class FreeRun(_RunBase):
                 backing = self._reverse_left > 0.0
                 if backing:
                     throttle = 0.0
-                self.ring.write_motor(steer, throttle, reverse=backing, look=look)   # ZOH — world holds it until the next
+                self.ring.write_motor(steer, throttle, reverse=backing, look=look, sway=sway)   # ZOH — world holds it until the next
                 self.motor = {"steer": steer, "throttle": throttle}
                 fov = getattr(getattr(self.rt, "_video_stream", None), "_last_fovea", None)
                 if fov:                                  # the thin-owned gaze rides to the host painter
