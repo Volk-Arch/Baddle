@@ -2920,11 +2920,6 @@ class VideoStream:
                                          0.5 * np.shape(lk.src)[1]),
                                         shift=(0.0, float(self._ego_dx)))
                     _dly_b = _hb
-                # ⊙окно: счётчик входов третьего свидетельства — читает `ego_source_probe`. Без него
-                # «правка не в тракте» неотличима от «правка не помогла»: числа одинаковы в обоих
-                # случаях, и это уже поймано сегодня дважды.
-                self._par_seen = int(getattr(self, "_par_seen", 0)) + 1
-                self._par_in = int(getattr(self, "_par_in", 0)) + (1 if _dly_b else 0)
                 _got = _earned_disparity(lk.src, np.asarray(frame_right), with_conf=True,
                                          gaze=getattr(self, "_gaze", None),
                                          delayed=_dly, delayed_base=_dly_b)
@@ -3505,7 +3500,7 @@ class VideoStream:
                                               speed_frac=spd,
                                               nav=float(nav), law=law, conf=conf_f,
                                               noise_px=noise_f, floor=_floor_f, z_meas=_z_h,
-                                              churn=_res_f, ego_dx_px=float(dxf),
+                                              churn=_res_f,
                                               dt_s=float(rel_thick) * 0.18, scene=_sc)
                 # LOOK WHERE YOU WANT TO ARRIVE (Igor / racing rule): the fovea looks AHEAD, swung
                 # LATERALLY toward where the predicted path leads — into the corner, not straight. The
