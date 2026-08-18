@@ -549,20 +549,13 @@ class SensorsMixin:
                 None if dc is None else _np.asarray(dc, dtype=_np.float32),
                 _nearness_noise(dm, _sg))
 
-    def see_object(self, image, depth=None, conf=None, noise=None, law=None,
-                   frame_right=None, scene=None, masks=None) -> dict:
-        """Objects as SELF-LEARNED identities — Igor's «объект = абстракция граней» made live. Each
-        segmented object's FACETS (form ⊕ colour ⊕ texture ⊕ structure = `_fuse_recognition`) are the
-        members; the object is the chunk-address over them, recognised by RESONANCE against a durable proto
-        set, riding the matched proto (RIDE = the abstraction is stable, узнавание углубляет) or planting a
-        new one. SHARP over fused facets, NOT the averaged envelope surrogate the old identity probe used —
-        facet_conjunction_probe: fused facets separate objects +0.479 where the envelope got 28% < null.
-
-        A DIFFERENT organ from the place map (`_scene_views`, layout) and the short-term `ObjectTracker`
-        (frame-to-frame continuity): this is the LONG-TERM identity, the visual spiral's bottom floor — an
-        object is an abstraction, the same spiral on visual members. The bar is substrate-relative (mean+σ
-        of resonance with the OTHER protos), no magic constant. Returns the recognised/fresh object ids."""
+    def _object_intake_step(self, conf, depth, frame_right, image, noise, scene):
+        """ПРИНЯТЬ КАДР: заработать глубину парой глаз, родить орган и спросить — сменилась ли
+        картинка вообще. Отдаёт (кадр, глубина, уверенность, шум, ДЕРЖИМ); последнее не None,
+        когда кадр тот же: вещи тогда просто держатся, и кодировать их заново нечего."""
         import numpy as _np
+        from adapters.phase_visual import set_retina
+        from core.belief_core import BeliefCore
         # ⭐ ПАРА ГЛАЗ ПРИНИМАЕТСЯ И ЗДЕСЬ: у входа, которому глубину давали ГОТОВОЙ, появляется
         # способ её ЗАРАБОТАТЬ, и уверенность перестаёт быть единицей по устройству.
         if depth is None and frame_right is not None:
@@ -615,15 +608,15 @@ class SensorsMixin:
             # objects are still HELD, with the nearness they were last measured at.
             lastseen = getattr(self, "_object_last_seen", [])
             self._object_held = {s["id"] for s in lastseen}
-            return {"objects": lastseen, "n_objects": len(protos), "static": True}
+            return arr, depth, conf, noise, {"objects": lastseen, "n_objects": len(protos),
+                                             "static": True}
         self._object_gist = gist
+        return arr, depth, conf, noise, None
+
+    def _object_shapes_step(self, arr, conf, depth, law, masks, noise, scene):
+        """ОЧЕРТАНИЯ: закон источника ⊕ маски. Готовые принимаются, своих не растит второй раз."""
+        import numpy as _np
         try:
-            # ⊙⊙⊙ ОБНАРУЖЕНИЕ ЗНАЕТ, КУДА СМОТРИТ ГЛАЗ (полукруг зрения, `_depth_segments`). Взгляд
-            # берётся у ТОГО ЖЕ удержания, которым саккада вела фовею на этом кадре — своего глаза
-            # здесь не заводится. Если никто не смотрел (проба зовёт `see_object` в обход
-            # `feed_visual_field`), взгляда нет и порог остаётся однородным — честно, а не «центр
-            # кадра по умолчанию»: иначе орган отвечал бы уверенно про глаз, которого не было.
-            _gz = (getattr(self, "_gaze_hold", None) or {}).get("gaze")
             # ⊙⊙ КАДР ОТДАЁТСЯ ГРАНИЦЕ, а прежде здесь стоял `None` — то есть объектный адрес строился
             # на границе, которая кадра НЕ ВИДЕЛА никогда: ни яркости, ни цвета, ни фактуры, одна
             # глубина. Кадр всё это время лежал рядом (`arr`).
@@ -693,306 +686,336 @@ class SensorsMixin:
                              if _np.shape(m) == _np.shape(arr)[:2]] or None
         except Exception:
             masks = None
-        if not masks:
-            return {"objects": [], "n_objects": len(protos)}
-        self._object_frame = arr             # the frame these objects stand on — the patch to teach the EYE with
-        self._cur_mask_cx = []               # позиции масок ЭТОГО кадра (для чтения собственного движения)
-        seen = []
-        for m in sorted(masks, key=lambda mm: -int(_np.asarray(mm).sum()))[:5]:
-            try:
-                # ⊙⊙ ГРАНИ ОТДАЮТ И СВОЮ УВЕРЕННОСТЬ. У формы это доля углов, где контур РЕАЛЬНО
-                # найден (прочее додумано интерполяцией); у фактуры — доля клеток сетки V2 внутри
-                # силуэта (статистика по четырём клеткам и по двумстам — разная статистика); у цвета
-                # уверенность и есть его длина, насыщенность; у структуры — ДЛИНА СУПЕРПОЗИЦИИ,
-                # то есть насколько части сошлись на одной фазе. Все четыре голоса открыты.
-                _sh, _c_sh = _shape_signature(m, with_conf=True)
-                _col = _mask_chroma(arr, m)
-                _tx, _c_tx = _object_texture(arr, m, self._cortical_visual_adapter, with_conf=True)
-                _st, _c_st = _object_structure(arr, m, with_conf=True)
-                _fconf = (round(float(_c_sh), 4),
-                          round(float(_np.linalg.norm(_col)) if _col is not None else 0.0, 4),
-                          round(float(_c_st), 4), round(float(_c_tx), 4))
-                fused = _fuse_recognition(_sh, _col, _st, _tx)
-            except Exception:
-                continue
-            if fused is None:
-                continue
-            fused = _np.asarray(fused, dtype=float)
-            # ⊙⊙⊙ A THING IS WHAT STANDS OUT, NOT WHAT IS THERE — the subtraction the PLACE half got on
-            # 07-25 (`see_place`: «оно в фокусе, остальное подавлено»), now on this half, because the
-            # symptom is the same one: superposing alike codes REINFORCES what they share and cancels
-            # what tells them apart, and everything standing out of a city street shares most of its
-            # facets — measured, TEXTURE alone reads 0.974 between DIFFERENT objects (0.986 for the
-            # same one a frame later), so the facet that should separate them is nearly constant.
-            # The surround here is the stream's own running mean of what has been encountered, at the
-            # place half's rate; the residual is what makes THIS thing itself. `_project` unit-norms,
-            # so subtracting changes the direction, not a scale.
-            # ⊘ The RAW feature stays raw in `_object_feat`: the eye's own recogniser and the teacher
-            # ground on what the thing LOOKS like — the residual is an ADDRESS, not an appearance.
-            fw = getattr(self, "_object_facet_weather", None)
-            if fw is None or fw.shape != fused.shape:
-                self._object_facet_weather = fused.copy()      # the first thing has no surround yet
-                addr = fused
-            else:
-                self._object_facet_weather = 0.98 * fw + 0.02 * fused
-                addr = fused - self._object_facet_weather
-                # ⊗ ПРОБОВАЛ ЗАНУЛИТЬ АДРЕС ТАМ, ГДЕ ГРАНЬ ПРОМОЛЧАЛА («воздержавшийся не голосует»),
-                # и это ИЗМЕРЕНО ХУЖЕ: адрес 0.972 → 0.945, причём разные вещи стали ПОХОЖЕ
-                # (−0.032 → −0.003). Довод был: у молчащей грани блок — нули, вычитание среднего
-                # делает из молчания `−среднее`, один и тот же вектор у всех промолчавших.
-                # ⇒ Но это не паразит, а СВЕДЕНИЕ «у этой вещи такого свойства НЕТ», и оно РАЗЛИЧАЕТ:
-                # вещь без частей и вещь с частями расходятся именно здесь. Молчание информативно.
-                # ⊗ Не пере-пробовать; принцип согласия, если строить, живёт НЕ в занулении.
-                if float(_np.linalg.norm(addr)) < 1e-9:
-                    addr = fused                               # nothing here but the habitual itself
-            ph = proj._project(addr)
-            # ⊙⊙⊙ THE OLD PATHWAY, AND IT DOES NOT VOTE — IT DECIDES WHO IS COMPARABLE (Igor 07-28:
-            # «у простейших животных работает движение относительно себя и размер; остальное — удел
-            # более высших»). All four facets describe a thing's LOOK, and the silhouette is
-            # scale-invariant by design, so a building and a road sign can share an address. Size was
-            # tried AS A FIFTH FACET and did nothing — one channel among ~50 drowns in the cosine, and
-            # weighting it up would be fitting a number. Biology does not put it in the vector either:
-            # large and small objects sit in DIFFERENT cortex (Konkle & Oliva, topographic), i.e. size
-            # SEPARATES representations rather than joining them. So it rides its own coarse pathway —
-            # the same «two pathways from one input» the substrate already uses elsewhere — and its
-            # only job is to say whose looks are worth comparing at all.
-            # OCTAVES, not units: size is judged in ratios, and log2 makes «twice as big» one step, so
-            # nothing here is a threshold in metres the substrate does not have. A thing measured
-            # without depth gets no octave and stays comparable to everyone (silent channel).
+        return masks or None
+
+    def _object_facets_step(self, arr, m):
+        """ГРАНИ ОДНОЙ МАСКИ: форма ⊕ цвет ⊕ фактура ⊕ структура → сплав и уверенность каждой.
+        None — граням нечего сказать, и такой маске нечем себя назвать."""
+        import numpy as _np
+        from process.video import (_shape_signature, _mask_chroma, _object_texture,
+                                   _object_structure, _fuse_recognition)
+        try:
+            # ⊙⊙ ГРАНИ ОТДАЮТ И СВОЮ УВЕРЕННОСТЬ. У формы это доля углов, где контур РЕАЛЬНО
+            # найден (прочее додумано интерполяцией); у фактуры — доля клеток сетки V2 внутри
+            # силуэта (статистика по четырём клеткам и по двумстам — разная статистика); у цвета
+            # уверенность и есть его длина, насыщенность; у структуры — ДЛИНА СУПЕРПОЗИЦИИ,
+            # то есть насколько части сошлись на одной фазе. Все четыре голоса открыты.
+            _sh, _c_sh = _shape_signature(m, with_conf=True)
+            _col = _mask_chroma(arr, m)
+            _tx, _c_tx = _object_texture(arr, m, self._cortical_visual_adapter, with_conf=True)
+            _st, _c_st = _object_structure(arr, m, with_conf=True)
+            _fconf = (round(float(_c_sh), 4),
+                      round(float(_np.linalg.norm(_col)) if _col is not None else 0.0, 4),
+                      round(float(_c_st), 4), round(float(_c_tx), 4))
+            fused = _fuse_recognition(_sh, _col, _st, _tx)
+        except Exception:
+            return None
+        if fused is None:
+            return None
+        return _np.asarray(fused, dtype=float), _fconf
+
+    def _object_address_step(self, fused):
+        """АДРЕС: сплав МИНУС привычное окружение — то, чем эта вещь отличается, а не чем похожа."""
+        import numpy as _np
+        proj = self._object_proj
+        # ⊙⊙⊙ A THING IS WHAT STANDS OUT, NOT WHAT IS THERE — the subtraction the PLACE half got on
+        # 07-25 (`see_place`: «оно в фокусе, остальное подавлено»), now on this half, because the
+        # symptom is the same one: superposing alike codes REINFORCES what they share and cancels
+        # what tells them apart, and everything standing out of a city street shares most of its
+        # facets — measured, TEXTURE alone reads 0.974 between DIFFERENT objects (0.986 for the
+        # same one a frame later), so the facet that should separate them is nearly constant.
+        # The surround here is the stream's own running mean of what has been encountered, at the
+        # place half's rate; the residual is what makes THIS thing itself. `_project` unit-norms,
+        # so subtracting changes the direction, not a scale.
+        # ⊘ The RAW feature stays raw in `_object_feat`: the eye's own recogniser and the teacher
+        # ground on what the thing LOOKS like — the residual is an ADDRESS, not an appearance.
+        fw = getattr(self, "_object_facet_weather", None)
+        if fw is None or fw.shape != fused.shape:
+            self._object_facet_weather = fused.copy()      # the first thing has no surround yet
+            addr = fused
+        else:
+            self._object_facet_weather = 0.98 * fw + 0.02 * fused
+            addr = fused - self._object_facet_weather
+            # ⊗ ПРОБОВАЛ ЗАНУЛИТЬ АДРЕС ТАМ, ГДЕ ГРАНЬ ПРОМОЛЧАЛА («воздержавшийся не голосует»),
+            # и это ИЗМЕРЕНО ХУЖЕ: адрес 0.972 → 0.945, причём разные вещи стали ПОХОЖЕ
+            # (−0.032 → −0.003). Довод был: у молчащей грани блок — нули, вычитание среднего
+            # делает из молчания `−среднее`, один и тот же вектор у всех промолчавших.
+            # ⇒ Но это не паразит, а СВЕДЕНИЕ «у этой вещи такого свойства НЕТ», и оно РАЗЛИЧАЕТ:
+            # вещь без частей и вещь с частями расходятся именно здесь. Молчание информативно.
+            # ⊗ Не пере-пробовать; принцип согласия, если строить, живёт НЕ в занулении.
+            if float(_np.linalg.norm(addr)) < 1e-9:
+                addr = fused                               # nothing here but the habitual itself
+        ph = proj._project(addr)
+        return addr, ph
+
+    def _object_comparable_step(self, depth, m):
+        """КТО С КЕМ СРАВНИМ — грубый путь и обе его величины: ОКТАВА размера и ДВИЖЕТСЯ ЛИ САМА
+        маска. Ни одна не описывает вид: они говорят, чьи виды вообще стоит сличать."""
+        import numpy as _np
+        # ⊙⊙⊙ THE OLD PATHWAY, AND IT DOES NOT VOTE — IT DECIDES WHO IS COMPARABLE (Igor 07-28:
+        # «у простейших животных работает движение относительно себя и размер; остальное — удел
+        # более высших»). All four facets describe a thing's LOOK, and the silhouette is
+        # scale-invariant by design, so a building and a road sign can share an address. Size was
+        # tried AS A FIFTH FACET and did nothing — one channel among ~50 drowns in the cosine, and
+        # weighting it up would be fitting a number. Biology does not put it in the vector either:
+        # large and small objects sit in DIFFERENT cortex (Konkle & Oliva, topographic), i.e. size
+        # SEPARATES representations rather than joining them. So it rides its own coarse pathway —
+        # the same «two pathways from one input» the substrate already uses elsewhere — and its
+        # only job is to say whose looks are worth comparing at all.
+        # OCTAVES, not units: size is judged in ratios, and log2 makes «twice as big» one step, so
+        # nothing here is a threshold in metres the substrate does not have. A thing measured
+        # without depth gets no octave and stays comparable to everyone (silent channel).
+        _oct = None
+        try:
+            _mm = _np.asarray(m, dtype=bool)
+            if depth is not None and _mm.sum() >= 16:
+                _dd = _np.asarray(depth, dtype=float)
+                if _dd.shape == _mm.shape:
+                    _near = float(_np.median(_dd[_mm]))
+                    if _near > 1e-6:
+                        _oct = int(round(float(_np.log2(
+                            max(1e-6, float(_np.sqrt(_mm.sum())) / _near)))))
+        except Exception:
             _oct = None
-            try:
-                _mm = _np.asarray(m, dtype=bool)
-                if depth is not None and _mm.sum() >= 16:
-                    _dd = _np.asarray(depth, dtype=float)
-                    if _dd.shape == _mm.shape:
-                        _near = float(_np.median(_dd[_mm]))
-                        if _near > 1e-6:
-                            _oct = int(round(float(_np.log2(
-                                max(1e-6, float(_np.sqrt(_mm.sum())) / _near)))))
-            except Exception:
-                _oct = None
-            _octs = getattr(self, "_object_octave", None)
-            if _octs is None:
-                _octs = self._object_octave = {}
-            # …and this blob's OWN motion, read before it has an identity: match it to the nearest
-            # mask of the previous frame by position, subtract my own drift, and judge the residual
-            # against its own spread. No pixels threshold, no tracker — the eye already publishes the
-            # drift, and «nearest blob» is enough over one frame.
+        _octs = getattr(self, "_object_octave", None)
+        if _octs is None:
+            _octs = self._object_octave = {}
+        # …and this blob's OWN motion, read before it has an identity: match it to the nearest
+        # mask of the previous frame by position, subtract my own drift, and judge the residual
+        # against its own spread. No pixels threshold, no tracker — the eye already publishes the
+        # drift, and «nearest blob» is enough over one frame.
+        _mask_mv = None
+        try:
+            _mm0 = _np.asarray(m, dtype=bool)
+            _ys0, _xs0 = _np.where(_mm0)
+            _W0 = _mm0.shape[1]
+            _cx0 = float(_xs0.mean()) / max(1, _W0)
+            _prevc = getattr(self, "_prev_mask_cx", None) or []
+            if _prevc:
+                _near_prev = min(_prevc, key=lambda c: abs(c - _cx0))
+                _pub0 = getattr(getattr(self, "_video_stream", None), "_ego_pub", None)
+                # ⊙⊙⊙⊙ ЗНАК И ЕДИНИЦЫ ДРЕЙФА — СВЕРЕНЫ С ЭТАЛОНОМ (позы записи), а не выведены
+                # из чтения кода. Меряно 08-03 на 60 кадрах против истинного поворота
+                # (dx_ист = −f·tan(Δyaw), f = 512 px):
+                #     −dx как есть   ошибка  1.35 px   хуже сдвига  2%   ← верно
+                #      dx ÷ scale()          18.41                 95%
+                #      dx как есть           30.41                 95%
+                #     −dx × scale()          49.08                 95%
+                #      dx × scale()          78.41                 95%
+                # при самом сдвиге 14.41 px. ⇒ `_egomotion` отдаёт сдвиг УЖЕ В ПИКСЕЛЯХ КАДРА
+                # (масштабировать НЕЛЬЗЯ), а содержимое едет ПРОТИВ него — отсюда минус.
+                # ⚠⚠ И этим замером снят МОЙ СОБСТВЕННЫЙ «фикс», сделанный часом раньше в этой же
+                # сессии: я прочёл, что дрейф считается на поле, и домножил на `scale()` — то есть
+                # ввёл ошибку ВЧЕТВЕРО там, где всё было верно по величине. Правило дня: после
+                # «починили» аудит снова, и первым делом то, что сам только что написал.
+                _ego0 = (-float(_pub0[1]) / max(1, _W0)) if _pub0 else 0.0
+                _res0 = abs((_cx0 - _near_prev) - _ego0)
+                _rh0 = getattr(self, "_object_res_hist", None)
+                if _rh0 is None:
+                    _rh0 = self._object_res_hist = []
+                if len(_rh0) >= 12:
+                    _rm0 = float(_np.mean(_rh0)); _rs0 = float(_np.std(_rh0)) or 1e-9
+                    _mask_mv = 1.0 if (_res0 - _rm0) / _rs0 > 1.0 else 0.0
+                _rh0.append(_res0)
+                if len(_rh0) > 200:
+                    _rh0.pop(0)
+            _cur_cx = getattr(self, "_cur_mask_cx", None)
+            if _cur_cx is None:
+                _cur_cx = self._cur_mask_cx = []
+            _cur_cx.append(_cx0)
+        except Exception:
             _mask_mv = None
-            try:
-                _mm0 = _np.asarray(m, dtype=bool)
-                _ys0, _xs0 = _np.where(_mm0)
-                _W0 = _mm0.shape[1]
-                _cx0 = float(_xs0.mean()) / max(1, _W0)
-                _prevc = getattr(self, "_prev_mask_cx", None) or []
-                if _prevc:
-                    _near_prev = min(_prevc, key=lambda c: abs(c - _cx0))
-                    _pub0 = getattr(getattr(self, "_video_stream", None), "_ego_pub", None)
-                    # ⊙⊙⊙⊙ ЗНАК И ЕДИНИЦЫ ДРЕЙФА — СВЕРЕНЫ С ЭТАЛОНОМ (позы записи), а не выведены
-                    # из чтения кода. Меряно 08-03 на 60 кадрах против истинного поворота
-                    # (dx_ист = −f·tan(Δyaw), f = 512 px):
-                    #     −dx как есть   ошибка  1.35 px   хуже сдвига  2%   ← верно
-                    #      dx ÷ scale()          18.41                 95%
-                    #      dx как есть           30.41                 95%
-                    #     −dx × scale()          49.08                 95%
-                    #      dx × scale()          78.41                 95%
-                    # при самом сдвиге 14.41 px. ⇒ `_egomotion` отдаёт сдвиг УЖЕ В ПИКСЕЛЯХ КАДРА
-                    # (масштабировать НЕЛЬЗЯ), а содержимое едет ПРОТИВ него — отсюда минус.
-                    # ⚠⚠ И этим замером снят МОЙ СОБСТВЕННЫЙ «фикс», сделанный часом раньше в этой же
-                    # сессии: я прочёл, что дрейф считается на поле, и домножил на `scale()` — то есть
-                    # ввёл ошибку ВЧЕТВЕРО там, где всё было верно по величине. Правило дня: после
-                    # «починили» аудит снова, и первым делом то, что сам только что написал.
-                    _ego0 = (-float(_pub0[1]) / max(1, _W0)) if _pub0 else 0.0
-                    _res0 = abs((_cx0 - _near_prev) - _ego0)
-                    _rh0 = getattr(self, "_object_res_hist", None)
-                    if _rh0 is None:
-                        _rh0 = self._object_res_hist = []
-                    if len(_rh0) >= 12:
-                        _rm0 = float(_np.mean(_rh0)); _rs0 = float(_np.std(_rh0)) or 1e-9
-                        _mask_mv = 1.0 if (_res0 - _rm0) / _rs0 > 1.0 else 0.0
-                    _rh0.append(_res0)
-                    if len(_rh0) > 200:
-                        _rh0.pop(0)
-                _cur_cx = getattr(self, "_cur_mask_cx", None)
-                if _cur_cx is None:
-                    _cur_cx = self._cur_mask_cx = []
-                _cur_cx.append(_cx0)
-            except Exception:
-                _mask_mv = None
-            oid, known = None, False
-            if protos:
-                # …and here the coarse pathway cuts the field: only things within an octave of this
-                # one are candidates. An order of magnitude apart IS a different thing, whatever the
-                # outline says, and no comparison of appearances is needed to know it.
-                # ⊗⊗ «ОДНА ВЕЩЬ НЕ БЫВАЕТ В ДВУХ МЕСТАХ РАЗОМ» — ПОСТРОЕНО И ОТВЕРГНУТО ЗАМЕРОМ
-                # (08-02). Запрет отдавать одну личность двум маскам кадра убирает совпадения
-                # НАЧИСТО (6.5% → 0.0%), но удержание падает 0.533 → 0.433, различимость 0.817 →
-                # 0.797. ⇒ совпадение id у двух масок — НЕ ОДИН случай, а ДВА под одним симптомом:
-                # «слили разные вещи» и «узнали ФРАГМЕНТЫ одной». Здесь оно в основном второе, и
-                # запрет заставлял рождать личность на каждый осколок.
-                keys = [k for k in protos
-                        if _oct is None or _octs.get(k) is None or abs(_octs[k] - _oct) <= 1]
-                # …and the SAME pathway's other primitive: a thing that moves by itself is not the
-                # thing that stands there, however alike they look (a passing car and a parked one
-                # share every facet). ⚠ It has to be judged BEFORE recognition — asking «does this
-                # object move» of an object not yet identified is circular — so it is read off the
-                # MASK: the nearest mask of the previous frame gives this blob's own drift, and what
-                # is left after subtracting my own is its motion. Both gates say WHO IS COMPARABLE.
-                _mvd = getattr(self, "_object_moving", None) or {}
-                if _mask_mv is not None:
-                    keys = [k for k in keys
-                            if _mvd.get(k) is None or abs(_mvd[k] - _mask_mv) <= 0.5] or keys
-                keys = keys or list(protos)
-                # ⊙⊙⊙⊙ СОГЛАСИЕ ОРГАНОВ, А НЕ РОВНОЕ СРЕДНЕЕ ПО ОСЦИЛЛЯТОРАМ (Igor 08-02: «голосуют
-                # все… считается именно СОГЛАСИЕ»). Прежде похожесть была `mean(cos(ph − proto))` —
-                # одно число по всему спроецированному адресу, где вклад грани, которой сейчас нечего
-                # сказать, ровно такой же, как у уверенной. Здесь грани сравниваются ПОРОЗНЬ и
-                # складываются своими точностями, формой органа глубины: вес пары есть `√min(p₁,p₂)` —
-                # решает СЛАБЕЙШИЙ из двух, потому что согласие не бывает крепче худшего свидетеля.
-                # ⚠ Сравнение идёт ДО проекции: `_project` перемешивает грани, и после него их вклады
-                # неразделимы. Поэтому сопоставляются хранимые АДРЕСА, а фаза остаётся запасным путём
-                # (старый предмет без записанного адреса судится как раньше — бит в бит).
-                _ap = getattr(self, "_object_addr_proto", None)
-                _cp = getattr(self, "_object_conf_proto", None)
-                _spans = _facet_spans()
+        return _oct, _mask_mv
 
-                def _agree(k):
-                    pa = (_ap or {}).get(k)
-                    pc = (_cp or {}).get(k)
-                    if pa is None or pc is None or _np.shape(pa) != _np.shape(addr):
-                        return None
-                    num = den = 0.0
-                    for j, (_nm, i0, i1) in enumerate(_spans):
-                        u, v = addr[i0:i1], pa[i0:i1]
-                        nu, nv = float(_np.linalg.norm(u)), float(_np.linalg.norm(v))
-                        if nu < 1e-9 or nv < 1e-9:
-                            continue
-                        w = float(min(_fconf[j], pc[j])) ** 0.5
-                        if w <= 0.0:
-                            continue
-                        num += w * float(u @ v / (nu * nv))
-                        den += w
-                    return (num / den) if den > 0.0 else None
+    def _object_recognise_step(self, _fconf, _mask_mv, _oct, addr, ph):
+        """УЗНАТЬ ИЛИ ПОСАДИТЬ: согласие граней порознь, бар от ОСТАЛЬНЫХ выученных, поездка к
+        новому виду. None — под удержанной мыслью кадр был увиден, но не воспринят: рождать нельзя."""
+        import numpy as _np
+        from core.belief_core import BeliefCore
+        from process.video import _facet_spans
+        protos = self._object_protos
+        _octs = self._object_octave
+        oid, known = None, False
+        if protos:
+            # …and here the coarse pathway cuts the field: only things within an octave of this
+            # one are candidates. An order of magnitude apart IS a different thing, whatever the
+            # outline says, and no comparison of appearances is needed to know it.
+            # ⊗⊗ «ОДНА ВЕЩЬ НЕ БЫВАЕТ В ДВУХ МЕСТАХ РАЗОМ» — ПОСТРОЕНО И ОТВЕРГНУТО ЗАМЕРОМ
+            # (08-02). Запрет отдавать одну личность двум маскам кадра убирает совпадения
+            # НАЧИСТО (6.5% → 0.0%), но удержание падает 0.533 → 0.433, различимость 0.817 →
+            # 0.797. ⇒ совпадение id у двух масок — НЕ ОДИН случай, а ДВА под одним симптомом:
+            # «слили разные вещи» и «узнали ФРАГМЕНТЫ одной». Здесь оно в основном второе, и
+            # запрет заставлял рождать личность на каждый осколок.
+            keys = [k for k in protos
+                    if _oct is None or _octs.get(k) is None or abs(_octs[k] - _oct) <= 1]
+            # …and the SAME pathway's other primitive: a thing that moves by itself is not the
+            # thing that stands there, however alike they look (a passing car and a parked one
+            # share every facet). ⚠ It has to be judged BEFORE recognition — asking «does this
+            # object move» of an object not yet identified is circular — so it is read off the
+            # MASK: the nearest mask of the previous frame gives this blob's own drift, and what
+            # is left after subtracting my own is its motion. Both gates say WHO IS COMPARABLE.
+            _mvd = getattr(self, "_object_moving", None) or {}
+            if _mask_mv is not None:
+                keys = [k for k in keys
+                        if _mvd.get(k) is None or abs(_mvd[k] - _mask_mv) <= 0.5] or keys
+            keys = keys or list(protos)
+            # ⊙⊙⊙⊙ СОГЛАСИЕ ОРГАНОВ, А НЕ РОВНОЕ СРЕДНЕЕ ПО ОСЦИЛЛЯТОРАМ (Igor 08-02: «голосуют
+            # все… считается именно СОГЛАСИЕ»). Прежде похожесть была `mean(cos(ph − proto))` —
+            # одно число по всему спроецированному адресу, где вклад грани, которой сейчас нечего
+            # сказать, ровно такой же, как у уверенной. Здесь грани сравниваются ПОРОЗНЬ и
+            # складываются своими точностями, формой органа глубины: вес пары есть `√min(p₁,p₂)` —
+            # решает СЛАБЕЙШИЙ из двух, потому что согласие не бывает крепче худшего свидетеля.
+            # ⚠ Сравнение идёт ДО проекции: `_project` перемешивает грани, и после него их вклады
+            # неразделимы. Поэтому сопоставляются хранимые АДРЕСА, а фаза остаётся запасным путём
+            # (старый предмет без записанного адреса судится как раньше — бит в бит).
+            _ap = getattr(self, "_object_addr_proto", None)
+            _cp = getattr(self, "_object_conf_proto", None)
+            _spans = _facet_spans()
 
-                # ⊗ ЗАПАСНОГО ПУТИ НЕТ, И ЭТО НЕ УПУЩЕНИЕ. Сравнение требует адреса С ОБЕИХ сторон;
-                # личность, у которой его нет, сравнить НЕЧЕМ — она просто не кандидат и вымирает
-                # сама. Держать рядом вторую похожесть (фазовую) значило бы держать вторую ЛОГИКУ
-                # узнавания: два правила, расходящиеся молча, и оба надо чинить каждый раз.
-                _pairs = [(a, k) for a, k in ((_agree(k), k) for k in keys) if a is not None]
-                keys = [k for _a, k in _pairs]
-                sims = _np.array([a for a, _k in _pairs]) if _pairs else _np.zeros(0)
-                bi = int(sims.argmax()) if sims.size else -1
-                rest = _np.delete(sims, bi) if sims.size else sims
-                # substrate-relative: this object stands out from the OTHER learned objects (not a constant)
-                bar = float(rest.mean() + rest.std()) if rest.size >= 3 else 0.45
-                # …and among the rivals is what the MIND is holding. This half does not SETTLE — it
-                # projects and compares (`vision-pipeline` §3: recognition settles, a place compares) —
-                # so the field's «did anything win» cannot reach it; the thought enters the same bar
-                # instead. Measured before this: with a thought held at full strength for 40 frames the
-                # object half went on crystallising exactly as if nothing were held (16 identities).
-                bar = max(bar, float(getattr(BeliefCore, "MIND_HOLD", 0.0) or 0.0))
-                if sims.size and sims[bi] >= bar and sims[bi] > 0.3:
-                    oid, known = keys[bi], True
-                    protos[oid] = 0.75 * protos[oid] + 0.25 * ph      # RIDE toward the new view
-                    # ⭐⭐⭐⭐ ВЕС РАСТЁТ ОТ ВСТРЕЧИ, А НЕ ОТ КАДРА. Пока вещь непрерывно видна — это
-                    # ОДНА встреча, сколько бы кадров она ни длилась; ушла из виду и вернулась —
-                    # встреча новая. Прежде прибавка шла КАЖДЫЙ обработанный кадр, и от этого
-                    # защищались гейтом на картинку — то есть лечили следствие там, где причина
-                    # была в самой прибавке (та же болезнь, что «раздувание весом СТОЯНИЯ»).
-                    # ⊙ Кого держали в прошлом кадре, знает сам этаж (`_object_held`) — новой
-                    # величины не заводится.
-                    if oid not in (getattr(self, "_object_held", None) or set()):
-                        self._object_weight[oid] = self._object_weight.get(oid, 0.0) + 1.0
-            if oid is None:
-                # nothing matched — and under a held thought nothing is BORN either: the frame was
-                # seen, not perceived, so it must not leave a new identity behind it.
-                if float(getattr(BeliefCore, "MIND_HOLD", 0.0) or 0.0) > 0.0 and (
-                        not sims.size or float(sims.max()) < bar):
-                    continue
-                self._object_step += 1
-                oid = f"obj{self._object_step}"
-                protos[oid] = ph.copy()
-                self._object_weight[oid] = 1.0
-            if _oct is not None:                              # the coarse pathway remembers its octave —
-                _prev_o = _octs.get(oid)                      # riding a known thing settles it, not jumps
-                _octs[oid] = _oct if _prev_o is None else int(round(0.75 * _prev_o + 0.25 * _oct))
-            self._object_feat[oid] = _np.asarray(fused, dtype=float)   # keep the feature for teach-on-answer
-            # ⊙⊙ АДРЕС ТОЖЕ ХРАНИТСЯ — иначе его не может прочесть НИКТО, кроме этой строки, и гейт
-            # вынужден считать свою копию (`facet_resolution_probe` так и делал: `сплав − среднее`).
-            # Копия слепа к правкам в тракте по построению: воздержание молчащей грани живёт ЗДЕСЬ,
-            # и проба его не увидела бы, отчитавшись «изменений нет».
-            _ad = getattr(self, "_object_addr", None)
-            if _ad is None:
-                _ad = self._object_addr = {}
-            _ad[oid] = _np.asarray(addr, dtype=float)
-            # ⊙ И уверенность граней — рядом с адресом, по той же причине: пока величину нельзя
-            # ПРОЧЕСТЬ, её нельзя ни судить, ни на неё опереться. Согласие органов строится следующим,
-            # и строить его вслепую значит взвешивать точностями, которых никто не видел.
-            _fc = getattr(self, "_object_facet_conf", None)
-            if _fc is None:
-                _fc = self._object_facet_conf = {}
-            _fc[oid] = _fconf
-            # ⊙ И ЕЗДЯЩИЙ СЛЕПОК ДЛЯ СРАВНЕНИЯ — тем же шагом 0.75/0.25, что у фазового прототипа.
-            # Иначе согласие судило бы ПОСЛЕДНИЙ вид против ездящего, и разница замера читалась бы
-            # как «согласие лучше/хуже», хотя менялось бы правило накопления, а не правило сравнения.
-            _apr = getattr(self, "_object_addr_proto", None)
-            if _apr is None:
-                _apr = self._object_addr_proto = {}
-            _cpr = getattr(self, "_object_conf_proto", None)
-            if _cpr is None:
-                _cpr = self._object_conf_proto = {}
-            _pa, _pc = _apr.get(oid), _cpr.get(oid)
-            _an = _np.asarray(addr, dtype=float)
-            _cn = _np.asarray(_fconf, dtype=float)
-            _apr[oid] = _an if (_pa is None or _np.shape(_pa) != _np.shape(_an)) else 0.75 * _pa + 0.25 * _an
-            _cpr[oid] = _cn if (_pc is None or _np.shape(_pc) != _np.shape(_cn)) else 0.75 * _pc + 0.25 * _cn
-            mm = _np.asarray(m)
-            ys, xs = _np.where(mm)
-            H, W = mm.shape[:2]
-            _cx = float(xs.mean()) / max(1, W)
-            # ⊙⊙ DOES IT MOVE BY ITSELF — the second primitive of the coarse pathway (Igor 07-28:
-            # «у простейших животных работает движение относительно себя и размер»). A frog strikes
-            # at small-and-moving and flees from large-and-looming without knowing what either is;
-            # form and colour are the later luxury. A thing that slides across the view exactly as
-            # my own motion carries it is STANDING; one that slides differently is MOVING, and the
-            # two are different kinds of thing whatever they look like — a parked car and a passing
-            # one share every facet.
-            # Own drift is already published by the eye (`_ego_pub`), so this costs nothing: the
-            # residual is |Δcx − own drift| against ITS OWN spread, no threshold in pixels.
-            _pcx = getattr(self, "_object_prev_cx", None)
-            if _pcx is None:
-                _pcx = self._object_prev_cx = {}
-            _mv = getattr(self, "_object_moving", None)
-            if _mv is None:
-                _mv = self._object_moving = {}
-            _prev_cx = _pcx.get(oid)
-            if _prev_cx is not None:
-                _pub = getattr(getattr(self, "_video_stream", None), "_ego_pub", None)
-                _ego = (float(_pub[1]) / max(1, W)) if _pub else 0.0
-                _res = abs((_cx - _prev_cx) - _ego)
-                _rh = getattr(self, "_object_res_hist", None)
-                if _rh is None:
-                    _rh = self._object_res_hist = []
-                if len(_rh) >= 12:
-                    _rm = float(_np.mean(_rh)); _rs = float(_np.std(_rh)) or 1e-9
-                    _now = 1.0 if (_res - _rm) / _rs > 1.0 else 0.0
-                    _mv[oid] = _now if oid not in _mv else 0.75 * _mv[oid] + 0.25 * _now
-                _rh.append(_res)
-                if len(_rh) > 200:
-                    _rh.pop(0)
-            if _mask_mv is not None:     # …и оседает на объекте, а не прыгает
-                _mv[oid] = _mask_mv if oid not in _mv else 0.75 * _mv[oid] + 0.25 * _mask_mv
-            _pcx[oid] = _cx
-            self._object_pos[oid] = {"cx": _cx,
-                                     "cy": float(ys.mean()) / max(1, H),
-                                     "bbox": [int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())]}
-            seen.append({"id": oid, "known": known})
-        # ⊘ DWELL is gone. It counted consecutive frames an object stayed in view, to stand in for «I am
-        # near enough to learn about this» — but a distant façade can hold the field for a whole street
-        # while the thing in the road passes in three frames. Nearness answers the question dwell was
-        # asked (`_within_reach`), so the counter has no reader left.
-        self._prev_mask_cx = list(getattr(self, "_cur_mask_cx", None) or [])   # кадр стал прошлым
-        now_held = {s["id"] for s in seen}
+            def _agree(k):
+                pa = (_ap or {}).get(k)
+                pc = (_cp or {}).get(k)
+                if pa is None or pc is None or _np.shape(pa) != _np.shape(addr):
+                    return None
+                num = den = 0.0
+                for j, (_nm, i0, i1) in enumerate(_spans):
+                    u, v = addr[i0:i1], pa[i0:i1]
+                    nu, nv = float(_np.linalg.norm(u)), float(_np.linalg.norm(v))
+                    if nu < 1e-9 or nv < 1e-9:
+                        continue
+                    w = float(min(_fconf[j], pc[j])) ** 0.5
+                    if w <= 0.0:
+                        continue
+                    num += w * float(u @ v / (nu * nv))
+                    den += w
+                return (num / den) if den > 0.0 else None
+
+            # ⊗ ЗАПАСНОГО ПУТИ НЕТ, И ЭТО НЕ УПУЩЕНИЕ. Сравнение требует адреса С ОБЕИХ сторон;
+            # личность, у которой его нет, сравнить НЕЧЕМ — она просто не кандидат и вымирает
+            # сама. Держать рядом вторую похожесть (фазовую) значило бы держать вторую ЛОГИКУ
+            # узнавания: два правила, расходящиеся молча, и оба надо чинить каждый раз.
+            _pairs = [(a, k) for a, k in ((_agree(k), k) for k in keys) if a is not None]
+            keys = [k for _a, k in _pairs]
+            sims = _np.array([a for a, _k in _pairs]) if _pairs else _np.zeros(0)
+            bi = int(sims.argmax()) if sims.size else -1
+            rest = _np.delete(sims, bi) if sims.size else sims
+            # substrate-relative: this object stands out from the OTHER learned objects (not a constant)
+            bar = float(rest.mean() + rest.std()) if rest.size >= 3 else 0.45
+            # …and among the rivals is what the MIND is holding. This half does not SETTLE — it
+            # projects and compares (`vision-pipeline` §3: recognition settles, a place compares) —
+            # so the field's «did anything win» cannot reach it; the thought enters the same bar
+            # instead. Measured before this: with a thought held at full strength for 40 frames the
+            # object half went on crystallising exactly as if nothing were held (16 identities).
+            bar = max(bar, float(getattr(BeliefCore, "MIND_HOLD", 0.0) or 0.0))
+            if sims.size and sims[bi] >= bar and sims[bi] > 0.3:
+                oid, known = keys[bi], True
+                protos[oid] = 0.75 * protos[oid] + 0.25 * ph      # RIDE toward the new view
+                # ⭐⭐⭐⭐ ВЕС РАСТЁТ ОТ ВСТРЕЧИ, А НЕ ОТ КАДРА. Пока вещь непрерывно видна — это
+                # ОДНА встреча, сколько бы кадров она ни длилась; ушла из виду и вернулась —
+                # встреча новая. Прежде прибавка шла КАЖДЫЙ обработанный кадр, и от этого
+                # защищались гейтом на картинку — то есть лечили следствие там, где причина
+                # была в самой прибавке (та же болезнь, что «раздувание весом СТОЯНИЯ»).
+                # ⊙ Кого держали в прошлом кадре, знает сам этаж (`_object_held`) — новой
+                # величины не заводится.
+                if oid not in (getattr(self, "_object_held", None) or set()):
+                    self._object_weight[oid] = self._object_weight.get(oid, 0.0) + 1.0
+        if oid is None:
+            # nothing matched — and under a held thought nothing is BORN either: the frame was
+            # seen, not perceived, so it must not leave a new identity behind it.
+            if float(getattr(BeliefCore, "MIND_HOLD", 0.0) or 0.0) > 0.0 and (
+                    not sims.size or float(sims.max()) < bar):
+                return None
+            self._object_step += 1
+            oid = f"obj{self._object_step}"
+            protos[oid] = ph.copy()
+            self._object_weight[oid] = 1.0
+        return oid, known
+
+    def _object_remember_step(self, _fconf, _mask_mv, _oct, addr, fused, m, oid):
+        """ЧТО ЗАПОМНЕНО О ПРЕДМЕТЕ: октава, признак, адрес и уверенность граней, ездящий слепок,
+        место в кадре и движется ли он сам. Всё, что читает следующий кадр и всякая проба."""
+        import numpy as _np
+        _octs = self._object_octave
+        if _oct is not None:                              # the coarse pathway remembers its octave —
+            _prev_o = _octs.get(oid)                      # riding a known thing settles it, not jumps
+            _octs[oid] = _oct if _prev_o is None else int(round(0.75 * _prev_o + 0.25 * _oct))
+        self._object_feat[oid] = _np.asarray(fused, dtype=float)   # keep the feature for teach-on-answer
+        # ⊙⊙ АДРЕС ТОЖЕ ХРАНИТСЯ — иначе его не может прочесть НИКТО, кроме этой строки, и гейт
+        # вынужден считать свою копию (`facet_resolution_probe` так и делал: `сплав − среднее`).
+        # Копия слепа к правкам в тракте по построению: воздержание молчащей грани живёт ЗДЕСЬ,
+        # и проба его не увидела бы, отчитавшись «изменений нет».
+        _ad = getattr(self, "_object_addr", None)
+        if _ad is None:
+            _ad = self._object_addr = {}
+        _ad[oid] = _np.asarray(addr, dtype=float)
+        # ⊙ И уверенность граней — рядом с адресом, по той же причине: пока величину нельзя
+        # ПРОЧЕСТЬ, её нельзя ни судить, ни на неё опереться. Согласие органов строится следующим,
+        # и строить его вслепую значит взвешивать точностями, которых никто не видел.
+        _fc = getattr(self, "_object_facet_conf", None)
+        if _fc is None:
+            _fc = self._object_facet_conf = {}
+        _fc[oid] = _fconf
+        # ⊙ И ЕЗДЯЩИЙ СЛЕПОК ДЛЯ СРАВНЕНИЯ — тем же шагом 0.75/0.25, что у фазового прототипа.
+        # Иначе согласие судило бы ПОСЛЕДНИЙ вид против ездящего, и разница замера читалась бы
+        # как «согласие лучше/хуже», хотя менялось бы правило накопления, а не правило сравнения.
+        _apr = getattr(self, "_object_addr_proto", None)
+        if _apr is None:
+            _apr = self._object_addr_proto = {}
+        _cpr = getattr(self, "_object_conf_proto", None)
+        if _cpr is None:
+            _cpr = self._object_conf_proto = {}
+        _pa, _pc = _apr.get(oid), _cpr.get(oid)
+        _an = _np.asarray(addr, dtype=float)
+        _cn = _np.asarray(_fconf, dtype=float)
+        _apr[oid] = _an if (_pa is None or _np.shape(_pa) != _np.shape(_an)) else 0.75 * _pa + 0.25 * _an
+        _cpr[oid] = _cn if (_pc is None or _np.shape(_pc) != _np.shape(_cn)) else 0.75 * _pc + 0.25 * _cn
+        mm = _np.asarray(m)
+        ys, xs = _np.where(mm)
+        H, W = mm.shape[:2]
+        _cx = float(xs.mean()) / max(1, W)
+        # ⊙⊙ DOES IT MOVE BY ITSELF — the second primitive of the coarse pathway (Igor 07-28:
+        # «у простейших животных работает движение относительно себя и размер»). A frog strikes
+        # at small-and-moving and flees from large-and-looming without knowing what either is;
+        # form and colour are the later luxury. A thing that slides across the view exactly as
+        # my own motion carries it is STANDING; one that slides differently is MOVING, and the
+        # two are different kinds of thing whatever they look like — a parked car and a passing
+        # one share every facet.
+        # Own drift is already published by the eye (`_ego_pub`), so this costs nothing: the
+        # residual is |Δcx − own drift| against ITS OWN spread, no threshold in pixels.
+        _pcx = getattr(self, "_object_prev_cx", None)
+        if _pcx is None:
+            _pcx = self._object_prev_cx = {}
+        _mv = getattr(self, "_object_moving", None)
+        if _mv is None:
+            _mv = self._object_moving = {}
+        _prev_cx = _pcx.get(oid)
+        if _prev_cx is not None:
+            _pub = getattr(getattr(self, "_video_stream", None), "_ego_pub", None)
+            _ego = (float(_pub[1]) / max(1, W)) if _pub else 0.0
+            _res = abs((_cx - _prev_cx) - _ego)
+            _rh = getattr(self, "_object_res_hist", None)
+            if _rh is None:
+                _rh = self._object_res_hist = []
+            if len(_rh) >= 12:
+                _rm = float(_np.mean(_rh)); _rs = float(_np.std(_rh)) or 1e-9
+                _now = 1.0 if (_res - _rm) / _rs > 1.0 else 0.0
+                _mv[oid] = _now if oid not in _mv else 0.75 * _mv[oid] + 0.25 * _now
+            _rh.append(_res)
+            if len(_rh) > 200:
+                _rh.pop(0)
+        if _mask_mv is not None:     # …и оседает на объекте, а не прыгает
+            _mv[oid] = _mask_mv if oid not in _mv else 0.75 * _mv[oid] + 0.25 * _mask_mv
+        _pcx[oid] = _cx
+        self._object_pos[oid] = {"cx": _cx,
+                                 "cy": float(ys.mean()) / max(1, H),
+                                 "bbox": [int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())]}
+
+    def _place_by_things_step(self, now_held):
+        """МЕСТО ЕСТЬ КОМПАНИЯ ВЕЩЕЙ — и это ДРУГОЙ орган, живущий на том же кадре: окно вещей,
+        след во времени, «где я», «что дальше» и второе мнение о том и другом."""
+        import numpy as _np
+        from core.belief_core import BeliefCore
+        protos = self._object_protos
         # ⊙⊙⊙ A PLACE IS THE COMPANY, AND IT IS A RELATIVE ADDRESS — «место по вещам это не координаты,
         # а относительный адрес относительно других объектов; если строить chunk of chunks объектов,
         # при езде chunk постепенно меняется — часть объектов уходит, часть становится новой» (Igor
@@ -1197,6 +1220,52 @@ class SensorsMixin:
             # как ещё один уровень чанков (район жил 3 кадра, не медленнее места) · посадка чанка
             # остатком (город схлопнулся до 6 мест) · веса давности В ЭТУ суперпозицию (запас 1.19×
             # → 1.10×: взвешенное сравнивалось с чанками из невзвешенного).
+
+    def see_object(self, image, depth=None, conf=None, noise=None, law=None,
+                   frame_right=None, scene=None, masks=None) -> dict:
+        """Objects as SELF-LEARNED identities — Igor's «объект = абстракция граней» made live. Each
+        segmented object's FACETS (form ⊕ colour ⊕ texture ⊕ structure = `_fuse_recognition`) are the
+        members; the object is the chunk-address over them, recognised by RESONANCE against a durable proto
+        set, riding the matched proto (RIDE = the abstraction is stable, узнавание углубляет) or planting a
+        new one. SHARP over fused facets, NOT the averaged envelope surrogate the old identity probe used —
+        facet_conjunction_probe: fused facets separate objects +0.479 where the envelope got 28% < null.
+
+        A DIFFERENT organ from the place map (`_scene_views`, layout) and the short-term `ObjectTracker`
+        (frame-to-frame continuity): this is the LONG-TERM identity, the visual spiral's bottom floor — an
+        object is an abstraction, the same spiral on visual members. The bar is substrate-relative (mean+σ
+        of resonance with the OTHER protos), no magic constant. Returns the recognised/fresh object ids."""
+        import numpy as _np
+        arr, depth, conf, noise, held = self._object_intake_step(conf, depth, frame_right,
+                                                                 image, noise, scene)
+        if held is not None:
+            return held                  # картинка та же — вещи ДЕРЖАТСЯ, заново не кодируются
+        protos = self._object_protos
+        masks = self._object_shapes_step(arr, conf, depth, law, masks, noise, scene)
+        if not masks:
+            return {"objects": [], "n_objects": len(protos)}
+        self._object_frame = arr             # the frame these objects stand on — the patch to teach the EYE with
+        self._cur_mask_cx = []               # позиции масок ЭТОГО кадра (для чтения собственного движения)
+        seen = []
+        for m in sorted(masks, key=lambda mm: -int(_np.asarray(mm).sum()))[:5]:
+            facets = self._object_facets_step(arr, m)
+            if facets is None:
+                continue                 # граням нечего сказать
+            fused, _fconf = facets
+            addr, ph = self._object_address_step(fused)
+            _oct, _mask_mv = self._object_comparable_step(depth, m)
+            got = self._object_recognise_step(_fconf, _mask_mv, _oct, addr, ph)
+            if got is None:
+                continue                 # под удержанной мыслью ничего не рождается
+            oid, known = got
+            self._object_remember_step(_fconf, _mask_mv, _oct, addr, fused, m, oid)
+            seen.append({"id": oid, "known": known})
+        # ⊘ DWELL is gone. It counted consecutive frames an object stayed in view, to stand in for «I am
+        # near enough to learn about this» — but a distant façade can hold the field for a whole street
+        # while the thing in the road passes in three frames. Nearness answers the question dwell was
+        # asked (`_within_reach`), so the counter has no reader left.
+        self._prev_mask_cx = list(getattr(self, "_cur_mask_cx", None) or [])   # кадр стал прошлым
+        now_held = {s["id"] for s in seen}
+        self._place_by_things_step(now_held)
         self._object_held = now_held
         self._object_last_seen = seen
         # «не ответил — пропустили»: the question is tied to the SHARED view; if the object left the field,
