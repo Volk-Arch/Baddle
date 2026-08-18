@@ -96,7 +96,7 @@ def _live_frames(n):
         fr = w.render()
         crashed, cspeed, kinds = w.take_hits()
         thin = (i % 3 != 0)
-        kw = dict(depth=None, semantic=w.semantic, nav=float(w.nav_hint()),
+        kw = dict(semantic=w.semantic, nav=float(w.nav_hint()),
                   depth_law=w.depth_law(), crashed=crashed, crash_speed=cspeed,
                   crash_kinds=kinds, g_lat=float(w.g_lat), g_lon=float(w.g_lon),
                   offroad=bool(w.offroad), skip_recall=True, dt=0.06, thin=thin)
@@ -143,8 +143,9 @@ def _recorded_frames(n):
     acc = set(_insp.signature(rt.feed_video_frame).parameters)
     for i in range(min(n, len(frames))):
         d = _nr(np.asarray(deps[i], dtype=float))       # ⊙ ТОЛЬКО судья, не вход
-        kw = dict(depth=(None if rights is not None else d), depth_law=_LAW,
-                  skip_recall=True, dt=0.06, thin=False)
+        # ⊗ ДАРОВАЯ БОЛЬШЕ НЕ ПОДАЁТСЯ ВОВСЕ (08-18): у входа тракта её больше нет, и запись без
+        # второго глаза идёт БЕЗ дальности — честно, а не «почти как с глазом».
+        kw = dict(depth_law=_LAW, skip_recall=True, dt=0.06, thin=False)
         if rights is not None and i < len(rights):
             kw["frame_right"] = np.asarray(rights[i])
         rt.feed_video_frame(np.asarray(frames[i]), **{k: v for k, v in kw.items() if k in acc})

@@ -114,7 +114,7 @@ def main() -> int:
                 rt.feed_visual_field(fr, **{k: v for k, v in _kw.items()
                                             if k in ("frame_right", "depth", "law")})
             else:
-                rt.feed_visual_field(fr, depth=d)
+                rt.feed_visual_field(fr)
         except Exception as e:
             print(f"  [СТОП] кадр {i}: {e!r}")
             return 1

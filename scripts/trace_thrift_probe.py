@@ -56,7 +56,7 @@ def main():
         # отрицательным результатом, а на деле не запускала тракт вовсе.
         _fr = np.asarray(frames[i], dtype=float)
         rt.see_place(_fr)
-        rt.see_object(_fr, depth=nearness(np.asarray(depths[i], dtype=float)))
+        rt.see_object(_fr)
         st = int(getattr(rt, "_place_step", 0))
         if st and st not in step_frame:
             step_frame[st] = i

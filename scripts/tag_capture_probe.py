@@ -91,7 +91,7 @@ def main():
     prev, strong = 0, []
     for i in range(n):
         _spy_break.i = i
-        rt.feed_video_frame(np.asarray(frames[i], dtype=float), depth=nearness(depths[i]))
+        rt.feed_video_frame(np.asarray(frames[i], dtype=float))
         if getattr(rt, "_frame_memorable", False):
             strong.append(i)                 # собственный вердикт субстрата «из ряда вон»
         now = len(_episodes(rt))

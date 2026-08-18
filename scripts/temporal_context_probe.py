@@ -72,7 +72,7 @@ def main():
     for i in range(n):
         fr = np.asarray(frames[i], dtype=float)
         dp = nearness(np.asarray(depths[i], dtype=float))
-        rt.see_object(fr, depth=dp)
+        rt.see_object(fr)
         pbt = getattr(rt, "_place_by_things", None)
         # ① ПРОФИЛЬ УДЕРЖАНИЯ — след, который окно и так ведёт. Только КОНКРЕТЫ: чанки сюда не берём,
         # иначе меряли бы гипотезу вместе с тем, что она предлагает заменить.

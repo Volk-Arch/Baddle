@@ -133,7 +133,7 @@ def run_one(seed: int):
         # ⚠ Правый глаз нужен ТОЛЬКО толстому тику: диспаритет считается там. На тонких это был бы
         # лишний рендер на две трети кадров.
         _thin = (i % 3 != 0)
-        kw = dict(depth=None, semantic=world.semantic, nav=float(world.nav_hint()))
+        kw = dict(semantic=world.semantic, nav=float(world.nav_hint()))
         if not _thin:
             kw["frame_right"] = world.render_right()
         if _wide > 0.0:

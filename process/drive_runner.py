@@ -239,7 +239,7 @@ class DriveRun(_RunBase):
                     self._reverse_left -= abs(self.world.speed) * step_dt * 2.6
                     self.world.take_hits()                           # drain the latch (no forward crash while backing)
                     trace = self.rt.feed_video_frame(
-                        frame, depth=self.world.depth_back, semantic=self.world.semantic_back,
+                        frame, semantic=self.world.semantic_back,
                         nav=0.0, depth_law=self.world.depth_law(),
                         skip_recall=True, dt=step_dt, thin=not thick)
                     m = trace.get("motor") or {}
@@ -260,7 +260,7 @@ class DriveRun(_RunBase):
                     frame = self.world.render()
                     crashed, crash_speed, crash_kinds = self.world.take_hits()
                     trace = self.rt.feed_video_frame(
-                        frame, frame_right=right, depth=(None if self.eyes else self.world.depth),
+                        frame, frame_right=right,
                         semantic=self.world.semantic,     # the sandbox teacher layer (real camera: None)
                         nav=self.world.nav_hint(),        # знаки/навигатор — дорога за пределами взгляда
                         depth_law=self.world.depth_law(),  # sensor contract (nearness law + design pace)
@@ -467,7 +467,6 @@ class FreeRun(_RunBase):
                 hits_head, crashed, crash_speed, crash_kinds = self.ring.hits_since(hits_head)
                 trace = self.rt.feed_video_frame(
                     slot["retina"],
-                    depth=(None if self.eyes else slot["depth"]),
                     nav=float(slot["meta"][S_NAV]),
                     depth_law=self.ring.depth_law(slot["meta"]),   # ⊙ поза глаза — из меты КАДРА
                     crashed=crashed, crash_speed=crash_speed, crash_kinds=crash_kinds,

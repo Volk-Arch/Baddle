@@ -1417,7 +1417,7 @@ class SensorsMixin:
             # остатком (город схлопнулся до 6 мест) · веса давности В ЭТУ суперпозицию (запас 1.19×
             # → 1.10×: взвешенное сравнивалось с чанками из невзвешенного).
 
-    def see_object(self, image, depth=None, conf=None, noise=None, law=None,
+    def see_object(self, image, *, earned=None, conf=None, noise=None, law=None,
                    frame_right=None, scene=None, masks=None) -> dict:
         """Objects as SELF-LEARNED identities — Igor's «объект = абстракция граней» made live. Each
         segmented object's FACETS (form ⊕ colour ⊕ texture ⊕ structure = `_fuse_recognition`) are the
@@ -1431,7 +1431,9 @@ class SensorsMixin:
         object is an abstraction, the same spiral on visual members. The bar is substrate-relative (mean+σ
         of resonance with the OTHER protos), no magic constant. Returns the recognised/fresh object ids."""
         import numpy as _np
-        arr, depth, conf, noise, held = self._object_intake_step(conf, depth, frame_right,
+        # ⊗ ДАРОВАЯ СЮДА БОЛЬШЕ НЕ ВХОДИТ: `earned` — карта, ЗАРАБОТАННАЯ парой этажом выше, и
+        # имя параметра есть часть защиты (подать туда карту мира можно только вопреки имени).
+        arr, depth, conf, noise, held = self._object_intake_step(conf, earned, frame_right,
                                                                  image, noise, scene)
         if held is not None:
             return held                  # картинка та же — вещи ДЕРЖАТСЯ, заново не кодируются
@@ -3453,7 +3455,7 @@ class SensorsMixin:
                 "slot_start": s0, "slot_end": s1}
 
     def feed_visual_field(self, frame: "np.ndarray", label: "str | None" = None,
-                          n_fixations: int = 1, depth: "np.ndarray | None" = None,
+                          n_fixations: int = 1, earned=None,
                           expect: "str | None" = None, mu: float = 0.0,
                           frame_right: "np.ndarray | None" = None,
                           law: "dict | None" = None,
@@ -3488,7 +3490,10 @@ class SensorsMixin:
         # ⊙ Зарабатывает ТОТ ЖЕ орган, что и у ездового входа (`_earned_disparity`), и отдаёт ТУ ЖЕ
         # тройку — карту, уверенность и шум. Второй реализации не заводится: у кого две, у того
         # рано или поздно две правды.
+        # ⊗ ДАРОВОЙ КАРТЫ У ВХОДА НЕТ. `earned` — то, что ездовой тик УЖЕ заработал парой на этом
+        # же кадре (второй раз считать нечего); нет её и есть второй глаз — зарабатываем здесь.
         _cf = None
+        depth = earned
         if depth is None and frame_right is not None:
             depth, _cf, self._vf_noise = self._earn_depth(arr, frame_right)
         # ⊙ КАСКАД: ширина ИСТОЧНИКА объявляется здесь, из самого кадра — дальше каждый орган берёт
@@ -3572,7 +3577,7 @@ class SensorsMixin:
             # …и его ответ идёт НАРУЖУ: объектный этаж стоит на локальном ко взгляду пороге
             # (полукруг), поэтому судить его можно только отсюда — прямой вызов `see_object`
             # глаза не двигает. Раньше пробам приходилось лезть за `_object_last_seen`.
-            objects = self.see_object(arr, depth, conf=_cf,
+            objects = self.see_object(arr, earned=depth, conf=_cf,
                                       noise=getattr(self, '_vf_noise', None), law=law,
                                       scene=world_scene, masks=masks)
         _sv0, _sc1 = self.CORTICAL_VISUAL_SLOTS[0], self.CORTICAL_CHROMATIC_SLOTS[1]
@@ -3669,7 +3674,7 @@ class SensorsMixin:
         _PImg.fromarray(mosaic).save(buf, "PNG")
         return "data:image/png;base64," + _b64.b64encode(buf.getvalue()).decode()
 
-    def feed_video_frame(self, frame, focus=None, frame_right=None, depth=None, semantic=None,
+    def feed_video_frame(self, frame, focus=None, frame_right=None, semantic=None,
                          nav=0.0, depth_law=None, crashed=False, crash_speed=0.0, crash_kinds=0,
                          g_lat=0.0, g_lon=0.0, offroad=False,
                          skip_recall=False, dt=0.18, thin=False, parvo=False,
@@ -3893,7 +3898,7 @@ class SensorsMixin:
                 swallowed()
         # ⊙ БОКОВОЕ УСКОРЕНИЕ ИДЁТ В ТРАКТ НАРАВНЕ С ПРОДОЛЬНЫМ: из него тело знает свой ПОВОРОТ
         # (`ω = g_lat/v`), и знает ДО кадра — тем же выражением, каким ведётся акт глаза.
-        trace = vs.feed_frame(frame, frame_right=frame_right, depth=depth, semantic=semantic,
+        trace = vs.feed_frame(frame, frame_right=frame_right, semantic=semantic,
                               nav=nav, depth_law=depth_law, dt=dt, thin=thin, parvo=parvo,
                               g_lon=g_lon, g_lat=g_lat, frame_wide=frame_wide, wide_law=wide_law)
         trace["stereo"] = getattr(vs, "_depth_map", None) is not None   # depth is live (ground-truth channel

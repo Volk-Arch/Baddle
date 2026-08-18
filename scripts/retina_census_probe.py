@@ -143,7 +143,7 @@ def main() -> int:
     steer = throttle = 0.0
     for i in range(2):                                   # прогрев — кеши, ленивые импорты
         world.step(0.06, steer=steer, throttle=throttle)
-        rt.feed_video_frame(world.render(), depth=None, semantic=world.semantic,
+        rt.feed_video_frame(world.render(), semantic=world.semantic,
                             nav=float(world.nav_hint()), depth_law=world.depth_law(),
                             skip_recall=True, dt=0.06, thin=False,
                             frame_right=world.render_right())
@@ -152,7 +152,7 @@ def main() -> int:
     n_thick = 0
     for i in range(TICKS):
         world.step(0.06, steer=steer, throttle=throttle)
-        tr = rt.feed_video_frame(world.render(), depth=None, semantic=world.semantic,
+        tr = rt.feed_video_frame(world.render(), semantic=world.semantic,
                                  nav=float(world.nav_hint()), depth_law=world.depth_law(),
                                  skip_recall=True, dt=0.06, thin=False)
         n_thick += 1

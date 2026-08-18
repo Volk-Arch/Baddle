@@ -95,7 +95,7 @@ def main() -> int:
     for i in range(FRAMES):
         world.step(0.06, steer=steer, throttle=throttle)
         _TICK.clear()
-        tr = rt.feed_video_frame(world.render(), depth=None, semantic=world.semantic,
+        tr = rt.feed_video_frame(world.render(), semantic=world.semantic,
                                  nav=float(world.nav_hint()), depth_law=world.depth_law(),
                                  skip_recall=True, dt=0.06, thin=False,
                                  frame_right=world.render_right())

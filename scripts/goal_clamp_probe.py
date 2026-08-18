@@ -88,7 +88,7 @@ def run_one(seed: int, clamped: bool):
         if int(kinds or 0) & ~1:
             hits += 1
         _thin = (i % 3 != 0)
-        kw = dict(depth=None, semantic=world.semantic, nav=float(world.nav_hint()))
+        kw = dict(semantic=world.semantic, nav=float(world.nav_hint()))
         if not _thin:
             kw["frame_right"] = world.render_right()
         kw.update(depth_law=world.depth_law(), crashed=crashed, crash_speed=cspeed,

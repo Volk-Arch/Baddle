@@ -51,7 +51,7 @@ def main():
         # ⊙ Субстрату глубина теперь ЗАРАБАТЫВАЕТСЯ (`depth=None` ⊕ пара), а сравнение двух полей
         # «с семантикой / без» ведётся на ОДНОЙ карте — вопрос пробы про семантику, не про глубину.
         depth_true = np.asarray(world.depth, dtype=float).copy()
-        kw = dict(depth=None, semantic=world.semantic, nav=float(world.nav_hint()),
+        kw = dict(semantic=world.semantic, nav=float(world.nav_hint()),
                   depth_law=world.depth_law(), crashed=crashed, crash_speed=cspeed,
                   crash_kinds=kinds, g_lat=float(getattr(world, "g_lat", 0.0)),
                   g_lon=float(getattr(world, "g_lon", 0.0)),

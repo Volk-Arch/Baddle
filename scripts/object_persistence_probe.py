@@ -130,7 +130,7 @@ def main():
                if k in ('depth', 'frame_right')}
         dp = _fk.get('depth')
         before_seg = len(seg_log)
-        res = (rt.feed_visual_field(fr, depth=dp) or {}).get("objects") or {}
+        res = (rt.feed_visual_field(fr) or {}).get("objects") or {}
         masks = seg_log[-1] if len(seg_log) > before_seg else 0
         seen = res.get("objects") or []
         known = sum(1 for s in seen if s.get("known"))

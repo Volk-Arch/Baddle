@@ -61,7 +61,7 @@ def main():
     aim, kap, spd = [], [], []
     try:
         for i in range(FRAMES):
-            tr = rt.feed_video_frame(w.render(), frame_right=w.render_right(), depth=None,
+            tr = rt.feed_video_frame(w.render(), frame_right=w.render_right(),
                                      semantic=w.semantic, nav=w.nav_hint(),
                                      depth_law=w.depth_law(), g_lat=w.g_lat, g_lon=w.g_lon,
                                      dt=0.06)

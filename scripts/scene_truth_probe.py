@@ -132,7 +132,7 @@ def main():
         fr = w.render()
         crashed, cspeed, kinds = w.take_hits()
         thin = (i % 3 != 0)
-        kw = dict(depth=None, semantic=w.semantic, nav=float(w.nav_hint()),
+        kw = dict(semantic=w.semantic, nav=float(w.nav_hint()),
                   depth_law=w.depth_law(), crashed=crashed, crash_speed=cspeed,
                   crash_kinds=kinds, g_lat=float(w.g_lat), g_lon=float(w.g_lon),
                   offroad=bool(w.offroad), skip_recall=True, dt=0.06, thin=thin)

@@ -96,7 +96,7 @@ def main():
             d_true_near = np.asarray(world.depth, dtype=float).copy()
             crashed, cspeed, kinds = world.take_hits()
             thin = (i % 3 != 0)
-            kw = dict(depth=None, semantic=world.semantic, nav=float(world.nav_hint()),
+            kw = dict(semantic=world.semantic, nav=float(world.nav_hint()),
                       depth_law=law, crashed=crashed, crash_speed=cspeed, crash_kinds=kinds,
                       skip_recall=True, dt=0.06, thin=thin)
             if not thin:

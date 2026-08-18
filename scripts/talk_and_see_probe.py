@@ -38,7 +38,7 @@ def run(mode):
         elif mode == "ход закончен" and i == 0:
             for j in range(8):
                 bc._hold[f"мысль{j}"] = 1.0
-        rt.feed_video_frame(np.asarray(frames[i], dtype=float), depth=nearness(depths[i]))
+        rt.feed_video_frame(np.asarray(frames[i], dtype=float))
         rt.tick()
         holds.append(float(getattr(BeliefCore, "MIND_HOLD", 0.0) or 0.0))
         seen += len(getattr(rt, "_object_last_seen", None) or [])

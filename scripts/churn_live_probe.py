@@ -93,7 +93,7 @@ def run(traffic):
             frame = world.render()
             crashed, cspeed, kinds = world.take_hits()
             _thin = (i % 3 != 0)
-            kw = dict(depth=None, semantic=world.semantic, nav=float(world.nav_hint()))
+            kw = dict(semantic=world.semantic, nav=float(world.nav_hint()))
             if not _thin:
                 kw["frame_right"] = world.render_right()
             kw.update(depth_law=world.depth_law(), crashed=crashed, crash_speed=cspeed,

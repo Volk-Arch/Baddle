@@ -66,7 +66,7 @@ def main():
         dp = np.asarray(depths[i], dtype=float) if depths is not None else None
         try:
             before = set(getattr(rt, "_object_held", None) or ())
-            rt.see_object(fr, depth=dp)
+            rt.see_object(fr)
             pl = rt.see_place(fr)
             # ⊙⊙ РАЗМЕР — грань, которой у объекта НЕТ: силуэт scale-invariant НАМЕРЕННО (÷mean r),
             # и это верно для вещи в руках, но при езде размер и ЕСТЬ категория (здание ≠ знак ≠

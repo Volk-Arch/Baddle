@@ -2739,7 +2739,7 @@ class VideoStream:
         # ⚠ Имя параметра `world_scene`, а не `scene`: внутри того метода `scene` уже занято СПИСКОМ
         # УЗНАННЫХ КОНЦЕПТОВ, и одноимённый параметр молча затёр бы его — ровно тот класс, что дом
         # ловит у величин («два имени одной величины») и который у переменных ещё дешевле.
-        res = self.rt.feed_visual_field(frame, n_fixations=self.n_fixations, depth=depth_now,
+        res = self.rt.feed_visual_field(frame, n_fixations=self.n_fixations, earned=depth_now,
                                         expect=expected, mu=float(expected_conf),
                                         gaze=getattr(self, "_gaze", None),
                                         world_scene=getattr(self, "_scene", None),
@@ -2831,7 +2831,7 @@ class VideoStream:
                 self._last_looming = float(looming)
         return looming
 
-    def _intake_frame_step(self, depth, depth_law, dt, frame, frame_wide, g_lat, g_lon, parvo, wide_law):
+    def _intake_frame_step(self, depth_law, dt, frame, frame_wide, g_lat, g_lon, parvo, wide_law):
         """ШАГ ТИКА: ПРИНЯТЬ КАДР — взгляд, закон источника и своё движение от ТЕЛА.
 
         Здесь тик узнаёт всё, что знает БЕЗ картинки: скорость (интеграл продольного ускорения) и
@@ -2941,13 +2941,12 @@ class VideoStream:
             set_optics(fov_deg=depth_law.get("fov_deg"), eye_h=depth_law.get("eye_h"),
                        baseline=depth_law.get("baseline"),
                        horizon_frac=depth_law.get("horizon_frac"))
-        if depth is not None:
-            # float32 по той же причине: близость — величина 0..16 с субстрат-относительными
-            # порогами, и её потребители (медианы строк, массовые гейты, сегменты) живут в
-            # разбросах, а не в последнем бите.
-            self._depth_map = np.asarray(depth, dtype=np.float32)
-            self._depth_conf = None                    # даровая карта своей неуверенности не знает
-            self._depth_noise = None                   # ⊙ и ошибки своей тоже — гейт притязания молчит
+        # ⊗⊗⊗⊗ ДАРОВАЯ ГЛУБИНА ВЫЧИЩЕНА ЦЕЛИКОМ (08-18, Игорь: «давай это вычистим совсем»).
+        # Здесь стоял единственный вход, которым карта мира попадала в тракт: `_depth_map = depth`,
+        # причём БЕЗ уверенности и БЕЗ ошибки — то есть гейт притязания при ней молчал по построению,
+        # а сама она есть ЭТАЛОН МИРА, а не восприятие (дом: «даровая ПЕРЕВОРАЧИВАЕТ вердикты»).
+        # ⇒ дальность у субстрата ровно одна — заработанная парой (`_earn_depth_step`), и если пары
+        # нет, дальности нет вовсе. Истина мира остаётся СУДЬЯМ, которые читают её у мира сами.
         return _dt_b, lk, rel
 
     def _world_step(self, conf_now, depth_now, dx, dy, frame, lk, nav, rel_thick, semantic):
@@ -3255,7 +3254,7 @@ class VideoStream:
             self._last_field = None
             self._field_obj = None
 
-    def feed_frame(self, frame, frame_right=None, depth=None, semantic=None, nav: float = 0.0,
+    def feed_frame(self, frame, frame_right=None, semantic=None, nav: float = 0.0,
                    depth_law=None, dt: float = 0.18, thin: bool = False, parvo: bool = False,
                    g_lon: float = 0.0, g_lat: float = 0.0,
                    frame_wide=None, wide_law=None) -> dict:
@@ -3283,7 +3282,7 @@ class VideoStream:
         # Теперь массива в обороте нет — есть взгляд, и всякий, кому нужна полная плотность,
         # объявляет себя дверью (`source_readers_probe` читает СПИСОК, а не выводит его).
         _dt_b, lk, rel = self._intake_frame_step(
-            depth, depth_law, dt, frame, frame_wide, g_lat, g_lon, parvo, wide_law)
+            depth_law, dt, frame, frame_wide, g_lat, g_lon, parvo, wide_law)
         # looming — radial expansion (something flying AT me) → innate magno startle BEFORE I name it.
         # Runs EVERY tick (thin included — the threat reflex is the fast layer's whole point).
         # ⊙ Считается НИЖЕ, вместе с полем движения: надвигание есть его радиальная компонента, и

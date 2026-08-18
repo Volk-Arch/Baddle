@@ -71,7 +71,7 @@ def main() -> int:
         # (`Runtime._earn_depth`); нет пары — даровая, и это ОБЪЯВЛЕНО в возврате, а не спрятано.
         # ⊙ Ветка `FREE` остаётся КОНТРОЛЕМ: сравнить орган с даровой можно только подав ей даровую.
         if FREE:
-            rt.feed_visual_field(fr, depth=nearness(np.asarray(D[i], dtype=float)))
+            rt.feed_visual_field(fr)
         else:
             _kw = _REC.feed_kwargs(i) if _REC is not None else {
                 "frame_right": np.asarray(R[i], dtype=float), "depth": None}

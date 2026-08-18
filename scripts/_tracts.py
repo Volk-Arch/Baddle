@@ -181,7 +181,7 @@ def run(rt, tract: str, frames: int = 90, seed: int = 0, arm=None, on_tick=None)
             frame = world.render()
             crashed, cspeed, kinds = world.take_hits()
             thin = (i % 3 != 0)
-            kw = dict(depth=None, semantic=world.semantic, nav=float(world.nav_hint()),
+            kw = dict(semantic=world.semantic, nav=float(world.nav_hint()),
                       depth_law=world.depth_law(), crashed=crashed, crash_speed=cspeed,
                       crash_kinds=kinds, g_lat=float(world.g_lat), g_lon=float(world.g_lon),
                       offroad=bool(world.offroad), skip_recall=True, dt=0.06, thin=thin)

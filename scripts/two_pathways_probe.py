@@ -148,7 +148,7 @@ def main():
                if _rec is not None and _rec.has_depth else {})
         dp = _fk.get('depth')
         try:
-            vs.feed_frame(fr, depth=dp)
+            vs.feed_frame(fr)
         except Exception as e:
             print(f"   [ERR] feed_frame упал на кадре {i}: {type(e).__name__}: {e}")
             break

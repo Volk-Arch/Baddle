@@ -57,7 +57,7 @@ def main():
     for i in range(n):
         fr = np.asarray(frames[i], dtype=float)
         dp = nearness(np.asarray(depths[i], dtype=float)) if depths is not None else None
-        rt.see_object(fr, depth=dp)
+        rt.see_object(fr)
         if i >= split:                        # СПРАШИВАЕМ ДО того, как этот кадр пополнит обстановку
             _win = getattr(getattr(rt, "_place_by_things", None), "_hold", None) or {}
             held = set(_win) or set(getattr(rt, "_object_held", None) or ())

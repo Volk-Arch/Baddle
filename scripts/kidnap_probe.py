@@ -67,7 +67,7 @@ def main():
     def feed(fr, dp, pose, truth_far):
         f = np.asarray(fr, dtype=float)
         rt.see_place(f)
-        rt.see_object(f, depth=np.asarray(dp, dtype=float))
+        rt.see_object(f)
         st = int(getattr(rt, "_place_step", 0))
         if st and st not in step_pose:
             step_pose[st] = pose

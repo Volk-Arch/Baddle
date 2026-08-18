@@ -108,7 +108,7 @@ def main():
             if int(kinds or 0) & _bit:
                 hits[_nm] += 1
         _thin = (i % 3 != 0)
-        kw = dict(depth=None, semantic=world.semantic, nav=float(world.nav_hint()))
+        kw = dict(semantic=world.semantic, nav=float(world.nav_hint()))
         if not _thin:
             kw["frame_right"] = world.render_right()   # ⚠ правый глаз нужен ТОЛЬКО толстому тику
         kw.update(depth_law=world.depth_law(), crashed=crashed, crash_speed=cspeed,

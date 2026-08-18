@@ -79,13 +79,13 @@ def main() -> int:
     steer = throttle = 0.0
     for i in range(2):                              # прогрев без наблюдателя
         world.step(0.06, steer=steer, throttle=throttle)
-        rt.feed_video_frame(world.render(), depth=None, semantic=world.semantic,
+        rt.feed_video_frame(world.render(), semantic=world.semantic,
                             nav=float(world.nav_hint()), depth_law=world.depth_law(),
                             skip_recall=True, dt=0.06, thin=False)
     pv.watch_source(watcher)
     for i in range(TICKS):
         world.step(0.06, steer=steer, throttle=throttle)
-        tr = rt.feed_video_frame(world.render(), depth=None, semantic=world.semantic,
+        tr = rt.feed_video_frame(world.render(), semantic=world.semantic,
                                  nav=float(world.nav_hint()), depth_law=world.depth_law(),
                                  skip_recall=True, dt=0.06, thin=(i % 3 != 0),
                   frame_right=(None if i % 3 else world.render_right()))
