@@ -143,49 +143,6 @@ def _on_grid(depth, conf, hw):
             np.take_along_axis(cb, i, 2)[..., 0])
 
 
-def _egomotion(a, b) -> "tuple[int, int]":
-    """Global frame shift of b relative to a (dx, dy) via phase correlation — the viewpoint's own
-    motion between frames (optical flow's global component), no cv2. Drives path integration: as I
-    move, the world slides opposite, and the grid shifts to keep static objects world-stable."""
-    # ⊙⊙⊙⊙ ОЦЕНКА ЭГОДВИЖЕНИЯ — НА ОПОРНОЙ СЕТКЕ, и точность при этом НЕ ТЕРЯЕТСЯ: все её
-    # потребители живут либо в единицах окна (оно теперь на этой же сетке), либо в НОРМИРОВАННЫХ
-    # долях (`_spatial.shift(dx/w)`, вергенция вокселя `2·dx/w`). Найти пик с точностью до пикселя
-    # ИСТОЧНИКА значило бы купить разрешение, которое некому получить, — и заплатить за него тремя
-    # преобразованиями Фурье по полному кадру плюс двумя полнокадровыми переводами в серый.
-    _w0 = _lk(a).shape[1]
-    a = _lk(a).grey
-    b = _lk(b).grey
-    h, w = a.shape
-    _back = _w0 / max(w, 1)                          # ответ возвращается в пикселях ИСТОЧНИКА
-    # ⊙ ТРИ ПРЕОБРАЗОВАНИЯ ФУРЬЕ ПО ПОЛНОМУ КАДРУ РАДИ ДВУХ ЦЕЛЫХ ЧИСЕЛ. Величина на выходе —
-    # положение пика, то есть (dx, dy) в пикселях; numpy считал это 54 мс при 1024×576.
-    # ⚠ Величина на выходе ЦЕЛОЧИСЛЕННАЯ (положение пика), поэтому float32 её либо не двигает
-    # вовсе, либо двигает на целый отсчёт — промежуточного нет. Судится ИСХОДОМ вождения, а не
-    # близостью корреляционных поверхностей: сдвиг фона стабилизирует окно активности, и ошибка
-    # в один пиксель дошла бы до сегментации предмета.
-    import torch
-    from adapters.phase_visual import _resolve_device
-    dev = _resolve_device()
-    A = torch.fft.fft2(torch.as_tensor(a, dtype=torch.float32, device=dev))
-    B = torch.fft.fft2(torch.as_tensor(b, dtype=torch.float32, device=dev))
-    R = A * B.conj()
-    R = R / (R.abs() + 1e-9)
-    r = torch.fft.ifft2(R).real
-    _i = int(r.argmax())
-    pk = (_i // w, _i % w)
-    dy = pk[0] - (h if pk[0] > h // 2 else 0)
-    dx = pk[1] - (w if pk[1] > w // 2 else 0)
-    return int(round(dx * _back)), int(round(dy * _back))
-
-
-
-
-
-
-
-
-
-
 def _earned_disparity(left, right, with_conf: bool = False, gaze=None, witness=None):
     """ЗАРАБОТАННАЯ ГЛУБИНА — два источника, построенные из РАЗНОГО, сложенные точностью.
 
@@ -1768,7 +1725,7 @@ class VideoStream:
 
     def _push_frame(self, arr, dx=None, dy=None, s=None):
         """Accrue an egomotion-COMPENSATED window: warp the held frames into the new frame's coords
-        (shift from `_egomotion` ⊕ scale from `_global_scale`) so the BACKGROUND is stable across the
+        (сдвиг и зум — ОТ ТЕЛА, `_last_ego` ⊕ `_last_scale`) so the BACKGROUND is stable across the
         window and `_temporal_activity` sees only the object's OWN motion. Bounded to activity_window.
         The caller passes the already-computed self-motion (dx,dy,s) so it isn't recomputed per frame."""
         # ⊙⊙⊙⊙ ОКНО ЖИВЁТ НА ОПОРНОЙ СЕТКЕ, и это следует из того, КТО его читает. На ездовом
@@ -3239,8 +3196,13 @@ class VideoStream:
         self._pace_raw = self._pace_abs = float(
             _vb / max(float(_law.get("v_design", 1.0)), 1e-6))
         self.rt.hear_self_motion(float(np.clip(self._pace_abs, 0.05, 1.0)))
-        # my own image drift — the turn the world shows back; ONE tuple assignment (seq, value):
-        # the motor's body-lag sense (thin thread) consumes each publication exactly once
+        # СВОЁ ДВИЖЕНИЕ, КАКИМ ЕГО ПРОЖИЛО ТЕЛО, а не каким его показала картинка: с 08-17 сюда
+        # приходит `ω = g_lat/v` ⊕ `_v_body`, то есть акт и вестибуляр, а не измерение по кадру.
+        # ⚠ Потребителю это НЕ ВСЁ РАВНО: мозжечок сверяет с этим числом своё предсказание
+        # `g·steer(t − τ)`, и значит сенсорная сторона его контура ВЕСТИБУЛЯРНАЯ. Пока здесь стоял
+        # «сдвиг картинки», роадмап читал эту петлю как зрительную (узел D — две оценки задержки).
+        # ⊙ ОДНО присваивание кортежа (seq, value): тонкая нить мозжечка съедает каждую публикацию
+        # ровно один раз
         # ⊙⊙ ПУБЛИКУЕТСЯ ВСЁ СОБСТВЕННОЕ ДВИЖЕНИЕ, а не одна его горизонталь: сдвиг ⊕ ЗУМ. Обе
         # величины уже посчитаны выше для варпа окна и для path integration, и обе нужны тому, кто
         # держит предмет через приближение — вещь и СМЕЩАЕТСЯ, и РАСТЁТ. Кортеж расширен с хвоста,
@@ -3249,8 +3211,9 @@ class VideoStream:
                          float(dx), float(dy), float(scale))
         self._push_frame(lk, dx, dy, scale)               # accrue the compensated window (RAW inter-frame
         #                                                    transform — the warp aligns actual frames)
-        # path integration — egomotion between thick frames shifts the grid, so a static object keeps its
-        # WORLD position as I move (the world slides opposite my motion). Phase-correlation flow.
+        # path integration — своё движение между толстыми кадрами сдвигает сетку, и статичная вещь
+        # держит своё МЕСТО В МИРЕ, пока я еду (мир скользит против меня).
+        # ⊙ Величина — та же `(dx, dy)` от тела; фазовой корреляции здесь нет с 08-17.
         if prev is not None and prev.shape == lk.shape:
             h, w = lk.shape[:2]
             self.rt._spatial.shift(np.array([dx / w, dy / h]))

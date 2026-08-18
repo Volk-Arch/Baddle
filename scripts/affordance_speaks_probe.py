@@ -34,7 +34,7 @@ if _ROOT not in sys.path:
 import numpy as np  # noqa: E402
 
 from process.eye_field import EyeField  # noqa: E402
-from process.video import _egomotion  # noqa: E402
+from measure_ops import phase_ego as _egomotion  # noqa: E402
 from process.carla_host import (V_DESIGN_H,  # noqa: E402
                                 nearness)   # метры мира → канал субстрата, один закон
 

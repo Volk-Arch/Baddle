@@ -27,7 +27,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
 from process.eye_field import EyeField  # noqa: E402
-from process.video import _egomotion  # noqa: E402
+from measure_ops import phase_ego as _egomotion  # noqa: E402
 from process.carla_host import (VIEW_M, V_DESIGN_H,  # noqa: E402
                                 nearness)   # метры мира → канал субстрата, один закон
 
