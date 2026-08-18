@@ -37,6 +37,25 @@
 нужен, чтобы у ХОДА (второй базы) была одинаковая опора в обеих ветках.
 ⚠⚠ Числа этого прибора ДО 08-17 сняты в другом режиме и с ним не сравниваются.
 
+## ⑦ ЧЕСТНОСТЬ ПРИТЯЗАНИЯ — ПРЕ-РЕГИСТРАЦИЯ 08-18, НАПИСАНА ДО ПРОГОНА (узел B роадмапа)
+
+Вопрос узла: орган не дотягивается и МОЛЧИТ об этом. Ошибка сама по себе на это не отвечает — она
+говорит, ЧТО он ошибся, а не ЗНАЛ ЛИ он об этом. Отвечает СВЯЗЬ ошибки с притязанием, и притязаний
+у канала ДВА, разной природы:
+
+    `conf`   0..1, «чему верить» — согласие двух источников либо ранг когерентности ПО КАДРУ
+    `σ`      ошибка канала в единицах близости — величина АБСОЛЮТНАЯ (`1/√Σp`)
+
+  ⑦a ошибка обязана ПАДАТЬ с ростом `conf`. Плоско ⇒ притязание пусто и потребитель обманут.
+  ⑦b ошибка обязана РАСТИ с ростом `σ`. Плоско ⇒ пуста и абсолютная половина, и тогда «не знаю»
+     не существует НИГДЕ, а не только на входе потребителя.
+  ⑦c доля клеток с `conf` РОВНО 1.0 — это подпись УМОЛЧАНИЯ, а не измерения: и сцена
+     (`feed_sampled`), и поле (`_intake_step`) при отсутствии/несовпадении формы ставят полную
+     уверенность. Велика доля ⇒ спор идёт не о формуле уверенности, а о том, что её никто не подал.
+  ⑦d «уверенная ложь»: доля клеток, где `conf ≥ 0.9` И ошибка > 50%.
+⚠ Читать ⑦a и ⑦c ВМЕСТЕ: если притязание плоско, а единиц в нём половина — плоскость есть
+следствие умолчания, и менять формулу уверенности рано.
+
 Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/scene_truth_probe.py
      ST_FRAMES (60) · ST_SEED (0) · ST_DRIVE (0 = ведёт харнесс, 1 = ведёт субстрат) · ST_THR (0.3)
 """
@@ -90,6 +109,7 @@ def main():
     w = MetaDriveWorld(lights=[], city=True, seed=SEED, traffic=0.4)
     st = th = 0.0
     E, T, P, A, L = [], [], [], [], []
+    C = []                     # ⑦ (ошибка, conf, σ) поклеточно — притязание против правды
     for i in range(FRAMES):
         w.step(0.06, steer=st, throttle=th)
         fr = w.render()
@@ -149,6 +169,16 @@ def main():
             _f = np.nan_to_num(_fg, nan=0.0)[ok]
             L.append((np.abs(sc.z[ok] - tru[ok]) / np.maximum(tru[ok], 1e-6), _f, tru[ok]))
         P.append(float(np.mean(sc.conf[ok])))
+        # ⑦ притязание рядом с ошибкой — по КЛЕТКАМ, а не сводкой по кадру
+        _e_ok = np.abs(sc.z[ok] - tru[ok]) / np.maximum(tru[ok], 1e-6)
+        _nz = getattr(sc, "_noise", None)
+        _nz_ok = (np.asarray(_nz, float)[ok] if _nz is not None and np.shape(_nz) == np.shape(sc.z)
+                  else np.full(_e_ok.shape, np.nan))
+        _fg2 = getattr(sc, "figure", None)
+        _f_ok = (np.nan_to_num(np.asarray(_fg2, float), nan=0.0)[ok]
+                 if _fg2 is not None and np.shape(_fg2) == np.shape(sc.z)
+                 else np.full(_e_ok.shape, np.nan))
+        C.append((_e_ok, np.asarray(sc.conf, float)[ok], _nz_ok, _f_ok, tru[ok]))
         # ⊙ ЧИТАЮТСЯ ВСЕ ВЕЛИЧИНЫ СЦЕНЫ, А НЕ ТОЛЬКО ДАЛЬНОСТЬ: публикация без читателя есть
         # обещание, которого никто не исполняет, и гейт провода считает её мёртвой по праву.
         A.append((float(getattr(sc, "_age", 0.0)),
@@ -186,6 +216,61 @@ def main():
                 if _b.sum() > 100:
                     print(f"        {lo:4.0f}…{hi:4.0f} высот: {np.median(_e[_b]) * 100:5.1f}%"
                           f"  ({int(_b.sum())})")
+    if C:
+        _ce = np.concatenate([c[0] for c in C])
+        _cc = np.concatenate([c[1] for c in C])
+        _cs = np.concatenate([c[2] for c in C])
+        _cf2 = np.concatenate([c[3] for c in C])
+        _tr_all = np.concatenate([c[4] for c in C])
+        print()
+        print("  ⑦ ЧЕСТНОСТЬ ПРИТЯЗАНИЯ (пре-регистрация: ошибка ПАДАЕТ с conf и РАСТЁТ с σ)")
+        for nm, v, rising in (("conf", _cc, False), ("σ канала", _cs, True)):
+            good = np.isfinite(v) & np.isfinite(_ce)
+            if good.sum() < 100 or np.nanstd(v[good]) < 1e-12:
+                print(f"    {nm:9s} ⊘ читать нельзя: {'нет значений' if good.sum() < 100 else 'величина ПОСТОЯННА'}")
+                continue
+            qs = np.quantile(v[good], [0.0, 0.2, 0.4, 0.6, 0.8, 1.0])
+            row = []
+            for lo, hi in zip(qs[:-1], qs[1:]):
+                b = good & (v >= lo) & (v <= hi if hi == qs[-1] else v < hi)
+                row.append(np.median(_ce[b]) * 100 if b.sum() > 50 else np.nan)
+            print(f"    {nm:9s} по пятинам: " + " · ".join(f"{r:5.1f}%" for r in row))
+            _r = np.asarray(row, float)
+            _d = np.diff(_r) if rising else -np.diff(_r)
+            _mono = bool(np.all(_d[np.isfinite(_d)] > 0))
+            _best = int(np.nanargmin(_r))
+            _worst = int(np.nanargmax(_r))
+            print(f"              {'СЛЕДИТ (монотонно)' if _mono else '**НЕ СЛЕДИТ**: немонотонно'}"
+                  f" — лучшая пятина {_best + 1}, худшая {_worst + 1}"
+                  f" ({_r[_best]:.1f}% против {_r[_worst]:.1f}%)")
+        if np.isfinite(_cf2).any():
+            _hi_q = np.nanquantile(_cc, 0.8)
+            _top = _cc >= _hi_q
+            for _nm, _sel in (("вся верхняя пятина conf", _top),
+                              ("  из неё ПОЛ  (figure<0.05)", _top & (_cf2 < 0.05)),
+                              ("  из неё ТОРЧИТ (figure>0.25)", _top & (_cf2 > 0.25))):
+                if _sel.sum() > 50:
+                    print(f"    ⑦e {_nm:<30} ошибка {np.median(_ce[_sel]) * 100:5.1f}%"
+                          f" · клеток {int(_sel.sum())} ({100 * _sel.mean():4.1f}%)")
+        # ⑦f ДВА ПРИТЯЗАНИЯ ДРУГ ПРОТИВ ДРУГА. Если `conf` высока ТАМ ЖЕ, где велика собственная
+        # σ, то орган одновременно говорит «верь мне» и «я не знаю» — и потребитель читает первое.
+        # Случайно такое совпадение дало бы 20% верхней пятины conf внутри верхней пятины σ.
+        _gs = np.isfinite(_cs) & np.isfinite(_cc)
+        if _gs.sum() > 1000:
+            _q_c = np.nanquantile(_cc[_gs], 0.8)
+            _q_s = np.nanquantile(_cs[_gs], 0.8)
+            _topc = _gs & (_cc >= _q_c)
+            _both = _topc & (_cs >= _q_s)
+            print(f"    ⑦f верхняя пятина conf, попавшая в верхнюю пятину σ: "
+                  f"{100 * _both.sum() / max(_topc.sum(), 1):4.1f}% (случайно было бы 20%)"
+                  f" · ошибка там {np.median(_ce[_both]) * 100:5.1f}%")
+            _dal = _tr_all[_both] if _tr_all is not None and _tr_all.shape == _ce.shape else None
+            if _dal is not None and _dal.size:
+                print(f"       и лежат они на дальности: медиана {np.median(_dal):5.1f} высот")
+        _one = float(np.mean(_cc >= 0.999999))
+        _liar = float(np.mean((_cc >= 0.9) & (_ce > 0.5)))
+        print(f"    ⑦c conf РОВНО 1.0 (подпись УМОЛЧАНИЯ): {100 * _one:.1f}% клеток")
+        print(f"    ⑦d уверенная ложь (conf ≥ 0.9 и ошибка > 50%): {100 * _liar:.1f}% клеток")
     if A:
         _a = np.asarray(A, float)
         print(f"\n  ВЕЛИЧИНЫ СЦЕНЫ: возраст {np.nanmean(_a[:, 0]):.3f} · "
