@@ -59,6 +59,9 @@ import numpy as np
 _SNR = 2.0 * np.sqrt(2.0)
 
 
+LAST_FLOOR_SCALE = 1.0     # ⊙окно: см. `figure` — читает `scene_truth_probe` ⑧
+
+
 def figure(near, floor_near, noise, max_k=32):
     """Насколько клетка НЕ ходит так, как ходил бы пол. 0 = пол · 1 = фронтальная грань · NaN = не знаю.
 
@@ -84,6 +87,9 @@ def figure(near, floor_near, noise, max_k=32):
     _sc = float(np.median(_dn[np.broadcast_to(_ok, _dn.shape)] /
                           np.broadcast_to(_dfl, _dn.shape)[np.broadcast_to(_ok, _dn.shape)]))         if np.any(np.broadcast_to(_ok, _dn.shape)) else 1.0
     _sc = float(np.clip(_sc, 0.2, 5.0)) if np.isfinite(_sc) and _sc > 1e-6 else 1.0
+    global LAST_FLOOR_SCALE
+    LAST_FLOOR_SCALE = _sc     # ⊙окно: во сколько раз ход КАДРА расходится с объявленным профилем
+    #                            пола — читает `scene_truth_probe` ⑧ (чей профиль верен)
     fl = fl * _sc
     nz = np.asarray(noise, dtype=float)
     h, w = n.shape

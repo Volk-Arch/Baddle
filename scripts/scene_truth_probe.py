@@ -56,6 +56,22 @@
 ⚠ Читать ⑦a и ⑦c ВМЕСТЕ: если притязание плоско, а единиц в нём половина — плоскость есть
 следствие умолчания, и менять формулу уверенности рано.
 
+## ⑧ ЧЕЙ ПРОФИЛЬ ПОЛА ВЕРЕН — ПРЕ-РЕГИСТРАЦИЯ 08-18, ДО ПРОГОНА
+
+Носителей «пола» в проде четыре, и два из них стоят в ОДНОЙ функции: смесь взвешивает плоскость по
+ОБЪЯВЛЕННОМУ профилю (`d_pl = B·dy/h`, горизонт из закона источника), а `figure` тремя строками ниже
+берёт тот же профиль С ПОПРАВКОЙ МАСШТАБА, измеренной по кадру. Поправка не мала: медиана 0.812,
+в 67% кадров отличается от единицы больше чем на 10%.
+⚠ Сама поправка НЕ доказывает, что объявленный профиль кривой: она меряет ход КАНАЛА, то есть
+говорит лишь «эти двое расходятся». Кто прав — решает истина мира, и здесь она есть.
+
+На клетках, которые сцена сама зовёт полом (`figure < 0.05`), сравниваются три ответа:
+    (a) ОБЪЯВЛЕННЫЙ профиль      — чистая геометрия закона источника
+    (b) он же × поправка кадра    — тот носитель, что живёт внутри `figure`
+    (c) сшитый ответ канала       — то, что орган отдаёт наружу сегодня
+  ⑧ ожидание: если (b) заметно лучше (a), плоскость входит в смесь кривым свидетелем и её σ обязана
+    это знать; если (a) не хуже — поправка есть свойство КАНАЛА, и трогать плоскость нельзя.
+
 Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/scene_truth_probe.py
      ST_FRAMES (60) · ST_SEED (0) · ST_DRIVE (0 = ведёт харнесс, 1 = ведёт субстрат) · ST_THR (0.3)
 """
@@ -110,6 +126,7 @@ def main():
     st = th = 0.0
     E, T, P, A, L = [], [], [], [], []
     C = []                     # ⑦ (ошибка, conf, σ) поклеточно — притязание против правды
+    F8: dict = {}              # ⑧ профили пола против истины
     for i in range(FRAMES):
         w.step(0.06, steer=st, throttle=th)
         fr = w.render()
@@ -179,6 +196,18 @@ def main():
                  if _fg2 is not None and np.shape(_fg2) == np.shape(sc.z)
                  else np.full(_e_ok.shape, np.nan))
         C.append((_e_ok, np.asarray(sc.conf, float)[ok], _nz_ok, _f_ok, tru[ok]))
+        # ⑧ два профиля пола против истины — на тех клетках, которые сцена сама зовёт полом
+        import process.figure_ground as _FG
+        from process.retina_ops import _floor_by_angle as _fba
+        _fl_near = np.asarray(_fba(sc.th_y, float(law.get("eye_h", 1.5))), float).reshape(-1, 1)
+        _fl_near = np.broadcast_to(_fl_near, np.shape(sc.z))
+        _sc_k = float(getattr(_FG, "LAST_FLOOR_SCALE", 1.0))
+        for _tag, _near in (("a", _fl_near), ("b", _fl_near * _sc_k)):
+            _zp = np.clip(Z_MAX * (1.0 - np.clip(_near, 0.0, 16.0) / 16.0), Z_MIN, Z_MAX)
+            F8.setdefault(_tag, []).append(
+                np.abs(_zp[ok] - tru[ok]) / np.maximum(tru[ok], 1e-6))
+        F8.setdefault("fig", []).append(_f_ok)
+        F8.setdefault("c", []).append(_e_ok)
         # ⊙ ЧИТАЮТСЯ ВСЕ ВЕЛИЧИНЫ СЦЕНЫ, А НЕ ТОЛЬКО ДАЛЬНОСТЬ: публикация без читателя есть
         # обещание, которого никто не исполняет, и гейт провода считает её мёртвой по праву.
         A.append((float(getattr(sc, "_age", 0.0)),
@@ -271,6 +300,19 @@ def main():
         _liar = float(np.mean((_cc >= 0.9) & (_ce > 0.5)))
         print(f"    ⑦c conf РОВНО 1.0 (подпись УМОЛЧАНИЯ): {100 * _one:.1f}% клеток")
         print(f"    ⑦d уверенная ложь (conf ≥ 0.9 и ошибка > 50%): {100 * _liar:.1f}% клеток")
+    if F8.get("a") and F8.get("fig"):
+        _fa = np.concatenate(F8["a"]); _fb = np.concatenate(F8["b"])
+        _fc = np.concatenate(F8["c"]); _ff = np.concatenate(F8["fig"])
+        _flo = np.isfinite(_ff) & (_ff < 0.05)
+        print()
+        print("  ⑧ ЧЕЙ ПРОФИЛЬ ПОЛА ВЕРЕН (только клетки, которые сцена зовёт полом)")
+        if _flo.sum() > 500:
+            print(f"    (a) ОБЪЯВЛЕННЫЙ профиль        {np.median(_fa[_flo]) * 100:5.1f}%")
+            print(f"    (b) он же × поправка кадра     {np.median(_fb[_flo]) * 100:5.1f}%")
+            print(f"    (c) сшитый ответ канала        {np.median(_fc[_flo]) * 100:5.1f}%"
+                  f"   · клеток {int(_flo.sum())}")
+        else:
+            print("    ⊘ клеток пола не набралось")
     if A:
         _a = np.asarray(A, float)
         print(f"\n  ВЕЛИЧИНЫ СЦЕНЫ: возраст {np.nanmean(_a[:, 0]):.3f} · "
