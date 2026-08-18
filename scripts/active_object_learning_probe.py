@@ -49,7 +49,7 @@ def main():
     # ═══ 1 · a DURABLE object forms on the drive ═══
     print("=== 1 · a durable self-learned object forms (recurs on the drive) ===")
     for i in range(len(frames)):
-        rt.see_object(np.asarray(frames[i], dtype=float), nearness(depths[i]))
+        rt.see_object(np.asarray(frames[i], dtype=float))
     weights = getattr(rt, "_object_weight", {})
     durable = [(w, oid) for oid, w in weights.items() if w >= 3.0]
     print(f"   {len(weights)} objects · {len(durable)} durable (recurred ≥3×)")

@@ -40,7 +40,7 @@ def _drive(rt, frames, depths, lo, hi):
     for i in range(lo, hi):
         im = np.asarray(frames[i], dtype=float)
         rt.see_place(im)
-        for o in (rt.see_object(im, nearness(depths[i])) or {}).get("objects") or []:
+        for o in (rt.see_object(im) or {}).get("objects") or []:
             if o.get("known"):
                 known += 1
             else:
