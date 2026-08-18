@@ -178,6 +178,7 @@ def main() -> int:
     drop_flat = 0            # ⑨ вещи, лежащие НА полу: глубина их не отделяет по построению
     by: list = []            # (найдено, размер px, близость)
     kind: list = []          # (плоское ли, найдено ли) — два рода вещей судятся ПОРОЗНЬ
+    grow_of: list = []       # ⑫ (дорога, небо, свой же класс, доля главного класса) у раздутых масок
     cross: list = []         # ⑩ (найдено, масок, доля пикселей выше горизонта) у пересекающих
     gap: list = []           # ⑨ (найдено, близость, зазор вещи над полом в долях)
     frag: list = []
@@ -197,7 +198,13 @@ def main() -> int:
         fr = np.asarray(fr_raw, dtype=float)
         set_retina(fr.shape[1])
         _vs = getattr(rt, "_video_stream", None)
-        ms = [np.asarray(m, dtype=bool) for m in (getattr(_vs, "_last_masks", None) or [])]
+        # ⭐⭐⭐⭐ СУДИТЬ НАДО ТОТ ЭТАЖ, КОТОРЫЙ СОБИРАЕТ. Проба читала `_last_masks` — сырые области
+        # ездового тика, — и была слепа к сборщику ПО ПОСТРОЕНИЮ: правка внутри `see_object` давала
+        # числа, совпадающие до цифры. Берутся собранные очертания, если этаж их предъявил.
+        _asm = getattr(rt, "_object_masks", None)
+        ms = [np.asarray(m, dtype=bool)
+              for m in (_asm if _asm else (getattr(_vs, "_last_masks", None) or []))]
+        globals()["_MASK_SRC"] = "СОБРАННЫЕ объектным этажом" if _asm else "сырые области тика"
         _scn = getattr(_vs, "_scene", None)
         if _scn is not None and getattr(_scn, "conf", None) is not None:
             _conf_seen.append(float(np.nanmean(_scn.conf)))
@@ -235,6 +242,7 @@ def main() -> int:
         _sth_y = None if _scn is None else getattr(_scn, "th_y", None)
         _sth_x = None if _scn is None else getattr(_scn, "th_x", None)
         masks_per.append(len(ms))
+        globals()["_MERGES"] = globals().get("_MERGES", 0) + int(getattr(rt, "_object_merges", 0) or 0)
         # ⊗⊗⊗⊗ ЭТАЛОН СЧИТАЛ ВЕЩАМИ ЗЕМЛЮ И НЕБО, И ЭТО ПЕРЕВОРАЧИВАЛО ВЕСЬ ВЫВОД. Он брал связные
         # области КАЖДОГО семантического класса, а мерено 08-17 на самих данных:
         #     класс дороги  40.3% кадра · медиана строки 0.78 · близость 4.84
@@ -315,6 +323,21 @@ def main() -> int:
                     if _v > _best:
                         _best, _bi = _v, m
                 ious.append(_best)
+                # ⑫ ЧЕМ МАСКА ОБРАСТАЕТ (пре-регистрация 08-18, ДО прогона). Сегодняшний дефект —
+                # СВАРКА: маска втрое крупнее вещи у 59%, мельче вещи лишь у 11%, а на шве границы в
+                # данных НЕТ (③bis 1.16). Значит вопрос не «чем резать», а ЧТО именно прирастает.
+                # ⑫ ожидание: если лишнее — это ДОРОГА, вина на `figure` (вещь и пол не разделены);
+                # если СОСЕДНЯЯ ВЕЩЬ ТОГО ЖЕ КЛАССА — вина эталона (он их и не различает); если
+                # НЕБО — вина верхней ветки; если ДРУГОЙ класс — тогда и правда нужен резак.
+                if _bi is not None and int(_bi.sum()) >= 2 * int(sz[j]):
+                    _ex = _bi & ~reg
+                    if _ex.sum() > 20:
+                        _cls, _cnt = np.unique(sem[_ex], return_counts=True)
+                        _top = _cls[int(np.argmax(_cnt))]
+                        _frac = float(np.max(_cnt)) / float(_ex.sum())
+                        grow_of.append((int(_top == _drive_cl),
+                                        int(float(np.median(d[_ex])) <= _sky_lo),
+                                        int(_top == int(cl)), _frac))
                 # ⑩bis РЕЖЕТ ЛИ ГОРИЗОНТ ОТВЕТ ОРГАНА. Мера — не доли пикселей (у дерева крона даёт
                 # почти все, и «доля выше» >70% даже у сквозного), а ПОКРЫТИЕ ПОЛОВИН: сколько своей
                 # верхней части вещи накрыла лучшая маска и сколько нижней. Если горизонт режет, одно
@@ -414,7 +437,9 @@ def main() -> int:
     # ⚠ ЕДИНИЦА СВИДЕТЕЛЬСТВА — ЧАСТЬ РЕЗУЛЬТАТА. Уверенность канала печатается всегда: если она
     # вышла единицей, `figure × conf` вырождается в `figure`, и правку про их произведение на этих
     # данных судить НЕЛЬЗЯ — молчание об этом читалось бы как «правка не помогла».
-    print(f"путь ЖИВОЙ (`feed_video_frame` → `_last_masks`) · уверенность канала {_cm:.3f}"
+    print(f"маски: {globals().get('_MASK_SRC', 'сырые области тика')}"
+          f" · слияний сборщиком за прогон {globals().get('_MERGES', 0)}")
+    print(f"путь ЖИВОЙ (`feed_video_frame`) · уверенность канала {_cm:.3f}"
           + ("   ⚠ ЕДИНИЦА ⇒ `figure × conf` здесь НЕ СУДИТСЯ" if _cm > 0.999 else ""))
     print()
     print(f"⊙ ЭТАЛОН ОЧИЩЕН: отброшено как ЗЕМЛЯ {drop_ground} · как НЕБО {drop_sky} · как ПЛОСКОЕ НА ЗЕМЛЕ {drop_flat} "
@@ -442,6 +467,14 @@ def main() -> int:
                 sel = (b[:, col] > lo_) & (b[:, col] <= hi_)
                 if sel.sum():
                     print(f"      {nmb:>14}  {b[sel, 0].mean():5.1%}   (n={int(sel.sum())})")
+    if grow_of:
+        _g2 = np.asarray(grow_of, dtype=float)
+        print()
+        print(f"  ⑫ ЧЕМ ОБРАСТАЕТ РАЗДУТАЯ МАСКА (вдвое крупнее вещи и больше), n={len(grow_of)}")
+        print(f"     лишнее — это ДОРОГА          {_g2[:, 0].mean():5.1%}")
+        print(f"     лишнее — это НЕБО            {_g2[:, 1].mean():5.1%}")
+        print(f"     лишнее — ТОТ ЖЕ класс вещи   {_g2[:, 2].mean():5.1%}  (тогда это предел ЭТАЛОНА)")
+        print(f"     доля главного класса в лишнем: медиана {np.median(_g2[:, 3]):5.1%}")
     if kind:
         _k = np.asarray(kind, dtype=float)
         print()
