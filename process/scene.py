@@ -113,7 +113,7 @@ class Scene:
         return self
 
     def feed_sampled(self, near, conf=None, floor=None, noise=None, img=None, travel=0.0,
-                     dt=0.06, near_scale=16.0, near_fig=None):
+                     dt=0.06, near_scale=16.0, near_fig=None, tex_edge=None):
         """ОДИН ПРОХОД НА УЖЕ ВЫБРАННЫХ ПО УГЛАМ КАРТАХ — без второй выборки и без второй сетки.
 
         `near` — БЛИЗОСТЬ канала на углах сетчатки (то, что тракт зовёт `depth_f`), `conf` — её же
@@ -135,6 +135,9 @@ class Scene:
         # плоскости, и `figure`, читая её, находит собственный след плоскости и зовёт это
         # доказательством (мерено: две трети «вещь ходит как пол» изготовлены сшивкой). Дальность
         # `z` остаётся СШИТОЙ — там плоскость права и держит канал.
+        # ⊙окно: граница ВТОРОГО ПОРЯДКА (фактура рвётся) — читает `_regions` третьим голосом
+        self._tex_edge = (np.asarray(tex_edge, float)
+                          if tex_edge is not None and np.shape(tex_edge) == n.shape else None)
         self._near_fig = (np.asarray(near_fig, float)
                           if near_fig is not None and np.shape(near_fig) == n.shape else None)
         self.z = np.clip(Z_MAX * (1.0 - np.clip(n, 0.0, near_scale) / max(near_scale, 1e-9)),
@@ -258,8 +261,13 @@ class Scene:
         n = max(4, int(round(0.0015 * self.figure.size)))
         # ⊗ Рост областей идёт по `figure`, БЕЗ уверенности: зажим показал, что `conf` там не
         # разделяет выдумку и вещь (`planning/rejected.md`).
+        # ⊙⊙ ТРИ ГОЛОСА ГРАНИЦЫ, И ВСЕ УЖЕ ПОСЧИТАНЫ: разрыв ВИДА (первого порядка — яркость ⊕
+        # цвет), разрыв ДАЛЬНОСТИ и разрыв ФАКТУРЫ (второго порядка). Третий — единственный, что
+        # остаётся у двух касающихся вещей, между которыми первого порядка контраста нет.
+        _e2 = getattr(self, "_tex_edge", None)
         lab, _ = regions(np.nan_to_num(self.figure, nan=0.0), self.z, min_cells=n,
-                         edge=getattr(self, "edge", None))
+                         edge=getattr(self, "edge", None),
+                         hard_edge=(None if _e2 is None else np.asarray(_e2, float) > 0.5))
         # ⭐⭐⭐⭐ НИЗ ДОСТРАИВАЕТСЯ ЗДЕСЬ ЖЕ, ПОКА ОБЛАСТИ ЕЩЁ НЕ ОТДАНЫ. У СЛЕДА объекта дальность
         # равна дальности пола — разность там тождественно ноль, и глубина слепа ПО ПОСТРОЕНИЮ, а
         # вид зряч. ⊗ Прежде это делало ПОЛЕ и писало результат обратно в сцену: «что там» зависело

@@ -177,7 +177,7 @@ def figure(near, floor_near, noise, max_k=32):
     return out
 
 
-def regions(fig, near, min_cells=24, edge=None):
+def regions(fig, near, min_cells=24, edge=None, hard_edge=None):
     """Связные области, которые НЕ пол, разрезанные по СВОЕЙ глубине. → (метки, число).
 
     ⊙⊙ Разрез по глубине и есть то, чем область становится КОНТУРОМ: две вещи, слипшиеся в кадре,
@@ -216,6 +216,13 @@ def regions(fig, near, min_cells=24, edge=None):
         _rng = maximum_filter(_nn, 3) - minimum_filter(_nn, 3)
         _sc = float(np.median(np.abs(_rng - np.median(_rng)))) + 1e-9
         m = m & ~(np.asarray(edge, bool) & (_rng > 3.0 * _sc))
+    # ⭐⭐⭐⭐ ГРАНИЦА ВТОРОГО ПОРЯДКА ИДЁТ БЕЗ КОНЪЮНКЦИИ С ДАЛЬНОСТЬЮ, И ЭТО НЕ ПОБЛАЖКА, А СМЫСЛ
+    # ЕЁ СУЩЕСТВОВАНИЯ. Конъюнкция заведена для края ПЕРВОГО порядка: цвет один режет и внутри вещи
+    # (кузов против стекла), поэтому дальность его подтверждает. Но фактурная граница нужна ровно
+    # там, где разрыва дальности НЕТ — серый столб на сером доме, шов без признака (③bis 1.16).
+    # Пропущенная через ту же конъюнкцию, она заглушается целиком: мерено — числа до цифры те же.
+    if hard_edge is not None and np.shape(hard_edge) == np.shape(m):
+        m = m & ~np.asarray(hard_edge, bool)
     if not m.any():
         return np.zeros(fig.shape, np.int32), 0
     lbl, k = label(m)

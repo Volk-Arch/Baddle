@@ -688,6 +688,199 @@ class SensorsMixin:
             masks = None
         return masks or None
 
+    def _object_assemble_step(self, arr, depth, masks):
+        """СБОРЩИК: части ОДНОЙ вещи соединяются АДРЕСОМ — тем же законом согласия, что у узнавания.
+
+        ⊙⊙ Стои́т ПОСЛЕ расщепителя и только в паре с ним имеет смысл. Сам по себе он мерен 08-18 как
+        вредный (маска÷вещь 3.61 → 7.29): этаж тогда ВАРИЛ, а не рассыпал, и собирать было нечего.
+        После расщепления режим обратный (маска÷вещь 0.64, мельче вещи 53%) — тут его работа.
+        ⊙ Три основания: АДРЕС (похожие части) · НЕПРЕРЫВНОСТЬ через стык (ствол и крона выглядят
+        по-разному, но дальность через их стык не рвётся) · АМОДАЛЬНАЯ ДОСТРОЙКА (части разделены
+        чем-то БЛИЖЕ обеих — столб, перечеркнувший вещь).
+        ⊙ Мерка стыка — та же, которой `regions` режет: локальный размах дальности против своего
+        разброса. Ни одного нового числа."""
+        import numpy as _np
+        from scipy.ndimage import binary_dilation as _bd
+        if not masks or len(masks) < 2:
+            return masks
+        ms = [_np.asarray(m, dtype=bool) for m in masks]
+        feats, confs = [], []
+        for m in ms:
+            f = self._object_facets_step(arr, m)
+            feats.append(None if f is None else f[0])
+            confs.append(None if f is None else f[1])
+        _d = None if depth is None else _np.asarray(depth, dtype=float)
+        near = [(float(_np.median(_d[m])) if _d is not None and _d.shape == m.shape and m.any()
+                 else None) for m in ms]
+        from process.video import _facet_spans
+        _spans = _facet_spans()
+
+        def _agree_parts(i, j):
+            a, b = feats[i], feats[j]
+            if a is None or b is None or _np.shape(a) != _np.shape(b):
+                return None
+            num = den = 0.0
+            for k, (_nm, i0, i1) in enumerate(_spans):
+                u, v = _np.asarray(a)[i0:i1], _np.asarray(b)[i0:i1]
+                nu, nv = float(_np.linalg.norm(u)), float(_np.linalg.norm(v))
+                if nu < 1e-9 or nv < 1e-9:
+                    continue
+                w = float(min(confs[i][k], confs[j][k])) ** 0.5
+                if w <= 0.0:
+                    continue
+                num += w * float(u @ v / (nu * nv))
+                den += w
+            return (num / den) if den > 0.0 else None
+
+        pairs = []
+        for i in range(len(ms)):
+            for j in range(i + 1, len(ms)):
+                _a = _agree_parts(i, j)
+                if _a is not None:
+                    pairs.append((_a, i, j))
+        if not pairs:
+            return masks
+        _vals = _np.asarray([q[0] for q in pairs], dtype=float)
+        bar = float(_vals.mean() + _vals.std()) if _vals.size >= 3 else 1.1
+        _grow = [_bd(m, iterations=2) for m in ms]
+        _rng = _rsc = None
+        if _d is not None and _d.shape == ms[0].shape:
+            from scipy.ndimage import maximum_filter as _mx, minimum_filter as _mn
+            _dn0 = _np.nan_to_num(_d, nan=0.0)
+            _rng = _mx(_dn0, 3) - _mn(_dn0, 3)
+            _rsc = float(_np.median(_np.abs(_rng - _np.median(_rng)))) + 1e-9
+        _link = list(range(len(ms)))
+
+        def _find(x):
+            while _link[x] != x:
+                _link[x] = _link[_link[x]]
+                x = _link[x]
+            return x
+
+        for _a, i, j in pairs:
+            touch = bool((_grow[i] & ms[j]).any())
+            cont = False
+            if touch and _rng is not None:
+                _seam = _grow[i] & _grow[j] & ~ms[i] & ~ms[j]
+                if _seam.any():
+                    cont = float(_np.median(_rng[_seam])) <= 3.0 * _rsc
+            hidden = False
+            _ni, _nj = near[i], near[j]
+            if not touch and _ni is not None and _nj is not None:
+                _gap = _bd(ms[i], iterations=6) & _bd(ms[j], iterations=6) & ~ms[i] & ~ms[j]
+                if _gap.any():
+                    for k, mk in enumerate(ms):
+                        if k in (i, j) or near[k] is None:
+                            continue
+                        if (mk & _gap).any() and near[k] > max(_ni, _nj):
+                            hidden = True
+                            break
+            if (_a >= bar and _a > 0.3 and (touch or hidden)) or cont:
+                _ri, _rj = _find(i), _find(j)
+                if _ri != _rj:
+                    _link[_ri] = _rj
+        out = {}
+        for i, m in enumerate(ms):
+            out.setdefault(_find(i), []).append(m)
+        return [_np.logical_or.reduce(v) if len(v) > 1 else v[0] for v in out.values()]
+
+    def _object_split_step(self, arr, masks):
+        """РАСЩЕПИТЕЛЬ ПО АДРЕСУ: маска рвётся там, где меняется то, ЧЕМ вещь себя называет.
+
+        ⊗⊗⊗⊗ ЗАЧЕМ ИМЕННО ЭТОТ ПРИЗНАК. Мерено 08-18 четырьмя замерами подряд: на шве, где маска
+        сваривается с соседом (⑫: ~74% случаев — соседняя вещь ДРУГОГО класса), непрерывны ВСЕ
+        локальные величины — яркость и цвет (③bis 1.16), дальность, и статистика фактуры (граница
+        второго порядка построена и не сдвинула ничего). Признак не слабый, его ТАМ НЕТ.
+        ⊙ А различаются эти вещи как ЦЕЛЫЕ: адрес отделяет своё от чужого на 0.425…0.649. Значит
+        режущий признак обязан быть НЕЛОКАЛЬНЫМ — сравнивать не соседние клетки, а куски.
+
+        ⊙⊙⊙ НОСИТЕЛЬ — ПОЛЕ, А НЕ ПЕРЕБОР. Первая редакция звала орган фактуры на каждую заплату
+        (десятки пересчётов сетки V2 за кадр, судья с трёх минут ушёл за десять) — и была отвергнута
+        Игорем по литмусу: величина считается РАЗ ЗА ТИК и читается локально. Теперь энергия V1
+        лежит полем (`_tex_field`), а заплата лишь ВЫБИРАЕТ свои клетки.
+        ⊙ Заплата — блок клеток поля, а не пикселей: сторона выведена из наименьшей различимой вещи
+        (0.6% кадра), делённой пополам. Согласие — фазовое (`_project`), тем же законом, что у
+        узнавания; уверенность входит ВЕСОМ, а не содержанием (фаза — содержание, conf — вес).
+        ⊙ Бар субстрат-относителен: рвём там, где согласие ХУЖЕ, чем у остальных пар этой маски."""
+        import numpy as _np
+        from process.video import _texture_stat
+        fld = getattr(getattr(self, "_video_stream", None), "_tex_field", None)
+        proj = getattr(self, "_object_proj", None)
+        if not masks or fld is None or proj is None:
+            return masks
+        E, (gy, gx) = fld
+        E = _np.asarray(E).reshape(-1, gy * gx)
+        _ad = self._cortical_visual_adapter
+        S, O = len(_ad.freqs), _ad.n_orientations
+        H, W = _np.shape(arr)[0], _np.shape(arr)[1]
+        blk = max(2, int(round(_np.sqrt(0.006 * gy * gx) / 2.0)))     # заплата в КЛЕТКАХ поля
+        out = []
+        for m in masks:
+            mm = _np.asarray(m, dtype=bool)
+            ys, xs = _np.where(mm)
+            if ys.size < 64:
+                out.append(mm)
+                continue
+            cy = _np.clip((ys * (gy / float(H))).astype(int), 0, gy - 1)
+            cx = _np.clip((xs * (gx / float(W))).astype(int), 0, gx - 1)
+            occ = _np.zeros((gy, gx), bool)
+            occ[cy, cx] = True
+            pats, phs, cfs = [], [], []
+            for y0 in range(0, gy, blk):
+                for x0 in range(0, gx, blk):
+                    sel = _np.zeros((gy, gx), bool)
+                    sel[y0:y0 + blk, x0:x0 + blk] = True
+                    sel &= occ
+                    if int(sel.sum()) < 4:
+                        continue
+                    v = _texture_stat(E, sel.ravel(), S, O)
+                    if v is None:
+                        continue
+                    pats.append(sel)
+                    phs.append(_np.asarray(proj._project(v), dtype=float))
+                    cfs.append(float(sel.sum()) / float(blk * blk))
+            if len(pats) < 4:
+                out.append(mm)
+                continue
+            P = _np.stack(phs)
+            A = _np.zeros((len(pats), len(pats)))
+            for i in range(len(pats)):
+                for j in range(i + 1, len(pats)):
+                    w = float(min(cfs[i], cfs[j])) ** 0.5
+                    A[i, j] = A[j, i] = w * float(_np.cos(P[i] - P[j]).mean())
+            _off = A[_np.triu_indices(len(pats), 1)]
+            bar = float(_off.mean() + 0.5 * _off.std())
+            link = list(range(len(pats)))
+
+            def _find(x):
+                while link[x] != x:
+                    link[x] = link[link[x]]
+                    x = link[x]
+                return x
+
+            from scipy.ndimage import binary_dilation as _bd
+            for i in range(len(pats)):
+                for j in range(i + 1, len(pats)):
+                    if A[i, j] >= bar and (pats[i] & _bd(pats[j], iterations=1)).any():
+                        ri, rj = _find(i), _find(j)
+                        if ri != rj:
+                            link[ri] = rj
+            grp = {}
+            for i in range(len(pats)):
+                grp.setdefault(_find(i), []).append(pats[i])
+            if len(grp) < 2:
+                out.append(mm)
+                continue
+            # ⊙ клетки → пиксели: каждая клетка поля покрывает свой блок кадра, перевода не заводим
+            for v in grp.values():
+                cells = _np.logical_or.reduce(v)
+                part = cells[cy, cx]
+                pm = _np.zeros_like(mm)
+                pm[ys[part], xs[part]] = True
+                if int(pm.sum()) >= 64:
+                    out.append(pm)
+        return out or masks
+
     def _object_facets_step(self, arr, m):
         """ГРАНИ ОДНОЙ МАСКИ: форма ⊕ цвет ⊕ фактура ⊕ структура → сплав и уверенность каждой.
         None — граням нечего сказать, и такой маске нечем себя назвать."""
@@ -702,7 +895,9 @@ class SensorsMixin:
             # то есть насколько части сошлись на одной фазе. Все четыре голоса открыты.
             _sh, _c_sh = _shape_signature(m, with_conf=True)
             _col = _mask_chroma(arr, m)
-            _tx, _c_tx = _object_texture(arr, m, self._cortical_visual_adapter, with_conf=True)
+            _tx, _c_tx = _object_texture(arr, m, self._cortical_visual_adapter, with_conf=True,
+                                         field=getattr(getattr(self, "_video_stream", None),
+                                                       "_tex_field", None))
             _st, _c_st = _object_structure(arr, m, with_conf=True)
             _fconf = (round(float(_c_sh), 4),
                       round(float(_np.linalg.norm(_col)) if _col is not None else 0.0, 4),
@@ -1204,6 +1399,15 @@ class SensorsMixin:
             return held                  # картинка та же — вещи ДЕРЖАТСЯ, заново не кодируются
         protos = self._object_protos
         masks = self._object_shapes_step(arr, conf, depth, law, masks, noise, scene)
+        if masks:
+            _n0 = len(masks)
+            masks = self._object_split_step(arr, masks)
+            _n1 = len(masks)
+            masks = self._object_assemble_step(arr, depth, masks)
+            # ⊙окно: очертания ПОСЛЕ расщепления — читает `object_truth_probe`
+            self._object_masks = list(masks)
+            self._object_splits = int(_n1 - _n0)
+            self._object_merges = int(_n1 - len(masks))
         if not masks:
             return {"objects": [], "n_objects": len(protos)}
         self._object_frame = arr             # the frame these objects stand on — the patch to teach the EYE with

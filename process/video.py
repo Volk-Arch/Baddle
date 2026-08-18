@@ -1272,7 +1272,38 @@ def _tex_dim() -> int:
     return VISUAL_DIM + S * (O // 2) + (S - 1) * (O // 2 + 1)
 
 
-def _object_texture(frame, mask, retina, with_conf: bool = False):
+def _texture_stat(E, sel, S, O):
+    """V2-СТАТИСТИКА ПО КЛЕТКАМ ПОЛЯ — ОДНО ТЕЛО НА ВЕСЬ ДОМ.
+
+    ⊙⊙ Формула та же, что жила внутри `_object_texture`: маргинал (энергия V1 по каналам) ⊕
+    корреляции между ориентациями внутри масштаба и между соседними октавами, по Δθ (Freeman &
+    Simoncelli). Разница в ИСТОЧНИКЕ: раньше банк гоняли на вырезке ПОД КАЖДУЮ маску, теперь поле
+    считается раз за тик, а сюда приходят выбранные его клетки.
+    ⊗ Так уходит перебор: сетка V2 пересчитывалась столько раз за кадр, сколько масок и заплат,
+    хотя величина у неё ОДНА на кадр. Литмус дома: величина считается раз за тик и читается локально.
+    E — [C, ячеек] · sel — булев выбор клеток · S,O — масштабы и ориентации."""
+    Ef = np.asarray(E)[:, np.asarray(sel, bool)]
+    if Ef.shape[1] < 4:
+        return None
+    marg = Ef.mean(1)
+    marg = marg / (np.linalg.norm(marg) + 1e-9)
+    En = Ef.reshape(S, O, -1)
+    En = En - En.mean(2, keepdims=True)
+    En = En / (np.linalg.norm(En, axis=2, keepdims=True) + 1e-9)
+    corr = []
+    for s_ in range(S):
+        for d in range(1, O // 2 + 1):
+            corr.append(float(np.mean([En[s_, o] @ En[s_, (o + d) % O] for o in range(O)])))
+    for s_ in range(S - 1):
+        for d in range(0, O // 2 + 1):
+            corr.append(float(np.mean([En[s_, o] @ En[s_ + 1, (o + d) % O] for o in range(O)])))
+    corr = np.asarray(corr)
+    corr = corr / (np.linalg.norm(corr) + 1e-9)
+    v = np.concatenate([marg, corr])
+    return v / (np.linalg.norm(v) + 1e-9)
+
+
+def _object_texture(frame, mask, retina, with_conf: bool = False, field=None):
     """The object's SURFACE as a V1→V2 texture signature — «мех или гладкий клубок» INSIDE one outline,
     the facet form/colour/structure are all blind to (a cat and a ball of yarn can share the silhouette,
     the mean colour AND the part-graph; the WEAVE is what separates them). V1 = the Gabor bank already
@@ -1290,36 +1321,38 @@ def _object_texture(frame, mask, retina, with_conf: bool = False):
     y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
     if min(y1 - y0, x1 - x0) < 24:
         return (None, 0.0) if with_conf else None
-    grid = int(np.clip(min(y1 - y0, x1 - x0) // 10, 6, 16))   # V2 RF scales with the object; cell ~10px
+    # ⭐⭐⭐⭐⭐ ФАКТУРА ЧИТАЕТСЯ У ПОЛЯ, А НЕ ДОБЫВАЕТСЯ ЗАНОВО. Поле энергии V1 считается РАЗ ЗА
+    # ТИК (`_texture_boundary_step`), и маска лишь ВЫБИРАЕТ свои клетки. Прежде банк гонялся на
+    # вырезке под каждую маску, а сетка масштабировалась под РАЗМЕР ВЕЩИ — мера чужого вопроса: у
+    # V2 окна сбора постоянны в КОРКОВОЙ мере и растут с эксцентриситетом вместе с первой ступенью
+    # (Freeman & Simoncelli 2011), а не с размером предмета.
+    # ⊙ Поля нет (проба зовёт орган в обход тика) — считается по-старому, вырезкой: путь один, и
+    # разница лишь в том, готово ли поле.
+    S, O = len(retina.freqs), retina.n_orientations
+    if field is not None:
+        _Ef, _g = field
+        gy, gx = int(_g[0]), int(_g[1])
+        _sy, _sx = float(gy) / float(m.shape[0]), float(gx) / float(m.shape[1])
+        _cy = np.clip((ys * _sy).astype(int), 0, gy - 1)
+        _cx = np.clip((xs * _sx).astype(int), 0, gx - 1)
+        sel = np.zeros(gy * gx, bool)
+        sel[_cy * gx + _cx] = True
+        v = _texture_stat(np.asarray(_Ef).reshape(-1, gy * gx), sel, S, O)
+        if v is None:
+            return (None, 0.0) if with_conf else None
+        return (v, float(int(sel.sum())) / float(gy * gx)) if with_conf else v
+    grid = int(np.clip(min(y1 - y0, x1 - x0) // 10, 6, 16))
     loc = np.asarray(retina.encode_local(np.asarray(frame)[y0:y1, x0:x1], grid=grid))
     C = retina.n_channels
     E = np.abs(loc.reshape(C, grid, grid))
     from scipy.ndimage import zoom
     mc = m[y0:y1, x0:x1].astype(float)
     sel = (zoom(mc, (grid / mc.shape[0], grid / mc.shape[1]), order=1) > 0.5).ravel()
-    if int(sel.sum()) < 4:                                    # too little surface inside the grid → silent
+    if int(sel.sum()) < 4:
         return (None, 0.0) if with_conf else None
-    S, O = len(retina.freqs), retina.n_orientations
-    Ef = E.reshape(C, -1)[:, sel]                             # [C, surface cells only]
-    marg = Ef.mean(1); marg = marg / (np.linalg.norm(marg) + 1e-9)       # V1 energy per channel
-    En = Ef.reshape(S, O, -1)
-    En = En - En.mean(2, keepdims=True)
-    En = En / (np.linalg.norm(En, axis=2, keepdims=True) + 1e-9)         # spatial unit per channel
-    corr = []
-    for s in range(S):                                       # cross-orientation within scale, by Δθ
-        for d in range(1, O // 2 + 1):
-            corr.append(float(np.mean([En[s, o] @ En[s, (o + d) % O] for o in range(O)])))
-    for s in range(S - 1):                                   # cross-scale between ADJACENT octaves, by Δθ
-        for d in range(0, O // 2 + 1):
-            corr.append(float(np.mean([En[s, o] @ En[s + 1, (o + d) % O] for o in range(O)])))
-    corr = np.asarray(corr); corr = corr / (np.linalg.norm(corr) + 1e-9)
-    v = np.concatenate([marg, corr])
-    v = v / (np.linalg.norm(v) + 1e-9)                        # (_tex_dim(),) unit — like the other facets
-    # ⊙⊙⊙ И ФАКТУРА ГОВОРИТ, НАСКОЛЬКО ОНА УВЕРЕНА — по той же причине, что и форма: вектор
-    # нормирован, длина не несёт ничего, и сплаву не с чем было соглашаться. Уверенность здесь тоже
-    # УЖЕ ПОСЧИТАНА и выбрасывалась: `sel` — клетки сетки V2, реально попавшие ВНУТРЬ силуэта, а
-    # статистика второго порядка по четырём клеткам и по двумстам — это разная статистика.
-    # Доля поверхности в сетке и есть точность грани; новых констант не появляется.
+    v = _texture_stat(E.reshape(C, -1), sel, S, O)
+    if v is None:
+        return (None, 0.0) if with_conf else None
     return (v, float(int(sel.sum())) / float(grid * grid)) if with_conf else v
 
 
@@ -2016,7 +2049,8 @@ class VideoStream:
                 self._last_shape = _shape_signature(best)
                 self._last_form_colour = _mask_chroma(arr, best)   # the object's colour, from its own pixels
                 self._last_structure = _object_structure(arr, best)   # the part-graph «часть→целое» wave signature
-                self._last_texture = _object_texture(arr, best, self._retina)   # V1→V2 surface texture (мех vs клубок)
+                self._last_texture = _object_texture(arr, best, self._retina,
+                                                    field=getattr(self, "_tex_field", None))
                 if self._last_texture is not None:
                     self._texture_hist.append(self._last_texture)   # feed the decorrelation baseline
         # ⊙ Рамка фовеи ИЗВЕСТНА арифметически: она круг радиуса `rad` вокруг (cx, cy), и сканировать
@@ -2164,7 +2198,9 @@ class VideoStream:
             return out
         for m in sorted(self._last_masks, key=lambda mm: -int(mm.sum()))[:max_objects]:
             try:
-                col = _mask_chroma(arr, m); tex = _object_texture(arr, m, self._retina)
+                col = _mask_chroma(arr, m)
+                tex = _object_texture(arr, m, self._retina,
+                                      field=getattr(self, "_tex_field", None))
                 feat = _fuse_recognition(_shape_signature(m), col, _object_structure(arr, m), tex)
                 e = {}
                 if feat is not None and self._shape_concepts.concepts():
@@ -2401,6 +2437,66 @@ class VideoStream:
         self._last_ego = (dx, dy)                 # ⊙ окну активности — та же величина, не своя
         return dx, dy, scale
 
+    def _texture_boundary_step(self, law, _thy, _thx, frame):
+        """ШАГ ТИКА: ГРАНИЦА ВТОРОГО ПОРЯДКА — «где меняется ФАКТУРА», там, где яркость и цвет молчат.
+
+        ⊗⊗⊗⊗ ЗАЧЕМ. Мерено 08-18 (`object_truth` ⑫, 187 раздутых масок): в ~74% маска глотает
+        СОСЕДНЮЮ ВЕЩЬ ДРУГОГО КЛАССА, и на шве разрыва В ДАННЫХ НЕТ — 0.013 против 0.011 внутри той
+        же маски. Первого порядка контраста там нет: серый столб на сером доме. Оттого и все прошлые
+        резаки давали одну подпись — чистота вверх, полнота вниз: они добавляли резку туда, где
+        признака нет.
+
+        ⊙⊙⊙ ЭТО ТА ЖЕ ОПЕРАЦИЯ, ЧТО УЖЕ СТОИ́Т ДВАЖДЫ, НА ТРЕТЬЕМ ПОЛЕ. Центр против ОКРУЖЕНИЯ,
+        сравнённый с собственной рябью окружения:
+            поле ПОТОКА   → «движется само»      (`_foreign_motion_step`, OMS-клетки, 3.38x)
+            опора ПОД НОГ → сцепление ⊕ достройка (`_look_unlike`)
+            поле ВИДА     → ГРАНИЦА               ← здесь
+        Новых законов не заводится: формула буква в букву та же, что у движения.
+
+        ⊙⊙ БИОЛОГИЯ. Граница, у которой нет контраста первого порядка, читается моделью
+        ФИЛЬТР → ВЫПРЯМЛЕНИЕ → ФИЛЬТР: ориентированные фильтры V1, энергия, и второй фильтр
+        грубее первого в 3-6 раз (Landy & Bergen 1991; Sutter, Sperling & Chubb 1995). Отвечают на
+        неё клетки V1/V2, а статистику, которой они живут, дом уже считает — но ПО МАСКЕ.
+        ⭐ ОКНО ПОСТОЯННО В КОРКОВОЙ МЕРЕ, А НЕ В ГРАДУСАХ И НЕ В РАЗМЕРЕ ВЕЩИ: у V2 окна сбора
+        растут с эксцентриситетом (Freeman & Simoncelli 2011), и обе ступени растут ВМЕСТЕ. У нас
+        шаг сетчатки уже растёт по `(1+e)` ⇒ окно есть постоянное ЧИСЛО КЛЕТОК. Привязка к размеру
+        вещи (как в `_object_texture`) — мера чужого вопроса: там спрашивают, что ВНУТРИ силуэта.
+
+        Вход: кадр ⊕ углы сетчатки. Выход: «здесь фактура рвётся» на тех же углах."""
+        self._tex_edge_ang = None
+        self._tex_field = None
+        _ad = getattr(self, "_visual_adapter", None) or getattr(self.rt, "_cortical_visual_adapter", None)
+        if _ad is None or frame is None:
+            return None
+        try:
+            G = 64                      # ⊙ сетка ПЕРВОЙ ступени; вторая — окно в клетках, ниже
+            loc = np.asarray(_ad.encode_local(np.asarray(frame), grid=G))
+            if loc.size % (G * G) != 0:
+                return None
+            E = np.abs(loc.reshape(-1, G, G)).astype(np.float32)      # энергия V1: поле, раз за тик
+            # ⊙окно: САМО ПОЛЕ наружу — читает `_object_texture` (грань узнавания); орган по
+            # маскам больше не гоняется, вырезки и своей сетки у него нет
+            self._tex_field = (E, (G, G))
+        except Exception:
+            return None
+        from scipy.ndimage import uniform_filter as _uf, sobel as _sb
+        # ⊗⊗⊗⊗ ПЕРВАЯ РЕДАКЦИЯ РЕАЛИЗОВАЛА МОДЕЛЬ НАПОЛОВИНУ и потому дала вырожденный бар: 38.5%
+        # клеток названы границей против 1.2% у первого порядка. Я сравнивал клетку с её соседкой
+        # сразу после выпрямления — то есть сделал ФИЛЬТР → ВЫПРЯМЛЕНИЕ и пропустил ВТОРОЙ ФИЛЬТР.
+        # А он и есть суть модели: статистика сперва СОБИРАЕТСЯ в окне, и граница — там, где меняется
+        # уже собранная статистика, а не сырой отклик (у сырого он меняется в каждой клетке).
+        _K = 3                          # ⊙ вторая ступень грубее первой втрое — нижний край 3-6
+        _T = np.stack([_uf(e, _K) for e in E])            # ВТОРОЙ ФИЛЬТР: статистика окна
+        _gx = np.stack([_sb(t, axis=1) for t in _T])
+        _gy = np.stack([_sb(t, axis=0) for t in _T])
+        _grad = np.sqrt(np.maximum((_gx ** 2 + _gy ** 2).sum(axis=0), 0.0))
+        # ⊙ бар субстрат-относителен и берётся у самой величины: медиана ⊕ три её же разброса
+        _md = float(np.median(_grad))
+        _mad = float(np.median(np.abs(_grad - _md))) + 1e-9
+        _odd = (_grad > _md + 3.0 * _mad).astype(np.float32)
+        self._tex_edge_ang = _sample_angles(_odd, law, _thy, _thx)
+        return self._tex_edge_ang
+
     def _foreign_motion_step(self, law, _thy, _thx, hw=None):
         """ШАГ ТИКА: ЧТО ДВИЖЕТСЯ САМО — «где мир живёт своей жизнью, а не едет вместе со мной».
 
@@ -2592,6 +2688,7 @@ class VideoStream:
                        if getattr(self, "_depth_st", None) is not None else None)
             _sc.adopt(_ang[0], _ang[1]).feed_sampled(
                 depth_f, conf=conf_f, floor=_floor_ang, noise=noise_f, near_fig=_st_ang,
+                tex_edge=getattr(self, "_tex_edge_ang", None),
                 img=_img_field,
                 travel=max(float(spd) * float(law.get("v_design", 1.0))
                            * float(rel_thick) * 0.18, 0.0),
@@ -2938,6 +3035,7 @@ class VideoStream:
                 # ⊙ `figure` на сетке поля считается ЗДЕСЬ ОДИН РАЗ и читается обоими потребителями:
                 # ошибка канала берётся как `шум/уверенность` — у величины одно место рождения.
                 _res_f = self._foreign_motion_step(law, _thy, _thx, np.shape(frame)[:2])
+                self._texture_boundary_step(law, _thy, _thx, lk.src)
                 # ⊙ Экземпляр поля заведён выше, до объявления сетчатки — он же её и объявляет.
                 # LEARNED SEMANTIC — earn the layer from the retina; teacher dies as it matures. Train on
                 # the GT when present, then the field reads the LEARNED layer once mature (the teacher only
