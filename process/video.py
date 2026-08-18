@@ -2406,13 +2406,17 @@ class VideoStream:
         self._last_ego = (dx, dy)                 # ⊙ окну активности — та же величина, не своя
         return dx, dy, scale
 
-    def _foreign_motion_step(self, law, _thy, _thx):
+    def _foreign_motion_step(self, law, _thy, _thx, hw=None):
         """ШАГ ТИКА: ЧТО ДВИЖЕТСЯ САМО — «где мир живёт своей жизнью, а не едет вместе со мной».
 
         Вход: поле потока этого тика ⊕ углы сетчатки. Выход: маска «чужое» на тех же углах.
         Нужен полю: по клетке, которая движется сама, планировать нельзя.
+        ⊙ И объектному этажу: «движется ли сама ЭТА ВЕЩЬ» — тот же вопрос, заданный про область,
+        а не про клетку. Поэтому ответ поднимается в пиксели ЗДЕСЬ, один раз за тик и только
+        наружу, а не пересчитывается там своим способом.
         """
         _res_f = None
+        self._foreign_px = None      # ⊙окно: пиксельный ответ читает `SensorsMixin._object_comparable_step`
         # ⭐⭐⭐⭐⭐ ЧТО ДВИЖЕТСЯ САМО — ЭТО ТО, ЧТО ДВИЖЕТСЯ НЕ ТАК, КАК ЕГО ОКРУЖЕНИЕ.
         # ⊙⊙ ВЗЯТО У СЕТЧАТКИ, А НЕ ПРИДУМАНО. У позвоночных есть ганглиозные клетки
         # object-motion-sensitive (Ölveczky · Baccus · Meister, Nature 2003; J Neurosci 2008):
@@ -2439,6 +2443,8 @@ class VideoStream:
             _rip = np.sqrt(np.maximum(_uf2(_dev * _dev, _K), 0.0)) + 1e-3   # рябь окружения
             _odd = (_dev > _rip) & (_cf > np.median(_cf))
             _res_f = _sample_angles(_odd.astype(np.float32), law, _thy, _thx) > 0.5
+            if hw is not None:
+                self._foreign_px = _mask_to_pixels(_res_f, law, _thy, _thx, hw)
         return _res_f
 
     def _declare_retina_step(self, lk, fobj, law, dxf, dyf, _fovea_deg, _fs,
@@ -2934,7 +2940,7 @@ class VideoStream:
                             else _floor_nearness(depth_f.shape[0], depth_f.shape[1], law))
                 # ⊙ `figure` на сетке поля считается ЗДЕСЬ ОДИН РАЗ и читается обоими потребителями:
                 # ошибка канала берётся как `шум/уверенность` — у величины одно место рождения.
-                _res_f = self._foreign_motion_step(law, _thy, _thx)
+                _res_f = self._foreign_motion_step(law, _thy, _thx, np.shape(frame)[:2])
                 # ⊙ Экземпляр поля заведён выше, до объявления сетчатки — он же её и объявляет.
                 # LEARNED SEMANTIC — earn the layer from the retina; teacher dies as it matures. Train on
                 # the GT when present, then the field reads the LEARNED layer once mature (the teacher only
