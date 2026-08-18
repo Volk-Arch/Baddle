@@ -113,7 +113,7 @@ class Scene:
         return self
 
     def feed_sampled(self, near, conf=None, floor=None, noise=None, img=None, travel=0.0,
-                     dt=0.06, near_scale=16.0):
+                     dt=0.06, near_scale=16.0, near_fig=None):
         """ОДИН ПРОХОД НА УЖЕ ВЫБРАННЫХ ПО УГЛАМ КАРТАХ — без второй выборки и без второй сетки.
 
         `near` — БЛИЗОСТЬ канала на углах сетчатки (то, что тракт зовёт `depth_f`), `conf` — её же
@@ -131,6 +131,12 @@ class Scene:
         # близости шёл ПРОТИВ ожидания), связная разметка сливалась в ОДНУ область на всё поле.
         # Правдоподобный диапазон — худший вид ошибки единиц: он не падает.
         self.near = n
+        # ⊙⊙⊙⊙ ВОПРОС «ПОЛ ЛИ ЭТО» ЗАДАЁТСЯ СВИДЕТЕЛЮ БЕЗ МОДЕЛИ ПОЛА. Сшитая близость несёт голос
+        # плоскости, и `figure`, читая её, находит собственный след плоскости и зовёт это
+        # доказательством (мерено: две трети «вещь ходит как пол» изготовлены сшивкой). Дальность
+        # `z` остаётся СШИТОЙ — там плоскость права и держит канал.
+        self._near_fig = (np.asarray(near_fig, float)
+                          if near_fig is not None and np.shape(near_fig) == n.shape else None)
         self.z = np.clip(Z_MAX * (1.0 - np.clip(n, 0.0, near_scale) / max(near_scale, 1e-9)),
                          Z_MIN, Z_MAX)
         # ⭐⭐⭐⭐⭐ ТРЕТЬЕ СВИДЕТЕЛЬСТВО — ПАРАЛЛАКС, И ВХОДИТ ОНО ТОЧНОСТЬЮ, А НЕ ГОЛОСОМ. Пара слепнет с
@@ -233,7 +239,8 @@ class Scene:
         if np.ndim(nz) and not np.isfinite(nz).all():
             _m = float(np.nanmedian(np.asarray(nz)[np.isfinite(nz)])) if np.isfinite(nz).any() else 0.0
             nz = np.where(np.isfinite(nz), nz, _m)
-        return _fig(near, fl, nz)
+        _nf = getattr(self, "_near_fig", None)
+        return _fig(near if _nf is None else _nf, fl, nz)
 
     def _regions(self):
         """ОЧЕРТАНИЯ — связность по `figure · conf`, с порогом от РАЗРЕШИМОСТИ, а не от решётки.
