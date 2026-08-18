@@ -113,7 +113,7 @@ class Scene:
         return self
 
     def feed_sampled(self, near, conf=None, floor=None, noise=None, img=None, travel=0.0,
-                     dt=0.06, near_scale=16.0, near_fig=None, tex_edge=None):
+                     dt=0.06, near_scale=16.0, fig=None, tex_edge=None):
         """ОДИН ПРОХОД НА УЖЕ ВЫБРАННЫХ ПО УГЛАМ КАРТАХ — без второй выборки и без второй сетки.
 
         `near` — БЛИЗОСТЬ канала на углах сетчатки (то, что тракт зовёт `depth_f`), `conf` — её же
@@ -131,15 +131,23 @@ class Scene:
         # близости шёл ПРОТИВ ожидания), связная разметка сливалась в ОДНУ область на всё поле.
         # Правдоподобный диапазон — худший вид ошибки единиц: он не падает.
         self.near = n
-        # ⊙⊙⊙⊙ ВОПРОС «ПОЛ ЛИ ЭТО» ЗАДАЁТСЯ СВИДЕТЕЛЮ БЕЗ МОДЕЛИ ПОЛА. Сшитая близость несёт голос
-        # плоскости, и `figure`, читая её, находит собственный след плоскости и зовёт это
-        # доказательством (мерено: две трети «вещь ходит как пол» изготовлены сшивкой). Дальность
-        # `z` остаётся СШИТОЙ — там плоскость права и держит канал.
+        # ⭐⭐⭐⭐ «ТОРЧИТ ЛИ» РОЖДАЕТСЯ ТАМ, ГДЕ ЖИВЁТ СВИДЕТЕЛЬ, И СУДИТСЯ ЕГО ЖЕ ОШИБКОЙ.
+        # ⊗⊗⊗⊗ Прежде сцена считала `figure` сама: карту брала СТЕРЕО-ТОЛЬКО (`near_fig`), а ошибку —
+        # у СШИВКИ (`noise/conf`), где точность уже подпёрта плоскостью. Мерено 08-18 на 12 кадрах
+        # живого тракта: та же карта, судимая своей ошибкой против чужой, даёт
+        #     СЦЕНА (σ сшивки): не знаю 43.6% · пол 21.3% · торчит 30.1%
+        #     КАНАЛ (σ своя)  : не знаю 10.3% · пол 24.7% · торчит 55.5%
+        # то есть чужая σ ВДВОЕ строже (медиана отношения 2.046) и глушит **56.4% всего торчащего**,
+        # что свидетель видит; истина мира зовёт вещью 46.4% заглушённого.
+        # ⊙ Ошибка есть свойство ИЗМЕРЕНИЯ, а не потребителя ⇒ у кого карта, у того и её σ: канал
+        # считает `figure` на своём диспаритете (где профиль пола ЛИНЕЕН) с `σ_фазы/coh` и отдаёт
+        # готовой. Своя ветвь остаётся ровно для входа БЕЗ пары (даровая карта) — там свидетель
+        # другой, и он судится своим шумом.
         # ⊙окно: граница ВТОРОГО ПОРЯДКА (фактура рвётся) — читает `_regions` третьим голосом
         self._tex_edge = (np.asarray(tex_edge, float)
                           if tex_edge is not None and np.shape(tex_edge) == n.shape else None)
-        self._near_fig = (np.asarray(near_fig, float)
-                          if near_fig is not None and np.shape(near_fig) == n.shape else None)
+        self._fig_in = (np.asarray(fig, float)
+                        if fig is not None and np.shape(fig) == n.shape else None)
         self.z = np.clip(Z_MAX * (1.0 - np.clip(n, 0.0, near_scale) / max(near_scale, 1e-9)),
                          Z_MIN, Z_MAX)
         # ⭐⭐⭐⭐⭐ ТРЕТЬЕ СВИДЕТЕЛЬСТВО — ПАРАЛЛАКС, И ВХОДИТ ОНО ТОЧНОСТЬЮ, А НЕ ГОЛОСОМ. Пара слепнет с
@@ -165,7 +173,7 @@ class Scene:
         self._travel += max(float(travel), 0.0)
         if self._prev is not None and np.shape(self._prev) == n.shape:
             self.flow = (n - self._prev) / max(float(dt), 1e-6)
-        self.figure = self._figure()
+        self.figure = self._fig_in if self._fig_in is not None else self._figure()
         # ⚠⚠ ПОРЯДОК ЗДЕСЬ — ЧАСТЬ МЕХАНИЗМА, А НЕ СТИЛЬ. Разметка теперь СПРАШИВАЕТ разрыв, значит
         # разрыв обязан быть посчитан РАНЬШЕ неё. Прежний порядок отдал бы ей `edge` ПРОШЛОГО тика
         # (а на первом — `None`), и правка выглядела бы работающей, будучи сдвинутой на такт: ровно
@@ -242,8 +250,7 @@ class Scene:
         if np.ndim(nz) and not np.isfinite(nz).all():
             _m = float(np.nanmedian(np.asarray(nz)[np.isfinite(nz)])) if np.isfinite(nz).any() else 0.0
             nz = np.where(np.isfinite(nz), nz, _m)
-        _nf = getattr(self, "_near_fig", None)
-        return _fig(near if _nf is None else _nf, fl, nz)
+        return _fig(near, fl, nz)
 
     def _regions(self):
         """ОЧЕРТАНИЯ — связность по `figure · conf`, с порогом от РАЗРЕШИМОСТИ, а не от решётки.

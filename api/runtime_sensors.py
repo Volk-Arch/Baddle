@@ -842,10 +842,16 @@ class SensorsMixin:
         H, W = _np.shape(arr)[0], _np.shape(arr)[1]
         blk = max(2, int(round(_np.sqrt(0.006 * gy * gx) / 2.0)))     # заплата в КЛЕТКАХ поля
         out = []
+        # ⊙окно ЖИВОСТИ: механизм есть — доходит ли до него путь. Считаем, сколько масок пришло,
+        # сколько РЕАЛЬНО разнято и почему остальные нет. Ноль расщеплений при выросших областях
+        # неотличим от «расщепитель стоит» без этого счётчика.
+        _st_stat = dict(masks_in=0, split=0, parts=0, small=0, few_pats=0, one_group=0)
         for m in masks:
             mm = _np.asarray(m, dtype=bool)
             ys, xs = _np.where(mm)
+            _st_stat["masks_in"] += 1
             if ys.size < 64:
+                _st_stat["small"] += 1
                 out.append(mm)
                 continue
             cy = _np.clip((ys * (gy / float(H))).astype(int), 0, gy - 1)
@@ -867,6 +873,7 @@ class SensorsMixin:
                     phs.append(_np.asarray(proj._project(v), dtype=float))
                     cfs.append(float(sel.sum()) / float(blk * blk))
             if len(pats) < 4:
+                _st_stat["few_pats"] += 1
                 out.append(mm)
                 continue
             P = _np.stack(phs)
@@ -896,8 +903,11 @@ class SensorsMixin:
             for i in range(len(pats)):
                 grp.setdefault(_find(i), []).append(pats[i])
             if len(grp) < 2:
+                _st_stat["one_group"] += 1
                 out.append(mm)
                 continue
+            _st_stat["split"] += 1
+            _st_stat["parts"] += len(grp)
             # ⊙ клетки → пиксели: каждая клетка поля покрывает свой блок кадра, перевода не заводим
             for v in grp.values():
                 cells = _np.logical_or.reduce(v)
@@ -906,6 +916,7 @@ class SensorsMixin:
                 pm[ys[part], xs[part]] = True
                 if int(pm.sum()) >= 64:
                     out.append(pm)
+        self._split_stat = _st_stat
         return out or masks
 
     def _object_facets_step(self, arr, m):
