@@ -25,7 +25,8 @@ import numpy as np
 # ⊙ ПРИМИТИВЫ КАРТИНКИ ЛЕЖАТ НИЖЕ ТИКА — см. `process/retina_ops`. Здесь они только
 # ЧИТАЮТСЯ: тик решает, ЧТО и КОГДА, а не КАК свернуть кадр.
 from process.retina_ops import (  # noqa: F401
-    _block_max, _close_gaps, _disparity_to_nearness, _feature_edge, _floor_nearness,
+    _block_max, _close_gaps, _disparity_to_nearness, _feature_edge, _floor_disparity,
+    _floor_nearness,
     _floor_by_angle, _grey, _motion_energy_coherence, _nearness_noise,
     _opponent_field, _read_coherence, _shift, _up_mask)
 
@@ -230,8 +231,10 @@ def _earned_disparity(left, right, with_conf: bool = False, gaze=None, witness=N
     _y0 = horizon_frac() * float(H)
     dy = (torch.arange(H, dtype=torch.float32, device=_dev) - _y0).clamp_min(0.0)[:, None] \
         * torch.ones((1, W), dtype=torch.float32, device=_dev)
-    got = triangulate(left, right, baseline(), gaze=gaze,
-                      prior=baseline() * dy / max(eye_h(), 1e-6))
+    # ⊙ ПРОФИЛЬ ПОЛА — ОДНО ТЕЛО, ТРИ ДВЕРИ (`retina_ops`): приор фазы и второй свидетель берут
+    # его ОТТУДА, а не пишут формулу заново. Прежде она стояла здесь дважды подряд.
+    _d_floor = _floor_disparity(dy, eye_h(), baseline())
+    got = triangulate(left, right, baseline(), gaze=gaze, prior=_d_floor)
     if got is None:
         return None
     d_st, coh = got
@@ -240,7 +243,7 @@ def _earned_disparity(left, right, with_conf: bool = False, gaze=None, witness=N
     # глаза и строка. Самая дешёвая глубина, какая бывает, и стоит она ровно там, где дороже всего
     # ошибиться: под колёсами.
     dy = dy[:d_st.shape[0], :d_st.shape[1]]
-    d_pl = baseline() * dy / max(eye_h(), 1e-6)
+    d_pl = _d_floor
     # ⊗⊗⊗⊗ «ЧТО ТУТ ПОЛ» ОТВЕЧАЕТ `figure`, И ЭТО ЗАВЕРШЕНИЕ ПЕРЕЕЗДА, А НЕ НОВЫЙ ОРГАН. Здесь
     # стоял `ground_domain` — последний его живой потребитель. Ночью 08-13 вопрос сменился с «что
     # ТОРЧИТ над медианой строки» на «что не ХОДИТ так, как ходил бы пол», и из поля старое основание
