@@ -740,8 +740,30 @@ class SensorsMixin:
                     pairs.append((_a, i, j))
         if not pairs:
             return masks
-        _vals = _np.asarray([q[0] for q in pairs], dtype=float)
-        bar = float(_vals.mean() + _vals.std()) if _vals.size >= 3 else 1.1
+        # ⭐⭐⭐⭐ БАР БЕРЁТСЯ У СОПЕРНИКОВ ЭТОЙ ЖЕ ЧАСТИ, А НЕ У ВСЕГО КАДРА — тот же закон, что у
+        # узнавания («вещь выделяется среди ОСТАЛЬНЫХ выученных»), а не второй его вид.
+        # ⊗⊗⊗⊗ Прежний бар считался по ВСЕМ парам кадра (`среднее ⊕ σ`), то есть пропускал верхнюю
+        # шестую часть пар независимо от того, про одну ли они вещь: мерено 08-18 — 335 слияний на
+        # десяти кадрах вернули маску 1.00 → 7.34, а IoU медиану 0.045 → 0.033. Среднее считалось по
+        # тем же парам, что и судились.
+        # ⊙⊙ И СЛИЯНИЕ ТОЛЬКО ВЗАИМНОЕ: часть сливается с той, для которой она сама лучшая. Это и
+        # запрет транзитивности — цепочка A-B-C через посредника больше не собирается, а нового
+        # числа не заводится (взаимность есть отношение, а не порог).
+        _A = _np.full((len(ms), len(ms)), _np.nan)
+        for _a, i, j in pairs:
+            _A[i, j] = _A[j, i] = _a
+        _best, _bar_i = {}, {}
+        for i in range(len(ms)):
+            _row = _A[i][_np.isfinite(_A[i])]
+            if _row.size < 2:
+                continue
+            _bi = int(_np.nanargmax(_A[i]))
+            _rest = _np.delete(_A[i], _bi)
+            _rest = _rest[_np.isfinite(_rest)]
+            if _rest.size < 2:
+                continue
+            _best[i] = _bi
+            _bar_i[i] = float(_rest.mean() + _rest.std())
         _grow = [_bd(m, iterations=2) for m in ms]
         _rng = _rsc = None
         if _d is not None and _d.shape == ms[0].shape:
@@ -759,11 +781,14 @@ class SensorsMixin:
 
         for _a, i, j in pairs:
             touch = bool((_grow[i] & ms[j]).any())
-            cont = False
-            if touch and _rng is not None:
-                _seam = _grow[i] & _grow[j] & ~ms[i] & ~ms[j]
-                if _seam.any():
-                    cont = float(_np.median(_rng[_seam])) <= 3.0 * _rsc
+            # ⊗⊗⊗⊗ ВЕТВЬ НЕПРЕРЫВНОСТИ СНЕСЕНА, И ЭТО ЗАМЕР, А НЕ ВКУС. Она вводилась ради
+            # случая Игоря («ствол и крона выглядят по-разному, но это одна вещь») и была
+            # несостоятельна как правило: «касаются и дальность через стык не рвётся» верно почти
+            # для любых соседних кусков одной поверхности. Приписано зажимом 08-18: из 282 слияний
+            # 267 делала она, и маска÷вещь 1.00 → 3.53, IoU медиана 0.045 → 0.033. Адресная часть
+            # при этом тиха и безвредна — 15 слияний.
+            # ⊘ Случай ствола с кроной остаётся ОТКРЫТЫМ: разделять их или нет — вопрос к тому, ЧЕЙ
+            # это вопрос (для езды крона над дорогой и ствол на ней суть разные препятствия).
             hidden = False
             _ni, _nj = near[i], near[j]
             if not touch and _ni is not None and _nj is not None:
@@ -775,7 +800,9 @@ class SensorsMixin:
                         if (mk & _gap).any() and near[k] > max(_ni, _nj):
                             hidden = True
                             break
-            if (_a >= bar and _a > 0.3 and (touch or hidden)) or cont:
+            _mutual = _best.get(i) == j and _best.get(j) == i
+            _stands = (_a >= _bar_i.get(i, 1.1) and _a >= _bar_i.get(j, 1.1) and _a > 0.3)
+            if _mutual and _stands and (touch or hidden):
                 _ri, _rj = _find(i), _find(j)
                 if _ri != _rj:
                     _link[_ri] = _rj
