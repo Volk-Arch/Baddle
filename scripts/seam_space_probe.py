@@ -130,6 +130,8 @@ def main() -> int:
     smp, smp0, smpn = ([], []), ([], []), ([], [])
     hi2, hiG, hiN = ([], []), ([], []), ([], [])   # обе половины ⊕ каждая порознь
     far = ([], [])   # то же БЕЗ зажима Z_MAX
+    clamp = []       # ⊙ доля клеток НА ЗАЖИМЕ ⊕ медианы наших дальностей против истины
+    err = []         # ⊙ САМА ОШИБКА КАНАЛА — посылка развёртки, её надо ПРОВЕРЯТЬ, а не верить
     n_pairs = 0
     for i in range(min(N, len(frames))):
         fr = np.asarray(frames[i])
@@ -189,6 +191,24 @@ def main() -> int:
         nz = getattr(sc, "_noise", None)
         sig_l = ((np.maximum(1.0 - np.clip(conf, 0, 1), 1e-3) if nz is None
                   else np.asarray(nz, float) / np.maximum(conf, 1e-6)) * (Z_MAX / Z_MAX_NEAR))
+        # ⭐ ПОСЫЛКА РАЗВЁРТКИ ПРОВЕРЯЕТСЯ ЗДЕСЬ ЖЕ: если ошибка канала не падает вдвое при
+        # удвоении входа, то и строка «6.9%» ему не принадлежит, и сравнивать с ней нельзя.
+        # ⭐ СПЛЮЩЕН ЛИ МИР — И ЧЕМ. Если наши дальности систематически МЕНЬШЕ истинных, это не
+        # разброс, а НАСЫЩЕНИЕ: зажим `Z_MAX` схлопывает всё дальнее в одно число.
+        _f2 = np.isfinite(z_l) & np.isfinite(z_t) & (z_t > 1e-6)
+        if _f2.any():
+            _fg = np.asarray(sc.figure, float) if sc.figure is not None else None
+            _pr = _f2 & (np.isfinite(_fg) & (_fg > 0.25) if _fg is not None else False)
+            clamp.append((float((z_l[_f2] >= Z_MAX - 1e-6).mean()),
+                          float((z_t[_f2] >= Z_MAX).mean()),
+                          float(np.median(z_l[_f2])), float(np.median(z_t[_f2])),
+                          float(np.median(z_l[_pr])) if _pr.any() else np.nan,
+                          float(np.median(z_t[_pr])) if _pr.any() else np.nan,
+                          float(np.median(np.abs(z_l[_pr] - z_t[_pr]) / z_t[_pr])) if _pr.any() else np.nan,
+                          float(_pr.mean())))
+        _fin = np.isfinite(z_l) & np.isfinite(z_t) & (z_t > 1e-6) & (z_t < Z_MAX) & (z_l < Z_MAX)
+        if _fin.any():
+            err.append(np.abs(z_l[_fin] - z_t[_fin]) / z_t[_fin])
         chroma = getattr(sc, "chroma", None)
         for dy, dx in ((0, 1), (1, 0)):
             a = (slice(None, -dy or None), slice(None, -dx or None))
@@ -264,6 +284,18 @@ def main() -> int:
     print(f"  ⭐ ПРЕДСКАЗАНИЕ 2048: сетка гуще ⊕ шум 6.9%            {_auc(*[cat(x) for x in hi2]):9.4f}")
     print(f"    БЕЗ зажима Z_MAX (пар {len(cat(far[0])) + len(cat(far[1]))})".ljust(48)
           + f"{_auc(*[cat(x) for x in far]):9.4f}")
+    if clamp:
+        c = np.asarray(clamp, float)
+        print(f"    НА ЗАЖИМЕ `Z_MAX`: наших клеток {c[:, 0].mean() * 100:5.1f}% · "
+              f"истинных {c[:, 1].mean() * 100:5.1f}%   ⇐ схлопнуто в ОДНО число")
+        print(f"    медиана дальности ВЕЗДЕ:    наша {np.median(c[:, 2]):6.2f} · истина {np.median(c[:, 3]):6.2f} высот")
+        print(f"    медиана на ТОРЧАЩЕМ (figure>0.25, {np.nanmedian(c[:, 7]) * 100:.1f}% клеток): "
+              f"наша {np.nanmedian(c[:, 4]):6.2f} · истина {np.nanmedian(c[:, 5]):6.2f} высот"
+              f"  ⇐ ошибка {np.nanmedian(c[:, 6]) * 100:5.1f}%")
+    if err:
+        _e = np.concatenate(err)
+        print(f"    ОШИБКА КАНАЛА на этой записи: медиана {np.median(_e) * 100:5.1f}% · "
+              f"90-й перц {np.percentile(_e, 90) * 100:5.1f}%  ⇐ строка развёртки должна быть ЕЮ")
     print(f"    цвет |Δchroma| — лучший ПЛОСКИЙ признак, бар  {_auc(*[cat(x) for x in col]):9.4f}")
     return 0
 
