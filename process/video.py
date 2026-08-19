@@ -970,11 +970,142 @@ def _pixel_cells(law, th_y, th_x, hw):
     return jy, jx
 
 
+def _cell_pixels(law, th_y, th_x, hw):
+    """У КАЖДОЙ КЛЕТКИ СЕТЧАТКИ — СВОЙ ПИКСЕЛЬ. Прямое к `_pixel_cells`, тем же законом и в том же
+    теле: `x = f·tan θ + x₀`. Отдаёт (строки, столбцы) — ДРОБНЫЕ, потому что клетка не обязана
+    попадать в центр пикселя.
+
+    ⊙ Три потребителя, и все — НАРУЖУ: место вещи в кадре (указание пальцем ⊕ показ), фовея
+    (она круг В ПИКСЕЛЯХ, а спрашивают её у клеток) и равномерное поле V1, которое живёт на кадре.
+    Держать у каждого свой перевод значило бы завести три правды об одном — дом это уже ловил
+    маской, у которой IoU с вещью выходил 0.000 при 179 масках в кадре."""
+    th, tw = int(hw[0]), int(hw[1])
+    f = 0.5 * tw / max(math.tan(math.radians(float((law or {}).get("fov_deg", 60.0))) * 0.5), 1e-9)
+    cx = float((law or {}).get("heading_frac", 0.5)) * tw - 0.5
+    cy = float((law or {}).get("horizon_frac", 0.5)) * th
+    return (cy + np.tan(np.asarray(th_y, float)) * f,
+            cx + np.tan(np.asarray(th_x, float)) * f)
 
 
-def _segment_objects(frames, depth=None, out_hw=None, law=None, image=None, conf=None,
-                     noise=None, scene=None):
-    """ПРЕДМЕТЫ — ЧЕРЕЗ СЦЕНУ, И ЭТО ТЕПЕРЬ ЕДИНСТВЕННЫЙ ПУТЬ. Тонкая обёртка, а не второй орган.
+def _fov_cells(fov, scene, law):
+    """ФОВЕЯ, СПРОШЕННАЯ У КЛЕТОК. Круг высокой остроты объявлен В КАДРЕ (он и есть плотность
+    выборки), очертания живут на углах — значит спрашивать надо на одной сетке: клетка в фовее,
+    если её пиксель в круге. Тем же переводом, что и всё остальное."""
+    if fov is None or scene is None or getattr(scene, "th_y", None) is None:
+        return None
+    hw = np.shape(fov)
+    if len(hw) != 2:
+        return None
+    py, px = _cell_pixels(law, scene.th_y, scene.th_x, hw)
+    jy = np.clip(np.round(py).astype(int), 0, hw[0] - 1)
+    jx = np.clip(np.round(px).astype(int), 0, hw[1] - 1)
+    return np.asarray(fov, bool)[jy[:, None], jx[None, :]]
+
+
+def _grow_cells(m, deg, th):
+    """РАЗРАСТИТЬ УГЛОВУЮ МАСКУ НА ЗАДАННЫЙ УГОЛ, а не на число клеток.
+
+    ⭐⭐ ПИКСЕЛЬНАЯ КОНСТАНТА ПЕРЕВОДИТСЯ В ГРАДУСЫ, А НЕ В КЛЕТКИ (Игорь 08-19). Сетчатка
+    логарифмична по эксцентриситету: клетка у края поля в двенадцать раз крупнее фовеальной, и
+    «шесть отсчётов → шесть клеток» дало бы в углу кадра впятеро больший радиус, чем был. Вопрос же
+    у сборщика по всему полю один и тот же — «касаются ли», «есть ли между ними узкий зазор», — и
+    задаётся он в УГЛЕ.
+    ⊙ Считается развёрткой, а не морфологией: маска булева, значит «есть ли включённая в пределах
+    ±r» — это разность накопленной суммы на границах окна, а сами границы даёт `searchsorted` по тем
+    же углам. Один проход по строкам ⊕ один по столбцам вместо итераций дилатации.
+    ⚠ Окно прямоугольное в углах (у морфологии был ромб): на радиусе в единицы клеток разница
+    меньше самой клетки."""
+    a = np.asarray(m, dtype=bool)
+    r = math.radians(float(deg))
+    Y, X = np.asarray(th[0], float), np.asarray(th[1], float)
+    if a.shape != (len(Y), len(X)):
+        return a
+    def _win(A):
+        # ⚠⚠ УГОЛ, НО НЕ МЕЛЬЧЕ СОБСТВЕННОЙ КЛЕТКИ. Мерено 08-19: чистый угол у края поля меньше
+        # клетки (0.176° против 1.36°), и «касаются ли» там не срабатывает ВОВСЕ — сборщик сделал
+        # 9 слияний вместо 70, найдено 49.2 → 41.0%. Соседство есть вопрос к РАЗРЕШЕНИЮ: сетка не
+        # умеет говорить о зазоре тоньше своей клетки, значит окно не бывает у́же соседа. Тот же
+        # закон разрешимости, что у глубины и у формы, только здесь он ставит ПОЛ, а не вес.
+        n, i = len(A), np.arange(len(A))
+        hi = np.maximum(np.searchsorted(A, A + r, side="right"), np.minimum(i + 2, n))
+        lo = np.minimum(np.searchsorted(A, A - r, side="left"), np.maximum(i - 1, 0))
+        return lo, hi
+
+    _lx, _hx = _win(X)
+    _ly, _hy = _win(Y)
+    cs = np.zeros((a.shape[0], a.shape[1] + 1), np.int32)
+    cs[:, 1:] = np.cumsum(a, axis=1)
+    out = (cs[:, _hx] - cs[:, _lx]) > 0
+    cv = np.zeros((out.shape[0] + 1, out.shape[1]), np.int32)
+    cv[1:, :] = np.cumsum(out, axis=0)
+    return (cv[_hy, :] - cv[_ly, :]) > 0
+
+
+def _grain_bar(px_bar, th=None, cellpx=None):
+    """БАР ПЛОЩАДИ НА ТОЙ СЕТКЕ, ГДЕ ЛЕЖИТ МАСКА — постоянным числом КЛЕТОК, а не отсчётов кадра.
+
+    ⭐⭐ У СЕТЧАТКИ ЗАКОН ЗЕРНА ВСТРОЕН В САМУ СЕТКУ. Шаг объявлен как `atan(1/f)` в фовее и растёт
+    по `(1+e)`, то есть ФОВЕАЛЬНАЯ КЛЕТКА ТОЖДЕСТВЕННА ПИКСЕЛЮ ИСТОЧНИКА, а площадь клетки идёт как
+    `(1+e)²`. Значит постоянное число КЛЕТОК И ЕСТЬ `зерно(e) = порог·((1+e)/2)²` — тот самый закон,
+    которым сегментация уже режет обнаружение (`vision-channel.md` II ③). Пересчитывать нечего:
+    надо лишь назвать САМО ЧИСЛО клеток.
+    ⚠⚠ НО САМО ЧИСЛО КЛЕТОК БЕРЁТСЯ ПО СИЛЕ ГАРАНТА, А НЕ ПО ТОЧКЕ ЗАКОНА. Оба числа, которые сюда
+    приходят, — ГАРАНТЫ («кусок слишком мелок, чтобы что-то значить», «часть меньше этой не часть»),
+    а не измерения, поэтому переезд обязан сохранить их СИЛУ: ту же долю поля зрения, что они
+    занимали в кадре. Калибровать их точкой закона («на `e = 1` дать ровно прежний порог» ⇒ ÷4)
+    ПРОБОВАНО и хуже: закон зерна выведен для ОБНАРУЖЕНИЯ вещи, а не для частей уже найденной, и
+    вещи живут не у границы фовеи, а по всему полю, где клетка крупнее пикселя в разы.
+    ⊙ Мерено 08-19 обеими калибровками: найденность у них ОДНА (41.0%), расходится личность —
+    ⇒ число живёт у памяти предмета, а не у сегментации, и судить его надо `object_vitals`:
+    доживаемость 0.276 у закона против **0.304** у силы, немых у структуры 91% против 85%.
+    ⊙ Пиксельной маске (фовея, показ, судья) отдаётся прежнее число: там сетка равномерна."""
+    if th is None or cellpx is None:
+        return max(1, int(round(float(px_bar))))
+    _cells = float(len(th[0]) * len(th[1]))
+    _pix = float(int(cellpx[2]) * int(cellpx[3]))
+    return max(1, int(round(float(px_bar) * _cells / max(_pix, 1.0))))       # ГАРАНТ
+
+
+def _mask_extent(mask, th=None):
+    """ПРОТЯЖЁННОСТЬ МАСКИ — площадь, не зависящая от того, на какой сетке маска лежит. У пиксельной
+    это её же число отсчётов (сетка равномерна), у угловой — сумма СОБСТВЕННЫХ площадей клеток в
+    квадрате тангенса, потому что у сетчатки шаг растёт от фовеи к краю.
+    ⊙ Нужна там, где размер вещи сравнивают с размером другой вещи (октава грубого пути): считать
+    его в КЛЕТКАХ значило бы объявить дальнюю вещь мельче ближней только за то, что она сбоку."""
+    m = np.asarray(mask, dtype=bool)
+    if th is None:
+        return float(m.sum())
+    dv = np.gradient(np.tan(np.asarray(th[0], float)))
+    dh = np.gradient(np.tan(np.asarray(th[1], float)))
+    ys, xs = np.where(m)
+    return float((dv[ys] * dh[xs]).sum())
+
+
+def _g_cells(ys, xs, mshape, g, cellpx=None):
+    """ТОЧКИ МАСКИ → КЛЕТКИ РАВНОМЕРНОГО ПОЛЯ V1 (G×G по кадру). Один перевод на весь дом.
+
+    ⊙ Поле энергии V1 считается по КАДРУ на своей равномерной сетке, поэтому маске надо сказать,
+    куда её точки на неё ложатся. Пиксельная маска ложится линейно (обе сетки равномерны по кадру);
+    угловая — только через свой пиксель, иначе повторяется ровно та ошибка, из-за которой маски
+    когда-то оказывались «все не там»: у сетчатки шаг растёт от фовеи к краю.
+    ⚠ Третья сетка здесь и видна как долг: у коры окно V2 постоянно в КОРКОВОЙ мере, то есть в
+    клетках, и угловая сетка уже логарифмична — равномерная G×G наш артефакт, не физика."""
+    gy, gx = int(g[0]), int(g[1])
+    if cellpx is None:
+        cy = (np.asarray(ys) * (gy / float(mshape[0]))).astype(int)
+        cx = (np.asarray(xs) * (gx / float(mshape[1]))).astype(int)
+    else:
+        py, px, ph, pw = cellpx
+        cy = (np.asarray(py)[ys] * (gy / float(ph))).astype(int)
+        cx = (np.asarray(px)[xs] * (gx / float(pw))).astype(int)
+    return np.clip(cy, 0, gy - 1), np.clip(cx, 0, gx - 1)
+
+
+
+
+def _scene_for(depth=None, law=None, image=None, conf=None, noise=None, scene=None):
+    """СЦЕНА, НА КОТОРОЙ ЖИВУТ ОЧЕРТАНИЯ. Живая принимается как есть; своя строится ровно тем же
+    путём, каким её строит тракт. Отдаёт (сцена, закон, углы строк, углы столбцов) или None.
 
     ⊗⊗⊗⊗ СТРОИТЕЛЕЙ СЦЕНЫ БЫЛО ТРИ, А НЕ ДВА (мерено 08-17), и кормились они РАЗНЫМ:
         ездовой (`VideoStream`)   `near` ⊕ `conf` ⊕ `noise` ⊕ `img` ⊕ проезд, очертания ПОЛЕ
@@ -986,6 +1117,64 @@ def _segment_objects(frames, depth=None, out_hw=None, law=None, image=None, conf
     ⇒ Третья копия снесена, а здесь появились те же входы, что у ездового: кто может дать
     уверенность и шум — даёт, и тогда все пути судят ОДНУ величину.
     ⊙ `scene=` — уже построенная ЖИВАЯ сцена: если она есть, второй раз ничего не считается.
+    ⚠ Без объявленного закона источника предметов не будет: сцене нужен горизонт и поле зрения,
+    чтобы спросить у пола его форму. Раньше это молчало нулём (`law=None`), теперь — видно."""
+    if depth is None and scene is None:
+        return None
+    from process.scene import Scene
+    from process.eye_field import retina_angles
+    d = np.asarray(depth, dtype=float) if depth is not None else None
+    lw = dict(law or {})
+    lw.setdefault("fov_deg", 60.0)
+    lw.setdefault("horizon_frac", 0.5)
+    lw.setdefault("eye_h", 1.5)
+    if scene is not None and getattr(scene, "th_y", None) is not None:
+        return scene, lw, scene.th_y, scene.th_x      # ⊙ живая сцена — второй раз не считаем
+    if d is None:
+        return None
+    fpx = 0.5 * d.shape[1] / max(math.tan(math.radians(float(lw["fov_deg"])) * 0.5), 1e-9)
+    ty, tx = retina_angles(
+        float(lw.get("fovea_deg", 4.0)), float(lw["fov_deg"]),
+        math.degrees(math.atan(1.0 / fpx)),
+        math.degrees(math.atan((1.0 - float(lw["horizon_frac"])) * d.shape[0] / fpx)))
+    # ⊙ Уверенность и шум переносятся на углы ТОЙ ЖЕ выборкой, что и близость: у кого две
+    # выборки, у того две правды — правило, ради которого сетчатку и объявили одним местом.
+    _cf = None if conf is None else _sample_angles(np.asarray(conf, float), lw, ty, tx)
+    _nz = None if noise is None else _sample_angles(np.asarray(noise, float), lw, ty, tx)
+    # ⊗⊗⊗⊗ КАДР ПОДАВАЛСЯ СЦЕНЕ СЕРЫМ, И ЭТИМ МОЛЧА ОТКЛЮЧАЛСЯ ВЕСЬ ЦВЕТНОЙ ГОЛОС.
+    # Здесь стояло `_a[..., 0]` — один канал, — а `Scene._chroma_edge` требует ТРИ (оппонентные
+    # каналы `красный−зелёный`, `жёлтый−синий`) и при двумерном входе честно отдаёт `(None, None)`.
+    # Значит `edge` у этого пути не существовало ВОВСЕ, и разметка не могла спросить границу даже
+    # после того, как научилась. Поймано тем, что второй судья дал числа СОВПАДАЮЩИЕ ДО ПОСЛЕДНЕЙ
+    # ЦИФРЫ после реальной правки — правило дома: значит правка не в его тракте.
+    # ⊙ Каналы выбираются ПО УГЛАМ каждый своим проходом и складываются обратно: у выборки один
+    # закон на все величины, и заводить для цвета второй способ войти нельзя.
+    _im = None
+    if image is not None and np.ndim(image) >= 2:
+        _a = np.asarray(image, float)
+        _im = (_sample_angles(_a, lw, ty, tx) if _a.ndim == 2 else
+               np.stack([_sample_angles(_a[..., _k], lw, ty, tx)
+                         for _k in range(min(3, _a.shape[2]))], axis=-1))
+    sc = Scene().adopt(ty, tx)
+    sc.feed_sampled(_sample_angles(d, lw, ty, tx),
+                    conf=_cf, noise=_nz, img=_im,
+                    floor=_floor_by_angle(ty, float(lw["eye_h"])))
+    return sc, lw, ty, tx
+
+
+def _scene_masks(scene):
+    """ОЧЕРТАНИЯ СЦЕНЫ → МАСКИ НА ЕЁ ЖЕ УГЛАХ, крупные первыми. Ни перевода, ни второй сетки."""
+    lab = getattr(scene, "regions", None)
+    if lab is None or not np.isfinite(np.nanmax(lab)) or np.nanmax(lab) < 1:
+        return []
+    lab = np.asarray(lab)
+    out = [(lab == i) for i in range(1, int(np.nanmax(lab)) + 1)]
+    return sorted((m for m in out if m.any()), key=lambda m: -int(m.sum()))
+
+
+def _segment_objects(depth=None, out_hw=None, law=None, image=None, conf=None,
+                     noise=None, scene=None):
+    """ПРЕДМЕТЫ — ЧЕРЕЗ СЦЕНУ, И ЭТО ТЕПЕРЬ ЕДИНСТВЕННЫЙ ПУТЬ. Тонкая обёртка, а не второй орган.
 
     ⊗⊗⊗⊗ ЗДЕСЬ ЖИЛ ВТОРОЙ ПУТЬ К ПРЕДМЕТАМ, И ОН СНЕСЁН ВМЕСТЕ С `_depth_segments` (252 строки).
     Он строил связные области СВОИМ ходом — от окна кадров и карты диспаритета, в ПИКСЕЛЯХ, — тогда
@@ -994,74 +1183,25 @@ def _segment_objects(frames, depth=None, out_hw=None, law=None, image=None, conf
     поля, и почему «маска слипается, причина НЕ НАЙДЕНА» не находилась годами: причина была в том,
     что маски строил не тот, кто держал очертания.
 
-    ⊙ Имя оставлено, потому что его зовут ВОСЕМЬ проб. Они судят предметы — и обязаны судить те,
-    что живут, а не те, что считались вторым способом. Сама работа теперь одна: углы объявляет
-    `retina_angles`, данные кладутся на них, очертания растит сцена, а в пиксели маска поднимается
-    ТОЛЬКО наружу — тому, кто рисует.
-    ⚠ Без объявленного закона источника предметов не будет: сцене нужен горизонт и поле зрения,
-    чтобы спросить у пола его форму. Раньше это молчало нулём (`law=None`), теперь — видно.
-    ⊗ `gaze`, `fig`, `still` сняты из сигнатуры вместе со старым телом: их читал ПОРОГ ОБНАРУЖЕНИЯ,
-    локальный ко взгляду, а он жил в снесённом `_depth_segments`. Держать параметр, которого тело
-    не читает, значит обещать вызывающему влияние, которого нет."""
-    if depth is None and scene is None:
+    ⭐ ПОДЪЁМ В ПИКСЕЛИ ТЕПЕРЬ СПРАШИВАЕТСЯ, А НЕ СЛУЧАЕТСЯ САМ (08-19). Маска рождается на углах
+    сетчатки, и `out_hw` есть ПРОСЬБА перевести её наружу — тому, кто рисует, и тому, кто судит
+    против пиксельного эталона. Пока размер выводился молча из поданного кадра, весь объектный этаж
+    жил в пикселях по умолчанию, и это, а не чей-то выбор, запирало разрешение: угловая сетка при
+    удвоении входа растёт в 1.6 раза, а всё пиксельное — вчетверо.
+    ⊗ `frames` снят: тело его не читало, он служил ровно тем, что подсказывал РАЗМЕР для подъёма.
+    Держать параметр ради умолчания, которое мы и снимаем, значит обещать влияние, которого нет.
+    ⊗ `gaze`, `fig`, `still` сняты раньше вместе со старым телом: их читал ПОРОГ ОБНАРУЖЕНИЯ,
+    локальный ко взгляду, а он жил в снесённом `_depth_segments`."""
+    got = _scene_for(depth, law, image, conf, noise, scene)
+    if got is None:
         return []
-    from process.scene import Scene
-    from process.eye_field import retina_angles
-    d = np.asarray(depth, dtype=float) if depth is not None else None
-    if out_hw:
-        hw = tuple(out_hw)
-    elif np.ndim(frames) >= 3:
-        hw = tuple(np.shape(frames)[-3:-1])
-    elif d is not None:
-        hw = tuple(d.shape[:2])
-    else:
-        return []      # ⊙ без размера кадра переводить некуда, и молчать об этом нельзя
-    lw = dict(law or {})
-    lw.setdefault("fov_deg", 60.0)
-    lw.setdefault("horizon_frac", 0.5)
-    lw.setdefault("eye_h", 1.5)
-    if scene is not None and getattr(scene, "th_y", None) is not None:
-        sc, ty, tx = scene, scene.th_y, scene.th_x      # ⊙ живая сцена — второй раз не считаем
-    else:
-        fpx = 0.5 * d.shape[1] / max(math.tan(math.radians(float(lw["fov_deg"])) * 0.5), 1e-9)
-        ty, tx = retina_angles(
-            float(lw.get("fovea_deg", 4.0)), float(lw["fov_deg"]),
-            math.degrees(math.atan(1.0 / fpx)),
-            math.degrees(math.atan((1.0 - float(lw["horizon_frac"])) * d.shape[0] / fpx)))
-        # ⊙ Уверенность и шум переносятся на углы ТОЙ ЖЕ выборкой, что и близость: у кого две
-        # выборки, у того две правды — правило, ради которого сетчатку и объявили одним местом.
-        _cf = None if conf is None else _sample_angles(np.asarray(conf, float), lw, ty, tx)
-        _nz = None if noise is None else _sample_angles(np.asarray(noise, float), lw, ty, tx)
-        # ⊗⊗⊗⊗ КАДР ПОДАВАЛСЯ СЦЕНЕ СЕРЫМ, И ЭТИМ МОЛЧА ОТКЛЮЧАЛСЯ ВЕСЬ ЦВЕТНОЙ ГОЛОС.
-        # Здесь стояло `_a[..., 0]` — один канал, — а `Scene._chroma_edge` требует ТРИ (оппонентные
-        # каналы `красный−зелёный`, `жёлтый−синий`) и при двумерном входе честно отдаёт `(None, None)`.
-        # Значит `edge` у этого пути не существовало ВОВСЕ, и разметка не могла спросить границу даже
-        # после того, как научилась. Поймано тем, что второй судья дал числа СОВПАДАЮЩИЕ ДО ПОСЛЕДНЕЙ
-        # ЦИФРЫ после реальной правки — правило дома: значит правка не в его тракте.
-        # ⊙ Каналы выбираются ПО УГЛАМ каждый своим проходом и складываются обратно: у выборки один
-        # закон на все величины, и заводить для цвета второй способ войти нельзя.
-        _im = None
-        if image is not None and np.ndim(image) >= 2:
-            _a = np.asarray(image, float)
-            _im = (_sample_angles(_a, lw, ty, tx) if _a.ndim == 2 else
-                   np.stack([_sample_angles(_a[..., _k], lw, ty, tx)
-                             for _k in range(min(3, _a.shape[2]))], axis=-1))
-        sc = Scene().adopt(ty, tx)
-        sc.feed_sampled(_sample_angles(d, lw, ty, tx),
-                        conf=_cf, noise=_nz, img=_im,
-                        floor=_floor_by_angle(ty, float(lw["eye_h"])))
-    lab = getattr(sc, "regions", None)
-    if lab is None or not np.isfinite(np.nanmax(lab)) or np.nanmax(lab) < 1:
-        return []
-    lab = np.asarray(lab)
-    out = []
-    for i in range(1, int(np.nanmax(lab)) + 1):
-        sel = (lab == i)
-        if not sel.any():
-            continue
-        # ⊙ Если очертания УЖЕ в размере кадра, переводить нечего — тождество, а не выборка.
-        out.append(sel if sel.shape == hw else _mask_to_pixels(sel, lw, ty, tx, hw))
-    return sorted(out, key=lambda m: -int(np.asarray(m).sum()))
+    sc, lw, ty, tx = got
+    ms = _scene_masks(sc)
+    if not out_hw:
+        return ms
+    hw = tuple(out_hw)
+    # ⊙ Если очертания УЖЕ в спрошенном размере, переводить нечего — тождество, а не выборка.
+    return [m if m.shape == hw else _mask_to_pixels(m, lw, ty, tx, hw) for m in ms]
 
 
 _PARTS_MEMO: list = []                # [(кадр, маска, результат), …] — двоих хватает
@@ -1115,11 +1255,12 @@ def _object_parts_raw(frame, mask, min_px: "int | None" = None, kmax: int = 4, s
     1 when no split beats the bar (the object is one uniform thing). The old fixed k=5 carved EVERY
     object — even a plain sign — into 5 arbitrary clusters (probe 2026-07-06: foveal parts were
     ALWAYS ~5). Returns (label_map, part_ids) or (None, [])."""
-    from adapters.phase_visual import area_px as _area_px
-    min_px = _area_px(25) if min_px is None else int(min_px)   # ПЛОЩАДЬ ⇒ растёт как квадрат
+    # ⊙ Бар площади объявляет ЗОВУЩИЙ (`_grain_bar`): он один знает, на какой сетке лежит маска.
     arr = np.asarray(frame, dtype=float)
     if arr.ndim != 3 or mask is None or getattr(mask, "shape", None) != arr.shape[:2]:
         return None, []
+    from adapters.phase_visual import area_px as _area_px
+    min_px = _area_px(25) if min_px is None else int(min_px)   # ПЛОЩАДЬ ⇒ растёт как квадрат
     ys, xs = np.where(mask)
     if len(xs) < min_px * 2:
         return None, []
@@ -1299,6 +1440,11 @@ def _mask_chroma(frame, mask, field=None):
     if field is not None and m.any() and os.environ.get("BADDLE_CHROMA_FIELD", "1") != "0":
         _cf, _law, _th = field
         _cf = np.asarray(_cf, float)
+        if _cf.ndim == 3 and _cf.shape[2] >= 2 and _cf.shape[:2] == m.shape:
+            # ⭐ МАСКА УЖЕ НА СЕТКЕ ПОЛЯ — переводить нечего, она сама и есть выбор клеток.
+            v = _cf[m]
+            v = v[np.isfinite(v).all(-1)]
+            return np.zeros(2) if not v.size else np.asarray(v.mean(0)[:2], float)
         if _cf.ndim == 3 and _cf.shape[2] >= 2 and _th is not None:
             # ⚠ ПЕРЕВОД ТОЛЬКО ЗАКОНОМ УГЛОВ: у сетчатки шаг неравномерен, и линейное растяжение
             # промахивается тем сильнее, чем дальше от фовеи. Тот же закон, что у `_mask_to_pixels`.
@@ -1330,7 +1476,7 @@ def _mask_chroma(frame, mask, field=None):
 _STRUCT_N = 16   # oscillators of the part-graph FHRR signature (small — colour+role, not a texture map)
 
 
-def _object_structure(frame, mask, with_conf: bool = False):
+def _object_structure(frame, mask, with_conf: bool = False, min_px=None):
     """The object's STRUCTURE as a wave signature — «часть→целое», the piece the holistic contour is
     blind to (a mirror flips its parts but not its outline). Each part is bound (FHRR: phase addition,
     belief_core's binding primitive) to its ROLE (star ⊕ gravity-asym from _part_roles), and the parts
@@ -1339,7 +1485,7 @@ def _object_structure(frame, mask, with_conf: bool = False):
     algebra already in belief_core — no new mechanism, gravity is the order the asym axis needs. Returns
     a (2·_STRUCT_N,) real vector (cos⊕sin of the superposed phases), or None for a uniform 1-part object
     (no internal structure → the channel is silent, the object rides on form⊕colour)."""
-    parts, pids = _object_parts(frame, mask)
+    parts, pids = _object_parts(frame, mask, min_px=min_px)
     if parts is None or len(pids) < 2:
         return (None, 0.0) if with_conf else None
     roles = _part_roles(parts, pids)
@@ -1446,7 +1592,7 @@ def _texture_stat(E, sel, S, O):
     return v / (np.linalg.norm(v) + 1e-9)
 
 
-def _object_texture(frame, mask, retina, with_conf: bool = False, field=None):
+def _object_texture(frame, mask, retina, with_conf: bool = False, field=None, cellpx=None):
     """The object's SURFACE as a V1→V2 texture signature — «мех или гладкий клубок» INSIDE one outline,
     the facet form/colour/structure are all blind to (a cat and a ball of yarn can share the silhouette,
     the mean colour AND the part-graph; the WEAVE is what separates them). V1 = the Gabor bank already
@@ -1459,10 +1605,7 @@ def _object_texture(frame, mask, retina, with_conf: bool = False, field=None):
     a silhouette too small to carry a statistic (a silent channel — the object rides on form⊕colour⊕structure)."""
     m = np.asarray(mask, dtype=bool)
     ys, xs = np.where(m)
-    if len(xs) < 64:
-        return (None, 0.0) if with_conf else None
-    y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
-    if min(y1 - y0, x1 - x0) < 24:
+    if not len(xs):
         return (None, 0.0) if with_conf else None
     # ⭐⭐⭐⭐⭐ ФАКТУРА ЧИТАЕТСЯ У ПОЛЯ, А НЕ ДОБЫВАЕТСЯ ЗАНОВО. Поле энергии V1 считается РАЗ ЗА
     # ТИК (`_texture_boundary_step`), и маска лишь ВЫБИРАЕТ свои клетки. Прежде банк гонялся на
@@ -1475,15 +1618,24 @@ def _object_texture(frame, mask, retina, with_conf: bool = False, field=None):
     if field is not None:
         _Ef, _g = field
         gy, gx = int(_g[0]), int(_g[1])
-        _sy, _sx = float(gy) / float(m.shape[0]), float(gx) / float(m.shape[1])
-        _cy = np.clip((ys * _sy).astype(int), 0, gy - 1)
-        _cx = np.clip((xs * _sx).astype(int), 0, gx - 1)
+        _cy, _cx = _g_cells(ys, xs, m.shape, (gy, gx), cellpx)
         sel = np.zeros(gy * gx, bool)
         sel[_cy * gx + _cx] = True
         v = _texture_stat(np.asarray(_Ef).reshape(-1, gy * gx), sel, S, O)
         if v is None:
             return (None, 0.0) if with_conf else None
         return (v, float(int(sel.sum())) / float(gy * gx)) if with_conf else v
+    # ⭐⭐ БАРЫ У ДВЕРИ ПРИНАДЛЕЖАТ ВЫРЕЗКЕ, А НЕ ГРАНИ (08-19). Здесь они стояли ОБЩИМИ, и это
+    # молчаливо связывало фактуру с плотностью источника: «64 отсчёта» и «сторона 24 отсчёта» —
+    # предусловия ЭТОЙ ветви, где сетка строится из бокса (`min_side // 10`). У ветви поля своя
+    # достаточность, и она уже проверяется там, где считается статистика (`_texture_stat` требует
+    # четырёх клеток) — то есть в величине, которой грань живёт, а не в отсчётах чужой сетки.
+    # ⊗ Мерено 08-19 при переезде этажа на углы: бар стороны закрывал 61.5% масок на клетках против
+    # 15.4% на пикселях, хотя клеток поля маска выбирает столько же (176 против 200) — грань
+    # умирала не оттого, что мерить нечего, а оттого, что её спрашивали в чужих отсчётах.
+    y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
+    if len(xs) < 64 or min(y1 - y0, x1 - x0) < 24:
+        return (None, 0.0) if with_conf else None
     grid = int(np.clip(min(y1 - y0, x1 - x0) // 10, 6, 16))
     loc = np.asarray(retina.encode_local(np.asarray(frame)[y0:y1, x0:x1], grid=grid))
     C = retina.n_channels
@@ -2126,10 +2278,11 @@ class VideoStream:
         # цикла (`_mask_to_pixels` по меткам ⊕ сортировка по площади); теперь она есть вызов с
         # УЖЕ ПОСТРОЕННОЙ сценой, то есть ничего не пересчитывает, а только переводит наружу.
         _scn = getattr(self, "_scene", None)
-        self._last_masks = (_segment_objects(None, None, out_hw=(H, W),
-                                             law=(getattr(self, "_depth_law", None) or {}),
-                                             scene=_scn)
-                            if _scn is not None else [])
+        # ⭐ ОЧЕРТАНИЯ ОСТАЮТСЯ НА УГЛАХ (08-19). Здесь стоял подъём ВСЕХ областей в пиксели каждый
+        # толстый тик — и он был не носителем, а привычкой: в пикселях нуждаются ровно двое, фовея
+        # (ей нужна ГУСТАЯ выборка под взглядом) и тот, кто рисует или судит. Оба берут перевод
+        # себе, поштучно; объектный этаж читает те же клетки, на которых очертания и выросли.
+        self._last_masks = _scene_masks(_scn) if _scn is not None else []
         # MT motion-coherence layer — an available slice of vision (drive preview + the reading arc's input).
         # On a plain scene the map is faint/empty; on a motion-defined form (text from flicker) the figure
         # lifts out where energy sees only noise (probe 2026-07-13). Computed on the mono path only (stereo
@@ -2185,10 +2338,18 @@ class VideoStream:
         self._last_form_colour = None
         self._last_structure = None
         self._last_texture = None
-        if self._last_masks:
+        # ⊙⊙ ФОВЕЯ ЧИТАЕТ ПИКСЕЛИ, И ЭТО ЗАКОННО — «густо, но мало»: узнавание живёт на плотной
+        # выборке под взглядом. Но круг фовеи объявлен в кадре, а очертания теперь в клетках, и
+        # спрашивать их надо на ОДНОЙ сетке: клетка попадает в фовею, если её пиксель в круге.
+        # ⊙ Наверх поднимается РОВНО ОДНА маска — та, что под взглядом, — вместо всех подряд.
+        _fcell = _fov_cells(fov, self._scene, getattr(self, "_depth_law", None) or {})
+        if self._last_masks and _fcell is not None:
             best = max(self._last_masks,
-                       key=lambda m: int((m & fov).sum()) if m.shape == fov.shape else 0)
-            if best.shape == fov.shape and int((best & fov).sum()) > 4:
+                       key=lambda m: int((m & _fcell).sum()) if m.shape == _fcell.shape else 0)
+            if best.shape == _fcell.shape and int((best & _fcell).sum()) > 4:
+                _sc0 = self._scene
+                best = _mask_to_pixels(best, getattr(self, "_depth_law", None) or {},
+                                       _sc0.th_y, _sc0.th_x, (H, W))
                 self._last_shape = _shape_signature(best)
                 self._last_form_colour = _mask_chroma(arr, best)   # the object's colour, from its own pixels
                 self._last_structure = _object_structure(arr, best)   # the part-graph «часть→целое» wave signature
@@ -2337,11 +2498,15 @@ class VideoStream:
         per-object store. Only objects that resonate with SOMETHING taught are returned (honest silence)."""
         out = []
         arr = self._last_frame_arr
-        if not self._last_masks or arr is None:
+        _sc_c = getattr(self, "_scene", None)
+        if not self._last_masks or arr is None or _sc_c is None:
             return out
-        for m in sorted(self._last_masks, key=lambda mm: -int(mm.sum()))[:max_objects]:
+        # ⊙ ЯЗЫК СПРАШИВАЕТ ПО ТРЕБОВАНИЮ, А НЕ КАЖДЫЙ ТИК — поэтому перевод очертаний в пиксели
+        # берётся ЗДЕСЬ и только для тех вещей, о которых спросили. Грани читают кадр, как и фовея.
+        _lw_c = getattr(self, "_depth_law", None) or {}
+        for _mc in sorted(self._last_masks, key=lambda mm: -int(mm.sum()))[:max_objects]:
+            m = _mask_to_pixels(_mc, _lw_c, _sc_c.th_y, _sc_c.th_x, np.shape(arr)[:2])
             try:
-                _sc_c = getattr(self, "_scene", None)
                 col = _mask_chroma(arr, m, field=(
                     None if _sc_c is None or getattr(_sc_c, "chroma", None) is None else
                     (_sc_c.chroma, getattr(self, "_depth_law", None), (_sc_c.th_y, _sc_c.th_x))))
@@ -2658,7 +2823,8 @@ class VideoStream:
         наружу, а не пересчитывается там своим способом.
         """
         _res_f = None
-        self._foreign_px = None      # ⊙окно: пиксельный ответ читает `SensorsMixin._object_comparable_step`
+        self._foreign_px = None      # ⊙окно: пиксельный ответ читает `foreign_motion_gate` (окна в кадре)
+        self._foreign_cells = None   # ⊙окно: тот же ответ НА УГЛАХ — его читает объектный этаж
         # ⭐⭐⭐⭐⭐ ЧТО ДВИЖЕТСЯ САМО — ЭТО ТО, ЧТО ДВИЖЕТСЯ НЕ ТАК, КАК ЕГО ОКРУЖЕНИЕ.
         # ⊙⊙ ВЗЯТО У СЕТЧАТКИ, А НЕ ПРИДУМАНО. У позвоночных есть ганглиозные клетки
         # object-motion-sensitive (Ölveczky · Baccus · Meister, Nature 2003; J Neurosci 2008):
@@ -2684,7 +2850,8 @@ class VideoStream:
             _dev = np.hypot(_vx - _sx, _vy - _sy)     # насколько я иду не как соседи
             _rip = np.sqrt(np.maximum(_uf2(_dev * _dev, _K), 0.0)) + 1e-3   # рябь окружения
             _odd = (_dev > _rip) & (_cf > np.median(_cf))
-            _res_f = _sample_angles(_odd.astype(np.float32), law, _thy, _thx) > 0.5
+            _res_f = self._foreign_cells = _sample_angles(
+                _odd.astype(np.float32), law, _thy, _thx) > 0.5
             if hw is not None:
                 self._foreign_px = _mask_to_pixels(_res_f, law, _thy, _thx, hw)
         return _res_f

@@ -90,6 +90,7 @@ class Scene:
         self.flow = None        # ход направления между тиками (рад/с)
         self.figure = None      # «торчит ли» — отношение ходов
         self.regions = None     # очертания: метки связных областей
+        self.img = None         # ВИД на тех же углах — то, из чего цвет, граница и грани предмета
         self.chroma = None      # ⊙окно: оппонентные каналы; читает `scene_truth_probe`
         self.edge = None        # ⊙окно: ГРАНИЦА — разрыв дальности ⊕ цвета; читает `scene_truth_probe`
         self.tau = None         # время до контакта, с
@@ -121,7 +122,7 @@ class Scene:
         if self.th_y is None:
             return self
         n = np.asarray(near, float)
-        self._img = img
+        self.img = img          # ⊙окно: ВИД на углах сетчатки — читают грани предмета
         self.conf = (np.clip(np.nan_to_num(np.asarray(conf, float), nan=0.0), 0.0, 1.0)
                      if conf is not None and np.shape(conf) == n.shape
                      else np.where(np.isfinite(n), 1.0, 0.0))
@@ -178,7 +179,7 @@ class Scene:
         # разрыв обязан быть посчитан РАНЬШЕ неё. Прежний порядок отдал бы ей `edge` ПРОШЛОГО тика
         # (а на первом — `None`), и правка выглядела бы работающей, будучи сдвинутой на такт: ровно
         # тот молчаливый стык, который не падает и не виден ни одному счётчику.
-        self.chroma, self.edge = self._chroma_edge(getattr(self, "_img", None))   # ⊙окно: `chroma` читает `scene_truth_probe`
+        self.chroma, self.edge = self._chroma_edge(self.img)   # ⊙окно: `chroma` читает `scene_truth_probe`
         # ⊙окно: НЕПОХОЖЕСТЬ НА ПОВЕРХНОСТЬ ПОДО МНОЙ — читает `eye_field` (сцепление `mu`)
         self.unlike = self._look_unlike()
         self.regions = self._regions()
@@ -299,7 +300,7 @@ class Scene:
         порога в единицах мира она не требует.
         ⚠ Медиана берётся по КОНЕЧНЫМ отсчётам опоры: сетчатка угловая, и у самого низа часть
         направлений уходит за край источника — обычная медиана травила бы всё поле одним `nan`."""
-        img = getattr(self, "_img", None)
+        img = self.img
         if img is None or np.ndim(img) != 3 or self.z is None:
             return None
         im = np.asarray(img, dtype=np.float32)

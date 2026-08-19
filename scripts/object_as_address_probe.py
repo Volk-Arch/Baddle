@@ -75,7 +75,7 @@ def main():
             # ∝ √площадь / близость. Абсолютная шкала не нужна — важен РАЗБРОС внутри одного oid.
             if dp is not None:
                 from process.video import _segment_objects
-                for m in (_segment_objects(None, dp) or [])[:5]:
+                for m in (_segment_objects(dp, out_hw=np.shape(dp)[:2]) or [])[:5]:
                     mm = np.asarray(m, dtype=bool)
                     if mm.sum() < 16:
                         continue

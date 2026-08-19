@@ -207,6 +207,11 @@ def main() -> int:
               for m in (_asm if _asm else (getattr(_vs, "_last_masks", None) or []))]
         globals()["_MASK_SRC"] = "СОБРАННЫЕ объектным этажом" if _asm else "сырые области тика"
         _scn = getattr(_vs, "_scene", None)
+        # ⭐ ЭТАЖ ЖИВЁТ НА УГЛАХ, ЭТАЛОН — В ПИКСЕЛЯХ, И ПЕРЕВОД БЕРЁТ СУДЬЯ (08-19). Пока он стоял
+        # в тракте, вся сегментация платила пиксельную цену ради того, чтобы её было чем судить.
+        if ms and _scn is not None and getattr(_scn, "th_y", None) is not None                 and np.shape(ms[0]) != fr.shape[:2]:
+            from process.video import _mask_to_pixels as _m2p
+            ms = [_m2p(m, _lw, _scn.th_y, _scn.th_x, fr.shape[:2]) for m in ms]
         if _scn is not None and getattr(_scn, "conf", None) is not None:
             _conf_seen.append(float(np.nanmean(_scn.conf)))
         if not len(ms) and _scn is None:

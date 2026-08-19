@@ -97,7 +97,7 @@ def stripes(fr, y0, y1, x0, x1, rgb, step=3):
 
 def masks_of(fr, d):
     set_retina(fr.shape[1])
-    return [np.asarray(m, dtype=bool) for m in (_segment_objects(fr, d) or [])]
+    return [np.asarray(m, dtype=bool) for m in (_segment_objects(d, out_hw=np.shape(d)[:2]) or [])]
 
 
 def hits(ms, y0, y1, x0, x1):

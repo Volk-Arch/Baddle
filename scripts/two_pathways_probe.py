@@ -78,7 +78,7 @@ def main():
         _fk = ({k: v for k, v in _rec.feed_kwargs(i).items() if k in ('depth', 'frame_right')}
                if _rec is not None and _rec.has_depth else {})
         dp = _fk.get('depth')
-        ms = _segment_objects(None, dp) if dp is not None else []
+        ms = _segment_objects(dp, out_hw=np.shape(dp)[:2]) if dp is not None else []
         drv_counts.append(len(ms) if ms else 0)
         # у пятен нет идентичности до узнавания, поэтому непрерывность меряю ПОЛОЖЕНИЕМ:
         # доля пятен этого кадра, у которых есть пятно прошлого кадра ближе 5% ширины

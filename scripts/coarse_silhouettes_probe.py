@@ -84,7 +84,7 @@ def main():
     cont = []
     for i in range(n):
         dp = nearness(np.asarray(depths[i], dtype=float))
-        cur = _segment_objects(None, dp) or []
+        cur = _segment_objects(dp, out_hw=np.shape(dp)[:2]) or []
         ms = coarse_segments(dp)
         cur_c.append(len(cur))
         new_c.append(len(ms))

@@ -102,7 +102,7 @@ def main():
     for i in range(n):
         arr = _rec.frame(i)
         dp = _dep(i)
-        for m in (_segment_objects(None, dp) or [])[:5]:
+        for m in (_segment_objects(dp, out_hw=np.shape(dp)[:2]) or [])[:5]:
             mm = np.asarray(m, dtype=bool)
             ys, xs = np.where(mm)
             if len(xs) < 4:

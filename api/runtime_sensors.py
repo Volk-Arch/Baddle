@@ -614,81 +614,59 @@ class SensorsMixin:
         return arr, depth, conf, noise, None
 
     def _object_shapes_step(self, arr, conf, depth, law, masks, noise, scene):
-        """ОЧЕРТАНИЯ: закон источника ⊕ маски. Готовые принимаются, своих не растит второй раз."""
-        import numpy as _np
-        try:
-            # ⊙⊙ КАДР ОТДАЁТСЯ ГРАНИЦЕ, а прежде здесь стоял `None` — то есть объектный адрес строился
-            # на границе, которая кадра НЕ ВИДЕЛА никогда: ни яркости, ни цвета, ни фактуры, одна
-            # глубина. Кадр всё это время лежал рядом (`arr`).
-            # ⊗⊗⊗⊗ ЗАКОН ИСТОЧНИКА ОБЯЗАТЕЛЕН С 08-13, И БЕЗ НЕГО ЭТАЖ МОЛЧА МЁРТВ. `figure`
-            # сменила вопрос с «что торчит над медианой» на «что не ХОДИТ как пол», а ожидаемый ход
-            # пола есть ГЕОМЕТРИЯ ИСТОЧНИКА (`Z = h·f/dy`) — поле её не выводит и не подменяет
-            # выборкой. Нет закона ⇒ у органа НЕТ ВОПРОСА, и `_depth_segments` честно отдаёт `[]`.
-            # ⚠⚠ Честно — но НЕ ЗАМЕТНО: пустой список читается как «нечего показывать», а не как
-            # «меня не спросили». Мерено `object_truth_probe`: масок на кадр медиана **0**, найдено
-            # **0 из 1023** эталонных вещей. Заглушка хуже отсутствия — отсутствие упало бы.
-            # ⊙ Владелец закона тут один и он рядом: тот же `VideoStream`, что принял его от мира.
-            # ⊙ Закон, ОБЪЯВЛЕННЫЙ вызывающим, старше выведенного умолчания: он знает,
-            # чем снят кадр, а умолчание — только то, что его не спросили.
-            _law = law or getattr(getattr(self, "_video_stream", None), "_depth_law", None)
-            # ⭐⭐⭐⭐⭐ ТРЕТИЙ ВХОД ИДЁТ ЧЕРЕЗ СЦЕНУ, КАК И ОСТАЛЬНЫЕ ДВА. Здесь стоял ПРЯМОЙ вызов
-            # `_segment_objects` — второй путь к предметам, из-за которого этот вход давал НОЛЬ
-            # масок на 200 кадрах, пока поле находило десятки областей. Каждый дубль 08-16 висел
-            # ровно на втором способе войти, поэтому лечится не переписыванием потребителя, а тем,
-            # что вход ОДИН: углы объявляет `retina_angles`, данные кладутся на них, очертания
-            # растит сцена.
-            # ⊗⊗⊗⊗ ЗАКОН ИСТОЧНИКА НА ЭТОМ ВХОДЕ ОТСУТСТВОВАЛ — И ЭТО, А НЕ СЕГМЕНТАЦИЯ, ДАВАЛО НОЛЬ
-            # ПРЕДМЕТОВ. `_depth_law` заполняет `VideoStream`, приняв кадр от мира; сюда кадр
-            # приходит ПОМИМО него, и закон оставался `None`. Прежний прямой вызов сегментации
-            # получал `law=None` и не мог спросить у пола его ФОРМУ — отсюда «масок медиана 0,
-            # найдено 0 из 1023 эталонных вещей», записанное как дефект этажа.
-            # ⊙ Закон, которого нет, ВЫВОДИТСЯ из того, что известно: горизонт посередине и поле
-            # зрения источника. Это не выдумка числа, а объявление умолчания ВСЛУХ — и если оно
-            # неверно, оно неверно ЗАМЕТНО, а не молча даёт ноль.
-            if not _law:
-                _hw0 = _np.shape(arr)[:2]
-                _law = {"fov_deg": 60.0, "horizon_frac": 0.5, "eye_h": 1.5,
-                        "declared": False}     # ⊙окно: закон НЕ объявлен источником; читает `object_vitals_probe`
-            # ⚠⚠ ЗДЕСЬ СТОЯЛО `masks = None`, И ОНО ЗАТИРАЛО ОДНОИМЁННЫЙ ПАРАМЕТР. Готовые очертания
-            # приходили (шесть штук, мерено трассировкой), и тут же обнулялись, а подъём считался
-            # заново — правка выглядела рабочей и не делала НИЧЕГО. Тот же класс, что уже поймали
-            # часом раньше со `scene`: локальное имя, совпавшее с параметром, есть молчаливый стык.
-            if depth is not None and _law:
-                # ⊗⊗⊗⊗ ЗДЕСЬ СТОЯЛА ТРЕТЬЯ КОПИЯ СТРОИТЕЛЯ СЦЕНЫ — своя `Scene`, свои углы, своя
-                # выборка, свой подъём масок в пиксели. Ровно то же делает `_segment_objects`, и
-                # копия отличалась лишь ТЕМ, ЧЕМ КОРМИЛА (серый кадр против ничего) — то есть
-                # третий путь к одной вещи с ТРЕТЬИМ набором свидетельств. 08-16 свели ОРГАН и
-                # оставили врозь СВИДЕТЕЛЬСТВО; здесь оно сводится.
-                # ⊙⊙ УВЕРЕННОСТЬ ТЕПЕРЬ ДОХОДИТ И СЮДА. Прежде у этого входа её не было ПО
-                # УСТРОЙСТВУ — глубина приходила готовой снаружи, — и `figure × conf` вырождался в
-                # тождество. Пара глаз подаётся в `feed_visual_field`, орган её зарабатывает тем же
-                # `_earned_disparity`, и сюда приезжает тройка: карта ⊕ уверенность ⊕ шум.
-                # ⚠ Кто по-прежнему даёт глубину ГОТОВОЙ, тот и получит `conf=None` — но теперь это
-                # его выбор, а не отсутствие возможности, и он виден `gift_depth_probe`.
-                # ⭐⭐⭐⭐ ЖИВАЯ СЦЕНА ПРИНИМАЕТСЯ, А НЕ СТРОИТСЯ ЗАНОВО. Когда этот вход зовут из
-                # ездового тика, сцена этого кадра УЖЕ построена — на тех же углах, с полным
-                # свидетельством (уверенность ⊕ шум ⊕ картинка ⊕ проезд). Строить вторую значило бы
-                # завести третью выборку и второй набор очертаний на одном кадре: ровно тот класс,
-                # ради снятия которого зрение сводили в одно представление.
-                # ⊙ Без сцены (проба, чат, одиночный кадр) обёртка построит её сама — путь один в
-                # обоих случаях, разница лишь в том, есть ли уже готовое.
-                # ⭐ ГОТОВЫЕ ОЧЕРТАНИЯ ПРИНИМАЮТСЯ, А НЕ ПОДНИМАЮТСЯ ВТОРОЙ РАЗ. Ездовой тик уже
-                # перевёл области сцены в пиксели для руля (`_last_masks`), и размер у обоих
-                # потребителей ОДИН (мерено: 576×1024 у обоих) — значит второй перевод есть чистый
-                # дубль работы. Сцену ни один из них не пересчитывал и раньше; дублировался ПОДЪЁМ.
-                # ⊙ Нет готовых (проба, чат, одиночный кадр) — поднимаем сами, путь один.
-                if masks is None:
-                    from process.video import _segment_objects as _seg
-                    masks = _seg(arr, depth, out_hw=_np.shape(arr)[:2], law=_law, image=arr,
-                                 conf=conf, noise=noise, scene=scene) or None
-                else:
-                    masks = [_np.asarray(m, dtype=bool) for m in masks
-                             if _np.shape(m) == _np.shape(arr)[:2]] or None
-        except Exception:
-            masks = None
-        return masks or None
+        """ОЧЕРТАНИЯ: закон источника ⊕ сцена. Отдаёт (маски НА УГЛАХ, сцена, закон).
 
-    def _object_assemble_step(self, arr, depth, masks):
+        ⊗⊗⊗⊗ ЗАКОН ИСТОЧНИКА ОБЯЗАТЕЛЕН С 08-13, И БЕЗ НЕГО ЭТАЖ МОЛЧА МЁРТВ. `figure` сменила
+        вопрос с «что торчит над медианой» на «что не ХОДИТ как пол», а ожидаемый ход пола есть
+        ГЕОМЕТРИЯ ИСТОЧНИКА (`Z = h·f/dy`) — сцена её не выводит и не подменяет выборкой. Нет закона
+        ⇒ у органа НЕТ ВОПРОСА, и он честно отдаёт `[]`.
+        ⚠⚠ Честно — но НЕ ЗАМЕТНО: пустой список читается как «нечего показывать», а не как «меня не
+        спросили». Мерено `object_truth_probe`: масок на кадр медиана 0, найдено 0 из 1023 вещей.
+        ⊙ Закон, которого нет, ВЫВОДИТСЯ из известного и объявляется ВСЛУХ (`declared: False`) —
+        если он неверен, он неверен ЗАМЕТНО, а не молча даёт ноль.
+
+        ⭐⭐⭐⭐⭐ ТРЕТИЙ ВХОД ИДЁТ ЧЕРЕЗ СЦЕНУ, КАК И ОСТАЛЬНЫЕ ДВА. Здесь стоял прямой второй путь к
+        предметам, из-за которого этот вход давал НОЛЬ масок на 200 кадрах, пока поле находило
+        десятки областей. Живая сцена принимается, а не строится заново: когда зовут из ездового
+        тика, сцена этого кадра УЖЕ построена — на тех же углах и с полным свидетельством.
+        ⭐ ГОТОВЫЕ ОЧЕРТАНИЯ ПРИНИМАЮТСЯ, А НЕ РАСТЯТСЯ ВТОРОЙ РАЗ.
+        ⚠⚠ ЗДЕСЬ СТОЯЛО `masks = None`, И ОНО ЗАТИРАЛО ОДНОИМЁННЫЙ ПАРАМЕТР: готовые очертания
+        приходили и тут же обнулялись — локальное имя, совпавшее с параметром, есть молчаливый стык.
+
+        ⭐ И СЦЕНА ВЫХОДИТ НАРУЖУ ВМЕСТЕ С МАСКАМИ (08-19). Маска на углах без своих углов нема:
+        по ней нельзя ни прочесть форму (радиус меряется в тангенсе), ни взять цвет с поля, ни
+        сказать, где эта вещь в кадре. Отдавать её отдельно от сетки значило бы, что каждый
+        потребитель объявит углы сам — ровно то, чем этаж болел до 08-16."""
+        import numpy as _np
+        from process.video import _scene_for, _scene_masks
+        _law = law or getattr(getattr(self, "_video_stream", None), "_depth_law", None)
+        if not _law:
+            _law = {"fov_deg": 60.0, "horizon_frac": 0.5, "eye_h": 1.5,
+                    "declared": False}     # ⊙окно: закон НЕ объявлен источником; читает `object_vitals_probe`
+        try:
+            got = _scene_for(depth, _law, arr, conf, noise, scene)
+        except Exception:
+            got = None
+        if got is None:
+            return None, None, _law
+        sc, lw, _ty, _tx = got
+        if masks is None:
+            masks = _scene_masks(sc)
+        else:
+            masks = [_np.asarray(m, dtype=bool) for m in masks
+                     if _np.shape(m) == _np.shape(sc.z)]
+        return (masks or None), sc, lw
+
+    #: ⊙ УГОЛ, КОТОРЫЙ ЭТИ ОТСЧЁТЫ ЗАНИМАЛИ У ЖИВОГО МИРА (1024 px на 90° ⇒ 0.088° на отсчёт).
+    #: Оба числа — переведённые пиксельные константы сборщика, а не выведенные законы: «касаются»
+    #: было двумя отсчётами дилатации, «узкий зазор» — шестью. Держим их в УГЛЕ, потому что вопрос
+    #: одинаков по всему полю, тогда как клетка от фовеи к краю растёт двенадцатикратно.
+    #: ⊘ ДОЛГ НАЗВАН: вывести их из механизма (ширина каймы апертуры), а не из прежнего размера.
+    _SRC_DEG = 90.0 / 1024.0
+    _TOUCH_DEG = 2.0 * _SRC_DEG
+    _GAP_DEG = 6.0 * _SRC_DEG
+
+    def _object_assemble_step(self, cells, near, masks, th, cellpx):
         """СБОРЩИК: части ОДНОЙ вещи соединяются АДРЕСОМ — тем же законом согласия, что у узнавания.
 
         ⊙⊙ Стои́т ПОСЛЕ расщепителя и только в паре с ним имеет смысл. Сам по себе он мерен 08-18 как
@@ -706,10 +684,10 @@ class SensorsMixin:
         ms = [_np.asarray(m, dtype=bool) for m in masks]
         feats, confs = [], []
         for m in ms:
-            f = self._object_facets_step(arr, m)
+            f = self._object_facets_step(cells, m, th, cellpx)
             feats.append(None if f is None else f[0])
             confs.append(None if f is None else f[1])
-        _d = None if depth is None else _np.asarray(depth, dtype=float)
+        _d = None if near is None else _np.asarray(near, dtype=float)
         near = [(float(_np.median(_d[m])) if _d is not None and _d.shape == m.shape and m.any()
                  else None) for m in ms]
         from process.video import _facet_spans
@@ -764,13 +742,16 @@ class SensorsMixin:
                 continue
             _best[i] = _bi
             _bar_i[i] = float(_rest.mean() + _rest.std())
-        _grow = [_bd(m, iterations=2) for m in ms]
+        from process.video import _grow_cells
+        _gr = ((lambda m, d: _grow_cells(m, d, th)) if th is not None
+               else (lambda m, d: _bd(m, iterations=max(1, int(round(d / self._SRC_DEG))))))
+        _grow = [_gr(m, self._TOUCH_DEG) for m in ms]
         # ⊗⊗⊗⊗ ЦЕНА БЫЛА КВАДРАТИЧНОЙ ПО ЧАСТЯМ, И ЭТО ДЕЛАЛО СУДЬЮ НЕПРИГОДНЫМ. Разрастание для
         # амодальной достройки (`iterations=6`) считалось ВНУТРИ цикла по парам — то есть заново на
         # каждую пару, хотя от пары не зависит вовсе. Профиль продакшенного пути: 64 038 вызовов
         # `binary_dilation` за шесть толстых тиков, 43.9 с из 53 — сборщик один съедал пять шестых
         # тика. Величина при этом та же: разрастание маски есть свойство МАСКИ.
-        _grow6 = [_bd(m, iterations=6) for m in ms]
+        _grow6 = [_gr(m, self._GAP_DEG) for m in ms]
         _rng = _rsc = None
         if _d is not None and _d.shape == ms[0].shape:
             from scipy.ndimage import maximum_filter as _mx, minimum_filter as _mn
@@ -817,7 +798,7 @@ class SensorsMixin:
             out.setdefault(_find(i), []).append(m)
         return [_np.logical_or.reduce(v) if len(v) > 1 else v[0] for v in out.values()]
 
-    def _object_split_step(self, arr, masks):
+    def _object_split_step(self, masks, cellpx=None, th=None):
         """РАСЩЕПИТЕЛЬ ПО АДРЕСУ: маска рвётся там, где меняется то, ЧЕМ вещь себя называет.
 
         ⊗⊗⊗⊗ ЗАЧЕМ ИМЕННО ЭТОТ ПРИЗНАК. Мерено 08-18 четырьмя замерами подряд: на шве, где маска
@@ -836,7 +817,7 @@ class SensorsMixin:
         узнавания; уверенность входит ВЕСОМ, а не содержанием (фаза — содержание, conf — вес).
         ⊙ Бар субстрат-относителен: рвём там, где согласие ХУЖЕ, чем у остальных пар этой маски."""
         import numpy as _np
-        from process.video import _texture_stat
+        from process.video import _g_cells, _grain_bar, _texture_stat
         fld = getattr(getattr(self, "_video_stream", None), "_tex_field", None)
         proj = getattr(self, "_object_proj", None)
         if not masks or fld is None or proj is None:
@@ -845,8 +826,8 @@ class SensorsMixin:
         E = _np.asarray(E).reshape(-1, gy * gx)
         _ad = self._cortical_visual_adapter
         S, O = len(_ad.freqs), _ad.n_orientations
-        H, W = _np.shape(arr)[0], _np.shape(arr)[1]
         blk = max(2, int(round(_np.sqrt(0.006 * gy * gx) / 2.0)))     # заплата в КЛЕТКАХ поля
+        _bar = _grain_bar(64, th, cellpx)   # ⊙ «кусок, который стоит рвать» — в клетках своей сетки
         out = []
         # ⊙окно ЖИВОСТИ: механизм есть — доходит ли до него путь. Считаем, сколько масок пришло,
         # сколько РЕАЛЬНО разнято и почему остальные нет. Ноль расщеплений при выросших областях
@@ -856,12 +837,11 @@ class SensorsMixin:
             mm = _np.asarray(m, dtype=bool)
             ys, xs = _np.where(mm)
             _st_stat["masks_in"] += 1
-            if ys.size < 64:
+            if ys.size < _bar:
                 _st_stat["small"] += 1
                 out.append(mm)
                 continue
-            cy = _np.clip((ys * (gy / float(H))).astype(int), 0, gy - 1)
-            cx = _np.clip((xs * (gx / float(W))).astype(int), 0, gx - 1)
+            cy, cx = _g_cells(ys, xs, mm.shape, (gy, gx), cellpx)
             occ = _np.zeros((gy, gx), bool)
             occ[cy, cx] = True
             pats, phs, cfs = [], [], []
@@ -923,12 +903,12 @@ class SensorsMixin:
                 part = cells[cy, cx]
                 pm = _np.zeros_like(mm)
                 pm[ys[part], xs[part]] = True
-                if int(pm.sum()) >= 64:
+                if int(pm.sum()) >= _bar:
                     out.append(pm)
         self._split_stat = _st_stat
         return out or masks
 
-    def _object_facets_step(self, arr, m):
+    def _object_facets_step(self, cells, m, th=None, cellpx=None):
         """ГРАНИ ОДНОЙ МАСКИ: форма ⊕ цвет ⊕ фактура ⊕ структура → сплав и уверенность каждой.
         None — граням нечего сказать, и такой маске нечем себя назвать."""
         import numpy as _np
@@ -940,17 +920,22 @@ class SensorsMixin:
             # силуэта (статистика по четырём клеткам и по двумстам — разная статистика); у цвета
             # уверенность и есть его длина, насыщенность; у структуры — ДЛИНА СУПЕРПОЗИЦИИ,
             # то есть насколько части сошлись на одной фазе. Все четыре голоса открыты.
-            _sh, _c_sh = _shape_signature(m, with_conf=True)
-            # ⊙ ЦВЕТ — С ПОЛЯ СЦЕНЫ, если оно есть: та же величина, посчитанная РАЗ ЗА ТИК.
+            # ⊙ ФОРМА МЕРЯЕТ РАДИУС В ТАНГЕНСЕ СВОИХ УГЛОВ: у сетчатки шаг растёт от фовеи к
+            # краю, и силуэт, прочитанный по номерам клеток, у края поля сжат по столбцам
+            # вдвенадцатеро сильнее, чем по строкам (мерено 08-19 инвариантностью подписи).
+            _sh, _c_sh = _shape_signature(m, with_conf=True, th=th)
+            # ⊙ ЦВЕТ — С ПОЛЯ СЦЕНЫ: та же величина, посчитанная РАЗ ЗА ТИК; маска её ВЫБИРАЕТ.
             _vs = getattr(self, "_video_stream", None)
             _sc = getattr(_vs, "_scene", None)
-            _col = _mask_chroma(arr, m, field=(
+            _col = _mask_chroma(cells, m, field=(
                 None if _sc is None or getattr(_sc, "chroma", None) is None else
                 (_sc.chroma, getattr(_vs, "_depth_law", None), (_sc.th_y, _sc.th_x))))
-            _tx, _c_tx = _object_texture(arr, m, self._cortical_visual_adapter, with_conf=True,
-                                         field=getattr(getattr(self, "_video_stream", None),
-                                                       "_tex_field", None))
-            _st, _c_st = _object_structure(arr, m, with_conf=True)
+            _tx, _c_tx = _object_texture(cells, m, self._cortical_visual_adapter, with_conf=True,
+                                         field=getattr(_vs, "_tex_field", None), cellpx=cellpx)
+            from adapters.phase_visual import area_px as _area_px
+            from process.video import _grain_bar
+            _st, _c_st = _object_structure(cells, m, with_conf=True,
+                                           min_px=_grain_bar(_area_px(25), th, cellpx))
             _fconf = (round(float(_c_sh), 4),
                       round(float(_np.linalg.norm(_col)) if _col is not None else 0.0, 4),
                       round(float(_c_st), 4), round(float(_c_tx), 4))
@@ -995,7 +980,7 @@ class SensorsMixin:
         ph = proj._project(addr)
         return addr, ph
 
-    def _object_comparable_step(self, depth, m):
+    def _object_comparable_step(self, near, m, th=None):
         """КТО С КЕМ СРАВНИМ — грубый путь и обе его величины: ОКТАВА размера и ДВИЖЕТСЯ ЛИ САМА
         маска. Ни одна не описывает вид: они говорят, чьи виды вообще стоит сличать."""
         import numpy as _np
@@ -1014,14 +999,18 @@ class SensorsMixin:
         # without depth gets no octave and stays comparable to everyone (silent channel).
         _oct = None
         try:
+            from process.video import _mask_extent
             _mm = _np.asarray(m, dtype=bool)
-            if depth is not None and _mm.sum() >= 16:
-                _dd = _np.asarray(depth, dtype=float)
+            if near is not None and _mm.sum() >= 16:
+                _dd = _np.asarray(near, dtype=float)
                 if _dd.shape == _mm.shape:
                     _near = float(_np.median(_dd[_mm]))
                     if _near > 1e-6:
+                        # ⊙ РАЗМЕР — УГЛОВОЙ, А НЕ В КЛЕТКАХ: клетка у края поля крупнее фовеальной
+                        # вдвенадцатеро, и счёт клеток объявил бы боковую вещь мельче той же вещи
+                        # перед курсом. Октава от этого и защищает — но только если величина одна.
                         _oct = int(round(float(_np.log2(
-                            max(1e-6, float(_np.sqrt(_mm.sum())) / _near)))))
+                            max(1e-6, float(_np.sqrt(max(_mask_extent(_mm, th), 1e-12))) / _near)))))
         except Exception:
             _oct = None
         _octs = getattr(self, "_object_octave", None)
@@ -1046,7 +1035,8 @@ class SensorsMixin:
         # ⊙ Бар не заведён и здесь: «эта вещь живёт своей жизнью сильнее, чем кадр вокруг неё» —
         # обе доли из одного поля, отношение безразмерно. Нет поля (проба, чат, одиночный кадр) —
         # ответа НЕТ, и он честно None, а не ноль.
-        _fp = getattr(getattr(self, "_video_stream", None), "_foreign_px", None)
+        _fp = getattr(getattr(self, "_video_stream", None),
+                      "_foreign_cells" if th is not None else "_foreign_px", None)
         _mask_mv = None
         if _fp is not None:
             _mm0 = _np.asarray(m, dtype=bool)
@@ -1159,7 +1149,7 @@ class SensorsMixin:
             self._object_weight[oid] = 1.0
         return oid, known
 
-    def _object_remember_step(self, _fconf, _mask_mv, _oct, addr, fused, m, oid):
+    def _object_remember_step(self, _fconf, _mask_mv, _oct, addr, fused, m, oid, cellpx=None):
         """ЧТО ЗАПОМНЕНО О ПРЕДМЕТЕ: октава, признак, адрес и уверенность граней, ездящий слепок,
         место в кадре и движется ли он сам. Всё, что читает следующий кадр и всякая проба."""
         import numpy as _np
@@ -1200,7 +1190,17 @@ class SensorsMixin:
         mm = _np.asarray(m)
         ys, xs = _np.where(mm)
         H, W = mm.shape[:2]
-        _cx = float(xs.mean()) / max(1, W)
+        # ⊙⊙ МЕСТО ВЕЩИ — В КАДРЕ, И ЭТО НЕ УСТУПКА ПИКСЕЛЯМ. Сюда смотрит указание пальцем
+        # (`object_deixis`), показ и учитель, который вырезает этот кусок кадра, — все они живут
+        # в картинке. Маска же живёт на углах, поэтому перевод берётся ЗДЕСЬ, у четырёх чисел, а
+        # не подъёмом всей маски: тем же законом `x = f·tan θ`, что и всюду.
+        if cellpx is not None:
+            _py, _px, H, W = cellpx
+            ux = _np.clip(_np.asarray(_px)[xs], 0, W - 1)
+            uy = _np.clip(_np.asarray(_py)[ys], 0, H - 1)
+        else:
+            ux, uy = xs.astype(float), ys.astype(float)
+        _cx = float(ux.mean()) / max(1, W)
         # ⊙⊙ DOES IT MOVE BY ITSELF — the second primitive of the coarse pathway (Igor 07-28:
         # «у простейших животных работает движение относительно себя и размер»). A frog strikes
         # at small-and-moving and flees from large-and-looming without knowing what either is;
@@ -1217,8 +1217,8 @@ class SensorsMixin:
         if _mask_mv is not None:     # …и оседает на предмете, а не прыгает от кадра к кадру
             _mv[oid] = _mask_mv if oid not in _mv else 0.75 * _mv[oid] + 0.25 * _mask_mv
         self._object_pos[oid] = {"cx": _cx,
-                                 "cy": float(ys.mean()) / max(1, H),
-                                 "bbox": [int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())]}
+                                 "cy": float(uy.mean()) / max(1, H),
+                                 "bbox": [int(ux.min()), int(uy.min()), int(ux.max()), int(uy.max())]}
 
     def _place_by_things_step(self, now_held):
         """МЕСТО ЕСТЬ КОМПАНИЯ ВЕЩЕЙ — и это ДРУГОЙ орган, живущий на том же кадре: окно вещей,
@@ -1452,12 +1452,28 @@ class SensorsMixin:
         if held is not None:
             return held                  # картинка та же — вещи ДЕРЖАТСЯ, заново не кодируются
         protos = self._object_protos
-        masks = self._object_shapes_step(arr, conf, depth, law, masks, noise, scene)
+        # ⭐⭐⭐⭐ ЭТАЖ РАБОТАЕТ НА СЕТЧАТКЕ, А НЕ В КАДРЕ (08-19). Всё, чем вещь себя называет, лежит
+        # на углах: вид (`sc.img`), близость, цвет, энергия V1, ответ о чужом движении. Маска здесь
+        # — ВЫБОР КЛЕТОК этих полей, и никакого перевода для этого не нужно. В пиксели выходят
+        # ровно двое: фовея (ей нужна густая выборка под взглядом) и место вещи в кадре, куда
+        # указывают пальцем; оба берут перевод себе, у четырёх чисел или у одной маски.
+        # ⊙ Цена названа числом: при удвоении входа угловая сетка растёт в 1.6 раза, а всё, что
+        # считалось по пикселям, дорожало в 3.7-5.1 — это и запирало разрешение.
+        masks, sc, _law = self._object_shapes_step(arr, conf, depth, law, masks, noise, scene)
+        cells = None if sc is None else sc.img
+        near = None if sc is None else sc.near
+        th = None if sc is None else (sc.th_y, sc.th_x)
+        cellpx = None
+        if th is not None and th[0] is not None:
+            from process.video import _cell_pixels
+            _hw = _np.shape(arr)[:2]
+            _py, _px = _cell_pixels(_law, th[0], th[1], _hw)
+            cellpx = (_py, _px, int(_hw[0]), int(_hw[1]))
         if masks:
             _n0 = len(masks)
-            masks = self._object_split_step(arr, masks)
+            masks = self._object_split_step(masks, cellpx, th)
             _n1 = len(masks)
-            masks = self._object_assemble_step(arr, depth, masks)
+            masks = self._object_assemble_step(cells, near, masks, th, cellpx)
             # ⊙окно: очертания ПОСЛЕ расщепления — читает `object_truth_probe`
             self._object_masks = list(masks)
             self._object_splits = int(_n1 - _n0)
@@ -1465,19 +1481,20 @@ class SensorsMixin:
         if not masks:
             return {"objects": [], "n_objects": len(protos)}
         self._object_frame = arr             # the frame these objects stand on — the patch to teach the EYE with
+        self._object_grid = (th, cellpx)     # ⊙окно: на какой сетке лежат `_object_masks` — читают судьи и показ
         seen = []
         for m in sorted(masks, key=lambda mm: -int(_np.asarray(mm).sum()))[:5]:
-            facets = self._object_facets_step(arr, m)
+            facets = self._object_facets_step(cells, m, th, cellpx)
             if facets is None:
                 continue                 # граням нечего сказать
             fused, _fconf = facets
             addr, ph = self._object_address_step(fused)
-            _oct, _mask_mv = self._object_comparable_step(depth, m)
+            _oct, _mask_mv = self._object_comparable_step(near, m, th)
             got = self._object_recognise_step(_fconf, _mask_mv, _oct, addr, ph)
             if got is None:
                 continue                 # под удержанной мыслью ничего не рождается
             oid, known = got
-            self._object_remember_step(_fconf, _mask_mv, _oct, addr, fused, m, oid)
+            self._object_remember_step(_fconf, _mask_mv, _oct, addr, fused, m, oid, cellpx)
             seen.append({"id": oid, "known": known})
         # ⊘ DWELL is gone. It counted consecutive frames an object stayed in view, to stand in for «I am
         # near enough to learn about this» — but a distant façade can hold the field for a whole street
@@ -3960,11 +3977,20 @@ class SensorsMixin:
                     trace["object_bbox"] = [round(fov["cx"] - fov["r"], 3), round(fov["cy"] - fov["r"], 3),
                                             round(2 * fov["r"], 3), round(2 * fov["r"], 3)]   # label sits on the fovea
                 masks = getattr(vs, "_last_masks", None) or []
+                _msc = getattr(vs, "_scene", None)
                 if masks:                                    # peripheral movement — a labeled map, all drawn dim
                     mw, mh = 48, 27
                     lblmap = _np.zeros((mh, mw), int)
+                    # ⊙ ПОКАЗУ НУЖЕН СВОЙ РАЗМЕР, А НЕ ПОЛНЫЙ КАДР. Очертания живут на углах, и
+                    # перевести их можно СРАЗУ в 48×27 тем же законом — вместо подъёма в 576×1024
+                    # ради того, чтобы тут же ужать обратно.
+                    from process.video import _mask_to_pixels as _m2p
+                    _lwm = getattr(vs, "_depth_law", None) or {}
                     for i, m in enumerate(masks):
-                        small = _np.asarray(_PImg2.fromarray((m * 255).astype("uint8")).resize((mw, mh), _PImg2.NEAREST)) > 127
+                        if _msc is not None and getattr(_msc, "th_y", None) is not None                                 and _np.shape(m) != (mh, mw):
+                            small = _m2p(m, _lwm, _msc.th_y, _msc.th_x, (mh, mw))
+                        else:
+                            small = _np.asarray(_PImg2.fromarray((m * 255).astype("uint8")).resize((mw, mh), _PImg2.NEAREST)) > 127
                         lblmap[small] = i + 1
                     trace["object_mask"] = {"w": mw, "h": mh, "cells": lblmap.flatten().tolist(), "n": len(masks)}
                 dm = getattr(vs, "_depth_map", None)          # DEPTH heatmap for the UI (stereo): near = hot, far = cool

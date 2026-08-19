@@ -49,7 +49,7 @@ def scan_facets(frames, depths, lap):
         if v is None:
             continue
         try:
-            masks = _segment_objects(None, d)
+            masks = _segment_objects(d, out_hw=np.shape(d)[:2])
         except Exception:
             masks = None
         if not masks:

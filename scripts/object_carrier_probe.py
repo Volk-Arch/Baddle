@@ -256,7 +256,7 @@ def main() -> int:
         set_retina(fr.shape[1])
         d = _dep(i, fr)
         sem = np.asarray(sems[i])
-        ms = [np.asarray(m, dtype=bool) for m in (_segment_objects(fr, d) or [])]
+        ms = [np.asarray(m, dtype=bool) for m in (_segment_objects(d, out_hw=np.shape(d)[:2]) or [])]
         edge = _feature_edge(d, fr)
         _y0g, _flm = floor_of(d, _LAW)
         gts = _gt_regions(sem)
