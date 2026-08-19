@@ -666,246 +666,22 @@ class SensorsMixin:
     _TOUCH_DEG = 2.0 * _SRC_DEG
     _GAP_DEG = 6.0 * _SRC_DEG
 
-    def _object_assemble_step(self, cells, near, masks, th, cellpx):
-        """СБОРЩИК: части ОДНОЙ вещи соединяются АДРЕСОМ — тем же законом согласия, что у узнавания.
-
-        ⊙⊙ Стои́т ПОСЛЕ расщепителя и только в паре с ним имеет смысл. Сам по себе он мерен 08-18 как
-        вредный (маска÷вещь 3.61 → 7.29): этаж тогда ВАРИЛ, а не рассыпал, и собирать было нечего.
-        После расщепления режим обратный (маска÷вещь 0.64, мельче вещи 53%) — тут его работа.
-        ⊙ Три основания: АДРЕС (похожие части) · НЕПРЕРЫВНОСТЬ через стык (ствол и крона выглядят
-        по-разному, но дальность через их стык не рвётся) · АМОДАЛЬНАЯ ДОСТРОЙКА (части разделены
-        чем-то БЛИЖЕ обеих — столб, перечеркнувший вещь).
-        ⊙ Мерка стыка — та же, которой `regions` режет: локальный размах дальности против своего
-        разброса. Ни одного нового числа."""
-        import numpy as _np
-        from scipy.ndimage import binary_dilation as _bd
-        if not masks or len(masks) < 2:
-            return masks
-        ms = [_np.asarray(m, dtype=bool) for m in masks]
-        feats, confs = [], []
-        for m in ms:
-            f = self._object_facets_step(cells, m, th, cellpx)
-            feats.append(None if f is None else f[0])
-            confs.append(None if f is None else f[1])
-        _d = None if near is None else _np.asarray(near, dtype=float)
-        near = [(float(_np.median(_d[m])) if _d is not None and _d.shape == m.shape and m.any()
-                 else None) for m in ms]
-        from process.video import _facet_spans
-        _spans = _facet_spans()
-
-        def _agree_parts(i, j):
-            a, b = feats[i], feats[j]
-            if a is None or b is None or _np.shape(a) != _np.shape(b):
-                return None
-            num = den = 0.0
-            for k, (_nm, i0, i1) in enumerate(_spans):
-                u, v = _np.asarray(a)[i0:i1], _np.asarray(b)[i0:i1]
-                nu, nv = float(_np.linalg.norm(u)), float(_np.linalg.norm(v))
-                if nu < 1e-9 or nv < 1e-9:
-                    continue
-                w = float(min(confs[i][k], confs[j][k])) ** 0.5
-                if w <= 0.0:
-                    continue
-                num += w * float(u @ v / (nu * nv))
-                den += w
-            return (num / den) if den > 0.0 else None
-
-        pairs = []
-        for i in range(len(ms)):
-            for j in range(i + 1, len(ms)):
-                _a = _agree_parts(i, j)
-                if _a is not None:
-                    pairs.append((_a, i, j))
-        if not pairs:
-            return masks
-        # ⭐⭐⭐⭐ БАР БЕРЁТСЯ У СОПЕРНИКОВ ЭТОЙ ЖЕ ЧАСТИ, А НЕ У ВСЕГО КАДРА — тот же закон, что у
-        # узнавания («вещь выделяется среди ОСТАЛЬНЫХ выученных»), а не второй его вид.
-        # ⊗⊗⊗⊗ Прежний бар считался по ВСЕМ парам кадра (`среднее ⊕ σ`), то есть пропускал верхнюю
-        # шестую часть пар независимо от того, про одну ли они вещь: мерено 08-18 — 335 слияний на
-        # десяти кадрах вернули маску 1.00 → 7.34, а IoU медиану 0.045 → 0.033. Среднее считалось по
-        # тем же парам, что и судились.
-        # ⊙⊙ И СЛИЯНИЕ ТОЛЬКО ВЗАИМНОЕ: часть сливается с той, для которой она сама лучшая. Это и
-        # запрет транзитивности — цепочка A-B-C через посредника больше не собирается, а нового
-        # числа не заводится (взаимность есть отношение, а не порог).
-        _A = _np.full((len(ms), len(ms)), _np.nan)
-        for _a, i, j in pairs:
-            _A[i, j] = _A[j, i] = _a
-        _best, _bar_i = {}, {}
-        for i in range(len(ms)):
-            _row = _A[i][_np.isfinite(_A[i])]
-            if _row.size < 2:
-                continue
-            _bi = int(_np.nanargmax(_A[i]))
-            _rest = _np.delete(_A[i], _bi)
-            _rest = _rest[_np.isfinite(_rest)]
-            if _rest.size < 2:
-                continue
-            _best[i] = _bi
-            _bar_i[i] = float(_rest.mean() + _rest.std())
-        from process.video import _grow_cells
-        _gr = ((lambda m, d: _grow_cells(m, d, th)) if th is not None
-               else (lambda m, d: _bd(m, iterations=max(1, int(round(d / self._SRC_DEG))))))
-        _grow = [_gr(m, self._TOUCH_DEG) for m in ms]
-        # ⊗⊗⊗⊗ ЦЕНА БЫЛА КВАДРАТИЧНОЙ ПО ЧАСТЯМ, И ЭТО ДЕЛАЛО СУДЬЮ НЕПРИГОДНЫМ. Разрастание для
-        # амодальной достройки (`iterations=6`) считалось ВНУТРИ цикла по парам — то есть заново на
-        # каждую пару, хотя от пары не зависит вовсе. Профиль продакшенного пути: 64 038 вызовов
-        # `binary_dilation` за шесть толстых тиков, 43.9 с из 53 — сборщик один съедал пять шестых
-        # тика. Величина при этом та же: разрастание маски есть свойство МАСКИ.
-        _grow6 = [_gr(m, self._GAP_DEG) for m in ms]
-        _rng = _rsc = None
-        if _d is not None and _d.shape == ms[0].shape:
-            from scipy.ndimage import maximum_filter as _mx, minimum_filter as _mn
-            _dn0 = _np.nan_to_num(_d, nan=0.0)
-            _rng = _mx(_dn0, 3) - _mn(_dn0, 3)
-            _rsc = float(_np.median(_np.abs(_rng - _np.median(_rng)))) + 1e-9
-        _link = list(range(len(ms)))
-
-        def _find(x):
-            while _link[x] != x:
-                _link[x] = _link[_link[x]]
-                x = _link[x]
-            return x
-
-        for _a, i, j in pairs:
-            touch = bool((_grow[i] & ms[j]).any())
-            # ⊗⊗⊗⊗ ВЕТВЬ НЕПРЕРЫВНОСТИ СНЕСЕНА, И ЭТО ЗАМЕР, А НЕ ВКУС. Она вводилась ради
-            # случая Игоря («ствол и крона выглядят по-разному, но это одна вещь») и была
-            # несостоятельна как правило: «касаются и дальность через стык не рвётся» верно почти
-            # для любых соседних кусков одной поверхности. Приписано зажимом 08-18: из 282 слияний
-            # 267 делала она, и маска÷вещь 1.00 → 3.53, IoU медиана 0.045 → 0.033. Адресная часть
-            # при этом тиха и безвредна — 15 слияний.
-            # ⊘ Случай ствола с кроной остаётся ОТКРЫТЫМ: разделять их или нет — вопрос к тому, ЧЕЙ
-            # это вопрос (для езды крона над дорогой и ствол на ней суть разные препятствия).
-            hidden = False
-            _ni, _nj = near[i], near[j]
-            if not touch and _ni is not None and _nj is not None:
-                _gap = _grow6[i] & _grow6[j] & ~ms[i] & ~ms[j]
-                if _gap.any():
-                    for k, mk in enumerate(ms):
-                        if k in (i, j) or near[k] is None:
-                            continue
-                        if (mk & _gap).any() and near[k] > max(_ni, _nj):
-                            hidden = True
-                            break
-            _mutual = _best.get(i) == j and _best.get(j) == i
-            _stands = (_a >= _bar_i.get(i, 1.1) and _a >= _bar_i.get(j, 1.1) and _a > 0.3)
-            if _mutual and _stands and (touch or hidden):
-                _ri, _rj = _find(i), _find(j)
-                if _ri != _rj:
-                    _link[_ri] = _rj
-        out = {}
-        for i, m in enumerate(ms):
-            out.setdefault(_find(i), []).append(m)
-        return [_np.logical_or.reduce(v) if len(v) > 1 else v[0] for v in out.values()]
-
-    def _object_split_step(self, masks, cellpx=None, th=None):
-        """РАСЩЕПИТЕЛЬ ПО АДРЕСУ: маска рвётся там, где меняется то, ЧЕМ вещь себя называет.
-
-        ⊗⊗⊗⊗ ЗАЧЕМ ИМЕННО ЭТОТ ПРИЗНАК. Мерено 08-18 четырьмя замерами подряд: на шве, где маска
-        сваривается с соседом (⑫: ~74% случаев — соседняя вещь ДРУГОГО класса), непрерывны ВСЕ
-        локальные величины — яркость и цвет (③bis 1.16), дальность, и статистика фактуры (граница
-        второго порядка построена и не сдвинула ничего). Признак не слабый, его ТАМ НЕТ.
-        ⊙ А различаются эти вещи как ЦЕЛЫЕ: адрес отделяет своё от чужого на 0.425…0.649. Значит
-        режущий признак обязан быть НЕЛОКАЛЬНЫМ — сравнивать не соседние клетки, а куски.
-
-        ⊙⊙⊙ НОСИТЕЛЬ — ПОЛЕ, А НЕ ПЕРЕБОР. Первая редакция звала орган фактуры на каждую заплату
-        (десятки пересчётов сетки V2 за кадр, судья с трёх минут ушёл за десять) — и была отвергнута
-        Игорем по литмусу: величина считается РАЗ ЗА ТИК и читается локально. Теперь энергия V1
-        лежит полем (`_tex_field`), а заплата лишь ВЫБИРАЕТ свои клетки.
-        ⊙ Заплата — блок клеток поля, а не пикселей: сторона выведена из наименьшей различимой вещи
-        (0.6% кадра), делённой пополам. Согласие — фазовое (`_project`), тем же законом, что у
-        узнавания; уверенность входит ВЕСОМ, а не содержанием (фаза — содержание, conf — вес).
-        ⊙ Бар субстрат-относителен: рвём там, где согласие ХУЖЕ, чем у остальных пар этой маски."""
-        import numpy as _np
-        from process.video import _grain_bar, _texture_stat
-        fld = getattr(getattr(self, "_video_stream", None), "_tex_field", None)
-        proj = getattr(self, "_object_proj", None)
-        if not masks or fld is None or proj is None:
-            return masks
-        E, (gy, gx) = fld
-        E = _np.asarray(E).reshape(-1, gy * gx)
-        _ad = self._cortical_visual_adapter
-        S, O = len(_ad.freqs), _ad.n_orientations
-        blk = max(2, int(round(_np.sqrt(0.006 * gy * gx) / 2.0)))     # заплата в КЛЕТКАХ поля
-        _bar = _grain_bar(64, th, cellpx)   # ⊙ «кусок, который стоит рвать» — в клетках своей сетки
-        out = []
-        # ⊙окно ЖИВОСТИ: механизм есть — доходит ли до него путь. Считаем, сколько масок пришло,
-        # сколько РЕАЛЬНО разнято и почему остальные нет. Ноль расщеплений при выросших областях
-        # неотличим от «расщепитель стоит» без этого счётчика.
-        _st_stat = dict(masks_in=0, split=0, parts=0, small=0, few_pats=0, one_group=0)
-        for m in masks:
-            mm = _np.asarray(m, dtype=bool)
-            ys, xs = _np.where(mm)
-            _st_stat["masks_in"] += 1
-            if ys.size < _bar:
-                _st_stat["small"] += 1
-                out.append(mm)
-                continue
-            # ⭐ МАСКА И ПОЛЕ НА ОДНОЙ СЕТКЕ — занятые клетки есть сама маска.
-            if mm.shape != (gy, gx):
-                out.append(mm)
-                continue
-            occ = mm
-            pats, phs, cfs = [], [], []
-            for y0 in range(0, gy, blk):
-                for x0 in range(0, gx, blk):
-                    sel = _np.zeros((gy, gx), bool)
-                    sel[y0:y0 + blk, x0:x0 + blk] = True
-                    sel &= occ
-                    if int(sel.sum()) < 4:
-                        continue
-                    v = _texture_stat(E, sel.ravel(), S, O)
-                    if v is None:
-                        continue
-                    pats.append(sel)
-                    phs.append(_np.asarray(proj._project(v), dtype=float))
-                    cfs.append(float(sel.sum()) / float(blk * blk))
-            if len(pats) < 4:
-                _st_stat["few_pats"] += 1
-                out.append(mm)
-                continue
-            P = _np.stack(phs)
-            A = _np.zeros((len(pats), len(pats)))
-            for i in range(len(pats)):
-                for j in range(i + 1, len(pats)):
-                    w = float(min(cfs[i], cfs[j])) ** 0.5
-                    A[i, j] = A[j, i] = w * float(_np.cos(P[i] - P[j]).mean())
-            _off = A[_np.triu_indices(len(pats), 1)]
-            bar = float(_off.mean() + 0.5 * _off.std())
-            link = list(range(len(pats)))
-
-            def _find(x):
-                while link[x] != x:
-                    link[x] = link[link[x]]
-                    x = link[x]
-                return x
-
-            from scipy.ndimage import binary_dilation as _bd
-            # ⊙ СМЕЖНОСТЬ ЗАПЛАТЫ — СВОЙСТВО ЗАПЛАТЫ, а не пары: разрастание считается ОДИН раз на
-            # каждую, а не заново внутри двойного цикла (та же правка, что снята со сборщика).
-            _pg = [_bd(p1, iterations=1) for p1 in pats]
-            for i in range(len(pats)):
-                for j in range(i + 1, len(pats)):
-                    if A[i, j] >= bar and (pats[i] & _pg[j]).any():
-                        ri, rj = _find(i), _find(j)
-                        if ri != rj:
-                            link[ri] = rj
-            grp = {}
-            for i in range(len(pats)):
-                grp.setdefault(_find(i), []).append(pats[i])
-            if len(grp) < 2:
-                _st_stat["one_group"] += 1
-                out.append(mm)
-                continue
-            _st_stat["split"] += 1
-            _st_stat["parts"] += len(grp)
-            # ⊙ Кусок есть пересечение группы заплат с самой маской: обе на одной сетке.
-            for v in grp.values():
-                pm = _np.logical_or.reduce(v) & mm
-                if int(pm.sum()) >= _bar:
-                    out.append(pm)
-        self._split_stat = _st_stat
-        return out or masks
+    # ⊗⊗⊗⊗ РАСЩЕПИТЕЛЬ И СБОРЩИК СНЕСЕНЫ 08-19. Пара покупала ФОРМУ куска и платила за неё всем
+    # остальным — мерено зажимом на нынешнем этаже (одна сетка ⊕ фовеальная личность):
+    #     с парой   найдено 40.7% · чистота 0.751 · IoU 0.053 · маска÷вещь 0.60 · В ФОВЕЕ 4 МАСКИ
+    #     без пары  найдено 49.7% · чистота 0.720 · IoU 0.038 · маска÷вещь 3.93 · В ФОВЕЕ 1 МАСКА
+    #     слипание id 10.5 → 4.5% · доживаемость 0.313 → 0.366
+    # ⭐ Решило число, которого раньше не было и которому НЕ НУЖЕН ЭТАЛОН: у человека в фовее лежит
+    # одна-две вещи, у нас с расщепителем — четыре (макс 10). Инвариант выведен из геометрии самого
+    # глаза, и по нему пара НЕ ПРОХОДИТ: она кладёт под взгляд осколки, а не предмет.
+    # ⊙ Сборщик уходит вместе с ней не «заодно»: `rejected.md` мерил его БЕЗ расщепителя и он там
+    # вреден (чистота 0.778 → 0.736) — он собирает то, что раздробил расщепитель, и порознь они не
+    # имеют смысла.
+    # ⊗ И оба были измерены как НЕ ДВИГАЮЩИЕ находимость (41.0% при 9 и при 52 слияниях) при том,
+    # что несли всю сверхлинейную цену тика (сборщик ×13.0, `_agree_parts` ×13.7).
+    # ⊘ ЧТО ОСТАЁТСЯ ОТКРЫТЫМ И ЧЕМ ЛЕЧИТСЯ: без пары маска ВАРИТСЯ (÷вещь 3.93). Резать её должно
+    # РАССТОЯНИЕ, а не признак на шве — `соединить(a,b) ⇔ |z_a − z_b| < σ` (`seam_space_probe`), и
+    # это ждёт честной дальности на торчащем (узел B).
 
     def _object_facets_step(self, cells, m, th=None, cellpx=None):
         """ГРАНИ ОДНОЙ МАСКИ: форма ⊕ цвет ⊕ фактура ⊕ структура → сплав и уверенность каждой.
@@ -1471,14 +1247,8 @@ class SensorsMixin:
             _py, _px = _cell_pixels(_law, th[0], th[1], _hw)
             cellpx = (_py, _px, int(_hw[0]), int(_hw[1]))
         if masks:
-            _n0 = len(masks)
-            masks = self._object_split_step(masks, cellpx, th)
-            _n1 = len(masks)
-            masks = self._object_assemble_step(cells, near, masks, th, cellpx)
-            # ⊙окно: очертания ПОСЛЕ расщепления — читает `object_truth_probe`
+            # ⊙окно: очертания, какими их предъявляет этаж — читает `object_truth_probe`
             self._object_masks = list(masks)
-            self._object_splits = int(_n1 - _n0)
-            self._object_merges = int(_n1 - len(masks))
         if not masks:
             return {"objects": [], "n_objects": len(protos)}
         self._object_frame = arr             # the frame these objects stand on — the patch to teach the EYE with
