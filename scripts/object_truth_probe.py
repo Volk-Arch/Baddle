@@ -89,7 +89,19 @@ def _live_frames(n):
 
     rt = Runtime(auto_load=False)
     acc = set(_insp.signature(rt.feed_video_frame).parameters)
-    w = MetaDriveWorld(lights=[], city=True, seed=int(os.environ.get("OT_SEED", 0)), traffic=0.4)
+    # ⊙ РАЗМЕР МИРА — РУЧКА СУДЬИ (08-19). Разрешение входит в дальность линейно (`d = f·b/Z`), а
+    # дальность есть то, чем вещи разделяются в пространстве (`seam_space_probe`), поэтому «что даёт
+    # удвоение входа» — вопрос К ЭТОМУ судье, и задавать его надо ЖИВЫМ миром, а не пере-съёмкой:
+    # MetaDrive рендерит любой размер и отдаёт И семантику, И правый глаз.
+    # ⚠ ЖИВОЙ МИР ЗДЕСЬ НЕУСТОЙЧИВ (08-19): при `OT_W=1024` он падает по segfault на 1-11 кадре,
+    # тогда как `vision_scaling_probe` крутит тот же мир на 2048 без падений. Это свойство СРЕДЫ,
+    # а не субстрата, и до его починки вопрос «что даёт 2048 объектному этажу» требует ЗАПИСИ:
+    # все три записи в `media/` сняты 1024×576, значит нужна пере-съёмка (CARLA, `.venv-carla10`,
+    # `CAP_W=2048 CAP_H=1152 CAP_SEMANTIC=1` с парой глаз).
+    _w = int(os.environ.get("OT_W", 0)) or None
+    _h = int(os.environ.get("OT_H", 0)) or None
+    w = MetaDriveWorld(w=_w, h=_h, lights=[], city=True,
+                       seed=int(os.environ.get("OT_SEED", 0)), traffic=0.4)
     st = th = 0.0
     for i in range(n):
         w.step(0.06, steer=st, throttle=th)
