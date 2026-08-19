@@ -1201,7 +1201,8 @@ def _object_parts_raw(frame, mask, min_px: "int | None" = None, kmax: int = 4, s
 _SHAPE_N = 10    # гармоник у контурной подписи — ОДНО объявление, из него выводятся границы блоков
 
 
-def _shape_signature(mask, n_bins: int = 64, n_harm: int = _SHAPE_N, with_conf: bool = False):
+def _shape_signature(mask, n_bins: int = 64, n_harm: int = _SHAPE_N, with_conf: bool = False,
+                     th=None):
     """The silhouette's SHAPE as a frequency signature — the contour organ the retina lacked (V4).
     r(θ) = centroid→boundary distance per angle → FFT magnitudes, normalised: translation-invariant
     (centroid-relative), scale-invariant (÷mean r), rotation-invariant (magnitudes). «Shape as
@@ -1209,39 +1210,76 @@ def _shape_signature(mask, n_bins: int = 64, n_harm: int = _SHAPE_N, with_conf: 
     silhouette, a face's oval ARE curves; this reads them. Probe 2026-07-06: separates 6 shapes at
     acc 1.0 pose-invariant (a raw silhouette 0.5), and the sim's own object silhouettes at retina res
     0.67 (trees 0.80). Feeds category recognition by FORM where the raw Gabor patch was probe-NEG.
-    Returns a unit n_harm-vector, or None if the silhouette is too small."""
+    `th=(th_y, th_x)` — the mask is on the RETINA'S ANGLES, and the radius is then read in the
+    TANGENT plane, where a rigid thing keeps its outline (see below). Without it the mask is taken
+    as an even grid (pixels), which is what the tangent plane IS up to `f`.
+    Returns a unit n_harm-vector, or None if the silhouette is too small.
+
+    ⭐⭐ КОНТУР ЧИТАЕТСЯ ЛУЧОМ, А НЕ ПЕРЕБОРОМ ГРАНИЧНЫХ КЛЕТОК (08-19). Силуэт есть КРИВАЯ, и
+    вопрос «докуда вещь тянется в эту сторону» задаётся ЕЙ. Прежнее чтение спрашивало, попала ли
+    граничная клетка в сектор, и на угловой сетчатке этого не хватает: у края поля клетка 1.36°
+    против 0.114° в фовее, вещь занимает сотню клеток, а секторов 64 — половина остаётся пустой и
+    ДОДУМЫВАЕТСЯ интерполяцией. ⊙ Луч отвечает всегда, а шаг у него доля клетки, а не клетка.
+
+    ⊙⊙⊙⊙ И ГЛАВНОЕ — В КАКИХ КООРДИНАТАХ. Угловая сетка логарифмична по эксцентриситету, поэтому
+    «просто отдать угловую маску» значит мерить силуэт в лог-варпе: у края поля вещь сжата по
+    столбцам вдвенадцатеро сильнее, чем по строкам, и три объявленные инвариантности подписи
+    (перенос · масштаб · поворот) держатся только для ПОДОБИЯ. Фронтально-параллельная вещь
+    проецируется как `x = f·tan θ`, значит форма её постоянна в ПЛОСКОСТИ ТАНГЕНСА — и `f` из
+    подписи уходит сам, потому что радиус делится на свой средний.
+    ⊙ Мерено 08-19 инвариантностью по эксцентриситету (та же вещь, уехавшая от фовеи к краю, обязана
+    дать ТУ ЖЕ подпись), 0°→40°, три силуэта × три размера:
+        пиксельный подъём (как было)   1.0000 · 0.9991 · 0.9958 · 0.9912 · 0.9625   молчал 0 раз
+        угловая маска, номера клеток   1.0000 · 0.9614 · 0.9025 · 0.8640 · 0.8883   молчал 8
+        угловая маска, тангенс         1.0000 · 0.9401 · 0.9447 · 0.9629 · 0.8894   молчал 8
+        ⭐ угловая ⊕ тангенс ⊕ ЛУЧ     1.0000 · 0.9997 · 0.9972 · 0.9954 · 0.9799   молчал 0
+    ⊗ И атрибуция сделана ДО правки: луч САМ ПО СЕБЕ не даёт ничего (по пикселям 0.9620 против
+    0.9625) — выигрыш даёт ПАРА, потому что подъём в пиксели есть БЛОЧНАЯ ЛЕСТНИЦА, чей шаг растёт
+    с эксцентриситетом. Он работал не носителем, а уплотнителем контура, и луч уплотняет честнее."""
     m = np.asarray(mask, dtype=bool)
     ys, xs = np.where(m)
-    if len(xs) < 16:
+    if len(xs) < 16 or m.shape[0] < 2 or m.shape[1] < 2:
         return (None, 0.0) if with_conf else None
-    from scipy.ndimage import binary_erosion
-    cy, cx = ys.mean(), xs.mean()
-    by, bx = np.where(m & ~binary_erosion(m))
-    if len(bx) < 12:
+    if th is None:
+        Y = np.arange(m.shape[0], dtype=float)            # ⊙ равномерная сетка (пиксели) есть та же
+        X = np.arange(m.shape[1], dtype=float)            #   плоскость тангенса, только в шагах `f`
+    else:
+        Y, X = np.tan(np.asarray(th[0], float)), np.tan(np.asarray(th[1], float))
+    dv, dh = np.gradient(Y), np.gradient(X)               # размер клетки В ТЕХ ЖЕ координатах
+    w = dv[ys] * dh[xs]                                   # ⊙ центр — по ПЛОЩАДИ: у клетки на краю
+    cy = float((Y[ys] * w).sum() / w.sum())               #   она больше, и на равномерной сетке это
+    cx = float((X[xs] * w).sum() / w.sum())               #   вырождается в прежнее среднее
+    rmax = float(np.hypot(Y[ys] - cy, X[xs] - cx).max()) + float(max(dh.max(), dv.max()))
+    step = 0.5 * float(min(dh.min(), dv.min()))
+    if not np.isfinite(rmax) or rmax <= 0 or step <= 0:
         return (None, 0.0) if with_conf else None
-    ang = np.arctan2(by - cy, bx - cx)
-    rad = np.hypot(by - cy, bx - cx)
-    bins = ((ang + np.pi) / (2 * np.pi) * n_bins).astype(int) % n_bins
-    r = np.full(n_bins, np.nan)
-    for b in range(n_bins):
-        sel = rad[bins == b]
-        if len(sel):
-            r[b] = sel.max()                              # outer boundary per angle (the silhouette)
-    good = ~np.isnan(r)
-    if good.sum() < n_bins // 2:
+    t = np.arange(step, rmax + step, step)
+    ang = (np.arange(n_bins) + 0.5) / n_bins * 2 * np.pi - np.pi
+    ry = cy + np.sin(ang)[:, None] * t[None, :]
+    rx = cx + np.cos(ang)[:, None] * t[None, :]
+    jy = np.clip(np.searchsorted(0.5 * (Y[1:] + Y[:-1]), ry), 0, len(Y) - 1)
+    jx = np.clip(np.searchsorted(0.5 * (X[1:] + X[:-1]), rx), 0, len(X) - 1)
+    inside = m[jy, jx] & (rx >= X.min()) & (rx <= X.max()) & (ry >= Y.min()) & (ry <= Y.max())
+    hit = inside.any(1)
+    if int(hit.sum()) < n_bins // 2:
         return (None, 0.0) if with_conf else None
-    idx = np.arange(n_bins)
-    r = np.interp(idx, idx[good], r[good], period=n_bins)  # close the contour over unseen angles
+    last = inside.shape[1] - 1 - np.argmax(inside[:, ::-1], axis=1)   # ВНЕШНЯЯ граница по лучу
+    r = np.where(hit, t[last], 0.0)
     r = r / (r.mean() + 1e-9)                             # scale-invariant
     fd = np.abs(np.fft.rfft(r))[1:1 + n_harm]             # rotation/translation-invariant magnitudes
     v = fd / (np.linalg.norm(fd) + 1e-9)
     # ⊙⊙⊙ И ФОРМА ГОВОРИТ, НАСКОЛЬКО ОНА УВЕРЕНА. Вектор нормирован, то есть его длина не несёт
     # ничего, и до 08-02 грань не могла сообщить сплаву ничего, кроме направления — соглашаться с
-    # ней было не о чем. Уверенность здесь УЖЕ ПОСЧИТАНА и выбрасывалась: `good` — те углы, где
-    # граница реально нашлась, остальные ДОДУМЫВАЮТСЯ интерполяцией. Доля измеренного и есть
-    # точность этой грани, и она без единой новой константы.
-    # ⊙ Образец — `_earned_disparity(with_conf=True)`: у глубины уверенность выходит наружу с 07-30.
-    return (v, float(good.sum()) / float(n_bins)) if with_conf else v
+    # ней было не о чем.
+    # ⭐ ПРЕЖНЯЯ УВЕРЕННОСТЬ БЫЛА ДОЛЕЙ НЕПУСТЫХ СЕКТОРОВ, а у луча пустых не бывает — величина
+    # исчезла вместе с дефектом, который её порождал. Честная на её месте — та же РАЗРЕШИМОСТЬ, что
+    # у глубины (`vouch = 1/(1 + σ/|d|)`): размер клетки, ответившей лучу, против самого радиуса.
+    # Вещь шириной в клетку не имеет формы, вещь в сотню клеток имеет её полностью, и ни одного
+    # нового числа для этого не нужно — только собственный шаг сетки.
+    _d = np.maximum(dv[jy[np.arange(n_bins), last]], dh[jx[np.arange(n_bins), last]])
+    _r = np.where(hit, t[last], np.nan)
+    conf = float(np.nanmean(1.0 / (1.0 + _d / np.maximum(_r, 1e-9))))
+    return (v, conf) if with_conf else v
 
 
 def _mask_chroma(frame, mask, field=None):
