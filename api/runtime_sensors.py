@@ -1444,6 +1444,7 @@ class SensorsMixin:
         (frame-to-frame continuity): this is the LONG-TERM identity, the visual spiral's bottom floor — an
         object is an abstraction, the same spiral on visual members. The bar is substrate-relative (mean+σ
         of resonance with the OTHER protos), no magic constant. Returns the recognised/fresh object ids."""
+        import math as _math_o
         import numpy as _np
         # ⊗ ДАРОВАЯ СЮДА БОЛЬШЕ НЕ ВХОДИТ: `earned` — карта, ЗАРАБОТАННАЯ парой этажом выше, и
         # имя параметра есть часть защиты (подать туда карту мира можно только вопреки имени).
@@ -1482,8 +1483,40 @@ class SensorsMixin:
             return {"objects": [], "n_objects": len(protos)}
         self._object_frame = arr             # the frame these objects stand on — the patch to teach the EYE with
         self._object_grid = (th, cellpx)     # ⊙окно: на какой сетке лежат `_object_masks` — читают судьи и показ
+        # ⭐⭐⭐⭐ УЗНАВАНИЕ ЕСТЬ АКТ, А НЕ ЧТЕНИЕ ПОЛЯ (08-19). Личность заводится ТОЛЬКО на вещи, на
+        # которую глаз посмотрел, — как у человека: периферия не индивидуализирует предмет, она
+        # сводит СТАТИСТИКУ (ансамбль: цвет, ориентация, фактура), а «core object recognition»
+        # живёт в фовее, и предел ставит скучивание, чья зона растёт с эксцентриситетом
+        # (`vision-channel.md`, форма из литературы — не коэффициенты).
+        # ⊙ Мерено У НАС ДО ПРАВКИ (`fovea_identity_probe`, 130 кадров, 587 предъявлений): личность,
+        # чья маска накрыла фовею, живёт **27 кадров против 7** — вчетверо, — а доживаемость по
+        # КОРЗИНАМ эксцентриситета при этом РОВНАЯ (45·25·34·41·20%). Значит дело не в том, что
+        # периферия хуже видит, а в том, БЫЛА ЛИ ВЕЩЬ ФОВЕИРОВАНА.
+        # ⊙⊙ И ограничение принимается честно (Игорь 08-19): «не посмотрел — не узнал, ну и ладно».
+        # Глаз не ходит к неопознанному по нужде этажа — значит часть вещей не будет узнана никогда,
+        # и это свойство ГЛАЗА, а не дыра в этаже.
+        # ⊗ Что при этом УХОДИТ: разбор граней, адрес, узнавание и память для всех непосмотренных
+        # масок — то есть весь покасочный флот, на котором сидела вся сверхлинейная цена.
+        _fv = getattr(_vs_o, "_last_fovea", None) if (_vs_o := getattr(self, "_video_stream", None)) else None
+        _gz = None
+        if _fv is not None and th is not None and th[0] is not None:
+            _f_o = 0.5 * _np.shape(arr)[1] / max(_math_o.tan(_math_o.radians(
+                float(_law.get("fov_deg", 60.0))) * 0.5), 1e-9)
+            _gz = (_math_o.atan((float(_fv["cy"]) - float(_law.get("horizon_frac", 0.5)))
+                                * _np.shape(arr)[0] / _f_o),
+                   _math_o.atan((float(_fv["cx"]) - float(_law.get("heading_frac", 0.5)))
+                                * _np.shape(arr)[1] / _f_o))
+        _look, _skip = masks, 0
+        if th is not None and th[0] is not None:
+            from process.video import _fovea_cells
+            _fc = _fovea_cells(th, _law, _gz)
+            _look = [m for m in masks if _np.shape(m) == _np.shape(_fc)
+                     and bool((_np.asarray(m, dtype=bool) & _fc).any())]
+            _skip = len(masks) - len(_look)
+        # ⊙окно: сколько вещей глаз НЕ посмотрел — читает `fovea_identity_probe`
+        self._object_unlooked = int(_skip)
         seen = []
-        for m in sorted(masks, key=lambda mm: -int(_np.asarray(mm).sum()))[:5]:
+        for m in sorted(_look, key=lambda mm: -int(_np.asarray(mm).sum()))[:5]:
             facets = self._object_facets_step(cells, m, th, cellpx)
             if facets is None:
                 continue                 # граням нечего сказать
