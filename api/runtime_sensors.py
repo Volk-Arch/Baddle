@@ -765,6 +765,12 @@ class SensorsMixin:
             _best[i] = _bi
             _bar_i[i] = float(_rest.mean() + _rest.std())
         _grow = [_bd(m, iterations=2) for m in ms]
+        # ⊗⊗⊗⊗ ЦЕНА БЫЛА КВАДРАТИЧНОЙ ПО ЧАСТЯМ, И ЭТО ДЕЛАЛО СУДЬЮ НЕПРИГОДНЫМ. Разрастание для
+        # амодальной достройки (`iterations=6`) считалось ВНУТРИ цикла по парам — то есть заново на
+        # каждую пару, хотя от пары не зависит вовсе. Профиль продакшенного пути: 64 038 вызовов
+        # `binary_dilation` за шесть толстых тиков, 43.9 с из 53 — сборщик один съедал пять шестых
+        # тика. Величина при этом та же: разрастание маски есть свойство МАСКИ.
+        _grow6 = [_bd(m, iterations=6) for m in ms]
         _rng = _rsc = None
         if _d is not None and _d.shape == ms[0].shape:
             from scipy.ndimage import maximum_filter as _mx, minimum_filter as _mn
@@ -792,7 +798,7 @@ class SensorsMixin:
             hidden = False
             _ni, _nj = near[i], near[j]
             if not touch and _ni is not None and _nj is not None:
-                _gap = _bd(ms[i], iterations=6) & _bd(ms[j], iterations=6) & ~ms[i] & ~ms[j]
+                _gap = _grow6[i] & _grow6[j] & ~ms[i] & ~ms[j]
                 if _gap.any():
                     for k, mk in enumerate(ms):
                         if k in (i, j) or near[k] is None:
@@ -893,9 +899,12 @@ class SensorsMixin:
                 return x
 
             from scipy.ndimage import binary_dilation as _bd
+            # ⊙ СМЕЖНОСТЬ ЗАПЛАТЫ — СВОЙСТВО ЗАПЛАТЫ, а не пары: разрастание считается ОДИН раз на
+            # каждую, а не заново внутри двойного цикла (та же правка, что снята со сборщика).
+            _pg = [_bd(p1, iterations=1) for p1 in pats]
             for i in range(len(pats)):
                 for j in range(i + 1, len(pats)):
-                    if A[i, j] >= bar and (pats[i] & _bd(pats[j], iterations=1)).any():
+                    if A[i, j] >= bar and (pats[i] & _pg[j]).any():
                         ri, rj = _find(i), _find(j)
                         if ri != rj:
                             link[ri] = rj
@@ -932,7 +941,12 @@ class SensorsMixin:
             # уверенность и есть его длина, насыщенность; у структуры — ДЛИНА СУПЕРПОЗИЦИИ,
             # то есть насколько части сошлись на одной фазе. Все четыре голоса открыты.
             _sh, _c_sh = _shape_signature(m, with_conf=True)
-            _col = _mask_chroma(arr, m)
+            # ⊙ ЦВЕТ — С ПОЛЯ СЦЕНЫ, если оно есть: та же величина, посчитанная РАЗ ЗА ТИК.
+            _vs = getattr(self, "_video_stream", None)
+            _sc = getattr(_vs, "_scene", None)
+            _col = _mask_chroma(arr, m, field=(
+                None if _sc is None or getattr(_sc, "chroma", None) is None else
+                (_sc.chroma, getattr(_vs, "_depth_law", None), (_sc.th_y, _sc.th_x))))
             _tx, _c_tx = _object_texture(arr, m, self._cortical_visual_adapter, with_conf=True,
                                          field=getattr(getattr(self, "_video_stream", None),
                                                        "_tex_field", None))

@@ -49,7 +49,8 @@ import process.video as _pv  # noqa: E402
 from api.runtime import Runtime  # noqa: E402
 from utils.recording import open_set  # noqa: E402
 
-N = int(os.environ.get("OV_N", 200))
+N = int(os.environ.get("OV_N", 90))          # ⊙ 30 ТОЛСТЫХ тиков — столько же предметов,
+#                                              что прежние 200 лёгких, и секунды вместо минут
 FAR = 60          # кадров врозь = почти наверняка другая вещь
 
 
@@ -88,9 +89,25 @@ def main() -> int:
             # ⊗ Прежде здесь стояла даровая безусловно, и орган судился вдвое успешнее, чем есть
             # (уверенность 0.983 против 0.757). Гейт — `gift_depth_probe`.
             _fk = {k: v for k, v in rec.feed_kwargs(i).items() if k != "gift_depth"}
-            _r0 = rt.feed_visual_field(rec.frame(i), **_fk) or {}
-            res = _r0.get("objects") or {}
-            seen = res.get("objects") or []
+            # ⭐⭐⭐⭐ ЕЗДОВОЙ ТИК, А НЕ ВХОД МИМО НЕГО (A′#9, 08-19). Проба кормила
+            # `feed_visual_field` напрямую — а на этом пути СЦЕНА НЕ СТРОИТСЯ, значит нет ни поля,
+            # ни величин, которые на него переехали (фактура 08-18, цвет 08-19). Адрес судился в
+            # мире, которого в проде нет. Мерено ручкой `BADDLE_CHROMA_FIELD`: числа с полем и без
+            # СОВПАЛИ ДО ЦИФРЫ (0.560 · 0.045 · 25 личностей) — то есть поле сюда не доходило вовсе,
+            # и это тот же класс, что «зелёный гейт над неисполняющимся участком».
+            # ⊙ Теперь путь ровно продакшенный: толстый тик строит сцену, поле и предметы, а проба
+            # ЧИТАЕТ то, что этаж предъявил (`_object_last_seen`), не подменяя ни шага.
+            # ⊙ РИТМ ПРОДА: толстый тик каждый третий, тонкие между ними. Это и дешевле втрое, и
+            # честнее — предметы в проде пересобираются именно на толстых, а между ними СЦЕНА
+            # ПРОДОЛЖАЕТСЯ (`carry`), и судить надо ровно это.
+            _thick = (i % 3 == 0)
+            rt.feed_video_frame(rec.frame(i),
+                                frame_right=(_fk.get("frame_right") if _thick else None),
+                                depth_law=_fk.get("law"), skip_recall=True, dt=0.06,
+                                thin=not _thick)
+            if not _thick:
+                continue
+            seen = list(getattr(rt, "_object_last_seen", []) or [])
             # ⊗⊗⊗⊗ ЗДЕСЬ СТОЯЛО `_r0.get("n_objects", 0)`, А ТАКОГО КЛЮЧА `feed_visual_field` НЕ
             # ВОЗВРАЩАЕТ ВОВСЕ — он отдаёт `scene · n_fixations · spatial · objects · place ·
             # fixations`. Умолчание превращало это в ЧЕСТНЫЙ НОЛЬ, и заголовок пробы печатал

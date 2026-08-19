@@ -398,7 +398,7 @@ def _earned_disparity(left, right, with_conf: bool = False, gaze=None, witness=N
     # постановкой: «пол» с НЕИЗМЕРЕННОЙ невязкой это 5.3% всех «полов», и истина не зовёт вещью НИ
     # измеренные, ни неизмеренные (0.0% против 0.0% при 30.1% по полю) ⇒ приор пола НЕ ИЗГОТАВЛИВАЕТ,
     # и этот остаток закрыт ОТРИЦАТЕЛЬНО, а не «назван».
-    return (d.cpu().numpy(), conf.cpu().numpy(), sig_all.cpu().numpy(), _fg_d, _cn)
+    return (d.cpu().numpy(), conf.cpu().numpy(), sig_all.cpu().numpy(), _fg_d, _cn, _vn)
 
 
 from adapters.phase_visual import box_filter as _box  # noqa: E402  — общий, см. там
@@ -948,14 +948,26 @@ def _mask_to_pixels(m, law, th_y, th_x, hw):
     маска БУЛЕВА, и доли принадлежности ей противопоказаны."""
     a = np.asarray(m, dtype=bool)
     th, tw = int(hw[0]), int(hw[1])
-    f = 0.5 * tw / max(math.tan(math.radians(float(law.get("fov_deg", 60.0))) * 0.5), 1e-9)
-    cx = float(law.get("heading_frac", 0.5)) * tw - 0.5
-    cy = float(law.get("horizon_frac", 0.5)) * th
+    jy, jx = _pixel_cells(law, th_y, th_x, (th, tw))
+    return a[jy[:, None], jx[None, :]]
+
+
+def _pixel_cells(law, th_y, th_x, hw):
+    """У КАЖДОГО ПИКСЕЛЯ — СВОЯ КЛЕТКА СЕТЧАТКИ. Один закон на оба направления перевода.
+
+    ⊙ Тот же `theta = atan((x − x0)/f)`, что и у выборки по углам, только прочитанный от пикселя к
+    клетке. Держится ОДНИМ телом: у сетчатки шаг углов неравномерен (растёт от фовеи к краю), и
+    всякий второй способ перевести неизбежно разъедется с первым — дом это уже ловил маской, у
+    которой IoU с вещью выходил 0.000 при 179 масках в кадре."""
+    th, tw = int(hw[0]), int(hw[1])
+    f = 0.5 * tw / max(math.tan(math.radians(float((law or {}).get("fov_deg", 60.0))) * 0.5), 1e-9)
+    cx = float((law or {}).get("heading_frac", 0.5)) * tw - 0.5
+    cy = float((law or {}).get("horizon_frac", 0.5)) * th
     ax = np.arctan((np.arange(tw) - cx) / f)
     ay = np.arctan((np.arange(th) - cy) / f)
     jx = np.clip(np.searchsorted(np.asarray(th_x), ax), 0, len(th_x) - 1)
     jy = np.clip(np.searchsorted(np.asarray(th_y), ay), 0, len(th_y) - 1)
-    return a[jy[:, None], jx[None, :]]
+    return jy, jx
 
 
 
@@ -1232,15 +1244,33 @@ def _shape_signature(mask, n_bins: int = 64, n_harm: int = _SHAPE_N, with_conf: 
     return (v, float(good.sum()) / float(n_bins)) if with_conf else v
 
 
-def _mask_chroma(frame, mask):
+def _mask_chroma(frame, mask, field=None):
     """The OBJECT's colour as a compact opponent summary — mean (a = red−green, b = yellow−blue) over
     the silhouette's OWN pixels. Category recognition's colour half: a red sign and a blue sign share
     a silhouette (the frequency signature is form-blind), so form alone collapses them; the mean
     opponent is what tells them apart. Coarse on purpose (parvo colour IS coarse — a colour, not a
     texture map). Greyscale frame / empty mask → zeros: a silent channel, no colour pull, like a flat
-    retinal field. Reuses the parvo opponency (`_opponent`), the same «what is it» axis as recall."""
+    retinal field. Reuses the parvo opponency (`_opponent`), the same «what is it» axis as recall.
+
+    ⭐ ЦВЕТ ЕСТЬ ПОЛЕ, А НЕ ВЫРЕЗКА (08-19, тот же перенос, что сделан фактуре 08-18). Сцена уже
+    считает оппонентные каналы РАЗ ЗА ТИК на углах сетчатки (`Scene.chroma`), а этаж звал этот
+    расчёт ЗАНОВО на каждую маску — перебор той же величины. Дано поле — маска лишь ВЫБИРАЕТ свои
+    клетки; величина у обоих путей одна, и место рождения у неё теперь одно."""
     raw = np.asarray(frame)
     m = np.asarray(mask, dtype=bool)
+    if field is not None and m.any() and os.environ.get("BADDLE_CHROMA_FIELD", "1") != "0":
+        _cf, _law, _th = field
+        _cf = np.asarray(_cf, float)
+        if _cf.ndim == 3 and _cf.shape[2] >= 2 and _th is not None:
+            # ⚠ ПЕРЕВОД ТОЛЬКО ЗАКОНОМ УГЛОВ: у сетчатки шаг неравномерен, и линейное растяжение
+            # промахивается тем сильнее, чем дальше от фовеи. Тот же закон, что у `_mask_to_pixels`.
+            ys, xs = np.where(m)
+            jy, jx = _pixel_cells(_law, _th[0], _th[1], m.shape[:2])
+            sel = np.zeros(_cf.shape[:2], bool)
+            sel[jy[ys], jx[xs]] = True
+            v = _cf[sel]
+            v = v[np.isfinite(v).all(-1)]
+            return np.zeros(2) if not v.size else np.asarray(v.mean(0)[:2], float)
     if raw.ndim != 3 or raw.shape[2] < 3 or not m.any():
         return np.zeros(2)
     # ⊙ Цвет предмета берётся с ЕГО СОБСТВЕННЫХ пикселей, значит и считать оппонентность надо на
@@ -2273,7 +2303,10 @@ class VideoStream:
             return out
         for m in sorted(self._last_masks, key=lambda mm: -int(mm.sum()))[:max_objects]:
             try:
-                col = _mask_chroma(arr, m)
+                _sc_c = getattr(self, "_scene", None)
+                col = _mask_chroma(arr, m, field=(
+                    None if _sc_c is None or getattr(_sc_c, "chroma", None) is None else
+                    (_sc_c.chroma, getattr(self, "_depth_law", None), (_sc_c.th_y, _sc_c.th_x))))
                 tex = _object_texture(arr, m, self._retina,
                                       field=getattr(self, "_tex_field", None))
                 feat = _fuse_recognition(_shape_signature(m), col, _object_structure(arr, m), tex)
@@ -2446,6 +2479,9 @@ class VideoStream:
                 # свидетеля больше не судит чужой этаж, значит и отдавать его наружу незачем.
                 self._depth_st_fig = _got[3] if len(_got) > 3 else None
                 self._depth_st_coh = _got[4] if len(_got) > 4 else None
+                # ⊙окно: РУЧАТЕЛЬСТВО свидетеля — «мой ли это ответ». Им судится каёмка апертуры:
+                # у клетки, чей ответ заимствован у соседа, диспаритет чужой, а своя точность мала.
+                self._depth_st_vouch = _got[5] if len(_got) > 5 else None
                 # ⊙ ТРЕТЬЯ ВЕЛИЧИНА — СОБСТВЕННАЯ ОШИБКА СШИВКИ, а не константа фазы: канал
                 # складывает фазу с плоскостью ТОЧНОСТЯМИ, и вдали его держит именно плоскость.
                 # Пока наружу шла `PHASE_NOISE_PX`, всякий, кто взвешивал канал, брал ошибку
