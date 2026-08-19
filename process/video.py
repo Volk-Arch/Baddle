@@ -547,6 +547,12 @@ def _phase_field(left, right, prior=None, gaze=None):
     # что расходится только порядок сложения — 5.7e-14.
     s = scale()
     _k = max(1, int(round(s))) if s > 1.0 else 1
+    # ⊙окно ЗАМЕРА (`BADDLE_STEREO_FULL=1`) — отдать ФАЗЕ полную плотность источника, не уменьшая.
+    # ⚠ Зажим стои́т ЗДЕСЬ, а не в `_prep_raw`: стерео НЕ ходит через него, у него своё уменьшение
+    # блочным средним. Первый зажим 08-19 был поставлен в `_prep_raw` и «опроверг» гипотезу над
+    # участком, который к каналу глубины не относится вовсе.
+    if os.environ.get("BADDLE_STEREO_FULL", "0") == "1":
+        _k = 1
 
     def _lum(a):
         a = np.asarray(a, dtype=float)
@@ -604,6 +610,8 @@ def _phase_field(left, right, prior=None, gaze=None):
     # ⊙ И СЧИТАЮТСЯ ТОЛЬКО ТЕ, ЧТО БУДУТ ПРОЧИТАНЫ. `_bank_octaves` гонит банк по всем октавам —
     # с приором две из трёх уходили в мусор сразу после свёртки (5.4 → 2.5 мс на глаз).
     _octs = [len(ad.freqs) - 1] if prior is not None else list(range(len(ad.freqs)))
+    if os.environ.get("BADDLE_STEREO_CASCADE", "0") == "1":
+        _octs = list(range(len(ad.freqs)))      # ⊙окно ЗАМЕРА: каскад ОТ приора, а не вместо него
     zl = {fi: ad._one_octave(Ln, ad._oct_k[fi]) for fi in _octs}
     zr = {fi: ad._one_octave(Rn, ad._oct_k[fi]) for fi in _octs}
     for fi in _octs:
