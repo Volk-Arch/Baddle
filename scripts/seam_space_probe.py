@@ -128,7 +128,8 @@ def main() -> int:
     acc_r = {e: ([], []) for e in LEV}      # сырая |Δz|
     liv_n, liv_r, col = ([], []), ([], []), ([], [])
     smp, smp0, smpn = ([], []), ([], []), ([], [])
-    hi2 = ([], [])   # сетка 2048 ⊕ шум 6.9%
+    hi2, hiG, hiN = ([], []), ([], []), ([], [])   # обе половины ⊕ каждая порознь
+    far = ([], [])   # то же БЕЗ зажима Z_MAX
     n_pairs = 0
     for i in range(min(N, len(frames))):
         fr = np.asarray(frames[i])
@@ -180,6 +181,10 @@ def main() -> int:
         _z2 = _sample_angles(d_m / float(EYE_H_M), _LAW, _ty2, _tx2)
         _i2 = _sample_angles(inst_px.astype(float), _LAW, _ty2, _tx2, order=0)
         _z2n = _z2 * (1.0 + 0.069 * rng.standard_normal(_z2.shape))
+        # ⊙ ПОЛОВИНЫ ПОРОЗНЬ: только СЕТКА (шум прежний, доступно БЕЗ пере-съёмки —
+        # достаточно подать кадр крупнее) и только ШУМ (сетка прежняя).
+        _z2g = _z2 * (1.0 + 0.138 * rng.standard_normal(_z2.shape))
+        _z1n = z_s0 * (1.0 + 0.069 * rng.standard_normal(z_s0.shape))
         conf = np.asarray(sc.conf, float) if sc.conf is not None else np.ones_like(z_l)
         nz = getattr(sc, "_noise", None)
         sig_l = ((np.maximum(1.0 - np.clip(conf, 0, 1), 1e-3) if nz is None
@@ -216,6 +221,16 @@ def main() -> int:
             _ok2 = (_ia2 > 0) & (_ib2 > 0) & np.isfinite(_d2) & (_z2[a] < Z_MAX) & (_z2[b] < Z_MAX)
             hi2[0].append(_d2[_ok2 & (_ia2 != _ib2)])
             hi2[1].append(_d2[_ok2 & (_ia2 == _ib2)])
+            _dg = np.abs(_z2g[a] - _z2g[b])
+            hiG[0].append(_dg[_ok2 & (_ia2 != _ib2)]); hiG[1].append(_dg[_ok2 & (_ia2 == _ib2)])
+            _dn = np.abs(_z1n[a] - _z1n[b])
+            hiN[0].append(_dn[across & np.isfinite(_dn)])
+            hiN[1].append(_dn[within & np.isfinite(_dn)])
+            # ⊙ И ЧТО ОТРЕЗАЕТ ЗАЖИМ: те же пары, но БЕЗ условия `z < Z_MAX`
+            _okf = (ia > 0) & (ib > 0) & np.isfinite(z_t[a]) & np.isfinite(z_t[b])
+            _df = np.abs(z_s0[a] - z_s0[b])
+            far[0].append(_df[_okf & (ia != ib) & np.isfinite(_df)])
+            far[1].append(_df[_okf & (ia == ib) & np.isfinite(_df)])
             dl = np.abs(z_l[a] - z_l[b])
             sl = np.sqrt(sig_l[a] ** 2 + sig_l[b] ** 2) + 1e-9
             liv_r[0].append(dl[across]); liv_r[1].append(dl[within])
@@ -244,7 +259,11 @@ def main() -> int:
     print(f"    та же, БЛИЖАЙШИМ соседом (order=0)          {_auc(*[cat(x) for x in smp0]):9.4f}")
     print(f"    она же ⊕ шум 13.8% — предел живого канала   {_auc(*[cat(x) for x in smpn]):9.4f}")
     if col[0]:
-        print(f"  ⭐ ПРЕДСКАЗАНИЕ 2048: сетка гуще ⊕ шум 6.9%            {_auc(*[cat(x) for x in hi2]):9.4f}")
+        print(f"    ТОЛЬКО СЕТКА 2048 (шум прежний 13.8%)       {_auc(*[cat(x) for x in hiG]):9.4f}")
+    print(f"    ТОЛЬКО ШУМ 6.9% (сетка прежняя)             {_auc(*[cat(x) for x in hiN]):9.4f}")
+    print(f"  ⭐ ПРЕДСКАЗАНИЕ 2048: сетка гуще ⊕ шум 6.9%            {_auc(*[cat(x) for x in hi2]):9.4f}")
+    print(f"    БЕЗ зажима Z_MAX (пар {len(cat(far[0])) + len(cat(far[1]))})".ljust(48)
+          + f"{_auc(*[cat(x) for x in far]):9.4f}")
     print(f"    цвет |Δchroma| — лучший ПЛОСКИЙ признак, бар  {_auc(*[cat(x) for x in col]):9.4f}")
     return 0
 

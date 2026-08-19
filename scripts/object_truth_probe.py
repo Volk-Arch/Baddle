@@ -148,6 +148,20 @@ def _recorded_frames(n):
     frames = np.load(fp, mmap_mode="r")
     sems = np.load(sp, mmap_mode="r")
     deps = np.load(dp, mmap_mode="r")
+    # ⭐⭐ ПОЛОВИНА «СЕТКА» БЕЗ ПЕРЕ-СЪЁМКИ (`OT_UP=2`). Прирост разделения вещей от удвоения входа
+    # состоит из ДВУХ половин, и они мерены порознь (`seam_space_probe`): гуще СЕТКА (+0.064 AUC,
+    # клетка реже накрывает шов) и точнее ДАЛЬНОСТЬ (+0.027). Вторая требует настоящей съёмки —
+    # диспаритет от растяжения кадра не выигрывает ничего, — а ПЕРВАЯ доступна прямо здесь: шаг
+    # сетчатки объявлен как `atan(1/f)`, и подать кадр вдвое крупнее значит дать ей вдвое гуще углы.
+    # ⚠ ЭТО НЕ ПОДДЕЛКА СЪЁМКИ, И НАЗЫВАТЬ ЕЁ ТАК НЕЛЬЗЯ: информации в кадре не прибавляется,
+    # растёт только СЕТКА. Истина растягивается ТЕМ ЖЕ множителем и БЛИЖАЙШИМ соседом, чтобы судья
+    # сравнивал на одной решётке и не выдумывал границ, которых в разметке нет.
+    _up = max(1, int(os.environ.get("OT_UP", 1)))
+    if _up > 1:
+        _rep = lambda a: np.repeat(np.repeat(np.asarray(a), _up, axis=0), _up, axis=1)  # noqa: E731
+        globals()["_UP_NOTE"] = f" · ВХОД РАСТЯНУТ ×{_up} (гуще СЕТКА, дальность прежняя)"
+    else:
+        _rep = None
     rp = os.path.join(DATA, "frames_right.npy")
     rights = np.load(rp, mmap_mode="r") if os.path.exists(rp) else None
     globals()["_DEPTH_KIND"] = "ЗАРАБОТАННАЯ парой" if rights is not None else "ДАРОВАЯ"
@@ -155,13 +169,21 @@ def _recorded_frames(n):
     acc = set(_insp.signature(rt.feed_video_frame).parameters)
     for i in range(min(n, len(frames))):
         d = _nr(np.asarray(deps[i], dtype=float))       # ⊙ ТОЛЬКО судья, не вход
+        if _rep is not None:
+            d = _rep(d)
         # ⊗ ДАРОВАЯ БОЛЬШЕ НЕ ПОДАЁТСЯ ВОВСЕ (08-18): у входа тракта её больше нет, и запись без
         # второго глаза идёт БЕЗ дальности — честно, а не «почти как с глазом».
         kw = dict(depth_law=_LAW, skip_recall=True, dt=0.06, thin=False)
         if rights is not None and i < len(rights):
             kw["frame_right"] = np.asarray(rights[i])
-        rt.feed_video_frame(np.asarray(frames[i]), **{k: v for k, v in kw.items() if k in acc})
-        yield rt, np.asarray(frames[i]), d, np.asarray(sems[i]), _LAW
+        _fr = np.asarray(frames[i])
+        _sm = np.asarray(sems[i])
+        if _rep is not None:
+            _fr, _sm = _rep(_fr), _rep(_sm)
+            if "frame_right" in kw:
+                kw["frame_right"] = _rep(kw["frame_right"])
+        rt.feed_video_frame(_fr, **{k: v for k, v in kw.items() if k in acc})
+        yield rt, _fr, d, _sm, _LAW
 
 
 def main() -> int:
