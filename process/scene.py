@@ -71,9 +71,15 @@ import numpy as np
 
 # ⊙⊙ ЕДИНИЦА ДЛИНЫ — ВЫСОТА ГЛАЗА, как во всём субстрате: метров здесь нет ни одного, потому что
 # `Z/h = f/(y−y₀)` сокращает высоту, и любая величина мира выражается ею без линейки.
-Z_MAX = 40.0            # горизонт сцены, высот глаза
+# ⊗⊗ ГОРИЗОНТ ОБЪЯВЛЯЛСЯ ДВАЖДЫ, и это класс «величина с двумя местами рождения»: у сцены стояло
+# своё `Z_MAX = 40.0`, а все остальные — сетчатка, канал, хост, поле — берут его у `affordance_field`.
+# Обе копии правдоподобны, разойтись им нечем, и разошлись бы они молча ровно тогда, когда горизонт
+# сдвинут (а он сдвинется: 40 высот = 60 м есть арифметический предел пары ПРИ 1024).
+from process.affordance_field import Z_MAX      # ⊙ ОДНО объявление горизонта на весь дом
 Z_MIN = 0.5             # ближе этого направление внутри меня
-Z_MAX_NEAR = 16.0       # шкала канала БЛИЗОСТИ (`_DEPTH_SCALE`) — та же, в которой приходит вход
+Z_MAX_NEAR = 16.0       # шкала канала БЛИЗОСТИ — ⊘ ДОЛГ: та же величина объявлена `carla_host.
+#                         _DEPTH_SCALE`, то есть закон канала рождается В ХОСТЕ, а субстрат его
+#                         ИМПОРТИРУЕТ (`retina_ops` → `carla_host`) — стрелка смотрит не туда
 
 
 class Scene:
@@ -114,7 +120,7 @@ class Scene:
         return self
 
     def feed_sampled(self, near, conf=None, floor=None, noise=None, img=None, travel=0.0,
-                     dt=0.06, near_scale=16.0, fig=None, tex_edge=None):
+                     dt=0.06, near_scale=None, fig=None, tex_edge=None):
         """ОДИН ПРОХОД НА УЖЕ ВЫБРАННЫХ ПО УГЛАМ КАРТАХ — без второй выборки и без второй сетки.
 
         `near` — БЛИЗОСТЬ канала на углах сетчатки (то, что тракт зовёт `depth_f`), `conf` — её же
@@ -122,6 +128,7 @@ class Scene:
         if self.th_y is None:
             return self
         n = np.asarray(near, float)
+        near_scale = Z_MAX_NEAR if near_scale is None else float(near_scale)
         self.img = img          # ⊙окно: ВИД на углах сетчатки — читают грани предмета
         self.conf = (np.clip(np.nan_to_num(np.asarray(conf, float), nan=0.0), 0.0, 1.0)
                      if conf is not None and np.shape(conf) == n.shape

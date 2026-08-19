@@ -131,6 +131,32 @@ def scale() -> float:
     return _STATE["w"] / float(RETINA_REF_W)
 
 
+def _edges_at(edges, n: int, full: float):
+    """Границы коробок, приведённые к плотности ЭТОЙ октавы: та же пропорция кадра, целые отсчёты,
+    и ни одна коробка не у́же одного отсчёта (иначе она пуста, а пустая отдала бы ноль)."""
+    e = np.asarray(edges, float) * (float(n) / max(float(full), 1e-9))
+    e = np.clip(np.round(e), 0, n).astype(np.int64)
+    e = np.maximum.accumulate(e)
+    e[1:] = np.maximum(e[1:], e[:-1] + 1)          # ⊙ коробка не бывает пустой
+    return np.clip(e, 0, n)
+
+
+def _box_pool(t, ey, ex):
+    """СРЕДНЕЕ ПО КОРОБКАМ [C, ny, nx] — развёрткой, а не циклом: сумма по коробке есть разность
+    накопленной суммы на её границах. Один проход по столбцам ⊕ один по строкам."""
+    cx = torch.zeros(t.shape[0], t.shape[1], t.shape[2] + 1, dtype=t.dtype, device=t.device)
+    torch.cumsum(t, dim=2, out=cx[:, :, 1:])
+    jx = torch.as_tensor(ex, device=t.device)
+    sx = cx[:, :, jx[1:]] - cx[:, :, jx[:-1]]
+    cy = torch.zeros(sx.shape[0], sx.shape[1] + 1, sx.shape[2], dtype=t.dtype, device=t.device)
+    torch.cumsum(sx, dim=1, out=cy[:, 1:, :])
+    jy = torch.as_tensor(ey, device=t.device)
+    s = cy[:, jy[1:], :] - cy[:, jy[:-1], :]
+    area = (torch.as_tensor(ey[1:] - ey[:-1], device=t.device, dtype=t.dtype)[:, None]
+            * torch.as_tensor(ex[1:] - ex[:-1], device=t.device, dtype=t.dtype)[None, :])
+    return s / area.clamp_min(1)
+
+
 def px(v: float, odd: bool = False) -> int:
     """Пиксельная константа фронт-энда, пересчитанная под нынешнюю сетчатку. `odd` — для ядер и
     окон, которым нужен центр (свёртка, uniform_filter)."""
@@ -710,6 +736,40 @@ class RetinalPhaseAdapter:
         # its own sampling, then stacked freq-major — the vector's shape and order are unchanged.
         comp = np.concatenate([self._oct_grid(r, grid) for r in self._bank_octaves_memo(img)])
         return comp.reshape(-1)                             # [C, grid, grid] → c·grid² + i·grid + j order
+
+    def encode_cells(self, image: Optional[np.ndarray], edges_y, edges_x) -> np.ndarray:
+        """(n_channels, ny, nx) complex — то же, что `encode_local`, но пулинг идёт в ЗАДАННЫЕ
+        КОРОБКИ, а не в равномерную решётку кадра.
+
+        ⭐⭐ ТРЕТЬЕЙ СЕТКИ НЕ НУЖНО. Энергия V1 жила на равномерной G×G по кадру, и всякий, кто её
+        читал с угловой маской, вынужден был переводить свои клетки в её (`_g_cells`). Между тем
+        коробки сетчатки уже объявлены — это и есть её клетки, — и банк умеет пулить в любые: у
+        `adaptive_avg_pool2d` бокс тоже переменный, просто равномерный. Здесь он берётся у углов.
+        ⊙ И ЭТО НЕ ЭКОНОМИЯ, А ФИЗИКА: у V1 рецептивное поле растёт с эксцентриситетом, а наш шаг
+        углов уже растёт по `(1+e)` ⇒ пулинг в клетку И ЕСТЬ интеграция по рецептивному полю. У
+        коры окно сбора V2 тогда постоянно В КЛЕТКАХ (Freeman & Simoncelli 2011) — и постоянное
+        число клеток само даёт растущее окно в градусах.
+        ⊙ Коробки приходят ГРАНИЦАМИ В ПИКСЕЛЯХ (ny+1 и nx+1 чисел), потому что углы объявляет не
+        этот файл: банк лишь усредняет то, что ему очертили. Ни одна коробка не бывает уже пикселя
+        — в фовее шаг углов равен пикселю по построению, и пустая коробка отдала бы ноль там, где
+        измерение есть.
+        ⊗ Октавы считаются на СВОЕЙ плотности (грубая — мельче), поэтому границы масштабируются к
+        каждой: пропорция та же, а перевод один и тот же на все каналы."""
+        ey, ex = np.asarray(edges_y, float), np.asarray(edges_x, float)
+        ny, nx = len(ey) - 1, len(ex) - 1
+        n_or = self.n_orientations
+        img = self._prep(image)
+        if img is None or ny < 1 or nx < 1:
+            return np.zeros((self.n_channels, max(ny, 1), max(nx, 1)), dtype=np.complex128)
+        out = []
+        for r in self._bank_octaves_memo(img):
+            if r is None:
+                out.append(np.zeros((n_or, ny, nx), dtype=np.complex128))
+                continue
+            h, w = int(r.shape[-2]), int(r.shape[-1])
+            p = _box_pool(r, _edges_at(ey, h, ey[-1]), _edges_at(ex, w, ex[-1]))
+            out.append((p[:n_or] + 1j * p[n_or:]).cpu().numpy())
+        return np.concatenate(out).reshape(self.n_channels, ny, nx)
 
     def encode_both(self, image: Optional[np.ndarray], grid: int = 6) -> tuple:
         """(`encode_complex`, `encode_local`) from ONE bank pass — the conv IS the eye's dominant cost,

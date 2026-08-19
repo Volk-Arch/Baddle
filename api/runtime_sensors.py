@@ -817,7 +817,7 @@ class SensorsMixin:
         узнавания; уверенность входит ВЕСОМ, а не содержанием (фаза — содержание, conf — вес).
         ⊙ Бар субстрат-относителен: рвём там, где согласие ХУЖЕ, чем у остальных пар этой маски."""
         import numpy as _np
-        from process.video import _g_cells, _grain_bar, _texture_stat
+        from process.video import _grain_bar, _texture_stat
         fld = getattr(getattr(self, "_video_stream", None), "_tex_field", None)
         proj = getattr(self, "_object_proj", None)
         if not masks or fld is None or proj is None:
@@ -841,9 +841,11 @@ class SensorsMixin:
                 _st_stat["small"] += 1
                 out.append(mm)
                 continue
-            cy, cx = _g_cells(ys, xs, mm.shape, (gy, gx), cellpx)
-            occ = _np.zeros((gy, gx), bool)
-            occ[cy, cx] = True
+            # ⭐ МАСКА И ПОЛЕ НА ОДНОЙ СЕТКЕ — занятые клетки есть сама маска.
+            if mm.shape != (gy, gx):
+                out.append(mm)
+                continue
+            occ = mm
             pats, phs, cfs = [], [], []
             for y0 in range(0, gy, blk):
                 for x0 in range(0, gx, blk):
@@ -897,12 +899,9 @@ class SensorsMixin:
                 continue
             _st_stat["split"] += 1
             _st_stat["parts"] += len(grp)
-            # ⊙ клетки → пиксели: каждая клетка поля покрывает свой блок кадра, перевода не заводим
+            # ⊙ Кусок есть пересечение группы заплат с самой маской: обе на одной сетке.
             for v in grp.values():
-                cells = _np.logical_or.reduce(v)
-                part = cells[cy, cx]
-                pm = _np.zeros_like(mm)
-                pm[ys[part], xs[part]] = True
+                pm = _np.logical_or.reduce(v) & mm
                 if int(pm.sum()) >= _bar:
                     out.append(pm)
         self._split_stat = _st_stat
@@ -931,7 +930,8 @@ class SensorsMixin:
                 None if _sc is None or getattr(_sc, "chroma", None) is None else
                 (_sc.chroma, getattr(_vs, "_depth_law", None), (_sc.th_y, _sc.th_x))))
             _tx, _c_tx = _object_texture(cells, m, self._cortical_visual_adapter, with_conf=True,
-                                         field=getattr(_vs, "_tex_field", None), cellpx=cellpx)
+                                         field=getattr(_vs, "_tex_field", None), th=th,
+                                         law=getattr(_vs, "_depth_law", None) or {})
             from adapters.phase_visual import area_px as _area_px
             from process.video import _grain_bar
             _st, _c_st = _object_structure(cells, m, with_conf=True,

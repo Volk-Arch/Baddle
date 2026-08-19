@@ -1081,26 +1081,18 @@ def _mask_extent(mask, th=None):
     return float((dv[ys] * dh[xs]).sum())
 
 
-def _g_cells(ys, xs, mshape, g, cellpx=None):
-    """ТОЧКИ МАСКИ → КЛЕТКИ РАВНОМЕРНОГО ПОЛЯ V1 (G×G по кадру). Один перевод на весь дом.
+def _cell_edges(law, th_y, th_x, hw):
+    """ГРАНИЦЫ КЛЕТОК СЕТЧАТКИ В ПИКСЕЛЯХ — коробки, в которые банк усредняет свою энергию.
+    Середины между соседними клетками, зажатые кадром: у клетки нет своего края, край есть там,
+    где начинается соседка. Тот же закон `x = f·tan θ`, только прочитанный между клетками."""
+    py, pxs = _cell_pixels(law, th_y, th_x, hw)
 
-    ⊙ Поле энергии V1 считается по КАДРУ на своей равномерной сетке, поэтому маске надо сказать,
-    куда её точки на неё ложатся. Пиксельная маска ложится линейно (обе сетки равномерны по кадру);
-    угловая — только через свой пиксель, иначе повторяется ровно та ошибка, из-за которой маски
-    когда-то оказывались «все не там»: у сетчатки шаг растёт от фовеи к краю.
-    ⚠ Третья сетка здесь и видна как долг: у коры окно V2 постоянно в КОРКОВОЙ мере, то есть в
-    клетках, и угловая сетка уже логарифмична — равномерная G×G наш артефакт, не физика."""
-    gy, gx = int(g[0]), int(g[1])
-    if cellpx is None:
-        cy = (np.asarray(ys) * (gy / float(mshape[0]))).astype(int)
-        cx = (np.asarray(xs) * (gx / float(mshape[1]))).astype(int)
-    else:
-        py, px, ph, pw = cellpx
-        cy = (np.asarray(py)[ys] * (gy / float(ph))).astype(int)
-        cx = (np.asarray(px)[xs] * (gx / float(pw))).astype(int)
-    return np.clip(cy, 0, gy - 1), np.clip(cx, 0, gx - 1)
+    def _ed(c, n):
+        c = np.asarray(c, float)
+        m = 0.5 * (c[1:] + c[:-1]) if len(c) > 1 else np.zeros(0)
+        return np.concatenate([[0.0], np.clip(m, 0.0, float(n)), [float(n)]])
 
-
+    return _ed(py, int(hw[0])), _ed(pxs, int(hw[1]))
 
 
 def _scene_for(depth=None, law=None, image=None, conf=None, noise=None, scene=None):
@@ -1596,7 +1588,7 @@ def _texture_stat(E, sel, S, O):
     return v / (np.linalg.norm(v) + 1e-9)
 
 
-def _object_texture(frame, mask, retina, with_conf: bool = False, field=None, cellpx=None):
+def _object_texture(frame, mask, retina, with_conf: bool = False, field=None, th=None, law=None):
     """The object's SURFACE as a V1→V2 texture signature — «мех или гладкий клубок» INSIDE one outline,
     the facet form/colour/structure are all blind to (a cat and a ball of yarn can share the silhouette,
     the mean colour AND the part-graph; the WEAVE is what separates them). V1 = the Gabor bank already
@@ -1622,9 +1614,16 @@ def _object_texture(frame, mask, retina, with_conf: bool = False, field=None, ce
     if field is not None:
         _Ef, _g = field
         gy, gx = int(_g[0]), int(_g[1])
-        _cy, _cx = _g_cells(ys, xs, m.shape, (gy, gx), cellpx)
-        sel = np.zeros(gy * gx, bool)
-        sel[_cy * gx + _cx] = True
+        # ⭐ ПОЛЕ ЛЕЖИТ НА КЛЕТКАХ СЕТЧАТКИ, и угловая маска ЕСТЬ выбор его клеток — переводить
+        # нечего. Пиксельной (фовея, показ) перевод берётся тем же законом углов, что и всюду.
+        if m.shape == (gy, gx):
+            sel = m.ravel()
+        elif th is not None:
+            _jy, _jx = _pixel_cells(law or {}, th[0], th[1], m.shape)
+            sel = np.zeros(gy * gx, bool)
+            sel[_jy[ys] * gx + _jx[xs]] = True
+        else:
+            return (None, 0.0) if with_conf else None
         v = _texture_stat(np.asarray(_Ef).reshape(-1, gy * gx), sel, S, O)
         if v is None:
             return (None, 0.0) if with_conf else None
@@ -2357,8 +2356,9 @@ class VideoStream:
                 self._last_shape = _shape_signature(best)
                 self._last_form_colour = _mask_chroma(arr, best)   # the object's colour, from its own pixels
                 self._last_structure = _object_structure(arr, best)   # the part-graph «часть→целое» wave signature
-                self._last_texture = _object_texture(arr, best, self._retina,
-                                                    field=getattr(self, "_tex_field", None))
+                self._last_texture = _object_texture(
+                    arr, best, self._retina, field=getattr(self, "_tex_field", None),
+                    th=(_sc0.th_y, _sc0.th_x), law=getattr(self, "_depth_law", None) or {})
                 if self._last_texture is not None:
                     self._texture_hist.append(self._last_texture)   # feed the decorrelation baseline
         # ⊙ Рамка фовеи ИЗВЕСТНА арифметически: она круг радиуса `rad` вокруг (cx, cy), и сканировать
@@ -2515,7 +2515,8 @@ class VideoStream:
                     None if _sc_c is None or getattr(_sc_c, "chroma", None) is None else
                     (_sc_c.chroma, getattr(self, "_depth_law", None), (_sc_c.th_y, _sc_c.th_x))))
                 tex = _object_texture(arr, m, self._retina,
-                                      field=getattr(self, "_tex_field", None))
+                                      field=getattr(self, "_tex_field", None),
+                                      th=(_sc_c.th_y, _sc_c.th_x), law=_lw_c)
                 feat = _fuse_recognition(_shape_signature(m), col, _object_structure(arr, m), tex)
                 e = {}
                 if feat is not None and self._shape_concepts.concepts():
@@ -2789,14 +2790,18 @@ class VideoStream:
         if _ad is None or frame is None:
             return None
         try:
-            G = 64                      # ⊙ сетка ПЕРВОЙ ступени; вторая — окно в клетках, ниже
-            loc = np.asarray(_ad.encode_local(np.asarray(frame), grid=G))
-            if loc.size % (G * G) != 0:
+            # ⭐⭐ ТРЕТЬЕЙ СЕТКИ БОЛЬШЕ НЕТ (08-19). Энергия V1 жила на равномерной G×G по кадру, и
+            # каждый, кто читал её угловой маской, переводил свои клетки в её. Между тем коробки
+            # сетчатки уже объявлены, и банк умеет пулить в любые: теперь он пулит В КЛЕТКИ.
+            # ⊙ И это физика, а не экономия: у V1 рецептивное поле растёт с эксцентриситетом, наш
+            # шаг углов уже растёт по `(1+e)` ⇒ пулинг в клетку И ЕСТЬ интеграция по полю приёма.
+            if _thy is None or _thx is None:
                 return None
-            E = np.abs(loc.reshape(-1, G, G)).astype(np.float32)      # энергия V1: поле, раз за тик
+            _ey, _ex = _cell_edges(law, _thy, _thx, np.shape(frame)[:2])
+            E = np.abs(np.asarray(_ad.encode_cells(np.asarray(frame), _ey, _ex))).astype(np.float32)
             # ⊙окно: САМО ПОЛЕ наружу — читает `_object_texture` (грань узнавания); орган по
             # маскам больше не гоняется, вырезки и своей сетки у него нет
-            self._tex_field = (E, (G, G))
+            self._tex_field = (E, (int(E.shape[1]), int(E.shape[2])))
         except Exception:
             return None
         from scipy.ndimage import uniform_filter as _uf, sobel as _sb
@@ -2805,6 +2810,9 @@ class VideoStream:
         # сразу после выпрямления — то есть сделал ФИЛЬТР → ВЫПРЯМЛЕНИЕ и пропустил ВТОРОЙ ФИЛЬТР.
         # А он и есть суть модели: статистика сперва СОБИРАЕТСЯ в окне, и граница — там, где меняется
         # уже собранная статистика, а не сырой отклик (у сырого он меняется в каждой клетке).
+        # ⊙ ОКНО ВТОРОЙ СТУПЕНИ ТЕПЕРЬ ПОСТОЯННО В КОРКОВОЙ МЕРЕ БУКВАЛЬНО: три КЛЕТКИ СЕТЧАТКИ,
+        # а не три отсчёта равномерной решётки. Клетка растёт с эксцентриситетом, значит окно само
+        # растёт в градусах — ровно то, что мерено у V2 (Freeman & Simoncelli 2011).
         _K = 3                          # ⊙ вторая ступень грубее первой втрое — нижний край 3-6
         _T = np.stack([_uf(e, _K) for e in E])            # ВТОРОЙ ФИЛЬТР: статистика окна
         _gx = np.stack([_sb(t, axis=1) for t in _T])
@@ -2813,8 +2821,9 @@ class VideoStream:
         # ⊙ бар субстрат-относителен и берётся у самой величины: медиана ⊕ три её же разброса
         _md = float(np.median(_grad))
         _mad = float(np.median(np.abs(_grad - _md))) + 1e-9
-        _odd = (_grad > _md + 3.0 * _mad).astype(np.float32)
-        self._tex_edge_ang = _sample_angles(_odd, law, _thy, _thx)
+        # ⊙ Выборка на углы отсюда УШЛА: величина уже родилась на них, и второй перевод был бы
+        # вторым способом попасть на ту же сетку.
+        self._tex_edge_ang = (_grad > _md + 3.0 * _mad).astype(np.float32)
         return self._tex_edge_ang
 
     def _foreign_motion_step(self, law, _thy, _thx, hw=None):
