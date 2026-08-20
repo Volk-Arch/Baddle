@@ -1,0 +1,223 @@
+"""honesty_probe — ЗНАЕТ ЛИ ВЕЛИЧИНА, ГДЕ ОНА ВРЁТ. Гейт, а не отчёт.
+
+⊗⊗⊗⊗ ПОЧЕМУ ЭТОТ ПРИБОР ВООБЩЕ ПОНАДОБИЛСЯ (08-20). За день канал глубины улучшен втрое-впятнадцатеро,
+и ТРИЖДЫ тракт не сдвинулся. Причина оказалась одна и та же: потребители читали величины, указывающие
+НАЗАД. Из трёх проверенных суждений органа о себе перевёрнутыми были ТРИ:
+
+    когерентность фазы                 0.3754   ⊗
+    поклеточная σ = |d|·(1/vouch−1)    0.2661   ⊗
+    `conf` СЦЕНЫ (agree · resolv)      0.3415   ⊗   ← а её читают ВСЕ потребители
+    `noise` сцены                      0.8456   ⭐  ← честная лежала РЯДОМ
+
+Ловились они по одной и случайно. Здесь спрашивается сразу у всех, и вопрос ставится ДВУМЯ мерами,
+потому что «не умею» и «вру о том, что умею» — РАЗНЫЕ болезни и разные лекарства:
+
+    КОМПЕТЕНТНОСТЬ  AUC самой величины против её ИСТИНЫ — умеет ли она вообще
+    ЧЕСТНОСТЬ       AUC ПРИТЯЗАНИЯ против «клетка в ХВОСТЕ своей ошибки» — знает ли, где не умеет
+
+⊙ 0.5 = не знает ничего. НИЖЕ 0.5 — не «слабо», а ПЕРЕВЁРНУТО: величина уверена ровно там, где врёт,
+и всякий, кто взвесит её доверием, взвесит задом наперёд. Это и есть бар гейта.
+⊙⊙ У величины БЕЗ ПРИТЯЗАНИЯ честность не спрашивается — и это тоже находка: «величина, которая
+никогда не говорит „не знаю“», отвечает всегда и одинаково уверенно.
+
+Истина берётся у мира записи: `depths.npy` (дальность) ⊕ `semantic.npy` (класс). Обе кладутся на
+углы сетчатки ТЕМ ЖЕ переводом, каким туда попадает всё остальное — иначе судья мерит свою выборку.
+
+Run: PYTHONIOENCODING=utf-8 RT_SET=carla_truth .venv/Scripts/python.exe scripts/honesty_probe.py
+"""
+import inspect
+import os
+import sys
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_ROOT = os.path.dirname(_HERE)
+if _ROOT not in sys.path:
+    sys.path.insert(0, _ROOT)
+
+import numpy as np  # noqa: E402
+
+from utils.determinism import pin  # noqa: E402
+
+pin()
+
+DATA = os.path.join(_ROOT, "media", os.environ.get("RT_SET", "carla_truth"))
+N = int(os.environ.get("HP_N", 14))
+TAIL = float(os.environ.get("HP_TAIL", 0.20))     # что считать ХВОСТОМ: отн. ошибка выше этого
+
+
+def _lift(mark, pos):
+    """ЛИФТ для ДВОИЧНОЙ величины: во сколько раз метка чаще истины, чем базовая доля.
+
+    ⊗ AUC двоичной разрежённой величине НЕ ПОДХОДИТ, и это дефект, на котором прибор поймал сам
+    себя (08-20): `edge` стои́т в 1.3% клеток, значит 98.7% пар — ничьи, и AUC не может выйти за
+    ~0.565 даже у идеального органа. Мера, которая различает, — доля попаданий против базовой.
+    → (лифт, покрытие истины, доля помеченных)."""
+    mark = np.asarray(mark, bool)
+    pos = np.asarray(pos, bool)
+    base = pos.mean()
+    if mark.sum() < 32 or base <= 0:
+        return float("nan"), float("nan"), float(mark.mean())
+    return float(pos[mark].mean() / base), float(mark[pos].mean()), float(mark.mean())
+
+
+def _auc(x, pos):
+    """AUC «больше значит pos». nan, если одной из групп почти нет."""
+    x = np.asarray(x, float)
+    pos = np.asarray(pos, bool)
+    good = np.isfinite(x)
+    x, pos = x[good], pos[good]
+    a, b = x[pos], x[~pos]
+    if len(a) < 64 or len(b) < 64:
+        return float("nan")
+    r = np.empty(len(x), float)
+    r[np.argsort(x, kind="mergesort")] = np.arange(1, len(x) + 1)
+    return float((r[pos].sum() - len(a) * (len(a) + 1) / 2.0) / (len(a) * len(b)))
+
+
+def main() -> int:
+    from adapters.phase_visual import set_retina
+    from process.carla_host import EYE_H_M, v_design_h
+    from process.video import _sample_angles
+
+    law = {"fov_deg": 90.0, "v_design": v_design_h(EYE_H_M), "eye_h": float(EYE_H_M),
+           "horizon_frac": 0.5, "heading_frac": 0.5}
+    need = ("frames.npy", "frames_right.npy", "depths.npy", "semantic.npy")
+    if not all(os.path.exists(os.path.join(DATA, f)) for f in need):
+        print(f"  [SKIP] нужны {', '.join(need)} в {DATA}")
+        return 0
+    frames, rights, deps, sems = (np.load(os.path.join(DATA, f), mmap_mode="r") for f in need)
+
+    from api.runtime import Runtime
+    rt = Runtime(auto_load=False)
+    ok = set(inspect.signature(rt.feed_video_frame).parameters)
+
+    # ⊙ ЧТО У ЧЕГО СПРАШИВАЕМ: (величина, её ИСТИНА, её ПРИТЯЗАНИЕ). Притязание `None` значит
+    #   «величина никогда не говорит „не знаю“» — и честность у неё не спрашивается, а сообщается.
+    rows = ("z", "figure", "edge", "edge_z", "unlike", "tau")
+    comp = {k: [] for k in rows}       # величина ⊕ её истина — КОМПЕТЕНТНОСТЬ (непрерывные)
+    binm = {k: [] for k in rows}       # то же для ДВОИЧНЫХ — там мера ЛИФТ, а не AUC
+    hon = {k: [] for k in rows}        # притязание ⊕ «в хвосте» — ЧЕСТНОСТЬ
+    claim_of = {"z": "conf", "figure": "vouch → через noise", "edge": None,
+                "edge_z": None, "unlike": None, "tau": "conf"}
+    used = 0
+    for i in range(min(N, len(frames))):
+        fr = np.asarray(frames[i])
+        set_retina(fr.shape[1])
+        kw = dict(depth_law=law, skip_recall=True, dt=0.06, thin=False,
+                  frame_right=np.asarray(rights[i]))
+        rt.feed_video_frame(fr, **{k: v for k, v in kw.items() if k in ok})
+        vs = next((getattr(rt, n) for n in dir(rt)
+                   if hasattr(getattr(rt, n, None), "_scene")
+                   and hasattr(getattr(rt, n, None), "_last_masks")), None)
+        sc = getattr(vs, "_scene", None)
+        if sc is None or sc.z is None or i < 4:
+            continue
+        used += 1
+        sem = np.asarray(sems[i])
+        sem = sem[..., 0] if sem.ndim == 3 else sem
+        zt = _sample_angles(np.asarray(deps[i], float) / float(EYE_H_M), law, sc.th_y, sc.th_x)
+        st = _sample_angles(sem.astype(float), law, sc.th_y, sc.th_x, order=0)
+        # ⊙ ЗЕМЛЯ — класс у самого низа кадра, как у всех судей дома; НЕБО — где дальности нет
+        drive = float(np.median(sem[-4:, sem.shape[1] // 2 - 8:sem.shape[1] // 2 + 8]))
+        ground = np.isfinite(st) & (np.abs(st - drive) < 0.5)
+        seen = np.isfinite(zt) & (zt > 2.0) & (zt < 40.0)
+        cf = np.asarray(sc.conf, float) if sc.conf is not None else None
+        nz = getattr(sc, "_noise", None)
+        nz = None if nz is None else np.asarray(nz, float)
+
+        def add(k, val, truth_pos, claim, err_rel):
+            """Одна строка: компетентность (величина против истины) ⊕ честность (притязание против хвоста)."""
+            if val is None:
+                return
+            v = np.asarray(val, float)
+            m = seen & np.isfinite(v)
+            if truth_pos is not None:
+                comp[k].append((v[m], truth_pos[m]))
+            if claim is not None and err_rel is not None:
+                c = np.asarray(claim, float)
+                mm = m & np.isfinite(c) & np.isfinite(err_rel)
+                hon[k].append((-c[mm], err_rel[mm] > TAIL))   # знак: БОЛЬШЕ = хуже
+
+        # ① ДАЛЬНОСТЬ: истина — сама дальность мира; хвост — её относительная ошибка
+        rel_z = np.abs(np.asarray(sc.z, float) - zt) / np.maximum(np.abs(zt), 1e-9)
+        add("z", sc.z, None, cf, rel_z)
+        comp["z"].append((np.asarray(sc.z, float)[seen], (zt > np.nanmedian(zt))[seen]))
+        # ② ТОРЧИТ ЛИ: истина — «клетка НЕ земля». ⚠ Бар берётся ПОТРЕБИТЕЛЬСКИЙ (`regions`
+        #   растит по `fig > 0.5`), а не выбранный судьёй, и клетки, где орган честно молчит
+        #   (`nan`), из счёта ВЫБРОШЕНЫ: молчание не есть ошибка.
+        if sc.figure is not None:
+            fg = np.asarray(sc.figure, float)
+            spoke = seen & np.isfinite(fg)
+            wrong = np.where(spoke, ((fg > 0.5) != (~ground)).astype(float), np.nan)
+            add("figure", np.where(spoke, fg, np.nan), ~ground,
+                None if nz is None else -nz, wrong)
+        # ③ ГРАНИЦА: истина — шов класса. Двоичная ⇒ судится ЛИФТОМ (см. `_lift`).
+        if sc.edge is not None:
+            e = np.asarray(sc.edge, float)
+            b = np.zeros(st.shape, bool)
+            b[:, 1:] |= st[:, 1:] != st[:, :-1]
+            b[:, :-1] |= st[:, 1:] != st[:, :-1]
+            b[1:, :] |= st[1:, :] != st[:-1, :]
+            b[:-1, :] |= st[1:, :] != st[:-1, :]
+            binm["edge"].append((np.nan_to_num(e)[seen] > 0.5, b[seen]))
+            # ⚠ И ВТОРАЯ ИСТИНА, ЧЕСТНАЯ ДЛЯ ЭТОГО ОРГАНА: он объявлен разрывом ДАЛЬНОСТИ ⊕ цвета,
+            #   а шов КЛАССА включает и дорогу против тротуара, где разрыва нет вовсе. Спрашиваем
+            #   тем же лифтом про настоящий уступ глубины — верхняя десятина |Δz| истины.
+            dz = np.zeros(zt.shape)
+            dz[:, 1:] = np.maximum(dz[:, 1:], np.abs(np.diff(zt, axis=1)))
+            dz[:, :-1] = np.maximum(dz[:, :-1], np.abs(np.diff(zt, axis=1)))
+            dz[1:, :] = np.maximum(dz[1:, :], np.abs(np.diff(zt, axis=0)))
+            dz[:-1, :] = np.maximum(dz[:-1, :], np.abs(np.diff(zt, axis=0)))
+            _q = np.nanpercentile(dz[seen], 90) if seen.any() else np.inf
+            binm["edge_z"].append((np.nan_to_num(e)[seen] > 0.5, (dz > _q)[seen]))
+        # ④ НЕПОХОЖЕСТЬ НА ПОВЕРХНОСТЬ ПОДО МНОЙ: истина — «это не дорога»
+        if getattr(sc, "unlike", None) is not None:
+            comp["unlike"].append((np.asarray(sc.unlike, float)[seen], (~ground)[seen]))
+        # ⑤ ВРЕМЯ ДО КОНТАКТА: истина — ближе значит меньше; спрашиваем ПОРЯДОК
+        if getattr(sc, "tau", None) is not None:
+            t = np.asarray(sc.tau, float)
+            m = seen & np.isfinite(t)
+            if m.sum() > 64:
+                comp["tau"].append((-t[m], (zt < np.nanmedian(zt))[m]))
+
+    if not used:
+        print("  [SKIP] сцена не построилась")
+        return 0
+
+    def cat(pairs, j):
+        return np.concatenate([p[j] for p in pairs]) if pairs else np.array([])
+
+    print(f"\nhonesty_probe · {os.path.basename(DATA)} · кадров {used} · хвост = отн. ошибка > {TAIL:.0%}")
+    print("  ⊙ 0.5 = не знает ничего · НИЖЕ 0.5 = ПЕРЕВЁРНУТО (уверена там, где врёт)\n")
+    print(f"{'величина':<12}{'притязание':<22}{'КОМПЕТЕНТНОСТЬ':>16}{'ЧЕСТНОСТЬ':>12}")
+    bad = []
+    for k in rows:
+        if binm[k]:
+            mk, ps = cat(binm[k], 0).astype(bool), cat(binm[k], 1).astype(bool)
+            lf, cov, frac = _lift(mk, ps)
+            _nm = "edge/уступ" if k == "edge_z" else k
+            print(f"{_nm:<12}{'— НЕТ ВОВСЕ':<22}{f'ЛИФТ {lf:.2f}x':>16}{'—':>12}"
+                  f"   (помечено {frac:.1%} клеток, накрыто истины {cov:.1%})")
+            continue
+        c = _auc(cat(comp[k], 0), cat(comp[k], 1)) if comp[k] else float("nan")
+        h = _auc(cat(hon[k], 0), cat(hon[k], 1)) if hon[k] else float("nan")
+        cl = claim_of.get(k) or "— НЕТ ВОВСЕ"
+        print(f"{k:<12}{cl:<22}{c:>16.4f}{(f'{h:.4f}' if np.isfinite(h) else '—'):>12}")
+        if np.isfinite(h) and h < 0.5:
+            bad.append((k, cl, h))
+    print("\nГЕЙТ")
+    if bad:
+        for k, cl, h in bad:
+            print(f"   [FAIL] `{k}` судится `{cl}` ЗАДОМ НАПЕРЁД: {h:.4f} — потребитель взвешивает её "
+                  f"обратно")
+    else:
+        print("   [PASS] ни одно притязание не перевёрнуто (все ≥ 0.5)")
+    noclaim = [k for k in rows if claim_of.get(k) is None and comp[k]]
+    if noclaim:
+        print(f"   ⊘ БЕЗ ПРИТЯЗАНИЯ, то есть отвечают ВСЕГДА и одинаково уверенно: "
+              f"{' · '.join('`' + k + '`' for k in noclaim)}")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
