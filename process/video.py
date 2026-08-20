@@ -1075,8 +1075,18 @@ def _pixel_cells(law, th_y, th_x, hw):
     cy = float((law or {}).get("horizon_frac", 0.5)) * th
     ax = np.arctan((np.arange(tw) - cx) / f)
     ay = np.arctan((np.arange(th) - cy) / f)
-    jx = np.clip(np.searchsorted(np.asarray(th_x), ax), 0, len(th_x) - 1)
-    jy = np.clip(np.searchsorted(np.asarray(th_y), ay), 0, len(th_y) - 1)
+    # ⊗⊗⊗⊗ ГРАНИЦА КОРЗИНЫ — СЕРЕДИНА МЕЖДУ КЛЕТКАМИ, А НЕ САМА КЛЕТКА. Здесь стоял
+    # `searchsorted(th, a)` по самим углам клеток, то есть пиксель всегда попадал в клетку СВЕРХУ,
+    # а не в БЛИЖАЙШУЮ — систематический сдвиг ровно в полклетки. Обратный перевод (`_cell_pixels`)
+    # такого сдвига не имеет, и потому два «одним законом» пути расходились: мерено 08-20 на живой
+    # сетчатке — строки на медиану **1.90 px** при корзине в 3 пикселя (то есть больше половины
+    # клетки), и сама величина разошлась в **69.1%** клеток. Ровно то, о чём предупреждает абзац
+    # выше, и не в двух законах, а в округлении.
+    # ⊙ Середины ВЫВОДЯТСЯ из тех же углов, ничего не заводя: `0.5·(θ_k + θ_{k+1})`.
+    _my = 0.5 * (np.asarray(th_y, float)[1:] + np.asarray(th_y, float)[:-1])
+    _mx = 0.5 * (np.asarray(th_x, float)[1:] + np.asarray(th_x, float)[:-1])
+    jx = np.clip(np.searchsorted(_mx, ax), 0, len(th_x) - 1)
+    jy = np.clip(np.searchsorted(_my, ay), 0, len(th_y) - 1)
     return jy, jx
 
 
