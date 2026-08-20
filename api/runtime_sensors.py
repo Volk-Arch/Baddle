@@ -543,8 +543,11 @@ class SensorsMixin:
         # ⊙ ТРОЙКА ИДЁТ ИЗ ОДНОГО МЕСТА: карта ⊕ уверенность ⊕ СВОЯ ошибка сшивки. Прежде третьей
         # величиной был паспорт канала — ошибка ОДНОЙ ФАЗЫ, — и вес канала считался по
         # чужой погрешности (см. `_earned_disparity`).
-        dm, dc = got[0], got[1]
-        _sg = got[2] if len(got) > 2 and got[2] is not None else phase_noise_px()
+        # ⊙ ДОВЕРИЕ БОЛЬШЕ НЕ ПУБЛИКУЕТСЯ (08-20): `conf` было ЧТЕНИЕМ той же σ, что идёт как
+        #   `noise`, и две публикации одной вещи суть два места, где она расходится с собой.
+        #   Выводит его теперь ОДИН потребитель — `Scene.feed_sampled`.
+        dm, dc = got[0], None
+        _sg = got[1] if len(got) > 1 and got[1] is not None else phase_noise_px()
         return (_disparity_to_nearness(dm),
                 None if dc is None else _np.asarray(dc, dtype=_np.float32),
                 _nearness_noise(dm, _sg))
