@@ -66,6 +66,22 @@ CURV_GAIN = 0.22               # how hard curvature ahead pulls the target speed
 LOOKAHEAD_MIN, LOOKAHEAD_K = 4.0, 0.9      # metres, and metres per m/s of speed
 MAX_TICKS_PER_LAP = 4000
 JITTER_LAT, JITTER_YAW = 0.7, 4.0
+# ⭐⭐ БОКОВОЕ КАЧАНИЕ В ПОЛОСЕ (`CAP_SWAY_M` метров, `CAP_SWAY_S` секунд период). Ради него и
+# заведено: у ПАРАЛЛАКСА база есть БОКОВОЙ разнос точек съёмки, а на прямой он тождественно ноль
+# (мерено 08-18: медиана 0.000 м) — оттого третье свидетельство на всех прежних записях не входило
+# НИ РАЗУ. Качание даёт базу, которая РАСТЁТ с числом кадров между парой, и это ровно та величина,
+# по которой меряется, докуда держится сопоставление задержанного вида.
+# ⊙ Двигать сам глаз нельзя: `set_transform` у прикреплённого сенсора в CARLA 0.10 задаёт МИРОВОЕ
+# положение, и камера отрывается от машины (проверено). Качается тело — глаз едет с ним.
+SWAY_M = float(os.environ.get("CAP_SWAY_M", 0.0))
+SWAY_S = float(os.environ.get("CAP_SWAY_S", 4.0))
+# ⭐⭐ СТОЙКА ГОЛОВЫ (`CAP_HEAD_M` метров) — ДВА ПОЛОЖЕНИЯ ГЛАЗА В ОДНОМ МИГЕ. Тело качать
+# бесполезно: машина не успевает вильнуть за кадр, и качание даёт базу ВМЕСТЕ с проездом, а мерено
+# 08-20, что рушит сопоставление именно ПРОЕЗД (10-25 м: 83-91% против **18.0%** при малом проезде и
+# той же базе). У человека параллакс даёт движение ГОЛОВЫ — база без продольного хода, — и акт
+# субстрата (`world.sway`) устроен так же. Двигать прикреплённый сенсор в CARLA 0.10 нельзя
+# (`set_transform` задаёт МИРОВОЕ положение), поэтому оба положения снимаются одновременно.
+HEAD_M = float(os.environ.get("CAP_HEAD_M", 0.0))
 
 
 def _clamp(v, lo, hi):
@@ -193,6 +209,17 @@ def main() -> int:
             actors.append(sem)
             qs = queue.Queue()
             sem.listen(qs.put)
+        cam_hl = cam_hr = qhl = qhr = None
+        if HEAD_M > 0.0:
+            cam_hl = world.spawn_actor(cam_bp, carla.Transform(
+                carla.Location(x=1.4, y=-HEAD_M, z=1.5)), attach_to=veh)
+            cam_hr = world.spawn_actor(cam_bp, carla.Transform(
+                carla.Location(x=1.4, y=+HEAD_M, z=1.5)), attach_to=veh)
+            actors += [cam_hl, cam_hr]
+            qhl, qhr = queue.Queue(), queue.Queue()
+            cam_hl.listen(qhl.put); cam_hr.listen(qhr.put)
+            print(f"[drive] СТОЙКА ГОЛОВЫ: два положения глаза ±{HEAD_M:.2f} м ⇒ база "
+                  f"{2*HEAD_M:.2f} м при НУЛЕВОМ проезде", flush=True)
         cam_r = qr = None
         if STEREO:
             # ⚠ ПРАВЫЙ глаз смещён по +y (вправо в осях машины) — именно этого ждёт орган глубины:
@@ -216,6 +243,8 @@ def main() -> int:
         sems = np.zeros((cap, H, W), dtype=np.uint8) if sem is not None else None
         poses = np.zeros((cap, 5), dtype=np.float64)      # x, y, yaw, lap, speed (m/s)
         rights = np.zeros((cap, H, W, 3), dtype=np.uint8) if STEREO else None
+        heads = ((np.zeros((cap, H, W, 3), dtype=np.uint8),
+                  np.zeros((cap, H, W, 3), dtype=np.uint8)) if cam_hl is not None else None)
         k = 0
         for lap in range(LAPS):
             tr = route[0].transform
@@ -256,7 +285,14 @@ def main() -> int:
                     acc += route[tgt_i].transform.location.distance(route[tgt_i + 1].transform.location)
                     tgt_i += 1
                 tp = route[tgt_i].transform.location
-                desired = math.atan2(tp.y - loc.y, tp.x - loc.x)
+                tpx, tpy = tp.x, tp.y
+                if SWAY_M > 0.0:
+                    # ⊙ Прицел сносится ПОПЕРЁК маршрута по синусу — тело идёт за ним, и глаз
+                    #   выписывает боковую дугу, не сходя с полосы.
+                    _yaw = math.radians(route[tgt_i].transform.rotation.yaw)
+                    _off = SWAY_M * math.sin(2.0 * math.pi * (ticks * DT) / max(SWAY_S, 1e-3))
+                    tpx, tpy = tp.x - _off * math.sin(_yaw), tp.y + _off * math.cos(_yaw)
+                desired = math.atan2(tpy - loc.y, tpx - loc.x)
                 err = (desired - math.radians(t.rotation.yaw) + math.pi) % (2 * math.pi) - math.pi
                 steer = _clamp(err / (math.pi / 4.0), -1.0, 1.0)
 
@@ -272,6 +308,8 @@ def main() -> int:
                 img, idp = q.get(timeout=20.0), qd.get(timeout=20.0)
                 ism = qs.get(timeout=20.0) if qs is not None else None
                 imr = qr.get(timeout=20.0) if STEREO else None
+                ihl = qhl.get(timeout=20.0) if qhl is not None else None
+                ihr = qhr.get(timeout=20.0) if qhr is not None else None
                 if ticks % CAPTURE_EVERY == 0 and k < cap:
                     frames[k] = np.frombuffer(img.raw_data, dtype=np.uint8).reshape(H, W, 4)[..., :3][..., ::-1]
                     raw = np.frombuffer(idp.raw_data, dtype=np.uint8).reshape(H, W, 4).astype(np.float64)
@@ -286,12 +324,20 @@ def main() -> int:
                     if STEREO:
                         rights[k] = np.frombuffer(imr.raw_data, dtype=np.uint8
                                                   ).reshape(H, W, 4)[..., :3][..., ::-1]
+                    if heads is not None and ihl is not None and ihr is not None:
+                        heads[0][k] = np.frombuffer(ihl.raw_data, dtype=np.uint8
+                                                    ).reshape(H, W, 4)[..., :3][..., ::-1]
+                        heads[1][k] = np.frombuffer(ihr.raw_data, dtype=np.uint8
+                                                    ).reshape(H, W, 4)[..., :3][..., ::-1]
                     poses[k] = (loc.x, loc.y, t.rotation.yaw, lap, speed)
                     k += 1
                 ticks += 1
             sp = poses[lap0:k, 4]
             print(f"[drive] lap {lap}: {k - lap0} frames, {ticks} ticks, "
                   f"speed {sp.min():.1f}–{sp.max():.1f} m/s (mean {sp.mean():.1f})", flush=True)
+        if heads is not None:
+            np.save(os.path.join(OUT, "head_l.npy"), heads[0][:k])
+            np.save(os.path.join(OUT, "head_r.npy"), heads[1][:k])
         np.save(os.path.join(OUT, "frames.npy"), frames[:k])
         np.save(os.path.join(OUT, "depths.npy"), depths[:k])
         np.save(os.path.join(OUT, "poses.npy"), poses[:k])
