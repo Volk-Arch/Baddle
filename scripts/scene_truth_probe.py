@@ -201,7 +201,7 @@ def main():
         from process.retina_ops import _floor_by_angle as _fba
         _fl_near = np.asarray(_fba(sc.th_y, float(law.get("eye_h", 1.5))), float).reshape(-1, 1)
         _fl_near = np.broadcast_to(_fl_near, np.shape(sc.z))
-        _sc_k = float(getattr(_FG, "LAST_FLOOR_SCALE", 1.0))
+        _sc_k = 1.0   # ⊙ покадровая поправка снесена 08-20: она пришла к 1.000 сама
         for _tag, _near in (("a", _fl_near), ("b", _fl_near * _sc_k)):
             _zp = np.clip(Z_MAX * (1.0 - np.clip(_near, 0.0, 16.0) / 16.0), Z_MIN, Z_MAX)
             F8.setdefault(_tag, []).append(
