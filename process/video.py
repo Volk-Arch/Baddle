@@ -315,8 +315,11 @@ def _earned_disparity(left, right, with_conf: bool = False, gaze=None, witness=N
     _fl_b = _figure_fg(_db, _plb, phase_noise_px() / np.maximum(_cb, 1e-6))
     _fl = np.isfinite(_fl_b) & (_fl_b <= 0.5)
     floor = torch.as_tensor(_up_mask(_fl, (_hs, _ws)) if _kf > 1 else _fl, device=_dev)
-    _fg_d = _figure_fg(_dn, _plr, phase_noise_px() / np.maximum(_vn, 1e-6),
-                       max_k=max(8, int(round(0.222 * _hs))))
+    # ⭐ ВЕРДИКТ И ЕГО σ ИДУТ ПАРОЙ (08-20): у «торчит ли» не было ПРИТЯЗАНИЯ, и гейт честности
+    # поймал его перевёрнутым (компетентность 0.887, честность 0.339). σ считается там же, где
+    # вердикт, и ничего не заводит: `√2·σ / |Δпол|`.
+    _fg_d, _fg_s = _figure_fg(_dn, _plr, phase_noise_px() / np.maximum(_vn, 1e-6),
+                              max_k=max(8, int(round(0.222 * _hs))), with_sigma=True)
     # ⚠ Пороги ниже — не выбраны, а ИЗМЕРЕНЫ: 0.48 px это ошибка фазы в верхней десятине по
     # когерентности, 3.6 строки — неточность горизонта из σ наклона 0.40° (обе цифры сняты сегодня).
     p_st = (coh / coh.max().clamp_min(1e-9)) ** 2 / (phase_noise_px() ** 2)
@@ -427,7 +430,7 @@ def _earned_disparity(left, right, with_conf: bool = False, gaze=None, witness=N
     # постановкой: «пол» с НЕИЗМЕРЕННОЙ невязкой это 5.3% всех «полов», и истина не зовёт вещью НИ
     # измеренные, ни неизмеренные (0.0% против 0.0% при 30.1% по полю) ⇒ приор пола НЕ ИЗГОТАВЛИВАЕТ,
     # и этот остаток закрыт ОТРИЦАТЕЛЬНО, а не «назван».
-    return (d.cpu().numpy(), conf.cpu().numpy(), sig_all.cpu().numpy(), _fg_d, _cn, _vn)
+    return (d.cpu().numpy(), conf.cpu().numpy(), sig_all.cpu().numpy(), _fg_d, _cn, _vn, _fg_s)
 
 
 from adapters.phase_visual import box_filter as _box  # noqa: E402  — общий, см. там
@@ -2812,6 +2815,7 @@ class VideoStream:
                 # ⊙окно: РУЧАТЕЛЬСТВО свидетеля — «мой ли это ответ». Им судится каёмка апертуры:
                 # у клетки, чей ответ заимствован у соседа, диспаритет чужой, а своя точность мала.
                 self._depth_st_vouch = _got[5] if len(_got) > 5 else None
+                self._depth_st_figsig = _got[6] if len(_got) > 6 else None
                 # ⊙ ТРЕТЬЯ ВЕЛИЧИНА — СОБСТВЕННАЯ ОШИБКА СШИВКИ, а не константа фазы: канал
                 # складывает фазу с плоскостью ТОЧНОСТЯМИ, и вдали его держит именно плоскость.
                 # Пока наружу шёл паспорт канала, всякий, кто взвешивал канал, брал ошибку
@@ -3140,11 +3144,14 @@ class VideoStream:
             # ⊙ ГОТОВОЕ «ТОРЧИТ ЛИ» — от канала, где оно посчитано СВОЕЙ ошибкой (см. `Scene`).
             # ⚠ Ближайшим, а не интерполяцией: «не знаю» (`NaN`) обязано остаться «не знаю», а
             # линейный перенос размывает его в число у любой границы.
+            _fs_ang = (_sample_angles(np.asarray(self._depth_st_figsig, float), law, _thy, _thx)
+                       if getattr(self, "_depth_st_figsig", None) is not None else None)
             _fg_ang = (_sample_angles(np.asarray(self._depth_st_fig, float), law, _thy, _thx,
                                       order=0)
                        if getattr(self, "_depth_st_fig", None) is not None else None)
             _sc.adopt(_ang[0], _ang[1]).feed_sampled(
                 depth_f, conf=conf_f, floor=_floor_ang, noise=noise_f, fig=_fg_ang,
+                fig_sigma=_fs_ang,
                 tex_edge=getattr(self, "_tex_edge_ang", None),
                 img=_img_field,
                 travel=max(float(spd) * float(law.get("v_design", 1.0))

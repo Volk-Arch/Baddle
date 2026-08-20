@@ -97,7 +97,7 @@ def main() -> int:
     comp = {k: [] for k in rows}       # величина ⊕ её истина — КОМПЕТЕНТНОСТЬ (непрерывные)
     binm = {k: [] for k in rows}       # то же для ДВОИЧНЫХ — там мера ЛИФТ, а не AUC
     hon = {k: [] for k in rows}        # притязание ⊕ «в хвосте» — ЧЕСТНОСТЬ
-    claim_of = {"z": "conf", "figure": "vouch → через noise", "edge": None,
+    claim_of = {"z": "conf", "figure": "СВОЯ σ вердикта", "edge": None,
                 "edge_z": None, "unlike": None, "tau": "conf"}
     used = 0
     for i in range(min(N, len(frames))):
@@ -149,8 +149,9 @@ def main() -> int:
             fg = np.asarray(sc.figure, float)
             spoke = seen & np.isfinite(fg)
             wrong = np.where(spoke, ((fg > 0.5) != (~ground)).astype(float), np.nan)
+            fs = getattr(sc, "fig_sigma", None)
             add("figure", np.where(spoke, fg, np.nan), ~ground,
-                None if nz is None else -nz, wrong)
+                (None if nz is None else -nz) if fs is None else -np.asarray(fs, float), wrong)
         # ③ ГРАНИЦА: истина — шов класса. Двоичная ⇒ судится ЛИФТОМ (см. `_lift`).
         if sc.edge is not None:
             e = np.asarray(sc.edge, float)

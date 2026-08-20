@@ -120,7 +120,7 @@ class Scene:
         return self
 
     def feed_sampled(self, near, conf=None, floor=None, noise=None, img=None, travel=0.0,
-                     dt=0.06, near_scale=None, fig=None, tex_edge=None):
+                     dt=0.06, near_scale=None, fig=None, tex_edge=None, fig_sigma=None):
         """ОДИН ПРОХОД НА УЖЕ ВЫБРАННЫХ ПО УГЛАМ КАРТАХ — без второй выборки и без второй сетки.
 
         `near` — БЛИЗОСТЬ канала на углах сетчатки (то, что тракт зовёт `depth_f`), `conf` — её же
@@ -156,6 +156,10 @@ class Scene:
                           if tex_edge is not None and np.shape(tex_edge) == n.shape else None)
         self._fig_in = (np.asarray(fig, float)
                         if fig is not None and np.shape(fig) == n.shape else None)
+        # ⊙окно: σ САМОГО вердикта «торчит» — читают `_regions` (там она заменяет бар 0.5) и
+        # `honesty_probe` (у величины впервые появилось ПРИТЯЗАНИЕ).
+        self.fig_sigma = (np.asarray(fig_sigma, float)
+                          if fig_sigma is not None and np.shape(fig_sigma) == n.shape else None)
         self.z = np.clip(Z_MAX * (1.0 - np.clip(n, 0.0, near_scale) / max(near_scale, 1e-9)),
                          Z_MIN, Z_MAX)
         # ⭐⭐⭐⭐⭐ ТРЕТЬЕ СВИДЕТЕЛЬСТВО — ПАРАЛЛАКС, И ВХОДИТ ОНО ТОЧНОСТЬЮ, А НЕ ГОЛОСОМ. Пара слепнет с
@@ -282,7 +286,8 @@ class Scene:
         _e2 = getattr(self, "_tex_edge", None)
         lab, _ = regions(np.nan_to_num(self.figure, nan=0.0), self.z, min_cells=n,
                          edge=getattr(self, "edge", None),
-                         hard_edge=(None if _e2 is None else np.asarray(_e2, float) > 0.5))
+                         hard_edge=(None if _e2 is None else np.asarray(_e2, float) > 0.5),
+                         sigma=getattr(self, "fig_sigma", None))
         # ⭐⭐⭐⭐ НИЗ ДОСТРАИВАЕТСЯ ЗДЕСЬ ЖЕ, ПОКА ОБЛАСТИ ЕЩЁ НЕ ОТДАНЫ. У СЛЕДА объекта дальность
         # равна дальности пола — разность там тождественно ноль, и глубина слепа ПО ПОСТРОЕНИЮ, а
         # вид зряч. ⊗ Прежде это делало ПОЛЕ и писало результат обратно в сцену: «что там» зависело
