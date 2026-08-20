@@ -137,9 +137,11 @@ class Scene:
         # (`noise`) лежала рядом. ⊙ Мерено тождеством по судьям: сцена 10.5% и найдено 47.6% — те же
         # до цифры, ранговое согласие с прежней публикацией 0.99.
         # ⊙ Форма та же, какой дом судит разрешимость везде, и живёт она теперь В ОДНОМ месте.
-        if noise is not None and np.shape(noise) == n.shape:
-            self.conf = np.clip(1.0 / (1.0 + np.asarray(noise, float)
-                                       / np.maximum(np.abs(n), 1e-9)), 0.0, 1.0)
+        if conf is not None and np.shape(conf) == n.shape:
+            self.conf = np.clip(np.nan_to_num(np.asarray(conf, float), nan=0.0), 0.0, 1.0)
+        elif noise is not None and np.shape(noise) == n.shape:
+            from process.retina_ops import resolvability
+            self.conf = resolvability(n, noise)
         else:
             self.conf = np.where(np.isfinite(n), 1.0, 0.0)
         # ⊙⊙ КАНАЛ ДАЁТ БЛИЗОСТЬ, А НЕ ДАЛЬНОСТЬ, И ШКАЛА У НЕЁ СВОЯ. Перевод живёт здесь ОДИН раз:

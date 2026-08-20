@@ -3480,6 +3480,13 @@ class VideoStream:
                     _, noise_f = _on_grid(depth_now, _noise_now, _fs)
                 else:
                     noise_f = phase_noise_px()
+                # ⭐ РАЗРЕШИМОСТЬ РОЖДАЕТСЯ ЗДЕСЬ, ОДИН РАЗ, И ОДНИМ ТЕЛОМ (`retina_ops`). Канал
+                # отдаёт ОШИБКУ, а «чему верить» есть её чтение — и читателей у него двое: сцена и
+                # поле. Пока чтений было три (публикация канала ⊕ своё у сцены ⊕ своё у поля), они
+                # и расходились: 08-20 три служебных величины из трёх указывали назад.
+                if conf_f is None and noise_f is not None and np.shape(noise_f) == np.shape(depth_f):
+                    from process.retina_ops import resolvability as _resolv
+                    conf_f = _resolv(depth_f, noise_f)
                 _k = depth_f.shape[1] / max(np.shape(depth_now)[1], 1)
                 dxf, dyf = float(dx) * _k, float(dy) * _k
                 # the sensor's declared nearness law (rectification-grade): the sim world hands its
