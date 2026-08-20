@@ -2521,7 +2521,12 @@ class VideoStream:
         # выборке под взглядом. Но круг фовеи объявлен в кадре, а очертания теперь в клетках, и
         # спрашивать их надо на ОДНОЙ сетке: клетка попадает в фовею, если её пиксель в круге.
         # ⊙ Наверх поднимается РОВНО ОДНА маска — та, что под взглядом, — вместо всех подряд.
-        _fcell = _fov_cells(fov, self._scene, getattr(self, "_depth_law", None) or {})
+        # ⚠ СЦЕНА МОЖЕТ ЕЩЁ НЕ РОДИТЬСЯ: она заводится в `_declare_retina_step`, а сюда попадают и
+        # вызовы до первого толстого тика. Голое `self._scene` роняло `swallowed_probe` с
+        # `AttributeError` — то есть ГЕЙТ ЛЕЖАЛ, а лежачий гейт равен отсутствующему (дом это уже
+        # проходил со `stereo_earned_probe`, мёртвым с 08-18 и не замеченным двое суток).
+        _fcell = (_fov_cells(fov, self._scene, getattr(self, "_depth_law", None) or {})
+                  if getattr(self, "_scene", None) is not None else None)
         if self._last_masks and _fcell is not None:
             best = max(self._last_masks,
                        key=lambda m: int((m & _fcell).sum()) if m.shape == _fcell.shape else 0)
