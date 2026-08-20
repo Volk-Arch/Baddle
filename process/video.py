@@ -290,7 +290,6 @@ def _earned_disparity(left, right, with_conf: bool = False, gaze=None, witness=N
     # ОТВЕТ. Тогда небо отвечает собственным нулём, а не соседским зданием.
     _dn = d_st.detach().cpu().numpy()
     _cn = coh.detach().cpu().numpy()
-    _vn = vouch.detach().cpu().numpy()
     _hs, _ws = _dn.shape[0], _dn.shape[1]
     _rows = np.arange(_hs, dtype=float)
     _plr = float(baseline()) * np.maximum(_rows - _y0, 0.0) / max(float(eye_h()), 1e-6)
@@ -318,7 +317,14 @@ def _earned_disparity(left, right, with_conf: bool = False, gaze=None, witness=N
     # ⭐ ВЕРДИКТ И ЕГО σ ИДУТ ПАРОЙ (08-20): у «торчит ли» не было ПРИТЯЗАНИЯ, и гейт честности
     # поймал его перевёрнутым (компетентность 0.887, честность 0.339). σ считается там же, где
     # вердикт, и ничего не заводит: `√2·σ / |Δпол|`.
-    _fg_d, _fg_s = _figure_fg(_dn, _plr, phase_noise_px() / np.maximum(_vn, 1e-6),
+    # ⊗⊗⊗⊗ И РУЧАТЕЛЬСТВО БЫЛО ТРЕТЬЕЙ ПУБЛИКАЦИЕЙ ОДНОГО И ТОГО ЖЕ. Наружу шло
+    # `vouch = 1/(1 + σ₀/|d|)` — ЧИСТАЯ ФУНКЦИЯ ОТ `d`, не несущая ни бита сверх самой карты, — и
+    # единственный её потребитель тут же делил на неё паспорт. Двухшаговая запись одной величины:
+    # `σ₀/vouch = σ₀ + σ₀²/|d|`. ⇒ пишется прямо, публикация уходит.
+    # ⊙ ⚠ Внутри цикла октав `vouch` ОСТАЁТСЯ и остаётся нужным: там он есть поклеточная точность,
+    # которой клетка выбирает СВОЮ октаву (size-disparity), и это другая работа.
+    _s0 = phase_noise_px()
+    _fg_d, _fg_s = _figure_fg(_dn, _plr, _s0 + _s0 * _s0 / np.maximum(np.abs(_dn), 1e-6),
                               max_k=max(8, int(round(0.222 * _hs))), with_sigma=True)
     # ⚠ Пороги ниже — не выбраны, а ИЗМЕРЕНЫ: 0.48 px это ошибка фазы в верхней десятине по
     # когерентности, 3.6 строки — неточность горизонта из σ наклона 0.40° (обе цифры сняты сегодня).
@@ -445,7 +451,7 @@ def _earned_disparity(left, right, with_conf: bool = False, gaze=None, witness=N
     # постановкой: «пол» с НЕИЗМЕРЕННОЙ невязкой это 5.3% всех «полов», и истина не зовёт вещью НИ
     # измеренные, ни неизмеренные (0.0% против 0.0% при 30.1% по полю) ⇒ приор пола НЕ ИЗГОТАВЛИВАЕТ,
     # и этот остаток закрыт ОТРИЦАТЕЛЬНО, а не «назван».
-    return (d.cpu().numpy(), sig_all.cpu().numpy(), _fg_d, _cn, _vn, _fg_s)
+    return (d.cpu().numpy(), sig_all.cpu().numpy(), _fg_d, _cn, _fg_s)
 
 
 from adapters.phase_visual import box_filter as _box  # noqa: E402  — общий, см. там
@@ -2854,8 +2860,7 @@ class VideoStream:
                 self._depth_st_coh = _got[3] if len(_got) > 3 else None
                 # ⊙окно: РУЧАТЕЛЬСТВО свидетеля — «мой ли это ответ». Им судится каёмка апертуры:
                 # у клетки, чей ответ заимствован у соседа, диспаритет чужой, а своя точность мала.
-                self._depth_st_vouch = _got[4] if len(_got) > 4 else None
-                self._depth_st_figsig = _got[5] if len(_got) > 5 else None
+                self._depth_st_figsig = _got[4] if len(_got) > 4 else None
                 # ⊙ ТРЕТЬЯ ВЕЛИЧИНА — СОБСТВЕННАЯ ОШИБКА СШИВКИ, а не константа фазы: канал
                 # складывает фазу с плоскостью ТОЧНОСТЯМИ, и вдали его держит именно плоскость.
                 # Пока наружу шёл паспорт канала, всякий, кто взвешивал канал, брал ошибку
