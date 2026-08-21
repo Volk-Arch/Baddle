@@ -657,7 +657,77 @@ class SensorsMixin:
         else:
             masks = [_np.asarray(m, dtype=bool) for m in masks
                      if _np.shape(m) == _np.shape(sc.z)]
+        masks = self._accrete_extents(masks, sc)
         return (masks or None), sc, lw
+
+    def _accrete_extents(self, masks, sc):
+        """ФОРМА СОБИРАЕТСЯ ПРОВЕДЕНИЕМ ВЗГЛЯДА: протяжённость вещи ДЕРЖИТСЯ и дополняется. → маски.
+
+        ⭐⭐⭐⭐⭐ ЗАЧЕМ (V8, 08-23). Личность у дома копилась давно — фазовый слепок едет к новому виду
+        встречу за встречей. А ПРОТЯЖЁННОСТЬ рождалась заново каждый тик, из связных областей ОДНОГО
+        взгляда. Пока сетчатка была ровной, это молчало: один взгляд видел вещь целиком. Как только
+        глаз стал АКТОМ и фовея начала разрешать КУСОК, этаж рухнул — найдено 54.0 → 29.6%,
+        маска÷вещь 2.26 → **0.71**, то есть половина масок стала МЕЛЬЧЕ вещи. Зверь так не смотрит:
+        он видит вещь целиком не потому, что у него один взгляд хорош, а потому, что взглядов много
+        и они СКЛАДЫВАЮТСЯ (объектный файл: указатель на место ⊕ накопленные признаки).
+
+        ⊙ Носитель — те же УГЛЫ ГОЛОВЫ, на которых живёт сцена, и перенос между тиками делает тот
+        же `_regrid`, что уже носит её прошлое: сетка едет за глазом, направление стои́т.
+        ⊙ СОПОСТАВЛЕНИЕ — перекрытие ⊕ СОГЛАСИЕ ДАЛЬНОСТИ: «вещь есть тело в пространстве», и одного
+        перекрытия мало (иначе всё сольётся в одну вещь через касания).
+        ⊙ ОТМИРАНИЕ — по СВИДЕТЕЛЬСТВУ ПРОТИВ, а не по таймеру: держимая клетка уходит там, где
+        нынешний взгляд измерил вердикт и тот НЕ ОТЛИЧИМ ОТ НУЛЯ своей же ошибкой
+        (`figure < σ_фиг` — та же разрешимость, которой дом судит всё)."""
+        import numpy as _np
+        from process.scene import _regrid
+        _ty, _tx = getattr(sc, "th_y", None), getattr(sc, "th_x", None)
+        _q = getattr(sc, "q", None)
+        if _ty is None or _q is None:
+            return masks
+        _hold = getattr(self, "_object_extent", None)
+        _shape = (len(_ty), len(_tx))
+        _live = []
+        if _hold:
+            _oty, _otx, _items = _hold
+            _same = (_np.array_equal(_oty, _ty) and _np.array_equal(_otx, _tx))
+            for _m, _qz in _items:
+                _mm = _m if _same else (_regrid(_m.astype(float), _oty, _otx, _ty, _tx) > 0.5)
+                if _np.shape(_mm) == _shape and _mm.any():
+                    _live.append([_mm, _qz])
+        # ⊙ СВИДЕТЕЛЬСТВО ПРОТИВ: там, где вердикт измерен и не отличим от нуля, вещи нет.
+        _fg = getattr(sc, "figure", None)
+        _fs = getattr(sc, "fig_sigma", None)
+        if _fg is not None and _fs is not None and _np.shape(_fg) == _shape                 and _np.shape(_fs) == _shape:
+            _gone = _np.isfinite(_fg) & _np.isfinite(_fs) & (_np.abs(_fg) < _np.asarray(_fs, float))
+            for _it in _live:
+                _it[0] = _it[0] & ~_gone
+        _live = [_it for _it in _live if _it[0].any()]
+        # ⊙ СОЮЗ: свежая область прирастает к той держимой, с которой у неё И перекрытие, И согласие
+        #   дальности в их собственных σ. Не нашла такой — рождается своя.
+        _nz = getattr(sc, "_noise", None)
+        _nz = _np.asarray(_nz, float) if _np.shape(_nz) == _shape else None
+        for _fr in (masks or []):
+            _fr = _np.asarray(_fr, bool)
+            if _np.shape(_fr) != _shape or not _fr.any():
+                continue
+            _fq = float(_np.nanmedian(_np.asarray(_q, float)[_fr]))
+            _best, _bn = None, 0
+            for _it in _live:
+                _ov = int((_it[0] & _fr).sum())
+                if _ov <= _bn:
+                    continue
+                _sg = (float(_np.nanmedian(_nz[_fr])) if _nz is not None else 0.0)
+                _sg = max(_sg, 1e-6)
+                if abs(_fq - _it[1]) <= _sg * 2.0 ** 0.5 * 2.0:
+                    _best, _bn = _it, _ov
+            if _best is None:
+                _live.append([_fr, _fq])
+            else:
+                _best[0] = _best[0] | _fr
+                _best[1] = _fq
+        self._object_extent = (_np.asarray(_ty, float), _np.asarray(_tx, float),
+                               [(_it[0], _it[1]) for _it in _live])
+        return sorted((_it[0] for _it in _live), key=lambda m: -int(m.sum())) or masks
 
     #: ⊙ УГОЛ, КОТОРЫЙ ЭТИ ОТСЧЁТЫ ЗАНИМАЛИ У ЖИВОГО МИРА (1024 px на 90° ⇒ 0.088° на отсчёт).
     #: Оба числа — переведённые пиксельные константы сборщика, а не выведенные законы: «касаются»
