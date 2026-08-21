@@ -26,6 +26,7 @@ import numpy as np
 # ЧИТАЮТСЯ: тик решает, ЧТО и КОГДА, а не КАК свернуть кадр.
 from process.retina_ops import (  # noqa: F401
     _block_max, _close_gaps, _disparity_to_nearness, _feature_edge, _floor_disparity,
+    gather_angles,
     _floor_nearness,
     _floor_by_angle, _grey, _motion_energy_coherence, _nearness_noise,
     _opponent_field, _read_coherence, _shift, _up_mask)
@@ -3083,7 +3084,7 @@ class VideoStream:
         return _res_f
 
     def _declare_retina_step(self, lk, fobj, law, dxf, dyf, _fovea_deg, _fs,
-                             depth_f, conf_f, noise_f):
+                             depth_f, conf_f, noise_f, src=None):
         """ШАГ ТИКА: ОБЪЯВИТЬ СЕТЧАТКУ — «в каких НАПРАВЛЕНИЯХ я смотрю».
 
         Вход: кадр взгляда ⊕ глаз ⊕ закон камеры. Выход: углы строк и столбцов, изображение
@@ -3137,13 +3138,60 @@ class VideoStream:
                     [_sample_angles(np.asarray(lk.field, np.float32)[..., _c], law, _thy, _thx)
                      for _c in range(np.shape(lk.field)[2])], axis=-1)
             _depth_frame = depth_f
-            depth_f = _sample_angles(depth_f, law, _thy, _thx)
-            if conf_f is not None:
-                conf_f = _sample_angles(conf_f, law, _thy, _thx)
-            if np.ndim(noise_f):
-                noise_f = _sample_angles(noise_f, law, _thy, _thx)
-                _nzm = float(np.nanmedian(noise_f)) if np.isfinite(noise_f).any() else 0.0
-                noise_f = np.where(np.isfinite(noise_f), noise_f, _nzm)
+            # ⭐⭐⭐⭐⭐ КЛЕТКА ЧИТАЕТ СВОЙ СЛЕД ПОПУЛЯЦИЕЙ, А НЕ ТОЧКУ В НЁМ. Точечная выборка
+            # выбрасывала до 62 пикселей из 62 у края (мерено: p90 расхождения с честной площадью
+            # 12.8%, на 10° — 21.4%), а простое среднее по площади СВАРИВАЕТ шов, выдавая третью
+            # дальность в 59.8% клеток, где в следе две поверхности. Пик популяции не выдумывает
+            # НИКОГДА (0.0%) — `retina_ops.gather_angles`.
+            # ⭐⭐⭐⭐⭐ СЕТЧАТКА ЧИТАЕТ ИСТОЧНИК, А НЕ СВЕДЁННУЮ КОПИЮ. Здесь стояла карта,
+            # УЖЕ сжатая блок-максимумом к сетке ПОЛЯ (144×256), и сетчатка в 149×191 брала
+            # из неё точечной выборкой: 48 столбцов и 38 строк её клеток не имели в той сетке
+            # ни одного отсчёта. То есть весь выигрыш «измерять по плотности рецептора»
+            # (08-20, ошибка канала 4.5 → 0.3 px) выбрасывался этажом ниже, а фовеальная
+            # клетка, тождественная пикселю источника ПО ОБЪЯВЛЕНИЮ, читала блок 4×4.
+            # ⊙окно ЗАМЕРА (`BADDLE_SRC=0`): читать сведённую к сетке ПОЛЯ копию, как было до 08-21.
+            _src_d = None if src is None or os.environ.get("BADDLE_SRC", "1") == "0" else src[0]
+            _src_n = None if src is None else src[2]
+            _use = depth_f if _src_d is None else _src_d
+            _use_n = noise_f if _src_d is None or _src_n is None else _src_n
+            if os.environ.get("BADDLE_GATHER", "1") == "0":       # ручка ЗАМЕРА: прежняя выборка
+                depth_f, _hold_ang = _sample_angles(_use, law, _thy, _thx), None
+            else:
+                depth_f, _hold_ang = gather_angles(
+                    _use, law, _thy, _thx,
+                    weight=(None if not np.ndim(_use_n)
+                            else 1.0 / np.maximum(np.asarray(_use_n, float), 1e-6) ** 2),
+                    prior=_floor_nearness(np.shape(_use)[0], np.shape(_use)[1], law))
+                if os.environ.get("BADDLE_GATHER_DBG"):
+                    print(f"[gather] сетка {np.shape(depth_f)} конечных "
+                          f"{float(np.isfinite(depth_f).mean()):.3f} "
+                          f"hold {float(np.nanmedian(_hold_ang)):.3f}", flush=True)
+            # ⭐⭐⭐⭐⭐ ОШИБКА КЛЕТКИ ЕСТЬ ШИРИНА ЕЁ ЖЕ ПОПУЛЯЦИИ, а не выборка чужой карты в той
+            # же точке. Величина и её притязание обязаны принадлежать ОДНОЙ клетке: гейт честности
+            # ловит обратное сразу — стоило `z` прийти пиком следа, а `noise` остаться точечной
+            # выборкой, и честность её притязания рухнула 0.92 → **0.488** при выросшей
+            # компетентности 0.877 → 0.915. Дом это уже записывал у `_on_grid`: «уверенность
+            # обязана ехать ВМЕСТЕ с картой и браться У ПОБЕДИВШЕЙ клетки».
+            # ⊙ `conf` при этом не публикуется вовсе: разрешимость выводит сцена ОДНИМ телом из
+            # этой самой ошибки (`retina_ops.resolvability`).
+            conf_f = None
+            _nz_src = None
+            if np.ndim(_use_n):
+                _nz_src = _sample_angles(_use_n, law, _thy, _thx)
+                _nzm = float(np.nanmedian(_nz_src)) if np.isfinite(_nz_src).any() else 0.0
+                _nz_src = np.where(np.isfinite(_nz_src), _nz_src, _nzm)
+            # ⊙⊙ ДВЕ НЕЗАВИСИМЫЕ ПРИЧИНЫ ОДНОЙ НЕОПРЕДЕЛЁННОСТИ, И СКЛАДЫВАЮТСЯ ОНИ КВАДРАТАМИ:
+            #   РАЗНОГЛАСИЕ СЛЕДА — ширина популяции: сколько поверхностей в приёмном поле клетки
+            #                       и как далеко они разошлись. Видит только клетка.
+            #   ОШИБКА КАНАЛА     — его паспорт на этой дальности; она ОДНА У ВСЕХ отсчётов следа,
+            #                       поэтому в ширине популяции не проявляется ВОВСЕ.
+            # ⚠ Это не «два числа на одну работу»: работа одна, а источников у неё два, и знать
+            # только один значит объявлять уверенность там, где канал сам по себе слеп.
+            if _hold_ang is not None and np.isfinite(_hold_ang).any():
+                noise_f = (np.nan_to_num(_hold_ang) if _nz_src is None
+                           else np.sqrt(np.nan_to_num(_hold_ang) ** 2 + _nz_src ** 2))
+            elif _nz_src is not None:
+                noise_f = _nz_src
             _floor_ang = _floor_by_angle(_thy, float(law.get("eye_h", 1.5)))
             law = dict(law, fovea_deg=_fovea_deg)
         if _wf is not None and _lw:
@@ -3189,17 +3237,60 @@ class VideoStream:
             # два КАДРА и опирается на их же решётку; подсунуть ему угловую карту значило бы
             # сложить две системы координат молча (падало как `index out of bounds`).
             _depth_frame = depth_f
-            depth_f = _sample_angles(depth_f, law, _thy, _thx)
-            if conf_f is not None:
-                conf_f = _sample_angles(conf_f, law, _thy, _thx)
+            # ⭐⭐⭐⭐⭐ КЛЕТКА ЧИТАЕТ СВОЙ СЛЕД ПОПУЛЯЦИЕЙ, А НЕ ТОЧКУ В НЁМ. Точечная выборка
+            # выбрасывала до 62 пикселей из 62 у края (мерено: p90 расхождения с честной площадью
+            # 12.8%, на 10° — 21.4%), а простое среднее по площади СВАРИВАЕТ шов, выдавая третью
+            # дальность в 59.8% клеток, где в следе две поверхности. Пик популяции не выдумывает
+            # НИКОГДА (0.0%) — `retina_ops.gather_angles`.
+            # ⭐⭐⭐⭐⭐ СЕТЧАТКА ЧИТАЕТ ИСТОЧНИК, А НЕ СВЕДЁННУЮ КОПИЮ. Здесь стояла карта,
+            # УЖЕ сжатая блок-максимумом к сетке ПОЛЯ (144×256), и сетчатка в 149×191 брала
+            # из неё точечной выборкой: 48 столбцов и 38 строк её клеток не имели в той сетке
+            # ни одного отсчёта. То есть весь выигрыш «измерять по плотности рецептора»
+            # (08-20, ошибка канала 4.5 → 0.3 px) выбрасывался этажом ниже, а фовеальная
+            # клетка, тождественная пикселю источника ПО ОБЪЯВЛЕНИЮ, читала блок 4×4.
+            # ⊙окно ЗАМЕРА (`BADDLE_SRC=0`): читать сведённую к сетке ПОЛЯ копию, как было до 08-21.
+            _src_d = None if src is None or os.environ.get("BADDLE_SRC", "1") == "0" else src[0]
+            _src_n = None if src is None else src[2]
+            _use = depth_f if _src_d is None else _src_d
+            _use_n = noise_f if _src_d is None or _src_n is None else _src_n
+            if os.environ.get("BADDLE_GATHER", "1") == "0":       # ручка ЗАМЕРА: прежняя выборка
+                depth_f, _hold_ang = _sample_angles(_use, law, _thy, _thx), None
+            else:
+                depth_f, _hold_ang = gather_angles(
+                    _use, law, _thy, _thx,
+                    weight=(None if not np.ndim(_use_n)
+                            else 1.0 / np.maximum(np.asarray(_use_n, float), 1e-6) ** 2),
+                    prior=_floor_nearness(np.shape(_use)[0], np.shape(_use)[1], law))
+                if os.environ.get("BADDLE_GATHER_DBG"):
+                    print(f"[gather] сетка {np.shape(depth_f)} конечных "
+                          f"{float(np.isfinite(depth_f).mean()):.3f} "
+                          f"hold {float(np.nanmedian(_hold_ang)):.3f}", flush=True)
+            # ⭐⭐⭐⭐⭐ ОШИБКА КЛЕТКИ ЕСТЬ ШИРИНА ЕЁ ЖЕ ПОПУЛЯЦИИ, а не выборка чужой карты в той
+            # же точке. Величина и её притязание обязаны принадлежать ОДНОЙ клетке: гейт честности
+            # ловит обратное сразу — стоило `z` прийти пиком следа, а `noise` остаться точечной
+            # выборкой, и честность её притязания рухнула 0.92 → **0.488** при выросшей
+            # компетентности 0.877 → 0.915. Дом это уже записывал у `_on_grid`: «уверенность
+            # обязана ехать ВМЕСТЕ с картой и браться У ПОБЕДИВШЕЙ клетки».
+            # ⊙ `conf` при этом не публикуется вовсе: разрешимость выводит сцена ОДНИМ телом из
+            # этой самой ошибки (`retina_ops.resolvability`).
+            conf_f = None
+            _nz_src = None
             if np.ndim(noise_f):
-                # ⚠ ШУМ КАНАЛА — СВОЙСТВО КАНАЛА, А НЕ КЛЕТКИ, и «не измерен здесь» не есть
-                # «неизвестен». NaN в нём тише всего: `need` становится NaN, любое сравнение
-                # с ним ЛОЖНО, и `figure` молча выходила из каждой строки — фигура была
-                # конечна в 0.0% клеток при глубине, покрывающей 62%.
-                noise_f = _sample_angles(noise_f, law, _thy, _thx)
-                _nz_med = float(np.nanmedian(noise_f)) if np.isfinite(noise_f).any() else 0.0
-                noise_f = np.where(np.isfinite(noise_f), noise_f, _nz_med)
+                _nz_src = _sample_angles(noise_f, law, _thy, _thx)
+                _nzm = float(np.nanmedian(_nz_src)) if np.isfinite(_nz_src).any() else 0.0
+                _nz_src = np.where(np.isfinite(_nz_src), _nz_src, _nzm)
+            # ⊙⊙ ДВЕ НЕЗАВИСИМЫЕ ПРИЧИНЫ ОДНОЙ НЕОПРЕДЕЛЁННОСТИ, И СКЛАДЫВАЮТСЯ ОНИ КВАДРАТАМИ:
+            #   РАЗНОГЛАСИЕ СЛЕДА — ширина популяции: сколько поверхностей в приёмном поле клетки
+            #                       и как далеко они разошлись. Видит только клетка.
+            #   ОШИБКА КАНАЛА     — его паспорт на этой дальности; она ОДНА У ВСЕХ отсчётов следа,
+            #                       поэтому в ширине популяции не проявляется ВОВСЕ.
+            # ⚠ Это не «два числа на одну работу»: работа одна, а источников у неё два, и знать
+            # только один значит объявлять уверенность там, где канал сам по себе слеп.
+            if _hold_ang is not None and np.isfinite(_hold_ang).any():
+                noise_f = (np.nan_to_num(_hold_ang) if _nz_src is None
+                           else np.sqrt(np.nan_to_num(_hold_ang) ** 2 + _nz_src ** 2))
+            elif _nz_src is not None:
+                noise_f = _nz_src
             # ⚠ Сдвиг эгодвижения объявлен в пикселях сетки: у угловой сетки его единица —
             # шаг клетки в центре, где он и мерен острым глазом.
             dxf, dyf = dxf * (_fn_step := 1.0), dyf * _fn_step
@@ -3572,7 +3663,8 @@ class VideoStream:
                     fobj = self._field_obj = EyeField()
                 (_img_field, _floor_ang, _thy, _thx, law, dxf, dyf,
                  depth_f, conf_f, noise_f) = self._declare_retina_step(
-                    lk, fobj, law, dxf, dyf, _fovea_deg, _fs, depth_f, conf_f, noise_f)
+                    lk, fobj, law, dxf, dyf, _fovea_deg, _fs, depth_f, conf_f, noise_f,
+                    src=(depth_now, conf_now, getattr(self, "_depth_noise", None)))
                 # ⊗ ВЕРХНИЙ ЗАЖИМ СНЯТ (08-05): он и был «`speed_frac` зажат единицей» из roadmap.
                 # Нижний остаётся: 0.05 — не подгонка, а «я всё-таки двигаюсь», иначе тормозной путь
                 # обращается в ноль и обязательный участок исчезает.
