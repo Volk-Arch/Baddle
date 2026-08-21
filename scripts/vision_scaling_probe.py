@@ -99,8 +99,7 @@ FULL_DENSITY_BY_DESIGN = {
     "process/video.py:_lum",                   # ПРИЁМ: яркость пары внутри стерео
     "process/video.py:_earned_disparity",      # СДВИГ: сама триангуляция по паре глаз
     "process/video.py:_earn_depth_step",       # СДВИГ: шаг тика, который её зовёт
-    "process/retina_ops.py:_disparity_to_nearness",   # СДВИГ: перевод на той же пиксельной карте
-    "process/retina_ops.py:_nearness_noise",   # СДВИГ: ошибка того же перевода
+    "process/retina_ops.py:_disparity_to_q",   # СДВИГ: перевод на той же пиксельной карте
     "process/carla_host.py:nearness",          # СДВИГ: линейка МИРА → канал близости
     "process/video.py:_track_object",          # ФОВЕЯ: кроп постоянного размера ⊕ маска∩фовея
     "metadrive-src/metadrive/engine/core/image_buffer.py:get_rgb_array_cpu",   # это МИР, не мы

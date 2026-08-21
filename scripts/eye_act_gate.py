@@ -107,7 +107,7 @@ def _read(world, law):
     ⊙ Величины берутся у самого поля (`world_zx`), а не пересчитываются здесь: зеркало однажды
     разошлось бы с оригиналом, и гейт судил бы себя."""
     from process.eye_field import EyeField
-    from process.video import _floor_nearness
+    from process.video import _floor_q_rows as _floor_nearness
 
     dep = _small(world.depth, (GH, GW))
     img = _small(world.frame_hi, (GH, GW))

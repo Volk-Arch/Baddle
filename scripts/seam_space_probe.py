@@ -59,7 +59,7 @@ pin()
 
 from adapters.phase_visual import set_retina  # noqa: E402
 from process.carla_host import EYE_H_M, nearness, v_design_h  # noqa: E402
-from process.scene import Z_MAX, Z_MAX_NEAR  # noqa: E402
+from process.scene import Z_MAX  # noqa: E402
 from process.video import _pixel_cells, _sample_angles  # noqa: E402
 
 _LAW = {"fov_deg": 90.0, "v_design": v_design_h(EYE_H_M),
@@ -189,8 +189,11 @@ def main() -> int:
         _z1n = z_s0 * (1.0 + 0.069 * rng.standard_normal(z_s0.shape))
         conf = np.asarray(sc.conf, float) if sc.conf is not None else np.ones_like(z_l)
         nz = getattr(sc, "_noise", None)
+        # ⊙ Ошибка канала живёт в ОБРАТНОЙ дальности; в дальность её переносит якобиан `z²`
+        #   (`z = 1/q` ⇒ `σ_z = σ_q·z²`) — смена переменной, а не вторая величина.
         sig_l = ((np.maximum(1.0 - np.clip(conf, 0, 1), 1e-3) if nz is None
-                  else np.asarray(nz, float) / np.maximum(conf, 1e-6)) * (Z_MAX / Z_MAX_NEAR))
+                  else np.asarray(nz, float) / np.maximum(conf, 1e-6))
+                 * np.square(np.clip(np.asarray(sc.z, float), 0.0, Z_MAX)))
         # ⭐ ПОСЫЛКА РАЗВЁРТКИ ПРОВЕРЯЕТСЯ ЗДЕСЬ ЖЕ: если ошибка канала не падает вдвое при
         # удвоении входа, то и строка «6.9%» ему не принадлежит, и сравнивать с ней нельзя.
         # ⭐ СПЛЮЩЕН ЛИ МИР — И ЧЕМ. Если наши дальности систематически МЕНЬШЕ истинных, это не

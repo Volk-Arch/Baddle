@@ -48,7 +48,7 @@ pin()
 
 from adapters.phase_visual import set_retina  # noqa: E402
 from process.figure_ground import figure as _figure_fg  # noqa: E402
-from process.video import _floor_nearness  # noqa: E402
+from process.video import _floor_q_rows as _floor_nearness  # noqa: E402
 from process.carla_host import nearness  # noqa: E402
 from process.video import _segment_objects  # noqa: E402
 from process.carla_host import EYE_H_M, v_design_h  # noqa: E402
@@ -478,7 +478,7 @@ def main() -> int:
                         # Один процент на оба склеивает две починки в одну несуществующую.
                         if not np.isfinite(_v):
                             nores.append((1 if _thy <= 0.0 else 0,
-                                          1 if np.isfinite(np.asarray(_scn.near)[_r, _c]) else 0))
+                                          1 if np.isfinite(np.asarray(_scn.q)[_r, _c]) else 0))
                     # ⚠⚠ ЧЕМ ВЕЩЬ ЯВЛЯЕТСЯ ПО КЛАССУ — ОБЯЗАТЕЛЬНО, ИНАЧЕ СУДИМ ЧУЖИМ ОПРЕДЕЛЕНИЕМ
                     # ПРЕДМЕТА. Эталон берёт связные области КАЖДОГО семантического класса, и в
                     # ближней полосе ими вполне может оказаться САМА ЗЕМЛЯ — тогда «орган решил, что

@@ -75,7 +75,7 @@ def main():
     # 147.5 → 9.9» в ② — это не разрыв каналов, это разные единицы.
     # ⊙ Величина, которой живёт потребитель, — та, что несёт КАНАЛ: перевод стоит на его границе
     # (`_disparity_to_nearness`, `video.py`), и проба обязана мерить ЗА ним, а не до.
-    from process.video import _disparity_to_nearness, _earned_disparity
+    from process.video import _disparity_to_q as _disparity_to_nearness, _earned_disparity
 
     world = MetaDriveWorld(lights=[], city=True, seed=SEED)
     rows = []

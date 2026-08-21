@@ -25,10 +25,10 @@ import numpy as np
 # ⊙ ПРИМИТИВЫ КАРТИНКИ ЛЕЖАТ НИЖЕ ТИКА — см. `process/retina_ops`. Здесь они только
 # ЧИТАЮТСЯ: тик решает, ЧТО и КОГДА, а не КАК свернуть кадр.
 from process.retina_ops import (  # noqa: F401
-    _block_max, _close_gaps, _disparity_to_nearness, _feature_edge, _floor_disparity,
-    gather_angles,
-    _floor_nearness,
-    _floor_by_angle, _grey, _motion_energy_coherence, _nearness_noise,
+    _block_max, _close_gaps, _disparity_to_q, _feature_edge, _floor_disparity,
+    gather_angles, q_per_px,
+    _floor_q_rows,
+    _floor_q_angles, _grey, _motion_energy_coherence,
     _opponent_field, _read_coherence, _shift, _up_mask)
 
 
@@ -1357,7 +1357,7 @@ def _scene_for(depth=None, law=None, image=None, conf=None, noise=None, scene=No
     sc = Scene().adopt(ty, tx)
     sc.feed_sampled(_sample_angles(d, lw, ty, tx),
                     conf=_cf, noise=_nz, img=_im,
-                    floor=_floor_by_angle(ty, float(lw["eye_h"])))
+                    floor=_floor_q_angles(ty))
     return sc, lw, ty, tx
 
 
@@ -2841,21 +2841,26 @@ class VideoStream:
                    - float(getattr(self, "_prev_sway", 0.0)))
             if (_pvs is not None and np.shape(_pvs) == np.shape(lk.src)[:2]
                     and abs(_hb) > 1e-9 and _dmp is not None):
-                # ⚠⚠⚠ `_depth_map` ЕСТЬ БЛИЗОСТЬ, А НЕ ДИСПАРИТЕТ (`_disparity_to_nearness` на
-                # выходе сшивки), и перевод здесь ОДИН — тот же, которым живёт весь дом:
-                # `z = Z_MAX·(1 − near/scale)`. Первая редакция читала близость как диспаритет и
+                # ⚠⚠ `_depth_map` ЕСТЬ ОБРАТНАЯ ДАЛЬНОСТЬ, А НЕ ДИСПАРИТЕТ, и разница между ними
+                # ровно ОДИН МНОЖИТЕЛЬ (`q_per_px`), а не смена закона. Прежде здесь стояла
+                # БЛИЗОСТЬ, линейная по Z, и первая редакция читала её как диспаритет —
                 # получала правдоподобную, но ЛОЖНУЮ дальность ⇒ варп снимал не тот проезд, и
                 # третье свидетельство врало тем сильнее, чем больше вес: развёртка по базе шла
                 # МОНОТОННО ВНИЗ (20.9 → 21.1 → 21.4 → 21.8% при 0 → 0.03 → 0.08 → 0.20 м).
                 # ⊙ Правдоподобный диапазон — худший вид ошибки единиц: он не падает. Тот же
                 # класс уже стои́т записанным в `scene.feed_sampled`.
                 from process.affordance_field import Z_MAX as _ZMH2
-                from process.carla_host import _DEPTH_SCALE as _SCq
                 _lw2 = depth_law or getattr(self, "_depth_law", None) or {}
                 _eh2 = float(_lw2.get("eye_h", 1.5)) or 1.5
-                _zpr = float(_ZMH2) * _eh2 * (1.0 - np.clip(
-                    np.asarray(_dmp, float), 0.0, _SCq) / _SCq)          # МЕТРЫ, как и `travel`
-                _zpr = np.maximum(_zpr, 0.5)
+                # ⊙ `q` есть ОБРАТНАЯ ДАЛЬНОСТЬ в высотах глаза ⇒ метры суть `h/q`, одно деление.
+                # Прежняя запись шла через шкалу близости и её потолок, и первая её редакция читала
+                # близость КАК диспаритет — правдоподобно и ложно. Теперь перепутать нечего: у
+                # величины одна единица на весь тракт.
+                _qp = np.asarray(_dmp, float)
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    _zpr = _eh2 / np.where(_qp > 0.0, _qp, np.nan)       # МЕТРЫ, как и `travel`
+                _zpr = np.maximum(np.where(np.isfinite(_zpr), _zpr,
+                                           float(_ZMH2) * _eh2), 0.5)
                 _dly = _undo_travel(_pvs, self._v_body * _dt_b * rel_thick, _zpr,
                                     (float(_lw2.get("horizon_frac", 0.5)) * np.shape(lk.src)[0],
                                      0.5 * np.shape(lk.src)[1]),
@@ -2904,17 +2909,16 @@ class VideoStream:
                         # ⊙ Поэтому предсказание берётся только НАД полом: пол якорит сам себя
                         # геометрией, а торчащее — единственное, чему приор плоскости не годится.
                         # ⊙ У ПРЕДСКАЗАНИЯ ЕСТЬ СВОЯ ОШИБКА, И ОНА ЕДЕТ ВМЕСТЕ С НИМ. Сцена несёт
-                        # её в единицах БЛИЗОСТИ; в диспаритет она переводится якобианом того же
-                        # перевода, которым идёт сама величина, — это смена переменной, а не
-                        # вторая величина.
+                        # её в единицах КАНАЛА (обратная дальность), и в диспаритет она переводится
+                        # ОДНИМ ДЕЛЕНИЕМ — тем же множителем, каким идёт сама величина.
+                        # ⊗⊗⊗⊗ Здесь стоял якобиан из ЧЕТЫРЁХ сомножителей (`f·B/h · Z_MAX/16 / z²`),
+                        # и каждый из них есть след того, что тракт нёс близость: два перевода,
+                        # шкала хоста и переворот. Линейная единица снимает все четыре разом.
                         _nz = getattr(_psc, "_noise", None)
                         _vsig = None
                         if _nz is not None and np.shape(_nz) == np.shape(_psc.z):
-                            from process.affordance_field import Z_MAX as _ZM
                             _ns = np.asarray(_nz, float)[_cy[:, None], _cx[None, :]]
-                            _vsig = (_ns * _fp() * _bl() / max(float(_eh()), 1e-6)
-                                     * (float(_ZM) / 16.0)
-                                     / np.maximum(_zs, 1e-6) ** 2).astype(np.float32)
+                            _vsig = (_ns / max(q_per_px(np.shape(lk.src)[1]), 1e-12)).astype(np.float32)
                         # ⊗ ПОВОДОК ПО `figure` (первая редакция) снят: он стоял на ПЕТЛЕ —
                         #   свидетель включался там, где `figure` назвала клетку полом, а сама
                         #   `figure` считается по глубине, в которую свидетель уже вошёл. Сложение
@@ -2969,12 +2973,22 @@ class VideoStream:
                 # когерентность мала, и ход в смеси начинал доминировать (торчащее 13.2% → 15.1%).
                 # Обе величины честны порознь и НЕСРАВНИМЫ между собой, пока у хода нет своей.
                 _sgm = phase_noise_px()
-                self._depth_map = None if _dm is None else _disparity_to_nearness(_dm)
+                self._depth_map = None if _dm is None else _disparity_to_q(_dm)
                 self._depth_conf = None if _dc is None else np.asarray(_dc, dtype=np.float32)
                 # ⊙ ШУМ КАНАЛА СЧИТАЕТСЯ ЗДЕСЬ, ПОКА ДИСПАРИТЕТ ЕЩЁ В РУКАХ. Дальше он поедет
                 # рядом с картой и уверенностью — гейт притязания сравнивает выступ с ошибкой,
                 # и обе величины обязаны быть в ЕДИНИЦАХ КАНАЛА.
-                self._depth_noise = None if _dm is None else _nearness_noise(_dm, _sgm)
+                # ⭐⭐⭐⭐⭐ И ПЕРЕНОСИТ ЕГО ТОТ ЖЕ МНОЖИТЕЛЬ, ЧТО САМУ КАРТУ, — ПОТОМУ ЧТО ПЕРЕВОД
+                # ЛИНЕЕН. Здесь стояла ОТДЕЛЬНАЯ функция с якобианом `SCALE·f·B/(VIEW·d²)`: ошибка
+                # росла как `1/d²` и уходила в `inf` там, где `d ≤ 0`. Второй функции больше нет —
+                # это и есть плата единицы, взятая обратно.
+                # ⊙⊙ И ПРЕДЕЛ ПАРЫ ВХОДИТ ЧЕСТНЕЕ: он был БЕСКОНЕЧНОЙ ОШИБКОЙ (целые дальние строки
+                # получали `nz_row = inf` и молчали ЦЕЛИКОМ), а стал МАЛОЙ ВЕЛИЧИНОЙ при постоянной
+                # ошибке — то есть входит через разрешимость `q/σ`, как и всюду в доме.
+                _kq = np.float32(q_per_px(np.shape(_dm)[1])) if _dm is not None else None
+                self._depth_noise = None if _dm is None else np.broadcast_to(
+                    np.asarray(_sgm, dtype=np.float32) * _kq,
+                    np.shape(_dm)).astype(np.float32)
             else:
                 self._depth_map = self._depth_conf = None
         elif not parvo:
@@ -3209,11 +3223,20 @@ class VideoStream:
             _src_n = None if src is None else src[2]
             _use = depth_f if _src_d is None else _src_d
             _use_n = noise_f if _src_d is None or _src_n is None else _src_n
+            # ⊙ ШИРИНА НАСТРОЙКИ КЛЕТКИ ЕСТЬ ПОЛУВОЛНА БАНКА, переведённая в величину канала тем
+            #   же множителем, что и всё прочее. Берётся ТОНКАЯ октава — самый узкий лепесток из
+            #   существующих, то есть наименьшая сварка. ⊘ ДОЛГ: какую октаву клетка выбрала
+            #   ручательством, знает только `_earned_disparity`, и наружу это не публикуется.
+            from adapters.phase_visual import SPATIAL_FREQS as _SF
+            _kq2 = q_per_px(np.shape(_use)[1])
+            _tune_q = (0.5 / max(_SF)) * _kq2      # ШИРИНА настройки — полуволна ТОНКОЙ октавы
+            _span_q = (0.5 / min(_SF)) * _kq2      # ДИАПАЗОН предпочтений — полуволна ГРУБЕЙШЕЙ
             depth_f, _hold_ang = gather_angles(
                 _use, law, _thy, _thx,
                 weight=(None if not np.ndim(_use_n)
                         else 1.0 / np.maximum(np.asarray(_use_n, float), 1e-6) ** 2),
-                prior=_floor_nearness(np.shape(_use)[0], np.shape(_use)[1], law))
+                prior=_floor_q_rows(np.shape(_use)[0], np.shape(_use)[1], law),
+                tune=_tune_q, span=_span_q)
             # ⭐⭐⭐⭐⭐ ОШИБКА КЛЕТКИ ЕСТЬ ШИРИНА ЕЁ ЖЕ ПОПУЛЯЦИИ, а не выборка чужой карты в той
             # же точке. Величина и её притязание обязаны принадлежать ОДНОЙ клетке: гейт честности
             # ловит обратное сразу — стоило `z` прийти пиком следа, а `noise` остаться точечной
@@ -3240,7 +3263,7 @@ class VideoStream:
                            else np.sqrt(np.nan_to_num(_hold_ang) ** 2 + _nz_src ** 2))
             elif _nz_src is not None:
                 noise_f = _nz_src
-            _floor_ang = _floor_by_angle(_thy, float(law.get("eye_h", 1.5)))
+            _floor_ang = _floor_q_angles(_thy)
             law = dict(law, fovea_deg=_fovea_deg)
         if _wf is not None and _lw:
             # ⊙⊙⊙⊙ СЕТЧАТКА ОБЪЯВЛЯЕТСЯ ПЕРВОЙ, И ДАННЫЕ ИДУТ К НЕЙ, А НЕ НАОБОРОТ. Клетки
@@ -3300,11 +3323,20 @@ class VideoStream:
             _src_n = None if src is None else src[2]
             _use = depth_f if _src_d is None else _src_d
             _use_n = noise_f if _src_d is None or _src_n is None else _src_n
+            # ⊙ ШИРИНА НАСТРОЙКИ КЛЕТКИ ЕСТЬ ПОЛУВОЛНА БАНКА, переведённая в величину канала тем
+            #   же множителем, что и всё прочее. Берётся ТОНКАЯ октава — самый узкий лепесток из
+            #   существующих, то есть наименьшая сварка. ⊘ ДОЛГ: какую октаву клетка выбрала
+            #   ручательством, знает только `_earned_disparity`, и наружу это не публикуется.
+            from adapters.phase_visual import SPATIAL_FREQS as _SF
+            _kq2 = q_per_px(np.shape(_use)[1])
+            _tune_q = (0.5 / max(_SF)) * _kq2      # ШИРИНА настройки — полуволна ТОНКОЙ октавы
+            _span_q = (0.5 / min(_SF)) * _kq2      # ДИАПАЗОН предпочтений — полуволна ГРУБЕЙШЕЙ
             depth_f, _hold_ang = gather_angles(
                 _use, law, _thy, _thx,
                 weight=(None if not np.ndim(_use_n)
                         else 1.0 / np.maximum(np.asarray(_use_n, float), 1e-6) ** 2),
-                prior=_floor_nearness(np.shape(_use)[0], np.shape(_use)[1], law))
+                prior=_floor_q_rows(np.shape(_use)[0], np.shape(_use)[1], law),
+                tune=_tune_q, span=_span_q)
             # ⭐⭐⭐⭐⭐ ОШИБКА КЛЕТКИ ЕСТЬ ШИРИНА ЕЁ ЖЕ ПОПУЛЯЦИИ, а не выборка чужой карты в той
             # же точке. Величина и её притязание обязаны принадлежать ОДНОЙ клетке: гейт честности
             # ловит обратное сразу — стоило `z` прийти пиком следа, а `noise` остаться точечной
@@ -3334,7 +3366,7 @@ class VideoStream:
             # ⚠ Сдвиг эгодвижения объявлен в пикселях сетки: у угловой сетки его единица —
             # шаг клетки в центре, где он и мерен острым глазом.
             dxf, dyf = dxf * (_fn_step := 1.0), dyf * _fn_step
-            _floor_ang = _floor_by_angle(_thy, float(_lw.get("eye_h", 1.5)))
+            _floor_ang = _floor_q_angles(_thy)
             law = dict(_lw, fovea_deg=_fovea_deg)   # ⊙ единица эксцентриситета едет вместе с законом
         return (_img_field, _floor_ang, _thy, _thx, law, dxf, dyf,
                 depth_f, conf_f, noise_f)
@@ -3725,7 +3757,7 @@ class VideoStream:
                 # ⊙ На сетчатке профиль пола идёт по УГЛУ (`Z = h/tan θ`), а не по номеру строки:
                 # номер строки перестал что-либо значить, как только шаг стал непостоянным.
                 _floor_f = (_floor_ang if _floor_ang is not None
-                            else _floor_nearness(depth_f.shape[0], depth_f.shape[1], law))
+                            else _floor_q_rows(depth_f.shape[0], depth_f.shape[1], law))
                 # ⊙ `figure` на сетке поля считается ЗДЕСЬ ОДИН РАЗ и читается обоими потребителями:
                 # ошибка канала берётся как `шум/уверенность` — у величины одно место рождения.
                 _res_f = self._foreign_motion_step(law, _thy, _thx, np.shape(frame)[:2])
@@ -3843,12 +3875,17 @@ class VideoStream:
                 # лежит НА ПОЛУ. Машина на 30 м попадала в строку, чей пол на 60, и ставилась полем
                 # на 60 — тормозить перед ней уже поздно. Масса-тест это уже не портило (сравнение
                 # с полом одинаково в близости и в дальности), а РАЗМЕЩЕНИЕ портило.
-                # ⊙ Перевод бесплатен и не требует у поля знания закона: `Z_MAX` объявлен в ВЫСОТАХ
-                # ГЛАЗА, `SC` — потолок шкалы близости, и высота глаза сокращается:
-                #     z [высот глаза] = Z_MAX · (1 − близость/SC)
+                # ⊙ Перевод бесплатен и не требует у поля знания закона: канал несёт ОБРАТНУЮ
+                # дальность в высотах глаза, значит дальность есть ОДНО ДЕЛЕНИЕ:
+                #     z [высот глаза] = 1/q
+                # ⊗ Прежде здесь стояла шкала близости хоста (`_DEPTH_SCALE`) — величина, рождённая
+                # В ХОСТЕ и импортированная субстратом, — и `Z_MAX` работал её потолком заодно с
+                # горизонтом сетки. Осталась одна работа: горизонт, дальше которого поле не строится.
                 from process.affordance_field import Z_MAX as _ZMH
-                from process.carla_host import _DEPTH_SCALE as _SCN
-                _z_h = float(_ZMH) * (1.0 - np.clip(depth_f, 0.0, _SCN) / _SCN)
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    _z_h = 1.0 / np.where(np.asarray(depth_f, float) > 0.0, depth_f, np.nan)
+                _z_h = np.clip(np.where(np.isfinite(depth_f) & (np.asarray(depth_f, float) <= 0.0),
+                                        float(_ZMH), _z_h), 0.0, float(_ZMH))
                 # ⊗ ПАРАЛЛАКС ПЕРЕБОРОМ СНЕСЁН: дальность из разноса точек съёмки берёт `triangulate`
                 # (пара глаз и стойка головы — две базы одного органа), а сцена дальность больше не
                 # смешивает. Почему перебор был возможен и чем закрыт — `planning/rejected.md`.

@@ -54,7 +54,7 @@ from process.affordance_field import Z_MAX  # noqa: E402
 from process.carla_host import _DEPTH_SCALE as SC  # noqa: E402
 from process.carla_host import v_design_h  # noqa: E402
 from process.eye_field import EyeField  # noqa: E402
-from process.video import _floor_nearness  # noqa: E402
+from process.video import _floor_q_rows as _floor_nearness  # noqa: E402
 
 EYE_H = 1.5
 H, W = 144, 256

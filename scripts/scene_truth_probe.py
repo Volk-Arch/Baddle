@@ -198,8 +198,8 @@ def main():
         C.append((_e_ok, np.asarray(sc.conf, float)[ok], _nz_ok, _f_ok, tru[ok]))
         # ⑧ два профиля пола против истины — на тех клетках, которые сцена сама зовёт полом
         import process.figure_ground as _FG
-        from process.retina_ops import _floor_by_angle as _fba
-        _fl_near = np.asarray(_fba(sc.th_y, float(law.get("eye_h", 1.5))), float).reshape(-1, 1)
+        from process.retina_ops import _floor_q_angles as _fba
+        _fl_near = np.asarray(_fba(sc.th_y), float).reshape(-1, 1)
         _fl_near = np.broadcast_to(_fl_near, np.shape(sc.z))
         _sc_k = 1.0   # ⊙ покадровая поправка снесена 08-20: она пришла к 1.000 сама
         for _tag, _near in (("a", _fl_near), ("b", _fl_near * _sc_k)):

@@ -534,8 +534,8 @@ class SensorsMixin:
         import numpy as _np
         if frame_right is None:
             return None, None, None
-        from process.video import (_earned_disparity, _disparity_to_nearness,
-                                   _nearness_noise, phase_noise_px)
+        from process.video import (_earned_disparity, _disparity_to_q,
+                                   q_per_px, phase_noise_px)
         got = _earned_disparity(_np.asarray(left), _np.asarray(frame_right), with_conf=True,
                                 gaze=getattr(self, "_vf_gaze", None))
         if got is None or got[0] is None:
@@ -548,9 +548,12 @@ class SensorsMixin:
         #   Выводит его теперь ОДИН потребитель — `Scene.feed_sampled`.
         dm, dc = got[0], None
         _sg = got[1] if len(got) > 1 and got[1] is not None else phase_noise_px()
-        return (_disparity_to_nearness(dm),
+        # ⭐ ОДИН МНОЖИТЕЛЬ НЕСЁТ И КАРТУ, И ЕЁ ОШИБКУ — перевод к величине канала ЛИНЕЕН.
+        _kq = _np.float32(q_per_px(_np.shape(dm)[1]))
+        return (_disparity_to_q(dm),
                 None if dc is None else _np.asarray(dc, dtype=_np.float32),
-                _nearness_noise(dm, _sg))
+                _np.broadcast_to(_np.asarray(_sg, dtype=_np.float32) * _kq,
+                                 _np.shape(dm)).astype(_np.float32))
 
     def _object_intake_step(self, conf, depth, frame_right, image, noise, scene):
         """ПРИНЯТЬ КАДР: заработать глубину парой глаз, родить орган и спросить — сменилась ли
@@ -1290,7 +1293,7 @@ class SensorsMixin:
         # считалось по пикселям, дорожало в 3.7-5.1 — это и запирало разрешение.
         masks, sc, _law = self._object_shapes_step(arr, conf, depth, law, masks, noise, scene)
         cells = None if sc is None else sc.img
-        near = None if sc is None else sc.near
+        near = None if sc is None else sc.q      # величина канала: обратная дальность
         th = None if sc is None else (sc.th_y, sc.th_x)
         cellpx = None
         if th is not None and th[0] is not None:
