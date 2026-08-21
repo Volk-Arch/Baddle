@@ -66,6 +66,7 @@
 | `chunk_naming_probe` | a nameless metawell EARNS a name (S2 proposes, the wave gates), end-to-end. | ✔ | — | — |
 | `chunk_persistence_probe` | does a crystallised ABSTRACTION survive a save/reload? Just with | — | — | — |
 | `churn_live_probe` | НЕВЯЗКА ДЕРЖИМОЙ КАРТИНЫ В ЖИВОМ ГОРОДЕ, и сколько её ЛОЖНОЙ. | — | ✔ | — |
+| `circular_gate` | НЕСЁТ ЛИ ПРИТЯЗАНИЕ БИТ СВЕРХ СВОЕЙ ВЕЛИЧИНЫ — ловит класс «величина тайно есть функция того, что она судит». Спрашивает В СЛОЯХ по величине; двойник (`|величина|` сама) сторожит ЗАРАЖЁННОСТЬ хвоста. Самопроверяется тремя заведомыми случаями. | — | — | — |
 | `city_throttle_probe` | ЧЕМ ЖИВЁТ ПЕДАЛЬ: абсолютом или разностью. | ✔ | ✔ | — |
 | `clinical_probe` | Clinical-perturbation probe — psychiatric regimes EMERGE from substrate dynamics. | ✔ | — | — |
 | `closed_loops_probe` | Are the loops CLOSED — does a consequence come back as a cause? (Igor 2026-07-14, п.4) | ✔ | — | — |
