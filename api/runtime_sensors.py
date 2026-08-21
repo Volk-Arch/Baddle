@@ -725,6 +725,42 @@ class SensorsMixin:
             return None
         return _np.asarray(fused, dtype=float), _fconf
 
+    def _resolved_share(self, m):
+        """ДОЛЯ ВЕЩИ, КОТОРУЮ ГЛАЗ РАЗРЕШИЛ ЗДЕСЬ И СЕЙЧАС — 0…1.
+
+        ⊙ Клетка сетчатки крупнеет от фовеи к краю по объявленному закону, и деталь, которую она
+        несёт, падает как ЗЕРНО: `зерно(e) = ((1+e)/2)²` в единицах фовеальной клетки. Значит вклад
+        клетки в подпись есть `1/зерно(e)` — во сколько раз она ближе к фовеальной по разрешению.
+        Эксцентриситет берётся ОТ ВЗГЛЯДА, а не от центра кадра: от центра это «прямо вперёд», то
+        есть самая даль, и такой счёт мерил бы дальность (08-21, трижды пойман на этом).
+        ⊙ Ни одного нового числа: и закон зерна, и радиус фовеи объявлены в доме."""
+        import numpy as _np
+        try:
+            _vs = getattr(self, "_video_stream", None)
+            _sc = getattr(_vs, "_scene", None)
+            if m is None or _sc is None or getattr(_sc, "th_y", None) is None or not _np.any(m):
+                return 1.0
+            from process.saccade import fovea_radius
+            _gz = getattr(_vs, "_gaze", None) or (0.5, 0.5)
+            _thx, _thy = _np.asarray(_sc.th_x), _np.asarray(_sc.th_y)
+            # ⊙ Взгляд объявлен долей КАДРА; в углы он переводится тем же законом, что и всё
+            #   остальное — через тангенс своей доли поля.
+            _law = getattr(_vs, "_depth_law", None) or {"fov_deg": 90.0}
+            _half = _np.radians(float(_law.get("fov_deg", 90.0)) * 0.5)
+            _gx = _np.arctan((float(_gz[0]) - 0.5) * 2.0 * _np.tan(_half))
+            _gy = _np.arctan((float(_gz[1]) - float(_law.get("horizon_frac", 0.5)))
+                             * 2.0 * _np.tan(_half))
+            _yy, _xx = _np.nonzero(_np.asarray(m, bool))
+            if _yy.size == 0:
+                return 1.0
+            _e = _np.hypot(_thy[_np.clip(_yy, 0, len(_thy) - 1)] - _gy,
+                           _thx[_np.clip(_xx, 0, len(_thx) - 1)] - _gx)
+            _rf = _np.radians(max(float(fovea_radius((len(_thy), len(_thx)))), 1e-6))
+            _grain = ((1.0 + _e / max(_rf, 1e-9)) * 0.5) ** 2
+            return float(_np.clip(_np.mean(1.0 / _np.maximum(_grain, 1.0)), 0.0, 1.0))
+        except Exception:
+            return 1.0
+
     def _object_address_step(self, fused):
         """АДРЕС: сплав МИНУС привычное окружение — то, чем эта вещь отличается, а не чем похожа."""
         import numpy as _np
@@ -824,7 +860,7 @@ class SensorsMixin:
                 _mask_mv = 1.0 if float(_fpa[_mm0].mean()) > float(_fpa[~_mm0].mean()) else 0.0
         return _oct, _mask_mv
 
-    def _object_recognise_step(self, _fconf, _mask_mv, _oct, addr, ph):
+    def _object_recognise_step(self, _fconf, _mask_mv, _oct, addr, ph, mask=None):
         """УЗНАТЬ ИЛИ ПОСАДИТЬ: согласие граней порознь, бар от ОСТАЛЬНЫХ выученных, поездка к
         новому виду. None — под удержанной мыслью кадр был увиден, но не воспринят: рождать нельзя."""
         import numpy as _np
@@ -906,7 +942,20 @@ class SensorsMixin:
             bar = max(bar, float(getattr(BeliefCore, "MIND_HOLD", 0.0) or 0.0))
             if sims.size and sims[bi] >= bar and sims[bi] > 0.3:
                 oid, known = keys[bi], True
-                protos[oid] = 0.75 * protos[oid] + 0.25 * ph      # RIDE toward the new view
+                # ⭐⭐⭐⭐⭐ V8: НАСКОЛЬКО ПРОТОТИП ПОЕДЕТ, РЕШАЕТ ДОЛЯ ВЕЩИ, КОТОРУЮ ГЛАЗ РАЗРЕШИЛ.
+                # ⊙⊙⊙ Мерено 08-21 ДО стройки (`object_truth` ⑬, кольца ОТ ВЗГЛЯДА, бар 1.5×
+                # объявлен заранее): вещь в 5-12° от взгляда находится в **0.881** случаев при IoU
+                # **0.128**, а дальше 25° — в 0.516 при 0.027. Это 1.71× по находимости и 4.7× по
+                # посадке. ⊕ И контроль усиливает: у взгляда вещи МЕЛЬЧЕ (5088 против 9192 px) и
+                # ДАЛЬШЕ (близость 7.9 против 11.4) — выигрыш добыт ВОПРЕКИ размеру и дальности.
+                # ⊙⊙ Отсюда весь узел: подпись, снятая с периферии, есть СТАТИСТИКА, а не вещь
+                # (скученность: четверть сетчатки держит в следе две поверхности), и двигать ею
+                # прототип наравне с фовеальной значит стирать то, что глаз уже разобрал.
+                # ⊙ Ни одной новой величины: доля считается тем же законом зерна, каким этаж уже
+                # меряет разрешимость, и накопление ПО ПРОХОДАМ выходит само — прототип едет
+                # быстро, пока вещь под взглядом, и почти стои́т, пока она с краю.
+                _rid = 0.25 * self._resolved_share(mask)
+                protos[oid] = (1.0 - _rid) * protos[oid] + _rid * ph   # RIDE toward the new view
                 # ⭐⭐⭐⭐ ВЕС РАСТЁТ ОТ ВСТРЕЧИ, А НЕ ОТ КАДРА. Пока вещь непрерывно видна — это
                 # ОДНА встреча, сколько бы кадров она ни длилась; ушла из виду и вернулась —
                 # встреча новая. Прежде прибавка шла КАЖДЫЙ обработанный кадр, и от этого
@@ -1296,7 +1345,7 @@ class SensorsMixin:
             fused, _fconf = facets
             addr, ph = self._object_address_step(fused)
             _oct, _mask_mv = self._object_comparable_step(near, m, th)
-            got = self._object_recognise_step(_fconf, _mask_mv, _oct, addr, ph)
+            got = self._object_recognise_step(_fconf, _mask_mv, _oct, addr, ph, mask=m)
             if got is None:
                 continue                 # под удержанной мыслью ничего не рождается
             oid, known = got

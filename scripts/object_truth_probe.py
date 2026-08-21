@@ -30,6 +30,7 @@
 
 Run: PYTHONIOENCODING=utf-8 RT_SET=carla_truth .venv/Scripts/python.exe scripts/object_truth_probe.py
 """
+import math
 import os
 import sys
 
@@ -220,6 +221,7 @@ def main() -> int:
     pure_hit = pure_tot = 0
     per_mask: list = []
     ious: list = []
+    GAZE_RING: dict = {}
     ratio: list = []      # площадь лучшей маски ÷ площадь вещи
     masks_per = []
     miss_floor = miss_n = 0
@@ -362,6 +364,32 @@ def main() -> int:
                     if _v > _best:
                         _best, _bi = _v, m
                 ious.append(_best)
+                # ⑬ ЗАМЕР ДО СТРОЙКИ V8 (08-21, пре-регистрация): «форма собирается ПРОВЕДЕНИЕМ
+                # ВЗГЛЯДА» осмысленно ровно в одном случае — если вещь под ВЗГЛЯДОМ читается лучше,
+                # чем та же вещь на периферии. ⊘ Бар объявлен ДО прогона: разница качества (IoU и
+                # доля найденных) между ближним и дальним кольцом ОТ ВЗГЛЯДА обязана быть ≥ 1.5×,
+                # иначе узел не про взгляд и строить его незачем.
+                # ⚠ Кольцо считается ОТ ВЗГЛЯДА, а не от центра кадра: от центра это лишь «прямо
+                # вперёд», то есть самая даль, и такой срез мерил бы ДАЛЬНОСТЬ (на этом уже
+                # попадались сегодня трижды).
+                _yy, _xx = np.nonzero(reg)
+                if _yy.size:
+                    _gz = getattr(_vs, "_gaze", None) or (0.5, 0.5)
+                    _fp = 0.5 * reg.shape[1] / math.tan(math.radians(
+                        float(_lw.get("fov_deg", 90.0))) * 0.5)
+                    _ex = (float(_xx.mean()) - float(_gz[0]) * reg.shape[1]) / _fp
+                    _ey = (float(_yy.mean()) - float(_gz[1]) * reg.shape[0]) / _fp
+                    _e = math.degrees(math.atan(math.hypot(_ex, _ey)))
+                    _k8 = ('<5°' if _e < 5 else '5-12°' if _e < 12 else '12-25°' if _e < 25
+                           else '25°+')
+                    _r8 = GAZE_RING.setdefault(_k8, [0, 0, []])
+                    _r8[0] += 1
+                    _r8[1] += 1 if touch else 0
+                    _r8[2].append(_best)
+                    _r8.append(0) if len(_r8) < 4 else None
+                    if len(_r8) < 5:
+                        _r8.append([]); _r8.append([])
+                    _r8[4].append(float(sz[j])); _r8[5].append(float(np.median(d[reg])))
                 # ⑫ ЧЕМ МАСКА ОБРАСТАЕТ (пре-регистрация 08-18, ДО прогона). Сегодняшний дефект —
                 # СВАРКА: маска втрое крупнее вещи у 59%, мельче вещи лишь у 11%, а на шве границы в
                 # данных НЕТ (③bis 1.16). Значит вопрос не «чем резать», а ЧТО именно прирастает.
@@ -602,6 +630,17 @@ def main() -> int:
         # их вообще годится в вещь.
         print(f"   по МАСКАМ: медиана {np.median(pm):.3f} · чистых (>0.8) {float((pm>0.8).mean()):.0%}"
               f" · масок всего {len(pm)}")
+    if GAZE_RING:
+        print("")
+        print("⑬ КАЧЕСТВО ПРОТИВ КОЛЬЦА ОТ ВЗГЛЯДА — замер ДО стройки V8 (бар 1.5x)")
+        print(f"   {'кольцо':<10}{'вещей':>8}{'найдено':>10}{'IoU медиана':>14}{'размер px':>12}{'близость':>12}")
+        for _k8 in ('<5°', '5-12°', '12-25°', '25°+'):
+            _r8 = GAZE_RING.get(_k8)
+            if _r8 and _r8[0] >= 10:
+                print(f"   {_k8:<10}{_r8[0]:>8}{_r8[1] / _r8[0]:>10.3f}"
+                      f"{float(np.median(_r8[2])):>14.3f}"
+                      f"{float(np.median(_r8[4])) if len(_r8) > 4 else 0:>12.0f}"
+                      f"{float(np.median(_r8[5])) if len(_r8) > 5 else 0:>12.1f}")
     if ious:
         iv = np.asarray(ious)
         print()
