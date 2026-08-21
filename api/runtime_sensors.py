@@ -1300,7 +1300,7 @@ class SensorsMixin:
             cellpx = (_py, _px, int(_hw[0]), int(_hw[1]))
         if masks:
             # ⊙окно: очертания, какими их предъявляет этаж — читает `object_truth_probe`
-            self._object_masks = list(masks)
+            self._object_masks = list(masks)   # ⊙окно: читают `object_truth_probe` и `fovea_identity_probe`
         if not masks:
             return {"objects": [], "n_objects": len(protos)}
         self._object_frame = arr             # the frame these objects stand on — the patch to teach the EYE with
@@ -1335,8 +1335,10 @@ class SensorsMixin:
             _look = [m for m in masks if _np.shape(m) == _np.shape(_fc)
                      and bool((_np.asarray(m, dtype=bool) & _fc).any())]
             _skip = len(masks) - len(_look)
-        # ⊙окно: сколько вещей глаз НЕ посмотрел — читает `fovea_identity_probe`
-        self._object_unlooked = int(_skip)
+        # ⊙окно: сколько вещей глаз НЕ посмотрел — читает `object_vitals_probe`. Это и есть
+        # открытая половина V8: подпись копится ПРОВЕДЕНИЕМ ВЗГЛЯДА, а значит «доходит ли взгляд
+        # до вещей» обязано быть ЧИСЛОМ у того же судьи, а не обещанием в комментарии.
+        self._object_unlooked = int(_skip)   # ⊙окно: читает `object_vitals_probe`
         seen = []
         for m in sorted(_look, key=lambda mm: -int(_np.asarray(mm).sum()))[:5]:
             facets = self._object_facets_step(cells, m, th, cellpx)
