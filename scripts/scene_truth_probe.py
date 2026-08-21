@@ -223,6 +223,25 @@ def main():
         _fl_q = np.broadcast_to(_fl_q, np.shape(sc.z))
         _zp = np.clip(1.0 / np.maximum(_fl_q, 1e-6), Z_MIN, Z_MAX)
         F8.setdefault("a", []).append(np.abs(_zp[ok] - tru[ok]) / np.maximum(tru[ok], 1e-6))
+        # ⊙ 08-23: рядом встаёт НАЙДЕННЫЙ пол — та же плоскость, подогнанная по своим измерениям
+        #   (`Scene._surfaces`). Оба против ОДНОЙ истины на ОДНИХ клетках: это и есть вопрос V13 ⑤.
+        _qm = getattr(sc, "q_model", None)
+        if _qm is not None and np.shape(_qm) == np.shape(sc.z):
+            with np.errstate(divide="ignore", invalid="ignore"):
+                _zf = 1.0 / np.where(np.asarray(_qm, float) > 0.0, _qm, np.nan)
+            _zf = np.clip(_zf, Z_MIN, Z_MAX)
+            F8.setdefault("f", []).append(np.abs(_zf[ok] - tru[ok]) / np.maximum(tru[ok], 1e-6))
+        else:
+            F8.setdefault("f", []).append(np.full(np.shape(tru[ok]), np.nan))
+        # ⊙ РАСХОЖДЕНИЕ НАЙДЕННОЙ ЗЕМЛИ С ОБЪЯВЛЕННОЙ ПОСАДКОЙ, радианы: у объявленной пол есть
+        #   `q = tanθ` (a = 0, b = 1), у найденной горизонт там, где `q = 0`. Это единственный
+        #   выход найденной земли наружу — само её значение в канал отдавать нельзя (петля).
+        F8.setdefault("off", []).append(float(getattr(sc, "floor_offset_rad", float("nan"))
+                                              or float("nan")))
+        F8.setdefault("tilt", []).append(float(getattr(sc, "floor_tilt", float("nan"))
+                                               or float("nan")))
+        F8.setdefault("tsd", []).append(float(getattr(sc, "floor_tilt_sd", float("nan"))
+                                              or float("nan")))
         F8.setdefault("fig", []).append(_f_ok)
         F8.setdefault("c", []).append(_e_ok)
         # ⊙ ЧИТАЮТСЯ ВСЕ ВЕЛИЧИНЫ СЦЕНЫ, А НЕ ТОЛЬКО ДАЛЬНОСТЬ: публикация без читателя есть
@@ -314,8 +333,43 @@ def main():
         print("  ⑧ НАСКОЛЬКО ВЕРЕН ОБЪЯВЛЕННЫЙ ПОЛ (клетки, которые сцена зовёт полом)")
         if _flo.sum() > 500:
             print(f"    объявленный профиль (закон источника)  {np.median(_fa[_flo]) * 100:5.1f}%")
+            _ff = np.concatenate(F8["f"]) if F8.get("f") else None
+            if _ff is not None and np.isfinite(_ff[_flo]).sum() > 500:
+                _m = _flo & np.isfinite(_ff)
+                print(f"    НАЙДЕННЫЙ пол (подгонка по своим)      "
+                      f"{np.nanmedian(_ff[_m]) * 100:5.1f}%   · клеток {int(_m.sum())}")
             print(f"    сшитый ответ канала                    {np.median(_fc[_flo]) * 100:5.1f}%"
                   f"   · клеток {int(_flo.sum())}")
+            _of = np.asarray(F8.get("off") or [], float)
+            _tl = np.asarray(F8.get("tilt") or [], float)
+            _sd = np.asarray(F8.get("tsd") or [], float)
+            if np.isfinite(_of).any():
+                print(f"    ⊙ ПОСАДКА РАЗОШЛАСЬ С ЗЕМЛЁЙ на {np.nanmedian(np.abs(_of)) * 1e3:5.1f}"
+                      f" мрад (объявленная σ горизонта 4.7)")
+                # ⭐⭐⭐ ГЕЙТ НА КОНТРАКТ ПОСАДКИ. У пола наклон `q` против тангенса РОВНО ЕДИНИЦА —
+                # это ГЕОМЕТРИЯ, а не подгонка (08-21). Значит найденный наклон прямо меряет
+                # отношение ОБЪЯВЛЕННОЙ высоты глаза к настоящей, и уход от единицы есть
+                # разошедшееся объявление, а НЕ свойство органа. Так 08-23 и поймано: мир объявлял
+                # 1.5 м при настоящих 2.08 (наклон 0.730 против отношения 0.720, совпало до 1.4%).
+                # ⚠ ВЕРДИКТ НАЗЫВАЕТ ДВЕ ПРИЧИНЫ, И РАЗЛИЧАЕТ ИХ НЕ ЭТА СТРОКА: уход наклона значит
+                #   либо объявленную посадку не ту (так поймано 08-23: 1.5 м против настоящих 2.08,
+                #   наклон 0.730 при отношении 0.720), либо уплощение хода пола самим каналом (после
+                #   правки высоты остался наклон 0.768 — то есть ещё ~23%, и это работа V2/V3).
+                #   Разводит их ПРЯМОЙ замер посадки у мира; гейт же говорит, что они разошлись.
+                # ⊙ Допуск не назначается и НЕ берётся у МНК: формальная ошибка подгонки ничтожна
+                #   (клеток десятки тысяч), и всякое отклонение выходит в сотни сигм — модель
+                #   «одна плоскость» огрублённая, дорога не идеально ровная. Честная мерка —
+                #   СОБСТВЕННЫЙ РАЗБРОС наклона ПО КАДРАМ: насколько эта величина вообще стои́т.
+                _tf = _tl[np.isfinite(_tl)]
+                _t = float(np.median(_tf)) if _tf.size else float("nan")
+                _sp = float(np.median(np.abs(_tf - _t))) * 1.4826 if _tf.size > 2 else float("nan")
+                _k = abs(_t - 1.0) / max(_sp, 1e-9)
+                print(f"    ⭐ НАКЛОН НАЙДЕННОЙ ЗЕМЛИ {_t:5.3f} ± {_sp:5.3f} (разброс по кадрам)"
+                      f" при геометрической 1.000 — уход {_k:4.1f} разброса  ⇒ "
+                      f"{'[PASS] шкалы свидетелей сошлись' if _k <= 2.0 else '[FAIL] ШКАЛЫ РАЗОШЛИСЬ: посадка объявлена не та ЛИБО канал уплощает ход пола'}")
+                if _tf.size > 4:
+                    print(f"       по кадрам: p10 {np.quantile(_tf, 0.1):5.3f} · медиана {_t:5.3f}"
+                          f" · p90 {np.quantile(_tf, 0.9):5.3f}  ({_tf.size} кадров)")
         else:
             print("    ⊘ клеток пола не набралось")
     if A:

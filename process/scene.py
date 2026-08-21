@@ -117,6 +117,9 @@ class Scene:
         self.figure = None      # «торчит ли» — отношение ходов
         self.regions = None     # очертания: метки связных областей
         self.q_model = None     # ⊙окно: приор ИЗ КУСКОВ ПОВЕРХНОСТИ (2.5D); читает канал глубины
+        self.floor_offset_rad = None  # ⊙окно: расхождение найденной земли с ОБЪЯВЛЕННОЙ посадкой,
+        self.floor_tilt = None        #   радианы ⊕ наклон; читает `scene_truth` ⑧ (V13 ⑤)
+        self.floor_tilt_sd = None     # ⊙окно: стандартная ошибка наклона (МНК); там же, гейтом
         self.q_model_sigma = None   # ⊙окно: его невязка — σ куска; читает тот же канал
         self.img = None         # ВИД на тех же углах — то, из чего цвет, граница и грани предмета
         self.chroma = None      # ⊙окно: оппонентные каналы; читает `scene_truth_probe`
@@ -376,12 +379,25 @@ class Scene:
         # ошибкой. Ни бара, ни класса, ни семантики: та же разрешимость, которой дом судит всё.
         _fg, _fs = self.figure, getattr(self, "fig_sigma", None)
         _grp = [(lab == i) for i in range(1, n + 1)]
+        _floor_grp = False
         if _fg is not None and _fs is not None and np.shape(_fg) == q.shape                 and np.shape(_fs) == q.shape:
-            _fl = (np.isfinite(_fg) & np.isfinite(_fs)
+            # ⚠⚠ И НЕБО СЮДА НЕ ПУСКАЕТСЯ, хотя «торчит» там тоже не отличимо от нуля: у неба
+            #   дальность бесконечна (`q ≈ 0`), и подгонка по нему УПЛОЩАЕТ землю. Отсекается без
+            #   бара, той же разрешимостью: земля есть там, где дальность отличима от нуля СВОЕЙ
+            #   ошибкой (`q > σ`), а у неба она по построению не отличима.
+            _nzq = getattr(self, "_noise", None)
+            _nzq = (np.asarray(_nzq, float) if (_nzq is not None
+                                                and np.shape(_nzq) == q.shape) else None)
+            _seen = (q > np.asarray(_nzq, float)) if _nzq is not None else (q > 0.0)
+            _fl = (np.isfinite(_fg) & np.isfinite(_fs) & np.isfinite(q) & _seen
                    & (np.abs(np.asarray(_fg, float)) < np.asarray(_fs, float)))
-            if _fl.sum() >= 4:
+            _floor_grp = bool(_fl.sum() >= 4)
+            if _floor_grp:
                 _grp.append(_fl)
-        for m0 in _grp:
+        else:
+            _floor_grp = False
+        for _gi, m0 in enumerate(_grp):
+            _is_floor = bool(_floor_grp and _gi == len(_grp) - 1)   # последняя группа — земля
             m = m0 & np.isfinite(q)
             k = int(m.sum())
             if k < 4:                      # из трёх точек плоскость выходит без остатка — судить нечем
@@ -395,6 +411,26 @@ class Scene:
             res = float(np.sqrt(np.mean((q[m] - pred) ** 2)))
             out[m0] = coef[0] + coef[1] * ty[m0] + coef[2] * tx[m0]
             sig[m0] = res
+            if _is_floor:
+                # ⭐⭐⭐⭐⭐ РАСХОЖДЕНИЕ С ОБЪЯВЛЕННОЙ ПОСАДКОЙ — ЧЕСТНЫЙ СИГНАЛ О СВОЕЙ ПОЗЕ (V13 ⑤).
+                # ⊗ Само ЗНАЧЕНИЕ найденной земли каналу отдавать НЕЛЬЗЯ, и это мерено: он от неё
+                #   меряет невязку, и подгонка по его же выходу замыкает петлю с большим усилением
+                #   (дальность сцены **100.3%**, «торчит» 242 → 798 тыс. клеток). Плоскости,
+                #   независимой от плоскости, у зрения нет ВООБЩЕ: фаза меряет остаток ОТ ПРИОРА,
+                #   значит и «стерео-только» карта уже смещена к нему.
+                # ⊙ Зато РАСХОЖДЕНИЕ отдавать можно и нужно: у объявленной посадки пол есть
+                #   `q = tanθ` (то есть `a = 0`, `b = 1`), а у найденной земли горизонт лежит там,
+                #   где `q = 0` — смещение есть `atan(−a/b)` РАДИАН. Величина СРАВНИТЕЛЬНАЯ: она
+                #   ничего не может изготовить, потому что не входит ни в одну карту.
+                _b = float(coef[1])
+                self.floor_offset_rad = (float(np.arctan(-float(coef[0]) / _b))
+                                         if abs(_b) > 1e-6 else float("nan"))
+                self.floor_tilt = _b
+                # ⊙ И СВОЯ ОШИБКА У НАКЛОНА ТОЖЕ ЕСТЬ, безо всяких объявлений: стандартная ошибка
+                #   МНК, `σ_b = невязка / √Σ(tanθ − ⟨tanθ⟩)²`. Ею и судится, отличим ли уход
+                #   наклона от единицы — допуск не назначается, а выводится.
+                _sp = float(np.sum((ty[m] - float(np.mean(ty[m]))) ** 2))
+                self.floor_tilt_sd = (res / np.sqrt(_sp)) if _sp > 0 else float("nan")
         return (out, sig) if np.isfinite(out).any() else None
 
     def _regions(self):
