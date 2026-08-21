@@ -424,6 +424,45 @@ def _shift(a, dy, dx):
     return out
 
 
+def footprint_edges(law, th_y, th_x, hw):
+    """СЛЕД КЛЕТКИ В ПИКСЕЛЯХ ИСТОЧНИКА — границы, а не центры. Одно тело на всех читателей.
+
+    ⊙ Граница следа есть СЕРЕДИНА между соседними углами, а не сам угол: та же поправка, что
+    08-20 стоила полклетки сдвига в `_pixel_cells`.
+    ⚠ Ни один след не бывает ПУСТЫМ. В фовее шаг клетки 1.2 px, и округление краёв давало нулевую
+    ширину ⇒ клетка отвечала `nan`: мерено, направлений 760k → 431k, выпала ровно фовея. Клетка не
+    может быть у́же одного отсчёта — тот же закон, что уже записан у банка (`_edges_at`)."""
+    h, w = int(hw[0]), int(hw[1])
+    f = 0.5 * w / max(math.tan(math.radians(float(law["fov_deg"])) * 0.5), 1e-9)
+    xs = f * np.tan(np.asarray(th_x, dtype=float)) + (float(law.get("heading_frac", 0.5)) * w - 0.5)
+    ys = f * np.tan(np.asarray(th_y, dtype=float)) + float(law.get("horizon_frac", 0.5)) * h
+
+    def _e(c, n):
+        e = np.empty(len(c) + 1)
+        e[1:-1] = 0.5 * (c[1:] + c[:-1])
+        e[0] = c[0] - 0.5 * (c[1] - c[0])
+        e[-1] = c[-1] + 0.5 * (c[-1] - c[-2])
+        e = np.clip(np.round(e), 0, n).astype(np.int64)
+        e = np.maximum.accumulate(e)
+        e[1:] = np.maximum(e[1:], e[:-1] + 1)
+        return np.clip(e, 0, n)
+
+    return _e(ys, h), _e(xs, w)
+
+
+def rect_sums(m, ey, ex):
+    """Суммы по прямоугольным следам — интегральной картиной: один проход, четыре обращения
+    на клетку. Ось батча (ориентации, октавы) идёт ПЕРВОЙ и не стоит ничего."""
+    a = np.asarray(m)
+    fl = a.reshape((-1,) + a.shape[-2:]) if a.ndim > 2 else a[None]
+    h, w = fl.shape[-2], fl.shape[-1]
+    s = np.zeros(fl.shape[:-2] + (h + 1, w + 1), dtype=fl.dtype)
+    np.cumsum(np.cumsum(fl, -2), -1, out=s[..., 1:, 1:])
+    out = (s[..., ey[1:, None], ex[None, 1:]] - s[..., ey[:-1, None], ex[None, 1:]]
+           - s[..., ey[1:, None], ex[None, :-1]] + s[..., ey[:-1, None], ex[None, :-1]])
+    return out.reshape(a.shape[:-2] + out.shape[-2:]) if a.ndim > 2 else out[0]
+
+
 def gather_angles(field, law, th_y, th_x, weight=None, prior=None, bins: int = 24):
     """⭐⭐⭐⭐⭐ КЛЕТКА ОТВЕЧАЕТ ПИКОМ СВОЕЙ ПОПУЛЯЦИИ, А НЕ СРЕДНИМ ПО СЛЕДУ.
 
@@ -456,25 +495,7 @@ def gather_angles(field, law, th_y, th_x, weight=None, prior=None, bins: int = 2
     КЛЕТОК популяции; пик уточняется параболой по соседям, поэтому разрешение тоньше корзины."""
     a = np.asarray(field, dtype=float)
     h, w = a.shape[0], a.shape[1]
-    f = 0.5 * w / max(math.tan(math.radians(float(law["fov_deg"])) * 0.5), 1e-9)
-    xs = f * np.tan(np.asarray(th_x, dtype=float)) + (float(law.get("heading_frac", 0.5)) * w - 0.5)
-    ys = f * np.tan(np.asarray(th_y, dtype=float)) + float(law.get("horizon_frac", 0.5)) * h
-
-    def _edges(c, n):
-        e = np.empty(len(c) + 1)
-        e[1:-1] = 0.5 * (c[1:] + c[:-1])
-        e[0] = c[0] - 0.5 * (c[1] - c[0])
-        e[-1] = c[-1] + 0.5 * (c[-1] - c[-2])
-        e = np.clip(np.round(e), 0, n).astype(np.int64)
-        # ⚠ НИ ОДИН СЛЕД НЕ БЫВАЕТ ПУСТЫМ. В фовее шаг клетки 1.2 px, и округление краёв давало
-        # нулевую ширину ⇒ клетка отвечала `nan`. Мерено при первом включении: направлений
-        # 760k → 431k, то есть выпала ровно фовея. Клетка не может быть у́же одного отсчёта — тот
-        # же закон, что уже записан у банка (`_edges_at`).
-        e = np.maximum.accumulate(e)
-        e[1:] = np.maximum(e[1:], e[:-1] + 1)
-        return np.clip(e, 0, n)
-
-    ex, ey = _edges(xs, w), _edges(ys, h)
+    ey, ex = footprint_edges(law, th_y, th_x, (h, w))
     if os.environ.get("BADDLE_GATHER_DBG"):
         print(f"[edges] x нулевых {int((np.diff(ex) <= 0).sum())}/{len(ex)-1}"
               f" y нулевых {int((np.diff(ey) <= 0).sum())}/{len(ey)-1}"
@@ -513,16 +534,19 @@ def gather_angles(field, law, th_y, th_x, weight=None, prior=None, bins: int = 2
     if _s is not None and np.isfinite(_s).any():
         _sig = float(np.nanmedian(1.0 / np.sqrt(np.maximum(_s[np.isfinite(_s) & (_s > 0)], 1e-12))))
     if _sig is None or not np.isfinite(_sig) or _sig <= 0:
-        _sig = float(np.nanstd(a[ok])) / max(nb, 1) if ok.any() else 1.0
+        # ⚠ БЕЗ ПАСПОРТА КАНАЛА ШАГ БЕРЁТСЯ ТАК, ЧТОБЫ ДИАПАЗОН НАКРЫЛ САМУ ВЕЛИЧИНУ: настроенные
+        #   клетки, стоящие теснее размаха, упираются в край и отдают границу вместо значения.
+        _sig = (float(np.nanmax(a[ok]) - np.nanmin(a[ok])) / nb) if ok.any() else 1.0
     step = max(_sig, 1e-9)
-    lo = -0.5 * nb * step               # ⊙ популяция стои́т ВОКРУГ поверхности, а не вокруг кадра
-    idx = np.clip(np.floor((np.nan_to_num(a, nan=0.0) - lo) / step).astype(np.int64), 0, nb - 1)
+    # ⊙ ПОПУЛЯЦИЯ СТОИ́Т ВОКРУГ ТОЧКИ СВЕДЕНИЯ: при заданной поверхности это НОЛЬ остатка, а без
+    #   неё — середина самой величины. Иначе диапазон не накрывает то, что мерят (мерено: без
+    #   приора ответ упирался в край и отдавал границу диапазона вместо значения).
+    _c0 = 0.0 if pr is not None else (float(np.median(a[ok])) if ok.any() else 0.0)
+    lo = _c0 - 0.5 * nb * step               # ⊙ популяция стои́т ВОКРУГ поверхности, а не вокруг кадра
+    idx = np.clip(np.floor((np.nan_to_num(a, nan=_c0) - lo) / step).astype(np.int64), 0, nb - 1)
 
     def _rect(m):
-        s = np.zeros((h + 1, w + 1))
-        np.cumsum(np.cumsum(m, 0), 1, out=s[1:, 1:])
-        return (s[ey[1:, None], ex[None, 1:]] - s[ey[:-1, None], ex[None, 1:]]
-                - s[ey[1:, None], ex[None, :-1]] + s[ey[:-1, None], ex[None, :-1]])
+        return rect_sums(m, ey, ex)
 
     # ⊙⊙⊙ ПОПУЛЯЦИЯ ВЫБИРАЕТ ПОВЕРХНОСТЬ, А ЗНАЧЕНИЕ БЕРЁТСЯ СРЕДНИМ ВНУТРИ ВЫБРАННОЙ.
     # ⊗⊗⊗⊗ Первая редакция отдавала ЦЕНТР КОРЗИНЫ, и это убивало потребителя: `figure` живёт на
