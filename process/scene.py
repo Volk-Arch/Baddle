@@ -116,6 +116,8 @@ class Scene:
         self.flow = None        # ход направления между тиками (рад/с)
         self.figure = None      # «торчит ли» — отношение ходов
         self.regions = None     # очертания: метки связных областей
+        self.q_model = None     # ⊙окно: приор ИЗ КУСКОВ ПОВЕРХНОСТИ (2.5D); читает канал глубины
+        self.q_model_sigma = None   # ⊙окно: его невязка — σ куска; читает тот же канал
         self.img = None         # ВИД на тех же углах — то, из чего цвет, граница и грани предмета
         self.chroma = None      # ⊙окно: оппонентные каналы; читает `scene_truth_probe`
         self.edge = None        # ⊙окно: ГРАНИЦА — разрыв дальности ⊕ цвета; читает `scene_truth_probe`
@@ -228,12 +230,16 @@ class Scene:
         # эфферентная копия — только здесь она честнее команды: берутся САМИ УГЛЫ, на которых
         # прошлое было снято, и прошлое переносится на нынешние.
         _pty, _ptx = getattr(self, "_prev_th", (None, None))
-        if self._prev is not None and np.shape(self._prev) == n.shape:
+        # ⚠⚠ СТОРОЖ СПРАШИВАЕТ УГЛЫ, А НЕ ФОРМУ — и это не придирка, а пойманный молчаливый стык:
+        #   сетчатка едет за глазом, и при повороте у неё меняется само ЧИСЛО узлов, поэтому
+        #   прежнее `shape(_prev) == shape(n)` переставало выполняться и ПОТОК не считался ВОВСЕ.
+        #   `_regrid` переносит между любыми формами: у него вход — углы, а не решётка.
+        if self._prev is not None and _pty is not None:
             _pv = self._prev
-            if _pty is not None and (not np.array_equal(_pty, self.th_y)
-                                     or not np.array_equal(_ptx, self.th_x)):
+            if (not np.array_equal(_pty, self.th_y)) or (not np.array_equal(_ptx, self.th_x)):
                 _pv = _regrid(_pv, _pty, _ptx, self.th_y, self.th_x)
-            self.flow = (n - _pv) / max(float(dt), 1e-6)
+            if np.shape(_pv) == n.shape:
+                self.flow = (n - _pv) / max(float(dt), 1e-6)
         # ⊗ ЗДЕСЬ СЧИТАЛОСЬ УДИВЛЕНИЕ (`|q − предсказание|/σ`) — ради ВЗГЛЯДА, и оно построено,
         # измерено и отвергнуто в тот же день: удивление есть то, что УЖЕ случилось, поэтому глаз
         # обнулял свой же повод и уходил (жизнь личности 46 → 1 кадр). Побуждение взгляда живёт
@@ -248,6 +254,10 @@ class Scene:
         # ⊙окно: НЕПОХОЖЕСТЬ НА ПОВЕРХНОСТЬ ПОДО МНОЙ — читает `eye_field` (сцепление `mu`)
         self.unlike = self._look_unlike()
         self.regions = self._regions()
+        # ⊙окно: ПРЕДСКАЗАНИЕ ИЗ КУСКОВ ПОВЕРХНОСТИ ⊕ его невязка; читает приор канала
+        # (`video._earn_depth_step`) — там оно и заменило поклеточную память ответа.
+        _srf = self._surfaces()
+        self.q_model, self.q_model_sigma = _srf if _srf is not None else (None, None)
         self.absorb = self._absorb()   # ⊙окно: поглощение в натах; читает `eye_field` как СРЕДУ
         # ⊗⊗ `tau` СНЕСЕНА 08-21 ВМЕСТЕ С ВОПРОСОМ — это был ТРЕТИЙ экземпляр одного и того же.
         # Закон Ли живёт в поле ПОКЛЕТОЧНО (`eye_field`, потребное ускорение `a = (v²−v₀²)/2d`), и
@@ -324,6 +334,68 @@ class Scene:
             _m = float(np.nanmedian(np.asarray(nz)[np.isfinite(nz)])) if np.isfinite(nz).any() else 0.0
             nz = np.where(np.isfinite(nz), nz, _m)
         return _fig(near, fl, nz)
+
+    def _surfaces(self):
+        """КУСКИ ПОВЕРХНОСТИ С ОРИЕНТАЦИЕЙ — марровский 2.5D. → (карта предсказания, её σ) или None.
+
+        ⭐⭐⭐⭐⭐ ЭТИМ ПРИОР ПЕРЕСТАЁТ БЫТЬ ПАМЯТЬЮ ОТВЕТА (V13 ④). Тракт нёс предсказание ПОКЛЕТОЧНО —
+        ~590 тысяч независимых чисел, донесённых из прошлого кадра. Такого не бывает ни у одного
+        нейронного этажа: предсказание приходит НА клетку, но ПОРОЖДАЕТСЯ компактным состоянием.
+        Отсюда обе болезни разом: каждая клетка держит свой абсолют и может уехать незаметно
+        (невязка меряется ОТ уехавшего приора и выходит нулевой), а цена растёт с числом КЛЕТОК
+        вместо числа ПОВЕРХНОСТЕЙ.
+
+        ⊙ В величине канала это дёшево ПО ПОСТРОЕНИЮ: `q` аффинна в тангенсах, значит всякая
+        плоскость есть ПРЯМАЯ — `q = a + b·tanθy + c·tanθx`, три числа на кусок. Куски берутся у
+        собственных очертаний (`regions`), а не заводятся заново.
+        ⊙ σ КУСКА — его же НЕВЯЗКА: насколько плоскость описывает то, что под ней. Плоское описание
+        плоского даёт малую σ и весит много; описание мятого даёт большую и весит мало. Ни одного
+        назначенного числа, и притязание принадлежит той же величине, о которой оно.
+        ⊙ Биология: CIP кодирует НАКЛОН куска поверхности, а не дальность точки — селективны 94% из
+        77 клеток; то же несут V3A и MT.
+        ⚠ Клетки вне всякого куска остаются `nan`: там предсказания НЕТ, и выдумывать его нечем —
+        для них у канала есть второй свидетель (плоскость пола)."""
+        lab = self.regions
+        if lab is None or self.q is None or self.th_y is None:
+            return None
+        lab = np.asarray(lab)
+        n = int(np.nanmax(lab)) if np.isfinite(np.nanmax(lab)) else 0
+        if n < 1:
+            return None
+        q = np.asarray(self.q, float)
+        ty = np.tan(np.asarray(self.th_y, float))[:, None] * np.ones((1, q.shape[1]))
+        tx = np.tan(np.asarray(self.th_x, float))[None, :] * np.ones((q.shape[0], 1))
+        out = np.full(q.shape, np.nan)
+        sig = np.full(q.shape, np.nan)
+        # ⭐⭐⭐⭐⭐ ПОЛ — ОДНА ИЗ ПОВЕРХНОСТЕЙ, И ОН НАХОДИТСЯ, А НЕ ОБЪЯВЛЯЕТСЯ (V13 ⑤, 08-23).
+        # Куски выше суть ВЕЩИ, а они занимают 4.2% клеток — остальное есть земля, и пока она
+        # приходила КОНТРАКТОМ ИСТОЧНИКА (высота глаза ⊕ наклон ⊕ горизонт), порождённый приор
+        # накрывал только вещи. Земля описывается тем же телом: она ровно такая же плоскость, то
+        # есть ПРЯМАЯ в тангенсах, и подгонять её надо по СВОИМ ЖЕ измерениям.
+        # ⊙ Кто пол — говорит собственный вердикт: клетки, где «торчит» НЕ ОТЛИЧИМО ОТ НУЛЯ своей
+        # ошибкой. Ни бара, ни класса, ни семантики: та же разрешимость, которой дом судит всё.
+        _fg, _fs = self.figure, getattr(self, "fig_sigma", None)
+        _grp = [(lab == i) for i in range(1, n + 1)]
+        if _fg is not None and _fs is not None and np.shape(_fg) == q.shape                 and np.shape(_fs) == q.shape:
+            _fl = (np.isfinite(_fg) & np.isfinite(_fs)
+                   & (np.abs(np.asarray(_fg, float)) < np.asarray(_fs, float)))
+            if _fl.sum() >= 4:
+                _grp.append(_fl)
+        for m0 in _grp:
+            m = m0 & np.isfinite(q)
+            k = int(m.sum())
+            if k < 4:                      # из трёх точек плоскость выходит без остатка — судить нечем
+                continue
+            A = np.stack([np.ones(k), ty[m], tx[m]], axis=1)
+            try:
+                coef, *_ = np.linalg.lstsq(A, q[m], rcond=None)
+            except np.linalg.LinAlgError:
+                continue
+            pred = A @ coef
+            res = float(np.sqrt(np.mean((q[m] - pred) ** 2)))
+            out[m0] = coef[0] + coef[1] * ty[m0] + coef[2] * tx[m0]
+            sig[m0] = res
+        return (out, sig) if np.isfinite(out).any() else None
 
     def _regions(self):
         """ОЧЕРТАНИЯ — связность по `figure · conf`, с порогом от РАЗРЕШИМОСТИ, а не от решётки.
