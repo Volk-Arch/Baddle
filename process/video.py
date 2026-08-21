@@ -997,13 +997,14 @@ def _phase_at(left, right, prior=None, gaze=None, k=None, probe=None):
     if probe is not None:                                # ⊙ ручка ЗАМЕРА: внутренности наружу
         # ⊙ КАНДИДАТ: то же объединение, но КОМПЛЕКСНОЕ — остаток кладётся на общий носитель,
         # соседи складываются как волны. Тогда несогласие ГАСИТ модуль само, а не усредняется.
-        _kb = 2.0 * np.pi * float(ad._ref_f)             # общий носитель, рад/опорный пиксель
+        _kb = 2.0 * np.pi * float(min(ad.freqs))         # НОСИТЕЛЬ ГРУБЫЙ: полуволна обязана вмещать уступ
         _dr = probe.pop("d_raw")
         _wf = max(3, int(round(4.0 * 2.0)))
         _zz = torch.polar(_w, _kb * (_dr - d0))
         _zb = torch.complex(_box(_zz.real, _wf), _box(_zz.imag, _wf))
         _wb = _box(_w, _wf).clamp_min(1e-12)
-        probe.update({"d_cplx": (d0 + torch.angle(_zb) / _kb).clamp_min(0.0) * s,
+        probe.update({"d_nopool": _dr.clamp_min(0.0) * s,
+                      "d_cplx": (d0 + torch.angle(_zb) / _kb).clamp_min(0.0) * s,
                       # ⚠ СОПЕРНИК ОБЯЗАН БЫТЬ НА ТОМ ЖЕ ОКНЕ: вещественное объединение того же
                       # остатка тем же весом. Иначе сравниваются алгебра И протяжённость разом.
                       "d_real": (d0 + _box((_dr - d0) * _w, _wf) / _wb).clamp_min(0.0) * s,

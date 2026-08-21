@@ -127,7 +127,8 @@ def main() -> int:
     keys = ("coh", "prec", "|d|", "cres", "agree")
     col = {k: [] for k in keys}
     bel = {k: [] for k in ("bel0", "belF", "belF−bel0", "belX−bel0", "figure", "belMAX")}
-    ghat_of, gtru_of = [], []
+    ghat_of, gtru_of, plc_of, dtc_of = [], [], [], []
+    SHARP, DIST, DFRAC, DCMP = {}, {}, {}, {}
     gnd_of = []
     sems = (np.load(os.path.join(DATA, "semantic.npy"), mmap_mode="r")
             if os.path.exists(os.path.join(DATA, "semantic.npy")) else None)
@@ -163,12 +164,13 @@ def main() -> int:
             * torch.ones((1, W), dtype=torch.float32, device=dev)
         prior = _floor_disparity(dy, eye_h(), baseline())
         P = {}
-        got = _phase_at(L, R, prior=prior, k=1, probe=P)
+        got = _phase_at(L, R, prior=(None if os.environ.get("SC_PRIOR") == "0" else prior),
+                        k=1, probe=P)
         if got is None:
             continue
         d = got[0].detach().cpu().numpy()
         pull = {k: P[k].detach().cpu().numpy()
-                for k in ("coh", "prec", "cres", "agree", "d_cplx", "d_real")}
+                for k in ("coh", "prec", "cres", "agree", "d_cplx", "d_real", "d_nopool")}
         Z = np.asarray(deps[i], float)
         dt = focal_px() * baseline() / np.maximum(Z, 1e-6)      # истинный диспаритет, px
 
@@ -252,6 +254,50 @@ def main() -> int:
             _s = _s[..., 0] if _s.ndim == 3 else _s
             _drive = float(np.median(_s[-4:, W // 2 - 8:W // 2 + 8]))
             gnd_of.append((np.abs(_s.astype(float) - _drive) < 0.5)[m])
+        # ⑪ РЕЗКОСТЬ: шаг по столбцам на истинном уступе против шага внутри поверхности
+        def _stepx(a):
+            _d = np.abs(np.diff(np.asarray(a, float), axis=1))
+            return np.pad(_d, ((0, 0), (0, 1)), mode="edge")
+        _sT = _stepx(dt)
+        _lo = m & (_sT < np.nanpercentile(_sT[m], 50))
+        for _nm, _a in (("истина", dt), ("вещественное", pull["d_real"]),
+                        ("комплексное", pull["d_cplx"]), ("продакшен", d),
+                        ("ДО объединения", pull["d_nopool"])):
+            _s = _stepx(_a)
+            SHARP.setdefault(_nm, {}).setdefault("внутри", []).append(float(np.median(_s[_lo])))
+            # ⚠ КОРЗИНЫ ПО ВЕЛИЧИНЕ ИСТИННОГО УСТУПА: «верхние 5%» есть в основном ДАЛЬНИЕ границы,
+            #   где сам уступ мельче нашего шума ⇒ отношение мерило бы геометрию, а не сварку.
+            for _b0, _b1 in ((0.5, 1.0), (1.0, 2.0), (2.0, 4.0), (4.0, 1e9)):
+                _sel = m & (_sT >= _b0) & (_sT < _b1)
+                if _sel.sum() > 128:
+                    SHARP[_nm].setdefault(f"{_b0:g}-{_b1:g}", []).append(
+                        float(np.median(_s[_sel])))
+        # ⑫ РАССТОЯНИЕ ДО ИСТИННОГО УСТУПА — истинный уступ шириной в пиксель, а порча от него
+        #    расходится на ширину огибающей; без этого замера они не совпадают и молчат оба.
+        from scipy.ndimage import distance_transform_edt as _edt
+        from scipy.ndimage import median_filter as _mf
+        _MED = _mf(pull["d_nopool"], size=8)
+        _big = _stepx(dt) > 2.0
+        _dist = _edt(~_big)
+        for _b0, _b1 in ((0, 2), (2, 5), (5, 10), (10, 20), (20, 10 ** 6)):
+            _sel = m & (_dist >= _b0) & (_dist < _b1)
+            _key = f"{_b0}-{_b1 if _b1 < 10 ** 5 else ''}"
+            DFRAC.setdefault(_key, []).append(float(_sel.sum()) / max(float(m.sum()), 1))
+            if _sel.sum() > 128:
+                DIST.setdefault(_key, []).append(np.median(err[_sel]))
+                # ⭐ ГЛАВНЫЙ ВОПРОС: расходятся ли две АЛГЕБРЫ объединения там, где решается
+                #   разделение. В среднем по кадру они вничью — но кадр на 92% есть внутренность.
+                DCMP.setdefault(_key, {}).setdefault("вещ", []).append(
+                    float(np.median(np.abs(pull["d_real"] - dt)[_sel])))
+                DCMP[_key].setdefault("компл", []).append(
+                    float(np.median(np.abs(pull["d_cplx"] - dt)[_sel])))
+                DCMP[_key].setdefault("до объед", []).append(
+                    float(np.median(np.abs(pull["d_nopool"] - dt)[_sel])))
+                DCMP[_key].setdefault("продакшен", []).append(float(np.median(err[_sel])))
+                # ⊙ САМА ЛИ СМЕСЬ ВИНОВАТА: медиана есть простейший оценщик, НЕ смешивающий две
+                #   стороны. Если он бьёт среднее у границы — виновата СМЕСЬ, а не апертура.
+                DCMP[_key].setdefault("медиана", []).append(
+                    float(np.median(np.abs(_MED - dt)[_sel])))
         e_now.append(err[m])
         e_cpx.append(np.abs(pull["d_cplx"] - dt)[m])
         e_real.append(np.abs(pull["d_real"] - dt)[m])
@@ -262,6 +308,9 @@ def main() -> int:
         slope_of.append(np.hypot(gy, gx)[m])
         smooth_of.append(smooth[m])
         dt_all.append(dt[m])
+        _plc = float(baseline()) * np.maximum(np.arange(H, dtype=float) - _y0, 0.0)             / max(float(eye_h()), 1e-6)
+        plc_of.append((_plc[:, None] * np.ones((1, W)))[m])
+        dtc_of.append(dt[m])
         dn_all.append(d[m])
 
     if not e_now:
@@ -344,6 +393,7 @@ def main() -> int:
           f"{_auc_strat(V['coh'], GND, so):>12.3f}")
 
     GH, GT = cat(ghat_of), cat(gtru_of)
+    PLC, DTC = cat(plc_of), cat(dtc_of)
     _ins = [_rank(GH[smo & (so == s)], GT[smo & (so == s)]) for s in np.unique(so)
             if (smo & (so == s)).sum() > 256]
     _ins = [x for x in _ins if np.isfinite(x)]
@@ -355,6 +405,59 @@ def main() -> int:
     print(f"   медиана истины g земля {np.median(GT[GND]):+.3f}   вне {np.median(GT[~GND]):+.3f}")
     print(f"   AUC «земля»: ĝ {_auc_strat(GH, GND, so):.3f} · belMAX "
           f"{_auc_strat(BEL['belMAX'], GND, so):.3f}")
+
+    print("\n⑨ ГДЕ ОНИ РАСХОДЯТСЯ — спорная популяция, а не общая AUC")
+    print("   ⊙ судья объектного этажа: 60.2% ПОТЕРЯННЫХ вещей суть клетки, где `figure` сказала")
+    print("     «это пол». Вопрос: что говорит НАЙДЕННЫЙ наклон именно там.")
+    _fig = BEL["figure"]
+    _flat = np.abs(GH - 0.080) < 0.021          # «мой наклон — наклон пола» (шаг сетки кандидатов)
+    _saysfloor = np.isfinite(_fig) & (_fig <= 0.5)
+    _a = (~GND) & _saysfloor                     # истина: ВЕЩЬ · орган: пол   ← промах органа
+    _b = GND & np.isfinite(_fig) & (_fig > 0.5)  # истина: земля · орган: торчит ← ложная тревога
+    print(f"   промахов «вещь названа полом»      {int(_a.sum()):>9}"
+          f"   из них наклон НЕ полов  {float((~_flat)[_a].mean()):.3f}")
+    print(f"   ложных «земля названа торчащей»    {int(_b.sum()):>9}"
+          f"   из них наклон полов     {float(_flat[_b].mean()):.3f}")
+    _ok = GND & _saysfloor
+    _bad = (~GND) & np.isfinite(_fig) & (_fig > 0.5)
+    print(f"   ⊙ контроль, где орган ПРАВ: земля-пол {int(_ok.sum()):>7}"
+          f"   наклон полов {float(_flat[_ok].mean()):.3f}")
+    print(f"   ⊙                       вещь-торчит {int(_bad.sum()):>7}"
+          f"   наклон НЕ полов {float((~_flat)[_bad].mean()):.3f}")
+
+    print("\n⑩ ПОТОЛОК ОБЪЕКТНОГО ЭТАЖА — различима ли вещь от пола ПО ИСТИНЕ там, где орган слеп")
+    _exc = DTC - PLC                              # истинный избыток над профилем пола, px
+    for nm, sel in (("вещь названа полом", (~GND) & np.isfinite(_fig) & (_fig <= 0.5)),
+                    ("вся вещь (для сравнения)", ~GND)):
+        if sel.sum() > 256:
+            _e = np.abs(_exc[sel])
+            print(f"   {nm:<26} медиана избытка {np.median(_e):>6.2f} px · "
+                  f"ниже шума канала (0.25 px) {float((_e < 0.25).mean()):.3f} · "
+                  f"ниже 1 px {float((_e < 1.0).mean()):.3f}")
+
+    print("\n⑪ РЕЗКОСТЬ ШВА — сваривает ли объединение то, что в мире есть уступ")
+    print("   ⊙ отношение «шаг диспаритета НА истинном уступе ÷ шаг ВНУТРИ поверхности»;")
+    print("     точность и резкость — РАЗНЫЕ вещи, и вторую ни один судья дома не спрашивал")
+    _cols = ["внутри", "0.5-1", "1-2", "2-4", "4-1e+09"]
+    print(f"   {'шаг px при истинном уступе':<28}" + "".join(f"{c:>10}" for c in _cols))
+    for nm in ("истина", "ДО объединения", "вещественное", "комплексное", "продакшен"):
+        v = SHARP.get(nm) or {}
+        print(f"   {nm:<28}" + "".join(
+            f"{float(np.median(v[c])):>10.2f}" if v.get(c) else f"{'—':>10}" for c in _cols))
+
+    print("\n⑫ ГДЕ ЖИВЁТ ПОРЧА — ошибка по РАССТОЯНИЮ до истинного уступа (px источника)")
+    print("   ⊙ приёмное поле банка накрывает границу: если так, ошибка обязана быть огромной")
+    print("     в полосе шириной с огибающую и мала вдали от неё")
+    _cols = sorted(DIST.keys(), key=lambda t: float(t.split("-")[0]))
+    print(f"   {'до уступа, px':<16}" + "".join(f"{c:>9}" for c in _cols))
+    print(f"   {'медиана |Δd|':<16}" + "".join(f"{float(np.median(DIST[c])):>9.2f}" for c in _cols))
+    print(f"   {'доля клеток':<16}" + "".join(f"{float(np.mean(DFRAC[c])):>9.3f}" for c in _cols))
+    print("")
+    print("   ALG: две алгебры объединения на одном окне, по тем же полосам:")
+    for _nm in ("до объед", "вещ", "компл", "медиана", "продакшен"):
+        print(f"   {_nm:<16}" + "".join(
+            f"{float(np.median(DCMP[c][_nm])):>9.2f}" if DCMP.get(c, {}).get(_nm) else f"{'—':>9}"
+            for c in _cols))
 
     print("\n④ ЦЕНА — медиана |ошибки| px на ОДНОМ окне: вещественное объединение против комплексного")
     print(f"   {'корзина':<12}{'вещественное':>14}{'комплексное':>14}{'продакшен':>12}")
@@ -369,3 +472,5 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+# marker
