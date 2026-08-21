@@ -242,6 +242,22 @@ def main():
                                                or float("nan")))
         F8.setdefault("tsd", []).append(float(getattr(sc, "floor_tilt_sd", float("nan"))
                                               or float("nan")))
+        # ⭐ РАЗВЕДЕНИЕ ДВУХ ПРИЧИН УХОДА НАКЛОНА: ярлык или канал. Тот же МНК, но клетки берутся
+        #   у ИСТИНЫ МИРА (что она зовёт дорогой), а не у собственного вердикта. Совпал наклон с
+        #   единицей — виноват ЯРЛЫК (в подгонку затесалось не-пол); не совпал — уплощает КАНАЛ.
+        _sem_ang = _V._sample_angles(np.asarray(w.semantic, float), law,
+                                     sc.th_y, sc.th_x, order=0)
+        _drive = float(np.median(w.semantic[-4:, w.semantic.shape[1] // 2 - 8:
+                                            w.semantic.shape[1] // 2 + 8]))
+        _road = np.isfinite(_sem_ang) & (np.abs(_sem_ang - _drive) < 0.5)
+        _qs = np.asarray(sc.q, float)
+        _tyq = np.tan(np.asarray(sc.th_y, float))[:, None] * np.ones((1, _qs.shape[1]))
+        _txq = np.tan(np.asarray(sc.th_x, float))[None, :] * np.ones((_qs.shape[0], 1))
+        _mr = _road & np.isfinite(_qs) & (_qs > 0)
+        if _mr.sum() > 200:
+            _A = np.stack([np.ones(int(_mr.sum())), _tyq[_mr], _txq[_mr]], axis=1)
+            _c, *_ = np.linalg.lstsq(_A, _qs[_mr], rcond=None)
+            F8.setdefault("tilt_true", []).append(float(_c[1]))
         F8.setdefault("fig", []).append(_f_ok)
         F8.setdefault("c", []).append(_e_ok)
         # ⊙ ЧИТАЮТСЯ ВСЕ ВЕЛИЧИНЫ СЦЕНЫ, А НЕ ТОЛЬКО ДАЛЬНОСТЬ: публикация без читателя есть
@@ -367,9 +383,22 @@ def main():
                 print(f"    ⭐ НАКЛОН НАЙДЕННОЙ ЗЕМЛИ {_t:5.3f} ± {_sp:5.3f} (разброс по кадрам)"
                       f" при геометрической 1.000 — уход {_k:4.1f} разброса  ⇒ "
                       f"{'[PASS] шкалы свидетелей сошлись' if _k <= 2.0 else '[FAIL] ШКАЛЫ РАЗОШЛИСЬ: посадка объявлена не та ЛИБО канал уплощает ход пола'}")
+                _tt = np.asarray(F8.get("tilt_true") or [], float)
+                if np.isfinite(_tt).sum() > 4:
+                    print(f"       ⊙ тот же МНК ПО ИСТИНЕ МИРА (что она зовёт дорогой): наклон"
+                          f" {np.nanmedian(_tt):5.3f}  ⇒ "
+                          f"{'виноват ЯРЛЫК — в подгонку лезет не-пол' if abs(np.nanmedian(_tt) - 1.0) < 0.1 else 'уплощает САМ КАНАЛ'}")
                 if _tf.size > 4:
                     print(f"       по кадрам: p10 {np.quantile(_tf, 0.1):5.3f} · медиана {_t:5.3f}"
                           f" · p90 {np.quantile(_tf, 0.9):5.3f}  ({_tf.size} кадров)")
+                    # ⊙ ХОД ВО ВРЕМЕНИ разводит ещё две причины: если наклон СТАРТУЕТ у единицы и
+                    #   уезжает — уплощение есть неподвижная точка ПЕТЛИ ПРЕДСКАЗАНИЯ (приор
+                    #   порождён из уже уплощённого прошлого); если он плоский с первого кадра —
+                    #   причина в самой одномоментной оценке.
+                    _o = np.asarray(_tl, float)
+                    _o = _o[np.isfinite(_o)]
+                    print("       по ходу прогона: " + " · ".join(f"{v:5.3f}" for v in _o[:6])
+                          + "  …  " + " · ".join(f"{v:5.3f}" for v in _o[-4:]))
         else:
             print("    ⊘ клеток пола не набралось")
     if A:

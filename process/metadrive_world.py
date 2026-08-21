@@ -484,6 +484,11 @@ class MetaDriveWorld:
             _z = float(self.env.agent.origin.getPos()[2])
         except Exception:
             _z = 0.0
+        # ⊙ РУЧКА ЗАМЕРА: объявить ДРУГУЮ высоту, не двигая камеру. Нужна затем, что `MD_EYE_H`
+        #   двигает камеру ФИЗИЧЕСКИ и потому не разводит «объявление разошлось» и «мир другой».
+        _decl = os.environ.get("MD_EYE_H_DECL")
+        if _decl:
+            return float(_decl)
         return float(_SENSOR_OFFSET[2]) + max(_z, 0.0)
 
     def eye_pose(self) -> tuple:
@@ -670,7 +675,15 @@ class MetaDriveWorld:
         sem = dep = None
         if not rgb_only:
             sem_rgb = np.asarray(eng.get_sensor("sem").perceive(to_float=False, **kw), dtype=np.uint8)
-            dep = nearness(self._depth_m(**kw), _EYE_H)   # закон близости — по СВОЕЙ высоте глаза
+            # ⊗⊗⊗⊗ ИСТИНА МИРА ПЕРЕВОДИЛАСЬ В «ВЫСОТЫ» СТАРОЙ КОНСТАНТОЙ (1.5), а субстрат живёт
+            # НАСТОЯЩЕЙ (2.04) — судья и подсудимый стояли в РАЗНЫХ ЕДИНИЦАХ, и всякое сравнение
+            # между ними несло 36% масштаба. Мерено 08-23 тремя способами: единица истины 1.500
+            # м/высоту, канал отдавал 1.666, а совместная подгонка (высота и горизонт ВРОЗЬ, по
+            # метрической глубине и углам) дала **2.043 ± 0.001** — и она же совпала с движком
+            # (origin 0.52 ⊕ вынос 1.5 = 2.02).
+            # ⚠ Наивное `h = Z·tanθ` даёт 1.910 и ВРЁТ: высота и горизонт в нём слиты, а горизонт
+            #   объявлен со смещением +18 мрад. Разделяет их только совместная подгонка.
+            dep = nearness(self._depth_m(**kw), self.eye_height_m())
             if not (back or eye_shift):    # горизонт мерится ТОЛЬКО по прямому взгляду
                 self._measure_horizon(dep)
             sem = self._semantic(sem_rgb)
