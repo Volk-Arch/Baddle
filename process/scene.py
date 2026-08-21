@@ -116,7 +116,6 @@ class Scene:
         self.flow = None        # ход направления между тиками (рад/с)
         self.figure = None      # «торчит ли» — отношение ходов
         self.regions = None     # очертания: метки связных областей
-        self.surprise = None    # ⊙окно: чем мир разошёлся с предсказанием, в своих σ; читает ВЗГЛЯД
         self.img = None         # ВИД на тех же углах — то, из чего цвет, граница и грани предмета
         self.chroma = None      # ⊙окно: оппонентные каналы; читает `scene_truth_probe`
         self.edge = None        # ⊙окно: ГРАНИЦА — разрыв дальности ⊕ цвета; читает `scene_truth_probe`
@@ -148,9 +147,6 @@ class Scene:
         if self.th_y is None:
             return self
         n = np.asarray(q, float)
-        # ⊙ ПРЕДСКАЗАНИЕ — ЭТО `self.q` ДО присваивания: `carry` донёс его сюда тонкими тиками.
-        #   Берётся до того, как измерение затрёт носитель, иначе удивляться будет нечему.
-        _pred_q = getattr(self, "q", None)
         self.img = img          # ⊙окно: ВИД на углах сетчатки — читают грани предмета
         # ⊗⊗⊗⊗⭐ У КАНАЛА НЕТ ОТДЕЛЬНОЙ УВЕРЕННОСТИ — НАРУЖУ ИДЁТ ОШИБКА (08-23).
         # Здесь выводилась `conf = 1/(1 + σ/|q|)` и хранилась полем сцены. `circular_gate` спросил
@@ -238,26 +234,11 @@ class Scene:
                                      or not np.array_equal(_ptx, self.th_x)):
                 _pv = _regrid(_pv, _pty, _ptx, self.th_y, self.th_x)
             self.flow = (n - _pv) / max(float(dt), 1e-6)
-        # ⭐⭐⭐⭐⭐ УДИВЛЕНИЕ — ЧЕМ МИР РАЗОШЁЛСЯ С МОИМ ПРЕДСКАЗАНИЕМ, в собственных σ канала.
-        # ⊙ Это не новая величина и не новый орган: предсказание уже несётся тонкими тиками
-        # (`carry`), измерение приходит сейчас, ошибка канала публикуется. Их разность и есть та
-        # единственная величина, ради которой активный вывод вообще двигает глаз: смотреть надо
-        # туда, где мир повёл себя не так, как я думал.
-        # ⚠ Безразмерна ПО ПОСТРОЕНИЮ (делится на свою же σ) — иначе «удивление» вышло бы функцией
-        # дальности, и дом ловил бы её `circular_gate` уже на следующий день.
-        if _pred_q is not None and np.shape(_pred_q) == n.shape:
-            _pq = _pred_q
-            if _pty is not None and (not np.array_equal(_pty, self.th_y)
-                                     or not np.array_equal(_ptx, self.th_x)):
-                _pq = _regrid(_pq, _pty, _ptx, self.th_y, self.th_x)
-            _sg = np.asarray(noise, float) if (noise is not None
-                                               and np.shape(noise) == n.shape) else None
-            if _sg is None or not np.isfinite(_sg).any():
-                self.surprise = None
-            else:
-                _sm = float(np.nanmedian(_sg[np.isfinite(_sg)]))
-                _sg = np.where(np.isfinite(_sg) & (_sg > 0), _sg, max(_sm, 1e-9))
-                self.surprise = np.abs(n - _pq) / _sg
+        # ⊗ ЗДЕСЬ СЧИТАЛОСЬ УДИВЛЕНИЕ (`|q − предсказание|/σ`) — ради ВЗГЛЯДА, и оно построено,
+        # измерено и отвергнуто в тот же день: удивление есть то, что УЖЕ случилось, поэтому глаз
+        # обнулял свой же повод и уходил (жизнь личности 46 → 1 кадр). Побуждение взгляда живёт
+        # теперь у своего потребителя (`video._gaze_priority`, скученность сверх хода пола), а
+        # публикация без читателя снесена вместе с вопросом. Механизм — `rejected.md` 08-23.
         self.figure = self._fig_in if self._fig_in is not None else self._figure()
         # ⚠⚠ ПОРЯДОК ЗДЕСЬ — ЧАСТЬ МЕХАНИЗМА, А НЕ СТИЛЬ. Разметка теперь СПРАШИВАЕТ разрыв, значит
         # разрыв обязан быть посчитан РАНЬШЕ неё. Прежний порядок отдал бы ей `edge` ПРОШЛОГО тика
