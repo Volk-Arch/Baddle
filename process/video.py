@@ -609,7 +609,7 @@ def _phase_field(left, right, prior=None, gaze=None):
                      k=max(1, int(round(float(_kenv)))) if _kenv else 1)
 
 
-def _phase_at(left, right, prior=None, gaze=None, k=None):
+def _phase_at(left, right, prior=None, gaze=None, k=None, probe=None):
     """СТЕРЕО КАК РАЗНОСТЬ ФАЗ НА ОДНОЙ ПЛОТНОСТИ — то, чем меряет глубину V1, а не перебор сдвигов.
 
     ⊙ Плотность задаёт зовущий (`k` — сколько пикселей источника в отсчёте, λ = 4·k): какая волна
@@ -801,7 +801,8 @@ def _phase_at(left, right, prior=None, gaze=None, k=None):
         _wl = max(3, int(round(1.0 / ad._ref_f)))
         env = _box(A.abs() * B.abs(), _wl)
         coh = torch.hypot(_box(x.real, _wl), _box(x.imag, _wl)) / env.clamp_min(1e-12)
-        dphi = torch.angle(x * torch.polar(torch.ones_like(kloc), -kloc * dpt))  # НЕВЯЗКА
+        xr = x * torch.polar(torch.ones_like(kloc), -kloc * dpt)   # ОСТАТОК от приора, комплексный
+        dphi = torch.angle(xr)                                     # НЕВЯЗКА
         # ⊙⊙ ВЕС — ТОЧНОСТЬ, а не «сила»: энергия ⊗ квадрат согласия глаз ⊗ квадрат частоты.
         # Линейный вес пускал слабо-согласованные каналы в среднее почти наравне, а они несут
         # `dphi ≈ 0` и тянут ответ к АПРИОРНОМУ (к нулю на первой октаве). Тот же закон, что у
@@ -821,6 +822,13 @@ def _phase_at(left, right, prior=None, gaze=None, k=None):
         # оценка десятью строками выше: доля точности `π/(π+π)`, а не доля энергии.
         _wq = (env * coh * coh * alive)
         cnum = (_wq * coh).sum(0) / _wq.sum(0).clamp_min(1e-12)
+        # ⊙ ручка ЗАМЕРА (08-21): та же когерентность, но у ОСТАТКА — снята поверхность, которую
+        # приор уже объявил. Вопрос: перевёрнутость `coh` есть свойство величины или того, что она
+        # штрафует НАКЛОН (внутри окна диспаритет гуляет ⇒ согласие падает ровно на скате).
+        if probe is not None:
+            _cr = (torch.hypot(_box(xr.real, _wl), _box(xr.imag, _wl))
+                   / env.clamp_min(1e-12)).clamp(0.0, 1.0)
+            cres_oct = (_wq * _cr).sum(0) / _wq.sum(0).clamp_min(1e-12)
         # ⊗ ЗДЕСЬ СТОЯЛ ГЕЙТ `den > 1e-12`, ПИТАВШИЙСЯ НУЛЁМ. Померено на `carla_traffic_1024`:
         # минимум `den` по кадру 4.3e-05 при медиане 7.2, ниже бара не попал НИ ОДИН отсчёт из
         # 3.5 млн. Ветка «октава молчит — возьми априорное» не срабатывала ни разу, а бар был
@@ -836,6 +844,8 @@ def _phase_at(left, right, prior=None, gaze=None, k=None):
         p_oct = den
         if tuple(d_oct.shape) != tuple(d.shape):         # ГЛАДКУЮ величину поднимать можно
             d_oct, c_oct, p_oct = (_up(t, tuple(d.shape)) for t in (d_oct, c_oct, den))
+            if probe is not None:
+                cres_oct = _up(cres_oct, tuple(d.shape))
         # ⊙⊙⊙ ОКТАВЫ СКЛАДЫВАЮТСЯ ОТНОСИТЕЛЬНОЙ ТОЧНОСТЬЮ, а не «кто последний, тот и прав».
         # Прежде ответ брала ПОСЛЕДНЯЯ (самая тонкая) октава, а грубые служили лишь априорным —
         # ничем не обоснованное правило, и вредное там, где тонкая шумит: на 20-40 м истинный сдвиг
@@ -865,6 +875,9 @@ def _phase_at(left, right, prior=None, gaze=None, k=None):
         conf = torch.where(take, c_oct, conf)
         prec = torch.where(take, p_oct, prec)
         vouch = torch.where(take, v_oct, vouch)
+        if probe is not None:
+            cres = cres_oct if "cres" not in probe else torch.where(take, cres_oct, probe["cres"])
+            probe["cres"] = cres
     # ⊗⊗⊗⊗ МОЛЧАНИЕ ПО РАСХОЖДЕНИЮ ОКТАВ ПОСТРОЕНО И ОТВЕРГНУТО ЗАМЕРОМ (08-20). Детектор был верен
     # по замыслу и без единой константы: фаза однозначна лишь внутри полуволны, а завернувшая октава
     # расходится с незавернувшей БОЛЬШЕ, чем позволяют их собственные σ. Но `vouch = 0` есть σ = ∞ у
@@ -943,6 +956,8 @@ def _phase_at(left, right, prior=None, gaze=None, k=None):
     # мелкие маски различают 0.045-0.125 по всем граням при 0.629 у крупных.
     # ⊙ Закон не новый — `зерно(e) = bar·((1+e)/2)²` уже режет им обнаружение, радиус фовеи объявлен
     # в `saccade.fovea_radius`. Непрерывность на периферии, деталь в фовее.
+    if probe is not None:
+        probe["d_raw"] = d.clone()                       # ⊙ ДО объединения — вход обоих считываний
     if _pool_on:
         from process.saccade import fovea_radius
         _hh, _ww = int(d.shape[0]), int(d.shape[1])
@@ -979,6 +994,21 @@ def _phase_at(left, right, prior=None, gaze=None, k=None):
         _pp = d0 + _box(_dw, _pool) / _box(_w, _pool).clamp_min(1e-12)
         _a = ((((1.0 + _e) * 0.5) ** 2 - 0.25) / 0.75).clamp(0.0, 1.0)   # 0 у взгляда, 1 при e=1
         d = (1.0 - _a) * _pf + _a * _pp
+    if probe is not None:                                # ⊙ ручка ЗАМЕРА: внутренности наружу
+        # ⊙ КАНДИДАТ: то же объединение, но КОМПЛЕКСНОЕ — остаток кладётся на общий носитель,
+        # соседи складываются как волны. Тогда несогласие ГАСИТ модуль само, а не усредняется.
+        _kb = 2.0 * np.pi * float(ad._ref_f)             # общий носитель, рад/опорный пиксель
+        _dr = probe.pop("d_raw")
+        _wf = max(3, int(round(4.0 * 2.0)))
+        _zz = torch.polar(_w, _kb * (_dr - d0))
+        _zb = torch.complex(_box(_zz.real, _wf), _box(_zz.imag, _wf))
+        _wb = _box(_w, _wf).clamp_min(1e-12)
+        probe.update({"d_cplx": (d0 + torch.angle(_zb) / _kb).clamp_min(0.0) * s,
+                      # ⚠ СОПЕРНИК ОБЯЗАН БЫТЬ НА ТОМ ЖЕ ОКНЕ: вещественное объединение того же
+                      # остатка тем же весом. Иначе сравниваются алгебра И протяжённость разом.
+                      "d_real": (d0 + _box((_dr - d0) * _w, _wf) / _wb).clamp_min(0.0) * s,
+                      "agree": (_zb.abs() / _wb).clamp(0.0, 1.0),
+                      "d_pre": (d * s).clamp_min(0.0), "coh": conf, "prec": prec, "d0": d0 * s})
     d = d.clamp_min(0.0) * s                             # обратно в пиксели СЕТЧАТКИ
     vouch = 1.0 / (1.0 + phase_noise_px() / d.abs().clamp_min(1e-6))
     if s > 1.0:
