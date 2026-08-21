@@ -4066,10 +4066,22 @@ class SensorsMixin:
         # ⊙ Каждый канал безразмерен своим ПРЕДЕЛОМ, а не подобранным масштабом: у взгляда это
         # половина поля зрения, у стойки — габарит тела. Ширина входа меняется однажды и W_in
         # пере-засевается (`from_dict`), граф и память переживают — так же было при добавлении зрения.
-        mph = self._cortical_motor_adapter.encode([steer, throttle, _look_frac, _sway_frac])
+        # ⊙⊙ ТРЕТИЙ АКТ ГОЛОВЫ — СВЕДЕНИЕ. Команду рождает канал глубины (фузионная вергенция
+        # обнуляет диспаритет в фовее), здесь она только ПУБЛИКУЕТСЯ: миру — чтобы повернул правый
+        # глаз, слоту — чтобы субстрат её почувствовал. Безразмерна своим пределом, как и два
+        # первых: половиной поля зрения.
+        import math as _mth
+        _verge_deg = _mth.degrees(float(getattr(_vs3, "_verge_rad", 0.0) or 0.0))
+        # ⚠ Предел берётся у ЗАКОНА ИСТОЧНИКА, а не у ветки, где он случайно объявлен: акт
+        #   существует и тогда, когда тело стои́т, — сведение от скорости не зависит вовсе.
+        _fov4 = float((_lw3 or {}).get("fov_deg", 90.0))
+        _verge_frac = _verge_deg / max(0.5 * _fov4, 1e-6)
+        mph = self._cortical_motor_adapter.encode(
+            [steer, throttle, _look_frac, _sway_frac, _verge_frac])
         self._set_cortical_input_slot(*self.CORTICAL_MOTOR_SLOTS, mph)
         trace["motor"] = {"steer": round(steer, 3), "throttle": round(throttle, 3),
-                          "look": round(_look, 3), "sway": round(_sway, 4)}
+                          "look": round(_look, 3), "sway": round(_sway, 4),
+                          "verge": round(_verge_deg, 4)}
         # ⊗ СТОРОЖ СНЯТ 08-10: всё внутри НАШЕ, достигнут на езде, не сработал ни разу.
         # the act is LIVED, not recalled: next tick's outcome (goal met
         #                              / crash) backfills this entry, and through it reaches

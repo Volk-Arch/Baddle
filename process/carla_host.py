@@ -371,7 +371,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
             # ⊙ Пятой и шестой приходят команды ГОЛОВЫ (поворот ⊕ боковая стойка); в этом мире глаз
             # пока неподвижен, и они не читаются здесь — но распаковка обязана быть полной, иначе
             # смена контракта падает молча.
-            steer, throttle, stop, reverse, _look, _sway = ring.read_ctrl()
+            steer, throttle, stop, reverse, _look, _sway, _verge = ring.read_ctrl()
             if stop:
                 break
             hb = float(ring.ctrl[C_HEARTBEAT])

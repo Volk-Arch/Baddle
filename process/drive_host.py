@@ -66,6 +66,8 @@ C_REVERSE = 9                                       # 1.0 = субстрат в�
 C_LOOK = 10                                         # ⊙ ТРЕТИЙ АКТ: куда повёрнут глаз, градусы
 C_SWAY = 11                                         # ⊙ ЧЕТВЁРТЫЙ: где стои́т голова ВБОК, метры —
 #                                                     разнос стоек и есть БАЗА параллакса
+C_VERGE = 12                                        # ⊙ ПЯТЫЙ: угол СВЕДЕНИЯ, градусы — он не даёт
+#                                                     ни направления, ни базы, он двигает НОЛЬ
 _CTRL_N = 16
 
 _HITS_CAP = 64
@@ -264,10 +266,10 @@ class DriveRing:
         self.hits[2 + i * 2] = float(kinds); self.hits[3 + i * 2] = float(speed)
         self.hits[0] = float(head + 1)                      # count last — reader sees complete rows
 
-    def read_ctrl(self) -> "tuple[float, float, bool, bool, float, float]":
+    def read_ctrl(self) -> "tuple[float, float, bool, bool, float, float, float]":
         c = self.ctrl
         return (float(c[C_STEER]), float(c[C_THROTTLE]), bool(c[C_STOP]), bool(c[C_REVERSE]),
-                float(c[C_LOOK]), float(c[C_SWAY]))
+                float(c[C_LOOK]), float(c[C_SWAY]), float(c[C_VERGE]))
 
     # ── server side ──────────────────────────────────────────────────────────
     def ready(self) -> bool:
@@ -334,12 +336,13 @@ class DriveRing:
         return head, bool(kinds), speed, kinds
 
     def write_motor(self, steer: float, throttle: float, reverse: bool = False,
-                    look: float = 0.0, sway: float = 0.0) -> None:
+                    look: float = 0.0, sway: float = 0.0, verge: float = 0.0) -> None:
         c = self.ctrl
         c[C_STEER] = float(steer); c[C_THROTTLE] = float(throttle)
         c[C_REVERSE] = 1.0 if reverse else 0.0
         c[C_LOOK] = float(look)
         c[C_SWAY] = float(sway)
+        c[C_VERGE] = float(verge)
         c[C_SEQ] = c[C_SEQ] + 1.0
 
     def heartbeat(self) -> None:
@@ -579,7 +582,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
         sim_time = 0.0
         hb_grace = time.time() + 30.0                       # let the server boot its sampler
         while True:
-            steer, throttle, stop, reverse, look, sway = ring.read_ctrl()
+            steer, throttle, stop, reverse, look, sway, verge = ring.read_ctrl()
             if stop:
                 break
             hb = float(ring.ctrl[C_HEARTBEAT])
@@ -594,6 +597,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
             # приходит со следующим рендером (`eye_act_gate`). Порядок тот же, что у прямого пути.
             world.look(look, 0.0)
             world.sway(sway)                # ⊙ стойка головы — тем же порядком: акт ДО шага
+            world.verge(verge)              # ⊙ и сведение: тем же порядком и по той же причине
             world.step(dt, steer=steer, throttle=throttle, reverse=reverse)
             sim_time += dt
             ctr += 1
