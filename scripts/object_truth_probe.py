@@ -248,8 +248,10 @@ def main() -> int:
         if ms and _scn is not None and getattr(_scn, "th_y", None) is not None                 and np.shape(ms[0]) != fr.shape[:2]:
             from process.video import _mask_to_pixels as _m2p
             ms = [_m2p(m, _lw, _scn.th_y, _scn.th_x, fr.shape[:2]) for m in ms]
-        if _scn is not None and getattr(_scn, "conf", None) is not None:
-            _conf_seen.append(float(np.nanmean(_scn.conf)))
+        # ⊙ 08-23: уверенности у сцены больше нет (снята как не несущая своего бита), и здесь
+        #   печатается то, что канал ПУБЛИКУЕТ — своя ошибка.
+        if _scn is not None and getattr(_scn, "_noise", None) is not None:
+            _conf_seen.append(float(np.nanmean(np.asarray(_scn._noise, float))))
         if not len(ms) and _scn is None:
             continue
         # ⊙ ПОЛ, КАКИМ ЕГО ВИДИТ ОРГАН — тем же вызовом, что и сегментатор внутри себя. Нужен, чтобы

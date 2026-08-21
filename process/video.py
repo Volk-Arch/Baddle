@@ -1302,7 +1302,7 @@ def _cell_edges(law, th_y, th_x, hw):
     return _ed(py, int(hw[0])), _ed(pxs, int(hw[1]))
 
 
-def _scene_for(depth=None, law=None, image=None, conf=None, noise=None, scene=None):
+def _scene_for(depth=None, law=None, image=None, noise=None, scene=None):
     """СЦЕНА, НА КОТОРОЙ ЖИВУТ ОЧЕРТАНИЯ. Живая принимается как есть; своя строится ровно тем же
     путём, каким её строит тракт. Отдаёт (сцена, закон, углы строк, углы столбцов) или None.
 
@@ -1336,9 +1336,8 @@ def _scene_for(depth=None, law=None, image=None, conf=None, noise=None, scene=No
         float(lw.get("fovea_deg", 4.0)), float(lw["fov_deg"]),
         math.degrees(math.atan(1.0 / fpx)),
         math.degrees(math.atan((1.0 - float(lw["horizon_frac"])) * d.shape[0] / fpx)))
-    # ⊙ Уверенность и шум переносятся на углы ТОЙ ЖЕ выборкой, что и близость: у кого две
-    # выборки, у того две правды — правило, ради которого сетчатку и объявили одним местом.
-    _cf = None if conf is None else _sample_angles(np.asarray(conf, float), lw, ty, tx)
+    # ⊙ Ошибка переносится на углы ТОЙ ЖЕ выборкой, что и карта: у кого две выборки, у того две
+    # правды — правило, ради которого сетчатку и объявили одним местом.
     _nz = None if noise is None else _sample_angles(np.asarray(noise, float), lw, ty, tx)
     # ⊗⊗⊗⊗ КАДР ПОДАВАЛСЯ СЦЕНЕ СЕРЫМ, И ЭТИМ МОЛЧА ОТКЛЮЧАЛСЯ ВЕСЬ ЦВЕТНОЙ ГОЛОС.
     # Здесь стояло `_a[..., 0]` — один канал, — а `Scene._chroma_edge` требует ТРИ (оппонентные
@@ -1356,7 +1355,7 @@ def _scene_for(depth=None, law=None, image=None, conf=None, noise=None, scene=No
                          for _k in range(min(3, _a.shape[2]))], axis=-1))
     sc = Scene().adopt(ty, tx)
     sc.feed_sampled(_sample_angles(d, lw, ty, tx),
-                    conf=_cf, noise=_nz, img=_im,
+                    noise=_nz, img=_im,
                     floor=_floor_q_angles(ty))
     return sc, lw, ty, tx
 
@@ -1371,7 +1370,7 @@ def _scene_masks(scene):
     return sorted((m for m in out if m.any()), key=lambda m: -int(m.sum()))
 
 
-def _segment_objects(depth=None, out_hw=None, law=None, image=None, conf=None,
+def _segment_objects(depth=None, out_hw=None, law=None, image=None,
                      noise=None, scene=None):
     """ПРЕДМЕТЫ — ЧЕРЕЗ СЦЕНУ, И ЭТО ТЕПЕРЬ ЕДИНСТВЕННЫЙ ПУТЬ. Тонкая обёртка, а не второй орган.
 
@@ -1395,7 +1394,7 @@ def _segment_objects(depth=None, out_hw=None, law=None, image=None, conf=None,
     напрямую (`_scene_masks` над живой сценой), объектный этаж — `_scene_for` ⊕ `_scene_masks`.
     Здесь осталась ДВЕРЬ СУДЬЯМ: восемь проб зовут его именем и судят по пиксельному эталону, и
     подъём для них честен по определению. Искать этот вызов в порядке тика не надо — его там нет."""
-    got = _scene_for(depth, law, image, conf, noise, scene)
+    got = _scene_for(depth, law, image, noise, scene)
     if got is None:
         return []
     sc, lw, ty, tx = got
@@ -3154,7 +3153,7 @@ class VideoStream:
         return _res_f
 
     def _declare_retina_step(self, lk, fobj, law, dxf, dyf, _fovea_deg, _fs,
-                             depth_f, conf_f, noise_f, src=None):
+                             depth_f, noise_f, src=None):
         """ШАГ ТИКА: ОБЪЯВИТЬ СЕТЧАТКУ — «в каких НАПРАВЛЕНИЯХ я смотрю».
 
         Вход: кадр взгляда ⊕ глаз ⊕ закон камеры. Выход: углы строк и столбцов, изображение
@@ -3243,9 +3242,9 @@ class VideoStream:
             # выборкой, и честность её притязания рухнула 0.92 → **0.488** при выросшей
             # компетентности 0.877 → 0.915. Дом это уже записывал: «уверенность
             # обязана ехать ВМЕСТЕ с картой и браться У ПОБЕДИВШЕЙ клетки».
-            # ⊙ `conf` при этом не публикуется вовсе: разрешимость выводит сцена ОДНИМ телом из
-            # этой самой ошибки (`retina_ops.resolvability`).
-            conf_f = None
+            # ⊙ ⊗ `conf` не публикуется вовсе (08-20) и 08-23 снят как величина: своего бита у
+            # него нет (0.543 в слоях, `circular_gate`), а разрешимость берёт тот потребитель,
+            # которому она нужна, у ТОЙ величины, которой живёт.
             _nz_src = None
             if np.ndim(_use_n):
                 _nz_src = _sample_angles(_use_n, law, _thy, _thx)
@@ -3343,9 +3342,9 @@ class VideoStream:
             # выборкой, и честность её притязания рухнула 0.92 → **0.488** при выросшей
             # компетентности 0.877 → 0.915. Дом это уже записывал: «уверенность
             # обязана ехать ВМЕСТЕ с картой и браться У ПОБЕДИВШЕЙ клетки».
-            # ⊙ `conf` при этом не публикуется вовсе: разрешимость выводит сцена ОДНИМ телом из
-            # этой самой ошибки (`retina_ops.resolvability`).
-            conf_f = None
+            # ⊙ ⊗ `conf` не публикуется вовсе (08-20) и 08-23 снят как величина: своего бита у
+            # него нет (0.543 в слоях, `circular_gate`), а разрешимость берёт тот потребитель,
+            # которому она нужна, у ТОЙ величины, которой живёт.
             _nz_src = None
             if np.ndim(noise_f):
                 _nz_src = _sample_angles(noise_f, law, _thy, _thx)
@@ -3369,9 +3368,9 @@ class VideoStream:
             _floor_ang = _floor_q_angles(_thy)
             law = dict(_lw, fovea_deg=_fovea_deg)   # ⊙ единица эксцентриситета едет вместе с законом
         return (_img_field, _floor_ang, _thy, _thx, law, dxf, dyf,
-                depth_f, conf_f, noise_f)
+                depth_f, noise_f)
 
-    def _scene_and_field_step(self, fobj, law, depth_f, conf_f, noise_f, _floor_ang,
+    def _scene_and_field_step(self, fobj, law, depth_f, noise_f, _floor_ang,
                               _floor_f, _img_field, _thy, _thx, _res_f, _z_h, spd, nav,
                               rel_thick):
         """ШАГ ТИКА: СОБРАТЬ СЦЕНУ И ПОСТРОИТЬ ПОЛЕ — «что там» и следом «куда можно».
@@ -3400,7 +3399,7 @@ class VideoStream:
                                       order=0)
                        if getattr(self, "_depth_st_fig", None) is not None else None)
             _sc.adopt(_ang[0], _ang[1]).feed_sampled(
-                depth_f, conf=conf_f, floor=_floor_ang, noise=noise_f, fig=_fg_ang,
+                depth_f, floor=_floor_ang, noise=noise_f, fig=_fg_ang,
                 fig_sigma=_fs_ang,
                 tex_edge=getattr(self, "_tex_edge_ang", None),
                 img=_img_field,
@@ -3409,7 +3408,7 @@ class VideoStream:
                 dt=float(rel_thick) * 0.18)
         self._last_field = fobj.build(depth_f, image=_img_field,
                                       speed_frac=spd,
-                                      nav=float(nav), law=law, conf=conf_f,
+                                      nav=float(nav), law=law,
                                       noise_px=noise_f, floor=_floor_f, z_meas=_z_h,
                                       churn=_res_f,
                                       dt_s=float(rel_thick) * 0.18, scene=_sc)
@@ -3684,7 +3683,7 @@ class VideoStream:
                 # тут же: карта — сбором по следу, уверенность — разрешимостью у сцены, шум —
                 # шириной популяции. Оставалось от него ОДНО отношение размеров, и оно берётся
                 # у сеток напрямую.
-                depth_f = conf_f = None
+                depth_f = None
                 noise_f = getattr(self, "_depth_noise", None)
                 if noise_f is None:
                     noise_f = phase_noise_px()
@@ -3730,8 +3729,8 @@ class VideoStream:
                 if fobj is None:
                     fobj = self._field_obj = EyeField()
                 (_img_field, _floor_ang, _thy, _thx, law, dxf, dyf,
-                 depth_f, conf_f, noise_f) = self._declare_retina_step(
-                    lk, fobj, law, dxf, dyf, _fovea_deg, _fs, depth_f, conf_f, noise_f,
+                 depth_f, noise_f) = self._declare_retina_step(
+                    lk, fobj, law, dxf, dyf, _fovea_deg, _fs, depth_f, noise_f,
                     src=(depth_now, conf_now, getattr(self, "_depth_noise", None)))
                 # ⊗ ВЕРХНИЙ ЗАЖИМ СНЯТ (08-05): он и был «`speed_frac` зажат единицей» из roadmap.
                 # Нижний остаётся: 0.05 — не подгонка, а «я всё-таки двигаюсь», иначе тормозной путь
@@ -3890,7 +3889,7 @@ class VideoStream:
                 # (пара глаз и стойка головы — две базы одного органа), а сцена дальность больше не
                 # смешивает. Почему перебор был возможен и чем закрыт — `planning/rejected.md`.
                 _sc = self._scene_and_field_step(
-                    fobj, law, depth_f, conf_f, noise_f, _floor_ang, _floor_f,
+                    fobj, law, depth_f, noise_f, _floor_ang, _floor_f,
                     _img_field, _thy, _thx, _res_f, _z_h, spd, nav, rel_thick)
                 # LOOK WHERE YOU WANT TO ARRIVE (Igor / racing rule): the fovea looks AHEAD, swung
                 # LATERALLY toward where the predicted path leads — into the corner, not straight. The
@@ -4026,20 +4025,13 @@ class VideoStream:
         # zoom/egomotion compare THICK-to-THICK: the interval is the ACCUMULATED time since the last
         # thick frame (thin calls in between don't advance the thick clock's frame pair).
         rel_thick = float(np.clip(float(getattr(self, "_dt_thick_acc", 0.0)) / 0.18, 0.25, 8.0))
-        # ⭐⭐⭐⭐⭐ ТОНКИЙ ТИК ПРОДОЛЖАЕТ СЦЕНУ, А НЕ ЖДЁТ ТОЛСТОГО. Мозг не строит мир заново каждый
-        # тик — он продолжает его и правит остаток, и сцена была последним, кто этого не делал:
-        # между толстыми тиками она просто ЗАСТЫВАЛА, то есть отдавала потребителям вчерашний мир
-        # как сегодняшний. Продолжение — чистая геометрия: проехав `d`, всякое направление стало
-        # ближе на `d·cos θ`, и ни одного нового числа для этого не нужно.
-        # ⊙ Уверенность при этом СТАРЕЕТ по собственной мерке органа (за проход своей ширины —
-        # вдвое), поэтому продолжение отличимо от измерения, и сцена сама говорит, когда её пора
-        # мерить, а не когда наступил третий тик по счёту.
-        if thin:
-            _sc_t = getattr(self, "_scene", None)
-            if _sc_t is not None and getattr(_sc_t, "z", None) is not None:
-                _v_h = float(getattr(self, "_v_body", 0.0)) / max(
-                    float((depth_law or {}).get("eye_h", 1.5)), 1e-6)
-                _sc_t.carry(max(_v_h * float(dt), 0.0), dt=float(dt))
+        # ⊗⊗ ЗДЕСЬ СТОЯЛ ВТОРОЙ ЭКЗЕМПЛЯР ПРОДОЛЖЕНИЯ СЦЕНЫ, И ОН НЕ ИСПОЛНЯЛСЯ НИ РАЗУ: тонкий тик
+        # выходит выше по функции, и до этой строки доходят только ТОЛСТЫЕ, у которых `thin` ложно.
+        # Диагноз был записан рядом с рабочим блоком дословно («первая редакция села ПОСЛЕ него...
+        # 0 вызовов из 14 тонких тиков, молча») — починили добавлением раннего блока, а мёртвый
+        # оставили вместе с его ⭐⭐⭐⭐⭐. Снято 08-23.
+        # ⊙ И доказательство есть не только чтением: мёртвый вызов шёл как `carry(travel, dt=dt)`, а
+        # у `Scene.carry` параметра `dt` нет ВОВСЕ ⇒ исполнись он хоть раз, был бы `TypeError`.
         self._dt_thick_acc = 0.0
         # STEREO (opt-in): a right-eye frame → horizontal disparity IS depth. It plugs into _depth_map,
         # which _track_object reads to segment objects BY DEPTH (a turn is ONE depth, not fragmented by

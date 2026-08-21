@@ -529,44 +529,40 @@ class SensorsMixin:
         девятнадцать проб кормили его даровой не по небрежности, а потому что другого способа не
         было. Два зарабатывающих места — это два набора допущений о шуме и уверенности, то есть
         рано или поздно две правды об одном канале.
-        ⊙ Орган тот же, что у ездового входа (`_earned_disparity`), и тройка та же, что едет по
-        тракту: карта ⊕ уверенность ⊕ шум В ЕДИНИЦАХ КАНАЛА."""
+        ⊙ Орган тот же, что у ездового входа (`_earned_disparity`), и пара та же, что едет по
+        тракту: карта ⊕ её ОШИБКА, в единицах канала. Третьим членом здесь ехала `conf`, и она с
+        08-20 была константой `None`, а 08-23 снята вовсе — своего бита у неё нет."""
         import numpy as _np
         if frame_right is None:
-            return None, None, None
+            return None, None
         from process.video import (_earned_disparity, _disparity_to_q,
                                    q_per_px, phase_noise_px)
         got = _earned_disparity(_np.asarray(left), _np.asarray(frame_right), with_conf=True,
                                 gaze=getattr(self, "_vf_gaze", None))
         if got is None or got[0] is None:
-            return None, None, None
-        # ⊙ ТРОЙКА ИДЁТ ИЗ ОДНОГО МЕСТА: карта ⊕ уверенность ⊕ СВОЯ ошибка сшивки. Прежде третьей
-        # величиной был паспорт канала — ошибка ОДНОЙ ФАЗЫ, — и вес канала считался по
-        # чужой погрешности (см. `_earned_disparity`).
-        # ⊙ ДОВЕРИЕ БОЛЬШЕ НЕ ПУБЛИКУЕТСЯ (08-20): `conf` было ЧТЕНИЕМ той же σ, что идёт как
-        #   `noise`, и две публикации одной вещи суть два места, где она расходится с собой.
-        #   Выводит его теперь ОДИН потребитель — `Scene.feed_sampled`.
-        dm, dc = got[0], None
+            return None, None
+        # ⊙ ПАРА ИДЁТ ИЗ ОДНОГО МЕСТА: карта ⊕ СВОЯ ошибка сшивки. Прежде второй величиной был
+        # паспорт канала — ошибка ОДНОЙ ФАЗЫ, — и вес канала считался по чужой погрешности
+        # (см. `_earned_disparity`).
+        dm = got[0]
         _sg = got[1] if len(got) > 1 and got[1] is not None else phase_noise_px()
         # ⭐ ОДИН МНОЖИТЕЛЬ НЕСЁТ И КАРТУ, И ЕЁ ОШИБКУ — перевод к величине канала ЛИНЕЕН.
         _kq = _np.float32(q_per_px(_np.shape(dm)[1]))
         return (_disparity_to_q(dm),
-                None if dc is None else _np.asarray(dc, dtype=_np.float32),
                 _np.broadcast_to(_np.asarray(_sg, dtype=_np.float32) * _kq,
                                  _np.shape(dm)).astype(_np.float32))
 
-    def _object_intake_step(self, conf, depth, frame_right, image, noise, scene):
+    def _object_intake_step(self, depth, frame_right, image, noise, scene):
         """ПРИНЯТЬ КАДР: заработать глубину парой глаз, родить орган и спросить — сменилась ли
-        картинка вообще. Отдаёт (кадр, глубина, уверенность, шум, ДЕРЖИМ); последнее не None,
-        когда кадр тот же: вещи тогда просто держатся, и кодировать их заново нечего."""
+        картинка вообще. Отдаёт (кадр, глубина, шум, ДЕРЖИМ); последнее не None, когда кадр тот
+        же: вещи тогда просто держатся, и кодировать их заново нечего."""
         import numpy as _np
         from adapters.phase_visual import set_retina
         from core.belief_core import BeliefCore
         # ⭐ ПАРА ГЛАЗ ПРИНИМАЕТСЯ И ЗДЕСЬ: у входа, которому глубину давали ГОТОВОЙ, появляется
         # способ её ЗАРАБОТАТЬ, и уверенность перестаёт быть единицей по устройству.
         if depth is None and frame_right is not None:
-            depth, _ec, _en = self._earn_depth(image, frame_right)
-            conf = conf if conf is not None else _ec
+            depth, _en = self._earn_depth(image, frame_right)
             noise = noise if noise is not None else _en
         from process.video import (_segment_objects, _shape_signature, _mask_chroma,
                                     _object_texture, _object_structure, _fuse_recognition,
@@ -614,12 +610,12 @@ class SensorsMixin:
             # objects are still HELD, with the nearness they were last measured at.
             lastseen = getattr(self, "_object_last_seen", [])
             self._object_held = {s["id"] for s in lastseen}
-            return arr, depth, conf, noise, {"objects": lastseen, "n_objects": len(protos),
+            return arr, depth, noise, {"objects": lastseen, "n_objects": len(protos),
                                              "static": True}
         self._object_gist = gist
-        return arr, depth, conf, noise, None
+        return arr, depth, noise, None
 
-    def _object_shapes_step(self, arr, conf, depth, law, masks, noise, scene):
+    def _object_shapes_step(self, arr, depth, law, masks, noise, scene):
         """ОЧЕРТАНИЯ: закон источника ⊕ сцена. Отдаёт (маски НА УГЛАХ, сцена, закон).
 
         ⊗⊗⊗⊗ ЗАКОН ИСТОЧНИКА ОБЯЗАТЕЛЕН С 08-13, И БЕЗ НЕГО ЭТАЖ МОЛЧА МЁРТВ. `figure` сменила
@@ -650,7 +646,7 @@ class SensorsMixin:
             _law = {"fov_deg": 60.0, "horizon_frac": 0.5, "eye_h": 1.5,
                     "declared": False}     # ⊙окно: закон НЕ объявлен источником; читает `object_vitals_probe`
         try:
-            got = _scene_for(depth, _law, arr, conf, noise, scene)
+            got = _scene_for(depth, _law, arr, noise, scene)
         except Exception:
             got = None
         if got is None:
@@ -1262,7 +1258,7 @@ class SensorsMixin:
             # остатком (город схлопнулся до 6 мест) · веса давности В ЭТУ суперпозицию (запас 1.19×
             # → 1.10×: взвешенное сравнивалось с чанками из невзвешенного).
 
-    def see_object(self, image, *, earned=None, conf=None, noise=None, law=None,
+    def see_object(self, image, *, earned=None, noise=None, law=None,
                    frame_right=None, scene=None, masks=None) -> dict:
         """Objects as SELF-LEARNED identities — Igor's «объект = абстракция граней» made live. Each
         segmented object's FACETS (form ⊕ colour ⊕ texture ⊕ structure = `_fuse_recognition`) are the
@@ -1279,8 +1275,8 @@ class SensorsMixin:
         import numpy as _np
         # ⊗ ДАРОВАЯ СЮДА БОЛЬШЕ НЕ ВХОДИТ: `earned` — карта, ЗАРАБОТАННАЯ парой этажом выше, и
         # имя параметра есть часть защиты (подать туда карту мира можно только вопреки имени).
-        arr, depth, conf, noise, held = self._object_intake_step(conf, earned, frame_right,
-                                                                 image, noise, scene)
+        arr, depth, noise, held = self._object_intake_step(earned, frame_right,
+                                                           image, noise, scene)
         if held is not None:
             return held                  # картинка та же — вещи ДЕРЖАТСЯ, заново не кодируются
         protos = self._object_protos
@@ -1291,7 +1287,7 @@ class SensorsMixin:
         # указывают пальцем; оба берут перевод себе, у четырёх чисел или у одной маски.
         # ⊙ Цена названа числом: при удвоении входа угловая сетка растёт в 1.6 раза, а всё, что
         # считалось по пикселям, дорожало в 3.7-5.1 — это и запирало разрешение.
-        masks, sc, _law = self._object_shapes_step(arr, conf, depth, law, masks, noise, scene)
+        masks, sc, _law = self._object_shapes_step(arr, depth, law, masks, noise, scene)
         cells = None if sc is None else sc.img
         near = None if sc is None else sc.q      # величина канала: обратная дальность
         th = None if sc is None else (sc.th_y, sc.th_x)
@@ -3383,10 +3379,9 @@ class SensorsMixin:
         # рано или поздно две правды.
         # ⊗ ДАРОВОЙ КАРТЫ У ВХОДА НЕТ. `earned` — то, что ездовой тик УЖЕ заработал парой на этом
         # же кадре (второй раз считать нечего); нет её и есть второй глаз — зарабатываем здесь.
-        _cf = None
         depth = earned
         if depth is None and frame_right is not None:
-            depth, _cf, self._vf_noise = self._earn_depth(arr, frame_right)
+            depth, self._vf_noise = self._earn_depth(arr, frame_right)
         # ⊙ КАСКАД: ширина ИСТОЧНИКА объявляется здесь, из самого кадра — дальше каждый орган берёт
         # свою плотность (банк на опорном шаге пикселя, глубина и грани на полной). Руками масштаб не
         # задаётся: объявление, разъехавшееся с данными, и есть молчаливый стык.
@@ -3468,7 +3463,7 @@ class SensorsMixin:
             # …и его ответ идёт НАРУЖУ: объектный этаж стоит на локальном ко взгляду пороге
             # (полукруг), поэтому судить его можно только отсюда — прямой вызов `see_object`
             # глаза не двигает. Раньше пробам приходилось лезть за `_object_last_seen`.
-            objects = self.see_object(arr, earned=depth, conf=_cf,
+            objects = self.see_object(arr, earned=depth,
                                       noise=getattr(self, '_vf_noise', None), law=law,
                                       scene=world_scene, masks=masks)
         _sv0, _sc1 = self.CORTICAL_VISUAL_SLOTS[0], self.CORTICAL_CHROMATIC_SLOTS[1]

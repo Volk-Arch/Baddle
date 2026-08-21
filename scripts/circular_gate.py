@@ -164,14 +164,15 @@ def main() -> int:
         z = np.asarray(sc.z, float)
         m = np.isfinite(zt) & (zt > 2.0) & (zt < 40.0) & np.isfinite(z)
         e_z = np.abs(z - zt)
-        cf = None if sc.conf is None else np.asarray(sc.conf, float)
         nz = getattr(sc, "_noise", None)
         nz = None if nz is None else np.asarray(nz, float)
         # ⊙ ДВА ЗАВЕДОМЫХ СЛУЧАЯ — без них ноль остальных строк ничего не значит.
         fake = -1.0 / (1.0 + 0.25 / np.maximum(np.abs(z), 1e-6))   # чистая функция самой величины
         honest = e_z                                               # взято у ИСТИНЫ
-        rows = [("z", "conf", z, None if cf is None else -cf, e_z, zt),
-                ("z", "noise (σ сцены)", z, nz, e_z, zt),
+        # ⊗ СТРОКА `conf` СНЯТА ВМЕСТЕ С ВЕЛИЧИНОЙ (08-23): гейт объявил её «не несёт» (0.543 в
+        #   слоях), и сцена больше не публикует уверенность — наружу идёт ОШИБКА, а разрешимость
+        #   берёт потребитель у ТОЙ величины, которой живёт.
+        rows = [("z", "noise (σ сцены)", z, nz, e_z, zt),
                 ("z", "⊙ подделка из |z|", z, fake, e_z, zt),
                 ("z", "⊙ эталон из ИСТИНЫ", z, honest, e_z, zt)]
         # ⊙ У «торчит» СВОЯ ошибка — промах ВЕРДИКТА против геометрического пола, а не дальности.

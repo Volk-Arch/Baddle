@@ -187,12 +187,12 @@ def main() -> int:
         # достаточно подать кадр крупнее) и только ШУМ (сетка прежняя).
         _z2g = _z2 * (1.0 + 0.138 * rng.standard_normal(_z2.shape))
         _z1n = z_s0 * (1.0 + 0.069 * rng.standard_normal(z_s0.shape))
-        conf = np.asarray(sc.conf, float) if sc.conf is not None else np.ones_like(z_l)
         nz = getattr(sc, "_noise", None)
         # ⊙ Ошибка канала живёт в ОБРАТНОЙ дальности; в дальность её переносит якобиан `z²`
         #   (`z = 1/q` ⇒ `σ_z = σ_q·z²`) — смена переменной, а не вторая величина.
-        sig_l = ((np.maximum(1.0 - np.clip(conf, 0, 1), 1e-3) if nz is None
-                  else np.asarray(nz, float) / np.maximum(conf, 1e-6))
+        # ⊗ 08-23: делитель `conf` снят вместе с величиной — он был `σ + σ²/|q|`, то есть тайно
+        #   раздувал ошибку вдали. Ошибка канала есть σ.
+        sig_l = ((1e-3 if nz is None else np.asarray(nz, float))
                  * np.square(np.clip(np.asarray(sc.z, float), 0.0, Z_MAX)))
         # ⭐ ПОСЫЛКА РАЗВЁРТКИ ПРОВЕРЯЕТСЯ ЗДЕСЬ ЖЕ: если ошибка канала не падает вдвое при
         # удвоении входа, то и строка «6.9%» ему не принадлежит, и сравнивать с ней нельзя.

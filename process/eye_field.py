@@ -1045,7 +1045,7 @@ class EyeField:
         # ⊗ Снесено этим: `need` · пробег по строке · `ok_row` · скан «от себя вдаль» · `d_vis` как
         return _zg, corr, ds_row, mu, occ, passable, st, x_h
 
-    def _intake_step(self, conf, depth, dt_s, floor, image, law, noise_px, scene, speed_frac, z_meas):
+    def _intake_step(self, depth, dt_s, floor, image, law, noise_px, scene, speed_frac, z_meas):
         """ШАГ ПОЛЯ: ПРИНЯТЬ СЦЕНУ — «что мне дали и на какой сетке я буду с этим работать».
 
         Поле НИЧЕГО не строит заново: дальность, фигуру и очертания берёт у сцены, а свою сетку
@@ -1117,21 +1117,15 @@ class EyeField:
         # пола поднялся над шумом. Без объявленного шума орган слеп к собственной слепоте, и это
         # честно сказано нулём: тогда разрешимым считается любой шаг.
         _err = 0.0
-        # ⊙⊙⊙⊙ УВЕРЕННОСТЬ КАНАЛА ЖИВЁТ ДАЛЬШЕ ЭТОГО БЛОКА — она есть ПРОЗРАЧНОСТЬ, а не только
-        # знаменатель ошибки. Мерено 08-15: у ложной массы под бампером `conf` медиана **0.223**, у
-        # настоящих зданий за 8 высот — **0.998**, тогда как `figure` их НЕ РАЗЛИЧАЕТ ВОВСЕ (0.699
-        # против 0.741). ⇒ единственная величина, разводящая выдумку и вещь, — вот эта.
-        _cnf = np.ones((nr, w))
+        # ⊗⊗ ЗДЕСЬ ЖИЛ МЁРТВЫЙ ПРОВОД, И ОН ЖЕ ДЕРЖАЛ ЗАПИСЬ 08-15 ПРО «УВЕРЕННОСТЬ КАК ПРОЗРАЧНОСТЬ»
+        # (у ложной массы под бампером `conf` 0.223 против 0.998 у зданий). Ветка не исполнялась НИ
+        # РАЗУ: единственный производитель (`video._declare_retina_step`) отдаёт `conf_f = None` с
+        # тех пор, как канал стал публиковать ОШИБКУ. А сама величина 08-23 снята вовсе —
+        # `circular_gate` показал, что своего бита у неё нет (0.543 в слоях). Прозрачность теперь
+        # берёт разрешимость у ВЕРДИКТА «торчит» (`Scene._absorb`), у которого σ своя и честная.
         if noise_px is not None:
             _nz = np.asarray(noise_px, dtype=float)
-            _nz = _nz[r0:r0 + nr] if (_nz.ndim and _nz.shape == (h, w)) else _nz
-            _err = _nz
-            if conf is not None:
-                _cc = np.asarray(conf, dtype=float)
-                _cc = _cc[r0:r0 + nr] if _cc.shape == (h, w) else _cc
-                if np.ndim(_cc) and _cc.shape == (nr, w):
-                    _err = (_nz if np.ndim(_nz) else float(_nz)) / np.maximum(_cc, 1e-6)
-                    _cnf = np.clip(np.where(np.isfinite(_cc), _cc, 0.0), 0.0, 1.0)
+            _err = _nz[r0:r0 + nr] if (_nz.ndim and _nz.shape == (h, w)) else _nz
         # ⊗⊗⊗⊗ ФИГУРА ПРИХОДИТ ГОТОВОЙ, А НЕ СЧИТАЕТСЯ ЗДЕСЬ. Мерено прогоном: `figure` и
         # `_floor_nearness` шли ДВАЖДЫ за толстый тик — по разу тут и в объектном этаже. Зрение
         # одно, а сделано было дважды (рамка Игоря 08-13). Считает их ОДИН раз тот, кто держит
@@ -1163,7 +1157,7 @@ class EyeField:
             _im = np.asarray(image) if image is not None else None
             if _im is not None and _im.ndim == 3 and _im.shape[:2] == (h, w):
                 _im = _im[r0:r0 + nr]
-            scene.feed_sampled(_dg, conf=(_cnf if np.ndim(_cnf) else None), floor=_flr,
+            scene.feed_sampled(_dg, floor=_flr,
                                noise=(_err if np.ndim(_err) else None), img=_im,
                                dt=max(float(dt_s), 1e-6))
         fig = scene.figure
@@ -1210,7 +1204,7 @@ class EyeField:
         return _dg, _unlike, _zc, fig, h, lab, nr, r0, scene, v_design, w
 
     def build(self, depth, image=None, speed_frac=1.0, nav=0.0,
-              law=None, conf=None, noise_px=0.0, dt_s=0.18, floor=None,
+              law=None, noise_px=0.0, dt_s=0.18, floor=None,
               z_meas=None, churn=None, scene=None):
         # ⊗⊗ ОТСЮДА УБРАНЫ ДВА ПРОВОДА, КОТОРЫЕ ПЕРЕДАВАЛИ И НЕ ЧИТАЛИ (`wiring_probe`, класс A).
         # Оба — остаток переезда поля в координаты глаза 08-04: сигнатуру нового органа списали со
@@ -1224,7 +1218,7 @@ class EyeField:
         #    `drive_runner`), поэтому снят только вход в поле, а не орган.
         # ⊙ Литмус: минус два параметра, минус два аргумента у вызова, ноль потерянного поведения.
         _dg, _unlike, _zc, fig, h, lab, nr, r0, scene, v_design, w = self._intake_step(
-            conf, depth, dt_s, floor, image, law, noise_px, scene, speed_frac, z_meas)
+            depth, dt_s, floor, image, law, noise_px, scene, speed_frac, z_meas)
         # ⊙ ТРИ СОСТОЯНИЯ ОДНОЙ СТРОКОЙ: область ⇒ занято · вопрос имел ответ ⇒ пол · иначе ⇒ не знаю.
         # ⊙⊙⊙⊙ И ЧЕТВЁРТЫЙ СЛУЧАЙ — ПЕРИФЕРИЯ, ГДЕ ГЛУБИНЫ НЕТ ПО УСТРОЙСТВУ, А ВИД ЕСТЬ. За краем
         _zg, corr, ds_row, mu, occ, passable, st, x_h = self._reach_step(

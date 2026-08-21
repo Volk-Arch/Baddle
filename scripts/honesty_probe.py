@@ -123,7 +123,6 @@ def main() -> int:
         drive = float(np.median(sem[-4:, sem.shape[1] // 2 - 8:sem.shape[1] // 2 + 8]))
         ground = np.isfinite(st) & (np.abs(st - drive) < 0.5)
         seen = np.isfinite(zt) & (zt > 2.0) & (zt < 40.0)
-        cf = np.asarray(sc.conf, float) if sc.conf is not None else None
         nz = getattr(sc, "_noise", None)
         nz = None if nz is None else np.asarray(nz, float)
 
@@ -142,7 +141,9 @@ def main() -> int:
 
         # ① ДАЛЬНОСТЬ: истина — сама дальность мира; хвост — её относительная ошибка
         rel_z = np.abs(np.asarray(sc.z, float) - zt) / np.maximum(np.abs(zt), 1e-9)
-        add("z", sc.z, None, cf, rel_z)
+        # ⊙ 08-23: притязанием у дальности была `conf`, и она снята как не несущая своего бита
+        #   (0.543 в слоях, `circular_gate`). Честное притязание канала — его же ОШИБКА.
+        add("z", sc.z, None, (None if nz is None else -nz), rel_z)
         comp["z"].append((np.asarray(sc.z, float)[seen], (zt > np.nanmedian(zt))[seen]))
         # ② ТОРЧИТ ЛИ: истина — «клетка НЕ земля». ⚠ Бар берётся ПОТРЕБИТЕЛЬСКИЙ (`regions`
         #   растит по `fig > 0.5`), а не выбранный судьёй, и клетки, где орган честно молчит
