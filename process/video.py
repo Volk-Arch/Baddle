@@ -163,7 +163,7 @@ def _on_grid(depth, conf, hw):
             np.take_along_axis(cb, i, 2)[..., 0])
 
 
-def _earned_disparity(left, right, with_conf: bool = False, gaze=None, witness=None):
+def _earned_disparity(left, right, with_conf: bool = False, gaze=None, witness=None, verge=None):
     """ЗАРАБОТАННАЯ ГЛУБИНА — два источника, построенные из РАЗНОГО, сложенные точностью.
 
     Ни один канал не годится один. Мерено на `carla_traffic_1024`, всё в ДИСПАРИТЕТЕ (px) — в той
@@ -253,7 +253,21 @@ def _earned_disparity(left, right, with_conf: bool = False, gaze=None, witness=N
     # ⊙ ПРОФИЛЬ ПОЛА — ОДНО ТЕЛО, ТРИ ДВЕРИ (`retina_ops`): приор фазы и второй свидетель берут
     # его ОТТУДА, а не пишут формулу заново. Прежде она стояла здесь дважды подряд.
     _d_floor = _floor_disparity(dy, eye_h(), baseline())
-    got = triangulate(left, right, baseline(), gaze=gaze, prior=_d_floor)
+    # ⭐⭐⭐⭐⭐ ВЕРГЕНЦИЯ ЕСТЬ АКТ И СОСТОЯНИЕ, А НЕ ПЛОСКОСТЬ. Фаза однозначна лишь внутри полуволны
+    # ОТ ПРИОРА (у тонкой октавы это ±2 px), и всё, что дальше, возвращается молча приором. Пока
+    # приором стои́т плоскость пола, точность канала тратится на то, что предсказывает ПОЛ, а всё
+    # стоящее над ним — вне однозначности: ровно там 08-21 и нашлась плоская карта через обрыв.
+    # ⊙ У живого глаза приор — не плоскость, а ПРЕДСКАЗАНИЕ УВИДЕННОГО: сцена продолжает себя
+    # тонкими тиками (`carry`), значит к моменту измерения предсказание уже готово. Вергенция
+    # одним числом есть его вырожденный случай.
+    # ⚠ ПЛОСКОСТЬ ПРИ ЭТОМ ОСТАЁТСЯ ВТОРЫМ СВИДЕТЕЛЕМ — меняется только то, ОТ ЧЕГО меряется
+    # невязка. Две роли плоскости здесь и были названы (см. выше), теперь они разделены и по входу.
+    _prior = _d_floor
+    if verge is not None:
+        _v = torch.as_tensor(np.asarray(verge, np.float32), device=_dev)
+        if tuple(_v.shape) == tuple(_d_floor.shape):
+            _prior = torch.where(torch.isfinite(_v), _v, _d_floor)
+    got = triangulate(left, right, baseline(), gaze=gaze, prior=_prior)
     if got is None:
         return None
     d_st, coh, vouch = got
@@ -3092,8 +3106,49 @@ class VideoStream:
                                   gaze=getattr(self, "_gaze", None))
                 if _gp is not None:
                     _wit = (_gp[0], _gp[1], float(_dly_b))
+            # ⊙ ПРЕДСКАЗАНИЕ СЦЕНЫ НА ПЛОТНОСТЬ ИСТОЧНИКА — тем же телом, каким пиксель находит
+            # свою клетку (`_pixel_cells`), чтобы второго способа перевести не завелось.
+            _verge = None
+            if os.environ.get("BADDLE_VERGE", "1") != "0":
+                _psc = getattr(self, "_scene", None)
+                if (_psc is not None and getattr(_psc, "z", None) is not None
+                        and getattr(_psc, "th_y", None) is not None):
+                    try:
+                        _hw = np.shape(lk.src)[:2]
+                        _lw2 = getattr(self, "_depth_law", None) or {"fov_deg": 90.0}
+                        from adapters.phase_visual import baseline as _bl, eye_h as _eh
+                        from adapters.phase_visual import focal_px as _fp
+                        _cy, _cx = _pixel_cells(_lw2, _psc.th_y, _psc.th_x, _hw)
+                        # ⚠ `_pixel_cells` отдаёт ОСИ (строки и столбцы), а не пары: перемножить их
+                        #   поэлементно значило бы взять диагональ вместо карты.
+                        _zs = np.asarray(_psc.z, float)[_cy[:, None], _cx[None, :]]
+                        _verge = (_fp() * _bl()
+                                  / np.maximum(_zs * float(_eh()), 1e-6)).astype(np.float32)
+                        # ⚠⚠ У ПРЕДСКАЗАНИЯ ДОЛЖЕН БЫТЬ ПОВОДОК, ИНАЧЕ ОНО УЕЗЖАЕТ. Приор приходит
+                        # от СОБСТВЕННОГО прошлого измерения, значит ошибка идёт случайным
+                        # блужданием: мерено — на 12 кадрах сцена 11.0% (лучше базовых 14.7), на
+                        # 52 кадрах **19.0%** (хуже базовых 10.3). У живого глаза абсолют держит
+                        # ЭФФЕРЕНТНАЯ КОПИЯ угла вергенции; у нас единственный якорь — ПЛОСКОСТЬ,
+                        # и она отключена ровно там, где `figure` сказала «торчит».
+                        # ⊙ Поэтому предсказание берётся только НАД полом: пол якорит сам себя
+                        # геометрией, а торчащее — единственное, чему приор плоскости не годится.
+                        _fg = getattr(_psc, "figure", None)
+                        if _fg is not None and os.environ.get("BADDLE_VERGE_LEASH", "1") != "0":
+                            _fs = np.asarray(_fg, float)[_cy[:, None], _cx[None, :]]
+                            _verge = np.where(np.isfinite(_fs) & (_fs > 0.5), _verge, np.nan)
+                    except Exception as _e:
+                        # ⚠ ПРОГЛОЧЕННЫЙ `except` ЗАПРЕЩЁН ДОМОМ, и он же тут же меня и поймал:
+                        # числа вышли бит в бит, то есть правка не дошла, а причина молчала.
+                        _verge = None
+                        if os.environ.get("BADDLE_VERGE_DBG"):
+                            print(f"[вергенция] НЕ ПОСТРОЕНА: {type(_e).__name__}: {_e}", flush=True)
+                if os.environ.get("BADDLE_VERGE_DBG"):
+                    print(f"[вергенция] сцена {_psc is not None} · z "
+                          f"{getattr(_psc, 'z', None) is not None if _psc is not None else False}"
+                          f" · приор {None if _verge is None else np.shape(_verge)}", flush=True)
             _got = _earned_disparity(lk.src, np.asarray(frame_right), with_conf=True,
-                                     gaze=getattr(self, "_gaze", None), witness=_wit)
+                                     gaze=getattr(self, "_gaze", None), witness=_wit,
+                                     verge=_verge)
             # ⊙ ОПОРА И СТОЙКА ЗАПОМИНАЮТСЯ ВМЕСТЕ, и тут же голова идёт на другую сторону:
             # между этим кадром и следующим разнос выйдет `2·B` ПО ПОСТРОЕНИЮ, а не через раз.
             self._prev_src_grey = np.asarray(lk.grey_src if hasattr(lk, "grey_src")
