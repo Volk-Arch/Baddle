@@ -2362,6 +2362,78 @@ class VideoStream:
         self._frames.append(g)
         self._frames = self._frames[-self.activity_window:]
 
+    def _gaze_priority(self):
+        """ЧЕМ ГЛАЗ ПОБУЖДАЕТСЯ — СОБСТВЕННЫМ НЕЗНАНИЕМ, на углах. → карта или None.
+
+        ⭐⭐⭐⭐⭐ ЭТО НЕ НОВЫЙ ОРГАН, А ЕДИНСТВЕННЫЙ ЧЕСТНЫЙ ИСТОЧНИК ПОБУЖДЕНИЯ, КОТОРЫЙ У ДОМА УЖЕ
+        БЫЛ. Прежде глаз тянула ЯРКОСТНАЯ ЗАМЕТНОСТЬ кадра (контраст ⊕ цвет ⊕ движение ⊕ центр), и
+        мерено 08-23, чем это кончается: взгляд посещает ТРИ места за 56 кадров и 45 из них сидит
+        **5.02° НАД ГОРИЗОНТОМ** — в небе, потому что скайлайн контрастнее дороги. Глаз, стоящий в
+        небе, не покупает ничего, а спад остроты к периферии платится всегда.
+        ⊗⊗⊗⊗ И ПЕРВАЯ РЕДАКЦИЯ ВЗЯЛА НЕ ТУ ВЕЛИЧИНУ — УДИВЛЕНИЕ, — А ЭТО ТО, ЧТО УЖЕ СЛУЧИЛОСЬ.
+        Посмотрев туда, глаз обнуляет собственный повод и немедленно уходит: мерено, саккад 18 за
+        30 тиков, держится **1 тик**, размах хода 0.400, и ЖИЗНЬ ЛИЧНОСТИ рухнула 46 → **1 кадр**.
+        ⊙⊙ Активный вывод просит не «где меня удивило», а **«ГДЕ Я НЕ ЗНАЮ»**: ожидаемая прибавка
+        знания есть собственная НЕОПРЕДЕЛЁННОСТЬ. Она не дёргается кадр от кадра (это свойство
+        структуры, а не события) и ПАДАЕТ от того, что на неё посмотрели, — значит возврат-торможение
+        выходит САМО, а не задаётся правилом.
+        ⊗⊗⊗⊗ И ВТОРАЯ РЕДАКЦИЯ ВЗЯЛА ТОЖЕ НЕ ТУ — σ ВЕРДИКТА, — а это НЕЗНАНИЕ ТАМ, ГДЕ МЕРИТЬ
+        НЕЧЕГО. Мерено: глаз сел на **−23.27°**, то есть в небо, и просидел там 33 кадра из 56 —
+        у неба ход пола не определён, поэтому σ вердикта там наибольшая, а посмотреть туда не
+        добавляет НИЧЕГО. Тот же класс, что «согласие пустоты» 08-18, в новом платье.
+        ⭐ Активный вывод просит не текущую неопределённость, а ОЖИДАЕМУЮ ПРИБАВКУ: смотреть стои́т
+        туда, где взгляд что-то РАЗРЕШИТ. Разрешает он СКУЧЕННОСТЬ — когда в один след клетки
+        натолкано больше одной поверхности (08-21: 25% сетчатки держит в следе две). Величина
+        считается из уже опубликованного: насколько карта меняется НА ШИРИНЕ КЛЕТКИ, в её же σ.
+        У неба она ноль по построению (карта там ровная), у края вещи — велика.
+        ⊙ Второй множитель — ПРИНАДЛЕЖНОСТЬ ДЕЛУ: удивление у самого края поля стои́т меньше, чем
+        удивление там, куда я еду. Мерка спада — СОБСТВЕННАЯ ФОВЕЯ (другой единицы у глаза нет), а
+        форма `1/(1 + (Δθ/фовея)²)` не обнуляет далёкое: крупная неожиданность выигрывает откуда
+        угодно. Ни одного подобранного числа.
+        ⊗ Где предсказания НЕТ (холодный старт, чужая картинка), эта величина не существует, и
+        побуждением честно остаётся заметность — там всё ново по построению."""
+        _sc = getattr(self, "_scene", None)
+        _q = None if _sc is None else getattr(_sc, "q", None)
+        if _q is None or getattr(_sc, "th_y", None) is None:
+            return None
+        _q = np.nan_to_num(np.asarray(_q, float), nan=0.0)
+        if _q.shape != (len(_sc.th_y), len(_sc.th_x)) or _q.size < 9:
+            return None
+        # ⊙ СКУЧЕННОСТЬ = насколько карта меняется НА ОДНУ КЛЕТКУ СВЕРХ ТОГО, КАК ХОДИЛ БЫ ПОЛ,
+        #   в единицах собственной ошибки: больше σ — значит в следе не одна поверхность.
+        # ⊗⊗ Сырой ход брать НЕЛЬЗЯ, и это мерено: у пола `q = tan θ`, значит `∂q/∂θ` растёт вниз по
+        #   кадру САМА, безо всякого содержания, — и глаз садился на ближнюю дорогу (+12…+15°, то
+        #   есть 3.7-4.7 высоты) по чистой геометрии. Вычитание хода пола снимает тавтологию: это
+        #   ровно та величина, которой дом живёт в `figure`, только спрошенная как ПРИБАВКА ЗНАНИЯ.
+        _fl = np.maximum(np.tan(np.asarray(_sc.th_y, float)), 0.0)[:, None]
+        _dy = np.abs(np.gradient(_q - _fl, axis=0))
+        _dx = np.abs(np.gradient(_q, axis=1))
+        _sg = getattr(_sc, "_noise", None)
+        _sg = np.asarray(_sg, float) if (_sg is not None and np.shape(_sg) == _q.shape) else None
+        if _sg is None or not np.isfinite(_sg).any():
+            return None
+        _sm = float(np.nanmedian(_sg[np.isfinite(_sg)]))
+        _sg = np.where(np.isfinite(_sg) & (_sg > 0), _sg, max(_sm, 1e-9))
+        _sp = np.hypot(_dy, _dx) / _sg
+        _law = getattr(self, "_depth_law", None) or {}
+        _thf = math.radians(max(float(_law.get("fovea_deg", 4.0)), 1e-3))
+        _lt = getattr(self, "_look_target", None)
+        _hw = np.shape(self._frames[-1])[:2] if getattr(self, "_frames", None) else (1.0, 1.0)
+        _ty0, _tx0 = _gaze_pose(_law, _hw, _lt) if _lt is not None else (0.0, 0.0)
+        _dy = (np.asarray(_sc.th_y, float)[:, None] - _ty0) / _thf
+        _dx = (np.asarray(_sc.th_x, float)[None, :] - _tx0) / _thf
+        return np.nan_to_num(_sp, nan=0.0) / (1.0 + _dy * _dy + _dx * _dx)
+
+    def _gaze_from_angles(self, fx, fy):
+        """Место в УГЛОВОЙ карте → взгляд в долях кадра. Один перевод, и он уже объявлен."""
+        _sc = getattr(self, "_scene", None)
+        _ty, _tx = np.asarray(_sc.th_y, float), np.asarray(_sc.th_x, float)
+        _r = int(np.clip(round(float(fy) * len(_ty)), 0, len(_ty) - 1))
+        _c = int(np.clip(round(float(fx) * len(_tx)), 0, len(_tx) - 1))
+        _law = getattr(self, "_depth_law", None) or {}
+        _hw = np.shape(self._frames[-1])[:2] if getattr(self, "_frames", None) else (1.0, 1.0)
+        return _frac_from_angle(_law, _hw, float(_ty[_r]), float(_tx[_c]))
+
     def _select_gaze(self, arr, full: bool = True):
         """GAZE SELECTION — the fast half of foveation (the fast-thin steering tick runs ONLY this):
         saccade priority (contrast ⊕ colour ⊕ motion ⊕ centre) × the forward-gaze horizon band ×
@@ -2386,18 +2458,24 @@ class VideoStream:
             self._focus_age = age - getattr(self, "_dt_rel", 1.0)   # burns them faster, not longer)
         else:
             try:
-                prio = priority_map(fld, self._frames[-2] if len(self._frames) >= 2 else None)
+                _ang_prio = self._gaze_priority()
+                # ⊙ ПИКСЕЛЬНАЯ ЗАМЕТНОСТЬ СЧИТАЕТСЯ ТОЛЬКО ТАМ, ГДЕ ОНА И ЕСТЬ ЕДИНСТВЕННЫЙ ОТВЕТ —
+                #   на холодном старте, где предсказания и карты ещё нет. Иначе она была бы
+                #   посчитана и выброшена: полнокадровый проход впустую на каждом тике.
+                prio = (None if _ang_prio is not None else
+                        priority_map(fld, self._frames[-2] if len(self._frames) >= 2 else None))
                 # top-down DRIVING prior — the eye looks AHEAD along the road (the horizon band where the
                 # lane lines converge on the apex), not down at the bright markings under the bonnet nor out
                 # at the verge / oncoming car. A soft forward-gaze band lets the van-point win, so gaze tracks
                 # «куда ехать» over the loudest bottom-up contrast — the missing top-down the audit flagged.
                 # top-down «куда приехать» band — centered on the PATH-END row (not a fixed horizon), so
                 # in a bend the eye rides up INTO the corner where the descent leads. lt = (col, row) frac.
-                lt_x, lt_y = getattr(self, "_look_target", (0.5, 0.42))
+                _, lt_y = getattr(self, "_look_target", (0.5, 0.5))
                 _yy = getattr(self, "_yy_grid", None)
-                if _yy is None or _yy.shape != prio.shape:
+                if prio is not None and (_yy is None or _yy.shape != prio.shape):
                     _yy = self._yy_grid = np.mgrid[0:H, 0:W][0].astype(float)
-                prio = prio * (0.55 + 0.45 * np.exp(-((_yy - lt_y * H) / (0.20 * H)) ** 2))
+                if prio is not None:
+                    prio = prio * (0.55 + 0.45 * np.exp(-((_yy - lt_y * H) / (0.20 * H)) ** 2))
                 # ⊗⊗⊗⊗ ТУННЕЛЬНОЕ ЗРЕНИЕ СНЕСЕНО 08-21, И ЕГО ПРИЧИНУ СНЯЛ V8.
                 # Здесь приоритет сужался вбок множителем `σ = 0.45/(1+2.2·темп)` — «как не
                 # замечать лишнего»: туннель заводился против размножения прото-вещей на
@@ -2423,7 +2501,10 @@ class VideoStream:
                 st = getattr(self.rt, "_gaze_hold", None)
                 if st is None:
                     st = self.rt._gaze_hold = {}
-                gx, gy = hold_gaze(prio, st)
+                if _ang_prio is not None:
+                    gx, gy = self._gaze_from_angles(*hold_gaze(_ang_prio, st))
+                else:
+                    gx, gy = hold_gaze(prio, st)
             except Exception:
                 gx, gy = 0.5, 0.5
         self._gaze = (gx, gy)                            # remember the gaze for next frame's pursuit
