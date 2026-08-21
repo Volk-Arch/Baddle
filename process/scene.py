@@ -83,6 +83,26 @@ Z_MIN = 0.5             # ближе этого направление внут�
 # нет вовсе: `q` безразмерна и аффинна в тангенсах, поэтому всякая плоскость в ней ПРЯМАЯ.
 
 
+def _regrid(a, ty_old, tx_old, ty_new, tx_new):
+    """ПЕРЕНЕСТИ КАРТУ С ОДНИХ УГЛОВ НА ДРУГИЕ — разделимо, по двум осям подряд.
+
+    ⊙ Обе оси МОНОТОННЫ по построению (сетчатка растёт от фовеи наружу), поэтому перенос есть
+    обычная линейная интерполяция, а не поиск. Вне прежнего охвата честный `nan`: там прошлого нет,
+    и выдумывать его нечем — глаз туда не смотрел."""
+    a = np.asarray(a, float)
+    ty_o, tx_o = np.asarray(ty_old, float), np.asarray(tx_old, float)
+    ty_n, tx_n = np.asarray(ty_new, float), np.asarray(tx_new, float)
+    if a.shape != (ty_o.size, tx_o.size):
+        return a
+    out = np.empty((ty_o.size, tx_n.size), float)
+    for i in range(ty_o.size):
+        out[i] = np.interp(tx_n, tx_o, a[i], left=np.nan, right=np.nan)
+    res = np.empty((ty_n.size, tx_n.size), float)
+    for j in range(tx_n.size):
+        res[:, j] = np.interp(ty_n, ty_o, out[:, j], left=np.nan, right=np.nan)
+    return res
+
+
 class Scene:
     """Что я знаю о каждом НАПРАВЛЕНИИ. Одна сетка, один проход, одно прошлое."""
 
@@ -100,6 +120,7 @@ class Scene:
         self.chroma = None      # ⊙окно: оппонентные каналы; читает `scene_truth_probe`
         self.edge = None        # ⊙окно: ГРАНИЦА — разрыв дальности ⊕ цвета; читает `scene_truth_probe`
         self._prev = None       # ⊙ ПРОШЛОЕ — вторая половина «задержать-сравнить»
+        self._prev_th = (None, None)   # ⊙ и УГЛЫ, на которых оно снято: глаз с тех пор мог повернуться
         self._travel = 0.0      # накопленный проезд с прошлого сравнения, высот глаза
         self._age = 0.0         # ⊙окно: сколько проехали с последнего ИЗМЕРЕНИЯ; читает `scene_truth_probe`
 
@@ -199,8 +220,20 @@ class Scene:
         self._floor = None if floor is None else np.asarray(floor, float).reshape(-1)
         self._noise = noise
         self._travel += max(float(travel), 0.0)
+        # ⭐⭐⭐⭐⭐ ПРОШЛОЕ ЛЕЖИТ НА СВОИХ УГЛАХ, И СРАВНИВАТЬ С НИМ НАДО ПО УГЛУ (08-23, V13 ②).
+        # Пока сетчатка была приколочена к камере, «та же клетка» и «то же направление» совпадали,
+        # и разность по НОМЕРУ клетки была верна даром. Теперь глаз ПОВОРАЧИВАЕТСЯ вместе с
+        # сетчаткой, и та же клетка смотрит в другую сторону: разность по номеру внесла бы
+        # СОБСТВЕННЫЙ ПОВОРОТ ГЛАЗА в поток как движение мира. Ровно от этого у зверя и заведена
+        # эфферентная копия — только здесь она честнее команды: берутся САМИ УГЛЫ, на которых
+        # прошлое было снято, и прошлое переносится на нынешние.
         if self._prev is not None and np.shape(self._prev) == n.shape:
-            self.flow = (n - self._prev) / max(float(dt), 1e-6)
+            _pv = self._prev
+            _pty, _ptx = getattr(self, "_prev_th", (None, None))
+            if _pty is not None and (not np.array_equal(_pty, self.th_y)
+                                     or not np.array_equal(_ptx, self.th_x)):
+                _pv = _regrid(_pv, _pty, _ptx, self.th_y, self.th_x)
+            self.flow = (n - _pv) / max(float(dt), 1e-6)
         self.figure = self._fig_in if self._fig_in is not None else self._figure()
         # ⚠⚠ ПОРЯДОК ЗДЕСЬ — ЧАСТЬ МЕХАНИЗМА, А НЕ СТИЛЬ. Разметка теперь СПРАШИВАЕТ разрыв, значит
         # разрыв обязан быть посчитан РАНЬШЕ неё. Прежний порядок отдал бы ей `edge` ПРОШЛОГО тика
@@ -219,6 +252,7 @@ class Scene:
         # субстрате её не читает никто: только две пробы. ⇒ проба сносится вместе с вопросом.
         # ⊙ `_prev_z` ушёл вместе с `tau`: он держал прошлую дальность ТОЛЬКО ради неё.
         self._prev, self._age = n, 0.0
+        self._prev_th = (np.asarray(self.th_y, float), np.asarray(self.th_x, float))
         return self
 
 

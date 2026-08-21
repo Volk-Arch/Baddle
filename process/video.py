@@ -74,6 +74,35 @@ def phase_noise_px() -> float:
 
 
 
+def _gaze_pose(law, hw, gaze):
+    """ВЗГЛЯД КАК ПОЗА ГЛАЗА — (наклон, поворот) в радианах, в системе ГОЛОВЫ.
+
+    ⭐ Взгляд объявлен ДОЛЕЙ КАДРА (там он и выбирается — по карте заметности), а сетчатка живёт в
+    углах. Перевод тот же самый, каким живёт всё остальное: `θ = atan((доля − точка схода)/фокус)`,
+    и фокус берётся В ДОЛЯХ ширины, чтобы величина не зависела от плотности источника.
+    ⊙ Это и есть «посмотреть = повернуть глаз»: сетчатка строится вокруг ЭТОГО направления."""
+    if gaze is None or os.environ.get("BADDLE_EYE_POSE", "1") == "0":
+        return (0.0, 0.0)          # ⊙ ручка ЗАМЕРА: глаз смотрит ПРЯМО — зажим для атрибуции
+    f = 0.5 / max(math.tan(math.radians(float(law.get("fov_deg", 60.0))) * 0.5), 1e-9)
+    ar = float(hw[0]) / max(float(hw[1]), 1e-9)
+    yaw = math.atan((float(gaze[0]) - float(law.get("heading_frac", 0.5))) / f)
+    pit = math.atan((float(gaze[1]) - float(law.get("horizon_frac", 0.5))) * ar / f)
+    return (pit, yaw)
+
+
+def _frac_from_angle(law, hw, th_y, th_x):
+    """УГОЛ → ДОЛЯ КАДРА — обратный `_gaze_pose`, и единственное место, где он делается.
+
+    ⊙ Нужен там, где угловая величина отдаётся органу, живущему в долях снимка (взгляд выбирается
+    по карте заметности, а она есть картинка). Один закон в обе стороны — значит разойтись им негде.
+    """
+    f = 0.5 / max(math.tan(math.radians(float(law.get("fov_deg", 60.0))) * 0.5), 1e-9)
+    ar = float(hw[0]) / max(float(hw[1]), 1e-9)
+    x = float(law.get("heading_frac", 0.5)) + f * math.tan(float(th_x))
+    y = float(law.get("horizon_frac", 0.5)) + f * math.tan(float(th_y)) / max(ar, 1e-9)
+    return (float(np.clip(x, 0.05, 0.95)), float(np.clip(y, 0.05, 0.95)))
+
+
 def _sample_angles(arr, law, th_y, th_x, order: int = 1):
     """Карта источника → УГЛОВАЯ сетка сетчатки. Вне кадра `nan` — там этой величины нет.
 
@@ -1332,10 +1361,14 @@ def _scene_for(depth=None, law=None, image=None, noise=None, scene=None):
     if d is None:
         return None
     fpx = 0.5 * d.shape[1] / max(math.tan(math.radians(float(lw["fov_deg"])) * 0.5), 1e-9)
+    # ⊙ ДВЕРЬ СУДЬЯМ: своя сцена строится ТЕМ ЖЕ законом, но со взглядом ПРЯМО — у пробы без
+    #   живого тракта своего взгляда нет, и выдумывать его нечем.
+    _hf = float(lw.get("horizon_frac", 0.5))
+    _xf = float(lw.get("heading_frac", 0.5))
     ty, tx = retina_angles(
-        float(lw.get("fovea_deg", 4.0)), float(lw["fov_deg"]),
-        math.degrees(math.atan(1.0 / fpx)),
-        math.degrees(math.atan((1.0 - float(lw["horizon_frac"])) * d.shape[0] / fpx)))
+        float(lw.get("fovea_deg", 4.0)), math.degrees(math.atan(1.0 / fpx)),
+        math.atan(_xf * d.shape[1] / fpx), math.atan((1.0 - _xf) * d.shape[1] / fpx),
+        math.atan(_hf * d.shape[0] / fpx), math.atan((1.0 - _hf) * d.shape[0] / fpx))
     # ⊙ Ошибка переносится на углы ТОЙ ЖЕ выборкой, что и карта: у кого две выборки, у того две
     # правды — правило, ради которого сетчатку и объявили одним местом.
     _nz = None if noise is None else _sample_angles(np.asarray(noise, float), lw, ty, tx)
@@ -3196,12 +3229,8 @@ class VideoStream:
             # органа: он лишь место, где пол уходит в бесконечность. Обрезка по горизонту
             # строила орган под ОДИН вопрос («где пол»), а вопросов к сетчатке много —
             # предмет виден целиком только когда виден его верх.
-            fobj.retina(_fovea_deg, float(law["fov_deg"]),
-                        math.degrees(math.atan(1.0 / _fg0)),
-                        math.degrees(math.atan((1.0 - float(law.get("horizon_frac", 0.5)))
-                                               * _fs0[0] / _fg0)),
-                        up_deg=math.degrees(math.atan(
-                            float(law.get("horizon_frac", 0.5)) * _fs0[0] / _fg0)))
+            fobj.retina(law, _fs0, _fovea_deg,
+                        pose=_gaze_pose(law, _fs0, getattr(self, "_gaze", None)))
             _thy, _thx = fobj.angles()
             _img_field = _sample_angles(np.asarray(lk.field, np.float32), law, _thy, _thx)                         if np.ndim(lk.field) == 2 else np.stack(
                     [_sample_angles(np.asarray(lk.field, np.float32)[..., _c], law, _thy, _thx)
@@ -3296,7 +3325,9 @@ class VideoStream:
             _fpw = 0.5 * _hw[1] / max(math.tan(math.radians(float(_lw["fov_deg"])) * 0.5), 1e-9)
             _down = math.degrees(math.atan(
                 (1.0 - float(_lw.get("horizon_frac", 0.5))) * _hw[0] / _fpw))
-            fobj.retina(_fovea_deg, float(_lw["fov_deg"]), _step0, _down)
+            fobj.retina(_lw, _hw, _fovea_deg,
+                        pose=_gaze_pose(law, np.shape(lk.src)[:2], getattr(self, "_gaze", None)),
+                        step_deg=_step0)
             _thy, _thx = fobj.angles()
             _pick = lambda _n, _w: np.where(np.isfinite(_n), _n, _w)   # noqa: E731
             _img_field = np.stack(
@@ -3906,7 +3937,7 @@ class VideoStream:
                 # the eye rests on the HELD intention — stable, not rebuilt per tick
                 _tr = (getattr(self._last_field, "intent", None)
                        or self._last_field.trajectory(max_time_s=3.0))
-                _aim_col = 0.5 * _NXf
+                _aim_col, _aim_row = 0.5 * _NXf, 0
                 if len(_tr) >= 4:
                     # ⊗⊗⊗⊗ ТОЧКА ПРИЦЕЛА — НЕ КОНЕЦ ПЛАНА. Это разные вещи, и путать их
                     # нельзя: план обязан тянуться на весь горизонт (иначе поворот и
@@ -3926,7 +3957,8 @@ class VideoStream:
                     # перевод берётся у поля, а не делается здесь вторым способом.
                     _pt = _tr[max(_i1, min(_i0 + 1, len(_tr) - 1))]
                     _cl = self._last_field.cells([_pt])
-                    _aim_col = float(_cl[0][1]) if _cl else 0.5 * _NXf
+                    if _cl:
+                        _aim_row, _aim_col = float(_cl[0][0]), float(_cl[0][1])
                 # ⊗⊗⊗⊗ ЗДЕСЬ СТОЯЛА НЕ ЦЕЛЬ, А КРИВИЗНА ПЛАНА — и это вскрылось, как только у
                 # величины появился ВТОРОЙ потребитель. Считалась РАЗНОСТЬ мировых X двух точек
                 # плана (`(_xw(i1) − _xw(i0))/0.60`), уложенная в кадр как `0.5 + 0.42·lat`: то
@@ -3947,7 +3979,21 @@ class VideoStream:
                 # РУЛЮ нужна мировая величина (сколько метров вбок), ВЗГЛЯДУ — угловая (куда
                 # повернуться). Прежняя редакция считала мировую и укладывала её в кадр множителем,
                 # то есть отвечала рулевой величиной на глазной вопрос.
-                self._look_target = (float(np.clip(_aim_col / max(_NXf, 1.0), 0.05, 0.95)), 0.42)
+                # ⊗⊗⊗⊗ И ОБЕ ПОЛОВИНЫ ЭТОЙ ВЕЛИЧИНЫ БЫЛИ НЕВЕРНЫ ПО ЕДИНИЦЕ (найдено 08-23).
+                # · ВЕРТИКАЛЬ БЫЛА КОНСТАНТОЙ `0.42` — голым числом выше горизонта (тот у нас
+                #   ~0.5). Отсюда взгляд стоял в 3.69° НАД горизонтом весь прогон, то есть фовея
+                #   жила в небе; пока плотность сетчатки была приколочена к горизонту, это ничего
+                #   не стоило и потому не было видно. Стало видно ровно тогда, когда сетчатка
+                #   поехала за взглядом (V13 ②), — и сразу отняло пятую часть земли.
+                # · ГОРИЗОНТАЛЬ БРАЛА НОМЕР СТОЛБЦА и делила на их число, подавая как ДОЛЮ КАДРА.
+                #   Сетка логарифмическая ⇒ номер там не пропорционален углу вовсе: это дословно
+                #   «НОМЕР — НЕ ВЕЛИЧИНА», и у номера нет единицы, поэтому ошибка молчала.
+                # ⇒ обе берутся у ПРИЦЕЛА как УГОЛ, и переводятся одним законом. Ни константы, ни
+                #   номера: `_ta` (своя задержка) уже задаёт, КАК ДАЛЕКО смотреть, — а куда именно,
+                #   говорит сам план. Land & Lee: взгляд лежит на точке, куда приедешь.
+                _lt_y = _thy[int(np.clip(_aim_row, 0, len(_thy) - 1))] if len(_thy) else 0.0
+                _lt_x = _thx[int(np.clip(_aim_col, 0, len(_thx) - 1))] if len(_thx) else 0.0
+                self._look_target = _frac_from_angle(law, np.shape(frame)[:2], _lt_y, _lt_x)
                 # PRESSURE → the tonic DISCOMFORT organ (Igor: «машина смещается — я чувствую, как
                 # ДАВИТ; стена рядом давит») — the medium's resistance against its own free pace, and
                 # a side squeeze, are peripersonal space FELT: a bodily load like the vestibular one.
