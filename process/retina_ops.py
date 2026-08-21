@@ -496,11 +496,6 @@ def gather_angles(field, law, th_y, th_x, weight=None, prior=None, bins: int = 2
     a = np.asarray(field, dtype=float)
     h, w = a.shape[0], a.shape[1]
     ey, ex = footprint_edges(law, th_y, th_x, (h, w))
-    if os.environ.get("BADDLE_GATHER_DBG"):
-        print(f"[edges] x нулевых {int((np.diff(ex) <= 0).sum())}/{len(ex)-1}"
-              f" y нулевых {int((np.diff(ey) <= 0).sum())}/{len(ey)-1}"
-              f" xs {xs[0]:.1f}..{xs[-1]:.1f} ys {ys[0]:.1f}..{ys[-1]:.1f}"
-              f" кадр {h}x{w}", flush=True)
     ok = np.isfinite(a)
     wt = np.where(ok, 1.0 if weight is None else np.nan_to_num(np.asarray(weight, float)), 0.0)
     # ⚠ БЕСКОНЕЧНЫЙ ШУМ ЕСТЬ «НЕ ЗНАЮ ТОЧНОСТИ», А НЕ «НЕТ КЛЕТКИ». Вес `1/σ²` там обращается в
@@ -560,13 +555,10 @@ def gather_angles(field, law, th_y, th_x, weight=None, prior=None, bins: int = 2
     # отвечал «ближайшая поверхность» (физика загораживания), и это ДРУГОЙ вопрос, а не грубость.
     # ⚠ Бар массы нужен затем, что одиночный выброс не есть поверхность (у блок-максимума ровно
     # эта болезнь: «из шестнадцати клеток дороги побеждает единственный выброс»).
-    if os.environ.get("BADDLE_POP", "peak") == "near":
-        _mass = pop >= 0.10 * np.maximum(tot, 1e-12)[None]
-        _near = np.where(_mass.any(0), (nb - 1) - np.argmax(_mass[::-1], axis=0),
-                         np.argmax(pop, axis=0))
-        k = _near
-    else:
-        k = np.argmax(pop, axis=0)
+    # ⊗ «ДОКЛАДЫВАЕТ БЛИЖАЙШЕЕ СКОПЛЕНИЕ, А НЕ ГОСПОДСТВУЮЩЕЕ» (физика загораживания, как у
+    #   прежнего блок-максимума) построено и мерено вничью: найдено 38.6 против 37.8%, маска÷вещь
+    #   2.51 против 2.35. Вопрос остаётся открытым, а ветки в тракте больше нет.
+    k = np.argmax(pop, axis=0)
     km = np.clip(k - 1, 0, nb - 1)
     kp = np.clip(k + 1, 0, nb - 1)
     peak = np.take_along_axis(pop, k[None], 0)[0]
