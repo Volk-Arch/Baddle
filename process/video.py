@@ -2025,15 +2025,15 @@ class ObjectTracker:
         bar = (float(np.mean(rest) + np.std(rest)) if len(rest) >= 3 else self.bar)
         return int(key), float(sims[key]), bar
 
-    def observe(self, feature, thumb=None, chroma=None, allow_new: bool = True):
+    def observe(self, feature, thumb=None, chroma=None):
         """Identify the object in this view — SAME tracked object (ride its prototype) or NEW (plant).
         Returns (object_id, is_new, overlap). Identity persists across views by the riding chain.
         `thumb` (a small crop) + `chroma` (the opponent a/b feature) are the VISUAL MEMORY — the held
         form ⊕ COLOUR refresh to the latest view, so a daydream / a glance away recalls it (form from the
         riding proto, colour wave-reconstructed from the held chroma — same L⊕ab as the live recall).
 
-        allow_new=False — tunnel vision's other half: a familiar thing is recognised anywhere, but
-        an UNKNOWN view outside the tunnel does not become an identity («пролетело — не заметил»)."""
+        ⊗ `allow_new=False` — вторая половина туннельного зрения — снята 08-21 вместе с туннелем:
+        причину («пролетело — не заметил») снял V8, где прототип едет ДОЛЕЙ РАЗРЕШЁННОГО."""
         if feature is None or not np.any(feature):
             return None, False, 0.0
         feature = np.asarray(feature, dtype=float)
@@ -2053,8 +2053,6 @@ class ObjectTracker:
             if chroma is not None:
                 self._chroma[oid] = chroma              # refresh the held COLOUR (last view, not riding-averaged)
             return oid, False, ov
-        if not allow_new:
-            return None, False, ov
         nid = self._next
         self._next += 1
         self._protos[nid] = feature.copy()                  # a NEW object enters the scene
@@ -2368,21 +2366,24 @@ class VideoStream:
                 if _yy is None or _yy.shape != prio.shape:
                     _yy = self._yy_grid = np.mgrid[0:H, 0:W][0].astype(float)
                 prio = prio * (0.55 + 0.45 * np.exp(-((_yy - lt_y * H) / (0.20 * H)) ** 2))
-                # TUNNEL VISION — the useful field of view NARROWS with speed (Igor: «как не
-                # замечать лишнего»): a racer doesn't inspect roadside trees, they stream by as
-                # flow. The tunnel is the horizon band's lateral twin, width ∝ 1/own-pace: standing
-                # still it is wide open (curiosity intact), at full pace the eye holds the vanishing
-                # region. The floor keeps STRONG peripheral motion able to steal a saccade (a
-                # crosser stepping out) — the magno reflexes (looming, field) see the whole frame
-                # regardless. Recognition follows the eye, so this is what stops the tracker from
-                # birthing a proto per roadside glance at speed (objs 119→195/6min soak).
-                _spd_t = float(np.clip(self._pace_abs, 0.0, 1.0))
-                _sig_t = 0.45 / (1.0 + 2.2 * _spd_t)
-                self._tunnel_sigma = _sig_t
-                _xn = getattr(self, "_tunnel_xn", None)
-                if _xn is None or _xn.shape[1] != W:
-                    _xn = self._tunnel_xn = (np.arange(W, dtype=float) / max(W - 1, 1))[None, :]
-                prio = prio * (0.25 + 0.75 * np.exp(-0.5 * ((_xn - lt_x) / _sig_t) ** 2))  # tunnel on the LOOK dir
+                # ⊗⊗⊗⊗ ТУННЕЛЬНОЕ ЗРЕНИЕ СНЕСЕНО 08-21, И ЕГО ПРИЧИНУ СНЯЛ V8.
+                # Здесь приоритет сужался вбок множителем `σ = 0.45/(1+2.2·темп)` — «как не
+                # замечать лишнего»: туннель заводился против размножения прото-вещей на
+                # придорожных взглядах (мерено тогда: 119 → 195 за 6 минут). Но прототип с тех пор
+                # едет ДОЛЕЙ РАЗРЕШЁННОГО (V8), и беглый взгляд его почти не двигает — значит
+                # защищаться стало не от чего, а сужение осталось и мешало.
+                # ⊙ Мерено 08-21 пре-регистрацией (бар объявлен ДО прогона: посещённых больше,
+                # непосмотренных меньше, слипание НЕ выше, дожитие НЕ ниже):
+                #     туннель 0.45 → размах прыжка 0.066 · непосмотренных 5 · дожило 0.545 ·
+                #                    ЖИЗНЬ личности медиана **4** кадра при 9 личностях
+                #     туннель 1.2  → размах **0.149** · непосмотренных 4 · дожило **0.636** ·
+                #                    ЖИЗНЬ личности медиана **46** кадров при 6 личностях
+                # ⇒ личностей меньше, но каждая живёт вдесятеро дольше: прежние девять были
+                # мимолётными (родилась и умерла за четыре кадра). Слипание 5.6% не дрогнуло,
+                # объектный этаж бит в бит (57.4% / 0.711 / 2.83). При 1.2 и 3.0 числа
+                # НЕРАЗЛИЧИМЫ — множитель перестал работать, поэтому снят целиком, а не расширен.
+                # ⚠ Риск назван и НЕ мерен: прежнее обоснование стои́т на ПРОГОНЕ В ШЕСТЬ МИНУТ, а
+                # здесь 90 кадров. Длинный прогон обязан это проверить (`planning/roadmap.md`).
                 # ⊙⊙⊙ ВЗГЛЯД — УДЕРЖИВАЕМОЕ СОСТОЯНИЕ, а не argmax по стопке: поле обновляется
                 # точечно, картинка меняется постепенно — значит и глаз не скачет каждый кадр.
                 # Всё выше — ПОБУЖДЕНИЕ (заметность снизу вверх); держит взгляд `saccade.hold_gaze`.
@@ -2603,11 +2604,13 @@ class VideoStream:
             thumb = np.asarray(_Im.fromarray(np.clip(sq, 0, 255).astype("uint8")).resize((44, 44), _Im.BILINEAR), "uint8")
         except Exception:
             thumb = None
-        # tunnel gate for BIRTH: recognition works anywhere, but an unknown view becomes a new
-        # identity only inside the speed-narrowed tunnel (σ written by the thin gaze tick)
-        sig_t = float(getattr(self, "_tunnel_sigma", 0.45))
-        oid, new, _ov = self._tracker.observe(feat, thumb=thumb, chroma=self._last_chroma,
-                                              allow_new=(abs(gx - 0.5) <= 2.0 * sig_t))
+        # ⊗ ГЕЙТ РОЖДЕНИЯ ПО ТУННЕЛЮ СНЯТ ВМЕСТЕ С ТУННЕЛЕМ (08-21). Он читал σ через `getattr` с
+        # умолчанием 0.45 — то есть, сними я только множитель, гейт МОЛЧА вернулся бы к прежней
+        # ширине, и правка выглядела бы сделанной. Дом ставит этот класс выше проглоченного
+        # `except` именно за это: умолчание не молчит, оно возвращает число.
+        # ⊙ И замер, которым туннель снесён, шёл при уже ОТКРЫТОМ гейте (при σ = 1.2/(1+2.2·темп)
+        # условие `|gx−0.5| ≤ 2σ` выполняется почти всегда) ⇒ снятие воспроизводит измеренное.
+        oid, new, _ov = self._tracker.observe(feat, thumb=thumb, chroma=self._last_chroma)
         self._last_object_id = oid
         # ⊗⊗⊗ УЗНАВАНИЕ ФОРМЫ — ШАГ ТИКА, А НЕ СЛЕДСТВИЕ ЗАПРОСА ПОДПИСИ. Внутри `_object_label`
         # живёт РАСПАД УЧИТЕЛЯ (`_shape_teacher_w`, кривая «вес к S1»), а звался он из `hierarchy()`,

@@ -73,6 +73,7 @@ def main() -> int:
     # которого не существует, и печатала бы честные нули про несуществующее.
     seg_n: list = []
     unlooked: list = []
+    gaze_tr: list = []                       # V12: куда смотрел глаз на каждом толстом тике
     recs: list = []            # (кадр, cx, cy, адрес)
     confs: list = []           # уверенность граней — форма · цвет · структура · фактура
     prev: set = set()
@@ -123,6 +124,10 @@ def main() -> int:
             #   ПРОВЕДЕНИЕМ ВЗГЛЯДА, значит «посещает ли взгляд вещи» есть вопрос К ЭТОМУ судье.
             #   Величина публиковалась и не читалась НИКЕМ (гейт `wiring`, мёртвая публикация).
             unlooked.append(int(getattr(rt, "_object_unlooked", 0) or 0))
+            _vs = getattr(rt, "_video_stream", None)
+            _gz = getattr(_vs, "_gaze", None)
+            if _gz is not None:
+                gaze_tr.append((float(_gz[0]), float(_gz[1])))
             held = {s["id"] for s in seen}
             if not seen:
                 empty += 1
@@ -236,6 +241,21 @@ def main() -> int:
     print(f"   масок на кадр: медиана {np.median(sm):.0f} · квартили "
           f"{np.percentile(sm,25):.0f}/{np.percentile(sm,75):.0f} · максимум {sm.max():.0f}")
     print(f"   кадров без единого ПРЕДМЕТА: {empty} ({empty/max(n,1):.0%})")
+    if gaze_tr:
+        # ⊙ V12: ЗАВЕРШАЕТ ЛИ ОБХОД тот механизм, что уже стои́т. Держащий устаёт и уступает
+        #   (`saccade.hold_gaze`), но успевает ли вещь дождаться очереди, прежде чем уйдёт из поля.
+        _d = [((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5
+              for a, b in zip(gaze_tr[1:], gaze_tr[:-1])]
+        _jump = [x > 0.05 for x in _d]
+        _runs, _cur = [], 0
+        for j in _jump:
+            if j:
+                _runs.append(_cur + 1); _cur = 0
+            else:
+                _cur += 1
+        _runs.append(_cur + 1)
+        print(f"   ВЗГЛЯД: саккад {sum(_jump)} за {len(gaze_tr)} тиков · держится подряд медиана "
+              f"{int(np.median(_runs))} тиков · размах хода {np.percentile(_d, 90):.3f} доли кадра")
     if unlooked:
         print(f"   вещей, которых глаз НЕ ПОСМОТРЕЛ: медиана {int(np.median(unlooked))} · "
               f"максимум {max(unlooked)}   ⊙ открытая половина V8")
