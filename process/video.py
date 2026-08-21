@@ -262,11 +262,31 @@ def _earned_disparity(left, right, with_conf: bool = False, gaze=None, witness=N
     # одним числом есть его вырожденный случай.
     # ⚠ ПЛОСКОСТЬ ПРИ ЭТОМ ОСТАЁТСЯ ВТОРЫМ СВИДЕТЕЛЕМ — меняется только то, ОТ ЧЕГО меряется
     # невязка. Две роли плоскости здесь и были названы (см. выше), теперь они разделены и по входу.
+    # ⊙⊙ ТОЧНОСТЬ ПЛОСКОСТИ КАК ПРИОРА — ТА ЖЕ, ЧТО У НЕЁ КАК У СВИДЕТЕЛЯ, и считается она здесь
+    # ОДИН раз: ошибка горизонта `δ` даёт относительную `δ/(y−y₀)` — под колёсами плоскость уверена,
+    # у горизонта молчит.
+    _hrow0 = float(os.environ.get("BADDLE_HOR_SD_RAD") or 4.7e-3) * focal_px()
+    _sig_pl0 = ((baseline() * _hrow0 / max(eye_h(), 1e-6))
+                * (_hrow0 / dy.clamp_min(1e-6)).clamp_min(1.0))
     _prior = _d_floor
     if verge is not None:
-        _v = torch.as_tensor(np.asarray(verge, np.float32), device=_dev)
+        # ⭐⭐⭐⭐⭐ ПРЕДСКАЗАНИЕ И ПЛОСКОСТЬ — ДВА СВИДЕТЕЛЯ ОДНОЙ ВЕЛИЧИНЫ, И СКЛАДЫВАЮТСЯ ОНИ
+        # ТОЧНОСТЯМИ, а не переключаются вердиктом. Переключение по `figure` (первая редакция,
+        # «поводок») стои́т на той самой ПЕТЛЕ, которую роадмап и так числит открытой: свидетель
+        # включается там, где `figure` назвала клетку полом, а `figure` считается по глубине, в
+        # которую свидетель уже вошёл. Сложение точностями петли не заводит и ничего не решает
+        # заранее: где предсказание слепо, само собой правит плоскость, и наоборот.
+        _vd, _vs = (verge if isinstance(verge, (tuple, list)) else (verge, None))
+        _v = torch.as_tensor(np.asarray(_vd, np.float32), device=_dev)
         if tuple(_v.shape) == tuple(_d_floor.shape):
-            _prior = torch.where(torch.isfinite(_v), _v, _d_floor)
+            if _vs is None:
+                _prior = torch.where(torch.isfinite(_v), _v, _d_floor)
+            else:
+                _s = torch.as_tensor(np.asarray(_vs, np.float32), device=_dev)
+                _pp = torch.where(torch.isfinite(_v) & torch.isfinite(_s) & (_s > 0),
+                                  1.0 / _s.clamp_min(1e-6) ** 2, torch.zeros_like(_v))
+                _pl = 1.0 / _sig_pl0.clamp_min(1e-6) ** 2
+                _prior = (_pp * torch.nan_to_num(_v) + _pl * _d_floor) / (_pp + _pl).clamp_min(1e-12)
     got = triangulate(left, right, baseline(), gaze=gaze, prior=_prior)
     if got is None:
         return None
@@ -363,10 +383,8 @@ def _earned_disparity(left, right, with_conf: bool = False, gaze=None, witness=N
     # ⚠⚠ И ОБЪЯВЛЕНА ОНА УГЛОМ, А НЕ СТРОКАМИ (Игорь 08-20: «пикселями мы на проекте не меряем»).
     # 2.4 строки при `f = 512` есть **4.7e-3 рад** (0.27°); в строках то же число значило бы разное
     # при разном источнике — ровно та болезнь, от которой утром лечили паспорт фазы.
-    HOR_SD_RAD = float(os.environ.get("BADDLE_HOR_SD_RAD") or 4.7e-3)
-    _hrow = HOR_SD_RAD * focal_px()                      # угол → строки ЭТОГО источника
-    sig_pl = ((baseline() * _hrow / max(eye_h(), 1e-6))
-              * (_hrow / dy.clamp_min(1e-6)).clamp_min(1.0))
+    # ⊙ ТО ЖЕ ТЕЛО, ЧТО У ПРИОРА ВЫШЕ: одна физика — одно объявление.
+    sig_pl = _sig_pl0
     # ⊗⊗ НЕБО КАК ПЛОСКОСТЬ — ПОСТРОЕНО И ОТВЕРГНУТО ЗАМЕРОМ (08-20, рамка Игоря: «пол это же
     # тоже плоскость... а может и небо тоже?»). Довод был силён: второй свидетель молчит ВЫШЕ
     # ГОРИЗОНТА полностью, а там лежит **54.1% всех клеток сетчатки** — больше половины поля
@@ -3132,10 +3150,25 @@ class VideoStream:
                         # и она отключена ровно там, где `figure` сказала «торчит».
                         # ⊙ Поэтому предсказание берётся только НАД полом: пол якорит сам себя
                         # геометрией, а торчащее — единственное, чему приор плоскости не годится.
-                        _fg = getattr(_psc, "figure", None)
-                        if _fg is not None and os.environ.get("BADDLE_VERGE_LEASH", "1") != "0":
-                            _fs = np.asarray(_fg, float)[_cy[:, None], _cx[None, :]]
-                            _verge = np.where(np.isfinite(_fs) & (_fs > 0.5), _verge, np.nan)
+                        # ⊙ У ПРЕДСКАЗАНИЯ ЕСТЬ СВОЯ ОШИБКА, И ОНА ЕДЕТ ВМЕСТЕ С НИМ. Сцена несёт
+                        # её в единицах БЛИЗОСТИ; в диспаритет она переводится якобианом того же
+                        # перевода, которым идёт сама величина, — это смена переменной, а не
+                        # вторая величина.
+                        _nz = getattr(_psc, "_noise", None)
+                        _vsig = None
+                        if _nz is not None and np.shape(_nz) == np.shape(_psc.z):
+                            from process.affordance_field import Z_MAX as _ZM
+                            _ns = np.asarray(_nz, float)[_cy[:, None], _cx[None, :]]
+                            _vsig = (_ns * _fp() * _bl() / max(float(_eh()), 1e-6)
+                                     * (float(_ZM) / 16.0)
+                                     / np.maximum(_zs, 1e-6) ** 2).astype(np.float32)
+                        if os.environ.get("BADDLE_VERGE_LEASH", "0") != "0":
+                            _fg = getattr(_psc, "figure", None)
+                            if _fg is not None:
+                                _fs = np.asarray(_fg, float)[_cy[:, None], _cx[None, :]]
+                                _verge = np.where(np.isfinite(_fs) & (_fs > 0.5), _verge, np.nan)
+                            _vsig = None
+                        _verge = _verge if _vsig is None else (_verge, _vsig)
                     except Exception as _e:
                         # ⚠ ПРОГЛОЧЕННЫЙ `except` ЗАПРЕЩЁН ДОМОМ, и он же тут же меня и поймал:
                         # числа вышли бит в бит, то есть правка не дошла, а причина молчала.
