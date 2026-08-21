@@ -230,7 +230,7 @@ def main() -> int:
         _plr = float(baseline()) * np.maximum(np.arange(H, dtype=float) - _y0, 0.0)             / max(float(eye_h()), 1e-6)
         _s0 = phase_noise_px()
         _fg = _figure_fg(d, _plr, _s0 + _s0 * _s0 / np.maximum(np.abs(d), 1e-6),
-                         max_k=max(8, int(round(0.222 * H))))
+                         )
         bel["figure"].append(_fg[m])
         # ⑧ НАКЛОН, НАЙДЕННЫЙ, А НЕ ОБЪЯВЛЕННЫЙ: клетка перебирает кандидатов и берёт тот, при
         #   котором окрестность складывается СИЛЬНЕЕ ВСЕГО. Это и есть 2.5D-эскиз (CIP): у клетки

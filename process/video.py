@@ -362,7 +362,7 @@ def _earned_disparity(left, right, with_conf: bool = False, gaze=None, witness=N
     # которой клетка выбирает СВОЮ октаву (size-disparity), и это другая работа.
     _s0 = phase_noise_px()
     _fg_d, _fg_s = _figure_fg(_dn, _plr, _s0 + _s0 * _s0 / np.maximum(np.abs(_dn), 1e-6),
-                              max_k=max(8, int(round(0.222 * _hs))), with_sigma=True)
+                              with_sigma=True)
     # ⚠ Пороги ниже — не выбраны, а ИЗМЕРЕНЫ: 0.48 px это ошибка фазы в верхней десятине по
     # когерентности, 3.6 строки — неточность горизонта из σ наклона 0.40° (обе цифры сняты сегодня).
     p_st = (coh / coh.max().clamp_min(1e-9)) ** 2 / (phase_noise_px() ** 2)
