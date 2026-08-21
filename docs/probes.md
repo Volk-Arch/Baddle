@@ -225,9 +225,9 @@
 | `probe_runs` | А ЗАПУСКАЕТСЯ ЛИ ПРОБА ВООБЩЕ. | ✔ | — | — |
 | `radio_live_probe` | the NEW live-radio pieces (radio_probe.py already proved the ear eats a stream): | ✔ | — | — |
 | `radio_probe` | does the substrate EAT a real continuous sound stream (radio), or choke? | ✔ | — | — |
-| `range_from_motion_probe` | ПЯТОЕ СЕМЕЙСТВО НА ЗАЛОЖЕННОЙ ДАЛЬНОСТИ. | — | — | — |
-| `range_sweep_w1bis` | ПРИ КАКОМ ПРОЕЗДЕ И КАКОМ РАЗРЕШЕНИИ ТОЖДЕСТВО ПЕРЕСТАЁТ ВЫИГРЫВАТЬ. | — | — | — |
-| `range_world_gate` | ПЯТОЕ СЕМЕЙСТВО ПРОТИВ ИСТИНЫ МИРА, и рядом тот канал, что стои́т. | — | — | — |
+| ⊗ `range_from_motion_probe` (СНЕСЕН) | ПЯТОЕ СЕМЕЙСТВО НА ЗАЛОЖЕННОЙ ДАЛЬНОСТИ. | — | — | — |
+| ⊗ `range_sweep_w1bis` (СНЕСЕН) | ПРИ КАКОМ ПРОЕЗДЕ И КАКОМ РАЗРЕШЕНИИ ТОЖДЕСТВО ПЕРЕСТАЁТ ВЫИГРЫВАТЬ. | — | — | — |
+| ⊗ `range_world_gate` (СНЕСЕН) | ПЯТОЕ СЕМЕЙСТВО ПРОТИВ ИСТИНЫ МИРА, и рядом тот канал, что стои́т. | — | — | — |
 | `reach_act_probe` | ДОХОДИТ ЛИ ОРГАН ДО АКТА — какие величины субстрат считает, но НЕ действует ими. | ✔ | — | — |
 | `reach_probe` | reach — БЫЛА ЛИ СТРОКА ДОСТИГНУТА. Мера, которой не хватало, чтобы снести 398 сторожей. | — | — | — |
 | `reading_boundary_probe` | WHERE DOES A WORD END, and how much of the page comes back. | ✔ | — | — |
