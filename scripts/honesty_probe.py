@@ -93,12 +93,14 @@ def main() -> int:
 
     # ⊙ ЧТО У ЧЕГО СПРАШИВАЕМ: (величина, её ИСТИНА, её ПРИТЯЗАНИЕ). Притязание `None` значит
     #   «величина никогда не говорит „не знаю“» — и честность у неё не спрашивается, а сообщается.
-    rows = ("z", "figure", "edge", "edge_z", "unlike", "tau")
+    # ⊗ `tau` снята 08-21 вместе с величиной: она была третьим экземпляром закона Ли, конечна
+    #   в 19% клеток и ПЕРЕВЁРНУТА (0.398). Проба сносится вместе с вопросом.
+    rows = ("z", "figure", "edge", "edge_z", "unlike")
     comp = {k: [] for k in rows}       # величина ⊕ её истина — КОМПЕТЕНТНОСТЬ (непрерывные)
     binm = {k: [] for k in rows}       # то же для ДВОИЧНЫХ — там мера ЛИФТ, а не AUC
     hon = {k: [] for k in rows}        # притязание ⊕ «в хвосте» — ЧЕСТНОСТЬ
     claim_of = {"z": "conf", "figure": "СВОЯ σ вердикта", "edge": None,
-                "edge_z": None, "unlike": None, "tau": "conf"}
+                "edge_z": None, "unlike": None}
     used = 0
     for i in range(min(N, len(frames))):
         fr = np.asarray(frames[i])
@@ -174,12 +176,6 @@ def main() -> int:
         # ④ НЕПОХОЖЕСТЬ НА ПОВЕРХНОСТЬ ПОДО МНОЙ: истина — «это не дорога»
         if getattr(sc, "unlike", None) is not None:
             comp["unlike"].append((np.asarray(sc.unlike, float)[seen], (~ground)[seen]))
-        # ⑤ ВРЕМЯ ДО КОНТАКТА: истина — ближе значит меньше; спрашиваем ПОРЯДОК
-        if getattr(sc, "tau", None) is not None:
-            t = np.asarray(sc.tau, float)
-            m = seen & np.isfinite(t)
-            if m.sum() > 64:
-                comp["tau"].append((-t[m], (zt < np.nanmedian(zt))[m]))
 
     if not used:
         print("  [SKIP] сцена не построилась")

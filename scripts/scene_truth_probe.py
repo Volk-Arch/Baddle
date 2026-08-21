@@ -214,8 +214,7 @@ def main():
                   float(np.mean(sc.edge)) if getattr(sc, "edge", None) is not None else np.nan,
                   float(np.nanmean(np.abs(sc.chroma))) if getattr(sc, "chroma", None) is not None
                   else np.nan,
-                  float(np.isfinite(sc.tau).mean()) if getattr(sc, "tau", None) is not None
-                  else np.nan))
+                  np.nan))
     if not E:
         print("кадров не набралось — читать нечего")
         return
@@ -317,7 +316,7 @@ def main():
         _a = np.asarray(A, float)
         print(f"\n  ВЕЛИЧИНЫ СЦЕНЫ: возраст {np.nanmean(_a[:, 0]):.3f} · "
               f"грань {np.nanmean(_a[:, 1]):.4f} · |цвет| {np.nanmean(_a[:, 2]):.4f} · "
-              f"tau конечна {np.nanmean(_a[:, 3]):.2f}")
+              )
     print("\n  ⊙ Судья ЗРЕНИЯ: секунды на прогон против десятков минут у эталона езды,")
     print("    и он судит ОРГАН, а не всю цепь до колёс.")
 
