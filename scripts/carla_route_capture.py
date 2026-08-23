@@ -127,7 +127,7 @@ def main() -> int:
                 raw = np.frombuffer(idp.raw_data, dtype=np.uint8).reshape(H, W, 4).astype(np.float64)
                 depths[k] = ((raw[..., 2] + raw[..., 1] * 256.0 + raw[..., 0] * 65536.0)
                              / 16777215.0 * 1000.0).astype(np.float32)
-                poses[k] = (loc.x, loc.y, rot.yaw, lap, 0.0, rot.pitch, rot.roll)
+                poses[k] = (loc.x, loc.y, rot.yaw, lap, 0.0, rot.pitch, rot.roll, 0.0)
                 k += 1
             print(f"[route] lap {lap} captured ({k} frames)", flush=True)
         np.save(os.path.join(OUT, "frames.npy"), frames[:k])

@@ -337,8 +337,17 @@ def main() -> int:
                                                     ).reshape(H, W, 4)[..., :3][..., ::-1]
                     # ⊗ ТАНГАЖ И КРЕН БРАЛИСЬ БЫ ИЗ ТОГО ЖЕ `t.rotation`, ЧТО И `yaw`, и не
                     # брались — оттого горизонт всей `media` заморожен на 0.5 (см. `POSE_COLS`).
+                    # ⊗⊗⊗⊗ ВЫСОТА ГЛАЗА МЕРЯЕТСЯ У МИРА, А НЕ ОБЪЯВЛЯЕТСЯ. `carla_host.EYE_H_M`
+                    # говорит 1.5 — столько же, сколько монтаж камеры от КОРНЯ машины, — но корень
+                    # CARLA сидит НИЖЕ дороги (колёса ниже него): мерено 08-25, −0.198 м, так что
+                    # глаз стои́т на ~1.302 и объявление врёт на **+15.2%**. Та же болезнь, что у
+                    # MetaDrive (там 36%) и по той же причине: высота считалась ОТ НАЧАЛА КУЗОВА.
+                    # ⊙ Покадрово: подвеска дышит, и высота дышит с ней.
+                    _cz = float(cam.get_transform().location.z)
+                    _wp = world.get_map().get_waypoint(loc)
+                    _eh = _cz - float(_wp.transform.location.z) if _wp is not None else 0.0
                     poses[k] = (loc.x, loc.y, t.rotation.yaw, lap, speed,
-                                t.rotation.pitch, t.rotation.roll)
+                                t.rotation.pitch, t.rotation.roll, _eh)
                     k += 1
                 ticks += 1
             sp = poses[lap0:k, POSE_COLS.index("speed")]

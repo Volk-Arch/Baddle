@@ -46,12 +46,20 @@ _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 #: MetaDrive и отсутствует у всей `media`.
 #: ⚠ Захваты живут на ДРУГОМ интерпретаторе (`.venv-carla10`, без torch) — этот модуль там
 #: импортируется (проверено 08-25), поэтому раскладка им ПРОВОД, а не комментарий.
-POSE_COLS = ("x", "y", "yaw", "lap", "speed", "pitch", "roll")
+#: ⊗⊗⊗⊗ И ВОСЬМЫМ — ВЫСОТА ГЛАЗА, МЕРЕНАЯ У МИРА, А НЕ ОБЪЯВЛЕННАЯ КОНСТАНТОЙ. `EYE_H_M = 1.5`
+#: держал всю `media`, и он ВРЁТ: корень машины CARLA сидит на 0.198 м НИЖЕ дороги (колёса ниже
+#: корня), так что камера, привинченная на `z=1.5` от корня, стои́т над дорогой **1.302 м** —
+#: промах **+15.2%**. Мерено 08-25 (`carla_body_sense_probe` ③), тот же класс, что у MetaDrive,
+#: где такое же объявление врало на 36% ровно по той же причине.
+#: ⊙ И ПОКАДРОВО, а не одним числом: подвеска дышит, и высота глаза дышит с ней — у MetaDrive это
+#: давно так (`eye_height_m` читается живьём), у записей не было вовсе.
+POSE_COLS = ("x", "y", "yaw", "lap", "speed", "pitch", "roll", "eye_h")
 POSE_N = len(POSE_COLS)
 _POSE_XY = (POSE_COLS.index("x"), POSE_COLS.index("y"))
 _POSE_LAP = POSE_COLS.index("lap")
 _POSE_PITCH = POSE_COLS.index("pitch")
 _POSE_ROLL = POSE_COLS.index("roll")
+_POSE_EYE_H = POSE_COLS.index("eye_h")
 
 
 class Recording:
@@ -153,7 +161,23 @@ class Recording:
         записи от этого не меняются НИ НА БИТ (пять столбцов ⇒ `seat_pitch` вернёт `None`,
         горизонт останется 0.5), и это проверяется тождеством."""
         lw = dict(self.law)
-        sp = self.seat_pitch(i)
+        # ⊙ ВЫСОТА ГЛАЗА — МЕРЕНАЯ ЗАХВАТОМ, если запись её несёт. Иначе остаётся объявленная
+        # константа, и это говорится вслух (`eye_h_live`), как и про горизонт.
+        lw["eye_h_live"] = False
+        if (self.poses is not None and self.poses.shape[1] > _POSE_EYE_H
+                and not os.environ.get("RT_EYE_H_DECLARED")):
+            # ⊙ ВТОРОЙ ЗАЖИМ РАЗВОДИТ ДВА РАЗНЫХ ПРИТЯЗАНИЯ: «число было неверным» и «число обязано
+            # ДЫШАТЬ». Без него выигрыш мереной высоты нечем приписать — уровню или ходу.
+            _eh = (float(np.median(self.poses[:self.n, _POSE_EYE_H]))
+                   if os.environ.get("RT_EYE_H_MEDIAN")
+                   else float(self.poses[i, _POSE_EYE_H]))
+            if _eh > 0.1:
+                lw["eye_h"] = _eh
+                lw["eye_h_live"] = True
+        # ⊙ ЗАЖИМ ЗАМЕРА, а не выключатель органа: отнять ЖИВОЕ временно, чтобы паре прогонов было
+        # что сравнивать НА ТЕХ ЖЕ КАДРАХ. Иначе «что купила поза» пришлось бы спрашивать двумя
+        # захватами, а два прогона живого мира суть две РАЗНЫЕ СЦЕНЫ, и разность там не читается.
+        sp = None if os.environ.get("RT_HORIZON_FROZEN") else self.seat_pitch(i)
         if sp is None:
             lw["horizon_live"] = False
             return lw

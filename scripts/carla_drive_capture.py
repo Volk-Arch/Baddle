@@ -89,7 +89,7 @@ def main() -> int:
             frames[k] = np.frombuffer(img.raw_data, dtype=np.uint8).reshape(H, W, 4)[..., :3][..., ::-1]
             tr = veh.get_transform()
             poses[k] = (tr.location.x, tr.location.y, tr.rotation.yaw, 0.0, 0.0,
-                        tr.rotation.pitch, tr.rotation.roll)
+                        tr.rotation.pitch, tr.rotation.roll, 0.0)
             if k % 100 == 0:
                 sp = veh.get_velocity()
                 print(f"  {k:4d}/{n} · pos ({poses[k][0]:7.1f}, {poses[k][1]:7.1f}) · "

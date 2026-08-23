@@ -132,7 +132,7 @@ def main() -> int:
                              / 16777215.0 * 1000.0).astype(_np.float32)
                 poses[k] = (tr.location.x, tr.location.y, tr.rotation.yaw, 0.0,
                             float(_np.linalg.norm([v.x, v.y, v.z])),
-                            tr.rotation.pitch, tr.rotation.roll)
+                            tr.rotation.pitch, tr.rotation.roll, 0.0)
                 k += 1
                 if k % 500 == 0:
                     _save(k, frames, depths, poses)

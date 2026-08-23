@@ -75,7 +75,14 @@ def main() -> int:
         world.apply_settings(s)
         bp = world.get_blueprint_library()
         sp = world.get_map().get_spawn_points()[0]
-        ego = world.spawn_actor(bp.filter("vehicle.*")[0], sp)
+        # ⊗⊗⊗⊗ КУЗОВ ОБЯЗАН БЫТЬ ТОТ ЖЕ, ЧТО У ЗАХВАТА. Первая редакция брала
+        # `filter("vehicle.*")[0]` — первую попавшуюся, — и намерила высоту глаза на 187 мм
+        # МЕНЬШЕ, чем захват на том же монтаже. Расхождение было не ошибкой ни одного из двух:
+        # смещение корня есть свойство КУЗОВА (колёса ниже корня на свою величину), и оба
+        # прибора были правы каждый про свою машину. ⇒ и это же довод против константы:
+        # `EYE_H_M` не может быть верна для двух разных кузовов, её обязан МЕРИТЬ захват.
+        vbp = (bp.filter("vehicle.dodge.charger") or bp.filter("vehicle.*"))[0]
+        ego = world.spawn_actor(vbp, sp)
         actors.append(ego)
 
         imu_latest = {"ax": 0.0, "ay": 0.0, "az": 9.81, "gz": 0.0}
