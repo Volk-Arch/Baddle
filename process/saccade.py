@@ -218,9 +218,20 @@ def saccade(frame: np.ndarray, foveate, n_fixations: int = 1,
     # возвращалась разогнанной до кадра, это совпадало; как только она стала отдавать свою
     # плотность — сломалось ЯВНО (broadcast (144,256) против (576,1024)), и это удача: молчаливое
     # расхождение единиц выглядело бы как «глаз стал хуже смотреть».
-    prio = priority_map(a, prev)
-    ph, pw = prio.shape[0], prio.shape[1]
-    if bias is not None:
+    # ⊗⊗⊗⊗ КАРТА ЗАМЕТНОСТИ СЧИТАЕТСЯ ТОЛЬКО ТАМ, ГДЕ ЕЮ И ПРАВДА ВЫБИРАЮТ (08-24). Мерено на
+    # живом пути: угловой акт взгляда (скученность сверх хода пола) есть в **24 кадрах из 24**,
+    # то есть взгляд назван ВСЕГДА и приходит сюда готовым — а `priority_map` всё равно считался
+    # 8 раз, полным проходом по кадру, и в выборе НЕ УЧАСТВОВАЛ: ветвь `gaze is not None` берёт
+    # готовую точку. От него оставался лишь сторож `any(prio > 0)`, то есть «посмотрю ли я вообще»
+    # зависело от карты, которая ничего не выбирает, — и подавление возврата, писавшееся в массив,
+    # который тут же выбрасывался.
+    # ⊙ Это не «оптимизация»: снизу-вверх заметность есть ВТОРОЕ ПОБУЖДЕНИЕ взгляда рядом с актом,
+    #   а дом уже убивал второй глаз 08-15 — тогда свели УДЕРЖАНИЕ, но не ПОБУЖДЕНИЕ. Теперь
+    #   побуждение одно, а эта карта остаётся ровно для холодного старта, где акта ещё нет.
+    _chooses = gaze is None or int(n_fixations) > 1
+    prio = priority_map(a, prev) if _chooses else None
+    ph, pw = (prio.shape[0], prio.shape[1]) if prio is not None else (H, W)
+    if bias is not None and prio is not None:
         bx, by, bstr = float(bias[0]), float(bias[1]), max(0.0, float(bias[2]))
         if bstr > 0.0:
             yy, xx = np.ogrid[0:ph, 0:pw]        # ogrid: тяге нужен БРОДКАСТ, не две решётки
@@ -229,7 +240,7 @@ def saccade(frame: np.ndarray, foveate, n_fixations: int = 1,
             prio = prio * (1.0 + bstr * pull)
     fixations = []
     for _ in range(max(1, n_fixations)):
-        if not np.any(prio > 0):
+        if prio is not None and not np.any(prio > 0):
             break
         if gaze is not None and not fixations:
             # ⭐⭐⭐⭐⭐ ВЫБОР ДЕЛАЕТСЯ ОДИН РАЗ ЗА КАДР, И ЕСЛИ ОН УЖЕ СДЕЛАН — ЗДЕСЬ ЕГО ПРИНИМАЮТ.
@@ -267,6 +278,8 @@ def saccade(frame: np.ndarray, foveate, n_fixations: int = 1,
         # ⊙ Фовея объявлена в пикселях ИСТОЧНИКА, поэтому в единицы карты она переводится долей.
         _ry = max(1, int(0.5 * fh * ph / max(H, 1)))
         _rx = max(1, int(0.5 * fw * pw / max(W, 1)))
+        if prio is None:
+            break                       # ⊙ одна фовея по названному взгляду — возвращать некуда
         _cy, _cx = int(round(gy * ph)), int(round(gx * pw))
         prio[max(0, _cy - _ry):_cy + _ry, max(0, _cx - _rx):_cx + _rx] = 0.0
     return fixations
