@@ -113,6 +113,12 @@ S_G_LAT = 20; S_G_LON = 21
 # **+0.821** с истиной мира при СКО 0.157 рад/с против её 0.158, а деление `g_lat/v` — corr **+0.122**
 # при СКО **1.229**, то есть ВОСЕМЬМЕРО шумнее судимой величины.
 S_YAW = 22
+# ⊗⊗⊗⊗ ВЫСОТА ГЛАЗА ПЕРЕЕХАЛА ИЗ ЗАГОЛОВКА В КАДР. В `init_header` про неё написано «про ПОСАДКУ
+# камеры, она за прогон не меняется — потому и в заголовке»; мерено 08-25 на записи: **СКО 63.6 мм
+# при размахе 308** (уклон дороги ⊕ подвеска), то есть довод был неверен ровно так же, как для
+# горизонта («мир меряет его по первому кадру» — та же ложь, только медленнее).
+# ⊙ Заголовок остаётся ПЕРВЫМ объявлением (до кадров его взять неоткуда), кадр его уточняет.
+S_EYE_H = 23
 _META_N = 32
 
 _LIGHT_ENUM = {"green": 0.0, "red": 1.0}
@@ -304,6 +310,9 @@ class DriveRing:
             law["g_lat"] = float(meta[S_G_LAT])
             law["g_lon"] = float(meta[S_G_LON])
             law["yaw_rate"] = float(meta[S_YAW])
+            # ⊙ высота КАДРА уточняет высоту ЗАГОЛОВКА; ноль значит «мир её не мерит»
+            if float(meta[S_EYE_H]) > 0.1:
+                law["eye_h"] = float(meta[S_EYE_H])
         return law
 
     def latest(self) -> "dict | None":
@@ -567,6 +576,7 @@ def _meta_from(world, sim_time: float, nav: float) -> "np.ndarray":
     m[S_G_LAT] = float(getattr(world, "g_lat", 0.0))
     m[S_G_LON] = float(getattr(world, "g_lon", 0.0))
     m[S_YAW] = float(getattr(world, "yaw_rate", 0.0))
+    m[S_EYE_H] = float(getattr(world, "eye_h", 0.0) or 0.0)
     return m
 
 

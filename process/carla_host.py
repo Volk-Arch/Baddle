@@ -47,6 +47,11 @@ _DEPTH_SCALE = 16.0           # bumper-row nearness family (drive_world parity)
 #: нельзя даже себе — величина либо объявлена, либо её нет.
 CARLA_BASELINE_M = 0.12
 
+#: ⊙ УГОЛ ЭТОЙ КАМЕРЫ. Жил ЛОКАЛЬНОЙ переменной внутри `host_main`, поэтому субстрат
+#: объявлял его СВОИМ литералом (`drive_runner: set_optics(fov_deg=90.0)`) — второе
+#: объявление одной величины, связанное только тем, что числа совпадали.
+CARLA_FOV_DEG = 90.0
+
 
 
 # ⊗⊗⊗⊗ ВЫСОТА ГЛАЗА БЫЛА ОБЪЯВЛЕНА ДВАЖДЫ, И ВТОРОЕ ОБЪЯВЛЕНИЕ ПРАВИЛО ЧУЖИМ МИРОМ. `EYE_H_M`
@@ -243,7 +248,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
         # на старте. Я внёс это утром вместе с объявлением геометрии и не заметил: CARLA с тех пор не
         # запускалась, и ни одна проба такого не видит. Мир публикует КАДРЫ; геометрию объявляет
         # СУБСТРАТ на своей стороне (`drive_runner`, где он и знает, чем смотрит).
-        _CAM_FOV, _CAM_Z = 90.0, 1.6
+        _CAM_FOV, _CAM_Z = CARLA_FOV_DEG, 1.6
         _EYES = bool(cfg.get("eyes", True))            # ⊙ даровая снята умолчанием 08-12
         _BASE = CARLA_BASELINE_M                       # разнос глаз, м — геометрия источника
 
@@ -264,6 +269,9 @@ def host_main(shm_name: str, cfg: dict) -> None:
             return q
 
         q_rgb = cam("sensor.camera.rgb", W, H)
+        # ⊙ ЛЕВЫЙ ГЛАЗ ЗАПОМНЕН ИМЕНЕМ: его положение в мире И ЕСТЬ высота глаза, и спросить
+        # её надо у МИРА, а не у объявления (см. `_eye_h_m` ниже).
+        eye_cam = actors[-1]
         # ⊙⊙⊙ ВТОРОЙ ГЛАЗ (`eyes: true` в конфиге). Пока его не было, живой заезд ехал на ДАРОВОЙ
         # глубине — геометрии мира, которой у настоящей машины нет. С парой глубина ЗАРАБАТЫВАЕТСЯ
         # органом (`_earned_disparity`): фаза габоров ⊕ плоскость пола, сложенные точностью.
@@ -359,7 +367,34 @@ def host_main(shm_name: str, cfg: dict) -> None:
             body_px[0] = False
             if body_px.any():
                 print(f"[carla_host] own-body depth mask: {int(body_px.sum())} px", flush=True)
-        ring.init_header(fps, 6, {"fov_deg": _CAM_FOV, "v_design": V_DESIGN_H})
+        def _eye_h_m() -> float:
+            """ВЫСОТА ГЛАЗА НАД ДОРОГОЙ, м — СПРОШЕНА У МИРА, а не объявлена.
+
+            ⊗⊗⊗⊗ ЗДЕСЬ БЫЛО ТРИ РАСХОДЯЩИХСЯ ОБЪЯВЛЕНИЯ ОДНОЙ ВЕЛИЧИНЫ: `EYE_H_M = 1.5` (по ней
+            считается близость и линейка мира), `_CAM_Z = 1.6` (где камера стои́т на самом деле) и
+            `drive_runner: set_optics(eye_h=1.6)` (что говорят субстрату) ⇒ канал масштабировался
+            по одному числу, а геометрия объявлялась другим. Мерено 08-25 на Charger'е: камера при
+            монтаже 1.6 стои́т на **1.603**, то есть канал врал на −6.4%.
+            ⊙ И КОНСТАНТА ЗДЕСЬ НЕВОЗМОЖНА В ПРИНЦИПЕ: смещение корня есть свойство КУЗОВА (у
+            первой попавшейся машины −0.198 м, у Charger'а +0.003), и одно число не может быть
+            верным для двух. Замер стоил мне ложного «объявление врёт на 15%» — он был снят на
+            ЧУЖОМ кузове.
+            ⊙⊙ И ОНА ДЫШИТ: на записи мерено СКО **63.6 мм** при размахе 308 — уклон дороги плюс
+            подвеска. Поэтому едет ПОКАДРОВО, а не в заголовке, ровно как горизонт."""
+            try:
+                _cz = float(eye_cam.get_transform().location.z)
+                _wp = world.get_map().get_waypoint(ego.get_transform().location)
+                _h = _cz - float(_wp.transform.location.z) if _wp is not None else 0.0
+                return _h if _h > 0.1 else float(EYE_H_M)
+            except Exception:
+                swallowed()
+                return float(EYE_H_M)
+
+        # ⊗⊗⊗⊗ И ЗДЕСЬ ХОСТ ПАДАЛ ЕЩЁ РАНЬШЕ, ЧЕМ НА `eye_pose`: `init_header` читает ЧЕТЫРЕ ключа
+        # закона, а сюда подавали ДВА ⇒ `KeyError: 'eye_h'` (проверено прогоном 08-25). То есть
+        # падений подряд было ДВА, и утренняя починка назвала причиной второе.
+        ring.init_header(fps, 6, {"fov_deg": _CAM_FOV, "v_design": V_DESIGN_H,
+                                  "eye_h": _eye_h_m(), "baseline": CARLA_BASELINE_M})
         import threading
         shared: dict = {}
         stop_evt = threading.Event()
@@ -406,6 +441,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
         wt.lap_crashes = 0; wt.lap_reds = 0; wt.last_lap_crashes = 0; wt.last_lap_reds = 0
         wt.light_dist = 9.0; wt.light_color = "green"
         wt.offroad = False; wt.wheel = 0.0; wt.car_x = 0.0; wt.s = 0.0; wt.speed = 0.0
+        wt.eye_h = _eye_h_m()
         # ⊙ ВЕСТИБУЛЯР — те же имена, какими его зовёт потребитель (`_feel_load`, `ω = g_lat/v`).
         # У MetaDrive это АРИФМЕТИКА (`yaw_rate·speed` и `Δv/dt`), здесь — показание ДАТЧИКА,
         # который всё это время стоял на машине. Отолиты чувствуют ускорение, а не разность
@@ -633,6 +669,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
             # **1.229**, восьмикратно шумнее судимого. Единица подтверждена ОТНОШЕНИЕМ размахов
             # (0.992 ⇒ рад/с), а не догадкой.
             wt.yaw_rate = float(imu_latest["gz"])
+            wt.eye_h = _eye_h_m()          # ⊙ дышит вместе с уклоном и подвеской
             if v_ms > 1.0:
                 jolt_hist.append(jolt)
             if len(jolt_hist) >= 40:

@@ -788,6 +788,9 @@ class MetaDriveWorld:
         self.yaw_rate = (self.heading - h0) / max(float(dt), 1e-6)
         self._prev_heading = self.heading
         self.g_lat = self.yaw_rate * self.speed
+        # ⊙ ВЫСОТА ГЛАЗА — ТЕМ ЖЕ ИМЕНЕМ, ЧТО У КОЛЬЦА (`S_EYE_H`), иначе на кольцевом пути
+        # она замерла бы на заголовке, а она дышит вместе с подвеской.
+        self.eye_h = self.eye_height_m()
         self.g_lon = (self.speed - v0) / max(float(dt), 1e-6)
         self.car_x = self._lateral()
         # ⊙ СЪЕЗД РЕШАЕТ МИР, а не порог по моей же величине. У MetaDrive есть собственный ответ

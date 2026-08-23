@@ -372,7 +372,13 @@ class FreeRun(_RunBase):
             # зрительный адаптер импортировать не может. Здесь же он и знает, чем смотрит.
             try:
                 from adapters.phase_visual import set_optics
-                set_optics(fov_deg=90.0, eye_h=1.6,
+                # ⊗⊗⊗⊗ ЗДЕСЬ СТОЯЛО ТРЕТЬЕ ОБЪЯВЛЕНИЕ ВЫСОТЫ ГЛАЗА CARLA (`1.6`), и оно
+                # расходилось с `EYE_H_M = 1.5`, по которой считается близость ⇒ канал
+                # масштабировался одним числом, геометрия объявлялась другим. Угол и разнос
+                # объявлены источником, высоту он теперь МЕРИТ и присылает кадром (`S_EYE_H`);
+                # здесь остаётся его же первое объявление, а не своё четвёртое.
+                from process.carla_host import CARLA_FOV_DEG, EYE_H_M as _CARLA_EYE_H
+                set_optics(fov_deg=CARLA_FOV_DEG, eye_h=_CARLA_EYE_H,
                            baseline=_CARLA_BASELINE_M)
             except Exception:
                 swallowed()
