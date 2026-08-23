@@ -232,8 +232,8 @@ class DriveRing:
         # ⊗ `horizon_frac` сюда НЕ кладётся: мир меряет его по первому кадру, а заголовок пишется до
         # прогона — вышло бы объявление «0.5», то есть ровно та ложь, от которой всё это лечит.
         hd[H_DL_FOV] = float(depth_law["fov_deg"]); hd[H_DL_V] = float(depth_law["v_design"])
-        hd[H_DL_EYE_H] = float(depth_law.get("eye_h", 0.0))
-        hd[H_DL_BASE] = float(depth_law.get("baseline", 0.0))
+        hd[H_DL_EYE_H] = float(depth_law["eye_h"])
+        hd[H_DL_BASE] = float(depth_law["baseline"])
         hd[H_READY] = 1.0
 
     def publish(self, ctr: int, meta: "np.ndarray", retina, depth, semantic, frame_hi) -> None:

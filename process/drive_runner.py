@@ -15,6 +15,7 @@ forward brake) and A/B probes. Its dt honesty: rel=1, all rate features at desig
 """
 from __future__ import annotations
 
+from process.carla_host import CARLA_BASELINE_M as _CARLA_BASELINE_M
 import threading
 import time
 from utils.swallow import swallowed
@@ -372,7 +373,7 @@ class FreeRun(_RunBase):
             try:
                 from adapters.phase_visual import set_optics
                 set_optics(fov_deg=90.0, eye_h=1.6,
-                           baseline=float(cfg.get("baseline", 0.12)))
+                           baseline=_CARLA_BASELINE_M)
             except Exception:
                 swallowed()
             # UE4 at Low quality is CPU-BOUND (sync tick + sensor encode, GPU ~3%); our torch

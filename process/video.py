@@ -27,7 +27,7 @@ import numpy as np
 from process.retina_ops import (  # noqa: F401
     _block_max, _close_gaps, _disparity_to_q, _feature_edge, _floor_disparity,
     gather_angles, q_per_px,
-    _floor_q_rows, optic_frame,
+    _floor_q_rows, optic_frame, fovea_deg,
     _floor_q_angles, _grey, _motion_energy_coherence,
     _opponent_field, _read_coherence, _shift, _up_mask)
 
@@ -83,10 +83,10 @@ def _gaze_pose(law, hw, gaze):
     ⊙ Это и есть «посмотреть = повернуть глаз»: сетчатка строится вокруг ЭТОГО направления."""
     if gaze is None or os.environ.get("BADDLE_EYE_POSE", "1") == "0":
         return (0.0, 0.0)          # ⊙ ручка ЗАМЕРА: глаз смотрит ПРЯМО — зажим для атрибуции
-    f = 0.5 / max(math.tan(math.radians(float(law.get("fov_deg", 60.0))) * 0.5), 1e-9)
+    f = 0.5 / max(math.tan(math.radians(float(law["fov_deg"])) * 0.5), 1e-9)
     ar = float(hw[0]) / max(float(hw[1]), 1e-9)
-    yaw = math.atan((float(gaze[0]) - float(law.get("heading_frac", 0.5))) / f)
-    pit = math.atan((float(gaze[1]) - float(law.get("horizon_frac", 0.5))) * ar / f)
+    yaw = math.atan((float(gaze[0]) - float(law["heading_frac"])) / f)
+    pit = math.atan((float(gaze[1]) - float(law["horizon_frac"])) * ar / f)
     return (pit, yaw)
 
 
@@ -96,10 +96,10 @@ def _frac_from_angle(law, hw, th_y, th_x):
     ⊙ Нужен там, где угловая величина отдаётся органу, живущему в долях снимка (взгляд выбирается
     по карте заметности, а она есть картинка). Один закон в обе стороны — значит разойтись им негде.
     """
-    f = 0.5 / max(math.tan(math.radians(float(law.get("fov_deg", 60.0))) * 0.5), 1e-9)
+    f = 0.5 / max(math.tan(math.radians(float(law["fov_deg"])) * 0.5), 1e-9)
     ar = float(hw[0]) / max(float(hw[1]), 1e-9)
-    x = float(law.get("heading_frac", 0.5)) + f * math.tan(float(th_x))
-    y = float(law.get("horizon_frac", 0.5)) + f * math.tan(float(th_y)) / max(ar, 1e-9)
+    x = float(law["heading_frac"]) + f * math.tan(float(th_x))
+    y = float(law["horizon_frac"]) + f * math.tan(float(th_y)) / max(ar, 1e-9)
     return (float(np.clip(x, 0.05, 0.95)), float(np.clip(y, 0.05, 0.95)))
 
 
@@ -1269,17 +1269,17 @@ def _cell_pixels(law, th_y, th_x, hw):
             cx + np.tan(np.asarray(th_x, float)) * f)
 
 
-def _fovea_cells(th, law, gaze=None):
+def _fovea_cells(th, law, hw, gaze=None):
     """ФОВЕЯ НА УГЛАХ — круг высокой остроты в той же мере, в какой объявлена сетчатка.
 
-    ⊙ Радиус берёт ЗАКОН (`fovea_deg`): его объявляет тот, кто знает плотность источника, и он же
-    есть ЕДИНИЦА ЭКСЦЕНТРИСИТЕТА, по которой разложен шаг углов. Направление берёт ВЗГЛЯД, а без
+    ⊙ Радиус ВЫВОДИТ `fovea_deg` (плотность источника ⊕ его же фокус), и он же есть ЕДИНИЦА
+    ЭКСЦЕНТРИСИТЕТА, по которой разложен шаг углов. Направление берёт ВЗГЛЯД, а без
     него — КУРС: глаз смотрит туда, куда едет, и это не заглушка, а объявление умолчания вслух.
     ⚠ Тот же круг, что `_fov_cells` строит от пиксельной фовеи, но объявленный СРАЗУ в углах —
     там, где живёт всё остальное."""
     ty = np.asarray(th[0], float)[:, None]
     tx = np.asarray(th[1], float)[None, :]
-    r = math.radians(max(float((law or {}).get("fovea_deg", 4.0)), 1e-3))
+    r = math.radians(max(fovea_deg(law, hw), 1e-3))
     gy, gx = (0.0, 0.0) if gaze is None else (float(gaze[0]), float(gaze[1]))
     return np.hypot(ty - gy, tx - gx) <= r
 
@@ -1375,9 +1375,12 @@ def _scene_for(depth=None, law=None, image=None, noise=None, scene=None):
     from process.eye_field import retina_angles
     d = np.asarray(depth, dtype=float) if depth is not None else None
     lw = dict(law or {})
-    lw.setdefault("fov_deg", 60.0)
-    lw.setdefault("horizon_frac", 0.5)
-    lw.setdefault("eye_h", 1.5)
+    # ⊗⊗⊗⊗ ЗДЕСЬ СТОЯЛИ ТРИ УМОЛЧАНИЯ (60° · 0.5 · 1.5 м), И ЭТО БЫЛА ЛОЖЬ КОНСТАНТОЙ. Величина,
+    # которой источник не объявил, не «примерно такая» — её НЕТ, и орган, которому она нужна,
+    # обязан молчать, а не отвечать по среднему. Три числа вдобавок устарели молча: 1.5 м есть
+    # прежняя высота глаза, сменившаяся 08-23 на 2.04.
+    if not all(k in lw for k in ("fov_deg", "horizon_frac", "heading_frac", "eye_h")):
+        return None
     if scene is not None and getattr(scene, "th_y", None) is not None:
         return scene, lw, scene.th_y, scene.th_x      # ⊙ живая сцена — второй раз не считаем
     if d is None:
@@ -1385,10 +1388,10 @@ def _scene_for(depth=None, law=None, image=None, noise=None, scene=None):
     fpx = 0.5 * d.shape[1] / max(math.tan(math.radians(float(lw["fov_deg"])) * 0.5), 1e-9)
     # ⊙ ДВЕРЬ СУДЬЯМ: своя сцена строится ТЕМ ЖЕ законом, но со взглядом ПРЯМО — у пробы без
     #   живого тракта своего взгляда нет, и выдумывать его нечем.
-    _hf = float(lw.get("horizon_frac", 0.5))
-    _xf = float(lw.get("heading_frac", 0.5))
+    _hf = float(lw["horizon_frac"])
+    _xf = float(lw["heading_frac"])
     ty, tx = retina_angles(
-        float(lw.get("fovea_deg", 4.0)), math.degrees(math.atan(1.0 / fpx)),
+        fovea_deg(lw, d.shape[:2]), math.degrees(math.atan(1.0 / fpx)),
         math.atan(_xf * d.shape[1] / fpx), math.atan((1.0 - _xf) * d.shape[1] / fpx),
         math.atan(_hf * d.shape[0] / fpx), math.atan((1.0 - _hf) * d.shape[0] / fpx))
     # ⊙ Ошибка переносится на углы ТОЙ ЖЕ выборкой, что и карта: у кого две выборки, у того две
@@ -2438,9 +2441,9 @@ class VideoStream:
         _sg = np.where(np.isfinite(_sg) & (_sg > 0), _sg, max(_sm, 1e-9))
         _sp = np.hypot(_dy, _dx) / _sg
         _law = getattr(self, "_depth_law", None) or {}
-        _thf = math.radians(max(float(_law.get("fovea_deg", 4.0)), 1e-3))
         _lt = getattr(self, "_look_target", None)
         _hw = np.shape(self._frames[-1])[:2] if getattr(self, "_frames", None) else (1.0, 1.0)
+        _thf = math.radians(max(fovea_deg(_law, _hw), 1e-3))
         _ty0, _tx0 = _gaze_pose(_law, _hw, _lt) if _lt is not None else (0.0, 0.0)
         _dy = (np.asarray(_sc.th_y, float)[:, None] - _ty0) / _thf
         _dx = (np.asarray(_sc.th_x, float)[None, :] - _tx0) / _thf
@@ -2986,7 +2989,7 @@ class VideoStream:
                 # класс уже стои́т записанным в `scene.feed_sampled`.
                 from process.affordance_field import Z_MAX as _ZMH2
                 _lw2 = depth_law or getattr(self, "_depth_law", None) or {}
-                _eh2 = float(_lw2.get("eye_h", 1.5)) or 1.5
+                _eh2 = float(_lw2["eye_h"])
                 # ⊙ `q` есть ОБРАТНАЯ ДАЛЬНОСТЬ в высотах глаза ⇒ метры суть `h/q`, одно деление.
                 # Прежняя запись шла через шкалу близости и её потолок, и первая её редакция читала
                 # близость КАК диспаритет — правдоподобно и ложно. Теперь перепутать нечего: у
@@ -2997,7 +3000,7 @@ class VideoStream:
                 _zpr = np.maximum(np.where(np.isfinite(_zpr), _zpr,
                                            float(_ZMH2) * _eh2), 0.5)
                 _dly = _undo_travel(_pvs, self._v_body * _dt_b * rel_thick, _zpr,
-                                    (float(_lw2.get("horizon_frac", 0.5)) * np.shape(lk.src)[0],
+                                    (float(_lw2["horizon_frac"]) * np.shape(lk.src)[0],
                                      0.5 * np.shape(lk.src)[1]),
                                     shift=(0.0, float(self._ego_dx)))
                 _dly_b = _hb
@@ -3175,7 +3178,7 @@ class VideoStream:
         # вопрос, на который тело отвечает лучше (мерено: corr(газ, g_lon) +0.75…0.85 против
         # corr(зум, g_lon) −0.51…−0.56).
         _f_ego = 0.5 * float(np.shape(frame)[1]) / max(math.tan(math.radians(
-            float((depth_law or getattr(self, "_depth_law", None) or {}).get("fov_deg", 90.0))
+            float((depth_law or getattr(self, "_depth_law", None))["fov_deg"])
         ) * 0.5), 1e-9)
         dx = int(round(float(self._ego_dx)))      # ⊙ ТА ЖЕ величина, что читало стерео выше
         self._yaw_acc = 0.0                       # интеграл принадлежит ОДНОМУ толстому интервалу
@@ -3412,7 +3415,6 @@ class VideoStream:
             elif _nz_src is not None:
                 noise_f = _nz_src
             _floor_ang = _floor_q_angles(_thy)
-            law = dict(law, fovea_deg=_fovea_deg)
         if _wf is not None and _lw:
             # ⊙⊙⊙⊙ СЕТЧАТКА ОБЪЯВЛЯЕТСЯ ПЕРВОЙ, И ДАННЫЕ ИДУТ К НЕЙ, А НЕ НАОБОРОТ. Клетки
             # заданы углами (`EyeField.retina`), их число ВЫВЕДЕНО из законов обеих камер, и
@@ -3444,7 +3446,7 @@ class VideoStream:
             _hw = np.shape(_wf)[:2]
             _fpw = 0.5 * _hw[1] / max(math.tan(math.radians(float(_lw["fov_deg"])) * 0.5), 1e-9)
             _down = math.degrees(math.atan(
-                (1.0 - float(_lw.get("horizon_frac", 0.5))) * _hw[0] / _fpw))
+                (1.0 - float(_lw["horizon_frac"])) * _hw[0] / _fpw))
             fobj.retina(_lw, _hw, _fovea_deg,
                         pose=_gaze_pose(law, np.shape(lk.src)[:2], getattr(self, "_gaze", None)),
                         step_deg=_step0)
@@ -3517,7 +3519,7 @@ class VideoStream:
             # шаг клетки в центре, где он и мерен острым глазом.
             dxf, dyf = dxf * (_fn_step := 1.0), dyf * _fn_step
             _floor_ang = _floor_q_angles(_thy)
-            law = dict(_lw, fovea_deg=_fovea_deg)   # ⊙ единица эксцентриситета едет вместе с законом
+            law = dict(_lw)
         return (_img_field, _floor_ang, _thy, _thx, law, dxf, dyf,
                 depth_f, noise_f)
 
@@ -3554,7 +3556,7 @@ class VideoStream:
                 fig_sigma=_fs_ang,
                 tex_edge=getattr(self, "_tex_edge_ang", None),
                 img=_img_field,
-                travel=max(float(spd) * float(law.get("v_design", 1.0))
+                travel=max(float(spd) * float(law["v_design"])
                            * float(rel_thick) * 0.18, 0.0),
                 dt=float(rel_thick) * 0.18)
         self._last_field = fobj.build(depth_f, image=_img_field,
@@ -3743,7 +3745,7 @@ class VideoStream:
         # воспользоваться — отсюда и невозможность подать задержанный вид в сшивку.
         # ⊙окно: читают стерео (`delayed`), поле (`ego_dx_px`) и остаток — все ОДНУ величину.
         self._ego_dx = (0.5 * float(np.shape(frame)[1]) / max(math.tan(math.radians(
-            float((depth_law or getattr(self, "_depth_law", None) or {}).get("fov_deg", 90.0))
+            float((depth_law or getattr(self, "_depth_law", None))["fov_deg"])
         ) * 0.5), 1e-9)) * math.tan(self._yaw_acc) if abs(self._yaw_acc) < 1.2 else 0.0
         # GROUND-TRUTH depth (the sim's own geometry; a real depth camera would land here too) — fresh
         # EVERY tick, thin included: it rides the source's render for free, and the collision reflex
@@ -3869,10 +3871,14 @@ class VideoStream:
                 # ⊙ Заодно отсюда следует ЦЕНА: единица эксцентриситета сжимается вместе с шагом,
                 # поэтому клеток становится не вчетверо больше, а ×1.62 — и стоимость углового
                 # этажа растёт по ней, а не по пикселям (`vision_scaling_probe` знает это число).
-                from process.saccade import fovea_radius as _fov_r_law
                 _shp = np.shape(lk.src)[:2]
-                _f_src = 0.5 * _shp[1] / max(math.tan(math.radians(float(law["fov_deg"])) * 0.5), 1e-9)
-                _fovea_deg = math.degrees(math.atan(_fov_r_law(_shp) / _f_src))
+                _fovea_deg = fovea_deg(law, _shp)
+                # ⊗⊗⊗⊗ ВЫВЕДЕННАЯ ВЕЛИЧИНА КЛАДЁТСЯ В ЗАКОН ЗДЕСЬ, В МЕСТЕ РОЖДЕНИЯ, И ХРАНИМЫЙ
+                # ЗАКОН СТАНОВИТСЯ ПОЛНЫМ. До 08-24 она вбрасывалась ДВАЖДЫ вниз по тику, а
+                # `self._depth_law` оставался без неё — значит закон ходил по тракту в ДВУХ
+                # состояниях, и всякий читатель сырого получал выдуманные `4.0°`. Тот же класс,
+                # что горизонт: одна величина, два места, и разойтись им негде было только потому,
+                # что второе врало молча.
                 law = dict(law)
                 # ⊙ ОДНО поле на все тики — оно несёт краткую пространственную память; заводится
                 # ЗДЕСЬ, потому что сетчатку объявляет оно же, а данные выбираются уже по её углам.
@@ -3889,8 +3895,8 @@ class VideoStream:
                 # ⊙ ТА ЖЕ ВЕЛИЧИНА, ДРУГОЙ ИСТОЧНИК: доля проектного темпа, но прожитая телом, а не
                 # угаданная по асфальту. Единица не меняется — `v_design` объявлен в высотах глаза
                 # в секунду, тело даёт м/с, высота глаза объявлена тем же контрактом.
-                _vb_h = float(getattr(self, "_v_body", 0.0)) / max(float(law.get("eye_h", 1.5)), 1e-6)
-                spd = float(max(0.05, _vb_h / max(float(law.get("v_design", 1.0)), 1e-6)))
+                _vb_h = float(getattr(self, "_v_body", 0.0)) / max(float(law["eye_h"]), 1e-6)
+                spd = float(max(0.05, _vb_h / max(float(law["v_design"]), 1e-6)))
                 # ⊗⊗⊗⊗ ФИГУРА НА СЕТКЕ ПОЛЯ СЧИТАЕТСЯ ЗДЕСЬ, ОДИН РАЗ, И ЕЁ ЧИТАЮТ ОБА ПОТРЕБИТЕЛЯ.
                 # Прежде «что торчит» отвечалось на этой плотности ДВАЖДЫ и РАЗНЫМИ вопросами:
                 # поле — ходом (`figure`), а движители — снесённым `ground_domain` (медиана строки ⊕
@@ -4180,7 +4186,7 @@ class VideoStream:
         if thin:
             _sc_t = getattr(self, "_scene", None)
             if _sc_t is not None and getattr(_sc_t, "z", None) is not None:
-                _eh_t = float((depth_law or getattr(self, "_depth_law", None) or {}).get("eye_h", 1.5))
+                _eh_t = float((depth_law or getattr(self, "_depth_law", None))["eye_h"])
                 _v_h = float(getattr(self, "_v_body", 0.0)) / max(_eh_t, 1e-6)
                 _sc_t.carry(max(_v_h * float(dt or 0.06), 0.0))
         if thin:
@@ -4219,11 +4225,11 @@ class VideoStream:
         # ⊙ СВОЯ СКОРОСТЬ — ОТ ТЕЛА (`_v_body`, интеграл продольного ускорения), а не из картинки:
         # зум к темпу почти слеп (r ~ 0.12), а «темп по земле» давал ×0.206 от истины.
         _law = getattr(self, "_depth_law", None) or {}
-        _vb = float(getattr(self, "_v_body", 0.0)) / max(float(_law.get("eye_h", 1.5)), 1e-6)
+        _vb = float(getattr(self, "_v_body", 0.0)) / max(float(_law["eye_h"]), 1e-6)
         # ⊙окно: `_pace_raw` — темп ДО сглаживания, читают `drive_reference_probe` и
         #        `confidence_scale_probe`; объявление тем же именем стои́т при рождении поля.
         self._pace_raw = self._pace_abs = float(
-            _vb / max(float(_law.get("v_design", 1.0)), 1e-6))
+            _vb / max(float(_law["v_design"]), 1e-6))
         self.rt.hear_self_motion(float(np.clip(self._pace_abs, 0.05, 1.0)))
         # СВОЁ ДВИЖЕНИЕ, КАКИМ ЕГО ПРОЖИЛО ТЕЛО, а не каким его показала картинка: с 08-17 сюда
         # приходит `ω = g_lat/v` ⊕ `_v_body`, то есть акт и вестибуляр, а не измерение по кадру.

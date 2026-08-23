@@ -44,6 +44,8 @@ import math
 
 import numpy as np
 
+from process.retina_ops import fovea_deg
+
 from process.affordance_field import _GATE_K, R_MIN as R_MIN_H, wave_field
 from process.affordance_field import Z_MAX as Z_MAX_H
 # ⊗ `figure` · `regions` · `extend_by_look` БОЛЬШЕ НЕ ИМПОРТИРУЮТСЯ: все три отвечают на вопрос
@@ -233,8 +235,8 @@ class EyeField:
         """
         _h, _w = int(frame_hw[0]), int(frame_hw[1])
         _f = 0.5 * _w / max(math.tan(math.radians(float(law["fov_deg"])) * 0.5), 1e-9)
-        _hf = float(law.get("horizon_frac", 0.5))
-        _xf = float(law.get("heading_frac", 0.5))
+        _hf = float(law["horizon_frac"])
+        _xf = float(law["heading_frac"])
         _pit, _yaw = float(pose[0]), float(pose[1])
         # ⊙ ЧЕТЫРЕ СТОРОНЫ ИСТОЧНИКА — В УГЛАХ, и от них вычитается собственный поворот глаза.
         _up = math.atan(_hf * _h / _f) + _pit
@@ -1078,9 +1080,9 @@ class EyeField:
         # поле обязано перестать резать кадр и начать спрашивать направления, как сцена.
         # ⚠ Пока этого нет, сетка у поля своя, и класс «две длины ⇒ две правды» остаётся открытым.
         r0, nr = self._grid(h, w, float(law["fov_deg"]),
-                            float(law.get("horizon_frac", 0.5)),
-                            float(law.get("heading_frac", 0.5)),
-                            float(law.get("fovea_deg", 0.0)))
+                            float(law["horizon_frac"]),
+                            float(law["heading_frac"]),
+                            fovea_deg(law, (h, w)))
         # ⊗⊗⊗⊗ ИЗМЕРЕННАЯ ДАЛЬНОСТЬ КЛЕТКИ, если канал её объявил. Дальность СТРОКИ (`f/dy`) верна
         # ровно для ПОЛА; всё, что из пола торчит, лежит БЛИЖЕ, а поле до 08-13 ставило его на
         # дальность строки. Приходит в тех же ВЫСОТАХ ГЛАЗА, поэтому сравнимо напрямую, и закон

@@ -105,8 +105,8 @@ def _floor_q_rows(n_rows: int, n_cols: int, law):
     пола ПО ПОСТРОЕНИЮ. Ноль здесь ТОЧЕН, а не мал: это и делает ветвь обнаружения законной."""
     law = law or {}
     f_px = 0.5 * float(n_cols) / max(
-        math.tan(math.radians(float(law.get("fov_deg", 90.0))) * 0.5), 1e-6)
-    dy = np.arange(int(n_rows), dtype=float) - float(law.get("horizon_frac", 0.5)) * float(n_rows)
+        math.tan(math.radians(float(law["fov_deg"])) * 0.5), 1e-6)
+    dy = np.arange(int(n_rows), dtype=float) - float(law["horizon_frac"]) * float(n_rows)
     return np.maximum(dy, 0.0) / max(f_px, 1e-9)
 
 def _read_coherence(frames):
@@ -376,6 +376,22 @@ def _shift(a, dy, dx):
     return out
 
 
+def fovea_deg(law, hw) -> float:
+    """УГЛОВОЙ РАДИУС ФОВЕИ — ВЫВОДИТСЯ ИЗ ПЛОТНОСТИ ИСТОЧНИКА, А НЕ ОБЪЯВЛЯЕТСЯ ИМ.
+
+    ⊗⊗⊗⊗ ДО 08-24 ЭТА ВЕЛИЧИНА ЕЗДИЛА В ЗАКОНЕ, И ЭТО БЫЛО НЕВЕРНО ПО РОДУ. Закон есть контракт
+    ИСТОЧНИКА — что он не может знать сам: угол, посадка, разнос глаз. Радиус фовеи источник не
+    объявляет: он есть `atan(r_фовеи / f)`, где `r` в ПИКСЕЛЯХ (`saccade.fovea_radius` — «густо,
+    но мало»), а `f` — фокус того же кадра. Выводимое, положенное в контракт, немедленно завело
+    ДВА СОСТОЯНИЯ закона: вброшенное вниз по тику и сырое, — а читатели сырого получали выдуманные
+    `4.0°`. Среди них был ВЗГЛЯД, который живёт в ТОНКОМ тике, то есть до объявления сетчатки, и
+    потому не мог получить настоящее значение НИКОГДА.
+    ⇒ вывод один, дом один, в законе этой величины больше нет."""
+    from process.saccade import fovea_radius as _fov_r
+    f = 0.5 * float(hw[1]) / max(math.tan(math.radians(float(law["fov_deg"])) * 0.5), 1e-9)
+    return math.degrees(math.atan(_fov_r(hw) / max(f, 1e-9)))
+
+
 def optic_frame(law, hw):
     """ОПТИКА ИСТОЧНИКА ОДНИМ ЧТЕНИЕМ — (фокус в пикселях, точка схода: столбец, строка).
 
@@ -397,8 +413,8 @@ def optic_frame(law, hw):
     `law or {}`). Снимать надо там, а не здесь."""
     h, w = int(hw[0]), int(hw[1])
     law = law or {}
-    f = 0.5 * w / max(math.tan(math.radians(float(law.get("fov_deg", 60.0))) * 0.5), 1e-9)
-    return f, float(law.get("heading_frac", 0.5)) * w - 0.5, float(law.get("horizon_frac", 0.5)) * h
+    f = 0.5 * w / max(math.tan(math.radians(float(law["fov_deg"])) * 0.5), 1e-9)
+    return f, float(law["heading_frac"]) * w - 0.5, float(law["horizon_frac"]) * h
 
 
 def footprint_edges(law, th_y, th_x, hw):

@@ -41,6 +41,13 @@ from process.affordance_field import Z_MAX as _Z_MAX_H     # noqa: E402
 _V_DESIGN_MS = 8.3            # design pace ≈ 30 km/h city cruise, in METRES/s — сторона МИРА
 _DEPTH_SCALE = 16.0           # bumper-row nearness family (drive_world parity)
 
+#: ⊙⊙ РАЗНОС ГЛАЗ ЭТОЙ СТОЙКИ, м — ОБЪЯВЛЕНИЕ, а не настройка. До 08-24 стояло
+#: `cfg.get("baseline", 0.12)`, но ключа `baseline` не кладёт в cfg НИ ОДНО место в дереве:
+#: умолчание и было единственным значением, лишь изображая настраиваемость. Врать константой
+#: нельзя даже себе — величина либо объявлена, либо её нет.
+CARLA_BASELINE_M = 0.12
+
+
 
 # ⊗⊗⊗⊗ ВЫСОТА ГЛАЗА БЫЛА ОБЪЯВЛЕНА ДВАЖДЫ, И ВТОРОЕ ОБЪЯВЛЕНИЕ ПРАВИЛО ЧУЖИМ МИРОМ. `EYE_H_M`
 # здесь — высота камеры CARLA; `metadrive_world._SENSOR_OFFSET[2]` — высота камеры MetaDrive, и
@@ -214,7 +221,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
         # СУБСТРАТ на своей стороне (`drive_runner`, где он и знает, чем смотрит).
         _CAM_FOV, _CAM_Z = 90.0, 1.6
         _EYES = bool(cfg.get("eyes", True))            # ⊙ даровая снята умолчанием 08-12
-        _BASE = float(cfg.get("baseline", 0.12))       # разнос глаз, м — геометрия источника
+        _BASE = CARLA_BASELINE_M                       # разнос глаз, м — геометрия источника
 
         def cam(kind, w, h, x=1.3, z=_CAM_Z, yaw=0.0, y=0.0):
             cb = bp.find(kind)

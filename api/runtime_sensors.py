@@ -642,9 +642,14 @@ class SensorsMixin:
         import numpy as _np
         from process.video import _scene_for, _scene_masks
         _law = law or getattr(getattr(self, "_video_stream", None), "_depth_law", None)
+        # ⊗⊗⊗⊗ ЗДЕСЬ ИЗГОТАВЛИВАЛСЯ ЦЕЛЫЙ ЗАКОН ИЗ ВОЗДУХА (60° · 0.5 · 1.5 м, помеченный
+        # `declared: False`). Пометка не спасает: помеченная ложь остаётся ложью, а числа шли в
+        # сетчатку, в приор пола и в дальность наравне с объявленными. Источник, не объявивший
+        # своей оптики, не «смотрит горизонтально с полутора метров» — он НЕ ОБЪЯВИЛ ЕЁ, и орган,
+        # которому она нужна, обязан молчать. ⊙ 1.5 м вдобавок было прежней высотой глаза,
+        # сменившейся 08-23 на 2.04, — умолчание молча устарело, как и положено умолчанию.
         if not _law:
-            _law = {"fov_deg": 60.0, "horizon_frac": 0.5, "eye_h": 1.5,
-                    "declared": False}     # ⊙окно: закон НЕ объявлен источником; читает `object_vitals_probe`
+            return None, None, None
         try:
             got = _scene_for(depth, _law, arr, noise, scene)
         except Exception:
@@ -815,9 +820,9 @@ class SensorsMixin:
             # ⊙ Взгляд объявлен долей КАДРА; в углы он переводится тем же законом, что и всё
             #   остальное — через тангенс своей доли поля.
             _law = getattr(_vs, "_depth_law", None) or {"fov_deg": 90.0}
-            _half = _np.radians(float(_law.get("fov_deg", 90.0)) * 0.5)
+            _half = _np.radians(float(_law["fov_deg"]) * 0.5)
             _gx = _np.arctan((float(_gz[0]) - 0.5) * 2.0 * _np.tan(_half))
-            _gy = _np.arctan((float(_gz[1]) - float(_law.get("horizon_frac", 0.5)))
+            _gy = _np.arctan((float(_gz[1]) - float(_law["horizon_frac"]))
                              * 2.0 * _np.tan(_half))
             _yy, _xx = _np.nonzero(_np.asarray(m, bool))
             if _yy.size == 0:
@@ -1392,15 +1397,15 @@ class SensorsMixin:
         _gz = None
         if _fv is not None and th is not None and th[0] is not None:
             _f_o = 0.5 * _np.shape(arr)[1] / max(_math_o.tan(_math_o.radians(
-                float(_law.get("fov_deg", 60.0))) * 0.5), 1e-9)
-            _gz = (_math_o.atan((float(_fv["cy"]) - float(_law.get("horizon_frac", 0.5)))
+                float(_law["fov_deg"])) * 0.5), 1e-9)
+            _gz = (_math_o.atan((float(_fv["cy"]) - float(_law["horizon_frac"]))
                                 * _np.shape(arr)[0] / _f_o),
-                   _math_o.atan((float(_fv["cx"]) - float(_law.get("heading_frac", 0.5)))
+                   _math_o.atan((float(_fv["cx"]) - float(_law["heading_frac"]))
                                 * _np.shape(arr)[1] / _f_o))
         _look, _skip = masks, 0
         if th is not None and th[0] is not None:
             from process.video import _fovea_cells
-            _fc = _fovea_cells(th, _law, _gz)
+            _fc = _fovea_cells(th, _law, _np.shape(arr)[:2], _gz)
             _look = [m for m in masks if _np.shape(m) == _np.shape(_fc)
                      and bool((_np.asarray(m, dtype=bool) & _fc).any())]
             _skip = len(masks) - len(_look)
@@ -4098,9 +4103,9 @@ class SensorsMixin:
         _lw3 = getattr(_vs3, "_depth_law", None)
         if _lw3:
             _vms = (float(getattr(_vs3, "_pace_abs", 0.0) or 0.0)
-                    * float(_lw3.get("v_design", 0.0)) * float(_lw3.get("eye_h", 0.0)))
+                    * float(_lw3["v_design"]) * float(_lw3["eye_h"]))
             if _vms > 0.0:
-                _fov3 = float(_lw3.get("fov_deg", 90.0))
+                _fov3 = float(_lw3["fov_deg"])
                 _tau3 = max(float(getattr(self, "_tau_act", 0.0) or 0.0), 1e-3)
                 _om3 = float(getattr(self, "_lived_turn", 0.0) or 0.0) / _vms
                 _look = float(_np.clip(_np.degrees(_om3 * _tau3), -0.5 * _fov3, 0.5 * _fov3))
