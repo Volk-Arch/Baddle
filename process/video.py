@@ -27,7 +27,7 @@ import numpy as np
 from process.retina_ops import (  # noqa: F401
     _block_max, _close_gaps, _disparity_to_q, _feature_edge, _floor_disparity,
     gather_angles, q_per_px,
-    _floor_q_rows,
+    _floor_q_rows, optic_frame,
     _floor_q_angles, _grey, _motion_energy_coherence,
     _opponent_field, _read_coherence, _shift, _up_mask)
 
@@ -114,9 +114,9 @@ def _sample_angles(arr, law, th_y, th_x, order: int = 1):
     from scipy.ndimage import map_coordinates
     a = np.asarray(arr, dtype=float)
     h, w = a.shape[0], a.shape[1]
-    f = 0.5 * w / max(math.tan(math.radians(float(law["fov_deg"])) * 0.5), 1e-9)
-    cc = (float(law.get("heading_frac", 0.5)) * w - 0.5) + f * np.tan(np.asarray(th_x))[None, :]
-    rr = float(law.get("horizon_frac", 0.5)) * h + f * np.tan(np.asarray(th_y))[:, None]
+    f, cx, cy = optic_frame(law, (h, w))
+    cc = cx + f * np.tan(np.asarray(th_x))[None, :]
+    rr = cy + f * np.tan(np.asarray(th_y))[:, None]
     cc, rr = np.broadcast_arrays(cc, rr)
     out = map_coordinates(a, [rr, cc], order=order, mode="constant", cval=np.nan)
     out[(cc < 0) | (cc > w - 1) | (rr < 0) | (rr > h - 1)] = np.nan
@@ -141,13 +141,9 @@ def _onto_wide(arr, law_n, law_w, hw_w, order: int = 1):
     a = np.asarray(arr, dtype=float)
     hn, wn = a.shape[0], a.shape[1]
     hw, ww = int(hw_w[0]), int(hw_w[1])
-    f_n = 0.5 * wn / max(math.tan(math.radians(float(law_n["fov_deg"])) * 0.5), 1e-9)
-    f_w = 0.5 * ww / max(math.tan(math.radians(float(law_w["fov_deg"])) * 0.5), 1e-9)
+    f_n, c0n, r0n = optic_frame(law_n, (hn, wn))
+    f_w, c0w, r0w = optic_frame(law_w, (hw, ww))
     k = f_n / f_w
-    c0n = float(law_n.get("heading_frac", 0.5)) * wn - 0.5
-    r0n = float(law_n.get("horizon_frac", 0.5)) * hn
-    c0w = float(law_w.get("heading_frac", 0.5)) * ww - 0.5
-    r0w = float(law_w.get("horizon_frac", 0.5)) * hw
     rr, cc = np.mgrid[0:hw, 0:ww].astype(np.float64)
     cn = c0n + k * (cc - c0w)
     rn = r0n + k * (rr - r0w)
@@ -1241,9 +1237,7 @@ def _pixel_cells(law, th_y, th_x, hw):
     всякий второй способ перевести неизбежно разъедется с первым — дом это уже ловил маской, у
     которой IoU с вещью выходил 0.000 при 179 масках в кадре."""
     th, tw = int(hw[0]), int(hw[1])
-    f = 0.5 * tw / max(math.tan(math.radians(float((law or {}).get("fov_deg", 60.0))) * 0.5), 1e-9)
-    cx = float((law or {}).get("heading_frac", 0.5)) * tw - 0.5
-    cy = float((law or {}).get("horizon_frac", 0.5)) * th
+    f, cx, cy = optic_frame(law, hw)
     ax = np.arctan((np.arange(tw) - cx) / f)
     ay = np.arctan((np.arange(th) - cy) / f)
     # ⊗⊗⊗⊗ ГРАНИЦА КОРЗИНЫ — СЕРЕДИНА МЕЖДУ КЛЕТКАМИ, А НЕ САМА КЛЕТКА. Здесь стоял
@@ -1270,10 +1264,7 @@ def _cell_pixels(law, th_y, th_x, hw):
     (она круг В ПИКСЕЛЯХ, а спрашивают её у клеток) и равномерное поле V1, которое живёт на кадре.
     Держать у каждого свой перевод значило бы завести три правды об одном — дом это уже ловил
     маской, у которой IoU с вещью выходил 0.000 при 179 масках в кадре."""
-    th, tw = int(hw[0]), int(hw[1])
-    f = 0.5 * tw / max(math.tan(math.radians(float((law or {}).get("fov_deg", 60.0))) * 0.5), 1e-9)
-    cx = float((law or {}).get("heading_frac", 0.5)) * tw - 0.5
-    cy = float((law or {}).get("horizon_frac", 0.5)) * th
+    f, cx, cy = optic_frame(law, hw)
     return (cy + np.tan(np.asarray(th_y, float)) * f,
             cx + np.tan(np.asarray(th_x, float)) * f)
 
