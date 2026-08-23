@@ -105,9 +105,14 @@ S_HORIZON = 18; S_HEADING = 19
 # кольцевой молчал, и различить два пути было нечем: ноль есть законное значение на прямой.
 # ⊙ Потребители названы ДО провода и оба живые: `runtime_sensors._feel_load` (прожитая перегрузка →
 # `_lived_turn`, `vest_lat`) и `video._intake_frame_step` (`ω = g_lat/v`, свой поворот без картинки).
-# ⚠ Гироскоп и продольная ось акселерометра ЦЕЛИКОМ сюда НЕ кладутся: у них потребителя пока нет,
-# а величина без потребителя есть мёртвый провод — они ждут V13 ⑥ (согласие трёх), где у них работа.
+# ⚠ Оставшиеся оси гироскопа (крен и тангаж) сюда НЕ кладутся: у них потребителя нет, а величина
+# без потребителя есть мёртвый провод — они ждут V13 ⑥ целиком (согласие трёх).
 S_G_LAT = 20; S_G_LON = 21
+# ⊙ РЫСКАНИЕ СВОИМ ЧИСЛОМ, а не делением. У CARLA это ГИРОСКОП (`sensor.other.imu`, полукружные
+# каналы), у MetaDrive — своё поле `yaw_rate`. Мерено 08-25 на живой CARLA: гироскоп даёт corr
+# **+0.821** с истиной мира при СКО 0.157 рад/с против её 0.158, а деление `g_lat/v` — corr **+0.122**
+# при СКО **1.229**, то есть ВОСЕМЬМЕРО шумнее судимой величины.
+S_YAW = 22
 _META_N = 32
 
 _LIGHT_ENUM = {"green": 0.0, "red": 1.0}
@@ -294,6 +299,11 @@ class DriveRing:
         if meta is not None:
             law["horizon_frac"] = float(meta[S_HORIZON])
             law["heading_frac"] = float(meta[S_HEADING])
+            # ⊙ ТЕЛО ЕДЕТ ТЕМ ЖЕ КАДРОМ, что и поза глаза, и по той же причине: обе суть факты
+            # ЭТОГО МИГА, и разъехаться с картинкой им нельзя.
+            law["g_lat"] = float(meta[S_G_LAT])
+            law["g_lon"] = float(meta[S_G_LON])
+            law["yaw_rate"] = float(meta[S_YAW])
         return law
 
     def latest(self) -> "dict | None":
@@ -556,6 +566,7 @@ def _meta_from(world, sim_time: float, nav: float) -> "np.ndarray":
     # с ней ровно как разъезжалась поза глаза до 08-14.
     m[S_G_LAT] = float(getattr(world, "g_lat", 0.0))
     m[S_G_LON] = float(getattr(world, "g_lon", 0.0))
+    m[S_YAW] = float(getattr(world, "yaw_rate", 0.0))
     return m
 
 

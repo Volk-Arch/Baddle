@@ -266,7 +266,7 @@ class DriveRun(_RunBase):
                         nav=self.world.nav_hint(),        # знаки/навигатор — дорога за пределами взгляда
                         depth_law=self.world.depth_law(),  # sensor contract (nearness law + design pace)
                         crashed=crashed, crash_speed=crash_speed,
-                        crash_kinds=crash_kinds, g_lat=self.world.g_lat, g_lon=self.world.g_lon,
+                        crash_kinds=crash_kinds,
                         offroad=bool(getattr(self.world, "offroad", False)),  # УРОВЕНЬ, не удар
                         skip_recall=True, dt=step_dt, thin=not thick)
                     m = trace.get("motor") or {}
@@ -433,8 +433,7 @@ class FreeRun(_RunBase):
 
     # ── the MAGNO sampler — thin ticks only, never waits for recognition ────
     def _loop(self) -> None:
-        from process.drive_host import (H_FPS_EMA, S_G_LAT, S_G_LON, S_NAV, S_SIM_TIME,
-                                        S_SPEED)
+        from process.drive_host import H_FPS_EMA, S_NAV, S_SIM_TIME, S_SPEED
         try:
             if not self._await_world():
                 return
@@ -471,12 +470,6 @@ class FreeRun(_RunBase):
                     slot["retina"],
                     nav=float(slot["meta"][S_NAV]),
                     depth_law=self.ring.depth_law(slot["meta"]),   # ⊙ поза глаза — из меты КАДРА
-                    # ⊗⊗⊗⊗ ТЕЛА ЗДЕСЬ НЕ БЫЛО. Внутрипроцессный путь передаёт `g_lat`/`g_lon`
-                    # (выше), кольцевой — не передавал, и субстрат получал умолчание `0.0` ⇒
-                    # `ω = g_lat/v` тождественно ноль на ВСЕЙ живой CARLA, то есть своё вращение
-                    # приходилось восстанавливать из картинки ровно там, где 08-18 доказано, что
-                    # оттуда оно не восстанавливается. Ноль законен на прямой, поэтому молчало.
-                    g_lat=float(slot["meta"][S_G_LAT]), g_lon=float(slot["meta"][S_G_LON]),
                     crashed=crashed, crash_speed=crash_speed, crash_kinds=crash_kinds,
                     skip_recall=True, dt=dt, thin=True)
                 m = trace.get("motor") or {}

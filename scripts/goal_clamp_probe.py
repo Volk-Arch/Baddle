@@ -92,7 +92,7 @@ def run_one(seed: int, clamped: bool):
         if not _thin:
             kw["frame_right"] = world.render_right()
         kw.update(depth_law=world.depth_law(), crashed=crashed, crash_speed=cspeed,
-                  crash_kinds=kinds, g_lat=float(world.g_lat), g_lon=float(world.g_lon),
+                  crash_kinds=kinds,
                   offroad=bool(world.offroad), skip_recall=True, dt=0.06, thin=_thin)
         tr = rt.feed_video_frame(frame, **{k: v for k, v in kw.items() if k in accepts})
         m = tr.get("motor") or {}

@@ -40,7 +40,7 @@ def run():
         w.step(0.06, steer=st, throttle=th); fr = w.render()
         c, cs, kk = w.take_hits(); thin = (i % 3 != 0)
         kw = dict(semantic=w.semantic, nav=float(w.nav_hint()), depth_law=w.depth_law(), crashed=c,
-                  crash_speed=cs, crash_kinds=kk, g_lat=float(w.g_lat), g_lon=float(w.g_lon),
+                  crash_speed=cs, crash_kinds=kk,
                   offroad=bool(w.offroad), skip_recall=True, dt=0.06, thin=thin)
         if not thin: kw["frame_right"] = w.render_right()
         rt.feed_video_frame(fr, **{k2: v for k2, v in kw.items() if k2 in acc})

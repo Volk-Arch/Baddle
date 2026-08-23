@@ -111,7 +111,7 @@ def _live_frames(n):
         thin = (i % 3 != 0)
         kw = dict(semantic=w.semantic, nav=float(w.nav_hint()),
                   depth_law=w.depth_law(), crashed=crashed, crash_speed=cspeed,
-                  crash_kinds=kinds, g_lat=float(w.g_lat), g_lon=float(w.g_lon),
+                  crash_kinds=kinds,
                   offroad=bool(w.offroad), skip_recall=True, dt=0.06, thin=thin)
         if not thin:
             kw["frame_right"] = w.render_right()

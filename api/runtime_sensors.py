@@ -3637,7 +3637,15 @@ class SensorsMixin:
 
     def feed_video_frame(self, frame, focus=None, frame_right=None, semantic=None,
                          nav=0.0, depth_law=None, crashed=False, crash_speed=0.0, crash_kinds=0,
-                         g_lat=0.0, g_lon=0.0, offroad=False,
+                         # ⊗⊗⊗⊗ `g_lat`/`g_lon` СТОЯЛИ ЗДЕСЬ И УБРАНЫ 08-25. Тело приезжает СВОИМ
+                         # ЗАКОНОМ (`depth_law`), тем же, каким уже приезжали живая поза глаза и
+                         # живая высота, и по той же причине: это факты ЭТОГО МИГА, и разъехаться
+                         # с картинкой им нельзя. Отдельными аргументами их подавали 26 мест в пяти
+                         # разных формах, каждое лезло в мир само — и кольцевой путь не подавал
+                         # вовсе, отчего `ω = g_lat/v` на всей живой CARLA был тождественно НОЛЬ.
+                         # ⊙ 21 из 26 фильтрует по СИГНАТУРЕ (`inspect.signature`), поэтому снос
+                         # параметра снимает их без единой правки.
+                         offroad=False,
                          skip_recall=False, dt=0.18, thin=False, parvo=False,
                          ui: bool = False, objects: bool = True,
                          # ⊙ ПЕРИФЕРИЯ приходит своей парой (кадр ⊕ свой закон) и НЕ подменяет
@@ -3707,7 +3715,9 @@ class SensorsMixin:
                 # оно означает «глаза нет», а не «стою»: без потока темп не измеряется вовсе.
                 _pace = float(min(1.2, max(0.0, float(getattr(_vs0, "_pace_abs", 0.0) or 0.0))))
                 _gs = float((getattr(self, "_disc_scales", None) or {}).get("vest_lon", 0.0)) or 1e-3
-                _answered = float(min(1.0, max(-1.0, float(g_lon) / _gs)))
+                # ⊙ прожитое продольное — из закона источника, как и вся остальная поза тела
+                _answered = float(min(1.0, max(-1.0,
+                                               float((depth_law or {}).get("g_lon", 0.0)) / _gs)))
                 prev_motor.outcome_rpe = 0.15 * (
                     (0.0 if bool(offroad) else _pace) + prev_thr * _answered)
             # ⊗ A «motor prediction error» stood here — expected rpe minus lived — and it both
@@ -3835,7 +3845,8 @@ class SensorsMixin:
                 swallowed()
         if not parvo:                        # crash channel (pain + episodes + edge state) is thin-owned
             self._prev_crash_kinds = int(crash_kinds) if crashed else 0
-            self._feel_load(g_lat, g_lon)    # vestibular: the body's own felt load (G the eye can't see)
+            _bl = depth_law or {}            # ⊙ тело — из закона источника, не из рук зовущего
+            self._feel_load(float(_bl.get("g_lat", 0.0)), float(_bl.get("g_lon", 0.0)))
             # ⊙⊙ ПОЛОТНО ПОД КОЛЁСАМИ — УРОВЕНЬ, и живёт он тут, а не в маске ударов. Съезд и возврат
             # суть ДВА ПЕРЕХОДА одного уровня; наказание за состояние их не различает вовсе — оно
             # бьёт одинаково и на первом кадре в траве, и на трёхсотом, и потому не говорит, какое
@@ -3857,11 +3868,11 @@ class SensorsMixin:
                 vs._focus_age = 8 if focus else 0
             except Exception:
                 swallowed()
-        # ⊙ БОКОВОЕ УСКОРЕНИЕ ИДЁТ В ТРАКТ НАРАВНЕ С ПРОДОЛЬНЫМ: из него тело знает свой ПОВОРОТ
-        # (`ω = g_lat/v`), и знает ДО кадра — тем же выражением, каким ведётся акт глаза.
+        # ⊙ ТЕЛО ЕДЕТ В ТРАКТ СВОИМ ЗАКОНОМ: перегрузка и рыскание лежат в `depth_law` рядом с
+        # позой глаза, потому что все они суть факты ЭТОГО МИГА. Второго имени у них не заводится.
         trace = vs.feed_frame(frame, frame_right=frame_right, semantic=semantic,
                               nav=nav, depth_law=depth_law, dt=dt, thin=thin, parvo=parvo,
-                              g_lon=g_lon, g_lat=g_lat, frame_wide=frame_wide, wide_law=wide_law)
+                              frame_wide=frame_wide, wide_law=wide_law)
         trace["stereo"] = getattr(vs, "_depth_map", None) is not None   # depth is live (ground-truth channel
         #                                                                 or a right-eye frame's disparity)
         trace["nearness"] = getattr(vs, "_last_nearness", 0.0)           # gaze depth vs scene — «близко впереди»

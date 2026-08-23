@@ -410,7 +410,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
         # У MetaDrive это АРИФМЕТИКА (`yaw_rate·speed` и `Δv/dt`), здесь — показание ДАТЧИКА,
         # который всё это время стоял на машине. Отолиты чувствуют ускорение, а не разность
         # скоростей: `(speed − prev)/dt` было бы кругом.
-        wt.g_lat = 0.0; wt.g_lon = 0.0
+        wt.g_lat = 0.0; wt.g_lon = 0.0; wt.yaw_rate = 0.0
 
         world.tick()
         for q in (q_rgb, q_dep, q_sem, q_rgb_b, q_dep_b, q_sem_b):
@@ -626,6 +626,13 @@ def host_main(shm_name: str, cfg: dict) -> None:
             # `scripts/carla_body_sense_probe.py`.
             wt.g_lat = float(imu_latest["ay"])
             wt.g_lon = float(imu_latest["ax"])
+            # ⊙⊙⊙⊙ ПОЛУКРУЖНЫЕ КАНАЛЫ — СВОИМ ЧИСЛОМ, БЕЗ ДЕЛЕНИЯ. Гироскоп стоял на машине и
+            # писался В ЛОГ, пока субстрат восстанавливал ту же величину как `g_lat/v`. Мерено
+            # 08-25 (`carla_body_sense_probe` ②bis, 275 кадров): канал даёт corr **+0.821** с
+            # истиной мира при СКО 0.157 рад/с против её 0.158; деление — corr **+0.122** при СКО
+            # **1.229**, восьмикратно шумнее судимого. Единица подтверждена ОТНОШЕНИЕМ размахов
+            # (0.992 ⇒ рад/с), а не догадкой.
+            wt.yaw_rate = float(imu_latest["gz"])
             if v_ms > 1.0:
                 jolt_hist.append(jolt)
             if len(jolt_hist) >= 40:
