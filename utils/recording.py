@@ -25,12 +25,33 @@
 ⊙ Поэтому глубина отсюда выходит УЖЕ каналом субстрата, и трогать `depths.npy` руками пробе больше
 незачем — ошибка становится невыразимой, а не запрещённой.
 """
+import math
 import os
 
 import numpy as np
 from utils.swallow import swallowed
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+#: ⊗⊗⊗⊗ СТОЛБЦЫ `poses.npy` — ОДНО ОБЪЯВЛЕНИЕ НА ЧЕТЫРЕ ЗАХВАТА И ОДНОГО ЧИТАТЕЛЯ.
+#: До 08-25 одно имя файла несло ЧЕТЫРЕ РАЗНЫЕ РАСКЛАДКИ: `carla_drive_capture` писал 3 столбца
+#: (x,y,yaw), `carla_route_capture` — 4 (…,lap), `carla_wander_capture` — тоже 4, но четвёртым
+#: СКОРОСТЬ, `carla_drive_route_capture` — 5 (…,lap,speed). А `Recording.lap` читает столбец 3
+#: ВСЕГДА ⇒ на записи «wander» он возвращал СКОРОСТЬ как номер круга, а на «drive» падал бы
+#: индексом. Номер и величина в одном столбце — ровно тот класс, что «номер нельзя ни зажать, ни
+#: сравнить»: обе стороны правдоподобны, и разойтись им негде.
+#: ⊙ И ШЕСТЫМ-СЕДЬМЫМ ЗДЕСЬ ПОЯВЛЯЮТСЯ ТАНГАЖ И КРЕН, которых не было ни у одного захвата, хотя
+#: `t.rotation` держался в руке целиком и `yaw` брался из него же. Без них горизонт записи
+#: заморожен на 0.5, то есть правка 08-24 (посадка вместо детектора, −18 → −1.0 мрад) жива у
+#: MetaDrive и отсутствует у всей `media`.
+#: ⚠ Захваты живут на ДРУГОМ интерпретаторе (`.venv-carla10`, без torch) — этот модуль там
+#: импортируется (проверено 08-25), поэтому раскладка им ПРОВОД, а не комментарий.
+POSE_COLS = ("x", "y", "yaw", "lap", "speed", "pitch", "roll")
+POSE_N = len(POSE_COLS)
+_POSE_XY = (POSE_COLS.index("x"), POSE_COLS.index("y"))
+_POSE_LAP = POSE_COLS.index("lap")
+_POSE_PITCH = POSE_COLS.index("pitch")
+_POSE_ROLL = POSE_COLS.index("roll")
 
 
 class Recording:
@@ -105,6 +126,43 @@ class Recording:
         return {"fov_deg": 90.0, "horizon_frac": 0.5, "heading_frac": 0.5,
                 "eye_h": float(EYE_H_M), "v_design": v_design_h(EYE_H_M), "declared": True}
 
+    def seat_pitch(self, i: int) -> "float | None":
+        """НАКЛОН ГЛАЗА ВНИЗ ОТ СВОЕЙ ДОРОГИ на кадре `i`, рад — из ТАНГАЖА КУЗОВА, записанного
+        захватом. `None` ⇒ запись снята до 08-25 и позы не несёт.
+
+        ⊙ Камера захвата привинчена без своего наклона (`Transform(Location(x=1.4, z=1.5))`,
+        поворота нет) ⇒ наклон глаза от дороги есть РОВНО тангаж кузова, как и у живого хоста."""
+        if self.poses is None or self.poses.shape[1] <= _POSE_PITCH:
+            return None
+        return math.radians(-float(self.poses[i, _POSE_PITCH]))
+
+    def law_at(self, i: int) -> dict:
+        """ЗАКОН ИСТОЧНИКА НА КАДРЕ `i` — тот же контракт, но с ЖИВЫМ горизонтом, если запись его несёт.
+
+        ⊗⊗⊗⊗ ГОРИЗОНТ БЫЛ ЗАМОРОЖЕН НА 0.5 У ВСЕЙ `media`, И ЭТО НЕ УМОЛЧАНИЕ, А ПОЛОВИНА
+        ХОЗЯЙСТВА БЕЗ ПРАВКИ 08-24. У MetaDrive посадка ДЫШИТ (`seat_pitch` читает `getHpr()[1]`
+        живьём: мерено 08-25 — тангаж идёт 0.0007° → −0.6451° → −0.3009° за 12 тиков, то есть
+        **±11.3 мрад**, ровно того порядка, ради которого сносился детектор). У записей же
+        горизонт стои́т числом, потому что захват брал из `t.rotation` ОДИН `yaw`.
+        ⚠ Смещение горизонта едет ПРЯМО В ДАЛЬНОСТЬ: он задаёт нуль углов сетчатки, на нём строится
+        приор пола (`_z_floor = 1/tan θ`), а фаза меряет ОСТАТОК ОТ ПРИОРА. Мерено 08-24 на
+        MetaDrive: **9.2 пункта из 25** завышения дальности принадлежали этому смещению.
+
+        ⊙⊙ И ЗАПИСЬ БЕЗ ПОЗЫ ОБЪЯВЛЯЕТ ЭТО ВСЛУХ (`horizon_live: False`) — тем же приёмом, что
+        `gift_depth: False`: пусть проба печатает своё свидетельство, а не молчит о нём. Прежние
+        записи от этого не меняются НИ НА БИТ (пять столбцов ⇒ `seat_pitch` вернёт `None`,
+        горизонт останется 0.5), и это проверяется тождеством."""
+        lw = dict(self.law)
+        sp = self.seat_pitch(i)
+        if sp is None:
+            lw["horizon_live"] = False
+            return lw
+        from process.carla_host import horizon_frac
+        lw["horizon_frac"] = horizon_frac(sp, lw["fov_deg"],
+                                          int(self.frames.shape[2]), int(self.frames.shape[1]))
+        lw["horizon_live"] = True
+        return lw
+
     def feed_kwargs(self, i: int) -> dict:
         """ЧЕМ КОРМИТЬ СУБСТРАТ НА КАДРЕ `i` — выбор делается ЗДЕСЬ, а не у каждого вызывающего.
 
@@ -113,8 +171,8 @@ class Recording:
         нет ⇒ дальности у этой записи НЕТ ВОВСЕ, и `gift_depth: False` говорит это вслух, чтобы
         проба печатала своё свидетельство, а не молчала о нём."""
         if self._rights is not None:
-            return {"frame_right": self.right(i), "law": self.law, "gift_depth": False}
-        return {"law": self.law, "gift_depth": False}
+            return {"frame_right": self.right(i), "law": self.law_at(i), "gift_depth": False}
+        return {"law": self.law_at(i), "gift_depth": False}
 
     # ⊙⊙⊙ ЗАГРУБЛЕНИЕ — производная по разрешению, которую можно снять БЕЗ нового захвата.
     # Поднять разрешение нельзя (запись 256×144 и живой мир не запущен), а опустить — можно, и это
@@ -192,11 +250,16 @@ class Recording:
 
     @property
     def lap(self) -> "np.ndarray | None":
-        return None if self.poses is None else self.poses[:self.n, 3].astype(int)
+        """НОМЕР КРУГА. ⚠ `None` и у записи, где столбца просто нет: прежде здесь стояло
+        `poses[:, 3]` без вопроса, и на записях «wander» четвёртым столбцом лежит СКОРОСТЬ —
+        номер круга читался из метров в секунду. Молча, потому что у номера нет единицы."""
+        if self.poses is None or self.poses.shape[1] <= _POSE_LAP:
+            return None
+        return self.poses[:self.n, _POSE_LAP].astype(int)
 
     @property
     def xy(self) -> "np.ndarray | None":
-        return None if self.poses is None else self.poses[:self.n, :2]
+        return None if self.poses is None else self.poses[:self.n, list(_POSE_XY)]
 
 
 def open_set(name: "str | None" = None, n: "int | None" = None) -> "Recording | None":

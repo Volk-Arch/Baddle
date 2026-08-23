@@ -37,7 +37,7 @@ import os
 
 import numpy as np
 
-from process.carla_host import nearness, v_design_h, view_m
+from process.carla_host import focal_w_frac, horizon_frac, nearness, v_design_h, view_m
 from utils.swallow import swallowed
 
 # Семантика MetaDrive идёт цветом Cityscapes; учителю субстрата нужны его четыре метки
@@ -548,8 +548,10 @@ class MetaDriveWorld:
         ⚠ ПРИ НУЛЕВОМ ПОВОРОТЕ ОБЕ ВЕЛИЧИНЫ ТОЖДЕСТВЕННЫ ПРЕЖНИМ (`hf₀` и ровно 0.5) — иначе провод
         соврал бы молча, и гейт на это и поставлен.
         """
-        f_w0 = 0.5 / max(math.tan(math.radians(self.fov_deg()) * 0.5), 1e-9)
-        hf0 = 0.5 - f_w0 * float(self.w) / max(float(self.h), 1.0) * math.tan(self.seat_pitch())
+        # ⊙⊙ ГЕОМЕТРИЯ ЖИВЁТ У ОПТИКИ ИСТОЧНИКА (`carla_host.horizon_frac`), и её зовут ОБА мира.
+        # Здесь она стояла в единственном экземпляре, и оттого у живого хоста CARLA `eye_pose` не
+        # было вовсе — а `_meta_from` его зовёт. Побитово та же (08-25).
+        hf0 = horizon_frac(self.seat_pitch(), self.fov_deg(), self.w, self.h)
         h, p, _ = self._eye_hpr
         h0, p0, _ = _SENSOR_HPR
         dh, dp = math.radians(float(h) - h0), math.radians(float(p) - p0)
@@ -557,7 +559,7 @@ class MetaDriveWorld:
             return hf0, 0.5
         # ⊙ Фокус в долях ширины: `f/W = 0.5/tan(fov/2)` — та же безразмерная форма, которой живут
         # и поле, и канал. Длина в пикселях сюда не входит, поэтому пара переживает передискретизацию.
-        f_w = 0.5 / max(math.tan(math.radians(self.fov_deg()) * 0.5), 1e-9)
+        f_w = focal_w_frac(self.fov_deg())
         f_h = f_w * float(self.w) / max(float(self.h), 1.0)
         return hf0 + f_h * math.tan(dp), 0.5 + f_w * math.tan(dh)
 

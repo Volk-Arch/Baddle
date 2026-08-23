@@ -25,6 +25,12 @@ import math
 
 import numpy as np
 
+# ⊙ РАСКЛАДКА `poses.npy` ОБЪЯВЛЕНА ОДИН РАЗ И ЗДЕСЬ ЧИТАЕТСЯ, а не повторяется: под этим
+# именем жили ЧЕТЫРЕ разные раскладки, и читатель брал столбец 3 как номер круга у всех.
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from utils.recording import POSE_COLS, POSE_N  # noqa: E402
+
+
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "media", "carla_route")
 W, H, FOV = 256, 144, 90.0
 STEP_M, ROUTE_M, LAPS = 1.5, 340.0, 4
@@ -96,7 +102,7 @@ def main() -> int:
         n = len(route) * LAPS
         frames = np.zeros((n, H, W, 3), dtype=np.uint8)
         depths = np.zeros((n, H, W), dtype=np.float32)   # metres — «how near is that thing»
-        poses = np.zeros((n, 4), dtype=np.float64)      # x, y, yaw, lap
+        poses = np.zeros((n, POSE_N), dtype=np.float64)  # раскладка — `utils.recording.POSE_COLS`
         k = 0
         for lap in range(LAPS):
             for wpt in route:
@@ -121,7 +127,7 @@ def main() -> int:
                 raw = np.frombuffer(idp.raw_data, dtype=np.uint8).reshape(H, W, 4).astype(np.float64)
                 depths[k] = ((raw[..., 2] + raw[..., 1] * 256.0 + raw[..., 0] * 65536.0)
                              / 16777215.0 * 1000.0).astype(np.float32)
-                poses[k] = (loc.x, loc.y, rot.yaw, lap)
+                poses[k] = (loc.x, loc.y, rot.yaw, lap, 0.0, rot.pitch, rot.roll)
                 k += 1
             print(f"[route] lap {lap} captured ({k} frames)", flush=True)
         np.save(os.path.join(OUT, "frames.npy"), frames[:k])

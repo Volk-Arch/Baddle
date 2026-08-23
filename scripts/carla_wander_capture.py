@@ -25,6 +25,12 @@ import sys
 
 import numpy as np
 
+# ⊙ РАСКЛАДКА `poses.npy` ОБЪЯВЛЕНА ОДИН РАЗ И ЗДЕСЬ ЧИТАЕТСЯ, а не повторяется: под этим
+# именем жили ЧЕТЫРЕ разные раскладки, и читатель брал столбец 3 как номер круга у всех.
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from utils.recording import POSE_COLS, POSE_N  # noqa: E402
+
+
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "media", "carla_wander")
 W, H, FOV = 256, 144, 90.0
 FPS = 10.0
@@ -112,7 +118,7 @@ def main() -> int:
         cap = ticks // CAPTURE_EVERY + 2
         frames = _np.zeros((cap, H, W, 3), dtype=_np.uint8)
         depths = _np.zeros((cap, H, W), dtype=_np.float32)
-        poses = _np.zeros((cap, 4), dtype=_np.float64)     # x, y, yaw, speed (m/s)
+        poses = _np.zeros((cap, POSE_N), dtype=_np.float64)  # раскладка — `utils.recording.POSE_COLS`
         k, recent, seg, respawns = 0, [], 0, 0
         for t in range(ticks):
             world.tick()
@@ -124,14 +130,15 @@ def main() -> int:
                 raw = _np.frombuffer(idp.raw_data, dtype=_np.uint8).reshape(H, W, 4).astype(_np.float64)
                 depths[k] = ((raw[..., 2] + raw[..., 1] * 256.0 + raw[..., 0] * 65536.0)
                              / 16777215.0 * 1000.0).astype(_np.float32)
-                poses[k] = (tr.location.x, tr.location.y, tr.rotation.yaw,
-                            float(_np.linalg.norm([v.x, v.y, v.z])))
+                poses[k] = (tr.location.x, tr.location.y, tr.rotation.yaw, 0.0,
+                            float(_np.linalg.norm([v.x, v.y, v.z])),
+                            tr.rotation.pitch, tr.rotation.roll)
                 k += 1
                 if k % 500 == 0:
                     _save(k, frames, depths, poses)
                     ext = float(_np.hypot(*(poses[:k, :2].max(0) - poses[:k, :2].min(0))))
                     print(f"  {k} frames · pos ({poses[k-1][0]:7.1f},{poses[k-1][1]:7.1f}) · "
-                          f"{3.6*poses[k-1][3]:4.0f} km/h · extent {ext:.0f} m · {respawns} respawns", flush=True)
+                          f"{3.6*poses[k-1][POSE_COLS.index('speed')]:4.0f} km/h · extent {ext:.0f} m · {respawns} respawns", flush=True)
             recent.append((tr.location.x, tr.location.y))
             if len(recent) > STUCK_WIN:
                 recent.pop(0)

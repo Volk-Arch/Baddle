@@ -32,6 +32,12 @@ import math
 
 import numpy as np
 
+# ⊙ РАСКЛАДКА `poses.npy` ОБЪЯВЛЕНА ОДИН РАЗ И ЗДЕСЬ ЧИТАЕТСЯ, а не повторяется: под этим
+# именем жили ЧЕТЫРЕ разные раскладки, и читатель брал столбец 3 как номер круга у всех.
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from utils.recording import POSE_COLS, POSE_N  # noqa: E402
+
+
 # ⊙ Выход и разрешение параметризованы (`CAP_SET`, `CAP_W`/`CAP_H`, `CAP_LAPS`), чтобы снять ТУ ЖЕ
 # трассу при другом размере сетчатки и сравнить органы на одной сцене. ⚠ По умолчанию — прежние
 # значения, чтобы эталонная запись не затиралась случайным запуском.
@@ -241,7 +247,7 @@ def main() -> int:
         frames = np.zeros((cap, H, W, 3), dtype=np.uint8)
         depths = np.zeros((cap, H, W), dtype=np.float32)
         sems = np.zeros((cap, H, W), dtype=np.uint8) if sem is not None else None
-        poses = np.zeros((cap, 5), dtype=np.float64)      # x, y, yaw, lap, speed (m/s)
+        poses = np.zeros((cap, POSE_N), dtype=np.float64)   # раскладка — `utils.recording.POSE_COLS`
         rights = np.zeros((cap, H, W, 3), dtype=np.uint8) if STEREO else None
         heads = ((np.zeros((cap, H, W, 3), dtype=np.uint8),
                   np.zeros((cap, H, W, 3), dtype=np.uint8)) if cam_hl is not None else None)
@@ -329,10 +335,13 @@ def main() -> int:
                                                     ).reshape(H, W, 4)[..., :3][..., ::-1]
                         heads[1][k] = np.frombuffer(ihr.raw_data, dtype=np.uint8
                                                     ).reshape(H, W, 4)[..., :3][..., ::-1]
-                    poses[k] = (loc.x, loc.y, t.rotation.yaw, lap, speed)
+                    # ⊗ ТАНГАЖ И КРЕН БРАЛИСЬ БЫ ИЗ ТОГО ЖЕ `t.rotation`, ЧТО И `yaw`, и не
+                    # брались — оттого горизонт всей `media` заморожен на 0.5 (см. `POSE_COLS`).
+                    poses[k] = (loc.x, loc.y, t.rotation.yaw, lap, speed,
+                                t.rotation.pitch, t.rotation.roll)
                     k += 1
                 ticks += 1
-            sp = poses[lap0:k, 4]
+            sp = poses[lap0:k, POSE_COLS.index("speed")]
             print(f"[drive] lap {lap}: {k - lap0} frames, {ticks} ticks, "
                   f"speed {sp.min():.1f}–{sp.max():.1f} m/s (mean {sp.mean():.1f})", flush=True)
         if heads is not None:
@@ -345,7 +354,7 @@ def main() -> int:
             np.save(os.path.join(OUT, "semantic.npy"), sems[:k])
         if STEREO:
             np.save(os.path.join(OUT, "frames_right.npy"), rights[:k])
-        allsp = poses[:k, 4]
+        allsp = poses[:k, POSE_COLS.index("speed")]
         print(f"[drive] {k} frames over {LAPS} driven laps → {OUT}", flush=True)
         print(f"[drive] speed across the capture: {allsp.min():.1f}–{allsp.max():.1f} m/s, "
               f"sd {allsp.std():.2f} — THIS is what the teleport had none of", flush=True)
