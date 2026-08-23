@@ -297,7 +297,7 @@ def host_main(shm_name: str, cfg: dict) -> None:
         # ENTRY event and the sustained «не моя поверхность». Subsumes the map-waypoint
         # offroad oracle AND the lane-invasion Curb clause: the body feels it, the map needn't
         # whisper it.
-        imu_latest = {"az": 9.81, "ay": 0.0, "gz": 0.0}
+        imu_latest = {"az": 9.81, "ay": 0.0, "gz": 0.0, "ax": 0.0}
         imu = world.spawn_actor(bp.find("sensor.other.imu"), carla.Transform(), attach_to=ego)
         actors.append(imu)
         # az = surface rumble (offroad feel, below). ay = LATERAL specific force (otoliths) → the
@@ -305,7 +305,12 @@ def host_main(shm_name: str, cfg: dict) -> None:
         # lacks (steer catches the wheel, not the road's curvature). gz = gyroscope yaw-rate direct
         # (semicircular canals), logged alongside as a cross-check. Taken from the IMU DIRECTLY —
         # otoliths sense acceleration, not (speed−prev)/dt (which would be circular).
+        # ⊗⊗⊗⊗ ПРОДОЛЬНАЯ ОСЬ ВЫБРАСЫВАЛАСЬ ПРЯМО ЗДЕСЬ, В ЛЯМБДЕ, — и это была единственная ось,
+        # которой не хватало телу, чтобы почувствовать разгон и торможение. Датчик стоя́л на машине,
+        # слушал и отдавал всё; из шести чисел брались три, а до субстрата не доходило НИ ОДНО:
+        # у `imu_latest` было ровно два потребителя — порог тряски и строка в CSV. Мерено 08-25.
         imu.listen(lambda m: imu_latest.update(
+            ax=float(m.accelerometer.x),
             az=float(m.accelerometer.z), ay=float(m.accelerometer.y), gz=float(m.gyroscope.z)))
         from collections import deque
         jolt_hist: "deque" = deque(maxlen=200)   # ~10s of MOVING samples — the surface's own baseline
@@ -401,6 +406,11 @@ def host_main(shm_name: str, cfg: dict) -> None:
         wt.lap_crashes = 0; wt.lap_reds = 0; wt.last_lap_crashes = 0; wt.last_lap_reds = 0
         wt.light_dist = 9.0; wt.light_color = "green"
         wt.offroad = False; wt.wheel = 0.0; wt.car_x = 0.0; wt.s = 0.0; wt.speed = 0.0
+        # ⊙ ВЕСТИБУЛЯР — те же имена, какими его зовёт потребитель (`_feel_load`, `ω = g_lat/v`).
+        # У MetaDrive это АРИФМЕТИКА (`yaw_rate·speed` и `Δv/dt`), здесь — показание ДАТЧИКА,
+        # который всё это время стоял на машине. Отолиты чувствуют ускорение, а не разность
+        # скоростей: `(speed − prev)/dt` было бы кругом.
+        wt.g_lat = 0.0; wt.g_lon = 0.0
 
         world.tick()
         for q in (q_rgb, q_dep, q_sem, q_rgb_b, q_dep_b, q_sem_b):
@@ -606,6 +616,16 @@ def host_main(shm_name: str, cfg: dict) -> None:
             # their 0.5s); the pavement's rumble keeps wt.offroad up until the feeling
             # HABITUATES (the rolling window absorbs it) — биология, не карта.
             jolt = abs(float(imu_latest["az"]) - 9.81)
+            # ⊙ ТЕЛО ЧУВСТВУЕТ ПЕРЕГРУЗКУ ТЕМ ЖЕ КАДРОМ, каким видит. Берётся ПРЯМО с датчика, без
+            # разности скоростей: у MetaDrive это `yaw_rate·speed` и `Δv/dt` (арифметика мира),
+            # здесь — сам отолит. ⚠⚠ ЗНАКИ ВЗЯТЫ ПО ПОСТРОЕНИЮ И ЖДУТ ЖИВОГО ЗАМЕРА, как и тангаж
+            # в `_W.eye_pose`: у CARLA оси кузова x вперёд · y вправо, и `ay` объявлен боковой
+            # удельной силой ещё в докстринге самого IMU. ПРЕ-РЕГИСТРАЦИЯ: в ПРАВОМ повороте
+            # `g_lat` обязан быть того же знака, что у MetaDrive при том же повороте (там
+            # `yaw_rate·speed`); разойдутся — знак здесь, а не у потребителя. Судья —
+            # `scripts/carla_body_sense_probe.py`.
+            wt.g_lat = float(imu_latest["ay"])
+            wt.g_lon = float(imu_latest["ax"])
             if v_ms > 1.0:
                 jolt_hist.append(jolt)
             if len(jolt_hist) >= 40:
