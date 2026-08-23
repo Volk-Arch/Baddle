@@ -2934,7 +2934,7 @@ class VideoStream:
         """ШАГ ТИКА: ЗАРАБОТАТЬ ГЛУБИНУ — «как далеко всё, что я вижу».
 
         Вход: кадр взгляда ⊕ кадр второго глаза ⊕ закон камеры ⊕ своё движение за интервал.
-        Выход (публикуется): `_depth_map` (близость) · `_depth_conf` · `_depth_noise`.
+        Выход (публикуется): `_depth_map` (величина канала) · `_depth_noise`.
 
         ⊗⊗⊗⊗ ЗАЧЕМ ВЫНЕСЕНО ОТДЕЛЬНЫМ ШАГОМ. Здесь этот кусок жил внутри тика на 1127 строк,
         где полсотни величин делят одну область видимости, и все дефекты дня были НЕ в физике,
@@ -3128,8 +3128,13 @@ class VideoStream:
                 # когерентность мала, и ход в смеси начинал доминировать (торчащее 13.2% → 15.1%).
                 # Обе величины честны порознь и НЕСРАВНИМЫ между собой, пока у хода нет своей.
                 _sgm = phase_noise_px()
+                # ⊗⊗⊗⊗ `_depth_conf` СНЕСЁН 08-24 — МЁРТВЫЙ ПРОВОД В ТРИ ЭТАЖА. Он считался,
+                # публиковался и протаскивался через `_world_step` в `_declare_retina_step`
+                # третьим членом `src` — а там распаковываются `src[0]` и `src[2]`, и `src[1]`
+                # не читает НИКТО. Гейту `wiring` это невидимо по устройству: аргумент ПЕРЕДАЁТСЯ,
+                # значит формально потребитель есть. ⇒ мёртвым бывает не только имя, но и МЕСТО
+                # В КОРТЕЖЕ.
                 self._depth_map = None if _dm is None else _disparity_to_q(_dm)
-                self._depth_conf = None if _dc is None else np.asarray(_dc, dtype=np.float32)
                 # ⊙ ШУМ КАНАЛА СЧИТАЕТСЯ ЗДЕСЬ, ПОКА ДИСПАРИТЕТ ЕЩЁ В РУКАХ. Дальше он поедет
                 # рядом с картой и уверенностью — гейт притязания сравнивает выступ с ошибкой,
                 # и обе величины обязаны быть в ЕДИНИЦАХ КАНАЛА.
@@ -3145,9 +3150,9 @@ class VideoStream:
                     np.asarray(_sgm, dtype=np.float32) * _kq,
                     np.shape(_dm)).astype(np.float32)
             else:
-                self._depth_map = self._depth_conf = None
+                self._depth_map = None
         elif not parvo:
-            self._depth_map = self._depth_conf = None
+            self._depth_map = None
 
     def _own_motion_step(self, frame, depth_law, rel_thick, depth_now, _dt_b):
         """ШАГ ТИКА: УЗНАТЬ СВОЁ ДВИЖЕНИЕ — «куда и насколько я сам сдвинулся с прошлого кадра».
@@ -3371,7 +3376,7 @@ class VideoStream:
             # (08-20, ошибка канала 4.5 → 0.3 px) выбрасывался этажом ниже, а фовеальная
             # клетка, тождественная пикселю источника ПО ОБЪЯВЛЕНИЮ, читала блок 4×4.
             _src_d = None if src is None else src[0]
-            _src_n = None if src is None else src[2]
+            _src_n = None if src is None else src[1]
             _use = depth_f if _src_d is None else _src_d
             _use_n = noise_f if _src_d is None or _src_n is None else _src_n
             # ⊙ ШИРИНА НАСТРОЙКИ КЛЕТКИ ЕСТЬ ПОЛУВОЛНА БАНКА, переведённая в величину канала тем
@@ -3472,7 +3477,7 @@ class VideoStream:
             # (08-20, ошибка канала 4.5 → 0.3 px) выбрасывался этажом ниже, а фовеальная
             # клетка, тождественная пикселю источника ПО ОБЪЯВЛЕНИЮ, читала блок 4×4.
             _src_d = None if src is None else src[0]
-            _src_n = None if src is None else src[2]
+            _src_n = None if src is None else src[1]
             _use = depth_f if _src_d is None else _src_d
             _use_n = noise_f if _src_d is None or _src_n is None else _src_n
             # ⊙ ШИРИНА НАСТРОЙКИ КЛЕТКИ ЕСТЬ ПОЛУВОЛНА БАНКА, переведённая в величину канала тем
@@ -3799,7 +3804,7 @@ class VideoStream:
         # нет, дальности нет вовсе. Истина мира остаётся СУДЬЯМ, которые читают её у мира сами.
         return _dt_b, lk, rel
 
-    def _world_step(self, conf_now, depth_now, dx, dy, frame, lk, nav, rel_thick, semantic):
+    def _world_step(self, depth_now, dx, dy, frame, lk, nav, rel_thick, semantic):
         """ШАГ ТИКА: ПОСТРОИТЬ МИР — сцена, поле и предметы на углах сетчатки.
 
         Внутри идут уже названные шаги в своём порядке: объявить сетчатку → что движется само →
@@ -3888,7 +3893,7 @@ class VideoStream:
                 (_img_field, _floor_ang, _thy, _thx, law, dxf, dyf,
                  depth_f, noise_f) = self._declare_retina_step(
                     lk, fobj, law, dxf, dyf, _fovea_deg, _fs, depth_f, noise_f,
-                    src=(depth_now, conf_now, getattr(self, "_depth_noise", None)))
+                    src=(depth_now, getattr(self, "_depth_noise", None)))
                 # ⊗ ВЕРХНИЙ ЗАЖИМ СНЯТ (08-05): он и был «`speed_frac` зажат единицей» из roadmap.
                 # Нижний остаётся: 0.05 — не подгонка, а «я всё-таки двигаюсь», иначе тормозной путь
                 # обращается в ноль и обязательный участок исчезает.
@@ -4215,7 +4220,7 @@ class VideoStream:
         # fixations must see one consistent map
         # ⊙ ПРИТЯЗАНИЕ СНИМАЕТСЯ ТЕМ ЖЕ СНИМКОМ: карта и то, за что канал по ней ручается, суть одна
         # публикация в двух массивах, и разъехаться они не вправе ни на тик.
-        depth_now, conf_now = getattr(self, "_depth_map", None), getattr(self, "_depth_conf", None)
+        depth_now = getattr(self, "_depth_map", None)
         # SELF-MOTION perceived ONCE per thick frame — egomotion shift ⊕ forward zoom (scale) — then REUSED
         # for the window warp, the grid path-integration, and the motor forward model. The forward ZOOM is
         # proprioceptive SPEED: moving forward expands the scene from the focus of expansion.
@@ -4258,7 +4263,7 @@ class VideoStream:
         # widening with uncertainty), so the held field stays honest between ticks; the motor reads
         # it every thin tick. Movers = excess blobs, egomotion-compensated. speed_frac = my OWN pace
         # sense (forward zoom), which also prices lateral steps (перегрузка).
-        self._world_step(conf_now, depth_now, dx, dy, frame, lk, nav, rel_thick, semantic)
+        self._world_step(depth_now, dx, dy, frame, lk, nav, rel_thick, semantic)
         # OBJECT — segment the moving thing (temporal-activity over the compensated window) and TRACK
         # it as a riding attractor: a tracked object continues as ITSELF through any turn (continuity,
         # not class-recognition), a genuinely NEW object entering the scene is salient → orienting NE.
