@@ -432,8 +432,8 @@ def _motion_stack(frames):
     its spatially-pooled std ratio — one window, one exposure-normalisation, two readouts."""
     if frames is None or len(frames) < 3:
         return None
-    stack = np.array([_grey(f) if np.ndim(f) == 3 else np.asarray(f, dtype=float)
-                      for f in frames], dtype=float)
+    from process.retina_ops import grey_stack
+    stack = grey_stack(frames)
     return stack - stack.reshape(len(stack), -1).mean(1)[:, None, None]
 
 
@@ -1647,7 +1647,8 @@ class VideoStream(LettersFloor):
         _grad = np.sqrt(np.maximum((_gx ** 2 + _gy ** 2).sum(axis=0), 0.0))
         # ⊙ бар субстрат-относителен и берётся у самой величины: медиана ⊕ три её же разброса
         _md = float(np.median(_grad))
-        _mad = float(np.median(np.abs(_grad - _md))) + 1e-9
+        from process.retina_ops import mad_scale as _mad_scale
+        _mad = _mad_scale(_grad, centre=_md)
         # ⊙ Выборка на углы отсюда УШЛА: величина уже родилась на них, и второй перевод был бы
         self._tex_edge_ang = (_grad > _md + 3.0 * _mad).astype(np.float32)
         return self._tex_edge_ang

@@ -82,7 +82,8 @@ def regions(fig, near, min_cells=24, edge=None, hard_edge=None, sigma=None,
             from scipy.ndimage import maximum_filter, minimum_filter
             _nn = np.nan_to_num(np.asarray(near, dtype=float), nan=0.0)
             _rng = maximum_filter(_nn, 3) - minimum_filter(_nn, 3)
-            _brk = _rng > 3.0 * (float(np.median(np.abs(_rng - np.median(_rng)))) + 1e-9)
+            from process.retina_ops import mad_scale
+            _brk = _rng > 3.0 * mad_scale(_rng)
         m = m & ~(np.asarray(edge, bool) & _brk)
     if hard_edge is not None and np.shape(hard_edge) == np.shape(m):
         m = m & ~np.asarray(hard_edge, bool)
@@ -97,8 +98,9 @@ def regions(fig, near, min_cells=24, edge=None, hard_edge=None, sigma=None,
             continue
         z = np.asarray(near)[sel]
         # ⊙ «примерно одинаковая глубина» меряется РАЗМАХОМ внутри области против её же медианы —
+        from process.retina_ops import mad_scale
         med = float(np.median(z))
-        spread = float(np.median(np.abs(z - med))) + 1e-9
+        spread = mad_scale(z, centre=med)
         nxt += 1
         out[sel & (np.abs(np.asarray(near) - med) <= 3.0 * spread)] = nxt
     return out, nxt

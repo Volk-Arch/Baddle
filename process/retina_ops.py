@@ -63,6 +63,22 @@ def _floor_q_rows(n_rows: int, n_cols: int, law):
     dy = np.arange(int(n_rows), dtype=float) - float(law["horizon_frac"]) * float(n_rows)
     return np.maximum(dy, 0.0) / max(f_px, 1e-9)
 
+def mad_scale(x, centre=None) -> float:
+    """МАСШТАБ РАЗБРОСА ПО МЕДИАНЕ — `median(|x − med|)`, устойчивый к выбросам. → число > 0.
+
+    ⊗ Стоял руками в четырёх местах (`twice_probe`, 08-26): в разрезе областей, в разрыве размаха,
+    в границе фактуры. Одна мерка — одно объявление, и `+1e-9` тоже одно."""
+    a = np.asarray(x, dtype=float)
+    m = float(np.median(a)) if centre is None else float(centre)
+    return float(np.median(np.abs(a - m))) + 1e-9
+
+
+def grey_stack(frames):
+    """ОКНО КАДРОВ КАК СЕРАЯ СТОПКА — цветные переводятся, серые берутся как есть. → (T, H, W)."""
+    return np.array([_grey(f) if np.ndim(f) == 3 else np.asarray(f, dtype=float) for f in frames],
+                    dtype=float)
+
+
 def _read_coherence(frames):
     """READING map — where TEXT sits, letters BRIGHT. STATIC form is the BASIS (how a human reads — no
     movement needed): dark ink on a light page is a contrast anomaly, seen at a glance. MOTION is an OVERLAY
