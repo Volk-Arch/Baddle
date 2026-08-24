@@ -55,7 +55,7 @@ def _cos(a, b):
 
 def main():
     from process.video import (_segment_objects, _shape_signature, _mask_chroma,
-                               _object_texture, _object_structure)
+                               _object_texture)
     from api.runtime import Runtime
 
     fp = os.path.join(DATA, "frames.npy")
@@ -110,7 +110,6 @@ def main():
             f = {}
             for nm, fn in (("силуэт", lambda: _shape_signature(mm)),
                            ("цвет", lambda: _mask_chroma(arr, mm)),
-                           ("структура", lambda: _object_structure(arr, mm)),
                            ("текстура", lambda: _object_texture(arr, mm, adapter))):
                 try:
                     v = fn()

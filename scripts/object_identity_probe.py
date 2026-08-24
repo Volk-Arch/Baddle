@@ -73,7 +73,7 @@ def features(rt, frames):
     for f in frames:
         vs.feed_frame(f)
         ft = _fuse_recognition(vs._last_shape, vs._last_form_colour,
-                               vs._last_structure, vs._last_texture)
+                               vs._last_texture)
         if ft is not None:
             out.append(np.asarray(ft, dtype=float))
     return out

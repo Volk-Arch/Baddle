@@ -122,7 +122,7 @@ def main() -> int:
             return out
         setattr(mod, name, w)
 
-    for nm in ("_shape_signature", "_mask_chroma", "_object_structure", "_object_texture"):
+    for nm in ("_shape_signature", "_mask_chroma", "_object_texture"):
         f = getattr(vid, nm, None)
         if f is not None and nm != "_shape_signature":     # у силуэта один аргумент
             purity(vid, nm)

@@ -131,7 +131,7 @@ def main() -> int:
                    ("_ground_flow", "поток пола"),
                    ("_depth_segments", "сегменты глубины"), ("_segment_objects", "сегментация"),
                    ("_shape_signature", "силуэт"), ("_mask_chroma", "цвет предмета"),
-                   ("_object_texture", "фактура"), ("_object_structure", "структура"),
+                   ("_object_texture", "фактура"),
                    ("_looming", "надвигание"), ("_temporal_activity", "активность"),
                    ("_motion_stack", "стопка движения"), ("_block_max", "макс по блоку")):
         wrap(vid, nm, lb)

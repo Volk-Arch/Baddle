@@ -565,8 +565,7 @@ class SensorsMixin:
             depth, _en = self._earn_depth(image, frame_right)
             noise = noise if noise is not None else _en
         from process.video import (_segment_objects, _shape_signature, _mask_chroma,
-                                    _object_texture, _object_structure, _fuse_recognition,
-                                    _facet_spans)
+                                    _object_texture, _fuse_recognition, _facet_spans)
         from adapters.phase_visual import set_retina, scale as _ph_scale
         from core.belief_core import BeliefCore
         protos = getattr(self, "_object_protos", None)
@@ -756,11 +755,11 @@ class SensorsMixin:
     # это ждёт честной дальности на торчащем (узел B).
 
     def _object_facets_step(self, cells, m, th=None, cellpx=None):
-        """ГРАНИ ОДНОЙ МАСКИ: форма ⊕ цвет ⊕ фактура ⊕ структура → сплав и уверенность каждой.
+        """ГРАНИ ОДНОЙ МАСКИ: форма ⊕ цвет ⊕ фактура → сплав и уверенность каждой.
         None — граням нечего сказать, и такой маске нечем себя назвать."""
         import numpy as _np
         from process.video import (_shape_signature, _mask_chroma, _object_texture,
-                                   _object_structure, _fuse_recognition)
+                                   _fuse_recognition)
         try:
             # ⊙⊙ ГРАНИ ОТДАЮТ И СВОЮ УВЕРЕННОСТЬ. У формы это доля углов, где контур РЕАЛЬНО
             # найден (прочее додумано интерполяцией); у фактуры — доля клеток сетки V2 внутри
@@ -780,20 +779,15 @@ class SensorsMixin:
             _tx, _c_tx = _object_texture(cells, m, self._cortical_visual_adapter, with_conf=True,
                                          field=getattr(_vs, "_tex_field", None), th=th,
                                          law=getattr(_vs, "_depth_law", None) or {})
-            from adapters.phase_visual import area_px as _area_px
-            from process.video import _grain_bar
-            _st, _c_st = _object_structure(cells, m, with_conf=True,
-                                           min_px=_grain_bar(_area_px(25), th, cellpx))
             _fconf = (round(float(_c_sh), 4),
                       round(float(_np.linalg.norm(_col)) if _col is not None else 0.0, 4),
-                      round(float(_c_st), 4), round(float(_c_tx), 4))
+                      round(float(_c_tx), 4))
             # ⊙окно ЗАМЕРА: зажать канал признаков и спросить, ЧТО ОН НЕСЁТ
-            #   (`BADDLE_FEAT=colour|struct|tex`). Ручка живёт ровно до ответа.
+            #   (`BADDLE_FEAT=colour|tex`). Ручка живёт ровно до ответа.
             import os as _os_m
             _off = _os_m.environ.get("BADDLE_FEAT", "")
             fused = _fuse_recognition(_sh,
                                       None if "colour" in _off else _col,
-                                      None if "struct" in _off else _st,
                                       None if "tex" in _off else _tx)
         except Exception:
             return None

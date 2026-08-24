@@ -671,105 +671,6 @@ def _segment_objects(depth=None, out_hw=None, law=None, image=None,
     return [m if m.shape == hw else _mask_to_pixels(m, lw, ty, tx, hw) for m in ms]
 
 
-_PARTS_MEMO: list = []                # [(кадр, маска, результат), …] — двоих хватает
-_RIDE: list = []
-_RIDE_MAX = 6
-
-
-def _keep(i: int, mask, cent) -> None:
-    """Положить разбиение на место `i` (или новым, если −1), не давая списку расти."""
-    import numpy as _np
-    ent = (_np.asarray(mask, dtype=bool).copy(), cent)
-    if 0 <= i < len(_RIDE):
-        _RIDE[i] = ent
-    else:
-        _RIDE.append(ent)
-        del _RIDE[:-_RIDE_MAX]
-
-
-def _object_parts(frame, mask, min_px: "int | None" = None, kmax: int = 4, sil_bar: float = 0.5):
-    """РАЗБОР НА ЧАСТИ ДЕРЖИТСЯ, А НЕ СЧИТАЕТСЯ ДВАЖДЫ (физика — в `_object_parts_raw` ниже)."""
-    for _f, _m, _out in _PARTS_MEMO:
-        if _f is frame and _m is mask:
-            return _out
-    _res = _object_parts_raw(frame, mask, min_px=min_px, kmax=kmax, sil_bar=sil_bar)
-    _PARTS_MEMO.append((frame, mask, _res))
-    del _PARTS_MEMO[:-2]
-    return _res
-
-
-def _object_parts_raw(frame, mask, min_px: "int | None" = None, kmax: int = 4, sil_bar: float = 0.5):
-    """Split an object into PARTS — the DATA-DRIVEN number of appearance-coherent regions (cab+bed
-    = 2, a uniform sign = 1), NOT a fixed k. Colour is the part cue (skin, shirt, cab, bed are each
-    ~uniform); position is a WEAK tiebreaker (down-weighted) so a split follows appearance, not the
-    grid. The count EMERGES from the silhouette: the k∈[2,kmax] with the best cluster separation, or
-    1 when no split beats the bar (the object is one uniform thing). The old fixed k=5 carved EVERY
-    object — even a plain sign — into 5 arbitrary clusters (probe 2026-07-06: foveal parts were
-    ALWAYS ~5). Returns (label_map, part_ids) or (None, [])."""
-    # ⊙ Бар площади объявляет ЗОВУЩИЙ (`_grain_bar`): он один знает, на какой сетке лежит маска.
-    arr = np.asarray(frame, dtype=float)
-    if arr.ndim != 3 or mask is None or getattr(mask, "shape", None) != arr.shape[:2]:
-        return None, []
-    from adapters.phase_visual import area_px as _area_px
-    min_px = _area_px(25) if min_px is None else int(min_px)   # ПЛОЩАДЬ ⇒ растёт как квадрат
-    ys, xs = np.where(mask)
-    # Клетка вне источника несёт `nan` (сетчатка объявлена шире кадра) — часть считается по
-    # КОНЕЧНЫМ пикселям. Прежде такой пиксель ронял кластеризацию, `except` глотал ValueError,
-    # и молчание читалось как «вещь однородна»: 11 вызовов из 70 при живом взгляде.
-    _fin = np.isfinite(arr[ys, xs]).all(axis=-1)
-    ys, xs = ys[_fin], xs[_fin]
-    if len(xs) < min_px * 2:
-        return None, []
-    h, w = mask.shape
-    try:
-        from scipy.cluster.vq import kmeans2
-        from sklearn.metrics import silhouette_score
-        # colour-dominant features: RGB raw-scaled, position ×0.25 (a weak split of same-colour blobs)
-        feat = np.stack([arr[ys, xs, 0], arr[ys, xs, 1], arr[ys, xs, 2],
-                         xs * 0.25 * 255.0 / w, ys * 0.25 * 255.0 / h], axis=-1).astype(float)
-        fz = (feat - feat.mean(0)) / (feat.std(0) + 1e-9)
-        _best_i, _best_iou, _ride = -1, 0.5, None      # 0.5 = БОЛЬШИНСТВО общих пикселей
-        for _i, (_hm, _hc) in enumerate(_RIDE):
-            if _hm.shape != mask.shape:
-                continue
-            _u = int(np.count_nonzero(mask | _hm))
-            _iou = (int(np.count_nonzero(mask & _hm)) / _u) if _u else 0.0
-            if _iou >= _best_iou:
-                _best_i, _best_iou, _ride = _i, _iou, _hc
-        if _ride is not None and _ride.shape[1] == fz.shape[1]:
-            k_star = int(_ride.shape[0])
-            lab = np.stack([((fz - c) ** 2).sum(1) for c in _ride], 1).argmin(1)
-            _keep(_best_i, mask, np.stack([fz[lab == j].mean(0) if np.any(lab == j) else _ride[j]
-                                           for j in range(k_star)]))
-            parts = np.full(mask.shape, -1, dtype=int)
-            parts[ys, xs] = lab
-            return parts, [p for p in range(k_star) if int((parts == p).sum()) >= min_px]
-        # emergent k via silhouette on a subsample (O(n²)); final kmeans uses all pixels
-        idx = np.random.default_rng(2).choice(len(fz), min(len(fz), 300), replace=False)
-        from sklearn.metrics import pairwise_distances
-        _sub = fz[idx]
-        _D = pairwise_distances(_sub)
-        best_k, best_s = 1, -1.0
-        for k in range(2, min(kmax, len(fz) // 15) + 1):
-            _c, lab = kmeans2(_sub, k, minit="++", seed=2, iter=25)
-            if len(set(lab.tolist())) < k:
-                continue
-            s = float(silhouette_score(_D, lab, metric="precomputed"))
-            if s > best_s:
-                best_s, best_k = s, k
-        k_star = best_k if best_s >= sil_bar else 1
-        if k_star <= 1:
-            lab = np.zeros(len(fz), dtype=int)     # однородная вещь: ехать не на чем
-        else:
-            _c, lab = kmeans2(fz, k_star, minit="++", seed=2, iter=25)
-            _keep(-1, mask, np.stack([fz[lab == j].mean(0) if np.any(lab == j) else _c[j]
-                                      for j in range(k_star)]))
-    except Exception:
-        return None, []
-    parts = np.full(mask.shape, -1, dtype=int)
-    parts[ys, xs] = lab
-    pids = [p for p in range(k_star) if int((parts == p).sum()) >= min_px]
-    return parts, pids
 
 
 _SHAPE_N = 10    # гармоник у контурной подписи — ОДНО объявление, из него выводятся границы блоков
@@ -892,54 +793,6 @@ def _mask_chroma(frame, mask, field=None):
     return np.array([float(a[mc].mean()), float(yb[mc].mean())])
 
 
-_STRUCT_N = 16   # oscillators of the part-graph FHRR signature (small — colour+role, not a texture map)
-
-
-def _object_structure(frame, mask, with_conf: bool = False, min_px=None):
-    """The object's STRUCTURE as a wave signature — «часть→целое», the piece the holistic contour is
-    blind to (a mirror flips its parts but not its outline). Each part is bound (FHRR: phase addition,
-    belief_core's binding primitive) to its ROLE (star ⊕ gravity-asym from _part_roles), and the parts
-    are superposed. So «red-ABOVE-blue» ⊛ its role ≠ «blue-above-red» ⊛ its role ≠ their bare sum
-    (probe 2026-07-06: mirror cos 0.39, sum-cos 0.17 — a NEW pattern, not the sum). Reuses the wave
-    algebra already in belief_core — no new mechanism, gravity is the order the asym axis needs. Returns
-    a (2·_STRUCT_N,) real vector (cos⊕sin of the superposed phases), or None for a uniform 1-part object
-    (no internal structure → the channel is silent, the object rides on form⊕colour)."""
-    parts, pids = _object_parts(frame, mask, min_px=min_px)
-    if parts is None or len(pids) < 2:
-        return (None, 0.0) if with_conf else None
-    roles = _part_roles(parts, pids)
-    arr = np.asarray(frame, dtype=float)
-    _g = np.asarray(_grey(arr), dtype=float)             # ЯРКОСТЬ — канал сетчатки, считается ОДИН раз
-    if float(_g.max() if _g.size else 0.0) > 1.0:        # ⚠ ОДНА ШКАЛА С ОППОНЕНТНОСТЬЮ: та живёт в
-        _g = _g / 255.0                                  # [-1,1], и яркость в 0-255 загоняла бы tanh
-    #                                                      в насыщение — подпись схлопывалась в 1.0000
-    rng = np.random.default_rng(7)                       # seed-fixed projection (deterministic across calls)
-    Rp = rng.standard_normal((_STRUCT_N, 3))             # part colour (L ⊕ a·b) → phases
-    Rr = rng.standard_normal((_STRUCT_N, 2))             # role (star, gravity-asym) → phases
-
-    def _proj(R, e, unit: bool = True):
-        e = np.asarray(e, dtype=float)
-        if unit:
-            e = e / (np.linalg.norm(e) + 1e-9)
-        return (np.tanh(R @ e) + 1.0) * np.pi
-
-    _cols = []
-    for p in pids:
-        _pm = parts == p
-        _cols.append(np.concatenate([[float(_g[_pm].mean())],
-                                     np.asarray(_mask_chroma(arr, _pm), float)]))
-    _C = np.asarray(_cols, dtype=float)
-    _sd = _C.std(0)
-    _rel = (_C - _C.mean(0)) / np.where(_sd > 1e-6, _sd, 1.0)
-    acc = np.zeros(_STRUCT_N, dtype=complex)
-    for _i, p in enumerate(pids):
-        col = _rel[_i]
-        role = roles[p]                                  # (class, star, asym)
-        bound = (_proj(Rp, col, unit=False) + _proj(Rr, [role[1], role[2]])) % (2 * np.pi)
-        acc += np.exp(1j * bound)                        # superpose the bound parts
-    ph = np.angle(acc) % (2 * np.pi)
-    v = np.concatenate([np.cos(ph), np.sin(ph)])
-    return (v, float(np.abs(acc).mean()) / max(len(pids), 1)) if with_conf else v
 
 
 def _tex_dim() -> int:
@@ -1026,23 +879,19 @@ def _object_texture(frame, mask, retina, with_conf: bool = False, field=None, th
 
 
 def _facet_spans():
-    """ГРАНИЦЫ БЛОКОВ В СПЛАВЕ — форма · цвет · структура · фактура, ОДНИМ объявлением."""
+    """ГРАНИЦЫ БЛОКОВ В СПЛАВЕ — форма · цвет · фактура, ОДНИМ объявлением."""
     n_tx = _tex_dim()
     a = _SHAPE_N
     b = a + 2
-    c = b + 2 * _STRUCT_N
-    return (("форма", 0, a), ("цвет", a, b), ("структура", b, c), ("фактура", c, c + n_tx))
+    return (("форма", 0, a), ("цвет", a, b), ("фактура", b, b + n_tx))
 
 
-def _fuse_recognition(shape, colour, structure, texture=None, beta_s: float = 0.6, beta_t: float = 0.6):
-    """Category feature = FORM ⊕ COLOUR ⊕ STRUCTURE ⊕ TEXTURE — the silhouette's frequency signature, the
-    object's mean opponent colour, its part-graph FHRR signature, and its V1→V2 surface texture, each
-    unit-normed then concatenated. Form is the outline, colour tells a red sign from a blue, structure
-    tells «колесо под корпусом» from its mirror (which form+colour share), texture tells a cat from a
-    ball of yarn (which share the outline, the colour AND the parts — only the WEAVE differs). beta_s /
-    beta_t < 1 keep form/colour leading and structure/texture refining. Fixed dim 10+2+2·_STRUCT_N+_tex_dim()
-    → the shape belief_core never re-projects; a uniform / colourless / silhouette-less / smooth object
-    rides its silent channels (zeros). Whole unit-normed downstream by VisionConcepts."""
+def _fuse_recognition(shape, colour, texture=None, beta_t: float = 0.6):
+    """Признак категории = ФОРМА (очертание) ⊕ ЦВЕТ ⊕ ФАКТУРА, нормированы и поставлены встык.
+
+    Размерность постоянна (10 + 2 + `_tex_dim()`), поэтому `belief_core` не пере-проецирует; вещь
+    без цвета или гладкая едет на своих молчащих каналах (нули). `beta_t < 1` держит форму ведущей.
+    ⊗ КАНАЛ СТРУКТУРЫ СНЕСЁН 08-26 ЗАМЕРОМ — `planning/rejected.md`."""
     if shape is None:
         return None
     s = np.asarray(shape, dtype=float)
@@ -1051,56 +900,10 @@ def _fuse_recognition(shape, colour, structure, texture=None, beta_s: float = 0.
     c = np.asarray(colour if colour is not None else np.zeros(2), dtype=float)
     nc = float(np.linalg.norm(c))
     c = c / nc if nc > 1e-9 else c
-    st = np.asarray(structure if structure is not None else np.zeros(2 * _STRUCT_N), dtype=float)
-    nst = float(np.linalg.norm(st))
-    st = (beta_s * st / nst) if nst > 1e-9 else st
     tx = np.asarray(texture if texture is not None else np.zeros(_tex_dim()), dtype=float)
     ntx = float(np.linalg.norm(tx))
     tx = (beta_t * tx / ntx) if ntx > 1e-9 else tx
-    return np.concatenate([s, c, st, tx])
-
-
-def _part_roles(parts, pids):
-    """Topological role of each part — REUSE role_topology over the parts' spatial co-occ. Returns
-    {pid: (role, star, asym)}: role/star = centre-core vs periphery-detail (undirected shape); asym =
-    the part's GRAVITY DIRECTION (+ = sits ABOVE, − = below). The co-occ is ORIENTED top→bottom (the
-    higher part is the source), so the SAME role_topology.asym that carries causality reads part
-    ARRANGEMENT — «колесо под корпусом» — which the holistic contour is blind to (a mirror flips the
-    sign; probe 2026-07-06). No new mechanism: gravity is the ORDER the asym axis needs, as word order
-    is in text. One level of the recursive scene>object>parts hierarchy."""
-    if parts is None or len(pids) < 2:
-        return {p: ("centre", 0.0, 0.0) for p in pids}
-    cy = {p: float(np.where(parts == p)[0].mean()) for p in pids}    # row centroid — gravity order (y grows DOWN)
-    co = {f"p{p}": {} for p in pids}
-    inc = {f"p{p}": {} for p in pids}                                 # in-edge mirror (asym needs it)
-    _keep = np.isin(parts, np.asarray(list(pids)))
-    for dy, dx in ((1, 0), (0, 1)):
-        a = parts[:-dy or None, :-dx or None]
-        b = parts[dy:, dx:]
-        ka = _keep[:-dy or None, :-dx or None]
-        kb = _keep[dy:, dx:]
-        m = (a != b) & ka & kb
-        for pa, pb in zip(a[m], b[m]):
-            src, dst = (pa, pb) if cy[pa] < cy[pb] else (pb, pa)      # HIGHER part = source → lower = sink
-            ks, kd = f"p{src}", f"p{dst}"
-            co[ks][kd] = co[ks].get(kd, 0.0) + 1.0
-            inc[kd][ks] = inc[kd].get(ks, 0.0) + 1.0
-    rt = type("_RT", (), {})()
-    rt._word_cooc = co
-    rt._word_cooc_in = inc
-    from process.role_topology import asym_over, node_role, role_class
-    out = {}
-    for p in pids:
-        key = f"p{p}"
-        nb = set(co.get(key, {})) | set(inc.get(key, {}))
-        asym = asym_over(co, inc, key, nb) if nb else 0.0
-        try:                                          # ⊙ формы может и не быть — направленность есть
-            cls = role_class(rt, key)
-            r = node_role(rt, key)
-        except Exception:
-            cls, r = None, None
-        out[p] = (cls or "periphery", float(r[0]) if r else 0.0, asym)
-    return out
+    return np.concatenate([s, c, tx])
 
 
 class ObjectTracker:
@@ -1240,7 +1043,6 @@ class VideoStream(LettersFloor):
         self._texture_hist = deque(maxlen=200)   # recent textures → their mean is the decorrelation baseline
         self._last_shape = None           # the foveal object's silhouette signature (form half)
         self._last_form_colour = None     # the foveal object's mean opponent colour (colour half)
-        self._last_structure = None       # the foveal object's part-graph FHRR signature (structure half)
         self._last_texture = None         # the foveal object's V1→V2 surface texture (the surface facet)
         self._shape_conf = 0.0            # running recognition confidence (the «earns it» read)
         self._shape_teacher_w = 1.0       # teacher-decay: 1 = leans on naming/DINO, →0 as shapes are learned
@@ -1522,7 +1324,6 @@ class VideoStream(LettersFloor):
             self._read_from_frame = False
         self._last_shape = None
         self._last_form_colour = None
-        self._last_structure = None
         self._last_texture = None
         _fcell = (_fov_cells(fov, self._scene, getattr(self, "_depth_law", None) or {})
                   if getattr(self, "_scene", None) is not None else None)
@@ -1535,7 +1336,6 @@ class VideoStream(LettersFloor):
                                        _sc0.th_y, _sc0.th_x, (H, W))
                 self._last_shape = _shape_signature(best)
                 self._last_form_colour = _mask_chroma(arr, best)   # the object's colour, from its own pixels
-                self._last_structure = _object_structure(arr, best)   # the part-graph «часть→целое» wave signature
                 self._last_texture = _object_texture(
                     arr, best, self._retina, field=getattr(self, "_tex_field", None),
                     th=(_sc0.th_y, _sc0.th_x), law=getattr(self, "_depth_law", None) or {})
@@ -1584,7 +1384,6 @@ class VideoStream(LettersFloor):
         feat = _fuse_recognition(
             self._last_shape,
             None if "colour" in _off else self._last_form_colour,
-            None if "struct" in _off else self._last_structure,
             None if "tex" in _off else self._last_texture)
         if feat is None or not str(word or "").strip():
             return False
@@ -1606,7 +1405,6 @@ class VideoStream(LettersFloor):
         feat = _fuse_recognition(
             self._last_shape,
             None if "colour" in _off else self._last_form_colour,
-            None if "struct" in _off else self._last_structure,
             None if "tex" in _off else self._last_texture)
         if feat is None:
             return None
@@ -1696,7 +1494,6 @@ class VideoStream(LettersFloor):
                 feat = _fuse_recognition(
                     _shape_signature(m),
                     None if "colour" in _off else col,
-                    None if "struct" in _off else _object_structure(arr, m),
                     None if "tex" in _off else tex)
                 e = {}
                 if feat is not None and self._shape_concepts.concepts():

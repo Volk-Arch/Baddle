@@ -25,7 +25,6 @@
                    долей: у долей при 1-3 предметах решётка).
   ③ РАЗЛИЧИМОСТЬ — адрес той же вещи против чужой. ⚠ Читать ВМЕСТЕ с ②: рост удержания при падении
                    различимости — это слипание, а не непрерывность.
-  ④ СПОСОБНОСТЬ  — зеркало и порядок частей (синтетика, `structure_capability_probe` дословно).
 
 Run: PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/object_vitals_probe.py
      OV_N=…  кадров (умолчание 200) · RT_SET=… запись
@@ -312,20 +311,9 @@ def main() -> int:
         print()
         print("③bis УВЕРЕННОСТЬ ГРАНЕЙ (медиана · доля почти-немых <0.2)")
         for j, nm in ((0, "форма (доля измеренных углов)"), (1, "цвет (насыщенность)"),
-                      (2, "структура (согласие частей)"), (3, "фактура (доля клеток в силуэте)")):
+                      (2, "фактура (доля клеток в силуэте)")):
             print(f"   {nm:<34} {np.median(c[:, j]):.3f}   немых {float((c[:, j] < 0.2).mean()):.0%}")
     print()
-    print("④ СПОСОБНОСТЬ СТРУКТУРЫ (синтетика)")
-    # ⊙ Берётся ИЗ СОСЕДНЕЙ ПРОБЫ, а не переписывается: у сцен и у чтения косинуса не должно быть
-    # двух определений — разъехавшись, они молча начнут мерить разное.
-    if _HERE not in sys.path:
-        sys.path.insert(0, _HERE)
-    from structure_capability_probe import BLUE, GREEN, RED, cos, scene, sig
-    mirror = cos(sig(scene(RED, BLUE)), sig(scene(RED, BLUE, flip=True)))
-    colour = cos(sig(scene(RED, BLUE)), sig(scene(GREEN, BLUE)))
-    order = cos(sig(scene(RED, BLUE)), sig(scene(BLUE, GREEN)))
-    print(f"   зеркало {mirror:+.4f} · цвет {colour:+.4f} · порядок {order:+.4f}"
-          f"   ({'PASS' if mirror < 0.9 and colour < 0.9 and abs(colour-order) > 1e-6 else 'FAIL'})")
     print()
     print("⊙ Пары обязательны: масок меньше при РОСТЕ пустых = потеряли; при падении = не дробим.")
     print("⊙ Удержание вверх при различимости вниз = слипание, а не непрерывность.")

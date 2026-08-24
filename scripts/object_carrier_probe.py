@@ -90,7 +90,7 @@ from adapters.phase_visual import set_retina, default_adapter  # noqa: E402
 from process.figure_ground import floor_of  # noqa: E402
 from process.carla_host import nearness  # noqa: E402
 from process.video import (_segment_objects, _feature_edge, _shape_signature,  # noqa: E402
-                           _mask_chroma, _object_texture, _object_structure,
+                           _mask_chroma, _object_texture,
                            _fuse_recognition, _facet_spans)
 
 DATA = os.path.join(_ROOT, "media", os.environ.get("RT_SET", "carla_truth"))
@@ -123,8 +123,7 @@ def _facets(fr, mask, retina):
             return None
         col = _mask_chroma(fr, mask)
         tx = _object_texture(fr, mask, retina)
-        st = _object_structure(fr, mask)
-        return _fuse_recognition(sh, col, st, tx)
+        return _fuse_recognition(sh, col, tx)
     except Exception as e:                      # ⊙ имя того, что проглочено — в счётчик, не в тишину
         _facets.last_err = repr(e)
         return None

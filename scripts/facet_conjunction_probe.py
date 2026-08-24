@@ -29,7 +29,7 @@ from core.belief_core import BeliefCore  # noqa: E402
 from scripts.episode_bind_probe import _Eye  # noqa: E402
 from process.video import (  # noqa: E402
     _segment_objects, _shape_signature, _mask_chroma, _object_texture,
-    _object_structure, _fuse_recognition,
+    _fuse_recognition,
 )
 from adapters.phase_visual import RetinalPhaseAdapter  # noqa: E402
 
@@ -59,8 +59,7 @@ def scan_facets(frames, depths, lap):
             shape = _shape_signature(m)
             col = _mask_chroma(im, m)
             tex = _object_texture(im, m, retina)
-            struct = _object_structure(im, m)
-            fused = _fuse_recognition(shape, col, struct, tex)
+            fused = _fuse_recognition(shape, col, tex)
         except Exception:
             continue
         if shape is None or fused is None:
