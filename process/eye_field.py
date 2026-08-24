@@ -1001,8 +1001,10 @@ class EyeField:
             _im = np.asarray(image) if image is not None else None
             if _im is not None and _im.ndim == 3 and _im.shape[:2] == (h, w):
                 _im = _im[r0:r0 + nr]
-            scene.feed_sampled(_dg, floor=_flr,
-                               noise=(_err if np.ndim(_err) else None), img=_im,
+            # ⚠ У СВОЕЙ СЦЕНЫ ВЕРДИКТА НЕ БУДЕТ, И ЭТО ЧЕСТНО. «Торчит ли» родится только там,
+            #   где мерил канал (плотность источника), и приходит переносом; здесь его подать
+            #   некому ⇒ поле ниже честно молчит, а не отвечает вторым, худшим телом.
+            scene.feed_sampled(_dg, noise=(_err if np.ndim(_err) else None), img=_im,
                                dt=max(float(dt_s), 1e-6))
         fig = scene.figure
         if fig is None or np.shape(fig) != (nr, w):

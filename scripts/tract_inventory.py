@@ -47,12 +47,8 @@ def main():
         return out
     FG.figure = fig_counted
     V._figure_fg = fig_counted
-    SC_fig = SC.Scene._figure
-
-    def scene_fig(self):
-        _count("Scene._figure")
-        return SC_fig(self)
-    SC.Scene._figure = scene_fig
+    # ⊗ `Scene._figure` СНЕСЕНО 08-25 — это было ВТОРОЕ тело вердикта, и оно мерено ХУЖЕ
+    #   (`object_truth`: одной маской 207 → 87). Считать больше нечего: тело одно.
 
     _seg0 = V._segment_objects
 

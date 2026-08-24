@@ -1320,9 +1320,9 @@ def _scene_for(depth=None, law=None, image=None, noise=None, scene=None):
                np.stack([_sample_angles(_a[..., _k], lw, ty, tx)
                          for _k in range(min(3, _a.shape[2]))], axis=-1))
     sc = Scene().adopt(ty, tx)
-    sc.feed_sampled(_sample_angles(d, lw, ty, tx),
-                    noise=_nz, img=_im,
-                    floor=_floor_q_angles(ty))
+    # ⚠ ТО ЖЕ: своя сцена вердикта не получит, и поле очертаний на ней будет пустым. Живая
+    #   сцена приходит параметром `scene=` и в тракте приходит ВСЕГДА.
+    sc.feed_sampled(_sample_angles(d, lw, ty, tx), noise=_nz, img=_im)
     return sc, lw, ty, tx
 
 
@@ -3418,7 +3418,7 @@ class VideoStream:
                                       order=0)
                        if getattr(self, "_depth_st_fig", None) is not None else None)
             _sc.adopt(_ang[0], _ang[1]).feed_sampled(
-                depth_f, floor=_floor_ang, noise=noise_f, noise_ch=noise_ch_f,
+                depth_f, noise=noise_f, noise_ch=noise_ch_f,
                 fig=_fg_ang,
                 fig_sigma=_fs_ang,
                 tex_edge=getattr(self, "_tex_edge_ang", None),
