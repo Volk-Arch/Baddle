@@ -787,7 +787,14 @@ class SensorsMixin:
             _fconf = (round(float(_c_sh), 4),
                       round(float(_np.linalg.norm(_col)) if _col is not None else 0.0, 4),
                       round(float(_c_st), 4), round(float(_c_tx), 4))
-            fused = _fuse_recognition(_sh, _col, _st, _tx)
+            # ⊙окно ЗАМЕРА: зажать канал признаков и спросить, ЧТО ОН НЕСЁТ
+            #   (`BADDLE_FEAT=colour|struct|tex`). Ручка живёт ровно до ответа.
+            import os as _os_m
+            _off = _os_m.environ.get("BADDLE_FEAT", "")
+            fused = _fuse_recognition(_sh,
+                                      None if "colour" in _off else _col,
+                                      None if "struct" in _off else _st,
+                                      None if "tex" in _off else _tx)
         except Exception:
             return None
         if fused is None:

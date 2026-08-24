@@ -2761,7 +2761,12 @@ class VideoStream:
                 tex = _object_texture(arr, m, self._retina,
                                       field=getattr(self, "_tex_field", None),
                                       th=(_sc_c.th_y, _sc_c.th_x), law=_lw_c)
-                feat = _fuse_recognition(_shape_signature(m), col, _object_structure(arr, m), tex)
+                _off = os.environ.get("BADDLE_FEAT", "")   # ⊙окно ЗАМЕРА, см. выше
+                feat = _fuse_recognition(
+                    _shape_signature(m),
+                    None if "colour" in _off else col,
+                    None if "struct" in _off else _object_structure(arr, m),
+                    None if "tex" in _off else tex)
                 e = {}
                 if feat is not None and self._shape_concepts.concepts():
                     w, _s = self._shape_concepts.recognize(feat)
