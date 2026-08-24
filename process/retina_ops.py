@@ -267,6 +267,9 @@ def fovea_deg(law, hw) -> float:
     return math.degrees(math.atan(_fov_r(hw) / max(focal_px(law, hw[1]), 1e-9)))
 
 
+_OPTIC_MEMO: dict = {}      # (оптика источника, размер сетки) → (фокус, точка схода)
+
+
 def focal_px(law, width) -> float:
     """ФОКУС ИСТОЧНИКА В ПИКСЕЛЯХ — единственное место, где он выводится из поля зрения.
 
@@ -277,11 +280,23 @@ def focal_px(law, width) -> float:
 
 
 def optic_frame(law, hw):
-    """ОПТИКА ИСТОЧНИКА ОДНИМ ЧТЕНИЕМ — (фокус в пикселях, точка схода: столбец, строка)."""
+    """ОПТИКА ИСТОЧНИКА ОДНИМ ЧТЕНИЕМ — (фокус в пикселях, точка схода: столбец, строка).
+
+    ⭐ ОПТИКА ЕСТЬ СВОЙСТВО ИСТОЧНИКА И СЕТКИ, А НЕ РАСЧЁТ ПОТРЕБИТЕЛЯ (08-26). Мерено
+    `redundancy_probe`: у тракта ЧЕТЫРЕ разные оптики (по одной на сетку), а выводились они 248 раз
+    за 12 кадров — потребитель возвращался к ЗАКОНУ вместо того, чтобы получить готовое. Здесь они
+    объявляются один раз на пару (оптика, размер): вывести их дважды значит завести место, где два
+    одинаковых ответа могут разойтись.
+    ⊙ Ключ — сами объявленные числа, а не сам словарь: закон приходит новым объектом каждый кадр."""
     h, w = int(hw[0]), int(hw[1])
     law = law or {}
-    f = focal_px(law, w)
-    return f, float(law["heading_frac"]) * w - 0.5, float(law["horizon_frac"]) * h
+    key = (float(law["fov_deg"]), float(law["heading_frac"]), float(law["horizon_frac"]), h, w)
+    got = _OPTIC_MEMO.get(key)
+    if got is None:
+        if len(_OPTIC_MEMO) > 64:          # источников у дома единицы; расти этому незачем
+            _OPTIC_MEMO.clear()
+        got = _OPTIC_MEMO[key] = (focal_px(law, w), key[1] * w - 0.5, key[2] * h)
+    return got
 
 
 def footprint_edges(law, th_y, th_x, hw):
