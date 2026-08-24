@@ -105,7 +105,7 @@ def main():
         print(f"{'вес ≥ ' + str(k):<14}{len(keep):>9}{np.median(e):>12.1f}"
               f"{np.percentile(e, 90):>8.1f}{(e < 10).mean():>8.0%}")
     if len(rows) >= 2:
-        base, thin = rows[0], rows[-1]
+        base, rows[-1]
         print(f"\n→ {'СЛЕД ИЗБЫТОЧЕН' if thin[3] > 0.9 * base[3] else 'урезание СТОИТ точности'}:"
               f" {base[1]} → {thin[1]} снимков ({thin[1] / base[1]:.0%}),"
               f" попаданий {base[3]:.0%} → {thin[3]:.0%}")

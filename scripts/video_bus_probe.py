@@ -129,7 +129,7 @@ def main() -> int:
         tr = rt.feed_video_frame(
             frame, depth=None, semantic=world.semantic, nav=float(world.nav_hint()),
             depth_law=world.depth_law(), crashed=crashed, crash_speed=cspeed, crash_kinds=kinds,
-            skip_recall=True, dt=0.06, thin=thin,
+            skip_recall=True, dt=0.06,
             frame_right=(None if thin else world.render_right()))
         dt = time.perf_counter() - t0
         (t_thin if thin else t_thick).append(dt)
@@ -280,7 +280,7 @@ def main() -> int:
         prof.enable()
         tr = rt.feed_video_frame(
             frame, depth=None, semantic=world.semantic, nav=float(world.nav_hint()),
-            depth_law=world.depth_law(), skip_recall=True, dt=0.06, thin=True)
+            depth_law=world.depth_law(), skip_recall=True, dt=0.06)
             # ⊗⊗ ПРАВОГО ГЛАЗА ЗДЕСЬ БЫТЬ НЕ ДОЛЖНО, и я его сюда поставил (08-12), нарушив правило,
             # которое сам же цитировал: пара нужна ТОЛЬКО толстому тику, глубина зарабатывается там.
             # Цена ошибки видна ровно этим прибором: профилируемый ТОНКИЙ тик 11 мс → 221 мс, из них

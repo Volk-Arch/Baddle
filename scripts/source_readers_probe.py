@@ -81,13 +81,13 @@ def main() -> int:
         world.step(0.06, steer=steer, throttle=throttle)
         rt.feed_video_frame(world.render(), semantic=world.semantic,
                             nav=float(world.nav_hint()), depth_law=world.depth_law(),
-                            skip_recall=True, dt=0.06, thin=False)
+                            skip_recall=True, dt=0.06)
     pv.watch_source(watcher)
     for i in range(TICKS):
         world.step(0.06, steer=steer, throttle=throttle)
         tr = rt.feed_video_frame(world.render(), semantic=world.semantic,
                                  nav=float(world.nav_hint()), depth_law=world.depth_law(),
-                                 skip_recall=True, dt=0.06, thin=(i % 3 != 0),
+                                 skip_recall=True, dt=0.06),
                   frame_right=(None if i % 3 else world.render_right()))
         m = tr.get("motor") or {}
         steer = float(m.get("steer", 0.0)); throttle = float(m.get("throttle", 0.0))

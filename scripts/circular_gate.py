@@ -150,7 +150,7 @@ def main() -> int:
     for i in range(min(N, len(frames))):
         fr = np.asarray(frames[i])
         set_retina(fr.shape[1])
-        kw = dict(depth_law=law, skip_recall=True, dt=0.06, thin=False,
+        kw = dict(depth_law=law, skip_recall=True, dt=0.06,
                   frame_right=np.asarray(rights[i]))
         rt.feed_video_frame(fr, **{k: v for k, v in kw.items() if k in ok})
         vs = next((getattr(rt, n) for n in dir(rt)

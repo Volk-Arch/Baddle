@@ -92,7 +92,7 @@ def run_one(seed):
             kw = dict(semantic=world.semantic, nav=float(world.nav_hint()),
                       depth_law=world.depth_law(), crashed=crashed, crash_speed=cspeed,
                       crash_kinds=kinds, offroad=bool(getattr(world, "offroad", False)),
-                      skip_recall=True, dt=0.06, thin=thin)
+                      skip_recall=True, dt=0.06)
             if not thin:
                 kw["frame_right"] = world.render_right()   # база объявлена миром, не здесь
             tr = rt.feed_video_frame(frame, **{k: v for k, v in kw.items() if k in accepts})

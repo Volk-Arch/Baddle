@@ -112,7 +112,7 @@ def _live_frames(n):
         kw = dict(semantic=w.semantic, nav=float(w.nav_hint()),
                   depth_law=w.depth_law(), crashed=crashed, crash_speed=cspeed,
                   crash_kinds=kinds,
-                  offroad=bool(w.offroad), skip_recall=True, dt=0.06, thin=thin)
+                  offroad=bool(w.offroad), skip_recall=True, dt=0.06)
         if not thin:
             kw["frame_right"] = w.render_right()
         rt.feed_video_frame(fr, **{k: v for k, v in kw.items() if k in acc})
@@ -174,7 +174,7 @@ def _recorded_frames(n):
             d = _rep(d)
         # ⊗ ДАРОВАЯ БОЛЬШЕ НЕ ПОДАЁТСЯ ВОВСЕ (08-18): у входа тракта её больше нет, и запись без
         # второго глаза идёт БЕЗ дальности — честно, а не «почти как с глазом».
-        kw = dict(depth_law=_LAW, skip_recall=True, dt=0.06, thin=False)
+        kw = dict(depth_law=_LAW, skip_recall=True, dt=0.06)
         if rights is not None and i < len(rights):
             kw["frame_right"] = np.asarray(rights[i])
         _fr = np.asarray(frames[i])

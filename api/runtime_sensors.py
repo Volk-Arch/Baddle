@@ -3626,7 +3626,7 @@ class SensorsMixin:
                          # ⊙ 21 из 26 фильтрует по СИГНАТУРЕ (`inspect.signature`), поэтому снос
                          # параметра снимает их без единой правки.
                          offroad=False,
-                         skip_recall=False, dt=0.18, thin=False, parvo=False,
+                         skip_recall=False, dt=0.18, parvo=False,
                          ui: bool = False, objects: bool = True,
                          # ⊙ ПЕРИФЕРИЯ приходит своей парой (кадр ⊕ свой закон) и НЕ подменяет
                          # острый кадр: у неё другая оптика, и смешивать их одним именем значило бы
@@ -3851,14 +3851,14 @@ class SensorsMixin:
         # ⊙ ТЕЛО ЕДЕТ В ТРАКТ СВОИМ ЗАКОНОМ: перегрузка и рыскание лежат в `depth_law` рядом с
         # позой глаза, потому что все они суть факты ЭТОГО МИГА. Второго имени у них не заводится.
         trace = vs.feed_frame(frame, frame_right=frame_right, semantic=semantic,
-                              nav=nav, depth_law=depth_law, dt=dt, thin=thin, parvo=parvo,
+                              nav=nav, depth_law=depth_law, dt=dt, parvo=parvo,
                               frame_wide=frame_wide, wide_law=wide_law)
         trace["stereo"] = getattr(vs, "_depth_map", None) is not None   # depth is live (ground-truth channel
         #                                                                 or a right-eye frame's disparity)
         trace["nearness"] = getattr(vs, "_last_nearness", 0.0)           # gaze depth vs scene — «близко впереди»
-        if thin:                          # FAST-THIN steering tick: no UI payload (hierarchy/masks/thumbs/
-            self._motor_emit(trace, dt)   # mosaic are thick views) — straight to the wheel and out.
-            return trace
+        if trace.get("thin"):             # тонкий ход: показа нет (иерархия, маски, мозаика —
+            self._motor_emit(trace, dt)   # виды толстого), сразу к рулю и наружу. ⊙ Толстый ли
+            return trace                  # тик, знает ТРАКТ, а не зовущий — он и говорит в следе.
         if parvo:                         # parvo publishes HELD perception state and leaves: no UI
             return trace                  # payload (that feeds the browser-camera HTTP path; FreeRun
             #                               drops the trace) and no motor — the wheel is thin's organ

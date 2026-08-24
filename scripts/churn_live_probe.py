@@ -98,7 +98,7 @@ def run(traffic):
                 kw["frame_right"] = world.render_right()
             kw.update(depth_law=world.depth_law(), crashed=crashed, crash_speed=cspeed,
                       crash_kinds=kinds, offroad=bool(getattr(world, "offroad", False)),
-                      skip_recall=True, dt=0.06, thin=_thin)
+                      skip_recall=True, dt=0.06)
             tr = rt.feed_video_frame(frame, **{k: v for k, v in kw.items() if k in accepts})
             m = tr.get("motor") or {}
             steer = float(m.get("steer", 0.0)); throttle = float(m.get("throttle", 0.0))

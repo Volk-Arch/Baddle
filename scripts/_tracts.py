@@ -184,7 +184,7 @@ def run(rt, tract: str, frames: int = 90, seed: int = 0, arm=None, on_tick=None)
             kw = dict(semantic=world.semantic, nav=float(world.nav_hint()),
                       depth_law=world.depth_law(), crashed=crashed, crash_speed=cspeed,
                       crash_kinds=kinds,
-                      offroad=bool(world.offroad), skip_recall=True, dt=0.06, thin=thin)
+                      offroad=bool(world.offroad), skip_recall=True, dt=0.06)
             if not thin:
                 kw["frame_right"] = world.render_right()
             _arm(True)

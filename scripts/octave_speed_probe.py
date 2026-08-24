@@ -88,7 +88,7 @@ def run() -> dict:
         first_of_lap = (_k % (PER_LAP + WARM)) < WARM
         thick = (i % 3 == 0)
         fk = rec.feed_kwargs(i)
-        kw = dict(depth_law=fk.get("law"), skip_recall=True, dt=0.06, thin=not thick)
+        kw = dict(depth_law=fk.get("law"), skip_recall=True, dt=0.06)
         if thick and fk.get("frame_right") is not None:
             kw["frame_right"] = fk["frame_right"]
         rt.feed_video_frame(rec.frame(i), **{k: v for k, v in kw.items() if k in acc})

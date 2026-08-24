@@ -2002,7 +2002,7 @@ class VideoStream(LettersFloor):
             self._field_obj = None
 
     def feed_frame(self, frame, frame_right=None, semantic=None, nav: float = 0.0,
-                   depth_law=None, dt: float = 0.18, thin: bool = False, parvo: bool = False,
+                   depth_law=None, dt: float = 0.18, parvo: bool = False,
                    frame_wide=None, wide_law=None) -> dict:
         """One stream tick — perceive a frame (saccade + recognise + loop), then judge it against the
         TEMPORAL prediction. The cross-frame followed_by lives HERE, not in feed_image: предсказали
@@ -2010,31 +2010,56 @@ class VideoStream(LettersFloor):
         prediction error and an NE jolt, so the loud new thing steals focus. Returns the per-frame
         trace {scene, focus, prediction_error}.
 
-        thin=True — the FAST steering tick (мозжечок, «три волны» fast layer): only what the wheel
-        consumes runs — looming + gaze selection (priority×band×pursuit → fovea, nearness off the HELD
-        depth) — ~20-35ms instead of ~110-135. Everything else (zoom/speed, the compensated window,
-        segmentation, tracking, recognition, belief, parvo) is THICK-only and its latest values HOLD
-        between thick ticks; thick rates are measured thick-to-thick over the ACCUMULATED interval.
+        ⭐⭐⭐⭐⭐ ТОЛСТЫЙ ЛИ ТИК, РЕШАЕТ САМ ТРАКТ, И РЕШАЕТ ДОСТАТОЧНОСТЬЮ (08-26). Прежде это было
+        РАСПИСАНИЕ у зовущего (`thin=(i % 3 != 0)`) — рукодельный ритм, который дом запрещает
+        держать снаружи органа. Честная форма уже была записана в `Scene.carry`: «сцена сама
+        скажет, когда её пора мерить, а не когда наступил третий тик по счёту». Мерить стои́т,
+        когда ПЕРЕНОС состарился на СВОЮ ЖЕ ШИРИНУ — проехав её, я вижу другую сцену.
+        ⊙ Между измерениями идёт тонкий ход: сцена ПРОДОЛЖАЕТСЯ (`carry`), взгляд выбирается,
+        надвигание читается — то, чем живёт руль.
 
         parvo=True — the same full perception running on a WORKER thread BESIDE the thin ticks (the
         magno/parvo split is parallel in a brain too). The magno channel belongs to thin: no looming,
         no gaze write (the tracker consumes a SNAPSHOT of the thin-owned gaze), no live-depth blanking
         — the parvo tick computes and then PUBLISHES held state (field, tracker, concepts, windows) by
-        plain assignment. thin=False, parvo=False = the synchronous lockstep tick, byte-for-byte the
-        probe harness's behaviour."""
+        plain assignment."""
         _dt_b, lk, rel = self._intake_frame_step(
             depth_law, dt, frame, frame_wide, parvo, wide_law)
         looming = self._motion_field_step(depth_law, lk, parvo, rel)
-        if thin:
-            _sc_t = getattr(self, "_scene", None)
-            if _sc_t is not None and getattr(_sc_t, "z", None) is not None:
-                _eh_t = float((depth_law or getattr(self, "_depth_law", None))["eye_h"])
-                _v_h = float(self.body.v) / max(_eh_t, 1e-6)
-                _sc_t.carry(max(_v_h * float(dt or 0.06), 0.0))
+        # ⊙ ДОСТАТОЧНОСТЬ, А НЕ РАСПИСАНИЕ: нет сцены — мерить нечем что продолжать; есть — она
+        #   продолжается, пока не состарилась на свою ширину, и тогда её пора мерить.
+        _sc_t = getattr(self, "_scene", None)
+        _alive = _sc_t is not None and getattr(_sc_t, "z", None) is not None
+        if _alive:
+            _eh_t = float((depth_law or getattr(self, "_depth_law", None))["eye_h"])
+            _v_h = float(self.body.v) / max(_eh_t, 1e-6)
+            _sc_t.carry(max(_v_h * float(dt or 0.06), 0.0))
+        # ⊙ ТРИ ПРИЧИНЫ ИЗМЕРИТЬ, И ВСЕ ТРИ — В СОБСТВЕННЫХ ЕДИНИЦАХ ОРГАНА:
+        #   ① перенос состарился на СВОЮ ширину (проезд) — дальше он выдумывает;
+        #   ② ВЗГЛЯД повернулся больше своей ФОВЕИ — на густой центр упал другой кусок мира;
+        #   ③ КАРТИНКА поехала больше клетки — мир сменился сам, и продолжать нечего.
+        # Ни одного расписания: стои́шь и смотришь в одну точку — мерить незачем, и тракт молчит.
+        _gz_now = getattr(self, "_gaze", None)
+        _gz_at = getattr(self, "_gaze_at_measure", None)
+        _turn = (abs(float(_gz_now[0]) - float(_gz_at[0])) + abs(float(_gz_now[1]) - float(_gz_at[1]))
+                 if (_gz_now is not None and _gz_at is not None) else 0.0)
+        _fov_frac = float(fovea_deg(depth_law or getattr(self, "_depth_law", None) or {},
+                                    np.shape(frame)[:2])) / max(
+            float((depth_law or getattr(self, "_depth_law", None) or {}).get("fov_deg", 90.0)), 1e-6)
+        _mv = getattr(self, "_motion_vxy", None)
+        _moved = 0.0
+        if _mv is not None:
+            _moved = float(np.nanmedian(np.hypot(np.asarray(_mv[0], float),
+                                                 np.asarray(_mv[1], float))))
+        thin = bool(_alive
+                    and float(getattr(_sc_t, "_age", 0.0)) < _sc_t._lam_carry
+                    and _turn < _fov_frac
+                    and _moved < 1.0)
         if thin:
             self._select_gaze(lk, full=False)          # fovea + pursuit + nearness (held depth) → the wheel
             return {"thin": True, "looming": round(float(looming), 2),
                     "n_objects": self._tracker.n_objects}
+        self._gaze_at_measure = getattr(self, "_gaze", None)   # ⊙ от него считается поворот
         rel_thick = float(np.clip(float(self.body.dt_acc) / 0.18, 0.25, 8.0))
         # ⊙ И доказательство есть не только чтением: мёртвый вызов шёл как `carry(travel, dt=dt)`, а
         self.body.dt_acc = 0.0

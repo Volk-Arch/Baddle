@@ -141,7 +141,7 @@ def run_one(seed: int):
             kw["wide_law"] = world.wide_law()
         kw.update(depth_law=world.depth_law(), crashed=crashed, crash_speed=cspeed,
                   crash_kinds=kinds, offroad=bool(getattr(world, "offroad", False)),
-                  skip_recall=True, dt=0.06, thin=_thin)
+                  skip_recall=True, dt=0.06)
         tr = rt.feed_video_frame(frame, **{k: v for k, v in kw.items() if k in accepts})
         m = tr.get("motor") or {}
         thr_prev = throttle

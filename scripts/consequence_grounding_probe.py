@@ -228,7 +228,7 @@ def main():
         vs.body.pace = float(answered)                       # own pace sense: 0 = held, 1 = full pace
         entry = rt._pending_motor_entry
         rt.feed_video_frame(np.asarray(frames[frame if frame is not None else idx_pain], dtype=np.uint8),
-                            dt=0.18, thin=True)
+                            dt=0.18)
         return float(entry.outcome_rpe)
 
     print("=== 6 · the outcome formula — does «газую, а меня держит» read as bad? ===")

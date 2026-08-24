@@ -70,7 +70,7 @@ def run_one(seed: int):
         kw = dict(semantic=world.semantic, nav=curv,
                   depth_law=world.depth_law(), crashed=crashed, crash_speed=cspeed,
                   crash_kinds=kinds, offroad=bool(getattr(world, "offroad", False)),
-                  skip_recall=True, dt=0.06, thin=(i % 3 != 0),
+                  skip_recall=True, dt=0.06),
                   frame_right=(None if i % 3 else world.render_right()))
         tr = rt.feed_video_frame(frame, **{k: v for k, v in kw.items() if k in _ACCEPTS})
         m = tr.get("motor") or {}

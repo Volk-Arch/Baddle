@@ -242,7 +242,7 @@ class DriveRun(_RunBase):
                     trace = self.rt.feed_video_frame(
                         frame, semantic=self.world.semantic_back,
                         nav=0.0, depth_law=self.world.depth_law(),
-                        skip_recall=True, dt=step_dt, thin=not thick)
+                        skip_recall=True, dt=step_dt)
                     m = trace.get("motor") or {}
                     steer = float(m.get("steer", 0.0)); throttle = 0.0   # the rear field steers the retreat
                 else:
@@ -268,7 +268,7 @@ class DriveRun(_RunBase):
                         crashed=crashed, crash_speed=crash_speed,
                         crash_kinds=crash_kinds,
                         offroad=bool(getattr(self.world, "offroad", False)),  # УРОВЕНЬ, не удар
-                        skip_recall=True, dt=step_dt, thin=not thick)
+                        skip_recall=True, dt=step_dt)
                     m = trace.get("motor") or {}
                     steer = float(m.get("steer", 0.0))
                     throttle = float(m.get("throttle", 0.0))
@@ -477,7 +477,7 @@ class FreeRun(_RunBase):
                     nav=float(slot["meta"][S_NAV]),
                     depth_law=self.ring.depth_law(slot["meta"]),   # ⊙ поза глаза — из меты КАДРА
                     crashed=crashed, crash_speed=crash_speed, crash_kinds=crash_kinds,
-                    skip_recall=True, dt=dt, thin=True)
+                    skip_recall=True, dt=dt)
                 m = trace.get("motor") or {}
                 steer = float(m.get("steer", 0.0)); throttle = float(m.get("throttle", 0.0))
                 look = float(m.get("look", 0.0)); sway = float(m.get("sway", 0.0))
@@ -586,7 +586,7 @@ class FreeRun(_RunBase):
                     frame, frame_right=frame_right, depth=None,
                     semantic=sem, nav=float(slot["meta"][S_NAV]),
                     depth_law=self.ring.depth_law(slot["meta"]),   # ⊙ поза глаза — из меты КАДРА
-                    skip_recall=True, dt=dt, thin=False, parvo=True)
+                    skip_recall=True, dt=dt, parvo=True)
                 proc = time.perf_counter() - t_tick
                 self.proc_thick_ema = (proc if self.proc_thick_ema is None
                                        else self.proc_thick_ema * 0.8 + proc * 0.2)

@@ -104,8 +104,7 @@ def main() -> int:
             _thick = (i % 3 == 0)
             rt.feed_video_frame(rec.frame(i),
                                 frame_right=(_fk.get("frame_right") if _thick else None),
-                                depth_law=_fk.get("law"), skip_recall=True, dt=0.06,
-                                thin=not _thick)
+                                depth_law=_fk.get("law"), skip_recall=True, dt=0.06)
             if not _thick:
                 continue
             seen = list(getattr(rt, "_object_last_seen", []) or [])

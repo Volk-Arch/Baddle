@@ -104,7 +104,7 @@ def main() -> int:
         world.step(0.06, steer=steer, throttle=throttle)
         rt.feed_video_frame(world.render(), semantic=world.semantic,
                             nav=float(world.nav_hint()), depth_law=world.depth_law(),
-                            skip_recall=True, dt=0.06, thin=False)
+                            skip_recall=True, dt=0.06)
     for i in range(TICKS):
         world.step(0.06, steer=steer, throttle=throttle)
         fr, dep, sem = world.render(), world.depth, world.semantic
@@ -112,7 +112,7 @@ def main() -> int:
         sys.settrace(_tracer)
         try:
             tr = rt.feed_video_frame(fr, semantic=sem, nav=nav, depth_law=law,
-                                     skip_recall=True, dt=0.06, thin=(i % 3 != 0),
+                                     skip_recall=True, dt=0.06),
                   frame_right=(None if i % 3 else world.render_right()))
         finally:
             sys.settrace(None)
@@ -132,8 +132,7 @@ def main() -> int:
         sys.settrace(_tracer)
         try:
             rt.feed_video_frame(fr, semantic=sem, nav=float(world.nav_hint()),
-                                depth_law=world.depth_law(), skip_recall=False, dt=0.18,
-                                thin=False)
+                                depth_law=world.depth_law(), skip_recall=False, dt=0.18)
         finally:
             sys.settrace(None)
     n_recall = sum(SEEN.values()) - n_drive

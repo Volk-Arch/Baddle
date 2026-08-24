@@ -152,7 +152,7 @@ def main():
             kw = dict(semantic=w.semantic, nav=float(w.nav_hint()),
                       depth_law=w.depth_law(), crashed=crashed, crash_speed=cspeed,
                       crash_kinds=kinds,
-                      offroad=bool(w.offroad), skip_recall=True, dt=0.06, thin=thin)
+                      offroad=bool(w.offroad), skip_recall=True, dt=0.06)
             if not thin:
                 kw["frame_right"] = w.render_right()
             import inspect

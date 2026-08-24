@@ -145,7 +145,7 @@ def main() -> int:
         world.step(0.06, steer=steer, throttle=throttle)
         rt.feed_video_frame(world.render(), semantic=world.semantic,
                             nav=float(world.nav_hint()), depth_law=world.depth_law(),
-                            skip_recall=True, dt=0.06, thin=False,
+                            skip_recall=True, dt=0.06,
                             frame_right=world.render_right())
     CALLS.clear(); INPUTS.clear(); PIXELS.clear(); _KEEP.clear()
 
@@ -154,7 +154,7 @@ def main() -> int:
         world.step(0.06, steer=steer, throttle=throttle)
         tr = rt.feed_video_frame(world.render(), semantic=world.semantic,
                                  nav=float(world.nav_hint()), depth_law=world.depth_law(),
-                                 skip_recall=True, dt=0.06, thin=False)
+                                 skip_recall=True, dt=0.06)
         n_thick += 1
         m = tr.get("motor") or {}
         steer = float(m.get("steer", 0.0)); throttle = float(m.get("throttle", 0.0))

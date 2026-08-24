@@ -67,7 +67,7 @@ def main() -> int:
         fr = np.asarray(frames[i])
         H, W = fr.shape[:2]
         set_retina(W)
-        kw = dict(depth_law=_LAW, skip_recall=True, dt=0.06, thin=False)
+        kw = dict(depth_law=_LAW, skip_recall=True, dt=0.06)
         if rights is not None and i < len(rights):
             kw["frame_right"] = np.asarray(rights[i])
         rt.feed_video_frame(fr, **{k: v for k, v in kw.items() if k in acc})

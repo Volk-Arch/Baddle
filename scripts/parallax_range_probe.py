@@ -98,7 +98,7 @@ def main():
             thin = (i % 3 != 0)
             kw = dict(semantic=world.semantic, nav=float(world.nav_hint()),
                       depth_law=law, crashed=crashed, crash_speed=cspeed, crash_kinds=kinds,
-                      skip_recall=True, dt=0.06, thin=thin)
+                      skip_recall=True, dt=0.06)
             if not thin:
                 kw["frame_right"] = world.render_right()
             tr = rt.feed_video_frame(frame, **{k: v for k, v in kw.items() if k in accepts})
