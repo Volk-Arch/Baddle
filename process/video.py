@@ -17,7 +17,7 @@ from process.retina_ops import (  # noqa: F401
     gather_angles, own_error, q_per_px,
     _floor_q_rows, optic_frame, fovea_deg,
     _floor_q_angles, _grey, _motion_energy_coherence,
-    _opponent_field, _read_coherence, _shift)
+    _opponent_field, _read_coherence, _shift, focal_px as _focal_px)
 
 
 
@@ -52,7 +52,7 @@ def _gaze_pose(law, hw, gaze):
     """ВЗГЛЯД КАК ПОЗА ГЛАЗА — (наклон, поворот) в радианах, в системе ГОЛОВЫ."""
     if gaze is None or os.environ.get("BADDLE_EYE_POSE", "1") == "0":
         return (0.0, 0.0)          # ⊙ ручка ЗАМЕРА: глаз смотрит ПРЯМО — зажим для атрибуции
-    f = 0.5 / max(math.tan(math.radians(float(law["fov_deg"])) * 0.5), 1e-9)
+    f = _focal_px(law, 1)
     ar = float(hw[0]) / max(float(hw[1]), 1e-9)
     yaw = math.atan((float(gaze[0]) - float(law["heading_frac"])) / f)
     pit = math.atan((float(gaze[1]) - float(law["horizon_frac"])) * ar / f)
@@ -61,7 +61,7 @@ def _gaze_pose(law, hw, gaze):
 
 def _frac_from_angle(law, hw, th_y, th_x):
     """УГОЛ → ДОЛЯ КАДРА — обратный `_gaze_pose`, и единственное место, где он делается."""
-    f = 0.5 / max(math.tan(math.radians(float(law["fov_deg"])) * 0.5), 1e-9)
+    f = _focal_px(law, 1)
     ar = float(hw[0]) / max(float(hw[1]), 1e-9)
     x = float(law["heading_frac"]) + f * math.tan(float(th_x))
     y = float(law["horizon_frac"]) + f * math.tan(float(th_y)) / max(ar, 1e-9)
@@ -1687,8 +1687,7 @@ class VideoStream(LettersFloor):
         _img_field, _floor_ang = lk.field, None
         if _wf is None or not _lw:
             _fs0 = np.shape(np.asarray(lk.src))[:2]
-            _fg0 = 0.5 * _fs0[1] / max(
-                math.tan(math.radians(float(law["fov_deg"])) * 0.5), 1e-9)
+            _fg0 = _focal_px(law, _fs0[1])
             fobj.retina(law, _fs0, _fovea_deg,
                         pose=_gaze_pose(law, _fs0, getattr(self, "_gaze", None)))
             _thy, _thx = fobj.angles()
@@ -1719,14 +1718,12 @@ class VideoStream(LettersFloor):
             noise_f = own_error(depth_f, noise_ch_f)
             _floor_ang = _floor_q_angles(_thy)
         if _wf is not None and _lw:
-            _f_src = 0.5 * np.shape(lk.src)[1] / max(
-                math.tan(math.radians(float(law["fov_deg"])) * 0.5), 1e-9)
-            _f_grid = max(_f_src, 0.5 * _fs[1] / max(
-                math.tan(math.radians(float(law["fov_deg"])) * 0.5), 1e-9))
+            _f_src = _focal_px(law, np.shape(lk.src)[1])
+            _f_grid = max(_f_src, _focal_px(law, _fs[1]))
             _step0 = math.degrees(math.atan(1.0 / _f_grid))
             # ⊙ Докуда камера смотрит ВНИЗ — её же геометрия: доля кадра ниже горизонта,
             _hw = np.shape(_wf)[:2]
-            _fpw = 0.5 * _hw[1] / max(math.tan(math.radians(float(_lw["fov_deg"])) * 0.5), 1e-9)
+            _fpw = _focal_px(_lw, _hw[1])
             _down = math.degrees(math.atan(
                 (1.0 - float(_lw["horizon_frac"])) * _hw[0] / _fpw))
             fobj.retina(_lw, _hw, _fovea_deg,

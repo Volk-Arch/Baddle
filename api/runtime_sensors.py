@@ -1378,8 +1378,8 @@ class SensorsMixin:
         _fv = getattr(_vs_o, "_last_fovea", None) if (_vs_o := getattr(self, "_video_stream", None)) else None
         _gz = None
         if _fv is not None and th is not None and th[0] is not None:
-            _f_o = 0.5 * _np.shape(arr)[1] / max(_math_o.tan(_math_o.radians(
-                float(_law["fov_deg"])) * 0.5), 1e-9)
+            from process.retina_ops import focal_px as _fpx_o
+            _f_o = _fpx_o(_law, _np.shape(arr)[1])
             _gz = (_math_o.atan((float(_fv["cy"]) - float(_law["horizon_frac"]))
                                 * _np.shape(arr)[0] / _f_o),
                    _math_o.atan((float(_fv["cx"]) - float(_law["heading_frac"]))

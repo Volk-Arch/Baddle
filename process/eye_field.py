@@ -11,7 +11,7 @@ import math
 
 import numpy as np
 
-from process.retina_ops import fovea_deg
+from process.retina_ops import focal_px, fovea_deg
 
 from process.affordance_field import _GATE_K, R_MIN as R_MIN_H, wave_field
 from utils.swallow import swallowed
@@ -83,7 +83,7 @@ class EyeField:
                step_deg: "float | None" = None) -> "tuple[int, int]":
         """ОБЪЯВИТЬ СЕТЧАТКУ — углы клеток по закону эксцентриситета ОТ ФОВЕИ. → (строк, столбцов)."""
         _h, _w = int(frame_hw[0]), int(frame_hw[1])
-        _f = 0.5 * _w / max(math.tan(math.radians(float(law["fov_deg"])) * 0.5), 1e-9)
+        _f = focal_px(law, _w)
         _hf = float(law["horizon_frac"])
         _xf = float(law["heading_frac"])
         _pit, _yaw = float(pose[0]), float(pose[1])

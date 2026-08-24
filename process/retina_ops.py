@@ -44,8 +44,7 @@ def _disparity_to_q(d):
 def _floor_q_rows(n_rows: int, n_cols: int, law):
     """ПРОФИЛЬ ПОЛА ПО СТРОКАМ, в величине канала: `q = tan θ = dy/f`. НИ ОДНОГО ОБЪЯВЛЕНИЯ СВЕРХ."""
     law = law or {}
-    f_px = 0.5 * float(n_cols) / max(
-        math.tan(math.radians(float(law["fov_deg"])) * 0.5), 1e-6)
+    f_px = focal_px(law, n_cols)
     dy = np.arange(int(n_rows), dtype=float) - float(law["horizon_frac"]) * float(n_rows)
     return np.maximum(dy, 0.0) / max(f_px, 1e-9)
 
@@ -233,15 +232,23 @@ def _shift(a, dy, dx):
 def fovea_deg(law, hw) -> float:
     """УГЛОВОЙ РАДИУС ФОВЕИ — ВЫВОДИТСЯ ИЗ ПЛОТНОСТИ ИСТОЧНИКА, А НЕ ОБЪЯВЛЯЕТСЯ ИМ."""
     from process.saccade import fovea_radius as _fov_r
-    f = 0.5 * float(hw[1]) / max(math.tan(math.radians(float(law["fov_deg"])) * 0.5), 1e-9)
-    return math.degrees(math.atan(_fov_r(hw) / max(f, 1e-9)))
+    return math.degrees(math.atan(_fov_r(hw) / max(focal_px(law, hw[1]), 1e-9)))
+
+
+def focal_px(law, width) -> float:
+    """ФОКУС ИСТОЧНИКА В ПИКСЕЛЯХ — единственное место, где он выводится из поля зрения.
+
+    `width` в пикселях даёт фокус в пикселях; `width = 1` — в ДОЛЯХ ширины, тем же законом.
+    ⊗ Вывод стоял в ДВЕНАДЦАТИ местах пяти файлов (`twice_probe`, 08-26) — дублировался не расчёт,
+    а его ВХОД, и всякая смена закона расходилась молча."""
+    return 0.5 * float(width) / max(math.tan(math.radians(float((law or {})["fov_deg"])) * 0.5), 1e-9)
 
 
 def optic_frame(law, hw):
     """ОПТИКА ИСТОЧНИКА ОДНИМ ЧТЕНИЕМ — (фокус в пикселях, точка схода: столбец, строка)."""
     h, w = int(hw[0]), int(hw[1])
     law = law or {}
-    f = 0.5 * w / max(math.tan(math.radians(float(law["fov_deg"])) * 0.5), 1e-9)
+    f = focal_px(law, w)
     return f, float(law["heading_frac"]) * w - 0.5, float(law["horizon_frac"]) * h
 
 
