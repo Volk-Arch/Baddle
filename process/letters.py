@@ -19,22 +19,7 @@ class LettersFloor:
     """Чтение и рисование как примесь к потоку: `look_page` → буквы → слова, и рука в обратную сторону."""
 
     def look_page(self, image, coarse: "float | None" = None) -> list:
-        """ОДИН фронт-энд чтения: карта чернил → скан фиксаций → БУКВА В КАЖДОЙ. Возвращает скан.
-
-        ⊙⊙ Он был в ТРЁХ КОПИЯХ — `see_page`, `see_page_words` и `perceive` внутри пробы, каждая
-        строила `_read_map`/`_read_scan` сама. Пока копии совпадали, это выглядело безобидно; стоило
-        добавить стадию (дистанцию чтения) в одну — и гейт стал СЛЕП к ней по построению, потому что
-        гнал свою. Тракт, питающийся нулём, поймано вопросом «а сработал ли он».
-        ⇒ Стадия теперь одна, и проба обязана звать ЕЁ, а не воспроизводить.
-
-        ⊗⊗ И КОПИЙ БЫЛО НЕ ТРИ, А ЧЕТЫРЕ (08-11): `attend_page` и `learn_cards` строили тот же
-        разбор своими руками, а разошлись копии не стадией, а СОСТАВОМ — здесь не ставились
-        `_read_labels`. Пять полей меняются ВМЕСТЕ (это один разбор одной страницы), но ставились
-        порознь, и потребитель ловил половину от новой страницы, половину от прошлой.
-        **Померено:** после `look_page(Б)` скан от Б (3 буквы), меток 10 — от А, и `read_line()`
-        отдавал строку ПРЕДЫДУЩЕЙ страницы. ⇒ разбор кладётся ЦЕЛИКОМ, одним местом.
-        ⊙ Метки тут не лишняя работа: `see_page`/`see_page_words` всё равно звали `_recognise_letter`
-        по каждой фиксации СРАЗУ ПОСЛЕ — теперь они читают готовое, и распознавание одно."""
+        """ОДИН фронт-энд чтения: карта чернил → скан фиксаций → БУКВА В КАЖДОЙ. Возвращает скан."""
         import numpy as _np
         from process.saccade import reading_scan
         arr = _np.asarray(image, dtype=float)
@@ -47,33 +32,11 @@ class LettersFloor:
         self._read_labels = [self._recognise_letter(f) for f in self._read_scan]
         return self._read_scan
 
-    # ⊗ АВТО-ДИСТАНЦИЯ ЧТЕНИЯ построена, измерена и снята: приближать страницу целиком нельзя —
-    # грубый канал начинает иначе решать границы слов. Нормируется ПАТЧ, а не страница
-    # (`planning/rejected.md`: ресемплинг готовой страницы).
     _GLYPH_CANON = int(os.environ.get("GLYPH_CANON", 24))
 
     def _canonical_glyph(self, src):
-        """Привести патч буквы к КАНОНИЧЕСКОЙ высоте — иначе один и тот же глиф даёт разные признаки.
-
-        ⊙⊙⊙ Расхождение НЕ в кропе: он уже пропорционален строке (`fix["r"]` ≈ полстроки, патч 2r), то
-        есть при шрифте 64 это ~36×36 px, а при 16 — ~14×14. Масштаб не инвариантен у БАНКА: ядра Gabor
-        заданы в ПИКСЕЛЯХ, поэтому на патче 36 px они видят тонкую структуру, а на 14 px — грубую, и
-        одна и та же буква приходит РАЗНЫМ числом отсчётов. Мерено (`letter_scale_probe`): тот же кегль
-        100%, ДРУГОЙ — 58%, и падение ровно с отношением размеров (64→40 шесть из шести, 64→16 одна из
-        шести и вырождение в два ответа).
-        ⇒ Отсюда и вся история «почему всё подано крупно»: не фовея такая, а буква, выученная с карточки,
-        не узнаётся в странице. Инвариантность нужна ОРГАНУ, и вот она.
-
-        ⊗ И это НЕ снятая авто-дистанция. Там ресемплилась ВСЯ СТРАНИЦА ДО сегментации, из-за чего грубый
-        канал иначе решал границы слов (слово рассыпалось на буквы). Здесь нормируется только ПАТЧ, уже
-        ПОСЛЕ того как скан решил границы — ровно то разделение, что и в вентральном потоке: сегментация
-        идёт по сетчаточной картинке, узнавание size-tolerant.
-        ⊙ Высота, а не квадрат: буквы в строке делят ВЫСОТУ, а ширина у них разная («ш» шире «е»).
-        Нормируя по высоте и сохраняя аспект, убираем масштаб и оставляем ширину значащей.
-        ⊙ Канон 36 px = 6 ячеек сетки × 6 отсчётов на ячейку — то же правило, которым замерен аппетит
-        чтения (ячейке нужно ≥2 px, комфорт 3); здесь взято с запасом, потому что ядро банка 21 px.
-        ⚠ Апскейл информации не добавляет: мелкий глиф остаётся размытой версией того же признака — это
-        и есть узнавание на расстоянии, а не фокус."""
+        """Привести патч буквы к КАНОНИЧЕСКОЙ высоте — иначе один и тот же глиф даёт разные
+        признаки."""
         a = np.asarray(src, dtype=float)
         if a.ndim != 2 or a.size < 16:
             return a
@@ -121,14 +84,6 @@ class LettersFloor:
         if n < 1e-9:
             return None
         f = v / n
-        # ⊙⊙ THE BASELINE IS LEARNED, NOT RUNNING — and `learn` finally does what this docstring always
-        # said it did. It was appended UNCONDITIONALLY, so reading a WORD refilled the baseline with
-        # that word's own letters (4-8 fixations, read over and over, against maxlen 60): the mean
-        # stopped being «ink is centred here» and became «this word», so subtracting it removed
-        # exactly what those letters share. Measured: 6/6 letters on shuffled cards, then 0/3 of the
-        # same letters inside a word — wrong, but STABLY wrong, because the contaminating context was
-        # itself stable. A decorrelator has to be the baseline of the ALPHABET, held still while
-        # reading, or it cancels the signal it exists to expose.
         if learn:
             self._letter_hist.append(f)
         if len(self._letter_hist) < 4:
@@ -138,8 +93,9 @@ class LettersFloor:
         return d / nd if nd > 1e-9 else d
 
     def _recognise_letter(self, fix):
-        """The letter belief settles onto at this fixation, or None (unsure → not yet taught / between glyphs).
-        A «space» fixation (the eye jumping a word-gap) reads as a blank, not a glyph."""
+        """The letter belief settles onto at this fixation, or None (unsure → not yet taught /
+        between glyphs). A «space» fixation (the eye jumping a word-gap) reads as a blank, not a
+        glyph."""
         if fix.get("space"):
             return " "
         f = self._letter_feature(fix)
@@ -165,7 +121,6 @@ class LettersFloor:
             self._letter_concepts.learn(f, chars[min(M - 1, int(k / len(letter_fix) * M))])
             n += 1
         # teacher decays as the alphabet is grounded — the more distinct glyphs learned, the less it leans
-        # on naming (weight to S1), the same maturation curve shape/semantic use.
         self._read_teacher_w = float(max(0.0, 1.0 - len(self._letter_concepts.concepts()) / 33.0))
         return n
 
@@ -180,7 +135,6 @@ class LettersFloor:
         _rnd.Random(1).shuffle(order)
         for label, frame in order:
             # ⊙ Карточка — та же неподвижная страница: разбор берётся ОДНИМ фронт-эндом, а не
-            # собирается заново (четвёртая копия жила здесь и расходилась составом, 08-11).
             if not self.look_page(frame):
                 continue
             self.teach_reading(str(label))
@@ -251,20 +205,9 @@ class LettersFloor:
 
     def recognise_form(self, frame, thr: float = 0.30, expect: Optional[str] = None,
                        mu: float = 0.6, context: bool = False):
-        """Name a shape/object the eye is shown — settle its whole-shape feature to the nearest LEARNED form
-        concept. Returns (name, score), or (None, score) when nothing is learned/resonates («не знаю»).
-
-        Active inference, PRECISION-WEIGHTED: first read bottom-up. A CLEAR percept (a definite winner) is
-        returned as-is — the EXPECTATION never overrides a sharp signal. Only when the read is AMBIGUOUS (no
-        clear winner) does an `expect`-ation tip the settle toward it (`belief_core._settle`'s top-down pull)
-        — the brain corrects the uncertain, not the obvious. A real triangle stays a triangle even if you
-        expected a square; a genuinely ambiguous shape becomes the expected one.
-
-        `expect` is the honest expectation channel — a caller/context that KNOWS what's likely. `context=True`
-        additionally lets the substrate's OWN prediction (`next_after` of the last shape) prime perception and
-        learns the transition — but it is OPT-IN, not the default: with a heavily-ambiguous input there is no
-        reliable bottom-up guard, so an over-eager auto-prior would name an UNKNOWN thing as the expectation
-        (probe 2026-07-14) — breaking «честно не знаю». So autonomy stays behind a confident, real sequence."""
+        """Name a shape/object the eye is shown — settle its whole-shape feature to the nearest
+        LEARNED form concept. Returns (name, score), or (None, score) when nothing is
+        learned/resonates («не знаю»)."""
         feat = self._whole_shape_feature(frame)
         if feat is None:
             return (None, 0.0)
@@ -289,9 +232,9 @@ class LettersFloor:
         return (result, float(score))
 
     def _recall_form(self, name: str):
-        """The drawable field recalled from memory for a name — a glyph (case-tolerant) OR a learned
-        shape/object. Upsampled to a drawable resolution. None if it was never imprinted — i.e. the
-        substrate has NOT seen this and honestly can't draw it."""
+        """The drawable field recalled from memory for a name — a glyph (case-tolerant) OR a
+        learned shape/object. Upsampled to a drawable resolution. None if it was never imprinted —
+        i.e. the substrate has NOT seen this and honestly can't draw it."""
         small = None
         for forms in (getattr(self, "_letter_forms", {}), getattr(self, "_object_forms", {})):
             for k in (name, name.upper(), name.lower()):
@@ -308,13 +251,13 @@ class LettersFloor:
         return zoom(small.astype(float), (s, s), order=1) if s > 1.0 else small.astype(float)
 
     def knows_form(self, name: str) -> bool:
-        """Has the substrate learned how `name` looks (a glyph or a shown shape/object)? The honest gate for
-        «нарисуй X» — draw it if known, else say it doesn't know."""
+        """Has the substrate learned how `name` looks (a glyph or a shown shape/object)? The honest
+        gate for «нарисуй X» — draw it if known, else say it doesn't know."""
         return self._recall_form(name) is not None
 
     def read_line(self) -> str:
-        """The recognised text of the current scan, in reading order — «□» where belief is unsure. The
-        UI shows this; empty until glyphs are taught."""
+        """The recognised text of the current scan, in reading order — «□» where belief is unsure.
+        The UI shows this; empty until glyphs are taught."""
         if not self._read_labels:
             return ""
         return "".join((w if w else "□") for w in self._read_labels)
@@ -344,8 +287,9 @@ class LettersFloor:
         return len(self._word_memory) - n0
 
     def _known_words(self) -> list:
-        """The reading prior's vocabulary: words explicitly taught / written PLUS the substrate's own
-        vocabulary (frequent word-nodes in the graph — it corrects toward words it has actually met)."""
+        """The reading prior's vocabulary: words explicitly taught / written PLUS the substrate's
+        own vocabulary (frequent word-nodes in the graph — it corrects toward words it has actually
+        met)."""
         words = set(self._word_memory)
         try:
             for n in getattr(self.rt.graph, "nodes", [])[-400:]:
@@ -359,8 +303,8 @@ class LettersFloor:
 
     @staticmethod
     def _resemble(a: str, b: str) -> float:
-        """Letter resemblance ∈ [0,1] — case-blind, length-aware (a same-length word with one swapped letter
-        scores above a longer near-match). The metric the word prior settles by."""
+        """Letter resemblance ∈ [0,1] — case-blind, length-aware (a same-length word with one
+        swapped letter scores above a longer near-match). The metric the word prior settles by."""
         import difflib
         a, b = a.lower(), b.lower()
         r = difflib.SequenceMatcher(None, a, b).ratio()
@@ -404,13 +348,7 @@ class LettersFloor:
                 if not f.get("space") and w and w != " "]
 
     def see_page_words(self, image, coarse: float = 3.0) -> list:
-        """A page → its WORDS, in reading order: rows top→bottom, words left→right.
-
-        The scan already lays the order down (`reading_scan`: rows are Y-bands, components run
-        left→right inside a row) and it already knows where one word ends — a printed word's letter
-        gaps fall under the split threshold, so ONE component IS one word. That component index is
-        all this needs; nothing is re-segmented. Returns [{row, word, units}] where `units` are what
-        the letter organ holds at each fixation — stable and word-specific, not necessarily letters."""
+        """A page → its WORDS, in reading order: rows top→bottom, words left→right."""
         import numpy as _np
         self.look_page(image, coarse=float(coarse))
         groups: dict = {}
@@ -436,21 +374,12 @@ class LettersFloor:
                 # …and WHERE ON THE PAGE it stands, so the reader can go back and look at it again
                 "box": meta[k]["box"], "r": meta[k]["r"]}
                for k in order if groups[k]]
-        # ⊙⊙ THE ORDER IS LEARNED, NOT DECLARED (Igor 07-25: «мозг выучивает, что слово пишется слева
-        # направо… а у арабов наоборот»). Where the substrate has learned a reading direction
-        # (`rt._read_dir`, laid down whenever a teacher names a line), the page is walked along IT.
-        # With no experience the scan's own left→right, top→bottom fallback stands — that is the
-        # cold start, not the law.
         d = getattr(self.rt, "_read_dir", None)
         if d is not None:
             dx, dy = float(d[0]), float(d[1])
             n = (dx * dx + dy * dy) ** 0.5
             if n > 1e-6:
                 dx, dy = dx / n, dy / n
-                # project each word onto the learned direction; the line step is what breaks ties
-                # along the learned direction, grouped by the PERPENDICULAR (the line): for a
-                # direction d=(dx,dy) the across-axis is (-dy, dx) — a line is a band of equal
-                # across-value, and within it words are ordered by how far along d they sit
                 out.sort(key=lambda w: (round((-w["x"] * dy + w["y"] * dx) / 40.0),
                                         w["x"] * dx + w["y"] * dy))
         return out
@@ -513,9 +442,6 @@ class LettersFloor:
             oy = ox = 0
             frame_hw = [int(field.shape[0]), int(field.shape[1])]
         else:
-            # a shown picture (or the last frame). A COLOUR painting is PAINTED — its colour fields laid
-            # down (a filled scene is not a contour: the sun/sky have no edges to trace); thin line-art and
-            # text are TRACED by the contour pen. Split by whether the picture actually carries colour.
             rgb_src = None
             if image is not None and np.asarray(image).ndim == 3:
                 rgb_src = np.asarray(image, dtype=float)
@@ -544,9 +470,6 @@ class LettersFloor:
         self._drawing = {"traj": traj, "ink": ink, "origin": (oy, ox), "frame_hw": frame_hw,
                          "hw": [int(field.shape[0]), int(field.shape[1])], "strokes": int(strokes),
                          "from_memory": bool(letter)}
-        # COLOUR — the pen draws contours (V1 edges are achromatic), but tints each stroke by the PERCEIVED
-        # colour there: a coarse (blurred) read of the source, since the substrate's colour sense is low-res,
-        # not pixel-exact. Only for a colour scene — letters/mono redraws stay the default ink colour.
         if is_scene:
             src_rgb = image if (image is not None and np.asarray(image).ndim == 3) else None
             if src_rgb is None:
@@ -557,9 +480,9 @@ class LettersFloor:
         return self._drawing
 
     def _perceived_colors(self, traj, rgb):
-        """One coarse perceived colour per trajectory point — a blurred read of the source (the substrate
-        sees colour at low spatial resolution). Returns [[r,g,b]…] uint8 parallel to `traj`, for the UI to
-        tint each stroke the colour the eye held there."""
+        """One coarse perceived colour per trajectory point — a blurred read of the source (the
+        substrate sees colour at low spatial resolution). Returns [[r,g,b]…] uint8 parallel to
+        `traj`, for the UI to tint each stroke the colour the eye held there."""
         from scipy.ndimage import gaussian_filter
         perc = np.stack([gaussian_filter(rgb[:, :, c], 6) for c in range(3)], -1)
         H, W = perc.shape[:2]
@@ -571,8 +494,9 @@ class LettersFloor:
 
     @staticmethod
     def _is_colourful(rgb) -> bool:
-        """Does the picture carry real COLOUR (a painting/photo) vs be near-grey line-art? Mean saturation
-        over the non-near-white pixels. High → paint the colour fields; low → trace contours."""
+        """Does the picture carry real COLOUR (a painting/photo) vs be near-grey line-art? Mean
+        saturation over the non-near-white pixels. High → paint the colour fields; low → trace
+        contours."""
         rgb = np.asarray(rgb, dtype=float)
         if rgb.ndim != 3:
             return False
@@ -657,8 +581,8 @@ class LettersFloor:
         return self._drawing
 
     def drawing_ink(self):
-        """The pen's ink as a uint8 raster (0 = paper, 255 = ink) — for preview + for feeding the drawing
-        back through the reading eye. None until `draw()` / `write()` has run."""
+        """The pen's ink as a uint8 raster (0 = paper, 255 = ink) — for preview + for feeding the
+        drawing back through the reading eye. None until `draw()` / `write()` has run."""
         d = getattr(self, "_drawing", None)
         if not d:
             return None
