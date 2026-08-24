@@ -17,7 +17,7 @@ from process.retina_ops import (  # noqa: F401
     gather_angles, own_error, q_per_px,
     _floor_q_rows, optic_frame, fovea_deg,
     _floor_q_angles, _grey, _motion_energy_coherence,
-    _opponent_field, _read_coherence, _shift, _up_mask)
+    _opponent_field, _read_coherence, _shift)
 
 
 
@@ -104,7 +104,6 @@ def _onto_wide(arr, law_n, law_w, hw_w, order: int = 1):
 
 def _earned_disparity(left, right, with_conf: bool = False, gaze=None, witness=None, verge=None):
     """ЗАРАБОТАННАЯ ГЛУБИНА — два источника, построенные из РАЗНОГО, сложенные точностью."""
-    from adapters.phase_visual import RETINA_REF_W as _RETINA_REF_W
     from adapters.phase_visual import baseline, eye_h, horizon_frac, focal_px
     import torch
     _dev = _ph_adapter().device
@@ -144,18 +143,16 @@ def _earned_disparity(left, right, with_conf: bool = False, gaze=None, witness=N
     _hs, _ws = _dn.shape[0], _dn.shape[1]
     _rows = np.arange(_hs, dtype=float)
     _plr = float(baseline()) * np.maximum(_rows - _y0, 0.0) / max(float(eye_h()), 1e-6)
-    _kf = max(1, int(round(_ws / float(_RETINA_REF_W))))
-    _db = _block_max(_dn, (max(_hs // _kf, 2), max(_ws // _kf, 2))) if _kf > 1 else _dn
-    _cb = _block_max(_cn, _db.shape) if _kf > 1 else _cn
-    _rb = np.arange(_db.shape[0], dtype=float) * (_hs / float(_db.shape[0]))
-    _plb = float(baseline()) * np.maximum(_rb - _y0, 0.0) / max(float(eye_h()), 1e-6)
-    _fl_b, _fl_s = _figure_fg(_db, _plb, phase_noise_px() / np.maximum(_cb, 1e-6),
-                              with_sigma=True)
-    _fl = np.isfinite(_fl_b) & np.isfinite(_fl_s) & (np.abs(_fl_b) < _fl_s)
-    floor = torch.as_tensor(_up_mask(_fl, (_hs, _ws)) if _kf > 1 else _fl, device=_dev)
     _s0 = phase_noise_px()
     _fg_d, _fg_s = _figure_fg(_dn, _plr, _s0 + _s0 * _s0 / np.maximum(np.abs(_dn), 1e-6),
                               with_sigma=True)
+    # ⭐⭐⭐⭐ ПОЛ ЕСТЬ ЧТЕНИЕ ОПУБЛИКОВАННОГО ВЕРДИКТА, А НЕ ВТОРОЙ ЕГО РАСЧЁТ (08-26). Здесь тот же
+    # вопрос задавался ДВАЖДЫ за тик: раз на СЖАТОЙ блок-максимумом карте (со своей σ по
+    # когерентности) — ради маски пола, — и раз на полной. Первое запрещено законом дома
+    # «суждение раньше сборки»: сжатая клетка решает вопрос ЧУЖОЙ под-клеткой. Теперь вердикт
+    # рождается один раз и судится СВОЕЙ ошибкой, а пол — там, где он не отличим от нуля.
+    _fl = np.isfinite(_fg_d) & np.isfinite(_fg_s) & (np.abs(_fg_d) < _fg_s)
+    floor = torch.as_tensor(_fl, device=_dev)
     # ⚠ Пороги ниже — не выбраны, а ИЗМЕРЕНЫ: 0.48 px это ошибка фазы в верхней десятине по
     p_st = (coh / coh.max().clamp_min(1e-9)) ** 2 / (phase_noise_px() ** 2)
     sig_pl = _sig_pl0

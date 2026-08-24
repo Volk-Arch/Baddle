@@ -14,7 +14,6 @@ import numpy as np
 from process.retina_ops import fovea_deg
 
 from process.affordance_field import _GATE_K, R_MIN as R_MIN_H, wave_field
-from process.affordance_field import Z_MAX as Z_MAX_H
 from utils.swallow import swallowed
 
 MU_LOW = 0.5           # сцепление ЧУЖОЙ поверхности к своей — физический факт (асфальт ~0.8 против
@@ -98,9 +97,6 @@ class EyeField:
         _st = math.degrees(math.atan(1.0 / _f)) if step_deg is None else float(step_deg)
         self._th_y, self._th_x = retina_angles(
             fovea_deg, _st, _lf, _rt, _up, _dn, pose=(_pit, _yaw))
-        # ⊙ Выше горизонта пол лежит на БЕСКОНЕЧНОСТИ — это не край сетки, а физика: туда пол не
-        self._z_floor = np.where(self._th_y > 1e-6,
-                                 1.0 / np.maximum(np.tan(self._th_y), 1e-9), np.inf)
         self._chead = int(np.argmin(np.abs(self._th_x)))        # «моя клетка» — по КУРСУ
         self.y0 = 0
         return len(self._th_y), len(self._th_x)
@@ -119,9 +115,15 @@ class EyeField:
         return self._th_y, self._th_x
 
     def world_zx(self):
-        """(Z, X) каждой клетки в высотах глаза — для тех, кому нужен мир, а не кадр."""
-        return (self._z_floor[:, None] * np.ones((1, self.state.shape[1])),
-                self._z_floor[:, None] * np.tan(self._th_x)[None, :])
+        """(Z, X) клетки в высотах глаза — по ЕЁ ИЗМЕРЕННОЙ дальности, а не по земле под ней.
+
+        Земля под клеткой есть дальность ПОЛА в этом направлении: машина на 30 высотах, попавшая в
+        строку, где пол на 60, получала шестьдесят. Одна дальность у клетки — `_zg` (измерение там,
+        где канал ответил; найденная земля там, где он молчит)."""
+        z = getattr(self, "_zg", None)
+        if z is None:
+            z = self._z_floor[:, None] * np.ones((1, self.state.shape[1]))
+        return (np.asarray(z, float), np.asarray(z, float) * np.tan(self._th_x)[None, :])
 
     # ── build ────────────────────────────────────────────────────────────────
     def _medium_step(self, mu, free, v_design, scene, st, occ,
@@ -289,6 +291,7 @@ class EyeField:
         _zr = self._z_floor[:, None] * np.ones((1, w))
         _zg = _zr if _zc is None else np.where(np.isfinite(_zc), _zc, _zr)
         _zg = np.maximum(np.asarray(_zg, dtype=float), self.body_half)
+        self._zg = _zg          # ⊙окно: ОДНА дальность клетки — читает `world_zx` и пробы поля
         _res = None
         _pc = None if churn is None else np.asarray(churn, dtype=bool)
         if _pc is not None and _pc.shape == (h, w):
@@ -373,6 +376,20 @@ class EyeField:
                 _im = _im[r0:r0 + nr]
             scene.feed_sampled(_dg, noise=(_err if np.ndim(_err) else None), img=_im,
                                dt=max(float(dt_s), 1e-6))
+        # ⭐⭐⭐⭐⭐ ЗЕМЛЯ ПРИХОДИТ ИЗ Ψ ПЛОСКОСТЬЮ, А НЕ ОБЪЯВЛЯЕТСЯ ПОСАДКОЙ (08-26). Прежде поле
+        # держало СВОЮ геометрию `z = 1/tan θ` — контракт источника внутри органа, — тогда как Ψ
+        # каждый тик НАХОДИТ землю тем же телом, что и всякую поверхность: прямой в тангенсах
+        # `q = b·(tan θ − tan θ₀)`. Мерено: найденная описывает мир на 29% точнее объявленной
+        # (0.0132 против 0.0185 от истины) и находится в 66 случаях из 66 на двух записях —
+        # поэтому запасного пути нет: нет земли у Ψ, поле молчит.
+        # ⊙ Обратно в КАНАЛ эта величина по-прежнему не идёт (там она замкнула бы петлю), поле её
+        # только ЧИТАЕТ.
+        _ff = getattr(scene, "floor_fit", None)
+        if _ff is None or not np.isfinite(_ff[1]) or abs(float(_ff[1])) < 1e-6:
+            self.psi = self.psi_me = None
+            return self
+        _qf = float(_ff[1]) * (np.tan(self._th_y) - math.tan(float(_ff[0])))
+        self._z_floor = np.where(_qf > 1e-9, 1.0 / np.maximum(_qf, 1e-9), np.inf)
         fig = scene.figure
         if fig is None or np.shape(fig) != (nr, w):
             self.psi = self.psi_me = None
