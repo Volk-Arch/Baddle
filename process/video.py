@@ -1290,38 +1290,7 @@ class VideoStream(LettersFloor):
         _scn = getattr(self, "_scene", None)
         self._last_masks = _scene_masks(_scn) if _scn is not None else []
         self._coherence_map = _motion_coherence(self._frames) if depth is None else None
-        e_compact = any(0.01 < float(m.mean()) < 0.6 for m in _temporal_activity(self._frames))
-        text_here = False
-        if depth is None and not e_compact:
-            g = _l.grey_src                              # ⊙ ДВЕРЬ: чтению нужен весь кадр
-            mx = float(g.max())                          # dark ink is a MINORITY on a light page, so measure
-            ink = float((g < 0.6 * mx).mean()) if mx > 5 else 0.0   # the fraction notably darker than the paper
-            static_text = (0.01 < ink < 0.5) and (mx - float(g.min()) > 40)   # dark structure on a light field
-            text_here = static_text or bool(self._coherence_summary().get("present"))
-        if text_here:
-            self._read_frames.append(g)
-            self._read_tick += 1
-            fw = np.asarray(list(self._read_frames), dtype=float)
-            moved = (float((fw - fw.mean((1, 2), keepdims=True)).std(0).mean())
-                     if len(self._read_frames) > 1 else 0.0)
-            is_static = moved <= 0.5
-            # STATIC contrast is cheap → recompute every tick (a page is read at a glance); MOTION energy is
-            if is_static or self._read_map is None or self._read_tick % 4 == 1:
-                rm = _read_coherence(list(self._read_frames))
-                if rm is not None:
-                    from process.saccade import reading_scan
-                    self._read_map = rm
-                    self._read_scan = reading_scan(rm)
-                    self._read_frame_gray = g            # recognise on the crisp glyph for a still page
-                    self._read_from_frame = is_static
-                    self._read_labels = [self._recognise_letter(f) for f in self._read_scan]
-        else:
-            if self._read_frames:
-                self._read_frames.clear()
-            self._read_map = None
-            self._read_scan = []
-            self._read_labels = []
-            self._read_from_frame = False
+        self._read_step(_l)          # этаж БУКВ: есть ли тут страница и что на ней
         self._last_shape = None
         self._last_form_colour = None
         self._last_texture = None
