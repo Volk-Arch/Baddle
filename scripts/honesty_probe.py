@@ -1,5 +1,10 @@
 """honesty_probe — ЗНАЕТ ЛИ ВЕЛИЧИНА, ГДЕ ОНА ВРЁТ. Гейт, а не отчёт.
 
+⊗⊗⊗⊗ ГЛАВНАЯ ПОПРАВКА 08-25: СУДИТЬ НАДО ВНЕ ПОЛА, И ПЕЧАТАТЬ СОПЕРНИКА. Прибор считал по ВСЕМУ
+кадру, а пол там 46%, и на нём отвечает ПЛОСКОСТЬ (ошибка втрое меньше). Оттого «честной» выходила
+всякая величина, растущая с дальностью, и ПРОСТАЯ ДАЛЬНОСТЬ обгоняла все притязания тракта. Вне
+пола та же σ падала с 0.769 до 0.552 — то есть к незнанию. Гейт был зелен над плоской валютой.
+
 ⊗⊗⊗⊗ ПОЧЕМУ ЭТОТ ПРИБОР ВООБЩЕ ПОНАДОБИЛСЯ (08-20). За день канал глубины улучшен втрое-впятнадцатеро,
 и ТРИЖДЫ тракт не сдвинулся. Причина оказалась одна и та же: потребители читали величины, указывающие
 НАЗАД. Из трёх проверенных суждений органа о себе перевёрнутыми были ТРИ:
@@ -99,7 +104,14 @@ def main() -> int:
     comp = {k: [] for k in rows}       # величина ⊕ её истина — КОМПЕТЕНТНОСТЬ (непрерывные)
     binm = {k: [] for k in rows}       # то же для ДВОИЧНЫХ — там мера ЛИФТ, а не AUC
     hon = {k: [] for k in rows}        # притязание ⊕ «в хвосте» — ЧЕСТНОСТЬ
-    claim_of = {"z": "conf", "figure": "СВОЯ σ вердикта", "edge": None,
+    # ⊗⊗⊗⊗ ВТОРАЯ КОЛОНКА, БЕЗ КОТОРОЙ ПЕРВАЯ ЛЖЁТ (08-25). Прибор судил ВМЕСТЕ С ПОЛОМ, а пол —
+    # 46% кадра, и там отвечает ПЛОСКОСТЬ, а не канал: ошибка там втрое меньше. Оттого всякая
+    # величина, растущая с дальностью, выходила «честной», и ПРОСТАЯ ДАЛЬНОСТЬ била все притязания
+    # тракта (0.842 против 0.769 у σ). Вне пола та же σ даёт **0.552** — то есть ничего.
+    # ⇒ канал судится ТАМ, ГДЕ ОН ОТВЕЧАЕТ САМ, а соперник печатается рядом и выигрывать НЕ ДОЛЖЕН.
+    hon_off = {k: [] for k in rows}    # то же, но ВНЕ ПОЛА
+    rival = {"с полом": [], "вне пола": []}   # ⊙ соперник: сама ДАЛЬНОСТЬ
+    claim_of = {"z": "своя σ канала", "figure": "СВОЯ σ вердикта", "edge": None,
                 "edge_z": None, "unlike": None}
     used = 0
     for i in range(min(N, len(frames))):
@@ -126,6 +138,16 @@ def main() -> int:
         nz = getattr(sc, "_noise", None)
         nz = None if nz is None else np.asarray(nz, float)
 
+        # ⊙ ПОЛ — ГЕОМЕТРИЧЕСКИЙ, а не по классу: у прибора не должно быть чужой разметки.
+        #   Клетка есть пол, когда истинная дальность совпадает с той, что даёт плоскость под глазом.
+        _thy = np.asarray(sc.th_y, float)
+        if _thy.ndim == 1:
+            _thy = _thy[:, None] * np.ones((1, np.asarray(sc.z).shape[1]))
+        with np.errstate(divide="ignore", invalid="ignore"):
+            _zfl = 1.0 / np.maximum(np.tan(np.maximum(_thy, 1e-6)), 1e-6)   # в высотах глаза
+        on_floor = np.isfinite(_zfl) & (np.abs(zt - _zfl) < 0.15 * np.abs(_zfl))
+        off = seen & ~on_floor
+
         def add(k, val, truth_pos, claim, err_rel):
             """Одна строка: компетентность (величина против истины) ⊕ честность (притязание против хвоста)."""
             if val is None:
@@ -138,6 +160,9 @@ def main() -> int:
                 c = np.asarray(claim, float)
                 mm = m & np.isfinite(c) & np.isfinite(err_rel)
                 hon[k].append((-c[mm], err_rel[mm] > TAIL))   # знак: БОЛЬШЕ = хуже
+                mo = mm & off
+                if mo.any():
+                    hon_off[k].append((-c[mo], err_rel[mo] > TAIL))
 
         # ① ДАЛЬНОСТЬ: истина — сама дальность мира; хвост — её относительная ошибка
         rel_z = np.abs(np.asarray(sc.z, float) - zt) / np.maximum(np.abs(zt), 1e-9)
@@ -174,6 +199,13 @@ def main() -> int:
             dz[:-1, :] = np.maximum(dz[:-1, :], np.abs(np.diff(zt, axis=0)))
             _q = np.nanpercentile(dz[seen], 90) if seen.any() else np.inf
             binm["edge_z"].append((np.nan_to_num(e)[seen] > 0.5, (dz > _q)[seen]))
+        # ⊙ СОПЕРНИК: ДАЛЬНОСТЬ. Величина, не несущая НИ БИТА о канале. Если она выигрывает —
+        #   прибор мерит «далеко ли», а не «знаю ли я, где вру».
+        _zz = np.asarray(sc.z, float)
+        for _nm, _mk in (("с полом", seen), ("вне пола", off)):
+            _mm = _mk & np.isfinite(_zz) & np.isfinite(rel_z)
+            if _mm.any():
+                rival[_nm].append((_zz[_mm], rel_z[_mm] > TAIL))
         # ④ НЕПОХОЖЕСТЬ НА ПОВЕРХНОСТЬ ПОДО МНОЙ: истина — «это не дорога»
         if getattr(sc, "unlike", None) is not None:
             comp["unlike"].append((np.asarray(sc.unlike, float)[seen], (~ground)[seen]))
@@ -187,7 +219,8 @@ def main() -> int:
 
     print(f"\nhonesty_probe · {os.path.basename(DATA)} · кадров {used} · хвост = отн. ошибка > {TAIL:.0%}")
     print("  ⊙ 0.5 = не знает ничего · НИЖЕ 0.5 = ПЕРЕВЁРНУТО (уверена там, где врёт)\n")
-    print(f"{'величина':<12}{'притязание':<22}{'КОМПЕТЕНТНОСТЬ':>16}{'ЧЕСТНОСТЬ':>12}")
+    print(f"{'величина':<12}{'притязание':<22}{'КОМПЕТЕНТНОСТЬ':>16}{'ЧЕСТН. с полом':>16}"
+          f"{'ВНЕ ПОЛА':>10}")
     bad = []
     for k in rows:
         if binm[k]:
@@ -199,10 +232,20 @@ def main() -> int:
             continue
         c = _auc(cat(comp[k], 0), cat(comp[k], 1)) if comp[k] else float("nan")
         h = _auc(cat(hon[k], 0), cat(hon[k], 1)) if hon[k] else float("nan")
+        ho = _auc(cat(hon_off[k], 0), cat(hon_off[k], 1)) if hon_off[k] else float("nan")
         cl = claim_of.get(k) or "— НЕТ ВОВСЕ"
-        print(f"{k:<12}{cl:<22}{c:>16.4f}{(f'{h:.4f}' if np.isfinite(h) else '—'):>12}")
-        if np.isfinite(h) and h < 0.5:
-            bad.append((k, cl, h))
+        print(f"{k:<12}{cl:<22}{c:>16.4f}{(f'{h:.4f}' if np.isfinite(h) else '—'):>16}"
+              f"{(f'{ho:.4f}' if np.isfinite(ho) else '—'):>10}")
+        # ⊙ ГЕЙТ СУДИТ колонку «ВНЕ ПОЛА»: на полу отвечает ПЛОСКОСТЬ, и там всякая
+        #   величина, растущая с дальностью, выходит честной.
+        _jd = ho if np.isfinite(ho) else h
+        if np.isfinite(_jd) and _jd < 0.5:
+            bad.append((k, cl, _jd))
+    _rv = {k: (_auc(cat(v, 0), cat(v, 1)) if v else float("nan")) for k, v in rival.items()}
+    _a, _b = _rv["с полом"], _rv["вне пола"]
+    _fa = f"{_a:.4f}" if np.isfinite(_a) else "—"
+    _fb = f"{_b:.4f}" if np.isfinite(_b) else "—"
+    print(f"{'⊙ соперник':<12}{'ДАЛЬНОСТЬ (не бит)':<22}{'—':>16}{_fa:>16}{_fb:>10}")
     print("\nГЕЙТ")
     if bad:
         for k, cl, h in bad:
@@ -210,6 +253,9 @@ def main() -> int:
                   f"обратно")
     else:
         print("   [PASS] ни одно притязание не перевёрнуто (все ≥ 0.5)")
+    if np.isfinite(_b) and _b > 0.60:
+        print(f"   [FAIL] ⊙ СОПЕРНИК-ДАЛЬНОСТЬ выигрывает ВНЕ ПОЛА ({_b:.4f}) — "
+              f"прибор мерит «далеко ли», а не «знаю ли, где вру»")
     noclaim = [k for k in rows if claim_of.get(k) is None and comp[k]]
     if noclaim:
         print(f"   ⊘ БЕЗ ПРИТЯЗАНИЯ, то есть отвечают ВСЕГДА и одинаково уверенно: "
