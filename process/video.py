@@ -366,8 +366,17 @@ def _earned_disparity(left, right, with_conf: bool = False, gaze=None, witness=N
     _cb = _block_max(_cn, _db.shape) if _kf > 1 else _cn
     _rb = np.arange(_db.shape[0], dtype=float) * (_hs / float(_db.shape[0]))
     _plb = float(baseline()) * np.maximum(_rb - _y0, 0.0) / max(float(eye_h()), 1e-6)
-    _fl_b = _figure_fg(_db, _plb, phase_noise_px() / np.maximum(_cb, 1e-6))
-    _fl = np.isfinite(_fl_b) & (_fl_b <= 0.5)
+    # ⭐⭐⭐⭐⭐ «ЭТО ПОЛ» ЕСТЬ ЧТЕНИЕ, А НЕ ПОРОГ: вердикт НЕ ОТЛИЧИМ ОТ НУЛЯ СВОЕЙ ЖЕ ОШИБКОЙ.
+    # ⊗ Здесь стоял бар `fig <= 0.5` — середина между двумя гипотезами (пол 0 · грань 1). Он был
+    # честен ровно пока σ вердикта была плоской: тогда «внутри σ» и «меньше половины» — одно и то
+    # же утверждение. С 08-25 σ дышит (`retina_ops.own_error`), и середина перестала быть ответом:
+    # там, где канал уверен, полом надо звать у́же половины, а где слеп — шире.
+    # ⊙ Ни одного нового числа: σ вердикта считает сама `figure` и в тех же единицах вердикта.
+    # ⊙ То же тело уже стои́т у поиска земли (`Scene._surfaces`: `|fig| < fig_sigma`) — одна физика,
+    #   одно чтение, и теперь у него одно ИМЯ.
+    _fl_b, _fl_s = _figure_fg(_db, _plb, phase_noise_px() / np.maximum(_cb, 1e-6),
+                              with_sigma=True)
+    _fl = np.isfinite(_fl_b) & np.isfinite(_fl_s) & (np.abs(_fl_b) < _fl_s)
     floor = torch.as_tensor(_up_mask(_fl, (_hs, _ws)) if _kf > 1 else _fl, device=_dev)
     # ⭐ ВЕРДИКТ И ЕГО σ ИДУТ ПАРОЙ (08-20): у «торчит ли» не было ПРИТЯЗАНИЯ, и гейт честности
     # поймал его перевёрнутым (компетентность 0.887, честность 0.339). σ считается там же, где
