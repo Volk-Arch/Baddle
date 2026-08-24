@@ -39,6 +39,13 @@ pin()
 
 N = int(os.environ.get("RD_N", 30))
 
+#: ⚠ ЧТЕНИЕ ХРАНИМОГО — НЕ ВЫВОД, И СМЕШИВАТЬ ИХ НЕЧЕСТНО (правлено 08-26 в тот же час, когда
+#: прибор дал первое число): `baseline`/`eye_h`/`horizon_frac`/`fov_deg` суть одно обращение к
+#: словарю состояния — повтор у них даром и разойтись не может. Настоящий класс — ВЫВОДЫ:
+#: у них есть арифметика, а значит и место, где она разойдётся.
+LOOKUPS = {"phase_visual.baseline", "phase_visual.eye_h", "phase_visual.horizon_frac",
+           "phase_visual.scale", "adapters.phase_visual.fov_deg"}
+
 #: что ловим — ЧИСТЫЕ выводы: у них ответ определён входом, значит повтор бессмыслен по определению
 WATCH = [
     ("process.retina_ops", "focal_px"), ("process.retina_ops", "optic_frame"),
@@ -115,19 +122,23 @@ def main() -> int:
         rows.append((calls - uniq, calls, uniq, n_ticks, nm))
     rows.sort(reverse=True)
     print("=" * 92)
-    print(f"ИЗБЫТОЧНОСТЬ ВЫВОДА — {len(watched)} наблюдаемых выводов, {N} кадров")
+    print(f"ИЗБЫТОЧНОСТЬ ВЫВОДА — {len(watched)} наблюдаемых, {N} кадров")
     print("=" * 92)
-    print(f"{'вывод':32s} {'вызовов':>8s} {'разных':>8s} {'ИЗБЫТОК':>9s}  на тик")
-    tot_c = tot_u = 0
-    for extra, calls, uniq, n_ticks, nm in rows:
-        tot_c += calls
-        tot_u += uniq
-        if calls:
+    for title, want in (("ВЫВОДЫ — здесь и живёт класс", False), ("чтения хранимого — даром", True)):
+        print()
+        print(title)
+        print(f"{'  имя':32s} {'вызовов':>8s} {'разных':>8s} {'ИЗБЫТОК':>9s}  на тик")
+        tot_c = tot_u = 0
+        for extra, calls, uniq, n_ticks, nm in rows:
+            if (nm in LOOKUPS) != want or not calls:
+                continue
+            tot_c += calls
+            tot_u += uniq
             print(f"  {nm:30s} {calls:8d} {uniq:8d} {extra:9d}   "
                   f"{calls / max(n_ticks, 1):5.1f} → {uniq / max(n_ticks, 1):.1f}")
-    print("-" * 92)
-    print(f"  {'ИТОГО':30s} {tot_c:8d} {tot_u:8d} {tot_c - tot_u:9d}   "
-          f"⇒ {100.0 * (tot_c - tot_u) / max(tot_c, 1):.0f}% вызовов не могли отличаться")
+        print("-" * 92)
+        print(f"  {'ИТОГО':30s} {tot_c:8d} {tot_u:8d} {tot_c - tot_u:9d}   "
+              f"⇒ {100.0 * (tot_c - tot_u) / max(tot_c, 1):.0f}% не могли отличаться")
     print()
     print("⊙ ИЗБЫТОК = один вопрос, заданный дважды в одном тике: ответ уже был.")
     print("⊙ Ноль избытка при многих вызовах = много РАЗНЫХ вопросов, орган работает.")
