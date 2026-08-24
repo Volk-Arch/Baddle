@@ -357,9 +357,5 @@ class MotionField:
         den = (conf * (rx * rx + ry * ry)).sum() + 1e-9
         return float(num / den)
 
-    @staticmethod
-    def row_flow(vy, conf, row: int, band: int = 8):
-        """Вертикальная компонента на строке — темп по земле, без всякой полосы и перебора."""
-        r0, r1 = max(0, row - band), min(vy.shape[0], row + band + 1)
-        c = conf[r0:r1]
-        return float((vy[r0:r1] * c).sum() / (c.sum() + 1e-9))
+    # ⊗ `row_flow` СНЕСЕНА 08-25 — единственное упоминание было в комментарии выше.
+
