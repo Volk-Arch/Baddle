@@ -18,6 +18,30 @@ from utils.swallow import swallowed
 class LettersFloor:
     """Чтение и рисование как примесь к потоку: `look_page` → буквы → слова, и рука в обратную сторону."""
 
+    _PEN_BRUSH = 2.2
+
+    def _declare_letters(self) -> None:
+        """Состояние ЭТОГО этажа, объявленное здесь же. Прежде оно жило в `VideoStream.__init__`
+        вместе с состоянием канала, сетчатки и объектного этажа — шестнадцать имён чужого дома."""
+        from collections import deque as _deque
+
+        from core.vision_concepts import VisionConcepts
+        self._read_frames = _deque(maxlen=16)   # окно карты чернил; ~16 кадров — оптимум MT
+        self._read_map = None                   # 1 − согласие направлений: буквы светлые
+        self._read_scan = []                    # путь фиксаций [{x,y,r,row}] в порядке чтения
+        self._read_labels = []                  # буква, на которую село убеждение (None = не уверен)
+        self._read_tick = 0                     # счётчик прореживания дорогого прохода
+        self._letter_concepts = VisionConcepts(n_units=256, seed=29)
+        self._letter_hist = _deque(maxlen=60)   # база декоррелиции признаков буквы
+        self._read_teacher_w = 1.0              # спад учителя: 1 = опора на называние, →0 по мере выучивания
+        self._drawing = None                    # последний рисунок {traj, ink, …} — моторное эхо чтения
+        self._letter_forms = {}                 # отпечатанная РИСУЕМАЯ форма глифа
+        self._object_forms = {}                 # то же для НАЗВАННОЙ вещи, которую глаз видел
+        self._form_concepts = VisionConcepts(n_units=256, seed=31)   # узнавание ФОРМ, отдельно от букв
+        self._form_hist = _deque(maxlen=60)     # своя база декоррелиции, не буквенная
+        self._last_form_name = None             # последняя названная форма — приор для следующей
+        self._word_memory = set()               # ЗНАЕМЫЕ слова: приор сверху, правящий шум букв
+
     def look_page(self, image, coarse: "float | None" = None) -> list:
         """ОДИН фронт-энд чтения: карта чернил → скан фиксаций → БУКВА В КАЖДОЙ. Возвращает скан."""
         import numpy as _np

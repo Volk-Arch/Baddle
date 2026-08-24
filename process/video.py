@@ -1214,8 +1214,6 @@ _CAM_GONE_FRAMES = 30       # frames of stillness before presence drops (~3-6 s 
 class VideoStream(LettersFloor):
     """Drive the predictive vision loop over a frame sequence; report focus + prediction error."""
 
-    _PEN_BRUSH = 2.2
-
     def __init__(self, runtime, n_fixations: int = 1, parvo_window: int = 5,
                  looming_threshold: float = 0.1205, activity_window: int = 8):
         self.rt = runtime
@@ -1253,23 +1251,7 @@ class VideoStream(LettersFloor):
         self._last_label = None           # что субстрат узнал в предмете ЭТОГО тика (показ читает)
         self._last_frame_arr = None
         self._coherence_map = None        # MT motion-coherence layer — bright on a motion-defined form (reading)
-        from collections import deque as _deque
-        self._read_frames = _deque(maxlen=16)   # raw window for the reading map — ~16 frames is the MT sweet spot
-        #                                          (clean glyphs at ~290ms full-res; longer only adds cost)
-        self._read_map = None                   # 1 − direction-coherence, letters bright
-        self._read_scan = []                    # fixation path [{x,y,r,row}] in reading order
-        self._read_labels = []                  # the letter belief recognises at each fixation (None = unsure)
-        self._read_tick = 0                     # throttle counter for the costly farneback pass
-        self._letter_concepts = VisionConcepts(n_units=256, seed=29)
-        self._letter_hist = _deque(maxlen=60)   # recent letter features → their mean is the decorrelation baseline
-        self._read_teacher_w = 1.0              # teacher-decay: 1 = leans on naming, →0 as glyphs are learned
-        self._drawing = None                    # last hand-drawing: {traj, ink, …} — the motor echo of reading
-        self._letter_forms = {}                 # imprinted DRAWABLE form per glyph — the hand draws from memory
-        self._object_forms = {}                 # imprinted DRAWABLE form per NAMED thing (shape/object) it has SEEN
-        self._form_concepts = VisionConcepts(n_units=256, seed=31)   # SHAPE/object recognition (separate from letters)
-        self._form_hist = _deque(maxlen=60)     # decorrelation baseline for shape features (own, not letters')
-        self._last_form_name = None             # last named shape — context for the next recognition's prior
-        self._word_memory = set()               # KNOWN words — the top-down prior that corrects noisy letters
+        self._declare_letters()          # состояние этажа букв объявляет сам этаж
         self._last_object_id = None
         self._last_chroma = None          # current foveal opponent chroma — the COLOUR half of recall (a/b)
         # What was learned in an earlier life — hydrated here rather than at load, so a runtime that
