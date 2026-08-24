@@ -151,7 +151,8 @@ def _earned_disparity(left, right, with_conf: bool = False, gaze=None, witness=N
     # когерентности) — ради маски пола, — и раз на полной. Первое запрещено законом дома
     # «суждение раньше сборки»: сжатая клетка решает вопрос ЧУЖОЙ под-клеткой. Теперь вердикт
     # рождается один раз и судится СВОЕЙ ошибкой, а пол — там, где он не отличим от нуля.
-    _fl = np.isfinite(_fg_d) & np.isfinite(_fg_s) & (np.abs(_fg_d) < _fg_s)
+    from process.figure_ground import is_floor as _is_floor
+    _fl = _is_floor(_fg_d, _fg_s)
     floor = torch.as_tensor(_fl, device=_dev)
     # ⚠ Пороги ниже — не выбраны, а ИЗМЕРЕНЫ: 0.48 px это ошибка фазы в верхней десятине по
     p_st = (coh / coh.max().clamp_min(1e-9)) ** 2 / (phase_noise_px() ** 2)
@@ -1603,9 +1604,8 @@ class VideoStream(LettersFloor):
     def _own_motion_step(self, frame, depth_law, rel_thick, depth_now, _dt_b):
         """ШАГ ТИКА: УЗНАТЬ СВОЁ ДВИЖЕНИЕ — «куда и насколько я сам сдвинулся с прошлого кадра»."""
         dx = dy = 0; scale = 1.0
-        _f_ego = 0.5 * float(np.shape(frame)[1]) / max(math.tan(math.radians(
-            float((depth_law or getattr(self, "_depth_law", None))["fov_deg"])
-        ) * 0.5), 1e-9)
+        _f_ego = _focal_px(depth_law or getattr(self, "_depth_law", None),
+                           np.shape(frame)[1])
         dx = int(round(float(self._ego_dx)))      # ⊙ ТА ЖЕ величина, что читало стерео выше
         self._yaw_acc = 0.0                       # интеграл принадлежит ОДНОМУ толстому интервалу
         dy = 0                                    # тангажа у жёстко посаженной камеры нет
@@ -1865,9 +1865,9 @@ class VideoStream(LettersFloor):
         self._yaw_body = float(_w) * _dt_b
         # ⊙ ТОЛСТОМУ ПОТРЕБИТЕЛЮ — ИНТЕГРАЛ, как и у измеренного: углы за тонкие тики складываются.
         self._yaw_acc = float(getattr(self, "_yaw_acc", 0.0)) + self._yaw_body
-        self._ego_dx = (0.5 * float(np.shape(frame)[1]) / max(math.tan(math.radians(
-            float((depth_law or getattr(self, "_depth_law", None))["fov_deg"])
-        ) * 0.5), 1e-9)) * math.tan(self._yaw_acc) if abs(self._yaw_acc) < 1.2 else 0.0
+        self._ego_dx = (_focal_px(depth_law or getattr(self, "_depth_law", None),
+                                  np.shape(frame)[1]) * math.tan(self._yaw_acc)
+                        if abs(self._yaw_acc) < 1.2 else 0.0)
         if frame_wide is not None:
             self._frame_wide = frame_wide
         if wide_law is not None:

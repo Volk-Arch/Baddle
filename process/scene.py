@@ -138,8 +138,8 @@ class Scene:
             _nzq = (np.asarray(_nzq, float) if (_nzq is not None
                                                 and np.shape(_nzq) == q.shape) else None)
             _seen = (q > np.asarray(_nzq, float)) if _nzq is not None else (q > 0.0)
-            _fl = (np.isfinite(_fg) & np.isfinite(_fs) & np.isfinite(q) & _seen
-                   & (np.abs(np.asarray(_fg, float)) < np.asarray(_fs, float)))
+            from process.figure_ground import is_floor
+            _fl = is_floor(_fg, _fs) & np.isfinite(q) & _seen
             _floor_grp = bool(_fl.sum() >= 4)
             if _floor_grp:
                 _grp.append(_fl)

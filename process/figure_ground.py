@@ -128,6 +128,17 @@ def extend_by_look(lab, unlike, max_rows=None):
     return lab
 
 
+def is_floor(fig, sigma):
+    """ПОЛ ТАМ, ГДЕ ВЕРДИКТ НЕ ОТЛИЧИМ ОТ НУЛЯ СВОЕЙ ЖЕ ОШИБКОЙ. → маска.
+
+    Ни бара, ни класса, ни семантики: та же разрешимость, которой дом судит всё. Чтение стояло
+    руками в трёх местах (канал · сцена · `floor_of`) — `twice_probe`, 08-26."""
+    import numpy as _np
+    f = _np.asarray(fig, dtype=float)
+    g = _np.asarray(sigma, dtype=float)
+    return _np.isfinite(f) & _np.isfinite(g) & (_np.abs(f) < g)
+
+
 def floor_of(near, law):
     """ГДЕ ПОЛ — одним ответом на оба вопроса: (первая строка пола, маска «это пол»)."""
     import numpy as _np
@@ -137,6 +148,6 @@ def floor_of(near, law):
         raise ValueError("floor_of: нужен закон источника — без него у органа нет вопроса")
     _fg, _fs = figure(n, _fn(n.shape[0], n.shape[1], law),
                       float(_np.median(_np.abs(_np.diff(n, axis=0)))) or 1e-3, with_sigma=True)
-    mask = _np.isfinite(_fg) & _np.isfinite(_fs) & (_np.abs(_fg) < _fs)
+    mask = is_floor(_fg, _fs)
     rows = _np.flatnonzero(mask.any(axis=1))
     return (int(rows[0]) if rows.size else int(n.shape[0] // 2)), mask
