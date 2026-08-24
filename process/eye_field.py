@@ -346,7 +346,7 @@ class EyeField:
         if z_meas is not None:
             _zm = np.asarray(z_meas, dtype=float)
             if _zm.shape == (h, w):
-                _zc = np.minimum(_zm[r0:r0 + nr], Z_MAX_H)
+                _zc = _zm[r0:r0 + nr]     # без зажима: `q = 0` есть небо, а не «сорок высот»
         v_design = float(law["v_design"])
         _eh = float(law["eye_h"])
         self.body_half = BODY_HALF_M / _eh      # ⊙окно: полуширина тела в единице поля
