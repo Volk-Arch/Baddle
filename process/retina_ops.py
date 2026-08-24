@@ -205,11 +205,12 @@ def _motion_energy_coherence(full, ds: int = 1):
     tcos = (np.exp(-tt ** 2 / 8.0) * np.cos(2 * np.pi * 0.18 * tt))[:, None, None]
     tsin = (np.exp(-tt ** 2 / 8.0) * np.sin(2 * np.pi * 0.18 * tt))[:, None, None]
     if not _ME_KERNELS:
-        c = np.arange(-6, 7); xx, yy = np.meshgrid(c, c)
-        env = np.exp(-(xx ** 2 + yy ** 2) / (2 * 3.0 ** 2))
+        # Ядро БЕРЁТСЯ У БАНКА, а не пишется второй раз: чётная и нечётная половины суть
+        # действительная и мнимая части одного комплексного габора (`twice_probe`, 08-26).
+        from adapters.phase_visual import _gabor
         for th in (0.0, np.pi / 4, np.pi / 2, 3 * np.pi / 4):
-            xr = xx * np.cos(th) + yy * np.sin(th)
-            _ME_KERNELS[th] = (env * np.cos(2 * np.pi * 0.28 * xr), env * np.sin(2 * np.pi * 0.28 * xr))
+            g = _gabor(th, 0.28, sigma=3.0, size=13)
+            _ME_KERNELS[th] = (g.real, g.imag)
     vx = np.zeros((H, W)); vy = np.zeros((H, W)); tot = np.zeros((H, W))
     for th, (ge, go) in _ME_KERNELS.items():
         # ONE batched FFT over the whole stack (axes 1,2 = space), then a batched temporal convolution.
