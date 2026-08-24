@@ -752,7 +752,7 @@ class SensorsMixin:
     # РАССТОЯНИЕ, а не признак на шве — `соединить(a,b) ⇔ |z_a − z_b| < σ` (`seam_space_probe`), и
     # это ждёт честной дальности на торчащем (узел B).
 
-    def _object_facets_step(self, cells, m, th=None, cellpx=None):
+    def _object_facets_step(self, cells, m, th=None):
         """ГРАНИ ОДНОЙ МАСКИ: форма ⊕ цвет ⊕ фактура → сплав и уверенность каждой.
         None — граням нечего сказать, и такой маске нечем себя назвать."""
         import numpy as _np
@@ -1395,7 +1395,7 @@ class SensorsMixin:
         self._object_unlooked = int(_skip)   # ⊙окно: читает `object_vitals_probe`
         seen = []
         for m in sorted(_look, key=lambda mm: -int(_np.asarray(mm).sum()))[:5]:
-            facets = self._object_facets_step(cells, m, th, cellpx)
+            facets = self._object_facets_step(cells, m, th)
             if facets is None:
                 continue                 # граням нечего сказать
             fused, _fconf = facets

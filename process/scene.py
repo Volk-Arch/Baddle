@@ -84,7 +84,8 @@ class Scene:
                           if tex_edge is not None and np.shape(tex_edge) == n.shape else None)
         self._fig_in = (np.asarray(fig, float)
                         if fig is not None and np.shape(fig) == n.shape else None)
-        # ⊙окно: σ самого вердикта — читают `_regions` (вместо бара 0.5) и `honesty_probe`
+        # ⊙окно: σ самого вердикта — читает `_regions` (вместо бара 0.5); наружу она уходит
+        #        чтением `fig_sigma`, и по нему её берут `_surfaces` и `honesty_probe`
         self._fig_sigma_in = (np.asarray(fig_sigma, float)
                               if fig_sigma is not None
                               and np.shape(fig_sigma) == n.shape else None)
