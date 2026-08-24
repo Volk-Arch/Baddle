@@ -44,7 +44,8 @@ N = int(os.environ.get("RD_N", 30))
 #: словарю состояния — повтор у них даром и разойтись не может. Настоящий класс — ВЫВОДЫ:
 #: у них есть арифметика, а значит и место, где она разойдётся.
 LOOKUPS = {"phase_visual.baseline", "phase_visual.eye_h", "phase_visual.horizon_frac",
-           "phase_visual.scale", "adapters.phase_visual.fov_deg"}
+           "phase_visual.scale", "adapters.phase_visual.fov_deg",
+           "retina_ops.fovea_deg"}   # ⊙ с 08-26 фовея объявлена углом ⇒ это ЧТЕНИЕ
 
 #: что ловим — ЧИСТЫЕ выводы: у них ответ определён входом, значит повтор бессмыслен по определению
 WATCH = [
