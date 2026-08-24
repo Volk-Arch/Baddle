@@ -77,14 +77,20 @@ def priority_map(frame: np.ndarray, prev: "np.ndarray | None" = None, win: "int 
     return _norm(sal) * (0.4 + 0.6 * _centre_bias(*L.shape))  # centre-weighted, never fully zero
 
 
-FOVEA_PX = (79, 102)               # высота × ширина кропа в пикселях ИСТОЧНИКА
+#: ⭐ ФОВЕЯ ОБЪЯВЛЕНА УГЛОМ — она СВОЙСТВО ГЛАЗА, а не сетки источника (08-26). Прежде стояло
+#: `FOVEA_PX = (79, 102)`, кроп в пикселях ИСТОЧНИКА, и оттого угловой размер густого центра был
+#: РАЗНЫМ у каждого спрашивающего: 4.41° на источнике 1024, **17.15° на сетке поля 256, 29.36° на
+#: 64**, и вдвое у́же (2.21°) при камере 2048. Глаз, у которого фовея зависит от того, какую камеру
+#: воткнули, не глаз. Значение выбрано так, чтобы на нынешнем источнике ничего не сдвинулось.
+FOVEA_DEG = 4.41                   # угловой РАДИУС густого центра, градусов
 
 
-def fovea_radius(shape) -> float:
-    """Радиус фовеи в ПИКСЕЛЯХ — вписанный круг фовеального кропа. Эксцентриситет считается ИМ: `e
-    = hypot(dx, dy) / r`, и e = 1 есть граница фовеи."""
-    H, W = shape[0], shape[1]
-    return 0.5 * min(FOVEA_PX[0], FOVEA_PX[1], H, W)
+def fovea_radius(shape, law) -> float:
+    """Радиус фовеи В ПИКСЕЛЯХ этой сетки — ВЫВОД из угла и оптики. `e = hypot(dx,dy)/r`, e = 1
+    есть граница фовеи. ⚠ Закон обязателен: без оптики перевод угла в пиксели не определён."""
+    import math as _m
+    from process.retina_ops import focal_px as _fp
+    return max(_fp(law, int(shape[1])) * _m.tan(_m.radians(FOVEA_DEG)), 1.0)
 
 
 def hold_gaze(prio: np.ndarray, state: dict) -> "tuple[float, float]":
@@ -121,7 +127,7 @@ def hold_gaze(prio: np.ndarray, state: dict) -> "tuple[float, float]":
 
 def saccade(frame: np.ndarray, foveate, n_fixations: int = 1,
             prev: "np.ndarray | None" = None,
-            fovea_px: "tuple[int, int]" = FOVEA_PX,
+            fovea_px: "tuple[int, int]" = (79, 102),
             bias: "tuple[float, float, float] | None" = None,
             hold: "dict | None" = None,
             gaze: "tuple[float, float] | None" = None):

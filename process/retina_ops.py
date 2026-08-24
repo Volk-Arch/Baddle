@@ -261,13 +261,13 @@ def _shift(a, dy, dx):
     return out
 
 
-def fovea_deg(law, hw) -> float:
-    """УГЛОВОЙ РАДИУС ФОВЕИ — ВЫВОДИТСЯ ИЗ ПЛОТНОСТИ ИСТОЧНИКА, А НЕ ОБЪЯВЛЯЕТСЯ ИМ."""
-    from process.saccade import fovea_radius as _fov_r
-    return math.degrees(math.atan(_fov_r(hw) / max(focal_px(law, hw[1]), 1e-9)))
+def fovea_deg() -> float:
+    """УГЛОВОЙ РАДИУС ФОВЕИ — СВОЙСТВО ГЛАЗА (`saccade.FOVEA_DEG`), одно на все сетки."""
+    from process.saccade import FOVEA_DEG
+    return float(FOVEA_DEG)
 
 
-_OPTIC_MEMO: dict = {}      # (оптика источника, размер сетки) → (фокус, точка схода)
+_OPTIC_MEMO: dict = {}      # (optics, grid size) -> (focal, vanishing point)
 
 
 def focal_px(law, width) -> float:

@@ -359,9 +359,11 @@ def _phase_at(left, right, prior=None, gaze=None, k=None, probe=None):
     if probe is not None:
         probe["d_raw"] = d.clone()                       # ⊙ ДО объединения — вход обоих считываний
     if _pool_on:
+        from adapters.phase_visual import fov_deg as _fovd
         from process.saccade import fovea_radius
+        _law_src = {"fov_deg": _fovd()}        # оптика источника у банка своя, объявленная
         _hh, _ww = int(d.shape[0]), int(d.shape[1])
-        _r = max(float(fovea_radius(_L.shape[:2])) / float(_k), 1.0)
+        _r = max(float(fovea_radius(_L.shape[:2], _law_src)) / float(_k), 1.0)
         _gx = (0.5 if gaze is None else float(gaze[0])) * _ww
         _gy = (0.5 if gaze is None else float(gaze[1])) * _hh
         _ax = torch.arange(_ww, dtype=torch.float32, device=_dev)[None, :] - _gx
@@ -545,11 +547,12 @@ def _cell_pixels(law, th_y, th_x, hw):
             cx + np.tan(np.asarray(th_x, float)) * f)
 
 
-def _fovea_cells(th, law, hw, gaze=None):
-    """ФОВЕЯ НА УГЛАХ — круг высокой остроты в той же мере, в какой объявлена сетчатка."""
+def _fovea_cells(th, gaze=None):
+    """ФОВЕЯ НА УГЛАХ — круг высокой остроты в той же мере, в какой объявлена сетчатка.
+    ⊙ Ни закона, ни размера сетки: радиус фовеи есть УГОЛ глаза, один на все сетки."""
     ty = np.asarray(th[0], float)[:, None]
     tx = np.asarray(th[1], float)[None, :]
-    r = math.radians(max(fovea_deg(law, hw), 1e-3))
+    r = math.radians(max(fovea_deg(), 1e-3))
     gy, gx = (0.0, 0.0) if gaze is None else (float(gaze[0]), float(gaze[1]))
     return np.hypot(ty - gy, tx - gx) <= r
 
@@ -627,7 +630,7 @@ def _scene_for(depth=None, law=None, image=None, noise=None, scene=None):
     _hf = float(lw["horizon_frac"])
     _xf = float(lw["heading_frac"])
     ty, tx = retina_angles(
-        fovea_deg(lw, d.shape[:2]), math.degrees(math.atan(1.0 / fpx)),
+        fovea_deg(), math.degrees(math.atan(1.0 / fpx)),
         math.atan(_xf * d.shape[1] / fpx), math.atan((1.0 - _xf) * d.shape[1] / fpx),
         math.atan(_hf * d.shape[0] / fpx), math.atan((1.0 - _hf) * d.shape[0] / fpx))
     # ⊙ Ошибка переносится на углы ТОЙ ЖЕ выборкой, что и карта: у кого две выборки, у того две
@@ -1179,7 +1182,7 @@ class VideoStream(LettersFloor):
         _law = getattr(self, "_depth_law", None) or {}
         _lt = getattr(self, "_look_target", None)
         _hw = np.shape(self._frames[-1])[:2] if getattr(self, "_frames", None) else (1.0, 1.0)
-        _thf = math.radians(max(fovea_deg(_law, _hw), 1e-3))
+        _thf = math.radians(max(fovea_deg(), 1e-3))
         _ty0, _tx0 = _gaze_pose(_law, _hw, _lt) if _lt is not None else (0.0, 0.0)
         _dy = (np.asarray(_sc.th_y, float)[:, None] - _ty0) / _thf
         _dx = (np.asarray(_sc.th_x, float)[None, :] - _tx0) / _thf
@@ -1203,7 +1206,7 @@ class VideoStream(LettersFloor):
         _law = law or getattr(self, "_depth_law", None) or {}
         _h, _w = int(hw[0]), int(hw[1])
         _f = _focal_px(_law, _w)
-        _r = math.radians(max(fovea_deg(_law, (_h, _w)), 1e-3))
+        _r = math.radians(max(fovea_deg(), 1e-3))
         _up = math.atan(float(_law["horizon_frac"]) * _h / _f) - _r
         _dn = math.atan((1.0 - float(_law["horizon_frac"])) * _h / _f) - _r
         _lf = math.atan(float(_law["heading_frac"]) * _w / _f) - _r
@@ -1276,7 +1279,8 @@ class VideoStream(LettersFloor):
                                   np.shape(arr)[:2], self._gaze[0], self._gaze[1])
         from process.saccade import fovea_radius as _fov_r
         sh, sw = arr.shape[0], arr.shape[1]             # ИСТОЧНИК: фовея объявлена в ЕГО пикселях
-        rad = max(6, int(_fov_r((sh, sw))))             # round fovea — central high-acuity zone
+        _lw_f = getattr(self, "_depth_law", None) or {}
+        rad = max(6, int(_fov_r((sh, sw), _lw_f)))      # круг фовеи в пикселях ЭТОЙ сетки
         self._last_fovea = {"cx": round(gx, 3), "cy": round(gy, 3), "r": round(rad / min(sh, sw), 3)}
         depth = getattr(self, "_depth_map", None)       # stereo disparity (opt-in); None on the mono path
         self._last_nearness = 0.0
@@ -1318,7 +1322,7 @@ class VideoStream(LettersFloor):
         else:
             H, W = np.shape(arr)[0], np.shape(arr)[1]
             gx, gy = float(gaze[0]), float(gaze[1])
-            rad = max(6, int(_fov_r((H, W))))           # same round fovea _select_gaze builds
+            rad = max(6, int(_fov_r((H, W), getattr(self, "_depth_law", None) or {})))
             cx, cy = int(gx * W), int(gy * H)
             yy, xx = np.mgrid[0:H, 0:W]
             fov = ((xx - cx) ** 2 + (yy - cy) ** 2) <= rad ** 2
@@ -1347,7 +1351,7 @@ class VideoStream(LettersFloor):
                 if self._last_texture is not None:
                     self._texture_hist.append(self._last_texture)   # feed the decorrelation baseline
         # ⊙ Рамка фовеи ИЗВЕСТНА арифметически: она круг радиуса `rad` вокруг (cx, cy), и сканировать
-        _rr = int(max(1, round(_fov_r((H, W)))))
+        _rr = int(max(1, round(_fov_r((H, W), getattr(self, "_depth_law", None) or {}))))
         _cx2, _cy2 = int(round(gx * W)), int(round(gy * H))
         y0, y1 = max(0, _cy2 - _rr), min(H, _cy2 + _rr + 1)
         x0, x1 = max(0, _cx2 - _rr), min(W, _cx2 + _rr + 1)
@@ -1933,7 +1937,7 @@ class VideoStream(LettersFloor):
                 # the sensor's declared nearness law (rectification-grade): the sim world hands its
                 law = getattr(self, "_depth_law", None) or {"fov_deg": 90.0, "v_design": 1.0}
                 _shp = np.shape(lk.src)[:2]
-                _fovea_deg = fovea_deg(law, _shp)
+                _fovea_deg = fovea_deg()
                 law = dict(law)
                 # ⊙ ОДНО поле на все тики — оно несёт краткую пространственную память; заводится
                 fobj = getattr(self, "_field_obj", None)
@@ -2079,8 +2083,7 @@ class VideoStream(LettersFloor):
         _gz_at = getattr(self, "_gaze_at_measure", None)
         _turn = (abs(float(_gz_now[0]) - float(_gz_at[0])) + abs(float(_gz_now[1]) - float(_gz_at[1]))
                  if (_gz_now is not None and _gz_at is not None) else 0.0)
-        _fov_frac = math.radians(fovea_deg(depth_law or getattr(self, "_depth_law", None) or {},
-                                           np.shape(frame)[:2]))
+        _fov_frac = math.radians(fovea_deg())
         _mv = getattr(self, "_motion_vxy", None)
         _moved = 0.0
         if _mv is not None:

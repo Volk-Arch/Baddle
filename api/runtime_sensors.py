@@ -808,7 +808,6 @@ class SensorsMixin:
             _sc = getattr(_vs, "_scene", None)
             if m is None or _sc is None or getattr(_sc, "th_y", None) is None or not _np.any(m):
                 return 1.0
-            from process.saccade import fovea_radius
             _gz = getattr(_vs, "_gaze", None) or (0.0, 0.0)
             _thx, _thy = _np.asarray(_sc.th_x), _np.asarray(_sc.th_y)
             # Взгляд ЕСТЬ поза глаза в радианах — переводить нечего. Здесь стояла ТРЕТЬЯ копия
@@ -819,7 +818,10 @@ class SensorsMixin:
                 return 1.0
             _e = _np.hypot(_thy[_np.clip(_yy, 0, len(_thy) - 1)] - _gy,
                            _thx[_np.clip(_xx, 0, len(_thx) - 1)] - _gx)
-            _rf = _np.radians(max(float(fovea_radius((len(_thy), len(_thx)))), 1e-6))
+            # Здесь ПИКСЕЛЬНЫЙ радиус подавался в `radians()` — фовея выходила 39.5°, то есть
+            # пиксели читались как градусы. Фовея объявлена УГЛОМ, переводить нечего.
+            from process.saccade import FOVEA_DEG
+            _rf = _np.radians(FOVEA_DEG)
             _grain = ((1.0 + _e / max(_rf, 1e-9)) * 0.5) ** 2
             return float(_np.clip(_np.mean(1.0 / _np.maximum(_grain, 1.0)), 0.0, 1.0))
         except Exception:
@@ -1381,7 +1383,7 @@ class SensorsMixin:
         _look, _skip = masks, 0
         if th is not None and th[0] is not None:
             from process.video import _fovea_cells
-            _fc = _fovea_cells(th, _law, _np.shape(arr)[:2], _gz)
+            _fc = _fovea_cells(th, _gz)
             _look = [m for m in masks if _np.shape(m) == _np.shape(_fc)
                      and bool((_np.asarray(m, dtype=bool) & _fc).any())]
             _skip = len(masks) - len(_look)

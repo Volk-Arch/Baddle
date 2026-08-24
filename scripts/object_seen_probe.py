@@ -84,7 +84,7 @@ def main() -> int:
         gz = (getattr(rt, "_gaze_hold", None) or {}).get("gaze")
         H, W = sem.shape
         gx, gy = ((float(gz[0]) * W, float(gz[1]) * H) if gz else (W * 0.5, H * 0.5))
-        r_fov = fovea_radius(sem.shape)
+        r_fov = fovea_radius(sem.shape, law)
         lo, hi = MIN_FRAC * sem.size, MAX_FRAC * sem.size
         for cl in np.unique(sem):
             lb, k = label(sem == cl)
