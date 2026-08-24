@@ -236,11 +236,11 @@ def main():
         # ⊙ РАСХОЖДЕНИЕ НАЙДЕННОЙ ЗЕМЛИ С ОБЪЯВЛЕННОЙ ПОСАДКОЙ, радианы: у объявленной пол есть
         #   `q = tanθ` (a = 0, b = 1), у найденной горизонт там, где `q = 0`. Это единственный
         #   выход найденной земли наружу — само её значение в канал отдавать нельзя (петля).
-        F8.setdefault("off", []).append(float(getattr(sc, "floor_offset_rad", float("nan"))
+        F8.setdefault("off", []).append(float((getattr(sc, "floor_fit", None) or (float("nan"),) * 3)[0]
                                               or float("nan")))
-        F8.setdefault("tilt", []).append(float(getattr(sc, "floor_tilt", float("nan"))
+        F8.setdefault("tilt", []).append(float((getattr(sc, "floor_fit", None) or (float("nan"),) * 3)[1]
                                                or float("nan")))
-        F8.setdefault("tsd", []).append(float(getattr(sc, "floor_tilt_sd", float("nan"))
+        F8.setdefault("tsd", []).append(float((getattr(sc, "floor_fit", None) or (float("nan"),) * 3)[2]
                                               or float("nan")))
         # ⭐ РАЗВЕДЕНИЕ ДВУХ ПРИЧИН УХОДА НАКЛОНА: ярлык или канал. Тот же МНК, но клетки берутся
         #   у ИСТИНЫ МИРА (что она зовёт дорогой), а не у собственного вердикта. Совпал наклон с

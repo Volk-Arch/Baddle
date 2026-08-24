@@ -82,24 +82,27 @@ class Scene:
     """Что я знаю о каждом НАПРАВЛЕНИИ. Одна сетка, один проход, одно прошлое."""
 
     def __init__(self):
-        self.th_y = None        # углы строк вниз от горизонта
-        self.th_x = None        # углы столбцов вбок от курса
-        self.z = None           # дальность направления, высот глаза
-        self.flow = None        # ход направления между тиками (рад/с)
-        self.figure = None      # «торчит ли» — отношение ходов
-        self.regions = None     # очертания: метки связных областей
-        self.q_model = None     # ⊙окно: приор ИЗ КУСКОВ ПОВЕРХНОСТИ (2.5D); читает канал глубины
-        self.floor_offset_rad = None  # ⊙окно: расхождение найденной земли с ОБЪЯВЛЕННОЙ посадкой,
-        self.floor_tilt = None        #   радианы ⊕ наклон; читает `scene_truth` ⑧ (V13 ⑤)
-        self.floor_tilt_sd = None     # ⊙окно: стандартная ошибка наклона (МНК); там же, гейтом
-        self.q_model_sigma = None   # ⊙окно: его невязка — σ куска; читает тот же канал
-        self.img = None         # ВИД на тех же углах — то, из чего цвет, граница и грани предмета
-        self.chroma = None      # ⊙окно: оппонентные каналы; читает `scene_truth_probe`
-        self.edge = None        # ⊙окно: ГРАНИЦА — разрыв дальности ⊕ цвета; читает `scene_truth_probe`
-        self._prev = None       # ⊙ ПРОШЛОЕ — вторая половина «задержать-сравнить»
-        self._prev_th = (None, None)   # ⊙ и УГЛЫ, на которых оно снято: глаз с тех пор мог повернуться
-        self._travel = 0.0      # накопленный проезд с прошлого сравнения, высот глаза
-        self._age = 0.0         # ⊙окно: сколько проехали с последнего ИЗМЕРЕНИЯ; читает `scene_truth_probe`
+        # ── Ψ: СОСТОЯНИЕ. Больше сцена не держит НИЧЕГО ─────────────────────
+        self.th_y = None        # координата: углы строк вниз от горизонта
+        self.th_x = None        #             углы столбцов вбок от курса
+        self.q = None           # ОБРАТНАЯ ДАЛЬНОСТЬ — величина, которой живёт тракт
+        self._noise = None      # σ: насколько может врать ОДНОМОДОВЫЙ ответ
+        self._noise_ch = None   # σ ИЗМЕРЕНИЯ — ею судится, различимы ли два отсчёта
+        self.img = None         # ВИД на тех же углах — второй канал сетчатки
+        self._floor = None      # профиль пола: ГЕОМЕТРИЯ источника, вход
+        # ── прошлое: вторая половина «задержать ⊕ сравнить» ─────────────────
+        self._prev = None
+        self._prev_th = (None, None)   # углы, на которых снято: глаз мог повернуться
+        self._travel = 0.0             # проезд с прошлого сравнения, высот глаза
+        self._age = 0.0                # ⊙окно: проезд с ИЗМЕРЕНИЯ; `scene_truth_probe`
+        self._flow_prev = None         # прошлое, приведённое к нынешним углам
+        self._dt = 0.06
+        # ── вердикт, посчитанный ТРАКТОМ на плотности источника ─────────────
+        self._fig_in = None
+        self._fig_sigma_in = None
+        self._tex_edge = None
+        self._q_model_prev = None
+        self._read = {}                # кэш ЧТЕНИЙ одного кадра
 
     # ── сетка ────────────────────────────────────────────────────────────────
     def adopt(self, th_y, th_x):
@@ -124,6 +127,11 @@ class Scene:
         её же ОШИБКА. Всё остальное сцена добывает сама: ход, фигуру, очертания."""
         if self.th_y is None:
             return self
+        # ⚠ СНИМОК ПРОШЛОГО БЕРЁТСЯ ДО ОЧИСТКИ КЭША: предсказатель судит себя НЕВЯЗКОЙ —
+        #   насколько ПРОШЛАЯ модель разошлась с НЫНЕШНИМ измерением.
+        self._q_model_prev = (self._read.get("surfaces") or (None, None, None))[0]
+        self._read = {}         # ⊙ новый кадр — новые чтения
+        self._flow_prev = None
         n = np.asarray(q, float)
         self.img = img          # ⊙окно: ВИД на углах сетчатки — читают грани предмета
         # ⊗⊗⊗⊗⭐ У КАНАЛА НЕТ ОТДЕЛЬНОЙ УВЕРЕННОСТИ — НАРУЖУ ИДЁТ ОШИБКА (08-23).
@@ -149,8 +157,9 @@ class Scene:
                         if fig is not None and np.shape(fig) == n.shape else None)
         # ⊙окно: σ САМОГО вердикта «торчит» — читают `_regions` (там она заменяет бар 0.5) и
         # `honesty_probe` (у величины впервые появилось ПРИТЯЗАНИЕ).
-        self.fig_sigma = (np.asarray(fig_sigma, float)
-                          if fig_sigma is not None and np.shape(fig_sigma) == n.shape else None)
+        self._fig_sigma_in = (np.asarray(fig_sigma, float)
+                              if fig_sigma is not None
+                              and np.shape(fig_sigma) == n.shape else None)
         # ⊙⊙ ДАЛЬНОСТЬ ЕСТЬ ЧТЕНИЕ, А НЕ НОСИТЕЛЬ: `z = 1/q`, и переворот стои́т ОДИН раз, ровно
         # для тех, кто живёт в расстояниях (поле: `ds_row = z²/f`, пробег, закон Ли). Прежде здесь
         # разворачивалась ЛИНЕЙНАЯ по Z близость (`z = Z_MAX·(1 − near/16)`), то есть тракт нёс
@@ -167,9 +176,6 @@ class Scene:
         # `q = NaN` есть незнание и остаётся `NaN`; `q ≤ 0` есть «дальше всякой моей меры» и даёт
         # `inf`, потому что так оно и есть.
         # ⇒ горизонт СВОЕЙ сетки ставит тот, у кого сетка конечна, — поле, на своём входе.
-        with np.errstate(divide="ignore", invalid="ignore"):
-            _z = 1.0 / np.where(n > 0.0, n, np.nan)
-        self.z = np.where(np.isfinite(n) & (n <= 0.0), np.inf, _z)
         # ⇒ снят вместе с телом; форма живёт в `docs/vision-channel.md` III и в git (08-21).
         # ⭐⭐⭐⭐⭐ ТРЕТЬЕ СВИДЕТЕЛЬСТВО — ПАРАЛЛАКС, И ВХОДИТ ОНО ТОЧНОСТЬЮ, А НЕ ГОЛОСОМ. Пара слепнет с
         # дальностью по своей базе (64 мм), плоскость ложна на всём, что торчит; у хода база есть
@@ -211,27 +217,13 @@ class Scene:
             if (not np.array_equal(_pty, self.th_y)) or (not np.array_equal(_ptx, self.th_x)):
                 _pv = _regrid(_pv, _pty, _ptx, self.th_y, self.th_x)
             if np.shape(_pv) == n.shape:
-                self.flow = (n - _pv) / max(float(dt), 1e-6)
-        self.figure = self._fig_in if self._fig_in is not None else self._figure()
-        # ⚠⚠ ПОРЯДОК ЗДЕСЬ — ЧАСТЬ МЕХАНИЗМА, А НЕ СТИЛЬ. Разметка теперь СПРАШИВАЕТ разрыв, значит
-        # разрыв обязан быть посчитан РАНЬШЕ неё. Прежний порядок отдал бы ей `edge` ПРОШЛОГО тика
-        # (а на первом — `None`), и правка выглядела бы работающей, будучи сдвинутой на такт: ровно
-        # тот молчаливый стык, который не падает и не виден ни одному счётчику.
-        self.chroma, self.edge = self._chroma_edge(self.img)   # ⊙окно: `chroma` читает `scene_truth_probe`
-        # ⊙окно: НЕПОХОЖЕСТЬ НА ПОВЕРХНОСТЬ ПОДО МНОЙ — читает `eye_field` (сцепление `mu`)
-        self.unlike = self._look_unlike()
-        self.regions = self._regions()
-        # ⊙окно: ПРЕДСКАЗАНИЕ ИЗ КУСКОВ ПОВЕРХНОСТИ ⊕ его невязка; читает приор канала
-        # (`video._earn_depth_step`) — там оно и заменило поклеточную память ответа.
-        # ⊙ ПРОШЛАЯ модель держится ровно затем, чтобы новая знала свою НЕВЯЗКУ ПРЕДСКАЗАНИЯ.
-        self._q_model_prev = getattr(self, "q_model", None)
-        _srf = self._surfaces()
-        self.q_model, self.q_model_sigma = _srf if _srf is not None else (None, None)
-        self.absorb = self._absorb()   # ⊙окно: поглощение в натах; читает `eye_field` как СРЕДУ
-        # ⊙ Пере-мерено перед сносом: конечна в **19%** клеток, компетентность **0.398** — то есть
-        # ПЕРЕВЁРНУТА (у неё «ближе» значит НЕ «меньше»), притязания сказать об этом нет, а в
-        # субстрате её не читает никто: только две пробы. ⇒ проба сносится вместе с вопросом.
-        # ⊙ `_prev_z` ушёл вместе с `tau`: он держал прошлую дальность ТОЛЬКО ради неё.
+                self._flow_prev, self._dt = _pv, float(dt)
+        # ⭐⭐⭐⭐⭐ ЗДЕСЬ СЧИТАЛИСЬ ВОСЕМЬ ВЕЛИЧИН ПОДРЯД, И НИ ОДНА НЕ ЕСТЬ СОСТОЯНИЕ.
+        # `figure` · `chroma` · `edge` · `unlike` · `regions` · `q_model` ⊕ его σ · `absorb` —
+        # всё это ЧТЕНИЯ Ψ, и каждое есть одна операция: сравнение в единицах собственной σ.
+        # ⇒ считаются ПО ТРЕБОВАНИЮ (`_read`). Оттого у сцены нет двух правд (величина и её
+        # копия), «продолжить» перестало значить «состарить восемь величин порознь», а чтение,
+        # которого никто не спросил, не считается вовсе.
         self._prev, self._age = n, 0.0
         self._prev_th = (np.asarray(self.th_y, float), np.asarray(self.th_x, float))
         return self
@@ -307,16 +299,17 @@ class Scene:
         для них у канала есть второй свидетель (плоскость пола)."""
         lab = self.regions
         if lab is None or self.q is None or self.th_y is None:
-            return None
+            return (None, None, None)
         lab = np.asarray(lab)
         n = int(np.nanmax(lab)) if np.isfinite(np.nanmax(lab)) else 0
         if n < 1:
-            return None
+            return (None, None, None)
         q = np.asarray(self.q, float)
         ty = np.tan(np.asarray(self.th_y, float))[:, None] * np.ones((1, q.shape[1]))
         tx = np.tan(np.asarray(self.th_x, float))[None, :] * np.ones((q.shape[0], 1))
         out = np.full(q.shape, np.nan)
         sig = np.full(q.shape, np.nan)
+        _fit = None
         # ⭐⭐⭐⭐⭐ ПОЛ — ОДНА ИЗ ПОВЕРХНОСТЕЙ, И ОН НАХОДИТСЯ, А НЕ ОБЪЯВЛЯЕТСЯ (V13 ⑤, 08-23).
         # Куски выше суть ВЕЩИ, а они занимают 4.2% клеток — остальное есть земля, и пока она
         # приходила КОНТРАКТОМ ИСТОЧНИКА (высота глаза ⊕ наклон ⊕ горизонт), порождённый приор
@@ -386,15 +379,16 @@ class Scene:
                 #   где `q = 0` — смещение есть `atan(−a/b)` РАДИАН. Величина СРАВНИТЕЛЬНАЯ: она
                 #   ничего не может изготовить, потому что не входит ни в одну карту.
                 _b = float(coef[1])
-                self.floor_offset_rad = (float(np.arctan(-float(coef[0]) / _b))
-                                         if abs(_b) > 1e-6 else float("nan"))
-                self.floor_tilt = _b
+                _off = (float(np.arctan(-float(coef[0]) / _b))
+                        if abs(_b) > 1e-6 else float("nan"))
                 # ⊙ И СВОЯ ОШИБКА У НАКЛОНА ТОЖЕ ЕСТЬ, безо всяких объявлений: стандартная ошибка
                 #   МНК, `σ_b = невязка / √Σ(tanθ − ⟨tanθ⟩)²`. Ею и судится, отличим ли уход
                 #   наклона от единицы — допуск не назначается, а выводится.
                 _sp = float(np.sum((ty[m] - float(np.mean(ty[m]))) ** 2))
-                self.floor_tilt_sd = (res / np.sqrt(_sp)) if _sp > 0 else float("nan")
-        return (out, sig) if np.isfinite(out).any() else None
+                _fit = (_off, _b, (res / np.sqrt(_sp)) if _sp > 0 else float("nan"))
+        # ⊙ НАЙДЕННАЯ ЗЕМЛЯ ВОЗВРАЩАЕТСЯ, А НЕ ПИШЕТСЯ В ПОЛЯ: три побочных присваивания были
+        #   тремя публикациями без объявленного читателя (`wiring` C′).
+        return (out, sig, _fit) if np.isfinite(out).any() else (None, None, None)
 
     def _regions(self):
         """ОЧЕРТАНИЯ — связность по `figure · conf`, с порогом от РАЗРЕШИМОСТИ, а не от решётки.
@@ -530,10 +524,12 @@ class Scene:
         #   Ближний остаётся ОТКАЗОМ, а не полкой: направление, прошедшее сквозь меня, я больше не
         #   вижу, и честный ответ ему — «не знаю», а не «полметра». ⊙ Мерено: в нижний зажим не
         #   попадало НИ ОДНОЙ клетки (0.00%), так что полка была мертва и до правки.
-        _zc = self.z - d * cs
-        self.z = np.where(_zc > 0.0, _zc, np.nan)
-        if getattr(self, "q", None) is not None:
-            self.q = 1.0 / np.maximum(self.z, 1e-9)
+        # ⭐ ПЕРЕНОСИТСЯ Ψ, А НЕ ЧТЕНИЯ. Прежде здесь двигалась `z`, а `q` пере-выводилась из неё —
+        # то есть у величины было два носителя, и продолжались ОБА. Теперь едет `q`, и всякое
+        # чтение приходит к ней уже переехавшей: «две правды» на тонком тике исчезают сами.
+        _zc = np.asarray(self.z, float) - d * cs
+        self.q = 1.0 / np.maximum(np.where(_zc > 0.0, _zc, np.nan), 1e-9)
+        self._read = {}                    # ⊙ Ψ поехала — чтения обязаны пересчитаться
         # ⭐ СТАРЕЕТ ОШИБКА, А НЕ УВЕРЕННОСТЬ — то же утверждение на честном носителе. Прежде здесь
         # гасла `conf` (`×e^{−d/λ}`), а она есть чтение той же σ ЧЕРЕЗ ВЕЛИЧИНУ ⇒ по мере проезда
         # «доверие» падало ещё и потому, что дальность мала. Теперь растут сами σ тех величин,
@@ -545,14 +541,65 @@ class Scene:
             _v = getattr(self, _nm, None)
             if _v is not None and np.ndim(_v):
                 setattr(self, _nm, np.asarray(_v, float) * _grow)
-        if getattr(self, "fig_sigma", None) is not None:
-            self.fig_sigma = np.asarray(self.fig_sigma, float) * _grow
+        if self._fig_sigma_in is not None:
+            self._fig_sigma_in = np.asarray(self._fig_sigma_in, float) * _grow
         return self
 
     @property
     def _lam_carry(self) -> float:
         """Мерка старения — МОЯ СОБСТВЕННАЯ ШИРИНА: проехав её, я вижу другую сцену."""
         return 2.0 * 0.6
+
+
+    # ── ЧТЕНИЯ ───────────────────────────────────────────────────────────────
+    #: ⭐⭐⭐⭐⭐ ВСЯКОЕ ИМЯ, КОТОРОГО НЕТ В Ψ, ЕСТЬ ВОПРОС К Ψ. Дом читает сцену теми же именами,
+    #: что и прежде, — потому рез судится ТОЖДЕСТВОМ, — но за именем стои́т не поле, а вопрос,
+    #: считаемый по требованию и живущий в кэше КАДРА, а не в состоянии.
+    #: имя → (ключ кэша · чем считать · какой член ответа брать)
+    _READ = {
+        "z":             ("z", lambda s: s._read_z(), None),        # 1/q — живущим в расстояниях
+        "flow":          ("flow", lambda s: s._read_flow(), None),  # сравнение ДВУХ МИГОВ, рад/с
+        "figure":        ("figure", lambda s: s._fig_in if s._fig_in is not None
+                          else s._figure(), None),   # вердикт от ТРАКТА; своим телом — где не подали
+        "fig_sigma":     ("fig_sigma", lambda s: s._fig_sigma_in, None),   # σ САМОГО вердикта
+        "chroma":        ("chroma_edge", lambda s: s._chroma_edge(s.img), 0),  # ⊙окно: `scene_truth`
+        "edge":          ("chroma_edge", lambda s: s._chroma_edge(s.img), 1),  # ВИД ⊕ ПОВЕРХНОСТЬ
+        "unlike":        ("unlike", lambda s: s._look_unlike(), None),   # непохожесть на пол
+        "regions":       ("regions", lambda s: s._regions(), None),      # связность «внутри σ»
+        "q_model":       ("surfaces", lambda s: s._surfaces(), 0),   # ⊙окно: приор из КУСКОВ; канал
+        "q_model_sigma": ("surfaces", lambda s: s._surfaces(), 1),   # ⊙окно: невязка куска; он же
+        # ⊙окно: НАЙДЕННАЯ ЗЕМЛЯ — (расхождение с посадкой, рад · наклон · его СКО); `scene_truth` ⑧.
+        # ⊗ Прежде это были ТРИ отдельные публикации, и все три висели у `wiring` в C′ как «чей это
+        #   орган и кто его читает». Одно чтение с одним читателем вопроса не заводит.
+        "floor_fit":     ("surfaces", lambda s: s._surfaces(), 2),
+        "absorb":        ("absorb", lambda s: s._absorb(), None),    # ⊙окно: поглощение; `eye_field`
+    }
+
+    def __getattr__(self, name):
+        spec = Scene._READ.get(name)
+        if spec is None:
+            raise AttributeError(name)
+        key, fn, idx = spec
+        cache = self.__dict__.setdefault("_read", {})
+        if key not in cache:
+            cache[key] = fn(self)
+        v = cache[key]
+        return v if idx is None else (v if v is not None else (None, None, None))[idx]
+
+    def _read_z(self):
+        """ДАЛЬНОСТЬ. Ноль в `q` есть ТОЧНОЕ «бесконечно далеко» ⇒ `inf`, а не отказ."""
+        if self.q is None:
+            return None
+        n = np.asarray(self.q, float)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            v = 1.0 / np.where(n > 0.0, n, np.nan)
+        return np.where(np.isfinite(n) & (n <= 0.0), np.inf, v)
+
+    def _read_flow(self):
+        """ХОД. Прошлое приведено к нынешним углам — иначе поворот глаза войдёт как движение мира."""
+        if self._flow_prev is None or self.q is None:
+            return None
+        return (np.asarray(self.q, float) - self._flow_prev) / max(float(self._dt), 1e-6)
 
     # ── что отдаётся наружу ──────────────────────────────────────────────────
     def _absorb(self):
