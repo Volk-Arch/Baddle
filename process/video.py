@@ -713,6 +713,11 @@ def _object_parts_raw(frame, mask, min_px: "int | None" = None, kmax: int = 4, s
     from adapters.phase_visual import area_px as _area_px
     min_px = _area_px(25) if min_px is None else int(min_px)   # ПЛОЩАДЬ ⇒ растёт как квадрат
     ys, xs = np.where(mask)
+    # Клетка вне источника несёт `nan` (сетчатка объявлена шире кадра) — часть считается по
+    # КОНЕЧНЫМ пикселям. Прежде такой пиксель ронял кластеризацию, `except` глотал ValueError,
+    # и молчание читалось как «вещь однородна»: 11 вызовов из 70 при живом взгляде.
+    _fin = np.isfinite(arr[ys, xs]).all(axis=-1)
+    ys, xs = ys[_fin], xs[_fin]
     if len(xs) < min_px * 2:
         return None, []
     h, w = mask.shape
