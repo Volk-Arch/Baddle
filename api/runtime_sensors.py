@@ -809,15 +809,11 @@ class SensorsMixin:
             if m is None or _sc is None or getattr(_sc, "th_y", None) is None or not _np.any(m):
                 return 1.0
             from process.saccade import fovea_radius
-            _gz = getattr(_vs, "_gaze", None) or (0.5, 0.5)
+            _gz = getattr(_vs, "_gaze", None) or (0.0, 0.0)
             _thx, _thy = _np.asarray(_sc.th_x), _np.asarray(_sc.th_y)
-            # ⊙ Взгляд объявлен долей КАДРА; в углы он переводится тем же законом, что и всё
-            #   остальное — через тангенс своей доли поля.
-            _law = getattr(_vs, "_depth_law", None) or {"fov_deg": 90.0}
-            _half = _np.radians(float(_law["fov_deg"]) * 0.5)
-            _gx = _np.arctan((float(_gz[0]) - 0.5) * 2.0 * _np.tan(_half))
-            _gy = _np.arctan((float(_gz[1]) - float(_law["horizon_frac"]))
-                             * 2.0 * _np.tan(_half))
+            # Взгляд ЕСТЬ поза глаза в радианах — переводить нечего. Здесь стояла ТРЕТЬЯ копия
+            # двери, со своей формулой и без аспекта, то есть уже расходившаяся с `_gaze_pose`.
+            _gy, _gx = float(_gz[0]), float(_gz[1])
             _yy, _xx = _np.nonzero(_np.asarray(m, bool))
             if _yy.size == 0:
                 return 1.0

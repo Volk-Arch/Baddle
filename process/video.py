@@ -1185,15 +1185,43 @@ class VideoStream(LettersFloor):
         _dx = (np.asarray(_sc.th_x, float)[None, :] - _tx0) / _thf
         return np.nan_to_num(_sp, nan=0.0) / (1.0 + _dy * _dy + _dx * _dx)
 
-    def _gaze_from_angles(self, fx, fy):
-        """Место в УГЛОВОЙ карте → взгляд в долях кадра. Один перевод, и он уже объявлен."""
+    def _gaze_angles(self, fx, fy):
+        """Место в УГЛОВОЙ карте → ПОЗА ГЛАЗА (наклон, поворот) в радианах. Перевода нет вовсе:
+        карта уже угловая, и брать у неё долю кадра значило бы выйти в чужую единицу и вернуться."""
         _sc = getattr(self, "_scene", None)
         _ty, _tx = np.asarray(_sc.th_y, float), np.asarray(_sc.th_x, float)
         _r = int(np.clip(round(float(fy) * len(_ty)), 0, len(_ty) - 1))
         _c = int(np.clip(round(float(fx) * len(_tx)), 0, len(_tx) - 1))
-        _law = getattr(self, "_depth_law", None) or {}
-        _hw = np.shape(self._frames[-1])[:2] if getattr(self, "_frames", None) else (1.0, 1.0)
-        return _frac_from_angle(_law, _hw, float(_ty[_r]), float(_tx[_c]))
+        return float(_ty[_r]), float(_tx[_c])
+
+    def _orbit(self, hw, law=None):
+        """ПРЕДЕЛ ПОВОРОТА ГЛАЗА — докуда он может навестись, не выведя СВОЮ ФОВЕЮ за источник.
+
+        Не зажим и не число: у глаза есть орбита, и здесь она выводится из уже объявленного —
+        протяжённостей источника и углового радиуса фовеи. Прежде эту работу молча делал зажим
+        доли кадра `0.05…0.95`, и он исчез вместе с долей."""
+        _law = law or getattr(self, "_depth_law", None) or {}
+        _h, _w = int(hw[0]), int(hw[1])
+        _f = _focal_px(_law, _w)
+        _r = math.radians(max(fovea_deg(_law, (_h, _w)), 1e-3))
+        _up = math.atan(float(_law["horizon_frac"]) * _h / _f) - _r
+        _dn = math.atan((1.0 - float(_law["horizon_frac"])) * _h / _f) - _r
+        _lf = math.atan(float(_law["heading_frac"]) * _w / _f) - _r
+        _rt = math.atan((1.0 - float(_law["heading_frac"])) * _w / _f) - _r
+        return (max(_up, 0.0), max(_dn, 0.0), max(_lf, 0.0), max(_rt, 0.0))
+
+    def _pose(self):
+        """ПОЗА ГЛАЗА, как её видит сетчатка. ⊙окно ЗАМЕРА `BADDLE_EYE_POSE=0` — зажать взгляд
+        прямо, чтобы парный замер шёл на одном населении клеток."""
+        if os.environ.get("BADDLE_EYE_POSE", "1") == "0":
+            return (0.0, 0.0)
+        return getattr(self, "_gaze", None) or (0.0, 0.0)
+
+    def _gaze_frac(self, hw):
+        """ДВЕРЬ: поза глаза → доля кадра, для органов, что живут в пикселях источника (банк фазы,
+        круг фовеи). Один перевод, и он назван."""
+        _p = getattr(self, "_gaze", None) or (0.0, 0.0)
+        return _frac_from_angle(getattr(self, "_depth_law", None) or {}, hw, _p[0], _p[1])
 
     def _select_gaze(self, arr, full: bool = True):
         """GAZE SELECTION — the fast half of foveation (the fast-thin steering tick runs ONLY this):
@@ -1233,12 +1261,19 @@ class VideoStream(LettersFloor):
                 if st is None:
                     st = self.rt._gaze_hold = {}
                 if _ang_prio is not None:
-                    gx, gy = self._gaze_from_angles(*hold_gaze(_ang_prio, st))
-                else:
-                    gx, gy = hold_gaze(prio, st)
+                    pose = self._gaze_angles(*hold_gaze(_ang_prio, st))
+                else:                                    # холодный старт: заметность живёт в КАДРЕ
+                    pose = _gaze_pose(getattr(self, "_depth_law", None) or {},
+                                      (H, W), hold_gaze(prio, st))
             except Exception:
-                gx, gy = 0.5, 0.5
-        self._gaze = (gx, gy)                            # remember the gaze for next frame's pursuit
+                pose = (0.0, 0.0)
+        # ⭐ ВЗГЛЯД ЕСТЬ ПОЗА ГЛАЗА, В РАДИАНАХ. Прежде он хранился ДОЛЕЙ КАДРА, рождаясь углом на
+        # карте и читаясь обратно углом — два перевода на одну величину, и у неё было ДВЕ единицы
+        # под одним именем (`_phase_at` ждал долю, `_fovea_cells` — радианы).
+        _up, _dn, _lf, _rt = self._orbit(np.shape(arr)[:2])
+        self._gaze = (float(np.clip(pose[0], -_up, _dn)), float(np.clip(pose[1], -_lf, _rt)))
+        gx, gy = _frac_from_angle(getattr(self, "_depth_law", None) or {},
+                                  np.shape(arr)[:2], self._gaze[0], self._gaze[1])
         from process.saccade import fovea_radius as _fov_r
         sh, sw = arr.shape[0], arr.shape[1]             # ИСТОЧНИК: фовея объявлена в ЕГО пикселях
         rad = max(6, int(_fov_r((sh, sw))))             # round fovea — central high-acuity zone
@@ -1550,7 +1585,7 @@ class VideoStream(LettersFloor):
             _gnow = np.asarray(lk.grey_src, dtype=np.float32)
             if _dly is not None and np.shape(_dly) == np.shape(_gnow):
                 _gp = triangulate(_dly, _gnow, float(_dly_b),
-                                  gaze=getattr(self, "_gaze", None))
+                                  gaze=self._gaze_frac(np.shape(_gnow)[:2]))
                 if _gp is not None:
                     _wit = (_gp[0], _gp[1], float(_dly_b))
             # ⊙ ПРЕДСКАЗАНИЕ СЦЕНЫ НА ПЛОТНОСТЬ ИСТОЧНИКА — тем же телом, каким пиксель находит
@@ -1582,7 +1617,7 @@ class VideoStream(LettersFloor):
                     except Exception:
                         _verge = None
             _got = _earned_disparity(lk.src, np.asarray(frame_right), with_conf=True,
-                                     gaze=getattr(self, "_gaze", None), witness=_wit,
+                                     gaze=self._gaze_frac(np.shape(lk.src)[:2]), witness=_wit,
                                      verge=_verge)
             # ⊙ ОПОРА И СТОЙКА ЗАПОМИНАЮТСЯ ВМЕСТЕ, и тут же голова идёт на другую сторону:
             self._prev_src_grey = np.asarray(lk.grey_src if hasattr(lk, "grey_src")
@@ -1689,7 +1724,7 @@ class VideoStream(LettersFloor):
             _fs0 = np.shape(np.asarray(lk.src))[:2]
             _fg0 = _focal_px(law, _fs0[1])
             fobj.retina(law, _fs0, _fovea_deg,
-                        pose=_gaze_pose(law, _fs0, getattr(self, "_gaze", None)))
+                        pose=self._pose())
             _thy, _thx = fobj.angles()
             _img_field = _sample_angles(np.asarray(lk.field, np.float32), law, _thy, _thx)                         if np.ndim(lk.field) == 2 else np.stack(
                     [_sample_angles(np.asarray(lk.field, np.float32)[..., _c], law, _thy, _thx)
@@ -1727,7 +1762,7 @@ class VideoStream(LettersFloor):
             _down = math.degrees(math.atan(
                 (1.0 - float(_lw["horizon_frac"])) * _hw[0] / _fpw))
             fobj.retina(_lw, _hw, _fovea_deg,
-                        pose=_gaze_pose(law, np.shape(lk.src)[:2], getattr(self, "_gaze", None)),
+                        pose=self._pose(),
                         step_deg=_step0)
             _thy, _thx = fobj.angles()
             _pick = lambda _n, _w: np.where(np.isfinite(_n), _n, _w)   # noqa: E731
@@ -1804,7 +1839,7 @@ class VideoStream(LettersFloor):
         self.rt._ahead_expect = (ahead.get("expect"), float(ahead.get("confidence") or 0.0))
         res = self.rt.feed_visual_field(frame, n_fixations=self.n_fixations, earned=depth_now,
                                         expect=expected, mu=float(expected_conf),
-                                        gaze=getattr(self, "_gaze", None),
+                                        gaze=self._gaze_frac(np.shape(frame)[:2]),
                                         world_scene=getattr(self, "_scene", None),
                                         masks=getattr(self, "_last_masks", None))
         scene = res.get("scene", [])
@@ -2044,9 +2079,8 @@ class VideoStream(LettersFloor):
         _gz_at = getattr(self, "_gaze_at_measure", None)
         _turn = (abs(float(_gz_now[0]) - float(_gz_at[0])) + abs(float(_gz_now[1]) - float(_gz_at[1]))
                  if (_gz_now is not None and _gz_at is not None) else 0.0)
-        _fov_frac = float(fovea_deg(depth_law or getattr(self, "_depth_law", None) or {},
-                                    np.shape(frame)[:2])) / max(
-            float((depth_law or getattr(self, "_depth_law", None) or {}).get("fov_deg", 90.0)), 1e-6)
+        _fov_frac = math.radians(fovea_deg(depth_law or getattr(self, "_depth_law", None) or {},
+                                           np.shape(frame)[:2]))
         _mv = getattr(self, "_motion_vxy", None)
         _moved = 0.0
         if _mv is not None:
@@ -2086,7 +2120,7 @@ class VideoStream(LettersFloor):
         self._world_step(depth_now, dx, dy, frame, lk, nav, rel_thick, semantic)
         object_id, object_new = None, False
         # parvo consumes the thin-owned gaze as a snapshot (never moves the fovea from the worker);
-        gaze = getattr(self, "_gaze", None) if parvo else None
+        gaze = self._gaze_frac(np.shape(frame)[:2]) if parvo else None
         object_id, object_new = self._track_object(lk, gaze=gaze)
         if object_new and object_id is not None and object_id > 0:   # a new object (not the first seen)
             self.rt._appraise_and_apply(0.0, novelty=1.0)
