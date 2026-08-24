@@ -2640,7 +2640,14 @@ class VideoStream:
         """Ground a word to the CURRENTLY tracked object's wave feature (its riding belief prototype) —
         teaching by show-and-tell («это человек»). Recognition then names the object by phase resonance,
         no DINOv2. Called from the chat hook when the user names what's on screen."""
-        feat = _fuse_recognition(self._last_shape, self._last_form_colour, self._last_structure, self._last_texture)
+        # ⊙окно ЗАМЕРА: зажать канал признаков и спросить, ЧТО ОН НЕСЁТ (`BADDLE_FEAT=-цвет`).
+        #   Ручка ВРЕМЕННАЯ и живёт ровно до ответа: у органа не бывает выключателя.
+        _off = os.environ.get("BADDLE_FEAT", "")
+        feat = _fuse_recognition(
+            self._last_shape,
+            None if "colour" in _off else self._last_form_colour,
+            None if "struct" in _off else self._last_structure,
+            None if "tex" in _off else self._last_texture)
         if feat is None or not str(word or "").strip():
             return False
         self._shape_concepts.learn(feat, str(word).strip())   # ground the WORD to FORM⊕COLOUR⊕STRUCTURE
@@ -2656,7 +2663,14 @@ class VideoStream:
         «form⊕colour⊕structure is the current foveal object's». Имя обещало АДРЕСНОСТЬ, которой у
         функции нет — она всегда отвечает про ТЕКУЩИЙ фовеальный предмет. Оба вызывающих и так
         передавали текущий, так что снятие ничего не меняет и делает контракт честным (08-10)."""
-        feat = _fuse_recognition(self._last_shape, self._last_form_colour, self._last_structure, self._last_texture)
+        # ⊙окно ЗАМЕРА: зажать канал признаков и спросить, ЧТО ОН НЕСЁТ (`BADDLE_FEAT=-цвет`).
+        #   Ручка ВРЕМЕННАЯ и живёт ровно до ответа: у органа не бывает выключателя.
+        _off = os.environ.get("BADDLE_FEAT", "")
+        feat = _fuse_recognition(
+            self._last_shape,
+            None if "colour" in _off else self._last_form_colour,
+            None if "struct" in _off else self._last_structure,
+            None if "tex" in _off else self._last_texture)
         if feat is None:
             return None
         try:
