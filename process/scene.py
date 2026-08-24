@@ -116,6 +116,7 @@ class Scene:
         return self
 
     def feed_sampled(self, q, floor=None, noise=None, img=None, travel=0.0,
+                     noise_ch=None,
                      dt=0.06, fig=None, tex_edge=None, fig_sigma=None):
         """ОДИН ПРОХОД НА УЖЕ ВЫБРАННЫХ ПО УГЛАМ КАРТАХ — без второй выборки и без второй сетки.
 
@@ -184,6 +185,14 @@ class Scene:
         # ⇒ сцена снова отвечает ровно на «что там», а «сколько до этого» целиком зарабатывает канал.
         self._floor = None if floor is None else np.asarray(floor, float).reshape(-1)
         self._noise = noise
+        # ⊙окно: σ ИЗМЕРЕНИЯ (паспорт ⊕ когерентность ⊕ сшивка) отдельно от полной. Читают её
+        #   ЧТЕНИЯ ОБРЫВА — `surface_break` в `_chroma_edge` и в `regions`.
+        # ⚠⚠ И РАЗДЕЛЕНЫ ОНИ ЗАМЕРОМ, А НЕ ВКУСОМ: полная σ включает расхождение с окрестностью,
+        #   и судить ею обрыв значит замкнуть петлю — на уступе она растёт ИМЕННО ПОТОМУ, что там
+        #   соседи расходятся. Мерено 08-25: канал стал показывать уступ ЛУЧШЕ (контраст
+        #   уступ/гладкое 2.87 → 3.69×), а в единицах полной σ шаг УПАЛ 0.92σ → 0.65σ, и лифт
+        #   истинного уступа рухнул 2.12 → 1.04.
+        self._noise_ch = noise_ch if noise_ch is not None else noise
         self._travel += max(float(travel), 0.0)
         # ⭐⭐⭐⭐⭐ ПРОШЛОЕ ЛЕЖИТ НА СВОИХ УГЛАХ, И СРАВНИВАТЬ С НИМ НАДО ПО УГЛУ (08-23, V13 ②).
         # Пока сетчатка была приколочена к камере, «та же клетка» и «то же направление» совпадали,
@@ -415,7 +424,8 @@ class Scene:
         lab, _ = regions(np.nan_to_num(self.figure, nan=0.0), self.q, min_cells=n,
                          edge=getattr(self, "edge", None),
                          hard_edge=(None if _e2 is None else np.asarray(_e2, float) > 0.5),
-                         sigma=getattr(self, "fig_sigma", None))
+                         sigma=getattr(self, "fig_sigma", None),
+                         q_sigma=getattr(self, "_noise_ch", None))
         # ⭐⭐⭐⭐ НИЗ ДОСТРАИВАЕТСЯ ЗДЕСЬ ЖЕ, ПОКА ОБЛАСТИ ЕЩЁ НЕ ОТДАНЫ. У СЛЕДА объекта дальность
         # равна дальности пола — разность там тождественно ноль, и глубина слепа ПО ПОСТРОЕНИЮ, а
         # ⊙ Величина та же, из которой поле берёт сцепление, — и теперь она тоже родится здесь.
@@ -485,7 +495,7 @@ class Scene:
         _df = np.isfinite(_d)
         if not _df.all():
             _d = np.where(_df, _d, np.nanmedian(_d) if _df.any() else 0.0)
-        e = _feature_edge(_d, a3)
+        e = _feature_edge(_d, a3, sigma=getattr(self, '_noise_ch', None))
         if e is not None:
             # ⊙ Замыкание ведёт ориентацию по СЕРОМУ (край ⊥ градиенту яркости), а не по цветному
             # стеку: `_close_gaps` ждёт двумерную карту, и три канала ей не пара.
@@ -531,8 +541,10 @@ class Scene:
         # же мере, без второго числа.
         _grow = float(np.exp(d / max(self._lam_carry, 1e-6)))
         self._age = float(getattr(self, "_age", 0.0)) + d
-        if getattr(self, "_noise", None) is not None and np.ndim(self._noise):
-            self._noise = np.asarray(self._noise, float) * _grow
+        for _nm in ("_noise", "_noise_ch"):
+            _v = getattr(self, _nm, None)
+            if _v is not None and np.ndim(_v):
+                setattr(self, _nm, np.asarray(_v, float) * _grow)
         if getattr(self, "fig_sigma", None) is not None:
             self.fig_sigma = np.asarray(self.fig_sigma, float) * _grow
         return self

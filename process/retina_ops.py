@@ -137,7 +137,7 @@ def _read_coherence(frames):
     hi = float(static.max())
     return static / hi if hi > 1e-9 else None
 
-def _feature_edge(d, frame):
+def _feature_edge(d, frame, sigma=None):
     """ГРАНИЦА — РАЗРЫВ ТОГО, ЧТО СЕТЧАТКА УЖЕ СЧИТАЕТ, В ЕЁ СОБСТВЕННОЙ ПЛОТНОСТИ.
 
     ⊙⊙⊙ Кандидаты мерены одним прибором при РАВНОЙ МАССЕ КРАЯ (иначе распределения разной формы
@@ -207,10 +207,15 @@ def _feature_edge(d, frame):
     out = e > (med + _k * 1.4826 * mad)        # тот же закон разрыва, что у скалярной ветки
     _dd = np.asarray(d, dtype=float)
     if _dd.shape == out.shape:
-        _dg = np.hypot(sobel(_dd, axis=1), sobel(_dd, axis=0))
-        _dm = float(np.median(_dg))
-        _dmad = float(np.median(np.abs(_dg - _dm))) or 1e-9
-        _brk = _dg > (_dm + _k * 1.4826 * _dmad)           # обрыв поверхности, свой закон, свои единицы
+        # ⊙ ОБРЫВ СПРАШИВАЕТ ОДНО ТЕЛО — `surface_break`, в единицах СОБСТВЕННОЙ σ клетки.
+        #   Пока σ не подана, остаётся прежняя мерка по кадру (MAD градиента).
+        if sigma is not None and np.shape(sigma) == _dd.shape:
+            _brk = surface_break(_dd, sigma)
+        else:
+            _dg = np.hypot(sobel(_dd, axis=1), sobel(_dd, axis=0))
+            _dm = float(np.median(_dg))
+            _dmad = float(np.median(np.abs(_dg - _dm))) or 1e-9
+            _brk = _dg > (_dm + _k * 1.4826 * _dmad)
         # ⊙ допуск в 3 px: край вида и обрыв глубины не совпадают пиксель в пиксель — у них разные
         # носители и разная локализация, и требовать совпадения точки было бы требованием к прибору,
         # которого физика не обещает.
@@ -642,6 +647,39 @@ def own_error(q, sigma_channel, span: int = 17):
     s0 = np.asarray(sigma_channel, dtype=float)
     s0 = np.where(np.isfinite(s0), s0, 0.0)
     return np.sqrt(np.where(np.isfinite(q), own, 0.0) + s0 ** 2)
+
+
+def surface_break(q, sigma):
+    """ОБРЫВ — СОСЕДИ РАСХОДЯТСЯ ЗА СВОЮ σ. Одно тело на весь дом. → маска.
+
+    ⊙ Разность двух измерений несёт `√2·σ`, и бар есть ОНА САМА: «расходятся ЗА свою ошибку».
+    ⊗ Множитель `√(2 ln n)` (ожидаемый максимум шума из `n` отсчётов) ПОСТРОЕН И ОТВЕРГНУТ ЗАМЕРОМ:
+    он отвечает на вопрос ДЕТЕКТОРА («ни одного ложного по всему кадру»), а не на вопрос ЧТЕНИЯ
+    («различимы ли ЭТИ двое»). Бар выходил 0.026 при измеренном шаге на истинном уступе 0.018 —
+    выше самого предмета, и обрыв не срабатывал вовсе (лифт 1.04).
+    ⚠⚠ И СУДИТЬ ОБРЫВ ПОЛНОЙ σ НЕЛЬЗЯ — ЭТО ПЕТЛЯ: полная σ построена из расхождения с окрестностью
+    и на уступе растёт ИМЕННО ПОТОМУ, что там соседи расходятся. Мерено: канал стал показывать
+    уступ ЛУЧШЕ (контраст уступ/гладкое 2.87 → 3.69×), а в единицах полной σ шаг УПАЛ 0.92σ → 0.65σ.
+    ⇒ сюда подаётся σ ИЗМЕРЕНИЯ (`Scene._noise_ch`), и это две работы — два числа.
+    ⊗ Прежде это спрашивали ДВА тела ДВУМЯ мерками ПО КАДРУ: `regions` брал `3.0·MAD` местного
+    размаха, `_feature_edge` — `√(2 ln n)·1.4826·MAD` градиента. Мерка по кадру есть тень плоской
+    σ: она одна на все клетки, какими бы разными они ни были.
+    """
+    q = np.asarray(q, dtype=float)
+    sg = np.asarray(sigma, dtype=float)
+    if sg.shape != q.shape:
+        return np.zeros(q.shape, bool)
+    rng = np.zeros(q.shape)
+    for a, b in ((q[1:, :], q[:-1, :]), (q[:, 1:], q[:, :-1])):
+        d = np.abs(np.nan_to_num(a - b))
+        if a.shape[0] < q.shape[0]:
+            rng[1:, :] = np.maximum(rng[1:, :], d)
+            rng[:-1, :] = np.maximum(rng[:-1, :], d)
+        else:
+            rng[:, 1:] = np.maximum(rng[:, 1:], d)
+            rng[:, :-1] = np.maximum(rng[:, :-1], d)
+    with np.errstate(invalid="ignore"):
+        return np.isfinite(sg) & (rng > math.sqrt(2.0) * sg)
 
 
 def resolvability(value, noise):

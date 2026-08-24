@@ -164,7 +164,8 @@ def figure(near, floor_near, noise, with_sigma=False):
     return (out, sig) if with_sigma else out
 
 
-def regions(fig, near, min_cells=24, edge=None, hard_edge=None, sigma=None):
+def regions(fig, near, min_cells=24, edge=None, hard_edge=None, sigma=None,
+            q_sigma=None):
     """Связные области, которые НЕ пол, разрезанные по СВОЕЙ глубине. → (метки, число).
 
     ⊙⊙ Разрез по глубине и есть то, чем область становится КОНТУРОМ: две вещи, слипшиеся в кадре,
@@ -197,20 +198,21 @@ def regions(fig, near, min_cells=24, edge=None, hard_edge=None, sigma=None):
                                    if sigma is not None and np.shape(sigma) == np.shape(fig)
                                    else 0.5))
     if edge is not None and np.shape(edge) == np.shape(m):
-        # ⚠⚠ РЕЖЕТ НЕ ЛЮБОЙ РАЗРЫВ, А ТОТ, ЧЕРЕЗ КОТОРЫЙ МЕНЯЕТСЯ И ДАЛЬНОСТЬ. Орган границы
-        # ЦВЕТНОЙ по замеру (цвет один 2.30× против глубины 1.26×, и глубина в смеси ТЯНЕТ ВНИЗ),
-        # поэтому один он режет и ВНУТРИ вещи — там, где цвет меняется, а дальность нет: кузов
-        # против стекла. Мерено 08-17: чистый цветной разрез дал масок 141 → 344 и удержание
-        # 0.596 → 0.480, то есть купил геометрию ценой непрерывности.
-        # ⊙ Формула дома называет конъюнкцию прямо: «Край = разрыв ДАЛЬНОСТИ ⊕ разрыв ЦВЕТА,
-        # замкнутый со-линейно». Цвет НАХОДИТ границу, дальность ПОДТВЕРЖДАЕТ, что это две вещи.
-        # ⊙ Ни одного нового числа: масштаб берётся у самих перепадов (MAD), множитель — тот же
-        # `3.0`, которым ниже режется область по своей глубине.
-        from scipy.ndimage import maximum_filter, minimum_filter
-        _nn = np.nan_to_num(np.asarray(near, dtype=float), nan=0.0)
-        _rng = maximum_filter(_nn, 3) - minimum_filter(_nn, 3)
-        _sc = float(np.median(np.abs(_rng - np.median(_rng)))) + 1e-9
-        m = m & ~(np.asarray(edge, bool) & (_rng > 3.0 * _sc))
+        # ⚠ РЕЖЕТ НЕ ЛЮБОЙ РАЗРЫВ, А ТОТ, ЧЕРЕЗ КОТОРЫЙ МЕНЯЕТСЯ И ДАЛЬНОСТЬ: цвет НАХОДИТ
+        #   границу, дальность ПОДТВЕРЖДАЕТ, что это две вещи. Один цвет режет и внутри вещи —
+        #   кузов против стекла (мерено: масок 141 → 344, удержание 0.596 → 0.480).
+        # ⊙ ОБРЫВ СПРАШИВАЕТ ОДНО ТЕЛО (`surface_break`) В ЕДИНИЦАХ СОБСТВЕННОЙ σ КЛЕТКИ.
+        #   Прежде здесь стояла мерка ПО КАДРУ (`3.0·MAD` местного размаха) — тень плоской σ:
+        #   одна на все клетки, какими бы разными они ни были.
+        from process.retina_ops import surface_break
+        _brk = (surface_break(near, q_sigma)
+                if q_sigma is not None and np.shape(q_sigma) == np.shape(m) else None)
+        if _brk is None:
+            from scipy.ndimage import maximum_filter, minimum_filter
+            _nn = np.nan_to_num(np.asarray(near, dtype=float), nan=0.0)
+            _rng = maximum_filter(_nn, 3) - minimum_filter(_nn, 3)
+            _brk = _rng > 3.0 * (float(np.median(np.abs(_rng - np.median(_rng)))) + 1e-9)
+        m = m & ~(np.asarray(edge, bool) & _brk)
     # ⭐⭐⭐⭐ ГРАНИЦА ВТОРОГО ПОРЯДКА ИДЁТ БЕЗ КОНЪЮНКЦИИ С ДАЛЬНОСТЬЮ, И ЭТО НЕ ПОБЛАЖКА, А СМЫСЛ
     # ЕЁ СУЩЕСТВОВАНИЯ. Конъюнкция заведена для края ПЕРВОГО порядка: цвет один режет и внутри вещи
     # (кузов против стекла), поэтому дальность его подтверждает. Но фактурная граница нужна ровно

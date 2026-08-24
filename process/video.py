@@ -3181,6 +3181,7 @@ class VideoStream:
 
     def _declare_retina_step(self, lk, fobj, law, dxf, dyf, _fovea_deg, _fs,
                              depth_f, noise_f, src=None):
+        noise_ch_f = noise_f      # ⊙ σ ИЗМЕРЕНИЯ; ветви ниже уточняют
         """ШАГ ТИКА: ОБЪЯВИТЬ СЕТЧАТКУ — «в каких НАПРАВЛЕНИЯХ я смотрю».
 
         Вход: кадр взгляда ⊕ глаз ⊕ закон камеры. Выход: углы строк и столбцов, изображение
@@ -3280,7 +3281,8 @@ class VideoStream:
             # С ОКРЕСТНОСТЬЮ. Здесь складывались квадратами ширина популяции ⊕ выборка σ канала, и
             # первое слагаемое было ВЧЕТВЕРО крупнее второго и при этом КОНСТАНТОЙ ОРГАНА — то есть
             # валюта дома была плоской, а всякое «внутри σ» вырождалось в ПОРОГ.
-            noise_f = own_error(depth_f, _nz_src if _nz_src is not None else noise_f)
+            noise_ch_f = _nz_src if _nz_src is not None else noise_f
+            noise_f = own_error(depth_f, noise_ch_f)
             _floor_ang = _floor_q_angles(_thy)
         if _wf is not None and _lw:
             # ⊙⊙⊙⊙ СЕТЧАТКА ОБЪЯВЛЯЕТСЯ ПЕРВОЙ, И ДАННЫЕ ИДУТ К НЕЙ, А НЕ НАОБОРОТ. Клетки
@@ -3377,16 +3379,17 @@ class VideoStream:
             # С ОКРЕСТНОСТЬЮ. Здесь складывались квадратами ширина популяции ⊕ выборка σ канала, и
             # первое слагаемое было ВЧЕТВЕРО крупнее второго и при этом КОНСТАНТОЙ ОРГАНА — то есть
             # валюта дома была плоской, а всякое «внутри σ» вырождалось в ПОРОГ.
-            noise_f = own_error(depth_f, _nz_src if _nz_src is not None else noise_f)
+            noise_ch_f = _nz_src if _nz_src is not None else noise_f
+            noise_f = own_error(depth_f, noise_ch_f)
             # ⚠ Сдвиг эгодвижения объявлен в пикселях сетки: у угловой сетки его единица —
             # шаг клетки в центре, где он и мерен острым глазом.
             dxf, dyf = dxf * (_fn_step := 1.0), dyf * _fn_step
             _floor_ang = _floor_q_angles(_thy)
             law = dict(_lw)
         return (_img_field, _floor_ang, _thy, _thx, law, dxf, dyf,
-                depth_f, noise_f)
+                depth_f, noise_f, noise_ch_f)
 
-    def _scene_and_field_step(self, fobj, law, depth_f, noise_f, _floor_ang,
+    def _scene_and_field_step(self, fobj, law, depth_f, noise_f, noise_ch_f, _floor_ang,
                               _floor_f, _img_field, _thy, _thx, _res_f, _z_h, spd, nav,
                               rel_thick):
         """ШАГ ТИКА: СОБРАТЬ СЦЕНУ И ПОСТРОИТЬ ПОЛЕ — «что там» и следом «куда можно».
@@ -3415,7 +3418,8 @@ class VideoStream:
                                       order=0)
                        if getattr(self, "_depth_st_fig", None) is not None else None)
             _sc.adopt(_ang[0], _ang[1]).feed_sampled(
-                depth_f, floor=_floor_ang, noise=noise_f, fig=_fg_ang,
+                depth_f, floor=_floor_ang, noise=noise_f, noise_ch=noise_ch_f,
+                fig=_fg_ang,
                 fig_sigma=_fs_ang,
                 tex_edge=getattr(self, "_tex_edge_ang", None),
                 img=_img_field,
@@ -3755,7 +3759,7 @@ class VideoStream:
                 if fobj is None:
                     fobj = self._field_obj = EyeField()
                 (_img_field, _floor_ang, _thy, _thx, law, dxf, dyf,
-                 depth_f, noise_f) = self._declare_retina_step(
+                 depth_f, noise_f, noise_ch_f) = self._declare_retina_step(
                     lk, fobj, law, dxf, dyf, _fovea_deg, _fs, depth_f, noise_f,
                     src=(depth_now, getattr(self, "_depth_noise", None)))
                 # ⊙ ТА ЖЕ ВЕЛИЧИНА, ДРУГОЙ ИСТОЧНИК: доля проектного темпа, но прожитая телом, а не
@@ -3906,7 +3910,7 @@ class VideoStream:
                 _z_h = np.clip(np.where(np.isfinite(depth_f) & (np.asarray(depth_f, float) <= 0.0),
                                         float(_ZMH), _z_h), 0.0, float(_ZMH))
                 _sc = self._scene_and_field_step(
-                    fobj, law, depth_f, noise_f, _floor_ang, _floor_f,
+                    fobj, law, depth_f, noise_f, noise_ch_f, _floor_ang, _floor_f,
                     _img_field, _thy, _thx, _res_f, _z_h, spd, nav, rel_thick)
                 # LOOK WHERE YOU WANT TO ARRIVE (Igor / racing rule): the fovea looks AHEAD, swung
                 # LATERALLY toward where the predicted path leads — into the corner, not straight. The
