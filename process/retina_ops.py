@@ -41,6 +41,21 @@ def _disparity_to_q(d):
     d = np.asarray(d, dtype=np.float32)
     return np.maximum(d * np.float32(q_per_px(d.shape[1])), np.float32(0.0))
 
+def earned_q(disparity, sigma_px):
+    """ДИСПАРИТЕТ ⊕ ЕГО σ → ВЕЛИЧИНА КАНАЛА ⊕ ЕЁ σ. → (q, σ_q), обе на сетке карты.
+
+    Перевод ЛИНЕЕН, поэтому множитель у карты и у ошибки ОДИН — иначе они разъедутся молча.
+    ⊗ Стоял в двух руках: ездовой тик и вход `see_object` (`twice_probe`, 08-26). Орган-то один
+    (`_earned_disparity`), а перевод его ответа писался дважды."""
+    if disparity is None:
+        return None, None
+    d = np.asarray(disparity)
+    k = np.float32(q_per_px(np.shape(d)[1]))
+    return (_disparity_to_q(d),
+            np.broadcast_to(np.asarray(sigma_px, dtype=np.float32) * k,
+                            np.shape(d)).astype(np.float32))
+
+
 def _floor_q_rows(n_rows: int, n_cols: int, law):
     """ПРОФИЛЬ ПОЛА ПО СТРОКАМ, в величине канала: `q = tan θ = dy/f`. НИ ОДНОГО ОБЪЯВЛЕНИЯ СВЕРХ."""
     law = law or {}

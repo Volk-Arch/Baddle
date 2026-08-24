@@ -17,7 +17,8 @@ from process.retina_ops import (  # noqa: F401
     gather_angles, own_error, q_per_px,
     _floor_q_rows, optic_frame, fovea_deg,
     _floor_q_angles, _grey, _motion_energy_coherence,
-    _opponent_field, _read_coherence, _shift, focal_px as _focal_px)
+    _opponent_field, _read_coherence, _shift, focal_px as _focal_px,
+    earned_q as _earned_q)
 
 
 
@@ -1591,11 +1592,7 @@ class VideoStream(LettersFloor):
                 self._depth_st_fig = _got[2] if len(_got) > 2 else None
                 self._depth_st_figsig = _got[3] if len(_got) > 3 else None
                 _sgm = _got[1] if len(_got) > 1 and _got[1] is not None else phase_noise_px()
-                self._depth_map = None if _dm is None else _disparity_to_q(_dm)
-                _kq = np.float32(q_per_px(np.shape(_dm)[1])) if _dm is not None else None
-                self._depth_noise = None if _dm is None else np.broadcast_to(
-                    np.asarray(_sgm, dtype=np.float32) * _kq,
-                    np.shape(_dm)).astype(np.float32)
+                self._depth_map, self._depth_noise = _earned_q(_dm, _sgm)
             else:
                 self._depth_map = None
         elif not parvo:

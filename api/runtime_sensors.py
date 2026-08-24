@@ -547,10 +547,8 @@ class SensorsMixin:
         dm = got[0]
         _sg = got[1] if len(got) > 1 and got[1] is not None else phase_noise_px()
         # ⭐ ОДИН МНОЖИТЕЛЬ НЕСЁТ И КАРТУ, И ЕЁ ОШИБКУ — перевод к величине канала ЛИНЕЕН.
-        _kq = _np.float32(q_per_px(_np.shape(dm)[1]))
-        return (_disparity_to_q(dm),
-                _np.broadcast_to(_np.asarray(_sg, dtype=_np.float32) * _kq,
-                                 _np.shape(dm)).astype(_np.float32))
+        from process.retina_ops import earned_q as _earned_q
+        return _earned_q(dm, _sg)
 
     def _object_intake_step(self, depth, frame_right, image, noise, scene):
         """ПРИНЯТЬ КАДР: заработать глубину парой глаз, родить орган и спросить — сменилась ли
