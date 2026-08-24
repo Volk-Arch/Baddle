@@ -104,7 +104,7 @@ def run_one(seed):
                 if f_sub is not None and getattr(f_sub, "psi", None) is not None:
                     f_tru = EF.EyeField()
                     f_tru.build(depth_true, image=world.frame_hi,
-                                speed_frac=max(0.05, float(getattr(vs, "_pace_abs", 0.35))),
+                                speed_frac=max(0.05, float(getattr(getattr(vs, "body", None), "pace", 0.35))),
                                 semantic=world.semantic, law=world.depth_law(), dt_s=0.06)
                     ring.append((corridor(f_sub), corridor(f_tru),
                                  float((f_sub._limits or {}).get("free_ahead", np.nan)),

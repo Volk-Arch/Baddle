@@ -203,7 +203,7 @@ def main():
         rt._body_cmd_n = rt._body_err_n = 0
         rt._body_cmd_mean = rt._body_err_mean = 0.0
         for k in range(n):
-            vs0._ego_pub = (k + 1, steer)                # мир слушается: сдвиг ровно как заказан
+            vs0.body.pub = (k + 1, steer)                # мир слушается: сдвиг ровно как заказан
             rt._sense_body_lag(steer, 0.06)
         return vs0
 
@@ -219,13 +219,13 @@ def main():
         rt._object_held = set(held_objs)
         rt._pending_motor_entry = rt._record_action("drive", command=[steer, float(throttle)], store=False)
         vs0 = _body_ready(steer)
-        vs0._ego_pub = (rt._lag_seq + 1, steer * float(answered))     # мир ответил на долю приказа
+        vs0.body.pub = (rt._lag_seq + 1, steer * float(answered))     # мир ответил на долю приказа
         rt._sense_body_lag(steer, 0.06)
         vs = getattr(rt, "_video_stream", None)
         if vs is None:
             from process.video import VideoStream
             vs = rt._video_stream = VideoStream(rt)
-        vs._pace_abs = float(answered)                       # own pace sense: 0 = held, 1 = full pace
+        vs.body.pace = float(answered)                       # own pace sense: 0 = held, 1 = full pace
         entry = rt._pending_motor_entry
         rt.feed_video_frame(np.asarray(frames[frame if frame is not None else idx_pain], dtype=np.uint8),
                             dt=0.18, thin=True)

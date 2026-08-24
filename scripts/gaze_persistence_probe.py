@@ -58,7 +58,7 @@ def main():
             if kill == "пурсуит":
                 vs._gaze = None                       # нечего преследовать — множитель не строится
             if kill == "туннель":
-                vs._pace_abs = 0.0                    # туннель ∝ 1/скорость: на нуле он раскрыт
+                vs.body.pace = 0.0                      # туннель ∝ 1/скорость: на нуле он раскрыт
             gx, gy, _fov, _g, _H, _W = vs._select_gaze(im)
             if gaze is not None:
                 rows.append((float(np.hypot(gx - gaze[0], gy - gaze[1])), gy))

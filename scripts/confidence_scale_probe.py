@@ -99,9 +99,9 @@ def run_one(seed: int):
             # ⊙ `coherence` живёт МЕТОДОМ у коры (`cortical_resonator.coherence()`), а не полем —
             # это её живой продакшен-адрес (`autonomic`, `state_snapshot`, панель памяти)
             _co(rt),
-            _f(vs, "_pace_abs"),
+            _f(getattr(vs, "body", None), "pace"),
             float(world.speed) / max(1e-6, float(world.depth_law().get("v_design", 1.0))),
-            _f(vs, "_pace_raw"),
+            _f(getattr(vs, "body", None), "pace_raw"),
         ))
     return np.asarray(rows, dtype=float)
 

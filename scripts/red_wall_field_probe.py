@@ -64,7 +64,7 @@ def main():
         # ⊗⊗ И ЗДЕСЬ БЫЛ ДЕФЕКТ, вскрытый снятием `_last_speed` (08-10): в `speed_frac` шла ЗАКОДИРОВАННАЯ
         # шкала [1.0..1.04], то есть поле строилось при «проектном темпе» ВСЕГДА, какой бы ни была
         # настоящая скорость. Величина, считанная в одних единицах, применялась в других.
-        spd = float(getattr(vs, "_pace_abs", 0.0) or 0.0)
+        spd = float(getattr(getattr(vs, "body", None), "pace", 0.0) or 0.0)
         args = dict(speed_frac=spd, nav=float(world.nav_hint()), law=world.depth_law(), dt_s=0.06)
         try:
             f_paint.build(depth_true, **args)

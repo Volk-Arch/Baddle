@@ -99,7 +99,7 @@ def main() -> int:
                                  nav=float(world.nav_hint()), depth_law=world.depth_law(),
                                  skip_recall=True, dt=0.06, thin=False,
                                  frame_right=world.render_right())
-        _zs = getattr(getattr(rt, "_video_stream", None), "_last_scale", None)
+        _zs = getattr(getattr(getattr(rt, "_video_stream", None), "body", None), "zoom", None)
         if _zs is not None:                       # зум — у потока, а не у снятой функции
             _TICK.update(zoom=float(_zs))
         m = tr.get("motor") or {}

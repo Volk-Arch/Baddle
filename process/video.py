@@ -1019,13 +1019,15 @@ class VideoStream(LettersFloor):
     def __init__(self, runtime, n_fixations: int = 1, parvo_window: int = 5,
                  looming_threshold: float = 0.1205, activity_window: int = 8):
         self.rt = runtime
+        from process.body import Body
+        self.body = Body()          # ③ КОРРЕКТОРЫ: своё движение и ритм, объявленные
         self.n_fixations = int(n_fixations)
         self.parvo_window = int(parvo_window)
         self._window: list = []                  # recent foci — the parvo integration window
         self._prev_parvo: Optional[str] = None
         self.looming_threshold = float(looming_threshold)
-        self._pace_abs = 0.0          # ТЕМП: доля проектного, сглаженная — единственное имя наружу
-        self._pace_raw = 0.0          # ⊙окно: он же до сглаживания — читает `drive_reference_probe`
+        self.body.pace = 0.0          # ТЕМП: доля проектного, сглаженная — единственное имя наружу
+        self.body.pace_raw = 0.0          # ⊙окно: он же до сглаживания — читает `drive_reference_probe`
         self.activity_window = int(activity_window)
         self._frames: list = []                  # recent frames, warped into the latest frame's coords
         from adapters.phase_visual import default_adapter
@@ -1144,8 +1146,8 @@ class VideoStream(LettersFloor):
         if self._frames and prev is not None and getattr(prev, "shape", None) == arr.shape:
             if dx is None:
                 # ⇒ берётся ПОСЛЕДНЯЯ известная, а её отсутствие честно означает «своего
-                dx, dy = getattr(self, "_last_ego", (0, 0))
-                s = float(getattr(self, "_last_scale", 1.0) or 1.0)
+                dx, dy = self.body.ego_shift
+                s = float(self.body.zoom or 1.0)
             dx, dy = float(dx) * _kw, float(dy) * _kw
             h, w = g.shape
             # ⊙ ОДНОЙ СТОПКОЙ, а не покадрово: параметры эгодвижения у всех кадров окна ОДНИ.
@@ -1214,7 +1216,7 @@ class VideoStream(LettersFloor):
         click, age = getattr(self, "_focus_point", None), float(getattr(self, "_focus_age", 0))
         if click is not None and age > 0:               # a click saccade holds the gaze ~1.5s of REAL time
             gx, gy = click                              # (age counts 180ms design ticks; a slow cadence
-            self._focus_age = age - getattr(self, "_dt_rel", 1.0)   # burns them faster, not longer)
+            self._focus_age = age - self.body.dt_rel   # burns them faster, not longer)
         else:
             try:
                 _ang_prio = self._gaze_priority()
@@ -1528,7 +1530,7 @@ class VideoStream(LettersFloor):
             _pvs = getattr(self, "_prev_src_grey", None)
             _dmp = getattr(self, "_depth_map", None)
             _hb = (float(getattr(self.rt, "_head_sway", 0.0) or 0.0)
-                   - float(getattr(self, "_prev_sway", 0.0)))
+                   - float(self.body.sway_prev))
             if (_pvs is not None and np.shape(_pvs) == np.shape(lk.src)[:2]
                     and abs(_hb) > 1e-9 and _dmp is not None):
                 from process.affordance_field import Z_MAX as _ZMH2
@@ -1539,10 +1541,10 @@ class VideoStream(LettersFloor):
                     _zpr = _eh2 / np.where(_qp > 0.0, _qp, np.nan)       # МЕТРЫ, как и `travel`
                 _zpr = np.maximum(np.where(np.isfinite(_zpr), _zpr,
                                            float(_ZMH2) * _eh2), 0.5)
-                _dly = _undo_travel(_pvs, self._v_body * _dt_b * rel_thick, _zpr,
+                _dly = _undo_travel(_pvs, self.body.v * _dt_b * rel_thick, _zpr,
                                     (float(_lw2["horizon_frac"]) * np.shape(lk.src)[0],
                                      0.5 * np.shape(lk.src)[1]),
-                                    shift=(0.0, float(self._ego_dx)))
+                                    shift=(0.0, float(self.body.ego_dx)))
                 _dly_b = _hb
             _wit = None
             _gnow = np.asarray(lk.grey_src, dtype=np.float32)
@@ -1585,7 +1587,7 @@ class VideoStream(LettersFloor):
             # ⊙ ОПОРА И СТОЙКА ЗАПОМИНАЮТСЯ ВМЕСТЕ, и тут же голова идёт на другую сторону:
             self._prev_src_grey = np.asarray(lk.grey_src if hasattr(lk, "grey_src")
                                              else np.asarray(lk.src).mean(-1), dtype=np.float32)
-            self._prev_sway = float(getattr(self.rt, "_head_sway", 0.0) or 0.0)
+            self.body.sway_prev = float(getattr(self.rt, "_head_sway", 0.0) or 0.0)
             self.rt._head_flip = True
             if _got is not None:
                 _dm, _dc = _got[0], None   # ⊙ доверие больше НЕ публикуется — выводится сценой
@@ -1603,8 +1605,8 @@ class VideoStream(LettersFloor):
         dx = dy = 0; scale = 1.0
         _f_ego = _focal_px(depth_law or getattr(self, "_depth_law", None),
                            np.shape(frame)[1])
-        dx = int(round(float(self._ego_dx)))      # ⊙ ТА ЖЕ величина, что читало стерео выше
-        self._yaw_acc = 0.0                       # интеграл принадлежит ОДНОМУ толстому интервалу
+        dx = int(round(float(self.body.ego_dx)))      # ⊙ ТА ЖЕ величина, что читало стерео выше
+        self.body.yaw_acc = 0.0                       # интеграл принадлежит ОДНОМУ толстому интервалу
         dy = 0                                    # тангажа у жёстко посаженной камеры нет
         _zmed = None
         if depth_now is not None and np.ndim(depth_now) == 2:
@@ -1613,11 +1615,11 @@ class VideoStream(LettersFloor):
             if _dv.size:
                 from adapters.phase_visual import baseline as _BLz
                 _zmed = _f_ego * float(_BLz()) / float(np.median(np.abs(_dv)))
-        _tr_b = float(self._v_body) * float(_dt_b) * float(rel_thick)
+        _tr_b = float(self.body.v) * float(_dt_b) * float(rel_thick)
         scale = 1.0 / max(1.0 - min(_tr_b / _zmed, 0.5), 1e-3) if _zmed and _zmed > 1e-3 else 1.0
         scale = float(np.clip(scale, 0.96 ** rel_thick, 1.04 ** rel_thick))
-        self._last_scale = scale                  # ⊙ окну активности — та же величина, не своя
-        self._last_ego = (dx, dy)                 # ⊙ окну активности — та же величина, не своя
+        self.body.zoom = scale                  # ⊙ окну активности — та же величина, не своя
+        self.body.ego_shift = (dx, dy)                 # ⊙ окну активности — та же величина, не своя
         return dx, dy, scale
 
     def _texture_boundary_step(self, law, _thy, _thx, frame):
@@ -1847,24 +1849,24 @@ class VideoStream(LettersFloor):
             set_retina(lk.shape[1])
         rel = float(np.clip((float(dt) if dt else 0.18) / 0.18, 0.25, 8.0))
         if not parvo:
-            self._dt_rel = rel          # the thin/lockstep cadence owns the live-rate state; a parallel
+            self.body.dt_rel = rel          # the thin/lockstep cadence owns the live-rate state; a parallel
             #                             parvo tick measures thick-to-thick via the accumulator below
-            self._dt_thick_acc = float(getattr(self, "_dt_thick_acc", 0.0)) + (float(dt) if dt else 0.18)
+            self.body.dt_acc = float(self.body.dt_acc) + (float(dt) if dt else 0.18)
         _bl = depth_law or getattr(self, "_depth_law", None) or {}
         g_lon = float(_bl.get("g_lon", 0.0))
         g_lat = float(_bl.get("g_lat", 0.0))
-        self._v_body = max(0.0, float(getattr(self, "_v_body", 0.0))
+        self.body.v = max(0.0, float(self.body.v)
                            + float(g_lon) * (float(dt) if dt else 0.18))
         _dt_b = float(dt) if dt else 0.18
         _w = _bl.get("yaw_rate")
         if _w is None:
-            _w = (float(g_lat) / self._v_body) if self._v_body > 0.5 else 0.0
-        self._yaw_body = float(_w) * _dt_b
+            _w = (float(g_lat) / self.body.v) if self.body.v > 0.5 else 0.0
+        self.body.yaw = float(_w) * _dt_b
         # ⊙ ТОЛСТОМУ ПОТРЕБИТЕЛЮ — ИНТЕГРАЛ, как и у измеренного: углы за тонкие тики складываются.
-        self._yaw_acc = float(getattr(self, "_yaw_acc", 0.0)) + self._yaw_body
-        self._ego_dx = (_focal_px(depth_law or getattr(self, "_depth_law", None),
-                                  np.shape(frame)[1]) * math.tan(self._yaw_acc)
-                        if abs(self._yaw_acc) < 1.2 else 0.0)
+        self.body.yaw_acc = float(self.body.yaw_acc) + self.body.yaw
+        self.body.ego_dx = (_focal_px(depth_law or getattr(self, "_depth_law", None),
+                                  np.shape(frame)[1]) * math.tan(self.body.yaw_acc)
+                        if abs(self.body.yaw_acc) < 1.2 else 0.0)
         if frame_wide is not None:
             self._frame_wide = frame_wide
         if wide_law is not None:
@@ -1905,7 +1907,7 @@ class VideoStream(LettersFloor):
                  depth_f, noise_f, noise_ch_f) = self._declare_retina_step(
                     lk, fobj, law, dxf, dyf, _fovea_deg, _fs, depth_f, noise_f,
                     src=(depth_now, getattr(self, "_depth_noise", None)))
-                _vb_h = float(getattr(self, "_v_body", 0.0)) / max(float(law["eye_h"]), 1e-6)
+                _vb_h = float(self.body.v) / max(float(law["eye_h"]), 1e-6)
                 spd = float(max(0.05, _vb_h / max(float(law["v_design"]), 1e-6)))
                 _floor_f = (_floor_ang if _floor_ang is not None
                             else _floor_q_rows(depth_f.shape[0], depth_f.shape[1], law))
@@ -2027,15 +2029,15 @@ class VideoStream(LettersFloor):
             _sc_t = getattr(self, "_scene", None)
             if _sc_t is not None and getattr(_sc_t, "z", None) is not None:
                 _eh_t = float((depth_law or getattr(self, "_depth_law", None))["eye_h"])
-                _v_h = float(getattr(self, "_v_body", 0.0)) / max(_eh_t, 1e-6)
+                _v_h = float(self.body.v) / max(_eh_t, 1e-6)
                 _sc_t.carry(max(_v_h * float(dt or 0.06), 0.0))
         if thin:
             self._select_gaze(lk, full=False)          # fovea + pursuit + nearness (held depth) → the wheel
             return {"thin": True, "looming": round(float(looming), 2),
                     "n_objects": self._tracker.n_objects}
-        rel_thick = float(np.clip(float(getattr(self, "_dt_thick_acc", 0.0)) / 0.18, 0.25, 8.0))
+        rel_thick = float(np.clip(float(self.body.dt_acc) / 0.18, 0.25, 8.0))
         # ⊙ И доказательство есть не только чтением: мёртвый вызов шёл как `carry(travel, dt=dt)`, а
-        self._dt_thick_acc = 0.0
+        self.body.dt_acc = 0.0
         self._earn_depth_step(lk, frame_right, depth_law, rel_thick, _dt_b, parvo)
         depth_now = getattr(self, "_depth_map", None)
         prev = getattr(self, "_prev_frame", None)
@@ -2043,12 +2045,12 @@ class VideoStream(LettersFloor):
                                               _dt_b)
         # ⊙ СВОЯ СКОРОСТЬ — ОТ ТЕЛА (`_v_body`, интеграл продольного ускорения), а не из картинки:
         _law = getattr(self, "_depth_law", None) or {}
-        _vb = float(getattr(self, "_v_body", 0.0)) / max(float(_law["eye_h"]), 1e-6)
+        _vb = float(self.body.v) / max(float(_law["eye_h"]), 1e-6)
         # ⊙окно: `_pace_raw` — темп ДО сглаживания, читают `drive_reference_probe` и
-        self._pace_raw = self._pace_abs = float(
+        self.body.pace_raw = self.body.pace = float(
             _vb / max(float(_law["v_design"]), 1e-6))
-        self.rt.hear_self_motion(float(np.clip(self._pace_abs, 0.05, 1.0)))
-        self._ego_pub = (int(getattr(self, "_ego_pub", (0, 0.0))[0]) + 1,
+        self.rt.hear_self_motion(float(np.clip(self.body.pace, 0.05, 1.0)))
+        self.body.pub = (int(self.body.pub[0]) + 1,
                          float(dx), float(dy), float(scale))
         self._push_frame(lk, dx, dy, scale)               # accrue the compensated window (RAW inter-frame
         if prev is not None and prev.shape == lk.shape:

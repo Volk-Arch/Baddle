@@ -3693,7 +3693,7 @@ class SensorsMixin:
                 _vs0 = getattr(self, "_video_stream", None)
                 # ⊙ ТЕМП одной единицей: доля проектного (`video._pace_abs`). Умолчание 0.0 честно —
                 # оно означает «глаза нет», а не «стою»: без потока темп не измеряется вовсе.
-                _pace = float(min(1.2, max(0.0, float(getattr(_vs0, "_pace_abs", 0.0) or 0.0))))
+                _pace = float(min(1.2, max(0.0, float(getattr(getattr(_vs0, "body", None), "pace", 0.0) or 0.0))))
                 _gs = float((getattr(self, "_disc_scales", None) or {}).get("vest_lon", 0.0)) or 1e-3
                 # ⊙ прожитое продольное — из закона источника, как и вся остальная поза тела
                 _answered = float(min(1.0, max(-1.0,
@@ -4086,7 +4086,7 @@ class SensorsMixin:
         _look = 0.0
         _lw3 = getattr(_vs3, "_depth_law", None)
         if _lw3:
-            _vms = (float(getattr(_vs3, "_pace_abs", 0.0) or 0.0)
+            _vms = (float(getattr(getattr(_vs3, "body", None), "pace", 0.0) or 0.0)
                     * float(_lw3["v_design"]) * float(_lw3["eye_h"]))
             if _vms > 0.0:
                 _fov3 = float(_lw3["fov_deg"])
@@ -4186,7 +4186,7 @@ class SensorsMixin:
             self._lag_resid = _dq(maxlen=12)
             self._tau_act = _TAU_ACT_PRIOR       # identity until lived evidence (n≥8 below)
         self._lag_cmd.append((t, float(steer)))
-        pub = getattr(getattr(self, "_video_stream", None), "_ego_pub", None)
+        pub = getattr(getattr(getattr(self, "_video_stream", None), "body", None), "pub", None)
         if pub is None or int(pub[0]) == self._lag_seq:
             return
         self._lag_seq = int(pub[0])
@@ -4252,7 +4252,7 @@ class SensorsMixin:
         # CRUISE-GATE: moving AND steady — the reset goes back to meaning «a different body».
         # Speed sense = the same forward-zoom normalisation the field's pace and tunnel use;
         # the seq is consumed either way (a stale drift value must not re-enter later).
-        _spd = float(getattr(getattr(self, "_video_stream", None), "_pace_abs", 0.0) or 0.0)
+        _spd = float(getattr(getattr(getattr(self, "_video_stream", None), "body", None), "pace", 0.0) or 0.0)
         _steady = abs(_spd - float(getattr(self, "_lag_prev_spd", _spd))) < 0.15
         self._lag_prev_spd = _spd
         if _spd < 0.1 or not _steady:

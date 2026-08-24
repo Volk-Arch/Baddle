@@ -46,13 +46,15 @@ class _Eye:
     """Stands in for VideoStream: publishes the image drift the body actually produced."""
 
     def __init__(self):
-        self._ego_pub = None
-        self._pace_abs = 0.5           # moving, steadily (the cruise gate the lag fit requires)
+        from process.body import Body
+        self.body = Body()
+        self.body.pub = None
+        self.body.pace = 0.5           # ход ровный — того требует подгонка задержки
         self._seq = 0
 
     def publish(self, drift: float):
         self._seq += 1
-        self._ego_pub = (self._seq, float(drift))
+        self.body.pub = (self._seq, float(drift))
 
 
 def _drive(rt, steer_seq, gain=TRUE_GAIN, lag=TRUE_LAG, dt=0.06, obey=True, noise=0.002):
